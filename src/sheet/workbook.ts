@@ -4000,6 +4000,8 @@ export class Workbook {
     this.forgetRunningSums();
     this.blocks.clear();
     this.graph = null;
+    this.sizedSums.clear();
+    this.newSizedSums = false;
     this.spilled = 0;
     this.refused = 0;
     const sheetIndex = new Map(this.sheets.map((s, i) => [s, i] as const));
@@ -4181,10 +4183,12 @@ export class Workbook {
     }
     const volatile: number[] = [], dynamic: number[] = [];
     nodes.forEach((n, i) => {
-      if (!done[i] || !(VOLATILE.test(n.text) || this.usesVolatileName(n.text, VOLATILE))) return;
+      const sized = this.sizedSums.has(n);
+      if (!done[i] || !(sized || VOLATILE.test(n.text) || this.usesVolatileName(n.text, VOLATILE))) return;
       volatile.push(i);
-      if (DYNAMIC_REF.test(n.text) || this.usesVolatileName(n.text, DYNAMIC_REF)) dynamic.push(i);
+      if (sized || DYNAMIC_REF.test(n.text) || this.usesVolatileName(n.text, DYNAMIC_REF)) dynamic.push(i);
     });
+    this.newSizedSums = false;
     const rank: number[] = [];
     queue.forEach((i, k) => { rank[i] = k; });
     this.graph = {
@@ -4220,6 +4224,38 @@ export class Workbook {
       this.forgetChangedIdentities(n, spilledBefore);
     }
     return changed;
+  }
+
+  /** The formula being worked out in its cell (evaluateNode). */
+  private evaluating: FormulaNode | null = null;
+  /**
+   * Formulas whose SUMIF or AVERAGEIF read a sum range that their text doesn't name: sized to a tested range
+   * that was itself worked out, SUMIF(INDEX(A1:C3,0,1),1,B1) or a LAMBDA's. They are kept up to date as INDIRECT's are.
+   */
+  private sizedSums = new Set<FormulaNode>();
+  /** Has one been found since the graph's lists were made? */
+  private newSizedSums = false;
+
+  /** Does a formula's text, or a name it uses, name all of a block of cells? */
+  private namesInText(n: FormulaNode, s: Sheet, r: Range): boolean {
+    return this.refsIn(n.text, n.s).some((ref) => {
+      if (ref.broken || ref.spill || (ref.sheet !== undefined ? this.sheetNamed(ref.sheet) : n.s) !== s) return false;
+      const R = refRange(ref);
+      return R.r1 <= r.r1 && R.r2 >= r.r2 && R.c1 <= r.c1 && R.c2 >= r.c2;
+    });
+  }
+
+  /** Put the formulas newly found in sizedSums among the graph's that read cells their text doesn't name. */
+  private takeSizedSums(g: Graph): void {
+    if (!this.newSizedSums) return;
+    this.newSizedSums = false;
+    const volatile = new Set(g.volatile), dynamic = new Set(g.dynamic);
+    g.nodes.forEach((n, i) => {
+      if (!this.sizedSums.has(n)) return;
+      if (!volatile.has(i)) g.volatile.push(i);
+      if (!dynamic.has(i)) g.dynamic.push(i);
+    });
+    this.plans.delete(g);
   }
 
   /** The references INDIRECT and OFFSET make while a formula is worked out, when settleVolatile asks for them. */
@@ -4294,6 +4330,7 @@ export class Workbook {
    * after the cells it turned out to read, until nothing changes.
    */
   private settleVolatile(g: Graph, roots = g.volatile, held?: Set<string>): void {
+    this.takeSizedSums(g);
     if (!roots.length) return;
     // those formulas and the ones that read them, in order
     const withReaders = (from: number[]): number[] => {
@@ -4427,6 +4464,7 @@ export class Workbook {
       for (let j = 0; j < list.length; j += 3) if (list[j] <= r && r <= list[j + 1]) start.add(list[j + 2]);
     }
     // formulas using INDIRECT or OFFSET might read any cell
+    this.takeSizedSums(g);
     for (const i of g.volatile) start.add(i);
     // and those that read those, and so on
     const todo = new Set<number>();
@@ -4517,6 +4555,7 @@ export class Workbook {
       for (let pass = 0; pass < passes; pass++) {
         this.spillMoves = [];
         for (const i of plan) this.evaluateNode(g.nodes[i]);
+        this.takeSizedSums(g);
         if (g.dynamic.length) {
           const inPlan = new Set(plan);
           const dynamic = g.dynamic.filter((i) => inPlan.has(i));
@@ -4544,6 +4583,7 @@ export class Workbook {
 
   /** The formulas to work out again, in order, when values are tried in some cells. */
   private trialPlan(g: Graph, inputs: { s: Sheet; key: number }[]): number[] {
+    this.takeSizedSums(g);
     const id = inputs.map((i) => `${g.sheets.indexOf(i.s)}:${i.key}`).join(',');
     let plans = this.plans.get(g);
     if (!plans) this.plans.set(g, (plans = new Map()));
@@ -5046,6 +5086,8 @@ export class Workbook {
     this.chemistryRead = null;
     const wasWatching = this.watching;
     this.watching = !!this.tableWatch?.nodes.has(n);
+    const evaluatingBefore = this.evaluating;
+    this.evaluating = n;
     try {
       if (tree instanceof CellError) v = tree;
       else if (this.refused > MAX_REFUSED) v = ERR.spill("The chart's data would be too large");
@@ -5060,6 +5102,7 @@ export class Workbook {
       // one formula that fails outright shows an error in its cell rather than stopping every other
       v = formulaFailed(e);
     }
+    this.evaluating = evaluatingBefore;
     this.watching = wasWatching;
     const failure = this.chemistryRead;
     this.chemistryRead = previousChemistryRead;
@@ -5288,6 +5331,14 @@ export class Workbook {
       hasSheet: (name) => !!this.sheetNamed(name),
       spansSheets: (name) => this.sheetsSpanned(name).length > 0,
       madeRef: (r) => { const s = this.madeRefs && sheetOf(r.sheet); if (s) this.madeRefs!.push({ s, r: refRange(r) }); },
+      sizedRef: (sheet, r) => {
+        const s = sheetOf(sheet), n = this.evaluating;
+        if (!s || !n) return;
+        this.madeRefs?.push({ s, r });
+        if (this.sizedSums.has(n) || this.namesInText(n, s, r)) return;
+        this.sizedSums.add(n);
+        this.newSizedSums = true;
+      },
       sameSheet: (a, b) => { const x = sheetOf(a); return !!x && x === sheetOf(b); },
       sumColumn: (sheet, col, r1, r2) => {
         const s = sheetOf(sheet);

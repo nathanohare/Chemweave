@@ -1,0 +1,2 @@
+Fixed: Spreadsheet: SUMIF and AVERAGEIF add up every cell again when one of them changes, also where the range tested is itself worked out, as in SUMIF(INDEX(A1:C9,0,1),1,B1), SUMIF(D1#,1,B1) or a defined name; the old sum used to stay.
+Fixed: Spreadsheet: SUMIF and AVERAGEIF inside a LAMBDA with a name of its own (from LET or the Name Manager) add as many cells of the sum range as the range tested has, as they do elsewhere; they added only the first.
