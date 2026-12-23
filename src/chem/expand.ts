@@ -652,6 +652,9 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   // negative one on the atom the molfile writer gives it (CO2 − is the carboxylate's O⁻; review F398)
   // (none to add where its SMILES has it already, [N+]#N, a carboxylate's [O-] or a borate's [B-]: labelSmiles)
   const alone = aloneOf(doc, a);
+  // (C2F5 or SnSO4 with no bond is what its formula says: an atom the label gives no hydrogen keeps the
+  // engine's unpaired electron; OH, CH3 or SiMe3 on its own is still drawn out as water, methane or the silane)
+  const written = !nb && !!a.label && !a.group && !a.charge && !NICKNAMES[a.label] && !!labelGraph(a.label, 0)?.atoms.some((x) => x.hCount === 0);
   // (its unpaired electron is one of the drawn atoms' already)
   const from = alone && a.radical ? { ...a, radical: undefined } : a;
   const q = alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || writtenIn(a, raw) ? 0 : a.charge ?? 0;
@@ -660,7 +663,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     if (i === dummy || i === site.dropH) { ids.push(-1); return; }
     const z = elementNumber(p.sym);
     const charge = p.chg + (i === site.at ? q : 0);
-    ids.push(doc.addAtom(pts[i].x, pts[i].y, z ?? 6, { ...extra, charge, label: z === undefined ? p.sym : null, ...(p.iso ? { isotope: p.iso } : {}), ...(alone && p.rad ? { radical: p.rad === 1 ? 'singlet' : p.rad === 2 ? 'doublet' : 'triplet' } : {}), ...(a.color ? { color: a.color } : {}) }).id);
+    ids.push(doc.addAtom(pts[i].x, pts[i].y, z ?? 6, { ...extra, charge, label: z === undefined ? p.sym : null, ...(p.iso ? { isotope: p.iso } : {}), ...((alone || written) && p.rad ? { radical: p.rad === 1 ? 'singlet' : p.rad === 2 ? 'doublet' : 'triplet' } : {}), ...(a.color ? { color: a.color } : {}) }).id);
   });
   // (a wedge or hashed wedge as the engine drew it, from its first atom, swapped when the group
   // is placed mirrored so each centre keeps its configuration (@ or / marks in a nickname's SMILES)

@@ -19,6 +19,7 @@ import { ask } from './ask';
 import { popupMenu } from './sheet-view';
 import { parseLength, showLength } from './doc-panel';
 import { popupHost } from './popup-host';
+import { keyForWindowOver } from './window-drop';
 
 export interface DocTablesHost {
   file(): DocFile | null;
@@ -410,7 +411,7 @@ function placePopup(m: HTMLElement, x: number, y: number): () => void {
     document.removeEventListener('keydown', close, true);
   };
   const close = (e: Event) => {
-    if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+    if (e instanceof KeyboardEvent && (e.key !== 'Escape' || keyForWindowOver(e, m))) return;
     if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
     away();
     if (e instanceof KeyboardEvent) {

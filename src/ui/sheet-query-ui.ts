@@ -11,7 +11,7 @@
 
 import { trimChars, trimEndChars } from '../text/space-runs';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { answeredWithError, webHost } from '../web-error';
+import { answeredWithError, shownUrl, webHost } from '../web-error';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { placeAboveFoot } from './float-box';
@@ -361,7 +361,7 @@ export class SheetQueries {
     }
     this.host.flash('', 1);
     const text = decodeText(bytes).trimStart();
-    const name = trimEndChars(url.replace(/[?#].*$/, '').replace(/^([a-z]+:\/\/)[^/]*@/i, '$1'), '/').replace(/^.*\//, '') || 'Web';
+      const name = trimEndChars(shownUrl(url), '/').replace(/^.*[/…]/, '') || 'Web';
     if (text.startsWith('{') || text.startsWith('[')) {
       try {
         const path = jsonPaths(JSON.parse(text))[0] ?? '';

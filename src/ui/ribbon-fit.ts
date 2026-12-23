@@ -10,6 +10,7 @@
 
 import { GROUP_ICONS } from './icon-picks';
 import { closeRibbonFlyout } from './ribbon-flyout';
+import { modalWindowOpen } from './window-drop';
 
 /** The rows of groups: a tabbed ribbon's panels, or a plain ribbon itself. */
 function rows(): HTMLElement[] {
@@ -365,6 +366,8 @@ export function watchRibbons(collapseChanged: (on: boolean) => void = () => {}):
     if (!t.closest?.('.rb-fold-btn') && !t.closest?.('.rb-popped input, .rb-popped select, .rb-popped button[aria-haspopup], .cb-pop')) closePopped();
   });
   window.addEventListener('keydown', (e) => {
+    // (the ribbon is under a modal window: its keys are the window's)
+    if (modalWindowOpen()) return;
     if (e.key === 'Escape') {
       closePopped();
       for (const r of document.querySelectorAll('.ribbon.rb-peek')) r.classList.remove('rb-peek');

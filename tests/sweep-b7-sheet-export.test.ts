@@ -483,13 +483,16 @@ describe('Fully see-through text in SVG (11)', () => {
   it('leaves a colour it cannot read as it was, instead of turning it black', () => {
     const v = new VectorContext();
     v.globalAlpha = 0.5;
-    const colours = ['gray', 'navy', 'hsl(120, 100%, 25%)', 'rgb(10% 20% 30%)'];
+    // (no colour as CSS writes one: one that depends on where it is, and rgb() with commas and
+    // spaces mixed, CSS Color 4 §5.1)
+    const colours = ['currentcolor', 'rgb(1, 2 3)'];
     for (const c of colours) { v.fillStyle = c; v.fillRect(0, 0, 1, 1); }
-    // (and one it can: an opacity written as a percentage)
-    v.fillStyle = 'rgba(10, 20, 30, 50%)';
-    v.fillRect(0, 0, 1, 1);
+    // (and ones it can: an opacity written as a percentage, CSS's color names (CSS Color 4 §6.1:
+    // gray #808080, navy #000080), hsl() (§7: hsl(120, 100%, 25%) is rgb(0, 127.5, 0)) and rgb()
+    // with percentages (§5.1: of 255))
+    for (const c of ['rgba(10, 20, 30, 50%)', 'gray', 'navy', 'hsl(120, 100%, 25%)', 'rgb(10% 20% 30%)']) { v.fillStyle = c; v.fillRect(0, 0, 1, 1); }
     const fills = v.items.map((i) => (i.kind === 'path' ? i.fill : ''));
-    expect(fills).toEqual([...colours, 'rgba(10, 20, 30, 0.25)']);
+    expect(fills).toEqual([...colours, 'rgba(10, 20, 30, 0.25)', 'rgba(128, 128, 128, 0.5)', 'rgba(0, 0, 128, 0.5)', 'rgba(0, 127.5, 0, 0.5)', 'rgba(25.5, 51, 76.5, 0.5)']);
   });
 
   it('records globalAlpha in the colours of a path, and gives it back after restore', () => {

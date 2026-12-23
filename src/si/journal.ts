@@ -433,9 +433,9 @@ export class JournalFolder implements SiFolder {
     // DiskFolder.readOrLink), that still reads so once written: a file in a linked folder, there
     // before or new, which the write puts in the place the link leads to, outside the project.
     // Taking it away would take that file away, and what it held isn't known. A file that is a link
-    // itself is replaced by a file of the project's own (the write puts its temporary file in its
-    // place), which reads now: that is recorded as a new file, so Undo takes it away with the
-    // step's other changes)
+    // itself is refused by the desktop app (folders.rs not_over_project_link), as the link would be
+    // lost; where it isn't, the file of the project's own put in its place, which reads now, is
+    // recorded as a new file, so Undo takes it away with the step's other changes)
     if (got === 'link') unreadable = (await this.inner.readBytes(path).catch(() => null)) === null;
     const before = got === 'link' ? null : got;
     const touches = (c: Change): boolean => (c.kind === 'write' ? c.path === path : under(path, c.from) || under(path, c.to));
