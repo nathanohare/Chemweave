@@ -41,7 +41,7 @@ describe('a hydride reagent typed as one label', () => {
   it('known by name is said to give the pair of its B–H or Al–H bond', () => {
     for (const [label, z] of [['DIBAL-H', 66], ['DIBAL', 66], ['DIBALH', 66], ['Red-Al', 75], ['LTBA', 3]] as const) expect(attack(label, z)).toEqual(said(label, 'an Al–H', DRAW));
     for (const [label, z] of [['Super-Hydride', 16], ['K-Selectride', 19], ['L-Selectride', 6], ['Li-Selectride', 3], ['9-BBN', 5]] as const) expect(attack(label, z)).toEqual(said(label, 'a B–H', DRAW));
-    expect(attack('DIBAL-D', 66)).toEqual(said('DIBAL-D', 'an Al–D', DRAW));
+    for (const label of ['DIBAL-D', 'dibal-d', 'lad']) expect(attack(label, 66).join()).toMatch(/gives are in an Al–D bond/);
     expect(attack('Me4NBH(OAc)3', 7).join()).toMatch(/gives are in a B–H bond/);
     expect(attack('Bu4NBH4', 7).join()).toMatch(/gives are in a B–H bond/);
     expect(attack('LAH', 57)).toEqual(said('LAH', 'an Al–H', EXPAND));
@@ -52,13 +52,15 @@ describe('a hydride reagent typed as one label', () => {
 
   it('with its deuterium written last, or with a bond drawn on it, is said to give that pair', () => {
     for (const [label, z, bond] of [['NaB(OAc)3D', 11, 'a B–D'], ['NaB(CN)D3', 11, 'a B–D'], ['LiAl(OtBu)3D', 3, 'an Al–D']] as const) expect(attack(label, z)).toEqual(said(label, bond, EXPAND));
+    for (const [label, z, bond] of [['NaB(OAc)3(D)', 11, 'a B–D'], ['NaB(D)(OAc)3', 11, 'a B–D'], ['iBu2AlD', 13, 'an Al–D']] as const) expect(attack(label, z)).toEqual(said(label, bond, EXPAND));
     for (const [label, z, bond] of [['NaBH3CN', 11, 'a B–H'], ['LiBHEt3', 3, 'a B–H'], ['LiAl(OtBu)3H', 3, 'an Al–H'], ['NaBD4', 11, 'a B–D']] as const) expect(attack(label, z, 6)).toEqual(said(label, bond, DRAW));
     // (9-BBN on a carbon has no B–H)
     expect(attack('9-BBN', 5, 6).join()).not.toMatch(/The electrons/);
   });
 
   it('is not sent to Expand Label where that draws another structure', () => {
-    for (const [label, z] of [['NaCNBH3', 11], ['Na(AcO)3BH', 11], ['LiEt3BH', 3], ['KCNBH3', 19], ['Na(CN)BH3', 11]] as const) expect(attack(label, z)).toEqual(said(label, 'a B–H', DRAW));
+    for (const [label, z] of [['NaCNBH3', 11], ['Na(AcO)3BH', 11], ['LiEt3BH', 3], ['KCNBH3', 19], ['Na(CN)BH3', 11], ['Na(OAc)3BH', 11], ['Bu4NBH4', 7], ['Me4NBH(OAc)3', 7]] as const) expect(attack(label, z)).toEqual(said(label, 'a B–H', DRAW));
+    expect(attack('Li(OtBu)3AlH', 3)).toEqual(said('Li(OtBu)3AlH', 'an Al–H', DRAW));
     expect(attack('NaBH3CN', 11)).toEqual(said('NaBH3CN', 'a B–H', EXPAND));
   });
 });
@@ -69,6 +71,12 @@ describe('a typed amine', () => {
     expect(attack('NMe3', 7, 5)).toEqual(none('NMe3'));
     expect(attack('NEt3', 7, 30)).toEqual(none('NEt3'));
     expect(attack('NMe3', 7, 5, 'dative')).toEqual(none('NMe3'));
+    // (and an arrow that takes the pair the other way, to the boron, gives it none)
+    const doc = new Doc();
+    const [n, b, c] = doc.edit('x', () => { const p = doc.addAtom(100, 100, 7, { label: 'NMe3' }).id, q = doc.addAtom(100, 100 + L, 5).id, r = doc.addAtom(100 + 4 * L, 100, 6).id; doc.addBond(p, q, 1); return [p, q, r]; });
+    push(doc, { kind: 'bond', id: doc.bondBetween(n, b)!.id }, atom(b));
+    push(doc, atom(n), atom(c));
+    expect(readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())).issues.map((i) => i.text)).toEqual(expect.arrayContaining(none('NMe3')));
     // (one on its own has a pair, and so has an amino group on a carbon)
     expect(attack('NMe3', 7)).toEqual([]);
     expect(attack('NMe2', 7, 6)).toEqual([]);
@@ -100,5 +108,11 @@ describe('a leaving group whose charge is typed in its label', () => {
     const [k, d] = salt.edit('x', () => { const p = salt.addAtom(100, 100, 6).id, q = salt.addAtom(100 + L, 100, 7, { label: 'N2+' }).id; salt.addBond(p, q, 1); return [p, q]; });
     push(salt, { kind: 'bond', id: salt.bondBetween(k, d)!.id }, atom(d));
     expect(next(salt).out.atoms.get(d)).toMatchObject({ label: 'N2', charge: 0 });
+    // (and with its charge typed as two signs: O2−− attacking a carbon is O2−)
+    const oxide = new Doc();
+    const [x, y, z] = oxide.edit('x', () => { const p = oxide.addAtom(100, 100, 8, { label: 'O2--' }).id, q = oxide.addAtom(100 + 4 * L, 100, 6).id, r = oxide.addAtom(100 + 5 * L, 100, 8).id; oxide.addBond(q, r, 2); return [p, q, r]; });
+    push(oxide, atom(x), atom(y));
+    push(oxide, { kind: 'bond', id: oxide.bondBetween(y, z)!.id }, atom(z));
+    expect(next(oxide).out.atoms.get(x)).toMatchObject({ label: 'O2', charge: -1 });
   });
 });

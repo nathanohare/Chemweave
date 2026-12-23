@@ -120,19 +120,21 @@ function hydrideInLabel(doc: Doc, id: number): { bond: string; expands: boolean 
   const t = a.label.trim(), alone = !doc.degree(id);
   const bond = (at: string, h: string) => `${at === 'B' ? 'a B' : 'an Al'}–${h}`;
   const named = alone ? NAMED_HYDRIDE.find(([x]) => x.test(t)) : undefined;
-  if (named) return { bond: bond(named[1], /D$/.test(t) ? 'D' : 'H'), expands: /\[(?:B|Al)H/.test(oneBondSmiles(doc, a) ?? '') };
+  if (named) return { bond: bond(named[1], /D$/i.test(t) ? 'D' : 'H'), expands: /\[(?:B|Al)H/.test(oneBondSmiles(doc, a) ?? '') };
   // (a salt, a tetraalkylammonium's Me4NBH(OAc)3 too, is the whole reagent even with a bond drawn on its label; 9-BBN on a carbon has no B–H left)
   if (/^(?:(?:Li|Na|K|Cs|Mg|Ca|Zn)(?![a-z])|n?-?(?:Me|Et|Bu)4N\+?(?=B)|TBA(?=B))/.test(t)) {
-    const x = /(B|Al)([HD])(?![a-z])|([HD])\d?(B|Al)(?![a-z])|(B|Al)(?:\([^()]{1,20}\)\d?|(?:Et|Me|Ph|(?:[nist]-?)?(?:Bu|Pr))\d?){1,3}([HD])\d?$/.exec(t);
+    const x = /(B|Al)([HD])(?![a-z])|([HD])\d?(B|Al)(?![a-z])|(B|Al)(?:\([^()]{1,20}\)\d?|(?:Et|Me|Ph|(?:[nist]-?)?(?:Bu|Pr))\d?){1,3}\(?([HD])\)?\d?$|(B|Al)\(([HD])\)/.exec(t);
     if (!x) return null;
     // (drawn out with its − on the B or Al: that of NaCNBH3 is read as on its C)
-    return { bond: bond((x[1] ?? x[4] ?? x[5])!, (x[2] ?? x[3] ?? x[6])!), expands: alone && /\[(?:B|Al)(?:H\d?)?-?\d?\]/.test(oneBondSmiles(doc, a) ?? '') && !/\[C-/.test(oneBondSmiles(doc, a) ?? '') };
+    return { bond: bond((x[1] ?? x[4] ?? x[5] ?? x[7])!, (x[2] ?? x[3] ?? x[6] ?? x[8])!), expands: alone && /\[(?:B|Al)(?:H\d?)?-\d?\]/.test(oneBondSmiles(doc, a) ?? '') && !/\[C-/.test(oneBondSmiles(doc, a) ?? '') };
   }
   if (!alone) return null;
   const g = atomLabelGraph(a, 0);
   // (BHT is no borane: its T would be tritium)
-  const at = g?.atoms.some((x) => x.iso === 3) ? undefined : g?.atoms.find((x, i) => (x.z === 5 || x.z === 13) && !!x.hCount && (x.charge === -1 || (i === 0 && a.charge <= 0)));
-  return at ? { bond: bond(at.z === 5 ? 'B' : 'Al', 'H'), expands: true } : null;
+  // (a deuterium is an atom of its own in the label's graph: iBu2AlD)
+  const deuteride = (i: number) => !!g?.bonds.some((b) => (b.a === i || b.b === i) && g.atoms[b.a === i ? b.b : b.a].iso === 2);
+  const at = g?.atoms.some((x) => x.iso === 3) ? undefined : g?.atoms.find((x, i) => (x.z === 5 || x.z === 13) && (!!x.hCount || deuteride(i)) && (x.charge === -1 || (i === 0 && a.charge <= 0)));
+  return at ? { bond: bond(at.z === 5 ? 'B' : 'Al', at.hCount ? 'H' : 'D'), expands: true } : null;
 }
 
 /**
@@ -176,7 +178,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     const src = from.kind === 'atom' ? [from.id] : pairOf(doc, from);
     const hydride = from.kind === 'atom' ? hydrideInLabel(doc, from.id) : null;
     if (hydride) { say('error', `The electrons ${doc.atoms.get(src[0])!.label} gives are in ${hydride.bond} bond. ${hydride.expands ? 'Use Expand Label on it' : 'Draw the reagent with that bond'}, then start the arrow at that bond.`, { arrows: [r.id], atoms: src }); continue; }
-    if (from.kind === 'atom' && pairInBond(doc, from.id) && !arrows.some((o) => { const e = arrowEnd(doc, m, o, 'tail'); return e.kind === 'bond' && pairOf(doc, e).includes(from.id); })) {
+    if (from.kind === 'atom' && pairInBond(doc, from.id) && !arrows.some((o) => { const e = arrowEnd(doc, m, o, 'tail'); const to = arrowEnd(doc, m, o, 'head'); return e.kind === 'bond' && pairOf(doc, e).includes(from.id) && to.kind === 'atom' && to.id === from.id; })) {
       say('error', `“${doc.atoms.get(from.id)!.label}” has no lone pair to give: its nitrogen's pair is in the bond drawn on it.`, { arrows: [r.id], atoms: src });
       continue;
     }
@@ -400,7 +402,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const typed = a.label && !a.group && x.charge !== a.charge ? labelCharge(a.label.trim()) : 0;
       if (typed) {
         // (the 2 of N2+ and the 3 of N3− count atoms: only the sign comes off)
-        const t = a.label!.trim(), bare = Math.abs(typed) === 1 ? t.replace(/[+\-−–⁺⁻]$/, '') : labelWithoutCharge(t, a.z);
+        // (as they do in O2−− and Hg2++, whose charge is the signs, not the digit)
+        const t = a.label!.trim(), bare = Math.abs(typed) === 1 || /[+\-−–⁺⁻]{2}$/.test(t) ? t.replace(/[+\-−–⁺⁻]{1,9}$/, '') : labelWithoutCharge(t, a.z);
         // (where the charge is on the atom the label starts with, the one the arrow is at: NMe3+, CN−; one kept on the atom too is counted once)
         const own = labelHydrogens(bare, a.z) !== null || Math.sign(labelGraph(t, Math.round(doc.valenceSum(id)))?.atoms[0]?.charge ?? 0) === Math.sign(typed);
         if (own && bare !== t) { patch.label = bare; patch.charge = x.charge + (a.charge ? 0 : typed); patch.fileLabel = false; }
