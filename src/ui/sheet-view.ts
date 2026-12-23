@@ -1340,7 +1340,19 @@ export class SheetView {
     return img.complete && img.naturalWidth ? img : null;
   }
 
+  /** The objects the pictures were last looked over for. */
+  private imagesFor: readonly SheetObject[] | null = null;
+  /** Lets go of the pictures no sheet holds any more, when the objects showing have changed (Undo reads one again). */
+  private dropImages(): void {
+    const wb = this.wb, mine = wb && this.objImages.get(wb), now = this.sheet?.objects ?? null;
+    if (!mine || this.imagesFor === now) return;
+    this.imagesFor = now;
+    const held = new Set(wb.sheets.flatMap((s) => s.objects.map((o) => o.src)));
+    for (const was of [...mine.keys()]) if (!held.has(was)) mine.delete(was);
+  }
+
   private drawObjects(g: Region): void {
+    this.dropImages();
     const list = this.objectsShown();
     if (!list.length) return;
     const ctx = this.ctx, z = this.zoom;
