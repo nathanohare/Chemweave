@@ -111,7 +111,8 @@ export function isSystematic(word: string): boolean {
 const CHUNK = /[^\s/–—]+/g;
 const URL = /^(?:https?:|www\.|doi[:.]|10\.\d)|:\/\/|@/i;
 const LEAD = '([{"\'“‘«*';
-const TRAIL = ')]}"\'”’».,;:!?…*';
+// (￼: a footnote's mark, or a figure right after the word)
+const TRAIL = ')]}"\'”’».,;:!?…*\ufffc';
 const LATIN = /^[A-Za-zÀ-ɏ'’-]+$/;
 
 function worthChecking(word: string): boolean {
@@ -124,6 +125,31 @@ function worthChecking(word: string): boolean {
   if (core.endsWith('s') && head === head.toUpperCase() && head.length <= MAX_ABBREVIATION) return false; // NMRs
   if (LOCANTS.some((l) => core.startsWith(l) && ABBREVIATION_GROUPS.has(core.slice(l.length)))) return false; // iPr, tBu
   return !isAbbreviation(core); // MeCN, EtOAc
+}
+
+/** A reference mark after a word: figures and note signs, with ranges and brackets (1; 1,2; 1–3; [4]; *). A charge or a power ends or starts with its sign instead. */
+const MARK = /^(?![-–⁻])[\d,*†‡§¶⁰¹²³⁴-⁹⁻–\-[\]() ]+$/;
+const RAISED_SIGN = /[⁰¹²³⁴-⁹⁻]/;
+
+/** Is a word long enough to be checked with figures against it? A shorter one is a unit, a hybridization or a symbol with its power (cm3, Csp3, dsp3). */
+const markedWord = (w: string) => w.length > 3 || (w.length === 3 && w === w.toLowerCase() && w !== 'dsp');
+
+/** The text with a reference mark against the end of a word or its punctuation (superscript figures) as spaces, so the word before it is checked as if it stood alone. */
+function withoutMarks(text: string, raised?: (i: number) => boolean): string {
+  const up = (i: number) => !!raised?.(i) || RAISED_SIGN.test(text[i]);
+  let out = '', from = 0;
+  for (const m of text.matchAll(/(\p{L}+)[.,;:!?)”’"]*/gu)) {
+    const at = m.index! + m[0].length;
+    if (at >= text.length || !up(at) || !markedWord(m[1]) || up(at - 1)) continue;
+    let end = at;
+    while (end < text.length && up(end)) end++;
+    const mark = text.slice(at, end);
+    // (a charge, a unit's power or more of a name after the figures: not a mark)
+    if (!MARK.test(mark) || /[-–⁻]$/.test(mark) || /^[\p{L}\p{N}]/u.test(text.slice(end, end + 2))) continue;
+    out += text.slice(from, at) + ' '.repeat(end - at);
+    from = end;
+  }
+  return out + text.slice(from);
 }
 
 /** Where the words to check are: [start, end] of each word or part of a hyphenated word. */
@@ -252,6 +278,7 @@ export class Speller {
    * wrong only in the part that is.
    */
   misspelled(text: string, raised?: (i: number) => boolean): [number, number][] {
+    text = withoutMarks(text, raised);
     return checkSpans(text).filter(([s, e]) => !this.accepts(text.slice(s, e))).flatMap(([s, e]): [number, number][] => {
       const parts: [number, number][] = [];
       for (let i = s, from = s; raised && i < e; i++) {

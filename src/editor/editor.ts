@@ -1426,7 +1426,7 @@ export class Editor {
       }
     }
     const at = this.tol(5);
-    for (const r of doc.arrows.values()) if (!oleHidden(r) && !held.arrows.has(r.id) && arrowHit(r, p, at, turnsIn(doc.shapes))) found.push({ kind: 'arrow', id: r.id });
+    for (const r of doc.arrows.values()) if (!oleHidden(r) && !held.arrows.has(r.id) && arrowHit(r, p, at, turnsIn(doc.shapes), doc.style.lineWidth)) found.push({ kind: 'arrow', id: r.id });
     for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && shapeHit(s, p, at)) found.push({ kind: 'shape', id: s.id });
     const key = (h: NonNullable<Hit>): string => {
       if (h.kind === 'bond') { const b = doc.bonds.get(h.id); return 'a' + (b?.a1 ?? -1); }
@@ -1515,7 +1515,7 @@ export class Editor {
     const at = this.tol(5);
     const held = figureHeld(this.doc).locked.arrows;
     for (const r of this.doc.arrows.values()) {
-      if (!oleHidden(r) && !held.has(r.id) && arrowHit(r, p, at, turnsIn(this.doc.shapes))) return { kind: 'arrow', id: r.id };
+      if (!oleHidden(r) && !held.has(r.id) && arrowHit(r, p, at, turnsIn(this.doc.shapes), this.doc.style.lineWidth)) return { kind: 'arrow', id: r.id };
     }
     const order = shapeOrder([...this.doc.shapes.values()]);
     for (let i = order.length - 1; i >= 0; i--) {
@@ -8073,9 +8073,7 @@ export class Editor {
       if (to !== x.display) wedged.push([x.id, to]);
     }
     const name = `Flip ${axis === 'h' ? 'Horizontal' : 'Vertical'}${keep ? ', Keeping Configuration' : ''}`;
-    // atoms drawn in perspective (a chair) show their configuration by their depth too
     const ids = snap.atoms.map((x) => x.id);
-    const deep = ids.filter((id) => doc.atoms.get(id)?.depth);
     // the chiral axes (a biaryl's) of the structures flipped: one ring of BINOL flipped on its own is
     // the other atropisomer, whether or not the wedge is on that ring
     const whole = new Set<number>();
@@ -8096,6 +8094,8 @@ export class Editor {
     });
     this.lastFlipHaworths = haworths.length;
     this.changed();
+    // atoms drawn in perspective (a chair, a flattened one given its depths by the flip) show their configuration by their depth too
+    const deep = ids.filter((id) => doc.atoms.get(id)?.depth);
     // (a plain flip makes the mirror image only where there is a configuration: depth on a plain
     // cyclohexane chair shows none)
     // (an H-Dot or H-Dash shows a configuration too)

@@ -4,7 +4,7 @@
 // brings in what is new or changed there since the last sync, into collections named as
 // Zotero's.
 
-import { cleanRef, newRefId, plainTitle, type RefType } from '../document/references';
+import { cleanRef, groupAuthor, newRefId, plainTitle, type RefType } from '../document/references';
 import { cleanLibRef, type LibCollection, type LibraryData, type LibReference } from './library';
 import { trimEndChars } from '../text/space-runs';
 
@@ -29,7 +29,12 @@ function idsFrom(line: string, at: number): { ids: string[]; whole: boolean } {
   // (a number short enough to be a list's, with a full stop and more text after it, is the next record's: "2. J Am Chem Soc")
   const next = /(?:[\s,;&]|\band\b)*(?!\d{1,4}\.\s*[\p{L}\p{N}])(\d{1,9})(?![\p{L}\p{N}_])/iuy;
   next.lastIndex = at;
-  for (let m = next.exec(line); m; m = next.exec(line)) { ids.push(m[1]); at = next.lastIndex; }
+  for (let m = next.exec(line); m; m = next.exec(line)) {
+    // (and so is one with a bracket closed after it that none opened, nothing but a space or mark before it: "31234567 2) J Am Chem Soc")
+    if (ids.length && m[1].length <= 4 && line[next.lastIndex] === ')' && /^[\s,;]+\d+$/.test(m[0]) && line.lastIndexOf('(', at - 1) <= line.lastIndexOf(')', at - 1)) break;
+    ids.push(m[1]);
+    at = next.lastIndex;
+  }
   const rest = /(?:[\s,;&.]|\band\b)*$/iy;
   rest.lastIndex = at;
   return { ids, whole: rest.test(line) };
@@ -90,7 +95,7 @@ export function fromPubmed(uid: string, d: Json): LibReference {
   const doi = str(ids.find((x) => str(x.idtype) === 'doi')?.value);
   const year = /\b(\d{4})\b/.exec(str(d.pubdate) || str(d.epubdate))?.[1] ?? '';
   // (a group's name, PubMed's CollectiveName, stays as it is: "ATLAS Collaboration CERN" is no one's initials)
-  const authors = (arr(d.authors) as Json[]).map((a) => (str(a.authtype) === 'CollectiveName' ? str(a.name).trim() : pubmedAuthor(str(a.name)))).filter(Boolean);
+  const authors = (arr(d.authors) as Json[]).map((a) => (str(a.authtype) === 'CollectiveName' ? groupAuthor(str(a.name)) : pubmedAuthor(str(a.name)))).filter(Boolean);
   const title = plainTitle(str(d.title)).replace(/\.$/, '');
   const r = cleanLibRef({ ...cleanRef({ type: 'article', authors, title, journal: plainTitle(str(d.source)), year, volume: str(d.volume), issue: str(d.issue), pages: str(d.pages), doi }), pmid: uid });
   return r;
@@ -149,14 +154,15 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
   const type = ZOTERO_TYPES[str(d.itemType)] ?? 'misc';
   const named = (...kinds: string[]) => (arr(d.creators) as Json[])
     .filter((c) => kinds.includes(str(c.creatorType)))
-    .map((c) => (str(c.lastName) ? `${str(c.lastName)}, ${str(c.firstName)}`.replace(/,\s*$/, '') : str(c.name)))
+    .map((c) => (str(c.lastName) ? `${str(c.lastName)}, ${str(c.firstName)}`.replace(/,\s*$/, '') : groupAuthor(str(c.name))))
     .filter(Boolean);
   // (who made it, by the name Zotero has for that in each type of item; a chapter's editors didn't write it:
   // they, then its contributors, stand in only when it names no author)
   const authors = [named('author', 'inventor', 'programmer', 'presenter', 'artist', 'director', 'performer', 'podcaster', 'interviewee', 'cartographer', 'sponsor', ''), named('editor'), named('contributor')].find((l) => l.length) ?? [];
   const year = /\b(\d{4})\b/.exec(str(d.date))?.[1] ?? '';
   const journal = type === 'chapter' ? str(d.bookTitle)
-    : str(d.journalAbbreviation) || str(d.publicationTitle) || str(d.proceedingsTitle) || str(d.encyclopediaTitle) || str(d.dictionaryTitle) || str(d.blogTitle) || str(d.websiteTitle);
+    : str(d.journalAbbreviation) || str(d.publicationTitle) || str(d.proceedingsTitle) || str(d.encyclopediaTitle) || str(d.dictionaryTitle) || str(d.blogTitle) || str(d.websiteTitle)
+      || str(d.forumTitle) || str(d.programTitle) || str(d.code) || str(d.reporter);
   const base = cleanRef({
     id: known?.id, type, authors, title: plainTitle(str(d.title)), journal: plainTitle(journal), year,
     volume: str(d.volume), issue: str(d.issue), pages: str(d.pages), doi: str(d.DOI) || (/\bDOI:\s*(\S+)/i.exec(str(d.extra))?.[1] ?? ''),
