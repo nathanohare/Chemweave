@@ -249,10 +249,10 @@ export class SheetFormatting {
     this.add(ruleOf(got, l, ranges), 'Highlight Cells', ranges);
   }
 
-  /** What is wrong with a rule's formula, when it can't be read. */
-  private problem(rule: CfRule): string | null {
+  /** What is wrong with a rule's formula, when it can't be read (`change`: a rule there already is being changed). */
+  private problem(rule: CfRule, change = false): string | null {
     const p = rule.kind === 'formula' ? this.sheet.wb.formulaProblem(rule.formula) : null;
-    return p === null ? null : `The rule wasn't made: its formula can't be read (${p}).`;
+    return p === null ? null : `The rule wasn't ${change ? 'changed' : 'made'}: its formula can't be read (${p}).`;
   }
 
   private async topBottom(bottom: boolean, percent: boolean): Promise<void> {
@@ -452,7 +452,7 @@ export class SheetFormatting {
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
     const rule = build(got, ranges);
-    const bad = this.problem(rule);
+    const bad = this.problem(rule, !!existing);
     if (bad) { this.host.flash(bad, 6000); return; }
     const stop = got.stop === 'true';
     this.host.edit(existing ? 'Change Rule' : 'New Rule', (s) => {

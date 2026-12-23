@@ -1014,16 +1014,21 @@ export class Sheet {
       if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
     }
     const text = input.startsWith('=') ? normalizeFormula(input, this.wb.nameCase()) : input;
-    const typed = readTyped(text);
-    if (typed.format && !this.styleAt(row, col)?.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: typed.format });
-    this.setCell(row, col, { input: text || undefined, style, link: old?.link });
+    this.setCell(row, col, { input: text || undefined, style: this.typedLook(row, col, text, style), link: old?.link });
+  }
+
+  /** The look `style` of a cell with the number format its typing suggests (12.5% a percentage, 2026-12-22 a date), where it has none of its own. */
+  private typedLook(row: number, col: number, text: string, style: CellStyle | undefined): CellStyle | undefined {
+    const { format } = readTyped(text);
+    return format && !this.styleAt(row, col)?.numFmt ? patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: format }) : style;
   }
 
   /**
    * Text from another program put in a cell (by Paste Special too) is read as typing is: kept as
    * text in a cell formatted as Text, and a number with a unit converted to the unit the cell
-   * shows (from its column or row too) or kept as text when it can't be (unitEntry). Returns what
-   * the cell is to hold, and its look `style` with the format that suggests.
+   * shows (from its column or row too) or kept as text when it can't be (unitEntry); a date, a
+   * time, a percentage or a number with a unit shows as one. Returns what the cell is to hold,
+   * and its look `style` with the format that suggests.
    */
   foreignEntry(row: number, col: number, input: string, style: CellStyle | undefined): { input: string; style: CellStyle | undefined } {
     if (!input) return { input, style };
@@ -1033,9 +1038,12 @@ export class Sheet {
       style = patchStyleWith(style ?? this.baseStyle(row, col), { wrap: true });
     }
     if (asText) return { input: input.startsWith("'") ? input : `'${input}`, style };
-    if (!UNIT_START.test(input)) return { input, style };
-    const unit = this.unitEntryAt(row, col, input);
-    return { input: unit.input, style: unit.numFmt ? patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt }) : style };
+    if (UNIT_START.test(input)) {
+      const unit = this.unitEntryAt(row, col, input);
+      input = unit.input;
+      if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
+    }
+    return { input, style: this.typedLook(row, col, input, style) };
   }
 
   /** The heading searches of the edit in progress, by column (`headerUnit`; large pastes ask once per column, not once per cell). */
