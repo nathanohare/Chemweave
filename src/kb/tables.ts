@@ -152,7 +152,7 @@ export const SHIFT_TOLERANCE = { '1H': 0.05, '13C': 0.5 } as const;
 /** A number typed alone in the search box ("2.17", "2.17 ppm", "δ 77.2"), or null. */
 export function searchedShift(q: string): number | null {
   // (a typographic minus, "−0.05", is a minus, as in cellNumbers)
-  const m = /^\s*(?:δ|delta)?\s*([-−]?\d+(?:\.\d+)?)\s*(?:ppm)?\s*$/i.exec(q);
+  const m = /^\s*(?:δ|delta)?\s*([-−]?\d+(?:\.\d+)?)\s*(?:ppm)?\s*$/i.exec(inFull(q));
   return m ? Number(m[1].replace('−', '-')) : null;
 }
 
@@ -163,12 +163,15 @@ const NUMBERS = /([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³�
 const WHOLE_NUMBER = /^([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+)|\s+[eE]([-−+]\d+))?$/;
 
 /**
- * A cell's text with its numbers written in full: ".5" as "0.5", and an en dash typed as the minus of a number the cell
- * begins with ("–0.5") as a minus. A dash further on is a range's.
+ * A cell's text with its numbers written in full: ".5" as "0.5" (a point after a digit, a letter or another point is not
+ * a number's first), and an en dash typed as a minus as one: at the start of the cell, or after a sign, a bracket, a comma,
+ * a word or a range's own dash ("–78 to –70", "–1.2 – –0.5"). One after a number is a range's. The hyphens that don't
+ * break a line, or are as wide as a digit, count as a plain one.
  */
 const inFull = (t: string): string => t
-  .replace(/(^|[\s(<>~≤≥≈,;])([-−–]?)\.(?=\d)/g, (_, before: string, minus: string) => `${before}${minus}0.`)
-  .replace(/^(\s*(?:[<>~≤≥≈]\s*)?\(?)–(?=\d)/, '$1−');
+  .replace(/[‐‑‒]/g, '-')
+  .replace(/(^|[^\d.\p{L}])\.(?=\d)/gu, (_, before: string) => `${before}0.`)
+  .replace(/(^|[(\[,;<>~≤≥≈±=–]|\p{L}\.?)(\s*)–(?=\d)/gu, '$1$2−');
 
 /** Every number in a cell: "3.76, 1.85" or "7.09 (m), 2.08 (quint)" give each shift. */
 export function cellNumbers(c: Cell): number[] {

@@ -38,7 +38,7 @@ import { ISOTOPE_FUNCTIONS } from '../sheet/isotopes';
 import { CHEM_FUNCTIONS } from '../sheet/fn-chem';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type TextRun, looksOf, lookOver, runsFrom, runsOf } from '../sheet/rich-text';
-import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, structureHeight } from '../sheet/layout';
+import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, MAX_LINE_PX, structureHeight } from '../sheet/layout';
 import { structurePrint } from '../sheet/structure-doc';
 import type { Contents } from '../model';
 import { sameMolecule } from './same-molecule';
@@ -177,8 +177,6 @@ const widthFromPx = (px: number) => {
   const chars = Math.trunc((Math.max(0, px - 5) / 7) * 100 + 0.5) / 100;
   return Math.trunc(((chars * 7 + 5) / 7) * 256) / 256;
 };
-/** The widest column, in characters, as Excel has it; a file's number past it, or none ("wide"), is from a damaged file. */
-const MAX_COL_CHARS = 255;
 export const pxFromWidth = (w: number) => Math.trunc(((256 * w + Math.trunc(128 / 7)) / 256) * 7);
 /** Row heights: points in the file, pixels here. */
 const ptFromPx = (px: number) => Math.round(px * 0.75 * 100) / 100;
@@ -2867,19 +2865,21 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       const listed = new Set<number>();
       const fitted = new Map<number, number>();
       const rowPts = new Map<number, number>();
-      let defW = fmtPr?.getAttribute('defaultColWidth') ? pxFromWidth(Math.min(Number(fmtPr.getAttribute('defaultColWidth')), MAX_COL_CHARS))
+      let defW = fmtPr?.getAttribute('defaultColWidth') ? pxFromWidth(Number(fmtPr.getAttribute('defaultColWidth')))
         // a base width in digits, with padding and gridline, rounded up to 8 pixels (18.3.1.81)
         : fmtPr?.getAttribute('baseColWidth') ? Math.ceil((Number(fmtPr.getAttribute('baseColWidth')) * 7 + 5) / 8) * 8 : DEFAULT_COL_W;
       // other programs' standard widths, a few pixels either way, are the standard width here
       // (a standard width of 0 would leave columns that can't be shown)
       if (Math.abs(defW - DEFAULT_COL_W) <= 3 || !(defW > 0)) defW = DEFAULT_COL_W;
+      defW = Math.min(defW, MAX_LINE_PX);
       const widthSet = new Set<number>();
       // (Excel's ranges don't overlap: a damaged file's are read only so far)
       let colBudget = 4 * MAX_COLS;
       for (const col of kids(kid(ws, 'cols'), 'col')) {
         // (columns count from 1: a damaged range that begins before that begins at the first)
         const min = Math.max(1, Math.trunc(Number(col.getAttribute('min')))) - 1, max = Math.min(Math.trunc(Number(col.getAttribute('max'))) - 1, MAX_COLS - 1);
-        const said = Number(col.getAttribute('width') ?? NaN), w = Number.isNaN(said) ? null : Math.min(said, MAX_COL_CHARS);
+        // (one that is no number, "wide" or nothing at all, is from a damaged file: the usual width)
+        const said = col.getAttribute('width')?.trim(), w = said && !Number.isNaN(Number(said)) ? Number(said) : null;
         const hidden = isOn(col.getAttribute('hidden'));
         const st = col.getAttribute('style') ? xfs[Number(col.getAttribute('style'))] : undefined;
         // every column of the range, to the end of the sheet too (hidden columns right of a table stay hidden)
@@ -2887,7 +2887,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (last >= min) colBudget -= last - min + 1;
         for (let c = min; c <= last; c++) {
           if (w !== null) {
-            const px = pxFromWidth(w);
+            const px = Math.min(pxFromWidth(w), MAX_LINE_PX);
             // (dragged shut in Excel, a width of 0: hidden, of the usual width once shown again)
             if (px <= 0) s.setColHidden(c, true);
             else {
@@ -2928,10 +2928,11 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         rowNo = at;
         const r = rowNo;
         if (row.hasAttribute('ht')) {
-          const ht = Number(row.getAttribute('ht'));
+          // (a height that is no number, or past any there can be, is from a damaged file)
+          const ht = Math.min(Number(row.getAttribute('ht')?.trim() || NaN), ptFromPx(MAX_LINE_PX));
           // (dragged shut in Excel, a height of 0: hidden, of the usual height once shown again)
           if (Number.isFinite(ht) && pxFromPt(ht) <= 0) s.setRowHidden(r, true);
-          else if (isOn(row.getAttribute('customHeight'))) s.setRowHeight(r, pxFromPt(ht));
+          else if (Number.isFinite(ht) && isOn(row.getAttribute('customHeight'))) s.setRowHeight(r, pxFromPt(ht));
           // a height Excel fitted the row to (wrapped text, a bigger font): shown as Excel shows it
           else if (Number.isFinite(ht) && Math.abs(ht - rowPt) > 0.01) fitted.set(r, pxFromPt(ht));
           // (the height in points as written, to write back)

@@ -331,6 +331,8 @@ class Reader {
   private named = new Map<string, number | null>();
   /** What each 3-D reference's block holds over all its sheets, by its sheet part and cells. */
   private spans = new Map<string, number>();
+  /** The sheets each sheet part names. */
+  private sheetLists = new Map<string, Sheet[]>();
   /** How many sheets' blocks `spans` was added up from. */
   private spanned = 0;
   /** `most`: how many of them it adds up. */
@@ -415,9 +417,13 @@ class Reader {
 
   /** The sheets a reference's sheet part names: one, or each of a 3-D reference's ('Jan:Mar'!B2) from first to last. */
   private sheetsOf(name: string): Sheet[] {
-    const one = this.book.sheetNamed(name);
-    if (one) return [one];
-    return this.book.sheetsSpanned(name);
+    // (each found once: thousands of formulas can name the same thousands of sheets)
+    let got = this.sheetLists.get(name);
+    if (!got) {
+      const one = this.book.sheetNamed(name);
+      this.sheetLists.set(name, (got = one ? [one] : this.book.sheetsSpanned(name)));
+    }
+    return got;
   }
 
   private one(sheet: Sheet, r: RefToken, keptIn?: (s: Sheet, r1: number, c1: number, r2: number, c2: number) => void): number {

@@ -8,9 +8,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
 import { readXls } from '../src/io/xls';
 import { readXlsx } from '../src/io/xlsx';
+import { lengthPx } from '../src/io/ods';
 import { writeCfb } from '../src/io/cfb';
 import { fileValues, keepFileValues } from '../src/io/xlsx-cached';
-import { cellNumbers, sortRows, tableTsv, type KbTable } from '../src/kb/tables';
+import { cellNumbers, cellShiftRanges, searchedShift, sortRows, tableTsv, type KbTable } from '../src/kb/tables';
 import { tokenize } from '../src/sheet/formula';
 import { keyOf } from '../src/sheet/refs';
 import { Sheet, Workbook } from '../src/sheet/workbook';
@@ -63,29 +64,41 @@ it('reads the column widths of an old Excel file only so far when its records ov
 });
 
 describe('Column widths in an Excel file', () => {
-  const open = async (cols: string, format = '') => {
+  const open = async (cols: string, format = '', row = '') => {
     const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', rels = 'http://schemas.openxmlformats.org/package/2006/relationships', of = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
     return (await readXlsx(zipSync({
       '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'),
       '_rels/.rels': strToU8(`<Relationships xmlns="${rels}"><Relationship Id="rId1" Type="${of}/officeDocument" Target="xl/workbook.xml"/></Relationships>`),
       'xl/workbook.xml': strToU8(`<workbook xmlns="${main}" xmlns:r="${of}"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>`),
       'xl/_rels/workbook.xml.rels': strToU8(`<Relationships xmlns="${rels}"><Relationship Id="rId1" Type="${of}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`),
-      'xl/worksheets/sheet1.xml': strToU8(`<worksheet xmlns="${main}">${format}<cols>${cols}</cols><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>`),
+      'xl/worksheets/sheet1.xml': strToU8(`<worksheet xmlns="${main}">${format}<cols>${cols}</cols><sheetData><row r="1"${row}><c r="A1"><v>1</v></c><c r="E1"><v>1</v></c></row></sheetData></worksheet>`),
     }))).book.sheet;
   };
 
-  it('that are no numbers are left as the usual width, and ones past Excel\'s 255 characters are 255', async () => {
+  it('that are no numbers are left as the usual width, and ones far too large are limited', async () => {
     const s = await open('<col min="1" max="1" width="wide" customWidth="1"/><col min="2" max="2" width="1e999" customWidth="1"/><col min="3" max="3" width="255" customWidth="1"/><col min="4" max="4" width="20" customWidth="1"/>');
     expect(s.colWidths.has(0)).toBe(false);
     expect(s.hiddenCols.has(0)).toBe(false);
-    expect(s.colWidths.get(1)).toBe(s.colWidths.get(2));
-    expect(Number.isFinite(s.colWidths.get(1))).toBe(true);
+    expect(s.colWidths.get(1)).toBe(10_000);
+    expect(s.colWidths.get(2)).toBeLessThan(2000);
+    expect((await open('<col min="1" max="1" width="" customWidth="1"/>')).hiddenCols.has(0)).toBe(false);
     expect(s.colWidths.get(3)).toBeGreaterThan(100);
   });
 
-  it('are finite when the usual width of the sheet is not', async () => {
-    const s = await open('<col min="1" max="1" width="20" customWidth="1"/>', '<sheetFormatPr defaultColWidth="1e999" defaultRowHeight="15"/>');
-    expect([...s.colWidths.values()].every(Number.isFinite)).toBe(true);
+  it.each(['defaultColWidth', 'baseColWidth'])('are finite when the usual width of the sheet is not (%s)', async (name) => {
+    const s = await open('<col min="1" max="1" width="20" customWidth="1"/>', `<sheetFormatPr ${name}="1e999" defaultRowHeight="15"/>`);
+    expect(s.colWidths.get(4)).toBe(10_000);
+  });
+
+  it('and row heights that are no numbers are left as usual', async () => {
+    expect((await open('', '', ' ht="tall" customHeight="1"')).rowHeights.has(0)).toBe(false);
+    expect((await open('', '', ' ht="1e999" customHeight="1"')).rowHeights.get(0)).toBe(10_000);
+    expect((await open('', '', ' ht="30" customHeight="1"')).rowHeights.get(0)).toBe(40);
+  });
+
+  it('of an OpenDocument file are limited too', () => {
+    expect(lengthPx('99999cm')).toBe(10_000);
+    expect(lengthPx('1in')).toBe(96);
   });
 });
 
@@ -158,7 +171,10 @@ describe('A table of values', () => {
   });
 
   it('sorts by the same numbers', () => {
-    expect(['–0.5', '−.5', '.25', '< .5', '3–4'].map((c) => cellNumbers(c)[0])).toEqual([-0.5, -0.5, 0.25, 0.5, 3]);
+    expect(['–0.5', '−.5', '.25', '< .5', '3–4', '‑0.5'].map((c) => cellNumbers(c)[0])).toEqual([-0.5, -0.5, 0.25, 0.5, 3, -0.5]);
+    expect(['–0.5, –0.7', '–78 to –70', '–1.2 – –.5', '0.3–.5', '1–2', '±.5'].map(cellNumbers)).toEqual([[-0.5, -0.7], [-78, -70], [-1.2, -0.5], [0.3, 0.5], [1, 2], [0.5]]);
+    expect(cellShiftRanges('7.40–.28')).toEqual([[0.28, 7.4]]);
+    expect(searchedShift('–.05')).toBe(-0.05);
     const { rows, columns } = t(['.7', '2', '–3']);
     expect(sortRows(rows.map((row) => ({ row })), columns[0], false).map((m) => m.row.n)).toEqual(['–3', '.7', '2']);
   });
@@ -179,10 +195,17 @@ describe('Insert Data beside merged cells', () => {
   };
 
   it.each([true, false])('is refused, with nothing changed, when a merged block reaches over the new column (a table: %s)', (table) => {
-    const { s, flash } = inserted({ r1: 0, c1: 0, r2: 0, c2: 1 }, table);
+    const at = table ? 0 : 1, { s, flash } = inserted({ r1: at, c1: 0, r2: at, c2: 1 }, table);
     expect(flash).toHaveBeenCalledWith(expect.stringContaining('Unmerge it'), 8000);
-    expect(s.merges).toEqual([{ r1: 0, c1: 0, r2: 0, c2: 1 }]);
+    expect(s.merges).toEqual([{ r1: at, c1: 0, r2: at, c2: 1 }]);
     expect(s.cell(1, 1)?.input).toBeUndefined();
+  });
+
+  it('takes a title merged over this column and the next for no heading of its own', () => {
+    const { s, flash } = inserted({ r1: 0, c1: 0, r2: 0, c2: 2 }, false);
+    expect(flash).not.toHaveBeenCalledWith(expect.stringContaining('Unmerge'), 8000);
+    expect([0, 1, 2].map((r) => s.value(r, 1) ?? null)).toEqual([null, 'C2H6O', 'C2H6O']);
+    expect(s.merges).toEqual([{ r1: 0, c1: 0, r2: 0, c2: 2 }]);
   });
 
   it('puts in a column of its own beside a merged block that begins in the next column, table or not', () => {
