@@ -4579,7 +4579,8 @@ function moveCdObject(e: Element, map: (x: number, y: number) => [number, number
   for (const name of CD_POSITION_ATTRS) {
     const v = e.getAttribute(name);
     if (v === null) continue;
-    const n = nums(v);
+    // (from where it was read, as in shift)
+    const n = nums(v).map((x) => nearPlace(x));
     if (name.endsWith('3D')) {
       const out = n.map((x) => x);
       for (let i = 0; i + 1 < n.length; i += 3) [out[i], out[i + 1]] = map(n[i], n[i + 1]);
