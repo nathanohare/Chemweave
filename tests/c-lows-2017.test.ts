@@ -116,6 +116,11 @@ describe('pinBH and its like', () => {
     for (const label of ['pinBCl', 'pinBOH', 'pinBMe']) expect([rings(label, 0), rings(label, 1)], label).toEqual([1, 1]);
     // (a borate has four bonds, its charge written after)
     for (const label of ['pinBMe2-', 'pinB(OMe)2-', 'pinBH2-']) expect(rings(label, 0), label).toBe(1);
+    // the charge after a halogen or an OH is the borate's too, and a second diol's boron has both rings: pinBpin− is B(pin)2−
+    for (const [label, count] of [['pinBF2-', 1], ['pinBCl2-', 1], ['catBF2-', 2], ['pinBMeF-', 1], ['pinB(Me)OH-', 1], ['pinBpin-', 2], ['catBcat-', 4], ['pinBcat-', 3]] as const) {
+      expect(rings(label, 0), label).toBe(count);
+      expect(atomLabelGraph({ label } as Atom, 0)!.atoms.filter((a) => a.charge).map((a) => [a.z, a.charge]), label).toEqual([[5, -1]]);
+    }
     // (its two ends, not closed on anything but boron)
     expect(rings('pinH2', 0)).toBe(0);
   });
