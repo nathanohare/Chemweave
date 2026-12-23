@@ -14,7 +14,8 @@ import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import { parseUserTable, tableTsv } from '../src/kb/tables';
 import { applyAdvancedFilter, pasteSpecial } from '../src/sheet/data-tools';
 import { clearOutline, group } from '../src/sheet/outline';
-import { type Range } from '../src/sheet/refs';
+import { transposeFormula } from '../src/sheet/formula';
+import { cellName, type Range } from '../src/sheet/refs';
 import { newValidation, validationAt } from '../src/sheet/validation';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { sizeLines } from '../src/ui/sheet-lines';
@@ -164,6 +165,34 @@ describe('A drawing window left open while its cell goes', () => {
     p.wb.redo();
     p.done('O');
     expect([p.at(2, 1), p.at(3, 1)]).toEqual([undefined, 'O']);
+  });
+});
+
+describe('Places that go round the sheet, and cells put in', () => {
+  it('a rule turned on its side far past the last column goes round as often as it takes', () => {
+    // (40,000 rows up are 40,000 columns to the left once turned: three times round the 16,384 columns)
+    expect(transposeFormula('=A1', { row: 40_000, col: 0 }, { row: 0, col: 0 }, true)).toBe(`=${cellName(0, 3 * 16_384 - 40_000)}`);
+  });
+
+  it('a drawing window opened on a cell in a new row finds it again after Undo and Redo', () => {
+    const wb = new Workbook(), s = wb.sheet;
+    wb.edit('t', () => s.setInput(5, 0, 'x'));
+    wb.edit('Insert', () => s.insertRows(2, 2));
+    const place = s.follow(3, 1);
+    wb.undo();
+    expect(place.at).toBeNull();
+    wb.redo();
+    expect(place.at).toEqual({ row: 3, col: 1 });
+    place.stop();
+  });
+
+  it('one cell written as a block, picked by an array of one value, stays a reference', () => {
+    const wb = new Workbook(), s = wb.sheet;
+    const at = (f: string) => { wb.edit('t', () => s.setInput(8, 4, f)); return s.value(8, 4); };
+    wb.edit('t', () => ['1', '2', '3'].forEach((v, r) => { s.setInput(r, 0, v); s.setInput(r, 1, `${Number(v) * 10}`); }));
+    for (const f of ['IF(SEQUENCE(1)=1,B1:B1)', 'CHOOSE(SEQUENCE(1),B1:B1)', 'IFS(SEQUENCE(1)=1,B1:B1)', 'SWITCH(SEQUENCE(1),1,B1:B1)']) {
+      expect([at(`=SUMIF(A1:A3,">1",${f})`), at(`=COLUMN(${f})`), at(`=COUNTIF(${f},10)`), at(`=SUBTOTAL(9,${f})`)], f).toEqual([50, 2, 1, 10]);
+    }
   });
 });
 

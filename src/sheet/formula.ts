@@ -431,6 +431,9 @@ export function shiftRef(r: RefToken, dr: number, dc: number): RefToken {
 /** Has a reference a part with no $ (whole columns have no rows)? */
 export const isRelativeRef = (r: RefToken): boolean => !r.broken && [r.a, r.b].some((c) => !!c && (!c.absCol || (r.kind !== 'cols' && !c.absRow)));
 
+/** A row or column number gone round the sheet's edges, as often as it takes (a row is far past the last column). */
+const roundEdge = (n: number, size: number): number => ((n % size) + size) % size;
+
 /**
  * A defined name's reference as the cell at (row, col) reads it. A name's references are kept as an .xlsx file has them, as
  * cell A1 reads them: the parts with no $ count from the cell using the name, and go round the sheet's edges as in Excel
@@ -438,11 +441,10 @@ export const isRelativeRef = (r: RefToken): boolean => !r.broken && [r.a, r.b].s
  */
 export function nameRefAt(r: RefToken, row: number, col: number): RefToken {
   if (r.broken || (!row && !col)) return r;
-  const round = (n: number, size: number) => ((n % size) + size) % size;
   const move = (c: CellRef): CellRef => ({
     ...c,
-    row: c.absRow || r.kind === 'cols' ? c.row : round(c.row + row, MAX_ROWS),
-    col: c.absCol ? c.col : round(c.col + col, MAX_COLS),
+    row: c.absRow || r.kind === 'cols' ? c.row : roundEdge(c.row + row, MAX_ROWS),
+    col: c.absCol ? c.col : roundEdge(c.col + col, MAX_COLS),
   });
   return { ...r, a: move(r.a), ...(r.b ? { b: move(r.b) } : {}) };
 }
@@ -462,7 +464,7 @@ export function transposeFormula(text: string, from: { row: number; col: number 
       let row: number, col: number;
       if (!c.absRow && !c.absCol && !wholeCol) { row = to.row + (c.col - from.col); col = to.col + (c.row - from.row); }
       else { row = c.absRow || wholeCol ? c.row : c.row + to.row - from.row; col = c.absCol ? c.col : c.col + to.col - from.col; }
-      if (round) { row = (row + MAX_ROWS) % MAX_ROWS; col = (col + MAX_COLS) % MAX_COLS; }
+      if (round) { row = roundEdge(row, MAX_ROWS); col = roundEdge(col, MAX_COLS); }
       if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return null;
       return { ...c, row, col };
     };
