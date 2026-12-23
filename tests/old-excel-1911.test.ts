@@ -122,9 +122,9 @@ describe('A sheet found by its name', () => {
   });
 
   it('is not looked for through every sheet each time', () => {
-    const wb = new Workbook(Array.from({ length: 500 }, (_, i) => `S${i}`)), find = vi.spyOn(wb.sheets, 'findIndex');
+    const wb = new Workbook(Array.from({ length: 500 }, (_, i) => `S${i}`)), looks = [vi.spyOn(wb.sheets, 'findIndex'), vi.spyOn(wb.sheets, 'find')];
     for (let k = 0; k < 100; k++) expect(wb.sheetNamed('S499')).toBe(wb.sheets[499]);
-    expect(find.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(looks[0].mock.calls.length + looks[1].mock.calls.length).toBeLessThanOrEqual(1);
     expect(wb.sheetNamed('none')).toBeUndefined();
   });
 });
