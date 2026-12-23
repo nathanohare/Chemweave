@@ -173,6 +173,8 @@ export function editKind(spans: readonly SourceSpan[], start: number, end: numbe
   if (before && writable(before.src) && lineOk(before.src)) return { kind: 'field', src: before.src };
   const sentenceStart = !before && at > 0 && /\s/.test(text[at - 1] ?? '') && text[at - 1] !== '\n';
   if (after && !sentenceStart && writable(after.src) && lineOk(after.src)) return { kind: 'field', src: after.src };
+  // (a new paragraph right after a mention or a citation in the middle of a field that holds one: the field can't be split by the person's own text)
+  if (after && !lineOk(after.src) && writable(after.src) && spans.some((s) => s.src === after.src && s.end < at && !text.slice(s.end, at).includes('\n'))) return { kind: 'locked', src: after.src };
   return { kind: 'custom', at };
 }
 

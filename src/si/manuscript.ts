@@ -182,18 +182,27 @@ const HEADING_STYLE = /^(?:heading\s*\d|title|subtitle|toc\s*\d|tocheading|capti
 /** Where typed compound numbers are not looked for: paragraphs in heading styles, and the text from the references on. */
 export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone }
 
+/** A typed compound number: where it starts, its digits end and its letters end in the text its runs give (textRead), its number and the letters after it, and whether it is deleted (one that isn't can have deleted text in it, which is no part of it). */
+interface TypedId { at: number; digits: number; end: number; num: string; letters: string; del: boolean }
+
+/** The text of some runs, a field as one character and those `gone` left out, and where each run starts in it. */
+function textRead(runs: readonly TextRun[], gone?: Gone): { full: string; starts: number[] } {
+  const starts: number[] = [];
+  let full = '';
+  for (const r of runs) { starts.push(full.length); if (!gone?.(r)) full += r.obj !== undefined ? OBJECT_CHAR : r.text; }
+  return { full, starts };
+}
+
 /**
- * Bold runs' compound numbers: each match with where it is in its run list. Left alone, since
+ * Bold text's compound numbers: each match with where it is in the text. Left alone, since
  * they are not compounds: numbers after "Table", "entry"…; decimals and their parts ("2.1",
  * "1.5"); amounts ("3 h", "5 mol%"); a heading's number (a heading style, or "2. Results" at the
  * start of a paragraph); and everything from the references on (volumes, years).
  */
-function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): { run: number; start: number; end: number; num: string; letters: string }[] {
-  const out: { run: number; start: number; end: number; num: string; letters: string }[] = [];
+function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
+  const out: TypedId[] = [];
   // the whole text (a field is one character), to look round each number and to know its paragraph
-  const starts: number[] = [];
-  let full = '';
-  for (const r of runs) { starts.push(full.length); if (!scope.gone?.(r)) full += r.obj !== undefined ? OBJECT_CHAR : r.text; }
+  const { starts, full } = textRead(runs, scope.gone);
   // where the references start: their heading, or the bibliography itself
   let stop = full.length;
   let at = 0;
@@ -203,11 +212,25 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): { run: numb
   }
   if (scope.stopAt) runs.forEach((r, i) => { if (r.obj !== undefined && !scope.gone?.(r) && scope.stopAt!(r.obj) && starts[i] < stop) stop = starts[i]; });
   const paraAt = (k: number): number => { let n = 0; for (let j = full.indexOf('\n'); j >= 0 && j < k; j = full.indexOf('\n', j + 1)) n++; return n; };
+  // the bold text, runs side by side as one (a letter or prime typed with Track Changes on, or in another color, is a run of its
+  // own), and deleted text apart, as it is no part of a number that stays (lettersAfter)
+  const original = isOriginal(scope.gone);
+  type Bold = { text: string; places: number[]; del: boolean };
+  const bold: Bold[] = [];
+  let live: Bold | null = null, cut: Bold | null = null;
   runs.forEach((r, i) => {
-    if (!r.bold || r.obj !== undefined || r.sup || r.sub || scope.gone?.(r)) return;
-    if (starts[i] >= stop) return;
-    for (const m of r.text.matchAll(ID_TOKEN)) {
-      const a = starts[i] + m.index!, b = a + m[0].length;
+    if (!r.text || scope.gone?.(r)) return;
+    const del = !original && deleted(r), reads = !!r.bold && r.obj === undefined && !r.sup && !r.sub;
+    if (!del) cut = null;
+    if (!reads) { cut = null; if (!del) live = null; return; }
+    let to: Bold | null = del ? cut : live;
+    if (!to) { to = { text: '', places: [], del }; bold.push(to); if (del) cut = to; else live = to; }
+    to.text += r.text;
+    for (let k = 0; k < r.text.length; k++) to.places.push(starts[i] + k);
+  });
+  for (const { text, places, del } of bold) {
+    for (const m of text.matchAll(ID_TOKEN)) {
+      const a = places[m.index!], b = places[m.index! + m[0].length - 1] + 1;
       // (a run may go on past the references' heading: one bold run over several paragraphs)
       if (a >= stop) break;
       const before = full.slice(Math.max(0, a - 48), a).replace(new RegExp(OBJECT_CHAR, 'g'), ' ');
@@ -221,10 +244,12 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): { run: numb
       const lineStart = full.lastIndexOf('\n', a - 1) + 1;
       if (!full.slice(lineStart, a).trim() && /^[.)]\s+\p{Lu}/u.test(after)) continue;
       if (scope.paras && HEADING_STYLE.test(scope.paras[paraAt(a)]?.style ?? '')) continue;
-      out.push({ run: i, start: m.index!, end: m.index! + m[0].length, num: m[1], letters: m[2] });
+      out.push({ at: a, digits: places[m.index! + m[1].length - 1] + 1, end: b, num: m[1], letters: m[2], del });
     }
-  });
-  return out;
+  }
+  // (in order, without a deleted number in the middle of one that stays)
+  let past = 0;
+  return out.sort((x, y) => x.at - y.at).filter((x) => { const apart = x.at >= past; if (apart) past = x.end; return apart; });
 }
 
 /** A compound mention: its ID as printed here, and the SI compound it is ('' when none). */
@@ -350,7 +375,8 @@ export function linkTypedIds(t: DocText, view: SiView, gone?: Gone): { t: DocTex
   };
   const scope: TypedScope = { gone, paras: (gone ? withoutGone(t, gone) : t).paras, stopAt: (obj) => objects[obj]?.kind === 'bib' };
   const convert = (runs: TextRun[], top = false): TextRun[] => {
-    const found = typedIds(runs, top ? scope : { gone });
+    const found = typedIds(runs, top ? scope : { gone }), { starts } = textRead(runs, gone), original = isOriginal(gone);
+    let next = 0;
     const out: TextRun[] = [];
     runs.forEach((r, i) => {
       if (r.obj !== undefined && !gone?.(r) && objects[r.obj]?.kind === 'table') {
@@ -366,11 +392,19 @@ export function linkTypedIds(t: DocText, view: SiView, gone?: Gone): { t: DocTex
         out.push(r);
         return;
       }
-      const here = found.filter((x) => x.run === i);
-      if (!here.length) { out.push(r); return; }
+      // (a number can go on in the next run: its field is where it starts, its letters stay in the runs they are in)
+      const s = starts[i], e = s + r.text.length, del = !original && deleted(r);
+      if (gone?.(r) || r.obj !== undefined || !found[next] || found[next].at >= e) { out.push(r); return; }
       let pos = 0;
-      for (const x of here) {
-        if (x.start > pos) out.push({ ...r, text: r.text.slice(pos, x.start) });
+      for (; next < found.length && found[next].at < e; next++) {
+        const x = found[next], { digits } = x;
+        if (x.at < s) {
+          if (del && !x.del) break;
+          if (digits > s) pos = Math.min(digits, e) - s;
+          if (x.end > e) break;
+          continue;
+        }
+        if (x.at - s > pos) out.push({ ...r, text: r.text.slice(pos, x.at - s) });
         let seq = seqOf.get(x.num);
         const id = ++nextId;
         if (seq === undefined) {
@@ -381,10 +415,12 @@ export function linkTypedIds(t: DocText, view: SiView, gone?: Gone): { t: DocTex
         } else objects[id] = { kind: 'ref', target: seq };
         link(seq, x.letters);
         out.push({ ...r, text: OBJECT_CHAR, obj: id });
-        if (x.letters) out.push({ ...r, text: x.letters });
+        if (x.letters && digits < e) out.push({ ...r, text: r.text.slice(digits - s, x.end - s) });
         made++;
         typed.push(x.num + x.letters);
-        pos = x.end;
+        pos = Math.min(x.end, e) - s;
+        // (the rest of it is in the next run)
+        if (x.end > e) break;
       }
       if (pos < r.text.length) out.push({ ...r, text: r.text.slice(pos) });
     });

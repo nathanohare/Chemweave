@@ -4,7 +4,7 @@
 // each had been saved on its own. The text is made up here. No chemistry values.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { newDocument, type DocText } from '../src/document/document';
-import { applyToRaw, printedOf } from '../src/si/preview-edit';
+import { applyToRaw, editKind, printedOf } from '../src/si/preview-edit';
 import type { SourceSpan } from '../src/si/source-map';
 import { SiPreview } from '../src/ui/si-preview';
 import './doc-mode-harness';
@@ -67,6 +67,18 @@ describe('several edits in one save', () => {
     both(' @{c-1} @{c-2}', [(t) => [t.lastIndexOf(' '), t.lastIndexOf(' ') + 1, 'x'], cut('x')], ' @{c-1}@{c-2}'));
   it('text typed after a citation goes after it when a mention before was deleted with its words', () =>
     both('x@{c-1}y / z@cite{r-1}w', [cut('y / z'), put('Q', '[1]')], 'x@{c-1}@cite{r-1}Qw'));
+});
+
+describe('Enter right after a mention', () => {
+  it('in a caption, which holds one paragraph, is refused; at its end it starts text of the person\'s own', () => {
+    const src = 's:s-1|caption|table:t-1', { text, spans } = shownOf('x@{c-1}a and');
+    const of = (list: SourceSpan[]) => list.map((x) => ({ ...x, src }));
+    expect(editKind(of(spans), 3, 3, '\n', text)).toEqual({ kind: 'locked', src });
+    expect(editKind(of(spans), 3, 3, 'Q', text)).toEqual({ kind: 'field', src });
+    expect(editKind(spans, 3, 3, '\n', text)).toEqual({ kind: 'field', src: SRC });
+    const end = shownOf('x@{c-1}\nNext');
+    expect(editKind(of(end.spans), 3, 3, '\n', end.text)).toEqual({ kind: 'custom', at: 3 });
+  });
 });
 
 describe('deleting beside a paragraph that holds only a mention or a space', () => {
