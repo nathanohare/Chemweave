@@ -3,6 +3,7 @@
 // and describe what is in one. The app's own readers, writers and renderer do the work, so a file
 // made here is the same as one saved from the app.
 
+import { setStereoShown } from '../chem/stereo';
 import { sdTitle } from '../io/sd-text';
 import { Doc, isWedge, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
@@ -192,6 +193,11 @@ export async function drawingOfMany(inputs: { text: string; kind?: 'smiles' | 'n
   });
   // (one structure alone is a record; several are kept as one record each for the formats that hold many)
   return { name, doc, warnings, record: inputs.length === 1, ...(inputs.length > 1 ? { each } : {}) };
+}
+
+/** Show the R, S, E and Z labels of a drawing made here. */
+export function showStereo(d: Drawing): void {
+  for (const doc of [d.doc, ...(d.each ?? []).map((e) => e.doc)]) doc.bulk(() => setStereoShown(doc, doc.atoms.keys(), doc.bonds.keys(), true));
 }
 
 /** A structure read from SMILES or a name, put in a drawing: its points of attachment (from a substituent's name) drawn as wavy lines. Use inside bulk. */

@@ -311,7 +311,7 @@ import { LiveStereo } from './chem/live-stereo';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
-import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
+import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, setPageInput, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
 import { keymap, COMMAND_NAMES, nameNudges, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeepsUndo, fieldKeyHandler, fieldsSaved, fileKeyAction, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
@@ -326,7 +326,7 @@ import { pageSizeFields, pageSizeOf } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { isInk } from './design/ink';
 import { BuildHint } from './ui/build-hint';
-import { alkylSwatch, bondEndSwatch, chargeClearSwatch, chargeOutsideSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, measureOf, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
+import { alkylSwatch, bondEndSwatch, chargeClearSwatch, chargeOutsideSwatch, chargeSwatch, counterionSwatch, nudgePreview, stereoSwatch, cursorAidSwatch, measureOf, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
 import { AUTO_STEPS_DEFAULTS, markPieces, stepAnims, stepClicks, stepPieces, type AutoStepsOptions, type StepPiece } from './deck/auto-steps';
 import { UpdateUI } from './ui/update-ui';
 import { canUpdate, appVersion, portableInfo, STAGE, UPDATE_CHANNELS, type UpdateChannel } from './updates';
@@ -17832,6 +17832,7 @@ const PASTE_MODES: [StyleMode, string][] = [['drawing', 'Canvas'], ['slides', 'P
 
 /** Settings ▸ Structure Drawing: bond constraints, pointer aids, groups, chemical notation, stereochemistry, warnings and mechanism arrows. */
 async function drawingPreferences(): Promise<void> {
+  const stereoSample = (v: Record<string, string>) => stereoSwatch({ parens: v.stereoParens === 'true', size: Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, Number(v.stereoSize) || stereoLook.size)) }, doc.style);
   // (the file showing: its own answers are here too)
   const fileStyle = answersStyle(), fileOwn = fileStyle && (cleanAnswers(fileStyle.pasteAnswers) ?? {});
   const r = await ask('Structure Drawing', [
@@ -17900,9 +17901,10 @@ async function drawingPreferences(): Promise<void> {
     { name: 'axial', label: 'Axial chirality written as', value: axialStyle.helicity ? 'PM' : 'RaSa', short: true,
       options: [{ value: 'RaSa', label: 'Ra / Sa' }, { value: 'PM', label: 'P / M (helicity)' }],
       help: 'Labels on biaryls and allenes update immediately. Ra corresponds to M, and Sa to P.' },
-    { name: 'stereoParens', label: 'Stereo labels in parentheses', type: 'checkbox', value: String(stereoLook.parens),
+    { name: 'stereoParens', label: 'Stereo labels in parentheses', type: 'checkbox', value: String(stereoLook.parens), inline: (_, v) => stereoSample(v),
       help: 'On: (R), (S), (E), (Z). Off: R, S, E, Z. Applies to all automatic labels and those read from files, and drawings are saved that way. Labels typed by hand stay as typed.' },
     { name: 'stereoSize', label: 'Stereo label size', value: String(stereoLook.size), type: 'number', unit: '% of atom labels', min: STEREO_SIZE_MIN, max: STEREO_SIZE_MAX, step: 5,
+      inline: (_, v) => stereoSample(v),
       help: 'For stereo labels (and &1, or1 and abs marks) without a size of their own. Labels read from a file keep theirs: select them and change Label size in the Style panel.' },
     { name: 'unflagged', label: 'Wedges without a chiral flag mean', value: chiralPrefs.unflagged, short: true,
       options: [{ value: 'racemic', label: 'Racemic' }, { value: 'absolute', label: 'One enantiomer' }],
@@ -22892,6 +22894,7 @@ installScrollbarFade();
 // the wheel stops where the bars end, at the edge of the drawing, rather than going on for ever
 editor.scrollArea = scrollArea;
 // (a slide keeps the scrolling wheel, as PowerPoint; a canvas slide is a drawing)
+setPageInput(() => nudgePrefs, () => wheelPref);
 editor.wheelDoes = () => (ws.active.mode === 'slides' && !ws.active.deck?.current?.canvas ? 'scroll' : wheelPref);
 
 // ---------------------------------------------------------------- finding your way round (Settings ▸ Navigation)
@@ -23137,6 +23140,9 @@ async function canvasViewSettings(): Promise<void> {
     const h2 = document.createElement('h4');
     h2.className = 'ap-prev-sub';
     h2.textContent = 'Dot grid and outside tint';
+    const h3 = document.createElement('h4');
+    h3.className = 'ap-prev-sub';
+    h3.textContent = 'Nudge distances';
     wrap.append(
       h1,
       pageGridPreview(readLook(v)),
@@ -23148,6 +23154,8 @@ async function canvasViewSettings(): Promise<void> {
         tint: v.tint === 'true',
         tintStrength: v.tintStrength as OrientPrefs['tintStrength'],
       }, editor.dark),
+      h3,
+      nudgePreview(nudgeStep(v.nudgeSmall, nudgePrefs.small), nudgeStep(v.nudgeLarge, nudgePrefs.large), editor.dark),
     );
     return wrap;
   };
@@ -23202,10 +23210,12 @@ async function canvasViewSettings(): Promise<void> {
       help: 'F6 fits the drawing and Shift+F6 jumps to the selection regardless of whether the button is shown.' },
     { name: 'hInput', label: 'Mouse wheel and arrow keys', type: 'heading', value: '', sec: 'input' },
     { name: 'wheel', label: 'Mouse wheel', value: wheelPref, options: [
-      { value: 'scroll', label: macKeys('Scrolls (Ctrl+wheel zooms)') }, { value: 'zoom', label: macKeys('Zooms (Ctrl+wheel scrolls)') }],
-      help: 'On the Canvas, designs and canvas slides; other slides always scroll. With Zooms, scrolling up or down with two fingers on a trackpad zooms too. Shift+wheel scrolls sideways and a trackpad pinch zooms either way.' },
+      { value: 'scroll', label: macKeys('Scrolls (Ctrl+wheel zooms)') }, { value: 'zoom', label: macKeys('Zooms (Ctrl+wheel scrolls)') }, { value: 'zoom-all', label: macKeys('Zooms, in documents and spreadsheets too') }],
+      help: 'On the Canvas, designs and canvas slides, and with the last choice in documents and spreadsheets; other slides always scroll, and pages in Read Mode turn. With Zooms, scrolling up or down with two fingers on a trackpad zooms too. Shift+wheel scrolls sideways and a trackpad pinch zooms either way.' },
     { name: 'nudgeSmall', label: 'Nudge distance (arrow keys)', value: String(nudgePrefs.small), type: 'number', unit: 'pt', min: NUDGE_MIN, max: NUDGE_MAX, step: 0.1 },
     { name: 'nudgeLarge', label: 'Nudge distance with Shift', value: String(nudgePrefs.large), type: 'number', unit: 'pt', min: 1, max: NUDGE_MAX, step: 1 },
+    { name: 'nudgePages', label: 'Use these distances in spreadsheets and documents too', type: 'checkbox', value: String(nudgePrefs.pages),
+      help: 'For the charts, pictures and shapes on a sheet and the pen strokes on a page. Off: an arrow key moves them 1 pixel (0.75 pt), and 10 with Shift.' },
     { name: 'slideScroll', label: 'Scroll wheel moves between slides at slide edges', type: 'checkbox', value: String(or.slideScroll),
       help: 'In Presentation mode, scrolling past the bottom or top of a slide advances to the next or previous slide.' },
   ], { ok: 'Save', preview: { title: 'Preview', draw: drawPreview } });
@@ -23242,8 +23252,8 @@ async function canvasViewSettings(): Promise<void> {
     goButtons: r.goButtons === 'true',
     slideScroll: r.slideScroll === 'true',
   }, false);
-  wheelPref = r.wheel === 'zoom' ? 'zoom' : 'scroll';
-  setNudge({ small: nudgeStep(r.nudgeSmall, nudgePrefs.small), large: nudgeStep(r.nudgeLarge, nudgePrefs.large) });
+  wheelPref = r.wheel === 'zoom' || r.wheel === 'zoom-all' ? r.wheel : 'scroll';
+  setNudge({ small: nudgeStep(r.nudgeSmall, nudgePrefs.small), large: nudgeStep(r.nudgeLarge, nudgePrefs.large), pages: r.nudgePages === 'true' });
   storeSettings();
 }
 
