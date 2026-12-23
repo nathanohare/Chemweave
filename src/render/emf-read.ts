@@ -668,7 +668,8 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       if (clear !== undefined) for (let i = 0; i < rgba.length; i += 4) if (((rgba[i] | (rgba[i + 1] << 8) | (rgba[i + 2] << 16)) & held) === (clear & held)) rgba[i + 3] = 0;
       if (mask) { if (!masked(rgba, w, h, op, mask, off, size)) return; }
       // masks and inverted copies
-      else if (rop === ROP.SRCAND || rop === ROP.SRCPAINT || rop === ROP.SRCINVERT || rop === ROP.NOTSRCCOPY) for (let i = 0; i < rgba.length; i += 4) combine(op, rgba, i);
+      // (told by the operation's own byte: a flag such as CAPTUREBLT may stand beside it)
+      else if ([ROP.SRCAND, ROP.SRCPAINT, ROP.SRCINVERT, ROP.NOTSRCCOPY].some((r) => op === ((r >>> 16) & 255))) for (let i = 0; i < rgba.length; i += 4) combine(op, rgba, i);
       href = `data:image/png;base64,${base64(rgbaToPng(rgba, w, h))}`;
     }
     const m = mul(place, T);

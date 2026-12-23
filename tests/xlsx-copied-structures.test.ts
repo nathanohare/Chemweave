@@ -340,3 +340,66 @@ describe('structures saved as ChemDraw objects', () => {
     expect([got.at(1, 1, 0), got.at(1, 2, 0), ...got.said, ...got.objects]).toEqual(['R1 R2', 'R2 R1', 0]);
   });
 });
+
+// Molecules a SMILES written from a flat drawing gives alike: cis and trans at a square planar metal (IUPAC, Nomenclature of Inorganic
+// Chemistry, 2005, IR-9.3.3.3, https://iupac.org/wp-content/uploads/2016/07/Red_Book_2005.pdf) and an allene's two enantiomers (IUPAC,
+// Nomenclature of Organic Chemistry, 2013, P-93.4.2.2, https://iupac.qmul.ac.uk/BlueBook/P9.html).
+describe('different molecules with one SMILES', () => {
+  type P = [number, number];
+  /** Pt with four ligands, in this order round it. */
+  const square = (ligands: A[], display: Bond['display'] = 'solid') => {
+    const round: P[] = [[-14, -14], [14, -14], [14, 14], [-14, 14]];
+    const m = molecule([{ z: 78, at: [0, 0] }, ...ligands.map((l, i) => ({ ...l, at: round[i] }))], [], ligands.map((_, i): [number, number, number] => [i + 1, 0, 1]));
+    const { contents } = m;
+    return makeStructure({ ...contents, bonds: contents.bonds.map((b) => (contents.atoms.find((a) => a.id === b.a1)!.z === 7 ? { ...b, display } : b)) });
+  };
+  const N = { z: 7 }, Cl = { z: 17 };
+  const allene = (display: Bond['display']) => molecule([{}, {}, {}, {}, {}], [0, 2, 2, 1], [[1, 0, 1]], [3, display]);
+  /** H2N-CH2CH2-O-CH2CH2-OH with a repeat unit's brackets round its atoms from one place to another. */
+  const polymer = (from: number, to: number) => {
+    const { contents: c } = molecule([N, {}, {}, { z: 8 }, {}, {}, { z: 8 }], [1, 1, 1, 1, 1, 1]);
+    const id = Math.max(...c.atoms.map((a) => a.id), ...c.bonds.map((b) => b.id)) + 1;
+    return makeStructure({ ...c, shapes: [{ id, kind: 'bracket', bracket: 'square', pair: true, repeat: 'n', x1: from * 20 - 10, y1: -10, x2: to * 20 + 10, y2: 20 } as Contents['shapes'][number]] });
+  };
+  const attached = (a: Partial<Contents['atoms'][number]>, b: Partial<Contents['atoms'][number]>) => {
+    const { contents: c } = molecule([{}, {}, { z: 8 }, {}], [1, 1, 1]);
+    return makeStructure({ ...c, atoms: c.atoms.map((x, i) => (i === 0 ? { ...x, ...a } : i === 3 ? { ...x, ...b } : x)) });
+  };
+  const pairs: [string, () => [Drawn, Drawn]][] = [
+    ['cisplatin and transplatin', () => [square([N, N, Cl, Cl]), square([N, Cl, N, Cl])]],
+    ['cisplatin and transplatin with dative bonds', () => [square([N, N, Cl, Cl], 'dative'), square([N, Cl, N, Cl], 'dative')]],
+    ['the enantiomers of an allene', () => [allene('wedge'), allene('hashWedge')]],
+    ['brackets round other atoms of one chain', () => [polymer(1, 3), polymer(3, 5)]],
+    ['numbered points of attachment', () => [attached({ attach: 'Wavy', attachNum: 1 }, { attach: 'Wavy', attachNum: 2 }), attached({ attach: 'Wavy', attachNum: 2 }, { attach: 'Wavy', attachNum: 1 })]],
+  ];
+  /** The drawing, but for its ids. */
+  const print = (c: Contents) => JSON.stringify([c.atoms.map((a) => [a.z, a.label, Math.round(a.x), Math.round(a.y), a.attachNum]), c.bonds.map((b) => [b.order, b.display]), c.shapes.map((x) => [Math.round(x.x1), Math.round(x.x2)])]);
+  const wide: XlsxPictures = { ...pictures, picture: async (st) => { const more = strToU8(print(st.contents)), out = new Uint8Array(DOT.length + more.length); out.set(DOT); out.set(more, DOT.length); return out; } };
+  for (const [name, two] of pairs) {
+    it(`${name}: a copy is the one its picture shows`, async () => {
+      const [a, b] = two(), f = await book([[a], [b]], wide);
+      copy(f, [1, 'A2'], [2, 'C2']);
+      const got = await open(f);
+      expect(print(got.cell(2, 1, 2)!.structure!.contents)).toBe(print(a.contents));
+      expect(print(got.cell(2, 1, 0)!.structure!.contents)).toBe(print(b.contents));
+      expect(got.said).toEqual([]);
+    });
+    it(`${name}: a copy without its picture shows the SMILES, and it is said`, async () => {
+      const [a, b] = two(), f = await book([[a, b]], wide);
+      copy(f, [1, 'A2'], [1, 'C2'], false);
+      const got = await open(f);
+      expect(got.cell(1, 1, 2)?.structure).toBeUndefined();
+      expect(got.said).toEqual(unsureAt('Sheet1!C2'));
+      expect([1, 2].map((r) => print(got.cell(1, r, 0)!.structure!.contents))).toEqual([print(a.contents), print(b.contents)]);
+    });
+  }
+  it('one of them drawn twice, elsewhere on its page, is still one molecule', async () => {
+    const moved = (x: Drawn) => makeStructure({ ...x.contents, atoms: x.contents.atoms.map((a) => ({ ...a, x: a.x + 100, y: a.y - 40 })), shapes: x.contents.shapes.map((k) => ({ ...k, x1: k.x1 + 100, x2: k.x2 + 100, y1: k.y1 - 40, y2: k.y2 - 40 })) });
+    for (const [name, two] of pairs) {
+      const [a] = two(), f = await book([[a, moved(a)]], wide);
+      copy(f, [1, 'A2'], [1, 'C2'], false);
+      const got = await open(f);
+      expect([!!got.cell(1, 1, 2)?.structure, got.said], name).toEqual([true, []]);
+    }
+  });
+});

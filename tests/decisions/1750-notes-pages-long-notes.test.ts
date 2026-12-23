@@ -117,6 +117,10 @@ describe('decision: notes pages print all the notes, formatted', () => {
     expect(lines(pages[1]).map((l) => l.text)).toEqual(['Say hello']);
     // (nothing came before it)
     expect(pages[1]).toContain('>Slide 3 Notes<');
+    // (nor when the notes begin with a blank line)
+    const blank = notesPagesSvg(m, slide, '<svg/>', { text: '\n\nSay hello' }, 3, measure, () => '<g class="slide"/>', { long: 'pages', formatted: true });
+    expect(blank[1]).toContain('>Slide 3 Notes<');
+    expect(lines(blank[1]).map((l) => l.text)).toEqual(['Say hello']);
     const [one, ...more] = on('shrink');
     expect(more).toEqual([]);
     expect(lines(one)[0].size).toBeLessThanOrEqual(36);

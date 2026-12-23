@@ -287,6 +287,10 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     const hKeys = (read[i].hIso ?? []).map((m) => `h${m}`);
     const groups = new Set([...byClass.keys(), ...hKeys]);
     if (groups.size === nb[i].length + hKeys.length) { full.add(i); return; }
+    // (a spiro atom whose two rings each have the same two different groups on it, C5 of 1,6-dioxaspiro[4.4]nonane:
+    // the rings can be exchanged by turning them, not by a mirror, so it is a center with no partner needed; the spiro
+    // ketals of E. L. Eliel and S. H. Wilen, Stereochemistry of Organic Compounds, 1994, section 14-4)
+    if (blocks[i].length === 2 && nb[i].length === 4 && groups.size === 2 && blocks[i].every((block) => { const l = nb[i].filter(([j]) => block.includes(j)); return l.length === 2 && cls[l[0][0]] !== cls[l[1][0]]; })) { full.add(i); return; }
     // one pair alike, both ring branches, and the rest different (a hydrogen or lone pair is one of the rest)
     const pairs = [...byClass.values()].filter((l) => l.length > 1);
     if (pairs.length === 1 && pairs[0].length === 2 && groups.size === nb[i].length + hKeys.length - 1 && pairs[0].every((j) => inRing(i, j))) ring.add(i);
