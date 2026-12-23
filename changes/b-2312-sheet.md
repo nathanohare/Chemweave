@@ -6,7 +6,6 @@ Fixed: Spreadsheet: XMATCH and XLOOKUP for a blank give the same answer whatever
 Fixed: Spreadsheet: a workbook whose saved Solver model claims millions of constraints no longer freezes the Solver window.
 Fixed: Spreadsheet: Solver's Simplex LP says that a constraint gives an error at the start, instead of reporting a solution.
 Fixed: Spreadsheet: Goal Seek, Solver and Data Tables use the values they try in blank cells beyond the sheet's last used row or column.
-Fixed: Spreadsheet: a name that uses another name with OFFSET or INDIRECT is kept up to date like one that uses them itself.
 Fixed: Spreadsheet: cells that failed when the chemistry engine stopped are calculated again when it restarts.
 Fixed: Spreadsheet: a trendline equation whose first number is too large or too small to hold shows it as a power of ten, not as 0 or Infinity.
 Fixed: Spreadsheet: Subtotal ▸ Remove All shows the collapsed rows again on a filtered list too, all but those the filter leaves out.
