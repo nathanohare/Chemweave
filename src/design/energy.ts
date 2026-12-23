@@ -443,6 +443,28 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
       if (better) nameAt.set(key, { g: q.g!, peak, paths });
     });
   });
+  /** How far the level nearest to height `yy` in column `k` is above it (1) or below (-1), and its energy. */
+  const next = (k: number, yy: number, dir: 1 | -1): { by: number; g: number } | null => d.paths.reduce<{ by: number; g: number } | null>((best, o) => {
+    const g = o.points[k]?.g;
+    if (g === null || g === undefined || !isFinite(g)) return best;
+    const by = (yy - y(g)) * dir;
+    return by > 1e-6 && (!best || by < best.by) ? { by, g } : best;
+  }, null);
+  const energyRoom = 2 * gap + 2 * lw + (d.values ? 1.2 * valueSize : 0);
+  /** How tall a level's name under its bar is, 0 for one with none there. */
+  const nameTall = (k: number, g: number): number => Math.max(0, ...d.paths.flatMap((o) => {
+    const q = o.points[k];
+    return q?.g === g && q.label && nameAt.get(`${k}|${q.label}`)?.g === g ? [q.label.split('\n').length * 1.2 * (look.labelSize ?? doc.style.captionSize)] : [];
+  }));
+  /**
+   * Whether a level's name goes over its energy: where another pathway's level is so close under it that the
+   * name would be written across its bar, with nothing as close over it.
+   */
+  const nameOver = (k: number, g: number): boolean => {
+    if (d.style !== 'levels') return false;
+    const tall = nameTall(k, g), below = next(k, y(g), -1), above = next(k, y(g), 1);
+    return tall > 0 && !!below && below.by < tall + gap + 2 * lw && (!above || above.by > energyRoom + tall + nameTall(k, above.g));
+  };
   const labelled = new Set<string>();
   // how far the text round each drawn level reaches (above and below), so a second name there goes beyond it
   const reach = new Map<string, { top: number; bottom: number }>();
@@ -469,7 +491,9 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
         // on a curve, a trough's energy goes under it too (the curve rises on either side)
         // (and a level's, where another pathway's is so close over it that the two energies would be written on each
         // other, with room for it over the next one down)
-        const under = d.style === 'curve' ? !peak : near(1, 1.2) && !near(-1, 2.6);
+        // (nor across that one's bar, or its name where that is under it)
+        const over = d.style === 'levels' ? next(k, yy, 1) : null;
+        const under = d.style === 'curve' ? !peak : !!over && over.by < energyRoom + (nameOver(k, over.g) ? 0 : nameTall(k, over.g)) && !near(-1, 2.6);
         if (under && d.style === 'levels') bottom = past(bottom);
         if (d.values && under) bottom = m.captionBox(caption(fmt(q.g!), { x: x(k), y: bottom }, 'below', own)).y2;
         else if (d.values) top = m.captionBox(caption(fmt(q.g!), { x: x(k), y: top }, 'above', own)).y1 - gap / 2;
@@ -480,7 +504,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
       if (q.label && !labelled.has(key) && mine?.g === q.g && mine.peak === peak) {
         labelled.add(key);
         const ink2 = pi && d.paths.length > 1 && !both && mine.paths.size < 2 ? color : undefined;
-        if (peak) top = m.captionBox(caption(q.label, { x: x(k), y: top }, 'above', ink2, {}, 'label', q.rich)).y1;
+        if (peak || nameOver(k, q.g!)) top = m.captionBox(caption(q.label, { x: x(k), y: top }, 'above', ink2, {}, 'label', q.rich)).y1;
         else bottom = m.captionBox(caption(q.label, { x: x(k), y: d.style === 'levels' && d.values && near(-1, 1.2) ? past(bottom) : bottom }, 'below', ink2, {}, 'label', q.rich)).y2;
       }
       reach.set(spot, { top, bottom });

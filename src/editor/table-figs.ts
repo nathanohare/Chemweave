@@ -147,6 +147,14 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
       if (had) for (const id of f) had.add(id);
       else kept.set(at, f);
     }
+    // (with its repeat brackets)
+    const goneBrackets = gone.length ? repeatBracketsOf(doc) : undefined;
+    for (const id of gone.flatMap((f) => goneBrackets!(f))) {
+      const b = doc.shapes.get(id);
+      if (!b) continue;
+      if (!before.has('s' + id)) (before as Map<string, Entity | null>).set('s' + id, { ...b });
+      doc.removeShape(id);
+    }
     for (const f of gone) {
       for (const id of f) {
         const a = doc.atoms.get(id);
