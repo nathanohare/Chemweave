@@ -86,7 +86,7 @@ export function namedSolvent(text: string): { name: string; written: string } | 
   // reads it: "2H NMR (61 MHz, CDCl3 capillary)" names no solvent of the sample; outside review of PR #1282)
   // (never a literature comparison's bracket in the preamble, "cf. lit. (300 MHz, acetone)", as Check NMR Data reads it)
   const where = headerParts(withoutExchange(`${head ? `${head.before}, ${head.after}, ` : ''}${withoutLiteratureBrackets(t.slice(0, end + (t[end] === ':' ? 1 : 0)))
-    .replace(LITERATURE_PART, (part, at: number, all: string) => (all[at + part.length] === ':' && /\b(?:accord|accordance|agreement|agrees?|consistent)\s{1,3}with\s{0,3}$/i.test(all.slice(Math.max(0, at - 24), at)) ? part : ' '))}`)).map(sampleOf).join(', ');
+    .replace(LITERATURE_PART, (part, at: number, all: string) => (all[at + part.length] === ':' && /\b(?:accord|accordance|agreement|agrees?|consistent)\s{1,3}with\s{1,3}(?:the\s{1,3}|that\s{1,3}(?:in|of)\s{1,3}(?:the\s{1,3})?)?$/i.test(all.slice(Math.max(0, at - 44), at)) ? part : ' '))}`)).map(sampleOf).join(', ');
   const lit = t.search(/(?:^|[^A-Za-z])(?:lit|cf|compare|literature)\b/i);
   // (the rest only up to a reference kept outside the sample, "external reference (TMS, CDCl3)", "CDCl3 capillary": after
   // "TMS as internal standard in CDCl3" or "referenced to TMS in CDCl3" the solvent named is the sample's; cut before a

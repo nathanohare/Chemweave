@@ -162,7 +162,7 @@ export const locantsEnd = (text: string, at: number): number => { const m = LOCA
 /** Literature shifts after the measured ones, "cf. lit. CDCl3: δ 7.30, 2.10", "lit. δ 171.3", up to their δ; never "CF3, δ 60.5" or "the literature. δ 1.25". */
 const LATER_LITERATURE = /(?:^|[^A-Za-z\d-])(?:[Cc]f(?:\.\s{0,3}|\s{1,3})(?:[Ll]it(?:erature|\.)?(?![A-Za-z]))?|[Ll]it\.:?|[Ll]iterature(?![A-Za-z.]))\s{0,3}(?:values?\s{1,3}|data\s{1,3})?(?:in\s{1,3})?(?:\([^()]{0,60}\)|[^\s,;:δ𝛿()]{1,20})?\s{0,3}[:,]?\s{0,3}(?:δ|𝛿)(?!\s{0,3}[HC])/gu;
 /** A peak list without the literature's shifts among or after its own. After a semicolon or stop, "; cf. lit. δ 7.30, 2.10", they go up to the next
- *  semicolon, the end of the sentence or a δH or δC; elsewhere, "5.30 (s, 1H), lit. δ 5.32, 2.10 (s, 3H)", only the one shift goes. Those in
+ *  semicolon, the end of the sentence or a δH or δC; elsewhere, "5.30 (s, 1H), lit. δ 5.32, 2.10 (s, 3H)", only the one shift goes, or one range. Those in
  *  brackets of any kind stay. One reader for Check NMR Data and the SI Project. */
 export function withoutLaterLiterature(list: string): string {
   const first = list.search(/\d/);
@@ -181,7 +181,7 @@ export function withoutLaterLiterature(list: string): string {
         count(end);
         if (!depth && (list[end] === ';' || /^(?:\.\s|\n|δ\s{0,3}[HC])/.test(list.slice(end, end + 6)))) break;
       }
-    } else end += /^\s{0,3}[-−]?\d{1,3}(?:\.\d{1,4})?(?:\s{0,3}\([^()]{0,80}\))?/.exec(list.slice(end, end + 110))?.[0].length ?? 0;
+    } else end += /^\s{0,3}[-−]?\d{1,3}(?:\.\d{1,4})?(?:\s{0,3}(?:[-−–—‐‑]|to\s)\s{0,3}[-−]?\d{1,3}(?:\.\d{1,4})?)?(?:\s{0,3}\([^()]{0,80}\))?/.exec(list.slice(end, end + 130))?.[0].length ?? 0;
     out += list.slice(from, start);
     from = end;
   }

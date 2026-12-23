@@ -60,6 +60,8 @@ describe('how NMR reports are read, third part', () => {
     both(`${H}7.26 (s, 1H). In agreement with literature values δ 7.27 (s, 1H)`, [7.26]);
     // (one among them goes alone)
     both(`${H}5.30 (s, 1H), lit. value δ 5.32 (s), 2.10 (s, 3H)`, [5.3, 2.1]);
+    // (nor the second end of a literature range, joined by a hyphen, a dash or a word)
+    for (const range of ['5.32-5.35', '5.32–5.35', '5.32 – 5.35', '5.35 to 5.32']) both(`${H}5.30 (s, 1H), lit. δ ${range} (m, 1H), 2.10 (s, 3H)`, [5.3, 2.1]);
     both(`${H}5.30 (s, 1H) [lit. δ 5.32], 2.10 (s, 3H)`, [5.3, 2.1]);
     both(`${H}5.30 (s, 1H); lit. δ 5.32 (s, 1H); 2.10 (s, 3H)`, [5.3, 2.1]);
     // (a CF3 group is no "cf.")
@@ -97,6 +99,7 @@ describe('how NMR reports are read, third part', () => {
     expect(checked('13C NMR (101 MHz, CDCl3, δ 77.16, 25.0 °C)').flat()).toEqual([]);
     both('13C NMR (101 MHz, CDCl3, δ 170.5, 128.4)', [170.5, 128.4]);
     expect(solventOf('1H NMR (400 MHz), in accord with lit. in CDCl3: δ 7.26 (s, 1H)')).toBe('CDCl3');
+    for (const with_ of ['agreement with the', 'agreement with that of the']) expect(solventOf(`1H NMR (400 MHz), in ${with_} lit. in CDCl3: δ 7.26 (s, 1H)`)).toBe('CDCl3');
     expect(listed(`${H}7.26 (s, 1H), minor isomer 2 (s), major: 2.10 (s, 3H)`)).toEqual([7.26, 2, 2.1]);
   });
 });
