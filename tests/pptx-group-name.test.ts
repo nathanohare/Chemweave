@@ -62,6 +62,49 @@ describe("a group's name", () => {
     expect(names).toEqual([1000, 1000]);
   });
 
+  it("is kept up to 1,000 characters where only a shape's own tag has it", async () => {
+    const p = await deck(['Scheme', 'Scheme']);
+    for (const k of Object.keys(p)) if (/\/tags\/tag\d+\.xml$/.test(k)) p[k] = new Uint8Array(strToU8(strFromU8(p[k]).replace(/(grpName(?:&quot;|"):(?:&quot;|"))Scheme/, (_m, a: string) => a + 'x'.repeat(20_000))));
+    // (no longer in a group in the file, as PowerPoint leaves shapes ungrouped there)
+    p[SLIDE2] = new Uint8Array(strToU8(strFromU8(p[SLIDE2]).replace(/<p:grpSp>.*?<\/p:grpSpPr>/s, '').replace('</p:grpSp>', '')));
+    expect(shapesOf(zipSync(p)).map((x) => x.grpName?.length ?? 0).sort()).toEqual([0, 1000, 1000]);
+  });
+
+  it('is kept up to 1,000 characters on every atom of a structure', async () => {
+    const host = new Doc(), d = Deck.blank(host);
+    d.attach();
+    d.addSlide('blank');
+    host.edit('x', () => {
+      const ids = [0, 1, 2].map((i) => host.addAtom(100 + 30 * i, 100 + (i % 2) * 15, 6, { grp: 1, grpName: 'Scheme' }).id);
+      host.addBond(ids[0], ids[1]);
+      host.addBond(ids[1], ids[2]);
+    });
+    const data: DeckData = { size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ id: i + 1, layout: s.layout, doc: d.docOf(i), notes: s.notes })) };
+    const files = unzipSync(await writePptx(data, opts)), tag = Object.keys(files).find((k) => strFromU8(files[k]).includes('CHEMILLUSTRATOR_DRAWING_GROUPS'))!;
+    const x = strFromU8(files[tag]), at = x.indexOf('CHEMILLUSTRATOR_DRAWING_GROUPS');
+    files[tag] = new Uint8Array(strToU8(x.slice(0, at) + x.slice(at).replace('Scheme', 'x'.repeat(20_000))));
+    expect([...readPptx(zipSync(files)).slides[1].contents.atoms.values()].map((a) => a.grpName?.length)).toEqual([1000, 1000, 1000]);
+  });
+
+  it('of a tag that a great many shapes share is read for the first ones, the others as PowerPoint shows them', async () => {
+    const p = await deck(['Scheme', 'Scheme']);
+    const tag = Object.keys(p).find((k) => /\/tags\/tag\d+\.xml$/.test(k) && strFromU8(p[k]).includes('grpName'))!, x = strFromU8(p[SLIDE2]);
+    const sp = /<p:sp>(?:(?!<\/p:sp>).)*<\/p:sp>/s.exec(x)![0];
+    const shared = (n: number, long: number) => readPptx(zipSync({ ...p, [tag]: new Uint8Array(strToU8(strFromU8(p[tag]).replace(/Scheme/, 'x'.repeat(long)))),
+      [SLIDE2]: new Uint8Array(strToU8(x.replace('</p:spTree>', () => sp.repeat(n) + '</p:spTree>'))) }));
+    const some = shared(20, 100);
+    expect([some.slides[1].contents.shapes.length, some.warnings.some((w) => w.includes('one large piece'))]).toEqual([23, false]);
+    const many = shared(20, 9_000_000);
+    expect([many.slides[1].contents.shapes.length, many.warnings.some((w) => w.includes('one large piece'))]).toEqual([23, true]);
+  }, 60_000);
+
+  it('is kept up to 1,000 characters in a drawing, never half an emoji', () => {
+    const doc = new Doc(), name = `${'x'.repeat(999)}\u{1F600}${'y'.repeat(5000)}`;
+    doc.edit('x', () => { for (const x of [100, 130]) doc.addAtom(x, 100, 6, { grp: 1, grpName: name }); });
+    const back = readCdxml(writeCdxml(doc)).doc;
+    expect([...back.atoms.values()].map((a) => a.grpName)).toEqual(['x'.repeat(999), 'x'.repeat(999)]);
+  });
+
   it("gives way to PowerPoint's own when the group was named there after a save here", async () => {
     const p = await deck(['Old', 'Old']);
     const x = strFromU8(p[SLIDE2]).replace('name="Old"', 'name="Group 12"');

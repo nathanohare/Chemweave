@@ -25,7 +25,7 @@ import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, share
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
-import { PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf, MAX_KEPT_NAME } from './ooxml';
+import { PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf } from './ooxml';
 import { PartRefused } from './xml';
 import { sameData, inBoxDy, putInBox, type BoxText } from '../model';
 import { SLIDE_SIZE_TYPES, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuiltinLayout, layoutDef, type BuiltinLayout, type PlaceholderFmt } from '../deck/deck';
@@ -89,7 +89,7 @@ import { fragment, textPrint, spPrPrint, slideTablePrint, chartPrintMatches } fr
 import { applyStyle, fromSymbolFont, hasSymbolSign, isSymbolFont, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf, pushAll } from './min-max';
-import { GROUP_LIMIT, groupNumberSource, newGroupNumber } from '../group-numbers';
+import { GROUP_LIMIT, groupNumberSource, keptName, newGroupNumber } from '../group-numbers';
 import { chiralShown } from '../chem/shown-configuration';
 import { plainMeasure } from '../chem/reaction';
 import { presetColorHex } from '../css-colors';
@@ -566,6 +566,10 @@ function inheritEl(own: Element | null, chain: Chain, lvl: number, names: string
 
 // ---------------------------------------------------------------- the reader
 
+/** The most characters of the tags parts given to more than one shape, all those after the first together. */
+const SHARED_TAG_CHARS = 100_000_000;
+/** Said when there is no more room for them. */
+const SHARED_TAG_WARNING = 'Many shapes in this file use one large piece of Chemweave data. Past a limit, they came in as PowerPoint shows them.';
 /** Said when some of Chemweave's data kept in the file's tags was cut short by PowerPoint, or a piece of it is missing. */
 const CUT_TAG_WARNING = 'Some Chemweave data kept in this file (structures, text or picture settings saved with the slides) was cut short when PowerPoint saved it, as PowerPoint keeps at most about 5 million characters in each tag. What it belonged to came in as PowerPoint shows it.';
 
@@ -679,6 +683,21 @@ class Reader {
 
   /** Each tags part's tags, read once (a shape's are asked for several times). */
   private tagParts = new Map<string, Record<string, string> | null>();
+  /** What has each tags part, and the characters that may still be given to more than the first of them. */
+  private tagHolders = new Map<string, Set<Element | null>>();
+  private tagRoom = SHARED_TAG_CHARS;
+
+  /** Whether `holder` may have a part's tags: the first always, then others while there is room (each makes objects of its own of them). */
+  private mayHaveTags(part: string, holder: Element | null, tags: Record<string, string>): boolean {
+    const has = this.tagHolders.get(part);
+    if (!has) { this.tagHolders.set(part, new Set([holder])); return true; }
+    if (has.has(holder)) return true;
+    const size = Object.values(tags).reduce((n, v) => n + v.length, 0);
+    if (size > this.tagRoom) { this.warnings.add(SHARED_TAG_WARNING); return false; }
+    this.tagRoom -= size;
+    has.add(holder);
+    return true;
+  }
 
   private tagsOf(from: string, holder: Element | null): Record<string, string> {
     const out: Record<string, string> = {};
@@ -696,7 +715,7 @@ class Reader {
         } else got = null;
         this.tagParts.set(rel.target, got);
       }
-      if (got) Object.assign(out, got);
+      if (got && this.mayHaveTags(rel.target, holder, got)) Object.assign(out, got);
     }
     // a value PowerPoint cut short (one written whole by an older version, before long ones were written in pieces)
     if (Object.values(out).some(tagLooksCut)) this.warnings.add(CUT_TAG_WARNING);
@@ -2259,7 +2278,7 @@ class Reader {
           if (kept !== null) this.ownGroups.push({ grp: kept, from: before, to: doc.idMark, tables: inGroup });
           const gName = kid(el, 'nvGrpSpPr', 'cNvPr')?.getAttribute('name')?.trim() ?? '';
           // (one PowerPoint names itself, or none: no name, not one saved here before PowerPoint changed the group)
-          const own = gName && !PPT_NAME.test(gName) ? gName.slice(0, MAX_KEPT_NAME) : undefined;
+          const own = gName && !PPT_NAME.test(gName) ? gName : undefined;
           for (const x of inGroup) if (x.grp !== undefined) { if (own) x.grpName = own; else delete x.grpName; }
           for (const m of [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number; grpName?: string }>[]) {
             for (const x of m.values()) if (x.id >= before && x.grp !== undefined) { if (own) x.grpName = own; else delete x.grpName; }
@@ -5455,10 +5474,11 @@ const provisional = new WeakMap<Doc, { next: number; given: Set<number>; things:
  * numbered after every number saved on the slide, in the order they were read. Done when the
  * whole slide is read, so a group saved here keeps its number whatever was read before it
  * (ECMA-376 says nothing of group numbers: they are Chemweave's own, kept in its tags). A number in
- * a tag that is not a whole number from 1 up to FRESH_GROUP, and is not one handed out here, is dropped.
+ * a tag that is not a whole number from 1 up to FRESH_GROUP, and is not one handed out here, is dropped,
+ * and a group's name is cut to MAX_KEPT_NAME characters.
  */
 function groupsNumbered(doc: Doc): void {
-  const maps = [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number }>[];
+  const maps = [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number; grpName?: string }>[];
   const given = provisional.get(doc);
   const kinds = ['a', 'c', 'r', 's'];
   const used = new Set<number>();
@@ -5466,6 +5486,8 @@ function groupsNumbered(doc: Doc): void {
   const drop: [number, number][] = [];
   maps.forEach((m, k) => {
     for (const e of m.values()) {
+      // (every member has the group's name, and is saved with it)
+      if (typeof e.grpName === 'string') e.grpName = keptName(e.grpName);
       if (e.grp === undefined) continue;
       if (savedGroup(e.grp)) used.add(e.grp); else if (given?.given.has(e.grp) && given.things.has(kinds[k] + e.id)) fresh.add(e.grp); else drop.push([k, e.id]);
     }
@@ -5522,7 +5544,7 @@ function groupOfTag(tag: string | undefined): { g: number; name?: string; apart:
   try {
     const was = JSON.parse(tag ?? 'null') as { g?: unknown; name?: unknown; apart?: unknown } | null;
     if (!savedGroup(was?.g)) return null;
-    const name = typeof was.name === 'string' ? was.name.trim().slice(0, MAX_KEPT_NAME) : '';
+    const name = typeof was.name === 'string' ? was.name.trim() : '';
     return { g: was.g, ...(name ? { name } : {}), apart: was.apart === 1 };
   } catch { return null; }
 }

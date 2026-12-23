@@ -18,7 +18,7 @@ import { COVER_END_MARK, COVER_FIRST_OFF_MARK, COVER_MARK } from '../document/qu
 import { readDefaultTab, readKeptSettings } from './docx-settings';
 import { Doc } from '../model';
 import { chiralShown } from '../chem/shown-configuration';
-import { groupNumberSource } from '../group-numbers';
+import { groupNumberSource, keptName, MAX_KEPT_NAME } from '../group-numbers';
 import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
 import { parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
 import { listItems, listsAll, parseToc, tocEntries, tocIsPart, tofEntries } from '../document/toc';
@@ -31,7 +31,7 @@ import { cleanBorders } from '../document/para-borders';
 import { gradFirst, gradientOk } from './docx-write';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
-import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU, MAX_KEPT_NAME } from './ooxml';
+import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU } from './ooxml';
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
 import { dataUrl, fromDataUrl, imageSize, pictureDataUrl, pictureMime } from '../render/images';
@@ -3909,6 +3909,8 @@ class DocxReader {
       const own = base && this.stack[this.stack.length - 1]?.fl === base ? this.stack.pop()! : null;
       // (Word's own name for it is not one given in the Selection Pane)
       if (/^Ink \d+$/.test(float.name ?? '')) delete float.name;
+      // (each line is given the name)
+      if (float.name !== undefined) float.name = keptName(float.name);
       ink.pieces.forEach((p, k) => {
         const fl: Float = { ...float, x: round(float.x + p.x), y: round(float.y + p.y) };
         if (own) this.stack.push({ ...own, fl, sub: k });
@@ -6131,8 +6133,8 @@ function soundFloats(floats: unknown): DocxModel['floats'] {
   if (!floats || typeof floats !== 'object') return undefined;
   const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
   return Object.fromEntries(Object.entries(floats as Record<string, { group?: unknown; name?: unknown; was?: unknown } | null>).map(([id, f]) => {
-    const name = text(f?.name)?.slice(0, MAX_KEPT_NAME), was = text(f?.was);
-    return [id, { ...(Number.isSafeInteger(f?.group) ? { group: f!.group as number } : {}), ...(name !== undefined ? { name } : {}), ...(was !== undefined ? { was } : {}) }];
+    const name = text(f?.name), was = text(f?.was);
+    return [id, { ...(Number.isSafeInteger(f?.group) ? { group: f!.group as number } : {}), ...(name !== undefined ? { name: keptName(name) } : {}), ...(was !== undefined && was.length <= MAX_KEPT_NAME ? { was } : {}) }];
   }));
 }
 

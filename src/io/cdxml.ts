@@ -12,6 +12,7 @@ import { pathId, freeformId } from '../design/geo';
 import { parseGuides } from '../editor/guides';
 import { fillFrameMembers, frameFromTag } from '../editor/frames';
 import { newBracketPair } from '../editor/groups';
+import { keptName } from '../group-numbers';
 import { hybridsOnPage, readHybridAtom, readHybridBond } from '../chem/hybrid';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
@@ -2131,7 +2132,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       else if (kind === 'r') { const r = doc.arrows.get(id); if (r) arrowMoreIn(r, v, refIn); }
       else if (kind === 's') { const sh = doc.shapes.get(id); if (sh) shapeMoreIn(sh, v, refIn); }
       // its group's name
-      if (typeof v.gn === 'string' && v.gn) { const x = (kind === 'a' ? doc.atoms : kind === 'c' ? doc.captions : kind === 'r' ? doc.arrows : kind === 's' ? doc.shapes : null)?.get(id) as { grpName?: string } | undefined; if (x) x.grpName = v.gn; }
+      if (typeof v.gn === 'string' && v.gn) { const x = (kind === 'a' ? doc.atoms : kind === 'c' ? doc.captions : kind === 'r' ? doc.arrows : kind === 's' ? doc.shapes : null)?.get(id) as { grpName?: string } | undefined; if (x) x.grpName = keptName(v.gn); }
     }
     // a structure's depths and bond places, in one tag on its <fragment> (cdxml-more.ts fragMore)
     for (const f of all) {

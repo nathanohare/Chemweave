@@ -1,1 +1,1 @@
-Fixed: Document and Slides: a damaged Word or PowerPoint file with a very long name for its figures or groups no longer uses up memory when it is saved. A group's name in PowerPoint is kept up to 1,000 characters.
+Fixed: Document and Slides: a damaged Word or PowerPoint file with a very long name for its figures, ink or groups, or with many shapes that share one large piece of Chemweave data, no longer uses up memory. A group's name is kept up to 1,000 characters.
