@@ -2868,10 +2868,11 @@ class Reader {
     }
   }
 
-  /** A layout's picture placeholder's box (no a:xfrm of its own: the master's place for it, as a text placeholder takes); null when it has none. */
+  /** A layout's picture placeholder's box (no a:xfrm of its own: the master's place for it, as a text placeholder takes); null when neither has one. */
   private layoutPicBox(sp: Element, ph: PhInfo, warn: () => void): ReturnType<typeof boxOf> {
     const xf = kid(sp, 'spPr', 'xfrm') ?? this.inherited(null, ph).map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null;
-    return boxOf(xf, IDENTITY, warn);
+    // (none at all is no place: not the default one a shape is kept in)
+    return xf ? boxOf(xf, IDENTITY, warn) : null;
   }
 
   /** Which of its layout's picture placeholders (in order, as LayoutDef.pics lists them: the same ones customLayout makes) a picture placeholder is. */
@@ -3303,7 +3304,9 @@ class Reader {
     const l = match(layout?.tree ?? null, true) ?? match(layout?.tree ?? null, false);
     if (l) out.push(l);
     const lp = l ? phOf(l)! : ph;
-    const m = kids(this.styleMaster.tree, 'sp').find((sp) => {
+    // (a picture placeholder takes after the master's own, by its idx or else the first, where the master has one with a place; else after its body)
+    const pics = lp.type === 'pic' ? kids(this.styleMaster.tree, 'sp').filter((sp) => phOf(sp)?.type === 'pic' && kid(sp, 'spPr', 'xfrm')) : [];
+    const m = pics.find((sp) => lp.idx !== null && phOf(sp)?.idx === lp.idx) ?? pics[0] ?? kids(this.styleMaster.tree, 'sp').find((sp) => {
       const p = phOf(sp);
       return !!p && (isTitle(lp.type) ? isTitle(p.type) : SKIP_PH.has(lp.type) ? p.type === lp.type : p.type === 'body');
     });
@@ -3544,7 +3547,7 @@ class Reader {
   private ourConnector(s: Part, el: Element, t: Xf, doc: Doc): boolean {
     const tag = this.tagsOf(s.path, kid(el, el.localName === 'sp' ? 'nvSpPr' : 'nvCxnSpPr', 'nvPr'))[TAG.connector];
     if (!tag) return false;
-    let saved: { a?: Omit<Arrow, 'id'>; pr?: unknown } | null;
+    let saved: { a?: Omit<Arrow, 'id'>; pr?: unknown; turns?: unknown } | null;
     try { saved = JSON.parse(tag); } catch { return false; }
     const a = saved?.a;
     if (!a || !a.tail || !a.head) return false;
@@ -3590,7 +3593,10 @@ class Reader {
       // turned a quarter when it sets off up or down and flipped to run from top left to bottom
       // right, or the route's box). A point is the frame's middle plus its place in the frame,
       // flipped, then turned about the middle (ECMA-376 Part 1, 20.1.7.6 xfrm); coordinators #231
-      const route = elbowRoute(a);
+      // (routed by its shapes' turns as written, not as they are now; a file from before those were kept has it routed as if they were upright)
+      const turns = Array.isArray(saved?.turns) ? saved.turns : [];
+      const turnWas = (k: number): number => (typeof turns[k] === 'number' ? turns[k] : 0);
+      const route = elbowRoute(a, (id) => turnWas(id === a.from?.shape ? 0 : 1));
       const bent = bentConnector(route);
       const rb = pointsBox(route);
       const old = (bent ? boxOf(fragment(bent.frame), IDENTITY) : null) ?? { x1: rb.x1, y1: rb.y1, x2: rb.x2, y2: rb.y2, rot: 0, flipH: false, flipV: false };

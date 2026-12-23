@@ -156,7 +156,7 @@ import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, type BracketForm, bracketLip, paintedBox, unionRect,
   shapeOrder, portNear, shapePorts, isCurved, headBend, swapHalf, bezPoints,
-  isElbow,
+  isElbow, turnsIn,
 } from '../objects';
 import { drawThings, type InkThing } from '../ai/ink-draw';
 import type { InkLine } from '../ai/ink-read';
@@ -437,6 +437,11 @@ export interface Selection {
    */
   leftOut?: Set<number>;
 }
+
+/** The selection an undo step keeps on each side of it (Doc.markStep), for Undo and Redo to put back. */
+interface SelMark { kind: 'sel'; sel: Selection }
+
+const copySel = (s: Selection): Selection => ({ atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes) });
 
 /** Text that is only an atom or a group label: Br, OMe, CO2Me, NHBoc (no spaces, not a number). */
 function isAtomText(text: string): boolean {
@@ -1419,7 +1424,7 @@ export class Editor {
       }
     }
     const at = this.tol(5);
-    for (const r of doc.arrows.values()) if (!oleHidden(r) && !held.arrows.has(r.id) && arrowHit(r, p, at)) found.push({ kind: 'arrow', id: r.id });
+    for (const r of doc.arrows.values()) if (!oleHidden(r) && !held.arrows.has(r.id) && arrowHit(r, p, at, turnsIn(doc.shapes))) found.push({ kind: 'arrow', id: r.id });
     for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && shapeHit(s, p, at)) found.push({ kind: 'shape', id: s.id });
     const key = (h: NonNullable<Hit>): string => {
       if (h.kind === 'bond') { const b = doc.bonds.get(h.id); return 'a' + (b?.a1 ?? -1); }
@@ -1508,7 +1513,7 @@ export class Editor {
     const at = this.tol(5);
     const held = figureHeld(this.doc).locked.arrows;
     for (const r of this.doc.arrows.values()) {
-      if (!oleHidden(r) && !held.has(r.id) && arrowHit(r, p, at)) return { kind: 'arrow', id: r.id };
+      if (!oleHidden(r) && !held.has(r.id) && arrowHit(r, p, at, turnsIn(this.doc.shapes))) return { kind: 'arrow', id: r.id };
     }
     const order = shapeOrder([...this.doc.shapes.values()]);
     for (let i = order.length - 1; i >= 0; i--) {
@@ -7007,7 +7012,7 @@ export class Editor {
     const within = (b: Rect) => inside(b.x1, b.y1) && inside(b.x2, b.y2) && inside(b.x1, b.y2) && inside(b.x2, b.y1);
     const held = figureHeld(doc).locked;
     for (const c of doc.captions.values()) { if (c.hidden || oleHidden(c) || held.captions.has(c.id)) continue; if (within(this.r.captionBox(c))) this.sel.captions.add(c.id); }
-    for (const ar of doc.arrows.values()) if (!oleHidden(ar) && !held.arrows.has(ar.id) && arrowPoints(ar).every((q) => inside(q.x, q.y))) this.sel.arrows.add(ar.id);
+    for (const ar of doc.arrows.values()) if (!oleHidden(ar) && !held.arrows.has(ar.id) && arrowPoints(ar, 24, turnsIn(doc.shapes)).every((q) => inside(q.x, q.y))) this.sel.arrows.add(ar.id);
     // (a line of ink by its points: a loop drawn close round a slanted one leaves its box's corners out)
     const inkWithin = (s: Shape) => { const t = shapeTurn(s), m = shapeMid(s); return inkLine(s)!.pts.every((q) => { const o = t ? turnAbout(q, m, t) : q; return inside(o.x, o.y); }); };
     for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && (isInk(s) ? inkWithin(s) : within(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s)))) this.sel.shapes.add(s.id);
@@ -7035,7 +7040,7 @@ export class Editor {
     for (const c of doc.captions.values()) if (!c.hidden && !oleHidden(c) && !held.captions.has(c.id) && overlaps(this.r.captionBox(c))) sel.captions.add(c.id);
     for (const ar of doc.arrows.values()) {
       if (oleHidden(ar) || held.arrows.has(ar.id)) continue;
-      const pts = arrowPoints(ar);
+      const pts = arrowPoints(ar, 24, turnsIn(doc.shapes));
       const b = { x1: Math.min(...pts.map((q) => q.x)), y1: Math.min(...pts.map((q) => q.y)), x2: Math.max(...pts.map((q) => q.x)), y2: Math.max(...pts.map((q) => q.y)) };
       if (overlaps({ x1: b.x1 - 2, y1: b.y1 - 2, x2: b.x2 + 2, y2: b.y2 + 2 })) sel.arrows.add(ar.id);
     }
@@ -7067,7 +7072,7 @@ export class Editor {
     for (const c of doc.captions.values()) if ((c.hidden || oleHidden(c) || held.captions.has(c.id)) && overlaps(this.r.captionBox(c))) return true;
     for (const ar of doc.arrows.values()) {
       if (!oleHidden(ar) && !held.arrows.has(ar.id)) continue;
-      const pts = arrowPoints(ar);
+      const pts = arrowPoints(ar, 24, turnsIn(doc.shapes));
       if (overlaps({ x1: minOf(pts.map((q) => q.x)) - 2, y1: minOf(pts.map((q) => q.y)) - 2, x2: maxOf(pts.map((q) => q.x)) + 2, y2: maxOf(pts.map((q) => q.y)) + 2 })) return true;
     }
     for (const s of doc.shapes.values()) {
@@ -7612,7 +7617,7 @@ export class Editor {
     // one straight arrow or line on its own: its handles show it, as PowerPoint shows a line
     if (!s.bonds.size && s.arrows.size + s.shapes.size === 1) {
       const r = s.arrows.size ? doc.arrows.get([...s.arrows][0]) : undefined;
-      if (!r || arrowPoints(r).length === 2) return true;
+      if (!r || arrowPoints(r, 24, turnsIn(doc.shapes)).length === 2) return true;
     }
     // a box only as wide as the highlight (a level arrow, a straight chain) would be drawn along it
     return Math.min(b.x2 - b.x1, b.y2 - b.y1) < doc.style.bondLength * 0.3;
@@ -8621,10 +8626,14 @@ export class Editor {
     const plan = planArrange(this.doc, m, { ...scope, unlocked: true }, opts);
     if (!plan) return planArrange(this.doc, m, scope, opts) ? 'locked' : false;
     const top = this.doc.topStep;
+    const mark = (): SelMark => ({ kind: 'sel', sel: copySel(this.sel) });
+    const before = mark();
     const made = applyArrange(this.doc, m, plan);
     // (laid out that way already: no undo step was made, so there is none to take back)
     if (this.doc.topStep === top) return 'unchanged';
     for (const id of made) this.sel.arrows.add(id);
+    // (what was selected comes back on Undo, not only what moved: the dialog lays the same things out another way)
+    this.doc.markStep(before, mark());
     this.changed();
     return true;
   }
@@ -9960,6 +9969,8 @@ export class Editor {
 
   /** After an undo or redo (here or in a slide deck's history): forget things that have gone. */
   afterUndo(): void {
+    const mark = this.doc.lastMark as SelMark | undefined;
+    if (mark?.kind === 'sel') this.sel = copySel(mark.sel);
     // drop selected things that no longer exist
     for (const [set, map] of [[this.sel.atoms, this.doc.atoms], [this.sel.bonds, this.doc.bonds], [this.sel.captions, this.doc.captions], [this.sel.arrows, this.doc.arrows], [this.sel.shapes, this.doc.shapes]] as [Set<number>, Map<number, unknown>][]) {
       for (const id of set) if (!map.has(id)) set.delete(id);
@@ -11912,7 +11923,7 @@ export class Editor {
       // the arrows as one path, stroked once, so two that cross aren't darker where they do
       ctx.lineWidth = L * 0.15;
       ctx.beginPath();
-      for (const id of s.arrows) { const r = doc.arrows.get(id); if (r) arrowPoints(r).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); }
+      for (const id of s.arrows) { const r = doc.arrows.get(id); if (r) arrowPoints(r, 24, turnsIn(doc.shapes)).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); }
       ctx.stroke();
       ctx.lineJoin = 'miter';
       for (const id of s.shapes) {
@@ -11980,7 +11991,7 @@ export class Editor {
         if (c) { ctx.lineWidth = px; ctx.strokeStyle = mk.hover; ctx.stroke(this.captionOutline(c, 1)); }
       } else if (h.kind === 'arrow') {
         const r = doc.arrows.get(h.id);
-        if (r) { ctx.lineWidth = doc.style.bondLength * 0.2; ctx.lineCap = 'round'; strokeAlong(ctx, arrowPoints(r)); }
+        if (r) { ctx.lineWidth = doc.style.bondLength * 0.2; ctx.lineCap = 'round'; strokeAlong(ctx, arrowPoints(r, 24, turnsIn(doc.shapes))); }
       } else if (h.kind === 'shape') {
         const sh = doc.shapes.get(h.id);
         if (sh?.smart) {
@@ -12530,7 +12541,7 @@ export class Editor {
         return;
       }
       const c = this.connectorEnds(t.style, d.start, d.last);
-      if (c) { poly(arrowPoints({ tail: c.tail, head: c.head, sweep: 0, elbow: t.style.elbow, ...c.glue }), false); return; }
+      if (c) { poly(arrowPoints({ tail: c.tail, head: c.head, sweep: 0, elbow: t.style.elbow, ...c.glue }, 24, turnsIn(doc.shapes)), false); return; }
       const start = this.branchStart(d);
       const end = this.arrowEnd(start, d.last, d.alt);
       const side = this.bendSide(d, start, end, d.last);

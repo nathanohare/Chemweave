@@ -355,26 +355,47 @@ export function gluePoint(s: Shape, port: number): Vec {
 
 /** The connection point nearest `p` within `tol`, on any shape that has them (the top one first). */
 export function portNear(shapes: Iterable<Shape>, p: Vec, tol: number, skip?: number): (Glue & { at: Vec }) | null {
-  let best: (Glue & { at: Vec }) | null = null, bd = tol;
+  let best: (Glue & { at: Vec }) | null = null, bd = Infinity;
   for (const s of shapes) {
     if (s.id === skip) continue;
     const ps = shapePorts(s);
     if (!ps) continue;
     ps.forEach((q, i) => {
       const d = dist(q, p);
-      if (d <= bd) { bd = d; best = { shape: s.id, port: i, at: q }; }
+      if (d <= tol && d < bd) { bd = d; best = { shape: s.id, port: i, at: q }; }
     });
   }
   return best;
 }
 
+/** How far each shape (by its id) is turned, in degrees, for an elbow connector stuck to it (0 for one not there). */
+export type TurnOf = (shape: number) => number;
+
+/** The turns of a drawing's shapes, as its elbow connectors are routed by them. */
+export const turnsIn = (shapes: ReadonlyMap<number, Shape>): TurnOf => (id) => { const s = shapes.get(id); return s ? shapeTurn(s) : 0; };
+
+/** How far an elbow connector runs straight out of a shape before it bends. */
+export const ELBOW_STUB = 12;
+
+/** Which way an elbow leaves the connection point `g`: out of that side of its shape as turned, to the nearest of up, right, down and left. */
+function portOut(g: Glue | undefined, turnOf?: TurnOf): Vec | null {
+  const out = g ? PORT_OUT[g.port] : undefined;
+  if (!g || !out) return null;
+  const turn = turnOf?.(g.shape) ?? 0;
+  if (!Number.isFinite(turn)) return out;
+  // (whole quarter turns, half way going on to the next, so 45° is the same on every computer)
+  const quarters = Math.floor(turn / 90 + 0.5 + 1e-9);
+  return PORT_OUT[(((g.port + quarters) % 4) + 4) % 4];
+}
+
 /**
  * An elbow connector's corners, tail to head: out of each shape square to its side (a short
- * stub), then across and along, as Visio and PowerPoint route them.
+ * stub), then across and along. `turnOf` tells how far the
+ * shapes are turned (turnsIn); without it they count as upright.
  */
-export function elbowRoute(r: Curve): Vec[] {
-  const stub = 12;
-  const outT = r.from ? PORT_OUT[r.from.port] : null, outH = r.to ? PORT_OUT[r.to.port] : null;
+export function elbowRoute(r: Curve, turnOf?: TurnOf): Vec[] {
+  const stub = ELBOW_STUB;
+  const outT = portOut(r.from, turnOf), outH = portOut(r.to, turnOf);
   const dx = r.head.x - r.tail.x, dy = r.head.y - r.tail.y;
   const horiz = (v: Vec | null, fallback: boolean) => (v ? v.x !== 0 : fallback);
   const across = Math.abs(dx) >= Math.abs(dy);
@@ -424,8 +445,8 @@ export function sweepThrough(tail: Vec, head: Vec, p: Vec): number {
 }
 
 /** Points along an arrow's line (two for a straight arrow), for highlighting and bounds. */
-export function arrowPoints(r: Curve, steps = 24): Vec[] {
-  if (isElbow(r)) return elbowRoute(r);
+export function arrowPoints(r: Curve, steps = 24, turnOf?: TurnOf): Vec[] {
+  if (isElbow(r)) return elbowRoute(r, turnOf);
   const bz = bezPoints(r);
   if (bz) {
     const n = (bz.length - 1) / 3;
@@ -444,15 +465,15 @@ export function shaftOffset(r: Pick<Arrow, 'equilibrium' | 'shaftSpacing'>): num
   return r.equilibrium ? 1.5 : r.shaftSpacing ? r.shaftSpacing / 2 : 0;
 }
 
-export function arrowBox(r: Arrow): Rect {
+export function arrowBox(r: Arrow, turnOf?: TurnOf): Rect {
   // (a bent double arrow's outer shaft and its head stick out past the curve by both; a wavy line's waves by 2.5 line widths)
   const pad = (isCurved(r) ? r.headWidth + shaftOffset(r) : Math.max(r.headWidth, shaftOffset(r))) + 1 + (r.line === 'wavy' ? 2.5 * (r.lineWidth ?? 2) : 0);
-  return padRect(boxOf(arrowPoints(r)), pad);
+  return padRect(boxOf(arrowPoints(r, 24, turnOf)), pad);
 }
 
-export function arrowHit(r: Arrow, p: Vec, tol: number): boolean {
+export function arrowHit(r: Arrow, p: Vec, tol: number, turnOf?: TurnOf): boolean {
   if (isElbow(r)) {
-    const pts = elbowRoute(r);
+    const pts = elbowRoute(r, turnOf);
     for (let i = 1; i < pts.length; i++) if (distToSegment(p, pts[i - 1], pts[i]) <= tol) return true;
     return false;
   }
