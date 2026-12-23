@@ -135,6 +135,7 @@ import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui'
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, removeLink, retypedLink, setLink, slideOfLink } from './links';
 import { mayOpenObject } from './ui/confirm';
+import { saveCopy, setOpenFiles } from './io/save-copy';
 import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, saveFileDialog, writeFile, fileThereAlready, showError, baseName, extensionOf as fileExtension, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
@@ -3299,17 +3300,17 @@ function conformerTools(molblock: string): ConformerTools {
       const one: FileType = { description: what, extension: ext, mime: 'text/plain' };
       const zip: FileType = { description: `${what} files (zip)`, extension: 'zip', mime: 'application/zip' };
       const single = files.length === 1;
-      const target = await saveFileDialog(single ? files[0].name : files[0].name.replace(/_conf\d+\.\w+$/, '') + `_${ext}.zip`, single ? one : zip).catch(async (e) => { await showError(String(e)); return null; });
-      if (!target) return null;
-      try {
-        if (single) await writeFile(target.ref, target.name, files[0].text, one);
-        else await writeFile(target.ref, target.name, zipSync(Object.fromEntries(files.map((f) => [f.name, new TextEncoder().encode(f.text)]))), zip);
-        flash(`Saved ${target.name}.`);
-        return target.name;
-      } catch (e) {
-        await showError(`Could not save ${target.name}: ${String(e)}`);
-        return null;
-      }
+      return saveCopy(single ? files[0].name : files[0].name.replace(/_conf\d+\.\w+$/, '') + `_${ext}.zip`, single ? one : zip, async (target) => {
+        try {
+          if (single) await writeFile(target.ref, target.name, files[0].text, one);
+          else await writeFile(target.ref, target.name, zipSync(Object.fromEntries(files.map((f) => [f.name, new TextEncoder().encode(f.text)]))), zip);
+          flash(`Saved ${target.name}.`);
+          return target.name;
+        } catch (e) {
+          await showError(`Could not save ${target.name}: ${String(e)}`);
+          return null;
+        }
+      });
     },
   };
 }
@@ -6357,10 +6358,10 @@ async function saveAiGuide(): Promise<void> {
   const MARKDOWN: FileType = { description: 'Markdown text', extension: 'md', mime: 'text/markdown' };
   try {
     const { guideToCopy, loadAiGuide, AI_GUIDE_FILE_NAME } = await import('./si/ai-guide');
-    const target = await saveFileDialog(AI_GUIDE_FILE_NAME, MARKDOWN);
-    if (!target) return;
-    await writeFile(target.ref, target.name, guideToCopy(await loadAiGuide()), MARKDOWN);
-    flash(`Saved ${target.name}: give it to your AI assistant, with where your files are.`);
+    await saveCopy(AI_GUIDE_FILE_NAME, MARKDOWN, async (target) => {
+      await writeFile(target.ref, target.name, guideToCopy(await loadAiGuide()), MARKDOWN);
+      flash(`Saved ${target.name}: give it to your AI assistant, with where your files are.`);
+    }, (e) => { throw e; });
   } catch (e) {
     await showError(`The guide could not be saved: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -7004,14 +7005,15 @@ const ws: Workspace = new Workspace(doc, {
     `Some features in your workbook might be lost if you save ${name} as ${kind === 'csv' ? 'CSV' : 'an SD file'}: ${lost} would be left out.`, [
     { value: 'cancel' as const, label: 'Cancel' }, { value: 'keep' as const, label: 'Keep Current Format' }, { value: 'save-as' as const, label: 'Save As…', primary: true },
   ], 'cancel', `${kind === 'csv' ? 'A CSV file keeps only the values' : 'An SD file keeps only the structures and values'} of the sheet showing. Save As saves an Excel workbook (.xlsx), which keeps everything.`),
+  focused: () => focusTab(),
   secure: (tabs) => {
     if (keepPrefs.recoveryMinutes <= 0) return;
     void keeper.copyNow().catch(() => {});
     for (const t of tabs) if (t.si) void copySiWeb(t);
   },
-  replaced: (name) => askChoice('File Replaced', `${name}, the file open in this tab, was just replaced by a Save As. What this tab holds is in no file now: save it under another name, or discard it.`, [
+  replaced: (name) => askChoice('File Replaced', `${name} is open in a tab, and was just replaced by what you saved. What the tab holds is in no file now: save it under another name, or discard it.`, [
     { value: 'discard' as const, label: 'Discard', careful: true }, { value: 'save' as const, label: 'Save As…', primary: true },
-  ], '', 'The browser replaces a file as soon as it is chosen in its Save window. Discard closes this tab without saving it.'),
+  ], '', 'The browser replaces a file as soon as it is chosen in its Save window. Discard closes the tab without saving it.'),
   excelLimit: async (name) => (await askChoice('Shorten Long Text?', `Some text in this sheet is longer than an Excel cell can hold, so saving ${name} shortens it.`, [
     { value: 'cancel' as const, label: 'Cancel', focus: true }, { value: 'save' as const, label: 'Save Anyway', primary: true },
   ], 'cancel', 'An Excel workbook holds at most 32,767 characters in a cell.')) === 'save',
@@ -7035,6 +7037,7 @@ const ws: Workspace = new Workspace(doc, {
     if (id !== undefined) { embeddedTabs.delete(tab); void invoke('ole_close', { id }).catch(() => {}); }
   },
 });
+setOpenFiles(ws.openFiles);
 
 // AutoSave, recovery copies, Version History and shared folders (File > Versions and Recovery > AutoSave and Recovery Options)
 let keepPrefs: KeepPrefs = { ...DEFAULT_KEEP };
@@ -9713,10 +9716,10 @@ const compoundHost = {
   pickSdf: async () => { const f = await openBytesDialog('SD file', [SDF], ['sd']); return f ? { name: f.name, text: new TextDecoder().decode(f.bytes) } : null; },
   // (a dialog or a write that fails rejects: the Compound Library window says so, with the reason)
   saveSdf: async (name, text, notes = []) => {
-    const target = await saveFileDialog(name, SDF);
-    if (!target) return;
-    await writeFile(target.ref, target.name, text, SDF);
-    flash([`Saved ${target.name}.`, ...notes].join(' '), notes.length ? 8000 : 3500);
+    await saveCopy(name, SDF, async (target) => {
+      await writeFile(target.ref, target.name, text, SDF);
+      flash([`Saved ${target.name}.`, ...notes].join(' '), notes.length ? 8000 : 3500);
+    }, (e) => { throw e; });
   },
   fileName: () => { const t = ws.mainOf(focusTab()); return t.ref.kind === 'path' ? t.ref.path : ''; },
   check: async (compounds, progress) => {
@@ -11231,73 +11234,74 @@ async function batchConvert(): Promise<void> {
   const ZIP_TYPE: FileType = { description: 'Converted files (zip)', extension: 'zip', mime: 'application/zip' };
   // (a SMILES list is offered as a .smi file, not a .zip: review F025)
   const saveAs = format === 'smi' ? 'smi' : 'zip';
-  const zipTarget = toFolder ? null : await saveFileDialog(files.length === 1 ? withExtension(files[0].name, saveAs) : `converted.${saveAs}`, format === 'smi' ? { description: 'SMILES list', extension: 'smi', mime: 'text/plain' } : ZIP_TYPE).catch(async (e) => { await showError(String(e)); return null; });
-  if (!toFolder && !zipTarget) return;
-  const used = new Set<string>();
-  // into a folder: never over a file already there (the files converted among them), review F026
-  const inFolder = (name: string) => joinPath(folder!, name);
-  // (a folder that can't be checked stops the save, with why, rather than risk writing over a file)
-  const taken = (name: string) => pathExists(inFolder(name));
-  const out: { stem: string; bytes: Uint8Array }[] = [];
-  const lines: string[] = [];
-  let failed = 0, empty = 0, done = 0, flatFailed = 0, missedPictures = 0, leftOut = 0, smiName = 'converted.smi';
-  // (what had to change for a format to hold a drawing, each said once with the structures it happened to)
-  const changed = new Map<string, number>(), unshown = new Map<string, number>();
-  // (each molfile written, so what it holds differently from its drawing can be said)
-  const mols: MolNoteSource[] = [];
-  // (the files' atom lists and query bonds, said as opening them says them)
-  const query: QueryCounts = {};
-  const enc = new TextEncoder();
-  flash('Converting…');
-  for (const f of files) {
-    let got: Awaited<ReturnType<typeof readBatchFile>>;
-    try { got = await readBatchFile(f.name, f.bytes, deps); } catch { endSdProgress(); failed++; continue; }
-    failed += got.failed;
-    flatFailed += got.flatFailed;
-    leftOut += got.leftOut;
-    if (got.cxLeftOut) changed.set('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them', (changed.get('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them') ?? 0) + got.cxLeftOut);
-    addQueryCounts(query, got.query);
-    // (what a ChemDraw file had that isn't shown, as opening it says)
-    for (const n of got.notes ?? []) unshown.set(n, (unshown.get(n) ?? 0) + 1);
-    for (const it of got.items) {
-      if (format === 'smi') {
-        const line = await smilesLine(it, deps);
-        if (line) { lines.push(line); done++; } else empty++;
-        continue;
+  const convertTo = async (zipTarget: { name: string; ref: FileRef } | null): Promise<void> => {
+    const used = new Set<string>();
+    // into a folder: never over a file already there (the files converted among them), review F026
+    const inFolder = (name: string) => joinPath(folder!, name);
+    // (a folder that can't be checked stops the save, with why, rather than risk writing over a file)
+    const taken = (name: string) => pathExists(inFolder(name));
+    const out: { stem: string; bytes: Uint8Array }[] = [];
+    const lines: string[] = [];
+    let failed = 0, empty = 0, done = 0, flatFailed = 0, missedPictures = 0, leftOut = 0, smiName = 'converted.smi';
+    // (what had to change for a format to hold a drawing, each said once with the structures it happened to)
+    const changed = new Map<string, number>(), unshown = new Map<string, number>();
+    // (each molfile written, so what it holds differently from its drawing can be said)
+    const mols: MolNoteSource[] = [];
+    // (the files' atom lists and query bonds, said as opening them says them)
+    const query: QueryCounts = {};
+    const enc = new TextEncoder();
+    flash('Converting…');
+    for (const f of files) {
+      let got: Awaited<ReturnType<typeof readBatchFile>>;
+      try { got = await readBatchFile(f.name, f.bytes, deps); } catch { endSdProgress(); failed++; continue; }
+      failed += got.failed;
+      flatFailed += got.flatFailed;
+      leftOut += got.leftOut;
+      if (got.cxLeftOut) changed.set('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them', (changed.get('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them') ?? 0) + got.cxLeftOut);
+      addQueryCounts(query, got.query);
+      // (what a ChemDraw file had that isn't shown, as opening it says)
+      for (const n of got.notes ?? []) unshown.set(n, (unshown.get(n) ?? 0) + 1);
+      for (const it of got.items) {
+        if (format === 'smi') {
+          const line = await smilesLine(it, deps);
+          if (line) { lines.push(line); done++; } else empty++;
+          continue;
+        }
+        let data: Uint8Array | string | null;
+        const told: string[] = [];
+        try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures, (n) => { missedPictures += n; }, told, mols); } catch { failed++; continue; }
+        for (const t of told) changed.set(t, (changed.get(t) ?? 0) + 1);
+        if (data === null) { empty++; continue; }
+        const bytes = typeof data === 'string' ? enc.encode(data) : data;
+        if (folder) {
+          // into a folder, each file is written as it is made: a big batch of high-resolution pictures is never all in memory
+          try { await writeNewBatchFile(it.name, format, used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE, { own: true, createNew: true }), fileThereAlready); }
+          catch (e) { await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`); return; }
+        } else out.push({ stem: it.name, bytes });
+        done++;
       }
-      let data: Uint8Array | string | null;
-      const told: string[] = [];
-      try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures, (n) => { missedPictures += n; }, told, mols); } catch { failed++; continue; }
-      for (const t of told) changed.set(t, (changed.get(t) ?? 0) + 1);
-      if (data === null) { empty++; continue; }
-      const bytes = typeof data === 'string' ? enc.encode(data) : data;
-      if (folder) {
-        // into a folder, each file is written as it is made: a big batch of high-resolution pictures is never all in memory
-        try { await writeNewBatchFile(it.name, format, used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE, { own: true, createNew: true }), fileThereAlready); }
-        catch (e) { await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`); return; }
-      } else out.push({ stem: it.name, bytes });
-      done++;
     }
-  }
-  const tally = { done, where: '', format, failed, empty, flatFailed, missedPictures, leftOut, changed, unshown, mols, query };
-  if (!done) { flash(batchSummary(tally).text, 8000); return; }
-  try {
-    if (format === 'smi') {
-      const text = lines.join('\n') + '\n';
-      if (folder) smiName = await writeNewBatchFile('converted', 'smi', used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }, { own: true, createNew: true }), fileThereAlready);
-      else await writeFile(zipTarget!.ref, zipTarget!.name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' });
-    } else if (!folder) {
-      const zip: Record<string, Uint8Array> = {};
-      for (const o of out) zip[uniqueName(o.stem, format, used)] = o.bytes;
-      await writeFile(zipTarget!.ref, zipTarget!.name, zipSync(zip), ZIP_TYPE);
+    const tally = { done, where: '', format, failed, empty, flatFailed, missedPictures, leftOut, changed, unshown, mols, query };
+    if (!done) { flash(batchSummary(tally).text, 8000); return; }
+    try {
+      if (format === 'smi') {
+        const text = lines.join('\n') + '\n';
+        if (folder) smiName = await writeNewBatchFile('converted', 'smi', used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }, { own: true, createNew: true }), fileThereAlready);
+        else await writeFile(zipTarget!.ref, zipTarget!.name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' });
+      } else if (!folder) {
+        const zip: Record<string, Uint8Array> = {};
+        for (const o of out) zip[uniqueName(o.stem, format, used)] = o.bytes;
+        await writeFile(zipTarget!.ref, zipTarget!.name, zipSync(zip), ZIP_TYPE);
+      }
+    } catch (e) {
+      await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`);
+      return;
     }
-  } catch (e) {
-    await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`);
-    return;
-  }
-  const where = format === 'smi' ? (folder ? smiName : zipTarget!.name) : folder ? baseName(folder) : zipTarget!.name;
-  const said = batchSummary({ ...tally, where });
-  flash(said.text, said.notes ? 8000 : 4000);
+    const where = format === 'smi' ? (folder ? smiName : zipTarget!.name) : folder ? baseName(folder) : zipTarget!.name;
+    const said = batchSummary({ ...tally, where });
+    flash(said.text, said.notes ? 8000 : 4000);
+  };
+  await (toFolder ? convertTo(null) : saveCopy(files.length === 1 ? withExtension(files[0].name, saveAs) : `converted.${saveAs}`, format === 'smi' ? { description: 'SMILES list', extension: 'smi', mime: 'text/plain' } : ZIP_TYPE, convertTo));
 }
 const batchChoices = { format: 'cdxml', dpi: '300', to: 'folder' };
 
@@ -11360,16 +11364,16 @@ async function exportMolfile(): Promise<void> {
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
   const ex = molfileToSave(doc, ids, '', { species });
   const { molblock } = ex;
-  const target = await saveFileDialog(withExtension(focusTab().name, MOL.extension), MOL).catch(async (e) => { await showError(String(e)); return null; });
-  if (!target) return;
-  try {
-    await writeFile(target.ref, target.name, molblock, MOL);
-  } catch (e) {
-    await showError(`Could not save ${target.name}: ${String(e)}`);
-    return;
-  }
-  const said = molfileNote(`Saved ${target.name}`, ex);
-  flash(said, said === `Saved ${target.name}.` ? 3500 : 8000);
+  await saveCopy(withExtension(focusTab().name, MOL.extension), MOL, async (target) => {
+    try {
+      await writeFile(target.ref, target.name, molblock, MOL);
+    } catch (e) {
+      await showError(`Could not save ${target.name}: ${String(e)}`);
+      return;
+    }
+    const said = molfileNote(`Saved ${target.name}`, ex);
+    flash(said, said === `Saved ${target.name}.` ? 3500 : 8000);
+  });
 }
 
 /**
@@ -11465,25 +11469,25 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     if (taken.inside !== null) attach = [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(taken.inside) }];
   }
   watch?.hide();
-  const target = await saveFileDialog(withExtension(name, PDF.extension), PDF).catch(async (e) => { await showError(String(e)); return null; });
-  if (!target) return;
-  watch?.show();
-  // cropped pictures cut down to the part shown, as Export Picture's SVG and EPS have them: under a clip the
-  // cropped-away part would still be in the file for anyone to take out (one that can't be read is left out)
-  // (each picture read once, however many slides it is on, and let go after its last cropped copy: a
-  // deck of different large photos never holds all their pixels at once)
-  let missed = 0;
-  try {
-    // (with the progress note File ▸ Print shows, taken down when they are done or a cut fails)
-    missed = await cropPagesForSvg(pages, imagePixels, printCutProgress).finally(endPrintCutProgress);
-    const bytes = await writePdf(pages, { title: name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
-    await writeFile(target.ref, target.name, bytes, PDF);
-  } catch (e) {
-    if (watch?.cancelled) { flash(`${target.name} was not saved (canceled)`); return; }
-    await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
-    return;
-  }
-  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed + unmade ? `; ${leftOutOfPages(missed, unmade)}` : ''}${labels ? '' : `. ${STEREO_LEFT_OUT}`}`, missed + unmade || !labels ? 8000 : undefined);
+  await saveCopy(withExtension(name, PDF.extension), PDF, async (target) => {
+    watch?.show();
+    // cropped pictures cut down to the part shown, as Export Picture's SVG and EPS have them: under a clip the
+    // cropped-away part would still be in the file for anyone to take out (one that can't be read is left out)
+    // (each picture read once, however many slides it is on, and let go after its last cropped copy: a
+    // deck of different large photos never holds all their pixels at once)
+    let missed = 0;
+    try {
+      // (with the progress note File ▸ Print shows, taken down when they are done or a cut fails)
+      missed = await cropPagesForSvg(pages, imagePixels, printCutProgress).finally(endPrintCutProgress);
+      const bytes = await writePdf(pages, { title: name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
+      await writeFile(target.ref, target.name, bytes, PDF);
+    } catch (e) {
+      if (watch?.cancelled) { flash(`${target.name} was not saved (canceled)`); return; }
+      await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed + unmade ? `; ${leftOutOfPages(missed, unmade)}` : ''}${labels ? '' : `. ${STEREO_LEFT_OUT}`}`, missed + unmade || !labels ? 8000 : undefined);
+  });
 }
 
 // ---------------------------------------------------------------- printing
@@ -11852,55 +11856,55 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     };
   }
   const recorded = vector ? items() : null;
-  const target = await saveFileDialog(withExtension(name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });
-  if (!target) return;
-  try {
-    if (type === SVG) {
-      // (cropped pictures cut down to the part shown: a clip would keep the rest in the file)
-      const p = recorded!;
-      const cut = await cropPicturesForSvg(p.items, imagePixels);
-      const text = itemsToSvg(cut.items, p.box);
-      await writeFile(target.ref, target.name, inside ? svgWithDrawing(text, inside) : text, SVG);
-      const left = cut.missed + unmade;
-      if (left) note += ` without ${left === 1 ? 'one picture' : `${left} pictures`} that could not be read`;
-    }
-    else if (type === EMF) {
-      const p = recorded!;
-      // (a picture the browser can't read, a WMF or a TIFF one, can't go in: said so)
-      let missed = 0;
-      const emf = await itemsToEmfWithPictures(p.items, p.box, async (src, part) => { const px = await imagePixels(src, part).catch(() => null); if (!px && !part) missed++; return px; });
-      await writeFile(target.ref, target.name, inside ? emfWithDrawing(emf, inside) : emf, EMF);
-      const left = missed + unmade;
-      if (left) note += ` without ${left === 1 ? 'one picture' : `${left} pictures`} that could not be read`;
-    }
-    else if (type === EPS) {
-      // (cropped pictures cut down to the part shown, as for SVG: a clip would keep the rest in the file)
-      const p = recorded!;
-      const cut = await cropPicturesForSvg(p.items, imagePixels);
-      await writeFile(target.ref, target.name, await itemsToEps(cut.items, p.box, pdfImage, name.replace(/\.[^.]+$/, '')), EPS);
-      const left = cut.missed + unmade, what = unmade ? 'picture' : 'cropped picture';
-      if (left) note += ` without ${left === 1 ? `one ${what}` : `${left} ${what}s`} that could not be read`;
-    }
-    else {
-      const c = png(bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS));
-      const got = Math.round((c.width / w) * 72);
-      // (before any note already made: the drawing left out is still said)
-      if (got < dpi - 1) note = ` at ${got} dpi (the most for a page this big)` + note;
-      if (type === TIFF) {
-        const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
-        await writeFile(target.ref, target.name, writeTiff(px, c.width, c.height, (c.width / w) * 72, clear), TIFF);
-      } else {
-        const bytes = new Uint8Array(await (await canvasPng(c)).arrayBuffer());
-        const marked = pngWithDpi(bytes, (c.width / w) * 72);
-        await writeFile(target.ref, target.name, inside ? pngWithDrawing(marked, inside) : marked, PICTURE);
+  await saveCopy(withExtension(name, type.extension), type, async (target) => {
+    try {
+      if (type === SVG) {
+        // (cropped pictures cut down to the part shown: a clip would keep the rest in the file)
+        const p = recorded!;
+        const cut = await cropPicturesForSvg(p.items, imagePixels);
+        const text = itemsToSvg(cut.items, p.box);
+        await writeFile(target.ref, target.name, inside ? svgWithDrawing(text, inside) : text, SVG);
+        const left = cut.missed + unmade;
+        if (left) note += ` without ${left === 1 ? 'one picture' : `${left} pictures`} that could not be read`;
       }
-      note = `, ${c.width} × ${c.height} pixels` + note;
+      else if (type === EMF) {
+        const p = recorded!;
+        // (a picture the browser can't read, a WMF or a TIFF one, can't go in: said so)
+        let missed = 0;
+        const emf = await itemsToEmfWithPictures(p.items, p.box, async (src, part) => { const px = await imagePixels(src, part).catch(() => null); if (!px && !part) missed++; return px; });
+        await writeFile(target.ref, target.name, inside ? emfWithDrawing(emf, inside) : emf, EMF);
+        const left = missed + unmade;
+        if (left) note += ` without ${left === 1 ? 'one picture' : `${left} pictures`} that could not be read`;
+      }
+      else if (type === EPS) {
+        // (cropped pictures cut down to the part shown, as for SVG: a clip would keep the rest in the file)
+        const p = recorded!;
+        const cut = await cropPicturesForSvg(p.items, imagePixels);
+        await writeFile(target.ref, target.name, await itemsToEps(cut.items, p.box, pdfImage, name.replace(/\.[^.]+$/, '')), EPS);
+        const left = cut.missed + unmade, what = unmade ? 'picture' : 'cropped picture';
+        if (left) note += ` without ${left === 1 ? `one ${what}` : `${left} ${what}s`} that could not be read`;
+      }
+      else {
+        const c = png(bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS));
+        const got = Math.round((c.width / w) * 72);
+        // (before any note already made: the drawing left out is still said)
+        if (got < dpi - 1) note = ` at ${got} dpi (the most for a page this big)` + note;
+        if (type === TIFF) {
+          const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+          await writeFile(target.ref, target.name, writeTiff(px, c.width, c.height, (c.width / w) * 72, clear), TIFF);
+        } else {
+          const bytes = new Uint8Array(await (await canvasPng(c)).arrayBuffer());
+          const marked = pngWithDpi(bytes, (c.width / w) * 72);
+          await writeFile(target.ref, target.name, inside ? pngWithDrawing(marked, inside) : marked, PICTURE);
+        }
+        note = `, ${c.width} × ${c.height} pixels` + note;
+      }
+    } catch (e) {
+      await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
+      return;
     }
-  } catch (e) {
-    await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
-    return;
-  }
-  flash(`Saved ${target.name}${note}${labels ? '' : `. ${STEREO_LEFT_OUT}`}`, labels ? undefined : 8000);
+    flash(`Saved ${target.name}${note}${labels ? '' : `. ${STEREO_LEFT_OUT}`}`, labels ? undefined : 8000);
+  });
 }
 
 /** A picture's pixels for a PDF: JPEGs go in as they are; others are read through the browser. */
@@ -13773,12 +13777,23 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   let name = siWebSaveName(tab, st);
   let asked = false;
   let replaced: Tab[] = [];
+  let end: (() => void) | null = null;
   // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
   if (as || (ref.kind === 'none' && canSaveBack())) {
     const target = await saveFileDialog((another ? freeName(name, [name, ...ws.namesOpen]) : name).replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return false;
     // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project saved as a copy over its own file too: the tab doesn't become the copy, so its file is gone)
-    if (target.ref.kind === 'handle') replaced = await ws.releaseHandle(target.ref.handle, p.readOnly ? undefined : tab);
+    if (target.ref.kind === 'handle') {
+      ({ replaced, end } = await ws.takeHandle(target.ref.handle, p.readOnly ? undefined : tab));
+      // (its own file, emptied by now: the project is unsaved if this save fails)
+      if (st.ref.kind === 'handle' && await sameFile(st.ref.handle, target.ref.handle)) {
+        st.counter.saved = st.counter.changes - 1;
+        st.copied = -1;
+        st.stamp = await stampOf(st.ref);
+        ws.noteChange(tab);
+        if (keepPrefs.recoveryMinutes > 0) void copySiWeb(tab);
+      }
+    }
     asked = true;
     ref = target.ref;
     name = /\.chemsi$/i.test(target.name) ? target.name : `${target.name}.${CHEMSI.extension}`;
@@ -13873,6 +13888,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   let got: boolean | 'save-as';
   try { got = await run; } finally {
     if (st.saving === plain) st.saving = null;
+    end?.();
     if (replaced.length) await ws.askReplaced(replaced);
   }
   return got === 'save-as' ? saveSiWeb(tab, 'saved', true) : got;
@@ -18526,12 +18542,12 @@ function currentSettings(): Settings {
 
 /** Save every setting in one file, to keep or to use on another computer. */
 async function exportSettings(say: (text: string) => void = flash): Promise<void> {
-  const target = await saveFileDialog('Chemweave settings.json', SETTINGS_FILE).catch((e) => { say(String(e)); return null; });
-  if (!target) return;
-  await writeFile(target.ref, target.name, exportText(currentSettings()), SETTINGS_FILE).then(
-    () => say(`Saved every setting in ${target.name}. Import it on another computer (Edit ▸ Settings File ▸ Import Settings) to set that one up the same.`),
-    (e) => say(`Could not save the settings: ${e}`),
-  );
+  await saveCopy('Chemweave settings.json', SETTINGS_FILE, async (target) => {
+    await writeFile(target.ref, target.name, exportText(currentSettings()), SETTINGS_FILE).then(
+      () => say(`Saved every setting in ${target.name}. Import it on another computer (Edit ▸ Settings File ▸ Import Settings) to set that one up the same.`),
+      (e) => say(`Could not save the settings: ${e}`),
+    );
+  }, (e) => say(String(e)));
 }
 
 /**
@@ -18642,13 +18658,13 @@ const hotkeysDialog = new HotkeysDialog({
     set: (v) => { editor.options.stickyHotspot = v; storeSettings(); },
   },
   exportKeys: async () => {
-    const target = await saveFileDialog('Chemweave keyboard shortcuts.json', KEYMAP_FILE).catch((e) => { hotkeysDialog.say(String(e)); return null; });
-    if (!target) return;
-    const text = JSON.stringify({ app: 'Chem Illustrator', kind: 'hotkeys', version: 1, hotkeys: keymap.overrides() }, null, 2) + '\n';
-    await writeFile(target.ref, target.name, text, KEYMAP_FILE).then(
-      () => hotkeysDialog.say(`Saved your keys in ${target.name}. Import it on another computer to use them there.`),
-      (e) => hotkeysDialog.say(`Could not save the keys: ${e}`),
-    );
+    await saveCopy('Chemweave keyboard shortcuts.json', KEYMAP_FILE, async (target) => {
+      const text = JSON.stringify({ app: 'Chem Illustrator', kind: 'hotkeys', version: 1, hotkeys: keymap.overrides() }, null, 2) + '\n';
+      await writeFile(target.ref, target.name, text, KEYMAP_FILE).then(
+        () => hotkeysDialog.say(`Saved your keys in ${target.name}. Import it on another computer to use them there.`),
+        (e) => hotkeysDialog.say(`Could not save the keys: ${e}`),
+      );
+    }, (e) => hotkeysDialog.say(String(e)));
   },
   importKeys: async () => {
     const got = await openFileDialog([KEYMAP_FILE]).catch((e) => { hotkeysDialog.say(String(e)); return null; });
@@ -22298,8 +22314,7 @@ const ribbonLive = new RibbonLive({
   set: (p) => { ribbonPrefs = p; applyRibbons(); storeSettings(); },
   customize: (id) => ribbonEditor.open(id),
   saveText: async (name, text) => {
-    const target = await saveFileDialog(name, SETTINGS_FILE).catch((e) => { flash(String(e)); return null; });
-    if (target) await writeFile(target.ref, target.name, text, SETTINGS_FILE).then(() => flash(`Saved the layout in ${target.name}.`), (e) => flash(`Could not save the layout: ${e}`));
+    await saveCopy(name, SETTINGS_FILE, (target) => writeFile(target.ref, target.name, text, SETTINGS_FILE).then(() => flash(`Saved the layout in ${target.name}.`), (e) => flash(`Could not save the layout: ${e}`)), (e) => flash(String(e)));
   },
   openText: async () => (await openFileDialog([SETTINGS_FILE]).catch((e) => { flash(String(e)); return null; }))?.text ?? null,
   flash: (m) => flash(m, 6000),
