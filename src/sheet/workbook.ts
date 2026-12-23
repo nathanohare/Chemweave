@@ -3512,9 +3512,16 @@ export class Workbook {
     return this.sheets[this.active];
   }
 
+  /** The place of each sheet as it was last found, by its name in lower case (not taken without a look at the sheet there). */
+  private sheetPlaces = new Map<string, number>();
+
   sheetNamed(name: string): Sheet | undefined {
-    const low = name.toLowerCase();
-    return this.sheets.find((s) => s.name.toLowerCase() === low);
+    const low = name.toLowerCase(), at = this.sheetPlaces.get(low), had = at === undefined ? undefined : this.sheets[at];
+    if (had?.name.toLowerCase() === low) return had;
+    const i = this.sheets.findIndex((s) => s.name.toLowerCase() === low);
+    if (i < 0) { this.sheetPlaces.delete(low); return undefined; }
+    this.sheetPlaces.set(low, i);
+    return this.sheets[i];
   }
 
   /** The sheets a 3-D reference's sheet part (Jan:Mar) names, from first to last; none when it names a sheet of its own, or either end is no sheet. */

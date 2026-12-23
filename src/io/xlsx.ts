@@ -177,6 +177,8 @@ const widthFromPx = (px: number) => {
   const chars = Math.trunc((Math.max(0, px - 5) / 7) * 100 + 0.5) / 100;
   return Math.trunc(((chars * 7 + 5) / 7) * 256) / 256;
 };
+/** The widest column, in characters, as Excel has it; a file's number past it, or none ("wide"), is from a damaged file. */
+const MAX_COL_CHARS = 255;
 export const pxFromWidth = (w: number) => Math.trunc(((256 * w + Math.trunc(128 / 7)) / 256) * 7);
 /** Row heights: points in the file, pixels here. */
 const ptFromPx = (px: number) => Math.round(px * 0.75 * 100) / 100;
@@ -2865,7 +2867,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       const listed = new Set<number>();
       const fitted = new Map<number, number>();
       const rowPts = new Map<number, number>();
-      let defW = fmtPr?.getAttribute('defaultColWidth') ? pxFromWidth(Number(fmtPr.getAttribute('defaultColWidth')))
+      let defW = fmtPr?.getAttribute('defaultColWidth') ? pxFromWidth(Math.min(Number(fmtPr.getAttribute('defaultColWidth')), MAX_COL_CHARS))
         // a base width in digits, with padding and gridline, rounded up to 8 pixels (18.3.1.81)
         : fmtPr?.getAttribute('baseColWidth') ? Math.ceil((Number(fmtPr.getAttribute('baseColWidth')) * 7 + 5) / 8) * 8 : DEFAULT_COL_W;
       // other programs' standard widths, a few pixels either way, are the standard width here
@@ -2877,7 +2879,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       for (const col of kids(kid(ws, 'cols'), 'col')) {
         // (columns count from 1: a damaged range that begins before that begins at the first)
         const min = Math.max(1, Math.trunc(Number(col.getAttribute('min')))) - 1, max = Math.min(Math.trunc(Number(col.getAttribute('max'))) - 1, MAX_COLS - 1);
-        const w = col.getAttribute('width');
+        const said = Number(col.getAttribute('width') ?? NaN), w = Number.isNaN(said) ? null : Math.min(said, MAX_COL_CHARS);
         const hidden = isOn(col.getAttribute('hidden'));
         const st = col.getAttribute('style') ? xfs[Number(col.getAttribute('style'))] : undefined;
         // every column of the range, to the end of the sheet too (hidden columns right of a table stay hidden)
@@ -2885,7 +2887,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (last >= min) colBudget -= last - min + 1;
         for (let c = min; c <= last; c++) {
           if (w !== null) {
-            const px = pxFromWidth(Number(w));
+            const px = pxFromWidth(w);
             // (dragged shut in Excel, a width of 0: hidden, of the usual width once shown again)
             if (px <= 0) s.setColHidden(c, true);
             else {

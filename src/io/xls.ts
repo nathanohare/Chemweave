@@ -36,8 +36,8 @@ interface SharedParts {
   bytes: number;
   /** The sheets left empty or cut short past that. */
   cut: number;
-  /** Where each sheet starts: one that lacks its EOF ends where the next begins. */
-  starts: Set<number>;
+  /** Where each sheet starts, and whether the list calls it a worksheet: one that lacks its EOF ends where the next begins. */
+  starts: Map<number, boolean>;
 }
 
 /**
@@ -68,8 +68,9 @@ function records(b: Uint8Array, at: number, parts?: SharedParts): Rec[] {
   let again = false;
   const from = at;
   while (at + 4 <= b.length) {
-    if (at !== from && parts?.starts.has(at)) break;
     const id = b[at] | (b[at + 1] << 8), len = b[at + 2] | (b[at + 3] << 8);
+    // (only where a sheet of that kind does begin: a damaged list can name a place in the middle of a good sheet, or a chart in it)
+    if (at !== from && id === R.BOF && parts?.starts.has(at) && parts.starts.get(at) === (at + 8 <= b.length && u16(b, at + 6) === WORKSHEET)) break;
     const data = b.subarray(at + 4, Math.min(b.length, at + 4 + len));
     if (parts) {
       if (parts.bytes <= 0) { parts.cut++; break; }
@@ -426,6 +427,9 @@ export const MAX_XLS_SHEETS = 5_000;
  */
 const MAX_SHARED_SHEETS = 8;
 
+/** The kind of sheet a BOF record begins: a worksheet's ([MS-XLS] 2.4.21). */
+const WORKSHEET = 0x0010;
+
 /** An .xls sheet ends at column IV (Excel 97 to 2003: 65,536 rows by 256 columns). */
 const XLS_COLS = 256;
 
@@ -478,7 +482,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const xtiRaw: { book: number; first: number; last: number }[] = [];
   const nameRecs: { name: string; builtin: boolean; itab: number; d: Uint8Array; at: number; cce: number; breaks: number[] }[] = [];
   let otherSheets = 0, sheetsPast = 0;
-  const starts = new Set<number>();
+  const starts = new Map<number, boolean>();
   for (const rec of globals) {
     const d = rec.data;
     switch (rec.id) {
@@ -519,7 +523,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       }
       case R.BOUNDSHEET: {
         const type = d[5];
-        starts.add(u32(d, 0));
+        starts.set(u32(d, 0), type === 0);
         if (type !== 0) { otherSheets++; tabs.push(undefined); break; }
         if (sheets.length >= MAX_XLS_SHEETS) { sheetsPast++; tabs.push(undefined); break; }
         tabs.push(sheets.length);
@@ -605,6 +609,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       const merges: Range[] = [];
       let filtering = false, active = false;
       const listed = new Set<number>();
+      // (Excel's column records don't overlap: a damaged file's are read only so far)
+      let colBudget = 4 * XLS_COLS;
       const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[]; home: string; unreadable?: boolean }[] = [];
       /** The cell of the last FORMULA record: the one a SHRFMLA record goes with. */
       let lastFormula = '';
@@ -741,7 +747,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             // (one that ends before its width is from a damaged file)
             if (d.length < 6) break;
             const first = u16(d, 0), last = Math.min(u16(d, 2), 255), w = u16(d, 4), opts = d.length >= 10 ? u16(d, 8) : 0;
-            for (let k = first; k <= last; k++) {
+            for (let k = first; k <= last && colBudget > 0; k++, colBudget--) {
               s.setColWidth(k, pxFromWidth(w / 256));
               if (opts & 1) s.setColHidden(k, true);
             }

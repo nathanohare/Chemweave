@@ -210,12 +210,14 @@ export class SheetCompounds {
     const grows = !!table && table.range.c2 === col - 1;
     const top = head >= 0 ? head : r1;
     const area = { r1: grows ? Math.min(top, table.range.r1) : top, c1: col, r2: grows ? Math.max(r2, table.range.r2) : r2, c2: col };
+    // (a merged block over the compounds and the new column: a column put in would widen it, its heading or a value in a covered cell)
+    if (s.merges.some((m) => m.c1 < col && m.c2 >= col && rangesOverlap(m, area))) { this.host.flash('A merged cell beside the compounds is in the way. Unmerge it, then insert the data.', 8000); return; }
     // (content, results with nothing typed in their cells, which a formula put there would write over or block,
     // and the cells an array that is blocked now would fill)
     const used = s.keysIn(area).some((k) => cellHoldsContent(s.cells.get(k))) || calculatedIn(s, area)
       || [...s.spillWanted.values(), ...s.dataTables.map((t) => t.ref), ...s.pivots.flatMap((p) => p.last ?? [])].some((R) => rangesOverlap(R, area))
       // (a table grown over merged cells or another table is one Excel can't open: a column is put in there too)
-      || (grows && (s.merges.some((m) => rangesOverlap(m, area)) || s.tables.some((t) => rangesOverlap(t.range, area))));
+      || s.merges.some((m) => rangesOverlap(m, area)) || (grows && s.tables.some((t) => rangesOverlap(t.range, area)));
     // (a data table's results are worked out from the column just left of them: one put in between would part them)
     if (used && s.dataTables.some((t) => t.ref.c1 <= col && t.ref.c2 >= col)) { this.host.flash('A data table (What-If Analysis) is in the way. Move the compounds or the data table, then insert the data.', 8000); return; }
     if (used && s.insertLosesData('col', col, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
