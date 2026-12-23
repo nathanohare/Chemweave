@@ -18,7 +18,7 @@ export interface CompoundUiHost {
   readonly view: SheetView;
   flash(msg: string, ms?: number): void;
   edit(label: string, fn: (s: Sheet) => void): boolean | void;
-  /** A change to the given sheet, showing or not; false when its workbook was closed meanwhile. */
+  /** A change to the given sheet, showing or not; false when its workbook was closed meanwhile, or an entry in a cell isn't allowed. */
   editSheet(s: Sheet, label: string, fn: (s: Sheet) => void): boolean;
 }
 

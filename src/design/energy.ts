@@ -424,6 +424,8 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
     }).id);
 
   const gap = 0.25 * L;
+  // (a level is a thick line: half of it on each side, and its texts stay clear of it)
+  const half = (look.levelWidth ?? energyAutoLook(doc.style).levelWidth) / 2, off = Math.max(gap, half) + lw;
   const joinW = look.joinWidth ? { lineWidth: look.joinWidth } : {};
   const fmt = (g: number) => fixedText(g, d.digits);
   const valueSize = look.valueSize ?? doc.style.captionSize;
@@ -460,22 +462,22 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
     if (d.style !== 'levels' || gs.length < 2 || gs.length > 5) return null;
     const at = gs.map((g) => y(g)), values = gs.map((g) => (d.values ? tall(fmt(g), 'value') : 0));
     const names = gs.map((g) => namesAt(k, g).reduce((t, q) => t + tall(q.label, 'label', q.rich), 0));
-    // (a level is a thick line: half of it on each side)
-    const half = Math.max(lw, (look.levelWidth ?? doc.style.boldWidth) / 2);
-    let best: number[] | null = null, least = Infinity;
-    // (what the levels so far reach down to, the highest first: each one's text and bar must be below it)
-    const go = (i: number, floor: number, cost: number, picks: number[]): void => {
+    // (the half of a level its neighbors' texts must stay clear of; where thick levels leave no room for that, only its middle)
+    let best: number[] | null = null, least = Infinity, edge = half;
+    // (what the texts and the bars so far reach down to, the highest first: a text must be below both, a bar below the texts)
+    const go = (i: number, text: number, bars: number, cost: number, picks: number[]): void => {
       if (cost >= least) return;
       if (i === gs.length) { best = picks; least = cost; return; }
       for (const pick of [0, 1, 2, 3]) {
         const under = !!(pick & 1), over = !!(pick & 2), value = values[i];
         if ((under && !value) || (over && !names[i])) continue;
         const up = (under ? 0 : value + (over ? gap / 2 : 0)) + (over ? names[i] : 0), down = (under ? value : 0) + (over ? 0 : names[i]);
-        if ((up ? at[i] - gap - lw - up : at[i] - half) < floor) continue;
-        go(i + 1, down ? at[i] + gap + lw + down : at[i] + half, cost + Number(under) + Number(over), [...picks, pick]);
+        if (at[i] - edge < text || (up && at[i] - off - up < Math.max(text, bars))) continue;
+        go(i + 1, down ? at[i] + off + down : up ? at[i] - off : text, at[i] + edge, cost + Number(under) + Number(over), [...picks, pick]);
       }
     };
-    go(0, -Infinity, 0, []);
+    go(0, -Infinity, -Infinity, 0, []);
+    if (!best && half > lw) { edge = lw; go(0, -Infinity, -Infinity, 0, []); }
     return best && new Map((best as number[]).map((pick, i) => [gs[i], { under: !!(pick & 1), over: !!(pick & 2) }]));
   };
   const columns = Array.from({ length: n }, (_, k) => sidesOf(k));
@@ -499,7 +501,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
       /** `from`, or past the text already written round a level that close, where the next text down would be on it. */
       const past = (from: number) => [...reach].filter(([at]) => at !== spot && at.startsWith(`${k}|`)).map(([, r]) => r).sort((p, q) => p.top - q.top)
         .reduce((b, r) => (r.top < b + 1.2 * valueSize && r.bottom > b ? r.bottom : b), from);
-      let { top, bottom } = reach.get(spot) ?? { top: yy - gap - (d.style === 'levels' ? lw : 0), bottom: yy + gap + lw };
+      let { top, bottom } = reach.get(spot) ?? { top: yy - (d.style === 'levels' ? off : gap), bottom: yy + (d.style === 'levels' ? off : gap + lw) };
       if (!shared) {
         if (d.style === 'levels') line(x(k) - bar / 2, yy, x(k) + bar / 2, yy, { bold: true, ...(look.levelWidth ? { lineWidth: look.levelWidth } : {}), ...(own !== '#000000' ? { color: own } : {}) });
         // on a curve, a trough's energy goes under it too (the curve rises on either side)

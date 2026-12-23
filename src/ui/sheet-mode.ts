@@ -421,8 +421,7 @@ export class SheetMode {
       },
       snap: (stroke, look) => {
         const s = v.sheet, cells = s ? v.cellsUnder(stroke.map((p) => { const q = { x: p.x / PT, y: p.y / PT }; return drawnIn !== undefined ? v.pointSeen(q, drawnIn) : q; })) : [];
-        if (cells.length) this.edit('Fill Color', (sh) => { for (const a of cells) sh.patchStyle(a, { fill: look.color }); });
-        return cells.length > 0;
+        return cells.length > 0 && this.edit('Fill Color', (sh) => { for (const a of cells) sh.patchStyle(a, { fill: look.color }); });
       },
       remove: (ids) => inks(ids, 'Erase Ink', () => null),
       move: (ids, dx, dy) => inks(ids, 'Move', (o) => ({ ...o, at: v.anchorMoved(o, dx / PT, dy / PT) })),
@@ -1067,8 +1066,8 @@ export class SheetMode {
       // (clearing cells cancels a pending Cut, as Delete does: a Paste would move the blanks)
       // (as in Excel, an edit ends a pending Cut)
       // (every area of the selection, in one step, as the formatting commands go over them)
-      case 'clear-all': this.edit('Clear', (s) => { for (const a of v.areas()) s.clearShown(a, 'all'); }); this.endCut(); break;
-      case 'clear-formats': this.edit('Clear Formats', (s) => { for (const a of v.areas()) s.clearShown(a, 'formats'); }); this.endCut(); break;
+      case 'clear-all': if (this.edit('Clear', (s) => { for (const a of v.areas()) s.clearShown(a, 'all'); })) this.endCut(); break;
+      case 'clear-formats': if (this.edit('Clear Formats', (s) => { for (const a of v.areas()) s.clearShown(a, 'formats'); })) this.endCut(); break;
       case 'new-note': void this.notes.newNote(); break;
       case 'new-comment': void this.notes.newComment(); break;
       case 'edit-note': this.notes.edit(); break;
@@ -1310,7 +1309,7 @@ export class SheetMode {
       if (rows) linked.push({ ...range, r2: range.r1 + rows - 1 });
       room -= rows * width;
     }
-    this.edit(cell?.link ? 'Edit Link' : 'Insert Link', (sh) => {
+    if (!this.edit(cell?.link ? 'Edit Link' : 'Insert Link', (sh) => {
       for (const range of linked) for (let row = range.r1; row <= range.r2; row++) {
         for (let col = range.c1; col <= range.c2; col++) {
           sh.setLink(row, col, got.link);
@@ -1321,7 +1320,7 @@ export class SheetMode {
       }
       // Excel's Hyperlink look: blue and underlined
       for (const range of linked) sh.patchStyle(range, { color: LINK_COLOUR, underline: true });
-    });
+    })) return;
     if (cut) this.host.flash(`That is more cells than one link can go on at once: the first ${linked.reduce((n, a) => n + a.r2 - a.r1 + 1, 0)} rows are linked.`, 6000);
   }
 
@@ -1453,13 +1452,14 @@ export class SheetMode {
     }
     const got = favoriteCellLook(look);
     if (!got) return false;
-    if (!this.edit(`Format Favorite “${name}”`, (sh) => {
+    // (one held back by an entry that isn't allowed has its alert: the favorite itself can be taken)
+    this.edit(`Format Favorite “${name}”`, (sh) => {
       for (const a of this.view.areas()) {
         const R = growToMerges(sh, a);
         sh.patchStyle(R, got.patch);
         if (got.borders) sh.patchStyle(R, { borders: got.borders });
       }
-    })) return false;
+    });
     return true;
   }
 

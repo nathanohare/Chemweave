@@ -28,7 +28,7 @@ export interface AnalysisUiHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing. */
   edit(label: string, fn: (s: Sheet) => void): boolean | void;
-  /** One undoable change to a given sheet, showing or not; false when it was deleted or its workbook closed. */
+  /** One undoable change to a given sheet, showing or not; false when it was deleted or its workbook closed, or an entry in a cell isn't allowed (without `keepTyping`). */
   editSheet(s: Sheet, label: string, fn: (s: Sheet) => void, sel?: Range, keepTyping?: boolean): boolean;
   flash(msg: string, ms?: number): void;
 }

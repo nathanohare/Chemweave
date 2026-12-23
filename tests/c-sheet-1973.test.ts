@@ -57,6 +57,15 @@ describe('a command while a cell\'s rule refuses the typing', () => {
     expect(t.s.rowLevels.size).toBe(0);
     expect(t.mode.view.editing).toBeTruthy();
   });
+  it('leaves a pending Cut pending when it was a Clear', async () => {
+    const t = window2();
+    t.wb.edit('data', () => t.s.setInput(2, 0, 'kept'));
+    await t.cut(R(2, 0));
+    refuse(t, t.s);
+    t.priv.run('clear-all');
+    t.priv.run('clear-formats');
+    expect(t.priv.clip?.cut).toBe(true);
+  });
   it('leaves cells cut from another workbook where they are', async () => {
     // (typed while the clipboard was read)
     const other = new Workbook(), t = window2(() => refuse(t, other.sheet));

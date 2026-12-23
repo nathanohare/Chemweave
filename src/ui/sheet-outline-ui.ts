@@ -15,7 +15,7 @@ import {
 export interface OutlineHost {
   readonly view: SheetView;
   edit(label: string, fn: (s: Sheet) => void, after?: () => Range): boolean | void;
-  /** One undoable change to a given sheet, showing or not; false when it (or its workbook) is gone. */
+  /** One undoable change to a given sheet, showing or not; false when it (or its workbook) is gone, or an entry in a cell isn't allowed. */
   editSheet(s: Sheet, label: string, fn: (s: Sheet) => void, sel?: Range): boolean;
   flash(msg: string, ms?: number): void;
   /** The table around the selection: its cells and header row. */
@@ -199,7 +199,7 @@ export class SheetOutline {
       const away = stillHere();
       if (away) { w.error(away); return; }
       let out = R;
-      this.host.edit('Remove Subtotals', (sh) => { out = removeSubtotals(sh, R); }, () => out);
+      if (this.host.edit('Remove Subtotals', (sh) => { out = removeSubtotals(sh, R); }, () => out) === false) return;
       w.close();
     }]]);
     w.show();

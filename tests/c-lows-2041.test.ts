@@ -55,6 +55,21 @@ describe('thick levels in one column of an energy diagram', () => {
       for (const b of texts) for (const { y, half } of bars) expect(Math.min(b.y2, y + half) - Math.max(b.y1, y - half), `${h}`).toBeLessThan(0.01);
     }
   });
+  it('have their own texts clear of them, however thick', () => {
+    for (const levelWidth of [8, 10, 12, 20]) {
+      const { texts, bars } = column([[17, 'A'], [3, 'B']], 300, { levelWidth });
+      expect(texts).toHaveLength(4);
+      for (const b of texts) for (const { y, half } of bars) expect(Math.min(b.y2, y + half) - Math.max(b.y1, y - half), `${levelWidth}`).toBeLessThan(0.01);
+    }
+  });
+  it('that touch still have their texts on the outer sides', () => {
+    // (nearer each other than they are thick, as drawn or by default)
+    for (const [levels, h, look] of [[[[20.5, 'B'], [20, 'A']], 100, undefined], [[[20, 'A'], [18, 'B']], 90, { levelWidth: 8 }]] as [[number, string][], number, EnergyData['look']][]) {
+      const { texts, bars } = column(levels, h, look), ys = bars.map((b) => b.y);
+      expect(texts.filter((b) => b.y2 < Math.min(...ys))).toHaveLength(2);
+      expect(texts.filter((b) => b.y1 > Math.max(...ys))).toHaveLength(2);
+    }
+  });
 });
 
 describe('an acetal made beside an unsaturated ring of the same atoms', () => {
