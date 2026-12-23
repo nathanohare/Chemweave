@@ -97,7 +97,7 @@ export const PROPERTIES: Record<string, PropertyDef> = {
   MP: { label: 'mp (est.)', help: 'Estimated melting point, °C (Joback–Reid)', format: '0', extra: 0 },
   SMILES: { label: 'SMILES', help: 'Canonical SMILES (RDKit)', format: 'General', extra: 0 },
   INCHIKEY: { label: 'InChIKey', help: 'Standard InChIKey', format: 'General', extra: 0 },
-  DUPLICATE: { label: 'Duplicate of', help: 'Another row with the same compound (same InChIKey), or blank: DUPLICATE(B2,B:B)', format: 'General', extra: 1 },
+  DUPLICATE: { label: 'Duplicate of', help: 'Another row with the same compound (same InChIKey, and not drawn as another isomer), or blank: DUPLICATE(B2,B:B)', format: 'General', extra: 1 },
 };
 
 /** One property of a molecule (extra arguments as given in the formula). */

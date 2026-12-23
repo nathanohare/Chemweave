@@ -476,7 +476,7 @@ import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, moveLibrary, moveLibraryHome, forgetDamagedPlace, DamagedPlaceError, LIBRARY_FILE } from './library/library-store';
 import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/closing';
 import { measuredReports } from './library/saved-reports';
-import { newId, noteMentions, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
+import { newId, noteMentions, sameIsomer, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, parseZoteroLink } from './library/online';
 import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { shownFigure } from './document/shown-figure';
@@ -4196,7 +4196,7 @@ const nmrPanel = new NmrPanel({
   savedReports: async (mol) => {
     const [w] = await weighMolfiles([mol.engine]);
     if (!w) return [];
-    return measuredReports(await useLibrary(), w.smiles);
+    return measuredReports(await useLibrary(), w.smiles, mol.molfile);
   },
   openSettings: () => command('nmr-settings'),
   showPanel: () => showAnalysisList(),
@@ -9720,7 +9720,7 @@ async function noteFileCompounds(tab: Tab): Promise<void> {
   const found = foundInTab(t);
   if (!found.length) return;
   const smiles = await foundSmiles(found);
-  lib.change((l) => noteMentions(l, path, found.map((f, i) => ({ smiles: smiles[i], ...(f.label ? { label: f.label } : {}) }))));
+  lib.change((l) => noteMentions(l, path, found.map((f, i) => ({ smiles: smiles[i], molfile: f.molblock, ...(f.label ? { label: f.label } : {}) }))));
 }
 
 // (the window is loaded when first opened)
@@ -9782,7 +9782,8 @@ const compoundHost = {
     const t = ws.mainOf(ws.active);
     if (t.ref.kind !== 'path' || !samePath(t.ref.path, path)) return;
     const found = foundInTab(t);
-    const i = (await foundSmiles(found)).indexOf(c.smiles);
+    const smiles = await foundSmiles(found), like = found.flatMap((_, k) => (smiles[k] === c.smiles ? [k] : []));
+    const i = like[sameIsomer(like.map((k) => found[k].molblock), c.molfile)] ?? -1;
     if (i >= 0) await openAt(path, found[i].spot, found[i].atoms);
   },
   findInFiles: desktopFolders ? (c) => void openFindWindow({ smiles: c.smiles, label: c.label, ...(c.unit ? { unit: c.unit } : {}) }) : undefined,

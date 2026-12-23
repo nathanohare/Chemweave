@@ -18,7 +18,9 @@ import { Workbook } from '../src/sheet/workbook';
 import { SheetChem } from '../src/sheet/sheet-chem';
 import type { MolProps } from '../src/sheet/properties';
 import { addStructures, type StructureIn } from '../src/ui/compound-library';
-import { emptyLibrary } from '../src/library/library';
+import { emptyLibrary, noteMentions, type LibCompound, type LibraryData } from '../src/library/library';
+import { measuredReports } from '../src/library/saved-reports';
+import { smilesMolblock } from '../src/chem/smiles-molfile';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -45,6 +47,8 @@ const metal = (z: number, ligands: number[], at: P[] = X, ammine: Bond['display'
   drawn([[0, 0, z], ...ligands.map((l, i): At => [...at[i], l])], ligands.map((l, i): Join => (l === 7 ? [i + 1, 0, 1, ammine] : [0, i + 1])));
 const cisplatin = (at?: P[], ammine?: Bond['display']) => metal(78, [7, 7, 17, 17], at, ammine), transplatin = (at?: P[], ammine?: Bond['display']) => metal(78, [7, 17, 7, 17], at, ammine);
 const HEX: P[] = [[0, -20], [17, -10], [17, 10], [0, 20], [-17, 10], [-17, -10]];
+/** An octahedron drawn the usual way: two ligands in the page, two towards the reader and two away. */
+const octahedron = (z: number, ligands: number[]) => drawn([[0, 0, z], ...ligands.map((l, i): At => [...HEX[i], l])], ligands.map((_, i): Join => [0, i + 1, 1, i === 2 || i === 4 ? 'wedge' : i === 1 || i === 5 ? 'hashWedge' : 'solid']));
 /** 2,3-Pentadiene, one methyl group's bond towards the reader or away. */
 const allene = (d: Bond['display']) => drawn([[0, 0], [17, 10], [37, 10], [57, 10], [74, 0]], [[0, 1], [1, 2, 2], [2, 3, 2], [3, 4, 1, d]]);
 const six = (x: number, y: number, first = 0): P[] => Array.from({ length: 6 }, (_, i) => { const t = first + (i * Math.PI) / 3; return [x + 20 * Math.cos(t), y + 20 * Math.sin(t)]; });
@@ -62,10 +66,19 @@ const moved = (c: Contents, turn: number, behind = false): Contents => ({
   bonds: c.bonds.map((b) => ({ ...b, display: behind ? FLIPPED[b.display] ?? b.display : b.display })),
 });
 
+const stool = (legs: number[]) => drawn([[0, 0, 77], [0, -20, 6, { label: 'Cp*' }], ...legs.map((z, i): At => [...([[20, 0], [0, 20], [-20, 0]] as P[])[i], z])], [[0, 1], [0, 2], [0, 3], [0, 4]]);
+/** 1,3-Bis(2-chloro-6-methylphenyl)benzene, its mirror line upright, with the wedge of each chlorine. */
+const terphenyl = (left: Bond['display'], right: Bond['display']) => {
+  const mid = six(0, 0, Math.PI / 6), [l, r] = [six(-52, 30, -Math.PI / 6), six(52, 30, Math.PI + Math.PI / 6)];
+  const out = (x: number, y: number, p: P): P => [x + (p[0] - x) * 2, y + (p[1] - y) * 2];
+  return drawn([...mid, ...l, ...r].map(([x, y]): At => [x, y]).concat([[...out(-52, 30, l[1]), 17], [...out(-52, 30, l[5]), 6], [...out(52, 30, r[5]), 17], [...out(52, 30, r[1]), 6]]),
+    [...benzene(0), ...benzene(6), ...benzene(12), [2, 6], [0, 12], [7, 18, 1, left], [11, 19], [17, 20, 1, right], [13, 21]]);
+};
+
 const pairs: [string, () => [Contents, Contents]][] = [
   ['cisplatin and transplatin', () => [cisplatin(), transplatin()]],
   ['cisplatin and transplatin with dative bonds', () => [cisplatin(X, 'dative'), transplatin(X, 'dative')]],
-  ['fac and mer triamminetrichlorocobalt', () => [metal(27, [7, 7, 7, 17, 17, 17], HEX), metal(27, [7, 7, 17, 7, 17, 17], HEX)]],
+  ['fac and mer triamminetrichlorocobalt', () => [octahedron(27, [7, 7, 7, 17, 17, 17]), octahedron(27, [7, 7, 17, 7, 17, 17])]],
   ['the enantiomers of 2,3-pentadiene', () => [allene('wedge'), allene('hashWedge')]],
   ['the enantiomers of a hindered biaryl', () => [biaryl('wedge'), biaryl('hashWedge')]],
 ];
@@ -78,6 +91,11 @@ const ones: [string, () => [Contents, Contents]][] = [
   ['a biaryl in its other Kekulé form', () => [biaryl('wedge'), moved(biaryl('wedge', 1), 1.1)]],
   // tetrahedral, so its places on a cross mean nothing (d10 zinc(II): Miessler, Fischer and Tarr, Inorganic Chemistry, §9.3.2)
   ['tetrahedral diamminedichlorozinc with its ligands in another order', () => [metal(30, [7, 7, 17, 17]), metal(30, [7, 17, 7, 17])]],
+  // the three legs of a piano stool are all next to each other, so it has one form with two like ones (IUPAC Red Book 2005, IR-10.2.5)
+  ['a Cp* iridium complex with its legs in another order', () => [stool([17, 17, 15]), stool([17, 15, 17])]],
+  // platinum(0) with four ligands is a tetrahedron, as Pt(PPh3)4 is (d10: Miessler, Fischer and Tarr, Inorganic Chemistry, §9.3.2)
+  ['a tetrahedral platinum(0) complex with its ligands in another order', () => [metal(78, [15, 15, 33, 33]), metal(78, [15, 33, 15, 33])]],
+  ['a terphenyl with two like axes, one of them shown in each drawing', () => [terphenyl('wedge', 'solid'), terphenyl('solid', 'wedge')]],
 ];
 
 /** The rows DUPLICATE names for two structures and, where given, a SMILES typed in the third row. */
@@ -125,6 +143,29 @@ describe('the Compound Library keeps isomers with one SMILES apart', () => {
     expect(addStructures(emptyLibrary(), [entry(a), entry(b), entry(a)], '', 1).added).toHaveLength(2);
   });
   it.each(ones)('but not %s', (_name, two) => { const [a, b] = two(); expect(addStructures(emptyLibrary(), [entry(a), entry(b)], '', 1).added).toHaveLength(1); });
+});
+
+describe('what the library keeps of a compound goes with its isomer', () => {
+  const both = (): LibraryData => {
+    const files = (c: Contents) => { const d = structureDoc(c, ACS_1996); return drawnOutMolfile(d, d.atoms.keys(), { files: true }).molblock; };
+    const s = props(molfile(cisplatin())).smiles, lib = addStructures(emptyLibrary(), [cisplatin(), transplatin()].map((c, i) => ({ molfile: files(c), smiles: s, formula: '', mw: 0, label: `${i + 1}` })), '', 1).lib;
+    const spectra = (text: string) => [{ id: text, kind: 'measured', text, saved: 1 }] as unknown as LibCompound['spectra'];
+    return { ...lib, compounds: lib.compounds.map((c, i) => ({ ...c, spectra: spectra(['cis report', 'trans report'][i] ?? '') })) };
+  };
+  it('saved NMR reports and the files it is in', () => {
+    const lib = both(), s = lib.compounds[0].smiles, [cis, trans] = [molfile(moved(cisplatin(), 0.4)), molfile(moved(transplatin(), 0.4))];
+    expect([cis, trans].map((m) => measuredReports({ now: lib, unreadWhy: '' }, s, m))).toEqual([['cis report'], ['trans report']]);
+    const noted = noteMentions(lib, '/x/Scheme.cdxml', [{ smiles: s, label: '5', molfile: trans }], 9);
+    expect(noted.compounds.map((c) => c.files.map((f) => f.label))).toEqual([[], ['5']]);
+    // a file with a structure that doesn't show which it is is noted for both
+    expect(noteMentions(lib, '/x/Scheme.cdxml', [{ smiles: s, label: '5' }], 9).compounds.map((c) => c.files.length)).toEqual([1, 1]);
+  });
+  it('an octahedral complex laid out from its SMILES is neither isomer for sure', () => {
+    const laid = smilesMolblock(RDKit, 'N[Co](N)(N)(Cl)(Cl)Cl'), s = props(molfile(octahedron(27, [7, 7, 7, 17, 17, 17]))).smiles;
+    const entry = (m: string): StructureIn => ({ molfile: m, smiles: s, formula: '', mw: 0 });
+    expect(laid).toBeTruthy();
+    for (const l of [[7, 7, 7, 17, 17, 17], [7, 7, 17, 7, 17, 17]]) expect(addStructures(emptyLibrary(), [entry(laid as string), entry(molfile(octahedron(27, l)))], '', 1).added).toHaveLength(1);
+  });
 });
 
 describe('a T-shaped metal copied from Excel is the isomer it was', () => {

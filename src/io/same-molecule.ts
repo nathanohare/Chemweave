@@ -5,6 +5,7 @@
 import { Doc, isMetalAtom, oxideBond, PARTIAL, type Atom, type Bond, type Contents } from '../model';
 import { bracketRegions } from '../chem/polymer';
 import { inPolygon } from '../geom';
+import { SQUARE_PLANAR } from '../chem/left-out-stereo';
 
 /** What a structure's molecule is told by. */
 interface Told {
@@ -214,9 +215,9 @@ function toldBy(c: Contents, smiles: string): Told {
   const detailed = starred || draw || extra.some((x) => x.length > 0);
   let marks = atoms.map((a, i) => `${a.label ?? ''}/${a.z}${detailed ? `/${Math.floor(orders[i])}/${charges[i]}/${a.isotope || 0}/${a.radical ?? ''}/${a.enhStereo?.type ?? ''}/${a.multi ? (a.variable ? 'any' : 'all') : ''}/${extra[i].sort().join()}` : ''}`);
   const spread = () => { marks = refined(marks); };
-  // a T-shaped metal: three ligands, two of them opposite each other and the third at right angles (as trans- and cis-[PdArX(PR3)])
+  // a T-shaped palladium, platinum, rhodium, iridium or gold: three ligands, two of them opposite each other and the third at right angles (as trans- and cis-[PdArX(PR3)])
   const tees = atoms.flatMap((a, i): [number, number[]][] => {
-    if (!isMetalAtom(a) || next[i].length !== 3) return [];
+    if (!SQUARE_PLANAR.has(a.z) || next[i].length !== 3) return [];
     const turn = next[i].map((j) => Math.atan2(atoms[j].y - a.y, atoms[j].x - a.x));
     const angle = (p: number, q: number) => { const d = (Math.abs(turn[p] - turn[q]) * 180) / Math.PI; return d > 180 ? 360 - d : d; };
     const lone = [0, 1, 2].find((k) => { const [p, q] = [0, 1, 2].filter((x) => x !== k); return angle(p, q) >= 165 && [p, q].every((x) => Math.abs(angle(k, x) - 90) <= 20); });

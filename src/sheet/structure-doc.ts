@@ -57,10 +57,10 @@ export function structureMolfile(contents: Contents, style: DocStyle, opts: { at
   const m = drawnOutMolfile(d, d.atoms.keys(), { enhanced: true, ...(species.length ? { species } : {}), ...(opts.attachKinds ? { attachKinds: true } : {}) });
   if (m.unknownLabels.length) return { molblock: null, problem: `Can't read the label${m.unknownLabels.length > 1 ? 's' : ''} ${m.unknownLabels.join(', ')}` };
   if (m.repeatLeft) return { molblock: null, problem: 'The structure has a numbered repeat group that can\'t be drawn out (too large to draw out, or with no one way to repeat it)', repeatLeft: true };
-  // (the engine's molfile leaves out a bond drawn dative to a metal, so which ligands are opposite each other is read from one that keeps them)
-  if (!contents.bonds.some((b) => b.display === 'dative' && [b.a1, b.a2].some((id) => { const a = d.atoms.get(id); return !!a && isMetalAtom(a); }))) return { molblock: m.molblock };
-  const isomer = leftOutStereo(drawnOutMolfile(d, d.atoms.keys(), { enhanced: true, coordination: true, ...(species.length ? { species } : {}) }).molblock);
-  return { molblock: m.molblock, ...(isomer ? { isomer } : {}) };
+  // (the engine's molfile leaves out a bond drawn dative to a metal and an η-bonded ring, so which of a metal's ligands are opposite each
+  // other is read from the molfile written for files, as the Compound Library keeps it; '' where it doesn't show it)
+  if (!contents.atoms.some((a) => { const x = d.atoms.get(a.id); return !!x && isMetalAtom(x); })) return { molblock: m.molblock };
+  return { molblock: m.molblock, isomer: leftOutStereo(drawnOutMolfile(d, d.atoms.keys(), { files: true, ...(species.length ? { species } : {}) }).molblock) };
 }
 
 /** Each structure's shown part (a structure is never changed in place), with an id of its own, kept apart from the structures' own ids. */

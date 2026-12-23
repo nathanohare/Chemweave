@@ -96,7 +96,7 @@ export class SheetChem implements ChemHost {
           if (!m.molblock) { this.keep(this.byStructure, s.id, ERR.value(m.problem ?? 'There is no structure in this cell')); return null; }
           return m.molblock;
         },
-        store: (a, asked) => { this.keep(this.byStructure, s.id, isomer && !(a instanceof CellError) ? { ...a, isomer } : a); this.noteFailure(a instanceof ChemistryEngineError, key, asked, this.byStructure, s.id); },
+        store: (a, asked) => { this.keep(this.byStructure, s.id, isomer !== undefined && !(a instanceof CellError) ? { ...a, isomer } : a); this.noteFailure(a instanceof ChemistryEngineError, key, asked, this.byStructure, s.id); },
       });
       this.schedule();
     }
