@@ -478,8 +478,12 @@ const plainInk = (color: string | undefined): boolean => !color || /^#0{3}(?:0{3
 /** An atom drawn in black, and every bond at it. */
 const inBlack = (doc: Doc, a: Atom): boolean => plainInk(a.color) && (doc.adj.get(a.id) ?? []).every((bid) => plainInk(doc.bonds.get(bid)!.color));
 
-/** The atoms bonded to an atom, as one text to compare. */
-const joinedTo = (doc: Doc, id: number): string => (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === id ? b.a2 : b.a1; }).sort((x, y) => x - y).join();
+/** The atoms bonded to an atom, as one number to compare: 0 for none. */
+function joinedTo(doc: Doc, id: number): number {
+  let sum = 0;
+  for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; sum += Math.imul((b.a1 === id ? b.a2 : b.a1) + 1, 0x9e3779b1) >>> 0; }
+  return sum;
+}
 
 /** How far from a loose atom the atoms of a ring round it are looked for: 2.2 bond lengths, of the longest bonds where they are longer than the drawing's (up to three times). */
 const looseReach = (doc: Doc): number => 2.2 * Math.max(doc.style.bondLength, Math.min(doc.maxBondLength, 3 * doc.style.bondLength));
@@ -537,7 +541,7 @@ export class StructureChecks {
   /** nearWarnings at the last update: turning it on or off looks at every atom again. */
   private near = nearWarnings.on;
   /** The bonds at each atom when last looked at (joinedTo). */
-  private joined = new Map<number, string>();
+  private joined = new Map<number, number>();
   /** The atoms each multicenter point stood for when last looked at. */
   private centres = new Map<number, number[]>();
 
@@ -610,7 +614,7 @@ export class StructureChecks {
       this.links.clear();
       this.centres.clear();
       this.joined.clear();
-      for (const a of doc.atoms.values()) { this.checkAtom(a, null); if (a.multi) this.centres.set(a.id, a.multi); this.joined.set(a.id, joinedTo(doc, a.id)); }
+      for (const a of doc.atoms.values()) { this.checkAtom(a, null); if (a.multi) this.centres.set(a.id, a.multi); const to = joinedTo(doc, a.id); if (to) this.joined.set(a.id, to); }
       for (const b of doc.bonds.values()) if (isLoneBond(doc, b)) this.bonds.set(b.id, [LONE_BOND]);
       for (const [id, says] of partAromatic(doc, doc.bonds.values())) this.bonds.set(id, [says]);
       this.version++;
@@ -625,8 +629,8 @@ export class StructureChecks {
     const dirty = queue.length;
     /** Atoms with a bond drawn or taken away: two structures may be one now, or one two, and a ring may be open or closed. */
     const rejoined = queue.filter((id) => {
-      const now = doc.atoms.has(id) ? joinedTo(doc, id) : undefined, was = this.joined.get(id);
-      if (now === undefined) this.joined.delete(id); else this.joined.set(id, now);
+      const now = joinedTo(doc, id), was = this.joined.get(id) ?? 0;
+      if (now) this.joined.set(id, now); else this.joined.delete(id);
       return now !== was;
     });
     for (let k = 0; k < dirty; k++) {
@@ -726,13 +730,11 @@ export class StructureChecks {
   }
 
   /**
-   * After a bond is drawn or taken away, the atoms far from it that only nearly touch a structure, or are loose in a ring:
-   * those marked so, those beside the atoms already looked at (`seen`), and in a structure larger than FRAGMENT_LIMIT every atom with another close to it.
+   * After a bond is drawn or taken away: the loose atoms beside the atoms already looked at (`seen`), as a ring may be closed or open now,
+   * and, in a structure larger than FRAGMENT_LIMIT, the atoms not looked at that nearly touch another one or are marked so.
    */
   private nearAgain(rejoined: readonly number[], seen: ReadonlySet<number>, add: (id: number) => void): void {
-    const doc = this.doc;
-    for (const [id, text] of this.atoms) if (text.includes(BY_OTHER) || text.includes(IN_RING)) add(id);
-    const reach = looseReach(doc);
+    const doc = this.doc, reach = looseReach(doc);
     for (const id of seen) for (const o of doc.atomsNear(doc.atoms.get(id)!, reach)) if (!doc.adj.get(o.id)?.length) add(o.id);
     const done = new Set<number>();
     for (const start of rejoined) {
@@ -741,8 +743,7 @@ export class StructureChecks {
         done.add(id);
         if (seen.has(id)) continue;
         const a = doc.atoms.get(id)!;
-        const joined = new Set(doc.neighbors(id).map((n) => n.id));
-        if (doc.atomsNear(a, NEAR_OTHER * doc.style.bondLength * (a.s ?? 1)).some((o) => o.id !== id && !joined.has(o.id))) add(id);
+        if (this.atoms.get(id)?.includes(BY_OTHER) || doc.atomsNear(a, NEAR_OTHER * doc.style.bondLength * (a.s ?? 1)).some((o) => o.id !== id && !doc.bondBetween(id, o.id))) add(id);
       }
     }
   }
@@ -821,6 +822,10 @@ export class StructureChecks {
         }
         if (by) list.push(BY_OTHER);
       }
+    }
+    else if (this.near && found && (onAtom || onBond)) {
+      // (it has the other warning alone, but an atom beside it may have this one now)
+      for (const o of doc.atomsNear(a, NEAR_OTHER * L)) if (o.id !== a.id && !doc.bondBetween(a.id, o.id)) { this.link(a.id, o.id); found(o.id); }
     }
     if (list.length) this.atoms.set(a.id, list);
     else this.atoms.delete(a.id);

@@ -2811,7 +2811,7 @@ class LabelBuilder {
     if (d) {
       this.firstDiol = null;
       const on = this.g.bonds.filter((x) => (x.a === d.head) !== (x.b === d.head)).map((x) => (x.a === d.head ? x.b : x.a)).find((i) => i >= d.end && this.g.atoms[i].z === 5);
-      if (on !== undefined) this.closeDiol(on, d.name, d.head, '', d.end);
+      if (on !== undefined) this.closeDiol(on, d.name, d.head, this.g.atoms[on].charge < 0 ? '−' : '', d.end);
     }
     if (!this.g.atoms.length && this.pendingH) {
       // "H" on its own is a hydrogen atom, "H2" a hydrogen molecule, "H+" a proton, "H−" hydride

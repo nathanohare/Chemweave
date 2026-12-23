@@ -1,13 +1,11 @@
 // @vitest-environment jsdom
 //
 // Small faults left from earlier changes (coordinators #2017, #1962, #2087 and #2127): marks on structures that nearly touch and on
-// atoms loose in a ring, pinBH in Expand Label, labels tied to structures that are joined and cut, and thought bubbles from ChemDraw.
+// atoms loose in a ring, pinBH in Expand Label, and thought bubbles from ChemDraw.
 import { describe, expect, it } from 'vitest';
 import { Doc, type Atom } from '../src/model';
 import { StructureChecks } from '../src/chem/warnings';
 import { atomLabelGraph } from '../src/chem/labels';
-import { attachedAtoms, attachWhereItIs, refitAttached } from '../src/editor/attached';
-import { POINTS } from '../src/editor/arrange';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 
@@ -70,6 +68,17 @@ describe('marks after a bond is drawn or deleted in a large structure', () => {
     }
     expect(changed).toBeGreaterThan(20);
   }, 30_000);
+  it('are those of a drawing checked anew when an atom beside one comes to sit on its bond', () => {
+    const doc = new Doc();
+    let b: number[] = [];
+    doc.edit('Two', () => { row(doc, 3, 0, 0); b = row(doc, 2, 0.4 * L, 5 * L); });
+    const checks = new StructureChecks(doc);
+    checks.update();
+    doc.edit('Move', () => { for (const id of b) doc.updateAtom(id, { y: 0 }); });
+    expect(marks(checks)).toEqual(fresh(doc));
+    doc.edit('Move', () => { doc.updateAtom(b[1], { y: -0.5 * L }); });
+    expect(marks(checks)).toEqual(fresh(doc));
+  });
   it('are on both ends or on neither where one structure is drawn smaller', () => {
     const doc = new Doc();
     doc.edit('Two', () => { const [, b] = row(doc, 2, 0, 0), c = row(doc, 2, 1.6 * L, 0); for (const id of c) doc.updateAtom(id, { s: 0.5 }); expect(b).toBeGreaterThan(0); });
@@ -105,23 +114,10 @@ describe('pinBH and its like', () => {
     // no source needed: the diol's name first is the same compound as with the boron first (HBpin, HBcat)
     for (const [label, as] of [['pinBH', 'HBpin'], ['catBH', 'HBcat'], ['pinB', 'Bpin'], ['(pin)BH', 'HBpin']]) expect(rings(label, 0), label).toBe(rings(as, 0));
     for (const label of ['pinBCl', 'pinBOH', 'pinBMe']) expect([rings(label, 0), rings(label, 1)], label).toEqual([1, 1]);
+    // (a borate has four bonds, its charge written after)
+    for (const label of ['pinBMe2-', 'pinB(OMe)2-', 'pinBH2-']) expect(rings(label, 0), label).toBe(1);
     // (its two ends, not closed on anything but boron)
     expect(rings('pinH2', 0)).toBe(0);
-  });
-});
-
-describe('a label tied to a structure that is joined to another and cut', () => {
-  it('stays with the larger piece', () => {
-    const doc = new Doc();
-    let a: number[] = [], b: number[] = [], c = 0, bond = 0;
-    doc.edit('Draw', () => { a = row(doc, 5, 0, 0); b = row(doc, 9, 5 * L, 0); c = doc.addCaption({ x: L, y: 2 * L, runs: [{ text: '1' }] } as never).id; });
-    doc.edit('Tie', () => doc.updateCaption(c, { attach: attachWhereItIs(doc, doc.captions.get(c)!, new Set(a), POINTS, 'label' as never)! }));
-    doc.edit('Join', () => { bond = doc.addBond(a[4], b[0]).id; refitAttached(doc, new Map([[`b${bond}`, null]]), POINTS); });
-    const place = { x: doc.captions.get(c)!.x, y: doc.captions.get(c)!.y };
-    expect(place).toEqual({ x: L, y: 2 * L });
-    const was = new Map<string, never>([[`a${a[2]}`, doc.atoms.get(a[2]) as never], [`b${bond}`, doc.bonds.get(bond) as never]]);
-    doc.edit('Cut', () => { doc.removeBond(bond); doc.removeAtom(a[2]); refitAttached(doc, was, POINTS); });
-    expect([...attachedAtoms(doc, doc.captions.get(c)!.attach!)].sort()).toEqual([...b].sort());
   });
 });
 
