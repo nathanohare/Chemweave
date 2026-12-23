@@ -17,7 +17,7 @@ import { hybridsOnPage, readHybridAtom, readHybridBond } from '../chem/hybrid';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
 import { soundEnergyZeros } from '../design/energy';
-import { soundShapeField } from './clip-check';
+import { soundCrystalLook, soundShapeField } from './clip-check';
 import { farPlacesRead, MAX_PLACE, placesOf } from './far-places';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedBy, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
@@ -50,7 +50,7 @@ import { tidyFx } from '../render/picture-fx';
 import { TABLE_TAG, cellLabelText, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, withTableMarks, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
-import { cleanScheme } from '../drawing-styles';
+import { STYLE_ARROW_LIMITS, cleanScheme } from '../drawing-styles';
 import { cleanTiedLook } from '../editor/tied-look';
 import { freshBox, withoutBook, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
@@ -400,10 +400,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (typeof v.font === 'string' && v.font.trim()) doc.style.arrowTextFont = v.font.trim().slice(0, 80);
       if (typeof v.resultsSize === 'number' && v.resultsSize > 0 && v.resultsSize < 400) doc.style.resultsTextSize = v.resultsSize;
       if (typeof v.resultsFont === 'string' && v.resultsFont.trim()) doc.style.resultsTextFont = v.resultsFont.trim().slice(0, 80);
-      const pt = (x: unknown) => (typeof x === 'number' && x > 0 && x <= 30 ? x : undefined);
-      if (pt(v.width)) doc.style.arrowWidth = pt(v.width);
-      if (pt(v.head)) doc.style.arrowHeadLength = pt(v.head);
-      if (pt(v.headWidth)) doc.style.arrowHeadWidth = pt(v.headWidth);
+      const pt = (x: unknown, k: keyof typeof STYLE_ARROW_LIMITS) => (typeof x === 'number' && x > 0 && x <= 30 ? Math.max(STYLE_ARROW_LIMITS[k][0], x) : undefined);
+      if (pt(v.width, 'arrowWidth')) doc.style.arrowWidth = pt(v.width, 'arrowWidth');
+      if (pt(v.head, 'arrowHeadLength')) doc.style.arrowHeadLength = pt(v.head, 'arrowHeadLength');
+      if (pt(v.headWidth, 'arrowHeadWidth')) doc.style.arrowHeadWidth = pt(v.headWidth, 'arrowHeadWidth');
       const scheme = cleanScheme(v.scheme);
       if (scheme) doc.style.scheme = scheme;
       const id = cleanTiedLook((v as { id?: unknown }).id), tied = cleanTiedLook((v as { tied?: unknown }).tied);
@@ -1929,7 +1929,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
             try {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === PLATE_TAG)?.getAttribute('Value');
               const got = tag ? JSON.parse(tag) as PlateData : undefined;
-              if (got?.kind === 'crystal' && got.crystal && soundShapeField('plate', got)) plate = got;
+              if (got?.kind === 'crystal' && got.crystal && soundShapeField('plate', got)) plate = soundCrystalLook(got);
             } catch { plate = undefined; }
             // (a crop cuts the picture written; one ChemDraw replaced is shown whole)
             if (!trusted) { chart = undefined; math = undefined; plate = undefined; delete extra.crop; }

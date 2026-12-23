@@ -205,6 +205,22 @@ describe('objects embedded in an Excel sheet (G2-01)', () => {
       expect(kept.book.sheets[0].ole).toHaveLength(1);
     });
 
+    it('takes one changed structure pasted over many cells into every one of them, reading it once', async () => {
+      const wb = new Workbook();
+      for (let r = 0; r < 120; r++) wb.sheets[0].setCell(r, 1, { structure: makeStructure(mol('CCO')) });
+      const out = unzipSync(await writeXlsx(wb, asObjects)), big = new Uint8Array(20_000);
+      big.set(cdxOf(2));
+      for (const n of Object.keys(out)) if (/^xl\/embeddings\/oleObject\d+\.bin$/.test(n)) out[n] = chemdrawObject(big);
+      let reads = 0;
+      const read = await readXlsx(zipSync(out), { readChemdraw: () => { reads++; return mol('CCC'); } });
+      const sheet = read.book.sheets[0];
+      expect(Array.from({ length: 120 }, (_, r) => (sheet.cell(r, 1)?.structure?.contents.atoms[0] as { label?: string } | undefined)?.label)).toEqual(Array(120).fill('CCC'));
+      expect(sheet.ole ?? []).toHaveLength(0);
+      expect(reads).toBe(1);
+      // (each its own structure: a change to one leaves the others)
+      expect(new Set(Array.from({ length: 120 }, (_, r) => sheet.cell(r, 1)!.structure!.id)).size).toBe(120);
+    });
+
     // Excel saving the workbook again renames shapes; the object's own data it keeps (review F2-R05)
     const renamed = (out: Record<string, Uint8Array>) => {
       const vml = Object.keys(out).find((n) => /vmlDrawing\d+\.vml$/.test(n))!;
