@@ -126,7 +126,7 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
     // a key is sent only to the address it was saved for: after the address was changed here, the one saved is not sent
     // (said once for an address: not again each time it is saved)
     if (testConnection && provider === 'compatible' && (saved.provider !== 'compatible' || next.base !== saved.base) && !key && !forgetting
-      && !(await hasAiKey(next).catch(() => true)) && await hasOtherKey().catch(() => false)) {
+      && !(await hasAiKey(next).catch(() => true)) && ((had && cur.provider === 'compatible') || await hasOtherKey().catch(() => false))) {
       const go = await ask('AI Model', [], { ok: 'Save Without Key', note: 'The key saved here was for another address, and a key is only sent to the address it was saved for, so none is sent to this one. Choose Cancel to paste a key for this address, or Save Without Key if this service needs none.' });
       if (!go) {
         cur = next;
