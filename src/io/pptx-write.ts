@@ -38,7 +38,7 @@ import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, OLE
 import { extractDrawing } from './clipboard';
 import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
-import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, bytesHash, sameBytes, runTextXml } from './ooxml';
+import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, isMadeAlt, bytesHash, sameBytes, runTextXml } from './ooxml';
 import { SLIDE_SIZE_TYPES, hasItems, boxFrame, type Frame } from '../deck/deck';
 import { templateName } from '../deck/templates';
 import { masterBoxes } from '../deck/master-view';
@@ -900,8 +900,8 @@ const fillRels = (xml: string, rid: (n: number) => string) => xml.replace(/<[^<>
 export const rotAttr = (deg: number | undefined): string => (deg ? ` rot="${Math.round((((deg % 360) + 360) % 360) * 60000)}"` : '');
 /** A design shape's or picture's flips, as a:xfrm's flipH and flipV. */
 export const flipAttrs = (s: { flipH?: boolean; flipV?: boolean } | undefined): string => `${s?.flipH ? ' flipH="1"' : ''}${s?.flipV ? ' flipV="1"' : ''}`;
-/** A shape's name and whether it is hidden, as PowerPoint's Selection Pane shows them (cNvPr attributes after the id). */
-const nameAttrs = (name: string, hidden?: boolean): string => ` name="${xmlAttr(name)}"${hidden ? ' hidden="1"' : ''}`;
+/** A shape's name and whether it is hidden, as PowerPoint's Selection Pane shows them, and its alt text (cNvPr attributes after the id). */
+const nameAttrs = (name: string, hidden?: boolean, alt?: string): string => ` name="${xmlAttr(name)}"${alt?.trim() ? ` descr="${xmlAttr(alt.trim())}"` : ''}${hidden ? ' hidden="1"' : ''}`;
 export const xfrm = (r: Rect, extra = '') => `<a:xfrm${extra}><a:off x="${emu(r.x1)}" y="${emu(r.y1)}"/><a:ext cx="${Math.max(0, emu(r.x2 - r.x1))}" cy="${Math.max(0, emu(r.y2 - r.y1))}"/></a:xfrm>`;
 const GROUP = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>';
 
@@ -1553,7 +1553,8 @@ class Writer {
       if (p.embed) { const o = await this.embeddedObject(path, p, box, id); if (o === null) objectLost = true; else if (o) { out.push(o); id++; return; } }
       const sid = id;
       const made = await this.picture(path, p.src!, box, p.name?.trim() || `Picture ${id - 1}`, id++, p.crop ?? null, p.look, p);
-      if (made) { if (objectLost) this.pictureLost(OBJECT_LOST_NOTE); out.push(made); return; }
+      // (its sides hold connectors, as a rectangle's do)
+      if (made) { spOf.set(p.id, sid); if (objectLost) this.pictureLost(OBJECT_LOST_NOTE); out.push(made); return; }
       if (objectLost) this.pictureLost();
       // (a picture that could not be written: no shape is there, so no animation aims at it, no empty slot is left in its
       // group, and its number is free for the next shape)
@@ -1742,7 +1743,7 @@ class Writer {
       if (now.print === keptOle.print) {
         const id = next();
         mark(sel, id);
-        out.push(this.keptChemdraw(path, keptOle, obj.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()), oleIds(d, sel), obj.hidden, this.drawingGroupsTag(d, sel, true)));
+        out.push(this.keptChemdraw(path, keptOle, obj.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()) ?? (part.atoms.size && !isMadeAlt(keptOle.descr) ? '' : undefined), oleIds(d, sel), obj.hidden, this.drawingGroupsTag(d, sel, true)));
         return;
       }
     }
@@ -1823,7 +1824,9 @@ class Writer {
     // (the alternative text's SMILES: none when the converter fails, thrown at once or rejected)
     let smiles: string | null = null;
     try { smiles = await this.opts.smiles?.(part) ?? null; } catch { smiles = null; }
-    const alt = contentsAlt(part.contents()) ?? structureAltText(smiles);
+    // (a bracket, symbol or orbital by itself has its own)
+    const lone = !part.atoms.size && part.shapes.size === 1 ? [...part.shapes.values()][0].alt?.trim() : undefined;
+    const alt = contentsAlt(part.contents()) ?? (lone || structureAltText(smiles));
     if (cdx) out.push(this.chemdrawObject(path, cdx, prog!, id, png, svg, pic.box, tags, alt, (pic as DrawingPicture).emf, was?.name, was?.hidden));
     else out.push(picXml(id, was?.name || `Structure ${id - 1}`, png, svg, pic.box, null, tags, undefined, alt, undefined, { hidden: was?.hidden }));
   }
@@ -1955,7 +1958,8 @@ class Writer {
     // (a drawing of ours kept with it carries its ids; else the ids are written for it)
     const tags = k.cdxmlTag ? this.addTags(path, { [TAG.cdxml]: k.cdxmlTag, [TAG.box]: k.boxTag ?? '', [TAG.oleCdx]: oleCdxHash(k.bin, prog), ...groups })
       : ids ? this.addTags(path, { [TAG.oleIds]: ids, [TAG.oleCdx]: oleCdxHash(k.bin, prog), ...groups }) : null;
-    const descr = k.descr || alt;
+    // (its structures' own alt text, which the object's was read as; with that taken off here, none)
+    const descr = alt ?? k.descr;
     return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(k.name || `Object ${id - 1}`, hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
       (tags ? `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr>` : '<p:nvPr/>') + '</p:nvGraphicFramePr>' +
       `<p:xfrm><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${emu(box.x2 - box.x1)}" cy="${emu(box.y2 - box.y1)}"/></p:xfrm>` +
@@ -2255,7 +2259,7 @@ class Writer {
     const pr = sp ? { g: spPrPrint(sp, 'geom'), l: spPrPrint(sp, 'look'), t: textPrint(fragment(txBody)) } : undefined;
     const tag = this.addTags(path, { [TAG.geo]: JSON.stringify({ v: 1, s: ordered(look), plain, sid: s.id, ...(pr ? { pr } : {}) }), ...this.apartTag(s) });
     const click = s.link ? this.hlink(s.link) : '';
-    return `<p:sp><p:nvSpPr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `${def.name} ${id - 1}`, s.hidden)}${click ? `>${click}</p:cNvPr>` : '/>'}<p:cNvSpPr/><p:nvPr><p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr></p:nvSpPr>` +
+    return `<p:sp><p:nvSpPr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `${def.name} ${id - 1}`, s.hidden, s.alt)}${click ? `>${click}</p:cNvPr>` : '/>'}<p:cNvSpPr/><p:nvPr><p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr></p:nvSpPr>` +
       `${spPr}${txBody}</p:sp>`;
   }
 
@@ -2654,7 +2658,7 @@ class Writer {
     const pr = tblEl ? slideTablePrint(tblEl) : null;
     const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, tc: 1, table: t, ...(styled && s.color ? { lc: s.color } : {}), plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }), ...this.thingTag(s), ...(s.grp !== undefined ? { [TAG.tableGroup]: this.groupTag(s, s.grp) } : {}) });
     const frame = { x1: s.x1, y1: s.y1 + lay.ys[0], x2: s.x1 + lay.width, y2: s.y1 + lay.ys[n] };
-    out.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Table ${id - 1}`, s.hidden)}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>` +
+    out.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Table ${id - 1}`, s.hidden, s.alt)}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>` +
       `<p:nvPr><p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr></p:nvGraphicFramePr>` +
       `<p:xfrm><a:off x="${emu(frame.x1)}" y="${emu(frame.y1)}"/><a:ext cx="${emu(frame.x2 - frame.x1)}" cy="${emu(frame.y2 - frame.y1)}"/></p:xfrm>` +
       `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">${tbl}</a:graphicData></a:graphic></p:graphicFrame>`);
@@ -2779,7 +2783,7 @@ const PORT_SITE = [0, 3, 2, 1];
 /** The connection site of a shape (saved as PowerPoint id `sp`) a connector's end is stuck to, when PowerPoint has it in the same place. */
 export function connectionSite(sh: Shape, port: number, sp: number): { id: number; idx: number } | null {
   if (sh.rot && sh.rot % 360) return null;
-  const prst = sh.kind === 'geo' ? geoDef(sh.geo).prst : sh.kind === 'rect' ? (sh.rounded ? 'roundRect' : 'rect') : null;
+  const prst = sh.kind === 'geo' ? geoDef(sh.geo).prst : sh.kind === 'rect' ? (sh.rounded ? 'roundRect' : 'rect') : sh.kind === 'picture' && !sh.fx?.shape ? 'rect' : null;
   if (!prst || !SIDE_SITES.has(prst) || PORT_SITE[port] === undefined) return null;
   // (PowerPoint's sites are flipped with the shape, our connection points are not: the site shown on that side)
   const side = (port % 2 ? sh.flipH : sh.flipV) ? (port + 2) % 4 : port;
@@ -3119,7 +3123,7 @@ function shapeXml(s: Shape, id: number, lw: number, clr: ColourXml = srgbXml, cl
   if (s.kind === 'line') {
     const flips = `${s.x2 < s.x1 ? ' flipH="1"' : ''}${s.y2 < s.y1 ? ' flipV="1"' : ''}`;
     const box = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
-    return `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Line ${id - 1}`, s.hidden)}/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>` +
+    return `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Line ${id - 1}`, s.hidden, s.alt)}/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>` +
       `<p:spPr>${xfrm(box, flips)}<a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:ln w="${emu(width)}"><a:solidFill>${clr(color, lineAlpha(s))}</a:solidFill>${dash}</a:ln></p:spPr></p:cxnSp>`;
   }
   const box = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
@@ -3144,7 +3148,7 @@ function shapeXml(s: Shape, id: number, lw: number, clr: ColourXml = srgbXml, cl
   const outlined = !s.filled || (!!s.fillColor && s.fillColor.toLowerCase() !== (s.color ?? '#000000').toLowerCase());
   const ln = !outlined ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="${emu(width)}"><a:solidFill>${clr(color, lineAlpha(s))}</a:solidFill>${dash}</a:ln>`;
   const shadow = s.shadow ? `<a:effectLst><a:outerShdw dist="${emu(s.shadowSize ?? 4 * lw)}" dir="2700000" algn="tl" rotWithShape="0"><a:srgbClr val="C0C0C0"/></a:outerShdw></a:effectLst>` : '';
-  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `${s.kind === 'oval' ? 'Oval' : 'Rectangle'} ${id - 1}`, s.hidden)}${cNvPrEnd}<p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `${s.kind === 'oval' ? 'Oval' : 'Rectangle'} ${id - 1}`, s.hidden, s.alt)}${cNvPrEnd}<p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
     `<p:spPr>${xfrm(box, rotAttr(s.rot))}${geom}${fill}${ln}${shadow}</p:spPr></p:sp>`;
 }
 
