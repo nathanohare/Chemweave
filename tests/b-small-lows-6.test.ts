@@ -22,6 +22,7 @@ import { defaultView, type CrystalSpec } from '../src/design/xray';
 import { POINTS } from '../src/editor/arrange';
 import { soundContents, soundStyle, soundTable } from '../src/io/clip-check';
 import { readCdxml } from '../src/io/cdxml';
+import { cdxmlToCdx } from '../src/io/cdx';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
@@ -46,6 +47,7 @@ beforeAll(async () => {
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.replaceChildren(); });
 
 describe('alt text of a structure changed in Word', () => {
+  const CDXML = '<?xml version="1.0"?><CDXML><page id="1"><fragment id="2"><n id="3" p="0 0"/><n id="4" p="14 0"/><b id="5" B="3" E="4"/></fragment></page></CDXML>';
   const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
   const deps: DocxDeps = {
     async picture() { return { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"/>', w: 80, h: 40 }; },
@@ -61,9 +63,9 @@ describe('alt text of a structure changed in Word', () => {
     return { ...d, runs: rt.normalizeRuns([{ ...n, text: 'Before\n' }, objectRun(1, n), { ...n, text: '\nAfter' }]), paras: [N, N, N], objects: { 1: { kind: 'drawing', contents: ethane(), ...more } } };
   };
   /** The alt texts (the object's own, its structures') of the drawing after its description in the file is made `descr`. */
-  const reopened = async (descr: string | null, more: object = {}, d = deps, attr = 'descr'): Promise<[string | undefined, string | undefined]> => {
-    const files = unzipSync(await writeDocx(withDrawing(more), d)), xml = strFromU8(files['word/document.xml']);
-    const now = descr === null ? xml : xml.replace(new RegExp(` ${attr}="[^"]*"`, 'g'), descr && ` ${attr}="${descr}"`);
+  const reopened = async (descr: string | null, more: object = {}): Promise<[string | undefined, string | undefined]> => {
+    const files = unzipSync(await writeDocx(withDrawing(more), deps)), xml = strFromU8(files['word/document.xml']);
+    const now = descr === null ? xml : xml.replace(/ descr="[^"]*"/g, descr && ` descr="${descr}"`);
     if (descr !== null) expect(now).not.toBe(xml);
     const { doc } = await readDocx(zipSync({ ...files, 'word/document.xml': strToU8(now) }));
     const o = Object.values(doc.objects)[0];
@@ -80,6 +82,17 @@ describe('alt text of a structure changed in Word', () => {
     expect(await reopened('Ethane,  the feed ')).toEqual([undefined, 'Ethane, the feed']);
     // (the drawing's alt text in the document, where it has one beside its structure's)
     expect(await reopened(null, { alt: 'Figure of ethane' })).toEqual(['Figure of ethane', 'Ethane, the feed']);
+  });
+  it('is each one\'s own for two ChemDraw objects of one structure', async () => {
+    // (alike in all but the second one's alt text in the document, so both objects hold the same bytes)
+    const d = withDrawing(), n = runStyleOf(d.styles.Normal);
+    const two: DocText = { ...d, runs: rt.normalizeRuns([{ ...n, text: 'Before\n' }, objectRun(1, n), { ...n, text: ' and ' }, objectRun(2, n)]), paras: d.paras.slice(0, 2), objects: { 1: { kind: 'drawing', contents: ethane(), alt: 'Figure 1' }, 2: { kind: 'drawing', contents: ethane() } } };
+    const asObjects = { ...deps, chemdrawObjects: true, cdx: () => cdxmlToCdx(CDXML) } as Any;
+    const files = unzipSync(await writeDocx(two, asObjects)), xml = strFromU8(files['word/document.xml']);
+    expect(xml.match(/<o:OLEObject /g)).toHaveLength(2);
+    const alts = async (now: string) => Object.values((await readDocx(zipSync({ ...files, 'word/document.xml': strToU8(now) }))).doc.objects).map((o) => (o.kind === 'drawing' ? [o.alt, contentsAlt(o.contents)] : o.kind));
+    expect(await alts(xml)).toEqual([['Figure 1', 'Ethane, the feed'], [undefined, 'Ethane, the feed']]);
+    expect(await alts(xml.replace('alt="Ethane, the feed"', ''))).toEqual([['Figure 1', 'Ethane, the feed'], [undefined, undefined]]);
   });
 });
 
