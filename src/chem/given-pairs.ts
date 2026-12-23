@@ -36,28 +36,33 @@ export function labelGivesPair(doc: Doc, a: Atom, b: Bond, opts: { files?: boole
 
 /** Phosphorus, sulfur, arsenic and selenium, which have a higher valence the engine would fill with hydrogens. */
 const HIGHER_VALENCE: ReadonlySet<number> = new Set([15, 16, 33, 34]);
+const HALOGENS: ReadonlySet<number> = new Set([9, 17, 35, 53]);
 
 /**
- * Of the single lines `lines` from a label's first atom to metals, those along which it gives a lone pair because its
+ * Of the single lines `lines` from a label's first atom, or a drawn P, S, As or Se, to metals, those along which it gives a lone pair because its
  * lowest valence is already full: the second of an SPh, OH or PPh2 bridging two metals (Crabtree, The Organometallic
  * Chemistry of the Transition Metals, 6th ed., section 2.1: a bridging halide, thiolate or phosphido is an X ligand to
- * one metal and an L ligand to the other). OMe and NMe2 are left as drawn: the engine gives the pair itself, as O and N
- * have no higher valence. A line drawn with a wedge keeps its bond (a dative one has no stereo) while there is a
+ * one metal and an L ligand to the other). OMe and NMe2 are left as drawn on other metals than
+ * aluminum and those below it: the engine gives the pair itself, as O and N have no higher valence; on two of those,
+ * so is a halide's, the one that makes (Me2AlOMe)2 four bonds on each Al. A line drawn with a wedge keeps its bond (a dative one has no stereo) while there is a
  * plain one to give along, as does one to aluminum or the like beside a transition metal. `took` counts the pairs each metal has been given, to spread them.
  */
 export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (b: Bond) => Bond = (b) => b, took?: ReadonlyMap<number, number>): Bond[] {
-  if (!a.label || a.charge || lines.length < 2 || lines.some((b) => b.order !== 1)) return [];
+  // (an atom drawn without a label too, the S of a CH3–S line bridging two Pd, or a bare S on three)
+  if ((!a.label && (!HIGHER_VALENCE.has(a.z) || a.radical || a.multi)) || a.charge || lines.length < 2 || lines.some((b) => b.order !== 1)) return [];
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b) && !lines.includes(b));
   // (one that already gives a metal a pair, or meets a metal at a later atom, is left to those rules)
   if (others.some((b) => otherIsMetal(doc, b, a.id))) return [];
+  const metal = (b: Bond) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!;
+  const group13 = (b: Bond) => { const m = metal(b); return [13, 31, 49, 81].includes((m.label ? leadingMetal(m.label) : null) ?? m.z); };
+  const toAluminum = lines.every(group13);
   const drawn = others.reduce((s, b) => s + b.order, 0);
-  const g = atomLabelGraph(a, drawn + 1), head = g?.atoms[0];
-  if (!g || !head || head.dummy || head.charge || head.aromatic || !((head.z === 7 || head.z === 8) && head.hCount || HIGHER_VALENCE.has(head.z))) return [];
+  const g: MiniGraph | null = a.label ? atomLabelGraph(a, drawn + 1) : { atoms: [{ z: a.z, charge: 0, aromatic: false, dummy: false }], bonds: [] }, head = g?.atoms[0];
+  if (!g || !head || head.dummy || head.charge || head.aromatic || !((head.z === 7 || head.z === 8) && (head.hCount || toAluminum) || (toAluminum && HALOGENS.has(head.z)) || HIGHER_VALENCE.has(head.z))) return [];
   const used = g.bonds.reduce((s, b) => s + (b.a === 0 || b.b === 0 ? b.order : 0), drawn + (head.hCount ?? 0));
   const room = (lowestValence(head.z) ?? 0) - used;
   if (room < 1) return [];
-  const metal = (b: Bond) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!;
-  const ordinary = (b: Bond) => { const m = metal(b); return Number(!!stereoSense(look(b))) * 2 + Number([13, 31, 49, 81].includes((m.label ? leadingMetal(m.label) : null) ?? m.z)); };
+  const ordinary = (b: Bond) => Number(!!stereoSense(look(b))) * 2 + Number(group13(b));
   const given = (b: Bond) => took?.get(metal(b).id) ?? 0;
   return [...lines].sort((x, y) => ordinary(y) - ordinary(x) || given(y) - given(x)).slice(room);
 }

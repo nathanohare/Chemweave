@@ -1,0 +1,176 @@
+// Labels typed as formulas (sulfonates, fluorinated chains, a benzene ring with its position), metals' salts, oxides,
+// hydrides and ligands, and lines that bridge two metals (coordinators #1852), read by the real chemistry engine.
+// One describe for each line of changes/c-formulas-1852.md, in its order.
+
+import { describe, expect, it } from 'vitest';
+import { structures } from '../src/cli/ops';
+import { countElectrons } from '../src/chem/electrons';
+import { groupFormula } from '../src/chem/group-formula';
+import { labelOverValent } from '../src/chem/labels';
+import { toMolfile } from '../src/chem/molfile';
+import { readSpecies } from '../src/chem/species';
+import { possibleStereocentres } from '../src/chem/stereo';
+import { Doc } from '../src/model';
+
+type Read = { smiles: string; formula: string };
+const read = async (d: Doc) => (await structures(d)) as unknown as Read[];
+/** The formula and SMILES of a label alone, or (`bonded`) on a methyl group. */
+const label = async (text: string, bonded = false) => {
+  const d = new Doc();
+  d.edit('label', () => { const a = d.addAtom(0, 0, 6, { label: text }).id; if (bonded) d.addBond(a, d.addAtom(-14, 0, 6).id); });
+  const got = await read(d);
+  return { formula: got.map((s) => s.formula).join(' '), smiles: got.map((s) => s.smiles).join('.') };
+};
+/** Whether each label on a methyl reads as the drawing its other spelling makes. */
+const same = async (pairs: Record<string, string>, bonded = true) => {
+  for (const [a, b] of Object.entries(pairs)) {
+    const want = await label(b, bonded);
+    expect(want.smiles, b).toBeTruthy();
+    expect(await label(a, bonded), a).toEqual(want);
+  }
+};
+const typed = (text: string) => { const s = readSpecies(text); return s && groupFormula(s.graph, 0); };
+const count = (text: string) => { const d = new Doc(); let id = 0; d.edit('label', () => { id = d.addAtom(0, 0, 6, { label: text }).id; }); return countElectrons(d, id).map((c) => c.oxidation); };
+
+describe('a sulfonate or sulfonic acid written from its other end', () => {
+  it('O3SPh, HSO3 and NaSO3 on a structure are OSO2Ph, SO3H and SO3Na', async () => {
+    await same({ O3SPh: 'OSO2Ph', O3SCF3: 'OTf', O3SMe: 'OSO2Me', HSO3: 'SO3H', NaSO3: 'SO3Na' });
+  });
+  it('a whole acid or ester has no bond for a structure, and says so', () => {
+    for (const text of ['PhSO3H', 'PhSO3Me']) {
+      expect(labelOverValent(text, 1).length, text).toBeGreaterThan(0);
+      expect(labelOverValent(text, 0), text).toEqual([]);
+    }
+  });
+});
+
+describe('a fluorinated or chlorinated group written first', () => {
+  it('is joined by the end after it', async () => {
+    await same({ C2F5CH2: 'CH2C2F5', C3F7CH2: 'CH2C3F7', CF3CH2: 'CH2CF3', CF3CF2: 'CF2CF3', CF3CH2O: 'OCH2CF3', CCl3CH2: 'CH2CCl3', CF3C6H4: 'C6H4CF3', C2F5CO: 'COC2F5' });
+  });
+});
+
+describe('a benzene ring with its position written', () => {
+  it('has the group where the label says', async () => {
+    // no source needed: each SMILES is the ring drawn out by hand, from the position in the label
+    const places: Record<string, [string, string]> = {
+      '4-MeC6H4': ['Cc1ccc(C)cc1', 'C8H10'], 'p-MeC6H4': ['Cc1ccc(C)cc1', 'C8H10'], '3-MeC6H4': ['Cc1cccc(C)c1', 'C8H10'], '2-MeC6H4': ['Cc1ccccc1C', 'C8H10'], 'o-MeC6H4': ['Cc1ccccc1C', 'C8H10'],
+      'C6H4-3-Me': ['Cc1cccc(C)c1', 'C8H10'], 'C6H4(m-Me)': ['Cc1cccc(C)c1', 'C8H10'], '3-BrC6H4': ['Cc1cccc(Br)c1', 'C7H7Br'], '4-MeC6H4SO3': ['COS(=O)(=O)c1ccc(C)cc1', 'C8H10O3S'],
+    };
+    for (const [text, [smiles, formula]] of Object.entries(places)) expect(await label(text, true), text).toEqual({ smiles, formula });
+  });
+  it('in brackets, in a text box and as para when no position is given', async () => {
+    await same({ 'CH(4-MeC6H4)2': 'CH(C6H4Me)2', '4-MeOC6H4CH2': 'CH2C6H4OMe', MeC6H4: 'C6H4-4-Me' });
+    await same({ 'P(4-MeC6H4)3': 'P(C6H4Me)3', 'P(MeC6H4)3': 'P(C6H4Me)3' }, false);
+    // no source needed: p-toluenesulfonic acid, CH3 + C6H4 + SO3H, added up by hand
+    expect(typed('4-MeC6H4SO3H')).toBe('C7H8O3S');
+  });
+  it('any other number is left unread', async () => {
+    expect((await label('5-MeC6H4', true)).smiles).not.toContain('c1');
+  });
+});
+
+describe('a metal carbonate, phosphate or sulfate typed as a formula', () => {
+  it('is its ions, with the charge on the metal that balances them', async () => {
+    // (the metals' usual cations: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 11, 26 and 27)
+    for (const [text, ion, n] of [['NiCO3', '[Ni+2]', 1], ['CoCO3', '[Co+2]', 1], ['FePO4', '[Fe+3]', 1], ['Fe2(SO4)3', '[Fe+3]', 2], ['Al2(SO4)3', '[Al+3]', 2]] as const) {
+      const { smiles } = await label(text);
+      expect(smiles.split('.').filter((s) => s === ion).length, text).toBe(n);
+      expect(smiles, text).not.toMatch(/H/);
+    }
+  });
+  it('and on a structure both ends of the anion are on the metal', async () => {
+    // no source needed: the formulas typed, with the CH3 added
+    for (const [text, f] of [['CuSO4', 'CH3CuO4S'], ['NiCO3', 'C2H3NiO3'], ['FePO4', 'CH3FeO4P']]) expect((await label(text, true)).formula, text).toBe(f);
+    await same({ CuSO4: 'Cu(SO4)', NiCO3: 'Ni(CO3)' });
+  });
+});
+
+describe('ligands and hydrides in a metal label', () => {
+  it('a hydride in brackets is counted', async () => {
+    await same({ 'Rh(H)Cl2(PiPr3)2': 'RhHCl2(PiPr3)2', 'Pt(H)2(PPh3)2': 'PtH2(PPh3)2', 'Rh(H)(CO)(PPh3)3': 'RhH(CO)(PPh3)3' }, false);
+  });
+  it('nitriles written from their N give the metal a pair', async () => {
+    // no source needed: PdCl2 and two of C3H5N, C5H9N, C2D3N, added up by hand
+    for (const [text, f] of [['PdCl2(NCEt)2', 'C6H10Cl2N2Pd'], ['Pd(NCtBu)2Cl2', 'C10H18Cl2N2Pd'], ['(NCEt)2PdCl2', 'C6H10Cl2N2Pd'], ['PdCl2(NCCD3)2', 'C4Cl2D6N2Pd']]) {
+      expect(typed(text), text).toBe(f);
+      expect(count(text), text).toEqual([2]);
+      expect(labelOverValent(text, 0).length, text).toBe(0);
+    }
+  });
+  it('a phosphite written before the metal is on the metal', async () => {
+    await same({ '(P(OMe)3)2PdCl2': 'PdCl2(P(OMe)3)2', '((MeO)3P)2PdCl2': 'PdCl2(P(OMe)3)2', '(P(OEt)3)4Ni': 'Ni(P(OEt)3)4' }, false);
+  });
+});
+
+describe('metal oxides, sulfides and hydroxides', () => {
+  it('TiS3, ZrS3 and NbSe3 are M(IV), and Ag2O2 has one oxo silver and one plain one', async () => {
+    // (Ti4+, S2− and S2 2−: S. Furuseth et al., Acta Chem. Scand. 1975, A29, 623)
+    for (const text of ['TiS3', 'ZrS3', 'NbSe3']) expect(count(text), text).toEqual([4]);
+    // (silver(I,III) oxide: Greenwood and Earnshaw, 2nd ed., ch. 28)
+    expect((await label('Ag2O2')).smiles).toBe('[O]=[Ag][O][Ag]');
+  });
+  it('NiO3 is left unread, with no hydrogen added, and HSnOH is a hydroxide', async () => {
+    expect((await label('NiO3')).formula).not.toContain('H');
+    for (const text of ['HSnOH', 'HPbOH']) expect((await label(text)).smiles, text).toMatch(/\[OH\]\[/);
+  });
+});
+
+/** An atom with methyls and palladiums drawn on it. */
+const bridge = (z: number, methyls: number, metals: number) => {
+  const d = new Doc();
+  d.edit('p', () => {
+    const at = d.addAtom(0, 0, z).id;
+    for (let i = 0; i < methyls; i++) d.addBond(at, d.addAtom(-10, 12 * i, 6).id);
+    for (let i = 0; i < metals; i++) d.addBond(at, d.addAtom(14, 12 * i, 46).id);
+  });
+  return d;
+};
+
+describe('an S or P drawn between two metals in a saved file', () => {
+  it('gives its pair to one of them, so it takes no hydrogen', () => {
+    // (a bare S on two metals has a bond to each, and no pair to give)
+    for (const [z, methyls, metals, given] of [[16, 1, 2, 1], [16, 0, 3, 1], [15, 2, 2, 1], [34, 1, 2, 1], [16, 0, 2, 0]]) {
+      const d = bridge(z, methyls, metals), block = toMolfile(d, d.atoms.keys(), '', { files: true }).molblock;
+      expect(block.split('\n').filter((l) => /^M {2}V30 \d+ 9 \d+ \d+|^ *\d+ +\d+ +9 +\d/.test(l)).length, `${z} on ${metals}`).toBe(given);
+    }
+  });
+});
+
+describe('a ring of two aluminums drawn with OMe, NMe2 or Cl labels', () => {
+  it('has four bonds on each aluminum and no error', async () => {
+    // no source needed: twice Me2AlOMe (C3H9AlO), Me2AlNMe2 (C4H12AlN) and Me2AlCl (C2H6AlCl), added up by hand
+    for (const [text, f] of [['OMe', 'C6H18Al2O2'], ['NMe2', 'C8H24Al2N2'], ['Cl', 'C4H12Al2Cl2']]) {
+      const d = new Doc();
+      d.edit('p', () => {
+        const [a, b] = [0, 40].map((x) => d.addAtom(x, 0, 6, { label: 'AlMe2' }).id), [p, q] = [15, -15].map((y) => d.addAtom(20, y, 6, { label: text }).id);
+        for (const [x, y] of [[p, a], [p, b], [q, a], [q, b]]) d.addBond(x, y);
+      });
+      expect((await read(d)).map((s) => s.formula), text).toEqual([f]);
+    }
+  });
+});
+
+describe('the spiro center of 1,6-dioxaspiro[4.4]nonane', () => {
+  /** Two five-membered rings on one carbon, with these elements next to it in each. */
+  const spiro = (first: number[], second: number[]) => {
+    const d = new Doc();
+    let c = 0;
+    d.edit('p', () => {
+      c = d.addAtom(0, 0, 6).id;
+      for (const [s, [p, q]] of [[1, first], [-1, second]] as const) {
+        const ring = [c, d.addAtom(8 * s, 10, p).id, d.addAtom(20 * s, 8, 6).id, d.addAtom(20 * s, -8, 6).id, d.addAtom(8 * s, -10, q).id, c];
+        for (let i = 0; i < 5; i++) d.addBond(ring[i], ring[i + 1]);
+      }
+    });
+    return possibleStereocentres(d, d.atoms.keys()).has(c);
+  };
+  it('is a stereocenter when each ring has the same two different sides', () => {
+    // (Eliel and Wilen, Stereochemistry of Organic Compounds, 1994, ch. 14: spiro ketals of this kind have two mirror forms)
+    expect(spiro([8, 6], [8, 6])).toBe(true);
+    // (spiro[4.4]nonane, 1-oxaspiro and 1,4-dioxaspiro: a mirror through one ring)
+    expect(spiro([6, 6], [6, 6])).toBe(false);
+    expect(spiro([8, 6], [6, 6])).toBe(false);
+    expect(spiro([8, 8], [6, 6])).toBe(false);
+  });
+});
