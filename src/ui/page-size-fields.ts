@@ -66,11 +66,11 @@ export const followTypedSize: NonNullable<Field['follow']> = (v, changed) => (v.
 export function pageSizeOf(got: Record<string, string>, was?: { w: number; h: number } | null): { w: number; h: number; name?: string } {
   const p = PAPER.find((x) => x.name === got.paper);
   if (!p) {
-    const side = (typed: string, usual: number) => {
-      for (const s of was ? [was.w, was.h] : []) if (typed.trim() === inchesShown((s + 72) / 72)) return s;
+    const side = (typed: string, usual: number, olds: number[]) => {
+      for (const s of olds) if (typed.trim() === inchesShown((s + 72) / 72)) return s;
       return Math.max(72, ((inchesRead(typed, NaN) || usual) - 1) * 72);
     };
-    return { w: side(got.w ?? '', 8.5), h: side(got.h ?? '', 11) };
+    return { w: side(got.w ?? '', 8.5, was ? [was.w, was.h] : []), h: side(got.h ?? '', 11, was ? [was.h, was.w] : []) };
   }
   return (got.way === 'landscape') === p.w > p.h ? { w: p.w, h: p.h, name: p.name } : { w: p.h, h: p.w, name: p.name };
 }

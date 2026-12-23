@@ -35,7 +35,7 @@ export async function onOtherComputerThan(path: string, files: readonly string[]
   const far = files.filter((_, i) => isFar[i]);
   if (!far.length || !path || hasDots(path) || !(await onAnotherComputer(path))) return far;
   // (written with "//", it is a server's only on Windows: on Mac and Linux it is "/", so its first folder names no computer)
-  const host = path.trimStart().startsWith('/') && !/Windows/.test(navigator.userAgent) ? null : shareHost(path), mount = mountOf(path);
+  const host = path.trimStart().startsWith('/') && !(typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent)) ? null : shareHost(path), mount = mountOf(path);
   // (the drive itself is on another computer: a folder of this one's drive may only link to a share, and another folder to another)
   const mounted = mount !== null && await onAnotherComputer(mount);
   // (the folder itself, as the workspace alone may be a link to a share)

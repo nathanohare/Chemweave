@@ -17160,6 +17160,8 @@ async function toggleTerminalMethyls(): Promise<void> {
 function showHelicity(on: boolean): void {
   if (axialStyle.helicity === on) return;
   axialStyle.helicity = on;
+  // (its Calculated line and hints say the label as it is shown)
+  stylePanel.refresh(true);
   // (painted tiles keep the old labels until they are dropped)
   doc.allDirty = true;
   editor.requestScene();
@@ -17171,7 +17173,7 @@ function showStereoLook(parens: boolean, size: number): void {
   stereoLook.parens = parens;
   stereoLook.size = size;
   doc.allDirty = true;
-  stylePanel.refresh();
+  stylePanel.refresh(true);
   editor.requestScene();
 }
 

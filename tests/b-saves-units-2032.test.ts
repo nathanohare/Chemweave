@@ -11,7 +11,8 @@ import { Recovery } from '../src/keep/recovery';
 import { memoryStore } from '../src/keep/store';
 import { bookFromText, csvText } from '../src/io/sheet-files';
 import { parseDelimited } from '../src/sheet/csv';
-import { parseHrms } from '../src/si/si-import';
+import { parseCompound, parseData, parseHrms } from '../src/si/si-import';
+import { paraText } from '../src/si/si-import-read';
 import { sizeName } from '../src/deck/deck';
 import { pageSizeFields, pageSizeOf } from '../src/ui/page-size-fields';
 import { setLengthUnit } from '../src/ui/length-unit';
@@ -24,30 +25,83 @@ import { analysisPrefs, setAnalysisPrefs } from '../src/chem/analysis-prefs';
 const cdxml = (n: number) => `<?xml version="1.0"?><CDXML><page><fragment>${Array.from({ length: n }, (_, i) => `<n p="${i * 14} 0"/>`).join('')}</fragment></page></CDXML>`;
 
 describe('a browser’s file opened while it is being saved', () => {
-  it('opens as the save leaves it, not as the browser emptied it', async () => {
+  const setUp = (siBytes?: (b: Uint8Array) => void) => {
     const hooks: WorkspaceHooks = {
       leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {},
       pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
       measure: (t, s) => t.length * s * 0.5,
       sheets: { read: async () => { throw new Error('no'); }, write: async () => '' },
       documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array() },
+      ...(siBytes ? { si: { openBytes: async (b: Uint8Array) => { siBytes(b); return true; } } as unknown as WorkspaceHooks['si'] } : {}),
     };
-    const host = new Doc(), ws = new Workspace(host, hooks);
-    let held = '';
+    const host = new Doc(), ws = new Workspace(host, hooks), disk = { held: '' };
     // (the picker makes a new handle each time)
     const handle = (): FileHandle => ({
       name: 'Scheme.cdxml', isSameEntry: async () => true, createWritable: async () => ({ write: async () => {}, close: async () => {} }),
-      getFile: async () => ({ arrayBuffer: async () => new TextEncoder().encode(held).buffer }) as unknown as File,
+      getFile: async () => ({ lastModified: 7, size: disk.held.length, arrayBuffer: async () => new TextEncoder().encode(disk.held).buffer }) as unknown as File,
     });
-    // (an export to it: the browser has emptied the file as it was chosen, File System Access API, showSaveFilePicker step 8)
+    const open = (held = '', name = 'Scheme.cdxml') => ws.openBytes(new TextEncoder().encode(held), name, { kind: 'handle', handle: handle() }, name);
+    return { host, ws, disk, handle, open };
+  };
+  const moment = () => new Promise((r) => setTimeout(r, 10));
+
+  // (an export to it: the browser has emptied the file as it was chosen, File System Access API, showSaveFilePicker step 8)
+  it('opens as the save leaves it, not as the browser emptied it', async () => {
+    const { host, ws, disk, handle, open } = setUp();
     const saving = await ws.takeHandle(handle());
-    const opened = ws.openBytes(new Uint8Array(), 'Scheme.cdxml', { kind: 'handle', handle: handle() }, 'Scheme.cdxml');
-    await new Promise((r) => setTimeout(r, 10));
-    held = cdxml(3);
+    const opened = open();
+    await moment();
+    disk.held = cdxml(3);
     saving.end();
     expect(await opened).toBe(true);
     expect(ws.active.name).toBe('Scheme.cdxml');
+    expect(ws.active.stamp).toEqual({ modified: 7, size: disk.held.length });
     expect(host.atoms.size).toBe(3);
+  });
+
+  it('waits for a second save begun meanwhile', async () => {
+    const { host, ws, disk, handle, open } = setUp();
+    const first = await ws.takeHandle(handle());
+    const opened = open();
+    await moment();
+    const second = ws.takeHandle(handle());
+    first.end();
+    const saving = await second;
+    await moment();
+    disk.held = cdxml(4);
+    saving.end();
+    expect(await opened).toBe(true);
+    expect(host.atoms.size).toBe(4);
+  });
+
+  it('is read again when it was empty and the save is over by now', async () => {
+    const { host, disk, open } = setUp();
+    disk.held = cdxml(2);
+    expect(await open()).toBe(true);
+    expect(host.atoms.size).toBe(2);
+  });
+
+  it('opens what it held before, as a new file, when the save fails and leaves it empty', async () => {
+    const { host, ws, handle, open } = setUp();
+    const saving = await ws.takeHandle(handle());
+    const opened = open(cdxml(5));
+    await moment();
+    saving.end();
+    expect(await opened).toBe(true);
+    expect(host.atoms.size).toBe(5);
+    expect(ws.active.ref.kind).toBe('none');
+  });
+
+  it('is waited for when it is an SI project too', async () => {
+    let got = '';
+    const { ws, disk, handle, open } = setUp((b) => { got = new TextDecoder().decode(b); });
+    const saving = await ws.takeHandle(handle());
+    const opened = open('', 'Example.chemsi');
+    await moment();
+    disk.held = 'project';
+    saving.end();
+    expect(await opened).toBe(true);
+    expect(got).toBe('project');
   });
 });
 
@@ -77,10 +131,28 @@ it('a CSV file with commas is read back in the same columns, whatever its fields
   expect(csvText(plain.sheet, ',')).toBe('Name,Note\r\nA,b; c\r\nD,e\r\n');
 });
 
-it('Import SI reads the formula of an ion printed with its charge of two', () => {
-  // (nicotine, C10H14N2, PubChem CID 89594, with two protons)
-  expect(parseHrms('HRMS (ESI) m/z: [M+2H]²⁺ calcd for C10H16N2²⁺ 82.0651; found 82.0650.')[2]).toBe('C10H16N2+');
-  expect(parseHrms('HRMS (ESI) m/z: [M+H]⁺ calcd for C10H15N2⁺ 163.1230; found 163.1231.')[2]).toBe('C10H15N2+');
+describe('Import SI reads the formula of an ion printed with its charge of two', () => {
+  const read = (name: string, line: string) => {
+    const c = parseCompound('1', name, []);
+    parseData(line, c);
+    return [c.values.hrms?.adduct, c.values.hrms?.formula];
+  };
+  // (nicotine, C10H14N2, PubChem CID 89594, with two protons; masses from the atomic masses of AME2020)
+  it('with its adduct', () => {
+    expect(parseHrms('HRMS (ESI) m/z: [M+2H]²⁺ calcd for C10H16N2²⁺ 82.0651; found 82.0650.')[2]).toBe('C10H16N2²+');
+    expect(parseHrms('HRMS (ESI) m/z: [M+H]⁺ calcd for C10H15N2⁺ 163.1230; found 163.1231.')[2]).toBe('C10H15N2+');
+    // (succinate, C4H4O4²⁻, PubChem CID 160419, its charge with a hyphen)
+    expect(parseHrms('HRMS (ESI) m/z: calcd for C4H4O4²- 58.0060; found 58.0061.')[2]).toBe('C4H4O4²-');
+  });
+  it('and with none, as an ion of two charges and never one', () => {
+    for (const calcd of ['', ' 82.0651']) expect(read('Nicotine', `HRMS (ESI) m/z: found 82.0650, calcd for C10H16N2²⁺${calcd}.`)).toEqual(['[M+2H]2+', 'C10H14N2']);
+    // (paraquat, C12H14N2²⁺, PubChem CID 15939)
+    for (const calcd of ['', ' 93.0573']) expect(read('Paraquat dichloride salt', `HRMS (ESI) m/z: found 93.0571, calcd for C12H14N2²⁺${calcd}.`)).toEqual(['[M]2+', 'C12H14N2²⁺']);
+  });
+  it('also raised in a document, not as part of the last count', () => {
+    const run = (text: string, valign?: 'super' | 'sub') => ({ text, ...(valign ? { valign } : {}) });
+    expect(paraText({ runs: [run('calcd for C'), run('10', 'sub'), run('H'), run('16', 'sub'), run('N'), run('2', 'sub'), run('2+', 'super'), run(' 82.0651')] } as unknown as Parameters<typeof paraText>[0])).toBe('calcd for C10H16N2²+ 82.0651');
+  });
 });
 
 it('conformers listed in the Newman Projection window follow the energy unit as it changes', async () => {

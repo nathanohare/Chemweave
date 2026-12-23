@@ -384,7 +384,7 @@ export function labelsFromSuperscripts(f: string): string {
 /** Subscript digits (C₈H₁₄NO, [M+NH₄]⁺) as plain ones, as the NMR reader takes them: one character each, so places in the text stay. */
 const subToDigits = (s: string): string => s.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
 
-/** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed] from an HRMS sentence. */
+/** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed, a charge of two or more as "²+" at its end] from an HRMS sentence. */
 export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   const text = noLongDigits(oneSpace(subToDigits(textIn)));
@@ -440,16 +440,19 @@ export function parseHrms(textIn: string): [Values, string, string] {
   // a dash that stands apart from the formula with a word after it is the sentence's own ("C10H12NO2 − found")
   const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*[\\])]?(?:\\s*[•·]?[+⁺⁻]|\\s*[•·][\\-−]|[\\-−]|\\s+[\\-−](?!\\s*[A-Za-z])|\\s*[•·])?[•·]?)?', 'i'), text);
   if (c) {
-    // (a charge written as a superscript, C6F6⁻, is read as one written on the line; how many charges, C10H16N2²⁺, the adduct says)
+    // (a charge written as a superscript, C6F6⁻, is read as one written on the line; how many charges, C10H16N2²⁺, is put back at the end)
     let printed = c.group('f') ?? '';
     // (a dash apart from the formula is the sentence's own when the ion is written as a cation)
     if (a && /^[[(]/.test(a[0]) && /\+[•·]?$/.test(value.adduct)) printed = printed.replace(/\s[-−]$/, '').trimEnd();
-    let f = trimEndChars(printed.replace(/\s/g, ''), '•·').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}([+−])$/, '$1').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
+    let f = trimEndChars(printed.replace(/\s/g, ''), '•·').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+');
+    const many = /([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(f);
+    if (many) f = f.slice(0, many.index) + f.slice(-1);
+    f = f.replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
     // (a formula written with bracketed labels and no counts, "[13C]O", is a formula; labels made from
     // superscripts are not enough on their own: "[¹³C]glucose", "³HPLC")
     const bracketed = /\[\d+[A-Z]/.test(f);
     f = labelsFromSuperscripts(f);
-    if (fullmatch(rx('(?:(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z][a-z]?)\\d*)+[+\\-−]?'), f) && (/\d/.test(f.replace(/\[\d+/g, '[')) || (bracketed && /[A-Z]/.test(f.replace(/\[\d+[A-Z][a-z]?\]/g, ''))))) formula = f;
+    if (fullmatch(rx('(?:(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z][a-z]?)\\d*)+[+\\-−]?'), f) && (/\d/.test(f.replace(/\[\d+/g, '[')) || (bracketed && /[A-Z]/.test(f.replace(/\[\d+[A-Z][a-z]?\]/g, ''))))) formula = many && !/^⁰*¹?$/.test(many[1]) ? `${f.slice(0, -1)}${many[1]}${f.slice(-1)}` : f;
     const num = search(rx('\\d+\\.\\d{3,}'), text.slice(c.end));
     if (num) calcd = num[0];
   }
@@ -470,7 +473,7 @@ export function mFormula(ionFormula: string, adduct: string, calcd: string, o: {
   let counts: chem.Counts, add: chem.Adduct;
   try {
     // (with its isotope labels, as in C[13C]H5O2: a labeled ion gives a labeled M)
-    counts = chem.labeledFormula(rstrip(ionFormula, '+-−'));
+    counts = chem.labeledFormula(rstrip(rstrip(ionFormula, '+-−'), SUP_DIGITS));
     add = chem.parseAdduct(adduct);
   } catch { return ''; }
   const t = calcd ? Number(calcd) : NaN;
@@ -1055,6 +1058,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
   }
   if (kind === 'hrms') {
     const [value, calcd, formula] = parseHrms(piece);
+    const charges = Number(superToPlain(/([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(formula)?.[1] ?? '')) || 1;
     if (!value.found && !calcd) return false;
     // (isotope labels that only name a natural peak, unless the name or line says it is labeled)
     const labeled = saysLabeled(into.name, piece), natural: string[] = [], kept: string[] = [];
@@ -1070,14 +1074,25 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (a negative EI ion, said so or printed with its charge, C6F6−, is the radical anion, M⁻•, the electron
     // taken on, as an HRMS item with no adduct is read (fields.ts defaultAdduct); only a formula printed with a
     // plus, against the ionization, is left to the formula below)
-    if (!value.adduct && eiIonization(ion)) {
+    if (!value.adduct && charges === 1 && eiIonization(ion)) {
       if (!negative) value.adduct = '[M]+•';
       else if (signed !== '+') value.adduct = '[M]−•';
     }
     if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {
       // Only the ion's formula, no adduct: a salt's cation is [M]+ with M charged; anything else was protonated (or took Na).
       const sign = '-−'.includes(formula.slice(-1)) ? '−' : '+';
-      if (search(rx('ium\\b|\\bsalt\\b|\\bate\\b', 'i'), into.name)) {
+      if (charges > 1) {
+        // (an ion of two charges or more, C10H16N2²⁺: as many protons on or off, or M's own charge for a salt or electron ionization)
+        const bare = rstrip(rstrip(formula, '+-−'), SUP_DIGITS), own = `[M]${charges}${sign}`;
+        const tries = eiIonization(ion) || search(rx('ium\\b|\\bsalt\\b|\\bate\\b', 'i'), into.name) ? [own] : [`[M${sign}${charges}H]${charges}${sign}`, own];
+        for (const adduct of tries) {
+          const g = mFormula(bare, adduct, calcd, { labeled, natural: [], kept: [] });
+          if (!g || (adduct !== own && g === chem.hillFormula(chem.labeledFormula(bare)))) continue;
+          value.adduct = adduct;
+          value.formula = mFormula(bare, adduct, calcd, { labeled, natural, kept }) + (adduct === own && !eiIonization(ion) ? `${plainToSuper(String(charges))}${sign === '+' ? '⁺' : '⁻'}` : '');
+          break;
+        }
+      } else if (search(rx('ium\\b|\\bsalt\\b|\\bate\\b', 'i'), into.name)) {
         value.adduct = `[M]${sign}`;
         const g = mFormula(formula, value.adduct, calcd, { labeled, natural, kept });
         if (g) value.formula = g + (sign === '+' ? '+' : '-');

@@ -224,7 +224,13 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       });
     };
     // (Settings ▸ Analysis ▸ Energy unit changed while this is open)
-    const unitsLeft = onAnalysisPrefs(() => { $<HTMLElement>('.np-th-energy').textContent = conformerEnergyUnit(); fillList(); });
+    let unitShown = conformerEnergyUnit();
+    const unitsLeft = onAnalysisPrefs(() => {
+      if (unitShown === conformerEnergyUnit()) return;
+      unitShown = conformerEnergyUnit();
+      $<HTMLElement>('.np-th-energy').textContent = unitShown;
+      fillList();
+    });
     const pick = (i: number) => {
       const was = choice.index;
       choice.index = Math.max(0, Math.min(confs.length - 1, i));
