@@ -34,8 +34,8 @@ export const joinedMinus = (s: string): string => s.replace(/(^|[,;:(=<>~≈])(\
 export type Change = 'decomposes' | 'sublimes' | 'explodes';
 // (a compound that is explosive explodes at no temperature given; "Dec. 1992" is a month)
 const CHANGE = /\b(?:dec(?![a-z]|\.? \d{4})|decomp|subl(?![a-z])|sublim|explod|explosion)/i;
-/** A word that denies what follows it: "does not decompose", "without appreciable decomposition". */
-const DENIED = /\b(?:without|no|not|never) (?:[a-z]{1,14} ){0,2}$/i;
+/** A word that denies what follows it: "does not decompose", "without appreciable decomposition", never "does not melt but decomposes". */
+const DENIED = /\b(?:without|no|not|never) (?:(?!(?:and|but|yet) )[a-z]{1,14} ){0,2}$/i;
 const denied = (t: string, at: number): boolean => DENIED.test(t.slice(Math.max(0, at - 45), at));
 /** Does the text say it decomposes or explodes ("does not decompose" does not)? */
 export const saysItBreaksDown = (t: string): boolean => [...t.matchAll(/decomp|explodes/gi)].some((m) => !denied(t, m.index));
