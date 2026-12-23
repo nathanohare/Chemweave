@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
+import { ObjectNotes } from '../src/io/chemdraw-object';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const rels = (xs: [string, string, string][]) => `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${xs.map(([id, t, to]) => `<Relationship Id="${id}" Type="${t.includes(':') ? t : R + '/' + t}" Target="${to}"/>`).join('')}</Relationships>`;
 const XDR = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing', A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -33,7 +34,7 @@ const png = (n: number) => { const b = new Uint8Array(n); b.set([0x89, 0x50, 0x4
 const sheetRels = (n: number, xs: [string, string, string][]): F => Object.fromEntries(Array.from({ length: n }, (_, i) => [`xl/worksheets/_rels/sheet${i}.xml.rels`, rels(xs)]));
 const picsOf = (o: { kind: string }[]) => o.filter((x) => x.kind === 'picture').length;
 const deps = { box: () => ({ w: 60, h: 40 }), picture: async () => png(100) };
-const CUT = 'This workbook uses the same part (a sheet, drawing, table, PivotTable or list of notes, say) in a great many places. Past a limit, the repeats were left out.';
+const CUT = 'This workbook uses the same part (a sheet, drawing, chart, table, PivotTable or list of notes, say) in a great many places. Past a limit, the repeats were left out.';
 const shapes = (n: number) => drawing(Array.from({ length: n }, (_, i) => shape(i)).join(''));
 const notes = (n: number) => `<comments xmlns="${M}"><authors><author>A</author></authors><commentList>${Array.from({ length: n }, (_, i) => `<comment ref="A${i + 1}" authorId="0"><text><r><t>x</t></r></text></comment>`).join('')}</commentList></comments>`;
 const table = (cols: number) => `<table xmlns="${M}" id="1" name="T" displayName="T" ref="A1:ALL3"><tableColumns count="${cols}">${Array.from({ length: cols }, (_, i) => `<tableColumn id="${i + 1}" name="C${i}"/>`).join('')}</tableColumns></table>`;
@@ -108,6 +109,32 @@ describe('a workbook that uses one part in many places', () => {
     expect(more.warnings).toContain(CUT);
   });
 
+  it('the columns a sheet\'s default width fills are counted, for a repeated sheet and for the workbook', async () => {
+    const wide = `<sheetFormatPr defaultColWidth="20" defaultRowHeight="15"/><sheetData><row r="1"><c r="XFD1"><v>1</v></c></row></sheetData>`;
+    const same = await readXlsx(book(40, () => wide, {}, () => 'worksheets/one.xml'));
+    expect(same.book.sheets.filter((s) => s.colWidths.size === 16_384)).toHaveLength(7);
+    expect(same.warnings).toContain(CUT);
+    const own = await readXlsx(book(70, () => wide, {}));
+    expect(own.book.sheets.filter((s) => s.colWidths.size === 16_384)).toHaveLength(64);
+    expect(own.warnings.some((w) => w.includes('the default column width of some sheets'))).toBe(true);
+  });
+  it('one chart that many frames name is read for a limited number of them; charts of their own all are', async () => {
+    const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart', n = 8;
+    const chart = (pad: string) => `<c:chartSpace xmlns:c="${C}" xmlns:a="${A}" xmlns:r="${R}"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numRef><c:f>S0!$A$1:$A$3</c:f></c:numRef></c:val></c:ser></c:lineChart></c:plotArea></c:chart>${pad}</c:chartSpace>`;
+    const frame = (i: number, id: string) => anchor(`<xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="${i + 2}" name="G${i}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><a:graphic><a:graphicData uri="${C}"><c:chart xmlns:c="${C}" r:id="${id}"/></a:graphicData></a:graphic></xdr:graphicFrame>`, i);
+    const made = (own: boolean) => readXlsx(book(1, () => `${rows(3)}<drawing r:id="d"/>`, {
+      ...sheetRels(1, [['d', 'drawing', '../drawings/d.xml']]),
+      'xl/drawings/d.xml': drawing(Array.from({ length: n }, (_, i) => frame(i, `c${own ? i : 0}`)).join('')),
+      'xl/drawings/_rels/d.xml.rels': rels(Array.from({ length: n }, (_, i) => [`c${i}`, 'chart', `../charts/chart${i}.xml`])),
+      ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`xl/charts/chart${i}.xml`, chart(`<!--${'x'.repeat(2_400_000)}-->`)])),
+    }));
+    const one = await made(false), own = await made(true);
+    expect(one.book.sheets[0].charts).toHaveLength(3);
+    expect(one.warnings).toContain(CUT);
+    expect(own.book.sheets[0].charts).toHaveLength(n);
+    expect(own.book.sheets[0].charts.every((c) => c.file)).toBe(true);
+    expect(own.warnings).not.toContain(CUT);
+  });
   it('links and rows hidden by default have a limit for the workbook, said', async () => {
     const linked = await readXlsx(book(6, () => '<sheetData/><hyperlinks><hyperlink ref="A1:J25000" location="S0!A1"/></hyperlinks>', {}));
     expect(linked.book.sheets.map((s) => !!s.cell(24_999, 9)?.link)).toEqual([true, true, true, true, false, false]);
@@ -184,5 +211,13 @@ describe('a workbook that uses one part in many places', () => {
     expect(got.book.sheet.ole).toHaveLength(60);
     expect(got.book.sheet.ole!.filter((o) => o.vml).length).toBeLessThan(8);
     expect(got.warnings).toContain(CUT);
+  });
+  it('a copy of an object\'s notes adds up apart from them', () => {
+    const one = new ObjectNotes();
+    one.add({ skipped: { plate: 1 } });
+    const said = one.texts(), sum = one.copy();
+    for (let i = 0; i < 3; i++) sum.join(one);
+    expect(one.texts()).toEqual(said);
+    expect(sum.texts()).not.toEqual(said);
   });
 });
