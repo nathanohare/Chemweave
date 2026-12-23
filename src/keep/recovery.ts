@@ -310,6 +310,17 @@ export class Recovery {
     this.reopened.delete(id);
   }
 
+  /** The tab is closed: its copy goes now, not with the next round of copies, so a crash before that doesn't bring back what was saved or discarded. */
+  closed(id: number): Promise<void> {
+    return this.serial(async () => {
+      const had = this.tabs.get(id);
+      if (!had) return;
+      await this.store.remove(this.key(had.file));
+      this.forgetTab(id);
+      await this.writeManifest();
+    });
+  }
+
   /** Another tab holds what tab `from` held (a window that takes over a document as its first window closes): the copy is that tab's now. */
   move(from: number, to: number): Promise<void> {
     return this.serial(async () => {

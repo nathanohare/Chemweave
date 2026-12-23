@@ -39,8 +39,11 @@ function iconSvg(set: string, level: number, x: number, cy: number, size: number
   return level === 1 ? `<clipPath id="h"><rect x="${n(cx - r)}" y="${n(cy - r)}" width="${n(r)}" height="${n(size)}"/></clipPath><polygon points="${star}" fill="#f2b81b" clip-path="url(#h)"/>${outline}` : outline;
 }
 
+/** The axis limits of sparkline groups already worked out for one print or picture of a sheet. */
+export type SparkLimitsKept = Map<SparklineGroup, { min?: number; max?: number }>;
+
 /** A sparkline's picture in a w × h cell. */
-function sparklineSvg(s: Sheet, g: SparklineGroup, it: Sparkline, w: number, h: number): string {
+function sparklineSvg(s: Sheet, g: SparklineGroup, it: Sparkline, w: number, h: number, limits?: SparkLimitsKept): string {
   const wb = s.wb;
   const valuesOf = (item: Sparkline): (number | null)[] => {
     const src = sparkSource(item.data);
@@ -50,8 +53,13 @@ function sparklineSvg(s: Sheet, g: SparklineGroup, it: Sparkline, w: number, h: 
   };
   const vals = valuesOf(it);
   const nums = vals.filter((v): v is number => v !== null);
-  const all = g.minAxis === 'group' || g.maxAxis === 'group' ? g.items.flatMap(valuesOf).filter((v): v is number => v !== null) : [];
-  const lim = sparkLimits(g, nums, groupLimits(g, all));
+  let set = limits?.get(g);
+  if (!set) {
+    const all = g.minAxis === 'group' || g.maxAxis === 'group' ? g.items.flatMap(valuesOf).filter((v): v is number => v !== null) : [];
+    set = groupLimits(g, all);
+    limits?.set(g, set);
+  }
+  const lim = sparkLimits(g, nums, set);
   const shape = sparkShape(g, vals, w - 2, h - 2, lim);
   const parts: string[] = [];
   if (shape.axis !== undefined) parts.push(`<line x1="0" y1="${Math.round(shape.axis) + 0.5}" x2="${w - 2}" y2="${Math.round(shape.axis) + 0.5}" stroke="${col(g.axisColor ?? '#000000')}" stroke-width="1"/>`);
@@ -72,7 +80,7 @@ function sparklineSvg(s: Sheet, g: SparklineGroup, it: Sparkline, w: number, h: 
  * The SVG (without its tag) of what the cell at (r, c), `w` × `h` pixels, draws beside its text:
  * its conditional format's data bar and icon, and its sparkline. '' when it has none.
  */
-export function cellMarks(s: Sheet, r: number, c: number, w: number, h: number): string {
+export function cellMarks(s: Sheet, r: number, c: number, w: number, h: number, limits?: SparkLimitsKept): string {
   const look = s.condLook(r, c);
   const out: string[] = [];
   // (a row too short to hold one, under 4 px, shows none)
@@ -85,6 +93,6 @@ export function cellMarks(s: Sheet, r: number, c: number, w: number, h: number):
   }
   if (look?.icon) { const svg = iconSvg(look.icon.set, look.icon.level, 3, h / 2, Math.min(14, h - 4)); if (svg) out.push(svg); }
   const sp = s.sparklines.length ? sparklineAt(s.sparklines, r, c) : null;
-  if (sp && h >= 4) out.push(sparklineSvg(s, sp.group, sp.item, w, h));
+  if (sp && h >= 4) out.push(sparklineSvg(s, sp.group, sp.item, w, h, limits));
   return out.join('');
 }

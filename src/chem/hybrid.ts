@@ -17,6 +17,13 @@ export function asDrawn(b: Bond): Bond {
   return b.hybrid ? { ...b, order: b.hybrid, hybrid: undefined, circle: undefined, plain: undefined, line2: b.hybrid === 3 ? 'dash' : undefined, ...(b.display === 'wavy' ? { display: 'solid' } : {}) } : b;
 }
 
+/** An atom or bond stored in a file, not in a drawing yet, without a hybrid's look and what goes with it (as hybridsPlain leaves it): itself when it has none. */
+export function withoutHybrid(o: Record<string, unknown>): Record<string, unknown> {
+  if (o.hybrid === undefined) return o;
+  const { hybrid: _, hideCharge: _h, ...rest } = o;
+  return 'a1' in o ? { ...rest, dpos: 'auto' } : rest;
+}
+
 /** Take a hybrid's look off a drawing's atoms and bonds: the resonance structure it keeps, with its charges shown. */
 export function hybridsPlain(d: Doc): void {
   for (const b of [...d.bonds.values()]) if (b.hybrid) d.updateBond(b.id, { hybrid: undefined, dpos: 'auto' });

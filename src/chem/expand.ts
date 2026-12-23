@@ -3,7 +3,7 @@
 // template (so a chelate's donors both bond to the metal); anything else is laid out by the
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
-import { labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from './label-own-marks';
+import { labelIsotopeAtom, labelMarksGoTo, typedAnion, withLabelCharge } from './label-own-marks';
 import { labelCharge } from '../label-charge';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart } from '../model';
@@ -131,7 +131,7 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null
   if (given) return miniSmiles(drawnComplex(g, a.label, ext) ?? given);
   // (a − beside the label written in where a later atom or a boron takes it, the O of CH2CO2 or the B of BF3, as
   // the molfile writer has it: the label's written hydrogens, which say so, aren't in the drawn-out group)
-  if (a.charge !== -1) return miniSmiles(g);
+  if (a.charge !== -1) return miniSmiles(typedAnion(g, a.label, ext));
   const charged = withLabelCharge(g, a.label, -1, ext), at = charged.atoms.findIndex((x, i) => x.charge !== g.atoms[i].charge);
   return miniSmiles(at >= 0 && ([5, 13].includes(g.atoms[at].z) || (at > 0 && !!g.atoms[0].hCount)) ? { ...charged, bonds: g.bonds } : g);
 }

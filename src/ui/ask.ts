@@ -153,7 +153,8 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
           ta.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !ta.value.trim().includes('\n')) {
               e.preventDefault();
-              ta.form?.requestSubmit();
+              // (an empty box has nothing to send yet: the window stays open)
+              if (ta.value.trim()) ta.form?.requestSubmit();
             }
           });
         }

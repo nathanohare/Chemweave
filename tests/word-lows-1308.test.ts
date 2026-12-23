@@ -499,7 +499,7 @@ describe('a picture that cannot be made is left out with a note, never an aborte
   const SVG = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>')}`;
   const PNG_URL = `data:image/png;base64,${btoa(String.fromCharCode(...PNG))}`;
   const boom = async (): Promise<never> => { throw new Error('cannot draw'); };
-  const contents = { atoms: [{ id: 1, x: 0, y: 0, el: 'C' }], bonds: [], captions: [], arrows: [], shapes: [] } as never;
+  const contents = { atoms: [{ id: 1, x: 0, y: 0, z: 6 }], bonds: [], captions: [], arrows: [], shapes: [] } as never;
   const docWith = (objects: Record<number, DocObject>): DocText => {
     const d = newDocument();
     const N = runStyleOf(d.styles.Normal);
@@ -598,7 +598,7 @@ describe('a picture that cannot be made is left out with a note, never an aborte
 describe('writers: converters that throw at once (not only reject) never abort a save', () => {
   const PNG_URL = `data:image/png;base64,${btoa(String.fromCharCode(...PNG))}`;
   const sync = (): never => { throw new Error('sync'); };
-  const contents = { atoms: [{ id: 1, x: 0, y: 0, el: 'C' }], bonds: [], captions: [], arrows: [], shapes: [] } as never;
+  const contents = { atoms: [{ id: 1, x: 0, y: 0, z: 6 }], bonds: [], captions: [], arrows: [], shapes: [] } as never;
   const docWith = (objects: Record<number, DocObject>): DocText => {
     const d = newDocument();
     const N = runStyleOf(d.styles.Normal);
@@ -665,7 +665,7 @@ describe('DOCX writer: a converter that gives no picture for a drawing with some
     const N = runStyleOf(d.styles.Normal);
     return { ...d, runs: [{ ...N, text: 'Before ' }, objectRun(1, N), { ...N, text: ' after' }], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'drawing', contents } as never } };
   };
-  const full = { atoms: [{ id: 1, x: 0, y: 0, el: 'C' }], bonds: [], captions: [], arrows: [], shapes: [] };
+  const full = { atoms: [{ id: 1, x: 0, y: 0, z: 6 }], bonds: [], captions: [], arrows: [], shapes: [] };
   const empty = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] };
   it('notes a drawing with an atom whose picture comes back as nothing', async () => {
     const notes: string[] = [];

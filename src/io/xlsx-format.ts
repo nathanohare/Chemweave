@@ -21,7 +21,7 @@ export function dxfXml(l: CfLook): string {
   // (one set off, over cells that have it on, is said with its value: ECMA-376 part 1, 18.8.2 b, 18.8.26 i, 18.4.13 u)
   const on = (tag: string, v: boolean | undefined, off: string) => (v === undefined ? '' : v ? `<${tag}/>` : `<${tag} val="${off}"/>`);
   const font = `${on('b', l.bold, '0')}${on('i', l.italic, '0')}${on('u', l.underline, 'none')}${l.color ? `<color rgb="FF${hex6(l.color)}"/>` : ''}${l.fileLook?.font ?? ''}`;
-  return `<dxf>${font ? `<font>${font}</font>` : ''}${l.fileLook?.numFmt ?? ''}${l.fill ? `<fill><patternFill><bgColor rgb="FF${hex6(l.fill)}"/></patternFill></fill>` : ''}${l.fileLook?.alignment ?? ''}${l.fileLook?.border ?? ''}${l.fileLook?.protection ?? ''}</dxf>`;
+  return `<dxf>${font ? `<font>${font}</font>` : ''}${l.fileLook?.numFmt ?? ''}${l.fileFill && l.fileFill.fill === l.fill ? l.fileFill.xml : l.fill ? `<fill><patternFill><bgColor rgb="FF${hex6(l.fill)}"/></patternFill></fill>` : ''}${l.fileLook?.alignment ?? ''}${l.fileLook?.border ?? ''}${l.fileLook?.protection ?? ''}</dxf>`;
 }
 
 const CF_OPS: Record<CfOp, string> = { gt: 'greaterThan', ge: 'greaterThanOrEqual', lt: 'lessThan', le: 'lessThanOrEqual', eq: 'equal', ne: 'notEqual', between: 'between', notBetween: 'notBetween' };
@@ -214,7 +214,7 @@ export function withRuleNumbers(cf: CondFormat, fn: (v: number) => number): Cond
 /** Whether a look has something shown in Excel and not here (what it only turns off, or old settings for wide text, doesn't count). */
 export function hidesLook(look: CfLook | undefined): boolean {
   const { font, ...more } = look?.fileLook ?? {};
-  return Object.keys(more).length > 0 || !!font?.replace(/<(?:condense|extend)\b[^>]*>|<\w+ val="(?:0|false|none)"\/>/g, '');
+  return Object.keys(more).length > 0 || (!!look?.fileFill && look.fileFill.fill === look.fill) || !!font?.replace(/<(?:condense|extend)\b[^>]*>|<\w+ val="(?:0|false|none)"\/>/g, '');
 }
 
 /** The highlight looks (dxfs) of a styles part. `colour` reads a colour element. */
@@ -239,6 +239,9 @@ export function readDxfs(styles: Document | null, colour: (el: Element | null) =
       const c = colour(kid(pf, 'bgColor')) ?? colour(kid(pf, 'fgColor'));
       if (c) look.fill = c;
     }
+    // (a pattern or a gradient shows here as its background color, or as nothing: kept as the file has it)
+    const pattern = pf?.getAttribute('patternType'), gradient = kid(d, 'fill', 'gradientFill');
+    if (gradient || (pattern && pattern !== 'solid' && pattern !== 'none')) look.fileFill = { xml: `<fill>${mainXml((gradient ?? pf)!)}</fill>`, ...(look.fill ? { fill: look.fill } : {}) };
     // what a look here can't hold: kept as the file has it
     const excel: NonNullable<CfLook['fileLook']> = {};
     const more = kids(font).filter((x) => !FONT_READ.has(x.localName)).map((x) => mainXml(x)).join('');
@@ -392,7 +395,7 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
           break;
         case 'aboveAverage': {
           const sd = Number(c.getAttribute('stdDev') ?? 0);
-          rule = { kind: 'average', ...(!onOff(c.getAttribute('aboveAverage'), true) ? { below: true } : {}), ...(sd > 0 && Number.isInteger(sd) ? { stdDev: sd } : onOff(c.getAttribute('equalAverage')) ? { equal: true } : {}), look };
+          rule = { kind: 'average', ...(!onOff(c.getAttribute('aboveAverage'), true) ? { below: true } : {}), ...(sd > 0 && Number.isInteger(sd) ? { stdDev: sd } : {}), ...(onOff(c.getAttribute('equalAverage')) ? { equal: true } : {}), look };
           break;
         }
         case 'duplicateValues': case 'uniqueValues':

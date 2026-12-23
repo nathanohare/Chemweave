@@ -1638,8 +1638,8 @@ class CdxmlWriter {
       else {
         // (H+ and H on its own are the hydrogen itself: none on it; HD has one on its D)
         const shown = toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), toks.every((t) => t.text === 'H') ? -1 : 0), { z, charge } = g.atoms[0], q = a.charge || charge;
-        // (an NH2 or OH joined to the rest with a −: one hydrogen fewer, as the molfile writer has it, shownValence)
-        n.setAttribute('NumHydrogens', String(q === -1 && ext > later && (z === 7 || z === 8) ? Math.min(shown, ruleHydrogens(z, ext - later, q)) : shown));
+        // (an NH2, OH, SH or PH2 joined to the rest with a −: one hydrogen fewer, as the molfile writer has it, shownValence)
+        n.setAttribute('NumHydrogens', String(q === -1 && ext > later && [7, 8, 15, 16, 33, 34].includes(z) ? Math.min(shown, ruleHydrogens(z, ext - later, q)) : shown));
       }
       // (a charge typed in the label, Cl−, Na+ or OH−, is the node's too, as ChemDraw writes it: it reads the charge there, not in the text)
       // (not an O−, C− or N+ on its own with no hydrogens written: with its charge beside it, it is read as hydroxide, methanide or ammonium)

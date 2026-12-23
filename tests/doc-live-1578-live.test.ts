@@ -9,6 +9,7 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { newDocument, paraFromStyle, runStyleOf, type DocText, type HeaderFooter } from '../src/document/document';
 import { DocLayouter, type DocLayout } from '../src/document/doc-layout';
 import { drawHeaderFooter, headerFooterText } from '../src/document/doc-paint';
+import { docMeasure } from '../src/document/doc-file';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import { readOdt, writeOdt } from '../src/io/odt';
@@ -198,12 +199,19 @@ describe("a Word file's plain header", () => {
     const t = docOf([['x']]);
     const hf = { ...t.hf, header: [words(12), 'Middle', 'Right'], numbers: 'none' } as HeaderFooter;
     const doc = { ...t, hf };
-    const drawn: { text: string; x: number }[] = [];
-    const ctx = { fillText: (text: string, x: number) => drawn.push({ text, x }) } as unknown as CanvasRenderingContext2D;
+    const drawn: { text: string; x: number; y: number }[] = [];
+    const ctx = { fillText: (text: string, x: number, y: number) => drawn.push({ text, x, y }) } as unknown as CanvasRenderingContext2D;
     drawHeaderFooter(ctx, doc, { ...layout(doc).pages[0], hf });
     const parts = headerFooterText(doc, '1', hf);
-    expect(drawn.map((d) => d.text)).toEqual(parts.map((p) => p.text));
-    drawn.forEach((d, i) => { if (i) expect(d.x).toBeGreaterThanOrEqual(drawn[i - 1].x + parts[i - 1].w - 0.01); });
+    expect(drawn.map((d) => d.text).join('').replace(/\s/g, '')).toBe(parts.map((p) => p.text).join('').replace(/\s/g, ''));
+    // (a part goes on to the line below where there is no room for it: each is after the one before on its line, or on a lower one)
+    const wide = (text: string) => docMeasure(text, parts[0].size, parts[0].font, '');
+    drawn.forEach((d, i) => {
+      const was = drawn[i - 1];
+      if (!was) return;
+      if (Math.abs(d.y - was.y) < 0.01) expect(d.x).toBeGreaterThanOrEqual(was.x + wide(was.text) - 0.01);
+      else expect(d.y).toBeGreaterThan(was.y);
+    });
   });
 });
 
