@@ -49,7 +49,7 @@ const EXTRA: Record<string, [number, number]> = {
   'ν': [500, 556], 'ξ': [448, 445], 'ο': [556, 611], 'π': [690, 766], 'ρ': [569, 619], 'ς': [482, 520],
   'σ': [617, 684], 'τ': [395, 446], 'υ': [547, 582], 'φ': [648, 715], 'χ': [525, 576], 'ψ': [713, 753],
   'ω': [781, 845],
-  // Latin letters that aren't as wide as a plain one (í is wider than i, ł and Ø have no plain letter), raised and
+  // Latin letters that have a width of their own (í is wider than i, and ł and Ø have no plain letter to go by), raised and
   // lowered digits, and signs (Liberation Sans, as above)
   '¡': [333, 333], '¢': [556, 556], '£': [556, 556], '¤': [556, 556], '¥': [556, 556], '¦': [260, 280],
   '§': [556, 556], '¨': [333, 333], '©': [737, 737], 'ª': [370, 370], '«': [556, 556], '¬': [584, 584],

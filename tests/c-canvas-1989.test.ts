@@ -54,6 +54,24 @@ describe('a table row with a structure in repeat brackets, deleted', () => {
     doc.undo();
     expect(repeatGroups(doc).map((g) => g.inner.length)).toEqual([2, 2]);
   });
+
+  it('takes a pair round the structures of two cells of the row too', () => {
+    const doc = new Doc(), layoutOf = (t: TableData): TableLayout => layoutTable(t, 10, (s, size) => arialWidth(s, size));
+    const L = doc.style.bondLength, t = emptyTable(3, 3, 10), lay = layoutOf(t);
+    let table = 0;
+    doc.edit('Draw', () => {
+      table = doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: t }).id;
+      const y = (lay.ys[1] + lay.ys[2]) / 2;
+      for (const c of [1, 2]) { const x = (lay.xs[c] + lay.xs[c + 1]) / 2 - L / 2; doc.addBond(doc.addAtom(x, y).id, doc.addAtom(x + L, y).id, 1); }
+      const [l, r] = bracketsAround({ x1: (lay.xs[1] + lay.xs[2]) / 2 - L, y1: y - L, x2: (lay.xs[2] + lay.xs[3]) / 2 + L, y2: y + L }, 'square');
+      doc.addShape({ ...l, bracketPair: 1 });
+      doc.addShape({ ...r, repeat: 'n', bracketPair: 1 });
+    });
+    expect(repeatGroups(doc)[0].inner).toHaveLength(4);
+    doc.beforeCommit = (before) => refitTableFigures(doc, before, plainMeasure(doc), layoutOf);
+    doc.edit('Delete Row', () => { doc.updateShape(table, { table: deleteRow(doc.shapes.get(table)!.table!, 1) }); });
+    expect([doc.atoms.size, [...doc.shapes.values()].filter((s) => s.kind === 'bracket').length]).toEqual([0, 0]);
+  });
 });
 
 describe('a hidden viewing mark of a Newman projection', () => {
@@ -100,19 +118,26 @@ describe('a hidden viewing mark of a Newman projection', () => {
   });
 });
 
-describe('two close levels in one column of an energy diagram', () => {
+describe('close levels in one column of an energy diagram', () => {
   // (no source needed: made-up energies)
-  it.each([[20, 17.5, 'TS1', ''], [20, 18.5, 'TS1', 'TS2'], [20, 19.5, 'TS1', 'TS2'], [20, 15, 'TS1', 'TS2'], [20, 12, 'TS1', 'TS2'], [20, 16, '', 'TS2']])(
-    '%s and %s, named "%s" and "%s", have no text over a level or over another', (high, low, name1, name2) => {
-      const doc = new Doc(), m = plainMeasure(doc);
-      const path = (g: number, label: string, color: string) => ({ name: color, color, points: [{ label: 'SM', g: 0 }, { label, g }, { label: 'P', g: -10 }] });
-      const data: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 300, h: 200, paths: [path(high, name1, '#c00000'), path(low, name2, '#000000')] };
+  it.each([
+    [[20, 'TS1'], [17.5, '']], [[20, 'TS1'], [18.5, 'TS2']], [[20, 'TS1'], [19.5, 'TS2']], [[20, 'TS1'], [15, 'TS2']], [[20, ''], [16, 'TS2']],
+    // three or more, and two names at one level
+    [[20, ''], [17.5, ''], [13.5, '']], [[20, 'TS1'], [15.5, 'TS2'], [10.5, 'TS3']], [[20, ''], [17.5, 'B'], [12.5, '']], [[13.7, ''], [10.3, ''], [15.8, '']],
+    [[15, 'A'], [15, 'B'], [12.5, '']],
+  ] as [number, string][][])('have no text over a level or over another: %j %j %j', (...levels) => {
+      const doc = new Doc(), m = plainMeasure(doc), given = levels.filter(Boolean);
+      const data: EnergyData = {
+        ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 300, h: 200,
+        paths: given.map(([g, label], i) => ({ name: '', color: ['#c00000', '#000000', '#1a56db'][i], points: [{ label: 'SM', g: 0 }, { label, g }, { label: 'P', g: -10 }] })),
+      };
       doc.edit('Draw', () => { drawEnergy(doc, m, data, { x: 0, y: 0 }); });
       const near = (x1: number, x2: number) => Math.abs((x1 + x2) / 2 - 150) < 20 && x2 - x1 < 70;
       const texts = [...doc.captions.values()].map((c) => m.captionBox(c)).filter((b) => near(b.x1, b.x2));
       const bars = [...doc.shapes.values()].filter((s) => s.kind === 'line' && s.bold && near(s.x1, s.x2)).map((s) => s.y1);
-      expect(bars).toHaveLength(2);
-      expect(texts).toHaveLength(2 + Number(!!name1) + Number(!!name2));
+      const heights = new Set(given.map(([g]) => g)).size;
+      expect(bars).toHaveLength(heights);
+      expect(texts).toHaveLength(heights + given.filter(([, name]) => name).length);
       for (const [i, b] of texts.entries()) {
         for (const y of bars) expect(b.y1 < y && b.y2 > y).toBe(false);
         for (const o of texts.slice(i + 1)) expect(Math.min(b.y2, o.y2) - Math.max(b.y1, o.y1)).toBeLessThan(1);

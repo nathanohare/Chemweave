@@ -303,7 +303,6 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
       d.close();
       finish(out);
     });
-    d.addEventListener('close', () => { if (timer) clearTimeout(timer); });
     d.showModal();
     redraw();
     body.querySelector<HTMLInputElement>('input[data-k=rf]')?.focus();
