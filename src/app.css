@@ -1047,6 +1047,8 @@ dialog.ask:has(.ask-group) { width: min(92vw, 600px); }
 dialog.library-location { width: min(92vw, 560px); box-sizing: border-box; }
 dialog.library-location .ask-form { grid-template-columns: minmax(0, 1fr); }
 dialog.library-location .ask-form > p { margin: 4px 0; }
+dialog.ask.library-check { width: min(92vw, 640px); box-sizing: border-box; }
+dialog.ask.library-check .ask-row.ask-check { max-width: none; }
 /* Slide Show > Record: the microphone warning is a message, so it does not need the width of a settings window. */
 dialog.ask.record-warning { width: min(92vw, 480px); }
 dialog.ask.record-warning .ask-form > p.muted { margin: 4px 0; }
