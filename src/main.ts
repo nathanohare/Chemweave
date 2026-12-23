@@ -13614,6 +13614,8 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   holdRecovery(st.recoveryId);
   // (what opening changed, the Spectra section added, is part of what the file holds; a new project or a zip isn't saved yet)
   counter.saved = projectFile && !unsaved ? counter.changes : -1;
+  // (one open read-only, recovered, is in no file: it counts as unsaved, and closing it asks)
+  if (unsaved && project.readOnly) project.stoppedSaving = true;
   siWebStates.set(project, st);
   project.fileName = projectFile ? name : null;
   counter.onChange = () => { const t = siTabOf(project); if (t) ws.noteChange(t); };
@@ -13673,7 +13675,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   let end: (() => void) | null = null;
   // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
   if (as || (ref.kind === 'none' && canSaveBack())) {
-    const target = await saveFileDialog((another ? freeName(name, [name, ...ws.tabs.map((t) => t.name)]) : name).replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
+    const target = await saveFileDialog((another ? freeName(name, [name, ...ws.namesOpen]) : name).replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return false;
     // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project saved as a copy over its own file too: the tab doesn't become the copy, so its file is gone)
     if (target.ref.kind === 'handle') {
