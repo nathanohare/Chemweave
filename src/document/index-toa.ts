@@ -393,13 +393,13 @@ function clean(m: IndexMark): IndexMark {
   return { main: m.main.trim(), ...(m.sub?.trim() ? { sub: m.sub.trim() } : {}), ...(m.see?.trim() ? { see: m.see.trim() } : {}), ...(m.bold ? { bold: true } : {}), ...(m.italic ? { italic: true } : {}) };
 }
 
-/** The paragraphs whose text has `find` as a whole word or phrase (ignoring case), in order. An accent typed as its own character is part of its word, as for Find. */
+/** The paragraphs whose text has `find` as a whole word or phrase (ignoring case), in order. An accent typed as its own character is part of its word, and a hyphen or joiner that doesn't show doesn't end one, as for Find. */
 export function paragraphsWith(t: Pick<DocText, 'runs'>, find: string): number[] {
   const f = find.trim();
   if (!f) return [];
-  const edge = '(?:[\\ufe00-\\ufe0f]|[^\\p{L}\\p{N}\\p{Mn}\\p{Mc}])';
+  const unseen = '\\u00ad\\u200c\\u200d\\u2060', edge = `(?:[\\ufe00-\\ufe0f]|[^\\p{L}\\p{N}\\p{Mn}\\p{Mc}${unseen}])`;
   const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-  const re = new RegExp(`(^|${edge})${esc}(?=$|${edge})`, 'iu');
+  const re = new RegExp(`(?:^|${edge})[${unseen}]*${esc}(?=[${unseen}]*(?:$|${edge}))`, 'iu');
   return rt.plainText(t.runs).split('\n').flatMap((p, i) => (re.test(p) ? [i] : []));
 }
 

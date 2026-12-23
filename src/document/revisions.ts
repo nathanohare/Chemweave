@@ -442,6 +442,11 @@ export function relinkMoved<T extends WithObjects>(t: T): T {
 
 const mapPush = <K, V>(m: Map<K, V[]>, k: K, v: V): void => { const got = m.get(k); if (got) got.push(v); else m.set(k, [v]); };
 
+/** A cut cell's bookmarks after one is added or taken away: still those of a cut cell. */
+export function stillCut(was: ParaStyle | undefined, marks: string[]): string[] {
+  if (was?.marks && cutLists.has(was.marks)) cutLists.add(marks);
+  return marks;
+}
 /** Whether a paragraph is of a cell cut so: its bookmarks are the pasted copy's now. */
 export const isCutCell = (p: ParaStyle): boolean => !!p?.marks && cutLists.has(p.marks);
 
