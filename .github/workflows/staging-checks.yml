@@ -65,7 +65,7 @@ jobs:
           id=$(node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=staging-checked&per_page=100" --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id and (.workflow_run.head_branch == "staging" or .workflow_run.head_branch == "main"))] | sort_by(.created_at) | last | .id // empty')
           if [ -n "$id" ]; then
             # (written inside the retry, so a try cut off part way is started over)
-            ID="$id" node scripts/retry.mjs -- bash -c 'gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ID/zip" > "$RUNNER_TEMP/checked.zip"'
+            node scripts/retry.mjs -- bash -c "gh api 'repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip' > '$RUNNER_TEMP/checked.zip'"
             last=$(unzip -p "$RUNNER_TEMP/checked.zip" checked.txt)
           fi
           node scripts/staging-batch.mjs plan "$GITHUB_EVENT_NAME" "$last" >> "$GITHUB_OUTPUT"
