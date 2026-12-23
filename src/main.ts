@@ -10480,7 +10480,7 @@ async function drawingStyleDialog(): Promise<void> {
   finishTyping();
   const deck = tab.deck, book = tab.book, file = tab.document;
   const current = deck ? deck.master.drawing : book ? book.drawingStyle : file ? file.t.drawingStyle : doc.style;
-  const hasStructures = deck ? deck.slides.some((_, i) => deck.docOf(i).atoms.size > 0)
+  const hasStructures = deck ? deck.hasStructures()
     : file ? Object.values(file.t.objects).some((o) => o.kind === 'drawing' && o.contents.atoms.length > 0)
     : book ? book.sheets.some((s) => [...s.cells.values()].some((c) => !!c.structure)) : doc.atoms.size > 0 || doc.captions.size > 0;
   const isDefault = isNewTabStyle(current, modeStyleFor(mode), ownStyles);

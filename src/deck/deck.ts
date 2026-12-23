@@ -1468,6 +1468,9 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
   }
 }
 
+/** A drawing style picked, and how the drawings already there take it. */
+interface StyleStep { style: DocStyle; how: RestyleHow }
+
 /** The master with the structures and text drawn on it and on its layouts restyled as those on the slides are (applyStyle): from the style `was` to its own. */
 function restyleItems(m: Master, was: DocStyle, how: RestyleHow): Master {
   return editItems(m, was, (t) => applyStyle(t, m.drawing, how));
@@ -1592,6 +1595,8 @@ interface MasterView {
   own: Map<Slide, Partial<Record<Placeholder, PlaceholderFmt>>>;
   /** The deck's settings (guides and grid) as the view opened. */
   settings: DeckSettings;
+  /** The drawing styles picked in the view, in turn, each with how the drawings already there take it: the slides get them once it closes. */
+  styles?: StyleStep[];
 }
 
 type HistoryEntry =
@@ -2605,9 +2610,10 @@ export class Deck {
    * A new master with its layouts (Close Master View): slides whose layout changed (its boxes,
    * its look, its title slide colors) or was deleted have their placeholders put in its places
    * and given its look where they had the old one; slides whose layout was deleted get Title and
-   * Content. A new drawing style redraws the structures on every slide. One undo step.
+   * Content. A new drawing style redraws the structures on every slide, or goes to them as `styles` says
+   * (the styles picked in the view, in turn). One undo step.
    */
-  applyMaster(next: Master, label = 'Edit Slide Master'): void {
+  applyMaster(next: Master, label = 'Edit Slide Master', styles: readonly StyleStep[] = []): void {
     const before = this.master;
     // built-in layouts left as they come are not kept as edits (however their fields were set in
     // order: one read back from Slide Master view's page is the same layout)
@@ -2615,16 +2621,18 @@ export class Deck {
     const after: Master = { ...next, layouts: own };
     if (!own.length) delete after.layouts;
     // (nor is the order a file's layouts were read in)
-    if (sameData({ ...before, layouts: deckLayouts(before) }, { ...after, layouts: deckLayouts(after) })) return;
+    if (!styles.length && sameData({ ...before, layouts: deckLayouts(before) }, { ...after, layouts: deckLayouts(after) })) return;
     const slides = this.slides.slice();
     const laysBefore = slides.map((s) => s.layout);
     const laysAfter = slides.map((s) => (hasLayout(after, s.layout) ? s.layout : 'title-content'));
     const look = (m: Master, l: LayoutId) => JSON.stringify([layoutDef(m, l).boxes, titleLook(m, l), titleOnBand(m), (['title', 'subtitle', 'body'] as const).map((ph) => phFmt(m, l, ph))]);
-    const restyle = !sameStyle(before.drawing, after.drawing);
+    const steps = styles.slice();
+    if (!sameStyle(steps[steps.length - 1]?.style ?? before.drawing, after.drawing)) steps.push({ style: after.drawing, how: 'restyle' });
+    const restyle = steps.length > 0;
     // layout items: unlocked deck-wide, every slide has its own copies (locked again, the copies go)
     const ownBefore = slides.map((s) => !!s.ownItems);
     const ownAfter = slides.map((_, i) => (after.itemsUnlocked ? ownBefore[i] || hasItems(after, laysAfter[i]) : before.itemsUnlocked ? false : ownBefore[i]));
-    const itemsBefore = restyle ? restyleItems({ ...before, drawing: after.drawing }, before.drawing, 'restyle') : before;
+    const itemsBefore = steps.reduce((m, st) => restyleItems({ ...m, drawing: { ...st.style } }, m.drawing, st.how), before);
     const refit = slides.map((_, i) => laysBefore[i] !== laysAfter[i] || look(before, laysBefore[i]) !== look(after, laysAfter[i]));
     const changed = slides.map((_, i) => i).filter((i) => restyle || refit[i] || ownBefore[i] !== ownAfter[i]);
     const use = (m: Master, lays: LayoutId[], own: boolean[]) => {
@@ -2637,7 +2645,9 @@ export class Deck {
       for (const i of changed) {
         const d = this.docOf(i);
         d.bulk(() => {
-          if (restyle) applyStyle(d, after.drawing, 'restyle');
+          // (from the style the slide was drawn in, which `use` has already put the new one in place of)
+          if (restyle) d.style = { ...before.drawing };
+          for (const st of steps) applyStyle(d, st.style, st.how);
           if (refit[i] && laysBefore[i] === laysAfter[i]) this.followMaster(d, slides[i].layout, after, before);
           else if (refit[i]) this.fitPlaceholders(d, slides[i].layout, after, { master: before, layout: laysBefore[i] });
           if (ownAfter[i] && !ownBefore[i]) copyItems(d, after, laysAfter[i]);
@@ -2721,13 +2731,26 @@ export class Deck {
       this.restyleAll();
     };
     const all = this.slides.map((_, i) => i);
+    const styles = this.styleHold({ style: m.drawing, how: 'restyle' });
     this.contentEdit('Change Slide Master', all, () => {
       for (const i of all) {
         const d = this.docOf(i);
         d.bulk(() => applyStyle(d, m.drawing, 'restyle'));
       }
       use(after);
-    }, () => use(before), () => use(after));
+      styles.put();
+    }, () => { use(before); styles.back(); }, () => { use(after); styles.put(); });
+  }
+
+  /** In Slide Master view, a drawing style picked there put with those the deck's own slides get once it closes, and taken back (undo). */
+  private styleHold(step: StyleStep): { put: () => void; back: () => void } {
+    const v = this.view, before = v?.styles, after = [...(before ?? []), { style: { ...step.style }, how: step.how }];
+    return { put: () => { if (v) v.styles = after; }, back: () => { if (v) v.styles = before; } };
+  }
+
+  /** Whether any slide has a structure on it (in Slide Master view, a slide of the deck's own or a page of the view). */
+  hasStructures(): boolean {
+    return this.slides.some((_, i) => this.docOf(i).atoms.size > 0) || !!this.view?.real.slides.some((s) => s.doc.atoms.size > 0);
   }
 
   /**
@@ -2742,6 +2765,9 @@ export class Deck {
       this.master = m;
       this.restyleAll();
     };
+    // (in Slide Master view the slides here are its pages: the deck's own get the style when it closes)
+    // (the style they are in already, picked first: nothing to give them)
+    const styles = this.view && !this.view.styles && sameStyle(next, before.drawing) ? { put: () => {}, back: () => {} } : this.styleHold({ style: next, how });
     const all = this.slides.map((_, i) => i);
     this.contentEdit('Change Drawing Style', all, () => {
       for (const i of all) {
@@ -2749,7 +2775,8 @@ export class Deck {
         d.bulk(() => applyStyle(d, next, how));
       }
       use(after);
-    }, () => use(before), () => use(after));
+      styles.put();
+    }, () => { use(before); styles.back(); }, () => { use(after); styles.put(); });
   }
 
   /** Start a new deck with this master (your template for new decks). Not undoable. */
@@ -3620,7 +3647,7 @@ export class Deck {
     this.master = v.real.master;
     if (was) this.attach();
     const from = this.undoList.length;
-    this.applyMaster(next, 'Slide Master');
+    this.applyMaster(next, 'Slide Master', v.styles);
     // (guides and grid settings changed in the view stay: their steps went with the view's history, so they are part of this one)
     if (!sameData(v.settings, this.settings)) {
       const before = v.settings, after = copySettings(this.settings);
@@ -3665,7 +3692,7 @@ export class Deck {
    */
   asSaved<T>(fn: () => T): T {
     if (!this.view) return fn();
-    const next = this.master;
+    const next = this.master, styles = this.view.styles;
     return this.outOfView(() => {
       const keep = { edits: this.edits, onChange: this.onChange, onSwitch: this.onSwitch };
       // (outOfView puts the view's histories back: fresh ones here, so the view's redo steps are kept)
@@ -3674,7 +3701,7 @@ export class Deck {
       this.onChange = () => {};
       this.onSwitch = () => {};
       try {
-        this.applyMaster(next);
+        this.applyMaster(next, undefined, styles);
         const step = this.undoList.pop();
         try {
           return fn();
