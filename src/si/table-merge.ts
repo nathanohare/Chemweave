@@ -139,6 +139,15 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
   squareUp(t);
   if (!tableIds(t)) { delete t[IDS_KEY]; tableIds(t); }
   const own = linesOf(base, mine), its = own && (linesOf(base, theirs) ?? linesBySaying(base, mine, theirs, own));
+  // (nothing in the file's cells was touched: what was typed here has its place, however the columns look there)
+  if (!own && isSame(theirs.rows, base.rows) && colCount(mine) === colCount(base)) {
+    for (const k of ['columns', 'widths'] as const) {
+      if (isSame(mine[k], base[k])) { delete t[k]; if (Object.hasOwn(theirs, k)) t[k] = cloneJson(theirs[k] as Json); }
+      else if (!isSame(theirs[k], base[k]) && !isSame(theirs[k], mine[k])) replaced.push('formatting');
+    }
+    if (isSame(mine.header_rows, base.header_rows)) { delete t.header_rows; if (Object.hasOwn(theirs, 'header_rows')) t.header_rows = theirs.header_rows; }
+    return { table: t, replaced, twice: [], isBoth: false };
+  }
   if (!own || !its) {
     const asIs = (x: Json): unknown => [saidIn(x), rowsOf(x).map((r) => r.map(partsOf)), x.columns, x.widths];
     if (!isSame(asIs(mine), asIs(base))) return bothOf(mine, theirs);
