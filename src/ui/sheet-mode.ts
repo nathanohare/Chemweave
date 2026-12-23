@@ -196,6 +196,8 @@ export class SheetMode {
   private panelTitle: HTMLElement;
   private ribbon: HTMLElement;
   private panelQueued = false;
+  private panelPressed = false;
+  private panelLate = false;
   /** Conditional formatting and tables. */
   readonly formatting: SheetFormatting;
   /** Charts on the sheets. */
@@ -252,6 +254,17 @@ export class SheetMode {
     this.nameBox = $('#sh-name');
     this.bar = $('#sh-formula');
     this.panel = $('#cell-body');
+    this.panel.addEventListener('pointerdown', () => {
+      this.panelPressed = true;
+      const up = () => {
+        window.removeEventListener('pointerup', up, true);
+        window.removeEventListener('pointercancel', up, true);
+        // (the click comes after this)
+        setTimeout(() => { this.panelPressed = false; if (this.panelLate) { this.panelLate = false; this.schedulePanel(); } }, 0);
+      };
+      window.addEventListener('pointerup', up, true);
+      window.addEventListener('pointercancel', up, true);
+    }, true);
     this.panelTitle = $('#cell-name');
     this.ribbon = $('#sheet-ribbon');
     // the pointer resting on a ribbon button: a check that needs the whole table is made now (G5-28)
@@ -3513,7 +3526,8 @@ export class SheetMode {
     this.panelQueued = true;
     requestAnimationFrame(() => {
       this.panelQueued = false;
-      this.renderPanel();
+      // (a press on one of its buttons that also put in what was typed: built again once the click is through)
+      if (this.panelPressed) this.panelLate = true; else this.renderPanel();
       this.showRibbonState();
       this.chartGallery.refresh(true);
     });
@@ -3806,18 +3820,28 @@ export class SheetMode {
     fmt.value = st?.numFmt ?? 'General';
     fmt.spellcheck = false;
     fmt.title = 'An Excel number format: 0.00, 0.0%, 0.00E+00, #,##0, or a number with a unit such as 0.0" mg/mL" (General for none)';
+    // (for the cells selected when it was built: a click on another cell may select that one before the box hears it was left)
+    const areas = this.view.areas();
+    let was = fmt.value;
+    const apply = () => {
+      was = fmt.value;
+      const code = fmt.value.trim();
+      this.editSheet(s, 'Number Format', (sh) => { for (const a of areas) sh.patchStyle(growToMerges(sh, a), { numFmt: !code || /^general$/i.test(code) ? undefined : code }); });
+    };
+    fmt.addEventListener('change', () => { if (fmt.value !== was) apply(); });
     fmt.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const code = fmt.value.trim();
-        this.style('Number Format', { numFmt: !code || /^general$/i.test(code) ? undefined : code });
-        this.view.focus();
-      } else if (e.key === 'Escape') { e.preventDefault(); this.view.focus(); }
+      if (e.key === 'Enter') { e.preventDefault(); apply(); this.view.focus(); }
+      else if (e.key === 'Escape') { e.preventDefault(); fmt.value = was; this.view.focus(); }
     });
     fmtRow.append(Object.assign(document.createElement('span'), { textContent: 'Format' }), fmt);
     parts.push(fmtRow, para(describeFormat(st?.numFmt), 'muted small'));
+    // (Tab from the Format box puts the format in and goes to the next control: that one keeps the focus)
+    const controls = () => [...p.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]')];
+    const at = p.dataset.cell === String(k) ? controls().indexOf(document.activeElement as HTMLElement) : -1;
+    p.dataset.cell = String(k);
     p.replaceChildren(...parts);
+    if (at >= 0) controls()[at]?.focus({ preventScroll: true });
   }
 
   /** A structure's properties, each with a button to add it as a column. */
