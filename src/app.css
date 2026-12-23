@@ -4830,7 +4830,7 @@ dialog.crystal-dialog .crystal-canvas:not([tabindex='0']) { cursor: default; }
 .style-row .seg button[aria-checked='true'] { background: var(--accent-soft); color: var(--accent); }
 .style-row .seg button:disabled { color: var(--muted); cursor: default; }
 /* a d-orbital splitting diagram's readout: what the drawn electrons add up to, the value at the right */
-.style-row.ds-read { margin: 1px 0; }
+.style-row.ds-read { margin-block: 1px; }
 .style-row .ds-value { text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* a d-Orbital Splitting Metal Ion that was not read as a d-block ion: a quiet dashed outline (the tooltip says why) */
 .style-row input.unread { border-style: dashed; border-color: var(--muted); }

@@ -1,0 +1,3 @@
+Added: Canvas: π Molecular Orbitals (Chemistry ▸ Orbitals) draws the Hückel orbitals of a molecule's π system as one object. The Side Panel shows its energy levels with their electrons: click a level to see that orbital on the molecule, and set its phases, size, view and Hückel values there.
+Added: Canvas: Orbitals turn with a molecule in perspective. Each lobe is drawn for the angle it is seen at, with the nearer one over the molecule and the other behind it, or all of them behind it.
+Changed: Canvas: The Style panel for orbitals no longer shows settings that don't apply to a lobe, such as text alignment.

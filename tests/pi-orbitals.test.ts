@@ -11,6 +11,7 @@ import { MAX_PI_ATOMS } from '../src/chem/huckel';
 import { copiedDrawing } from '../src/io/extract-drawing';
 import { insertDrawing } from '../src/io/clipboard';
 import type { Doc, Shape } from '../src/model';
+import { StylePanel } from '../src/ui/style-panel';
 import { frontier, levelHeights, levelName, levelTitle } from '../src/ui/pi-levels';
 import { addPi, build, drawnOrder, editorOn, pick, piParts, polyene, shapesOf, sixRing, snapshot, systemOf, turn, type Site } from './orbital-kit';
 
@@ -326,5 +327,58 @@ describe('the energy level diagram', () => {
     for (let i = 1; i < y.length; i++) expect(y[i - 1] - y[i]).toBeGreaterThanOrEqual(11 - 1e-9);
     expect(Math.min(...y)).toBeGreaterThanOrEqual(0);
     expect(Math.max(...y)).toBeLessThanOrEqual(109 + 1e-9);
+  });
+});
+
+describe('the Side Panel', () => {
+  const panelOn = (doc: Doc, ids: number[]) => {
+    const sec = document.createElement('section'), body = document.createElement('div'), calls: unknown[][] = [];
+    sec.append(body);
+    const panel = new StylePanel(sec, body, doc, () => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(ids) }), () => {});
+    panel.orbital = { edit: () => {}, restyle: () => {} };
+    panel.pi = { restyle: (...a) => { calls.push(a); doc.edit('Change', () => redrawPi(doc, shapesOf(doc, a[0]), a[1], a[2])); }, tilt: () => { calls.push(['tilt']); }, mark: () => {} };
+    panel.refresh();
+    const row = (label: string) => [...body.querySelectorAll('.style-row')].find((r) => r.querySelector(':scope > span')?.firstChild?.textContent?.trim() === label);
+    return { panel, body, calls, row };
+  };
+
+  it('shows the level with its facts, and a click in the diagram or the list shows another', () => {
+    const { doc, atoms } = polyene(4), ids = addPi(doc, atoms, { level: 1 }), { panel, body, row } = panelOn(doc, ids);
+    const levels = () => [...body.querySelectorAll<HTMLButtonElement>('.pi-levels button')];
+    expect(levels().map((b) => b.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true', 'false']);
+    // butadiene: α + 0.618β for the HOMO, 4α + 4.472β in all, 0.472β of it delocalization (the sources in huckel.test.ts)
+    expect(row('Energy')!.textContent).toContain('α + 0.62β');
+    expect(row('Total π Energy')!.textContent).toContain('4α + 4.47β');
+    expect(row('Delocalization')!.textContent).toContain('0.47β');
+    levels()[3].click();
+    expect(objectOf(doc).look.level).toBe(0);
+    panel.refresh();
+    const list = row('Energy Level')!.querySelector('select')!;
+    expect(list.value).toBe('0');
+    list.value = '3';
+    list.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(objectOf(doc).look.level).toBe(3);
+  });
+
+  it('has no fill for all the lobes at once, one for a lobe picked out, and nothing about corners or text', () => {
+    const { doc, atoms } = polyene(4), ids = addPi(doc, atoms, { level: 1 });
+    turn(doc, [1, 0, 0], 60);
+    const whole = panelOn(doc, ids), one = panelOn(doc, [ids[0]]);
+    expect(whole.row('Fill')).toBeUndefined();
+    expect(whole.row('Transparency (%)')).toBeDefined();
+    expect(one.row('Fill')).toBeDefined();
+    for (const p of [whole, one]) for (const label of ['Closed', 'Smooth', 'Horizontal Alignment']) expect(p.body.textContent).not.toContain(label);
+  });
+
+  it('offers Tilt Molecule on a flat drawing and Layering on a tilted one, and says when the lobes are loose', () => {
+    const { doc, atoms, bonds } = polyene(2), ids = addPi(doc, atoms, { level: 0 });
+    const flat = panelOn(doc, ids);
+    expect(flat.row('Layering')).toBeUndefined();
+    [...flat.body.querySelectorAll('button')].find((b) => b.textContent === 'Tilt Molecule')!.click();
+    expect(flat.calls).toEqual([['tilt']]);
+    turn(doc, [1, 0, 0], 60);
+    expect(panelOn(doc, ids).row('Layering')).toBeDefined();
+    doc.edit('Bond', () => doc.updateBond(bonds[0], { order: 1 }));
+    expect(panelOn(doc, ids).body.querySelector('[role="status"]')!.textContent).toContain('no longer a π system');
   });
 });

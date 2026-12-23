@@ -17,8 +17,8 @@ export type PiType = 'C' | 'B' | 'N1' | 'N2' | 'O1' | 'O2' | 'F' | 'Si' | 'P1' |
 export type ParameterSet = 'vancatledge' | 'streitwieser';
 
 export const PARAMETER_SETS: { value: ParameterSet; label: string; source: string }[] = [
-  { value: 'vancatledge', label: 'Van-Catledge (1980)', source: 'F. A. Van-Catledge, J. Org. Chem. 1980, 45, 4801–4802, Tables I and II' },
-  { value: 'streitwieser', label: 'Streitwieser (1961)', source: 'A. Streitwieser, Molecular Orbital Theory for Organic Chemists, Wiley, 1961, p. 135' },
+  { value: 'vancatledge', label: 'Van-Catledge', source: 'F. A. Van-Catledge, J. Org. Chem. 1980, 45, 4801–4802, Tables I and II' },
+  { value: 'streitwieser', label: 'Streitwieser', source: 'A. Streitwieser, Molecular Orbital Theory for Organic Chemists, Wiley, 1961, p. 135' },
 ];
 
 /** The order of the rows and columns of Van-Catledge's tables. */
