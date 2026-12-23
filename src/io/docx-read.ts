@@ -62,7 +62,7 @@ import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { RepeatRoom, xmlCost } from './repeat-room';
 import { ObjectNotes } from './chemdraw-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
-import { BIB_MARK, CHART_NAME, CHUNK_FIELD, CHUNK_REL, CHUNK_TEXT, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, textDirection, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
+import { BIB_MARK, CHART_NAME, CHUNK_FIELD, CHUNK_REL, CHUNK_TEXT, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, badW14, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, textDirection, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
 import { wordTablePrintMatches, wordChangedCells, chartPrintMatches } from './native-print';
 import { citationNumbers, citationTexts, cleanRef, type Piece as BibPiece, type Reference } from '../document/references';
 import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zoteroStyleOf, MANAGERS, type CiteLive, type CiteManager, type ManagerCite } from '../document/live-cites';
@@ -982,7 +982,7 @@ class DocxReader {
       // Word 2010's text effects (glow, reflection, 3-D...) set on the text itself, kept as Word
       // wrote them, with what is drawn here read from them (a style's, such as ligatures for
       // the whole document, aren't put on every run)
-      if (direct && c.namespaceURI === W14_NS && c.prefix === 'w14' && (W14_FX as readonly string[]).includes(c.localName)) {
+      if (direct && c.namespaceURI === W14_NS && c.prefix === 'w14' && (W14_FX as readonly string[]).includes(c.localName) && !badW14(c)) {
         fx.push(elementXml(c).replaceAll(` xmlns:w14="${W14_NS}"`, ''));
         continue;
       }
@@ -1072,7 +1072,7 @@ class DocxReader {
           if (v && !none && /^[0-9a-f]{6}$/i.test(v)) {
             out.outline = `#${v.toLowerCase()}`;
             const w = Number(c.getAttributeNS(c.namespaceURI, 'w') || c.getAttribute('w14:w') || 0);
-            if (w && Math.abs(w / 12700 - 0.75) > 0.01) out.outlineW = Math.round((w / 12700) * 100) / 100;
+            if (w > 0 && w <= 20116800 && Math.abs(w / 12700 - 0.75) > 0.01) out.outlineW = Math.round((w / 12700) * 100) / 100;
           }
           break;
         }

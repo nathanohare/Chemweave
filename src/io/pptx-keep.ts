@@ -120,7 +120,16 @@ const inRange = (name: string, v: string): boolean => {
   return Math.abs(m[2] === '%' ? Number(m[1]) * 1000 : emuOf(t)) <= (name === 'spc' ? 4000 * 12700 : MOST);
 };
 /** Whether an attribute of DrawingML's that must be a number isn't one ("wide", "NaN", hundreds of digits), which PowerPoint calls damaged (a light's dir is a word, 20.1.5.9 lightRig, and so is an arrowhead's w, 20.1.8.38 headEnd). */
-const badNumber = (a: Attr): boolean => !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && !(a.name === 'w' && /^(head|tail)End$/.test(a.ownerElement?.localName ?? '')) && !(Object.hasOwn(LIMITS, a.name) ? inLimits(a.name, a.value) : LONG.has(a.name) ? positiveLength(a.value) : inRange(a.name, a.value));
+const badNumber = (a: Attr): boolean => {
+  const at = a.ownerElement?.localName ?? '';
+  // (a stop's place in a gradient is a share of it, 20.1.8.36 gs; a tab's is a length, 21.1.2.1.13 tab; how far a see-through edge grows may be less than none, 20.1.8.1 alphaOutset)
+  if (!a.prefix && a.name === 'pos' && at === 'gs') return !share(a.value);
+  if (!a.prefix && a.name === 'pos' && at === 'tab' && a.value.trim().endsWith('%')) return true;
+  if (!a.prefix && a.name === 'rad' && at === 'alphaOutset') return !Number.isFinite(emuOf(a.value || 'none'));
+  return !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && !(a.name === 'w' && /^(head|tail)End$/.test(a.ownerElement?.localName ?? '')) && !(Object.hasOwn(LIMITS, a.name) ? inLimits(a.name, a.value) : LONG.has(a.name) ? positiveLength(a.value) : inRange(a.name, a.value));
+};
+/** Whether a value is a share from none to all, in thousandths of a percent or with its sign (20.1.10.49 ST_PositiveFixedPercentage). */
+const share = (v: string): boolean => { const m = /^\s*\+?(\d{1,6}(?:\.\d{1,12})?)(%?)\s*$/.exec(v); return !!m && (m[2] ? Number(m[1]) <= 100 : /^\d+$/.test(m[1]) && Number(m[1]) <= 100000); };
 /** Whether an element of DrawingML's, or one inside it, holds a value it can't have: such a number, a color that is none, a size of a bullet or a space that is none. */
 function badValues(el: Element): boolean {
   return [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => {
@@ -211,6 +220,24 @@ function onlyFitting<T extends object>(k: T, want: { [K in keyof T]?: Parameters
   return out;
 }
 
+/**
+ * A text's effects (a:effectLst, 20.1.8.25) with a value they can't have, without what holds it: a shadow without that setting,
+ * which is then the usual one, any other effect whole. Undefined when nothing is left, or for a shadow of a color that is none.
+ */
+function soundEffects(xml: unknown): string | undefined {
+  if (typeof xml !== 'string') return undefined;
+  const list = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}">${xml}</x>`).documentElement.firstElementChild;
+  if (list?.localName !== 'effectLst' || list.namespaceURI !== NS_DML) return undefined;
+  for (const e of Array.from(list.children)) {
+    if (!badValues(e)) continue;
+    const shadow = /Shdw$/.test(e.localName);
+    if (shadow) for (const a of Array.from(e.attributes)) if (badNumber(a)) e.removeAttributeNode(a);
+    if (!shadow) e.remove(); else if (badValues(e)) return undefined;
+  }
+  const got = list.childElementCount ? xmlOf(list) : '';
+  return got && fits(got, RUN_XML.fx!) ? got : undefined;
+}
+
 const RUN_XML: Parameters<typeof onlyFitting<RunKept>>[1] = {
   a: { not: RUN_ATTRS }, fill: { names: FILLS }, fx: { names: new Set(['effectLst', 'effectDag']) }, ul: { names: new Set(['uLnTx', 'uLn', 'uFillTx', 'uFill']) },
   lat: { names: new Set(['latin']) }, ea: { names: new Set(['ea']) }, cs: { names: new Set(['cs']) }, sym: { names: new Set(['sym']) }, end: { names: new Set(['rtl', 'extLst']) },
@@ -252,7 +279,9 @@ export function runKept(r: TextRun): RunKept | null {
     const k = JSON.parse(r.pfx) as RunKept | null;
     if (!k || typeof k !== 'object') return null;
     if (typeof k.c !== 'string') k.c = null;
-    return onlyFitting(k, RUN_XML);
+    const out = onlyFitting(k, RUN_XML);
+    if (k.fx !== undefined && out.fx === undefined) { const fx = soundEffects(k.fx); if (fx) out.fx = fx; }
+    return out;
   } catch { return null; }
 }
 
@@ -631,7 +660,8 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   if (resized) {
     w1 = wrapped ? Math.max(1, emu(c.wrap!) + lr) : Math.max(1, w0 + emu(c.wrap! - k.wrap!));
     if (wrapped) fx = at.x - lIns;
-    if (k.boxH !== null && c.boxH !== undefined) h1 = h0 + emu(c.boxH - k.boxH);
+    // (one that grows with its text and was made only wider or narrower is fitted to it again, as PowerPoint does)
+    if (k.boxH !== null && c.boxH !== undefined && !(fit && autoFit && near(c.boxH, k.boxH))) h1 = h0 + emu(c.boxH - k.boxH);
     else if (fit && autoFit) {
       h1 = emu(fit.h) + tIns + bIns;
       // (fitted from where its text starts: at the middle or bottom of a box that was taller than it, that is not the box's old top)
