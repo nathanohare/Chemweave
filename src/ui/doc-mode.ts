@@ -5831,7 +5831,7 @@ export class DocumentMode {
       // leaving the height would stretch a picture cropped to proportions)
       case 'pic-reset': { const id = this.formatTarget(); if (id !== null) this.setPictureFx(id, { bright: undefined, contrast: undefined, sharpen: undefined, recolor: undefined, alpha: undefined, clear: undefined, bg: undefined, shape: undefined }, undefined, 'Reset Picture'); break; }
       case 'picture-format': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || o.chart || o.embed) { this.host.flash(o?.kind === 'picture' && o.embed ? 'An embedded object shows its program\'s picture: change it by opening the object.' : 'Click a picture first.'); break; } void this.formatPicture(id); break; }
-      case 'alt-text': void this.altText(); break;
+      case 'alt-text': this.thenBack(this.altText()); break;
       case 'make-editable': void this.makeEditable(lastEditStyle()); break;
       case 'make-editable-match': void this.makeEditable('match'); break;
       case 'make-editable-default': void this.makeEditable('default'); break;
@@ -5888,7 +5888,7 @@ export class DocumentMode {
       case 'spelling-grammar': this.proofing.spelling(this.ribbonButton('spelling-grammar')); return true;
       case 'thesaurus': void this.proofing.lookUp(this.ribbonButton('thesaurus')); return true;
       case 'word-count': { const f = this.file; if (!f) return true; const lay = f.layout(); this.proofing.wordCount(lay.pages.length, lay.text.lines.length, this.ribbonButton('word-count')); return true; }
-      case 'edit-equation': { const m = this.pickedMath(); if (m === null) { this.host.flash('Click an equation first (or double-click it).'); break; } void this.editEquation(m); break; }
+      case 'edit-equation': { const m = this.pickedMath(); if (m === null) { this.host.flash('Click an equation first (or double-click it).'); this.goBack(true); break; } this.thenBack(this.editEquation(m)); break; }
       case 'track-changes': void this.toggleTracking().then(() => this.goBack()); break;
       case 'review-name': void this.askReviewName().then(() => this.goBack()); break;
       case 'design-default': this.thenBack(this.designDefault()); return true;
@@ -5901,7 +5901,7 @@ export class DocumentMode {
         break;
       }
       case 'compare-docs': case 'combine-docs': this.thenBack(this.compare(cmd === 'combine-docs')); break;
-      case 'new-comment': void this.comments.add(); return true;
+      case 'new-comment': this.thenBack(this.comments.add()); return true;
       case 'delete-comment': this.comments.remove(); break;
       case 'delete-all-comments': this.comments.removeAll(); break;
       case 'resolve-comment': this.comments.toggleResolved(); break;

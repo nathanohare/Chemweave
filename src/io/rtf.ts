@@ -4,6 +4,7 @@
 // page breaks, tabs, tables, pictures (PNG and JPEG), footnotes and the page's size and margins.
 // What RTF can't hold of ours (live fields, citations) is saved as the text it shows; comments are left out.
 
+import { marksOnce } from '../document/bookmarks';
 import { addUnique } from './add-unique';
 import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { pictureScale, placeholderPicture } from './picture-placeholder';
@@ -3038,7 +3039,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: RTF has tables only between paragraphs)
   const apart = tablesApart(t, false);
-  t = apart.t;
+  t = marksOnce(apart.t);
   const w = new RtfWriter(t, { ...deps, pages: pagesApart(pages, apart.from) }, listed);
   const body = await w.body();
   const hf = await w.headersFooters();

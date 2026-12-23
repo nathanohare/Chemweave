@@ -205,6 +205,28 @@ function cut(lo: number, hi: number, size: (i: number) => number, room: (start: 
   return starts;
 }
 
+/** The sizes of rows (or columns) added up: `at[k]` is where the row `from + k` starts. */
+interface Sums { from: number; at: Float64Array }
+
+/** The same cut with no breaks put in by hand, from sizes added up: each page's end is looked for by halves, not row by row. */
+function cutSums(lo: number, hi: number, { from, at }: Sums, room: (start: number) => number): number[] {
+  const starts = [lo];
+  /** The first row of `a` to hi + 1 that starts past `y`. */
+  const past = (a: number, y: number): number => {
+    let b = hi + 1;
+    while (a < b) { const mid = (a + b) >> 1; if (at[mid - from] > y) b = mid; else a = mid + 1; }
+    return a;
+  };
+  for (;;) {
+    const s = starts[starts.length - 1], y = at[s - from], full = y + room(s) + 1e-6;
+    if (at[hi + 1 - from] <= full) return starts;
+    // (the first row that ends past the page; a page has a row with a height before the next begins)
+    const next = Math.max(past(s + 1, y), past(s + 1, full) - 1);
+    if (next > hi) return starts;
+    starts.push(next);
+  }
+}
+
 const sum = (lo: number, hi: number, size: (i: number) => number) => {
   let t = 0;
   for (let i = lo; i <= hi; i++) t += size(i);
@@ -226,26 +248,36 @@ export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | 
     r2: R.r2 >= MAX_ROWS - 1 ? Math.max(R.r1, used ? used.r2 : R.r1) : R.r2,
     c2: R.c2 >= MAX_COLS - 1 ? Math.max(R.c1, used ? used.c2 : R.c1) : R.c2,
   });
-  const areas = ps?.printArea?.length ? ps.printArea.map(toUsed) : used ? [used] : [];
+  const areas: Range[] = ps?.printArea?.length ? ps.printArea.map(toUsed) : used ? [used] : [];
   const tr = ps?.titleRows, tc = ps?.titleCols;
   const headW = ps?.headings ? 32 : 0, headH = ps?.headings ? 20 : 0;
   const titleW = tc ? sum(tc[0], tc[1], sizes.colW) : 0, titleH = tr ? sum(tr[0], tr[1], sizes.rowH) : 0;
   const rowBreaks = new Set(ps?.rowBreaks ?? []), colBreaks = new Set(ps?.colBreaks ?? []);
-  const none = new Set<number>();
+  // (Fit To cuts the areas many times over, and one can be the whole sheet: the sizes are added up once)
+  const added = new Map<string, Sums>();
+  const sums = (lo: 'r1' | 'c1', hi: 'r2' | 'c2', size: (i: number) => number): Sums => {
+    let got = added.get(lo);
+    if (!got) {
+      const from = Math.min(...areas.map((R) => R[lo])), to = Math.max(...areas.map((R) => R[hi])), at = new Float64Array(to - from + 2);
+      for (let i = from; i <= to; i++) at[i - from + 1] = at[i - from] + size(i);
+      added.set(lo, (got = { from, at }));
+    }
+    return got;
+  };
 
   const layout = (scale: number, manual: boolean) => {
     const roomW = inner.w / (PT * scale) - headW, roomH = inner.h / (PT * scale) - headH;
     // (the title rows and columns are printed again only on pages that start after them)
     const wide = (c: number) => Math.max(1, roomW - (tc && c > tc[1] ? titleW : 0)), tall = (r: number) => Math.max(1, roomH - (tr && r > tr[1] ? titleH : 0));
     return areas.map((R) => {
-      const rowStarts = cut(R.r1, R.r2, sizes.rowH, tall, manual ? rowBreaks : none);
-      const colStarts = cut(R.c1, R.c2, sizes.colW, wide, manual ? colBreaks : none);
+      const rowStarts = manual ? cut(R.r1, R.r2, sizes.rowH, tall, rowBreaks) : cutSums(R.r1, R.r2, sums('r1', 'r2', sizes.rowH), tall);
+      const colStarts = manual ? cut(R.c1, R.c2, sizes.colW, wide, colBreaks) : cutSums(R.c1, R.c2, sums('c1', 'c2', sizes.colW), wide);
       return { R, rowStarts, colStarts };
     });
   };
 
   let scale = (ps?.scale ?? 100) / 100;
-  let blocks = layout(scale, true);
+  let blocks = ps?.fit ? [] : layout(scale, true);
   if (ps?.fit) {
     const { wide, tall } = ps.fit;
     const fits = (b: ReturnType<typeof layout>) => b.every((x) => (!wide || x.colStarts.length <= wide) && (!tall || x.rowStarts.length <= tall));
@@ -287,6 +319,13 @@ export function* pagesWithin(b: PageBlock, rows?: readonly [number, number], col
   const rs = near(b.rows, rows), cs = near(b.cols, cols);
   const page = (r: number, c: number): PrintPage => ({ rows: b.rows[r], cols: b.cols[c], index: b.first + (b.over ? r * b.cols.length + c : c * b.rows.length + r) });
   if (b.over) { for (const r of rs) for (const c of cs) yield page(r, c); } else for (const c of cs) for (const r of rs) yield page(r, c);
+}
+
+/** The number of the first page printed, in any area, that reaches into these rows and columns; 0 for none. */
+export function pageAt(blocks: readonly PageBlock[], rows: readonly [number, number], cols: readonly [number, number]): number {
+  let at = Infinity;
+  for (const b of blocks) for (const p of pagesWithin(b, rows, cols)) { at = Math.min(at, p.index); break; }
+  return at === Infinity ? 0 : at;
 }
 
 /** Where automatic and manual page breaks fall in the used part of a sheet, for drawing on the grid. */

@@ -5,6 +5,7 @@
 // tables, pictures, footnotes and endnotes, links, and the page's size and margins from
 // styles.xml, with the master page's headers and footers. The page number and page count stay live fields; what ODT can't hold of ours (other fields, citations) is saved as the text it shows.
 
+import { marksOnce } from '../document/bookmarks';
 import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { pictureScale, placeholderPicture } from './picture-placeholder';
 import type { PictureWant } from './docx-write';
@@ -2891,7 +2892,7 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: a text:p can't hold a table)
   const apart = tablesApart(t, false);
-  t = apart.t;
+  t = marksOnce(apart.t);
   const w = new OdtWriter(t, { ...deps, pages: pagesApart(pages, apart.from) });
   const body = await w.body();
   // the headers and footers, on the master page (a later section's own are not written here: said so)

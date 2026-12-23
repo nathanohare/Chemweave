@@ -29,7 +29,7 @@ import { ALL_MARKUP, changesIn, documentColours, goneInView, hasChanges, hasChan
 import { maxOf } from '../io/min-max';
 import { layoutMath, type MathBox } from './math';
 import { needsPages } from './fields';
-import { innerPageKey, pageOfPlace, type InnerPages, type InnerPlace } from './inner-objects';
+import { endnotePageKey, innerPageKey, pageOfPlace, type InnerPages, type InnerPlace } from './inner-objects';
 import { borderRoom, paraFrames, type ParaFrame, type ParaSpan } from './para-borders';
 
 /** A table row is at least one line of Normal text tall. */
@@ -674,6 +674,8 @@ export class DocLayouter {
     const put = (key: string, page: number): void => { out.set(key, lay.pages[page]?.number ?? ''); sheets.set(key, page); };
     for (const [id, tb] of lay.tables) tb.rows.forEach((row, r) => put(innerPageKey(id, r), row.page));
     for (const o of lay.objects) if (t.objects[o.id]?.kind === 'textbox') put(innerPageKey(o.id), o.page);
+    // (an endnote is at the end, not where its mark is)
+    for (const n of lay.notes.values()) { const o = t.objects[n.id]; if (o?.kind === 'note' && o.end) put(endnotePageKey(n.id), n.page); }
     return Object.assign(out, { sheets: { inner: sheets, paras: lay.paraTops.map((pt) => pt.page) } });
   }
 
