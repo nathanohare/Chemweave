@@ -434,8 +434,11 @@ function tiltedNormal(doc: Doc, ring: readonly number[]): V3 | null {
 function wedgeAgrees(doc: Doc, at: number): 1 | -1 | 0 {
   const b = (doc.adj.get(at) ?? []).map((bid) => doc.bonds.get(bid)!).find((x) => wedgeFrom(doc, x, at) !== 0);
   if (!b) return 0;
-  const drawnAs = drawnHand(doc, at, b.id, wedgeFrom(doc, b, at) > 0), deep = depthHand(doc, at);
-  return drawnAs && deep && drawnAs !== deep ? -1 : 1;
+  const up = wedgeFrom(doc, b, at), drawnAs = drawnHand(doc, at, b.id, up > 0), deep = depthHand(doc, at);
+  if (drawnAs && deep) return drawnAs === deep ? 1 : -1;
+  // (its other two bonds in line on the page: the turn drew it the way its far end lies)
+  const lies = doc.atoms.get(b.a1 === at ? b.a2 : b.a1)!.depth! - doc.atoms.get(at)!.depth!;
+  return lies * up < 0 ? -1 : 1;
 }
 
 /** The side of a ring's plane a group's atom stands on; 0 where it lies in the plane (a flat drawing turned: its wedges say) or has no depth. */
@@ -845,7 +848,9 @@ function moveOwnWedge(doc: Doc, c: number, bond: number, ring: number, face: Bon
   const at = (id: number): Vec => moves.get(id) ?? doc.atoms.get(id)!;
   const b = doc.bonds.get(bond)!;
   const nbrs = (doc.adj.get(c) ?? []).map((bid) => doc.bonds.get(bid)!).filter((x) => !outsideValence(x));
-  if (nbrs.length < 3 || nbrs.length > 4) return;
+  // (no centre at all, a CH₂OH with its bond to the ring drawn from its end: that wedge says nothing)
+  if (nbrs.length < 3) { bonds.set(bond, { display: face, a1: ring, a2: c }); return; }
+  if (nbrs.length > 4) return;
   const other = (x: Bond) => (x.a1 === c ? x.a2 : x.a1);
   // handedness from each neighbour's direction and how far it is lifted (+1 wedge, −1 hashed)
   const hand = (z: (x: Bond) => number): number => {
@@ -1246,6 +1251,7 @@ export function haworthToTurn(doc: Doc, ids: readonly number[], solid: boolean):
   if (solid) copy.bulk(() => {
     for (const [id, depth] of haworthDepths(doc, rings, atoms)) copy.updateAtom(id, { depth });
     for (const h of rings) for (const c of h.centres.keys()) standOff(copy, h.ring, c);
+    depthsAsRead(doc, copy, atoms, new Set(rings.flatMap((h) => h.ring)));
   });
   const hs = new Map<number, V3>(), L = doc.style.bondLength || 14.4;
   for (const h of rings) for (const c of h.centres.keys()) {
@@ -1253,6 +1259,33 @@ export function haworthToTurn(doc: Doc, ids: readonly number[], solid: boolean):
     if (way) hs.set(c, [a.x + way.x * L, a.y + way.y * L, a.depth ?? 0]);
   }
   return { doc: copy, edge: new Set(rings.flatMap((h) => [...h.edge])), hs };
+}
+
+/**
+ * Beside a Haworth ring, a chair or cage with depths, a group of it drawn without one (a hydrogen added since): in `copy`,
+ * each such group is put toward or away from the reader, as its centre is read in `doc`.
+ */
+function depthsAsRead(doc: Doc, copy: Doc, atoms: Set<number>, sugar: ReadonlySet<number>): void {
+  const loose = [...atoms].filter((c) => !sugar.has(c) && doc.atoms.get(c)?.depth !== undefined && doc.neighbors(c).some((n) => n.depth === undefined && atoms.has(n.id) && !sugar.has(n.id)));
+  const stand = loose.length ? flatStandIn(doc, atoms) : null;
+  if (!stand) return;
+  const flat = laidOut(doc, atoms, stand), L = doc.style.bondLength || 14.4;
+  for (const c of loose) {
+    const b = (flat.adj.get(c) ?? []).map((bid) => flat.bonds.get(bid)!).find((x) => wedgeFrom(flat, x, c) !== 0);
+    const want = b ? drawnHand(flat, c, b.id, wedgeFrom(flat, b, c) > 0) : 0, own = copy.atoms.get(c)!.depth ?? 0;
+    const free = doc.neighbors(c).filter((n) => n.depth === undefined && doc.degree(n.id) === 1);
+    if (!want || free.length !== 1) continue;
+    // (one atom, in the copy a turn starts from: no bracket is around it alone)
+    const fits = (at: { x?: number; y?: number; depth: number }) => { copy.updateAtom(free[0].id, at); return depthHand(copy, c) === want && !flatCentre(copy, c); };
+    if ([0.3, -0.3, 0.6, -0.6, 0.9, -0.9].some((by) => fits({ depth: own + by * L }))) continue;
+    // (drawn on the wrong side of its three others: opposite them, where a tetrahedron's fourth bond is)
+    const o = copy.atoms.get(c)!, sum = doc.neighbors(c).filter((n) => n.id !== free[0].id).map((n) => copy.atoms.get(n.id)!).reduce<V3>((v, n) => {
+      const d = sub3([n.x, n.y, n.depth ?? 0], [o.x, o.y, own]), l = Math.hypot(...d) || 1;
+      return [v[0] - d[0] / l, v[1] - d[1] / l, v[2] - d[2] / l];
+    }, [0, 0, 0]), len = Math.hypot(...sum) || 1;
+    const across = { x: o.x + (sum[0] / len) * L, y: o.y + (sum[1] / len) * L, depth: own + (sum[2] / len) * L };
+    if (!fits(across)) fits({ x: free[0].x, y: free[0].y, depth: own });
+  }
 }
 
 /**

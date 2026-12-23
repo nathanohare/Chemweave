@@ -51,6 +51,8 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
   // perspective: placed, the ring is drawn plain and its stereocentres get wedges)
   const sugars = haworthFaces(doc, new Set(at.keys())), real = sugars.length ? possibleStereocentres(doc, at.keys()) : new Set<number>();
   const upright = sugars.flatMap((h) => [...h.centres.keys()]).filter((id) => real.has(id));
+  // (nor has a chair, a boat or a cage any wedge: its shape shows its stereocentres)
+  for (const c of depthCentres(doc, new Set(at.keys()))) if (!(doc.adj.get(c) ?? []).some((bid) => stereoAnchor(doc, doc.bonds.get(bid)!) === c)) upright.push(c);
   const axes = drawnAxes(doc, at.keys());
   // (the sign of the depths: -1 for the mirror image)
   let near = 1;
@@ -117,6 +119,13 @@ export function wedgeCentres(doc: Doc, atomIds: Iterable<number>): Set<number> {
 }
 
 /**
+ * Whether two of an atom's bonds (their ways on the page) lie one over the other, or one points almost straight at the
+ * reader: which comes first round the atom can't be seen. Four bonds have to stand further apart than three.
+ */
+const oneOverOther = (ways: readonly (readonly number[])[], L: number): boolean => ways.some((a, i) => Math.hypot(a[0], a[1]) < 0.03 * L || ways.some((b, j) =>
+  j > i && a[0] * b[0] + a[1] * b[1] > 0 && Math.abs(a[0] * b[1] - a[1] * b[0]) < (ways.length > 3 ? 0.07 : 0.05) * Math.hypot(a[0], a[1]) * Math.hypot(b[0], b[1])));
+
+/**
  * Draw the wedges of these stereocentres again for where their atoms now lie in 3-D (x, y and
  * depth): each gets one on the bond that leaves it most steeply towards or away from the reader
  * (a wedge or a hashed wedge as it points), on a bond to another atom in `at`. On a turned
@@ -168,8 +177,9 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
         if (Math.sign(seen) !== Math.sign(real)) return 0;
         least = Math.min(least, Math.abs(seen) / L ** 3);
       }
-      // (two of its bonds one over the other on the page: which comes first can't be seen)
-      if (os.length === 3 && [n, ...os].some((x, i) => [n, ...os].some((y, j) => { const a = v(x, true), b = v(y, true); return j > i && a[0] * b[0] + a[1] * b[1] > 0 && Math.abs(a[0] * b[1] - a[1] * b[0]) < 0.05 * Math.hypot(a[0], a[1]) * Math.hypot(b[0], b[1]); }))) return 0;
+      // (two of its bonds one over the other on the page: which comes first can't be seen; with three bonds the wedge itself may
+      // lie over one, as it is the way from one plain bond to the other that is read)
+      if (oneOverOther((os.length === 3 ? [n, ...os] : os).map((id) => v(id, true)), L)) return 0;
       if (os.length === 3 && goesRound(os.map((id) => v(id, false)), v(n, false)) !== toward) return 0;
       return least;
     };
@@ -199,6 +209,9 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
       const h = hydrogen?.(c);
       if (!h) { unshown++; continue; }
       const [hx, hy, depth] = h;
+      // (where it points straight at the reader, or two of the centre's bonds lie one over the other, it shows nothing)
+      const p = P(c), ways = [[hx - p[0], hy - p[1]], ...doc.neighbors(c).map((a) => [a.x - p[0], a.y - p[1]])];
+      if (Math.hypot(...ways[0]) < 0.1 * L || oneOverOther(ways, L)) { unshown++; continue; }
       const atom = doc.addAtom(hx, hy, 1, { depth, xyz: [hx, hy, -depth] });
       doc.addBond(c, atom.id, 1, hydrogenToward(c, h) ?? depth >= P(c)[2] ? 'wedge' : 'hashWedge');
       continue;
