@@ -1,5 +1,5 @@
 Fixed: Text pasted from web pages nested very deep keeps the spaces, tabs and blank lines of preformatted text, a line break on its own, and the space before the words that follow.
-Fixed: RTF: a line spacing written before its "multiple" mark and a list started again without a number are read, colors, font sizes and paper sizes past what can be shown are kept within limits, and a damaged character is shown as a question mark.
+Fixed: RTF: a line spacing whose "multiple" mark comes before it and a list started again without a number are read, colors, font sizes and paper sizes past what can be shown are kept within limits, and a damaged character is shown as a question mark.
 Fixed: RTF: a floating picture that is stored only in its shape's settings is no longer lost.
 Fixed: Saved RTF: Segoe UI Symbol and other fonts with "symbol" in their name are no longer marked as symbol fonts, which could show their letters as other signs.
 Fixed: Saved RTF: an index or table of authorities no longer lists entries of text that is left out of the file.
