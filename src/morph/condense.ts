@@ -32,6 +32,8 @@ class Graph {
     for (const p of queue) for (const q of this.nbr(p)) if (!seen.has(q) && !(p === k && q === not)) { seen.add(q); queue.push(q); }
     return seen;
   }
+  /** All the bond orders of a molecule added up: the same however its double bonds are drawn, and more for an unsaturated one. */
+  orders(ks: Keys): number { let sum = 0; for (const k of ks) for (const q of this.nbr(k)) if (k < q) sum += this.order(k, q); return Math.round(sum); }
   /** Is it a carbon, sulfur or phosphorus with a double bond to O or S (C=O, S=O)? */
   acyl(k: string): boolean { return ['6', '15', '16'].includes(this.z(k)) && this.nbr(k).some((q) => ['8', '16'].includes(this.z(q)) && this.order(k, q) === 2); }
   /** Is it a tertiary carbon: three carbons and one other atom, all by single bonds? */
@@ -112,7 +114,7 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
   for (const product of B.frags.values()) {
     const made = kinds(B, product);
     // (there from the start: not what this step makes)
-    if (before.has(made) && [...A.frags.values()].some((f) => kinds(A, f) === made && isomorphisms(A, B, f, product, [], [], spend).length)) continue;
+    if (before.has(made) && [...A.frags.values()].some((f) => kinds(A, f) === made && A.orders(f) === B.orders(product) && isomorphisms(A, B, f, product, [], [], spend).length)) continue;
     for (const c of product) for (const x of B.nbr(c)) {
       const tertiary = B.tertiary(c);
       if ((!B.acyl(c) && !tertiary) || B.order(c, x) !== 1 || !['7', '8', '16'].includes(B.z(x))) continue;
@@ -162,8 +164,8 @@ export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
   let best: [cost: number, m: NodeMap] | null = null;
   for (const product of B.frags.values()) {
     const made = kinds(B, product);
-    // (there from the start: dioxane beside the acetal made, which has its formula, is not)
-    if ([...A.frags.values()].some((f) => kinds(A, f) === made && isomorphisms(A, B, f, product, [], [], spend).length)) continue;
+    // (there from the start: dioxane beside the acetal made, which has its formula, is not, nor is a dioxole, which has its atoms)
+    if ([...A.frags.values()].some((f) => kinds(A, f) === made && A.orders(f) === B.orders(product) && isomorphisms(A, B, f, product, [], [], spend).length)) continue;
     for (const c of product) {
       const on = B.z(c) === '6' ? single(B, c) : [];
       if (on.length !== 2 || !on.every((x) => fromAlcohol(c, x))) continue;

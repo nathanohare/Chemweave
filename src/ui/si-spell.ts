@@ -41,7 +41,7 @@ let spellerFailed = false;
 let project: SiDictionary | null = null;
 let projectWords = new Set<string>();
 /** The personal words the speller was last given (null: none given yet, or the project changed). */
-let personalSeen: { own: readonly string[]; project: ReadonlySet<string> } | null = null;
+let personalSeen: { own: readonly string[]; project: ReadonlySet<string>; given: ReadonlySet<string> } | null = null;
 const misspelled = new Map<HTMLElement, Range[]>();
 const formatting = new Map<HTMLElement, { r: Range; issue: Issue; block: Node }[]>();
 const SPELL = 'si-misspelled', FORMAT = 'si-format';
@@ -170,10 +170,11 @@ export function checkSpelling(box: HTMLElement): void {
     return;
   }
   // (the lists are replaced, never added to, when a word is added: joined for each box, a long dictionary took longer than the checks)
-  if (personalSeen?.own !== typingPrefs.dictionary || personalSeen.project !== projectWords) {
+  // (and given again when another editor, which knows no project, has given the speller its own since: it is one for all of them)
+  if (personalSeen?.own !== typingPrefs.dictionary || personalSeen.project !== projectWords || personalSeen.given !== speller.personal) {
     speller.setPersonal([...typingPrefs.dictionary, ...projectWords]);
     for (const w of ignored) speller.ignore(w);
-    personalSeen = { own: typingPrefs.dictionary, project: projectWords };
+    personalSeen = { own: typingPrefs.dictionary, project: projectWords, given: speller.personal };
   }
   const ranges: Range[] = [];
   for (const block of blocksOf(box)) {
