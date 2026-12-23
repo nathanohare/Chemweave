@@ -208,7 +208,9 @@ function styledLines(text: string, looks: readonly LineStyle[] | null, width: nu
     for (const w of text.slice(first, start + para.length).split(/(\s+)/).flatMap(widePieces)) {
       if (out.length >= most) return out;
       const blank = !w.trim(), a = to;
-      if (to > from && !blank && wide(from, a + w.length) > room) push(a);
+      // (spaces a paragraph starts with, when the word after them doesn't fit beside them or they fill the line, make no line of their own)
+      if (blank && to === from && wide(to, to + w.length) > room) { from = to += w.length; continue; }
+      if (to > from && !blank && wide(from, a + w.length) > room) { if (text.slice(from, a).trim()) push(a); else from = a; }
       let left = w;
       if (to === from) {
         // a piece wider than the line (Chinese or Japanese, a long web address) is broken between characters
@@ -217,7 +219,7 @@ function styledLines(text: string, looks: readonly LineStyle[] | null, width: nu
       }
       to += left.length;
     }
-    if (to > from || lead) push(to);
+    if ((to > from || lead) && out.length < most) push(to);
   }
   return out;
 }
@@ -238,18 +240,21 @@ export function notesPagesSvg(m: Master, slide: SlideSize, slideSvg: string, not
   const L = notesLayout(slide, setup);
   const font = setup?.font || m.bodyFont || 'Arial';
   const text = notes.text.trimEnd(), looks = how.formatted ? notesCharLooks(notes.text, notes.look) : null;
-  let size = setup?.size ?? 12;
+  // (a file may give any size, or none that is a number)
+  const given = Number(setup?.size ?? 12);
+  let size = Number.isFinite(given) ? Math.min(96, Math.max(1, given)) : 12;
   const laid = (at: number, most: number) => styledLines(text, looks, L.notes.w, at, measure, most);
   if (how.long === 'shrink') {
     // (each size asks only whether one line more than fits is needed)
     const fits = (at: number) => { const n = linesIn(L.notes, at); return laid(at, n + 1).length <= n; };
-    // bounded: down in half points to SMALLEST_NOTES
+    // bounded: down in half points from 96 at most to SMALLEST_NOTES
     while (size > SMALLEST_NOTES && !fits(size)) size = Math.max(SMALLEST_NOTES, size - 0.5);
   }
   const first = linesIn(L.notes, size);
   const lines = text ? laid(size, how.long === 'cut' ? first : Infinity) : [];
-  const head = size * 1.4;
   // the pages after the first: the notes from the top margin down, under whose they are
+  const title = `Slide ${page} Notes (continued)`, wide = measure(title, 16.8, 'bold');
+  const head = Math.min(size * 1.4, 16.8, wide > L.notes.w ? 16.8 * L.notes.w / wide : 16.8);
   const rest: Box = { x: L.notes.x, y: 72 + head * 1.5, w: L.notes.w, h: L.page.h - 144 - head * 1.5 }, more = linesIn(rest, size);
   const line = (l: NotesLine, x: number, y: number) => {
     const at = (tx: number, inner: string) => `<text x="${tx}" y="${y}" font-family="${esc(font)}" font-size="${size}" fill="#000" xml:space="preserve">${inner}</text>`;
@@ -266,7 +271,9 @@ export function notesPagesSvg(m: Master, slide: SlideSize, slideSvg: string, not
   const out = [sheet(place(slideSvg, L.slide) + `<rect x="${L.slide.x}" y="${L.slide.y}" width="${L.slide.w}" height="${L.slide.h}" fill="none" stroke="#000" stroke-width="0.75"/>` + block(lines.slice(0, first), L.notes))];
   // bounded: `more` is at least 1 (linesIn)
   for (let i = first; i < lines.length; i += more) {
-    out.push(sheet(`<text x="${rest.x}" y="${72 + head}" font-family="${esc(font)}" font-size="${head}" font-weight="bold" fill="#000">Slide ${page} Notes (continued)</text>` + block(lines.slice(i, i + more), rest)));
+    // (blank lines where a page would start are left out)
+    while (i < lines.length && !lines[i].runs.length && !lines[i].bullet) i++;
+    out.push(sheet(`<text x="${rest.x}" y="${72 + head}" font-family="${esc(font)}" font-size="${head}" font-weight="bold" fill="#000">${title}</text>` + block(lines.slice(i, i + more), rest)));
   }
   return out;
 }

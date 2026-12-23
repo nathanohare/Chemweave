@@ -620,8 +620,8 @@ export class PrintScreen {
     const html = s.pages[at];
     // whether another page shows than did: with the same choices of pages, one from another place; with others (Odd Pages puts
     // another page in the same place, or leaves the first where it was), one that isn't the same page
-    const { which, range, parity, perSheet, slideLayout, hiddenSlides, skipBlank, canvasLayout, sheetWhat, markup } = this.o;
-    const pick = JSON.stringify([which, range, parity, perSheet, slideLayout, hiddenSlides, skipBlank, canvasLayout, sheetWhat, this.src.slides && markup]);
+    const { which, range, parity, perSheet, slideLayout, hiddenSlides, skipBlank, canvasLayout, sheetWhat, markup, longNotes, notesFormatting } = this.o;
+    const pick = JSON.stringify([which, range, parity, perSheet, slideLayout, hiddenSlides, skipBlank, canvasLayout, sheetWhat, this.src.slides && markup, slideLayout === 'notes' && [longNotes, notesFormatting]]);
     const from = s.from[at], was = this.shown;
     const turned = !was || (was.pick === pick ? was.from.place !== from.place : was.from.page.html !== from.page.html);
     if (this.shown?.sheets !== s || this.shown.at !== at) {

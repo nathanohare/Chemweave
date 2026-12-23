@@ -88,6 +88,40 @@ describe('decision: notes pages print all the notes, formatted', () => {
     const out = notesPagesSvg(master(), WIDE, '<svg/>', { text: 'word '.repeat(2e5) }, 1, (s, size) => { read += s.length; return measure(s, size); }, () => '', { long: 'cut', formatted: false });
     expect(out).toHaveLength(1);
     expect(read).toBeLessThan(2e5);
+    // (whatever comes at the cut: a last word, or a long run of letters)
+    for (let n = 150; n < 260; n++) expect(print(words(n), { long: 'cut' }), String(n)).toHaveLength(1);
+    for (const t of ['a'.repeat(9000), `see https://example.org/${'q'.repeat(3000)}`]) {
+      const [only, more] = print(t, { long: 'cut' });
+      expect(more).toBeUndefined();
+      for (const l of lines(only)) expect(measure(l.text, l.size)).toBeLessThanOrEqual(notesLayout(WIDE).notes.w);
+    }
+  });
+
+  it('keeps the heading of a further page inside the margins in any type', () => {
+    for (const size of [6, 12, 24, 48]) for (const landscape of [false, true]) {
+      const m = master();
+      m.notesPage = { size, landscape };
+      const head = [...parse(print(words(1500), {}, undefined, m)[1]).querySelectorAll('text')].find((t) => /continued/.test(t.textContent!))!;
+      expect(measure(head.textContent!, Number(head.getAttribute('font-size')), 'bold')).toBeLessThanOrEqual(notesLayout(WIDE, m.notesPage).notes.w);
+    }
+  });
+
+  it('makes no page or line of blank lines and spaces alone', () => {
+    expect(print(`a${'\n'.repeat(5000)}b`)).toHaveLength(2);
+    expect(lines(print(`${' '.repeat(10000)}hello`)[0]).map((l) => l.text.trim())).toEqual(['hello']);
+    const long = 'x'.repeat(75);
+    for (const t of [`    ${long}`, `•   ${long}`]) expect(lines(print(t)[0]).map((l) => l.text.trim()).join('')).toBe(t.replace(/ /g, ''));
+    expect(lines(print(`•   ${long}`)[0]).filter((l) => l.text === '•')[0].y).toBe(lines(print(`•   ${long}`)[0])[1].y);
+    expect(lines(print('  set in')[0])[0].text).toBe('  set in');
+  });
+
+  it('prints with a size from a file that is no size', () => {
+    for (const [size, shown] of [['abc', 12], [1e300, 96], [-3, 1], [NaN, 12]] as [never, number][]) {
+      const m = master();
+      m.notesPage = { size };
+      expect(lines(print('One\nTwo', {}, undefined, m)[0])[0].size).toBe(shown);
+      expect(print('One\n\nTwo', { long: 'shrink' }, undefined, m).flatMap((p) => lines(p).map((l) => l.text)).join('')).toBe('OneTwo');
+    }
   });
 
   it('breaks a long run of letters between characters, none of it lost', () => {
