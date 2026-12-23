@@ -394,14 +394,16 @@ export function parseHrms(textIn: string): [Values, string, string] {
   const word = match(rx('[\\s,]{1,3}(?P<w>neg(?:ative\\b|\\.|\\b))(?:[\\s-](?:ion|mode|ionization)\\b){0,2}', 'i'), after ? rest.slice(after.end) : rest);
   // (nor do the adduct and a mass written there, "(m/z, [M+H]+)"; after "(m/z)" alone, the next brackets can: "(m/z) (ESI)")
   let brackets = '';
-  for (let left = rest.slice((after?.end ?? 0) + (word?.end ?? 0)), k = 0; !brackets && k < 3; k++) {
+  let left = rest.slice((after?.end ?? 0) + (word?.end ?? 0));
+  for (let k = 0; !brackets && k < 3; k++) {
     const m = match(rx('\\s*\\((?P<ion>[^()]{1,60}(?:\\([^()]{1,20}\\)[^()]{0,40})?)\\)'), left);
     if (!m) break;
     brackets = strip(sub(rx('\\bm\\s?/\\s?z\\b\\s?[:=]?|\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?|\\b\\d+\\.\\d{3,}', 'i'), '', m.group('ion')!), ' ,;=:');
     left = left.slice(m.end);
   }
   if (after) {
-    const method = after.group('method')!;
+    // (a hyphen before the analyzer or "positive" is no charge of an EI ion: "HRMS EI- TOF")
+    const method = after.group('method')!.replace(/^EI-$/, (m) => (/^\s?(?:pos|q-?tof|tof|ft|orbitrap|magnetic|sector)/i.test(rest.slice(after.end)) ? 'EI' : m));
     // (a sign alone is the method's: "HRMS-EI (−)")
     value.ionization = /^[+⁺\-−–⁻]$/.test(brackets) && !/[+⁺⁻−-]$/.test(method) ? `${method} (${brackets})` : !brackets || brackets === method.replace(/[+⁺⁻−-]$/, '') ? method : brackets.includes(method) ? brackets : `${method}, ${brackets}`;
   } else if (brackets) {
@@ -414,6 +416,9 @@ export function parseHrms(textIn: string): [Values, string, string] {
     if (inline) value.ionization = inline.group(1)! + (/^(?:[−⁻](?=\s*(?:$|[,;:([]|m\s?\/|calc|found))|-(?!\s?\d{1,3}\s?eV)(?=\s|$|[,;:(]))/i.test(rest) ? '−' : '');
   }
   if (word && value.ionization && !/neg/i.test(value.ionization)) value.ionization += ', negative';
+  // (the ion's sign after all that: "HRMS EI −ve m/z", "HRMS (EI)− m/z", "HRMS EI‑ m/z"; a long dash, or one that stands apart, is the sentence's)
+  const ei = value.ionization ?? '';
+  if (eiIonization(ei) && !negativeIonization(ei) && /^(?:[\s,(]{0,3}[-‐‑−–]\s?ve(?![a-z])|[-‐‑−⁻](?=\s?(?:$|[,;:([]|m\s?\/|calc|found)))/i.test(left)) value.ionization = `${ei}, −`;
   const a = search(ADDUCT, text);
   // (M• with no charge written is the ion the ionization says: negative EI gives the radical anion)
   if (a) value.adduct = /^M\s*[•·]$/.test(a[0]) && eiIonization(value.ionization ?? '') && negativeIonization(value.ionization ?? '') ? '[M]−•' : adductIn(a[0]);

@@ -270,12 +270,17 @@ const EI_SMALL = /(?:^|[^a-z])(?:hr)?ei(?:ms)?(?![a-z])/i;
 const EI_SPELLED = /\belectron[\s-]+(?:ioni[sz]ation|impact)\b/i;
 /** Whether an HRMS ionization is electron ionization (EI). */
 export const eiIonization = (ion: string): boolean => EI_WORD.test(ion) || EI_SMALL.test(ion) || EI_SPELLED.test(ion);
-// (a sign right after EI, EIMS or HREIMS that ends the words or is put in brackets: "EI−", "EI-, 70 eV",
-// "HREIMS-", "EI (−)"; a dash between words is no sign: "EI-70 eV", "EI - 70 eV", "EI – TOF"; the analyzer can stand between:
-// "EI-TOF (−)"; read with each run of spaces as one)
-const EI_MINUS = /(?:^|[^a-z]|hr)ei(?:ms)?(?:[-/ ]?(?:q-?tof|tof|ft|orbitrap|ms|magnetic sector))? ?(?:,? ?\( ?[-−–⁻] ?\)|,? ?[-−–](?= ?(?:$|[),;/]))|⁻(?![a-z\d]))/i;
-/** Whether an electron ionization says its ion is negative: "EI−", "HREIMS-", "EI (−)", "negative", "NI" (for ESI: negativeEsi). */
-export const negativeIonization = (ion: string): boolean => EI_MINUS.test(ion.replace(/\s+/g, ' ')) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion.replace(/\bnon[-‐‑\s]?negative\b/gi, '')) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion);
+// (a minus that is the ion's in an electron ionization: one with nothing after it, or a comma or the end of its bracket,
+// wherever it stands, "EI−", "EI-, 70 eV", "EI (−)", "EI (70 eV, −)", "(EI)−", "EI-TOF (−)"; "−ve"; "EI− mode"; a raised one,
+// "EI⁻". A dash between words is no sign: "EI-70 eV", "EI - 70 eV", "EI- TOF", "EI – TOF"; read with each run of spaces as one)
+const EI_MINUS = /[-‐‑‒−–—﹣－] ?(?:ve(?![a-z])|$|[),;/\]])|(?:−|(?:ei|ms|[\s(,])[-‐‑–](?= )|[\s(,][-‐‑]) ?(?:ion )?mode(?![a-z])|⁻(?![a-z\d])/i;
+/** Whether an electron ionization says its ion is negative: "EI−", "HREIMS-", "EI (−)", "EI (70 eV, −)", "EI −ve", "negative", "NI" (for ESI: negativeEsi). */
+export const negativeIonization = (ion: string): boolean => {
+  const t = ion.slice(0, 200).replace(/\s+/g, ' ').trim();
+  return (eiIonization(t) && EI_MINUS.test(t) && !EI_PLUS.test(t)) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(t.replace(/\bnon[-‐‑\s]?negative\b/gi, '')) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(t);
+};
+// (positive mode said too: "EI- positive", "EI (+)")
+const EI_PLUS = /[+⁺±]|(?:^|[^a-z])pos(?:itive)?(?![a-z])/i;
 
 /** The wavelengths a rotation is measured at, in nm. */
 export const ROTATION_NM: readonly [number, number] = [200, 1100];

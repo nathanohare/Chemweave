@@ -14,6 +14,7 @@ vi.mock('../src/ui/ask', async (load) => ({ ...(await load<object>()), ask: vi.f
 import { compileSi } from '../src/si/compile-doc';
 import * as images from '../src/render/images';
 import * as I from '../src/si/si-import';
+import { defaultAdduct } from '../src/si/fields';
 import * as T from '../src/si/si-import-text';
 import * as Rd from '../src/si/si-import-read';
 import { parseMarkup } from '../src/si/markup';
@@ -88,6 +89,18 @@ describe('Import SI', () => {
     expect(hrms('HRMS EI m/z', ' M+•')[1]).toBe('[M]+•');
     // (a hyphen before a voltage is no sign)
     for (const head of ['HREIMS- 70 eV m/z', 'HRMS EI- 70 eV m/z', 'HRMS EI-TOF m/z']) expect(hrms(head)[1]).toBe('[M]+•');
+  });
+
+  it('reads the sign of negative EI wherever it stands, and no dash as one', () => {
+    // (no source needed: only the sign is read, no mass is worked out)
+    const adduct = (head: string): unknown => readData(`${head} calcd for C10F8 271.9878, found 271.9878.`).values.hrms!.adduct;
+    const minus = ['HRMS EI (70 eV, −)', 'HRMS EI (70 eV, -)', 'HRMS (EI, −ve)', 'HRMS EI -ve', 'HREIMS −ve', 'HRMS (EI), −ve,', 'HRMS EI\u2011', 'HRMS EI\u2010', 'HRMS (EI\u2011)', 'HRMS (EI)−', 'HRMS (EI, 70 eV)−', 'HRMS (electron impact, −)', 'HRMS (EI− mode)'];
+    expect(minus.filter((h) => adduct(`${h} m/z`) !== '[M]−•')).toEqual([]);
+    const plus = ['HRMS EI- TOF', 'HRMS EI- positive', 'HRMS (EI-, positive)', 'HRMS (EI, −70 eV)', 'HRMS (EI – TOF)', 'HRMS (EI) –', 'HRMS (EI) -', 'HRMS (EI+)', 'HRMS (EI-mode)'];
+    expect(plus.filter((h) => adduct(`${h} m/z`) !== '[M]+•')).toEqual([]);
+    // (typed in the Ionization box)
+    expect(['EI (70 eV, −)', 'EI -ve', '(EI)−', 'EI‑', 'electron impact, −'].map(defaultAdduct)).toEqual(Array(5).fill('[M]−•'));
+    expect(['EI- TOF', 'EI- positive', 'EI, 70 eV', 'EI–TOF'].map(defaultAdduct)).toEqual(Array(4).fill('[M]+•'));
   });
 
   it('reads a dr or er printed with decimal commas', () => {
