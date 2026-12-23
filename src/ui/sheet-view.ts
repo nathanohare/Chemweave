@@ -259,6 +259,10 @@ function cutPieces(pieces: ReturnType<typeof chemPieces>, from: number, len: num
   return out;
 }
 
+/** Is a row (or column) not shown: hidden, or of height 0 in the file it came from? The arrow keys, Enter and Tab pass it over. */
+export const rowShut = (s: Sheet, r: number): boolean => s.hiddenRows.has(r) || s.rowHeights.get(r) === 0;
+export const colShut = (s: Sheet, c: number): boolean => s.hiddenCols.has(c) || s.colWidths.get(c) === 0;
+
 export class SheetView {
   wb: Workbook | null = null;
   zoom = 1;
@@ -565,7 +569,7 @@ export class SheetView {
     } else if (style?.wrap && c.input) {
       // (as Excel does, a merged cell doesn't fit its row: its text isn't wrapped at its first column's width)
       if (s.mergeAt(row, col)) return 0;
-      const w = (s.colWidths.get(col) ?? DEFAULT_COL_W) - 2 * textPad(style, style.align);
+      const w = (s.colWidths.get(col) ?? DEFAULT_COL_W) - 2 * textPad(style, style.align ?? formatValue(s.value(row, col), style.numFmt).align);
       const v = s.values.get(keyOf(row, col)) ?? null, font = this.font(style, 1), shown = s.shownText(row, col);
       // (a number is never broken inside: it is rounded or #### as it is drawn)
       const lines = this.linesOf(typeof v === 'number' ? numberWrapping(v, shown, style.numFmt, w, (t) => this.textWidth(t, font)) : shown, font, w);
@@ -3142,7 +3146,7 @@ export class SheetView {
       if (dr < 0) r = m.r1;
       if (dc < 0) c = m.c1;
     }
-    do { r += dr; c += dc; } while ((dr && s.hiddenRows.has(r)) || (dc && s.hiddenCols.has(c)));
+    do { r += dr; c += dc; } while ((dr && rowShut(s, r)) || (dc && colShut(s, c)));
     // nothing but hidden rows (columns) above (to the left): stay, rather than land on a hidden one
     if (r < 0 || c < 0) return { r: from.r, c: from.c };
     return { r: clampR(r), c: clampC(c) };
@@ -3180,7 +3184,7 @@ export class SheetView {
       return (v !== undefined && v !== null && v !== '') || !!s.cell(r, c)?.structure;
     };
     // (hidden rows and columns, filtered out ones too, are passed over as if they weren't there, as in Excel)
-    const hidden = (at: Cursor) => (dr ? s.hiddenRows.has(at.r) : s.hiddenCols.has(at.c));
+    const hidden = (at: Cursor) => (dr ? rowShut(s, at.r) : colShut(s, at.c));
     const step = (at: Cursor, by: 1 | -1 = 1): Cursor => {
       let { r, c } = at;
       // bounded: one row or column a time, and only those on the sheet can be hidden
@@ -3426,7 +3430,7 @@ export class SheetView {
   }
 
   /** Excel widens a column still at its first width to fit a date or time typed in it, rather than show ####. */
-  private widenForDate(s: Sheet, r: number, c: number, text: string): void {
+  widenForDate(s: Sheet, r: number, c: number, text: string): void {
     if (s.colWidths.has(c) || !text.trim()) return;
     const typed = readTyped(text);
     const style = s.styleAt(r, c);
@@ -3533,7 +3537,7 @@ export class SheetView {
     // (hidden rows and columns and merge interiors are passed over, as in Excel: it moves among the cells shown)
     const s = this.sheet!;
     const skip = (rr: number, cc: number): boolean => {
-      if (s.hiddenRows.has(rr) || s.hiddenCols.has(cc)) return true;
+      if (rowShut(s, rr) || colShut(s, cc)) return true;
       const m = s.mergeAt(rr, cc);
       return !!m && (m.r1 !== rr || m.c1 !== cc);
     };
@@ -3567,7 +3571,7 @@ export class SheetView {
     const s = this.sheet!;
     const skipAt = (box: Range, w: number, k: number): boolean => {
       const rr = box.r1 + Math.floor(k / w), cc = box.c1 + (k % w);
-      if (s.hiddenRows.has(rr) || s.hiddenCols.has(cc)) return true;
+      if (rowShut(s, rr) || colShut(s, cc)) return true;
       const m = s.mergeAt(rr, cc);
       return !!m && (m.r1 !== rr || m.c1 !== cc);
     };
@@ -3843,6 +3847,8 @@ export class SheetView {
       this.drag = { kind: 'object', pointer: e.pointerId, id: onObj.o.id, how: onObj.how, x0: x, y0: y, orig: onObj.o, moved: false };
       return;
     }
+    // (a title or another setting typed in the Side Panel goes to the chart or object it was typed for first)
+    if ((this.chartSel !== null || this.objSel !== null) && !this.pointing()) this.scroller.focus({ preventScroll: true });
     if (this.objSel !== null) this.pickObject(null);
     const onChart = this.pointing() ? null : this.chartAt(x, y);
     if (onChart) {
@@ -3877,13 +3883,17 @@ export class SheetView {
       this.scroller.setPointerCapture(e.pointerId);
       // as in Excel, Shift+click goes on from the cell clicked before, and Ctrl+click adds another reference after it
       const p = this.pointRef;
-      if (p && !e.shiftKey && (e.ctrlKey || e.metaKey)) {
-        this.input.setRangeText(',', p.end, p.end, 'end');
-        this.pointRef = { start: p.end + 1, end: p.end + 1 };
-      }
-      if (!e.shiftKey || !this.pointRef) this.pointFrom = { r: h.r, c: h.c };
+      if (!e.shiftKey || !p) this.pointFrom = { r: h.r, c: h.c };
       this.drag = { kind: 'point', pointer: e.pointerId, start: this.pointFrom };
-      this.putRef(this.pointed(this.pointFrom, h));
+      const range = this.pointed(this.pointFrom, h);
+      if (p && !e.shiftKey && (e.ctrlKey || e.metaKey)) {
+        // (the comma and the reference are one step to undo: a comma left alone is an empty value, which AVERAGE counts as 0)
+        const text = rangeName(range);
+        this.input.setRangeText(`,${text}`, p.end, p.end, 'end');
+        this.pointRef = { start: p.end + 1, end: p.end + 1 + text.length };
+        this.fitInput();
+        this.host.typing(this.input.value);
+      } else this.putRef(range);
       this.input.focus();
       return;
     }
@@ -4301,7 +4311,7 @@ export class SheetView {
       let most = 0;
       for (const line of style?.wrap ? text.split('\n') : [text]) most = Math.max(most, chem ? this.piecesWidth(line, style) / this.zoom : this.textWidth(line, this.font(style, 1)));
       // (and the room drawText leaves at its sides, more with an indent)
-      return most + 4 + 2 * textPad(style, style?.align);
+      return most + 4 + 2 * textPad(style, style?.align ?? formatValue(s.value(r, index), style?.numFmt).align);
     };
     for (const k of s.keysIn({ r1: 0, c1: index, r2: Math.max(0, s.lastRow), c2: index })) {
       const r = rowOf(k);
@@ -4334,6 +4344,8 @@ export class SheetView {
     e.preventDefault();
     if (!this.wb) return;
     const { x, y } = this.viewPoint(e);
+    // (as for a press: what was typed in the Side Panel goes to the chart or object it was typed for)
+    if ((this.chartSel !== null || this.objSel !== null) && !this.pointing()) this.scroller.focus({ preventScroll: true });
     const onObj = this.objectAt(x, y);
     if (onObj) {
       this.commitEdit();

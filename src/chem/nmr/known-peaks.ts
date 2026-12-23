@@ -445,9 +445,18 @@ function solventColumn(t: KbTable, sameSolvent: (v: Cell | undefined) => boolean
 /** An impurity's name from its shift column's label, without the nucleus, unit or "chemical shift"
  *  ("13C Acetone", "1H NMR: Acetone (ppm)" -> Acetone), or '' when the label names nothing else
  *  ("Chemical shift, 1H (ppm)"). */
-function columnName(c: KbColumn): string {
+function columnName(c: KbColumn, columns: readonly KbColumn[] = []): string {
   if (typeof c.label !== 'string') return '';
-  let l = trimChars(c.label.normalize('NFKC')
+  // (a heading the table has twice is numbered when it is imported, "1H (2)": the number names nothing. A table
+  // imported before that was kept with it: one with nothing but the number left to name it)
+  const own = c.label, first = own.replace(/ \(\d{1,4}\)$/, '');
+  if (c.heading === undefined && first !== own && columns.some((x) => typeof x.label === 'string' && x.label.toLowerCase() === first.toLowerCase()) && !headingName(first)) return '';
+  return headingName(typeof c.heading === 'string' ? c.heading : own);
+}
+
+/** What a shift column's heading names besides the nucleus, the unit and "chemical shift" (columnName). */
+function headingName(heading: string): string {
+  let l = trimChars(heading.normalize('NFKC')
     .replace(/\(\s*ppm\s*\)|\/\s*ppm|\bppm\b|\b(?:chemical\s+)?shifts?\b|\bnmr\b|δ\s*[HC]?\b|δ|\b1H\b|\b13C\b/gi, ' ')
     .replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' '), ' :,;-–/').trim();
   const outer = /^\((.*)\)$/.exec(l);
@@ -511,7 +520,7 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
       if (solventCol && (solventCol.headed || !perSolvent.length) && !inCol(r[solventCol.col.key])) continue;
       // (the name with its formulas written properly, CH₂Cl₂ not CH2Cl2, as the Knowledge Base shows it)
       // (rows by solvent: each peak is the impurity its column names, "13C Acetone" -> Acetone)
-      for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: prettyChem(rowsBySolvent ? (columnName(c) || String(rowName(r) ?? t.title)) : String(r[nameKey] ?? t.title)), shift: v });
+      for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: prettyChem(rowsBySolvent ? (columnName(c, t.columns) || String(rowName(r) ?? t.title)) : String(r[nameKey] ?? t.title)), shift: v });
     }
   }
   return out;
