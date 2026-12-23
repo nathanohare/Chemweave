@@ -181,7 +181,7 @@ const WARN = {
   damagedKept: DAMAGED_KEPT,
   damagedFonts: 'The font list of this file was damaged and was left out (the fonts it names are used as the system has them); the text was read.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
-  cmtWhole: 'Comments on text in a table or a footnote were kept on the whole table or on the note\'s number.',
+  cmtWhole: 'Comments on text in a table, a text box, a footnote or an endnote were kept on the whole table or text box, or on the note\'s number.',
   cmtMoved: 'Comments on an empty paragraph were kept on the text next to it.',
   cmtLost: 'Comments on empty paragraphs in a file with no text were left out.',
   equations: 'Equations in table cells were kept as plain text.',
@@ -558,6 +558,7 @@ class DocxReader {
   private openMarks = new Map<string, string>();
   /** Every bookmark's name (lower case), for fields that refer to them. */
   private allMarks = new Set<string>();
+  /** Each bookmark's caption number, by its name in lower case (Word's bookmark names are the same in any case). */
   private markSeq = new Map<string, number>();
   /** Where each open bookmark began (the next object's number then, by its id), and the caption number that ends the text read so far (none once other text follows it): a bookmark ending right after a number it was open for is that number's. */
   private markFrom = new Map<string, number>();
@@ -969,11 +970,12 @@ class DocxReader {
         case 'shd': {
           // shading behind the text: kept as a highlight unless a real highlight is set too
           const f = this.a(c) === 'nil' ? null : this.shadeFill(c);
-          if (out.highlight === undefined || out.highlight === null) out.highlight = f ? `#${f}` : null;
+          const highlighted = !!out.highlight;
+          if (!highlighted) out.highlight = f ? `#${f}` : null;
           // a patterned or theme shading (17.3.2.32, 17.18.78): shown as its fill, written back as
           // it was while that is the run's colour behind the text (TextRun.wrx 'shd')
           const pattern = this.a(c) ?? 'clear';
-          if (direct && (!['clear', 'nil', 'solid'].includes(pattern) || c.getAttributeNS(this.W, 'themeFill') !== null || c.getAttributeNS(this.W, 'themeColor') !== null) && out.highlight) {
+          if (direct && (!['clear', 'nil', 'solid'].includes(pattern) || c.getAttributeNS(this.W, 'themeFill') !== null || c.getAttributeNS(this.W, 'themeColor') !== null) && !highlighted && out.highlight) {
             raw.shd = elementXml(c).replace(/ xmlns:w="[^"]*"/g, '');
             raw.shdFill = out.highlight;
           }
@@ -1143,7 +1145,9 @@ class DocxReader {
     for (const ws of this.wstyles.values()) {
       if (ws.type !== 'paragraph') continue;
       const ours = ws.id === this.defaultPara ? 'Normal' : BUILT_IN[ws.name.toLowerCase()];
-      if (ours && ours !== 'Normal' && taken.has(ours)) continue;
+      // (one style is Normal: the default one where there is one, whatever its name, else the first named so)
+      if (ours === 'Normal' && ws.id !== this.defaultPara && this.wstyles.has(`paragraph:${this.defaultPara}`)) continue;
+      if (ours && taken.has(ours)) continue;
       if (ours) { this.idMap.set(ws.id, ours); taken.add(ours); }
     }
     for (const ws of this.wstyles.values()) {
@@ -2691,12 +2695,14 @@ class DocxReader {
   private cmtRange(el: Element): void {
     const id = Number(this.a(el, 'id'));
     if (!Number.isInteger(id) || id < 0) return;
-    if (el.localName === 'commentRangeStart') { this.cmtOpen.add(id); this.cmtMet.add(id); } else this.cmtOpen.delete(id);
+    if (el.localName === 'commentRangeStart') { this.cmtOpen.add(id); this.cmtMet.add(id); } else if (!this.cmtOpen.delete(id)) this.cmtEnds?.add(id);
   }
+  /** While a text box's text is read: the comments that end in it and began before it. */
+  private cmtEnds: Set<number> | null = null;
 
   /**
-   * Comments met while reading a table's cells or a note's text, which keep no marks of their own
-   * here: put on the table's or the note's character in the text (`runs`, its last object run).
+   * Comments met while reading a table's cells, a text box's or a note's text, which keep no marks of their own
+   * here: put on the table's, the box's or the note's character in the text (`runs`, its last object run).
    */
   private cmtOnObject(before: Set<number>, runs: TextRun[], carried: number[] = []): void {
     const met = [...this.cmtMet].filter((id) => !before.has(id));
@@ -3447,7 +3453,7 @@ class DocxReader {
       // (each open bookmark takes the first caption number inside it, once: the set is emptied, so the work is not a bookmark for each caption)
       for (const open of this.markWait) {
         const name = this.openMarks.get(open);
-        if (name !== undefined && !this.markSeq.has(name)) this.markSeq.set(name, id);
+        if (name !== undefined && !this.markSeq.has(name.toLowerCase())) this.markSeq.set(name.toLowerCase(), id);
       }
       this.markWait.clear();
       this.endSeq = id;
@@ -3507,7 +3513,8 @@ class DocxReader {
       if (id !== null) { f.swallow = true; if (type === 'text') f.form = id; }
       return;
     }
-    const ref = /^(PAGE)?REF\s+(\S+)/i.exec(ins);
+    // (its bookmark's name in quotes or not, as Word reads either; a name has no quote in it)
+    const ref = /^(PAGE)?REF\s+"?([^\s"]+)/i.exec(ins);
     if (ref && !ctx.cell) {
       const id = this.emitObject(ctx, { kind: 'ref', target: -1 }, f.props);
       if (id === null) return;
@@ -3592,7 +3599,7 @@ class DocxReader {
     // any other field (a note's number, a heading's text, a calculation): kept as Word had it,
     // showing its last result, when that result is plain text; else its text is kept
     if (!ctx.cell && !f.inner && this.plainResult(f, simple)) {
-      const note = /^NOTEREF\s+(\S+)/i.exec(ins)?.[1];
+      const note = /^NOTEREF\s+"?([^\s"]+)/i.exec(ins)?.[1];
       const id = this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text: '', ...(note ? { target: note } : {}) }, f.shown ?? f.props);
       if (id !== null) { f.kept = id; f.swallow = true; return; }
     }
@@ -3675,7 +3682,7 @@ class DocxReader {
     if (name && name !== '_GoBack') {
       this.openMarks.set(this.a(el, 'id') ?? name, name);
       this.markFrom.set(this.a(el, 'id') ?? name, this.nextId);
-      if (!this.markSeq.has(name)) this.markWait.add(this.a(el, 'id') ?? name);
+      if (!this.markSeq.has(name.toLowerCase())) this.markWait.add(this.a(el, 'id') ?? name);
     }
     if (name) this.allMarks.add(name.toLowerCase());
     // a bookmark links can go to: kept on its paragraph (hidden ones only if a link uses them: see keepUsedMarks)
@@ -3688,7 +3695,7 @@ class DocxReader {
     if (this.openMarks.get(id)?.startsWith(BIB_MARK)) this.bibOpen = null;
     // (a bookmark that ends right after a caption number, which others began with it, is that number's: the label and number a reference shows)
     const name = this.openMarks.get(id);
-    if (name !== undefined && this.endSeq !== null && this.endSeq >= (this.markFrom.get(id) ?? Infinity)) this.markSeq.set(name, this.endSeq);
+    if (name !== undefined && this.endSeq !== null && this.endSeq >= (this.markFrom.get(id) ?? Infinity)) this.markSeq.set(name.toLowerCase(), this.endSeq);
     this.openMarks.delete(id);
     this.markFrom.delete(id);
     this.markWait.delete(id);
@@ -3726,7 +3733,7 @@ class DocxReader {
    */
   private refLabels(): { is: (seq: number, text: string) => boolean; paras: Map<string, string> } {
     const paras = new Map<string, string>();
-    const targets = new Set(this.refs.filter((f) => !f.above && !f.page).map((f) => this.markSeq.get(f.mark)).filter((x): x is number => x !== undefined));
+    const targets = new Set(this.refs.filter((f) => !f.above && !f.page).map((f) => this.markSeq.get(f.mark.toLowerCase())).filter((x): x is number => x !== undefined));
     if (!targets.size) return { is: () => true, paras };
     const runs: TextRun[] = [], objects = { ...this.objects }, at = new Map<number, number>();
     for (const p of this.out) { for (const q of p.runs) runs.push(q); runs.push({ text: '\n' }); }
@@ -3764,7 +3771,7 @@ class DocxReader {
     for (const p of this.out) for (const m of p.ps.marks ?? []) if (!markText.has(m.toLowerCase())) markText.set(m.toLowerCase(), p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim());
     const labels = this.refLabels();
     for (const ref of this.refs) {
-      const seq = this.markSeq.get(ref.mark);
+      const seq = this.markSeq.get(ref.mark.toLowerCase());
       // (a reference to the whole caption, or to just its number or its words, isn't one of ours, which shows the label and number)
       const target = seq !== undefined && !ref.above && !ref.page && !labels.is(seq, ref.text) ? undefined : seq;
       const marked = this.allMarks.has(ref.mark.toLowerCase());
@@ -3980,7 +3987,16 @@ class DocxReader {
       // (a fill it asks for that can't be read here, its own or its style's: the box comes in unfilled, and that is said)
       if (this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
       const float = place(look);
-      const { runs, paras, cmtLeft } = this.boxText(content, true);
+      // (comments on its text, which keeps no comment marks of its own here, go on the text box; one round the box goes on
+      // round it, up to its end, which files saved here before could have inside the box)
+      const met = new Set(this.cmtMet), open = this.cmtOpen, endsWas = this.cmtEnds;
+      this.cmtOpen = new Set();
+      this.cmtEnds = new Set();
+      const { runs: marked, paras, cmtLeft } = this.boxText(content, true);
+      const ends = this.cmtEnds;
+      this.cmtOpen = open;
+      this.cmtEnds = endsWas;
+      const runs = marked.some((x) => x.cmt) ? rt.normalizeRuns(marked.map(({ cmt: _c, ...x }) => x)) : marked;
       let geo = groupTurn ? this.shapeGeo(spPr, name) : flippedArrow(this.shapeGeo(spPr, name), own);
       // (a preset the library has no shape for: a plain box, as a shape with no text is, and said so)
       const prst = kid(spPr, 'prstGeom')?.getAttribute('prst');
@@ -4011,8 +4027,9 @@ class DocxReader {
       if (!geo && inGroup && kid(wsp, 'bodyPr')?.getAttribute('anchor') === 'ctr') geo = 'rect';
       const o: DocObject = { kind: 'textbox', runs, w: round(shown.w), float, ...(geo ? { geo, h: round(shown.h) } : inGroup ? { h: round(shown.h) } : {}), ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}), ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) };
       this.emitObject(ctx, o, r);
-      // (a comment on a point in a text box with no text: on the text box)
-      if (cmtLeft.length && !ctx.cell) this.cmtOnObject(new Set(this.cmtMet), this.piece(ctx).runs, cmtLeft);
+      for (const id of ends) if (this.cmtOpen.delete(id)) this.cmtSide.delete(id); else this.cmtEnds?.add(id);
+      // (and one on a point in a text box with no text; in a table's cell all go on the table)
+      if (!ctx.cell) this.cmtOnObject(met, this.piece(ctx).runs, cmtLeft);
       return true;
     }
     // a shape with no text in it (Word's Insert > Shapes): one of ours, empty
@@ -5298,8 +5315,12 @@ class DocxReader {
     const taken = (kind: 'header' | 'footer') => !!prev && !own(kind) && (prev.numbers.startsWith(kind) || [prev, prev.first, prev.even].some((z) => z?.[kind].some((x) => x)));
     const size = new OneSize(taken('header') || taken('footer') ? !!prev?.fullSize : undefined);
     const sized = <P extends { rich: boolean; full?: boolean }>(got: P): P => { if (!got.rich && !size.takes(got.full)) got.rich = true; return got; };
+    // (a plain header or footer shows the page number in the one place there is for both: where the other of the two has it,
+    // or it is in another place on a first or even page, this one keeps its paragraphs, with its number in them)
+    const inherited = prev && (['header', 'footer'] as const).find((k) => !own(k) && prev.numbers.startsWith(k));
     for (const kind of ['header', 'footer'] as const) {
       const Kind = kind === 'header' ? 'Header' : 'Footer';
+      const elsewhere = (page: { zone: number } | null) => !!page && !hf.numbers.startsWith(kind);
       let part: { page: { zone: number; prefix: string } | null; rich: boolean };
       if (prev && !own(kind)) {
         hf[kind] = prev[kind];
@@ -5311,7 +5332,9 @@ class DocxReader {
         const got = sized(from?.part ?? this.hfPart(null));
         part = got;
         hf[kind] = got.zones;
-        if (got.page) {
+        const taken = hf.numbers !== 'none' || (!!inherited && inherited !== kind);
+        if (got.page && taken) got.rich = true;
+        else if (got.page) {
           hf.numbers = `${kind}-${['left', 'center', 'right'][got.page.zone]}` as NumberPlace;
           hf.prefix = got.page.prefix;
         }
@@ -5324,6 +5347,7 @@ class DocxReader {
         const f = sized(fp?.part ?? this.hfPart(null));
         if (f.page) numberedFirst = true;
         // (a formatted one the same as the other pages' but for its number: known below whether they have one)
+        if (elsewhere(f.page)) f.rich = true;
         const alike = titlePg && fp && bodies[kind] && !f.page ? bodyOf(fp) : null;
         if (alike && onlyWithoutNumber(alike, bodies[kind]!, this.objects)) unnumbered.push([`first${Kind}`, alike]);
         else if (fp && f.rich) { bodies[`first${Kind}`] = bodyOf(fp); firstUsed = true; }
@@ -5343,7 +5367,7 @@ class DocxReader {
           const same = !e.rich && !part.rich && e.zones.join('\u0000') === (hf[kind] ?? []).join('\u0000') && e.page?.zone === part.page?.zone && e.page?.prefix === part.page?.prefix;
           // plain text, with the page number (if any) on the other side from odd pages', as here
           const mirrored = (!e.page && !part.page) || (!!e.page && !!part.page && e.page.zone === 2 - part.page.zone && e.page.prefix === part.page.prefix);
-          const keep = () => { if (e.rich || !mirrored) bodies[`even${Kind}`] = bodyOf(ep); else even[kind] = e.zones; };
+          const keep = () => { if (e.rich || !mirrored || elsewhere(e.page)) bodies[`even${Kind}`] = bodyOf(ep); else even[kind] = e.zones; };
           // (kept for later all the same: if the other of header and footer has even pages of its own, these
           // are shown on even pages too, not left blank there)
           if (same) { sameEven.push(keep); continue; }
@@ -5440,6 +5464,8 @@ class DocxReader {
       // tab stops other than the centre and right ones the three places use, or text that looks other than they show it
       // (Normal's font and size, plain; or hidden, w:vanish, which the three places can't hide): kept as Word's paragraphs, where they show
       if (kids(kid(pPr, 'tabs'), 'tab').some((t) => !['center', 'right'].includes(t.getAttributeNS(this.W, 'val') ?? t.getAttribute('w:val') ?? ''))) rich = true;
+      // (lines round the paragraph and shading behind it are only its paragraph's)
+      if (cleanBorders(props.border) || (props.shade && props.shade !== '#ffffff')) rich = true;
       const { base } = this.paraProps(pPr);
       if (!rich) {
         for (const r of Array.from(p.getElementsByTagNameNS(this.W, 'r'))) {
@@ -5545,6 +5571,8 @@ class DocxReader {
       };
       visit(p);
       const field = p.getElementsByTagNameNS(this.W, 'fldChar').length > 0 || p.getElementsByTagNameNS(this.W, 'fldSimple').length > 0;
+      // (and its indents, where it has text to move)
+      if ((field || texts.some((t) => t.trim())) && [props.left, props.right, props.first].some((v) => Math.abs(v ?? 0) > 0.05)) rich = true;
       if (texts.some((t) => t.trim())) { lines++; texted = true; blankBelow = 0; }
       else if (!field) { if (texted) blankBelow++; else blankAbove++; }
       else { texted = true; blankBelow = 0; }
@@ -5586,7 +5614,8 @@ class DocxReader {
     const ilvl = ch.p.ilvl ?? NaN;
     return {
       id: ours,
-      name: dflt?.name ?? ws?.name ?? ours,
+      // (one named Normal beside the default style, which is saved under that name: Word takes one style of a name)
+      name: dflt?.name ?? (ours !== 'Normal' && ws?.name.toLowerCase() === 'normal' ? `${ws.name} (${ours})` : ws?.name) ?? ours,
       font: r.font ?? WORD_FONT, size, bold: !!r.bold, italic: !!r.italic, color: r.color ?? undefined,
       align: p.align ?? 'left', spaceBefore: round(p.before ?? 0), spaceAfter: round(p.after ?? 0), line: this.lineOf(p, size) ?? 1,
       indent: round(p.left ?? 0), firstLine: round(p.first ?? 0), keepNext: !!p.keepNext,
@@ -5744,7 +5773,7 @@ class DocxReader {
       // (a bookmark Word gave to two numbers, or to none, links nothing)
       const seen = new Set<number>();
       for (const [name, si] of Object.entries(m.siLinks)) {
-        const id = this.markSeq.get(name);
+        const id = this.markSeq.get(name.toLowerCase());
         if (id === undefined || seen.has(id)) continue;
         seen.add(id);
         linkSeq(id, si);

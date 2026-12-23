@@ -9,7 +9,7 @@ import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { pictureScale, placeholderPicture } from './picture-placeholder';
 import type { PictureWant } from './docx-write';
 import * as rt from '../richtext';
-import { acceptUnkept, parseRev, revText } from '../document/revisions';
+import { acceptUnkept, parasAfterCuts, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
@@ -2747,7 +2747,10 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   // tracked insertions and deletions of text are written as RTF's revision marks (\revised, \deleted), in
   // headers and footers as in the body; a changed paragraph mark or object, and formatting changes, which
   // aren't written, are accepted, and said so
-  const settled = acceptUnkept(t, (r, ch) => r.obj === undefined && ch !== '\n');
+  const marked = (r: TextRun, ch: string) => r.obj === undefined && ch !== '\n';
+  const settled = acceptUnkept(t, marked);
+  // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
+  const pages = pagesApart(deps.pages, parasAfterCuts(t.runs, marked));
   // (only the objects the text still uses, and a compound number whose own mention was deleted made real in the first one left, as docx-write does: a
   // reference to a number no longer in the text is not a REF to a bookmark that is never written)
   t = pruneObjects(settled.t);
@@ -2757,7 +2760,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   // (a table sharing its paragraph with text is split from it: RTF has tables only between paragraphs)
   const apart = tablesApart(t, false);
   t = apart.t;
-  const w = new RtfWriter(t, { ...deps, pages: pagesApart(deps.pages, apart.from) });
+  const w = new RtfWriter(t, { ...deps, pages: pagesApart(pages, apart.from) });
   const body = await w.body();
   const hf = await w.headersFooters();
   const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n${w.listTable()}${w.revTable()}{\\*\\generator Chemweave;}\n` +
