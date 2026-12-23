@@ -8,7 +8,7 @@ import { strFromU8 } from 'fflate';
 import { xmlPart } from './xml';
 import { Workbook, CellStyle, type CompareOp, type Condition, type Filter, type Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
-import { parseRange, quoteSheet, quoteSheets, rangeName, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
+import { fixSheetNames, parseRange, quoteSheet, quoteSheets, rangeName, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { formulaRefs, normalizeFormula, parseFormula } from '../sheet/formula';
 import { maxOf } from './min-max';
 import { dateSerial } from '../sheet/dates';
@@ -19,7 +19,6 @@ import { readTyped } from '../sheet/values';
 import { DEFAULT_COL_W } from '../sheet/layout';
 import { LINK_COLOUR, linkFromTarget } from '../links';
 import { allowedLink } from '../text/own-copy';
-import { safeSheetName } from './sheet-files';
 
 const TABLE = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0';
 const OFFICE = 'urn:oasis:names:tc:opendocument:xmlns:office:1.0';
@@ -597,8 +596,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const styles = readStyles([stylesDoc, content]);
   const tables = kids(sheet, 'table');
   if (!tables.length) throw new Error('This spreadsheet has no sheets.');
-  const names: string[] = [];
-  for (const [i, t] of tables.entries()) names.push(safeSheetName(tAttr(t, 'name') || `Sheet${i + 1}`, names));
+  const names = fixSheetNames(tables.map((t, i) => tAttr(t, 'name') || `Sheet${i + 1}`));
   // the sheets given another name than the file's, so formulas reading them follow
   const renamed = new Map<string, string>();
   tables.forEach((t, i) => { const was = tAttr(t, 'name') || `Sheet${i + 1}`; if (was !== names[i]) renamed.set(was, names[i]); });

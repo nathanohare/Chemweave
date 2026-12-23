@@ -308,13 +308,13 @@ describe('Excel lows 1444 ▸ a reference across sheets, one of them renamed', (
   it('is followed in a chemistry formula when Excel renamed the sheet', async () => {
     const f = await saved(book("=SUM('Jan:Feb'!B1)+MW(Jan!A1)"));
     edit(f, 'xl/workbook.xml', (t) => t.replace('name="Jan"', 'name="January"'));
-    expect((await reopen(f)).book.sheets[2].cell(0, 0)?.input).toBe("=SUM('January:Feb'!B1)+MW(January!A1)");
+    expect((await reopen(f)).book.sheets[2].cell(0, 0)?.input).toBe('=SUM(January:Feb!B1)+MW(January!A1)');
   });
 
   it('is followed when the sheet is renamed here', () => {
     const wb = book("=SUM('Jan:Feb'!B1)");
     wb.edit('rename', () => wb.sheets[1].rename('February'));
-    expect(wb.sheets[2].cell(0, 0)?.input).toBe("=SUM('Jan:February'!B1)");
+    expect(wb.sheets[2].cell(0, 0)?.input).toBe('=SUM(Jan:February!B1)');
   });
 });
 

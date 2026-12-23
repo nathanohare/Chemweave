@@ -28,7 +28,6 @@ export const KNOWN: Record<string, number> = {
   'src/io/pdf-fonts.ts': 8,
   'src/io/png-hash.ts': 6,
   'src/io/pptx-write.ts': 1,
-  'src/io/xls.ts': 2,
   'src/io/xlsx-chart.ts': 1,
   'src/sheet/numfmt.ts': 1,
   'src/sheet/solver.ts': 1,

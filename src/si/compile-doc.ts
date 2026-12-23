@@ -109,6 +109,8 @@ export interface CompiledSi {
   structures: SiStructureRef[];
   /** Each of the SI's own tables in the document (its object), with the folder and id of its file: the Live Preview's column borders are dragged to its widths. */
   tables: SiTableRef[];
+  /** The figures and tables that printed the caption kept with them (each as its captionSrc), so the words on their line in the text printed nowhere. */
+  ownCaptions?: ReadonlySet<string>;
 }
 
 /** A table of a section's (tables/<id>.json in its folder) as an object of the compiled document. */
@@ -290,6 +292,7 @@ class Compiler {
   private get sidewaysH(): number { const p = this.b.doc.page; return Math.max(2 * PT, p.w - p.top - p.bottom); }
   private tallest(h: number): number { return Math.max(PT, Math.min(h, this.textH - 0.6 * PT)); }
   readonly sources: SourceSpan[] = [];
+  readonly ownCaptions = new Set<string>();
   readonly blocks: SourceBlock[] = [];
   readonly notes: string[] = [];
   readonly targets: SiTarget[] = [];
@@ -690,8 +693,9 @@ class Compiler {
 
   /** A figure's or table's caption: its own (marked as its own for the Live Preview), else its line's in the text (`line`). */
   private ownCaption(owner: Owner, kind: 'figure' | 'table', id: string, block: unknown, line: Run[]): Run[] {
-    if (owner.key === 'general') return captionRuns(block, line);
     const src = captionSrc(owner.key, kind, id);
+    if (storedCaption(block) !== null) this.ownCaptions.add(src);
+    if (owner.key === 'general') return captionRuns(block, line);
     // When migrating formats, mark the old line's printed ranges with their new source.
     if (this.lifting?.has(src)) return line.map((r) => r.src ? { ...r, src } : r);
     return storedCaption(block) === null ? line : tag(captionRuns(block, line), src);
@@ -1381,7 +1385,9 @@ class Compiler {
   private async spectrumPages(dir: string, file: string, pagesOf: (file: string, bytes: Uint8Array) => Promise<number | null>, entriesOf: (dir: string) => ReturnType<SiProject['folder']['entries']>): Promise<number | null> {
     const folder = this.p.folder;
     const entry = (await entriesOf(dir)).find((e) => e.name === file && !e.folder);
-    const key = entry?.modified !== undefined && entry.size !== undefined ? `${joinPath(dir, file)}\n${entry.size}\n${entry.modified}` : null;
+    // (a project in the browser is kept in memory: its files have a number for each change, not a time)
+    const when = entry?.modified ?? entry?.change;
+    const key = when !== undefined && entry?.size !== undefined ? `${joinPath(dir, file)}\n${entry.size}\n${when}` : null;
     let counts = spectrumPageCounts.get(folder);
     if (key && counts?.has(key)) return counts.get(key)!;
     const bytes = await folder.readBytes(joinPath(dir, file));
@@ -2086,7 +2092,7 @@ export async function compileSi(p: SiProject, host: CompileHost, only?: SiPrevie
     else if (f.shrink && sum > f.textW) cols = cols.map((w) => Math.floor(((w * f.textW) / sum) * 100) / 100);
     done.objects[f.obj] = { ...o, table: { ...o.table, cols } };
   });
-  return { doc: done, notes: [...new Set(c.notes)], ...(c.spectraShown !== undefined ? { spectraShown: c.spectraShown } : {}), targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures, tables: c.tables };
+  return { doc: done, notes: [...new Set(c.notes)], ...(c.spectraShown !== undefined ? { spectraShown: c.spectraShown } : {}), targets: c.targets, sources: put.sources, blocks: put.blocks, custom: put.placed, structures: c.structures, tables: c.tables, ownCaptions: c.ownCaptions };
 }
 
 
