@@ -19,7 +19,7 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { chargeDigitAt } from './typed-charge';
-import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, PARTIAL, radicalElectrons, type Atom, type Bond } from '../model';
+import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
 import { isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -327,7 +327,8 @@ function spelledAnionAt(text: string): string | null {
  * aren't read.
  */
 function metalLastParts(label: string): ReturnType<typeof metalLabelParts> {
-  const text = metalFormula(label.trim());
+  // (a charge after the metal, Cl2Pd−, is the metal's, as in PdCl2−)
+  const text = metalFormula(label.trim().replace(/([A-Za-z])[+\-−]$/, '$1'));
   if (NICKNAMES[label] || leadingMetal(text) !== null) return null;
   const last = /^(.+?)([A-Z][a-z]?)$/.exec(text);
   if (!last || !isMetal(elementNumber(last[2]) ?? 0) || GROUP_LIKE.has(last[2])) return null;
@@ -498,6 +499,21 @@ function bareLabelElement(a: Atom): number | null {
   const z = elementNumber(labelWithoutCharge(a.label.trim(), a.z));
   if (z === undefined || !(BARE_ION[z] || HALOGENS.has(z))) return null;
   return z === a.z && !(a.fileLabel && a.hByRule) ? z : null;
+}
+
+/**
+ * Whether a chain of three held by its middle is a carbonate's, O–C(=O)–O, with two bare O ends: plain, or both
+ * drawn as O⁻. Not a carbonate ester's or a hydrogencarbonate's, with a group or an H on an end.
+ */
+function carbonateChain(doc: Doc, chain: readonly number[]): boolean {
+  const mid = chain.find((id) => doc.atoms.get(id)?.z === 6);
+  if (chain.length !== 3 || mid === undefined) return false;
+  const bonds = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
+  const ends = chain.filter((id) => id !== mid), charge = doc.atoms.get(ends[0])!.charge;
+  const oxygen = (x: Atom | undefined) => !!x && x.z === 8 && (!x.label || bareLabelElement(x) === 8) && !x.radical;
+  if (!(charge === 0 || charge === -1) || !ends.every((id) => { const x = doc.atoms.get(id); return oxygen(x) && x!.charge === charge && bonds(id).length === 1 && bonds(id)[0].order < 2 && !!doc.bondBetween(id, mid); })) return false;
+  const away = bonds(mid).filter((b) => !ends.includes(b.a1) && !ends.includes(b.a2));
+  return away.length === 1 && away[0].order === 2 && oxygen(doc.atoms.get(away[0].a1 === mid ? away[0].a2 : away[0].a1));
 }
 
 /** Halogens, as a halide written in a metal label. */
@@ -675,7 +691,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     return [m, unclearCharge(a) ? 0 : ionCharge(a.label ? { ...a, label: a.label.trim() } : a)];
   }));
   const keptAnions = new Map([...frag].flatMap((id) => { const a = doc.atoms.get(id)!; return a.group && !isMetalId.has(id) ? [[id, keptAnion(a)] as const] : []; }));
-  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return metalCharge.get(id) ?? (!a ? 0 : (a.charge || (a.label && bareLabelElement(a) !== null ? ionCharge(a) : 0)) + (keptAnions.get(id) ?? 0)); };
+  // (and one typed on a labeled carbon of a ring held by its middle, the CH− or CMe− of a Cp)
+  const typedCharge = (id: number, a: Atom) => (!a.label ? 0 : bareLabelElement(a) !== null ? ionCharge(a) : doc.centresOf.get(id)?.length ? ringCarbonCharge(a) : 0);
+  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return metalCharge.get(id) ?? (!a ? 0 : (a.charge || typedCharge(id, a)) + (keptAnions.get(id) ?? 0)); };
   /** The metals an atom is bonded to by a bond that counts (not an ionic or partial contact). */
   const boundMetals = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) || b.display === 'dative').map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => isMetalId.has(n));
   /** The complex's charge as drawn, every charge on it added up, by metal: what the Charge box shows. */
@@ -758,6 +776,13 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   /** A ligand bonded through the middle of these atoms to each of these metals: ηⁿ, X for an odd number of atoms, then L for each pair. */
   const eta = (atoms: number[], to: number[]) => {
     const n = atoms.length;
+    // (an η³ carbonate, CO₃²⁻, is an anion at each end, X₂, not an allyl's LX; ends drawn as O⁻ pair
+    // with those X already)
+    if (carbonateChain(doc, atoms)) {
+      for (const m of to) add(m, { name: 'η³-carbonate', l: 0, x: 2, z: 0, hapto: n });
+      for (const r of atoms) { if (chargeAt(r) < 0) credit(r, to.length); ownCounted.add(r); }
+      return;
+    }
     // (an allene, C=C=C, is neutral and gives the pairs of its two π-bonds: no X)
     const allene = hapticAllene(doc, atoms);
     // (thiophene, furan, pyrrole: the heteroatom's lone pair makes three pairs, no X)
@@ -765,7 +790,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const name = `η${sup(n)}-${n === 2 ? 'alkene' : allene ? (atoms.every((r) => doc.atoms.get(r)?.z === 6) ? 'allene' : 'heteroallene') : n === 3 ? 'allyl' : n === 5 ? neutral ? 'heteroarene' : 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
     for (const m of to) add(m, { name, l: allene ? 2 : neutral ? 3 : Math.floor(n / 2), x: neutral ? 0 : n % 2, z: 0, hapto: n });
     // (the X of a ring drawn with its charge, a C₅ ring with a C⁻, already pairs with that charge)
-    const charged = atoms.find((r) => (doc.atoms.get(r)?.charge ?? 0) < 0);
+    const charged = atoms.find((r) => chargeAt(r) < 0);
     if (charged !== undefined && n % 2 && !neutral) credit(charged, to.length);
     // (only the ring's own atoms' charges: a carboxylate or an ammonium group on the ring takes or
     // gives the metal nothing, as in ferrocenecarboxylate)
