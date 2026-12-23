@@ -17,7 +17,7 @@ const ROOT = join(__dirname, '..');
 
 /** Patterns per file that could backtrack when the check began. */
 export const KNOWN: Record<string, number> = {
-  'src/chem/bench.ts': 5,
+  'src/chem/bench.ts': 4,
   'src/chem/cif.ts': 1,
   'src/chem/crystal.ts': 1,
   'src/chem/nmr/check.ts': 1,
