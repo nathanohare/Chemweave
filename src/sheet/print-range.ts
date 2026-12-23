@@ -57,7 +57,10 @@ export function printedRange(s: Sheet, sizes: SheetSizes, textWidth?: TextWidth)
     let x = f.at.dx, y = f.at.dy;
     for (let c = 0; c < f.at.col; c++) x += sizes.colW(c);
     for (let r = 0; r < f.at.row; r++) y += sizes.rowH(r);
-    const c2 = indexAt(x + f.w - 1, sizes.colW), r2 = indexAt(y + f.h - 1, sizes.rowH);
+    // (a rotated one reaches as far as its corners do)
+    const a = ((('rot' in f && f.rot) || 0) * Math.PI) / 180, cos = Math.abs(Math.cos(a)), sin = Math.abs(Math.sin(a));
+    const w = f.w * cos + f.h * sin, h = f.w * sin + f.h * cos;
+    const c2 = indexAt(Math.max(0, x + (f.w + w) / 2 - 1), sizes.colW), r2 = indexAt(Math.max(0, y + (f.h + h) / 2 - 1), sizes.rowH);
     R = R ? { r1: 0, c1: 0, r2: Math.max(R.r2, r2), c2: Math.max(R.c2, c2) } : { r1: 0, c1: 0, r2, c2 };
   }
   if (R && textWidth) {
