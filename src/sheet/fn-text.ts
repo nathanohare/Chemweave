@@ -49,9 +49,13 @@ function textValue(v: Value): Value {
   const br = /^\((.*)\)$/.exec(s);
   if (br) { s = br[1].trim(); sign = -1; }
   s = s.replace(/^([+-]?)\s*[$€£¥]\s*/, '$1');
+  // (the brackets are the minus sign: none goes inside them)
+  if (br && /^[-+−(]/.test(s)) return ERR.value(`"${v}" is not a number`);
   const time = /^(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d+)?))?\s*(AM|PM)?$/i.exec(s);
   if (time) {
     let h = Number(time[1]);
+    // (with AM or PM the hours are 1 to 12, as TIMEVALUE reads them)
+    if (time[4] && (h < 1 || h > 12)) return ERR.value(`"${v}" is not a time`);
     if (time[4]) h = (h % 12) + (time[4].toUpperCase() === 'PM' ? 12 : 0);
     return sign * (h * 3600 + Number(time[2]) * 60 + Number(time[3] ?? 0)) / 86400;
   }

@@ -4,7 +4,8 @@
 // sheet: the workbook works out what the formulas would give and puts everything back (see
 // Workbook.whatIf). Solver, which tries many cells at once, is in solver.ts.
 
-import type { Range } from './refs';
+import type { Sheet } from './workbook';
+import { MAX_COLS, MAX_ROWS, type Range } from './refs';
 
 /**
  * A data table (Excel's {=TABLE(row_input, col_input)}): the block of results it fills. Its
@@ -21,6 +22,9 @@ export interface DataTable {
   /** Where the values down the left column are put in. */
   colInput?: string;
 }
+
+/** The most result cells a data table made here has: each is a trial of the workbook, worked out again at every change. */
+export const MAX_DATA_TABLE_CELLS = 100000;
 
 let nextId = 1;
 export const newDataTableId = (): number => nextId++;
@@ -55,6 +59,18 @@ export function dataTableRef(sel: Range): Range | string {
   return { r1: sel.r1 + 1, c1: sel.c1 + 1, r2: sel.r2, c2: sel.c2 };
 }
 
+/**
+ * The result cells of the data table a selection on a sheet makes, or why it makes none: whole columns or rows go as
+ * far as what those columns or rows hold, and no more than MAX_DATA_TABLE_CELLS.
+ */
+export function dataTableOn(s: Sheet, sel: Range): Range | string {
+  const rows = sel.r2 >= MAX_ROWS - 1, cols = sel.c2 >= MAX_COLS - 1;
+  const used = rows || cols ? s.clipToValues(sel) : null;
+  const ref = dataTableRef({ ...sel, ...(rows ? { r2: used?.r2 ?? sel.r1 } : {}), ...(cols ? { c2: used?.c2 ?? sel.c1 } : {}) });
+  if (typeof ref !== 'string' && (ref.r2 - ref.r1 + 1) * (ref.c2 - ref.c1 + 1) > MAX_DATA_TABLE_CELLS) return `A data table can have up to ${MAX_DATA_TABLE_CELLS.toLocaleString('en-US')} result cells. Select fewer cells.`;
+  return ref;
+}
+
 // ---------------------------------------------------------------- Goal Seek
 
 export interface GoalSeekResult {
@@ -75,6 +91,9 @@ function seekTolerance(target: number, scale: number, most: number, part: number
   const size = Math.abs(target) || scale;
   return Math.max(size > 0 ? Math.min(most, size * part) : most, Math.abs(target) * 1e-15);
 }
+
+/** Where Goal Seek tries next between the two ends of a bracket, one after another, while the formula gives no number there. */
+const BRACKET_TRIES = [0.25, 0.75, 0.125, 0.875, 0.375, 0.625, 0.0625, 0.9375, 0.01, 0.99];
 
 /**
  * Find x where f(x) = target, starting from x0, as Goal Seek does: steps along the slope (a
@@ -98,6 +117,8 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
   if (steps === 1) { gb = g(b); steps++; }
   better(b, gb + target);
   let lo: number | null = null, hi: number | null = null, glo = 0;
+  // (tries in a row inside a bracket where the formula gave no number)
+  let failed = 0;
   const bracket = (x1: number, g1: number, x2: number, g2: number) => {
     if (Number.isFinite(g1) && Number.isFinite(g2) && Math.sign(g1) !== Math.sign(g2)) { lo = x1; glo = g1; hi = x2; }
   };
@@ -109,7 +130,8 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
       // inside a bracket: the secant step if it lands inside, else halve it
       const s = Number.isFinite(ga) && gb !== ga ? b - (gb * (b - a)) / (gb - ga) : NaN;
       const L = Math.min(lo, hi), H = Math.max(lo, hi);
-      next = s > L && s < H ? s : (lo + hi) / 2;
+      // (where the last try gave no number, another place between the two ends: neither end is given up for it)
+      next = failed ? lo + (hi - lo) * BRACKET_TRIES[failed - 1] : s > L && s < H ? s : (lo + hi) / 2;
     } else if (Number.isFinite(ga) && Number.isFinite(gb) && gb !== ga) {
       next = b - (gb * (b - a)) / (gb - ga);
       // don't leap too far at once
@@ -124,7 +146,9 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
     steps++;
     better(next, gn + target);
     if (lo !== null && hi !== null) {
-      if (Number.isFinite(gn) && Math.sign(gn) === Math.sign(glo)) { lo = next; glo = gn; } else hi = next;
+      if (Number.isFinite(gn)) { failed = 0; if (Math.sign(gn) === Math.sign(glo)) { lo = next; glo = gn; } else hi = next; }
+      // (no number anywhere tried: the gap reaches far, and the answer is nearer the other end)
+      else if (++failed > BRACKET_TRIES.length) { hi = lo + (hi - lo) * BRACKET_TRIES[0]; failed = 0; }
     } else bracket(b, gb, next, gn);
     a = b; ga = gb; b = next; gb = gn;
     if (lo !== null && hi !== null && Math.abs(hi - lo) <= 1e-15 * Math.max(1, Math.abs(hi))) break;

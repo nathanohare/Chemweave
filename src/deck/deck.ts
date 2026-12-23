@@ -79,10 +79,12 @@ export const SLIDE_SIZE_TYPES = ['35mm', 'A3', 'A4', 'B4ISO', 'B4JIS', 'B5ISO', 
 export const WIDE: SlideSize = { w: 960, h: 540 };
 export const STANDARD: SlideSize = { w: 720, h: 540 };
 
-export function sizeName(s: SlideSize): string {
+/** A slide size by name, or its width and height in the unit lengths are shown in. */
+export function sizeName(s: SlideSize, unit: 'in' | 'cm' = 'in'): string {
   if (s.w === WIDE.w && s.h === WIDE.h) return 'Widescreen (16:9)';
   if (s.w === STANDARD.w && s.h === STANDARD.h) return 'Standard (4:3)';
-  return `${+(s.w / 72).toFixed(2)} × ${+(s.h / 72).toFixed(2)} in`;
+  const side = (points: number) => +((points / 72) * (unit === 'cm' ? 2.54 : 1)).toFixed(2);
+  return `${side(s.w)} × ${side(s.h)} ${unit}`;
 }
 
 /** Design mode's page sizes, in points (1 in = 72 pt). */

@@ -102,8 +102,9 @@ describe('a charge beside a small inorganic label', () => {
 
 describe('Expand Label on a small inorganic label', () => {
   // (IUPAC Red Book 2005, table IX: each salt is its ions, K+ or Na+ with superoxide O2•− or peroxide O2 2−, and ozone O=O+–O−)
+  // (O2- typed on the line is oxide, O2−, in a label as in a text box: the maintainer's decision, 2026-12-23, coordinators #1753; superoxide has its 2 lowered)
   it.each([
-    ['KO2', 0, '[K+].[O-][O]'], ['NaO2', 0, '[Na+].[O-][O]'], ['O2', -1, '[O-][O]'], ['O2-', 0, '[O-][O]'], ['O2', -2, '[O-][O-]'], ['Na2O2', 0, '[Na+].[Na+].[O-][O-]'],
+    ['KO2', 0, '[K+].[O-][O]'], ['NaO2', 0, '[Na+].[O-][O]'], ['O2', -1, '[O-][O]'], ['O2-', 0, '[O-2]'], ['O2', -2, '[O-][O-]'], ['Na2O2', 0, '[Na+].[Na+].[O-][O-]'],
     ['O3', 0, '[O-][O+]=O'], ['Cl2', 0, 'ClCl'],
   ])('%s with %i is drawn as it is read', (text, charge, s) => {
     expect(paths(text, charge)).toEqual(all(s));

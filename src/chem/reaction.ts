@@ -338,8 +338,9 @@ function rolesAsStored(r: Arrow, st: StepRoles, items: Item[], find: (ref: strin
   let out = st;
   if (open) {
     // (nothing this step or another names already: the next step's product, in line past an empty place, is not this one's)
-    const named = new Set<Item | string>();
-    for (const s of [st, ...[...(within?.arrows.values() ?? [])].flatMap((a) => (a.id !== r.id && a.step ? [a.step] : []))]) {
+    // (a hidden arrow takes nothing from a shown one, as in otherStepsSpecies)
+    const named = new Set<Item | string>(), shown = !!within && !arrowHidden(within, r);
+    for (const s of [st, ...[...(within?.arrows.values() ?? [])].flatMap((a) => (a.id !== r.id && a.step && !(shown && arrowHidden(within!, a)) ? [a.step] : []))]) {
       for (const ref of [...s.reactants, ...s.products, ...s.above, ...s.below, ...(s.inside ?? [])]) named.add(find(ref) ?? ref);
     }
     const at = (side: 'reactants' | 'products') => {

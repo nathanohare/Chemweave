@@ -64,7 +64,7 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
  * hydrogen counts on a phosphorus, sulfur and the like, which keep their shape (a P–H phosphine), and at the end of
  * an allene; a metal's hydrides are ligands like any other. Hydrogen and ionic bonds are not among its bonds.
  */
-function centreRank(doc: Doc, id: number): 0 | 1 | 2 {
+export function centreRank(doc: Doc, id: number): 0 | 1 | 2 {
   const joined = (x: number) => (doc.adj.get(x) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
   const adj = joined(id), a = doc.atoms.get(id)!;
   if (adj.length < 3) return 0;
@@ -969,6 +969,39 @@ export function bondStereoText(b: Bond, info: StereoInfo | null): string | null 
   const d = info?.bond(b.id);
   if (d === undefined) return l ? fileStereoText(l) || null : null;
   return d ? stereoText(d) : null;
+}
+
+/** Each descriptor that a mirror image turns into another one (IUPAC 2013 recommendations, chapter P-9; r, s, E and Z stay). */
+const MIRRORED: Readonly<Record<string, string>> = { R: 'S', S: 'R', Ra: 'Sa', Sa: 'Ra', Rp: 'Sp', Sp: 'Rp', M: 'P', P: 'M' };
+
+/**
+ * The labels a file came with, on the structures (`whole`) mirrored entirely (`ids`), turned into the mirror image's: (Sa)
+ * is then (Ra). Only of a structure that `shows` a configuration, as a wedge does. One the rules give no descriptor of their own keeps showing its text, which would say the wrong hand.
+ * Not one typed by hand. Call inside the flip's edit.
+ */
+export function mirrorFileLabels(doc: Doc, ids: ReadonlySet<number>, whole: Iterable<number>, shows: (structure: ReadonlySet<number>) => boolean): void {
+  const seen = new Set<number>();
+  for (const start of whole) {
+    if (seen.has(start)) continue;
+    const structure = doc.fragmentOf(start);
+    for (const id of structure) seen.add(id);
+    if (![...structure].every((id) => ids.has(id)) || !shows(structure)) continue;
+    const turned = (l: Atom['stereoLabel']) => {
+      if (!l?.fromFile || l.manual) return null;
+      // (each of a list, (2R,3S), with the parentheses it came with)
+      const [, open, list, close] = /^(\(?)([^()]*)(\)?)$/.exec(l.text.trim()) ?? [];
+      const parts = list?.split(',').map((x) => /^(\s*(?:\d+[a-z]?)?)(R|S|Ra|Sa|Rp|Sp|M|P)(\s*)$/.exec(x));
+      return parts?.length && parts.every((x) => x) ? { ...l, text: `${open}${parts.map((x) => `${x![1]}${MIRRORED[x![2]]}${x![3]}`).join()}${close ?? ''}` } : null;
+    };
+    for (const id of structure) {
+      const label = turned(doc.atoms.get(id)!.stereoLabel);
+      if (label) doc.updateAtom(id, { stereoLabel: label });
+      for (const bid of doc.adj.get(id) ?? []) {
+        const b = doc.bonds.get(bid)!, on = b.a1 === id ? turned(b.stereoLabel) : null;
+        if (on) doc.updateBond(bid, { stereoLabel: on });
+      }
+    }
+  }
 }
 
 // ------------------------------------------------------------------ where a label goes

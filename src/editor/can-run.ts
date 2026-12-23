@@ -43,6 +43,9 @@ export const LOCKED_WHY = 'Structures are locked: click Lock Structures again to
 /** Said when Clean Up Reaction left steps as they are because a structure, arrow or text of theirs is in a locked figure. */
 export const LOCKED_FIG_WHY = 'The steps with a structure, arrow or text in a locked figure were left as they are: unlock the figure to tidy them.';
 
+/** Said when Clean Up or Clean Up Reaction left the scheme as it is because a structure would have landed inside repeat brackets. */
+export const SCHEME_BRACKETS_WHY = 'The scheme was left as drawn: tidying it would put a structure inside repeat brackets that are not its own.';
+
 /**
  * What a pasted reaction says once it is on the page, in one message so neither part replaces the other: what was left
  * out or narrowed (`told`), and, under Lock Structures, that Clean Up Reaction was not applied. Null: nothing to say.

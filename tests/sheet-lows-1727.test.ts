@@ -3,6 +3,12 @@
 // Low-severity bugs of charts, formulas over several sheets and conditional formatting (batches 1648 and 1727). No
 // chemistry values: file parts are written here as ECMA-376 Part 1 has them.
 
+// (a histogram of 4321 can't be drawn here, for the test of what All Charts says of a chart that can't)
+vi.mock('../src/sheet/chart-stats', async (original) => {
+  const real = await original<typeof import('../src/sheet/chart-stats')>();
+  return { ...real, histogram: (xs: number[], b?: Parameters<typeof real.histogram>[1]) => { if (xs.includes(4321)) throw new RangeError('no bins'); return real.histogram(xs, b); } };
+});
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workbook } from '../src/sheet/workbook';
 import { keyOf } from '../src/sheet/refs';
@@ -153,8 +159,8 @@ describe('Insert ▸ All Charts', () => {
       document.body.replaceChildren();
       return out;
     };
-    // (numbers too far apart for a histogram's bins)
-    expect(titles([['-1e308'], ['1e308'], ['5']])).toContain('Histogram');
+    // (a histogram that can't be made of the first cells' numbers)
+    expect(titles([['4321'], ['4322'], ['5']])).toEqual(['Histogram']);
     expect(titles([['1'], ['2'], ['5']])).toEqual([]);
   });
   it('closes when another tab shows', () => {
