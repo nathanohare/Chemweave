@@ -30,7 +30,7 @@ import { layoutText, SINGLE } from '../text/layout';
 import { asDrawn, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem/hybrid';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
-import { captionSpecies, loneIon } from '../chem/species';
+import { captionSpecies, loneIon, readSpecies } from '../chem/species';
 import { atomStereoText, bondStereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
@@ -59,6 +59,7 @@ import { newmanForFile } from '../design/newman';
 import { bondWidths, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
 import { minOf, maxOf, pushAll } from './min-max';
+import { nearPlace } from './far-places';
 import { withoutBook } from '../sheet/chart-box';
 import { ROLE_LISTS } from '../chem/gone-atoms';
 import { fragSpans, fragAtomsIn } from './kept-refs';
@@ -1607,12 +1608,16 @@ class CdxmlWriter {
     const diatomic = chargedDiatomic(label, ext - later, a.charge);
     // (read with the charge beside it, as the molfile writer reads it: an SO2 − is S(=O)O−, an N2 + on a bond N≡N)
     const g = a.group ? atomLabelGraph(a, ext, this.doc.degree(a.id)) : unreadIon(label, ext - later, a.charge) ? undefined : bridge?.graph ?? diatomic ?? (bonds !== ext - later ? labelGraph(label, bonds, this.doc.degree(a.id)) : atomLabelGraph(a, bonds, this.doc.degree(a.id)));
+    // (O₂⁻ or O₃⁻ with its count lowered as a character of its own, which no label reading takes: the ion too)
+    if (!g && this.typedChain(n, a, label, donations)) return;
     if (!g) { if (!this.keptInner(n, a, true)) n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
     // as one atom, the line would be an ordinary bond, an NH3 with four bonds)
     // (a stored group that is what the name reads as, NH for NH, is that element too)
     const heavy = (!a.group || readAsWritten(diatomic ?? labelGraph(label, bonds), g)) && g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el') && !donations.size && ![...joins.values()].some((j) => j.dative);
+    // (O2, O3 or N2 typed with its − on it, with no bonds: every atom of the ion, as with the charge beside it)
+    if (heavy && this.typedChain(n, a, label, donations)) return;
     if (heavy) {
       // e.g. "NH" typed as a label: an element with its hydrogens
       n.setAttribute('Element', String(g.atoms[0].z));
@@ -1636,6 +1641,17 @@ class CdxmlWriter {
     // (the charge beside the label is on one of the group's atoms, as in a molfile: another program reads the inner atoms)
     const inner = a.group || bridge || diatomic ? read : withLabelCharge(read, label, a.charge, ext - later, labelChargeOnRing(this.doc, a) ? 0 : undefined);
     n.insertBefore(this.innerFragment(a, inner, donations, joins, !!bridge), n.firstChild);
+  }
+
+  /** A lone label that is an ion of several atoms with its charge typed on it (O3-, N2-, O₂⁻), written with every atom of the ion; false for any other. */
+  private typedChain(n: Element, a: Atom, label: string, donations: Parameters<CdxmlWriter['innerFragment']>[2]): boolean {
+    if (a.group || a.charge || (this.doc.adj.get(a.id) ?? []).length) return false;
+    const chain = readSpecies(label, { fragments: true });
+    if (!chain?.charge || chain.graph.atoms.length < 2) return false;
+    n.removeAttribute('Element');
+    n.setAttribute('NodeType', 'Fragment');
+    n.insertBefore(this.innerFragment(a, chain.graph, donations), n.firstChild);
+    return true;
   }
 
   /**
@@ -4525,7 +4541,8 @@ function shift(e: Element, dx: number, dy: number): void {
   for (const name of [...POSITION_ATTRS, 'CurvePoints']) {
     const v = e.getAttribute(name);
     if (v === null) continue;
-    const n = nums(v);
+    // (from where it was read: one too far from the page was brought closer)
+    const n = nums(v).map((x) => nearPlace(x));
     const is3D = name.endsWith('3D');
     const out = n.map((x, i) => (is3D ? (i % 3 === 0 ? x + dx : i % 3 === 1 ? x + dy : x) : i % 2 === 0 ? x + dx : x + dy));
     e.setAttribute(name, out.map((x, i) => (is3D && i % 3 === 2 ? String(x) : f2(x))).join(' '));

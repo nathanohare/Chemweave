@@ -93,6 +93,38 @@ describe('decision: a polymer in the Compound Library and in files', () => {
     expect(body.match(/\[[^\]]*\]|[A-Z*]/g)![Number(center)]).toContain('@');
   });
 
+  it('of blocks with stereo groups of their own keeps them apart, and one group or one flag over both is one', async () => {
+    // (no source needed: two centers in groups &1 and &2 are independent, in one group they change together: ChemAxon Extended SMILES)
+    const block = (groups: [number, number] | null, type: 'and' | 'or' = 'and', ends = false) => {
+      const d = chain([null, null, null, null, 'O', null], [[1, 2, 'n'], [3, 4, 'm']]);
+      const ids = [...d.atoms.keys()];
+      d.edit('s', () => {
+        [1, 3].forEach((k, i) => {
+          const at = d.atoms.get(ids[k])!, branch = d.addAtom(at.x, at.y - 7, 9);
+          d.addBond(at.id, branch.id, 1, 'wedge');
+          if (groups) d.updateAtom(at.id, { enhStereo: { type, group: groups[i] } });
+        });
+        if (ends) for (const [k, dx] of [[0, -12.47], [5, 12.47]] as const) {
+          const at = d.atoms.get(ids[k])!;
+          d.addBond(at.id, d.addAtom(at.x + dx, at.y - 7.2, 17).id, 1);
+          d.addBond(at.id, d.addAtom(at.x, at.y + (k ? -14.4 : 14.4), 9).id, 1, 'wedge');
+        }
+      });
+      if (!groups) d.edit('f', () => { addChiralFlag(d, d.atoms.keys(), 'Racemic'); });
+      return polymerOf(d);
+    };
+    const tags = (s: string) => [...s.slice(s.indexOf('|')).matchAll(/([&o]\d+):(\d+(?:,\d+)*)/g)].map((m) => [m[1], m[2].split(',').length]).sort();
+    for (const [type, k] of [['and', '&'], ['or', 'o']] as const) {
+      const apart = (await block([1, 2], type))!, same = (await block([1, 1], type))!;
+      for (const s of [apart.unit, apart.parts]) expect(tags(s), s).toEqual([[`${k}1`, 1], [`${k}2`, 1]]);
+      for (const s of [same.unit, same.parts]) expect(tags(s), s).toEqual([[`${k}1`, 2]]);
+      expect(RDKit.get_mol(apart.unit)).not.toBeNull();
+    }
+    expect(tags((await block(null))!.unit)).toEqual([['&1', 2]]);
+    // (both end groups' centers too: one flag, one group)
+    expect(tags((await block(null, 'and', true))!.parts)).toEqual([['&1', 4]]);
+  });
+
   it('keeps its range however its dash is typed', async () => {
     for (const label of ['10-20', '10–20', '10 - 20']) expect((await polymerOf(chain([null, null, null, null], [[1, 2, label]])))!.smiles, label).toContain(':10-20:');
   });

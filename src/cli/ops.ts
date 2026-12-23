@@ -18,7 +18,7 @@ import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { repeatGroups, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, type UnitMiss } from '../chem/polymer';
+import { repeatGroups, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, unitOf, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
@@ -979,7 +979,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // added that many times; its SMILES and InChI would be of one unit, so none are given
     // (and a polymer's n is a repeat unit, counted as the Analysis panel's withLeftUnits counts
     // it: the end groups and each unit with its letter, never the one unit drawn as the molecule)
-    const left = (x ? x.left : groups).filter((g) => g.count !== 1 && g.inner.some((id) => ids.has(id)));
+    const left = (x ? x.left : groups).filter((g) => g.count !== 1 && unitOf(g, ids));
     // (a generic structure, with R groups or an element list such as [Cl, Br, I], stands for several
     // compounds: its core formula only and no masses, as the Analysis panel gives, coordinators #656)
     const names = genericNamesOf(doc, ids);

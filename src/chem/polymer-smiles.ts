@@ -149,7 +149,9 @@ function cutMolfile(doc: Doc, inside: ReadonlySet<number>, species: PlacedSpecie
     }
   });
   // (a racemic polymer's unit is racemic too: the flag beside the drawing is each piece's, not the nearest one's)
-  const flagOwners = new Map<number, Shape>(), done = new Set<number>();
+  // (every flag of the drawing first, below any atom's id, so each has the same number in every piece's molfile)
+  const all = [...flags.keys()].sort((a, b) => a - b);
+  const flagOwners = new Map<number, Shape>(all.map((k, i) => [i - all.length, flags.get(k)!])), done = new Set<number>();
   if (flags.size) for (const id of ids) {
     if (done.has(id)) continue;
     const piece = d.fragmentOf(id), from = [...piece].find((k) => doc.atoms.has(k));
@@ -172,20 +174,80 @@ function splitFields(smiles: string): [string, string] {
   return at < 0 ? [smiles, ''] : [smiles.slice(0, at), smiles.slice(at + 2).replace(/\|\s*$/, '')];
 }
 
-/** Several SMILES from the engine as one, with a dot between them, and the and/or stereo groups of each, their atoms counted on. */
+/** The and/or stereo groups in CXSMILES fields: each one's kind (& or o) and its atoms. */
+const stereoGroups = (fields: string): [kind: string, atoms: number[]][] =>
+  [...fields.matchAll(/(?:^|,)(a|[&o]\d{1,4}):(\d{1,6}(?:,\d{1,6})*)(?=,|$)/g)].map(([, tag, atoms]) => [tag[0], atoms.split(',').map(Number)]);
+
+/** Several SMILES from the engine as one, with a dot between them, and the stereo groups of each, their atoms counted on and each and/or group with a number of its own. */
 function joinSmiles(list: readonly string[]): string {
-  const bodies: string[] = [], stereo = new Map<string, number[]>();
+  const bodies: string[] = [], fields: string[] = [], absolute: number[] = [];
+  const next: Record<string, number> = { '&': 1, o: 1 };
   let at = 0;
   for (const s of list) {
-    const [body, fields] = splitFields(s);
-    for (const [, tag, atoms] of fields.matchAll(/(?:^|,)(a|[&o]\d{1,4}):(\d{1,6}(?:,\d{1,6})*)(?=,|$)/g)) {
-      stereo.set(tag, [...(stereo.get(tag) ?? []), ...atoms.split(',').map((n) => Number(n) + at)]);
+    const [body, its] = splitFields(s);
+    for (const [kind, atoms] of stereoGroups(its)) {
+      const on = atoms.map((n) => n + at);
+      if (kind === 'a') absolute.push(...on); else fields.push(`${kind}${next[kind]++}:${on.join(',')}`);
     }
     at += body.match(SMILES_ATOM)?.length ?? 0;
     bodies.push(body);
   }
-  const fields = [...stereo].map(([tag, atoms]) => `${tag}:${atoms.join(',')}`).sort();
-  return `${bodies.join('.')}${fields.length ? ` |${fields.join(',')}|` : ''}`;
+  if (absolute.length) fields.push(`a:${absolute.join(',')}`);
+  return `${bodies.join('.')}${fields.length ? ` |${fields.sort().join(',')}|` : ''}`;
+}
+
+/** Several V3000 molfiles written here as one, their atoms side by side: the stereo groups with the same number are one group. Null for one that isn't V3000. */
+function joinMolfiles(list: readonly string[]): string | null {
+  const atoms: string[] = [], bonds: string[] = [], groups = new Map<string, number[]>();
+  for (const molblock of list) {
+    if (!molblock.includes('M  V30 BEGIN CTAB')) return null;
+    const from = atoms.length;
+    let block = '', line = '';
+    for (const l of molblock.split('\n')) {
+      if (!l.startsWith('M  V30 ')) continue;
+      line += l.slice(7).trimEnd();
+      // (a line ending in "-" goes on in the next)
+      if (line.endsWith('-')) { line = line.slice(0, -1); continue; }
+      const w = line.split(' ').filter(Boolean), text = line;
+      line = '';
+      if (w[0] === 'BEGIN') block = w[1];
+      else if (w[0] === 'END') block = '';
+      else if (block === 'ATOM') atoms.push([atoms.length + 1, ...w.slice(1)].join(' '));
+      else if (block === 'BOND') {
+        if (text.includes('ENDPTS=')) return null;
+        bonds.push([bonds.length + 1, w[1], Number(w[2]) + from, Number(w[3]) + from, ...w.slice(4)].join(' '));
+      } else if (block === 'COLLECTION') {
+        const its = /^(MDLV30\/\w{1,20}) ATOMS=\(\d{1,7} ([\d ]+)\)$/.exec(text.trim());
+        if (!its) return null;
+        groups.set(its[1], [...(groups.get(its[1]) ?? []), ...its[2].split(' ').filter(Boolean).map((n) => Number(n) + from)]);
+      }
+    }
+  }
+  const out = ['BEGIN CTAB', `COUNTS ${atoms.length} ${bonds.length} 0 0 0`, 'BEGIN ATOM', ...atoms, 'END ATOM', 'BEGIN BOND', ...bonds, 'END BOND', 'BEGIN COLLECTION',
+    ...[...groups].map(([name, its]) => `${name} ATOMS=(${its.length} ${its.join(' ')})`), 'END COLLECTION', 'END CTAB'];
+  return ['', '', '', '  0  0  0     0  0            999 V3000', ...out.flatMap(v30Lines), 'M  END', ''].join('\n');
+}
+
+/** One line of a V3000 molfile, in pieces of at most 80 characters with a "-" where it goes on. */
+function v30Lines(text: string): string[] {
+  const out: string[] = [];
+  let rest = text;
+  while (rest.length > 72) { out.push(`M  V30 ${rest.slice(0, 72)}-`); rest = rest.slice(72); }
+  return [...out, `M  V30 ${rest}`];
+}
+
+/**
+ * The pieces of a polymer (each one's SMILES and its molfile) as one SMILES. Two with and/or stereo
+ * groups go to the engine together, which says which of their groups are one (a Rac flag's, or one
+ * group drawn over both blocks) and which are independent: each alone has its groups from 1.
+ */
+async function joined(pieces: ReadonlyMap<string, string>, toSmiles: (mol: string) => Promise<string | null>): Promise<string> {
+  const all = [...pieces.keys()];
+  if (all.length === 1) return all[0];
+  const grouped = all.filter((s) => stereoGroups(splitFields(s)[1]).some(([kind]) => kind !== 'a'));
+  const mol = grouped.length > 1 ? joinMolfiles(grouped.map((s) => pieces.get(s)!)) : null;
+  const together = mol ? await toSmiles(mol) : null;
+  return joinSmiles(together ? [together, ...all.filter((s) => !grouped.includes(s))] : all);
 }
 
 /** Every order of the numbers 1 to n. */
@@ -200,7 +262,8 @@ function orders(n: number): number[][] {
  * its Sg field lists them.
  */
 export async function polymerSmiles(form: PolymerForm, toSmiles: (mol: string) => Promise<string | null>): Promise<PolymerSmiles | null> {
-  const units = await Promise.all([...new Set(form.units)].map(toSmiles)), ends = form.ends ? await toSmiles(form.ends) : '';
+  const drawn = [...new Set(form.units)];
+  const units = await Promise.all(drawn.map(toSmiles)), ends = form.ends ? await toSmiles(form.ends) : '';
   if (units.some((u) => !u) || ends === null) return null;
   // (each atom goes to the engine with its set's number as its atom map number, which changes the
   // atom the SMILES starts from: with every way of numbering the sets tried, the same polymer has the
@@ -213,9 +276,12 @@ export async function polymerSmiles(form: PolymerForm, toSmiles: (mol: string) =
     if (smiles === null || s < smiles) smiles = s;
   }
   // (each unit keeps its and/or stereo groups: a racemic one isn't one enantiomer's)
-  const kinds = [...new Set(units as string[])].sort();
-  const bare = (list: string[]) => (list.length === 1 ? list[0] : joinSmiles(list));
-  return smiles === null ? null : { smiles, unit: bare(kinds), parts: bare([...kinds, ...(ends ? [ends] : [])]) };
+  if (smiles === null) return null;
+  const kinds = new Map<string, string>();
+  units.forEach((u, i) => { if (!kinds.has(u!)) kinds.set(u!, drawn[i]); });
+  const sorted = [...kinds].sort(([p], [q]) => (p < q ? -1 : 1));
+  const unit = await joined(new Map(sorted), toSmiles);
+  return { smiles, unit, parts: ends ? await joined(new Map([...sorted, ...(kinds.has(ends) ? [] : [[ends, form.ends] as const])]), toSmiles) : unit };
 }
 
 /** The polymer's CXSMILES with its sets of atoms numbered in this order. */
