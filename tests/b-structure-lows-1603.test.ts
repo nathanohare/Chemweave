@@ -12,6 +12,7 @@ import { structures } from '../src/cli/ops';
 import { compoundLabels } from '../src/chem/scheme-layout';
 import { labelClashes, partsKey, pastedLabelClashes, saltParts, structureKeys } from '../src/chem/compound-numbers';
 import { expandLigand } from '../src/chem/expand';
+import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
 import { selectedGroup } from '../src/chem/group-smiles';
 import { labelTip, labelTipBonds, labelTipJoins } from '../src/chem/label-tip';
 import { plainMeasure, schemeItems } from '../src/chem/reaction';
@@ -125,6 +126,20 @@ describe('N2 between a metal and a double-bonded carbon', () => {
       expect(labelTip('N2', labelTipBonds(d, a), undefined, labelTipJoins(d, a))!.formula, display).toBe('N2');
     }
   }, 60000);
+  it('takes no hydrogen on aluminum, gallium or indium either', async () => {
+    // (diazomethane, CH2N2, PubChem CID 9550, and the metal with its three methyls, C3H9M: their sum)
+    for (const [z, sum] of [[13, 'C4H11AlN2'], [31, 'C4H11GaN2'], [49, 'C4H11InN2']] as const) for (const display of ['solid', 'dative', 'wedge'] as const) {
+      const { d, l } = between(z, 'N2', 2, 0, display);
+      const m = [...d.atoms.values()].find((a) => a.z === z)!;
+      d.edit('me', () => { for (const [x, y] of [[85.6, 100], [100, 85.6], [100, 114.4]]) d.addBond(m.id, d.addAtom(x, y).id); });
+      expect(await formula(d), `${z} ${display}`).toBe(sum);
+      expect(atomWarnings(d, d.atoms.get(l)!).join()).toContain('diazoalkane');
+      expect(await formula(readCdxml(writeCdxml(d)).doc), `${z} ${display}`).toBe(sum);
+      for (const [f, text] of Object.entries({ ket: writeKetFile(d).text, mrv: writeMrvFile(d).text, cml: writeCmlFile(d).text, sdf: writeSdfFile(d).text })) {
+        expect(await formula(sceneToDoc(readScene(f as 'ket', text)!, ACS_1996, null, { fromFile: true }).doc), `${z} ${display} ${f}`).toBe(sum);
+      }
+    }
+  }, 60000);
   it('is one only with a carbon, whatever element a file keeps with the label', async () => {
     const { d, l } = between(28, 'N2', 2);
     const c = [...d.atoms.values()].find((a) => a.id !== l && a.z === 6)!;
@@ -157,6 +172,12 @@ describe('a charged N2 or O2 label between two atoms', () => {
     const says = (x: number, label: string, order: number, charge = 0) => { const { d, l } = between(x, label, order, charge); return atomWarnings(d, d.atoms.get(l)!).join(' '); };
     for (const t of [says(28, 'N2', 1, 1), says(28, 'O2', 1, -1), says(6, 'N2', 1, 1), says(28, 'N2', 2, 1), says(28, 'N2+', 1), says(28, 'O22-', 1)]) expect(t).toContain('can\'t be placed');
     expect(says(28, 'O2', 1)).toBe('');
+  });
+  it('has it with a dative bond to the metal too', () => {
+    const { d, l } = between(28, 'N2', 2, 1, 'dative');
+    expect(atomWarnings(d, d.atoms.get(l)!).join()).toContain('can\'t be placed');
+    const plain = between(28, 'N2', 2, 0, 'dative');
+    expect(atomWarnings(plain.d, plain.d.atoms.get(plain.l)!).join()).not.toContain('can\'t be placed');
   });
 });
 
@@ -207,6 +228,42 @@ describe('one label under salts', () => {
     const paste = (d: Doc) => pastedLabelClashes(here, d, plainMeasure(here), plainMeasure(d), analyze);
     expect(await paste(salts([{ cation: 11, anion: 17, anionFirst: true, text: '1' }]))).toEqual([]);
     expect(await paste(salts([{ cation: 11, anion: 35, text: '1' }]))).toEqual(['1']);
+  });
+});
+
+describe('the structures under one label', () => {
+  const says = (...keys: string[]) => [...labelClashes(keys.map((key, i) => ({ caption: i + 1, text: '1', key }))).values()][0];
+  it('are counted with an ion drawn alone as one with its salt', () => {
+    const [na, k, cl, nacl] = [['[Na+]'], ['[K+]'], ['[Cl-]'], ['[Na+]', '[Cl-]']].map((ions) => partsKey(new Map(ions.map((x, i) => [i, x])), ions.map((_, i) => [i]))!);
+    expect(says(na, k, nacl)).toContain('2 different');
+    expect(says(na, cl, nacl)).toContain('2 different');
+    expect(says(na, k, cl)).toContain('3 different');
+    expect(says(na, nacl)).toBeUndefined();
+  });
+  it('are one salt with its ions grouped or joined by an ionic bond', () => {
+    const joined = partsKey(new Map([[1, '[Cl-].[Na+]']]), [[1]])!, grouped = partsKey(new Map([[1, '[Na+]'], [2, '[Cl-]']]), [[1], [2]])!;
+    expect(joined).toBe(grouped);
+    expect(says('[Na+]', joined)).toBeUndefined();
+  });
+});
+
+describe('Split Hapto Bond', () => {
+  it('draws each wedge from the end the hapto bond\'s was narrow at', () => {
+    for (const reversed of [false, true]) {
+      const d = new Doc();
+      const m = d.edit('x', () => {
+        const ring = Array.from({ length: 5 }, (_, i) => d.addAtom(100 + 12 * Math.cos(i * 1.2566), 100 + 12 * Math.sin(i * 1.2566)).id);
+        ring.forEach((id, i) => d.addBond(id, ring[(i + 1) % 5], i % 2 ? 2 : 1));
+        const metal = d.addAtom(100, 140, 26).id;
+        bondHapto(d, metal, ring);
+        const b = [...d.bonds.values()].find((x) => haptoEnd(d, x))!, c = haptoEnd(d, b)!.id;
+        d.updateBond(b.id, { display: 'wedge', a1: reversed ? c : metal, a2: reversed ? metal : c });
+        splitHapto(d, b.id);
+        return metal;
+      });
+      const lines = [...d.bonds.values()].filter((b) => b.a1 === m || b.a2 === m);
+      expect(lines.map((b) => [b.display, b.a1 === m])).toEqual(Array(5).fill(['wedge', !reversed]));
+    }
   });
 });
 

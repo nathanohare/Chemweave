@@ -1261,7 +1261,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // ligand is, a coordination bond, for the engine too; #1503)
       if (g && !carbonyl) g = (a.group ? givenPairs(g, '', { files: true, ext: own }) : givenPairs(g, a.label, { files: files || opts.coordination, ext: own - later, later: laterAt })) ?? g;
       if (!g) unknown.push(a.label);
-      const bridge = charged.has(id) ? null : diatomicBridge(doc, a);
+      // (a diazoalkane's lone pair given to aluminum, gallium or indium is an ate complex's bond: its +
+      // charge, added below, goes on the end N, which has none left, C=N⁺=N–Al⁻)
+      const between = diatomicBridge(doc, a), bridge = charged.has(id) && between?.gives === undefined ? null : between;
       if (bridge) { g = bridge.graph; bridgeEnd.set(id, bridge.second); }
     }
     // (for a file, a label standing for an undefined group, R1, Ar, X, is written as that label)

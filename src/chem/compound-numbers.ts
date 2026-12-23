@@ -303,7 +303,7 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
   // (a salt's key is all its ions': the chloride and the bromide of one cation are two compounds)
   const key = (it: Item) => {
     const ks = salts.get(it)!.map((x) => opts.keyOf?.(x.atoms));
-    return ks.every((k) => k) ? ks.sort().join('.') : undefined;
+    return ks.every((k) => k) ? joinKeys(ks as string[]) : undefined;
   };
   // the same structure, the same ID: labels that stay come first (those kept, and those of the
   // structures not numbered now), so a copy elsewhere takes its ID and no new one is given twice
@@ -344,6 +344,13 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
 const ION_JOIN = ' . ';
 
 /**
+ * One key for a structure of these keys, in the same order however it was drawn. A salt drawn with an ionic
+ * bond has one key for all its ions, [Cl-].[Na+], and is the salt of the same ions grouped. (Not one with a
+ * stereo group after its SMILES, whose atom numbers count through all its ions.)
+ */
+const joinKeys = (keys: readonly string[]): string => keys.flatMap((k) => (k.includes(' ') ? [k] : k.split('.'))).sort().join(ION_JOIN);
+
+/**
  * Can structures with these keys be one compound? The same one, or an ion drawn alone and a grouped salt
  * of it (the counterion may be left out of a drawing).
  */
@@ -368,7 +375,7 @@ export function saltParts(doc: Doc, items: Item[]): Map<Item, number[][]> {
 
 /** The key of a structure in these parts (saltParts), from each part's own (structureKeys): those that could be read, or undefined when none could. */
 export function partsKey(keys: ReadonlyMap<number, string>, parts: readonly number[][] | undefined): string | undefined {
-  return (parts ?? []).flatMap((p) => keys.get(p[0]) ?? []).sort().join(ION_JOIN) || undefined;
+  return joinKeys((parts ?? []).flatMap((p) => keys.get(p[0]) ?? [])) || undefined;
 }
 
 /**
@@ -390,7 +397,9 @@ export function labelClashes(labels: { caption: number; text: string; key?: stri
     const all = [...new Set(known.map((l) => l.key!))];
     const keys = new Set(all.filter((k) => all.some((x) => !mayBeOne(k, x))));
     if (keys.size < 2) continue;
-    for (const l of known) out.set(l.caption, `The label “${t}” is used for ${keys.size} different structures.`);
+    // (an ion drawn alone and a salt that holds it are one of the structures counted)
+    const count = Math.max(2, all.filter((k) => k.includes(ION_JOIN) || !all.some((x) => x !== k && mayBeOne(k, x))).length);
+    for (const l of known) out.set(l.caption, `The label “${t}” is used for ${count} different structures.`);
   }
   return out;
 }
@@ -449,7 +458,7 @@ export function wholeKey(doc: Doc, keys: ReadonlyMap<number, string>, atoms: Ite
     parts.push(k);
     for (const x of doc.fragmentOf(a)) seen.add(x);
   }
-  return parts.length ? parts.sort().join(ION_JOIN) : undefined;
+  return parts.length ? joinKeys(parts) : undefined;
 }
 
 /** The number in a compound label (2 in "2", "2a" or "(±)-2"), if it has one. */

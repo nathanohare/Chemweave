@@ -70,5 +70,6 @@ export function chargedBridge(doc: Doc, a: Atom): boolean {
   const text = a.label.trim(), typed = /^(?:N2|O2)2?[+−-]$/.test(text);
   if (!typed && !(a.charge && diatomicOrder(text)) || NICKNAMES[text]) return false;
   const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
-  return bonds.length === 2 && !bonds.some(outsideValence);
+  // (a dative bond to a metal is one of the two: drawn plain, the bond says no more of where the charge is)
+  return bonds.length === 2 && !bonds.some((b) => outsideValence(b) && !(b.display === 'dative' && otherIsMetal(doc, b, a.id)));
 }
