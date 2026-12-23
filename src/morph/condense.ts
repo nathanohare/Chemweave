@@ -5,10 +5,13 @@
 // atom for atom, and the atoms then pair the same way however they are drawn or numbered.
 
 import type { MScene } from './scene';
+import { linearSumAssignment } from './assign';
 import { motion, type NodeMap } from './match';
 
 /** Partial pairings tried on one step, at most (the pairing by position is then kept). */
 const BUDGET = 50_000;
+/** And on finding the molecules drawn on both sides. */
+const SAME_BUDGET = 200_000;
 /** Ways of pairing a symmetric molecule that are compared, at most. */
 const WAYS = 200;
 
@@ -89,26 +92,32 @@ function otherOrders(A: Graph, B: Graph, m: NodeMap, as: Keys): number {
   return n;
 }
 
-/** The ways of pairing two whole molecules that are the same one: atoms, bonds and the bond orders added up (a benzene ring may be drawn either way). */
-function sameMolecule(A: Graph, B: Graph, f: Keys, g: Keys, spend: () => boolean): NodeMap[] {
-  return f.size === g.size && kinds(A, f) === kinds(B, g) && A.orders(f) === B.orders(g) ? isomorphisms(A, B, f, g, [], [], spend) : [];
-}
-
 /**
- * Tells of a molecule of A whether it stands by: it is drawn after the step at least as many times as before it. Such a
- * one takes part only when no other can (an excess of a reagent, drawn on both sides).
+ * The molecules of A that B has too, the same by their atoms, bonds and bond orders added up (a benzene ring may be
+ * drawn either way), worked out once for a step and within a budget of their own: many of them would use up the step's.
  */
-function standsBy(A: Graph, B: Graph, spend: () => boolean): (f: Keys) => boolean {
-  const known = new Map<Keys, boolean>();
-  return (f) => {
-    let is = known.get(f);
-    if (is === undefined) {
-      const after = [...B.frags.values()].filter((g) => sameMolecule(A, B, f, g, spend).length);
-      is = after.length > 0 && [...A.frags.values()].filter((x) => sameMolecule(A, B, x, after[0], spend).length).length <= after.length;
-      known.set(f, is);
-    }
-    return is;
-  };
+class Same {
+  private spent = 0;
+  private readonly known = new Map<Keys, Map<Keys, NodeMap[]>>();
+  constructor(private readonly A: Graph, private readonly B: Graph) {}
+  /** The ways of pairing molecule `f` of A with molecule `g` of B, none when they aren't the same. */
+  ways(f: Keys, g: Keys): NodeMap[] {
+    const { A, B } = this;
+    let of = this.known.get(f);
+    if (!of) this.known.set(f, of = new Map());
+    let ways = of.get(g);
+    if (!ways) of.set(g, ways = f.size === g.size && A.orders(f) === B.orders(g) && kinds(A, f) === kinds(B, g) ? isomorphisms(A, B, f, g, [], [], () => ++this.spent <= SAME_BUDGET) : []);
+    return ways;
+  }
+  /** How many molecules of A are the same as `g` of B, less how many of B are. */
+  private more(g: Keys): number {
+    const mine = [...this.A.frags.values()].filter((f) => this.ways(f, g).length);
+    return mine.length - (mine.length ? [...this.B.frags.values()].filter((x) => this.ways(mine[0], x).length).length : 0);
+  }
+  /** Is this molecule of B there from the start, no more often after the step than before it? */
+  thereBefore(g: Keys): boolean { return [...this.A.frags.values()].some((f) => this.ways(f, g).length) && this.more(g) >= 0; }
+  /** Does this molecule of A stand by: is it drawn after the step at least as many times as before? Such a one takes part only when no other can (an excess of a reagent, drawn on both sides). */
+  standsBy(f: Keys): boolean { const g = [...this.B.frags.values()].find((x) => this.ways(f, x).length); return !!g && this.more(g) <= 0; }
 }
 
 /**
@@ -141,13 +150,12 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
   }
   if (!leaving.length) return null;
   const isAcid = (frag: Keys) => [...frag].some((c) => A.z(c) === '6' && A.acyl(c) && A.nbr(c).some((o) => A.z(o) === '8' && A.order(c, o) === 1 && A.nbr(o).length === 1));
-  const before = new Set([...A.frags.values()].map((f) => kinds(A, f)));
-  const idle = standsBy(A, B, spend);
-  let best: [cost: number, m: NodeMap] | null = null;
+  const same = new Same(A, B);
+  let best: [cost: number, m: NodeMap, group: Keys, product: Keys] | null = null;
   for (const product of B.frags.values()) {
     const made = kinds(B, product);
     // (there from the start: not what this step makes)
-    if (before.has(made) && [...A.frags.values()].some((f) => sameMolecule(A, B, f, product, spend).length)) continue;
+    if (same.thereBefore(product)) continue;
     for (const c of product) for (const x of B.nbr(c)) {
       const tertiary = B.tertiary(c);
       if ((!B.acyl(c) && !tertiary) || B.order(c, x) !== 1 || !['7', '8', '16'].includes(B.z(x))) continue;
@@ -163,15 +171,15 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
           if (kinds(A, as) !== made) continue;
           for (const m of isomorphisms(A, B, as, product, [[g.centre, c]], [cut(c, x)], spend)) {
             // (a C=O stays a C=O: the drawing's own bond orders decide between ways that keep the atoms alike)
-            const cost = [g.frag, other].filter((f) => f.size && idle(f)).length * STANDS_BY + otherOrders(A, B, m, as) * 1e6 + motion(As, Bs, m);
-            if (!best || cost < best[0] - 1e-6) best = [cost, withLeaving(A, B, m, g.group, product, rest, spend)];
+            const cost = [g.frag, other].filter((f) => f.size && same.standsBy(f)).length * STANDS_BY + otherOrders(A, B, m, as) * 1e6 + motion(As, Bs, m);
+            if (!best || cost < best[0] - 1e-6) best = [cost, m, g.group, product];
           }
           if (spent > BUDGET) return null;
         }
       }
     }
   }
-  return best && best[1];
+  return best && withLeaving(A, B, same, best[1], best[2], best[3], rest);
 }
 
 /**
@@ -192,12 +200,12 @@ export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
     return A.z(c) === '6' && o.length === 1 && A.z(o[0]) === '8' && A.order(c, o[0]) === 2 && A.nbr(o[0]).length === 1 ? [{ c, o: o[0], frag }] : [];
   }));
   if (!carbonyls.length) return null;
-  const idle = standsBy(A, B, spend);
-  let best: [cost: number, m: NodeMap] | null = null;
+  const same = new Same(A, B);
+  let best: [cost: number, m: NodeMap, group: Keys, product: Keys] | null = null;
   for (const product of B.frags.values()) {
     const made = kinds(B, product);
     // (there from the start: dioxane beside the acetal made, which has its formula, is not, nor is a dioxole, which has its atoms)
-    if ([...A.frags.values()].some((f) => sameMolecule(A, B, f, product, spend).length)) continue;
+    if (same.thereBefore(product)) continue;
     for (const c of product) {
       const on = B.z(c) === '6' ? single(B, c) : [];
       if (on.length !== 2 || !on.every((x) => fromAlcohol(c, x))) continue;
@@ -210,43 +218,53 @@ export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
           const as = new Set([...stays, ...fs.flatMap((f) => [...f])]);
           if (kinds(A, as) !== made) continue;
           for (const m of isomorphisms(A, B, as, product, [[centre, c]], on.map((x) => cut(c, x)), spend)) {
-            const cost = [frag, ...fs].filter(idle).length * STANDS_BY + motion(As, Bs, m);
-            if (!best || cost < best[0] - 1e-6) best = [cost, withLeaving(A, B, m, new Set([o]), product, rest, spend)];
+            const cost = [frag, ...fs].filter((f) => same.standsBy(f)).length * STANDS_BY + otherOrders(A, B, m, as) * 1e6 + motion(As, Bs, m);
+            if (!best || cost < best[0] - 1e-6) best = [cost, m, new Set([o]), product];
           }
           if (spent > BUDGET) return null;
         }
       }
     }
   }
-  return best && best[1];
+  return best && withLeaving(A, B, same, best[1], best[2], best[3], rest);
 }
 
-/** The pairing with the group that left going to the molecule it became, where one is drawn, and everything else as `rest` has it. */
-function withLeaving(A: Graph, B: Graph, m: NodeMap, group: Keys, product: Keys, rest: NodeMap, spend: () => boolean): NodeMap {
+/**
+ * The pairing with everything else added: each molecule that stood beside the reaction (an excess of the alcohol, a solvent)
+ * goes to the same one still there, the group that left to the molecule it became, where one is drawn, and what is left as
+ * `rest` has it.
+ */
+function withLeaving(A: Graph, B: Graph, same: Same, m: NodeMap, group: Keys, product: Keys, rest: NodeMap): NodeMap {
   const out: NodeMap = new Map(m), taken = new Set(m.values());
+  let spent = 0;
+  const spend = () => ++spent <= BUDGET;
   const put = (more: NodeMap) => { for (const [k, v] of more) if (!out.has(k) && !taken.has(v)) { out.set(k, v); taken.add(v); } };
-  for (const f of B.frags.values()) {
-    if (f === product || kinds(B, f) !== kinds(A, group)) continue;
+  const free = (f: Keys, g: Keys) => ![...f].some((k) => out.has(k) || group.has(k)) && ![...g].some((k) => taken.has(k));
+  // molecules alike are paired so that they move least together: those in a row stay in their order
+  const middle = (g: Graph, ks: Iterable<string>) => { const p = [...ks].map((k) => g.sc.nodes.get(k)!.p); return { x: p.reduce((a, q) => a + q.x, 0) / p.length, y: p.reduce((a, q) => a + q.y, 0) / p.length }; };
+  const a0 = middle(A, A.sc.nodes.keys()), b0 = middle(B, B.sc.nodes.keys());
+  for (const f of A.frags.values()) {
+    const gs = [...B.frags.values()].filter((g) => free(f, g) && same.ways(f, g).length);
+    const fs = gs.length ? [...A.frags.values()].filter((x) => free(x, gs[0]) && same.ways(x, gs[0]).length) : [];
+    if (!fs.length) continue;
+    const q = gs.map((g) => middle(B, g));
+    const [rows, cols] = linearSumAssignment(fs.map((x) => { const p = middle(A, x); return q.map((t) => (p.x - a0.x - t.x + b0.x) ** 2 + (p.y - a0.y - t.y + b0.y) ** 2); }));
+    rows.forEach((row, i) => {
+      // (of its own symmetric ways, the one that keeps its double bonds and shape)
+      let near: [number, NodeMap] | null = null;
+      for (const way of same.ways(fs[row], gs[cols[i]])) {
+        const cost = otherOrders(A, B, way, fs[row]) * 1e6 + motion(A.sc, B.sc, way);
+        if (!near || cost < near[0]) near = [cost, way];
+      }
+      if (near) put(near[1]);
+    });
+  }
+  // (a phenol's ring and a cyclohexanone have the same atoms: the one with the group's own bond orders first)
+  const became = [...B.frags.values()].filter((f) => f !== product && ![...f].some((k) => taken.has(k)) && kinds(B, f) === kinds(A, group));
+  for (const f of became.sort((x, y) => Math.abs(B.orders(x) - A.orders(group)) - Math.abs(B.orders(y) - A.orders(group)))) {
     const ways = isomorphisms(A, B, group, f, [], [], spend);
     if (ways.length) { put(ways[0]); break; }
   }
-  // (what stood beside the reaction, an excess of the alcohol say, goes to the same molecule still there, the
-  // nearest first, and of its own symmetric ways the one that keeps its double bonds)
-  const free = (f: Keys, g: Keys) => ![...f].some((k) => out.has(k)) && ![...g].some((k) => taken.has(k));
-  const middle = (g: Graph, ks: Iterable<string>) => { const p = [...ks].map((k) => g.sc.nodes.get(k)!.p); return { x: p.reduce((s, q) => s + q.x, 0) / p.length, y: p.reduce((s, q) => s + q.y, 0) / p.length }; };
-  const a0 = middle(A, A.sc.nodes.keys()), b0 = middle(B, B.sc.nodes.keys());
-  const apart = (f: Keys, g: Keys) => { const p = middle(A, f), q = middle(B, g); return Math.hypot(p.x - a0.x - q.x + b0.x, p.y - a0.y - q.y + b0.y); };
-  const pairs: [apart: number, f: Keys, g: Keys, way: NodeMap][] = [];
-  for (const f of A.frags.values()) for (const g of B.frags.values()) {
-    if (!free(f, g)) continue;
-    let near: [number, NodeMap] | null = null;
-    for (const way of sameMolecule(A, B, f, g, spend)) {
-      const cost = otherOrders(A, B, way, f) * 1e6 + motion(A.sc, B.sc, way);
-      if (!near || cost < near[0]) near = [cost, way];
-    }
-    if (near) pairs.push([apart(f, g), f, g, near[1]]);
-  }
-  for (const [, f, g, way] of pairs.sort((x, y) => x[0] - y[0])) if (free(f, g)) put(way);
   put(rest);
   // (and one drawn with other bond orders, which `rest` left)
   for (const f of A.frags.values()) {

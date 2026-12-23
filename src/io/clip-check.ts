@@ -15,7 +15,7 @@ import { hybridsOnPage, withoutHybrid } from '../chem/hybrid';
 import type { BorderLine, BorderSide, CellMargins, Atom, Bond, Caption, Arrow, Shape, Contents, TextRun, Pin, Frame, ParaStyle, StepRoles, StereoLabel, HighlightStyle, Attachment, TableCell, TableData, EnhancedStereo, MorphStep, PictureFx, BackgroundRemoval, Media, PictureLook, OrbitalTag, ShapeGlow, ShapeBevel, ShapeReflection, PicFill, ShapeMath, ArrowTextLook } from '../model';
 import { fileOrderShown, soundKept } from '../model';
 import { cleanStyle, STYLE_LIMITS, type StyleNumKey } from '../drawing-styles';
-import { ACS_1996, type DocStyle } from '../style';
+import { ACS_1996, MAP_LOOKS, mapBoxStyle, type DocStyle } from '../style';
 import { emptyTable } from '../table';
 import { MAX_PLACE } from './far-places';
 import { MAX_OBJECT_ID } from './xml';
@@ -220,8 +220,8 @@ const chart = {
 const pick = [{ level: 0, value: '' }] satisfies Record<keyof CategoryPick[number], Spec>[];
 const source = { table: '', range: '' } satisfies Record<keyof Source, Spec>;
 // (a tile's place and size are in grid squares: across, no more than a grid has; down, far more than anyone scrolls)
-const GRID_COLS = 1000, GRID_ROWS = 100_000;
-const upTo = (most: number): Check => (v) => amount(v) && Math.abs(v as number) <= most;
+const GRID_COLS = 100, GRID_ROWS = 10_000;
+const upTo = (most: number): Check => (v) => amount(v) && (v as number) >= 0 && (v as number) <= most;
 const tileBase = { id: 0, x: upTo(GRID_COLS), y: upTo(GRID_ROWS), w: upTo(GRID_COLS), h: upTo(GRID_ROWS), title: '', fill: '' };
 const tiles = {
   chart: { ...tileBase, kind: str, chart, group: '', pick } satisfies Record<keyof ChartTile, Spec>,
@@ -355,8 +355,8 @@ export function soundStyle(style: Obj, fresh: Obj): Obj {
   for (const [k, v] of Object.entries(style)) {
     if (k === '__proto__') continue;
     if (!own(fresh, k)) {
-      const kept = STYLE_OPTIONS.has(k) ? (cleanStyle({ ...ACS_1996, [k]: v }) as Obj | null)?.[k] : v;
-      if (kept !== undefined && finite(kept, 0) && !(/Size$/.test(k) && !length(kept))) out[k] = kept;
+      const kept = k === 'mapLook' ? (MAP_LOOKS.some((l) => l.value === v) ? v : undefined) : k === 'mapBox' ? (obj(v) ? mapBoxStyle(v) : undefined) : STYLE_OPTIONS.has(k) ? (cleanStyle({ ...ACS_1996, [k]: v }) as Obj | null)?.[k] : v;
+      if (kept !== undefined && finite(kept, 0) && !(STYLE_OPTIONS.has(k) && /Size$/.test(k) && !length(kept))) out[k] = kept;
       continue;
     }
     const s = fresh[k];
@@ -506,6 +506,8 @@ export function soundShapeField(key: string, v: unknown): boolean {
   if (SHAPE_COLOURS.has(key) && !hexColour(v)) return false;
   if (!fits(v, (shape as Record<string, Spec>)[key], key, 0)) return false;
   if (HOLDS_COLOUR.has(key) && obj(v) && v.color !== undefined && !hexColour(v.color)) return false;
+  // (a pin, a frame, a table and an energy diagram each with what they can't be drawn without)
+  if (v !== undefined && !inner({ [key]: v }, 'shapes')) return false;
   const need = SHAPE_FX_NEEDS[key];
   return !need || (obj(v) && needs(v, need));
 }

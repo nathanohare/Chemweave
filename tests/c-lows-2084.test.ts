@@ -11,6 +11,7 @@ import { Doc, type Contents } from '../src/model';
 import { newDashboard, freeSpot, type Dashboard } from '../src/sheet/dashboard';
 import { newValidation } from '../src/sheet/validation';
 import { cardWidth, tileGap } from '../src/sheet/tile-sizes';
+import { tileBox } from '../src/io/xlsx-dashboard';
 import { ACS_1996 } from '../src/style';
 import { emptyTable } from '../src/table';
 import { Deck } from '../src/deck/deck';
@@ -79,8 +80,34 @@ describe('a molecule that stands by while an acetal or ester is made', () => {
     const ester = goes(['CC(=O)Cl', 'CO', 'C1CCCCC1', 'C1=CCCCC1'], ['CC(=O)OC', 'Cl', 'C1=CCCCC1', 'C1CCCCC1']);
     expect(ester.slice(2)).toEqual([[3], [2]]);
   });
-  it('goes to the nearest of several alike', () => {
+  it('keeps its place among several alike', () => {
     expect(goes(['CC=O', 'OCCO', 'CCO', 'CCO'], [PRODUCT, 'O', 'CCO', 'CCO']).slice(2)).toEqual([[2], [3]]);
+    // (two of a solvent, between the reactants and products or beside them, in every order of the drawing after the arrow)
+    const orders = (l: string[]): string[][] => (l.length < 2 ? [l] : l.flatMap((x, i) => (l.indexOf(x) < i ? [] : orders([...l.slice(0, i), ...l.slice(i + 1)]).map((o) => [x, ...o]))));
+    for (const to of orders(['CC(=O)OCc1ccccc1', 'Cl', 'C1CCOC1', 'C1CCOC1'])) for (const from of [['CC(=O)Cl', 'OCc1ccccc1', 'C1CCOC1', 'C1CCOC1'], ['C1CCOC1', 'CC(=O)Cl', 'C1CCOC1', 'OCc1ccccc1']]) {
+      const got = goes(from, to), mine = from.flatMap((s, i) => (s === 'C1CCOC1' ? [got[i]] : []));
+      expect(mine, `${from} ${to}`).toEqual(to.flatMap((s, i) => (s === 'C1CCOC1' ? [[i]] : [])));
+    }
+  });
+  it('is itself still beside a group that leaves with its atoms', () => {
+    // (acetaldehyde beside the ethanol that leaves, cyclohexanone beside a phenol, and water beside the water made)
+    expect(goes(['CC(=O)OCC', 'CN', 'CC=O'], ['CNC(C)=O', 'CC=O', 'CCO'])).toEqual([[0, 2], [0], [1]]);
+    expect(goes(['CC(=O)Oc1ccccc1', 'CN', 'O=C1CCCCC1'], ['CNC(C)=O', 'O=C1CCCCC1', 'Oc1ccccc1'])).toEqual([[0, 2], [0], [1]]);
+    expect(goes(['CC(C)=O', 'OCCO', 'O'], ['CC1(C)OCCO1', 'O'])[2]).toEqual([1]);
+  });
+  it('is not taken for the alcohol of an acetal', () => {
+    const got = goes(['CC=O', 'CC=O', 'CCO', 'CCO'], ['CC=O', 'CCOC(C)OCC', 'O']);
+    expect(got.slice(2)).toEqual([[1], [1]]);
+  });
+  it('may be the product, drawn there before', () => {
+    const got = goes(['CC(=O)Cl', 'CN', 'CC(=O)NC'], ['CC(=O)NC', 'CC(=O)NC', 'Cl']);
+    expect(got[0]).toContain(2);
+  });
+  it('is found among very many', () => {
+    const many = Array.from({ length: 30 }, () => 'c1ccccc1');
+    const got = goes(['CC(=O)Cl', 'OCc1ccccc1', ...many], ['CC(=O)OCc1ccccc1', 'Cl', ...many]);
+    expect(got.slice(0, 2)).toEqual([[0, 1], [0]]);
+    expect(got.slice(2)).toEqual(many.map((_, i) => [i + 2]));
   });
 });
 
@@ -98,6 +125,12 @@ describe('an ester that stands by while another is made', () => {
     expect(goes(['CC(=O)OC=C', 'OCc1ccccc1'], ['CC(=O)OCc1ccccc1', 'CC(=O)OC=C'])[0]).toContain(0);
   });
 });
+
+/** What a browser does with a dialog, which jsdom leaves out. */
+const DIALOG = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+DIALOG.show ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+DIALOG.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+DIALOG.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
 
 describe('Page Layout while a cell\'s rule refuses the typing', () => {
   it('says nothing about frozen panes, as the view stays', () => {
@@ -187,29 +220,51 @@ describe('a stored dashboard\'s sizes', () => {
     expect(soundDashboard(board({}))).toBe(true);
     // (the most the Dashboard panel lets anyone set: 24 columns)
     expect(soundDashboard(board({ cols: 24, rowH: 5000, gap: 900 }, { y: 400, h: 90 }))).toBe(true);
-    for (const [more, tile] of [[{ cols: 1e9 }, {}], [{}, { w: 1e9 }], [{}, { x: 1e9 }], [{}, { y: 1e9 }], [{}, { h: 1e9 }]]) expect(soundDashboard(board(more, tile)), JSON.stringify([more, tile])).toBe(false);
+    for (const [more, tile] of [[{ cols: 1e9 }, {}], [{}, { x: -5 }], [{}, { w: 1e9 }], [{}, { x: 1e9 }], [{}, { y: 1e9 }], [{}, { h: 1e9 }]]) expect(soundDashboard(board(more, tile)), JSON.stringify([more, tile])).toBe(false);
   });
   it('of rows and gaps too high for the page are shown at the most there is, and kept', () => {
     // (a row height typed by hand has no refusal: it opens again)
     expect([tileGap(1e9), tileGap(12), cardWidth(1e9)]).toEqual([500, 12, 800]);
-    const wide = board({ cols: 1000 }, { w: 1000 }) as Dashboard;
+    // (as Excel shows it: rows as high as here, and tiles with a width whatever the gap)
+    for (const more of [{ rowH: 1e7 }, { gap: 900, cols: 24 }, { cols: 100, gap: 500 }]) {
+      const d = board(more) as Dashboard, box = tileBox(d, d.tiles[0]);
+      expect(box.w).toBeGreaterThan(20);
+      expect(box.h).toBeLessThan(5000);
+    }
+    const wide = board({ cols: 100 }, { w: 100 }) as Dashboard;
     expect(freeSpot(wide, 4, 2)).toEqual({ x: 0, y: 2 });
   });
 });
 
 describe('a structure stored in an energy diagram', () => {
   // (energies made up)
-  const pasted = (edit: (drawn: Any) => void) => {
+  const drawing = () => {
     const doc = new Doc(), drawn = { atoms: [{ id: 1, x: 0, y: 0, z: 6, label: null, charge: 0, isotope: 0, just: 'auto' }, { id: 2, x: 14, y: 0, z: 8, label: null, charge: 0, isotope: 0, just: 'auto' }], bonds: [{ id: 3, a1: 1, a2: 2, order: 1, display: 'solid', dpos: 'auto' }], captions: [{ id: 4, x: 0, y: 20, runs: [{ text: 'A' }], justify: 'left' }], arrows: [], shapes: [] };
     const data = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 240, h: 160, paths: [{ name: '', color: '#000000', points: [{ label: 'SM', g: 0, drawn }, { label: 'TS', g: 12 }, { label: 'P', g: -5 }] }] } as unknown as EnergyData;
     doc.edit('Energy', () => { putEnergy(doc, plainMeasure(doc), data, { x: 80, y: 80 }); });
-    const raw = JSON.parse(JSON.stringify(doc.contents()));
+    return doc;
+  };
+  const pasted = (edit: (drawn: Any) => void) => {
+    const raw = JSON.parse(JSON.stringify(drawing().contents()));
     edit(raw.shapes.find((s: Any) => s.energy).energy.paths[0].points[0].drawn);
     return soundContents(raw);
   };
+  /** The energies of the diagram opened from a ChemDraw XML file. */
+  const opened = (edit: (drawn: Any) => void) => {
+    const xml = new DOMParser().parseFromString(writeCdxml(drawing()), 'application/xml');
+    const tags = Array.from(xml.getElementsByTagName('objecttag')).filter((t) => /drawn/.test(t.getAttribute('Value') ?? ''));
+    expect(tags).toHaveLength(1);
+    let v = JSON.parse(tags[0].getAttribute('Value')!);
+    const twice = typeof v === 'string';
+    if (twice) v = JSON.parse(v);
+    edit((v.energy ?? v.s?.energy).paths[0].points[0].drawn);
+    tags[0].setAttribute('Value', JSON.stringify(twice ? JSON.stringify(v) : v));
+    return [...readCdxml(new XMLSerializer().serializeToString(xml)).doc.shapes.values()].find((s) => s.energy)?.energy;
+  };
   it('is checked as a drawing is', () => {
     expect(pasted(() => {})).not.toBeNull();
-    for (const f of [(d) => { d.atoms[0].x = 'left'; }, (d) => { d.captions[0].runs = 'words'; }, (d) => { d.captions[0].runs = [{ text: 5 }]; }, (d) => { delete d.bonds[0].a2; }, (d) => { d.shapes = [{ id: 9, kind: 'bracket', x1: 0, y1: 0, x2: 5, y2: 5, repeat: 3 }]; }] as ((d: Any) => void)[]) expect(pasted(f), String(f)).toBeNull();
+    expect(opened(() => {})?.paths[0].points[0].drawn?.atoms).toHaveLength(2);
+    for (const f of [(d) => { d.atoms[0].x = 'left'; }, (d) => { d.captions[0].runs = 'words'; }, (d) => { d.captions[0].runs = [{ text: 5 }]; }, (d) => { delete d.bonds[0].a2; }, (d) => { d.shapes = [{ id: 9, kind: 'bracket', x1: 0, y1: 0, x2: 5, y2: 5, repeat: 3 }]; }] as ((d: Any) => void)[]) expect([pasted(f), opened(f)], String(f)).toEqual([null, undefined]);
   });
 });
 
@@ -217,7 +272,7 @@ describe('a stored drawing style\'s own settings', () => {
   it('are left out where they can\'t be used, and the rest is kept', () => {
     const good = { arrowTextSize: 8, arrowTextFont: 'Arial', resultsTextSize: 7, arrowHeadLength: 5, labelFace: 96, scheme: { textGap: 4, fit: true } };
     expect(soundStyle({ ...good }, { ...ACS_1996 } as Any)).toEqual(good);
-    for (const bad of [{ arrowTextSize: 0 }, { arrowTextSize: 1e-9 }, { arrowTextSize: 'big' }, { resultsTextSize: -3 }, { arrowTextFont: 5 }, { arrowHeadLength: 'long' }, { scheme: 'wide' }, { arrowTextSizeRatio: 50 }, { labelFace: '1' }]) expect(soundStyle({ bondLength: 14.4, ...bad }, { ...ACS_1996 } as Any), JSON.stringify(bad)).toEqual({ bondLength: 14.4 });
+    for (const bad of [{ arrowTextSize: 0 }, { arrowTextSize: 1e-9 }, { arrowTextSize: 'big' }, { resultsTextSize: -3 }, { arrowTextFont: 5 }, { arrowHeadLength: 'long' }, { scheme: 'wide' }, { arrowTextSizeRatio: 50 }, { labelFace: '1' }, { mapLook: 'purple' }, { mapBox: 'x' }]) expect(soundStyle({ bondLength: 14.4, ...bad }, { ...ACS_1996 } as Any), JSON.stringify(bad)).toEqual({ bondLength: 14.4 });
     // (one this version doesn't know is kept, as before)
     expect(soundStyle({ later: 5 }, { ...ACS_1996 } as Any)).toEqual({ later: 5 });
   });
