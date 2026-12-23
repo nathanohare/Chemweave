@@ -30,7 +30,7 @@ import { squareUp, tableFile, tableIds } from './tables';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, leadMarkerKept, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, markAdductTyped, partText, type FieldDef, type FieldEntry } from './fields';
-import { MAX_ADDED_CELLS, TOO_WIDE_TABLE, addedCells } from './tables';
+import { MAX_EDITED_CELLS, tableSize } from './tables';
 import { checkIds, type IdReport } from './compound-ids';
 import { NEW_PROJECT_PER_PAGE, defaultsJson, sectionDefaults, type SpectrumLayout } from './spectra';
 import { newProjectStyleLooks, SI_STYLES_FILE, styleLooksJson } from './si-styles';
@@ -1395,7 +1395,8 @@ export class SiProject {
       this.checkWritable();
       const current = await this.readTable(s, id);
       if (!current) throw new SiProjectError('This table is no longer in the project.');
-      if (addedCells(current) > MAX_ADDED_CELLS) throw new SiProjectError(`This table was changed in the project’s folder and now ${TOO_WIDE_TABLE}, so it can’t be saved over.`);
+      const checkSize = (t: Json): void => { if (tableSize(t) > MAX_EDITED_CELLS) throw new SiProjectError('This table was changed in the project’s folder and would now have more than 20,000 cells, so it can’t be saved over.'); };
+      checkSize(current);
       const next = { ...table };
       copyFloats(table, next);
       if (base) {
@@ -1403,9 +1404,9 @@ export class SiProject {
         // (squared up as the editor squares what it reads, so a file with short rows doesn't take back the editor's filled-in cells)
         const disk = cloneJson(current);
         squareUp(disk);
-        // (the editor's rows with the file's columns, or the other way round, can need too many too)
+        // (the editor's rows with the file's columns, or the other way round, can be too many too)
         const kept = (k: string): unknown => (same(table[k], base[k]) ? disk : table)[k];
-        if (addedCells({ rows: kept('rows') as Json['rows'], columns: kept('columns') as Json['columns'] }) > MAX_ADDED_CELLS) throw new SiProjectError(`This table was changed in the project’s folder and now ${TOO_WIDE_TABLE}, so it can’t be saved over.`);
+        checkSize({ rows: kept('rows') as Json['rows'], columns: kept('columns') as Json['columns'] });
         // (what its rows and columns are called goes with its rows)
         const isRowsKept = same(table.rows, base.rows);
         for (const k of new Set([...Object.keys(disk), ...Object.keys(table)])) {

@@ -136,32 +136,19 @@ export function squareUp(t: Json): void {
   if (cols.length > n) cols.length = n;
 }
 
-/** The most empty cells the short rows of the tables open on a page together are filled out with: each is a text box. */
-export const MAX_ADDED_CELLS = 20_000;
-/** The same for the tables of a compiled SI. */
-export const MAX_PRINTED_ADDED = 250_000;
-/** The most cells in the copies of tables a compiled SI shows more than once. */
-export const MAX_REPEATED_CELLS = 250_000;
-/** How many cells a table may have for each one its file holds before they count as added, so ordinary short rows never do. */
-const FREE_CELLS = 5;
-/** Said of a table that is not opened because of MAX_ADDED_CELLS. */
-export const TOO_WIDE_TABLE = 'would need too many empty cells to fill out its short rows';
+/** The most cells the tables open on one page together may have, the empty ones that fill out short rows counted: each is a text box. (Larger ones still print.) */
+export const MAX_EDITED_CELLS = 20_000;
+/** The same for the tables of a compiled SI, one shown twice counted twice. */
+export const MAX_PRINTED_CELLS = 500_000;
 
-/** The most cells a table opened for editing may have: each is a text box of its own. (A larger one still prints.) */
-export const MAX_EDITED_CELLS = 100_000;
-/** Whether the table may grow to so many rows and columns here (a table that is larger already may not grow at all). */
-export const mayGrowTo = (t: Json, rows: number, cols: number): boolean => Math.max(rowsOf(t).length, rows) * Math.max(colCount(t), cols) <= MAX_EDITED_CELLS;
-
-/** How many empty cells filling out a table's short rows adds, past the few its own cells make room for. */
-export function addedCells(t: Json): number {
-  const rows = rowsOf(t);
-  return Math.max(0, rows.length * colCount(t) - FREE_CELLS * rows.reduce((n, r) => n + r.length, 0));
-}
+/** How many cells a table has once its short rows are filled out (a row or column with none counts too). */
+export const tableSize = (t: Json): number => Math.max(1, rowsOf(t).length) * Math.max(1, colCount(t));
 
 /** A cell as an object (a plain string becomes {text}); null for a covered cell. */
 export function cellAt(t: Json, r: number, c: number): Json | null {
-  const row = rowsOf(t)[r];
-  if (!row) return null;
+  // (looked up on its own: this is asked for each cell in turn, and rowsOf goes through every row)
+  const row = Array.isArray(t.rows) ? (t.rows as unknown[])[r] : null;
+  if (!Array.isArray(row)) return null;
   const v = row[c];
   if (v === null || v === undefined) return null;
   if (typeof v === 'string') { row[c] = { text: v }; return row[c] as Json; }
