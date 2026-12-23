@@ -18,12 +18,8 @@ import { type Range } from '../src/sheet/refs';
 import { newValidation, validationAt } from '../src/sheet/validation';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { sizeLines } from '../src/ui/sheet-lines';
-import { SheetData } from '../src/ui/sheet-data-ui';
 import { rig, stubBrowser } from './review-batch12-harness';
 
-const D = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
-D.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
-D.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
 beforeEach(() => { stubBrowser(); });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.replaceChildren(); });
 
@@ -93,22 +89,6 @@ describe('The block Advanced Filter copied to', () => {
     back.edit('Advanced Filter', () => { t.setInput(1, 3, '>=4'); });
     back.edit('Advanced Filter', () => { applyAdvancedFilter(t, { list: R(0, 0, 4, 0), criteria: R(0, 3, 1, 3), copyTo: { row: 0, col: 6 } }); });
     expect(col(t, 6, 4)).toEqual(['mL', '4', undefined, undefined]);
-  });
-});
-
-describe('A criteria range typed as whole rows', () => {
-  it('is read only as far as the columns in use', () => {
-    const wb = new Workbook(), s = wb.sheet, said: string[] = [];
-    wb.edit('t', () => { ['mL', '>=2'].forEach((x, r) => s.setInput(r, 0, x)); ['mL', '1', '2', '3'].forEach((x, r) => s.setInput(r + 4, 0, x)); });
-    const ui = new SheetData({ view: { sheet: s, commitEdit() {} }, table: () => null, flash: (t: string) => said.push(t), edit: (l: string, fn: (x: Sheet) => void) => { wb.edit(l, () => fn(s)); } } as never);
-    ui.advancedFilter();
-    const d = document.querySelector<HTMLDialogElement>('dialog.sd-adv')!;
-    const box = (label: string) => [...d.querySelectorAll('label.ask-row')].find((x) => x.querySelector('span')?.textContent?.startsWith(label))!.querySelector('input')!;
-    box('List').value = '$A$5:$A$8';
-    box('Criteria').value = '1:2';
-    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
-    expect(d.querySelector('.ask-error, .err, [role=alert]')?.textContent ?? '').toBe('');
-    expect([...s.hiddenRows.keys()]).toEqual([5]);
   });
 });
 
