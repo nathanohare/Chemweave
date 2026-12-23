@@ -276,7 +276,7 @@ describe('Linux drops: which dropped files open by path, and one message for tho
 describe('SI project files: a save never removes another save\'s temporary file', () => {
   it('only temporary files left long ago are removed', () => {
     const si = rust('si_file.rs');
-    const pack = rustFn(si, 'pack_within');
+    const pack = rustFn(si, 'pack_once');
     // (not every ".<name>.saving-" file: one another save is writing now stays)
     expect(pack).not.toMatch(/for e in entries\.flatten\(\) \{\s*if e\.file_name\(\)\.to_string_lossy\(\)\.starts_with\(&prefix\) \{\s*let _ = std::fs::remove_file/);
     expect(pack).toMatch(/remove_stale_temps\(/);
@@ -287,7 +287,7 @@ describe('SI project files: a save never removes another save\'s temporary file'
 describe('SI project files: a project file saved inside its folder is never packed into a save', () => {
   it('leaves out the file being saved by where it really is, and every project file at the top of the folder', () => {
     const si = rust('si_file.rs');
-    expect(rustFn(si, 'pack_within')).toMatch(/leave_out\(files_of\(/);
+    expect(rustFn(si, 'pack_once')).toMatch(/let listed = files_of\([\s\S]*let files = leave_out\(listed, file\);/);
     const out = rustFn(si, 'leave_out');
     expect(out).toMatch(/canonicalize/);
     // (no ASCII-only name match first: a name differing in non-ASCII case, NFD or a short name is still found)

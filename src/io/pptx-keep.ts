@@ -325,6 +325,8 @@ interface FrameKept {
   rot: number | null;
   /** The text as read (`textSig`), to tell when a box that grows with its text must be fitted to it again. */
   t?: string;
+  /** What else its size depends on (`spacingSig`; left out in frames kept before it was, which are told by `t` alone). */
+  t2?: string;
   /** The text's columns and the space between them as read (left out in frames kept before they were). */
   cols?: number | null;
   colGap?: number | null;
@@ -350,6 +352,24 @@ export function textSig(c: Pick<Caption, 'runs' | 'paras'>): string {
   }
   const paras = (c.paras ?? []).map((p) => [p.line ?? null, p.linePt ?? null, p.spaceBefore ?? 0, p.spaceAfter ?? 0, p.indent ?? 0]);
   return JSON.stringify([parts.filter((x) => x[0] !== ''), paras]);
+}
+
+/**
+ * What else a text box's size depends on (beside `textSig`, whose form is fixed: files saved earlier
+ * hold it): its line spacing and columns, its text's capitals and letter spacing, and its paragraphs' lists and levels.
+ */
+export function spacingSig(c: Pick<Caption, 'runs' | 'paras' | 'lineSpacing' | 'lineHeight' | 'cols' | 'colGap'>): string {
+  const parts: [number, string][] = [];
+  for (const r of c.runs) {
+    const look = `${r.allCaps ? 'A' : r.smallCaps ? 'S' : ''}${r.spacing || ''}`;
+    const last = parts[parts.length - 1];
+    if (last && last[1] === look) last[0] += r.text.length;
+    else if (r.text) parts.push([r.text.length, look]);
+  }
+  // (text with none of these, however long, is the same as before)
+  const caps = parts.some((p) => p[1]) ? parts : [];
+  const paras = (c.paras ?? []).map((p) => [p.list ?? null, p.level ?? 0]);
+  return JSON.stringify([c.lineSpacing ?? null, c.lineHeight ?? null, c.cols ?? null, c.colGap ?? null, caps, paras.some((p) => p[0] || p[1]) ? paras : []]);
 }
 
 /** A bodyPr with the caption's columns (numCol, spcCol: 21.1.2.1.1) in place of those it had. */
@@ -400,7 +420,7 @@ export function keptFrame(sp: Element, c: Omit<Caption, 'id'>, t?: { sx: number;
   const rot = Math.round(Number(xf.getAttribute('rot') ?? 0)) || 0;
   const on = (a: string) => ['1', 'true'].includes(xf.getAttribute(a) ?? '');
   // (its bodyPr with a: too, so a box that grows with its text, a:spAutoFit, is still found to)
-  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null, ...(c.inBox ? { d: c.inBox.dy, in: inBoxSig(c.inBox) } : !c.ph && c.boxH !== undefined ? { d: inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, undefined, 18) } : {}) };
+  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), t2: spacingSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null, ...(c.inBox ? { d: c.inBox.dy, in: inBoxSig(c.inBox) } : !c.ph && c.boxH !== undefined ? { d: inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, undefined, 18) } : {}) };
   return JSON.stringify(k);
 }
 
@@ -492,7 +512,7 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   // (columns changed here: the kept bodyPr says so, its other settings as read)
   if (k.cols !== undefined && ((c.cols ?? null) !== k.cols || (c.colGap ?? null) !== (k.colGap ?? null))) k = { ...k, bp: withColumns(k.bp, c, emu) };
   const autoFit = /<a:spAutoFit\/>/.test(k.bp);
-  const refit = !!fit && autoFit && k.t !== undefined && k.t !== textSig(c);
+  const refit = !!fit && autoFit && ((k.t !== undefined && k.t !== textSig(c)) || (k.t2 !== undefined && k.t2 !== spacingSig(c)));
   if (!resized && !refit) return { xfrm, bodyPr: k.bp, dx, dy };
   const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(xfrm);
   if (!m) return { xfrm, bodyPr: k.bp, dx, dy };

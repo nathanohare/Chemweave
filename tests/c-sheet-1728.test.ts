@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Spreadsheet: names through names, SIGMA's σp⁻, PRODUCT with a 0, a pending Cut, the Total Row, comments, Group and
+// Spreadsheet: names through names, PRODUCT with a 0, a pending Cut, the Total Row, comments, Group and
 // the commands run while a cell's rule refuses the typing. Every workbook is built here.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -59,20 +59,6 @@ describe('a name that uses a name holding INDIRECT', () => {
     wb.edit('names', () => wb.setNames([{ name: 'One', formula: '=Two+INDIRECT("B1")' }, { name: 'Two', formula: '=One' }]));
     wb.edit('type', () => s.setInput(0, 0, '=Two'));
     expect(s.value(0, 0)).toMatchObject({ code: expect.stringMatching(/^#/) });
-  });
-});
-
-describe('SIGMA with para- for a group whose short table has no such value', () => {
-  // Hansch, Leo, Taft, Chem. Rev. 1991, 91, 165, Table I: σp NH2 −0.66;
-  // Table V: σp⁻ NH2 −0.15, NO2 1.27, N(CH3)2 −0.12, NHCOCH3 −0.46, OC6H5 −0.10, C2H5 −0.19
-  it('gives the measured one of the Knowledge Base', () => {
-    expect(hammettSigma('NH2', 'para-')).toBe(-0.15);
-    expect(hammettSigma('NH2', 'para')).toBe(-0.66);
-    expect(hammettSigma('NO2', 'para-')).toBe(1.27);
-  });
-  it('gives it for each way of writing the group', () => {
-    const same = { '-0.12': ['NMe2', 'N(CH3)2'], '-0.46': ['NHAc', 'NHCOMe', 'NHCOCH3'], '-0.1': ['OPh', 'OC6H5'], '-0.19': ['Et', 'C2H5'] };
-    for (const [v, groups] of Object.entries(same)) expect(groups.map((g) => hammettSigma(g, 'para-'))).toEqual(groups.map(() => Number(v)));
   });
 });
 

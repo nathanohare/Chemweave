@@ -1,5 +1,4 @@
 Fixed: Spreadsheet: a formula that uses a defined name which itself uses another name holding INDIRECT, OFFSET or another function that recalculates each time is now calculated after the cells it reads and follows them when they change, instead of keeping an old value; one that uses a name holding SUBTOTAL follows the filter.
-Fixed: Spreadsheet: SIGMA with "para-" gives the measured σp⁻ from the Knowledge Base where there is one, however the group is written: −0.15 for NH₂, −0.12 for NMe₂ and −0.46 for NHAc, not their σp.
 Fixed: Spreadsheet: PRODUCT is 0 when a 0 comes after a product too large to hold, as when the 0 comes first, instead of #NUM!.
 Fixed: Spreadsheet: a dashboard's KPI tile with a statistic this version doesn't have says "Unknown statistic" in its name and in its Show the list, instead of "undefined" and a blank list.
 Fixed: Spreadsheet: Clear Formats in a filtered list keeps the formatting of empty cells in the rows the filter hides, also with whole columns selected.

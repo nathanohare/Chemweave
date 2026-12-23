@@ -76,12 +76,12 @@ slides.push({ layout: 1, body: (s) => title(s, `${t2} ${lObj} ${inh} Title and C
 // 3 Title Only, placeholder moved and resized, own size and anchor
 const moved = add('Placeholder moved and resized on the slide', 'supported', '§20.1.7.6 xfrm on a placeholder', (v) => { const b = boxOf(shapeOf(v, moved)); return !!b && Math.abs(b[0] - 100) < 1 && Math.abs(b[1] - 300) < 1 && Math.abs(b[2] - 500) < 1 && Math.abs(b[3] - 80) < 1; });
 const phSz = add('Placeholder text size 20 pt on the slide', 'supported', '§21.1.2.3.9 rPr@sz in a placeholder', (v) => at(rPrOf(v, phSz) ?? null, 'sz') === '2000');
-const phAnchor = add('Placeholder bottom anchor on the slide (own bodyPr)', 'loss', '§21.1.2.1.1 bodyPr@anchor on a placeholder', (v) => at(bodyPrOf(v, phAnchor) ?? null, 'anchor') === 'b', 'pptx-read.ts or pptx-write.ts, not traced to a line: placeholder bodyPr rewritten');
+const phAnchor = add('Placeholder bottom anchor on the slide (own bodyPr)', 'kept', '§21.1.2.1.1 bodyPr@anchor on a placeholder', (v) => at(bodyPrOf(v, phAnchor) ?? null, 'anchor') === 'b');
 slides.push({ layout: 2, body: (s) => ph(s.id(), 'Title 1', 'type="title"', [100, 300, 500, 80], txBody(para(r(`${moved} ${phSz} ${phAnchor} moved title`, 'sz="2000"')), '<a:bodyPr anchor="b"/>')) });
 
 // 4 Section Header
-const sec = add('Section Header layout (type secHead)', 'loss', '§19.7.15 ST_SlideLayoutType secHead; Home ▸ Layout ▸ Section Header', (v) => at(layoutOf(v, sec) ?? null, 'type') === 'secHead', 'pptx-read.ts or pptx-write.ts, not traced to a line: other layout types become custom LayoutDefs');
-const secName = add('Section Header layout keeps its name', 'loss', '§19.3.1.39 cSld@name', (v) => at(kid(layoutOf(v, secName), 'p:cSld') ?? null, 'name') === 'Section Header', 'pptx-read.ts:1052 layoutId (secHead mapped to the Title Slide layout)');
+const sec = add('Section Header layout (type secHead)', 'kept', '§19.7.15 ST_SlideLayoutType secHead; Home ▸ Layout ▸ Section Header', (v) => at(layoutOf(v, sec) ?? null, 'type') === 'secHead');
+const secName = add('Section Header layout keeps its name', 'kept', '§19.3.1.39 cSld@name', (v) => at(kid(layoutOf(v, secName), 'p:cSld') ?? null, 'name') === 'Section Header');
 slides.push({ layout: 4, body: (s) => title(s, `${sec} ${secName} Section Header`) + ph(s.id(), 'Text Placeholder 2', 'type="body" idx="1"', null, txBody(para(r('section header text')), '<a:bodyPr/>')) });
 
 // 5 Two Content
@@ -155,7 +155,7 @@ const fmt = add('Theme effect style with shadow (format scheme)', 'kept', '§20.
 const size = add('Slide size A4 Paper', 'supported', '§19.2.1.39 sldSz; Design ▸ Slide Size ▸ Custom Slide Size', (v) => at(kid(pres(v), 'p:sldSz') ?? null, 'cx') === '10692000' && at(kid(pres(v), 'p:sldSz') ?? null, 'cy') === '7560000', 'pptx-read.ts:376');
 const sizeType = add('Slide size type A4', 'supported', '§19.7.20 ST_SlideSizeType A4', (v) => at(kid(pres(v), 'p:sldSz') ?? null, 'type') === 'A4', 'deck.ts:54 SLIDE_SIZE_TYPES');
 const notesSz = add('Notes page size Letter', 'loss', '§19.2.1.22 notesSz; Slide Size ▸ Notes, Handouts & Outline', (v) => at(kid(pres(v), 'p:notesSz') ?? null, 'cx') === '7772400', 'pptx-read.ts or pptx-write.ts, not traced to a line: notesSz rewritten');
-const first = add('Number slides from 5', 'loss', '§19.2.1.26 presentation@firstSlideNum; Slide Size ▸ Number slides from', (v) => at(pres(v) ?? null, 'firstSlideNum') === '5', 'not read');
+const first = add('Number slides from 5', 'supported', '§19.2.1.26 presentation@firstSlideNum; Slide Size ▸ Number slides from', (v) => at(pres(v) ?? null, 'firstSlideNum') === '5', 'pptx-read.ts, Deck.firstNumber');
 const secs = add('Sections with names', 'supported', 'p14:sectionLst (PowerPoint 2010); Home ▸ Section ▸ Add Section', (v) => { const n = Array.from(pres(v)?.getElementsByTagNameNS(NS.p14, 'section') ?? []).map((x) => at(x, 'name') ?? ''); return n.some((x) => x.includes(secs)) && n.some((x) => x.includes('Backgrounds')); }, 'pptx-read.ts:3222 readSections');
 const secMem = add('Section membership: Backgrounds section starts at the hidden slide', 'supported', 'p14:section sldIdLst', (v) => {
   const s = Array.from(pres(v)?.getElementsByTagNameNS(NS.p14, 'section') ?? []).find((x) => (at(x, 'name') ?? '').includes('Backgrounds'));

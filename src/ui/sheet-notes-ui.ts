@@ -227,8 +227,8 @@ export class SheetNotes {
       reply: (text) => {
         const add = () => change('Reply', (n) => ({ ...n, replies: [...(n.replies ?? []), { ...now(), text }] }));
         // (at once when there is a name: the tab may be about to be left or closed)
-        if (reviewAuthor()) add();
-        else void this.host.askName().then((ok) => { if (ok) add(); });
+        if (reviewAuthor()) { add(); return true; }
+        return this.host.askName().then((ok) => { if (ok) add(); return ok; });
       },
       // (the ids the file gave the replies and their people go with the reply, so the ones after it keep their own)
       removeReply: (i) => change('Delete Reply', (n) => {

@@ -182,7 +182,7 @@ export function hrmsSentence(p: SiProject, c: SiCompound, facts: MolFacts | null
 }
 
 // (one digit at a time inside the repeat: "\d+" there let a long run of digits split many ways, which is slow on a bad piece)
-const FORMULA_PIECE = /^(\d+(?:\.\d+)?)?((?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?|\d)+)$/;
+const FORMULA_PIECE = /^(\d+(?:\.\d+)?)?((?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?|\d)*)$/;
 
 /** A typed formula, maybe a solvate ("C12H15NO·0.25H2O"): only atom counts subscripted; anything else as typed. */
 export function typedFormulaRuns(t: string): Run[] {
@@ -190,6 +190,8 @@ export function typedFormulaRuns(t: string): Run[] {
   const out: Run[] = [];
   for (let i = 0; i < pieces.length; i++) {
     if (i % 2) { out.push(R(pieces[i])); continue; }
+    // (a number alone, "H1·3", is no formula: that piece is as typed)
+    if (/^\d+(?:\.\d+)?$/.test(pieces[i])) { out.push(R(pieces[i])); continue; }
     const m = FORMULA_PIECE.exec(pieces[i]);
     if (!m) return [R(t.trim())];
     if (m[1]) out.push(R(m[1]));

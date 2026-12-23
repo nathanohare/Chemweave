@@ -5,6 +5,9 @@
 
 import { arialWidth } from '../text-metrics';
 import { turnedCorners } from '../geom';
+import { colorChannels } from './css-color';
+import type { LeftOutPicture } from './left-out';
+import { pushAll } from '../io/min-max';
 
 export type Seg =
   | { k: 'M'; x: number; y: number }
@@ -12,7 +15,7 @@ export type Seg =
   | { k: 'C'; x1: number; y1: number; x2: number; y2: number; x: number; y: number }
   | { k: 'Z' };
 
-export interface StrokeStyle { color: string; width: number; cap: CanvasLineCap; join: CanvasLineJoin }
+export interface StrokeStyle { color: string; width: number; cap: CanvasLineCap; join: CanvasLineJoin; /** How far a mitered corner's point may reach before it is cut off flat, in half line widths (a canvas's miterLimit; 10 when left out). */ miter?: number }
 
 /**
  * A rectangle that cuts off what is drawn outside it (what a canvas's clip() to a rectangle does,
@@ -38,7 +41,7 @@ export interface ImageItem {
 }
 
 export type Item =
-  | { kind: 'path'; segs: Seg[]; fill?: string; stroke?: StrokeStyle; clip?: ClipBox; /** Drawn as a line of the drawing (a bond, an arrow, a charge's sign), whether stroked or filled: a wedge is a fill, but never a background. */ ink?: boolean }
+  | { kind: 'path'; segs: Seg[]; fill?: string; stroke?: StrokeStyle; clip?: ClipBox; /** Drawn as a line of the drawing (a bond, an arrow, a charge's sign), whether stroked or filled: a wedge is a fill, but never a background. */ ink?: boolean; /** One of the pieces a gradient or a soft edge is painted as: thin, and one shape with the others. */ band?: boolean }
   | { kind: 'text'; clip?: ClipBox; /** Drawn right to left (the canvas's direction): a PDF puts its letters in the order they are seen. */ rtl?: boolean; /** Outlined letters, not filled (strokeText): the outline's width; `color` its colour. */ stroke?: number; text: string; x: number; y: number; size: number; family: string; bold: boolean; italic: boolean; color: string; widths: number[]; /** Turned anticlockwise, in degrees (90: reads upwards). */ angle?: number }
   | ImageItem;
 
@@ -166,6 +169,7 @@ interface State {
   lineWidth: number;
   lineCap: CanvasLineCap;
   lineJoin: CanvasLineJoin;
+  miterLimit: number;
   font: string;
   dash: number[];
   /** How opaque what is drawn is (globalAlpha), 1 to 0; folded into the colours as they are recorded. */
@@ -194,8 +198,10 @@ export class VectorContext {
   constructor(private charWidth: CharWidth | null = null, private advances: ((text: string, size: number, family: string, bold: boolean, italic: boolean) => number[] | null) | null = null) {}
   /** What is drawn now is ink (see Item): set by the renderer round bonds, arrows and symbols. */
   ink = false;
+  /** What is drawn now is a piece of a gradient or a soft edge (see Item). */
+  band = false;
   private path = new VecPath();
-  private st: State = { fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter', font: '10px Arial', dash: [], alpha: 1, m: null };
+  private st: State = { fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter', miterLimit: 10, font: '10px Arial', dash: [], alpha: 1, m: null };
   private stack: State[] = [];
   textBaseline: CanvasTextBaseline = 'alphabetic';
   imageSmoothingEnabled = true;
@@ -210,6 +216,9 @@ export class VectorContext {
   set lineCap(v: CanvasLineCap) { this.st.lineCap = v; }
   get lineJoin(): CanvasLineJoin { return this.st.lineJoin; }
   set lineJoin(v: CanvasLineJoin) { this.st.lineJoin = v; }
+  get miterLimit(): number { return this.st.miterLimit; }
+  // (a canvas keeps the limit it has when given one that is no number above 0)
+  set miterLimit(v: number) { if (Number.isFinite(v) && v > 0) this.st.miterLimit = v; }
   get globalAlpha(): number { return this.st.alpha; }
   set globalAlpha(v: number) { if (Number.isFinite(v) && v >= 0 && v <= 1) this.st.alpha = v; }
   get font(): string { return this.st.font; }
@@ -267,6 +276,21 @@ export class VectorContext {
     this.st.clip = { x1, y1, x2: Math.max(x1, Math.min(c.x2, box.x2)), y2: Math.max(y1, Math.min(c.y2, box.y2)) };
   }
 
+  /**
+   * Cuts what was drawn from item `from` on down to the current path, a rounded rectangle (a chart
+   * with rounded corners), its shapes and lines cut themselves, as clip() has no round corners. False,
+   * with those items taken back out, when a letter or picture among them reaches past it, which can't
+   * be cut (or when it is drawn mirrored).
+   */
+  cutRound(from: number): boolean {
+    const m = this.st.m;
+    const edge = flatten(this.moved(this.path.segs))[0]?.pts;
+    const cut = edge && !(m && m[0] * m[3] - m[1] * m[2] < 0) ? cutToRound(this.items.slice(from), edge) : null;
+    this.items.length = from;
+    if (cut) for (const it of cut) this.items.push(it);
+    return !!cut;
+  }
+
   /** An item drawn now, cut off by the clip rectangle there is. */
   private put(it: Item): void {
     const a = this.st.alpha;
@@ -283,6 +307,7 @@ export class VectorContext {
       else if (it.kind === 'text') it = { ...it, color: see(it.color) };
     }
     if (this.ink && it.kind === 'path') it = { ...it, ink: true };
+    if (this.band && it.kind === 'path') it = { ...it, band: true };
     this.items.push(this.st.clip ? { ...it, clip: this.st.clip } : it);
   }
 
@@ -306,7 +331,7 @@ export class VectorContext {
   stroke(p?: VecPath | Path2D): void {
     const segs = ((p as VecPath | undefined) ?? this.path).segs;
     if (!segs.length) return;
-    const stroke: StrokeStyle = { color: this.st.strokeStyle, width: this.st.lineWidth * this.stretch().both, cap: this.st.lineCap, join: this.st.lineJoin };
+    const stroke: StrokeStyle = { color: this.st.strokeStyle, width: this.st.lineWidth * this.stretch().both, cap: this.st.lineCap, join: this.st.lineJoin, ...(this.st.miterLimit !== 10 ? { miter: this.st.miterLimit } : {}) };
     this.put({ kind: 'path', segs: this.moved(this.st.dash.length ? dashed(segs, this.st.dash) : segs), stroke });
   }
 
@@ -364,6 +389,8 @@ export class VectorContext {
 
   /** Pictures left out because their effects hide part of them and couldn't be worked in (Renderer.drawPicture). */
   missed = 0;
+  /** Which those are, and where on the page (LeftOutPictures). */
+  missedAt: LeftOutPicture[] = [];
 
   /** A picture on the drawing (see Renderer.drawPicture). */
   picture(s: { src?: string; x1: number; y1: number; x2: number; y2: number; crop?: ImageItem['crop']; px?: ImageItem['px'] }, radius = 0): void {
@@ -378,6 +405,69 @@ export class VectorContext {
     const rot = m ? Math.atan2(mirrored ? -m[1] : m[1], mirrored ? -m[0] : m[0]) / (Math.PI / 180) : 0;
     this.put({ kind: 'image', src: s.src, x: mid.x - w / 2, y: mid.y - h / 2, w, h, crop: s.crop, px: s.px, ...(radius > 0 ? { radius: radius * k.both } : {}), ...(Math.abs(rot) > 1e-9 ? { rot } : {}), ...(mirrored ? { flipH: true } : {}) });
   }
+}
+
+/**
+ * Items cut to what is inside `edge`, a convex outline (its last point may repeat the first): fills
+ * cut as areas, lines where they cross it. Null when a letter or a picture reaches outside it.
+ */
+export function cutToRound(items: Item[], edge: { x: number; y: number }[]): Item[] | null {
+  type P = { x: number; y: number };
+  // each side of the outline, with how far inside it a point is (positive inside, whichever way round the outline goes)
+  let area = 0;
+  for (let i = 0; i < edge.length; i++) { const p = edge[i], q = edge[(i + 1) % edge.length]; area += p.x * q.y - q.x * p.y; }
+  const turn = Math.sign(area);
+  if (!turn) return null;
+  const sides: ((p: P) => number)[] = [];
+  edge.forEach((p, i) => {
+    const q = edge[(i + 1) % edge.length], l = Math.hypot(q.x - p.x, q.y - p.y);
+    if (l > 1e-9) sides.push((v) => (turn * ((q.x - p.x) * (v.y - p.y) - (q.y - p.y) * (v.x - p.x))) / l);
+  });
+  const mid = (p: P, q: P, a: number, b: number): P => { const t = a / (a - b); return { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t }; };
+  const inside = (ps: P[]) => ps.every((p) => sides.every((far) => far(p) >= -1e-6));
+  const out: Item[] = [];
+  for (const it of items) {
+    if (it.kind !== 'path') {
+      const b = itemBounds([it]);
+      if (b && !inside([{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }, { x: b.x1, y: b.y2 }])) return null;
+      out.push(it);
+      continue;
+    }
+    // (nothing to cut: kept as it is, curves and all; a curve lies within its control points)
+    if (inside(it.segs.flatMap((s): P[] => (s.k === 'Z' ? [] : s.k === 'C' ? [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }, s] : [s])))) { out.push(it); continue; }
+    const segs: Seg[] = [];
+    for (const { pts } of flatten(it.segs)) {
+      if (it.stroke) {
+        let last: P | null = null;
+        for (let i = 1; i < pts.length; i++) {
+          let p = pts[i - 1], q = pts[i], gone = false;
+          for (const far of sides) {
+            const a = far(p), b = far(q);
+            if (a < 0 && b < 0) { gone = true; break; }
+            if (a < 0) p = mid(p, q, a, b); else if (b < 0) q = mid(p, q, a, b);
+          }
+          if (gone) { last = null; continue; }
+          if (!last || Math.hypot(last.x - p.x, last.y - p.y) > 1e-6) segs.push({ k: 'M', x: p.x, y: p.y });
+          segs.push({ k: 'L', x: q.x, y: q.y });
+          last = q;
+        }
+      } else {
+        let poly: P[] = pts;
+        for (const far of sides) {
+          const next: P[] = [];
+          poly.forEach((q, i) => {
+            const p = poly[(i || poly.length) - 1], a = far(p), b = far(q);
+            if ((a < 0) !== (b < 0)) next.push(mid(p, q, a, b));
+            if (b >= 0) next.push(q);
+          });
+          poly = next;
+        }
+        if (poly.length > 2) pushAll(segs, [...poly.map((p, i): Seg => ({ k: i ? 'L' : 'M', x: p.x, y: p.y })), { k: 'Z' }]);
+      }
+    }
+    if (segs.length) out.push({ ...it, segs });
+  }
+  return out;
 }
 
 /** The rectangle a path traces (one shape of straight lines along the axes), or null when it traces anything else. */
@@ -407,34 +497,21 @@ export function rectOf(segs: Seg[]): ClipBox | null {
 
 /** "italic bold 7.5px Arial, 'Liberation Sans', sans-serif" → its parts. */
 export function parseFont(font: string): { size: number; family: string; bold: boolean; italic: boolean } {
-  const m = /([\d.]+)px\s+(.*)$/.exec(font);
+  const m = /([\d.]+)px\s+(.*)/.exec(font);
   const size = m ? Number(m[1]) : 10;
   const family = (m?.[2] ?? 'Arial').split(',')[0].trim().replace(/^['"]|['"]$/g, '') || 'Arial';
   return { size, family, bold: /\bbold\b|\b[6-9]00\b/.test(font), italic: /\bitalic\b|\boblique\b/.test(font) };
 }
 
-/** Colour as red, green, blue (0–255) and opacity (0–1); null for a colour written in a way not read here (gray, hsl()…). */
+/**
+ * Colour as red, green, blue (0–255) and opacity (0–1), read as CSS Color 4 writes one
+ * (css-color.ts colorChannels: #rgb to #rrggbbaa, CSS's color names, transparent, rgb() and
+ * hsl()); null for anything else, such as an rgb() with its parts written in a way CSS doesn't
+ * take, or a color that depends on where it is (currentcolor).
+ */
 export function readColor(c: string): { r: number; g: number; b: number; a: number } | null {
-  const s = c.trim().toLowerCase();
-  const named: Record<string, string> = { black: '#000000', white: '#ffffff', red: '#ff0000', blue: '#0000ff', transparent: '#00000000' };
-  const h = named[s] ?? s;
-  if (/^#[0-9a-f]{3,4}$/.test(h)) {
-    const v = [...h.slice(1)].map((x) => parseInt(x + x, 16));
-    return { r: v[0], g: v[1], b: v[2], a: v.length > 3 ? v[3] / 255 : 1 };
-  }
-  if (/^#[0-9a-f]{6}([0-9a-f]{2})?$/.test(h)) {
-    const v = [1, 3, 5, 7].map((i) => parseInt(h.slice(i, i + 2) || 'ff', 16));
-    return { r: v[0], g: v[1], b: v[2], a: v[3] / 255 };
-  }
-  const m = /^rgba?\(([^)]+)\)$/.exec(h);
-  if (m) {
-    const v = m[1].split(/[\s,/]+/).filter(Boolean);
-    // (an opacity may be a percentage; red, green and blue as percentages are not read)
-    const num = (t: string | undefined, d: number): number => (t === undefined ? d : t.endsWith('%') ? Number(t.slice(0, -1)) / 100 : Number(t));
-    const out = { r: v[0]?.endsWith('%') ? NaN : num(v[0], 0), g: v[1]?.endsWith('%') ? NaN : num(v[1], 0), b: v[2]?.endsWith('%') ? NaN : num(v[2], 0), a: num(v[3], 1) };
-    return Object.values(out).every(Number.isFinite) ? out : null;
-  }
-  return null;
+  const k = typeof c === 'string' ? colorChannels(c) : null;
+  return k ? { r: k[0], g: k[1], b: k[2], a: k[3] } : null;
 }
 
 /** Colour as red, green, blue (0–255) and opacity (0–1). Unknown colours are black. */
@@ -549,6 +626,51 @@ export function itemBounds(items: Item[]): { x1: number; y1: number; x2: number;
     }
   }
   return x1 === Infinity ? null : { x1, y1, x2, y2 };
+}
+
+/**
+ * `box` (what a picture shows) made bigger where a mitered corner's point reaches past it: itemBounds counts a line half
+ * its width around its points, and a sharp corner's point goes up to its limit times as far. The point is
+ * (width / 2) / sin(angle / 2) from the corner, or cut off flat when that is past the limit (SVG 1.1, 11.4). The box
+ * is given back as it was when every point is inside it already, as it is in an ordinary drawing.
+ */
+export function mitersInside<B extends { x1: number; y1: number; x2: number; y2: number }>(items: readonly Item[], box: B): B {
+  let { x1, y1, x2, y2 } = box;
+  for (const it of items) {
+    if (it.kind !== 'path' || it.stroke?.join !== 'miter') continue;
+    const half = it.stroke.width / 2, limit = Math.max(1, it.stroke.miter ?? 10), cut = it.clip;
+    /** The corner at (x, y) of a line arriving in direction `a` and leaving in direction `b`. */
+    const corner = (x: number, y: number, a: Way | null, b: Way | null) => {
+      if (!a || !b) return;
+      // (the angle between the sides: the first turned round, and the second; its half's sine from their cosine)
+      const sin = Math.sqrt(Math.max(0, (1 + a.x * b.x + a.y * b.y) / 2));
+      const ox = a.x - b.x, oy = a.y - b.y, l = Math.hypot(ox, oy);
+      if (!(sin * limit >= 1) || l < 1e-9) return;
+      let px = x + (ox / l) * (half / sin), py = y + (oy / l) * (half / sin);
+      if (cut) { px = Math.min(cut.x2, Math.max(cut.x1, px)); py = Math.min(cut.y2, Math.max(cut.y1, py)); }
+      if (px < x1) x1 = px; if (py < y1) y1 = py; if (px > x2) x2 = px; if (py > y2) y2 = py;
+    };
+    // (where the line stands, how it arrived there, and how the line it is part of set out from its start)
+    let x = 0, y = 0, sx = 0, sy = 0, came: Way | null = null, first: Way | null = null;
+    for (const s of it.segs) {
+      if (s.k === 'M') { x = sx = s.x; y = sy = s.y; came = first = null; continue; }
+      const to = s.k === 'Z' ? { x: sx, y: sy } : s;
+      // (a curve leaves towards its first control point and arrives from its last, or the next one along where they are the same)
+      const leaves = s.k === 'C' ? way(x, y, s.x1, s.y1) ?? way(x, y, s.x2, s.y2) ?? way(x, y, s.x, s.y) : way(x, y, to.x, to.y);
+      const arrives = s.k === 'C' ? way(s.x2, s.y2, s.x, s.y) ?? way(s.x1, s.y1, s.x, s.y) ?? way(x, y, s.x, s.y) : leaves;
+      // (a piece of no length is no side: the one before it still leads here)
+      if (leaves) { corner(x, y, came, leaves); first ??= leaves; came = arrives; }
+      x = to.x; y = to.y;
+      if (s.k === 'Z') { corner(x, y, came, first); came = first = null; }
+    }
+  }
+  return x1 === box.x1 && y1 === box.y1 && x2 === box.x2 && y2 === box.y2 ? box : { ...box, x1, y1, x2, y2 };
+}
+type Way = { x: number; y: number };
+/** The direction from one point to another, 1 long; null when they are the same. */
+function way(x: number, y: number, tx: number, ty: number): Way | null {
+  const l = Math.hypot(tx - x, ty - y);
+  return l > 1e-9 ? { x: (tx - x) / l, y: (ty - y) / l } : null;
 }
 
 /** A text item drawn by its outline (strokeText) over the same text just filled: left out where outlines can't be drawn. */

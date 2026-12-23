@@ -9,8 +9,9 @@
 
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
+import { fillOnSpill, spillText } from '../sheet/spill-guard';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
-import { formatValue, generalFitting, turnedNumber } from '../sheet/numfmt';
+import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
@@ -42,7 +43,6 @@ import { SparklineGroup, sparkShape, sparkSource, sparkValues, sparklineAt, grou
 import { headerRuns, paperSize, DEFAULT_MARGINS } from '../sheet/page-setup';
 import { themeOf } from '../sheet/themes';
 import { MAX_CELLS, lastLine, sizeLines } from './sheet-lines';
-import { widePieces } from '../text/layout';
 
 /** The row numbers' width and the column letters' height (when shown). */
 const HEAD_W = 44;
@@ -237,7 +237,7 @@ function samePicture(a: Chart, b: Chart): boolean {
 }
 
 /** The room beside a cell's text, in pixels at 100%: more with an indent. */
-const textPad = (style: CellStyle | undefined, align: string | undefined): number => 3 + (align === 'center' ? 0 : 9 * (style?.indent ?? 0));
+export const textPad = (style: CellStyle | undefined, align: string | undefined): number => 3 + (align === 'center' ? 0 : 9 * (style?.indent ?? 0));
 /** Letters and signs that reach under the baseline (in a lowered part of a cell's text). */
 const DESCENDS = /[gjpqyQ,;()[\]{}|_/@]/;
 
@@ -258,6 +258,10 @@ function cutPieces(pieces: ReturnType<typeof chemPieces>, from: number, len: num
   }
   return out;
 }
+
+/** Is a row (or column) not shown: hidden, or of height 0 in the file it came from? The arrow keys, Enter and Tab pass it over. */
+export const rowShut = (s: Sheet, r: number): boolean => s.hiddenRows.has(r) || s.rowHeights.get(r) === 0;
+export const colShut = (s: Sheet, c: number): boolean => s.hiddenCols.has(c) || s.colWidths.get(c) === 0;
 
 export class SheetView {
   wb: Workbook | null = null;
@@ -398,7 +402,8 @@ export class SheetView {
     this.scroller.addEventListener('keydown', (e) => this.onKey(e));
     this.input.addEventListener('keydown', (e) => this.onInputKey(e));
     this.input.addEventListener('input', () => { this.pointRef = null; this.fitInput(); this.host.typing(this.input.value); });
-    this.input.addEventListener('pointerdown', (e) => e.stopPropagation());
+    // (a click that moves the caret ends pointing: the next cell clicked goes in there)
+    this.input.addEventListener('pointerdown', (e) => { this.pointRef = null; e.stopPropagation(); });
     new ResizeObserver(() => this.render()).observe(this.scroller);
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const view = this;
@@ -504,10 +509,20 @@ export class SheetView {
     const wb = this.wb;
     if (!wb || !wb.sheets[i] || i === wb.active) return fn();
     const was = wb.active;
+    // (the measures of the sheet showing are kept as they are and put back: measured again after another
+    // sheet's, the grid's scrolled size would have changed in between and the browser moved the scroll)
+    const { rows, cols, extentRows, extentCols, pageGrid, OW, OH, HW, HH, rowOutline, colOutline, metricsKey, apart } = this;
     wb.active = i;
     this.metricsKey = '';
-    try { return fn(); } finally { wb.active = was; this.metricsKey = ''; }
+    this.apart = true;
+    try { return fn(); } finally {
+      wb.active = was;
+      Object.assign(this, { rows, cols, extentRows, extentCols, pageGrid, OW, OH, HW, HH, rowOutline, colOutline, metricsKey, apart });
+    }
   }
+
+  /** Another sheet than the one showing is being measured (asSheet): the grid on screen isn't touched. */
+  private apart = false;
 
   private saveScroll(): void {
     if (this.sheet) this.scrolls.set(this.sheet, { x: this.scroller.scrollLeft, y: this.scroller.scrollTop });
@@ -554,8 +569,10 @@ export class SheetView {
     } else if (style?.wrap && c.input) {
       // (as Excel does, a merged cell doesn't fit its row: its text isn't wrapped at its first column's width)
       if (s.mergeAt(row, col)) return 0;
-      const w = (s.colWidths.get(col) ?? DEFAULT_COL_W) - 2 * textPad(style, style.align);
-      const lines = this.linesOf(s.shownText(row, col), this.font(style, 1), w);
+      const w = (s.colWidths.get(col) ?? DEFAULT_COL_W) - 2 * textPad(style, style.align ?? formatValue(s.value(row, col), style.numFmt).align);
+      const v = s.values.get(keyOf(row, col)) ?? null, font = this.font(style, 1), shown = s.shownText(row, col);
+      // (a number is never broken inside: it is rounded or #### as it is drawn)
+      const lines = this.linesOf(typeof v === 'number' ? numberWrapping(v, shown, style.numFmt, w, (t) => this.textWidth(t, font)) : shown, font, w);
       h = lines * this.lineHeight(style) + 6;
     } else if (style?.rotate && c.input) {
       if (s.mergeAt(row, col)) return 0;
@@ -689,6 +706,7 @@ export class SheetView {
     this.rows = new Axis(nr, rowSize, DEFAULT_ROW_H * z, pg ? gaps(pg.rowStarts, rowSize, pg.paperH, pg.margins.top, pg.margins.bottom) : undefined);
     this.cols = new Axis(nc, colSize, DEFAULT_COL_W * z, pg ? gaps(pg.colStarts, colSize, pg.paperW, pg.margins.left, pg.margins.right) : undefined);
     this.cols.limit = MAX_COLS;
+    if (this.apart) return;
     // a split window's lower pane is shorter, so it scrolls that much further
     // (frozen from a row further down: the rows above it are out of sight, so the window scrolls that much less)
     const { x0, y0, FX, FY } = this.frozen();
@@ -765,6 +783,13 @@ export class SheetView {
   rowHeight(r: number): number {
     this.layout();
     return this.rows.size(r) / this.zoom;
+  }
+
+  /** Row heights and column widths in pixels at 100% as they are now, whichever sheet shows when they are asked. */
+  sizesNow(): { row: (r: number) => number; col: (c: number) => number } {
+    this.layout();
+    const { rows, cols, zoom } = this;
+    return { row: (r) => rows.size(r) / zoom, col: (c) => cols.size(c) / zoom };
   }
 
   colWidth(c: number): number {
@@ -1319,7 +1344,19 @@ export class SheetView {
     return img.complete && img.naturalWidth ? img : null;
   }
 
+  /** The objects the pictures were last looked over for. */
+  private imagesFor: readonly SheetObject[] | null = null;
+  /** Lets go of the pictures no sheet holds any more, when the objects showing have changed (Undo reads one again). */
+  private dropImages(): void {
+    const wb = this.wb, mine = wb && this.objImages.get(wb), now = this.sheet?.objects ?? null;
+    if (!mine || this.imagesFor === now) return;
+    this.imagesFor = now;
+    const held = new Set(wb.sheets.flatMap((s) => s.objects.map((o) => o.src)));
+    for (const was of [...mine.keys()]) if (!held.has(was)) mine.delete(was);
+  }
+
   private drawObjects(g: Region): void {
+    this.dropImages();
     const list = this.objectsShown();
     if (!list.length) return;
     const ctx = this.ctx, z = this.zoom;
@@ -1795,33 +1832,27 @@ export class SheetView {
     return m.measureText(text).width;
   }
 
-  /** How many of a word's letters fit a width: at least one (looking no further than the line is long). */
-  private lettersFit(word: string, font: string, width: number): number {
-    let fits = 0, over = 1;
-    while (over <= word.length && this.textWidth(word.slice(0, over), font) <= width) { fits = over; over = Math.min(over * 2, Math.max(over + 1, word.length)); }
-    if (fits >= word.length) return word.length;
-    while (over - fits > 1) { const k = (fits + over) >> 1; if (this.textWidth(word.slice(0, k), font) <= width) fits = k; else over = k; }
-    fits = Math.max(1, fits);
-    // (never between the two halves of one character)
-    if (/[\uD800-\uDBFF]/.test(word[fits - 1])) fits += fits > 1 ? -1 : 1;
-    return fits;
+  /**
+   * A number at full size in a cell `w` by `h` pixels inside its borders, for the printed page: what it shows, by the grid's
+   * rules and with its room at the sides, a \n where it goes on to a next line (a date with Wrap Text on).
+   */
+  numberShown(n: number, text: string, style: CellStyle | undefined, w: number, h: number): string {
+    const font = this.font(style, 1), align = style?.align ?? 'right', widthOf = (t: string) => this.textWidth(t, font);
+    if (style?.rotate) return turnedNumber(n, text.replace(/\n/g, ' '), style.numFmt, style.rotate, this.turnedCell(style, align, w, h, 1), widthOf);
+    const room = w - 2 * textPad(style, align);
+    if (!style?.wrap) return numberFitting(n, text.replace(/\n/g, ' '), style?.numFmt, room, widthOf);
+    return wrapWords(numberWrapping(n, text, style.numFmt, room, widthOf), room, widthOf, true).join('\n');
   }
 
-  /** Text broken into lines that fit a width: between words (Chinese and Japanese between their characters), and inside a word longer than a line, as in Excel. */
+  /** Where a cell's turned text goes in a cell `w` by `h` pixels inside its borders, at full size, for the printed page: its middle, and a line's height. */
+  turnedAt(text: string, style: CellStyle, align: string, w: number, h: number): { x: number; y: number; line: number } {
+    const cell = this.turnedCell(style, align, w, h, 1), stacked = style.rotate === 255;
+    return { ...turnedPlace(style.rotate!, stacked ? cell.line : this.textWidth(text, this.font(style, 1)), stacked ? [...text].length : 1, cell), line: cell.line };
+  }
+
+  /** Text broken into lines that fit a width, as in Excel (wrapWords). */
   private wrapLines(text: string, font: string, width: number): string[] {
-    const out: string[] = [];
-    for (const para of text.split('\n')) {
-      let line = '';
-      for (const word of (para.match(/\S+\s?|\s/g) ?? [para]).flatMap(widePieces)) {
-        if (line && this.textWidth(line + word, font) <= width) { line += word; continue; }
-        if (line) out.push(line.trimEnd());
-        line = word;
-        // (the space after a word may hang past the edge)
-        for (let n = this.lettersFit(line, font, width); n < line.trimEnd().length; n = this.lettersFit(line, font, width)) { out.push(line.slice(0, n)); line = line.slice(n); }
-      }
-      out.push(line.trimEnd());
-    }
-    return out;
+    return wrapWords(text, width, (t) => this.textWidth(t, font), true);
   }
 
   private drawRegion(g: Region, budget: { n: number }): void {
@@ -2365,11 +2396,14 @@ export class SheetView {
     const valign = style?.valign ?? 'bottom';
     let last = c;
     if (style?.rotate) {
-      if (typeof v === 'number') text = turnedNumber(v, text, style.numFmt, style.rotate, { w, h, line: lineH }, (t) => this.textWidth(t, font));
-      this.drawTurned(text, style, x, y, w, h, pad, align, valign, font);
+      const cell = this.turnedCell(style, align, w, h, this.zoom);
+      text = text.replace(/\n/g, ' ');
+      if (typeof v === 'number') text = turnedNumber(v, text, style.numFmt, style.rotate, cell, (t) => this.textWidth(t, font));
+      this.drawTurned(text, style, x, y, cell, font);
       return c;
     }
     if (style?.wrap) {
+      if (typeof v === 'number') text = numberWrapping(v, text, style.numFmt, w - 2 * pad, (t) => this.textWidth(t, font));
       const lines = this.wrapLines(text, font, w - 2 * pad);
       const total = lines.length * lineH;
       let ty = valign === 'top' ? y + 2 : valign === 'middle' ? y + (h - total) / 2 : y + h - total - Math.max(2, this.roomUnder(text, style, looks) - lineH * 0.22);
@@ -2402,8 +2436,7 @@ export class SheetView {
     let tw = widthOf(text);
     // a number too wide for its column: fewer decimals (General), else ### as in Excel
     if (typeof v === 'number' && tw > w - 2 * pad) {
-      const general = !style?.numFmt || /^general$/i.test(style.numFmt);
-      text = (general ? generalFitting(v, (t) => widthOf(t) <= w - 2 * pad) : null) ?? '#'.repeat(Math.max(1, Math.floor((w - 2 * pad) / Math.max(1, this.textWidth('#', font)))));
+      text = numberFitting(v, text, style?.numFmt, w - 2 * pad, widthOf);
       looks = wholeLook ? looksOf(text, undefined) : undefined;
       tw = widthOf(text);
     }
@@ -2449,42 +2482,33 @@ export class SheetView {
    * Text turned in its cell (Format Cells > Orientation): at an angle, up or down the cell, or
    * stacked a letter to a line. Turned text stays in its cell (it doesn't run on over the next).
    */
-  private drawTurned(text: string, style: CellStyle, x: number, y: number, w: number, h: number, pad: number, align: string, valign: string, font: string): void {
-    const ctx = this.ctx;
-    const lineH = this.lineHeight(style) * this.zoom;
+  private drawTurned(text: string, style: CellStyle, x: number, y: number, cell: TurnedCell, font: string): void {
+    const ctx = this.ctx, lineH = cell.line, stacked = style.rotate === 255;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(x, y, w - 1, h - 1);
+    ctx.rect(x, y, cell.w - 1, cell.h - 1);
     ctx.clip();
-    text = text.replace(/\n/g, ' ');
-    if (style.rotate === 255) {
-      // stacked: one letter under another, centred across the cell
-      const chars = [...text];
-      const total = chars.length * lineH;
-      let ty = valign === 'top' ? y + 2 : valign === 'middle' ? y + (h - total) / 2 : y + h - total - 2;
-      ctx.textAlign = 'center';
-      const cx = align === 'left' ? x + pad + lineH / 2 : align === 'right' ? x + w - pad - lineH / 2 : x + w / 2;
-      for (const ch of chars) { ctx.fillText(ch, cx, ty + lineH * 0.78); ty += lineH; }
-      ctx.textAlign = 'left';
-      ctx.restore();
-      return;
-    }
-    const a = (style.rotate! * Math.PI) / 180;
-    const tw = this.textWidth(text, font);
-    // the turned text's box, to place it in the cell as aligned
-    const bw = Math.abs(tw * Math.cos(a)) + Math.abs(lineH * Math.sin(a)), bh = Math.abs(tw * Math.sin(a)) + Math.abs(lineH * Math.cos(a));
-    const cx = align === 'left' ? x + pad + bw / 2 : align === 'center' ? x + w / 2 : x + w - pad - bw / 2;
-    const cy = valign === 'top' ? y + 2 + bh / 2 : valign === 'middle' ? y + h / 2 : y + h - 2 - bh / 2;
-    ctx.translate(cx, cy);
-    ctx.rotate(-a);
-    ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
     ctx.font = font;
-    ctx.fillText(text, 0, 0);
-    if (style.underline) ctx.fillRect(-tw / 2, lineH * 0.35, tw, Math.max(1, this.zoom));
+    // stacked: one letter under another, centred across the cell
+    const chars = stacked ? [...text] : [text], tw = stacked ? lineH : this.textWidth(text, font);
+    const at = turnedPlace(style.rotate!, tw, chars.length, cell);
+    ctx.translate(x + at.x, y + at.y);
+    if (stacked) chars.forEach((ch, i) => ctx.fillText(ch, 0, (i - chars.length / 2 + 0.78) * lineH));
+    else {
+      ctx.textBaseline = 'middle';
+      ctx.rotate(-(style.rotate! * Math.PI) / 180);
+      ctx.fillText(text, 0, 0);
+      if (style.underline) ctx.fillRect(-tw / 2, lineH * 0.35, tw, Math.max(1, this.zoom));
+    }
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
     ctx.restore();
+  }
+
+  /** The cell of a turned text, for turnedPlace and turnedNumber, `w` by `h` pixels at a zoom. */
+  private turnedCell(style: CellStyle, align: string, w: number, h: number, zoom: number): TurnedCell {
+    return { w, h, line: this.lineHeight(style) * zoom, size: ((style.size ?? CELL_SIZE) * 96 / 72) * zoom, pad: textPad(style, align) * zoom, align, valign: style.valign, cut: 1 };
   }
 
   /** The cell's look with chemistry on where its text has a formula in it (see showsChem). */
@@ -3122,7 +3146,7 @@ export class SheetView {
       if (dr < 0) r = m.r1;
       if (dc < 0) c = m.c1;
     }
-    do { r += dr; c += dc; } while ((dr && s.hiddenRows.has(r)) || (dc && s.hiddenCols.has(c)));
+    do { r += dr; c += dc; } while ((dr && rowShut(s, r)) || (dc && colShut(s, c)));
     // nothing but hidden rows (columns) above (to the left): stay, rather than land on a hidden one
     if (r < 0 || c < 0) return { r: from.r, c: from.c };
     return { r: clampR(r), c: clampC(c) };
@@ -3160,7 +3184,7 @@ export class SheetView {
       return (v !== undefined && v !== null && v !== '') || !!s.cell(r, c)?.structure;
     };
     // (hidden rows and columns, filtered out ones too, are passed over as if they weren't there, as in Excel)
-    const hidden = (at: Cursor) => (dr ? s.hiddenRows.has(at.r) : s.hiddenCols.has(at.c));
+    const hidden = (at: Cursor) => (dr ? rowShut(s, at.r) : colShut(s, at.c));
     const step = (at: Cursor, by: 1 | -1 = 1): Cursor => {
       let { r, c } = at;
       // bounded: one row or column a time, and only those on the sheet can be hidden
@@ -3406,7 +3430,7 @@ export class SheetView {
   }
 
   /** Excel widens a column still at its first width to fit a date or time typed in it, rather than show ####. */
-  private widenForDate(s: Sheet, r: number, c: number, text: string): void {
+  widenForDate(s: Sheet, r: number, c: number, text: string): void {
     if (s.colWidths.has(c) || !text.trim()) return;
     const typed = readTyped(text);
     const style = s.styleAt(r, c);
@@ -3513,7 +3537,7 @@ export class SheetView {
     // (hidden rows and columns and merge interiors are passed over, as in Excel: it moves among the cells shown)
     const s = this.sheet!;
     const skip = (rr: number, cc: number): boolean => {
-      if (s.hiddenRows.has(rr) || s.hiddenCols.has(cc)) return true;
+      if (rowShut(s, rr) || colShut(s, cc)) return true;
       const m = s.mergeAt(rr, cc);
       return !!m && (m.r1 !== rr || m.c1 !== cc);
     };
@@ -3547,7 +3571,7 @@ export class SheetView {
     const s = this.sheet!;
     const skipAt = (box: Range, w: number, k: number): boolean => {
       const rr = box.r1 + Math.floor(k / w), cc = box.c1 + (k % w);
-      if (s.hiddenRows.has(rr) || s.hiddenCols.has(cc)) return true;
+      if (rowShut(s, rr) || colShut(s, cc)) return true;
       const m = s.mergeAt(rr, cc);
       return !!m && (m.r1 !== rr || m.c1 !== cc);
     };
@@ -3823,6 +3847,8 @@ export class SheetView {
       this.drag = { kind: 'object', pointer: e.pointerId, id: onObj.o.id, how: onObj.how, x0: x, y0: y, orig: onObj.o, moved: false };
       return;
     }
+    // (a title or another setting typed in the Side Panel goes to the chart or object it was typed for first)
+    if ((this.chartSel !== null || this.objSel !== null) && !this.pointing()) this.scroller.focus({ preventScroll: true });
     if (this.objSel !== null) this.pickObject(null);
     const onChart = this.pointing() ? null : this.chartAt(x, y);
     if (onChart) {
@@ -3857,13 +3883,17 @@ export class SheetView {
       this.scroller.setPointerCapture(e.pointerId);
       // as in Excel, Shift+click goes on from the cell clicked before, and Ctrl+click adds another reference after it
       const p = this.pointRef;
-      if (p && !e.shiftKey && (e.ctrlKey || e.metaKey)) {
-        this.input.setRangeText(',', p.end, p.end, 'end');
-        this.pointRef = { start: p.end + 1, end: p.end + 1 };
-      }
-      if (!e.shiftKey || !this.pointRef) this.pointFrom = { r: h.r, c: h.c };
+      if (!e.shiftKey || !p) this.pointFrom = { r: h.r, c: h.c };
       this.drag = { kind: 'point', pointer: e.pointerId, start: this.pointFrom };
-      this.putRef(this.pointed(this.pointFrom, h));
+      const range = this.pointed(this.pointFrom, h);
+      if (p && !e.shiftKey && (e.ctrlKey || e.metaKey)) {
+        // (the comma and the reference are one step to undo: a comma left alone is an empty value, which AVERAGE counts as 0)
+        const text = rangeName(range);
+        this.input.setRangeText(`,${text}`, p.end, p.end, 'end');
+        this.pointRef = { start: p.end + 1, end: p.end + 1 + text.length };
+        this.fitInput();
+        this.host.typing(this.input.value);
+      } else this.putRef(range);
       this.input.focus();
       return;
     }
@@ -4112,6 +4142,7 @@ export class SheetView {
     } else if (d.kind === 'fill' && !sameRange(d.src, d.to) && this.fillFits(d.to)) {
       const src = d.src;
       const series = this.fillSeries(s, src, d.ctrl);
+      if (this.fillRefused(s, src, d.to)) { this.render(); return; }
       wb.edit('Fill', () => s.fill(src, d.to, series), this.place(), () => ({ sheet: s, sel: d.to }));
       this.select(d.to, this.sel.active, this.sel.anchor, false);
     } else if (d.kind === 'point') {
@@ -4198,6 +4229,13 @@ export class SheetView {
     return false;
   }
 
+  /** Would the fill put a structure into a spilled array? Says why it isn't made when so. */
+  private fillRefused(s: Sheet, src: Range, to: Range): boolean {
+    const hit = fillOnSpill(s, src, to);
+    if (hit) this.host.flash(spillText(hit), 6000);
+    return !!hit;
+  }
+
   /** Double-clicking the fill handle fills down as far as the column beside it has data (Excel's). */
   fillToEnd(): void {
     const wb = this.wb!;
@@ -4218,6 +4256,7 @@ export class SheetView {
     if (end === src.r2) return;
     const to = { ...src, r2: end };
     if (!this.fillFits(to)) return;
+    if (this.fillRefused(s, src, to)) return;
     // as dragging the handle does: numbers and compound numbers count on, a single number is copied
     const series = this.fillSeries(s, src, false);
     wb.edit('Fill', () => s.fill(src, to, series), this.place(), () => ({ sheet: s, sel: to }));
@@ -4272,7 +4311,7 @@ export class SheetView {
       let most = 0;
       for (const line of style?.wrap ? text.split('\n') : [text]) most = Math.max(most, chem ? this.piecesWidth(line, style) / this.zoom : this.textWidth(line, this.font(style, 1)));
       // (and the room drawText leaves at its sides, more with an indent)
-      return most + 4 + 2 * textPad(style, style?.align);
+      return most + 4 + 2 * textPad(style, style?.align ?? formatValue(s.value(r, index), style?.numFmt).align);
     };
     for (const k of s.keysIn({ r1: 0, c1: index, r2: Math.max(0, s.lastRow), c2: index })) {
       const r = rowOf(k);
@@ -4305,6 +4344,8 @@ export class SheetView {
     e.preventDefault();
     if (!this.wb) return;
     const { x, y } = this.viewPoint(e);
+    // (as for a press: what was typed in the Side Panel goes to the chart or object it was typed for)
+    if ((this.chartSel !== null || this.objSel !== null) && !this.pointing()) this.scroller.focus({ preventScroll: true });
     const onObj = this.objectAt(x, y);
     if (onObj) {
       this.commitEdit();

@@ -154,7 +154,7 @@ link('Place in this workbook (a defined name)', 'supported', `${L} ▸ Place in 
 book.name('SamplerTarget', "'Notes and links'!$B$1");
 link('ScreenTip (tooltip)', 'loss', `${L}@tooltip; Insert Link ▸ ScreenTip`, { url: 'https://example.com/tip', attrs: 'tooltip="X-LNK screen tip"' }, (l) => l.h?.getAttribute('tooltip') === 'X-LNK screen tip', 'xlsx.ts:1047 (tooltip not written)');
 link('Display text of an external link', 'loss', `${L}@display`, { url: 'https://example.com/display', attrs: 'display="Shown text"' }, (l) => l.h?.getAttribute('display') === 'Shown text', 'xlsx.ts:1047');
-link('One link over a range (B:D)', 'loss', `${L}@ref (a range)`, { url: 'https://example.com/range', to: 'D' }, (l) => /^B\d+:D\d+$/.test(l.h?.getAttribute('ref') ?? ''), 'xlsx.ts:2079 (a link on each cell)');
+link('One link over a range (B:D)', 'kept', `${L}@ref (a range)`, { url: 'https://example.com/range', to: 'D' }, (l) => /^B\d+:D\d+$/.test(l.h?.getAttribute('ref') ?? ''));
 link('One link over a range still links each cell', 'supported', `${L}@ref (a range)`, { url: 'https://example.com/range2', to: 'D' }, (l) => l.target === 'https://example.com/range2');
 link('Web address with spaces and unicode', 'supported', L, { url: 'https://example.com/a%20b/%C3%A9t%C3%A9' }, (l) => /a%20b\/(%C3%A9|é)t(%C3%A9|é)$/.test(l.target ?? ''));
 const hl = lnk('HYPERLINK function', 'supported', '§18.17.7 HYPERLINK; Formulas ▸ Lookup & Reference ▸ HYPERLINK', (v) => {

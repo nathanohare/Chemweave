@@ -797,13 +797,18 @@ export class TextEditing {
     this.setEachPara(a, b, (_p, i) => each[i - a], 'list');
   }
 
-  /** Tab and Shift+Tab: a list item goes a level deeper or back out; other paragraphs indent. */
-  indent(delta: 1 | -1): void {
+  /** Tab and Shift+Tab: a list item goes a level deeper or back out; other paragraphs indent. `room`: which of the selected ones can (the first is 0). */
+  indent(delta: 1 | -1, room: (i: number) => boolean = () => true): void {
     const [a, b] = this.selectedParas();
+    let changed = false;
     const paras = fitParas(this.t.paras, paraCount(this.text)).map((p, i) => {
-      if (i < a || i > b) return p;
-      return cleanPara({ ...p, ...indentPatch(p, delta, this.indentStep) });
+      if (i < a || i > b || !room(i - a)) return p;
+      const next = cleanPara({ ...p, ...indentPatch(p, delta, this.indentStep) });
+      changed ||= (['indent', 'level', 'firstLine'] as const).some((k) => (p[k] ?? 0) !== (next[k] ?? 0));
+      return next;
     });
+    // (no indent to take off, or the deepest level already: no step of Undo, and Redo stays)
+    if (!changed) return;
     this.commit('indent', { ...this.t, paras }, this.anchor, this.focus);
   }
 
@@ -901,6 +906,8 @@ export class TextEditing {
       runs = trackFormattingIn(this.t.runs, runs, places, who);
     }
     let words = edits.filter((x) => x.text !== undefined).sort((a, b) => b.start - a.start);
+    // (ink anchored in a word changed with changes tracked stays, as it does without: not marked deleted with the word)
+    const inkIn = new Set(who ? words.flatMap((e) => this.anchorsIn(e.start, e.end, runs)).filter((r) => !r.rev).map((r) => r.obj) : []);
     // (many words changed with changes tracked, as Change All does: in one pass, not one over the whole text for each)
     if (who && words.length > 1) {
       const text = rt.plainText(runs);
@@ -944,6 +951,7 @@ export class TextEditing {
       focus = moved(focus, e, stay.length + e.text!.length);
       typedTo = moved(typedTo, e, stay.length + e.text!.length);
     }
+    if (inkIn.size) runs = runs.map((r) => (r.rev && r.obj !== undefined && inkIn.has(r.obj) ? { ...r, rev: undefined } : r));
     // (Undo of this change leaves the word as typed: it is not changed again when the box is closed)
     const was = this.t, before = this.typedTo;
     this.typedTo = -1;

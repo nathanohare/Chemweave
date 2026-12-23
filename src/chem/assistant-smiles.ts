@@ -6,6 +6,7 @@
 import { Doc, carryStereo, type Caption } from '../model';
 import type { Measure } from '../editor/arrange';
 import { isHidden } from '../live/visible';
+import { withSharedStereo } from './copy-smiles';
 import { drawnOutMolfile } from './molfile';
 import { plainMeasure } from './reaction';
 import { captionSpecies, ionCharge, placeSpecies } from './species';
@@ -63,10 +64,18 @@ function asItIs(doc: Doc): Doc {
  * groups and Rac or Rel flag, so a racemate isn't sent as one enantiomer, and its typed ions
  * (assistantIonsEach). The ions are shared out among the structures that can be sent: one given to a
  * structure that then can't be written or read goes to another in its group. Everything is taken from
- * the drawing before the first wait.
+ * the drawing before the first wait. `parts`: the structures each set holds, when several are written
+ * as one: the ions are shared out among those, as their charges may cancel in the set (an ammonium
+ * beside a carboxylate, each with its own ion).
  */
-export async function assistantSmilesEach(doc: Doc, frags: readonly Iterable<number>[], toSmiles: (molblock: string) => Promise<string | null>, m: Measure = plainMeasure(doc)): Promise<(string | null)[]> {
+export async function assistantSmilesEach(doc: Doc, frags: readonly Iterable<number>[], toSmiles: (molblock: string) => Promise<string | null>, m: Measure = plainMeasure(doc), parts?: readonly (readonly Iterable<number>[])[]): Promise<(string | null)[]> {
   const sets = frags.map((f) => [...f]);
+  const members = parts ? parts.map((p) => p.map((f) => [...f])) : sets.map((f) => [f]);
+  const ionsOf = (d: Doc, which: number[]): Caption[][] => {
+    const each = assistantIonsEach(d, which.flatMap((i) => members[i]), m);
+    let at = 0;
+    return which.map((i) => each.slice(at, at += members[i].length).flat());
+  };
   const write = (d: Doc, i: number, ions: Caption[]): string | null => {
     const ex = drawnOutMolfile(d, sets[i], { species: placeSpecies(d, ions, m), enhanced: true });
     return ex.generic.length || ex.repeatLeft ? null : ex.molblock;
@@ -77,7 +86,7 @@ export async function assistantSmilesEach(doc: Doc, frags: readonly Iterable<num
   const done = new Map<number, string>();
   for (;;) { // bounded: every pass but the last takes at least one structure out of `going`
     const d: Doc = kept ?? doc;
-    const ions = assistantIonsEach(d, going.map((i) => sets[i]), m);
+    const ions = ionsOf(d, going);
     // (only those not read yet, or whose ions changed)
     const todo = going.map((i, k) => ({ i, key: ions[k].map((c) => c.id).join(), ions: ions[k] })).filter((x) => done.get(x.i) !== x.key);
     const mols = todo.map((x) => write(d, x.i, x.ions));
@@ -89,5 +98,35 @@ export async function assistantSmilesEach(doc: Doc, frags: readonly Iterable<num
     going = going.filter((i) => !failed.has(i));
     // (nothing to share out again unless one that failed had ions)
     if (!todo.some((x) => failed.has(x.i) && x.ions.length)) return out;
+  }
+}
+
+/**
+ * The SMILES of structures for an assistant (assistantSmilesEach), those that share an and/or stereo
+ * group as one SMILES, whose &1 covers them all, and how many structures the SMILES hold. Structures
+ * that can't be written together are written one by one, so one bad structure doesn't leave out the
+ * others; `note` then says which of the SMILES share a group ('' otherwise), to go along with them: read
+ * alone, each would be a mixture of its own. Everything is taken from the drawing before the first wait.
+ */
+export async function structuresSmiles(doc: Doc, structures: readonly Set<number>[], toSmiles: (molblock: string) => Promise<string | null>, m: Measure = plainMeasure(doc)): Promise<{ smiles: string[]; count: number; note: string }> {
+  let units = withSharedStereo(doc, structures).map((set, group) => ({ set, group }));
+  const from = units.some((u) => u.set.length > 1) ? asItIs(doc) : doc;
+  for (;;) { // bounded: every pass but the last splits a set of several structures into single ones
+    const got = await assistantSmilesEach(from, units.map((u) => u.set.flatMap((s) => [...s])), toSmiles, m, units.map((u) => u.set));
+    if (units.some((u, i) => !got[i] && u.set.length > 1)) {
+      units = units.flatMap((u, i) => (got[i] ? [u] : u.set.map((s) => ({ set: [s], group: u.group }))));
+      continue;
+    }
+    const smiles: string[] = [], alone = new Map<number, string[]>();
+    let count = 0;
+    units.forEach((u, i) => {
+      const s = got[i];
+      if (!s) return;
+      smiles.push(s);
+      count += u.set.length;
+      alone.set(u.group, [...(alone.get(u.group) ?? []), s]);
+    });
+    const note = [...alone.values()].filter((g) => g.length > 1).map((g) => `Note: ${g.join(' and ')} share an and/or stereo group in the drawing. They could not be written as one SMILES, so read their &1 or o1 as the same group, not as separate mixtures.`).join('\n');
+    return { smiles, count, note };
   }
 }

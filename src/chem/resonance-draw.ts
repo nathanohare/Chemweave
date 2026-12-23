@@ -6,6 +6,7 @@ import type { Arrow, Atom, Bond, Doc, Shape } from '../model';
 import { Doc as Drawing } from '../model';
 import type { Rect, Vec } from '../geom';
 import { repeatGroups } from './polymer';
+import { newBracketPair } from '../editor/groups';
 import { angleOf, DEG, fromAngle, normAngle, passParam, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { boxOf as boxOfPoints, bracketsAround, padRect, unionRect, headBend } from '../objects';
@@ -280,7 +281,10 @@ export function pour(into: Doc, from: Doc): { atoms: Map<number, number>; bonds:
   const shapes = new Map<number, number>();
   // (what a pin names: atoms, or for a pin on a symbol the symbol)
   const pin = <P extends NonNullable<Shape['pin']>>(p: P): P => ({ ...p, ref: p.ref.map((x) => ids.get(x) ?? shapes.get(x) ?? x) });
-  for (const s of from.shapes.values()) { const { id, grp: _g, grpName: _n, grpPath: _p, ...rest } = structuredClone(s); shapes.set(id, into.addShape({ ...rest, ...(rest.pin ? { pin: pin(rest.pin) } : {}) }).id); }
+  // (a copy's bracket halves pair with each other, not with those of the structure it is of)
+  const firstPair = newBracketPair(into), pairs = new Map<number, number>();
+  const pairOf = (k: number): number => { let n = pairs.get(k); if (n === undefined) pairs.set(k, (n = firstPair + pairs.size)); return n; };
+  for (const s of from.shapes.values()) { const { id, grp: _g, grpName: _n, grpPath: _p, ...rest } = structuredClone(s); shapes.set(id, into.addShape({ ...rest, ...(rest.bracketPair !== undefined ? { bracketPair: pairOf(rest.bracketPair) } : {}), ...(rest.pin ? { pin: pin(rest.pin) } : {}) }).id); }
   for (const c of from.captions.values()) { const { id: _id, ...rest } = structuredClone(c); captions.add(into.addCaption(rest).id); }
   for (const r of from.arrows.values()) {
     const { id: _id, ...rest } = structuredClone(r);

@@ -623,6 +623,7 @@ function sentenceYields(text: string, ms: Mention[]): { m: Mention; value: strin
     if (!m) return;
     const after = text.slice(a.end, Math.min(i + 1 < at.length ? at[i + 1].start : text.length, a.end + 40));
     // "2a in 94% yield", "2c, 92%", "2b (91%)"
+    // redos-ok: 40 characters at most (cut above)
     const near = /^\s*(?:\)?\s*(?:,|\(|in|was\s+obtained\s+in|was\s+isolated\s+in))\s*(?:(\d+(?:\.\d+)?)\s*%(?!\s*(?:ee|de|er|dr|conv))|(quant\.?))/i.exec(after);
     // ("2a in 95% NMR yield": the yield of the reaction mixture, which the SI's isolated one needn't agree with)
     // (of "in 95% NMR yield (85% isolated)" the second is)

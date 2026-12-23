@@ -15,7 +15,7 @@ export interface PropertyChoice {
 export type HammettColumn = 'group' | 'sigma' | 'F' | 'R' | 'sm' | 'sp';
 
 export interface HammettChoice {
-  /** The reference position, as HAMMETT's third argument ("wavy", "star", "1"…). */
+  /** The reference position, as HAMMETT's third argument ("wavy", "star", "bead", "1"…). */
   ref: string;
   columns: HammettColumn[];
   /** Ortho groups take σp (Hammett's own values don't cover them). */
