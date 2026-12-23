@@ -16,6 +16,7 @@ import { radioGroup } from './radio-keys';
 import { dragPress } from './drag-press';
 import { keepInRange, setAutoNumber } from './num-range';
 import { markDialogChanged } from './outside-click';
+import { conformerEnergyUnit, fromKcal } from '../energy-unit';
 
 /** What the window settles on; the caller makes the projection from it. */
 export interface NewmanChoice {
@@ -140,7 +141,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       </div>
       <div class="np-grid">
         <div class="np-right">
-          <div class="np-list" role="listbox" aria-label="Conformers"><table><thead><tr><th>#</th><th class="np-th-torsion">Torsion</th><th class="num">kcal/mol</th><th class="num">Share</th></tr></thead><tbody></tbody></table></div>
+          <div class="np-list" role="listbox" aria-label="Conformers"><table><thead><tr><th>#</th><th class="np-th-torsion">Torsion</th><th class="num">${conformerEnergyUnit()}</th><th class="num">Share</th></tr></thead><tbody></tbody></table></div>
           <p class="muted small np-status" aria-live="polite"></p>
         </div>
         <div class="np-left">
@@ -217,7 +218,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
         const on = choice.source === 'drawn' || i === choice.index;
         tr.setAttribute('aria-selected', String(on));
         tr.className = on ? 'on' : '';
-        tr.innerHTML = `<td>${choice.source === 'drawn' ? '–' : i + 1}</td><td>${esc(torsionText(c))}</td><td class="num">${c.energy === null ? '–' : c.energy.toFixed(2)}</td><td class="num">${c.population === undefined ? '–' : Math.round(c.population * 100) + '%'}</td>`;
+        tr.innerHTML = `<td>${choice.source === 'drawn' ? '–' : i + 1}</td><td>${esc(torsionText(c))}</td><td class="num">${c.energy === null ? '–' : fromKcal(c.energy, conformerEnergyUnit()).toFixed(2)}</td><td class="num">${c.population === undefined ? '–' : Math.round(c.population * 100) + '%'}</td>`;
         if (choice.source !== 'drawn') tr.addEventListener('click', () => { pick(i); views.find((v) => v.dataset.kind === choice.kind)?.focus(); });
       });
     };

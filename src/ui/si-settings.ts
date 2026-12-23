@@ -12,7 +12,7 @@ import type { NamedStyle } from '../document/document';
 import { COUNT_NAMES, ENDS, HEADING_PRESETS, headingExample, headingFormat, presetOf, storedFormat, storeHeadingFormat, type CountStyle, type HeadingFormat } from '../si/heading-format';
 import { dateText, MARGIN_MAX, MARGIN_MIN, NUMBER_STYLES, PAPER_SIZES, pageSettings, storePageSettings } from '../si/page-setup';
 import { siDrawingStyle, storeSiDrawingStyle } from '../si/drawing-style';
-import { projectLayout, setProjectLayout } from '../si/scheme-edit';
+import { projectLayout, storeProjectLayout } from '../si/scheme-edit';
 import { readSchemeLayout, schemeLayoutFields } from './si-scheme';
 import { askChoice } from './ask';
 import { addInfo } from './info-tip';
@@ -20,9 +20,10 @@ import { DEFAULT_TOLERANCES, SOLVENT_NAMES, defaultImpurityTable, impurityRowFro
 import { DICTIONARY_FILE } from '../si/dictionary';
 import { cleanLook, newProjectStyleLooks, readStyleLooks, readStyleLooksToChange, setNewProjectStyleLooks, SI_STYLE_LIST, SI_STYLES_FILE, styleDefault, styleLooksJson, type StyleLook, type StyleLooks } from '../si/si-styles';
 import { SALT_LABEL_KEY, saltLabelStyle } from '../si/checks';
-import { HRMS_FORMULA_KEY, HRMS_FORMULA_STYLES, hrmsFormulaStyle } from '../si/fields';
+import { HRMS_FORMULA_KEY, HRMS_FORMULA_STYLES, HRMS_LINE_FORMATS, HRMS_LINE_KEY, hrmsFormulaStyle, hrmsLineFormat } from '../si/fields';
 import { FIGURE_WRAPS, MAX_GAP, POSITIONS, POSITION_NAMES, WRAPS, WRAP_NAMES, ownPlacementCount, projectPlacement, storeProjectPlacement, type SiPosition, type SiWrap } from '../si/placement';
 import { trimEndNewlines } from '../text/space-runs';
+import { cmRead, cmShown, inchesRead, inchesShown, lengthUnit } from './length-unit';
 
 export interface SiSettingsHost {
   /** Change the project's settings and save them (says so when it can't). */
@@ -43,7 +44,7 @@ const LABEL_STYLES: Record<string, string> = { '1': '1, 2, 3', I: 'I, II, III', 
 /** The window, for a project. */
 export function siSettingsWindow(p: SiProject, host: SiSettingsHost, page?: string): void {
   const pages: SettingsPage[] = [
-    { id: 'output', title: 'Output', words: 'journal style acs wiley rsc hrms tolerance ppm salt ion counter-ion adduct formula calcd charge brackets 31p 11b phosphorus boron nmr reports', open: () => output(p, host) },
+    { id: 'output', title: 'Output', words: 'journal style acs wiley rsc hrms tolerance ppm salt ion counter-ion adduct formula line format calcd found error charge brackets 31p 11b phosphorus boron nmr reports', open: () => output(p, host) },
     { id: 'headings', title: 'Headings', words: 'heading numbers outline decimal 1.1 roman letters numbering', open: () => headings(p, host) },
     { id: 'page', title: 'Page', words: 'header footer page numbers prefix roman cover title authors date paper size margins letter a4', open: () => pageSetup(p, host) },
     { id: 'styles', title: 'Styles', wide: true, words: 'styles normal heading caption compound title font size bold italic color alignment spacing before after line spacing modify style default new projects', open: () => styles(p, host) },
@@ -63,6 +64,7 @@ async function output(p: SiProject, host: SiSettingsHost): Promise<void> {
     { name: 'style', label: 'Journal style', value: str(s.journal_style) || 'ACS', options: ['ACS', 'Wiley', 'RSC'].map((x) => ({ value: x, label: x })), help: 'Its paper size, heading numbers, page number place and figure word, unless set otherwise on the other pages.' },
     { name: 'ppm', label: 'HRMS tolerance', value: String(s.hrms_tolerance_ppm ?? 5), unit: 'ppm', type: 'number', min: 0.01, max: 1000, step: 0.5, help: 'How far a found mass may be from the calculated one before it is flagged.' },
     { name: 'salt', label: 'HRMS ion for salts', value: saltLabelStyle(s), options: [{ value: 'piece', label: '[M]⁺: M is the charged piece' }, { value: 'whole', label: '[M−Br]⁺: M is the whole salt' }], help: 'How the HRMS ion of a salt is printed when its charged piece is M and the adduct is [M]⁺ or [M]⁻: as [M]⁺, or for M = the whole salt with its counter-ions taken off, as [M−Br]⁺, [M−OTf]⁺, [M−2Br]²⁺ or [M−Na]⁻. The calculated m/z is the same either way. A compound’s Printed as box wins.' },
+    { name: 'line', label: 'HRMS line', value: hrmsLineFormat(s), options: Object.entries(HRMS_LINE_FORMATS).map(([value, label]) => ({ value, label })), help: 'How each compound’s HRMS line is laid out after “HRMS (ESI)”: the ion before “calcd for”, after the formula, or after the calculated m/z, or with the error in ppm at the end.' },
     { name: 'formula', label: 'HRMS formula', value: hrmsFormulaStyle(s), options: Object.entries(HRMS_FORMULA_STYLES).map(([value, label]) => ({ value, label })), help: 'How the ion’s formula prints after “calcd for” in each HRMS line: without its charge, with it (C₁₂H₁₂N⁺), or in brackets with it ([C₁₂H₁₂N]⁺).' },
     { name: 'h1', label: 'NMR reports added for you', value: '', type: 'heading', help: '¹⁹F NMR reports are always added for compounds containing F.' },
     { name: 'p31', label: 'A ³¹P NMR report when the structure contains P', value: String(!!s.auto_nmr_31P), type: 'checkbox' },
@@ -78,6 +80,8 @@ async function output(p: SiProject, host: SiSettingsHost): Promise<void> {
     // (left out while plain, so a project that never chose prints as before)
     if (got.formula === 'charge' || got.formula === 'brackets') s[HRMS_FORMULA_KEY] = got.formula;
     else delete s[HRMS_FORMULA_KEY];
+    const line = hrmsLineFormat({ [HRMS_LINE_KEY]: got.line });
+    if (line !== 'ion-first') s[HRMS_LINE_KEY] = line; else delete s[HRMS_LINE_KEY];
     s.auto_nmr_31P = got.p31 === 'true';
     s.auto_nmr_11B = got.b11 === 'true';
   });
@@ -115,6 +119,7 @@ async function headings(p: SiProject, host: SiSettingsHost): Promise<void> {
 async function pageSetup(p: SiProject, host: SiSettingsHost): Promise<void> {
   const s = p.settings;
   const v = pageSettings(s);
+  const unit = lengthUnit();
   // (G5-37: the fields go in from an Insert drop-down, as Word's Insert Page Number; they can still be typed)
   const inserts = { label: 'Insert', items: [{ text: '{page}', label: 'Page Number' }, { text: '{pages}', label: 'Number of Pages' }, { text: '{title}', label: 'Title' }, { text: '{authors}', label: 'Authors' }, { text: '{date}', label: 'Date' }] };
   const zone = (which: 'header' | 'footer', i: number): Field => ({ name: `${which}${i}`, label: ['Left', 'Center', 'Right'][i], value: (which === 'header' ? v.header : v.footer)[i], placeholder: i === 1 && which === 'footer' ? '{page}' : '', inserts });
@@ -131,7 +136,7 @@ async function pageSetup(p: SiProject, host: SiSettingsHost): Promise<void> {
     { name: 'cover', label: 'Header, footer and number on the cover page', value: String(v.number_on_cover), type: 'checkbox', help: 'Off: the cover page has none (its number still counts). With no cover page printed, the first page has them.' },
     { name: 'h4', label: 'Paper and margins', value: '', type: 'heading', help: 'The compiled SI’s paper and margins (Word document and PDF). Spectra pages use them too.' },
     { name: 'paper', label: 'Paper size', value: v.paper, options: Object.entries(PAPER_SIZES).map(([value, label]) => ({ value, label })) },
-    ...(['top', 'bottom', 'left', 'right'] as const).map((k): Field => ({ name: `m_${k}`, label: `${k[0].toUpperCase()}${k.slice(1)} margin`, value: String(v.margins[k]), type: 'number', unit: 'in', min: MARGIN_MIN, max: MARGIN_MAX, step: 0.05 })),
+    ...(['top', 'bottom', 'left', 'right'] as const).map((k): Field => ({ name: `m_${k}`, label: `${k[0].toUpperCase()}${k.slice(1)} margin`, value: inchesShown(v.margins[k]), type: 'number', unit, min: Number(inchesShown(MARGIN_MIN)), max: Number(inchesShown(MARGIN_MAX)), step: unit === 'in' ? 0.05 : 0.1 })),
   ];
   const fill = (text: string, prefix: string, style: string): string => {
     const num = (n: number): string => prefix + (style === 'i' ? ['i', 'ii'][n - 1] ?? String(n) : style === 'I' ? ['I', 'II'][n - 1] ?? String(n) : String(n));
@@ -165,7 +170,7 @@ async function pageSetup(p: SiProject, host: SiSettingsHost): Promise<void> {
     number_prefix: got.prefix.trim(), number_style: got.style === 'i' || got.style === 'I' ? got.style : '1',
     number_size: Number.isFinite(size) && size > 0 ? size : 0, number_bold: got.bold === 'true', number_on_cover: got.cover === 'true',
     paper: got.paper === 'a4' ? 'a4' : 'letter',
-    margins: Object.fromEntries((['top', 'bottom', 'left', 'right'] as const).map((k) => { const n = Number(got[`m_${k}`]); return [k, Number.isFinite(n) && n >= MARGIN_MIN && n <= MARGIN_MAX ? n : v.margins[k]]; })) as typeof v.margins,
+    margins: Object.fromEntries((['top', 'bottom', 'left', 'right'] as const).map((k) => { const n = inchesRead(got[`m_${k}`] ?? '', v.margins[k]); return [k, n !== null && n >= MARGIN_MIN && n <= MARGIN_MAX ? n : v.margins[k]]; })) as typeof v.margins,
   }));
 }
 
@@ -235,15 +240,15 @@ async function layout(p: SiProject, host: SiSettingsHost): Promise<void> {
     { name: 'position', label: 'Position', value: now.position, short: true, options: POSITIONS.map((v) => ({ value: v, label: POSITION_NAMES[v] })) },
     { name: 'wrap', label: 'Wrap Text', value: now.wrap, short: true, options: WRAPS.map((v) => ({ value: v, label: WRAP_NAMES[v] })), help: 'How the text goes around a structure that isn’t in the line.' },
     { name: 'top', label: 'Start', value: now.top, short: true, options: [{ value: 'below', label: 'Below the Title' }, { value: 'title', label: 'Beside the Title' }], help: 'Below the Title: its top level with the first line under the compound’s title. Beside the Title: level with the title.' },
-    { name: 'gap', label: 'Space to text', value: String(now.gap), type: 'number', min: 0, max: MAX_GAP, step: 0.05, unit: 'cm', help: 'The room between a structure and the text beside it (half of it below).' },
+    { name: 'gap', label: 'Space to text', value: cmShown(now.gap), type: 'number', min: 0, max: Number(cmShown(MAX_GAP)), step: 0.05, unit: lengthUnit(), help: 'The room between a structure and the text beside it (half of it below).' },
     { name: 'hf', label: 'Figures', value: '', type: 'heading', help: `Default placement and text wrapping for figures and captions in text sections (compound figures and X-ray structures remain inline). In Line with Text places the figure on its own line; other positions float it with its caption, wrapping text beside (Square) or above and below (Top and Bottom, centered). Individual overrides (Picture Format) take precedence${ownF ? `; ${ownF === 1 ? '1 figure has' : `${ownF} figures have`} an override` : ''}.` },
     { name: 'fposition', label: 'Position', value: fig.position, short: true, options: POSITIONS.map((v) => ({ value: v, label: POSITION_NAMES[v] })) },
     { name: 'fwrap', label: 'Wrap Text', value: fig.wrap, short: true, options: FIGURE_WRAPS.map((v) => ({ value: v, label: WRAP_NAMES[v] })) },
-    { name: 'fgap', label: 'Space to text', value: String(fig.gap), type: 'number', min: 0, max: MAX_GAP, step: 0.05, unit: 'cm', help: 'The room between a figure and the text beside it.' },
+    { name: 'fgap', label: 'Space to text', value: cmShown(fig.gap), type: 'number', min: 0, max: Number(cmShown(MAX_GAP)), step: 0.05, unit: lengthUnit(), help: 'The room between a figure and the text beside it.' },
   ], { ok: 'Save' });
   if (!got || p.readOnly) return;
   // (an empty box keeps the space as it was)
-  const num = (v: string, was: number) => (v.trim() === '' || !Number.isFinite(Number(v)) ? was : Number(v));
+  const num = (v: string, was: number) => cmRead(v, was) ?? was;
   const gap = num(got.gap, now.gap), fgap = num(got.fgap, fig.gap);
   await host.save(() => {
     storeProjectPlacement(p.settings, {
@@ -258,7 +263,8 @@ async function schemes(p: SiProject, host: SiSettingsHost): Promise<void> {
   const now = projectLayout(p);
   const got = await ask('Schemes', schemeLayoutFields(now), { ok: 'Save', note: 'How every scheme page is laid out unless its own Layout (Scheme ▸ Layout) says otherwise.' });
   if (!got || p.readOnly) return;
-  await host.save(() => setProjectLayout(p, { ...now, ...readSchemeLayout(got) }));
+  // (host.save saves the settings, once)
+  await host.save(() => storeProjectLayout(p, { ...now, ...readSchemeLayout(got) }));
 }
 
 // ---------------------------------------------------------------- NMR impurities

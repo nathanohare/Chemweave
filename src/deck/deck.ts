@@ -3554,6 +3554,24 @@ export class Deck {
   }
 
   /**
+   * Another citation style, with details of its own changed (`options`). The References slide's list as
+   * Zotero wrote it is in the style it had, so it goes, as in a document, but not when nothing in the style
+   * changes. One undo step.
+   */
+  setCiteStyle(style: string, options?: DeckRefs['options']): void {
+    const { options: _o, ...cur } = this.settings.refs ?? { list: [] };
+    void _o;
+    const next: DeckRefs = { ...cur, style, ...(options && Object.keys(options).length ? { options } : {}) };
+    const listed = JSON.stringify(deckFormat(next)) === JSON.stringify(deckFormat(this.settings.refs)) ? [] : this.slides.filter((s) => s.refList?.zotero?.entries);
+    if (!listed.length) { this.setRefs(next, 'Citation Style'); return; }
+    this.setRefState(next, new Map(listed.map((s) => {
+      const { entries: _e, for: _f, ...zotero } = s.refList!.zotero!;
+      void _e; void _f;
+      return [s.id, { refs: s.refs, refLook: s.refLook, refList: { ...s.refList!, zotero }, zotero: s.zotero }];
+    })), 'Citation Style');
+  }
+
+  /**
    * Unlock Layout Items on these slides (on: copies of the master's and layout's items become the
    * slides' own, to move, change or delete), or lock them again (off: the copies still where the
    * layout has them go, and the layout's show again). One undo step.

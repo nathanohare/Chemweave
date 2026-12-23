@@ -108,7 +108,7 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
     const authors = el('textarea', { rows: 4, value: start.authors.join('\n'), placeholder: 'One per line, Last, First: Doe, Jane A.' });
     authors.setAttribute('autofocus', '');
     inputs.set('authors', authors);
-    row('Authors', authors, undefined, 'One author per line, as "Last, First" (initials are derived). A name without a comma, such as a group, is printed as typed.');
+    row('Authors', authors, undefined, 'One author per line, as "Last, First" (initials are derived). A name without a comma, such as a group, is printed as typed. Put a group with a comma in braces: {Example Chemicals, Inc.}.');
     const text = (key: keyof Reference, label: string, placeholder = '', tip?: string, extra?: HTMLElement) => {
       const i = el('input', { type: 'text', value: String(start[key] ?? ''), placeholder });
       i.spellcheck = false;
@@ -546,6 +546,8 @@ export class ReferencesDialog {
   /** The file whose group is being worked on (adds go there; its style is shown). */
   private group: string | null = null;
   private folded = new Set<string>();
+  /** The rows picked when the list last scrolled to them, or was clicked. */
+  private shownPick = '';
   private closed: (() => void) | null = null;
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -573,6 +575,7 @@ export class ReferencesDialog {
     }
     this.group = group ?? this.host.current() ?? this.host.holders()[0]?.key ?? null;
     this.selected.clear();
+    this.shownPick = '';
     if (select && this.group) { this.folded.delete(this.group); this.selected.add(rowKey(this.group, select)); }
     this.anchor = [...this.selected][0] ?? null;
     const d = (this.d = el('dialog', { className: 'refs-dialog' }));
@@ -611,7 +614,7 @@ export class ReferencesDialog {
     // (typing waits a moment for the next key before the list is made again)
     this.search.addEventListener('input', () => {
       if (this.searchTimer) clearTimeout(this.searchTimer);
-      this.searchTimer = setTimeout(() => { this.searchTimer = null; this.fill(); }, 150);
+      this.searchTimer = setTimeout(() => { this.searchTimer = null; this.fill(true); }, 150);
     });
     this.warning = el('p', { className: 'refs-warning', role: 'status' });
     this.extra = el('div', { className: 'refs-extra' });
@@ -693,8 +696,11 @@ export class ReferencesDialog {
     return new Promise((resolve) => { this.closed = resolve; });
   }
 
-  /** Fill the window again (after any change, here or in a file; how much each reference is used is counted anew). */
-  fill(): void {
+  /**
+   * Fill the window again (after any change, here or in a file; how much each reference is used is counted anew).
+   * The list scrolls to the rows picked only when others are picked than before, or in a new search (`found`): not after an edit or a new tag.
+   */
+  fill(found = false): void {
     if (!this.d) return;
     const holders = this.host.holders();
     if (!holders.some((h) => h.key === this.group)) this.group = this.host.current() ?? holders[0]?.key ?? null;
@@ -740,7 +746,9 @@ export class ReferencesDialog {
       if (!all.length) rows.push(el('tr', {}, el('td', { colSpan: 4, className: 'muted', textContent: 'No references.' })));
     }
     this.body.replaceChildren(...rows);
-    this.body.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });
+    const picked = [...this.selected].join('\n');
+    if (found || picked !== this.shownPick) this.body.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });
+    this.shownPick = picked;
   }
 
   /** What shows round the list: the file picked and its style, a warning, the group's own controls, Copy To. */
@@ -797,6 +805,7 @@ export class ReferencesDialog {
       }
     }
     this.chrome(this.host.holders());
+    this.shownPick = [...this.selected].join('\n');
     (row as HTMLElement | null)?.scrollIntoView({ block: 'nearest' });
   }
 
@@ -918,7 +927,7 @@ export class ReferencesDialog {
     this.folded.delete(h.key);
     if (dup) {
       this.selected = new Set([rowKey(h.key, dup.id)]);
-      this.fill();
+      this.fill(true);
       this.host.flash(`This reference is already in ${h.name} (${shortLabel(dup)}).`, 5000);
       return;
     }
