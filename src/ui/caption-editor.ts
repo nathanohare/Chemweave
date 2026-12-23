@@ -770,7 +770,7 @@ export class CaptionEditor {
     // (other programs get the numbers a list shows here, copied from partway down too)
     const shown = { runs: sel.runs, paras: numberedAsShown(fitParas(this.ed.t.paras, paraCount(this.ed.text)), this.ed.selectedParas()[0], sel.paras) };
     e.clipboardData.setData('text/plain', richToPlain(shown));
-    e.clipboardData.setData('text/html', richToHtml(shown, { justify: this.ed.t.justify, defaultSize: this.h.defaultSize, ownParas: sel.paras }));
+    e.clipboardData.setData('text/html', richToHtml(shown, { justify: this.ed.t.justify, defaultSize: this.h.defaultSize, ownParas: sel.paras, looks: [{ size: this.h.defaultSize, ...(this.h.defaultFont ? { font: this.h.defaultFont } : {}) }] }));
     if (cut) this.ed.replaceSelection([], undefined, 'cut');
   }
 
