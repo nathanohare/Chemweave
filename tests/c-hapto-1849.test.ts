@@ -6,7 +6,8 @@ import { structures } from '../src/cli/ops';
 import { countElectrons } from '../src/chem/electrons';
 import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
 import { addNicknames, removeNickname } from '../src/chem/labels';
-import { addMolfile, molfileToSave, writeMolFile } from '../src/io/chem-formats';
+import { addMolfile, molfileToSave, readScene, sceneToDoc, writeKetFile, writeMolFile, writeSdfFile } from '../src/io/chem-formats';
+import { bracketsAround } from '../src/objects';
 import { Doc, isMetalAtom, type Atom } from '../src/model';
 
 const formulas = async (d: Doc) => ((await structures(d)) as unknown as { formula: string }[]).map((s) => s.formula);
@@ -65,11 +66,56 @@ describe('a contact split into two partial bonds, saved as MOL', () => {
       expect(electrons(back), name).toEqual(e);
     }
   });
-  it('and is no longer said to be left out, while a lone partial bond is', () => {
-    expect((writeMolFile(split(on([[-6, 0, 1], [6, 0, 1]], [[0, 1, 1]], [[0, 20, 26]]))).notes ?? []).join(' ')).not.toMatch(/partial/);
+  it('and is said to be written as a hapto bond, while a lone partial bond is left out', () => {
+    const h2 = (writeMolFile(split(on([[-6, 0, 1], [6, 0, 1]], [[0, 1, 1]], [[0, 20, 26]]))).notes ?? []).join(' ');
+    expect(h2).toMatch(/written as one hapto bond/);
+    expect(h2).not.toMatch(/left out/);
     const d = new Doc();
     d.edit('one', () => { d.addBond(d.addAtom(0, 0, 26).id, d.addAtom(20, 0, 6).id, 0.5); });
     expect(writeMolFile(d).notes?.join(' ')).toMatch(/partial bonds left out/);
+  });
+  it('is left out on zinc and magnesium, which would open with other hydrogens', async () => {
+    for (const z of [30, 12]) {
+      const d = new Doc();
+      d.edit('draw', () => {
+        const [m, o, c] = [d.addAtom(0, 0, z), d.addAtom(0, 20, 8), d.addAtom(20, 20, 6)].map((a) => a.id);
+        d.addBond(c, o, 2);
+        d.addBond(m, o, 0.5);
+        d.addBond(m, c, 0.5);
+      });
+      const mol = writeMolFile(d);
+      expect(mol.notes?.join(' ')).toMatch(/partial bonds left out/);
+      expect(mol.text).not.toMatch(/ENDPTS/);
+    }
+  });
+  it('names the atom of a label that it meets', () => {
+    const d = new Doc();
+    d.edit('draw', () => {
+      const ru = d.addAtom(20, 20, 44).id, h = d.addAtom(40, 0, 1).id, si = d.addAtom(20, 0, 6, { label: 'CH2SiMe2' }).id;
+      d.addBond(d.addAtom(0, 0, 6).id, si);
+      d.addBond(si, h, 1, 'solid', { beginAttach: 4 });
+      d.addBond(ru, h, 0.5);
+      d.addBond(ru, si, 0.5, 'solid', { endAttach: 4 });
+    });
+    const mol = writeMolFile(d).text, ends = /ENDPTS=\(2 (\d+) (\d+)\)/.exec(mol)!.slice(1);
+    const symbol = (k: string) => mol.split('\n').map((l) => /^M {2}V30 (\d+) ([A-Z][a-z]?) /.exec(l)).find((m) => m?.[1] === k)![2];
+    expect(ends.map(symbol).sort()).toEqual(['H', 'Si']);
+  });
+  it('is kept whole inside numbered brackets', () => {
+    const d = new Doc();
+    d.edit('draw', () => {
+      const [a, b, c, fe, h1, h2] = ([[0, 0, 6], [30, 0, 6], [60, 0, 6], [30, 20, 26], [24, 40, 1], [36, 40, 1]] as const).map(([x, y, z]) => d.addAtom(x, y, z).id);
+      for (const [p, q] of [[a, b], [b, c], [b, fe], [h1, h2]]) d.addBond(p, q);
+      for (const h of [h1, h2]) d.addBond(fe, h, 0.5);
+      const [left, right] = bracketsAround({ x1: 15, y1: -10, x2: 45, y2: 60 }, 'square');
+      d.addShape(left);
+      d.addShape({ ...right, repeat: '3' });
+    });
+    const e = sceneToDoc(readScene('mol', writeMolFile(d).text)!, d.style).doc;
+    expect([...e.shapes.values()].map((s) => s.repeat).filter(Boolean)).toEqual(['3']);
+    const middle = [...e.atoms.values()].find((a) => a.multi)!;
+    expect(middle.multi!.map((k) => e.atoms.get(k)!.z)).toEqual([1, 1]);
+    expect([...e.bonds.values()].filter((b) => b.a1 === middle.id || b.a2 === middle.id).length).toBe(1);
   });
 });
 
@@ -91,6 +137,12 @@ describe('a label with two atoms that could give the metal a pair', () => {
       }
     }
   });
+  it('is still bonded by the N in an SD file too', () => {
+    const d = new Doc();
+    d.edit('draw', () => { d.addBond(d.addAtom(0, 0, 6, { label: 'HOCH2CH2NH2' }).id, d.addAtom(40, 0, 78).id, 1, 'solid', { beginAttach: 9 }); });
+    const e = sceneToDoc(readScene('sdf', writeSdfFile(d).text)!, d.style).doc;
+    expect([...e.bonds.values()].map((b) => 'HOCH2CH2NH2'.slice((b.beginAttach || b.endAttach || 1) - 1))[0]).toMatch(/^(2NH2|NH2)$/);
+  });
 });
 
 describe('an abbreviation in another program\'s MOL file', () => {
@@ -105,6 +157,24 @@ describe('an abbreviation in another program\'s MOL file', () => {
       expect(await smiles(d)).toBe(want);
       expect(await smiles(reopened(d))).toBe(want);
     }
+  });
+  it('on a double bond marked as either stays neither', async () => {
+    // no source needed: the file says that the bond is cis or trans
+    const mol = butene(0.7).replace('  2  3  2  0', '  2  3  2  3');
+    expect(await smiles(sceneToDoc(readScene('mol', mol)!, new Doc().style, null, { fromFile: true }).doc)).toBe('CC=CC');
+  });
+  it('and a label drawn here, saved as KET, or with a large ring of its own, stays a label', async () => {
+    addNicknames({ Zr14x2: 'C1CC=CCCCCCCCCCC1' });
+    try {
+      for (const [label, order] of [['CHMe', 2], ['NOH', 2], ['Zr14x2', 1]] as const) {
+        const d = new Doc();
+        d.edit('draw', () => { const c = d.addAtom(0, 0, 6).id; d.addBond(d.addAtom(-12, 7, 6).id, c); d.addBond(c, d.addAtom(14, 0, 6, { label }).id, order); });
+        for (const e of [sceneToDoc(readScene('ket', writeKetFile(d).text)!, d.style).doc, reopened(d)]) {
+          expect([...e.atoms.values()].map((a) => a.label).filter(Boolean)).toEqual([label]);
+          expect(await smiles(e)).toBe(await smiles(d));
+        }
+      }
+    } finally { removeNickname('Zr14x2'); }
   });
   it('of a trans-cyclooctene isn\'t taken for a name defined here with no cis or trans', async () => {
     addNicknames({ TCOx: 'C1CCC=CCCC1' });
