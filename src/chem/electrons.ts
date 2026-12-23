@@ -21,7 +21,7 @@
 import { chargeDigitAt } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
-import { isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
+import { DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
@@ -540,12 +540,15 @@ function labelOxo(z: number, ligands: string[], charge = 0): boolean {
   const bare = ligands.filter((l) => { const lz = elementNumber(l); return lz !== undefined && !!BARE_ION[lz]; });
   if (!bare.length || new Set(bare).size > 1) return false;
   // (the X of the ligands beside them: one for each halide or alkyl, and an anion's own, the two of a sulfate)
-  const besides = ligands.reduce((t, l) => t + (l === bare[0] ? 0 : SPELLED_ANIONS[l] ?? 1), 0);
+  // (on a metal whose oxo complexes hold any ligand, MoO2(acac)2 or VO(cat)2, each by its class: a catecholate two, a THF none)
+  const oxoMetal = elementNumber(bare[0]) === 8 && (DIOXO.has(SYMBOLS[z]) || z === 22 || z === 41 || z === 73);
+  const xOf = (l: string) => SPELLED_ANIONS[l] ?? (oxoMetal && !HALOGENS.has(elementNumber(l) ?? 0) ? labelClass(l, 1, 0).x : 1);
+  const besides = ligands.reduce((t, l) => t + (l === bare[0] ? 0 : xOf(l)), 0);
   // (every bare one is the same element, so each other ligand is checked against the first; an
   // alkyl or aryl, one X joined by its carbon, may be beside them as a halide may: ReO3Me,
   // methyltrioxorhenium, is Re(VII); and an anion written out, SPELLED_ANIONS: VOSO4, vanadyl
   // sulfate, is V(IV) (Greenwood & Earnshaw, 2nd ed., 1997, ch. 22))
-  if (ligands.some((l) => l !== bare[0] && SPELLED_ANIONS[l] === undefined && !HALOGENS.has(elementNumber(l) ?? 0) && !carbonX(l))) return false;
+  if (!oxoMetal && ligands.some((l) => l !== bare[0] && SPELLED_ANIONS[l] === undefined && !HALOGENS.has(elementNumber(l) ?? 0) && !carbonX(l))) return false;
   const e = elementNumber(bare[0])!;
   if (e !== 8 && e !== 7 && e !== 15 && bare.length === 2 && !besides && g >= 7 && g <= 10 && z !== 43 && z !== 75 && z !== 78) return false;
   const highest = g <= 10 ? g : g === 11 ? 3 : g === 12 ? 2 : g - 10; // Cu(III)/Au(III); Zn, Cd, Hg(II)

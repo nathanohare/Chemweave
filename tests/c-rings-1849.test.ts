@@ -6,8 +6,12 @@ import { describe, expect, it } from 'vitest';
 import { drawingOfMany, structures } from '../src/cli/ops';
 import { circleRings, kekulize } from '../src/chem/aromatic';
 import { countElectrons } from '../src/chem/electrons';
+import { metalFormula } from '../src/chem/elements';
 import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
 import { Doc, type Atom } from '../src/model';
+import { labelSmiles } from '../src/chem/expand';
+import { groupFormula } from '../src/chem/group-formula';
+import { readSpecies } from '../src/chem/species';
 
 type Read = { smiles: string; formula: string };
 const read = async (d: Doc) => (await structures(d)) as unknown as Read[];
@@ -18,8 +22,15 @@ const formula = async (label: string) => {
   d.edit('label', () => d.addAtom(0, 0, 6, { label }));
   return (await read(d)).map((s) => s.formula).join(' ');
 };
-// no source needed: each formula below is its ligands' formulas and its metal's symbol added up
+// no source needed: each formula below is worked out by hand, not by the program: the metal, and each ligand's own formula
+// (dppf C34H28FeP2, IMes C21H24N2, H2salen C16H16N2O2, H2TPP C44H30N4 as sold), less one H for each bond an acid gives up
 const each = async (want: Record<string, string>) => { for (const [label, f] of Object.entries(want)) expect(await formula(label), label).toBe(f); };
+
+/** The formula of the same text in a text box, or null when it isn't read as chemistry. */
+const typed = (text: string) => { const s = readSpecies(text); return s && groupFormula(s.graph, 0); };
+/** What Expand Label draws a label alone as. */
+const expanded = (label: string) => { const d = new Doc(); let id = 0; d.edit('label', () => { id = d.addAtom(0, 0, 6, { label }).id; }); return labelSmiles(d.atoms.get(id)!, 0) ?? ''; };
+const count = (label: string) => { const d = new Doc(); let id = 0; d.edit('label', () => { id = d.addAtom(0, 0, 6, { label }).id; }); return countElectrons(d, id).map((c) => `${c.oxidation} ${c.dn} ${c.electrons}`)[0]; };
 
 describe('an aromatic circle turned on and off again', () => {
   const toggled = async (d: Doc) => { const was = await smiles(d); d.edit('on', () => circleRings(d, [])); d.edit('off', () => kekulize(d, [])); return [was, await smiles(d)]; };
@@ -110,8 +121,15 @@ describe('a ligand in brackets on a metal', () => {
   it('written with its donor atom last is read as with it first', async () => {
     await each({
       'Pd(AcO)2': 'C4H6O4Pd', 'Pd(MeO)2': 'C2H6O2Pd', 'Sc(TfO)3': 'C3F9O9S3Sc', 'Pd(PivO)2': 'C10H18O4Pd', 'Cu(BzO)2': 'C14H10CuO4',
-      'Pd(PhS)2': 'C12H10PdS2', 'Pd(Et3N)2Cl2': 'C12H30Cl2N2Pd', 'Pd(CNtBu)2Cl2': 'C10H18Cl2N2Pd', 'Ti(iPrO)4': 'C12H28O4Ti', 'PdCl2(OPPh3)2': 'C36H30Cl2O2P2Pd',
+      'Pd(PhS)2': 'C12H10PdS2', 'Pd(Et3N)2Cl2': 'C12H30Cl2N2Pd', 'Pd(CNtBu)2Cl2': 'C10H18Cl2N2Pd', 'Ti(iPrO)4': 'C12H28O4Ti', 'PdCl2(OPPh3)2': 'C36H30Cl2O2P2Pd', 'Pd(CNCy)2Cl2': 'C14H22Cl2N2Pd',
     });
+    // (two phosphine oxides and two chlorides: palladium(II), d⁸, 16 electrons: Crabtree, chapter 2)
+    expect(count('PdCl2(OPPh3)2')).toBe('2 8 16');
+  });
+  it('and a group in brackets inside a ligand\'s name stays as it is', () => {
+    expect(metalFormula("Pd(4,4'-(MeO)2bpy)Cl2")).toBe("Pd(4,4'-(MeO)2bpy)Cl2");
+    expect(metalFormula('Pd((MeO)2bpy)Cl2')).toBe('Pd((MeO)2bpy)Cl2');
+    expect(metalFormula('Pd(MeO)2')).toBe('Pd(OMe)2');
   });
 });
 
@@ -120,9 +138,13 @@ describe('a ligand\'s name that is all capitals or spells elements', () => {
     await each({
       'Pd(DPPF)Cl2': 'C34H28Cl2FeP2Pd', 'Pd(DPPP)Cl2': 'C27H26Cl2P2Pd', 'PdCl2(DPPB)': 'C28H28Cl2P2Pd', 'Pd(DPPE)Cl2': 'C26H24Cl2P2Pd',
       'Pd(PNP)Cl2': 'C23H43Cl2NP2Pd', 'Pd(IMe)2Cl2': 'C10H16Cl2N4Pd', 'Pd(PtBu2Me)2Cl2': 'C18H42Cl2P2Pd', '(PtBu2Me)2PdCl2': 'C18H42Cl2P2Pd', 'PdCl2(PtBuPh2)2': 'C32H38Cl2P2Pd',
+      '(PtBu2H)2PdCl2': 'C16H38Cl2P2Pd', 'Fe(TPP)Cl': 'C44H28ClFeN4',
     });
     // (platinum with its butyl groups stays platinum)
     expect(await formula('[PtBu2Me2]')).toBe('C10H24Pt');
+    expect(await formula('[PtBu2Me]+')).toBe('C9H21Pt+');
+    // (NCN is cyanamide's anion too: Zn(NCN) isn't the pincer's)
+    expect(await formula('Zn(NCN)')).not.toMatch(/^C1/);
   });
 });
 
@@ -133,11 +155,26 @@ describe('a ligand that bonds a metal by two bonds', () => {
       'Rh2(esp)2': 'C32H40O8Rh2', 'Fe(TPP)': 'C44H28FeN4', 'Zn(Pc)': 'C32H16N8Zn', 'Zn(OEP)': 'C36H44N4Zn',
     });
   });
+  it('and so in a text box', () => {
+    // no source needed: the same sums as above
+    const want = { '[Fe(salen)]+': 'C16H14FeN2O2+', 'Co(salen)·H2O': 'C16H16CoN2O3', 'Zn(Pc)': 'C32H16N8Zn', 'Rh2(esp)2': 'C32H40O8Rh2', 'Ti(TADDOL)Cl2': 'C31H28Cl2O4Ti', 'MoO2(cat)': 'C6H4MoO4', 'Pt(ox)(NH3)2': 'C2H6N2O4Pt' };
+    expect(Object.fromEntries(Object.keys(want).map((t) => [t, typed(t)]))).toEqual(want);
+  });
+  it('but keeps those written in its name', async () => {
+    // no source needed: H2salen's two hydrogens are in its name; one H more is on it than on salen
+    expect(await formula('Cu(H2salen)Cl2')).not.toBe('C16H14Cl2CuN2O2');
+  });
 });
 
 describe('a carbene in a metal\'s label', () => {
   it('gains no hydrogen', async () => {
     await each({ 'Pd(IMes)Cl2': 'C21H24Cl2N2Pd', 'Pd(SIMes)Cl2': 'C21H26Cl2N2Pd', 'Ni(IPr)Cl2': 'C27H36Cl2N2Ni', 'Ni(CAAC)2': 'C40H62N2Ni' });
+  });
+  it('stays bonded to the metal in Expand Label', () => {
+    for (const [label, n] of [['Pd(IMes)Cl2', 1], ['Ni(CAAC)2', 2]] as const) {
+      expect(expanded(label), label).not.toContain('.');
+      expect(expanded(label).match(/<-\[C\]/g), label).toHaveLength(n);
+    }
   });
 });
 
@@ -145,7 +182,13 @@ describe('a metal with two oxo groups and other ligands', () => {
   it('has the ligands on the metal, not on an oxygen', async () => {
     await each({
       'MoO2(cat)': 'C6H4MoO4', 'MoO2(BINOL)': 'C20H12MoO4', 'MoO2Cl2(THF)2': 'C8H16Cl2MoO4', 'MoO2Cl2(DMF)2': 'C6H14Cl2MoN2O4', 'UO2(THF)2': 'C8H16O4U', 'UO2(ox)2': 'C4O10U',
-      'MoO2(acac)2': 'C10H14MoO6', 'MoO2(OH)2': 'H2MoO4', MoO2Cl2: 'Cl2MoO2',
+      'MoO2(acac)2': 'C10H14MoO6', 'MoO2(OH)2': 'H2MoO4', MoO2Cl2: 'Cl2MoO2', 'UO2(NO3)2': 'N2O8U',
     });
+  });
+  it('is counted with both oxygens as oxides', () => {
+    // (MoO2(acac)2 and MoO2Cl2(THF)2 are molybdenum(VI), d⁰, and VO(acac)2 is vanadium(IV), d¹: Greenwood and Earnshaw,
+    // Chemistry of the Elements, 2nd ed., 1997, chapters 22 and 23)
+    for (const label of ['MoO2(acac)2', 'MoO2Cl2(THF)2', 'MoO2(cat)', 'MoO2(OtBu)2']) expect(count(label), label).toMatch(/^6 0 /);
+    expect(count('VO(acac)2')).toMatch(/^4 1 /);
   });
 });

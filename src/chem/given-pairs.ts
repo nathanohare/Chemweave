@@ -303,8 +303,9 @@ export function drawnComplex(g: MiniGraph, body: string, ext = 0, later?: Readon
     const name = names.get(groupFormula({ atoms: atoms.map((x) => d.atoms[x]), bonds: d.bonds.filter((e) => e.order !== 9 && at.has(e.a) && at.has(e.b)).map((e) => ({ ...e, a: at.get(e.a)!, b: at.get(e.b)! })) }, 0));
     if (name && (ALKENE_LIGANDS.has(name) || ligandBonding(name)?.pi)) sideOn.add(find(b.a));
   }
-  // (and any other bond from a carbon that isn't carbon monoxide's)
-  d.bonds = d.bonds.filter((b) => b.order !== 9 || (!sideOn.has(find(b.a)) && (LONE_PAIR.has(d.atoms[b.a].z) || (d.atoms[b.a].z === 6 && d.atoms[b.a].charge === -1))));
+  // (and any other bond from a carbon that isn't carbon monoxide's or a carbene's, IMes)
+  const carbene = (i: number) => isCarbene(d.atoms[i], d.bonds.filter((b) => b.order !== 9 && (b.a === i || b.b === i)).reduce((t, b) => t + b.order, 0));
+  d.bonds = d.bonds.filter((b) => b.order !== 9 || (!sideOn.has(find(b.a)) && (LONE_PAIR.has(d.atoms[b.a].z) || (d.atoms[b.a].z === 6 && d.atoms[b.a].charge === -1) || carbene(b.a))));
   if (!d.bonds.some((b) => b.order === 9)) return undefined;
   const bonded = new Set(d.bonds.flatMap((b) => [b.a, b.b]));
   // (a metal a ligand's name holds written apart, dppf's Fe²⁺ between its two Cp⁻ rings, as the engine
