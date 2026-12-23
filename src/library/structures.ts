@@ -47,8 +47,10 @@ export interface Found {
   atoms: number[];
   label?: string;
   molblock: string;
-  /** The drawing it is in, for one with a numbered repeat group (drawn out in `molblock`): older versions read the group once (firstVersions). */
-  counted?: Doc;
+  /** The drawing it is in, for one that older versions read otherwise (firstVersions): with a numbered repeat group, or racemic or relative stereo. */
+  older?: Doc;
+  /** It has a numbered repeat group (drawn out in `molblock`). */
+  counted?: true;
 }
 
 /** A column's letters (0 → A, 27 → AB). */
@@ -194,8 +196,12 @@ export function libraryPart(doc: Doc, part: { atoms: number[]; ions: Caption[] }
 export function foundIn(doc: Doc, spot: Spot): Found[] {
   // (not one with a numbered repeat group that can't be drawn out: its molfile is one unit of it,
   // another compound, which would be found for that one)
-  const groups = repeatGroups(doc);
-  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, s.ions)).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups), ...(groups.some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => s.atoms.includes(id))) ? { counted: doc } : {}) }));
+  const groups = repeatGroups(doc), owners = flagOwnersOf(doc);
+  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, s.ions)).map((s) => {
+    const counted = groups.some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => s.atoms.includes(id)));
+    const marked = s.atoms.some((id) => owners.has(id) || doc.atoms.get(id)?.enhStereo);
+    return { spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups), ...(counted || marked ? { older: doc } : {}), ...(counted ? { counted } : {}) };
+  });
 }
 
 /** The structures in a drawing's contents (a slide, a figure, a cell). */
