@@ -18,7 +18,7 @@ import { Doc, outsideValence, type Bond, type BondDisplay } from '../model';
 import type { Vec } from '../geom';
 import { templateById } from './templates';
 import { ringBonds, ringsThroughBond } from './aromatic';
-import { haworthDepths, haworthFaces, type HaworthFaces } from './haworth';
+import { haworthDepths, haworthEdges, haworthFaces, type HaworthFaces } from './haworth';
 import { mayHaveStereo, stereoAnchor, stereoSense, possibleStereocentres } from './stereo';
 import { apply, centroid, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
 
@@ -386,10 +386,13 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
   let centres: Set<number> | null = null;
   const pts: V3[] = vr.ring.map((id) => { const a = doc.atoms.get(id)!; return [a.x, a.y, 0]; });
   const nz = Math.sign(normalOf(pts)[2]) || 1;
+  const tilted = tiltedNormal(doc, vr.ring);
   for (const at of vr.ring) {
     const here = vr.subs.filter((x) => x.at === at);
     const seen = here.map((x): Face => {
       const b = doc.bonds.get(x.bond)!;
+      const lies = tilted && !unknownFrom(doc, b, at) && !b.faceGuessed ? sideOfPlane(doc, tilted, at, x.first) : 0;
+      if (lies) return lies;
       const sense = wedgeFrom(doc, b, at);
       return sense === 0 ? 0 : ((sense * nz) as Face);
     });
@@ -407,6 +410,27 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
     });
   }
   return out;
+}
+
+/**
+ * The normal (by the ring's own order) of a flat ring turned in 3-D, out of the page's plane; null for one in the page,
+ * or with no depths. Its groups' wedges are drawn for the bonds as they lie on the page then, not for the ring's faces.
+ */
+function tiltedNormal(doc: Doc, ring: readonly number[]): V3 | null {
+  const at = ring.map((id) => doc.atoms.get(id)!);
+  if (at.some((a) => a.depth === undefined)) return null;
+  const deep = at.map((a) => a.depth!);
+  if (Math.max(...deep) - Math.min(...deep) < 0.1 * (doc.style.bondLength || 14.4)) return null;
+  const n = normalOf(at.map((a): V3 => [a.x, a.y, a.depth!])), l = Math.hypot(...n);
+  return l < 1e-9 ? null : [n[0] / l, n[1] / l, n[2] / l];
+}
+
+/** The side of a ring's plane a group's atom stands on; 0 where it lies in the plane (a flat drawing turned: its wedges say) or has no depth. */
+function sideOfPlane(doc: Doc, n: V3, at: number, first: number): Face {
+  const o = doc.atoms.get(at)!, a = doc.atoms.get(first)!;
+  if (o.depth === undefined || a.depth === undefined) return 0;
+  const d: V3 = [a.x - o.x, a.y - o.y, a.depth - o.depth], s = dot3(d, n) / (Math.hypot(...d) || 1);
+  return Math.abs(s) < 0.15 ? 0 : (Math.sign(s) as Face);
 }
 
 /** The way from one atom to another on the page, as a unit vector. */
@@ -525,8 +549,11 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   // (coordinators #795, from #393).
   const fromShape = view === 'flat' && shownAs(doc, vr) !== null;
   const redrawn = new Set<number>();
+  // (a Haworth projection's heavy edge is perspective, which the new shape no longer has)
+  const heavy = haworthEdges(doc, new Set(vr.ring));
   for (const bid of ringBonds(doc, vr.ring)) {
     const b = doc.bonds.get(bid)!;
+    if (heavy.has(bid)) { bonds.set(bid, { display: 'solid', a1: b.a1, a2: b.a2 }); redrawn.add(bid); continue; }
     const at = stereoAnchor(doc, b);
     if (at === null || !vr.ring.includes(at) || !wedgeFrom(doc, b, at) || !real.has(at)) continue;
     const shown = vr.subs.some((x) => {

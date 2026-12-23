@@ -8,6 +8,7 @@
 import type { Doc } from '../model';
 import { layerByDepth } from './crossing';
 import { ringsThroughBond } from './aromatic';
+import { haworthFaces } from './haworth';
 import { axesDiffer, axisTurns, drawnAxes, type DrawnAxis } from './axis-keep';
 import { depthCentres } from './ring-views';
 import { possibleStereocentres, stereoAnchor } from './stereo';
@@ -45,6 +46,10 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
   const cx = old.reduce((t, a) => t + a.x, 0) / old.length, cy = old.reduce((t, a) => t + a.y, 0) / old.length;
   const mx = pairs.reduce((t, [, v]) => t + v[0], 0) / pairs.length, my = pairs.reduce((t, [, v]) => t + v[1], 0) / pairs.length;
   const mz = pairs.reduce((t, [, v]) => t + v[2], 0) / pairs.length;
+  // (a Haworth ring's groups show its configuration by their side of the ring, its heavy edge only the drawing's
+  // perspective: placed, the ring is drawn plain and its stereocentres get wedges)
+  const sugars = haworthFaces(doc, new Set(at.keys())), real = sugars.length ? possibleStereocentres(doc, at.keys()) : new Set<number>();
+  const upright = sugars.flatMap((h) => [...h.centres.keys()]).filter((id) => real.has(id));
   const axes = drawnAxes(doc, at.keys());
   // (the sign of the depths: -1 for the mirror image)
   let near = 1;
@@ -61,7 +66,9 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
     // ChemDraw's xyz has the reader at −z
     doc.updateAtom(id, { x: px, y: py, depth, xyz: [px, py, -depth] });
   }
+  for (const h of sugars) for (const id of h.edge) doc.updateBond(id, { display: 'solid' });
   const centres = wedgeCentres(doc, at.keys());
+  for (const id of upright) centres.add(id);
   // a crowded centre's hydrogen, where the model has it
   const hydrogen = (c: number): [number, number, number] | null => {
     const vc = view[map.indexOf(c)];
@@ -84,12 +91,13 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
 
 /**
  * Whether the axes in `axes` are all the configuration these atoms are drawn with (no stereocentre has a
- * wedge, an H-Dot or a depth that shows it), so that the mirror image of a 3-D shape is the same
+ * wedge, an H-Dot, a depth or a side of a Haworth ring that shows it), so that the mirror image of a 3-D shape is the same
  * molecule but for the axes.
  */
 export function onlyAxesShown(doc: Doc, atoms: Iterable<number>, axes: readonly DrawnAxis[]): boolean {
   const ids = new Set(atoms), axial = new Set(axes.flatMap((x) => x.shownBy));
   const centres = possibleStereocentres(doc, ids);
+  if (haworthFaces(doc, ids).some((h) => [...h.centres.keys()].some((id) => centres.has(id)))) return false;
   for (const id of ids) {
     if (doc.atoms.get(id)?.hDot) return false;
     for (const bid of doc.adj.get(id) ?? []) if (!axial.has(bid) && centres.has(id) && stereoAnchor(doc, doc.bonds.get(bid)!) === id) return false;

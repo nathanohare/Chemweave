@@ -23,7 +23,11 @@ import { cleanUpOptions } from '../src/chem/cleanup';
 import { addExplicitHydrogens } from '../src/chem/hydrogens';
 import { Editor } from '../src/editor/editor';
 import { stepRing, viewRingOf } from '../src/chem/ring-views';
-import { redrawWedges } from '../src/chem/place3d';
+import { placeView, redrawWedges } from '../src/chem/place3d';
+import { buildModel } from '../src/chem/model3d-build';
+import { haworthRings } from '../src/chem/haworth';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { prepareTurn, sheetTurn, structuresOf, type PerspectiveHost } from '../src/editor/perspective';
 import { Resources } from 'openchemlib';
 import { buildPose } from '../src/chem/pose3d';
@@ -79,6 +83,11 @@ function editorOf(doc: Doc): Editor {
   return ed;
 }
 
+/** A turn about an axis of the page. */
+const about = (axis: string, deg: number): M3 => {
+  const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180);
+  return axis === 'x' ? [1, 0, 0, 0, c, -s, 0, s, c] : axis === 'y' ? [c, 0, s, 0, 1, 0, -s, 0, c] : [c, -s, 0, s, c, 0, 0, 0, 1];
+};
 const L = 20;
 /** Haworth rings drawn by hand: a pyranose's O5, C1 to C5 and a furanose's O4, C1 to C4, the front edge bold. */
 const PLACES = {
@@ -260,10 +269,6 @@ describe('a group drawn level with the ring', () => {
 });
 
 describe('a sugar turned in 3-D is the same compound', () => {
-  const about = (axis: string, deg: number): M3 => {
-    const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180);
-    return axis === 'x' ? [1, 0, 0, 0, c, -s, 0, s, c] : axis === 'y' ? [c, 0, s, 0, 1, 0, -s, 0, c] : [c, -s, 0, s, c, 0, 0, 0, 1];
-  };
   for (const axis of ['x', 'y', 'z']) it(`about ${axis}, from every template, and turned again from there`, { timeout: 30000 }, () => {
     const wrong: string[] = [];
     for (const id of Object.keys(NAMES)) for (const deg of [10, 45, 80, 130, 180, 250, 340]) {
@@ -321,6 +326,114 @@ describe('Ring Shape on a Haworth sugar', () => {
       if (read(doc) !== named(NAMES[id]) || [...doc.bonds.values()].some((b) => b.display === 'bold')) wrong.push(`${id} ${step} ${deg}: ${read(doc)}`);
     }
     expect(wrong).toEqual([]);
+  });
+});
+
+/** Ring Shape on the ring through `at`. */
+const shape = (doc: Doc, at: Iterable<number>, step: Parameters<typeof stepRing>[2]) => {
+  const got = viewRingOf(doc, at);
+  if ('why' in got) throw new Error(got.why);
+  doc.edit('Ring Shape', () => { stepRing(doc, got.ring, step); });
+};
+const STEPS = ['chair', 'chair-flip', 'boat', 'flat'] as const;
+
+describe('Ring Shape beside or on an unusual Haworth ring', () => {
+  it('one ring of maltose, or a cyclohexyl on glucose, leaves the other sugar as it was, saved and opened too', () => {
+    const wrong: string[] = [];
+    const check = (what: string, doc: Doc, want: string) => {
+      if (read(doc) !== want) wrong.push(what);
+      if (read(readCdxml(writeCdxml(doc)).doc) !== want) wrong.push(`${what}, saved`);
+    };
+    for (const step of STEPS) for (const which of [0, 1]) {
+      let rings: number[][] = [];
+      const doc = drawn((d) => {
+        rings = [ring(d, 'pyranose', GLC), ring(d, 'pyranose', [[1, -1, 'OH'], ...without(GLC, 4)], 6)];
+        bridge(d, rings[0][1], rings[1][4], 3, 1);
+      });
+      const want = named('alpha-D-glucopyranosyl-(1->4)-alpha-D-glucopyranose');
+      shape(doc, rings[which], step);
+      check(`maltose ${which} ${step}`, doc, want);
+      // (and the other ring after it)
+      shape(doc, rings[1 - which], 'chair');
+      check(`maltose ${which} ${step}, then the other`, doc, want);
+    }
+    for (const step of STEPS) {
+      let hexyl: number[] = [];
+      const doc = drawn((d) => {
+        const r = ring(d, 'pyranose', GLC);
+        hexyl = [0, 1, 2, 3, 4, 5].map((k) => d.addAtom((5 - Math.cos(k * Math.PI / 3)) * L, (-1.5 + Math.sin(k * Math.PI / 3)) * L, 6).id);
+        hexyl.forEach((id, i) => d.addBond(id, hexyl[(i + 1) % 6], 1));
+        bridge(d, r[1], hexyl[0], 2.2, -1.2);
+      });
+      shape(doc, hexyl, step);
+      check(`cyclohexyl ${step}`, doc, named('cyclohexyl beta-D-glucopyranoside'));
+    }
+    expect(wrong).toEqual([]);
+  });
+  it('a level or wavy group, or an atom with none, gets no configuration and no bold bond', () => {
+    const wrong: string[] = [];
+    const level = (d: Doc, at: number, dx: number) => { const a = d.atoms.get(at)!, o = d.addAtom(a.x + dx * L, a.y, 8); d.addBond(at, o.id, 1); return o.id; };
+    const cases: [string, string, (d: Doc) => number[]][] = [
+      ['level C1', 'D-glucopyranose', (d) => { const r = ring(d, 'pyranose', GLC); level(d, r[1], 1); return r; }],
+      ['wavy C1', 'D-glucopyranose', (d) => { const r = ring(d, 'pyranose', GLC); d.updateBond(d.bondBetween(r[1], group(d, r[1], 1, 'OH'))!.id, { display: 'wavy' }); return r; }],
+      ['2,3-dideoxy', '2,3-dideoxy-beta-D-erythro-hexopyranose', (d) => ring(d, 'pyranose', [[1, 1, 'OH'], ...GLC.slice(2)])],
+    ];
+    for (const [name, want, make] of cases) for (const step of STEPS) {
+      let r: number[] = [];
+      const doc = drawn((d) => { r = make(d); });
+      if (read(doc) !== named(want)) wrong.push(`${name} as drawn`);
+      shape(doc, r, step);
+      if (read(doc) !== named(want)) wrong.push(`${name} ${step}: ${read(doc)}`);
+      if ([...doc.bonds.values()].some((b) => b.display === 'bold')) wrong.push(`${name} ${step}: bold`);
+    }
+    // (C2 and C3 drawn level: no configuration there)
+    for (const place of [2, 3]) for (const step of STEPS) {
+      let r: number[] = [];
+      const doc = drawn((d) => { r = ring(d, 'pyranose', [[1, 1, 'OH'], ...without(GLC, place)]); level(d, r[place], place === 2 ? 0.8 : -0.8); });
+      const was = read(doc);
+      shape(doc, r, step);
+      if (read(doc) !== was || [...doc.bonds.values()].some((b) => b.display === 'bold')) wrong.push(`level C${place} ${step}: ${read(doc)}, was ${was}`);
+    }
+    expect(wrong).toEqual([]);
+  });
+  it('after a turn in 3-D, its hydrogens drawn or not', { timeout: 30000 }, () => {
+    const wrong: string[] = [];
+    for (const id of ['b-glc', 'a-glc', 'b-gal', 'a-man', 'b-xyl']) for (const hs of [false, true]) for (const axis of ['x', 'y'] as const) for (const deg of [20, 45, 70, 110, 160, 220, 300]) for (const step of STEPS) {
+      const doc = template(id);
+      if (hs) doc.edit('H', () => { addExplicitHydrogens(doc, doc.atoms.keys()); });
+      const r = [...haworthRings(doc, new Set(doc.atoms.keys()))[0].ring];
+      let left = 0;
+      doc.edit('Turn', () => { left = sheetTurn(doc, doc.atoms.keys()).apply(doc, about(axis, deg), true); });
+      // (a view that can't show a center is taken back by the editor)
+      if (left) continue;
+      shape(doc, r, step);
+      if (read(doc) !== named(NAMES[id])) wrong.push(`${id}${hs ? ' H' : ''} ${axis} ${deg} ${step}`);
+    }
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe('3-D Model, Place on Page', () => {
+  it('keeps the compound and has no bold edge left', { timeout: 60000 }, () => {
+    const wrong: string[] = [];
+    let shown = 0;
+    for (const id of ['b-glc', 'a-gal', 'b-rib']) {
+      const ex = toMolfile(template(id), template(id).atoms.keys()), model = buildModel(ex.molblock, 2, 1)!, at = model.conformers[0].xyz;
+      for (const [a, b] of [[0, 0], [1.1, 0.4], [2.6, -1.2], [-0.7, 2.2]]) {
+        const view = model.atoms.map((_, i): [number, number, number] => {
+          const [x, y, z] = [at[3 * i], -at[3 * i + 1], -at[3 * i + 2]], x2 = x * Math.cos(b) + z * Math.sin(b), z2 = z * Math.cos(b) - x * Math.sin(b);
+          return [x2, y * Math.cos(a) - z2 * Math.sin(a), y * Math.sin(a) + z2 * Math.cos(a)];
+        });
+        const doc = template(id), map = toMolfile(doc, doc.atoms.keys()).map;
+        let unshown = 0;
+        doc.bulk(() => ({ unshown } = placeView(doc, map, view)));
+        if ([...doc.bonds.values()].some((x) => x.display === 'bold')) wrong.push(`${id} ${a}: bold`);
+        if (unshown) continue;
+        if (read(doc) === named(NAMES[id])) shown++; else wrong.push(`${id} ${a}: ${read(doc)}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(shown).toBeGreaterThanOrEqual(9);
   });
 });
 

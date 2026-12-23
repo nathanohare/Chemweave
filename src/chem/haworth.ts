@@ -70,6 +70,12 @@ const PUCKER = 0.015;
 /** How a Haworth ring's heavy edge is drawn: in front of the page, bold; behind it, hashed, as a mirror image that is the same molecule draws it (mirrorRule). */
 const FRONT = { heavy: 'bold', taper: 'wedge' } as const, BACK = { heavy: 'hash', taper: 'hashWedge' } as const;
 
+/** Whether a ring lies flat on the page: no depths, or one for all of it (Ring Shape on a ring linked to it moves it nearer or further as a piece). */
+function inPage(doc: Doc, ring: readonly number[]): boolean {
+  const deep = ring.map((id) => { const a = doc.atoms.get(id)!; return a.depth ?? (a.xyz ? -a.xyz[2] : 0); });
+  return Math.max(...deep) - Math.min(...deep) < 1e-6;
+}
+
 /** The rings among `atoms` drawn as haworthRings says, whatever hangs off them. */
 function haworthCandidates(doc: Doc, atoms: ReadonlySet<number>, look: typeof FRONT | typeof BACK = FRONT): HaworthCandidate[] {
   const { heavy, taper } = look;
@@ -83,7 +89,7 @@ function haworthCandidates(doc: Doc, atoms: ReadonlySet<number>, look: typeof FR
   const cands: HaworthCandidate[] = [];
   for (const ring of ringsAmong(doc, start, 7)) {
     if (ring.length < 5 || !ring.every((id) => atoms.has(id))) continue;
-    if (ring.some((id) => { const a = doc.atoms.get(id)!; return a.depth !== undefined || a.xyz !== undefined || a.hDot !== undefined; })) continue;
+    if (ring.some((id) => doc.atoms.get(id)!.hDot !== undefined) || !inPage(doc, ring)) continue;
     const bonds = ringBonds(doc, ring);
     if (bonds.length !== ring.length) continue;
     if (!bonds.every((id) => { const b = doc.bonds.get(id)!; return b.order === 1 && (b.display === 'solid' || b.display === heavy || b.display === taper); })) continue;
@@ -123,8 +129,8 @@ function haworthCandidates(doc: Doc, atoms: ReadonlySet<number>, look: typeof FR
 }
 
 /**
- * The Haworth rings among `atoms`: rings of five to seven atoms drawn flat (no depth or 3-D place
- * on any ring atom), every ring bond a plain single bond or a bold one, two or more of them bold in
+ * The Haworth rings among `atoms`: rings of five to seven atoms drawn flat (all their atoms at
+ * one depth), every ring bond a plain single bond or a bold one, two or more of them bold in
  * one unbroken run (the front edge; tapered, a wedge at either end of the bold run with its wide end
  * on it, counts as bold), drawn flattened (FLAT) as a ring seen edge-on, each group
  * joined to it by a plain or wavy bond (no wedge or hash: a ring drawn flat with its stereo shown by wedges
