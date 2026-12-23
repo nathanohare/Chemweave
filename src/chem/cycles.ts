@@ -12,6 +12,7 @@ import { chemRuns } from '../text/chemtext';
 import { selectionBox, type Measure } from '../editor/arrange';
 import { applyArrange, planArrange, type Scope } from './scheme-arrange';
 import { schemeItems } from './reaction';
+import { moveShapesRoundAll } from './scheme-shapes';
 import { arrowTextRefs, labelsOf } from './scheme-layout';
 import { structureMover } from './move-structure';
 import { partsRuns, type TextPart } from './smart-scheme';
@@ -371,7 +372,7 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
     const b = selectionBox(doc, scopeSel(scope), m);
     if (b) {
       const d = { x: at.x - (b.x1 + b.x2) / 2, y: at.y - (b.y1 + b.y2) / 2 };
-      moveScope(doc, scope, d);
+      moveScope(doc, m, scope, d);
       made.box = { x1: b.x1 + d.x, y1: b.y1 + d.y, x2: b.x2 + d.x, y2: b.y2 + d.y };
     }
     made.captions = [...scope.captions];
@@ -386,8 +387,10 @@ const scopeSel = (s: Scope) => {
   return { atoms: s.atoms, bonds, captions: s.captions, arrows: s.arrows, shapes: s.shapes };
 };
 
-function moveScope(doc: Doc, s: Scope, d: Vec): void {
+function moveScope(doc: Doc, m: Measure, s: Scope, d: Vec): void {
   if (Math.hypot(d.x, d.y) < 1e-9) return;
+  // (with the boxes and brackets drawn round them, which laying out the cycle took along: applyArrange)
+  moveShapesRoundAll(doc, m, s.atoms, d);
   structureMover(doc)(s.atoms, d);
   for (const id of s.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + d.x, y: c.y + d.y }); }
   for (const id of s.arrows) {

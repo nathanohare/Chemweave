@@ -2,8 +2,9 @@
 // be lost, or two computers could end up with different projects (src/si/merge).
 
 import { describe, expect, it } from 'vitest';
-import { undoing, viewOf } from '../src/si/merge/engine';
-import { addEntries, addEntry, combine, historyFiles, missingFor, openHistory, rankAll, readEntry, restoring, SameEntryError, stateAt } from '../src/si/merge/history';
+import { viewOf } from '../src/si/merge/engine';
+import { restoring, undoing } from '../src/si/merge/record';
+import { addEntries, addEntry, combine, historyFiles, missingFor, openHistory, rankAll, readEntry, SameEntryError, stateAt } from '../src/si/merge/history';
 import { printedIds } from '../src/si/merge/id-changes';
 import { filesOf, itemsOf, type Files } from '../src/si/merge/items';
 import { fixture } from './si-merge-fixture';
@@ -41,7 +42,8 @@ describe('a decision holds only for the versions the one who made it saw', () =>
       const d = new Person('d', fixture()).get(s);
       b.get(s); y('81')(b); b.save(); d.decide(d.open[0], choice);
       s.get(b, d); b.get(s);
-      expect([yieldOf(shared(s)), yieldOf(b.files), s.open.length]).toEqual(['90', '81', 1]);
+      // (what was picked is what is there; the version typed since waits against it)
+      expect([yieldOf(shared(s)), yieldOf(b.files), s.open.length]).toEqual([choice === 'accept' ? '80' : '90', '81', 1]);
     }
   });
   it('does not delete what someone wrote in the meantime, whichever comes first', () => {
@@ -97,14 +99,15 @@ describe('typing around a version of one’s own that waits', () => {
     s.decide(s.open[0], 'accept');
     expect(textIn(shared(s))).toBe('One new\nB2 more\nAdded\nThree');
   });
-  it('lets all of it wait when nobody can tell which paragraph became which', () => {
+  it('all of it rewritten: only the paragraph that waited still does', () => {
     const { b, s } = apart(T('Two', 'A2'), T('Two', 'B2'), three);
     b.get(s); all('Completely different')(b); b.save(); s.get(b);
-    expect(textIn(shared(s))).toBe('One\nA2\nThree');
+    expect(textIn(shared(s)).split('\n').sort()).toEqual(['A2', 'Completely different']);
+    expect(s.open.map((c) => [c.kind, c.other])).toEqual([['part', null]]);
     s.decide(s.open[0], 'accept');
     expect(textIn(shared(s))).toBe('Completely different');
     s.decide(s.h.state.conflicts[0], 'reject');
-    expect(textIn(shared(s))).toBe('One\nA2\nThree');
+    expect(textIn(shared(s)).split('\n').sort()).toEqual(['A2', 'Completely different']);
   });
   it('accepting one paragraph leaves its neighbor as someone else made it', () => {
     const { s } = apart(T('Two', 'A2'), T('Two', 'B2'), three);
@@ -151,19 +154,27 @@ describe('a table’s columns', () => {
   const add = (v: string) => table((o) => { o.columns.push('center'); for (const r of o.rows) r.push({ text: v }); });
   const remove = table((o) => { o.columns.pop(); for (const r of o.rows) r.pop(); });
   const row = table((o) => { o.rows.push(structuredClone(o.rows[2])); });
-  it('changed by one while the other changes the table: one whole table or the other', () => {
-    for (const [x, z] of [[add('A'), add('B')], [remove, row], [row, remove], [remove, add('B')]]) {
+  it('changed by one while the other changes the table: both changes are there', () => {
+    const [w, h] = [width(fixture()), read(fixture(), TEXT, TABLE).rows.length];
+    // (a row that is new has something typed in the column that is taken out: that waits)
+    for (const [x, z, cols, rows, waits] of [[add('A'), add('B'), 2, 0, []], [remove, row, -1, 1, ['part']], [row, remove, 0, 1, ['part']], [remove, add('B'), 0, 0, []]] as const) {
       const { b, s } = apart(x, z);
-      expect(kinds(s)).toEqual(['value']);
-      const was = [width(shared(s)), read(shared(s), TEXT, TABLE).rows.length];
-      expect(even(shared(s))).toBe(true);
+      expect([kinds(s), even(shared(s)), width(shared(s)), read(shared(s), TEXT, TABLE).rows.length]).toEqual([waits, true, w + cols, h + rows]);
       b.get(s); expect(even(b.files)).toBe(true);
       table((o) => { o.rows[1][1].text = 'more'; })(b); b.save(); s.get(b);
-      expect(kinds(s)).toEqual(['value']);
-      s.decide(s.open[0], 'accept');
-      expect([even(shared(s)), cell(shared(s), 1, 1)]).toEqual([true, 'more']);
-      s.decide(s.h.state.conflicts[0], 'reject');
-      expect([even(shared(s)), width(shared(s)), read(shared(s), TEXT, TABLE).rows.length]).toEqual([true, ...was]);
+      expect([kinds(s), even(shared(s)), cell(shared(s), 1, 1)]).toEqual([waits, true, 'more']);
+    }
+  });
+  it('taken out by one while the other typed in it: the first stays, the other waits', () => {
+    const typed = table((o) => { o.rows[1].at(-1).text = 'typed'; }), n = width(fixture());
+    for (const [x, z, first, then] of [[remove, typed, n - 1, n], [typed, remove, n, n - 1]] as const) {
+      const { s } = apart(x, z);
+      expect([kinds(s), even(shared(s)), width(shared(s))]).toEqual([['part'], true, first]);
+      const c = s.open[0];
+      s.decide(c, 'accept');
+      expect([kinds(s), even(shared(s)), width(shared(s))]).toEqual([[], true, then]);
+      s.decide(c, 'reject');
+      expect([kinds(s), even(shared(s)), width(shared(s))]).toEqual([[], true, first]);
     }
   });
   it('changed by one person alone, or the same way by both', () => {
@@ -176,8 +187,8 @@ describe('going back', () => {
     for (const how of ['restore', 'undo']) {
       const a = new Person('a', fixture());
       trash(C)(a); a.save(); emptyTrash(a); a.save();
-      if (how === 'restore') addEntry(a.h.state, a.me, { changes: restoring(a.h.state, 1, a.blobs).changes, restored: 'a.1' });
-      else addEntry(a.h.state, a.me, { changes: undoing(a.h.state, 'a', a.h.state.entries[1].changes).changes });
+      if (how === 'restore') addEntry(a.h.state, a.me, { ...restoring(a.h.state, 'a', stateAt(a.h.state, 1), a.blobs), restored: 'a.1' });
+      else addEntry(a.h.state, a.me, undoing(a.h.state, 'a', a.h.state.entries[1]));
       a.show();
       sameItems(a.h.state.items, stateAt(a.h.state, 1).items);
       expect([...a.files.keys()].filter((k) => k.startsWith('recovered'))).toEqual([]);
@@ -186,11 +197,11 @@ describe('going back', () => {
   it('restores the project for everyone, whatever of one’s own waited', () => {
     const { a, s } = apart(trash(C), y('1'));
     a.get(s);
-    addEntry(a.h.state, a.me, { changes: restoring(a.h.state, 0, a.blobs).changes, restored: '' }); a.show(); s.get(a);
+    addEntry(a.h.state, a.me, { ...restoring(a.h.state, 'a', stateAt(a.h.state, 0), a.blobs), restored: '' }); a.show(); s.get(a);
     sameItems(s.h.state.items, itemsOf(fixture()).items);
     sameItems(viewOf(a.h.state, 'a'), itemsOf(fixture()).items);
     const two = apart(y('90'), y('80')), b = two.b.get(two.s);
-    addEntry(b.h.state, b.me, { changes: restoring(b.h.state, 0, b.blobs).changes, restored: '' }); b.show();
+    addEntry(b.h.state, b.me, { ...restoring(b.h.state, 'b', stateAt(b.h.state, 0), b.blobs), restored: '' }); b.show();
     expect(yieldOf(b.files)).toBe('96');
     // the version that waited can be taken up again
     b.decide(b.h.state.conflicts[0], 'accept');
@@ -198,7 +209,7 @@ describe('going back', () => {
   });
   it('keeps the zipped snapshots', () => {
     const p = new Person('a', fixture()); y('1')(p); p.save(); p.files.set('snapshots/one.zip', new Uint8Array([1])); p.save();
-    expect(restoring(p.h.state, 0, p.blobs).changes.map((c) => c.key)).toEqual([expect.stringContaining('/values/yield')]);
+    expect(restoring(p.h.state, 'a', stateAt(p.h.state, 0), p.blobs).changes.map((c) => c.key)).toEqual([expect.stringContaining('/values/yield')]);
   });
   it('says when a large file it needs was not kept', () => {
     const add = (n: number) => (p: Person) => { const b = new Uint8Array(1024 * 1024 + 9); b[0] = n; p.files.set('front/logo.png', b); };
@@ -210,8 +221,8 @@ describe('going back', () => {
   });
   it('a deletion undone by the one who made it is no deletion any more', () => {
     const { a, b, s } = apart(y('1'), trash(C));
-    b.get(s); const back = undoing(b.h.state, 'b', b.h.state.entries.find((e) => e.who === 'b')!.changes);
-    addEntry(b.h.state, b.me, { changes: back.changes }); b.show(); s.get(b); a.get(s);
+    b.get(s); const back = undoing(b.h.state, 'b', b.h.state.entries.find((e) => e.who === 'b')!);
+    addEntry(b.h.state, b.me, back); b.show(); s.get(b); a.get(s);
     expect(live(b.files)).toBe(true);
     expect(kinds(s)).not.toContain('deleted');
     expect(yieldOf(a.files)).toBe('1');
@@ -223,7 +234,7 @@ describe('deleted by two people', () => {
     const gone = (p: Person) => { trash(C)(p); emptyTrash(p); }, base = fixture();
     const a = new Person('a', base), b = new Person('b', base), s = new Person('s', base);
     gone(a); a.save(); y('typed')(b); trash(C)(b); b.save();
-    addEntry(b.h.state, b.me, { changes: undoing(b.h.state, 'b', b.h.state.entries[0].changes.filter((c) => !c.key.includes('yield'))).changes }); b.show();
+    addEntry(b.h.state, b.me, undoing(b.h.state, 'b', b.h.state.entries[0], b.h.state.entries[0].changes.filter((c) => !c.key.includes('yield')))); b.show();
     s.get(a, b);
     expect([live(shared(s)), yieldOf(shared(s))]).toEqual([true, 'typed']);
   });
@@ -409,8 +420,8 @@ describe('pieces', () => {
 
 describe('taking back something one added that someone else changed since', () => {
   const back = (p: Person, n = 0) => {
-    const u = undoing(p.h.state, p.who, p.h.state.entries.filter((e) => e.who === p.who)[n].changes);
-    addEntry(p.h.state, p.me, { changes: u.changes }); p.show();
+    const u = undoing(p.h.state, p.who, p.h.state.entries.filter((e) => e.who === p.who)[n]);
+    addEntry(p.h.state, p.me, u); p.show();
     return u.stuck;
   };
   const N = 'c-00000001';
@@ -485,7 +496,7 @@ describe('found by outside reviewers', () => {
     const base = fixture(), p = new Person('p', base);
     table((o) => { o.rows[2][3].text = ''; })(p); p.save();
     const { s } = apart(table((o) => { o.columns.splice(3, 0, 'center'); for (const r of o.rows) r.splice(3, 0, { text: '' }); }), table((o) => { o.rows[2][3].text = 'typed'; }), p.files);
-    expect([kinds(s), cell(shared(s), 2, 3), cell(shared(s), 2, 4)]).toEqual([['value'], '', '']);
+    expect([kinds(s), cell(shared(s), 2, 3), cell(shared(s), 2, 4)]).toEqual([[], '', 'typed']);
   });
   it('an elemental analysis or yield is checked against a structure changed apart', () => {
     for (const data of [y('12'), (p: Person) => p.compound(C, (o) => { o.values.ea = { calcd: 'C, 1' }; })]) {
@@ -493,12 +504,16 @@ describe('found by outside reviewers', () => {
       expect(kinds(s)).toEqual(['check']);
     }
   });
-  it('a file deleted by one and changed by the other comes back as it was', () => {
+  it('a file deleted by one and changed by the other stays, as it was changed', () => {
     const base = fixture(); base.set('front/cover_text.txt', enc('Cover')); base.set('front/a.png', new Uint8Array([1, 2, 3]));
     for (const [path, now] of [['front/cover_text.txt', enc('Cover, changed')], ['front/a.png', new Uint8Array([4, 5])]] as const) {
       const { s } = apart((p) => p.files.delete(path), (p) => p.files.set(path, now), base);
-      expect(kinds(s)).toEqual(['value']);
-      s.decide(s.open[0], 'accept');
+      expect(kinds(s)).toEqual(['deleted']);
+      expect(shared(s).get(path)).toEqual(now);
+      const c = s.open[0];
+      s.decide(c, 'accept');
+      expect(shared(s).has(path)).toBe(false);
+      s.decide(c, 'reject');
       expect(shared(s).get(path)).toEqual(now);
     }
   });
@@ -513,9 +528,9 @@ describe('found by outside reviewers', () => {
       const l = p.files.get('references.json'), o = l ? JSON.parse(dec(l)) : [];
       p.files.set('references.json', enc(JSON.stringify([...o, { id, doi: '10.1000/xyz123' }]))); all(text)(p);
     };
-    const { s } = apart(add('ref-1', 'One'), add('ref-2', 'cites ref-2, ref-22 and xref-2'));
+    const { s } = apart(add('r-1', 'One'), add('r-2', 'cites r-2, r-22 and xr-2'));
     const t = JSON.stringify([textIn(shared(s)), s.open.map((c) => c.other)]);
-    expect([t.includes('cites ref-1, ref-22 and xref-2'), t.includes('ref-12')]).toEqual([true, false]);
+    expect([t.includes('cites r-1, r-22 and xr-2'), t.includes('r-12')]).toEqual([true, false]);
   });
   it('files of the same name deleted from two compounds each go with their own', () => {
     const base = fixture(), at = (p: Person, id: string) => p.path(id, 'compound.json').replace('compound.json', 'spectra/x.pdf');
@@ -541,5 +556,79 @@ describe('found by outside reviewers', () => {
   it('an entry’s number is a number', () => {
     const a = new Person('a', fixture()); y('1')(a); a.save();
     expect(readEntry({ ...a.h.state.entries[0], id: 'a.Infinity' })).toBeNull();
+  });
+});
+
+describe('a compound brought back or moved by the one whose deletion or order waited', () => {
+  const scheme = 'k-730d7f01', children = (f: Files) => (read(f, scheme, 'scheme.json').children ?? []) as string[];
+  const into = (id: string) => (p: Person) => { p.json(p.path(S, 'section.json'), (o) => { o.compound_order = o.compound_order.filter((x: string) => x !== id); }).json(p.path(scheme, 'scheme.json'), (o) => { o.children = [...(o.children ?? []), id]; }); };
+  const forGood = (id: string) => (p: Person) => { trash(id)(p); emptyTrash(p); };
+  const back = (p: Person) => {
+    for (const [k, b] of [...p.files]) if (k.startsWith('trash/')) { p.files.delete(k); if (!k.endsWith('/entry.json')) p.files.set(`${p.path(S, 'section.json').replace(/section\.json$/, 'compounds/')}${k.split('/').slice(2).join('/')}`, b); }
+    p.json(p.path(S, 'section.json'), (o) => { o.compound_order.push(C); });
+  };
+  /** b deleted it for good; c, not knowing, had it in the Trash, put it back, and in the Trash again; b sees that it is there, and puts it back. */
+  const both = (last: (p: Person) => unknown = () => undefined) => {
+    const base = fixture(), b = new Person('b', base), c = new Person('c', base), s = new Person('s', base);
+    trash(C, 'one')(c); c.save(); forGood(C)(b); b.save();
+    back(c); c.save(); last(c); trash(C, 'two')(c); c.save();
+    s.get(c, b); b.get(s);
+    expect([kinds(s), live(shared(s)), live(b.files)]).toEqual([[], false, false]);
+    back(b); b.save();
+    expect(live(b.files)).toBe(true);
+    return { b, s };
+  };
+  it('is in the project for everyone, and goes where they put it next', () => {
+    const { b, s } = both();
+    s.get(b);
+    expect(kinds(s)).toEqual([]);
+    expect(live(shared(s))).toBe(true);
+    into(C)(b); b.save(); s.get(b);
+    expect(live(shared(s))).toBe(true);
+    expect(children(shared(s))).toContain(C);
+    expect(order(shared(s))).not.toContain(C);
+  });
+  it('with what the other one changed in it before', () => {
+    const { b, s } = both(y('77'));
+    s.get(b);
+    expect(live(shared(s))).toBe(true);
+    expect(yieldOf(shared(s))).toBe('77');
+    expect(yieldOf(b.files)).toBe('77');
+    expect(s.open).toEqual([]);
+  });
+  it('is not deleted again by a change to what had already been put back', () => {
+    const base = fixture(), a = new Person('a', base), b = new Person('b', base), s = new Person('s', base);
+    trash(C)(a); a.save(); back(a); a.save(); into(C)(b); b.save();
+    s.get(a).get(b); a.get(s);
+    expect(kinds(s).filter((k) => k === 'deleted')).toEqual([]);
+    expect([live(shared(s)), live(a.files)]).toEqual([true, true]);
+    // and deleted once more, it is one deletion
+    a.json(a.path(scheme, 'scheme.json'), (o) => { o.children = o.children.filter((x: string) => x !== C); });
+    trash(C)(a); a.save(); s.get(a);
+    expect(live(shared(s))).toBe(false);
+  });
+  it('is put back from the Trash whichever entry of it the others had it in', () => {
+    const base = fixture(), a = new Person('a', base), b = new Person('b', base), c = new Person('c', base), s = new Person('s', base);
+    trash(C, 'one')(a); a.save(); b.get(a);
+    trash(C, 'two')(c); c.save(); emptyTrash(c); c.save();
+    back(b); b.save();
+    s.get(a).get(c).get(b);
+    expect(live(shared(s))).toBe(true);
+    expect(s.open.filter((x) => x.key.endsWith('@at') && x.kind === 'value')).toEqual([]);
+  });
+  it('is where they put it in a scheme that has it already', () => {
+    const base = fixture(), a = new Person('a', base), c = new Person('c', base), s = new Person('s', base);
+    // c puts it in the scheme while a has it in the Trash; a puts it back in the section
+    trash(C)(a); a.save(); s.get(a);
+    into(C)(c); into(C2)(c); c.save(); s.get(c);
+    back(a); a.save(); s.get(a); a.get(s);
+    expect(order(a.files)).toContain(C);
+    expect(children(shared(s)).slice(-2)).toEqual([C, C2]);
+    into(C)(a);
+    const mine = children(a.files);
+    a.save(); s.get(a);
+    expect(mine.slice(-2)).toEqual([C2, C]);
+    expect(children(shared(s))).toEqual(mine);
+    expect(kinds(s)).toEqual([]);
   });
 });

@@ -5,7 +5,7 @@
 // action in full, and click it to give it another one or take it away.
 
 import { tokenize } from '../chem/labels';
-import { keymap, CONTEXTS, DEFAULT_KEYS, actionName, actionsFor, chordOf, displayChord, parseAction, type KeyContext } from '../editor/keymap';
+import { keymap, CONTEXTS, DEFAULT_KEYS, actionName, actionsFor, chordOf, displayChord, parseAction, type KeyContext, keyReserved, RESERVED_KEY } from '../editor/keymap';
 
 /** A key on the board: what it types plain and with Shift, its physical code, and its width in key units. */
 interface BoardKey { key: string; shift?: string; code: string; w?: number; label?: string; tall?: boolean; wide?: boolean }
@@ -235,6 +235,11 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       else if (b.key === 'Control') el.addEventListener('click', () => { state.ctrl = !state.ctrl; state.picked = null; draw(); });
       else if (b.key === 'Alt') el.addEventListener('click', () => { state.alt = !state.alt; state.picked = null; draw(); });
       else el.disabled = true;
+    } else if (keyReserved(state.ctx, chord)) {
+      el.classList.add('kb-modkey');
+      el.disabled = true;
+      el.title = RESERVED_KEY;
+      el.setAttribute('aria-label', RESERVED_KEY);
     } else {
       const action = keymap.lookup(state.ctx, chord);
       el.dataset.chord = chord;
@@ -294,7 +299,7 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
   const drawEdit = (focusSearch = false) => {
     edit.replaceChildren();
     const chord = state.picked;
-    if (!chord) return;
+    if (!chord || keyReserved(state.ctx, chord)) return;
     const now = keymap.lookup(state.ctx, chord);
     const shownChord = displayChord(chord, o.mac);
 

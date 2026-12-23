@@ -1,0 +1,109 @@
+// The brackets and boxes drawn round one structure of a scheme (a polymer's or a complex ion's
+// brackets, a box or an oval round a compound). They are no item of the scheme of their own, so
+// Clean Up Reaction, Arrange Scheme and an arrow fitted to its text carry them with the structure.
+
+import { DATA_FRAME_KINDS, isDataFrame, type Doc, type Shape } from '../model';
+import type { Vec } from '../geom';
+import { inPolygon, rectContains, turnedCorners } from '../geom';
+import { isHidden } from '../live/visible';
+import { arrowMid, boxOf, shapeMid, shapeTurn } from '../objects';
+import { bracketRegions } from './polymer';
+import { moveItemShape, schemeItems, type Item } from './reaction';
+import type { Measure } from '../editor/arrange';
+import { captionSpecies } from './species';
+
+/** A closed shape drawn round things: a box, an oval or a design shape, not a picture, a table, a line, a ring's fill, an orbital or a frame. */
+const outlines = (s: Shape): boolean => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && !s.frame && !s.holder && !s.pin && !s.orb && !isDataFrame(s);
+
+/** How far past a structure, in bond lengths and in parts of its longer side, a shape drawn round it reaches at most: a larger one is a panel behind the scheme. */
+const REACH_BONDS = 3, REACH_PART = 0.25;
+
+/**
+ * The shapes drawn round each structure of `items`, by the structure's ref: those with atoms of that
+ * structure inside and of no other, not much larger than it, and with no + sign, picture, arrow or
+ * text read as a chemical inside (a box round a whole step and a panel behind it stay). A labeled
+ * repeat group's brackets are not listed: they go with its atoms, which they count (move-structure.ts). A locked shape
+ * stays where it is, and so does a hidden one or one grouped with things that stay.
+ */
+export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  // (what a chart, a diagram or a Newman projection drew is drawn again from its own settings)
+  const drawn = new Set<number>();
+  for (const s of doc.shapes.values()) if (s.frame && !s.smart && DATA_FRAME_KINDS.some((k) => s[k] !== undefined)) for (const id of s.frame.shapes) drawn.add(id);
+  const own = new Set(items.map((it) => it.shape));
+  const regions: { shapes: Shape[]; poly: Vec[] }[] = bracketRegions(doc);
+  for (const s of doc.shapes.values()) if (outlines(s) && !own.has(s.id)) regions.push({ shapes: [s], poly: turnedCorners(s, shapeMid(s), shapeTurn(s)) });
+  if (!regions.length) return out;
+  const ownerOf = new Map<number, Item>();
+  for (const it of items) for (const id of it.atoms) ownerOf.set(id, it);
+  const others: Vec[] = [];
+  // (an arrow by its middle: one whose end only reaches into the box, set close to the structure, is not what the box is round)
+  for (const r of doc.arrows.values()) if (!r.pin?.tail && !r.pin?.head) others.push(arrowMid(r));
+  const middle = (it: Item): Vec => ({ x: (it.box.x1 + it.box.x2) / 2, y: (it.box.y1 + it.box.y2) / 2 });
+  for (const it of items) if (it.plus || it.shape !== undefined) others.push(middle(it));
+  const texts = items.filter((it) => !it.plus && it.caption !== undefined);
+  const chemical = (it: Item): boolean => { const c = doc.captions.get(it.caption!); return !!c && !c.attach && !!captionSpecies(doc, c); };
+  const goes = new Map<number, Item>(), pairOf = new Map<number, Shape[]>(), counted = new Set<number>();
+  for (const g of regions) {
+    if (g.shapes.some((s) => drawn.has(s.id))) continue;
+    const labeled = g.shapes.some((s) => s.repeat);
+    if (!labeled && g.shapes.some(isHidden)) continue;
+    const box = boxOf(g.poly);
+    let owner: Item | undefined, alone = true;
+    for (const a of doc.atoms.values()) {
+      if (!rectContains(box, a) || !inPolygon(a, g.poly)) continue;
+      const it = ownerOf.get(a.id);
+      if (it === undefined || (owner !== undefined && owner !== it)) { alone = false; break; }
+      owner = it;
+    }
+    if (!alone || owner === undefined) continue;
+    if (!labeled) {
+      const b = owner.box, reach = REACH_BONDS * doc.style.bondLength + REACH_PART * Math.max(b.x2 - b.x1, b.y2 - b.y1);
+      if (box.x1 < b.x1 - reach || box.y1 < b.y1 - reach || box.x2 > b.x2 + reach || box.y2 > b.y2 + reach) continue;
+      if (others.some((p) => inPolygon(p, g.poly)) || texts.some((it) => inPolygon(middle(it), g.poly) && chemical(it))) continue;
+    }
+    if (labeled) for (const s of g.shapes) counted.add(s.id);
+    // (a pair of brackets with one that is locked stays whole)
+    if (!labeled && g.shapes.some((s) => s.locked)) continue;
+    for (const s of g.shapes) if (!s.locked && !goes.has(s.id)) { goes.set(s.id, owner); pairOf.set(s.id, g.shapes); }
+  }
+  // (a group is not pulled apart: a shape of one goes only when the structures, text, shapes and arrows in it all go together)
+  const stays = new Set<number>();
+  for (const s of doc.shapes.values()) if (s.grp !== undefined && !goes.has(s.id)) stays.add(s.grp);
+  for (const r of doc.arrows.values()) if (r.grp !== undefined) stays.add(r.grp);
+  const groupOf = new Map<number, Item>();
+  const member = (grp: number | undefined, it: Item | undefined) => {
+    if (grp === undefined) return;
+    const had = groupOf.get(grp);
+    if (!it || (had && had !== it)) stays.add(grp); else groupOf.set(grp, it);
+  };
+  for (const a of doc.atoms.values()) member(a.grp, ownerOf.get(a.id));
+  // (text tied to a structure goes with it; other text may stay)
+  for (const c of doc.captions.values()) member(c.grp, c.attach && ownerOf.get(c.attach.atoms.find((id) => doc.atoms.has(id)) ?? -1));
+  for (const [id, it] of goes) member(doc.shapes.get(id)!.grp, it);
+  for (const [id, it] of goes) {
+    const s = doc.shapes.get(id)!;
+    // (either half of a pair in such a group keeps both)
+    if (counted.has(id) || [s, ...pairOf.get(id)!].some((x) => x.grp !== undefined && stays.has(x.grp))) continue;
+    const list = out.get(it.ref);
+    if (list) list.push(id); else out.set(it.ref, [id]);
+  }
+  return out;
+}
+
+/** Move the shapes drawn round structure `it` (shapesRound, worked out before anything moved) by `d` with it; its repeat brackets go by structureMover. Call inside an edit. */
+export function moveShapesRound(doc: Doc, round: ReadonlyMap<string, readonly number[]>, it: Item, d: Vec): void {
+  const ids = round.get(it.ref);
+  if (!it.atoms.length || !ids) return;
+  const mine = new Set(it.atoms);
+  for (const id of ids) moveItemShape(doc, id, d, mine);
+}
+
+/** Move the shapes drawn round the structures whose atoms all are in `atoms` by `d` (before the atoms move), but not `skip`, which the caller moves itself. Call inside an edit. */
+export function moveShapesRoundAll(doc: Doc, m: Measure, atoms: ReadonlySet<number>, d: Vec, skip?: ReadonlySet<number>): void {
+  const items = schemeItems(doc, m), round = shapesRound(doc, items);
+  for (const it of items) {
+    const ids = it.atoms.length && it.atoms.every((id) => atoms.has(id)) ? round.get(it.ref)?.filter((id) => !skip?.has(id)) : undefined;
+    if (ids?.length) moveShapesRound(doc, new Map([[it.ref, ids]]), it, d);
+  }
+}
