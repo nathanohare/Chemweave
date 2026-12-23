@@ -8,6 +8,7 @@
 // 1,3-dimethylimidazol-2-ylidene C5H8N2 (no source needed: 1,3-dimethylimidazolium, C5H9N2⁺, without the H⁺ of its C2).
 
 import { writeCdxml } from '../src/io/cdxml-write';
+import { inPlaceSmiles, oneBondSmiles } from '../src/chem/expand';
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 import { createRequire } from 'node:module';
@@ -105,6 +106,12 @@ describe('an oxide drawn with an arrow from an atom inside a label', () => {
     // (no pair to give in a methoxycarbonylmethyl: still no oxide)
     const { doc } = draw([6, [6, { label: 'MeO2CCH2' }], 8], [[0, 1], [1, 2, 1, 'dative']]);
     expect(engine(doc)).toMatch(/ 2$/);
+  });
+  it('is not drawn out by Expand Label, which would leave the oxygen on the carbon', () => {
+    const { doc } = draw([17, [6, { label: 'Me2NCH2' }], 8], [[0, 1], [1, 2, 1, 'dative']]), atom = [...doc.atoms.values()].find((a) => a.label)!;
+    expect(inPlaceSmiles(doc, atom)).toBeNull();
+    const alone = draw([[6, { label: 'Me2NCH3' }], 8], [[0, 1, 1, 'dative']]);
+    expect(oneBondSmiles(alone.doc, [...alone.doc.atoms.values()].find((a) => a.label)!)?.startsWith('C') ?? false).toBe(false);
   });
   it('has its charge on the atom the arrow starts from, not the label\'s first', () => {
     const { doc } = draw([6, [7, { label: 'NHCH2CH2SCH3' }], 8], [[0, 1], [1, 2, 1, 'dative', { beginAttach: 8 }]]);
