@@ -9,7 +9,8 @@ import type { Rect, Vec } from '../geom';
 import { POINTS, rememberingMeasure, selectionBox, type Measure, type Selection } from './arrange';
 import { alignPoint, focalDefault } from '../chem/focal';
 import { chemText, groupedIonFragments, groupedIons, saltFragment } from '../chem/species';
-import { repeatGroups, type RepeatGroup } from '../chem/polymer';
+import { plainMeasure } from '../chem/reaction';
+import { groupsRound, repeatGroups, type RepeatGroup } from '../chem/polymer';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 import { flatStandIn } from '../chem/ring-views';
 import { defaultDescriptors } from '../chem/analysis-prefs';
@@ -611,7 +612,12 @@ export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?
   const ionAtoms = [...w.atoms].filter((id) => !atoms.has(id));
   const sig = legacy ? (ids: Set<number>, x: readonly string[] = []) => legacyStructureSig(doc, ids, x) : (ids: Set<number>, x: readonly string[] = []) => structureSig(doc, ids, x, withDistances);
   if (ionAtoms.length) more.push(`ions:${sig(new Set(ionAtoms))}`);
-  for (const c of w.ions) more.push(`ion:${chemText(c.runs)}`);
+  for (const c of w.ions) {
+    // (and the brackets it is inside, as it counts in their unit: moved out of them, it no longer does)
+    const b = (m ??= plainMeasure(doc)).captionBox(c), at = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+    const inside = groupsRound(w.groups.filter((g) => g.inner.some((id) => w.atoms.has(id))), at).map((g) => g.text);
+    more.push(`ion:${chemText(c.runs)}${inside.length ? `:in:${inside.sort().join(',')}` : ''}`);
+  }
   // (which atoms a bracket holds, by where they sit, so moving a bracket to other atoms counts)
   const rank = legacy ? undefined : atomRanks(doc, atoms);
   for (const g of w.groups) {
@@ -700,9 +706,10 @@ function hashText(s: string): string {
 
 const RANK: Record<Attachment['role'], number> = { label: 0, caption: 1, descriptors: 2 };
 
-/** Which of two tied captions on one side sits nearer the structure: ID label, then caption, then descriptors. */
+/** Which of two tied captions on one side sits nearer the structure: ID label, then caption, then descriptors (an outer ID label, last). */
 function nearer(x: Caption, y: Caption): number {
-  return RANK[x.attach!.role] - RANK[y.attach!.role] || x.id - y.id;
+  const rank = (a: Attachment) => (a.outer && a.role === 'label' ? 3 : RANK[a.role]);
+  return rank(x.attach!) - rank(y.attach!) || x.id - y.id;
 }
 
 /**
@@ -724,6 +731,14 @@ export function placeBox(doc: Doc, c: Caption, atoms: Set<number>, m: Measure): 
     else out.x2 = Math.max(out.x2, b.x2);
   }
   return out;
+}
+
+/** Whether an ID label stands below every other caption tied under its structure (Attachment.outer), so it is to stay there. */
+function standsOuter(doc: Doc, c: Caption, a: Attachment, atoms: Set<number>, m: Measure): boolean {
+  if (a.role !== 'label' || a.side !== 'below') return false;
+  const y = m.captionBox(c).y1;
+  const others = [...doc.captions.values()].filter((o) => o.id !== c.id && o.attach?.side === 'below' && o.attach.role !== 'label' && o.attach.atoms.some((x) => atoms.has(x)));
+  return others.length > 0 && others.every((o) => m.captionBox(o).y1 < y);
 }
 
 /** The structure's middle (its own box, not grown past other captions), or undefined when that is its box's. */
@@ -781,7 +796,15 @@ export function refitAttached(doc: Doc, before: ReadonlyMap<string, Entity | nul
     const now = doc.captions.get(Number(k.slice(1)));
     if (!now || now.attach) for (const a of (was as Caption | null)?.attach?.atoms ?? []) touched.add(a);
   }
-  for (const c0 of tied) {
+  // (an ID label dragged back up over the others stands nearest the structure again: said before they are placed in
+  // their order, so they make room for it now, not at the next change)
+  for (const c of tied) {
+    const a = c.attach!, old = before.get('c' + c.id) as Caption | null | undefined;
+    if (!a.outer || !old || (old.x === c.x && old.y === c.y) || !sameAttach(old.attach, a) || a.atoms.some((id) => before.has('a' + id))) continue;
+    const atoms = attachedAtoms(doc, a);
+    if (atoms.size && !standsOuter(doc, c, a, atoms, m)) { const at = { ...a }; delete at.outer; doc.updateCaption(c.id, { attach: at }); }
+  }
+  for (const c0 of tied.map((c) => doc.captions.get(c.id)!).sort(nearer)) {
     const c = doc.captions.get(c0.id);
     const a = c?.attach;
     if (!c || !a) continue;
@@ -801,7 +824,9 @@ export function refitAttached(doc: Doc, before: ReadonlyMap<string, Entity | nul
     const moved = !!old && !structure && (old.x !== c.x || old.y !== c.y) && sameAttach(old.attach, a);
     if (moved) {
       // moved by hand: it stays there, and follows the structure from there on
-      const box = placeBox(doc, c, atoms, m);
+      // (an ID label moved below the others, or back up over them, keeps that order)
+      if (standsOuter(doc, c, a, atoms, m)) at = { ...at, outer: true }; else if (at.outer) { at = { ...at }; delete at.outer; }
+      const box = placeBox(doc, { ...c, attach: at }, atoms, m);
       if (!box) continue;
       at = { ...at, ...readPlace(box, m.captionBox(c), a.side, a.align, middleFor(doc, atoms, m)) };
       doc.updateCaption(c.id, { attach: at });
@@ -832,6 +857,9 @@ export function attachWhereItIs(doc: Doc, c: Caption, atoms: Set<number>, m: Mea
   if (!box) return null;
   const cap = m.captionBox(c);
   const side = extra.side ?? sideOf(box, cap);
+  // (a number typed below a yield tied to the structure stays below it; a file says itself)
+  const outer: Attachment = { atoms: [...atoms], side, gap: 0, shift: 0, role, outer: true };
+  if (extra.gap === undefined && standsOuter(doc, c, outer, atoms, m)) return { ...outer, ...readPlace(placeBox(doc, { ...c, attach: outer }, atoms, m)!, cap, side, extra.align, middleFor(doc, atoms, m)), ...extra };
   return { atoms: [...atoms], side, ...readPlace(box, cap, side, extra.align, middleFor(doc, atoms, m)), role, ...extra };
 }
 
@@ -907,6 +935,7 @@ export function attachFromTag(text: string | null): Attachment | undefined {
     // (a lab calculation is kept by its id: one this computer hasn't got is left out of the text)
     if (Array.isArray(v.show)) out.show = v.show.filter((k) => KEYS.includes(k) || (typeof k === 'string' && /^calc:[\w-]{1,20}$/.test(k)));
     if (typeof v.adduct === 'string') out.adduct = v.adduct;
+    if (v.outer === true && role === 'label') out.outer = true;
     if (v.keepText === true) out.keepText = true;
     if (v.formulaFallback === true) out.formulaFallback = true;
     if ((v.align === 'left' || v.align === 'right') && (out.side === 'below' || out.side === 'above')) out.align = v.align;

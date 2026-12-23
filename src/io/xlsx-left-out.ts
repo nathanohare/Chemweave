@@ -6,7 +6,7 @@
 // Data connections are kept whole (Power Query's, which its queries refresh through), with the
 // query tables of the tables they fill, unless they lead into a Data Model, which isn't kept.
 
-import { kid, kids, type PackageReader } from './ooxml';
+import { kid, kids, onOff, type PackageReader } from './ooxml';
 
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
 export const REL = {
@@ -46,7 +46,7 @@ export function connectionsKept(pkg: PackageReader, wbPath: string): boolean {
   try { doc = r ? pkg.xml(r.target) : null; } catch { doc = null; }
   if (!r || doc?.documentElement.localName !== 'connections' || pkg.rels(r.target).size) return false;
   return kids(doc.documentElement, 'connection').every((c) => c.getAttribute('type') !== '100' && c.getAttribute('name') !== 'ThisWorkbookDataModel' &&
-    !Array.from(c.getElementsByTagNameNS('*', 'connection')).some((x) => x.getAttribute('model') === '1' || !!x.getAttribute('id')));
+    !Array.from(c.getElementsByTagNameNS('*', 'connection')).some((x) => onOff(x.getAttribute('model')) || !!x.getAttribute('id')));
 }
 
 /** The query table part of a table a data query fills, when it can be kept (it leads to no parts of its own). */

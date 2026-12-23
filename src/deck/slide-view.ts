@@ -7,6 +7,7 @@ import { Doc, type Caption, type Contents } from '../model';
 import { Renderer, withMeasure, pictureMeasure, pictureCharWidth } from '../render/renderer';
 import { imageFor } from '../render/images';
 import { VectorContext, VecPath, Item } from '../render/vector';
+import type { LeftOutPicture } from '../render/left-out';
 import { Master, SlideSize, LayoutId, type ArtLayer, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, type SlideHF, slideColours, slideBackground, decorShapes, layoutFrames, placeRefs, type DecorShape, layoutDef, textStyles, refsBoxRect } from './deck';
 import { lineGap, type RefBlock } from './slide-refs';
 import { backgroundColour, paintBackground, type Background } from './background';
@@ -29,7 +30,7 @@ export const SURROUND = '#d5d8de';
  * master's shapes and logo are hidden on it. A canvas slide's page has the part of the canvas
  * shown (`view`, one of its keyframes) instead of the slide's own place.
  */
-export interface SlidePage { size: SlideSize; master: Master; layout: LayoutId; index: number; own?: Background; hideGraphics?: boolean; hf?: SlideHF; view?: Rect; canvas?: CanvasData; title?: string; /** Its reference lines, or the References slide's list. */ refs?: RefBlock; /** Its layout items are its own (unlocked), on its drawing. */ ownItems?: boolean }
+export interface SlidePage { size: SlideSize; master: Master; layout: LayoutId; index: number; /** The number the first slide has (DeckSettings.firstNumber). */ firstNumber?: number; own?: Background; hideGraphics?: boolean; hf?: SlideHF; view?: Rect; canvas?: CanvasData; title?: string; /** Its reference lines, or the References slide's list. */ refs?: RefBlock; /** Its layout items are its own (unlocked), on its drawing. */ ownItems?: boolean }
 
 // Drawing whole slides never draws on screen through the renderer's own canvases.
 const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
@@ -103,7 +104,7 @@ export function drawScreen(ctx: CanvasRenderingContext2D, p: SlidePage): void {
     const x = align === 'right' ? r.x2 - w : align === 'left' ? r.x1 : (r.x1 + r.x2 - w) / 2;
     ctx.fillText(s, x, (r.y1 + r.y2) / 2 + 0.35 * m.footerSize);
   };
-  if (showsNumber(m, p.layout, p.hf)) text(String(p.index + 1), d.number, 'right');
+  if (showsNumber(m, p.layout, p.hf)) text(String(p.index + (p.firstNumber ?? 1)), d.number, 'right');
   if (showsFooter(m, p.layout, p.hf)) text(footerText(m, p.hf), d.footer, 'center');
   if (showsDate(m, p.layout, p.hf)) text(dateText(slideDate(m, p.hf)), d.date, 'left');
   if (p.refs) drawRefs(ctx, p, p.refs.list ? colours.textColor : colours.footerColor);
@@ -330,8 +331,10 @@ let layerDoc: ((doc: Doc) => Doc) | null = null;
  * with the same widths as the pictures for PowerPoint (pictureMeasure). `layers`, when given, is
  * the drawing to record for each drawing behind the slide (the master's and layout's things and a
  * template's artwork), such as a copy without some pictures for an SVG to give away.
+ * `missed`, when given, is told of pictures left out because the settings that hide part of them couldn't be worked in:
+ * how many, and which, for a count over several slides that share a layout's picture (LeftOutPictures).
  */
-export function recordSlide(p: SlidePage, doc: Doc, layers?: (doc: Doc) => Doc): Item[] {
+export function recordSlide(p: SlidePage, doc: Doc, layers?: (doc: Doc) => Doc, missed?: (n: number, which: LeftOutPicture[]) => void): Item[] {
   const ctx = new VectorContext(pictureCharWidth);
   const r = new Renderer(noCanvas, noCanvas);
   r.showWarnings = false;
@@ -347,6 +350,7 @@ export function recordSlide(p: SlidePage, doc: Doc, layers?: (doc: Doc) => Doc):
   } finally {
     layerDoc = was;
   }
+  if (ctx.missed) missed?.(ctx.missed, ctx.missedAt);
   return ctx.items;
 }
 

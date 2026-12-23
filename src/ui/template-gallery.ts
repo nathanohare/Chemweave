@@ -18,7 +18,8 @@ export type TemplatePick = DesignTemplate | { blank: SlideSize } | 'blank' | nul
 /** The sizes offered under Blank page (the rest are in Custom size…). */
 const BLANK_SIZES = ['toc-acs', 'ga-elsevier', 'figure-2', 'poster-48x36', 'poster-36x48', 'poster-a0', 'slide-wide', 'letter', 'letter-wide', 'a4'];
 
-export async function pickTemplate(): Promise<TemplatePick> {
+/** Asks for a page or template; `focusFile` gives the keyboard back when the window closes with nothing that has it. */
+export async function pickTemplate(focusFile?: () => void): Promise<TemplatePick> {
   let result: TemplatePick = null;
   const pick = (p: TemplatePick) => () => { result = p; };
   const win = showTemplateWindow({
@@ -34,6 +35,7 @@ export async function pickTemplate(): Promise<TemplatePick> {
     initial: 'all',
     initialCard: `blank-${BLANK_SIZES[0]}`,
     modal: true,
+    ...(focusFile ? { focusFile } : {}),
   });
   await win.closed;
   return result;

@@ -8,6 +8,7 @@ import { OUT_FORMATS, figureTransformNote, formatOfName, isOutFormat, readDrawin
 import { picturePng, checkColor, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { recordPicture, type Picture } from '../render/picture';
+import { colorChannels } from '../render/css-color';
 import { labelsReady } from './engine';
 
 export type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
@@ -22,15 +23,9 @@ const READABLE_DPI = 40;
 
 /** How light a CSS color is, from 0 (black) to 1 (white); null for one this doesn't read (taken as dark). */
 function lightness(color: string): number | null {
-  const c = color.trim().toLowerCase();
-  if (c === 'white') return 1;
-  let m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(c);
-  if (m) {
-    const h = m[1].length === 3 ? [...m[1]].map((x) => x + x).join('') : m[1];
-    return [0, 2, 4].reduce((t, i) => t + parseInt(h.slice(i, i + 2), 16), 0) / (3 * 255);
-  }
-  m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/.exec(c);
-  return m ? (Number(m[1]) + Number(m[2]) + Number(m[3])) / (3 * 255) : null;
+  // (read as CSS reads a color, css-color.ts colorChannels)
+  const k = colorChannels(color);
+  return k ? (k[0] + k[1] + k[2]) / (3 * 255) : null;
 }
 
 /**

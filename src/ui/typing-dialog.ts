@@ -62,7 +62,10 @@ export class TypingDialog {
     const d = (this.d = document.createElement('dialog'));
     d.className = 'typing-dialog';
     d.setAttribute('aria-label', 'Typing and Proofing');
-    const alt = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? 'Option+Enter' : 'Alt+Enter';
+    const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+    const alt = mac ? 'Option+Enter' : 'Alt+Enter';
+    // (the app takes Cmd wherever it takes Ctrl; Ctrl+click on a Mac is a right-click)
+    const ctrl = mac ? 'Cmd' : 'Ctrl';
     const hasExtras = !!opts.extras;
     d.innerHTML = `
       <h2>Typing and Proofing</h2>
@@ -73,23 +76,23 @@ export class TypingDialog {
         ${CHEM_CHECK_ITEMS.map((it) => `<label class="hk-opt ty-row ty-sub"><input type="checkbox" data-crule="${it.key}" /><span${it.info ? ` data-info="${it.info}"` : ''}>${it.label}</span><span class="ty-ex" aria-hidden="true">${it.example}</span></label>`).join('')}
       </div>
 
-      <h3 data-sec="autoformat" data-info="Applied automatically when a space or punctuation ends a word. Press Ctrl+Z immediately after to undo just that formatting.">Auto-format as you type</h3>
+      <h3 data-sec="autoformat" data-info="Applied automatically when a space or punctuation ends a word. Press ${ctrl}+Z immediately after to undo just that formatting.">Auto-format as you type</h3>
       <label class="hk-opt ty-row"><input type="checkbox" data-opt="chem" /><span>Format chemistry automatically when finishing a word</span></label>
       <div class="ty-subrules" data-group="autoChem">
         ${AUTO_CHEM_ITEMS.map((it) => `<label class="hk-opt ty-row ty-sub"><input type="checkbox" data-arule="${it.key}" /><span>${it.label}</span><span class="ty-ex" aria-hidden="true">${it.example}</span></label>`).join('')}
       </div>
       <label class="hk-opt ty-row"><input type="checkbox" data-opt="stereo" /><span data-info="(S)-proline and (2E,4Z)-diene get italic stereodescriptor letters.">Italicize stereodescriptors before chemical names</span><span class="ty-ex" aria-hidden="true">(2E,4Z)-diene → <b>(2<i>E</i>,4<i>Z</i>)-diene</b></span></label>
-      <label class="hk-opt ty-row"><input type="checkbox" data-opt="numbers" /><span data-info="(4) and compound 4a get a bold number. Press Ctrl+Z immediately after to keep a plain number (such as a list item or equation).">Bold compound numbers as you type</span><span class="ty-ex" aria-hidden="true">ketone (4a) → ketone (<b>4a</b>)</span></label>
+      <label class="hk-opt ty-row"><input type="checkbox" data-opt="numbers" /><span data-info="(4) and compound 4a get a bold number. Press ${ctrl}+Z immediately after to keep a plain number (such as a list item or equation).">Bold compound numbers as you type</span><span class="ty-ex" aria-hidden="true">ketone (4a) → ketone (<b>4a</b>)</span></label>
       ${hasExtras ? `
       <label class="hk-opt ty-row"><input type="checkbox" data-opt="supR" /><span>Superscript numbers after R-groups in atom labels and chemical formulas</span><span class="ty-ex" aria-hidden="true">CO2R1 → <b>CO<sub>2</sub>R<sup>1</sup></b></span></label>
       <div class="ty-subrules" data-group="supR">
         <label class="hk-opt ty-row ty-sub" data-row="supRText"><input type="checkbox" data-opt="supRText" /><span>Superscript standalone R-group labels in prose and captions as you type</span><span class="ty-ex" aria-hidden="true">"where R1 = Me" → <b>"where R<sup>1</sup> = Me"</b></span></label>
       </div>` : ''}
-      <label class="hk-opt ty-row"><input type="checkbox" data-opt="links" /><span data-info="Applied when followed by a space or line break. Press Ctrl+Z immediately after to keep plain text.">Convert web addresses, DOIs, and email addresses into links</span><span class="ty-ex" aria-hidden="true">doi:10.1021/…</span></label>
-      <label class="hk-opt ty-row"><input type="checkbox" data-opt="ctrl" /><span data-info="As in Word. Off: a plain click follows links in canvases, presentations, and spreadsheets (while typing or in documents, Ctrl+click still applies so a click places the cursor).">Use <kbd>Ctrl+click</kbd> to follow a link</span></label>
+      <label class="hk-opt ty-row"><input type="checkbox" data-opt="links" /><span data-info="Applied when followed by a space or line break. Press ${ctrl}+Z immediately after to keep plain text.">Convert web addresses, DOIs, and email addresses into links</span><span class="ty-ex" aria-hidden="true">doi:10.1021/…</span></label>
+      <label class="hk-opt ty-row"><input type="checkbox" data-opt="ctrl" /><span data-info="As in Word. Off: a plain click follows links in canvases, presentations, and spreadsheets (while typing or in documents, ${ctrl}+click still applies so a click places the cursor).">Use <kbd>${ctrl}+click</kbd> to follow a link</span></label>
       ${hasExtras ? `
       <div class="ty-select-row ty-row" data-sec="text-tool">
-        <span data-info="Applies across Canvas, structures in documents and spreadsheets, and slide text boxes. Ctrl+Enter always finishes, and Shift+Enter always starts a new line.">Finish typing text from the Text tool with</span>
+        <span data-info="Applies across Canvas, structures in documents and spreadsheets, and slide text boxes. ${ctrl}+Enter always finishes, and Shift+Enter always starts a new line.">Finish typing text from the Text tool with</span>
         <select data-opt="enterFinishes">
           <option value="esc">Esc (Enter starts a new line, as in ChemDraw)</option>
           <option value="enter">Enter (${alt} starts a new line)</option>
@@ -302,7 +305,13 @@ export class TypingDialog {
     del.textContent = '×';
     del.title = 'Remove this replacement';
     del.setAttribute('aria-label', `Remove ${from || 'this replacement'}`);
-    del.addEventListener('click', () => { tr.remove(); this.saveRows(); });
+    del.addEventListener('click', () => {
+      // (the focus goes to the next row's ×, else the one before, else Add: not off the window)
+      const near = tr.nextElementSibling ?? tr.previousElementSibling;
+      tr.remove();
+      (near?.querySelector<HTMLElement>('button') ?? this.d.querySelector<HTMLElement>('[data-act=add]'))?.focus();
+      this.saveRows();
+    });
     td.appendChild(del);
     tr.appendChild(td);
     this.rows.appendChild(tr);

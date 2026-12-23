@@ -9,6 +9,7 @@ import { CellError, ERR, Value, compareValues, isError, numberText, readTyped, m
 import { readDateTime } from './dates';
 import { parseDelimited } from './csv';
 import { withoutBom } from '../text/bom';
+import { withoutPassword } from '../web-error';
 
 /** What a column holds, as Power Query's data types (any: left as it came). */
 export type ColType = 'any' | 'text' | 'number' | 'whole' | 'percent' | 'date' | 'datetime' | 'logical';
@@ -443,9 +444,17 @@ function colIndex(t: QTable, name: string): number {
 /** Names made different and filled in: Column1 for a blank, Name_1 for a second Name. */
 function uniqueNames(names: string[]): string[] {
   const used = new Set<string>();
+  // (the number each repeated name goes on from, so thousands of the same one are not each counted from 1)
+  const from = new Map<string, number>();
   return names.map((n, i) => {
     let b = n.trim() || `Column${i + 1}`;
-    if (used.has(b)) { let k = 1; while (used.has(`${b}_${k}`)) k++; b = `${b}_${k}`; }
+    if (used.has(b)) {
+      let k = from.get(b) ?? 1;
+      // bounded: each step passes a name already used
+      while (used.has(`${b}_${k}`)) k++;
+      from.set(b, k + 1);
+      b = `${b}_${k}`;
+    }
     used.add(b);
     return b;
   });
@@ -648,11 +657,9 @@ function pick(t: QTable, keep: number[]): QTable {
 /** The source described in a line, for the Queries & Connections list. */
 export function sourceText(src: QuerySource): string {
   // (an address without its name and password, and what follows its ?, where keys are)
-  // (a password with a / ? # or @ of its own isn't an address any more: all up to the last @ goes)
-  const reads = (url: string) => { try { return !!new URL(/^[a-z]+:\/\//i.test(url) ? url : `https://${url}`); } catch { return false; } };
   const web = (url: string) => {
-    const [, start, rest, more] = (reads(url) ? /^([a-z]+:\/\/)?(?:[^/?#]*@)?([^?#]*)([?#]?)/i : /^([a-z]+:\/\/)?(?:.*@)?([^?#]*)([?#]?)/i).exec(url)!;
-    return `${start ?? ''}${rest}${more ? '?…' : ''}`;
+    const scheme = /^[a-z]+:\/\//i.test(url) ? '' : 'https://';
+    return withoutPassword(scheme + url).slice(scheme.length).replace(/[?#].*$/s, '?…');
   };
   const file = (f: string) => f.replace(/^.*[\\/]/, '');
   switch (src.kind) {

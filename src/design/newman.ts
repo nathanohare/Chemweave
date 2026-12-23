@@ -6,12 +6,12 @@
 // frame's numbers travel with it.
 
 import { Doc, outsideValence, type Arrow, type Atom, type Caption, type Frame, type Shape } from '../model';
-import type { Vec } from '../geom';
+import { crosses, type Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
 import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
 import { labelSpec, layoutLabel, massHead, tokenize, type Token } from '../chem/labels';
-import { hasNumbered, repeatGroups } from '../chem/polymer';
+import { repeatCount, repeatGroups } from '../chem/polymer';
 import { idealGroups, sizeRanks, type NewmanGroup } from '../chem/newman';
 import { elementNumber, GROUP_LIKE, SYMBOLS } from '../chem/elements';
 import { writeMark } from '../chem/label-marks';
@@ -848,6 +848,21 @@ export function staleStep(had: StaleStep | undefined, key: string, last: object 
   return had && had.key === key ? had : { step: last, key };
 }
 
+/** Whether an edit changed the number on a bracket of this structure's (`before`: the shapes as they were, by 's' and id), or put one there or took it away. */
+function unitsChanged(doc: Doc, frag: ReadonlySet<number>, before: ReadonlyMap<string, unknown>): boolean {
+  const units = (s: Shape | null | undefined) => (s?.kind === 'bracket' && s.repeat ? repeatCount(s.repeat) ?? s.repeat.trim() : 1);
+  const at = (s: Shape) => [...frag].some((id) => (doc.adj.get(id) ?? []).some((bid) => {
+    const b = doc.bonds.get(bid)!, p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
+    return !!p && !!q && crosses(p, q, { x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 });
+  }));
+  return [...before].some(([k, was]) => {
+    if (k[0] !== 's') return false;
+    const old = was as Shape | null | undefined, now = doc.shapes.get(Number(k.slice(1)));
+    return units(old) !== units(now) && [old, now].some((s) => !!s && at(s))
+      || (units(old) !== units(now) && !!now && repeatGroups(doc).some((g) => g.label.id === now.id && g.inner.some((id) => frag.has(id))));
+  });
+}
+
 export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): number[] {
   const stale: number[] = [];
   let bondsTouched = false;
@@ -893,8 +908,10 @@ export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): num
     const old = !saved.startsWith(KEY_2) && structureKey(doc, frag, saved) === saved;
     const key = old ? structureKey(doc, frag, KEY_2, (id) => (before.get('a' + id) as Atom | null | undefined) ?? doc.atoms.get(id)) : saved;
     // (nor can it say how many units a numbered repeat group had: a bracket edited there draws it again)
-    if (structureKey(doc, frag) === key && !(old && bracketTouched && hasNumbered(doc, frag))) continue;
-    if (old) doc.updateShape(s.id, { newman: { ...d, link: { ...link, key } } });
+    const same = structureKey(doc, frag) === key;
+    if (same && !(old && bracketTouched && unitsChanged(doc, frag, before))) continue;
+    // (its key is then no longer that of the structure as it is now, or the recalculation would find nothing to do)
+    if (old) doc.updateShape(s.id, { newman: { ...d, link: { ...link, key: same ? `${key}|?` : key } } });
     stale.push(s.id);
   }
   return stale;

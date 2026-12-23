@@ -113,8 +113,8 @@ rule('Top 2 items', 'supported', `${C}, top10 rank; Top/Bottom Rules ▸ Top 10 
 rule('Bottom 10 %', 'supported', `${C}, top10 percent bottom`, 'type="top10" dxfId="{dxf}" percent="1" bottom="1" rank="10"', '', (rs) => has(rs, 'top10', (r) => isOn(at(r, 'percent')) && isOn(at(r, 'bottom')) && at(r, 'rank') === '10'));
 rule('Above average', 'supported', `${C}, aboveAverage`, 'type="aboveAverage" dxfId="{dxf}"', '', (rs) => has(rs, 'aboveAverage', (r) => at(r, 'aboveAverage') !== '0'));
 rule('Below average', 'supported', `${C}, aboveAverage@aboveAverage 0`, 'type="aboveAverage" dxfId="{dxf}" aboveAverage="0"', '', (rs) => has(rs, 'aboveAverage', (r) => at(r, 'aboveAverage') === '0'));
-rule('Equal to or above average', 'loss', `${C}, aboveAverage@equalAverage`, 'type="aboveAverage" dxfId="{dxf}" equalAverage="1"', '', (rs) => has(rs, 'aboveAverage', (r) => isOn(at(r, 'equalAverage'))), undefined, { basis: 'xlsx-format.ts:262 (equalAverage not read)' });
-rule('One standard deviation above average', 'loss', `${C}, aboveAverage@stdDev`, 'type="aboveAverage" dxfId="{dxf}" stdDev="1"', '', (rs) => has(rs, 'aboveAverage', (r) => at(r, 'stdDev') === '1'), undefined, { basis: 'xlsx-format.ts:262' });
+rule('Equal to or above average', 'supported', `${C}, aboveAverage@equalAverage`, 'type="aboveAverage" dxfId="{dxf}" equalAverage="1"', '', (rs) => has(rs, 'aboveAverage', (r) => isOn(at(r, 'equalAverage'))), undefined, { basis: 'xlsx-format.ts:262 (equalAverage not read)' });
+rule('One standard deviation above average', 'supported', `${C}, aboveAverage@stdDev`, 'type="aboveAverage" dxfId="{dxf}" stdDev="1"', '', (rs) => has(rs, 'aboveAverage', (r) => at(r, 'stdDev') === '1'), undefined, { basis: 'xlsx-format.ts:262' });
 // formulas, stop, several ranges, priority
 rule('Formula rule (=$B…>$C…)', 'supported', `${C}, expression; New Rule ▸ Use a formula`, 'type="expression" dxfId="{dxf}"', '<formula>$B{n}&gt;$C{n}</formula>',
   (rs) => has(rs, 'expression', (r) => /^\$B\d+>\$C\d+$/.test(formulas(r)[0] ?? '')), [90, 50, 10]);
@@ -128,12 +128,12 @@ rule('Two rules on the same cells, in priority order', 'supported', `${C}@priori
   }, undefined, { second: 'type="aboveAverage" dxfId="{dxf}"' });
 rule('Highlight look: italic, underline, font color', 'supported', '§18.8.17 dxf font', `type="cellIs" dxfId="${book.styles.dxf('<font><i/><u/><color rgb="FF1B7F79"/></font>')}" operator="greaterThan"`, '<formula>0</formula>',
   (rs, v) => { const d = dxfOf(v, rs[0]); const f = kid(d, 'x:font'); return !!kid(f, 'x:i') && !!kid(f, 'x:u') && colorHex(kid(f, 'x:color')) === '1B7F79'; });
-rule('Highlight look: number format', 'loss', '§18.8.17 dxf numFmt', `type="cellIs" dxfId="${book.styles.dxf('<numFmt numFmtId="165" formatCode="0.000"/>')}" operator="greaterThan"`, '<formula>0</formula>',
-  (rs, v) => kid(dxfOf(v, rs[0]), 'x:numFmt')?.getAttribute('formatCode') === '0.000', undefined, { basis: 'xlsx-format.ts:16 dxfXml (font and fill only)' });
-rule('Highlight look: border', 'loss', '§18.8.17 dxf border', `type="cellIs" dxfId="${book.styles.dxf('<border><left style="thin"><color rgb="FFC8553D"/></left><right style="thin"><color rgb="FFC8553D"/></right><top style="thin"><color rgb="FFC8553D"/></top><bottom style="thin"><color rgb="FFC8553D"/></bottom></border>')}" operator="greaterThan"`, '<formula>0</formula>',
-  (rs, v) => kid(kid(dxfOf(v, rs[0]), 'x:border'), 'x:left')?.getAttribute('style') === 'thin', undefined, { basis: 'xlsx-format.ts:16' });
-rule('Highlight look: strikethrough', 'loss', '§18.8.17 dxf font strike', `type="cellIs" dxfId="${book.styles.dxf('<font><strike/></font>')}" operator="greaterThan"`, '<formula>0</formula>',
-  (rs, v) => !!kid(kid(dxfOf(v, rs[0]), 'x:font'), 'x:strike'), undefined, { basis: 'xlsx-format.ts:138 readDxfs (b, i, u, color)' });
+rule('Highlight look: number format', 'kept', '§18.8.17 dxf numFmt', `type="cellIs" dxfId="${book.styles.dxf('<numFmt numFmtId="165" formatCode="0.000"/>')}" operator="greaterThan"`, '<formula>0</formula>',
+  (rs, v) => kid(dxfOf(v, rs[0]), 'x:numFmt')?.getAttribute('formatCode') === '0.000', undefined, { basis: 'xlsx-format.ts fileLook (kept, not shown)' });
+rule('Highlight look: border', 'kept', '§18.8.17 dxf border', `type="cellIs" dxfId="${book.styles.dxf('<border><left style="thin"><color rgb="FFC8553D"/></left><right style="thin"><color rgb="FFC8553D"/></right><top style="thin"><color rgb="FFC8553D"/></top><bottom style="thin"><color rgb="FFC8553D"/></bottom></border>')}" operator="greaterThan"`, '<formula>0</formula>',
+  (rs, v) => kid(kid(dxfOf(v, rs[0]), 'x:border'), 'x:left')?.getAttribute('style') === 'thin', undefined, { basis: 'xlsx-format.ts fileLook (kept, not shown)' });
+rule('Highlight look: strikethrough', 'kept', '§18.8.17 dxf font strike', `type="cellIs" dxfId="${book.styles.dxf('<font><strike/></font>')}" operator="greaterThan"`, '<formula>0</formula>',
+  (rs, v) => !!kid(kid(dxfOf(v, rs[0]), 'x:font'), 'x:strike'), undefined, { basis: 'xlsx-format.ts fileLook (kept, not shown)' });
 // Color Scales
 const cs = (rs: Element[]) => kid(rs.find((r) => r.getAttribute('type') === 'colorScale'), 'x:colorScale');
 rule('2-color scale (white to green)', 'supported', `${C}, colorScale; Color Scales`, 'type="colorScale"', '<colorScale><cfvo type="min"/><cfvo type="max"/><color rgb="FFFFFFFF"/><color rgb="FF63BE7B"/></colorScale>',
@@ -152,9 +152,9 @@ rule('Data bar, bar only (no value)', 'supported', `${C}, dataBar@showValue`, 't
   (rs) => db(rs)?.getAttribute('showValue') === '0');
 rule('Data bar with number limits', 'supported', `${C}, dataBar cfvo num`, 'type="dataBar"', '<dataBar><cfvo type="num" val="0"/><cfvo type="num" val="200"/><color rgb="FFFF555A"/></dataBar>',
   (rs) => xKids(db(rs), 'cfvo')[1]?.getAttribute('val') === '200');
-rule('Data bar, solid fill with border (Excel 2010 x14:dataBar)', 'loss', `${C}; MS-XLSX 2.6.21 x14:dataBar; Data Bars ▸ Solid Fill`, 'type="dataBar"', '<dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar>',
+rule('Data bar, solid fill with border (Excel 2010 x14:dataBar)', 'kept', `${C}; MS-XLSX 2.6.21 x14:dataBar; Data Bars ▸ Solid Fill`, 'type="dataBar"', '<dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar>',
   (_, v) => x14RulesOf(v, rowItemId('Data bar, solid fill')).some((r) => r.getElementsByTagNameNS(X14, 'dataBar')[0]?.getAttribute('gradient') === '0'), undefined,
-  { x14: '<x14:cfRule type="dataBar" id="{id}"><x14:dataBar minLength="0" maxLength="100" gradient="0" border="1" negativeBarBorderColorSameAsPositive="0"><x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/><x14:borderColor rgb="FF638EC6"/><x14:negativeFillColor rgb="FFFF0000"/><x14:negativeBorderColor rgb="FFFF0000"/><x14:axisColor rgb="FF000000"/></x14:dataBar></x14:cfRule>', basis: 'xlsx-format.ts readCondFormats (rules only in the extLst)' });
+  { x14: '<x14:cfRule type="dataBar" id="{id}"><x14:dataBar minLength="0" maxLength="100" gradient="0" border="1" negativeBarBorderColorSameAsPositive="0"><x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/><x14:borderColor rgb="FF638EC6"/><x14:negativeFillColor rgb="FFFF0000"/><x14:negativeBorderColor rgb="FFFF0000"/><x14:axisColor rgb="FF000000"/></x14:dataBar></x14:cfRule>' });
 // Icon Sets
 const icons = (rs: Element[]) => kid(rs.find((r) => r.getAttribute('type') === 'iconSet'), 'x:iconSet');
 const iconCfvo = (n: number) => `<cfvo type="percent" val="0"/>${Array.from({ length: n - 1 }, (_, k) => `<cfvo type="percent" val="${Math.round(((k + 1) * 100) / n)}"/>`).join('')}`;
@@ -174,7 +174,7 @@ rule('Icon set with number limits', 'supported', `${C}, iconSet cfvo num`, 'type
   (rs) => xKids(icons(rs), 'cfvo')[1]?.getAttribute('type') === 'num' && xKids(icons(rs), 'cfvo')[2]?.getAttribute('val') === '75');
 rule('Icon set 3 Stars (Excel 2010 x14:iconSet)', 'supported', `${C}; MS-XLSX 2.6.33 x14:iconSet`, '', '',
   (_, v) => x14RulesOf(v, rowItemId('Icon set 3 Stars')).some((r) => r.getElementsByTagNameNS(X14, 'iconSet')[0]?.getAttribute('iconSet') === '3Stars'), undefined,
-  { x14: '<x14:cfRule type="iconSet" priority="900" id="{id}"><x14:iconSet iconSet="3Stars"><x14:cfvo type="percent"><xm:f>0</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>33</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>67</xm:f></x14:cfvo></x14:iconSet></x14:cfRule>', basis: 'xlsx-format.ts readCondFormats (rules only in the extLst)' });
+  { x14: '<x14:cfRule type="iconSet" priority="900" id="{id}"><x14:iconSet iconSet="3Stars"><x14:cfvo type="percent"><xm:f>0</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>33</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>67</xm:f></x14:cfvo></x14:iconSet></x14:cfRule>' });
 rule('Icon set with custom icons (x14 mixed icons)', 'loss', `${C}; MS-XLSX 2.6.33 x14:iconSet@custom, x14:cfIcon`, '', '',
   (_, v) => x14RulesOf(v, rowItemId('Icon set with custom icons')).some((r) => r.getElementsByTagNameNS(X14, 'cfIcon').length === 3), undefined,
   { x14: '<x14:cfRule type="iconSet" priority="901" id="{id}"><x14:iconSet iconSet="3Arrows" custom="1"><x14:cfvo type="percent"><xm:f>0</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>33</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>67</xm:f></x14:cfvo><x14:cfIcon iconSet="3Flags" iconId="0"/><x14:cfIcon iconSet="3Symbols" iconId="1"/><x14:cfIcon iconSet="3Arrows" iconId="2"/></x14:iconSet></x14:cfRule>' });
@@ -225,8 +225,8 @@ spark('Show axis', 'supported', 'displayEmptyCellsAs="gap" displayXAxis="1"', ''
 spark('Show hidden rows and columns', 'supported', 'displayEmptyCellsAs="gap" displayHidden="1"', '', (g) => isOn(ga(g, 'displayHidden')));
 spark('Right to left', 'supported', 'displayEmptyCellsAs="gap" rightToLeft="1"', '', (g) => isOn(ga(g, 'rightToLeft')));
 spark('Line weight 2.25 pt', 'supported', 'lineWeight="2.25" displayEmptyCellsAs="gap"', '', (g) => ga(g, 'lineWeight') === '2.25');
-spark('Date axis', 'loss', 'displayEmptyCellsAs="gap" dateAxis="1"', '<x14:colorSeries rgb="FF376092"/><x14:colorNegative rgb="FFD00000"/><x14:colorAxis rgb="FF000000"/><x14:colorMarkers rgb="FFD00000"/><x14:colorFirst rgb="FFD00000"/><x14:colorLast rgb="FFD00000"/><x14:colorHigh rgb="FFD00000"/><x14:colorLow rgb="FFD00000"/><xm:f>\'Conditional formats\'!$B$1:$D$1</xm:f>',
-  (g) => isOn(ga(g, 'dateAxis')), 'xlsx-view.ts:113 (dateAxis not read)');
+spark('Date axis', 'kept', 'displayEmptyCellsAs="gap" dateAxis="1"', '<x14:colorSeries rgb="FF376092"/><x14:colorNegative rgb="FFD00000"/><x14:colorAxis rgb="FF000000"/><x14:colorMarkers rgb="FFD00000"/><x14:colorFirst rgb="FFD00000"/><x14:colorLast rgb="FFD00000"/><x14:colorHigh rgb="FFD00000"/><x14:colorLow rgb="FFD00000"/><xm:f>\'Conditional formats\'!$B$1:$D$1</xm:f>',
+  (g) => isOn(ga(g, 'dateAxis')), 'xlsx-view.ts readSparklines (kept, drawn evenly)');
 
 let bytes: Uint8Array | undefined;
 export const xlsxCf: Sampler = {
