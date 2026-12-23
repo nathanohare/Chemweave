@@ -4,7 +4,7 @@
 // shows (the mass and volume of 0.5 mmol, say).
 
 import { oneSpace } from '../text/space-runs';
-import { SAME_IN_BRACKETS, SLASH_REMARK, anotherSubstance, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, ownPart, ownPressure, pastConditions, plainDegrees, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, anotherSubstance, changeAt, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, plainDegrees, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, type Change } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -190,15 +190,49 @@ const temperatures = (t: string) => [...t.matchAll(TEMPERATURES)].filter((m) => 
 /** A temperature in °C from text such as "115.2 °C", "239 °F (NTP, 1992)" or "388 K"; null if none is written. */
 export function readTemperature(texts: string[]): number | null {
   for (const raw of texts) {
-    const t = plainDegrees(withLeadingZero(raw));
+    const t = joinedMinus(plainDegrees(withLeadingZero(raw)));
     // (a range "-42 to -41 °C" or "40-42 °C": the first number)
     const m = temperatures(t)[0];
     if (!m) continue;
-    const v = toNum(m[1]);
-    const u = m[2].toUpperCase();
-    return u === 'C' ? v : u === 'F' ? ((v - 32) * 5) / 9 : v - 273.15;
+    return celsiusOf(m);
   }
   return null;
+}
+
+/** The °C of a temperature found by `temperatures`. */
+function celsiusOf(m: RegExpExecArray): number {
+  const v = toNum(m[1]), u = m[2].toUpperCase();
+  return u === 'C' ? v : u === 'F' ? ((v - 32) * 5) / 9 : v - 273.15;
+}
+
+/**
+ * A melting point in °C. A temperature the compound only decomposes, sublimes or explodes at ("Decomposes
+ * at 250 °C") is taken when no text gives one it melts at ("Starts to decompose at 320 °C and melts at
+ * 375 °C" is 375), and `how` says what happens there; it also marks a compound that decomposes as it
+ * melts, "250 °C (decomposes)".
+ */
+export function readMeltingPoint(texts: string[]): { c: number; how?: Change } | null {
+  let other: { c: number; how: Change } | null = null;
+  for (const raw of texts) {
+    const t = joinedMinus(plainDegrees(withLeadingZero(oneSpace(raw))));
+    let last = 0;
+    for (const [k, m] of temperatures(t).entries()) {
+      const end = m.index + m[0].length, at = end - m[0].length + m[0].indexOf(m[1]);
+      // (its clause so far, back to the last temperature: never more than 200 characters)
+      const since = t.slice(Math.max(last, at - 200), at), cut = Math.max(since.lastIndexOf(';'), since.search(/\.\s(?=[A-Z][^.]*$)/)), before = since.slice(cut + 1);
+      last = end;
+      // (after the first one, a temperature is a melting point only where the text says so or a clause starts with it,
+      // so that the 20 °C of "Decomposes at 200 °C; density 1.2 at 20 °C" is none)
+      // (nor the melting point of what it turns into, "to the oxide, which melts at 2000 °C")
+      if (k && /\bwhich melts/i.test(before)) continue;
+      if (k && !/melt|\bm\.? ?p\b|fusion/i.test(before) && !(cut >= 0 && !before.trim())) continue;
+      const change = changeAt(before, t.slice(end, end + 80)), c = celsiusOf(m);
+      // (nor is "100 °C (sublimes)" taken before one another source gives)
+      if (!change?.only && change?.how !== 'sublimes') return change ? { c, how: change.how } : { c };
+      other ??= { c, how: change.how };
+    }
+  }
+  return other;
 }
 
 /**
@@ -282,7 +316,7 @@ export function readDensity(texts: string[], name = ''): number | null {
  */
 export function readFlashPoint(texts: string[]): number | null {
   for (const raw of texts) {
-    const t = plainDegrees(withLeadingZero(raw));
+    const t = joinedMinus(plainDegrees(withLeadingZero(raw)));
     let last = 0;
     for (const m of temperatures(t)) {
       const end = m.index + m[0].length, unit = m[2].toUpperCase();
@@ -339,7 +373,8 @@ function toKpa(v: number, unit: string): number {
 /** A refractive index (n, about 1.3–1.8) from text such as "1.5095 at 20 °C/D". */
 export function readRefractiveIndex(texts: string[]): number | null {
   for (const t of texts) {
-    const m = /(?:^|[^\d.]|[^\d]\.)(1\.\d{2,5})\b/.exec(t);
+    // (not the pressure, wavelength, temperature or density written with it, "at 1.01 atm: 1.3330")
+    const m = /(?:^|[^\d.]|[^\d]\.)(1\.\d{2,5})\b(?!\s{0,2}(?:[°×]|x ?10|deg|(?:atm(?:ospheres?)?|m?bars?|mb|[hkm]?Pa|torr|mm|[nµμu]m|microns?|g)\b))/i.exec(t);
     if (m) return Number(m[1]);
   }
   return null;
