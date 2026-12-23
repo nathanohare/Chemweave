@@ -8,12 +8,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fileValues, keepFileValues, type FileValue } from '../src/io/xlsx-cached';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
-import { parseUserTable } from '../src/kb/tables';
+import { cellNumbers } from '../src/kb/tables';
 import { parseDelimited } from '../src/sheet/csv';
 import { pasteSpecial } from '../src/sheet/data-tools';
 import { DEFAULT_COL_W } from '../src/sheet/layout';
 import { renameInFormula } from '../src/sheet/names';
-import { group, foldedSpans, setCollapsed } from '../src/sheet/outline';
+import { group, outlineGroups, setCollapsed } from '../src/sheet/outline';
 import { MAX_COLS, MAX_ROWS, keyOf, typedRange, type Range } from '../src/sheet/refs';
 import { newTable } from '../src/sheet/table-styles';
 import { runsAs, textSpan } from '../src/sheet/text-run';
@@ -75,8 +75,9 @@ describe('Header Row', () => {
     expect(s.tables[0]).toMatchObject({ header: true, range: R(0, 0, 2, 1) });
   });
   it('stays on where the table has no row of data', () => {
-    const { wb, s, box, tick, flashes } = made();
+    const { wb, s, box, tick, flashes, priv } = made();
     wb.edit('t', () => { s.setFilter(null); s.setTables([newTable(R(0, 0, 0, 1), [])]); });
+    priv.view.select(R(0, 0));
     tick(false);
     expect([box.checked, s.tables[0].header, flashes.length]).toEqual([true, true, 1]);
   });
@@ -172,10 +173,18 @@ describe('Blocks selected with Ctrl', () => {
     c.priv.deleteCells();
     expect([0, 1, 2, 3].map((x) => c.s.shownText(0, x))).toEqual(['1', 'C1', 'E1', 'F1']);
   });
+  it('are each merged by themselves', () => {
+    const { s, wb, priv, flashes } = made([R(0, 0, 0, 1), R(7, 5)], R(2, 0, 3, 0));
+    priv.mergeCells();
+    expect(s.merges).toEqual([R(2, 0, 3, 0), R(0, 0, 0, 1)]);
+    expect([s.shownText(0, 0), s.shownText(0, 1), s.shownText(3, 0), flashes.length]).toEqual(['1', '', '', 1]);
+    wb.undo();
+    expect([s.merges, s.shownText(3, 0)]).toEqual([[], '4']);
+  });
   it('are grouped, printed and cleared of their notes together', () => {
     const { s, wb, priv } = made([row(1)], row(4));
     priv.outline.group();
-    expect([...s.rowLevels]).toEqual([[1, 1], [4, 1]]);
+    expect([...s.rowLevels].sort()).toEqual([[1, 1], [4, 1]]);
     priv.outline.ungroup();
     expect(s.rowLevels.size).toBe(0);
     priv.view.select(R(4, 0, 5, 1), undefined, undefined, false, [R(0, 0, 1, 1)]);
@@ -277,7 +286,7 @@ describe('Excel\'s values for formulas that turn an error into a number', () => 
 describe('Folded groups and rows a filter hid', () => {
   const folded = () => {
     const wb = new Workbook(), s = wb.sheet;
-    wb.edit('t', () => { fill(s, [['N'], ['1'], ['2'], ['3'], ['4']]); group(s, 'row', 1, 2); setCollapsed(s, 'row', foldedSpans(s, 'row')[0] ?? { level: 1, from: 1, to: 2 } as never, true); });
+    wb.edit('t', () => { fill(s, [['N'], ['1'], ['2'], ['3'], ['4']]); group(s, 'row', 1, 2); setCollapsed(s, 'row', outlineGroups(s, 'row')[0], true); });
     return { wb, s };
   };
   it('a row made taller shows, and its group is open', () => {
@@ -306,6 +315,6 @@ describe('Blocks typed in a window', () => {
 
 describe('Knowledge Base numbers', () => {
   it('a number after a unit and a power of ten isn\'t negative', () => {
-    expect(parseUserTable).toBeTypeOf('function');
+    expect(cellNumbers('1.0 ×10⁻³ M–2.0 ×10⁻³')).toEqual([0.001, 0.002]);
   });
 });

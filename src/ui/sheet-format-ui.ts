@@ -704,7 +704,8 @@ export class SheetFormatting {
       if (!free) sh.insertRows(row, 1);
       const range = { ...R, r1: row, r2: free ? R.r2 : R.r2 + 1 };
       const names = tableColumnNames(Array.from({ length: R.c2 - R.c1 + 1 }, (_, i) => was.columns?.[i]?.name ?? ''));
-      names.forEach((n, i) => sh.setInput(row, R.c1 + i, textInput(n)));
+      // (as text, one like "5 g" too, which a column in mg would take for 5000)
+      names.forEach((n, i) => { const t = textInput(n); sh.setInput(row, R.c1 + i, /^\s*[+\-−]?\.?\d/.test(t) ? `'${t}` : t); });
       sh.setTables(sh.tables.map((x) => (x.id === t.id ? { ...x, header: true, range } : x)));
       if (!sh.filter && !was.noFilter) sh.setFilter({ range, conditions: {} });
     });

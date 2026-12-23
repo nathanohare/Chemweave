@@ -1482,22 +1482,27 @@ export class SheetMode {
       this.edit('Unmerge', (sh) => sh.unmerge(m));
       return;
     }
-    if (R.r1 === R.r2 && R.c1 === R.c2) { this.host.flash('Select two or more cells to merge.'); return; }
+    // (every block selected with Ctrl is merged by itself, as in Excel)
+    const blocks = v.areas().filter((a) => a.r1 !== a.r2 || a.c1 !== a.c2);
+    if (!blocks.length) { this.host.flash('Select two or more cells to merge.'); return; }
     // (as in Excel, where Merge & Center is off in a table: a file with merged cells in one opens there as damaged)
-    if (s.tables.some((t) => rangesOverlap(t.range, R))) { this.host.flash('Cells in a table can\'t be merged. Use Table Design ▸ Convert to Range first.'); return; }
-    if (R.r2 - R.r1 > 5000 || R.c2 - R.c1 > 500) { this.host.flash('That is too large a block to merge.'); return; }
-    // (a lone apostrophe is an empty cell typed as text, as Sheet.merge has it; a link with no text is no value, but only one link stays)
-    const at = s.keysIn(R).sort((a, b) => a - b), corner = keyOf(R.r1, R.c1);
-    const values = at.filter((k) => { const c = s.cells.get(k); return (c?.input && c.input !== "'") || c?.structure || c?.rich; });
-    // (the link that stays: the corner's when the value is there, the value's own, else the corner's, and with no value the first)
-    const linked = at.filter((k) => s.cells.get(k)?.link), has = (k: number) => linked.includes(k);
-    const kept = values.length ? (values[0] !== corner && has(values[0]) ? values[0] : has(corner) ? corner : null) : linked[0] ?? null;
-    const lost = linked.length - (kept === null ? 0 : 1);
+    if (s.tables.some((t) => blocks.some((a) => rangesOverlap(t.range, a)))) { this.host.flash('Cells in a table can\'t be merged. Use Table Design ▸ Convert to Range first.'); return; }
+    if (blocks.some((a) => a.r2 - a.r1 > 5000 || a.c2 - a.c1 > 500)) { this.host.flash('That is too large a block to merge.'); return; }
+    const losses = blocks.map((A) => {
+      // (a lone apostrophe is an empty cell typed as text, as Sheet.merge has it; a link with no text is no value, but only one link stays)
+      const at = s.keysIn(A).sort((a, b) => a - b), corner = keyOf(A.r1, A.c1);
+      const values = at.filter((k) => { const c = s.cells.get(k); return (c?.input && c.input !== "'") || c?.structure || c?.rich; });
+      // (the link that stays: the corner's when the value is there, the value's own, else the corner's, and with no value the first)
+      const linked = at.filter((k) => s.cells.get(k)?.link), has = (k: number) => linked.includes(k);
+      const kept = values.length ? (values[0] !== corner && has(values[0]) ? values[0] : has(corner) ? corner : null) : linked[0] ?? null;
+      const lost = linked.length - (kept === null ? 0 : 1);
+      return { values, corner, kept, lost };
+    });
     if (!this.edit('Merge and Center', (sh) => {
       // (Sheet.merge keeps the first value when the top-left cell is empty, and clears the rest)
-      sh.merge(R);
-      sh.patchStyle({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 }, { align: 'center' });
+      for (const A of blocks) { sh.merge(A); sh.patchStyle({ r1: A.r1, c1: A.c1, r2: A.r1, c2: A.c1 }, { align: 'center' }); }
     })) return;
+    const { values, corner, kept, lost } = losses.find((x) => x.values.length > 1) ?? losses.find((x) => x.lost) ?? losses[0];
     if (values.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
     else if (lost) this.host.flash(kept === null ? `Merging removes the link${lost > 1 ? 's' : ''} of the other cells (Undo brings ${lost > 1 ? 'them' : 'it'} back).`
       : kept === values[0] && kept !== corner ? `Merging keeps only one link, that of the value kept (Undo brings the other${lost > 1 ? 's' : ''} back).` : `Merging keeps only the upper left link (Undo brings the other${lost > 1 ? 's' : ''} back).`, 6000);
