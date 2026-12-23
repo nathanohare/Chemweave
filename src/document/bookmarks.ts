@@ -255,8 +255,12 @@ export function pastedMarks(paras: ParaStyle[], t: DocText, into: { runs: TextRu
   return t.track ? noteCopied(copied) : copied;
 }
 
-/** The document's objects without the bookmarks of cells cut with Track Changes on. */
-const withoutCut = (objects: DocText['objects']): DocText['objects'] => innerParas(objects, (p) => (isCutCell(p) ? bareMarks(p) : p));
+/** The document's objects without the bookmarks of cells, and of paragraphs in them, cut with Track Changes on. */
+function withoutCut(objects: DocText['objects']): DocText['objects'] {
+  const known = new Map<TextRun[], ReadonlySet<number>>();
+  const live = (runs: TextRun[]) => { let l = known.get(runs); if (!l) known.set(runs, (l = liveParas(runs))); return l; };
+  return innerParas(objects, (p, i, runs) => (p?.marks && (isCutCell(p) || !live(runs).has(i)) ? bareMarks(p) : p));
+}
 
 /** The objects a copy brought (`ids`), their paragraphs as pastedMarks has the text's. A bookmark in an object that the paste replaces (in `over`, the text it goes over) doesn't count. */
 export function pastedInnerMarks(t: DocText, objects: DocText['objects'], ids: ReadonlySet<number>, over: TextRun[] = []): DocText['objects'] {

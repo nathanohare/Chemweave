@@ -1313,8 +1313,8 @@ class RtfReader {
       const ps = this.paraStyle(this.countIn(this.note)), gap = !!this.note.hf && !soft && this.note.tableEnd === this.note.runs.length && this.isGap(ps);
       this.note.runs.push({ ...this.look(), text: '\n' });
       this.note.breaks = (this.note.breaks ?? 0) + 1;
-      // (a header's or footer's bookmarks are its paragraphs')
-      if (this.note.hf && this.marks.length) { ps.marks = this.marks; this.marks = []; }
+      // (its bookmarks are its paragraphs')
+      if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
       // (a line break is its next line, as in the body)
       this.note.paras.push(ps);
       this.soft = soft;
@@ -1745,8 +1745,9 @@ class RtfReader {
         // (one deep inside others: its text is theirs)
         if (this.notes.length >= MAX_NOTE_NESTING) { this.warnings.add(DEEP_NOTES_NOTE); st.dest = 'text'; st.flatNote = true; return; }
         // the note's text, kept apart; its mark (\chftn) is already in the text
-        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [], body: this.leaveBody(), ...(this.numberMet ? { numbered: true } : {}) });
+        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [], marks: this.marks, body: this.leaveBody(), ...(this.numberMet ? { numbered: true } : {}) });
         this.numberMet = false;
+        this.marks = [];
         // (the note's own paragraphs: nothing carried in from the one its mark is in)
         this.ps = {};
         this.soft = false;
@@ -2157,7 +2158,8 @@ class RtfReader {
       case 'shptxt':
         sh.hadText = true;
         if (this.notes.length >= MAX_NOTE_NESTING) { this.warnings.add(DEEP_NOTES_NOTE); this.st.dest = 'text'; return; }
-        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, box: true, paras: [], body: this.leaveBody() });
+        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, box: true, paras: [], marks: this.marks, body: this.leaveBody() });
+        this.marks = [];
         // (the box's own paragraphs: nothing carried in from the one the shape is in)
         this.ps = {};
         this.soft = false;
@@ -2246,6 +2248,9 @@ class RtfReader {
   }
 
   /** A text box (the text of a shape, \shptxt) at its place in the text. */
+  /** A paragraph of a note, text box or header with the bookmarks read in it. */
+  private withOwnMarks(p: ParaStyle): ParaStyle { return this.marks.length ? { ...p, marks: this.marks } : p; }
+
   private endBox(): void {
     const n = this.notes.pop()!;
     this.returnBody(n);
@@ -2254,10 +2259,11 @@ class RtfReader {
     const paras = [...n.paras];
     // (text after the last \par is a paragraph too)
     if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
-    else paras.push(this.paraStyle(this.countIn(n)));
+    else paras.push(this.withOwnMarks(this.paraStyle(this.countIn(n))));
     text = rt.plainText(runs);
     this.ps = n.ps;
     this.soft = n.soft;
+    this.marks = n.marks ?? [];
     const sh = this.shape;
     const count = paraCount(text);
     // (a box's paragraphs are left aligned unless they say more)
@@ -2296,7 +2302,7 @@ class RtfReader {
     const paras = [...n.paras];
     // (text after the last \par is a paragraph too)
     if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
-    else paras.push({ ...this.paraStyle(this.countIn(n)), ...(this.marks.length ? { marks: this.marks } : {}) });
+    else paras.push(this.withOwnMarks(this.paraStyle(this.countIn(n))));
     this.ps = n.ps;
     this.soft = n.soft;
     this.marks = n.marks ?? [];
@@ -2488,10 +2494,11 @@ class RtfReader {
     if (whole) runs = rt.sliceRuns(runs, rt.plainText(runs).indexOf(whole) + whole.length, rt.plainText(runs).length);
     let text = rt.plainText(runs);
     // (text after the last \par is a paragraph too)
-    const all = text.endsWith('\n') ? n.paras : [...n.paras, this.paraStyle(this.countIn(n))];
+    const all = text.endsWith('\n') ? n.paras : [...n.paras, this.withOwnMarks(this.paraStyle(this.countIn(n)))];
     // the text's paragraph goes on as it was before the note
     this.ps = n.ps;
     this.soft = n.soft;
+    this.marks = n.marks ?? [];
     const start = /^\s*/.exec(text)?.[0] ?? '', lead = start.length;
     runs = rt.sliceRuns(runs, lead, text.length);
     text = rt.plainText(runs);
@@ -2849,10 +2856,12 @@ function hexLines(bytes: Uint8Array): string {
 function finishCell(c: { runs: TextRun[]; paras: ParaStyle[] }, last: ParaStyle): TableCell {
   let runs = rt.normalizeRuns(c.runs);
   const text = rt.plainText(runs);
-  if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
+  // (one that is a tracked change is kept: the cell's last paragraph is empty)
+  const ends = text.endsWith('\n') && !runs[runs.length - 1].rev;
+  if (ends) runs = rt.sliceRuns(runs, 0, text.length - 1);
   const count = paraCount(rt.plainText(runs));
   // (a cell ending in \par before \cell, as pandoc writes it: that \par's paragraph is the last one, its marks, index entries and citations kept)
-  const ended = text.endsWith('\n') ? c.paras[count - 1] : undefined;
+  const ended = ends ? c.paras[count - 1] : undefined;
   const tail: ParaStyle = { ...last };
   for (const k of ['marks', 'xe', 'ta'] as const) {
     const got = [...(ended?.[k] ?? []), ...(last[k] ?? [])];
@@ -3613,8 +3622,8 @@ class RtfWriter {
       let inner = '';
       try {
         const paras = splitParagraphs(o.runs), ends = endRevs(o.runs);
-        // (its paragraphs with their own settings, but no bookmarks or page of their own, which a note's are not read with)
-        const ps = fitParas(o.paras, paras.length).map(({ marks: _m, style: _s, pageBreak: _p, ...p }): ParaStyle => p);
+        // (its paragraphs with their own settings, but no page of their own, which a note's are not read with)
+        const ps = fitParas(o.paras, paras.length).map(({ style: _s, pageBreak: _p, ...p }): ParaStyle => p);
         const at = this.listing(ps);
         const groups = lineGroups(ps);
         for (let k = 0; k < groups.length; k++) inner += (k ? this.end(ends[groups[k][0] - 1]) : '') + await this.lines(groups[k], paras, ps, at(groups[k][0]), at, ends, false, undefined, k ? '' : `{\\super${mark}} `);

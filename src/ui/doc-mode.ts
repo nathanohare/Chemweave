@@ -2098,7 +2098,7 @@ export class DocumentMode {
       ['Select Text with Similar Formatting', () => this.selectSimilar()],
       ['Selection Pane…', () => this.arranging.selectionPane()],
       null,
-      ['Go To… (Ctrl+G)', () => void this.goToDialog()],
+      ['Go To… (Ctrl+G)', () => { this.run('doc-go-to'); }],
     ]);
   }
 
@@ -2137,10 +2137,12 @@ export class DocumentMode {
     if (!got || this.file !== f) return;
     const kind = got.what as GoToKind;
     this.goToKind = kind;
-    if (kind === 'bookmark' && bookmarkInner(f.t, got.n.trim()) && this.goToPlace(`#${got.n.trim()}`)) return;
+    if (kind === 'bookmark' && bookmarkInner(f.t, got.n.trim()) && this.goToPlace(`#${got.n.trim()}`)) { this.left = null; return; }
     const at = goToOffset(kind, kind === 'bookmark' ? got.n : got.n.replace('−', '-'), f.t, f.layout(), f.ed.start);
     const name = GO_TO_KINDS.find(([k]) => k === kind)?.[1].toLowerCase() ?? kind;
     if (at === null) { this.host.flash(kind === 'bookmark' ? `There is no bookmark called ${got.n.trim()}.` : `There is no such ${name} in this document.`); return; }
+    // (gone to, even where the cursor of the text was already: not back into the cell or header it was asked from)
+    this.left = null;
     f.ed.setCaret(at);
     const c = f.ed.caret();
     this.view.revealTop({ x1: c.x, y1: c.y1, x2: c.x, y2: c.y2 });
@@ -4035,7 +4037,7 @@ export class DocumentMode {
     const there = (marks.find((b) => b.name === got.name) ?? marks.find((b) => b.name === typed))?.name ?? marks.find((b) => plain(b.name) === plain(typed))?.name;
     // (put here again, one whose name is a valid one takes its capitals as typed now)
     const name = there !== undefined && !(got.what === 'add' && bookmarkName(there) === there) ? there : bookmarkName(typed);
-    if (got.what === 'go') { if (!this.goToPlace(`#${name}`)) this.host.flash(`There is no bookmark called ${name}.`); return; }
+    if (got.what === 'go') { if (this.goToPlace(`#${name}`)) this.left = null; else this.host.flash(`There is no bookmark called ${name}.`); return; }
     if (got.what === 'delete') {
       if (bookmarkPara(f.t, name) < 0) { this.host.flash(`There is no bookmark called ${name}.`); return; }
       // (a protected document can refuse the change: it says so itself, and nothing was done; so for the other commands that tell what they did)
@@ -5889,7 +5891,7 @@ export class DocumentMode {
       case 'edit-equation': { const m = this.pickedMath(); if (m === null) { this.host.flash('Click an equation first (or double-click it).'); break; } void this.editEquation(m); break; }
       case 'track-changes': void this.toggleTracking().then(() => this.goBack()); break;
       case 'review-name': void this.askReviewName().then(() => this.goBack()); break;
-      case 'design-default': void this.designDefault(); return true;
+      case 'design-default': this.thenBack(this.designDefault()); return true;
       case 'selection-pane': this.arranging.selectionPane(this.ribbonButton('selection-pane')); return true;
       case 'markup-all': case 'markup-simple': case 'markup-none': case 'markup-original': {
         const f = this.file;
@@ -5967,14 +5969,14 @@ export class DocumentMode {
         return true;
       }
       case 'hf-show-text': this.hfShowText = !this.hfShowText; this.redraw(); this.updateRibbon(); return true;
-      case 'hf-picture': void this.headerPicture(); return true;
+      case 'hf-picture': this.thenBack(this.headerPicture()); return true;
       case 'hf-plain': this.headerPlain(); return true;
       case 'footer-edit': this.editHfHere('footer'); return true;
       case 'numbers-s': {
         this.setSection(({ hf }) => ({ hf: { ...hf, prefix: hf.prefix === 'S' ? '' : 'S', numbers: hf.numbers === 'none' ? 'footer-center' : hf.numbers } }), 'Page Numbers');
         break;
       }
-      case 'page-number-format': void this.pageNumberFormat(); return true;
+      case 'page-number-format': this.thenBack(this.pageNumberFormat()); return true;
       default: {
         const m = /^(margins|paper|orient|numbers|columns|breaks|linenums|hyphen)-(.*)$/.exec(cmd);
         if (!m || !this.layoutCommand(m[1], m[2])) return false;
@@ -7818,7 +7820,7 @@ export class DocumentMode {
       ed.setItems({ list: 'number', scheme: scheme || undefined, cont: undefined }, f.box ? undefined : [first, last]);
     } else if (what === 'watermark') {
       if (v === 'remove') this.setPageLook({ watermark: undefined }, 'Remove Watermark');
-      else if (v === 'custom') void this.customWatermark();
+      else if (v === 'custom') this.thenBack(this.customWatermark());
       else if (WATERMARKS[Number(v)]) this.setPageLook({ watermark: { ...(f.t.watermark ?? defaultWatermark()), text: WATERMARKS[Number(v)] } }, 'Watermark');
     }
   }

@@ -108,6 +108,38 @@ describe.each(['a.docx', 'a.rtf'])('%s with tracked changes, opened again', (nam
     expect(new Set(cellsOf(yes).flat())).toEqual(new Set(['[||]']));
     expect(cellsOf(no)).toEqual([[`${W}[A|A|A]`, 'more[||]']]);
   }, SLOW);
+  it('has the marks of a cut cell pasted in front of other text where its text is', async () => {
+    const { f, p, take, paste } = await open({ runs: [{ text: 'Start\n' }, objectRun(1, {}), { text: '\nEnd' }], paras: [{}, {}, {}], objects: { 1: table({ runs: [{ text: `One\n${W}` }], paras: [{}, marked('A')] }) } });
+    p.startCell(1, 0, 0);
+    f.box!.ed.select(0, W.length + 4);
+    take('cut');
+    p.stopBox();
+    f.ed.setCaret(f.ed.text.length - 3);
+    await paste();
+    const back = await reopened(f.t, name), yes = decideEverywhere(back, true), no = decideEverywhere(back, false);
+    expect(lines(yes).at(-1)).toBe(`${W}End[A|A|A]`);
+    expect(new Set(cellsOf(yes).flat())).toEqual(new Set(['[||]']));
+    expect(cellsOf(no)).toEqual([['One[||]', `${W}[A|A|A]`]]);
+    expect(lines(no).at(-1)).toBe('End[||]');
+  });
+  it.each(['note', 'textbox'] as const)('has the bookmark of text moved into a %s where the text is', async (kind) => {
+    const inner = { runs: [{ text: 'Inner' }], paras: [{}] };
+    const { f, p, take, paste } = await open({ runs: [{ text: `Start\n${W}\nEnd` }, objectRun(1, {})], paras: [{}, marked('A'), marked('B')], objects: { 1: kind === 'note' ? { kind, ...inner } : { kind, w: 200, h: 60, ...inner, float: { wrap: 'square', x: 0, y: 0 } } } as never });
+    f.ed.select(6, 7 + W.length);
+    take('cut');
+    p.startBox(1);
+    f.box!.ed.setCaret(0);
+    await paste();
+    p.stopBox();
+    const back = await reopened(f.t, name);
+    const box = (t: DocText) => Object.values(t.objects).filter((o) => o.kind === kind).map((o) => lines(o as unknown as DocText).map((l) => l.replace(/\|.*/, '')))[0];
+    const yes = decideEverywhere(back, true), no = decideEverywhere(back, false);
+    expect(box(yes)).toEqual([`${W}[A`, 'Inner[']);
+    expect(lines(yes).map((l) => l.replace('\ufffc', ''))).toEqual(['Start[||]', 'End[B|B|B]']);
+    expect(box(no).at(-1)).toBe('Inner[');
+    expect(box(no).join()).not.toContain('[A');
+    expect(lines(no)[1]).toBe(`${W}[A|A|A]`);
+  });
   it('has the bookmark of text moved into a header, which is in no index, where the text is', async () => {
     const { f, p, take, paste } = await open({ runs: [{ text: `Start\n${W}\nEnd` }], paras: [{}, marked('A'), {}], hf: { ...newDocument().hf, bodies: { header: { runs: [{ text: 'Head' }], paras: [{}] } } } });
     f.ed.select(6, 7 + W.length);
@@ -143,6 +175,35 @@ it('RTF marks a changed paragraph end and line break in cells, notes, text boxes
   expect(warned.join()).toContain('beside a table');
 });
 
+it('text moved from a part of a cell into a header takes its bookmark along', async () => {
+  const { f, p, take, paste } = await open({ runs: [objectRun(1, {}), { text: '\nEnd' }], paras: [{}, {}], objects: { 1: table({ runs: [{ text: `${W}\nmore` }], paras: [marked('A'), {}] }) }, hf: { ...newDocument().hf, bodies: { header: { runs: [{ text: 'Head' }], paras: [{}] } } } });
+  p.startCell(1, 0, 0);
+  f.box!.ed.select(0, W.length + 1);
+  take('cut');
+  p.stopBox();
+  p.startHf(0, 'header');
+  f.box!.ed.setCaret(0);
+  await paste();
+  p.stopBox();
+  const yes = decideEverywhere(f.t, true), no = decideEverywhere(f.t, false);
+  expect(headers(yes)).toEqual([[`${W}[A||]`, 'Head[||]']]);
+  expect(cellsOf(yes)).toEqual([['more[||]']]);
+  expect(headers(no)).toEqual([[`${W}[||]`, 'Head[||]']]);
+  expect(cellsOf(no)).toEqual([[`${W}[A|A|A]`, 'more[||]']]);
+}, SLOW);
+
+it('a name a file has twice stays as it was when another change is accepted', () => {
+  const t = doc({ runs: [{ text: 'One\nTwo\nThree' }, { text: ' more', rev: rev('ins') }], paras: [{ marks: ['X'] }, { marks: ['X'] }, {}] });
+  expect(decideEverywhere(t, true).paras.map((p) => p.marks)).toEqual([['X'], ['X'], undefined]);
+});
+
+it('RTF keeps the settings of a cell paragraph whose end is deleted before an empty one', async () => {
+  const t = doc({ runs: [objectRun(1, {}), { text: '\nEnd' }], paras: [{}, {}], objects: { 1: table({ runs: [{ text: 'One' }, { text: '\n', rev: rev('del') }], paras: [{ align: 'center' }, { align: 'right' }] }) } });
+  const back = await reopened(t, 'a.rtf'), cell = Object.values(back.objects).flatMap((o) => (o.kind === 'table' ? [o.table.rows[0][0]] : []))[0];
+  expect(cell.runs.map((r) => [r.text, r.rev?.slice(0, 3)])).toEqual([['One', undefined], ['\n', 'del']]);
+  expect(cell.paras?.map((p) => p.align)).toEqual(['center', 'right']);
+});
+
 it('moves accepted or rejected one at a time leave each bookmark with its text, at one place', async () => {
   // (no selection has text in it that is deleted already: that is a copy)
   const names = ['A', 'B', 'C'], words = ['Alpha one', 'Beta two', 'Gamma three'];
@@ -154,13 +215,16 @@ it('moves accepted or rejected one at a time leave each bookmark with its text, 
       let t = f.t, k = 0;
       while (changesIn(t.runs).length) { const all = changesIn(t.runs), c = all[last ? all.length - 1 : 0]; t = decide(t, !!((mask >> k++ % 4) & 1), c.start, c.end); }
       const marks = t.paras.flatMap((p) => p?.marks ?? []), text = rt.plainText(t.runs);
-      names.forEach((n, i) => { if (text.includes(words[i])) expect(marks.filter((m) => m === n), `${from}-${to} ${from2}-${to2} ${mask} ${last}: ${lines(t)}`).toHaveLength(1); });
+      names.forEach((n, i) => { if (text.includes(words[i])) expect(marks.filter((m) => m === n), `${from}-${to} ${from2}-${to2} ${mask} ${last}: ${lines(t)}`)
+          .toHaveLength(1); });
+      // (and each accepted or rejected as a whole, on its own paragraph)
+      if (mask === 0 || mask === 15) for (const l of lines(t)) names.forEach((n, i) => { if (l.startsWith(words[i])) expect(l).toBe(`${words[i]}[${n}|${n}|${n}]`); });
     }
   }
 }, SLOW);
 
 describe('a command canceled when it was started from a table cell', () => {
-  it.each(['insert-bookmark', 'cross-reference', 'insert-caption', 'insert-field', 'insert-index', 'insert-toc', 'insert-tof', 'insert-toa', 'insert-form-text', 'restrict-editing', 'doc-go-to', 'insert-date'])('%s: typing goes on in the cell', async (cmd) => {
+  it.each(['insert-bookmark', 'cross-reference', 'insert-caption', 'insert-field', 'insert-index', 'insert-toc', 'insert-tof', 'insert-toa', 'insert-form-text', 'restrict-editing', 'doc-go-to', 'insert-date', 'page-number-format', 'watermark-custom', 'design-default', 'hf-picture'])('%s: typing goes on in the cell', async (cmd) => {
     const { dm, f, ta } = await docMode({ runs: [objectRun(1, {}), { text: '\nEnd' }], paras: [{}, {}], objects: { 1: table({ runs: [{ text: 'Ketone' }] }) } }, { flash: () => {} });
     priv(dm).startCell(1, 0, 0);
     f.box!.ed.setCaret(6);
@@ -168,6 +232,17 @@ describe('a command canceled when it was started from a table cell', () => {
     await settle();
     type(ta, 'z');
     expect(cellsOf(f.t)[0][0]).toBe('Ketonez[||]');
+  }, SLOW);
+  it.each([['doc-go-to', { what: 'page', n: '1' }], ['doc-go-to', { what: 'bookmark', n: 'A' }], ['insert-bookmark', { name: 'A', what: 'go' }]])('%s goes to a place the cursor of the text is at already', async (cmd, reply) => {
+    const { dm, f } = await docMode({ runs: [{ text: 'Start\n' }, objectRun(1, {}), { text: '\nEnd' }], paras: [marked('A'), {}, {}], objects: { 1: table({ runs: [{ text: 'Ketone' }] }) }, hf: { ...newDocument().hf, bodies: { header: { runs: [{ text: 'Head' }], paras: [{}] } } } }, { flash: () => {} });
+    f.ed.setCaret(0);
+    (dm as unknown as { startHf(page: number, kind: string): boolean }).startHf(0, 'header');
+    expect(f.box?.hf).toBeTruthy();
+    win.reply = reply;
+    dm.run(cmd);
+    await settle();
+    expect(f.box).toBeFalsy();
+    expect(f.ed.start).toBe(0);
   }, SLOW);
   it('used, it goes where it puts something', async () => {
     const { dm, f } = await docMode({ runs: [objectRun(1, {}), { text: '\nEnd' }], paras: [{}, {}], objects: { 1: table({ runs: [{ text: 'Ketone' }] }) } }, { flash: () => {} });

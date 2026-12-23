@@ -396,7 +396,7 @@ const enough = (s: string): boolean => s.trim().length >= 12 && /\s/.test(s.trim
 export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
   if (!hasChangesAnywhere(t)) return t;
   type Place = { x: object; at: ParaStyle; del: string; stays: string; whole: boolean; used: boolean };
-  type Put = { x: object; at: ParaStyle; says: string; ins: string };
+  type Put = { x: object; at: ParaStyle; says: string; ins: string; whole: boolean };
   const from = new Map<string, Place[]>(), put: Put[] = [], tablesPut = new Set<number>();
   for (const { runs, paras } of allTexts(t)) {
     for (const r of runs) if (r.obj !== undefined && parseRev(r.rev)?.kind === 'ins') tablesPut.add(r.obj);
@@ -408,7 +408,8 @@ export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
       for (const x of [...(p?.xe ?? []), ...(p?.ta ?? [])]) {
         const says = saysOf(x);
         const whole = !line.del && !line.stays;
-        if (line.ins.trim() && whole) put.push({ x, at: p, says, ins: line.ins });
+        // (one put in in front of other text is told only by its bookmark)
+        if (line.ins.trim() && (whole || p?.marks)) put.push({ x, at: p, says, ins: line.ins, whole });
         // (cut and pasted next to where it was, in one paragraph: it is there still)
         const here = !!line.del && line.ins.includes(line.del);
         if (line.del.trim() || line.stays.trim()) mapPush(from, says, { x, at: p, del: here ? '' : line.del, stays: here ? line.stays + line.del : line.stays, whole: !line.stays.trim() || (!ends && line.led === line.del), used: false });
@@ -420,14 +421,14 @@ export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
   // the same words first
   const byWords = new Map<string, Place[]>();
   for (const [says, places] of from) for (const p of places) if (p.del.trim() && p.whole) mapPush(byWords, `${says}\n${p.del}`, p);
-  const left = put.filter((d) => { const got = byWords.get(`${d.says}\n${d.ins}`); while (got?.length && got[0].used) got.shift(); return !moved(d, got?.find((p) => p.at !== d.at)); });
+  // (a bookmark that is on both says that it is the same text, whatever was typed in it since: a copy has none)
+  const named = (a: ParaStyle, b: ParaStyle) => !!a.marks?.some((m) => b.marks?.some((n) => n.toLowerCase() === m.toLowerCase()));
+  const left = put.filter((d) => { const got = byWords.get(`${d.says}\n${d.ins}`); while (got?.length && got[0].used) got.shift(); return !moved(d, got?.find((p) => p.at !== d.at && (d.whole || named(p.at, d.at)))); });
   // then a part of them (some deleted before, or typed since), and whole paragraphs copied
   const alike = (a: string, b: string) => enough(a) && enough(b) && (a.includes(b) || b.includes(a));
-  // (a bookmark that is on both too says that it is the same text, whatever was typed in it since: a copy has none)
-  const named = (a: ParaStyle, b: ParaStyle) => !!a.marks?.some((m) => b.marks?.some((n) => n.toLowerCase() === m.toLowerCase()));
   for (const d of left) {
     const places = (from.get(d.says) ?? []).slice(0, MOST_ALIKE).filter((p) => p.at !== d.at);
-    if (!moved(d, places.find((p) => !p.used && !p.stays.trim() && (named(p.at, d.at) || alike(p.del, d.ins)))) && places.some((p) => p.stays + p.del === d.ins)) copiedEntries.add(d.x);
+    if (!moved(d, places.find((p) => !p.used && !p.stays.trim() && (named(p.at, d.at) || (d.whole && alike(p.del, d.ins))))) && d.whole && places.some((p) => p.stays + p.del === d.ins)) copiedEntries.add(d.x);
   }
   // the cells cut: the same text and marks are in a table put in
   const marked = (p: ParaStyle | undefined) => !!(p?.marks || p?.xe || p?.ta);
@@ -441,7 +442,7 @@ export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
   for (const { runs, paras } of allTexts(t)) {
     if (!paras?.some(marked)) continue;
     const lines = changedLines(runs);
-    paras.forEach((p, i) => { const l = lines[i]; if (l?.ins.trim() && !l.del && !l.stays && marked(p)) linesPut.add(lineSays(l.ins, p)); });
+    paras.forEach((p, i) => { const l = lines[i]; if (l?.ins.trim() && !l.del && marked(p)) linesPut.add(lineSays(l.ins, p)); });
   }
   const linesCut = (c: InnerText): boolean => { const words = rt.plainText(c.runs).split('\n'); return linesPut.size > 0 && (c.paras ?? []).every((p, i) => !marked(p) || linesPut.has(lineSays(words[i] ?? '', p))); };
   if (!same.size && !cellsPut.size && !linesPut.size) return t;
@@ -514,7 +515,7 @@ type Cut = [from: number, to: number, put: boolean];
  */
 function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[], heads: ReturnType<typeof paraHeads>, all?: Decided): ParaStyle[] {
   // (text accepted where it was put in, after its cut was rejected: it is at both places, its bookmark at one)
-  if (!gone.length) return all ? namesOnce(paras, all) : paras;
+  if (!gone.length) return all ? namesOnce(paras, text, all) : paras;
   // (runs side by side, a line and its line break in another look, are one cut)
   gone = gone.reduce<Cut[]>((out, [a, b, put]) => {
     const last = out[out.length - 1];
@@ -607,11 +608,14 @@ function marksOnOne(ps: (ParaStyle | null)[], was: ParaStyle[], { heads, own, pu
 }
 
 /** The paragraphs with every change decided and no text taken away, each bookmark on one of them (index entries and citations stay with each copy of their text). */
-function namesOnce(paras: ParaStyle[], all: Decided): ParaStyle[] {
+function namesOnce(paras: ParaStyle[], text: string, all: Decided): ParaStyle[] {
   const names = paras.flatMap((p) => p?.marks ?? []);
   if (new Set(names.map((m) => m.toLowerCase())).size === names.length) return paras;
+  // (a name a file has twice, on other words with no change, is left)
+  const words = text.split('\n'), first = new Map<string, string>(), moved = new Set<string | object>();
+  paras.forEach((p, i) => { for (const name of p?.marks ?? []) { const m = name.toLowerCase(); if (all.heads[i] || all.own[i] || first.get(m) === words[i]) moved.add(m); if (!first.has(m)) first.set(m, words[i]); } });
   const ps: (ParaStyle | null)[] = [...paras];
-  marksOnOne(ps, paras, all, (x) => typeof x === 'string');
+  marksOnOne(ps, paras, all, (x) => typeof x === 'string' && moved.has(x));
   return ps as ParaStyle[];
 }
 
