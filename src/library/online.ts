@@ -32,6 +32,8 @@ function idsFrom(line: string, at: number): { ids: string[]; whole: boolean } {
   for (let m = next.exec(line); m; m = next.exec(line)) {
     // (and so is one with a bracket closed after it that none opened, nothing but a space or mark before it: "31234567 2) J Am Chem Soc")
     if (ids.length && m[1].length <= 4 && line[next.lastIndex] === ')' && /^[\s,;]+\d+$/.test(m[0]) && line.lastIndexOf('(', at - 1) <= line.lastIndexOf(')', at - 1)) break;
+    // (and one with a full stop that ends the line, only a space before it: "PMID: 31234567 2.")
+    if (ids.length && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && /^\.\s*$/.test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
     ids.push(m[1]);
     at = next.lastIndex;
   }
@@ -73,6 +75,11 @@ export function parsePmids(text: string): string[] {
   const alone = parts.map((p) => trimEndChars(p, '.:')).filter((p) => /^\d{1,9}$/.test(p));
   // (a list's own numbers, "1. 31234567 and 2. 31234568", are no ids: short, with a full stop, each before a longer number, from the first on)
   const marks = new Set(parts.flatMap((p, i) => (/^\d{1,4}[.:]$/.test(p) && /^\d{5,9}[.:]*$/.test(parts[i + 1] ?? '') ? [i] : [])));
+  // (and those at the very end, whose records were not copied: "1. 31234567 2.")
+  if (marks.has(0)) {
+    const n = marks.size, first = parseInt(parts[0], 10);
+    for (let i = 2 * n; i < parts.length && /^\d{1,4}[.:]$/.test(parts[i]) && parseInt(parts[i], 10) === first + i - n; i++) marks.add(i);
+  }
   if (alone.length === parts.length) alone.forEach((p, i) => { if (!marks.has(0) || !marks.has(i)) add(p); });
   else for (const p of parts) { const bare = trimEndChars(p.replace(/^[([]+/, ''), ')].:'); if (/^\d{7,9}$/.test(bare)) add(bare); }
   return [...out];

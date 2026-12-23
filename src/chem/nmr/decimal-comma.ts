@@ -33,8 +33,8 @@ function insideBrackets(t: string): Uint8Array {
     if (ch === '(' || ch === '[' || ch === '{') { open.push({ at: i, ch }); continue; }
     if (!closes[ch] || open[open.length - 1]?.ch !== closes[ch]) continue;
     const from = open.pop()!.at;
-    // (a label before it, "C1" or "C-1", and nothing but one number in it, or its group too, "C1 (170,5 ppm, C=O)")
-    if (ch === ')' && i - from < 60 && /[A-Za-z][-‐‑]?\d{0,3}'?\s?$/.test(t.slice(Math.max(0, from - 6), from)) && /^\(\s?-?\d+,\d+\s?(?:ppm\s?)?(?:,[^()\d]{1,40})?$/.test(t.slice(from, i))) continue;
+    // (a label before it, "C1" or "C-1", and nothing but one number in it, or its group or count too, "C1 (170,5 ppm, C=O)", "C-1 (170,5, CH2)", "C2 (128,4, 2C)")
+    if (ch === ')' && i - from < 60 && /[A-Za-z][-‐‑]?\d{0,3}'?\s?$/.test(t.slice(Math.max(0, from - 6), from)) && /^\(\s?-?\d+,\d+\s?(?:ppm\s?)?(?:,[^()\d]{1,40}|,\s?(?:\d{1,2}\s?C(?![A-Za-z])|[A-Za-z][A-Za-z\d=₀-₉'\s-]{0,38}))?$/.test(t.slice(from, i))) continue;
     change[from]++;
     change[i + 1]--;
   }
@@ -51,7 +51,7 @@ function insideBrackets(t: string): Uint8Array {
  */
 // (Anal. and Rƒ end in a character that is no word character, so no \b after them: "Anal. Calcd";
 // an elemental analysis also starts "anal. calcd", "Elemental analysis", "EA calcd" or a bare "Calcd for")
-export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}(?:[-‐-―]\s{0,3})?NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Ff]ound\s{0,3}(?:[:=]\s{0,3}C\b|(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4})|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[[αa]\](?=\s?[_^]?\s?(?:[D\d]|[⁰¹²³⁴-⁹]))|\bm\/z\b|\b[Ee]xact\s{1,3}[Mm]ass\b|α(?:_?\d\d)?[\s_]?D(?=\s?(?:[\d=:+]|[-−–]\s?\d|[⁰¹²³⁴-⁹]))/g;
+export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}(?:[-‐-―]\s{0,3})?NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Ff]ound\s{0,3}(?:[:=]\s{0,3}C\b|(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4})|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[[αa]\](?=\s?[_^]?\s?(?:[D\d]|[⁰¹²³⁴-⁹]))|\bm\/z\b|\b[Ee]xact\s{1,3}[Mm]ass\b|α(?:_?\d\d|[⁰¹²³⁴-⁹]{2})?[\s_]?D(?=\s?(?:[\d=:+]|[-−–]\s?\d|[⁰¹²³⁴-⁹]))/g;
 
 /**
  * A report with the decimal commas of its shifts as points (and an italic δ as a plain one), each of its lists on its own: what comes before or after a

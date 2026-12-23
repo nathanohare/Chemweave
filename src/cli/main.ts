@@ -4,13 +4,14 @@
 
 import { readFile, access } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, emptyNote, unreadNote, type OutFormat, type Written } from './ops';
+import { OUT_FORMATS, IN_EXTENSIONS, formatOfName, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, showStereo, emptyNote, unreadNote, type OutFormat, type Written } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile, inputsOf } from './files';
 import { serve } from './mcp';
 import { checkColor, type PngOptions } from './png';
 import { formatNamed } from './tool-args';
 import { FIGURE_COMMANDS, FIGURE_HELP, FIGURE_OPTIONS, notForTerminal, runFigureCommand } from './figure-tools';
 import { plainLine, plainText } from './plain-text';
+import { setStereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from '../chem/stereo-look';
 import { CLI_PART_NESTING, MAX_PART_NESTING, setPartNesting } from '../io/xml';
 
 /** --dpi and --background for PNG pictures. */
@@ -37,13 +38,13 @@ const HELP = `Chemweave ${VERSION}: chemistry drawings from the command line
 
 Usage:
   chemweave convert <file>... (--to <format> | -o <file>) [--out-dir <folder>] [--force]
-      [--dpi <number>] [--background <color>]
+      [--dpi <number>] [--background <color>] [--stereo-labels <style>] [--stereo-size <percent>]
       Convert drawing or structure files. With one input and -o, the format comes from the
       output's extension unless --to gives it. Without -o, each file is written beside its input
       (or in --out-dir) with the new extension; an SD or SMILES file's records each become a file
       of their own unless the format is sdf or smi.
   chemweave draw <SMILES or name>... -o <file> [--to <format>] [--smiles | --name] [--force]
-      [--dpi <number>] [--background <color>]
+      [--dpi <number>] [--background <color>] [--stereo-labels <style>] [--stereo-size <percent>]
       Draw structures side by side in one drawing and save it. Each is read as SMILES, then as a
       name (OPSIN) if it isn't SMILES; --smiles or --name reads them only that way. Names must be
       systematic (IUPAC) names: common, drug and natural-product names are often not known, so give
@@ -64,6 +65,10 @@ Options:
   -f, --force            Replace files that already exist (they are kept otherwise).
       --dpi <number>     Resolution of PNG pictures (300 when left out).
       --background <color>  Color behind PNG pictures (white, #ffffff); transparent when left out.
+      --stereo-labels <style>  Automatic R, S, E and Z labels: parentheses (when left out) or plain.
+      --stereo-size <percent>  Their size, ${STEREO_SIZE_MIN} to ${STEREO_SIZE_MAX} percent of the atom labels' (75 when left out). Labels
+                         a file has a size for keep it. draw shows these labels only when one of
+                         these two options is given.
       --json             Print info as JSON.
       --max-nesting <levels>  Refuse a file with parts nested deeper than this (${CLI_PART_NESTING} when left out,
                          at most ${MAX_PART_NESTING}, as in the app): deeper ones are slow to read here.
@@ -145,6 +150,7 @@ async function draw(inputs: string[], o: Opts): Promise<number> {
   if (why) throw new UsageError(why);
   const d = await drawingOfMany(inputs.map((text) => ({ text, kind: kindOf(o) })), 'structures');
   for (const w of d.warnings) log(`Name reader: ${w}`);
+  if (o.stereo) showStereo(d);
   const w = await writeDrawing(d, format, o.png);
   await put(o.output, o.output === '-' ? w : { ...w, notes: [...w.notes, ...extensionNote(o.output, format)] }, o.force);
   return 0;
@@ -211,12 +217,12 @@ async function info(inputs: string[], o: Opts): Promise<number> {
   return problems ? 1 : 0;
 }
 
-interface Opts { output?: string; to?: string; outDir?: string; force: boolean; json: boolean; smiles: boolean; name: boolean; png: PngOptions }
+interface Opts { output?: string; to?: string; outDir?: string; force: boolean; json: boolean; smiles: boolean; name: boolean; stereo: boolean; png: PngOptions }
 
 /** The options each command of this file takes, beside --max-nesting (the figure commands check their own). */
 const OWN_OPTIONS: Record<string, string[] | undefined> = {
-  convert: ['output', 'to', 'out-dir', 'force', 'dpi', 'background'],
-  draw: ['output', 'to', 'force', 'dpi', 'background', 'smiles', 'name'],
+  convert: ['output', 'to', 'out-dir', 'force', 'dpi', 'background', 'stereo-labels', 'stereo-size'],
+  draw: ['output', 'to', 'force', 'dpi', 'background', 'stereo-labels', 'stereo-size', 'smiles', 'name'],
   info: ['json', 'smiles', 'name'],
   formats: [],
   mcp: [],
@@ -231,7 +237,7 @@ export async function run(argv: string[]): Promise<number> {
       allowPositionals: true,
       options: {
         output: { type: 'string', short: 'o' }, to: { type: 'string', short: 't' }, 'out-dir': { type: 'string', short: 'd' },
-        force: { type: 'boolean', short: 'f' }, dpi: { type: 'string' }, background: { type: 'string' }, json: { type: 'boolean' }, smiles: { type: 'boolean' }, name: { type: 'boolean' },
+        force: { type: 'boolean', short: 'f' }, dpi: { type: 'string' }, background: { type: 'string' }, 'stereo-labels': { type: 'string' }, 'stereo-size': { type: 'string' }, json: { type: 'boolean' }, smiles: { type: 'boolean' }, name: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, 'max-nesting': { type: 'string' },
         ...FIGURE_OPTIONS,
       },
@@ -253,6 +259,7 @@ export async function run(argv: string[]): Promise<number> {
   try {
     png = pngOptions(v.dpi, v.background);
     if (png.background) await checkColor(png.background);
+    setStereoLook(v['stereo-labels'], v['stereo-size'], { labels: '--stereo-labels', size: '--stereo-size' });
   } catch (e) { log((e as Error).message); return 2; }
   // (another command's options are a mistake for these, not ignored)
   const own = Object.hasOwn(OWN_OPTIONS, command) ? OWN_OPTIONS[command] : undefined;
@@ -261,7 +268,7 @@ export async function run(argv: string[]): Promise<number> {
     if (stray) { log(`--${stray} is not an option of chemweave ${command}.`); return 2; }
   }
   if ((command === 'formats' || command === 'mcp') && rest.length) { log(`chemweave ${command} takes no file.`); return 2; }
-  const o: Opts = { output: v.output, to: v.to, outDir: v['out-dir'], force: !!v.force, json: !!v.json, smiles: !!v.smiles, name: !!v.name, png };
+  const o: Opts = { output: v.output, to: v.to, outDir: v['out-dir'], force: !!v.force, json: !!v.json, smiles: !!v.smiles, name: !!v.name, stereo: v['stereo-labels'] !== undefined || v['stereo-size'] !== undefined, png };
   try {
     switch (command) {
       case 'convert': return await convert(rest, o);
