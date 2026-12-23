@@ -154,6 +154,8 @@ export interface SiModeHost {
    */
   analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number; labeled: boolean; wildcard?: boolean; note?: string } | null>;
   smiles(molfile: string): Promise<string | null>;
+  /** A polymer's own SMILES and repeat unit, as the Compound Library keeps it; undefined for a structure that isn't one, null for one the engine couldn't write. */
+  polymer?(molfile: string): Promise<{ smiles: string; unit: string; parts: string } | null | undefined>;
   /** Draw a structure with the drawing tools, in `style` (else the project's); `done` gets it (null: cancelled). */
   editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle): void;
   /** A drawing as an SVG picture and as CDXML (to draw it again), in `style` (else the project's); null when empty. */
@@ -2222,7 +2224,7 @@ export class SiMode {
     for (const n of nodes) for (let i = 0; i < n.data.length; i++) at.push([n, i]);
     const text = nodes.map((n) => n.data).join('');
     const up = (i: number) => !!at[i]?.[0].parentElement?.closest('sup');
-    const edits = chargeDigitEdits(text, up);
+    const edits = chargeDigitEdits(text, up, 0, text.length, (i) => !!at[i]?.[0].parentElement?.closest('sub'));
     if (!edits.length) { this.host.flash(chargeNote.text || 'Nothing to change: the selection has no charges to raise (Fe³⁺, SO₄²⁻).', 6000); return; }
     // each raised character in a <sup> of its own, from the end so earlier places stay put; any <sub> round it is left
     for (const e of [...edits].sort((x, y) => y.start - x.start)) {
@@ -8217,13 +8219,14 @@ export class SiMode {
 
   // ---------------------------------------------------------------- libraries
 
-  private async structureIn(c: SiCompound): Promise<{ molfile: string; smiles: string; formula: string; mw: number; drawing?: Contents; label: string; name: string } | null> {
+  private async structureIn(c: SiCompound): Promise<{ molfile: string; smiles: string; unit?: string; parts?: string; formula: string; mw: number; drawing?: Contents; label: string; name: string } | null> {
     const p = this.project!;
     const mol = await p.readStructure(c);
     if (!mol) return null;
-    const [smiles, a] = await Promise.all([this.host.smiles(mol), this.host.analyze(mol)]);
-    if (!smiles) return null;
-    return { molfile: mol, smiles, formula: a?.formula ?? '', mw: a?.mw ?? 0, drawing: this.host.contentsOf(mol) ?? undefined, label: this.idOf(c) === 'ID?' ? '' : this.idOf(c), name: compoundName(c) };
+    const [smiles, a, polymer] = await Promise.all([this.host.smiles(mol), this.host.analyze(mol), this.host.polymer?.(mol)]);
+    // (a polymer the engine couldn't write as one is left out, not kept as the molecule one unit makes)
+    if (!smiles || polymer === null) return null;
+    return { molfile: mol, smiles, formula: a?.formula ?? '', mw: a?.mw ?? 0, ...(polymer ? { ...polymer, formula: '', mw: 0 } : {}), drawing: this.host.contentsOf(mol) ?? undefined, label: this.idOf(c) === 'ID?' ? '' : this.idOf(c), name: compoundName(c) };
   }
 
   /** Keep these compounds' structures in the Compound Library, with their SI IDs, and this project as where they appear. */

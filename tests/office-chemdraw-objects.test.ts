@@ -24,7 +24,7 @@ import { parseSettings, structuresAsOptions } from '../src/settings';
 
 /** A structure: two carbons, told apart by where the second one is. */
 const structure = (x: number): Contents => ({
-  atoms: [{ id: 1, x: 0, y: 0, element: 'C' } as Contents['atoms'][number], { id: 2, x, y: 0, element: 'C' } as Contents['atoms'][number]],
+  atoms: [{ id: 1, x: 0, y: 0, z: 6 } as Contents['atoms'][number], { id: 2, x, y: 0, z: 6 } as Contents['atoms'][number]],
   bonds: [{ id: 1, a1: 1, a2: 2, order: 1 } as Contents['bonds'][number]],
   captions: [], arrows: [], shapes: [],
 });

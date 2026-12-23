@@ -1,10 +1,10 @@
 // The time-balanced split of the test files into the Checks workflow's parts
 // (tests/setup/timed-sequencer.ts) and the script that refreshes the times (scripts/test-times.mjs).
 import { describe, it, expect } from 'vitest';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assignParts, readTimes, weights, FILE_OVERHEAD_S } from './setup/timed-sequencer';
-import { timesFromLog, timesFromReport, merge } from '../scripts/test-times.mjs';
+import { timesFromLog, timesFromReport, merge, middle } from '../scripts/test-times.mjs';
 
 const ROOT = join(__dirname, '..');
 const loads = (paths: string[], times: Record<string, number>, n: number) => {
@@ -43,11 +43,15 @@ describe('timed split of the test files', () => {
     expect(part.get('tests/x.test.ts')).toBe(0);
   });
 
-  it("splits this repository's own tests into four parts within a tenth of each other", () => {
+  it("splits this repository's own tests into the Checks workflow's parts within a tenth of each other", () => {
     const times = readTimes(ROOT);
     const paths = readdirSync(join(ROOT, 'tests')).filter((f) => /\.test\.tsx?$/.test(f)).map((f) => `tests/${f}`);
     expect(Object.keys(times).length).toBeGreaterThan(100);
-    const load = loads(paths, times, 4);
+    const part = /^        part: \[([\d, ]+)\]$/m.exec(readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8'))![1].split(', ').map(Number);
+    // the parts count up from 1, and the job's name says how many there are
+    expect(part).toEqual(part.map((_, i) => i + 1));
+    expect(readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8')).toContain(`name: tests (\${{ matrix.part }}/${part.length})`);
+    const load = loads(paths, times, part.length);
     expect(Math.max(...load) / Math.min(...load)).toBeLessThan(1.1);
   });
 });
@@ -61,6 +65,12 @@ describe('scripts/test-times.mjs', () => {
       '2026-12-04T10:00:00.4Z      ✓ a test named tests/d.test.ts 12ms',
     ].join('\n');
     expect(timesFromLog(log)).toEqual({ 'tests/a.test.ts': 0.977, 'tests/sub/b.test.ts': 1.5, 'tests/c.test.ts': 0.02 });
+  });
+
+  it("takes the middle of each file's times over several runs, so one slow machine doesn't decide", () => {
+    expect(middle([{ 'tests/a.test.ts': 2, 'tests/b.test.ts': 1 }, { 'tests/a.test.ts': 9 }, { 'tests/a.test.ts': 3 }])).toEqual({ 'tests/a.test.ts': 3, 'tests/b.test.ts': 1 });
+    expect(middle([{ 'tests/a.test.ts': 2 }, { 'tests/a.test.ts': 4 }])).toEqual({ 'tests/a.test.ts': 3 });
+    expect(middle([])).toEqual({});
   });
 
   it('reads a Vitest JSON report, and merges keeping old times and dropping files that are gone', () => {

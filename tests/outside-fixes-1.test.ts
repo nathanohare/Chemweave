@@ -167,7 +167,7 @@ function docxBody(body: string): Uint8Array {
   });
 }
 
-const contents = { atoms: [{ id: 1, x: 0, y: 0, el: 'C' }, { id: 2, x: 30, y: 10, el: 'O' }], bonds: [{ id: 1, a: 1, b: 2, order: 1 }], captions: [], arrows: [], shapes: [] } as never;
+const contents = { atoms: [{ id: 1, x: 0, y: 0, z: 6 }, { id: 2, x: 30, y: 10, z: 8 }], bonds: [{ id: 1, a1: 1, a2: 2, order: 1 }], captions: [], arrows: [], shapes: [] } as never;
 const drawingDoc = (extra: object = {}): DocText => {
   const d = newDocument();
   const N = runStyleOf(d.styles.Normal);

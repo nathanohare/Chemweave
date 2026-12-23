@@ -18,7 +18,7 @@ import { isAtomSymbol, pairBox, pushArrow, pushPins, SMALL_HEAD, symbolAtom, sym
 import { boxOf } from './push-electrons';
 import { plainMeasure } from './reaction';
 import { pushAll } from '../io/min-max';
-import { arrowsBetween, chargeOf, drawLewis, structureCopy, systems, type Contributor, type Flow, type Lewis, type Resonance } from './resonance';
+import { arrowsBetween, chargeOf, drawLewis, keyOf, structureCopy, systems, type Contributor, type Flow, type Lewis, type Resonance } from './resonance';
 import { carbonCharge } from '../render/carbon-charge';
 import { prefsOf, spacing } from './scheme-layout';
 
@@ -213,7 +213,9 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
   if (of.length < 2) return structureCopy(base, new Set(base.atoms.keys()));
   // (its atoms and bonds are the best structure's: chem/hybrid.ts)
   const best = of.find((s) => (s as Partial<Contributor>).grade !== 'minor') ?? of[0], d = drawLewis(r, best);
-  of = everyTwin(r, of);
+  // (a structure of the list left out of these, one of a guanidinium's three, isn't put back)
+  const given = new Set(of.map(keyOf)), out = new Set(r.list.map(keyOf).filter((k) => !given.has(k)));
+  of = everyTwin(r, of).filter((s) => !out.has(keyOf(s)));
   const weight = of.map((s) => ((s as Partial<Contributor>).grade === 'minor' ? 1 : 3)), whole = weight.reduce((t, w) => t + w, 0);
   const was = new Map([...base.bonds.values()].filter((b) => b.order === 2).map((b) => [b.id, b.dpos === 'right' ? 1 : b.dpos === 'left' ? -1 : b.dpos === 'auto' ? chainSide(base, base.atoms.get(b.a1)!, base.atoms.get(b.a2)!) : 0]));
   d.bulk(() => {
@@ -390,7 +392,7 @@ export function layOutResonance(r: Resonance, picks: readonly Contributor[], o: 
     }
   });
   const onDrawn = o.first || o.plain || picks.length < 2 ? [] : flowsTo(r, picks[0], picks[1]) ?? [];
-  return { add: out, onDrawn, box, needs: [{ ...box, x1: own.x2 }, { ...box, y1: own.y2 + label + 0.7 * L }].filter((b) => b.x2 > b.x1 && b.y2 > b.y1) };
+  return { add: out, onDrawn, box, needs: [{ ...box, x1: own.x2 }, { ...box, y1: own.y2 + label + 0.7 * L }, ...(o.labels ? [{ x1: own.x1, x2: own.x2, y1: own.y2 + 0.2 * L, y2: own.y2 + label + 0.7 * L }] : [])].filter((b) => b.x2 > b.x1 && b.y2 > b.y1) };
 }
 
 /** Is there anything of the drawing in this box, other than these atoms' structure (and what is stuck to it)? */
