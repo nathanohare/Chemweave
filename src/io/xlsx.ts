@@ -3158,9 +3158,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       const drawingPath = [...pkg.rels(path!).values()].find((r) => r.type === RELS.drawing)?.target;
       const dr = xmlAt(drawingPath, si);
       if (defW !== DEFAULT_COL_W && dr) maxCol = Math.max(maxCol, lastDrawnCol(dr, (c) => (s.hiddenCols.has(c) ? 0 : widthSet.has(c) ? s.colWidths.get(c) ?? DEFAULT_COL_W : defW)));
+      let filled = 0;
       // budget: a cell reference past Excel's last column isn't read (parseCellRef), and a cell with none is one on from the last
       // budget: the columns of 64 whole sheets in a workbook (defaultColsInBook); a sheet read again from this part costs what they made too
-      let filled = 0;
       if (defW !== DEFAULT_COL_W) for (let c = 0; c <= maxCol; c++) if (!widthSet.has(c)) {
         if (defaultColsInBook-- <= 0) { notKept.add('the default column width of some sheets'); break; }
         s.setColWidth(c, defW);
