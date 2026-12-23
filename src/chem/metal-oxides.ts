@@ -153,6 +153,9 @@ export function metalOxide(label: string): MiniGraph | null | undefined {
   return { atoms, bonds };
 }
 
+/** A metal's oxide or halide typed on its own (metalOxide, metalHalide): null for one that is no such compound, undefined for any other label. */
+export const metalCompound = (label: string): MiniGraph | null | undefined => metalHalide(label) ?? metalOxide(label);
+
 /** The states of the halides read here: silicon(II) and germanium(II), group 13's from (I), and those of the metals whose symbols are groups' too. */
 const HALIDES: Record<string, readonly number[]> = Object.assign(Object.create(null) as Record<string, readonly number[]>, {
   Si: [2], Ge: [2], Al: [1, 2], Ga: [1, 2], In: [1, 2], Pr: [3, 4], Ac: [3], Np: [3, 4, 5, 6],
@@ -163,7 +166,7 @@ const HALIDES: Record<string, readonly number[]> = Object.assign(Object.create(n
  * (PrCl3, NpCl4, AcCl3; but PrCl is propyl chloride and AcCl acetyl chloride): the metal with its halogens and nothing else.
  * Undefined for any other label. (Greenwood and Earnshaw, as HIGHEST_STATE, each group's section on its halides.)
  */
-export function metalHalide(label: string): MiniGraph | undefined {
+function metalHalide(label: string): MiniGraph | undefined {
   const m = /^([A-Z][a-z])(F|Cl|Br|I)(\d?)$/.exec(label.trim().replace(/^\(([A-Za-z\d]{2,6})\)$/, '$1')), n = Number(m?.[3] || 1);
   if (!m || !HALIDES[m[1]]?.includes(n)) return undefined;
   // (praseodymium(IV), neptunium(V) and (VI) only as fluorides, neptunium(IV) not as the iodide)
