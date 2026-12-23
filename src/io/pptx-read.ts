@@ -594,6 +594,9 @@ function lstXml(sp: Element): string | undefined {
   return /\sr:(embed|id|link)=/.test(xml) ? undefined : xml;
 }
 
+/** Whether an a:xfrm says where its thing is and how large (one with neither, or half of it, is no place of its own). */
+const placed = (xfrm: Element | null): xfrm is Element => !!kid(xfrm, 'off') && !!kid(xfrm, 'ext');
+
 /** Our placeholder kind for PowerPoint's. */
 const phKind = (t: string): Placeholder => (isTitle(t) ? 'title' : t === 'subTitle' ? 'subtitle' : 'body');
 
@@ -2904,7 +2907,8 @@ class Reader {
 
   /** A layout's picture placeholder's box (no a:xfrm of its own: the master's place for it, as a text placeholder takes); null when neither has one. */
   private layoutPicBox(sp: Element, ph: PhInfo, warn: () => void): ReturnType<typeof boxOf> {
-    const xf = kid(sp, 'spPr', 'xfrm') ?? this.inherited(null, ph).map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null;
+    const own = kid(sp, 'spPr', 'xfrm');
+    const xf = placed(own) ? own : this.inherited(null, ph).map((e) => kid(e, 'spPr', 'xfrm')).find(placed) ?? null;
     // (none at all is no place: not the default one a shape is kept in)
     return xf ? boxOf(xf, IDENTITY, warn) : null;
   }
@@ -2912,9 +2916,12 @@ class Reader {
   /** Which of its layout's picture placeholders (in order, as LayoutDef.pics lists them: the same ones customLayout makes) a picture placeholder is. */
   private picSlot(layout: Part | null, ph: PhInfo | null): number | undefined {
     if (ph?.type !== 'pic' || !layout) return undefined;
-    const pics = kids(layout.tree, 'sp').filter((sp) => { const p = phOf(sp); return p?.type === 'pic' && this.layoutPicBox(sp, p, () => undefined); });
-    const k = pics.findIndex((sp) => ph.idx !== null && phOf(sp)?.idx === ph.idx);
-    return k >= 0 ? k : pics.length === 1 ? 0 : undefined;
+    const all = kids(layout.tree, 'sp').filter((sp) => phOf(sp)?.type === 'pic');
+    const pics = all.filter((sp) => this.layoutPicBox(sp, phOf(sp)!, () => undefined));
+    const its = (sp: Element) => ph.idx !== null && phOf(sp)?.idx === ph.idx;
+    const k = pics.findIndex(its);
+    // (one whose own placeholder has no place anywhere, so that it isn't in the list, is in none: not in the only other one)
+    return k >= 0 ? k : pics.length === 1 && !all.some(its) ? 0 : undefined;
   }
 
   private pictureEl(s: Part, layout: Part | null, el: Element, t: Xf, doc: Doc): void {
@@ -3340,7 +3347,7 @@ class Reader {
     if (l) out.push(l);
     const lp = l ? phOf(l)! : ph;
     // (a picture placeholder takes after the master's own, by its idx or else the first, where the master has one with a place; else after its body)
-    const pics = lp.type === 'pic' ? kids(this.styleMaster.tree, 'sp').filter((sp) => phOf(sp)?.type === 'pic' && kid(sp, 'spPr', 'xfrm')) : [];
+    const pics = lp.type === 'pic' ? kids(this.styleMaster.tree, 'sp').filter((sp) => phOf(sp)?.type === 'pic' && placed(kid(sp, 'spPr', 'xfrm'))) : [];
     const m = pics.find((sp) => lp.idx !== null && phOf(sp)?.idx === lp.idx) ?? pics[0] ?? kids(this.styleMaster.tree, 'sp').find((sp) => {
       const p = phOf(sp);
       return !!p && (isTitle(lp.type) ? isTitle(p.type) : SKIP_PH.has(lp.type) ? p.type === lp.type : p.type === 'body');

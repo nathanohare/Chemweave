@@ -7,6 +7,7 @@ import type { Sheet, Cell, CellBlock, CellStyle } from './workbook';
 import { valueInput } from './workbook';
 import { Range, keyOf, rangeName, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
 import { shiftFormula, transposeFormula, formulaRefs, mapRefs, type RefToken } from './formula';
+import { dateKind } from './numfmt';
 import { Value, isError, isPercent, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
@@ -236,6 +237,11 @@ export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: 
   if (typed === was && /[\d.]\s*%$/.test(typed) && isPercent(s.styleAt(r, c)?.numFmt) && typeof readTyped(next).value === 'number') {
     const pct = `${next.trim().replace(/,/g, '')}%`;
     if (typeof readTyped(pct).value === 'number') next = pct;
+  }
+  // (and with only its number replaced, by one written with commas or as 1e-2, it is that number of percent: 1200%, 0.01%)
+  else if (typed === was && /[\d.]\s*%$/.test(typed) && /%\s*$/.test(next) && typeof readTyped(next).value !== 'number') {
+    const number = next.replace(/%\s*$/, '').trim(), { value, format } = readTyped(number);
+    if (typeof value === 'number' && !dateKind(format)) next = /e/i.test(String(value)) ? String(value / 100) : `${value}%`;
   }
   if (next === typed) return false;
   s.setInput(r, c, next && typed !== was ? `'${next}` : next);

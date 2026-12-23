@@ -472,24 +472,30 @@ export function stackLines(data: SeriesData[]): SeriesData[] {
 }
 
 /**
- * What each series of a stacked line chart sits on, category by category: the values of the series before it
- * (what its own values are added to when it is drawn).
+ * What each series of a stacked line chart sits on, as points along the categories (1 is the first): the values of the series
+ * before it (what its own values are added to when it is drawn), as far as the longest series goes, joined as the line of
+ * the series before it is, straight or smoothed.
  */
-function stackBases(data: SeriesData[]): number[][] {
-  const run: number[] = [];
-  return data.map((d) => {
-    const base = d.ys.map((_, j) => run[j] ?? 0);
-    d.ys.forEach((v, j) => { if (Number.isFinite(v)) run[j] = (run[j] ?? 0) + v; });
-    return base;
+function stackBases(data: SeriesData[], smooth: (i: number) => boolean): [number, number][][] {
+  const n = most([0, ...data.map((d) => d.ys.length)]);
+  const run = new Array<number>(n).fill(0);
+  return data.map((d, i) => {
+    const base = run.map((v, j): [number, number] => [j + 1, v]);
+    d.ys.forEach((v, j) => { if (Number.isFinite(v)) run[j] += v; });
+    return i > 0 && smooth(i - 1) ? smoothPoints(base) : base;
   });
 }
 
-/** What a line's fitted curve sits on at the category x (1 is the first), between the categories as the lines are drawn between them. */
-function baseAt(base: number[] | undefined, x: number): number {
+/** What a line's fitted curve sits on at the category x, between the points as the lines are drawn between them. */
+function baseAt(base: [number, number][] | undefined, x: number): number {
   if (!base?.length) return 0;
-  const p = Math.min(Math.max(x - 1, 0), base.length - 1), j = Math.floor(p), t = p - j;
-  const a = base[j], b = base[Math.min(j + 1, base.length - 1)];
-  return a + (b - a) * t;
+  if (x <= base[0][0]) return base[0][1];
+  let lo = 0, hi = base.length - 1;
+  if (x >= base[hi][0]) return base[hi][1];
+  // bounded: halves each time
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (base[m][0] <= x) lo = m; else hi = m; }
+  const [a, b] = [base[lo], base[hi]];
+  return a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]);
 }
 
 /**
@@ -542,10 +548,10 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const data = stackedLines(chart) ? stackLines(shares) : shares;
   // (a stacked line chart's fitted lines are worked out from each series' own values, or its shares for 100%, as the chart
   // pane does; they are drawn on top of what the series before it add up to)
-  const bases = stackedLines(chart) ? stackBases(shares) : null;
+  const bases = stackedLines(chart) ? stackBases(shares, (i) => !!chart.series[i]?.smooth && !chart.y?.log) : null;
   const lift = (i: number, x: number, y: number) => (bases ? y + baseAt(bases[i], x) : y);
   // (what a stacked line's fit sits on turns at each category, so the fit is worked out there as well as at its even steps)
-  const turns = (i: number, a: number, b: number): number[] => (bases ? bases[i].map((_, j) => j + 1).filter((x) => x > a && x < b) : []);
+  const turns = (i: number, a: number, b: number): number[] => (bases ? bases[i].map((p) => p[0]).filter((x) => x > a && x < b) : []);
   const family = chart.font ? `${cssFamily(chart.font)}, ${CHART_FONT}` : CHART_FONT;
   const fs = chart.fontSize ?? 12;
   const looks: LabelLooks = { cells: new Map(data0.flatMap((d) => [...(d.looks ?? [])])), cut: new Map() };

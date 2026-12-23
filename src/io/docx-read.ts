@@ -470,8 +470,8 @@ const gridCount = (v: string | null, least: number, most = WORD_MAX_COLS): numbe
 
 type KeptDrawing = DocxModel['drawings'][number];
 
-/** What a copy of a value read from JSON costs: the characters of its texts, and some for each value, list and object in it (a short one takes far more memory than its text). */
-function copyCost(value: unknown): number {
+/** What a copy of a value read from JSON costs: the characters of its texts and names, and some for each value, list and object in it (a short one takes far more memory than its text). */
+export function copyCost(value: unknown): number {
   const todo: unknown[] = [value];
   let cost = 0;
   // bounded: each value inside once
@@ -479,7 +479,7 @@ function copyCost(value: unknown): number {
     const x = todo.pop();
     cost += 10;
     if (typeof x === 'string') cost += x.length;
-    else if (x && typeof x === 'object') { cost += 40; for (const v of Object.values(x)) todo.push(v); }
+    else if (x && typeof x === 'object') { cost += 40; for (const [k, v] of Object.entries(x)) { if (!Array.isArray(x)) cost += k.length; todo.push(v); } }
   }
   return cost;
 }
