@@ -581,7 +581,7 @@ describe('draft pull requests', () => {
 
   it('still runs the tests and build when started by hand on a draft\'s branch', () => {
     const ran = checks('ci.yml', { event: 'workflow_dispatch', draft: null, base: '', head: '', action: '' }).filter((x) => x.runs).map((x) => x.name);
-    expect(ran).toEqual(expect.arrayContaining(['tests (1/4)', 'tests (4/4)', 'tests (1/2)', 'tests (2/2)', 'build']));
+    expect(ran).toEqual(expect.arrayContaining(['tests (1/6)', 'tests (6/6)', 'tests (1/2)', 'tests (2/2)', 'build']));
     // (commit identities needs a pull request's commits: by hand it is skipped under another name,
     // so a run by hand never stands in for it)
     expect(ran).not.toContain('commit identities');

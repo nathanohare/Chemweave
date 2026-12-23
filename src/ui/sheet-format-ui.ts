@@ -324,10 +324,12 @@ export class SheetFormatting {
       { name: 'color', label: 'Text color', type: 'color', value: l?.color ?? '#9c0006' },
       { name: 'nocolor', label: 'No text color', type: 'checkbox', value: String(!!l && !l.color) },
       ...fontFields(l),
+      ...(l?.fileLook || l?.fileFill ? [{ name: 'more', label: 'Keep other formatting from the Excel file', type: 'checkbox' as const, value: 'true' }] : []),
     ];
-    // (what an Excel file's look sets besides these stays with the rule)
-    const kept = start && 'look' in start ? start.look.fileLook : undefined;
-    const lookOf = (g: Record<string, string>): CfLook => ({ ...(kept ? { fileLook: kept } : {}), ...(g.nofill === 'true' ? {} : { fill: g.fill }), ...(g.nocolor === 'true' ? {} : { color: g.color }), ...fontLook(g) });
+    // (what an Excel file's look sets besides these stays with the rule, unless it is taken off)
+    const { fileLook, fileFill } = (start && 'look' in start ? start.look : {}) as CfLook;
+    const fillOf = (g: Record<string, string>) => (g.nofill === 'true' ? undefined : g.fill);
+    const lookOf = (g: Record<string, string>): CfLook => ({ ...(g.more !== 'false' ? { ...(fileLook ? { fileLook } : {}), ...(fileFill && fileFill.fill === fillOf(g) ? { fileFill } : {}) } : {}), ...(g.nofill === 'true' ? {} : { fill: g.fill }), ...(g.nocolor === 'true' ? {} : { color: g.color }), ...fontLook(g) });
     const opOptions = [
       { value: 'gt', label: 'greater than' }, { value: 'ge', label: 'greater than or equal to' }, { value: 'lt', label: 'less than' },
       { value: 'le', label: 'less than or equal to' }, { value: 'eq', label: 'equal to' }, { value: 'ne', label: 'not equal to' },
@@ -415,7 +417,7 @@ export class SheetFormatting {
         ] }, ...lookFields(a?.look)];
         build = (g) => {
           const [side, more] = g.which.split(' ');
-          return { kind: 'average', ...(side === 'below' ? { below: true } : {}), ...(more === 'equal' ? { equal: true } : more ? { stdDev: Number(more) } : {}), look: lookOf(g) };
+          return { kind: 'average', ...(side === 'below' ? { below: true } : {}), ...(more === 'equal' ? { equal: true } : more ? { stdDev: Number(more), ...(a?.equal && a.stdDev === Number(more) ? { equal: true } : {}) } : {}), look: lookOf(g) };
         };
         break;
       }

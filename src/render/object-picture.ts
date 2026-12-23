@@ -9,7 +9,7 @@ import type { Value } from '../sheet/values';
 import type { CellStyle, Workbook } from '../sheet/workbook';
 import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords } from '../sheet/numfmt';
 import { themeOf } from '../sheet/themes';
-import { cellMarks } from '../sheet/print-marks';
+import { cellMarks, type SparkLimitsKept } from '../sheet/print-marks';
 import { documentMeasure } from '../text/font-measure';
 import type { Measure } from '../text/layout';
 import { arialWidth } from '../text-metrics';
@@ -158,6 +158,7 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
     for (let c = 0; c < cols; c++) if (bare(r - 1, c) && bare(r, c) && (r === 0 || r === rows || !sameBlock(r - 1, c, r, c))) lines.push(`M${xs[c]} ${ys[r] + 0.5}H${xs[c + 1]}`);
   }
   const fills: string[] = [], texts: string[] = [], borders: string[] = [], clips: string[] = [];
+  const limits: SparkLimitsKept = new Map();
   /** Does a cell stop text running into it: it shows something, or is in a merged block? */
   const filled = (r: number, cc: number) => s.shownText(r, cc) !== '' || !!s.mergeAt(r, cc);
   for (let r = 0; r < rows; r++) {
@@ -175,7 +176,7 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
         if (b) borders.push(`<path d="${d}" stroke="${esc(b.color ?? '#000')}" stroke-width="${b.style === 'thick' ? 3 : b.style === 'medium' ? 2 : 1}"/>`);
       }
       // conditional formatting's data bar or icon, and a sparkline (ids of their own for each cell)
-      const marks = cellMarks(s, r, c, cw, ch).replace(/(id="|url\(#)/g, `$1m${r}_${c}`);
+      const marks = cellMarks(s, r, c, cw, ch, limits).replace(/(id="|url\(#)/g, `$1m${r}_${c}`);
       if (marks) fills.push(`<svg x="${left}" y="${top}" width="${cw}" height="${ch}">${marks}</svg>`);
       if (s.condLook(r, c)?.hideValue) continue; // (Show Bar Only, Show Icon Only)
       const v = s.value(r, c);

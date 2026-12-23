@@ -9,7 +9,7 @@ import { CellError, ERR, Value, compareValues, isError, sigFigs15, toBool, toNum
 import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, meanOf, pairs, pastHeld, rowsOf, scalar } from './args';
 import { ARRAY_FUNCTIONS } from './fn-array';
 import { DATE_FUNCTIONS, DATE_LIFTED } from './fn-date';
-import { CRITERIA_FUNCTIONS } from './fn-criteria';
+import { CRITERIA_FUNCTIONS, WildcardTooLong } from './fn-criteria';
 import { LOOKUP_FUNCTIONS, chooseIndex, indexPlace } from './fn-lookup';
 import { TEXT_FUNCTIONS } from './fn-text';
 import { STATS_FUNCTIONS } from './fn-stats';
@@ -1025,6 +1025,9 @@ const BY_REFERENCE = new Set(['AND', 'OR', 'SUM', 'PRODUCT', 'NPV', 'AVERAGE', '
 
 /** The functions whose first argument is a range even when it is one cell: COUNTIF(A1,"Pd"). */
 const RANGE_FIRST = new Set(['COUNTIF', 'SUMIF', 'AVERAGEIF']);
+const RANGES_AND_CONDITIONS = new Set(['SUMIFS', 'AVERAGEIFS', 'MAXIFS', 'MINIFS']);
+/** Is argument i of these functions a range of cells, not a condition? One cell there is a range of one, even when it holds an error. */
+const rangeSlot = (name: string, i: number): boolean => (RANGE_FIRST.has(name) ? i === 0 || i === 2 : name === 'COUNTIFS' ? i % 2 === 0 : RANGES_AND_CONDITIONS.has(name) && (i === 0 || i % 2 === 1));
 
 /**
  * SUMIF and AVERAGEIF read their sum range from its top-left cell, as large as the range tested,
@@ -1058,6 +1061,12 @@ function pickedRef(args: Arg[], r: RefToken): RefToken {
   return isError(one) ? r : one;
 }
 
+/** A function's answer: a wildcard pattern with too many * to match is its error, which IFERROR and ISERROR can test. */
+function worked(def: FnDef, args: Arg[], host: EvalHost): Arg {
+  try { return def.fn(args, host); }
+  catch (e) { if (e instanceof WildcardTooLong) return ERR.value(e.message); throw e; }
+}
+
 function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   // a LAMBDA named by LET
   const local = host.vars?.get(name.toUpperCase());
@@ -1086,7 +1095,7 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
       const R = refRange(a.v);
       if (R.c1 === R.c2) {
         const got = host.sumColumn(a.v.sheet, R.c1, R.r1, R.r2);
-        if (got !== undefined) return got;
+        if (got !== undefined) return tidyValue(got);
       }
     }
   }
@@ -1105,10 +1114,12 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added)
     // and SUBTOTAL's cell references, so hidden-row/nested-subtotal skipping and text-skipping apply to one cell too
-    const ref = a.t === 'ref' || RANGE_FIRST.has(name) ? refNamed(a, host) : undefined;
-    if ((((i === 0 || i === 2) && RANGE_FIRST.has(name)) || (i >= 1 && name === 'SUBTOTAL')) && ref?.kind === 'cell' && !ref.broken && (ref.sheet === undefined || host.hasSheet(ref.sheet)) && !isBlock(v)) {
+    const ref = a.t === 'ref' || rangeSlot(name, i) ? refNamed(a, host) : undefined;
+    if ((rangeSlot(name, i) || (i >= 1 && name === 'SUBTOTAL')) && ref?.kind === 'cell' && !ref.broken && !ref.spill && (ref.sheet === undefined || host.hasSheet(ref.sheet)) && !isBlock(v)) {
       return { block: [[v]], h: 1, w: 1, at: { r: ref.a.row, c: ref.a.col }, ...(ref.sheet !== undefined ? { sheet: ref.sheet } : {}) } as Block;
     }
+    // (what INDIRECT or OFFSET read from one cell: its error is in the range, as COUNTIFS has always counted it)
+    if (a.t === 'fn' && isError(v) && rangeSlot(name, i) && !RANGE_FIRST.has(name)) return { block: [[v]], h: 1, w: 1 } as Block;
     return v;
   });
   // empty slots (as in ROUND(A1,)) are left out; a written "" is text
@@ -1126,11 +1137,11 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     return lift(places.map((i) => args[i]), (vals) => {
       const one = [...args];
       places.forEach((i, j) => { one[i] = vals[j]; });
-      const r = def.fn(markEmptySlots(one, slots), host);
+      const r = worked(def, markEmptySlots(one, slots), host);
       return isMulti(r) ? ERR.calc('Expected a single value, not an array') : tidyValue(scalar(r));
     });
   }
-  const res = def.fn(args, host);
+  const res = worked(def, args, host);
   return isBlock(res) ? res : tidyValue(res);
 }
 
@@ -1142,7 +1153,7 @@ function chemistry(name: string, argNodes: Node[], host: EvalHost): Value {
   }
   const first = argNodes[0];
   let mol: MolProps | CellError | null;
-  if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken) {
+  if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken && !first.v.spill) {
     if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return noSheet(first.v.sheet, host);
     mol = host.molecule({ sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col });
   } else {
@@ -1168,7 +1179,7 @@ function hammett(argNodes: Node[], host: EvalHost): Value {
   if (argNodes.length < 3 || argNodes.length > 4) return ERR.value(usage);
   const first = argNodes[0];
   let src: { sheet: string | undefined; row: number; col: number } | { smiles: string };
-  if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken) {
+  if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken && !first.v.spill) {
     if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return noSheet(first.v.sheet, host);
     src = { sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col };
   } else {
@@ -1204,7 +1215,7 @@ function isotope(name: string, argNodes: Node[], host: EvalHost): Value {
   if (v === null || v === '') return '';
   let src: IsotopeSource;
   // (a drawn structure's value is its SMILES, which can look like a formula, C1NO1: the structure is what counts, #373)
-  const cellRef = first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken ? first.v : null;
+  const cellRef = first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken && !first.v.spill ? first.v : null;
   const drawn = !!cellRef && !!host.hasStructure?.(cellRef.sheet, cellRef.a.row, cellRef.a.col);
   if (!drawn && typeof v === 'string' && noAtoms(v)) return ERR.value(`"${v.trim()}" has no atoms`);
   if (!drawn && typeof v === 'string' && readsAsFormula(v)) src = { formula: v };
@@ -1237,6 +1248,11 @@ function duplicate(argNodes: Node[], host: EvalHost): Value {
   const [a, b] = argNodes;
   if (a.t !== 'ref' || a.v.kind !== 'cell' || a.v.broken || b.t !== 'ref' || b.v.broken) return ERR.value(usage);
   for (const r of [a.v, b.v]) if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return noSheet(r.sheet, host);
+  if (a.v.spill) {
+    // (with nothing spilling from it, #REF! as elsewhere; a spilled block is not one structure cell)
+    const sp = resolvedRange(a.v, host);
+    return isError(sp) ? sp : ERR.value(usage);
+  }
   const mol = host.molecule({ sheet: a.v.sheet, row: a.v.a.row, col: a.v.a.col });
   if (mol === null) return '';
   if (isError(mol)) return mol;
