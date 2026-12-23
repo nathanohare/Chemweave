@@ -13,7 +13,7 @@
 // says what went wrong in plain words.
 
 import { writeMarkup, type Run, type VAlign } from './markup';
-import { docxProblem, errName, parseXml, pdfSpans, readingPdf, shownPage, unzipDocx } from './ms-read';
+import { docxProblem, errName, isWordPackage, parseXml, pdfSpans, readingPdf, shownPage, unzipDocx } from './ms-read';
 import type { Span } from './ms-parse';
 import { cfbStreams } from '../io/cfb';
 import { WORD_MAX_COLS } from '../table';
@@ -153,10 +153,10 @@ export function mergeRuns(runs: Run[]): Run[] {
 
 const suffixOf = (name: string): string => { const m = /\.[^./\\]*$/.exec(name); return m ? m[0].toLowerCase() : ''; };
 
-/** Read a .docx or .pdf SI (by its extension). */
+/** Read a .docx or .pdf SI (by its extension; a .doc by what it holds, as readFile does). */
 export async function readSiFile(name: string, bytes: Uint8Array, progress: Progress = null): Promise<ReadResult> {
   const suffix = suffixOf(name);
-  if (suffix === '.docx') return readSiDocxSteps(name, bytes, progress);
+  if (suffix === '.docx' || (suffix === '.doc' && isWordPackage(bytes))) return readSiDocxSteps(name, bytes, progress);
   if (suffix === '.pdf') return readSiPdf(name, bytes, progress);
   const res = newResult(name, suffix.replace(/^\./, ''));
   res.error = `“${name}” is not a Word (.docx) or PDF file. Older Word files (.doc) can be saved as .docx from Word (File ▸ Save As).`;

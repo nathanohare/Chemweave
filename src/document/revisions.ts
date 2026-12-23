@@ -209,7 +209,7 @@ function insertedIn(runs: TextRun[]): Set<number> {
   return put;
 }
 
-/** What a decision on every change goes by to leave each mark once (onceEach): what each paragraph's start and the start of its own text are, and which have text put in. */
+/** What a decision on every change goes by to leave each mark once (marksOnOne): what each paragraph's start and the start of its own text are, and which have text put in. */
 type Decided = { heads: ReturnType<typeof paraHeads>; own: ReturnType<typeof ownHeads>; put: ReadonlySet<number>; accept: boolean };
 
 /** What the start of each paragraph's own text is, past any put in before it with Track Changes: 'ins' for a paragraph all put in. */
@@ -420,7 +420,7 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[], heads: Retu
     ps[a] = whole ? withMarksOf(paraAfterDeleted(base, last), ...marked) : withMarksOf(base, last);
     for (let q = a + 1; q <= b; q++) ps[q] = null;
   }
-  if (all) { onceEach(ps, paras, all); return ps.filter((p): p is ParaStyle => p !== null); }
+  if (all) { marksOnOne(ps, paras, all); return ps.filter((p): p is ParaStyle => p !== null); }
   // text put in after other text gave that paragraph its first one's marks (editParas), and what is left of the paragraphs
   // a cut goes partway into has the marks of both: they stay there only when they are nowhere else, as they are where a
   // tracked cut that is rejected too left them, or where the text cut was pasted
@@ -447,7 +447,7 @@ const heldOf = (marks: (string | object)[]): HeldMarks => ({ names: new Set(mark
  * where it was pasted: accepted, they stay on the paragraph whose start was put in, and rejected, on the one whose start was deleted
  * (of two such, on the one with text put in, or on the one without).
  */
-function onceEach(ps: (ParaStyle | null)[], was: ParaStyle[], { heads, own, put, accept }: Decided): void {
+function marksOnOne(ps: (ParaStyle | null)[], was: ParaStyle[], { heads, own, put, accept }: Decided): void {
   const on = new Map<string | object, number[]>();
   ps.forEach((p, i) => { for (const x of marksIn(p)) { const at = on.get(x); if (!at) on.set(x, [i]); else if (at[at.length - 1] !== i) at.push(i); } });
   const drop = new Map<number, (string | object)[]>();
@@ -532,6 +532,29 @@ export function acceptUnkept<T extends WithObjects>(t: T, kept: (r: TextRun, ch:
   return { t: out, accepted };
 }
 
+/**
+ * For each paragraph once the deleted text (each deleted character that `kept` doesn't say stays) is taken away, which one it was
+ * before: the one its first character left was in, so what is known by the old paragraphs (the page each starts on) can still be
+ * found. Undefined when no paragraph goes.
+ */
+export function parasAfterCuts(runs: readonly TextRun[], kept: (r: TextRun, ch: string) => boolean = () => false): number[] | undefined {
+  const from: number[] = [];
+  let p = 0, start = -1, cut = false;
+  for (const r of runs) {
+    const del = !!r.rev && parseRev(r.rev)?.kind === 'del';
+    for (const ch of r.text) {
+      const goes = del && !kept(r, ch);
+      if (!goes && start < 0) start = p;
+      if (ch !== '\n') continue;
+      if (goes) cut = true;
+      else { from.push(start); start = -1; }
+      p++;
+    }
+  }
+  from.push(start < 0 ? p : start);
+  return cut ? from : undefined;
+}
+
 /** The document with `f` made of each of its texts that has changes (its text boxes', notes', table cells', headers' and footers'), and of its own text. */
 function everywhere<T extends WithObjects>(t: T, f: (x: Revisable) => Revisable): T {
   const inner = <X extends InnerText>(x: X): X => {
@@ -571,9 +594,10 @@ function everywhere<T extends WithObjects>(t: T, f: (x: Revisable) => Revisable)
 
 /** Does the document have tracked changes anywhere: its text, text boxes, notes, tables, headers or footers? */
 export function hasChangesAnywhere<T extends WithObjects>(t: T): boolean {
-  let found = false;
-  everywhere(t, (x) => { if (changesIn(x.runs).length) found = true; return x; });
-  return found;
+  // (asked at each layout: it stops at the first one, and makes nothing)
+  if (hasChanges(t.runs) && changesIn(t.runs).length) return true;
+  for (const texts of [innerTexts, hfTexts]) for (const x of texts(t)) if (hasChanges(x.runs) && changesIn(x.runs).length) return true;
+  return false;
 }
 
 /** The text with every change accepted (as it will read). */

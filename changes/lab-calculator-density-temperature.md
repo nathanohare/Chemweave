@@ -1,0 +1,1 @@
+Fixed: Lab Calculator: the temperature a density was measured at is no longer read as the density, as in "Specific gravity @ 15 °C = 1.001". Phenylphosphine had 15 g/mL and vanadium(V) oxide 4 g/mL, so the volumes shown for them were wrong.
