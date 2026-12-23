@@ -14,7 +14,9 @@
 import { hybridsOnPage } from '../chem/hybrid';
 import type { Atom, Bond, Caption, Arrow, Shape, Contents, TextRun, Pin, Frame, ParaStyle, StepRoles, StereoLabel, HighlightStyle, Attachment, TableCell, TableData, EnhancedStereo, MorphStep, PictureFx, BackgroundRemoval, Media, PictureLook, OrbitalTag, ShapeGlow, ShapeBevel, ShapeReflection, PicFill, ShapeMath, ArrowTextLook } from '../model';
 import { fileOrderShown, soundKept } from '../model';
+import { STYLE_LIMITS, type StyleNumKey } from '../drawing-styles';
 import { emptyTable } from '../table';
+import { MAX_PLACE } from './far-places';
 import { MAX_OBJECT_ID } from './xml';
 import { ENERGY_DEFAULTS, ENERGY_PRESETS, soundEnergyValue, soundEnergyZeros } from '../design/energy';
 import { newPlate } from '../design/plates';
@@ -23,10 +25,9 @@ import { cleanSmart } from '../chem/smart-scheme';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { newDiagram } from '../design/diagrams';
 import type { ChartBox } from '../sheet/chart-box';
-import type { Bins, BoxOptions, Chart, ChartAxis, ErrorBars, Series, SeriesFit, TitleRun } from '../sheet/chart';
+import type { ChartTile, Dashboard, GalleryTile, KpiTile, SlicerTile, Source, TableTile, TextTile, TileKind } from '../sheet/dashboard';
+import type { Bins, BoxOptions, CategoryPick, Chart, ChartAxis, ErrorBars, Series, SeriesFit, TitleRun } from '../sheet/chart';
 
-/** How far from the origin (in points) a pasted drawing's places, and any length, may be: far beyond any page. */
-export const MAX_PLACE = 1e6;
 
 type Obj = Record<string, unknown>;
 type Check = (v: unknown) => boolean;
@@ -61,6 +62,9 @@ function finite(v: unknown, depth: number): boolean {
   for (const k in v as Obj) if (k === '__proto__' || !finite((v as Obj)[k], depth + 1)) return false;
   return true;
 }
+
+/** Any value of a stored object whose numbers are finite (finite). */
+export const finiteNumbers = (v: unknown): boolean => finite(v, 0);
 
 /** Does `v` fit specimen `s` (field `key`)? Undefined fits anything: a field left out. */
 function fits(v: unknown, s: Spec, key: string, depth: number): boolean {
@@ -208,6 +212,19 @@ const chart = {
   boxes: { mean: true, meanLine: true, outliers: true, points: true, quartiles: '' } satisfies Record<keyof BoxOptions, Spec>,
   hole: orNull(num), filled: true, path: [''], pivot: 0, at: { row: amount, col: amount, dx: amount, dy: amount }, placement: '', w: length, h: length, file: null,
 } satisfies Record<keyof Chart, Spec>;
+const pick = [{ level: 0, value: '' }] satisfies Record<keyof CategoryPick[number], Spec>[];
+const source = { table: '', range: '' } satisfies Record<keyof Source, Spec>;
+const tileBase = { id: 0, x: 0, y: 0, w: 0, h: 0, title: '', fill: '' };
+const tiles = {
+  chart: { ...tileBase, kind: str, chart, group: '', pick } satisfies Record<keyof ChartTile, Spec>,
+  kpi: { ...tileBase, kind: str, source, column: '', agg: str, formula: '', numFmt: '', target: amount, higherIsBetter: true, suffix: '' } satisfies Record<keyof KpiTile, Spec>,
+  table: { ...tileBase, kind: str, source, columns: [''], sortBy: '', descending: true, maxRows: amount } satisfies Record<keyof TableTile, Spec>,
+  slicer: { ...tileBase, kind: str, source, column: str, selected: [''] } satisfies Record<keyof SlicerTile, Spec>,
+  gallery: { ...tileBase, kind: str, source, structure: str, labels: [''], size: amount, maxCards: amount } satisfies Record<keyof GalleryTile, Spec>,
+  text: { ...tileBase, kind: str, text: str, size: length, bold: true, align: oneOf('left', 'center', 'right'), color: '' } satisfies Record<keyof TextTile, Spec>,
+} satisfies Record<TileKind, Spec>;
+/** What a tile of each kind can't be shown without. */
+const TILE_NEEDS: Record<TileKind, string[]> = { chart: ['chart'], kpi: ['agg'], table: ['source'], slicer: ['source', 'column'], gallery: ['source', 'structure'], text: ['text'] };
 const chartBox = { chart, cells: [['']], sheet: '', autoChem: true, book: { xlsx: '', key: '', part: '' } } satisfies Record<keyof ChartBox, Spec>;
 // (a kind of fill or a pattern this program has none of, a PowerPoint preset carried in a Format Favorite, is filled evenly, and is kept)
 const shape = {
@@ -218,7 +235,7 @@ const shape = {
   fill2: '', gradAngle: 0, gradRadial: true, pattern: str,
   patternColor: '', patternSize: 0, patternTransparency: 0, patternClear: true, lineTransparency: 0, fillColor: '', fade: 0, rounded: true, radius: 0, shadow: true,
   shadowBetween: true, shadowSize: 0, shadowColor: '', shadowOpacity: 0, shadowAngle: 0, shadowBlur: 0, glow, softEdge: 0, bevel, reflection,
-  picFill, bold: true, symbol: '', bracket: oneOf('square', 'round', 'curly'), pair: true, bracketPair: 0, repeat: '',
+  picFill, bold: true, symbol: '', bracket: oneOf('square', 'round', 'curly'), pair: true, bracketPair: 0, repeat: '', ignoreWarnings: true,
   repeatLook: { color: '', face: 0, size: 0 }, picture: true, src: '', px: { w: 0, h: 0 }, video: media, link: '',
   zoom: { back: true, to: '', summary: true }, crop: { l: 0, t: 0, r: 0, b: 0 }, phPic: 0, look, fx, color: '', z: 0, alt: '', name: '',
   hidden: true, locked: true, table, chart: chartBox, math, frame,
@@ -294,6 +311,8 @@ function inner(o: Obj, kind: string): boolean {
   return true;
 }
 
+/** The lengths of a drawing style that may be nothing: Margin Width (STYLE_LIMITS). */
+const ZERO_LENGTHS = new Set((Object.keys(STYLE_LIMITS) as StyleNumKey[]).filter((k) => STYLE_LIMITS[k][0] === 0) as string[]);
 /** Drawing settings with the type and range a fresh drawing's have (lengths and sizes more than 0.01). */
 export function soundStyle(style: Obj, fresh: Obj): Obj {
   const out: Obj = {};
@@ -301,7 +320,7 @@ export function soundStyle(style: Obj, fresh: Obj): Obj {
     if (k === '__proto__') continue;
     if (!own(fresh, k)) { if (finite(v, 0)) out[k] = v; continue; }
     const s = fresh[k];
-    if (typeof s === 'number') { if (num(v) && (!/Size$|Spacing$|Length$|Width$/.test(k) || s <= 0 || (v as number) >= 0.01)) out[k] = v; continue; }
+    if (typeof s === 'number') { if (num(v) && (!/Size$|Spacing$|Length$|Width$/.test(k) || s <= 0 || (v as number) >= 0.01 || (v === 0 && ZERO_LENGTHS.has(k)))) out[k] = v; continue; }
     if (fits(v, specimenOf(s), k, 0)) out[k] = v;
   }
   return out;
@@ -412,6 +431,16 @@ export function soundTable(t: unknown): boolean {
 
 /** A chart with what it can't be drawn without: its kind, its axes, and its series, each with the cells it charts. */
 const wholeChart = (c: unknown): boolean => obj(c) && typeof c.kind === 'string' && obj(c.x) && obj(c.y) && Array.isArray(c.series) && c.series.every((s) => obj(s) && typeof s.y === 'string');
+
+/** Whether a dashboard stored in a workbook saved here is sound: its grid, and each tile with what its kind can't be shown without, every value of the kind a new one's is. */
+export function soundDashboard(v: unknown): v is Dashboard {
+  if (!obj(v) || !['cols', 'rowH', 'gap'].every((k) => num(v[k])) || (v.background !== undefined && !str(v.background)) || !Array.isArray(v.tiles)) return false;
+  return v.tiles.every((t) => {
+    if (!obj(t) || typeof t.kind !== 'string' || !own(tiles, t.kind)) return false;
+    const kind = t.kind as TileKind;
+    return ['id', 'x', 'y', 'w', 'h', ...TILE_NEEDS[kind]].every((k) => t[k] !== undefined) && (kind !== 'chart' || wholeChart(t.chart)) && fits(t, tiles[kind], 'tile', 0);
+  });
+}
 
 /** Whether a sheet's chart stored in a file saved here is sound: every value of the kind a new chart's is, and what it can't be drawn without there. */
 export function soundSheetChart(v: unknown): boolean {

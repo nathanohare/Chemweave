@@ -22,6 +22,10 @@ import { Deck } from '../src/deck/deck';
 import { syncCamera } from '../src/deck/canvas';
 import { newPlate } from '../src/design/plates';
 import { emptyTable } from '../src/table';
+import { POINTS } from '../src/editor/arrange';
+import { newDiagram, putDiagram } from '../src/design/diagrams';
+import { newDashboard, type Tile } from '../src/sheet/dashboard';
+import { ACS_1996 } from '../src/style';
 import { soundContents } from '../src/io/clip-check';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
@@ -74,7 +78,7 @@ describe('Word: drawings, tables and charts stored in the file', () => {
     xml.documentElement.textContent = JSON.stringify(stored);
     files[part] = strToU8(new XMLSerializer().serializeToString(xml));
     const got = await readDocx(zipSync(files));
-    return { o: Object.values(got.doc.objects)[0] as Any, warnings: got.warnings };
+    return { o: Object.values(got.doc.objects)[0] as Any, warnings: got.warnings, text: rt.plainText(got.doc.runs), style: got.doc.drawingStyle as Any };
   };
   const DAMAGED = 'Some drawings, tables or charts saved in this file are too large or damaged to open as they were made, so they came in as Word shows them.';
   const first = (m: Any) => Object.values(m.drawings)[0] as Any;
@@ -92,6 +96,28 @@ describe('Word: drawings, tables and charts stored in the file', () => {
       expect([what, got.o.kind]).toEqual([what, 'picture']);
       expect(got.warnings).toEqual([DAMAGED]);
     }
+  });
+
+  it('a damaged diagram, which Word has as a group of shapes, comes in as Word shows it and the rest of the file opens', async () => {
+    const d = new Doc();
+    d.edit('draw', () => { putDiagram(d, POINTS, newDiagram('process', 'Mix\nHeat'), { x: 0, y: 0 }); });
+    const contents = JSON.parse(JSON.stringify(d.contents())) as Contents;
+    expect((await reopened({ kind: 'drawing', contents })).o.contents.shapes.map((x: Shape) => x.id)).toEqual(contents.shapes.map((x) => x.id));
+    const spoil: ((c: Any) => void)[] = [(c) => { c.shapes = 5; }, (c) => { c.shapes.push(null); }, (c) => { c.shapes[1].text = { runs: 5 }; }, (c) => { c.arrows = 5; }, (c) => { c.shapes.find((x: Any) => x.frame).frame.shapes = 5; }];
+    for (const f of spoil) {
+      const got = await reopened({ kind: 'drawing', contents }, (m) => f(first(m).contents));
+      expect(got.o).toBeDefined();
+      expect(got.text).toContain('Before');
+      expect(got.warnings).toContain(DAMAGED);
+    }
+    // (a list left out is an empty one)
+    expect((await reopened({ kind: 'drawing', contents }, (m) => { delete first(m).contents.atoms; })).o.kind).toBe('drawing');
+  });
+
+  it('a margin width of nothing in the drawing style is kept', async () => {
+    const got = await reopened({ kind: 'drawing', contents: drawing() }, (m) => { m.drawingStyle = { ...ACS_1996, marginWidth: 0, lineWidth: 0 }; });
+    expect(got.style.marginWidth).toBe(0);
+    expect(got.style.lineWidth).toBe(ACS_1996.lineWidth);
   });
 
   it('so does one whose size, or whose figure\'s area, is no size', async () => {
@@ -120,6 +146,9 @@ describe('Word: drawings, tables and charts stored in the file', () => {
     const got = await reopened({ kind: 'drawing', contents: drawing(), fromPicture }, (m) => { first(m).fromPicture.at = { x: 'a' }; });
     expect(got.o.kind).toBe('drawing');
     expect(got.o.fromPicture).toBeUndefined();
+    // (a damaged setting of the picture is left off, and what only a file keeps stays)
+    const part = await reopened({ kind: 'drawing', contents: drawing(), fromPicture }, (m) => Object.assign(first(m).fromPicture, { trace: 5, texts: 'words', picture: { ...fromPicture.picture, fx: 7, rot: 'round', wordName: 'Picture 4' } }));
+    expect(part.o.fromPicture).toEqual({ ...fromPicture, picture: { ...fromPicture.picture, wordName: 'Picture 4' } });
     expect(got.warnings).toEqual(['The picture some drawings were made from is damaged in this file, so those drawings came in without it.']);
   });
 
@@ -189,6 +218,57 @@ describe('Excel: structures and charts stored in the file', () => {
       expect(got.book.sheet.charts).toHaveLength(1);
       expect(got.book.sheet.charts[0].series.map((x) => x.y)).toEqual(['=Data!$C$1:$C$3', '=Data!$D$1:$D$3']);
       expect(got.warnings.filter((w) => /damaged/.test(w))).toHaveLength(1);
+    }
+  });
+});
+
+describe('Excel: a dashboard stored in the file', () => {
+  const at = { x: 0, y: 0, w: 4, h: 3 }, source = { range: '=Data!$A$1:$B$3' };
+  const reopened = async (edit: (sheet: Any) => void = () => {}) => {
+    const wb = new Workbook(['Data']), s = wb.sheet;
+    wb.build(() => {
+      [['Run', 'Yield'], ['1', '72'], ['2', '81']].forEach((row, r) => row.forEach((t, c) => s.setInput(r, c, t)));
+      wb.addSheet('Board').setDashboard({ ...newDashboard(), tiles: [
+        { id: 101, kind: 'chart', ...at, chart: chartFromRange(s, { r1: 0, c1: 0, r2: 2, c2: 1 }, 'column'), group: 'average', pick: [{ level: 0, value: '1' }] },
+        { id: 102, kind: 'kpi', ...at, x: 4, source, column: 'Yield', agg: 'average', target: 80, higherIsBetter: true, suffix: ' %' },
+        { id: 103, kind: 'table', ...at, x: 8, source, columns: ['Run'], sortBy: 'Run', descending: true, maxRows: 2 },
+        { id: 104, kind: 'slicer', ...at, y: 3, source, column: 'Run', selected: ['1'] },
+        { id: 105, kind: 'gallery', ...at, x: 4, y: 3, source, structure: 'Run', labels: ['Yield'], size: 90, maxCards: 5 },
+        { id: 106, kind: 'text', ...at, x: 8, y: 3, text: 'Notes', size: 12, bold: true, align: 'center', color: '#333333' },
+      ] as Tile[] });
+    });
+    const files = unzipSync(await writeXlsx(wb, xlsxDeps));
+    const part = Object.keys(files).find((k) => /^customXml\/item\d*\.xml$/.test(k) && strFromU8(files[k]).includes('Chem Illustrator'))!;
+    const xml = new DOMParser().parseFromString(strFromU8(files[part]), 'application/xml');
+    const stored = JSON.parse(xml.documentElement.textContent!);
+    edit(stored);
+    xml.documentElement.textContent = JSON.stringify(stored);
+    files[part] = strToU8(new XMLSerializer().serializeToString(xml));
+    return readXlsx(zipSync(files));
+  };
+
+  it('a sound one comes back with every tile', async () => {
+    const got = await reopened();
+    expect(got.book.sheets[1].dashboard?.tiles.map((t) => t.kind)).toEqual(['chart', 'kpi', 'table', 'slicer', 'gallery', 'text']);
+    expect(got.warnings.filter((w) => /damaged/.test(w))).toEqual([]);
+  });
+
+  it('a damaged one comes in as the charts and cells Excel shows, and that is said', async () => {
+    const spoil: ((d: Any) => void)[] = [(d) => { d.tiles = 5; }, (d) => { d.tiles.push(null); }, (d) => { d.tiles[0].chart = { series: 5 }; }, (d) => { d.tiles[1].source = 'Data'; }, (d) => { delete d.tiles[3].column; }, (d) => { d.tiles[5].kind = 'constructor'; }, (d) => { d.cols = 'many'; }];
+    for (const f of spoil) {
+      const got = await reopened((m) => f(m.sheets[1].dashboard));
+      expect(got.book.sheets.map((s) => s.name)).toEqual(['Data', 'Board']);
+      expect(got.book.sheets[1].dashboard ?? null).toBeNull();
+      expect(got.book.sheets[1].charts).toHaveLength(1);
+      expect(got.warnings.filter((w) => /damaged/.test(w))).toEqual(['1 dashboard saved in this workbook is damaged and came in as the charts and cells Excel shows.']);
+    }
+  });
+
+  it('a list of sheets, cells or stand-in charts that is none doesn\'t stop the file from opening', async () => {
+    const spoil: ((m: Any) => void)[] = [(m) => { m.sheets = 5; }, (m) => { m.sheets[0] = null; }, (m) => { m.sheets[0].cells = 5; }, (m) => { m.sheets[0].cells.push(null); }, (m) => { m.sheets[1].tileCharts = [5, { series: 5 }]; }];
+    for (const f of spoil) {
+      const got = await reopened(f);
+      expect(got.book.sheets[0].value(1, 1)).toBe(72);
     }
   });
 });
@@ -284,6 +364,35 @@ describe('PowerPoint: what the tags of a slide keep', () => {
     const got = await reopened(draw, 'CHEMILLUSTRATOR_CHART', (t) => { t.chart.note = 'kept'; t.chart.fontSize = 'big'; });
     const back = got.shapes.find((s) => s.chart)!.chart!.chart as Any;
     expect([back.note, back.fontSize === 'big', back.series.length]).toEqual([undefined, false, chart.chart.series.length]);
+  });
+
+  it('a drawing of the slide master with anything damaged is left out, and that is said', async () => {
+    const deck = Deck.design(new Doc(), { w: 720, h: 405 });
+    deck.master = { ...deck.master, items: drawing() };
+    const open = async (edit: (m: Any) => void) => {
+      const files = unzipSync(await writePptx({ size: deck.size, master: deck.master, slides: [{ layout: 'blank', doc: new Doc(), notes: '' }] }, pptxDeps));
+      let met = 0;
+      for (const k of Object.keys(files).filter((n) => /^ppt\/tags\/tag\d+\.xml$/.test(n))) {
+        const xml = new DOMParser().parseFromString(strFromU8(files[k]), 'application/xml');
+        for (const t of Array.from(xml.documentElement.children)) {
+          const val = t.getAttribute('val') ?? '';
+          if (!/"titleColor":/.test(val) || !/"items":/.test(val)) continue;
+          const tag = JSON.parse(val);
+          edit(tag);
+          t.setAttribute('val', JSON.stringify(tag));
+          met++;
+        }
+        files[k] = strToU8(new XMLSerializer().serializeToString(xml));
+      }
+      expect(met).toBe(1);
+      return readPptx(zipSync(files));
+    };
+    const LEFT_OUT = 'Some drawings on the slide master or a layout saved in this file are damaged, so they were left out.';
+    const whole = await open((m) => { m.items.bonds[0].a1 = 999; });
+    expect(whole.warnings).not.toContain(LEFT_OUT);
+    // (a bond to an atom that isn't there goes, as on a slide)
+    expect(whole.master!.items!.bonds).toHaveLength(1);
+    for (const f of [(m: Any) => { m.items.captions[0].runs[0].size = 0; }, (m: Any) => { m.items.shapes = 5; }]) expect((await open(f)).warnings).toContain(LEFT_OUT);
   });
 
   it('a table with a damaged setting is read from PowerPoint\'s own, its title with it', async () => {

@@ -3,10 +3,10 @@
 // read as chemistry (species.ts) and for drawn labels (the molfile, the label's tooltip, files).
 
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
-import { diatomicBridge } from './diatomic-bridge';
+import { GROUP_13, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
+import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
+import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, parseSmiles, formulaGroups, labelGraph, tokenize, type MiniGraph } from './labels';
 import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
@@ -26,8 +26,8 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
 export function labelGivesPair(doc: Doc, a: Atom, b: Bond, opts: { files?: boolean; look?: Bond; kekule?: ReadonlyMap<number, number> } = {}): boolean {
   if (!a.label || a.charge > 0 || isMetalAtom(a) || outsideValence(b) || !otherIsMetal(doc, b, a.id)) return false;
   if (a.charge < 0 && !a.group && diatomicOrder(a.label)) return false;
-  // (nor one with its other atom bonded on, a diazenido M–N=N–R or an alkylperoxo M–O–O–R: diatomicBridge)
-  if (diatomicBridge(doc, a)) return false;
+  // (nor one with its other atom bonded on, a diazenido M–N=N–R or an alkylperoxo M–O–O–R, nor a chain with a bond at each end, M–CH2CH2–R: labelBridge)
+  if (labelBridge(doc, a)) return false;
   if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
     .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + (opts.kekule?.get(o.id) ?? o.order), 0);
@@ -38,28 +38,78 @@ export function labelGivesPair(doc: Doc, a: Atom, b: Bond, opts: { files?: boole
 const HIGHER_VALENCE: ReadonlySet<number> = new Set([15, 16, 33, 34]);
 
 /**
+ * An atom's element, a labelled metal's by the metal its label starts with (LnTi, AlMe2) or, for a
+ * label written with the metal last (Me2Al), by the metal it is bonded by, as isMetalAtom reads it.
+ */
+export const metalZ = (a: { z: number; label?: string | null }): number => {
+  if (!a.label) return a.z;
+  const lead = leadingMetal(a.label);
+  if (lead !== null) return lead;
+  const head = NICKNAMES[a.label] ? undefined : labelGraph(a.label, 1)?.atoms[0];
+  return head && !head.dummy && isMetal(head.z) ? head.z : a.z;
+};
+
+/** The halogens past fluorine, whose second bond the engine reads as a pair given. */
+const HALOGENS: ReadonlySet<number> = new Set([17, 35, 53]);
+
+/** The bonds a metal has: those drawn to it, and those in its label (the two methyls of AlMe2, the hydrogens of AlH2). */
+export function bondsAt(doc: Doc, m: Atom): number {
+  const g = atomLabelGraph(m, 1);
+  return doc.degree(m.id) + (g ? g.bonds.filter((x) => x.a === 0 || x.b === 0).length + (g.atoms[0]?.hCount ?? 0) : 0);
+}
+
+/**
+ * How many lone pairs an aluminum, gallium, indium or thallium with four bonds or more still has to be given, one for
+ * each bond past its three that neither its drawn charge (AlMe2−) nor a pair in `took` stands for. Null for any other
+ * atom and for one with fewer bonds.
+ */
+export function pairsWanted(doc: Doc, m: Atom, took?: ReadonlyMap<number, number>): number | null {
+  if (!GROUP_13.has(metalZ(m))) return null;
+  const bonds = bondsAt(doc, m);
+  return bonds < 4 ? null : Math.max(0, bonds - 3 + Math.min(0, m.charge) - (took?.get(m.id) ?? 0));
+}
+
+/**
  * Of the single lines `lines` from a label's first atom to metals, those along which it gives a lone pair because its
  * lowest valence is already full: the second of an SPh, OH or PPh2 bridging two metals (Crabtree, The Organometallic
  * Chemistry of the Transition Metals, 6th ed., section 2.1: a bridging halide, thiolate or phosphido is an X ligand to
- * one metal and an L ligand to the other). OMe and NMe2 are left as drawn: the engine gives the pair itself, as O and N
- * have no higher valence. A line drawn with a wedge keeps its bond (a dative one has no stereo) while there is a
- * plain one to give along, as does one to aluminum or the like beside a transition metal. `took` counts the pairs each metal has been given, to spread them.
+ * one metal and an L ligand to the other). OMe, NMe2 and Cl are left as drawn: the engine gives the pair itself, as O and N
+ * have no higher valence, except beside an aluminum or the like with four bonds, where `engine` counts them too. F and H are given
+ * in a file as well, as no reader takes them with two bonds. A line drawn with a wedge keeps its bond (a dative one has no
+ * stereo) while there is a plain one to give along. An aluminum or the like with a fourth bond is given its pair first
+ * (pairsWanted); with fewer bonds, or once it has its pair, it keeps an ordinary bond. `took` counts the pairs each metal has been
+ * given, to spread them.
  */
-export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (b: Bond) => Bond = (b) => b, took?: ReadonlyMap<number, number>): Bond[] {
+export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (b: Bond) => Bond = (b) => b, took?: ReadonlyMap<number, number>, engine = false): Bond[] {
   if (!a.label || a.charge || lines.length < 2 || lines.some((b) => b.order !== 1)) return [];
+  // (a group with a bond at each end, SCH2CH2S or NHCH2: each metal has its own end)
+  if (labelBridge(doc, a)) return [];
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b) && !lines.includes(b));
   // (one that already gives a metal a pair, or meets a metal at a later atom, is left to those rules)
   if (others.some((b) => otherIsMetal(doc, b, a.id))) return [];
   const drawn = others.reduce((s, b) => s + b.order, 0);
   const g = atomLabelGraph(a, drawn + 1), head = g?.atoms[0];
-  if (!g || !head || head.dummy || head.charge || head.aromatic || !((head.z === 7 || head.z === 8) && head.hCount || HIGHER_VALENCE.has(head.z))) return [];
+  if (!g || !head || head.dummy || head.charge || head.aromatic) return [];
+  const metal = (b: Bond) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!;
+  const wanted = new Map(lines.map((b) => [b, pairsWanted(doc, metal(b), took)]));
+  // (the ones the engine would fill with hydrogens; F and H, which it refuses; and beside such an aluminum, the rest)
+  const filled = HIGHER_VALENCE.has(head.z) || ((head.z === 7 || head.z === 8) && !!head.hCount);
+  const beside = engine && (head.z === 7 || head.z === 8 || HALOGENS.has(head.z)) && lines.some((b) => wanted.get(b) !== null);
+  if (!filled && head.z !== 9 && head.z !== 1 && !beside) return [];
+  // (N, O, Cl and Br, whose pair the engine gives itself to an aluminum with a − drawn, AlMe2−; an I it would fill with hydrogens)
+  const engineGives = beside && !filled && head.z !== 53;
   const used = g.bonds.reduce((s, b) => s + (b.a === 0 || b.b === 0 ? b.order : 0), drawn + (head.hCount ?? 0));
   const room = (lowestValence(head.z) ?? 0) - used;
   if (room < 1) return [];
-  const metal = (b: Bond) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!;
-  const ordinary = (b: Bond) => { const m = metal(b); return Number(!!stereoSense(look(b))) * 2 + Number([13, 31, 49, 81].includes((m.label ? leadingMetal(m.label) : null) ?? m.z)); };
+  const ordinary = (b: Bond) => {
+    const m = metal(b), want = wanted.get(b)!, wedged = stereoSense(look(b)) ? 4 : 0;
+    if (want === null) return wedged + (GROUP_13.has(metalZ(m)) ? 1 : 0);
+    return wedged + (want ? -1 : 2);
+  };
   const given = (b: Bond) => took?.get(metal(b).id) ?? 0;
-  return [...lines].sort((x, y) => ordinary(y) - ordinary(x) || given(y) - given(x)).slice(room);
+  // (then the lighter metal keeps the bond, whichever line was drawn first)
+  return [...lines].sort((x, y) => ordinary(y) - ordinary(x) || given(y) - given(x) || metalZ(metal(x)) - metalZ(metal(y))).slice(room)
+    .filter((b) => !engineGives || wanted.get(b) !== 0);
 }
 
 /**

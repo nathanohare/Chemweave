@@ -42,6 +42,9 @@ export function deleteCount(r: Range, kind: 'row' | 'col', used: number): number
  * as each keeps an outline level of its own (a million of them would take minutes to draw and save).
  */
 export function groupCount(r: Range, kind: 'row' | 'col', used: number): number {
+  const lo = kind === 'row' ? r.r1 : r.c1, hi = kind === 'row' ? r.r2 : r.c2;
+  // (a selection that starts past the cells in use and runs to the end of the sheet: as many as there may be, not only its first)
+  if (reaches(r, kind) && lo > used) return Math.min(hi - lo + 1, MAX_LINES);
   return Math.min(deleteCount(r, kind, used), Math.max(used - (kind === 'row' ? r.r1 : r.c1) + 1, MAX_LINES));
 }
 

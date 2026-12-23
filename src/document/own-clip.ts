@@ -9,10 +9,10 @@
 // left out.
 
 import type { ParaStyle, TextRun } from '../model';
-import type { DocObject } from './document';
+import type { DocObject, FromPicture } from './document';
 import { cleanRef, type Reference } from './references';
 import { ownCopy } from '../text/own-copy';
-import { soundChart, soundContents } from '../io/clip-check';
+import { finiteNumbers, soundChart, soundContents } from '../io/clip-check';
 import { withoutBook, type ChartBox } from '../sheet/chart-box';
 
 /** Our own copy of document text: its runs, paragraphs, figures and fields, and the references its citations cite. */
@@ -55,7 +55,7 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 type Spec =
   | { num: [number, number] } | { int: [number, number] } | 'str' | 'data' | 'bool'
   | { oneOf: readonly string[] } | { list: Spec; max?: number } | { obj: Record<string, Spec>; need?: string[] }
-  | { orNull: Spec } | { make: (v: unknown) => unknown };
+  | { orNull: Spec } | { make: (v: unknown, stored?: boolean) => unknown };
 
 const num = (lo = -FAR, hi = FAR): Spec => ({ num: [lo, hi] });
 const int = (lo: number, hi: number): Spec => ({ int: [lo, hi] });
@@ -66,31 +66,33 @@ const obj = (o: Record<string, Spec>, ...need: string[]): Spec => ({ obj: o, nee
 const geoId: Spec = { make: (v) => (typeof v === 'string' && (v.length <= MAX_STR || (v.length <= MAX_INK && /^ink:[\d.]+:[\d,]*$/.test(v))) ? v : undefined) };
 const clamp = (v: number, [lo, hi]: [number, number]) => Math.min(hi, Math.max(lo, v));
 
-/** `v` rebuilt by `s`: undefined when it isn't of its kind. */
-function rebuild(v: unknown, s: Spec, depth = 0): unknown {
+/** `v` rebuilt by `s`: undefined when it isn't of its kind. `stored`: from a file saved here rather than a copy, whose other settings stay. */
+function rebuild(v: unknown, s: Spec, depth = 0, stored = false): unknown {
   if (depth > 20) return undefined;
-  if (s === 'str') return typeof v === 'string' && v.length <= MAX_STR ? v : undefined;
-  if (s === 'data') return typeof v === 'string' && v.length <= MAX_DATA ? v : undefined;
+  if (s === 'str') return typeof v === 'string' && (stored || v.length <= MAX_STR) ? v : undefined;
+  if (s === 'data') return typeof v === 'string' && (stored || v.length <= MAX_DATA) ? v : undefined;
   if (s === 'bool') return typeof v === 'boolean' ? v : undefined;
   if ('num' in s) return typeof v === 'number' && !Number.isNaN(v) ? clamp(v, s.num) : undefined;
   if ('int' in s) return typeof v === 'number' && !Number.isNaN(v) ? clamp(Math.round(v), s.int) : undefined;
   if ('oneOf' in s) return typeof v === 'string' && s.oneOf.includes(v) ? v : undefined;
-  if ('orNull' in s) return v === null ? null : rebuild(v, s.orNull, depth + 1);
-  if ('make' in s) return s.make(v) ?? undefined;
+  if ('orNull' in s) return v === null ? null : rebuild(v, s.orNull, depth + 1, stored);
+  if ('make' in s) return s.make(v, stored) ?? undefined;
   if ('list' in s) {
     if (!Array.isArray(v) || v.length > (s.max ?? 10_000)) return undefined;
     const out: unknown[] = [];
-    for (const x of v) { const y = rebuild(x, s.list, depth + 1); if (y === undefined) return undefined; out.push(y); }
+    for (const x of v) { const y = rebuild(x, s.list, depth + 1, stored); if (y === undefined) return undefined; out.push(y); }
     return out;
   }
   if (!isObj(v)) return undefined;
   const out: Obj = {};
   for (const [k, ks] of Object.entries(s.obj)) {
     if (v[k] === undefined) continue;
-    const y = rebuild(v[k], ks, depth + 1);
+    const y = rebuild(v[k], ks, depth + 1, stored);
     // (a setting of the wrong kind is left out; one the object must have leaves it out)
     if (y !== undefined) out[k] = y;
   }
+  // (what a file saved here has besides: settings a copy doesn't carry)
+  if (stored) for (const [k, x] of Object.entries(v)) if (k !== '__proto__' && !Object.hasOwn(s.obj, k) && finiteNumbers(x)) out[k] = x;
   return (s.need ?? []).every((k) => out[k] !== undefined) ? out : undefined;
 }
 
@@ -115,7 +117,7 @@ const point = list(num(), 2);
 /** A picture's corrections and colors (PictureFx). */
 const fx = obj({
   bright: num(-1, 1), contrast: num(-1, 1), sharpen: num(-1, 1), alpha: num(0, 1), clear: 'str', shape: 'str',
-  recolor: { make: (v) => rebuild(v, isObj(v) && v.kind === 'bw' ? obj({ kind: oneOf('bw'), level: num(0, 1) }, 'kind') : isObj(v) && v.kind === 'tint' ? obj({ kind: oneOf('tint'), dark: 'str', light: 'str' }, 'kind', 'dark', 'light') : obj({ kind: oneOf('grey', 'sepia', 'washout') }, 'kind')) },
+  recolor: { make: (v, stored) => rebuild(v, isObj(v) && v.kind === 'bw' ? obj({ kind: oneOf('bw'), level: num(0, 1) }, 'kind') : isObj(v) && v.kind === 'tint' ? obj({ kind: oneOf('tint'), dark: 'str', light: 'str' }, 'kind', 'dark', 'light') : obj({ kind: oneOf('grey', 'sepia', 'washout') }, 'kind'), 0, stored) },
   bg: obj({ tol: num(0, 255), keep: list(point), drop: list(point) }),
 });
 /** A file embedded in a Word document (Embedded): its extension names its part, so letters and digits only. */
@@ -123,24 +125,25 @@ const embed = obj({
   prog: 'str', part: oneOf('ole', 'package'), ext: { make: (v) => (typeof v === 'string' && /^[A-Za-z0-9]{0,10}$/.test(v) ? v : undefined) },
   data: 'data', name: 'str', icon: 'bool',
 }, 'prog', 'part', 'ext', 'data');
-const pictureSrc: Spec = { make: (v) => (typeof v === 'string' && v.length <= MAX_DATA && /^data:image\//i.test(v) ? v : undefined) };
+// (a file's own picture may be of any length: what the file may hold is bounded as it is unpacked)
+const pictureSrc: Spec = { make: (v, stored) => (typeof v === 'string' && (stored || v.length <= MAX_DATA) && /^data:image\//i.test(v) ? v : undefined) };
 const picture = obj({
   kind: oneOf('picture'), src: pictureSrc, w: num(1), h: num(1), px: size, scale: num(0.01, 100), look: figureLook, float,
-  chart: { make: (v) => (soundChart(v) ? withoutBook(v as ChartBox) : undefined) }, crop, fx, embed, alt: 'str', rot: num(-360, 360), flipH: 'bool', flipV: 'bool',
+  chart: { make: (v, stored) => (soundChart(v) ? (stored ? v : withoutBook(v as ChartBox)) : undefined) }, crop, fx, embed, alt: 'str', rot: num(-360, 360), flipH: 'bool', flipV: 'bool',
 }, 'kind', 'src', 'w', 'h');
 /** What a structure made from a picture (Make Editable) keeps of it (FromPicture). */
 const fromPicture = obj({
   picture, at: box, style: oneOf('match', 'default'),
   look: obj({ bondLength: num(0), lineWidth: { orNull: num(0) }, labelSize: { orNull: num(0) }, preset: 'str' }, 'bondLength'),
-  parts: list({ make: (v) => rebuild(v, isObj(v) && typeof v.molblock === 'string'
+  parts: list({ make: (v, stored) => rebuild(v, isObj(v) && typeof v.molblock === 'string'
     ? obj({ box, molblock: 'str' }, 'molblock')
-    : obj({ box, frame: box, graph: obj({ symbols: list('str'), coords: list(point), edges: list(list(num())), confidence: num(0, 1) }, 'symbols', 'coords', 'edges', 'confidence') }, 'graph', 'frame')) }),
+    : obj({ box, frame: box, graph: obj({ symbols: list('str'), coords: list(point), edges: list(list(num())), confidence: num(0, 1) }, 'symbols', 'coords', 'edges', 'confidence') }, 'graph', 'frame'), 0, stored) }),
   px: size,
   texts: list(obj({ words: list(obj({ t: 'str', box: list(num(), 4), c: num() }, 't', 'box', 'c')), base: num() }, 'words', 'base')),
   trace: obj({ on: 'bool', opacity: num(0, 1), tint: oneOf('original', 'gray', 'blue', 'red') }, 'on', 'opacity', 'tint'),
 }, 'picture', 'at', 'style');
-/** Whether what a structure keeps of the picture it was made from, stored in a file saved here, reads as one. */
-export const soundFromPicture = (v: unknown): boolean => rebuild(v, fromPicture) !== undefined;
+/** What a structure keeps of the picture it was made from, stored in a file saved here, without the settings that aren't sound: a copy of it, or null when it is no picture. */
+export const storedFromPicture = (v: unknown): FromPicture | null => structuredClone((rebuild(v, fromPicture, 0, true) as FromPicture | undefined) ?? null);
 const drawing = obj({
   kind: oneOf('drawing'), contents: { make: (v) => soundContents(v) }, scale: num(0.01, 100), look: figureLook, float, alt: 'str',
   frame: box, rot: num(-360, 360), flipH: 'bool', flipV: 'bool', fromPicture,
@@ -214,10 +217,10 @@ function* textsIn(o: DocObject | undefined): Generator<TextRun[]> {
   } else if (o?.kind === 'note' || o?.kind === 'textbox') yield o.runs;
 }
 
-/** How much bigger (in characters of its JSON) a copy may get when each of its figures is written out every time it is used. */
+/** How much bigger (in characters of its JSON) a copy may get when each of its figures is written out every time it is used, as saving as .rtf and .odt does with pictures too. */
 const MAX_REPEATED = 1_000_000;
-/** What a drawing or picture used again counts for at most: its data is kept once. */
-const MAX_REPEATED_PICTURE = 10_000;
+/** What a figure or field used again counts for at least: a bibliography or a page number is a few characters here, but each is laid out. */
+const MIN_REPEATED = 1000;
 
 /**
  * Whether figures used many times over (a table with ten of one table in it, that one with ten of a third, and so on; one
@@ -251,8 +254,7 @@ function repeatsTooMuch(runs: TextRun[], objects: Record<number, DocObject>): bo
   const sizeOf = (id: number): number => {
     const known = sizes.get(id);
     if (known !== undefined) return known;
-    const o = objects[id], json = JSON.stringify(o).length;
-    const mine = o.kind === 'drawing' || o.kind === 'picture' ? Math.min(json, MAX_REPEATED_PICTURE) : json;
+    const mine = Math.max(JSON.stringify(objects[id]).length, MIN_REPEATED);
     own += mine;
     const size = mine + total(inside.get(id) ?? new Map());
     sizes.set(id, size);
@@ -283,6 +285,58 @@ function hasCycleOrDeepNest(objects: Record<number, DocObject>): boolean {
   return false;
 }
 
+/** How many bibliographies, and how many lists of any kind (contents, figures, authorities, an index too), a copy may bring: each is laid out from the whole document. */
+const MAX_BIBS = 10, MAX_LISTS = 100;
+const LISTS: ReadonlySet<DocObject['kind']> = new Set(['bib', 'toc', 'tof', 'index', 'toa'] as const);
+
+/**
+ * The text with a figure or field of its own at each place one is used: Document keeps each in one place, and one table
+ * shown twice could not be drawn. One used again is a copy of the first, and so are those in it (repeatsTooMuch has said
+ * how many there can be), noted in `copies`. A reference inside one points at the caption copied with it. A place whose
+ * figure isn't there goes, so that no copy is taken for it, and so does a list past MAX_BIBS and MAX_LISTS.
+ */
+function eachItsOwn(runs: TextRun[], objects: Record<number, DocObject>, copies: Map<number, number[]>): TextRun[] {
+  const seen = new Set<number>();
+  // (nor may a copy be taken for a caption that a reference here points at in the document)
+  const targets = new Set(Object.values(objects).flatMap((o) => (o.kind === 'ref' ? [o.target] : [])));
+  let next = 0;
+  const free = (): number => { while (Object.hasOwn(objects, next) || targets.has(next)) next++; return next++; };
+  // (a table's title and notes hold words only: a figure there would keep its old number, another figure's in this document)
+  const words = (rs: TextRun[]): TextRun[] => rs.filter((r) => r.obj === undefined);
+  // (each copy is made from the figure as it came: the first place's own holds that place's figures)
+  const came = new Map(Object.entries(objects).map(([k, o]) => [Number(k), o]));
+  let bibs = 0, lists = 0;
+  const oneMore = (o: DocObject): boolean => !LISTS.has(o.kind) || (++lists <= MAX_LISTS && (o.kind !== 'bib' || ++bibs <= MAX_BIBS));
+  /** What the figures in the one being gone through became, and the references in it. */
+  type Within = { now: Map<number, number>; refs: { target: number }[] };
+  const own = (rs: TextRun[], within?: Within): TextRun[] => rs.flatMap((r): TextRun[] => {
+    if (r.obj === undefined) return [r];
+    const id = r.obj;
+    const o = came.get(id);
+    if (!o) return [];
+    return [...r.text].flatMap((ch) => {
+      if (!oneMore(o)) return [];
+      const again = seen.has(id), to = again ? free() : id;
+      seen.add(to);
+      if (again) { const list = copies.get(id); if (list) list.push(to); else copies.set(id, [to]); }
+      within?.now.set(id, to);
+      const w: Within = within ?? { now: new Map(), refs: [] };
+      const made = inside(o, w);
+      objects[to] = made;
+      if (made.kind === 'ref') w.refs.push(made);
+      if (!within) for (const ref of w.refs) ref.target = w.now.get(ref.target) ?? ref.target;
+      return [{ ...r, text: ch, obj: to }];
+    });
+  });
+  const inside = (o: DocObject, w: Within): DocObject => {
+    if (o.kind === 'note' || o.kind === 'textbox') return { ...o, runs: own(o.runs, w) };
+    if (o.kind !== 'table') return { ...o };
+    const { title, notes, rows } = o.table;
+    return { ...o, table: { ...o.table, ...(title ? { title: words(title) } : {}), rows: rows.map((row) => row.map((c) => ({ ...c, runs: own(c.runs, w) }))), ...(notes ? { notes: words(notes) } : {}) } };
+  };
+  return own(runs);
+}
+
 /**
  * A document's own clipboard type not written by the copy made here, checked (see the top of this
  * file); null when its text doesn't read as a copy's, so the clipboard's HTML or text is pasted.
@@ -300,8 +354,10 @@ export function checkedOwn(v: unknown): OwnCopy | null {
     if (got) { objects[id] = got; n++; }
   }
   if (hasCycleOrDeepNest(objects) || repeatsTooMuch(text.runs, objects)) return null;
+  const copies = new Map<number, number[]>();
+  text.runs = eachItsOwn(text.runs, objects, copies);
   const references = Array.isArray(v.references)
     ? v.references.slice(0, MAX_REFS).filter((r): r is Obj => isObj(r) && typeof r.id === 'string' && r.id !== '').map((r) => cleanRef(r))
     : [];
-  return { ...text, objects, ...(references.length ? { references } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(Array.isArray(v.hidden) ? { hidden: v.hidden.slice(0, MAX_OBJECTS).filter((x): x is number => Number.isSafeInteger(x)) } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
+  return { ...text, objects, ...(references.length ? { references } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(Array.isArray(v.hidden) ? { hidden: [...new Set(v.hidden.slice(0, MAX_OBJECTS).filter((x): x is number => Number.isSafeInteger(x)))].flatMap((x) => [x, ...copies.get(x) ?? []]) } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
 }

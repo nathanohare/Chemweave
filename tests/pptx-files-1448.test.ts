@@ -13,7 +13,7 @@ import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { readPictureFx } from '../src/io/picture-xml';
 import { drawingColour } from '../src/io/xlsx-print';
-import { themeSlotHex } from '../src/io/xlsx-view';
+import { themeSlotHex } from '../src/io/dml-color';
 import { Package, PackageReader, NS, REL } from '../src/io/ooxml';
 import { PartRefused } from '../src/io/xml';
 

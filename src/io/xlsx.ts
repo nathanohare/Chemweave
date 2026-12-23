@@ -16,7 +16,7 @@
 // xlsx-relocate.ts).
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
-import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula, onOff } from './ooxml';
+import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula, onOff, emuPx } from './ooxml';
 import { DAMAGED_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
@@ -68,7 +68,8 @@ import { sourceRange } from '../sheet/pivot-sheet';
 import { type PivotTable, type KeptPivot, type KeptPivotCache, filePivot, seenPivotId, newPivotId } from '../sheet/pivot';
 import { PICTURE_LOST_NOTE } from './picture-note';
 import { Persons, isGuid, notesParts, readNotes, shownNotes, validationsXml, readValidations, NOTES_CT, NOTES_REL } from './xlsx-notes';
-import { textRotation, readTextRotation, sheetViewAttrs, readSheetViewOpts, outlinePrXml, outlineLevelAttrs, outlineAttrs, collapsedSummary, sparklinesExt, readSparklines, customWorkbookViewsXml, customSheetViewsXml, readCustomViews, themeXml, readWorkbookTheme, themeSlotHex } from './xlsx-view';
+import { textRotation, readTextRotation, sheetViewAttrs, readSheetViewOpts, outlinePrXml, outlineLevelAttrs, outlineAttrs, collapsedSummary, sparklinesExt, readSparklines, customWorkbookViewsXml, customSheetViewsXml, readCustomViews, themeXml, readWorkbookTheme } from './xlsx-view';
+import { themeSlotHex } from './dml-color';
 import { readSheetKept, readBookKept, sheetProtectionXml, cellProtectionXml, paneKey, keptPanes, keptViewTopLeft, frozenViewTopLeft, withDxfs, mainXml } from './xlsx-view';
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders } from '../sheet/cell-styles';
 import type { WorkbookTheme } from '../sheet/themes';
@@ -87,7 +88,7 @@ import { maxOf, minOf, pushAll } from './min-max';
 import { splitDigits } from '../text/digits';
 import { notAfter } from '../regex-behind';
 import { settleFolded, FOLDED_ANY } from '../sheet/outline';
-import { soundSheetChart, soundStyle, storedContents } from './clip-check';
+import { soundDashboard, soundSheetChart, soundStyle, storedContents } from './clip-check';
 export { applyTint };
 
 /** Pictures of structures for Excel (the app draws them; tests use stand-ins). */
@@ -2408,7 +2409,7 @@ export function readTheme(doc: Document | null): string[] {
   const colour = (name: string) => {
     const el = kid(scheme, name);
     const c = el?.firstElementChild;
-    return c ? themeSlotHex(c) : undefined;
+    return c ? themeSlotHex(c) ?? undefined : undefined;
   };
   const order = ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'];
   return order.map((n, i) => colour(n) ?? OFFICE_THEME[i]);
@@ -2601,7 +2602,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const shared = sharedDoc ? kids(sharedDoc.documentElement, 'si').map((si) => stringItem(si, theme)) : [];
 
   // our own part, if this file was saved here (found by name: programs that keep it don't all keep its link)
-  let model: Model | null = null, damagedKept = { structures: 0, charts: 0 };
+  let model: Model | null = null, damagedKept = { structures: 0, charts: 0, dashboards: 0 };
   const custom = pkg.names().filter((n) => /^customXml\/item\d*\.xml$/i.test(n)).map((n) => {
     try { return pkg.xml(n); } catch { return null; }
   }).find((d) => d?.documentElement.namespaceURI === MODEL_NS);
@@ -3504,7 +3505,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
             h = b.rowOff - a.rowOff; for (let r = a.row; r < b.row; r++) h += rowPx(r);
           } else {
             const ext = kid(anchor, 'ext');
-            if (ext) { w = Number(ext.getAttribute('cx') ?? 0) / 9525; h = Number(ext.getAttribute('cy') ?? 0) / 9525; }
+            if (ext) { w = emuPx(ext.getAttribute('cx')); h = emuPx(ext.getAttribute('cy')); }
           }
           const at = { row: a.row, col: a.col, dx: Math.round(a.colOff), dy: Math.round(a.rowOff) };
           // how it follows its cells in Excel, as the file had it
@@ -3861,6 +3862,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   }
   if (damagedKept.structures) warnings.push(`${damagedKept.structures} structure${damagedKept.structures > 1 ? 's' : ''} saved in this workbook ${damagedKept.structures > 1 ? 'are' : 'is'} damaged: ${damagedKept.structures > 1 ? 'their cells show' : 'its cell shows'} the SMILES instead.`);
   if (damagedKept.charts) warnings.push(`${damagedKept.charts} chart${damagedKept.charts > 1 ? 's' : ''} saved in this workbook ${damagedKept.charts > 1 ? 'are' : 'is'} damaged here and came in as Excel has ${damagedKept.charts > 1 ? 'them' : 'it'}.`);
+  if (damagedKept.dashboards) warnings.push(`${damagedKept.dashboards} dashboard${damagedKept.dashboards > 1 ? 's' : ''} saved in this workbook ${damagedKept.dashboards > 1 ? 'are' : 'is'} damaged and came in as the charts and cells Excel shows.`);
   if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved.`);
   if (unsureCells.length) {
     const many = unsureCells.length > 1, first = unsureCells.slice(0, 5).join(', '), rest = unsureCells.length - 5;
@@ -3918,23 +3920,29 @@ function standInChart(k: Chart | undefined, tile: Chart, refNow: (f: string) => 
 
 /**
  * Our own part with only what is sound of its sheets' structures and charts, each checked field by field as a pasted
- * one is (clip-check.ts): a cell whose structure isn't is read as Excel has it, and a chart from its own part. How many were left out.
+ * one is (clip-check.ts): a cell whose structure isn't is read as Excel has it, a chart from its own part, and a dashboard as the sheet of charts and cells Excel shows. How many were left out.
  */
-function soundModel(model: Model): { structures: number; charts: number } {
-  let structures = 0, charts = 0;
-  for (const ms of Array.isArray(model.sheets) ? model.sheets : []) {
-    if (Array.isArray(ms?.cells)) for (const c of ms.cells) {
-      if (!c?.structure) continue;
+function soundModel(model: Model): { structures: number; charts: number; dashboards: number } {
+  let structures = 0, charts = 0, dashboards = 0;
+  // (a sheet that is no sheet keeps its place, as sheets may be told by their order)
+  model.sheets = (Array.isArray(model.sheets) ? model.sheets : []).map((ms) => (ms && typeof ms === 'object' ? ms : { name: '', cells: [], defs: [], chemCols: [], filter: null }));
+  for (const ms of model.sheets) {
+    ms.cells = (Array.isArray(ms.cells) ? ms.cells : []).filter((c) => c && Number.isInteger(c.r) && Number.isInteger(c.c) && c.r >= 0 && c.c >= 0);
+    if (ms.dashboard !== undefined && !soundDashboard(ms.dashboard)) { delete ms.dashboard; dashboards++; }
+    if (ms.tileCharts !== undefined) ms.tileCharts = Array.isArray(ms.tileCharts) ? ms.tileCharts.filter(soundSheetChart) : [];
+    for (const c of ms.cells) {
+      if (!c.structure) continue;
       const sound = storedContents(c.structure);
       if (sound) c.structure = sound; else { delete c.structure; structures++; }
     }
-    if (Array.isArray(ms?.charts)) {
+    if (ms.charts !== undefined && !Array.isArray(ms.charts)) delete ms.charts;
+    if (ms.charts) {
       const sound = ms.charts.filter(soundSheetChart);
       charts += ms.charts.length - sound.length;
       ms.charts = sound;
     }
   }
-  return { structures, charts };
+  return { structures, charts, dashboards };
 }
 
 /**
@@ -4079,7 +4087,7 @@ export function structurePictures(dr: Document, colPx: (c: number) => number, ro
  * can say any number) and the offsets into it in pixels. */
 function anchorPos(el: Element | null): { col: number; colOff: number; row: number; rowOff: number } {
   const cell = (name: string, n: number) => Math.min(n - 1, Math.max(0, Math.trunc(Number(kid(el, name)?.textContent ?? 0)) || 0));
-  return { col: cell('col', MAX_COLS), colOff: Number(kid(el, 'colOff')?.textContent ?? 0) / PX, row: cell('row', MAX_ROWS), rowOff: Number(kid(el, 'rowOff')?.textContent ?? 0) / PX };
+  return { col: cell('col', MAX_COLS), colOff: emuPx(kid(el, 'colOff')?.textContent), row: cell('row', MAX_ROWS), rowOff: emuPx(kid(el, 'rowOff')?.textContent) };
 }
 
 /** The last column a drawing's objects reach (-1 for none), its columns as wide as `colPx` says. */
@@ -4090,8 +4098,8 @@ function lastDrawnCol(dr: Document, colPx: (c: number) => number): number {
     const from = kid(anchor, 'from'), to = kid(anchor, 'to'), a = from ? anchorPos(from) : null;
     if (a) last = Math.max(last, a.col);
     if (to) { last = Math.max(last, anchorPos(to).col); continue; }
-    const x = a ? cells.place(a).x : Number(kid(anchor, 'pos')?.getAttribute('x') ?? 0) / PX;
-    const end = x + Number(kid(anchor, 'ext')?.getAttribute('cx') ?? 0) / PX;
+    const x = a ? cells.place(a).x : emuPx(kid(anchor, 'pos')?.getAttribute('x'));
+    const end = x + emuPx(kid(anchor, 'ext')?.getAttribute('cx'));
     if (Number.isFinite(end) && end > 0) last = Math.max(last, cells.cell(end, 0).col);
   }
   return last;
@@ -4100,7 +4108,7 @@ function lastDrawnCol(dr: Document, colPx: (c: number) => number): number {
 /** Where a drawing's anchor puts its object: the top-left corner in cells and the size in pixels. */
 function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: number) => number, cells = cellFinder(colPx, rowPx)): ReadAnchor | null {
   const ext = kid(anchor, 'ext');
-  const extSize = ext ? { w: Number(ext.getAttribute('cx') ?? 0) / PX, h: Number(ext.getAttribute('cy') ?? 0) / PX } : null;
+  const extSize = ext ? { w: emuPx(ext.getAttribute('cx')), h: emuPx(ext.getAttribute('cy')) } : null;
   if (anchor.localName === 'absoluteAnchor') {
     const p = kid(anchor, 'pos');
     if (!p || !extSize) return null;
@@ -4110,7 +4118,7 @@ function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: n
       while (i < 20000 && at + size(i) <= px) { at += size(i); i++; }
       return { i, off: px - at };
     };
-    const c = find(Number(p.getAttribute('x') ?? 0) / PX, colPx), r = find(Number(p.getAttribute('y') ?? 0) / PX, rowPx);
+    const c = find(emuPx(p.getAttribute('x')), colPx), r = find(emuPx(p.getAttribute('y')), rowPx);
     return { from: { col: c.i, colOff: c.off, row: r.i, rowOff: r.off }, ...extSize, placement: 'absolute' };
   }
   const from = kid(anchor, 'from');

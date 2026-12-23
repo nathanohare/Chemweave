@@ -204,6 +204,7 @@ export class SheetValidation {
     const s = this.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     // every block selected (Ctrl+click), not only the last
     const areas = v.areas();
     const rule = s.validationAt(v.sel.active.r, v.sel.active.c);

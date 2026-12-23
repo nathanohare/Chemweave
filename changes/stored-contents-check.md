@@ -1,2 +1,3 @@
-Fixed: Files: the structures, tables and charts that a Word, Excel or PowerPoint file saved in Chemweave keeps for itself are now checked when the file is opened, as pasted ones are. If something in them is damaged, the file's own picture, table or chart comes in instead and a message says so, and the rest of the file opens as usual.
+Fixed: Files: the structures, tables, charts and dashboards that a Word, Excel or PowerPoint file saved in Chemweave keeps for itself are now checked when the file is opened, as pasted ones are. If something in them is damaged, the file's own picture, table or chart comes in instead and a message says so, and the rest of the file opens as usual.
 Fixed: Copy and paste: a drawing with a PowerPoint pattern fill is pasted whole, with everything Chemweave knows about it.
+Fixed: Files: a Word file with a damaged diagram, and a workbook with a damaged dashboard, open with what Word or Excel shows of it. They didn't open at all before.
