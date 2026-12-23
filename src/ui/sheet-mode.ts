@@ -16,7 +16,7 @@ import { soundContents } from '../io/clip-check';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput, type SortMade } from '../sheet/workbook';
 import { printedCells } from '../sheet/print-range';
 import { pivotAt } from '../sheet/pivot-sheet';
-import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, typedRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
 import { canHoldRuns, looksOf, runsFrom, runsOf, typedText } from '../sheet/rich-text';
@@ -615,7 +615,7 @@ export class SheetMode {
     let sheetName = m ? (m[1] ?? m[2]).replace(/''/g, "'") : null;
     let ref = m ? m[3] : text;
     if (!m && wb.sheetNamed(text)) { sheetName = text; ref = 'A1'; }
-    if (!m && !parseRange(text.toUpperCase()) && this.formulas.goToName(text)) return;
+    if (!m && !typedRange(text) && this.formulas.goToName(text)) return;
     if (sheetName !== null) {
       const i = wb.sheets.findIndex((s) => s.name.toLowerCase() === sheetName!.toLowerCase());
       if (i < 0) { this.host.flash(`There is no sheet called "${sheetName}".`); return; }
@@ -623,7 +623,7 @@ export class SheetMode {
       // (typing that broke its cell's rule keeps the sheet where it is until its alert is answered)
       if (this.view.sheet !== wb.sheets[i]) return;
     }
-    const r = parseRange(ref.toUpperCase());
+    const r = typedRange(ref);
     if (!r && !m && this.formulas.nameSelection(text)) { this.showActive(); return; }
     if (!r) { this.host.flash(`"${text}" isn't a cell, a block of cells (for example B5 or A1:C9) or a name.`); this.showActive(); return; }
     this.view.select(r, { r: r.r1, c: r.c1 });
@@ -1489,13 +1489,14 @@ export class SheetMode {
     // (the corner's link too, where the value or link moved in brings another)
     const corner = s.cell(R.r1, R.c1);
     const twoLinks = !!corner?.link && filled.length === 1 && filled[0] !== keyOf(R.r1, R.c1) && !!s.cells.get(filled[0])?.link;
+    const other = twoLinks ? s.cells.get(filled[0]) : undefined, bareLinks = !other?.input && !other?.structure && !other?.rich;
     if (!this.edit('Merge and Center', (sh) => {
       // (Sheet.merge keeps the first value when the top-left cell is empty, and clears the rest)
       sh.merge(R);
       sh.patchStyle({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 }, { align: 'center' });
     })) return;
     if (filled.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
-    else if (twoLinks) this.host.flash('Merging keeps only one link, that of the value kept (Undo brings the other back).', 6000);
+    else if (twoLinks) this.host.flash(bareLinks ? 'Merging keeps only the upper left link (Undo brings the other back).' : 'Merging keeps only one link, that of the value kept (Undo brings the other back).', 6000);
   }
 
   private colourMenu(x: number, y: number, which: 'color' | 'fill'): void {

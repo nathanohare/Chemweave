@@ -5,12 +5,13 @@
 import { jpegTurn, shownJpegSize, TURN_WITHIN, TURNED, withoutTurn } from './image-header';
 import { dataUrl, fromDataUrl } from './images';
 
-const JPEG = /^image\/jpe?g$/;
+// (image/pjpeg: an older name for the same)
+const JPEG = /^image\/p?jpe?g$/;
 
 /** The Exif orientation (2 to 8) of a picture given as a data URL; 1 for one shown as it is stored, or anything else. */
 export function srcTurn(src: string): number {
   // (only the start is decoded, as much as jpegTurn looks at: base64 has 4 characters for 3 bytes)
-  const at = /^data:image\/jpe?g[;,]/i.test(src) ? src.indexOf(';base64,') : -1;
+  const at = /^data:image\/p?jpe?g[;,]/i.test(src) ? src.indexOf(';base64,') : -1;
   if (at < 0) return 1;
   try {
     const bin = atob(src.slice(at + 8, at + 8 + TURN_WITHIN / 3 * 4));
