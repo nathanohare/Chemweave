@@ -25,6 +25,7 @@ import { fxCanvas, fxSideFor, hasFx, showsFx, traceShape } from '../render/pictu
 import { paintChartBox } from '../render/chart-box-paint';
 import { drawParaBorders, drawParaShading } from '../document/para-borders';
 import { meet } from './print-ink';
+import { pageWheel, wheelBy, wheelFactor } from '../editor/input-prefs';
 
 /** Grey space round the pages, in pixels. */
 const PAD_X = 24;
@@ -161,6 +162,8 @@ export class DocView {
   shownPages: ((index: number) => boolean) | null = null;
   /** Read Mode: the wheel turns the pages two at a time instead of scrolling. */
   turnPages: ((dir: 1 | -1) => void) | null = null;
+  /** The mouse wheel goes by Settings (off for a preview, where it scrolls). */
+  wheelBySettings = true;
   private wheelSum = 0;
   /** Outline: where each paragraph's level mark was drawn (to fold a heading by clicking it). */
   private marks: { para: number; x: number; y: number }[] = [];
@@ -196,16 +199,18 @@ export class DocView {
         if (Math.abs(this.wheelSum) >= 60) { this.turnPages(this.wheelSum > 0 ? 1 : -1); this.wheelSum = 0; }
         return;
       }
+      const does = pageWheel(e, this.wheelBySettings && !this.turnPages);
       // pages side by side: the wheel turns them
-      if (this.sideways && !(e.ctrlKey || e.metaKey) && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      if (this.sideways && does !== 'zoom' && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         e.preventDefault();
         this.scroller.scrollLeft += e.deltaY;
         return;
       }
-      if (!(e.ctrlKey || e.metaKey)) return;
+      if (!does) return;
       e.preventDefault();
+      if (does === 'scroll') { this.scroller.scrollBy(...wheelBy(e, this.scroller)); return; }
       const r = this.scroller.getBoundingClientRect();
-      this.setZoom(this.zoom * Math.exp(-e.deltaY * 0.0015), { x: e.clientX - r.left, y: e.clientY - r.top });
+      this.setZoom(this.zoom * wheelFactor(e), { x: e.clientX - r.left, y: e.clientY - r.top });
     }, { passive: false });
     this.resizer = new ResizeObserver(() => this.resize());
     this.resizer.observe(host);
