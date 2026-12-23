@@ -1,2 +1,3 @@
-Fixed: Spreadsheet: SUMIF and AVERAGEIF add up every cell again when one of them changes, also where the range tested is itself worked out, as in SUMIF(INDEX(A1:C9,0,1),1,B1), SUMIF(D1#,1,B1) or a defined name; the old sum used to stay.
-Fixed: Spreadsheet: SUMIF and AVERAGEIF inside a LAMBDA with a name of its own (from LET or the Name Manager) add as many cells of the sum range as the range tested has, as they do elsewhere; they added only the first.
+Fixed: Spreadsheet: SUMIF and AVERAGEIF add up every cell again when one of them changes, also where the range tested is itself calculated, as in SUMIF(INDEX(A1:C9,0,1),1,B1), SUMIF(D1#,1,B1) or a defined name; the old sum used to stay.
+Fixed: Spreadsheet: SUMIF and AVERAGEIF with a sum range of one cell from OFFSET, INDIRECT or INDEX add as many cells as the range tested has, as in Excel; they added only the first.
+Fixed: Spreadsheet: a cell given to a LAMBDA with a name of its own (from LET or the Name Manager) is read as a cell, as it is where the LAMBDA is called in place: SUMIF adds the whole sum range from it, COUNTIF takes it, and SUM leaves out a number typed as text.

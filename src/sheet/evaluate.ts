@@ -1013,6 +1013,23 @@ function pickedRef(args: Arg[], r: RefToken): RefToken {
   return isError(one) ? r : one;
 }
 
+/** The one cell an argument reads: written, named, or picked by OFFSET, INDIRECT or INDEX (SUMIF starts its sum range there). */
+function cellPicked(a: Node, host: EvalHost): RefToken | undefined {
+  if (a.t !== 'fn') return refNamed(a, host);
+  // (looked at again only for its place: the cells it reads were told when it was calculated)
+  const quiet = Object.create(host, { madeRef: { value: undefined } }) as EvalHost;
+  const cell = (r: RefToken | CellError | undefined) => (r && !isError(r) && r.kind === 'cell' ? r : undefined);
+  if (a.name === 'OFFSET' || a.name === 'INDIRECT') return cell(refOf(a, quiet));
+  if (a.name !== 'INDEX' || a.args.length < 2) return undefined;
+  const from = evalNode(a.args[0], quiet);
+  if (!isBlock(from) || !from.at) return undefined;
+  const whole = blockRef(from.sheet, from.at.r, from.at.c, from.at.r + from.h - 1, from.at.c + from.w - 1);
+  if (isError(whole)) return undefined;
+  const args = [from, ...a.args.slice(1).map((x) => evalNode(x, quiet))];
+  markEmptySlots(args, new Set(a.args.flatMap((x, i) => (isEmptySlot(x) ? [i] : []))));
+  return cell(pickedRef(args, whole));
+}
+
 function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   // a LAMBDA named by LET
   const local = host.vars?.get(name.toUpperCase());
@@ -1060,7 +1077,7 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added)
     // and SUBTOTAL's cell references, so hidden-row/nested-subtotal skipping and text-skipping apply to one cell too
-    const ref = a.t === 'ref' || RANGE_FIRST.has(name) ? refNamed(a, host) : undefined;
+    const ref = RANGE_FIRST.has(name) && !isBlock(v) ? cellPicked(a, host) : a.t === 'ref' ? a.v : undefined;
     if ((((i === 0 || i === 2) && RANGE_FIRST.has(name)) || (i >= 1 && name === 'SUBTOTAL')) && ref?.kind === 'cell' && !ref.broken && (ref.sheet === undefined || host.hasSheet(ref.sheet)) && !isBlock(v)) {
       return { block: [[v]], h: 1, w: 1, at: { r: ref.a.row, c: ref.a.col }, ...(ref.sheet !== undefined ? { sheet: ref.sheet } : {}) } as Block;
     }
