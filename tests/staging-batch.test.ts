@@ -99,7 +99,7 @@ describe('the workflow', () => {
   it('compares the last commit of the batch with the commit before its first', () => {
     for (const id of ['speed', 'speed-startup']) {
       const j = job('staging-checks.yml', id).join('\n');
-      expect(j).toContain('path: head\n          ref: ${{ needs.batch.outputs.head }}');
+      expect(j).toContain('path: head\n          ref: ${{ needs.batch.outputs.tip }}');
       expect(j).toContain('path: base\n          ref: ${{ needs.batch.outputs.base }}');
     }
   });
@@ -112,8 +112,26 @@ describe('the workflow', () => {
     expect(j.match(/if: contains\(needs\.\*\.result, 'failure'\) \|\| contains\(needs\.\*\.result, 'cancelled'\)/g)).toHaveLength(2);
     // recorded only once a failure has its issue
     expect(j.indexOf('name: staging-checked')).toBeGreaterThan(j.indexOf('staging-batch.mjs report'));
-    // staging itself, also when run by hand or at night (both from main)
+    // staging itself, also when run by hand from another branch
     expect(text('staging-checks.yml')).toContain("ref: ${{ github.event_name == 'pull_request' && github.sha || 'staging' }}");
+  });
+
+  it('never runs staging\'s code in a run on main, whose cache every branch reads', () => {
+    // every other job waits for batch, and runs only when batch ran and said so (or not at all)
+    const batch = job('staging-checks.yml', 'batch').join('\n');
+    expect(batch).toContain("github.event_name != 'schedule' && github.ref != 'refs/heads/main' }}");
+    for (const id of ['speed', 'speed-startup', 'essentials', 'kwin', 'finish']) {
+      const j = job('staging-checks.yml', id).join('\n');
+      expect(j, id).toMatch(/\n? {4}needs: (batch|\[batch, .*\])\n/);
+      expect(j, id).toMatch(/ {4}if: .*needs\.batch\.outputs\.run == 'true'\n/);
+    }
+    // the night's run only starts one on staging, and checks nothing out
+    const nightly = job('staging-checks.yml', 'nightly').join('\n');
+    expect(nightly).toContain("if: github.event_name == 'schedule'");
+    expect(nightly).toMatch(/dispatches" -f ref=staging$/m);
+    expect(nightly).not.toContain('uses:');
+    const ids = [...text('staging-checks.yml').split('\njobs:\n')[1].matchAll(/^ {2}([a-z][\w-]*):$/gm)].map((m) => m[1]);
+    expect(ids).toEqual(['nightly', 'batch', 'speed', 'speed-startup', 'essentials', 'kwin', 'finish']);
   });
 
   it('gives no job the name of a check a pull request into main has', () => {
