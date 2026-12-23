@@ -112,6 +112,8 @@ export const TAG = {
   drawingGroups: 'CHEMILLUSTRATOR_DRAWING_GROUPS',
   /** The group a table is in (or anything else, where something else is stacked among its group's things), as a shape's tag has a shape's. */
   tableGroup: 'CHEMILLUSTRATOR_TABLE_GROUP',
+  /** The numbers of the slide's groups that are one group in PowerPoint too, so what is in none of them there when it is opened again was ungrouped in PowerPoint. */
+  wholeGroups: 'CHEMILLUSTRATOR_WHOLE_GROUPS',
   /** The file is a design (Design mode), not slides: it opens in Design mode again. */
   design: 'CHEMILLUSTRATOR_DESIGN',
   /** A design shape (Design mode): which shape and how it looks, used when it comes back. */
@@ -280,17 +282,24 @@ function selGroup(doc: Doc, sel: Selection): number | undefined {
   return gs.size === 1 ? [...gs][0] : undefined;
 }
 
+/** The group a diagram is in: its frame's (Group gives it to the frame alone), where none of its shapes and connectors is in another; undefined for none. */
+function diagramGroup(g: SlideParts['diagrams'][number]): number | undefined {
+  const grp = g.frame.grp;
+  return [...g.shapes, ...g.connectors].every((x) => x.grp === grp || x.grp === undefined) ? grp : undefined;
+}
+
 /** One group the things of a structure's or scheme's picture are in (drawingGroups). */
-interface DrawingGroup { k: string; id: number; p: number[]; name?: string; apart?: 1; on?: number; all?: 1 }
+interface DrawingGroup { k: string; id: number; p: number[]; name?: string; apart?: 1; on?: number; all?: 1; lone?: 1 }
 
 /**
  * The groups the things of a structure's or scheme's picture are in on the slide: for each, one of its things
  * (`k` its kind, `id` its id here), the group's number, or the numbers of the groups round it, outermost
  * first (`p`), its name, and whether PowerPoint has the group in more than one piece (`split`), with the slide it is on (`on`). With `members`, for a ChemDraw
  * object written as the file had it, whose own data knows nothing of a group on the slide, also whether the whole object is
- * in the group: `all` where all of it is. (One with only a part of it in a group is drawn afresh, its groups with it.)
+ * in the group: `all` where all of it is, with `lone` where it is all there is of the group. (The groups that are all in one element, `lone`, are noted as those in more
+ * than one piece are, so a copy PowerPoint makes of it is not put in the same group.) (One with only a part of it in a group is drawn afresh, its groups with it.)
  */
-function drawingGroups(doc: Doc, sel: Selection, split: ReadonlySet<number>, on: number, members: boolean): DrawingGroup[] {
+function drawingGroups(doc: Doc, sel: Selection, split: ReadonlySet<number>, on: number, members: boolean, lone: ReadonlySet<number>): DrawingGroup[] {
   const out = new Map<string, DrawingGroup>(), held = new Map<string, number>();
   let things = 0;
   const lists: [string, Iterable<number>, Map<number, { grp?: number; grpPath?: number[]; grpName?: string }>][] = [['a', sel.atoms, doc.atoms], ['c', sel.captions, doc.captions], ['r', sel.arrows, doc.arrows], ['s', sel.shapes, doc.shapes]];
@@ -301,11 +310,16 @@ function drawingGroups(doc: Doc, sel: Selection, split: ReadonlySet<number>, on:
       if (x?.grp === undefined) continue;
       const p = x.grpPath && x.grpPath.length > 1 && x.grpPath[0] === x.grp ? x.grpPath : [x.grp];
       const key = p.join(' ');
-      if (!out.has(key)) out.set(key, { k, id, p, ...(x.grpName ? { name: x.grpName } : {}), ...(split.has(x.grp) ? { apart: 1, on } : {}) });
+      if (!out.has(key)) out.set(key, { k, id, p, ...(x.grpName ? { name: x.grpName } : {}), ...(split.has(x.grp) || lone.has(x.grp) ? { apart: 1, on } : {}) });
       held.set(key, (held.get(key) ?? 0) + 1);
     }
   }
-  if (members) for (const [key, e] of out) if (held.get(key) === things) e.all = 1;
+  // (one thing that is a group by itself has no pieces to tell of)
+  if (things === 1) for (const e of out.values()) if (!split.has(e.p[0])) { delete e.apart; delete e.on; }
+  if (members) for (const [key, e] of out) if (held.get(key) === things) {
+    e.all = 1;
+    if (lone.has(e.p[0])) e.lone = 1;
+  }
   return [...out.values()];
 }
 
@@ -1564,9 +1578,9 @@ class Writer {
         ...g.connectors.map((r) => this.connector(path, r, id++, doc.style.lineWidth, site, turnsIn(doc.shapes))),
       ];
       const { id: _, x1: _a, y1: _b, x2: _c, y2: _d, frame: _f, ...look } = g.frame;
-      const tag = this.addTags(path, { [TAG.diagram]: JSON.stringify({ v: 1, s: look }) });
+      const tag = this.addTags(path, { [TAG.diagram]: JSON.stringify({ v: 1, s: look }), ...this.apartTag(g.frame) });
       out.push(groupXml(gid, `Diagram ${gid - 1}`, shapeBox(g.frame), kids.join(''), `<p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst>`));
-    }, () => [...g.shapes.map((x) => paintedRect(doc, { kind: 'shape', ids: [x.id] })), ...g.connectors.map((x) => paintedRect(doc, { kind: 'arrow', ids: [x.id] }))].reduce<Rect>((box, x) => (x ? unionRect(box, x) : box), shapeBox(g.frame)), { holds: g.shapes.map((x) => x.id) }));
+    }, () => [...g.shapes.map((x) => paintedRect(doc, { kind: 'shape', ids: [x.id] })), ...g.connectors.map((x) => paintedRect(doc, { kind: 'arrow', ids: [x.id] }))].reduce<Rect>((box, x) => (x ? unionRect(box, x) : box), shapeBox(g.frame)), { grp: diagramGroup(g), holds: g.shapes.map((x) => x.id) }));
     parts.tables.forEach((tb, k) => job(rank ? rank.of('shape', tb.id) : 4e6 + k, async () => {
       const used: number[] = [];
       out.push(this.table(path, tb, () => { used.push(id); return id++; }, s.layout, styles, phCount, doc));
@@ -1607,9 +1621,15 @@ class Writer {
     const first = out.length, grpOf: (number | undefined)[] = [];
     // (the groups PowerPoint has in more than one piece: with something else stacked among their things, with a
     // placeholder, which PowerPoint can't have in a group, or not written as one)
+    // (and those with a thing in a picture or diagram that also holds something outside the group: PowerPoint can't have it in the group)
+    const mixed = [
+      ...drawings.filter((d) => selGroup(doc, d.sel) === undefined).flatMap((d) => drawingGroups(doc, d.sel, new Set(), 0, false, new Set()).map((x) => x.p[0])),
+      ...parts.diagrams.filter((d) => diagramGroup(d) === undefined).flatMap((d) => [d.frame, ...d.shapes, ...d.connectors].flatMap((x) => (x.grp === undefined ? [] : [x.grp]))),
+    ];
     const pieces = new Map<number, number>();
     for (const j of list) if (j.grp !== undefined) pieces.set(j.grp, (pieces.get(j.grp) ?? 0) + 1);
-    this.splitGroups = new Set([...this.splitGroups, ...brokenGroups(list), ...[...played].filter((g) => (pieces.get(g) ?? 0) > 1)]);
+    this.splitGroups = new Set([...this.splitGroups, ...brokenGroups(list), ...[...played].filter((g) => (pieces.get(g) ?? 0) > 1), ...mixed]);
+    this.loneGroups = new Set([...pieces].filter(([g, n]) => n === 1 && !this.splitGroups.has(g)).map(([g]) => g));
     for (const j of list) {
       const n = out.length;
       await j.run();
@@ -1621,15 +1641,14 @@ class Writer {
     // the animations that are written: their object and trigger were saved
     const saved = (a: Anim) => !!spids.get(targetKey(a.target))?.length && (!a.trigger || spids.get(targetKey(a.trigger))?.[0] !== undefined);
     const animated = new Set((s.anims ?? []).filter(saved).map((a) => targetGroup(doc, a.target)).filter((g) => g !== undefined));
-    const wrapped: string[] = [];
+    const wrapped: string[] = [], whole = new Set<number>();
     let boxes: Map<number, Rect> | undefined;
     for (let k = 0; k < out.length - first;) {
       const g = grpOf[k];
       let e = k + 1;
       while (g !== undefined && e < out.length - first && grpOf[e] === g) e++;
       const box = g !== undefined && e - k > 1 && !animated.has(g) ? (boxes ??= groupBoxes(doc, lostPics)).get(g) : undefined;
-      if (box) wrapped.push(groupXml(id++, groupName(doc, g!) ?? `Group ${id - 2}`, box, out.slice(first + k, first + e).join('')));
-      else pushAll(wrapped, out.slice(first + k, first + e));
+      if (box) { if (!this.splitGroups.has(g!)) whole.add(g!); wrapped.push(groupXml(id++, groupName(doc, g!) ?? `Group ${id - 2}`, box, out.slice(first + k, first + e).join(''))); } else pushAll(wrapped, out.slice(first + k, first + e));
       k = e;
     }
     out.splice(first, out.length - first, ...wrapped);
@@ -1687,7 +1706,7 @@ class Writer {
     }
     const refTag = slideRefsTag(s);
     const stepTag = stepsTag(doc, drawings.map((d) => d.sel));
-    const tags = this.addTags(path, { [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...(s.hf?.footerText !== undefined && !showsFooter(m, s.layout, s.hf) ? { [TAG.slideFooterText]: s.hf.footerText } : {}), ...(s.hf && (s.hf.dateFormat !== undefined || (s.hf.dateFixed !== undefined && !showsDate(m, s.layout, s.hf))) ? { [TAG.slideDate]: JSON.stringify({ ...(s.hf.dateFormat !== undefined ? { dateFormat: s.hf.dateFormat } : {}), ...(s.hf.dateFixed !== undefined ? { dateFixed: s.hf.dateFixed } : {}) }) } : {}), ...part });
+    const tags = this.addTags(path, { [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(whole.size ? { [TAG.wholeGroups]: JSON.stringify([...whole]) } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...(s.hf?.footerText !== undefined && !showsFooter(m, s.layout, s.hf) ? { [TAG.slideFooterText]: s.hf.footerText } : {}), ...(s.hf && (s.hf.dateFormat !== undefined || (s.hf.dateFixed !== undefined && !showsDate(m, s.layout, s.hf))) ? { [TAG.slideDate]: JSON.stringify({ ...(s.hf.dateFormat !== undefined ? { dateFormat: s.hf.dateFormat } : {}), ...(s.hf.dateFixed !== undefined ? { dateFixed: s.hf.dateFixed } : {}) }) } : {}), ...part });
     return `${HEAD}<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}<p:spTree>${GROUP}${out.join('')}</p:spTree><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:cSld>` +
       `<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timing()}` +
       // the slide's creation number, which zooms name it by
@@ -2325,6 +2344,8 @@ class Writer {
 
   /** The groups of the slide being written that are not one group in PowerPoint: something else is stacked among their things. */
   private splitGroups = new Set<number>();
+  /** The groups of the slide being written that all go in one element of it, such as a ChemDraw object of two molecules: PowerPoint has no group of one. */
+  private loneGroups = new Set<number>();
   /** The slide being written, as the tags of a group in more than one piece name it (its own id; 0 for none). */
   private onSlide = 0;
   /** The shapes of the slide being written that something names, or that name something (namedShapes). */
@@ -2355,7 +2376,7 @@ class Writer {
   }
   /** The tag that says which of the slide's groups the things of a structure's or scheme's picture are in; none when they are in no group. */
   private drawingGroupsTag(d: Doc, sel: Selection, members = false): Record<string, string> {
-    const groups = drawingGroups(d, sel, this.splitGroups, this.onSlide, members);
+    const groups = drawingGroups(d, sel, this.splitGroups, this.onSlide, members, this.loneGroups);
     return groups.length ? { [TAG.drawingGroups]: JSON.stringify(groups) } : {};
   }
 
