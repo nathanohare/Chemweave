@@ -127,7 +127,7 @@ function filled(td: Element, cols: Element[]): boolean {
 function fillOf(e: Element): 'dark' | 'pale' | null {
   const old = e.getAttribute('bgcolor')?.trim();
   // (bgcolor's color may be written without its #)
-  const css = (styleDecl(e, 'background-color') ?? styleDecl(e, 'background') ?? (old && /^[0-9a-f]{6}$/i.test(old) ? `#${old}` : old) ?? '').slice(0, 500).replace(/url\([^)]*\)/gi, ' ');
+  const css = (styleDecl(e, 'background-color') ?? styleDecl(e, 'background') ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old) ?? '').slice(0, 500).replace(/url\([^)]*\)/gi, ' ');
   for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/]+/gi)) {
     const c = colorChannels(word);
     if (c) return c[3] === 0 ? null : pale(c) ? 'pale' : 'dark';

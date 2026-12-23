@@ -194,14 +194,25 @@ export function newTextLook(doc: Doc, side: ArrowSide = 'above'): Partial<TextRu
   };
 }
 
+/**
+ * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
+ * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
+ * [Ir(cod)(OMe)]2, or a ring ligand such as Cp. [PtCl4]2- and [Si(cat)3]2- are dianions.
+ */
+function dimerUnit(formula: string): boolean {
+  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(formula)) return true;
+  for (const m of formula.matchAll(/(?:Cl|Br|I(?![a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g)) if (Number(m[1] || 1) <= 2) return true;
+  return false;
+}
+
 /** Which characters of a text are lowered (formulas' digits) and raised (the charge after a complex ion's bracket, the 2− of [SO4]2-). */
 function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
   const sub = new Set(formulaDigits(text)), sup = new Set<number>();
   for (const m of formulaMatches(text)) {
     const n = /\]\d{1,2}$/.exec(m.text)?.[0].length;
     if (!n || !/^[+\-−](?![A-Za-z0-9[(])/.test(text.slice(m.end, m.end + 2))) continue;
-    // (a dash between a dimer and what comes with it, [Rh(cod)Cl]2- BINAP: a ligand's name in the bracket, and more after the dash)
-    if (text[m.end] !== '+' && /[a-z]{2}|\([a-z]/.test(m.text) && /^\s+[^\s(]/.test(text.slice(m.end + 1, m.end + 20))) continue;
+    // (a dash after a metal dimer, [Rh(cod)Cl]2- (R)-BINAP, is no charge)
+    if (text[m.end] !== '+' && dimerUnit(m.text.slice(m.text.lastIndexOf('[')))) continue;
     for (let i = m.end - n + 1; i < m.end; i++) { sub.delete(i); sup.add(i); }
     sup.add(m.end);
   }

@@ -7551,7 +7551,10 @@ export class Editor {
     for (const aid of [b.a1, b.a2]) {
       const a = doc.atoms.get(aid);
       if (point && !a?.multi) continue;
-      if (a && doc.degree(aid) === 0 && !a.label && a.z === 6) doc.removeAtom(aid);
+      if (!a || doc.degree(aid) !== 0 || a.label || a.z !== 6) continue;
+      // (with its charge sign, wherever that was moved to)
+      for (const s of signsOf(doc, new Set([aid]))) doc.removeShape(s);
+      doc.removeAtom(aid);
     }
   }
 

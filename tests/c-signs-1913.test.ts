@@ -66,6 +66,13 @@ describe('the charge of a complex ion over an arrow', () => {
     expect(typed('[Rh(cod)Cl]2- BINAP').shown).toBe('[Rh(cod)Cl]|_2|- BINAP');
     expect(typed('[Rh(cod)Cl]2-BINAP').shown).toBe('[Rh(cod)Cl]|_2|-BINAP');
   });
+  it('and the 2 of a metal dimer is no charge, whatever follows the dash', () => {
+    for (const dimer of ['[Rh(cod)Cl]', '[Rh(COD)Cl]', '[Rh(CO)2Cl]', '[Ir(cod)(OMe)]', '[Cp*RhCl2]', '[RuCl2(p-cymene)]', '[Pd(allyl)Cl]', '[Pd(OAc)2]'])
+      for (const after of [' (R)-BINAP', ' BINAP', ' (5 mol%)', ',', '']) expect(typed(`${dimer}2-${after}`).shown, dimer + after).not.toContain('^');
+  });
+  it('and a dianion with a ligand written in small letters is still raised', () => {
+    for (const ion of ['[PtCl4]', '[Si(cat)3]', '[Pt(CN)4]', '[Zn(OH)4]', '[IrCl6]']) for (const after of ['', ' in MeCN']) expect(typed(`${ion}2-${after}`).shown, ion + after).toContain('^2-');
+  });
 });
 
 describe('a spare charge sign beside another charged atom, deleted', () => {
@@ -112,6 +119,11 @@ describe('a charged atom copied without its sign', () => {
     expect([doc.atoms.size, doc.shapes.size]).toEqual([2, 1]);
     // (and the Eraser)
     doc.edit('Erase', () => (ed as unknown as { erase: (h: { kind: 'atom'; id: number }) => void }).erase({ kind: 'atom', id: n }));
+    expect([doc.atoms.size, doc.shapes.size]).toEqual([1, 0]);
+    // (and a bond of two bare carbons, one charged, which the Eraser takes with both)
+    const bare = doc.edit('a', () => { const p = doc.addAtom(300, 100, 6, { charge: 1 }), q = doc.addAtom(314, 100); freeCharge(doc, p.id, { x1: 380, y1: 60, x2: 384, y2: 64 }); return doc.addBond(p.id, q.id, 1)!.id; }) as number;
+    expect(signs(doc)).toHaveLength(1);
+    doc.edit('Erase', () => (ed as unknown as { erase: (h: { kind: 'bond'; id: number }) => void }).erase({ kind: 'bond', id: bare }));
     expect([doc.atoms.size, doc.shapes.size]).toEqual([1, 0]);
   });
 });
@@ -215,7 +227,7 @@ describe('Page Setup, a custom size that comes back', () => {
 describe('a pasted table with pale text on a dark column', () => {
   const first = (cols: string, cell = '<td style="color:#ffffff">Yield</td>') => parseHtmlTable(`<table><colgroup>${cols}</colgroup><tr>${cell}</tr></table>`)![0][0].runs[0].color;
   it('takes the usual text color, however the column color is written', () => {
-    for (const col of ['style="background:hsl(215, 53%, 25%)"', 'style="background-color:rgba(0,0,0)"', 'bgcolor="1f3864"', 'bgcolor="#1f3864"', 'style="background:midnightblue"']) expect(first(`<col ${col}>`), col).toBeUndefined();
+    for (const col of ['style="background:hsl(215, 53%, 25%)"', 'style="background-color:rgba(0,0,0)"', 'bgcolor="1f3864"', 'bgcolor="000"', 'bgcolor="#1f3864"', 'style="background:midnightblue"']) expect(first(`<col ${col}>`), col).toBeUndefined();
     for (const col of ['style="background:hsl(60, 100%, 95%)"', 'style="background:rgba(0,0,0,0)"', 'style="background:hsla(215, 53%, 25%, 0)"', 'bgcolor="ffffee"']) expect(first(`<col ${col}>`), col).toBe('#ffffff');
   });
   it('and in a cell merged across it, or after a column with a damaged span', () => {
