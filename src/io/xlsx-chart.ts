@@ -593,7 +593,7 @@ function putTitle(on: { title?: string; titleRuns?: TitleRun[] }, t: { title?: s
 const colourIn = (sp: Element | null): string | undefined => {
   // (as RGB, or by its hue, its parts or its name, with its changes: ECMA-376 Part 1, 20.1.2.3.32 srgbClr, .13 hslClr, .30 scrgbClr, .22 prstClr, .33 sysClr; one of the theme's is kept apart, schemeIn)
   const plain = !!sp && !kid(sp, 'gradFill') && !kid(sp, 'pattFill');
-  const fill = !sp || !plain ? null : sp.localName === 'solidFill' ? sp : sp.getElementsByTagNameNS(A_NS, 'solidFill')[0] ?? null;
+  const fill = !sp || !plain ? null : sp.localName === 'solidFill' || sp.localName === 'gs' || sp.localName === 'fgClr' ? sp : sp.getElementsByTagNameNS(A_NS, 'solidFill')[0] ?? null;
   const own = kids(fill)[0], col = own && own.localName !== 'schemeClr' ? drawingColour(own, []) : undefined;
   if (col) return col.toLowerCase();
   const c = sp?.getElementsByTagNameNS(A_NS, 'srgbClr')[0]?.getAttribute('val');
@@ -601,8 +601,9 @@ const colourIn = (sp: Element | null): string | undefined => {
 };
 
 /** A fill's colour of the theme (its schemeClr, with what is done to it: lumMod and the like), as DrawingML text. */
-const schemeIn = (el: Element | null): string | undefined => {
-  const sc = kid(el, 'solidFill', 'schemeClr');
+const schemeIn = (el: Element | null): string | undefined => schemeOf(kid(el, 'solidFill', 'schemeClr'));
+
+const schemeOf = (sc: Element | null): string | undefined => {
   const name = sc?.getAttribute('val');
   if (!sc || !name) return undefined;
   const mods = kids(sc).map((m) => `<a:${m.localName}${m.hasAttribute('val') ? ` val="${xmlAttr(m.getAttribute('val')!)}"` : ''}/>`).join('');
@@ -686,8 +687,12 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     // (the marker's fill colour where it has a fill, as for the series: a theme fill with a border of
     // a set colour is not that border's colour; review of PR #1300)
     const mSp = kid(m, 'spPr');
-    if (!s.color) s.color = kid(mSp, 'solidFill') ? colourIn(kid(mSp, 'solidFill')) : colourIn(mSp);
-    if (!s.color) s.scheme = schemeIn(ln) ?? schemeIn(mSp);
+    // (a gradient's is its first color's, a pattern's its foreground's: 20.1.8.33 gradFill, 20.1.8.47 pattFill)
+    const mFill = kid(mSp, 'solidFill') ?? kid(mSp, 'gradFill', 'gsLst', 'gs') ?? kid(mSp, 'pattFill', 'fgClr');
+    // (the line's own first, also one of the theme's: a marker of another color doesn't recolor its line)
+    const lineScheme = schemeIn(ln);
+    if (!s.color && !lineScheme) s.color = colourIn(mFill ?? mSp);
+    if (!s.color) s.scheme = lineScheme ?? schemeOf(kid(mFill, 'schemeClr')) ?? (mFill ? undefined : schemeIn(kid(mSp, 'ln')));
     if (bool(ser, 'smooth')) s.smooth = true;
   } else if (fillColour && kind !== 'pie') s.color = fillColour;
   else if (kind !== 'pie') s.scheme = schemeIn(sp);

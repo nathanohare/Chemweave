@@ -1740,9 +1740,12 @@ class Reader {
       // (the steps that finish the slide's things, those that had not run: a step that failed part way is not run again)
       if (s) {
         doc.bulk(() => {
+          const cut = !this.stepsBegun.size;
           for (const [step, what, run] of this.finishSteps(doc, tags)) {
             if (this.stepsDone.has(step)) continue;
             if (this.stepsBegun.has(step)) { if (what) lost.push(what); continue; }
+            // (a group whose reading was cut short is not one undone in PowerPoint: with none of the steps begun, the things were not all read)
+            if (step === 'ungrouped' && cut) continue;
             tryRead(what, run);
           }
         });
