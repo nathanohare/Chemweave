@@ -112,7 +112,7 @@ function pressureAfter(rest: string): { mmHg: number; length: number } | null {
   const m = PRESSURE.exec(rest);
   if (!m) {
     // (the other units the Analysis panel reads: "at 10 cm Hg", "at 100 microns", "at 2 inHg"; one it can't take is left to PRESSURE_UNREAD)
-    const at = /^\s*[)\]]?\s*(?:at|@|\/|\((?:\s*at\b)?)\s*/i.exec(rest), other = at && pressureAtStart(rest.slice(at[0].length));
+    const at = /^\s{0,3}[)\]]?\s{0,3}(?:at|@|\/|\((?:\s{0,3}at\b)?)\s{0,3}/i.exec(rest), other = at && pressureAtStart(rest.slice(at[0].length));
     return at && other && !Number.isNaN(other.mmHg) ? { mmHg: other.mmHg, length: at[0].length + other.length } : null;
   }
   const u = m[2].toLowerCase().replace(/\s/g, '');
