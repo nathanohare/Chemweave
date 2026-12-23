@@ -264,6 +264,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
   if (/\d{41}/.test(said)) return { value: null, note: noteText(said) };
   const t = densityText(said);
   // (the text before each match is read only back to the start of its part, so a long text stays quick)
+  let otherUnit = false;
   for (const m of t.matchAll(DENSITY)) {
     const at = m.index ?? 0, end = at + m[0].length;
     if (at > 0 && /[\w.,/+^]/.test(t[at - 1])) continue;
@@ -302,7 +303,9 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     const unit = (m[3] ?? '').toLowerCase().replace(/\s+/g, '');
     // g/L is a gas's unit, but sources also write it for a liquid's g/mL ("1.368 g/L at 242 °C"):
     // which one can't be told, so that value is left to the note ("1.977 g/L at 0 °C; 0.789 g/mL" gives the second)
-    if (/^(?:mg|lb|g\/l$)/.test(unit)) continue;
+    if (/^(?:mg|lb|g\/l$)/.test(unit)) { otherUnit = true; continue; }
+    // (after such a value a number with no unit counts only where it is said to be the liquid's or solid's: "0.0899 g/L; 14.4 times lighter than air")
+    if (otherUnit && !m[3] && !after3 && !/\b(?:liq(?:uid)?|solid)\b/i.test(`${t.slice(Math.max(start, at - 60), at)} ${about.slice(0, 40)}`)) continue;
     const f = /^kg\/(?:cum|m3|m³)$/.test(unit) || after3 === 'kg/m3' ? 1 / 1000 : 1;
     const conv = (s: string) => (f === 1 ? num(s) : Number((num(s) * f).toPrecision(Math.max(2, s.replace(/[-−.\s]/g, '').replace(/^0+/, '').length))));
     const a = conv(m[1]), b = m[2] === undefined ? null : conv(m[2]);

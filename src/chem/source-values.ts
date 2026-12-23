@@ -204,7 +204,7 @@ export function pastConditions(text: string): string {
 /** The word gas or vapor as the state a density is of, not the start of another word ("gas-free", "vapor-tight"). */
 const STATE = /^(?:(?:as|in|for|of|the|an?|cold|dry|relative|saturated) ){0,3}(?:gas(?:eous|es)?|vapou?rs?)(?:[ -]phase| state)?( density| specific gravity)?(?![-\w])/i;
 /** What a gas's density is compared with, at the start of a text. */
-const AGAINST_AIR = /^(?:(?:vs\.?|versus|against|(?:relative|rel\.?|compared|referred|with respect) (?:to|with)) ?(?:(?:dry|atmospheric) )?air\b|(?:taking )?air ?(?:[=:]|equals|as|is)? ?1(?!\d|\.\d)|air ?[)\]]|(?:times )?that of air\b|(?:H2|hydrogen) ?= ?1(?!\d|\.\d))/i;
+const AGAINST_AIR = /^(?:(?:vs\.?|versus|against|(?:relative|rel\.?|compared|referred|with respect) (?:to|with)) ?(?:(?:dry|atmospheric) )?air\b|(?:taking )?air ?(?:[=:]|equals|as|is)? ?1(?:\.0{1,6})?(?!\d|\.\d)|air ?[)\]]|(?:times )?that of air\b|(?:H2|hydrogen) ?= ?1(?:\.0{1,6})?(?!\d|\.\d))/i;
 /** Whether the text after "vapor density" gives something of its own, a number or words ("(air = 1): 3.2", ": approx. 1.6", ": no data"): not only what it was measured at or against. */
 function saysItsOwn(rest: string): boolean {
   // (up to the next part, or the bracket that closes round it; "vapor density, air = 1: 1.6" goes on)
@@ -222,13 +222,23 @@ function gasAside(after: string): number {
   }
   return after.length;
 }
-/** Where the next value starts in the text after a density (", 1.5 (GAS)"): a number that is no temperature or pressure; the text's length where none does. */
+/** Whether a part of a text has a number that is no temperature or pressure, nor the 1 of "air = 1". */
+function hasNumber(part: string): boolean {
+  let s = part.replace(/\b(?:air|H2|hydrogen|water) ?(?:[=:]|equals|as|is)? ?1(?:\.0{1,6})?(?!\d|\.\d)/gi, '').replace(/\bH2\b/gi, '');
+  for (let at = s.search(/\d/); at >= 0; at = s.search(/\d/)) {
+    const c = CONDITION.exec(s.slice(at));
+    if (!c) return true;
+    s = s.slice(at + c[0].length);
+  }
+  return false;
+}
+/** Where the next value starts in the text after a density (", 1.5 (GAS)", ", density of the vapor 1.6 (air = 1)"): the first part with a number of its own; the text's length where none has. */
 function nextValue(after: string): number {
-  for (const m of after.matchAll(/[,;] ?(?:[a-z]{1,12}:? ){0,2}(?=\d)/gi)) if (!CONDITION.test(after.slice(m.index + m[0].length, m.index + m[0].length + 60))) return m.index;
-  return after.length;
+  const cuts = [...after.matchAll(/[,;](?!\d{3}(?!\d))/g)].map((m) => m.index);
+  return cuts.find((at, i) => hasNumber(after.slice(at + 1, cuts[i + 1] ?? after.length))) ?? after.length;
 }
 /** A gas's or vapor's tag further on in a density's own text: "(cold gas)", "(relative gas density)", "(air = 1)", "/Gas/". */
-const GAS_TAGGED = /\( ?(?:[a-z]+ ){0,2}(?:gas(?:eous|es)?|vapou?rs?) ?(?:[),]|at\b|@)|\b(?:gas|vapou?r) (?:density|phase) ?(?=$|[,;.)\]])|\bair ?= ?1(?!\d|\.\d)|\b(?:vs\.?|relative to|compared (?:to|with)) ?air\b|\/ ?(?:gas(?:eous)?|vapou?r) ?\//i;
+const GAS_TAGGED = /\( ?(?:[a-z]+ ){0,2}(?:gas(?:eous|es)?|vapou?rs?) ?(?:[),]|at\b|@)|\b(?:gas|vapou?r) (?:density|phase) ?(?=$|[,;.)\]])|\bair ?= ?1(?:\.0{1,6})?(?!\d|\.\d)|\b(?:vs\.?|relative to|compared (?:to|with)) ?air\b|\/ ?(?:gas(?:eous)?|vapou?r) ?\//i;
 /** Whether what follows a density says straight away that it is a gas's or vapor's: "0.637, 20 C, GAS", "1.25 (20 °C) (gas)", "1.59, 20 °C, vs. air". */
 function gasFollows(after: string): boolean {
   // (a range's second number first)
@@ -237,8 +247,6 @@ function gasFollows(after: string): boolean {
   const m = STATE.exec(s);
   if (!m) return false;
   const rest = s.slice(m[0].length);
-  // (a liquefied gas is a liquid)
-  if (/^[ ,(]*(?:liquefied|liquid)/i.test(rest)) return false;
   if (/^ ?[:=]? ?$|^ ?[,.;()[\]{}'"*†‡²³]|^ ?\/(?: |$|[,.;)])/.test(rest)) return true;
   // ("vapor 25 °C", "GAS 760 mm Hg": its own conditions)
   const own = pastConditions(rest);
@@ -246,15 +254,15 @@ function gasFollows(after: string): boolean {
 }
 /** The words before a value, from its own clause: from the last comma, sentence or value on, or the one before that where only conditions stand between ("Gas density, 20 °C: 1.2"). */
 function labelBefore(before: string): string {
-  const parts = before.slice(-160).split(/[,;]|\.\s+(?=[A-Z])/);
+  const parts = before.slice(-160).split(/[,;]|\.\s+(?=[A-Z])|\b(?:gas|vapou?r|pressure)\.\s+(?=\d|$)/i);
   let label = parts.pop() ?? '';
   while (parts.length && /^[ :=<>~≈≤≥]*$/.test(pastConditions(label)) && label.trim()) label = `${parts.pop()},${label}`;
   return label;
 }
 /** A gas or vapor named before a value as what it is of: "Vapor density:", "Gas-phase density:", "Gas: 1.2", "RVD: 2.5"; not "vapor pressure", "gas oil" or "evaporates". */
 const GAS_LABEL = /\b(?:gas(?:eous|es)?|vapou?rs?|vap\.)(?![\w]|-(?!phase)| ?(?:pressure|chromatogra|oil|evolution|constant|pycnomet|cylinder))|\bR?VD ?[:=]/i;
-/** Air named before a value as what it is compared with: "Density relative to air:", "Relative density (Air):"; not "density in air". */
-const AIR_LABEL = /(?:\bto|\bthan|\bvs\.?|\bagainst|[([]) ?air\b/i;
+/** Air named before a value as what it is compared with: "Density relative to air:", "Relative density (Air):", "Density, air = 1:"; not "density in air" or "(air-dried)". */
+const AIR_LABEL = /(?:\bto|\bthan|\bvs\.?|\bagainst) ?air\b|[([] ?air ?[)\]:]|\bair ?=/i;
 
 /**
  * Whether a density is a gas's or a vapor's, from the text before it and after it in its clause: named
@@ -266,10 +274,14 @@ const AIR_LABEL = /(?:\bto|\bthan|\bvs\.?|\bagainst|[([]) ?air\b/i;
  */
 export function isGasDensity(before: string, after: string): boolean {
   const label = labelBefore(oneSpace(before.slice(-200)));
-  if ((GAS_LABEL.test(label) || AIR_LABEL.test(label)) && !/liquid|liquefied|solid/i.test(label)) return true;
+  // (a label that says liquid or solid settles it: "Density of liquid at -34 °C: 1.56 g/mL, of gas at 0 °C: 3.2 g/L")
+  if (/\bliq(?:uid|uefied)?\b|\bsolid\b/i.test(label)) return false;
+  if (GAS_LABEL.test(label) || AIR_LABEL.test(label)) return true;
   // (what counts stands close to the number: a long text is not gone through)
   const near = oneSpace(after.slice(0, 400)).replace(REMARK_TAGS, '');
   const own = near.slice(0, Math.min(gasAside(near), nextValue(near)));
+  // (a liquefied gas is a liquid)
+  if (/\b(?:gas|vapou?r)[ ,(]{1,3}(?:liquefied|liquid)\b/i.test(own)) return false;
   return gasFollows(own) || GAS_TAGGED.test(own);
 }
 
