@@ -396,7 +396,7 @@ function gatherGroups(jobs: SlideJob[]): void {
     const next = [...jobs.slice(0, from), ...below, ...mine, ...above, ...jobs.slice(to)], left = brokenGroups(next);
     // (not where that takes another group apart)
     if (left.size >= broken.size) continue;
-    jobs.splice(0, jobs.length, ...next);
+    next.forEach((j, k) => { jobs[k] = j; });
     broken = left;
   }
 }
