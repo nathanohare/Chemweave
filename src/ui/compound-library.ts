@@ -151,10 +151,13 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
   return { lib: added.length || filled ? { ...lib, compounds } : lib, added, known, addedFrom };
 }
 
-/** The compounds an earlier version kept as one unit of a polymer (CH3–[CH2CH2]n–CH3 as butane): those drawn with brackets that aren't labeled with a count, and not marked as polymers. */
+/** The compounds an earlier version kept as one unit of a polymer (CH3–[CH2CH2]n–CH3 as butane): those drawn with brackets that aren't labeled with a count, or imported from a file with a repeat unit (holdsRepeatUnit), and not marked as polymers. */
 export function polymersToMark(lib: LibraryData): LibCompound[] {
-  return lib.compounds.filter((c) => !c.unit && c.drawing?.shapes?.some((s) => s.kind === 'bracket' && !!s.repeat && repeatCount(s.repeat) === null));
+  return lib.compounds.filter((c) => !c.unit && (holdsRepeatUnit(c.molfile) || c.drawing?.shapes?.some((s) => s.kind === 'bracket' && !!s.repeat && repeatCount(s.repeat) === null)));
 }
+
+/** Whether a molfile has a repeat unit (an SRU S-group), which an earlier version may have left out of the drawing it kept. */
+export const holdsRepeatUnit = (molfile: string): boolean => /^M {2}(?:STY[ \dA-Z]{0,80}|V30 \d{1,6} )SRU\b/m.test(molfile);
 
 /** One SD file record for a compound: its structure, with its number, names and notes as data items. */
 export function compoundSdf(c: LibCompound): string {

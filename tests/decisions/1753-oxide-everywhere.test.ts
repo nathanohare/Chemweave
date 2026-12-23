@@ -37,6 +37,9 @@ describe('decision: O2- typed on the line', () => {
   });
   it('has its charge raised by Raise Charge Digits', () => {
     expect(chargeDigitEdits('O2-', () => false).map((e) => [e.start, e.pos])).toEqual([[1, 'sup'], [2, 'sup']]);
+    // (typed with an en dash for its minus too, but not in a range of formulas)
+    expect(chargeDigitEdits('O2–', () => false).map((e) => [e.start, e.pos])).toEqual([[1, 'sup'], [2, 'sup']]);
+    expect(chargeDigitEdits('O2–N2', () => false)).toEqual([]);
     // (with its 2 lowered by hand it is superoxide, and stays so)
     const run = (text: string, look: object) => ({ text, ...look });
     const raised = (runs: { text: string }[]) => formatWhole({ runs } as never, { kind: 'charges' }, {}, 10).runs.map((r) => `${r.sup ? '^' : r.sub ? '_' : ''}${r.text}`).join('');

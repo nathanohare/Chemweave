@@ -148,6 +148,18 @@ describe('decision: a polymer in the Compound Library and in files', () => {
     const twice = await polymerOf(chain([null, null, null, 'O', null, null], [[1, 4, '2'], [2, 3, 'm']]));
     expect(twice?.unit).toBe('*CO*');
     expect(twice?.smiles.match(/Sg:n:\d+,\d+:n:ht/g)).toHaveLength(2);
+    // (an ion typed beside its unit is once in each copy, as a drawn one is)
+    const ion = chain([null, null, null, null, null, null], [[1, 4, '2'], [2, 3, 'm']]);
+    ion.edit('t', () => {
+      for (const a of ion.atoms.values()) ion.updateAtom(a.id, { grp: 1 });
+      ion.updateAtom([...ion.atoms.keys()][3], { z: 7, charge: 1 });
+      ion.addCaption({ x: 300 + 2.3 * 12.47, y: 104, runs: [{ text: 'Cl' }, { text: '−', script: 'super' }], grp: 1 } as never);
+    });
+    const salt = await polymerOf(ion);
+    expect(salt?.unit.split('.').sort()).toEqual(['*C[NH2+]*', '[Cl-]']);
+    expect(salt?.smiles.match(/\[Cl-\]/g)).toHaveLength(2);
+    // (each chloride is in one copy's group: two of C, N and Cl)
+    expect(salt?.smiles.match(/Sg:n:\d+,\d+,\d+:n:ht/g)).toHaveLength(2);
     // (deuterium in the unit is in every unit)
     const d = chain([null, null, null, null], [[1, 2, 'n']]);
     d.edit('d', () => { const c = [...d.atoms.values()][1], at = d.addAtom(c.x, c.y + 10, 1, { isotope: 2 }); d.addBond(c.id, at.id, 1); });
@@ -200,6 +212,11 @@ describe('decision: a polymer in the Compound Library and in files', () => {
     expect(window_.polymersToMark(lib)).toEqual([]);
     const old = window_.addStructures(emptyLibrary(), [{ ...butane, drawing }], '').lib;
     expect(window_.polymersToMark(old).map((c) => c.smiles)).toEqual(['CCCC']);
+    // (one from another program's SD file, whose brackets were left out of the drawing: its record has the repeat unit)
+    for (const line of ['M  STY  1   1 SRU', 'M  STY  2   1 SUP   2 SRU', 'M  V30 1 SRU 1 ATOMS=(2 2 3) LABEL=n']) {
+      const sd = window_.addStructures(emptyLibrary(), [{ ...butane, molfile: `\n\n\n${line}\nM  END`, drawing: chain([null, null, null, null], []).contents() }], '').lib;
+      expect(window_.polymersToMark(sd).map((c) => c.smiles), line).toEqual(['CCCC']);
+    }
     const counted = window_.addStructures(emptyLibrary(), [{ ...butane, drawing: chain([null, null, null, null], [[1, 2, '3']]).contents() }], '').lib;
     expect(window_.polymersToMark(counted)).toEqual([]);
   });

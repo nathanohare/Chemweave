@@ -9745,22 +9745,27 @@ const polymersTried = new Map<string, number>();
 /** Marks the polymers an earlier version kept in the library as one unit with its ends (polymersToMark), so a search for butane doesn't find CH3–[CH2CH2]n–CH3. */
 async function markOldPolymers(): Promise<void> {
   const lib = await useLibrary();
-  const { polymersToMark } = await import('./ui/compound-library');
+  const { holdsRepeatUnit, polymersToMark } = await import('./ui/compound-library');
   const old = polymersToMark(lib.now).filter((c) => polymersTried.get(c.id) !== c.modified);
   if (!old.length) return;
   // (asked before the engine has loaded, this waits for it; one that can't load rejects)
   if (!chem.ready) await chem.canonical('C');
-  const marked = new Map<string, StructureIn>();
+  const marked = new Map<string, StructureIn>(), redrawn = new Set<string>();
   for (const c of old) {
-    const d = structureDoc(c.drawing!, ACS_1996);
-    const [s] = await structuresFor(d, [{ atoms: [...d.atoms.keys()] }]);
+    const d = c.drawing && structureDoc(c.drawing, ACS_1996);
+    let s: StructureIn | null | undefined = d && (await structuresFor(d, [{ atoms: [...d.atoms.keys()] }]))[0];
+    // (one from another program's SD file, whose brackets the drawing kept doesn't have: read from the file's record again, drawn with them)
+    if (!s?.unit && holdsRepeatUnit(c.molfile)) {
+      [s] = await compoundHost.fromMolfiles([c.molfile], []);
+      if (s?.unit) redrawn.add(c.id);
+    }
     // (one with no unit to be had isn't tried again each time the library opens, unless it is changed)
     if (s?.unit) marked.set(c.id, s); else polymersTried.set(c.id, c.modified);
   }
   // (dated just after the entry it marks, so notes written on another computer since aren't taken for older)
   // (only one still as it was read: not one edited, or marked, meanwhile)
   const was = new Map(old.map((c) => [c.id, c.smiles]));
-  if (marked.size) lib.change((l) => ({ ...l, compounds: l.compounds.map((c) => { const s = marked.get(c.id); return s && c.smiles === was.get(c.id) ? { ...c, smiles: s.smiles, unit: s.unit, parts: s.parts, formula: '', mw: 0, modified: c.modified + 1 } : c; }) }));
+  if (marked.size) lib.change((l) => ({ ...l, compounds: l.compounds.map((c) => { const s = marked.get(c.id); return s && c.smiles === was.get(c.id) ? { ...c, smiles: s.smiles, unit: s.unit, parts: s.parts, ...(redrawn.has(c.id) ? { drawing: s.drawing } : {}), formula: '', mw: 0, modified: c.modified + 1 } : c; }) }));
 }
 
 // ---------------------------------------------------------------- Chemistry > Look Up > Knowledge Base

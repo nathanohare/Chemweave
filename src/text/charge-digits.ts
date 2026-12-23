@@ -54,7 +54,7 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
   const unsure: string[] = [];
   chargeNote.text = '';
   const raise = (i: number) => { if (!isUp(i)) out.push({ start: i, end: i + 1, pos: 'sup' }); };
-  for (const m of text.matchAll(/(\d+)([+\-−])(?![A-Za-z0-9])/g)) {
+  for (const m of text.matchAll(/(\d+)([+\-−–])(?![A-Za-z0-9])/g)) {
     const at = m.index!, digits = m[1];
     const sign = at + digits.length;
     if (sign < from || sign >= to) continue;

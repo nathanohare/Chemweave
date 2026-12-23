@@ -8,7 +8,7 @@ import type { Vec } from '../geom';
 import { minOf } from '../io/min-max';
 import { flagOwners as flagOwnersOf } from './chiral-flag';
 import { toMolfile } from './molfile';
-import { expandNumbered, groupsRound, repeatGroups, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, type TypedAtoms } from './polymer';
+import { expandNumbered, groupsRound, repeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup } from './polymer';
 import type { PlacedSpecies } from './species';
 
 /** What the chemistry engine is asked for a polymer: its molfile, and each repeat unit's and the end groups'. */
@@ -71,28 +71,30 @@ export function polymerForm(doc: Doc, atoms: readonly number[], species: readonl
   const left = x ? x.left : groups.filter((g) => g.count !== 1 && g.inner.some((id) => mine.has(id)));
   if (left.some((g) => g.count !== null)) return null;
   const d = x?.doc ?? doc, ids = x?.ids ?? [...atoms];
-  const typed = speciesDrawnOut<PlacedSpecies & { from?: Vec }>(species, x);
+  const typed = speciesDrawnOut<PlacedSpecies & { from?: Vec; made?: MadeFor }>(species, x);
   const drawnAs = originals(x);
   // (a polymer inside a counted group is there once in each copy, each a repeat group of its own)
   const all = left.flatMap((group) => {
     const set = new Set(group.inner), round = (x?.drawn ?? []).filter((u) => u.group !== group && group.inner.every((id) => u.group.inner.includes(id)));
+    // (which copy an atom, or a text box's ion, is in: the unit of each group round this one it was made for)
+    const copyOf = (made: MadeFor) => made.filter(([u]) => round.some((r) => r.group === u)).map(([u, k]) => `${u.label.id}.${k}`).join();
     const copies = new Map<string, Set<number>>();
     for (const id of ids) {
       const at = drawnAs(id);
       if (!set.has(at.id)) continue;
-      const key = at.from.filter(([u]) => round.some((r) => r.group === u)).map(([u, k]) => `${u.label.id}.${k}`).join();
+      const key = copyOf(at.from);
       const copy = copies.get(key);
       if (copy) copy.add(id); else copies.set(key, new Set([id]));
     }
-    return [...copies.values()].map((inside) => ({ group, inside }));
+    return [...copies].map(([key, inside]) => ({ group, inside, holds: (s: Vec & { from?: Vec; made?: MadeFor }) => copyOf(s.made ?? []) === key && groupsRound(left, s.from ?? s).includes(group) }));
   });
   const flags = owners ?? flagOwnersOf(doc);
   const ex = toMolfile(d, ids, '', { species: typed, enhanced: true, flagOwners: flags });
-  const typedIn = typedGroups(left, ex.typed ?? []);
+  const typedIn = all.map(({ holds }) => new Set((ex.typed ?? []).filter(holds).flatMap((t) => t.atoms)));
   const numbers = new Map<string, number>();
   // (every atom of an abbreviation in the brackets repeats, not only the one it is joined by: all six of Ph's)
   const sets = ex.owners.map((id, k) => {
-    const at = all.flatMap(({ group, inside }, i) => (inside.has(id) || typedIn.get(group)!.has(k) ? [i] : []));
+    const at = all.flatMap(({ inside }, i) => (inside.has(id) || typedIn[i].has(k) ? [i] : []));
     if (!at.length) return 0;
     const key = at.join();
     if (!numbers.has(key)) numbers.set(key, numbers.size + 1);
@@ -103,18 +105,18 @@ export function polymerForm(doc: Doc, atoms: readonly number[], species: readonl
   return {
     molblock: ex.molblock, sets,
     groups: all.map(({ group }, i) => ({ label: group.text, sets: [...numbers].filter(([key]) => key.split(',').includes(String(i))).map(([, n]) => n) })),
-    units: all.map(({ group, inside }) => cutMolfile(d, inside, typed.filter((s) => groupsRound(left, s.from ?? s).includes(group)), flags)),
+    units: all.map(({ inside, holds }) => cutMolfile(d, inside, typed.filter(holds), flags)),
     ends: outside.size ? cutMolfile(d, outside, typed.filter((s) => !groupsRound(left, s.from ?? s).length), flags) : '',
   };
 }
 
 /** The drawn atom each atom of a structure drawn out stands for (itself, or the one a copy was made from), and the units it was copied for. */
-function originals(x: RepeatExpansion | null): (id: number) => { id: number; from: [RepeatGroup, number][] } {
+function originals(x: RepeatExpansion | null): (id: number) => { id: number; from: MadeFor } {
   const made = new Map<number, { id: number; group: RepeatGroup; unit: number }>();
   for (const d of x?.drawn ?? []) d.units.forEach((u, unit) => { if (unit) for (const [id, copy] of u) made.set(copy, { id, group: d.group, unit }); });
   return (id) => {
     let at = id;
-    const from: [RepeatGroup, number][] = [];
+    const from: MadeFor = [];
     // (a copy of a copy, where one group is inside another: bounded by how many there are)
     for (let k = 0; k <= made.size; k++) {
       const m = made.get(at);
@@ -124,13 +126,6 @@ function originals(x: RepeatExpansion | null): (id: number) => { id: number; fro
     }
     return { id: at, from };
   };
-}
-
-/** For each group, the molfile atoms of the text boxes inside its brackets. */
-function typedGroups(left: readonly RepeatGroup[], typed: readonly TypedAtoms[]): Map<RepeatGroup, Set<number>> {
-  const out = new Map(left.map((g) => [g, new Set<number>()]));
-  for (const t of typed) for (const g of groupsRound(left, t)) for (const k of t.atoms) out.get(g)!.add(k);
-  return out;
 }
 
 /** The molfile of the atoms on one side of the brackets, with a * in place of the atom each bond crossing them goes to. `flags`: each whole structure's chiral flag (flagOwners), which every piece of it keeps. */
