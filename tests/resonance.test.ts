@@ -395,7 +395,7 @@ describe('practice', () => {
     const { doc, r } = start(), flows = arrowsBetween(r.frame, r.list[0], r.list[1])!;
     expect(hintFor(r, flows)).toMatch(/^Move a lone pair on oxygen into the (O–C|C–O) bond/);
     const n = doc.arrows.size;
-    expect(drawHint(doc, flows, plainMeasure)).toHaveLength(2);
+    expect(drawHint(doc, flows, plainMeasure).arrows).toHaveLength(2);
     expect(doc.arrows.size).toBe(n + 2);
   });
 });

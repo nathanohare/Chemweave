@@ -59,7 +59,7 @@ import { SheetData } from './sheet-data-ui';
 import { pickBlock } from '../sheet/block-pick';
 import { tableNames } from '../sheet/query-sheet';
 import { nameProblem } from '../sheet/names';
-import { cellMarks } from '../sheet/print-marks';
+import { cellMarks, type SparkLimitsKept } from '../sheet/print-marks';
 import { blockHasStructure, fillOnSpill, spillText, structureOnSpill, type SpillHit } from '../sheet/spill-guard';
 import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
@@ -942,7 +942,7 @@ export class SheetMode {
     const a = v.sheet.styleAt(v.sel.active.r, v.sel.active.c) ?? {};
     // File > Print > Paper Size
     const paper = name.startsWith('sheet-paper-') ? name.slice('sheet-paper-'.length) : '';
-    if (paper && paper in SHEET_PAPERS) { this.page.set('Paper Size', { paper: paper as PaperName }); return true; }
+    if (paper && paper in SHEET_PAPERS) { this.page.set('Paper Size', { paper: paper as PaperName, paperOwn: undefined }); return true; }
     // while typing in a cell, Bold, Italic and Underline are for the selected text (issue #503)
     const typing = name === 'cell-bold' ? 'bold' : name === 'cell-italic' ? 'italic' : name === 'cell-underline' ? 'underline' : name === 'cell-strike' ? 'strike' : null;
     if (typing && v.styleTyping(typing)) { this.showRibbonState(); return true; }
@@ -1249,7 +1249,7 @@ export class SheetMode {
       if (!cell?.input || !canHoldRuns(cell.input)) continue;
       const text = typedText(cell.input);
       const looks = looksOf(text, runsOf(cell));
-      const edits = chargeDigitEdits(text, (i) => looks[i]?.pos === 'sup');
+      const edits = chargeDigitEdits(text, (i) => looks[i]?.pos === 'sup', 0, text.length, (i) => looks[i]?.pos === 'sub');
       if (chargeNote.text) notes.push(chargeNote.text);
       if (!edits.length) continue;
       for (const e of edits) for (let i = e.start; i < e.end; i++) looks[i] = { ...looks[i], pos: 'sup' };
@@ -2183,7 +2183,8 @@ export class SheetMode {
 
   /** Is this a cell a structure made elsewhere can't be put into (pasted, inserted or read from a name)? Says why when so. */
   private refusesStructure(s: Sheet, r: number, c: number): boolean {
-    if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return true; }
+    // (a structure already there can be replaced, as by Draw Structure)
+    if (!s.cell(r, c)?.structure && inPropertyRows(s, r, c)) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return true; }
     return this.refusesInSpill(s, r, c);
   }
 
@@ -2199,7 +2200,9 @@ export class SheetMode {
     const calculated = !cell?.structure && !!s.defAt(r, c);
     if (this.refusesInSpill(s, r, c)) return null;
     if (!cell?.structure && (cell?.input || calculated)) {
-      this.host.flash(`${cellName(r, c)} holds ${calculated ? 'a calculated value' : 'text or a number'}: press Delete first to draw a structure there.`, 6000);
+      // (Delete does nothing to a value its column works out, and brings one back where something is typed over it)
+      this.host.flash(calculated || inPropertyRows(s, r, c) ? `${cellName(r, c)} holds ${calculated ? 'a calculated value' : 'text or a number'}, and its column calculates a property: put structures in the column of structures.`
+        : `${cellName(r, c)} holds text or a number: press Delete first to draw a structure there.`, 6000);
       return null;
     }
     return { r, c };
@@ -2222,7 +2225,10 @@ export class SheetMode {
       // record it was read from, one that couldn't be drawn included)
       const was = s.cell(r, c)?.structure;
       if (!(was && was === cell?.structure && structurePrint(contents) === structurePrint(was.contents))) {
+        // (an array can have spilled into the cell while the drawing window was open: the drawing is kept, and what it stops is said)
+        const spill = isBlankDrawing(contents) ? null : s.spillAt(r, c), stops = !!spill && !spill.blocked && (spill.row !== r || spill.col !== c);
         wb.edit(cell?.structure ? 'Change Structure' : 'Draw Structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
+        if (stops) this.host.flash(`The structure in ${cellName(r, c)} is in the way of the array from ${cellName(spill.row, spill.col)}, which now shows #SPILL!. Undo, or move the structure to another cell.`, 9000);
       }
       v.selectCell(r, c);
       v.focus();
@@ -2337,7 +2343,7 @@ export class SheetMode {
     const head = s.values.get(keyOf(0, c));
     const inColumn = r > 0 && typeof head === 'string' && /^structures?$/i.test(head.trim()) && !(/\s/.test(text) && !/[a-z]{3}/i.test(text));
     if (!inColumn && !smilesCandidate(text)) return;
-    if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) return;
+    if (inPropertyRows(s, r, c)) return;
     const res = await this.host.toStructure(text, wb.drawingStyle, !inColumn);
     // still the same text in the same cell (nothing typed over it meanwhile)
     if ('error' in res || (() => { const v = s.values.get(keyOf(r, c)); return typeof v !== 'string' || clipboardChemistryText(v) !== text; })() || s.cell(r, c)?.structure) return;
@@ -2358,7 +2364,7 @@ export class SheetMode {
       if (skip(r)) continue;
       for (let c = R.c1; c <= Math.min(R.c2, s.lastCol); c++) {
         const cell = s.cell(r, c);
-        if (cell?.structure || !cell?.input || (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow)) continue;
+        if (cell?.structure || !cell?.input || inPropertyRows(s, r, c)) continue;
         if (!smilesCandidate(cell.input)) continue;
         // (only the first 500 are drawn: the others stay as text)
         if (texts.length >= PASTED_SMILES_MAX) { more = true; break scan; }
@@ -2879,7 +2885,7 @@ export class SheetMode {
   }
 
   /** One cell for an HTML table: its look as the <td>'s attributes, and what it shows (a structure as a picture, for printing). */
-  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number }): { attrs: string; body: string; look?: string } {
+  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number; limits?: SparkLimitsKept }): { attrs: string; body: string; look?: string } {
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const picture = (): string | null => {
       const st = pictures ? s.cell(r, c)?.structure : undefined;
@@ -2927,7 +2933,7 @@ export class SheetMode {
     if (color) css.push(`color:${color}`);
     if (fill) css.push(`background:${fill}`);
     // a data bar, an icon or a sparkline, as a picture behind the text (printing: the grid draws them itself)
-    const marks = fit ? cellMarks(s, r, c, fit.w, fit.h) : '';
+    const marks = fit ? cellMarks(s, r, c, fit.w, fit.h, fit.limits) : '';
     if (marks) css.push(`background-image:url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${n2(fit!.w)}" height="${n2(fit!.h)}">${marks}</svg>`)}")`, 'background-repeat:no-repeat', 'background-position:0 0');
     if (st?.align && /^(left|center|right|justify)$/.test(st.align)) css.push(`text-align:${st.align}`);
     for (const side of ['top', 'right', 'bottom', 'left'] as const) {
@@ -3006,6 +3012,7 @@ export class SheetMode {
   private printDeps(): SheetPrintDeps {
     // (the sizes of the sheet showing now: its pages are made later, when another may be)
     const at = this.view.sizesNow(), wb = this.book, sheet = this.view.sheet;
+    const limits: SparkLimitsKept = new Map();
     return {
       rowHeight: at.row,
       textWidth: (r, c) => this.view.asSheet(sheet ? wb!.sheets.indexOf(sheet) : -1, () => this.view.runningWidth(r, c)),
@@ -3013,7 +3020,7 @@ export class SheetMode {
         const m = sh.mergeAt(r, c);
         const w = m ? Array.from({ length: m.c2 - m.c1 + 1 }, (_, i) => at.col(m.c1 + i)).reduce((a, b) => a + b, 0) : at.col(c);
         const h = m ? Array.from({ length: m.r2 - m.r1 + 1 }, (_, i) => at.row(m.r1 + i)).reduce((a, b) => a + b, 0) : at.row(r);
-        return this.cellHtml(sh, r, c, true, { w, h, ...(part === undefined ? {} : { part }) });
+        return this.cellHtml(sh, r, c, true, { w, h, limits, ...(part === undefined ? {} : { part }) });
       },
     };
   }
@@ -3918,6 +3925,12 @@ export class SheetMode {
     box.append(table);
     return box;
   }
+}
+
+/** Is a cell in the rows a property column works out (from its first to the last row of data, as Draw Structure has it)? */
+function inPropertyRows(s: Sheet, r: number, c: number): boolean {
+  const d = s.colDefs.get(c);
+  return !!d && r >= d.firstRow && r <= s.lastDataRow;
 }
 
 /** The formula a property column gives a row (for the panel). */

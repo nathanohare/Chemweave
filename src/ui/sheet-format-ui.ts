@@ -249,10 +249,10 @@ export class SheetFormatting {
     this.add(ruleOf(got, l, ranges), 'Highlight Cells', ranges);
   }
 
-  /** What is wrong with a rule's formula, when it can't be read. */
-  private problem(rule: CfRule): string | null {
+  /** What is wrong with a rule's formula, when it can't be read (`change`: a rule there already is being changed). */
+  private problem(rule: CfRule, change = false): string | null {
     const p = rule.kind === 'formula' ? this.sheet.wb.formulaProblem(rule.formula) : null;
-    return p === null ? null : `The rule wasn't made: its formula can't be read (${p}).`;
+    return p === null ? null : `The rule wasn't ${change ? 'changed' : 'made'}: its formula can't be read (${p}).`;
   }
 
   private async topBottom(bottom: boolean, percent: boolean): Promise<void> {
@@ -324,10 +324,12 @@ export class SheetFormatting {
       { name: 'color', label: 'Text color', type: 'color', value: l?.color ?? '#9c0006' },
       { name: 'nocolor', label: 'No text color', type: 'checkbox', value: String(!!l && !l.color) },
       ...fontFields(l),
+      ...(l?.fileLook || l?.fileFill ? [{ name: 'more', label: 'Keep other formatting from the Excel file', type: 'checkbox' as const, value: 'true' }] : []),
     ];
-    // (what an Excel file's look sets besides these stays with the rule)
-    const kept = start && 'look' in start ? start.look.fileLook : undefined;
-    const lookOf = (g: Record<string, string>): CfLook => ({ ...(kept ? { fileLook: kept } : {}), ...(g.nofill === 'true' ? {} : { fill: g.fill }), ...(g.nocolor === 'true' ? {} : { color: g.color }), ...fontLook(g) });
+    // (what an Excel file's look sets besides these stays with the rule, unless it is taken off)
+    const { fileLook, fileFill } = (start && 'look' in start ? start.look : {}) as CfLook;
+    const fillOf = (g: Record<string, string>) => (g.nofill === 'true' ? undefined : g.fill);
+    const lookOf = (g: Record<string, string>): CfLook => ({ ...(g.more !== 'false' ? { ...(fileLook ? { fileLook } : {}), ...(fileFill && fileFill.fill === fillOf(g) ? { fileFill } : {}) } : {}), ...(g.nofill === 'true' ? {} : { fill: g.fill }), ...(g.nocolor === 'true' ? {} : { color: g.color }), ...fontLook(g) });
     const opOptions = [
       { value: 'gt', label: 'greater than' }, { value: 'ge', label: 'greater than or equal to' }, { value: 'lt', label: 'less than' },
       { value: 'le', label: 'less than or equal to' }, { value: 'eq', label: 'equal to' }, { value: 'ne', label: 'not equal to' },
@@ -415,7 +417,7 @@ export class SheetFormatting {
         ] }, ...lookFields(a?.look)];
         build = (g) => {
           const [side, more] = g.which.split(' ');
-          return { kind: 'average', ...(side === 'below' ? { below: true } : {}), ...(more === 'equal' ? { equal: true } : more ? { stdDev: Number(more) } : {}), look: lookOf(g) };
+          return { kind: 'average', ...(side === 'below' ? { below: true } : {}), ...(more === 'equal' ? { equal: true } : more ? { stdDev: Number(more), ...(a?.equal && a.stdDev === Number(more) ? { equal: true } : {}) } : {}), look: lookOf(g) };
         };
         break;
       }
@@ -452,7 +454,7 @@ export class SheetFormatting {
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
     const rule = build(got, ranges);
-    const bad = this.problem(rule);
+    const bad = this.problem(rule, !!existing);
     if (bad) { this.host.flash(bad, 6000); return; }
     const stop = got.stop === 'true';
     this.host.edit(existing ? 'Change Rule' : 'New Rule', (s) => {

@@ -6,6 +6,7 @@
 
 import { Doc } from '../model';
 import { repeatGroups } from '../chem/polymer';
+import { soundLengths } from './far-places';
 import type { FMol, FScene } from './chem-formats';
 
 /** A repeat group as a Ketcher or Marvin file lists it: its atoms (-1 for one the file hasn't got) and its count or label. */
@@ -125,7 +126,7 @@ export function placeRepeatUnits(scene: FScene): FScene {
 
 /** The scene's middle bond length. */
 function usualBond(scene: FScene): number {
-  const ls = scene.mols.flatMap((m) => m.bonds.map((b) => Math.hypot(m.atoms[b.a].x - m.atoms[b.b].x, m.atoms[b.a].y - m.atoms[b.b].y))).filter((l) => l > 1e-6).sort((p, q) => p - q);
+  const ls = soundLengths(scene.mols.flatMap((m) => m.bonds.map((b) => Math.hypot(m.atoms[b.a].x - m.atoms[b.b].x, m.atoms[b.a].y - m.atoms[b.b].y))).filter((l) => l > 1e-6));
   return ls[ls.length >> 1] || scene.unit || 1;
 }
 

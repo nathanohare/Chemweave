@@ -3,10 +3,10 @@
 // template (so a chelate's donors both bond to the metal); anything else is laid out by the
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
-import { labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from './label-own-marks';
+import { labelIsotopeAtom, labelMarksGoTo, typedAnion, withLabelCharge } from './label-own-marks';
 import { labelCharge } from '../label-charge';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
-import { isMetalAtom, joinValence, labelChargeOnRing, otherIsMetal, outsideValence } from '../model';
+import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, acidSite, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, maxValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, readingBonds, diatomicOrder, labelGraph, labelJoinAt, labelOverValent, laterAtom, nameStandsForGroup, parseSmiles, readAsWritten, unreadIon, type MiniGraph } from './labels';
@@ -131,7 +131,7 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null
   if (given) return miniSmiles(drawnComplex(g, a.label, ext) ?? given);
   // (a − beside the label written in where a later atom or a boron takes it, the O of CH2CO2 or the B of BF3, as
   // the molfile writer has it: the label's written hydrogens, which say so, aren't in the drawn-out group)
-  if (a.charge !== -1) return miniSmiles(g);
+  if (a.charge !== -1) return miniSmiles(typedAnion(g, a.label, ext));
   const charged = withLabelCharge(g, a.label, -1, ext), at = charged.atoms.findIndex((x, i) => x.charge !== g.atoms[i].charge);
   return miniSmiles(at >= 0 && ([5, 13].includes(g.atoms[at].z) || (at > 0 && !!g.atoms[0].hCount)) ? { ...charged, bonds: g.bonds } : g);
 }
@@ -155,6 +155,7 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   const alone = aloneOf(doc, a);
   if (alone) return miniSmiles(alone);
   if (a.label && !a.group && unreadIon(a.label, (doc.adj.get(a.id) ?? []).every((id) => outsideValence(doc.bonds.get(id)!)) ? 0 : deg, a.charge)) return null;
+  if (oxideFromLater(doc, a)) return null;
   const b = deg === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
   // (N2 on a double bond, a diazo group: the one label whose double bond changes what it is)
   const double = !!b && joinValence(b) === 2 && a.label?.trim() === 'N2';
@@ -848,6 +849,9 @@ const VALENCE: Record<number, number> = { 5: 3, 6: 4, 7: 3, 13: 3, 14: 4, 15: 3,
 /** The further numbers of bonds a heavier head atom makes: a sulfoxide's or sulfone's S (4, 6), a phosphine oxide's P (5). */
 const HIGHER_VALENCES: Record<number, readonly number[]> = { 15: [5], 16: [4, 6], 33: [5], 34: [4, 6], 51: [5] };
 
+/** Whether an oxide's arrow attached to no letter leaves a label from an atom but its first, where drawing it out would put it (oxideStart). */
+const oxideFromLater = (doc: Doc, a: Atom): boolean => (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === a.id && !b.beginAttach && isOxideBond(doc, b) && oxideStart(doc, b) > 0; });
+
 /**
  * SMILES for a label with two or more bonds that stands for one atom with groups on it (PPh2 on
  * a metal and a ring, SiMe2 in a bridge, NMe2, the PdCl2 between two phosphines): all its bonds
@@ -862,6 +866,8 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   // (nor N2 or O2, whose two atoms have a bond each or give a metal each a pair, nor a group with a bond at each
   // end, CH2CH2 or CONH: its atoms don't all go round one; labelBridge)
   if (!a.group && (diatomicOrder(a.label) || labelBridge(doc, a))) return null;
+  // (nor one an oxide's arrow leaves from an atom but its first, the N of Me2NCH2: oxideStart)
+  if (oxideFromLater(doc, a)) return null;
   const smi = labelSmiles(a, deg);
   // (nor one drawn as more than one molecule, a side-on ligand left free beside its metal (cod): its
   // free atoms would be placed on the head, review)

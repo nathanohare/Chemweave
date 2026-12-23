@@ -23,7 +23,7 @@ import { SeveralSheets, evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUN
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
-import { DefinedName, resolveName } from './names';
+import { DefinedName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry, percentToEdit } from './values';
 import { unitEntry, formatUnit, numberWithUnit } from './units';
@@ -1014,16 +1014,30 @@ export class Sheet {
       if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
     }
     const text = input.startsWith('=') ? normalizeFormula(input, this.wb.nameCase()) : input;
-    const typed = readTyped(text);
-    if (typed.format && !this.styleAt(row, col)?.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: typed.format });
-    this.setCell(row, col, { input: text || undefined, style, link: old?.link });
+    this.setCell(row, col, { input: text || undefined, style: this.typedLook(row, col, text, style), link: old?.link });
   }
+
+  /** The look `style` of a cell with the number format its typing suggests (12.5% a percentage, 2026-12-22 a date), where it has none of its own. */
+  private typedLook(row: number, col: number, text: string, style: CellStyle | undefined): CellStyle | undefined {
+    // (only text with a digit, or a formula, can suggest one: words are not read here)
+    if (text[0] !== '=' && !/\d/.test(text)) return style;
+    const { format } = readTyped(text);
+    if (!format || this.styleAt(row, col)?.numFmt) return style;
+    // (a pasted column of dates shares one look, rather than each cell having a copy)
+    const base = style ?? this.baseStyle(row, col), last = this.lastTypedLook;
+    if (last && last.base === base && last.format === format) return last.look;
+    const look = patchStyleWith(base, { numFmt: format });
+    this.lastTypedLook = { base, format, look };
+    return look;
+  }
+  private lastTypedLook: { base: CellStyle | undefined; format: string; look: CellStyle | undefined } | null = null;
 
   /**
    * Text from another program put in a cell (by Paste Special too) is read as typing is: kept as
    * text in a cell formatted as Text, and a number with a unit converted to the unit the cell
-   * shows (from its column or row too) or kept as text when it can't be (unitEntry). Returns what
-   * the cell is to hold, and its look `style` with the format that suggests.
+   * shows (from its column or row too) or kept as text when it can't be (unitEntry); a date, a
+   * time, a percentage or a number with a unit shows as one. Returns what the cell is to hold,
+   * and its look `style` with the format that suggests.
    */
   foreignEntry(row: number, col: number, input: string, style: CellStyle | undefined): { input: string; style: CellStyle | undefined } {
     if (!input) return { input, style };
@@ -1033,9 +1047,12 @@ export class Sheet {
       style = patchStyleWith(style ?? this.baseStyle(row, col), { wrap: true });
     }
     if (asText) return { input: input.startsWith("'") ? input : `'${input}`, style };
-    if (!UNIT_START.test(input)) return { input, style };
-    const unit = this.unitEntryAt(row, col, input);
-    return { input: unit.input, style: unit.numFmt ? patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt }) : style };
+    if (UNIT_START.test(input)) {
+      const unit = this.unitEntryAt(row, col, input);
+      input = unit.input;
+      if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
+    }
+    return { input, style: this.typedLook(row, col, input, style) };
   }
 
   /** The heading searches of the edit in progress, by column (`headerUnit`; large pastes ask once per column, not once per cell). */
@@ -1163,9 +1180,8 @@ export class Sheet {
 
   /**
    * Change some formatting of every cell in a range, empty ones too (whole columns change the
-   * column's formatting). A block of more than SMALL_BLOCK cells keeps its empty cells' formatting
-   * as one (a RangeStyle), as do whole rows any such block crosses; whole rows otherwise change the
-   * cells in use, and empty ones only for what shows without content.
+   * column's formatting, whole rows the rows'). A block of more than SMALL_BLOCK cells keeps its empty
+   * cells' formatting as one (a RangeStyle), as do whole rows any such block crosses.
    */
   patchStyle(r: Range, patch: Partial<CellStyle>): void {
     const wholeCols = r.r1 === 0 && r.r2 >= MAX_ROWS - 1, wholeRows = r.c1 === 0 && r.c2 >= MAX_COLS - 1;
@@ -1190,14 +1206,14 @@ export class Sheet {
     if (!small) this.layRange(r, (st) => patchStyleWith(st, patch), wholeCols || wholeRows);
     const used = small ? r : this.clip(r);
     if (!used) return;
-    const whole = wholeCols || wholeRows;
     const apply = (row: number, col: number) => {
       const c = this.cell(row, col);
-      if (!c && !small && !(whole && ('fill' in patch || 'borders' in patch)) && !this.defAt(row, col)) return;
+      // (an empty cell shows its block's, row's or column's formatting, changed above)
+      if (!c && !small && !this.defAt(row, col)) return;
       this.setCell(row, col, { ...c, style: this.ownStyle(row, col, patchStyleWith(this.baseStyle(row, col), patch)) });
     };
     const area = (used.r2 - used.r1 + 1) * (used.c2 - used.c1 + 1);
-    if (!small && !(whole && ('fill' in patch || 'borders' in patch)) && area > 4 * (this.cells.size + this.colDefs.size) + 1000) {
+    if (!small && area > 4 * (this.cells.size + this.colDefs.size) + 1000) {
       // a wide block of a sparse sheet: only the places that hold a cell or a property column are visited, not every one
       const cols = new Set<number>();
       for (const c of this.colDefs.keys()) if (c >= used.c1 && c <= used.c2) cols.add(c);
@@ -1709,7 +1725,10 @@ export class Sheet {
     const one = (row: number, col: number) => {
       const sides = sidesAt(row, col);
       if (!Object.keys(sides).length) return;
-      this.setCell(row, col, { ...this.cell(row, col), style: this.ownStyle(row, col, withSides(this.baseStyle(row, col), sides)) });
+      const c = this.cell(row, col), base = this.baseStyle(row, col), next = withSides(base, sides);
+      // (an empty cell whose row, column or block shows these borders already needs no formatting of its own)
+      if (!c && !small && sameStyle(next, base) && !this.defAt(row, col)) return;
+      this.setCell(row, col, { ...c, style: this.ownStyle(row, col, next) });
     };
     if (!small && !wholeCols && !wholeRows) {
       for (const k of this.keysIn(r)) one(rowOf(k), colOf(k));
@@ -1783,9 +1802,12 @@ export class Sheet {
         const was = this.cells.get(corner), home = was ? was.style : this.emptyStyle(r.r1, r.c1), link = was?.link;
         const own = this.cells.get(first)!.style;
         const style = own?.numFmt && !home?.numFmt ? { ...home, numFmt: own.numFmt } : home;
+        const note = this.noteAt(r.r1, r.c1);
         this.moveCells({ r1: rowOf(first), c1: colOf(first), r2: rowOf(first), c2: colOf(first) }, this, { row: r.r1, col: r.c1 }, false);
-        const c = this.cells.get(corner);
-        if (c) this.setCell(r.r1, r.c1, { ...c, style, ...(link && !c.link ? { link } : {}) });
+          // (the corner's own note stays, unless the value brings one)
+          if (note && !this.noteAt(r.r1, r.c1)) this.setNote(r.r1, r.c1, note);
+          const c = this.cells.get(corner);
+          if (c) this.setCell(r.r1, r.c1, { ...c, style, ...(link && !c.link ? { link } : {}) });
         this.setCell(rowOf(first), colOf(first), { ...this.cells.get(first), style: own });
       }
     }
@@ -1956,7 +1978,13 @@ export class Sheet {
    * with `keepLines` they show the row's or column's again (a report put in afresh).
    */
   clear(r: Range, what: 'contents' | 'formats' | 'all' | 'notes' = 'contents', keepLines = false, skip?: (row: number) => boolean): void {
-    if (what === 'all' || what === 'notes') for (const k of [...this.notes.keys()]) if (inRange(r, rowOf(k), colOf(k)) && !skip?.(rowOf(k))) this.put('notes', this.notes, k, undefined);
+    if ((what === 'all' || what === 'notes') && this.notes.size) {
+      // (the cells of a small block, or the notes of a sheet with few: one cell pasted over thousands clears each in turn)
+      const small = (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1) <= this.notes.size, at: number[] = [];
+      if (small) { for (let row = r.r1; row <= r.r2; row++) for (let col = r.c1; col <= r.c2; col++) if (this.notes.has(keyOf(row, col))) at.push(keyOf(row, col)); }
+      else for (const k of this.notes.keys()) if (inRange(r, rowOf(k), colOf(k))) at.push(k);
+      for (const k of at) if (!skip?.(rowOf(k))) this.put('notes', this.notes, k, undefined);
+    }
     if (what === 'notes') return;
     // (a property column that goes: what it works out in the rows left as they are becomes the cells' own)
     const kept: { row: number; col: number; input: string }[] = [];
@@ -2123,6 +2151,9 @@ export class Sheet {
   /** Put a block of copied cells at a place, moving formulas by the distance (Excel's paste). */
   paste(at: { row: number; col: number }, block: CellBlock, what: 'all' | 'values' | 'formats' = 'all'): Range {
     const target: Range = { r1: at.row, c1: at.col, r2: at.row + block.rows - 1, c2: at.col + block.cols - 1 };
+    // (the copied cells' notes take the place of the ones there, and a cell copied without one leaves none, as in Excel;
+    // text from another program has no notes to give)
+    if (what === 'all' && !block.foreign && (block.origin || block.moved)) this.clear(target, 'notes');
     // the copied cells' formatting takes the place of what was kept for the empty cells there
     if (what !== 'values') this.cutLayer(target);
     if (what !== 'values') {
@@ -2505,7 +2536,7 @@ export class Sheet {
 
   /**
    * Would inserting `count` rows or columns at `at` push a cell that holds something (typing, a
-   * structure, a link or a note) off the end of the sheet? Excel refuses such an insert ("To
+   * structure, a link, a note or a sparkline) off the end of the sheet? Excel refuses such an insert ("To
    * prevent possible loss of data, Excel cannot shift nonblank cells off of the worksheet"): the
    * caller asks first. Cells with only a look are not counted, as Excel drops those.
    */
@@ -2513,6 +2544,7 @@ export class Sheet {
     const first = Math.max(at, (axis === 'row' ? MAX_ROWS : MAX_COLS) - count);
     const pos = (k: number) => (axis === 'row' ? rowOf(k) : colOf(k));
     for (const k of this.notes.keys()) if (pos(k) >= first) return true;
+    if (this.sparklines.some((g) => g.items.some((it) => (axis === 'row' ? it.row : it.col) >= first))) return true;
     for (const [k, c] of this.cells) if (pos(k) >= first && (c.input || c.structure || c.link || c.compound || c.rich)) return true;
     return false;
   }
@@ -2926,8 +2958,9 @@ export class Sheet {
     const blocks = keyed.map(({ line }) => {
       const cells: (Cell | undefined)[] = [];
       const notes: (CellNote | undefined)[] = [];
-      for (let j = 0; j < width; j++) { const [row, col] = at(line, j); cells.push(this.cell(row, col)); notes.push(this.noteAt(row, col)); }
-      return { line, cells, notes };
+      const looks: (CellStyle | undefined)[] = [];
+      for (let j = 0; j < width; j++) { const [row, col] = at(line, j); cells.push(this.cell(row, col)); looks.push(this.cell(row, col) ? undefined : this.emptyStyle(row, col)); notes.push(this.noteAt(row, col)); }
+      return { line, cells, looks, notes };
     });
     // rows (or columns) hidden by a filter or by hand stay hidden as they move
     const isHidden = (line: number) => (across ? this.hiddenCols.has(line) : this.hiddenRows.has(line));
@@ -2942,14 +2975,16 @@ export class Sheet {
         for (let j = 0; j < width; j++) { const [row, col] = at(line, j); if (this.cell(row, col)) this.setCell(row, col, undefined); if (this.noteAt(row, col)) this.setNote(row, col, undefined); }
       }
     }
-    blocks.forEach(({ line: from, cells, notes }, i) => {
+    blocks.forEach(({ line: from, cells, looks, notes }, i) => {
       if (stays(i)) return;
       const to = dest[i];
       if (hidden[i] !== isHidden(to)) { if (across) this.setColHidden(to, hidden[i]); else this.setRowHidden(to, hidden[i]); }
       cells.forEach((c, j) => {
         const [row, col] = at(to, j);
         const input = c?.input?.startsWith('=') ? shiftFormula(c.input, across ? 0 : to - from, across ? to - from : 0) : c?.input;
-        this.setCell(row, col, c ? { ...c, input } : undefined);
+        // (an empty cell of a row filled whole takes that look with it)
+        const look = looks[j];
+        this.setCell(row, col, c ? { ...c, input } : look && !sameStyle(look, this.emptyStyle(row, col)) ? { style: look } : undefined);
         // notes move with their rows, as in Excel
         this.setNote(row, col, notes[j]);
       });
@@ -3071,6 +3106,8 @@ export class Sheet {
           }
           if (v === null || isError(v)) return op === '<>' && v === null ? want !== '' : false;
           if (typeof want === 'number' && typeof v !== 'number') return op === '<>';
+          // (and text sorts only among text, as in COUNTIF and Advanced Filter: 500 is not less than "m", nor TRUE greater)
+          if (typeof want === 'string' && typeof v !== 'string' && op !== '=' && op !== '<>') return false;
           const c = compareValues(v, want);
           switch (op) {
             case '<': return c < 0;
@@ -3719,7 +3756,28 @@ export class Workbook {
 
   /** The names that apply (a deleted sheet's own names are gone with it). */
   liveNames(): DefinedName[] {
-    return this.names.filter((n) => !n.sheet || this.sheets.includes(n.sheet));
+    const live = new Set(this.sheets);
+    return this.names.filter((n) => !n.sheet || live.has(n.sheet));
+  }
+
+  /** The live names by sheet (undefined: the workbook's) and lower-case name, and the lists they were made from (each replaced when it changes, never added to). */
+  private namesBySheet: { names: DefinedName[]; sheets: Sheet[]; by: Map<Sheet | undefined, Map<string, DefinedName>> } | null = null;
+
+  /** The live name a formula on `home` means, as resolveName finds it, without looking through every name. */
+  private nameFor(name: string, home: Sheet | undefined): DefinedName | undefined {
+    if (!this.names.length) return undefined;
+    let at = this.namesBySheet;
+    if (!at || at.names !== this.names || at.sheets !== this.sheets) {
+      at = this.namesBySheet = { names: this.names, sheets: this.sheets, by: new Map() };
+      for (const n of this.liveNames()) {
+        let on = at.by.get(n.sheet);
+        if (!on) at.by.set(n.sheet, (on = new Map()));
+        const low = n.name.toLowerCase();
+        if (!on.has(low)) on.set(low, n);
+      }
+    }
+    const low = name.toLowerCase();
+    return (home && at.by.get(home)?.get(low)) ?? at.by.get(undefined)?.get(low);
   }
 
   addSheet(name = this.newSheetName(), at = this.sheets.length): Sheet {
@@ -3787,7 +3845,7 @@ export class Workbook {
           for (const r of p.ranges) for (let row = r.r1; row <= r.r2; row++) {
             // (the column's own cells that moved took their formulas with them)
             if (!s.defAt(row, col) || (s === src && inRange(mv.from, row, col))) continue;
-            s.setCell(row, col, { ...s.cell(row, col), input: followIn(shiftFormula(d.formula, row - d.firstRow, 0), p.follows, mv) });
+            s.setCell(row, col, { ...s.cell(row, col), input: followIn(d.formula, p.follows, mv, 0, row - d.firstRow) });
           }
         }
       }
@@ -3975,10 +4033,9 @@ export class Workbook {
   }
 
   private nameReference(name: string, home: Sheet): RefToken | undefined {
-    const names = this.liveNames();
     // A chain of aliases can visit at most this many names before repeating one.
-    for (let depth = 0; depth < names.length; depth++) {
-      const d = resolveName(names, name, home);
+    for (let depth = 0; depth < this.names.length; depth++) {
+      const d = this.nameFor(name, home);
       if (!d) return undefined;
       const tree = this.parse(d.formula);
       if (isError(tree)) return undefined;
@@ -4004,7 +4061,7 @@ export class Workbook {
         const low = t.v.toLowerCase();
         if (seen.has(low)) continue;
         seen.add(low);
-        const n = resolveName(this.liveNames(), low, home);
+        const n = this.nameFor(low, home);
         if (n && n.formula !== text) refs = [...refs, ...this.refsIn(n.formula, home)];
       }
     }
@@ -5026,7 +5083,7 @@ export class Workbook {
       formulaAt: (f, home, row, col) => this.formulaAt(s, f, home, row, col),
       sheetNamed: (name) => this.sheetNamed(name),
       formulaArg: (f, home, row = home.row, col = home.col) => this.formulaArgAt(s, f, home, row, col),
-      nameFormula: (name) => resolveName(this.liveNames(), name, s)?.formula,
+      nameFormula: (name) => this.nameFor(name, s)?.formula,
     };
   }
 
@@ -5293,6 +5350,8 @@ export class Workbook {
         const s = sheetOf(sheet);
         if (!s) return [[ERR.ref()]];
         const r2 = Math.min(r.r2, s.lastRow), c2 = Math.min(r.c2, s.lastCol);
+        // (past the cells in use: nothing to read, or to keep)
+        if (r2 < r.r1 || c2 < r.c1) return [[null]];
         const R: Range = { r1: r.r1, c1: r.c1, r2, c2 };
         const kept = this.blocks.get(s, R);
         if (kept) { this.observeChemistry(kept.failure); return kept.rows; }
@@ -5303,7 +5362,7 @@ export class Workbook {
           out.push(line);
         }
         if (this.blocks.worthKeeping(s, R) && this.onlyTyped(s, R)) this.blocks.keep(s, R, out);
-        return out.length ? out : [[null]];
+        return out;
       },
       hasSheet: (name) => !!this.sheetNamed(name),
       spansSheets: (name) => this.sheetsSpanned(name).length > 0,
@@ -5351,7 +5410,7 @@ export class Workbook {
         return /(?:^|[^A-Za-z0-9_.])(?:SUBTOTAL|AGGREGATE)\s*\(/i.test(f.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, ''));
       },
       name: (nm) => {
-        const d = resolveName(this.liveNames(), nm, home);
+        const d = this.nameFor(nm, home);
         if (!d) return undefined;
         if (this.namesBusy.has(d)) { this.nameLoops++; return ERR.ref(`The name ${d.name} refers to itself`); }
         // (a name used many times in one formula, or by names it uses, is worked out once for it: names that use the

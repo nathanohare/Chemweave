@@ -49,6 +49,8 @@ export interface MLabel extends Face {
   ink: Ink[];
   margin: number;
   color: RGB;
+  /** Where bonds touch and stop at a charge typed in the label (its glyph is one of the label's), as MCharge.sign. */
+  sign?: MCharge['sign'];
 }
 
 export interface MCharge extends Face {
@@ -395,7 +397,9 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const canon = spec ? spec.tokens.map((t) => t.text + (t.count > 1 ? t.count : '')).join('') + (spec.hCount ? 'H' + (spec.hCount > 1 ? spec.hCount : '') : '') : shown;
     const head = spec?.tokens[0]?.text ?? '';
     label = { shown, canon, attach: ELEMENT.test(head) ? head : '', glyphs, boxes, ink, margin: m, color, ...face };
-    if (lay.charge !== undefined) charge = { value: a.charge, glyph: { ...lay.runs[lay.charge] }, color, ...face, ...(info.charge ? { sign: { hit: info.charge.hit.map(rel), cut: info.charge.cut.map(rel) } } : {}) };
+    const sign = info.charge && { hit: info.charge.hit.map(rel), cut: info.charge.cut.map(rel) };
+    if (lay.charge !== undefined) charge = { value: a.charge, glyph: { ...lay.runs[lay.charge] }, color, ...face, ...(sign ? { sign } : {}) };
+    else if (sign) label.sign = sign;
   } else if (a.charge) {
     // a charge beside a bare carbon, placed as the renderer places it
     const c = carbonCharge(doc, a), away = Math.hypot(c.at.x - a.x, c.at.y - a.y) || 1;

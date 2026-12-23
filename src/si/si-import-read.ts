@@ -13,9 +13,10 @@
 // says what went wrong in plain words.
 
 import { writeMarkup, type Run, type VAlign } from './markup';
-import { docxProblem, errName, isWordPackage, parseXml, pdfSpans, readingPdf, shownPage, unzipDocx } from './ms-read';
+import { docxProblem, errName, isWordPackage, lockedDoc, parseXml, pdfSpans, readingPdf, shownPage, unzipDocx } from './ms-read';
 import type { Span } from './ms-parse';
 import { cfbStreams } from '../io/cfb';
+import { passwordKind } from '../io/ooxml';
 import { WORD_MAX_COLS } from '../table';
 import { isAlnum, isLower, median, rx, search, match, strip, rstrip, lstrip, sub } from './py';
 import { pushAll } from '../io/min-max';
@@ -71,7 +72,8 @@ const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
  * digit or bracket and right before a capital letter (inside a formula, "C¹³CH5O2") keeps its
  * look as superscript digits, one character for each digit, so the formula readers can tell a
  * mass number from a count ("C¹³CH5O2" from "C13CH5O2"). Only the neighboring runs' last and
- * first characters are looked at. A nucleus after a space ("¹H NMR") and what people see
+ * first characters are looked at. A charge of two or more after a formula ("C10H16N2²⁺") keeps its
+ * superscript number in the same way, so it isn't read as part of the last count. A nucleus after a space ("¹H NMR") and what people see
  * (paraMarkup) are as they were.
  */
 function matchingText(runs: Run[]): string {
@@ -80,7 +82,8 @@ function matchingText(runs: Run[]): string {
     const r = runs[i], t = r.text;
     const mass = r.valign === 'super' && t.length <= 3 && /^\d+$/.test(t) && i > 0 && i + 1 < runs.length
       && /[A-Za-z0-9)\]]$/.test(runs[i - 1].text) && /^[A-Z]/.test(runs[i + 1].text);
-    out += mass ? t.replace(/\d/g, (d) => SUPER_DIGITS[Number(d)]) : t;
+    const charge = r.valign === 'super' && /^[2-9][+\-−–⁺⁻]$/.test(t) && i > 0 && r.valign !== runs[i - 1].valign && /[A-Za-z0-9)]$/.test(runs[i - 1].text);
+    out += mass || charge ? t.replace(/\d/g, (d) => SUPER_DIGITS[Number(d)]) : t;
   }
   return out;
 }
@@ -159,7 +162,7 @@ export async function readSiFile(name: string, bytes: Uint8Array, progress: Prog
   if (suffix === '.docx' || (suffix === '.doc' && isWordPackage(bytes))) return readSiDocxSteps(name, bytes, progress);
   if (suffix === '.pdf') return readSiPdf(name, bytes, progress);
   const res = newResult(name, suffix.replace(/^\./, ''));
-  res.error = `“${name}” is not a Word (.docx) or PDF file. Older Word files (.doc) can be saved as .docx from Word (File ▸ Save As).`;
+  res.error = suffix === '.doc' && passwordKind(bytes) ? lockedDoc(name) : `“${name}” is not a Word (.docx) or PDF file. Older Word files (.doc) can be saved as .docx from Word (File ▸ Save As).`;
   return res;
 }
 

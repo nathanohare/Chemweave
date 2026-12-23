@@ -947,7 +947,12 @@ export interface LabelBond {
   wide?: number;
   /** Where the sign of a charged atom at the far end is, from this atom: this atom's charge keeps off it. */
   sign?: Rect[];
+  /** What is drawn past the far end, from this atom, which this atom's charge keeps off: the far atom's other bonds (half as wide as `half`), and the letters there. */
+  beyond?: { bonds: { from: Vec; to: Vec; half: number }[]; letters: Rect[] };
 }
+
+/** Whether an atom shows a charge in its label: its own, or one typed at the end of its label (O-, CO2-, NMe3+). */
+const showsSign = (a: Atom): boolean => (!!a.charge && !a.hideCharge) || (!a.attach && !a.multi && /[+\-−]$/.test(a.label ?? ''));
 
 /**
  * Where charges go in labels (Settings ▸ Structure Drawing), app settings not saved with drawings.
@@ -958,21 +963,40 @@ export interface LabelBond {
 export const chargePrefs: { clear: boolean; outside: boolean } = { clear: false, outside: false };
 
 /** Where the sign of an atom's charge is, from the atom, before it gives way to a neighbor's; null when its label shows none. */
-function signOf(doc: Doc, n: Atom): Rect[] | null {
-  if (n.hideCharge || n.attach || n.multi) return null;
-  const measure: Measure = (t, z) => arialWidth(t, z);
-  const spec = labelSpec(n.z, n.label, n.charge, n.isotope, doc.valenceSum(n.id), doc.degree(n.id), true, !!n.showCarbon);
-  if (!spec) return null;
-  Object.assign(spec, labelLook(n));
-  const lay = layoutLabel(spec, labelBonds(doc, n, false), doc.style.labelSize * (n.s ?? 1), measure, n.just);
-  const r = lay.charge === undefined ? null : lay.runs[lay.charge];
-  return r && chargeInk(r.text, r.dx, r.dy, r.size, measure);
+function signOf(n: Atom, lay: LabelLayout | null): Rect[] | null {
+  if (n.attach || n.multi || !lay) return null;
+  const r = lay.runs[lay.charge ?? lay.typedCharge ?? -1];
+  return r ? chargeInk(r.text, r.dx, r.dy, r.size, (t, z) => arialWidth(t, z)) : null;
+}
+
+/** An atom's label as it is laid out by itself, for what a neighbor's charge keeps off; null when it shows none. */
+function plainLayout(doc: Doc, n: Atom): LabelLayout | null {
+  if (n.bare && !n.label && doc.degree(n.id) === 0) return null;
+  const spec = labelSpec(n.z, n.label, n.charge, n.isotope, doc.valenceSum(n.id), doc.degree(n.id), !n.hideCharge, !!n.showCarbon);
+  return spec && layoutLabel(Object.assign(spec, labelLook(n)), labelBonds(doc, n, false), doc.style.labelSize * (n.s ?? 1), (t, z) => arialWidth(t, z), n.just);
+}
+
+/** The letters of a label, without its charge, from the atom `a`. */
+const lettersFrom = (n: Atom, lay: LabelLayout | null, a: Atom): Rect[] => (n.attach || n.multi ? [] : (lay?.boxes ?? []).filter((_, i) => i !== (lay!.charge ?? lay!.typedCharge)))
+  .map((r) => ({ x1: r.x1 + n.x - a.x, y1: r.y1 + n.y - a.y, x2: r.x2 + n.x - a.x, y2: r.y2 + n.y - a.y }));
+
+/** What is drawn past a neighbor `n` of `a` (LabelBond.beyond); of one with more than 12 bonds, only its own letters. */
+function beyondOf(doc: Doc, a: Atom, n: Atom, own: LabelLayout | null, gap: number): NonNullable<LabelBond['beyond']> {
+  const out: NonNullable<LabelBond['beyond']> = { bonds: [], letters: lettersFrom(n, own, a) };
+  if (doc.degree(n.id) > 12) return out;
+  for (const bid of doc.adj.get(n.id) ?? []) {
+    const b = doc.bonds.get(bid), o = b && doc.atoms.get(b.a1 === n.id ? b.a2 : b.a1);
+    if (!b || !o || o.id === a.id) continue;
+    out.bonds.push({ from: { x: n.x - a.x, y: n.y - a.y }, to: { x: o.x - a.x, y: o.y - a.y }, half: Math.max(bondEndHalf(doc.style, b, n.id), bondEndHalf(doc.style, b, o.id)) + (b.order >= 1.5 ? gap : 0) });
+    if (!doc.bondBetween(o.id, a.id)) for (const r of lettersFrom(o, plainLayout(doc, o), a)) out.letters.push(r);
+  }
+  return out;
 }
 
 /** The bonds round an atom, for laying out its label. */
 export function labelBonds(doc: Doc, a: Atom, signs = true): LabelBond[] {
   const out: LabelBond[] = [];
-  const k = a.s ?? 1;
+  const k = a.s ?? 1, shown = showsSign(a);
   const gap = doubleBondGap(doc.style) * k;
   for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid);
@@ -984,14 +1008,16 @@ export function labelBonds(doc: Doc, a: Atom, signs = true): LabelBond[] {
     const far = !!n.label || n.z !== 6 || !!n.showCarbon || !!n.isotope;
     const half = bondEndHalf(doc.style, b, a.id), wide = Math.max(0, half - (doc.style.lineWidth * k) / 2);
     out.push({ x: (n.x - a.x) / l, y: (n.y - a.y) / l, len: l, spread: half + (b.order >= 1.5 ? gap : 0), far, ...(wide > 0 ? { wide } : {}) });
-    const lines = a.charge && !a.hideCharge ? lineOffsets(doc, b, a, gap) : undefined;
+    const lines = shown ? lineOffsets(doc, b, a, gap) : undefined;
     if (lines) out[out.length - 1].lines = lines;
     // (of two charged atoms the later one gives way, so they don't both move)
-    if (signs && a.charge && !a.hideCharge && n.charge && n.id < a.id) {
-      const sign = signOf(doc, n);
+    const theirs = signs && shown ? plainLayout(doc, n) : null;
+    if (signs && shown) out[out.length - 1].beyond = beyondOf(doc, a, n, theirs, gap);
+    if (theirs && showsSign(n) && n.id < a.id) {
+      const sign = signOf(n, theirs);
       if (sign) out[out.length - 1].sign = sign.map((r) => ({ x1: r.x1 + n.x - a.x, y1: r.y1 + n.y - a.y, x2: r.x2 + n.x - a.x, y2: r.y2 + n.y - a.y }));
     }
-    if (chargePrefs.outside && a.charge && !a.hideCharge && doc.degree(a.id) > 1 && doc.degree(n.id) > 1) {
+    if (chargePrefs.outside && shown && doc.degree(a.id) > 1 && doc.degree(n.id) > 1) {
       // (rings of up to 8 atoms, as far as a change to one redraws the label)
       const rings = ringsThroughBond(doc, bid);
       if (rings.length) out[out.length - 1].rings = rings.map((ring) => ring.map((id) => { const o = doc.atoms.get(id)!; return { x: o.x - a.x, y: o.y - a.y }; }));
@@ -1023,6 +1049,10 @@ export interface LabelLayout {
   boxes: { x1: number; y1: number; x2: number; y2: number }[];
   /** Which of the runs (and boxes) is the charge, when one is shown after the label. */
   charge?: number;
+  /** Which of them is a charge typed at the end of the label (O-, CO2-, NMe3+): text of the label, which bonds keep off as they do off the atom's own charge. */
+  typedCharge?: number;
+  /** The middle of the label is on the atom, not a letter of it: a bond stops at whichever letters it comes to. */
+  centred?: boolean;
   /** Set in bold (measured and drawn so). */
   bold?: boolean;
 }
@@ -1105,10 +1135,25 @@ export function labelDir(spec: LabelSpec, bondDirs: { x: number; y: number }[], 
     if (!bondDirs.some((d) => d.x > 0.7)) return 'right';
     if (!bondDirs.some((d) => d.x < -0.7)) return 'left';
     if (!stack) return 'right';
-    return bondDirs.some((d) => d.y < -0.7) ? 'down' : 'up';
+    const way = bondDirs.some((d) => d.y < -0.7) ? 'down' : 'up', other = way === 'up' ? 'down' : 'up';
+    return bondDirs.length > 2 && !freeSide(way, bondDirs) && freeSide(other, bondDirs) ? other : way;
   }
-  if (stack && Math.abs(sx) < Math.tan(Math.PI / 8) * Math.abs(sy) - EPS) return sy > 0 ? 'up' : 'down';
+  if (stack && Math.abs(sx) < Math.tan(Math.PI / 8) * Math.abs(sy) - EPS) {
+    const way = sy > 0 ? 'up' : 'down';
+    return bondDirs.length > 2 && !freeSide(way, bondDirs) ? (['right', 'left', way === 'up' ? 'down' : 'up'] as const).find((s) => freeSide(s, bondDirs)) ?? way : way;
+  }
   return sx > EPS ? 'left' : 'right';
+}
+
+/**
+ * Whether an H on this side of its atom is clear of every bond. Asked only of a stacked H with three bonds or more, where
+ * two bonds on one side can outweigh the one on the other that the H would be drawn on (NH⁺ with bonds at 75° and 105°
+ * below and one straight up); for two bonds the side is as ChemDraw chooses it.
+ */
+function freeSide(side: 'right' | 'left' | 'up' | 'down', bondDirs: { x: number; y: number }[]): boolean {
+  // (the H's box is about as far from the atom as it is wide beside it, and nearly twice as far above or below)
+  const flat = side === 'left' || side === 'right', sign = side === 'left' || side === 'up' ? -1 : 1;
+  return !bondDirs.some((d) => (flat ? sign * d.x > 0.64 : sign * d.y > 0.84));
 }
 
 /**
@@ -1280,13 +1325,32 @@ export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number
     boxes.push({ x1: spot.x, y1: spot.dy - CAP * s, x2: spot.x + w, y2: spot.dy });
   }
   // a centred label: the middle of its letters on the atom
-  if (spec.centred && charge === undefined && runs.length && runs.every((r) => Math.abs(r.dy - runs[0].dy) < size)) {
+  const centred = !!spec.centred && charge === undefined && runs.length && runs.every((r) => Math.abs(r.dy - runs[0].dy) < size);
+  if (centred) {
     const x1 = Math.min(...boxes.map((b) => b.x1)), x2 = Math.max(...boxes.map((b) => b.x2));
     const dx = -(x1 + x2) / 2;
     for (const r of runs) r.dx += dx;
     for (const b of boxes) { b.x1 += dx; b.x2 += dx; }
   }
-  return { runs, boxes, charge };
+  // (a charge typed at the end of the label, raised where the atom's own would be)
+  let typedCharge: number | undefined;
+  const typed = chargeText ? undefined : spec.tokens[spec.tokens.length - 1];
+  // (the hyphen of a group's name on its own, "Me-", "t-" or "(CH2)n-", is no charge)
+  const hyphen = typed?.charge === '-' && (typed.kind === 'generic' || (typed.kind === 'other' && !/^[)\]]$/.test(typed.text)) || (typed.kind === 'nick' && spec.tokens.length === 1));
+  if (typed?.charge && typed.chargeAt !== undefined && !hyphen) {
+    const i = runs.findIndex((r) => r.at === typed.chargeAt && r.size === subSize && /^\d{0,2}[+−]$/.test(r.text) && Math.abs(r.dy - (baseline - size * 0.42)) < 1e-6);
+    if (i >= 0) {
+      typedCharge = i;
+      // (it moves only from beside the atom's own symbol: past more letters it is out of the bonds' way, and beside the atom it would read as another's)
+      if (boxes.some((b, k) => k !== i && b.x1 <= 0 && Math.abs(b.x2 - runs[i].dx) < 1e-6 && Math.abs(runs[k].dy - baseline) < 1e-6)) {
+        const spot = chargeSpot(runs[i].text, runs[i].dx, boxes.filter((_, k) => k !== i), dir, bondDirs, size, measure);
+        const b = boxes[i], dx = spot.x - runs[i].dx, dy = spot.dy - runs[i].dy;
+        runs[i] = { ...runs[i], dx: spot.x, dy: spot.dy };
+        boxes[i] = { x1: b.x1 + dx, y1: b.y1 + dy, x2: b.x2 + dx, y2: b.y2 + dy };
+      }
+    }
+  }
+  return { runs, boxes, charge, ...(centred ? { centred } : {}), ...(typedCharge !== undefined ? { typedCharge } : {}) };
 }
 
 /**
@@ -1333,6 +1397,10 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
   // (a neighbor's sign closer than this reads as one with it)
   const signs = bonds.flatMap((b) => b.sign ?? []).map((r) => grow(r, 0.15 * size));
   const atSign = (p: { x: number; dy: number }) => signs.length > 0 && chargeInk(text, p.x, p.dy, s, measure).some((r) => signs.some((o) => rectsOverlap(r, o)));
+  // (nor does it sit on what is drawn past a neighbor, which no bond is cut short for)
+  const past = bonds.flatMap((b) => b.beyond ?? []);
+  const crossed = (p: { x: number; dy: number }, room: number) => past.length > 0 && chargeInk(text, p.x, p.dy, s, measure).some((r) =>
+    past.some((o) => o.letters.some((l) => rectsOverlap(grow(r, room), l)) || o.bonds.some((l) => passParam(l.from, l.to, grow(r, room + l.half)) > 0)));
   const cost = (p: { x: number; dy: number }, room = CHARGE_ROOM * size, of = bonds) => {
     const ink = chargeInk(text, p.x, p.dy, s, measure);
     let worst = 0, widest = 0, lost = 0, touches = false;
@@ -1362,7 +1430,9 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
   };
   const first = cost(home);
   /** The clear place nearest the usual one, out of the way of the neighbors' signs where there is one. */
-  const around = (out: Vec[][]) => chargeAround(text, home, boxes, size, measure, (p) => cost(p, cut).touches || atSign(p), out)
+  const around = (out: Vec[][]) => chargeAround(text, home, boxes, size, measure, (p) => cost(p, cut).touches || atSign(p) || crossed(p, 0.08 * size), out)
+    ?? (past.length ? chargeAround(text, home, boxes, size, measure, (p) => cost(p, cut).touches || atSign(p) || crossed(p, 0), out) : null)
+    ?? (past.length ? chargeAround(text, home, boxes, size, measure, (p) => cost(p, cut).touches || atSign(p), out) : null)
     ?? (signs.length ? chargeAround(text, home, boxes, size, measure, (p) => cost(p, cut).touches, out) : null);
   const rings = bonds.flatMap((b) => b.rings ?? []);
   if (rings.length) {
@@ -1375,6 +1445,13 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
   }
   if ((first.touches && chargePrefs.clear) || atSign(home)) {
     const clear = around(rings) ?? (rings.length ? around([]) : null);
+    if (clear) return clear;
+  }
+  // (its usual place is on another bond or label: moved only to a place that is on none)
+  const covered = crossed(home, 0);
+  if (covered) {
+    const free = (out: Vec[][]) => chargeAround(text, home, boxes, size, measure, (p) => cost(p, cut).touches || atSign(p) || crossed(p, 0), out);
+    const clear = free(rings) ?? (rings.length ? free([]) : null);
     if (clear) return clear;
   }
   // (a wedge's wide end needs more room: past 0.92 there is no bond left to cut back, and it would cover the sign)
@@ -1391,7 +1468,7 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
   let best = home, bestCut = Math.max(first.worst, first.widest, first.lost);
   for (const p of spots) {
     // (two signs drawn as one are worse than a short line)
-    if (atSign(p)) continue;
+    if (atSign(p) || (!covered && crossed(p, 0))) continue;
     const c = cost(p);
     if (!c.touches) return p;
     const most = Math.max(c.worst, c.widest, c.lost);
@@ -3762,7 +3839,7 @@ const HIGHEST_STATE: Record<string, number> = {
   Al: 3, Ga: 3, In: 3, Tl: 3, Sn: 4, Pb: 4, Bi: 5,
   Sc: 3, Ti: 4, V: 5, Cr: 6, Mn: 7, Fe: 6, Co: 5, Ni: 4, Cu: 4, Zn: 2,
   Y: 3, Zr: 4, Nb: 5, Mo: 6, Tc: 7, Ru: 8, Rh: 6, Pd: 4, Ag: 3, Cd: 2,
-  La: 3, Hf: 4, Ta: 5, W: 6, Re: 7, Os: 8, Ir: 9, Pt: 6, Au: 5, Hg: 2, Ce: 4, Th: 4, U: 6,
+  La: 3, Hf: 4, Ta: 5, W: 6, Re: 7, Os: 8, Ir: 9, Pt: 6, Au: 5, Hg: 2, Ce: 4, Th: 4, Pa: 5, U: 6, Pu: 7,
 };
 
 /** The most oxygens in the oxoanions of B, Si, Ge, P, As, Sb, Se and Te by oxidation state (Greenwood and Earnshaw, as HIGHEST_STATE), and in the halogens', whose own ions are read elsewhere. */
@@ -3862,8 +3939,8 @@ const CHAIN_IONS = /^(?:(S|Se|Te)([2-9]|1\d)|(O)(3))$/;
 export function chargedDiatomic(label: string, ext: number, charge: number): MiniGraph | undefined {
   // (N2+ and O2+ with the + typed: the same ions)
   const name = label.trim();
-  const typed = ext === 0 && !charge ? /^(N2|O2)\+$/.exec(name) : null;
-  if (typed) return chargedDiatomic(typed[1], ext, 1);
+  const typed = ext === 0 && !charge && !NICKNAMES[name] ? typedCharge(name) : null;
+  if (typed && (typed.digit || /^[NO]2$/.test(typed.body) && typed.charge === 1 || oxoMetalate(typed.body, typed.charge))) return chargedDiatomic(typed.body, ext, typed.charge);
   if (ext !== 0 || !charge) return undefined;
   const at = (z: number, q: number, rad = 0): MiniAtom => ({ z, charge: q, aromatic: false, dummy: false, hCount: 0, ...(rad ? { rad } : {}) });
   // (an abbreviation someone defined, or a file brought, under one of these names is that group)
@@ -3885,6 +3962,14 @@ export function chargedDiatomic(label: string, ext: number, charge: number): Min
   // (the atom that gives the metal its pair is the first: the + is on the other)
   const atoms = charge === 1 ? [at(z, 0), at(z, 1, 2)] : charge === -1 ? [at(z, -1), at(z, 0, 2)] : [at(z, -1), at(z, -1)];
   return { atoms, bonds: [{ a: 0, b: 1, order: charge < 0 ? order - 1 : order }] };
+}
+
+/** A label's text and the charge typed at its end: the digit and sign after a count (SO42−; `digit`), or the signs alone, of one kind; null for none. */
+function typedCharge(text: string): { body: string; charge: number; digit: boolean } | null {
+  const plus = text.endsWith('+'), at = chargeDigitAt(text), sign = plus ? 1 : -1;
+  if (at !== undefined) return { body: text.slice(0, at), charge: sign * Number(text[at]), digit: true };
+  const body = trimEndChars(text, plus ? '+' : '-−');
+  return body === text ? null : { body, charge: sign * (text.length - body.length), digit: false };
 }
 
 /** The ion chargedDiatomic reads a label of one element with its charge typed on the line as (Se22−, Hg22+), or undefined. */
@@ -3909,6 +3994,19 @@ function typedIonShort(label: string, ext: number): boolean {
 }
 
 /**
+ * Whether a metal's oxo ion with its charge, bonded to the structure, would have the metal past its highest oxidation state
+ * (UO22+ or CrO42−, typed, on a carbon), or is dimercury(2+), whose atoms have no bond to spare: the ion on its own, not
+ * a group, which read as one takes hydrogens nobody wrote.
+ */
+function overOxidized(name: string, ext: number, charge: number): boolean {
+  if (!charge || NICKNAMES[name]) return false;
+  if (name === 'Hg2') return charge === 2;
+  const m = /^([A-Z][a-z]?)O(\d?)$/.exec(name);
+  const top = m && Object.prototype.hasOwnProperty.call(HIGHEST_STATE, m[1]) ? HIGHEST_STATE[m[1]] : 0;
+  return !!top && 2 * Number(m![2] || 1) + charge + ext > top;
+}
+
+/**
  * Whether a label with a charge, typed or beside it, that takes no bond is an ion with no structure of ordinary bonds:
  * a dihalogen's, Cl2 −, whose two atoms share three electrons, or Cl2 +. Left unread, not read as HCl beside Cl⁻.
  * So too a metal's oxo ion that can't have its charge (oxoMetalate), CrO4 −: not read as hydroxides. And
@@ -3917,16 +4015,23 @@ function typedIonShort(label: string, ext: number): boolean {
  * hydrogens it doesn't write (typedIonShort).
  */
 export const unreadIon = (label: string, ext: number, charge: number): boolean => {
+  // (an en dash for the sign, ReH92–)
+  label = label.replace(/–/g, '−');
   if (/^B\d+H\d+2[-−]$/.test(label.trim()) && chargeDigitAt(label.trim()) !== undefined) return true;
   if (typedIonShort(label.trim(), ext)) return true;
-  const count = /^([A-Z][a-z]?)(H?)\d\d+[-−+]$/.exec(label.trim());
+  const count = /^([A-Z][a-z]?)(\d?H)?\d\d+[-−+]$/.exec(label.trim());
   if (count && elementNumber(count[1]) !== undefined && (!count[2] || isMetal(elementNumber(count[1])!)) && chargeDigitAt(label.trim()) === undefined) return true;
   const m = ext === 0 ? /^((?:F|Cl|Br|I)2)([-−+]?)$/.exec(label.trim()) : null;
   if (m) return !NICKNAMES[m[1]] && (!!charge || !!m[2]);
-  if (ext !== 0) return false;
-  // (the signs typed at its end, of one kind)
-  const text = label.trim(), plus = text.endsWith('+'), body = charge ? text : trimEndChars(text, plus ? '+' : '-−');
-  return oxoMetalate(body, body === text ? charge : (plus ? 1 : -1) * (text.length - body.length)) === null;
+  // (the signs typed at its end, of one kind, or the digit and sign after a count, SO42−)
+  const text = label.trim(), typed = charge ? null : typedCharge(text), body = typed?.body ?? text, q = typed?.charge ?? charge;
+  if (ext !== 0) return !!typed?.digit && overOxidized(body, ext, q);
+  // (fluorides with one charge only, PF6 −: PF62− is no ion)
+  if (q < -1 && /^(?:BF4|PF6|AsF6|SbF6)$/.test(body)) return true;
+  const ion = oxoMetalate(body, q);
+  // (a metal's halide whose charge gives it a state it doesn't have, InCl62−)
+  const halide = typed?.digit && ion === undefined ? /^([A-Z][a-z]?)(?:(?:F|Cl|Br|I)\d*)+$/.exec(body) : null;
+  return ion === null || (!!halide && Object.prototype.hasOwnProperty.call(HIGHEST_STATE, halide[1]));
 };
 
 /** Group 13 metals, which take a fourth bond as an acceptor (an ate complex). */

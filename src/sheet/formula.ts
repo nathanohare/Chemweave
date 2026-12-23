@@ -390,8 +390,8 @@ export function shiftFormula(text: string, dr: number, dc: number): string {
 }
 
 /** A reference copied dr rows down and dc columns across (its $ parts stay); broken when it would leave the sheet. */
-function shiftRef(r: RefToken, dr: number, dc: number): RefToken {
-  if (r.broken) return r;
+export function shiftRef(r: RefToken, dr: number, dc: number): RefToken {
+  if (r.broken || (!dr && !dc)) return r;
   const move = (c: CellRef, wholeCol: boolean): CellRef | null => {
     const row = c.absRow || wholeCol ? c.row : c.row + dr;
     const col = c.absCol ? c.col : c.col + dc;
