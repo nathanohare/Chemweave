@@ -115,9 +115,14 @@ describe('other parts many places name', () => {
 
   it('thousands of tags with nothing in them count too', () => {
     const list = Array.from({ length: 5000 }, (_, k) => `<p:tag name="T${k}" val=""/>`).join('');
+    const entries = vi.spyOn(Object, 'entries');
     const got = readPptx(powerPointDeck(([tags]) => times(120, (id) => sp(id, tags)), [
       { path: 'ppt/tags/tag1.xml', rel: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/tags', type: 'application/xml', bytes: new Uint8Array(strToU8(`<p:tagLst xmlns:p="${NS.p}">${list}</p:tagLst>`)) }]));
     expect(got.slides[0].contents.shapes).toHaveLength(120);
+    // (and are counted once, not again for each shape that is refused them)
+    const counted = entries.mock.calls.filter(([o]) => o && typeof o === 'object' && 'T4999' in o).length;
+    entries.mockRestore();
+    expect(counted).toBeLessThan(10);
     expect(got.warnings.some((w) => w.includes('one large piece'))).toBe(true);
   }, 60_000);
 

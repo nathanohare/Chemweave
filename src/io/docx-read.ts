@@ -32,6 +32,7 @@ import { gradFirst, gradientOk } from './docx-write';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
 import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU } from './ooxml';
+import { descendants } from './xml';
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
 import { dataUrl, fromDataUrl, imageSize, pictureDataUrl, pictureMime } from '../render/images';
@@ -495,6 +496,9 @@ function copyCost(value: unknown): number {
   }
   return cost;
 }
+
+/** A header or footer as the three places show it (hfPart). */
+interface HfPart { zones: [string, string, string]; page: { zone: number; prefix: string } | null; rich: boolean; full?: boolean }
 
 class DocxReader {
   private pkg: PackageReader;
@@ -5454,12 +5458,13 @@ class DocxReader {
     // (linked only with no reference of any type: a first-page or even-page one of its own is read, the rest taken from before)
     const anyOwn = (kind: 'header' | 'footer') => kids(sect, `${kind}Reference`).length > 0;
     if (prev && !anyOwn('header') && !anyOwn('footer')) return { hf: linkedHf(prev, titlePg), linked: true, titlePg };
-    // (each section makes paragraphs of its own of the headers and footers it names)
-    const parts = new Set((['headerReference', 'footerReference'] as const).flatMap((n) => kids(sect, n)).map((e) => this.relTarget(rAttr(e, 'id'))).filter((p): p is string => !!p));
-    const room = [...parts].map((p) => this.headersAgain.may(p, () => xmlCost(this.pkg.bytes(p))));
-    if (prev && room.includes(false)) { this.warn('headersAgain'); return { hf: linkedHf(prev, titlePg), linked: true, titlePg }; }
-    let numberedFirst = false;
+    // (each section makes paragraphs of its own of the headers and footers it names, those for even pages only where the document has them)
     const oddEven = this.evenAndOdd();
+    const named = (['headerReference', 'footerReference'] as const).flatMap((n) => kids(sect, n)).filter((e) => oddEven || this.a(e, 'type') !== 'even');
+    const parts = [...new Set(named.map((e) => this.relTarget(rAttr(e, 'id'))).filter((p): p is string => !!p))];
+    const room = this.headersAgain.mayAll(parts, (p) => xmlCost(this.pkg.bytes(p)));
+    if (prev && !room) { this.warn('headersAgain'); return { hf: linkedHf(prev, titlePg), linked: true, titlePg }; }
+    let numberedFirst = false;
     const bodies: NonNullable<HeaderFooter['bodies']> = {};
     const first: HfZones = { header: ['', '', ''], footer: ['', '', ''] }, even: HfZones = { header: ['', '', ''], footer: ['', '', ''] };
     let firstUsed = false, evenUsed = false;
@@ -5562,14 +5567,16 @@ class DocxReader {
   private hfBody(path: string): HfBody {
     const root = this.optionalXml(path, 'damagedHeaders')?.documentElement;
     if (!root) return { runs: [{ text: '' }] };
+    // (one walk: each step of a list of elements by name is slow in some XML engines)
+    const named = descendants(root).filter((e) => e.namespaceURI === this.W);
     // Word's watermark shapes are the page's look, not the header's
-    for (const pict of Array.from(root.getElementsByTagNameNS(this.W, 'pict'))) {
+    for (const pict of named.filter((e) => e.localName === 'pict')) {
       const id = Array.from(pict.getElementsByTagNameNS('*', 'shape')).map((e) => e.getAttribute('id') ?? '').join(' ');
       if (/PowerPlusWaterMarkObject|WordPictureWatermark/.test(id)) pict.parentNode?.removeChild(pict);
     }
     // a framed paragraph (a page number in a frame, w:framePr) floats over the paragraph after it,
     // taking no line of its own: it takes the place of that paragraph when that one is empty
-    for (const p of Array.from(root.getElementsByTagNameNS(this.W, 'p'))) {
+    for (const p of named.filter((e) => e.localName === 'p')) {
       const fr = kid(kid(p, 'pPr'), 'framePr');
       const next = p.nextElementSibling;
       if (!fr || isDropCap(this.a(fr, 'dropCap')) || this.a(fr, 'vAnchor') === 'page' || next?.localName !== 'p' || next.namespaceURI !== this.W) continue;
@@ -5593,11 +5600,22 @@ class DocxReader {
     return { runs: got.runs, ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}) };
   }
 
-  /** A header or footer: its text at the left, centre and right, and where its page number is. */
-  private hfPart(path: string | null): { zones: [string, string, string]; page: { zone: number; prefix: string } | null; rich: boolean; full?: boolean } {
+  /** A header or footer: its text at the left, centre and right, and where its page number is (a part is read once for all the sections that name it; each has a copy to change). */
+  private hfPart(path: string | null): HfPart {
+    let got = path ? this.hfParts.get(path) : undefined;
+    if (!got) {
+      const root = this.optionalXml(path, 'damagedHeaders')?.documentElement ?? null;
+      got = root ? this.readHfPart(root) : { zones: ['', '', ''], page: null, rich: false };
+      if (path) this.hfParts.set(path, got);
+      // (another section's paragraphs of it cost what it holds, however few bytes that is written in)
+      if (path && root) this.headersAgain.made(path, descendants(root).length + (root.textContent?.length ?? 0) / 64);
+    }
+    return { ...got, zones: [...got.zones], page: got.page && { ...got.page } };
+  }
+  private hfParts = new Map<string, HfPart>();
+
+  private readHfPart(root: Element): HfPart {
     const zones: [string, string, string] = ['', '', ''];
-    const root = this.optionalXml(path, 'damagedHeaders')?.documentElement ?? null;
-    if (!root) return { zones, page: null, rich: false };
     let rich = false;
     // its text is at Normal's size, not at the 10 pt it has when saved here
     const size1 = new OneSize();
@@ -5611,7 +5629,7 @@ class DocxReader {
     // how the three places' text is shown: in Normal's font, at 10 pt at most (as saved here), or all at Normal's size (as Word's header style has it)
     const normal = this.paraProps(null).base;
     const zoneFont = normal.font ?? WORD_FONT, normalSize = normal.size ?? WORD_SIZE;
-    for (const p of Array.from(root.getElementsByTagNameNS(this.W, 'p'))) {
+    for (const p of descendants(root).filter((e) => e.localName === 'p' && e.namespaceURI === this.W)) {
       const pPr = kid(p, 'pPr');
       const { p: props } = this.paraProps(pPr);
       let zone = props.align === 'center' ? 1 : props.align === 'right' ? 2 : 0;

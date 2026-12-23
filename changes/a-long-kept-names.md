@@ -1,2 +1,3 @@
 Fixed: Document and Slides: opening a damaged Word or PowerPoint file in which a great many figures, shapes, sections or note marks use the same large structure, object, name, header, note or piece of Chemweave data takes much less memory and time. Past a limit the rest come in as pictures or are left out, with a message, and a group's name is kept up to 1,000 characters.
 Fixed: Document and Slides: a video, embedded object or OpenDocument picture shown in many places is held in memory once, and an OpenDocument picture is saved in the file once.
+Fixed: Document: a long header or footer in a document of very many pages is laid out for the pages being shown, not for all of them at once, so such a document opens faster and takes less memory.

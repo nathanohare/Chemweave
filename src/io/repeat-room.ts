@@ -18,6 +18,15 @@ export class RepeatRoom {
     return true;
   }
 
+  /** The same for several parts used together: all of them, or none, which takes no room. */
+  mayAll(keys: readonly string[], cost: (key: string) => number): boolean {
+    const again = keys.reduce((n, k) => n + (this.costs.get(k) ?? 0), 0);
+    if (again > this.left) return false;
+    this.left -= again;
+    for (const k of keys) if (!this.costs.has(k)) this.costs.set(k, 1 + cost(k));
+    return true;
+  }
+
   /** What one use of a part turned out to make, for the uses after it. */
   made(key: string, cost: number): void {
     this.costs.set(key, 1 + cost);

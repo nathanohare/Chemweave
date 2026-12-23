@@ -693,6 +693,8 @@ class Reader {
   /** What has each tags part (for our copy of a chart, the chart parts it is a copy of), and the characters that may still be given to more than the first of them. */
   private tagHolders = new Map<string, Set<Element | string | null>>();
   private tagRoom = SHARED_TAG_CHARS;
+  /** What one more holder of each takes of that room. */
+  private tagSizes = new Map<string, number>();
   /** The tags part that a shape's drawing came from. */
   private drawingPart = new WeakMap<Record<string, string>, string>();
   /** What is made again from parts used in more than one place. */
@@ -714,7 +716,8 @@ class Reader {
     const ofChart = typeof holder === 'string', key = ofChart ? `chart ${part}` : part, has = this.tagHolders.get(key);
     if (!has) { this.tagHolders.set(key, new Set([holder])); return true; }
     if (has.has(holder)) return true;
-    const size = Object.entries(tags).reduce((n, [k, v]) => n + TAG_COST + k.length + (k === TAG.chart && !ofChart ? 0 : v.length), 0);
+    let size = this.tagSizes.get(key);
+    if (size === undefined) this.tagSizes.set(key, (size = Object.entries(tags).reduce((n, [k, v]) => n + TAG_COST + k.length + (k === TAG.chart && !ofChart ? 0 : v.length), 0)));
     if (size > this.tagRoom) { this.warnings.add(SHARED_TAG_WARNING); return false; }
     this.tagRoom -= size;
     has.add(holder);
