@@ -441,6 +441,18 @@ function wedgeAgrees(doc: Doc, at: number): 1 | -1 | 0 {
   return lies * up < 0 ? -1 : 1;
 }
 
+/**
+ * The handedness (as `drawnHand` gives it, for four bonds) a centre of three bonds must keep when a hydrogen, its newest
+ * neighbor, is drawn on it: by its depths and its wedge where it was turned in 3-D, else as it is drawn. 0: not known.
+ */
+export function handWithHydrogen(doc: Doc, c: number): number {
+  const wedges = (doc.adj.get(c) ?? []).map((bid) => doc.bonds.get(bid)!).filter((x) => wedgeFrom(doc, x, c) !== 0);
+  if (wedges.length !== 1 || doc.neighbors(c).length !== 3) return 0;
+  const deep = depthHand(doc, c);
+  // (the fourth bond points away from the other three: the sign turns over)
+  return -(deep ? deep * wedgeAgrees(doc, c) : drawnHand(doc, c, wedges[0].id, wedgeFrom(doc, wedges[0], c) > 0)) || 0;
+}
+
 /** The side of a ring's plane a group's atom stands on; 0 where it lies in the plane (a flat drawing turned: its wedges say) or has no depth. */
 function sideOfPlane(doc: Doc, n: V3, at: number, first: number): Face {
   const o = doc.atoms.get(at)!, a = doc.atoms.get(first)!;

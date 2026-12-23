@@ -7,7 +7,7 @@ import { implicitHydrogens } from './elements';
 import { bondLength, lookFrom, MERGE_FRACTION, sproutDir } from './chemgeom';
 import { det3, type V3 } from './perspective';
 import { haworthFaces } from './haworth';
-import { readByHydrogen, sheetOf } from './ring-views';
+import { drawnHand, handWithHydrogen, readByHydrogen, sheetOf } from './ring-views';
 import { stereoAnchor, stereoSense } from './stereo';
 
 /** The atoms to work on: the ones given, or every atom when none are. */
@@ -256,6 +256,26 @@ function roomAlong(doc: Doc, a: Atom, way: Vec, L: number): { x: number; y: numb
   return best;
 }
 
+/** A hydrogen just drawn on a stereocentre in the gap between its bonds that would turn it over: moved to the clearest place that keeps it. */
+function keepHand(doc: Doc, c: number, h: number, hand: number, L: number): void {
+  const wedge = (doc.adj.get(c) ?? []).map((bid) => doc.bonds.get(bid)!).find((b) => stereoAnchor(doc, b) === c && ['up', 'down'].includes(stereoSense(b) ?? ''));
+  if (!wedge) return;
+  const right = () => drawnHand(doc, c, wedge.id, stereoSense(wedge) === 'up') === hand;
+  if (right()) return;
+  const a = doc.atoms.get(c)!, was = { x: doc.atoms.get(h)!.x, y: doc.atoms.get(h)!.y }, others = doc.neighbors(c).filter((o) => o.id !== h);
+  let best: Vec = was, most = 0;
+  for (const l of [1, 0.65]) for (let deg = 0; deg < 360; deg += 15) {
+    const w = { x: Math.cos((deg * Math.PI) / 180), y: Math.sin((deg * Math.PI) / 180) }, p = { x: a.x + l * L * w.x, y: a.y + l * L * w.y };
+    const apart = Math.min(...others.map((o) => Math.acos(Math.max(-1, Math.min(1, ((o.x - a.x) * w.x + (o.y - a.y) * w.y) / (Math.hypot(o.x - a.x, o.y - a.y) || 1))))));
+    const clear = Math.min(L, ...[...doc.atomsNear(p, L)].filter((o) => o.id !== c && o.id !== h).map((o) => Math.hypot(o.x - p.x, o.y - p.y)));
+    const score = apart * (clear / L);
+    if (apart < 0.2 || score <= most + 1e-6) continue;
+    doc.updateAtom(h, p);
+    if (right()) { best = p; most = score; }
+  }
+  doc.updateAtom(h, best);
+}
+
 /** The same on a drawing turned in 3-D: in its own plane (unit normal `n`), in the widest gap between the atom's bonds. */
 function inSheet(doc: Doc, id: number, n: V3, L: number): { x: number; y: number; depth: number } {
   const a = doc.atoms.get(id)!;
@@ -358,8 +378,10 @@ export function addExplicitHydrogens(doc: Doc, ids: Iterable<number>): number {
     const ways = sugar.get(id);
     for (let i = 0; i < n; i++) {
       const at = ways?.[i] ? roomAlong(doc, a, ways[i], L) : n3 ? inSheet(doc, id, n3, L) : kept ? { x: a.x + L * kept.way.x, y: a.y + L * kept.way.y, depth: undefined } : clearPlace(doc, id, L);
+      const hand = n === 1 && !ways && !n3 && !kept && look === 'solid' ? handWithHydrogen(doc, id) : 0;
       const h = doc.addAtom(at.x, at.y, 1, { ...style.atom, ...(at.depth === undefined ? {} : { depth: at.depth, xyz: [at.x, at.y, -at.depth] as [number, number, number] }) });
       doc.addBond(id, h.id, 1, ways?.[i] ? 'solid' : kept?.look ?? (i === 0 ? look : 'solid'), style.bond);
+      if (hand) keepHand(doc, id, h.id, hand, L);
       added++;
     }
     if (n && a.hDot) doc.updateAtom(id, { hDot: undefined });

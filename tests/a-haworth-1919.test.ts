@@ -305,7 +305,7 @@ describe('a sugar turned in 3-D is the same compound', () => {
       else if (read(doc) !== named(NAMES[id])) wrong.push(`${id} ${axis}${deg} ${read(doc)}`);
     }
     expect(wrong).toEqual([]);
-    expect(told).toBeLessThan(6 * 2 * 36 / 7);
+    expect(told).toBeLessThan(6 * 2 * 36 / 6);
   });
   it('its 3-D shape, turned', async () => {
     const host: PerspectiveHost = { pose: async (mb, cues, len) => buildPose(mb, cues, len), smiles: async (mb) => canon(mb) };
@@ -481,13 +481,14 @@ describe('a Haworth sugar turned in 3-D, then changed', () => {
   it('hiding and showing hydrogens again after a turn', () => {
     const wrong: string[] = [];
     let shown = 0;
-    for (const id of ['b-glc', 'a-gal', 'b-rib', 'adenosine']) for (let deg = 3; deg < 360; deg += 21) {
+    for (const id of ['b-glc', 'a-glc', 'a-gal', 'b-rib', 'b-fru', 'adenosine']) for (const deg of [...Array.from({ length: 17 }, (_, i) => 3 + 21 * i), 91, 154]) {
       const doc = template(id), all = () => [...doc.atoms.keys()];
       doc.edit('H', () => { addExplicitHydrogens(doc, all()); });
       let left = 0;
       doc.edit('Turn', () => { left = sheetTurn(doc, doc.atoms.keys()).apply(doc, about('y', deg), true); });
       if (left) continue;
       shown++;
+      if (read(doc) !== named(NAMES[id])) wrong.push(`${id} ${deg} turned`);
       doc.edit('Hide', () => { toggleExplicitHydrogens(doc, all()); });
       if (read(doc) !== named(NAMES[id])) wrong.push(`${id} ${deg} hidden`);
       doc.edit('Show', () => { addExplicitHydrogens(doc, all()); });

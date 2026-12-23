@@ -120,10 +120,17 @@ export function wedgeCentres(doc: Doc, atomIds: Iterable<number>): Set<number> {
 
 /**
  * Whether two of an atom's bonds (their ways on the page) lie one over the other, or one points almost straight at the
- * reader: which comes first round the atom can't be seen. Four bonds have to stand further apart than three.
+ * reader: which comes first round the atom can't be seen. Two of four bonds with a third opposite them, all nearly in
+ * one line, have to stand further apart (the engine may read those three alone, by the order they are in).
  */
-const oneOverOther = (ways: readonly (readonly number[])[], L: number): boolean => ways.some((a, i) => Math.hypot(a[0], a[1]) < 0.03 * L || ways.some((b, j) =>
-  j > i && a[0] * b[0] + a[1] * b[1] > 0 && Math.abs(a[0] * b[1] - a[1] * b[0]) < (ways.length > 3 ? 0.07 : 0.05) * Math.hypot(a[0], a[1]) * Math.hypot(b[0], b[1])));
+const oneOverOther = (ways: readonly (readonly number[])[], L: number): boolean => {
+  const cos = (a: readonly number[], b: readonly number[]) => (a[0] * b[0] + a[1] * b[1]) / (Math.hypot(a[0], a[1]) * Math.hypot(b[0], b[1]));
+  return ways.some((a, i) => Math.hypot(a[0], a[1]) < 0.03 * L || ways.some((b, j) => {
+    if (j <= i || cos(a, b) <= 0) return false;
+    const inLine = ways.length === 4 && ways.some((c, k) => k !== i && k !== j && cos(a, c) < -0.98);
+    return Math.sqrt(Math.max(0, 1 - cos(a, b) ** 2)) < (inLine ? 0.1 : 0.05);
+  }));
+};
 
 /**
  * Draw the wedges of these stereocentres again for where their atoms now lie in 3-D (x, y and
