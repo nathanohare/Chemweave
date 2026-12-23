@@ -110,15 +110,27 @@ function rangeOf(at: At[], start: number, end: number): Range | null {
   return r;
 }
 
+let painting = false;
+/**
+ * Draw the lines again, once for all the boxes checked in a row: each box of a page asks for it, and drawn at each one's
+ * asking a page of 20,000 table cells took minutes. (Boxes just put on the page are checked in timers already waiting,
+ * so this one comes after them.)
+ */
+function paintSoon(): void {
+  if (painting || !supported()) return;
+  painting = true;
+  setTimeout(() => { painting = false; paint(); }, 0);
+}
+
 function paint(): void {
   if (!supported()) return;
   for (const [name, map] of [[SPELL, misspelled], [FORMAT, formatting]] as const) {
-    const all: Range[] = [];
+    const all = new Highlight();
     for (const [box, list] of map as Map<HTMLElement, (Range | { r: Range })[]>) {
       if (!box.isConnected) { map.delete(box); continue; }
-      for (const x of list) all.push(x instanceof Range ? x : x.r);
+      for (const x of list) all.add(x instanceof Range ? x : x.r);
     }
-    CSS.highlights.set(name, new Highlight(...all));
+    CSS.highlights.set(name, all);
   }
 }
 
@@ -143,9 +155,9 @@ export function checkSpelling(box: HTMLElement): void {
     }
   }
   formatting.set(box, issues);
-  if (!typingPrefs.spelling) { misspelled.delete(box); paint(); return; }
+  if (!typingPrefs.spelling) { misspelled.delete(box); paintSoon(); return; }
   if (!speller) {
-    paint();
+    paintSoon();
     if (!asked) {
       asked = true;
       void loadSpeller().then((got) => {
@@ -174,7 +186,7 @@ export function checkSpelling(box: HTMLElement): void {
     }
   }
   misspelled.set(box, ranges);
-  paint();
+  paintSoon();
 }
 
 const hit = (r: Range, x: number, y: number): boolean => [...r.getClientRects()].some((rect) => x >= rect.left - 1 && x <= rect.right + 1 && y >= rect.top - 1 && y <= rect.bottom + 1);

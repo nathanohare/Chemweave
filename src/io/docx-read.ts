@@ -490,8 +490,6 @@ class DocxReader {
   private main = 'word/document.xml';
   private warnings = new Set<string>();
   private tableCells = new CellRoom(this.warnings);
-  /** For the tables inside rows that are left out: they take none of the file's room, and say nothing. */
-  private leftOutCells = Object.assign(new CellRoom(new Set()), { left: 0 });
   /** The room for copies of a drawing or table of our own part met more than once (a header's, in each section), as copyCost counts them. */
   private againRoom = { left: 50_000_000 };
   /** The same for copies of the pictures drawings were made from. */
@@ -4718,10 +4716,11 @@ class DocxReader {
     // the cells, each with how many grid columns it spans
     type Cell = { cell: TableCell; span: number; vmerge: boolean; restart?: boolean; borders: Element | null; fill?: string };
     const grid: Cell[][] = [];
-    // (rows past what is kept are read all the same, so a field that ends in them ends)
+    // (of the rows past what is kept only the marks are read, so a field that ends in one of them ends)
     const fit = new TableFit(this.tableCells);
     let head = 0, counting = true;
     for (const [ri, tr] of rows.entries()) {
+      if (fit.full) { this.marksIn(tr); continue; }
       const trPr = kid(tr, 'trPr');
       if (counting && kid(trPr, 'tblHeader') && this.on(kid(trPr, 'tblHeader'))) head++;
       else counting = false;
@@ -5006,13 +5005,13 @@ class DocxReader {
     const paraLook = this.cellLookOf(style, !!styleId);
     // each row's height, as Word sets it
     const heights: (RowHeight | null)[] = [];
-    // (rows past what is kept are read all the same, so a field that ends in them ends)
+    // (of the rows past what is kept only the marks are read, so a field that ends in one of them ends)
     const fit = new TableFit(this.tableCells);
-    const was = this.inCell, cellsLeft = this.tableCells;
+    const was = this.inCell;
     this.inCell = true;
     try {
       for (const [ri, tr] of rows.entries()) {
-        if (fit.full) this.tableCells = this.leftOutCells;
+        if (fit.full) { this.marksIn(tr); continue; }
         const trPr = kid(tr, 'trPr');
         // (Repeat Header Rows: a row with it off is not a heading row, ECMA-376 Part 1, 17.4.49)
         const th = kid(trPr, 'tblHeader');
@@ -5063,7 +5062,7 @@ class DocxReader {
         heights.push(readRowHeight(trPr, this.a.bind(this)));
         grid.push(fit.tight ? row.slice(before).map((c) => ({ ...c, span: 1 })) : row);
       }
-    } finally { this.inCell = was; this.tableCells = cellsLeft; }
+    } finally { this.inCell = was; }
     // (no wider than that, whatever a damaged or sparse file says: every row is filled out to it)
     const widest = Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0))));
     if (widest > most) this.warnings.add(wideTableNote(most));
@@ -5252,6 +5251,37 @@ class DocxReader {
   private tableDrawing(t: TableData): Contents {
     const lay = layoutTable(t, this.drawingStyle.captionSize, this.measure);
     return { atoms: [], bonds: [], captions: [], arrows: [], shapes: [{ id: 1, kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: t }] };
+  }
+
+  /**
+   * What a row left out of its table (past the most cells one opens with) begins and ends outside itself: the fields begun before
+   * it that end in it, and the ranges of bookmarks, comments and moved text. Its cells are not read, so hundreds of thousands
+   * of such rows cost next to nothing.
+   */
+  private marksIn(tr: Element): void {
+    const ctx: Ctx = { base: {}, pieces: [{ runs: [], pageBreak: false, soft: false }], cell: true };
+    /** The fields begun in the row and not ended yet. */
+    let own = 0;
+    // (each element in order, without calling itself: a hostile file nests thousands of them)
+    for (let el = tr.firstElementChild; el;) {
+      switch (el.namespaceURI === this.W ? el.localName : '') {
+        case 'fldChar': {
+          const type = this.a(el, 'fldCharType');
+          if (type === 'begin') own++;
+          else if (own) { if (type === 'end') own--; }
+          else if (this.fields.length) this.fieldChar(el, {}, ctx);
+          break;
+        }
+        case 'bookmarkStart': this.markStart(el); break;
+        case 'bookmarkEnd': this.markEnd(el); break;
+        case 'moveFromRangeStart': case 'moveToRangeStart': case 'moveFromRangeEnd': case 'moveToRangeEnd': this.moveRange(el); break;
+        case 'commentRangeStart': case 'commentRangeEnd': this.cmtRange(el); break;
+      }
+      // (what a newer Word's drawing has for older ones repeats what it holds)
+      let on: Element | null = el.localName === 'Fallback' ? null : el.firstElementChild;
+      for (let up: Element | null = el; !on && up && up !== tr; up = up.parentElement) on = up.nextElementSibling;
+      el = on;
+    }
   }
 
   /** A table's rows (some sit inside content controls or custom XML, ECMA-376 17.5.2.30 and 17.5.1.5). */

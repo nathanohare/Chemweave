@@ -44,7 +44,7 @@ describe('Spelling when the speller cannot be loaded', () => {
     // (a browser that can draw highlights: Chemweave's own check turns the browser's off)
     const g = globalThis as unknown as Record<string, unknown>;
     g.CSS = { highlights: new Map() };
-    g.Highlight = class { constructor(..._r: Range[]) {} };
+    g.Highlight = class extends Set<Range> {};
     const a = document.createElement('div'); a.className = 'si-rich'; a.textContent = 'Some text';
     const b = document.createElement('div'); b.className = 'si-rich'; b.textContent = 'More text';
     document.body.append(a, b);

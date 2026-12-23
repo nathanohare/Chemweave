@@ -26,6 +26,7 @@ import { bibliography, type BibEntry } from './references';
 import { emptyTof, tocLevelStyle, tocLines, tocWithLeftOut, tofEntries, type TocEntry } from './toc';
 import { EMPTY_INDEX, emptyToa, indexItems, listLines, markedParas, toaItems, type ListItem } from './index-toa';
 import { ALL_MARKUP, changesIn, documentColours, goneInView, hasChanges, hasChangesAnywhere, showChanges, type Change, type ReviewView } from './revisions';
+import { maxOf } from '../io/min-max';
 import { layoutMath, type MathBox } from './math';
 import { needsPages } from './fields';
 import { borderRoom, paraFrames, type ParaFrame, type ParaSpan } from './para-borders';
@@ -1845,7 +1846,7 @@ export class DocLayouter {
     const looks = resolved.text;
     // Word makes room for a row's lines: the line along its top (and, for the last row, along its bottom) adds its width
     const lineW = (e: Edge | null | undefined) => (e && e.style !== 'none' ? e.w : 0);
-    const rowLine = (k: number) => Math.max(0, ...(resolved.h[k] ?? []).map(lineW));
+    const rowLine = (k: number) => maxOf([0, ...(resolved.h[k] ?? []).map(lineW)]);
     // cells merged down several rows: the rows they cover make room for them after
     const merged: { r: number; c: number; down: number }[] = [];
     tb.rows.forEach((row, r) => {
