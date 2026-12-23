@@ -82,7 +82,16 @@ async function tidy(folder: BackupFolder, made: string, now: Date): Promise<void
   const loose = new Set<string>();
   for (const b of old) for (const [, h] of (await listed(folder, b.name)) ?? []) if (!used.has(`files/${h}`)) loose.add(`files/${h}`);
   for (const b of old) await folder.remove(b.name);
-  for (const n of loose) await folder.remove(n);
+  // (another window may have made a copy meanwhile that names one: that copy was there before the file went, so it is seen now)
+  const known = new Set(all.map((b) => b.name));
+  for (const n of loose) {
+    const bytes = await folder.read(n);
+    await folder.remove(n);
+    for (const b of await backups(folder)) if (!known.has(b.name) && bytes) {
+      const l = await listed(folder, b.name);
+      if (!l || l.some(([, h]) => n === `files/${h}`)) { await folder.write(n, bytes); break; }
+    }
+  }
 }
 
 /** A copy's files; `damaged`: those that can't be read any more, or are not what was kept. Null when there is no such copy. */

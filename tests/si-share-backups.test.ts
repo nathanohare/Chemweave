@@ -78,4 +78,15 @@ describe('a person’s own copies of a shared project', () => {
     const all = Array.from({ length: 30 }, (_, i) => ({ name: `${i}`, at: at(-i).toISOString() }));
     expect(kept(all, at(24 * 365)).length).toBe(20);
   });
+  it('a file that another window’s new copy names while the old ones go stays', async () => {
+    const f = new Folder();
+    for (let i = 0; i < 30; i++) await backUp(f, project(`text ${i}`), at(i * 24 * 3));
+    let made: { name: string } | null = null, isBusy = false;
+    const old = (await backups(f)).at(-1)!, files = (await openBackup(f, old.name))!.files, remove = f.remove.bind(f);
+    // (just before the file itself goes, its copy's list gone already)
+    f.remove = async (n) => { if (n.startsWith('files/') && !isBusy) { isBusy = true; made = await backUp(f, files, at(24 * 200 + 1), 'two'); } return remove(n); };
+    await backUp(f, project('last'), at(24 * 200), 'one');
+    expect(made).not.toBe(null);
+    expect(await openBackup(f, made!.name)).toEqual({ files, damaged: [] });
+  });
 });

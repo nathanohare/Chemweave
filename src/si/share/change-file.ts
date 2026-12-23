@@ -10,9 +10,10 @@
 // since when each entry is in the project file, as far as this computer knows. The bytes of pictures, spectra
 // and structures are files of their own beside it, named by their SHA-256.
 
-import { HISTORY_FILE, hashOf, type Blobs, type BlobValue, type Files } from '../merge/items';
-import type { Entry } from '../merge/engine';
-import { openHistory, readEntry, type History } from '../merge/history';
+import { HISTORY_FILE, hashOf, itemsOf, type Blobs, type BlobValue, type Files, type Items } from '../merge/items';
+import { hasSeen, newState, type Entry } from '../merge/engine';
+import { addEntries, openHistory, readEntry, type History } from '../merge/history';
+import { changesOf } from '../merge/record';
 import { isObj } from '../merge/registers';
 
 export const CHANGE_FILE_VERSION = 1;
@@ -30,17 +31,17 @@ export function writeChangeFile(f: ChangeFile): Uint8Array {
   return out;
 }
 
-/** `partly`: not all of it has arrived, or it was damaged; `newer`: made by a newer Chemweave. */
-export function readChangeFile(bytes: Uint8Array): ChangeFile | 'partly' | 'newer' {
+/** `partly`: not all of it has arrived; `damaged`: it has, and it can't be read; `newer`: made by a newer Chemweave. */
+export function readChangeFile(bytes: Uint8Array): ChangeFile | 'partly' | 'damaged' | 'newer' {
   const body = bytes.subarray(65);
   if (bytes[64] !== 10 || new TextDecoder().decode(bytes.subarray(0, 64)) !== hashOf(body)) return 'partly';
   let v: unknown;
-  try { v = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)); } catch { return 'partly'; }
-  if (!isObj(v)) return 'partly';
+  try { v = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)); } catch { return 'damaged'; }
+  if (!isObj(v)) return 'damaged';
   if (typeof v.version === 'number' && v.version > CHANGE_FILE_VERSION) return 'newer';
-  if (v.version !== CHANGE_FILE_VERSION || !isText(v.history) || !Array.isArray(v.entries)) return 'partly';
+  if (v.version !== CHANGE_FILE_VERSION || !isText(v.history) || !Array.isArray(v.entries)) return 'damaged';
   const entries = v.entries.map(readEntry);
-  if (entries.some((e) => !e)) return 'partly';
+  if (entries.some((e) => !e)) return 'damaged';
   return { history: v.history, by: isText(v.by) ? v.by : '', computer: isText(v.computer) ? v.computer : '', start: isText(v.start) && isHash(v.start) ? v.start : '', done: new Map(isObj(v.done) ? Object.entries(v.done).filter((x): x is [string, string] => isText(x[1])) : []), entries: entries as Entry[] };
 }
 
@@ -51,12 +52,44 @@ export function readStart(b: Uint8Array): unknown[] | null { try { const v: unkn
 export const startOf = (h: History): unknown[] => [...h.state.start].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([k, it]) => [k, it.kind, it.value]);
 
 /**
- * A project's files read as having come from a project that started as `start` says: what they
- * have that it hasn't is one change by someone unknown. For a project file with no history of
- * its own (it had none yet, or a program that knows of none saved it).
+ * Which of `h`'s entries a project without a history was made from. One that has the older value
+ * of what an entry changed, and nothing else of that entry, was made before it: a copy opened
+ * earlier and saved now, by a program that knows of no history. (Someone may have put the old
+ * value back by hand there, which looks the same; what was saved here then stays.)
  */
-export const openFrom = (files: Files, id: string, start: unknown[], entries: readonly Entry[] = [], ranks: ReadonlyMap<string, number> = new Map()): ReturnType<typeof openHistory> =>
-  openHistory(new Map(files).set(HISTORY_FILE, new TextEncoder().encode(JSON.stringify({ version: 1, id, start, entries, ranks: entries.map((e) => ranks.get(e.id) ?? null) }))));
+export function madeFrom(h: History, items: Items): Entry[] {
+  const most = (entries: readonly Entry[]): { entries: Entry[]; size: number; over: Set<string> } => {
+    const t: History = { id: h.id, state: newState(h.state.start), ranks: new Map() };
+    addEntries(t, entries, h.ranks);
+    const { changes, deletions } = changesOf(t.state, '', items);
+    return { entries: t.state.entries, size: changes.length + (deletions?.length ?? 0), over: new Set([...changes.flatMap((c) => c.over), ...(deletions ?? []).flatMap((d) => [...d.of, ...d.with])]) };
+  };
+  let now = most(h.state.entries);
+  const tried = new Set<string>();
+  for (;;) {
+    const e = [...now.entries].reverse().find((x) => !tried.has(x.id) && now.over.has(x.id));
+    if (!e) return now.entries;
+    tried.add(e.id);
+    // (what was made after it can't be there without it)
+    const less = most(now.entries.filter((x) => x !== e && !(hasSeen(x, e) && x.n > e.n)));
+    if (less.size < now.size) now = less;
+  }
+}
+
+/**
+ * A project's files read as having come from a project that started as `start` says, with those
+ * of the entries they were made from: what else they have is one change by someone unknown. For a
+ * project file with no history of its own (it had none yet, or a program that knows of none saved
+ * it). `older`: whether it was made before some of the entries.
+ */
+export function openFrom(files: Files, id: string, start: unknown[], entries: readonly Entry[] = [], ranks: ReadonlyMap<string, number> = new Map()): ReturnType<typeof openHistory> & { older: boolean } {
+  const open = (f: Files, l: readonly Entry[]): ReturnType<typeof openHistory> => openHistory(new Map(f).set(HISTORY_FILE, new TextEncoder().encode(JSON.stringify({ version: 1, id, start, entries: l, ranks: l.map((e) => ranks.get(e.id) ?? null) }))));
+  if (!entries.length) return { ...open(files, []), older: false };
+  const h: History = { id, state: newState(open(new Map(), []).history.state.start), ranks: new Map(ranks) };
+  addEntries(h, entries, ranks);
+  const from = madeFrom(h, itemsOf(files).items);
+  return { ...open(files, from), older: from.length < h.state.entries.length };
+}
 
 const hashesOf = (v: string | null | undefined): string[] => { if (!v?.startsWith('[')) return []; try { const l = JSON.parse(v) as BlobValue; return l.flatMap((x) => (Array.isArray(x) && isText(x[1]) && isHash(x[1]) ? [x[1]] : [])); } catch { return []; } };
 /** The files (by their SHA-256) that an entry puts in the project. */

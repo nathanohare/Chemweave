@@ -38,6 +38,7 @@ export class Computer implements Store {
   async writeChange(n: string, b: Uint8Array) { this.put(`changes/${n}`, b); }
   async removeChange(n: string) { this.put(`changes/${n}`, null); }
   async readFile(h: string) { return this.get(`files/${h}`) as Uint8Array | null; }
+  async files() { return [...this.here].filter(([p, x]) => p.startsWith('files/') && x.value).map(([p]) => p.slice(6)); }
   async writeFile(h: string, b: Uint8Array) { this.put(`files/${h}`, b); }
   async removeFile(h: string) { this.put(`files/${h}`, null); }
   async copies() { return [...this.here].filter(([p, x]) => /^P.+\.chemsi$/.test(p) && x.value).map(([p]) => p.slice(1, -7)); }

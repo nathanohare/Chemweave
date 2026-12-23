@@ -21,10 +21,11 @@
 // Nothing here knows of the screen or the disk: `Store` is what the shared folder can do.
 
 import { pushAll } from '../../io/min-max';
-import { newState, type Entry } from '../merge/engine';
-import { addEntries, HistoryError, historyFiles, LostError, mergeChecked, openHistory, OtherHistoryError, rankAll, record, SameEntryError, withoutHistory, type History } from '../merge/history';
+import { differences, newState, type Entry } from '../merge/engine';
+import { addEntries, addEntry, HistoryError, historyFiles, LostError, mergeChecked, openHistory, OtherHistoryError, rankAll, record, SameEntryError, stateAt, withoutHistory, type History } from '../merge/history';
 import { filesOf, hashOf, itemsOf, ownerOf, type Blobs, type Files, type Items } from '../merge/items';
-import { arrived, CHANGE_FILE_EXT, filesIn, openFrom, readChangeFile, readStart, startFile, startOf, writeChangeFile, type ChangeFile } from './change-file';
+import { decisionOn } from '../merge/record';
+import { arrived, CHANGE_FILE_EXT, filesIn, madeFrom, openFrom, readChangeFile, readStart, startFile, startOf, writeChangeFile, type ChangeFile } from './change-file';
 
 /** How long a change stays in its maker's change file once it is in the project file. */
 export const KEEP_DAYS = 14;
@@ -41,7 +42,10 @@ export interface Store {
   changeFiles(): Promise<{ name: string; stamp: string }[]>;
   readChange(name: string): Promise<Uint8Array | null>;
   writeChange(name: string, bytes: Uint8Array): Promise<void>;
+  /** (One that is not there any more is no error; so too for `removeFile`.) */
   removeChange(name: string): Promise<void>;
+  /** The SHA-256 of each picture, spectrum and structure that is there. */
+  files(): Promise<string[]>;
   /** A picture, spectrum or structure, by its SHA-256. */
   readFile(hash: string): Promise<Uint8Array | null>;
   writeFile(hash: string, bytes: Uint8Array): Promise<void>;
@@ -59,8 +63,8 @@ export interface Copy { read(): Promise<Files>; backUp(files: Files): Promise<vo
 /** `computer`: its name; `device`: an ID of this installation; `by`: the person's name. */
 export interface Me { by: string; computer: string; device: string }
 
-/** `where`: a change file, a copy, or '' for the project file. `other`: it is of another project. `later`: something has not arrived, or can't be put in now; the next time will do. The rest: that source was left as it is. */
-export type Problem = { what: 'later' | 'newer' | 'damaged' | 'other' | 'same-entry' | 'lost'; where: string; detail?: string };
+/** `where`: a change file, a copy, or '' for the project file. `other`: it is of another project. `later`: something has not arrived, or can't be put in now; the next time will do. `older`: the project file was saved from an older copy; what had been saved after that copy was opened was kept. The rest: that source was left as it is. */
+export type Problem = { what: 'later' | 'older' | 'newer' | 'damaged' | 'other' | 'same-entry' | 'lost'; where: string; detail?: string };
 export interface Got {
   /** Whether the working copy was changed. */
   isChanged: boolean;
@@ -72,7 +76,13 @@ export interface Got {
 }
 export interface Saved extends Got { saved: boolean }
 
-const slug = (s: string): string => s.normalize('NFKD').split(/[^A-Za-z0-9]+/).filter(Boolean).join('-').slice(0, 30) || 'computer';
+/** (What has letters that are not in A to Z gets a hash in place of them, so that two such names are not one.) */
+function slug(s: string): string {
+  const t = s.normalize('NFKD').replace(/\p{M}/gu, ''), short = t.split(/[^A-Za-z0-9]+/).filter(Boolean).join('-');
+  // eslint-disable-next-line no-control-regex
+  if (/[^\x00-\x7f]/.test(t.replace(/[^\p{L}\p{N}]/gu, ''))) return `${short.slice(0, 21)}${short ? '-' : ''}${hashOf(new TextEncoder().encode(t.toUpperCase())).slice(0, 8)}`;
+  return short.slice(0, 30) || 'computer';
+}
 /** A working copy's own ID: new each time a project is opened. The computer's name is in it, as OneDrive names a second version of a file by it. */
 export const newWho = (computer: string, random: string): string => `${slug(computer).toUpperCase()}_${random.replace(/[^A-Za-z0-9]/g, '').slice(0, 32)}`;
 const computerOf = (who: string): string => (who.includes('_') ? who.slice(0, who.lastIndexOf('_')) : '');
@@ -111,9 +121,13 @@ export class Session {
   private read = new Map<string, { stamp: string; file: ChangeFile }>();
   /** Since when each entry is in the project file. */
   private done = new Map<string, string>();
-  /** The files (by their SHA-256) already in the Changes folder. */
+  /** Entries that were not in the project file when it was last looked at. */
+  private absent = new Set<string>();
+  /** The files (by their SHA-256) written to the Changes folder here. */
   private written = new Set<string>();
-  private readonly start: Uint8Array;
+  /** The files that change files of this computer named which no longer do. */
+  private loose = new Set<string>();
+  private start: Uint8Array;
   private busy: Promise<unknown> = Promise.resolve();
 
   private constructor(readonly store: Store, readonly copy: Copy, readonly me: Me, readonly who: string, private history: History, readonly blobs: Blobs, private files: Files, private readonly now: () => Date) { this.start = startFile(history); }
@@ -126,18 +140,19 @@ export class Session {
   static async open(store: Store, copy: Copy, me: Me, o: { who: string; now?: () => Date }): Promise<{ session: Session; files: Files; got: Got } | null> {
     const at = await store.project();
     if (!at) return null;
-    let { history, blobs, had } = openHistory(at.files);
-    if (!had) { const from = await Session.origin(store, at.files, history.state.items); if (from) ({ history, blobs } = from); }
+    const plain = openHistory(at.files), from = plain.had ? null : await Session.origin(store, at.files, plain.history.state.items), { history, blobs } = from ?? plain;
     const s = new Session(store, copy, me, o.who, history, blobs, at.files, o.now ?? (() => new Date()));
     s.stamp = at.stamp; s.shared = new Set(history.state.entries.map((e) => e.id));
     const got = await s.takeIn(false);
+    if (from?.older) got.problems.push({ what: 'older', where: '' });
     return { session: s, files: s.files, got };
   }
 
   /** For a project file with no history: the history it had, as far as the change files know it. */
-  private static async origin(store: Store, files: Files, items: Items): Promise<ReturnType<typeof openHistory> | null> {
+  private static async origin(store: Store, files: Files, items: Items): Promise<ReturnType<typeof openFrom> | null> {
     const found = new Map<string, { start: unknown[]; entries: Entry[] }>();
     for (const { name } of await store.changeFiles()) {
+      if (!name.endsWith(CHANGE_FILE_EXT)) continue;
       const b = await store.readChange(name).catch(() => null), f = b && readChangeFile(b);
       if (!f || typeof f === 'string' || !f.start) continue;
       let x = found.get(f.history);
@@ -185,17 +200,18 @@ export class Session {
     await this.record();
     await this.writeOwn();
     let got = await this.takeIn(true);
-    const add = (more: Got): void => {
-      const where = new Set(['', ...more.problems.map((p) => p.where)]);
-      got = { isChanged: got.isChanged || more.isChanged, brought: [...got.brought, ...more.brought], missing: [...new Set([...got.missing, ...more.missing])], problems: [...got.problems.filter((p) => !where.has(p.where)), ...more.problems] };
+    // (what was wrong with the project file is so until it is read again)
+    const add = (more: Got, isRead: boolean): void => {
+      const where = new Set(more.problems.map((p) => p.where).filter(Boolean));
+      got = { isChanged: got.isChanged || more.isChanged, brought: [...got.brought, ...more.brought], missing: [...new Set([...got.missing, ...more.missing])], problems: [...got.problems.filter((p) => !where.has(p.where) && (p.where || !isRead || p.what === 'older')), ...more.problems] };
     };
     for (let i = 0; i < TRIES; i++) {
       const at = await this.store.project();
-      if ((at?.stamp ?? null) !== this.stamp) add(await this.takeIn(true));
+      if ((at?.stamp ?? null) !== this.stamp) add(await this.takeIn(true), true);
       const copies = await this.takeCopies();
-      if (copies.got.isChanged || copies.got.brought.length || copies.got.problems.length) add(copies.got);
+      if (copies.got.isChanged || copies.got.brought.length || copies.got.problems.length) add(copies.got, false);
       // (never over a project file whose changes are not all in this one, nor while the working copy can't take them)
-      if (got.problems.some((p) => p.where === '')) return { ...got, saved: false };
+      if (got.problems.some((p) => p.where === '' && p.what !== 'older')) return { ...got, saved: false };
       if ((at?.stamp ?? null) !== this.stamp) continue;
       // (their places in the project file are given on a copy: they count only once it is written)
       const history = rankAll({ ...this.history, ranks: new Map(this.history.ranks) });
@@ -207,24 +223,26 @@ export class Session {
       this.shared = new Set(this.state.entries.map((e) => e.id));
       for (const name of copies.names) await this.store.putAway(name).catch(() => {});
       await this.writeOwn();
-      await this.tidy().catch(() => {});
+      await this.tidy(whole).catch(() => {});
       return { ...got, saved: true };
     }
     return { ...got, saved: false };
   }
 
   /** Put in what the project file and the change files have that is not here. */
-  private takeIn(isOpen: boolean): Promise<Got> {
-    return this.taking(isOpen, async (problems) => { await this.takeProject(problems); await this.takeChanges(problems); });
+  private async takeIn(isOpen: boolean): Promise<Got> {
+    const { id } = this.history, got = await this.taking(isOpen, async (problems) => { await this.takeProject(problems); await this.takeChanges(problems); });
+    if (this.history.id !== id) await this.writeOwn();
+    return got;
   }
 
   /** Take something in, and put it in the working copy (`isOpen`: there is one already); all of it, or nothing. */
   private async taking(isOpen: boolean, take: (problems: Problem[]) => Promise<void>): Promise<Got> {
-    const { history, stamp, shared } = this, problems: Problem[] = [], had = new Set(this.state.entries.map((e) => e.id));
-    const back = (): void => { Object.assign(this, { history, stamp, shared }); };
+    const { history, stamp, shared, start } = this, problems: Problem[] = [], had = new Set(this.state.entries.map((e) => e.id));
+    const back = (): void => { Object.assign(this, { history, stamp, shared, start }); };
     try {
       await take(problems);
-      const brought = this.state.entries.filter((e) => !had.has(e.id));
+      const brought = this.state.entries.filter((e) => e.who !== this.who && !had.has(e.id));
       if (isOpen && this.history === history) return { isChanged: false, brought, missing: [], problems };
       const old = withoutHistory(this.files), { files, missing } = filesOf(this.state.view(this.who).items, this.blobs, old), isChanged = !isSameFiles(files, old);
       if (isChanged && isOpen) {
@@ -250,7 +268,7 @@ export class Session {
     if (!at) { this.stamp = null; this.shared = new Set(); return; }
     if (at.stamp === this.stamp) return;
     const got = this.openShared(at.files, problems);
-    if (!got || !this.merge(got.history, got.blobs, '', problems)) return;
+    if (!got || !(got.history.id === this.history.id ? this.merge(got.history, got.blobs, '', problems) : this.adopt(got, problems))) return;
     this.stamp = at.stamp;
     this.shared = new Set(got.history.state.entries.map((e) => e.id));
   }
@@ -260,21 +278,61 @@ export class Session {
     try {
       const got = openHistory(files);
       if (got.history.id === this.history.id) return got;
+      if (got.had && isSameProject(got.history.state.items, this.state.items)) return got;
       // (saved by a program that knows of no history: what was in the project file before is what it was made from)
-      if (!got.had && isSameProject(got.history.state.items, this.state.items)) return openFrom(files, this.history.id, startOf(this.history), this.state.entries.filter((e) => this.shared.has(e.id)), this.history.ranks);
+      if (!got.had && isSameProject(got.history.state.items, this.state.items)) {
+        const its = openFrom(files, this.history.id, startOf(this.history), this.state.entries.filter((e) => this.shared.has(e.id)), this.history.ranks);
+        if (its.older) problems.push({ what: 'older', where: '' });
+        return its;
+      }
       problems.push({ what: 'other', where: '' });
     } catch (e) { problems.push(problemOf(e, '')); }
     return null;
   }
 
+  /**
+   * Go on with the history the project file has now, which is of this project but not this one:
+   * two people opened it for the first time from different versions, or its history was lost. What
+   * this copy has that the other history's start hasn't is one change of this person in it, and
+   * the other side of each conflict that is open here is one beside it, so that it still waits.
+   */
+  private adopt(theirs: { history: History; blobs: Blobs }, problems: Problem[]): boolean {
+    const { history, start } = this, items = theirs.history.state.start, was: History = { id: history.id, state: newState(this.state.start), ranks: new Map(history.ranks) };
+    try {
+      addEntries(was, this.state.entries.filter((e) => this.shared.has(e.id)), history.ranks);
+      const from: History = { ...was, state: newState(this.state.start) };
+      addEntries(from, madeFrom(was, items), history.ranks);
+      record(from.state, { who: 'outside-start', by: '', at: '' }, items);
+      const all: Blobs = new Map([...theirs.blobs, ...this.blobs]), both = mergeChecked(history, from, all, this.who).state, mine = both.view(this.who).items;
+      const next: History = { id: theirs.history.id, state: newState(items), ranks: new Map() };
+      record(next.state, { who: this.who, by: this.me.by, at: this.now().toISOString() }, mine);
+      const sides = [{ by: '', items: both.items }, ...both.conflicts.filter((c) => c.state === 'open' && c.kind !== 'check').map((c) => {
+        const t = stateAt(both, both.entries.length), who = 'outside-side';
+        addEntry(t, { who, by: '', at: '' }, { decisions: [decisionOn(t, c, 'accept')] });
+        return { by: c.by, items: t.view(who).items };
+      })];
+      sides.forEach(({ by, items: its }, i) => {
+        if (!differences(its, mine).length) return;
+        const t = newState(items), who = `outside-${hashOf(new TextEncoder().encode(`${this.who} ${next.id} ${i}`)).slice(0, 16)}`;
+        const e = record(t, { who, by, at: this.now().toISOString() }, its);
+        if (e) addEntries(next, [e]);
+      });
+      this.history = next; this.start = startFile(next);
+    } catch (e) { problems.push(problemOf(e, '')); return false; }
+    if (this.merge(theirs.history, theirs.blobs, '', problems)) return true;
+    this.history = history; this.start = start;
+    return false;
+  }
+
   /** The change files as they are now; `problems` says which can't be read. */
   private async readAll(problems: Problem[]): Promise<Map<string, ChangeFile>> {
-    const out = new Map<string, ChangeFile>();
-    for (const { name, stamp } of (await this.store.changeFiles()).filter((f) => f.name.endsWith(CHANGE_FILE_EXT)).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const out = new Map<string, ChangeFile>(), all = await this.store.changeFiles(), names = new Set(all.map((f) => f.name));
+    for (const n of [...this.read.keys()]) if (!names.has(n)) this.read.delete(n);
+    for (const { name, stamp } of all.filter((f) => f.name.endsWith(CHANGE_FILE_EXT)).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const was = this.read.get(name);
       if (was?.stamp === stamp) { out.set(name, was.file); continue; }
       const bytes = await this.store.readChange(name).catch(() => null), f = bytes ? readChangeFile(bytes) : 'partly';
-      if (typeof f === 'string') { problems.push({ what: f === 'partly' ? 'later' : 'newer', where: name }); continue; }
+      if (typeof f === 'string') { problems.push({ what: f === 'partly' ? 'later' : f, where: name }); continue; }
       this.read.set(name, { stamp, file: f });
       out.set(name, f);
     }
@@ -285,6 +343,7 @@ export class Session {
     const sources: { name: string; entries: Entry[] }[] = [], have = new Set(this.state.entries.map((e) => e.id));
     for (const [name, file] of await this.readAll(problems)) {
       if (file.history !== this.history.id) { problems.push({ what: 'other', where: name }); continue; }
+      for (const e of file.entries) if (!this.shared.has(e.id)) this.absent.add(e.id);
       const fresh = file.entries.filter((e) => !have.has(e.id));
       await this.fetch(fresh);
       const { here, missing } = arrived(fresh, this.blobs);
@@ -356,34 +415,41 @@ export class Session {
 
   /** This working copy's own change file: what this person changed, without what has been in the project file long enough. */
   private async writeOwn(): Promise<void> {
-    for (const { file } of this.read.values()) for (const [id, at] of file.done) if (!this.done.has(id) || at < this.done.get(id)!) this.done.set(id, at);
+    // (one that was gone from the project file and is in it again counts from now; of two times the later one, which only keeps it longer)
     for (const id of this.done.keys()) if (!this.shared.has(id)) this.done.delete(id);
-    for (const id of this.shared) if (!this.done.has(id)) this.done.set(id, this.now().toISOString());
+    const now = this.now().toISOString();
+    for (const id of this.absent) if (this.shared.has(id)) { this.done.set(id, now); this.absent.delete(id); }
+    for (const { file } of this.read.values()) for (const [id, at] of file.done) if (this.shared.has(id) && !Number.isNaN(Date.parse(at)) && at > (this.done.get(id) ?? '')) this.done.set(id, at);
+    for (const id of this.shared) if (!this.done.has(id)) this.done.set(id, now);
     const name = this.ownFile, isOwn = this.state.entries.some((e) => e.who === this.who);
-    const entries = isOwn ? this.state.entries.filter((e) => (e.who === this.who || isOutside(e)) && !this.isDone(e.id)) : [], was = this.read.get(name);
-    if (!entries.length) { if (was) { await this.store.removeChange(name); this.read.delete(name); this.last = ''; } return; }
-    // (the files first: a change file never names one that was not written)
-    const start = hashOf(this.start);
-    for (const h of [start, ...new Set(entries.flatMap(filesIn))]) { const b = h === start ? this.start : this.blobs.get(h); if (b && !this.written.has(h)) { await this.store.writeFile(h, b); this.written.add(h); } }
-    // (also of the entries in this computer's other change files, which are not written any more)
-    const ours = new Set([...entries, ...[...this.read].filter(([n]) => this.isOurs(n)).flatMap(([, x]) => x.file.entries)].map((e) => e.id));
-    const file: ChangeFile = { history: this.history.id, by: this.me.by, computer: this.me.computer, start, done: new Map([...this.done].filter(([id]) => ours.has(id))), entries };
-    const out = writeChangeFile(file);
-    if (this.last === hashOf(out)) return;
-    await this.store.writeChange(name, out);
-    this.last = hashOf(out);
+    const entries = isOwn ? this.state.entries.filter((e) => (e.who === this.who || isOutside(e)) && !this.isDone(e.id)) : [];
+    // (also since when the entries in this computer's other change files are in the project: those are not written any more)
+    const ours = new Set([...entries, ...[...this.read].filter(([n]) => n !== name && this.isOurs(n)).flatMap(([, x]) => x.file.entries)].map((e) => e.id)), done = new Map([...this.done].filter(([id]) => ours.has(id)));
+    const there = await this.store.readChange(name).catch(() => null);
+    for (const e of this.read.get(name)?.file.entries ?? []) if (this.isDone(e.id)) for (const h of filesIn(e)) this.loose.add(h);
+    if (!entries.length && !done.size) { if (there) { await this.store.removeChange(name); this.read.delete(name); } return; }
+    // (the files first: a change file never names one that was not written, or that has gone since)
+    const start = hashOf(this.start), files = new Set(await this.store.files());
+    for (const h of [start, ...new Set(entries.flatMap(filesIn))]) { const b = h === start ? this.start : this.blobs.get(h); if (b && !(this.written.has(h) && files.has(h))) { await this.store.writeFile(h, b); this.written.add(h); } }
+    const out = writeChangeFile({ history: this.history.id, by: this.me.by, computer: this.me.computer, start, done, entries });
+    if (!there || hashOf(there) !== hashOf(out)) await this.store.writeChange(name, out);
   }
-  /** What was last written there. */
-  private last = '';
   private isOurs(name: string): boolean { return name.endsWith(` (${this.device})${CHANGE_FILE_EXT}`); }
 
-  /** This computer's change files whose changes have all been in the project file long enough go, and the files that only they named. */
-  private async tidy(): Promise<void> {
-    const problems: Problem[] = [], all = await this.readAll(problems), old = [...all].filter(([n, f]) => n !== this.ownFile && this.isOurs(n) && f.history === this.history.id && f.entries.every((e) => this.shared.has(e.id) && this.isDone(e.id)));
-    for (const [n] of old) { await this.store.removeChange(n); this.read.delete(n); all.delete(n); }
+  /**
+   * This computer's change files whose changes have all been in the project file long enough go,
+   * and the files that only they named. Of those, only the ones the project (`whole`) has: what
+   * someone just attached may be the same file, with a change file that has not arrived.
+   */
+  private async tidy(whole: Files): Promise<void> {
+    const problems: Problem[] = [], all = await this.readAll(problems);
+    for (const [n, f] of [...all]) if (n !== this.ownFile && this.isOurs(n) && f.history === this.history.id && [...f.entries.map((e) => e.id), ...f.done.keys()].every((id) => this.shared.has(id) && this.isDone(id))) {
+      await this.store.removeChange(n); this.read.delete(n); all.delete(n);
+      for (const h of f.entries.flatMap(filesIn)) this.loose.add(h);
+    }
     // (one that can't be read may name any of them)
-    if (!old.length || problems.length) return;
-    const used = new Set([...all.values()].flatMap((f) => [f.start, ...f.entries.flatMap(filesIn)]));
-    for (const h of new Set(old.flatMap(([, f]) => [f.start, ...f.entries.flatMap(filesIn)]))) if (h && !used.has(h)) { await this.store.removeFile(h); this.written.delete(h); }
+    if (!this.loose.size || problems.length) return;
+    const used = new Set([...all.values()].flatMap((f) => f.entries.flatMap(filesIn))), has = new Set([...whole.values()].map(hashOf));
+    for (const h of this.loose) { if (!used.has(h) && has.has(h)) await this.store.removeFile(h); this.loose.delete(h); }
   }
 }
