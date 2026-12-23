@@ -811,6 +811,13 @@ function sameGroup(doc: Doc, x: ViewRing['subs'][number], y: ViewRing['subs'][nu
   if (x.branch.length !== y.branch.length) return false;
   const ids = [...x.branch, ...y.branch];
   if (ids.length > GROUP_ATOMS) return false;
+  // (the first atom of each group is marked: it is the one on the ring)
+  const cls = atomClasses(doc, ids, new Set([x.first, y.first]));
+  return cls.get(x.first) === cls.get(y.first);
+}
+
+/** The class of each of these atoms, alike for two with the same groups all round (possibleStereocentres' refining); `marked` ones apart. */
+export function atomClasses(doc: Doc, ids: readonly number[], marked?: ReadonlySet<number>): Map<number, number> {
   const index = new Map(ids.map((id, i) => [id, i]));
   const nb: [number, number][][] = ids.map((id) => {
     const out: [number, number][] = [];
@@ -826,16 +833,15 @@ function sameGroup(doc: Doc, x: ViewRing['subs'][number], y: ViewRing['subs'][nu
     const a = doc.atoms.get(id)!;
     // (an H typed as the label H is the same as one drawn bare)
     const label = plainH(doc, id) ? '' : a.label ?? '';
-    // (the first atom of each group is marked: it is the one on the ring)
-    return `${id === x.first || id === y.first ? 'f' : ''}|${a.z}|${a.isotope ?? 0}|${label}|${a.charge ?? 0}|${a.radical ?? ''}`;
+    return `${marked?.has(id) ? 'f' : ''}|${a.z}|${a.isotope ?? 0}|${label}|${a.charge ?? 0}|${a.radical ?? ''}`;
   }));
   for (let round = 0; round <= ids.length; round++) {
     const next = relabel(cls.map((c, i) => `${c}|${nb[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')}`));
     const was = new Set(cls).size, now = new Set(next).size;
     cls = next;
-    if (now === was) return cls[index.get(x.first)!] === cls[index.get(y.first)!];
+    if (now === was) break;
   }
-  return false;
+  return new Map(ids.map((id, i) => [id, cls[i]]));
 }
 
 /**
@@ -2223,36 +2229,6 @@ export function dropChairDepths(doc: Doc, chairs: readonly ShapedChairs[]): void
     const same = rings.every(({ ring, depth }) => !ring.every((x) => doc.atoms.has(x)) || shapeRead(doc, ring)?.depth.every((d, i) => d * depth[i] >= 0));
     if (!same) for (const id of ids) doc.updateAtom(id, { depth: depths.get(id)! });
   }
-}
-
-/**
- * The handedness (drawnHand's sign) each stereocentre of these atoms has as the chemistry engine is shown it: by the
- * shape of its chair (flatStandIn's wedges), or by a wedge in the drawing. Centres nothing shows are left out.
- */
-function handsShown(doc: Doc, atoms: Set<number>): Map<number, number> {
-  const st = flatStandIn(doc, atoms), d = st ? laidOut(doc, atoms, st) : doc, out = new Map<number, number>();
-  for (const c of possibleStereocentres(d, atoms)) for (const bid of d.adj.get(c) ?? []) {
-    const b = d.bonds.get(bid)!, s = stereoSense(b);
-    if ((s !== 'up' && s !== 'down') || stereoAnchor(d, b) !== c) continue;
-    const hand = drawnHand(d, c, bid, s === 'up');
-    if (hand) { out.set(c, hand); break; }
-  }
-  return out;
-}
-
-/**
- * Take a structure's depths away (`flat`), unless a stereocentre would read as its mirror image, or as none, without
- * them: a chair rotated by more than about a quarter turn looks as its mirror image does (coordinators #1815). False:
- * it keeps them. Call inside an edit.
- */
-export function flatUnlessMirrored(doc: Doc, atoms: Iterable<number>, flat: () => void): boolean {
-  const ids = new Set(atoms), was = handsShown(doc, ids);
-  const depths = [...ids].map((id) => { const a = doc.atoms.get(id); return { id, depth: a?.depth, xyz: a?.xyz }; });
-  flat();
-  const now = handsShown(doc, ids);
-  if (![...was].some(([c, hand]) => now.get(c) !== hand)) return true;
-  for (const { id, depth, xyz } of depths) if (doc.atoms.has(id)) doc.updateAtom(id, { depth, xyz });
-  return false;
 }
 
 /** Turn atoms on the page (`turn`), their chairs staying the molecules they are read as (coordinators #1763). Call inside an edit. */
