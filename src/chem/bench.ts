@@ -133,7 +133,7 @@ function valueAfter(t: string, from: number, first = /^[^:\d([]*:?\s*/): { at: n
     if (!/\d/.test(t[at] ?? '')) return null;
     if (past ? !BETWEEN.test(gap) : first.exec(gap)![0] !== gap) return null;
     // (the 1 of "water = 1", or water's own density; "relative to water = 1.02" is the value itself, where nothing but a temperature follows)
-    if (/(?:water|h₂o)\s?=\s?$/i.test(gap) && !(/^(?:0\.(?!99)|1\.(?!0+(?!\d))|[2-9]|1\d)[\d.]*\s?(?:(?:at|@)?\s?\d+\s?(?:°\s?|deg\s?)[CFK])?[\s.]*$/i.test(t.slice(at, at + 40)) && t.length < at + 40)) { end = at + /^[\d.]+/.exec(t.slice(at, at + 40))![0].replace(/\.$/, '').length; continue; }
+    if (/(?:water|h₂o)\s?=\s?$/i.test(gap) && !(/^(?:0\.(?!99)|1\.(?!0+(?!\d))|[2-9]|1\d)[\d.]*(?:(?:\sat\s|\s?@\s?|\s)\d+\s?(?:°\s?|deg\s?)[CFK]\.?)?\s?$/i.test(t.slice(at, at + 40)) && t.length < at + 40)) { end = at + /^[\d.]+/.exec(t.slice(at, at + 40))![0].replace(/\.$/, '').length; continue; }
     const degrees = temperatureEnd(t, at);
     if (degrees !== null) { end = degrees; past = true; continue; }
     const number = PLAIN_NUMBER.exec(t.slice(at, at + 60))?.[0];
