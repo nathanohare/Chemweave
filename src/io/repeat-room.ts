@@ -3,6 +3,8 @@
 // place makes things of its own from (a drawing read from its file, a header's paragraphs) is made again for each, so a
 // small file could ask for far more than it holds. The readers count what is made again here, and stop at a limit.
 
+import { MAX_COLS } from '../sheet/refs';
+
 /** How much may be made again, from parts of a file used in more than one place. The first use of each always goes through. */
 export class RepeatRoom {
   private costs = new Map<string, number>();
@@ -33,6 +35,30 @@ export class RepeatRoom {
   made(key: string, cost: number): void {
     this.costs.set(key, 1 + cost);
   }
+}
+
+/** The columns of each sheet whose settings are read however many a workbook has: A to IV, all an old .xls sheet has. */
+export const COLS_ALWAYS_READ = 256;
+/** The most widths, looks, levels... of columns read from a workbook past those: 64 whole sheets with one for each column. */
+const MOST_COL_SETTINGS = 64 * MAX_COLS;
+
+/** What is said when some were left out. */
+export const COLUMNS_CUT = 'This file gives widths, formatting, hiding or grouping to a great many columns. On some sheets they were left out past column IV; the cells were read.';
+
+/** The room for what a file says of its sheets' columns: one short range of columns sets all 16,384 of a sheet, so a small file could ask for far more than it holds. */
+export class ColumnRoom {
+  private left = MOST_COL_SETTINGS;
+  /** Whether some were left out. */
+  cut = false;
+
+  /** Whether there is room for `n` more settings of a column, which they then take. */
+  may(col: number, n: number): boolean {
+    if (this.left < n && col >= COLS_ALWAYS_READ) { this.cut = true; return false; }
+    this.left -= n;
+    return true;
+  }
+
+  get taken(): number { return MOST_COL_SETTINGS - this.left; }
 }
 
 /** What reading a part's XML again costs, by its size: about what as many things made cost to read. */

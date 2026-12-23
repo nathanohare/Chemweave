@@ -35,6 +35,7 @@ const sheetRels = (n: number, xs: [string, string, string][]): F => Object.fromE
 const picsOf = (o: { kind: string }[]) => o.filter((x) => x.kind === 'picture').length;
 const deps = { box: () => ({ w: 60, h: 40 }), picture: async () => png(100) };
 const CUT = 'This workbook uses the same part (a sheet, drawing, chart, table, PivotTable or list of notes, say) in a great many places. Past a limit, the repeats were left out.';
+const COLS_CUT = 'This file gives widths, formatting, hiding or grouping to a great many columns. On some sheets they were left out past column IV; the cells were read.';
 const shapes = (n: number) => drawing(Array.from({ length: n }, (_, i) => shape(i)).join(''));
 const notes = (n: number) => `<comments xmlns="${M}"><authors><author>A</author></authors><commentList>${Array.from({ length: n }, (_, i) => `<comment ref="A${i + 1}" authorId="0"><text><r><t>x</t></r></text></comment>`).join('')}</commentList></comments>`;
 const table = (cols: number) => `<table xmlns="${M}" id="1" name="T" displayName="T" ref="A1:ALL3"><tableColumns count="${cols}">${Array.from({ length: cols }, (_, i) => `<tableColumn id="${i + 1}" name="C${i}"/>`).join('')}</tableColumns></table>`;
@@ -115,8 +116,8 @@ describe('a workbook that uses one part in many places', () => {
     expect(same.book.sheets.filter((s) => s.colWidths.size === 16_384)).toHaveLength(7);
     expect(same.warnings).toContain(CUT);
     const own = await readXlsx(book(70, () => wide, {}));
-    expect(own.book.sheets.filter((s) => s.colWidths.size === 16_384)).toHaveLength(64);
-    expect(own.warnings.some((w) => w.includes('the default column width of some sheets'))).toBe(true);
+    expect(own.book.sheets.map((s) => s.colWidths.size)).toEqual([...Array(64).fill(16_384), ...Array(6).fill(256)]);
+    expect(own.warnings).toContain(COLS_CUT);
   });
   it('one chart that many frames name is read for a limited number of them; charts of their own all are', async () => {
     const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart', n = 8;
