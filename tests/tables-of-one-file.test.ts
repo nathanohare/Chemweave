@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 //
-// The tables of a Word, RTF or OpenDocument file open with at most a million cells each and two
-// million together, and say so when rows were left out. A large document's own tables stay whole.
+// The tables of a Word, RTF or OpenDocument file open with at most a million cells each, and with at
+// most a million empty or repeated cells filled in for all of them together, and say so when some were
+// left out. The cells a file holds take no room, so a large document's own tables stay whole.
 
 import { describe, it, expect } from 'vitest';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
@@ -10,6 +11,8 @@ import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from 
 import type { TableData } from '../src/model';
 import { readRtf } from '../src/io/rtf';
 import { readOdt } from '../src/io/odt';
+import { readDoc } from '../src/io/doc-binary';
+import { makeDoc, sprm } from './doc-binary-maker';
 import { emptyTable } from '../src/table';
 import * as rt from '../src/richtext';
 
@@ -31,7 +34,7 @@ const tables = (d: DocText): TableData[] => Object.values(d.objects).flatMap((o)
 const cells = (ts: TableData[]) => ts.reduce((n, t) => n + t.rows.reduce((k, r) => k + r.length, 0), 0);
 const lastCell = (t: TableData) => rt.plainText(t.rows[t.rows.length - 1][t.cols.length - 1].runs);
 const LONG = 'Tables with more than a million cells were cut to their first rows.';
-const MANY = 'The tables in this file have more than two million cells in all. The ones past that were cut to their first rows.';
+const FILLED = 'The tables in this file have more than a million empty or repeated cells to fill in. Some of their last rows and columns were left out.';
 
 const edges = (n: number) => Array.from({ length: n }, (_, i) => `\\cellx${(i + 1) * 200}`).join('');
 const grid = (n: number) => `<w:tblGrid>${'<w:gridCol w:w="200"/>'.repeat(n)}</w:tblGrid>`;
@@ -46,39 +49,45 @@ function expectCut(d: { doc: DocText; warnings: string[] }): void {
   expect(rt.plainText(d.doc.runs)).toContain('After');
 }
 
-/** Tables that come to more than two million cells: the first whole, the last its first cell, and the text after them. */
+/** Tables with more than a million cells to fill in: the first whole, every one with its text, and the text after them. */
 function expectTotal(d: { doc: DocText; warnings: string[] }, count: number): void {
   const ts = tables(d.doc);
   expect(ts.length).toBe(count);
-  expect(ts[0].rows.length).toBe(15_000);
-  expect(cells(ts)).toBeLessThanOrEqual(2_000_000 + count);
-  expect(rt.plainText(ts[count - 1].rows[0][0].runs)).toBe('x');
-  expect([ts[count - 1].rows.length, ts[count - 1].cols.length]).toEqual([1, 1]);
-  expect(d.warnings).toEqual([MANY]);
+  expect([ts[0].rows.length, ts[0].cols.length]).toEqual([15_000, 63]);
+  expect(cells(ts)).toBeLessThanOrEqual(1_000_000 + 5 * count);
+  expect(ts.every((t) => rt.plainText(t.rows[0][0].runs) === 'x' && t.rows.every((r) => r.length === t.cols.length))).toBe(true);
+  expect(d.warnings).toEqual([FILLED]);
   expect(rt.plainText(d.doc.runs)).toContain('After');
 }
+
+const wordCell = (text: string) => `<w:tc><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`;
+const wordRows = (n: number, cols = 63) => `<w:tbl>${grid(cols)}<w:tr>${wordCell('x')}</w:tr>${'<w:tr/>'.repeat(n - 1)}</w:tbl><w:p/>`;
+const texts = (t: TableData) => t.rows.map((r) => r.map((c) => rt.plainText(c.runs)));
 
 describe('the tables of one file', { timeout: 30_000 }, () => {
   it('RTF: rows that say only where they end fill a million cells at most', () => {
     expectCut(readRtf(rtf(`\\trowd${edges(63)}\\intbl x\\cell\\row${'\\row'.repeat(17_000)}`)));
   });
 
-  it('RTF: many tables hold two million cells together at most', () => {
+  it('RTF: many tables are filled in with a million cells together at most', () => {
     const one = `\\trowd${edges(63)}\\intbl x\\cell\\row${'\\row'.repeat(14_999)}\\pard Between\\par `;
     expectTotal(readRtf(rtf(one.repeat(4))), 4);
   });
 
-  it('Word: rows with no cells under a wide grid fill a million cells at most', async () => {
-    expectCut(await readDocx(docx(`<w:tbl>${grid(63)}<w:tr><w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc></w:tr>${'<w:tr/>'.repeat(17_000)}</w:tbl>`)));
+  it('Word: rows with no cells under a wide grid fill a million cells at most, all rows kept', async () => {
+    const got = await readDocx(docx(wordRows(17_000)));
+    const [t] = tables(got.doc);
+    expect(t.rows.length).toBe(17_000);
+    expect(cells([t])).toBeLessThanOrEqual(1_000_000);
+    expect(got.warnings).toEqual([FILLED]);
   });
 
   it('Word: rows that only skip columns fill a million cells at most', async () => {
     expectCut(await readDocx(docx(`<w:tbl>${'<w:tr><w:trPr><w:gridBefore w:val="63"/></w:trPr></w:tr>'.repeat(17_000)}</w:tbl>`)));
   });
 
-  it('Word: many tables hold two million cells together at most', async () => {
-    const one = `<w:tbl>${grid(63)}<w:tr><w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc></w:tr>${'<w:tr/>'.repeat(14_999)}</w:tbl><w:p/>`;
-    expectTotal(await readDocx(docx(one.repeat(4))), 4);
+  it('Word: many tables are filled in with a million cells together at most', async () => {
+    expectTotal(await readDocx(docx(wordRows(15_000).repeat(4))), 4);
   });
 
   it('Word: a drawn table saved here, with rows added to it, holds a million cells at most', async () => {
@@ -97,13 +106,62 @@ describe('the tables of one file', { timeout: 30_000 }, () => {
     const got = await readDocx(zipSync(files));
     const o = Object.values(got.doc.objects).find((x) => x.kind === 'drawing');
     const t = (o?.kind === 'drawing' ? o.contents.shapes[0].table : undefined)!;
-    expect(t.cols.length).toBe(63);
-    expect(t.rows.length).toBe(Math.floor(1_000_000 / 63));
+    expect([t.rows.length, t.cols.length]).toEqual([Math.floor(1_000_000 / 63), 63]);
     expect(got.warnings).toContain(LONG);
   });
 
-  it('OpenDocument: many tables hold two million cells together at most', () => {
+  it('OpenDocument: many tables are filled in with a million cells together at most', () => {
     expectTotal(readOdt(odt(odtRows(15_000).repeat(4))), 4);
+  });
+
+  it('OpenDocument: rows with no cells in them count too', () => {
+    const one = '<table:table><table:table-row table:number-rows-repeated="900000"><text:p>x</text:p></table:table-row></table:table>';
+    const got = readOdt(odt(one.repeat(4)));
+    expect(tables(got.doc).reduce((n, t) => n + t.rows.length, 0)).toBeLessThanOrEqual(1_000_004);
+    expect(got.warnings).toEqual([FILLED]);
+  });
+
+  it('older Word files (.doc): rows that only end fill a million cells at most', () => {
+    const inTable = sprm(0x2416, 1);
+    const edgeBytes = Array.from({ length: 64 }, (_, i) => [(i * 100) & 0xff, (i * 100) >> 8]).flat();
+    const rowEnd = [...inTable, ...sprm(0x2417, 1), ...sprm(0xd608, 130, 0, 63, ...edgeBytes)];
+    expectCut(readDoc(makeDoc([{ text: 'x\x07'.repeat(63), pap: inTable }, { text: '\x07'.repeat(17_000), pap: rowEnd }, { text: 'After\r' }])));
+  });
+
+  it('Word: a field that ends in the rows left out ends there, and the text after the table is as it was', async () => {
+    const mark = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+    const start = `<w:p>${mark('begin')}<w:r><w:instrText> HYPERLINK "https://example.org/" </w:instrText></w:r>${mark('separate')}<w:r><w:t>Link</w:t></w:r></w:p>`;
+    const skip = '<w:tr><w:trPr><w:gridBefore w:val="63"/></w:trPr></w:tr>';
+    const { doc, warnings } = await readDocx(docx(`${start}<w:tbl>${skip.repeat(17_000)}<w:tr><w:tc><w:p>${mark('end')}</w:p></w:tc></w:tr></w:tbl>`));
+    expect(warnings).toEqual([LONG]);
+    expect(doc.runs.find((r) => r.text.includes('Link'))?.link).toBe('https://example.org/');
+    expect(doc.runs.find((r) => r.text.includes('After'))).toBeDefined();
+    expect(doc.runs.find((r) => r.text.includes('After'))?.link).toBeUndefined();
+  });
+
+  it('a small table after the room is used up stays whole', async () => {
+    const got = await readDocx(docx(`${wordRows(15_000).repeat(2)}<w:tbl>${grid(2)}<w:tr>${wordCell('a')}${wordCell('b')}</w:tr><w:tr>${wordCell('c')}${wordCell('d')}</w:tr></w:tbl>`));
+    expect(texts(tables(got.doc)[2])).toEqual([['a', 'b'], ['c', 'd']]);
+    const row = (...x: string[]) => `\\trowd${edges(x.length)}\\intbl ${x.map((t) => `${t}\\cell `).join('')}\\row `;
+    const big = `\\trowd${edges(63)}\\intbl x\\cell\\row${'\\row'.repeat(14_999)}\\pard Between\\par `;
+    expect(texts(tables(readRtf(rtf(`${big.repeat(2)}${row('a', 'b')}${row('c', 'd')}`)).doc)[2])).toEqual([['a', 'b'], ['c', 'd']]);
+  });
+
+  it('a table round others that use up the room keeps its own text', async () => {
+    const inner = wordRows(15_900);
+    const got = await readDocx(docx(`<w:tbl>${grid(3)}<w:tr><w:tc>${inner}</w:tc><w:tc>${inner}</w:tc><w:tc>${inner}<w:p><w:r><w:t>Outer</w:t></w:r></w:p></w:tc></w:tr><w:tr>${wordCell('Second')}</w:tr></w:tbl>`));
+    const outer = tables(got.doc).find((t) => t.rows.length === 2)!;
+    expect(texts(outer)[0][2]).toContain('Outer');
+    expect(texts(outer)[1][0]).toBe('Second');
+  });
+
+  it('a long narrow table keeps its rows when a wide one ends it', async () => {
+    const got = await readDocx(docx(`<w:tbl>${`<w:tr>${wordCell('k')}</w:tr>`.repeat(17_000)}<w:tr>${wordCell('w').repeat(63)}</w:tr></w:tbl>`));
+    expect(tables(got.doc).map((t) => [t.rows.length, t.cols.length])).toEqual([[17_000, 1]]);
+    expect(got.warnings).toEqual([LONG]);
+    const r = readRtf(rtf(`${`\\trowd${edges(1)}\\intbl k\\cell\\row `.repeat(17_000)}\\trowd${edges(63)}\\intbl ${'w\\cell '.repeat(63)}\\row `));
+    expect(tables(r.doc).map((t) => [t.rows.length, t.cols.length])).toEqual([[17_000, 1]]);
+    expect(r.warnings).toEqual([LONG]);
   });
 
   it('a long table and hundreds of short ones stay whole in every format', async () => {
@@ -127,10 +185,11 @@ describe('the tables of one file', { timeout: 30_000 }, () => {
     }
   });
 
-  it('two tables of nearly a million cells each stay whole', () => {
-    const one = `\\trowd${edges(63)}\\intbl x\\cell\\row${'\\row'.repeat(15_800)}\\pard Between\\par `;
-    const got = readRtf(rtf(one.repeat(2)));
-    expect(tables(got.doc).map((t) => t.rows.length)).toEqual([15_801, 15_801]);
+  it('tables with more than a million cells of their own together stay whole', () => {
+    const one = `${`\\trowd${edges(50)}\\intbl ${'a\\cell '.repeat(50)}\\row`.repeat(100)}\\pard Between\\par `;
+    const more = `\\trowd${edges(50)}${`\\intbl ${'a\\cell '.repeat(50)}\\row`.repeat(11_000)}\\pard Between\\par `;
+    const got = readRtf(rtf(more.repeat(2) + one));
+    expect(tables(got.doc).map((t) => t.rows.length)).toEqual([11_000, 11_000, 100]);
     expect(got.warnings).toEqual([]);
   });
 });
