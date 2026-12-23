@@ -156,7 +156,7 @@ export interface KeptReadOptions {
 }
 
 /** What is said when a damaged part kept for other programs was left out. */
-export const DAMAGED_KEPT = 'Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or its properties, was damaged and was left out.';
+export const DAMAGED_KEPT = 'Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or the file\'s properties, was damaged and was left out.';
 
 /** Everything another program left in the file that this app doesn't read; undefined when there is none. */
 export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptParts | undefined {

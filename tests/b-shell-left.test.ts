@@ -18,16 +18,23 @@ const box = (id: string) => document.querySelector<HTMLInputElement>(id)!;
 const enter = (el: HTMLElement) => { el.focus(); el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); };
 
 describe('Document ▸ a length box in centimeters, with Enter and nothing typed', () => {
-  it('keeps the indent and the header’s distance as they are', async () => {
+  it('keeps the header’s distance as it is', async () => {
+    setLengthUnit('cm');
+    const { dm, f } = await docMode({ runs: [{ text: 'Text' }], paras: [{}] });
+    f.t.page.header = 40;
+    (dm as never as { startHf(page: number, kind: string): boolean }).startHf(0, 'header');
+    // (40 points are 1.411 cm)
+    expect(box('#doc-hf-top').value).toBe('1.41 cm');
+    enter(box('#doc-hf-top'));
+    expect(f.t.page.header).toBe(40);
+  }, 60_000);
+  it('keeps the indents as they are', async () => {
     setLengthUnit('cm');
     const { f } = await docMode({ runs: [{ text: 'Text' }], paras: [{ indent: 18, indentRight: 18 }] });
-    const header = f.t.page.header;
-    f.t.page.header = 40;
     // (18 points are 0.635 cm: 0.64 as shown is 18.14)
     expect(box('#doc-ind-left').value).toBe('0.64');
     for (const id of ['#doc-ind-left', '#doc-ind-right']) enter(box(id));
     expect(f.t.paras![0]).toMatchObject({ indent: 18, indentRight: 18 });
-    f.t.page.header = header;
     // (and what is typed is still taken: 1.27 cm is half an inch, 36 points)
     const el = box('#doc-ind-left');
     el.focus(); el.value = '1.27'; enter(el);
@@ -86,6 +93,32 @@ describe('Spreadsheet ▸ the Cell panel’s Format box', () => {
     fmt.dispatchEvent(new Event('change'));
     expect(edit).toHaveBeenCalledTimes(1);
     expect(wb.sheet.styleAt(0, 0)?.numFmt).toBe('0.0%');
+  });
+});
+
+describe('Spreadsheet ▸ the Cell panel while a format typed is put in', () => {
+  it('keeps the button pressed until the click is through, and the focus where Tab went', async () => {
+    stubBrowser();
+    const frames: (() => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (f: () => void) => frames.push(f));
+    const run = () => { for (const f of frames.splice(0)) f(); };
+    const r = rig();
+    const mode = r.priv as unknown as { renderPanel(): void; schedulePanel(): void; panel: HTMLElement; panelQueued: boolean };
+    r.wb.edit('Fill', () => r.wb.sheet.setInput(0, 0, '1'));
+    run(); mode.panelQueued = false;
+    mode.renderPanel();
+    const body = mode.panel, first = body.firstElementChild!;
+    if (!body.isConnected) document.body.append(body);
+    first.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    mode.schedulePanel(); run();
+    expect(first.isConnected).toBe(true);
+    window.dispatchEvent(new Event('pointerup'));
+    await new Promise((ok) => setTimeout(ok, 1));
+    run();
+    expect(first.isConnected).toBe(false);
+    body.querySelector<HTMLInputElement>('.cp-format')!.focus();
+    mode.schedulePanel(); run();
+    expect(document.activeElement).toBe(body.querySelector('.cp-format'));
   });
 });
 

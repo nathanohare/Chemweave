@@ -736,7 +736,8 @@ fn si_trash_project_by(p: &Path, in_place: fn(&Path) -> bool) -> Option<&Path> {
     // not a link or junction to somewhere else, so deleting inside it stays inside the project)
     let trash = |x: &Path| named(x, "trash") && project(x.parent()) && in_place(x);
     let holding = |x: &Path| named(x, "chemweave-undo") && in_place(x) && x.parent().is_some_and(|b| named(b, "build") && in_place(b) && project(b.parent()));
-    [Some(p), p.parent()].into_iter().flatten().find_map(|t| if trash(t) { t.parent() } else if holding(t) { t.parent()?.parent() } else { None })
+    // (its folder first: an item of the Trash may be named "trash" itself)
+    [p.parent(), Some(p)].into_iter().flatten().find_map(|t| if trash(t) { t.parent() } else if holding(t) { t.parent()?.parent() } else { None })
 }
 
 /// Whether a path the page sent ends in a folder separator ("a/b/"): the last name in it is then
@@ -1217,6 +1218,11 @@ mod tests {
         assert!(!entry.exists() && !root.join("trash").join("build").exists());
         let kept = std::fs::read_to_string(root.join(".~hidden-kept")).unwrap();
         assert!(kept.contains("sections/.b") && !kept.contains("trash/t1/.a"));
+        // (an item named "trash" too)
+        let named = root.join("trash").join("trash");
+        std::fs::create_dir_all(&named).unwrap();
+        si_remove_trash(named.to_string_lossy().into_owned()).unwrap();
+        assert!(!named.exists() && !root.join("trash").join("build").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

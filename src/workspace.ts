@@ -1153,9 +1153,10 @@ export class Workspace {
       const before = await stampOf(ref);
       return async () => {
         // (an export that failed or was given up leaves the file as it was, and the tab too. Compared to the
-        // millisecond, not as sameStamp: an export soon after a save is still seen)
+        // millisecond, not as sameStamp, so that an export soon after a save is seen; a drive that keeps whole
+        // seconds only can't tell, and the file counts as written)
         const now = await stampOf(ref);
-        if (before && now && before.modified === now.modified && before.size === now.size) return;
+        if (before && now && before.modified === now.modified && before.size === now.size && now.modified % 1000) return;
         if (from.ref.kind !== 'path' || !samePath(from.ref.path, ref.path) || !this.tabs.includes(from)) return;
         // (its own file holds the export now, perhaps only what was selected)
         this.countUnsaved(from);
