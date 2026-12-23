@@ -71,6 +71,7 @@ import { ChemClient } from './chem/client';
 import type { FragmentResult } from './worker/chem-worker';
 import { COMMON_ADDUCTS } from './chem/hrms';
 import { pubchemName, pubchemCid, pubchemCompound, compoundPage, pubchemCidForCas } from './chem/pubchem';
+import { unreadPart } from './chem/name-error';
 import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, type CasDeps, type CasFound } from './chem/cas';
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
@@ -81,7 +82,7 @@ import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -139,7 +140,7 @@ import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
-import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
+import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
@@ -198,7 +199,7 @@ import type { PresenterView } from './ui/presenter-view';
 import { editDrawingStyle } from './ui/style-dialog';
 import { usedObjects, type DocText, type SiLink } from './document/document';
 import { darkPaletteNamed, showDarkPage, type DarkPalette } from './dark-page';
-import { STYLE_PRESETS, applyStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
+import { STYLE_PRESETS, applyStyle, chooseStyle, isNewTabStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
 import { askCleanUpOption } from './ui/cleanup-picker';
 import { looksTangled, turnOption } from './chem/cleanup';
 import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
@@ -221,7 +222,7 @@ import { Backstage, addFileTabs } from './ui/backstage';
 import { fileViewSections, MNEMONIC_SECTIONS, renderFileSection, sectionShows, type FileSectionSpec } from './ui/file-view-pages';
 import { SmartPane } from './ui/smart-pane';
 import { commandDef } from './commands/registry';
-import { commentPagesSvg, defaultHandout, handoutLayout, handoutPageSvg, notesPageSize, notesPageSvg, outlinePagesSvg, type HandoutSetup } from './deck/notes-pages';
+import { commentPagesSvg, handoutLayout, handoutSetup, handoutPageSvg, notesPageSize, notesPageSvg, outlinePagesSvg, type HandoutSetup } from './deck/notes-pages';
 import { OutlineView } from './ui/outline-view';
 import { pasteChoices } from './ui/paste-options';
 import { NotesPageView, editHandoutMaster, editNotesMaster } from './ui/notes-page-view';
@@ -251,10 +252,11 @@ import { itemsToEmfWithPictures, type EmfBox } from './render/emf';
 import type { Item } from './render/vector';
 import { PAPERS, defaultPaper, placeSvg } from './print-layout';
 import { printPages } from './ui/print';
+import { workbookNumbers } from './ui/sheet-print';
 import { openPrintScreen, type PrintSource } from './ui/print-screen';
-import { defaultOptions } from './print-job';
+import { defaultOptions, type LogicalPage, type PrintOptions } from './print-job';
 import { deckPrintOf, printOptionsOf } from './deck/print-settings';
-import { slideOutline } from './deck/outline';
+import { printedOutline } from './deck/outline';
 import { SHEETS } from './io/cdxml-print';
 import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, placedSize, pictureMime, showableSrc, webpToPng } from './render/images';
 import { freeRing, matchStructure, straightenLinear, fusedRing, placeRing, sprout, ringOnAtom, ringDir, straightenAt } from './chem/chemgeom';
@@ -280,7 +282,7 @@ import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, builtInNi
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
-import { StructureChecks } from './chem/warnings';
+import { partAromatic, StructureChecks } from './chem/warnings';
 import { labelClashes, newIds, parseIdStart, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
@@ -294,7 +296,8 @@ import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNot
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
 import { BATCH_FORMATS, BATCH_INPUTS, batchSummary, readBatchFile, smilesLine, uniqueName, writeBatchItem, writeNewBatchFile, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
-import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
+import { moveBelow, placeNumber } from './editor/number-place';
+import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, textsUnder, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
 import { SINGLE } from './text/layout';
 import { plainText, savableChar } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
@@ -442,7 +445,7 @@ import type { FavoriteLook } from './favorites';
 import { SymbolWindow } from './ui/symbol-window';
 import { Navigator, EdgeArrows, paintGrid, paintTint, type Target } from './ui/orientation';
 import { type OrientPrefs, DEFAULT_ORIENT } from './orientation-prefs';
-import { type PageLook, type Side, DEFAULT_PAGE_LOOK, SIDES, SIDE_NAMES, pageExtent, extentRect, pageCount, pageKey, scrollBox, wallRect, wallsOf, setWall, usedPages, printedPages, fixedCount, crossesWalls, clampMove, insetWalls, ontoOnePage, PASTE_MARGIN, wrapPieces } from './page-grid';
+import { type PageLook, type Side, DEFAULT_PAGE_LOOK, SIDES, SIDE_NAMES, pageExtent, extentRect, pageCount, pageKey, scrollBox, wallRect, wallsOf, setWall, usedPages, pagesToPrint, printedPages, fixedCount, crossesWalls, clampMove, insetWalls, ontoOnePage, PASTE_MARGIN, wrapPieces } from './page-grid';
 import { paintPages, GRAY_ROOM_EXTRA } from './ui/page-grid-view';
 import { addRecent as addRecentSymbol } from './text/symbols';
 import type { CellBlock } from './sheet/workbook';
@@ -1619,7 +1622,8 @@ window.addEventListener('drop', (e) => {
   // a drop zone on the page used the files already (the SI Project's report boxes, manuscript
   // and attachments): not opened or placed a second time (review F018)
   if (filesTaken(e)) return;
-  void dropFiles([...(e.dataTransfer?.files ?? [])].map((f) => ({ name: f.name, read: async () => new Uint8Array(await f.arrayBuffer()) })), { x: e.clientX, y: e.clientY });
+  const files = [...(e.dataTransfer?.files ?? [])], at = { x: e.clientX, y: e.clientY };
+  void workOnSideDropped(at).then(() => dropFiles(files.map((f) => ({ name: f.name, read: async () => new Uint8Array(await f.arrayBuffer()) })), at));
 });
 
 // On Linux, WebKitGTK gives the page a dropped file only as a link it may not read (no files,
@@ -1660,6 +1664,7 @@ if (isTauri() && /Linux/.test(navigator.platform)) {
     try {
       // (files no zone took, or whose zone went meanwhile, are left to the window, which says itself what it couldn't open)
       if (await drag.drop(at, paths.map((path) => ({ name: baseName(path), path, read: () => file(path) })))) return;
+      await workOnSideDropped(at);
       await dropFiles(paths.map((path) => ({ name: baseName(path), path, read: () => readPath(path) })), at);
     } catch (err) { flash(`Could not open the dropped file: ${dropFailureReason(err)}.`); }
   })).catch((err) => console.error('file drops:', err));
@@ -1667,6 +1672,25 @@ if (isTauri() && /Linux/.test(navigator.platform)) {
 
 /** A dropped file: its name, its bytes when asked for, and on the desktop where it is. */
 interface DroppedFile { name: string; read(): Promise<Uint8Array>; path?: string }
+
+/** In a split screen, files dropped on a side go to that side: it is worked on first, as after a click on it. */
+async function workOnSideDropped(at: { x: number; y: number }): Promise<void> {
+  const st = splitState();
+  // (while a structure for a figure or cell is drawn, the sides stay as they are)
+  if (!st || cellEdit || modalWindowOpen()) return;
+  const beside = !!pointIn(splitBody, at);
+  if (st.live) {
+    if (beside) setSplitSide(true);
+    else if (pointIn($(st.main.mode === 'sheet' ? '#sheet-pane' : '#doc-pane'), at)) setSplitSide(false);
+    return;
+  }
+  if (!beside) return;
+  ws.activate(st.other);
+  if (ws.active.mode === 'document') await loadDocMode().catch(modeFailed);
+  else if (ws.active.mode === 'sheet') await loadSheetMode().catch(modeFailed);
+  // (its drawing takes up its place on the screen before the point dropped on is read in it)
+  await nextFrame();
+}
 
 async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Promise<void> {
   // (nothing behind a modal window takes a drop, as it takes no click)
@@ -1807,7 +1831,7 @@ stopRefusedPaste(copyWasRefused, (text) => { if (topModalWindow()) sayInTopWindo
 window.addEventListener('paste', (e) => {
   // (pasted already by the part of the page it went to, or the SI Project, which pastes for
   // itself: not into the drawing hidden behind it as well, review F019)
-  const to = pasteTarget({ typing: isTyping(e.target), inDialog: !!(e.target as HTMLElement | null)?.closest?.('dialog'), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
+  const to = pasteTarget({ typing: isTyping(e.target), inDialog: keyNotForPage(e), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
   if (to === 'none') {
     // (after a copied drawing the browser would not put on the clipboard, the text still there is older than that copy: not pasted in its place)
     if (!e.defaultPrevented && isTyping(e.target) && copyWasRefused()) {
@@ -1842,8 +1866,8 @@ async function typeClipboardText(field: HTMLElement): Promise<void> {
   const at = document.activeElement;
   if (!text || !box || at !== box || !(at === field || at.contains(field) || field.contains(at)) || !isTyping(at)) return;
   putCaret(box, caret);
-  // (as typed, so the box's own Undo takes it back)
-  document.execCommand('insertText', false, text);
+  // (as typed, so the box's own Undo takes it back; a one-line rich field has no lines of its own to keep them on, as an input hasn't)
+  document.execCommand('insertText', false, at.closest('[data-paste-text-only]') ? text.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).join(' ') : text);
 }
 
 /** Where the caret (or selection) is in a text box: an input's or text area's offsets, else the page's selection. */
@@ -3304,6 +3328,9 @@ async function show3dModel(): Promise<void> {
   const ex = drawnOutMolfile(doc, ids, { coordination: true });
   if (ex.generic.length) { flash('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.'); return; }
   if (ex.repeatLeft) { flash(REPEAT_LEFT_SHAPE, 7000); return; }
+  // (a ring drawn aromatic that no double bonds fit counts as single bonds, so its model would be the saturated ring's)
+  const [notAromatic] = partAromatic(doc, new Set(ids.flatMap((id) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!)))).values();
+  if (notAromatic) { flash(notAromatic, 8000); return; }
   const oneUnit = hasNumbered(doc, ids);
   // the window stays open while other drawings show: Place on Page works only on the drawing and
   // the structure the model was built from (review F306)
@@ -3779,6 +3806,7 @@ function placeWithPointer(preview: { doc: Doc; box: { x1: number; y1: number; x2
     };
     const up = (e: PointerEvent) => { if (gone()) { done(null); return; } if (drag) { e.stopPropagation(); done(inside(e) ? e : null); } };
     const key = (e: KeyboardEvent) => {
+      if (modalWindowOpen()) return;
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
       else onZoomAfterFrame();
     };
@@ -4061,7 +4089,7 @@ function startBondPick(chartFirst: boolean): void {
   };
   const onKey = (e: KeyboardEvent) => {
     if (ws.active !== tab0) { close(false); return; }
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !modalWindowOpen()) {
       e.preventDefault();
       e.stopPropagation();
       close(true);
@@ -4329,9 +4357,7 @@ interface NameError { error: string; bad?: string; details?: string }
 
 /** A short message for a name that couldn't be read, with the part the name reader stopped at. */
 function unreadableName(name: string, parser: string): NameError {
-  const ctx = /not understandable in the context it was used:\s*(.+?)\s*\.?$/m.exec(parser)?.[1];
-  const sect = /following section of the name:\s*(.+?)\s*(?:The following|$)/m.exec(parser)?.[1];
-  const bad = [ctx, sect].find((x) => x && name.includes(x.trim()))?.trim();
+  const bad = unreadPart(name, parser);
   return { error: `Couldn't read "${name.trim()}". Check the spelling, or try a CAS number, SMILES or a simpler name.`, bad };
 }
 
@@ -4797,7 +4823,7 @@ function liveDoc(t: Tab): Doc | null {
 
 function liveTab(which: string | number | null): Tab {
   if (which === null) return focusTab();
-  const t = typeof which === 'number' ? ws.tabs[Math.floor(which) - 1] : ws.tabs.find((x) => x.name === which) ?? ws.tabs.find((x) => x.name.toLowerCase() === which.toLowerCase());
+  const t = typeof which === 'number' ? ws.tabs[Math.floor(which) - 1] : tabNamed(which, ws.tabs, focusTab());
   if (!t) throw new Error(`No tab ${typeof which === 'number' ? `number ${which}` : `named "${which}"`} is open. Open tabs: ${ws.tabs.map((x, i) => `${i + 1}. ${x.name}`).join('; ')}.`);
   return t;
 }
@@ -5311,6 +5337,9 @@ async function engineLayouts(): Promise<Map<number, Vec>[]> {
 /** Said when Clean Up leaves a structure as drawn since its repeat group would not stay the same. */
 const BRACKETS_HELD = 'Left as drawn: that layout can\'t keep the same atoms inside the repeat brackets.';
 
+/** Said when Clean Up is pressed again and only the layout on the page keeps the repeat groups. */
+const NO_OTHER = 'No other layout keeps the same atoms inside the repeat brackets, so the structures stay as they are.';
+
 /** Said when it left some of the structures as drawn for that and laid out the rest. */
 const SOME_HELD = 'One or more structures were left as drawn: this layout can\'t keep the same atoms inside their repeat brackets.';
 
@@ -5324,6 +5353,7 @@ async function cleanUpStructures(): Promise<void> {
   if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond or chiral axis.', 5000);
   else if (r === 'brackets') flash(BRACKETS_HELD, 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
+  else if (r.only) flash(NO_OTHER, 5000);
   else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). ${editor.bracketsHeld ? SOME_HELD : 'Clean Up again for the next, or Clean Up Options… to see them all.'}`, editor.bracketsHeld ? 6000 : 4000);
   else if (editor.bracketsHeld) flash(SOME_HELD, 6000);
 }
@@ -5380,11 +5410,11 @@ async function cleanUpChoices(): Promise<void> {
       atoms: [...o.pos].filter(([id]) => d.atoms.has(id)).map(([id, p]) => [id, { x: p.x, y: p.y, ...(o.depth?.has(id) ? { depth: o.depth.get(id) } : {}), ...(o.hDot?.has(id) ? { hDot: o.hDot.get(id) } : {}) }]),
       bonds: [...o.displays].filter(([id]) => d.bonds.has(id)).map(([id, look]) => { const e = o.ends?.get(id); return [id, { display: look, ...(e ? { a1: e[0], a2: e[1] } : {}) }]; }),
     }));
-    // (its repeat brackets where they will go)
-    const fit = relaidWithBrackets(d, laid);
+    // (its repeat brackets where they will go, and as drawn where brackets elsewhere on the page keep it from being laid out)
+    const fit = relaidWithBrackets(doc, laid);
     d.bulk(() => {
       for (const l of fit.layouts) { for (const [id, p] of l.atoms) d.updateAtom(id, p); for (const [id, p] of l.bonds) d.updateBond(id, p); }
-      for (const [id, at] of fit.brackets) d.updateShape(id, at);
+      for (const [id, at] of fit.brackets) if (d.shapes.has(id)) d.updateShape(id, at);
     });
     const pic = recordPicture(d, 6);
     return pic ? pictureSvg(pic).replace(/^<\?xml[^>]*>\s*/, '') : '';
@@ -5415,6 +5445,7 @@ function schemeFrom(got: Record<string, string>): Partial<SchemePrefs> {
     listLeft: got.listLeft !== 'false',
     helpers: got.helpers === 'true', fit: got.fit === 'true', sameLength: got.sameLength === 'true',
     roleReach: bonds(got.roleReach), roleLane: bonds(got.roleLane),
+    numberAbove: got.numberPlace === 'above',
   };
 }
 
@@ -5445,6 +5476,9 @@ async function schemeSettings(): Promise<void> {
     dist('resultsGap', 'Gap between text below and Results', auto(SPACING.results), 0.2),
     dist('resultsMin', 'Minimum gap between arrow and Results', String(Math.round((doc.style.arrowTextSize ?? doc.style.captionSize) * SINGLE * 10) / 10), 0.5),
     { name: 'listLeft', label: 'Left-align a numbered list of steps', value: String(p.listLeft ?? true), type: 'checkbox' },
+    { name: 'hNumbers', label: 'Compound numbers', value: '', type: 'heading', sec: 'numbers' },
+    { name: 'numberPlace', label: 'Number a structure that has a yield', value: p.numberAbove ? 'above' : 'below', options: [{ value: 'below', label: 'Below the yield' }, { value: 'above', label: 'Above the yield' }],
+      help: 'Where Number Compounds and Add ID Label put a new number when a yield or other text is already under the structure. Above the yield moves that text down.' },
     { name: 'hRoles', label: 'Reaction roles and guides', value: '', type: 'heading', sec: 'roles' },
     { name: 'helpers', label: 'Show text guides on reaction arrows', value: String(p.helpers), type: 'checkbox' },
     { name: 'roles', label: 'Outline the roles of a selected reaction arrow', type: 'checkbox', value: String(editor.showRoles),
@@ -5494,7 +5528,7 @@ async function numberCompounds(): Promise<void> {
     if (here.left()) return; // (review F313)
     keyOf = (atoms) => keys.get(atoms[0]);
   }
-  const n = editor.numberCompounds({ start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf });
+  const n = editor.numberCompounds({ above: schemePrefs.numberAbove, start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf });
   if (n === 'past-roman') flash(`Roman numerals go up to MMMCMXCIX (3999): starting at “${typed}”, the last structures would go past it. Start lower, or count in numbers.`, 8000);
   else if (!n) flash('No structures to number.');
 }
@@ -5534,13 +5568,19 @@ async function addTiedText(role: 'label' | 'caption'): Promise<void> {
   const fresh = newIds(numbering.style, base, unlabelled, inUse, numbering.prefix, numbering.suffix);
   if (!fresh) { flash('Roman numerals go up to MMMCMXCIX (3999), so there is no next one for this ID label. Count another way in Number Compounds, then add it again.', 8000); return; }
   const made: number[] = [];
+  // (a yield under a structure already: the number goes below it, or above it, as Number Compounds puts it)
+  const items = schemeItems(doc, m), textsOf = textsUnder(items, doc, doc.style.bondLength);
+  // (under the ion the ID goes under, the largest of a salt's)
+  const standing = (f: ReadonlySet<number>) => { const [it] = items.filter((x) => x.atoms.some((a) => f.has(a))).sort((p, q) => q.atoms.length - p.atoms.length); return it && textsOf(it); };
   doc.edit(role === 'label' ? 'Add ID Label' : 'Add Caption', () => {
     for (const f of frags) {
       const k = keys.size ? wholeKey(doc, keys, f) : undefined;
       const text = role === 'caption' ? '' : (k && known.get(k)) || fresh.shift()!;
       if (k && role === 'label' && !known.has(k)) known.set(k, text);
+      const under = role === 'label' ? standing(f) : undefined;
       const c = doc.addCaption(lookCaption(doc, role, f, [{ text }]));
       placeAttached(doc, c, m);
+      if (placeNumber(doc, c.id, under, schemePrefs.numberAbove, m)) moveBelow(doc, under!, c.id, m);
       made.push(c.id);
     }
   });
@@ -6866,8 +6906,8 @@ const ws: Workspace = new Workspace(doc, {
   chemdrawObjects: (program) => (program === 'Word' ? officeStructures.docx : officeStructures.pptx) === 'chemdraw',
   opened: (tab) => { keeper.opened(tab); void noteFileCompounds(tab).catch(() => {}); },
   styleSheet: (tab, style) => void offerStyleSheet(tab, style),
-  dropped: (tab) => {
-    keeper.dropped(tab);
+  dropped: (tab, heir) => {
+    keeper.dropped(tab, heir);
     // an SI project: Chem SI Assistant can open it for editing again
     // (once what was being typed in it has been written: the history and the lock go after the last save)
     // (and its Word snapshot saved, if it changed since the last one, while the lock is still held)
@@ -9775,7 +9815,8 @@ function fileRefHolders(): RefHolder[] {
   const out: RefHolder[] = [];
   for (const t of [here, ...ws.fileTabs.filter((x) => x !== here)]) {
     const changed = () => ws.noteChange(t);
-    if (t.document) out.push(docHolder(String(t.id), t.name, t.document, changed));
+    // (a table cell, note or header typed into starts again from the text as changed: it holds a copy of its own)
+    if (t.document) out.push(docHolder(String(t.id), t.name, t.document, () => { docMode?.typingAgain(t.document); changed(); }));
     else if (t.deck) out.push(deckHolder(String(t.id), t.name, t.deck, t.mode === 'design', changed));
   }
   return out;
@@ -10243,7 +10284,7 @@ async function readPdf(f: { name: string; bytes: Uint8Array }, from: Tab): Promi
   const { found: drawings, pages, leftOut } = found;
   const missed = leftOut.length ? ` A picture on page${leftOut.length > 1 ? 's' : ''} ${leftOut.join(', ')} could not be read and wasn’t searched.` : '';
   if (!drawings.length) { flash(`No drawings were found in this PDF.${missed} If its pages are scans, try Import Structures from Picture on a screenshot.`, 8000); return; }
-  flash(`Found ${drawings.length} drawings.${missed}`, missed ? 8000 : undefined);
+  flash(`Found ${drawings.length} ${drawings.length === 1 ? 'drawing' : 'drawings'}.${missed}`, missed ? 8000 : undefined);
   await importPdfDrawings({ ...importHost, place: placeReadIn(from, importHost.place) }, drawings, pages, {
     file: f.name,
     title: 'Import Structures from PDF',
@@ -10414,32 +10455,26 @@ async function drawingStyleDialog(): Promise<void> {
   const hasStructures = deck ? deck.slides.some((_, i) => deck.docOf(i).atoms.size > 0)
     : file ? Object.values(file.t.objects).some((o) => o.kind === 'drawing' && o.contents.atoms.length > 0)
     : book ? book.sheets.some((s) => [...s.cells.values()].some((c) => !!c.structure)) : doc.atoms.size > 0 || doc.captions.size > 0;
+  const isDefault = isNewTabStyle(current, modeStyleFor(mode), ownStyles);
   const got = await editDrawingStyle({
     current, own: ownStyles, kindPlural: STYLE_KINDS[mode].plural, where: STYLE_KINDS[mode].where,
-    isDefault: modeStyleFor(mode) === current.name, hasStructures,
+    isDefault, hasStructures,
     preview: (st, focus) => stylePreview(st, undefined, undefined, focus),
     // a style saved in the window is kept even when the window is cancelled
     saveOwn: (own) => { ownStyles = own; storeSettings(); },
     onOpenSchemes: () => settingsWindow.open('schemes'),
   });
   if (!got || focusTab() !== tab) return;
-  ownStyles = got.own;
   // Set as Default: new files start in it too
   if (settingsWindow.mode === 'default') got.forNew = true;
-  if (got.forNew) modeStyles[mode] = got.style.name;
-  else if (modeStyleFor(mode) === current.name) {
-    // the box was ticked and is now not: no longer the default for new tabs, back to the standard
-    // one (or, where that is this style, plain ACS). A box never ticked changes no default, even
-    // when the style picked is the default already (review F024).
-    delete modeStyles[mode];
-    if (modeStyleFor(mode) === got.style.name) modeStyles[mode] = 'ACS Document 1996';
-  }
-  if (modeStyles[mode] && !styleNamed(modeStyles[mode]!, ownStyles)) {
-    // a default that isn't a built-in style is kept as one of your own, so new tabs can find it
-    ownStyles = [...ownStyles, { ...got.style }];
-  }
+  // (another window of this same file is not another tab in the style)
+  const others = ws.tabs.filter((t) => t !== tab && !(deck && t.deck === deck) && !(book && t.book === book) && !(file && t.document === file));
+  const openStyles = others.flatMap((t) => (t.si ? siStyleOf(t.si) : t.deck?.master.drawing ?? t.book?.drawingStyle ?? t.document?.t.drawingStyle ?? liveDoc(t)?.style)?.name ?? []);
+  const kept = chooseStyle({ own: got.own, modeStyles }, mode, MODE_STYLE_DEFAULTS[mode], got, isDefault, openStyles);
+  ownStyles = kept.own;
+  modeStyles = kept.modeStyles;
   storeSettings();
-  const next = got.style;
+  const next = kept.style;
   if (deck) deck.setDrawingStyle(next, got.how);
   else if (book) {
     book.setDrawingStyle(next, (c, old) => restyleContents(c, old, next, got.how));
@@ -11341,6 +11376,13 @@ async function printNow(): Promise<void> {
   });
 }
 
+/** A printed sheet's pages, each made when it is first read (only those picked are). */
+const sheetPages = (got: { count: number; page(i: number): string; cells(i: number): number; w: number; h: number }): LogicalPage[] =>
+  Array.from({ length: got.count }, (_, i) => ({ get html() { return got.page(i); }, get cells() { return got.cells(i); }, w: got.w, h: got.h }));
+
+/** The way up the outline and handouts are laid out: as chosen, when each has a sheet to itself (several to a sheet: the choice is the sheet's). */
+const printedWay = (o: PrintOptions) => (o.perSheet === 1 ? o.orientation : 'auto');
+
 /** How the pages of a tab are made for the Print screen, by its mode. */
 function printSource(tab: Tab): PrintSource | null {
   const deck = tab.deck;
@@ -11353,7 +11395,6 @@ function printSource(tab: Tab): PrintSource | null {
   };
   if (sheetActive()) {
     const page = sheetMode.page;
-    const hasArea = !!sheetMode.view.sheet?.pageSetup?.printArea?.length;
     return {
       mode: 'sheet', title: tab.name,
       sheet: {
@@ -11366,7 +11407,8 @@ function printSource(tab: Tab): PrintSource | null {
         scaling: (how) => page.scaling(how),
         customScaling: () => page.scaleWindow(),
         titles: () => page.printTitles(),
-        hasArea,
+        // (Page Setup can set or clear it while the screen is open)
+        get hasArea() { return !!sheetMode.view.sheet?.pageSetup?.printArea?.length; },
         sheets: sheetMode.view.wb?.sheets.length ?? 1,
       },
       pageSetup: () => page.pageSetupWindow(),
@@ -11374,19 +11416,18 @@ function printSource(tab: Tab): PrintSource | null {
       make: async (o) => {
         if (o.sheetWhat === 'workbook') {
           // every sheet with something on it, each as its own page setup has it
-          const wb = sheetMode.view.wb, pages: { html: string; w: number; h: number }[] = [];
+          const wb = sheetMode.view.wb, pages: LogicalPage[] = [];
           let missed = 0;
-          // (page numbers go on from sheet to sheet, as Excel prints a workbook)
-          const total = wb ? wb.sheets.reduce((n, _s, i) => n + sheetMode.printedCount(i), 0) : 0;
+          const numbers = workbookNumbers((wb?.sheets ?? []).map((s, i) => ({ count: sheetMode.printedCount(i), first: s.pageSetup?.firstPage })));
           for (let i = 0; wb && i < wb.sheets.length; i++) {
             const one = { sheet: i, selection: false, ignoreArea: false };
             const objects = await sheetMode.printedObjects(one, imagePixels, printCutProgress).finally(endPrintCutProgress);
             // (the workbook changed meanwhile: a sheet's cells are never printed with another's pictures)
             if (sheetMode.view.wb !== wb || wb.sheets[i] !== objects.sheet) return { error: 'The workbook changed while its pictures were made ready.' };
-            const got = sheetMode.printedSheet({ ...one, file: tab.name, cut: objects, numbers: { from: pages.length + 1, total } });
+            const got = sheetMode.printedSheet({ ...one, file: tab.name, cut: objects, numbers: numbers[i] });
             if (!got) continue;
             missed += objects.missed;
-            pages.push(...got.pages.map((html) => ({ html, w: got.w, h: got.h })));
+            for (const p of sheetPages(got)) pages.push(p);
           }
           return pages.length ? { pages, note: missedNote(missed) } : { error: 'There is nothing in this workbook to print.' };
         }
@@ -11396,7 +11437,7 @@ function printSource(tab: Tab): PrintSource | null {
         if (sheetMode.view.sheet !== objects.sheet) return { error: 'The sheet changed while its pictures were made ready.' };
         const got = sheetMode.printedSheet({ ...how, file: tab.name, cut: objects });
         if (!got) return { error: how.selection ? 'There are no cells selected to print.' : 'There is nothing in this sheet to print.' };
-        return { pages: got.pages.map((html) => ({ html, w: got.w, h: got.h })), note: missedNote(objects.missed) };
+        return { pages: sheetPages(got), note: missedNote(objects.missed) };
       },
     };
   }
@@ -11406,25 +11447,25 @@ function printSource(tab: Tab): PrintSource | null {
     // every change marked, whatever Review shows on screen (its Show Markup choices kept), or as
     // they'd be with every change accepted (Print Markup off)
     const reviewOf = (markup: boolean): ReviewView => (markup ? { ...docFile.review, mode: 'all' } : { mode: 'none' });
-    // (the selection's numbers are those of the markup it prints in)
-    const pick = (markup: boolean) => (docMode?.file === docFile ? docMode.selectionAsDoc(reviewOf(markup)) : null);
-    const picked = { marked: pick(true), plain: pick(false) };
+    const picked = docMode?.file === docFile ? docMode.selectionAsDoc() : null;
     return {
       mode: 'document', title: tab.name,
       hasChanges: hasChangesAnywhere(docFile.t),
       // (Page Setup is a panel beside the document, so the Print screen closes for it)
       pageSetup: () => { docMode.run('box-page'); }, pageSetupLeaves: true,
-      hasSelection: !!picked.marked,
+      hasSelection: !!picked,
       makeKey: (o) => `${o.markup}|${o.which === 'selection'}`,
       make: async (o) => {
         const review = reviewOf(o.markup);
-        const only = o.which === 'selection' ? (o.markup ? picked.marked : picked.plain) : null;
+        const only = o.which === 'selection' ? picked : null;
+        const lay = only ? docFile.layoutApart(only, review) : docFile.printLayout(review);
         let unmade = 0;
-        const pages = recordPages(only ?? docFile.t, only ? docFile.layoutApart(only, review) : docFile.printLayout(review), (c, style) => figures.record(c, style).pic, (n) => { unmade += n; });
+        const pages = recordPages(only ?? docFile.t, lay, (c, style) => figures.record(c, style).pic, (n) => { unmade += n; });
         if (!pages.length) return { error: 'There is nothing in this document to print.' };
         const missed = await cropPagesForSvg(pages, imagePixels, printCutProgress).finally(endPrintCutProgress);
         let current = 0;
-        try { current = docMode?.view.currentPage() ?? 0; } catch { /* the first page */ }
+        // (Draft, Web Layout and Outline are one long page: there, the page the cursor is on)
+        try { current = (only ? 0 : docFile.caretPage(lay)) ?? docMode?.view.currentPage() ?? 0; } catch { /* the first page */ }
         return { pages: pages.map((p) => ({ html: pageSvgOf(p), w: p.w, h: p.h })), current, note: missedNote(missed, unmade) };
       },
     };
@@ -11455,19 +11496,22 @@ function printSource(tab: Tab): PrintSource | null {
     }
     const m = deck.master;
     const measure = (t: string, k: number) => measureText(t, k, m.notesPage?.font || m.bodyFont || 'Arial');
+    // (comments and the outline are in the body font, whatever the notes are in)
+    const bodyFont = m.bodyFont || 'Arial', measureBody = (t: string, k: number) => measureText(t, k, bodyFont);
+    const handout = handoutSetup(m.handout);
     const commentsOf = (i: number) => deck.slides[i].comments ?? [];
     const chosen = deck === ws.active.deck ? [...new Set(pickedSlides())].filter((i) => i >= 0 && i < deck.slides.length).sort((a, b) => a - b) : [];
     return {
       mode: 'slides', title: tab.name,
       slides: { count: deck.slides.length, current: deck.index, hidden: deck.slides.filter((x) => x.hidden).length, comments: deck.slides.reduce((n, x) => n + (x.comments?.length ?? 0), 0), selected: chosen },
       // the settings saved with the presentation, as PowerPoint keeps them
-      fileOptions: deck.settings.print ? printOptionsOf(deck.settings.print, (m.handout ?? defaultHandout()).perPage) : undefined,
+      fileOptions: deck.settings.print ? printOptionsOf(deck.settings.print, handout.perPage) : undefined,
       keep: (o) => {
-        const print = deckPrintOf(o, (m.handout ?? defaultHandout()).perPage);
+        const print = deckPrintOf(o, handout.perPage);
         // (nothing saved, and nothing changed from PowerPoint's own: the presentation isn't marked changed for it)
         if (deck.settings.print || JSON.stringify(print) !== JSON.stringify(deckPrintOf(defaultOptions('slides'), 6))) deck.setSettings({ ...deck.settings, print }, 'Print Settings');
       },
-      makeKey: (o) => `${o.slideLayout}|${o.frame}|${o.hiddenSlides}|${o.markup}|${o.paper}|${o.which}`,
+      makeKey: (o) => `${o.slideLayout}|${o.frame}|${o.hiddenSlides}|${o.markup}|${o.paper}|${o.which}|${printedWay(o)}`,
       make: async (o, picked = []) => {
         // hidden slides only when asked for (or the current slide, printed by itself)
         const list = o.which === 'current' || o.hiddenSlides ? picked : picked.filter((i) => !deck.slides[i]?.hidden);
@@ -11480,15 +11524,15 @@ function printSource(tab: Tab): PrintSource | null {
           keyed.forEach(([i, k], j) => {
             pages.push({ html: o.frame ? got.svgs[j].replace(/<\/svg>$/, `<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" fill="none" stroke="#000000" stroke-width="1"/></svg>`) : got.svgs[j], w: W, h: H });
             // a slide's comments after its last keyframe
-            if (withComments && k === pagesOf(i).length - 1 && commentsOf(i).length) for (const html of commentPagesSvg({ w: W, h: H }, i + 1, commentsOf(i), measure, m.bodyFont || 'Arial')) pages.push({ html, w: W, h: H });
+            if (withComments && k === pagesOf(i).length - 1 && commentsOf(i).length) for (const html of commentPagesSvg({ w: W, h: H }, i + 1, commentsOf(i), measureBody, bodyFont)) pages.push({ html, w: W, h: H });
           });
           return { pages, note: missedNote(got.missed, got.unmade) };
         }
         // the outline and handouts are laid out on the paper chosen (the usual paper here when none is)
-        const paper = PAPERS[o.paper === 'setup' ? defaultPaper(navigator.language) : o.paper] ?? PAPERS.letter;
+        const upright = PAPERS[o.paper === 'setup' ? defaultPaper(navigator.language) : o.paper] ?? PAPERS.letter;
+        const way = printedWay(o), paper = way === 'landscape' ? { ...upright, w: upright.h, h: upright.w } : upright;
         if (o.slideLayout === 'outline') {
-          const font = m.bodyFont || 'Arial';
-          const pages = outlinePagesSvg(paper, list.map((i) => ({ no: i + 1, ...slideOutline(deck.docOf(i)) })), (t, k) => measureText(t, k, font), font);
+          const pages = outlinePagesSvg(paper, list.map((i) => ({ no: i + 1, ...printedOutline(deck.docOf(i)) })), measureBody, bodyFont);
           return { pages: pages.map((html) => ({ html, w: paper.w, h: paper.h })) };
         }
         const got = await slides(list.map((i): [number, number] => [i, 0]));
@@ -11498,12 +11542,14 @@ function printSource(tab: Tab): PrintSource | null {
           const pages: { html: string; w: number; h: number }[] = [];
           list.forEach((i, j) => {
             pages.push({ html: notesPageSvg(m, deck.size, firsts[j], deck.slides[i].notes, i + 1, measure, placeSvg), w: size.w, h: size.h });
-            if (withComments && commentsOf(i).length) for (const html of commentPagesSvg(size, i + 1, commentsOf(i), measure, m.bodyFont || 'Arial')) pages.push({ html, w: size.w, h: size.h });
+            if (withComments && commentsOf(i).length) for (const html of commentPagesSvg(size, i + 1, commentsOf(i), measureBody, bodyFont)) pages.push({ html, w: size.w, h: size.h });
           });
           return { pages, note: missedNote(got.missed, got.unmade) };
         }
-        const setup: HandoutSetup = o.slideLayout === 'master' ? { ...(m.handout ?? defaultHandout()) } : { ...(m.handout ?? defaultHandout()), perPage: Number(o.slideLayout) as HandoutSetup['perPage'] };
+        const setup: HandoutSetup = o.slideLayout === 'master' ? { ...handout } : { ...handout, perPage: Number(o.slideLayout) as HandoutSetup['perPage'] };
         setup.frame = o.frame;
+        // (the Print screen's Orientation, when set, over the Handout Master's)
+        if (way !== 'auto') setup.landscape = way === 'landscape';
         const L = handoutLayout(deck.size, setup, paper);
         const pages: { html: string; w: number; h: number }[] = [];
         for (let first = 0, page = 1; first < firsts.length; first += setup.perPage, page++) {
@@ -11523,7 +11569,7 @@ function printSource(tab: Tab): PrintSource | null {
     get pageGrid() { return !!canvasDoc.page; },
     hasSelection: !!chosen && !!recordPicture(chosen, 4),
     pageSetup: () => pageSetup(),
-    makeKey: (o) => `${o.which === 'selection'}|${o.canvasLayout}|${o.skipBlank}|${JSON.stringify(canvasDoc.page ?? null)}`,
+    makeKey: (o) => `${o.which === 'selection'}|${o.canvasLayout}|${o.skipBlank}|${o.which === 'current'}|${JSON.stringify(canvasDoc.page ?? null)}`,
     make: async (o) => {
       const only = o.which === 'selection' ? chosen : null;
       const pic = recordPicture(only ?? canvasDoc, 4);
@@ -11532,14 +11578,17 @@ function printSource(tab: Tab): PrintSource | null {
       const pg = canvasDoc.page;
       if (pg && !only && o.canvasLayout === 'pages') {
         const e = pageExtent(pg, canvasDoc.bounds());
-        const { list, note: limit } = printedPages(e, pagesInUse(pg), o.skipBlank);
-        if (!list.length) return { error: 'There is nothing on the pages to print.' };
         // the paper: the page's named paper at its true size, else the page with half-inch margins
         const sheet = pg.name ? SHEETS[pg.name] : undefined;
         const setupPaper = sheet ? (pg.w > pg.h ? { w: sheet.h, h: sheet.w } : { w: sheet.w, h: sheet.h }) : { w: pg.w + 72, h: pg.h + 72 };
         // the page in the middle of the window (Print Current Page)
         const v = renderer.visibleRect(0), at = pageKey(Math.floor((v.x1 + v.x2) / 2 / pg.w), Math.floor((v.y1 + v.y2) / 2 / pg.h));
-        const current = Math.max(0, list.findIndex(({ c, r }) => pageKey(c, r) === at));
+        const isAt = ({ c, r }: { c: number; r: number }) => pageKey(c, r) === at;
+        const { list, note: limit } = printedPages(e, pagesInUse(pg), o.skipBlank);
+        // (Print Current Page prints the page in view even when it is one Skip Blank Pages leaves out)
+        if (o.which === 'current' && !list.some(isAt)) list.splice(0, list.length, ...pagesToPrint(e, pagesInUse(pg), false).filter(isAt));
+        if (!list.length) return { error: o.which === 'current' ? 'The page in view is not one of the drawing’s pages: scroll to the page to print.' : 'There is nothing on the pages to print.' };
+        const current = Math.max(0, list.findIndex(isAt));
         return { current, ownMargins: true, pages: list.map(({ c, r }) => ({ html: itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }, true), w: pg.w, h: pg.h })), setupPaper, note: [limit, missedNote(missed, pic.missed)].filter(Boolean).join('; ') };
       }
       const b = pic.box;
@@ -12231,7 +12280,7 @@ host.addEventListener('pointerdown', (e) => {
 // last drawn, text being typed); then Cancel, asking first when something was drawn (ui/in-place.ts)
 let askingDiscard = false;
 window.addEventListener('keydown', (e) => {
-  if (!cellEdit || e.key !== 'Escape' || e.defaultPrevented || isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
+  if (!cellEdit || e.key !== 'Escape' || e.defaultPrevented || isTyping(e.target) || keyNotForPage(e, '.menu, #backstage')) return;
   const act = escapeAction({ toolsBusy: editor.escapeHasWork(), changed: doc.canUndo() });
   if (act === 'tools') return;
   e.preventDefault();
@@ -12249,7 +12298,7 @@ window.addEventListener('keydown', (e) => {
 }, true);
 window.addEventListener('keydown', (e) => {
   // Ctrl+Enter: Done
-  if (cellEdit && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !isTyping(e.target)) {
+  if (cellEdit && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !isTyping(e.target) && !modalWindowOpen()) {
     e.preventDefault();
     e.stopPropagation();
     void doneCellStructure();
@@ -12259,7 +12308,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keydown', (e) => {
   if (!sheetActive() || e.defaultPrevented) return;
   const t = e.target as HTMLElement | null;
-  if (isTyping(t) || t?.closest?.('dialog, .menu, .menu-wrap, #backstage, #sheet-pane, select')) return;
+  if (isTyping(t) || keyNotForPage(e, '.menu, .menu-wrap, #backstage, #sheet-pane, select')) return;
   if (sheetKey(e)) { e.preventDefault(); return; }
   if (!t || t === document.body) sheetMode.focus();
 });
@@ -12273,6 +12322,9 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'ink-highlighter': () => COMMANDS['ink-highlighter'](),
   'ink-eraser': () => COMMANDS['ink-eraser'](),
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
+  'save-format-favorite': () => void saveFavorite(),
+  'format-favorites': () => favoritesMenu(),
+  'zoom-selection': () => flash('Go to Selection works on a drawing, a slide or a design.'),
   'ink-snap': () => COMMANDS['ink-snap'](),
   'ink-convert': () => COMMANDS['ink-convert'](),
   'sheet-new-window': () => { sheetMode.view.commitEdit(); ws.newWindow(); },
@@ -12815,6 +12867,8 @@ interface SiFileState {
   autoPack?: string;
   /** AutoSave stopped for it (the file was changed elsewhere, or could not be written) until a Save works. */
   autoPaused: boolean;
+  /** Only a save by hand lets AutoSave go on (reopened from a recovery copy), not AutoSave switched off and on. */
+  untilSaved?: boolean;
   /**
    * Recovered with no stamp of the file it saves to (the copy was set aside before one was taken):
    * the file may have changed since, so the first save asks, as for a file changed elsewhere.
@@ -13187,7 +13241,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
       return false;
     }
-    st.autoPaused = false;
+    st.autoPaused = st.untilSaved = false;
     st.stamp = await stampOf({ kind: 'path', path: file });
     // (a stamp that couldn't be read after the save: the next save asks, as at open)
     st.stampUnknown = !st.stamp;
@@ -13342,8 +13396,8 @@ async function toggleSiAutoSave(t: Tab): Promise<void> {
   }
   t.autoSave = on;
   const st = siFileStates.get(t.si) ?? siWebStates.get(t.si)!;
-  if (on) st.autoPaused = false;
-  flash(on ? `AutoSave on for ${t.name}: it saves itself a few seconds after each change.` : `AutoSave off for ${t.name}: press Ctrl+S to save.`, 5000);
+  if (on && !st.untilSaved) st.autoPaused = false;
+  flash(on ? st.untilSaved ? `AutoSave on for ${t.name}: it starts once you save the project (Ctrl+S).` : `AutoSave on for ${t.name}: it saves itself a few seconds after each change.` : `AutoSave off for ${t.name}: press Ctrl+S to save.`, 5000);
   renderTabs();
 }
 
@@ -13377,7 +13431,10 @@ async function recoverSiCopies(): Promise<void> {
   for (const o of offer) {
     const file = o.src.file && !ws.tabs.some((t) => t.si?.file && samePath(t.si.file, o.src.file!)) ? o.src.file : null;
     // (the stamp kept with the copy, null when none could be taken then: never one taken now, after the file may have changed)
-    await openSiWorking(o.w, file, { unsaved: true, recovered: true, stamp: o.src.stamp, suggest: o.src.file ? baseName(o.src.file) : undefined });
+    const p = await openSiWorking(o.w, file, { unsaved: true, recovered: true, stamp: o.src.stamp, suggest: o.src.file ? baseName(o.src.file) : undefined });
+    // (as for every file reopened after a crash, src/keep/keeper.ts: AutoSave waits for a Save by hand)
+    const st = p && siFileStates.get(p);
+    if (st) st.autoPaused = st.untilSaved = true;
   }
 }
 
@@ -13416,6 +13473,8 @@ interface SiWebState {
   saving: Promise<boolean> | null;
   discarded: boolean;
   autoPaused: boolean;
+  /** Only a save by hand lets AutoSave go on (reopened from a recovery copy), not AutoSave switched off and on. */
+  untilSaved?: boolean;
   /** Its recovery copy in the browser's storage is under this name (si-recovery/<id>). */
   recoveryId: string;
   /** The change count the recovery copy has (to copy only what changed). */
@@ -13618,7 +13677,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
       return false;
     }
-    st.autoPaused = false;
+    st.autoPaused = st.untilSaved = false;
     // (a read-only project's copy is the person's own: this tab stays as it is)
     if (p.readOnly) { flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000); return true; }
     st.counter.saved = changes;
@@ -14245,6 +14304,9 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'ink-highlighter': () => COMMANDS['ink-highlighter'](),
   'ink-eraser': () => COMMANDS['ink-eraser'](),
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
+  'save-format-favorite': () => void saveFavorite(),
+  'format-favorites': () => favoritesMenu(),
+  'zoom-selection': () => flash('Go to Selection works on a drawing, a slide or a design.'),
   'ink-snap': () => COMMANDS['ink-snap'](),
   'ink-convert': () => COMMANDS['ink-convert'](),
   'insert-shapes': () => {
@@ -14344,7 +14406,7 @@ const DOC_ANY = new Set(['export-pdf', 'print']);
 window.addEventListener('keydown', (e) => {
   if (!docActive() || e.defaultPrevented) return;
   const t = e.target as HTMLElement | null;
-  if (isTyping(t) || t?.closest?.('dialog, .menu, .menu-wrap, #backstage, select, aside, .ribbon')) return;
+  if (isTyping(t) || keyNotForPage(e, '.menu, .menu-wrap, #backstage, select, aside, .ribbon')) return;
   if (docKey(e)) { e.preventDefault(); return; }
   if (!t || t === document.body) docMode.focus();
 });
@@ -15663,9 +15725,9 @@ const COMMANDS: Record<string, () => unknown> = {
     flash(names.length ? 'On the clipboard: ' + names.join(', ') : 'The clipboard is empty.', 15000);
   },
 };
+// Format ▸ Favorites on the right-click menu: the first twenty by number, in every kind of tab with formatting to keep
+for (let i = 0; i < 20; i++) for (const c of [COMMANDS, SHEET_COMMANDS, DOC_COMMANDS]) c[`format-favorite-${i}`] = () => { const f = favorites[i]; if (f) applyFavorite(f); };
 for (const p of PICTURE_STYLES) COMMANDS[`picture-style-${p.id}`] = () => setPictureStyle(p.look);
-// the right-click menu's Format Favorites (the first twenty)
-for (let i = 0; i < 20; i++) COMMANDS[`format-favorite-${i}`] = () => { const f = favorites[i]; if (f) applyFavorite(f); };
 // Developer > Stress Test (shown with View > Developer Tools)
 for (const n of STRESS_SIZES) COMMANDS[`stress-${n}`] = () => { void stressTest(n); };
 COMMANDS['command-log'] = () => {
@@ -16041,7 +16103,7 @@ function focusWork(): void {
  * it (null when that part isn't showing).
  */
 const REGIONS: { inside: string; first: () => HTMLElement | null }[] = [
-  { inside: 'header', first: () => (menusInFile ? $('#quick-bar').querySelector<HTMLElement>('button') : menus[0].btn) },
+  { inside: 'header, #quick-bar', first: () => (menusInFile ? $('#quick-bar').querySelector<HTMLElement>('button') : menus[0].btn) },
   { inside: '#tabs', first: () => $('#tabs').querySelector<HTMLElement>('[aria-selected="true"]') ?? $('#tabs').querySelector<HTMLElement>('[role="tab"], button') },
   { inside: '.ribbon', first: () => [...document.querySelectorAll<HTMLElement>('.ribbon')].find(onScreenEl)?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], button:not([disabled])') ?? null },
   { inside: '#tools', first: () => onScreenEl($('#tools')) ? $('#tools').querySelector<HTMLElement>('button.tool.active') ?? $('#tools').querySelector<HTMLElement>('button.tool') : null },
@@ -16050,11 +16112,24 @@ const REGIONS: { inside: string; first: () => HTMLElement | null }[] = [
 ];
 function onScreenEl(el: Element): boolean { return el.getClientRects().length > 0; }
 
+/**
+ * Which of the window's parts holds this (-1: none). Parts are one inside another (the file tabs in
+ * the header or the ribbon's row, Quick Access in that row), so it is the innermost one.
+ */
+function regionOf(a: Element): number {
+  let at = -1, box: Element | null = null;
+  REGIONS.forEach((r, i) => {
+    const el = a.closest(r.inside);
+    if (el && (!box || (box !== el && box.contains(el)))) { at = i; box = el; }
+  });
+  return at;
+}
+
 /** Move the keys to the next (or previous) part of the window. */
 function cycleRegion(step: 1 | -1): void {
   showMenu(null);
   const a = document.activeElement as HTMLElement | null;
-  let at = a ? REGIONS.findIndex((r) => a.closest(r.inside)) : -1;
+  let at = a ? regionOf(a) : -1;
   if (at < 0) at = step > 0 ? -1 : REGIONS.length;
   for (let k = 1; k <= REGIONS.length; k++) {
     const r = REGIONS[(at + step * k + REGIONS.length * 2) % REGIONS.length];
@@ -16073,22 +16148,22 @@ window.addEventListener('keydown', (e) => {
   altAlone = false;
   // Ctrl+F6 works from anywhere, a text box too
   const chord = chordOf(e);
-  const region = chord && !(e.target as HTMLElement | null)?.closest?.('dialog') ? keymap.lookup('command', chord, e) : null;
+  const region = chord && !keyNotForPage(e) ? keymap.lookup('command', chord, e) : null;
   const step = region === 'command next-region' ? 1 : region === 'command prev-region' ? -1 : 0;
   if (step) { e.preventDefault(); e.stopImmediatePropagation(); cycleRegion(step); return; }
   // Escape shuts the File view or an open menu wherever the keys are (a tip, context menu or pop-up menu open over the view closes first)
-  if (e.key === 'Escape' && backstage?.isOpen && !(e.target as HTMLElement | null)?.closest?.('dialog')
+  if (e.key === 'Escape' && backstage?.isOpen && !keyNotForPage(e)
     && !showingBeside(null) && !showingBeside(null, '.context-menu:not([hidden]), .menu.popup-menu:not([hidden])')) {
     e.preventDefault(); e.stopImmediatePropagation();
     backstage.close();
     return;
   }
-  if (e.key === 'Escape' && openMenu && !openMenu.list.contains(e.target as Node | null)) {
+  if (e.key === 'Escape' && openMenu && !openMenu.list.contains(e.target as Node | null) && !modalWindowOpen()) {
     e.preventDefault(); e.stopImmediatePropagation();
     showMenu(null);
     return;
   }
-  if (isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog')) return;
+  if (isTyping(e.target) || keyNotForPage(e)) return;
   if (e.key === 'F10' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
     e.preventDefault();
     if (backstage?.isOpen) backstage.close();
@@ -16103,6 +16178,8 @@ window.addEventListener('keydown', (e) => {
     else if (m) { e.preventDefault(); e.stopImmediatePropagation(); if (!inMenuBar()) beforeMenus = document.activeElement as HTMLElement | null; showMenu(m); }
   }
 }, true);
+// F5, Ctrl+R, Ctrl+P and Ctrl+S behind a modal window: not the browser's either
+window.addEventListener('keydown', (e) => holdPageKeys(e), true);
 // Escape ends a pending Cut or Copy in a sheet wherever the keys are (the ribbon, the formula bar), as it does in the grid;
 // in a window or an open menu it only closes that
 window.addEventListener('keydown', (e) => {
@@ -16120,13 +16197,13 @@ historyKeys.of = (e) => {
 };
 const slidesCovered = () => ws.active.mode === 'slides' && (sorterOn || notesView.shown) && !shows?.presenter.running && !shows?.presenterView.running;
 const inDocFind = (e: KeyboardEvent) => docActive() && !!(e.target as HTMLElement | null)?.closest?.('.doc-find');
-window.addEventListener('keydown', historyKeyHandler({ active: (e) => ws.active.mode === 'si' || inDocFind(e) || slidesCovered(), fieldKeeps: (el, redo) => ws.active.mode === 'slides' || fieldKeepsUndo(el, redo), lookup: (c, e) => keymap.lookup('command', c, e), undo: () => undo(), redo: () => redo() }));
+window.addEventListener('keydown', historyKeyHandler({ active: (e) => !keyNotForPage(e, '.menu, #backstage') && (ws.active.mode === 'si' || inDocFind(e) || slidesCovered()), fieldKeeps: (el, redo) => ws.active.mode === 'slides' || fieldKeepsUndo(el, redo), lookup: (c, e) => keymap.lookup('command', c, e), undo: () => undo(), redo: () => redo() }));
 window.addEventListener('keyup', (e) => {
   if (e.key !== 'Alt') return;
   const alone = altAlone;
   altAlone = false;
   if (!alone || pointerHeld) { if (!inMenuBar()) document.body.classList.remove('show-mnemonics'); return; }
-  if (isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog')) { document.body.classList.remove('show-mnemonics'); return; }
+  if (isTyping(e.target) || keyNotForPage(e)) { document.body.classList.remove('show-mnemonics'); return; }
   e.preventDefault();
   if (backstage?.isOpen) { backstage.close(); document.body.classList.remove('show-mnemonics'); }
   else if (inMenuBar() || openMenu) leaveMenuBar();
@@ -17082,7 +17159,7 @@ const restartHooks: RestartHooks = {
   // (an SI project's AutoSave is held off by its own state)
   // (a project open from the browser's files as well as the desktop's)
   paused: (t) => keeper.isPaused(t) || !!(t.si && (siFileStates.get(t.si) ?? siWebStates.get(t.si))?.autoPaused),
-  pause: (t) => { keeper.pause(t); const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; if (st) st.autoPaused = true; },
+  pause: (t) => { keeper.pause(t); const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; if (st) st.autoPaused = st.untilSaved = true; },
   secure: () => keeper.copyNow(),
   kept: (t) => keeper.recovery.copied(t.id, ws.token(t)),
   adopt: (t, file, data, token) => keeper.adopt(t, file, data, token),
@@ -18447,6 +18524,8 @@ function applySettings(s: Settings): void {
     replacements: s.replacements,
     dictionary: s.dictionary,
   });
+  // (one the settings being applied don't have is taken away, as Delete Abbreviation does)
+  for (const name of Object.keys(ownNicknames)) if (!Object.keys(s.nicknames).includes(name)) removeNickname(name);
   ownNicknames = s.nicknames;
   addNicknames(ownNicknames);
   useOwnTemplates(s.templates);
@@ -19432,7 +19511,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     lastAnalysis = null;
     panel.innerHTML = '<p class="muted" title="Or select text read as chemistry, such as BF₄⁻ or DMAP, or draw a structure.">Select a structure to see its formula and masses.</p>';
     // (nor does the NMR Spectrum window keep showing, and exporting, the last one's spectrum)
-    nmrPanel.attach(panel, []);
+    nmrPanel.attach(panel, [], true);
     analysisBox.set(null);
     labCalcPane?.setStructure(null);
     $('#si-section').hidden = true;
@@ -21056,7 +21135,7 @@ brush.onChange = () => {
 
 // Escape puts the brush down (before anything else sees the key; a window's own Escape comes first)
 window.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !brush.held || (e.target as Element | null)?.closest?.('dialog')) return;
+  if (e.key !== 'Escape' || !brush.held || keyNotForPage(e)) return;
   e.preventDefault();
   e.stopPropagation();
   brush.drop();
@@ -21103,7 +21182,7 @@ function selectionLook(): FavoriteLook | null {
 async function saveFavorite(replacing?: FormatFavorite): Promise<void> {
   const look = selectionLook();
   if (!look) {
-    flash(sheetActive() ? 'Select the cells or the shape with the style you want to keep first.' : WHY.favorite);
+    flash(sheetActive() ? 'Select the cells or the shape with the style you want to keep first.' : docActive() ? 'Click in the text, or select a shape or picture, with the style you want to keep first.' : WHY.favorite);
     return;
   }
   let name = replacing?.name;
@@ -22542,7 +22621,8 @@ async function keepPasteInsideTold(quiet = false, inPlace = false): Promise<stri
   const p = gridPage();
   if (!p || !editor.hasSelection()) return null;
   const here = sameDrawing('The paste', 'moved inside the page');
-  const walls = wallRect(p), box = editor.selBox();
+  // (with both halves of a pair of repeat brackets drawn as one shape)
+  const walls = wallRect(p), box = editor.movingBox([]);
   if (!box) return null;
   // a paste is kept a little way in from a fixed edge, not right against it
   const inner = insetWalls(walls, PASTE_MARGIN, box);
@@ -22577,13 +22657,13 @@ async function keepPasteInsideTold(quiet = false, inPlace = false): Promise<stri
       const moves = wrapPieces(pieces.map((u) => u.box), left + gap / 2, right - gap / 2, top + gap / 2, gap);
       pieces.forEach((u, i) => moveUnit(doc, u, moves[i]));
     }
-    const now = editor.selBox();
+    const now = editor.movingBox([]);
     if (now) { const d = clampMove(now, { x: 0, y: 0 }, insetWalls(walls, PASTE_MARGIN, now)); if (d.x || d.y) for (const u of units(doc, sel, editor.measure())) moveUnit(doc, u, d); }
     // (moved in, it may be over what was there: beside that instead, still inside)
     if (!inPlace) editor.placeClear(placingPage());
   });
   editor.changed();
-  return crossesWalls(editor.selBox() ?? box, walls) ? 'What was pasted is larger than the room between the fixed edges. Free an edge (right-click ▸ Page Edges) or choose a larger page.' : null;
+  return crossesWalls(editor.movingBox([]) ?? box, walls) ? 'What was pasted is larger than the room between the fixed edges. Free an edge (right-click ▸ Page Edges) or choose a larger page.' : null;
 }
 
 /** Settings ▸ Canvas Page and Navigation: default new-canvas page, ruler units, page grid, Document Map, edge arrows and dot grid. */

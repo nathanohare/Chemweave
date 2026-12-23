@@ -55,11 +55,13 @@ import { withLevel, type MoLevel } from '../design/mo';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { wholeSize } from '../render/crop';
 import { cdObjectPicture } from './chemdraw-objects';
-import { depthsFromWedges, drawnDepthWedges, drawnHand, keepShapeWedges, shapedRingIn } from '../chem/ring-views';
+import { depthsFromWedges, drawnDepthWedges, drawnHand, keepShapeWedges, shapedRingIn, unreadShapedRing } from '../chem/ring-views';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 
 /** Said on opening a file with a chair whose wedge disagrees with its shape (#321 on #1148). */
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
+/** Said of a file whose fused or bridged rings are drawn in perspective with nothing to tell their stereochemistry (unreadShapedRing). */
+export const UNREAD_SHAPE_NOTE = 'Fused or bridged rings are drawn in perspective with nothing in the file to tell front from back, so their stereochemistry can\'t be read. Add wedges, or draw them again from a template, if you need it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
 import { maxOf, minOf, pushAll } from './min-max';
 import { addCount, CDX_OBJECT, cdxObjectName, skippedText } from './chemdraw-names';
@@ -131,7 +133,7 @@ export const isFileId = (v: number): boolean => Number.isInteger(v) && v > 0 && 
  * CDXML element was begun, or nothing reads.
  */
 export function readableStart(text: string, reads?: (candidate: string) => boolean): string | null {
-  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^<>[]*(?:\[[^\]]*\][^<>[]*)*>|<(\/?)([A-Za-z_][\w:.-]*)(?![\w:.-])((?:"[^"]*"|'[^']*'|[^>"'])*)>/iy;
+  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^<>[]*(?:\[[^\]]*\][^<>[]*)*>|<(\/?)([A-Za-z_][\w:.-]*)((?:(?:"[^"]*"|'[^']*'|[^>"'\w:.-])(?:"[^"]*"|'[^']*'|[^>"'])*)?)>/iy;
   // what XML can't hold (a stretch of NULs from a bad copy), or a "<" that begins no tag
   const bad = /[\x00-\x08\x0B\x0C\x0E-\x1F]/;
   /** The innermost element open, linked to the one it is in (a list of them copied at each tag filled the memory for a file nested deep). */
@@ -143,6 +145,7 @@ export function readableStart(text: string, reads?: (candidate: string) => boole
   // (each token looked for only at the next "<", which must begin one: looked for further on, every
   // unfinished tag went over the rest of the text, and a damaged file froze the app; a name is taken
   // whole, for the same reason)
+  // bounded: each pass reads on past a whole tag
   for (let lt = text.indexOf('<'); lt >= 0; lt = text.indexOf('<', from)) {
     tokens.lastIndex = lt;
     const m = tokens.exec(text);
@@ -225,7 +228,7 @@ export function keptAbbreviationNote(name: string): string {
 export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: false } = {}): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
   const t0 = performance.now();
   let damaged = false;
-  /** Bonds drawn plain that the file wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
+  /** Bonds drawn plain that a file from an earlier version wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
   const chairWedges = new Map<number, { display: BondDisplay; narrowFirst: boolean }>();
   // ChemDraw writes a DOCTYPE pointing at a web address; drop it so nothing is fetched.
   // (nested deeper than is read, MAX_NESTING below, or than the command line's --max-nesting: refused
@@ -2184,6 +2187,16 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       }
       if (disagrees) other(CHAIR_WEDGE_NOTE);
     }
+    // (said rather than guessed: the depths are gone, as when another program left out our settings)
+    {
+      const seen = new Set<number>();
+      for (const id of doc.atoms.keys()) {
+        if (seen.has(id)) continue;
+        const f = doc.fragmentOf(id);
+        for (const x of f) seen.add(x);
+        if (f.size >= 7 && unreadShapedRing(doc, f)) { other(UNREAD_SHAPE_NOTE); break; }
+      }
+    }
     attachRingFills(doc);
     // a chiral flag goes with the structure whose fragment it was in (review F1b-R01)
     for (const [id, frag] of flagHomes) {
@@ -2632,7 +2645,7 @@ export function takeFrameTexts(doc: Doc, s: Shape, was: string[]): boolean {
     if (typeof v === 'string' && to.has(v)) { hits.add(v); return to.get(v); }
     if (typeof v === 'string' && v !== shown(v) && to.has(shown(v))) { hits.add(shown(v)); return remark(v, shown(v), to.get(shown(v))!); }
     if (typeof v === 'string' && v.includes('\n')) {
-      const lines = v.split('\n').map((l) => { const m = /^(\s*)(.*)$/.exec(l)!; const k = to.has(m[2]) ? m[2] : to.has(shown(m[2])) ? shown(m[2]) : null; if (k === null) return l; hits.add(k); return m[1] + (k === m[2] ? to.get(k) : remark(m[2], k, to.get(k)!)); });
+      const lines = v.split('\n').map((l) => { const m = /^(\s*)([^]*)/.exec(l)!; const k = to.has(m[2]) ? m[2] : to.has(shown(m[2])) ? shown(m[2]) : null; if (k === null) return l; hits.add(k); return m[1] + (k === m[2] ? to.get(k) : remark(m[2], k, to.get(k)!)); });
       return lines.join('\n');
     }
     // (a list's items are what its key says: an MO diagram's titles are texts, its levels hold them)

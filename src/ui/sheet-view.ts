@@ -9,6 +9,7 @@
 
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
+import { fillOnSpill, spillText } from '../sheet/spill-guard';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
@@ -503,10 +504,20 @@ export class SheetView {
     const wb = this.wb;
     if (!wb || !wb.sheets[i] || i === wb.active) return fn();
     const was = wb.active;
+    // (the measures of the sheet showing are kept as they are and put back: measured again after another
+    // sheet's, the grid's scrolled size would have changed in between and the browser moved the scroll)
+    const { rows, cols, extentRows, extentCols, pageGrid, OW, OH, HW, HH, rowOutline, colOutline, metricsKey, apart } = this;
     wb.active = i;
     this.metricsKey = '';
-    try { return fn(); } finally { wb.active = was; this.metricsKey = ''; }
+    this.apart = true;
+    try { return fn(); } finally {
+      wb.active = was;
+      Object.assign(this, { rows, cols, extentRows, extentCols, pageGrid, OW, OH, HW, HH, rowOutline, colOutline, metricsKey, apart });
+    }
   }
+
+  /** Another sheet than the one showing is being measured (asSheet): the grid on screen isn't touched. */
+  private apart = false;
 
   private saveScroll(): void {
     if (this.sheet) this.scrolls.set(this.sheet, { x: this.scroller.scrollLeft, y: this.scroller.scrollTop });
@@ -690,6 +701,7 @@ export class SheetView {
     this.rows = new Axis(nr, rowSize, DEFAULT_ROW_H * z, pg ? gaps(pg.rowStarts, rowSize, pg.paperH, pg.margins.top, pg.margins.bottom) : undefined);
     this.cols = new Axis(nc, colSize, DEFAULT_COL_W * z, pg ? gaps(pg.colStarts, colSize, pg.paperW, pg.margins.left, pg.margins.right) : undefined);
     this.cols.limit = MAX_COLS;
+    if (this.apart) return;
     // a split window's lower pane is shorter, so it scrolls that much further
     // (frozen from a row further down: the rows above it are out of sight, so the window scrolls that much less)
     const { x0, y0, FX, FY } = this.frozen();
@@ -766,6 +778,13 @@ export class SheetView {
   rowHeight(r: number): number {
     this.layout();
     return this.rows.size(r) / this.zoom;
+  }
+
+  /** Row heights and column widths in pixels at 100% as they are now, whichever sheet shows when they are asked. */
+  sizesNow(): { row: (r: number) => number; col: (c: number) => number } {
+    this.layout();
+    const { rows, cols, zoom } = this;
+    return { row: (r) => rows.size(r) / zoom, col: (c) => cols.size(c) / zoom };
   }
 
   colWidth(c: number): number {
@@ -4100,6 +4119,7 @@ export class SheetView {
     } else if (d.kind === 'fill' && !sameRange(d.src, d.to) && this.fillFits(d.to)) {
       const src = d.src;
       const series = this.fillSeries(s, src, d.ctrl);
+      if (this.fillRefused(s, src, d.to)) { this.render(); return; }
       wb.edit('Fill', () => s.fill(src, d.to, series), this.place(), () => ({ sheet: s, sel: d.to }));
       this.select(d.to, this.sel.active, this.sel.anchor, false);
     } else if (d.kind === 'point') {
@@ -4186,6 +4206,13 @@ export class SheetView {
     return false;
   }
 
+  /** Would the fill put a structure into a spilled array? Says why it isn't made when so. */
+  private fillRefused(s: Sheet, src: Range, to: Range): boolean {
+    const hit = fillOnSpill(s, src, to);
+    if (hit) this.host.flash(spillText(hit), 6000);
+    return !!hit;
+  }
+
   /** Double-clicking the fill handle fills down as far as the column beside it has data (Excel's). */
   fillToEnd(): void {
     const wb = this.wb!;
@@ -4206,6 +4233,7 @@ export class SheetView {
     if (end === src.r2) return;
     const to = { ...src, r2: end };
     if (!this.fillFits(to)) return;
+    if (this.fillRefused(s, src, to)) return;
     // as dragging the handle does: numbers and compound numbers count on, a single number is copied
     const series = this.fillSeries(s, src, false);
     wb.edit('Fill', () => s.fill(src, to, series), this.place(), () => ({ sheet: s, sel: to }));

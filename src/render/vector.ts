@@ -5,6 +5,7 @@
 
 import { arialWidth } from '../text-metrics';
 import { turnedCorners } from '../geom';
+import { colorChannels } from './css-color';
 import type { LeftOutPicture } from './left-out';
 import { pushAll } from '../io/min-max';
 
@@ -40,7 +41,7 @@ export interface ImageItem {
 }
 
 export type Item =
-  | { kind: 'path'; segs: Seg[]; fill?: string; stroke?: StrokeStyle; clip?: ClipBox; /** Drawn as a line of the drawing (a bond, an arrow, a charge's sign), whether stroked or filled: a wedge is a fill, but never a background. */ ink?: boolean }
+  | { kind: 'path'; segs: Seg[]; fill?: string; stroke?: StrokeStyle; clip?: ClipBox; /** Drawn as a line of the drawing (a bond, an arrow, a charge's sign), whether stroked or filled: a wedge is a fill, but never a background. */ ink?: boolean; /** One of the pieces a gradient or a soft edge is painted as: thin, and one shape with the others. */ band?: boolean }
   | { kind: 'text'; clip?: ClipBox; /** Drawn right to left (the canvas's direction): a PDF puts its letters in the order they are seen. */ rtl?: boolean; /** Outlined letters, not filled (strokeText): the outline's width; `color` its colour. */ stroke?: number; text: string; x: number; y: number; size: number; family: string; bold: boolean; italic: boolean; color: string; widths: number[]; /** Turned anticlockwise, in degrees (90: reads upwards). */ angle?: number }
   | ImageItem;
 
@@ -197,6 +198,8 @@ export class VectorContext {
   constructor(private charWidth: CharWidth | null = null, private advances: ((text: string, size: number, family: string, bold: boolean, italic: boolean) => number[] | null) | null = null) {}
   /** What is drawn now is ink (see Item): set by the renderer round bonds, arrows and symbols. */
   ink = false;
+  /** What is drawn now is a piece of a gradient or a soft edge (see Item). */
+  band = false;
   private path = new VecPath();
   private st: State = { fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter', miterLimit: 10, font: '10px Arial', dash: [], alpha: 1, m: null };
   private stack: State[] = [];
@@ -304,6 +307,7 @@ export class VectorContext {
       else if (it.kind === 'text') it = { ...it, color: see(it.color) };
     }
     if (this.ink && it.kind === 'path') it = { ...it, ink: true };
+    if (this.band && it.kind === 'path') it = { ...it, band: true };
     this.items.push(this.st.clip ? { ...it, clip: this.st.clip } : it);
   }
 
@@ -493,34 +497,21 @@ export function rectOf(segs: Seg[]): ClipBox | null {
 
 /** "italic bold 7.5px Arial, 'Liberation Sans', sans-serif" → its parts. */
 export function parseFont(font: string): { size: number; family: string; bold: boolean; italic: boolean } {
-  const m = /([\d.]+)px\s+(.*)$/.exec(font);
+  const m = /([\d.]+)px\s+(.*)/.exec(font);
   const size = m ? Number(m[1]) : 10;
   const family = (m?.[2] ?? 'Arial').split(',')[0].trim().replace(/^['"]|['"]$/g, '') || 'Arial';
   return { size, family, bold: /\bbold\b|\b[6-9]00\b/.test(font), italic: /\bitalic\b|\boblique\b/.test(font) };
 }
 
-/** Colour as red, green, blue (0–255) and opacity (0–1); null for a colour written in a way not read here (gray, hsl()…). */
+/**
+ * Colour as red, green, blue (0–255) and opacity (0–1), read as CSS Color 4 writes one
+ * (css-color.ts colorChannels: #rgb to #rrggbbaa, CSS's color names, transparent, rgb() and
+ * hsl()); null for anything else, such as an rgb() with its parts written in a way CSS doesn't
+ * take, or a color that depends on where it is (currentcolor).
+ */
 export function readColor(c: string): { r: number; g: number; b: number; a: number } | null {
-  const s = c.trim().toLowerCase();
-  const named: Record<string, string> = { black: '#000000', white: '#ffffff', red: '#ff0000', blue: '#0000ff', transparent: '#00000000' };
-  const h = named[s] ?? s;
-  if (/^#[0-9a-f]{3,4}$/.test(h)) {
-    const v = [...h.slice(1)].map((x) => parseInt(x + x, 16));
-    return { r: v[0], g: v[1], b: v[2], a: v.length > 3 ? v[3] / 255 : 1 };
-  }
-  if (/^#[0-9a-f]{6}([0-9a-f]{2})?$/.test(h)) {
-    const v = [1, 3, 5, 7].map((i) => parseInt(h.slice(i, i + 2) || 'ff', 16));
-    return { r: v[0], g: v[1], b: v[2], a: v[3] / 255 };
-  }
-  const m = /^rgba?\(([^)]+)\)$/.exec(h);
-  if (m) {
-    const v = m[1].split(/[\s,/]+/).filter(Boolean);
-    // (an opacity may be a percentage; red, green and blue as percentages are not read)
-    const num = (t: string | undefined, d: number): number => (t === undefined ? d : t.endsWith('%') ? Number(t.slice(0, -1)) / 100 : Number(t));
-    const out = { r: v[0]?.endsWith('%') ? NaN : num(v[0], 0), g: v[1]?.endsWith('%') ? NaN : num(v[1], 0), b: v[2]?.endsWith('%') ? NaN : num(v[2], 0), a: num(v[3], 1) };
-    return Object.values(out).every(Number.isFinite) ? out : null;
-  }
-  return null;
+  const k = typeof c === 'string' ? colorChannels(c) : null;
+  return k ? { r: k[0], g: k[1], b: k[2], a: k[3] } : null;
 }
 
 /** Colour as red, green, blue (0–255) and opacity (0–1). Unknown colours are black. */
