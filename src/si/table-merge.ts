@@ -67,6 +67,19 @@ function contentOf(v: unknown): string {
 }
 /** All a table says, and which of its cells are merged. */
 const saidIn = (t: Json): unknown => [rowsOf(t).map((r) => r.map(contentOf)), spans(t).filter(isJoined).map((s) => [s.r, s.c, s.rows, s.cols])];
+/** Whether the columns of `to` are others than those of `from`, by what their headings say (all their cells, with no heading rows): another number of them, or one in another's place. */
+function isMoved(from: Json, to: Json): boolean {
+  const n = colCount(from), k = heads(from) || rowsOf(from).length;
+  if (colCount(to) !== n) return true;
+  const said = (t: Json): string[] => Array.from({ length: n }, (_, c) => JSON.stringify(rowsOf(t).slice(0, k).map((r) => contentOf(r[c]))));
+  const was = said(from), is = said(to);
+  return is.some((x, c) => x !== was[c] && was.includes(x));
+}
+/** Whether one of the first `n` rows of `from` is in another place in `to`: a number of headings set for those is not the other's. */
+function isMovedTop(from: Json, to: Json, n: number): boolean {
+  const said = (t: Json): string[] => rowsOf(t).map((r) => JSON.stringify(r.map(contentOf))), was = said(from).slice(0, n), is = said(to), all = new Set(is);
+  return was.some((x, r) => x !== is[r] && all.has(x));
+}
 /** The editor's table with the file's below it, whole, its headings too: nothing in either is another's. (There is one look of the columns for both.) */
 function bothOf(base: Json, mine: Json, theirs: Json): Merged {
   const t: Json = {};
@@ -129,7 +142,7 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
       return { table: t, replaced, isBoth: false };
     }
     const cells = (x: Json): unknown => [saidIn(x), rowsOf(x).map((r) => r.map(partsOf))], isMade = (k: string): boolean => !isSame(mine[k], base[k]);
-    if (!isSame(cells(mine), cells(base)) || (colCount(theirs) !== colCount(base) && (isMade('columns') || isMade('widths')))) return bothOf(base, mine, theirs);
+    if (!isSame(cells(mine), cells(base)) || ((isMade('columns') || isMade('widths')) && isMoved(base, theirs)) || (isMade('header_rows') && isMovedTop(base, theirs, Math.max(heads(base), heads(mine))))) return bothOf(base, mine, theirs);
     // (no cell was touched here, only how its columns look or how many rows are headings)
     for (const k of ['rows', IDS_KEY]) putKey(t, theirs, k);
     takeLooks(t, base, mine, theirs, replaced);
@@ -151,16 +164,21 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
   };
 
   // taken out there, unless something was typed in it here
+  // (the last one only once those added there are in: a table has always one)
   const gone = new Set<number>();
+  let lastRow: Line | null = null, lastCol: Line | null = null;
   for (let i = rows.length - 1; i >= 0; i--) {
-    if (rows[i].was === null || rows[i].there !== null || rows.length - gone.size < 2) continue;
-    if (cols.some((c) => isMine(rows[i], c))) replaced.push('a deleted row'); else gone.add(i);
+    if (rows[i].was === null || rows[i].there !== null) continue;
+    if (cols.some((c) => isMine(rows[i], c))) replaced.push('a deleted row');
+    else if (rows.length - gone.size < 2) lastRow = rows[i];
+    else gone.add(i);
   }
   deleteRows(t, gone);
   rows = rows.filter((_, i) => !gone.has(i));
   for (let i = cols.length - 1; i >= 0; i--) {
-    if (cols[i].was === null || cols[i].there !== null || cols.length < 2) continue;
+    if (cols[i].was === null || cols[i].there !== null) continue;
     if (rows.some((r) => isMine(r, cols[i]))) { replaced.push('a deleted column'); continue; }
+    if (cols.length < 2) { lastCol = cols[i]; continue; }
     deleteColumn(t, i); cols.splice(i, 1);
   }
   // taken out here, and changed there
@@ -206,6 +224,8 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
   cols.forEach((x, i) => { if (isNewLine(x)) ids.cols[i] = idFor(its.ids?.cols[x.there!]); });
   rows = addTo(rows, its.rows, (at) => insertRows(t, at));
   rows.forEach((x, i) => { if (isNewLine(x)) ids.rows[i] = idFor(its.ids?.rows[x.there!]); });
+  if (lastRow && rows.length > 1) { deleteRows(t, new Set([rows.indexOf(lastRow)])); rows = rows.filter((x) => x !== lastRow); }
+  if (lastCol && cols.length > 1) { deleteColumn(t, cols.indexOf(lastCol)); cols = cols.filter((x) => x !== lastCol); }
 
   // merged and split there
   const grid = rowsOf(t), skip = new Set<string>();

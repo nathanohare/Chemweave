@@ -3779,6 +3779,9 @@ export class SheetMode {
     const s = this.view.sheet;
     const wb = this.book;
     const p = this.panel;
+    // (the cell it shows, if it does: not one from before a chart, an object or a dashboard)
+    const shown = p.dataset.cell;
+    delete p.dataset.cell;
     if (!s || !wb) { delete p.dataset.object; p.replaceChildren(); return; }
     if (s.dashboard) {
       delete p.dataset.object;
@@ -3913,7 +3916,7 @@ export class SheetMode {
     parts.push(fmtRow, para(describeFormat(st?.numFmt), 'muted small'));
     // (Tab from the Format box puts the format in and goes to the next control: that one keeps the focus)
     const controls = () => [...p.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]')];
-    const at = p.dataset.cell === String(k) ? controls().indexOf(document.activeElement as HTMLElement) : -1;
+    const at = shown === String(k) ? controls().indexOf(document.activeElement as HTMLElement) : -1;
     p.dataset.cell = String(k);
     p.replaceChildren(...parts);
     if (at >= 0) controls()[at]?.focus({ preventScroll: true });
