@@ -32,17 +32,19 @@ permissions:
   contents: read
   actions: read
 
-# One batch at a time: a merge that lands meanwhile waits, then counts from the batch just checked.
-# GitHub keeps only the newest waiting run, so the nightly run and one by hand have groups of their
-# own: a push, which may find too few merges to run, must not take their place.
+# One batch at a time for pushes: a merge that lands meanwhile waits, then counts from the batch just
+# checked. GitHub keeps only the newest waiting run, so the nightly run and one by hand share a group
+# of their own on staging (a push, which may find too few merges to run, must not take their place),
+# and the runs on main that start them have another.
 concurrency:
-  group: staging-checks-${{ github.event.pull_request.number || github.event_name }}
+  group: staging-checks-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref_name) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   nightly:
-    name: start the nightly batch on staging
-    if: github.event_name == 'schedule'
+    # (at night, and for a run by hand on main, which is what Run workflow offers first)
+    name: start the batch on staging
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -56,8 +58,9 @@ jobs:
   # commit, which is also the head of the pull request into main)
   batch:
     name: batch to check
-    # (never on main, by hand either: the jobs after this one run staging's code)
-    if: ${{ !github.event.pull_request.draft && github.event_name != 'schedule' && github.ref != 'refs/heads/main' }}
+    # (only on staging, where its result is recorded, never on main: the jobs after this one run
+    # staging's code)
+    if: ${{ !github.event.pull_request.draft && (github.event_name == 'pull_request' || github.ref == 'refs/heads/staging') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

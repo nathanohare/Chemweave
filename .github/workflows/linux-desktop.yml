@@ -37,9 +37,10 @@ on:
 permissions:
   contents: read
 
-# (a push by its commit, not its branch: the next merge must not cancel the only run on this one)
+# (a push by its commit, not its branch: the next merge must not cancel the only run on this one;
+# a batch by its run: the nightly batch can start on the commit a push's batch is still checking)
 concurrency:
-  group: linux-desktop-${{ inputs.ref && 'batch-' }}${{ github.event.pull_request.number || github.sha }}
+  group: linux-desktop-${{ inputs.ref && format('batch-{0}', github.run_id) || github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:

@@ -151,7 +151,8 @@ describe.skipIf(process.platform === 'win32')('when CI runs it (.github/workflow
   });
 
   it('a merge into staging is checked even when the next one follows at once', () => {
-    expect(wf).toContain('group: linux-desktop-${{ inputs.ref && \'batch-\' }}${{ github.event.pull_request.number || github.sha }}');
+    // (and a batch by its run, so the nightly one can't cancel a push's on the same commit)
+    expect(wf).toContain("group: linux-desktop-${{ inputs.ref && format('batch-{0}', github.run_id) || github.event.pull_request.number || github.sha }}");
   });
 
   it('installs KWin with a window decoration, and checks the app it built', () => {

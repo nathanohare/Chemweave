@@ -31,7 +31,7 @@ const NOT_RETRIED: { file: string; match: RegExp; why: string }[] = [
   { file: '*', match: /gh release view\b/, why: 'asks whether a release exists: "no" is a non-zero exit, so trying again would only wait' },
   { file: 'ci.yml', match: /curl -sf http:\/\/localhost/, why: 'the app served on this runner, not an outside service; the loop already waits for it' },
   { file: 'staging-checks.yml', match: /curl -sf http:\/\/localhost/, why: 'as in ci.yml' },
-  { file: 'staging-checks.yml', match: /staging-checks\.yml\/dispatches"/, why: 'starts the nightly batch on staging: the job has no checkout, so no retry.mjs, and the next night covers what a failure left' },
+  { file: 'staging-checks.yml', match: /staging-checks\.yml\/dispatches"/, why: 'only starts the batch on staging: a failure shows as a red run on main, and the next night covers what it left (the job checks nothing out, so no retry.mjs)' },
   { file: 'staging-checks.yml', match: /gh api "repos\/\$GITHUB_REPOSITORY\/issues(\/\$open\/comments)?" /, why: 'an issue or comment written twice would be noise; when it fails, the batch is not recorded and the next one reports it' },
   { file: 'main-from-staging.yml', match: /gh api\b/, why: 'moving a pull request opened into main, and its comment: a failure leaves the check red on the pull request at once, and most failures (a fork\'s read-only token, a pull request into staging that already exists) would only fail again' },
   { file: 'main-from-staging.yml', match: /git push --dry-run\b/, why: 'the deploy key check sends nothing, and a failure shows on the pull request into main at once, to re-run there (the job has no checkout, so no retry.mjs)' },
