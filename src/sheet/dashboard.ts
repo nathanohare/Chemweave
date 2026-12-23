@@ -379,7 +379,7 @@ export function shownRows(res: Resolved, mask: RowMask): number[] {
 }
 
 /** A headline number's automatic name: its statistic and column ("Average of Score"); a count of rows names no column, as it counts the rows whatever the column. */
-export const kpiName = (t: KpiTile): string => `${AGGREGATE_NAMES[t.agg]}${t.column && t.agg !== 'count' ? ` of ${t.column}` : ''}`;
+export const kpiName = (t: KpiTile): string => `${Object.hasOwn(AGGREGATE_NAMES, t.agg) ? AGGREGATE_NAMES[t.agg] : 'Unknown statistic'}${t.column && t.agg !== 'count' ? ` of ${t.column}` : ''}`;
 
 /** A headline number: an aggregate of a column over the rows the slicers leave, or a formula. */
 export function kpiValue(wb: Workbook, t: KpiTile, mask: RowMask): Value {

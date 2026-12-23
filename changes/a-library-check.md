@@ -1,0 +1,1 @@
+Added: Chemistry ▸ Compound Library ▸ Check Library: lists compounds that older versions saved without their racemic or relative stereo, or with a numbered repeat group counted once (CH3-[CH2]4-CH3 as propane), and repairs the ones you choose. Undo Repair takes it back.

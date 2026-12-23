@@ -858,12 +858,17 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       switch (o.what) {
         case 'all': style = s.pastedStyle(r, c, from?.style, lined); break;
         case 'no-borders': style = s.pastedStyle(r, c, from?.style && noBorders(from.style), lined); break;
-        case 'formulas-numfmt': case 'values-numfmt': style = { ...old?.style, numFmt: from?.style?.numFmt }; break;
+        case 'formulas-numfmt': case 'values-numfmt': {
+          // (a cell formatted by its column, row or block keeps that look, with the copied number format)
+          const { numFmt: was, ...look } = s.baseStyle(r, c) ?? {}, numFmt = from?.style?.numFmt;
+          style = numFmt === was ? old?.style : numFmt ? { ...look, numFmt } : look;
+          break;
+        }
         default: style = old?.style;
       }
       if (op && (o.what === 'formulas' || o.what === 'values')) style = old?.style;
       // (text from another program has no look of its own: the cell keeps its own, with the format a unit suggests)
-      if (foreignLook && o.what !== 'formulas-numfmt' && o.what !== 'values-numfmt') style = foreignStyle;
+      if (foreignLook) style = foreignStyle;
       const keepStructure = from?.structure && !op ? from.structure : undefined;
       const link = o.what === 'all' || o.what === 'no-borders' ? from?.link : old?.link;
       // Paste Special ▸ All keeps what a cell is: its rich text and Compound card when its text is

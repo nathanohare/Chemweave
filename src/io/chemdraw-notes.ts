@@ -1,9 +1,12 @@
+import { FAR_NOTE } from './far-places';
 import { MOST_UNPACKED_IN_ALL } from './inflate-capped';
 
 /** What reading a ChemDraw drawing counted or named that its notes tell of (ReadStats.told). */
 export interface ReadFacts {
   /** Variable attachments shown at the middle of their atoms, away from where the file has them. */
   movedVariable?: number;
+  /** Places farther from the page than is read (far-places.ts), brought closer. */
+  farPlaces?: number;
   /** Pictures not unpacked, past the most a file's pictures may unpack to together. */
   overPictures?: number;
   /** Bonds of an order there is no bond for here (2.5 to 6). */
@@ -21,7 +24,7 @@ export interface ReadFacts {
 /** Two drawings' facts together: counts added up, each abbreviation named once. */
 export function joinFacts(a: ReadFacts, b: ReadFacts): ReadFacts {
   const out: ReadFacts = {};
-  for (const k of ['movedVariable', 'overPictures', 'highOrders', 'elementLists', 'unlabelledLists'] as const) {
+  for (const k of ['movedVariable', 'farPlaces', 'overPictures', 'highOrders', 'elementLists', 'unlabelledLists'] as const) {
     const n = (a[k] ?? 0) + (b[k] ?? 0);
     if (n) out[k] = n;
   }
@@ -48,6 +51,7 @@ export function factNotes(f: ReadFacts, of: 'file' | 'objects' | 'si' = 'file', 
   const at = (k: keyof ReadFacts) => (file ? 'in this file' : one(k) ? 'in a ChemDraw object' : 'in the ChemDraw objects');
   const v = f.movedVariable ?? 0, p = f.overPictures ?? 0, h = f.highOrders ?? 0, e = f.elementLists ?? 0, u = f.unlabelledLists ?? 0;
   if (v) out.push(`${v === 1 ? 'A variable attachment' : `${v} variable attachments`}${file ? '' : ` ${at('movedVariable')}`} ${v === 1 ? 'is' : 'are'} shown at the middle of ${v === 1 ? 'its atoms' : 'their atoms'}, which is where Chemweave keeps ${v === 1 ? 'it' : 'them'}; ${file ? 'the file' : 'ChemDraw'} has ${v === 1 ? 'it' : 'them'} somewhere else.`);
+  if (f.farPlaces) out.push(`Something ${at('farPlaces')} was ${FAR_NOTE}.`);
   if (p) out.push(`${p === 1 ? 'A picture' : `${p} pictures`} ${at('overPictures')} ${p === 1 ? 'was' : 'were'} not unpacked: ${file ? "the file's" : one('overPictures') ? "the object's" : "an object's"} pictures together unpack to more than ${MOST_UNPACKED_IN_ALL / 1024 / 1024} MB. A smaller copy is shown where ${file ? 'the file' : 'the object'} has one.`);
   if (h && of === 'si') out.push(`${h === 1 ? 'A bond' : `${h} bonds`} ${at('highOrders')} ${h === 1 ? 'has an order' : 'have orders'} an imported structure can't keep (2.5 to 6): ${h === 1 ? 'it comes in as a single, double or triple bond' : 'they come in as single, double or triple bonds'}. Check ${h === 1 ? 'it' : 'them'} on the compound's page.`);
   else if (h) out.push(`${h === 1 ? 'A bond' : `${h} bonds`} ${at('highOrders')} ${h === 1 ? 'has an order' : 'have orders'} Chemweave has no bond for (2.5 to 6): ${h === 1 ? 'it is' : 'they are'} shown as the nearest order it has, and saved back as ${file ? 'the file' : `${h === 1 ? 'its' : 'their'} ChemDraw object${one('highOrders') ? '' : 's'}`} had ${h === 1 ? 'it' : 'them'} while unchanged.`);
