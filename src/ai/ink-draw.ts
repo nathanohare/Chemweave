@@ -10,7 +10,7 @@ import { plainMeasure } from '../chem/reaction';
 import { structureMover } from '../chem/move-structure';
 import { addMolfile } from '../io/chem-formats';
 import { insertDrawing } from '../io/clipboard';
-import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
+import { chargeDigitEdits, chargeNote, sureCharges } from '../text/charge-digits';
 import { drawnFormulas } from '../text/chemtext';
 import type { InkItem } from './ink-read';
 
@@ -23,7 +23,7 @@ const ANION = /^(?:[inst]-?)?(?:F|Cl|Br|I|X|H|Nu|LG|CN|NC|SCN|NCS|OCN|NCO|TFSI|N
 /** Words that are element symbols too: "In 2+ steps" is no indium ion. */
 const WORDS: ReadonlySet<string> = new Set(['I', 'In', 'As', 'At', 'He', 'Be', 'No', 'Am']);
 /** A charge written after a space (Hg2 2+, Fe 3+), with the end of the writing, a mark, a state or another ion after it: "K2CO3 2+ equiv" is an amount, and "K2CO3 2-MeTHF" and "Et3N 4-DMAP" are two reagents. */
-const APART = /(^|[\s(,·/])([A-Z][A-Za-z0-9()[\]]*) ([1-9][+\-−])(?=$|[),;·/\n]| [A-Z(]|\((?:aq|s|l|g)\)(?![\-−A-Za-z0-9]))/g;
+const APART = /(^|[\s(,·/])([A-Z][A-Za-z0-9()[\]]*) ([1-9][+\-−])(?=$|[),;·/]|\n(?!\d)| (?:[+(→]|->|and [A-Z]|[A-Z][A-Za-z0-9()[\]]* ?\d?[+\-−](?![A-Za-z0-9]))|\((?:aq|s|l|g)\)(?![\-−A-Za-z0-9]))/g;
 
 /** Why a charge in an item's writing is left as it was written (O2-: a count or a charge?), or ''. */
 export function unsureCharges(item: InkItem): string {
@@ -33,7 +33,7 @@ export function unsureCharges(item: InkItem): string {
 /** A text's runs as it is written in a drawing: its formulas set as formulas, and nothing else (80-90 °C, 2-3 h and 10/22/2026 have no charges or counts). */
 const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => {
   // (a charge written on the line, as in Fe3+, is raised with its digits)
-  const up = new Set(chargeDigitEdits(text, () => false).flatMap((e) => Array.from({ length: e.end - e.start }, (_, i) => e.start + i)));
+  const up = sureCharges(text);
   const how: (Partial<TextRun> | undefined)[] = Array.from({ length: text.length }), formula = { formula: true }, sup = { sup: true }, isotope = { italic: true }, count = { sub: true };
   for (const f of drawnFormulas(text)) {
     // (the d6 of DMSO-d6: an italic d, its count lowered)
@@ -43,7 +43,7 @@ const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => {
     if (/^(?:\+(?![A-Za-z0-9])|[\-−](?:(?![A-Za-z0-9([])|(?=\((?:aq|s|l|g)\)(?![\-−A-Za-z0-9]))))/.test(text.slice(f.end))) how[f.end] = sup;
   }
   // (an ion of one element or a group with no count, Na+, Cl- and TfO-, and the second of Na+/K+)
-  for (const m of text.matchAll(/(^|[\s(,·/])((?:[inst]-?)?(?:[A-Z][a-z]?)+)(\+(?![A-Za-z0-9+−]|-(?![A-Za-z]))|[\-−](?:(?![A-Za-z0-9+\-−([])|(?=\((?:aq|s|l|g)\)(?![\-−A-Za-z0-9]))))/g)) if ((m[3] === '+' ? m[2].length <= 6 : ANION.test(m[2])) && (m[1] !== '/' || /[+\-−]/.test(text[m.index! - 1]))) how[m.index! + m[0].length - 1] = sup;
+  for (const m of text.matchAll(/(^|[\s(,·/])\d?((?:[inst]-?)?(?:[A-Z][a-z]?)+)(\+(?![A-Za-z0-9+−]|-(?![A-Za-z]))|[\-−](?:(?![A-Za-z0-9+\-−([])|(?=\((?:aq|s|l|g)\)(?![\-−A-Za-z0-9]))))/g)) if ((m[3] === '+' ? m[2].length <= 6 : ANION.test(m[2])) && (m[1] !== '/' || /[+\-−]/.test(text[m.index! - 1]))) how[m.index! + m[0].length - 1] = sup;
   for (const i of up) how[i] = sup;
   for (const m of text.matchAll(APART)) {
     const end = m.index! + m[0].length;
@@ -60,9 +60,9 @@ const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => {
   return out;
 };
 
-/** Where to break a line of reagents and conditions at most about `most` characters long: at spaces, after a comma or semicolon where one is far enough along, and never between a number and its unit or before a %. */
+/** Where to break a line of reagents and conditions at most about `most` characters long: at spaces, after a comma or semicolon where one is far enough along, and never between a number and its unit, or before a % or a charge. */
 function lineBreaks(text: string, most: number): number[] {
-  const out: number[] = [], spaces = [...text.matchAll(/ /g)].map((m) => m.index!).filter((i) => text[i + 1] !== '%' && !(/\d$/.test(text.slice(Math.max(0, i - 1), i)) && /^[A-Za-zµμ°%]/.test(text.slice(i + 1, i + 2))));
+  const out: number[] = [], spaces = [...text.matchAll(/ /g)].map((m) => m.index!).filter((i) => text[i + 1] !== '%' && !/^[1-9][+\-−](?![A-Za-z0-9])/.test(text.slice(i + 1, i + 4)) && !(/\d$/.test(text.slice(Math.max(0, i - 1), i)) && /^[A-Za-zµμ°%]/.test(text.slice(i + 1, i + 2))));
   for (let from = 0, k = 0; text.length - from > most;) {
     let last = -1, mark = -1;
     for (; k < spaces.length && spaces[k] - from <= most; k++) { last = spaces[k]; if (/[,;]/.test(text[last - 1] ?? '') && last - from >= most * 0.4) mark = last; }

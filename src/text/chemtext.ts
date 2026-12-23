@@ -8,7 +8,7 @@ import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-mark
 import { guardedAt, notAfter, guarded } from '../regex-behind';
 import { AFTER_NUCLEUS, NUCLEUS } from './nucleus';
 import { formulaUnits } from '../chem/r-numbers';
-import { chargeDigitEdits, chargeNote } from './charge-digits';
+import { chargeDigitEdits, chargeNote, sureCharges } from './charge-digits';
 import { descriptorLetters } from '../chem/stereo-descriptors';
 
 // Element symbols: IUPAC Periodic Table of the Elements (https://iupac.org/what-we-do/periodic-table-of-elements/),
@@ -430,7 +430,7 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
       for (let i = s2; i < s2 + m[2].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
     }
     for (const m of upto.matchAll(DEUTERATED_PREFIX)) {
-      const nameEnd = /^[A-Za-z]+/.exec(upto.slice(m.index! + m[0].length));
+      const nameEnd = /^(?:acetic acid|[A-Za-z]+)/i.exec(upto.slice(m.index! + m[0].length));
       if (!nameEnd || m.index! + m[0].length + nameEnd[0].length !== end) continue;
       if (!look(m.index!).italic) out.push({ start: m.index!, end: m.index! + 1, italic: true });
       for (let i = m.index! + 1; i <= m.index! + m[1].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
@@ -592,12 +592,10 @@ export function chemRuns(text: string): { text: string; sub?: boolean; sup?: boo
     out.push({ text: t, ...(pos ? { [pos]: true } : {}) });
   };
   const plain = (t: string) => {
-    const digits = new Set(formulaDigits(t));
+    // (a number before a formula counts it: the first 2 of 2Cr2O72-)
+    const digits = new Set(formulaDigits(t.replace(/(^|[\s(+])(\d+)(?=[A-Z[(])/g, (_, before: string, n: string) => before + ' '.repeat(n.length))));
     // an ion's charge written on the line (SO42-, Hg22+, [Fe(CN)6]4-): raised, its count alone lowered
-    const said = chargeNote.text, up = new Set(chargeDigitEdits(t, () => false).map((e) => e.start));
-    // (a hyphen before a bracket is a bond, the Co2-(CO)8 of a bridged dimer, unless the bracket is a state)
-    for (const m of t.matchAll(/(\d+)-\((?!(?:aq|s|l|g)\))/g)) if (t[m.index! - 1] !== ']') for (let i = m.index!; i <= m.index! + m[1].length; i++) up.delete(i);
-    chargeNote.text = said;
+    const up = sureCharges(t);
     // a count after a bracket is a subscript even where the rest isn't a known formula (ROB(OH)2)
     for (let i = 1; i < t.length; i++) if (/\d/.test(t[i]) && (/[)\]]/.test(t[i - 1]) || digits.has(i - 1))) digits.add(i);
     // (the count before a charge: the first 2 of Hg22+)

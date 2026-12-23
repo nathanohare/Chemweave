@@ -43,6 +43,46 @@ const MOST_NAMED = 5;
 /** Why the last run left an ion as it was ('' when it left none): for the status bar. */
 export const chargeNote = { text: '' };
 
+/** Atoms of which a formula has many, as an organic one does: the 25 of C12F25- counts them all. */
+const MANY: ReadonlySet<string> = new Set(['H', 'D', 'F', 'Cl', 'Br', 'I']);
+
+/**
+ * The places of the digits and signs of the charges in `text` that are raised without being asked for
+ * (labels of schemes and diagrams, converted ink): what Raise Charge Digits raises, less what is as
+ * likely something else. Those are a bond or an arrow after a count (Fe2-μ-OH, Co2-(CO)8, TS23->INT23),
+ * and a count of two digits of a cluster or an organic group (Au25-, Au38(SR)24-, C12F25-). A state or
+ * a note in brackets after a charge, (aq.) or (0.1 M), is no bond.
+ */
+export function sureCharges(text: string): Set<number> {
+  const out = new Set<number>(), said = chargeNote.text;
+  // (a number before an ion counts it, 2Fe3+, and the bracket round one ion is no part of it, (Fe3+))
+  const t = text.replace(/(^|[\s(+,;/])(\d+)(?=[A-Z[(])/g, (_, before: string, n: string) => before + ' '.repeat(n.length)).replace(/\((?=[A-Za-z0-9]{1,40}[+\-−]\))/g, ' ');
+  const edits = chargeDigitEdits(t, () => false);
+  chargeNote.text = said;
+  let run: number[] = [];
+  for (const { start: i } of edits) {
+    run.push(i);
+    if (/\d/.test(t[i])) continue;
+    const ion = run;
+    run = [];
+    if (/^(?:[>[\u0370-\u03ff\u00b5]|\([A-Z[\u0370-\u03ff\u00b5])/.test(t.slice(i + 1, i + 3))) continue;
+    let from = i, word = i;
+    while (from > 0 && /\d/.test(t[from - 1])) from--;
+    for (word = from; word > 0 && /[A-Za-z0-9()[\]]/.test(t[word - 1]);) word--;
+    const formula = t.slice(word, from), symbols = formulaSymbols(formula) ?? [], last = symbols[symbols.length - 1], count = t.slice(from, i);
+    // (TS23- and INT23-: the number of a transition state or an intermediate, not tritium's)
+    if (symbols.includes('T')) continue;
+    if (count.length >= 2 && !formula.endsWith(']')) {
+      const metal = elementNumber(formula) !== undefined && (!NON_METALS.has(formula) || formula === 'B');
+      // (Hg22+ is the one metal ion of that kind everyone writes: Au25- and Bi95+ can't be told)
+      if (metal && count !== '22') continue;
+      if (count.length === 2 && symbols.length > 1 && ((symbols.includes('C') && MANY.has(last)) || (formula.endsWith(')') && /[a-z]\d{2}/.test(formula)))) continue;
+    }
+    for (const k of ion) out.add(k);
+  }
+  return out;
+}
+
 /**
  * The changes Raise Charge Digits makes to `text` between `from` and `to`: each charge's digits and
  * sign raised, where `isUp(i)` says whether character i already sits raised (it is then left as it

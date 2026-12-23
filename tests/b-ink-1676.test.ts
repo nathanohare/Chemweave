@@ -18,7 +18,7 @@ import { PageInk, type InkPens, type PageInkHost } from '../src/ui/page-ink';
 import { arrowLine, inkMarks, type InkLine } from '../src/ai/ink-read';
 import { drawThings, unsureCharges, type InkThing } from '../src/ai/ink-draw';
 import { parseAnswer } from '../src/ai/assistant';
-import { chemRuns, findIssues } from '../src/text/chemtext';
+import { chemRuns, findIssues, typingFormats } from '../src/text/chemtext';
 import { formatChemistry } from '../src/si/format';
 import { plainMeasure } from '../src/chem/reaction';
 import { shapeMathPicture, shapeMathSize } from '../src/deck/equation';
@@ -143,6 +143,9 @@ describe('an arrow read from ink', () => {
     expect(shown.replace(/\n/g, ' ')).toBe(text.replace('\n', ' '));
     expect(shown.split('\n')[0]).toBe('step one');
     expect(shown).not.toMatch(/\n%/);
+    const ion = [...drawn(arrow('sodium acetate dissolved in water with Fe 3+ (aq) and SO4 2- (aq) solutions and Fe 3+ again')).captions.values()][0].runs.map((r) => r.text).join('');
+    expect(ion).toContain('\n');
+    expect(ion).not.toMatch(/\n\d[+-]/);
     expect(a.head.x - a.tail.x).toBeLessThan(doc.style.bondLength * 22);
   });
   it('keeps short text on one line, and a word that can\'t be broken whole', () => {
@@ -172,6 +175,10 @@ describe('ions and deuterated solvents in converted text', () => {
   it('checks a solvent written with an en dash, too', () => {
     expect(findIssues('in EtOH–d6 at rt', () => ({ pos: 'base', italic: false })).map((i) => [i.kind, i.fixed])).toEqual([['solvent', 'EtOH–d₆']]);
   });
+  it('styles the count before a solvent of two words as it is typed', () => {
+    const t = 'in d4-acetic acid';
+    expect(typingFormats(t, t.length, () => ({ pos: 'base', italic: false }))).toEqual([{ start: 3, end: 4, italic: true }, { start: 4, end: 5, pos: 'sub' }]);
+  });
   it('sets the same solvents in an SI project', () => {
     for (const t of ['EtOH-d6', 'AcOH-d4', 'acetic acid-d4', 'DMSO–d6']) expect(formatChemistry([{ text: `in ${t}.` }]).filter((x) => x.italic || x.valign).map((x) => x.text), t).toEqual(['d', t.slice(-1)]);
   });
@@ -179,8 +186,8 @@ describe('ions and deuterated solvents in converted text', () => {
 
 describe('reagents written one after the other in converted text', () => {
   const raised = (t: string) => [...drawn(words(t)).captions.values()].flatMap((c) => c.runs).filter((r) => r.sup).map((r) => r.text);
-  it.each(['K2CO3 2-MeTHF, 80 °C', 'Et3N 4-DMAP', 'Pd(PPh3)4 4-MeOC6H4B(OH)2', 'NaBH4 2-PrOH', 'H2SO4 0-RT', 'MeO-(l)-proline', 'H-(l)-Pro-OH'])('%s has no charge', (t) => { expect(raised(t)).toEqual([]); });
-  it('keeps the charges written apart', () => { expect([raised('Hg2 2+ Cl-'), raised('Fe 3+(aq)'), raised('SO4 2-')]).toEqual([['2+', '-'], ['3+'], ['2-']]); });
+  it.each(['K2CO3 2-MeTHF, 80 °C', 'Et3N 4-DMAP', 'Pd(PPh3)4 4-MeOC6H4B(OH)2', 'NaBH4 2-PrOH', 'H2SO4 0-RT', 'MeO-(l)-proline', 'H-(l)-Pro-OH', 'NaBH4 2- MeTHF, 0 °C', 'K2CO3 2-\n3 equiv'])('%s has no charge', (t) => { expect(raised(t)).toEqual([]); });
+  it('keeps the charges written apart', () => { expect([raised('Hg2 2+ Cl-'), raised('Fe 3+(aq)'), raised('SO4 2-'), raised('SO4 2- + Ba 2+'), raised('Fe 3+ and Fe 2+'), raised('Hg2 2+ + 2Cl-')]).toEqual([['2+', '-'], ['3+'], ['2-'], ['2-', '2+'], ['3+', '2+'], ['2+', '-']]); });
 });
 
 describe('ions in the labels of schemes, cycles and diagrams', () => {
@@ -189,7 +196,10 @@ describe('ions in the labels of schemes, cycles and diagrams', () => {
   it.each([
     ['SO42-', 'SO_4^2-'], ['Hg22+', 'Hg_2^2+'], ['O22-', 'O_2^2-'], ['[Fe(CN)6]4-', '[Fe(CN)_6]^4-'], ['(SO4)2-', '(SO_4)2-'], ['Fe3+', 'Fe^3+'],
     // (as before)
-    ['Fe2(SO4)3', 'Fe_2(SO_4)_3'], ['ROB(OH)2', 'ROB(OH)_2'], ['ArPd^{II}X', 'ArPd^IIX'], ['TS1-', 'TS1-'], ['Co2-(CO)8', 'Co2-(CO)_8'], ['SO42-(aq)', 'SO_4^2-(aq)'], ['INT2-3', 'INT2-3'], ['C6H12-based', 'C_6H_12-based'], ['Pd(PPh3)4', 'Pd(PPh_3)_4'],
+    ['Fe2(SO4)3', 'Fe_2(SO_4)_3'], ['ROB(OH)2', 'ROB(OH)_2'], ['ArPd^{II}X', 'ArPd^IIX'], ['TS1-', 'TS1-'], ['Co2-(CO)8', 'Co2-(CO)_8'], ['SO42-(aq)', 'SO_4^2-(aq)'], ['SO42-(aq.)', 'SO_4^2-(aq.)'], ['SO42-(0.1 M)', 'SO_4^2-(0.1 M)'], ['PO43-(pH 7)', 'PO_4^3-(pH 7)'],
+    ['(Fe3+)', '(Fe^3+)'], ['2Fe3+ + 2I-', '2Fe^3+ + 2I-'], ['2Cr2O72-', '2Cr_2O_7^2-'], ['SO42−', 'SO_4^2−'], ['B12H122-', 'B_12H_12^2-'], ['Fe(CN)63-', 'Fe(CN)_6^3-'],
+    // (a count, a bond and an arrow are no charge)
+    ['C12F25-', 'C_12F_25-'], ['Au25-', 'Au25-'], ['Au144-', 'Au144-'], ['Au38(SR)24-', 'Au38(SR)_24-'], ['Fe2-μ-OH', 'Fe2-μ-OH'], ['Co2−(CO)8', 'Co2−(CO)_8'], ['TS23->INT23', 'TS23->INT23'], ['INT23-', 'INT23-'], ['[Rh(cod)Cl]2->2Rh(cod)Cl', '[Rh(cod)Cl]_2->2Rh(cod)Cl'], ['INT2-3', 'INT2-3'], ['C6H12-based', 'C_6H_12-based'], ['Pd(PPh3)4', 'Pd(PPh_3)_4'],
   ])('%s', (t, want) => { expect(shown(t)).toBe(want); });
 });
 
@@ -204,6 +214,14 @@ describe('ink converted on the pages of a document', () => {
     expect(drawings.map((o) => o.page).sort()).toEqual([0, 1]);
     f.ed.undo();
     expect(f.t.objects).toEqual(was.objects);
+  }, 30_000);
+  it('is on that page still after saving as an OpenDocument file', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'word '.repeat(3000), size: 12 }] }, { ink: pens });
+    const [p, q] = f.layout().pages;
+    dm.convertInk([at(p.x + 200, p.top + 100, 'first'), at(q.x + 200, q.top + 30, 'second')], []);
+    const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+    const back = readOdt(await writeOdt(f.t, { picture: async () => ({ png, w: 60, h: 20 }) } as never)).doc, placed = lay(back).objects;
+    expect(placed.map((o) => [back.objects[o.id].kind, o.page]).sort()).toEqual([['picture', 0], ['picture', 1]]);
   }, 30_000);
   it('stays on its page when it is wide or by an edge', async () => {
     const { dm, f } = await docMode({ runs: [{ text: 'Text', size: 12 }] }, { ink: pens });
