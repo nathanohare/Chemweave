@@ -1616,6 +1616,12 @@ const copyAnims = (anims: Anim[]): Anim[] => copyMotion({ anims }).anims ?? [];
 
 let deckUids = 0;
 
+/** Of the slides a command was used on, those it `changed`, as a step of the history names them (one, or several): Undo goes to one of them. */
+function changedOf(slides: Slide[], changed: (k: number) => boolean): [Slide | undefined, Slide[] | undefined] {
+  const list = slides.filter((_, k) => changed(k));
+  return list.length > 1 ? [undefined, list] : [list[0], undefined];
+}
+
 export class Deck {
   /** A number of its own, so slides copied out of it tell which deck they came from. */
   readonly uid = ++deckUids;
@@ -1902,11 +1908,14 @@ export class Deck {
     const made = this.undoList.slice(start);
     if (made.length < 2 || made.some((e) => e.kind !== 'deck')) return;
     const steps = made as Extract<HistoryEntry, { kind: 'deck' }>[];
+    // (every slide the steps changed, when each says which: Undo goes to one of them)
+    const several = steps.every((e) => e.slide || e.slides) ? [...new Set(steps.flatMap((e) => e.slides ?? [e.slide!]))] : undefined;
     this.undoList.splice(start, made.length, {
       kind: 'deck', label,
       undo: () => { for (let k = steps.length - 1; k >= 0; k--) steps[k].undo(); },
       redo: () => { for (const e of steps) e.redo(); },
-      slide: steps[steps.length - 1].slide,
+      slide: several?.length === 1 ? several[0] : undefined,
+      slides: several && several.length > 1 ? several : undefined,
     });
     this.edits -= made.length - 1;
   }
@@ -1926,11 +1935,14 @@ export class Deck {
     if (deck.length !== parts.length) return;
     this.undoList.length = length;
     const slides = new Set(deck.map((e) => e.slide));
+    // (the slides they changed, when each says which: Undo goes to one of them)
+    const several = deck.every((e) => e.slide || e.slides) ? [...new Set(deck.flatMap((e) => e.slides ?? [e.slide!]))] : undefined;
     this.undoList.push({
       kind: 'deck', label,
       undo: () => { for (const e of [...deck].reverse()) e.undo(); },
       redo: () => { for (const e of deck) e.redo(); },
       slide: slides.size === 1 ? deck[0].slide : undefined,
+      slides: slides.size === 1 && deck[0].slide ? undefined : several,
     });
   }
 
@@ -2898,7 +2910,7 @@ export class Deck {
       this.onSwitch();
     };
     put(after);
-    this.record(bg ? 'Format Background' : 'Reset Background', () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined);
+    this.record(bg ? 'Format Background' : 'Reset Background', () => put(before), () => put(after), ...changedOf(slides, (k) => !(sameBackground(before[k].background, after[k].background) && !!before[k].hideGraphics === !!after[k].hideGraphics)));
   }
 
   /**
@@ -2947,7 +2959,7 @@ export class Deck {
       this.onChange();
     };
     put(hidden);
-    this.record(hidden ? 'Hide Slide' : 'Show Slide', () => put(!hidden), () => put(hidden), slides.length === 1 ? slides[0] : undefined);
+    this.record(hidden ? 'Hide Slide' : 'Show Slide', () => put(!hidden), () => put(hidden), slides.length === 1 ? slides[0] : undefined, slides.length > 1 ? slides : undefined);
   }
 
   /** The next slide the show plays after slide i (hidden slides are skipped), or -1 at the end. */
@@ -3243,7 +3255,7 @@ export class Deck {
       this.onSwitch();
     };
     put(master, after);
-    this.record(picked ? 'Header and Footer' : 'Header and Footer on Every Slide', () => put(beforeMaster, before), () => put(master, after));
+    this.record(picked ? 'Header and Footer' : 'Header and Footer on Every Slide', () => put(beforeMaster, before), () => put(master, after), undefined, picked?.size ? [...picked] : undefined);
   }
 
   /** Change the deck's own settings (Set Up Show, custom shows). One undo step. */
@@ -3288,7 +3300,7 @@ export class Deck {
     const after = slides.map(() => (t && (t.kind !== 'none' || t.advanceAfter !== undefined) ? { ...t } : undefined));
     if (JSON.stringify(before) === JSON.stringify(after)) return;
     put(after);
-    this.record(label, () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined);
+    this.record(label, () => put(before), () => put(after), ...changedOf(slides, (k) => JSON.stringify(before[k]) !== JSON.stringify(after[k])));
   }
 
   /**
@@ -3308,7 +3320,7 @@ export class Deck {
       this.onMotion();
     };
     put(after);
-    this.record(label, () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined);
+    this.record(label, () => put(before), () => put(after), ...changedOf(slides, (k) => JSON.stringify(before[k]) !== JSON.stringify(after[k])));
   }
 
   /** Take the rehearsed times off these slides (Slide Show > Clear > Timings): they go on with a click again. One undo step. */
@@ -3322,7 +3334,7 @@ export class Deck {
       this.onMotion();
     };
     put(after);
-    this.record(label, () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined);
+    this.record(label, () => put(before), () => put(after), ...changedOf(slides, (k) => JSON.stringify(before[k]) !== JSON.stringify(after[k])));
     return true;
   }
 
@@ -3416,7 +3428,7 @@ export class Deck {
       this.onSwitch();
     };
     put(after, afterRefs);
-    this.record(label, () => put(before, beforeRefs), () => put(after, afterRefs), picked.size === 1 && !deckLook ? [...picked][0] : undefined);
+    this.record(label, () => put(before, beforeRefs), () => put(after, afterRefs), picked.size === 1 && !deckLook ? [...picked][0] : undefined, picked.size > 1 && !deckLook ? [...picked] : undefined);
   }
 
   /**
