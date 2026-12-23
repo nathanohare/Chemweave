@@ -915,6 +915,12 @@ export function stereoText(d: string): string {
 /** The size a stereo label with none of its own is drawn at, for an atom label of `labelSize`. */
 export const stereoSize = (labelSize: number): number => (stereoLook.size / 100) * labelSize;
 
+/** An atom's or bond's label that has a place and size of its own: one Chemweave placed (`auto`) has them only while Settings gives the size it was saved at (written to the hundredth). */
+export function ownStereoLabel(x: Pick<Atom | Bond, 'stereoLabel' | 's'>, labelSize: number): StereoLabel | undefined {
+  const l = x.stereoLabel;
+  return l?.auto && Math.abs(l.size - stereoSize(labelSize) * (x.s ?? 1)) > 0.02 ? undefined : l;
+}
+
 /** The descriptor a label's text gives and nothing more, (R) or R; null for a text that says more, (R*) or rel-(S). */
 const plainDescriptor = (t: string): string | null => /^(?:[RSrsEZMP]|[RS]a)$/.exec(inParens(t) ? t.trim().slice(1, -1) : t.trim())?.[0] ?? null;
 
@@ -1138,7 +1144,7 @@ export class StereoPlacer {
 
   /** Where an atom's R/S label goes: its saved spot, or one worked out. */
   atom(a: Atom, text: string): PlacedLabel {
-    const l = a.stereoLabel;
+    const l = ownStereoLabel(a, this.doc.style.labelSize);
     if (l) return { x: a.x + l.dx + placedShift(l, text, this.measure), y: a.y + l.dy, size: l.size, italic: !!l.italic };
     const key = `a${a.id}|${text}`;
     let p = this.done.get(key);
@@ -1165,7 +1171,7 @@ export class StereoPlacer {
   /** Where a double bond's E/Z label goes: its saved spot, or one worked out. */
   bond(b: Bond, text: string): PlacedLabel {
     const p = this.doc.atoms.get(b.a1)!, q = this.doc.atoms.get(b.a2)!;
-    const l = b.stereoLabel;
+    const l = ownStereoLabel(b, this.doc.style.labelSize);
     if (l) return { x: (p.x + q.x) / 2 + l.dx + placedShift(l, text, this.measure), y: (p.y + q.y) / 2 + l.dy, size: l.size, italic: !!l.italic };
     const key = `b${b.id}|${text}`;
     let pl = this.done.get(key);
@@ -1430,7 +1436,7 @@ export class StereoPlacer {
       if (d) text = stereoText(d);
     }
     if (!text) return null;
-    const saved = x.stereoLabel;
+    const saved = ownStereoLabel(x, this.doc.style.labelSize);
     if (!saved && !auto) return null;
     const cache = kind === 1 ? this.firstAtom : this.firstBond;
     if (!saved && cache.has(x.id)) return cache.get(x.id)!;
@@ -1518,7 +1524,9 @@ export function setStereoSize(doc: Doc, atoms: Iterable<number>, bonds: Iterable
   const sized = (l: StereoLabel | undefined, text: string, p: PlacedLabel, at: Vec): StereoLabel => {
     const c = { x: p.x + measure(text, p.size) / 2, y: p.y - 0.358 * p.size };
     const q = centred(c, measure(text, size), size);
-    const next: StereoLabel = { ...(l ?? {}), text: l?.text ?? '', dx: q.x - at.x, dy: q.y - at.y, size, italic: p.italic || undefined };
+    const { auto: _a, ...kept } = l ?? {};
+    void _a;
+    const next: StereoLabel = { ...kept, text: l?.text ?? '', dx: q.x - at.x, dy: q.y - at.y, size, italic: p.italic || undefined };
     // (its place is that of the text it keeps)
     next.dx -= placedShift(next, text, measure);
     return next;

@@ -50,7 +50,7 @@ import { fillInk, mix, ringShadowGroups, ringShadowSize, shadowLook } from '../r
 import { shapeShadow } from '../render/highlight-fx';
 import { parseColor } from '../render/vector';
 import { layoutTable, cellAlign, isCovered, spanOf, partAt, NOTE_SCALE } from '../table';
-import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, fragPrint, fragParts, type BondZ, zPrint, type RefKind, type RefOut } from './cdxml-more';
+import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, fragPrint, fragParts, type BondZ, zPrint, type RefKind, type RefOut, type StereoSeen } from './cdxml-more';
 import { TABLE_TAG, TABLE_PART_TAG, cellLabelText, cellPageBox, gridOf, isTableGroup, savedBorders, tableMarks, type ReadCell, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { chargeShown } from '../chem/pins';
@@ -1076,6 +1076,8 @@ class CdxmlWriter {
 
   /** A wedge an earlier version wrote for a chair's shape was taken off (shapeWedgeOff). */
   private shapeWedgesOff = false;
+  /** A stereo label was written anew. */
+  private labelsAnew = false;
 
   private writeBond(b: Bond): boolean {
     const target = this.fragOfAtom.get(b.a1)!;
@@ -1400,6 +1402,7 @@ class CdxmlWriter {
       desc = has.includes(said) ? said : (bareLabel(was) === bareLabel(text) ? e.getAttribute(descAttr) : undefined);
     }
     if (!same) {
+      this.labelsAnew = true;
       if (old) e.removeChild(old);
       if (text && place) {
         // (ChemDraw moves a label it had as an offset unless this says so)
@@ -4194,7 +4197,8 @@ class CdxmlWriter {
     // (nothing drawn changed since the file was read: the tags in it are the ones it was read with)
     // (but for a chair whose wedges came off, shapeWedgeOff: its depths, which another program may have
     // dropped and the reader worked out from those wedges, now say which way round it is)
-    if (this.unchangedSinceRead() && !this.shapeWedgesOff) return;
+    // (and but for a label drawn anew because Settings changed: its tag says the size it has now)
+    if (this.unchangedSinceRead() && !this.shapeWedgesOff && !this.labelsAnew) return;
     const doc = this.doc;
     const ided = this.idedFinder();
     const SHAPE_NAMES = TAGGED_SHAPE_ELEMENTS;
@@ -4207,13 +4211,13 @@ class CdxmlWriter {
     const maps: Record<RefKind, Map<number, unknown>> = { a: doc.atoms, b: doc.bonds, c: doc.captions, r: doc.arrows, s: doc.shapes };
     const ref: RefOut = (kind, id) => (maps[kind].has(id) ? elOf(kind, id)?.getAttribute('id') ?? null : null);
     // an element's stereo label text and its settings tag, found in one look through its children
-    const tagsOf = (e: Element): { stereo: string | null; old: Element | null } => {
-      let stereo: string | null = null, old: Element | null = null;
+    const tagsOf = (e: Element): { stereo: StereoSeen | null; old: Element | null } => {
+      let stereo: StereoSeen | null = null, old: Element | null = null;
       for (let k = e.firstElementChild; k; k = k.nextElementSibling) {
         if (k.nodeName !== 'objecttag') continue;
         const name = k.getAttribute('Name');
         if (name === MORE_TAG) old = k;
-        else if (name === 'stereo') stereo = this.child(k, 't')?.textContent ?? null;
+        else if (name === 'stereo') { const t = this.child(k, 't'); stereo = t && { text: t.textContent ?? '', size: Number(this.child(t, 's')?.getAttribute('size') ?? NaN) }; }
       }
       return { stereo, old };
     };
