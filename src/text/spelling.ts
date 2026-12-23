@@ -131,8 +131,8 @@ function worthChecking(word: string): boolean {
 const MARK = /^(?![-–⁻])[\d,*†‡§¶⁰¹²³⁴-⁹⁻–\-[\]() ]+$/;
 const RAISED_SIGN = /[⁰¹²³⁴-⁹⁻]/;
 
-/** Is a word long enough to be checked with figures against it? A shorter one is a unit, a hybridization or a symbol with its power (cm3, Csp3). */
-const markedWord = (w: string) => w.length > 3 || (w.length === 3 && w === w.toLowerCase());
+/** Is a word long enough to be checked with figures against it? A shorter one is a unit, a hybridization or a symbol with its power (cm3, Csp3, dsp3). */
+const markedWord = (w: string) => w.length > 3 || (w.length === 3 && w === w.toLowerCase() && w !== 'dsp');
 
 /** The text with a reference mark against the end of a word or its punctuation (superscript figures) as spaces, so the word before it is checked as if it stood alone. */
 function withoutMarks(text: string, raised?: (i: number) => boolean): string {

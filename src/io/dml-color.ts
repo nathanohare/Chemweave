@@ -22,6 +22,12 @@ export function dmlFraction(v: string | null | undefined, dflt = 0): number {
   return Number.isFinite(n) ? n : dflt;
 }
 
+/** A DrawingML angle (ST_Angle, 20.1.10.3: 60,000ths of a degree) in degrees; `dflt` where there is none, or none that is a number. */
+export function dmlDegrees(v: string | null | undefined, dflt = 0): number {
+  const n = /^\s*[+-]?\d+(\.\d+)?\s*$/.test(v ?? '') ? Number(v) / 60000 : NaN;
+  return Number.isFinite(n) ? n : dflt;
+}
+
 const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
 
 /**
@@ -110,7 +116,7 @@ export function applyColorMods(hex: string, mods: Iterable<Pick<Element, 'localN
     if (k >= 0) {
       // red, green, blue (set), redMod... (scaled), redOff... (moved)
       const op = name.slice(RGB[k].length);
-      c[k] = clamp(op === 'Mod' ? c[k] * f : op === 'Off' ? c[k] + dmlFraction(raw) : f);
+      c[k] = clamp(op === 'Mod' ? c[k] * f : op === 'Off' ? c[k] + dmlFraction(raw) : dmlFraction(raw, c[k]));
       continue;
     }
     switch (name) {
@@ -124,8 +130,8 @@ export function applyColorMods(hex: string, mods: Iterable<Pick<Element, 'localN
       case 'sat': inHsl((h, _s, l) => fromHsl(h, clamp(f), l)); break;
       // hue: 60,000ths of a degree; an offset stops at 0 and 360 degrees
       case 'hueMod': inHsl((h, s, l) => fromHsl(clamp(h * f), s, l)); break;
-      case 'hueOff': inHsl((h, s, l) => fromHsl(clamp(h + Number(raw ?? 0) / 21600000), s, l)); break;
-      case 'hue': inHsl((_h, s, l) => fromHsl(clamp(Number(raw ?? 0) / 21600000), s, l)); break;
+      case 'hueOff': inHsl((h, s, l) => fromHsl(clamp(h + dmlDegrees(raw) / 360), s, l)); break;
+      case 'hue': inHsl((h, s, l) => fromHsl(clamp(dmlDegrees(raw, h * 360) / 360), s, l)); break;
       case 'comp': inHsl((h, s, l) => fromHsl(h + 0.5, s, l)); break;
       case 'inv': c = c.map((v) => 1 - v) as Rgb; break;
       // gray: weighted as LibreOffice weighs it for Office's files

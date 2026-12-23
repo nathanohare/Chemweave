@@ -8,10 +8,13 @@
 
 import type { SiFolder } from './folder';
 import { safeFilename } from './ids';
+import { maxOf } from '../io/min-max';
 import { parsePyJson } from './pyjson';
 import type { Json } from './project';
 import type { Paragraph, Run } from './markup';
 import { writeMarkup } from './markup';
+import { IDS_KEY, type FiledIds, type TableIds } from './ids';
+import { cellTexts, freshId, idsAfterPaste, keepIds } from './table-ids';
 
 export type Align = 'left' | 'center' | 'right';
 /** A cell's and a table's look of Chemweave's own (borders, shading…: table-format.ts). */
@@ -118,8 +121,11 @@ export function rowsOf(t: Json): unknown[][] {
 }
 
 export function colCount(t: Json): number {
-  return Math.max(0, ...rowsOf(t).map((r) => r.length), Array.isArray(t.columns) ? t.columns.length : 0);
+  return Math.max(0, maxOf(rowsOf(t).map((r) => r.length)), Array.isArray(t.columns) ? t.columns.length : 0);
 }
+
+/** The IDs of its rows and columns, to be kept as it is changed (null: they don't fit it). */
+export const tableIds = (t: Json): TableIds | null => keepIds(t, rowsOf(t).length, colCount(t));
 
 /** Every row as long as the widest (empty cells added), and a column alignment for each column. */
 export function squareUp(t: Json): void {
@@ -130,10 +136,19 @@ export function squareUp(t: Json): void {
   if (cols.length > n) cols.length = n;
 }
 
+/** The most cells the tables open on one page together may have, the empty ones that fill out short rows counted: each is a text box. (Larger ones still print.) */
+export const MAX_EDITED_CELLS = 20_000;
+/** The same for the tables of a compiled SI, one shown twice counted twice. */
+export const MAX_PRINTED_CELLS = 500_000;
+
+/** How many cells a table has once its short rows are filled out (a row or column with none counts too). */
+export const tableSize = (t: Json): number => Math.max(1, rowsOf(t).length) * Math.max(1, colCount(t));
+
 /** A cell as an object (a plain string becomes {text}); null for a covered cell. */
 export function cellAt(t: Json, r: number, c: number): Json | null {
-  const row = rowsOf(t)[r];
-  if (!row) return null;
+  // (looked up on its own: this is asked for each cell in turn, and rowsOf goes through every row)
+  const row = Array.isArray(t.rows) ? (t.rows as unknown[])[r] : null;
+  if (!Array.isArray(row)) return null;
   const v = row[c];
   if (v === null || v === undefined) return null;
   if (typeof v === 'string') { row[c] = { text: v }; return row[c] as Json; }
@@ -165,7 +180,7 @@ const setSpan = (cell: Json, key: 'rowspan' | 'colspan', n: number): void => { i
 /** A new row at `at` (0 = the top). A merged cell it passes through grows to cover it. */
 export function insertRow(t: Json, at: number): void {
   squareUp(t);
-  const rows = rowsOf(t), n = colCount(t);
+  const rows = rowsOf(t), n = colCount(t), ids = tableIds(t);
   at = Math.max(0, Math.min(rows.length, at));
   const row: unknown[] = Array.from({ length: n }, () => ({ text: '' }));
   for (const s of spans(t)) {
@@ -175,6 +190,7 @@ export function insertRow(t: Json, at: number): void {
     }
   }
   rows.splice(at, 0, row);
+  ids?.rows.splice(at, 0, freshId());
   if (at < Number(t.header_rows ?? 1)) t.header_rows = num(t.header_rows, 1) + 1;
 }
 
@@ -190,6 +206,7 @@ export function deleteRow(t: Json, r: number): void {
     // (a merged cell starting on the row goes on in the row under it)
     if (s.r === r) rows[r + 1][s.c] = cell;
   }
+  tableIds(t)?.rows.splice(r, 1);
   rows.splice(r, 1);
   const head = Number(t.header_rows ?? 1);
   if (r < head) t.header_rows = Math.max(0, head - 1);
@@ -198,7 +215,7 @@ export function deleteRow(t: Json, r: number): void {
 /** A new column at `at` (0 = the left). A merged cell it passes through grows to cover it. */
 export function insertColumn(t: Json, at: number, align: Align = 'center'): void {
   squareUp(t);
-  const rows = rowsOf(t), n = colCount(t);
+  const rows = rowsOf(t), n = colCount(t), ids = tableIds(t);
   at = Math.max(0, Math.min(n, at));
   const covered = new Set<number>();
   for (const s of spans(t)) {
@@ -209,6 +226,7 @@ export function insertColumn(t: Json, at: number, align: Align = 'center'): void
   }
   rows.forEach((row, r) => row.splice(at, 0, covered.has(r) ? null : { text: '' }));
   (t.columns as unknown[]).splice(at, 0, align);
+  ids?.cols.splice(at, 0, freshId());
   // (a column's typed width, SI Assistant's "widths", stays with its column; the new one fits its text)
   if (Array.isArray(t.widths)) { while (t.widths.length < n) t.widths.push(null); t.widths.splice(at, 0, null); }
 }
@@ -224,6 +242,7 @@ export function deleteColumn(t: Json, c: number): void {
     setSpan(cell, 'colspan', s.cols - 1);
     if (s.c === c) rows[s.r][c + 1] = cell;
   }
+  tableIds(t)?.cols.splice(c, 1);
   for (const row of rows) row.splice(c, 1);
   (t.columns as unknown[]).splice(c, 1);
   if (Array.isArray(t.widths)) t.widths.splice(c, 1);
@@ -361,8 +380,9 @@ export function pastedCells(rows: { runs: { text: string; bold?: boolean; italic
 export function pasteCells(t: Json, r: number, c: number, cells: Json[][]): void {
   squareUp(t);
   const rows = rowsOf(t);
-  const width = Math.max(0, ...cells.map((x) => x.length));
+  const width = Math.max(0, maxOf(cells.map((x) => x.length)));
   if (!cells.length || !width) return;   // (nothing pasted: no merged cell is split)
+  const had = tableIds(t), ids = had && { rows: [...had.rows], cols: [...had.cols] }, before = ids && cellTexts(rows, ids.cols.length);
   while (colCount(t) < c + width) insertColumn(t, colCount(t));
   // (rows at the bottom: no merged cell passes through there, so they are plain rows made at once, not one insertRow, which looks over the whole table, for each)
   const n = colCount(t);
@@ -385,4 +405,5 @@ export function pasteCells(t: Json, r: number, c: number, cells: Json[][]): void
       rows[r + i][c + k] = { ...(old ?? {}), ...v };
     }
   });
+  if (ids && before) t[IDS_KEY] = { ...(t[IDS_KEY] as FiledIds), ...idsAfterPaste(String(t.id), ids, before, cellTexts(rows, n), { r, c }, last, Math.max(0, Math.floor(Number(t.header_rows ?? 1)) || 0)) };
 }

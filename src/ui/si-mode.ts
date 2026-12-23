@@ -3574,6 +3574,7 @@ export class SiMode {
     return {
       project: p,
       section: s,
+      cellsBeside: (t) => this.tables.reduce((n, e) => n + (e === t ? 0 : e.size), 0),
       flash: (m) => this.host.flash(m),
       label: this.label,
       mentionable: this.mentionable,
@@ -7210,7 +7211,7 @@ export class SiMode {
   }
 
   private async importSiNow(): Promise<void> {
-    const [f] = await this.host.pickFiles('Supporting Information (Word or PDF)', ['docx', 'pdf']);
+    const [f] = await this.host.pickFiles('Supporting Information (Word or PDF)', ['docx', 'doc', 'pdf']);
     if (!f) return;
     await this.commitAll();
     const [{ readSiFile }, I, { askImport, importSummary, importProgress }, { applyPlan }, { emfToSvg }] = await Promise.all([

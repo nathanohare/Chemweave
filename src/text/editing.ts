@@ -44,6 +44,8 @@ export type ChangeKind = 'text' | 'selection';
 
 /** Is the unit at a place part of a word? A half of a letter beyond the basic plane (𝑥) is, and an accent when its letter is (not the mark that makes ❤ an emoji). */
 function isWordChar(text: string, i: number): boolean {
+  // (from the first half of a mark beyond the basic plane, a variation selector's, to its second)
+  if (isLow(text[i + 1]) && /^\p{M}/u.test(text.slice(i, i + 2))) i++;
   // (a run of marks longer than any letter has is not walked back over)
   for (let k = 0; k < 32 && i > 0; k++) {
     if (!(/\p{M}/u.test(text[i]) || (isLow(text[i]) && /\p{M}/u.test(text.slice(i - 1, i + 1))))) break;
@@ -650,6 +652,21 @@ export class TextEditing {
   /** The link the selection or caret is on (see links.linkAt). */
   linkHere(): LinkSpan | null {
     return linkAt(this.t.runs, this.start, this.end);
+  }
+
+  /** A link right-clicked at `place`: the caret goes into it, unless the click was in the selection, which stays for Cut, Copy and the rest. */
+  linkClicked(span: LinkSpan, place: Place): void {
+    if (this.collapsed || place.offset < this.start || place.offset > this.end) this.goIntoLink(span, place);
+  }
+
+  /**
+   * The caret into the link right-clicked at `place`, as its Edit Link or Remove Link is run, so they act
+   * on that one and not on others selected with it or elsewhere. A selection all inside it stays.
+   */
+  goIntoLink(span: LinkSpan, place: Place): void {
+    if (!this.collapsed && this.start >= span.start && this.end <= span.end) return;
+    const at = place.offset;
+    this.setCaret(at > span.start && at <= span.end ? place : Math.max(span.start + 1, Math.min(at, span.end)));
   }
 
   /**

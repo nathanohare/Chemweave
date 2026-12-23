@@ -231,12 +231,16 @@ const el = (p: Element | null | undefined, ...path: string[]): Element | null =>
 };
 const text = (e: Element | null): string => (e?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
+/** A record's authors as EndNote writes them. */
+const endNoteAuthors = (rec: Element): string[] => Array.from(el(rec, 'contributors', 'authors')?.children ?? []).filter((c) => c.localName === 'author').map(text).filter(Boolean);
+/** Whether EndNote's name is a group's: a comma at its end, or two for its first. */
+const isGroupInEndNote = (a: string): boolean => a.includes(',,') || /^[^,]+,$/.test(a);
+const authorOfEndNote = (a: string): string => (!isGroupInEndNote(a) ? a : groupAuthor(a.includes(',,') ? a.replace(',,', ',') : a.slice(0, -1)));
+
 /** A reference from an EndNote record (the XML export format's <record>). */
 export function refFromEndNote(rec: Element, id = newRefId()): Reference {
   const type = EN_TYPES[(el(rec, 'ref-type')?.getAttribute('name') ?? '').toLowerCase()] ?? 'misc';
-  const authors = Array.from(el(rec, 'contributors', 'authors')?.children ?? []).filter((c) => c.localName === 'author').map(text).filter(Boolean)
-    // (a comma at its end, or two for its first: a group's name)
-    .map((a) => (a.includes(',,') ? groupAuthor(a.replace(',,', ',')) : /^[^,]+,$/.test(a) ? groupAuthor(a.slice(0, -1)) : a));
+  const authors = endNoteAuthors(rec).map(authorOfEndNote);
   const titles = el(rec, 'titles');
   const journal = text(el(rec, 'periodical', 'abbr-1')) || text(el(titles, 'alt-title')) || text(el(titles, 'secondary-title')) || text(el(rec, 'periodical', 'full-title'));
   const url = Array.from(el(rec, 'urls', 'related-urls')?.children ?? []).map(text).find(Boolean) ?? '';
@@ -284,8 +288,11 @@ function endNoteName(a: string): string {
 /** A reference as an EndNote record: the one EndNote gave when nothing was changed here, else written afresh. */
 export function endNoteRecord(r: Reference): string {
   const link = r.live?.app === 'endnote' ? r.live : undefined;
+  // (a group's name with no comma of its own, IUPAC, shows as a person's would: EndNote's record says which it is)
+  const groups = new Map<string, string>();
   if (link?.record) {
     const rec = parseNoDoctype(link.record).documentElement;
+    for (const a of endNoteAuthors(rec)) if (isGroupInEndNote(a)) groups.set(authorShown(authorOfEndNote(a)), a);
     const was = refFromEndNote(rec, r.id);
     // (as in cslFromRef: a title kept with its tags is EndNote's own)
     // (and so is a group's name with EndNote's own commas, by a file saved when they were not read)
@@ -300,7 +307,7 @@ export function endNoteRecord(r: Reference): string {
   return '<record>' + (num ? `<rec-number>${esc(num)}</rec-number>` : '') +
     (num ? `<foreign-keys><key app="EN"${link?.db ? ` db-id="${esc(link.db)}"` : ''}>${esc(num)}</key></foreign-keys>` : '') +
     `<ref-type name="${tname}">${tn}</ref-type>` +
-    (r.authors.length ? `<contributors><authors>${namedAuthors(r.authors).named.map((a) => tag('author', endNoteName(a))).join('')}</authors></contributors>` : '') +
+    (r.authors.length ? `<contributors><authors>${namedAuthors(r.authors).named.map((a) => tag('author', groups.get(authorShown(a)) ?? endNoteName(a))).join('')}</authors></contributors>` : '') +
     `<titles>${tag('title', r.title)}${tag('secondary-title', r.journal)}</titles>` +
     (r.journal ? `<periodical>${tag('full-title', r.journal)}</periodical>` : '') +
     tag('pages', r.pages.replace(/–/g, '-')) + tag('volume', r.volume) + tag('number', r.issue) +

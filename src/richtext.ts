@@ -524,6 +524,9 @@ for (const [k, v] of FROM_SYMBOL) if (!TO_SYMBOL.has(v)) TO_SYMBOL.set(v, k);
 
 export const isSymbolFont = (font: string | undefined): boolean => !!font && /^symbol$/i.test(font.trim());
 
+/** Whether the Symbol font has a sign, or a letter, for this character's code (some, ° and ±, are the character itself). */
+export const hasSymbolSign = (ch: string): boolean => FROM_SYMBOL.has(ch);
+
 /** Text written in the Symbol font, as the characters it shows. */
 export function fromSymbolFont(text: string): string {
   let out = '';
@@ -557,6 +560,10 @@ export const chemDrawSafeText = (text: string): string => (/[\u2103\u2109]/.test
 
 /** Can this character be saved for ChemDraw (directly, through its plain-font equivalent, or through the Symbol font)? */
 export const savableChar = (ch: string): boolean => plainFontChar(ch) || TO_SYMBOL.has(ch) || ch in PLAIN_EQUIV;
+
+/** What to say about text ChemDraw may not show where a drawing is saved for it ('' for text it can). */
+export const unsavableNote = (text: string): string =>
+  [...text].every(savableChar) ? '' : 'ChemDraw may not show this character in a ChemDraw file (it isn\'t in its usual fonts or the Symbol font).';
 
 /**
  * Split text for saving: characters an ordinary font can't hold but the Symbol font can

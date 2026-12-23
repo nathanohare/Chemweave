@@ -494,14 +494,15 @@ export class CaptionEditor {
   /** Right-click on the text: suggestions for a misspelled word, or the fix for a formatting slip. */
   contextMenu(p: Vec, clientX: number, clientY: number): void {
     this.closeMenu();
-    // (the point turned back, for text typed turned: linkAt below does the same itself)
+    // (the point turned back, for text typed turned)
     const q = this.local(p);
     const hit = this.ed.placeAt(q.x - this.at.x, q.y - this.at.y), o = hit.offset;
     const c = this.checks();
     const near = (a: number, b: number) => o >= a && o <= b;
     const word = c.spell.find(([a, b]) => near(a, b));
     const issue = c.issues.find((i) => near(i.start, i.end));
-    const link = this.linkAt(p) ?? (this.ed.collapsed ? null : this.ed.linkHere()?.link ?? null);
+    const under = linkAtPoint(this.ed.layout(), this.ed.t.runs, q.x - this.at.x, q.y - this.at.y);
+    const link = under?.link ?? (this.ed.collapsed ? null : this.ed.linkHere()?.link ?? null);
     if (!word && !issue && !link) return;
     const d = this.h.host.ownerDocument;
     const menu = d.createElement('div');
@@ -536,8 +537,10 @@ export class CaptionEditor {
     if (link) {
       if (word || issue) menu.appendChild(d.createElement('hr'));
       // the caret goes into the link, so the commands below act on all of it
-      if (this.ed.collapsed || !this.ed.linkHere()) this.ed.setCaret(hit);
-      for (const l of linkMenuLines(link, () => void this.editLink(), () => this.ed.removeLink())) item(l.label, l.run, l.title);
+      if (under) this.ed.linkClicked(under, hit);
+      else if (this.ed.collapsed || !this.ed.linkHere()) this.ed.setCaret(hit);
+      const into = () => { if (under) this.ed.goIntoLink(under, hit); };
+      for (const l of linkMenuLines(link, () => { into(); void this.editLink(); }, () => { into(); this.ed.removeLink(); })) item(l.label, l.run, l.title);
     }
     this.menuDone = placeTextMenu(menu, clientX, clientY, d, () => { this.closeMenu(); this.ta.focus({ preventScroll: true }); });
     this.menu = menu;
@@ -699,12 +702,13 @@ export class CaptionEditor {
     const ed = this.ed;
     const ctrl = isMac ? e.metaKey : e.ctrlKey;
     const run = (f: () => void) => { e.preventDefault(); f(); };
-    if (e.key === 'Escape' || (e.key === 'Enter' && ctrl)) return run(() => this.finish());
-    // Settings ▸ Preferences: Enter finishes, Alt+Enter starts a new paragraph (Shift+Enter still breaks the line)
-    if (e.key === 'Enter' && !e.altKey && !e.shiftKey && this.h.enterFinishes?.()) return run(() => this.finish());
     // styling keys come from the key map (Edit > Hotkeys), so they can be changed
     const chord = chordOf(e);
     const action = chord ? keymap.lookup('text', chord, e) : undefined;
+    // (Esc given a styling of its own does that, as it does in a document)
+    if ((e.key === 'Escape' && !action) || (e.key === 'Enter' && ctrl)) return run(() => this.finish());
+    // Settings ▸ Preferences: Enter finishes, Alt+Enter starts a new paragraph (Shift+Enter still breaks the line)
+    if (e.key === 'Enter' && !e.altKey && !e.shiftKey && this.h.enterFinishes?.()) return run(() => this.finish());
     if (action && parseAction(action).arg === 'link') return run(() => void this.editLink());
     if (action) return run(() => ed.toggle(parseAction(action).arg as rt.Toggle));
     const shift = e.shiftKey;

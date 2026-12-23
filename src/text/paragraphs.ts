@@ -201,6 +201,30 @@ export function withMarksOf(p: ParaStyle, ...others: (ParaStyle | null | undefin
   return cleanPara({ ...p, marks: [...new Set([...(p.marks ?? []), ...from.flatMap((o) => o.marks ?? [])])], xe: [...new Set([...(p.xe ?? []), ...from.flatMap((o) => o.xe ?? [])])], ta: [...new Set([...(p.ta ?? []), ...from.flatMap((o) => o.ta ?? [])])] });
 }
 
+/** What an index entry or marked citation says, to tell two that say the same, in whatever order each was written. */
+const saysOf = (x: object): string => JSON.stringify(Object.entries(x).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/** Index entries or marked citations with others put after them, less those that say the same as one there. */
+export function onceEach<T extends object>(own: readonly T[] | undefined, more: readonly T[] | undefined): T[] {
+  const out = [...(own ?? [])], said = new Set(out.map(saysOf));
+  for (const x of more ?? []) { const k = saysOf(x); if (!said.has(k)) { said.add(k); out.push(x); } }
+  return out;
+}
+
+/** A paragraph's style without the index entries and citations that pasted paragraphs bring back in place of text of its own. */
+function withoutSame(p: ParaStyle, pasted: ParaStyle[]): ParaStyle {
+  if (!p.xe && !p.ta) return p;
+  const said = new Set(pasted.flatMap((x) => [...(x?.xe ?? []), ...(x?.ta ?? [])]).map(saysOf));
+  return said.size ? cleanPara({ ...p, xe: p.xe?.filter((x) => !said.has(saysOf(x))), ta: p.ta?.filter((x) => !said.has(saysOf(x))) }) : p;
+}
+
+/** A pasted paragraph's marks on the one it is pasted into (`own`), which keeps its own: an index entry or citation both have is there once. */
+function withPastedMarks(p: ParaStyle, own: ParaStyle, pasted: ParaStyle): ParaStyle {
+  if (!own.marks && !own.xe && !own.ta) return withMarksOf(p, pasted);
+  const { marks: _m, xe: _x, ta: _t, ...bare } = p;
+  return cleanPara({ ...bare, marks: [...new Set([...(pasted.marks ?? []), ...(own.marks ?? [])])], xe: onceEach(own.xe, pasted.xe), ta: onceEach(own.ta, pasted.ta) });
+}
+
 /** The bookmarks (by name, in any case), index entries and marked citations of some paragraphs, for withoutMarks. */
 export interface HeldMarks { names: Set<string>; entries: Set<object> }
 export function marksOf(paras: Iterable<ParaStyle | null | undefined>, { names, entries }: HeldMarks = { names: new Set(), entries: new Set() }): HeldMarks {
@@ -279,11 +303,13 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     if (base.leftOut) keep.leftOut = base.leftOut;
     const below = !apart && end < text.length && text[end] !== '\n';
     mid[0] = cleanPara({ ...got, ...keep });
-    if (below) mid[breaks] = withMarksOf(mid[breaks], base);
-    else mid[0] = withMarksOf(mid[0], base);
+    // (paragraphs pasted over themselves: an entry that comes back with them is not put in a second time)
+    const own = end > start && b > a ? withoutSame(base, insertedParas) : base;
+    if (below) mid[breaks] = withPastedMarks(mid[breaks], own, mid[breaks]);
+    else mid[0] = withPastedMarks(mid[0], own, got);
   } else if (insertedParas?.[0] && breaks > 0) {
     // (pasted after other text, the first pasted paragraph is part of that one now: its marks with it)
-    mid[0] = withMarksOf(mid[0], insertedParas[0]);
+    mid[0] = withPastedMarks(mid[0], mid[0], insertedParas[0]);
     // (and what follows a last line break has the marks given for it: a line's end cut and put right back)
     if (endsLine && !apart) mid[breaks] = withMarksOf(mid[breaks], insertedParas[breaks]);
   }

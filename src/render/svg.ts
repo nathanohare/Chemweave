@@ -39,9 +39,15 @@ function paint(attr: 'fill' | 'stroke', colour: string): string {
  * same each time it is made, and two pictures put on one page never share a name for different outlines.
  */
 export function clipName(prefix: string, outline: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < outline.length; i++) h = Math.imul(h ^ outline.charCodeAt(i), 0x01000193);
-  return `${prefix}${(h >>> 0).toString(36)}`;
+  // (two hashes, 64 bits together: with one, some two of a few thousand outlines printed together could share a name)
+  let h = 0x811c9dc5, k = 0x9e3779b9;
+  for (let i = 0; i < outline.length; i++) {
+    const c = outline.charCodeAt(i);
+    h = Math.imul(h ^ c, 0x01000193);
+    k = Math.imul(k ^ c, 0x5bd1e995);
+    k ^= k >>> 15;
+  }
+  return `${prefix}${(h >>> 0).toString(36)}-${(k >>> 0).toString(36)}`;
 }
 
 /** A picture, cropped by drawing it larger inside a clip (SVG's way of showing part of an image); `defined` holds the clips already written. */
