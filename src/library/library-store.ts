@@ -25,6 +25,8 @@ export interface LibraryPlace {
   removeFile(name: string): Promise<void>;
   /** The folder it is, when it is one the person chose. */
   folder?: string;
+  /** The choice of place couldn't be read when the app started, so which place it is, is asked each time (placeOnceChosen). */
+  unsure?: boolean;
   /** In words, for the Library Location window. */
   where(): Promise<string>;
   /** Where an attachment is on disk, to open it in its own program (desktop app); null in a browser. */
@@ -207,6 +209,7 @@ export async function readPlaceChoice(store: KeepStore): Promise<PlaceChoice> {
 export function placeOnceChosen(store: KeepStore): LibraryPlace {
   const place = async () => { const c = await readPlaceChoice(store).catch((e: unknown) => { throw new Error(`its Library Location setting could not be read (${e instanceof Error ? e.message : String(e)})`); }); return c.folder ? folderPlace(c.folder) : storePlace(store); };
   return {
+    unsure: true,
     read: async () => (await place()).read(),
     write: async (text) => (await place()).write(text),
     readFile: async (name) => (await place()).readFile(name),
