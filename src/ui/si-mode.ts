@@ -7,6 +7,7 @@
 // Structures are drawn with the drawing tools (Edit Structure); compounds go to and come from
 // the Compound Library; references come from My Library.
 
+import { savingField } from '../editor/field-keys';
 import { twoD } from '../si/spectrum-2d';
 import { textBlockName } from '../si/front-layout';
 import { lastPageBeforeSpectra, pagesTo, siPageCount, withPageCount, writesPageCount, type Laid, type LaidDoc } from '../si/spectra-pages';
@@ -6743,6 +6744,7 @@ export class SiMode {
       timer = 0;
       if (input.value === last) return;
       last = input.value;
+      savingField(input);
       this.boxSaving = { input, value: input.value };
       try { save(); } finally { this.boxSaving = null; }
     };
