@@ -285,7 +285,9 @@ function conditionPairs(args: Arg[], from: number, size: Block | null): { ranges
   if ((args.length - from) % 2 !== 0 || args.length - from < 2) return ERR.value('Give each range with its condition: range, condition, range, condition…');
   const ranges: Block[] = [], conditions: Value[] = [];
   for (let i = from; i < args.length; i += 2) {
-    const r = asBlock(args[i]);
+    const a = args[i];
+    if (isError(a)) return a;
+    const r = asBlock(a);
     const c = scalar(args[i + 1]);
     const ref = size ?? ranges[0];
     if (ref && (r.h !== ref.h || r.w !== ref.w)) return ERR.value('The ranges must all be the same size');
@@ -321,6 +323,7 @@ const oneCondition = (kind: Total): FnDef => ({
     const c = scalar(args[1]);
     // an empty slot, SUMIF(A1:A9,">0",), is left out. A written "" is not: it is read the same way
     // as a "" from a cell, a sum range of one cell holding no number (SUMIF 0, AVERAGEIF #DIV/0!)
+    if (isError(args[2])) return args[2];
     let target = omitted(args, 2) ? range : asBlock(args[2]);
     // Excel reads the sum range from its top-left cell, as large as the range tested
     // (SUMIF(A1:A10,">0",B1) adds B1:B10), however either was given (a reference, a LET name)
@@ -338,6 +341,7 @@ const oneCondition = (kind: Total): FnDef => ({
 const manyConditions = (kind: Total): FnDef => ({
   min: 3, max: 255,
   fn: (args) => {
+    if (isError(args[0])) return args[0];
     const target = asBlock(args[0]);
     const p = conditionPairs(args, 1, target);
     if (isError(p)) return p;

@@ -979,6 +979,9 @@ const BY_REFERENCE = new Set(['AND', 'OR', 'SUM', 'PRODUCT', 'NPV', 'AVERAGE', '
 
 /** The functions whose first argument is a range even when it is one cell: COUNTIF(A1,"Pd"). */
 const RANGE_FIRST = new Set(['COUNTIF', 'SUMIF', 'AVERAGEIF']);
+const RANGES_AND_CONDITIONS = new Set(['SUMIFS', 'AVERAGEIFS', 'MAXIFS', 'MINIFS']);
+/** Is argument i of these functions a range of cells, not a condition? One cell there is a range of one, even when it holds an error. */
+const rangeSlot = (name: string, i: number): boolean => (RANGE_FIRST.has(name) ? i === 0 || i === 2 : name === 'COUNTIFS' ? i % 2 === 0 : RANGES_AND_CONDITIONS.has(name) && (i === 0 || i % 2 === 1));
 
 /**
  * SUMIF and AVERAGEIF read their sum range from its top-left cell, as large as the range tested,
@@ -1060,10 +1063,12 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added)
     // and SUBTOTAL's cell references, so hidden-row/nested-subtotal skipping and text-skipping apply to one cell too
-    const ref = a.t === 'ref' || RANGE_FIRST.has(name) ? refNamed(a, host) : undefined;
-    if ((((i === 0 || i === 2) && RANGE_FIRST.has(name)) || (i >= 1 && name === 'SUBTOTAL')) && ref?.kind === 'cell' && !ref.broken && !ref.spill && (ref.sheet === undefined || host.hasSheet(ref.sheet)) && !isBlock(v)) {
+    const ref = a.t === 'ref' || rangeSlot(name, i) ? refNamed(a, host) : undefined;
+    if ((rangeSlot(name, i) || (i >= 1 && name === 'SUBTOTAL')) && ref?.kind === 'cell' && !ref.broken && !ref.spill && (ref.sheet === undefined || host.hasSheet(ref.sheet)) && !isBlock(v)) {
       return { block: [[v]], h: 1, w: 1, at: { r: ref.a.row, c: ref.a.col }, ...(ref.sheet !== undefined ? { sheet: ref.sheet } : {}) } as Block;
     }
+    // (what INDIRECT or OFFSET read from one cell: its error is in the range, as COUNTIFS has always counted it)
+    if (a.t === 'fn' && isError(v) && rangeSlot(name, i) && !RANGE_FIRST.has(name)) return { block: [[v]], h: 1, w: 1 } as Block;
     return v;
   });
   // empty slots (as in ROUND(A1,)) are left out; a written "" is text
@@ -1190,7 +1195,7 @@ function duplicate(argNodes: Node[], host: EvalHost): Value {
   const usage = 'DUPLICATE needs a structure cell and the cells to look in: DUPLICATE(B2,B:B)';
   if (argNodes.length !== 2) return ERR.value(usage);
   const [a, b] = argNodes;
-  if (a.t !== 'ref' || a.v.kind !== 'cell' || a.v.broken || b.t !== 'ref' || b.v.broken) return ERR.value(usage);
+  if (a.t !== 'ref' || a.v.kind !== 'cell' || a.v.broken || a.v.spill || b.t !== 'ref' || b.v.broken) return ERR.value(usage);
   for (const r of [a.v, b.v]) if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return noSheet(r.sheet, host);
   const mol = host.molecule({ sheet: a.v.sheet, row: a.v.a.row, col: a.v.a.col });
   if (mol === null) return '';

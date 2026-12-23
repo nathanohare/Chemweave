@@ -204,8 +204,8 @@ export function autoBins(xs: number[]): number[] {
   const lo = minOf(xs), hi = maxOf(xs);
   const k = Math.max(1, Math.round(Math.sqrt(xs.length)));
   if (hi === lo) return [lo];
-  // (each end divided first: from -1E308 to 1E308 is more than a number holds)
-  const w = hi / k - lo / k;
+  // (each end divided first only where it must be: from -1E308 to 1E308 is more than a number holds)
+  const w = Number.isFinite(hi - lo) ? (hi - lo) / k : hi / k - lo / k;
   // the last edge is the largest number itself (lo + k·w can round to just below it, which would
   // put the largest number in More)
   return Array.from({ length: k + 1 }, (_, i) => (i === k ? hi : stepped(lo, i, w)));
@@ -320,7 +320,9 @@ export function regression(y: (number | null)[], xCols: (number | null)[][], o: 
   // residuals, and the normal probability plot's table beside them
   let r = 16 + k + 4;
   if (o.residuals || o.standardResiduals) {
-    const predicted = X.map((xs) => fit.intercept + xs.reduce((s, x, j) => s + x * fit.coef[j], 0));
+    // (from the means where there is a constant: far from zero the intercept and slope · x cancel and leave their rounding)
+    const my = constant ? mean(Y) : 0, mx = fit.coef.map((_, j) => (constant ? mean(X.map((xs) => xs[j])) : 0));
+    const predicted = X.map((xs) => my + xs.reduce((s, x, j) => s + (x - mx[j]) * fit.coef[j], 0));
     const res = Y.map((v, i) => v - predicted[i]);
     const mr = mean(res);
     // standard residuals: each residual over the standard deviation of the residuals

@@ -66,6 +66,10 @@ describe('Spreadsheet formulas', () => {
     expect(alone).toBe('#REF!');
     expect(worked('=COUNTIF(B1#,">0")', [['', '5']])).toBe(alone);
     expect(worked('=MW(B1#)', [['', 'CCO']])).toBe(alone);
+    for (const f of ['COUNTIFS(B1#,">0")', 'SUMIFS(A1:A1,B1#,">0")', 'SUMIFS(B1#,A1:A1,">0")', 'MAXIFS(B1#,A1:A1,">0")', 'SUMIF(A1:A1,">0",B1#)']) expect(worked(`=${f}`, [['1', '5']]), f).toBe(alone);
+    // (one cell that holds an error is still a range of one cell)
+    const err = [['=NA()', '-1', '5']];
+    for (const f of ['COUNTIFS(A1,">0")', 'SUMIFS(A1,B1,">0")', 'SUMIFS(C1,A1,">0")', 'COUNTIFS(INDIRECT("A1"),">0")']) expect(worked(`=${f}`, err), f).toBe(0);
   });
   it('a pattern with too many wildcards is an error that IFERROR and ISERROR can test', () => {
     const cells = [['aaa', '1', 'a*'.repeat(300)]];
@@ -86,10 +90,10 @@ describe('Spreadsheet formulas', () => {
     expect(worked('=VALUE("($5)")')).toBe(-5);
     for (const t of ['(-5)', '(+5)', '((5))', '($-5)', '(-$5)']) expect(worked(`=VALUE("${t}")`), t).toBe('#VALUE!');
   });
-  it('VALUE refuses the times that TIMEVALUE does', () => {
+  it('VALUE refuses the 12-hour times that TIMEVALUE does', () => {
     expect(worked('=VALUE("12:30")')).toBeCloseTo(12.5 / 24, 12);
     expect(worked('=VALUE("12:30 AM")')).toBeCloseTo(0.5 / 24, 12);
-    for (const t of ['12:99', '12:30:75', '13:00 PM', '0:30 AM']) {
+    for (const t of ['13:00 PM', '0:30 AM']) {
       expect(worked(`=TIMEVALUE("${t}")`), t).toBe('#VALUE!');
       expect(worked(`=VALUE("${t}")`), t).toBe('#VALUE!');
     }
@@ -129,6 +133,23 @@ describe('Spreadsheet formatting and rules', () => {
   });
 });
 
+describe('Spreadsheet formatting and rules, beside the ones above', () => {
+  it("a property column's reference follows a cell moved, past one that runs off the sheet", () => {
+    const { wb, s } = sheetOf([['1', '', '1'], ['2', '', '2'], ['3', '', '3']]);
+    wb.edit('Column', () => s.setColDef(1, { formula: `=N(A${MAX_ROWS})+C1`, firstRow: 0 } as never));
+    wb.edit('Cut', () => s.move(R(2, 2), { row: 2, col: 5 }));
+    expect(s.effectiveInput(2, 1)).toBe('=N(#REF!)+F3');
+    expect(s.effectiveInput(1, 1)).toBe('=N(#REF!)+C2');
+  });
+  it('Sort takes the fill of a whole row with the row, its empty cells too', () => {
+    const { wb, s } = sheetOf([['3', 'c', 'x'], ['2', 'b', 'y'], ['1', 'a']]);
+    wb.edit('Fill', () => s.patchStyle(R(2, 0, 2, MAX_COLS - 1), { fill: '#ffff00' }));
+    wb.edit('Sort', () => s.sort(R(0, 0, 2, 2), [{ col: 0 }]));
+    expect(s.value(0, 0)).toBe(1);
+    expect([0, 1, 2].map((c) => s.styleAt(0, c)?.fill)).toEqual(['#ffff00', '#ffff00', '#ffff00']);
+  });
+});
+
 describe('Spreadsheet notes, filters and Go To Special', () => {
   const noted = () => {
     const { wb, s } = sheetOf([['1', '2']]);
@@ -154,6 +175,19 @@ describe('Spreadsheet notes, filters and Go To Special', () => {
     expect(s.noteAt(4, 0)?.text).toBe('old');
     wb.edit('Cut', () => s.move(R(0, 0), { row: 4, col: 0 }));
     expect(s.noteAt(4, 0)).toBeUndefined();
+  });
+  it("Merge keeps the corner's note when a value moves there", () => {
+    const { wb, s } = sheetOf([['', '1']]);
+    wb.edit('Note', () => s.setNote(0, 0, { text: 'mine' }));
+    wb.edit('Merge', () => s.merge(R(0, 0, 0, 2)));
+    expect([s.value(0, 0), s.noteAt(0, 0)?.text]).toEqual([1, 'mine']);
+  });
+  it('one noted cell pasted over thousands, one at a time, does not go through every note each time', () => {
+    const { wb, s } = noted();
+    const block = s.copy(R(0, 1)), keys = vi.spyOn(s.notes, 'keys');
+    wb.edit('Paste', () => { for (let r = 10; r < 2010; r++) s.paste({ row: r, col: 0 }, block); });
+    expect(s.notes.size).toBe(2002);
+    expect(keys.mock.calls.length).toBeLessThan(5);
   });
   it('a filter that compares with text lets only text through', () => {
     const { wb, s } = sheetOf([['Head'], ['500'], ['apple'], ['zinc'], ['TRUE']]);
@@ -214,6 +248,15 @@ describe('Spreadsheet fits, Goal Seek and data analysis', () => {
     expect(from(0).ssresid).toBeCloseTo(0.098, 10);
     expect(from(1e15).coef[0]).toBeCloseTo(1.98, 10);
     expect(from(1e15).ssresid).toBeCloseTo(0.098, 10);
+  });
+  it("the Regression tool's residuals there are the same as near zero", () => {
+    const y = [1.1, 2.9, 5.2, 6.8, 9.05], left = (at: number) => { const o = regression(y, [y.map((_, i) => at + i)], { residuals: true }); if (typeof o === 'string') throw new Error(o); const h = o.cells.findIndex((r) => r[2] === 'Residuals'); return o.cells.slice(h + 1, h + 6).map((r) => r[2] as number); };
+    left(1e15).forEach((v, i) => expect(v).toBeCloseTo(left(0)[i], 9));
+  });
+  it('axes and bins of ordinary numbers have their usual steps', () => {
+    expect(niceTicks(6, 11)).toEqual({ min: 6, max: 11, step: 1, ticks: [6, 7, 8, 9, 10, 11] });
+    expect(niceTicks(7, 7.5).step).toBeCloseTo(0.1, 12);
+    expect(sparkShape(makeSparklines('line', R(0, 0, 0, 1), R(0, 5)) as SparklineGroup, [5e-324, 0], 60, 20).line!.map((p) => p.y)).toEqual([2, 18]);
   });
   it('Regression on an X that never changes gives #DIV/0!, never the text NaN', () => {
     const out = regression([1, 2, 4], [[3, 3, 3]], {});

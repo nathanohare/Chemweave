@@ -331,7 +331,7 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
         if (m && (m.r1 !== r || m.c1 !== c)) continue;
         const cell = s.cell(r, c);
         // (a picture placed in a cell, or a link on one, is something in it)
-        if ((v === undefined || v === null || v === '') && !cell?.structure && !cell?.input && !cell?.rich && !cell?.link) keys.push(keyOf(r, c));
+        if ((v === undefined || v === null || v === '') && !cell?.structure && !cell?.input && !cell?.rich && !cell?.link && !cell?.compound) keys.push(keyOf(r, c));
       }
       break;
     }
@@ -881,7 +881,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       s.setCell(r, c, { input: keepStructure ? undefined : input || undefined, structure: keepStructure, style, link, ...kept });
       const n = block.notes?.[si]?.[sj];
       // (a cell copied without a note takes the note there away, as Paste does; not text from another program, or with an operation, which keeps the cell)
-      if ((o.what === 'all' || o.what === 'no-borders') && (n || (!op && !block.foreign && block.origin))) s.setNote(r, c, n && copyNote(n));
+      if ((o.what === 'all' || o.what === 'no-borders') && (n || (!op && !block.foreign && (block.origin || block.moved)))) s.setNote(r, c, n && copyNote(n));
     }
   }
   return target;

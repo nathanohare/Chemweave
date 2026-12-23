@@ -1777,7 +1777,10 @@ export class Sheet {
         const home = this.cells.get(keyOf(r.r1, r.c1))?.style;
         const own = this.cells.get(first)!.style;
         const style = own?.numFmt && !home?.numFmt ? { ...home, numFmt: own.numFmt } : home;
+        const note = this.noteAt(r.r1, r.c1);
         this.moveCells({ r1: rowOf(first), c1: colOf(first), r2: rowOf(first), c2: colOf(first) }, this, { row: r.r1, col: r.c1 }, false);
+        // (the corner's own note stays, unless the value brings one)
+        if (note && !this.noteAt(r.r1, r.c1)) this.setNote(r.r1, r.c1, note);
         const c = this.cells.get(keyOf(r.r1, r.c1));
         if (c) this.setCell(r.r1, r.c1, { ...c, style });
         this.setCell(rowOf(first), colOf(first), { ...this.cells.get(first), style: own });
@@ -1950,7 +1953,13 @@ export class Sheet {
    * with `keepLines` they show the row's or column's again (a report put in afresh).
    */
   clear(r: Range, what: 'contents' | 'formats' | 'all' | 'notes' = 'contents', keepLines = false, skip?: (row: number) => boolean): void {
-    if (what === 'all' || what === 'notes') for (const k of [...this.notes.keys()]) if (inRange(r, rowOf(k), colOf(k)) && !skip?.(rowOf(k))) this.put('notes', this.notes, k, undefined);
+    if ((what === 'all' || what === 'notes') && this.notes.size) {
+      // (the cells of a small block, or the notes of a sheet with few: one cell pasted over thousands clears each in turn)
+      const small = (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1) <= this.notes.size, at: number[] = [];
+      if (small) { for (let row = r.r1; row <= r.r2; row++) for (let col = r.c1; col <= r.c2; col++) if (this.notes.has(keyOf(row, col))) at.push(keyOf(row, col)); }
+      else for (const k of this.notes.keys()) if (inRange(r, rowOf(k), colOf(k))) at.push(k);
+      for (const k of at) if (!skip?.(rowOf(k))) this.put('notes', this.notes, k, undefined);
+    }
     if (what === 'notes') return;
     // (a property column that goes: what it works out in the rows left as they are becomes the cells' own)
     const kept: { row: number; col: number; input: string }[] = [];
@@ -2859,8 +2868,9 @@ export class Sheet {
     const blocks = keyed.map(({ line }) => {
       const cells: (Cell | undefined)[] = [];
       const notes: (CellNote | undefined)[] = [];
-      for (let j = 0; j < width; j++) { const [row, col] = at(line, j); cells.push(this.cell(row, col)); notes.push(this.noteAt(row, col)); }
-      return { line, cells, notes };
+      const looks: (CellStyle | undefined)[] = [];
+      for (let j = 0; j < width; j++) { const [row, col] = at(line, j); cells.push(this.cell(row, col)); looks.push(this.cell(row, col) ? undefined : this.emptyStyle(row, col)); notes.push(this.noteAt(row, col)); }
+      return { line, cells, looks, notes };
     });
     // rows (or columns) hidden by a filter or by hand stay hidden as they move
     const isHidden = (line: number) => (across ? this.hiddenCols.has(line) : this.hiddenRows.has(line));
@@ -2875,14 +2885,16 @@ export class Sheet {
         for (let j = 0; j < width; j++) { const [row, col] = at(line, j); if (this.cell(row, col)) this.setCell(row, col, undefined); if (this.noteAt(row, col)) this.setNote(row, col, undefined); }
       }
     }
-    blocks.forEach(({ line: from, cells, notes }, i) => {
+    blocks.forEach(({ line: from, cells, looks, notes }, i) => {
       if (stays(i)) return;
       const to = dest[i];
       if (hidden[i] !== isHidden(to)) { if (across) this.setColHidden(to, hidden[i]); else this.setRowHidden(to, hidden[i]); }
       cells.forEach((c, j) => {
         const [row, col] = at(to, j);
         const input = c?.input?.startsWith('=') ? shiftFormula(c.input, across ? 0 : to - from, across ? to - from : 0) : c?.input;
-        this.setCell(row, col, c ? { ...c, input } : undefined);
+        // (an empty cell of a row filled whole takes that look with it)
+        const look = looks[j];
+        this.setCell(row, col, c ? { ...c, input } : look && !sameStyle(look, this.emptyStyle(row, col)) ? { style: look } : undefined);
         // notes move with their rows, as in Excel
         this.setNote(row, col, notes[j]);
       });
@@ -3686,7 +3698,7 @@ export class Workbook {
           for (const r of p.ranges) for (let row = r.r1; row <= r.r2; row++) {
             // (the column's own cells that moved took their formulas with them)
             if (!s.defAt(row, col) || (s === src && inRange(mv.from, row, col))) continue;
-            s.setCell(row, col, { ...s.cell(row, col), input: followIn(shiftFormula(d.formula, row - d.firstRow, 0), p.follows, mv) });
+            s.setCell(row, col, { ...s.cell(row, col), input: followIn(d.formula, p.follows, mv, 0, row - d.firstRow) });
           }
         }
       }

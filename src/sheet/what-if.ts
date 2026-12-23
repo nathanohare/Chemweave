@@ -131,7 +131,8 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
     better(next, gn + target);
     if (lo !== null && hi !== null) {
       if (Number.isFinite(gn)) { failed = 0; if (Math.sign(gn) === Math.sign(glo)) { lo = next; glo = gn; } else hi = next; }
-      else if (++failed > BRACKET_TRIES.length) break;
+      // (no number anywhere tried: the gap reaches far, and the answer is nearer the other end)
+      else if (++failed > BRACKET_TRIES.length) { hi = lo + (hi - lo) * BRACKET_TRIES[0]; failed = 0; }
     } else bracket(b, gb, next, gn);
     a = b; ga = gb; b = next; gb = gn;
     if (lo !== null && hi !== null && Math.abs(hi - lo) <= 1e-15 * Math.max(1, Math.abs(hi))) break;

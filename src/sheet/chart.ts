@@ -959,8 +959,8 @@ export function niceTicks(lo: number, hi: number, want = 5, step?: number): { mi
   if (lo > hi) [lo, hi] = [hi, lo];
   let s = step;
   if (!s || s <= 0) {
-    // (each end divided first: from -1E308 to 1E308 is more than a number holds)
-    const raw = hi / want - lo / want;
+    // (each end divided first only where it must be: from -1E308 to 1E308 is more than a number holds)
+    const raw = Number.isFinite(hi - lo) ? (hi - lo) / want : hi / want - lo / want;
     const p = Math.pow(10, Math.floor(Math.log10(raw)));
     const f = raw / p;
     s = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
