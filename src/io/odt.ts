@@ -104,7 +104,7 @@ const within = (v: number | null): number | null => (v === null ? null : boxLen(
 
 // ---------------------------------------------------------------- reading
 
-interface TextProps { bold?: boolean; italic?: boolean; underline?: boolean; /** The underline's kind by Word's name (none for a single line), and its color when not the text's. */ ukind?: string; ucolor?: string; strike?: boolean; sub?: boolean; sup?: boolean; size?: number; font?: string; color?: string; highlight?: string; smallCaps?: boolean; allCaps?: boolean }
+interface TextProps { bold?: boolean; italic?: boolean; underline?: boolean; /** The underline as ODF gives it, each setting its own, as a style can set one alone (cleanText puts them together). */ uStyle?: string; uType?: string; uWidth?: string; uMode?: string; uColor?: string; strike?: boolean; sub?: boolean; sup?: boolean; size?: number; font?: string; color?: string; highlight?: string; smallCaps?: boolean; allCaps?: boolean }
 interface ParaProps { align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; pageBreak?: boolean; keepNext?: boolean; /** A new page after the paragraph (fo:break-after). */ breakAfter?: boolean; keepLines?: boolean; rtl?: boolean; /** Its alignment was given as start or end, not left or right. */ byEnd?: boolean; shade?: string; /** Tab stops, from the paragraph's indent (style:position). */ tabs?: TabStop[];
   // (each side's border and the room inside it a setting of its own, as a style can set one side alone; null for none)
   bTop?: BorderLine | null; bBottom?: BorderLine | null; bLeft?: BorderLine | null; bRight?: BorderLine | null; padLeft?: number; padRight?: number; /** False: paragraphs with the same borders each have their own (style:join-border). */ join?: boolean; /** Page numbers start again here, from this (style:page-number on a style that names a master page). */ restart?: number }
@@ -177,11 +177,12 @@ const ODF_UNDERLINES: Record<string, { style: string; bold?: boolean; double?: b
   wave: { style: 'wave' }, wavyHeavy: { style: 'wave', bold: true }, wavyDouble: { style: 'wave', double: true },
 };
 /** An underline's kind by Word's name, from ODF's; undefined for a single line. */
-function underlineKind(style: string, type: string | null, width: string | null, mode: string | null): string | undefined {
+function underlineKind({ uStyle: style, uType: type, uWidth: width, uMode: mode }: TextProps): string | undefined {
   const bold = width === 'bold' || width === 'thick', double = type === 'double', words = mode === 'skip-white-space';
   const of = (k: (typeof ODF_UNDERLINES)[string]) => k.style === style && !!k.double === double && (double || !!k.bold === bold);
   const found = Object.entries(ODF_UNDERLINES).find(([, k]) => of(k) && !k.words)?.[0];
-  return found ?? (words ? 'words' : undefined);
+  // (a double line of a style Word has only single: that style)
+  return found ?? (words ? 'words' : Object.entries(ODF_UNDERLINES).find(([, k]) => k.style === style && !k.double && !k.bold && !k.words)?.[0]);
 }
 
 function textProps(el: Element | null, fonts: Map<string, string>): TextProps {
@@ -193,12 +194,8 @@ function textProps(el: Element | null, fonts: Map<string, string>): TextProps {
   const s = fo('font-style');
   if (s) out.italic = s === 'italic' || s === 'oblique';
   const u = st('text-underline-style');
-  if (u) {
-    out.underline = u !== 'none';
-    out.ukind = out.underline ? underlineKind(u, st('text-underline-type'), st('text-underline-width'), st('text-underline-mode')) : undefined;
-    const uc = st('text-underline-color');
-    out.ucolor = out.underline && uc && /^#[0-9a-f]{6}$/i.test(uc) ? uc.toLowerCase() : undefined;
-  }
+  if (u) { out.underline = u !== 'none'; out.uStyle = u; }
+  for (const [k, n] of [['uType', 'type'], ['uWidth', 'width'], ['uMode', 'mode'], ['uColor', 'color']] as const) { const v = st(`text-underline-${n}`); if (v) out[k] = v; }
   const lt = st('text-line-through-style');
   if (lt) out.strike = lt !== 'none';
   const pos = st('text-position');
@@ -1142,7 +1139,7 @@ class OdtReader {
       if (counter.clone().step(ps).n !== list.want) ps.restart = true;
     }
     counter.step(ps);
-    const base = { ...(into?.bare ? {} : this.b.styleLook(ps)), ...cleanText(into?.bare ? look.own : look.text) };
+    const base = overText(into?.bare ? {} : this.b.styleLook(ps), into?.bare ? look.own : look.text);
     const runs: TextRun[] = [];
     if (!into) {
       if ((ps.pageBreak || this.b.pendingBreak) && (this.b.paraCount || this.b.hasText)) this.pageAt++;
@@ -1284,7 +1281,7 @@ class OdtReader {
       // like, is left out with its own text, which is the shape's, not the paragraph's, and said so, as for Word files)
       if (c.namespaceURI === NS.draw && c.localName !== 'frame') { this.drawShapes(c, look, out, link, cell); continue; }
       switch (c.localName) {
-        case 'span': this.inline(c, { ...look, ...cleanText(this.resolved(attr(c, 'text', 'style-name'), 'text').text) }, out, link, cell); break;
+        case 'span': this.inline(c, overText(look, this.resolved(attr(c, 'text', 'style-name'), 'text').text), out, link, cell); break;
         case 'a': this.inline(c, look, out, attr(c, 'xlink', 'href') ?? undefined, cell); break;
         // (a damaged file can ask for any number of spaces: a thousand is more than any page holds)
         case 's': out.push({ ...look, ...(link ? { link } : {}), text: ' '.repeat(Math.min(1000, Math.max(1, Number(attr(c, 'text', 'c') ?? '1')))) }); break;
@@ -1858,6 +1855,15 @@ function cleanText(t: TextProps): rt.RunStyle {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(t)) out[k] = v === false ? undefined : v;
   return out as rt.RunStyle;
+}
+
+/** `t`'s settings over `look`'s, and the kind and color of underline all of them give. */
+function overText(look: rt.RunStyle, t: TextProps): rt.RunStyle {
+  const out = { ...look, ...cleanText(t) } as rt.RunStyle & TextProps, c = out.uColor;
+  if (out.uStyle === undefined) return out;
+  out.ukind = out.underline ? underlineKind(out) : undefined;
+  out.ucolor = out.underline && c && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : undefined;
+  return out;
 }
 
 function base64(b: Uint8Array): string {

@@ -10,7 +10,7 @@ import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import { readOdt, writeOdt, zipFiles } from '../src/io/odt';
 import { fieldTexts, newDocument, type DocObject, type DocText } from '../src/document/document';
-import { textToTable } from '../src/document/table-convert';
+import { tableToText, textToTable } from '../src/document/table-convert';
 import { listsPart } from '../src/document/index-toa';
 import { cmtIds } from '../src/document/comments';
 import * as rt from '../src/richtext';
@@ -91,7 +91,16 @@ describe('kinds of underline', () => {
     expect(rtf('{\\rtf1\\ansi{\\uldb a}{\\uldb\\uldb0 b}\\par}').doc.runs.map((r) => [r.text, r.ukind])).toEqual([['a', 'double'], ['b', undefined]]);
   });
   it('are kept in an .odt file', async () => {
-    expect(of((await readOdt(await writeOdt(text()))).doc)).toEqual(want);
+    const d = (await readOdt(await writeOdt(text()))).doc;
+    expect(of(d)).toEqual(want);
+    // (nothing of ODF's own names is left on the text)
+    expect(new Set(d.runs.flatMap((r) => Object.keys(r).filter((k) => /^u[A-Z]/.test(k))))).toEqual(new Set());
+  });
+  it('are put together from the styles of an .odt file, each setting its own', async () => {
+    const style = (n: string, props: string, more = '') => `<style:style style:name="${n}" style:family="text"${more}><style:text-properties ${props}/></style:style>`;
+    const auto = style('A', 'style:text-underline-style="solid" style:text-underline-type="double" style:text-underline-color="#ff0000"') + style('B', 'style:text-underline-color="#0000ff"') + style('C', 'style:text-underline-style="dotted" style:text-underline-type="double"');
+    const d = (await readOdt(odt('<text:p><text:span text:style-name="A">one<text:span text:style-name="B">two</text:span></text:span><text:span text:style-name="C">three</text:span></text:p>', auto))).doc;
+    expect(of(d)).toEqual([['one', true, 'double', '#ff0000'], ['two', true, 'double', '#0000ff'], ['three', true, 'dotted', undefined]]);
   });
 });
 
@@ -105,18 +114,26 @@ describe('a note mark of more than 10 characters', () => {
       expect(rt.plainText(n.runs)).toBe('Isolated.');
       expect(n.mark).toBe('correspond');
     }
+    // (with a space round it)
+    const spaced = await readDocx(wordFile(P(T('Yield') + '<w:r><w:footnoteReference w:customMarkFollows="1" w:id="2"/><w:t xml:space="preserve"> corresponding </w:t></w:r>'), [{ id: 'rIdF', path: 'word/footnotes.xml', type: 'footnotes', data: notes }]));
+    expect(rt.plainText(objs(spaced.doc, 'note')[0].runs)).toBe('Isolated.');
   });
 });
 
 describe('a SYMBOL field whose result is hidden', () => {
   it('shows nothing, from a .docx', async () => {
     const V = '<w:vanish/>';
-    for (const hidden of [`<w:r><w:rPr>${V}</w:rPr><w:sym w:font="Times New Roman" w:char="00A9"/></w:r>`, T(' ') + T('c', V), T('c', V)]) {
-      expect(shownText((await readDocx(wordFile(P(T('x') + fld('SYMBOL 169', hidden) + T('y'))))).doc).replace(' ', '')).toBe('xy');
+    for (const hidden of [`<w:r><w:rPr>${V}</w:rPr><w:sym w:font="Times New Roman" w:char="00A9"/></w:r>`, T(' ') + T('c', V), T('c', V), `<w:r><w:rPr>${V}</w:rPr><w:tab/></w:r>`]) {
+      const { doc: d } = await readDocx(wordFile(P(T('x') + fld('SYMBOL 169', hidden) + T('y'))));
+      expect(shownText(d).replace(' ', '')).toBe('xy');
+      // (and when saved and opened again)
+      expect(shownText((await readDocx(await writeDocx(d, deps))).doc).replace(' ', '')).toBe('xy');
     }
+    // (one with no result still shows its sign)
+    expect(shownText((await readDocx(wordFile(P(T('x') + fld('SYMBOL 169', '') + T('y'))))).doc)).toBe('x©y');
   });
   it('shows nothing, from an .rtf', () => {
-    for (const hidden of ["{\\v \\'a9}", '{\\v  }', ' {\\v c}']) {
+    for (const hidden of ["{\\v \\'a9}", '{\\v  }', ' {\\v c}', '{\\field{\\*\\fldinst SYMBOL 174}{\\fldrslt {\\v c}}}']) {
       expect(shownText(rtf(`{\\rtf1\\ansi x{\\field{\\*\\fldinst SYMBOL 169}{\\fldrslt ${hidden}}}y\\par}`).doc).replace(' ', '').trim()).toBe('xy');
     }
   });
@@ -129,19 +146,29 @@ describe('an INDEX field with a switch\'s letters in a quoted separator', () => 
     expect(objs(rtf('{\\rtf1\\ansi\\pard Text{\\xe Aldol}\\par\\pard{\\field{\\*\\fldinst INDEX \\\\e " \\\\f "}{\\fldrslt Aldol, 1}}\\par}').doc, 'index')).toHaveLength(1);
   });
   it('is one of some entries only with the switch itself', () => {
-    expect(['INDEX \\f "a"', 'INDEX \\f"a"', 'INDEX \\B place', 'INDEX \\p a--m', 'TOA \\b place'].map(listsPart)).toEqual([true, true, true, true, true]);
-    expect(['INDEX \\e " \\f "', 'INDEX \\h "A"', 'TOA \\p', 'TOA \\c 1 \\f'].map(listsPart)).toEqual([false, false, false, false]);
+    expect(['INDEX \\f "a"', 'INDEX \\f"a"', 'INDEX \\B place', 'INDEX \\p a--m', 'TOA \\b place', 'INDEX \\h"A"\\f "a"', 'INDEX \\c2\\f a', 'TOA \\c "1"\\b x'].map((x) => [x, listsPart(x)]).filter(([, v]) => !v)).toEqual([]);
+    expect(['INDEX \\e " \\f "', 'INDEX \\e" \\f "', 'INDEX \\h "A"', 'TOA \\p', 'TOA \\c 1 \\f'].map(listsPart)).toEqual([false, false, false, false, false]);
   });
 });
 
 describe('a page break before an embedded part joined to the line before it', () => {
-  it('is saved', async () => {
-    const { doc: d } = await readDocx(wordFile(`${P(T('Before'))}<w:altChunk r:id="rIdC"/>${P(T('After'))}`, [{ id: 'rIdC', path: 'word/part.bin', type: 'aFChunk', data: new Uint8Array([1, 0, 2, 0, 3]) }]));
-    const p = body(d).findIndex((t, i) => i > 0 && t !== 'After');
-    d.paras[p] = { ...d.paras[p], soft: true, pageBreak: true };
+  const part = (id: string) => ({ id, path: `word/${id}.bin`, type: 'aFChunk', data: new Uint8Array([1, 0, 2, 0, 3]) });
+  const chunk = (id: string) => `<w:altChunk r:id="${id}"/>`;
+  it.each(['pageBreak', 'colBreak'] as const)('is saved and opened again (%s)', async (brk) => {
+    const { doc: d } = await readDocx(wordFile(`${P(T('Before'))}${chunk('rIdC')}${P(T('After'))}`, [part('rIdC')]));
+    const n = body(d).length, p = d.paras.length > n ? -1 : body(d).findIndex((t, i) => i > 0 && t !== 'After');
+    d.paras[p] = { ...d.paras[p], soft: true, [brk]: true };
+    const back = (await readDocx(await writeDocx(d, deps))).doc;
+    expect(body(back)).toEqual(body(d));
+    expect(back.paras.map((x) => !!x[brk])).toEqual(d.paras.map((x) => !!x[brk]));
+  });
+  it('comes between two parts when it is the second one\'s, and the text after them stays after them', async () => {
+    const { doc: d } = await readDocx(wordFile(`${P(T('Before'))}${chunk('rIdC')}${chunk('rIdD')}${P(T('After'))}`, [part('rIdC'), part('rIdD')]));
+    expect(d.paras).toHaveLength(4);
+    d.paras = d.paras.map((x, i) => ({ ...x, ...(i ? { soft: true } : {}), ...(i === 2 ? { pageBreak: true } : {}) }));
     const xml = await docXml(d);
-    expect(xml).toContain('w:altChunk');
-    expect(xml).toMatch(/w:type="page"|w:pageBreakBefore/);
+    const at = ['Before', '<w:altChunk', 'w:type="page"', '<w:altChunk', 'After'].reduce<number[]>((got, x) => [...got, xml.indexOf(x, (got.at(-1) ?? -1) + 1)], []);
+    expect(at.every((v, i) => v > (at[i - 1] ?? -1))).toBe(true);
   });
 });
 
@@ -154,6 +181,12 @@ describe('a comment begun in a text box', () => {
   it('stops at the box when only the box\'s old copy, or the text before it, ends it', async () => {
     expect(await marked(P(T('Text') + box(START + T('In the box'), START + T('In the box') + STOP) + T(' after')) + P(T('Next')))).toBe('');
     expect(await marked(P(T('Text') + '<w:commentRangeEnd w:id="0"/>' + box(START + T('In the box'), T('In the box')) + T(' after')) + P(T('Next')))).toBe('');
+  });
+  it('goes on to an end in a choice\'s older copy only when that copy is the one read', async () => {
+    const pick = (requires: string, choice: string, fallback: string) => `<mc:AlternateContent ${NS2}><mc:Choice Requires="${requires}">${choice}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`;
+    const end = '<w:commentRangeEnd w:id="0"/>', start = box(START + T('In the box'), T('In the box'));
+    expect(await marked(P(T('Text') + start + T('mid') + pick('w99', '', end) + T(' on')) + P(T('Next')))).toBe('mid');
+    expect(await marked(P(T('Text') + start + T('mid') + pick('w99', end, '') + T(' on')) + P(T('Next')))).toBe('');
   });
   it('goes on to its end after the box', async () => {
     expect(await marked(P(T('Text') + box(START + T('In the box'), T('In the box')) + T(' after') + STOP) + P(T('Next')))).toBe('after');
@@ -177,5 +210,10 @@ describe('Convert Text to Table', () => {
     const { t: got, id } = textToTable(t, 0, 0, { sep: 'tab', width: 400 });
     expect(got.runs.filter((r) => r.obj === id).map((r) => r.cmt)).toEqual(['3']);
     expect(got.runs.filter((r) => r.obj === undefined && r.cmt)).toEqual([]);
+    // (back to text, one on the table only, as a file gives it, is on the text)
+    const o = got.objects[id];
+    if (o.kind === 'table') for (const c of o.table.rows.flat()) c.runs = c.runs.map(({ cmt: _c, ...x }) => x);
+    const text = tableToText(got, id, 'tab')!;
+    expect(rt.plainText(text.t.runs.filter((r) => cmtIds(r.cmt).includes(3)))).toBe('Entry\tYield is 87%');
   });
 });

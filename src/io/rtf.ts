@@ -841,6 +841,7 @@ class RtfReader {
       // (one with hidden text in its result, and nothing else, shows nothing)
       if (!this.field.shown && !this.field.hidden) this.symbolField(this.field.inst);
       if (this.field.shown && this.field.outer) this.field.outer.shown = true;
+      if (this.field.hidden && this.field.outer) this.field.outer.hidden = true;
       // (a contents or an index with no result text)
       this.listField();
       if (this.field.list) this.field.list.to = this.b.paraCount + (this.b.hasText ? 1 : 0);
@@ -1269,7 +1270,7 @@ class RtfReader {
 
   /** Whether an empty paragraph with this look is the one that only keeps two tables apart (TABLE_GAP): a line exactly 1 point high at most, with nothing on it. */
   private isGap(ps: ParaStyle): boolean {
-    return ps.lineRule === 'exact' && (ps.linePt ?? 99) <= 1 && !ps.soft && !ps.list && !ps.pageBreak && !ps.border && !ps.marks && !ps.xe && !ps.ta;
+    return ps.lineRule === 'exact' && (ps.linePt ?? 99) <= 1 && !ps.soft && !ps.list && !ps.pageBreak && !ps.border && !ps.shade && !ps.marks && !ps.xe && !ps.ta;
   }
 
   /** Whether the paragraph being read, in the body, a note, a text box or a table cell, has text yet (an empty one is not split by \\page; one that stands after a \\line has its line). */

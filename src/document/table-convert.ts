@@ -320,6 +320,10 @@ export function tableToText(t: DocText, id: number, sep: Separator): { t: DocTex
     // (a cell's index entries and citations go with its text, on the first paragraph it makes)
     for (let k = 0; k < n; k++) ps.push({ ...(l.paras[k] ?? N), ...(k === 0 ? withMarks({}, l.marks) : {}) });
   });
+  // (a comment on the table that is on none of its text, as one read from a file is, goes on all of it)
+  const onText = new Set(runs.flatMap((r) => cmtIds(r.cmt)));
+  const cmts = cmtIds(rt.sliceRuns(t.runs, at, at + 1)[0]?.cmt).filter((c) => !onText.has(c));
+  if (cmts.length) runs.forEach((r, i) => { runs[i] = { ...r, cmt: cmtString([...cmtIds(r.cmt), ...cmts]) }; });
   // what belongs to the place, not the table (a section or page starting there, bookmarks) stays with its first line
   const own = paras[p] ?? {};
   const marks = [...new Set([...(own.marks ?? []), ...(ps[0]?.marks ?? [])])];

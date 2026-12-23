@@ -46,6 +46,7 @@ import { chemdrawProg, chemdrawObject, embeddedPart, OLE_REL, OLE_TYPE } from '.
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { BOX_PAD, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
+import { symbolSign } from './doc-build';
 import { hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/sections';
 import { bibliography, piecesText, type Reference } from '../document/references';
 import { preferredStyle } from '../document/cite-styles';
@@ -1182,12 +1183,20 @@ class DocxWriter {
 
   /** The embedded parts of a line joined to the paragraph before it, to go after that paragraph. */
   private afterJoined = '';
+  /** The last paragraph with parts after a page or column break written after it (joined). */
+  private brokenBefore = '';
   /** joinTo, with the embedded parts of the line joined after the paragraph. */
   private joined(para: string, body: string, ps?: ParaStyle): string {
     const after = this.afterJoined;
     this.afterJoined = '';
-    // (nothing but the parts in the line: no line break for it, but a page or column break it starts with)
-    return (after && !body && !ps?.pageBreak && !ps?.colBreak ? para : joinTo(para, body, ps)) + after;
+    // (nothing but the parts in the line: no line break for it, but a page or column break it starts with is written before them, as before a table)
+    if (after && !body) {
+      const brk = ps ? breakBefore(ps, false) : '';
+      return brk ? (this.brokenBefore = para + brk + after) : para + after;
+    }
+    // (text joined after such a break is a paragraph of its own after the parts, not put back before them)
+    if (para === this.brokenBefore) return `${para}${ps ? breakBefore(ps, false) : ''}<w:p>${body}</w:p>${after}`;
+    return joinTo(para, body, ps) + after;
   }
 
   /** A paragraph (paragraphXml), with the embedded parts kept that stand in it: each a w:altChunk of its own, in place of a paragraph with nothing else in it, else before it (where it begins the paragraph) or after it. */
@@ -1703,6 +1712,8 @@ class DocxWriter {
     if (o.kind === 'field' && o.code === 'hidden') return run(this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }), o.text ?? '');
     // (the stand-in of an embedded part kept, where that part can't be written: its words)
     if (chunkKey(o)) { if (!this.t.kept?.chunks?.[chunkKey(o)!]) this.deps.warn?.(CHUNK_GONE_NOTE); return run(rPr, shown); }
+    // (a SYMBOL field that showed nothing, or only spaces, had a hidden result: with none, Word and the reader show its sign)
+    if (o.kind === 'field' && o.code === 'word' && !shown.trim() && symbolSign(o.instr ?? '', '')) return markField(fieldInstr(o), rPr, this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }));
     if (o.kind === 'field' && o.code === 'word' && !shown) return markField(fieldInstr(o), rPr);
     if (o.kind === 'field') return field(rPr, xml(fieldInstr(o.target ? { ...o, target: this.wordMark(o.target) } : o)), shown);
     if (o.kind === 'ref') {
@@ -3405,10 +3416,10 @@ export function paraBorderXml(ps: ParaStyle, st?: Pick<NamedStyle, 'border' | 's
   return out;
 }
 
-/** A field with no result (an index entry, a marked citation): Word keeps it as hidden text. */
-function markField(instr: string, rPr = ''): string {
+/** A field with no result (an index entry, a marked citation): Word keeps it as hidden text. `hidden`: the look of a result of one hidden space. */
+function markField(instr: string, rPr = '', hidden?: string): string {
   const pr = rPr ? `<w:rPr>${rPr}</w:rPr>` : '';
-  return `<w:r>${pr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${pr}<w:instrText xml:space="preserve">${xml(instr)}</w:instrText></w:r><w:r>${pr}<w:fldChar w:fldCharType="end"/></w:r>`;
+  return `<w:r>${pr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${pr}<w:instrText xml:space="preserve">${xml(instr)}</w:instrText></w:r>${hidden === undefined ? '' : `<w:r>${pr}<w:fldChar w:fldCharType="separate"/></w:r><w:r><w:rPr>${hidden}</w:rPr><w:t xml:space="preserve"> </w:t></w:r>`}<w:r>${pr}<w:fldChar w:fldCharType="end"/></w:r>`;
 }
 
 /**

@@ -1780,7 +1780,8 @@ class DocxReader {
     }).map(({ cmt: _c, ...x }) => x);
     // (a mark of its own is typed at the start of the note too, where the number would be)
     // (all of a long one, though only its first characters are kept as the mark)
-    const mark = own?.text, typed = own && rt.plainText(runs).startsWith(own.whole) ? own.whole.length : 0;
+    const mark = own?.text, said = rt.plainText(runs), first = said.length - said.trimStart().length, whole = own?.whole.trim() ?? '';
+    const typed = own && said.startsWith(own.whole) ? own.whole.length : whole && said.startsWith(whole, first) ? first + whole.length : 0;
     if (typed) runs = rt.sliceRuns(runs, typed, rt.plainText(runs).length);
     // (what comes between the number and the text: kept when it isn't Word's one space)
     const lead = /^[ \t]*/.exec(runs.map((x) => x.text).join(''))![0];
@@ -2741,17 +2742,26 @@ class DocxReader {
     if (!Number.isInteger(id) || id < 0) return;
     if (el.localName === 'commentRangeStart') { this.cmtOpen.add(id); this.cmtMet.add(id); } else if (!this.cmtOpen.delete(id)) this.cmtEnds?.add(id);
   }
-  /** Whether the text after `at` ends a comment: one that never ends, or only before it or in a part not read (mc:Fallback), does not go on to the end of the document. */
+  /** Whether an element is in a branch of a choice of contents that isn't the one read (alternate); `read`: the branches of those met so far. */
+  private unread(e: Element, read: Map<Element, Element | null>): boolean {
+    for (let el = e, up = e.parentElement; up; el = up, up = up.parentElement) {
+      if (up.localName !== 'AlternateContent') continue;
+      if (!read.has(up)) read.set(up, this.alternate(up));
+      if (read.get(up) !== el) return true;
+    }
+    return false;
+  }
+  /** Whether the text after `at` ends a comment: one that never ends, or only before it or in a part not read (mc:AlternateContent), does not go on to the end of the document. */
   private endsAfter(id: number, at: Element): boolean {
     const doc = at.ownerDocument;
     if (this.cmtEnded?.doc !== doc) {
       // (the last end of each)
-      const ends = new Map<number, Element>();
-      for (const e of Array.from(doc.getElementsByTagNameNS(this.W, 'commentRangeEnd'))) if (!e.closest('Fallback')) ends.set(Number(this.a(e, 'id')), e);
+      const ends = new Map<number, Element>(), read = new Map<Element, Element | null>();
+      for (const e of Array.from(doc.getElementsByTagNameNS(this.W, 'commentRangeEnd'))) if (!this.unread(e, read)) ends.set(Number(this.a(e, 'id')), e);
       this.cmtEnded = { doc, ends };
     }
     const end = this.cmtEnded.ends.get(id);
-    return !!end && (at.compareDocumentPosition(end) & at.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    return !!end && !at.contains(end) && (at.compareDocumentPosition(end) & at.DOCUMENT_POSITION_FOLLOWING) !== 0;
   }
   private cmtEnded: { doc: Document; ends: Map<number, Element> } | null = null;
   /** While a text box's text is read: the comments that end in it and began before it. */
@@ -3406,8 +3416,8 @@ class DocxReader {
    * there instead, spaces too.
    */
   private hasResultText(f: Field, simple?: Element, hidden = false): boolean {
-    const shown = (r: Element) => this.vanished(r) === hidden, says = (t: Element) => !!(hidden ? t.textContent : t.textContent?.trim());
-    if (simple) return kids(simple, 'r').some((r) => shown(r) && kids(r).some((t) => t.localName === 'sym' || (t.localName === 't' && says(t))));
+    const shown = (r: Element) => this.vanished(r) === hidden, says = (t: Element) => (t.localName === 't' ? !!(hidden ? t.textContent : t.textContent?.trim()) : t.localName === 'sym' || (hidden && t.localName === 'tab'));
+    if (simple) return kids(simple, 'r').some((r) => shown(r) && kids(r).some(says));
     const sep = f.sep, own = sep?.parentElement;
     if (!sep || !own) return false;
     for (let el: Element | null = own; el; el = el.nextElementSibling) {
@@ -3415,7 +3425,7 @@ class DocxReader {
       for (let i = el === own ? ks.indexOf(sep) + 1 : 0; i < ks.length; i++) {
         if (ks[i].localName === 'fldChar' && this.a(ks[i], 'fldCharType') === 'end') return false;
         // (hidden text isn't what the field shows: it isn't kept as its result)
-        if (((ks[i].localName === 't' && says(ks[i])) || ks[i].localName === 'sym') && shown(el)) return true;
+        if (says(ks[i]) && shown(el)) return true;
       }
     }
     return false;
@@ -3656,8 +3666,8 @@ class DocxReader {
     if (/^ADDIN\s+(EN\.CITE|ZOTERO|CSL|Mendeley|RW)/i.test(ins) && !/^ADDIN\s+EN\.CITE\.DATA/i.test(ins)) this.warn('citations');
     if (!ins || /^ADDIN\b/i.test(ins)) return;
     // a SYMBOL field with no result, or a blank one: the character its instruction gives, in its font, as Word shows it
-    const signed = !f.inner && !f.props.hidden && !f.shown?.hidden && !this.hasResultText(f, simple) && !this.hasResultText(f, simple, true) && this.plainResult(f, simple) ? symbolSign(ins, (f.shown ?? f.props).font ?? '') : null;
-    if (signed) {
+    const signed = !f.inner && !f.props.hidden && !f.shown?.hidden ? symbolSign(ins, (f.shown ?? f.props).font ?? '') : null;
+    if (signed && !this.hasResultText(f, simple) && !this.hasResultText(f, simple, true) && this.plainResult(f, simple)) {
       const at = f.shown ?? f.props, font = signed.font ?? at.font, greek = rt.isSymbolFont(font);
       const look: RProps = { ...at, ...(greek ? { font: ctx.base.font } : signed.font ? { font: signed.font } : {}), ...(signed.size ? { size: signed.size } : {}) };
       const text = greek ? rt.fromSymbolFont(signed.ch) : signed.ch;
