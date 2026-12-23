@@ -92,8 +92,16 @@ const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationship
 const usesRels = (el: Element): boolean => [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => Array.from(e.attributes).some((a) => a.namespaceURI === NS_R));
 /** DrawingML's attributes that hold a number, a length or a percentage (ECMA-376 Part 1, 20.1 and 21.1). */
 const NUMBER_ATTRS = new Set(['marL', 'marR', 'indent', 'lvl', 'defTabSz', 'sz', 'kern', 'spc', 'baseline', 'w', 'blurRad', 'rad', 'dist', 'dir', 'sx', 'sy', 'kx', 'ky', 'rot', 'pos', 'ang', 'numCol', 'startAt', 'lIns', 'tIns', 'rIns', 'bIns', 'spcCol']);
+/** What the values of some of them can be, whole numbers with no unit (dml-main.xsd of ECMA-376 Part 1: ST_TextFontSize, ST_TextNonNegativePoint, ST_TextIndentLevelType, ST_TextColumnCount, ST_TextBulletStartAtNum, ST_TextMargin, ST_TextIndent, ST_TextBulletSizeDecimal, ST_TextSpacingPoint, ST_TextSpacingPercent). */
+const LIMITS: Record<string, [least: number, most: number]> = {
+  sz: [100, 400000], kern: [0, 400000], lvl: [0, 8], numCol: [1, 16], startAt: [1, 32767], marL: [0, 51206400], marR: [0, 51206400], indent: [-51206400, 51206400],
+  // (values of elements: points, and percentages in thousandths)
+  buSzPts: [100, 400000], buSzPct: [25000, 400000], spcPts: [0, 158400], spcPct: [0, 13200000],
+};
+/** Whether a value is a whole number in what LIMITS allows it. */
+const inLimits = (name: string, v: string): boolean => /^\s*[+-]?\d{1,12}\s*$/.test(v) && Number(v) >= LIMITS[name][0] && Number(v) <= LIMITS[name][1];
 /** Whether an attribute of DrawingML's that must be a number isn't one ("wide", "NaN", hundreds of digits), which PowerPoint calls damaged (a light's dir is a word, 20.1.5.9 lightRig). */
-const badNumber = (a: Attr): boolean => !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && !/^\s*[+-]?\d{1,12}(\.\d{1,12})?(%|mm|cm|in|pt|pc|pi)?\s*$/.test(a.value);
+const badNumber = (a: Attr): boolean => !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && (Object.hasOwn(LIMITS, a.name) ? !inLimits(a.name, a.value) : !/^\s*[+-]?\d{1,12}(\.\d{1,12})?(%|mm|cm|in|pt|pc|pi)?\s*$/.test(a.value));
 /** Whether an element of DrawingML's, or one inside it, holds a value it can't have: such a number, a color that is none, a size of a bullet or a space that is none. */
 function badValues(el: Element): boolean {
   return [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => {
@@ -101,7 +109,9 @@ function badValues(el: Element): boolean {
     if (Array.from(e.attributes).some(badNumber)) return true;
     const v = e.getAttribute('val');
     if (e.localName === 'srgbClr') return !/^[0-9a-f]{6}$/i.test(v ?? '');
-    return /^(buSzPts|buSzPct|spcPts|spcPct)$/.test(e.localName) && !/^\s*\d{1,9}(\.\d{1,12})?%?\s*$/.test(v ?? '');
+    // (a percentage may be written with its sign, as the Strict schema has it)
+    const pct = /^(buSzPct|spcPct)$/.test(e.localName) ? /^\s*(\d{1,9}(\.\d{1,12})?)%\s*$/.exec(v ?? '') : null;
+    return /^(buSzPts|buSzPct|spcPts|spcPct)$/.test(e.localName) && !inLimits(e.localName, pct ? String(Math.round(Number(pct[1]) * 1000)) : v ?? '');
   });
 }
 const attrText = (el: Element, skip: Set<string>) => Array.from(el.attributes).filter((x) => !x.prefix && !skip.has(x.name) && !badNumber(x)).map((x) => ` ${x.name}="${x.value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`).join('');

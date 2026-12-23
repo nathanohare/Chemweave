@@ -16,7 +16,7 @@
 // xlsx-relocate.ts).
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
-import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula, onOff } from './ooxml';
+import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula, onOff, emuPx } from './ooxml';
 import { DAMAGED_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
@@ -3500,7 +3500,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
             h = b.rowOff - a.rowOff; for (let r = a.row; r < b.row; r++) h += rowPx(r);
           } else {
             const ext = kid(anchor, 'ext');
-            if (ext) { w = Number(ext.getAttribute('cx') ?? 0) / 9525; h = Number(ext.getAttribute('cy') ?? 0) / 9525; }
+            if (ext) { w = emuPx(ext.getAttribute('cx')); h = emuPx(ext.getAttribute('cy')); }
           }
           const at = { row: a.row, col: a.col, dx: Math.round(a.colOff), dy: Math.round(a.rowOff) };
           // how it follows its cells in Excel, as the file had it
@@ -4052,7 +4052,7 @@ export function structurePictures(dr: Document, colPx: (c: number) => number, ro
  * can say any number) and the offsets into it in pixels. */
 function anchorPos(el: Element | null): { col: number; colOff: number; row: number; rowOff: number } {
   const cell = (name: string, n: number) => Math.min(n - 1, Math.max(0, Math.trunc(Number(kid(el, name)?.textContent ?? 0)) || 0));
-  return { col: cell('col', MAX_COLS), colOff: Number(kid(el, 'colOff')?.textContent ?? 0) / PX, row: cell('row', MAX_ROWS), rowOff: Number(kid(el, 'rowOff')?.textContent ?? 0) / PX };
+  return { col: cell('col', MAX_COLS), colOff: emuPx(kid(el, 'colOff')?.textContent), row: cell('row', MAX_ROWS), rowOff: emuPx(kid(el, 'rowOff')?.textContent) };
 }
 
 /** The last column a drawing's objects reach (-1 for none), its columns as wide as `colPx` says. */
@@ -4063,8 +4063,8 @@ function lastDrawnCol(dr: Document, colPx: (c: number) => number): number {
     const from = kid(anchor, 'from'), to = kid(anchor, 'to'), a = from ? anchorPos(from) : null;
     if (a) last = Math.max(last, a.col);
     if (to) { last = Math.max(last, anchorPos(to).col); continue; }
-    const x = a ? cells.place(a).x : Number(kid(anchor, 'pos')?.getAttribute('x') ?? 0) / PX;
-    const end = x + Number(kid(anchor, 'ext')?.getAttribute('cx') ?? 0) / PX;
+    const x = a ? cells.place(a).x : emuPx(kid(anchor, 'pos')?.getAttribute('x'));
+    const end = x + emuPx(kid(anchor, 'ext')?.getAttribute('cx'));
     if (Number.isFinite(end) && end > 0) last = Math.max(last, cells.cell(end, 0).col);
   }
   return last;
@@ -4073,7 +4073,7 @@ function lastDrawnCol(dr: Document, colPx: (c: number) => number): number {
 /** Where a drawing's anchor puts its object: the top-left corner in cells and the size in pixels. */
 function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: number) => number, cells = cellFinder(colPx, rowPx)): ReadAnchor | null {
   const ext = kid(anchor, 'ext');
-  const extSize = ext ? { w: Number(ext.getAttribute('cx') ?? 0) / PX, h: Number(ext.getAttribute('cy') ?? 0) / PX } : null;
+  const extSize = ext ? { w: emuPx(ext.getAttribute('cx')), h: emuPx(ext.getAttribute('cy')) } : null;
   if (anchor.localName === 'absoluteAnchor') {
     const p = kid(anchor, 'pos');
     if (!p || !extSize) return null;
@@ -4083,7 +4083,7 @@ function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: n
       while (i < 20000 && at + size(i) <= px) { at += size(i); i++; }
       return { i, off: px - at };
     };
-    const c = find(Number(p.getAttribute('x') ?? 0) / PX, colPx), r = find(Number(p.getAttribute('y') ?? 0) / PX, rowPx);
+    const c = find(emuPx(p.getAttribute('x')), colPx), r = find(emuPx(p.getAttribute('y')), rowPx);
     return { from: { col: c.i, colOff: c.off, row: r.i, rowOff: r.off }, ...extSize, placement: 'absolute' };
   }
   const from = kid(anchor, 'from');

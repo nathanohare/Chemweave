@@ -47,7 +47,7 @@ import { placedSrc } from '../render/upright';
 import { PICTURE_EXT, EXT_PICTURE, canonicalPicture, cleanExt, sniffPicture } from './picture-parts';
 import { cropKeeps, wholeSize } from '../render/crop';
 import { tidyFx } from '../render/picture-fx';
-import { applyColorMods, dmlDegrees, dmlFraction, hslHex, linearHex, opacityOf, systemColorHex, themeColorHex } from './dml-color';
+import { applyColorMods, dmlDegrees, dmlFraction, opacityOf, partsColorHex, systemColorHex, themeColorHex } from './dml-color';
 import { readAdjustGd, readPictureFx, withLayerFx } from './picture-xml';
 import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
 import { Master, SlideSize, LayoutId, firstSlideNumber, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, safeDateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
@@ -254,6 +254,7 @@ const MASTER_WARNING = 'Some of the slide master could not be read, so the usual
 const THEME_WARNING = 'Some of the presentation\'s theme could not be read, so the usual colors and fonts were used for it.';
 const ART_WARNING = 'Some of the template\'s artwork could not be read, so it isn\'t shown here.';
 const ART_LOST_WARNING = 'Some of the template\'s artwork could not be read and was left out.';
+const LINE_GRADIENT_WARNING = 'Gradient outlines and lines came in as one color.';
 const STYLE_FILL_WARNING = 'Gradient, pattern and picture fills from table styles came in as plain colors or were left out.';
 const THEME_FILL_WARNING = 'Gradient, pattern and picture fills that shapes take from the theme came in as plain colors.';
 const GROUP_FILL_WARNING = 'Fills that shapes take from their group came in as plain colors or were left out.';
@@ -381,11 +382,11 @@ export function unwrapAlt(list: Element[], depth = 0): Element[] {
 /**
  * A run's text (its a:t) as PowerPoint shows it (runTextOf), with the signs of the Symbol font as the characters they are: all
  * its characters where it is set in Symbol (a:latin), those of the private use area where Symbol is its font for signs (a:sym,
- * ECMA-376 Part 1, 21.1.2.3.10: Insert ▸ Symbol).
+ * ECMA-376 Part 1, 21.1.2.3.10: Insert ▸ Symbol). `symbol`: Symbol is the font it has from its list style, layout or master.
  */
-function runText(r: Element | null): string {
+function runText(r: Element | null, symbol = false): string {
   const text = runTextOf(kid(r, 't')?.textContent ?? '');
-  const rPr = kid(r, 'rPr'), all = inSymbolFont(rPr);
+  const rPr = kid(r, 'rPr'), all = symbol || inSymbolFont(rPr);
   if (!all && !isSymbolFont(kid(rPr, 'sym')?.getAttribute('typeface') ?? undefined)) return text;
   // (a code the font has no sign for stays as it is, and so does one that another font for signs, Wingdings, draws)
   const sym = kid(rPr, 'sym')?.getAttribute('typeface'), others = !!sym && !isSymbolFont(sym);
@@ -479,8 +480,7 @@ function colorIn(el: Element | null, theme: Theme, clrMap: Record<string, string
     // (every preset ECMA-376 names, ltGray as much as black: ST_PresetColorVal, 20.1.10.48)
     case 'prstClr': hex = presetColorHex(v) ?? '000000'; break;
     case 'sysClr': hex = systemColorHex(c); break;
-    case 'scrgbClr': hex = linearHex(dmlFraction(c.getAttribute('r')), dmlFraction(c.getAttribute('g')), dmlFraction(c.getAttribute('b'))); break;
-    case 'hslClr': hex = hslHex(dmlDegrees(c.getAttribute('hue')) * 60000, dmlFraction(c.getAttribute('sat')), dmlFraction(c.getAttribute('lum'))); break;
+    case 'scrgbClr': case 'hslClr': hex = partsColorHex(c); break;
     default: return null;
   }
   if (!hex) return null;
@@ -568,6 +568,9 @@ function inheritEl(own: Element | null, chain: Chain, lvl: number, names: string
 
 /** Said when some of Chemweave's data kept in the file's tags was cut short by PowerPoint, or a piece of it is missing. */
 const CUT_TAG_WARNING = 'Some Chemweave data kept in this file (structures, text or picture settings saved with the slides) was cut short when PowerPoint saved it, as PowerPoint keeps at most about 5 million characters in each tag. What it belonged to came in as PowerPoint shows it.';
+
+/** How much of what a text that doesn't wrap has more than its box's width goes out at the left, by its alignment. */
+const OUT_LEFT: Record<Justify, number> = { left: 0, center: 0.5, right: 1, justify: 0 };
 
 /** What a layout's own shapes say of it. */
 type LayoutParts = Pick<LayoutDef, 'boxes' | 'pics' | 'fmt' | 'fmtRead'>;
@@ -2278,6 +2281,8 @@ class Reader {
       case 'graphicFrame': this.frame(s, el, t, doc); break;
       case 'contentPart': {
         const ink = this.inkIn(s, el, t), box = boxOf(kid(el, 'xfrm'), t), mark = doc.idMark;
+        // (several lines an animation plays as one are its picture, where the file has one: inkIn)
+        if (!ink) this.warnings.add('Some ink could not be read and was left out.');
         for (const p of ink?.pieces ?? []) {
           const x1 = box!.x1 + p.x, y1 = box!.y1 + p.y;
           doc.addShape({ kind: 'geo', geo: p.geo, x1, y1, x2: x1 + p.w, y2: y1 + p.h, filled: true, fillColor: p.color, color: p.color, lineWidth: 0, ...(p.transparency ? { transparency: p.transparency } : {}), name: p.highlighter ? 'Highlighter ink' : 'Ink' });
@@ -2566,6 +2571,8 @@ class Reader {
     const o = apply(t, fromEmuOr(off.getAttribute('x')), fromEmuOr(off.getAttribute('y')));
     const box = { x1: o.x, y1: o.y, x2: o.x + t.sx * fromEmuOr(ext.getAttribute('cx')), y2: o.y + t.sy * fromEmuOr(ext.getAttribute('cy')) };
     const frame: Frame = { atoms: [], captions: [], arrows, shapes, padX: 0, padY: 0, fit: true };
+    // (each thing in a hidden diagram is saved hidden: hidden while they all still are, else its shapes would be hidden and its frame not)
+    if (saved?.s?.hidden === true && shapes.length && shapes.every((id) => doc.shapes.get(id)?.hidden)) hidden = true;
     const made = doc.addShape({ kind: 'geo', geo: 'rect', ...box, filled: false, lineWidth: 0, color: '#000000', name: 'Diagram', ...(hidden ? { hidden: true } : {}), frame, diagram: regroupedDiagram(diagram, { w: box.x2 - box.x1, h: box.y2 - box.y1 }) });
     const now = typedInto(doc, made);
     if (now !== made.diagram) doc.updateShape(made.id, { diagram: now });
@@ -3445,8 +3452,12 @@ class Reader {
       // (so is one with a see-through outline of its fill's own color, made in PowerPoint: a filled box draws an outline here only in
       // another color, so in one saved here too it is PowerPoint's; not a text box, which stays one)
       // (with a plain fill: a gradient's last color is not all of it, and its outline is drawn here too)
+      // (a gradient's first color is the box's own here, which it draws no outline in, see-through or not: one in it given to a box
+      // saved here is PowerPoint's too)
+      const ownGrad = ownTags[TAG.shape] && kid(spPr, 'ln', 'solidFill') ? this.gradient(spPr) : null;
+      const gradLine = !!ownGrad?.fillColor && ownGrad.fillColor.toLowerCase() === this.color(kid(spPr, 'ln', 'solidFill'))?.toLowerCase();
       const seen = !(ownTags[TAG.shape] && !kid(spPr, 'solidFill')) && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !isOn(kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') ?? null) && fillClear(kid(spPr, 'ln')) > 0 ? this.look(sp, spPr) : null;
-      const seeLine = !!seen?.fill && seen.fill.toLowerCase() === seen.line?.toLowerCase();
+      const seeLine = gradLine || !!seen?.fill && seen.fill.toLowerCase() === seen.line?.toLowerCase();
       const fancy = seeLine || fancyFill(spPr) && !(ownTags[TAG.shape] && !kid(spPr, 'blipFill') && !kid(spPr, 'sp3d', 'bevelT') && kids(kid(spPr, 'effectLst')).every((k) => k.localName === 'outerShdw'));
       // (in a design, not a text box, a table's title or footnotes, or a box of ours saved here, which
       // are read as what they are below: #702)
@@ -3935,6 +3946,8 @@ class Reader {
       this.fillLeft -= missing;
     }
     const rows: TableCell[][] = [];
+    // each cell's alignment as the file writes it out, where it does
+    const said: (Justify | undefined)[][] = [];
     const borders: Borders[][] = [];
     let lines = false;
     let color: string | undefined;
@@ -3946,7 +3959,7 @@ class Reader {
       lines = true;
       color ??= this.color(fill) ?? undefined;
       // (1 point where the line says no width, as before)
-      return fromEmuOr(e.getAttribute('w') ?? 12700, 1);
+      return fromEmuOr(e.getAttribute('w')?.trim() || 12700, 1);
     };
     // (places covered by a joined cell)
     const covered = new Set<string>();
@@ -3986,6 +3999,7 @@ class Reader {
         row.push(cell);
       }
       rows.push(row);
+      said.push(row.map((x, c) => (x.align && !covered.has(`${rows.length - 1},${c}`) && kid(tcs[c] ?? null, 'txBody', 'p', 'pPr')?.hasAttribute('algn') ? x.align : undefined)));
       borders.push(bs);
     }
     if (!rows.length) return;
@@ -4098,13 +4112,32 @@ class Reader {
       const sound = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 10_000;
       return fig && !c.fig && sound(fig.w) && sound(fig.h) ? { ...c, fig: { w: fig.w, h: fig.h } } : c;
     })) });
+    // a table changed in PowerPoint: a column with no words keeps the alignment saved for it, and a cell in it the one saved for it
+    // unless PowerPoint wrote another (the cells read tell a column's alignment by those with words)
+    const usual = (c: number): Justify => (c === 0 ? 'left' : 'center');
+    const alignSaved = (tb: TableData): TableData => {
+      const was = saved!.table, before = (c: number): Justify => (Array.isArray(was.align) ? was.align[c] : undefined) ?? usual(c);
+      const align = Array.from({ length: m }, (_, c) => (worded[c] ? tb.align?.[c] ?? usual(c) : before(c)));
+      const rows = tb.rows.map((row, r) => row.map((cell, c) => {
+        if (worded[c]) return cell;
+        const { align: _a, ...x } = cell, had = was.rows[r]?.[c]?.align ?? before(c), now = said[r]?.[c] ?? had;
+        return now === before(c) ? x : { ...x, align: now };
+      }));
+      const { align: _, ...rest } = tb;
+      return { ...rest, rows, ...(align.some((a, c) => a !== usual(c)) ? { align } : {}) };
+    };
+    // one whose text is as saved: only the alignments PowerPoint wrote others for (the text's print leaves out empty cells, and older files have none)
+    const alignNow = (tb: TableData): TableData => ({ ...tb, rows: tb.rows.map((row, r) => row.map((cell, c) => {
+      const now = said[r]?.[c];
+      return now && cell && now !== (cell.paras?.[0]?.align ?? cell.align ?? (Array.isArray(tb.align) ? tb.align[c] : undefined) ?? usual(c)) ? { ...cell, align: now } : cell;
+    })) });
     const withRows = (tb: TableData): TableData => {
       const rowH = resized(tb.rowH);
       const { rowH: _, ...rest } = tb;
       return rowH ? { ...rest, rowH } : rest;
     };
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m && (lookNow !== savedTableLook(saved.table) || (typeof saved.pf === 'string' && saved.pf !== printNow.frame))) {
-      this.tables.push({ key: String(saved.key), table: withFigs(withRows({ ...read, ...(saved.table.rowH ? { rowH: saved.table.rowH } : {}) })), frame, color, ...lineOwn, ...shown });
+      this.tables.push({ key: String(saved.key), table: withFigs(withRows({ ...alignSaved(read), ...(saved.table.rowH ? { rowH: saved.table.rowH } : {}) })), frame, color, ...lineOwn, ...shown });
       return;
     }
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m) {
@@ -4133,21 +4166,11 @@ class Reader {
         const runs = this.relink(c.runs, tc, this.plain(tc));
         return runs === c.runs ? c : { ...c, runs };
       })) : rows.map((row) => row.map((c) => ({ ...c, runs: c.runs.map((r) => { if (r.size !== (saved!.table.size ?? undefined)) return r; const { size: _, ...rest } = r; return rest; }) })));
-      const { title: _t, notes: _n, ...rest } = saved.table, wasAlign = rest.align;
-      const table: TableData = { ...rest, cols: widths, rows: own };
-      // (changed in PowerPoint: its columns' alignment, which the cells read say only where they differ from it; a column
-      // with no words keeps the one saved)
-      if (!same) {
-        const usual = (c: number): Justify => (c === 0 ? 'left' : 'center');
-        const before = (c: number): Justify => (Array.isArray(wasAlign) ? wasAlign[c] : undefined) ?? usual(c);
-        const align = Array.from({ length: m }, (_, c) => (worded[c] ? colAlign?.[c] ?? usual(c) : before(c)));
-        if (align.some((a, c) => a !== usual(c))) table.align = align; else delete table.align;
-        table.rows = table.rows.map((row, r) => row.map((cell, c) => {
-          if (worded[c]) return cell;
-          const { align: _a, ...x } = cell, was = saved!.table.rows[r]?.[c]?.align;
-          return was ? { ...x, align: was } : x;
-        }));
-      }
+      const { title: _t, notes: _n, ...rest } = saved.table;
+      let table: TableData = { ...rest, cols: widths, rows: own };
+      // (changed in PowerPoint: its columns' alignment, which the cells read say only where they differ from it)
+      if (!same) table = alignSaved({ ...table, align: colAlign ?? undefined });
+      else table = alignNow(table);
       // text changed in PowerPoint carries the style's colours written out on it
       this.tables.push({ key: String(saved.key), table: withRows(same ? table : withFigs(unstyle(table, textColor, oldBlack))), frame, color, ...lineOwn, ...shown });
       return;
@@ -4176,8 +4199,10 @@ class Reader {
    * ("row,column") that show none of the style's fill.
    */
   private bakeStyle(t: TableData, id: string, on: Record<string, boolean>, filled: ReadonlySet<string>): { table: TableData; line?: string } {
-    const def = kids(this.r.xml(this.r.relOfType(this.r.relOfType('', REL.officeDocument) ?? '', REL.tableStyles) ?? '')?.documentElement ?? null, 'tblStyle')
-      .find((e) => e.getAttribute('styleId') === id);
+    // (a table styles part that can't be read, damaged or nested too deep, costs the table its style, not the table)
+    let styles: Element | null = null;
+    try { styles = this.r.xml(this.r.relOfType(this.r.relOfType('', REL.officeDocument) ?? '', REL.tableStyles) ?? '')?.documentElement ?? null; } catch (e) { if (!(e instanceof PartRefused)) throw e; }
+    const def = kids(styles, 'tblStyle').find((e) => e.getAttribute('styleId') === id);
     if (!def) {
       this.warnings.add('A table\'s PowerPoint style wasn\'t in the file, so its colors were left out (choose a style in the Style panel).');
       return { table: t };
@@ -4550,6 +4575,9 @@ class Reader {
     const c: Omit<Caption, 'id'> & { id?: number } = { ...saved.c };
     delete c.id;
     const high = c.boxH, wide = c.wrap;
+    // set not to wrap in PowerPoint: as wide as its box, or as its text where that is wider
+    const loose = this.unwrapped(c, sp, box);
+    if (loose && saved.at?.length === 4 && saved.o?.length === 2) saved.o[0] = loose.x - box.x1;
     // (its name and Hide as PowerPoint now has them: unhidden or renamed there stays so)
     paneNow(c, sp);
     this.savedCaptions.add(c);
@@ -4565,7 +4593,8 @@ class Reader {
       if (rot) c.rot = rot; else delete c.rot;
       const nw = box.x2 - box.x1, nh = box.y2 - box.y1;
       // (a kept frame's text is narrower than the frame by its insets: widened by as much as the frame)
-      if (c.wrap !== undefined && Math.abs(nw - w) > 0.5) c.wrap = c.pbox || c.inBox ? Math.max(1, c.wrap + nw - w) : nw;
+      if (loose) c.wrap = loose.wrap;
+      else if (c.wrap !== undefined && Math.abs(nw - w) > 0.5) c.wrap = c.pbox || c.inBox ? Math.max(1, c.wrap + nw - w) : nw;
       if ((c.ph || c.fit) && Math.abs(nh - h) > 0.5) c.boxH = (c.pbox || c.inBox) && c.boxH !== undefined ? c.boxH + nh - h : nh;
       // (text in the middle or at the bottom of a box made taller or shorter there, or narrower or wider, whose lines are then others)
       if (c.inBox && (c.boxH !== high || c.wrap !== wide)) return this.reAnchored(c, ph);
@@ -4578,6 +4607,17 @@ class Reader {
       if ((c.ph || c.fit) && Math.abs(nh - h) > 0.5) c.boxH = nh;
     }
     return c;
+  }
+
+  /** How wide a text saved here is, and where it starts in `box`, when its box in PowerPoint doesn't wrap it (Format Shape ▸ Wrap text in shape); null when it does. */
+  private unwrapped(c: Omit<Caption, 'id'>, sp: Element, box: Rect): { wrap: number; x: number } | null {
+    const bodyPr = kid(sp, 'txBody', 'bodyPr');
+    if (bodyPr?.getAttribute('wrap') !== 'none' || c.wrap === undefined || c.ph || c.dir || c.cols || !Array.isArray(c.runs)) return null;
+    // (a margin not given is 0.1 inch: ECMA-376 Part 1, 21.1.2.1.1 bodyPr)
+    const l = fromEmuOr(bodyPr.getAttribute('lIns') ?? 91440, 7.2), r = fromEmuOr(bodyPr.getAttribute('rIns') ?? 91440, 7.2);
+    const w = Math.max(1, box.x2 - box.x1 - l - r);
+    const wrap = Math.max(w, layoutText({ ...c, wrap: undefined, single: PPT_SINGLE }, this.masterOut.drawing.captionSize, arialMeasure).boxWidth);
+    return { wrap, x: box.x1 + l - (wrap - w) * (OUT_LEFT[c.justify] ?? 0) };
   }
 
   /** Text saved here put in its box again, the box resized in PowerPoint since. */
@@ -4616,7 +4656,12 @@ class Reader {
     const themed = kids(kid(this.themeFills, 'lnStyleLst'), 'ln')[Number(kid(style, 'lnRef')?.getAttribute('idx') ?? 0) - 1] ?? null;
     let line: string | null = null, lineClear = 0;
     if (kid(ln, 'solidFill')) { line = this.color(kid(ln, 'solidFill')); lineClear = fillClear(ln); }
-    else if (!kid(ln, 'noFill')) {
+    else if (kid(ln, 'gradFill')) {
+      // (an outline here has one color: a gradient's last, as a shaded fill's, no more see-through than its least see-through stop)
+      line = this.color(kids(kid(ln, 'gradFill', 'gsLst'), 'gs').at(-1) ?? null);
+      lineClear = gradClear(ln);
+      if (line) this.warnings.add(LINE_GRADIENT_WARNING);
+    } else if (!kid(ln, 'noFill')) {
       const ref = kid(style, 'lnRef');
       if (ref && ref.getAttribute('idx') !== '0') { line = this.color(ref); lineClear = clearOf(clrOf(ref)) || fillClear(themed); }
     }
@@ -4820,7 +4865,11 @@ class Reader {
         }
         const rPr = mathTex !== null ? k.getElementsByTagNameNS(NS.a, 'rPr')[0] ?? null : kid(k, 'rPr');
         const get = (a: string) => inherit(rPr, chain, lvl, (e) => e.getAttribute(a), true);
-        const r: TextRun = { text: mathTex !== null ? mathText(mathTex) : runText(k) };
+        // (its font: its own, or its list style's, its shape style's, its layout's or its master's)
+        const styleFont = fontRef?.getAttribute('idx') === 'major' ? '+mj-lt' : fontRef?.getAttribute('idx') === 'minor' ? '+mn-lt' : null;
+        const faceOf = (own: Element | null) => inheritEl(own, ownChain, lvl, ['latin'], true)?.getAttribute('typeface') ?? styleFont ?? inheritEl(null, chain.slice(ownChain.length), lvl, ['latin'], true)?.getAttribute('typeface') ?? null;
+        const symbol = mathTex === null && isSymbolFont(faceOf(rPr) ?? undefined);
+        const r: TextRun = { text: mathTex !== null ? mathText(mathTex) : runText(k, symbol) };
         // a slide number or date field stays one (PowerPoint fills it in again)
         const ftype = k.localName === 'fld' ? k.getAttribute('type') ?? '' : '';
         if (/^(slidenum|datetime\d*)$/.test(ftype)) r.field = ftype;
@@ -4872,8 +4921,9 @@ class Reader {
           }
           if (kid(rPr, 'effectLst')?.querySelector('outerShdw')) r.shadow = true;
         }
-        const styleFont = fontRef?.getAttribute('idx') === 'major' ? '+mj-lt' : fontRef?.getAttribute('idx') === 'minor' ? '+mn-lt' : null;
-        r.font = this.font(inheritEl(mathTex === null && inSymbolFont(rPr) ? null : rPr, ownChain, lvl, ['latin'], true)?.getAttribute('typeface') ?? styleFont ?? inheritEl(null, chain.slice(ownChain.length), lvl, ['latin'], true)?.getAttribute('typeface') ?? null, title);
+        // (the signs of the Symbol font are read as the characters they are, in the font around them: the theme's where that is Symbol too)
+        const face = faceOf(symbol ? null : rPr);
+        r.font = this.font(symbol && isSymbolFont(face ?? undefined) ? null : face, title);
         const link = this.hlinkOf(kid(rPr, 'hlinkClick'));
         if (link) {
           r.link = link;
@@ -4946,7 +4996,11 @@ class Reader {
     if (!wrapNone || ph) c.wrap = Math.max(1, w);
     else {
       const natural = layoutText({ ...full, single: PPT_SINGLE }, sizeFor, arialMeasure).boxWidth;
-      if (justify !== 'left' || natural > w) c.wrap = Math.max(w, natural);
+      if (justify !== 'left' || natural > w) {
+        c.wrap = Math.max(w, natural);
+        // (wider than its box, it runs out of it as it is aligned: both ways in the middle, to the left from the right)
+        c.x -= (c.wrap - w) * OUT_LEFT[justify];
+      }
     }
     const numCol = Number(bp('numCol') ?? 1);
     if (numCol > 1 && c.wrap !== undefined) {

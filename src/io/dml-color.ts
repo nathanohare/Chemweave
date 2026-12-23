@@ -102,6 +102,16 @@ export function hslHex(hue: number, sat: number, lum: number): string {
   return hexOf(fromHsl(clamp(hue / 21600000), clamp(sat), clamp(lum)));
 }
 
+/**
+ * The color of an a:scrgbClr or a:hslClr as "RRGGBB" (ECMA-376 Part 1, 20.1.2.3.30 and 20.1.2.3.13); null for another element. A part
+ * that is no number is taken as the middle (a full saturation), not as none, which could make a damaged color black.
+ */
+export function partsColorHex(c: Pick<Element, 'localName' | 'getAttribute'>): string | null {
+  const part = (k: string, dflt = 0.5) => dmlFraction(c.getAttribute(k), dflt);
+  if (c.localName === 'scrgbClr') return linearHex(part('r'), part('g'), part('b'));
+  return c.localName === 'hslClr' ? hslHex(dmlDegrees(c.getAttribute('hue')) * 60000, part('sat', 1), part('lum')) : null;
+}
+
 /** A colour ("RRGGBB") with the changes in `mods` (the colour element's children) applied, as "#rrggbb". */
 export function applyColorMods(hex: string, mods: Iterable<Pick<Element, 'localName' | 'getAttribute'>>): string {
   const n = parseInt(hex.padStart(6, '0').slice(-6), 16);

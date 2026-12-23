@@ -2103,12 +2103,13 @@ class Writer {
     try {
       pic = this.uprightFills.get(f.src) ?? fromDataUrl(f.src);
     } catch {
+      this.pictureLost();
       return null;
     }
     // (any picture PowerPoint shows as a fill: a BMP, TIFF, EMF or WMF too; an SVG as PowerPoint
     // writes one: a PNG of it, with the SVG in the blip's extension list)
     const ext = mediaExt(pic);
-    if (!ext) return null;
+    if (!ext) { this.pictureLost(); return null; }
     let id: string, svg = '';
     if (ext === 'svg') {
       const png = this.svgFills.get(f.src);
