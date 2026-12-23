@@ -19,7 +19,7 @@ import { DEFAULT_TYPING } from './text/typing';
 import { DEFAULT_AUTO_CHEM_RULES, DEFAULT_CHEM_CHECK_RULES, ISSUE_KINDS, type AutoChemRules, type ChemCheckRules } from './text/chemtext';
 import { ModeColours, DEFAULT_MODE_COLOURS, parseModeColours } from './ui/mode-colours';
 import { parseOwnTemplates, type Template } from './chem/templates';
-import { parsePalettes, type Palette } from './palettes';
+import { palettesCut, parsePalettes, type Palette } from './palettes';
 import { parseFavorites, type FormatFavorite } from './favorites';
 import { defaultToolboxes, parseToolboxes, type ToolboxState } from './ui/toolboxes';
 import { parseRibbons, type RibbonsPrefs } from './ui/ribbon-custom';
@@ -606,7 +606,7 @@ export function exportText(s: Settings, date = new Date()): string {
  * use now: what the file leaves out stays as it is, and so does what belongs to this computer.
  * A file saved from the Hotkeys window changes the keys only. Null when the file is neither.
  */
-export function importSettings(text: string, now: Settings): { settings: Settings; only?: 'hotkeys' } | null {
+export function importSettings(text: string, now: Settings): { settings: Settings; only?: 'hotkeys'; /** What of the file there was no room for, as a sentence. */ cut?: string } | null {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return null; }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -626,7 +626,8 @@ export function importSettings(text: string, now: Settings): { settings: Setting
   const kept: AiPrefs = { ...now.ai };
   delete kept.assistantLook;
   merged.ai = fileAi ? { ...kept, ...(fileAi.assistantLook ? { assistantLook: fileAi.assistantLook } : {}) } : now.ai;
-  return { settings: parseSettings(JSON.stringify(merged)) };
+  const cut = palettesCut(r.palettes);
+  return { settings: parseSettings(JSON.stringify(merged)), ...(cut ? { cut } : {}) };
 }
 
 /** The settings couldn't be read this time: saving would write over them, so it doesn't. */
