@@ -314,6 +314,8 @@ function drawingGroups(doc: Doc, sel: Selection, split: ReadonlySet<number>, on:
       held.set(key, (held.get(key) ?? 0) + 1);
     }
   }
+  // (one thing that is a group by itself has no pieces to tell of)
+  if (things === 1) for (const e of out.values()) if (!split.has(e.p[0])) { delete e.apart; delete e.on; }
   if (members) for (const [key, e] of out) if (held.get(key) === things) {
     e.all = 1;
     if (lone.has(e.p[0])) e.lone = 1;

@@ -132,6 +132,26 @@ describe('a group with a structure saved in one picture with something outside t
   });
 });
 
+describe('a single atom left as a group', () => {
+  it('is still one after saving and opening again', async () => {
+    expect(groups(docOf(readPptx(await saved((d) => { d.addAtom(100, 130, 8, g); d.addShape(box(600)); }))))).toEqual({ none: 's', in: ['Mine:a'] });
+  });
+});
+
+describe('a diagram in a group with one of its shapes in another', () => {
+  it('leaves that shape in its own', async () => {
+    const got = readPptx(await saved((d) => {
+      putDiagram(d, POINTS, newDiagram('cycle', 'A\nB\nC'), { x: 50, y: 200 });
+      const all = [...d.shapes.values()], frame = all.find((s) => s.diagram)!, inner = all.find((s) => !s.diagram)!;
+      d.updateShape(frame.id, g);
+      d.updateShape(inner.id, { grp: 2, grpName: 'Inner' });
+      d.addShape(box(600, g));
+      d.addShape(box(800, { grp: 2, grpName: 'Inner' }));
+    }));
+    expect(groups(docOf(got)).in).toEqual(['Inner:ss', 'Mine:drrrsss']);
+  });
+});
+
 describe('a group taken apart in PowerPoint', () => {
   it('is no group here either, though its shapes\' own notes say it', async () => {
     const b = await saved((d) => { d.addShape(box(100, g)); d.addShape(box(300, g)); d.addCaption({ x: 100, y: 300, runs: [{ text: 'Text' }], justify: 'left', ...g } as Omit<Caption, 'id'>); });
@@ -301,6 +321,15 @@ describe('a chart series colored by hue, parts or name', () => {
       for (const red of ['srgbClr val="FF0000"', 'hslClr hue="0" sat="100000" lum="50000"']) expect(chart(kind, `<a:solidFill><a:${red}><a:lumMod val="50000"/></a:${red.split(' ')[0]}></a:solidFill>`), red).toBe('#800000');
       expect(chart(kind, '<a:solidFill><a:schemeClr val="accent2"/></a:solidFill>'), kind).toBeUndefined();
     }
+  });
+});
+
+describe('a chart marker with a gradient fill and a plain border', () => {
+  it('gives its series the fill\'s color, not the border\'s', () => {
+    const C = 'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"';
+    const marker = '<c:marker><c:spPr><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="CC0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFCCCC"/></a:gs></a:gsLst></a:gradFill><a:ln><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln></c:spPr></c:marker>';
+    const x = `<c:chartSpace ${C}><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:order val="0"/>${marker}<c:val><c:numRef><c:f>Sheet1!$B$1:$B$3</c:f></c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:lineChart><c:catAx><c:axId val="1"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:crossAx val="1"/></c:valAx></c:plotArea></c:chart></c:chartSpace>`;
+    expect(readChartXml(new DOMParser().parseFromString(x, 'application/xml'), { row: 0, col: 0, dx: 0, dy: 0 }, 300, 200, 1)!.chart.series[0].color).toBe('#cc0000');
   });
 });
 

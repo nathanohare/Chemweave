@@ -2629,8 +2629,10 @@ class Reader {
       return;
     }
     const set = piece ? { grp: was.g, ...(was.name ? { grpName: was.name } : {}) } : { grp: undefined, grpPath: undefined, grpName: undefined };
-    for (const id of [made.id, ...shapes]) { doc.updateShape(id, set); if (piece) noteApart(doc, id, piece); }
-    for (const id of arrows) { doc.updateArrow(id, set); if (piece) noteApart(doc, id, piece); }
+    // (not one of its shapes that is in a group of its own)
+    const own = (x: { grp?: number } | undefined) => x?.grp !== undefined && x.grp !== was.g;
+    for (const id of [made.id, ...shapes]) if (!own(doc.shapes.get(id))) { doc.updateShape(id, set); if (piece) noteApart(doc, id, piece); }
+    for (const id of arrows) if (!own(doc.arrows.get(id))) { doc.updateArrow(id, set); if (piece) noteApart(doc, id, piece); }
   }
 
   /** Tables, charts, and objects from other programs (ChemDraw) in PowerPoint. */
