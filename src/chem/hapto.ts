@@ -73,12 +73,11 @@ function area2(pts: Vec[]): number {
  */
 export const PICK_MAX_RING = 9;
 
-/** The smallest ring drawn round a point (its atoms in order), or null. */
-export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean): number[] | null {
-  const L = doc.style.bondLength || 14.4;
+/** The smallest ring drawn round a point (its atoms in order), or null: one with an atom within `reach` of it. */
+export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean, reach = 2.2 * (doc.style.bondLength || 14.4)): number[] | null {
   let best: number[] | null = null, bestArea = Infinity;
   const seen = new Set<number>();
-  for (const a of doc.atomsNear(p, 2.2 * L)) {
+  for (const a of doc.atomsNear(p, reach)) {
     if (a.multi) continue;
     for (const bid of doc.adj.get(a.id) ?? []) {
       if (seen.has(bid)) continue;
