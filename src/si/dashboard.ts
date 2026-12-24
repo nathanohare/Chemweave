@@ -41,7 +41,7 @@ const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.
 /** Plain names of the checks (checks.ts), in the order they are listed. */
 export const CHECK_LABELS: Record<string, string> = {
   id: 'Compound IDs', structure: 'Generic atoms in structures', hrms: 'HRMS', c13: '¹³C signal count',
-  h1: '¹H integration', impurity: 'Solvent or impurity peaks', coupling: 'Large J values', nmr_heading: 'NMR report headings', rotation: 'Rotation wavelengths',
+  h1: '¹H integration', impurity: 'Solvent or impurity peaks', coupling: 'Large J values', nmr_heading: 'NMR report headings', nmr_digits: 'Shifts with too many digits', rotation: 'Rotation wavelengths',
   yield: 'Yield vs mass', spectra: 'Spectra vs NMR reports', frequency: 'NMR frequencies',
   heteroatom: 'Missing heteroatom NMR', gp: 'General procedures', mention: 'Deleted mentions',
   citation: 'Missing references', reference: 'References that can’t be printed as typed', label: 'Duplicate labels',

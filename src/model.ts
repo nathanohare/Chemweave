@@ -1544,7 +1544,7 @@ export interface PiTag {
   level: number;
   /** Its coefficient on this atom. */
   c: number;
-  /** The lobes face the viewer: drawn at their full length whatever the angle they are seen at, and up the page on a flat drawing. */
+  /** The lobes face the viewer: drawn at their full length whatever the angle they are seen at, and on a flat drawing up the page, or across a bond or chain that runs up it. */
   side?: boolean;
   /** Every lobe the same size, whatever its coefficient. */
   equal?: boolean;
