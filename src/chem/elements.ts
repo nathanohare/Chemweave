@@ -385,12 +385,13 @@ function phosphineBracketed(label: string): string {
 const spelled = new Map<string, string>();
 /** Equivalent spellings of coordination formulas for the chemistry reader. Keep the drawn text. */
 export function metalFormula(label: string): string {
-  // (asked several times for every label each time a drawing is read: kept)
+  // (asked several times for every label each time a drawing is read: kept, of the very long ones only the last)
   let t = spelled.get(label);
   if (t === undefined) {
     t = spellMetal(label);
     if (spelled.size >= 5000) spelled.clear();
-    if (label.length <= 200) spelled.set(label, t);
+    if (label.length > 200) { for (const long of spelled.keys()) if (long.length > 200) { spelled.delete(long); break; } }
+    spelled.set(label, t);
   }
   return t;
 }
