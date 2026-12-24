@@ -4,6 +4,7 @@
 // another SI text box keeps its mentions and citations (@2b, [3]) as the links they are.
 
 import { CITE, MENTION, STRUCT } from '../si/markup';
+import { NOT_TEXT } from '../text/html';
 
 const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -17,8 +18,6 @@ const BLOCKS = new Set(['P', 'DIV', 'LI', 'TR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H
 const CELLS = new Set(['TD', 'TH']);
 /** Elements that start on a line of their own (or a cell of their own): white space beside one is only the markup's. */
 const APART = new Set([...BLOCKS, ...CELLS, 'UL', 'OL', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'BR', 'HR', 'BLOCKQUOTE', 'PRE']);
-/** Elements whose text is never pasted: styles, scripts, the page's head and title, a phonetic guide's small text (rt, rp), and an SVG's description, metadata and definitions. */
-const NOT_TEXT = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'RT', 'RP', 'DESC', 'METADATA', 'DEFS']);
 
 /** What pasted HTML holds, in order: words in a look, line breaks, cell breaks, and SI links. */
 type Piece = { k: 'text'; s: string; look: Look } | { k: 'br' } | { k: 'tab'; cell?: true } | { k: 'ref'; ref: string; cls: string; label: string; look: Look };
