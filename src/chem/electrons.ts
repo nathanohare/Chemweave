@@ -413,6 +413,8 @@ const SPELLED_ANIONS: Record<string, number> = Object.assign(Object.create(null)
   // HCO3⁻ one X, hydrogen phosphate HPO4²⁻ two, dihydrogen phosphate H2PO4⁻ one, not a hydride
   // beside the anion; and triflate written out, OSO2CF3, CF3SO3⁻, one)
   HSO4: 1, SO4H: 1, HCO3: 1, CO3H: 1, HPO4: 2, PO4H: 2, H2PO4: 1, PO4H2: 1, OSO2CF3: 1,
+  // (a nitrite bonded by its O, nitrito: one X (Red Book, IR-9.2.3.3), not an oxide beside a nitrosyl)
+  ONO: 1,
 });
 
 /**
@@ -859,11 +861,12 @@ function sameHeavyAtoms(p: MiniGraph | null, q: MiniGraph): boolean {
   return !!p && list(p) === list(q);
 }
 
-/** Whether a kept group is a cyclopentadienide, one of its five ring carbons with the charge, whatever is on the ring. */
+/** Whether a kept group is a cyclopentadienide, one of its five ring carbons with the charge and two C=C or an aromatic ring, whatever is on the ring. */
 function ringAnion(g: MiniGraph): boolean {
   const on = g.atoms.map((): number[] => []);
   for (const b of g.bonds) if (g.atoms[b.a]?.z === 6 && g.atoms[b.b]?.z === 6) { on[b.a].push(b.b); on[b.b].push(b.a); }
-  const round = (at: number, path: number[]): boolean => (path.length === 5 ? on[at].includes(path[0]) : on[at].some((n) => !path.includes(n) && round(n, [...path, n])));
+  const flat = (ring: number[]): boolean => ring.every((i) => g.atoms[i].charge === -1 || g.bonds.some((b) => (b.a === i || b.b === i) && b.order >= 1.5 && b.order <= 2 && ring.includes(b.a) && ring.includes(b.b)));
+  const round = (at: number, path: number[]): boolean => (path.length === 5 ? on[at].includes(path[0]) && flat(path) : on[at].some((n) => !path.includes(n) && round(n, [...path, n])));
   return g.atoms.some((x, i) => x.z === 6 && x.charge === -1 && round(i, [i]));
 }
 
@@ -1188,7 +1191,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         // the metal with fewest X so far, and its lone pair, L, to the other, LX in all, as each of
         // its O gives one metal a bond; two bonds to one metal are its two O, LX; and one with a dative bond to another metal
         // has its X, and so its charge, on the metal of the plain bond)
-        if (!known.hapto && !known.l && known.x === 1 && toMetal.length >= 2 && plain.every((b) => b.order === 1)) { share1(a.label, 1, plain); continue; }
+        // (a bridging nitrosyl too, three electrons in all)
+        if (!known.hapto && (!known.l || a.label === 'NO') && known.x === 1 && toMetal.length >= 2 && plain.every((b) => b.order === 1)) { share1(a.label, 1, plain); continue; }
         for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0, ...(known.x === 1 && !known.l && keptAnions.get(id) && (!nameStandsForGroup(a) || !(LABEL_CLASS[a.label!] ?? ligandByAbbr(a.label!))) ? { setBy: 'L' } : {}) }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); credit(id, known.x); if (known.x) ownCounted.add(id); }
         continue;
       }
@@ -1542,7 +1546,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       notes.get(m)!.push(`The ligands as drawn give an oxidation state of ${signed(autoOxidation)}, more than the metal's ${group} electrons; ${signed(group)} is shown. Set the oxidation state or the ligand types by hand.`);
       autoOxidation = group;
     }
-    if (rows.get(m)!.some((r) => r.name === 'NO')) notes.get(m)!.push('NO is counted as linear, LX, giving three electrons. For a bent one, set its type to X. Counted as NO⁺ instead, the metal\'s oxidation state is two lower: set it by hand.');
+    if (rows.get(m)!.some((r) => r.name === 'NO' && r.l === 1 && r.x === 1)) notes.get(m)!.push('NO is counted as linear, LX, giving three electrons. For a bent one, set its type to X. Counted as NO⁺ instead, each NO makes the metal\'s oxidation state two lower.');
     const oxidation = settings.ox ?? autoOxidation;
     const dn = group - oxidation;
     const exp = expectedCount({ group, dn, l, x, z });

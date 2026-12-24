@@ -393,13 +393,24 @@ const COMPLEX_ION = /\bcalc[^[]{0,40}\[(?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{0,30}\(
 /** Whether a formula has an element that is no nonmetal, nor one an adduct adds (Na, K, Li). */
 const hasMetal = (f: string): boolean => (f.replace(/\[\d+/g, '').match(/[A-Z][a-z]?/g) ?? []).some((e) => !/^(?:H|D|C|N|O|F|P|S|Cl|Br|I|Si|B|Se|Te|As|Na|K|Li)$/.test(e));
 /**
+ * Whether the digit before the sign in "C10H20N22+" is the ion's charge, not a part of the last atom's count: the reading whose
+ * m/z is the calculated one printed after it, "C42H32+ 268.1247"; with none printed, the charge unless a count of 1 would be left.
+ */
+function chargeNotCount(ion: string, q: string, after: string): boolean {
+  const printed = /^[^A-Za-z\d]{0,6}(?:\(?(?:m\/z|calcd|requires)\)?[\s:=]{0,3})?(\d{2,4}\.\d{2,6})/.exec(after)?.[1];
+  const off = (formula: string): number => { try { return Math.abs(chem.infoFromCounts(chem.parseFormula(formula)).exact / Number(q) - Number(printed)); } catch { return Infinity; } };
+  const [charge, count] = printed ? [off(ion), off(ion + q)] : [Infinity, Infinity];
+  return Math.min(charge, count) < 0.1 ? charge < count : !/[A-Za-z]1$/.test(ion);
+}
+
+/**
  * The text after "calcd" with the charge of an ion's formula written one way, C10H16N2²+ (with a radical's dot after the
  * number), however it is printed: raised or on the line after brackets, with two signs or more, or an en dash for a minus.
  */
 function ionCharges(textIn: string, adduct: string): string {
   // (a charge on the line after an atom's count, C10H18N22+, is told from the count by the adduct's, [M]2+)
   const n = /([2-9])[+⁺\-−⁻–]\)?$/.exec(adduct.trim())?.[1] ?? /[²³⁴⁵⁶⁷⁸⁹](?=[⁺⁻])/.exec(adduct)?.[0].replace(/./, (d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d)));
-  const text = !n ? textIn : textIn.replace(/(\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{0,60}[A-Za-z]\d{1,3})([2-9])([+⁺\-−⁻–])(?![A-Za-z0-9+\-−⁺⁻])/g, (all, ion: string, q: string, sign: string) => (q !== n ? all : `${ion}${plainToSuper(q)}${/[+⁺]/.test(sign) ? '+' : '−'}`));
+  const text = !n ? textIn : textIn.replace(/(\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{0,60}[A-Za-z]\d{1,3})([2-9])([+⁺\-−⁻–])(?![A-Za-z0-9+\-−⁺⁻])/g, (all, ion: string, q: string, sign: string, at: number) => (q !== n || !chargeNotCount(ion, q, textIn.slice(at + all.length, at + all.length + 60)) ? all : `${ion}${plainToSuper(q)}${/[+⁺]/.test(sign) ? '+' : '−'}`));
   return text
     // (a raised range of citations, C10H16N2²–³, is no charge)
     .replace(/([A-Za-z0-9\])])[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[-–]\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?![+\-−–⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹])/g, '$1')

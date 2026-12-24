@@ -43,10 +43,11 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
       for (const piece of reagentPieces(name)) {
         // (what follows a phase is about that species: "H2 (g) at 1 atm" is hydrogen, not a pressure)
         const bare = withoutPhase(piece.name);
-        if (isCondition(bare) || isStepResult(piece.name)) { conditions.push(piece.name); continue; }
+        // ("2 Cl−" is two equivalents of chloride, and "2 K+" two of potassium, no temperature)
+        const counted = w.cap?.chem === false ? null : ionWithCount(bare);
+        if ((!counted && isCondition(bare)) || isStepResult(piece.name)) { conditions.push(piece.name); continue; }
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
-        // ("2 Cl−" is two equivalents of chloride)
-        const counted = w.cap?.chem === false ? null : ionWithCount(bare), sp = w.cap?.chem === false ? null : readSpecies(bare) ?? counted?.ion;
+        const sp = w.cap?.chem === false ? null : readSpecies(bare) ?? counted?.ion;
         if (!sp) { rows.push(row); continue; }
         if (counted && row.equiv === undefined) row.equiv = counted.n;
         if (sp.equivNote) row.equivNote = sp.equivNote;

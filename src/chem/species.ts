@@ -810,7 +810,8 @@ export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | nul
   const r = captionReading(doc, c, m);
   if (r.species || r.why !== 'arrow') return r.species;
   const text = chemText(c.runs).trim(), whole = readSpecies(text);
-  if (whole) return whole;
+  // ("2 Cl−": as many of the ion)
+  if (whole ?? countedIon(text)) return whole ?? countedIon(text);
   // (a phase and what follows it are left off one reagent alone: "NH3 (l) at reflux, NaBH4" names two, and
   // an amount, "HCl (g) in dioxane (2 equiv)", is one the Stoichiometry Table reads with its reagent)
   const [piece, next] = reagentPieces(text);
