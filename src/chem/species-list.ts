@@ -130,6 +130,7 @@ const IONS: SpeciesEntry[] = [
   // cations
   { names: ['NH4', 'H4N'], smiles: '[NH4+]', name: 'ammonium', kind: 'cation' },
   { names: ['H3O', 'OH3'], smiles: '[OH3+]', name: 'hydronium', kind: 'cation' },
+  { names: ['Ac'], smiles: 'C[C+]=O', name: 'acetyl cation (acetylium)', kind: 'cation', needsSign: true },
   { names: ['NMe4', 'Me4N'], smiles: 'C[N+](C)(C)C', name: 'tetramethylammonium', kind: 'cation' },
   { names: ['NEt4', 'Et4N'], smiles: 'CC[N+](CC)(CC)CC', name: 'tetraethylammonium', kind: 'cation' },
   { names: ['NBu4', 'Bu4N', 'nBu4N', 'n-Bu4N', 'N(nBu)4', 'TBA'], smiles: 'CCCC[N+](CCCC)(CCCC)CCCC', name: 'tetrabutylammonium', kind: 'cation' },
