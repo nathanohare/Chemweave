@@ -931,6 +931,10 @@ function axisWedge(doc: Doc, a: Atom): number | undefined {
   const axis = wedge && bonds.find((b) => b.order === 1 && !stereoSense(b)), far = axis && (axis.a1 === a.id ? axis.a2 : axis.a1);
   if (!far || doc.degree(far) !== 3 || ringsThroughBond(doc, axis.id).length) return undefined;
   const others = (doc.adj.get(far) ?? []).filter((bid) => bid !== axis.id).map((bid) => doc.bonds.get(bid)!);
+  // (or a nitrogen with its pair in a double bond beside it, an N-arylpyrrole's, a lactam's or an anilide's: flat too, as flatN in axial.ts has it)
+  const flat = (at: number) => (doc.adj.get(at) ?? []).some((bid) => { const o = doc.bonds.get(bid)!.order; return o === 2 || o === 1.5; });
+  const end = doc.atoms.get(far)!;
+  if (end.z === 7 && !end.charge && others.every((b) => b.order === 1) && others.some((b) => flat(b.a1 === far ? b.a2 : b.a1))) return wedge.id;
   return others.some((b) => b.order === 1.5 || b.order === 2) && others.every((b) => ringsThroughBond(doc, b.id).length) ? wedge.id : undefined;
 }
 

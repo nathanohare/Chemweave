@@ -147,7 +147,7 @@ import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMember
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
-import { BRACKETS_UNSETTLED, bracketsUnsettled, heldWith, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
+import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, refitBrackets, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
@@ -161,6 +161,7 @@ import {
   arrowPoints, bracketHalves, type BracketForm, bracketLip, paintedBox, unionRect,
   shapeOrder, portNear, shapePorts, isCurved, headBend, swapHalf, bezPoints,
   isElbow, turnsIn,
+  shapeCorners,
 } from '../objects';
 import { drawThings, type InkThing } from '../ai/ink-draw';
 import type { InkLine } from '../ai/ink-read';
@@ -453,6 +454,13 @@ function isAtomText(text: string): boolean {
   return (elementNumber(text) ?? 0) > 0 || labelGraph(text, 1) !== null;
 }
 
+/** Small Unicode digits and signs as they are on the line. */
+const plainScripts = (t: string): string => t.replace(/[₀-₉⁰¹²³⁴-⁹⁺⁻]/g, (c) => '01234567890123456789+-'[SMALL.indexOf(c)]);
+/** An element with its mass number raised before it, its hydrogens and its charge (¹³CH₃, ¹⁸O⁻): that number and the rest; null for any other text. */
+function massAndLabel(text: string): { mass: number; label: string } | null {
+  const m = /^([⁰¹²³⁴-⁹]{1,3})((?:[A-Z][a-z]?)(?:H[₂-₉2-9]?)?[⁺⁻+\-−]?)$/.exec(text.trim());
+  return m && { mass: Number(plainScripts(m[1])), label: plainScripts(m[2]) };
+}
 const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
 /**
  * A label pasted with small Unicode digits and signs (BH₄⁻, SO₄²⁻), as it is typed (BH4-, SO42-), where it reads as a formula so; any
@@ -463,8 +471,10 @@ function plainFormula(text: string): string {
   const t = text.trim();
   if (!/^[^⁰¹²³⁴-⁹⁺⁻₊₋]+(?:[⁰¹²³⁴-⁹]{0,2}[⁺⁻])?$/.test(t) || !/[₀-₉⁺⁻]/.test(t) || /^R\d?[⁰¹²³⁴-⁹⁺⁻]/.test(t)) return text;
   if (NICKNAMES[/^[A-Za-z]*/.exec(t)![0]] && /^[A-Za-z]+[⁰¹²³⁴-⁹]+[⁺⁻]$/.test(t)) return text;
-  const plain = t.replace(/[₀-₉⁰¹²³⁴-⁹⁺⁻]/g, (c) => '01234567890123456789+-'[SMALL.indexOf(c)]);
-  return labelGraph(plain) || labelGraph(plain, 1) ? plain : text;
+  const plain = plainScripts(t), g = labelGraph(plain) || labelGraph(plain, 1);
+  // (a number read as a count or another charge once it is typed on the line isn't what it says: N³⁻ is no azide, O¹⁸⁻ no chain of eighteen)
+  const said = /([⁰¹²³⁴-⁹]*)([⁺⁻])$/.exec(t), charge = said ? (said[2] === '⁺' ? 1 : -1) * (said[1] ? Number(plainScripts(said[1])) : 1) : 0;
+  return g && (!said?.[1] || g.atoms.reduce((n, a) => n + a.charge, 0) === charge) ? plain : text;
 }
 
 /** An S arrow drawn freely, its first bend to the side `side` (as addArrow counts it). */
@@ -7077,7 +7087,9 @@ export class Editor {
     for (const ar of doc.arrows.values()) if (!oleHidden(ar) && !held.arrows.has(ar.id) && arrowPoints(ar, 24, turnsIn(doc.shapes)).every((q) => inside(q.x, q.y))) this.sel.arrows.add(ar.id);
     // (a line of ink by its points: a loop drawn close round a slanted one leaves its box's corners out)
     const inkWithin = (s: Shape) => { const t = shapeTurn(s), m = shapeMid(s); return inkLine(s)!.pts.every((q) => { const o = t ? turnAbout(q, m, t) : q; return inside(o.x, o.y); }); };
-    for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && (isInk(s) ? inkWithin(s) : within(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s)))) this.sel.shapes.add(s.id);
+    // (a turned shape by the corners it shows)
+    const turnedWithin = (s: Shape) => shapeTurn(s) !== 0 && shapeCorners(s).every((q) => inside(q.x, q.y));
+    for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && (isInk(s) ? inkWithin(s) : within(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s)) || turnedWithin(s))) this.sel.shapes.add(s.id);
   }
 
   /**
@@ -9640,6 +9652,8 @@ export class Editor {
     const layoutOf = (t: NonNullable<Shape['table']>) => this.r.tableLayout(t), m = this.fullMeasure();
     const inTables = [...doc.shapes.values()].filter((sh) => sh.kind === 'table').map((sh) => ({ id: sh.id, cells: new Map([...tableCells(doc, sh, layoutOf)].filter(([, f]) => [...f].every((id) => s.atoms.has(id)))), extras: cellExtras(doc, sh, layoutOf, s.captions, s.arrows, m) }));
     const was = new Map([...s.atoms].flatMap((id) => { const a = doc.atoms.get(id); return a ? [[id, { x: a.x, y: a.y }] as const] : []; }));
+    // (repeat brackets made bigger can come to reach round an atom of a structure beside theirs)
+    const brackets = shapes.size > 0 && [...shapes].some((id) => doc.shapes.get(id)?.kind === 'bracket'), readings = brackets ? repeatReadings(doc) : new Map<number, string>(), held = brackets ? bracketedCopy(doc, s.atoms) : null;
     doc.edit('Scale', () => {
       for (const id of s.atoms) {
         const a = doc.atoms.get(id);
@@ -9679,6 +9693,7 @@ export class Editor {
         if (t) { const lay = layoutOf(t); doc.updateShape(id, { x2: p1.x + lay.width, y2: p1.y + lay.height }); }
       }
       for (const { id, cells, extras } of inTables) putInCells(doc, doc.shapes.get(id)!, cells, extras, was, at, m, layoutOf);
+      if (held) refitBrackets(doc, [held], readings);
     });
     if (!about) this.changed();
     return true;
@@ -10339,8 +10354,10 @@ export class Editor {
    * automatic (Cl, OH) stays written as typed instead, as one with a look of its own must.
    */
   applyLabel(id: number, text: string, asElement = false, keepText = false): void {
-    const was = this.doc.atoms.get(id);
-    text = plainFormula(text);
+    const was = this.doc.atoms.get(id), found = massAndLabel(text);
+    // (only a mass its element has)
+    const heavy = found && isotopeOk(elementNumber(/^[A-Z][a-z]?/.exec(found.label)![0]) ?? 0, found.mass) ? found : null;
+    text = plainFormula(heavy?.label ?? text);
     this.labelByRule(id, text, asElement);
     const now = this.doc.atoms.get(id);
     // (an attachment point labeled is that atom or group, a point no more, which would hide the label)
@@ -10358,6 +10375,7 @@ export class Editor {
     }
     const a = this.doc.atoms.get(id);
     if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
+    if (heavy) this.doc.updateAtom(id, { isotope: heavy.mass });
   }
 
   private labelByRule(id: number, text: string, asElement: boolean): void {
