@@ -363,7 +363,7 @@ const takesThreeIodides = (z: number, ligands: string[], x: number): boolean => 
  * A phosphine or an amine of tert-butyls or isopropyls alone in square brackets, whose first letters spell platinum or
  * nickel: [PtBu2Me], [PtBu2(Me)], [PtBu2Cl], [NiPr2Me]. With a charge, [PtBu2Cl]−, it may be the metal's.
  */
-const GROUP_IN_BRACKETS = /^\[(?:Pt-?Bu(?:\d?|(?:Me|Et|Ph|Cy|H)2|Bu3)|(?:Pt-?Bu|NiPr|NiBu)2\(?(?:Me|Et|[ni]?Pr|[ni]?Bu|Ph|Bn|Cy|CF3|Cl|H)\)?)\]$/;
+const GROUP_IN_BRACKETS = /^\[(?:Pt-?Bu(?:\d?|(?:Me|Et|Ph|Cy|H)2|Bu3)|(?:Pt-?Bu|NiPr|NiBu)(?:2\(?(?:Me|Et|(?:[ni]-?)?Pr|(?:[nits]-?)?Bu|Ph|Bn|Cy|CF3|Cl|H)\)?|\((?:Me|Et|Ph|Cy)\)2))\]$/;
 
 /** Cations that are no metal, each 1+, before a complex anion in square brackets: ammonium, tetraalkylammonium, phosphonium and an acid's H+ ((NH4)2[PtCl6], NBu4[PtCl4], H2[PtCl6]). */
 const ONIUM_BEFORE = /^(?:H([2-9]?)|(NH4|N\((?:n-?)?Bu\)4|N(?:Me|Et|Pr|n?Bu)4|(?:Me|Et|Pr|(?:n-?)?Bu)4N|\((?:n-?)?Bu\)4N|HNEt3|(?:Et|Me)3NH|(?:P|As)Ph4|Ph4(?:P|As)|PPN|[Pp]yH)|\((NH4|N\((?:n-?)?Bu\)4|N(?:Me|Et|Pr|n?Bu)4|(?:Me|Et|Pr|(?:n-?)?Bu)4N|\((?:n-?)?Bu\)4N|HNEt3|(?:Et|Me)3NH|(?:P|As)Ph4|Ph4(?:P|As)|PPN|[Pp]yH)\)([2-9]?)|\[(NH4|N\((?:n-?)?Bu\)4|N(?:Me|Et|Pr|n?Bu)4|(?:Me|Et|Pr|(?:n-?)?Bu)4N|\((?:n-?)?Bu\)4N|HNEt3|(?:Et|Me)3NH|(?:P|As)Ph4|Ph4(?:P|As)|PPN|[Pp]yH)\]([2-9]?)) ?(?=\[)/;
@@ -895,7 +895,7 @@ function keptAnion(a: Atom): number {
  */
 function countedMetal(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);
-  if (a?.label && !a.charge && sanitizeEcount(a.ecount)?.charge === undefined && GROUP_IN_BRACKETS.test(a.label.trim())) return false;
+  if (a?.label && !a.charge && sanitizeEcount(a.ecount)?.charge === undefined && GROUP_IN_BRACKETS.test(splitBeside(a.label.trim()).main)) return false;
   if (isMetalAtom(a)) return true;
   if (!a?.label?.includes('[') || a.group || a.multi || (doc.adj.get(id) ?? []).some((bid) => !outsideValence(doc.bonds.get(bid)!))) return false;
   const parts = metalLabelParts(a.label);

@@ -970,21 +970,24 @@ export function stepMembers(doc: Doc, roles: StepRoles, items: Item[], m: Measur
  * with a charge on each of two oxygens, as the same text in a text box reads. One of a single charge only when it is a
  * named inorganic ion (ClO4 −, NO3 −, PF6 −): the rest are read from their text. Null for any other label.
  */
-export function loneIon(label: string, charge: number): MiniGraph | null {
+export const loneIon = (label: string, charge: number): MiniGraph | null => loneIonSpecies(label, charge)?.graph ?? null;
+
+/** The ion loneIon reads, with a complex's `drawn` atoms and bonds too, its neutral ligands joined to the metal. */
+function loneIonSpecies(label: string, charge: number): Pick<Species, 'graph' | 'drawn'> | null {
   // (an en dash for the sign, SO42– or SO4––)
   if (!charge) label = label.trim().replace(/–/g, '-');
   const q = charge || labelCharge(label);
   if (!q || Math.abs(q) > 6 || (charge && labelCharge(label))) return null;
   const ion = readSpecies(charge ? label.trim() + (q > 0 ? '+' : '-').repeat(Math.abs(q)) : label, { fragments: true });
   // (a salt's ions, Fe2(C2O4)3 −, are read as they are)
-  if (ion && readMetalSalt(ion.body, q)) return ion.graph;
+  if (ion && readMetalSalt(ion.body, q)) return ion;
   // (a metal's complex is read from its text, with its ligands' bonds; one whose text without the charge has no reading, [Fe(CN)6] 3− or Fe(CN)₆ 4−, as typed with it)
   const complex = !!ion && ion.body.includes('(') && leadingMetal(ion.body) !== null;
   if (complex && labelGraph(label.trim(), 0)) return null;
   // (a halogen's oxo ion with no name listed, ClO3 −, and a metal's too)
   // (nor one with carbon whose text has no structure of its own, HC2O4 −)
   if (Math.abs(q) === 1 && !complex && ((ion?.graph.atoms.some((m) => m.z === 6) && !(ion.name && labelOverValent(ion.body, 0).length)) || !(ion?.name || /^(?:Cl|Br|I)O[2-4]$/.test(ion?.body ?? '') || ion && oxoMetalate(ion.body, q)))) return null;
-  return ion && !ion.expected && ion.charge === q && ion.graph.atoms.length > 1 && !ion.graph.atoms.some((m) => m.dummy) ? ion.graph : null;
+  return ion && !ion.expected && ion.charge === q && ion.graph.atoms.length > 1 && !ion.graph.atoms.some((m) => m.dummy) ? ion : null;
 }
 
 /** The charge of an ion as ionAsLabel reads it, its sign typed raised or with an en dash too (ionCharge reads the plain ones). */
@@ -1010,12 +1013,15 @@ export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope
   const ion = chargedDiatomic(a.label, 0, a.charge);
   if (ion || bonds || a.isotope || a.radical) return ion ?? null;
   const read = a.charge ? null : readSpecies(a.label, { fragments: true });
-  const g = a.charge ? loneIon(a.label, a.charge) : read && !read.expected && !read.drawn && read.kind !== 'radical' ? read.graph : null;
+  const typed = a.charge ? loneIonSpecies(a.label, a.charge) : null;
+  // (a complex with neutral ligands, [Co(NH3)6] with a 3+ beside it, has them joined to the metal by their lone pairs, as Co(NH3)6 has)
+  if (typed?.drawn && !typed.drawn.atoms.some((x) => x.dummy || x.z === 6)) return typed.drawn;
+  const g = typed ? typed.graph : read && !read.expected && !read.drawn && read.kind !== 'radical' ? read.graph : null;
   // (the ions of Fe2(C2O4)3, with a charge or none)
   const salt = splitCharge(a.label);
   if (g && salt && readMetalSalt(salt.body, a.charge || salt.charge)) return g;
   // (carbon in a listed ion that its text reads as something else or not at all, C2O42− or C6H5O73−, is drawn as that ion)
-  const listed = a.charge ? loneIon(a.label, a.charge) : read?.kind === 'anion' ? read.graph : null;
+  const listed = typed ? typed.graph : read?.kind === 'anion' ? read.graph : null;
   const carbon = !(listed && (netCharge(listed) < -1 || labelOverValent(a.label, 0, a.charge).length));
   return g && g.atoms.length > 1 && !g.atoms.some((x) => x.dummy || (x.z === 6 && carbon)) && !g.bonds.some((b) => b.order === 9) ? g : null;
 }

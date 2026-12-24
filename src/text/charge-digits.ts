@@ -74,8 +74,8 @@ function metalAlkyls(formula: string): number {
     let run = 0;
     alkyl.lastIndex = before.lastIndex;
     for (let m = alkyl.exec(f); m; m = alkyl.exec(f)) { before.lastIndex = alkyl.lastIndex; run += Number(m[1] || 1); }
-    // (not the Me2 of an Me2NH, an Me2S or an Me2PhP)
-    if (!/[NOPS\d]/.test(f[before.lastIndex] ?? '')) count += run;
+    // (not the Me2 of an Me2NH, an Me2S, an Me2PhP or an Me2AsMe)
+    if (!/^(?:[NOPS\d]|As)/.test(f.slice(before.lastIndex, before.lastIndex + 2))) count += run;
   }
   return count;
 }

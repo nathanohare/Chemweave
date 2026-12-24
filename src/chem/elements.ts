@@ -362,7 +362,7 @@ export function startsAsGroup(label: string): boolean {
  * the amine or phosphine. With more in the brackets, [NiBu2(PPh3)2], it is the metal, and so PtBu2Me is in
  * square ones of its own, [PtBu2Me]+.
  */
-export const BRACKETED_GROUP = /^(?:(?:N(?:iPr|iBu)(?:2?|2(?:Me|Et|Ph|Bn|Cy|H)|2\((?:Me|Et|Ph|Bn|Cy)\))|Pt-?Bu\d?)[+\-−]*[)\]]|(?:Pt-?Bu2(?:Me|Et|Ph|Cy|H|Cl|CF3|\((?:Me|Et|Ph|Cy|CF3)\))|Pt-?Bu(?:Me|Et|Ph|Cy|H)2)\))/;
+export const BRACKETED_GROUP = /^(?:(?:N(?:iPr|iBu)(?:2?|2(?:Me|Et|Ph|Bn|Cy|H)|2\((?:Me|Et|Ph|Bn|Cy)\))|Pt-?Bu\d?)[+\-−]*[)\]]|(?:(?:Pt-?Bu|N(?:iPr|iBu))2(?:Me|Et|(?:[ni]-?)?Pr|(?:[nits]-?)?Bu|Ph|Bn|Cy|CF3|Cl|H|\((?:Me|Et|(?:[ni]-?)?Pr|(?:[nits]-?)?Bu|Ph|Bn|Cy|CF3|Cl|H)\))|Pt-?Bu(?:Me|Et|Ph|Cy|H)2)\))/;
 
 /**
  * The metal written first in a label (past "[", "L" or "Ln"), as its atomic number, or null: a

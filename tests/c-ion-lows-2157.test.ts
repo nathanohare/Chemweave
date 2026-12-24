@@ -9,6 +9,7 @@ import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
 import { countElectrons } from '../src/chem/electrons';
+import { oneBondSmiles } from '../src/chem/expand';
 import { labelGraph } from '../src/chem/labels';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
@@ -56,6 +57,13 @@ describe('a metal complex typed with its charge, opened again from a ChemDraw XM
       ['Fe(CN)6 4-', CN6(-4)], ['Fe(CN)6^4-', CN6(-4)], ['Fe(CN)6^3-', CN6(-3)], ['Fe(CN)₆4-', CN6(-4)], ['[Fe(CN)6]3-', CN6(-3)], ['[Fe(CN)6]⁴⁻', CN6(-4)], ['[Au(CN)2]-', 'N#C[Au-]C#N'],
     ] as const) expect(reopened(text), text).toEqual({ smiles: canon(smiles), warnings: [] });
   });
+  it('has its ligands joined to the metal when it is drawn out, its charge beside the label', () => {
+    // (ammonia and water give the metal their lone pairs: Housecroft and Sharpe, chapter 7)
+    for (const [text, q, metal, ligand, n] of [['[Co(NH3)6]', 3, 'Co', '[NH3]', 6], ['[Fe(H2O)6]', 2, 'Fe', '[OH2]', 6], ['[Cu(NH3)4]', 2, 'Cu', '[NH3]', 4]] as const) {
+      const { doc, id } = label(text, q);
+      expect(canon(oneBondSmiles(doc, doc.atoms.get(id)!) ?? ''), text).toBe(canon(`[${metal}+${q}]${`(<-${ligand})`.repeat(n - 1)}<-${ligand}`));
+    }
+  });
   it('is read the same with its charge beside the label', () => {
     for (const [text, q] of [['[Co(NH3)6]', 3], ['[Fe(H2O)6]', 2], ['[Fe(CN)6]', -3]] as const) {
       const signs = `${Math.abs(q)}${q > 0 ? '+' : '-'}`;
@@ -67,7 +75,7 @@ describe('a metal complex typed with its charge, opened again from a ChemDraw XM
 describe('phosphines and amines whose letters spell platinum and nickel', () => {
   const counted = (text: string) => { const { doc, id } = label(text); return countElectrons(doc, id); };
   it('are no complexes, with an H before them, brackets round a group or another group on them', () => {
-    for (const text of ['H[PtBu2(Me)]', 'H[PtBu2Cl]', 'H[PtBu2(CF3)]', 'H[NiPr2Me]', '[PtBu2(Me)]', '[NiPr2Et]', '[NiBu2Et]', '[NiPr2Ph]', '[NiPr2(Et)]', '[PtBu2Cl]', '[NiPr2Cl]', '[PtBu2Me]']) expect(counted(text), text).toEqual([]);
+    for (const text of ['H[PtBu2(Me)]', 'H[PtBu2Cl]', 'H[PtBu2(CF3)]', 'H[NiPr2Me]', '[PtBu2(Me)]', '[NiPr2Et]', '[NiBu2Et]', '[NiPr2Ph]', '[NiPr2(Et)]', '[PtBu2Cl]', '[NiPr2Cl]', '[PtBu2Me]', '[PtBu2(i-Pr)]', '[PtBu2(n-Bu)]', '[PtBu(Me)2]', '[PtBu2(Me)]·H2O']) expect(counted(text), text).toEqual([]);
     // (a complex of nickel with two phosphines, and one of platinum with four alkyls, still are)
     for (const text of ['[NiBu2(PPh3)2]', '[PtBu2Me2]']) expect(counted(text).flatMap((c) => c.ligands).length, text).toBe(2);
     // (with a charge it may be the metal's, platinum(II) with three ligands and 14 electrons)
@@ -76,7 +84,9 @@ describe('phosphines and amines whose letters spell platinum and nickel', () => 
   it('are read as their nitrogen or phosphorus in round brackets', () => {
     // (N,N-diisopropylethylamine's nitrogen, and the phosphorus of di-tert-butylmethylphosphine on palladium)
     expect(labelGraph('(NiPr2Et)', 0)?.atoms[0].z).toBe(7);
-    for (const text of ['Pd(PtBu2(Me))2Cl2', 'Pd(PtBu2Cl)2Cl2', 'Pd(PtBu2(CF3))2Cl2']) expect(labelGraph(text, 0)?.atoms.filter((a) => a.z === 15 || a.z === 78).map((a) => a.z), text).toEqual([15, 15]);
+    for (const text of ['Pd(PtBu2(Me))2Cl2', 'Pd(PtBu2Cl)2Cl2', 'Pd(PtBu2(CF3))2Cl2', 'Pd(PtBu2(Cl))2Cl2', 'Pd(PtBu2(i-Pr))2Cl2', 'Pd(PtBu2Bn)2Cl2']) expect(labelGraph(text, 0)?.atoms.filter((a) => a.z === 15 || a.z === 78).map((a) => a.z), text).toEqual([15, 15]);
+    // (chlorodiisopropylamine on palladium)
+    expect(labelGraph('Pd(NiPr2Cl)2Cl2', 0)?.atoms.filter((a) => a.z === 7 || a.z === 28).map((a) => a.z)).toEqual([7, 7]);
   });
 });
 
@@ -97,6 +107,6 @@ describe('the charge after a complex with alkyls and aryls', () => {
   });
   it('stays as typed where the groups are on a ligand and the 2 may count a dimer', () => {
     // (dimethyl sulfoxide and triphenylphosphine oxide, two chlorides that can bridge)
-    for (const text of ['[PtCl2(S(O)Me2)]2-', '[PtCl2(P(O)Ph3)]2-', '[PtCl2(P(Ph)3)]2-', '[PtCl2(NHMe2)]2-', '[PtCl2Me2PhP]2-']) expect(raised(text), text).toBe('');
+    for (const text of ['[PtCl2(S(O)Me2)]2-', '[PtCl2(P(O)Ph3)]2-', '[PtCl2(P(Ph)3)]2-', '[PtCl2(NHMe2)]2-', '[PtCl2Me2PhP]2-', '[PtCl2Me2AsMe]2-']) expect(raised(text), text).toBe('');
   });
 });
