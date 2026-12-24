@@ -3844,6 +3844,53 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0): LabelRead
   return r;
 }
 
+/** A label's text as a group on one bond, or null where it can't be one, has too many bonds or needs hydrogens it doesn't write. */
+function groupWritten(text: string): MiniGraph | null {
+  const { g, over, written } = readLabel(text, 1, 0);
+  if (!g?.atoms.length || over.length) return null;
+  const short = [...written ?? []].some((i) => {
+    const a = g.atoms[i], used = valenceOfBonds(g.bonds.filter((b) => b.a === i || b.b === i).map((b) => b.order), a.z) + (i ? 0 : 1);
+    return !a.dummy && a.hCount === undefined && implicitHydrogens(a.z, used, a.charge) > 0;
+  });
+  return short ? null : g;
+}
+
+/**
+ * A whole molecule typed on its own with its acid, ester, amide, aldehyde or acyl halide first: HO2CPh or HOOCPh (benzoic
+ * acid), MeO2CPh, H2NOCPh, OHCPh and ClOCPh, as PhCO2H, PhCO2Me, PhCONH2, PhCHO and PhCOCl are read. Read atom by atom they
+ * would be a peroxide, O–O–C, or an alcohol, with hydrogens the text doesn't write. Null for any other label, and where
+ * the C has all its bonds or its hydrogens written: HOOCMe3 and HOOCH2Ph are hydroperoxides, OHCPh3 an alcohol.
+ */
+function acylFirst(label: string): MiniGraph | null {
+  const m = label.length <= 80 ? /^(?:(OH)|(.{1,40}?)(O2|OO|O))C(?![a-z0-9])(?!O(?![A-Za-z(])|\(=?O\)|H)(.{1,60})$/.exec(label) : null;
+  if (!m) return null;
+  const [, aldehyde, lead = '', oxygens, rest] = m;
+  // (a salt written so, NaO2CPh: the cation and the carboxylate)
+  const salt = oxygens !== 'O' && !aldehyde && ALKALI.has(lead);
+  let acyl: MiniGraph;
+  if (aldehyde) acyl = parseSmiles('C=O');
+  else if (salt) acyl = parseSmiles('C(=O)[O-]');
+  else if (oxygens !== 'O' && lead === 'H') acyl = parseSmiles('C(=O)O');
+  else {
+    const on = groupWritten(lead), first = on?.atoms[0];
+    // (an ester's carbon or silicon; an amide's N; an acyl halide's halogen)
+    if (!on || !first || first.dummy || !(oxygens === 'O' ? [7, 9, 17, 35, 53] : [6, 14]).includes(first.z)) return null;
+    acyl = bondedGraphs(parseSmiles(oxygens === 'O' ? 'C=O' : 'C(=O)O'), oxygens === 'O' ? 0 : 2, on);
+  }
+  const body = groupWritten(rest);
+  if (!body || body.atoms.some((a) => !a.dummy && isMetal(a.z))) return null;
+  const g = bondedGraphs(acyl, 0, body);
+  if (!salt) return g;
+  const cation: MiniGraph = { atoms: [{ z: elementNumber(lead)!, charge: 1, aromatic: false, dummy: false }], bonds: [] };
+  return { atoms: [...cation.atoms, ...g.atoms], bonds: g.bonds.map((b) => ({ ...b, a: b.a + 1, b: b.b + 1 })) };
+}
+
+/** Two graphs as one, atom `at` of the first joined to the first atom of the second. */
+function bondedGraphs(p: MiniGraph, at: number, q: MiniGraph): MiniGraph {
+  const n = p.atoms.length;
+  return { atoms: [...p.atoms, ...q.atoms].map((a) => ({ ...a })), bonds: [...p.bonds.map((b) => ({ ...b })), ...q.bonds.map((b) => ({ ...b, a: b.a + n, b: b.b + n })), { a: at, b: n, order: 1 }] };
+}
+
 function readLabel(label: string, ext: number, charge: number, mass = 0): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   if (!NICKNAMES[label]) label = metalFormula(label);
@@ -3862,7 +3909,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
   }
   let items: Item[] | null = null;
   let nick: string | null = NICKNAMES[label] ? label : null;
-  let ion: MiniGraph | undefined;
+  let ion: MiniGraph | undefined, acid: MiniGraph | null = null;
   // (a metal's oxide alone, Mn2O7 or Fe3O4: its atoms as they are, with no hydrogens; one not read is left so)
   const oxide = ext === 0 && !charge && !mass && !nick ? metalOxide(label) : undefined;
   if (oxide !== undefined) { r.g = oxide; return r; }
@@ -3872,6 +3919,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     // (none of them has a bond to give: joined to a structure it is shown flagged, as before)
     if (ext > 0) r.over = [{ atom: 0, z: r.g.atoms[0].z, used: ext + valenceOfBonds(r.g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), r.g.atoms[0].z), max: maxValence(r.g.atoms[0].z) ?? 0, h: 0 }];
   }
+  else if (!nick && ext === 0 && !charge && !mass && (acid = acylFirst(label))) r.g = acid;
   // (S4 2−, Hg2 2+ and the like typed on the line: the ion itself, not a chain that takes hydrogens)
   else if (!nick && !charge && (ion = typedChainIon(label, ext))) r.g = ion;
   else if (!nick && (isGenericLabel(label) || isElementList(label))) r.g = { atoms: [{ z: 0, charge: 0, aromatic: false, dummy: true }], bonds: [] };
