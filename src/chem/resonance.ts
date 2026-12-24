@@ -152,7 +152,7 @@ function labelElectrons(doc: Doc, a: Atom): { z: number; nb: number; sigma: numb
 }
 
 /** A label that hides a multiple bond (NO2, CO2Et, CN), which could join in if it were expanded. */
-function foldsPi(a: Atom): boolean {
+export function foldsPi(a: Atom): boolean {
   const g = a.label ? atomLabelGraph(a, 1) : null;
   return !!g && g.bonds.some((b) => (b.a === 0 || b.b === 0) && b.order !== 1);
 }

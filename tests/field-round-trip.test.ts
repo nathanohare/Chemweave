@@ -355,6 +355,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     fill2: { v: '#336699', with: { filled: true, fill: 'gradient', fillColor: '#ffd966' } },
     gradAngle: { v: 45, with: { filled: true, fill: 'gradient', fillColor: '#ffd966' } },
     gradRadial: { v: true, with: { filled: true, fill: 'gradient', fillColor: '#ffd966' } },
+    shadeSteps: { v: 5, with: { filled: true, fill: 'shaded', fillColor: '#3b6fb6' } },
     pattern: { v: 'crosshatch', with: { filled: true, fillColor: '#ffd966' } },
     patternColor: { v: '#336699', with: { filled: true, fillColor: '#ffd966', pattern: 'crosshatch' } },
     patternSize: { v: 6, with: { filled: true, fillColor: '#ffd966', pattern: 'crosshatch' } },
@@ -465,7 +466,14 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   StereoLabel: { typedOver: { v: { text: '(S)', fromFile: true } }, auto: { v: true, with: { manual: undefined } } },
   MadeLabel: { runs: { v: [{ text: 'OMe', bold: true }] } },
   MorphStep: { pairs: { v: (i) => [[i.a1, i.a3]] }, shifts: { v: (i) => [[i.a1, i.a2, i.a3]] }, slides: { v: (i) => [[[i.a1, i.a2], [i.a3, i.a2]]] } },
-  OrbitalTag: { colours: { v: ['#ff0000', '#0000ff'] } },
+  // (directions are unit vectors; the second axis means something only beside the first)
+  OrbitalTag: { style: { v: 'matte' }, face: { v: true }, colours: { v: ['#ff0000', '#0000ff'] }, up: { v: [0, -0.6, 0.8] }, right: { v: [1, 0, 0], with: { up: [0, -0.6, 0.8] } }, pi: { v: { level: 1, c: 0.5 } } },
+  // (nothing of a π system is kept without its energy level and the atom's coefficient)
+  PiTag: {
+    level: { v: 2, with: { c: 0.5 } }, c: { v: -0.3718, with: { level: 1 } }, side: { v: true, with: { level: 1, c: 0.5 } }, equal: { v: true, with: { level: 1, c: 0.5 } }, part: { v: true, with: { level: 1, c: 0.5 } }, off: { v: true, with: { level: 1, c: 0.5 } }, near: { v: true, with: { level: 1, c: 0.5 } }, scale: { v: [0.7, 1.2], with: { level: 1, c: 0.5, near: true } }, all: { v: 1.3, with: { level: 1, c: 0.5 } }, sigma: { v: true, with: { level: 1, c: 0.5 } }, clear: { v: 0.4, with: { level: 1, c: 0.5 } }, d: { v: -0.5, with: { level: 1, c: 0.5 } },
+    sheet: { v: 3, with: { level: 1, c: 0.5 } }, size: { v: 12, with: { level: 1, c: 0.5, sheet: 3, w: 40 } }, w: { v: 40, with: { level: 1, c: 0.5, sheet: 3, size: 12 } },
+    e: { v: 2, with: { level: 1, c: 0.5 } }, h: { v: 1.5, with: { level: 1, c: 0.5 } }, k: { v: [[0, 1, 0.8]], with: { level: 1, c: 0.5 } }, electrons: { v: 6, with: { level: 1, c: 0.5 } }, set: { v: 'streitwieser', with: { level: 1, c: 0.5 } },
+  },
   ParaStyle: {
     bullet: { v: '–', with: { list: 'bullet' } },
     cont: { v: true, with: { list: 'bullet' } },
@@ -496,7 +504,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   // (a plain mark is kept only to carry a Selection Pane name or Hide: set with a name)
   OleMark: { id: { v: 3, label: true }, prog: { v: 'ChemDraw.Document.6.0' }, plain: { v: true, with: { name: 'Reactant' } } },
   Media: { src: { v: 'data:video/mp4;base64,AAAA' } },
-  Pin: { hand: { v: -1 }, at: { v: { x: 0.2, y: 0.1 } }, dir: { v: { x: 1, y: 0 } }, turn: { v: { x: 0.6, y: 0.8 } }, ref: { v: (i) => [i.a1, i.a2] }, was: { v: { x: 100, y: 200 } } },
+  Pin: { dir3: { v: [0, -0.6, 0.8] }, right3: { v: [1, 0, 0], with: { dir3: [0, -0.6, 0.8] } }, hand: { v: -1 }, at: { v: { x: 0.2, y: 0.1 } }, dir: { v: { x: 1, y: 0 } }, turn: { v: { x: 0.6, y: 0.8 } }, ref: { v: (i) => [i.a1, i.a2] }, was: { v: { x: 100, y: 200 } } },
   TableCell: {
     align: { v: 'right' },
     span: { v: 2 },
@@ -557,6 +565,7 @@ const NOT_WALKED: Record<string, Record<string, string>> = {
   Bond: {
     id: 'renumbered on reading', a1: 'which atoms it joins: checked by finding the bond again', a2: 'which atoms it joins: checked by finding the bond again',
     circle: 'needs a whole aromatic ring drawn with its circle, which this three-atom drawing has not (tests/hapto.test.ts, tests/cdxml-write-robust.test.ts)',
+    sigma: 'not written: worked out from the π orbitals on the bond when a file is opened (tests/orbital-bonds.test.ts)',
     crossing: 'needs a bond passing across it, which this drawing has not (tests/crossing.test.ts)',
   },
   Caption: { id: 'renumbered on reading', x: 'checked as position relative to the structure', y: 'checked as position relative to the structure' },

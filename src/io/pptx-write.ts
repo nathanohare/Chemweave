@@ -50,7 +50,7 @@ import { facesToEmbed, toEot, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { srcTurn, uprightPicture } from '../render/upright';
 import { asPictureFile, picturePart, PICTURE_EXT } from './picture-parts';
-import { patternClear, patternInk, shadowLook, lineClear } from '../render/fills';
+import { fillShade, patternClear, patternInk, radialSpan, shadeStops, shadowLook, lineClear } from '../render/fills';
 import { FADE, SHADE, tint } from '../colours';
 import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type LinesOf, type MediaTiming } from '../deck/animation';
 import { MEDIA_EXT } from '../deck/media';
@@ -2897,6 +2897,18 @@ export function geoGeomXml(geo: string | undefined, w: number, h: number, adjust
 /** How see-through an outline is, as its color's alpha ('' when solid; ECMA-376 Part 1, 20.1.2.3.1). */
 const lineAlpha = (s: Shape): string => (lineClear(s) ? `<a:alpha val="${Math.round((1 - lineClear(s)) * 100000)}"/>` : '');
 
+/** An orbital's lobe shaded from its light to its rim, as a gradient out from the light: PowerPoint's runs on to the box's farthest corner, ours stops before it. */
+function lobeGradient(s: Shape, w: number, h: number, srgb: (hex: string) => string): string | null {
+  const shade = fillShade(s);
+  if (!shade?.light) return null;
+  // (tones this close together are an even change to the eye, and PowerPoint offers no more than 10 stops to edit)
+  const even = (shade.steps ?? 0) > 5 ? { ...shade, steps: undefined } : shade;
+  const { fx, fy, r } = radialSpan({ x: 0, y: 0, w, h }, true, shade.light), far = Math.hypot(Math.max(fx, w - fx), Math.max(fy, h - fy)) || 1, end = Math.min(1, r / far);
+  const at = (v: number, of: number) => Math.round(Math.max(0, Math.min(1, v / (of || 1))) * 100000), stop = (t: number, c: string) => `<a:gs pos="${Math.round(t * 100000)}">${srgb(hex6(c))}</a:gs>`;
+  const x = at(fx, w), y = at(fy, h);
+  return `<a:gradFill rotWithShape="1"><a:gsLst>${shadeStops(even).map((g) => stop(g.at * end, g.color)).join('')}${end < 1 ? stop(1, shade.to) : ''}</a:gsLst><a:path path="circle"><a:fillToRect l="${x}" t="${y}" r="${100000 - x}" b="${100000 - y}"/></a:path></a:gradFill>`;
+}
+
 /** A design shape's place, outline, fill, line and effects (shadow, glow, reflection, soft edges, bevel), as PowerPoint and Word (in groups) both write them. */
 export function geoSpPr(s: Shape, lw: number, clr: ColourXml = srgbXml): { box: Rect; geom: string; fill: string; ln: string; shadow: string } {
   const box = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
@@ -2915,7 +2927,7 @@ export function geoSpPr(s: Shape, lw: number, clr: ColourXml = srgbXml): { box: 
   const fc = hex6(s.fillColor ?? s.color ?? '#000000');
   const clear = Math.max(0, Math.min(1, s.transparency ?? 0));
   const alpha = clear ? `<a:alpha val="${Math.round((1 - clear) * 100000)}"/>` : '';
-  const fill = patternOrGradient(s, fc, alpha, clr) ?? (!s.filled ? '<a:noFill/>'
+  const fill = patternOrGradient(s, fc, alpha, clr) ?? lobeGradient(s, w, h, (c) => srgbXml(c, alpha)) ?? (!s.filled ? '<a:noFill/>'
     : s.fill === 'faded' ? `<a:solidFill><a:srgbClr val="${hex6(tint('#' + fc, FADE))}">${alpha}</a:srgbClr></a:solidFill>`
     : s.fill === 'shaded' ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:srgbClr val="${hex6(tint('#' + fc, SHADE))}">${alpha}</a:srgbClr></a:gs><a:gs pos="100000"><a:srgbClr val="${fc}">${alpha}</a:srgbClr></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill>`
     : `<a:solidFill>${clr(fc, alpha)}</a:solidFill>`);
@@ -3163,7 +3175,7 @@ function shapeXml(s: Shape, id: number, lw: number, clr: ColourXml = srgbXml, cl
   const clear = Math.max(0, Math.min(1, s.transparency ?? 0));
   const alpha = clear ? `<a:alpha val="${Math.round((1 - clear) * 100000)}"/>` : '';
   const srgb = (v: string) => (alpha ? `<a:srgbClr val="${v}">${alpha}</a:srgbClr>` : `<a:srgbClr val="${v}"/>`);
-  const fill = patternOrGradient(s, fc, alpha, clr) ?? (!s.filled ? '<a:noFill/>'
+  const fill = patternOrGradient(s, fc, alpha, clr) ?? lobeGradient(s, box.x2 - box.x1, box.y2 - box.y1, (c) => srgbXml(c, alpha)) ?? (!s.filled ? '<a:noFill/>'
     : s.fill === 'faded' ? `<a:solidFill>${srgb(tint('#' + fc, FADE).slice(1).toUpperCase())}</a:solidFill>`
     : s.fill === 'shaded' ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0">${srgb(tint('#' + fc, SHADE).slice(1).toUpperCase())}</a:gs><a:gs pos="100000">${srgb(fc)}</a:gs></a:gsLst>${s.kind === 'oval' ? '<a:path path="circle"><a:fillToRect l="35000" t="30000" r="65000" b="70000"/></a:path>' : '<a:lin ang="2700000" scaled="0"/>'}</a:gradFill>`
     : `<a:solidFill>${clr(fc, alpha)}</a:solidFill>`);
