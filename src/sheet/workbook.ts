@@ -3586,6 +3586,9 @@ const CHAIN_WORK = 10_000;
 /** The most cells arrays fill in a chart's own data, all its formulas together. */
 const MAX_CHART_SPILL = 1_000_000;
 const MAX_REFUSED = 8_000_000;
+/** The most cells gone through in one calculation to find what is in the way of legacy array formulas that can't be filled: a damaged file can hold many thousands of them. */
+const MAX_SEARCHED = 4_000_000;
+const TOO_MANY_FILLED = () => ERR.spill('The array formula fills too many cells');
 
 /** Where an array spilled, to compare. */
 const spillText = (r: Range | undefined): string => (r ? `${r.r1},${r.c1},${r.r2},${r.c2}` : '');
@@ -3763,6 +3766,8 @@ export class Workbook {
   private spilled = 0;
   /** The cells of the arrays past the limit while every cell is being worked out: after MAX_REFUSED of them the formulas left aren't worked out. */
   private refused = 0;
+  /** Cells gone through in this calculation for what is in the way of legacy array formulas that then weren't filled. */
+  private searched = 0;
   /**
    * A macro-enabled workbook's (.xlsm) VBA project, kept byte for byte and saved back into .xlsm
    * files. It is never run or changed here; null when the workbook has no macros.
@@ -4564,6 +4569,7 @@ export class Workbook {
     this.newSizedSums = false;
     this.spilled = 0;
     this.refused = 0;
+    this.searched = 0;
     const sheetIndex = new Map(this.sheets.map((s, i) => [s, i] as const));
     // where arrays spilled last time
     const lastSpills = new Map<Sheet, Map<number, Range>>();
@@ -4739,6 +4745,7 @@ export class Workbook {
       for (const j of dependents[i]) if (--indeg[j] === 0) queue.push(j);
     }
     this.refused = 0;
+    this.searched = 0;
     if (queue.length < nodes.length) {
       for (let i = 0; i < nodes.length; i++) if (!done[i] && !nodes[i].link) nodes[i].s.values.set(nodes[i].key, ERR.circ());
     }
@@ -4991,6 +4998,7 @@ export class Workbook {
     if (!g || g.sheets.length !== this.sheets.length || g.sheets.some((s, i) => s !== this.sheets[i])) return false;
     const typed: { s: Sheet; si: number; key: number; cell: Cell | undefined }[] = [];
     this.spillsMoved = false;
+    this.searched = 0;
     // worked out once (a filter changes thousands of hidden rows at a time)
     let subtotals: boolean | undefined;
     for (const c of changes) {
@@ -5586,6 +5594,7 @@ export class Workbook {
   /** Work out again the formulas that read some cells whose values changed (and those that read those). */
   private workOutReaders(cells: { s: Sheet; key: number }[]): void {
     this.refused = 0;
+    this.searched = 0;
     const g = this.graph;
     if (!g || !cells.length) return;
     const order = [...this.readersOf(cells)].sort((a, b) => g.rank[a] - g.rank[b]);
@@ -5685,8 +5694,14 @@ export class Workbook {
         if (block && block.rows * block.cols > 1) {
           // (a damaged file can give a block of billions of cells, or thousands of large ones)
           // (and one with something in its way is found out before its cells are made)
-          v = this.blockedSpill(s, n.key, block.rows, block.cols)
-            ?? (this.roomFor(block.rows * block.cols) ? this.spill(s, n.key, fillBlock(a, block.rows, block.cols), true) : ERR.spill('The array formula fills too many cells'));
+          const cells = block.rows * block.cols, search = Math.min(cells, s.cells.size + s.spillOwner.size + s.formulas.size) + s.merges.length + s.dataTables.length;
+          this.searched += search;
+          const blocked = this.searched > MAX_SEARCHED ? TOO_MANY_FILLED() : this.blockedSpill(s, n.key, block.rows, block.cols);
+          if (blocked || !this.roomFor(cells)) v = blocked ?? TOO_MANY_FILLED();
+          else {
+            this.searched -= search;
+            v = this.spill(s, n.key, fillBlock(a, block.rows, block.cols), true);
+          }
         }
         else {
           if (!block && !isMulti(a) && oneOfArray(a)) s.oneCellArrays.add(n.key);

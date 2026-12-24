@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { Package, REL } from '../src/io/ooxml';
 import { readXlsx } from '../src/io/xlsx';
+import { CellError } from '../src/sheet/values';
 
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -26,5 +27,15 @@ describe('array formulas in a file', () => {
     const first = (await readXlsx(excelFile(`<sheetData>${over}</sheetData>`))).book;
     expect(performance.now() - start).toBeLessThan(15000);
     expect(first.sheet.spillOwner.size).toBeLessThan(4_000_000);
+  }, 60000);
+  it('thousands of array formulas, each with something in the way of its last cell, stop being looked through at a limit', async () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => `<row r="${i + 1}"><c r="A${i + 1}"><f t="array" ref="A${i + 1}:ALL${i + 1}">1+1</f><v>2</v></c><c r="ALL${i + 1}"><v>1</v></c></row>`).join('');
+    const { sheet } = (await readXlsx(excelFile(`<sheetData>${rows}</sheetData>`))).book;
+    sheet.wb.recalc();
+    const said = Array.from({ length: 5000 }, (_, i) => { const v = sheet.value(i, 0); return v instanceof CellError ? `${v.code} ${v.detail}` : String(v); });
+    expect(said.every((x) => x.startsWith('#SPILL!'))).toBe(true);
+    expect(said.filter((x) => x.includes('in the way')).length).toBeLessThan(4500);
+    expect(said.filter((x) => x.includes('fills too many cells')).length).toBeGreaterThan(500);
+    expect(sheet.spillOwner.size).toBe(0);
   }, 60000);
 });
