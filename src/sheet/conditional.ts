@@ -190,8 +190,8 @@ export function passesOp(value: Value, op: CfOp, a: number | string, b?: number 
     case 'eq': return cmp(a) === 0;
     case 'ne': return cmp(a) !== 0;
     case 'between': case 'notBetween': {
-      const lo = b === undefined ? a : (typeof a === 'number' && typeof b === 'number' ? Math.min(a, b) : a);
-      const hi = b === undefined ? a : (typeof a === 'number' && typeof b === 'number' ? Math.max(a, b) : b);
+      // (either of the two can be the lower one, text too)
+      const turned = b !== undefined && compareValues(a, b) > 0, lo = turned ? b! : a, hi = turned ? a : b ?? a;
       const inside = cmp(lo) >= 0 && cmp(hi) <= 0;
       return op === 'between' ? inside : !inside;
     }

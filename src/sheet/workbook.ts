@@ -34,7 +34,7 @@ const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
 import { dateToEdit, formatValue } from './numfmt';
-import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
+import { MAX_COLS, MAX_ROWS, Range, within, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
 import { TableDef, tableColumnNames, tableCellLook, type TableCellLook } from './table-styles';
 import { CellNote, copyNote } from './notes';
@@ -537,7 +537,6 @@ export function runsIn(list: number[]): [number, number][] {
 }
 
 const shifted = (r: Range, dr: number, dc: number): Range => ({ r1: r.r1 + dr, c1: r.c1 + dc, r2: r.r2 + dr, c2: r.c2 + dc });
-const within = (a: Range, b: Range): boolean => a.r1 >= b.r1 && a.r2 <= b.r2 && a.c1 >= b.c1 && a.c2 <= b.c2;
 
 /** Does a block moved (Cut and Paste) to `at` fit on the sheet? */
 export const moveFits = (from: Range, at: { row: number; col: number }): boolean =>
@@ -2390,7 +2389,7 @@ export class Sheet {
 
   /** The tables wholly in a block cut that go with it to `onto` on `dest`: not one that would lie over part of a table staying there. */
   tablesCut(from: Range, dest: Sheet, dr: number, dc: number): { going: TableDef[]; inTheWay: TableDef | null } {
-    const onto: Range = { r1: from.r1 + dr, c1: from.c1 + dc, r2: from.r2 + dr, c2: from.c2 + dc };
+    const onto = shifted(from, dr, dc);
     const own = this.tables.filter((t) => within(t.range, from));
     const stay = dest.tables.filter((t) => !own.includes(t) && !within(t.range, onto));
     let inTheWay: TableDef | null = null;
@@ -2409,9 +2408,10 @@ export class Sheet {
     const under = (t: TableDef) => !(dest === this && going.includes(t)) && within(t.range, onto);
     const place = (t: TableDef): TableDef => ({ ...t, range: shifted(t.range, dr, dc), ...(t.sortState ? { sortState: moveSortKept(t.sortState, (r) => shifted(r, dr, dc)) } : {}) });
     if (going.length || dest.tables.some(under)) {
-      if (far && going.length) this.setTables(this.tables.filter((t) => !going.includes(t)));
       const stay = dest.tables.filter((t) => !under(t));
       dest.setTables(far ? [...stay, ...going.map(place)] : stay.map((t) => (going.includes(t) ? place(t) : t)));
+      // (after it is on the other sheet: a query that loads into it goes on loading there)
+      if (far && going.length) this.setTables(this.tables.filter((t) => !going.includes(t)));
     }
     /** A sparkline's cells, or a data table's input cell, written without a sheet: on another sheet, with the one they are on. */
     const named = (ref: string) => (far ? qualifyRefs('=' + ref, this.name).slice(1) : ref);
@@ -2444,7 +2444,8 @@ export class Sheet {
         return [{ t, to: far ? { ...to, rowInput, colInput } : to }];
       });
       const moved = new Map(going.map((x) => [x.t, x.to]));
-      const stay = dest.dataTables.filter((t) => (dest === this && moved.has(t)) || !within(t.ref, onto));
+      // (nor one whose own cells are partly among those cut)
+      const stay = dest.dataTables.filter((t) => !within(t.ref, onto) || (dest === this && (moved.has(t) || rangesOverlap(t.ref, from))));
       if (going.length || stay.length !== dest.dataTables.length) {
         if (far && going.length) this.setDataTables(this.dataTables.filter((t) => !moved.has(t)));
         dest.setDataTables(far ? [...stay, ...going.map((x) => x.to)] : stay.map((t) => moved.get(t) ?? t));
@@ -2455,12 +2456,13 @@ export class Sheet {
   /**
    * The filter of a table or list wholly in a block about to be cut goes with it, with the rows it hides (null: none goes).
    * Read before the cells are moved; what it gives puts the filter in its new place. A sheet has one filter: one already on
-   * the sheet pasted on stays, and the rows the other hid show.
+   * the sheet pasted on stays, and the rows the other hid show, unless this one, or the table it is on, takes its place.
    */
   private liftFilter(from: Range, dest: Sheet, dr: number, dc: number): (() => void) | null {
     const f = this.filter, onto = shifted(from, dr, dc);
     const goes = !!f && within(f.range, from);
-    const theirs = !(goes && dest === this) && dest.filter && within(dest.filter.range, onto) ? dest.filter : null;
+    const there = goes && dest === this ? null : dest.filter;
+    const theirs = there && within(there.range, onto) && (goes || dest.tables.some((t) => within(t.range, onto) && !(dest === this && within(t.range, from)) && rangesOverlap(t.range, there.range))) ? there : null;
     if (!f || !goes) return theirs && (() => dest.setFilter(null));
     const { going } = this.tablesCut(from, dest, dr, dc);
     // (a table that can't go keeps its filter)

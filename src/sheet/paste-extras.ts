@@ -5,13 +5,19 @@
 import { pushAll } from '../io/min-max';
 import type { CondFormat } from './conditional';
 import { nameFormulaAt, transposeFormula } from './formula';
-import { MAX_COLS, MAX_ROWS, rangeMinus, rangesOverlap, type Range } from './refs';
-import { CONDITIONAL, VALIDATION, onRanges, readsAlike, ruleOutside, type Kind } from './rule-moves';
+import { MAX_COLS, MAX_ROWS, rangeMinus, rangesOverlap, within, type Range } from './refs';
+import { CONDITIONAL, VALIDATION, onRanges, readsAlike, type Kind } from './rule-moves';
 import type { Validation } from './validation';
 import type { CellBlock, Sheet } from './workbook';
 
 /** The merged cells and rules on a block of cells when it was copied (each rule whole, on all its own cells). */
-export interface BlockExtras { sheet: Sheet; range: Range; merges: Range[]; conditional: CondFormat[]; validation: Validation[] }
+export interface BlockExtras {
+  sheet: Sheet;
+  range: Range;
+  /** All the cells copied, of which `range` is the part in use (whole columns are read only that far). */
+  full: Range;
+  merges: Range[]; conditional: CondFormat[]; validation: Validation[];
+}
 
 /** Which of them a paste brings. */
 export interface ExtraKinds { merges?: boolean; conditional?: boolean; validation?: boolean }
@@ -19,24 +25,29 @@ export interface ExtraKinds { merges?: boolean; conditional?: boolean; validatio
 /** Where the block goes: `down` and `across` times over, turned with `transpose`, leaving out the rows `skip` names (one copied row over a filtered list). */
 export interface PasteTo { row: number; col: number; down?: number; across?: number; transpose?: boolean; skip?: (row: number) => boolean }
 
-/** The most pieces a rule, or the merged cells, are pasted in: a pattern of rows repeated down a whole column would take minutes to draw. */
-export const MAX_PIECES = 10_000;
+/** The most pieces a rule, or the merged cells, are pasted in: a pattern of rows repeated down a whole column would keep the sheet busy. */
+export const MAX_PIECES = 5_000;
 
 type Run = [from: number, to: number];
 
-const within = (a: Range, b: Range): boolean => a.r1 >= b.r1 && a.r2 <= b.r2 && a.c1 >= b.c1 && a.c2 <= b.c2;
-
 /** The cells of some blocks that are in none of the others. */
-const outside = (list: Range[], others: Range[]): Range[] => others.reduce((left, o) => left.flatMap((r) => rangeMinus(r, o)), list);
+const outside = (list: Range[], others: Range[]): Range[] => others.reduce((left, o) => (left.some((r) => rangesOverlap(r, o)) ? left.flatMap((r) => rangeMinus(r, o)) : left), list);
 
-/** The merged cells and rules of a block of a sheet. */
-export function blockExtras(s: Sheet, range: Range): BlockExtras {
-  const on = (x: { ranges: Range[] }) => x.ranges.some((r) => rangesOverlap(r, range));
-  return { sheet: s, range, merges: s.merges.filter((m) => within(m, range)), conditional: s.condFormats.filter(on), validation: s.validations.filter(on) };
+/** A rule taken off some cells (null when it was on no others). */
+function ruleOff<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, off: Range[]): T | null {
+  const ranges = outside(rule.ranges, off);
+  return ranges === rule.ranges ? rule : ranges.length ? onRanges(kind, rule, ranges) : null;
 }
 
-/** The lines of the pasted block (from its first) that came from lines `lo` to `hi` of the copied one, `count` lines long, `from` where each came from, repeated `times`. */
-function runsOf(lo: number, hi: number, count: number, from: number[] | undefined, times: number): Run[] {
+/** The merged cells and rules of a block of a sheet (`full`: see BlockExtras; taken when it starts at the same cell). */
+export function blockExtras(s: Sheet, range: Range, full: Range = range): BlockExtras {
+  if (full.r1 !== range.r1 || full.c1 !== range.c1) full = range;
+  const on = (x: { ranges: Range[] }) => x.ranges.some((r) => rangesOverlap(r, full));
+  return { sheet: s, range, full, merges: s.merges.filter((m) => within(m, range)), conditional: s.condFormats.filter(on), validation: s.validations.filter(on) };
+}
+
+/** The lines of the pasted block (from its first) that came from lines `lo` to `hi` of the copied one, `count` lines long, `from` where each came from, repeated `times` (`apart`: the repeats of a run over all of them not joined). `used`: how many lines were read, those after them following on. */
+function runsOf(lo: number, hi: number, count: number, from: number[] | undefined, times: number, used: number, apart: boolean): Run[] {
   const once: Run[] = [];
   if (!from) { if (lo < count && hi >= 0) once.push([Math.max(0, lo), Math.min(count - 1, hi)]); }
   else from.forEach((at, k) => {
@@ -44,8 +55,15 @@ function runsOf(lo: number, hi: number, count: number, from: number[] | undefine
     const last = once[once.length - 1];
     if (last && last[1] === k - 1) last[1] = k; else once.push([k, k]);
   });
-  if (times === 1 || !once.length) return once;
-  if (once.length === 1 && once[0][0] === 0 && once[0][1] === count - 1) return [[0, count * times - 1]];
+  if (times === 1) {
+    if (hi >= used) {
+      const a = Math.max(lo, used) - used + count, b = hi - used + count, last = once[once.length - 1];
+      if (last && last[1] === a - 1) last[1] = b; else once.push([a, b]);
+    }
+    return once;
+  }
+  if (!once.length) return once;
+  if (!apart && once.length === 1 && once[0][0] === 0 && once[0][1] === count - 1) return [[0, count * times - 1]];
   const out: Run[] = [];
   for (let t = 0; t < times && out.length <= MAX_PIECES; t++) for (const [a, b] of once) out.push([a + t * count, b + t * count]);
   return out;
@@ -67,17 +85,19 @@ function shownRuns(runs: Run[], out: (k: number) => boolean): Run[] {
 
 /**
  * Give the cells pasted on what the copied ones had. Copied from the same sheet, a conditional
- * formatting rule goes on being one rule, on more cells. False when a rule or the merged cells came in too
- * many pieces, and were left out.
+ * formatting rule goes on being one rule, on more cells. False when the rules or the merged cells would be in
+ * too many pieces: then none of that kind is pasted, and those there stay.
  */
 export function pasteExtras(s: Sheet, x: BlockExtras, block: Pick<CellBlock, 'rows' | 'cols' | 'rowFrom' | 'colFrom'>, to: PasteTo, kinds: ExtraKinds): boolean {
   const own = x.sheet === s, R = x.range, turn = !!to.transpose, down = to.down ?? 1, across = to.across ?? 1;
   const edge = { r2: MAX_ROWS - 1, c2: MAX_COLS - 1 };
   let all = true;
-  /** Where some of the copied cells are pasted (null: in too many pieces). */
-  const place = (c: Range): Range[] | null => {
-    if (!rangesOverlap(c, R)) return [];
-    const rows = runsOf(c.r1 - R.r1, c.r2 - R.r1, block.rows, block.rowFrom, turn ? 1 : down), cols = runsOf(c.c1 - R.c1, c.c2 - R.c1, block.cols, block.colFrom, turn ? 1 : across);
+  /** Where some of the copied cells are pasted (null: in too many pieces). `merge`: a merged block, each repeat its own. */
+  const place = (c: Range, merge = false): Range[] | null => {
+    const F = merge ? R : x.full;
+    if (!rangesOverlap(c, F)) return [];
+    const rows = runsOf(c.r1 - R.r1, Math.min(c.r2, F.r2) - R.r1, block.rows, block.rowFrom, turn ? 1 : down, R.r2 - R.r1 + 1, merge);
+    const cols = runsOf(c.c1 - R.c1, Math.min(c.c2, F.c2) - R.c1, block.cols, block.colFrom, turn ? 1 : across, R.c2 - R.c1 + 1, merge);
     let r = turn ? cols : rows;
     if (to.skip) r = shownRuns(r, (k) => to.skip!(to.row + k));
     const k = turn ? rows : cols;
@@ -85,25 +105,33 @@ export function pasteExtras(s: Sheet, x: BlockExtras, block: Pick<CellBlock, 'ro
     return r.flatMap(([a, b]) => k.map(([p, q]) => ({ r1: to.row + a, c1: to.col + p, r2: Math.min(to.row + b, edge.r2), c2: Math.min(to.col + q, edge.c2) })))
       .filter((n) => n.r1 <= n.r2 && n.c1 <= n.c2);
   };
-  const over = place(R) ?? [{ r1: to.row, c1: to.col, r2: Math.min(edge.r2, to.row + (turn ? block.cols : block.rows * down) - 1), c2: Math.min(edge.c2, to.col + (turn ? block.rows : block.cols * across) - 1) }];
+  const over = place(x.full), used = place(R);
+  if (!over || !used) {
+    const inWay: Range = { r1: to.row, c1: to.col, r2: to.row + block.rows * down - 1, c2: to.col + block.cols * across - 1 };
+    const any = (l: { ranges: Range[] }[]) => l.some((v) => v.ranges.some((r) => rangesOverlap(r, inWay)));
+    return !(kinds.merges && (x.merges.length || any([{ ranges: s.merges }])) || kinds.conditional && (x.conditional.length || any(s.condFormats)) || kinds.validation && (x.validation.length || any(s.validations)));
+  }
 
   if (kinds.merges && block.rows * block.cols > 1) {
-    const merges: Range[] = [];
+    let merges: Range[] | null = [];
     for (const m of x.merges) {
-      const at = place(m);
-      if (!at || merges.length + at.length > MAX_PIECES) { all = false; merges.length = 0; break; }
+      const at = place(m, true);
+      if (!at || merges.length + at.length > MAX_PIECES) { all = false; merges = null; break; }
       // (as Merge itself: none in a table)
       pushAll(merges, at.filter((n) => (n.r1 !== n.r2 || n.c1 !== n.c2) && !s.tables.some((t) => rangesOverlap(t.range, n))));
     }
-    const kept = s.merges.filter((m) => !over.some((r) => within(m, r)) && !merges.some((n) => rangesOverlap(n, m)));
-    if (merges.length || kept.length !== s.merges.length) s.setMerges([...kept, ...merges]);
+    if (merges) {
+      const put = merges, kept = s.merges.filter((m) => !used.some((r) => within(m, r)) && !put.some((n) => rangesOverlap(n, m)));
+      if (put.length || kept.length !== s.merges.length) s.setMerges([...kept, ...put]);
+    }
   }
 
   /** A sheet's rules once the copied ones are on the cells pasted on. */
   const rules = <T extends { id: number; ranges: Range[] }>(kind: Kind<T>, list: T[], copied: T[]): T[] => {
+    let fits = true;
     const pasted = copied.flatMap((rule) => {
-      const parts = rule.ranges.map(place);
-      if (parts.some((p) => !p)) { all = false; return []; }
+      const parts = rule.ranges.map((r) => place(r));
+      if (parts.some((p) => !p)) { fits = false; return []; }
       const ranges = parts.flatMap((p) => p!);
       if (!ranges.length) return [];
       const was = kind.home(rule.ranges), now = kind.home(ranges);
@@ -112,18 +140,20 @@ export function pasteExtras(s: Sheet, x: BlockExtras, block: Pick<CellBlock, 'ro
       const moved = kind.map(rule, (f) => (turn ? transposeFormula(nameFormulaAt(f, first.row - was.row, first.col - was.col), first, now, true) : nameFormulaAt(f, now.row - was.row, now.col - was.col)));
       return [{ ...moved, ranges }];
     });
+    if (!fits) { all = false; return list; }
     const out: T[] = [];
     for (const rule of list) {
       const i = own ? pasted.findIndex((p) => p.id === rule.id) : -1;
       // (a validation rule is made again for new cells, as Paste Special ▸ Validation always did; a color scale or Top 10 goes over all its cells together)
       const more = i >= 0 && (kind.spreads || !outside(pasted[i].ranges, rule.ranges).length) ? pasted[i] : null;
       // the rule's cells that stay its own, then those it is pasted on
-      const cut = more ? outside(over, more.ranges) : over;
-      const kept = cut.reduce<T | null>((r, o) => r && ruleOutside(kind, r, o), rule);
-      if (!more || !kept) { if (kept) out.push(kept); continue; }
+      const kept = ruleOff(kind, rule, more ? outside(over, more.ranges) : over);
+      /** The copy as a rule of its own, right after the one copied, so rules keep their order. */
+      const apart = () => { if (i >= 0) out.push(kind.fresh(pasted.splice(i, 1)[0])); };
+      if (!more || !kept) { if (kept) out.push(kept); apart(); continue; }
       const fresh = outside(more.ranges, kept.ranges);
       const both = fresh.length ? onRanges(kind, kept, [...kept.ranges, ...fresh]) : kept;
-      if (!readsAlike(kind, both, more)) { const bare = over.reduce<T | null>((r, o) => r && ruleOutside(kind, r, o), rule); if (bare) out.push(bare); continue; }
+      if (!readsAlike(kind, both, more)) { const bare = ruleOff(kind, rule, over); if (bare) out.push(bare); apart(); continue; }
       out.push(both);
       pasted.splice(i, 1);
     }

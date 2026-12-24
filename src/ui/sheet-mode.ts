@@ -1400,18 +1400,22 @@ export class SheetMode {
     const s = this.view.sheet;
     if (!s) return null;
     this.view.commitEdit();
-    return keepExtras(s.copy(this.view.sel.range), s, this.view.sel.range);
+    const R = this.view.sel.range, C = copyRange(s, R);
+    return keepExtras(s.copy(R), s, C.r1 <= C.r2 && C.c1 <= C.c2 ? C : R, R);
   }
 
   /** Format Painter: give the cells just clicked or dragged over the formats picked up. */
   paintFormats(block: CellBlock): void {
-    let target = this.view.sel.range;
+    let target = this.view.sel.range, whole = true;
     if (!this.edit('Format Painter', (sh) => {
       target = paintCells(sh, block, target);
       // (conditional formatting is painted too, and merged cells, as in Excel, when the block fits a whole number of times)
-      const down = (target.r2 - target.r1 + 1) / block.rows, across = (target.c2 - target.c1 + 1) / block.cols;
-      if (block.extras && Number.isInteger(down) && Number.isInteger(across)) pasteExtras(sh, block.extras, block, { row: target.r1, col: target.c1, down, across }, { merges: true, conditional: true });
+      // (whole columns or rows were read only as far as they are used: they go on once, all of them)
+      const F = block.extras?.full, all = { rows: target.r2 >= MAX_ROWS - 1 && F && F.r2 >= MAX_ROWS - 1, cols: target.c2 >= MAX_COLS - 1 && F && F.c2 >= MAX_COLS - 1 };
+      const down = all.rows ? 1 : (target.r2 - target.r1 + 1) / block.rows, across = all.cols ? 1 : (target.c2 - target.c1 + 1) / block.cols;
+      if (block.extras && Number.isInteger(down) && Number.isInteger(across)) whole = pasteExtras(sh, block.extras, block, { row: target.r1, col: target.c1, down, across }, { merges: true, conditional: true });
     }, () => target)) return;
+    if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
     this.view.select(target, { r: target.r1, c: target.c1 });
   }
 
@@ -2907,7 +2911,7 @@ export class SheetMode {
     const whole = rowList.length === R.r2 - R.r1 + 1 && colList.length === R.c2 - R.c1 + 1;
     // (a cut moves every cell of its range, so its cells are all kept)
     const block = whole || cut ? s.copy(R) : pickBlock(s.copy(R), R, rowList, colList);
-    keepExtras(block, s, R);
+    keepExtras(block, s, R, sel);
     const rows: string[][] = rowList.map((r) => colList.map((c) => this.cellText(s, r, c)));
     const text = toDelimited(rows, '\t').replace(/\r\n$/, '') + '\r\n';
     const own = ownClipText(block, s.wb);
@@ -2931,7 +2935,7 @@ export class SheetMode {
       // only the text went on the clipboard, which can't be told from the same text copied elsewhere: a paste
       // would never move the cells, so this is a copy
       if (cut && took === 'text') {
-        if (this.clip?.id === id) this.clip = { ...this.clip, cut: false, ...(whole ? {} : { block: keepExtras(pickBlock(s.copy(R), R, rowList, colList), s, R) }) };
+        if (this.clip?.id === id) this.clip = { ...this.clip, cut: false, ...(whole ? {} : { block: keepExtras(pickBlock(s.copy(R), R, rowList, colList), s, R, sel) }) };
         this.host.flash('The browser put only text on the clipboard, so the cells were copied, not cut: paste them, then delete the originals.', 8000);
         return;
       }
@@ -3260,11 +3264,12 @@ export class SheetMode {
     if (spillInWay()) return;
     if (drawn && (!(await this.blockLabelsFree(block, fromClip, wb, s, over)) || spillInWay())) return;
     const src = fromClip && this.clip ? { sheet: this.clip.sheet, range: this.clip.range } : null;
-    let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col };
+    let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col }, whole = true;
     if (!this.editSheet(s, o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => {
       if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
-      target = pasteSpecial(sh, at, block, o, src);
+      target = pasteSpecial(sh, at, block, o, src, () => { whole = false; });
     }, R, false, () => target)) return;
+    if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
     if (this.book === wb && v.sheet === s) v.select(target, { r: target.r1, c: target.c1 });
   }
 
@@ -3405,9 +3410,13 @@ export class SheetMode {
       sh.takeColumns(again);
       if (b.extras && what !== 'values') whole = pasteExtras(sh, b.extras, b, { row: top, col: left, down: timesR, across: timesC, skip: b.rows === 1 && timesR > 1 ? out : undefined }, { merges: true, conditional: true, validation: what === 'all' });
     }, R, false, () => target)) return;
-    if (!whole) this.host.flash('Some merged cells or rules were not pasted: repeated this many times, they would be in too many pieces.', 7000);
+    if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
     // (two workbooks keep their own lists of changes, so this is one step in each: Undo in a workbook takes back its part)
-    if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => sh.clear(cutClip.range, 'all'))) {
+    if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => {
+      sh.clear(cutClip.range, 'all');
+      // (its merged cells and rules went along too)
+      if (b.extras) pasteExtras(sh, { ...blockExtras(sh, cutClip.range), merges: [], conditional: [], validation: [] }, { rows: cutClip.range.r2 - cutClip.range.r1 + 1, cols: cutClip.range.c2 - cutClip.range.c1 + 1 }, { row: cutClip.range.r1, col: cutClip.range.c1 }, { merges: true, conditional: true, validation: true });
+    })) {
       this.host.flash('Pasted here, and cleared from the other workbook. Undo in each workbook takes back its part.', 6000);
     }
     if (cutClip) { this.clip = null; v.copied = null; }
@@ -4193,9 +4202,11 @@ function richPrint(wb: Workbook): string | undefined {
 }
 
 /** A copied block with the merged cells and rules of its cells (not in the text on the clipboard, which another program can write). */
-function keepExtras(block: CellBlock, s: Sheet, R: Range): CellBlock {
-  return Object.defineProperty(block, 'extras', { value: blockExtras(s, R), enumerable: false });
+function keepExtras(block: CellBlock, s: Sheet, R: Range, full?: Range): CellBlock {
+  return Object.defineProperty(block, 'extras', { value: blockExtras(s, R, full), enumerable: false });
 }
+
+const TOO_MANY_PIECES = 'The merged cells or rules were not pasted, because they would be in too many pieces. Those already there stay.';
 
 /** Our own clipboard copy of some cells, as text: the cells, the id of the workbook they came from, (for cells with pictures placed in them) its print, and the places of a property column's cells. */
 export function ownClipText(block: CellBlock, wb: Workbook): string {

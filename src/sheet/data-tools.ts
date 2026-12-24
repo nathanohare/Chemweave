@@ -732,7 +732,7 @@ function* pastePlaces(s: Sheet, block: CellBlock, transpose: boolean | undefined
  * column widths…), maybe combined with what is there by an operation, skipping blanks, or
  * turned rows to columns. Returns the block pasted into.
  */
-export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: CellBlock, o: PasteSpecialOptions, src: PasteSource | null = null): Range {
+export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: CellBlock, o: PasteSpecialOptions, src: PasteSource | null = null, leftOut?: () => void): Range {
   const rows = o.transpose ? block.cols : block.rows, cols = o.transpose ? block.rows : block.cols;
   const target: Range = { r1: at.row, c1: at.col, r2: Math.min(MAX_ROWS - 1, at.row + rows - 1), c2: Math.min(MAX_COLS - 1, at.col + cols - 1) };
   const op = o.op && o.op !== 'none' ? o.op : null;
@@ -749,7 +749,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
     return target;
   }
   if (o.what === 'validation') {
-    if (src) pasteExtras(s, blockExtras(src.sheet, src.range), block, { ...at, transpose: o.transpose }, { validation: true });
+    if (src && !pasteExtras(s, blockExtras(src.sheet, src.range, block.extras?.full), block, { ...at, transpose: o.transpose }, { validation: true })) leftOut?.();
     return target;
   }
   // whole rows and columns copied bring their own formatting, and that of their empty cells, as with
@@ -846,7 +846,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
   }
   s.takeColumns(again);
   // (with an operation or Skip Blanks the cells there are changed, not replaced: they keep their own)
-  if (looks && !op && !o.skipBlanks && block.extras) pasteExtras(s, block.extras, block, { ...at, transpose: o.transpose }, { merges: true, conditional: true, validation: o.what !== 'formats' });
+  if (looks && !op && !o.skipBlanks && block.extras && !pasteExtras(s, block.extras, block, { ...at, transpose: o.transpose }, { merges: true, conditional: true, validation: o.what !== 'formats' })) leftOut?.();
   return target;
 }
 

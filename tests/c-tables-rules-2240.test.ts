@@ -33,6 +33,9 @@ import { Doc } from '../src/model';
 import { rig, stubBrowser } from './review-batch12-harness';
 
 const R = (r1: number, c1: number, r2 = r1, c2 = c1): Range => ({ r1, c1, r2, c2 });
+const D = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+D.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+D.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
 const wait = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 beforeEach(() => {
   stubBrowser();
@@ -110,6 +113,115 @@ describe('Merged cells, rules and validation go with copied cells', () => {
     expect(rules(g.s)).toEqual(['A2:B2 =A2>0']);
     expect(validated(g.s)).toEqual(['A2']);
   });
+
+  it('each merge on its own when the cells are repeated', async () => {
+    const g = start();
+    g.select(R(0, 0, 0, 1));
+    await g.mode.copy();
+    g.select(R(4, 3, 6, 4));
+    await g.mode.paste(null);
+    expect(names(g.s.merges)).toEqual(['A1:B1', 'D5:E5', 'D6:E6', 'D7:E7']);
+    g.select(R(0, 0, 1, 1));
+    const block = g.mode.pickFormats()!;
+    g.select(R(9, 3, 10, 6));
+    g.mode.paintFormats(block);
+    expect(names(g.s.merges).slice(1, 3)).toEqual(['D10:E10', 'D5:E5']);
+    expect(names(g.s.merges)).toContain('F10:G10');
+  });
+
+  it('down a whole column', async () => {
+    const g = clipRig();
+    fill(g.s, [['1'], ['2']]);
+    g.wb.edit('rules', () => {
+      g.s.setCondFormats([newCondFormat([R(0, 0, 99, 0)], { kind: 'formula', formula: '=A1>0', look: { bold: true } }), newCondFormat([R(50, 2, 60, 2)], { kind: 'blank', look: {} })]);
+      g.s.setValidations([{ id: 1, ranges: [R(0, 0, 1048575, 0)], kind: 'whole', op: 'greaterThan', value1: '0' }]);
+    });
+    g.select(R(0, 0, 1048575, 0));
+    await g.mode.copy();
+    g.select(R(0, 2, 1048575, 2));
+    await g.mode.paste(null);
+    expect(rules(g.s)).toEqual(['A1:A100 C1:C100 =A1>0']);
+    expect(g.s.validations.flatMap((v) => v.ranges).every((r) => r.r2 === 1048575)).toBe(true);
+    expect(g.s.validations.flatMap((v) => v.ranges)).toHaveLength(2);
+    const block = (g.select(R(0, 0, 1048575, 0)), g.mode.pickFormats()!);
+    g.select(R(0, 5, 1048575, 5));
+    g.mode.paintFormats(block);
+    expect(rules(g.s)).toEqual(['A1:A100 C1:C100 F1:F100 =A1>0']);
+  });
+
+  it('with Paste Special, turned too, in the same order', async () => {
+    const g = clipRig();
+    fill(g.s, [['1', '5'], ['2', '1']]);
+    g.wb.edit('rules', () => {
+      g.s.setMerges([R(0, 0, 0, 1)]);
+      g.s.setCondFormats([newCondFormat([R(1, 0, 2, 0)], { kind: 'formula', formula: '=A2>B2', look: { bold: true } }, true), newCondFormat([R(1, 0, 2, 0)], { kind: 'cells', op: 'gt', value: 0, look: { italic: true } } as never)]);
+      g.s.setValidations([{ id: 1, ranges: [R(1, 0)], kind: 'whole', op: 'greaterThan', value1: '0' }]);
+    });
+    g.select(R(0, 0, 2, 1));
+    await g.mode.copy();
+    g.select(R(6, 3));
+    await g.mode.pasteWith({ what: 'formats', transpose: true });
+    expect(names(g.s.merges)).toEqual(['A1:B1', 'D7:D8']);
+    // (a rule copied keeps its place in the list: A2 with B2 beside it is E7 with E8 below it)
+    const there = g.s.condFormats.filter((f) => f.ranges.some((r) => r.c1 >= 3));
+    expect(there.map((f) => f.rule.kind)).toEqual(['formula', 'cells']);
+    expect(there[0].rule).toMatchObject({ formula: '=E7>E8' });
+    expect(validated(g.s)).toEqual(['A2']);
+    g.select(R(12, 3));
+    await g.mode.pasteWith({ what: 'validation' });
+    expect(validated(g.s)).toEqual(['A2', 'D14']);
+  });
+
+  it('takes a rule changed since the cells were copied as it was then', async () => {
+    const g = start();
+    await g.mode.copy();
+    g.wb.edit('change', () => g.s.setCondFormats(g.s.condFormats.map((f) => ({ ...f, rule: { ...f.rule, look: { italic: true } } }) as never)));
+    g.select(R(4, 3));
+    await g.mode.paste(null);
+    expect(g.s.condFormats.map((f) => (f.rule as { look: object }).look)).toEqual([{ italic: true }, { bold: true }]);
+  });
+
+  it('or none of them, with a message, when they would be in too many pieces', async () => {
+    const g = clipRig();
+    fill(g.s, [['1'], ['2']]);
+    g.wb.edit('rules', () => {
+      g.s.setCondFormats([newCondFormat([R(0, 0)], { kind: 'formula', formula: '=A1>0', look: { bold: true } })]);
+      g.s.setValidations([{ id: 1, ranges: [R(0, 0)], kind: 'whole', op: 'greaterThan', value1: '0' }]);
+    });
+    g.select(R(0, 0, 1, 0));
+    const block = g.mode.pickFormats()!;
+    g.select(R(0, 0, 11999, 0));
+    g.mode.paintFormats(block);
+    expect(g.flashes.at(-1)).toContain('too many pieces');
+    expect(rules(g.s)).toEqual(['A1 =A1>0']);
+    expect(validated(g.s)).toEqual(['A1']);
+  });
+
+  it('and leave the rules of rows a filter hides', async () => {
+    const g = clipRig();
+    fill(g.s, [['Name'], ...Array.from({ length: 6 }, (_, i) => [i % 2 ? 'x' : 'y'])]);
+    fill(g.s, [['plain']], 0, 3);
+    g.wb.edit('filter', () => {
+      g.s.setCondFormats([newCondFormat([R(1, 0, 6, 0)], { kind: 'formula', formula: '=A2>0', look: { bold: true } })]);
+      g.s.setFilter({ range: R(0, 0, 6, 0), conditions: {} });
+      g.s.setCondition(0, { kind: 'values', allowed: ['x'] });
+    });
+    g.select(R(0, 3));
+    await g.mode.copy();
+    g.select(R(1, 0, 6, 0));
+    await g.mode.paste(null);
+    expect(rules(g.s)).toEqual(['A2 A4 A6 =A2>0']);
+  });
+
+  it('and leave their old place when cut into another workbook', async () => {
+    const g = start(), other = new Workbook(['Other']);
+    await g.mode.copy(true);
+    g.mode.show({ book: other } as never);
+    g.select(R(4, 3));
+    await g.mode.paste(null);
+    expect([names(other.sheet.merges), rules(other.sheet), validated(other.sheet)]).toEqual([['D5:E5'], ['D6:E6 =D6>0'], ['D6']]);
+    expect([g.s.merges, g.s.condFormats, g.s.validations]).toEqual([[], [], []]);
+  });
 });
 
 describe('A table cut whole', () => {
@@ -166,6 +278,36 @@ describe('A table cut whole', () => {
     expect(g.s.cell(0, 0)?.input).toBe('Name');
     expect(g.s.cell(10, 3)?.input ?? '').not.toBe('Name');
   });
+
+  it('keeps the query that loads into it', () => {
+    const g = start(['Sheet1', 'Sheet2']);
+    g.wb.edit('query', () => { g.wb.setQueries([{ id: 1, name: 'Q', table: 'Yields' } as never]); });
+    g.wb.edit('move', () => g.s.moveTo(R(0, 0, 3, 1), g.wb.sheets[1], { row: 2, col: 2 }));
+    expect(g.wb.queries.map((q) => q.table)).toEqual(['Yields']);
+  });
+
+  it('takes a data table along, and one cut in part stays one', () => {
+    const { wb, s } = clipRig();
+    const table = () => s.dataTables.map((t) => `${rangeName(t.ref)} ${t.colInput}`);
+    // B1 = A10*2, tried for the values in A2:A4
+    fill(s, [['', '=A10*2'], ['1'], ['2'], ['3']]);
+    wb.edit('data table', () => s.setDataTables([{ id: 1, ref: R(1, 1, 3, 1), colInput: 'A10' } as never]));
+    wb.edit('cut results', () => s.moveTo(R(1, 1, 7, 1), s, { row: 0, col: 1 }));
+    expect(table()).toEqual(['B2:B4 A10']);
+    wb.undo();
+    wb.edit('cut', () => s.moveTo(R(0, 0, 3, 1), s, { row: 20, col: 4 }));
+    expect(table()).toEqual(['F22:F24 A10']);
+    wb.recalc();
+    expect([21, 22, 23].map((r) => s.value(r, 5))).toEqual([2, 4, 6]);
+  });
+
+  it('leaves the filter of a list that plain cells are pasted on', () => {
+    const { s, wb } = start();
+    fill(s, [['k'], ['l'], ['m'], ['n']], 0, 8);
+    wb.edit('no table', () => { s.setTables([]); s.setFilter({ range: R(0, 0, 3, 0), conditions: {} }); });
+    wb.edit('cut', () => s.moveTo(R(0, 8, 3, 8), s, { row: 0, col: 0 }));
+    expect(rangeName(s.filter!.range)).toBe('A1:A4');
+  });
 });
 
 describe('Applies to of a rule with a formula', () => {
@@ -186,6 +328,18 @@ describe('Applies to of a rule with a formula', () => {
   });
   it('changed with the formula takes the formula as typed', async () => {
     expect(rules(await change({ range: 'D1:D3', formula: '=D1>4' }))).toEqual(['D1:D3 =D1>4']);
+  });
+  it('does the same for a data validation rule', async () => {
+    const g = clipRig();
+    g.wb.edit('rule', () => g.s.setValidations([{ id: 7, ranges: [R(0, 0, 9, 0)], kind: 'custom', value1: '=A1>B1' }]));
+    g.select(R(0, 0, 9, 0));
+    g.mode.run('data-validation');
+    await wait();
+    const boxes = [...document.querySelectorAll<HTMLInputElement>('dialog input')];
+    const where = boxes.find((b) => b.value === 'A1:A10')!;
+    where.value = 'A3:A10';
+    where.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(g.s.validations.map((v) => [names(v.ranges), v.value1])).toEqual([[['A3:A10'], '=A3>B3']]);
   });
 });
 
@@ -215,6 +369,15 @@ describe('A "between" rule from an Excel file', () => {
     // (an empty cell compared with text is empty text, before every letter)
     expect(await hits('notBetween', text('B1', 'a'), text('B2', 'p'))).toEqual([1, 2]);
   });
+  it('takes two texts typed in the rule either way round', async () => {
+    const wb = new Workbook(), s = wb.sheet;
+    fill(s, [['m'], ['z']]);
+    for (const [value, value2] of [['a', 'p'], ['p', 'a']]) {
+      wb.edit('rule', () => s.setCondFormats([newCondFormat([R(0, 0, 1, 0)], { kind: 'cells', op: 'between', value, value2, look: { bold: true } } as never)]));
+      const m = workOutLooks(s.condFormats, { value: (r, c) => s.value(r, c), formulaAt: (f, home, r, c) => wb.formulaAt(s, f, home, r, c) }, 1, 0);
+      expect([0, 1].filter((r) => m.has(keyOf(r, 0)))).toEqual([0]);
+    }
+  });
   it('takes an empty cell it compares with as 0', async () => {
     // (between an empty B1, 0, and −5 is the empty A3 alone)
     expect(await hits('between', '', num('B2', -5))).toEqual([2]);
@@ -223,6 +386,19 @@ describe('A "between" rule from an Excel file', () => {
 });
 
 describe('A filter whose column moves before it is applied', () => {
+  it('goes to the column it was set for when one goes in before it', async () => {
+    const g = clipRig();
+    fill(g.s, [['Name', 'Yield'], ['a', '1'], ['b', '2']]);
+    g.wb.edit('filter', () => g.s.setFilter({ range: R(0, 0, 2, 1), conditions: {} }));
+    let go!: () => void;
+    vi.spyOn(g.priv.chem, 'settled').mockReturnValue(new Promise<void>((r) => { go = r; }));
+    const done = g.priv.setCondition(1, { kind: 'values', allowed: ['2'] });
+    g.wb.edit('insert', () => g.s.insertCols(0, 1));
+    go();
+    await done;
+    expect(Object.keys(g.s.filter!.conditions)).toEqual(['2']);
+    expect([...g.s.hiddenRows.keys()]).toEqual([1]);
+  });
   it('filters the column it was drawn for', async () => {
     let done: ((c: unknown) => void) | null = null;
     const g = clipRig(['Sheet1'], { editStructure: (_c: unknown, _t: string, then: (c: unknown) => void) => { done = then; } });

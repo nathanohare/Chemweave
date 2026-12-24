@@ -119,8 +119,8 @@ export function onRanges<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, 
   return { ...kind.map(rule, (f) => nameFormulaAt(f, b.row - a.row, b.col - a.col)), ranges };
 }
 
-/** Do two rules' formulas say the same on the second one's cells? */
-export const readsAlike = <T extends { ranges: Range[] }>(kind: Kind<T>, a: T, b: T): boolean => textsOf(kind, onRanges(kind, a, b.ranges)).join('\n') === textsOf(kind, b).join('\n');
+/** Do two rules say the same, their formulas read on the second one's cells? */
+export const readsAlike = <T extends { ranges: Range[] }>(kind: Kind<T>, a: T, b: T): boolean => JSON.stringify({ ...onRanges(kind, a, b.ranges), ranges: 0 }) === JSON.stringify({ ...b, ranges: 0 });
 
 /** A rule taken off a block of cells (null when it was on no others). */
 export function ruleOutside<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, block: Range): T | null {
