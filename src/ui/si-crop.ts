@@ -147,6 +147,9 @@ export function askCrop(url: string, w: number, h: number, start: Crop): Promise
       const [x, y] = at(e);
       const grip = gripAt(x, y);
       if (!grip) return;
+      // (what is typed beside it is taken first: leaving its box comes after this)
+      for (const take of typed.values()) take();
+      typed.clear();
       drag = { grip, x, y, from: { ...crop } };
       canvas.setPointerCapture(e.pointerId);
       ratio.value = '';

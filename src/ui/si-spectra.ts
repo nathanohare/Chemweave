@@ -407,8 +407,8 @@ export class SiSpectraPage {
   move(step: number): Promise<void> { return (this.moves = this.moves.then(() => this.moveNow(step), () => this.moveNow(step))); }
 
   private async moveNow(step: number): Promise<void> {
-    // (an order kept now would leave out the files still being read)
-    if (this.loading) return;
+    // (an order kept now would leave out the files still being read; a page drawn anew since, after a move that failed, has another order)
+    if (this.loading || !this.el.isConnected) return;
     const files = this.files();
     const at = this.fileIndex();
     const to = at + step;

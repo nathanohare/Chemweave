@@ -335,6 +335,17 @@ export class SiTableEditor {
     if (had) this.t.label = was; else delete this.t.label;
   }
 
+  /** The footnotes as typed; put back as they were when they can't be saved, so nothing saved later takes them along (they stay in their box, saved with it). */
+  private async saveNotes(v: string): Promise<void> {
+    if (!this.t) return;
+    const was = this.t.footnotes, had = 'footnotes' in this.t, now = v.split('\n').filter((x) => x.trim());
+    this.notesShown = v;
+    if (await this.tryChange(() => { this.t!.footnotes = now; }, false)) return;
+    this.noteBox?.unsaved();
+    if (this.t.footnotes !== now) return;
+    if (had) this.t.footnotes = was; else delete this.t.footnotes;
+  }
+
   private bottom(): HTMLElement {
     const box = el('div', 'si-tbottom');
     const lab = el('label', 'si-part');
@@ -372,7 +383,7 @@ export class SiTableEditor {
       label: this.host.label,
       mentionable: this.host.mentionable,
       refused: (m) => this.host.flash(m),
-      changed: (v) => { this.notesShown = v; void this.tryChange(() => { this.t!.footnotes = v.split('\n').filter((x) => x.trim()); }, false).then((ok) => { if (!ok) this.noteBox?.unsaved(); }); },
+      changed: (v) => void this.saveNotes(v),
     }, true, 'a) Isolated yield. b) Determined by ¹H NMR.');
     this.notesShown = this.noteBox.text;
     this.notes = el('div', 'si-tnotes');

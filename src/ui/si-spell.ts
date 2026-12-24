@@ -19,6 +19,7 @@
 // next problem on the page. Where the browser can't draw highlights (older Linux and Mac web
 // views) its own spelling check is left on.
 
+import { putHtml } from './si-insert';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, typingFormats, type CharLook, type FixEdit, type Issue } from '../text/chemtext';
@@ -328,7 +329,7 @@ function editAtOnce(box: HTMLElement, block: Block, edits: readonly FixEdit[]): 
   if (document.activeElement !== box) box.focus();
   sel.removeAllRanges();
   sel.addRange(r);
-  return document.execCommand('insertHTML', false, html);
+  return putHtml(box, html);
 }
 
 /** The changes one by one (each its own undo step): where they can't be made at once. */
@@ -367,6 +368,8 @@ function fix(box: HTMLElement, found: Found): void {
   const grow = issue.edits.reduce((n, e) => n + (e.text !== undefined ? e.text.length - (e.end - e.start) : 0), 0);
   applyEdits(box, block, issue.edits);
   caretAt(block, issue.end + grow);
+  // (its underline goes with it, not after the wait for typing)
+  checkSpelling(box);
 }
 
 /** The caret after character `index - 1` of a paragraph. */

@@ -13,7 +13,7 @@
 // goes to the Trash. Removed boxes go to the Trash as SI Assistant's "scheme_box" items, which
 // it restores into their step. The scheme's compounds are kept in the order of their boxes.
 
-import { bareName, isFileName, SCHEME_FILE, type Json, type SiCompound, type SiProject, type SiScheme } from './project';
+import { bareName, ChangedOutsideError, isFileName, SCHEME_FILE, type Json, type SiCompound, type SiProject, type SiScheme } from './project';
 
 const valuesOfCompound = (c: SiCompound): Json => (isObj(c.data.values) ? c.data.values : (c.data.values = {}));
 import { newId } from './ids';
@@ -120,7 +120,7 @@ export async function addBox(p: SiProject, k: SiScheme, where: string, index?: n
   if (!list) throw new Error('That step is no longer in the scheme.');
   const box: Json = { id: newId('b') };
   list.splice(index === undefined ? list.length : Math.max(0, Math.min(index, list.length)), 0, box);
-  await p.saveScheme(k);
+  await savedOr(p, k, () => { if (list.includes(box)) list.splice(list.indexOf(box), 1); });
   return box;
 }
 
@@ -129,8 +129,15 @@ export async function addStep(p: SiProject, k: SiScheme, index?: number): Promis
   const steps = editorData(k).steps;
   const st: Step = { id: newId('st'), top: '', bottom: '', products: [{ id: newId('b') }] };
   steps.splice(index === undefined ? steps.length : Math.max(0, Math.min(index, steps.length)), 0, st);
-  await p.saveScheme(k);
+  await savedOr(p, k, () => { if (steps.includes(st)) steps.splice(steps.indexOf(st), 1); });
   return st;
+}
+
+/** Two boxes or steps changed places, and the scheme's compounds with them; back again when that can't be saved. */
+async function swapped<T>(p: SiProject, k: SiScheme, list: T[], i: number, j: number): Promise<void> {
+  const [a, b] = [list[i], list[j]], swap = (): void => { [list[i], list[j]] = [list[j], list[i]]; syncChildren(k); };
+  swap();
+  await savedOr(p, k, () => { if (list[i] === b && list[j] === a) swap(); });
 }
 
 /** Move a box left (-1) or right (+1) among its neighbours; false when it can't go further. */
@@ -139,9 +146,7 @@ export async function moveBox(p: SiProject, k: SiScheme, id: string, delta: numb
   if (!f) return false;
   const i = f.list.indexOf(f.box), j = i + delta;
   if (j < 0 || j >= f.list.length) return false;
-  [f.list[i], f.list[j]] = [f.list[j], f.list[i]];
-  syncChildren(k);
-  await p.saveScheme(k);
+  await swapped(p, k, f.list, i, j);
   return true;
 }
 
@@ -150,9 +155,7 @@ export async function moveStep(p: SiProject, k: SiScheme, id: string, delta: num
   const steps = editorData(k).steps;
   const i = steps.findIndex((s) => s.id === id), j = i + delta;
   if (i < 0 || j < 0 || j >= steps.length) return false;
-  [steps[i], steps[j]] = [steps[j], steps[i]];
-  syncChildren(k);
-  await p.saveScheme(k);
+  await swapped(p, k, steps, i, j);
   return true;
 }
 
@@ -287,7 +290,11 @@ export async function setBoxStructure(p: SiProject, k: SiScheme, id: string, mol
 
 /** Save the scheme; when that fails, what was changed is put back (`back`), so typing it again is a change to save. */
 async function savedOr(p: SiProject, k: SiScheme, back: () => void): Promise<void> {
-  try { await p.saveScheme(k); } catch (e) { back(); throw e; }
+  try { await p.saveScheme(k); } catch (e) {
+    // (refused over another program's change: what is in memory is that program's now)
+    if (!(e instanceof ChangedOutsideError)) back();
+    throw e;
+  }
 }
 
 /** A box's ID label (typed, or a mention "@{c-…}"), its yield (null: automatic) or the label's offset (pt). */
@@ -331,8 +338,9 @@ export async function setConditionsAlign(p: SiProject, k: SiScheme, stepId: stri
   const st = findStep(k, stepId);
   if (!st) return;
   const key = `${which}_align` as const;
-  if (align) st[key] = align; else delete st[key];
-  await p.saveScheme(k);
+  const was = st[key], now = align || undefined;
+  if (now) st[key] = now; else delete st[key];
+  await savedOr(p, k, () => { if (st[key] === now) { if (was) st[key] = was; else delete st[key]; } });
 }
 
 /** A structure for the conditions (a MOL file): its id, for the text (@struct{s-…}). */
@@ -341,8 +349,21 @@ export async function addInlineStructure(p: SiProject, k: SiScheme, molblock: st
   const rel = await freePath(p, k, sid, '.mol');
   await p.folder.writeText(join(k.folder, rel), molblock.endsWith('\n') ? molblock : molblock + '\n');
   editorData(k).inline[sid] = { structure: rel };
-  await p.saveScheme(k);
+  try { await p.saveScheme(k); } catch (e) {
+    delete editorData(k).inline[sid];
+    await p.folder.remove(join(k.folder, rel)).catch(() => {});
+    throw e;
+  }
   return sid;
+}
+
+/** A structure put in for conditions that then could not be saved with it: taken out again, with its file. */
+export async function dropInlineStructure(p: SiProject, k: SiScheme, sid: string): Promise<void> {
+  const inl = editorData(k).inline, rel = isObj(inl[sid]) ? text((inl[sid] as Json).structure) : '';
+  delete inl[sid];
+  // (what can't be saved or removed now is only unused: the reason was said already)
+  await p.saveScheme(k).catch(() => {});
+  if (rel) await p.folder.remove(join(k.folder, rel)).catch(() => {});
 }
 
 /** A structure in the conditions drawn again (a MOL file). */

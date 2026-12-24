@@ -147,6 +147,8 @@ const REF_TYPES = new Set<RefType>(['article', 'book', 'chapter', 'thesis', 'web
 const dict = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string => partText(v);
+/** Why a TIFF is left out, in the note that says so. */
+const noTiff = (name: string): string => (/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : '');
 const joinPath = (...parts: string[]): string => parts.filter(Boolean).join('/');
 
 /** A bookmark name for a compound's block (letters, digits and _ as Word wants, starting with a letter). */
@@ -750,7 +752,7 @@ class Compiler {
     const pics = /\.pdf$/i.test(name) ? await this.pdfPictures(bytes, name, where, room, widthPt, undefined, left) : [pictureObject(name, bytes, room, widthPt)];
     if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
     if (!pics.length || !pics[0]) {
-      if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; ${left}.`);
+      if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${noTiff(name)}; ${left}.`);
       return false;
     }
     if (cut) this.noteCutShort(name, where);
@@ -1287,7 +1289,7 @@ class Compiler {
     this.pdfPageCount = null;
     const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, room, undefined, 1))[0] ?? null : pictureObject(name, bytes, room);
     if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
-    if (!pic && !/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; omitted.`);
+    if (!pic && !/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${noTiff(name)}; omitted.`);
     if (pic && pngCutShort(bytes)) this.noteCutShort(name, where);
     if (pic && (this.pdfPageCount ?? 1) > 1) this.notes.push(`${where}: ${name} has ${this.pdfPageCount} pages; only the first ${onlyFirst}.`);
     return pic;
@@ -1470,7 +1472,7 @@ class Compiler {
           this.noteUndrawn(c.id, key, file);
         } else {
           const pic = pictureObject(file, bytes, { w: 1e6, h: 1e6 });
-          if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${/\.tiff?$/i.test(file) ? ' (TIFF pictures are not placed in the document yet)' : ''}; omitted.`); continue; }
+          if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${noTiff(file)}; omitted.`); continue; }
           if (pngCutShort(bytes)) this.noteCutShort(file, where);
           pages = [{ src: pic.src, w: pic.w, h: pic.h, ...(pic.px ? { px: pic.px } : {}) }];
         }
@@ -1697,7 +1699,7 @@ class Compiler {
     }
     if (kind === 'picture') {
       const pic = pictureObject(file, bytes, room);
-      if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture; omitted.`); return; }
+      if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${noTiff(file)}; omitted.`); return; }
       if (pngCutShort(bytes)) this.noteCutShort(file, where);
       start();
       title();

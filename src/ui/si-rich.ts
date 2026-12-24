@@ -13,6 +13,7 @@ import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
 import { newId } from '../si/ids';
 import { WORD_ENDS } from '../text/chemtext';
+import { cssLook } from './si-look';
 import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
 
 export interface SiRichHost {
@@ -230,14 +231,9 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
     else if (k === 'sub') g.valign = 'sub';
     else if (k) (g as Record<string, unknown>)[k] = true;
     // a browser's own formatting (bold set with a style rather than a tag)
-    const st = node.style;
-    if (st.fontWeight === 'bold' || Number(st.fontWeight) >= 600) g.bold = true;
-    else if (st.fontWeight === 'normal' || (st.fontWeight && Number(st.fontWeight) < 600)) delete g.bold;
-    if (st.fontStyle === 'italic') g.italic = true;
-    else if (st.fontStyle === 'normal') delete g.italic;
-    if (/underline/.test(st.textDecoration)) g.underline = true;
-    if (st.verticalAlign === 'super') g.valign = 'super';
-    else if (st.verticalAlign === 'sub') g.valign = 'sub';
+    const css = cssLook(node);
+    for (const k of ['bold', 'italic', 'underline'] as const) if (css[k]) g[k] = true; else if (css[k] === false) delete g[k];
+    if (css.valign === 'normal') delete g.valign; else if (css.valign) g.valign = css.valign;
     for (const c of node.childNodes) walk(c, g);
   };
   /** Whether anything shows after `node` in its paragraph (text or a link). */
