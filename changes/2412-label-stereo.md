@@ -14,3 +14,4 @@ Fixed: Canvas: labels with a hypervalent iodine group, such as CH(ICl2)Me, are r
 Fixed: Canvas: a wedge or a dative bond drawn over a bond starts at the atom it is drawn from.
 Fixed: Canvas: a benzene ring drawn on a nitrogen bonded to a metal keeps its three double bonds.
 Fixed: Canvas: a very long chain no longer makes the app stop responding, and long labels are read faster.
+Fixed: Canvas: a whole molecule typed on a bond, such as Ph3P, Me2SO or Me2CO, is flagged instead of gaining a hydrogen.
