@@ -26,8 +26,11 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
       ['SiMe3 (-1.1)', [-1.1]], ['SiMe3 (−1.1)', [-1.1]], ['Rotamers (80.1, 79.5)', [80.1, 79.5]], ['CH2 (35.2, 8.5)', [35.2, 8.5]],
       ['Boc (28.3, 80.1)', [28.3, 80.1]], ['TBS (25.9, 18.2, -4.5)', [25.9, 18.2, -4.5]], ['TBS (-4.5)', [-4.5]], ['acetal (101.2)', [101.2]],
       ['aryl carbons (140.2, 128.4)', [140.2, 128.4]], ['Rotamers (80.1/79.5)', [80.1, 79.5]], ['Boc (28.3 and 80.1)', [28.3, 80.1]],
-      ['ArC (140.2,128.4)', [140.2, 128.4]], ['C(CH3)3 (28.3)', [28.3]], ['Si(CH3)3 (-1.1)', [-1.1]], ['and Boc (28.3, 80.1)', [28.3, 80.1]],
+      ['ArC (140.2,128.4)', [140.2, 128.4]], ['and Boc (28.3, 80.1)', [28.3, 80.1]],
     ] as [string, number[]][]) read(`${C}170.0, ${item}, 14.1.`, [170, ...shifts, 14.1]);
+  });
+  it('a group typed as its formula gives its shift, not its last 3', () => {
+    for (const [item, shift] of [['C(CH3)3 (28.3)', 28.3], ['Si(CH3)3 (-1.1)', -1.1], ['CH(CH3)2 (22.5)', 22.5], ['OC(CH3)3 (80.1)', 80.1]] as [string, number][]) read(`${C}170.0, ${item}, 14.1.`, [170, shift, 14.1]);
   });
   it('a carbon’s type glued to its shift leaves the shift', () => {
     read(`${C}170.0, 128.4Cq, 14.1.`, [170, 128.4, 14.1]);
