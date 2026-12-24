@@ -1,7 +1,7 @@
 // A label drawn between two atoms, a bond at each end of it: N2 and O2 (the azo, azine, diazenido or peroxo group
 // it is), and a chain or other group written out, (CH2)2, CH2CH2 or CONH.
 import { isMetalAtom, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { lowestValence } from './elements';
+import { lowestValence, valenceOfBonds } from './elements';
 import { atomLabelGraph, diatomicOrder, labelBonds, labelDir, labelJoinAt, labelLook, labelSpec, layoutLabel, linkRead, NICKNAMES, type MiniGraph } from './labels';
 
 /**
@@ -66,7 +66,9 @@ function diazoalkane(doc: Doc, a: Atom | undefined): DiatomicBridge | null {
   if (c.multi || (z !== 6 && z !== 7 && z !== 8)) return null;
   // (an N with more than one group or hydrogen of its own, NH2, or an O with any, has no room for the double bond)
   const own = g ? (g.atoms[0].hCount ?? 0) + g.bonds.reduce((t, b) => t + (b.a === 0 || b.b === 0 ? b.order : 0), 0) : 0;
-  if (z !== 6 && own > 8 - z) return null;
+  // (and the groups drawn on it: no Fe–N2=O–C)
+  const drawn = valenceOfBonds((doc.adj.get(c.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => b.id !== carbon.id && !outsideValence(b)).map((b) => b.order));
+  if (z !== 6 && own + drawn > 8 - z) return null;
   return { graph: { atoms: DIAZOALKANE.atoms.map((x) => ({ ...x })), bonds: DIAZOALKANE.bonds.map((b) => ({ ...b })) }, second: carbon.id, gives: metal.id };
 }
 

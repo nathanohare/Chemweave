@@ -382,6 +382,7 @@ export function anyGroupNames(a: { label: string | null; group?: string }): stri
 // (and nitriles written from their N, whose first letters would take the NCiPr of NCiPr2)
 // (and isocyanides, the ligand alone in its brackets, Pd(MeNC)2Cl2, whose letters would be a chain)
 const ISOCYANIDES = ['MeNC', 'EtNC', 'iPrNC', 'nBuNC', 'PhNC', 'BnNC', 'MesNC'];
+for (const name of ISOCYANIDES) L_LIGANDS.add(name);
 const WHOLE_ONLY = new Set<string>(['NCEt', 'NCiPr', 'NCtBu', ...ISOCYANIDES]);
 /** The Ligand Library's abbreviations. */
 const LIGAND_NAMES: ReadonlySet<string> = new Set([...LIGANDS.flatMap((l) => l.abbr), ...ISOCYANIDES]);

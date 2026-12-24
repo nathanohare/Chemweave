@@ -274,7 +274,8 @@ function readComplexSalt(body: string): Species | null {
   // (no metal's: [NH4]Cl, Na[BH4], K[PF6])
   if (!m[3] && (m[4] ? CATION_ENTRIES.includes(m[2]) : lookUp(m[2], -1)?.kind === 'anion')) {
     const salt = readSalt(m[1].replace(/^\(([^()]+)\)/, '$1') + m[2] + m[4]);
-    return salt && { ...salt, body: as };
+    // (K2[MnO4], manganate beside the permanganate its name is found as: read on)
+    if (salt || !/^[A-Z][a-z]?\d?O\d$/.test(m[2])) return salt && { ...salt, body: as };
   }
   const n = Number(m[3] || 1);
   let beside: MiniGraph[] = [], q = 0;
@@ -293,7 +294,7 @@ function readComplexSalt(body: string): Species | null {
     q = -beside.length * netCharge(cation);
   }
   if (!q || q % n || Math.abs(q / n) > MAX_CHARGE) return null;
-  const complex = readFormula(m[2], q / n, true);
+  const oxo = oxoMetalate(m[2], q / n), complex: { graph: MiniGraph; drawn?: MiniGraph; charge: number } | null = oxo ? { graph: oxo, charge: q / n } : readFormula(m[2], q / n, true);
   if (!complex || complex.charge !== q / n) return null;
   const all = (g: MiniGraph) => joined(m[4] ? [...Array<MiniGraph>(n).fill(g), ...beside] : [...beside, ...Array<MiniGraph>(n).fill(g)]);
   return { body: as, written: 0, charge: 0, graph: all(complex.graph), kind: 'reagent', ...(complex.drawn ? { drawn: all(complex.drawn) } : {}) };
@@ -619,8 +620,8 @@ export function ionOfOne(label: string, bonds: number): MiniAtom | null {
 export function readSpecies(text: string, opts: ReadOptions = {}): Species | null {
   // (a trade name's ® or ™ says nothing about the compound: Oxone®)
   const read = text.trim().replace(/[®™]$/, '');
-  // (only its sign raised after the bracket's digit, [S2]2⁻: the same as [S2]2−)
-  const raw = /\][1-8][⁺⁻]$/.test(read) ? plainSigns(read) : read;
+  // (only its sign raised after the bracket's digit or one set apart, [S2]2⁻ and Fe(CN)6 3⁻: the same as [S2]2− and Fe(CN)6 3−)
+  const raw = /[\]\s][1-8][⁺⁻]$/.test(read) ? plainSigns(read) : read;
   if (!raw || raw.length > 40 || /[\n\r\t]/.test(raw)) return null;
   const split = splitCharge(raw);
   if (!split) return null;

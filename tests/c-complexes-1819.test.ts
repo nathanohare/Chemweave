@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 import { structures } from '../src/cli/ops';
+import { labelBridge } from '../src/chem/diatomic-bridge';
 import { countElectrons } from '../src/chem/electrons';
 import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
 import { labelGraph, unreadIon } from '../src/chem/labels';
@@ -61,11 +62,11 @@ describe('halides before their metal with a charge of 2−', () => {
 
 describe('isocyanides, acetates and cyanamide on a metal', () => {
   it('are whole ligands, with no hydrogen added', async () => {
-    // no source needed: the formulas typed (MeNC is C2H3N, PhNC C7H5N, acetate C2H3O2, trifluoroacetate C2F3O2, cyanamide CN2)
+    // no source needed: the formulas typed (MeNC is C2H3N, PhNC C7H5N, MesNC C10H11N, acetate C2H3O2, trifluoroacetate C2F3O2, cyanamide CN2)
     await formulas([
       ['Pd(MeNC)2Cl2', 46, 'C4H6Cl2N2Pd'], ['Pd(CNMe)2Cl2', 46, 'C4H6Cl2N2Pd'], ['Pd(PhNC)2Cl2', 46, 'C14H10Cl2N2Pd'], ['Pd(CNPh)2Cl2', 46, 'C14H10Cl2N2Pd'],
       ['Pd(CF3CO2)2', 46, 'C4F6O4Pd'], ['Pd(CF3COO)2', 46, 'C4F6O4Pd'], ['Cl2Pd(O2CCF3)2', 46, 'C4Cl2F6O4Pd'], ['ClFe(CNtBu)4', 26, 'C20H36ClFeN4'], ['Zn(NCN)', 30, 'CN2Zn'],
-      ['(MeNC)2PdCl2', 46, 'C4H6Cl2N2Pd'], ['(CNPh)2PdCl2', 46, 'C14H10Cl2N2Pd'], ['(t-BuNC)2PdCl2', 46, 'C10H18Cl2N2Pd'],
+      ['(MeNC)2PdCl2', 46, 'C4H6Cl2N2Pd'], ['(CNMes)2PdCl2', 46, 'C20H22Cl2N2Pd'], ['(MesNC)2PdCl2', 46, 'C20H22Cl2N2Pd'], ['(CNPh)2PdCl2', 46, 'C14H10Cl2N2Pd'], ['(t-BuNC)2PdCl2', 46, 'C10H18Cl2N2Pd'],
     ]);
     expect((await read(lone('Pd(CH3CO2)2', 46))).smiles).toBe((await read(lone('Pd(OAc)2', 46))).smiles);
     expect(readSpecies('Zn(NCN)')?.graph.atoms).toHaveLength(4);
@@ -85,6 +86,8 @@ describe('Electron Count of a typed ion', () => {
     // no source needed: the charge typed, and the oxidation state of each ion by counting its ligands (IUPAC Red Book 2005, IR-5.4.2.2)
     expect([count('Fe3⁺', 26), count('PdCl42⁻', 46), count('Fe(CO)42⁻', 26)]).toEqual([[[3, 3, 0, 0]], [[-2, 2, 0, 4]], [[-2, -2, 4, 0]]]);
     expect([count('(bpy)3Ru 2+', 44), count('Fe(CN)6 1-', 26)]).toEqual([[[2, 2, 6, 0]], [[-1, 5, 0, 6]]]);
+    expect([count('(bpy)3Ru 2⁺', 44), count('Fe(CN)6 3⁻', 26), count('Fe(CN)₆3⁻', 26)]).toEqual([[[2, 2, 6, 0]], [[-3, 3, 0, 6]], [[-3, 3, 0, 6]]]);
+    expect(['(bpy)3Ru 2⁺', 'Fe(CN)6 3⁻', 'Fe(CN)₆3⁻', 'PdCl4 2⁻'].map(labelCharge)).toEqual([2, -3, -3, -2]);
   });
 });
 
@@ -114,11 +117,19 @@ describe('a ferrocene with its rings drawn as lines, in a Chem4Word structure', 
     }
     // (iron(0) in [CpFe(CO)2]− and molybdenum(0) in [CpMo(CO)3]−, each whole ion with one minus, which only its ring carries here: Greenwood and
     // Earnshaw, ch. 25 and 23. The carbonyls' own + and − cancel)
-    for (const [label, z] of [['Fe(CO)2-', 26], ['Mo(CO)3-', 42], ['Fe(CO)2⁻', 26]] as const) {
+    for (const [label, z] of [['Fe(CO)2-', 26], ['Mo(CO)3-', 42], ['Fe(CO)2⁻', 26], ['FeCl-', 26], ['FeCl2-', 26]] as const) {
       const d = new Doc();
       sandwich(d, 0, z, label, false, [50]);
       expect(charges(d).reduce((n, q) => n + q, 0), label).toBe(-1);
     }
+  });
+});
+
+describe('a complex in square brackets with its counterions, in a ChemDraw file', () => {
+  it('is the same compound when opened again', async () => {
+    // no source needed: the formulas typed (NBu4 is C16H36N, MeCN C2H3N)
+    await formulas([['K2[PtCl4]', 19, 'Cl4K2Pt'], ['[Cu(MeCN)4]BF4', 29, 'C8H12BCuF4N4'], ['[Co(NH3)6]Cl3', 27, 'Cl3CoH18N6'], ['[NBu4][PF6]', 7, 'C16H36F6NP'], ['K2[CrO4]', 19, 'CrK2O4'], ['K2[MnO4]', 19, 'K2MnO4']]);
+    for (const t of ['K2[PtCl4]', '[Co(NH3)6]Cl3']) expect([...cdxml(lone(t, 19)).atoms.values()].map((a) => a.label), t).toEqual([t]);
   });
 });
 
@@ -144,5 +155,25 @@ describe('what the first version of these changes got wrong', () => {
     const lowered = (t: string) => typingFormats(t, t.length - 1, plain).filter((e) => e.pos === 'sub').map((e) => t.slice(e.start - 1, e.end));
     expect(lowered('[Mn(CO)5]1-')).toEqual([')5']);
     expect(lowered('[Cp2Fe]1+')).toEqual(['p2']);
+  });
+  it('reads isocyanides named with a small letter first in a text box', () => {
+    expect(['iPrNC', 'nBuNC'].map((t) => readSpecies(t)?.graph.atoms.length)).toEqual([5, 6]); // no source needed: C3H7–NC and C4H9–NC, their carbons and nitrogen
+  });
+  it('takes no double bond from an N2 on a metal to an oxygen or nitrogen that has no room for it', () => {
+    const bridge = (z: number, groups: number) => {
+      const d = new Doc();
+      let n2 = 0;
+      d.edit('draw', () => {
+        n2 = d.addAtom(0, 0, 7, { label: 'N2' }).id;
+        const far = d.addAtom(30, 0, z).id;
+        d.addBond(d.addAtom(-30, 0, 26).id, n2, 1);
+        d.addBond(n2, far, 2);
+        for (let i = 0; i < groups; i++) d.addBond(far, d.addAtom(45, 30 * (i ? -1 : 1), 6).id, 1);
+      });
+      return labelBridge(d, d.atoms.get(n2)!)?.graph.atoms.map((a) => a.charge) ?? null;
+    };
+    // no source needed: a neutral oxygen makes two bonds and a nitrogen three
+    expect([bridge(8, 1), bridge(7, 2)]).toEqual([null, null]);
+    expect([bridge(6, 2), bridge(7, 1)].map((g) => g !== null)).toEqual([true, true]);
   });
 });

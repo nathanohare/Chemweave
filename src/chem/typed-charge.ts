@@ -19,6 +19,9 @@ export function plainSigns(text: string): string {
  * the line: a lone element's, Fe3⁺, which is read as Fe3+ is, and the 2 of SO42⁻, read as SO42− is (chargeDigitAt).
  */
 export function raisedCharge(text: string): { at: number; charge: string } | null {
+  // (its digit on the line but set apart, Fe(CN)6 3⁻, or after a lowered count, Fe(CN)₆3⁻)
+  const apart = /(?:\S(\s{1,3})|[₀-₉])[1-8][⁺⁻]$/.exec(text);
+  if (apart) return { at: text.length - 2 - (apart[1]?.length ?? 0), charge: plainSigns(text.slice(-2)) };
   const m = /[⁺⁻]$/.test(text) ? /[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[⁺⁻]{1,9}$/.exec(text) : null;
   if (!m?.index || /^[A-Z][a-z]?\d$/.test(text.slice(0, m.index)) && /^[⁺⁻]/.test(m[0])) return null;
   if (/^[⁺⁻]$/.test(m[0]) && chargeDigitAt(plainSigns(text)) !== undefined) return null;

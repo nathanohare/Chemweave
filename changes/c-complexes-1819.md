@@ -4,3 +4,4 @@ Fixed: Labels: isocyanides, trifluoroacetates and acetates on a metal are read h
 Fixed: Labels: EDTA is no longer read as two unknown groups with a deuterium and a tritium.
 Fixed: Electron Count: Fe3⁺ and PdCl42⁻, with only the sign raised, and (bpy)3Ru 2+, with its charge set apart, have the charge that was typed.
 Fixed: Files: a Chem4Word structure keeps the charges of a ferrocene drawn with lines beside another complex, and of a metal labeled Fe+, ZrCl+ or Fe(CO)2−.
+Fixed: Files: a complex in square brackets with its counterions typed as one label, K2[PtCl4] or [Co(NH3)6]Cl3, is the same compound when a ChemDraw file is opened again, not plain text.
