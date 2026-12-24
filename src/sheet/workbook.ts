@@ -3585,8 +3585,6 @@ const VOLATILE_PASSES = 4;
 const CHAIN_WORK = 10_000;
 /** The most cells arrays fill in a chart's own data, all its formulas together. */
 const MAX_CHART_SPILL = 1_000_000;
-/** A legacy array formula's block of no more cells than this is filled without adding up what the workbook's others fill. */
-const SMALL_FILL = 1000;
 const MAX_REFUSED = 8_000_000;
 
 /** Where an array spilled, to compare. */
@@ -5686,7 +5684,9 @@ export class Workbook {
         const block = s.cells.get(n.key)?.array;
         if (block && block.rows * block.cols > 1) {
           // (a damaged file can give a block of billions of cells, or thousands of large ones)
-          v = this.roomFor(block.rows * block.cols) ? this.spill(s, n.key, fillBlock(a, block.rows, block.cols)) : ERR.spill('The array formula fills too many cells');
+          // (and one with something in its way is found out before its cells are made)
+          v = this.blockedSpill(s, n.key, block.rows, block.cols)
+            ?? (this.roomFor(block.rows * block.cols) ? this.spill(s, n.key, fillBlock(a, block.rows, block.cols), true) : ERR.spill('The array formula fills too many cells'));
         }
         else {
           if (!block && !isMulti(a) && oneOfArray(a)) s.oneCellArrays.add(n.key);
@@ -5714,12 +5714,18 @@ export class Workbook {
     s.values.set(n.key, v === null ? 0 : v);
   }
 
-  /** Whether a legacy array formula's block of this many cells can be filled, with those the workbook's arrays fill already (few cells always can). */
+  /** How many more cells legacy array formulas may fill before those filled are counted again. */
+  private roomLeft = 0;
+
+  /** Whether a legacy array formula's block of this many cells can be filled, with those the workbook's arrays fill already. */
   private roomFor(cells: number): boolean {
-    if (cells <= SMALL_FILL) return true;
-    let filled = cells;
-    for (const s of this.sheets) filled += s.spillOwner.size;
-    return filled <= MAX_ARRAY;
+    if (cells > this.roomLeft) {
+      this.roomLeft = MAX_ARRAY;
+      for (const s of this.sheets) this.roomLeft -= s.spillOwner.size;
+    }
+    if (cells > this.roomLeft) return false;
+    this.roomLeft -= cells;
+    return true;
   }
 
   /** Take an array's values out of the cells it spilled into. */
@@ -5740,27 +5746,22 @@ export class Workbook {
     s.oneCellArrays.delete(key);
   }
 
-  /**
-   * Spill an array from a formula's cell into the cells below and to the right, as Excel does:
-   * the formula's cell shows the first value. When anything is in the way (a typed value, a data
-   * table result, another formula, a merged block, another array) or the array runs off the
-   * sheet, the cell shows #SPILL!.
-   */
-  private spill(s: Sheet, key: number, a: Arg): Value {
-    this.forgetRunningSums();
-    const rows = rowsOf(a);
-    const h = rows.length, w = rows[0]?.length ?? 0;
+  /** Why an array of h × w cells can't spill from this cell, #SPILL! (the cells it wants are kept); null when nothing is in its way. */
+  private blockedSpill(s: Sheet, key: number, h: number, w: number): CellError | null {
     const r0 = rowOf(key), c0 = colOf(key);
     const R: Range = { r1: r0, c1: c0, r2: Math.min(r0 + h - 1, MAX_ROWS - 1), c2: Math.min(c0 + w - 1, MAX_COLS - 1) };
     if (r0 + h > MAX_ROWS || c0 + w > MAX_COLS) {
       s.spillWanted.set(key, R);
       return ERR.spill('The array runs off the edge of the sheet');
     }
-    if (this.forChart && this.spilled + h * w > MAX_CHART_SPILL) { this.refused += h * w; return ERR.spill("The chart's data would be too large"); }
     const inTheWay = (k: number): boolean => {
       if (k === key) return false;
       const c = s.cells.get(k);
       return !!(c?.input || c?.structure) || s.formulas.has(k) || s.spillOwner.has(k);
+    };
+    const anyIn = (keys: Iterable<number>): boolean => {
+      for (const k of keys) if (inRange(R, rowOf(k), colOf(k)) && inTheWay(k)) return true;
+      return false;
     };
     // (what is in the way is named: merged cells and a data table block an array even when they are empty)
     const merged = s.merges.some((m) => rangesOverlap(m, R));
@@ -5769,15 +5770,33 @@ export class Workbook {
     let blocked = merged || table;
     if (!blocked) {
       if (h * w > s.cells.size + s.spillOwner.size + s.formulas.size) {
-        for (const k of [...s.cells.keys(), ...s.formulas.keys(), ...s.spillOwner.keys()]) if (inRange(R, rowOf(k), colOf(k)) && inTheWay(k)) { blocked = true; break; }
+        // (the other arrays by their blocks, not cell by cell)
+        for (const [k, other] of s.spills) if (k !== key && rangesOverlap(other, R)) { blocked = true; break; }
+        blocked ||= anyIn(s.formulas.keys()) || anyIn(s.cells.keys());
       } else {
         for (let r = R.r1; r <= R.r2 && !blocked; r++) for (let c = R.c1; c <= R.c2; c++) if (inTheWay(keyOf(r, c))) { blocked = true; break; }
       }
     }
-    if (blocked) {
-      s.spillWanted.set(key, R);
-      return ERR.spill(`The array needs ${rangeName(R)} (${h} × ${w}), but ${merged ? 'merged cells are' : table ? 'a data table is' : 'non-empty cells are'} in the way`);
-    }
+    if (!blocked) return null;
+    s.spillWanted.set(key, R);
+    return ERR.spill(`The array needs ${rangeName(R)} (${h} × ${w}), but ${merged ? 'merged cells are' : table ? 'a data table is' : 'non-empty cells are'} in the way`);
+  }
+
+  /**
+   * Spill an array from a formula's cell into the cells below and to the right, as Excel does:
+   * the formula's cell shows the first value. When anything is in the way (a typed value, a data
+   * table result, another formula, a merged block, another array) or the array runs off the
+   * sheet, the cell shows #SPILL!.
+   */
+  private spill(s: Sheet, key: number, a: Arg, checked = false): Value {
+    this.forgetRunningSums();
+    const rows = rowsOf(a);
+    const h = rows.length, w = rows[0]?.length ?? 0;
+    const r0 = rowOf(key), c0 = colOf(key);
+    const R: Range = { r1: r0, c1: c0, r2: Math.min(r0 + h - 1, MAX_ROWS - 1), c2: Math.min(c0 + w - 1, MAX_COLS - 1) };
+    const blocked = checked ? null : this.blockedSpill(s, key, h, w);
+    if (blocked) return blocked;
+    if (this.forChart && this.spilled + h * w > MAX_CHART_SPILL) { this.refused += h * w; return ERR.spill("The chart's data would be too large"); }
     // empty cells come out as 0, as Excel spills them
     const cell = (v: Value): Value => { const t = tidyValue(v); return t === null ? 0 : t; };
     for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) {
