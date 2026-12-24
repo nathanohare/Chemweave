@@ -210,15 +210,13 @@ const RESTORE: Record<string, Restore> = {
     const pageGone = !!str(e.info.scheme_id) && !k;
     const at = pageGone ? null : indexOf(e.info);
     if (k && k.kind === 'scheme') {
-      const order = Array.isArray(k.data.children) ? (k.data.children as unknown[]).filter((x) => x !== cid) : [];
+      const order = Array.isArray(k.data.children) ? (k.data.children as unknown[]).filter((x): x is string => typeof x === 'string' && x !== cid) : [];
       order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, cid);
-      k.data.children = order;
-      await p.folder.writeText(join(k.folder, SCHEME_FILE), dumpPyJson(k.data));
+      await p.saveOrder(k, order);
     } else {
       const order = s.items.map((x) => x.id).filter((x) => x !== cid);
       order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, cid);
-      s.data.compound_order = order;
-      await p.folder.writeText(join(s.folder, SECTION_FILE), dumpPyJson(s.data));
+      await p.saveOrder(s, order);
     }
     await p.reload();
     if (k && k.kind === 'scheme') {
@@ -241,8 +239,7 @@ const RESTORE: Record<string, Restore> = {
     const order = s.items.map((x) => x.id).filter((x) => x !== kid);
     const at = indexOf(e.info);
     order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, kid);
-    s.data.compound_order = order;
-    await p.folder.writeText(join(s.folder, SECTION_FILE), dumpPyJson(s.data));
+    await p.saveOrder(s, order);
     await p.reload();
     return `Restored scheme “${e.name}” to “${s.name}”.`;
   },
@@ -413,7 +410,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
     for (const m of ((await p.readSectionText(x).catch(() => '')).match(/!(?:figure|table)\{([^}]*)\}/g) ?? [])) used.add(m.slice(m.indexOf('{') + 1, -1));
   }
   let id = str(e.info.object_id);
-  const text = await p.readSectionText(s, true);
+  const text = await p.readSectionText(s);
   const lines = text.split('\n');
   const mark = (x: string): string => `!${kind}{${x}}`;
   const inText = !!id && lines.some((l) => { const [q] = parseMarkup(l); return (kind === 'table' ? q?.table : q?.figure) === id; });

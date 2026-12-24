@@ -1,0 +1,84 @@
+// @vitest-environment jsdom
+// Something typed on the SI page that another program changed too: whose version stays is asked.
+import { afterEach, describe, expect, it } from 'vitest';
+import { MemoryFolder } from '../src/si/folder';
+import { JournalFolder } from '../src/si/journal';
+import { ChangedOutsideError, SiProject } from '../src/si/project';
+import { SiMode } from '../src/ui/si-mode';
+import { SiRichBox } from '../src/ui/si-rich';
+
+const proto = HTMLDialogElement.prototype as { showModal?: () => void; close?: () => void };
+proto.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+proto.close ??= function (this: HTMLDialogElement) { this.open = false; };
+afterEach(() => document.body.replaceChildren());
+
+const settled = (): Promise<void> => new Promise((r) => { setTimeout(r, 5); });
+async function press(label: string): Promise<void> {
+  // (a "careful" button isn't pressed by the second click of a double-click)
+  await new Promise((r) => { setTimeout(r, 600); });
+  [...document.querySelectorAll('dialog button')].find((b) => b.textContent === label)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  await settled();
+}
+
+/** A section's text open in a box, changed by another program and typed in here. */
+async function typedOver() {
+  const disk = new MemoryFolder('Example'), p = await SiProject.create(new JournalFolder(disk), 'Example'), s = await p.addSection('text', 'Notes'), file = `${s.folder}/content.txt`;
+  await p.writeSectionText(s, 'As it was.');
+  let drawn = 0;
+  const m = Object.create(SiMode.prototype) as SiMode;
+  Object.defineProperty(m, 'project', { value: p });
+  Object.assign(m, { kept: () => ({ stale: false }), refresh: () => { drawn++; } });
+  let saving: Promise<void> = Promise.resolve();
+  const box: SiRichBox = new SiRichBox('As it was.', { label: (r) => r, changed: (v, knew) => {
+    saving = p.writeSectionText(s, v, knew).catch((e: unknown) => { (m as unknown as { whoseBox(p: SiProject, e: unknown, b: SiRichBox): void }).whoseBox(p, e as ChangedOutsideError, box); });
+  } }, true);
+  document.body.append(box.el);
+  await disk.writeText(file, 'Theirs.');
+  box.el.textContent = 'Mine.';
+  box.commit(); await saving;
+  return { box, text: () => disk.readText(file), drawn: () => drawn, again: async () => { box.commit(); await saving; } };
+}
+
+describe('a text typed here that another program changed too', () => {
+  it('is saved with Keep Mine', async () => {
+    const t = await typedOver();
+    expect(await t.text()).toBe('Theirs.');
+    await press('Keep Mine'); await settled();
+    expect([await t.text(), document.querySelector('dialog')]).toEqual(['Mine.', null]);
+  });
+  it('is given up with Use the Other Version, and the page is drawn again', async () => {
+    const t = await typedOver();
+    await press('Use the Other Version'); await t.again();
+    expect([await t.text(), t.drawn(), document.querySelector('dialog')]).toEqual(['Theirs.', 1, null]);
+  });
+  it('stays in its box with Cancel, and is asked about again', async () => {
+    const t = await typedOver();
+    await press('Cancel');
+    expect([await t.text(), t.box.text, t.drawn()]).toEqual(['Theirs.', 'Mine.', 0]);
+    await t.again();
+    expect(await t.text()).toBe('Theirs.');
+    expect(document.querySelector('dialog')).not.toBeNull();
+    await press('Keep Mine'); await settled();
+    expect(await t.text()).toBe('Mine.');
+  });
+});
+
+describe('a box of the page with the keys in it', () => {
+  it('shows a value that changed meanwhile when it was only clicked in, and keeps what was typed', async () => {
+    document.body.innerHTML = '<div id="work"></div>';
+    localStorage.setItem('si.livePreview', 'off');
+    const p = await SiProject.create(new JournalFolder(new MemoryFolder('Example')), 'Example');
+    p.settings.title = 'Before'; await p.saveSettings();
+    const host: Record<string, unknown> = { contentsOf: () => null, pictureOf: () => '', analyze: async () => null, smiles: async () => null, siFacts: async (m: string[]) => m.map(() => null), sizeOf: () => null, siStyle: () => ({}), openDocuments: () => [], drawingFiles: () => null, contentsOfCdxml: () => null };
+    const m = new SiMode(new Proxy(host, { get: (t, k: string) => (k in t ? t[k] : () => undefined) }) as never);
+    const draw = async (): Promise<void> => { (m as unknown as { shownKey: string }).shownKey = ''; m.refresh(); await new Promise((r) => { setTimeout(r, 100); }); };
+    const box = (): HTMLInputElement => document.querySelector('.si-page input[aria-label="Title"]')!;
+    m.show({ id: 1, mode: 'si', name: 'x', si: p, sheetState: { pick: { kind: 'project' } } } as never);
+    await draw();
+    box().focus();
+    p.settings.title = 'Theirs'; await draw();
+    expect([box().value, document.activeElement === box()]).toEqual(['Theirs', true]);
+    box().value = 'Typed'; await draw();
+    expect(box().value).toBe('Typed');
+  });
+});

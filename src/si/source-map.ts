@@ -110,6 +110,12 @@ export interface SourceAccess {
   write(text: string): Promise<void>;
 }
 
+/** A text file's: once read, it is written only over what was read (another program may save it meanwhile). */
+function textAccess(read: () => Promise<string>, write: (t: string, was?: readonly string[]) => Promise<void>): SourceAccess {
+  let was: string[] | undefined;
+  return { read: async () => { const t = await read(); was = [t]; return t; }, write: async (t) => { await write(t, was); was?.push(t); } };
+}
+
 /** Reading and writing the stored text a source names (null: it names nothing that can be written, or it is gone). */
 export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
   const s = parseSrc(src);
@@ -138,12 +144,12 @@ export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
       const kind = m[1] as 'figure' | 'table', id = m[2];
       return { read: () => p.objectCaption(sec, kind, id), write: (t) => p.setObjectCaption(sec, kind, id, t) };
     }
-    return { read: () => p.readSectionText(sec, true), write: (t) => p.writeSectionText(sec, t) };
+    return textAccess(() => p.readSectionText(sec), (t, was) => p.writeSectionText(sec, t, was));
   }
   if (s.owner === 'f') {
     if (s.field === 'general' || s.field === 'cover') {
       const which = s.field;
-      return { read: () => p.readFrontText(which), write: (t) => p.writeFrontText(which, t) };
+      return textAccess(() => p.readFrontText(which), (t, was) => p.writeFrontText(which, t, was));
     }
     if (s.field === 'settings' && s.path === 'title') {
       return { read: async () => partText(p.settings.title as Json[string]), write: async (t) => { p.settings.title = t; await p.saveSettings(); } };
@@ -154,7 +160,7 @@ export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
     const [sid, gpId] = s.id.split('/');
     const sec = p.sections.find((x) => x.id === sid);
     if (!sec) return null;
-    return { read: () => p.readGpText(sec, gpId), write: (t) => p.writeGpText(gpId, t) };
+    return textAccess(() => p.readGpText(sec, gpId), (t, was) => p.writeGpText(gpId, t, was));
   }
   return null;
 }

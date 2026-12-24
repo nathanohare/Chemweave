@@ -6,7 +6,7 @@
 // (Draw Structure…) or from a compound of the project. Cells copied from Excel or Word paste in
 // as cells. Every change is saved to the table's file at once.
 
-import type { Json } from '../si/project';
+import type { ChangedOutsideError, Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
 import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, tableIds, type Align, type Span } from '../si/tables';
 import { mergeWhole, type Told } from '../si/table-merge';
@@ -58,6 +58,8 @@ export interface SiTableHost extends SiPictureHost {
    * first: one step of Undo, in the project's queue with the text's own saves.
    */
   captionStep?(save: () => Promise<void>): Promise<void>;
+  /** Another program changed what a caption's box could not save: the person is asked whose version stays. */
+  whose?(e: ChangedOutsideError, box: SiRichBox): void;
   /** Its caption was typed. */
   captionChanged?(id: string, caption: string): void;
   /** Show where the table is in the text (Go To Text). */
@@ -339,13 +341,13 @@ export class SiTableEditor {
         label: this.host.label,
         mentionable: this.host.mentionable,
         refused: (m) => this.host.flash(m),
-        changed: (v) => {
+        changed: (v, knew) => {
           if (this.host.project.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
           for (const b of this.boxes) b.commit();
           const done = (ok: boolean): void => { if (ok) changed(this.id, v); else this.captionBox?.unsaved(); };
-          if (!this.host.captionStep) { void this.save(v).then(done); return; }
+          if (!this.host.captionStep) { void this.save(v, knew).then(done); return; }
           let ok = false;
-          void this.host.captionStep(async () => { ok = await this.save(v); }).then(() => done(ok), (e: unknown) => {
+          void this.host.captionStep(async () => { ok = await this.save(v, knew); }).then(() => done(ok), (e: unknown) => {
             this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
             done(false);
           });
@@ -544,7 +546,7 @@ export class SiTableEditor {
   // ------------------------------------------------------------------ changes
 
   /** Save the table; false when it could not be (said to the person). */
-  private save(caption?: string): Promise<boolean> {
+  private save(caption?: string, captionWas?: readonly string[]): Promise<boolean> {
     let ok = true, ids: TableIds | null = null, typing: Typing | null = null;
     this.pending = this.pending.then(async () => {
       try {
@@ -555,6 +557,7 @@ export class SiTableEditor {
           before: () => { for (const b of this.boxes) b.commit(); ids = idsNow(this.t!); typing = this.typingNow(); },
           // (from here on the table is an edit of what the file has now, also when it can't be written)
           changed: (told, file) => { this.base = cloneJson(file); this.merged(ids, told, typing); this.showNotes(was); },
+          captionWas,
           replacedCaption: () => this.host.flash('This table’s caption was also changed in the project’s folder. The one entered here was kept.'),
         });
         // (as this table is when it is shown again: a file with short rows, or more columns than here, is no edit of this editor's)
@@ -788,7 +791,7 @@ export class SiTableEditor {
     e.preventDefault();
     e.stopPropagation();
     if (!this.t) return;
-    const at = { ...this.sel }, seen = this.seen(), box = (e.target as HTMLElement | null)?.closest<HTMLElement>('.si-rich') ?? null, chosen = box && selectionIn(box);
+    const at = { ...this.sel }, seen = this.seen(), box = (e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement)?.closest<HTMLElement>('.si-rich') ?? null, chosen = box && selectionIn(box);
     void this.host.readClipboard(e).then(async (p) => {
       if (p.kind === 'table') { await this.pasteBlock(at, p.rows, seen); return; }
       const rel = await this.pics.fromPasted(p);
