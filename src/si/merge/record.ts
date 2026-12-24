@@ -542,7 +542,9 @@ function isMadeOf(s: State, key: string, v: Ver): boolean {
  * Taking back what one save (or decision) did, or only some of it (`which`): each thing is again
  * what it was before, unless something was made of it since. Those stay, and are in `stuck`.
  */
-export function undoing(s: State, who: string, e: Entry, which: readonly Change[] = e.changes): Draft & { stuck: string[] } {
+export function undoing(s: State, who: string, e: Entry, only: readonly Change[] = e.changes): Draft & { stuck: string[] } {
+  // (a new comment's card is taken back with what it moved: the older comment of the field comes back to it)
+  const fields = new Set(only.flatMap((c) => commentThread(c.key) ?? [])), which = only === e.changes ? only : e.changes.filter((c) => only.includes(c) || (c.key.startsWith(THREADS) && fields.has(mainThread(commentThread(c.key)!) ?? '')));
   const view = s.view(who), w = new Writer(s, view), stuck = new Set<string>();
   // (the project's comments file stays, empty, with the save that first made it taken back: others may have written in it since, and nobody would know that their comments go with it)
   const all = which.flatMap((c) => { const v = s.version(c.key, e.id); return v && !(COMMENTS.has(c.key) && v.value !== null && !v.undo && !v.over.some((x) => x.value !== null)) ? [v] : []; });
@@ -639,6 +641,8 @@ function saidIn(value: string | null, isResolved: boolean): string | null {
   const x = isResolved ? (parsePyJson(value) as Record<string, unknown> | null)?.flag : jsonValue(value).v;
   return x ? JSON.stringify(isObj(x) ? [x.comment, x.by, x.at] : x) : null;
 }
+/** The thread that a register is about: of the comment it is, or that it is in (null: about no comment). */
+function commentThread(k: string): string | null { return threadOn(k) ?? (k.startsWith(THREADS) ? THREADS + k.slice(THREADS.length).split(/[/@]/)[0] : null); }
 /** The thread of the field that a comment of its own is on (null: it is that one, or on no field). */
 function mainThread(thread: string): string | null { const at = parseAnchor(pathOf(thread)[1]); return at?.kind === 'note' ? THREADS + enc(compoundAnchor(at.id, at.field)) : null; }
 
@@ -649,13 +653,12 @@ function mainThread(thread: string): string | null { const at = parseAnchor(path
  */
 function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
   const { s, view } = w;
-  const onThread = (k: string): string | null => threadOn(k) ?? (k.startsWith(THREADS) ? THREADS + k.slice(THREADS.length).split(/[/@]/)[0] : null);
   /** The threads of their own that this moved an older comment of a field to. */
-  const movedBy = (main: string): string[] => e.changes.flatMap((c) => (c.key.startsWith(THREADS) && c.key.endsWith('@resolved') && mainThread(onThread(c.key)!) === main && s.version(c.key, e.id)?.value ? [onThread(c.key)!] : []));
+  const movedBy = (main: string): string[] => e.changes.flatMap((c) => (c.key.startsWith(THREADS) && c.key.endsWith('@resolved') && mainThread(commentThread(c.key)!) === main && s.version(c.key, e.id)?.value ? [commentThread(c.key)!] : []));
   // bounded: each round holds back a comment that is in the changes, or ends
   for (;;) {
     const about = new Map<string, string[]>();
-    for (const k of w.changes.keys()) { const t = onThread(k); if (t) { const l = about.get(t); if (l) l.push(k); else about.set(t, [k]); } }
+    for (const k of w.changes.keys()) { const t = commentThread(k); if (t) { const l = about.get(t); if (l) l.push(k); else about.set(t, [k]); } }
     if (!about.size) return;
     const next = newState(s.start);
     for (const x of s.entries) next.add(x);

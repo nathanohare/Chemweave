@@ -159,6 +159,16 @@ describe('a comment is in its field or resolved, and has its answers, whatever i
   });
 });
 
+it('a new comment over a resolved one is rejected by its own card, and the older one comes back to its place', async () => {
+  const t = await two(), { a, b } = t, flag = (text: string): Promise<void> => b.project.setFlag(b.project.compound(C), 'yield', true, text);
+  await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await sync(t);
+  const was = seenAll(a.live.session.state); await flag('NEW'); await b.project.replyToFlag(at, 'r1'); await sync(t);
+  const card = updates(t, was).find((c) => JSON.stringify(c.parts).includes('NEW'))!;
+  expect(await a.live.review(card.reject)).toMatchObject({ isIn: true, stuck: [] }); await sync(t);
+  for (const p of [a, b]) expect(await comments(p)).toEqual([null, { main: ['OLD', 'OLD-A'] }]);
+  expect(updates(t, was)).toEqual([]);
+});
+
 describe('three people', () => {
   const three = async () => {
     const cloud = new Cloud(), pcs = ['LAPTOP', 'DESKTOP-2', 'OFFICE'].map((n) => new Computer(cloud, n)); pcs[0].put('P.chemsi', fixture()); settle(cloud);
