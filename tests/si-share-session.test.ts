@@ -346,6 +346,25 @@ describe('a shared SI project', () => {
     expect([a.percent(C), read(inFile(a.pc), C).values.yield.percent, a.open_.length]).toEqual(['71', '60', 1]);
   });
 
+  it('someone goes back to a history they were in before, and changed something else there', async () => {
+    const { a } = await two(), far = new Computer(new Cloud(), 'OFFICE');
+    far.put('P.chemsi', plain(fixture(), (p) => p.compound(C, (o) => { o.values.name = { text: 'New' }; })));
+    const c = await new User(far, 'C').open(); await c.edit((p) => p.compound(C2, (o) => { o.values.name = { text: 'Other' }; })).save();
+    await a.yield(C, '71').save();
+    const first = inFile(a.pc), name = a.session.ownFile;
+    a.pc.put('P.chemsi', inFile(far));
+    expect(await a.yield(C2, '82').save()).toMatchObject({ saved: true, problems: [] });
+    a.pc.put('P.chemsi', first);
+    // (and to one after that)
+    for (const files of [null, inFile(far), first]) {
+      if (files) a.pc.put('P.chemsi', files);
+      expect(await a.save()).toMatchObject({ saved: true, problems: [] });
+      const all = await new User(a.pc, 'D').open();
+      for (const u of [a, all]) expect([u.percent(C), u.percent(C2), read(u.files, C2).values.name.text]).toEqual(['71', '82', 'Other']);
+      expect([a.session.ownFile, isConflictCopy('-LAPTOP', [a.session.who])]).toEqual([name, true]);
+    }
+  });
+
   it('a conflict that is open when their histories meet still waits after it', async () => {
     const { cloud, a, b } = await two();
     await a.yield(C, '71').keep(); await b.yield(C, '60').keep(); settle(cloud); await a.keep();

@@ -62,7 +62,7 @@ export interface Store {
 }
 
 /** The working copy: `read` gives it as it is, `backUp` keeps it as it was, `apply` writes it as it is to be (false: it was changed since it was read, so not now; `clash`: it can't hold two files whose names differ only in capitals). */
-export interface Copy { read(): Promise<Files>; backUp(files: Files): Promise<string | null>; /** `backup`: the name of the backup that has `before` in it. */ apply(files: Files, before: Files, backup: string | null): Promise<boolean | { clash: string }>; /** Keep the history that goes with the files as they are now, to go on from after a crash (`resume`). */ remember?(history: Files): Promise<void> }
+export interface Copy { read(): Promise<Files>; backUp(files: Files): Promise<string | null>; /** `backup`: the name of the backup that has `before` in it. */ apply(files: Files, before: Files, backup: string | null): Promise<boolean | { clash: string }>; /** Keep the history that goes with the files as they are now, to go on from after a crash (`resume`). */ remember?(history: Files, who: string): Promise<void> }
 
 /** `computer`: its name; `device`: an ID of this installation; `by`: the person's name. */
 export interface Me { by: string; computer: string; device: string }
@@ -106,6 +106,9 @@ function slug(s: string): string {
 }
 /** A working copy's own ID: new each time a project is opened. The computer's name is in it, as OneDrive names a second version of a file by it. */
 export const newWho = (computer: string, random: string): string => `${slug(computer).toUpperCase()}_${random.replace(/[^A-Za-z0-9]/g, '').slice(0, 32)}`;
+/** The ID a copy goes on by in another history ("LAPTOP_4c1f", "LAPTOP_4c1f-2", "LAPTOP_4c1f-3"), and the one it had first. */
+const nextWho = (who: string): string => { const first = firstWho(who); return `${first}-${who === first ? 2 : Number(who.slice(first.length + 1)) + 1}`; };
+const firstWho = (who: string): string => who.replace(/(_[^_]*?)-\d+$/, '$1');
 /** Whether two working copies are of one computer. */
 export const isSameComputer = (a: string, b: string): boolean => computerOf(a) !== '' && computerOf(a) === computerOf(b);
 const computerOf = (who: string): string => (who.includes('_') ? who.slice(0, who.lastIndexOf('_')) : '');
@@ -179,7 +182,7 @@ export class Session {
   private start: Uint8Array;
   private busy: Promise<unknown> = Promise.resolve();
 
-  private constructor(readonly store: Store, readonly copy: Copy, readonly me: Me, readonly who: string, private history: History, readonly blobs: Blobs, private files: Files, private readonly now: () => Date) { this.start = startFile(history); }
+  private constructor(readonly store: Store, readonly copy: Copy, readonly me: Me, public who: string, private history: History, readonly blobs: Blobs, private files: Files, private readonly now: () => Date) { this.start = startFile(history); }
 
   get state(): History['state'] { return this.history.state; }
   get historyId(): string { return this.history.id; }
@@ -237,10 +240,11 @@ export class Session {
   /** The end of the names of the change files made here. */
   private get device(): string { return `${slug(this.me.computer)}-${slug(this.me.device).slice(0, 8)}`; }
   /** The name of this working copy's own change file. */
-  get ownFile(): string { return `${slug(this.me.by)} ${this.who.slice(this.who.lastIndexOf('_') + 1)} (${this.device})${CHANGE_FILE_EXT}`; }
+  /** (The same file when this copy went on with another history: what it says there replaces what it said before.) */
+  get ownFile(): string { return `${slug(this.me.by)} ${firstWho(this.who).slice(this.who.lastIndexOf('_') + 1)} (${this.device})${CHANGE_FILE_EXT}`; }
 
   /** Keep the history beside the working copy (also by whoever opened it, once `files` are written there). What can't be kept now is kept the next time: this person's work never waits for it. */
-  async remember(): Promise<void> { await this.copy.remember?.(this.historyFiles()).catch(() => {}); }
+  async remember(): Promise<void> { await this.copy.remember?.(this.historyFiles(), this.who).catch(() => {}); }
 
   /** One at a time, each after the one before it. */
   private inTurn<T>(f: () => Promise<T>): Promise<T> {
@@ -361,8 +365,8 @@ export class Session {
 
   /** Take something in, and put it in the working copy (`isOpen`: there is one already); all of it, or nothing. */
   private async taking(isOpen: boolean, take: (problems: Problem[]) => Promise<void>): Promise<Got> {
-    const { history, stamp, shared, start } = this, problems: Problem[] = [], had = new Set(this.state.entries.map((e) => e.id));
-    const back = (): void => { Object.assign(this, { history, stamp, shared, start }); };
+    const { history, stamp, shared, start, who } = this, problems: Problem[] = [], had = new Set(this.state.entries.map((e) => e.id));
+    const back = (): void => { Object.assign(this, { history, stamp, shared, start, who }); };
     try {
       await take(problems);
       const brought = this.state.entries.filter((e) => e.who !== this.who && !had.has(e.id));
@@ -483,9 +487,11 @@ export class Session {
    * two people opened it for the first time from different versions, or its history was lost. What
    * this copy has that the other history's start hasn't is one change of this person in it, and
    * the other side of each conflict that is open here is one beside it, so that it still waits.
+   * They are by a new `who`: this copy may have been in that history before, and changed something
+   * else there under the same name.
    */
   private adopt(theirs: { history: History; blobs: Blobs }, problems: Problem[]): boolean {
-    const { history, start } = this, items = theirs.history.state.start, was: History = { id: history.id, state: newState(this.state.start), ranks: new Map(history.ranks) };
+    const { history, start, who } = this, me = nextWho(this.who), items = theirs.history.state.start, was: History = { id: history.id, state: newState(this.state.start), ranks: new Map(history.ranks) };
     try {
       addEntries(was, this.state.entries.filter((e) => this.shared.has(e.id)), history.ranks);
       const from: History = { ...was, state: newState(this.state.start) };
@@ -494,11 +500,11 @@ export class Session {
       const all: Blobs = new Map([...theirs.blobs, ...this.blobs]), both = mergeChecked(history, from, all, this.who).state, mine = both.view(this.who).items;
       const next: History = { id: theirs.history.id, state: newState(items), ranks: new Map() }, at = this.now().toISOString();
       const sides = [{ by: '', items: both.items }, ...both.conflicts.filter((c) => c.state === 'open' && c.kind !== 'check').map((c) => {
-        const t = stateAt(both, both.entries.length), who = 'outside-side';
-        addEntry(t, { who, by: '', at: '' }, { decisions: [decisionOn(t, c, 'accept')] });
-        return { by: c.by, items: t.view(who).items };
-      })].filter((x) => differences(x.items, mine).length).map((x, i) => ({ ...x, who: `outside-${hashOf(new TextEncoder().encode(`${this.who} ${next.id} ${i}`)).slice(0, 16)}` }));
-      const each = [{ by: this.me.by, items: mine, who: this.who }, ...sides];
+        const t = stateAt(both, both.entries.length), side = 'outside-side';
+        addEntry(t, { who: side, by: '', at: '' }, { decisions: [decisionOn(t, c, 'accept')] });
+        return { by: c.by, items: t.view(side).items };
+      })].filter((x) => differences(x.items, mine).length).map((x, i) => ({ ...x, who: `outside-${hashOf(new TextEncoder().encode(`${me} ${next.id} ${i}`)).slice(0, 16)}` }));
+      const each = [{ by: this.me.by, items: mine, who: me }, ...sides];
       for (const x of each) {
         const t = newState(items), same = (k: string): boolean => items.get(k)?.value === x.items.get(k)?.value;
         // (what one side has as the other history starts would be no change of theirs, and the other side would just replace it: said as one, back from the other's)
@@ -506,10 +512,10 @@ export class Session {
         record(t, { who: x.who, by: x.by, at }, x.items);
         addEntries(next, t.entries);
       }
-      this.history = next; this.start = startFile(next);
+      this.history = next; this.start = startFile(next); this.who = me;
     } catch (e) { problems.push(problemOf(e, '')); return false; }
     if (this.merge(theirs.history, theirs.blobs, '', problems)) return true;
-    this.history = history; this.start = start;
+    this.history = history; this.start = start; this.who = who;
     return false;
   }
 
