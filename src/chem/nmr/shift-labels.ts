@@ -150,12 +150,14 @@ const WHOLE_LABELED = /([,;:=]\s{0,3}|δC?\s{0,3}|MHz(?:[^()]|\([^()]{0,30}\)){0
 /** A text with a carbon list's heading in it. */
 const CARBON_LIST = /13\s?C|¹³C|δ\s?C(?![a-z])/;
 /** Words in a carbon list whose bracket "(15) were assigned" is a remark's, no shift's: after WHOLE_LABELED, more of them and then a word. */
-const REMARK_AFTER = /^(?:\s{0,3}(?:,|and|&)\s{0,3}(?:and\s{1,3})?C[A-Za-z\d'′-]{0,5}\s{0,3}\(\d{1,3}\)){0,6}\s{1,3}(?:was|were|is|are|not|could|cannot)(?![a-z])/;
+const REMARK_AFTER = /^(?:\s{0,3}(?:,|and|&)\s{0,3}(?:and\s{1,3})?C[A-Za-z\d'′-]{0,5}\s{0,3}\(\d{1,3}\)){0,6}\s{1,3}(?:(?:(?:was|were|is|are)\s{1,3}(?:tentatively\s{1,3})?)?(?:assigned|not\s{1,3}(?:assigned|observed|detected|seen|found|visible))|could\s{1,3}not|cannot)(?![a-z])/;
 /** A group of carbons with the shifts of each in one bracket, "ArC (140.2, 128.4)", "aromatic C [140.2; 128.4 ppm]", "ArC (140,2, 128,4, 2C)", straight after
  *  the header too: [1] what is before, [2] the group, [3] the shifts. */
 const SHIFTS_IN_BRACKET = /([,;:=]\s{0,3}|δC?\s{0,3}|MHz(?:[^()]|\([^()]{0,30}\)){0,60}\)\s{0,3}:?\s{0,3})(Ar(?:-?CH?)?|C-?Ar|CHAr|[Aa]rom(?:atic|\.)?(?:\sCH?)?|C(?:q|H[23₂₃]?)?|C=[OCN]|C≡[CN]|CO|Ph|[ON]?Me|OCH[3₃]|Cp)\s{0,3}[([]\s{0,3}((?:\d{1,3}\.\d{1,3}(?:\s{0,3}ppm)?(?:\s{0,3},\s{0,3}\d{1,2}\s?C(?![A-Za-z\d]))?(?:\s{0,3}[,;]\s{0,3}|(?=\s{0,3}[)\]]))){2,30}|(?:\d{1,3},\d{1,2}(?:\s{0,3}ppm)?(?:\s{0,3},\s{1,3}\d{1,2}\s?C(?![A-Za-z\d]))?(?:\s{0,3}(?:,\s|;)\s{0,3}|(?=\s{0,3}[)\]]))){2,30})\s{0,3}[)\]]/g;
-/** The groups whose carbons may be below 10 ppm: "CH3 (14.1, 8.5)", "Cp (95.4, 9.8)"; not a carbon's shift and its proton's, "OMe (55.3, 3.80)". */
+/** The groups whose carbons may be below 10 ppm: "CH3 (14.1, 8.5)", "Cp (95.4, 9.8)". */
 const LOW_GROUP = /^(?:CH[3₃]|[ON]?Me|OCH[3₃]|Cp)$/;
+/** A methyl's carbon shift with its proton's: [1] what is before, [2] or [3] the carbon's. */
+const CARBON_AND_PROTON = /([,;:=]\s{0,3}|δC?\s{0,3}|MHz(?:[^()]|\([^()]{0,30}\)){0,60}\)\s{0,3}:?\s{0,3})(?:CH[3₃]|[ON]?Me|OCH[3₃]|Cp)\s{0,3}\(\s{0,3}(?:(\d{2,3}[.,]\d{1,2})\s{0,3}(?:,\s|;)\s{0,3}[0-4][.,]\d{1,2}|[0-4][.,]\d{1,2}\s{0,3}(?:,\s|;)\s{0,3}(\d{2,3}[.,]\d{1,2}))\s{0,3}\)/g;
 /** A solvent's, standard's or impurity's shifts in its bracket, "DMSO (39.5, 40.1)", "Acetone (206.3)", or numbers that are other
  *  data, "HPLC (12.4, 13.5)", "Minor (169.5)" (NOT_A_GROUP): [1] what is before, [2] the name. */
 const OTHERS_IN_BRACKET = /([,;]\s{0,3})([A-Z][A-Za-z₂₃\d]{0,18}(?:-d\d{1,2})?)\s{0,3}\(\s{0,3}[−-]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}ppm)?(?:\s{0,3},\s{0,3}[−-]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}ppm)?){0,8}\s{0,3}\)/g;
@@ -175,9 +177,9 @@ function inCarbonList(all: string, at: number): boolean {
   const before = all.slice(Math.max(0, at - 3000), at);
   let last: RegExpExecArray | null = null;
   for (const m of before.matchAll(HEADINGS)) last = m;
-  const list = before.slice(last?.index ?? 0);
+  const from = before.slice(last?.index ?? 0), list = last?.[1] ? from.replace(/^([^()]{0,40})\((?:[^()]|\([^()]{0,40}\)){0,200}\)/, '$1 ') : from;
   // (never past the end of a sentence with other data after it, "128.4. Purity: CO (95)"; the header's own bracket says how the list was assigned, "(101 MHz, CDCl3, assigned by HMBC)")
-  return !!last && !!(last[1] || last[3] === 'C') && !/\.\s{1,3}[A-Z][a-z]{2}/.test(list) && !OTHER_DATA.test(last[1] ? list.replace(/^([^()]{0,40})\((?:[^()]|\([^()]{0,40}\)){0,200}\)/, '$1 ') : list);
+  return !!last && !!(last[1] || last[3] === 'C') && !/\.\s{1,3}[A-Z][a-z]{2}/.test(list) && !OTHER_DATA.test(list);
 }
 
 /**
@@ -205,6 +207,8 @@ export function plainReport(textIn: string): string {
     // (and labels glued to their shifts, "C1170,5, C2 128,4, C3 21,0", when each is one more than the one before)
     .replace(/((?:MHz[^()]{0,40}\)|[,;:δ])\s{0,3})(C\d\s?\d{2,3}[.,]\d{1,2}(?:\s{0,3}[,;]\s{1,3}C\d\s?\d{2,3}[.,]\d{1,2}){1,8})(?!\d|[.,]\d)/g, (w: string, pre: string, list: string) => {
       const items = [...list.matchAll(/C(\d)(\s?)(\d{2,3}[.,]\d{1,2})/g)];
+      // ("δC170.5, C2 128.4" is a heading and its first shift, no C1 at 70.5; "δC1170.5" can only be a label's)
+      if (pre.includes('δ') && !items[0][2] && Number.parseInt(items[0][3], 10) < 100) return w;
       return items.some((m) => !m[2]) && items.every((m, k) => Number(m[1]) === Number(items[0][1]) + k) ? pre + items.map((m) => `C${m[1]} (${m[3]})`).join(', ') : w;
     });
   for (const [re, to] of LABELS) text = text.replace(re, to);
@@ -232,5 +236,7 @@ export function plainReport(textIn: string): string {
   // (a solvent's full name, "Acetone (206.3)", only at the end of the list: elsewhere it may be the compound's group, "Pyridine (150.1, 124.0), 21.0")
   const outside = outsideBrackets();
   return text.replace(OTHERS_IN_BRACKET, (w: string, pre: string, label: string, at: number, all: string) => (outside(all, at + pre.length) && (NO_ATOM.test(label) || NOT_A_GROUP.test(label) || findSolvent(label) || (isSolventName(label) && /^\s{0,3}(?:$|[.;\n])/.test(all.slice(at + w.length, at + w.length + 4)))) ? pre : w))
-    .replace(SHIFTS_IN_BRACKET, (w: string, pre: string, group: string, shifts: string, at: number, all: string) => (inCarbonList(all, at + pre.length) && (LOW_GROUP.test(group) ? !/^[^,;]{1,8}[.,]?\d{0,2}[,;]\s{0,3}[0-4][.,]\d{1,3}$/.test(shifts) : !/(?:^|[\s,;])\d[.,]\d/.test(shifts)) ? pre + shifts.replace(/;/g, ',').replace(/\s{0,3},\s{0,3}(\d{1,2}\s?C)(?![A-Za-z\d])/g, ' ($1)') : w));
+    // (of a carbon's shift and its proton's, "OMe (55.3, 3.80)" or "OMe (3.80, 55.3)", the carbon's)
+    .replace(CARBON_AND_PROTON, (w: string, pre: string, first: string | undefined, second: string | undefined, at: number, all: string) => (inCarbonList(all, at + pre.length) ? pre + (first ?? second) : w))
+    .replace(SHIFTS_IN_BRACKET, (w: string, pre: string, group: string, shifts: string, at: number, all: string) => (inCarbonList(all, at + pre.length) && (LOW_GROUP.test(group) || !/(?:^|[\s,;])\d[.,]\d/.test(shifts)) ? pre + shifts.replace(/;/g, ',').replace(/\s{0,3},\s{0,3}(\d{1,2}\s?C)(?![A-Za-z\d])/g, ' ($1)') : w));
 }

@@ -87,6 +87,10 @@ describe('Typed NMR reports in less common forms', () => {
   it('a word after a shift takes nothing away, and a remark adds nothing', () => {
     expect(si(`${C}170.5, C2 (128) br, C3 (21) br`)).toEqual([170.5, 128, 21]);
     both(`${C}δ 170, 128, 21, C=O (165) not observed`, [170, 128, 21]);
+    expect(si(`${C}δ 170, 51, C3 (21) is broad`)).toEqual([170, 51, 21]);
+    // (a heading glued to its first shift is no label)
+    expect(si(`13C NMR (101 MHz, CDCl3) δC170.5, C2 128.4, C3 21.0`)).toContain(170.5);
+    expect(check(`13C NMR (101 MHz, CDCl3) δC170.5, C2 128.4, C3 21.0`)[0]).toContain(170.5);
     both(`${C}δ 170, 128, 21; C1 (150) was assigned by HMBC.`, [170, 128, 21]);
     expect(check(`${C}δ 170, 128, 30, 21; CH3 (1), CH2 (2)`)).toEqual([[170, 128, 30, 21]]);
     both(`${C}δ 170, 128. Purity: CO (95)`, [170, 128]);
@@ -95,12 +99,15 @@ describe('Typed NMR reports in less common forms', () => {
   it('the compound\'s own groups and isomer stay, and a proton\'s shift beside a carbon\'s is none', () => {
     expect(check(`${C}δ Major (170.5, 60.2)`)).toEqual([[170.5, 60.2]]);
     expect(check(`${C}δ Pyridine (150.1, 124.0, 136.2), 21.0`)).toEqual([[150.1, 124, 136.2, 21]]);
-    expect(si(`${C}δ 128.4, OMe (55.3, 3.80)`)).toEqual([128.4]);
+    both(`${C}δ 128.4, OMe (55.3, 3.80)`, [128.4, 55.3]);
+    both(`${C}δ 128,4, OMe (3,80, 55,3)`, [128.4, 55.3]);
     both(`${H}δ 7.26 (s, 1H), 2.10 (s, 3H); 1,2-Dichloroethane(5) was used`, [7.26, 2.1]);
   });
   it('longer and other forms of the same', () => {
     both(`${C}C1170,5, C2 128,4, C3 21,0`, [170.5, 128.4, 21]);
     both(`${C}δ C1170.5, C2128.4`, [170.5, 128.4]);
+    both(`${C}C181,3, C2 128,4`, [81.3, 128.4]);
+    both(`13C NMR (101 MHz, CDCl3, int. Std) δ ArC (140.2, 128.4), 21.0`, [140.2, 128.4, 21]);
     both(`${C}δ 170.9, 128.8; lit. δ 170.5, 128.4, found δ 170.9, 128.8`, [170.9, 128.8]);
     both(`${H}δ 7.26 d (J = 8.0 Hz, 1H), 2.10 s (3H)`, [7.26, 2.1]);
     both(`${H}δ 7.26 to 7.20 (dd, 2H)`, [[7.2, 7.26]]);
