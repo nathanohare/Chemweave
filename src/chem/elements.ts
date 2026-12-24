@@ -257,9 +257,9 @@ export const GROUP_LIKE: ReadonlySet<string> = new Set(['Ac', 'Pr', 'Np', 'Am', 
 const LEADING_SYMBOL = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/;
 
 /** A ligand in brackets that may stand before its metal, with its count, or a halide. */
-const FIRST_LIGAND = /\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|salen|salophen|TPP|OEP|Pc|TADDOL|VANOL|BINOL|cat|ox|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|On-?Bu)\)3|\((?:MeO|EtO|PhO|i-?PrO|n-?BuO)\)3P|CO|OC)\)(\d*)|(?:F|Cl|Br|I)(?![a-z])\d?/g;
+const FIRST_LIGAND = /\((PPh3|(?:Me|Et|Ph|Bn|Cy|(?:t|n)-?Bu|i-?Pr)NC|CN(?:Me|Et|Ph|Bn|Cy|(?:t|n)-?Bu|i-?Pr)|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|salen|salophen|TPP|OEP|Pc|TADDOL|VANOL|BINOL|cat|ox|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|On-?Bu)\)3|\((?:MeO|EtO|PhO|i-?PrO|n-?BuO)\)3P|CO|OC)\)(\d*)|(?:F|Cl|Br|I)(?![a-z])\d?/g;
 /** A metal's label with such ligands first, one to four of them, at least one in brackets. */
-const LIGANDS_FIRST = /^((?:\((?:PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|salen|salophen|TPP|OEP|Pc|TADDOL|VANOL|BINOL|cat|ox|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|On-?Bu)\)3|\((?:MeO|EtO|PhO|i-?PrO|n-?BuO)\)3P|CO|OC)\)\d*|(?:F|Cl|Br|I)(?![a-z])\d?){1,4})([A-Z][a-z]?)(.*)$/;
+const LIGANDS_FIRST = /^((?:\((?:PPh3|(?:Me|Et|Ph|Bn|Cy|(?:t|n)-?Bu|i-?Pr)NC|CN(?:Me|Et|Ph|Bn|Cy|(?:t|n)-?Bu|i-?Pr)|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|salen|salophen|TPP|OEP|Pc|TADDOL|VANOL|BINOL|cat|ox|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|On-?Bu)\)3|\((?:MeO|EtO|PhO|i-?PrO|n-?BuO)\)3P|CO|OC)\)\d*|(?:F|Cl|Br|I)(?![a-z])\d?){1,4})([A-Z][a-z]?)(.*)$/;
 
 /** A halide where a ligand can stand: Cl, not the C of CO nor the I of Ir. */
 const HALIDE_AT = /^(?:Cl|Br|F|I)(?![a-z])/;
@@ -326,8 +326,6 @@ function metalFirst(label: string): string | null {
   if (!metal || !groups.length || !(moves || halides.length) || GROUP_LIKE.has(metal[1]) || ALKALI_METAL.test(metal[1]) || !isMetal(elementNumber(metal[1]) ?? 0)) return null;
   // (the digit of an ion with more ligands than metalAfterLigands takes, Cl(H2O)6Fe3+, is its charge, not a count)
   if (metal[2] && /^[+\-−]/.test(label.slice(at + metal[0].length))) return null;
-  // (one CO with no count is an acyl group's as often, the (CO)ZrCp2Cl of an acylzirconocene)
-  if (!halides.length && groups.length === 1 && /^\((?:CO|OC)\)$/.test(groups[0])) return null;
   // (a phosphine's own P or N, (CO)2PtBu3, is no metal)
   if (/^(?:Pt-?Bu|N(?:iPr|iBu))/.test(label.slice(at))) return null;
   return metal[0] + halides.join('') + groups.join('') + label.slice(at + metal[0].length);
@@ -355,10 +353,11 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
   if (!end || !end.index || GROUP_LIKE.has(end[1]) || ALKALI_METAL.test(end[1]) || !isMetal(elementNumber(end[1]) ?? 0)) return null;
   if (/^\((?:OAc|OPiv|OBz|O2C[^()]*|[^()]*(?:CO2|COO))\)4[A-Z][a-z]?2[+\-−]$/.test(formula)) return null;
   const ligands: string[] = [];
-  let at = 0, sites = 0;
+  let at = 0, sites = 0, groups = 0;
   const most = /^(?:(?:F|Cl|Br|I)\d?|\((?:H2O|OH2|NH3)\)\d*)+[A-Z][a-z]?[\d+\-−]+$/.test(formula) ? 10 : 6;
   while (at < end.index) { // bounded: each turn moves on by a halide, a Cp or a bracket
     const from = at, cp = formula.startsWith('Cp', at), halide = HALIDE_AT.exec(formula.slice(at, at + 3));
+    if (!halide) groups++;
     if (halide) at += halide[0].length;
     else if (cp) at += formula[at + 2] === '*' ? 3 : 2;
     else {
@@ -374,6 +373,8 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
     if (sites > most) return null;
     ligands.push(formula.slice(from, at));
   }
+  // (of halides alone only a 2− to 4−: Cl4Au− is read as it is, and ClPd2+ can be two metals)
+  if (!groups && !(end[2] && end[3] !== '+')) return null;
   // (one metal: not one with another in a ligand; the Pt of PtBu3 and the Ni of NiPr2 are no metals)
   if (ligands.some((l) => (l.replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && s !== 'Cp' && isMetal(elementNumber(s) ?? 0)))) return null;
   return { metal: end[1], ligands, signs: end[4] ?? end[3].repeat(Number(end[2])) };
@@ -423,7 +424,7 @@ function spellMetal(label: string): string {
   const lead = LIGANDS_FIRST.exec(t);
   // (one CO with no count is an acyl group's as often, the (CO)ZrCp2Cl of an acylzirconocene, and a carbonyl's metal is one of groups 3 to 12: never (CO)2Na)
   const metal = elementNumber(lead?.[2] ?? '') ?? 0, column = groupNumber(metal) ?? 0;
-  if (lead?.[1].includes('(') && isMetal(metal) && !GROUP_LIKE.has(lead[2]) && !/^\((?:CO|OC)\)$/.test(lead[1]) && (!/\((?:CO|OC)\)/.test(lead[1]) || (column >= 3 && column <= 12))) {
+  if (lead?.[1].includes('(') && !/^Pt-?Bu3/.test(t.slice(lead[1].length)) && isMetal(metal) && !GROUP_LIKE.has(lead[2]) && !/^\((?:CO|OC)\)$/.test(lead[1]) && (!/\((?:CO|OC)\)/.test(lead[1]) || (column >= 3 && column <= 12))) {
     const ligands = lead[1].replace(FIRST_LIGAND, (whole, name: string | undefined, count: string | undefined) => {
       if (!name) return whole;
       // (written without the dash of n-Bu, i-Pr or t-Bu: the same ligand, and Pt-Bu3 would read as platinum)
@@ -502,6 +503,7 @@ function metalLigand(g: string): string {
   if (/^\((?:(?:O2C|OOC|OCO)(?:Me|CH3)|(?:Me|CH3)(?:CO2|COO))\)$/.test(g)) return '(OAc)';
   if (/^\((?:(?:O2C|OOC|OCO)CF3|CF3(?:CO2|COO))\)$/.test(g)) return '(TFA)';
   if (g === '(OPPh3)' || g === '(Ph3PO)') return '(TPPO)';
+  if (/^\((?:[tn]-Bu|i-Pr)NC\)$/.test(g)) return g.replace('-', '');
   const cn = ISOCYANIDE_N_LAST.exec(g);
   return cn ? `(${cn[1].replace('-', '')}NC)` : g;
 }

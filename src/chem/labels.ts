@@ -2,7 +2,7 @@
 // (OH vs HO, CH3 vs H3C), and turning it into atoms for the chemistry engine.
 
 import { trimEndChars } from '../text/space-runs';
-import { chargeDigitAt, plainSigns, raisedCharge } from './typed-charge';
+import { chargeDigitAt, plainSigns, raisedCharge, severalAtoms } from './typed-charge';
 import { strangeMetalSalt } from './metal-charges';
 import { hLabel, labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { boxInk, inkCut, inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
@@ -619,7 +619,7 @@ export function tokenize(label: string): Token[] {
   while (i < label.length) {
     const rest = label.slice(i);
     const start = i;
-    let tok: Token | null = null, word: string | undefined;
+    let tok: Token | null = null;
     let g = GENERIC_NAMES.get(label[i])?.find((x) => rest.startsWith(x) && !/[a-z]/.test(rest[x.length] ?? ''));
     const num = NUMBERED_GENERIC.exec(rest)?.[0];
     if (num && !/[a-z]/.test(rest[num.length] ?? '') && (!g || num.length > g.length)) g = num;
@@ -639,10 +639,10 @@ export function tokenize(label: string): Token[] {
     } else if (nick && (!g || nick.length >= g.length)) {
       tok = { kind: 'nick', text: nick, count: 1, charge: '' };
       i += nick.length;
-    } else if (g && (word = /^[A-Z]{3,}(?![a-z])/.exec(rest)?.[0]) && /[DT]/.test(word) && [...word].every((c) => /[DT]/.test(c) || GENERIC.has(c))) {
+    } else if (/^EDTA(?![a-z])/.test(rest)) {
       // (EDTA is a word, not two groups of any kind with a deuterium and a tritium)
-      tok = { kind: 'other', text: word, count: 1, charge: '' };
-      i += word.length;
+      tok = { kind: 'other', text: 'EDTA', count: 1, charge: '' };
+      i += 4;
     } else if (g && !(g.length === 1 && elementNumber(rest.slice(0, 2)) !== undefined && /[a-z]/.test(rest[1] ?? ''))) {
       tok = { kind: 'generic', text: g, count: 1, charge: '' };
       i += g.length;
@@ -4517,7 +4517,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     r.g = { atoms: [{ z: elementNumber(cation[1])!, charge: '²³⁴'.indexOf(cation[2]) + 2, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
     return r;
   }
-  if (!NICKNAMES[label]) label = metalFormula(label);
+  // (one CO with no count before a metal that has a bond is an acyl group's, the (CO)ZrCp2Cl of an acylzirconocene)
+  if (!NICKNAMES[label] && !(ext > 0 && /^\(CO\)[A-Z]/.test(label))) label = metalFormula(label);
   // (NCN alone on a metal is cyanamide, NCN²⁻, as Electron Count has it, not a chain with a hydrogen on its N nor the pincer)
   if (/^[A-Z][a-z]?\(NCN\)$/.test(label)) label = label.replace('(', '(=');
   // (an ion in square brackets with its charge after them, [Fe(CN)6]3− or [PF6]−, as it is without them: Fe(CN)6³⁻, PF6⁻)
@@ -4938,6 +4939,14 @@ function overOxidized(name: string, ext: number, charge: number): boolean {
 export const unreadIon = (label: string, ext: number, charge: number): boolean => {
   // (an en dash for the sign, ReH92–)
   label = label.replace(/–/g, '−');
+  // (several atoms of one element in square brackets, or with only the sign raised, as those atoms: [S2]2− and O2⁻ are read, [Cl2]− and Cl2⁻ are not)
+  // (on a bond only N2⁺, a diazonium group, is an ion)
+  if (ext > 0 && severalAtoms(label) && !/^\[?N[2₂]\]?[+⁺]$/.test(label.trim())) return true;
+  if (ext === 0 && !charge && severalAtoms(label)) {
+    const m = /^\[?([A-Z][a-z]?)(\d)\]?([2-8]?)([+−-])$/.exec(plainSigns(label.trim()).replace(/[₂-₉]/, (d) => String('₀₁₂₃₄₅₆₇₈₉'.indexOf(d))).replace(/([+−-])\1$/, '2$1'));
+    return !m || (chargedDiatomic(m[1] + m[2], 0, (m[4] === '+' ? 1 : -1) * Number(m[3] || 1)) === undefined && (!!m[3] || !digitsCountAtoms(m[1], m[2] + m[4])));
+  }
+  if (/^\[CO2\][−⁻-]$/.test(label.trim())) return true;
   if (/^B\d+H\d+2[-−]$/.test(label.trim()) && chargeDigitAt(label.trim()) !== undefined) return true;
   if (typedIonShort(label.trim(), ext)) return true;
   // (however its sign is set: ReH92⁻, ReH92^− or, as no metal has 92 hydrogens, ReH92 −. Of a metal's atoms alone only the

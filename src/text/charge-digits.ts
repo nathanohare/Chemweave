@@ -127,7 +127,7 @@ export function bracketCharge(text: string, sign: number): number {
   while (at > 0 && /\d/.test(text[at - 1])) at--;
   if (at === sign || text[at - 1] !== ']') return 0;
   const formula = bracketBefore(text, at);
-  return dimerUnit(formula) || (text[sign] !== '+' && organicUnit(formula)) ? 0 : sign - at;
+  return (dimerUnit(formula) && !(text[sign] === '+' && CARBONYL_DIMER.test(formula))) || (text[sign] !== '+' && organicUnit(formula)) ? 0 : sign - at;
 }
 
 /** Whether a bracket's formula is an organic group, which repeats, not an ion: a carbon with hydrogens or a group such as Me, and no metal ([CH2], [CH2CH2O], [SiMe2O]; not [SO4], [Fe(CN)6] or [PtMe4]). */

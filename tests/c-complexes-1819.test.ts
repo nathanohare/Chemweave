@@ -8,7 +8,7 @@ vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 import { structures } from '../src/cli/ops';
 import { countElectrons } from '../src/chem/electrons';
 import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
-import { labelGraph } from '../src/chem/labels';
+import { labelGraph, unreadIon } from '../src/chem/labels';
 import { readSpecies } from '../src/chem/species';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -33,7 +33,13 @@ const formulas = async (list: readonly (readonly [string, number, string])[]) =>
 describe('an ion of one element in square brackets or with a raised minus', () => {
   it('is the same ion when a ChemDraw file is opened again', async () => {
     // no source needed: the ions typed, superoxide, ozonide, S2− and N2+
-    await formulas([['O2⁻', 8, 'O2−'], ['[O2]-', 8, 'O2−'], ['[O2]⁻', 8, 'O2−'], ['[O3]-', 8, 'O3−'], ['[S2]-', 16, 'S2−'], ['[N2]+', 7, 'N2+'], ['O2²⁻', 8, 'O2 2−']]);
+    await formulas([['O2⁻', 8, 'O2−'], ['[O2]-', 8, 'O2−'], ['[O2]⁻', 8, 'O2−'], ['[O3]-', 8, 'O3−'], ['[S2]-', 16, 'S2−'], ['[N2]+', 7, 'N2+'], ['O2²⁻', 8, 'O2 2−'], ['[S2]2-', 16, 'S2 2−'], ['[S3]2-', 16, 'S3 2−'], ['[C2]2-', 6, 'C2 2−']]);
+    // (Chem4Word's files keep the atoms too)
+    for (const [text, z, formula] of [['O2⁻', 8, 'O2−'], ['[O3]-', 8, 'O3−'], ['S2⁻', 16, 'S2−'], ['N3⁻', 7, 'N3−'], ['I3⁻', 53, 'I3−'], ['Br3⁻', 35, 'Br3−']] as const) expect((await read(cml(lone(text, z)))).formula, text).toBe(formula);
+    // (an ion the reader has no bonds for stays unread, never one atom with a charge of 2, and an ion on a bond is none)
+    expect(['Cl2⁻', '[Cl2]-', '[H3]+', '[CO2]-'].map((t) => unreadIon(t, 0, 0))).toEqual([true, true, true, true]);
+    expect(['O2⁻', 'Cl2⁻', '[S2]-', '[N2]+'].map((t) => unreadIon(t, 1, 0))).toEqual([true, true, true, false]);
+    expect(labelGraph('[N2]+', 1)?.atoms).toHaveLength(2);
   });
 });
 
@@ -47,7 +53,7 @@ describe('a complex ion with its charge set apart by a space', () => {
 describe('halides before their metal with a charge of 2−', () => {
   it('are that metal’s complex ion', async () => {
     // no source needed: the formulas typed, with the charge (tetrachloridoplatinate(2−), IUPAC Red Book 2005, IR-9.2)
-    await formulas([['Cl4Pt2-', 78, 'Cl4Pt 2−'], ['Cl4Pd2-', 46, 'Cl4Pd 2−'], ['Cl2Pd2-', 46, 'Cl2Pd 2−'], ['(PPh3)2ClRh2+', 45, 'C36H30ClP2Rh 2+'], ['(CO)3Cl3Re2-', 75, 'C3Cl3O3Re 2−']]);
+    await formulas([['Cl4Pt2-', 78, 'Cl4Pt 2−'], ['Cl4Pd2-', 46, 'Cl4Pd 2−'], ['Cl2Pd2-', 46, 'Cl2Pd 2−'], ['(PPh3)2ClRh2+', 45, 'C36H30ClP2Rh 2+'], ['(CO)3Cl3Re2-', 75, 'C3Cl3O3Re 2−'], ['Cl4Au-', 79, 'AuCl4−'], ['Cl3Sn-', 50, 'Cl3Sn−']]);
   });
 });
 
@@ -57,6 +63,7 @@ describe('isocyanides, acetates and cyanamide on a metal', () => {
     await formulas([
       ['Pd(MeNC)2Cl2', 46, 'C4H6Cl2N2Pd'], ['Pd(CNMe)2Cl2', 46, 'C4H6Cl2N2Pd'], ['Pd(PhNC)2Cl2', 46, 'C14H10Cl2N2Pd'], ['Pd(CNPh)2Cl2', 46, 'C14H10Cl2N2Pd'],
       ['Pd(CF3CO2)2', 46, 'C4F6O4Pd'], ['Pd(CF3COO)2', 46, 'C4F6O4Pd'], ['Cl2Pd(O2CCF3)2', 46, 'C4Cl2F6O4Pd'], ['ClFe(CNtBu)4', 26, 'C20H36ClFeN4'], ['Zn(NCN)', 30, 'CN2Zn'],
+      ['(MeNC)2PdCl2', 46, 'C4H6Cl2N2Pd'], ['(CNPh)2PdCl2', 46, 'C14H10Cl2N2Pd'], ['(t-BuNC)2PdCl2', 46, 'C10H18Cl2N2Pd'],
     ]);
     expect((await read(lone('Pd(CH3CO2)2', 46))).smiles).toBe((await read(lone('Pd(OAc)2', 46))).smiles);
     expect(readSpecies('Zn(NCN)')?.graph.atoms).toHaveLength(4);

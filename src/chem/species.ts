@@ -7,7 +7,7 @@
 // A box set to Chemical also reads a group or atom written on its own (OH, CH3, NO2, CO2H, Cl)
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
-import { chargeDigitAt } from './typed-charge';
+import { chargeDigitAt, severalAtoms } from './typed-charge';
 import { figureHeld, atomDrawn } from '../editor/frames';
 import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
@@ -601,6 +601,7 @@ export interface ReadOptions {
  * with a mass (D+), and what no one atom is (Cl2−, H2+).
  */
 export function ionOfOne(label: string, bonds: number): MiniAtom | null {
+  if (severalAtoms(label)) return null;
   const ion = bonds ? null : readSpecies(label, { fragments: true });
   // (an NH3+ alone is no ion there is, but its label says what it is as well)
   const at = [ion?.expected === undefined ? ion?.graph : null, labelGraph(label, bonds ? 1 : 0)].find((g) => g?.atoms.length === 1 && g.atoms[0].charge && !g.atoms[0].dummy)?.atoms[0];

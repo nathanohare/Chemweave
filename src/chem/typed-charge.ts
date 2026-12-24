@@ -26,6 +26,15 @@ export function raisedCharge(text: string): { at: number; charge: string } | nul
 }
 
 /**
+ * Whether a label is several atoms of one element with a charge that is not that digit: O2⁻, N3⁻ or I3⁻, with only its sign raised
+ * (a metal's, Fe3⁺, is its charge), and one in square brackets, [O3]−, [S2]2− or [N2]+.
+ */
+export function severalAtoms(label: string): boolean {
+  const m = /^(?:([A-Z][a-z]?)[2-9](?:⁺|⁻){1,2}|\[[A-Z][a-z]?[2-9₂-₉]\][⁰¹²³⁴⁵⁶⁷⁸⁹\d]?[+\-−⁺⁻])$/.exec(label.trim());
+  return !!m && (!m[1] || !isMetal(elementNumber(m[1]) ?? 0));
+}
+
+/**
  * Where the charge starts in a formula that ends in digits and one sign ("SO42-": 3), when its last
  * digit can only be the charge; undefined when the digits count atoms (NH3+, C10H22+, NBu4+).
  * One digit is never split, Fe3+ and N3− being for digitsCountAtoms, but after square brackets round
