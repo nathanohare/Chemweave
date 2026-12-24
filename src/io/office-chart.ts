@@ -5,9 +5,9 @@
 
 import { Package, PackageReader, partKey, kids, rAttr, NS, REL, bareFormula } from './ooxml';
 import { applyColorMods, themeColorHex, themeSlotHex } from './dml-color';
-import { chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
+import { cappedLabels, chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
-import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, PX_PER_PT, sizedBox, noteShared, sharedLook, type SharedChart, type SharedLook } from '../sheet/chart-box';
+import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, MAX_BOX_PADDING, PX_PER_PT, sameBoxData, sizedBox, noteShared, sharedLook, type SharedChart, type SharedLook } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
 import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
 
@@ -180,19 +180,19 @@ function embeddedBook(pkg: PackageReader, path: string, doc: Document): { xlsx?:
 /** The places a cache's points say they have (c:pt idx), read once: a cache can hold a great many. */
 const placesOf = (pts: Element[]): number[] => pts.map((p) => Number(p.getAttribute('idx')));
 
-/** A cache's point count: a whole number from 0 to 100000 (the points past that left out, and counted in `cut`). */
-function pointCount(v: string | null | undefined, places: number[], cut?: { values: number }): number {
+/** A cache's point count: a whole number from 0 to `most` (the points past that left out, and counted in `cut`). */
+function pointCount(v: string | null | undefined, places: number[], cut?: { values: number }, most = MAX_POINTS): number {
   const n = Math.floor(Number(v));
   // (at least as many as the points' own places say: a count missing, damaged or too small loses none)
   let counted = v !== null && v !== undefined && v.trim() !== '' && Number.isFinite(n) ? Math.max(0, n) : 0, past = 0;
   for (const i of places) {
     if (!Number.isInteger(i) || i < 0) continue;
-    if (i >= MAX_POINTS) past++; else if (i >= counted) counted = i + 1;
+    if (i >= most) past++; else if (i >= counted) counted = i + 1;
   }
   // (a count past the most kept: the points there are left out, so the reader can say so; and so are points placed past
   // it where the count is missing or smaller)
-  if (cut) cut.values += counted > MAX_POINTS ? counted - MAX_POINTS : past;
-  return Math.min(MAX_POINTS, counted);
+  if (cut) cut.values += counted > most ? counted - most : past;
+  return Math.min(most, counted);
 }
 
 /** The most points a cache keeps. */
@@ -211,13 +211,13 @@ function named<K extends string>(doc: Document, ns: string, names: readonly K[])
   return out;
 }
 
-/** The numbers and labels a chart part cached beside each of its references. */
-export function cachesOf(doc: Document, cut?: { values: number }, file: { values: number } = { values: 0 }): { ref: string; values: string[] }[] {
+/** The numbers and labels a chart part cached beside each of its references (`most`: the most points of one, and of them all, where they are to be other than a file's usual). */
+export function cachesOf(doc: Document, cut?: { values: number }, file: { values: number } = { values: 0 }, most: { points: number; all: number } = { points: MAX_POINTS, all: CACHE_TOTAL }): { ref: string; values: string[] }[] {
   const out: { ref: string; values: string[] }[] = [];
   // (at most a million cached values in all, counted before each cache's room is made: a damaged
   // file with many huge caches is cut short instead of using up memory)
   // (and at most FILE_TOTAL in all the charts of its file, counted in `file`)
-  let budget = CACHE_TOTAL;
+  let budget = most.all;
   // (of those, only the points that are there: a long range with few values in it takes nothing from the file's other charts)
   const room = (n: number, points: number): boolean => {
     if (n > budget) { budget = 0; if (cut) cut.values += n; return false; }
@@ -236,7 +236,7 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
     kids(dim, 'lvl').slice(0, block?.levels ?? 1).forEach((lvl, li) => {
       if (!f) return;
       const pts = kids(lvl, 'pt');
-      const places = placesOf(pts), count = pointCount(lvl.getAttribute('ptCount'), places, cut);
+      const places = placesOf(pts), count = pointCount(lvl.getAttribute('ptCount'), places, cut, most.points);
       if (!room(count, pts.length)) return;
       const values: string[] = Array(count).fill('');
       for (let k = 0; k < pts.length; k++) {
@@ -259,7 +259,7 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
       const cache = kids(el, tag === 'numRef' ? 'numCache' : 'strCache')[0];
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');
-      const places = placesOf(pts), count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), places, cut);
+      const places = placesOf(pts), count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), places, cut, most.points);
       if (!room(count, pts.length)) continue;
       const values: string[] = Array(count).fill('');
       for (let k = 0; k < pts.length; k++) {
@@ -277,7 +277,7 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
   for (const el of older.multiLvlStrRef) {
     const cache = kids(el, 'multiLvlStrCache')[0];
     const lvls = kids(cache, 'lvl');
-    const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), lvls.flatMap((l) => placesOf(kids(l, 'pt'))), cut);
+    const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), lvls.flatMap((l) => placesOf(kids(l, 'pt'))), cut, most.points);
     // (a reference with no cache covers every level its block has, as the Excel reader counts them)
     // (which way the block runs is told by the count the file gives, as the Excel reader tells it: none when it gives none)
     const given = Number(kids(cache, 'ptCount')[0]?.getAttribute('val') ?? 0) || 0;
@@ -390,6 +390,36 @@ export function ownChart(pkg: PackageReader, path: string, copy: string, kept: (
   }
   return was && sizedBox(inTheme(file, was, theme, clrMap, (c) => rethemed(c, theme, clrMap)), w, h);
 }
+
+/**
+ * Is a chart part with more data than is read of a file's chart (`cut`: ReadChart.cut) still our own copy of it, `kept`? The part is read
+ * again for it, with room for as much as that copy charts and no more, and compared whole: so a chart made here comes back with
+ * all its numbers however many it has, one changed in Office at any of them doesn't pass as ours, and a file saying it has
+ * more points than it does gets no more room than the copy it brings.
+ */
+function sameWhole(pkg: PackageReader, path: string, kept: ChartBox): boolean {
+  let doc: Document | null;
+  try { doc = pkg.xml(path); } catch { return false; }
+  const got = doc && readChartXml(doc, { row: 0, col: 0, dx: 0, dy: 0 }, 0, 0, 0);
+  if (!doc || !got) return false;
+  // (its labels as they are saved: past a number of letters, empty; and each outer level as long as the labels, one kept without its own too)
+  const full = boxData(kept), data = cappedLabels(full);
+  const lists = data.flatMap((s): number[] => [s.ys.length, s.xs.length, s.cats.length, s.sizes?.length ?? 0, s.plus?.length ?? 0, s.minus?.length ?? 0, ...(s.levels ?? []).map(() => s.cats.length), 1]);
+  const all = Math.max(CACHE_TOTAL, lists.reduce((n, x) => n + x, 0)), cut = { values: 0 };
+  const caches = cachesOf(doc, cut, undefined, { points: lists.reduce((m, x) => Math.max(m, x), MAX_POINTS), all });
+  if (cut.values) return false;
+  // (and as many empty cells as the copy has, so that far apart numbers stay in their rows)
+  const whole = boxFromCaches(got.chart, caches, cut, { values: all, padding: kept.cells.reduce((n, r) => n + r.length + 1, MAX_BOX_PADDING) });
+  return !cut.values && sameBoxData(kept, whole, true, data, full);
+}
+
+/** Does a chart part (`got`, readChart) still hold the numbers of our own copy of it? */
+export const sameAsPart = (pkg: PackageReader, path: string, kept: ChartBox, got: { box: ChartBox; cut: boolean }): boolean => {
+  if (got.cut) return sameWhole(pkg, path, kept);
+  const full = boxData(kept);
+  return sameBoxData(kept, got.box, true, cappedLabels(full), full);
+};
+
 /** The most different copies of ours compared with one chart part. */
 const MAX_COPIES_TRIED = 4;
 

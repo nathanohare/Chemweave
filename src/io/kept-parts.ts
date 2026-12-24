@@ -20,6 +20,7 @@
 // changes them, as Office does.
 
 import { strToU8 } from 'fflate';
+import { RepeatRoom } from './repeat-room';
 import { NS, REL, partKey, partText, kids, xml, type Package, type PackageReader } from './ooxml';
 import { PartTooDeep, declaresEntities } from './xml';
 import { dataUrl, fromDataUrl } from '../render/images';
@@ -158,6 +159,15 @@ export interface KeptReadOptions {
 /** What is said when a damaged part kept for other programs was left out. */
 export const DAMAGED_KEPT = 'Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or the file\'s properties, was damaged and was left out.';
 
+/** How much of the parts of add-ins may be kept again, for relationships that share them. */
+const MOST_KEPT_AGAIN = 100_000;
+
+/** Whether there is room to keep a tree too, its parts perhaps kept with others already. */
+export function treeFits(room: RepeatRoom, tree: Pick<KeptTree, 'parts'>): boolean {
+  const sizes = new Map(tree.parts.map((p) => [partKey(p.path), (p.xml ?? p.data ?? '').length / 50]));
+  return room.mayAll([...sizes.keys()], (k) => sizes.get(k)!);
+}
+
 /** Everything another program left in the file that this app doesn't read; undefined when there is none. */
 export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptParts | undefined {
   const out: KeptParts = {};
@@ -193,11 +203,19 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
   if (props.length) out.props = props;
   // add-ins' task panes and settings, from the package and from the main part
   const trees: KeptTree[] = [];
+  // (each such part has one relationship to it; the parts it leads to may be shared, but a file that names one part a great many times is a damaged one)
+  const again = new RepeatRoom(MOST_KEPT_AGAIN), had = new Set<string>();
   for (const [from, part] of [['', ''], ['main', opts.main]] as const) {
     for (const r of pkg.rels(part).values()) {
       if (r.external || (r.type !== KEPT_REL.addinPanes && r.type !== KEPT_REL.addin && !(from === 'main' && opts.trees?.includes(r.type)))) continue;
+      const key = `${from} ${r.type} ${partKey(r.target)}`;
+      if (had.has(key)) continue;
+      had.add(key);
       const tree = readTree(pkg, r.target, false, damaged);
-      if (tree) trees.push({ from, type: r.type, path: r.target, ...tree });
+      if (!tree) continue;
+      if (treeFits(again, tree)) trees.push({ from, type: r.type, path: r.target, ...tree });
+      // (past the limit nothing more is read)
+      else { damaged(); break; }
     }
   }
   if (trees.length) out.trees = trees;
@@ -327,6 +345,9 @@ function readableXml(pkg: PackageReader, path: string): boolean {
   try { return !!pkg.xml(path); } catch (e) { return e instanceof PartTooDeep; }
 }
 
+/** What parts of a package hold as the trees of parts keep it (their XML or their data), by the part, and whether their XML can be read. */
+const treeContents = new WeakMap<PackageReader, Map<string, { isXml: boolean; xml?: string; data?: string; sound?: boolean }>>();
+
 /** A part and the XML parts it leads to, with their relationships; null when the part isn't there. `raw`: every part
  * as its very bytes, whatever its name and type say (a part another program put there to open itself).
  * With `damaged`, told of each XML part that can't be read as XML: it is left out, with its
@@ -338,6 +359,9 @@ export function readTree(pkg: PackageReader, start: string, raw = false, damaged
   const seen = new Set<string>();
   const broken = new Set<string>();
   let named = false;
+  // (a part several trees lead to, a picture charts share, is made into text once for all of them)
+  let made = treeContents.get(pkg);
+  if (!made) treeContents.set(pkg, (made = new Map()));
   /** Reads a part; false for a damaged one, left out. */
   const visit = (path: string): boolean => {
     if (seen.has(partKey(path))) return !broken.has(partKey(path));
@@ -346,14 +370,20 @@ export function readTree(pkg: PackageReader, start: string, raw = false, damaged
     if (!bytes) return true;
     const type = pkg.contentType(path);
     // (its name or type can say XML of a part that isn't: Microsoft's Open XML SDK gives an embedded .docx the type of its main part)
-    const asXml = !raw && (/\.xml$/i.test(path) || /xml$/i.test(type ?? '')), isXml = asXml && isText(bytes);
+    const asXml = !raw && (/\.xml$/i.test(path) || /xml$/i.test(type ?? '')), key = `${raw ? 'raw' : ''} ${partKey(path)}`;
+    let content = made.get(key);
+    if (!content) {
+      const isXml = asXml && isText(bytes);
+      made.set(key, (content = { isXml, ...(isXml ? { xml: pkg.text(path) ?? '' } : { data: dataUrl(bytes, raw ? 'application/octet-stream' : type ?? 'application/octet-stream') }) }));
+    }
+    const { isXml, sound: _sound, ...held } = content;
     // (one named .xml that isn't even text is damaged too)
-    if ((isXml || (!raw && /\.xml$/i.test(path))) && damaged && !readableXml(pkg, path)) {
+    if ((isXml || (!raw && /\.xml$/i.test(path))) && damaged && !(content.sound ??= readableXml(pkg, path))) {
       broken.add(partKey(path));
       damaged(path);
       return false;
     }
-    parts.push({ path, ...(isXml ? { xml: pkg.text(path) ?? '' } : { data: dataUrl(bytes, raw ? 'application/octet-stream' : type ?? 'application/octet-stream') }), ...(type ? { type } : {}) });
+    parts.push({ path, ...held, ...(type ? { type } : {}) });
     // (XML in another encoding is kept as its bytes, and still leads to its parts)
     if (!asXml && !raw) return true;
     for (const [id, r] of pkg.rels(path)) {

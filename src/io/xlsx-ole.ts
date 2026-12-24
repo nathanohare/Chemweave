@@ -103,9 +103,10 @@ function declareRequired(copy: Element, from: Element): void {
 
 /**
  * The embedded objects of a worksheet (`ws`, at `path`), with their VML shapes (`vmlPath`) and
- * Excel 2010's twin shapes in the DrawingML drawing (`drawing`).
+ * Excel 2010's twin shapes in the DrawingML drawing (`drawing`). Excel gives each object a shape of
+ * its own; `mayUse` says whether one that several name may be used by one more (the shape, the object's place, its size).
  */
-export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlPath: string | null, drawing: Document | null, lost: string[] = []): KeptSheetOle[] {
+export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlPath: string | null, drawing: Document | null, lost: string[] = [], mayUse: (part: string, place: number, size: () => number) => boolean = () => true): KeptSheetOle[] {
   const list = kid(ws, 'oleObjects');
   if (!list) return [];
   const rels = pkg.rels(path);
@@ -135,7 +136,7 @@ export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlP
       }
     }
   }
-  for (const item of kids(list)) {
+  for (const [place, item] of kids(list).entries()) {
     const ole = item.localName === 'oleObject' ? item : item.localName === 'AlternateContent' ? Array.from(item.getElementsByTagName('*')).find((x) => x.localName === 'oleObject') : undefined;
     if (!ole) { lost.push(''); continue; }
     const shapeId = ole.getAttribute('shapeId') ?? '';
@@ -166,7 +167,7 @@ export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlP
     // its VML shape, found by its shape id
     const spid = `_x0000_s${shapeId}`;
     const shape = shapeId && vmlText ? vmlShapes.get(spid) : undefined;
-    if (shape && vmlRels) {
+    if (shape && vmlRels && mayUse(`${vmlPath} ${spid}`, place, () => shape.length)) {
       const vparts: KeptOlePart[] = [];
       const vseen = new Map<string, number>();
       const text = shape.split(spid).join('_x0000_s@@spid@@').replace(/(o:relid|r:id)="([^"]*)"/g, (all, attr: string, id: string) => {
@@ -185,7 +186,8 @@ export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlP
       kept.vml = { shape: text, shapeType, parts: vparts };
     }
     // Excel 2010's twin in the drawing: an AlternateContent whose compatExt names the shape
-    const ac = shapeId ? twins.get(spid) : undefined;
+    const twinOf = shapeId ? twins.get(spid) : undefined;
+    const ac = twinOf && mayUse(`${path} twin ${spid}`, place, () => twinOf.textContent!.length + 50 * twinOf.getElementsByTagName('*').length) ? twinOf : undefined;
     // (it must lead to no parts of its own to be kept as text)
     if (ac && !Array.from(ac.getElementsByTagName('*')).some((x) => Array.from(x.attributes).some((a) => a.namespaceURI === REL_NS))) {
       const twin = ac.cloneNode(true) as Element;
@@ -249,6 +251,8 @@ export interface OleWriteState {
   mediaNo: number;
   /** The pictures written so far, by type and print: written once and related from each part that shows them. */
   media?: Map<string, { name: string; bytes: Uint8Array }[]>;
+  /** The parts written so far, by their data as read: one that several objects of the file read share is written once. */
+  parts?: Map<Uint8Array, string>;
 }
 
 /**
@@ -262,6 +266,8 @@ export function writeSheetOle(pkg: Package, objects: KeptSheetOle[], sheetPath: 
   const items: string[] = [], shapes: string[] = [], anchors: string[] = [];
   const types = new Map<string, string>();
   const partOf = (from: string, p: KeptOlePart): string => {
+    const had = (state.parts ??= new Map()).get(p.bytes);
+    if (had) return pkg.relate(from, p.rel, `../${had.slice(3)}`);
     const media = /^(emf|wmf|png|jpe?g|gif|bmp|tiff?)$/.test(p.ext) || /\/image$/.test(p.rel);
     // (a picture once, however many parts relate to it: the sheet's object and its VML shape share one, as in Excel's files)
     const key = media ? `${p.ext}|${bytesHash(p.bytes)}` : '';
@@ -278,6 +284,7 @@ export function writeSheetOle(pkg: Package, objects: KeptSheetOle[], sheetPath: 
         m.set(key, list);
       }
     }
+    state.parts.set(p.bytes, name);
     return pkg.relate(from, p.rel, `../${name.slice(3)}`);
   };
   objects.forEach((o, i) => {

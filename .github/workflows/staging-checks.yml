@@ -4,8 +4,10 @@ name: Staging checks
 # checks, the essentials sweep and the KWin window check. Pull requests into staging don't run them
 # (ci.yml, slow-checks), so without this a slowdown or a layout break showed only on the pull request
 # into main, among every merge since the last release. They run here once 15 merges have landed
-# since the last commit checked, and once a night on whatever is left (GitHub runs a schedule only
-# from main's copy of this file). scripts/staging-batch.mjs decides; both speed checks compare the
+# since the last commit checked, and once a night on whatever is left. GitHub runs a schedule only
+# from main's copy of this file, so the nightly run there only starts one on staging: a run on main
+# can write the Actions cache every branch and the release builds read, so nothing from staging runs
+# in one (CodeQL's cache poisoning alerts, 2026-12-23). scripts/staging-batch.mjs decides; both speed checks compare the
 # batch's last commit with the commit before its first. A failure, a check that ran out of time
 # included, opens an issue (or adds to the one still open) that names the merges it covered.
 #
@@ -30,25 +32,41 @@ permissions:
   contents: read
   actions: read
 
-# One batch at a time: a merge that lands meanwhile waits, then counts from the batch just checked.
-# GitHub keeps only the newest waiting run, so the nightly run and one by hand have groups of their
-# own: a push, which may find too few merges to run, must not take their place.
+# One batch at a time for pushes: a merge that lands meanwhile waits, then counts from the batch just
+# checked. GitHub keeps only the newest waiting run, so the nightly run and one by hand share a group
+# of their own on staging (a push, which may find too few merges to run, must not take their place),
+# and the runs on main that start them have another.
 concurrency:
-  group: staging-checks-${{ github.event.pull_request.number || github.event_name }}
+  group: staging-checks-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref_name) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  nightly:
+    # (at night, and for a run by hand on main, which is what Run workflow offers first)
+    name: start the batch on staging
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # to start this workflow on staging
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/actions/workflows/staging-checks.yml/dispatches" -f ref=staging
+
   # (no job here has the name of a check a ruleset requires: these runs are on staging's newest
   # commit, which is also the head of the pull request into main)
   batch:
     name: batch to check
-    if: ${{ !github.event.pull_request.draft }}
+    # (only on staging, where its result is recorded, never on main: the jobs after this one run
+    # staging's code)
+    if: ${{ !github.event.pull_request.draft && (github.event_name == 'pull_request' || github.ref == 'refs/heads/staging') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       run: ${{ steps.plan.outputs.run }}
       base: ${{ steps.plan.outputs.base }}
-      head: ${{ steps.plan.outputs.head }}
+      tip: ${{ steps.plan.outputs.tip }}
     steps:
       # all commits, without the files of the old ones
       - uses: actions/checkout@v7
@@ -82,7 +100,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: head
-          ref: ${{ needs.batch.outputs.head }}
+          ref: ${{ needs.batch.outputs.tip }}
       - uses: actions/checkout@v7
         with:
           path: base
@@ -111,7 +129,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: head
-          ref: ${{ needs.batch.outputs.head }}
+          ref: ${{ needs.batch.outputs.tip }}
       - uses: actions/checkout@v7
         with:
           path: base
@@ -142,7 +160,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.batch.outputs.head }}
+          ref: ${{ needs.batch.outputs.tip }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -158,7 +176,7 @@ jobs:
     if: needs.batch.outputs.run == 'true'
     uses: ./.github/workflows/linux-desktop.yml
     with:
-      ref: ${{ needs.batch.outputs.head }}
+      tip: ${{ needs.batch.outputs.tip }}
 
   finish:
     name: batch result
@@ -172,12 +190,12 @@ jobs:
       issues: write # to open the issue that names a failed batch's merges
     env:
       BASE: ${{ needs.batch.outputs.base }}
-      HEAD: ${{ needs.batch.outputs.head }}
+      HEAD: ${{ needs.batch.outputs.tip }}
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.batch.outputs.head }}
+          ref: ${{ needs.batch.outputs.tip }}
           fetch-depth: 0
           filter: blob:none
       - name: Report the failure in an issue that names the merges

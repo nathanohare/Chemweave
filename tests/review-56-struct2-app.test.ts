@@ -84,6 +84,7 @@ describe('the Analysis panel\'s buttons for a text box read as chemistry', () =>
     const flash = vi.fn(), attachDescriptors = vi.fn();
     const deps: Record<string, unknown> = {
       $: (s: string) => document.querySelector(s), doc, editor: editorOf(doc), flash, attachDescriptors, scheduleAnalysis: vi.fn(),
+      lookupOf: (r: { lookup?: string; smiles: string }) => r.lookup ?? r.smiles,
       analysisCurrent: () => true, casStateOf: () => ({ kind: 'found', cas: ['1122-58-3'] }), casRuns: (c: string) => [{ text: c }],
       pubchemStates: new Map([['S', { kind: 'found', c: {} }]]), pubchemRuns: (k: string) => [{ text: k }], analysisRuns: (k: string) => [{ text: k }], adductSel: { value: '' },
       lookCaption, placeAttached: attached.placeAttached, placeUnderText: (attached as Record<string, unknown>).placeUnderText,
