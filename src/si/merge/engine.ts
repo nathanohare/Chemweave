@@ -633,8 +633,8 @@ export class View {
   isHidden(v: Ver): boolean { return this.#out.has(v); }
   /** Whether someone went back on it. */
   isTakenBack(v: Ver): boolean { return this.#back.has(v); }
-  /** A deletion that waits, of something that isn't there anyway: nothing to decide. */
-  isQuiet(g: Group): boolean { return !g.of.some((v) => this.has(v.reg)); }
+  /** A deletion that waits, of something that isn't there anyway: nothing to decide (but whether what someone put in a file's place is there still is). */
+  isQuiet(g: Group): boolean { return !g.of.some((v) => this.has(v.reg) || (v.reg.type === 'file' && v.value !== null && (!v.reg.owner || this.where(v.reg.owner) === 'live'))); }
   /** Whether what a deletion was of is there: its folder in the project, or its file. */
   has(r: Reg): boolean {
     if (r.owner && this.where(r.owner) !== 'live') return false;

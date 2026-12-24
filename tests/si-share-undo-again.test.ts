@@ -187,4 +187,29 @@ describe('three people', () => {
     expect(open()).toEqual([]);
     for (const p of all) expect([...(await p.folder.readBytes(at(p)))!]).toEqual([...bytes[2 - nth]]);
   });
+  // (the contents of a file that a person put there, by the first letter: one that can't be read as text, a text, or none)
+  for (const by of ['bbd', 'btd', 'tbd', 'dbb', 'dbt']) for (const first of ['accept', 'reject'] as const) it(`a file that two replaced and one deleted: what was put there waits when the deletion is decided first (${by}, ${first})`, async () => {
+    const { all, sync } = await three(), [a] = all, at = (p: Program): string => `${p.project.compound(C).folder}/notes.txt`, bin = (i: number): Uint8Array => Uint8Array.of(0xff, 0xfe, 0, 0x81 + i);
+    await a.folder.writeBytes(at(a), enc('One.')); await sync();
+    const was = seenAll(a.live.session.state), open = () => a.live.session.state.conflicts.filter((c) => c.state === 'open');
+    for (const [i, p] of all.entries()) if (by[i] === 'd') await p.folder.remove(at(p)); else await p.folder.writeBytes(at(p), by[i] === 'b' ? bin(i) : enc(`Other ${i}.`));
+    await sync();
+    const who = all[by.indexOf('d')].live.session.who, { id } = open().find((c) => c.who === who)!, waits = (): string[] => open().flatMap((c) => [...c.accept, ...c.reject].map(([, e]) => `${e}`));
+    // (what those who can't have it as text put there)
+    const theirs = all.flatMap((p, i) => (by[i] === 'b' ? [p.live.session.state.entries.filter((e) => e.who === p.live.session.who).pop()!.id] : []));
+    const decide = async (choice: 'accept' | 'reject'): Promise<void> => {
+      expect(await a.live.review([{ decide: id, choice }])).toMatchObject({ isIn: true }); await sync();
+      expect([open().some((c) => c.id === id), theirs.filter((e) => !waits().includes(e))]).toEqual([false, []]);
+    };
+    await decide(first);
+    await a.live.review(reviewer(a).done(was).filter((x) => x.of === 'conflict')[0].reopen!); await sync();
+    expect(open().map((c) => c.id)).toContain(id);
+    await decide(first === 'accept' ? 'reject' : 'accept');
+    // (the last of those that wait is taken)
+    // bounded: each round decides one of at most three
+    for (let l = open(); l.length; l = open()) { await a.live.review([{ decide: l[l.length - 1].id, choice: 'accept' }]); await sync(); }
+    const ends = await Promise.all(all.map(async (p) => [...((await p.folder.exists(at(p))) ? (await p.folder.readBytes(at(p)))! : [])].join()));
+    expect(new Set(ends).size).toBe(1); expect(all.flatMap((_, i) => (by[i] === 'b' ? [bin(i).join()] : []))).toContain(ends[0]);
+    for (const p of all) expect((await p.live.save()).problems).toEqual([]);
+  });
 });
