@@ -23,6 +23,7 @@ vi.mock('../src/ui/ask', async (orig) => ({
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { type Range, keyOf, rangeName } from '../src/sheet/refs';
 import { newCondFormat, workOutLooks } from '../src/sheet/conditional';
+import { pasteSpecial } from '../src/sheet/data-tools';
 import { newTable } from '../src/sheet/table-styles';
 import type { SheetObject } from '../src/sheet/sheet-objects';
 import { readXlsx } from '../src/io/xlsx';
@@ -147,6 +148,53 @@ describe('Merged cells, rules and validation go with copied cells', () => {
     g.select(R(0, 5, 1048575, 5));
     g.mode.paintFormats(block);
     expect(rules(g.s)).toEqual(['A1:A100 C1:C100 F1:F100 =A1>0']);
+  });
+
+  it('of whole columns pasted lower down only as far as they are used, the rules below staying', async () => {
+    const g = clipRig();
+    fill(g.s, [['1'], ['2']]);
+    g.wb.edit('rules', () => g.s.setCondFormats([newCondFormat([R(0, 0, 99, 0)], { kind: 'formula', formula: '=A1>0', look: { bold: true } }), newCondFormat([R(50, 2, 60, 2)], { kind: 'formula', formula: '=C51>5', look: { italic: true } })]));
+    g.select(R(0, 0, 1048575, 0));
+    await g.mode.copy();
+    g.select(R(4, 2));
+    await g.mode.paste(null);
+    expect(rules(g.s)).toEqual(['A1:A100 C5:C6 =A1>0', 'C51:C61 =C51>5']);
+  });
+
+  it('of whole columns painted from a row down on the same rows, as their formats', () => {
+    const g = clipRig();
+    fill(g.s, [['1'], ['2'], ['3']]);
+    g.wb.edit('rules', () => {
+      g.s.setCondFormats([newCondFormat([R(1, 0, 9, 0)], { kind: 'formula', formula: '=A2>0', look: { bold: true } })]);
+      g.s.setMerges([R(0, 0, 1, 0), R(6, 0, 7, 0)]);
+    });
+    g.select(R(0, 0, 1048575, 0));
+    const block = g.mode.pickFormats()!;
+    g.select(R(4, 2));
+    g.mode.paintFormats(block);
+    expect(rules(g.s)).toEqual(['A2:A10 C5:C10 =A2>0']);
+    expect(names(g.s.merges)).toEqual(['A1:A2', 'A7:A8', 'C7:C8']);
+  });
+
+  it('reaching into an empty last column', async () => {
+    const g = clipRig();
+    fill(g.s, [['Title'], ['2']]);
+    g.wb.edit('merge', () => g.s.setMerges([R(0, 0, 0, 1)]));
+    g.select(R(0, 0, 1048575, 1));
+    await g.mode.copy();
+    g.select(R(0, 3, 1048575, 3));
+    await g.mode.paste(null);
+    expect(names(g.s.merges)).toEqual(['A1:B1', 'D1:E1']);
+  });
+
+  it('with Paste Special ▸ Validation as it was copied', async () => {
+    const g = start();
+    const block = g.s.copy(R(0, 0, 1, 1));
+    Object.defineProperty(block, 'extras', { value: g.mode.pickFormats()!.extras });
+    const before = g.s.validations[0];
+    g.wb.edit('changed', () => g.s.setValidations([{ ...before, value1: '77' }]));
+    g.wb.edit('special', () => pasteSpecial(g.s, { row: 10, col: 0 }, block, { what: 'validation' } as never, { sheet: g.s, range: R(0, 0, 1, 1) }));
+    expect(g.s.validations.map((v) => v.value1).sort()).toEqual(['77', before.value1].sort());
   });
 
   it('with Paste Special, turned too, in the same order', async () => {
@@ -301,6 +349,39 @@ describe('A table cut whole', () => {
     expect([21, 22, 23].map((r) => s.value(r, 5))).toEqual([2, 4, 6]);
   });
 
+  it('is refused on another sheet while a data table in it reads a cell left behind', async () => {
+    const g = clipRig(['Sheet1', 'Sheet2']);
+    fill(g.s, [['', '=A10*2'], ['1'], ['2'], ['3']]);
+    g.wb.edit('data table', () => g.s.setDataTables([{ id: 1, ref: R(1, 1, 3, 1), colInput: 'A10' } as never]));
+    g.wb.recalc();
+    const paste = async (r: Range) => {
+      g.mode.view.goSheet(0);
+      g.select(r);
+      await g.mode.copy(true);
+      g.mode.view.goSheet(1);
+      g.select(R(0, 0));
+      await g.mode.paste(null);
+    };
+    await paste(R(0, 0, 3, 1));
+    expect(g.flashes.join(' ')).toContain('tries its values in A10');
+    expect(g.s.dataTables.map((t) => rangeName(t.ref))).toEqual(['B2:B4']);
+    expect(g.s.cell(0, 1)?.input).toBe('=A10*2');
+    // (with the input cell cut too, it goes)
+    await paste(R(0, 0, 9, 1));
+    expect(g.s.dataTables).toEqual([]);
+    g.wb.recalc();
+    expect([1, 2, 3].map((r) => g.wb.sheets[1].value(r, 1))).toEqual([2, 4, 6]);
+  });
+
+  it('leaves rows hidden by hand hidden, and only the filter\'s with it', () => {
+    const { s, wb } = clipRig();
+    fill(s, [['Name'], ['a'], ['b'], ['c']]);
+    wb.edit('list', () => { s.setFilter({ range: R(0, 0, 3, 0), conditions: {} }); s.setCondition(0, { kind: 'values', allowed: ['a', 'c'] } as never); s.setRowHidden(3, true); });
+    expect([...s.hiddenRows]).toEqual([[2, 'filter'], [3, true]]);
+    wb.edit('cut', () => s.moveTo(R(0, 0, 3, 0), s, { row: 10, col: 2 }));
+    expect([...s.hiddenRows].sort((a, b) => a[0] - b[0])).toEqual([[3, true], [12, 'filter']]);
+  });
+
   it('leaves the filter of a list that plain cells are pasted on', () => {
     const { s, wb } = start();
     fill(s, [['k'], ['l'], ['m'], ['n']], 0, 8);
@@ -398,6 +479,18 @@ describe('A filter whose column moves before it is applied', () => {
     await done;
     expect(Object.keys(g.s.filter!.conditions)).toEqual(['2']);
     expect([...g.s.hiddenRows.keys()]).toEqual([1]);
+  });
+  it('goes to it with the top row of the list deleted meanwhile', async () => {
+    const g = clipRig();
+    fill(g.s, [['Name', 'Yield'], ['a', '1'], ['b', '2'], ['c', '3']]);
+    g.wb.edit('filter', () => g.s.setFilter({ range: R(0, 0, 3, 1), conditions: {} }));
+    let go!: () => void;
+    vi.spyOn(g.priv.chem, 'settled').mockReturnValue(new Promise<void>((r) => { go = r; }));
+    const done = g.priv.setCondition(1, { kind: 'values', allowed: ['3'] });
+    g.wb.edit('delete', () => g.s.deleteRows(0, 1));
+    go();
+    await done;
+    expect(Object.keys(g.s.filter!.conditions)).toEqual(['1']);
   });
   it('filters the column it was drawn for', async () => {
     let done: ((c: unknown) => void) | null = null;

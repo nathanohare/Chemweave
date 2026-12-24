@@ -489,7 +489,7 @@ interface Entry {
 
 type At = { row: number; col: number } | null;
 /** A cell followed while a window that writes to it is open (Sheet.follow). */
-interface Followed { at: At; /** Where it last was. */ last: { row: number; col: number } }
+interface Followed { /** Only its column is followed, whatever happens to its row. */ column?: boolean; at: At; /** Where it last was. */ last: { row: number; col: number } }
 /** Rows or columns of a sheet put in or taken out: where a cell's key goes, and where each cell followed at the time was before. */
 interface Shift { s: Sheet; axis: 'row' | 'col'; to: (k: number) => number | null; was: Map<Followed, At>; /** Where each was when this was undone, for Redo. */ then: Map<Followed, At> }
 
@@ -2401,6 +2401,21 @@ export class Sheet {
     return { going, inTheWay };
   }
 
+  /** The data tables wholly in a block cut (the values tried and the formulas above and left of the results with them). */
+  private dataTablesIn(from: Range): DataTable[] {
+    return this.dataTables.filter((t) => within({ ...t.ref, r1: t.ref.r1 - 1, c1: t.ref.c1 - 1 }, from));
+  }
+
+  /** The input cell that keeps a data table wholly in a block cut from going to `dest`: another sheet, while the cell stays on this one (a data table's input cells are on its own sheet, as in Excel). */
+  dataTableInputLeft(from: Range, dest: Sheet): Range | null {
+    if (dest === this) return null;
+    for (const t of this.dataTablesIn(from)) for (const f of [t.rowInput, t.colInput]) {
+      const left = f ? formulaRefs(f).find((r) => r.sheet?.toLowerCase() !== dest.name.toLowerCase() && !inRange(from, r.a.row, r.a.col)) : undefined;
+      if (left) return { r1: left.a.row, c1: left.a.col, r2: left.a.row, c2: left.a.col };
+    }
+    return null;
+  }
+
   /** The tables, sparklines and data tables wholly in a block cut go with it, as in Excel; those wholly in the cells it lands on are gone. */
   private moveBlocks(from: Range, dest: Sheet, dr: number, dc: number): void {
     const far = dest !== this, onto = shifted(from, dr, dc);
@@ -2431,7 +2446,7 @@ export class Sheet {
     }
     if (this.dataTables.length || dest.dataTables.length) {
       // (its values tried and its formulas, above and left of the results, are part of it; its input cells are on its own sheet)
-      const whole = (t: DataTable) => within({ ...t.ref, r1: t.ref.r1 - 1, c1: t.ref.c1 - 1 }, from);
+      const whole = new Set(this.dataTablesIn(from));
       const home = (f: string | undefined): string | undefined | null => {
         if (!f || !far) return f;
         const out = mapRefs(f, (r) => (r.sheet?.toLowerCase() === dest.name.toLowerCase() ? { ...r, sheet: undefined } : { ...r, broken: true }));
@@ -2439,7 +2454,7 @@ export class Sheet {
       };
       const going = this.dataTables.flatMap((t) => {
         const rowInput = home(t.rowInput), colInput = home(t.colInput);
-        if (!whole(t) || rowInput === null || colInput === null) return [];
+        if (!whole.has(t) || rowInput === null || colInput === null) return [];
         const to = movedDataTable(t, shifted(t.ref, dr, dc), (k) => keyOf(rowOf(k) + dr, colOf(k) + dc));
         return [{ t, to: far ? { ...to, rowInput, colInput } : to }];
       });
@@ -2468,7 +2483,7 @@ export class Sheet {
     // (a table that can't go keeps its filter)
     if (this.tables.some((t) => within(t.range, from) && !going.includes(t) && rangesOverlap(t.range, f.range))) return null;
     const rows = this.filterRows()!;
-    const hidden = Object.keys(f.conditions).length ? [...this.hiddenRows.keys()].filter((r) => r >= rows.r1 && r <= rows.r2) : [];
+    const hidden = Object.keys(f.conditions).length ? [...this.hiddenRows].flatMap(([r, by]) => (by === 'filter' && r >= rows.r1 && r <= rows.r2 ? [r] : [])) : [];
     return () => {
       for (const r of hidden) this.setRowHidden(r, false);
       this.assign('filter', null);
@@ -2761,9 +2776,9 @@ export class Sheet {
 
   /** Cells followed while rows and columns go in or out (see follow). */
   private followed = new Set<Followed>();
-  /** Follow a cell while a window that writes to it is open: `at` is where it is now (null: deleted, from `last`). Undo and Redo move it too. */
-  follow(row: number, col: number): { readonly at: { row: number; col: number } | null; readonly last: { row: number; col: number }; stop(): void } {
-    const place = { at: { row, col } as At, last: { row, col }, stop: () => { this.followed.delete(place); } };
+  /** Follow a cell while a window that writes to it is open: `at` is where it is now (null: deleted, from `last`). Undo and Redo move it too. `column`: only its column counts, not the row. */
+  follow(row: number, col: number, column = false): { readonly at: { row: number; col: number } | null; readonly last: { row: number; col: number }; stop(): void } {
+    const place = { column, at: { row, col } as At, last: { row, col }, stop: () => { this.followed.delete(place); } };
     this.followed.add(place);
     return place;
   }
@@ -2774,8 +2789,9 @@ export class Sheet {
     this.followOn(shift);
   }
   /** The cells followed go where a shift takes them. */
-  followOn({ to, was, then }: Shift): void {
+  followOn({ axis, to, was, then }: Shift): void {
     for (const p of this.followed) {
+      if (p.column && axis === 'row') continue;
       was.set(p, p.at);
       const k = p.at && to(keyOf(p.at.row, p.at.col));
       if (p.at) p.last = p.at;
@@ -2798,6 +2814,7 @@ export class Sheet {
       return null;
     };
     for (const p of this.followed) {
+      if (p.column && axis === 'row') continue;
       if (p.at) then.set(p, p.at); else then.delete(p);
       p.at = was.has(p) ? was.get(p)! : p.at && back(p.at);
     }

@@ -749,7 +749,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
     return target;
   }
   if (o.what === 'validation') {
-    if (src && !pasteExtras(s, blockExtras(src.sheet, src.range, block.extras?.full), block, { ...at, transpose: o.transpose }, { validation: true })) leftOut?.();
+    if (src && !pasteExtras(s, block.extras ?? blockExtras(src.sheet, src.range), block, { ...at, transpose: o.transpose }, { validation: true })) leftOut?.();
     return target;
   }
   // whole rows and columns copied bring their own formatting, and that of their empty cells, as with

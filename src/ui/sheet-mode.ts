@@ -1413,7 +1413,9 @@ export class SheetMode {
       // (whole columns or rows were read only as far as they are used: they go on once, all of them)
       const F = block.extras?.full, all = { rows: target.r2 >= MAX_ROWS - 1 && F && F.r2 >= MAX_ROWS - 1, cols: target.c2 >= MAX_COLS - 1 && F && F.c2 >= MAX_COLS - 1 };
       const down = all.rows ? 1 : (target.r2 - target.r1 + 1) / block.rows, across = all.cols ? 1 : (target.c2 - target.c1 + 1) / block.cols;
-      if (block.extras && Number.isInteger(down) && Number.isInteger(across)) whole = pasteExtras(sh, block.extras, block, { row: target.r1, col: target.c1, down, across }, { merges: true, conditional: true });
+      // (whole columns painted from a row down take the same rows of those picked up, as their cells' formats do)
+      const same = block.colStyles && all.rows && target.r1 > 0;
+      if (block.extras && Number.isInteger(down) && Number.isInteger(across)) whole = pasteExtras(sh, block.extras, block, { row: same ? 0 : target.r1, col: target.c1, down, across, ...(same ? { from: target.r1 } : {}) }, { merges: true, conditional: true });
     }, () => target)) return;
     if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
     this.view.select(target, { r: target.r1, c: target.c1 });
@@ -2004,7 +2006,7 @@ export class SheetMode {
   private async setCondition(col: number, cond: Condition | null, start?: { range: Range; mark: Workbook['historyMark'] }): Promise<void> {
     const s = this.view.sheet!;
     // (the column, should columns go in or out before it while its answers come)
-    const place = s.follow(s.filter?.range.r1 ?? 0, col);
+    const place = s.follow(0, col, true);
     try { await this.conditionAt(place, col, cond, start); } finally { place.stop(); }
   }
 
@@ -2063,7 +2065,7 @@ export class SheetMode {
     }
     const old = on?.conditions[col];
     const start = on ? undefined : { range, mark: s.wb.historyMark };
-    const place = s.follow(range.r1, col);
+    const place = s.follow(0, col, true);
     this.host.editStructure(old?.kind === 'substructure' ? old.query : null, `Draw the part to look for in column ${colName(col)}`, (c) => {
       place.stop();
       if (!c || this.view.sheet !== s) return;
@@ -3356,6 +3358,8 @@ export class SheetMode {
       // (as in Excel, which won't put a table over part of another)
       const table = cut && cut.sheet.tablesCut(cut.range, s, top - cut.range.r1, left - cut.range.c1).inTheWay;
       if (table) { this.host.flash(`The cut table would overlap table ${table.name} (${rangeName(table.range)}). Paste it somewhere else.`, 6000); return null; }
+      const input = cut && cut.sheet.dataTableInputLeft(cut.range, s);
+      if (input) { this.host.flash(`The cut data table tries its values in ${rangeName(input)}, which is not among the cells cut. Cut that cell too, or paste on the same sheet.`, 7000); return null; }
       // copied cells that would run off the sheet aren't pasted at all either (as in Excel), rather than only the part that fits
       if (target.r2 >= MAX_ROWS || target.c2 >= MAX_COLS) {
         this.host.flash('The copied cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);

@@ -22,8 +22,8 @@ export interface BlockExtras {
 /** Which of them a paste brings. */
 export interface ExtraKinds { merges?: boolean; conditional?: boolean; validation?: boolean }
 
-/** Where the block goes: `down` and `across` times over, turned with `transpose`, leaving out the rows `skip` names (one copied row over a filtered list). */
-export interface PasteTo { row: number; col: number; down?: number; across?: number; transpose?: boolean; skip?: (row: number) => boolean }
+/** Where the block goes: `down` and `across` times over, turned with `transpose`, leaving out the rows `skip` names (one copied row over a filtered list) and those above `from` (whole columns painted from a row down). */
+export interface PasteTo { row: number; col: number; down?: number; across?: number; transpose?: boolean; skip?: (row: number) => boolean; from?: number }
 
 /** The most pieces a rule, or the merged cells, are pasted in: a pattern of rows repeated down a whole column would keep the sheet busy. */
 export const MAX_PIECES = 5_000;
@@ -43,7 +43,7 @@ function ruleOff<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, off: Ran
 export function blockExtras(s: Sheet, range: Range, full: Range = range): BlockExtras {
   if (full.r1 !== range.r1 || full.c1 !== range.c1) full = range;
   const on = (x: { ranges: Range[] }) => x.ranges.some((r) => rangesOverlap(r, full));
-  return { sheet: s, range, full, merges: s.merges.filter((m) => within(m, range)), conditional: s.condFormats.filter(on), validation: s.validations.filter(on) };
+  return { sheet: s, range, full, merges: s.merges.filter((m) => within(m, full)), conditional: s.condFormats.filter(on), validation: s.validations.filter(on) };
 }
 
 /** The lines of the pasted block (from its first) that came from lines `lo` to `hi` of the copied one, `count` lines long, `from` where each came from, repeated `times` (`apart`: the repeats of a run over all of them not joined). `used`: how many lines were read, those after them following on. */
@@ -92,10 +92,19 @@ export function pasteExtras(s: Sheet, x: BlockExtras, block: Pick<CellBlock, 'ro
   const own = x.sheet === s, R = x.range, turn = !!to.transpose, down = to.down ?? 1, across = to.across ?? 1;
   const edge = { r2: MAX_ROWS - 1, c2: MAX_COLS - 1 };
   let all = true;
+  // (whole columns or rows go on past those read only where they are pasted from the sheet's first row or column, so that each row
+  // stays its own: columns pasted lower down are only the cells read, and the rules below those stay)
+  const starts = turn ? { row: to.col, col: to.row } : { row: to.row, col: to.col };
+  const whole: Range = {
+    ...x.full,
+    ...(x.full.r2 >= edge.r2 && R.r1 === 0 && starts.row !== 0 ? { r2: R.r2 } : {}),
+    ...(x.full.c2 >= edge.c2 && R.c1 === 0 && starts.col !== 0 ? { c2: R.c2 } : {}),
+  };
   /** Where some of the copied cells are pasted (null: in too many pieces). `merge`: a merged block, each repeat its own. */
   const place = (c: Range, merge = false): Range[] | null => {
-    const F = merge ? R : x.full;
-    if (!rangesOverlap(c, F)) return [];
+    // (merged cells reaching past those read, into an empty column, go along once)
+    const F = merge && (down > 1 || across > 1) ? R : whole;
+    if (merge ? !within(c, F) : !rangesOverlap(c, F)) return [];
     const rows = runsOf(c.r1 - R.r1, Math.min(c.r2, F.r2) - R.r1, block.rows, block.rowFrom, turn ? 1 : down, R.r2 - R.r1 + 1, merge);
     const cols = runsOf(c.c1 - R.c1, Math.min(c.c2, F.c2) - R.c1, block.cols, block.colFrom, turn ? 1 : across, R.c2 - R.c1 + 1, merge);
     let r = turn ? cols : rows;
@@ -103,11 +112,12 @@ export function pasteExtras(s: Sheet, x: BlockExtras, block: Pick<CellBlock, 'ro
     const k = turn ? rows : cols;
     if (r.length * k.length > MAX_PIECES) return null;
     return r.flatMap(([a, b]) => k.map(([p, q]) => ({ r1: to.row + a, c1: to.col + p, r2: Math.min(to.row + b, edge.r2), c2: Math.min(to.col + q, edge.c2) })))
-      .filter((n) => n.r1 <= n.r2 && n.c1 <= n.c2);
+      .filter((n) => n.r1 <= n.r2 && n.c1 <= n.c2 && !(merge && n.r1 < (to.from ?? 0)))
+      .flatMap((n) => (n.r1 >= (to.from ?? 0) ? [n] : n.r2 >= to.from! ? [{ ...n, r1: to.from! }] : []));
   };
-  const over = place(x.full), used = place(R);
+  const over = place(whole), used = place(R);
   if (!over || !used) {
-    const inWay: Range = { r1: to.row, c1: to.col, r2: to.row + block.rows * down - 1, c2: to.col + block.cols * across - 1 };
+    const inWay: Range = { r1: to.row, c1: to.col, r2: to.row + (turn ? block.cols : block.rows * down) - 1, c2: to.col + (turn ? block.rows : block.cols * across) - 1 };
     const any = (l: { ranges: Range[] }[]) => l.some((v) => v.ranges.some((r) => rangesOverlap(r, inWay)));
     return !(kinds.merges && (x.merges.length || any([{ ranges: s.merges }])) || kinds.conditional && (x.conditional.length || any(s.condFormats)) || kinds.validation && (x.validation.length || any(s.validations)));
   }
