@@ -173,15 +173,19 @@ function quotedCells(line: string): string[] | null {
 /** A line cut at its semicolons, but for those in a cell between double quotes ("\"TS; anti\";12,5"); at all of them where a quote isn't closed. */
 function semicolonCells(line: string): string[] {
   const out: string[] = [];
-  let from = 0;
+  // (`blank`: nothing but spaces in the cell so far, so a quote opens it)
+  let from = 0, blank = true;
   for (let i = 0; i <= line.length; i++) {
-    if (line[i] === '"' && !line.slice(from, i).trim()) {
+    if (line[i] === '"' && blank) {
+      blank = false;
       // (to the closing quote: a doubled one inside stands for one)
       let end = i + 1;
+      // bounded: end goes up by one or two each time
       while (end < line.length && (line[end] !== '"' || line[end + 1] === '"')) end += line[end] === '"' ? 2 : 1;
       if (end >= line.length) return line.split(';');
       i = end;
-    } else if (i === line.length || line[i] === ';') { out.push(line.slice(from, i)); from = i + 1; }
+    } else if (i === line.length || line[i] === ';') { out.push(line.slice(from, i)); from = i + 1; blank = true; }
+    else if (line[i].trim()) blank = false;
   }
   return out;
 }

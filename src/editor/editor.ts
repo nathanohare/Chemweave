@@ -35,7 +35,7 @@ import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
 import { axesDiffer, axisTurns, drawnAxes, type DrawnAxis } from '../chem/axis-keep';
 import { cleanUpOptions, groupCleanUpOptions, type CleanUpOption } from '../chem/cleanup';
-import { mirrorFileLabels, mirrorRule, turnedHDot, possibleStereocentres } from '../chem/stereo';
+import { mirrorFileLabels, mirrorRule, turnedHDot, possibleStereocentres, stereoAnchor } from '../chem/stereo';
 import { haworthGroupAtoms, haworthOwnBonds, haworthRings, turnHaworthRings } from '../chem/haworth';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
@@ -9484,7 +9484,11 @@ export class Editor {
     // (a mark left on an atom that can't have one now, bonded again since, comes off with either)
     const off = !!a.hDot && (a.hDot === mark || !canMarkH(this.doc, id));
     if (!off && !canMarkH(this.doc, id)) {
-      this.onNotice('H-Dot and H-Dash go on a carbon with three single bonds and one hydrogen, such as a ring-fusion carbon, with no wedge, bold, hashed, dashed or wavy bond of its own.');
+      // (a bold, hashed or dashed bond with no narrow end describes the atom it starts at: the other one can take the mark)
+      const other = [...(this.doc.adj.get(id) ?? [])].map((bid) => this.doc.bonds.get(bid)!)
+        .find((b) => !isWedge(b.display) && b.display !== 'wavy' && stereoAnchor(this.doc, b) === id && canMarkH(this.doc, b.a1 === id ? b.a2 : b.a1));
+      this.onNotice(other ? 'The bold, hashed or dashed bond here already shows this carbon\'s configuration. Put the H-Dot or H-Dash on the carbon at the other end of that bond, or make the bond plain first.'
+        : 'H-Dot and H-Dash go on a carbon with three single bonds and one hydrogen, such as a ring-fusion carbon, with no wedge, bold, hashed, dashed or wavy bond of its own.');
       return false;
     }
     this.doc.edit(off ? 'Remove H-Dot or H-Dash' : mark === 'dot' ? 'H-Dot' : 'H-Dash', () => this.doc.updateAtom(id, { hDot: off ? undefined : mark }));
@@ -9536,6 +9540,20 @@ export class Editor {
     return full;
   }
 
+  /** The way a new bond from an atom goes that ends clear of every drawn atom: the usual one where it does, else the nearest to it; the usual one again where none does. */
+  private freeWay(id: number): Vec {
+    const doc = this.doc, a = doc.atoms.get(id)!, L = bondLength(doc, a), usual = sproutDir(doc, id), at = angleOf(usual);
+    const room = (d: Vec, apart: number) => !doc.atomsNear(add(a, mul(d, L)), 0.45 * L).some((x) => x.id !== id && atomDrawn(doc, x.id))
+      && doc.neighbors(id).every((n) => dot(norm(sub(n, a)), d) < Math.cos((apart * Math.PI) / 180));
+    if (room(usual, 0)) return usual;
+    // (30° or more from the bonds it has)
+    for (let turn = 15; turn <= 180; turn += 15) for (const side of [1, -1]) {
+      const d = fromAngle(at + (side * turn * Math.PI) / 180);
+      if (room(d, 30)) return d;
+    }
+    return usual;
+  }
+
   /**
    * Make an atom a point of attachment, or a plain carbon again, as setAttachPoint says, inside an
    * edit (the atom is not a multicentre point). Gives the atom that is the point now.
@@ -9567,7 +9585,7 @@ export class Editor {
     else {
       // (always an atom of its own: never one of another structure that happens to be where it lands)
       const was: Partial<Atom> = { label: a.label, z: a.z, charge: a.charge, fileLabel: a.fileLabel, hByRule: a.hByRule, ringH: a.ringH, labelMarks: a.labelMarks, hDot: a.hDot };
-      const t = sprout(doc, id, 1, 'solid', 0, undefined, () => false);
+      const t = sprout(doc, id, 1, 'solid', 0, this.freeWay(id), () => false);
       doc.updateAtom(t.id, { ...plain, ...look(t.id) });
       // (the new bond takes one of the hydrogens the label shows)
       if (less && a.z === 6 && !less.group) doc.updateAtom(id, { label: less.label, fileLabel: false, hByRule: undefined });

@@ -13,6 +13,7 @@ import { askedConflicts, planNumbers, numberConflicts, type NumberConflict } fro
 import { plainMeasure } from '../src/chem/reaction';
 import { plainText } from '../src/richtext';
 import { emptyTable } from '../src/table';
+import { fillOf } from '../src/text/html';
 import { splitPasteLine } from '../src/ui/energy-dialog';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -158,5 +159,58 @@ describe('Number Compounds with a yield over the number', () => {
     let round = 0;
     expect(await askedConflicts((k) => numberConflicts(doc, plan(k)), async () => (round++ ? null : new Set(y)))).toBeNull();
     expect([...y, ...n].map((id) => plainText(doc.captions.get(id)!.runs))).toEqual(['95', '94', '3a', '4a']);
+  });
+});
+
+describe('H-Dot on a bold bond between two ring-fusion carbons', () => {
+  it('says that the other end of the bond can take it', () => {
+    const doc = new Doc(), ed = editorOf(doc), said: string[] = [];
+    let a = 0, b = 0, bond = 0;
+    doc.edit('Draw', () => {
+      a = doc.addAtom(100, 100, 6).id; b = doc.addAtom(100, 114.4, 6).id;
+      bond = doc.addBond(a, b, 1, 'bold')!.id;
+      for (const [from, y] of [[a, 93], [b, 121.6]] as const) for (const x of [87.5, 112.5]) doc.addBond(from, doc.addAtom(x, y, 6).id, 1);
+    });
+    ed.onNotice = (m: string) => { said.push(m); };
+    expect([ed.markH(a, 'dot'), said.length]).toEqual([false, 1]);
+    expect(said[0]).toContain('at the other end of that bond');
+    expect(ed.markH(b, 'dot')).toBe(true);
+    // (a wedge has a narrow end, which shows whose it is)
+    doc.edit('Wedge', () => { doc.updateAtom(b, { hDot: undefined }); doc.updateBond(bond, { display: 'wedge' }); });
+    expect(ed.markH(a, 'dot')).toBe(false);
+    expect(said[1]).toContain('three single bonds');
+  });
+});
+
+describe('An attachment point on a new bond', () => {
+  const placed = (other: boolean) => {
+    const doc = new Doc(), ed = editorOf(doc), L = doc.style.bondLength;
+    let first = 0;
+    doc.edit('Draw', () => {
+      const ring = [0, 1, 2, 3, 4, 5].map((k) => doc.addAtom(100 + L * Math.cos(k * Math.PI / 3), 100 + L * Math.sin(k * Math.PI / 3), 6).id);
+      ring.forEach((r, k) => doc.addBond(r, ring[(k + 1) % 6], k % 2 ? 2 : 1));
+      first = ring[0];
+      if (other) doc.addBond(doc.addAtom(100 + 2 * L, 100, 6).id, doc.addAtom(100 + 3 * L, 100, 6).id, 1);
+    });
+    const had = new Set(doc.atoms.keys());
+    expect(ed.setAttachPoint(first, 'Unspecified')).toBe(true);
+    const p = [...doc.atoms.values()].find((x) => !had.has(x.id))!;
+    return { p, L, near: Math.min(...[...had].filter((x) => x !== first).map((x) => Math.hypot(doc.atoms.get(x)!.x - p.x, doc.atoms.get(x)!.y - p.y))), long: Math.hypot(doc.atoms.get(first)!.x - p.x, doc.atoms.get(first)!.y - p.y) };
+  };
+  it('does not land on an atom of another structure', () => {
+    const clear = placed(false), full = placed(true);
+    // (straight out from the ring where nothing is there)
+    expect([clear.p.x, clear.p.y].map(Math.round)).toEqual([Math.round(100 + 2 * clear.L), 100]);
+    expect(full.near).toBeGreaterThan(0.45 * full.L);
+    expect(full.long).toBeCloseTo(full.L, 5);
+  });
+});
+
+describe('The fill of a pasted cell', () => {
+  // (of two declarations the later counts, and background sets background-color: CSS Backgrounds 3, 2.10; CSS Cascade 4, 6.4.4)
+  it('is the last one its style gives, unless one is marked important', () => {
+    const td = (style: string) => { const e = document.createElement('td'); e.setAttribute('style', style); return fillOf(e); };
+    expect(['background-color:#000000;background:#ffffff', 'background:#ffffff;background-color:#000000', 'background-color:#000000;background:none', 'background-color:#000000 !important;background:#ffffff'].map(td))
+      .toEqual(['pale', 'dark', null, 'dark']);
   });
 });
