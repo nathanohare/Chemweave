@@ -113,7 +113,7 @@ function stays(all: readonly Ver[], v: Ver, back: ReadonlySet<Ver>, by: Readonly
   for (let i = all.indexOf(v) - 1; i >= 0 && !own; i--) { const x = all[i]; if (x.entry?.who === e.who && !x.undo && !back.has(x) && !x.weak) own = x; }
   if (!own || own.value === v.over[0].value) return false;
   // (a reference that is one with another: what each says was shown there)
-  if (own.value?.startsWith('=')) return false;
+  if (own.reg.type !== 'para' && own.value?.startsWith('=')) return false;
   // (what went with something they took out, which waits when someone changed that: then the change is what is there)
   if (own.value === null && own.entry!.deletions?.some((d) => d.of.includes(v.key) || d.with.includes(v.key))) return false;
   // (replaced by one they had seen, or by one that such a one, or `v`, replaced)
@@ -186,7 +186,8 @@ export function lostIn(s: State, who: string | null = null): string[] {
     if (!CHECKED.has(reg.type) || (reg.type === 'value' && kindAt(key) === 'quiet')) continue;
     const left = standing(s, key), unseen = new Set(notBefore(l));
     for (const v of [...left, ...unseen]) {
-      if (v.value === null || v.value === '-' || v.value === 'text' || v.value === 'json' || HOLDERS.includes(v.value) || v.value.startsWith('=') || copies.has(v)) continue;
+      // (a paragraph can say "text", "-" or "=…" itself: then that is what must be there)
+      if (v.value === null || copies.has(v) || (reg.type !== 'para' && (v.value === '-' || v.value === 'text' || v.value === 'json' || HOLDERS.includes(v.value) || v.value.startsWith('=')))) continue;
       // (a reference that is one with another is there under that one's name)
       const file = reg.type === 'node' ? ':project.json' : reg.type === 'file' || reg.type === 'para' || reg.file === REFS ? reg.file : reg.item;
       const says = (w: Ver): string[] => said(reg.type === 'resolved' ? flagIn(w.value!) || '[]' : w.value!, reg.type !== 'para', file === REFS);
