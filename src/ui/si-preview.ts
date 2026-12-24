@@ -219,6 +219,8 @@ export class SiPreview {
 
   constructor(readonly host: HTMLElement, private readonly api: SiPreviewHost) {
     this.view = new DocView(host);
+    // (beside the project: it fits its width, and Synchronous Scrolling follows the wheel)
+    this.view.wheelBySettings = false;
     this.view.overlay = () => this.overlay();
     // the flags and comments, as cards beside the pages (as Word's comments)
     this.comments = new DocComments(host, this.view, {
@@ -1835,6 +1837,12 @@ export class SiPreview {
   effectivePara(): ParaStyle | null {
     const f = this.file, p = this.currentPara();
     return f && p ? { ...p, align: p.align ?? styleOf(f.t, p).align } : null;
+  }
+
+  /** Every paragraph selected, as effectivePara gives one. */
+  effectiveParas(): ParaStyle[] {
+    const f = this.file, at = this.selectedParaRange();
+    return f && at ? f.ed.t.paras.slice(at[0], at[1] + 1).map((p) => ({ ...p, align: p?.align ?? styleOf(f.t, p ?? {}).align })) : [];
   }
 
   /** The paragraphs selected (the caret's, when nothing is), from 0: [first, last]. */

@@ -17,6 +17,8 @@ export interface Block {
   w: number;
   /** Worked out by a function rather than read from cells: where one value is wanted, its first is taken. */
   array?: boolean;
+  /** Read from cells by A1#: an array though it is one cell. */
+  spilled?: true;
   /** Read from cells: the row and column of its top left cell (for @, which picks the cell in the formula's own row or column). */
   at?: { r: number; c: number };
   /** Read from cells on another sheet: its name (unset: the formula's own sheet). */
@@ -93,7 +95,7 @@ export const MAX_ARRAY = 4_000_000;
  * size, so A:A="Pd" still matches B:B in SUMPRODUCT and XLOOKUP; a value past those rows is
  * worked out only when it is asked for (beside a longer column of another sheet, say).
  */
-export function lift(args: Arg[], f: (vals: Value[]) => Value): Arg {
+export function lift(args: Arg[], f: (vals: Value[], i: number, j: number) => Value): Arg {
   const ext = args.map((a) => (isBlock(a) ? extent(a) : null));
   let H = 1, W = 1;
   ext.forEach((e) => { if (e) { H = Math.max(H, e.h); W = Math.max(W, e.w); } });
@@ -109,7 +111,7 @@ export function lift(args: Arg[], f: (vals: Value[]) => Value): Arg {
       const ii = e.h === 1 ? 0 : i, jj = e.w === 1 ? 0 : j;
       vals[k] = ii < e.h && jj < e.w ? at(a as Block, ii, jj) : ERR.na('Outside the smaller array');
     }
-    return f(vals);
+    return f(vals, i, j);
   };
   for (let i = 0; i < H; i++) {
     const row: Value[] = new Array<Value>(W);

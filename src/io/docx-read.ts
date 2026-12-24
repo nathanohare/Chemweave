@@ -77,9 +77,9 @@ import { hyperlinkParts } from './field-link';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
-import { chartLostWarning, ownChart, readChart, themeColorsOf, withFileBook } from './office-chart';
+import { chartLostWarning, ownChart, readChart, sameAsPart, themeColorsOf, withFileBook } from './office-chart';
 import { applyColorMods, dmlFraction, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
-import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
+import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
 import { DAMAGED_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
@@ -178,13 +178,14 @@ const WARN = {
   links: 'Links were kept as plain text.',
   damagedSettings: 'The settings of this file were damaged and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
-  damagedStyles: 'The styles of this file were damaged and were left out; the text was read.',
-  damagedNumbering: 'The list numbering of this file was damaged and was left out; the text was read.',
+  damagedStyles: 'The styles of this file were damaged or missing and were left out; the text was read.',
+  damagedNumbering: 'The list numbering of this file was damaged or missing and was left out; the text was read.',
   damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged and was left out; the text was read.',
-  damagedNotes: 'The footnotes or endnotes of this file were damaged and were left out; the text was read.',
-  damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged and were left out; the text was read.',
+  damagedNotes: 'The footnotes or endnotes of this file were damaged or missing and were left out; the text was read.',
+  damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged or missing and were left out; the text was read.',
   damagedCommentTimes: 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged and were left out; the comments, their replies and Resolved marks were read.',
   damagedHeaders: 'A header or footer of this file was damaged and was left out; the text was read.',
+  missingHeaders: 'A header or footer is missing from this file and was left out; the text was read.',
   damagedKept: DAMAGED_KEPT,
   damagedFonts: 'The font list of this file was damaged and was left out (the fonts it names are used as the system has them); the text was read.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
@@ -248,6 +249,8 @@ const WARN = {
   turnedCells: 'Vertical text in table cells is shown across the cell here. It stays vertical in the Word file when saved.',
   turnedLost: 'Vertical text in the cells of some tables was turned to run across the cell.',
 };
+/** The notes of parts a document can't do without: said too when the file names one it doesn't have. */
+const NEEDED: readonly (keyof typeof WARN)[] = ['damagedStyles', 'damagedNumbering', 'damagedNotes', 'damagedComments'];
 
 type Pos = 'base' | 'sub' | 'sup';
 
@@ -956,8 +959,12 @@ class DocxReader {
    */
   private optionalXml(path: string | null | undefined, note: keyof typeof WARN): Document | null {
     if (!path) return null;
-    try { return this.pkg.xml(path); } catch { this.pkg.drop(path); this.warn(note); return null; }
+    // (one whose text or looks the document needs, named but not in the file, is as lost as a damaged one)
+    if (NEEDED.includes(note) && !this.pkg.has(path)) this.warn(note);
+    try { return this.pkg.xml(path); } catch { this.pkg.drop(path); this.damaged.add(path); this.warn(note); return null; }
   }
+  /** The parts found damaged, which the package has no more. */
+  private readonly damaged = new Set<string>();
 
   private readTheme(): void {
     const th = this.optionalXml(this.pkg.relOfType(this.main, DOCX_REL.theme), 'damagedTheme');
@@ -4038,10 +4045,9 @@ class DocxReader {
       if (stored && !kept) this.warn('drawingTooLarge');
       // (and, in files with its print, still the same type with the same look: not changed in Word)
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
-      // (a chart with points past the most read was edited in Word, which our own save never writes: the points past the cut
-      // were not compared, so a value there changed with the rest the same would read as unchanged and say nothing about the cut)
-      const own = kept && !got.cut ? ownChart(this.pkg, path!, String(Number(mine![1])), () => ({ ...kept, ...(print !== undefined ? { pr: print } : {}) }), this.themeColors(), undefined, shown.w, shown.h, () => {
-        if (!sameBoxData(kept, got.box, true) || (typeof print === 'string' && !chartPrintMatches(print, got))) return null;
+      // (one with more points than are read of a chart is compared with our copy whole: sameAsPart)
+      const own = kept ? ownChart(this.pkg, path!, String(Number(mine![1])), () => ({ ...kept, ...(print !== undefined ? { pr: print } : {}) }), this.themeColors(), undefined, shown.w, shown.h, () => {
+        if (!sameAsPart(this.pkg, path!, kept, got) || (typeof print === 'string' && !chartPrintMatches(print, got))) return null;
         // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
         return withFileBook(freshBox(kept), kept, got);
       }) : null;
@@ -4081,7 +4087,7 @@ class DocxReader {
       const contents = group ? retypedDiagram(structuredClone(m.contents), groupTexts(group)) : structuredClone(m.contents);
       // turned and flipped as a whole (Arrange > Rotate), on the picture or on the group of shapes
       const turn = xfrmTurn(kid(pic ? kid(pic, 'spPr') : kid(group!, 'grpSpPr'), 'xfrm'));
-      this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.frame ? { frame: structuredClone(m.frame) } : {}), ...(look ? { look } : {}), ...(float ? { float } : {}), ...wordPr, ...(contentsAlt(contents) ? {} : alt), ...turn, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...(wordLook ? { wordLook: { ...wordLook, print: contentsPrint(contents) } } : {}) }, r);
+      this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.frame ? { frame: structuredClone(m.frame) } : {}), ...(look ? { look } : {}), ...(float ? { float } : {}), ...wordPr, ...altOf(contents, m.alt, descr), ...turn, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...(wordLook ? { wordLook: { ...wordLook, print: contentsPrint(contents) } } : {}) }, r);
       return;
     }
     // Word's own group of pictures (pictures kept together, such as a trace over its table): each picture where the group puts it
@@ -4712,15 +4718,15 @@ class DocxReader {
     if (!drawings) return false;
     const inside = this.chemdrawIn(this.relTarget(rAttr(ole, 'id')));
     if (!inside) return false;
-    const m = Object.values(drawings).find((d) => d?.cdx === inside.print && d.contents);
+    // (the same structure saved twice has one CDX: the one whose alt text this has, where one does)
+    const descr = shape?.getAttribute('alt')?.trim() ?? '', same = Object.values(drawings).filter((d) => d?.cdx === inside.print && d.contents);
+    const m = same.find((d) => d.alt !== undefined && plainAlt(d.alt) === plainAlt(descr)) ?? same[0];
     if (!m) return false;
     if (!this.mayUseDrawing(m)) { this.warn('drawingTooLarge'); return false; }
     const natural = shownSize({ w: m.w, h: m.h }, 1, this.textW);
     const scale = Math.abs(natural.w - shown.w) < 0.75 || m.w <= 0 ? undefined : round(shown.w / m.w, 1e4);
     const contents = structuredClone(m.contents);
-    // alt text: a structure's own, not the description by SMILES written when it has none
-    const descr = shape?.getAttribute('alt')?.trim() ?? '';
-    const alt = descr && !MADE_ALT.test(descr) && !contentsAlt(contents) ? { alt: descr } : {};
+    const alt = altOf(contents, m.alt, descr);
     return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...alt, ...turn }, r) !== null || ctx.cell;
   }
 
@@ -5555,6 +5561,8 @@ class DocxReader {
       const key = `${kind} ${type}`;
       if (refEl(kind, type)) {
         const path = this.relTarget(rAttr(refEl(kind, type), 'id'));
+        // (a first page's own that the section doesn't use is no loss)
+        if ((type !== 'first' || titlePg) && (!path || (!this.pkg.has(path) && !this.damaged.has(path)))) this.warn('missingHeaders');
         if (path) this.hfFrom.set(key, { path, part: this.hfPart(path) });
         else this.hfFrom.delete(key);
       }
@@ -6223,7 +6231,21 @@ export function turnInGroup(inner: Turn, outer: Turn): Turn {
 }
 
 /** The alt text written for a structure with none of its own (structureAltText). */
+/** Alt text as it is compared: its spaces one space each, without the characters no XML file can hold. */
+const plainAlt = (t: string): string => t.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim();
 const MADE_ALT = /^Chemical structure( \(SMILES\): | or scheme$)/;
+/**
+ * The alt text one of our drawings has now, given what Word has for it (`descr`) and what was written (`written`, not in older
+ * files). Its structures' own stays while Word has what was written; one changed or taken off in Word takes its place, so
+ * theirs is taken off `contents`. The description by SMILES written for a structure with none is none.
+ */
+function altOf(contents: Contents, written: string | undefined, descr: string): { alt?: string } {
+  const own = contentsAlt(contents), now = descr && !MADE_ALT.test(descr) ? { alt: descr } : {};
+  if (!own) return now;
+  if (written === undefined || plainAlt(written) === plainAlt(descr)) return plainAlt(descr) === plainAlt(own) || written === undefined ? {} : now;
+  for (const a of contents.atoms) delete a.alt;
+  return now;
+}
 
 /** A picture's line and shadow (Word's Picture Format) as a frame and one of our two shadows. */
 export function readLook(spPr: Element | null, colour?: (ln: Element) => string | null): FigureLook | null {

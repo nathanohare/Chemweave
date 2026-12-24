@@ -55,10 +55,12 @@ export function tokenize(src: string): Token[] {
   let i = 0;
   let braces = 0;
   const rest = () => src.slice(i);
+  // (past the last ! no reference names a sheet, and past the last : none is of more than one cell: not looked for there)
+  const marks = { sheet: src.lastIndexOf('!'), colon: src.lastIndexOf(':') };
   while (i < src.length) {
-    const ch = src[i];
+    const ch = src[i], code = src.charCodeAt(i);
     let m: RegExpExecArray | null;
-    if (/\s/.test(ch)) {
+    if ((code <= 32 || code >= 128) && /\s/.test(ch)) {
       m = /^\s+/.exec(rest())!;
       out.push({ t: 'ws', s: m[0] });
       i += m[0].length;
@@ -85,13 +87,13 @@ export function tokenize(src: string): Token[] {
       i += e.length;
       continue;
     }
-    const ref = readRef(src, i);
+    const ref = startsRef(code) ? readRef(src, i, marks) : null;
     if (ref) {
       out.push({ t: 'ref', v: ref.ref, s: src.slice(i, ref.end) });
       i = ref.end;
       continue;
     }
-    if ((m = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(rest()))) {
+    if ((isDigit(code) || ch === '.') && (m = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(rest()))) {
       out.push({ t: 'num', v: Number(m[0]), s: m[0] });
       i += m[0].length;
       continue;
@@ -132,8 +134,13 @@ export function tokenize(src: string): Token[] {
   return out;
 }
 
-/** A reference starting at position i: [sheet!]A1, A1:B2, A:C, 3:5. */
-function readRef(src: string, i: number): { ref: RefToken; end: number } | null {
+const isDigit = (code: number): boolean => code >= 48 && code <= 57;
+
+/** Whether a reference can begin with this character: a letter, a digit, $, _ or ' (any past the first 128 is left to readRef). */
+const startsRef = (code: number): boolean => code >= 128 || isDigit(code) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 36 || code === 39 || code === 95;
+
+/** A reference starting at position i: [sheet!]A1, A1:B2, A:C, 3:5. `marks`: where the last ! and the last : of the text are. */
+function readRef(src: string, i: number, marks: { sheet: number; colon: number }): { ref: RefToken; end: number } | null {
   let j = i;
   let sheet: string | undefined;
   // a sheet name: 'quoted name'! or plain!
@@ -149,7 +156,7 @@ function readRef(src: string, i: number): { ref: RefToken; end: number } | null 
     if (src[k] !== "'" || src[k + 1] !== '!') return null;
     sheet = name;
     j = k + 2;
-  } else {
+  } else if (j < marks.sheet) {
     // (accented, Greek and other letters too: Excel doesn't quote Übersicht!A1)
     // (and a 3-D reference's first and last sheet, Jan:Mar!B1, where the first isn't a cell: A1:Mar!B1)
     const m = /^([\p{L}_][\p{L}\p{M}\p{Nd}_.]*(?::[\p{L}_][\p{L}\p{M}\p{Nd}_.]*)?)!/u.exec(src.slice(j));
@@ -162,12 +169,14 @@ function readRef(src: string, i: number): { ref: RefToken; end: number } | null 
   }
   // the character after a reference can't continue a name or open a function call
   const ends = (k: number) => !/^[\p{L}\p{M}\p{Nd}_.(!]/u.test(src.slice(j + k));
-  let m = /^(\$?[A-Za-z]{1,3}\$?\d{1,7}):(\$?[A-Za-z]{1,3}\$?\d{1,7})/.exec(s);
+  let m: RegExpExecArray | null;
+  const many = j < marks.colon;
+  m = many ? /^(\$?[A-Za-z]{1,3}\$?\d{1,7}):(\$?[A-Za-z]{1,3}\$?\d{1,7})/.exec(s) : null;
   if (m && ends(m[0].length)) {
     const a = parseCellRef(m[1]), b = parseCellRef(m[2]);
     if (a && b) return { ref: { sheet, kind: 'range', a, b }, end: j + m[0].length };
   }
-  m = /^(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})/.exec(s);
+  m = many ? /^(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})/.exec(s) : null;
   if (m && ends(m[0].length)) {
     const c1 = colIndex(m[2]), c2 = colIndex(m[4]);
     if (c1 >= 0 && c2 >= 0) {
@@ -178,7 +187,7 @@ function readRef(src: string, i: number): { ref: RefToken; end: number } | null 
     }
   }
   // whole rows, 3:5: all their cells (the columns never move)
-  m = /^(\$?)(\d{1,7}):(\$?)(\d{1,7})/.exec(s);
+  m = many ? /^(\$?)(\d{1,7}):(\$?)(\d{1,7})/.exec(s) : null;
   if (m && ends(m[0].length)) {
     const r1 = Number(m[2]) - 1, r2 = Number(m[4]) - 1;
     if (r1 >= 0 && r2 >= 0 && r1 < MAX_ROWS && r2 < MAX_ROWS) {
@@ -422,6 +431,9 @@ export function shiftRef(r: RefToken, dr: number, dc: number): RefToken {
 /** Has a reference a part with no $ (whole columns have no rows)? */
 export const isRelativeRef = (r: RefToken): boolean => !r.broken && [r.a, r.b].some((c) => !!c && (!c.absCol || (r.kind !== 'cols' && !c.absRow)));
 
+/** A row or column number gone round the sheet's edges, as often as it takes (a row is far past the last column). */
+const roundEdge = (n: number, size: number): number => ((n % size) + size) % size;
+
 /**
  * A defined name's reference as the cell at (row, col) reads it. A name's references are kept as an .xlsx file has them, as
  * cell A1 reads them: the parts with no $ count from the cell using the name, and go round the sheet's edges as in Excel
@@ -429,16 +441,15 @@ export const isRelativeRef = (r: RefToken): boolean => !r.broken && [r.a, r.b].s
  */
 export function nameRefAt(r: RefToken, row: number, col: number): RefToken {
   if (r.broken || (!row && !col)) return r;
-  const round = (n: number, size: number) => ((n % size) + size) % size;
   const move = (c: CellRef): CellRef => ({
     ...c,
-    row: c.absRow || r.kind === 'cols' ? c.row : round(c.row + row, MAX_ROWS),
-    col: c.absCol ? c.col : round(c.col + col, MAX_COLS),
+    row: c.absRow || r.kind === 'cols' ? c.row : roundEdge(c.row + row, MAX_ROWS),
+    col: c.absCol ? c.col : roundEdge(c.col + col, MAX_COLS),
   });
   return { ...r, a: move(r.a), ...(r.b ? { b: move(r.b) } : {}) };
 }
 
-/** A defined name's formula as the cell at (row, col) reads it (nameRefAt), as Name Manager shows it. */
+/** A defined name's formula as the cell at (row, col) reads it (nameRefAt), as Name Manager shows it. A rule's formula (data validation, conditional formatting) goes from cell to cell the same way. */
 export const nameFormulaAt = (text: string, row: number, col: number): string => (row || col ? mapRefs(text, (r) => (isRelativeRef(r) ? nameRefAt(r, row, col) : r)) : text);
 
 /**
@@ -446,13 +457,14 @@ export const nameFormulaAt = (text: string, row: number, col: number): string =>
  * relative references turn with the block, so a cell to its left becomes a cell above it.
  * References with $ in them move as an ordinary copy does.
  */
-export function transposeFormula(text: string, from: { row: number; col: number }, to: { row: number; col: number }): string {
+export function transposeFormula(text: string, from: { row: number; col: number }, to: { row: number; col: number }, round = false): string {
   return mapRefs(text, (r) => {
     if (r.broken) return r;
     const turn = (c: CellRef, wholeCol: boolean): CellRef | null => {
       let row: number, col: number;
       if (!c.absRow && !c.absCol && !wholeCol) { row = to.row + (c.col - from.col); col = to.col + (c.row - from.row); }
       else { row = c.absRow || wholeCol ? c.row : c.row + to.row - from.row; col = c.absCol ? c.col : c.col + to.col - from.col; }
+      if (round) { row = roundEdge(row, MAX_ROWS); col = roundEdge(col, MAX_COLS); }
       if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return null;
       return { ...c, row, col };
     };
@@ -464,13 +476,7 @@ export function transposeFormula(text: string, from: { row: number; col: number 
   });
 }
 
-/**
- * A formula's tree as if copied dr rows down and dc columns across: the same as shifting its
- * text and reading it again, without the reading (conditional formatting asks this of every cell).
- */
-export const shiftTree = (n: Node, dr: number, dc: number): Node => (dr || dc ? mapTree(n, (r) => shiftRef(r, dr, dc)) : n);
-
-/** A defined name's formula tree as the cell at (row, col) reads it (nameRefAt). */
+/** A defined name's formula tree as the cell at (row, col) reads it (nameRefAt), as nameFormulaAt gives its text. */
 export const nameTreeAt = (n: Node, row: number, col: number): Node => (row || col ? mapTree(n, (r) => nameRefAt(r, row, col)) : n);
 
 /** A formula's tree with every reference passed through `fn`. */

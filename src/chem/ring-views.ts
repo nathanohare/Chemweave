@@ -800,6 +800,19 @@ function plainH(doc: Doc, id: number): boolean {
 }
 
 /**
+ * The plain hydrogens left out of repeat groups (`inner`: the atoms inside the brackets) that are otherwise whole among
+ * `atoms`: the group is there all the same, and a hydrogen not taken is on its atom either way.
+ */
+export function hydrogensOfGroups(doc: Doc, atoms: ReadonlySet<number>, groups: readonly { inner: readonly number[] }[]): number[] {
+  const out = new Set<number>();
+  for (const g of groups) {
+    const left = g.inner.filter((id) => !atoms.has(id));
+    if (left.length && left.length < g.inner.length && left.every((id) => plainH(doc, id) && doc.neighbors(id).every((n) => atoms.has(n.id)))) for (const id of left) out.add(id);
+  }
+  return [...out];
+}
+
+/**
  * Two substituents on one ring atom are the same group: their bonds to the ring, and the whole of
  * each group (element, isotope, label, charge, radical, the order of each bond), so an ethyl and a
  * vinyl, an H and a D, or an n-nonyl and an n-decyl are different. Compared by refining atom
@@ -1575,6 +1588,18 @@ function puckeredRings(doc: Doc, atoms: Set<number>, lay: RingLayout | null, fla
     for (const x of r) for (const o of byAtom.get(x) ?? []) if (o !== r) { const k = (seen.get(o) ?? 0) + 1; if (k >= 2) return true; seen.set(o, k); }
     return false;
   });
+}
+
+/**
+ * Whether these atoms could hold a ring in perspective (shapedRingIn) once they are read from a file: they have a ring
+ * and aren't on the grid of flat hexagons. In a cage, which of its rings shapedRingIn meets goes by the order of the bonds, which a file read again
+ * has otherwise than the drawing saved: this doesn't.
+ */
+export function mayHaveShapedRing(doc: Doc, atoms: Set<number>): boolean {
+  if (atoms.size < 6) return false;
+  let ends = 0;
+  for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) if (!outsideValence(doc.bonds.get(bid)!)) ends++;
+  return ends / 2 >= atoms.size && !onHexGrid(doc, atoms);
 }
 
 /**

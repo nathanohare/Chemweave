@@ -501,7 +501,7 @@ The window's **Energy Chart** tab (or right-click a single bond ▸ **Torsional 
 
 <!-- index: GHS hazards, Hazard pictograms -->
 
-**Chemistry ▸ Look Up ▸ Look Up on PubChem** (also in the Analysis panel and the right-click menu) sends the selected structure to PubChem and shows its names, CAS number, a link to its PubChem page, GHS hazards, and measured melting point, boiling point and density where known. See [The Analysis panel](#the-analysis-panel).
+**Chemistry ▸ Look Up ▸ Look Up on PubChem** (also in the Analysis panel and the right-click menu) sends the selected structure to PubChem and shows its names, CAS number, a link to its PubChem page, GHS hazards, and measured melting point, boiling point and density where known. See [The Analysis panel](#the-analysis-panel). A racemate (one stereocenter in an "and" stereo group) is looked up without that center's configuration, as PubChem files racemates; where PubChem has only the enantiomer drawn, the panel says so.
 
 ### CAS RNs
 

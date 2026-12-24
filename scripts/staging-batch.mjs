@@ -2,7 +2,7 @@
 //   node scripts/staging-batch.mjs plan <push|schedule|workflow_dispatch|pull_request> [<last checked commit>]
 //   node scripts/staging-batch.mjs report <base> <head> <job=result>...
 //
-// plan: prints base=, head= and run= for GITHUB_OUTPUT. A push to staging runs the checks once BATCH
+// plan: prints base=, tip= (the batch's last commit) and run= for GITHUB_OUTPUT. A push to staging runs the checks once BATCH
 // merges have landed since the last commit they checked; the nightly run and a run by hand take
 // whatever is left; a pull request that changes the workflow tries it on itself. A merge is counted
 // along staging's own line of commits (--first-parent), so a merge commit that brings in many counts
@@ -50,7 +50,7 @@ if (isMain(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
   if (command === 'plan') {
     const p = plan(args[0], args[1]);
-    console.log(`base=${p.base}\nhead=${p.head}\nrun=${p.run}`);
+    console.log(`base=${p.base}\ntip=${p.head}\nrun=${p.run}`);
     console.error(`${p.count} merge(s) since ${p.base.slice(0, 8)}: ${p.run ? 'checking them now' : `waiting for ${BATCH}, or for the nightly run`}.`);
   } else if (command === 'report' && args.length >= 3) process.stdout.write(report(args[0], args[1], args.slice(2)));
   else { console.error('Usage: staging-batch.mjs plan <event> [<last commit>] | report <base> <head> <job=result>...'); process.exit(2); }

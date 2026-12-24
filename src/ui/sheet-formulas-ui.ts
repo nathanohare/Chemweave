@@ -15,7 +15,7 @@ import { Range, sameRange, rangeName, keyOf } from '../sheet/refs';
 import { CATEGORIES, type Category, type FnHelp, functionHelp, searchFunctions, syntaxOf } from '../sheet/fn-help';
 import { nameFormulaAt } from '../sheet/formula';
 import {
-  type DefinedName, nameProblem, findName, resolveName, isBuiltInName, isRelativeName, nameTarget, refersTo, renameInFormula, nameFromLabel,
+  type DefinedName, nameProblem, findName, resolveName, isBuiltInName, isRelativeName, nameBlock, refersTo, renameInFormula, nameFromLabel,
 } from '../sheet/names';
 
 export interface FormulasUiHost {
@@ -371,7 +371,7 @@ export class SheetFormulas {
   nameFor(s: Sheet, r: Range): string | null {
     for (const n of this.shownNames()) {
       if (n.sheet && n.sheet !== s) continue;
-      const t = isRelativeName(n) ? null : nameTarget(n.formula);
+      const t = isRelativeName(n) ? null : nameBlock(n.formula);
       if (t && t.sheet?.toLowerCase() === s.name.toLowerCase() && sameRange(t.range, r)) return n.name;
     }
     return null;
@@ -405,7 +405,7 @@ export class SheetFormulas {
       v.focus();
       return true;
     }
-    const t = nameTarget(this.shownFormula(n));
+    const t = nameBlock(this.shownFormula(n));
     if (!t) { this.host.flash(`${n.name} is ${this.shownFormula(n)}, not a block of cells.`); return true; }
     const i = t.sheet ? wb.sheets.findIndex((sh) => sh.name.toLowerCase() === t.sheet!.toLowerCase()) : wb.sheets.indexOf(v.sheet);
     if (i < 0) { this.host.flash(`${n.name} refers to a sheet that isn't there (${n.formula}).`); return true; }
@@ -440,7 +440,15 @@ export class SheetFormulas {
       wb.setNames(next);
       // only the formulas that mean this name: a workbook name and a sheet's own name of the same
       // spelling are two names, and a formula follows the one it resolves to
-      for (const { from, to, was } of renames) wb.rewriteAllFormulas((f, home) => (resolveName(before, from, wb.sheetNamed(home)) === was ? renameInFormula(f, from, to, /^=?\s*LAMBDA\s*\(/i.test(was.formula)) : f));
+      for (const { from, to, was } of renames) {
+        // (which name a sheet's formulas mean, found once for the sheet)
+        const means = new Map<string, boolean>(), calls = /^=?\s*LAMBDA\s*\(/i.test(was.formula);
+        wb.rewriteAllFormulas((f, home) => {
+          let mine = means.get(home);
+          if (mine === undefined) means.set(home, (mine = resolveName(before, from, wb.sheetNamed(home)) === was));
+          return mine ? renameInFormula(f, from, to, calls) : f;
+        });
+      }
     }, v.place());
     v.refresh();
   }

@@ -13,6 +13,7 @@ import { cssFamily } from './css-string';
 import { zlibSync } from 'fflate';
 import { playEmfPlus } from './emf-plus';
 import { rasterSize } from './image-header';
+import { combineAt, noBitmap, rasterOp, shownPixels, type Ground } from './raster-op';
 import { hasRtl, visualText } from '../text/bidi';
 import { pushAll } from '../io/min-max';
 
@@ -141,7 +142,7 @@ const wrap = (n: number, of: number): number => ((n % of) + of) % of;
  * JPEG or PNG that isn't one (the browser decodes it by its own bytes, whatever the header names)
  * or whose size can't be read: it isn't drawn, as EMF+ bitmaps of no readable size aren't (emf-plus.ts).
  */
-function dibPixels(bmi: Uint8Array, bits: Uint8Array): number | null {
+export function dibPixels(bmi: Uint8Array, bits: Uint8Array): number | null {
   if (bmi.length < 12) return 0;
   const dv = new DataView(bmi.buffer, bmi.byteOffset, bmi.byteLength);
   if (dv.getUint32(0, true) === 12) return dv.getUint16(4, true) * Math.abs(dv.getInt16(6, true));
@@ -545,38 +546,27 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   };
 
   // ---- pictures
-  const ROP = { SRCCOPY: 0xcc0020, SRCAND: 0x8800c6, SRCPAINT: 0xee0086, SRCINVERT: 0x660046, NOTSRCCOPY: 0x330008, MERGEPAINT: 0xbb0226, DSNA: 0x220326 };
+  const SRCCOPY = 0xcc0020;
   // a bitmap is read only from its own record, and a picture decodes at most 50 million pixels in all
   let pixels = 0;
   // `fromTop`: the source rectangle is measured from the bitmap's upper left corner, as BitBlt, StretchBlt and AlphaBlend
   // measure it (their source is a device context); StretchDIBits and SetDIBitsToDevice count a bottom-up bitmap's rows from its bottom
-  /** Whether a raster operation, by its index, takes no bitmap: its result is the same whatever the bitmap's pixel is (the two halves of its truth table that tell them apart are equal). */
-  const noBitmap = (op: number) => ((op >> 2) & 0x33) === (op & 0x33);
-  /** What a raster operation, by its index (the third byte of its code), makes of the pixel at `i`; a clear one leaves what is there. */
-  const combine = (op: number, rgba: Uint8Array, i: number): void => {
-    const all = (v: number) => rgba[i] === v && rgba[i + 1] === v && rgba[i + 2] === v;
-    if (op === 0xaa) rgba[i + 3] = 0;
-    else if (op === 0x00 || op === 0xff) { rgba[i] = rgba[i + 1] = rgba[i + 2] = op; rgba[i + 3] = 255; }
-    else if (op === 0xf0) {
-      const c = parseInt((s.brush.color ?? '#000000').slice(1), 16);
-      rgba[i] = c >> 16; rgba[i + 1] = (c >> 8) & 255; rgba[i + 2] = c & 255; rgba[i + 3] = s.brush.color ? Math.round(s.brush.opacity * 255) : 0;
-    } else if (op === 0x33 || op === 0xbb || op === 0x22) {
-      rgba[i] = 255 - rgba[i]; rgba[i + 1] = 255 - rgba[i + 1]; rgba[i + 2] = 255 - rgba[i + 2];
-      // (the inverted bitmap ORed with what is there, MERGEPAINT, or ANDed with it)
-      if (op !== 0x33 && all(op === 0xbb ? 0 : 255)) rgba[i + 3] = 0;
-    }
-    // (masks: white does nothing when ANDed, black nothing when ORed or XORed)
-    else if (op === 0x88 ? all(255) : (op === 0xee || op === 0x66) && all(0)) rgba[i + 3] = 0;
-    // (what is there inverted, or mixed with the brush: not drawn, and not the bitmap either)
-    else if (noBitmap(op)) rgba[i + 3] = 0;
+  /** What bitmap records have made of one place, the last thing drawn: another there works on it (raster-op.ts). `at`: how long the picture was then. */
+  let ground: (Ground & { place: string; w: number; h: number; clip: string | null; at: number }) | null = null;
+  /** The brush's color, for an operation that takes it (a hatched one's as light as fill() shows it on white); null when there is none. */
+  const brushColor = (): number[] | null => {
+    if (s.brush.color === null) return null;
+    const c = parseInt(s.brush.color.slice(1), 16);
+    return [c >> 16, (c >> 8) & 255, c & 255].map((v) => Math.round(255 - (255 - v) * s.brush.opacity));
   };
-  /** The picture `rgba` as a record with a mask draws it: its own operation where the mask is 1, the mask's where it is 0. False when the mask can't be read: then nothing is drawn, not all of it. */
-  const masked = (rgba: Uint8Array, w: number, h: number, op: number, m: BlitMask, off: number, size: number): boolean => {
+  /** Draw the bitmap `rgba` on `on` as a record with a mask does: its own operation where the mask is 1, the mask's where it is 0. False when the mask can't be read: then nothing is drawn, not all of it. */
+  const masked = (on: Ground, rgba: Uint8Array, w: number, h: number, op: number, m: BlitMask, off: number, size: number): boolean => {
     const bits = maskBits(off, size, m);
     if (!bits) return false;
+    const brush = brushColor(), front = rasterOp(op, brush), back = rasterOp(m.back, brush);
     for (let y = 0; y < h; y++) {
       const row = wrap(m.y + y, bits.h) * bits.w;
-      for (let x = 0; x < w; x++) combine(bits.rgba[(row + wrap(m.x + x, bits.w)) * 4] ? op : m.back, rgba, (y * w + x) * 4);
+      for (let x = 0; x < w; x++) combineAt(on, (y * w + x) * 4, bits.rgba[(row + wrap(m.x + x, bits.w)) * 4] ? front : back, rgba);
     }
     return true;
   };
@@ -606,7 +596,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       const w = Math.max(1, Math.abs(dw)), h = Math.max(1, Math.abs(dh));
       if ((own(op) === 0xaa && own(mask.back) === 0xaa) || (pixels += w * h) > 50e6) return;
       const rgba = new Uint8Array(w * h * 4);
-      if (!masked(rgba, w, h, own(op), { ...mask, back: own(mask.back) }, off, size)) return;
+      if (!masked({ rgba, blank: false }, rgba, w, h, own(op), { ...mask, back: own(mask.back) }, off, size)) return;
       put(`<image width="1" height="1" preserveAspectRatio="none" transform="matrix(${mul(place, T).map(num).join(' ')})" href="data:image/png;base64,${base64(rgbaToPng(rgba, w, h))}"/>`);
       images++;
       return;
@@ -670,11 +660,26 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       // (compared as the bitmap would hold it: a 16-bit one has five or six bits a color)
       const held = heldBits(bmi);
       if (clear !== undefined) for (let i = 0; i < rgba.length; i += 4) if (((rgba[i] | (rgba[i + 1] << 8) | (rgba[i + 2] << 16)) & held) === (clear & held)) rgba[i + 3] = 0;
-      if (mask) { if (!masked(rgba, w, h, op, mask, off, size)) return; }
-      // masks and inverted copies
-      // (told by the operation's own byte: a flag such as CAPTUREBLT may stand beside it)
-      else if ([ROP.SRCAND, ROP.SRCPAINT, ROP.SRCINVERT, ROP.NOTSRCCOPY, ROP.MERGEPAINT, ROP.DSNA].some((r) => op === ((r >>> 16) & 255))) for (let i = 0; i < rgba.length; i += 4) combine(op, rgba, i);
-      href = `data:image/png;base64,${base64(rgbaToPng(rgba, w, h))}`;
+      if (blend || clear !== undefined) href = `data:image/png;base64,${base64(rgbaToPng(rgba, w, h))}`;
+      else {
+        if (pending) flush();
+        // (drawn on what the bitmap record before it made in the same place, pixel on pixel: a picture is often
+        // put down in two or three steps, one to clear its outline and one to fill it. Otherwise on what is under it)
+        const key = mul(place, T).map(num).join(' ');
+        const under = ground && ground.at === body.length && ground.place === key && ground.w === w && ground.h === h && ground.clip === s.clip ? ground : null;
+        const on = under ?? { rgba: new Uint8Array(rgba.length), blank: !drawn, place: key, w, h, clip: s.clip, at: 0 };
+        // (its operation told by its own byte: a flag such as CAPTUREBLT may stand beside it)
+        if (mask) { if (!masked(on, rgba, w, h, op, mask, off, size)) return; }
+        // (copied over whatever is there: the bitmap itself)
+        else if (op === SRCCOPY >>> 16) on.rgba = rgba;
+        else { const r = rasterOp(op, brushColor()); for (let i = 0; i < rgba.length; i += 4) combineAt(on, i, r, rgba); }
+        const el = `<image width="1" height="1" preserveAspectRatio="none" transform="matrix(${key})" href="data:image/png;base64,${base64(rgbaToPng(shownPixels(on), w, h))}"/>`;
+        if (under) body[body.length - 1] = el;
+        else { put(el); images++; }
+        on.at = body.length;
+        ground = on;
+        return;
+      }
     }
     const m = mul(place, T);
     const opacity = blend && blend.constant < 255 ? ` opacity="${num(blend.constant / 255)}"` : '';
@@ -812,6 +817,21 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   const sameSize = (o: number): { dest: [number, number, number, number]; src: [number, number, number, number]; by: [number, number] } => {
     const w = i32(o + 32), h = i32(o + 36), bx = Math.min(0, w), by = Math.min(0, h);
     return { dest: [i32(o + 24) + bx, i32(o + 28) + by, Math.abs(w), Math.abs(h)], src: [i32(o + 44) + bx, i32(o + 48) + by, Math.abs(w), Math.abs(h)], by: [bx, by] };
+  };
+
+  /**
+   * The part of the bitmap a record names (`src`), in the bitmap's own pixels: its corner and size are in the units of the
+   * device context it was copied from, whose transform the record keeps at `at` (XformSrc, [MS-EMF] 2.3.1). One that is
+   * damaged, or turns or slants the bitmap, is passed over.
+   */
+  const inSource = (at: number, src: [number, number, number, number]): [number, number, number, number] => {
+    if (at + 24 > recEnd) return src;
+    const [a, b, c, d, e, f] = [0, 4, 8, 12, 16, 20].map((k) => dv.getFloat32(at + k, true));
+    if (![a, d, e, f].every((v) => Number.isFinite(v) && Math.abs(v) < 1e6) || !a || !d || b || c) return src;
+    const x = Math.round(src[0] * a + e), y = Math.round(src[1] * d + f);
+    // (a part under half a pixel is one pixel: 0 stands for the rest of the bitmap)
+    const long = (n: number, end: number, by: number) => end || Math.sign(n * by);
+    return [x, y, long(src[2], Math.round((src[0] + src[2]) * a + e) - x, a), long(src[3], Math.round((src[1] + src[3]) * d + f) - y, d)];
   };
 
   /** The mask of a MaskBlt or PlgBlt record, whose fields start at `at`; none when it has no bitmap. */
@@ -1100,11 +1120,11 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       case 108: smallText(o); break;
       // ---- bitmaps
       case 76: case 77: case 114: { // BitBlt, StretchBlt, AlphaBlend
-        const rop = type === 114 ? ROP.SRCCOPY : u32(o + 40);
+        const rop = type === 114 ? SRCCOPY : u32(o + 40);
         const { dest, src } = type === 76 ? sameSize(o) : { dest: [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)] as [number, number, number, number], src: [i32(o + 44), i32(o + 48), i32(o + 100), i32(o + 104)] as [number, number, number, number] };
         // AlphaBlend's BLENDFUNCTION ([MS-EMF] 2.3.1.1): SrcConstantAlpha at byte 42, AlphaFormat (1: AC_SRC_ALPHA) at 43
         const blend = type === 114 ? { constant: bytes[o + 42], perPixel: bytes[o + 43] === 1 } : undefined;
-        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), rop, dest, src, blend, true);
+        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), rop, dest, inSource(o + 52, src), blend, true);
         break;
       }
       case 78: { // MaskBlt ([MS-EMF] EMR_MASKBLT)
@@ -1115,26 +1135,26 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
         if (bytes[o + 42] === 0xaa && (!mask || mask.back === 0xaa)) break;
         const { dest, src, by } = sameSize(o);
         if (mask) { mask.x += by[0]; mask.y += by[1]; }
-        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), u32(o + 40) & 0xffffff, dest, src, undefined, true, { mask });
+        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), u32(o + 40) & 0xffffff, dest, inSource(o + 52, src), undefined, true, { mask });
         break;
       }
       case 79: { // PlgBlt: three corners of a parallelogram, the picture's upper left, upper right and lower left ([MS-EMF] EMR_PLGBLT)
         if (size < 140) break;
         const [ax, ay, bx, by, cx, cy] = [24, 28, 32, 36, 40, 44].map((at) => i32(o + at));
         const src: [number, number, number, number] = [i32(o + 48), i32(o + 52), i32(o + 56), i32(o + 60)];
-        bitmap(o, size, u32(o + 96), u32(o + 100), u32(o + 104), u32(o + 108), ROP.SRCCOPY, [ax, ay, bx - ax, cy - ay], src, undefined, true,
+        bitmap(o, size, u32(o + 96), u32(o + 100), u32(o + 104), u32(o + 108), SRCCOPY, [ax, ay, bx - ax, cy - ay], inSource(o + 64, src), undefined, true,
           { mask: maskAt(o + 112), to: [bx - ax, by - ay, cx - ax, cy - ay, ax, ay] });
         break;
       }
       case 116: { // TransparentBlt: the pixels of one color left out ([MS-EMF] EMR_TRANSPARENTBLT)
         if (size < 108) break;
-        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), ROP.SRCCOPY, [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)],
-          [i32(o + 44), i32(o + 48), i32(o + 100), i32(o + 104)], undefined, true, { clear: u32(o + 40) & 0xffffff });
+        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), SRCCOPY, [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)],
+          inSource(o + 52, [i32(o + 44), i32(o + 48), i32(o + 100), i32(o + 104)]), undefined, true, { clear: u32(o + 40) & 0xffffff });
         break;
       }
       case 80: { // SetDIBitsToDevice
         const dest: [number, number, number, number] = [i32(o + 24), i32(o + 28), i32(o + 40), i32(o + 44)];
-        bitmap(o, size, u32(o + 48), u32(o + 52), u32(o + 56), u32(o + 60), ROP.SRCCOPY, dest, [i32(o + 32), i32(o + 36), i32(o + 40), i32(o + 44)]);
+        bitmap(o, size, u32(o + 48), u32(o + 52), u32(o + 56), u32(o + 60), SRCCOPY, dest, [i32(o + 32), i32(o + 36), i32(o + 40), i32(o + 44)]);
         break;
       }
       case 81: { // StretchDIBits

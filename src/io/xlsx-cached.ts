@@ -7,10 +7,9 @@
 // program's #NAME? where Excel had a number.
 
 import { pushAll } from './min-max';
-import { sumRangesIn, type Sheet, type Workbook, type Cell } from '../sheet/workbook';
+import { sumRangesFrom, sumRangesIn, type Sheet, type Workbook, type Cell } from '../sheet/workbook';
 import { CellError, isError, type Value } from '../sheet/values';
-import { refRange } from '../sheet/evaluate';
-import { parseFormula, tokenize, type Node, type RefToken } from '../sheet/formula';
+import { parseFormula, tokenize, type RefToken } from '../sheet/formula';
 import { keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
 import { isRelativeName, type DefinedName } from '../sheet/names';
 
@@ -220,17 +219,6 @@ interface Words {
   words: Map<string, number>;
 }
 
-/** The references a sum range given through INDEX, IF and the like can start in; null when they aren't all written. */
-function startsIn(n: Node): RefToken[] | null {
-  if (n.t === 'ref') return [n.v];
-  if (n.t === 'num' || n.t === 'str' || n.t === 'bool') return [];
-  if (n.t === 'at') return startsIn(n.x);
-  if (n.t !== 'fn') return null;
-  const picks = n.name === 'INDEX' ? n.args.slice(0, 1) : n.name === 'IF' || n.name === 'CHOOSE' ? n.args.slice(1) : n.name === 'IFERROR' || n.name === 'IFNA' ? n.args : [];
-  const all = picks.map(startsIn);
-  return all.length && all.every((x) => x) ? all.flatMap((x) => x!) : null;
-}
-
 /** Looks through a formula's text; null when what it reads isn't written in it. */
 function wordsOf(text: string): Words | null {
   let toks;
@@ -249,16 +237,9 @@ function wordsOf(text: string): Words | null {
     let unsized = false;
     try {
       pushAll(refs, sumRangesIn(parseFormula(text.startsWith('=') ? text.slice(1) : text), () => undefined, (criteria, sum) => {
-        // (a name for either: left as the name's cells are)
-        if (sum.t === 'name' || (criteria && 't' in criteria && criteria.t === 'name')) return;
-        // (INDEX(B1:B9,2) or IF(A1,B1,C1): from any of the cells it can start at)
-        const from = 't' in criteria ? null : startsIn(sum);
-        if (!from || from.some((x) => x.broken || x.spill)) { unsized = true; return; }
-        const R = refRange(criteria as RefToken);
-        for (const x of from) {
-          const T = refRange(x), b = { ...x.a, row: Math.min(MAX_ROWS - 1, T.r2 + R.r2 - R.r1), col: Math.min(MAX_COLS - 1, T.c2 + R.c2 - R.c1) };
-          refs.push({ ...x, kind: 'range', a: { ...x.a, row: T.r1, col: T.c1 }, b });
-        }
+        // (a name for either: what it stands for isn't known here)
+        const from = sumRangesFrom(criteria, sum);
+        if (from) pushAll(refs, from); else unsized = true;
       }));
     } catch { /* not a formula that can be read here (that is why its value is kept): the references written in it */ }
     if (unsized) return null;
@@ -350,7 +331,7 @@ const MAX_RANGES = 200_000;
 
 /**
  * The most sheets' blocks of 3-D references added up when a file is opened, a block that several formulas read counting once. A
- * formula past them counts as one whose references can't be read here: its value is kept while no cell of the workbook changes.
+ * formula that needs more of them counts as one whose references can't be read here: its value is kept while no cell of the workbook changes.
  */
 const MAX_SPANNED = 1_000_000;
 
@@ -360,24 +341,25 @@ class Reader {
   /** Each sheet's values by column: the rows holding one and the running sums of their numbers (so a range's is two lookups a column, however many ranges are read). */
   private index = new Map<Sheet, Map<number, { rows: number[]; pre: number[] }>>();
   /** What each name's references hold, by readsKey. */
-  private named = new Map<string, number>();
+  private named = new Map<string, number | null>();
   /** What each 3-D reference's block holds over all its sheets, by its sheet part and cells. */
   private spans = new Map<string, number>();
+  /** The sheets each sheet part names. */
+  private sheetLists = new Map<string, Sheet[]>();
   /** How many sheets' blocks `spans` was added up from. */
   private spanned = 0;
   /** `most`: how many of them it adds up. */
   constructor(private book: Workbook, private most = Infinity) {}
 
-  /** Whether it stopped for having added up as many as it may: what it gives from then on says nothing. */
-  get full(): boolean { return this.spanned >= this.most; }
-
-  /** What everything a formula reads holds, its names' references counted as many times as they are used. */
-  all(s: Sheet, r: Reads): number {
+  /** What everything a formula reads holds, its names' references counted as many times as they are used; null when it needs more sheets' blocks added up than there may be. */
+  all(s: Sheet, r: Reads): number | null {
     let h = this.sig(s, r.refs);
+    if (h === null) return null;
     for (const [n, times] of r.names) {
       const key = readsKey(s, n);
       let got = this.named.get(key);
       if (got === undefined) this.named.set(key, (got = this.all(s, n)));
+      if (got === null) return null;
       h = (h + Math.imul(got, times)) >>> 0;
     }
     return h;
@@ -424,7 +406,7 @@ class Reader {
   }
 
   /** What the cells of a formula's own references hold; with `keptIn`, only gives it each block they name. */
-  sig(s: Sheet, refs: RefToken[], keptIn?: (s: Sheet, r1: number, c1: number, r2: number, c2: number) => void): number {
+  sig(s: Sheet, refs: RefToken[], keptIn?: (s: Sheet, r1: number, c1: number, r2: number, c2: number) => void): number | null {
     let h = 0;
     for (const r of refs) {
       const sheets = r.sheet ? this.sheetsOf(r.sheet) : [s];
@@ -435,7 +417,7 @@ class Reader {
       if (got === undefined) {
         got = 0;
         if (span !== null) {
-          if (this.full) return 0;
+          if (this.spanned >= this.most) return null;
           this.spanned += sheets.length;
         }
         for (const sheet of sheets) got = (got + this.one(sheet, r, keptIn)) >>> 0;
@@ -448,9 +430,13 @@ class Reader {
 
   /** The sheets a reference's sheet part names: one, or each of a 3-D reference's ('Jan:Mar'!B2) from first to last. */
   private sheetsOf(name: string): Sheet[] {
-    const one = this.book.sheetNamed(name);
-    if (one) return [one];
-    return this.book.sheetsSpanned(name);
+    // (each found once: thousands of formulas can name the same thousands of sheets)
+    let got = this.sheetLists.get(name);
+    if (!got) {
+      const one = this.book.sheetNamed(name);
+      this.sheetLists.set(name, (got = one ? [one] : this.book.sheetsSpanned(name)));
+    }
+    return got;
   }
 
   private one(sheet: Sheet, r: RefToken, keptIn?: (s: Sheet, r1: number, c1: number, r2: number, c2: number) => void): number {
@@ -499,9 +485,8 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
       const size = blockSize(s, k, cell);
       const block = size && size.rows * size.cols > 1 ? blockValues(s, k, size, list) : undefined;
       if (!differs(value, now) && !block) continue;
-      const reads = reader.full ? null : names.read(s, cell.input);
-      const sum = reads ? (reader.all(s, reads) + reads.used) >>> 0 : 0;
-      const sig = reads && !reader.full ? sum : null;
+      const reads = names.read(s, cell.input), sum = reads && reader.all(s, reads);
+      const sig = reads && sum !== null ? (sum + reads.used) >>> 0 : null;
       if (sig === null) unreadable = true;
       kept.set(cell, { value, sig, ...(block ? { block } : {}) });
     }
@@ -607,7 +592,7 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
     // deleted: the value it had in the file is not known any more, so what read that is out of date)
     if (!entry && !errorsRead.has(cell) && cell.input?.startsWith('=') && isError(s.values.get(k))) return null;
     const reads = entry || cell.input?.startsWith('=') ? names.read(s, cell.input ?? '') : null;
-    if (entry && (!reads || ((reader.all(s, reads) + reads.used) >>> 0) !== entry.sig)) return null;
+    if (entry && (!reads || (((reader.all(s, reads) ?? 0) + reads.used) >>> 0) !== entry.sig)) return null;
     return reads ? looks(s, reads) : none;
   };
   /** The names and formula cells to look through for what one reads, a name as itself: any number of formulas using it look through it once. */

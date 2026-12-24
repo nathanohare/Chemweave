@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Files } from '../src/si/merge/items';
 import { splitText } from '../src/si/merge/values';
 import { fixture } from './si-merge-fixture';
-import { apart, C, dec, enc, Person, read, shared } from './si-merge-helpers';
+import { apart, C, dec, enc, inApp, Person, read, shared } from './si-merge-helpers';
 
 const TEXT = 's-c1aa3466', TABLE = 'tables/t-1ece4eb2.json';
 /** `base` changed to `one` and to `two`, in that order: what is there, and how many conflicts. */
@@ -58,7 +58,10 @@ describe('order', () => {
 });
 
 describe('tables', () => {
-  const t = (b: string, c: string, a: string) => both<string>((p, v) => p.json(p.path(TEXT, TABLE), (o) => { o.rows = v.split('/').map((r) => [...r].map((text) => ({ text }))); o.columns = [...v.split('/')[0]].map(() => 'center'); }),
+  // (as many cells as there were: they are typed in Chemweave; else another program put the table there)
+  const put = (o: any, l: string[][]): void => { o.rows = l.map((r) => r.map((text) => ({ text }))); o.columns = l[0].map(() => 'center'); };
+  const isLike = (o: any, l: string[][]): boolean => o.rows.length === l.length && o.rows.every((r: unknown[], i: number) => r.length === l[i].length);
+  const t = (b: string, c: string, a: string) => both<string>((p, v) => { const l = v.split('/').map((r) => [...r]); p.json(p.path(TEXT, TABLE), (o) => (isLike(o, l) ? inApp((x) => put(x, l))(o) : put(o, l))); },
     (f) => (read(f, TEXT, TABLE).rows as { text: string }[][]).map((r) => r.map((x) => x.text).join('')).join('/'), b, c, a);
   it('keeps changes to different cells of one row, and rows added', () => {
     expect(t('abc/def', 'abc/dXf', 'abc/deY')).toEqual(['abc/dXY', 0]);

@@ -4,9 +4,10 @@
 // Workbook.edit, so it is one step to undo.
 
 import type { Sheet, Cell, CellBlock, CellStyle } from './workbook';
-import { sumRangesIn, valueInput } from './workbook';
+import { sumRangesFrom, sumRangesIn, valueInput } from './workbook';
+import { openShownGroups } from './outline';
 import { Range, keyOf, rangeName, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
-import { shiftFormula, transposeFormula, formulaRefs, mapRefs, parseFormula, type RefToken } from './formula';
+import { shiftFormula, nameFormulaAt, transposeFormula, formulaRefs, mapRefs, parseFormula, type RefToken } from './formula';
 import { dateKind } from './numfmt';
 import { Value, isError, isPercent, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
@@ -284,14 +285,14 @@ function refRange(ref: RefToken, s: Sheet): Range {
 function sameSheetRefs(s: Sheet, r: number, c: number): Range[] {
   const f = s.formulas.get(keyOf(r, c)) ?? s.effectiveInput(r, c);
   if (!f?.startsWith('=')) return [];
-  const refs = formulaRefs(f);
-  // (SUMIF(A1:A10,">0",B1) adds B1:B10)
-  if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(f)) try { pushAll(refs, sumRangesIn(parseFormula(f.slice(1)), () => undefined)); } catch { /* not a formula that can be read */ }
+  // (with the cells its names stand for, and those SUMIF(A1:A10,">0",B1) adds: B1:B10, or from any that INDEX or IF can pick)
+  const refs = [...s.wb.refsAt(f, s, r, c)];
+  if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(f)) try { sumRangesIn(parseFormula(f.slice(1)), () => undefined, (criteria, sum) => pushAll(refs, sumRangesFrom(criteria, sum) ?? [])); } catch { /* not a formula that can be read */ }
   return refs.filter((x) => !x.broken && (!x.sheet || x.sheet.toLowerCase() === s.name.toLowerCase())).map((x) => refRange(x, s));
 }
 
 /** The runs of rows (or columns) from lo to hi that show, between the hidden ones. */
-function shownRuns(lo: number, hi: number, hidden: Map<number, true>): [number, number][] {
+function shownRuns(lo: number, hi: number, hidden: Map<number, unknown>): [number, number][] {
   const out: [number, number][] = [];
   let from = lo;
   for (const i of [...hidden.keys()].filter((x) => x >= lo && x <= hi).sort((a, b) => a - b)) {
@@ -761,9 +762,9 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         let out: string;
         if (turn) {
           const from = { row: src.range.r1 + rowAt(next.col - at.col), col: src.range.c1 + colAt(next.row - at.row) };
-          out = transposeFormula(shiftFormula(f, from.row - orig.row, from.col - orig.col), from, next);
+          out = transposeFormula(nameFormulaAt(f, from.row - orig.row, from.col - orig.col), from, next, true);
         } else {
-          out = shiftFormula(f, next.row - orig.row, next.col - orig.col);
+          out = nameFormulaAt(f, next.row - orig.row, next.col - orig.col);
         }
         return isFormula ? out : out.slice(1);
       };
@@ -850,11 +851,11 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       }
       // text from another program is typing: kept as text in a cell formatted as Text, and a number with a
       // unit converted to the cell's unit, as a plain paste does (its own look stays on the cell)
-      let foreignStyle: CellStyle | undefined;
-      let foreignLook = false;
+      let foreignStyle = old?.style;
+      const foreignLook = !!block.foreign && !op;
       if (block.foreign && input && !op) {
         const e = s.foreignEntry(r, c, input, old?.style);
-        input = e.input; foreignStyle = e.style; foreignLook = true;
+        input = e.input; foreignStyle = e.style;
       }
       // (a drawn structure has no number to add or multiply: a cell copied from one, or pasted onto one,
       // is passed over, so the destination keeps what it held, #378)
@@ -1455,7 +1456,8 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   const total = Math.max(0, last - L.r1);
   if (!f.copyTo) {
     const ok = new Set(pass);
-    for (let r = L.r1 + 1; r <= last; r++) s.setRowHidden(r, !ok.has(r));
+    for (let r = L.r1 + 1; r <= last; r++) s.setRowHidden(r, !ok.has(r), 'filter');
+    openShownGroups(s, 'row');
     return { shown: pass.length, total };
   }
   const to = f.copyTo;
@@ -1480,7 +1482,7 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   // (but never the list or the criteria: they may since have been typed into cells the earlier copy covered)
   const earlier = s.extracts.find((x) => x.r1 === to.row && x.c1 === to.col);
   const kept = (r: number, c: number) => inRange(L, r, c) || (!!f.criteria && inRange(f.criteria, r, c));
-  if (earlier) for (let r = earlier.r1; r <= Math.min(earlier.r2, s.lastRow); r++) for (let c = earlier.c1; c <= earlier.c2; c++) if (s.cell(r, c) && !kept(r, c)) s.setCell(r, c, undefined);
+  if (earlier) for (const k of s.keysIn(earlier)) if (!kept(rowOf(k), colOf(k))) s.setCell(rowOf(k), colOf(k), undefined);
   const block = extractBlock(f, to, pass.length);
   // what is left of another copy that this one covers part of would read as more of its records, and
   // nothing would remember it: it goes too (the question asked names it, extractCovers)
@@ -1496,5 +1498,6 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
 export function showAllRows(s: Sheet, R: Range): number {
   let n = 0;
   for (const r of [...s.hiddenRows.keys()]) if (r >= R.r1 && r <= R.r2) { s.setRowHidden(r, false); n++; }
+  openShownGroups(s, 'row');
   return n;
 }

@@ -460,7 +460,8 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   ElectronCountSettings: { types: { v: { Cl: 'L', PPh3: 'L2X' } } },
   Frame: { atoms: { v: (i) => [i.a1, i.a2, i.a3] }, speciesAtoms: { v: (i) => [[i.a1, i.a2], [i.a3]] }, arrows: { v: (i) => [i.arrow] }, captions: { v: [] }, shapes: { v: (i) => [i.shape] }, empty: { v: true, with: { atoms: [] } } },
   HighlightStyle: { pattern: { v: 'crosshatch' } },
-  StereoLabel: { typedOver: { v: { text: '(S)', fromFile: true } } },
+  // (auto: of a label Chemweave placed, so not one typed by hand)
+  StereoLabel: { typedOver: { v: { text: '(S)', fromFile: true } }, auto: { v: true, with: { manual: undefined } } },
   MadeLabel: { runs: { v: [{ text: 'OMe', bold: true }] } },
   MorphStep: { pairs: { v: (i) => [[i.a1, i.a3]] }, shifts: { v: (i) => [[i.a1, i.a2, i.a3]] }, slides: { v: (i) => [[[i.a1, i.a2], [i.a3, i.a2]]] } },
   OrbitalTag: { colours: { v: ['#ff0000', '#0000ff'] } },

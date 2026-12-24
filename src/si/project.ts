@@ -26,7 +26,8 @@ import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
 import { IDS_KEY, newFilename, newId, safeFilename, slugify } from './ids';
 import { parseMarkup, writeMarkup } from './markup';
 import { withOwnIds, markIds } from './table-ids';
-import { squareUp, tableFile, tableIds } from './tables';
+import { squareUp, tableFile } from './tables';
+import { GRID_KEYS, isOneOfTwo, mergeWhole, type Told } from './table-merge';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, leadMarkerKept, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, markAdductTyped, partText, type FieldDef, type FieldEntry } from './fields';
@@ -513,7 +514,8 @@ export class SiProject {
     const files = await this.folder.list(SECTIONS_DIR, ['json', 'txt', 'mol'], (why) => {
       if (why.includes('unreadable')) this.warnings.push(`Something in the ${SECTIONS_DIR} folder could not be read just now, so compounds or texts may be missing here. They are still in the folder: reload the project (Project ▸ Reload Project) before changing it.`);
       if (why.includes('device')) this.warnings.push(`Files or folders in the ${SECTIONS_DIR} folder with a name Windows keeps for a device (such as NUL or AUX) are not shown. They are still in the folder.`);
-      if (why.some((w) => w !== 'unreadable' && w !== 'device')) this.warnings.push(`The ${SECTIONS_DIR} folder holds more than Chemweave lists, so some compounds or texts are not shown. They are still in the folder.`);
+      if (why.includes('link')) this.warnings.push(`Links in the ${SECTIONS_DIR} folder to files or folders elsewhere are not followed, so the compounds or texts they point to are not shown. The links are still in the folder.`);
+      if (why.some((w) => w !== 'unreadable' && w !== 'device' && w !== 'link')) this.warnings.push(`The ${SECTIONS_DIR} folder holds more than Chemweave lists, so some compounds or texts are not shown. They are still in the folder.`);
     });
     for (const f of files) this.present.add(f);
     // the sections', compounds' and scheme pages' files are all asked for at once, then read in order
@@ -1392,9 +1394,14 @@ export class SiProject {
    * Save a mounted table editor's changes, taking the caption from disk unless it was edited. With
    * `base` (the table as the editor last read or saved it), what the editor left as it was is
    * taken from disk too, so a change made elsewhere meanwhile (a column width dragged in the Live
-   * Preview) is kept, and put in `table` for the editor's next save. Gives what was saved.
+   * Preview) is kept, and put in `table` for the editor's next save. Rows or columns changed in
+   * both are put together (table-merge.ts). Gives what was saved. `on.before` and `on.changed` are
+   * called just before and after `table` gets other rows or columns, with nothing else running between;
+   * `told`: what the person is to be told where both changed one thing (the editor's stays), and `file`:
+   * the table as the file had it, which `table` is now an edit of, whether or not it can be written.
+   * `on.room`: how many cells the table may have, with the other tables on its page.
    */
-  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string, base?: Json): Promise<Json> {
+  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string, base?: Json, on: { before?: () => void; changed?: (told: Told, file: Json) => void; room?: number } = {}): Promise<Json> {
     return this.exclusive(async () => {
       this.checkWritable();
       const current = await this.readTable(s, id);
@@ -1403,23 +1410,22 @@ export class SiProject {
       checkSize(current);
       const next = { ...table };
       copyFloats(table, next);
+      let tell = (): void => {};
       if (base) {
         const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
         // (squared up as the editor squares what it reads, so a file with short rows doesn't take back the editor's filled-in cells)
         const disk = cloneJson(current);
         squareUp(disk);
-        // (the editor's rows with the file's columns, or the other way round, can be too many too)
-        const kept = (k: string): unknown => (same(table[k], base[k]) ? disk : table)[k];
-        checkSize({ rows: kept('rows') as Json['rows'], columns: kept('columns') as Json['columns'] });
-        // (what its rows and columns are called goes with its rows)
-        const isRowsKept = same(table.rows, base.rows);
-        for (const k of new Set([...Object.keys(disk), ...Object.keys(table)])) {
-          if (k === CAPTION_KEY || k === 'id' || !(k === IDS_KEY ? isRowsKept : same(table[k], base[k])) || same(table[k], disk[k])) continue;
-          if (Object.hasOwn(disk, k)) next[k] = table[k] = cloneJson(disk[k] as Json);
-          else { delete next[k]; if (k !== IDS_KEY) delete table[k]; }
+        const isNew = GRID_KEYS.some((k) => k !== IDS_KEY && !same(disk[k], base[k])) && GRID_KEYS.some((k) => k !== IDS_KEY && !same(disk[k], table[k])) || Object.keys(disk).some((k) => isOneOfTwo(base, table, disk, k));
+        if (isNew) on.before?.();
+        const got = mergeWhole(base, table, disk, on.room);
+        checkSize(got.table);
+        for (const to of [table, next]) {
+          for (const k of Object.keys(to)) if (!Object.hasOwn(got.table, k)) delete to[k];
+          Object.assign(to, got.table);
+          copyFloats(got.table, to);
         }
-        // (none in the file, of other rows than the editor had: numbered as they are there)
-        if (isRowsKept && !Object.hasOwn(disk, IDS_KEY) && !same(disk.rows, base.rows)) { delete table[IDS_KEY]; tableIds(table); next[IDS_KEY] = table[IDS_KEY]; }
+        if (isNew) tell = () => on.changed?.(got, disk);
       }
       if (caption !== undefined) next[CAPTION_KEY] = caption;
       else if (Object.hasOwn(current, CAPTION_KEY)) next[CAPTION_KEY] = current[CAPTION_KEY];
@@ -1427,7 +1433,8 @@ export class SiProject {
       markIds(next);
       // (a copy as written: the editor's cells can change while the file is written)
       const written = cloneJson(next);
-      await this.writeJson(await tableFile(this.folder, s.folder, id), next);
+      tell();
+      await this.writeJson(await tableFile(this.folder, s.folder, id), written);
       return written;
     });
   }

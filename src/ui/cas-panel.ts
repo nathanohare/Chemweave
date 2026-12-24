@@ -23,7 +23,7 @@ export function casHtml(state: CasState, i: number): { row: string; button: stri
   const also = more.length ? `Also listed: ${more.slice(0, 6).join(', ')}${more.length > 6 ? '…' : ''}. ` : '';
   const from = state.from === 'your Compound Library' ? 'library' : state.from;
   return {
-    row: row(`<span class="cas-num" title="${esc(`${also}${state.name ? `${state.name}, from` : 'From'} ${state.from}.`)}">${esc(main)}</span> <span class="muted">(${esc(from)})</span>`),
+    row: row(`<span class="cas-num" title="${esc(`${also}${state.name ? `${state.name}, from` : 'From'} ${state.from}.`)}">${esc(main)}</span>${state.note ? ` <span class="warn" title="${esc(state.note)}">(enantiomer)</span>` : ''} <span class="muted">(${esc(from)})</span>`),
     button: `<button type="button" data-insert="cas:${i}" title="Put the CAS RN under the structure; it follows the structure and can be edited like any text">CAS Caption</button>`,
   };
 }
