@@ -10,7 +10,7 @@ import { structures } from '../src/cli/ops';
 import { countElectrons } from '../src/chem/electrons';
 import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
 import { pastedReactionNote } from '../src/editor/can-run';
-import { tokenize } from '../src/chem/labels';
+import { labelGraph, tokenize, unreadIon } from '../src/chem/labels';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCml, writeCml } from '../src/io/cml';
@@ -44,6 +44,12 @@ describe('a charge typed in superscript characters', () => {
       expect((await read(d)).formula, text).toBe(formula);
       expect((await read(cdxml(d))).formula, text).toBe(formula);
     }
+  });
+  it('reads Pr³⁺ and Ac³⁺ as the metals, and Cl²⁻ as no ion', () => {
+    // no source needed: a propyl or acetyl has no charge of 3+, nor a chloride 2−
+    expect([labelGraph('Pr³⁺', 0), labelGraph('Ac³⁺', 0)].map((g) => g?.atoms.map((a) => [a.z, a.charge]))).toEqual([[[59, 3]], [[89, 3]]]);
+    expect(labelGraph('Pr', 1)?.atoms).toHaveLength(3);
+    expect([unreadIon('Cl²⁻', 0, 0), unreadIon('H²⁺', 0, 0), unreadIon('Cl⁻', 0, 0), unreadIon('S²⁻', 0, 0)]).toEqual([true, true, false, false]);
   });
   it('is never a count, and the digit before a raised sign is one', async () => {
     // no source needed: the ions typed, each with the charge its superscript says
