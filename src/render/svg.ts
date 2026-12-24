@@ -257,18 +257,24 @@ function onPage(items: readonly Item[], box: EmfBox): Item[] {
 }
 
 /** An SVG file showing the items, one point to one SVG unit, sized in points. */
-export function itemsToSvg(items: Item[], box: EmfBox, /** For printing: bonds, arrows and symbols are marked (data-ink), so Pure Black and White never takes a wedge for a background (print-color.ts), and so are the pieces of a gradient (data-band), which are one background together; and only what is on the page is written. */ markInk = false): string {
+export function itemsToSvg(items: Item[], box: EmfBox, /** For printing: bonds, arrows and symbols are marked (data-ink), so Pure Black and White never takes a wedge for a background (print-color.ts), and so are the pieces of a gradient (data-band), which are one background together, and an orbital's phase without an outline (data-edge), which gets one there when it prints white; and only what is on the page is written. */ markInk = false): string {
   const W = box.x2 - box.x1, H = box.y2 - box.y1;
   const out = [`<svg xmlns="http://www.w3.org/2000/svg" width="${n(W)}pt" height="${n(H)}pt" viewBox="${n(box.x1)} ${n(box.y1)} ${n(W)} ${n(H)}">`];
   // an item cut off by a rectangle (a table row of exact height) goes in a group cut to it, one clipPath for each rectangle
   const clips = new Map<string, string>();
   const clipsDone = new Set<string>();
-  for (const it of markInk ? onPage(items, box) : items) {
+  const shown = markInk ? onPage(items, box) : items;
+  for (const [k, it] of shown.entries()) {
     const at = out.length;
     if (it.kind === 'path') {
       const ink = markInk ? `${it.ink ? ' data-ink="1"' : ''}${it.band ? ' data-band="1"' : ''}` : '';
       if (!it.segs.some((s) => s.k !== 'M')) continue;
-      if (it.fill) out.push(`<path d="${pathData(it.segs)}" ${paint('fill', it.fill)}${ink}/>`);
+      if (it.fill) {
+        const d = pathData(it.segs), next = shown[k + 1];
+        // (an orbital's phase with no outline of its own)
+        const edge = markInk && it.edge && !it.band && !(next?.kind === 'path' && next.stroke && pathData(next.segs) === d);
+        out.push(`<path d="${d}" ${paint('fill', it.fill)}${ink}${edge ? ' data-edge="1"' : ''}/>`);
+      }
       else if (it.stroke) {
         const st = it.stroke;
         out.push(`<path d="${pathData(it.segs)}" fill="none" ${paint('stroke', st.color)} stroke-width="${n(st.width)}" stroke-linecap="${st.cap}" stroke-linejoin="${st.join}"${st.join === 'miter' ? ` stroke-miterlimit="${n(Math.max(1, st.miter ?? 10))}"` : ''}${ink}/>`);
