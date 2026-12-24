@@ -82,6 +82,29 @@ export const W16CEX_NS = 'http://schemas.microsoft.com/office/word/2018/wordml/c
  */
 export const W14_FX = ['glow', 'shadow', 'reflection', 'textOutline', 'textFill', 'scene3d', 'props3d', 'ligatures', 'numForm', 'numSpacing', 'stylisticSets', 'cntxtAlts'] as const;
 
+/** The least and most the numbers of Word 2010's text effects can be, whole numbers all, by name ([MS-DOCX] 2.6.3, with DrawingML's types: ECMA-376 part 1, 20.1.10). */
+const COORD: [number, number] = [0, 27273042316900], ANGLE: [number, number] = [0, 21599999], SKEW: [number, number] = [-5399999, 5399999], PERCENT: [number, number] = [-2147483648, 2147483647], SHARE: [number, number] = [0, 100000];
+const W14_NUMBERS = new Map<string, [number, number]>([
+  ...['blurRad', 'dist', 'rad', 'extrusionH', 'contourW', 'h', 'w'].map((k) => [k, COORD] as const), ...['dir', 'fadeDir', 'ang', 'lat', 'lon', 'rev'].map((k) => [k, ANGLE] as const),
+  ...['kx', 'ky'].map((k) => [k, SKEW] as const), ...['sx', 'sy'].map((k) => [k, PERCENT] as const), ...['stA', 'stPos', 'endA', 'endPos', 'pos'].map((k) => [k, SHARE] as const), ['lim', COORD] as const,
+].map(([k, v]) => [k, v] as [string, [number, number]]));
+
+/** The same for the `val` of a change to a color (20.1.2.3): a share of it. */
+const W14_VALUES = new Map<string, [number, number]>([['alpha', SHARE], ['tint', SHARE], ['shade', SHARE], ['lum', PERCENT], ['lumMod', PERCENT], ['lumOff', PERCENT], ['sat', PERCENT], ['satMod', PERCENT], ['satOff', PERCENT], ['hueMod', [0, PERCENT[1]]]]);
+
+/** Whether a text effect of Word 2010's (a w14 element) holds a number or color it can't have (a length below none, one with a unit), which Word calls damaged. */
+export function badW14(el: Element): boolean {
+  return [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => Array.from(e.attributes).some((a) => {
+    if (e.namespaceURI !== W14_NS || a.namespaceURI !== W14_NS) return false;
+    if (a.localName === 'val' && e.localName === 'srgbClr') return !/^[0-9a-f]{6}$/i.test(a.value);
+    const lim = a.localName === 'val' ? W14_VALUES.get(e.localName) : e.localName === 'fillToRect' ? PERCENT : W14_NUMBERS.get(a.localName);
+    // (a light's direction is a word, and an outline's width has a limit of its own)
+    if (!lim || (a.localName === 'dir' && e.localName === 'lightRig')) return false;
+    const v = /^\s*[+-]?\d{1,15}\s*$/.test(a.value) ? Number(a.value) : NaN;
+    return !(v >= lim[0] && v <= (e.localName === 'textOutline' ? 20116800 : lim[1]));
+  }));
+}
+
 /** A run's text effects as Word wrote them (its w14 elements one after another), each by its name. */
 export function w14Parts(xml: string): Map<string, string> {
   const out = new Map<string, string>();
@@ -109,7 +132,7 @@ export function w14Look(xml: string): { shadow?: boolean; outline?: string; outl
   if (fill && /<w14:noFill\b/.test(fill)) out.noFill = true;
   else if (fill) {
     const a = Number(/<w14:alpha\b[^>]*?\bw14:val="(\d+)"/.exec(fill)?.[1] ?? 0);
-    if (a > 0) out.transparency = Math.round((a / 100000) * 100) / 100;
+    if (a > 0 && a <= 100000) out.transparency = Math.round((a / 100000) * 100) / 100;
   }
   return out;
 }

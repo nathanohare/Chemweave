@@ -6,7 +6,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { cleanPara, fitParas, marksOf, paraCount, withoutMarks } from '../text/paragraphs';
-import { isCutCell, stillCut, noteCopied, ownHeads } from './revisions';
+import { allTexts, innerMapped, isCutCell, movedBetween, stillCut, noteCopied, ownHeads } from './revisions';
 import type { LinkPlace } from '../links';
 import type { DocObject, DocText, HeaderFooter, HfKey } from './document';
 import { innerMarks, type InnerPlace } from './inner-objects';
@@ -89,6 +89,43 @@ export function bookmarksOf(t: Marked): Bookmark[] {
   const inCells = [...cellBookmarks(t), ...hfBookmarks(t)].filter(first);
   if (!inCells.length) return out;
   return [...out, ...inCells].map((b, k) => ({ b, k })).sort((x, y) => x.b.para - y.b.para || x.k - y.k).map((x) => x.b);
+}
+
+/**
+ * The document with each bookmark on one paragraph only, where a link to it goes (bookmarksOf), for a file, which holds a name once.
+ * One of text moved with Track Changes on stays at both places, as either can be the one left.
+ */
+export function marksOnce(t: DocText): DocText {
+  const names = (p: ParaStyle | undefined): Set<string> => new Set((p?.marks ?? []).map((m) => m.toLowerCase()));
+  const count = new Map<string, number>(), waits = movedBetween(t);
+  for (const { paras } of allTexts(t)) for (const p of paras ?? []) for (const k of names(p)) { count.set(k, (count.get(k) ?? 0) + 1); if (isCutCell(p)) waits.add(k); }
+  const twice = new Set([...count].filter(([k, n]) => n > 1 && !waits.has(k)).map(([k]) => k));
+  if (!twice.size) return t;
+  /** The text and the paragraph in it that each keeps its name on. */
+  const stays = new Map<string, { of: unknown; para: number }>();
+  for (const k of twice) {
+    const para = firstMarks(t.paras).get(k), at = para === undefined ? innerMarks(t).find((m) => m.name.toLowerCase() === k)?.at : undefined;
+    const o = at && t.objects[at.id];
+    if (para !== undefined) stays.set(k, { of: t, para });
+    else if (at && o) stays.set(k, { of: at.cell && o.kind === 'table' ? o.table.rows[at.cell.r][at.cell.c] : o, para: at.para });
+  }
+  const once = (of: unknown, paras: ParaStyle[]): ParaStyle[] => {
+    const ps = paras.map((p, i) => {
+      const drop = new Set<string>();
+      for (const k of names(p)) {
+        if (!twice.has(k)) continue;
+        // (one in headers and footers only: the first found)
+        if (!stays.has(k)) stays.set(k, { of, para: i });
+        const at = stays.get(k)!;
+        if (at.of !== of || at.para !== i) drop.add(k);
+      }
+      return drop.size ? withoutMarks(p, { names: drop, entries: new Set() }) : p;
+    });
+    return ps.some((p, i) => p !== paras[i]) ? ps : paras;
+  };
+  const out = innerMapped(t, (x) => { const paras = x.paras && once(x, x.paras); return paras === x.paras ? x : { ...x, paras }; });
+  // (the sections' headers are already changed on the paragraphs, so those are told by their place)
+  return { ...out, paras: once(t, out.paras) };
 }
 
 /** Each paragraph's bookmark names (lower case) and the first paragraph each is on, as last found for these paragraphs (a text's paragraphs are replaced, not changed, by an edit; a link is looked up often). */
