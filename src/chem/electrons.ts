@@ -1154,6 +1154,14 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       }
     };
 
+    // (a nitrosyl over three metals or more, typed or drawn N=O: three electrons in all, one to each of three)
+    const capsMetals = (name: string): boolean => {
+      const caps = [...new Map(plain.map((b) => [metalOf(b), b])).values()];
+      if (caps.length < 3 || plain.some((b) => b.order !== 1)) return false;
+      share1(name, 3, caps.slice(0, 3));
+      return true;
+    };
+
     // (an oxide's O typed as O is that atom)
     const oxide = all.some((b) => b.a2 === id && isOxideBond(doc, b));
     if (a.label && !oxide) {
@@ -1191,7 +1199,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         // the metal with fewest X so far, and its lone pair, L, to the other, LX in all, as each of
         // its O gives one metal a bond; two bonds to one metal are its two O, LX; and one with a dative bond to another metal
         // has its X, and so its charge, on the metal of the plain bond)
-        // (a bridging nitrosyl too, three electrons in all)
+        // (a bridging nitrosyl too, three electrons in all; one over three metals or more has given them when three have one each)
+        if (a.label === 'NO' && capsMetals('NO')) continue;
         if (!known.hapto && (!known.l || a.label === 'NO') && known.x === 1 && toMetal.length >= 2 && plain.every((b) => b.order === 1)) { share1(a.label, 1, plain); continue; }
         for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0, ...(known.x === 1 && !known.l && keptAnions.get(id) && (!nameStandsForGroup(a) || !(LABEL_CLASS[a.label!] ?? ligandByAbbr(a.label!))) ? { setBy: 'L' } : {}) }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); credit(id, known.x); if (known.x) ownCounted.add(id); }
         continue;
@@ -1248,6 +1257,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       for (const b of plain) add(metalOf(b), { name: carbonyl ? 'CO' : 'NHC', l: 1, x: 0, z: 0 });
       continue;
     }
+    const off = all.filter((b) => !toMetal.includes(b)), end = off.length === 1 ? doc.atoms.get(off[0].a1 === id ? off[0].a2 : off[0].a1)! : null;
+    if (a.z === 7 && !a.charge && off[0]?.order === 2 && end?.z === 8 && !end.label && capsMetals('N')) continue;
     // as many bonds as the atom has room for are X (shared), the rest L (a lone pair given)
     let own = 0;
     for (const b of all) if (!outsideValence(b) && !toMetal.includes(b)) own += b.order; else if (oxide && b.a2 === id && isOxideBond(doc, b)) own += 2; // (a phosphine oxide's O gives a lone pair)

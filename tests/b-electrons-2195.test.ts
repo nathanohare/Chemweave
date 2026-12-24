@@ -4,11 +4,13 @@
 // HRMS line whose ion has its charge on the line.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { countElectrons } from '../src/chem/electrons';
-import type { StepMember } from '../src/chem/species';
+import { reagentSpecies, type StepMember } from '../src/chem/species';
 import { stoichRows, type StoichAnalyze } from '../src/chem/stoich-rows';
-import { Doc } from '../src/model';
+import { Doc, type Arrow } from '../src/model';
 import { parseCompound, parseData } from '../src/si/si-import';
 import { modalWindows } from './review-batch06-helpers';
+
+const ARROW: Omit<Arrow, 'id' | 'tail' | 'head'> = { headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 10, headWidth: 2.5 };
 
 beforeAll(modalWindows);
 
@@ -36,6 +38,20 @@ describe('Electron Count of nitrosyls', () => {
     });
     const each = countElectrons(doc, at).map((c) => c.electrons - 9);
     expect(each.reduce((t, n) => t + n, 0)).toBe(3);
+  });
+  it('NO over three metals gives three electrons in all too, one to each', () => {
+    // Cp3Mn3(NO)4 has three NO over two metals and one over all three, and 18 electrons at each Mn, as only a μ3-NO of three
+    // electrons makes it: 7 + 5 (Cp) + 3 (its share of the three μ2-NO) + 1 + 2 (Mn–Mn) (Miessler, Fischer and Tarr, ibid.)
+    for (const drawn of [false, true]) {
+      const doc = new Doc();
+      const at = doc.edit('build', () => {
+        const metals = [0, 40, 80].map((x) => doc.addAtom(x, 0, 25).id), no = doc.addAtom(40, 20, drawn ? 7 : 6, drawn ? {} : { label: 'NO' }).id;
+        if (drawn) doc.addBond(no, doc.addAtom(40, 60, 8).id, 2);
+        for (const m of metals) doc.addBond(m, no);
+        return metals[0];
+      });
+      expect(countElectrons(doc, at).map((c) => c.electrons - 7), drawn ? 'N=O' : 'NO').toEqual([1, 1, 1]);
+    }
   });
   it('Cp over a ring anion with a group on it is still Cp', () => {
     const ferrocene = (group: string) => {
@@ -70,6 +86,18 @@ describe('Stoichiometry Table: a counted ion over the arrow', () => {
   });
 });
 
+describe('Copy Reaction as SMILES: a counted ion over the arrow', () => {
+  it('is read with its phase after it', () => {
+    const over = (text: string) => {
+      const doc = new Doc();
+      const cap = doc.edit('build', () => { doc.addArrow({ ...ARROW, tail: { x: 0, y: 0 }, head: { x: 100, y: 0 } }); return doc.addCaption({ x: 50, y: -10, runs: [{ text }], justify: 'center' }); });
+      return reagentSpecies(doc, cap)?.graph.atoms.length;
+    };
+    expect(over('2 Cl−')).toBe(2);
+    expect(over('2 Cl− (aq)')).toBe(2);
+  });
+});
+
 describe('Import SI: the charge of an ion on the line', () => {
   const formula = (line: string): unknown => { const c = parseCompound('1', 'Example', []); parseData(line, c); return (c.values.hrms as { formula?: string } | undefined)?.formula; };
   it('is told from the last count by the adduct', () => {
@@ -81,5 +109,12 @@ describe('Import SI: the charge of an ion on the line', () => {
     expect(formula('HRMS (ESI) m/z: [M+2H]2+ calcd for C30H42N4O12+ 325.1394; found 325.1390')).toBe('C30H40N4O12');
     expect(formula('HRMS (ESI) m/z: [M]2+ calcd for C42H32+ 268.1247; found 268.1250')).toBe('C42H32');
     expect(formula('HRMS (ESI) m/z: [M+H]+ calcd for C10H19N2+ 167.1543; found 167.1545')).toBe('C10H18N2');
+  });
+  it('and by an adduct with a raised number or a radical dot, or one printed before the m/z', () => {
+    // no source needed: the ions and m/z above; 13C is 1.00335 Da heavier than 12C (CIAAW), half of that at 2+
+    expect(formula('HRMS (ESI) m/z: [M+2H]²+ calcd for C10H20N22+ 84.0808; found 84.0805')).toBe('C10H18N2');
+    expect(formula('HRMS (EI) m/z: [M]2+• calcd for C42H322+ 268.1247; found 268.1250')).toBe('C42H32');
+    expect(formula('HRMS (ESI) m/z: calcd for C42H32+ [M]2+ 268.1247; found 268.1250')).toBe('C42H32');
+    expect(formula('HRMS (ESI) m/z: [M+2H]2+ calcd for [13C]C9H20N22+ 84.5825; found 84.5820')).toBe('C9[13C]H18N2');
   });
 });
