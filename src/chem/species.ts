@@ -1048,9 +1048,9 @@ function loneIonSpecies(label: string, charge: number): Pick<Species, 'graph' | 
   const ion = readSpecies(charge ? label.trim() + (q > 0 ? '+' : '-').repeat(Math.abs(q)) : label, { fragments: true });
   // (a salt's ions, Fe2(C2O4)3 −, are read as they are)
   if (ion && readMetalSalt(ion.body, q)) return ion;
-  // (a metal's complex is read from its text, with its ligands' bonds; one whose text without the charge has no reading, [Fe(CN)6] 3− or Fe(CN)₆ 4−, as typed with it)
+  // (a metal's complex with no name listed is read from its text, with its ligands' bonds; one whose text without the charge has no reading, [Fe(CN)6] 3− or Fe(CN)₆ 4−, as typed with it)
   const complex = !!ion && ion.body.includes('(') && leadingMetal(ion.body) !== null;
-  if (complex && labelGraph(label.trim(), 0)) return null;
+  if (complex && !ion.name && labelGraph(label.trim(), 0)) return null;
   // (a halogen's oxo ion with no name listed, ClO3 −, and a metal's too)
   // (nor one with carbon whose text has no structure of its own, HC2O4 −, or that is a listed cation, HPtBu3 with a +)
   if (Math.abs(q) === 1 && !complex && ((ion?.graph.atoms.some((m) => m.z === 6) && !(ion.name && (ion.kind === 'cation' || labelOverValent(ion.body, 0).length))) || !(ion?.name || /^(?:Cl|Br|I)O[2-4]$/.test(ion?.body ?? '') || ion && oxoMetalate(ion.body, q)))) return null;
