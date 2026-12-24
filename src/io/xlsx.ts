@@ -4082,7 +4082,7 @@ const SHIFTED = /^(?:\$?[A-Z]{1,3}\$?\d{1,7}|\$?[A-Z]{1,3}:\$?[A-Z]{1,3}|\$?\d{1
  * (a table's name with its columns in brackets, another workbook's cells, A1:INDEX(…)) has its references moved all the same,
  * found by how they are written outside quotes and brackets: left as they are, each cell would have the first one's.
  */
-export function shiftShared(text: string, dr: number, dc: number): string {
+function shiftShared(text: string, dr: number, dc: number): string {
   try { tokenize(text); return shiftFormula('=' + text, dr, dc).slice(1); } catch { /* moved below */ }
   const one = (ref: string) => shiftFormula('=' + ref, dr, dc).slice(1);
   const word = /[$\p{L}\p{N}_.\\]+/uy;
