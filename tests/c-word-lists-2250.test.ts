@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+/**
+ * Word files: note marks, long drop-down lists, contents and references to a bookmark's words (coordinators #2250). Every file is built here.
+ */
+import { describe, expect, it } from 'vitest';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { readDoc } from '../src/io/doc-binary';
+import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
+import { writeRtf } from '../src/io/rtf';
+import { parseToc } from '../src/document/toc';
+import { fieldTexts, newDocument, type DocObject, type DocText } from '../src/document/document';
+import { makeDoc } from './doc-binary-maker';
+import * as rt from '../src/richtext';
+
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', OFFICE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const wordFile = (body: string) => zipSync({
+  '[Content_Types].xml': strToU8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+  '_rels/.rels': strToU8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${OFFICE}/officeDocument" Target="word/document.xml"/></Relationships>`),
+  'word/document.xml': strToU8(`<?xml version="1.0"?><w:document xmlns:w="${W}"><w:body>${body}<w:sectPr/></w:body></w:document>`),
+});
+const deps = (warned: string[]): DocxDeps => ({ async picture() { return null; }, warn: (n: string) => { warned.push(n); } } as unknown as DocxDeps);
+const textDoc = (runs: DocText['runs'], paras: DocText['paras'], objects: Record<number, unknown>): DocText => ({ ...newDocument(), runs, paras, objects: objects as Record<number, DocObject> });
+
+describe('A footnote with a mark typed by hand in an old .doc file', () => {
+  it('keeps its text and its mark, in the text and in a table', () => {
+    const body = 'one** two\x02 three\r';
+    const { doc } = readDoc(makeDoc([{ text: body }], [{ at: 3, text: 'By hand', mark: '**' }, { at: body.indexOf('\x02'), text: 'Counted' }]));
+    expect(rt.plainText(doc.runs)).toBe('one\ufffc two\ufffc three');
+    const notes = Object.values(doc.objects).flatMap((o) => (o.kind === 'note' ? [[o.mark, rt.plainText(o.runs)]] : []));
+    expect(notes).toEqual([['**', 'By hand'], [undefined, 'Counted']]);
+    const intbl = [0x16, 0x24, 1], rowEnd = [...intbl, 0x17, 0x24, 1];
+    const table = readDoc(makeDoc([{ text: 'a*b\x07', pap: intbl }, { text: '\x07', pap: rowEnd }, { text: 'z\r' }], [{ at: 1, text: 'In a cell', mark: '*' }])).doc;
+    const o = Object.values(table.objects).find((x) => x.kind === 'table');
+    expect(o?.kind === 'table' && rt.plainText(o.table.rows[0][0].runs)).toBe('a\ufffcb');
+    expect(Object.values(table.objects).some((x) => x.kind === 'note' && x.mark === '*' && rt.plainText(x.runs) === 'In a cell')).toBe(true);
+  });
+});
+
+describe('A drop-down list with more entries than Word\'s hold', () => {
+  const items = Array.from({ length: 30 }, (_, i) => `Entry ${i + 1}`);
+  const doc = (value: string) => textDoc([{ text: '\ufffc', obj: 1 }], [{}], { 1: { kind: 'form', type: 'drop', items, value } });
+
+  it('keeps the entry chosen in .docx and .rtf files, and says the rest were left out', async () => {
+    const warned: string[] = [];
+    const xml = strFromU8(unzipSync(await writeDocx(doc('Entry 28'), deps(warned)))['word/document.xml']);
+    const list = [...xml.matchAll(/<w:listEntry w:val="([^"]*)"/g)].map((m) => m[1]);
+    expect(list).toEqual([...items.slice(0, 24), 'Entry 28']);
+    expect(xml).toContain('<w:result w:val="24"/>');
+    const rtf = strFromU8(await writeRtf(doc('Entry 28'), { warn: (n: string) => { warned.push(n); } }));
+    expect(rtf).toContain('\\ffres24');
+    expect(rtf.match(/\\ffl /g)).toHaveLength(25);
+    expect(new Set(warned)).toEqual(new Set([expect.stringMatching(/^Drop-down lists with more than 25 entries/)]));
+    // (one of the first: they are as they were)
+    expect(strFromU8(unzipSync(await writeDocx(doc('Entry 2'), deps([])))['word/document.xml'])).toContain('<w:result w:val="1"/>');
+  });
+});
+
+describe('A table of contents of headings and captions in a Word file', () => {
+  it('is not a table of figures', () => {
+    expect(parseToc(' TOC \\o "1-3" \\h \\t "Caption,1" ')).toMatchObject({ kind: 'toc' });
+    expect(parseToc(' TOC \\u \\t "Caption,1" ')).toMatchObject({ kind: 'toc' });
+    // (captions alone are one)
+    expect(parseToc(' TOC \\h \\t "Caption,1" ')).toEqual({ kind: 'tof', name: '' });
+    expect(parseToc(' TOC \\o "1-3" \\c "Figure" ')).toEqual({ kind: 'tof', name: 'Figure' });
+  });
+});
+
+describe('A cross-reference to a bookmark\'s text with fields in it', () => {
+  it('shows what the fields show', () => {
+    const t = textDoc([{ text: 'see ' }, { text: '\ufffc', obj: 1 }, { text: '\nBy ' }, { text: '\ufffc', obj: 2 }, { text: ' on S' }, { text: '\ufffc', obj: 3 }], [{}, { marks: ['here'] }],
+      { 1: { kind: 'field', code: 'ref', target: 'here' }, 2: { kind: 'field', code: 'author' }, 3: { kind: 'si', what: 'page', key: 'a', text: '12' } });
+    expect(fieldTexts({ ...t, props: { author: 'Researcher' } }).get(1)).toBe('By Researcher on S12');
+  });
+
+  it('is to its own paragraph after a form field with several lines', () => {
+    const t = textDoc([{ text: '\ufffc', obj: 2 }, { text: '\nnext\n' }, { text: '\ufffc', obj: 1 }], [{}, { marks: ['here'] }, {}], { 1: { kind: 'field', code: 'ref', target: 'here' }, 2: { kind: 'form', type: 'text', value: 'a\nb' } });
+    expect(fieldTexts(t).get(1)).toBe('next');
+  });
+});
+
+describe('What is said of a list in a Word file that was not kept', () => {
+  const field = (inst: string, result: string) => `<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">${inst}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>${result}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`;
+
+  it('names what it was', async () => {
+    const { warnings } = await readDocx(wordFile(`<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr><w:r><w:t>Plot</w:t></w:r></w:p>${field(' TOC \\o &quot;1-3&quot; \\h \\t &quot;Caption,1&quot; ', 'Plot 2')}`));
+    expect(warnings).toEqual([expect.stringMatching(/^A table of contents that lists other lines than one made here would .*captions/)]);
+  });
+});

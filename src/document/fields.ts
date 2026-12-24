@@ -160,7 +160,7 @@ export interface FieldDoc {
   props?: DocProps;
   /** Text a markup view leaves out (deleted text in No Markup): not part of a REF's words. */
   gone?: (r: TextRun) => boolean;
-  /** What the caption numbers, cross-references, form fields and citations show (by object id): part of a REF's words. */
+  /** What the caption numbers, cross-references, form fields, citations, SI numbers and other fields show (by object id): part of a REF's words. */
   shown?: Map<number, string>;
 }
 
@@ -187,9 +187,15 @@ function marksOf(t: FieldDoc, cells?: Map<string, string>, places?: Map<string, 
 
 /** Where each paragraph starts in the text, for finding a paragraph's words. */
 function paraTexts(runs: TextRun[], gone?: (r: TextRun) => boolean, objects?: Record<number, DocObject>, shown?: Map<number, string>): string[] {
-  let text = '';
-  for (const r of runs) text += r.obj !== undefined ? (gone?.(r) ? '' : shownInText(objects?.[r.obj], shown?.get(r.obj))) : gone?.(r) ? r.text.replace(/[^\n]/g, '') : r.text;
-  return text.split('\n');
+  // (what an object shows is in its own paragraph, line breaks of it too: a form field's text can have some)
+  const texts = [''];
+  for (const r of runs) {
+    if (r.obj !== undefined) { if (!gone?.(r)) texts[texts.length - 1] += shownInText(objects?.[r.obj], shown?.get(r.obj)); continue; }
+    const parts = (gone?.(r) ? r.text.replace(/[^\n]/g, '') : r.text).split('\n');
+    texts[texts.length - 1] += parts[0];
+    for (let i = 1; i < parts.length; i++) texts.push(parts[i]);
+  }
+  return texts;
 }
 
 /**

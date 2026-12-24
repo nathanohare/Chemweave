@@ -9,7 +9,7 @@ import * as rt from '../richtext';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import { COL_GAP, type DocObject, type DocText, type SectionBreak } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
-import { DocBuilder, fromCp1252, headingId } from './doc-build';
+import { DocBuilder, MAX_NOTE_MARK, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
 import { equationText } from './phonetic';
 import { hyperlinkParts } from './field-link';
@@ -1015,6 +1015,8 @@ class DocReader {
     let again = read.length;
     for (let i = 0; i < n; i++) {
       const at = this.u32(t, ref.fc + 4 * i);
+      // (its FRD, after the places, [MS-DOC] 2.9.72: 0 for a mark typed by hand, which stands in the text itself)
+      const typed = this.u16(t, ref.fc + 4 * (n + 1) + 2 * i) === 0 && at < ccpText && (chars[at]?.ch ?? '') > ' ';
       const a = ccpText + this.u32(t, txt.fc + 4 * i), b = ccpText + this.u32(t, txt.fc + 4 * (i + 1));
       const runs: TextRun[] = [];
       /** Each paragraph's end and line break in the note, in order: whether it is a line break. */
@@ -1056,6 +1058,15 @@ class DocReader {
         runs.push({ ...shown.look, ...(link ? { link } : {}), text: shown.text });
       }
       let r = rt.normalizeRuns(runs);
+      let mark = '';
+      if (typed) {
+        // (nothing says how long it is: as much of the text there as the note starts with too, where Word types it again)
+        const said = rt.plainText(r).trimStart();
+        for (let k = 0; k < MAX_NOTE_MARK && chars[at + k] && chars[at + k].ch > ' ' && chars[at + k].ch === said[k]; k++) mark += said[k];
+        const from = rt.plainText(r).length - said.length + mark.length;
+        if (mark) r = rt.sliceRuns(r, from, rt.plainText(r).length);
+        else mark = chars[at].ch;
+      }
       const text = rt.plainText(r);
       const trimmed = trimEndNewlines(text.trimStart());
       const lead = text.length - text.replace(/^\s+/, '').length;
@@ -1066,7 +1077,7 @@ class DocReader {
       const paras: ParaStyle[] = [{}, ...after.map((soft): ParaStyle => (soft ? { soft: true } : {}))];
       // (one on a line cut from the note's start or end is on the first or last line kept)
       for (const m of marks) (paras[Math.max(0, Math.min(paras.length - 1, m.line - skipped))].marks ??= []).push(m.name);
-      out.set(at, { kind: 'note', runs: r.length ? r : [{ text: '' }], ...(marks.length || after.some(Boolean) ? { paras } : {}) });
+      out.set(at, { kind: 'note', runs: r.length ? r : [{ text: '' }], ...(marks.length || after.some(Boolean) ? { paras } : {}), ...(mark ? { mark } : {}) });
     }
     return out;
   }
@@ -1308,6 +1319,14 @@ class DocReader {
         continue;
       }
       let text = ch;
+      const marked = notes.get(cp);
+      // (one with a mark typed by hand, which its place in the text starts with)
+      if (marked?.kind === 'note' && marked.mark && code !== 0x02) {
+        if (cell.length || row.length || lookup(pap, fc)?.inTable) { flushText(); cell.push({ ...look, sub: undefined, sup: true, obj: this.b.reserve(marked), text: '\ufffc' }); }
+        else { flushTable(); this.b.object(marked, { ...look, sub: undefined, sup: true }); }
+        cp += marked.mark.length - 1;
+        continue;
+      }
       if (c.special || code < 0x20) {
         if (code === 0x02 && notes.has(cp)) {
           const note = notes.get(cp)!;

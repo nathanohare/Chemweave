@@ -213,6 +213,7 @@ const WARN = {
   cellObjects: 'Pictures and structures inside table cells were left out.',
   siLinks: 'Compound numbers were added or removed since this file was saved, so their links to the SI were dropped. References ▸ Linked SI links them again.',
   cellBoxes: 'Text boxes inside table cells were left out.',
+  cellBib: 'Reference lists inside table cells were left out.',
   wmf: 'Some pictures are in the older Windows Metafile (WMF) format, which can\'t be shown here yet. They are kept, and saved back to Word unchanged.',
   pictureFx: 'Some picture effects (artistic effects, saturation, color temperature) were left off.',
   pictureShape: 'Some pictures are cut to a shape (Crop to Shape) that Chemweave doesn\'t draw, so they show as rectangles.',
@@ -231,7 +232,7 @@ const WARN = {
   drawingCrop: 'Cropping and color changes made in Word to some structures aren\'t shown here (the structures stay editable). They are saved back to Word while those structures are unchanged.',
   macros: 'This document has macros (VBA). They are never run here, and they are left out when it is saved.',
   fields: 'Some fields were kept as the text they showed.',
-  contentsLines: 'A table of contents that lists more than headings 1 to 3 was kept as the lines it showed. It no longer updates.',
+  contentsLines: 'A table of contents that lists other lines than one made here would (deeper headings, other styles, captions or marked entries) was kept as the lines it showed. It no longer updates.',
   hidden: 'Hidden text is kept and saved back to Word, but isn\'t shown here.',
   hiddenCells: 'Hidden text in table cells and notes was left out.',
   drawingsAgain: 'Some large structures are shown many times in this file. Past a limit, they came in as pictures, or were left out where they had none.',
@@ -5410,7 +5411,7 @@ class DocxReader {
     const kept = runs.filter((r) => {
       const o = r.obj !== undefined ? this.objects[r.obj] : undefined;
       if (!o) return true;
-      if (o.kind === 'textbox' || o.kind === 'bib') { this.warn('cellBoxes'); return false; }
+      if (o.kind === 'textbox' || o.kind === 'bib') { this.warn(o.kind === 'bib' ? 'cellBib' : 'cellBoxes'); return false; }
       if ((o.kind === 'drawing' || o.kind === 'picture') && o.float) this.objects[r.obj!] = withFloat(o, undefined);
       return true;
     });

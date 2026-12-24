@@ -18,9 +18,11 @@ export function innerObjects(o: DocObject | undefined): number[] {
   return [];
 }
 
-/** What an object adds to the words of a paragraph it is in: the text a caption number, cross-reference, form field or citation shows; nothing for any other. */
+/** The objects whose shown text is part of the words of the paragraph they are in. */
+const IN_WORDS: ReadonlySet<string | undefined> = new Set<DocObject['kind']>(['seq', 'ref', 'form', 'cite', 'si', 'field']);
+/** What an object adds to the words of a paragraph it is in: the text a caption number, cross-reference, form field, citation, SI number or other field shows; nothing for any other. */
 export function shownInText(o: DocObject | undefined, shown: string | undefined): string {
-  if (!shown || (o?.kind !== 'seq' && o?.kind !== 'ref' && o?.kind !== 'form' && o?.kind !== 'cite')) return '';
+  if (!shown || !IN_WORDS.has(o?.kind)) return '';
   // (a caption number shown as nothing is one invisible character, which is no word)
   return shown.split('\u200b').join('');
 }

@@ -1675,10 +1675,13 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   if (order.some((id) => t.objects[id]?.kind === 'field')) {
     const at = objectParas({ runs: top, objects: t.objects });
     const doc = { runs: top, paras: t.paras ?? [], objects: t.objects, props: t.props, gone, shown };
-    const cache = {};
-    for (const id of order) {
-      const o = t.objects[id];
-      if (o?.kind === 'field') shown.set(id, fieldText(o, doc, at.get(id) ?? 0, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
+    // (a reference to a bookmark's words last, each round with its own idea of the words: the other fields in them are part of those)
+    for (const words of [false, true]) {
+      const cache = {};
+      for (const id of order) {
+        const o = t.objects[id];
+        if (o?.kind === 'field' && (o.code === 'ref') === words) shown.set(id, fieldText(o, doc, at.get(id) ?? 0, pages, pageCount, cache) || (needsPages(o) ? '1' : ''));
+      }
     }
   }
   return shown;
@@ -1772,6 +1775,16 @@ export function formShown(o: Extract<DocObject, { kind: 'form' }>): string {
   if (o.type === 'check') return o.checked ? '\u2612' : '\u2610';
   if (o.type === 'drop') return o.value || (o.value === '' && o.items?.includes('') ? EMPTY_FORM : o.items?.[0] || EMPTY_FORM);
   return o.value || EMPTY_FORM;
+}
+
+/** The most entries a drop-down form field of Word has, and what is said when one here has more. */
+export const MAX_FORM_ITEMS = 25;
+export const FORM_ITEMS_NOTE = `Drop-down lists with more than ${MAX_FORM_ITEMS} entries were saved with the first of them and the one chosen, ${MAX_FORM_ITEMS} in all: Word's drop-down form fields hold no more.`;
+/** The entries of a drop-down a Word file or an .rtf file holds: the first ones, and the one chosen where it comes after them. */
+export function formItems(o: Extract<DocObject, { kind: 'form' }>): string[] {
+  const all = o.items ?? [], first = all.slice(0, MAX_FORM_ITEMS);
+  if (o.value !== undefined && all.includes(o.value) && !first.includes(o.value)) first[MAX_FORM_ITEMS - 1] = o.value;
+  return first;
 }
 
 /** How form fields are shaded (Word's grey). */

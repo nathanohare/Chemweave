@@ -14,7 +14,7 @@ import { acceptUnkept, hasChanges, movedBetween, paraHeads, parasAfterCuts, pars
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
-import { COMPOUND, emptyContents, fieldTexts, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
+import { COMPOUND, FORM_ITEMS_NOTE, formItems, emptyContents, fieldTexts, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, cutRunsEnd, fromCp1252, headingId, shortMark, styleIdOf, symbolSign, toCp1252 } from './doc-build';
@@ -181,9 +181,6 @@ const JAGGED_TABLE_NOTE = 'A table whose rows have their column lines in too man
  */
 const MAX_NOTE_NESTING = 8;
 const DEEP_NOTES_NOTE = `Notes and text boxes nested more than ${MAX_NOTE_NESTING} levels deep were read as the text of the one round them.`;
-
-/** The most entries a Word drop-down form field has. */
-const MAX_FORM_ITEMS = 25;
 
 const SYMBOLS: Record<string, string> = {
   emdash: '—', endash: '–', bullet: '•', lquote: '‘', rquote: '’', ldblquote: '“', rdblquote: '”', emspace: '\u2003', enspace: '\u2002', qmspace: '\u2005', '~': '\u00a0', '-': '', _: '‑', zwj: '\u200d', zwnj: '\u200c',
@@ -3591,10 +3588,11 @@ class RtfWriter {
     }
     // a drop-down form field: Word's, with its entries (up to the 25 Word's can have; one whose choice is past them is the text it shows)
     if (o.kind === 'form' && o.type === 'drop' && o.items?.length) {
-      const at = o.value === undefined ? 0 : o.items.indexOf(o.value);
-      if (at >= 0 && at < MAX_FORM_ITEMS) {
+      const items = formItems(o), at = o.value === undefined ? 0 : items.indexOf(o.value);
+      if (at >= 0) {
+        if (o.items.length > items.length) this.deps.warn?.(FORM_ITEMS_NOTE);
         const name = (o.name ?? '').replace(/[^\w]/g, '').slice(0, 20);
-        const settings = `\\fftype2\\ffres${at}\\ffhaslistbox1${name ? `{\\*\\ffname ${name}}` : ''}\\ffdefres0${o.items.slice(0, MAX_FORM_ITEMS).map((s) => `{\\*\\ffl ${rtfText(s)}}`).join('')}`;
+        const settings = `\\fftype2\\ffres${at}\\ffhaslistbox1${name ? `{\\*\\ffname ${name}}` : ''}\\ffdefres0${items.map((s) => `{\\*\\ffl ${rtfText(s)}}`).join('')}`;
         return `{\\field{\\*\\fldinst{FORMDROPDOWN }{\\*\\formfield{${settings}}}}{\\fldrslt{${this.run({ ...r, obj: undefined, text: shown ?? '' })}}}}`;
       }
     }
