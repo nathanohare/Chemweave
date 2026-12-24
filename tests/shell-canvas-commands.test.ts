@@ -93,7 +93,7 @@ describe('Expand Label with the chemistry engine down', () => {
     const chem = { ready: false, error: 'The chemistry engine could not start.', smilesToMol: async () => { throw new Error('no worker'); } };
     const said: string[] = [], expanded: { id: number }[][] = [];
     const deps = {
-      sameDrawing: () => ({ left: () => false }), loadFullLigands: async () => {}, selectedSpecies: () => [], expandText: async () => [], WHY: { expand: '' }, flash: (m: string) => said.push(m),
+      unsaidWedges: () => [], sameDrawing: () => ({ left: () => false }), loadFullLigands: async () => {}, selectedSpecies: () => [], expandText: async () => [], WHY: { expand: '' }, flash: (m: string) => said.push(m),
       chem, expandSmiles: (_d: unknown, _i: number, s: string) => s, engineDownText: (retry?: string) => engineDownText(chem, retry),
       doc: { atoms: new Map([[1, { label: 'PPh3' }], [2, { label: 'OTBS' }]]), degree: () => 1 },
       editor: {
