@@ -17,7 +17,7 @@ import { v30Continued, v30Indent } from './reaction-io';
 import { fitsV2000, molCoord } from './molfile-header';
 import { Vec, Rect, norm, sub, len, lerp, distToSegment, inPolygon } from '../geom';
 import { atomLabelGraph, kekulize as labelKekule, labelBonds, labelGraph, labelJoinAt, labelSpec, layoutLabel, labelLook, NICKNAMES, readAsWritten, type MiniGraph } from './labels';
-import { labelMarksGoTo, placeLabelCharge } from './label-own-marks';
+import { labelIsotopeAtom, labelMarksGoTo, placeLabelCharge } from './label-own-marks';
 import { labelCharge } from '../label-charge';
 import { doubleBondGap, wedgeWidth } from '../style';
 import { stereoLook } from './stereo-look';
@@ -192,7 +192,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     const fixed = !!(a.group || NICKNAMES[a.label!]);
     if (site === 0 && !fixed) own[0].hCount = undefined;
     const text = a.group ? null : a.label;
-    const isoGoes = labelMarksGoTo(a.z, own[0].z, text, a.isotope), radGoes = labelMarksGoTo(a.z, own[0].z, text, 'radical');
+    // (or the ¹⁸O of a CH2OH read from a file, on its O)
+    const isoAt = text ? labelIsotopeAtom(text, a.z, own.map((m) => m.z), a.isotope) : labelMarksGoTo(a.z, own[0].z) ? 0 : -1, radGoes = labelMarksGoTo(a.z, own[0].z, text, 'radical');
     const base = nodes.length;
     const at = (k: number) => (k === 0 ? i : base + k - 1);
     own.forEach((m, k) => {
@@ -200,7 +201,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
       const rule = Math.max(0, Math.round(implicitHydrogens(m.z, Math.ceil(used[k] - 1e-6), m.charge ?? 0, rad)) || 0);
       const h = m.hCount ?? rule;
       // (hydrogens an abbreviation's SMILES leaves out, [CH2] with one bond, are unpaired electrons)
-      const node = { z: m.z, label: '', charge: m.charge ?? 0, iso: m.iso || (k === 0 && isoGoes && a.isotope) || 0, rad: rad + (fixed ? Math.max(0, rule - h) : 0), hIso: Array<number>(Math.min(8, h)).fill(0) };
+      const node = { z: m.z, label: '', charge: m.charge ?? 0, iso: m.iso || (k === isoAt && a.isotope) || 0, rad: rad + (fixed ? Math.max(0, rule - h) : 0), hIso: Array<number>(Math.min(8, h)).fill(0) };
       if (k === 0) nodes[i] = node; else { nodes.push(node); nb.push([]); }
     });
     for (const b of bonds) { nb[at(b.a)].push([at(b.b), b.order]); nb[at(b.b)].push([at(b.a), b.order]); }
@@ -1032,7 +1033,7 @@ export function bondStereoText(b: Bond, info: StereoInfo | null): string | null 
   return d ? stereoText(d) : null;
 }
 
-/** Each descriptor that a mirror image turns into another one (IUPAC 2013 recommendations, chapter P-9; r, s, E and Z stay). */
+/** Each descriptor that a mirror image turns into another one (IUPAC 2013 recommendations, chapter P-9; r, s, m, p, E and Z stay). */
 const MIRRORED: Readonly<Record<string, string>> = { R: 'S', S: 'R', Ra: 'Sa', Sa: 'Ra', Rp: 'Sp', Sp: 'Rp', M: 'P', P: 'M' };
 
 /**
@@ -1049,10 +1050,10 @@ export function mirrorFileLabels(doc: Doc, ids: ReadonlySet<number>, whole: Iter
     if (![...structure].every((id) => ids.has(id)) || !shows(structure)) continue;
     const turned = (l: Atom['stereoLabel']) => {
       if (!l?.fromFile || l.manual) return null;
-      // (each of a list, (2R,3S), with the parentheses it came with)
+      // (each of a list, (2R,3S), with the parentheses it came with; r, s, m, p, E and Z among them stay: (2R,3s,4E))
       const [, open, list, close] = /^(\(?)([^()]*)(\)?)$/.exec(l.text.trim()) ?? [];
-      const parts = list?.split(',').map((x) => /^(\s*(?:\d+[a-z]?)?)(R|S|Ra|Sa|Rp|Sp|M|P)(\s*)$/.exec(x));
-      return parts?.length && parts.every((x) => x) ? { ...l, text: `${open}${parts.map((x) => `${x![1]}${MIRRORED[x![2]]}${x![3]}`).join()}${close ?? ''}` } : null;
+      const parts = list?.split(',').map((x) => /^(\s*(?:\d+[a-z]?)?)(R|S|Ra|Sa|Rp|Sp|M|P|r|s|m|p|E|Z)(\s*)$/.exec(x));
+      return parts?.length && parts.every((x) => x) && parts.some((x) => x![2] in MIRRORED) ? { ...l, text: `${open}${parts.map((x) => `${x![1]}${MIRRORED[x![2]] ?? x![2]}${x![3]}`).join()}${close ?? ''}` } : null;
     };
     for (const id of structure) {
       const label = turned(doc.atoms.get(id)!.stereoLabel);

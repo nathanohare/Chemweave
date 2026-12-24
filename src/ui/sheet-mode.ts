@@ -33,17 +33,17 @@ import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat, formatValue } from '../sheet/numfmt';
 import { filterText, filterValue } from '../sheet/filter-value';
 import { UNITS, unitFormat } from '../sheet/units';
-import { isError, CellError, ChemistryEngineError, Value, maxOf, readTyped } from '../sheet/values';
+import { isError, CellError, ChemistryEngineError, Value, readTyped } from '../sheet/values';
 import { readDateTime } from '../sheet/dates';
 import { anyElement, holdsCompound, isotopeCell, listedPeaks, noAtoms, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
 import { hasWildcard } from '../chem/formula';
-import { parsePasted, toDelimited } from '../sheet/csv';
+import { toDelimited } from '../sheet/csv';
 import { SheetChem } from '../sheet/sheet-chem';
 import { isBlankDrawing, shownStructure, structureMolfile, structurePrint } from '../sheet/structure-doc';
 import { textOfDrawing } from '../sheet/drawing-text';
-import { raisedCells } from '../sheet/raised-text';
+import { pastedBlock } from '../sheet/raised-text';
 import { StructurePictures } from './structure-pictures';
 import { canvasPngUrl } from '../render/canvas-url';
 import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, type HammettSetup, type PropertyAnswer } from './property-dialog';
@@ -1855,7 +1855,7 @@ export class SheetMode {
       // (a SMILES left as text over structures or more SMILES, CCO say, is the first compound)
       if (typeof v === 'string' && writtenAsSmiles(v) && !s.styleAt(R.r1, c)?.bold) {
         const below = s.values.get(keyOf(R.r1 + 1, c));
-        if (s.cell(R.r1 + 1, c)?.structure || (typeof below === 'string' && writtenAsSmiles(below))) return false;
+        if (s.cell(R.r1 + 1, c)?.structure || (typeof below === 'string' && writtenAsSmiles(below, true))) return false;
       }
       if (typeof v === 'string' && v) text++;
       else if (v !== undefined && v !== null) other++;
@@ -3225,10 +3225,7 @@ export class SheetMode {
     // (a text box copied from a slide is its words, not a structure)
     if (!block && got.drawing) block = textOfDrawing(got.drawing);
     if (!block && !got.drawing && got.text !== undefined && got.text !== '') {
-      const rows = parsePasted(got.text);
-      const width = maxOf(rows.map((x) => x.length));
-      const raised = got.html ? raisedCells(got.html, rows) : null;
-      block = { rows: rows.length, cols: width, cells: rows.map((x, i) => x.map((t, j) => (t === '' ? undefined : raised?.get(`${i},${j}`) ?? { input: t } as Cell))), origin: null, foreign: true };
+      block = { ...pastedBlock(got.text, got.html), foreign: true };
     }
     return { got, block, fromClip };
   }
@@ -3333,6 +3330,8 @@ export class SheetMode {
     // cells cut here move, onto this sheet or another of the workbook (onto one of another workbook they are copied there, and emptied where they were);
     // known before typing in progress goes in, which ends the cut
     let cutClip = fromClip && this.clip?.cut ? this.clip : null;
+    // (cells cut when the paste began go in once, though they come to be copied: what was asked about is what is pasted)
+    const once = !!cutClip;
     /** Where the cells go and what is in the way there (said, and null). */
     const plan = () => {
       // a block pasted on a larger selection that holds it a whole number of times is repeated (as in
@@ -3341,8 +3340,8 @@ export class SheetMode {
       const merge = block.rows * block.cols > 1 ? s.mergeAt(R.r1, R.c1) : null;
       const oneCell = !!merge && merge.r1 === R.r1 && merge.c1 === R.c1 && merge.r2 === R.r2 && merge.c2 === R.c2;
       const selRows = oneCell ? 1 : R.r2 - R.r1 + 1, selCols = oneCell ? 1 : R.c2 - R.c1 + 1;
-      const timesR = !cutClip && selRows % block.rows === 0 && selRows < MAX_ROWS ? selRows / block.rows : 1;
-      const timesC = !cutClip && selCols % block.cols === 0 && selCols < MAX_COLS ? selCols / block.cols : 1;
+      const timesR = !once && selRows % block.rows === 0 && selRows < MAX_ROWS ? selRows / block.rows : 1;
+      const timesC = !once && selCols % block.cols === 0 && selCols < MAX_COLS ? selCols / block.cols : 1;
       // (as many cells as a copy takes at most, a block alone or repeated: more would keep the sheet busy for minutes)
       if (timesR * timesC * block.rows * block.cols > MAX_BLOCK_CELLS) { this.host.flash('That is too many cells to paste at once. Copy fewer cells, or select fewer to fill.'); return null; }
       const top = R.r1, left = R.c1;
@@ -3390,13 +3389,16 @@ export class SheetMode {
     };
     let to = plan();
     if (!to) return;
+    // (typing that went in just now ended the cut, which this paste still moves; what ends it from here on makes a copy of it)
+    const held = this.clip;
     // (asked about its labels once nothing else is in the way, and looked at again after the answer, as cells may have changed meanwhile)
     if (what !== 'formats' && blockHasStructure(to.b)) {
       const { target: T, out: hidden, under: below } = to;
       if (!(await this.blockLabelsFree(to.b, fromClip, wb, s, (r, c) => inRange(T, r, c) && !hidden(r) && !below(r, c)))) return;
       // (cut cells changed while the question was open are copied, not moved, as when changed before the paste)
       this.endStaleCut();
-      if (cutClip && this.endedCut === cutClip) cutClip = null;
+      // (and so are those of a cut given up, or followed by another copy, meanwhile)
+      if (cutClip && this.clip !== held) cutClip = null;
       to = plan();
       if (!to) return;
     }

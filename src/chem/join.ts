@@ -375,4 +375,7 @@ function fitDoubles(doc: Doc, bid: number, { order, circle }: { order: number; c
   for (const keep of keeps) for (const { changed } of ways(keep)) {
     if ([bond.a1, bond.a2].every((id) => at(id, changed).some((o) => o === 2)) && fits(1, changed)) return apply(1, changed);
   }
+  // or only one of them: benzene, whose carbons stay, on the bond from pyrrole's N, furan's O or cyclopentadiene's CH2 to
+  // the carbon beside it, which brings that carbon a double bond and the other none
+  for (const keep of keeps) for (const { changed } of ways(keep)) if (fits(1, changed)) return apply(1, changed);
 }
