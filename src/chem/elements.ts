@@ -350,7 +350,7 @@ export function isMetalLabel(label: string): boolean {
  */
 export function startsAsGroup(label: string): boolean {
   const t = label.trim();
-  if (/^(?:PtBu|N(?:iPr|iBu)|MOM|MEM)/.test(t) || /^H\d?Pt-?Bu\d?[+]?$/.test(t)) return true;
+  if (/^(?:PtBu|N(?:iPr|iBu)|MOM|MEM)/.test(t) || /^H\d?Pt-?Bu\d?(?![a-z])/.test(t)) return true;
   const own = /^[[(]/.test(t) ? BRACKETED_GROUP.exec(t.slice(1)) : null;
   // (the P or N of another such group after it, (NiPr2)2PtBu, is no metal either)
   return !!own && !(t.slice(1 + own[0].length).replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? [])

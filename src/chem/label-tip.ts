@@ -214,5 +214,7 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   if (a.label && !a.group && metalOxide(a.label) !== undefined) return [0];
   // (nor has a molecule typed with its acid or aldehyde first, HO2CPh, OHCPh or AgO2CCF3)
   if (!bonds.length && a.label && !a.group && isAcylFirst(a.label.trim())) return [];
+  // (nor has one that can only be read whole, MeCO2SiMe3)
+  if (!bonds.length && !(doc.adj.get(a.id) ?? []).length && a.label && !a.group && !labelGraph(a.label.trim(), 1) && labelGraph(a.label.trim(), 0)) return [];
   return [1];
 }

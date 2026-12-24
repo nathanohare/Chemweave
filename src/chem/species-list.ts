@@ -182,6 +182,7 @@ const REAGENTS: SpeciesEntry[] = [
   { names: ['HFIP'], smiles: 'OC(C(F)(F)F)C(F)(F)F', name: 'hexafluoroisopropanol', kind: 'reagent' },
   { names: ['PhMe', 'toluene'], smiles: 'Cc1ccccc1', name: 'toluene', kind: 'reagent' },
   { names: ['PhH', 'C6H6', 'benzene'], smiles: 'c1ccccc1', name: 'benzene', kind: 'reagent' },
+  { names: ['HPtBu3BF4', 'tBu3PHBF4', 'HBF4PtBu3', '[HPtBu3]BF4', '[HPtBu3][BF4]', '[tBu3PH]BF4'], smiles: 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C.F[B-](F)(F)F', name: 'tri-tert-butylphosphonium tetrafluoroborate', kind: 'reagent' },
   { names: ['C6D6'], smiles: '[2H]c1c([2H])c([2H])c([2H])c([2H])c1[2H]', name: 'benzene-d6', kind: 'reagent' },
   { names: ['PhCF3'], smiles: 'FC(F)(F)c1ccccc1', name: 'trifluorotoluene', kind: 'reagent' },
   { names: ['CDCl3'], smiles: '[2H]C(Cl)(Cl)Cl', name: 'chloroform-d', kind: 'reagent' },

@@ -33,11 +33,12 @@ const warned = ({ doc, id }: { doc: Doc; id: number }): string => atomWarnings(d
 const tip = ({ doc, id }: { doc: Doc; id: number }): string | undefined => { const a = doc.atoms.get(id)!; return labelTip(a.label!, labelTipBonds(doc, a), a.group, undefined, a.charge)?.smiles; };
 
 describe('an acyloxy group written first', () => {
+  // no source needed: trimethylsilyl acetate, benzoate, trifluoroacetate and formate, and the acetates of the group named, written out
   it.each([
     ['MeCO2SiMe2', 'CC(=O)O[Si](C)(C)C'], ['AcOSiMe2', 'CC(=O)O[Si](C)(C)C'], ['PhCO2SiMe2', 'O=C(c1ccccc1)O[Si](C)(C)C'],
+    ['CF3CO2SiMe2', 'O=C(C(F)(F)F)O[Si](C)(C)C'], ['CH3CO2SiMe2', 'CC(=O)O[Si](C)(C)C'], ['HCO2SiMe2', 'O=CO[Si](C)(C)C'], ['MeOCO2SiMe2', 'COC(=O)O[Si](C)(C)C'],
     ['MeCO2PPh', 'CC(=O)OP(C)c1ccccc1'], ['MeCO2S', 'CC(=O)OSC'], ['MeCO2Pd', 'CC(=O)O[Pd]C'],
   ])('%s is joined by the atom after it', (label, smiles) => {
-    // no source needed: trimethylsilyl acetate and benzoate, and the acetates of the group named, written out
     expect(saved(drawn(label))).toBe(canonical(smiles));
     expect(warned(drawn(label))).toBe('');
   });
@@ -45,6 +46,12 @@ describe('an acyloxy group written first', () => {
     for (const label of ['MeCO2SiMe3', 'AcOSiMe3', 'MeCO2PPh2', 'MeCO2PO']) expect(warned(drawn(label)), label).toContain("can't be read");
     // no source needed: trimethylsilyl acetate alone
     expect(saved(drawn('MeCO2SiMe3', 0, true))).toBe(canonical('CC(=O)O[Si](C)(C)C'));
+    expect(canonical(tip(drawn('MeCO2SiMe3', 0, true)) ?? '')).toBe(canonical('CC(=O)O[Si](C)(C)C'));
+  });
+  it('one that reads as written is joined by its first atom still', () => {
+    // no source needed: ethyl trimethylsilyl carbonate, and zinc's acetate on an oxygen
+    expect(saved(drawn('CH2OCO2SiMe3'))).toBe(canonical('CCOC(=O)O[Si](C)(C)C'));
+    expect(warned(drawn('MeCO2ZnO'))).toBe('');
   });
   it('on a carbon it is the ester it was', () => {
     // no source needed: ethyl acetate
@@ -53,12 +60,13 @@ describe('an acyloxy group written first', () => {
 });
 
 describe('a thiol, thioether or phosphine in brackets', () => {
+  // no source needed: 2-mercaptopropanoic acid, 3-mercapto-2-methylpropanoic acid and the others, written out
   it.each([
     ['CH(SH)CO2H', 'CC(S)C(=O)O'], ['CH(CH2SH)CO2H', 'CC(CS)C(=O)O'], ['CH(SMe)Me', 'CC(C)SC'], ['C(SH)Me2', 'CC(C)(C)S'],
     ['CH(SMe)2', 'CSC(C)SC'], ['C(SPh)3', 'CC(Sc1ccccc1)(Sc1ccccc1)Sc1ccccc1'], ['N(PPh2)2', 'CN(P(c1ccccc1)c1ccccc1)P(c1ccccc1)c1ccccc1'], ['CH(SeMe)2', 'C[Se]C(C)[Se]C'],
+    ['(MeS)2CH', 'CSC(C)SC'], ['(PPh2)2CH', 'CC(P(c1ccccc1)c1ccccc1)P(c1ccccc1)c1ccccc1'], ['(CH2SH)2CH', 'CC(CS)CS'], ['(HSCH2)2CH', 'CC(CS)CS'], ['HO2CCH(CH2SH)NH', 'CNC(CS)C(=O)O'],
     ['CH(PPh2)Me', 'CC(C)P(c1ccccc1)c1ccccc1'], ['CH(SO2Ph)Me', 'CC(C)S(=O)(=O)c1ccccc1'],
   ])('%s has it on the atom before', (label, smiles) => {
-    // no source needed: 2-mercaptopropanoic acid, 3-mercapto-2-methylpropanoic acid and the others, written out
     expect(saved(drawn(label))).toBe(canonical(smiles));
     expect(warned(drawn(label))).toBe('');
   });
@@ -73,9 +81,11 @@ describe('ions typed as text', () => {
   it('HPtBu3+ is tri-tert-butylphosphonium, not platinum', () => {
     // no source needed: the protonated phosphine, written out
     expect(saved(drawn('HPtBu3+', 0, true))).toBe(canonical('CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C'));
+    expect(canonical(tip(drawn('HPtBu3+', 0, true)) ?? '')).toBe(canonical('CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C'));
+    expect(saved(drawn('HPtBu3BF4', 0, true))).toBe(canonical('CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C.F[B-](F)(F)F'));
     expect(saved(drawn('HPtBu2', 0, true))).toBe(canonical('CC(C)(C)PC(C)(C)C'));
   });
-  it.each([['CrO4', -2], ['MnO4', -1], ['WO4', -2], ['CrO4--', 0], ['PuO22+', 0]])('%s with %d is a whole ion, so on a bond it is marked', (label, charge) => {
+  it.each([['CrO4', -2], ['MnO4', -1], ['WO4', -2], ['CrO4--', 0], ['PuO22+', 0], ['MnO4', -2], ['RuO4', -1], ['Cr2O7', -2], ['HCrO4', -1], ['OsO4', 0]])('%s with %d is a whole ion, so on a bond it is marked', (label, charge) => {
     expect(warned(drawn(label, charge))).toContain("can't be read");
     expect(warned(drawn(label, charge, true))).toBe('');
   });
