@@ -322,6 +322,22 @@ describe('lobes that face the viewer on a flat drawing', () => {
     }
   });
 
+  it('go with a double bond moved to the next bond, and stand level across an upright s-cis diene', () => {
+    const { doc, atoms, bonds } = build([{}, {}, {}], [[0, 1, 2], [1, 2, 1]]);
+    // (level, then straight up)
+    doc.edit('Move', () => { [[200, 200], [214, 200], [214, 186]].forEach(([x, y], i) => doc.updateAtom(atoms[i], { x, y })); });
+    addPi(doc, atoms.slice(0, 2), { side: true });
+    for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(0, 1);
+    doc.edit('Bonds', () => { doc.updateBond(bonds[0], { order: 1 }); doc.updateBond(bonds[1], { order: 2 }); });
+    expect(readPi(piParts(doc))!.atoms).toEqual(atoms.slice(1));
+    for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(90, 1);
+
+    const cis = polyene(4), L = cis.doc.style.bondLength, w = L * Math.cos(Math.PI / 6);
+    cis.doc.edit('Move', () => { [[w, 0], [0, L / 2], [0, 1.5 * L], [w, 2 * L]].forEach(([x, y], i) => cis.doc.updateAtom(cis.atoms[i], { x: 200 + x, y: 200 + y })); });
+    addPi(cis.doc, cis.atoms, { side: true });
+    for (const v of angles(cis.doc, cis.atoms)) expect(v.page).toBeCloseTo(90, 1);
+  });
+
   it('start again on the atoms a molecule has grown to, unless they were rotated', () => {
     const grow = (doc: Doc, from: number) => doc.edit('Draw', () => {
       const L = doc.style.bondLength, a = doc.atoms.get(from)!, ids = [from];

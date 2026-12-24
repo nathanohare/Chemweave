@@ -201,7 +201,8 @@ function upright(doc: Doc, atoms: readonly number[]): V3 {
     return y > 0.01 || (y > -0.01 && x < 0) ? [-x || 0, -y || 0, 0] : [x, y, 0];
   }
   const own = new Set(atoms), ring = atoms.reduce((t, id) => t + doc.neighbors(id).filter((n) => own.has(n.id)).length, 0) / 2 >= atoms.length;
-  return !ring && across < 0.16 * long && yy > xx ? [1, 0, 0] : [0, -1, 0];
+  // (squared, an s-cis diene is 0.3 as wide as it is long)
+  return !ring && across < 0.4 * long && yy > xx ? [1, 0, 0] : [0, -1, 0];
 }
 
 /** In perspective, the sizes of the farthest and the nearest lobes, as shares of the size in the middle: enough to show the depth without distorting the orbital. */
@@ -397,7 +398,7 @@ function facing(up: V3[]): V3[] {
 function upNow(doc: Doc, o: PiObject, atoms: number[]): V3[] {
   if (o.look.side && !atoms.some((id) => inPerspective(doc, id))) {
     // (never turned: as they start on the atoms the system has now)
-    const side = sideOf(doc, o), start = upright(doc, o.atoms.filter((a) => a !== undefined)), now = atoms.length !== o.atoms.length && dot(side, start) > 1 - 1e-4 ? upright(doc, atoms) : side;
+    const side = sideOf(doc, o), start = upright(doc, o.atoms.filter((a) => a !== undefined)), now = (atoms.length !== o.atoms.length || atoms.some((id) => !o.atoms.includes(id))) && dot(side, start) > 1 - 1e-4 ? upright(doc, atoms) : side;
     return atoms.map(() => now);
   }
   const at = new Map(atoms.map((id, i) => [id, i])), pins = new Map(o.parts.flatMap((s) => (s.pin?.on === 'atom' ? [[s.pin.ref[0], s.pin]] : [])));
