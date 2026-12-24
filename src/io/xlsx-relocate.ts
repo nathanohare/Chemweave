@@ -14,7 +14,7 @@
 
 import { Sheet, Filter, Condition, makeStructure, type Cell, type CellStyle, type Structure } from '../sheet/workbook';
 import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, splitAreas, MAX_COLS, MAX_ROWS, type Range } from '../sheet/refs';
-import { formulaRefs, isWholeRows, mapRefs, shiftFormula, type RefToken } from '../sheet/formula';
+import { formulaRefs, isWholeRows, mapRefs, nameRefAt, shiftFormula, tokenize, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
 import { mapChartRefs } from '../sheet/chart';
 import { mapDashboardRefs } from '../sheet/dashboard';
@@ -737,14 +737,68 @@ const MAX_HELD = 100_000;
 /** A sheet as written, for heldCells: its cells' keys and what each holds in the file. */
 export interface WrittenSheet { ms: ModelSheet; name: string; keys: Iterable<number>; at: (k: number) => Wrote }
 
+/** A defined name as the formulas see it: its formula, and the sheet it belongs to (none: the workbook). */
+export interface BookName { name: string; formula: string; on?: string }
+
+/** A block of cells on a sheet (its name in lower case). */
+interface Block extends Range { on: string }
+
+/**
+ * The blocks a formula reads other than by references of its own to a cell or a block: whole columns (A:A), and all that the
+ * defined names in it stand for, and the names in those. `of` gives a formula's, as the cell at (row, col) of `sheet` reads it.
+ */
+function wideReader(names: readonly BookName[]): (formula: string, sheet: string, row: number, col: number) => Block[] {
+  const by = new Map<string, BookName>();
+  // (a sheet's own name wins over the workbook's on that sheet, and the first of two alike)
+  const keyFor = (on: string | undefined, name: string) => `${(on ?? '').toLowerCase()}!${name.toLowerCase()}`;
+  for (const n of names) { const k = keyFor(n.on, n.name); if (!by.has(k)) by.set(k, n); }
+  /** What a formula holds: its references, and the words that can be names. Read once for each formula. */
+  const held = new Map<string, { refs: RefToken[]; words: string[] }>();
+  const partsOf = (text: string) => {
+    let got = held.get(text);
+    if (!got) {
+      got = { refs: [], words: [] };
+      try {
+        for (const t of tokenize(text.startsWith('=') ? text.slice(1) : text)) {
+          if (t.t === 'ref') got.refs.push(t.v);
+          else if (by.size && (t.t === 'name' || t.t === 'fn')) got.words.push(t.v);
+        }
+      } catch { /* a formula that can't be read reads nothing */ }
+      held.set(text, got);
+    }
+    return got;
+  };
+  return (formula, sheet, row, col) => {
+    const out: Block[] = [];
+    const add = (r: RefToken) => {
+      if (r.broken) return;
+      const b = r.b ?? r.a;
+      out.push({ on: (r.sheet ?? sheet).toLowerCase(), r1: Math.min(r.a.row, b.row), r2: Math.max(r.a.row, b.row), c1: Math.min(r.a.col, b.col), c2: Math.max(r.a.col, b.col) });
+    };
+    const own = partsOf(formula);
+    for (const x of own.refs) if (x.kind === 'cols') add(x);
+    // (each name once, however many of the others use it)
+    const met = new Set<BookName>(), todo = [...own.words];
+    for (let word = todo.pop(); word !== undefined; word = todo.pop()) {
+      const n = by.get(keyFor(sheet, word)) ?? by.get(keyFor(undefined, word));
+      if (!n || met.has(n)) continue;
+      met.add(n);
+      const is = partsOf(n.formula);
+      for (const x of is.refs) add(nameRefAt(x, row, col));
+      for (const w of is.words) todo.push(w);
+    }
+    return out;
+  };
+}
+
 /**
  * Notes on each sheet's part what the cells chemistry formulas read hold (spillHash), and how many cells of the workbook
  * hold the same (ModelSheet.held): Excel is given those formulas as values, so when it moves a cell one of them reads (cut
- * and pasted) nothing in the file says so but these (cutAway).
+ * and pasted) nothing in the file says so but these (cutAway). `names`: the workbook's defined names, which formulas read cells by too.
  */
-export function heldCells(sheets: WrittenSheet[]): void {
+export function heldCells(sheets: WrittenSheet[], names: readonly BookName[] = []): void {
   /** By sheet and column, the rows read, as blocks. */
-  const read = new Map<string, Map<number, [number, number][]>>();
+  const read: ReadRows = new Map();
   let wide = 0;
   for (const { ms, name } of sheets) for (const x of ms.cells) {
     if (!x.formula) continue;
@@ -752,13 +806,42 @@ export function heldCells(sheets: WrittenSheet[]): void {
       if (r.broken || (r.kind !== 'cell' && r.kind !== 'range')) continue;
       const b = r.b ?? r.a, r1 = Math.min(r.a.row, b.row), r2 = Math.max(r.a.row, b.row), c1 = Math.min(r.a.col, b.col), c2 = Math.max(r.a.col, b.col);
       if ((wide += c2 - c1 + 1) > 10 * MAX_HELD) return;
-      const key = (r.sheet ?? name).toLowerCase();
-      let cols = read.get(key);
-      if (!cols) read.set(key, (cols = new Map()));
-      for (let c = c1; c <= c2; c++) { const l = cols.get(c); if (l) l.push([r1, r2]); else cols.set(c, [[r1, r2]]); }
+      noteRows(read, (r.sheet ?? name).toLowerCase(), r1, r2, c1, c2);
     }
   }
-  if (!read.size) return;
+  // whole columns, and what names stand for: noted as well where all of it is within the limit, else only the cells and blocks above
+  const wider: ReadRows = new Map([...read].map(([on, cols]) => [on, new Map([...cols].map(([c, l]) => [c, l.map(([a, b]): [number, number] => [a, b])]))]));
+  const of = wideReader(names), met = new Set<string>();
+  let more = true;
+  for (const { ms, name } of sheets) for (const x of ms.cells) {
+    if (!x.formula || !more) continue;
+    for (const b of of(x.formula, name, x.r, x.c)) {
+      const key = blockKey(b);
+      if (met.has(key)) continue;
+      met.add(key);
+      if ((wide += b.c2 - b.c1 + 1) > 10 * MAX_HELD) { more = false; break; }
+      noteRows(wider, b.on, b.r1, b.r2, b.c1, b.c2);
+    }
+  }
+  const held = (met.size && more ? heldIn(sheets, wider) : null) ?? heldIn(sheets, read);
+  if (!held) return;
+  const counts = countOf(new Set([...held.values()].flatMap((l) => l.map((x) => x[1]))), sheets.map((s) => ({ keys: s.keys, at: s.at })));
+  for (const [s, list] of held) if (list.length) s.ms.held = list.sort((a, b) => a[0] - b[0]).map(([k, h]) => [rowOf(k), colOf(k), h, counts.get(h) ?? 1]);
+}
+
+const blockKey = (b: Block): string => `${b.r1} ${b.c1} ${b.r2} ${b.c2} ${b.on}`;
+
+/** By sheet (its name in lower case) and column, the rows that formulas read, as blocks. */
+type ReadRows = Map<string, Map<number, [number, number][]>>;
+
+function noteRows(read: ReadRows, on: string, r1: number, r2: number, c1: number, c2: number): void {
+  let cols = read.get(on);
+  if (!cols) read.set(on, (cols = new Map()));
+  for (let c = c1; c <= c2; c++) { const l = cols.get(c); if (l) l.push([r1, r2]); else cols.set(c, [[r1, r2]]); }
+}
+
+/** The cells in the rows read, with what each holds, by sheet; null when they are more than MAX_HELD. */
+function heldIn(sheets: WrittenSheet[], read: ReadRows): Map<WrittenSheet, [number, number][]> | null {
   const held = new Map<WrittenSheet, [number, number][]>();
   let n = 0;
   for (const s of sheets) {
@@ -780,13 +863,12 @@ export function heldCells(sheets: WrittenSheet[]): void {
       if (lo === l.length || l[lo][0] > r) continue;
       const h = spillHash(s.at(k));
       if (!h) continue;
-      if (++n > MAX_HELD) return;
+      if (++n > MAX_HELD) return null;
       list.push([k, h]);
     }
     held.set(s, list);
   }
-  const counts = countOf(new Set([...held.values()].flatMap((l) => l.map((x) => x[1]))), sheets.map((s) => ({ keys: s.keys, at: s.at })));
-  for (const [s, list] of held) if (list.length) s.ms.held = list.sort((a, b) => a[0] - b[0]).map(([k, h]) => [rowOf(k), colOf(k), h, counts.get(h) ?? 1]);
+  return held;
 }
 
 /** How many cells hold each of these hashes. */
@@ -806,9 +888,10 @@ const MAX_PLACES = 5_000_000;
  * Chemistry formulas that read a cell which was cut and pasted elsewhere in Excel: their cells keep the value Excel shows
  * (the number given back), as the formula would read the empty place the cell left. A cell was cut, not cleared, when its
  * place is empty and as many cells of the workbook hold its value as when it was saved. Not looked for in a block that
- * rows or columns were put into or taken out of, where a cell's place is not known.
+ * rows or columns were put into or taken out of, where a cell's place is not known. What whole columns and the workbook's
+ * defined names (`names`, as they are now) read is looked through as it is now.
  */
-export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<number, Wrote>; put: PutBack[] }[], raws: Map<number, Wrote>[]): number {
+export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<number, Wrote>; put: PutBack[] }[], raws: Map<number, Wrote>[], names: readonly BookName[] = []): number {
   const empty = (v: Wrote | undefined) => v === undefined || v === null || v === '';
   /** The cells whose place is empty now, by sheet (its name now) and column as saved, rows in order. */
   const left = new Map<string, Map<number, { row: number; h: number; n: number }[]>>();
@@ -863,12 +946,40 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
     const before = count(key('was', was, a), wasAt.get(was)?.get(h), inside(a)), after = count(key('now', now, b), nowAt.get(now)?.get(h), inside(b));
     return before >= 0 && after >= before;
   };
+  const of = wideReader(names);
+  /** By sheet, the places now of the cells cut away; by sheet and value, those of every saved cell that held it. */
+  const leftNow = new Map<string, { r: number; c: number; h: number }[]>(), heldNow: Places = new Map();
+  for (const { s, ms, m } of sheets) {
+    const key = s.name.toLowerCase(), cols = left.get(key), list: { r: number; c: number; h: number }[] = [];
+    if (Array.isArray(ms.held)) for (const [row, col, h] of ms.held) {
+      const r = gone.has(h) ? m.row(row) : null, c = m.col(col);
+      if (r !== null && c !== null) note(heldNow, key, h, { r, c });
+    }
+    for (const [col, l] of cols ?? []) for (const e of l) { const r = m.row(e.row), c = m.col(col); if (r !== null && c !== null) list.push({ r, c, h: e.h }); }
+    if (list.length) leftNow.set(key, list);
+  }
+  const cutFrom = new Map<string, boolean>();
+  /** Whether a cell was cut out of a block, all of it as it is now: one of its places is empty, and fewer of its cells hold the value than did. */
+  const lost = (b: Block): boolean => {
+    const key = blockKey(b), had = cutFrom.get(key);
+    if (had !== undefined) return had;
+    const inside = (p: { r: number; c: number }) => p.r >= b.r1 && p.r <= b.r2 && p.c >= b.c1 && p.c <= b.c2;
+    const l = leftNow.get(b.on) ?? [];
+    // (once too many were looked through it is not known, and the value Excel shows is kept)
+    const is = (looks -= l.length) < 0 ? l.length > 0 : l.some((e) => {
+      if (!inside(e)) return false;
+      const before = count(`held ${e.h} ${key}`, heldNow.get(b.on)?.get(e.h), inside), after = count(`here ${e.h} ${key}`, nowAt.get(b.on)?.get(e.h), inside);
+      return before < 0 || after < before;
+    });
+    cutFrom.set(key, is);
+    return is;
+  };
   const rawOf = new Map(sheets.map((x) => [x.s.name.toLowerCase(), x.raw]));
   let kept = 0;
   for (const { s, put } of sheets) for (const f of put) {
     const was = formulaRefs(f.x.formula!), is = formulaRefs(f.formula);
     if (was.length !== is.length) continue;
-    const reads = was.some((r, i) => {
+    const reads = of(f.formula, s.name, f.r, f.c).some(lost) || was.some((r, i) => {
       const cols = left.get((r.sheet ?? s.name).toLowerCase()), t = is[i];
       if (!cols?.size || r.broken || t.broken || (r.kind !== 'cell' && r.kind !== 'range')) return false;
       const b = r.b ?? r.a, tb = t.b ?? t.a, r1 = Math.min(r.a.row, b.row), r2 = Math.max(r.a.row, b.row), c1 = Math.min(r.a.col, b.col), c2 = Math.max(r.a.col, b.col);
