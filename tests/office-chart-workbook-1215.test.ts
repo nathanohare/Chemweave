@@ -10,7 +10,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
-import { boxData, newChartBox, sizedBox, type ChartBox } from '../src/sheet/chart-box';
+import { boxData, chartRefs, newChartBox, sizedBox, type ChartBox } from '../src/sheet/chart-box';
 import { openChartPane, closeChartPane, flushChartPane, type ChartBinding } from '../src/ui/chart-editor';
 import { Workbook } from '../src/sheet/workbook';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
@@ -280,10 +280,11 @@ describe('the workbook of a chart made here and edited in Office (review)', () =
   it('is not taken when the file\'s chart points at other cells than our copy', () => {
     const kept = newChartBox('column');
     const moved: ChartBox = { ...kept, chart: { ...kept.chart, series: kept.chart.series.map((x) => ({ ...x, y: '=Sheet1!$D$2:$D$5' })) } };
-    expect(withFileBook(kept, kept, { box: moved, xlsx: 'UEsDBAo=' }).book).toBeUndefined();
-    expect(withFileBook(kept, kept, { box: kept, xlsx: 'UEsDBAo=' }).book?.xlsx).toBe('UEsDBAo=');
+    const refs = (b: ChartBox) => JSON.stringify(chartRefs(b.chart));
+    expect(withFileBook(kept, kept, { refs: refs(moved), xlsx: 'UEsDBAo=' }).book).toBeUndefined();
+    expect(withFileBook(kept, kept, { refs: refs(kept), xlsx: 'UEsDBAo=' }).book?.xlsx).toBe('UEsDBAo=');
     // (and never a workbook the copy itself brought)
-    expect(withFileBook({ ...kept, book: { xlsx: 'UEsDBAo=', key: 'x' } }, kept, { box: kept }).book).toBeUndefined();
+    expect(withFileBook({ ...kept, book: { xlsx: 'UEsDBAo=', key: 'x' } }, kept, { refs: refs(kept) }).book).toBeUndefined();
   });
 });
 

@@ -206,7 +206,7 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
 }
 
 /** Move a set of atoms by a turn about `pivot` and then a shift. */
-function moveRigid(doc: Doc, ids: Iterable<number>, pivot: Vec, turn: number, shift: Vec): void {
+export function moveRigid(doc: Doc, ids: Iterable<number>, pivot: Vec, turn: number, shift: Vec): void {
   const c = Math.cos(turn), s = Math.sin(turn);
   for (const id of ids) {
     const a = doc.atoms.get(id)!;

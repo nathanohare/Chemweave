@@ -5832,23 +5832,23 @@ export class DocumentMode {
       case 'insert-picture': this.thenBack(this.insertPicture()); break;
       case 'insert-object': this.thenBack(this.insertEmbedded()); break;
       case 'paste-object': this.thenBack(this.pasteObject()); break;
-      case 'open-object': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || !o.embed) { this.host.flash('Click an embedded object first (or double-click it).'); break; } void this.openEmbedded(id); break; }
+      case 'open-object': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || !o.embed) { this.host.flash('Click an embedded object first (or double-click it).'); this.goBack(true); break; } void this.openEmbedded(id); break; }
       case 'insert-text-box': this.insertTextBox(); break;
       case 'wrap-inline': case 'wrap-square': case 'wrap-topBottom': case 'wrap-behind': case 'wrap-front': {
         const id = this.pickedObject() ?? (f.box && !f.box.hf ? f.box.id : null);
-        if (id === null) { this.host.flash('Click a structure, picture or text box first, then choose how text wraps around it.'); break; }
+        if (id === null) { this.host.flash('Click a structure, picture or text box first, then choose how text wraps around it.'); this.goBack(true); break; }
         this.setWrap(id, cmd.slice(5) as WrapKind | 'inline');
         break;
       }
       case 'insert-table': this.thenBack(this.insertTable()); break;
       case 'insert-chart': this.insertChart(); break;
-      case 'edit-chart': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || !o.chart) { this.host.flash('Click a chart first (or double-click it).'); break; } this.editChart(id); break; }
+      case 'edit-chart': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || !o.chart) { this.host.flash('Click a chart first (or double-click it).'); this.goBack(true); break; } this.editChart(id); break; }
       case 'pic-remove-bg': { const id = this.formatTarget(); if (id !== null) void this.formatPicture(id); break; }
       // (as Word's Reset Picture: the looks go, the crop and size stay; taking the crop off and
       // leaving the height would stretch a picture cropped to proportions)
       case 'pic-reset': { const id = this.formatTarget(); if (id !== null) this.setPictureFx(id, { bright: undefined, contrast: undefined, sharpen: undefined, recolor: undefined, alpha: undefined, clear: undefined, bg: undefined, shape: undefined }, undefined, 'Reset Picture'); break; }
-      case 'picture-format': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || o.chart || o.embed) { this.host.flash(o?.kind === 'picture' && o.embed ? 'An embedded object shows its program\'s picture: change it by opening the object.' : 'Click a picture first.'); break; } void this.formatPicture(id); break; }
-      case 'alt-text': void this.altText(); break;
+      case 'picture-format': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || o.chart || o.embed) { this.host.flash(o?.kind === 'picture' && o.embed ? 'An embedded object shows its program\'s picture: change it by opening the object.' : 'Click a picture first.'); this.goBack(true); break; } void this.formatPicture(id); break; }
+      case 'alt-text': this.thenBack(this.altText()); break;
       case 'make-editable': void this.makeEditable(lastEditStyle()); break;
       case 'make-editable-match': void this.makeEditable('match'); break;
       case 'make-editable-default': void this.makeEditable('default'); break;
@@ -5905,7 +5905,7 @@ export class DocumentMode {
       case 'spelling-grammar': this.proofing.spelling(this.ribbonButton('spelling-grammar')); return true;
       case 'thesaurus': void this.proofing.lookUp(this.ribbonButton('thesaurus')); return true;
       case 'word-count': { const f = this.file; if (!f) return true; const lay = f.layout(); this.proofing.wordCount(lay.pages.length, lay.text.lines.length, this.ribbonButton('word-count')); return true; }
-      case 'edit-equation': { const m = this.pickedMath(); if (m === null) { this.host.flash('Click an equation first (or double-click it).'); break; } void this.editEquation(m); break; }
+      case 'edit-equation': { const m = this.pickedMath(); if (m === null) { this.host.flash('Click an equation first (or double-click it).'); this.goBack(true); break; } this.thenBack(this.editEquation(m)); break; }
       case 'track-changes': void this.toggleTracking().then(() => this.goBack()); break;
       case 'review-name': void this.askReviewName().then(() => this.goBack()); break;
       case 'design-default': this.thenBack(this.designDefault()); return true;
@@ -5918,7 +5918,7 @@ export class DocumentMode {
         break;
       }
       case 'compare-docs': case 'combine-docs': this.thenBack(this.compare(cmd === 'combine-docs')); break;
-      case 'new-comment': void this.comments.add(); return true;
+      case 'new-comment': this.thenBack(this.comments.add()); return true;
       case 'delete-comment': this.comments.remove(); break;
       case 'delete-all-comments': this.comments.removeAll(); break;
       case 'resolve-comment': this.comments.toggleResolved(); break;
@@ -5928,7 +5928,7 @@ export class DocumentMode {
       case 'accept-all': case 'reject-all': this.decideAll(cmd === 'accept-all'); break;
       case 'next-change': case 'prev-change': this.goToChange(cmd === 'next-change'); break;
       case 'manage-references': void this.manageReferences().then(() => this.goBack()); break;
-      case 'edit-figure': { const id = this.pickedObject(); if (id === null) { this.host.flash('Click a structure or scheme first, then Edit Drawing (or double-click it).'); break; } this.editFigure(id, true); break; }
+      case 'edit-figure': { const id = this.pickedObject(); if (id === null) { this.host.flash('Click a structure or scheme first, then Edit Drawing (or double-click it).'); this.goBack(true); break; } this.editFigure(id, true); break; }
       case 'view-vertical': this.arrange(false, 1, false); break;
       case 'view-sideways': if (this.view.sideways) this.arrange(false, 1, false); else this.arrange(true, 1, true); break;
       case 'view-multiple': this.arrange(false, this.view.perRow > 1 ? 1 : 2, true); break;

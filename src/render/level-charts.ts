@@ -6,7 +6,7 @@
 // of is drawn faded, so what was picked stands out.
 
 import type { Chart, SeriesData } from '../sheet/chart';
-import { chartPalette, labelTexts } from '../sheet/chart';
+import { chartInk, CHART_TEXT, chartPalette, labelTexts } from '../sheet/chart';
 import { findNode, levelFlows, levelRows, levelTree, reachablePath, squarify, type LevelNode } from '../sheet/levels';
 import { generalNumber } from '../sheet/numfmt';
 import type { VectorContext } from './vector';
@@ -24,7 +24,12 @@ export interface Pen {
   width(s: string, size: number, style?: PenStyle): number;
 }
 
-const INK = '#404040', MUTED = '#a6a6a6', LINK = '#2f5597';
+const MUTED = '#a6a6a6';
+/** The text, column headings and links of a chart, as they show on its background. */
+const inksOf = (chart: Chart): { ink: string; heading: string; link: string } => {
+  const ink = chartInk(chart);
+  return ink === CHART_TEXT ? { ink, heading: '#595959', link: '#2f5597' } : { ink, heading: ink, link: '#bdd7ee' };
+};
 
 const paletteOf = (chart: Chart): string[] => chartPalette(chart);
 
@@ -239,11 +244,12 @@ export function drawTreemap(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[]
 
   let top = area.y;
   if (path.length) {
+    const { ink, link } = inksOf(chart);
     const steps = ['All', ...path.map((c, level) => textOf(level, c))];
     let x = area.x;
     steps.forEach((step, i) => {
       const current = i === steps.length - 1;
-      const w = pen.write(step, x, top + size, size, { bold: current, color: current ? INK : LINK });
+      const w = pen.write(step, x, top + size, size, { bold: current, color: current ? ink : link });
       if (current) return;
       parts.push({ shape: 'rect', x, y: top, w, h: size * 1.4, pick: [], drill: path.slice(0, i) });
       x += w + pen.write(' › ', x + w, top + size, size, { color: '#8c8c8c' });
@@ -316,6 +322,7 @@ export function drawDecomp(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
   const path = reachablePath(tree, chart.path).slice(0, levels - 1);
   const shownTree = shown ? levelTree(levelRows(shown)) : null;
   const color = paletteOf(chart)[0];
+  const inks = inksOf(chart);
   const textOf = labelTexts(data);
 
   // column 0 is the total; column i + 1 holds what the node expanded at level i - 1 splits into
@@ -327,7 +334,7 @@ export function drawDecomp(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
   const named = hasNames(data);
   columns.forEach((_, i) => {
     const title = i === 0 ? 'Total' : named ? data[i - 1].name : `Level ${i}`;
-    const style = { bold: true, color: '#595959' };
+    const style = { bold: true, color: inks.heading };
     pen.write(shorten(pen, title, colW - 6, size, style), area.x + i * colW, area.y + size, size, style);
   });
   const top = area.y + size * 1.8;
@@ -369,7 +376,7 @@ export function drawDecomp(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
       const fill = i === 0 || expanded ? tint(color, -0.4) : color;
       ctx.fillStyle = on ? fill : seeThrough(fill, FADED);
       ctx.fillRect(x, barY, Math.max(1, (barW * n.total) / (whole || 1)), barH);
-      const ink = on ? INK : MUTED;
+      const ink = on ? inks.ink : MUTED;
       const amountW = pen.write(amountIn(pen, n.total, barW, size), x + barW, y + size * 1.05, size, { align: 'right', color: ink });
       const labelStyle = { bold: i === 0 || expanded, color: ink };
       pen.write(shorten(pen, i === 0 ? 'Total' : textOf(i - 1, n.label), barW - amountW - 6, size, labelStyle), x, y + size * 1.05, size, labelStyle);
