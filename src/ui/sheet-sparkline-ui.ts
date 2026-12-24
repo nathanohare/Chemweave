@@ -275,11 +275,12 @@ export class SheetSparklines {
       // cells of the group's block without a sparkline (cleared one by one) stay without: the same ones
       // counted along the block when it keeps its length, else those still in it
       const has = new Set(now.items.map((it) => `${it.row},${it.col}`));
-      // (its cells are counted, never listed: a file can give a group one sparkline at each corner of the sheet. A group that
-      // isn't in one row or column wasn't made as one block: the cells between its own aren't cleared ones)
-      const across = where.c2 - where.c1 + 1, down = where.r2 - where.r1 + 1, line = across === 1 || down === 1, same = made.items.length === across * down;
+      // (its cells are counted, never listed: a file can give a group one sparkline at each corner of the sheet. A group spread
+      // over several rows and columns that fills no more than half of them wasn't made as one block: the cells between its own aren't cleared ones)
+      const across = where.c2 - where.c1 + 1, down = where.r2 - where.r1 + 1, block = across === 1 || down === 1 || has.size * 2 > across * down;
+      const same = made.items.length === across * down;
       const gap = (row: number, col: number) => row >= where.r1 && row <= where.r2 && col >= where.c1 && col <= where.c2 && !has.has(`${row},${col}`);
-      const items = made.items.filter((it, i) => !(same ? gap(where.r1 + Math.floor(i / across), where.c1 + (i % across)) : line && gap(it.row, it.col)));
+      const items = made.items.filter((it, i) => !(block && (same ? gap(where.r1 + Math.floor(i / across), where.c1 + (i % across)) : gap(it.row, it.col))));
       if (!items.length) return 'None of these cells has a sparkline of this group: choose others.';
       if (!wb.sheets.includes(s)) return 'The sheet this window was opened on is gone.';
       this.view.commitEdit();

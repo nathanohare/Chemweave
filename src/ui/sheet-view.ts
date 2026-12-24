@@ -4677,12 +4677,19 @@ export class SheetView {
     // too many to measure them all: from the widest down, by the sum of their letters' widths, until the rest can't be wider
     const lookOf = this.looks(), standard: CellStyle = {};
     const sums = Float64Array.from(rows, (x) => { const r = x < 0 ? -1 - x : x, style = s.styleAt(r, index); return widest(r, style, (t) => lookOf(style ?? standard).sum(t.slice(0, 2000))); });
-    let plain = 0, formulas = 0;
+    let plain = 0;
+    const formulas = new Set<string>();
     for (const i of Uint32Array.from(rows, (_, i) => i).sort((a, b) => sums[b] - sums[a])) {
-      if (sums[i] <= w || plain >= WIDEST_MEASURED) break;
+      // (two pixels: pairs of letters can be set further apart than their widths say)
+      if (sums[i] + 2 <= w || plain >= WIDEST_MEASURED) break;
       const [style, look] = looks(rows[i]);
       // (a formula is narrower with its numbers lowered than as plain text: many can come before the widest text)
-      if (look?.chem && rows[i] >= 0) { if (formulas++ < 10 * WIDEST_MEASURED) measure(rows[i], style, look); } else { plain++; measure(rows[i], style, look); }
+      if (look?.chem && rows[i] >= 0) {
+        const known = `${this.font(style, 1)}|${s.shownText(rows[i], index)}`;
+        if (formulas.has(known) || formulas.size >= 10 * WIDEST_MEASURED) continue;
+        formulas.add(known);
+        measure(rows[i], style, look);
+      } else { plain++; measure(rows[i], style, look); }
     }
     return w;
   }

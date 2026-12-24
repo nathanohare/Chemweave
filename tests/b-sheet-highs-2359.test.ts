@@ -177,6 +177,26 @@ describe('Edit Group Location & Data for sparklines far apart', () => {
     await submit();
     expect(s.sparklines[0].items).toEqual([{ row: 0, col: 5, data: 'A1:C1' }]);
   });
+
+  it('gives each cell of a new place a sparkline when the group filled only the corners of its block, and keeps cleared cells of a full one', async () => {
+    const moved = async (items: [number, number][], place: string, data: string) => {
+      const r = rig(), s = r.wb.sheet;
+      r.wb.edit('fill', () => {
+        const g = makeSparklines('line', parseRange('A1:C1')!, parseRange('D1')!) as SparklineGroup;
+        s.setSparklines([{ ...g, items: items.map(([row, col]) => ({ ...g.items[0], row, col })) }]);
+      });
+      r.mode.view.select(parseRange('D1')!, { r: 0, c: 3 });
+      r.priv.sparks.editGroup();
+      const [d, p] = boxes();
+      d.value = data; p.value = place;
+      await submit();
+      const out = s.sparklines[0].items.map((it) => it.row);
+      ToolWindow.open?.close();
+      return out;
+    };
+    expect(await moved([[0, 3], [1, 4]], 'H1:H4', 'A1:C4')).toEqual([0, 1, 2, 3]);
+    expect(await moved([[0, 3], [0, 4], [1, 3]], 'H1:H4', 'A1:C4')).toEqual([0, 1, 2]);
+  });
 });
 
 describe('typed cells with Wrap Text, and AutoFit Column Width, in very large columns', () => {
