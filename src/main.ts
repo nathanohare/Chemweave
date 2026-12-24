@@ -10687,15 +10687,17 @@ onImageReady(() => {
 });
 
 // and what was painted before its R/S and E/Z labels were known
-let labelsTimer = 0;
+let labelsTimer = 0, labelsSeen = false;
 onStereoWorkedOut(() => {
   // (at once: a document being saved or printed is laid out next, with its figures at their size)
   const seen = figures.takeLoadingSeen();
   if (seen && docActive()) docMode?.fontsChanged();
-  if (seen) siMode?.picturesLoaded();
+  labelsSeen ||= seen;
   if (labelsTimer) return;
   labelsTimer = window.setTimeout(() => {
     labelsTimer = 0;
+    siMode?.labelsCame(labelsSeen);
+    labelsSeen = false;
     slideList.labelsCame();
     if (sorterOn) sorterList.labelsCame();
     if (ws.active.mode === 'sheet') sheetMode?.view.refresh();

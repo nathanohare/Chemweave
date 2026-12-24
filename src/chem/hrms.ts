@@ -104,7 +104,7 @@ export function parseAdduct(text: string): Adduct {
   // number, as in [M+⁷Li]+, written [7Li]; the rest is raised only after the closing bracket, or at
   // the end without one, where it is the charge, never a count)
   // (a radical's mark at the end, M+•, M+H+•, is left off first)
-  let t = trimEndChars(text.replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080)).replace(/\s+/g, ''), '·•.').replace(/^(\[?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=M)/, (_, b: string, d: string) => b + plain(d));
+  let t = trimEndChars(text.replace(/[A-Za-z)][₀-₉]+/g, (x) => x[0] + x.slice(1).replace(/./g, (c) => String(c.charCodeAt(0) - 0x2080))).replace(/\s+/g, ''), '·•.').replace(/^(\[?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=M)/, (_, b: string, d: string) => b + plain(d));
   // (a charge written half raised is read whole: M²+ and M2⁺ are M²⁺, and so is [M+2H]²+; a plain
   // number before a raised sign is the charge only straight after M or the closing bracket)
   t = t.replace(/^(\[?\d*M\]?|.*\])([⁰¹²³⁴⁵⁶⁷⁸⁹]+)([+\-−])$/, (_, a: string, d: string, sg: string) => a + plain(d) + sg).replace(/^(\[?\d*M\]?|.*\])(\d+)([⁺⁻])$/, (_, a: string, d: string, sg: string) => a + d + plain(sg));

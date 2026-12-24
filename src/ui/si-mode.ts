@@ -5191,6 +5191,12 @@ export class SiMode {
   /** Pictures in drawings finished loading: the Live Preview is laid out again with them. */
   picturesLoaded(): void { this.preview?.picturesLoaded(); }
 
+  /** R/S and E/Z labels are known: the scheme shown is drawn again with them, and the Live Preview when it was laid out without (`seen`). */
+  labelsCame(seen: boolean): void {
+    if (seen) this.preview?.picturesLoaded();
+    void this.schemePage?.drawPreview().catch(() => {});
+  }
+
   /**
    * A table's column border dragged in the Live Preview (every column's new width, points), or
    * double-clicked (that column fits its text again): the table's file changed, as one step of

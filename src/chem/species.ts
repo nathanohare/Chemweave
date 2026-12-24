@@ -793,19 +793,18 @@ export function withoutPhase(name: string): string {
   return name.replace(/ ?\((?:g|l|s|aq)\)(?: (?:in|at) .*)?$/, '');
 }
 
-/** A bracket after a reagent that says how much or how it is used, after a space: "H2 (1 atm)", "O2 (balloon)". */
-const NOTE = / \(([^()]{1,60})\)$/;
+/** One thing a bracket after a reagent says of how it is used, not of what it is: a pressure, a balloon, an excess, how dry or fine it is. */
+const USE = /^(?:\d+(?:\.\d+)? ?(?:atm|bar|mbar|psig?|[kM]Pa|Torr|mm ?Hg)\.?(?: balloon)?|balloon|bubbled|gas(?:eous)?|excess|xs\.?|dry|anhydrous|(?:oven|flame)[- ]dried|(?:finely |freshly )?(?:ground|powdered|distilled|sublimed|recrystallized)|powder|granules?|pellets?|beads|turnings|shavings|dust|foil|wire|solid|neat|slow addition|dropwise|cat\.?|catalytic|activated|degassed)$/i;
 /**
  * One reagent of a step, its phase or a note in brackets after it left off: H2 of "H2 (1 atm)", K2CO3 of
- * "K2CO3 (powdered)". Not where the bracket may say what the compound is: a formula, a charge or an oxidation
- * number, "CuSO4 (5 H2O)", "Fe (III)".
+ * "K2CO3 (powdered)". Only a note known to say nothing of the compound: "CuSO4 (pentahydrate)", "PdCl2 (dppf)" and
+ * "Et3N (hydrochloride)" are other compounds, and "NaH (60%)" is not all NaH.
  */
 export function readReagent(name: string): Species | null {
   const bare = withoutPhase(name), whole = readSpecies(bare);
   if (whole) return whole;
-  const m = NOTE.exec(bare), note = m?.[1].trim();
-  if (!m || !note || /^(?:[IVX0]+|[IVX]+[,/][IVX]+|\d*[+\-−])$/i.test(note) || note.split(/[\s,;]+/).some((w) => /[A-Z]/.test(w) && !!readSpecies(w))) return null;
-  return readSpecies(withoutPhase(bare.slice(0, m.index)));
+  const m = / ?\(([^()]{1,60})\)$/.exec(bare);
+  return m && m[1].split(/[,;]/).every((x) => USE.test(x.trim())) ? readSpecies(withoutPhase(bare.slice(0, m.index))) : null;
 }
 
 /**
