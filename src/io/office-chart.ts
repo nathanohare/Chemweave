@@ -457,19 +457,23 @@ function sameWhole(pkg: PackageReader, path: string, kept: ChartBox): boolean {
   try { doc = pkg.xml(path); } catch { return false; }
   const got = doc && readChartXml(doc, { row: 0, col: 0, dx: 0, dy: 0 }, 0, 0, 0);
   if (!doc || !got) return false;
-  // (its labels as they are saved: past a number of letters, empty)
-  const data = cappedLabels(boxData(kept));
-  const lists = data.flatMap((s): number[] => [s.ys.length, s.xs.length, s.cats.length, s.sizes?.length ?? 0, s.plus?.length ?? 0, s.minus?.length ?? 0, ...(s.levels ?? []).map((l) => l.length), 1]);
+  // (its labels as they are saved: past a number of letters, empty; and each outer level as long as the labels, one kept without its own too)
+  const full = boxData(kept), data = cappedLabels(full);
+  const lists = data.flatMap((s): number[] => [s.ys.length, s.xs.length, s.cats.length, s.sizes?.length ?? 0, s.plus?.length ?? 0, s.minus?.length ?? 0, ...(s.levels ?? []).map(() => s.cats.length), 1]);
   const all = Math.max(CACHE_TOTAL, lists.reduce((n, x) => n + x, 0)), cut = { values: 0 };
   const caches = cachesOf(doc, cut, { values: 0, empty: FILE_EMPTY - all }, { points: lists.reduce((m, x) => Math.max(m, x), MAX_POINTS), all });
   if (cut.values) return false;
   // (and as many empty cells as the copy has, so that far apart numbers stay in their rows)
   const whole = boxFromCaches(got.chart, caches, cut, { values: all, padding: kept.cells.reduce((n, r) => n + r.length + 1, MAX_BOX_PADDING) });
-  return !cut.values && sameBoxData(kept, whole, true, data);
+  return !cut.values && sameBoxData(kept, whole, true, data, full);
 }
 
 /** Does a chart part (`got`, readChart) still hold the numbers of our own copy of it? */
-export const sameAsPart = (pkg: PackageReader, path: string, kept: ChartBox, got: { box: ChartBox; cut: boolean }): boolean => (got.cut ? sameWhole(pkg, path, kept) : sameBoxData(kept, got.box, true));
+export const sameAsPart = (pkg: PackageReader, path: string, kept: ChartBox, got: { box: ChartBox; cut: boolean }): boolean => {
+  if (got.cut) return sameWhole(pkg, path, kept);
+  const full = boxData(kept);
+  return sameBoxData(kept, got.box, true, cappedLabels(full), full);
+};
 
 /** The most different copies of ours compared with one chart part. */
 const MAX_COPIES_TRIED = 4;

@@ -3763,7 +3763,7 @@ export class SiMode {
     if (!facts.inchikey && !facts.info && facts.error) { this.host.flash(`${facts.error} It can’t be looked up in PubChem.`, 8000); return; }
     if (!(await SiMode.pubchemOk())) return;
     this.host.flash('Looking the structure up in PubChem…', 10000);
-    const got = await lookupName(facts.inchikey ?? '', facts.pieces.length || 1);
+    const got = await lookupName(facts.inchikey ?? '', facts.pieces.length || 1, undefined, /MDLV30\/STE(?:RAC|REL)\d/.test(mol!));
     // (the lookup takes up to 10 s: the name is for the structure it was asked for, in this project)
     if (!this.sameStructure(p, c, mol!)) { this.host.flash('The structure changed (or another project is showing) while PubChem was asked, so its name was not used. Look it up again.', 8000); return; }
     if (got.status === 'error' || got.status === 'not_found') { await ask('Name from PubChem', [], { ok: 'Close', noCancel: true, note: got.message }); return; }
