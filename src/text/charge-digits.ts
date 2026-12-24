@@ -68,7 +68,7 @@ const HYDRIDE_LAST = /\)\d*H\]/;
 const CARBONYL_DIMER = /^\[(?:(?:Mn|Tc|Re)\(CO\)5|(?:Co|Rh|Ir)\(CO\)4)\]2$/;
 
 /** A carboxylate or sulfonate written in another way than those of BRIDGING: [1] how many. */
-const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA|O2CH(?=[)\]\d])|(?:Ac|Piv|Bz|Tf|Ts|Ms)O(?=[)\]\d])|(?:CH3|CF3|Me|Ph|tBu|\(H)C(?:O2|OO)(?=\)))(?![a-z])\)?(\d*)/g;
+const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA|O2CH(?=[)\]])|(?:Ac|Piv|Bz|Tf|Ts|Ms)O(?=[)\]\d])|(?:CH3|CF3|Me|Ph|tBu|\(H)C(?:O2|OO)(?=\)))(?![a-z])\)?(\d*)/g;
 /** An acid or its ester given to a metal whole, which has no charge: the (HOAc)2 of [PdCl2(HOAc)2]. */
 const WHOLE_ACID = /\((?:H|D|Me|Et|iPr|nBu|tBu|Ph)O(?:Ac|Piv|Tf|Bz|Ts|Ms)\)\d*/g;
 /**

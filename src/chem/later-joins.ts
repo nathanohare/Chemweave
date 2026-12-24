@@ -87,9 +87,9 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
   }
   if (lines.length === 1) {
     // (never a group, CH3CO2, PhCO or HOCH2C#C, whose own bond the line is)
-    // (an acid, ester, amide or aldehyde written from its O, HO2CMe, is a whole molecule too)
+    // (an acid, ester, amide or aldehyde written from its O, HO2CMe, is a whole molecule too; not HO2CCH2, whose CH2 has a bond to make)
     const g = NICKNAMES[label] ? null : wholeLabel(label, 0) ?? (isAcylFirst(label) ? labelGraph(label, 0) : null);
-    if (!g) return out;
+    if (!g || g.atoms.some((a, k) => a.hCount !== undefined && !a.aromatic && !a.charge && !a.dummy && filled(g, k) < (lowestValence(a.z) ?? 0))) return out;
     const bondsOf = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ to: b.a === k ? b.b : b.a, order: b.order }));
     // (an O, N, P or S at its lowest valence has a pair, as has a sulfoxide S; the S of a sulfone or the P of a phosphine oxide has none)
     const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && !g.atoms[k].aromatic && (filled(g, k) === lowestValence(g.atoms[k].z) || (g.atoms[k].z === 16 && filled(g, k) === 4)));
