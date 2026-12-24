@@ -335,7 +335,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   // (bonds of an order this program has none for, 2.5 to 6: shown as the nearest, said once)
   let highOrders = 0;
   // (element lists, which a drawing holds as plain text labels: said once on opening)
-  let elementLists = 0, unlabelledLists = 0;
+  let elementLists = 0, unlabelledLists = 0, otherJoins = 0;
   // (counted as own keys: an element named like an object's own key, constructor, starts at 0 too)
   const skip = (what: string) => addCount(stats.skipped, what, 1);
   const other = (note: string) => { (stats.notes ??= []).push(note); (stats.otherNotes ??= []).push(note); };
@@ -1714,6 +1714,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         const withText = brackets.find((b) => usageTag(b.e));
         const labelled = (withText ?? brackets.find((b) => lipDirection(b.sh).x < -0.5) ?? brackets[brackets.length - 1]).sh;
         labelBracket(labelled, text, withText?.e);
+        // (as the MOL and Ketcher readers say it: HH and EU)
+        if (usage === 'SRU' && /^(HeadToHead|EitherUnknown)$/.test(g.getAttribute('PolymerRepeatPattern') ?? '')) otherJoins++;
         if (brackets.length === 2) groupBrackets.push([brackets[0].sh, brackets[1].sh]);
       }
     }
@@ -2137,7 +2139,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       }
     }
     const told: ReadFacts = {
-      movedVariable, farPlaces: farPlacesRead() - farBefore, overPictures: pictureBudget.over, highOrders, elementLists, unlabelledLists,
+      movedVariable, farPlaces: farPlacesRead() - farBefore, overPictures: pictureBudget.over, highOrders, elementLists, unlabelledLists, otherJoins,
       stereoNicknames: [...stereoNicknames], lostStereoNicknames: [...lostStereoNicknames], keptNicknames: [...keptNicknames],
     };
     const factTexts = factNotes(told);

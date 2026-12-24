@@ -21,6 +21,7 @@ import { bracketedCopy, followBrackets } from './bracket-refit';
 import { templateById } from './templates';
 import { ringBonds, ringsThroughBond } from './aromatic';
 import { haworthDepths, haworthEdges, haworthFaces, type HaworthFaces } from './haworth';
+import { atomLabelGraph } from './labels';
 import { centreRank, mayHaveStereo, stereoAnchor, stereoSense, MOST_GROUP_ATOMS, possibleStereocentres } from './stereo';
 import { apply, centroid, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
 
@@ -822,10 +823,11 @@ export function hydrogensOfGroups(doc: Doc, atoms: ReadonlySet<number>, groups: 
 function sameGroup(doc: Doc, x: ViewRing['subs'][number], y: ViewRing['subs'][number]): boolean {
   if (doc.bonds.get(x.bond)!.order !== doc.bonds.get(y.bond)!.order) return false;
   if (x.branch.length + y.branch.length > GROUP_ATOMS) return false;
-  // (how many atoms each may stand for, its plain hydrogens left out: a label is up to MOST_GROUP_ATOMS)
+  // (how many atoms each may stand for, its plain hydrogens left out: a label is those it is read as, or up to
+  // MOST_GROUP_ATOMS where it isn't read)
   const size = (ids: readonly number[]) => {
     let least = 0, most = 0;
-    for (const id of ids) if (!plainH(doc, id)) { least++; most += doc.atoms.get(id)!.label ? MOST_GROUP_ATOMS : 1; }
+    for (const id of ids) if (!plainH(doc, id)) { least++; const a = doc.atoms.get(id)!; most += a.label ? atomLabelGraph(a, Math.max(1, doc.degree(id)))?.atoms.length ?? MOST_GROUP_ATOMS : 1; }
     return { least, most };
   };
   const p = size(x.branch), q = size(y.branch);
@@ -851,7 +853,12 @@ function sameGroup(doc: Doc, x: ViewRing['subs'][number], y: ViewRing['subs'][nu
       done.add(bid);
       if (at.has(a1) && at.has(a2)) copy.updateBond(copy.addBond(at.get(a1)!, at.get(a2)!, b.order)!.id, b);
     }
-    for (const g of [x, y]) copy.addBond(centre, at.get(g.first)!, 1);
+    for (const g of [x, y]) {
+      const b = doc.bonds.get(g.bond)!, own = copy.addBond(centre, at.get(g.first)!, 1)!;
+      // (the atom of its label that the bond meets)
+      const meets = b.a1 === g.first ? b.beginAttach : b.endAttach;
+      if (meets) copy.updateBond(own.id, { [own.a1 === centre ? 'endAttach' : 'beginAttach']: meets });
+    }
   });
   return !possibleStereocentres(copy, copy.atoms.keys()).has(centre);
 }

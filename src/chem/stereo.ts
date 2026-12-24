@@ -172,7 +172,12 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     if (!read[i].label) return;
     const a = doc.atoms.get(id)!;
     const g = labelReadAsGroup(doc, id, (n) => index.has(n));
-    if (!g) return;
+    if (!g) {
+      // (one label joined by its N and by its C, –NHCH3 and –CH2NH2 both typed NH2CH2, is two groups)
+      const k = laterJoin(doc, a);
+      if (k) nodes[i] = { ...read[i], label: `${read[i].label}\n${k}` };
+      return;
+    }
     // (a phenyl written with 1.5 bonds made alternating, as a drawn one is)
     const bonds = labelKekule(g);
     const ext = nb[i][0][1];
@@ -200,16 +205,28 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     });
     for (const b of bonds) { nb[at(b.a)].push([at(b.b), b.order]); nb[at(b.b)].push([at(b.a), b.order]); }
   });
-  // A nitrogen drawn with five bonds, N(=O)=O, is the N⁺ and O⁻ it stands for, as an NO2 label has it: one N=O made a single
-  // bond with the charges on its ends (either: the two are alike).
+  // A nitrogen drawn with five bonds, N(=O)=O or N=N≡N, is the N⁺ and O⁻ or N⁻ it stands for, as an NO2 or N3 label has it: one
+  // N=O made a single bond, or the N≡N a double one, with the charges on its ends (either O: the two are alike).
+  const ends = (i: number, z: number, order: number, charge: number) => nb[i].filter(([j, o]) => o === order && nodes[j].z === z && nodes[j].charge === charge && !nodes[j].label && nb[j].length === 1);
+  const setOrder = (i: number, to: [number, number], o: number) => { to[1] = nb[to[0]].find(([k]) => k === i)![1] = o; };
+  const setCharge = (i: number, q: number) => { for (const x of new Set([read[i], nodes[i]])) if (x) x.charge = q; };
   nodes.forEach((n, i) => {
-    if (n.z !== 7 || n.charge || n.label || nb[i].reduce((t, [, o]) => t + o, n.hIso?.length ?? 0) !== 5) return;
+    if (n.z !== 7 || n.label) return;
+    // (drawn with the charges the other way, N(–O⁻)=¹⁸O and N⁻–N⁺≡N: the same group in its other resonance form)
+    if (n.charge === 1) {
+      const [minus] = ends(i, 8, 1, -1), [oxo] = ends(i, 8, 2, 0), [last] = ends(i, 7, 3, 0);
+      if (minus && oxo && nodes[oxo[0]].iso < nodes[minus[0]].iso) { setOrder(i, minus, 2); setOrder(i, oxo, 1); setCharge(minus[0], 0); setCharge(oxo[0], -1); }
+      const first = last && nb[i].length === 2 ? nb[i].find((x) => x !== last && x[1] === 1 && nodes[x[0]].z === 7 && nodes[x[0]].charge === -1 && !nodes[x[0]].label) : undefined;
+      if (first) { setOrder(i, first, 2); setOrder(i, last, 2); setCharge(first[0], 0); setCharge(last[0], -1); }
+      return;
+    }
+    if (n.charge || nb[i].reduce((t, [, o]) => t + o, n.hIso?.length ?? 0) !== 5) return;
     // (the lighter of two, whichever was drawn first)
-    const [to] = nb[i].filter(([j, o]) => o === 2 && nodes[j].z === 8 && !nodes[j].charge && !nodes[j].label && nb[j].length === 1).sort(([j], [k]) => nodes[j].iso - nodes[k].iso);
+    const [oxo] = ends(i, 8, 2, 0).sort(([j], [k]) => nodes[j].iso - nodes[k].iso), to = oxo ?? ends(i, 7, 3, 0)[0];
     if (!to) return;
-    to[1] = nb[to[0]][0][1] = 1;
-    for (const x of new Set([read[i], n])) if (x) x.charge = 1;
-    for (const x of new Set([read[to[0]], nodes[to[0]]])) if (x) x.charge = -1;
+    setOrder(i, to, to[1] - 1);
+    setCharge(i, 1);
+    setCharge(to[0], -1);
   });
   // (after their hydrogens, which are those of the uncharged atoms with the arrow left out)
   for (const [i, j] of oxides) for (const [k, q] of [[i, 1], [j, -1]]) for (const n of new Set([read[k], nodes[k]])) n.charge += q;
@@ -375,11 +392,22 @@ export function labelReadAsGroup(doc: Doc, id: number, inside: (atom: number) =>
   const ext = joinValence(join);
   const g = atomLabelGraph(a, ext);
   if (!g || g.atoms.length > MOST_GROUP_ATOMS || g.atoms.some((m) => m.dummy || m.chiral || m.dbl) || g.bonds.some((b) => b.order === 9)) return null;
+  return laterJoin(doc, a, join, g) ? null : g;
+}
+
+/** Which later atom of its label a label's one bond joins (0: the first, or it has more bonds or none). */
+function laterJoin(doc: Doc, a: Atom, join?: Bond, g?: MiniGraph | null): number {
+  if (!join) {
+    const joins = (doc.adj.get(a.id) ?? []).filter((k) => !outsideValence(doc.bonds.get(k)!));
+    if (joins.length !== 1 || !a.label) return 0;
+    join = doc.bonds.get(joins[0])!;
+  }
+  const ext = joinValence(join), at = join.a1 === a.id ? join.beginAttach : join.endAttach;
   // (a character of an abbreviation, or of a group kept from a file that isn't the label as written,
   // tells no atom: the bond joins the first, as the molfile writer joins it)
-  const at = join.a1 === id ? join.beginAttach : join.endAttach;
-  if (at && (!a.group || readAsWritten(labelGraph(a.label, ext), g)) && labelJoinAt(a.label, ext, at, ext, otherIsMetal(doc, join, id)).k) return null;
-  return g;
+  const read = at && a.group ? g ?? atomLabelGraph(a, ext) : null;
+  if (!at || (a.group && !(read && readAsWritten(labelGraph(a.label!, ext), read)))) return 0;
+  return labelJoinAt(a.label!, ext, at, ext, otherIsMetal(doc, join, a.id)).k ?? 0;
 }
 
 /**

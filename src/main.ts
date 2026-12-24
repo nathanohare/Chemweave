@@ -23829,6 +23829,7 @@ diagramPane = new DiagramPane({
     const d = doc.shapes.get(id)?.diagram;
     if (d) editor.putDiagramAt({ ...d, ...patch }, pasteCentre(), id, undefined, structures, onto);
   },
+  forget: (id, step) => editor.forgetStep(id, step),
   editDiagramStructure: (frameId, line) => {
     void (async () => {
       const cur = readDiagramStructures(editor.doc, frameId, editor.fullMeasure());
