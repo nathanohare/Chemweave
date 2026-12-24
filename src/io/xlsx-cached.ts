@@ -7,10 +7,9 @@
 // program's #NAME? where Excel had a number.
 
 import { pushAll } from './min-max';
-import { sumRangesIn, type Sheet, type Workbook, type Cell } from '../sheet/workbook';
+import { sumRangesFrom, sumRangesIn, type Sheet, type Workbook, type Cell } from '../sheet/workbook';
 import { CellError, isError, type Value } from '../sheet/values';
-import { refRange } from '../sheet/evaluate';
-import { parseFormula, tokenize, type Node, type RefToken } from '../sheet/formula';
+import { parseFormula, tokenize, type RefToken } from '../sheet/formula';
 import { keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
 import { isRelativeName, type DefinedName } from '../sheet/names';
 
@@ -220,17 +219,6 @@ interface Words {
   words: Map<string, number>;
 }
 
-/** The references a sum range given through INDEX, IF and the like can start in; null when they aren't all written. */
-function startsIn(n: Node): RefToken[] | null {
-  if (n.t === 'ref') return [n.v];
-  if (n.t === 'num' || n.t === 'str' || n.t === 'bool') return [];
-  if (n.t === 'at') return startsIn(n.x);
-  if (n.t !== 'fn') return null;
-  const picks = n.name === 'INDEX' ? n.args.slice(0, 1) : n.name === 'IF' || n.name === 'CHOOSE' ? n.args.slice(1) : n.name === 'IFERROR' || n.name === 'IFNA' ? n.args : [];
-  const all = picks.map(startsIn);
-  return all.length && all.every((x) => x) ? all.flatMap((x) => x!) : null;
-}
-
 /** Looks through a formula's text; null when what it reads isn't written in it. */
 function wordsOf(text: string): Words | null {
   let toks;
@@ -249,16 +237,9 @@ function wordsOf(text: string): Words | null {
     let unsized = false;
     try {
       pushAll(refs, sumRangesIn(parseFormula(text.startsWith('=') ? text.slice(1) : text), () => undefined, (criteria, sum) => {
-        // (a name for either: left as the name's cells are)
-        if (sum.t === 'name' || (criteria && 't' in criteria && criteria.t === 'name')) return;
-        // (INDEX(B1:B9,2) or IF(A1,B1,C1): from any of the cells it can start at)
-        const from = 't' in criteria ? null : startsIn(sum);
-        if (!from || from.some((x) => x.broken || x.spill)) { unsized = true; return; }
-        const R = refRange(criteria as RefToken);
-        for (const x of from) {
-          const T = refRange(x), b = { ...x.a, row: Math.min(MAX_ROWS - 1, T.r2 + R.r2 - R.r1), col: Math.min(MAX_COLS - 1, T.c2 + R.c2 - R.c1) };
-          refs.push({ ...x, kind: 'range', a: { ...x.a, row: T.r1, col: T.c1 }, b });
-        }
+        // (a name for either: what it stands for isn't known here)
+        const from = sumRangesFrom(criteria, sum);
+        if (from) pushAll(refs, from); else unsized = true;
       }));
     } catch { /* not a formula that can be read here (that is why its value is kept): the references written in it */ }
     if (unsized) return null;
