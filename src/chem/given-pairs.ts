@@ -6,7 +6,7 @@ import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type D
 import { GROUP_13, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, parseSmiles, formulaGroups, labelGraph, tokenize, type MiniGraph } from './labels';
+import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
 import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
@@ -42,11 +42,12 @@ const HIGHER_VALENCE: ReadonlySet<number> = new Set([15, 16, 33, 34, 52]);
  * An atom's element, a labelled metal's by the metal its label starts with (LnTi, AlMe2) or, for a
  * label written with the metal last (Me2Al), by the metal it is bonded by, as isMetalAtom reads it.
  */
-export const metalZ = (a: { z: number; label?: string | null }): number => {
+export const metalZ = (a: { z: number; label?: string | null; group?: string }): number => {
   if (!a.label) return a.z;
-  const lead = leadingMetal(a.label);
+  // (a contracted group's or an abbreviation's by the atom it is bonded by, whatever its name)
+  const named = !!a.group || !!NICKNAMES[a.label], lead = named ? null : leadingMetal(a.label);
   if (lead !== null) return lead;
-  const head = NICKNAMES[a.label] ? undefined : labelGraph(a.label, 1)?.atoms[0];
+  const head = atomLabelGraph(a, 1)?.atoms[0];
   return head && !head.dummy && isMetal(head.z) ? head.z : a.z;
 };
 

@@ -26,6 +26,7 @@ import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
 import { bracketsFor } from './cdxml-brackets';
 import { trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
+import { placesOf } from '../io/far-places';
 import { WORD_MAX_COLS } from '../table';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
@@ -763,8 +764,8 @@ export async function readCdxml(name: string, bytes: Uint8Array, toSmiles?: (mol
   }
   const all = iter(root);
   const bbox = (el: Element): Box | null => {
-    const v = (el.getAttribute('BoundingBox') ?? '').trim().split(/\s+/).filter(Boolean).map(Number);
-    if (v.length !== 4 || v.some((x) => !Number.isFinite(x))) return null;
+    const v = placesOf(el.getAttribute('BoundingBox'));
+    if (v.length !== 4) return null;
     return [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])];
   };
   const insideNode = (el: Element): boolean => { for (let q = el.parentElement; q; q = q.parentElement) if (q.tagName === 'n') return true; return false; };
@@ -774,7 +775,7 @@ export async function readCdxml(name: string, bytes: Uint8Array, toSmiles?: (mol
     let b = bbox(f);
     const nodes = kids(f).filter((c) => c.tagName === 'n');
     if (!b) {
-      const pts = nodes.map((n) => (n.getAttribute('p') ?? '').trim().split(/\s+/).slice(0, 2).map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
+      const pts = nodes.map((n) => placesOf(n.getAttribute('p')).slice(0, 2)).filter((p) => p.length === 2);
       if (pts.length) b = [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
     }
     if (b && nodes.length) frags.push({ id: String(f.getAttribute('id')), box: b, el: f });
@@ -876,9 +877,8 @@ function cdxmlArrows(all: Element[], bbox: (el: Element) => Box | null): number[
   const out: number[][] = [];
   for (const el of all) {
     if (el.tagName === 'arrow') {
-      const head = (el.getAttribute('Head3D') ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(Number);
-      const tail = (el.getAttribute('Tail3D') ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(Number);
-      if (head.length === 2 && tail.length === 2 && [...head, ...tail].every(Number.isFinite)) { out.push([...tail, ...head]); continue; }
+      const head = placesOf(el.getAttribute('Head3D')).slice(0, 2), tail = placesOf(el.getAttribute('Tail3D')).slice(0, 2);
+      if (head.length === 2 && tail.length === 2) { out.push([...tail, ...head]); continue; }
     } else if (!(el.tagName === 'graphic' && el.getAttribute('GraphicType') === 'Line' && !['', 'NoHead'].includes(el.getAttribute('ArrowType') ?? ''))) continue;
     const b = bbox(el);
     if (b) out.push(b);

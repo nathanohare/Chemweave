@@ -348,7 +348,14 @@ export const paleColor = (c: string): boolean => pale(colorChannels(c) ?? [0, 0,
 export function fillOf(e: Element): 'dark' | 'pale' | null {
   const old = e.getAttribute('bgcolor')?.trim();
   // (bgcolor's color may be written without its #)
-  const css = (styleDecl(e, 'background-color') ?? styleDecl(e, 'background') ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old) ?? '').slice(0, 500).replace(/url\([^)]*\)/gi, ' ');
+  const image = styleDecl(e, 'background-image'), color = styleDecl(e, 'background-color') ?? styleDecl(e, 'background') ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old);
+  // (a gradient lies over the color, and goes by the first of its own)
+  return (image && /gradient\(/i.test(image) ? fillIn(image) : null) ?? fillIn(color ?? '');
+}
+
+/** Whether the first color in a CSS background is dark or pale; null with none, or a see-through one. */
+function fillIn(background: string): 'dark' | 'pale' | null {
+  const css = background.slice(0, 500).replace(/url\([^)]*\)/gi, ' ').replace(/[a-z-]{0,30}gradient\(/gi, ' ');
   for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/]+/gi)) {
     const c = colorChannels(word);
     // (one more see-through than not leaves the page behind it to go by)

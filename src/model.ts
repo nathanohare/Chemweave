@@ -373,8 +373,11 @@ export interface ElectronCountSettings {
 /** A metal atom: a metal element, or a label written for one (Pd, PdCl2, LnPd, [M]). */
 export function isMetalAtom(a: Atom | undefined): boolean {
   if (!a || a.multi || a.attach) return false;
-  // (abbreviations that start like a metal are groups: MOM, Allyl, Ind)
-  return a.label ? !NICKNAMES[a.label] && metalLabel(a.label) : isMetal(a.z);
+  if (!a.label) return isMetal(a.z);
+  // (a contracted group or an abbreviation is a metal when the atom it is bonded by is one, whatever its name: an AlCl3
+  // contracted on an ether; those that only start like a metal are groups: MOM, Allyl, Ind)
+  if (a.group || NICKNAMES[a.label]) { const head = atomLabelGraph(a, 1)?.atoms[0]; return !!head && !head.dummy && isMetal(head.z); }
+  return metalLabel(a.label);
 }
 
 /**
