@@ -46,6 +46,8 @@ describe('an acyloxy group written first', () => {
     // no source needed: methylpalladium(II) acetate and its bis(triphenylphosphine) complex and the others, written out with each phosphine or carbonyl beside the metal
     ['MeCO2PdCl', 'CC(=O)O[Pd](C)Cl'], ['MeCO2Pd(PPh3)2', 'C[Pd]OC(C)=O.c1ccc(P(c2ccccc2)c2ccccc2)cc1.c1ccc(P(c2ccccc2)c2ccccc2)cc1'], ['AcOPd(PPh3)2', 'C[Pd]OC(C)=O.c1ccc(P(c2ccccc2)c2ccccc2)cc1.c1ccc(P(c2ccccc2)c2ccccc2)cc1'],
     ['MeCO2Pd(PPh3)Cl', 'CC(=O)O[Pd](C)Cl.c1ccc(P(c2ccccc2)c2ccccc2)cc1'], ['MeCO2Rh(CO)2', 'C[Rh]OC(C)=O.[C-]#[O+].[C-]#[O+]'], ['NO2CH2CO2SiMe2', 'C[Si](C)(C)OC(=O)C[N+](=O)[O-]'],
+    // no source needed: trimethylsilyl cyanoacetate, azidoacetate, cyanoformate and N-methylcarbamate, written out
+    ['NCCH2CO2SiMe2', 'C[Si](C)(C)OC(=O)CC#N'], ['N3CH2CO2SiMe2', 'C[Si](C)(C)OC(=O)CN=[N+]=[N-]'], ['NCCO2SiMe2', 'C[Si](C)(C)OC(=O)C#N'], ['NHCO2SiMe3', 'CNC(=O)O[Si](C)(C)C'],
   ])('%s, with ligands on its metal or a nitro first, is joined by the atom after it', (label, smiles) => {
     expect(saved(drawn(label))).toBe(canonical(smiles));
     expect(warned(drawn(label))).toBe('');
@@ -118,6 +120,7 @@ describe('a thiol, thioether or phosphine in brackets', () => {
     for (const [label, smiles] of [['(CH2SH)2', 'SCCS'], ['(CH2PPh2)2', 'c1ccc(P(CCP(c2ccccc2)c2ccccc2)c2ccccc2)cc1']] as const) {
       expect(saved(drawn(label, 0, true)), label).toBe(canonical(smiles));
       expect(warned(drawn(label, 0, true)), label).toBe('');
+      expect(canonical(tip(drawn(label, 0, true)) ?? ''), label).toBe(canonical(smiles));
     }
   });
   it('a sulfur or sulfonyl alone in brackets is still in the chain', () => {
@@ -134,6 +137,18 @@ describe('ions typed as text', () => {
     expect(canonical(tip(drawn('HPtBu3+', 0, true)) ?? '')).toBe(canonical('CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C'));
     expect(saved(drawn('HPtBu3BF4', 0, true))).toBe(canonical('CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C.F[B-](F)(F)F'));
     expect(saved(drawn('HPtBu2', 0, true))).toBe(canonical('CC(C)(C)PC(C)(C)C'));
+  });
+  it('HPtBu3+ in brackets and its salts are the phosphonium’s, and (HPtBu2)2 on a metal its phosphine', () => {
+    // no source needed: tri-tert-butylphosphonium, its chloride and triflate, and palladium(II) chloride with two di-tert-butylphosphines, written out
+    const ion = 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C';
+    for (const [label, smiles] of [['(HPtBu3)+', ion], ['(HPtBu3)Cl', `${ion}.[Cl-]`], ['[HPtBu3]Cl', `${ion}.[Cl-]`], ['HPtBu3Cl', `${ion}.[Cl-]`], ['(HPtBu3)(BF4)', `${ion}.F[B-](F)(F)F`],
+      ['HPtBu3OTf', `${ion}.O=S(=O)([O-])C(F)(F)F`], ['PdCl2(HPtBu2)2', 'Cl[Pd]Cl.CC(C)(C)PC(C)(C)C.CC(C)(C)PC(C)(C)C'], ['[NBu4][PF6]', 'CCCC[N+](CCCC)(CCCC)CCCC.F[P-](F)(F)(F)(F)F']] as const) {
+      expect(saved(drawn(label, 0, true)), label).toBe(canonical(smiles));
+      expect(warned(drawn(label, 0, true)), label).toBe('');
+      if (!label.startsWith('Pd')) expect(canonical(tip(drawn(label, 0, true)) ?? ''), label).toBe(canonical(smiles));
+    }
+    // no source needed: platinum hydrides with the metal written first
+    expect(saved(drawn('HPtCl(PMe3)2', 0, true))).toBe(canonical('[PtH]Cl.CP(C)C.CP(C)C'));
   });
   it.each([
     // no source needed: tetramethylammonium and tri-tert-butylphosphonium, written out
@@ -170,5 +185,9 @@ describe('ions typed as text', () => {
     }
     // no source needed: the anion of nitromethane keeps its charge on carbon
     expect(saved(drawn('CH2NO2', -1, true))).toBe(canonical('[CH2-][N+](=O)[O-]'));
+  });
+  it('an acid that starts with an abbreviation or a halogen has it there too', () => {
+    // no source needed: lactate, propanoate, chloroacetate and ethanesulfonate, written out
+    for (const [label, smiles] of [['MeCH(OH)CO2', 'CC(O)C(=O)[O-]'], ['MeCHCO2', 'CCC(=O)[O-]'], ['ClCHCO2', 'ClCC(=O)[O-]'], ['MeCHSO3', 'CCS(=O)(=O)[O-]']] as const) expect(saved(drawn(label, -1, true)), label).toBe(canonical(smiles));
   });
 });

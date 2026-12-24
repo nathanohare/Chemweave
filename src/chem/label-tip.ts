@@ -6,7 +6,7 @@ import { groupFormula } from './group-formula';
 import { isMetalLabel } from './elements';
 import { LONE_PAIR, drawnComplex, givenPairs, headDonations, labelGivesPair } from './given-pairs';
 import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
-import { isAcylFirst, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
+import { isAcylFirst, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelOverValent, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { oneCharge } from '../label-charge';
 import { withLabelCharge } from './label-own-marks';
 import { onContactsOnly } from './stereo';
@@ -172,6 +172,10 @@ export function labelTipJoins(doc: Doc, a: Atom): number[] {
   });
 }
 
+/** Whether a label reads only on its own, with no bond to give: MeCO2SiMe3, or (CH2PPh2)2, whose atoms have no room for one. */
+const readWholeOnly = (label: string): boolean =>
+  (!labelGraph(label, 1) || labelOverValent(label, 1).length > 0) && !!labelGraph(label, 0) && !labelOverValent(label, 0).length;
+
 /**
  * The orders of a label's bonds for its tooltip (labelTip's `ext`): its bonds that count toward
  * valence, a bond to a metal as 0 when the label gives the metal a lone pair (PPh3, NH3), as the
@@ -214,7 +218,7 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   if (a.label && !a.group && metalOxide(a.label) !== undefined) return [0];
   // (nor has a molecule typed with its acid or aldehyde first, HO2CPh, OHCPh or AgO2CCF3)
   if (!bonds.length && a.label && !a.group && isAcylFirst(a.label.trim())) return [];
-  // (nor has one that can only be read whole, MeCO2SiMe3)
-  if (!bonds.length && !(doc.adj.get(a.id) ?? []).length && a.label && !a.group && !labelGraph(a.label.trim(), 1) && labelGraph(a.label.trim(), 0)) return [];
+  // (nor has one that can only be read whole, MeCO2SiMe3 or (CH2PPh2)2)
+  if (!bonds.length && !(doc.adj.get(a.id) ?? []).length && a.label && !a.group && readWholeOnly(a.label.trim())) return [];
   return [1];
 }

@@ -162,13 +162,19 @@ function fromEntry(e: SpeciesEntry, body: string, written: number): Species {
 }
 
 const HALIDES = new Set(['F', 'Cl', 'Br', 'I']);
-const CATION_ENTRIES = ['NH4', 'NBu4', 'Bu4N', 'NEt4', 'Et4N', 'NMe4', 'Me4N', 'PPh4', 'Ph4P', 'HNEt3', 'Et3NH', 'pyH', 'PyH', 'BMIM', 'EMIM', 'PPN'];
+const CATION_ENTRIES = ['NH4', 'NBu4', 'Bu4N', 'NEt4', 'Et4N', 'NMe4', 'Me4N', 'PPh4', 'Ph4P', 'HNEt3', 'Et3NH', 'pyH', 'PyH', 'BMIM', 'EMIM', 'PPN', 'HPtBu3', 'tBu3PH'];
 
 /** The most of one ion a salt written as one formula is read with. */
 export const MAX_SALT_COUNT = 24;
 
 /** A salt written as one formula: a cation (with a count) and an anion from the list (NaBF4, K2CO3, Ca(OTf)2, NBu4PF6). */
 function readSalt(body: string): Species | null {
+  // (its ions in brackets, (HPtBu3)Cl, [HNEt3]Cl or [NBu4][PF6])
+  const apart = /^(?:\(([A-Za-z0-9]+)\)|\[([A-Za-z0-9]+)\])(?:([A-Z][A-Za-z0-9]*)|\(([A-Za-z0-9]+)\)|\[([A-Za-z0-9]+)\])$/.exec(body), first = apart?.[1] ?? apart?.[2];
+  if (apart && first && CATION_ENTRIES.includes(first)) {
+    const salt = readSalt(first + (apart[3] ?? apart[4] ?? apart[5]));
+    return salt && { ...salt, body };
+  }
   const cations = [...Object.keys(FIXED_CATIONS), ...CATION_ENTRIES].sort((a, b) => b.length - a.length);
   // (an ion of several atoms with its count is in brackets: (NH4)2SO4)
   const counted = /^\(([A-Za-z0-9]+)\)(?=\d)/.exec(body);
@@ -543,7 +549,9 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   const { body, charge: written } = split;
   if (!body || /\s/.test(body) || !/^[A-Za-z0-9()[\]·•.*'′,\-]+$/.test(body) || /^\d/.test(body.replace(/^\d,\d-|^\d-/, 'x'))) return null;
   // (Ac3+ is actinium's ion: the acetyl cation has one charge)
-  const entry = GROUP_LIKE.has(body) && Math.abs(written) > 1 ? null : lookUp(body, written), known = entry && fromEntry(entry, body, written);
+  // (a listed cation in brackets, (HPtBu3)+)
+  const inside = written > 0 ? /^\(([A-Za-z0-9]+)\)$/.exec(body)?.[1] : undefined;
+  const entry = GROUP_LIKE.has(body) && Math.abs(written) > 1 ? null : lookUp(inside && CATION_ENTRIES.includes(inside) ? inside : body, written), known = entry && fromEntry(entry, body, written);
   if (known && !known.expected) return known;
   // (chromate, dichromate, manganate, uranyl: the metal's oxo ion with the charge written)
   const metal = oxoMetalate(body, written);
