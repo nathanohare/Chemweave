@@ -186,7 +186,7 @@ describe('a paste into a text box after a drawing the browser would not put on t
       el.dispatchEvent(e);
       expect(e.defaultPrevented).toBe(true);
     };
-    const plain = document.createElement('input'), rich = new RichInput(), grid = rGroupGrid(['R'], [{ values: ['Me'] }], () => '1a');
+    const plain = document.createElement('input'), rich = new RichInput(), grid = rGroupGrid(['R'], [{ values: ['Me'] }]);
     document.body.append(plain, rich.el, grid.el);
     paste(plain, 'older');
     paste(rich.el, 'older');
