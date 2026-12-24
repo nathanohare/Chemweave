@@ -519,7 +519,8 @@ export function eeValue(textIn: string): [string, number, boolean] | null {
     if (a + b <= 0) return null;
     return [sign, Math.round((Math.abs(a - b) / (a + b)) * 1000) / 10, true];
   }
-  const ee = str(beside.ee ?? text), n = numberOf(ee);
+  // (the number that is the ee's, with its sign: "ee = −94%")
+  const ee = str(beside.ee ?? (/(?:^|[^A-Za-z])ee(?![A-Za-z])|excess/i.test(text) ? P.parseValues(text).ee : undefined) ?? text), n = numberOf(ee);
   // (an ee below 0, "−95", is of the other enantiomer: never the same as 95)
   return n ? [n[0] || (/^\s?([<>≥≤])/.exec(ee)?.[1] ?? ''), /^\s?[<>≥≤]?\s?[-−–]\s?\d/.test(ee) ? -n[1] : n[1], false] : null;
 }

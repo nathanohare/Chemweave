@@ -93,7 +93,7 @@ const COMPILED = PATTERNS.map(compile);
  */
 function signedEe(t: string, m: RegExpExecArray): string {
   const v = m.groups!.v.replace(/\s+/g, '');
-  if (v.includes('-')) return /[a-z]-$/i.test(m[0].slice(0, m[0].indexOf('-') + 1)) ? v.replace('-', '') : v.replace('-', '−');
+  if (v.includes('-')) return v.replace('-', '−');
   const before = /(?:^|[([=:,;/\n]\s?|(?:^|\s)(?:of|in|with|and|gave)\s)([<>≥≤]?)\s?-$/i.exec(t.slice(Math.max(0, m.index - 12), m.index));
   return before && /^\d/.test(m[0]) ? `${before[1]}−${v}` : v;
 }

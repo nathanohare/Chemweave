@@ -186,10 +186,10 @@ describe('the Practice card when another tab or slide is shown', () => {
 
 describe('text that starts "2d nmr ("', () => {
   it('is no deuterium heading, while d NMR and 2H NMR are', () => {
-    for (const t of ['2d nmr (400 MHz', '2D NMR (CDCl3)', '2d-nmr: (']) expect(nearHeading(t), t).toBeNull();
+    for (const t of ['2d nmr (400 MHz', '2D NMR (CDCl3)', '2d-nmr: (', '**2D NMR (400 MHz)**', '*2D* NMR (400 MHz)', '# 2D NMR (400 MHz)', '## 2D NMR (400 MHz)', ' **2**D NMR (400 MHz)']) expect(nearHeading(t), t).toBeNull();
     expect(nearHeading('d NMR (61 MHz')?.nucleus).toBe('2H');
     expect(nearHeading('2h nmr (61 MHz')?.nucleus).toBe('2H');
-    expect(nearHeading('²D NMR (61 MHz')?.nucleus).toBe('2H');
+    for (const t of ['²D NMR (61 MHz', '^{2}D NMR (61 MHz', '**^{2}D NMR** (61 MHz', '**²D NMR** (61 MHz']) expect(nearHeading(t)?.nucleus, t).toBe('2H');
     expect(nearHeading('2D{1H} NMR (61 MHz')?.nucleus).toBe('2H');
   });
 });
@@ -221,7 +221,11 @@ describe('an ee below 0 beside a dr', () => {
     for (const t of ['92% yield, 10:1 dr, −94% ee', '92% yield, 10:1 dr, ee −94%', '−94% ee', '92% (−94% ee)', 'gave 3a in −94% ee', 'an enantiomeric excess of −94%']) expect(parseValues(t).ee, t).toBe('−94');
     expect(parseValues('<−94% ee').ee).toBe('<−94');
     expect(parseValues('92% (−94% ee)').yield).toBe('92');
-    expect(parseValues('3a, ee-94%').ee).toBe('94');
+    expect(parseValues('3a, ee−94%').ee).toBe('−94');
+  });
+  it('and with no dr beside it, whichever side the number is on', () => {
+    for (const t of ['ee = −94%', 'ee −94%', 'ee−94%', '−94% ee', '−94']) expect(eeValue(t)?.[1], t).toBe(-94);
+    for (const t of ['ee = 94%', '94% ee', '94', '92–94% ee', '97:3 er, 94% ee']) expect(eeValue(t)?.[1], t).toBe(94);
   });
   it.each(['10:1 dr, 94% ee (major), −50% ee (minor)', '94% ee –10:1 dr', '94% ee-10:1 dr', '94% ee−10:1 dr', '94% ee −20 °C, 10:1 dr', '10:1 dr, 92 –94% ee', '10:1 dr, 92–94% ee', '10:1 dr –94% ee', '−80% de, 10:1 dr, 94% ee',
     '10:1 dr, 94% ee', '10:1 dr – 94% ee', '94% ee – 10:1 dr', '94% ee, 10:1 dr'])('and a dash that only parts them is no minus: %s', (t) => {
