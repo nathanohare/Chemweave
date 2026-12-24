@@ -159,6 +159,21 @@ describe('a paragraph added to a text box whose every paragraph has its own anim
     // three that come in on one click are four on one click, wherever the new one is
     const once = [on(0, 'click'), on(1, 'with'), on(2, 'with')], four = [[0, 'click'], [1, 'with'], [2, 'with'], [3, 'with']];
     for (const now of ['New/One/Two/Three', 'One/New/Two/Three', 'One/Two/New/Three', 'One/Two/Three/New']) expect(add(once, 'One/Two/Three', now), now).toEqual(four);
+    // two new ones first, on one click and on a click each
+    const five = [[0, 'click'], [1, 'with'], [2, 'with'], [3, 'with'], [4, 'with']];
+    expect(add(once, 'One/Two/Three', 'New/Newer/One/Two/Three')).toEqual(five);
+    expect(add([on(0, 'click'), on(1, 'click')], 'One/Two', 'New/Newer/One/Two')).toEqual([0, 1, 2, 3].map((k) => [k, 'click']));
+    // one that comes in after the paragraph before it leaves that one its shape
+    expect(add([on(0, 'click'), on(1, 'after'), shape, on(2, 'after')], 'One/Two/Three', 'One/Two/New/Three')).toEqual([[0, 'click'], [1, 'after'], ['shape', 'with'], [2, 'after'], [3, 'after']]);
+    expect(add([on(0, 'click'), on(1, 'after'), shape], 'One/Two', 'One/Two/New')).toEqual([[0, 'click'], [1, 'after'], ['shape', 'with'], [2, 'after']]);
+  });
+  it('comes in its place where the last paragraph comes first', () => {
+    const on = (para: number, start: Anim['start']): Anim => ({ ...newAnim({ kind: 'caption', id: 1, para }, 'wipe'), start });
+    const add = (starts: Anim['start'][], now: string) => followParas(starts.map((s, i) => on(2 - i, s)), () => ({ was: ['One', 'Two', 'Three'], now: now.split('/') })).map((a) => [a.target.para, a.start]);
+    for (const now of ['New/One/Two/Three', 'One/New/Two/Three', 'One/Two/Three/New']) {
+      expect(add(['click', 'click', 'click'], now), now).toEqual([3, 2, 1, 0].map((k) => [k, 'click']));
+      expect(add(['click', 'with', 'with'], now), now).toEqual([[3, 'click'], [2, 'with'], [1, 'with'], [0, 'with']]);
+    }
   });
   it('has none where some paragraph had none, or they come in differently', () => {
     const some = typed('One\nTwo\nThree', [0, 1]);

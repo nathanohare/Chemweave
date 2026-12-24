@@ -13,7 +13,8 @@ export interface TextUnder { lay: TextLayout; runs: TextRun[]; x: number; y: num
 
 /** The texts under a point, the topmost first: of notes, text boxes (not turned ones) and table cells, an inner one before the one it is in. */
 export function textsUnder(t: DocText, lay: DocLayout, p: { x: number; y: number }): TextUnder[] {
-  const boxes: TextUnder[] = [], cells: (TextUnder & { depth: number })[] = [];
+  // (a text box behind the text is under the tables too)
+  const boxes: TextUnder[] = [], behind: TextUnder[] = [], cells: (TextUnder & { depth: number })[] = [];
   for (const o of lay.objects) {
     const obj = t.objects[o.id];
     if (p.x < o.x || p.x > o.x + o.w || p.y < o.y || p.y > o.y + o.h) continue;
@@ -22,7 +23,7 @@ export function textsUnder(t: DocText, lay: DocLayout, p: { x: number; y: number
       if (n) boxes.unshift({ lay: n.lay, runs: obj.runs, x: p.x, y: p.y });
     } else if (obj?.kind === 'textbox' && !turnOf(obj)) {
       const bl = lay.boxes.get(o.id);
-      if (bl) boxes.unshift({ lay: bl, runs: obj.runs, x: p.x - o.x - BOX_PAD.x, y: p.y - boxTextTop(obj, o, bl) });
+      if (bl) (o.wrap === 'behind' ? behind : boxes).unshift({ lay: bl, runs: obj.runs, x: p.x - o.x - BOX_PAD.x, y: p.y - boxTextTop(obj, o, bl) });
     }
   }
   for (const [id, tb] of lay.tables) {
@@ -40,5 +41,5 @@ export function textsUnder(t: DocText, lay: DocLayout, p: { x: number; y: number
       });
     });
   }
-  return [...boxes, ...cells.sort((a, b) => b.depth - a.depth)];
+  return [...boxes, ...cells.sort((a, b) => b.depth - a.depth), ...behind];
 }

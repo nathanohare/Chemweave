@@ -85,8 +85,9 @@ export function findAll(text: string, query: string, opts: FindOptions = {}): [n
     const found = rest.length ? hay.slice(a, b) : m[0];
     if (found.includes('\n') || found.includes(OBJECT_CHAR)) continue;
     if (opts.wholeWord && (wordBefore(text, a) || wordAfter(text, b))) continue;
-    if (!opts.overlapping && out.length && a < out[out.length - 1][1]) continue;
     out.push([a, b]);
+    // (on from its end, so no place is searched again)
+    if (!opts.overlapping) re.lastIndex = Math.max(re.lastIndex, b);
   }
   return out;
 }

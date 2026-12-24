@@ -469,24 +469,34 @@ function animateNew(list: Anim[], id: number, { was, now }: { was: string[]; now
   if (shown(was).length < 2 || !before.length || mine.length !== before.length) return false;
   const of = new Map(mine.map((a) => [a.target.para, a])), kind = (a: Anim) => JSON.stringify([a.effect, !!a.exit, a.from ?? '', a.trigger ? targetKey(a.trigger) : '']);
   if (!before.every((k) => of.has(k)) || mine.some((a) => a.byPara || kind(a) !== kind(mine[0]))) return false;
+  // (a text box played from its last paragraph to its first gets its new ones in that order too)
+  const back = mine.length > 1 && mine.every((a, i) => !i || mine[i - 1].target.para! > a.target.para!);
+  const ahead = (x: number, k: number) => (back ? x < k : x > k), lines = shown(now), all = new Set(mine);
   let added = false, prev: Anim | undefined;
-  for (const k of shown(now)) {
+  for (const k of back ? lines.reverse() : lines) {
     const own = of.get(k);
     if (own) { prev = own; continue; }
     if (kept.has(k)) continue;
-    const later = before.filter((x) => x > k), next = later.length ? of.get(Math.min(...later)) : undefined, like = prev ?? next!;
+    const later = before.filter((x) => ahead(x, k)), next = later.length ? of.get(back ? Math.max(...later) : Math.min(...later)) : undefined, like = prev ?? next!;
     const a: Anim = { ...like, target: { ...like.target, para: k } };
     let at = list.indexOf(like);
     if (prev) {
       // (paragraphs that come in together stay together; what plays with or after the one before goes on doing so)
       if (next && next.start !== 'click') a.start = next.start;
       at++;
-      if (a.start === 'click') while (at < list.length && list[at].start !== 'click' && !mine.includes(list[at])) at++;
+      if (a.start !== 'with') while (at < list.length && !all.has(list[at]) && (list[at].start === 'with' || (a.start === 'click' && list[at].start !== 'click'))) at++;
     } else {
       const rest = new Set(mine.filter((x) => x !== like).map((x) => x.start));
-      if (rest.size === 1 && !rest.has('click')) list[at] = { ...like, start: [...rest][0] };
+      if (rest.size === 1 && !rest.has('click')) {
+        // (the one that was first now plays as the others do: known by its new entry from here on)
+        const moved: Anim = { ...like, start: [...rest][0] };
+        list[at] = moved;
+        of.set(like.target.para, moved);
+        all.add(moved);
+      }
     }
     list.splice(at, 0, a);
+    all.add(a);
     prev = a;
     added = true;
   }

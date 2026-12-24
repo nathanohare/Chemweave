@@ -10,6 +10,7 @@ import { withoutTaken } from '../src/document/bookmarks';
 import { htmlToRich } from '../src/text/html';
 import { emptyTable } from '../src/table';
 import { listMarkers } from '../src/text/paragraphs';
+import * as rt from '../src/richtext';
 import type { DocFile } from '../src/document/doc-file';
 import type { TextLayout } from '../src/text/layout';
 
@@ -100,7 +101,7 @@ describe('A list copied from Word', () => {
     expect(markers('[4]', '[5]')).toEqual(['[4]', '[5]']);
     expect(markers('(1)', '(2)')).toEqual(['(1)', '(2)']);
     // (what is no number in brackets stays a bullet)
-    for (const n of ['1]', '[5)', '[S1]', '[1.']) expect(htmlToRich(item(n, 'One'))!.paras[0].list).toBe('bullet');
+    for (const n of ['1]', '[5)', '[S1]', '[1.', '[1]a', '[lvx]']) expect(htmlToRich(item(n, 'One'))!.paras[0].list).toBe('bullet');
     expect(htmlToRich(item('·', 'One'))!.paras[0].list).toBe('bullet');
   });
 });
@@ -139,5 +140,30 @@ describe('Text cut from a header and pasted into a footer', () => {
     expect(marks()).toEqual([['A'], ['B']]);
     f.ed.undo(); f.ed.undo();
     expect(marks()).toEqual([['A', 'B'], []]);
+  }, 60000);
+  it('comes back whole with one Undo pressed while still in the footer, and goes again with Redo', async () => {
+    let clip: { text?: string; html?: string } = {};
+    const bodies = { header: { runs: [{ text: 'Alpha one\nBeta two\nEnd' }], paras: [{ marks: ['A'] }, { marks: ['B'] }, {}] }, footer: { runs: [{ text: 'Foot\nLast' }], paras: [{}, {}] } };
+    const { f, ta, dm } = await docMode({ runs: [{ text: 'Body' }], paras: [{}], hf: { bodies } } as never, { readPaste: async () => clip });
+    const p = dm as unknown as { startHf(page: number, kind: 'header' | 'footer'): boolean; stopBox(): void; undoStep(redo: boolean): void };
+    const now = () => (['header', 'footer'] as const).map((k) => [rt.plainText(f.t.hf.bodies![k]!.runs), (f.t.hf.bodies![k]!.paras ?? []).flatMap((x) => x.marks ?? []).join()]);
+    p.startHf(0, 'header');
+    f.box!.ed.select(6, 14);
+    const set: Record<string, string> = {}, e = new Event('cut', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', { value: { setData: (k: string, v: string) => { set[k] = v; }, getData: () => '', types: [], files: [] } });
+    ta.dispatchEvent(e);
+    clip = { text: set['text/plain'], html: set['text/html'] };
+    p.stopBox();
+    p.startHf(0, 'footer');
+    f.box!.ed.select(4, 4);
+    f.box!.ed.type('!');
+    const before = now();
+    await dm.paste(null);
+    const after = now();
+    expect(after).not.toEqual(before);
+    p.undoStep(false);
+    expect(now()).toEqual(before);
+    p.undoStep(true);
+    expect(now()).toEqual(after);
   }, 60000);
 });

@@ -275,6 +275,8 @@ function copiedFieldTexts(f: DocFile, runs: TextRun[]): Map<number, string> {
   if (runs.some((r) => r.obj !== undefined && !all.has(r.obj))) for (const [k, v] of fieldTexts({ ...t, runs }, pages, count)) if (!all.has(k)) all.set(k, v);
   const at = f.box?.hf, page = at && f.layout().pages[at.page];
   if (page) for (const r of runs) { const o = r.obj !== undefined ? t.objects[r.obj] : undefined; if (o?.kind === 'field' && o.code === 'page') all.set(r.obj!, pageNumberAs(o, page.num ?? page.number)); }
+  // (a caption number shown as nothing is nothing in a copy, not an invisible character)
+  for (const [id, text] of all) if (text === SEQ_HIDDEN_TEXT) all.set(id, '');
   return all;
 }
 
@@ -2895,7 +2897,7 @@ export class DocumentMode {
       const shown = shownOnly({ runs: picked.runs, paras: numberedAsShown(fitParas(ed.t.paras, paraCount(ed.text)), ed.selectedParas()[0], picked.paras) }, f.review);
       // (its fields as the text they show, its pictures left out, as the document's text is copied)
       const texts = sel.runs.some((r) => r.obj !== undefined) ? copiedFieldTexts(f, sel.runs) : null;
-      const asText = (r: TextRun): TextRun => (r.obj === undefined ? r : { ...r, obj: undefined, text: ((x) => (x === SEQ_HIDDEN_TEXT ? '' : x))(texts?.get(r.obj) ?? '') });
+      const asText = (r: TextRun): TextRun => (r.obj === undefined ? r : { ...r, obj: undefined, text: texts?.get(r.obj) ?? '' });
       const flat = { runs: shown.runs.map(asText), paras: shown.paras };
       const plain = richToPlain(flat);
       e.clipboardData.setData('text/plain', plain);
@@ -3154,11 +3156,13 @@ export class DocumentMode {
       const r = h ? htmlToRich(h) : null;
       // (copied in the text or a table cell: its citations, fields and numbers go in live, the rest as its
       // text, formatted as the text of any copy pasted here is; with a table or list in it, all as text)
-      if (own && !own.box && !plain && kind && r && Math.abs(r.paras.length - own.paras.length) < 2) {
-        const kinds = own.runs.flatMap((x) => (x.obj === undefined ? [] : [own!.objects[x.obj]?.kind]));
+      // (as the markup view shows it: what is deleted there was not in the copy)
+      const seen = own && !own.box && !plain ? shownOnly({ runs: own.runs, paras: own.paras }, f.review) : null;
+      if (own && seen && kind && r && Math.abs(r.paras.length - seen.paras.length) < 2) {
+        const kinds = seen.runs.flatMap((x) => (x.obj === undefined ? [] : [own!.objects[x.obj]?.kind]));
         if (kinds.some(takesFromText(kind)) && !kinds.some((k) => k !== 'note' && LISTS_AND_BOXES.includes(k))) {
-          const paras = marksBrought(own.paras.map((_, i) => offThePage(r.paras[i] ?? {})), own.paras, kind);
-          const runs = own.runs.filter((x) => !goneInView(x, f.review)).map(({ size: _s, font: _f, ...x }) => x);
+          const paras = marksBrought(seen.paras.map((_, i) => offThePage(r.paras[i] ?? {})), seen.paras, kind);
+          const runs = seen.runs.map(({ size: _s, font: _f, ...x }) => x);
           this.pasteOwnInBox({ ...own, runs, paras }, kind, takesFromText(kind));
           return;
         }
@@ -3323,7 +3327,8 @@ export class DocumentMode {
     const cited = new Set([...placed].flatMap((id) => { const o = objects[id]; return o?.kind === 'cite' ? o.refs : []; }));
     const have = new Set((f.t.references ?? []).map((r) => r.id));
     const adding = (own.references ?? []).filter((r) => !have.has(r.id) && cited.has(r.id));
-    const next = this.withoutLeft({ ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText, own, moved);
+    const kept = { ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText;
+    const next = this.withoutLeft(kept, own, moved);
     // (the box's text joins the paste's step of Undo)
     // (with nothing to put in, only the protection tells whether a protected document turned the paste away)
     if (!this.pasteWith(next, () => {
@@ -3332,7 +3337,8 @@ export class DocumentMode {
     // a header's typing goes on in the same step, as after Insert; a note's or text box's starts
     // again from here, so the paste is the document's step of Undo alone (not also one of the
     // box's own, whose Undo would leave the figures behind and make a step over the paste)
-    if (!b.hf) this.boxAgain();
+    // (a header's too, when the paste took bookmarks from where the text was cut: Undo there would leave them taken)
+    if (!b.hf) this.boxAgain(); else if (next !== kept) this.typingAgain(f);
     this.sayLeftOut(own, kind, (id) => { const to = ids.get(id); return (to !== undefined && placed.has(to)) || (own.box ? !!own.shown?.[id] : !NOT_AS_TEXT.includes(own.objects[id]?.kind)); });
   }
 

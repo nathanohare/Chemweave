@@ -631,7 +631,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     } else if (msoList) {
       // a Word list item: its level is in the style, its kind in the number or bullet in front
       const marker = wordMarker(el);
-      p.list = marker !== null && /^(?:\(?[0-9a-zA-Z]{1,15}[.)]|\[(?:\d{1,5}|[a-zA-Z]|[ivxlc]{1,15}|[IVXLC]{1,15})\])/.test(marker) ? 'number' : 'bullet';
+      p.list = marker !== null && /^(?:\(?[0-9a-zA-Z]{1,15}[.)]|\[(?:\d{1,5}|[a-zA-Z]|[ivxlc]{1,15}|[IVXLC]{1,15})\]$)/.test(marker) ? 'number' : 'bullet';
       // (a level is 0 to 8, as a list has nine: a long run of digits is no length to size the counts by)
       const level = Math.min(8, Number(msoList[1]) - 1);
       if (level > 0) p.level = level;
@@ -639,6 +639,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
       const before = wordNums[at];
       const key = (styleDecl(el, 'mso-list') ?? '').toLowerCase().replace(/\blevel\d+/, '').replace(/\s+/g, ' ');
       const got = p.list === 'number' ? wordNumber(marker ?? '', at, wordLists.get(key)?.[at]) : null;
+      // (letters in square brackets that are no Roman number, [lvx]: a mark, not a number)
+      if (!got && marker?.startsWith('[')) p.list = 'bullet';
       if (got) {
         // (its look, A. or c) say, is its list's at that level; a list is one until a level of it is numbered another way)
         let of = wordLists.get(key);
