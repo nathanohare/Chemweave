@@ -110,9 +110,9 @@ describe('anions written after a metal whose places are taken', () => {
 });
 
 describe('a ligand the text does not settle', () => {
-  it('leaves the label unread, where N and O may be one nitrosyl', () => {
-    for (const label of ['[Fe(CN)5NO]2−']) expect(count(label).notes.join(' '), label).toContain('isn\'t read');
-    expect(count('Na2[Fe(CN)5NO]·2H2O')).toBeUndefined();
+  it('reads NO as one nitrosyl, as nitroprusside is written: 18 electrons', () => {
+    // sodium nitroprusside, Na2[Fe(CN)5NO]·2H2O (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., 2014, chapter 13)
+    for (const label of ['[Fe(CN)5NO]2−', 'Na2[Fe(CN)5NO]·2H2O']) expect(count(label).electrons, label).toBe(18);
   });
   it('an oxide beside hydroxides is an oxide: potassium osmate is Os(VI)', () => {
     // Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, chapter 25

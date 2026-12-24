@@ -1,7 +1,7 @@
 // The headings and atom labels of a peak list, "δC1: 171.36, C2: 60.5" or "C1 – 171, C2 – 60", read past the same way by Check
 // NMR Data and the SI Project checks, so neither takes a label's number for a shift.
 
-import { labelsFromFirst, PEAK_DETAILS_START, withoutListLabels } from './frequency';
+import { ISOMER_BEFORE, labelsFromFirst, PEAK_DETAILS_START, withoutListLabels } from './frequency';
 import { peakMultiplicity } from './peak-details';
 import { findSolvent } from './solvents';
 
@@ -110,3 +110,83 @@ const HEADING_LETTER = /^[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z'′″]*\s*\(\s*
 const SPACED_LETTER = /^\s+[HC](?![−-]?\d{1,3}[a-z'′″]{0,2}\s{0,3}(?:[:=]|\(\s{0,3}[−-]?\d{1,3}[.,]\d))(?=[−-]?(?:\d{1,3}\.\d|(?:3[1-9]|[4-9]\d|[12]\d\d)(?!\d)))/;
 /** The same with a peak's details after a smaller number, "δ H7 (s, 1H)": "δ C1 (C=O)" is a label and its atom's group. */
 const SPACED_COUNTED = /^\s+[HC]([−-]?\d{1,3}\s{0,3}\(([^()]{0,60}))/;
+
+/** A list in the literature's words before the measured one, "lit. δ 7.30, 2.12; found δ 7.26, 2.10": what is before "found". */
+const LITERATURE_BEFORE = /(^|[^A-Za-z\d-])(?:[Cc]f\.?\s{0,3})?(?:[Ll]it(?:erature|\.)?:?)\s{0,3}(?:δ|𝛿)[^;\n]{1,600};\s{0,3}(?=(?:[Ff]ound|[Mm]easured|[Oo]bserved|[Oo]bs\.|[Tt]his\swork):?\s{0,3}(?:δ|𝛿))/gu;
+/** Whether the literature's list and what follows it, LITERATURE_BEFORE, is one stretch: in no bracket that closes, with no sentence's end or other list in it. */
+function staysInList(w: string): boolean {
+  let depth = 0;
+  for (const ch of w) { if (ch === '(') depth++; else if (ch === ')' && --depth < 0) return false; }
+  return !/NMR|\.\s{1,3}[A-Z\d]/.test(w);
+}
+/** The numbers of references, no shifts: "; see ref. 12, 13", ", as in lit. 12, 13 and 14", "lit. 12–14", "lit. 14:", "Data match
+ *  ref. 14.". [1] what is before, [2] "ref". */
+const REFERENCES = /([,;.]\s{0,3}(?:(?!NMR|HRMS|MS|IR)[A-Za-z]{1,14}\s{1,3}){0,8}?)(?:(?:see|as\sin|cf\.?|from|in)\s{1,3})?(?:(refs?|references?)|lit(?:erature)?)(?:\.\s{0,3}|\s{1,3})\[?\d{1,3}(?:\s{0,3}(?:,|and|&|[-‒–—−])\s{0,3}\d{1,3}(?!\d|\.\d)){0,8}\]?(?=\s{0,3}(?:$|[;)\n:]|\.(?!\d)))/gi;
+/** One shift of the literature's in a whole number after one of the list's in decimals, "170.5, lit. 171, 128.4". */
+const WHOLE_COMPARED = /(\d{1,3}[.,]\d{1,4})(\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,60}\)\s{0,3})?),\s{0,3}lit(?:erature|\.)?:?\s{1,3}(\d{1,3})(?=\s{0,3}(?:ppm\s{0,3})?,\s{0,3}\d{1,3}[.,]\d)/gi;
+/** Labels as withoutGroupLabels and withJoinedLabels know them, by what is written: [1] what is before, then the rest up to the bracket with the shift. */
+const LABELS: [RegExp, string][] = [
+  // N(CH3)2 is NMe2, 2×CH3 and 7-CH3 are CH3, =CH is CH, Cp* is Cp, and Cq 3 is Cq-3
+  [/([,;:=]\s{0,3}|δ[CH]?\s{0,3})N\(CH[3₃]\)[2₂](?=\s{0,3}[([]\s{0,3}\d{1,3}[.,]\d)/g, '$1NMe2'],
+  [/([,;:=]\s{0,3}|δ[CH]?\s{0,3})(?:\d\s?[x×]\s?|\d{1,2}[a-z'′]?-)(?=(?:CH[23₂₃]?|OMe|OCH[3₃]|Me|OH|NH[2₂]?)\s{0,3}[([]\s{0,3}\d{1,3}[.,]\d)/g, '$1'],
+  [/([,;:]\s{0,3}|δ[CH]?\s{0,3})=(?=CH?[2₂]?\s{0,3}[([]\s{0,3}\d{1,3}[.,]\d)/g, '$1'],
+  [/((?:[,;:=]|δ[CH]?)\s{0,3}Cp)\*(?=\s{0,3}[([]\s{0,3}\d{1,3}[.,]\d)/g, '$1'],
+  [/([,;:=]\s{0,3}|δ[CH]?\s{0,3})(C(?:q|H[23₂₃]?))\s(?=\d{1,2}[a-z'′]{0,2}\s{0,3}[([]\s{0,3}\d{1,3}[.,]\d)/g, '$1$2-'],
+  // (several labels of one shift: the first alone, "CH3-1, CH3-2 (21.0)", "H 2/H 6 (7.26, 2H, d)", "C-2,6 [128.4]")
+  [/([,;:=]\s{0,3}|δ[CH]?\s{0,3})((?:C(?:q|H[23₂₃]?)?|H)[\s-]?\d{1,2}[a-z'′]{0,2})(?:\s{0,3}(?:[/&]|,)\s{0,3}(?:(?:C(?:q|H[23₂₃]?)?|H)[\s-]?|(?=\d{1,2}(?:\s{0,3},\s{0,3}\d{1,2}){0,3}\s{0,3}\[))\d{1,2}[a-z'′]{0,2}){1,4}(?=\s{0,3}[([]\s{0,3}\d{1,3}[.,]\d)/g, '$1$2'],
+  // (a range in words, "H-2 (7.26 to 7.20, 2H, m)")
+  [/([([]\s{0,3}\d{1,3}\.\d{1,3})\s{1,3}to\s{1,3}(?=\d{1,3}\.\d{1,3}\s{0,3}(?:ppm\s{0,3})?,)/g, '$1–'],
+];
+/** A range with its multiplicity and no bracket, "7.26–7.20 m, 2.10 (s, 3H)". */
+const BARE_RANGE = /([,;:]\s{0,3}|δH?\s{0,3})(\d{1,2}\.\d{1,3}\s?[-‒–—−]\s?\d{1,2}\.\d{1,3})\s{1,3}(m|br\ss|s|d|t|q|dd)(?=\s{0,3}(?:[,;]|\.?\s{0,3}$))/g;
+/** A shift alone with its multiplicity and no bracket, "2.10 s", which no reader takes: a list with one is not read in part. */
+const BARE_PEAK = /(?:^|[^\d.–-])\d{1,2}\.\d{1,3}\s{1,3}(?:m|br\ss|s|d|t|q|dd)\s{0,3}(?:[,;]|\.?\s{0,3}$)/;
+/** A carbon's label with a whole-number shift in its bracket, "C1 (170)": [1] what is before, [2] the shift. */
+const WHOLE_LABELED = /([,;:=]\s{0,3}|δC?\s{0,3})C(?:q|H[23₂₃]?)?-?\d{1,2}[a-z'′]{0,2}\s{0,3}\(\s{0,3}(\d{2,3})\s{0,3}(?:ppm\s{0,3})?\)/g;
+/** A group of carbons with the shifts of each in one bracket, "ArC (140.2, 128.4)", "aromatic C [140.2; 128.4 ppm]": [1] what is before, [2] the shifts. */
+const SHIFTS_IN_BRACKET = /([,;:=]\s{0,3}|δC?\s{0,3})(?:Ar(?:-?CH?)?|C-?Ar|CHAr|[Aa]rom(?:atic|\.)?(?:\sCH?)?|C(?:q|H[23₂₃]?)?|C=[OCN]|C≡[CN]|CO|Ph)\s{0,3}[([]\s{0,3}(\d{2,3}\.\d{1,3}(?:\s{0,3}ppm)?(?:\s{0,3}[,;]\s{0,3}\d{2,3}\.\d{1,3}(?:\s{0,3}ppm)?){1,8})\s{0,3}[)\]]/g;
+/** A solvent's, standard's or impurity's shifts in its bracket, "DMSO (39.5, 40.1)": [1] what is before, [2] the name. */
+const OTHERS_IN_BRACKET = /([,;]\s{0,3})([A-Z][A-Za-z₂₃\d]{0,8}(?:-d\d{1,2})?)\s{0,3}\(\s{0,3}\d{1,3}\.\d{1,3}(?:\s{0,3},\s{0,3}\d{1,3}\.\d{1,3}){1,8}\s{0,3}\)/g;
+/** The heading of a list and its element, the last before a place: "13C NMR", "δH". */
+const HEADINGS = /(?:13|¹³)\s?(C)|(?:1|¹)\s?(H)(?=\s?(?:\{|[-‐-―]?\s?NMR))|δ\s?([CH])(?![a-z])/g;
+/** Words after which numbers are not the list's: a 2D or edited spectrum, a chromatogram, an analysis. */
+const OTHER_DATA = /DEPT|HMBC|HSQC|HMQC|COSY|NOE|ROE|TOCSY|HPLC|INADEQUATE|[Ff]ound|[Cc]alc|[Aa]nal/;
+/** Whether a place stands in a list of carbon shifts, with no other data begun before it. */
+function inCarbonList(all: string, at: number): boolean {
+  const before = all.slice(Math.max(0, at - 3000), at);
+  let last: RegExpExecArray | null = null;
+  for (const m of before.matchAll(HEADINGS)) last = m;
+  return !!last && !!(last[1] || last[3] === 'C') && !OTHER_DATA.test(before.slice(last.index));
+}
+
+/**
+ * A report in the words the readers know: labels of a list written in less usual ways as the usual ones, and without the literature's numbers that are
+ * told by the words beside them (a list before the measured one, references, one whole number compared). One step for Check NMR Data and the SI Project.
+ */
+export function plainReport(textIn: string): string {
+  // (a label's raised or lowered 3, "CH₃-1", as typed plainly)
+  let text = textIn.replace(/CH([₂₃])(?=-\d)/g, (_w, n: string) => (n === '₂' ? 'CH2' : 'CH3'));
+  if (/lit|ref/i.test(text)) {
+    text = text.replace(LITERATURE_BEFORE, (w: string, pre: string) => (staysInList(w.slice(pre.length)) ? pre : w))
+      // (a reference's number only after a shift with decimals: "δ 170, 128, lit. 171, 129" has shifts; nor "lit. 170,6", a shift with a decimal comma)
+      .replace(REFERENCES, (w: string, pre: string, ref: string | undefined, at: number, all: string) => (ref || /[-‒–—−]\s{0,3}\d/.test(w) || /(?:^|[^\d.])\d{1,3}\.\d{1,3}(?![\d.])[^;\n]{0,80}$/.test(all.slice(Math.max(0, at - 90), at)) || (!/\d,\d/.test(w) && /(?:^|[^\d.,])\d{1,3},\d{1,2}(?![\d.,]\d?)[^;\n]{0,80}$/.test(all.slice(Math.max(0, at - 90), at))) ? pre + (all[at + w.length] === ':' ? 'lit.' : '') : w))
+      .replace(WHOLE_COMPARED, (w: string, shift: string, details: string, whole: string) => (Math.abs(Number(shift.replace(',', '.')) - Number(whole)) <= 1.5 ? shift + details : w))
+      // (the literature's conditions, "lit. (CDCl3, 400 MHz) 5.32, 2.12", after a shift of the list)
+      .replace(/([,;.]\s{0,3}lit(?:erature|\.)?:?)\s{0,3}\([^()]{0,40}MHz[^()]{0,40}\)\s{0,3}:?(?=\s{0,3}\d{1,3}[.,]\d)/gi, (w: string, word: string, at: number, all: string) => (/δ[^δ]*\d/.test(all.slice(Math.max(0, at - 400), at)) ? word : w));
+  }
+  // ("…, reported: 5.32, 2.12" as "lit.: 5.32, 2.12")
+  if (/eported:/.test(text)) text = text.replace(/([,;.]\s{0,3})[Rr]eported:(?=\s{0,3}\d{1,3}[.,]\d)/g, (w: string, pre: string, at: number, all: string) => (/δ[^δ]*\d/.test(all.slice(Math.max(0, at - 400), at)) && !ISOMER_BEFORE.test(all.slice(Math.max(0, at - 60), at + 1)) ? `${pre}lit.:` : w));
+  for (const [re, to] of LABELS) text = text.replace(re, to);
+  if (!BARE_PEAK.test(text.replace(BARE_RANGE, '$1'))) text = text.replace(BARE_RANGE, '$1$2 ($3)');
+  // (carbons' labels with whole-number shifts, two or more, "C1 (170), C2 (128)": one alone may be a shift with its count)
+  // (and not in the words after a list whose shifts stand on their own, "170.5 (C1), 21.0; C1 (15), C2 (20) were assigned")
+  const wholes = /13\s?C|¹³C/.test(text) ? [...text.matchAll(WHOLE_LABELED)] : [];
+  if (wholes.length > 1) {
+    // (its own list alone, from its δ or heading: a ¹H list before it has decimals of its own)
+    const first = wholes[0].index + wholes[0][1].length, list = text.slice(Math.max(0, first - 3000), first);
+    const start = Math.max(0, list.lastIndexOf('δ'), list.lastIndexOf('13C'), list.lastIndexOf('13 C'), list.lastIndexOf('¹³C'));
+    if (!/[,;:=δ]\s{0,3}\d{1,3}\.\d{1,3}(?!\d|\s?MHz)/.test(list.slice(start))) text = text.replace(WHOLE_LABELED, '$1$2');
+  }
+  return text.replace(OTHERS_IN_BRACKET, (w: string, pre: string, label: string) => (NO_ATOM.test(label) || findSolvent(label) ? pre : w))
+    .replace(SHIFTS_IN_BRACKET, (w: string, pre: string, shifts: string, at: number, all: string) => (inCarbonList(all, at + pre.length) ? pre + shifts.replace(/;/g, ',') : w));
+}
