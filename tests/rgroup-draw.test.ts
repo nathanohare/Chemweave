@@ -11,6 +11,10 @@ import { attachmentStart, canDrawGroup, drawnGroupProblem, groupOnly, restartGro
 import { buildVariant, genericSites } from '../src/chem/markush';
 import { toMolfile } from '../src/chem/molfile';
 import { structureDoc } from '../src/sheet/structure-doc';
+import { figureBox, refitTableFigures } from '../src/editor/table-figs';
+import { plainMeasure } from '../src/chem/reaction';
+import { tableWithStructures } from '../src/ui/pasted-cell-drawings';
+import { layoutTable } from '../src/table';
 
 const ANISOLE = 'InChI=1S/C7H8O/c1-8-7-5-3-2-4-6-7/h2-6H,1H3';
 const BIPHENYL = 'InChI=1S/C12H10/c1-3-7-11(8-4-1)12-9-5-2-6-10-12/h1-10H';
@@ -104,6 +108,14 @@ describe('a drawn R group on a core', () => {
     expect(rowMolfiles(doc, ids, ['R1'], [{ values: [g] }])).toEqual([null]);
   });
 
+  it('leaves no wedge on a double bond, whichever side drew the wedge', () => {
+    const core = (order: 1 | 2, display: 'solid' | 'wedge') => { const doc = new Doc(); doc.edit('c', () => { const c = doc.addAtom(0, 0); doc.addBond(c.id, doc.addAtom(-12, 8).id); doc.addBond(c.id, doc.addAtom(-12, -8).id); doc.addBond(c.id, doc.addAtom(14, 0, 6, { label: 'R1' }).id, order, display); }); return doc; };
+    const joint = (doc: Doc, g: DrawnGroup) => { const b = [...withGroups(doc, doc.atoms.keys(), { R1: g }).bonds.values()].at(-1)!; return [b.order, b.display]; };
+    const oxo = group((d, first) => { d.updateAtom(first.id, { z: 8 }); d.updateBond([...d.bonds.values()][0].id, { order: 2 }); });
+    expect(joint(core(1, 'wedge'), oxo)).toEqual([2, 'solid']);
+    expect(joint(core(2, 'solid'), group((d) => d.updateBond([...d.bonds.values()][0].id, { display: 'wedge' })))).toEqual([2, 'solid']);
+  });
+
   it('says why a drawing is not one group', () => {
     const start = attachmentStart(ACS_1996);
     expect(drawnGroupProblem(start)).toBeNull();
@@ -184,5 +196,41 @@ describe('a drawn R group on a core', () => {
     // (inside a longer label too, drawn or typed)
     const o = benzene({ 0: 'OR1' }), inside = genericSites(o.doc, o.ids, true);
     for (const pick of [phenyl(), 'Ph']) { const w = buildVariant(o.doc, o.ids, inside, [pick]); expect(inchi(toMolfile(w, w.atoms.keys()).molblock)).toBe(DIPHENYL_ETHER); }
+  });
+});
+
+describe('the room a drawn group takes', () => {
+  const measure = (t: string, size: number) => t.length * size * 0.5;
+  /** Half the wavy line of the ACS style: about one and a half labels and 3 points long in all. */
+  const HALF = (1.5 * ACS_1996.labelSize + 3) / 2;
+  const turned = (deg: number) => {
+    const d = structureDoc(attachmentStart(ACS_1996), ACS_1996), c = [...d.atoms.values()].find((a) => !a.attach)!, L = d.style.bondLength;
+    d.edit('turn', () => d.updateAtom(c.id, { x: L * Math.cos((deg * Math.PI) / 180), y: L * Math.sin((deg * Math.PI) / 180) }));
+    return d;
+  };
+
+  it('counts the wavy line across the end of a bond that lies flat or stands upright', () => {
+    for (const [deg, w, h] of [[0, ACS_1996.bondLength, 2 * HALF], [180, ACS_1996.bondLength, 2 * HALF], [90, 2 * HALF, ACS_1996.bondLength]]) {
+      const d = turned(deg), b = figureBox(d, new Set(d.atoms.keys()), undefined, plainMeasure(d))!;
+      expect(Math.abs(b.x2 - b.x1 - w), `${deg}`).toBeLessThan(1);
+      expect(Math.abs(b.y2 - b.y1 - h), `${deg}`).toBeLessThan(1);
+    }
+  });
+
+  it('keeps the wavy line of a methyl group inside its cell on the canvas, and stays so after the next change', () => {
+    const d = turned(0);
+    const layoutOf = (t: Parameters<typeof layoutTable>[0]) => layoutTable(t, ACS_1996.captionSize, measure);
+    const got = tableWithStructures([[{ text: 'R' }], [{ text: '', drawing: { contents: groupOnly(d.contents()), style: ACS_1996 } }]] as Parameters<typeof tableWithStructures>[0], ACS_1996, { text: measure, measure: (x) => plainMeasure(x), layoutOf });
+    const room = got.table.rows[1][0].fig!;
+    expect(room.h).toBeGreaterThan(2 * HALF);
+    expect(room.w).toBeGreaterThan(ACS_1996.bondLength);
+    const doc = new Doc();
+    doc.edit('Table', () => { doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: 100, y2: 40, table: got.table }); got.place(doc, { x: 0, y: 0 }); });
+    const box = layoutOf(got.table).figs[0].box, point = [...doc.atoms.values()].find((a) => a.attach)!;
+    expect(point.y - HALF).toBeGreaterThan(box.y1 - 1);
+    expect(point.y + HALF).toBeLessThan(box.y2 + 1);
+    const table = [...doc.shapes.values()].find((x) => x.kind === 'table')!;
+    refitTableFigures(doc, new Map([['a' + point.id, { ...point }]]), plainMeasure(doc), layoutOf);
+    expect(doc.shapes.get(table.id)!.table!.rows[1][0].fig).toEqual(room);
   });
 });

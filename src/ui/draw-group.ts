@@ -21,7 +21,7 @@ export interface GroupDrawing extends DrawToolsHost {
   escape(): void;
 }
 
-const INFO = 'Draw the group outward from the attachment point (the wavy line), using these buttons, the toolbox and the usual keys: point at an atom and type N, O, Cl…, or draw bonds from it. The end of the starting bond is a CH₃ until you change it.';
+const INFO = 'Draw the group outward from the attachment point (the wavy line), using these buttons, the toolbox and the usual keys: point at an atom and type N, O, Cl…, or draw bonds from it. The starting bond ends in a CH₃, or in the group typed in the table, until you change it.';
 const TEXT_INFO = 'The table shows the drawing unless you type a label here (4-MeOC₆H₄). The formula and masses are always calculated from the drawing.';
 
 /** Draw (or draw again) what `label` (R1) is; null when it is canceled. */

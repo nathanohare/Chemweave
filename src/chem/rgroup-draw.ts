@@ -165,10 +165,11 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
   // the one bond both were drawn with: the core's, unless the group's says more (=O, a wedge from its first atom)
   if (special && joint && kept.length) {
     const far = other(joint, id), { id: _id, a1, a2: _a2, order, display, ...more } = structuredClone(bond);
-    if (!plainBond(bond)) {
+    // (a wedge is drawn on a single bond only: what a double bond has at its ends is no center it could show)
+    if (!plainBond(bond) && joint.order <= order) {
       doc.removeBond(joint.id);
-      doc.addBond(a1 === point.id ? far : id, a1 === point.id ? id : far, Math.max(order, joint.order), display, { ...more, id: joint.id });
-    } else if (order > joint.order) doc.updateBond(joint.id, { order });
+      doc.addBond(a1 === point.id ? far : id, a1 === point.id ? id : far, order, display, { ...more, id: joint.id });
+    } else if (order > joint.order) doc.updateBond(joint.id, { order, display: 'solid' });
   }
   // (drawn apart from the core, the group says nothing of E or Z at the bond between them)
   if (joint) eitherWay(doc, doc.bondBetween(id, other(joint, id)));

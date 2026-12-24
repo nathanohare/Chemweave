@@ -58,6 +58,8 @@ const plain = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s_^{}=
 const NO_WORD = /^(?=.)(?:compound|compd|cmpd|cpd|comp|entry|product|example|structure|name|code)?(?:no|nr|num|number|id|#)?s?\.?$/;
 /** A compound's own number: 1a, 12, a, iv. */
 const NUMBERED = /\d|^[a-z]$|^[ivxl]+$/;
+/** Those of these words that say so wherever the column is (a Name or a Structure further on may be a column of its own). */
+const NO_ANYWHERE = /^(?:compound|compd|cmpd|cpd|entry)(?:no|nr|num|number|id|#)?s?\.?$|^(?:no|nr|num|number|#)\.?$/;
 /** A label that names a place (R1, R2, R'), not a group a compound could have there (Ar, X). */
 const PLACE = /^(?:r|ar|x|y|z)[\d']+$/;
 /** What a column after the R groups is called. */
@@ -79,7 +81,8 @@ export function isHeader(line: readonly string[], labels: readonly string[], col
   // (a lone s is a compound numbered S)
   // (the R groups may come in any order: they are placed by their names)
   if (no && no !== 's' && NO_WORD.test(no)) return cells.some((c) => c && want.includes(c));
-  if (!NUMBERED.test(no) && want.every((l) => PLACE.test(l) && cells.includes(l))) return true;
+  // (R1 in the first cell is that label, not a compound's number)
+  if ((!NUMBERED.test(no) || want.includes(no)) && want.every((l) => PLACE.test(l) && cells.includes(l))) return true;
   if (NUMBERED.test(no) || !match.length || match.length < landing.length) return false;
   return match.length > 1 || PLACE.test(match[0][1]) || cells.slice(labels.length + 1 - col0).some((c) => RESULT_WORD.test(c));
 }
@@ -509,6 +512,11 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
 
   /** Where each pasted column goes: the number, a group, a column of the table (put back or made for it), or nowhere, with why. */
   type Place = { to: 'number' } | { to: 'group'; k: number } | { to: 'own'; col: Col } | { to: 'none'; why?: string };
+  /** The custom column a pasted heading names: the same heading, or one that only adds its unit (Yield for Yield (%), never Yield (mg)). */
+  const customFor = (name: string, among: readonly Col[]): Col | undefined => {
+    const n = plain(name), customs = n ? among.filter((c) => c.is.kind === 'custom' && c.is.name.trim()) : [];
+    return customs.find((c) => plain(nameOf(c)) === n) ?? (n.includes('(') ? undefined : customs.find((c) => unbracketed(nameOf(c)) === n));
+  };
   const placesFor = (header: readonly string[] | null, lines: readonly (readonly string[])[], col0: number): Place[] => {
     const width = Math.max(...lines.map((l) => l.length)), extra = shown(), first = 1 + labels.length, taken = new Set<number>();
     let room = CUSTOM_MAX - extra.filter((c) => c.is.kind === 'custom').length;
@@ -522,13 +530,15 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     const byPlace = (at: number): Place | null => (at === 0 ? { to: 'number' } : at < first ? { to: 'group', k: at - 1 } : null);
     if (header) {
       const named = header.map(plain), want = labels.map(plain), given = new Set(named.flatMap((n) => { const k = want.indexOf(n); return n && k >= 0 ? [k] : []; }));
+      // the compound numbers: the column called so, or the one pasted onto them unless its heading says it is something else
+      const all = [...extra, ...hidden()], called = named.findIndex((n) => NO_ANYWHERE.test(n) && !want.includes(n));
+      const numberAt = called >= 0 ? called : col0 === 0 && !want.includes(named[0]) && !customFor(header[0], all) && !RESULT_WORD.test(named[0]) && !CALCULATED_WORD.test(named[0]) ? 0 : -1;
       return Array.from({ length: width }, (_, k): Place => {
         const name = (header[k] ?? '').trim(), n = plain(name), label = n ? want.indexOf(n) : -1, at = byPlace(col0 + k);
         if (label >= 0) return { to: 'group', k: label };
-        if (at?.to === 'number' || (k === 0 && NO_WORD.test(n) && n)) return { to: 'number' };
+        if (k === numberAt) return { to: 'number' };
         if (!n) return at?.to === 'group' && !given.has(at.k) ? at : made(k, '');
-        const customs = [...extra, ...hidden()].filter((c) => c.is.kind === 'custom' && !taken.has(c.id));
-        const same = customs.find((c) => plain(nameOf(c)) === n) ?? customs.find((c) => unbracketed(nameOf(c)) === unbracketed(name));
+        const same = customFor(name, all.filter((c) => !taken.has(c.id)));
         if (same && (same.is.on || room-- > 0)) return own(same);
         if (CALCULATED_WORD.test(n)) return { to: 'none', why: `${name} is calculated` };
         return made(k, name);
@@ -559,8 +569,9 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     let lines = withoutTrailingBlanks(parseDelimited(text, '\t').map((l) => l.map((c) => c.replace(/\s*\n\s*/g, ' ').trim())).filter((l, i, a) => l.some((c) => c) || i < a.length - 1), (c) => c === '');
     if (!lines.length) return;
     // (its headings say where each column goes, whatever their order)
-    const heads = shown().flatMap((c) => (c.is.kind === 'custom' && c.is.name.trim() ? [plain(c.is.name)] : []));
-    const header = lines.length > 1 && (col0 <= labels.length ? isHeader(lines[0], labels, col0) : lines[0].some((c) => c) && lines[0].every((c) => !c || heads.includes(plain(c)))) ? lines[0] : null;
+    // (pasted into a custom column: one of the cells is a heading of the table's, and none is a value)
+    const named = (l: readonly string[]) => { const own = [...shown(), ...hidden()]; return l.some((c) => customFor(c, own)) && l.every((c) => !c || customFor(c, own) || /^\p{L}/u.test(c)); };
+    const header = lines.length > 1 && (col0 <= labels.length ? isHeader(lines[0], labels, col0) : named(lines[0])) ? lines[0] : null;
     if (header) lines = lines.slice(1);
     const places = placesFor(header, lines, col0), left = Math.max(0, row0 + lines.length - ROWS_MAX);
     if (left) lines = lines.slice(0, lines.length - left);

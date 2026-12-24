@@ -8,6 +8,7 @@
 import type { Doc, Entity, Shape, TableData } from '../model';
 import { add, sub, type Rect, type Vec } from '../geom';
 import { cellMovedTo, forgetShifts, partAt, rowSpanOf, spanOf, type TableLayout } from '../table';
+import { withAttachMarks } from '../render/atom-marks';
 import { selectionBox, type Measure, type Selection } from './arrange';
 import { followPins, hasPins, mapArrowPins } from '../chem/pins';
 import { refitRingFills } from '../chem/ring-fill';
@@ -79,6 +80,12 @@ export function overCells(s: Shape, layoutOf: (t: TableData) => TableLayout): (p
 /** The structures a table's cells hold now (to move with it). */
 export function tableContents(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout): number[] {
   return [...tableCells(doc, s, layoutOf).values()].flatMap((f) => [...f]);
+}
+
+/** The box a structure fills in a cell: its atoms, labels and repeat brackets, and the marks of its points of attachment. */
+export function figureBox(doc: Doc, atoms: Set<number>, brackets: Iterable<number> | undefined, m: Measure): Rect | null {
+  const b = selectionBox(doc, atomsOnly(atoms, brackets), m);
+  return b && withAttachMarks(doc, atoms, b);
 }
 
 /** The room a cell keeps for a structure whose atoms and labels fill `b`. */
@@ -217,7 +224,7 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
     let next: TableData = t;
     const rows = t.rows.map((row, r) => row.map((cell, c) => {
       const f = held.get(`${r},${c}`);
-      const b = f && selectionBox(doc, atomsOnly(f, brackets.get(`${r},${c}`)), m);
+      const b = f && figureBox(doc, f, brackets.get(`${r},${c}`), m);
       const fig = b ? figureRoom(b, L) : undefined;
       if (!fig && !cell.fig) return cell;
       if (fig && cell.fig && Math.abs(fig.w - cell.fig.w) < 0.5 && Math.abs(fig.h - cell.fig.h) < 0.5) return cell;
@@ -240,7 +247,7 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
     // each structure centred in its room
     for (const fig of fin.figs) {
       const f = held.get(`${fig.r},${fig.c}`);
-      const b = f && selectionBox(doc, atomsOnly(f, brackets.get(`${fig.r},${fig.c}`)), m);
+      const b = f && figureBox(doc, f, brackets.get(`${fig.r},${fig.c}`), m);
       if (!f || !b) continue;
       const want = { x: s.x1 + (fig.box.x1 + fig.box.x2) / 2, y: s.y1 + (fig.box.y1 + fig.box.y2) / 2 };
       const now = mid(b);

@@ -55,6 +55,7 @@ import { addInk } from './editor/stacking';
 import { Editor, TOOLS, attachKindOf, type AttachKind, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
+import { figureBox } from './editor/table-figs';
 import { atomsBox, type Align, units, moveUnit, joinLoose, withFrameContents } from './editor/arrange';
 import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
@@ -17326,8 +17327,7 @@ function highlightSample(colour: string, style: HighlightStyle): HTMLCanvasEleme
 }
 
 /** Draw `d` fitted (with a margin, never larger than `most`×) into `canvas` on white, for a window's preview. */
-function paintDocFitted(d: Doc, canvas: HTMLCanvasElement, most = 3, pad = 14): void {
-  const box = d.bounds();
+function paintDocFitted(d: Doc, canvas: HTMLCanvasElement, most = 3, pad = 14, box = d.bounds()): void {
   const w = canvas.clientWidth || 220, h = canvas.clientHeight || 140, dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
@@ -20204,11 +20204,11 @@ const groupDrawing = (style: DocStyle, problem: (c: Contents) => string | null):
 const RGROUP_SCALE = 1.5;
 
 /** A small picture of a drawing `w` × `h` for the R-Group Table's window, painted once it is on the page. */
-function smallPicture(d: Doc, w: number, h: number, most: number, pad: number): HTMLCanvasElement {
+function smallPicture(d: Doc, w: number, h: number, most: number, pad: number, box = d.bounds()): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.style.width = `${w}px`;
   canvas.style.height = `${h}px`;
-  requestAnimationFrame(() => paintDocFitted(d, canvas, most, pad));
+  requestAnimationFrame(() => paintDocFitted(d, canvas, most, pad, box));
   return canvas;
 }
 
@@ -20252,8 +20252,11 @@ async function rGroupTable(): Promise<void> {
       return got;
     },
     cantDraw: (label) => (cellEdit ? 'Groups can only be typed while a structure is open in a box. To draw one, make the table in a Canvas file.' : canDrawGroup(doc, groups.find((g) => g.label === label)!.atoms) ? null : `${label} can't be drawn here because it is part of a longer label. Label an atom ${label} on its own to draw it.`),
-    // (at the table's own scale in the window)
-    picture: (g) => { const d = structureDoc(g.drawing, style), b = d.bounds()!; return smallPicture(d, Math.ceil((b.x2 - b.x1) * RGROUP_SCALE) + 8, Math.ceil((b.y2 - b.y1) * RGROUP_SCALE) + 8, RGROUP_SCALE, 4); },
+    // (at the table's own scale in the window, with the room its labels and the wavy line take, as its cell on the canvas has)
+    picture: (g) => {
+      const d = structureDoc(g.drawing, style), b = figureBox(d, new Set(d.atoms.keys()), undefined, plainMeasure(d))!;
+      return smallPicture(d, Math.ceil((b.x2 - b.x1) * RGROUP_SCALE) + 8, Math.ceil((b.y2 - b.y1) * RGROUP_SCALE) + 8, RGROUP_SCALE, 4, b);
+    },
     calculate: async (values) => (gone() ? null : massesOf(values)),
     preview: (values) => (gone() ? null : smallPicture(rowStructure(doc, ids, Object.fromEntries(labels.map((l, k) => [l, values[k]]))), 240, 170, 1.8, 10)),
   }, rgroupColumns);

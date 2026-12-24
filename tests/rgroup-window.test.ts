@@ -183,6 +183,23 @@ describe('the rows of the table', () => {
     pasteAt(g, 'Compound 1 Yield (%)', 'Yield (%)\n90\n91\n');
     expect(g.read().map((r) => r.own)).toEqual([{ '1:Yield (%)': '90' }, { '1:Yield (%)': '91' }]);
   });
+  it('a pasted heading goes to a column of its own when its unit is another, and Yield alone is Yield (%)', () => {
+    const g = live();
+    pasteAt(g, 'Compound 1 R1', 'R1\tYield (mg)\nMe\t12\n');
+    expect(g.read()[0].own).toEqual({ '1:Yield (mg)': '12' });
+    pasteAt(g, 'Compound 1 Yield (%)', 'Yield\tmp (°C)\n90\t37\n');
+    expect(g.read()[0].own).toEqual({ '1:Yield (%)': '90', '1:Yield (mg)': '12', '1:mp (°C)': '37' });
+    // values are no headings, also one that reads as a heading does
+    pasteAt(g, 'Compound 1 Yield (%)', 'Yield\t5\n90\t37\n');
+    expect(g.read()[0].own!['1:Yield (%)']).toBe('Yield');
+  });
+  it('the compound numbers are found wherever their column is, and a table without them starts with R1', () => {
+    const g = live([], [{ kind: 'custom', name: 'Yield (%)', on: true }]);
+    pasteAt(g, 'Compound 1 number', 'Yield\tR1\tCompound\n85\tMe\t2a\n');
+    expect([g.read(), names(g)[0]]).toEqual([[{ number: '2a', values: ['Me'], own: { '1:Yield (%)': '85' } }], 'Yield (%)']);
+    pasteAt(g, 'Compound 2 number', 'R1\tYield\nEt\t72\n');
+    expect(g.read()[1]).toEqual({ values: ['Et'], own: { '1:Yield (%)': '72' } });
+  });
   it('a paste longer than the table takes says what is left out', () => {
     const g = live([], []);
     pasteAt(g, 'Compound 1 R1', Array.from({ length: ROWS_MAX + 5 }, () => 'Me').join('\n'));
