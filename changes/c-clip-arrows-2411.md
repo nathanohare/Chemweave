@@ -1,6 +1,6 @@
 Fixed: Copy and paste: Paste from a menu in a browser asks once, not twice, when the browser names a text and then does not give it.
 Fixed: Canvas: Paste from the menu in a browser asks once, not twice, also for a picture and in the Energy Diagram window.
-Fixed: Document: a text that the browser names and then does not give is not pasted as the drawing copied here last.
+Fixed: Copy and paste: a text that the browser names and then does not give is not pasted as the drawing copied here last.
 Fixed: Spreadsheet: Paste from the menu in a browser asks once for a cell whose text could be a structure's SMILES, such as CCO.
 Fixed: Document: Paste from the menu in a browser asks once, also for a picture and after a copy made here.
 Fixed: Spreadsheet: 10⁵ copied from a web page is pasted as 10⁵, also when a plain 105 was copied in the spreadsheet before it.
