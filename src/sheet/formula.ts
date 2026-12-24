@@ -611,7 +611,8 @@ export function moveNameRef(r: RefToken, axis: 'row' | 'col', move: (r: RefToken
     }
     return null;
   };
-  const a = end(r.a, 1), b = end(r.b, -1);
+  // (with nothing left on that side, written back to front, $A5:$A$1 without row 1: the first one on the other)
+  const a = end(r.a, 1) ?? end(r.a, -1), b = end(r.b, -1) ?? end(r.b, 1);
   return a && b ? { ...r, a, b } : { ...r, broken: true };
 }
 

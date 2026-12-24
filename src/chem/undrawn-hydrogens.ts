@@ -21,7 +21,7 @@ import { isAtomSymbol, isElectrons, isLonePair, pairOwner, pairsOn, pairWay } fr
 export interface UndrawnH { atom: number; way: Vec }
 
 /** What the label of an acid or alcohol written as text leaves when its O–H or S–H hydrogen is drawn, or that of an ammonium its N–H: OEt for EtOH, NMe2 for NHMe2+. `side`: where the H is written. */
-interface AcidLabel { label: string; z: number; side: -1 | 1; /** How many characters before the O, S or N that carries it. */ at: number }
+interface AcidLabel { label: string; z: number; side: -1 | 1; /** How many characters before the O, S or N that carries it. */ at: number; /** The ion it is of has a plus charge. */ plus?: true }
 
 /** The oxyacids whose formula doesn't show which atom the hydrogen is on. */
 const OXYACIDS: Record<string, string> = { HNO3: 'ONO2', H2SO4: 'OSO3H', H3PO4: 'OPO3H2', HClO4: 'OClO3', HClO3: 'OClO2', HCO2H: 'OCHO', HCOOH: 'OCHO', 'HC(O)OH': 'OCHO' };
@@ -45,23 +45,34 @@ function skeleton(label: string, ext: number, gains = false): string | null {
 
 /** The groups a label is written from, the last first, each with its atom before its hydrogens: CH2CH3 for CH3CH2, CH2NH2 for H2NCH2. Null where they can't be told apart. */
 function turnedRound(label: string): string | null {
-  const parts = label.match(/HO2C|HOOC|H\d*[NOS]|\([^()]*\)\d*|C(?:(?:H|F|Cl|Br|I)\d*)+|[NOS](?:H\d*)?|[A-Z][a-z]*\d*/g) ?? [];
+  const parts = label.match(/HO2C|HOOC|C6H4|CH?\([^()]*\)\d*|SO2|CO(?=[A-Z])|H\d*[NOS]|\([^()]*\)\d*|C(?:(?:H|F|Cl|Br|I)\d*)+|[NOS](?:H\d*)?|[A-Z][a-z]*\d*/g) ?? [];
   if (parts.length > 40 || parts.join('') !== label) return null;
   return parts.reverse().map((x) => (/^HO(?:2|O)C$/.test(x) ? 'CO2H' : x.replace(/^(H\d*)([NOS])$/, '$2$1'))).join('');
 }
 
-/** The N–H of an ammonium ion with groups, written as one label (NHEt3+, or NHMe2+ on a bond; `ext`: the valence its bonds take), its charge apart, or null. */
-function ammoniumLabel(t: string, ext: number): AcidLabel | null {
-  const first = /^(?:NH(\d?)|H(\d?)N)(?!\d)(.+)$/.exec(t), last = first ? null : /^(.+?)(?:NH(\d?)|H(\d?)N)$/.exec(t);
-  const rest = first?.[3] ?? last?.[1], n = Number((first ? first[1] || first[2] : last?.[2] || last?.[3]) || 1);
-  if (!rest) return null;
-  const less = hLabel(7, n - 1), whole = skeleton(`${t}+`, ext), turned = last ? turnedRound(rest) : null;
-  // (the nitrogen has all its bonds, and no more)
-  if (whole === null || labelOverValent(`${t}+`, ext, 0).length || !labelOverValent(`${t}+`, ext + 1, 0).length) return null;
-  const at = last ? rest.length + (/N$/.test(t) ? t.length - rest.length - 1 : 0) : t.indexOf('N');
-  const same = (label: string) => skeleton(`${label}+`, ext + 1, true) === whole && labelGraph(`${label}+`, ext + 1)?.atoms[0]?.z === 7;
-  const label = [rest, ...(turned && turned !== rest ? [turned] : [])].map((x) => less + x).find(same);
-  return label === undefined ? null : { label, z: 7, side: last ? 1 : -1, at };
+/**
+ * The N–H of an ammonium ion with groups, or the O–H of an oxonium ion, written as one label (NHEt3+, CH3NH3+, CH3OH2+, or NHMe2+ on a
+ * bond; `ext`: the valence its bonds take), its charge apart, or null. The hydrogen is one that leaves a whole neutral molecule
+ * behind: CH3NH2 of CH3NH3+, and of HOCH2CH2NH3+ HOCH2CH2NH2, never the zwitterion with the N's hydrogens all there.
+ */
+function cationLabel(t: string, ext: number): AcidLabel | null {
+  for (const z of [7, 8]) {
+    const x = z === 7 ? 'N' : 'O';
+    // (the end of the label first, where its plus is written)
+    for (const last of [true, false]) {
+      const m = (last ? (z === 7 ? /^(.+?)(?:NH(\d?)|H(\d?)N)$/ : /^(.+?)(?:OH(\d?)|H(\d?)O)$/) : z === 7 ? /^(?:NH(\d?)|H(\d?)N)(?!\d)(.+)$/ : /^(?:OH(\d?)|H(\d?)O)(?!\d)(.+)$/).exec(t);
+      if (!m) continue;
+      const rest = last ? m[1] : m[3], n = Number((last ? m[2] || m[3] : m[1] || m[2]) || 1), less = hLabel(z, n - 1), base = last ? rest + less : less + rest;
+      // (on a bond, the label is joined through that N or O; and without the hydrogen each atom has all its bonds, and no more)
+      if (ext && labelGraph(`${t}+`, ext)?.atoms[0]?.z !== z) continue;
+      const whole = skeleton(base, ext);
+      if (whole === null || labelOverValent(base, ext, 0).length || !labelOverValent(base, ext + 1, 0).length) continue;
+      const turned = last ? turnedRound(rest) : null;
+      const label = [...(turned && turned !== rest ? [turned] : []), rest].map((y) => less + y).find((y) => labelGraph(y, ext)?.atoms[0]?.z === z && !labelOverValent(y, ext, 0).length && skeleton(y, ext) === whole);
+      if (label !== undefined) return { label, z, side: last ? 1 : -1, at: last ? rest.length + (t.endsWith(x) ? t.length - rest.length - 1 : 0) : t.indexOf(x), plus: true };
+    }
+  }
+  return null;
 }
 
 /** The O–H or S–H of a molecule written as one label (EtOH, HOAc, TsOH, CH3COOH, H2SO4), or the N–H of an ammonium ion (`plus`), or null. */
@@ -69,7 +80,7 @@ function acidLabel(label: string, plus = false, ext = 0): AcidLabel | null {
   const t = label.trim(), key = plus ? `${t}+${ext}` : t, known = acids.get(key);
   if (known !== undefined) return known;
   if (acids.size > 500) acids.clear();
-  const found = plus ? ammoniumLabel(t, ext) : oxygenAcid(t);
+  const found = plus ? cationLabel(t, ext) : oxygenAcid(t);
   acids.set(key, found);
   return found;
 }
@@ -103,8 +114,12 @@ const acidOf = (doc: Doc, id: number): AcidLabel | null => {
   // (its charge typed, NHMe2+, or kept as the atom's, as read from a file)
   if (a.charge === 1 && !/[+\-−⁺⁻]\d*$/.test(t)) return acidLabel(t, true, ext);
   if (a.charge) return null;
-  // (else, for HOCH2CH2NMe3+, its O–H)
-  return (/[^+]\+$/.test(t) ? acidLabel(t.slice(0, -1), true, ext) : null) ?? (ext ? null : acidLabel(t));
+  const own = ext ? null : acidLabel(t);
+  if (!/[^+]\+$/.test(t)) return own;
+  // (an amino acid's ion gives its CO2H hydrogen, pKa 2.35 of glycine's against 9.78: CRC Handbook of Chemistry and Physics)
+  if (own?.z === 8 && /HO2C|HOOC|CO2H|COOH/.test(t)) return own;
+  // (else, for HOCH2CH2NMe3+, its O–H; not where a nitrogen with a hydrogen can't be told how to write, HOCH2CH2NHMe2+)
+  return acidLabel(t.slice(0, -1), true, ext) ?? (own?.z === 8 && /NH|HN/.test(t) ? null : own);
 };
 
 /** Where the atom an undrawn hydrogen is on is written: at the atom, except in a label written from its far end (the O of EtOH, or of a typed H2O). */
@@ -143,11 +158,11 @@ export function isCarbonH(doc: Doc, id: number): boolean {
   return !!a && (a.label ? !acidOf(doc, id) && labelZ(a.label, a.z) === 6 : a.z === 6);
 }
 
-/** Whether an arrow can take electrons from this atom only by a bond to hydrogen: it has no lone pair, nor a plus charge (BH4−, AlH4−, BH3; not NH4+). */
+/** Whether an arrow can take electrons from this atom only by a bond to hydrogen: it has no lone pair, nor a plus charge (BH4−, its minus circled or not, AlH4−, BH3; not NH4+). */
 export function onlyBondsToGive(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);
   if (!a || a.charge > 0 || /\+$/.test(a.label?.trim() ?? '') || (a.radical ?? null) !== null) return false;
-  return !isCarbonH(doc, id) && !acidOf(doc, id) && undrawnCount(doc, id) > 0 && !pairCount(doc, id) && !pairsOn(doc, id).some(isElectrons);
+  return !isCarbonH(doc, id) && !acidOf(doc, id) && undrawnCount(doc, id) > 0 && !pairCount(doc, id) && !pairsOn(doc, id).some((s) => isElectrons(s) && s.symbol !== 'CircleMinus');
 }
 
 /** Whether an arrow's electrons go to this atom's hydrogen rather than to the atom, which has no room for them (H2O, NH4+; not BH3). */
@@ -216,7 +231,7 @@ export function drawUndrawnH(doc: Doc, m: Measure, h: UndrawnH): { h: number; bo
   const acid = acidOf(doc, a.id), look = lookFrom(doc, a), from = originOf(doc, m, a.id), at = undrawnAt(doc, m, h);
   // (its letters stay where they are: the atom goes to the O of EtOH)
   if (from.x !== a.x) doc.updateAtom(a.id, { x: from.x });
-  if (acid) doc.updateAtom(a.id, { label: acid.label, z: acid.z, ...(acid.z === 7 ? { charge: 1 } : {}), fileLabel: false, hByRule: undefined });
+  if (acid) doc.updateAtom(a.id, { label: acid.label, z: acid.z, ...(acid.plus ? { charge: 1 } : {}), fileLabel: false, hByRule: undefined });
   else if (a.label) doc.updateAtom(a.id, { ...lessOneH(doc, a.id), fileLabel: false, hByRule: undefined });
   // (one typed on its own keeps the hydrogens it was typed with: NH2 is not made ammonia by its bond, addBond)
   if (a.asTyped) doc.updateAtom(a.id, { asTyped: undefined });

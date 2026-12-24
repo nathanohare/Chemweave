@@ -15,7 +15,7 @@ export const LIGAND_TEMPLATE: Record<string, string> = Object.assign(Object.crea
   PPh3: 'pph3', PCy3: 'pcy3', PtBu3: 'ptbu3', 'P(t-Bu)3': 'ptbu3', XPhos: 'xphos', SPhos: 'sphos',
   dppe: 'dppe', dppp: 'dppp', dppf: 'dppf', BINAP: 'binap', Xantphos: 'xantphos', IMes: 'imes', IPr: 'ipr',
   CO: 'co', MeCN: 'mecn', NCMe: 'mecn', py: 'py', bpy: 'bipy', bipy: 'bipy', phen: 'phen', TMEDA: 'tmeda', tmeda: 'tmeda',
-  en: 'en', acac: 'acac', Cp: 'cp', C5H5: 'cp', 'Cp*': 'cpstar', C6H6: 'benzene', COD: 'cod', cod: 'cod',
+  en: 'en', acac: 'acac', Cp: 'cp', C5H5: 'cp', 'Cp*': 'cpstar', C5Me5: 'cpstar', C6H6: 'benzene', COD: 'cod', cod: 'cod',
 });
 
 /**
