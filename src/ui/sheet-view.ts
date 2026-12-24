@@ -3719,9 +3719,11 @@ export class SheetView {
   /** Put a reference in the formula being typed, replacing the one put in by the last click. */
   private putRef(range: Range): void {
     const inp = this.input;
-    // (the corner across from the cell typed with $ signs, which are kept)
-    const from = this.pointFrom, far = { r: range.r1 === from.r ? range.r2 : range.r1, c: range.c1 === from.c ? range.c2 : range.c1 };
-    const text = this.pointRef && this.pointTyped ? `${this.pointTyped}:${cellName(far.r, far.c)}` : rangeName(range);
+    // (from the corner at the cell typed with $ signs, which are kept, to the one across: the first corner where merged cells took the range past that cell both ways)
+    const across = (at: number, a: number, b: number): [number, number] => (at === b ? [b, a] : [a, b]);
+    const [r, farR] = across(this.pointFrom.r, range.r1, range.r2), [c, farC] = across(this.pointFrom.c, range.c1, range.c2);
+    const signs = this.pointRef && this.pointTyped ? /^(\$?)[A-Z]+(\$?)/.exec(this.pointTyped) : null;
+    const text = signs ? `${cellName(r, c).replace(/^([A-Z]+)/, (_m, col: string) => `${signs[1]}${col}${signs[2]}`)}:${cellName(farR, farC)}` : rangeName(range);
     const at = this.pointRef ?? { start: inp.selectionStart ?? inp.value.length, end: inp.selectionEnd ?? inp.value.length };
     inp.value = inp.value.slice(0, at.start) + text + inp.value.slice(at.end);
     this.pointRef = { start: at.start, end: at.start + text.length };

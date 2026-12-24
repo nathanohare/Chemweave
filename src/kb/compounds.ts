@@ -83,7 +83,7 @@ export interface ValueNote { value: Cell; note: string | null; estimate?: boolea
  * A number or range, then a temperature unit (°C, °F, deg C, K) or none. A number may have
  * thousands commas ("1,538") and a minus written apart from it ("- 2 °C").
  */
-const TEMP = /((?:[-−] ?)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|TO|–|—|-|and)\s*((?:[-−] ?)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?))?\s*(°\s*[CF](?![A-Za-z])|deg(?:ree)?s?\s*[CF](?![A-Za-z])|DEGdeg\s*C(?![A-Za-z])|K(?![A-Za-z])|[CF](?![A-Za-z]))?/g;
+const TEMP = /((?:[-−] ?)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|TO|–|—|-|and)\s*((?:[-−] ?)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?))?\s*(°\s*[CFK](?![A-Za-z])|deg(?:ree)?s?\s*[CFK](?![A-Za-z])|DEGdeg\s*C(?![A-Za-z])|K(?![A-Za-z])|[CF](?![A-Za-z]))?/g;
 /** A density: a number or range, then its unit or none. */
 const DENSITY = /((?:[-−] ?)?\d+(?:\.\d+)?)(?:\s*(?:to|TO|–|—|-)\s*((?:[-−] ?)?\d+(?:\.\d+)?))?\s*(g\s*\/\s*(?:cu\s*cm|cm3|cm³|cc|mL|ml)(?![A-Za-z0-9])|kg\s*\/\s*(?:L|l|dm3|dm³)(?![A-Za-z0-9])|kg\s*\/\s*(?:cu\s*m|m3|m³)(?![A-Za-z0-9])|g\s*\/\s*(?:L|l)(?![A-Za-z0-9])|mg\s*\/\s*(?:L|l|mL|ml)(?![A-Za-z0-9])|lbs?\s*\/|lb(?![A-Za-z]))?/gi;
 /** A pressure right after a number: "260 mm Hg" is not a temperature. */
@@ -194,7 +194,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     if (at > 0 && /[\w.,/]/.test(p[at - 1]) && !/[>< ~≈≤≥:=(]/.test(p[at - 1])) continue;
     if (PRESSURE_AFTER.test(p.slice(at + m[1].length))) continue;
     const unitRaw = (m[3] ?? '').replace(/\s+/g, '');
-    const unit = /F$/.test(unitRaw) ? 'F' : unitRaw === 'K' ? 'K' : unitRaw ? 'C' : '';
+    const unit = /F$/.test(unitRaw) ? 'F' : /K$/.test(unitRaw) ? 'K' : unitRaw ? 'C' : '';
     // (a product's number before a colon, "Grade 22K: 46 °C")
     if (unit === 'K' && /\dK$/.test(m[0]) && p[end] === ':') continue;
     if (!unit && hits.length) continue;

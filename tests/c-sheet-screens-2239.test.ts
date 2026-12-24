@@ -11,6 +11,7 @@ import { DEFAULT_COL_W, DEFAULT_ROW_H } from '../src/sheet/layout';
 import { modelFromNames, modelNames, defaultModel } from '../src/sheet/solver';
 import { readTemperature } from '../src/chem/bench';
 import { readBoilingPoint } from '../src/chem/boiling-point';
+import { tempCell } from '../src/kb/compounds';
 import { SheetAnalysis } from '../src/ui/sheet-analysis-ui';
 import { DashboardView, type DashHost } from '../src/ui/dashboard-view';
 import { ToolWindow } from '../src/ui/tool-window';
@@ -112,6 +113,17 @@ describe('Shift+click after a cell typed by hand in a formula', () => {
       expect(o.view.input.value, text).toBe(want.replace('B4', 'C5'));
     }
   }, SLOW);
+  it('takes in merged cells whole, with $ signs typed too', () => {
+    // (B3:D3 merged: from C2 to B5 the range takes in both sides of C)
+    for (const [text, want] of [['=SUM(C2', '=SUM(B2:D5'], ['=SUM($C$2', '=SUM($B$2:D5'], ['=SUM(C$2', '=SUM(B$2:D5'], ['=SUM($D$2', '=SUM($D$2:B5'], ['=SUM($B$2', '=SUM($B$2:D5']]) {
+      const o = open();
+      o.s.merge({ r1: 2, c1: 1, r2: 2, c2: 3 });
+      o.view.selectCell(0, 0);
+      o.type(text);
+      o.press(o.at(4, 1), { shiftKey: true });
+      expect([!!o.view.editing, o.view.input.value], text).toEqual([true, want]);
+    }
+  }, SLOW);
   it('still enters what is no address, or is in quotes, and a click without Shift', () => {
     for (const [text, shiftKey] of [['=5', true], ['="B2', true], ['=SUM(B2)', true], ['=B2', false], ["='My B2", true], ['=Data!B2:B3', true]] as const) {
       const o = open();
@@ -168,6 +180,9 @@ describe('a temperature with its unit written out', () => {
     expect(readTemperature(['212 Fahrenheit'])).toBeCloseTo(100, 6);
     expect(readTemperature(['25 Celsius'])).toBe(25);
     expect(readBoilingPoint(['Boiling point: 388 Kelvin'])?.c).toBeCloseTo(114.85, 6);
+    // (a Knowledge Base value is kept to a tenth of a degree)
+    expect(tempCell('388 °Kelvin')?.value).toBe(114.9);
+    expect(tempCell('388 degrees Kelvin')?.value).toBe(114.9);
     expect(readBoilingPoint(['212 Fahrenheit'])?.c).toBeCloseTo(100, 6);
     for (const no of ['5 Kelley', '5 Felvin', '25 Kahrenheit']) expect(readTemperature([no]), no).toBeNull();
   });
