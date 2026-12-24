@@ -186,8 +186,9 @@ export function readPageSetup(ws: Element, names: Element[], sheetName: string, 
       ps.firstFooter = readHeaderFooter(kid(hf, 'firstFooter')?.textContent);
     }
   }
+  // (those Excel put in itself have no man, off by default: ECMA-376 Part 1, 18.3.1.3)
   const breaks = (tag: string) => {
-    const list = kids(kid(ws, tag), 'brk').filter((b) => b.getAttribute('man') === null || isOn(b.getAttribute('man'))).map((b) => num(b.getAttribute('id'), 0)).filter((i) => i > 0);
+    const list = kids(kid(ws, tag), 'brk').filter((b) => isOn(b.getAttribute('man'))).map((b) => num(b.getAttribute('id'), 0)).filter((i) => i > 0);
     return list.length ? [...new Set(list)].sort((a, b) => a - b) : undefined;
   };
   ps.rowBreaks = breaks('rowBreaks');
@@ -459,7 +460,12 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     if (at.placement !== (el.localName === 'pic' ? 'oneCell' : 'twoCell')) o.placement = at.placement;
     const ln = kid(spPr, 'ln');
     const styleEl = kid(el, 'style');
-    const lineCol = fillOf(ln, theme) ?? (styleEl ? drawingColour(kid(styleEl, 'lnRef')?.firstElementChild ?? null, theme) : undefined);
+    // (one of the theme's lines or fills in a color, or none with an idx of 0: ECMA-376 Part 1, 20.1.4.2.19 and 20.1.4.2.10, whose fills count 1000 as none too)
+    const styled = (tag: 'lnRef' | 'fillRef') => {
+      const ref = styleEl && kid(styleEl, tag), idx = ref?.getAttribute('idx')?.trim();
+      return !ref ? undefined : idx && (Number(idx) === 0 || (tag === 'fillRef' && Number(idx) === 1000)) ? 'none' : drawingColour(ref.firstElementChild, theme);
+    };
+    const lineCol = fillOf(ln, theme) ?? styled('lnRef');
     const wide = ln?.getAttribute('w')?.trim() ? emuOf(ln.getAttribute('w')) / 12700 : NaN, lineW = Number.isFinite(wide) ? wide : undefined;
     if (el.localName === 'pic') {
       const blip = el.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/main', 'blip')[0];
@@ -512,7 +518,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     o.shape = kind;
     const txBox = isOn(kid(el, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox'));
     if (txBox) o.kind = 'text';
-    const fill = fillOf(spPr, theme) ?? (styleEl ? drawingColour(kid(styleEl, 'fillRef')?.firstElementChild ?? null, theme) : undefined);
+    const fill = fillOf(spPr, theme) ?? styled('fillRef');
     const dflt = objectLook({ ...o, fill: undefined, line: undefined, lineW: undefined, color: undefined });
     if (!isLine(o)) {
       // a text box drawn by Excel has no fill or line given: none

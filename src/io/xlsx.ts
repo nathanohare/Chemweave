@@ -1759,7 +1759,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       // (its report no longer as its parts lay it out: laid out from its source it would be another
       // report, without the fields Excel made, and over cells that aren't its own)
       if (file?.made && reportCut(pt, file)) { if (opts.notes) opts.notes.push(pivotLostNote(pt)); continue; }
-      const parts = pivotParts(book, s, pt, pivotNo + 1);
+      const parts = pivotParts(book, s, pt, pivotNo + 1, (code) => styles.numberFormat(code));
       if (!parts) {
         if (!file?.made && asKept()) continue;
         if (pt.last && opts.notes) opts.notes.push(pivotLostNote(pt));
@@ -3567,7 +3567,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const td = besideAt(r.target, `${si} ${rid}`);
         const cacheTarget = td ? [...pkg.rels(r.target).values()].find((x) => x.type === PIVOT_REL.cache)?.target : undefined;
         const cacheDoc = td && cacheTarget && mayRead(cacheTarget, `${si} ${rid}`, pivotsAgain, () => (pkg.bytes(cacheTarget)?.length ?? 0) / 500) ? pivotCacheOf(cacheTarget) : null;
-        const got = td ? readPivot(td, cacheDoc, s.name, cacheDoc && cacheTarget ? pkg.rels(cacheTarget) : undefined) : null;
+        const got = td ? readPivot(td, cacheDoc, s.name, cacheDoc && cacheTarget ? pkg.rels(cacheTarget) : undefined, (id) => pivotFormats.numFmts.get(id) ?? BUILTIN_FORMATS[id]) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const file = keepPivot(pkg, td!, cacheDoc!, cacheTarget!, got, pivotFormats, keptPivotCaches);
         const mine = ms?.pivots?.find((p) => p.name === got.name);

@@ -16,7 +16,10 @@ import { maxOf } from './values';
 
 /** The sheet and block a PivotTable's source names (a reference, a table's name or a defined name). */
 export function sourceRange(wb: Workbook, source: string, home: Sheet): { sheet: Sheet; range: Range } | string {
-  const text = source.trim().replace(/^=/, '');
+  const whole = source.trim().replace(/^=/, '');
+  // (a name of one sheet's own, Data!Results: read as on that sheet)
+  const own = sheetName(whole), at = own && wb.sheetNamed(own.sheet), text = at ? own.name : whole;
+  if (at) home = at;
   const t = nameTarget(text);
   if (t) {
     const sheet = t.sheet ? wb.sheetNamed(t.sheet) : home;
@@ -36,6 +39,13 @@ export function sourceRange(wb: Workbook, source: string, home: Sheet): { sheet:
     if (sheet) return { sheet, range: nameTarget(n!.formula) ? nt.range : sheet.clip(nt.range) ?? { ...nt.range, r2: nt.range.r1, c2: nt.range.c1 } };
   }
   return `The source "${source}" isn't a block of cells, a table or a name for one.`;
+}
+
+/** A name written with the sheet it belongs to, Data!Results or 'My Data'!Results; null for cells, and for one in another workbook. */
+export function sheetName(text: string): { sheet: string; name: string } | null {
+  const m = /^(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{M}\p{Nd}_.]*))!([\p{L}_\\][\p{L}\p{M}\p{Nd}_.]*)$/u.exec(text);
+  if (!m || nameTarget(text) || m[1]?.startsWith('[')) return null;
+  return { sheet: m[1]?.replace(/''/g, "'") ?? m[2], name: m[3] };
 }
 
 /** A PivotTable's records, read from its source. */

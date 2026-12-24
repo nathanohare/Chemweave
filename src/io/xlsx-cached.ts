@@ -243,7 +243,7 @@ function wordsOf(text: string): Words | null {
         const from = sumRangesFrom(criteria, sum);
         if (from) pushAll(refs, from); else unsized = true;
       }));
-    } catch { /* not a formula that can be read here (that is why its value is kept): the references written in it */ }
+    } catch { unsized = true; /* (not a formula that can be read here: neither is what it adds) */ }
     if (unsized) return null;
   }
   return { refs, words };
@@ -531,7 +531,7 @@ function keepOver(values: Map<Sheet, Map<number, FileValue>>, reader: Reader, na
     const rows = cols.get(colOf(k));
     if (rows) rows.add(rowOf(k)); else cols.set(colOf(k), new Set([rowOf(k)]));
   };
-  for (const [s, list] of values) for (const k of list.keys()) { const c = s.cells.get(k); if (c && kept.has(c)) add(s, k); }
+  for (const [s, list] of values) for (const k of list.keys()) { const c = s.cells.get(k); if (c && kept.has(c)) { add(s, k); for (const x of keptBlockCells(s, k)) add(s, x); } }
   if (!at.size) return;
   let steps = MAX_OVER_STEPS;
   const holds = (s: Sheet, r1: number, c1: number, r2: number, c2: number): boolean => {
@@ -607,16 +607,20 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
   // the cells with kept values and the other formula cells, by sheet and column (a kept value read through them stays
   // only while those that have one do: a formula between with no kept value of its own passes it on)
   let formulaCols: Map<Sheet, FormulaCol[]> | null = null;
+  // (and the other cells of the array formulas' blocks with kept values, by the cell of their formula: what reads one of them reads it)
+  const anchors = new Map<Sheet, Map<number, number>>();
   const columnsOf = (sheet: Sheet): FormulaCol[] => {
     if (!formulaCols) {
       formulaCols = new Map();
       for (const s of book.sheets) {
-        const by = new Map<number, number[]>();
+        const by = new Map<number, number[]>(), of = new Map<number, number>();
+        const add = (k: number) => { const rows = by.get(colOf(k)); if (rows) rows.push(rowOf(k)); else by.set(colOf(k), [rowOf(k)]); };
         for (const [k, c] of s.cells) {
           if (!kept.has(c) && !c.input?.startsWith('=')) continue;
-          const rows = by.get(colOf(k));
-          if (rows) rows.push(rowOf(k)); else by.set(colOf(k), [rowOf(k)]);
+          add(k);
+          for (const x of keptBlockCells(s, k)) if (!of.has(x) && !s.cells.get(x)?.input) { of.set(x, k); add(x); }
         }
+        anchors.set(s, of);
         formulaCols.set(s, [...by].sort((a, b) => a[0] - b[0]).map(([col, rows]) => {
           rows.sort((a, b) => a - b);
           return { col, rows, next: rows.map((_, i) => i).concat(rows.length) };
@@ -639,7 +643,7 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
       const cols = columnsOf(sheet);
       for (let i = firstAt(cols.length, (x) => cols[x].col >= c1); i < cols.length && cols[i].col <= c2; i++) {
         const on = cols[i];
-        steps--;
+        if (--steps < 0) return;
         for (let at = notKnown(on, firstAt(on.rows.length, (x) => on.rows[x] >= r1)); at < on.rows.length && on.rows[at] <= r2; at = notKnown(on, at + 1)) {
           steps--;
           yield { sheet, on, at };
@@ -687,6 +691,8 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
     if (!first || !kept.has(first)) return true;
     const had = done.get(first);
     if (had !== undefined) return had;
+    // (nothing more is looked through, so every value left counts as changed)
+    if (steps < 0) return false;
     /** The formulas and names being looked through, each read by the one before it. `low`: the first of them it reads again, in a loop. */
     const open: { node: Cell | string; on?: FormulaCol; at: number; inside: ReturnType<typeof inside>; blocks: number; low: number; loops: number }[] = [];
     const depth = new Map<Cell | string, number>();
@@ -718,12 +724,13 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
       if (steps < 0) return changed();
       if (!got.done) {
         const x = got.value, { sheet } = x;
-        const node = 'name' in x ? readsKey(sheet, x.name) : sheet.cells.get(keyOf(x.on.rows[x.at], x.on.col))!;
+        const here = 'name' in x ? 0 : keyOf(x.on.rows[x.at], x.on.col), key = anchors.get(sheet)?.get(here) ?? here;
+        const node = 'name' in x ? readsKey(sheet, x.name) : sheet.cells.get(key)!;
         const was = done.get(node), loop = depth.get(node);
         if (was === false) return changed();
         if (was) { if ('on' in x) x.on.next[x.at] = x.at + 1; continue; }
         if (loop !== undefined) top.low = Math.min(top.low, loop);
-        else if ('name' in x ? !begin(sheet, readsKey(sheet, x.name), looks(sheet, x.name)) : !begin(sheet, node as Cell, readBy(sheet, node as Cell, keyOf(x.on.rows[x.at], x.on.col)), x.on, x.at)) return changed();
+        else if ('name' in x ? !begin(sheet, readsKey(sheet, x.name), looks(sheet, x.name)) : !begin(sheet, node as Cell, readBy(sheet, node as Cell, key), x.on, x.at)) return changed();
         continue;
       }
       open.pop();
