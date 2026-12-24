@@ -18,7 +18,7 @@ import { cellAlign, isCovered, tableSize } from '../table';
 import { savedBorders, sharedBorders, tableBorders } from '../io/cdxml-table';
 import { withHeadlessMeasure } from './figures';
 import { figureAtoms, figureKind, structureSets } from './figure-kind';
-import { factIndexOfSets, structures, type Drawing, type StructureInfo } from './ops';
+import { asWordShows, factIndexOfSets, structures, type Drawing, type StructureInfo } from './ops';
 import { installDom } from './engine';
 import { pushAll } from '../io/min-max';
 
@@ -369,6 +369,7 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
 
 /** Describe the drawing with the scale and orientation Word applies to the whole figure. */
 export async function drawingObjects(d: Drawing, notes: string[] = []): Promise<DrawnObject[]> {
+  d = asWordShows(d);
   const objects = await drawnObjects(d.doc, true, notes);
   const f = d.figureTransform;
   if (!f) return objects;

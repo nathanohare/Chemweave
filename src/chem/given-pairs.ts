@@ -44,11 +44,10 @@ const HIGHER_VALENCE: ReadonlySet<number> = new Set([15, 16, 33, 34, 52]);
  */
 export const metalZ = (a: { z: number; label?: string | null; group?: string }): number => {
   if (!a.label) return a.z;
-  // (a contracted group's or an abbreviation's by the atom it is bonded by, whatever its name)
-  const named = !!a.group || !!NICKNAMES[a.label], lead = named ? null : leadingMetal(a.label);
-  if (lead !== null) return lead;
-  const head = atomLabelGraph(a, 1)?.atoms[0];
-  return head && !head.dummy && isMetal(head.z) ? head.z : a.z;
+  const bondedBy = () => { const head = atomLabelGraph(a, 1)?.atoms[0]; return head && !head.dummy && isMetal(head.z) ? head.z : null; };
+  // (a contracted group's or an abbreviation's by the atom it is bonded by first, whatever its name)
+  const named = !!a.group || !!NICKNAMES[a.label];
+  return (named ? bondedBy() : null) ?? leadingMetal(a.label) ?? (named ? null : bondedBy()) ?? a.z;
 };
 
 /** The halogens past fluorine, whose second bond the engine reads as a pair given. */

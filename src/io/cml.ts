@@ -34,8 +34,7 @@ import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, imp
 import { hLabel, labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
 import { descendants, parseNoDoctype } from './xml';
-import { labelGraph } from '../chem/labels';
-import { readSpecies } from '../chem/species';
+import { ionOfOne } from '../chem/species';
 import { cutTo } from '../text/space-runs';
 import { bringNear, MAX_PLACE, soundLengths, soundNumbers, type PlaceIn } from './far-places';
 
@@ -511,13 +510,14 @@ function cmlElementType(a: Atom): string {
  * An atom labeled as one element with its charge typed in the label (Cl−, NH4+ or Ca²⁺ alone, NH3+ or O− on a carbon) as
  * that element with the charge beside it, which CML has a place for (formalCharge); any other atom as it is.
  */
-function chargeBeside(a: Atom, bonded: boolean): Atom {
+function chargeBeside(a: Atom, bonds: number): Atom {
   if (!a.label || a.charge || a.group || !/[+\-−–⁺⁻]/.test(a.label)) return a;
-  // (an NH3+ alone is no ion there is, but its label says what it is as well)
-  const only = [bonded ? null : readSpecies(a.label, { fragments: true })?.graph, labelGraph(a.label, bonded ? 1 : 0)]
-    .find((g) => g?.atoms.length === 1 && g.atoms[0].charge && !g.atoms[0].dummy)?.atoms[0];
+  const only = ionOfOne(a.label, bonds);
   if (!only) return a;
-  return { ...a, z: only.z, label: hLabel(only.z, only.hCount ?? 0), charge: only.charge };
+  const typed = only.hCount ?? 0;
+  // (an OH, NH2 or SH joined to the rest with a −: one hydrogen fewer, as the molfile and ChemDraw writers have it)
+  const h = only.charge === -1 && bonds && [7, 8, 15, 16, 33, 34].includes(only.z) ? Math.min(typed, ruleHydrogens(only.z, bonds, -1)) : typed;
+  return { ...a, z: only.z, label: hLabel(only.z, h), charge: only.charge };
 }
 
 /**
@@ -885,8 +885,9 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
  */
 export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
   c = ionicHapto(c);
-  const joined = new Set(c.bonds.filter((b) => !outsideValence(b)).flatMap((b) => [b.a1, b.a2]));
-  c = { ...c, atoms: c.atoms.map((a) => chargeBeside(a, joined.has(a.id))) };
+  const joined = new Map<number, number>();
+  for (const b of c.bonds) if (!outsideValence(b)) for (const id of [b.a1, b.a2]) joined.set(id, (joined.get(id) ?? 0) + Math.max(1, Math.floor(b.order)));
+  c = { ...c, atoms: c.atoms.map((a) => chargeBeside(a, joined.get(a.id) ?? 0)) };
   const shapeWedges = chairWedges(c);
   const shapeWedgeOf = (b: Bond) => (b.display === 'solid' && b.order === 1 ? shapeWedges.get(b.id) : undefined);
   const names = keptNames(old);

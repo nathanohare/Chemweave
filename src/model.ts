@@ -376,8 +376,8 @@ export function isMetalAtom(a: Atom | undefined): boolean {
   if (!a.label) return isMetal(a.z);
   // (a contracted group or an abbreviation is a metal when the atom it is bonded by is one, whatever its name: an AlCl3
   // contracted on an ether; those that only start like a metal are groups: MOM, Allyl, Ind)
-  if (a.group || NICKNAMES[a.label]) { const head = atomLabelGraph(a, 1)?.atoms[0]; return !!head && !head.dummy && isMetal(head.z); }
-  return metalLabel(a.label);
+  if (a.group || NICKNAMES[a.label]) { const head = atomLabelGraph(a, 1)?.atoms[0]; if (head && !head.dummy && isMetal(head.z)) return true; }
+  return !NICKNAMES[a.label] && metalLabel(a.label);
 }
 
 /**

@@ -31,7 +31,7 @@ import { layoutText, SINGLE } from '../text/layout';
 import { asDrawn, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem/hybrid';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
-import { captionSpecies, loneIon, readSpecies } from '../chem/species';
+import { captionSpecies, ionOfOne, loneIon, readSpecies } from '../chem/species';
 import { mayHaveShapedRing } from '../chem/ring-views';
 import { onContactsOnly, atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel, wedgeEnd } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
@@ -61,7 +61,7 @@ import { newmanForFile } from '../design/newman';
 import { bondWidths, cleanAnswers, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
 import { minOf, maxOf, pushAll } from './min-max';
-import { nearPlace, placesOf } from './far-places';
+import { MAX_PLACE, nearPlace, placesOf } from './far-places';
 import { withoutBook } from '../sheet/chart-box';
 import { ROLE_LISTS } from '../chem/gone-atoms';
 import { fragSpans, fragAtomsIn } from './kept-refs';
@@ -1691,11 +1691,11 @@ class CdxmlWriter {
    */
   private raisedIon(n: Element, a: Atom, label: string): boolean {
     if (a.group || a.charge || !onContactsOnly(this.doc, a.id)) return false;
-    const ion = readSpecies(label, { fragments: true }), only = ion?.graph.atoms.length === 1 ? ion.graph.atoms[0] : undefined;
-    if (!only || !ion?.charge || ion.expected !== undefined || only.dummy) return false;
+    const only = ionOfOne(label, 0);
+    if (!only) return false;
     n.setAttribute('Element', String(only.z));
     n.setAttribute('NumHydrogens', String(only.hCount ?? 0));
-    if (!gainsHydrogens(only)) n.setAttribute('Charge', String(ion.charge));
+    if (!gainsHydrogens(only)) n.setAttribute('Charge', String(only.charge));
     return true;
   }
 
@@ -2747,12 +2747,11 @@ class CdxmlWriter {
     for (const [k, v] of Object.entries(attrs)) this.set(e, k, v);
   }
 
-  /** An oval's damaged box, which was read by its center and axes instead, written from them: from the rim to the center. */
-  private mendBox(e: Element): void {
-    if (!e.getAttribute('BoundingBox')?.trim() || placesOf(e.getAttribute('BoundingBox')).length) return;
-    const c = placesOf(e.getAttribute('Center3D')), rim = placesOf(e.getAttribute('MajorAxisEnd3D'));
-    if (c.length < 2 || rim.length < 2) return;
-    e.setAttribute('BoundingBox', `${f2(rim[0])} ${f2(rim[1])} ${f2(c[0])} ${f2(c[1])}`);
+  /** An oval's damaged box (not four numbers, or one no page reaches), which was read by its center and axes instead, written as it was read. */
+  private mendBox(e: Element, o: Shape): void {
+    const was = placesOf(e.getAttribute('BoundingBox'));
+    if (!e.hasAttribute('BoundingBox') || !e.hasAttribute('Center3D') || (was.length === 4 && was.every((v) => Math.abs(v) < MAX_PLACE))) return;
+    e.setAttribute('BoundingBox', box(o));
     this.changed = true;
   }
 
@@ -2770,7 +2769,7 @@ class CdxmlWriter {
       // (a lone pair's pin is worked out again when the file is opened)
       // (a picture the file holds only in this program's own form: a CDX file, which can't, gets a PNG of it)
       if (this.opts.cdx && s.kind === 'picture' && s.src && !PICTURE_FORMATS.some((k) => e.hasAttribute(k)) && this.fillPicture(e, s, true)) { this.changed = true; return; }
-      if (s.kind === 'oval') this.mendBox(e);
+      if (s.kind === 'oval') this.mendBox(e, o);
       if (sameExcept(s, o, ['pin'])) return;
       const dx = s.x1 - o.x1, dy = s.y1 - o.y1;
       if (sameExcept(s, { ...o, x1: o.x1 + dx, y1: o.y1 + dy, x2: o.x2 + dx, y2: o.y2 + dy }, ['pin'])) shift(e, dx, dy);
