@@ -946,7 +946,9 @@ export class SheetData {
     sync();
     // (`agreed`: the block of cells in use the person said to write over)
     const run = (agreed: string): string | false | void => {
-      const L = readRange(list.value);
+      const typed = readRange(list.value);
+      // (whole rows: the columns in use, not 16,384 empty ones copied for each)
+      const L = typed && typed.c1 === 0 && typed.c2 === MAX_COLS - 1 ? { ...typed, c2: s.clipToValues(typed)?.c2 ?? 0 } : typed;
       if (!L || L.r2 <= L.r1) return 'Enter the list range: its header row and the rows under it (such as $A$1:$D$40).';
       const C = crit.value.trim() ? readRange(crit.value) : null;
       if (crit.value.trim() && (!C || C.r2 <= C.r1)) return 'The criteria range needs a header row and at least one row of tests under it.';
