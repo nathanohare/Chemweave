@@ -17,7 +17,7 @@ import {
   limitNumber, twoLimits,
 } from '../sheet/validation';
 import { parseRanges, rangesText } from './sheet-format-ui';
-import { ruleOutside, VALIDATION } from '../sheet/rule-moves';
+import { ruleOutside, VALIDATION, onRanges } from '../sheet/rule-moves';
 
 export interface ValidationUiHost {
   readonly view: SheetView;
@@ -410,6 +410,12 @@ export class SheetValidation {
         ...(aText.value.trim() ? { alert: aText.value.trim() } : {}),
         ...(!showAlert.box.checked ? { noAlert: true } : {}),
       };
+      // (put on other cells, a limit or formula left as it was goes on reading the same cells beside each one)
+      if (rule && rule.ranges.length) {
+        const moved = onRanges(VALIDATION, rule, ranges);
+        if (next.kind === rule.kind && next.value1 === rule.value1?.trim()) next.value1 = moved.value1;
+        if (next.kind === rule.kind && next.value2 !== undefined && next.value2 === rule.value2?.trim()) next.value2 = moved.value2;
+      }
       // "any value" with no message is no rule at all
       const keep = k !== 'any' || !!next.prompt || !!next.promptTitle;
       this.apply(ranges, keep ? next : null, rule ? 'Change Data Validation' : 'Data Validation', rule?.id);
