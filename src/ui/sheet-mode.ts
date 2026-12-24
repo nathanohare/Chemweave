@@ -43,6 +43,7 @@ import { parsePasted, toDelimited } from '../sheet/csv';
 import { SheetChem } from '../sheet/sheet-chem';
 import { isBlankDrawing, shownStructure, structureMolfile, structurePrint } from '../sheet/structure-doc';
 import { textOfDrawing } from '../sheet/drawing-text';
+import { raisedCells } from '../sheet/raised-text';
 import { StructurePictures } from './structure-pictures';
 import { canvasPngUrl } from '../render/canvas-url';
 import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, type HammettSetup, type PropertyAnswer } from './property-dialog';
@@ -132,6 +133,8 @@ export interface ClipboardCells {
   drawingNote?: string;
   /** Plain text (tab-separated from Excel). */
   text?: string;
+  /** The clipboard's HTML, when its text has a number that could be raised or lowered in part (see raised-text.ts). */
+  html?: string;
   /** Set when this clipboard holds our own cells whenever they were the last thing copied, and holds none: another program has put this there. */
   foreign?: boolean;
   /** The mark of the copy made here that the clipboard's HTML carries (see COPY_MARK), when it was read for it. */
@@ -3224,7 +3227,8 @@ export class SheetMode {
     if (!block && !got.drawing && got.text !== undefined && got.text !== '') {
       const rows = parsePasted(got.text);
       const width = maxOf(rows.map((x) => x.length));
-      block = { rows: rows.length, cols: width, cells: rows.map((x) => x.map((t) => (t === '' ? undefined : { input: t } as Cell))), origin: null, foreign: true };
+      const raised = got.html ? raisedCells(got.html, rows) : null;
+      block = { rows: rows.length, cols: width, cells: rows.map((x, i) => x.map((t, j) => (t === '' ? undefined : raised?.get(`${i},${j}`) ?? { input: t } as Cell))), origin: null, foreign: true };
     }
     return { got, block, fromClip };
   }

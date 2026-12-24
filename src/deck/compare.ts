@@ -487,7 +487,7 @@ function rounded(v: unknown): string {
 }
 
 /** A text box's margin above or below its text, where it isn't PowerPoint's usual one (0.05 inch). */
-const ownMargin = (m: number): number | undefined => (Math.abs(m - 3.6) < 0.05 ? undefined : m);
+const ownMargin = (m: number): number | string | undefined => (Math.abs(m - 3.6) < 0.05 ? undefined : Math.abs(m) < 0.0005 ? 'none' : m);
 
 /** How a text box is formatted: its characters' looks, its paragraphs' (bullets, levels, alignment, spacing), its line spacing, columns, direction and place in its box (top, middle or bottom). */
 function textLook(c: Caption): string {
@@ -597,7 +597,7 @@ function lookChanges(a: Looked[], b: Looked[]): number {
   for (const [list, by] of [[a, mine], [b, others]] as const) for (const x of list) { const l = by.get(x.key); if (l) l.push(x); else by.set(x.key, [x]); }
   for (const [key, xs] of mine) {
     const ys = others.get(key) ?? [];
-    if (movedTogether(xs, ys)) continue;
+    if (movedTogether(xs, ys) || someMoved(xs, ys)) continue;
     // (several at one place: the one that looks the same first)
     const taken = new Set<Looked>();
     let moved: Looked[] = [];
@@ -628,6 +628,25 @@ function movedTogether(a: Looked[], b: Looked[]): boolean {
   const inOrder = (l: Looked[]) => [...l].sort((p, q) => p.y - q.y || p.x - q.x);
   const xs = inOrder(a), ys = inOrder(b), dx = ys[0].x - xs[0].x, dy = ys[0].y - xs[0].y;
   return xs.every((x, k) => x.look === ys[k].look && Math.abs(ys[k].x - x.x - dx) <= 2 && Math.abs(ys[k].y - x.y - dy) <= 2);
+}
+
+/** Whether these are the same things, looks and all, some of them moved as one past the others, which stay where they are (so one can be where another was). */
+function someMoved(a: Looked[], b: Looked[]): boolean {
+  // (dozens alike: not tried for every way they may have moved)
+  if (a.length < 2 || a.length > 40 || a.length !== b.length) return false;
+  const near = (y: Looked, x: Looked, dx: number, dy: number) => y.look === x.look && Math.hypot(y.x - x.x - dx, y.y - x.y - dy) <= 2;
+  const from = a.find((x) => !b.some((y) => near(y, x, 0, 0)));
+  if (!from) return false;
+  return b.some((to) => {
+    const dx = to.x - from.x, dy = to.y - from.y;
+    if (!near(to, from, dx, dy)) return false;
+    // (the furthest along the way they moved first: the place it leaves is then free for the next)
+    const left = new Set(b);
+    return [...a].sort((p, q) => (q.x - p.x) * dx + (q.y - p.y) * dy).every((x) => {
+      const y = [...left].find((t) => near(t, x, dx, dy)) ?? [...left].find((t) => near(t, x, 0, 0));
+      return !!y && left.delete(y);
+    });
+  });
 }
 
 /**

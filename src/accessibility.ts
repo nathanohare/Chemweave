@@ -368,7 +368,7 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     if (flag(t.title, text(lay.title), size) || flag(t.notes, text(lay.notes), size * NOTE_SCALE)) continue;
     t.rows.some((row, r) => row.some((cell, c) => {
       if (!cell.runs.some((x) => x.text.trim()) || isCovered(t, r, c)) return false;
-      const look = slideCellLook(t, r, c), own = cell.fill ?? look?.fill;
+      const look = slideCellLook(t, r, c), own = cell.fill ?? (cell.noFill ? undefined : look?.fill);
       return flag(styledRuns(cell.runs, look), own ? [own] : behind(cellRect(t, lay, r, c)), size);
     }));
   }

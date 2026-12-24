@@ -62,6 +62,7 @@ export const paraLook = (p: ParaStyle): ParaLook => pick(p, PARA_LOOK_KEYS);
 /** Give a stretch of text a look: each character keeps its words, links and so on. Figures in the text are left as they are. */
 export function paintRuns(runs: TextRun[], start: number, end: number, look: RunLook): TextRun[] {
   if (end <= start) return runs;
+  [start, end] = rt.wholeFields(runs, start, end);
   const mid = rt.sliceRuns(runs, start, end).map((r) => (r.obj !== undefined ? r : relook(r, rt.CLEARED, { ...look, wfx: undefined, wrx: undefined, pfx: undefined, ...rt.relookKept(r, look) })));
   return rt.normalizeRuns(rt.replaceRange(runs, start, end, mid));
 }
