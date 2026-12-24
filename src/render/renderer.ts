@@ -224,14 +224,6 @@ function markEdge(ctx: CanvasRenderingContext2D, on: boolean): boolean {
   return was;
 }
 
-/** Tell a recording (vector.ts) whether what follows is an orbital's own fill, and get how it was. */
-function markEdge(ctx: CanvasRenderingContext2D, on: boolean): boolean {
-  if (!('edge' in ctx)) return false;
-  const c = ctx as { edge: boolean }, was = c.edge;
-  c.edge = on;
-  return was;
-}
-
 /** Tell a recording (vector.ts) whether what follows is ink, not a background, and get how it was; a real canvas has no use for it. */
 function markInk(ctx: CanvasRenderingContext2D, on: boolean): boolean {
   if (!('ink' in ctx)) return false;
