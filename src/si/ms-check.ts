@@ -505,10 +505,6 @@ export function sameYield(a: string, b: string): boolean {
 /** A yield as it is shown: "92%", but "quant." without a % sign. */
 const pct = (value: string): string => (/\d/.test(String(value)) ? `${value}%` : String(value));
 
-/** A minus sign on a number (not the dash of a range, "92–94"), and one on an ee: "−94% ee", "ee = −94%". */
-const MINUS_BEFORE = /((?:^|[\s(=:,;])[<>≥≤]?\s?)[-−–](?=\d)/g;
-const MINUS_EE = /(?:^|[\s(=:,;])[<>≥≤]?\s?[-−–]\d{1,3}(?:[.,]\d{1,3})?\s?%\s?ee\b|\b(?:ee|excess)(?:\s?[=:]|\sof)?\s?[<>≥≤]?\s?[-−–]\d/i;
-
 /** (sign, ee, converted) from "94% ee", "94", ">99% ee" or "97:3 er" (converted); "rac" is 0% ee. */
 export function eeValue(textIn: string): [string, number, boolean] | null {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -516,16 +512,16 @@ export function eeValue(textIn: string): [string, number, boolean] | null {
   const text = slashErs(oneSpace(textIn), true);
   if (P.isRacemic(text)) return ['', 0, false];
   // (beside a dr, the ratio that is the er's, or the ee: "10:1 dr, 97:3 er", "94% ee, 10:1 dr")
-  const beside = /(?:^|[^A-Za-z])d\.?\s?r(?![A-Za-z])/i.test(text) ? P.parseValues(text.replace(MINUS_BEFORE, '$1')) : {};
+  const beside = /(?:^|[^A-Za-z])d\.?\s?r(?![A-Za-z])/i.test(text) ? P.parseValues(text) : {};
   const r = ratioOf(str(beside.er ?? (beside.ee ? '' : text)));
   if (r) {
     const [sign, a, b] = r;
     if (a + b <= 0) return null;
     return [sign, Math.round((Math.abs(a - b) / (a + b)) * 1000) / 10, true];
   }
-  const n = numberOf(str(beside.ee ?? text));
+  const ee = str(beside.ee ?? text), n = numberOf(ee);
   // (an ee below 0, "−95", is of the other enantiomer: never the same as 95)
-  return n ? [n[0] || (/^\s?([<>≥≤])/.exec(text)?.[1] ?? ''), (beside.ee ? MINUS_EE : /^\s?[<>≥≤]?\s?[-−–]\s?\d/).test(text) ? -n[1] : n[1], false] : null;
+  return n ? [n[0] || (/^\s?([<>≥≤])/.exec(ee)?.[1] ?? ''), /^\s?[<>≥≤]?\s?[-−–]\s?\d/.test(ee) ? -n[1] : n[1], false] : null;
 }
 
 export function sameEe(a: [string, number, boolean], b: [string, number, boolean]): boolean {

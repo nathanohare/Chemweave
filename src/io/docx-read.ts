@@ -2045,6 +2045,8 @@ class DocxReader {
         if (this.pageNext) ps[this.pageNext] = true;
         this.pageNext = false;
         ps.section = this.takeBreak();
+        // (its list right below a list of this file is a list of its own, not the next items of that one)
+        if (ps.list === 'number' && !ps.cont && ps.startAt === undefined && this.out[this.out.length - 1]?.ps.list) ps.restart = true;
       }
       const table = runs.some((q) => q.obj !== undefined && this.objects[q.obj]?.kind === 'table');
       this.out.push({ ps: cleanPara(ps), runs, mark: { font, size }, style: ps.style ?? 'Normal', contextual: false, ...(table ? { table } : {}) });

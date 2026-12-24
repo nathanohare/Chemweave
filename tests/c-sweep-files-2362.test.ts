@@ -24,6 +24,8 @@ import { clearFormatting } from '../src/richtext';
 import { paintRuns } from '../src/format-painter';
 import { nearHeading } from '../src/si/nmr-heading';
 import { eeValue, sameEe } from '../src/si/ms-check';
+import { parseValues } from '../src/si/ms-parse';
+import { removeLink } from '../src/links';
 import { leftOutNote } from '../src/text/html';
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -53,7 +55,7 @@ describe('a list in a Word file embedded in another', () => {
 
   it('keeps its own numbering through a save, not that of the outer file\'s list', async () => {
     const NUMBERS = NUM('0A1B2C3D', 'decimal', '%1.'), BULLETS = NUM('1A2B3C4D', 'bullet', '•');
-    for (const [outer, inner, want] of [[BULLETS, NUMBERS, ['•', '•', '1.', '2.']], [NUMBERS, BULLETS, ['1.', '2.', '•', '•']]] as const) {
+    for (const [outer, inner, want] of [[BULLETS, NUMBERS, ['•', '•', '1.', '2.']], [NUMBERS, BULLETS, ['1.', '2.', '•', '•']], [NUMBERS, NUM('2A3B4C5D', 'decimal', '%1.'), ['1.', '2.', '1.', '2.']]] as const) {
       const { doc: d } = await readDocx(chunk(outer, inner));
       expect(marks(d).filter(Boolean)).toEqual(want);
       const saved = await writeDocx(d, deps);
@@ -67,6 +69,7 @@ describe('PowerPoint settings kept in a changed file', () => {
     const kept = (k: object) => runKept({ text: 'x', pfx: JSON.stringify(k) } as TextRun);
     expect(kept({ end: '<a:rtl/>' })?.end).toBe('<a:rtl/>');
     expect(kept({ end: '<!DOCTYPE x><a:rtl/>' })?.end).toBeUndefined();
+    expect(kept({ end: '<a:rtl/><a:rtl/>' })?.end).toBeUndefined();
     expect(kept({ end: '<!ENTITY y "z"><a:rtl/>' })?.end).toBeUndefined();
   });
   it('are written apart from the setting before them', async () => {
@@ -80,13 +83,16 @@ describe('PowerPoint settings kept in a changed file', () => {
   });
   it('in single quotes are not written twice when the text is aligned or put in columns', () => {
     const emu = (pt: number) => Math.round(pt * 12700);
-    const pbox = JSON.stringify({ xf: '<a:xfrm><a:off x="1270000" y="1270000"/><a:ext cx="2540000" cy="1270000"/></a:xfrm>', bp: "<a:bodyPr anchor = 'b' numCol='2' wrap='square'/>", ph: null, x: 100, y: 100, wrap: 200, boxH: 100, fit: null, dir: null, rot: null, cols: 2, colGap: null, d: 0, in: JSON.stringify([0, 0, 0, 0, 'b']) });
-    const c = { id: 1, x: 100, y: 100, runs: [{ text: 'Words' }], wrap: 200, boxH: 100, cols: 3, inBox: { l: 0, t: 0, r: 0, b: 0, anchor: 'ctr', dy: 0 }, pbox } as unknown as Caption;
-    const bp = frameNow(c, emu)!.bodyPr;
-    expect(bp.match(/\banchor\s*=/g)).toHaveLength(1);
-    expect(bp.match(/\bnumCol\s*=/g)).toHaveLength(1);
-    expect(bp).toContain('anchor="ctr"');
-    expect(bp).toContain('numCol="3"');
+    for (const settings of ["anchor='b' numCol='2' wrap='square'", 'anchor = "b" numCol ="2" wrap= "square"']) {
+      const pbox = JSON.stringify({ xf: "<a:xfrm><a:off x='1270000' y='1270000'/><a:ext cx='2540000' cy='1270000'/></a:xfrm>", bp: `<a:bodyPr ${settings}/>`, ph: null, x: 100, y: 100, wrap: 200, boxH: 100, fit: null, dir: null, rot: null, cols: 2, colGap: null, d: 0, in: JSON.stringify([0, 0, 0, 0, 'b']) });
+      const c = { id: 1, x: 110, y: 100, runs: [{ text: 'Words' }], wrap: 200, boxH: 100, cols: 3, inBox: { l: 0, t: 0, r: 0, b: 0, anchor: 'ctr', dy: 0 }, pbox } as unknown as Caption;
+      const { bodyPr: bp, xfrm } = frameNow(c, emu)!;
+      expect(xfrm).toContain(`x="${emu(110)}"`);
+      expect(bp.match(/\banchor\s*=/g)).toHaveLength(1);
+      expect(bp.match(/\bnumCol\s*=/g)).toHaveLength(1);
+      expect(bp).toContain('anchor="ctr"');
+      expect(bp).toContain('numCol="3"');
+    }
   });
 });
 
@@ -97,10 +103,14 @@ describe('gel sizes of a million and more', () => {
     expect(at('2,500,000')).toEqual([2500000]);
     expect(at('1,200,000, 500')).toEqual([1200000, 500]);
     expect(at('1,000,000')).toEqual([1000000]);
+    expect(at('12,500,000')).toEqual([12500000]);
+    expect(at('1,200,000, 48,500, 23,100')).toEqual([1200000, 48500, 23100]);
   });
   it('and a list stays a list', () => {
     expect(at('900,800,700')).toEqual([900, 800, 700]);
     expect(at('10,8,6')).toEqual([10, 8, 6]);
+    expect(at('75,100, 250')).toEqual([75, 100, 250]);
+    expect(at('3,000,2,000,1,000')).toEqual([3000, 2000, 1000]);
   });
   it('in the window\'s own boxes too', () => {
     expect(at(spotText([{ rf: '1,200,000' }, { rf: '500' }] as never, 'gel'))).toEqual([1200000, 500]);
@@ -148,6 +158,15 @@ describe('Format Painter on part of a citation', () => {
   });
 });
 
+describe('Remove Link on part of a linked citation', () => {
+  it('takes the link off all of it, in one piece', () => {
+    const got = pieces(removeLink(CITED.map((r) => ({ ...r, link: 'https://example.com' })), 4, 6));
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ text: '12,13', cite: 'a1' });
+    expect(got[0].link).toBeUndefined();
+  });
+});
+
 describe('the Practice card when another tab or slide is shown', () => {
   it('closes, and stays while the structure is changed', () => {
     const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n'), at = main.indexOf('function practiceResonance(');
@@ -167,9 +186,11 @@ describe('the Practice card when another tab or slide is shown', () => {
 
 describe('text that starts "2d nmr ("', () => {
   it('is no deuterium heading, while d NMR and 2H NMR are', () => {
-    for (const t of ['2d nmr (400 MHz', '2D NMR (CDCl3)', '2d-nmr: ']) expect(nearHeading(t), t).toBeNull();
+    for (const t of ['2d nmr (400 MHz', '2D NMR (CDCl3)', '2d-nmr: (']) expect(nearHeading(t), t).toBeNull();
     expect(nearHeading('d NMR (61 MHz')?.nucleus).toBe('2H');
     expect(nearHeading('2h nmr (61 MHz')?.nucleus).toBe('2H');
+    expect(nearHeading('²D NMR (61 MHz')?.nucleus).toBe('2H');
+    expect(nearHeading('2D{1H} NMR (61 MHz')?.nucleus).toBe('2H');
   });
 });
 
@@ -196,7 +217,14 @@ describe('an ee below 0 beside a dr', () => {
     expect(eeValue(t)?.[1]).toBe(-94);
     expect(sameEe(eeValue(t)!, eeValue('94% ee')!)).toBe(false);
   });
-  it.each(['10:1 dr, 94% ee', '10:1 dr – 94% ee', '94% ee – 10:1 dr', '94% ee, 10:1 dr'])('and a dash that only parts them is no minus: %s', (t) => {
+  it('is so in the manuscript\'s text too', () => {
+    for (const t of ['92% yield, 10:1 dr, −94% ee', '92% yield, 10:1 dr, ee −94%', '−94% ee', '92% (−94% ee)', 'gave 3a in −94% ee', 'an enantiomeric excess of −94%']) expect(parseValues(t).ee, t).toBe('−94');
+    expect(parseValues('<−94% ee').ee).toBe('<−94');
+    expect(parseValues('92% (−94% ee)').yield).toBe('92');
+    expect(parseValues('3a, ee-94%').ee).toBe('94');
+  });
+  it.each(['10:1 dr, 94% ee (major), −50% ee (minor)', '94% ee –10:1 dr', '94% ee-10:1 dr', '94% ee−10:1 dr', '94% ee −20 °C, 10:1 dr', '10:1 dr, 92 –94% ee', '10:1 dr, 92–94% ee', '10:1 dr –94% ee', '−80% de, 10:1 dr, 94% ee',
+    '10:1 dr, 94% ee', '10:1 dr – 94% ee', '94% ee – 10:1 dr', '94% ee, 10:1 dr'])('and a dash that only parts them is no minus: %s', (t) => {
     expect(eeValue(t)?.[1]).toBe(94);
   });
 });

@@ -209,7 +209,9 @@ function fits(text: unknown, want: { not: ReadonlySet<string> } | { names: Reado
   const root = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}"${attrs ? ` ${text}/>` : `>${text}</x>`}`).documentElement;
   const ok = root.localName === 'x' && (attrs
     ? !root.childNodes.length && Array.from(root.attributes).every((a) => a.name === 'xmlns:a' || a.name === 'xmlns:r' || (!a.prefix && !want.not.has(a.name) && !badNumber(a)))
-    : Array.from(root.childNodes).every((n) => (n.nodeType === 1 ? (n as Element).namespaceURI === NS_DML && want.names.has((n as Element).localName) && !usesRels(n as Element) && !badValues(n as Element) : !n.textContent?.trim())));
+    : Array.from(root.childNodes).every((n) => (n.nodeType === 1 ? (n as Element).namespaceURI === NS_DML && want.names.has((n as Element).localName) && !usesRels(n as Element) && !badValues(n as Element) : !n.textContent?.trim()))
+    // (each once, as the schema has them)
+    && new Set(kids(root).map((n) => n.localName)).size === kids(root).length);
   // (long ones, a picture's worth of gradient stops, are checked each time rather than all held on to)
   if (key.length > 4000) return ok;
   if (checked.size > 2000) checked.clear();
@@ -594,6 +596,13 @@ function alignedHere(c: Caption, k: FrameKept): { c: Caption; k: FrameKept } | n
   return { c: { ...c, x: c.x + now.dy * Math.sin(a), y: c.y - now.dy * Math.cos(a) }, k: { ...k, bp, x: was.x, y: was.y } };
 }
 
+/** A kept element that isn't written the way this program writes them, written so. */
+function plainForm(x: string): string {
+  if (!/'|\s=|=\s|^\s/.test(x)) return x;
+  const el = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}">${x}</x>`).documentElement.firstElementChild;
+  return el ? xmlOf(el) : x;
+}
+
 /**
  * The frame kept for a text box, moved as far as its text was moved here (in EMU, `emu` turning
  * points into them), while its fit, direction and turn are as read; else null. A box made wider
@@ -616,11 +625,8 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   try { k = JSON.parse(c.pbox) as FrameKept; } catch { return null; }
   // (a damaged tag's frame, that can't be written back as it is: placed afresh)
   if (!k || !fits(k.xf, { names: XFRM }) || !fits(k.bp, { names: BODY_PR }) || !k.xf || !k.bp || !placed(k)) return null;
-  // (a changed tag's settings may be in single quotes, or have spaces round the =: in the form read here first, else a setting put in here would be there twice)
-  if (/'|\s=|=\s/.test(k.bp)) {
-    const bp = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}">${k.bp}</x>`).documentElement.firstElementChild;
-    if (bp) k = { ...k, bp: xmlOf(bp) };
-  }
+  // (a changed tag's may be in single quotes, or have spaces round the =: in the form read here first, else a setting put in here would be there twice)
+  k = { ...k, xf: plainForm(k.xf), bp: plainForm(k.bp) };
   // (a placeholder's frame only for the same placeholder: pasted as a text box, or the other way, it is placed afresh)
   if ((c.ph ?? null) !== (k.ph ?? null)) return null;
   if ((c.fit ?? null) !== k.fit || (c.dir ?? null) !== k.dir || !near(c.rot, k.rot)) return null;
