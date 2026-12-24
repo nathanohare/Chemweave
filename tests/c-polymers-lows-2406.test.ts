@@ -4,10 +4,12 @@
 // (#2438). Every file is built here.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { toMolfile } from '../src/chem/molfile';
 import { polymersInOneUnit } from '../src/chem/polymer-smiles';
 import { repeatGroups } from '../src/chem/polymer';
 import { ownStereoLabel, stereoSize } from '../src/chem/stereo';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
+import { structures } from '../src/cli/ops';
 import { chemDrawNotes, readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCml, writeCml } from '../src/io/cml';
@@ -46,6 +48,8 @@ describe('brackets marked with a double dagger', () => {
       return withLeftUnits(doc, groups, { molblock: '', map, left: groups } as never, answer as never, vi.fn(async () => []) as never);
     };
     for (const text of ['‡', '•', '•‡']) expect(await weigh(text), text).toEqual({ r: answer });
+    // (and the command line says the same: the drawing is butane, C4H10)
+    for (const text of ['‡', '•']) expect(await structures(chain(text)), text).toMatchObject([{ smiles: 'CCCC', formula: 'C4H10' }]);
     // (a polymer's own, and an ion's, whose charge would have to be counted, are still weighed by their unit)
     for (const text of ['n', '2+', '•+']) await expect(weigh(text), text).rejects.toThrow();
   });
@@ -72,7 +76,12 @@ describe('an ion typed in raised characters with its mass', () => {
   const IONS: [string, object][] = [['D⁺', { z: 1, isotope: 2, charge: 1 }], ['T⁺', { z: 1, isotope: 3, charge: 1 }], ['¹⁸O²⁻', { z: 8, isotope: 18, charge: -2 }], ['²³Na⁺', { z: 11, isotope: 23, charge: 1 }]];
   it('is that ion in a ChemDraw file', () => {
     for (const [label, atom] of IONS) expect([...readCdxml(writeCdxml(typed(label))).doc.atoms.values()], label).toMatchObject([atom]);
-    // (no nucleus has 90 nucleons and 8 protons)
+    // (and opens with nothing in its label that can't be read: [23Na]+ and the like, as Na⁺ does)
+    for (const label of ['¹⁸O²⁻', '²³Na⁺', '¹⁵NH₄⁺', 'D⁻']) {
+      const { doc } = readCdxml(writeCdxml(typed(label)));
+      expect(toMolfile(doc, doc.atoms.keys()).unknownLabels, label).toEqual([]);
+    }
+    // (an oxide with 90 nucleons is none)
     expect(writeCdxml(typed('⁹⁰O²⁻'))).toContain('NodeType="Unspecified"');
   });
   it('and in a Chem4Word one', () => {
@@ -85,6 +94,7 @@ describe('a shape of a ChemDraw file whose box is damaged', () => {
     const page = (g: string) => readCdxml(`<?xml version="1.0"?><CDXML><page id="1">${g}</page></CDXML>`).stats;
     for (const type of ['Rectangle', 'Line', 'Symbol', 'Bracket']) {
       expect(chemDrawNotes(page(`<graphic id="2" GraphicType="${type}" BoundingBox="10 20"/>`)).join(' '), type).toContain('graphic');
+      expect(chemDrawNotes(page(`<graphic id="2" GraphicType="${type}"/>`)).join(' '), type).toContain('graphic');
       expect(chemDrawNotes(page(`<graphic id="2" GraphicType="${type}" BoundingBox="10 20 30 40"/>`)), type).toEqual([]);
     }
   });
@@ -121,6 +131,12 @@ describe('the R-Group Table', () => {
     open(1);
     item('Show Structure').click();
     expect(document.querySelector('.rg-preview')).not.toBeNull();
+    // (Escape puts it away and leaves the window)
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    document.activeElement!.dispatchEvent(esc);
+    expect([document.querySelector('.rg-preview'), esc.defaultPrevented]).toEqual([null, true]);
+    open(1);
+    item('Show Structure').click();
     open(2);
     expect(document.querySelector('.rg-preview')).toBeNull();
     expect(item('Show Structure').getAttribute('aria-disabled') === 'true' || (item('Show Structure') as HTMLButtonElement).disabled).toBe(true);
@@ -135,7 +151,7 @@ describe('the R-Group Table', () => {
     g.el.querySelector<HTMLButtonElement>('button[aria-label="Move New column"]')!.click();
     item('Delete Column').click();
     expect(g.el.querySelector('.rg-own')).toBeNull();
-    add(); item('New column').click();
+    add(); item('Column with 95').click();
     expect(g.el.querySelector<HTMLInputElement>('.rg-own input')!.value).toBe('95');
   });
 });

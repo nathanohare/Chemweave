@@ -547,13 +547,13 @@ export function ionOfOne(label: string, bonds: number): MiniAtom | null {
 
 /** As ionOfOne, and one whose mass is typed raised before it or that is hydrogen's D or T, with its charge raised (¹⁸O²⁻, ²³Na⁺, D⁺), which no label reading takes. */
 export function ionOfOneMass(label: string, bonds: number): MiniAtom | null {
-  const heavy = bonds ? null : /^\s*([DT])⁺\s*$/.exec(label)?.[1];
-  if (heavy) return { z: 1, charge: 1, aromatic: false, dummy: false, hCount: 0, iso: heavy === 'D' ? 2 : 3 };
+  const heavy = bonds ? null : /^\s*([DT])([⁺⁻])\s*$/.exec(label);
+  if (heavy) return { z: 1, charge: heavy[2] === '⁺' ? 1 : -1, aromatic: false, dummy: false, hCount: 0, iso: heavy[1] === 'D' ? 2 : 3 };
   const mass = /^\s*([¹²³⁴⁵⁶⁷⁸⁹][⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2})(?=[A-Z])/.exec(label);
   if (!mass) return ionOfOne(label, bonds);
   const at = ionOfOne(label.slice(mass[0].length), bonds), iso = Number(mass[1].normalize('NFKC'));
-  // (a nucleus has as many nucleons as protons at least, and none known has over three times as many, but hydrogen's)
-  return at && iso >= at.z && iso <= 3 * at.z ? { ...at, iso } : null;
+  // (a nucleus has at least as many nucleons as protons, and four times as many at most in all but a few seen for an instant: ⁸He)
+  return at && iso >= at.z && iso <= 4 * at.z ? { ...at, iso } : null;
 }
 
 /**

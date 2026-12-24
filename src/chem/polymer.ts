@@ -56,6 +56,9 @@ export const ionLabel = (text: string): boolean => /^(?=.{0,6}[+\-−–•·‡
 /** One of those with no charge to count: a transition state's ‡ or a radical's dot alone. */
 export const isStateLabel = (text: string): boolean => ionLabel(text) && /[•·‡]/.test(text) && !/[+\-−–]/.test(text);
 
+/** The repeat groups without the brackets that only mark a state (isStateLabel). */
+export const withoutStates = (groups: readonly RepeatGroup[]): RepeatGroup[] => groups.filter((g) => !isStateLabel(g.text));
+
 const spineOf = (s: Shape): [Vec, Vec] => [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }];
 
 /** The direction a bracket's lips point (to the right of its spine's direction, as ChemDraw stores them). */
