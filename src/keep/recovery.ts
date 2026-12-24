@@ -392,12 +392,12 @@ export class Recovery {
 
   /**
    * While recovery copies are switched off: delete the copies there are, but for those of the tabs
-   * in `keep` (reopened from a copy and not saved yet: it is all there is of their changes). The
+   * to `keep`, asked once its turn comes: a copy may be on its way to another window (reopened from a copy and not saved yet: it is all there is of their changes). The
    * list stays while it names lock files, which a start after a crash takes away.
    */
-  dropCopies(keep: ReadonlySet<number> = new Set()): Promise<void> {
+  dropCopies(keep: (id: number) => boolean = () => false): Promise<void> {
     return this.serial(async () => {
-      const gone = [...this.tabs].filter(([id]) => !keep.has(id));
+      const gone = [...this.tabs].filter(([id]) => !keep(id));
       if (this.tabs.size === gone.length && !this.locks.length) {
         this.tabs.clear();
         this.tokens.clear();

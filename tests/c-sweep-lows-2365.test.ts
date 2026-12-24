@@ -121,7 +121,7 @@ describe('a file\'s stereo label on a structure that is mirrored', () => {
     return doc.atoms.get(a)!.stereoLabel!.text;
   };
   it('changes its R and S and keeps its r, s, E and Z', () => {
-    // (IUPAC 2013 recommendations, P-91.2.1.1: r, s, E and Z are the same in the mirror image)
+    // (IUPAC 2013 recommendations, P-92.1.4: r, s, E and Z are the same in the mirror image)
     expect(['(2R,3s,4S)', '(R,E)', '2S,3Z', '(1r,4S)', '(m,R)'].map(mirrored)).toEqual(['(2S,3s,4R)', '(S,E)', '2R,3Z', '(1r,4R)', '(m,S)']);
     expect(['(1r,4r)', '(E)', '(2R,x)', '(R)'].map(mirrored)).toEqual(['(1r,4r)', '(E)', '(2R,x)', '(S)']);
   });
