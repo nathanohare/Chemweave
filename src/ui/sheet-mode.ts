@@ -28,7 +28,7 @@ import { shiftFormula } from '../sheet/formula';
 import { calculatedIn, cellHoldsContent, mergedAcross } from '../sheet/cell-holds';
 import { openShownGroups } from '../sheet/outline';
 import { inTheWay } from '../sheet/placement';
-import { MAX_CELLS, cutShort, deleteCount, lastLine, sizeLines, usedPart } from './sheet-lines';
+import { MAX_CELLS, cutShort, deleteCount, lastLine, selectedLines, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat, formatValue } from '../sheet/numfmt';
 import { filterText, filterValue } from '../sheet/filter-value';
@@ -796,9 +796,8 @@ export class SheetMode {
           // (no room for the row, or the change refused: the box says what the table has)
           box.checked = !!table()?.totals;
         }
-        else if (opt === 'header' && !box.checked) { box.checked = true; this.host.flash('A table keeps its header row here (Excel needs one to save it as a table). Use Convert to Range for plain cells.'); }
         else if (opt === 'header') {
-          this.formatting.addHeaderRow(t);
+          if (box.checked) this.formatting.addHeaderRow(t); else this.formatting.removeHeaderRow(t);
           box.checked = !!table()?.header;
         }
         else this.formatting.setTable(t, { [opt]: box.checked || undefined } as Partial<TableDef>, 'Table Options');
@@ -1480,25 +1479,31 @@ export class SheetMode {
     const R = v.sel.range;
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     if (m && R.r1 >= m.r1 && R.r2 <= m.r2 && R.c1 >= m.c1 && R.c2 <= m.c2) {
-      this.edit('Unmerge', (sh) => sh.unmerge(m));
+      this.edit('Unmerge', (sh) => { sh.unmerge(m); for (const a of v.sel.more ?? []) sh.unmerge(a); });
       return;
     }
-    if (R.r1 === R.r2 && R.c1 === R.c2) { this.host.flash('Select two or more cells to merge.'); return; }
+    // (every block selected with Ctrl is merged by itself, as in Excel)
+    const blocks = v.areas().filter((a) => a.r1 !== a.r2 || a.c1 !== a.c2);
+    if (!blocks.length) { this.host.flash('Select two or more cells to merge.'); return; }
+    if (blocks.some((a, i) => blocks.some((b, j) => j < i && rangesOverlap(a, b)))) { this.host.flash('Selected blocks that overlap can\'t be merged. Select them again so that no cell is in two of them.'); return; }
     // (as in Excel, where Merge & Center is off in a table: a file with merged cells in one opens there as damaged)
-    if (s.tables.some((t) => rangesOverlap(t.range, R))) { this.host.flash('Cells in a table can\'t be merged. Use Table Design ▸ Convert to Range first.'); return; }
-    if (R.r2 - R.r1 > 5000 || R.c2 - R.c1 > 500) { this.host.flash('That is too large a block to merge.'); return; }
-    // (a lone apostrophe is an empty cell typed as text, as Sheet.merge has it; a link with no text is no value, but only one link stays)
-    const at = s.keysIn(R).sort((a, b) => a - b), corner = keyOf(R.r1, R.c1);
-    const values = at.filter((k) => { const c = s.cells.get(k); return (c?.input && c.input !== "'") || c?.structure || c?.rich; });
-    // (the link that stays: the corner's when the value is there, the value's own, else the corner's, and with no value the first)
-    const linked = at.filter((k) => s.cells.get(k)?.link), has = (k: number) => linked.includes(k);
-    const kept = values.length ? (values[0] !== corner && has(values[0]) ? values[0] : has(corner) ? corner : null) : linked[0] ?? null;
-    const lost = linked.length - (kept === null ? 0 : 1);
+    if (s.tables.some((t) => blocks.some((a) => rangesOverlap(t.range, a)))) { this.host.flash('Cells in a table can\'t be merged. Use Table Design ▸ Convert to Range first.'); return; }
+    if (blocks.some((a) => a.r2 - a.r1 > 5000 || a.c2 - a.c1 > 500)) { this.host.flash('That is too large a block to merge.'); return; }
+    const losses = blocks.map((A) => {
+      // (a lone apostrophe is an empty cell typed as text, as Sheet.merge has it; a link with no text is no value, but only one link stays)
+      const at = s.keysIn(A).sort((a, b) => a - b), corner = keyOf(A.r1, A.c1);
+      const values = at.filter((k) => { const c = s.cells.get(k); return (c?.input && c.input !== "'") || c?.structure || c?.rich; });
+      // (the link that stays: the corner's when the value is there, the value's own, else the corner's, and with no value the first)
+      const linked = at.filter((k) => s.cells.get(k)?.link), has = (k: number) => linked.includes(k);
+      const kept = values.length ? (values[0] !== corner && has(values[0]) ? values[0] : has(corner) ? corner : null) : linked[0] ?? null;
+      const lost = linked.length - (kept === null ? 0 : 1);
+      return { values, corner, kept, lost };
+    });
     if (!this.edit('Merge and Center', (sh) => {
       // (Sheet.merge keeps the first value when the top-left cell is empty, and clears the rest)
-      sh.merge(R);
-      sh.patchStyle({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 }, { align: 'center' });
+      for (const A of blocks) { sh.merge(A); sh.patchStyle({ r1: A.r1, c1: A.c1, r2: A.r1, c2: A.c1 }, { align: 'center' }); }
     })) return;
+    const { values, corner, kept, lost } = losses.find((x) => x.values.length > 1) ?? losses.find((x) => x.lost) ?? losses[0];
     if (values.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
     else if (lost) this.host.flash(kept === null ? `Merging removes the link${lost > 1 ? 's' : ''} of the other cells (Undo brings ${lost > 1 ? 'them' : 'it'} back).`
       : kept === values[0] && kept !== corner ? `Merging keeps only one link, that of the value kept (Undo brings the other${lost > 1 ? 's' : ''} back).` : `Merging keeps only the upper left link (Undo brings the other${lost > 1 ? 's' : ''} back).`, 6000);
@@ -1663,32 +1668,38 @@ export class SheetMode {
   private wholeRows(R: Range): boolean { return R.c1 === 0 && R.c2 >= MAX_COLS - 1; }
   private wholeCols(R: Range): boolean { return R.r1 === 0 && R.r2 >= MAX_ROWS - 1; }
 
+  /** What Insert and Delete take: rows or columns, when every block selected is whole ones. */
+  private linesPicked(): 'row' | 'col' | undefined {
+    const areas = this.view.areas();
+    return areas.every((a) => this.wholeRows(a)) ? 'row' : areas.every((a) => this.wholeCols(a)) ? 'col' : undefined;
+  }
+
   private insertCells(kind?: 'row' | 'col'): void {
     const v = this.view;
-    const R = v.sel.range;
-    kind ??= this.wholeRows(R) ? 'row' : this.wholeCols(R) ? 'col' : undefined;
+    kind ??= this.linesPicked();
     if (!kind) { const b = under('insert', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.insertMenu(b.left, b.bottom); return; }
-    const n = kind === 'row' ? R.r2 - R.r1 + 1 : R.c2 - R.c1 + 1;
+    // (above or left of each block selected, as many as it has)
+    const lines = selectedLines(v.areas(), kind, (a) => (kind === 'row' ? a.r2 - a.r1 : a.c2 - a.c1) + 1);
     // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
-    if (v.sheet?.insertLosesData(kind, kind === 'row' ? R.r1 : R.c1, n)) {
+    if (v.sheet?.insertLosesData(kind, lines[lines.length - 1].at, lines.reduce((a, x) => a + x.n, 0))) {
       this.host.flash(SHIFT_OFF_SHEET, 8000);
       return;
     }
-    this.edit(kind === 'row' ? 'Insert Sheet Rows' : 'Insert Sheet Columns', (s) => (kind === 'row' ? s.insertRows(R.r1, n) : s.insertCols(R.c1, n)));
+    this.edit(kind === 'row' ? 'Insert Sheet Rows' : 'Insert Sheet Columns', (s) => { for (const { at, n } of lines) if (kind === 'row') s.insertRows(at, n); else s.insertCols(at, n); });
   }
 
   private deleteCells(kind?: 'row' | 'col'): void {
     const v = this.view;
     const R = v.sel.range;
-    kind ??= this.wholeRows(R) ? 'row' : this.wholeCols(R) ? 'col' : undefined;
+    kind ??= this.linesPicked();
     if (!kind) { const b = under('delete', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.deleteMenu(b.left, b.bottom); return; }
     const s = v.sheet!;
-    const n = deleteCount(R, kind, kind === 'row' ? s.lastRow : s.lastCol);
-    const run = () => this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => (kind === 'row' ? sh.deleteRows(R.r1, n) : sh.deleteCols(R.c1, n)));
+    const lines = selectedLines(v.areas(), kind, (a) => deleteCount(a, kind, kind === 'row' ? s.lastRow : s.lastCol)), blocks = JSON.stringify(v.areas());
+    const run = () => this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => { for (const { at, n } of lines) if (kind === 'row') sh.deleteRows(at, n); else sh.deleteCols(at, n); });
     // a filtered column going shows the rows the other conditions let through: when a condition's
     // column is among those deleted, the matches of the substructure conditions left are found
     // first, so a row that fails one is not shown as unknown
-    const inR = (c: number) => c >= R.c1 && c < R.c1 + n;
+    const inR = (c: number) => lines.some(({ at, n }) => c >= at && c < at + n);
     const conds = kind === 'col' && s.filter ? Object.entries(s.filter.conditions) : [];
     const subs = conds.some(([c]) => inR(Number(c))) ? conds.filter(([c, cond]) => cond.kind === 'substructure' && !inR(Number(c))) : [];
     if (!subs.length) { run(); return; }
@@ -1707,7 +1718,7 @@ export class SheetMode {
       // anything changed meanwhile (an edit, Undo, another sheet or selection): the delete is not made
       const sel = this.view.sel.range;
       if (this.book !== wb || this.view.sheet !== s || !sameMark(mark, wb.historyMark)
-        || sel.r1 !== R.r1 || sel.c1 !== R.c1 || sel.r2 !== R.r2 || sel.c2 !== R.c2) return;
+        || sel.r1 !== R.r1 || sel.c1 !== R.c1 || sel.r2 !== R.r2 || sel.c2 !== R.c2 || JSON.stringify(this.view.areas()) !== blocks) return;
       wb.recalc();
       run();
     })();
@@ -1728,6 +1739,7 @@ export class SheetMode {
         if (hide) for (let c = R.c1, end = this.reachOf(R, 'col'); c <= end; c++) sh.setColHidden(c, true);
         else {
           for (const c of [...sh.hiddenCols.keys()]) if (c >= R.c1 && c <= R.c2) sh.setColHidden(c, false);
+          openShownGroups(sh, 'col');
           for (const [c, px] of [...sh.colWidths]) if (px === 0 && c >= R.c1 && c <= R.c2) sh.setColWidth(c, undefined);
         }
       }
