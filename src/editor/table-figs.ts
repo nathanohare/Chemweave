@@ -58,7 +58,7 @@ function ownOf(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout): (f:
     return Math.hypot(d.x, d.y);
   };
   return (f) => {
-    if (isLoose(doc, f)) return false;
+    if (isLoose(doc, f, 'table')) return false;
     if (!others.length) return true;
     const c = atomsMiddle(doc, f), near = Math.min(...others.map((o) => toRoom(o, c)));
     return near === Infinity || toRoom(s, c) <= near;
@@ -148,11 +148,14 @@ export function putInCells(doc: Doc, s: Shape, cells: ReadonlyMap<string, Set<nu
 
 /**
  * After a change: each table's structures held in their cells (room kept, column widened,
- * centred), and room let go where a structure has left. Call inside the edit.
+ * centred), and room let go where a structure has left. Gives the atoms of those held. Call inside the edit.
  */
-export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure, layoutOf: (t: TableData) => TableLayout): void {
+export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure, layoutOf: (t: TableData) => TableLayout): Set<number> {
   const tables = [...doc.shapes.values()].filter((s) => s.kind === 'table' && s.table);
-  if (!tables.length) return;
+  const all = new Set<number>();
+  if (!tables.length) return all;
+  // (a table moved: another whose cells' rooms were never worked out, read from a file, has them now, so what it holds is told apart)
+  const anyTable = tables.some((s) => before.has('s' + s.id));
   let atomsChanged = false;
   for (const k of before.keys()) if (k[0] === 'a') { atomsChanged = true; break; }
   const L = doc.style.bondLength;
@@ -161,7 +164,7 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
   let move: ReturnType<typeof structureMover> | undefined, bracketsOf: ReturnType<typeof repeatBracketsOf> | undefined;
   for (const s of tables) {
     const was = before.get('s' + s.id) as Shape | null | undefined;
-    if (!atomsChanged && !was && !s.table!.rows.some((r) => r.some((c) => c.fig))) continue;
+    if (!atomsChanged && !anyTable && !s.table!.rows.some((r) => r.some((c) => c.fig))) continue;
     frags ??= doc.fragments();
     const t = s.table!;
     const lay = layoutOf(t);
@@ -207,6 +210,7 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
       if (had) for (const id of f) had.add(id);
       else held.set(k, f);
     }
+    for (const f of held.values()) for (const id of f) all.add(id);
     // the room each cell needs now (with the structure's repeat brackets, which stand out past its atoms)
     if (held.size) bracketsOf ??= repeatBracketsOf(doc);
     const brackets = new Map([...held].map(([k, f]) => [k, bracketsOf!(f)]));
@@ -259,4 +263,5 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
   if (moved && hasPins(doc)) followPins(doc);
   // the ring fills ran before this: they follow the atoms moved here
   if (moved) refitRingFills(doc, before);
+  return all;
 }

@@ -264,8 +264,8 @@ export interface Atom {
    * dot for an H toward the viewer, a hashed one for an H away.
    */
   hDot?: 'dot' | 'dash';
-  /** A table's cell or a diagram's item lies over its structure without holding it: it was there first (editor/loose.ts). */
-  loose?: boolean;
+  /** Tables, diagrams or both lie over its structure without holding it: it was there first (editor/loose.ts). */
+  loose?: 'table' | 'diagram' | 'both';
   /** A stacked label with ChemDraw's LineHeight auto: its lines 1.15 of the size apart, not the tighter usual. */
   stackedLoose?: boolean;
   /** The file's node said which way the label runs (ChemDraw's LabelDisplay), so a save says so too. */

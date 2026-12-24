@@ -11,7 +11,7 @@ import { emptyTable } from '../src/table';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { POINTS } from '../src/editor/arrange';
-import { newDiagram, putDiagram } from '../src/design/diagrams';
+import { diagramContents, newDiagram, putDiagram } from '../src/design/diagrams';
 import { tableContents } from '../src/editor/table-figs';
 
 window.requestAnimationFrame = () => 0;
@@ -279,7 +279,7 @@ describe('a loose structure under an empty cell', () => {
 
   it('is loose no more once the table is moved away', () => {
     const { page, doc, tid, ids } = under();
-    expect(doc.atoms.get(ids[0])!.loose).toBe(true);
+    expect(doc.atoms.get(ids[0])!.loose).toBe('table');
     pick(page, [], [tid]);
     nudge(page, 0, 300);
     expect(doc.atoms.get(ids[0])!.loose).toBeUndefined();
@@ -349,5 +349,92 @@ describe('a diagram dragged past a structure', () => {
     pick(page, ids, []);
     nudge(page, 1, 0);
     expect(doc.shapes.get(frame)!.diagram!.figs).toBeDefined();
+  });
+});
+
+describe('tables and diagrams lying over each other\'s structures', () => {
+  const itemAt = (doc: Doc) => { const s = [...doc.shapes.values()].find((x) => x.name === 'Item 2')!; return { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }; };
+  function withDiagram() {
+    const page = setup(), { doc } = page;
+    const frame = doc.edit('Diagram', () => putDiagram(doc, POINTS, newDiagram('honeycomb', 'A\nB\nC'), { x: 100, y: 600 }));
+    return { page, doc, frame };
+  }
+
+  it('a diagram keeps its structure when its layout changes', () => {
+    const { page, doc, frame } = withDiagram();
+    const ids = addEthane(doc, itemAt(doc));
+    for (const layout of ['list', 'hierarchy'] as const) {
+      const f = doc.shapes.get(frame)!;
+      page.ed.putDiagramAt({ ...f.diagram!, layout }, { x: f.x1, y: f.y1 }, frame);
+      expect(diagramContents(doc, doc.shapes.get(frame)!).sort()).toEqual([...ids].sort());
+    }
+  });
+
+  it('a table moved over a structure in a diagram leaves it there', () => {
+    const { page, doc, frame } = withDiagram();
+    const ids = addEthane(doc, itemAt(doc)), tid = addTable(page, { x: 100, y: 100 }), c = cellAt(page, tid, 1, 1), to = mid(doc, ids);
+    pick(page, [], [tid]);
+    nudge(page, to.x - c.x, to.y - c.y);
+    const was = places(doc, ids);
+    addEthane(doc, { x: 1500, y: 1500 });
+    pick(page, [], [tid]);
+    nudge(page, 0, -300);
+    expect(places(doc, ids)).toEqual(was);
+    expect(rooms(doc, tid)).toBe(0);
+    expect(diagramContents(doc, doc.shapes.get(frame)!)).toHaveLength(2);
+  });
+
+  it('a diagram moved over a structure in a cell leaves it there', () => {
+    const { page, doc, frame } = withDiagram();
+    const tid = addTable(page, { x: 100, y: 100 }), ids = addEthane(doc, cellAt(page, tid, 1, 1)), was = places(doc, ids);
+    const c = itemAt(doc), to = mid(doc, ids);
+    pick(page, [], [frame]);
+    nudge(page, to.x - c.x, to.y - c.y);
+    addEthane(doc, { x: 1500, y: 1500 });
+    pick(page, [], [frame]);
+    nudge(page, 0, 500);
+    expect(places(doc, ids)).toEqual(was);
+    expect(rooms(doc, tid)).toBe(1);
+  });
+
+  it('one item of a diagram moved over a structure leaves it where it is', () => {
+    const { page, doc, frame } = withDiagram();
+    const ids = addEthane(doc, by(itemAt(doc), 3, -300)), was = places(doc, ids);
+    pick(page, [], [[...doc.shapes.values()].find((x) => x.name === 'Item 2')!.id]);
+    nudge(page, 0, -300);
+    addEthane(doc, { x: 1500, y: 1500 });
+    pick(page, [], [frame]);
+    nudge(page, 4, 0);
+    expect(places(doc, ids)).toEqual(was);
+  });
+});
+
+describe('a table moved over one from a file', () => {
+  it('leaves the structure in the cell of the other, though no room is noted for it', () => {
+    const made = setup(), a = addTable(made, { x: 100, y: 100 }), b = addTable(made, { x: 100, y: 400 });
+    addEthane(made.doc, cellAt(made, b, 1, 1));
+    const xml = writeCdxml(made.doc).replace(/<objecttag [^>]*Chem Illustrator table[^>]*\/>|<objecttag [^>]*Chem Illustrator table[^>]*>[\s\S]*?<\/objecttag>/g, '');
+    expect(a).not.toBe(b);
+    const page = setup(readCdxml(xml).doc), { doc } = page, ids = [...doc.atoms.keys()];
+    const [t1, t2] = [...doc.shapes.values()].filter((s) => s.kind === 'table').sort((p, q) => p.y1 - q.y1).map((s) => s.id);
+    const c = cellAt(page, t1, 1, 1), to = mid(doc, ids);
+    pick(page, [], [t1]);
+    nudge(page, to.x - c.x, to.y - c.y);
+    const at = mid(doc, ids);
+    pick(page, [], [t1]);
+    nudge(page, 0, 200);
+    expect(mid(doc, ids).y).toBeCloseTo(at.y, 1);
+    expect([rooms(doc, t1), rooms(doc, t2)]).toEqual([0, 1]);
+  });
+});
+
+describe('the mark of a loose structure', () => {
+  it('goes with the last table over it', () => {
+    const page = setup(), { doc } = page;
+    const ids = addEthane(doc, { x: 640, y: 324 });
+    const tid = addTable(page, { x: 100, y: 300 });
+    expect(doc.atoms.get(ids[0])!.loose).toBe('table');
+    doc.edit('Delete', () => doc.removeShape(tid));
+    expect(doc.atoms.get(ids[0])!.loose).toBeUndefined();
   });
 });

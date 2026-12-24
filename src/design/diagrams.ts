@@ -1699,7 +1699,7 @@ function itemCandidates(doc: Doc, slots: Map<number, ItemSlot>, structures: Set<
   const listed = new Set(frame?.frame?.atoms ?? []);
   for (const atoms of structures) {
     // (one the diagram only lies over isn't its own)
-    if (isLoose(doc, atoms) || !take(atoms)) continue;
+    if (isLoose(doc, atoms, 'diagram') || !take(atoms)) continue;
     if (elsewhere.size && [...atoms].some((a) => elsewhere.has(a)) && ![...atoms].some((a) => listed.has(a))) continue;
     const c = structureMiddle(doc, atoms);
     const away = (r: Rect) => Math.hypot(c.x - (r.x1 + r.x2) / 2, c.y - (r.y1 + r.y2) / 2);
@@ -2185,11 +2185,12 @@ function sameSpaces(a: DiagramData['figs'], b: NonNullable<DiagramData['figs']>)
 /**
  * After a change, inside the edit: each diagram's held structures worked out again, the space for
  * them updated (drawing the diagram again, larger if needed), and each centered in its space. A
- * structure the change moved goes by where it is now; one left alone, by where the diagram was.
+ * structure the change moved goes by where it is now; one left alone, by where the diagram was. Gives the atoms of those held.
  */
-export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure): void {
+export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure): Set<number> {
   const frames = [...doc.shapes.values()].filter((s) => s.diagram && s.frame);
-  if (!frames.length) return;
+  const all = new Set<number>();
+  if (!frames.length) return all;
   const anyAtomChanged = [...before.keys()].some((k) => k.startsWith('a'));
   const margin = 0.15 * doc.style.bondLength;
   const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -2223,6 +2224,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
       const first = moved.find((atoms) => [...atoms].some((a) => listedNow.has(a))) ?? moved[0];
       held.set(line, withCounterIons(doc, first, moved.filter((atoms) => atoms !== first)).atoms);
     }
+    for (const atoms of held.values()) for (const id of atoms) all.add(id);
     const spaces: NonNullable<DiagramData['figs']> = {};
     // (with the repeat brackets that go with them, which stand out past the atoms)
     bracketsOf ??= repeatBracketsOf(doc);
@@ -2260,6 +2262,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
     }
   }
   if (shifted && hasPins(doc)) followPins(doc);
+  return all;
 }
 
 /** A drawing in a document as a Doc of its own (to redraw a diagram in it). */

@@ -966,9 +966,11 @@ export class Editor {
       // ring fills first, then labels beside their structures: a frame round a structure takes in both
       if (rings) refitRingFills(this.doc, before);
       // a structure that a table or diagram only lies over isn't in its cells or items
-      const held = tables || diagrams ? settleLoose(this.doc, before) : null;
+      let marked = tables || diagrams;
+      if (!marked) for (const a of this.doc.atoms.values()) if (a.loose) { marked = true; break; }
+      const was = marked ? settleLoose(this.doc, before) : null, none: ReadonlySet<number> = new Set();
       // structures in table cells: room kept for them, and centred there
-      if (tables) refitTableFigures(this.doc, before, this.measure(), (t) => this.r.tableLayout(t));
+      const inCells = !tables ? none : refitTableFigures(this.doc, before, this.measure(), (t) => this.r.tableLayout(t));
       if (tied) refitAttached(this.doc, before, this.measure());
       // an energy diagram resized by hand is drawn again to fill its frame, before frames refit
       if (energy) refitEnergy(this.doc, before, this.measure());
@@ -976,8 +978,8 @@ export class Editor {
       // a diagram resized by hand is drawn again in its new box; words typed into its shapes go into its text
       if (diagrams) refitDiagrams(this.doc, before, this.measure());
       // then the structures its items hold: space kept for each (growing the diagram if needed), each centered in it
-      if (diagrams) refitDiagramStructures(this.doc, before, this.measure());
-      if (held) markLoose(this.doc, before, held, (s, shapeOf) => (s.kind === 'table' ? overCells(s, (t) => this.r.tableLayout(t)) : overItems(s, shapeOf)));
+      const inItems = !diagrams ? none : refitDiagramStructures(this.doc, before, this.measure());
+      if (was) markLoose(this.doc, was, { table: inCells, diagram: inItems }, (s, shapeOf) => (s.kind === 'table' ? overCells(s, (t) => this.r.tableLayout(t)) : overItems(s, shapeOf)));
       // a Smart Scheme's species moved by hand: its arrows and their conditions follow
       if (smart) { fillHoldersDrawn(this.doc, before, this.measure()); refitSmart(this.doc, before, this.measure(), this.structuresLocked); }
       // (with the labels measured however many atoms are selected, or a frame just put round them would be cut back)
