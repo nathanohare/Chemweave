@@ -8,7 +8,6 @@ import { textOfDrawing } from '../src/sheet/drawing-text';
 import { runsOf } from '../src/sheet/rich-text';
 import { Workbook } from '../src/sheet/workbook';
 import { pasteSpecial } from '../src/sheet/data-tools';
-import * as raised from '../src/sheet/raised-text';
 import { rig, stubBrowser } from './review-batch12-harness';
 
 vi.setConfig({ testTimeout: 60000 });
@@ -103,9 +102,9 @@ describe('a number with a raised part copied from another program', () => {
     expect(runsOf(v.wb.sheet.cell(0, 0))).toEqual([{ text: '10' }, { text: '5', pos: 'sup' }]);
     expect((await pastedText('105', html, true, 'values'))(0, 0).runs).toEqual(['10', '5:sup']);
   });
-  it('is not looked for in the HTML of cells with nothing raised, as every copy from Excel', () => {
-    const spy = vi.spyOn(DOMParser.prototype, 'parseFromString');
-    expect(raised.raisedCells('<style>td{vertical-align:bottom}</style><table><tr><td style="vertical-align:bottom">105</td></tr></table>', [['105']]).size).toBe(0);
-    expect(spy).not.toHaveBeenCalled();
+  it('is not looked for in the HTML of cells with nothing raised, as every copy from Excel', async () => {
+    const read = vi.spyOn(DOMParser.prototype, 'parseFromString');
+    const at = await pastedText('105', '<style>td{vertical-align:bottom}</style><table><tr><td style="vertical-align:bottom">105</td></tr></table>');
+    expect([at(0, 0).value, read.mock.calls.length]).toEqual([105, 0]);
   });
 });
