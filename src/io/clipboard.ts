@@ -854,8 +854,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // (in a browser the picture is promised, below, and made once the pictures in it are there)
   const later = !nativeClipboard && fxDrawingLoading(part, true);
   let pic = nativeClipboard ? null : recordPicture(part);
-  // (nor by a copy that draws nothing, such as an empty text box; on the desktop app only what holds no structure is asked, as the picture is made again below)
-  if (nativeClipboard ? !part.atoms.size && !fxDrawingLoading(part, true) && !recordPicture(part) : !pic && !later) { taken(false, true); return NOTHING_TO_COPY; }
+  // (nor by a copy that draws nothing, such as an empty text box; on the desktop app only what has no bond is asked, as the picture is made again below: a bare carbon alone draws nothing)
+  if (nativeClipboard ? !part.bonds.size && !fxDrawingLoading(part, true) && !recordPicture(part) : !pic && !later) { taken(false, true); return NOTHING_TO_COPY; }
   const turn = ++copyTurn;
   // (text another command copies while this waits counts on the desktop app too)
   watchLaterWrites();
