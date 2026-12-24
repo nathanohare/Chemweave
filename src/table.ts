@@ -311,10 +311,10 @@ export function layoutTable(t: TableData, defaultSize: number, measure: Measure)
       // a structure in the cell sits at its top, with any text under it
       const fig = cell.fig;
       const hasText = cell.runs.some((x) => x.text);
-      const top = fig ? fig.h + (hasText ? padY : 0) : 0;
+      const top = fig?.h ? fig.h + (hasText ? padY : 0) : 0;
       above.push(top);
       if (fig) figs.push({ r, c, box: { x1: (xs[c] + xs[c + span]) / 2 - fig.w / 2, y1: y + padY, x2: (xs[c] + xs[c + span]) / 2 + fig.w / 2, y2: y + padY + fig.h } });
-      const need = top + (hasText || !fig ? lay.box.y2 - lay.box.y1 : 0);
+      const need = top + (hasText || !fig?.h ? lay.box.y2 - lay.box.y1 : 0);
       if (down > 1) tall.push({ r, last: r + down - 1, need: need + 2 * padY });
       else h = Math.max(h, need);
     }

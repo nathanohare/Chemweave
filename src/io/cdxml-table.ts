@@ -32,6 +32,8 @@ export interface TableTag {
   cellAlign?: [number, number, string][];
   /** Room kept for structures in cells: row, column, width and height. */
   figs?: [number, number, number, number][];
+  /** Cells with a structure the table only lies over: written in the cell, where ChemDraw shows it, but not held by it. */
+  over?: [number, number][];
   /** Cells joined down: row, column and how many rows. */
   rowSpans?: [number, number, number][];
   /** Cells shaded: row, column and colour. */
@@ -302,6 +304,8 @@ function soundTag(v: TableTag): TableTag {
   if (cellAlign) out.cellAlign = cellAlign as [number, number, string][];
   const figs = list('figs', (e) => at(e) && size(e[2], 10_000) && size(e[3], 10_000));
   if (figs) out.figs = figs as [number, number, number, number][];
+  const over = list('over', at);
+  if (over) out.over = over as [number, number][];
   const fills = list('fills', (e) => at(e) && typeof e[2] === 'string' && e[2].length > 0 && e[2].length <= 64);
   if (fills) out.fills = fills as [number, number, string][];
   const noFills = list('noFills', at);

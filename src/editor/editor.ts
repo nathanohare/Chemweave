@@ -521,6 +521,8 @@ interface Drag {
   stay?: ReadonlySet<number>;
   /** A drag that moves the selection: the repeat brackets that go with its structures, as they were round them when it began. */
   brackets?: readonly number[];
+  /** A drag that moves the selection: the atoms its tables and diagrams held when it began. */
+  contents?: ReadonlySet<number>;
   mode: 'none' | 'pan' | 'move' | 'marquee' | 'draw' | 'handle' | 'rotate' | 'text' | 'route' | 'pen' | 'reshape' | 'turn3d' | 'guide' | 'spot' | 'ink' | 'ink-erase';
   last: Vec;
   /** Drawing ink: the pen it is drawn with (its points are in `path`). */
@@ -7282,25 +7284,36 @@ export class Editor {
     return true;
   }
 
-  private moveSelection(dx: number, dy: number, stay?: ReadonlySet<number>, drag?: { brackets?: readonly number[] }): void {
+  /** The atoms of the structures the selected tables' cells and diagrams' items hold (a diagram's are found by position, as they are after opening a file). */
+  private heldBySelected(): Set<number> {
+    const doc = this.doc, out = new Set<number>();
+    for (const id of this.sel.shapes) {
+      const sh = doc.shapes.get(id);
+      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) out.add(a);
+      if (sh?.diagram) for (const a of diagramContents(doc, sh)) out.add(a);
+    }
+    return out;
+  }
+
+  private moveSelection(dx: number, dy: number, stay?: ReadonlySet<number>, drag?: { brackets?: readonly number[]; contents?: ReadonlySet<number> }): void {
     const doc = this.doc;
+    // (in a drag, the structures its tables and diagrams held where it began: not those they pass over on the way)
+    const contents = drag?.contents ?? this.heldBySelected();
+    if (drag) drag.contents = contents;
     // a frame that follows its contents takes them with it
     const sel: Selection = { atoms: new Set(this.sel.atoms), bonds: this.sel.bonds, captions: new Set(this.sel.captions), arrows: new Set(this.sel.arrows), shapes: new Set(this.sel.shapes) };
     for (const id of this.sel.shapes) {
       // a ring's fill takes its structure along (it sits on the ring's atoms)
       const ring = doc.shapes.get(id)?.ring;
       if (ring?.length && doc.atoms.has(ring[0])) for (const a of doc.fragmentOf(ring[0])) sel.atoms.add(a);
-      // a table takes the structures in its cells along
       const sh = doc.shapes.get(id);
-      // (but not, given `stay`, structures that were there before a copy of the table was put over them)
-      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) if (!stay?.has(a)) sel.atoms.add(a);
-      // a diagram brings the structures its items hold (found by position, as they are after opening a file)
-      // (but not, given `stay`, structures that were there before a new diagram was put over them)
-      if (sh?.diagram) diagramContents(doc, sh).forEach((a) => { if (!stay?.has(a)) sel.atoms.add(a); });
       if (!sh || !carriesContents(sh)) continue;
       const m = frameMembers(doc, sh.frame!);
       for (const k of ['atoms', 'captions', 'arrows', 'shapes'] as const) for (const x of m[k]) sel[k].add(x);
     }
+    // a table or diagram takes the structures it holds along
+    // (but not, given `stay`, structures that were there before a copy of it was put over them)
+    for (const a of contents) if (!stay?.has(a) && doc.atoms.has(a)) sel.atoms.add(a);
     // the structures' repeat brackets go with them, picked or not (in a drag, those round them where it began)
     const brackets = drag?.brackets ?? this.bracketsMoving(sel.atoms);
     if (drag) drag.brackets = brackets;

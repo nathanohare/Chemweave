@@ -41,7 +41,7 @@ import { crystalItems } from '../design/xray';
 import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG, KEKULE_TAG, HYBRID_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, MAX_STEP_ARROWS, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, DASH_TAG, TURN_TAG, FROM_P_TAG, OLD_ARROW_SIZES, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, isOwnFile, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, chargelessSpan, POSITION_ATTRS } from './cdxml';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { atomDrawn, frameTag } from '../editor/frames';
-import { tableContents } from '../editor/table-figs';
+import { structuresOver } from '../editor/table-figs';
 import { macPrintInfo, paperOf, SHEETS } from './cdxml-print';
 import { pageExtent, pageCount, pageTag } from '../page-grid';
 import { isInk } from '../design/ink';
@@ -2164,7 +2164,7 @@ class CdxmlWriter {
       const lay = layoutTable(t, this.doc.style.captionSize, measure);
       const cells = kids(table).filter((k) => k.nodeName === 'page');
       const byFrag = new Map<Element, number[]>();
-      for (const id of tableContents(this.doc, s, () => lay)) {
+      for (const id of [...structuresOver(this.doc, s, () => lay).values()].flatMap((f) => [...f])) {
         const f = this.fragOfAtom.get(id);
         if (f) byFrag.set(f, [...(byFrag.get(f) ?? []), id]);
       }
@@ -3055,7 +3055,7 @@ class CdxmlWriter {
     const measure = this.opts.textMeasure ?? ((text: string, size: number, _f: string, style: string) => arialWidth(text, size, /bold/.test(style)));
     // (a table holding structures is written again, so its cells hold them as they are now)
     // (and one whose cells held structures, now deleted, so they don't come back from the file)
-    if (e && o && sameExcept(s, o, []) && !tableContents(this.doc, s, (x) => layoutTable(x, this.doc.style.captionSize, measure)).length && !cellStructures(e)) return;
+    if (e && o && sameExcept(s, o, []) && !structuresOver(this.doc, s, (x) => layoutTable(x, this.doc.style.captionSize, measure)).size && !cellStructures(e)) return;
     const el = this.tableElement(s, t, e?.getAttribute('id') ?? String(s.id));
     if (e) this.keepTableParts(e, el, !!o && sameExcept(s, o, []), !!o && s.color !== o.color);
     // (a table the file gave its own place in the drawing order keeps it, whether it was a table or a group of table and title, and is now the same or the other)
@@ -3180,7 +3180,7 @@ class CdxmlWriter {
     t.rows.forEach((row, r) => row.forEach((cell, c) => {
       if ((cell.span ?? 1) > 1) spans.push([r, c, cell.span!]);
       if (cell.align) aligns.push([r, c, cell.align]);
-      if (cell.fig) figs.push([r, c, cell.fig.w, cell.fig.h]);
+      if (cell.fig?.w && cell.fig.h) figs.push([r, c, cell.fig.w, cell.fig.h]);
       if ((cell.rowSpan ?? 1) > 1) rowSpans.push([r, c, cell.rowSpan!]);
       if (cell.fill) fills.push([r, c, cell.fill]);
       else if (cell.noFill) noFills.push([r, c]);
@@ -3188,6 +3188,8 @@ class CdxmlWriter {
     if (spans.length) tag.spans = spans;
     if (aligns.length) tag.cellAlign = aligns;
     if (figs.length) tag.figs = figs;
+    const over = [...structuresOver(this.doc, s, () => lay).keys()].map((k) => k.split(',').map(Number) as [number, number]).filter(([r, c]) => !t.rows[r]?.[c]?.fig);
+    if (over.length) tag.over = over;
     if (rowSpans.length) tag.rowSpans = rowSpans;
     if (fills.length) tag.fills = fills;
     if (noFills.length) tag.noFills = noFills;

@@ -4458,7 +4458,7 @@ class Reader {
     // table has its columns (`was`: the saved row each row is, where rows were added or deleted)
     const withFigs = (tb: TableData, was?: (number | undefined)[]): TableData => ({ ...tb, rows: tb.rows.map((row, r) => row.map((c, k) => {
       const fig = saved?.table.rows[was ? was[r] ?? -1 : r]?.[k]?.fig;
-      const sound = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 10_000;
+      const sound = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 10_000;
       return fig && !c.fig && sound(fig.w) && sound(fig.h) ? { ...c, fig: { w: fig.w, h: fig.h } } : c;
     })) });
     // a table changed in PowerPoint: a column with no words keeps the alignment saved for it, and a cell in it the one saved for it

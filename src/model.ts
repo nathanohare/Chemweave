@@ -1964,7 +1964,7 @@ export interface TableCell {
   valign?: 'center' | 'bottom';
   /** Documents: the way its text runs in Word (w:textDirection), kept for Word; shown across here. */
   textDir?: 'tbRl' | 'btLr' | 'lrTbV' | 'tbRlV' | 'tbLrV';
-  /** Drawings: room kept at the top of the cell for a structure dropped into it (its width and height, in points). */
+  /** Drawings: room kept at the top of the cell for a structure dropped into it (its width and height, in points; 0 for one read from a file with no room noted, until the next change measures it). A cell without it holds no structure, though one may lie over it. */
   fig?: { w: number; h: number };
   /** Documents: the cell's own borders (Word's cell borders), over the table style's. */
   borders?: CellBorders;
