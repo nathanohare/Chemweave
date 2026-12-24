@@ -1345,7 +1345,7 @@ class DocxWriter {
     // the paragraph's bookmarks (Insert > Document > Bookmark), round the whole paragraph
     // (not one a legacy form field in it writes round itself, under the same name, as Word has it: that
     // bookmark comes back on the paragraph when the file is read, and is written once, round the field)
-    // (one in a text box, a note or a table in the paragraph too)
+    // (one in a text box or a table in the paragraph too)
     const formMarks = ps.marks?.length ? this.formsIn(objectsInText(runs)) : new Set<string>();
     // (Word takes names that differ only in capitals as one: the first is written)
     const marks = (ps.marks ?? []).filter((name) => { const key = name.toLowerCase(), fresh = !formMarks.has(key); formMarks.add(key); return fresh; }).map((name) => ({ name, id: this.bookmarkId++ }));
@@ -2518,7 +2518,8 @@ class DocxWriter {
       walked.add(id);
       const o = this.t.objects[id];
       if (o?.kind === 'form') { const n = formName(o).toLowerCase(); if (n && !this.formNames.has(n)) forms.add(n); }
-      else for (const inner of innerObjects(o)) todo.push(inner);
+      // (not those of a note, which is written without them)
+      else if (o?.kind !== 'note') for (const inner of innerObjects(o)) todo.push(inner);
     }
     return forms;
   }
@@ -3004,12 +3005,21 @@ class DocxWriter {
       return true;
     });
     const known = new Set([...written, ...keep.map((k) => `${k.type}:${k.id}`)]);
+    // (styles based on each other in a ring: the one that closes it is based on none)
+    const baseOf = new Map(keep.map((k) => [`${k.type}:${k.id}`, `${k.type}:${unxml(/<w:basedOn\b[^>]*?\bw:val="([^"]*)"/.exec(k.xml)?.[1] ?? '')}`])), closes = new Set<string>(), done = new Set<string>();
+    for (const from of baseOf.keys()) {
+      const way = new Set<string>();
+      let at: string | undefined = from, last = from;
+      while (at !== undefined && baseOf.has(at) && !done.has(at) && !way.has(at)) { way.add(at); last = at; at = baseOf.get(at); } // bounded: each style once
+      if (at !== undefined && way.has(at)) closes.add(last);
+      for (const w of way) done.add(w);
+    }
     const kindOf: Record<string, string> = { character: 'paragraph', paragraph: 'character' };
     for (const k of keep) {
-      // (the styles it names that are not in the file: based on the default one of its kind or on none, no link, no next. Nor is one based on itself)
-      const x = k.xml.replace(/<w:(basedOn|next|link) w:val="([^"]*)"\/>/g, (m, what: string, to: string) => {
+      // (the styles it names that are not in the file: based on the default one of its kind or on none, no link, no next)
+      const x = k.xml.replace(/<w:(basedOn|next|link)\b[^>]*?\bw:val="([^"]*)"[^>]*\/>/g, (m, what: string, to: string) => {
         const id = unxml(to), kind = what === 'basedOn' ? k.type : what === 'next' ? 'paragraph' : kindOf[k.type];
-        if (known.has(`${kind}:${id}`) && !(what === 'basedOn' && id === k.id)) return m;
+        if (known.has(`${kind}:${id}`) && !(what === 'basedOn' && closes.has(`${k.type}:${k.id}`))) return m;
         return what === 'basedOn' && Object.hasOwn(DEFAULTS, k.type) ? `<w:basedOn w:val="${DEFAULTS[k.type]}"/>` : '';
       });
       out.push(keptStyleXml({ xml: x }, this.keptNumIds));

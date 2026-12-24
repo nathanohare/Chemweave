@@ -267,9 +267,10 @@ export function tocIsPart(instr: string): boolean {
   return from ? Number(from[1]) > 1 : /\\t\b/i.test(outside) && !/\\u\b/i.test(outside) && parseToc(instr)?.kind === 'toc';
 }
 
-/** A page number as a list's line ends with one (12, iv, iv-vi, S3, 4-2, passim). */
-const PAGE_LABEL = /^(?:(?:[a-z]{0,3}\d{1,6}|[ivxlcdm]{1,10})(?:[-\u2013](?:[a-z]{0,3}\d{1,6}|[ivxlcdm]{1,10}))?|passim)$/i;
-export const isPageLabel = (s: string): boolean => PAGE_LABEL.test(s);
+/** A page number as a list's line ends with one (12, iv, S3, 4-2, passim). */
+const PAGE_LABEL = /^(?:(?:[a-z]{0,3}\d{1,6}|[ivxlcdm]{1,10})(?:[-\u2013][a-z]{0,3}\d{1,6})?|passim)$/i;
+/** One, or a range of small Roman ones (iv-vi). */
+export const isPageLabel = (s: string): boolean => PAGE_LABEL.test(s) || /^[ivxl]{1,10}[-\u2013][ivxl]{1,10}$/.test(s);
 /** A heading's number typed before it (2, 2.1). */
 const HEAD_NUMBER = /^\d[\d.]{0,20}[.)]?(?=\s|$)/;
 /** A line's letters and digits, as lines are compared; a sign on its own in brackets, as (+)- and (−)-menthol have, tells two apart. */

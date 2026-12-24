@@ -792,18 +792,19 @@ class RtfReader {
       // (an index's own separator before its page numbers, as the comma listsAll knows: a space can stand in the entry and between the numbers too, so each
       // place it stands at with only page numbers after it, commas between them, can be the one)
       const listed = (line: string): boolean => {
-        const x = line.trimEnd(), places: number[] = [];
+        // (a comma can be left after the last number)
+        const x = line.trimEnd().replace(/,$/, ''), places: number[] = [];
         // (from the end, each piece between two separators read once)
         let end = x.length;
         for (let i = sep ? x.lastIndexOf(sep) : 0; i > 0; i = x.lastIndexOf(sep!, i - 1)) { // bounded: each step goes back in the line
           const piece = x.slice(i + sep!.length, end), whole = end < x.length ? piece.replace(/,$/, '') : piece;
           if ((end < x.length && whole === piece) || !whole.split(',').every((p) => isPageLabel(p.trim()))) break;
           // (after a space, a letter or a capital can be the entry's own: "vitamin C", "vitamin B12", "factor VIII")
-          if (sep!.trim() || /^(?:\d|S\d|[ivx]+\b|passim)/.test(whole)) places.push(i);
+          if (sep!.trim() || /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(whole)) places.push(i);
           end = i;
         }
         // (an entry that ends in numbers of its own has few of them)
-        return places.slice(-20).concat(places.slice(0, 1)).some((i) => listsAll([`${x.slice(0, i)}, ${x.slice(i + sep!.length)}`], have)) || listsAll([x], have);
+        return places.slice(-20).concat(places.slice(0, 1)).some((i) => listsAll([x.slice(0, i)], have)) || listsAll([line], have);
       };
       if (paras.slice(from, to).every((rs) => listed(rt.plainText(rs)))) out.add(at);
     }

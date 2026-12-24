@@ -652,17 +652,19 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     }
     return false;
   };
-  /** A comment, spaces (`kept`: where they are kept, they are text, but for line breaks alone), what isn't shown (a style), or tags with nothing else in them, but not a picture or a line break. */
-  const nothing = (n: Node, kept: boolean): boolean => {
+  /**
+   * A comment, spaces, what isn't shown (a style), or tags with nothing else in them, but not a picture, a line break or a tab that is kept as text.
+   * `left`: how many more nodes are read (a tag round more than that is taken to hold something).
+   */
+  const nothing = (n: Node, left: { n: number }): boolean => {
     const todo = [n];
-    // (a tag round more than 50 others is taken to hold something)
-    for (let k = 0, x = todo.pop(); x; x = todo.pop()) {
-      const tag = x.nodeName.toUpperCase();
-      if (++k > 50) return false;
-      if (x.nodeType === 3 && (kept ? /[^\r\n]/.test(x.nodeValue ?? '') : x.nodeValue?.trim())) return false;
+    for (let x = todo.pop(); x; x = todo.pop()) {
+      if (--left.n < 0) return false;
+      const tag = x.nodeName.toUpperCase(), text = x.nodeType === 3 ? x.nodeValue ?? '' : '';
+      if (text.trim() || (text.includes('\t') && !/[\r\n]/.test(text) && keepsSpaces(x.parentElement))) return false;
       if (x.nodeType !== 1 || (SKIP.has(tag) && tag !== 'O:P')) continue;
       if (BLOCKS.has(tag) || /^(TD|TH|BR|HR|IMG|SVG|INPUT|CANVAS|OBJECT|EMBED|VIDEO|IFRAME)$/.test(tag)) return false;
-      for (let c = x.firstChild, m = 0; c && m <= 50; c = c.nextSibling, m++) todo.push(c);
+      for (let c = x.firstChild, m = 0; c && m <= left.n; c = c.nextSibling, m++) todo.push(c);
     }
     return true;
   };
@@ -670,12 +672,12 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   /** Does the block this node is in end right after it, or another block start there? */
   const blockEnds = (n: Node): boolean => {
     const block = (x: Node | null) => x?.nodeType === 1 && (BLOCKS.has(x.nodeName.toUpperCase()) || /^(TD|TH|BODY)$/i.test(x.nodeName));
+    const left = { n: 200 };
     for (let at: Node | null = n; at; at = at.parentNode) {
       if (at !== n && block(at)) return true;
       let s = at.nextSibling;
       // (past spaces, a comment, as the clipboard's EndFragment, and tags with nothing in them; not past more than a page has, as a made-up one could)
-      const kept = !!s && keepsSpaces(at.parentElement);
-      for (let k = 0; s && k < 200 && nothing(s, kept); k++) s = s.nextSibling;
+      while (s && nothing(s, left)) s = s.nextSibling; // bounded: `left` runs out
       if (s) return block(s);
     }
     return true;
