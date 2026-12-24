@@ -2326,7 +2326,7 @@ export class SiMode {
     document.execCommand('insertHTML', false, html);
     return true;
   }
-  private static FIRST_LETTER = 'The selection starts with a number or sign to lower or raise: select that paragraph by itself first.';
+  private static FIRST_LETTER = 'The selection starts with a number or sign to lower or raise: select that paragraph alone first.';
 
   /** Formula style on the selected text: numbers lowered (CH₂Cl₂), charges raised (PF₆⁻), as the other modes do. */
   private formulaStyle(): void {
