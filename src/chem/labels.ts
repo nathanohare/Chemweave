@@ -2490,7 +2490,7 @@ class LabelBuilder {
   private ligands = new Set<number>();
   /** Has every atom the bonds of its lowest valence, a whole molecule with none to make: PPh3, SMe2, PR3, not SMe? */
   isFull(): boolean {
-    return this.g.atoms.every((a, i) => (a.dummy ? this.g.atoms[0].z === 15 : this.body.has(i) || (this.heads.has(i) ? this.open(i) === 0 : (lowestValence(a.z, a.charge) ?? 99) === this.used(i)));
+    return this.g.atoms.every((a, i) => (a.dummy ? this.g.atoms[0].z === 15 : this.body.has(i) || (this.heads.has(i) ? this.open(i) === 0 : (lowestValence(a.z, a.charge) ?? 99) === this.used(i))));
   }
   hasLigands(): boolean { return this.ligands.size > 0; }
   /** The bonds the S, Se, P and other atoms of a group in brackets with one bond to make can have (freeAtom): the S of (SMe) two, not the four or six S can make. */
