@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { Json } from '../src/si/project';
 import { markSeen, readSeen, Reviewer, seenAll, type Said, type Seen, type UpdateCard } from '../src/si/share/review';
 import { C, C2, enc, GP, S } from './si-merge-helpers';
+import { markIds } from '../src/si/table-ids';
+import { deleteRow, tableIds } from '../src/si/tables';
 import { settle } from './si-share-cloud';
 import { type Program, two } from './si-share-program';
 
@@ -23,6 +25,8 @@ const none: Do = async () => {};
 const compound = (id: string, f: (values: Record<string, Json & { [k: number]: Json }>) => void): Do => async (p) => { const c = p.project.compound(id); f(c.data.values as never); await p.project.saveCompound(c); };
 const file = (id: string, rel: string, f: (t: string) => string): Do => async (p) => { const at = `${id.startsWith('c-') ? p.project.compound(id).folder : p.project.section(id).folder}/${rel}`; await p.folder.writeText(at, f((await p.folder.readText(at)) ?? '')); };
 const table = (f: (o: { rows: { text: string }[][] }) => void): Do => file(T, 'tables/t-1ece4eb2.json', (t) => { const o = JSON.parse(t) as { rows: { text: string }[][] }; f(o); return JSON.stringify(o, null, 2) + '\n'; });
+/** The table as the program itself saves it: with what its rows are called. */
+const edited = (f: (o: { rows: { text: string }[][] }) => void): Do => table((o) => { tableIds(o); f(o); markIds(o); });
 
 describe('what others changed, in words', () => {
   it('says a compound’s fields as they print', async () => {
@@ -43,6 +47,40 @@ describe('what others changed, in words', () => {
   it('says what came, went and was moved as one thing each, not by its files', async () => {
     const { a } = await apart(none, async (p) => { const n = await p.project.addCompound(S, undefined, 'Benzyl alcohol'); expect(n.id).toBeTruthy(); await p.project.deleteCompound(C2); });
     expect(list(a).sort()).toEqual(['2d ▸ Compound (B): deleted', 'Benzyl alcohol ▸ Compound (B): added']);
+  });
+
+  it('says a text that starts with a bracket, a JSON file and pictures for what they are', async () => {
+    const { a, b } = await apart(none, async (p) => { await p.folder.writeBytes(`${p.project.compound(C).folder}/notes.txt`, enc('[1] A note.')); });
+    expect(list(a)).toEqual(['2c ▸ Notes (B): - → [1] A note.']);
+    const r = reviewer(b), at = (rel: string): string => `${C}:${rel}@file`, hash = 'ab'.repeat(32);
+    for (const t of ['[1] A note.', '[see the ESI]', '["quoted"]', '[["a","b"]]', '[]', '@jdoe', 'json']) expect(r.say(at('notes.txt'), t)).toEqual({ text: t, markup: true });
+    expect(r.say(at('compound.json'), '["{}","1"]')).toEqual({ text: 'The whole file', isNote: true });
+    expect(r.say(at('spectra/a.pdf'), JSON.stringify([['a.pdf', hash, 4]]))).toEqual({ text: 'a.pdf', files: [['a.pdf', hash, 4]] });
+  });
+
+  it('says a comment that one person resolved and another opened again as that', async () => {
+    const { a } = await two(), r = reviewer(a), key = ':chemweave-flags.json#/threads/x@resolved';
+    expect([r.say(key, '{"by": "B", "at": "2", "flag": {"comment": "Weigh again", "by": "A", "at": "1"}}'), r.say(key, null)]).toEqual([{ text: 'Resolved', isNote: true }, { text: 'Reopened', isNote: true }]);
+    // (two who each resolved another one are told apart by what it said)
+    const [x, y] = ['Weigh again', 'Dry it'].map((comment) => JSON.stringify({ by: 'B', at: '2', flag: { comment, by: 'A', at: '1' } }));
+    expect([x, y].map((t) => r.say(key, t, undefined, [x, y]).text)).toEqual(['Resolved: Weigh again', 'Resolved: Dry it']);
+  });
+
+  it('lists a paragraph that starts with @, or that only says “text” or “json”', async () => {
+    for (const t of ['@jdoe: see the ESI', 'text', 'json']) {
+      const { a } = await apart(none, async (p) => { await file(T, 'content.txt', (x) => `${x}\n${t}`)(p); });
+      expect(list(a)).toEqual([`Reaction Optimization ▸ Text (B): - → ${t}`]);
+    }
+  });
+
+  it('says a deleted row by its cells, when someone typed in it and when it was put back, and a file put back by what is in it', async () => {
+    const row = '3 | NaBH4 (1.5) | EtOH | 0 °C | 30 min', both = await apart(edited((o) => { deleteRow(o, 3); }), edited((o) => { o.rows[3][5].text = '91'; }));
+    for (const p of [both.a, both.b]) { const said = list(p).join('; '); expect(said).toContain(row); expect(said).not.toMatch(/(: |\/ )1( |$)/); }
+    const { a, b, cloud } = await apart(none, async (p) => { await p.folder.writeBytes(`${p.project.compound(C).folder}/notes.txt`, enc('A note.')); }), was = seenAll(a.live.session.state);
+    await edited((o) => { deleteRow(o, 3); })(b); await b.folder.remove(`${b.project.compound(C).folder}/notes.txt`);
+    for (let i = 0; i < 2; i++) for (const p of [b, a]) { await p.live.save(); settle(cloud); }
+    for (const c of reviewer(a).open(was)) if (c.type === 'update') await a.live.review(c.reject);
+    expect(reviewer(a).done(was).map((c) => `${c.what}: ${words(c.now)}`).sort()).toEqual(['Notes: A note.', `Table: ${row} | 90`]);
   });
 
   it('says a table’s rows, a text’s paragraphs, a setting and a comment', async () => {

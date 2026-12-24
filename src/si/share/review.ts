@@ -79,6 +79,16 @@ export type ReviewCard = ConflictCard | UpdateCard | DoneCard;
 /** The last of a list that is so. */
 function last<T>(l: readonly T[], is: (x: T) => boolean): T | undefined { for (let i = l.length - 1; i >= 0; i--) if (is(l[i])) return l[i]; return undefined; }
 
+/** Whether a value only says that there is a list, a table or a file with parts: the parts are registers of their own. (A paragraph can say "@…" or "text" itself.) */
+const isHolder = (r: Reg, v: string): boolean => (r.type === 'value' && v.startsWith('@')) || (r.type === 'file' && (v === 'text' || v === 'json'));
+/** A card is there whatever is in it: what can't be read of one doesn't cost the others. */
+function safely<T>(f: () => T, or: T): T { try { return f(); } catch (e) { console.error('A change could not be shown', e); return or; } }
+const UNREADABLE: Said = { text: 'Changed in a way that can’t be shown here', isNote: true };
+/** The list a file's value or text is, when it is one: a text can start with a bracket too. */
+function listIn(text: string): unknown[] | null { if (!text.startsWith('[')) return null; try { const v: unknown = JSON.parse(text); return Array.isArray(v) ? v : null; } catch { return null; } }
+/** A picture or another file of its own: its name, and what it is kept as. */
+const isBlob = (x: unknown): x is BlobValue[number] => Array.isArray(x) && x.length >= 3 && typeof x[0] === 'string' && typeof x[1] === 'string' && typeof x[2] === 'number';
+
 /** What takes back these entries of one's own, the last one first. */
 export const undoSteps = (made: readonly string[]): ReviewStep[] => [...made].reverse().map((undo) => ({ undo }));
 
@@ -211,7 +221,7 @@ export class Reviewer {
     if (typeof v.nucleus === 'string') put(nucleusLabel(v.nucleus), ' ');
     let before = '';
     for (const p of parts ?? []) {
-      const t = partText(v[p.key]).trim(), shown = p.choiceLabels?.[t] ?? t;
+      const t = partText(v[p.key]).trim(), shown = named(p.choiceLabels ?? {}, t) ?? t;
       // (a unit says nothing without its number)
       if (t && !(/unit$/.test(p.key) && !before)) put(p.suffix && !shown.includes(p.suffix) ? `${shown}${p.suffix === '%' ? '' : ' '}${p.suffix}` : shown, /unit$/.test(p.key) ? ' ' : ', ');
       before = t;
@@ -221,14 +231,27 @@ export class Reviewer {
     return out;
   }
 
-  /** A register's (or a whole piece's) value, as `shownText` gives it. `beside`: two versions shown side by side, of which only what differs is said when they are of many parts. */
-  say(key: string, text: string | null, isGone = 'Not there', beside: readonly (string | null)[] = []): Said {
+  /** A register's (or a whole piece's) value, as `shownText` gives it. `beside`: two versions shown side by side, of which only what differs is said when they are of many parts. `raw`: the value itself, where it is known: what kind of file it is. */
+  say(key: string, text: string | null, isGone = 'Not there', beside: readonly (string | null)[] = [], raw: string | null = null): Said {
     const r = regOf(key)!, note = (t: string): Said => ({ text: t, isNote: true });
+    if (r.type === 'resolved') {
+      const was = text ? flagIn(text) : '', on = was && beside.filter((x) => x && flagIn(x)).length > 1 ? partText((JSON.parse(was) as { comment?: unknown }[])[0]?.comment).trim() : '';
+      return note(was ? `Resolved${on ? `: ${on}` : ''}` : 'Reopened');
+    }
     if (text === null) return note(isGone);
     if (r.type === 'in') { const p = placeOf(text.includes('|') ? text : `${text}|-`); return note(inTrash(p) ? 'Deleted' : p.up ? `In ${this.nameOf(p.up)}` : 'In the project'); }
-    if (r.type === 'para' || (r.type === 'file' && !text.startsWith('['))) return text.trim() ? { text, markup: true } : note('Empty');
-    if (r.type === 'file') { const l = JSON.parse(text) as BlobValue; return { text: l.map(([n]) => n).join(', '), files: l }; }
+    if (r.type === 'file') {
+      const l = raw === 'text' ? null : listIn(text);
+      if (l?.length && l.every(isBlob)) return { text: l.map(([n]) => n).join(', '), files: l.filter(([, hash]) => /^[0-9a-f]{64}$/.test(hash)) };
+      // (a file of settings or a table: its pieces, which are nothing to read)
+      if (raw === 'json' || (l && /\.json$/i.test(r.file))) return note('The whole file');
+    }
+    if (r.type === 'para' || r.type === 'file') return text.trim() ? { text, markup: true } : note('Empty');
     if (r.type === 'pos') return note('In another place');
+    // (what only says that something is there: the row, or the list with what is in it)
+    if (['row', 'col', 'cell'].includes(r.type) && text === '-') return note(isGone);
+    if (r.type === 'row' || r.type === 'col') if (!text.startsWith('[')) return this.rowOf(key);
+    if (r.type === 'value' && text.startsWith('@')) return note('With what is in it');
     let v: unknown;
     try { v = text.startsWith('{') && r.type === 'value' ? jsonValue(text).v : (JSON.parse(text) as unknown); } catch { return { text }; }
     if (r.type !== 'value' && Array.isArray(v)) {
@@ -251,6 +274,14 @@ export class Reviewer {
     for (const [k, x] of Object.entries(v)) if (!same(k)) define(out, k, isObj(x) && isObj(a[k]) && isObj(b[k]) ? Object.fromEntries(Object.entries(x).filter(([j]) => JSON.stringify((a[k] as Record<string, unknown>)[j]) !== JSON.stringify((b[k] as Record<string, unknown>)[j]))) : x);
     return Object.keys(out).length ? out : v;
   }
+  /** A row or column by its cells, as they are now or were when it was last there. */
+  private rowOf(key: string): Said {
+    const r = regOf(key)!, g = this.view.grid(r.item), i = (r.type === 'row' ? g.rows : g.cols).indexOf(key), cells = i < 0 ? this.lastCells(r) : r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i]);
+    const text = cells.map((c) => this.said(c)).filter(Boolean).join(' | ');
+    return text ? { text, markup: true } : { text: 'Empty', isNote: true };
+  }
+  /** What is on the page now. */
+  private sayNow(key: string): Said { const v = this.view.shown(key); return this.say(key, shownText(this.s, v), undefined, [], v?.value ?? null); }
   private cell(x: unknown): string { return isObj(x) ? partText(x.text) || partText(x.comment) || this.sayField(null, x) : partText(x); }
 
   /** Which part of its card a register is. */
@@ -282,7 +313,7 @@ export class Reviewer {
   private valueOf([key, entry, text]: Put): string | null { return text !== undefined ? text : entry === null ? null : (this.s.version(key, entry)?.value ?? null); }
   private isOnPage(puts: readonly Put[]): boolean { return puts.length > 0 && puts.every((p) => (this.view.shown(p[0])?.value ?? null) === this.valueOf(p)); }
   private textOf([key, entry, text]: Put): string | null { const v = entry === null ? undefined : this.s.version(key, entry); return text !== undefined ? text : v ? shownText(this.s, v) : null; }
-  private sayPut(p: Put | undefined, beside: readonly (string | null)[] = []): Said { return p ? this.say(p[0], this.textOf(p), undefined, beside) : { text: '', isNote: true }; }
+  private sayPut(p: Put | undefined, beside: readonly (string | null)[] = []): Said { return p ? this.say(p[0], this.textOf(p), undefined, beside, this.valueOf(p)) : { text: '', isNote: true }; }
   private authorOf(puts: readonly Put[]): Entry | null {
     for (const [key, entry] of puts) { const v = entry ? this.s.version(key, entry) : undefined, e = v?.origin.entry ?? v?.entry; if (e) return e; }
     return null;
@@ -318,7 +349,7 @@ export class Reviewer {
       }
       const isDeletion = c.id.endsWith('|deleted'), first = (l: readonly Put[]): Put | undefined => l.find((p) => p[0] === (c.key.includes('#') || !isDeletion ? l[0]?.[0] : `${place.owner}@in`)) ?? l[0];
       const both = isDeletion ? [] : [mine, theirs].map((l) => this.textOf(l[0])), shown = (l: readonly Put[]): Said => (isDeletion ? this.sayDeleted(first(l)) : this.sayPut(first(l), both));
-      return { ...out, here: shown(mine), other: shown(theirs), base: isDeletion || c.base === null ? null : this.say(c.accept[0][0], c.base, undefined, both) };
+      return { ...out, here: safely(() => shown(mine), UNREADABLE), other: safely(() => shown(theirs), UNREADABLE), base: isDeletion || c.base === null ? null : safely(() => this.say(c.accept[0][0], c.base, undefined, both), null) };
     });
   }
   /** One side of a deletion that someone changed something in meanwhile. */
@@ -326,7 +357,7 @@ export class Reviewer {
     if (!p) return { text: 'Deleted', isNote: true };
     const v = this.valueOf(p), r = regOf(p[0])!;
     if (v === null || (r.type === 'in' && inTrash(placeOf(v)))) return { text: 'Deleted', isNote: true };
-    return r.type === 'in' || r.type === 'file' || v.startsWith('@') ? { text: 'Kept, with what was changed in it', isNote: true } : this.sayPut(p);
+    return r.type === 'in' || r.type === 'file' || isHolder(r, v) ? { text: 'Kept, with what was changed in it', isNote: true } : this.sayPut(p);
   }
   private check(c: Conflict): Said {
     const what = [...new Set((c.pairs ?? []).map(([, d]) => this.place(d.slice(0, d.lastIndexOf(' ')))?.what ?? '').filter(Boolean))].join(', ');
@@ -373,7 +404,7 @@ export class Reviewer {
     }
     const out: (UpdateCard & { ord: number })[] = [];
     for (const g of cards.values()) {
-      const parts = g.whole ? (g.whole === 'moved' ? this.partsOf([[...g.keys][0]]) : []) : this.partsOf([...g.keys]);
+      const parts = g.whole ? (g.whole === 'moved' ? this.partsOf([[...g.keys][0]]) : []) : safely(() => this.partsOf([...g.keys]), [{ what: '', old: null, now: UNREADABLE }]);
       if (!g.whole && !parts.length && !g.notes.length) continue;
       const from = [...new Set([...(g.whole || parts.length ? [...g.keys.values()].flat() : []), ...g.notes])].sort((a, b) => nth.get(a)! - nth.get(b)!), last = from.at(-1)!;
       const remarks = g.notes.flatMap((e): Remark[] => [...(e.note ? [e.note.text] : []), ...(e.decisions ?? []).flatMap((d) => (d.note && this.placeOfConflict({ ...d.was, state: 'open', decisions: [] }).id === g.place.id ? [d.note] : []))].map((text) => ({ by: e.by, at: e.at, text })));
@@ -426,13 +457,12 @@ export class Reviewer {
       if (old === now) continue;
       if (r.type === 'resolved') { out.push({ what: '', old: null, now: { text: now && flagIn(now) ? 'Resolved' : 'Reopened', isNote: true } }); continue; }
       // (a list or a table that is there now, or what kind a file is: its parts say what is in it)
-      if ([old, now].some((v) => v !== null && (v.startsWith('@') || v === 'text' || v === 'json'))) {
+      if ([old, now].some((v) => v !== null && isHolder(r, v))) {
         if (r.type === 'file' && now === null) out.push({ what: '', old: null, now: { text: 'Deleted', isNote: true } });
         continue;
       }
       if (r.type === 'row' || r.type === 'col') {
-        const g = this.view.grid(r.item), i = (r.type === 'row' ? g.rows : g.cols).indexOf(key), cells = i < 0 ? this.lastCells(r) : r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i]);
-        const text = cells.map((c) => this.said(c)).filter(Boolean).join(' | '), said: Said = text ? { text, markup: true } : { text: 'Empty', isNote: true };
+        const said = this.rowOf(key);
         lines.add(`${r.item} ${r.part}`);
         out.push({ what: r.type === 'row' ? 'Row' : 'Column', old: now === null ? said : null, now: now === null ? { text: 'Deleted', isNote: true } : said });
         continue;
@@ -457,7 +487,7 @@ export class Reviewer {
       const puts = c.state === 'accepted' ? c.accept : c.reject, isDeletion = c.id.endsWith('|deleted');
       out.push({
         ...this.card(this.placeOfConflict(c), d, c.id), type: 'done', of: 'conflict', choice: c.state, isMine: this.names.isMine(d), remarks: d.note ? [{ by: d.by, at: d.at, text: d.note }] : [],
-        now: c.kind === 'check' ? { text: 'Checked', isNote: true } : c.kind === 'order' ? null : isDeletion ? this.sayDeleted(puts[0]) : this.sayPut(puts[0]), reopen: [{ undo: d.entry, keys: undefined }], ord: ordOf(d.entry),
+        now: c.kind === 'check' ? { text: 'Checked', isNote: true } : c.kind === 'order' ? null : safely(() => (isDeletion ? this.sayDeleted(puts[0]) : this.sayPut(puts[0])), null), reopen: [{ undo: d.entry, keys: undefined }], ord: ordOf(d.entry),
       });
     }
     const gone = new Set(this.s.entries.flatMap((e) => (e.undid ? [e.undid] : []))), back = new Map<string, DoneCard & { ord: number }>();
@@ -472,7 +502,7 @@ export class Reviewer {
       const id = `${p.id} ${e.at}`, was = back.get(id);
       if (was) { was.reopen!.unshift({ undo: e.id }); continue; }
       const isWhole = p.id.endsWith('|@in'), k = e.changes.map((c) => c.key).find((x) => this.place(x)?.id === p.id)!, v = this.view.val(k);
-      const now: Said | null = isWhole ? { text: this.view.where(p.owner) === 'live' ? 'Put back' : 'Taken out', isNote: true } : v?.startsWith('@') ? null : this.say(k, v);
+      const now: Said | null = isWhole ? { text: this.view.where(p.owner) === 'live' ? 'Put back' : 'Taken out', isNote: true } : v !== null && isHolder(regOf(k)!, v) && regOf(k)!.type === 'value' ? null : safely(() => this.sayNow(k), null);
       back.set(id, { ...this.card(isWhole ? { ...p, what: this.kindOf(p.owner) } : p, e, e.id), type: 'done', of: 'update', choice: 'rejected', isMine: true, remarks: e.note ? [{ by: e.by, at: e.at, text: e.note.text }] : [], now, reopen: [{ undo: e.id }], ord: ordOf(e.id) });
     }
     pushAll(out, back.values());
