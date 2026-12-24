@@ -329,6 +329,7 @@ describe('Small texts in main.ts', () => {
     const asked: { note?: string; name?: string }[] = [];
     const run = (answer: unknown) => runnable<(last: number) => Promise<number | null>>(src, 'askChainLength', {
       ask: async (_t: string, fields: { name: string }[], o: { note: string }) => { asked.push({ note: o.note, name: fields[0].name }); return answer; },
+      sameDrawing: () => ({ left: () => false }),
     });
     expect(await run({ n: '7' })(5)).toBe(7);
     expect(asked[0]).toEqual({ name: 'n', note: 'Clicking an atom adds a chain of this many atoms. Alt+click draws the same number again without asking.' });
