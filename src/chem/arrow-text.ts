@@ -5,7 +5,10 @@
 // from the drawing style and the scheme settings (Chemistry > Reactions and Schemes > Scheme
 // Settings), and an arrow can have its own alignment (Arrow.textLook).
 
+import { elementNumber, isMetal } from './elements';
+import { digitsCountAtoms } from './labels';
 import { chargeDigitAt } from './typed-charge';
+import { notAfter } from '../regex-behind';
 import type { Arrow, ArrowTextSide, Caption, Doc, Justify, TextRun } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, mul } from '../geom';
@@ -214,6 +217,14 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
     for (let i = m.end - n + 1; i < m.end; i++) { sub.delete(i); sup.add(i); }
     sup.add(m.end);
   }
+  // (an ion of one element with one digit: a metal's or a chalcogen's charge, Fe3+ and S2-, or the count of an azide, N3-)
+  for (const m of text.matchAll(LONE_ION)) {
+    const [, n, el, digit, sign] = m, plus = sign === '+', at = m.index! + n.length + el.length, z = elementNumber(el) ?? 0;
+    // (a place on a ring in a list, S2- and S4-linked, is no charge)
+    if (!plus && leadsList(text.slice(at + 2, at + 200))) continue;
+    if (digitsCountAtoms(el, digit + (plus ? '+' : '-'))) { if (!plus) { sub.add(at); sup.add(at + 1); } }
+    else if (plus ? isMetal(z) && !/^(?:Li|Na|K|Rb|Cs|Ag)$/.test(el) : /^(?:S|Se|Te)$/.test(el) && digit === '2') { sub.delete(at); sup.add(at).add(at + 1); }
+  }
   // (the sign of an ion with a charge of one, which has no number: [PF6]-, NH4+, Na+)
   for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))|[+\-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g)) {
     const at = m.index! + 1;
@@ -223,7 +234,13 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
 }
 
 /** Ions with no count in them that a minus after them makes: a word such as "Ph-" or "TBS-" ends in a hyphen instead. */
-const PLAIN_ANIONS: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I', 'OH', 'HO', 'SH', 'HS', 'CN', 'NC', 'SCN', 'NCS', 'OCN', 'NCO', 'OAc', 'AcO', 'OTf', 'TfO', 'OTs', 'TsO', 'OMs', 'MsO', 'OMe', 'MeO', 'OEt', 'EtO', 'OtBu', 'tBuO', 'OPh', 'PhO', 'ClO', 'BArF']);
+const PLAIN_ANIONS: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I', 'OH', 'HO', 'SH', 'HS', 'CN', 'NC', 'SCN', 'NCS', 'OCN', 'NCO', 'OAc', 'AcO', 'OTf', 'TfO', 'OTs', 'TsO', 'OMs', 'MsO', 'OMe', 'MeO', 'OEt', 'EtO', 'OtBu', 'tBuO', 'OPh', 'PhO', 'ClO', 'HCOO', 'PhCOO', 'PhS', 'MeS', 'EtS', 'BArF']);
+
+/** One element with a number and a sign after it, not part of a longer word: Fe3+, N3-. */
+const LONE_ION = notAfter(/(\d{0,2})([A-Z][a-z]?)([2-6])([+\-−–])(?=$|[\s,;:/)→]|\.(?:\s|$)|\((?:aq|s|l|g)\))/g, /[A-Za-z\d)\]+\-−–]/);
+
+/** A word that "F- and" before it shares its end with: bromoarenes, chlorinated, substituted. (A class of compounds, not a reagent such as chloroform or chlorobenzene.) */
+const SHARED = /^(?:(?:di|tri|tetra|per)?(?:fluoro|chloro|bromo|iodo|halo|cyano|azido|alkoxy)(?:(?:hetero)?ar(?:ene|yl)|alk(?:an|en|yn|yl))|(?:fluorin|chlorin|bromin|iodin|halogen)ated|substituted|containing|bearing)/i;
 
 /** Whether what follows a formula and a hyphen carries on a list that shares its last part: " and Cl-substituted", ", Cl- or Br-aryl"; not another ion, " and Cl-". */
 function leadsList(rest: string): boolean {
@@ -233,9 +250,10 @@ function leadsList(rest: string): boolean {
     if (!sep) return false;
     left = left.slice(sep[0].length);
     const item = /^[^\s,]{1,60}/.exec(left)?.[0] ?? '';
-    if (/[A-Za-z\d)\]][-−–][A-Za-z]/.test(item)) return true;
+    // (the hyphen of t-BuOH or p-TsOH is its own)
+    if (/[A-Za-z\d)\]][-−–][A-Za-z]/.test(item.replace(/^(?:[tnsimop]|tert|sec|iso)[-−–]/, ''))) return true;
     // (the word after "and" is no ion: the hyphen stands for what is left out)
-    if (!/[-−–+]$/.test(item)) return /and|or|to|&/.test(sep[0]);
+    if (!/[-−–+]$/.test(item)) return /and|or|to|&/.test(sep[0]) && (!item || SHARED.test(item));
     left = left.slice(item.length);
   }
   return false;
