@@ -283,7 +283,7 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
   const nameOf = (c: Col) => (c.is.kind === 'custom' ? c.is.name.trim() || 'New column' : CALCULATED_COLUMNS[c.is.kind]);
   /** The calculated columns not on the table (each one's own, or a new one). */
   const unused = (): Col[] => (Object.keys(CALCULATED_COLUMNS) as (keyof typeof CALCULATED_COLUMNS)[]).flatMap((kind) => { const c = cols.find((x) => x.is.kind === kind); return c?.is.on ? [] : [c ?? { id: nextId++, is: { kind, on: false } }]; });
-  const hidden = () => cols.filter((c) => !c.is.on && c.is.kind === 'custom' && c.is.name.trim()).slice(0, HIDDEN_MAX);
+  const hidden = () => cols.filter((c) => !c.is.on && c.is.kind === 'custom' && (c.is.name.trim() || rows.some((r) => r.own.get(c.id)?.trim()))).slice(0, HIDDEN_MAX);
   const ifFull = () => (full() ? { disabled: true, title: `Up to ${CUSTOM_MAX} custom columns` } : {});
   const addMenu = (): MenuItem[] => [
     ...unused().map((c): MenuItem => ({ label: nameOf(c), run: () => putCol(c, shown().length, 'c') })), null,
@@ -375,6 +375,7 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     const g = grip(false, '', () => tr, () => [...body.rows], i, () => rows.length, moveRow, () => [
       { label: 'Insert Row Above', run: () => putRow(i()) }, { label: 'Insert Row Below', run: () => putRow(i() + 1) }, { label: 'Duplicate Row', run: () => putRow(i() + 1, { ...rowOf(r.id), id: nextId++, number: '' }) }, null,
       { label: 'Move Up', run: () => moveRow(i(), i() - 1), disabled: i() === 0, ...(i() === 0 ? { title: 'This is the first compound' } : {}) }, { label: 'Move Down', run: () => moveRow(i(), i() + 2), disabled: i() === rows.length - 1, ...(i() === rows.length - 1 ? { title: 'This is the last compound' } : {}) }, null,
+      ...(host.preview ? [{ label: 'Show Structure', run: () => showPreview(tr), ...(rowOf(r.id).values.some(groupGiven) ? {} : { disabled: true, title: 'This compound has no groups yet' }) }, null] : []),
       { label: 'Delete Row', run: () => dropRow(r.id) },
     ]);
     g.dataset.at = 'grip';

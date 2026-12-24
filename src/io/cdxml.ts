@@ -1500,9 +1500,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     if (g.getAttribute('SupersededBy') !== null) return;
     const type = g.getAttribute('GraphicType');
     const bb = pts(g.getAttribute('BoundingBox'));
-    // (a box with something in it that isn't a number is none; an oval is placed by its center and axes)
+    // (a box with something in it that isn't a number, or fewer than its four, is none; an oval is placed by its center and axes)
     const byCenter = (type === 'Oval' || type === 'Orbital') && g.hasAttribute('Center3D');
-    if (!bb.length && !byCenter && g.getAttribute('BoundingBox')?.trim()) { skip('graphic'); return; }
+    if (bb.length < 4 && !byCenter && g.getAttribute('BoundingBox')?.trim()) { skip('graphic'); return; }
     if ((type === 'Line' || type === 'Arc') && bb.length >= 4 && legacyArrow(g, bb)) return;
     const c = color(g);
     const z = num(g, 'Z', 0);
