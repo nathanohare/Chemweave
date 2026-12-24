@@ -5,8 +5,9 @@
 // with tags, a typed minus sign in a filter, and Ctrl+Enter into a cell whose unit has a % in it. Every file is built here.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Deck } from '../src/deck/deck';
-import { cslFromRef, refFromCsl, refFromEndNote } from '../src/document/live-cites';
+import { cslFromRef, endNoteRecord, refFromCsl, refFromEndNote } from '../src/document/live-cites';
 import { readDoc } from '../src/io/doc-binary';
 import { readPptx } from '../src/io/pptx-read';
 import { writePptx } from '../src/io/pptx-write';
@@ -34,9 +35,13 @@ describe('a bitmap picture with its background removed or sharpened in a PowerPo
       d.attach();
       host.edit('Picture', () => host.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 300, y2: 200, src: `data:${type};base64,${btoa(String.fromCharCode(...bmp))}`, px: { w: 1, h: 1 }, fx } as never));
       const bytes = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ layout: s.layout, doc: d.docOf(i), notes: s.notes })) }, { async picture() { return null; }, async svgToPng() { return PNG; }, async bakePicture() { return PNG; } });
-      const pic = readPptx(bytes).slides[0].contents.shapes.find((s) => s.kind === 'picture')!;
-      expect(pic.src, type).toMatch(/^data:image\/bmp;/);
-      expect(pic.fx, type).toEqual(fx);
+      // (and one saved before, with the type as it was)
+      const files = unzipSync(bytes), old = Object.fromEntries(Object.entries(files).map(([n, b]) => [n, n.startsWith('ppt/tags/') ? strToU8(strFromU8(b).replace('data:image/bmp;', `data:${type};`)) : b]));
+      for (const file of [bytes, zipSync(old)]) {
+        const pic = readPptx(file).slides[0].contents.shapes.find((s) => s.kind === 'picture')!;
+        expect(pic.src, type).toMatch(/^data:image\/bmp;/);
+        expect(pic.fx, type).toEqual(fx);
+      }
     }
   });
 });
@@ -45,8 +50,10 @@ describe('text a page or Word hides', () => {
   const pasted = (html: string) => { const got = htmlToRich(html); return got ? rt.plainText(got.runs) : ''; };
   it('is not pasted where its style has a second display no browser takes, or Word\'s mso-hide beside one', () => {
     expect(pasted('<p>a<span style="display:none;display:bogus">b</span>c</p>')).toBe('ac');
-    expect(pasted('<p>a<span style="display:inline;mso-hide:all">b</span>c</p>')).toBe('ac');
-    for (const shown of ['inline-block', 'block', 'table-cell', '-webkit-box', 'inline flex', 'math', 'initial']) expect(pasted(`<p>a<span style="display:none;display:${shown}">b</span>c</p>`).replace(/\s/g, ''), shown).toBe('abc');
+    expect(pasted('<html xmlns:w="urn:schemas-microsoft-com:office:word"><body><p>a<span style="display:inline;mso-hide:all">b</span>c</p></body></html>')).toBe('ac');
+    // (an e-mail's button that only Outlook leaves out: every other program shows it)
+    expect(pasted('<p>a<a href="https://example.com" style="display:inline-block;mso-hide:all">b</a>c</p>')).toBe('abc');
+    for (const shown of ['inline-block', 'block', 'table-cell', '-webkit-box', 'inline flex', 'inline  flex', 'inline-grid', 'math', 'initial']) expect(pasted(`<p>a<span style="display:none;display:${shown}">b</span>c</p>`).replace(/\s/g, ''), shown).toBe('abc');
   });
 });
 
@@ -60,6 +67,7 @@ describe('an underline put on part of a cell with a double underline', () => {
     expect(lookOver(cell, toggledLook({ underline: false }, 'underline', true, 'double'))).toMatchObject({ underline: true, ukind: 'single' });
     // (over a single one it is the cell's own)
     expect(toggleLooks([{ underline: false }], 0, 1, 'underline', true)).toEqual([{}]);
+    expect(toggleLooks([{ underline: false }], 0, 1, 'underline', true, 'singleAccounting')).toEqual([{ underline: true, ukind: 'single' }]);
   });
   it('as Ctrl+U in the typing box does it', () => {
     stubBrowser();
@@ -95,6 +103,11 @@ describe('a reference\'s publisher with a publisher\'s own tags', () => {
     const rec = new DOMParser().parseFromString(`<record><ref-type name="Book">6</ref-type><titles><title>A</title></titles><publisher>${T.replace(/</g, '&lt;')}</publisher></record>`, 'text/xml').documentElement;
     expect(refFromEndNote(rec as never, 'r1').publisher).toBe(PLAIN);
   });
+  it('and EndNote\'s record too', () => {
+    const record = `<record><ref-type name="Book">6</ref-type><titles><title>A</title></titles><publisher>${T.replace(/</g, '&lt;')}</publisher></record>`;
+    const ref = refFromEndNote(new DOMParser().parseFromString(record, 'text/xml').documentElement as never, 'r1');
+    for (const publisher of [PLAIN, T]) expect(endNoteRecord({ ...ref, publisher, live: { app: 'endnote', record } } as never)).toBe(record);
+  });
   it('and the reference manager\'s own record keeps them when nothing was changed here', () => {
     const item = { id: 1, type: 'book', title: 'A', publisher: T };
     for (const publisher of [PLAIN, T]) expect(cslFromRef({ ...refFromCsl(item), publisher, live: { app: 'zotero', id: 1, item } } as never).publisher).toBe(T);
@@ -109,6 +122,11 @@ describe('the spreadsheet', () => {
     const wb = new Workbook(['S']), s = wb.sheet;
     wb.edit('Fill', () => { ['x', '-1', '-2', '3'].forEach((t, r) => s.setInput(r, 0, t)); s.patchStyle(R('A2:A4'), { numFmt: '0" widgets"' }); });
     expect(['−2 widgets', '-2 widgets', '3 widgets'].map((t) => filterValue(s, { r1: 1, r2: 3 }, 0, t))).toEqual([-2, -2, 3]);
+    expect(filterValue(s, { r1: 1, r2: 3 }, 0, '−2')).toBe(-2);
+    wb.edit('Percent', () => { ['-0.02', '0.5'].forEach((v, r) => s.setInput(r, 1, v)); s.patchStyle(R('B1:B2'), { numFmt: '0%' }); ['−2', 'n.d.'].forEach((v, r) => s.setInput(r, 2, v)); });
+    expect(filterValue(s, { r1: 0, r2: 1 }, 1, '−2%')).toBe(-0.02);
+    // (a column of text keeps the sign as typed, to find the cells that have it)
+    expect(filterValue(s, { r1: 0, r2: 1 }, 2, '−2')).toBe('−2');
   });
   it('Ctrl+Enter from a date keeps its fractions of a second in a cell whose unit has a % in it', () => {
     const o = rig(['S']), s = o.wb.sheet, view = o.priv.view;

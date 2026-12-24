@@ -216,7 +216,7 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
   const base = cleanRef({
     id: known?.id, type, authors, title: untagged(str(d.title)), journal: untagged(journal), year,
     volume: str(d.volume), issue: str(d.issue), pages: str(d.pages), doi: str(d.DOI) || (/\bDOI:\s*(\S+)/i.exec(str(d.extra))?.[1] ?? ''),
-    url: str(d.url), publisher: type === 'thesis' ? untagged(str(d.university)) : untagged(str(d.publisher)),
+    url: str(d.url), publisher: untagged(str(type === 'thesis' ? d.university : d.publisher)),
     // (a note is typed here: Zotero's own notes are items of their own, not brought in)
     note: known?.note,
   });
