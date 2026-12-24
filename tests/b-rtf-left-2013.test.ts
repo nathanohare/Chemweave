@@ -120,14 +120,16 @@ describe('Saved RTF', () => {
 });
 
 describe('Saved lists, photos and names, further', () => {
-  it('lists nothing of a deleted table, which is not in the file', async () => {
+  it('lists nothing of a deleted table, whose entries are only in the table itself', async () => {
     const rev = 'del|Researcher|2026-10-14T21:00:00Z';
     const table = { rows: [[{ runs: [{ text: 'Cell' }], paras: [{ xe: [{ main: 'Gamma' }], ta: [{ short: 'Case Gamma', long: 'Case Gamma', cat: 1 }] }] }]], cols: [100] } as unknown as TableData;
     const make = (r: Partial<TextRun>) => doc([{ text: 'Kept\n' }, { text: OBJECT_CHAR, obj: 3, ...r }, { text: '\n' }, { text: OBJECT_CHAR, obj: 1 }, { text: '\n' }, { text: OBJECT_CHAR, obj: 2 }], [{ xe: [{ main: 'Alpha' }] }, {}, {}, {}], { 1: { kind: 'index' } as DocObject, 2: { kind: 'toa', cat: 0 } as DocObject, 3: { kind: 'table', table } as DocObject });
     expect(latin(await writeRtf(make({})))).toContain('{Gamma}');
     const out = latin(await writeRtf(make({ rev })));
     expect(out).toContain('{Alpha}');
-    expect(out).not.toContain('Gamma');
+    // (the table stays in the file with its deletion marked, so rejecting that brings it back, its entries with it)
+    expect(out).toMatch(/\\intbl.*XE "Gamma".*\\deleted.*Cell/);
+    expect(out.split('\n').filter((l) => l.includes('Gamma') && !l.includes('\\intbl'))).toEqual([]);
   });
   it('stands a photo upright that was taken sideways, whatever name its type has', async () => {
     // (Exif 2.32, 4.6.2: an APP1 segment, a big-endian TIFF header and one entry, Orientation (0x0112) = 6; then an 8 by 4 frame header)

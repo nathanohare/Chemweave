@@ -55,7 +55,7 @@ function insideBrackets(t: string): Uint8Array {
  */
 // (Anal. and Rƒ end in a character that is no word character, so no \b after them: "Anal. Calcd";
 // an elemental analysis also starts "anal. calcd", "Elemental analysis", "EA calcd" or a bare "Calcd for")
-export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}(?:[-‐-―]\s{0,3})?NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Ff]ound\s{0,3}(?:[:=]\s{0,3}C\b|(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4})|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[[αa]\](?=\s?[_^]?\s?(?:[D\d]|[⁰¹²³⁴-⁹]))|\bm\/z\b|\b[Ee]xact\s{1,3}[Mm]ass\b|α\s?(?:_?\d\d|[⁰¹²³⁴-⁹]{2})?[\s_]?D(?=\s?(?:[\d=:+]|[-−–]\s?\d|[⁰¹²³⁴-⁹]))|α\s?_?(?:\d\d|[⁰¹²³⁴-⁹]{2})\s?_?(?:589|578|546|436|365|₅₈₉|₅₇₈|₅₄₆|₄₃₆|₃₆₅)(?!\d|\s?nm)|\[(?:\d?M(?:H?\](?=\s?[+\-−•·⁺⁻])|\s?[+\-−][^[\]]{0,14}\])|C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\](?=\s?[+\-−⁺⁻]))(?=[^\n;]{0,40}?[^\d.]\d{2,4}\.\d{4}(?!\d))|\b(?:\d{2,4}\.\d{4,5}|(?:2[6-9]\d|[3-9]\d\d|\d{4})\.\d{1,3})(?=\s{0,3}(?:\(\s{0,3})?\[(?:\d?M(?:H?\](?=\s?[+\-−•·⁺⁻])|\s?[+\-−][^[\]]{0,14}\])|C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\](?=\s?[+\-−⁺⁻])))/g;
+export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}(?:[-‐-―]\s{0,3})?NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Ff]ound\s{0,3}(?:[:=]\s{0,3}C\b|(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4})|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[[αa]\](?=\s?[_^]?\s?(?:[D\d]|[⁰¹²³⁴-⁹]))|\b[Ss]pecific\s{1,3}rotation\b(?=[^\d\n;.]{0,20}\d)|α\s?(?:\^\{?\d{2}\}?\s?)?[_^]\{?D|α\s?[⁰¹²³⁴-⁹]{2}\s?[₀-₉]{3}|α\s?\(\s?\d{2}\s?°C|\(\d?M\s?[+\-−]\s?[A-Z][A-Za-z\d]{0,8}\)\s?[+\-−⁺⁻](?=\s{0,3}(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4}(?!\d))|\b(?:M|ESI)\s?[+⁺•·]{1,2}(?=\s{0,3}(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4}(?!\d))|\bm\/z\b|\b[Ee]xact\s{1,3}[Mm]ass\b|α\s?(?:_?\d\d|[⁰¹²³⁴-⁹]{2})?[\s_]?D(?=\s?(?:[\d=:+]|[-−–]\s?\d|[⁰¹²³⁴-⁹]))|α\s?_?(?:\d\d|[⁰¹²³⁴-⁹]{2})\s?_?(?:589|578|546|436|405|365|₄₀₅|₅₈₉|₅₇₈|₅₄₆|₄₃₆|₃₆₅)(?!\d|\s?nm)|\[(?:\d?M(?:H?\](?=\s?[+\-−•·⁺⁻])|\s?[+\-−][^[\]]{0,14}\])|C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\](?=\s?[+\-−⁺⁻]))(?=[^\n;]{0,40}?[^\d.]\d{2,4}\.\d{4}(?!\d))|\b(?:\d{2,4}\.\d{4,5}|(?:2[6-9]\d|[3-9]\d\d|\d{4})\.\d{1,3})(?=\s{0,3}(?:\(\s{0,3})?\[(?:\d?M(?:H?\](?=\s?[+\-−•·⁺⁻])|\s?[+\-−][^[\]]{0,14}\])|C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\](?=\s?[+\-−⁺⁻])))/g;
 
 /**
  * A report with the decimal commas of its shifts as points (and an italic δ as a plain one), each of its lists on its own: what comes before or after a
@@ -69,8 +69,8 @@ export function decimalCommas(textIn: string): string {
   if (!/\d,\d/.test(textIn)) return textIn;
   const text = plainDelta(textIn);
   const inside = insideBrackets(text);
-  // ([α]D is a bracket itself: it counts when what stands before it is outside one)
-  const ends = [...plainRaised(text).matchAll(LIST_END)].filter((m) => !(m[0].startsWith('[') ? inside[m.index - 1] && !/[)\]}]/.test(text[m.index - 1]) : inside[m.index])).map((m) => m.index);
+  // ([α]D and (M+H)+ are brackets themselves: it counts when what stands before it is outside one)
+  const ends = [...plainRaised(text).matchAll(LIST_END)].filter((m) => !(/^[[(]/.test(m[0]) ? inside[m.index - 1] && !/[)\]}]/.test(text[m.index - 1]) : inside[m.index])).map((m) => m.index);
   for (const m of plainRaised(text).matchAll(ROTATION)) if (!inside[m.index]) ends.push(m.index);
   const cuts = [0, ...ends.filter((i) => i > 0).sort((x, y) => x - y), text.length];
   const at: number[] = [];

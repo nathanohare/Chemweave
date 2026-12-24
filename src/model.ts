@@ -373,8 +373,11 @@ export interface ElectronCountSettings {
 /** A metal atom: a metal element, or a label written for one (Pd, PdCl2, LnPd, [M]). */
 export function isMetalAtom(a: Atom | undefined): boolean {
   if (!a || a.multi || a.attach) return false;
-  // (abbreviations that start like a metal are groups: MOM, Allyl, Ind)
-  return a.label ? !NICKNAMES[a.label] && metalLabel(a.label) : isMetal(a.z);
+  if (!a.label) return isMetal(a.z);
+  // (a contracted group or an abbreviation is a metal when the atom it is bonded by is one, whatever its name: an AlCl3
+  // contracted on an ether; those that only start like a metal are groups: MOM, Allyl, Ind)
+  if (a.group || NICKNAMES[a.label]) { const head = atomLabelGraph(a, 1)?.atoms[0]; if (head && !head.dummy && isMetal(head.z)) return true; }
+  return !NICKNAMES[a.label] && metalLabel(a.label);
 }
 
 /**
@@ -1502,6 +1505,8 @@ export type Pattern = 'hatch' | 'backhatch' | 'crosshatch' | 'horizontal' | 'ver
 export interface Shape {
   /** Auto-Animate Steps: things with the same piece number move as one piece in the slide show (and are one picture in PowerPoint). */
   piece?: number;
+  /** Ink that was renamed: the pen it was drawn with, which its name said before (design/ink.ts). */
+  pen?: 'pen' | 'highlighter';
   /** Part of a ChemDraw object from PowerPoint: saved back to PowerPoint as that object, which opens in ChemDraw (OleMark). */
   ole?: OleMark;
   /**
