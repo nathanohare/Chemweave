@@ -2488,6 +2488,11 @@ class LabelBuilder {
 
   /** The atoms by which whole molecules in brackets are on the label's metal, giving it a lone pair (group). */
   private ligands = new Set<number>();
+  /** Has every atom the bonds of its lowest valence, a whole molecule with none to make: PPh3, SMe2, PR3, not SMe? */
+  isFull(): boolean {
+    return this.g.atoms.every((a, i) => (a.dummy ? this.g.atoms[0].z === 15 : this.body.has(i) || (this.heads.has(i) ? this.open(i) === 0 : (lowestValence(a.z, a.charge) ?? 99) === this.used(i)));
+  }
+  hasLigands(): boolean { return this.ligands.size > 0; }
   /** The bonds the S, Se, P and other atoms of a group in brackets with one bond to make can have (freeAtom): the S of (SMe) two, not the four or six S can make. */
   private caps = new Map<number, number>();
   /** A repeated CH2O, CH2S or CH2Se in brackets, (CH2S)2: a link of a chain joined at both ends, not formaldehyde or thioformaldehyde. */
@@ -3119,7 +3124,7 @@ function reversedItems(items: Item[], ext: number): Item[] | 'unread' | null {
   const thiol = thiolFirst(items, ext);
   if (thiol) return thiol;
   const back = readBackwards(items, ext);
-  const acyl = carboxylateFirst(items, ext, back !== null) ?? acyloxyFirst(items, ext) ?? joinedInside(items, ext, back);
+  const acyl = carboxylateFirst(items, ext, back !== null) ?? acyloxyFirst(items, ext) ?? metalInside(items, ext) ?? joinedInside(items, ext, back);
   // (an acyloxy end whose part before the C can't be read whole, MeCHCO2 or CH2CH2PhCO2: 'unread',
   // so the label is shown as one that can't be read, not read backwards as a peroxide with no flag)
   return acyl ?? esterJoinedLast(items, ext) ?? back;
@@ -3366,6 +3371,38 @@ function esterJoinedLast(items: Item[], ext: number): Item[] | null {
   const hasOxo = (x: number) => g.bonds.some((f) => (f.a === x || f.b === x) && f.order === 2 && g.atoms[other(f, x)].z === 8);
   const bridges = g.bonds.some((e) => (e.a === ether.to || e.b === ether.to) && other(e, ether.to) !== c && e.order === 1 && !hasOxo(other(e, ether.to)));
   return bridges ? [...tail, o, items[i], { ...o }, ...acyl] : null;
+}
+
+/**
+ * A label with a halide, aryl or alkoxide written before its metal and whole molecules as ligands after it
+ * (ClPd(PPh3)2, PhPd(PPh3)2, MeOPd(PPh3)2, Cl2Ru(CO)3, ClAuPPh3): joined by the metal, not read backwards through a phosphine with
+ * the others chained P–P. Null for one that reads whole from its first atom (CH2Pd(PPh3)2Cl), and any other label.
+ */
+function metalInside(items: Item[], ext: number): Item[] | null {
+  const k = items.findIndex((it) => 'tok' in it && it.tok.kind === 'el' && it.tok.count <= 1 && isMetal(elementNumber(it.tok.text) ?? 0));
+  if (ext < 1 || k < 1 || k === items.length - 1) return null;
+  const builds = (its: Item[], n = ext) => { const b = new LabelBuilder(n); b.seq(its); return !!b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() ? b : null; };
+  const el = (it: Item, sym: string) => 'tok' in it && it.tok.kind === 'el' && it.tok.text === sym && it.tok.count <= 1 && !it.tok.charge;
+  // (a halogen or an abbreviation first has no bond left for the structure, whatever valences a halogen can have; a
+  // sulfonate is on the metal by its O, MeSO3Pd(PPh3)2, and a cyanide by its C, NCPd(PPh3)2)
+  const lead = items.slice(0, k), rest = items.slice(k + 1), bare = lead.every((it) => terminal(it));
+  const cyano = lead.length === 2 && el(lead[0], 'N') && el(lead[1], 'C');
+  if (!cyano && !terminal(items[0]) && (builds(items) || (ext > 1 && builds(items, 1)))) return null;
+  const before = bare ? null : cyano ? [lead[1], { bond: 3 }, lead[0]] : sulfonateFirst(lead, 1) ?? acylBefore(lead);
+  if (!before && !bare) return null;
+  const on: Item[] = [items[k], ...(before ? [{ group: before, count: 1, charge: '', hang: true }] : lead)];
+  // (one ligand with no brackets too, ClAuPPh3)
+  const grouped = rest.some((it) => 'group' in it);
+  if (!grouped && !(rest.length === 2 && el(rest[0], 'C') && el(rest[1], 'O'))) {
+    const one = new LabelBuilder(0);
+    one.seq(rest);
+    if (terminal(rest[0]) || !one.finish() || !one.isFull()) return null;
+  }
+  const ligands: Item[] = grouped ? rest : [{ group: rest, count: 1, charge: '' }];
+  const acyloxy = ligands === rest ? null : acyloxyFirst([...lead, items[k], ...ligands], ext);
+  if (acyloxy) return acyloxy === 'unread' ? null : acyloxy;
+  const out = [...on, ...ligands], b = builds(out);
+  return b?.hasLigands() && !b.joinsLike() ? out : null;
 }
 
 /** Atoms an oxo or thioxo is written after, C(O), P(S), SO2: the atom such a label joins by. */

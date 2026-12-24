@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 //
+// A label with a halide, aryl or alkoxide written before its metal and ligands after it, ClPd(PPh3)2: joined by the metal.
 // An acyl group's label with two bonds, COPh or PhCO: its carbon has no bond left for its C=O, so it is marked, not saved as an ether.
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -65,5 +66,27 @@ describe('an acyl label with more bonds than it has', () => {
   ] as const)('%s with %d still reads as it did', (label, bonds, smiles) => {
     expect(saved(drawn(label, bonds))).toBe(canonical(smiles));
     expect(warned(drawn(label, bonds))).toBe('');
+  });
+});
+
+describe('a metal with a halide or other group written before it and ligands after it', () => {
+  const L = '.c1ccc(P(c2ccccc2)c2ccccc2)cc1';
+  it.each([
+    // no source needed: methylpalladium(II) chloride, phenyl, hydroxide and the others, written out with each phosphine or carbonyl beside the metal
+    ['ClPd(PPh3)2', 'C[Pd]Cl' + L + L], ['PhPd(PPh3)2', 'C[Pd]c1ccccc1' + L + L], ['HOPd(PPh3)2', 'C[Pd]O' + L + L], ['MeOPd(PPh3)2', 'C[Pd]OC' + L + L],
+    ['CF3Pd(PPh3)2', 'C[Pd]C(F)(F)F' + L + L], ['TfOPd(PPh3)2', 'C[Pd]OS(=O)(=O)C(F)(F)F' + L + L], ['MeSO3Pd(PPh3)2', 'C[Pd]OS(C)(=O)=O' + L + L], ['NCPd(PPh3)2', 'C[Pd]C#N' + L + L],
+    ['Cl2Ru(PPh3)2', 'C[Ru](Cl)Cl' + L + L], ['ClRh(PPh3)3', 'C[Rh]Cl' + L + L + L], ['ClAu(PPh3)', 'C[Au]Cl' + L], ['ClAuPPh3', 'C[Au]Cl' + L], ['MeCO2PdPPh3', 'C[Pd]OC(C)=O' + L], ['ClPt(SMe2)2', 'C[Pt]Cl.CSC.CSC'],
+    ['CpFe(CO)2', 'C[Fe]C1C=CC=C1.[C-]#[O+].[C-]#[O+]'], ['MeMn(CO)4', 'C[Mn]C.[C-]#[O+].[C-]#[O+].[C-]#[O+].[C-]#[O+]'],
+  ])('%s is joined by the metal', (label, smiles) => {
+    expect(saved(drawn(label, 1))).toBe(canonical(smiles));
+    expect(warned(drawn(label, 1))).toBe('');
+  });
+  it('with two bonds, both are to the metal', () => {
+    // no source needed: dimethylpalladium with a chloride, written out
+    expect(saved(drawn('ClPd(PPh3)2', 2))).toBe(canonical('C[Pd](C)Cl' + L + L));
+  });
+  it('one that reads from its first atom is joined by it still', () => {
+    // no source needed: ethyl- and methoxypalladium chloride and butylzinc chloride, written out
+    for (const [label, smiles] of [['CH2Pd(PPh3)2Cl', 'CC[Pd]Cl' + L + L], ['OPd(PPh3)2Cl', 'CO[Pd]Cl' + L + L], ['ClZn(CH2)3', 'CCCC[Zn]Cl']] as const) expect(saved(drawn(label, 1)), label).toBe(canonical(smiles));
   });
 });
