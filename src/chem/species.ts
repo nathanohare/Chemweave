@@ -1045,7 +1045,8 @@ export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope
   const salt = splitCharge(a.label);
   if (g && salt && readMetalSalt(salt.body, a.charge || salt.charge)) return g;
   // (a listed compound with carbon in it, NaHCO3, DMF or NBS, is that compound, not the group its text reads as)
-  const compound = read?.kind === 'reagent';
+  // (nor has the acetyl or tosyl cation, Ac+ or Ts+, on its own an open bond)
+  const compound = read?.kind === 'reagent' || (read?.kind === 'cation' && !!read.written);
   // (carbon in a listed ion that its text reads as something else or not at all, C2O42− or C6H5O73−, is drawn as that ion)
   const listed = a.charge ? loneIon(a.label, a.charge) : read?.kind === 'anion' ? read.graph : null;
   const carbon = !compound && !(listed && (netCharge(listed) < -1 || labelOverValent(a.label, 0, a.charge).length));

@@ -145,7 +145,9 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     // (one atom and the hydrogens bonded to it, nothing else: CHD, not CH2OH)
     const oneAtom = !!head && !head.dummy && hydrogens.every((h) => h.z === 1 && !h.dummy && !h.charge)
       && g!.bonds.length === hydrogens.length && g!.bonds.every((b) => b.order === 1 && (b.a === 0 || b.b === 0));
-    if (!oneAtom) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: null, label: a.label };
+    // (two groups contracted to one name but kept as different ones are different)
+    const another = a.group && a.group !== NICKNAMES[a.label] && (!g || /[@/\\]/.test(a.group) || !readAsWritten(labelGraph(a.label, nb[i].length), g));
+    if (!oneAtom) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: null, label: another ? `${a.label}\n${a.group}` : a.label };
     // (the atom's own charge beside a label that writes it too, NH3+, is that same charge)
     const charge = (head!.charge ?? 0) + (labelCharge(a.label) ? 0 : a.charge ?? 0);
     const text = a.group ? null : a.label;
@@ -197,6 +199,17 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
       if (k === 0) nodes[i] = node; else { nodes.push(node); nb.push([]); }
     });
     for (const b of bonds) { nb[at(b.a)].push([at(b.b), b.order]); nb[at(b.b)].push([at(b.a), b.order]); }
+  });
+  // A nitrogen drawn with five bonds, N(=O)=O, is the N⁺ and O⁻ it stands for, as an NO2 label has it: one N=O made a single
+  // bond with the charges on its ends (either: the two are alike).
+  nodes.forEach((n, i) => {
+    if (n.z !== 7 || n.charge || n.label || nb[i].reduce((t, [, o]) => t + o, n.hIso?.length ?? 0) !== 5) return;
+    // (the lighter of two, whichever was drawn first)
+    const [to] = nb[i].filter(([j, o]) => o === 2 && nodes[j].z === 8 && !nodes[j].charge && !nodes[j].label && nb[j].length === 1).sort(([j], [k]) => nodes[j].iso - nodes[k].iso);
+    if (!to) return;
+    to[1] = nb[to[0]][0][1] = 1;
+    for (const x of new Set([read[i], n])) if (x) x.charge = 1;
+    for (const x of new Set([read[to[0]], nodes[to[0]]])) if (x) x.charge = -1;
   });
   // (after their hydrogens, which are those of the uncharged atoms with the arrow left out)
   for (const [i, j] of oxides) for (const [k, q] of [[i, 1], [j, -1]]) for (const n of new Set([read[k], nodes[k]])) n.charge += q;
@@ -342,7 +355,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
 }
 
 /** The most atoms of an abbreviation labelReadAsGroup opens up: telling long chains apart takes a pass for each step along them. */
-const MOST_GROUP_ATOMS = 200;
+export const MOST_GROUP_ATOMS = 200;
 
 /**
  * The atoms an abbreviation stands for, as possibleStereocentres reads it to tell it from other
@@ -354,9 +367,10 @@ const MOST_GROUP_ATOMS = 200;
 export function labelReadAsGroup(doc: Doc, id: number, inside: (atom: number) => boolean): MiniGraph | null {
   const a = doc.atoms.get(id);
   if (!a?.label) return null;
-  const joins = (doc.adj.get(id) ?? []).filter((k) => { const b = doc.bonds.get(k)!; return !outsideValence(b) && inside(b.a1 === id ? b.a2 : b.a1); });
-  if (joins.length !== 1) return null;
-  const join = doc.bonds.get(joins[0])!;
+  // (a bond to an atom that isn't `inside` counts too: a label between two atoms is no group hanging off by one bond)
+  const joins = (doc.adj.get(id) ?? []).filter((k) => !outsideValence(doc.bonds.get(k)!));
+  const join = joins.length === 1 ? doc.bonds.get(joins[0])! : undefined;
+  if (!join || !inside(join.a1 === id ? join.a2 : join.a1)) return null;
   // (the bond's order tells how some labels read: NC is an isocyanide on a single bond only)
   const ext = joinValence(join);
   const g = atomLabelGraph(a, ext);

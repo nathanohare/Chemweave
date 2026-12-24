@@ -223,7 +223,8 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
  * valence and a first atom with a pair left (an O⁻, the P of PEt2Ph, the N of NH3). A charged CO2⁻, COO⁻
  * or SO3⁻ read so would be C(=O)=[O⁻], so it keeps its own bond to the metal (Pt–C(=O)O⁻), as before.
  */
-function givesAlongLine(doc: Doc, a: Atom, b: Bond): boolean {
+function givesAlongLine(doc: Doc, drawn: Atom, b: Bond): boolean {
+  const a = oneCharge(drawn);
   // (a double or triple line is a bond of the label's own, never one lone pair)
   if (!a.label || b.order !== 1 || !labelGivesPair(doc, a, b)) return false;
   if (!labelGivesPair(doc, a, b, { files: true }) && !labelOverValent(a.label, joinValence(b), a.charge ?? 0).length) return false;
