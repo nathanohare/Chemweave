@@ -2426,6 +2426,7 @@ class Writer {
     try {
       ({ mime, bytes, ext: came } = fromDataUrl(src));
     } catch {
+      this.pictureLost();
       return null;
     }
     if (brokenBitmap(mime, bytes)) { this.pictureLost(); return null; }

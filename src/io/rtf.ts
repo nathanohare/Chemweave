@@ -822,14 +822,16 @@ class RtfReader {
         // (a comma can be left after the last number)
         const x = line.trimEnd().replace(/,$/, ''), places: number[] = [];
         // (from the end, each piece between two separators read once)
-        let end = x.length;
+        let end = x.length, range = false;
         for (let i = sep ? x.lastIndexOf(sep) : 0; i > 0; i = x.lastIndexOf(sep!, i - 1)) { // bounded: each step goes back in the line
           const piece = x.slice(i + sep!.length, end), whole = end < x.length ? piece.replace(/,$/, '') : piece;
           // (between two spaces a number's comma tells the pages from the entry's own numbers; another separator does by itself: "aspirin; 4; 5")
           if ((end < x.length && whole === piece && !sep!.trim()) || !whole.split(',').every((p) => isPageLabel(p.trim()))) break;
           // (after a space, a letter or a capital can be the entry's own: "vitamin C", "vitamin B12", "factor VIII")
           // (after another one, a capital that is no page number likely: "vitamin; C")
-          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|[IVXL]{1,10}[-\u2013][IVXL]{1,10}\b|passim)/.test(whole)) places.push(i);
+          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|[IVXL]{1,10}[-\u2013][IVXL]{1,10}\b|passim)/.test(whole) || (range && /^[IVXL]{1,10}$/.test(whole))) places.push(i);
+          // (a capital number before a range of them is a page too: "aspirin II, IV-VI")
+          range = /^[IVXL]{1,10}[-\u2013]/.test(whole);
           end = i;
         }
         // (an entry that ends in numbers of its own has few of them)
@@ -2046,6 +2048,8 @@ class RtfReader {
     if (w === 'brdrw') { e.w = Math.min(12, Math.max(0.25, (n ?? 0) / TWIP)) * (this.thickEdges.has(e) ? 2 : 1); return true; }
     if (w === 'brdrcf') { e.color = (n ? this.colors[n] : undefined) ?? '#000000'; return true; }
     if (w === 'brsp') {
+      // (none given, in a damaged file: the usual one)
+      if (n === null) return true;
       const sides = Object.entries(this.ps.border ?? {}).filter(([, l]) => l === e).map(([side]) => [side, Math.min(MAX_BORDER_SPACE, Math.max(0, (n ?? 0) / TWIP))]);
       if (sides.length) this.ps.space = { ...this.ps.space, ...Object.fromEntries(sides) as ParaState['space'] };
       return true;

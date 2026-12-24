@@ -49,6 +49,7 @@ async function embedded(): Promise<{ d: DocText; own: TextRun }> {
 const DEL = 'del|Researcher|2026-01-02T03:04:00Z';
 
 describe('a Summary Zoom with one damaged picture', () => {
+  const DAMAGED = [`data:image/bmp;base64,${btoa('no bitmap')}`, 'nothing'];
   const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   const save = async (srcs: string[], more: object = {}) => {
     const deck = new Deck(), on = new Doc(), notes: string[] = [];
@@ -61,8 +62,8 @@ describe('a Summary Zoom with one damaged picture', () => {
   it('keeps its other parts, each a zoom to its slide', async () => {
     const whole = await save([PIXEL, PIXEL, PIXEL]);
     expect(whole.xml.match(/<psuz:summaryZmObj /g)).toHaveLength(3);
-    for (const bad of [0, 1]) {
-      const { xml, notes } = await save([0, 1, 2].map((k) => (k === bad ? `data:image/bmp;base64,${btoa('no bitmap')}` : PIXEL)));
+    for (const bad of [0, 1]) for (const src of DAMAGED) {
+      const { xml, notes } = await save([0, 1, 2].map((k) => (k === bad ? src : PIXEL)));
       expect(xml).not.toContain('summaryZmObj');
       for (const k of [0, 1, 2]) expect(xml.includes(`name="Part ${k + 1}"`)).toBe(k !== bad);
       expect(xml.match(/<pslz:sldZmObj /g)).toHaveLength(2);
@@ -88,6 +89,26 @@ describe('an embedded file in a line after a line break', () => {
     expect(xml).toMatch(/w:name="here"/);
     expect(xml).toMatch(/> ?XE /);
     expect(xml.indexOf('<w:altChunk')).toBeGreaterThan(xml.indexOf('w:name="here"'));
+  });
+  it('keeps such a bookmark and index entry on the page of the file, after a page break', async () => {
+    const { d, own } = await embedded();
+    const made: DocText = { ...d, runs: [{ text: 'Before\n' }, own, { text: '\nEnd' }], paras: [{}, { soft: true, pageBreak: true, marks: ['here'], xe: [{ main: 'aspirin' }] } as ParaStyle, {}] };
+    const xml = await docXml(made), at = ['Before', 'w:type="page"', 'w:name="here"', ' XE ', '<w:altChunk', '>End<'].map((s) => xml.indexOf(s));
+    expect(at.every((x) => x >= 0)).toBe(true);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    const back = (await readDocx(await writeDocx(made, deps))).doc;
+    expect(back.paras.filter((p) => p.pageBreak)).toHaveLength(1);
+    expect(back.paras[0].xe).toBeUndefined();
+  });
+  it('keeps the bookmark and index entry of a paragraph with nothing else in it', async () => {
+    const { d, own } = await embedded();
+    const made: DocText = { ...d, runs: [{ text: 'Before\n' }, own, { text: '\nEnd' }], paras: [{}, { marks: ['here'], xe: [{ main: 'aspirin' }] } as ParaStyle, {}] };
+    const back = (await readDocx(await writeDocx(made, deps))).doc, again = (await readDocx(await writeDocx(back, deps))).doc;
+    for (const x of [back, again]) {
+      expect(x.paras.flatMap((p) => p.marks ?? [])).toEqual(['here']);
+      expect(x.paras.flatMap((p) => p.xe ?? [])).toMatchObject([{ main: 'aspirin' }]);
+    }
+    expect(again.paras).toHaveLength(back.paras.length);
   });
   it('leaves the text after it part of the list item above', async () => {
     const { d, own } = await embedded();
@@ -130,7 +151,7 @@ describe('a paragraph border of an .rtf file given twice', () => {
     expect(box).not.toContain('brdrt 120');
   });
   it('and a distance with no digits is none', () => {
-    expect(read('\\brdrt\\brdrs\\brdrw10\\brsp-').paras[0].wpx ?? '').not.toContain('NaN');
+    expect(read('\\brdrt\\brdrs\\brdrw10\\brsp-').paras[0].wpx).toBeUndefined();
   });
 });
 
@@ -139,6 +160,9 @@ describe('an index of an .rtf file with a space before its page numbers', () => 
     const index = (text: string, shown: string) => objs(rtf(`{\\rtf1 \\pard Text{\\v{\\xe ${text}}}\\par{\\field{\\*\\fldinst INDEX \\\\e " "}{\\fldrslt \\pard ${shown}\\par}}\\pard End\\par}`).doc, 'index').length;
     expect(index('aspirin', 'aspirin IV-VI')).toBe(1);
     expect(index('aspirin', 'aspirin IV-VI, 2')).toBe(1);
+    expect(index('aspirin', 'aspirin II, IV-VI')).toBe(1);
+    // (an entry that ends in a capital number of its own is still one)
+    expect(index('factor VIII', 'factor VIII IV-VI')).toBe(1);
   });
 });
 

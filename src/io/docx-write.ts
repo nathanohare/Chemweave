@@ -1228,7 +1228,13 @@ class DocxWriter {
     this.joinedCont = null;
     this.joinedBare = false;
     // (its hidden marks at the end of the text before the parts, with no line break: an empty line would be shown there)
-    if (bare && body) { const at = para.lastIndexOf('</w:p>'); if (at >= 0) { para = para.slice(0, at) + body + para.slice(at); body = ''; } }
+    // (after the page or column break it starts with, in the break's paragraph, so they stay on the parts' page)
+    if (bare && body) {
+      para += ps ? breakBefore(ps, false) : '';
+      ps = undefined;
+      const at = para.lastIndexOf('</w:p>');
+      if (at >= 0) { para = para.slice(0, at) + body + para.slice(at); body = ''; }
+    }
     // (nothing but the parts in the line: no line break for it, but a page or column break it starts with is written before them, as before a table)
     if ((before || after) && !body) return para + (ps ? breakBefore(ps, false) : '') + before + after;
     // (text joined after a part is a paragraph of its own, not put back before the part, in the line's own style and settings)
@@ -1253,7 +1259,8 @@ class DocxWriter {
     // (deleted whole only where the embedded parts are too)
     const where = { at: index ?? -1, own: true, ...cmtAt };
     if (!('gone' in where)) where.gone = goneWith(runs, where.at >= 0 ? this.markRev[where.at] : undefined);
-    const left = runs.filter((r) => !xmls.has(r)), chunks = [...xmls.values()].join('');
+    const left = runs.filter((r) => !xmls.has(r));
+    let chunks = [...xmls.values()].join('');
     // (the parts before any of the text, and those after its start)
     const from = runs.findIndex((r) => r.text && !xmls.has(r));
     const lead = runs.slice(0, Math.max(0, from)).map((r) => xmls.get(r) ?? '').join(''), after = runs.slice(Math.max(0, from)).map((r) => xmls.get(r) ?? '').join('');
@@ -1265,6 +1272,8 @@ class DocxWriter {
       const brk = lead ? breakBefore(ps, index === 0) : '';
       return brk + lead + await this.paragraphXml(main, brk ? { ...ps, pageBreak: undefined, colBreak: undefined } : ps, left, listNum, index, sectXml, bodyOnly, where, note) + after;
     }
+    // (its bookmarks, index entries and marked citations are in a paragraph of their own before the parts: they can stand nowhere else)
+    if (ps.marks?.length || ps.xe?.length || ps.ta?.length) chunks = await this.paragraphXml(main, { ...ps, pageBreak: undefined, colBreak: undefined }, left, listNum, index, '', false, where, note) + chunks;
     return `${breakBefore(ps, index === 0)}${chunks}${sectXml ? `<w:p><w:pPr>${sectXml}</w:pPr></w:p>` : ''}`;
   }
 
