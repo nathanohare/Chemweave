@@ -67,6 +67,13 @@ describe('what others changed, in words', () => {
     expect([x, y].map((t) => r.say(key, t, undefined, [x, y]).text)).toEqual(['Resolved: Weigh again', 'Resolved: Dry it']);
   });
 
+  it('lists a paragraph that is gone and said “@thread”, and a picture that is a text now once', async () => {
+    const at = (p: Program): string => `${p.project.compound(C).folder}/notes.txt`;
+    const t = await apart(none, async (p) => { await file(T, 'content.txt', (x) => `${x}\n@thread`)(p); await p.folder.writeBytes(at(p), Uint8Array.of(0xff, 0xfe, 0, 0x80)); }), was = seenAll(t.a.live.session.state);
+    await later(t, [t.b, async (p) => { await file(T, 'content.txt', (x) => x.replace('\n@thread', ''))(p); await p.folder.writeBytes(at(p), enc('One.\nTwo.')); }]);
+    expect(list(t.a, was).sort()).toEqual(['2c ▸ Notes (B): - → One.; - → Two.', 'Reaction Optimization ▸ Text (B): @thread → -']);
+  });
+
   it('lists a paragraph that starts with @, or that only says “text” or “json”', async () => {
     for (const t of ['@jdoe: see the ESI', 'text', 'json']) {
       const { a } = await apart(none, async (p) => { await file(T, 'content.txt', (x) => `${x}\n${t}`)(p); });
@@ -103,8 +110,13 @@ describe('what others changed, in words', () => {
     expect(done(t.a, was).join()).toMatch(/^Table: .* \| 0 °C/);
     const x = await apart(edited((o) => { o.columns[3] = 'left'; }), edited((o) => { o.columns[3] = 'right'; }));
     expect(list(x.a)).toEqual(['Reaction Optimization ▸ Table (B): Alignment: Left / Alignment: Right']);
+    const open = reviewer(x.a).open(nothing())[0];
+    await x.a.live.review([{ decide: open.id, choice: 'accept' }]);
+    expect(done(x.a, nothing())).toEqual(['Table: Alignment: Right']);
     const y = await apart(none, edited((o) => { o.columns[3] = 'right'; }));
     expect(list(y.a)).toEqual(['Reaction Optimization ▸ Table (B): Column: Alignment: Center → Alignment: Right']);
+    await rejectAll(y, nothing());
+    expect(done(y.a, nothing())).toEqual(['Table: Alignment: Center']);
   });
 
   it('says a deleted row with the columns there are, in their order, and what was typed as it was typed', async () => {
@@ -114,6 +126,9 @@ describe('what others changed, in words', () => {
     expect(list(t.a, was)).toEqual(['Reaction Optimization ▸ Table (B): Row: 3 | new 3 | *a* | 0 °C | 30 min | 90 → Deleted']);
     const row = reviewer(t.a).open(was)[0] as UpdateCard;
     expect(row.parts[0].old).toEqual({ text: '3 | new 3 | *a* | 0 °C | 30 min | 90' });
+    // (what someone typed where a row and a column go is in the question about the row)
+    const x = await apart(edited((o) => { deleteColumn(o, 5); deleteRow(o, 3); }), edited((o) => { o.rows[3][5].text = '91'; }));
+    expect(list(x.a).join('; ')).toContain('Deleted / 3 | NaBH4 (1.5) | EtOH | 0 °C | 30 min | 91');
   });
 
   it('says what became of a comment without replies: resolved, edited, opened again, put back or deleted', async () => {
@@ -127,6 +142,11 @@ describe('what others changed, in words', () => {
     expect(done(t.a, seen)).toEqual(['Comment on Yield: Resolved']);
     await rejectAll(t, open);
     expect(done(t.a, open)).toEqual(['Comment on Yield: Reopened']);
+    const answered = seenAll(t.a.live.session.state);
+    await later(t, [t.b, async (p) => { await p.project.replyToFlag(at, 'Did it'); }]);
+    expect(list(t.a, answered)).toEqual(['2c ▸ Comment on Yield (B): Reply: - → Did it']);
+    await rejectAll(t, answered);
+    expect(done(t.a, answered)).toEqual(['Comment on Yield: Deleted', 'Comment on Yield: Reopened']);
     const u = await apart(none, async (p) => { await flag('Weigh again')(p); await resolve(true)(p); }), had = seenAll(u.a.live.session.state);
     await later(u, [u.b, resolve(false)]);
     expect(list(u.a, had).join()).toContain('Reopened');

@@ -113,7 +113,7 @@ function stays(all: readonly Ver[], v: Ver, back: ReadonlySet<Ver>, by: Readonly
   for (let i = all.indexOf(v) - 1; i >= 0 && !own; i--) { const x = all[i]; if (x.entry?.who === e.who && !x.undo && !back.has(x) && !x.weak) own = x; }
   if (!own || own.value === v.over[0].value) return false;
   // (a reference that is one with another: what each says was shown there)
-  if (own.value?.startsWith('=')) return false;
+  if (own.reg.type !== 'para' && own.value?.startsWith('=')) return false;
   // (what went with something they took out, which waits when someone changed that: then the change is what is there)
   if (own.value === null && own.entry!.deletions?.some((d) => d.of.includes(v.key) || d.with.includes(v.key))) return false;
   // (replaced by one they had seen, or by one that such a one, or `v`, replaced)
