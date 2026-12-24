@@ -75,6 +75,24 @@ describe('a species whose whole structure is deleted from an energy diagram', ()
       expect([p.doc.atoms.size, notes(p.doc).length]).toEqual([6, 1]);
     }
   });
+  it('leaves a centered number typed longer since', () => {
+    const c = withNote(chain(4));
+    Object.assign(c.captions[0], { justify: 'center', width: 20 });
+    const p = diagram(c, chain(6));
+    p.edit((doc) => {
+      const [t] = notes(doc);
+      doc.updateCaption(t.id, { x: t.x - 10, width: 40, runs: [{ text: 'longer note' }] });
+      for (const a of [...doc.atoms.values()].filter((x) => x.x < 500)) doc.removeAtom(a.id);
+    });
+    p.redraw(3);
+    expect([...p.doc.captions.values()].filter((t) => t.runs.some((r) => r.text === 'longer note'))).toHaveLength(1);
+  });
+  it('has its number once where the settings give it another structure', () => {
+    const p = diagram(withNote(chain(4)), chain(6));
+    p.edit((doc) => { for (const a of [...doc.atoms.values()].filter((x) => x.x < 500)) doc.removeAtom(a.id); });
+    p.redraw(3, withNote(chain(5)));
+    expect([p.doc.atoms.size, notes(p.doc).length]).toEqual([11, 1]);
+  });
   it('is drawn where the settings give it another, the same atoms with an orbital added', () => {
     const p = diagram(chain(4), chain(6));
     p.edit((doc) => { for (const a of [...doc.atoms.values()].filter((x) => x.x < 500)) doc.removeAtom(a.id); });
@@ -96,20 +114,49 @@ describe('a species whose whole structure is deleted from an energy diagram', ()
 });
 
 describe('a species of an energy diagram drawn as one label', () => {
-  it('is the expanded structure after Expand Label, once', async () => {
+  /** A diagram whose first species is one label, drawn out by Expand Label. */
+  async function expanded(label: string, more: (c: Contents) => Contents = (c) => c) {
     const c = chain(1);
-    Object.assign(c.atoms[0], { label: 'CH3CH2OH' });
-    const p = diagram(c, chain(6));
-    const a = [...p.doc.atoms.values()].find((x) => x.label === 'CH3CH2OH')!;
+    Object.assign(c.atoms[0], { label });
+    const p = diagram(more(c), chain(6));
+    const a = [...p.doc.atoms.values()].find((x) => x.label === label)!;
     const RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
     const mb = RDKit.get_mol(expandSmiles(p.doc, a.id, oneBondSmiles(p.doc, a)!)).get_molblock();
     p.edit((doc) => expandWithMolblock(doc, a.id, mb));
+    return { p, own: () => [...p.doc.atoms.values()].filter((x) => x.x < 500), stored: () => p.data().paths[0].points[0].drawn?.atoms.length };
+  }
+  it('is the expanded structure after Expand Label, once', async () => {
+    const { p, stored } = await expanded('CH3CH2OH');
     const size = p.doc.atoms.size;
     expect(size).toBe(9);
     for (const g of [3, 4]) {
       p.redraw(g);
       expect(p.doc.atoms.size).toBe(size);
-      expect(p.data().paths[0].points[0].drawn?.atoms.length).toBe(size - 6);
+      expect(stored()).toBe(size - 6);
+    }
+  });
+  it.each(['KOtBu', 'NaBH4', 'LiAlH4'])('keeps every separate part of an expanded %s', async (label) => {
+    const { p, own, stored } = await expanded(label);
+    const n = own().length;
+    expect(new Set(own().map((x) => Math.min(...p.doc.fragmentOf(x.id)))).size).toBe(2);
+    p.reopen();
+    for (const g of [3, 4]) {
+      p.redraw(g);
+      expect([own().length, stored(), p.doc.atoms.size]).toEqual([n, n, n + 6]);
+    }
+  });
+  it('stays with the atoms left after any one of the expanded ones is deleted, and goes with the last', async () => {
+    for (const label of ['CH3CH2OH', 'KOtBu']) for (let i = 0; i < (await expanded(label)).own().length; i++) {
+      const { p, own, stored } = await expanded(label, withNote);
+      const n = own().length - 1;
+      p.edit((doc) => doc.removeAtom(own()[i].id));
+      for (const g of [3, 4]) {
+        p.redraw(g);
+        expect([label, i, own().length, stored(), p.doc.atoms.size, notes(p.doc).length]).toEqual([label, i, n, n, n + 6, 1]);
+      }
+      p.edit((doc) => { for (const a of own()) doc.removeAtom(a.id); });
+      p.redraw(5);
+      expect([p.doc.atoms.size, stored()]).toEqual([6, undefined]);
     }
   });
 });

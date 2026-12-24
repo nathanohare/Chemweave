@@ -32,8 +32,8 @@ export function nameInPlaceOf(doc: Doc, ref: string, ids: readonly number[]): vo
     if (!f || !(isAtom ? f.atoms : f.captions).includes(id)) continue;
     const by = s.smart ? pieces : ids;
     // (an MO diagram's texts are known by their place in its list: gone-atoms.ts sees to those)
-    // (an energy diagram's species whose structure was the label alone: its first atom in the label's place, the rest read from the structure it is in)
-    if (isAtom) doc.updateShape(s.id, { frame: { ...f, atoms: inPlace(f.atoms, by), ...(f.speciesAtoms ? { speciesAtoms: mapSpeciesAtoms(f.speciesAtoms, (x) => (x === id ? ids[0] : x)) } : {}) } });
+    // (an energy diagram's species: the first atom in the label's place in the list, the others at its end, so that every separate part of KOtBu is the species', whichever atoms are deleted later)
+    if (isAtom) doc.updateShape(s.id, { frame: { ...f, atoms: inPlace(f.atoms, by), ...(f.speciesAtoms ? { speciesAtoms: mapSpeciesAtoms(f.speciesAtoms, (x) => (x === id ? ids[0] : x)).map((list, i) => (f.speciesAtoms![i].includes(id) ? [...list, ...ids.slice(1)] : list)) } : {}) } });
     else if (!s.plate?.mo) doc.updateShape(s.id, { frame: { ...f, atoms: [...new Set([...f.atoms, ...by])], captions: f.captions.filter((x) => x !== id) } });
   }
   if (isAtom) for (const c of [...doc.captions.values()]) if (c.attach?.atoms.includes(id)) doc.updateCaption(c.id, { attach: { ...c.attach, atoms: inPlace(c.attach.atoms, ids) } });

@@ -1526,8 +1526,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         // don't take it off the species, as an atom torn off one of its molecules is)
         const pieceOf = new Map(drawnPieces(drew[i].q.drawn!).flatMap((ps, k) => ps.map((a) => [a.id, k] as const)));
         const whole = (g: (typeof frags)[number]) => {
-          const inG = new Set(g.atoms.flatMap((x) => (h.has(x) ? [pieceOf.get(h.get(x)!)] : [])));
-          return [...h].every(([x, id]) => fragOf.get(x) === g || !inG.has(pieceOf.get(id)));
+          const inG = new Set(g.atoms.flatMap((x) => (h.has(x) ? [pieceOf.get(h.get(x) ?? NaN)] : [])));
+          return [...h].every(([x, id]) => fragOf.get(x) === g || !inG.has(pieceOf.get(id ?? NaN)));
         };
         for (const [g, n] of [...count]) if (2 * n <= g.atoms.length && ((2 * n <= h.size && !whole(g)) || !g.atoms.some((x) => h.has(x) && atPlot(doc.atoms.get(x)!)))) count.delete(g);
         for (const [g, n] of count) if (n > (most.get(g)?.n ?? 0)) most.set(g, { i, n });
@@ -1604,6 +1604,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       }
       return spots?.get(q);
     };
+    // (a label drawn out, its atom in the label's place deleted since: no stored atom is left to tell the shift by)
+    for (const o of matched) if (o.byAtoms && ![...o.byAtoms.values()].some((id) => id !== null)) o.d = spotOf(o.q) ?? o.d;
     // (how far a shift puts the structure from where it was drawn)
     const fromSpot = (q: EnergyPoint, k: number, off: Vec, bb: Rect): number => {
       const sp = spotOf(q);
@@ -1627,17 +1629,14 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     const fresh = new Map<EnergyPoint, Contents>();
     // (a species whose structure the last drawing made, with every atom of it deleted by hand and none found: it goes from
     // the settings too, not to come back with the next change. Where File Geometries are drawn, the file's own shows, as after Remove in the window)
-    const deleted: Contents = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] };
+    // (each with its texts left where they were, a compound number: they stay as texts of the drawing)
+    const deleted = new Map<Contents, Caption[]>();
     if (old.energy && f.speciesAtoms?.length === drew.length) drew.forEach(({ q }, i) => {
       const made = f.speciesAtoms![i];
-      if (Array.isArray(made) && made.length === q.drawn!.atoms.length && !made.some((x) => doc.atoms.has(x)) && !matched.some((x) => x.q === q)) {
-        fresh.set(q, deleted);
-        // (a text of the structure left where it was, its compound number, stays as a text of the drawing)
-        const sp = q.drawn!.captions.length ? spotOf(q) : undefined;
-        if (sp) for (const t of q.drawn!.captions) {
-          const live = texts.find((x) => Math.abs(x.x - t.x - sp.x) < 0.05 && Math.abs(x.y - t.y - sp.y) < 0.05);
-          if (live) { const { id: _i, ...rest } = live; doc.addCaption(rest); }
-        }
+      if (Array.isArray(made) && made.length >= q.drawn!.atoms.length && !made.some((x) => doc.atoms.has(x)) && !matched.some((x) => x.q === q)) {
+        const none: Contents = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, sp = q.drawn!.captions.length ? spotOf(q) : undefined;
+        fresh.set(q, none);
+        deleted.set(none, sp ? q.drawn!.captions.flatMap((t) => liveText(texts, t, sp) ?? []) : []);
       }
     });
     // (any sign stuck to its atoms: one put on by hand may not be one of the frame's)
@@ -1838,14 +1837,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       }) : rest.splice(0);
       if (rest.length) changed = true;
       // (a text of the structure typed over where it is; its looks alone are kept with the diagram's other labels, keepLabels)
-      // (centered and right-aligned text keeps its middle or right end while it is typed, and starts elsewhere: found by that)
-      const spot = (t: Pick<Caption, 'x' | 'y' | 'rot' | 'width' | 'wrap' | 'justify'>): Vec => {
-        const by = t.wrap !== undefined ? 0 : t.justify === 'center' ? (t.width ?? 0) / 2 : t.justify === 'right' ? t.width ?? 0 : 0, a = ((t.rot ?? 0) * Math.PI) / 180;
-        return { x: t.x + by * Math.cos(a), y: t.y + by * Math.sin(a) };
-      };
-      const at = (p: Vec, q: Vec) => Math.abs(p.x - q.x - off.x) < 0.05 && Math.abs(p.y - q.y - off.y) < 0.05;
       const captions = c.captions.map((t) => {
-        const live = texts.find((x) => at(x, t)) ?? texts.find((x) => at(spot(x), spot(t)));
+        const live = liveText(texts, t, off);
         if (!live || plainText(live.runs) === plainText(t.runs)) return t;
         changed = true;
         const { paras: _p, width: _w, ...rest } = t;
@@ -1888,9 +1881,11 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       };
       d = { ...d, paths: d.paths.map((p, pi) => ({ ...p, points: p.points.map((q, k) => {
         const up = q.drawn?.atoms.length ? freshFor(pi, k, q) : undefined;
-        if (up?.up === deleted) {
+        const left = up && deleted.get(up.up);
+        if (up && left) {
           // (one given anew in the window, the same atoms with an orbital added, say, is drawn)
           if (q.drawn !== up.was && JSON.stringify(q.drawn) !== JSON.stringify(up.was)) return q;
+          for (const { id: _i, ...rest } of left.splice(0)) doc.addCaption(rest);
           const { drawn: _d, ...bare } = q;
           return bare;
         }
@@ -1965,22 +1960,33 @@ function shiftBetween(from: Shape[], to: Shape[]): Vec | null {
   return from.some((s, i) => off(s.x1, to[i].x1, by.x) || off(s.x2, to[i].x2, by.x) || off(s.y1, to[i].y1, by.y) || off(s.y2, to[i].y2, by.y)) ? null : by;
 }
 
-/** The atoms still on the diagram (in one of its structures, `on`) of those a drawing made for stored structure `c` (`made`, Frame.speciesAtoms), each to its stored atom's number. */
-function heldAtoms(c: Contents, made: number[], on: ReadonlyMap<number, unknown>): Map<number, number> {
-  // (a list of another length is not this structure's)
-  if (!Array.isArray(made) || made.length !== c.atoms.length) return new Map();
-  return new Map(made.flatMap((x, i) => (on.has(x) ? [[x, c.atoms[i].id] as const] : [])));
+/** The text among `texts` that is a structure's text `t` where the diagram put it, `off` from the stored place, typed over or not. */
+function liveText(texts: Caption[], t: Caption, off: Vec): Caption | undefined {
+  // (centered and right-aligned text keeps its middle or right end while it is typed, and starts elsewhere: found by that)
+  const spot = (t: Caption): Vec => {
+    const by = t.wrap !== undefined ? 0 : t.justify === 'center' ? (t.width ?? 0) / 2 : t.justify === 'right' ? t.width ?? 0 : 0, a = ((t.rot ?? 0) * Math.PI) / 180;
+    return { x: t.x + by * Math.cos(a), y: t.y + by * Math.sin(a) };
+  };
+  const at = (p: Vec, q: Vec) => Math.abs(p.x - q.x - off.x) < 0.05 && Math.abs(p.y - q.y - off.y) < 0.05;
+  return texts.find((x) => at(x, t)) ?? texts.find((x) => at(spot(x), spot(t)));
+}
+
+/** The atoms still on the diagram (in one of its structures, `on`) of those a drawing made for stored structure `c` (`made`, Frame.speciesAtoms), each to its stored atom's number, or to null for one a label of it was drawn out as. */
+function heldAtoms(c: Contents, made: number[], on: ReadonlyMap<number, unknown>): Map<number, number | null> {
+  // (a shorter list is not this structure's)
+  if (!Array.isArray(made) || made.length < c.atoms.length) return new Map();
+  return new Map(made.flatMap((x, i) => (on.has(x) ? [[x, c.atoms[i]?.id ?? null] as const] : [])));
 }
 
 /**
  * How a species' structures (`found`) stand to its stored structure `c`, `held` being each of its atoms to the
  * stored one: as drawn (`map` left out: its pieces in `parts`, in the order of `found`; `edited` when their bonds
- * were changed), or edited, with each atom to its stored one, or to null for one added by hand. `off` is the shift
+ * were changed), or edited, with each atom to its stored one, or to null for one added by hand or drawn out of a label. `off` is the shift
  * from the stored atoms to the diagram, which most of them have.
  */
-function asHeld<F extends { atoms: number[]; sig: string; spec: string; corner: Vec }>(doc: Doc, c: Contents, found: F[], held: Map<number, number>)
+function asHeld<F extends { atoms: number[]; sig: string; spec: string; corner: Vec }>(doc: Doc, c: Contents, found: F[], held: Map<number, number | null>)
   : { found: F[]; parts: Contents['atoms'][]; off: Vec; edited: boolean; map?: Map<number, number | null> } {
-  const has = new Map(found.flatMap((g) => g.atoms.flatMap((x) => { const id = held.get(x); return id === undefined ? [] : [[id, g] as const]; })));
+  const has = new Map(found.flatMap((g) => g.atoms.flatMap((x) => { const id = held.get(x); return id === undefined || id === null ? [] : [[id, g] as const]; })));
   const parts = drawnPieces(c), lead = has.get(parts[0][0].id);
   if (lead && parts.length === found.length) {
     const corners = parts.map(cornerOf), off = { x: lead.corner.x - corners[0].x, y: lead.corner.y - corners[0].y };
