@@ -21,7 +21,7 @@
 
 import type { DocText } from '../document/document';
 import type { Justify, ParaStyle, TabStop, TextRun } from '../model';
-import { fitParas, paraCount } from '../text/paragraphs';
+import { fitParas, goesOn, paraCount } from '../text/paragraphs';
 import * as rt from '../richtext';
 import { plainLook } from '../links';
 import type { SiFolder } from './folder';
@@ -349,6 +349,8 @@ export function applyPreviewFormats(doc: DocText, sources: readonly SourceSpan[]
   let runs = doc.runs;
   let paras: ParaStyle[] | null = null;
   let nls: number[] | null = null;
+  // (lines made with Shift+Enter that a piece made list items: lines of the item above them, below)
+  const joined = new Set<number>();
   // (each source's own stretches, found once: a piece whose source isn't in this compile is passed over)
   const bySrc = new Map<string, SourceSpan[]>();
   for (const sp of sources) { const l = bySrc.get(sp.src); if (l) l.push(sp); else bySrc.set(sp.src, [sp]); }
@@ -370,13 +372,17 @@ export function applyPreviewFormats(doc: DocText, sources: readonly SourceSpan[]
         paras ??= fitParas(doc.paras, paraCount(text));
         nls ??= [...text.matchAll(/\n/g)].map((m) => m.index!);
         for (let i = paraOf(nls, a), last = paraOf(nls, Math.max(a, b - 1)); i <= last; i++) {
+          if (para.list && goesOn(paras[i])) joined.add(i);
           const next: Record<string, unknown> = { ...paras[i] };
           for (const [k, v] of Object.entries(para)) { if (v === undefined) delete next[k]; else next[k] = v; }
+          if ('list' in para && !next.list) delete next.cont;
           paras[i] = next as ParaStyle;
         }
       }
     }
   }
+  // (with no bullet or number of their own, as in a document: TextEditing.setItems)
+  if (paras) for (const i of [...joined].sort((a, b) => a - b)) if (paras[i].list && paras[i].list === paras[i - 1]?.list) paras[i] = { ...paras[i], cont: true };
   if (edits.length) runs = rt.applyStyles(runs, edits);
   return runs === doc.runs && !paras ? doc : { ...doc, runs, ...(paras ? { paras } : {}) };
 }

@@ -482,6 +482,7 @@ import { newId, noteMentions, sameIsomer, unreadNote, type LibCompound, type Lib
 import { fetchPubmed, parseZoteroLink } from './library/online';
 import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, isomerMolfile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { shownFigure } from './document/shown-figure';
+import { turnOf } from './document/arrange';
 import { FileScans } from './library/file-scan';
 import { onAnotherComputer } from './io/network-place';
 import { engineSmiles, parseIndex, indexText } from './library/file-index';
@@ -14653,12 +14654,17 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   return p?.kind === 'nothing' && p.html ? { html: p.html } : {};
 }
 
-/** The structure picked in the document, as a drawing (for Copy as SMILES, Molfile, CDXML and SVG: a flipped one as it is shown). */
+/** The structure or drawing picked in the document. */
+function pickedFigure(): Extract<DocText['objects'][number], { kind: 'drawing' }> | null {
+  const id = docMode?.pickedObject() ?? null;
+  const o = id !== null ? ws.active.document?.t.objects[id] : undefined;
+  return o?.kind === 'drawing' ? o : null;
+}
+
+/** The structure picked in the document, as a drawing (for Copy as SMILES, Molfile and CDXML: a flipped one as it is shown). */
 function pickedFigureDoc(): Doc | null {
-  const f = ws.active.document;
-  const id = docMode?.pickedObject();
-  const o = f && id !== null ? f.t.objects[id] : null;
-  return o?.kind === 'drawing' ? shownFigure(o, f!.t.drawingStyle) : null;
+  const o = pickedFigure();
+  return o && shownFigure(o, ws.active.document!.t.drawingStyle);
 }
 
 /**
@@ -14741,9 +14747,11 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     return copyText(writeCdxml(shown, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
   },
   'copy-svg': async () => {
-    const d = pickedFigureDoc();
+    const o = pickedFigure();
+    // (as the page shows it, turned and flipped: the other Copy As give a flipped structure as another program reads it)
+    const d = o && structureDoc(o.contents, ws.active.document!.t.drawingStyle);
     const turn = copyTurnNow();
-    const got = d ? await drawingSvgToShare(d, null) : await pickedPictureSvg();
+    const got = d ? await drawingSvgToShare(d, null, undefined, turnOf(o)) : await pickedPictureSvg();
     if (got && !got.svg && got.missed) { flash(SVG_NOT_READ, 8000); return; }
     const svg = got?.svg;
     if (!svg) { flash('Click a structure, diagram or picture first, then Copy as SVG.'); return; }

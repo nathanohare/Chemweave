@@ -45,7 +45,8 @@ import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canva
 import { turnedSvgImage } from '../render/upright';
 import { lookExtent, SHADOWS, type FigureLook } from '../document/document';
 import { emfToSvg } from '../render/emf-read';
-import type { Item } from '../render/vector';
+import { itemBounds, type Item } from '../render/vector';
+import { turnItems } from '../document/doc-paint';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
 import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
@@ -1077,11 +1078,23 @@ export function drawingSvg(doc: Doc, sel: Selection | null, margin = 2): string 
   return partSvg(copiedDrawing(doc, sel), margin);
 }
 
+/** How a Document's figure is turned (degrees clockwise) and flipped on its page. */
+type FigureTurn = { rot: number; flipH: boolean; flipV: boolean };
+
+/** A drawing's picture turned and flipped about its middle, as its page shows it (its words read the right way round). */
+function turnedPicture(pic: Picture | null, turn: FigureTurn | null | undefined, margin: number): Picture | null {
+  if (!pic || !turn) return pic;
+  const { x1, y1, x2, y2 } = pic.box;
+  const items = turnItems(pic.items, { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }, turn);
+  const b = itemBounds(items);
+  return b ? { ...pic, items, box: { x1: b.x1 - margin, y1: b.y1 - margin, x2: b.x2 + margin, y2: b.y2 + margin } } : pic;
+}
+
 /** drawingSvg of a drawing already taken out of the document. */
-function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out. */ told?: { missed: number }): string | null {
+function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out. */ told?: { missed: number }, turn?: FigureTurn | null): string | null {
   if (isEmpty(part)) return null;
   const only = part.shapes.size === 1 && part.atoms.size + part.captions.size + part.arrows.size === 0 ? [...part.shapes.values()][0] : null;
-  if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx && !only.look) {
+  if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !turn && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx && !only.look) {
     try {
       // (without a drawing of ours the picture holds from before: the caller puts in the one it is now,
       // when drawings are kept in pictures, and none is kept otherwise)
@@ -1094,7 +1107,7 @@ function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out
       return text.slice(0, root.start) + size(size(text.slice(root.start, root.end), 'width', w), 'height', h) + text.slice(root.end);
     } catch { /* drawn below instead */ }
   }
-  const pic = recordPicture(part, margin);
+  const pic = turnedPicture(recordPicture(part, margin), turn, margin);
   if (pic && told) told.missed = pic.missed ?? 0;
   return pic ? pictureSvg(pic) : null;
 }
@@ -1107,7 +1120,7 @@ interface SharedSvg { svg: string; cropped: boolean; missed: number; unlabeled?:
  * shown, so the part cut away is not in it (`cropped`: there was one; `missed`: ones that couldn't
  * be read, left out).
  */
-export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Room round it, in points (a Document's picture: none, so it is its placed size). */ margin = 2): Promise<SharedSvg | null> {
+export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Room round it, in points (a Document's picture: none, so it is its placed size). */ margin = 2, /** A Document's figure turned or flipped on its page: drawn so. */ turn?: FigureTurn | null): Promise<SharedSvg | null> {
   const part = copiedDrawing(doc, sel);
   // (a picture with effects (cut to a shape, its background removed, recolored) reaches the SVG through its effects
   // picture, which is the whole original until its image has decoded: wait for it, so a drawing never shown on screen
@@ -1118,7 +1131,7 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Roo
   if (!holdsCroppedPicture(part)) {
     // (a shape's picture fill that couldn't be worked in was left out: said too)
     const told = { missed: 0 };
-    const svg = partSvg(part, margin, told);
+    const svg = partSvg(part, margin, told, turn);
     if (svg) return { svg, cropped: false, missed: told.missed, ...unlabeled };
     const unread = unreadFills(part);
     return unread ? { svg: '', cropped: false, missed: unread } : null;
@@ -1127,7 +1140,7 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Roo
   // would be drawn as the whole original: left out, and counted with the ones that couldn't be read)
   const unmade = dropUnreadFx(part);
   if (isEmpty(part)) return unmade ? { svg: '', cropped: true, missed: unmade } : null;
-  const pic = recordPicture(part, margin);
+  const pic = turnedPicture(recordPicture(part, margin), turn, margin);
   // (nothing left to draw but hidden things: said as pictures that couldn't be read, when there were some)
   if (!pic) return unmade ? { svg: '', cropped: true, missed: unmade } : null;
   const { svg, missed, empty } = await pictureSvgToShare(pic);

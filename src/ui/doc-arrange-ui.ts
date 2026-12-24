@@ -65,8 +65,16 @@ export class DocArrangeUI {
     return chosen.size === 1 ? [...chosen][0] : this.host.picked();
   }
 
+  /** The figure the ribbon's commands work on: the one picked on the page, else a hidden one picked in the pane (it can't be picked on the page). */
+  private onRibbon(): number | null {
+    const picked = this.host.picked();
+    if (picked !== null) return picked;
+    const id = this.toMove();
+    return id !== null && floatOf(this.host.file()?.t.objects[id])?.hidden ? id : null;
+  }
+
   private target(): number | null {
-    const id = this.host.picked();
+    const id = this.onRibbon();
     const o = id !== null ? this.host.file()?.t.objects[id] : undefined;
     if (id === null || !o || (o.kind !== 'drawing' && o.kind !== 'picture' && o.kind !== 'textbox')) {
       this.host.flash('Click a structure, picture or text box first.');
@@ -140,7 +148,7 @@ export class DocArrangeUI {
 
   /** Rotate: a quarter right or left, flipped, or by any angle (a picture, or a drawing as a whole: an icon, a shape, a structure). */
   rotateMenu(x: number, y: number): void {
-    const id = this.host.picked();
+    const id = this.onRibbon();
     const o = id !== null ? this.host.file()?.t.objects[id] : undefined;
     if (id === null || (o?.kind !== 'picture' && o?.kind !== 'drawing')) { this.host.flash('Click a picture, icon, shape or structure first.'); return; }
     popupMenu(x, y, [
@@ -192,7 +200,7 @@ export class DocArrangeUI {
   groupMenu(x: number, y: number, near?: HTMLElement | null): void {
     const f = this.host.file();
     if (!f) return;
-    const id = this.host.picked();
+    const id = this.onRibbon();
     const inGroup = id !== null && floatOf(f.t.objects[id])?.group !== undefined;
     popupMenu(x, y, [
       ['Group', () => this.group(near), this.chosenNow().size >= 2 || !this.pane?.open],

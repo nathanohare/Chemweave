@@ -437,12 +437,35 @@ function wideBreak(text: string, i: number): boolean {
   return (WIDE.test(ch) || WIDE.test(prev)) && !NO_BREAK_BEFORE.test(ch) && !NO_BREAK_AFTER.test(prev);
 }
 
-/** A word (no spaces in it) cut where a line may break in Chinese or Japanese text; whole for any other. */
+/**
+ * Text in Thai, Lao, Burmese and Khmer, written with no spaces between words: UAX #14 leaves its line breaks to a
+ * dictionary (class SA), which the browser has (Intl.Segmenter). Without one it is left whole, as before.
+ */
+const UNSPACED = /[\u0e01-\u0e3a\u0e40-\u0e4f\u0e81-\u0eff\u1000-\u109f\u1780-\u17df\ua9e0-\ua9fe\uaa60-\uaa7f]+/g;
+const MAYBE_UNSPACED = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\ua9e0-\ua9fe\uaa60-\uaa7f]/;
+/** What goes on the line of the word before it: the marks for a repeat and a word cut short, a full stop, and marks written on a letter. */
+const UNSPACED_STAYS = /[\u0e2f\u0e46\u0eaf\u0ec6\u104a\u104b\u17d4-\u17d7\p{M}]/u;
+let words: Intl.Segmenter | null | undefined;
+
+/** Where a line may break inside words written together (Thai, Lao, Burmese, Khmer), or null for none. */
+function unspacedBreaks(text: string): Set<number> | null {
+  if (!MAYBE_UNSPACED.test(text)) return null;
+  words ??= typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('th', { granularity: 'word' }) : null;
+  if (!words) return null;
+  const out = new Set<number>();
+  for (const m of text.matchAll(UNSPACED)) {
+    for (const s of words.segment(m[0])) if (s.index && !UNSPACED_STAYS.test(s.segment[0])) out.add(m.index + s.index);
+  }
+  return out;
+}
+
+/** A word (no spaces in it) cut where a line may break in Chinese, Japanese, Thai, Lao, Burmese or Khmer text; whole for any other. */
 export function widePieces(word: string): string[] {
-  if (!MAYBE_WIDE.test(word)) return [word];
+  const wide = MAYBE_WIDE.test(word), unspaced = unspacedBreaks(word);
+  if (!wide && !unspaced) return [word];
   const out: string[] = [];
   let from = 0;
-  for (let i = 1; i < word.length; i++) if (wideBreak(word, i)) { out.push(word.slice(from, i)); from = i; }
+  for (let i = 1; i < word.length; i++) if ((wide && wideBreak(word, i)) || unspaced?.has(i)) { out.push(word.slice(from, i)); from = i; }
   out.push(word.slice(from));
   return out;
 }
@@ -450,13 +473,13 @@ export function widePieces(word: string): string[] {
 /**
  * Places a line may break before (offsets into the paragraph): after spaces, and after a hyphen
  * or slash inside a word, as ChemDraw breaks lines; between Chinese and Japanese characters
- * (wideBreak); and either side of a figure (`around`).
+ * (wideBreak) and between the words of Thai, Lao, Burmese and Khmer; and either side of a figure (`around`).
  * Documents (`word`) break as Word does: after a tab, a hyphen or dash, but not after a slash ("EtOAc/hexanes")
  * or a degree sign.
  */
 export function breakPoints(text: string, around: ReadonlySet<number> = new Set(), word = false): number[] {
   const out: number[] = [];
-  const wide = MAYBE_WIDE.test(text);
+  const wide = MAYBE_WIDE.test(text), unspaced = unspacedBreaks(text);
   for (let i = 1; i < text.length; i++) {
     const prev = text[i - 1], ch = text[i];
     if ((prev === ' ' || (prev === '\t' && word)) && ch !== ' ') out.push(i);
@@ -464,7 +487,7 @@ export function breakPoints(text: string, around: ReadonlySet<number> = new Set(
     else if ((prev === '-' || prev === '–' || prev === '—' || (prev === '/' && !word)) && ch !== ' ' && i >= 2 && /[\p{L}\p{N})\]]/u.test(text[i - 2]) && !(wide && NO_BREAK_BEFORE.test(ch))) out.push(i);
     // ChemDraw also breaks between a degree sign and a letter ("−78 °" | "C")
     else if (prev === '°' && !word && /\p{L}/u.test(ch)) out.push(i);
-    else if (wide && wideBreak(text, i)) out.push(i);
+    else if ((wide && wideBreak(text, i)) || unspaced?.has(i)) out.push(i);
   }
   out.push(text.length);
   return out;
