@@ -216,6 +216,14 @@ describe('pasting cells', () => {
     const html = '<ul><li>First item</li><li>Second item</li></ul>';
     expect(pastedTable(html, '•\tA\n•\tB')).toBeNull();
   });
+  it('only matches list items, not tabbed rows elsewhere on the page', () => {
+    const html = '<ul><li>Home</li></ul><div>Entry\tYield</div><div>1\t85</div>';
+    expect(pastedTable(html, 'Home\nEntry\tYield\n1\t85')).toEqual([[R('Home')], [R('Entry'), R('Yield')], [R('1'), R('85')]]);
+  });
+  it('matches decoded list text after an unusual list marker', () => {
+    expect(pastedTable('<ol><li>A &amp; B</li></ol>', '[1]\tA & B')).toBeNull();
+    expect(pastedTable('<p style="mso-list:l0 level1 lfo1">A &lt; B</p>', '[1]\tA < B')).toBeNull();
+  });
   it('reads an HTML table (as Excel and Word copy it), with joined cells and subscripts', () => {
     const html = `<table><tr><td>entry</td><td colspan="2">conditions</td></tr><tr><td rowspan="2">1</td><td>Pd(OAc)<sub>2</sub></td><td><b>THF</b></td></tr><tr><td>x</td><td>y</td></tr><tr><td></td><td></td></tr></table>`;
     const rows = parseHtmlTable(html)!;

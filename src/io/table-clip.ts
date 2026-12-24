@@ -9,7 +9,7 @@ import { fitParas, lineGroups, listMarkers, splitParagraphs } from '../text/para
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
 import { safeColor } from '../render/css-string';
-import { cleanPastedHtml } from '../ui/si-paste-html';
+import { pastedListLines } from '../ui/si-paste-html';
 
 /**
  * A pasted cell: its text (with bold, italic, subscripts and so on), how many columns it spans and
@@ -358,8 +358,7 @@ function listText(html: string, text: string): boolean {
   if (!text.includes('\t') || tabsAfterMarks(text)) return true;
   const bare = (s: string) => s.replace(/\s+/g, '');
   const items = new Set<string>();
-  const cleaned = cleanPastedHtml(html, true);
-  for (const line of cleaned.replace(/<br>/gi, '\n').replace(/<[^>]+>/g, '').split(/\n/)) {
+  for (const line of pastedListLines(html)) {
     const item = bare(line);
     if (item) items.add(item);
   }

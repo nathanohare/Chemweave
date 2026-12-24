@@ -28,13 +28,14 @@ type Piece = { k: 'text'; s: string; look: Look } | { k: 'br' } | { k: 'tab'; ce
  * walk both kinds of paste share). With `cells`, a table's cells are apart by tabs and its rows
  * by line breaks, as their text/plain has them.
  */
-function pieces(html: string, cells: boolean, keep: (ref: string) => boolean = () => true, left?: { out: boolean }): Piece[] {
+function pieces(html: string, cells: boolean, keep: (ref: string) => boolean = () => true, left?: { out: boolean }, listOnly = false): Piece[] {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const out: Piece[] = [];
   let startedAt = -1;
   let startedIn: Element | null = null;
-  const walk = (node: Node, look: Look): void => {
+  const walk = (node: Node, look: Look, inList = false): void => {
     if (node.nodeType === Node.TEXT_NODE) {
+      if (listOnly && !inList) return;
       // (a non-breaking space, as in "400\u00a0MHz", is kept: only ordinary white space is folded)
       // (a bare U+FFFC, a picture or equation's place in the copied text, is left out)
       const t = (node.textContent ?? '').replace(/\uFFFC/g, '').replace(/[\r\n\t ]+/g, ' ');
@@ -48,6 +49,11 @@ function pieces(html: string, cells: boolean, keep: (ref: string) => boolean = (
     // (upper case: an SVG's <style> and <title> keep their tag names in lower case; an SVG's <desc>, <metadata> and <defs> are not shown either)
     const tag = node.tagName.toUpperCase();
     if (NOT_TEXT.has(tag)) return;
+    const listed = inList || tag === 'LI' || (tag === 'P' && /mso-list\s*:\s*l\d/i.test(node.getAttribute('style') ?? ''));
+    if (listOnly && !listed) {
+      for (const k of node.childNodes) walk(k, look, false);
+      return;
+    }
     if (tag === 'BR') { out.push({ k: 'br' }); return; }
     // (with `cells`, a tab as Word writes one: the spaces inside it are only for programs that don't know it, as in Document's paste)
     const tabs = cells ? /mso-tab-count\s*:\s*(\d+)/i.exec(node.getAttribute('style') ?? '') : null;
@@ -86,10 +92,21 @@ function pieces(html: string, cells: boolean, keep: (ref: string) => boolean = (
     else if (BLOCKS.has(tag) && out.length > 0 && !inside) { out.push({ k: 'br' }); started(); }
     else if (BLOCKS.has(tag) && out.length > 0) { startedIn = node; }
     else if (!cells && CELLS.has(tag) && last && last.k !== 'br' && !(last.k === 'text' && last.s.endsWith(' '))) { out.push({ k: 'text', s: ' ', look: { b: false, i: false, u: false, pos: '' } }); started(); }
-    for (const k of node.childNodes) walk(k, next);
+    for (const k of node.childNodes) walk(k, next, listed);
   };
   walk(doc.body, { b: false, i: false, u: false, pos: '' });
   return out;
+}
+
+/** Text lines belonging to web or Word list items, with HTML entities decoded. */
+export function pastedListLines(html: string): string[] {
+  const lines = [''];
+  for (const p of pieces(html, false, undefined, undefined, true)) {
+    if (p.k === 'br') lines.push('');
+    else if (p.k === 'text') lines[lines.length - 1] += p.s;
+    else if (p.k === 'ref') lines[lines.length - 1] += p.label;
+  }
+  return lines;
 }
 
 const wrap = (s: string, look: Look): string => {

@@ -524,6 +524,7 @@ const ANY_TAG = /<[!/]?[a-z-][^<>]*>/gi;
 const isTag = (t: string): boolean => t.startsWith('<!--') || t.includes('="') || t.includes("='") || /^<\/?[a-z][\w:.-]*\s?\/?>$/i.test(t);
 /** A text from Crossref without its tags, whatever they are. What only looks like one ("n < 5 and m > 3") stays. */
 const untagged = (text: string): string => {
+  if (text.length > 4096) throw new ReferenceError('A field in the Crossref record is too long to import. Enter the reference manually instead.');
   let bare = plainTitle(text);
   for (let was = ''; was !== bare;) {
     was = bare;

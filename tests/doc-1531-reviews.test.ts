@@ -59,6 +59,11 @@ describe('superscripts in the titles of imported references', () => {
   it('removes nested tags completely instead of exposing a tag after one pass', () => {
     expect(fromCrossref({ type: 'journal-article', title: ['<<i>i>Example</i>>'] }).title).not.toContain('<');
   });
+  it('rejects excessively long Crossref fields without losing comparison text', () => {
+    expect(fromCrossref({ title: ['n < 5 and m > 3'] }).title).toBe('n < 5 and m > 3');
+    expect(() => fromCrossref({ title: ['<x'.repeat(4096) + '>'.repeat(4096)] })).toThrow(/too long to import/);
+    expect(() => fromCrossref({ 'container-title': ['x'.repeat(4097)] })).toThrow(/too long to import/);
+  });
 });
 
 describe('a number turned in a cell too short for it', () => {
