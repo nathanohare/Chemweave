@@ -56,7 +56,7 @@ export class SheetCompounds {
 
   private anyIn(): boolean {
     const s = this.view.sheet;
-    return !!s && s.keysIn(this.view.sel.range).some((k) => !!s.cells.get(k)?.compound);
+    return !!s && this.view.areas().some((R) => s.keysIn(R).some((k) => !!s.cells.get(k)?.compound));
   }
 
   /** The cells picked that can be looked up: text, or a drawn structure (by its SMILES). */
@@ -172,7 +172,7 @@ export class SheetCompounds {
     if (!made) { this.host.flash('The cells changed during the PubChem lookup, so they were left unchanged. Try again.' + (stopped && ` ${stopped}`), stopped ? 9000 : 6000); return; }
     const drawnNote = !drawn ? '' : list.length === 1 ? ` ${foundAsText('drawn')}` : ` ${drawn} ${drawn === 1 ? 'is a racemate or has a relative configuration' : 'are racemates or have relative configurations'}: ${drawn === 1 ? 'its record is' : 'their records are'} of the enantiomer drawn.`;
     const header = missed.length === 1 && list[0].shown === missed[0];
-    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${stopped && ` ${stopped}`}${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a property column.${wildNote}${drawnNote}`, (missed.length && !header) || wildNote || drawnNote || stopped ? 9000 : 5000);
+    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${stopped && ` ${stopped}`}${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} ${made === 1 ? 'Its card is' : 'Their cards are'} in the side panel; Insert Data adds a property column.${wildNote}${drawnNote}`, (missed.length && !header) || wildNote || drawnNote || stopped ? 9000 : 5000);
   }
 
   refreshCards(): Promise<void> {
@@ -182,7 +182,7 @@ export class SheetCompounds {
   /** Make compound cells plain text again (their names stay). */
   toText(): void {
     const v = this.view, s = v.sheet!;
-    const keys = s.keysIn(v.sel.range).filter((k) => !!s.cells.get(k)?.compound);
+    const keys = v.areas().flatMap((R) => s.keysIn(R)).filter((k) => !!s.cells.get(k)?.compound);
     if (!keys.length) return;
     this.host.edit('Convert to Text', (sh) => { for (const k of keys) sh.setCompound(rowOf(k), colOf(k), undefined); });
   }

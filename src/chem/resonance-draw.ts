@@ -28,7 +28,7 @@ type MeasureOf = (doc: Doc) => Measure;
 export function addFlows(doc: Doc, flows: readonly Flow[], measure: MeasureOf = plainMeasure): number[] {
   const m = measure(doc), st = doc.style, lw = st.arrowWidth ?? st.lineWidth, made: number[] = [];
   for (const f of flows) {
-    const push = pushArrow(doc, m, f.from, f.to, { addPair: true, fishhook: f.k === 1 });
+    const push = pushArrow(doc, m, f.from, f.to, { addPair: true, fishhook: f.k === 1, lineWidth: lw });
     if (!push) continue;
     if (push.pair) {
       const pair = doc.addShape({ kind: 'symbol', symbol: 'LonePair', ...pairBox(push.pair.at, push.pair.dir) });

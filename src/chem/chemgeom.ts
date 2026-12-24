@@ -592,7 +592,7 @@ function straightenAtom(doc: Doc, id: number, via: number): void {
  * it. A ring's middle (a hapto bond's end) is reached from its atoms as well as they from it, so
  * the metal on a Cp ring is on the ring's side.
  */
-function sideOf(doc: Doc, start: number, pivot: number): Set<number> | null {
+export function sideOf(doc: Doc, start: number, pivot: number): Set<number> | null {
   const seen = new Set<number>([start]);
   const stack = [start];
   while (stack.length) {

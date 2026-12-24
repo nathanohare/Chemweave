@@ -145,7 +145,7 @@ import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, 
 import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { isHidden, shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
-import { polymerForm, polymerNote, polymerSmiles, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
+import { hasStereoGroups, joinSmiles, polymerForm, polymerNote, polymerSmiles, smilesOfPolymer, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
 import { drawnAtomIds } from './editor/frames';
 import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
@@ -286,7 +286,7 @@ import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { nearWarnings, onlyPlace, partAromatic, StructureChecks } from './chem/warnings';
-import { labelClashes, newIds, parseIdStart, partsKey, saltParts, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
+import { askedConflicts, labelClashes, newIds, parseIdStart, partsKey, saltParts, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
@@ -4731,7 +4731,7 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     // compound's, so it is not read, and said so)
     if (engine.repeatLeft) { rows.push({ role: w.role, name, atoms: w.atoms, repeatLeft: true }); continue; }
     at.push(rows.length);
-    const polymer = polymers ? polymerForm(doc, [...w.atoms], w.species) : null;
+    const polymer = polymers ? polymerForm(doc, [...w.atoms], w.species, undefined, undefined, { mapped: maps }) : null;
     mols.push({ molblock: engine.molblock, map: engine.map });
     // (for an RXN file only (`v3000`): the species' molfile as Save As MOL writes it, why it needs
     // V3000 as that writer says (and/or stereo groups, a Rac or Rel chiral flag, Abs and unflagged
@@ -5175,7 +5175,9 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   if (!chem.ready) { flash(engineDownText('')); return; }
   const got = pickedStep('copy');
   if (!got) return;
-  const rows = await stepSpecies(got, true, as === 'smiles', as === 'rxn');
+  const rows = await stepSpecies(got, true, as === 'smiles', as === 'rxn', as === 'smiles');
+  // (a polymer's SMILES says which atoms repeat; its and/or groups are its own, so the others' are then numbered species by species)
+  for (const r of rows) if (r.polymer) { r.smiles = (await polymerFrom(r.polymer))?.smiles; delete r.smilesAsDrawn; if (hasStereoGroups(r.smiles ?? '')) r.asDrawnFailed = true; }
   const notDrawnOut = rows.filter((r) => r.repeatLeft);
   if (notDrawnOut.length) { flash(`Not copied: ${notDrawnOut.map((r) => r.name || 'a structure').join(', ')}: ${REPEAT_LEFT_SMILES}`, 8000); return; }
   // (an RXN file needs each species read, not its SMILES: one too deeply branched for a SMILES to
@@ -5736,8 +5738,8 @@ async function numberCompounds(): Promise<void> {
   }
   const opts = { above: schemePrefs.numberAbove, start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf };
   // (nothing is replaced unasked: a text under a structure that may be a yield, or that nobody linked as its number)
-  const conflicts = editor.numberConflicts(opts);
-  const notNumbers = conflicts.length ? await askNumberConflicts(conflicts, (c) => drawingSvg(doc, { atoms: new Set(c.atoms), bonds: new Set(), captions: new Set([c.caption]), arrows: new Set(), shapes: new Set() })) : new Set<number>();
+  const notNumbers = await askedConflicts((kept) => (here.left() ? [] : editor.numberConflicts({ ...opts, notNumbers: kept })),
+    (list) => askNumberConflicts(list, (c) => drawingSvg(doc, { atoms: new Set(c.atoms), bonds: new Set(), captions: new Set([c.caption]), arrows: new Set(), shapes: new Set() })));
   if (!notNumbers || here.left()) return;
   const n = editor.numberCompounds({ ...opts, notNumbers });
   if (n === 'past-roman') flash(`Roman numerals go up to MMMCMXCIX (3999): starting at “${typed}”, the last structures would go past it. Start lower, or count in numbers.`, 8000);
@@ -6413,9 +6415,10 @@ async function nameToStructure(): Promise<void> {
  * structure, an atom has too many bonds and the person said no to copying it as drawn, another
  * drawing came up while it waited). Canvas and Document mode share it.
  */
-async function smilesForCopy(molblock: string, o: { problem: () => string[] | null; left: () => boolean; whyNot: string; shown: string }): Promise<string | null> {
+async function smilesForCopy(molblock: string, polymer: PolymerForm | null, o: { problem: () => string[] | null; left: () => boolean; whyNot: string; shown: string }): Promise<string | null> {
   const got = await smilesToCopy(molblock, {
-    toSmiles: (mb, loose) => chem.molToSmiles(mb, loose),
+    // (a polymer's says which atoms repeat: one unit with its ends would be another compound)
+    toSmiles: async (mb, loose) => (polymer ? (await polymerSmiles(polymer, (p) => chem.molToSmiles(p, loose)))?.smiles ?? null : chem.molToSmiles(mb, loose)),
     problem: o.problem,
     confirmLoose: (problem) => ask('Copy as SMILES', [], { ok: 'Copy Anyway', note: `The structure can't be read as drawn (${o.shown}). ${problem} Copy the SMILES anyway? Other programs may refuse it.` }).then(Boolean),
     left: o.left,
@@ -6438,7 +6441,7 @@ async function copySmiles(): Promise<void> {
   const { molblock, repeatLeft } = smilesMolfile(doc, atoms, species);
   if (repeatLeft) { flash(REPEAT_LEFT_SMILES, 8000); return; }
   const here = sameDrawing('The SMILES', 'copied');
-  const smiles = await smilesForCopy(molblock, {
+  const smiles = await smilesForCopy(molblock, polymerForm(doc, [...atoms], species, undefined, undefined, { mapped: true }), {
     problem: () => {
       const ids = new Set(atoms);
       const bad = checks.list().find((w) => w.kind === 'atom' && ids.has(w.id) && !onlyPlace(w.text));
@@ -7209,6 +7212,7 @@ function officePictures(kind: 'pptx' | 'docx'): OfficePictureDeps {
   return {
     png: async (d, pic, dpi) => new Uint8Array(await (await canvasPng(pictureCanvas(d, pic, dpi).canvas)).arrayBuffer()),
     svgToPng,
+    svgToJpeg,
     cdxMeasure: measureText,
     smiles: drawingSmiles,
     fonts: bundledFaces,
@@ -9965,6 +9969,13 @@ async function markOldPolymers(): Promise<void> {
 /** Where the tables the user imported (from their own copies of published tables) are kept: this computer only. */
 const KB_IMPORTED_KEY = 'kb/imported-tables.json';
 
+/** What the Knowledge Base is searched for, given structures: a polymer's repeat unit, *CC*, which is said, as its one unit with its ends would find another compound. */
+function unitToSearch(got: { smiles: string; unit?: string }[]): string {
+  const units = got.flatMap((g) => g.unit ?? []);
+  if (units.length) noteOnTop(units.length > 1 ? `Polymers are searched for by their repeat units: ${units.join(' and ')} (* is where the chain goes on).` : `The structure is a polymer, so its repeat unit is searched for: ${units[0]} (* is where the chain goes on).`);
+  return got.length > 1 ? joinSmiles(got.map((g) => g.unit ?? g.smiles)) : got[0].unit ?? got[0].smiles;
+}
+
 // (loaded when first opened: its tables are big, and most sessions never open it)
 const knowledgeBaseHost = {
   flash,
@@ -10005,7 +10016,7 @@ const knowledgeBaseHost = {
   contains: async (q: string, smiles: string[]) => (chem.ready ? (await chem.substructureIn('knowledge-base', smiles, q)).results : null),
   selected: async () => {
     const got = await selectedForLibrary();
-    return typeof got === 'string' ? got : { smiles: got[0].smiles };
+    return typeof got === 'string' ? got : { smiles: unitToSearch([got[0]]) };
   },
   drawing: {
     start: (c, area, done) => editCellStructure(c, 'Search Structure', done, sheetStyle(), undefined, area),
@@ -10021,9 +10032,10 @@ const knowledgeBaseHost = {
       const got = await structuresFor(d, partsOf(d));
       if (!got.length) return 'The structure couldn\'t be read (check its valences).';
       if (got.some((g) => !g.smiles)) return REPEAT_LEFT_SMILES;
-      // (a polymer is searched for by the unit drawn with its ends, as the Knowledge Base holds no polymers)
-      const smiles = got.map((g) => (g.unit ? cxSmiles(g.smiles)?.smiles ?? g.smiles : g.smiles)).join('.');
-      if (!on || !points) return { smiles };
+      if (!on || !points) return { smiles: unitToSearch(got) };
+      // (one unit with its ends would be another group)
+      if (got.some((g) => g.unit)) return 'The group is a polymer (brackets labeled n), which has no values of its own: draw one unit without the brackets to look that up.';
+      const smiles = got.map((g) => g.smiles).join('.');
       // a group: its attachment point joined to the structure it sits on (a benzene ring)
       const joined = joinAttachment(smiles, on);
       const mb = joined ? await chem.smilesToMol(joined).catch(() => null) : null;
@@ -10726,13 +10738,23 @@ async function removeWhite(ids: number[]): Promise<void> {
 
 /** A PNG of an SVG picture, for programs that can't show SVG (w × h pixels, kept to a sensible size). */
 async function svgToPng(svg: string, w: number, h: number): Promise<Uint8Array> {
+  return new Uint8Array(await (await canvasPng(await svgCanvas(svg, w, h))).arrayBuffer());
+}
+
+/** A JPEG of an SVG picture with no see-through part, such as a photo in one; null when the browser gives none. */
+async function svgToJpeg(svg: string, w: number, h: number): Promise<Uint8Array | null> {
+  const c = await svgCanvas(svg, w, h), blob = await new Promise<Blob | null>((done) => c.toBlob(done, 'image/jpeg', 0.85));
+  return blob?.type === 'image/jpeg' ? new Uint8Array(await blob.arrayBuffer()) : null;
+}
+
+async function svgCanvas(svg: string, w: number, h: number): Promise<HTMLCanvasElement> {
   const k = Math.min(1, 8000 / w, 8000 / h, Math.sqrt(12e6 / (w * h)));
-  const img = await loadImage(svgDataUrl(svg));
+  const img = await loadImage(svgDataUrl(svg), false);
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(w * k));
   c.height = Math.max(1, Math.round(h * k));
   c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
-  return new Uint8Array(await (await canvasPng(c)).arrayBuffer());
+  return c;
 }
 
 // a picture that has just loaded is drawn, on the slide and in the slide list: a burst of
@@ -12144,6 +12166,7 @@ function loadSheetMode(): Promise<SheetMode> {
       changed: (book) => ws.noteChange(book && ws.tabs.find((t) => t.book === book)),
       isOpen: (book) => ws.tabs.some((t) => t.book === book),
       toStructure: (text, style, smilesOnly) => textToStructure(text, style, smilesOnly),
+      polymerSmiles: async (c, style) => { const d = structureDoc(c, style); return smilesOfPolymer(d, d.atoms.keys(), drawingSpecies(d), (mb) => chem.molToSmiles(mb), true).catch(() => null); },
       writeCells: (own, text, html) => writeCells(own, text, html),
       copyStructure: async (contents, style) => (await copyDrawing(structureDoc(contents, style), null)).replace(/^Copied the whole drawing/, 'Copied the structure'),
       readCells: (e, markNeeded) => readCells(e, markNeeded),
@@ -14722,7 +14745,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     // (the same tab and the same structure picked after every wait: not another one's SMILES)
     const tab = ws.active, picked = docMode?.pickedObject();
     let told = false;
-    const smiles = await smilesForCopy(molblock, {
+    const smiles = await smilesForCopy(molblock, polymerForm(d, [...d.atoms.keys()], drawingSpecies(d), undefined, undefined, { mapped: true }), {
       problem: () => {
         const c = new StructureChecks(d);
         c.update();
@@ -22195,7 +22218,7 @@ const textToolboxHooks: TextToolboxHooks = {
   look: () => {
     if (docActive() || sheetActive()) return null;
     const l = editor.textLook();
-    return l ? { style: l.style, align: l.align, list: l.list, line: l.line, before: l.before ?? 0, after: l.after ?? 0, wrap: l.wrap, link: !!l.link, defaultFont: l.defaultFont } : null;
+    return l ? { style: l.style, align: l.align, list: l.list, line: l.line, before: l.before === undefined ? 0 : l.before, after: l.after === undefined ? 0 : l.after, wrap: l.wrap, link: !!l.link, defaultFont: l.defaultFont } : null;
   },
   back: () => editor.refocusText(),
   say: (t) => flash(t),

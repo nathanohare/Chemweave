@@ -4,7 +4,7 @@
 // A name belongs to the whole workbook or to one sheet; a sheet's own name wins on that sheet.
 
 import type { Sheet } from './workbook';
-import { formulaRefs, isRelativeRef, tokenize, untokenize } from './formula';
+import { formulaRefs, isRelativeRef, nameParts, tokenize, untokenize } from './formula';
 import { Range, parseRange, typedRange, quoteSheet, colName } from './refs';
 import { boundNameTokens } from './array-formulas';
 
@@ -92,7 +92,7 @@ export function refersTo(sheet: string, r: Range): string {
 }
 
 /** A formula with a name changed (renaming in the Name Manager): LAMBDA names called as functions too (`calls`; off for a name that isn't a LAMBDA, so a built-in function of the same spelling keeps its name). */
-export function renameInFormula(formula: string, from: string, to: string, calls = true): string {
+export function renameInFormula(formula: string, from: string, to: string, calls = true, means: (sheet: string | undefined) => boolean = (sheet) => sheet === undefined): string {
   let toks;
   try { toks = tokenize(formula.startsWith('=') ? formula.slice(1) : formula); } catch { return formula; }
   let bound: Set<number>;
@@ -100,7 +100,10 @@ export function renameInFormula(formula: string, from: string, to: string, calls
   const low = from.toLowerCase();
   let changed = false;
   const out = toks.map((t, i) => {
-    if (!bound.has(i) && (t.t === 'name' || (calls && t.t === 'fn')) && t.v.toLowerCase() === low) { changed = true; return to; }
+    if (!bound.has(i) && (t.t === 'name' || (calls && t.t === 'fn'))) {
+      const { sheet, name } = nameParts(t.v);
+      if (name.toLowerCase() === low && means(sheet)) { changed = true; return sheet === undefined ? to : `${quoteSheet(sheet)}!${to}`; }
+    }
     return t.t === 'ref' ? untokenize([t]) : t.s;
   });
   return changed ? (formula.startsWith('=') ? '=' : '') + out.join('') : formula;

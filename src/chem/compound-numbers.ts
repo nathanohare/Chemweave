@@ -2,6 +2,7 @@
 // following the arrows of a scheme (starting materials before products), else left to right
 // and top to bottom. Structures drawn as reagents over an arrow get none.
 
+import { polymerForm, polymerKeyMols } from './polymer-smiles';
 import type { Doc } from '../model';
 import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
@@ -289,9 +290,14 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
   const texts = new Map([...salts.keys()].map((it) => [it, textsOf(it).map((l) => plainText(doc.captions.get(l.caption!)!.runs).trim())]));
   // (a text kept as it is, though it reads as a number: the salt's other numbers go all the same)
   const keptText = new Map<Item, Item>();
+  const isKept = (l: Item) => !!opts.notNumbers?.has(l.caption!);
   for (const it of salts.keys()) {
-    const n = numberOf(doc, textsOf(it), opts, [...texts].flatMap(([x, ts]) => (x === it ? [] : ts)), salts.size);
-    if (n) (opts.notNumbers?.has(n.caption!) ? keptText : numbers).set(it, n);
+    const others = [...texts].flatMap(([x, ts]) => (x === it ? [] : ts));
+    const n = numberOf(doc, textsOf(it), opts, others, salts.size);
+    if (n && isKept(n)) keptText.set(it, n);
+    // (a yield kept as it is, 95, may stand over the structure's number, 3a; a salt's other numbers go, as below)
+    const own = n && isKept(n) ? salts.get(it)!.length > 1 ? undefined : numberOf(doc, textsOf(it).filter((l) => !isKept(l)), opts, others, salts.size) : n;
+    if (own) numbers.set(it, own);
   }
   // (ions numbered one by one before they were grouped: the salt keeps one of their numbers, the rest go)
   const more = new Map<Item, Item[]>();
@@ -299,7 +305,7 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     const one = numbers.get(it) ?? (opts.keep ? undefined : keptText.get(it));
     if (!one || ions.length < 2) continue;
     const others = [...texts].flatMap(([x, ts]) => (x === it ? [] : ts));
-    const rest = ions.map((x) => numberOf(doc, under.get(x) ?? [], opts, others, salts.size)).filter((l): l is Item => !!l && l !== one && !opts.notNumbers?.has(l.caption!));
+    const rest = ions.map((x) => numberOf(doc, (under.get(x) ?? []).filter((l) => !isKept(l)), opts, others, salts.size)).filter((l): l is Item => !!l && l !== one);
     if (rest.length) more.set(it, rest);
   }
   const out: NumberPlan['labels'] = [];
@@ -376,6 +382,23 @@ export function numberConflicts(doc: Doc, plan: NumberPlan, opts: Pick<NumberOpt
     for (const id of l.drop ?? []) look(id, l.salt ?? l.item.atoms, '');
   }
   return out;
+}
+
+/**
+ * Ask about every text that may not be a number (`ask`, as numberConflicts gives them: those to keep, null when canceled) until
+ * the plan with the answers changes none that wasn't asked about: a yield kept over a number, 95 over 3a, leaves 3a to ask about.
+ */
+export async function askedConflicts(conflicts: (notNumbers: Set<number>) => NumberConflict[], ask: (list: NumberConflict[]) => Promise<Set<number> | null>): Promise<Set<number> | null> {
+  const keep = new Set<number>(), asked = new Set<number>();
+  // bounded: each round asks about texts that no round before it did
+  for (;;) {
+    const list = conflicts(keep).filter((c) => !asked.has(c.caption));
+    if (!list.length) return keep;
+    const kept = await ask(list);
+    if (!kept) return null;
+    for (const c of list) asked.add(c.caption);
+    for (const id of kept) keep.add(id);
+  }
 }
 
 /** What parts the keys of a salt's ions in wholeKey. */
@@ -485,18 +508,26 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   const groups = repeatGroups(doc);
   const list: Set<number>[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
+  // (where each structure's molfiles start in `mols`, and for a polymer what each one's key says besides its SMILES)
+  const mine: { from: number; groups?: string[] }[] = [];
   for (const f of frags) {
     if (!f.size) continue;
     const ex = drawnOutMolfile(doc, f, { genericKeys, enhanced: true, flagOwners: owners }, groups);
     if (ex.repeatLeft) continue;
     list.push(f);
-    mols.push({ molblock: ex.molblock, map: ex.map });
+    // (a polymer is keyed with the atoms that repeat, so CH3–[CH2CH2]n–CH3 isn't butane)
+    const form = polymerForm(doc, [...f], [], groups, owners, { genericKeys }), poly = form && polymerKeyMols(form);
+    mine.push({ from: mols.length, ...(poly ? { groups: poly.map((p) => p.groups) } : {}) });
+    if (poly) for (const p of poly) mols.push({ molblock: p.mol, map: [] });
+    else mols.push({ molblock: ex.molblock, map: ex.map });
   }
   if (!mols.length) return out;
   const res = await analyze(mols).catch(() => null);
   list.forEach((f, i) => {
-    const r = res?.results[i];
-    if (r && !r.error && r.smiles) for (const a of f) out.set(a, r.smiles);
+    const { from, groups: said } = mine[i], got = (res?.results ?? []).slice(from, mine[i + 1]?.from).map((r) => (r.error ? '' : r.smiles ?? ''));
+    if (!got.length || got.includes('')) return;
+    const key = said ? got.map((s, k) => `${s} |${said[k]}|`).sort()[0] : got[0];
+    for (const a of f) out.set(a, key);
   });
   return out;
 }

@@ -170,6 +170,26 @@ function quotedCells(line: string): string[] | null {
   return split.flatMap((c) => (c.includes(OPEN) && c.includes(',') ? joinNames(c.split(',').map((x) => x.trim())).cells : [c])).map(back);
 }
 
+/** A line cut at its semicolons, but for those in a cell between double quotes ("\"TS; anti\";12,5"); at all of them where a quote isn't closed. */
+function semicolonCells(line: string): string[] {
+  const out: string[] = [];
+  // (`blank`: nothing but spaces in the cell so far, so a quote opens it)
+  let from = 0, blank = true;
+  for (let i = 0; i <= line.length; i++) {
+    if (line[i] === '"' && blank) {
+      blank = false;
+      // (to the closing quote: a doubled one inside stands for one)
+      let end = i + 1;
+      // bounded: end goes up by one or two each time
+      while (end < line.length && (line[end] !== '"' || line[end + 1] === '"')) end += line[end] === '"' ? 2 : 1;
+      if (end >= line.length) return line.split(';');
+      i = end;
+    } else if (i === line.length || line[i] === ';') { out.push(line.slice(from, i)); from = i + 1; blank = true; }
+    else if (line[i].trim()) blank = false;
+  }
+  return out;
+}
+
 /** The marks that stand for a prime after a locant: ' " ′ ″ ’. */
 const isPrime = (c: string | undefined): boolean => c === "'" || c === '"' || c === '\u2032' || c === '\u2033' || c === '\u2019';
 /** The number of a piece that is a locant alone ("2", "2'", "2\"", "2′"), else null. */
@@ -309,7 +329,7 @@ export function splitPasteLine(ln: string): string[] {
   // (semicolons between the cells, as a CSV file has them where the comma is the decimal mark: "TS;0,1"; a name
   // with a semicolon in it and no energy beside it stays whole)
   if (clean.includes(';')) {
-    const parts = clean.split(';').map((s) => quotedCells(s.trim())?.join(',') ?? s.trim());
+    const parts = semicolonCells(clean).map((s) => quotedCells(s.trim())?.join(',') ?? s.trim());
     if (parts.some((p) => energyNumber(p) !== null || commaValue(p) || noValueMark(p))) return parts;
   }
   if (!clean.includes(',')) return [clean];

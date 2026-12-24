@@ -132,6 +132,13 @@ let given: Given;
 export const givenRef = (): Given => given;
 /** Say what an answer kept from before is a reference to. */
 export const giveRef = (r: Given): void => { given = r; };
+/** What an answer worked out on another sheet is a reference to, with that sheet named where none was. */
+export function refOnSheet(r: Given, sheet: string): Given {
+  if (r === undefined || r === 'array') return r;
+  const named = (c: Cells): Cells => (c.sheet === undefined ? { ...c, sheet } : c);
+  if (typeof r !== 'function') return named(r);
+  return () => { const c = r(); return c && named(c); };
+}
 
 const known = (g: Given): Cells | undefined => (typeof g === 'function' ? g() : g === 'array' ? undefined : g);
 /** A reference to one cell, or undefined. */
@@ -1181,7 +1188,7 @@ function callEager(name: string, def: FnDef, argNodes: Node[], host: EvalHost, s
     const v = scalar(got);
     // text in a single cell that is pointed at is left out of a sum, as in a range (only typed text is read as a number)
     // (and text in an array of one, as in any array)
-    if (BY_REFERENCE.has(name) && !isError(v) && (g === 'array' || (oneCell(g) && !known(g)!.asValue))) return { block: [[v]], h: 1, w: 1 } as Block;
+    if (BY_REFERENCE.has(name) && !isError(v) && (g === 'array' || (isBlock(got) && got.spilled) || (oneCell(g) && !known(g)!.asValue))) return { block: [[v]], h: 1, w: 1 } as Block;
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added; an error
     // of the reference itself, as of a sheet that isn't there, stays one)

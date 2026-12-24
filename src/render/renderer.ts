@@ -213,8 +213,8 @@ function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial
 const geoLineWidth = (s: Shape, lw: number): number => s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
 
 /** Tell a recording (vector.ts) whether what follows are the pieces of one gradient or soft edge. */
-function markBands(ctx: CanvasRenderingContext2D, on: boolean): void {
-  if ('band' in ctx) (ctx as { band: boolean }).band = on;
+function markBands(ctx: CanvasRenderingContext2D, on: boolean, /** The gradient's two colors. */ shades: string | null = null): void {
+  if ('band' in ctx) Object.assign(ctx, { band: on, shades });
 }
 
 /** Tell a recording (vector.ts) whether what follows is an orbital's own fill, and get how it was. */
@@ -3165,7 +3165,7 @@ export class Renderer {
           // (a translucent radial fill is drawn as separate rings, so the bands don't pile up at the middle)
           const bands: { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0, radialSpan(box, shaded, light), via) : gradientBands(outline(), angle, from, to, 48, box);
           // (a band's pieces are filled together: an icon's holes run the other way round and stay clear)
-          markBands(ctx, true);
+          markBands(ctx, true, `${from};${to}`);
           for (let i = 0; i < bands.length;) {
             const { step, color } = bands[i], p = this.makePath();
             // (a band's pieces of every outline of the shape in one fill, so a hollow shape's hole stays empty)

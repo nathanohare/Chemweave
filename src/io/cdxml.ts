@@ -46,7 +46,7 @@ import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainB
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { rasterSize } from '../render/image-header';
 import { emfToSvg } from '../render/emf-read';
-import { emfInWmf } from '../render/wmf-read';
+import { bmpOfDib, dibInWmf, emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
 import { TABLE_TAG, cellLabelText, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, withTableMarks, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
@@ -3245,9 +3245,10 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
   // Try the enhanced metafile first. After a picture exceeds the shared budget, only look for
   // uncompressed copies of that picture.
   const over = budget.over;
+  let wmf: Uint8Array | null = null;
   let emf = hexBytes('EnhancedMetafile') ?? unpack('CompressedEnhancedMetafile');
   if (!emf) {
-    const wmf = hexBytes('WindowsMetafile') ?? (budget.over === over ? unpack('CompressedWindowsMetafile') : null);
+    wmf = hexBytes('WindowsMetafile') ?? (budget.over === over ? unpack('CompressedWindowsMetafile') : null);
     emf = wmf ? emfInWmf(wmf) : null;
   }
   const drawn = emf ? emfToSvg(emf) : null;
@@ -3256,7 +3257,14 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
     const bytes = hexBytes(name);
     if (bytes) return picture(bytes, mime);
   }
-  return emf && drawn ? picture(emf, 'image/x-emf') : null;
+  if (emf && drawn) return picture(emf, 'image/x-emf');
+  // (a Windows metafile that holds a bitmap alone, as RTF's are read, also beside an enhanced one that can't be read, but
+  // not unpacked for that;
+  // those worked out from several count as unpacked, whether or not they come to a picture: 6 bytes a pixel read, about what it
+  // takes while it is worked out, so many such pictures in a file can't hold the window for long)
+  wmf ??= hexBytes('WindowsMetafile');
+  const dib = wmf && dibInWmf(wmf, Math.min(50e6, budget.left / 6), (pixels) => { budget.left -= pixels * 6; }, () => { budget.over++; }), bmp = dib && bmpOfDib(dib);
+  return bmp && picture(bmp.bytes, bmp.type);
 }
 
 /**
