@@ -634,8 +634,10 @@ export class SiSpectraPage {
       let resizing = false;
       // resizing keeps the box's centre when it was dragged somewhere of its own, else its corner
       const dragged = eff.x !== undefined && eff.y !== undefined;
+      // (that corner's own handle: from the corner across from it, as it can't be dragged away from itself)
+      const [left, top] = corner && corner === `${eff.corner.startsWith('bottom') ? 's' : 'n'}${eff.corner.endsWith('right') ? 'e' : 'w'}` ? [eff.corner.endsWith('right'), eff.corner.startsWith('bottom')] : [!eff.corner.endsWith('right'), !eff.corner.startsWith('bottom')];
       const anchor = dragged ? { x: g.box.x + g.box.w / 2, y: g.box.y + g.box.h / 2 }
-        : { x: eff.corner.endsWith('right') ? g.box.x + g.box.w : g.box.x, y: eff.corner.startsWith('bottom') ? g.box.y + g.box.h : g.box.y };
+        : { x: left ? g.box.x : g.box.x + g.box.w, y: top ? g.box.y : g.box.y + g.box.h };
       const rect = (box.offsetParent as HTMLElement).getBoundingClientRect();
       const ptAt = (cx: number, cy: number) => ({ x: (cx - rect.left) / k, y: (cy - rect.top) / k });
       const startDist = Math.max(4, Math.hypot(ptAt(x0, y0).x - anchor.x, ptAt(x0, y0).y - anchor.y));
@@ -673,7 +675,12 @@ export class SiSpectraPage {
         box.removeEventListener('pointercancel', up);
         if (!moved) return;
         // (a box moved after it was made smaller on blank space keeps that size with its new place: its x and y are written too)
-        if (resizing) void this.resized(Number(result.struct_scale));
+        // (one put on blank space that has none for the new size: it stays where it is, at that size, rather than being made small again)
+        const scale = Number(result.struct_scale), own = this.effective(), e = this.current;
+        const isAuto = resizing && !!e && dragged && (own.x === undefined || own.y === undefined);
+        const again = isAuto ? this.geometry(e, { ...own, struct_scale: scale }) : null;
+        if (again && (again.spot !== 'on' || again.eff.struct_scale !== scale)) void this.write((page) => { Object.assign(page, { x: eff.x, y: eff.y, struct_scale: scale }); }, 'page');
+        else if (resizing) void this.resized(scale);
         else void this.write((page) => { Object.assign(page, result); }, 'page');
       };
       box.addEventListener('pointermove', move);

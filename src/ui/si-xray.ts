@@ -213,7 +213,8 @@ export class SiXrayPage {
       auto.checked = !typed;
       capBox.replaceChildren();
       if (!typed) { capBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(autoText()))); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }, 'kept').then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The figure caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }, 'kept').then((ok) => { if (!ok) box.unsaved(); else emptied(); }) }, false, 'The figure caption');
+      const emptied = this.whenEmptied(box, 'caption', showCaption);
       this.boxes.push(box);
       capBox.append(box.el);
     };
@@ -270,7 +271,8 @@ export class SiXrayPage {
       tcapAuto.checked = !typed;
       tcapBox.replaceChildren();
       if (!typed) { tcapBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(tAutoText))); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }, 'kept').then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The table caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }, 'kept').then((ok) => { if (!ok) box.unsaved(); else emptied(); }) }, false, 'The table caption');
+      const emptied = this.whenEmptied(box, 'table_caption', showTableCaption);
       this.boxes.push(box);
       tcapBox.append(box.el);
     };
@@ -314,6 +316,16 @@ export class SiXrayPage {
     }
     tc.append(grid);
     this.el.append(tc);
+  }
+
+  /**
+   * A caption box emptied and left: the automatic caption prints then, so it is shown, with its box
+   * checked (`show`). Gives what to run once a change is saved; not while the box is still typed in.
+   */
+  private whenEmptied(box: SiRichBox, key: 'caption' | 'table_caption', show: () => void): () => void {
+    const check = (): void => { if (box.el.isConnected && !box.text.trim() && !str(this.data[key]).trim() && !box.el.contains(document.activeElement)) show(); };
+    box.el.addEventListener('focusout', () => setTimeout(check, 0));
+    return check;
   }
 
   /** Mentions in stored text as the compounds' IDs (for a caption shown as text). */

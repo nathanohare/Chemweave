@@ -78,7 +78,7 @@ import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderT
 import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
-import { KEEP_TAGS, SiRichBox, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
+import { KEEP_TAGS, SiRichBox, onOneLine, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
@@ -89,7 +89,7 @@ import { cachedResult, problemsOf, type Finding as MsFinding } from '../si/ms-ch
 import { SiFrontPage } from './si-front';
 import { SiSchemePage } from './si-scheme';
 import { SiSpectraPage } from './si-spectra';
-import { nextMisspelled, setSiDictionary } from './si-spell';
+import { nextMisspelled, setSiDictionary, siSpellingProblem, spellerReady } from './si-spell';
 import { addDictionaryWord, dictionaryWords } from '../si/dictionary';
 import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
@@ -654,7 +654,7 @@ const RIBBON = `
     </div><div class="rb-label">Changes</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="warnings" data-ic="check-structure" title="Every automatic warning in the project (HRMS, NMR, yields, spectra, IDs), by compound: dismiss or restore them"><span class="rb-icon">⚠</span>Warnings</button>
-      <button class="rb-big" data-si="manuscript-check" data-ic="si-check" title="Manuscript Check: compare the manuscript (Word or PDF) with the SI: compounds missing from either, and yields, ee and dr that differ"><span class="rb-icon">⇄</span>Manuscript Check</button>
+      <button class="rb-big" data-si="manuscript-check" data-ic="si-check" title="Manuscript Check: compare the manuscript (Word or PDF) with the SI: compounds missing from the SI, and yields, ee and dr that differ"><span class="rb-icon">⇄</span>Manuscript Check</button>
     </div><div class="rb-label">Checks</div></div>
   </div>
   <div class="rb-panel" data-si-panel="view" hidden>
@@ -899,6 +899,22 @@ const PASTED_EXTS = ['svg', 'png', 'jpg', 'jpeg', 'emf', 'cdxml', 'pdf'];
 
 /** Whether a section keeps a figure's entry. */
 const hasFigure = (x: SiSection, id: string): boolean => !!x.data.figures && typeof x.data.figures === 'object' && !Array.isArray(x.data.figures) && Object.hasOwn(x.data.figures, id);
+
+/** What in a selection is no plain text: a mention, a citation, a structure, a figure's or table's tag. */
+const NOT_PLAIN = ':not(b, i, u, sub, sup, strong, em, span:not([class]), br, div:not([data-figure], .si-object-line))';
+/**
+ * The paragraphs of text taken from a box, the last first (so that changing one leaves the places of those
+ * still to come): its lines, and what stands beside them in none (a box's first line can).
+ */
+function paragraphsIn(copy: HTMLElement): Range[] {
+  const out: Range[] = [];
+  let open: Range | null = null;
+  for (const n of [...copy.childNodes]) {
+    const isLine = n instanceof HTMLElement && n.tagName === 'DIV';
+    if (isLine || !open) { const r = document.createRange(); if (isLine) r.selectNodeContents(n); else r.selectNode(n); out.unshift(r); open = isLine ? null : r; } else open.setEndAfter(n);
+  }
+  return out;
+}
 
 /** The files offered by Insert ▸ HRMS Report (any file can still be dragged in). */
 const REPORT_EXTS = ['pdf', 'csv', 'tsv', 'txt', 'tab', 'asc', 'xy', 'dat', 'prn', 'xlsx', 'mzml', 'mzxml', 'mzdata', 'xml', 'mgf', 'jdx', 'dx', 'jcamp', 'jcm', 'cdf', 'nc', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'gif', 'svg'];
@@ -2252,15 +2268,14 @@ export class SiMode {
     const sel = getSelection();
     if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash('Select the formula first (CH2Cl2, PF6-), then Formula style.'); return; }
     // (a mention, citation or structure in the selection is left as it is: plain text only)
-    if (sel.getRangeAt(0).cloneContents().querySelector(':not(b, i, u, sub, sup, strong, em, span:not([class]), br)')) {
+    if (sel.getRangeAt(0).cloneContents().querySelector(NOT_PLAIN)) {
       this.host.flash('Select plain text only: Formula style leaves compound mentions and citations as they are.');
       return;
     }
     // only the numbers and charges are wrapped, where they are: bold, italic and underline round them stay (F5b-R04)
     const copy = this.copyInPlace(sel.getRangeAt(0));
-    const all = document.createRange();
-    all.selectNodeContents(copy);
-    if (!formulaStyleRange(all)) { this.host.flash('Nothing to change: the selection has no numbers or charges to lower or raise.'); return; }
+    const isChanged = paragraphsIn(copy).map((x) => formulaStyleRange(x)).includes(true);
+    if (!isChanged) { this.host.flash('Nothing to change: the selection has no numbers or charges to lower or raise.'); return; }
     // (put back as typing is, so Ctrl+Z takes it back)
     document.execCommand('insertHTML', false, copy.innerHTML);
   }
@@ -2269,20 +2284,29 @@ export class SiMode {
   private raiseCharges(): void {
     const sel = getSelection();
     if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash('Select the ions first (Fe³⁺, SO₄²⁻), then Raise Charge Digits.'); return; }
-    if (sel.getRangeAt(0).cloneContents().querySelector(':not(b, i, u, sub, sup, strong, em, span:not([class]), br)')) {
+    if (sel.getRangeAt(0).cloneContents().querySelector(NOT_PLAIN)) {
       this.host.flash('Select plain text only: Raise Charge Digits leaves compound mentions and citations as they are.');
       return;
     }
     const copy = this.copyInPlace(sel.getRangeAt(0));
+    const notes: string[] = [];
+    const isRaised = paragraphsIn(copy).map((x) => { const got = this.raiseIn(x, copy); if (chargeNote.text && !notes.includes(chargeNote.text)) notes.push(chargeNote.text); return got; }).includes(true);
+    if (!isRaised) { this.host.flash(notes.join(' ') || 'Nothing to change: the selection has no charges to raise (Fe³⁺, SO₄²⁻).', 6000); return; }
+    document.execCommand('insertHTML', false, copy.innerHTML);
+    if (notes.length) this.host.flash(notes.join(' '), 6000);
+  }
+
+  /** The charges of one paragraph raised in it (`copy`: what is put back in the box, with it in); false when it has none. */
+  private raiseIn(para: Range, copy: HTMLElement): boolean {
     const nodes: Text[] = [];
     const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) nodes.push(n as Text);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) if (para.intersectsNode(n)) nodes.push(n as Text);
     const at: [Text, number][] = [];
     for (const n of nodes) for (let i = 0; i < n.data.length; i++) at.push([n, i]);
     const text = nodes.map((n) => n.data).join('');
     const up = (i: number) => !!at[i]?.[0].parentElement?.closest('sup');
     const edits = chargeDigitEdits(text, up, 0, text.length, (i) => !!at[i]?.[0].parentElement?.closest('sub'));
-    if (!edits.length) { this.host.flash(chargeNote.text || 'Nothing to change: the selection has no charges to raise (Fe³⁺, SO₄²⁻).', 6000); return; }
+    if (!edits.length) return false;
     // each raised character in a <sup> of its own, from the end so earlier places stay put; any <sub> round it is left
     for (const e of [...edits].sort((x, y) => y.start - x.start)) {
       const [node, i] = at[e.start];
@@ -2299,8 +2323,7 @@ export class SiMode {
         sup.append(rest);
       } else { rest.replaceWith(sup); sup.append(rest); }
     }
-    document.execCommand('insertHTML', false, copy.innerHTML);
-    if (chargeNote.text) this.host.flash(chargeNote.text, 6000);
+    return true;
   }
 
   /** The plain field last typed in, with the keys (null: an SI text box, or the Live Preview, was). Its own selection is where it was. */
@@ -2326,7 +2349,7 @@ export class SiMode {
   /** Text put in a plain field as if typed there (Ctrl+Z takes it back): on one line, unless it holds several. */
   private typeInPlain(field: HTMLInputElement | HTMLTextAreaElement, text: string): void {
     if (field.readOnly || field.disabled) return;
-    document.execCommand('insertText', false, field instanceof HTMLInputElement && text.includes('\n') ? text.split('\n').map((x) => x.trim()).filter((x) => x).join(' ') : text);
+    document.execCommand('insertText', false, field instanceof HTMLInputElement ? onOneLine(text) : text);
   }
 
   /** Type text (a symbol) where the person was typing; false when no SI text box was being typed in. */
@@ -2858,9 +2881,16 @@ export class SiMode {
     return (def?.label ?? key).replace(/ \(private, never printed\)$/, '');
   }
 
+  /** Mentions in the boxes of a page that keeps its own (the title page, a scheme, an X-ray structure) as they are now. */
+  private relabelPages(): void {
+    for (const b of [...(this.front?.boxes ?? []), ...(this.schemePage?.boxes ?? []), ...(this.xrayPage?.boxes ?? [])]) b.relabel();
+  }
+
   private relabel(): void {
     for (const b of this.boxes) b.relabel();
     for (const t of this.tables) t.relabel();
+    for (const f of this.figures) f.relabel();
+    this.relabelPages();
     // the header's ID, name and completion count, in place (the fields being typed in stay as they are)
     this.headPaint?.();
   }
@@ -2896,6 +2926,7 @@ export class SiMode {
       this.kindLabels = byKind;
       this.kindAutoLabels = autoByKind;
       for (const b of this.boxes) { b.relabel(); b.refreshObjects(); }
+      this.relabelPages();
       for (const t of this.tables) { t.relabel(); const k = labelKey('table', t.id); t.setTitle(byKind.get(k) ?? '', autoByKind.get(k) ?? ''); }
       for (const f of this.figures) { f.relabel(); const k = labelKey('figure', f.id); f.setTitle(byKind.get(k) ?? '', autoByKind.get(k) ?? ''); }
     } catch { /* (the kinds' names show instead) */ } finally {
@@ -2984,6 +3015,7 @@ export class SiMode {
     // (a page whose editors save by themselves: a table's or figure's label, the cover, a scheme, an X-ray structure)
     if (this.project && (this.tables.length || this.figures.length || this.front || this.schemePage || this.xrayPage || this.attachPage || this.msPage)) this.kept(this.project).stale = true;
     void this.commitAll(false);
+    this.goingTo = null;
     this.pick = pick;
     this.refresh();
     // (the preview may have folded itself away on this page)
@@ -3255,6 +3287,8 @@ export class SiMode {
     const wasKey = was instanceof HTMLElement && this.page.contains(was) && /^(INPUT|SELECT|TEXTAREA)$/.test(was.tagName) ? [...focusKeys(this.page)].find(([, e]) => e === was)?.[0] ?? '' : '';
     const wasText = was instanceof HTMLInputElement || was instanceof HTMLTextAreaElement ? { value: was.value, from: was.selectionStart, to: was.selectionEnd } : null;
     this.page.replaceChildren(out);
+    // (another page starts at its top)
+    if (key0 !== JSON.stringify(this.pick)) this.page.scrollTop = 0;
     for (const x of out.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) this.drawnAs.set(x, x.value);
     if (wasKey && key0 === JSON.stringify(this.pick)) {
       const back = focusKeys(this.page).get(wasKey);
@@ -3554,7 +3588,7 @@ export class SiMode {
       this.boxes.push(textBox);
       textBox.el.dataset.src = gpSrc(s.id, id);
       // (text that couldn't be read stays locked: typing into the empty box would save over the file)
-      textBox.load(p.readGpText(s, id));
+      void textBox.load(p.readGpText(s, id)).then(() => this.arrive(gpSrc(s.id, id)));
       const sentLab = el('div', 'si-gp-label', 'Compound sentence');
       addInfo(sentLab, 'What each compound made by this procedure prints at the start of its procedure. {GP} is this procedure’s name; {scale}, {yield}, {product} and {purification} come from the compound’s fields; other {placeholders} are typed on the compound.');
       const sentence = new SiRichBox(partText(gp.sentence), { label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.act(() => p.updateGeneralProcedure(id, { sentence: v }), false, undefined, () => sentence) }, false, 'Prepared according to {GP} from {starting material} ({scale}).');
@@ -3672,6 +3706,7 @@ export class SiMode {
       this.boxes.push(box);
       box.el.dataset.src = sectionSrc(s.id);
       t.append(box.el);
+      this.arrive(sectionSrc(s.id));
       // the tables and figures under the text, in its order
       // (one editor for each table or figure, however many times the text names it: two would each save their own copy over the other's)
       let nt = 0, nf = 0;
@@ -5546,15 +5581,30 @@ export class SiMode {
     // (the field is on the SI page: shown again if it was hidden)
     if (this.pageCollapsed) this.setPageCollapsed(false);
     if (s.owner === 'c') this.go({ kind: 'compound', id: s.id });
-    else if (s.owner === 's' || s.owner === 'g') this.go({ kind: 'section', id: s.id.split('/')[0] });
+    else if (s.owner === 's' || s.owner === 'g') {
+      const id = s.id.split('/')[0];
+      // (a general procedure is on its section's General Procedures tab)
+      if (s.owner === 'g' && this.pageTab.get(id) !== 'gps') { this.pageTab.set(id, 'gps'); this.shownKey = ''; }
+      this.go({ kind: 'section', id });
+    }
     else if (s.field === 'settings') { void this.run('project-settings'); return; }
     else this.go({ kind: 'project' });
+    this.goingTo = src;
+    this.arrive(src);
+  }
+
+  /** The field Go To Source is on its way to, until it is on the page (a section's text is, once its file is read). */
+  private goingTo: string | null = null;
+  private arrive(src: string): void {
+    if (this.goingTo !== src) return;
     const row = this.pageElementOf(src);
-    if (!row) return;
+    // (nor can a box be typed in before its text is read)
+    if (!row || row.getAttribute('aria-busy') === 'true') return;
+    this.goingTo = null;
     row.scrollIntoView({ block: 'nearest' });
     row.classList.add('si-linked', 'si-linked-go');
     window.setTimeout(() => row.classList.remove('si-linked-go'), 1200);
-    row.querySelector<HTMLElement>('input, select, [contenteditable="true"]')?.focus({ preventScroll: true });
+    (row.matches('[contenteditable="true"]') ? row : row.querySelector<HTMLElement>('input, select, [contenteditable="true"]'))?.focus({ preventScroll: true });
   }
 
   /** The SI page's element for a source: a field's row (or its part), or a text box. */
@@ -6267,10 +6317,11 @@ export class SiMode {
     this.go({ kind: 'compound', id: c.id });
     if (!key) return;
     requestAnimationFrame(() => {
-      const row = this.page.querySelector<HTMLElement>(`.si-field[data-key="${CSS.escape(key)}"]`);
+      // (the structure is in the page's header, not in a field of its own)
+      const row = this.page.querySelector<HTMLElement>(key === 'structure' ? '.si-cpd-head .si-struct' : `.si-field[data-key="${CSS.escape(key)}"]`);
       if (!row) return;
       scrollToItem(row, 'center');
-      row.querySelector<HTMLElement>('input, select, textarea, [contenteditable="true"], button')?.focus({ preventScroll: true });
+      (row.matches('button') ? row : row.querySelector<HTMLElement>('input, select, textarea, [contenteditable="true"], button'))?.focus({ preventScroll: true });
       row.classList.remove('si-flash');
       void row.offsetWidth;
       row.classList.add('si-flash');
@@ -8161,7 +8212,11 @@ export class SiMode {
         this.go({ kind: 'warnings' });
         return;
       case 'spelling':
-        if (!nextMisspelled(this.page)) this.host.flash(typingPrefs.spelling ? 'No misspelled words on this page.' : 'The spelling check is off (Edit ▸ Typing and Spelling).');
+        // (the words are gone to on the SI page: shown again if it was hidden)
+        if (this.pageCollapsed) this.setPageCollapsed(false);
+        if (typingPrefs.spelling) await spellerReady();
+        if (this.project !== p || nextMisspelled(this.page)) return;
+        this.host.flash(!typingPrefs.spelling ? 'The spelling check is off (Edit ▸ Typing and Spelling).' : siSpellingProblem() || 'No misspelled words on this page.', siSpellingProblem() ? 8000 : undefined);
         return;
       case 'save-snapshot-docx':
         if (this.host.saveSnapshotDocx) await this.host.saveSnapshotDocx(p);

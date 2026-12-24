@@ -36,6 +36,14 @@ export interface SiDictionary {
 const ignored = leftAsWritten;
 let speller: Speller | null = null;
 let asked = false;
+let loadingSpeller: Promise<unknown> = Promise.resolve();
+/** Done once the speller asked for by a box has loaded, or could not be (Home ▸ Spelling waits for it, not to say that there is nothing to correct). */
+export async function spellerReady(): Promise<void> { await loadingSpeller.catch(() => null); }
+/** Why Chemweave can't say whether the page has misspelled words ('' when it can). */
+export function siSpellingProblem(): string {
+  if (!supported()) return 'This window can’t mark misspelled words itself. The system’s own spelling check underlines them as you type.';
+  return !spellerFailed ? '' : 'The spelling word list could not be loaded, so misspelled words were not looked for.';
+}
 /** The speller could not be loaded: the browser's own check stays on for the boxes. */
 let spellerFailed = false;
 let project: SiDictionary | null = null;
@@ -119,6 +127,8 @@ function blocksOf(box: HTMLElement): Block[] {
   const out: Block[] = [];
   let before: Node | null = null, open = false;
   for (const n of kids) {
+    // (a figure's or table's tag is no text of the box: it can't be typed in)
+    if (own(n) && (n as HTMLElement).classList.contains('si-object-line')) { before = n; open = false; continue; }
     if (own(n)) { out.push({ nodes: () => [n], top: () => n }); before = n; open = false; continue; }
     if (open) continue;
     open = true;
@@ -203,7 +213,7 @@ export function checkSpelling(box: HTMLElement, clicked?: { x: number; y: number
     paintSoon();
     if (!asked) {
       asked = true;
-      void loadSpeller().then((got) => {
+      void (loadingSpeller = loadSpeller()).then((got) => {
         speller = got;
         if (!got) { spellerFailed = true; setTimeout(() => { asked = false; }, SPELLER_RETRY_MS); for (const b of document.querySelectorAll<HTMLElement>('.si-rich')) b.spellcheck = typingPrefs.spelling; return; }
         spellerFailed = false;

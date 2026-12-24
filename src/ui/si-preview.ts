@@ -1633,8 +1633,11 @@ export class SiPreview {
   /** The page whose printed number is `label` ("12", "iv"; an "S" before it is left out), from 0; -1 for none. */
   pageIndexOf(label: string): number {
     const pages = this.file?.layout().pages ?? [];
-    const want = label.trim().replace(/^S(?=\d)/i, '').toLowerCase();
+    const asked = label.trim().toLowerCase(), want = asked.replace(/^s(?=\d)/, '');
     if (!want) return -1;
+    // (as printed, with the prefix the project has: ESI-3, Siv; or the number alone)
+    const printed = pages.findIndex((p) => (p.number ?? '').toLowerCase() === asked);
+    if (printed >= 0) return printed;
     const i = pages.findIndex((p) => (p.num ?? (p.n !== undefined ? String(p.n) : '')).toLowerCase() === want);
     if (i >= 0) return i;
     // (pages without printed numbers: counted from the first)

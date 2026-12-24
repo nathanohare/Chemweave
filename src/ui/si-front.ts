@@ -233,7 +233,7 @@ export class SiFrontPage {
     const extra = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v, was) => void this.track(() => p.writeFrontText('cover', v, was).catch((e: unknown) => this.notSaved(extra, e))) }, true, 'Anything else for the cover page (optional)');
     this.boxes.push(extra);
     extra.el.dataset.src = frontSrc('cover');
-    extra.load(p.readFrontText('cover'));
+    void extra.load(p.readFrontText('cover'));
     cover.append(extra.el);
     this.el.append(cover);
 
@@ -320,7 +320,7 @@ export class SiFrontPage {
     const text = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v, was) => void this.track(() => p.writeFrontText('general', v, was).catch((e: unknown) => this.notSaved(text, e))) }, true, 'Materials, instruments and general methods…');
     this.boxes.push(text);
     text.el.dataset.src = frontSrc('general');
-    text.load(p.readFrontText('general'));
+    void text.load(p.readFrontText('general'));
     gi.append(text.el);
     this.el.append(gi);
   }
