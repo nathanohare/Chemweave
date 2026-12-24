@@ -227,7 +227,13 @@ export function recordOutside(s: State, items: Items): { entry: Entry | null; ke
   // (what they changed, and the rows, files and folders that is in)
   const changed = new Set(s.entries.flatMap((e) => e.changes.map((c) => c.key))), touched = new Set([...changed].flatMap((k) => [k, ...holdersOf(view, k)]));
   const isOurs = (d: Deletion): boolean => [...d.of, ...d.with].some((k) => touched.has(k));
-  const stays = draft.deletions.filter(isOurs), back = new Set(stays.flatMap((x) => [...x.of, ...x.with])), isOver = (c: Change): boolean => c.over.some((id) => id !== '');
+  const stays = draft.deletions.filter(isOurs), back = new Set(stays.flatMap((x) => [...x.of, ...x.with]));
+  // (and what a row that stays is known by: a name above it, or the column that says it)
+  for (let n = -1; n < stays.length;) {
+    n = stays.length;
+    for (const d of draft.deletions) if (!stays.includes(d) && d.names?.some((k) => back.has(k))) { stays.push(d); for (const k of [...d.of, ...d.with]) back.add(k); }
+  }
+  const isOver = (c: Change): boolean => c.over.some((id) => id !== '');
   /** Whether it would take out what they changed (a folder moved to the Trash, a file or list that is broken or of another kind now), or can't wait beside it. */
   const isLeft = (c: Change): boolean => (c.after === null && back.has(c.key)) || (touched.has(c.key) && drops(regOf(c.key)!, view.shown(c.key)?.value ?? null, c.after)) || (isOver(c) && FIRST.has(regOf(c.key)!.type));
   if (!stays.length && !draft.changes.some((c) => isOver(c) || isLeft(c))) return { entry: commit(s, me, draft, items), kept: false };
@@ -249,6 +255,8 @@ export function recordOutside(s: State, items: Items): { entry: Entry | null; ke
     changes = changes.filter((c) => !off.has(placeIn(c.key)));
     deletions = deletions.filter((x) => !x.of.some((k) => off.has(placeIn(k))));
   }
+  const out = new Set(changes.flatMap((c) => (c.after === null ? [c.key] : [])));
+  deletions = deletions.map(({ names, ...d }) => { const l = names?.filter((k) => out.has(k)) ?? []; return l.length ? { ...d, names: l } : d; });
   return { entry: changes.length ? addEntry(s, me, { changes, deletions }) : null, kept: true };
 }
 const ownerIn = (key: string): string => regOf(key)!.owner;
@@ -366,8 +374,11 @@ export function readEntry(v: unknown): Entry | null {
   const saw = v.saw as Record<string, number>, own = seqOf(v.id), who = v.who;
   const isSeen = (id: string | null | undefined): boolean => { if (!id) return true; const w = id.slice(0, Math.max(0, id.lastIndexOf('.'))), n = seqOf(id); return w === who ? n < own : Object.hasOwn(saw, w) && n <= saw[w]; };
   if (changes.some((c) => ![...c!.over, c!.undo, c!.origin].every(isSeen))) return null;
+  const out = new Set(changes.flatMap((c) => (c!.after === null ? [c!.key] : [])));
   const isDeletion = (d: unknown): d is Deletion => isObj(d) && areTexts(d.of) && areTexts(d.with) && areTexts(d.ids) && [d.decided, d.waits].every((o) => isOptional(o, (x) => x === true)) && d.of.length > 0 && [...d.of, ...d.with].every((k) => keys.has(k))
-    && !!WHOLES[regOf(d.of[0])!.type] && d.of.every((k) => WHOLES[regOf(k)!.type] === WHOLES[regOf((d.of as string[])[0])!.type]);
+    && !!WHOLES[regOf(d.of[0])!.type] && d.of.every((k) => WHOLES[regOf(k)!.type] === WHOLES[regOf((d.of as string[])[0])!.type])
+    && isOptional(d.about, (l) => { const r = regOf((d.of as string[])[0])!, cell = r.type === 'row' ? regOf(`${r.item}@x/0/0`) : null; return !!cell && areTexts(l) && l.every((t) => isValue(cell, t)); })
+    && isOptional(d.names, (l) => { const of = regOf((d.of as string[])[0])!; return (of.type === 'row' || of.type === 'col') && areTexts(l) && new Set(l).size === l.length && l.every((k) => { const r = regOf(k); return out.has(k) && r?.type === 'row' && r.item === of.item; }); });
   const isExact = (x: unknown): boolean => Array.isArray(x) && isText(x[0]) && isOrNull(x[1]) && isKind(x[2]) && isOrNull(x[3]) && readable(x[2], x[3]) && isPiece(x[0], x[2], [x[3]]);
   if (!isOptional(v.deletions, (l) => Array.isArray(l) && l.every(isDeletion)) || !isOptional(v.exact, (l) => Array.isArray(l) && l.every(isExact)) || !isOptional(v.decisions, (l) => Array.isArray(l) && l.every(isDecision)) || !isOptional(v.restored, isText)) return null;
   // (each thing once)

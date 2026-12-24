@@ -144,7 +144,9 @@ function valueFrom<T extends Arg>(a: T, ofArray: boolean): T { given = ofArray &
 /** The answer IF, IFS, SWITCH or CHOOSE picked: one of an array when what it was picked by was. */
 function picked(a: Arg, ofArray: boolean): Arg {
   if (!ofArray || isMulti(a)) return a;
-  // (a cell stays one, for ROW and SUMIF)
+  // (a cell stays one, written B1 or B1:B1, for ROW and SUMIF)
+  const r = known(given), one = r?.kind === 'range' && !r.broken && r.a.row === r.b?.row && r.a.col === r.b.col;
+  if (one) given = { ...r, kind: 'cell', b: undefined };
   if (oneCell(given)) return { block: [[scalar(a)]], h: 1, w: 1, spilled: true } as Block;
   return valueFrom(scalar(a), true);
 }

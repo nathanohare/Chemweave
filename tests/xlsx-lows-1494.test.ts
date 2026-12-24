@@ -86,7 +86,9 @@ describe('OpenDocument spreadsheets (.ods)', () => {
       const got = open('<table:filter-condition table:field-number="1" table:value="25" table:operator="&lt;" table:data-type="number"/>');
       expect(got.book.sheets[0].filter).toBeNull();
       expect([...got.book.sheets[0].hiddenRows.keys()]).toEqual([2, 3]);
-      expect(got.warnings.join(' ')).toMatch(/2 rows hidden by a filter stay hidden.*SUBTOTAL/);
+      expect(got.warnings.join(' ')).toMatch(/2 rows hidden by a filter stay hidden/);
+      // (as the program that saved the file has it, 10)
+      expect(sum(got)).toBe(10);
     });
   });
   it('reads the old statistics functions stored with LEGACY.', () => {

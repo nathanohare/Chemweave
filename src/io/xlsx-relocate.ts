@@ -278,6 +278,10 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
     more(grid.cols, shown.innerCols, true, true);
     more(grid.rows, shown.innerRows, false, true);
   }
+  // (the blocks Advanced Filter copied to, and the ends of the runs of rows one hid)
+  more(grid.cols, (ms.extracts ?? []).flatMap((x) => [x.c1, x.c2]), true, false);
+  more(grid.rows, (ms.extracts ?? []).flatMap((x) => [x.r1, x.r2]), false, false);
+  more(grid.rows, (ms.leftOut ?? []).flat(), false, false);
   if (!grid.cols.length && !grid.rows.length) return null;
   return cross.length ? { ...grid, cross: cross.sort((a, b) => a - b) } : grid;
 }
