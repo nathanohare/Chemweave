@@ -563,7 +563,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
   // (whether the shift at a place is a carbon's, by the last heading before it, the report's own nucleus where it has none: the headings
   // later in the list are passed in step with it)
   // (plainDigits: "¹³C NMR" too; it changes no place)
-  const later = [...plainDigits(data).matchAll(HEADING)], whole = plainHeading(plainDigits(text)), headings = [...whole.matchAll(HEADING)];
+  const later = [...plainDigits(data).matchAll(HEADING)], whole = plainHeading(plainDigits(text.replace(/\[[^\]]{0,1000}\]/g, ' '))), headings = [...whole.matchAll(HEADING)];
   const first = headings[0]?.index < 400 ? headings[0] : undefined;
   let next = 0, ofCarbon = isCarbon(first ? first[1] : plainDigits(nucleus));
   // (a list with a δ, or that stands right after its heading, has started: each nucleus's own, never by the δ of another's)
@@ -588,9 +588,9 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     for (; next < later.length && later[next].index < m.index; next++) { ofCarbon = isCarbon(later[next][1]); started = nextBegun(later[next][1]); before = out.length; }
     // (a C glued to a number is a carbon's label only on a shift, "25.0C", "171C": not "2C", "13C" or "at 25.0C")
     const glued = /\s$/.test(m[0]) ? '' : data[mEnd];
-    if (glued === 'C' && (!ofCarbon || !gluedCarbon(data, m.index, m[1]))) continue;
+    if (glued === 'C' && (!ofCarbon || !gluedCarbon(data, m.index, mEnd, m[1]))) continue;
     // (and "ppm" glued to one is a shift's only in the list, not in the words after it, "referenced to TMS at 0ppm")
-    if (glued === 'p' && !/(?:^|[,;:)]|\d)\s{0,3}$/.test(data.slice(Math.max(0, m.index - 8), m.index))) continue;
+    if (glued === 'p' && !/(?:^|[,;:)]|\d|(?:^|[^A-Za-z])and|&|(?:^|[,;])\s{0,3}(?:C|H|Ar|OMe|Me|Ph)[A-Za-z\d=]{0,5})\s{0,3}$/.test(data.slice(Math.max(0, m.index - 14), m.index))) continue;
     // (nor are the locants of a name in the list, "21.0, 1,2,3-trichlorobenzene", as Check NMR Data reads it)
     const locants = locantsEnd(data, m.index);
     if (locants >= 0) { pos = lastEnd = locants; continue; }

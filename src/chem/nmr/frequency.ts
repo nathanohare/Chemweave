@@ -906,7 +906,7 @@ export function listAfterHeading(text: string): boolean {
 /** What goes on after the first of two temperatures, "25 or 50 C". */
 const SECOND_TEMPERATURE = /^\s{0,3}(?:and|or|to)\s{0,3}[-−]?\d{1,3}(?:\.\d{1,2})?(?=\s{0,3}C)/;
 /** Whether a word before a number or a range, "at 25–50 C", names a temperature, with a bare C after it. */
-const isTemperature = (text: string, start: number, end: number): boolean => BARE_C_ANY.test(text.slice(end, end + 32).replace(SECOND_TEMPERATURE, '')) && NAMES_TEMPERATURE.test(text.slice(Math.max(0, start - 60), start));
+const isTemperature = (text: string, start: number, end: number): boolean => BARE_C_ANY.test(text.slice(end, end + 32).replace(SECOND_TEMPERATURE, ' ')) && NAMES_TEMPERATURE.test(text.slice(Math.max(0, start - 60), start));
 /** Whether a number of a list that has started is a carbon's shift by the bare C after it (isCarbonCondition). */
 export function labeledCarbon(text: string, start: number, end: number): boolean {
   const c = BARE_C_ANY.exec(text.slice(end, end + 20));
@@ -916,8 +916,10 @@ export function labeledCarbon(text: string, start: number, end: number): boolean
   return !RANGE_BEFORE.test(before.slice(-8)) && !NAMES_TEMPERATURE.test(before.slice(-60)) && !IN_BRACKET.test(before);
 }
 /** Whether a number with a C glued to it, "25.0C", "171C", is a carbon's shift: one with decimals or over 100, as "2C" and "25C" may be a count, a
- *  temperature or a mass number; and none after a word that names a temperature. */
-export const gluedCarbon = (text: string, start: number, n: string): boolean => (n.includes('.') || Number(n) > 100) && !NAMES_TEMPERATURE.test(text.slice(Math.max(0, start - 60), start));
+ *  temperature or a mass number; and none under -50, after a word that names a temperature, in a range of them or before a heading's colon, as
+ *  labeledCarbon has it. `end`: where the C stands. */
+export const gluedCarbon = (text: string, start: number, end: number, n: string): boolean => (n.includes('.') || Number(n) > 100) && !(Number(n.replace('−', '-')) < -50)
+  && !RANGE_AFTER.test(text.slice(end + 1, end + 11)) && !RANGE_BEFORE.test(text.slice(Math.max(0, start - 8), start)) && !NAMES_TEMPERATURE.test(text.slice(Math.max(0, start - 60), start));
 /** A count of carbons written with no bracket, "2C", "2CH", "2xC", "2 × CH2": [1] the count; "2 C", with only a space, is one
  *  only where `spaced` says so (it may be a temperature). */
 const CARBON_COUNT = /^(\d{1,3})(\s{0,2}[x×]\s{0,2}|\s{0,2})C(?:q|H[23]?)?(?![A-Za-z\d=≡(-])/;

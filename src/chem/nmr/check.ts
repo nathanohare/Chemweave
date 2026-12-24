@@ -427,7 +427,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // 128.4; 16 scans", "…, 25 °C", "(101 MHz, CDCl3), 25.0 °C" after the shifts; isCarbonCondition, as the SI Project reads
       // them; outside review of PR #1282)
       // (nor "at 25.0C", with the C glued to it: gluedCarbon)
-      if (!m[3] && m[1].includes('.') && body[m.index + m[0].length] === 'C' && !gluedCarbon(body, m.index, m[1])) { run = false; continue; }
+      if (!m[3] && m[1].includes('.') && body[m.index + m[0].length] === 'C' && !gluedCarbon(body, m.index, m.index + m[0].length, m[1])) { run = false; continue; }
       if (temperatureTwice(body, m.index, m.index + m[1].length) || (!m[3] && isCarbonCondition(body, m.index, m.index + m[0].length, started || out.peaks.length > 0))) { run = false; continue; }
       // (any other word that starts with a whole number, "3F", is no shift either, and the run goes on past it; but one with a
       // multiplicity's letter, its unit or, above 100, a bare C is, "171, 162d, 115", "14ppm", "171C")
