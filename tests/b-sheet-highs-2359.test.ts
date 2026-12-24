@@ -199,8 +199,8 @@ describe('Edit Group Location & Data for sparklines far apart', () => {
   });
 });
 
-describe('typed cells with Wrap Text, and AutoFit Column Width, in very large columns', () => {
-  type View = { textWidth: (t: string, f: string) => number; startAutoDrag: (s: Sheet, col: number) => void; autoDrag: unknown; fittedWidth: (s: Sheet, col: number) => number };
+describe('typed cells with Wrap Text, and Fit Width to Contents, in very large columns', () => {
+  type View = { textWidth: (t: string, f: string) => number; startAutoDrag: (s: Sheet, col: number) => void; autoDrag: unknown; chemLook: () => unknown; fittedWidth: (s: Sheet, col: number) => number };
   const N = 21000;
   /** Column A filled with typed texts, a long one far down. */
   function typed(): { r: Rig; s: Sheet; view: View } {
@@ -231,7 +231,7 @@ describe('typed cells with Wrap Text, and AutoFit Column Width, in very large co
     expect(heights(r, s).get(20500) ?? 0).toBeLessThan(h.get(20500)!);
   });
 
-  it('AutoFit Column Width measures only the widest', () => {
+  it('Fit Width to Contents measures only the widest', () => {
     const { s, view } = typed();
     const measured = vi.spyOn(view, 'textWidth');
     const w = view.fittedWidth(s, 0);
@@ -239,7 +239,7 @@ describe('typed cells with Wrap Text, and AutoFit Column Width, in very large co
     expect(measured.mock.calls.length).toBeLessThan(5000);
   });
 
-  it('AutoFit Column Width finds a text that is wider than many formulas', () => {
+  it('Fit Width to Contents finds a text that is wider than many formulas', () => {
     const { r, s, view } = typed();
     // (subscripts are measured at their smaller size)
     vi.spyOn(view, 'textWidth').mockImplementation((t, f) => t.length * 0.4 * Number(/([\d.]+)px/.exec(f)![1]));
@@ -249,6 +249,15 @@ describe('typed cells with Wrap Text, and AutoFit Column Width, in very large co
     expect(w).toBe(view.fittedWidth(s, 0));
   });
 
+  it('Fit Width to Contents reads only the widest of very many different formulas', () => {
+    const { r, s, view } = typed();
+    r.wb.edit('formulas', () => { for (let row = 0; row < N; row++) s.setInput(row, 0, `C${10000 + row}H${20000 + row}`); });
+    const look = vi.spyOn(view, 'chemLook');
+    const wide = view.fittedWidth(s, 0);
+    expect(look.mock.calls.length).toBeLessThan(11000);
+    r.wb.edit('one', () => { for (let row = 1; row < N; row++) s.setInput(row, 0, ''); });
+    expect(wide).toBeGreaterThanOrEqual(view.fittedWidth(s, 0));
+  });
   it('dragging a border goes through the cells of its column only', () => {
     const { s, view } = typed();
     view.startAutoDrag(s, 1);

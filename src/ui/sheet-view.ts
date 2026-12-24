@@ -263,7 +263,7 @@ function linesUpTo(most: number, text: string, width: number, sum: (t: string) =
   } else if (widthOf(text) <= width && !/[\r\n]/.test(text)) return 1;
   return wrapWords(text, width, widthOf, true).length;
 }
-/** How many of a large column's texts AutoFit Column Width measures whole: the widest by their letters. */
+/** How many of a large column's texts Fit Width to Contents measures whole: the widest by their letters. */
 const WIDEST_MEASURED = 1000;
 /** Whether a number in this format stays on one line in a cell with Wrap Text on: all but a date, which wraps between its words, and a format with a line break. */
 const oneLineNumber = (numFmt: string | undefined): boolean => !numFmt || (!/[\r\n]/.test(numFmt) && !dateKind(numFmt));
@@ -4677,19 +4677,21 @@ export class SheetView {
     // too many to measure them all: from the widest down, by the sum of their letters' widths, until the rest can't be wider
     const lookOf = this.looks(), standard: CellStyle = {};
     const sums = Float64Array.from(rows, (x) => { const r = x < 0 ? -1 - x : x, style = s.styleAt(r, index); return widest(r, style, (t) => lookOf(style ?? standard).sum(t.slice(0, 2000))); });
-    let plain = 0;
-    const formulas = new Set<string>();
+    const known = new Set<string>();
+    let plain = 0, formulas = 0;
     for (const i of Uint32Array.from(rows, (_, i) => i).sort((a, b) => sums[b] - sums[a])) {
       // (two pixels: pairs of letters can be set further apart than their widths say)
-      if (sums[i] + 2 <= w || plain >= WIDEST_MEASURED) break;
-      const [style, look] = looks(rows[i]);
-      // (a formula is narrower with its numbers lowered than as plain text: many can come before the widest text)
-      if (look?.chem && rows[i] >= 0) {
-        const known = `${this.font(style, 1)}|${s.shownText(rows[i], index)}`;
-        if (formulas.has(known) || formulas.size >= 10 * WIDEST_MEASURED) continue;
-        formulas.add(known);
-        measure(rows[i], style, look);
-      } else { plain++; measure(rows[i], style, look); }
+      if (sums[i] + 2 <= w) break;
+      const x = rows[i], r = x < 0 ? -1 - x : x, own = s.styleAt(r, index);
+      const text = runs.has(x) ? null : `${x < 0}|${this.font(own, 1)}|${own?.chem}|${s.shownText(r, index)}`;
+      if (text !== null && known.has(text)) continue;
+      // (a formula is narrower with its numbers lowered than as plain text, so many can come before the widest text: after
+      // this many the column is as wide as the next one's letters, which none of the rest is wider than)
+      if (plain >= WIDEST_MEASURED || formulas >= 10 * WIDEST_MEASURED) return sums[i] + 2;
+      if (text !== null) known.add(text);
+      const [style, look] = looks(x);
+      if (look?.chem && x >= 0) formulas++; else plain++;
+      measure(x, style, look);
     }
     return w;
   }
