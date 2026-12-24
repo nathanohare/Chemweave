@@ -3,7 +3,7 @@
 
 import { pushAll } from '../../io/min-max';
 import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
-import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, newState, NO_ID, replyIds, seqOf, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
+import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, newState, NO_ID, replaces, replyIds, seqOf, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
 import { compoundAnchor, parseAnchor } from '../flag-threads';
 import { isByPlace } from '../ids';
 import { parsePyJson } from '../pyjson';
@@ -36,6 +36,8 @@ export function holdersOf(view: View, key: string): Set<string> {
 }
 /** The versions nobody replaced, also the ones that count for nothing now. */
 const FLAGS_FILE = ':chemweave-flags.json';
+/** The project's comments file and what every one of them has. */
+const COMMENTS: ReadonlySet<string> = new Set(['@file', '#', '#/version', '#/threads', '#/notes'].map((x) => FLAGS_FILE + x));
 function loose(s: State, key: string): Ver[] {
   const out: Ver[] = [], all = s.versions(key), gone = new Set<Ver>();
   for (let i = all.length - 1; i >= 0; i--) {
@@ -506,6 +508,8 @@ export function decisionOn(s: State, c: Conflict, choice: 'accept' | 'reject', n
     if (goes || state === 'open' || !there) {
       for (const p of puts) {
         const [key, entry] = p, l = loose(s, key).filter((v) => (goes && !isBlobbed(v)) || (isContainer(key) && !isBlobbed(v)) || v.value === null || named.has(v) || (decided(v) && (state !== 'open' || all.isTakenBack(v))));
+        // (also what a decision about another of these was made over, which was taken back)
+        if (isContainer(key)) for (const v of named) if (v.key === key && !l.includes(v) && !all.isTakenBack(v) && !s.versions(key).some((x) => !x.undo && !all.isTakenBack(x) && replaces(x, v))) l.push(v);
         if (state !== 'open' && !isContainer(key) && !l.some(decided)) continue;
         if (!isContainer(key) && l.length === 1 && l[0].value === valueOf(p) && all.shown(key) === l[0]) continue;
         // (a file that stays: that it was taken out is taken back, so that all there was of it is there again)
@@ -540,7 +544,8 @@ function isMadeOf(s: State, key: string, v: Ver): boolean {
  */
 export function undoing(s: State, who: string, e: Entry, which: readonly Change[] = e.changes): Draft & { stuck: string[] } {
   const view = s.view(who), w = new Writer(s, view), stuck = new Set<string>();
-  const all = which.flatMap((c) => { const v = s.version(c.key, e.id); return v ? [v] : []; });
+  // (the project's comments file stays, empty, with the save that first made it taken back: others may have written in it since, and nobody would know that their comments go with it)
+  const all = which.flatMap((c) => { const v = s.version(c.key, e.id); return v && !(COMMENTS.has(c.key) && v.value !== null && !v.undo && !v.over.some((x) => x.value !== null)) ? [v] : []; });
   const holders = all.filter((v) => !v.undo && (v.reg.type === 'in' || v.reg.type === 'file'));
   // (a folder that is put back once more is written over the first time, which was taken back: what was there before is what that was written over)
   const before = (v: Ver): Ver | undefined => { let o: Ver | undefined = v.over[0]; if (v.reg.type === 'in') while (o && view.isTakenBack(o)) o = o.over[0]; return o; };
@@ -645,6 +650,8 @@ function mainThread(thread: string): string | null { const at = parseAnchor(path
 function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
   const { s, view } = w;
   const onThread = (k: string): string | null => threadOn(k) ?? (k.startsWith(THREADS) ? THREADS + k.slice(THREADS.length).split(/[/@]/)[0] : null);
+  /** The threads of their own that this moved an older comment of a field to. */
+  const movedBy = (main: string): string[] => e.changes.flatMap((c) => (c.key.startsWith(THREADS) && c.key.endsWith('@resolved') && mainThread(onThread(c.key)!) === main && s.version(c.key, e.id)?.value ? [onThread(c.key)!] : []));
   // bounded: each round holds back a comment that is in the changes, or ends
   for (;;) {
     const about = new Map<string, string[]>();
@@ -661,14 +668,17 @@ function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
       if (open[1] !== null && done[1] !== null) return open[0] === null || done[0] === null;
       // (an older resolved comment of the field, which this moved to a thread of its own, and which doesn't come back to the field's)
       const main = mainThread(t);
-      if (main && s.version(main, e.id) && s.version(at, e.id)?.value && done[0] !== null && done[1] === null && resolvedIn(after, main) !== done[0]) return true;
+      if (main && (s.version(main, e.id) ?? s.version(`${main}@resolved`, e.id)) && s.version(at, e.id)?.value && done[0] !== null && done[1] === null && resolvedIn(after, main) !== done[0]) return true;
+      // (and one that was answered, changed or deleted there since doesn't come back as it was)
+      if (movedBy(t).some((u) => !isThere(view, u) || isThere(after, u))) return true;
       if (!isThere(after, t)) {
         // (resolved in a thread that isn't there, or in the field again without the thread that was deleted since)
         if (!isThere(view, t) && after.form(FLAGS_FILE) !== null && after.val(at) !== null && w.changes.has(at)) return true;
         return open[0] === null && done[0] === null && open[1] !== null && !w.changes.has(t) && s.versions(t).some((v) => v.value !== null && (!v.entry || v.entry === e || hasSeen(e, v.entry)));
       }
       const had = open[0] ?? done[0], has = open[1] ?? done[1], isMoved = (open[1] === null) !== (open[0] === null);
-      const replies = (s.file(fileKeyOf(t))?.parts.get(t)?.reply ?? []).filter((k) => after.val(k) !== null);
+      // (an answer that is again what it was before this save goes with the comment there was then)
+      const replies = (s.file(fileKeyOf(t))?.parts.get(t)?.reply ?? []).filter((k) => after.val(k) !== null && !(w.changes.has(k) && s.version(k, e.id)?.over.length));
       if (!isThere(view, t)) return has === null && replies.length > 0;
       return had !== null && (has === null || (isMoved && has !== had)) && replies.some((k) => view.val(k) !== null);
     };
