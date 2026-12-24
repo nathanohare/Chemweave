@@ -27,6 +27,7 @@ import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity
 import { keyForWindowOver } from './window-drop';
 import { conformerEnergyUnit, fromKcal } from '../energy-unit';
 import { onAnalysisPrefs } from '../chem/analysis-prefs';
+import { wheelFactor } from '../editor/input-prefs';
 
 /** A metal of groups 3 to 12, whose complexes can be cis and trans (not a sodium or tin atom's). */
 const COMPLEX_METAL = (z: number): boolean => (z >= 21 && z <= 30) || (z >= 39 && z <= 48) || (z >= 57 && z <= 80) || (z >= 89 && z <= 112);
@@ -483,7 +484,7 @@ export class Viewer3d {
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
-      this.zoom = Math.max(0.2, Math.min(8, this.zoom * Math.exp(-e.deltaY * 0.0015)));
+      this.zoom = Math.max(0.2, Math.min(8, this.zoom * wheelFactor(e)));
       this.draw();
     }, { passive: false });
     c.addEventListener('dblclick', () => { this.reset(); this.draw(); });

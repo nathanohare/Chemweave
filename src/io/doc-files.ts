@@ -3,7 +3,7 @@
 // contents or, failing that, its name.
 
 import type { DocText } from '../document/document';
-import { relinkMoved } from '../document/revisions';
+import { relinkMoved, saysEndsDeleted } from '../document/revisions';
 // Word's reader and writer load the first time a document is opened or saved
 import type { DocxDeps } from './docx-write';
 import type { DocxReadDeps } from './docx-read';
@@ -21,7 +21,7 @@ const extOf = (name: string) => /\.([^.\\/]+)$/.exec(name)?.[1]?.toLowerCase() ?
 export async function readDocumentFile(bytes: Uint8Array, name: string, deps: DocxReadDeps = {}): Promise<{ doc: DocText; warnings: string[] }> {
   const got = await readAnyKind(bytes, name, deps);
   // (text moved or copied with Track Changes on is known as such again)
-  return { ...got, doc: relinkMoved(got.doc, !isRtf(bytes)) };
+  return { ...got, doc: relinkMoved(got.doc, !isRtf(bytes) || saysEndsDeleted(got.doc)) };
 }
 
 async function readAnyKind(bytes: Uint8Array, name: string, deps: DocxReadDeps): Promise<{ doc: DocText; warnings: string[] }> {

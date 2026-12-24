@@ -47,8 +47,8 @@ export interface Change {
   /** A structure: the versions of the data it was drawn with; data: the structure's. */
   on?: string[];
 }
-/** Things deleted together: `of` (one change each), with what went along (`with`). `ids`: the folders that were in them. `decided`: knowing what others changed in them; `waits`: what they deleted before, and that waits for a decision (it still does). */
-export interface Deletion { of: string[]; with: string[]; ids: string[]; decided?: true; waits?: true }
+/** Things deleted together: `of` (one change each), with what went along (`with`). `ids`: the folders that were in them. `decided`: knowing what others changed in them; `waits`: what they deleted before, and that waits for a decision (it still does); `about`: what a row was read as being about besides what it says itself now (cells as texts: a name above it, or in a column that went too), to be said when it waits; `names`: rows that went with it and are known by it (a name written once above them, or the column that says their names): it stays as long as what someone else typed in one does. */
+export interface Deletion { of: string[]; with: string[]; ids: string[]; decided?: true; waits?: true; about?: string[]; names?: string[] }
 export type Put = [key: string, entry: string | null, text?: string | null];
 export interface Decision { conflict: string; choice: 'accept' | 'reject'; note?: string; was: Omit<Conflict, 'state' | 'decisions'> }
 export interface Entry {
@@ -478,7 +478,7 @@ export class State {
       const { reg } = v, f = this.file(reg.file)!, p = f.parts.get(reg.item) ?? {};
       if (g.kind === 'row') {
         look(v.key, (x) => x.value !== null);
-        for (const k of this.#cellsOf(p.cell ?? [], reg)) look(k, (x) => !isBlank(x.value));
+        for (const r of [reg, ...(g.d.names ?? []).flatMap((k) => regOf(k) ?? [])]) for (const k of this.#cellsOf(p.cell ?? [], r)) look(k, (x) => !isBlank(x.value));
       } else {
         look(v.key, (x) => x.value !== null);
         // (a thread that goes as its comment is put back in the field, which was flagged again)
@@ -1042,8 +1042,8 @@ function conflictsOf(s: State): Conflict[] {
       const c = { id: `${g.entry.id}|${d.key}|deleted`, kind: 'part' as const, key: d.reg.item, part: d.reg.part };
       // (everyone who changed it has their own)
       const theirs = new Map(g.touches.map((v) => [v.entry!.who, v]));
-      if (wins) for (const [who, v] of theirs) { if (g.letGo.has(who)) continue; const text = lineText(s.view(who), d.reg, g.touches.filter((t) => t.entry!.who === who)); push({ ...c, id: `${g.entry.id}+${who}|${d.key}|deleted`, ...origin(v), base: text, other: text, accept: [stay], reject: [put(d)] }, v.ord); }
-      else push({ ...c, ...origin(d), base: lineText(all, d.reg, g.touches), other: null, accept: [put(d)], reject: [stay] }, g.ord);
+      if (wins) for (const [who, v] of theirs) { if (g.letGo.has(who)) continue; const text = lineText(s.view(who), d.reg, g.touches.filter((t) => t.entry!.who === who), g.d.about); push({ ...c, id: `${g.entry.id}+${who}|${d.key}|deleted`, ...origin(v), base: text, other: text, accept: [stay], reject: [put(d)] }, v.ord); }
+      else push({ ...c, ...origin(d), base: lineText(all, d.reg, g.touches, g.d.about), other: null, accept: [put(d)], reject: [stay] }, g.ord);
       continue;
     }
     const mine = s.view(g.entry.who);
@@ -1113,15 +1113,16 @@ function commentText(s: State, view: View, key: string): string | null {
   return JSON.stringify([...new Map(l.filter((x) => x !== null).map((x) => [JSON.stringify(x), x])).values()]);
 }
 /** A row's or column's cells as text, with what waits in one of them. */
-function lineText(view: View, r: Reg, typed: readonly Ver[] = []): string {
+function lineText(view: View, r: Reg, typed: readonly Ver[] = [], about: readonly string[] = []): string {
   const g = view.grid(r.item), i = (r.type === 'row' ? g.rows : g.cols).findIndex((k) => regOf(k)!.part === r.part);
   // (`typed`: also what they typed where they deleted the other way since, which is there for others while that waits)
   const more = typed.filter((v) => v.reg.type === 'cell' && view.val(v.key) === v.value && !(r.type === 'row' ? g.cols.includes(`${r.item}@c/${v.reg.col}`) : g.rows.includes(`${r.item}@r/${v.reg.part}`))).map((v) => v.value!);
   const others = (key: string): string[] => view.heads(key).filter((v) => !isBlank(v.value) && v.value !== view.val(key)).map((v) => v.value!);
   const waits = (r.type === 'row' ? g.cols : g.rows).flatMap((k) => { const at = regOf(k)!.part!; return others(r.type === 'row' ? `${r.item}@x/${r.part}/${at}` : `${r.item}@x/${at}/${r.part}`); });
-  if (i >= 0) return JSON.stringify(listFrom([...(r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i])), ...more, ...waits].filter((x) => x !== '-')));
+  const own = i < 0 ? [] : r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i]);
+  if (i >= 0) return JSON.stringify(listFrom([...about, ...own, ...more, ...waits].filter((x) => x !== '-')));
   const p = view.s.file(r.file)?.parts.get(r.item)?.cell ?? [];
-  return JSON.stringify(listFrom(p.filter((k) => { const c = regOf(k)!; return (r.type === 'row' ? c.part : c.col) === r.part; }).flatMap((k) => { const v = view.val(k); return [...(v === null || v === '-' ? [] : [v]), ...others(k)]; })));
+  return JSON.stringify(listFrom([...about, ...p.filter((k) => { const c = regOf(k)!; return (r.type === 'row' ? c.part : c.col) === r.part; }).flatMap((k) => { const v = view.val(k); return [...(v === null || v === '-' ? [] : [v]), ...others(k)]; })]));
 }
 /** What lists and texts call something that was deleted: a folder's ID, or a file's name without its ending. */
 function namesOf(v: Ver): string[] {
