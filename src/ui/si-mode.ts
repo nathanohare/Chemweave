@@ -2427,7 +2427,7 @@ export class SiMode {
     if (live && !this.review) {
       const { SiReview } = await import('./si-review');
       this.review ??= new SiReview({
-        idOf: (at, id) => (at.compounds.some((c) => c.id === id) ? displayId(at === this.project && this.report ? this.report : at.idReport(), id) : null),
+        idOf: (at, id) => (at === this.project && this.report ? this.report : at.idReport()).ids.get(id) || null,
         orderOf: (at, owner) => this.placesOf(at).get(owner) ?? -1,
         go: (owner, what) => this.goToOwner(owner, what),
         pictureOf: (mol) => this.host.pictureOf(mol),

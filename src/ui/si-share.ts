@@ -58,7 +58,7 @@ export function saveSharedTo(live: LiveProject, path: string, call: Call): Promi
 export function wordsOf(got: Got, name: string): { came: string; lasting: string[] } {
   const by = [...new Set(got.brought.map((e) => e.by || 'Someone'))], last = by.pop();
   return {
-    came: last && got.isChanged ? `${by.length ? `${by.join(', ')} and ${last}` : last} changed ${name}. The changes are in the project now.` : '',
+    came: last && got.isChanged ? `${by.length ? `${by.join(', ')} and ${last}` : last} changed ${name}. The changes are in the project now, and listed in Review ▸ Reviewing Pane.` : '',
     lasting: [...got.problems.flatMap((p) => problemText(p, name) ?? []), ...(got.missing.length ? [`The new version of ${got.missing.slice(0, 3).join(', ')}${got.missing.length > 3 ? ` and ${got.missing.length - 3} more` : ''} has not arrived, so the one from before is kept.`] : [])],
   };
 }

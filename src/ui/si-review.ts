@@ -21,7 +21,7 @@ type Open = ConflictCard | UpdateCard;
 
 /** What the page does for a review. */
 export interface ReviewHost {
-  /** What a compound's ID prints as; null when it isn't in the project. */
+  /** What a compound's ID prints as; null when it has none, or isn't in the project. */
   idOf(p: SiProject, compound: string): string | null;
   /** The pages of the project in their order, by what they are of ('' for the project's own), and whether there is one. */
   orderOf(p: SiProject, owner: string): number;
@@ -85,7 +85,7 @@ const read = (k: string): string | null => { try { return localStorage.getItem(k
 const write = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* (not kept) */ } };
 
 export class SiReview {
-  readonly el = el('aside', 'si-review');
+  readonly el = el('div', 'si-review');
   private readonly of = new WeakMap<SiProject, Shared>();
   private now: Shared | null = null;
   private display: Display = DISPLAYS.find((d) => d === read('si.reviewDisplay')) ?? 'all';
@@ -94,6 +94,7 @@ export class SiReview {
   private painted: unknown[] = [];
 
   constructor(private readonly host: ReviewHost, private readonly pane: HTMLElement, private readonly ribbon: HTMLElement) {
+    this.el.setAttribute('role', 'complementary');
     this.el.setAttribute('aria-label', 'Reviewing Pane');
     this.el.hidden = true;
     pane.append(this.el);
@@ -373,7 +374,7 @@ export class SiReview {
     }
     const put = (tag: 'del' | 'ins', v: Said | null): Node[] => { if (!v) return []; if (v.isNote) return [this.said(s, v)]; const x = el(tag); x.append(this.said(s, v)); return [x]; };
     const l = beside ? [] : put('del', old), r = put('ins', now);
-    return l.length && r.length ? [...l, document.createTextNode(' '), ...r] : [...l, ...r];
+    return l.length && r.length ? [...l, document.createTextNode(' → '), ...r] : [...l, ...r];
   }
 
   /** A value: a structure drawn, a text with its subscripts, or what is said of it. */
@@ -424,7 +425,7 @@ export class SiReview {
       if (!isOwn) said.append(el('b', '', c.owner === owner ? c.what : `${c.name} ▸ ${c.what}`), ' ');
       const [x] = c.type === 'update' ? c.parts : [];
       if (c.type === 'conflict') said.append(...(c.kind === 'check' ? [this.said(s, c.here)] : this.compared(s, c.here, c.other, true)));
-      else if (isOwn && c.parts.length === 1 && x.old && x.now) { const old = x.old.isNote || x.old.files ? this.said(s, x.old) : el('del'); if (!old.childNodes.length) old.append(this.said(s, x.old)); said.append('was ', old); } else said.append(...this.changes(s, c));
+      else if (isOwn && c.parts.length === 1 && x.old && x.now) { const old = x.old.isNote || x.old.files ? this.said(s, x.old) : el('del'); if (!old.childNodes.length) old.append(this.said(s, x.old)); if (x.old.isNote) old.textContent = x.old.text.charAt(0).toLowerCase() + x.old.text.slice(1); said.append('was ', old); } else said.append(...this.changes(s, c));
       for (const r of c.remarks) said.append(remark(r));
       m.append(el('span', 'si-review-who', c.by || 'You'), said, this.buttons(s, c, isFixed, false));
       m.addEventListener('focusin', () => { s.current = c.id; });
