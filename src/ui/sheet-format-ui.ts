@@ -632,7 +632,9 @@ export class SheetFormatting {
       { name: 'header', label: 'My table has headers', type: 'checkbox', value: 'true' },
     ]);
     if (!got) return;
-    const range = typedRange(got.range);
+    const typed = typedRange(got.range);
+    // (whole rows: as far as the columns in use, not a header in all 16,384; Excel's tables take them all)
+    const wide = typed && typed.c1 === 0 && typed.c2 === MAX_COLS - 1, range = wide ? { ...typed, c2: Math.max(0, s.clipToValues(typed)?.c2 ?? 0) } : typed;
     if (!range) { this.host.flash('The cells don\'t read as a range (like A1:D20).'); return; }
     if (s.tables.some((t) => rangesOverlap(t.range, range))) { this.host.flash('Those cells overlap a table already.'); return; }
     const header = got.header === 'true';
