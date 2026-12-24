@@ -15,3 +15,7 @@ Fixed: Canvas: a wedge or a dative bond drawn over a bond starts at the atom it 
 Fixed: Canvas: a benzene ring drawn on a nitrogen bonded to a metal keeps its three double bonds.
 Fixed: Canvas: a very long chain no longer makes the app stop responding, and long labels are read faster.
 Fixed: Canvas: a whole molecule typed on a bond, such as Ph3P, Me2SO or Me2CO, is flagged instead of gaining a hydrogen.
+Fixed: Canvas: phosphites and hydrogen sulfites such as Na2HPO3, NaH2PO3 and NaSO3H are read as their ions.
+Fixed: Canvas: phosphinates such as H2PO2, Me2PO2 and (EtO)2PO2 are joined by an oxygen, not read as peroxides.
+Fixed: Canvas: SMe2, SPh2, Ph3PS and the like on a carbon are flagged instead of gaining a hydrogen.
+Fixed: Canvas: an N-heterocyclic carbene drawn on aluminum, gallium or indium is saved to MOL and SDF files that other programs can open.

@@ -864,7 +864,9 @@ function probeBlocks(table: Ctab, groups: readonly [number, string][]): { all: s
     out.push(build(() => ({ e, heavy: false })));
     out.push(build(() => ({ e, heavy: true })));
   }
-  for (const e of own) for (const f of own) {
+  // (a halogen has no place for another atom; and no more pairs than a large structure can be asked about in a moment)
+  const pairs = own.filter((e) => (PROBE_VALENCE[e] ?? 0) > 1).flatMap((e) => own.map((f): [string, string] => [e, f])).slice(0, 48);
+  for (const [e, f] of pairs) {
     out.push(build(() => ({ e, heavy: true, with: f })));
     if (e === 'C') out.push(build(() => ({ e, heavy: true, with: f, one: true })));
   }
