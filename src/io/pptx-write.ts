@@ -49,7 +49,7 @@ import { oleIds, olePrint, picturePrint, svgWithDrawing, type KeptOle, type Kept
 import { facesToEmbed, toEot, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { srcTurn, uprightPicture } from '../render/upright';
-import { asPictureFile, brokenBitmap, picturePart, PICTURE_EXT } from './picture-parts';
+import { asPictureFile, brokenBitmap, canonicalPicture, picturePart, PICTURE_EXT } from './picture-parts';
 import { fillShade, patternClear, patternInk, radialSpan, shadeStops, shadowLook, lineClear } from '../render/fills';
 import { FADE, SHADE, tint } from '../colours';
 import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type LinesOf, type MediaTiming } from '../deck/animation';
@@ -2467,7 +2467,7 @@ class Writer {
       // a crystal structure keeps its data, so it opens in its window again
       const plate = pic?.plate ? { [TAG.plate]: JSON.stringify(pic.plate) } : {};
       const thing = this.thingTag(pic, el);
-      return Object.keys(t).length || pic?.plate || zoom || Object.keys(thing).length ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, orig.mime) } : {}), ...plate, ...thing, ...(zoom ? { [TAG.zoom]: zoom.tag } : {}) }) : null;
+      return Object.keys(t).length || pic?.plate || zoom || Object.keys(thing).length ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, canonicalPicture(orig.mime)) } : {}), ...plate, ...thing, ...(zoom ? { [TAG.zoom]: zoom.tag } : {}) }) : null;
     };
     if (baked) {
       // (the original kept is the file's own, an SVG as the SVG itself, not a drawing of it at one size: it comes back as

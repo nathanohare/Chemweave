@@ -115,11 +115,13 @@ export function withLabelCharge(g: MiniGraph, label: string, charge: number, ext
 /**
  * Which atom of a label (elements `zs`, in the label's own order) has the drawn atom's isotope (`iso`): the
  * first when it is that element (labelMarksGoTo), else, in a label typed hydrogen first and read
- * from its other end (the Sn of H3SnCH2, whose first atom is the CH2), the only one of that element. -1 for none.
+ * from its other end (the Sn of H3SnCH2, whose first atom is the CH2), the only one of that element. So is it in any
+ * label for an element other than carbon, as a file gives it (the ¹⁸O of CH2OH; a carbon is any relabeled atom's), but
+ * not in one just typed over the atom (`typed`), whose new first atom takes its place. -1 for none.
  */
-export function labelIsotopeAtom(label: string, z: number, zs: readonly number[], iso?: number): number {
+export function labelIsotopeAtom(label: string, z: number, zs: readonly number[], iso?: number, typed = false): number {
   if (labelMarksGoTo(z, zs[0], label, iso)) return 0;
-  if (z === 1 || !/^[HDT]\d*[A-Z(]/.test(label.trim())) return -1;
+  if (z === 1 || ((typed || z === 6) && !/^[HDT]\d*[A-Z(]/.test(label.trim()))) return -1;
   const k = zs.indexOf(z);
   return k >= 0 && zs.indexOf(z, k + 1) < 0 ? k : -1;
 }

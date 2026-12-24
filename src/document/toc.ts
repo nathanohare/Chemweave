@@ -249,7 +249,8 @@ export function parseToc(instr: string): { kind: 'toc'; levels: number; noLinks?
   if (toc === undefined) return null;
   const plain = tocSwitches(toc), fig = captionLabelOf(plain);
   // (the Caption style on its own, as this program and Word write it: "Caption Title,1" is another style's)
-  if (fig !== null || /\\t\s+"?caption(?:\s*[,;]\s*1)?\s*(?:"|\\|$)/i.test(tocSwitches(toc, true))) return { kind: 'tof', name: fig ?? '' };
+  // (with headings too, \o or \u, it is a table of contents)
+  if (fig !== null || (!/\\[ou]\b/i.test(outsideQuotes(toc)) && /\\t\s+"?caption(?:\s*[,;]\s*1)?\s*(?:"|\\|$)/i.test(tocSwitches(toc, true)))) return { kind: 'tof', name: fig ?? '' };
   const depth = /\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(plain);
   return { kind: 'toc', levels: Math.max(1, Math.min(3, depth ? Number(depth[1]) : 3)), ...(/\\h\b/i.test(outsideQuotes(toc)) ? {} : { noLinks: true }) };
 }

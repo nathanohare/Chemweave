@@ -14,7 +14,7 @@ import { acceptUnkept, goneWith, hasChanges, movedBetween, paraHeads, parasAfter
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
-import { COMPOUND, emptyContents, fieldTexts, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
+import { COMPOUND, FORM_ITEMS_NOTE, formItems, emptyContents, fieldTexts, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, cutRunsEnd, fromCp1252, headingId, shortMark, styleIdOf, symbolSign, toCp1252 } from './doc-build';
@@ -204,9 +204,6 @@ const JAGGED_TABLE_NOTE = 'A table whose rows have their column lines in too man
 const MAX_NOTE_NESTING = 8;
 const DEEP_NOTES_NOTE = `Notes and text boxes nested more than ${MAX_NOTE_NESTING} levels deep were read as the text of the one round them.`;
 
-/** The most entries a Word drop-down form field has. */
-const MAX_FORM_ITEMS = 25;
-
 const SYMBOLS: Record<string, string> = {
   emdash: '—', endash: '–', bullet: '•', lquote: '‘', rquote: '’', ldblquote: '“', rdblquote: '”', emspace: '\u2003', enspace: '\u2002', qmspace: '\u2005', '~': '\u00a0', '-': '', _: '‑', zwj: '\u200d', zwnj: '\u200c',
 };
@@ -347,7 +344,11 @@ interface Field {
  */
 function captionMarksIn(src: string): Set<string> {
   const out = new Set<string>(), open = new Set<string>();
-  for (const m of src.matchAll(/\\bkmk(start|end) ?(_[^{}\\\r\n]*)|\bSEQ\b/g)) {
+  // (in small letters only in a field's instruction: "RNA-seq" in a heading is a word)
+  let instruction = false;
+  for (const m of src.matchAll(/\\bkmk(start|end) ?(_[^{}\\\r\n]*)|\\(fldinst|fldrslt|par)(?![a-z])|\b[Ss][Ee][Qq]\b/g)) {
+    if (m[3]) { instruction = m[3] === 'fldinst'; continue; }
+    if (!m[1] && m[0] !== 'SEQ' && !instruction) continue;
     const name = m[2]?.trim().toLowerCase();
     if (!name) { for (const o of open) out.add(o); open.clear(); } else if (m[1] === 'start') open.add(name); else open.delete(name);
   }
@@ -571,6 +572,8 @@ class RtfReader {
   private gapEnd = -1;
   /** The font of a SYMBOL field's character, over the text's. */
   private signFont: string | undefined;
+  /** The text read now is a SYMBOL field's own character (symbolField), kept though it is only a space. */
+  private ownSign = false;
   /** A \\sect was read in a note or a row's cell, where no section begins: its properties right after it (SECT_WORDS) are not read either. */
   private noSect = false;
   /** A row has been set out (\\trowd) somewhere in the file: \\intbl means a table cell only after one. */
@@ -946,7 +949,7 @@ class RtfReader {
     if (got.size && !within) this.st.size = got.size;
     const { ch, sign } = got;
     // (a sign of a font such as Wingdings has no letter an entry, which has no font, could show)
-    if (!within) this.chars(ch);
+    if (!within) { this.ownSign = true; this.chars(ch); this.ownSign = false; }
     else if (!sign) within.inst += this.unSymbol(ch).replace(/["\\]/g, '\\$&');
     this.signFont = undefined;
   }
@@ -1135,7 +1138,7 @@ class RtfReader {
     if (t) this.nestEnded = false;
     if (t.trim()) this.numberMet = false;
     // (a SYMBOL field whose result is only spaces, as some programs write it, shows its instruction's character: symbolField)
-    if (!t.trim() && this.field && !this.field.shown && symbolSign(this.field.inst, '')) return;
+    if (!t.trim() && !this.ownSign && this.field && !this.field.shown && symbolSign(this.field.inst, '')) return;
     // (an EQ field's too, overlaidField; before other text they are text)
     if (this.field && !this.field.shown) {
       if (t.trim()) { if (this.field.lead) { t = this.field.lead + t; this.field.lead = undefined; } } else if ((this.field.eq ??= !!equationText(this.field.inst))) { this.field.lead = (this.field.lead ?? '') + t; return; }
@@ -3629,12 +3632,13 @@ class RtfWriter {
     if (o.kind === 'ref' && this.refTargets.has(o.target)) {
       return this.field(` REF ${this.markOf(o.target)} \\h \\* CHARFORMAT `, this.run({ ...r, obj: undefined, text: shown ?? '' }));
     }
-    // a drop-down form field: Word's, with its entries (up to the 25 Word's can have; one whose choice is past them is the text it shows)
+    // a drop-down form field: Word's, with its entries (up to the 25 Word's can have, formItems; one whose choice is none of them is the text it shows)
     if (o.kind === 'form' && o.type === 'drop' && o.items?.length) {
-      const at = o.value === undefined ? 0 : o.items.indexOf(o.value);
-      if (at >= 0 && at < MAX_FORM_ITEMS) {
+      const items = formItems(o), at = o.value === undefined ? 0 : items.indexOf(o.value);
+      if (at >= 0) {
+        if (o.items.length > items.length) this.deps.warn?.(FORM_ITEMS_NOTE);
         const name = (o.name ?? '').replace(/[^\w]/g, '').slice(0, 20);
-        const settings = `\\fftype2\\ffres${at}\\ffhaslistbox1${name ? `{\\*\\ffname ${name}}` : ''}\\ffdefres0${o.items.slice(0, MAX_FORM_ITEMS).map((s) => `{\\*\\ffl ${rtfText(s)}}`).join('')}`;
+        const settings = `\\fftype2\\ffres${at}\\ffhaslistbox1${name ? `{\\*\\ffname ${name}}` : ''}\\ffdefres0${items.map((s) => `{\\*\\ffl ${rtfText(s)}}`).join('')}`;
         return `{\\field{\\*\\fldinst{FORMDROPDOWN }{\\*\\formfield{${settings}}}}{\\fldrslt{${this.run({ ...r, obj: undefined, text: shown ?? '' })}}}}`;
       }
     }
