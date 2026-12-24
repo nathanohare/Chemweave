@@ -109,7 +109,7 @@ export function threadOn(flag: string): string | null {
   const field = /^([^:]+):compound\.json#\/flags\/([^/@]+)$/.exec(flag), own = /^:chemweave-flags\.json#\/notes\/([^/@]+)$/.exec(flag);
   return field || own ? `${THREADS}${own ? own[1] : enc(compoundAnchor(field![1], dec(field![2])))}` : null;
 }
-const THREADS = ':chemweave-flags.json#/threads/';
+export const THREADS = ':chemweave-flags.json#/threads/';
 /** The folder that a comment, or anything in its thread, is on (null: none of those). */
 export function commentedOn(key: string): string | null {
   if (!/^:chemweave-flags\.json#\/(threads|notes)\//.test(key)) return null;
