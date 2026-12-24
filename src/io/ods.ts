@@ -449,24 +449,19 @@ function readStyles(docs: (Document | null)[]): Styles {
   return out;
 }
 
-/** The rows of a table, inside groups and header rows as well. */
-function rowsOf(table: Element): Element[] {
-  const out: Element[] = [];
-  for (const k of kids(table)) {
-    if (k.localName === 'table-row') out.push(k);
-    else if (k.localName === 'table-header-rows' || k.localName === 'table-row-group' || k.localName === 'table-rows') for (const r of rowsOf(k)) out.push(r);
+/** A table's parts called `name`, in order, inside the groups and headers called one of `within` as well (any number deep). */
+function partsOf(table: Element, name: string, within: readonly string[]): Element[] {
+  const out: Element[] = [], open = [kids(table)[Symbol.iterator]()];
+  while (open.length) {
+    const next = open[open.length - 1].next();
+    if (next.done) open.pop();
+    else if (next.value.localName === name) out.push(next.value);
+    else if (within.includes(next.value.localName)) open.push(kids(next.value)[Symbol.iterator]());
   }
   return out;
 }
-
-function columnsOf(table: Element): Element[] {
-  const out: Element[] = [];
-  for (const k of kids(table)) {
-    if (k.localName === 'table-column') out.push(k);
-    else if (k.localName === 'table-header-columns' || k.localName === 'table-column-group' || k.localName === 'table-columns') for (const c of columnsOf(k)) out.push(c);
-  }
-  return out;
-}
+const rowsOf = (table: Element) => partsOf(table, 'table-row', ['table-header-rows', 'table-row-group', 'table-rows']);
+const columnsOf = (table: Element) => partsOf(table, 'table-column', ['table-header-columns', 'table-column-group', 'table-columns']);
 
 const tAttr = (el: Element, name: string) => el.getAttributeNS(TABLE, name);
 const oAttr = (el: Element, name: string) => el.getAttributeNS(OFFICE, name);
@@ -549,7 +544,7 @@ function nameFormula(text: string, renamed: ReadonlyMap<string, string>, sheets:
 /** Is a name one Excel would refuse (one that reads as a cell, such as TAX2024, which a file with one would be damaged for)? */
 const unusableName = (name: string): boolean => (/^[\x20-\x7e]*$/.test(name) ? nameProblem(name) !== null : !NAME_LIKE.test(name));
 
-/** The most cells looked at to see whether one of the file's filters can be kept. */
+/** The most cells looked at to see whether the file's filters can be kept, for all of them. */
 const FILTER_CELLS = 4e6;
 /** A filter's comparisons (OpenDocument 1.3 Part 3, 19.684 table:operator) as they are here. */
 const FILTER_OPS = new Map<string, CompareOp>([['<', '<'], ['<=', '<='], ['>', '>'], ['>=', '>='], ['!=', '<>']]);
@@ -562,6 +557,7 @@ const FILTER_OPS = new Map<string, CompareOp>([['<', '<'], ['<=', '<='], ['>', '
  */
 function readFilters(sheet: Element, book: Workbook, names: string[], renamed: ReadonlyMap<string, string>, filtered: Map<Sheet, Set<number>>): void {
   const kept: [Sheet, Filter][] = [];
+  let room = FILTER_CELLS;
   for (const list of kids(sheet, 'database-ranges')) for (const el of kids(list, 'database-range')) {
     const test = kid(el, 'filter'), at = tAttr(el, 'target-range-address');
     if (!test || !at || tAttr(el, 'contains-header') === 'false' || tAttr(el, 'orientation') === 'column') continue;
@@ -573,7 +569,9 @@ function readFilters(sheet: Element, book: Workbook, names: string[], renamed: R
     const uses = new Map<string | null, number>();
     for (const x of tests) uses.set(tAttr(x, 'field-number'), (uses.get(tAttr(x, 'field-number')) ?? 0) + 1);
     // (each tested column is read down its rows: more cells than a spreadsheet's own filter could need are not gone through)
-    if (uses.size * (range.r2 - range.r1) > FILTER_CELLS) continue;
+    const looked = uses.size * (range.r2 - range.r1);
+    if (looked > room) continue;
+    room -= looked;
     const conditions: Record<number, Condition> = {};
     for (const x of tests) {
       const field = Number(tAttr(x, 'field-number') ?? NaN), col = range.c1 + field;
@@ -670,11 +668,12 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
       // where a run of cells with no style of their own takes another column's look
       const styleBreaks: number[] = [];
       {
-        // (by the style each names: none named, and no column listed, are the same)
-        let was = colStyleAt(0) ?? '';
+        // (by the look each gives: none named, one that says nothing, and no column listed, are the same)
+        const lookAt = (k: number) => { const n = colStyleAt(k) ?? '', st = styles.cells.get(n); return st && Object.keys(st).length ? n : ''; };
+        let was = lookAt(0);
         for (let k = 1; k < c;) {
           const long = colStyle[k] === undefined ? longRuns.find((x) => k >= x.c && k < x.c + x.n) : undefined;
-          const now = colStyleAt(k) ?? '';
+          const now = lookAt(k);
           if (now !== was) { styleBreaks.push(k); was = now; }
           // (a long run has one look all along: past it in one step)
           k = long ? long.c + long.n : k + 1;
@@ -705,6 +704,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         const read = cells.flatMap((cell) => {
           const from = col;
           const all = Math.min(repeats(tAttr(cell, 'number-columns-repeated')), MAX_COLS - col);
+          if (all <= 0) return [];
           col += all;
           // (an empty string with no look holds nothing: it neither uses the repeat budget nor counts as a value)
           const link = links.get(cell);

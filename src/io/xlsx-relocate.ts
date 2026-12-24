@@ -1148,9 +1148,8 @@ export function restoreSheet(
       const whole = { r1: r, c1: 0, r2: r, c2: MAX_COLS - 1 };
       s.patchLineStyles(whole, () => off);
       s.patchEmpty(whole, off);
-      // (the cells where a formatted column crosses the row take the row's setting too)
+      // (the empty cells where a formatted column crosses the row have the row's setting from patchLineStyles)
       const at = new Set(inRow.get(r) ?? []);
-      for (const c of s.colStyles.keys()) at.add(c);
       for (const c of s.colDefs.keys()) at.add(c);
       for (const c of at) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, off);
     }

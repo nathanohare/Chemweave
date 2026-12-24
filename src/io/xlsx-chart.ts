@@ -747,7 +747,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     const t = val(tl, 'trendlineType') ?? 'linear';
     // (Excel's order is 2 to 6, ECMA-376 part 1, 21.2.2.119 order; anything else read as 2)
     const order = numVal(tl, 'order');
-    const fk: FitKind | undefined = t === 'poly' ? (typeof order === 'number' && Number.isInteger(order) && order >= 2 && order <= 6 ? `poly${order}` as FitKind : 'poly2') : FIT_FROM[t];
+    const fk: FitKind | undefined = t === 'poly' ? (typeof order === 'number' && Number.isInteger(order) && order >= 2 && order <= 6 ? `poly${order}` as FitKind : 'poly2') : Object.hasOwn(FIT_FROM, t) ? FIT_FROM[t] : undefined;
     if (fk) {
       const f: SeriesFit = { kind: fk, showEq: bool(tl, 'dispEq'), showR2: bool(tl, 'dispRSqr') };
       const icpt = numVal(tl, 'intercept'), fw = numVal(tl, 'forward'), bw = numVal(tl, 'backward');

@@ -17,6 +17,7 @@
 
 import { kid, kids, NS, bytesHash, sameBytes, type PackageReader, type Package } from './ooxml';
 import { elementXml } from './kept-parts';
+import { vmlElements } from './xlsx-notes';
 
 const MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
 const REL_NS = NS.r;
@@ -101,6 +102,21 @@ function declareRequired(copy: Element, from: Element): void {
   }
 }
 
+/** The columns and rows an anchor's from and to name, in the order from's column, its row, to's column, its row; null when one is missing. Each is looked for after the one before, once. */
+function anchorCells(xml: string): [number, number, number, number] | null {
+  const steps = [/<(?:\w+:)?from\b/g, /<(?:\w+:)?col\b[^<>]*>(\d+)</g, /<(?:\w+:)?row\b[^<>]*>(\d+)</g, /<(?:\w+:)?to\b/g, /<(?:\w+:)?col\b[^<>]*>(\d+)</g, /<(?:\w+:)?row\b[^<>]*>(\d+)</g];
+  const out: number[] = [];
+  let at = 0;
+  for (const re of steps) {
+    re.lastIndex = at;
+    const m = re.exec(xml);
+    if (!m) return null;
+    at = re.lastIndex - 1;
+    if (m[1] !== undefined) out.push(Number(m[1]));
+  }
+  return out as [number, number, number, number];
+}
+
 /**
  * The embedded objects of a worksheet (`ws`, at `path`), with their VML shapes (`vmlPath`) and
  * Excel 2010's twin shapes in the DrawingML drawing (`drawing`). Excel gives each object a shape of
@@ -118,13 +134,12 @@ export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlP
   const vmlShapes = new Map<string, string>(), vmlTypes = new Map<string, string>();
   if (vmlText) {
     // (a self-closing shape is one on its own, not the start of the next shape's text)
-    for (const m of vmlText.matchAll(/<v:shape\b[^>]*?\/>|<v:shape\b[^>]*>[\s\S]*?<\/v:shape>/g)) {
-      const open = m[0].slice(0, m[0].indexOf('>'));
-      for (const a of open.matchAll(/(?:o:spid|\bid)="([^"]*)"/g)) if (!vmlShapes.has(a[1])) vmlShapes.set(a[1], m[0]);
+    for (const { all, open } of vmlElements(vmlText, 'v:shape')) {
+      for (const a of open.matchAll(/(?:o:spid|\bid)="([^"]*)"/g)) if (!vmlShapes.has(a[1])) vmlShapes.set(a[1], all);
     }
-    for (const m of vmlText.matchAll(/<v:shapetype\b[^>]*?\/>|<v:shapetype\b[^>]*>[\s\S]*?<\/v:shapetype>/g)) {
-      const id = /\bid="([^"]*)"/.exec(m[0].slice(0, m[0].indexOf('>')))?.[1];
-      if (id && !vmlTypes.has(id)) vmlTypes.set(id, m[0]);
+    for (const { all, open } of vmlElements(vmlText, 'v:shapetype')) {
+      const id = /\bid="([^"]*)"/.exec(open)?.[1];
+      if (id && !vmlTypes.has(id)) vmlTypes.set(id, all);
     }
   }
   const twins = new Map<string, Element>();
@@ -199,9 +214,9 @@ export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlP
       kept.drawing = elementXml(twin);
     }
     // the cells it is over, from its anchor (x14 objectPr, else the twin's, else VML's)
-    const a = /<(?:\w+:)?from\b[^>]*>[\s\S]*?<(?:\w+:)?col\b[^>]*>(\d+)<[\s\S]*?<(?:\w+:)?row\b[^>]*>(\d+)<[\s\S]*?<(?:\w+:)?to\b[^>]*>[\s\S]*?<(?:\w+:)?col\b[^>]*>(\d+)<[\s\S]*?<(?:\w+:)?row\b[^>]*>(\d+)</.exec(kept.xml + (kept.drawing ?? ''));
+    const a = anchorCells(kept.xml + (kept.drawing ?? ''));
     const v = kept.vml && /<x:Anchor>([^<]*)<\/x:Anchor>/.exec(kept.vml.shape)?.[1].split(',').map((x) => Number(x.trim()));
-    const at: [number, number, number, number] | null = a ? [+a[1], +a[2], +a[3], +a[4]] : v && v.length === 8 ? [v[0], v[2], v[4], v[6]] : null;
+    const at: [number, number, number, number] | null = a ?? (v && v.length === 8 ? [v[0], v[2], v[4], v[6]] : null);
     if (at) {
       const done = placeholders([kept.xml, kept.vml?.shape, kept.drawing], at);
       if (done) {
