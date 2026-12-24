@@ -22,7 +22,7 @@ import type { Sheet, Workbook } from '../sheet/workbook';
 import { cellName, parseCellRef, parseRange } from '../sheet/refs';
 import { formatValue } from '../sheet/numfmt';
 import { isError, type Value } from '../sheet/values';
-import { tokenize } from '../sheet/formula';
+import { nameParts, tokenize } from '../sheet/formula';
 import {
   type Query, type QuerySource, type QueryStep, type QTable, type ColType, type FilterTest,
   TYPE_NAMES, FILTER_NAMES, DELIMITERS, FILE_ORIGINS, newQueryId, newQueryName, textTable, jsonTable, jsonPaths, htmlTables,
@@ -172,7 +172,7 @@ export function sheetsRead(book: Workbook, item: string): Sheet[] | null {
       try { tokens = tokenize(text.slice(1)); } catch { return null; }
       for (const t of tokens) {
         if (t.t === 'fn' && (t.v.toUpperCase() === 'INDIRECT' || named.has(t.v.toUpperCase()))) return null;
-        if (t.t === 'name' && named.has(t.v.toUpperCase())) return null;
+        if (t.t === 'name' && named.has(nameParts(t.v).name.toUpperCase())) return null;
         if (t.t !== 'ref' || t.v.sheet === undefined) continue;
         const o = byName.get(t.v.sheet.toLowerCase());
         if (o && !need.has(o)) { need.add(o); todo.push(o); }

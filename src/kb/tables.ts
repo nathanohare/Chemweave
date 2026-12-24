@@ -168,9 +168,10 @@ const LEAD_WORDS = new Set(['to', 'and', 'or', 'at', 'from', 'between', 'below',
 /**
  * Whether an en dash after the word that ends `before` is a minus: "mp –5", "δ–0.5" and "–78 to –70" have one, "7.2 ppm–7.3"
  * (a unit after a number) and "Table–1" (joined to a word) don't. A nucleus is no unit: "1H –0.5".
+ * A power of ten is a number ("10⁻³ M–2.0"); other raised digits are a label's ("¹¹⁹Sn –20", "Zn²⁺/Zn –0.76").
  */
 function minusAfterWord(before: string, spaced: boolean): boolean {
-  const [, digit, gap, word] = /(\d?)(\s*)([^\s\d(\[,;:<>~≤≥≈±=–]+)$/u.exec(before) ?? [];
+  const [, digit, gap, word] = /(\d|10⁻[⁰¹²³⁴-⁹]+|[×·]\s?10[⁰¹²³⁴-⁹]+)?(\s*)([^\s\d(\[,;:<>~≤≥≈±=–]+)$/u.exec(before) ?? []; // redos-ok: `before` is at most 25 characters (inFull cuts it)
   if (word === undefined) return true;
   const bare = word.replace(/\.$/, '');
   if (LEAD_WORDS.has(bare.toLowerCase())) return true;
