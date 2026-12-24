@@ -4675,7 +4675,7 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     if (!v3000) { rows.push({ role: w.role, name, atoms: w.atoms, ...(polymer ? { polymer } : {}) }); continue; }
     const ex = sm.file, because = ex.v3000Because;
     const group = new Set(w.atoms), title = name.replace(/\s+/g, ' ').slice(0, 80);
-    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, molNotes: ex, ...(because ? { v3000Because: because } : {}) });
+    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, molNotes: ex, ...(because ? { v3000Because: because } : {}), ...(polymer ? { polymer } : {}) });
     v3Of.push([rows[rows.length - 1], () => savedMolfile(doc, [...group], title, { species: w.species, maps, v3000: true, groupsAcross: true }).molblock]);
   }
   // (the V3000 molfiles, when the file is to be V3000 (copyReaction: a species that needs it, or more than 999
@@ -5110,9 +5110,9 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   if (!chem.ready) { flash(engineDownText('')); return; }
   const got = pickedStep('copy');
   if (!got) return;
-  const rows = await stepSpecies(got, true, as === 'smiles', as === 'rxn', as === 'smiles');
+  const rows = await stepSpecies(got, true, as === 'smiles', as === 'rxn', true);
   // (a polymer's SMILES says which atoms repeat; its and/or groups are its own, so the others' are then numbered species by species)
-  for (const r of rows) if (r.polymer) { r.smiles = (await polymerFrom(r.polymer))?.smiles; delete r.smilesAsDrawn; if (hasStereoGroups(r.smiles ?? '')) r.asDrawnFailed = true; }
+  if (as === 'smiles') for (const r of rows) if (r.polymer) { r.smiles = (await polymerFrom(r.polymer))?.smiles; delete r.smilesAsDrawn; if (hasStereoGroups(r.smiles ?? '')) r.asDrawnFailed = true; }
   const notDrawnOut = rows.filter((r) => r.repeatLeft);
   if (notDrawnOut.length) { flash(`Not copied: ${notDrawnOut.map((r) => r.name || 'a structure').join(', ')}: ${REPEAT_LEFT_SMILES}`, 8000); return; }
   // (an RXN file needs each species read, not its SMILES: one too deeply branched for a SMILES to
@@ -5146,8 +5146,13 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   const left = rows.some((r) => r.role === 'Conditions') ? ' Conditions written as text are omitted.' : '';
   // (bonds an RXN file has no type for, said as Save As RXN and Copy as Molfile Text say them; V3000 is said above)
   const lost = as === 'rxn' ? molNoteSentences(rows.flatMap((r) => (r.molNotes ? [r.molNotes] : [])), { v3000: false }).map((s) => ` ${s}`).join('') : '';
+  // (an RXN file has a polymer as one unit with its ends, which is said; a reaction SMILES says which atoms repeat)
+  const polymers = as === 'rxn' ? rows.filter((r) => r.polymer) : [];
+  // (by its name in the drawing, never by the formula of one unit with its ends)
+  const named = polymers.map((r) => r.name).filter((n, i) => n && n !== polymers[i].formula);
+  const units = polymers.length ? ` ${polymers.length === 1 ? 'One species' : `${polymers.length} species`}${named.length ? ` (${named.join(', ')})` : ''} ${polymers.length === 1 ? 'is a polymer' : 'are polymers'}, with each repeat unit written once.` : '';
   await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}`
-    : why ? `Copied the reaction as an RXN V3000 file, since RXN V2000 can't hold ${why}.${lost}${left}` : `Copied the reaction as an RXN file.${lost}${left}`);
+    : why ? `Copied the reaction as an RXN V3000 file, since RXN V2000 can't hold ${why}.${units}${lost}${left}` : `Copied the reaction as an RXN file.${units}${lost}${left}`);
 }
 
 /**
@@ -9922,7 +9927,7 @@ const KB_IMPORTED_KEY = 'kb/imported-tables.json';
 /** What the Knowledge Base is searched for, given structures: a polymer's repeat unit, *CC*, which is said, as its one unit with its ends would find another compound. */
 function unitToSearch(got: { smiles: string; unit?: string }[]): string {
   const units = got.flatMap((g) => g.unit ?? []);
-  if (units.length) noteOnTop(units.length > 1 ? `Polymers are searched for by their repeat units: ${units.join(' and ')} (* is where the chain goes on).` : `The structure is a polymer, so its repeat unit is searched for: ${units[0]} (* is where the chain goes on).`);
+  if (units.length) noteOnTop(units.length > 1 ? `Polymers are searched for by their repeat units: ${units.length > 2 ? `${units.slice(0, -1).join(', ')} and ${units[units.length - 1]}` : units.join(' and ')} (* is where the chain goes on).` : `${got.length > 1 ? 'One of the structures' : 'The structure'} is a polymer, so its repeat unit is searched for: ${units[0]} (* is where the chain goes on).`);
   return got.length > 1 ? joinSmiles(got.map((g) => g.unit ?? g.smiles)) : got[0].unit ?? got[0].smiles;
 }
 
