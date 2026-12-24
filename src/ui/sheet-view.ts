@@ -3485,8 +3485,9 @@ export class SheetView {
               if (def && text.startsWith('=') && normalizeFormula(shiftFormula(text, r - e.r, c - e.c)) === normalizeFormula(shiftFormula(def.formula, r - def.firstRow, 0))) continue;
               if (text.startsWith('=') && s.styleAt(r, c)?.numFmt !== '@') s.paste({ row: r, col: c }, block, 'values');
               else {
-                const own = s.styleAt(r, c)?.numFmt;
-                s.typeInput(r, c, raw, runs);
+                const had = s.styleAt(r, c)?.numFmt, own = had && /^general$/i.test(had) ? undefined : had;
+                // (a date into a percent or text cell as the box shows it: its day number would be 100 times too small, or a text)
+                s.typeInput(r, c, own && (own === '@' || own.includes('%')) ? text : raw, runs);
                 // (the format of the cell it comes from, not the one the typing alone suggests: 95.0%, not 95%)
                 // (95% goes in as 95 under a heading that says %: no percentage any more)
                 if (fmt && !own && (s.styleAt(r, c)?.numFmt || held !== text && s.cell(r, c)?.input === raw)) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: fmt });

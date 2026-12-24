@@ -2,7 +2,7 @@
 // condition, written as Excel writes it (">5", "<>done", "Pd*", 7, TRUE). Also the wildcard
 // matching (* ? and ~) shared with the lookups and SEARCH.
 
-import { Arg, Block, FnDef, asBlock, at, isBlock, omitted, scalar } from './args';
+import { Arg, Block, FnDef, asBlock, at, isBlock, omitted, pastHeld, scalar } from './args';
 import { CellError, ERR, EXCEL_ERRORS, Value, compareValues, isError, maxOf, readTyped, sigFigs15 } from './values';
 import { MAX_COLS, MAX_ROWS } from './refs';
 import { cellsHolding, type IndexKey } from './block-index';
@@ -250,9 +250,10 @@ function widthOf(rows: Value[][]): number {
 /**
  * The cells (row, column within the blocks) where every condition holds, for ranges the same
  * size. `blankRest` counts the cells past what any block holds (all empty) when the conditions
- * hold for empty cells, as COUNTIFS counts them.
+ * hold for empty cells, as COUNTIFS counts them; `rest`: where they hold past what the blocks hold
+ * when one is an array worked out from whole columns or rows, one cell for each stretch, with how many it stands for.
  */
-function matching(ranges: Block[], conditions: Value[], target: Block | null = null): { cells: [number, number][]; blankRest: number } {
+function matching(ranges: Block[], conditions: Value[], target: Block | null = null): { cells: [number, number][]; rest: { i: number; j: number; n: number }[]; blankRest: number } {
   const h = ranges[0].h, w = ranges[0].w;
   const tests = conditions.map(criterion);
   // the part held by any range or by the cells to total (a condition on empty cells picks numbers
@@ -275,9 +276,12 @@ function matching(ranges: Block[], conditions: Value[], target: Block | null = n
   } else for (let i = 0; i < hr; i++) for (let j = 0; j < wr; j++) {
     if (tests.every((t, k) => t(at(ranges[k], i, j)))) cells.push([i, j]);
   }
-  // (past them an array of whole columns holds one value to the foot of the sheet, and a range nothing)
-  const blankRest = tests.every((t, k) => t(hr < h ? at(ranges[k], hr, 0) : null)) ? h * w - hr * wr : 0;
-  return { cells, blankRest };
+  // (past them an array of whole columns or rows holds one value down each column and along each row, and a range nothing)
+  if (all.some((r) => r.beyond)) {
+    const rest = pastHeld({ ...ranges[0], beyond: () => null }, hr, wr).filter(({ i, j }) => tests.every((t, k) => t(at(ranges[k], i, j))));
+    return { cells, rest, blankRest: rest.reduce((n, x) => n + x.n, 0) };
+  }
+  return { cells, rest: [], blankRest: tests.every((t) => t(null)) ? h * w - hr * wr : 0 };
 }
 
 /** The (range, condition) pairs of a *IFS function from its arguments, checking every range is the size of the first. */
@@ -299,14 +303,21 @@ function conditionPairs(args: Arg[], from: number, size: Block | null): { ranges
 
 type Total = 'sum' | 'average' | 'max' | 'min';
 
-/** The total of the target cells at the given positions (only numbers count; an error among them is the result). */
-function total(kind: Total, target: Block, cells: [number, number][]): Value {
+/** The total of the target cells matched (only numbers count; an error among them is the result). */
+function total(kind: Total, target: Block, { cells, rest }: ReturnType<typeof matching>): Value {
   let sum = 0, n = 0, best = kind === 'max' ? -Infinity : Infinity;
   for (const [i, j] of cells) {
     const v = at(target, i, j);
     if (isError(v)) return v;
     if (typeof v !== 'number') continue;
     sum += v; n++;
+    if (kind === 'max' ? v > best : v < best) best = v;
+  }
+  for (const { i, j, n: times } of rest) {
+    const v = at(target, i, j);
+    if (isError(v)) return v;
+    if (typeof v !== 'number') continue;
+    sum += v * times; n += times;
     if (kind === 'max' ? v > best : v < best) best = v;
   }
   if (kind === 'sum') return sum;
@@ -333,8 +344,7 @@ const oneCondition = (kind: Total): FnDef => ({
       host.sizedRef?.(target.sheet, R);
       target = { block: host.block(target.sheet, R), h: R.r2 - r1 + 1, w: R.c2 - c1 + 1, at: { r: r1, c: c1 }, ...(target.sheet !== undefined ? { sheet: target.sheet } : {}) };
     }
-    const { cells } = matching([range], [c], target);
-    return total(kind, target, cells);
+    return total(kind, target, matching([range], [c], target));
   },
 });
 
@@ -346,7 +356,7 @@ const manyConditions = (kind: Total): FnDef => ({
     const target = asBlock(args[0]);
     const p = conditionPairs(args, 1, target);
     if (isError(p)) return p;
-    return total(kind, target, matching(p.ranges, p.conditions, target).cells);
+    return total(kind, target, matching(p.ranges, p.conditions, target));
   },
 });
 
