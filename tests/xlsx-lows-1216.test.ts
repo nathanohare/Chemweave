@@ -13,7 +13,7 @@ import { Workbook } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { SheetObject, newObjectId, objectSvg } from '../src/sheet/sheet-objects';
 import { resolvePath, fromStrict, Package, PackageReader } from '../src/io/ooxml';
-import { boxFromCaches, newChartBox } from '../src/sheet/chart-box';
+import { boxData, boxFromCaches, newChartBox } from '../src/sheet/chart-box';
 import { readChartXml, refreshChartCaches, chartXml } from '../src/io/xlsx-chart';
 import { MAX_LEVEL_CHARS, type Chart, type SeriesData } from '../src/sheet/chart';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
@@ -812,7 +812,7 @@ describe('Excel lows ▸ an error cell in a whole column', () => {
 });
 
 describe('Excel lows ▸ a Word chart edited past the point limit', () => {
-  it('says a chart with a value past the 100,000-point cut was cut, though the points kept are unchanged', async () => {
+  it('has a value put past the first 100,000 points, though those are unchanged, and says so when it only claims more', async () => {
     const PNGB = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
     const deps: DocxDeps = { async picture() { return { png: PNGB, w: 80, h: 40 }; }, async svgToPng() { return PNGB; } };
     const d = newDocument();
@@ -825,8 +825,15 @@ describe('Excel lows ▸ a Word chart edited past the point limit', () => {
     // unchanged: ours again, and nothing said
     const { warnings: none } = await readDocx(zipSync(f));
     expect(none.join(' ')).not.toContain('more data than can be kept');
-    // a point added past the cut, in Word: the first points are the same, but the chart was changed
+    const whole = f['word/charts/chart1.xml'];
+    // a point added far down, in Word: the first points are the same, but the chart was changed
     edit(f, 'word/charts/chart1.xml', (x) => x.replace(/(<c:numCache>(?:<c:formatCode>[^<]*<\/c:formatCode>)?)<c:ptCount val="\d+"\/>([\s\S]*?)<\/c:numCache>/, (_m, head: string, pts: string) => `${head}<c:ptCount val="100001"/>${pts}<c:pt idx="100000"><c:v>5</c:v></c:pt></c:numCache>`));
+    edit(f, 'word/charts/chart1.xml', (x) => x.replace(/(<c:val><c:numRef><c:f>[^<]*:\$[A-Z]+\$)\d+/, '$1100002'));
+    const far = await readDocx(zipSync(f));
+    expect(far.warnings).toEqual(none);
+    expect(Object.values(far.doc.objects).flatMap((o) => (o.kind === 'picture' && o.chart ? boxData(o.chart)[0].ys[100_000] : []))).toEqual([5]);
+    f['word/charts/chart1.xml'] = whole;
+    edit(f, 'word/charts/chart1.xml', (x) => x.replace(/<c:ptCount val="\d+"\/>/g, '<c:ptCount val="100001"/>'));
     const { warnings } = await readDocx(zipSync(f));
     expect(warnings).toContain('Some charts have more data than can be kept here, so some of their numbers were left out.');
   });
