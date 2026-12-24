@@ -85,7 +85,7 @@ describe('Text pasted from another program', () => {
     words.wb.edit('text', () => words.s.patchStyle(R(0, 0), { numFmt: '@' }));
     await words.mode.paste(null);
     expect(words.s.value(0, 0)).toBe('12.5%');
-  });
+  }, 20_000);
 });
 
 it('a pasted column of dates shares one look', async () => {

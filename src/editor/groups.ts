@@ -41,7 +41,20 @@ export function groupMembers(doc: Doc, grp: number, ok: MemberFilter = () => tru
 export function selectedGroups(doc: Doc, sel: Selection): Set<number> {
   const out = new Set<number>();
   const add = (g: number | undefined) => { if (g !== undefined) out.add(g); };
-  for (const id of sel.atoms) add(doc.atoms.get(id)?.grp);
+  const seen = new Set<number>();
+  let grouped: boolean | undefined;
+  for (const id of sel.atoms) {
+    const own = doc.atoms.get(id)?.grp;
+    add(own);
+    if (own !== undefined || seen.has(id) || !(grouped ??= [...doc.atoms.values()].some((a) => a.grp !== undefined))) continue;
+    // (an atom with no group of its own is in its structure's: groupMembers)
+    const next = [id];
+    seen.add(id);
+    while (next.length) for (const n of doc.neighbors(next.pop()!)) {
+      if (n.grp !== undefined) add(n.grp);
+      else if (!seen.has(n.id)) { seen.add(n.id); next.push(n.id); }
+    }
+  }
   for (const id of sel.captions) add(doc.captions.get(id)?.grp);
   for (const id of sel.arrows) add(doc.arrows.get(id)?.grp);
   for (const id of sel.shapes) add(doc.shapes.get(id)?.grp);
