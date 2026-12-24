@@ -1,10 +1,11 @@
 // What the Review tab says of others' changes in a shared SI project (src/si/share/review.ts).
 import { describe, expect, it } from 'vitest';
 import type { Json } from '../src/si/project';
+import { compoundAnchor } from '../src/si/flag-threads';
 import { markSeen, readSeen, Reviewer, seenAll, type Said, type Seen, type UpdateCard } from '../src/si/share/review';
 import { C, C2, enc, GP, S } from './si-merge-helpers';
 import { markIds } from '../src/si/table-ids';
-import { deleteRow, tableIds } from '../src/si/tables';
+import { deleteColumn, deleteRow, insertColumn, tableIds } from '../src/si/tables';
 import { settle } from './si-share-cloud';
 import { type Program, two } from './si-share-program';
 
@@ -26,7 +27,7 @@ const compound = (id: string, f: (values: Record<string, Json & { [k: number]: J
 const file = (id: string, rel: string, f: (t: string) => string): Do => async (p) => { const at = `${id.startsWith('c-') ? p.project.compound(id).folder : p.project.section(id).folder}/${rel}`; await p.folder.writeText(at, f((await p.folder.readText(at)) ?? '')); };
 const table = (f: (o: { rows: { text: string }[][] }) => void): Do => file(T, 'tables/t-1ece4eb2.json', (t) => { const o = JSON.parse(t) as { rows: { text: string }[][] }; f(o); return JSON.stringify(o, null, 2) + '\n'; });
 /** The table as the program itself saves it: with what its rows are called. */
-const edited = (f: (o: { rows: { text: string }[][] }) => void): Do => table((o) => { tableIds(o); f(o); markIds(o); });
+const edited = (f: (o: { rows: { text: string }[][]; columns: string[] }) => void): Do => table((o) => { tableIds(o); f(o as Parameters<typeof f>[0]); markIds(o); });
 
 describe('what others changed, in words', () => {
   it('says a compound’s fields as they print', async () => {
@@ -81,6 +82,66 @@ describe('what others changed, in words', () => {
     for (let i = 0; i < 2; i++) for (const p of [b, a]) { await p.live.save(); settle(cloud); }
     for (const c of reviewer(a).open(was)) if (c.type === 'update') await a.live.review(c.reject);
     expect(reviewer(a).done(was).map((c) => `${c.what}: ${words(c.now)}`).sort()).toEqual(['Notes: A note.', `Table: ${row} | 90`]);
+  });
+
+  const later = async (t: Awaited<ReturnType<typeof apart>>, ...did: [Program, Do][]): Promise<void> => {
+    for (const [p, f] of did) await f(p);
+    for (let i = 0; i < 2; i++) for (const p of [t.b, t.a]) { await p.live.save(); settle(t.cloud); }
+  };
+  const rejectAll = async (t: Awaited<ReturnType<typeof apart>>, was: Seen): Promise<void> => {
+    for (const c of reviewer(t.a).open(was)) if (c.type === 'update') await t.a.live.review(c.reject);
+    await later(t);
+  };
+  const done = (p: Program, was: Seen): string[] => reviewer(p).done(was).map((c) => `${c.what}: ${words(c.now)}`).sort();
+
+  it('says a deleted column by its cells, where it waits for a decision and when it was put back, and an alignment as that', async () => {
+    const both = await apart(edited((o) => { deleteColumn(o, 3); }), edited((o) => { o.rows[1][3].text = '−78 °C'; }));
+    for (const p of [both.a, both.b]) { const said = list(p).join('; '); expect(said).toContain('−78 °C'); expect(said).toMatch(/Deleted/); expect(said).not.toMatch(/center|Not there/i); }
+    const t = await apart(none, none), was = seenAll(t.a.live.session.state);
+    await later(t, [t.b, edited((o) => { deleteColumn(o, 3); })]);
+    await rejectAll(t, was);
+    expect(done(t.a, was).join()).toMatch(/^Table: .* \| 0 °C/);
+    const x = await apart(edited((o) => { o.columns[3] = 'left'; }), edited((o) => { o.columns[3] = 'right'; }));
+    expect(list(x.a)).toEqual(['Reaction Optimization ▸ Table (B): Alignment: Left / Alignment: Right']);
+    const y = await apart(none, edited((o) => { o.columns[3] = 'right'; }));
+    expect(list(y.a)).toEqual(['Reaction Optimization ▸ Table (B): Column: Alignment: Center → Alignment: Right']);
+  });
+
+  it('says a deleted row with the columns there are, in their order, and what was typed as it was typed', async () => {
+    const t = await apart(none, edited((o) => { insertColumn(o, 1); o.rows.forEach((r, i) => { r[1].text = `new ${i}`; }); deleteColumn(o, 3); o.rows[3][2].text = '\\*a\\*'; }));
+    const was = seenAll(t.a.live.session.state);
+    await later(t, [t.b, edited((o) => { deleteRow(o, 3); })]);
+    expect(list(t.a, was)).toEqual(['Reaction Optimization ▸ Table (B): Row: 3 | new 3 | *a* | 0 °C | 30 min | 90 → Deleted']);
+    const row = reviewer(t.a).open(was)[0] as UpdateCard;
+    expect(row.parts[0].old).toEqual({ text: '3 | new 3 | *a* | 0 °C | 30 min | 90' });
+  });
+
+  it('says what became of a comment without replies: resolved, edited, opened again, put back or deleted', async () => {
+    const at = compoundAnchor(C, 'yield'), flag = (text: string): Do => async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', true, text); };
+    const resolve = (isDone: boolean): Do => async (p) => { await p.project.resolveFlag(at, isDone); };
+    const t = await apart(none, flag('Weigh again')), open = seenAll(t.a.live.session.state);
+    await later(t, [t.b, resolve(true)]);
+    expect(list(t.a, open).join()).toContain('Resolved');
+    const seen = structuredClone(open);
+    for (const c of reviewer(t.a).open(open)) if (c.type === 'update') markSeen(seen, c);
+    expect(done(t.a, seen)).toEqual(['Comment on Yield: Resolved']);
+    await rejectAll(t, open);
+    expect(done(t.a, open)).toEqual(['Comment on Yield: Reopened']);
+    const u = await apart(none, async (p) => { await flag('Weigh again')(p); await resolve(true)(p); }), had = seenAll(u.a.live.session.state);
+    await later(u, [u.b, resolve(false)]);
+    expect(list(u.a, had).join()).toContain('Reopened');
+    const v = await apart(none, async (p) => { await flag('Weigh again')(p); await resolve(true)(p); }), then = seenAll(v.a.live.session.state);
+    await later(v, [v.b, async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', false); }]);
+    expect(list(v.a, then)).toEqual(['2c ▸ Comment on Yield (B): - → Deleted']);
+  });
+
+  it('says a resolved comment that was edited, and lists a text that is another kind of file now', async () => {
+    const t = await apart(none, async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', true, 'Weigh again'); await p.project.resolveFlag(compoundAnchor(C, 'yield'), true); await p.folder.writeBytes(`${p.project.compound(C).folder}/notes.txt`, enc('A note.')); });
+    const was = seenAll(t.a.live.session.state);
+    await later(t, [t.b, async (p) => { await p.project.editFlagNote(compoundAnchor(C, 'yield'), null, 'Dry it'); await p.folder.writeBytes(`${p.project.compound(C).folder}/notes.txt`, Uint8Array.of(0xff, 0xfe, 0, 0x80)); }]);
+    const said = list(t.a, was);
+    expect(said).toContain('2c ▸ Comment on Yield (B): Resolved: Weigh again → Resolved: Dry it');
+    expect(said.find((x) => x.includes('Notes'))).toContain('notes.txt');
   });
 
   it('says a table’s rows, a text’s paragraphs, a setting and a comment', async () => {

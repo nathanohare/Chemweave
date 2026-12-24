@@ -16,7 +16,7 @@ import { plainMarkup } from '../markup';
 import { decPath, define, jsonValue, ownerOf, pathOf, type BlobValue } from '../merge/items';
 import { flagIn, hasSeen, shownText, type Conflict, type Entry, type Put, type State, type Ver, type View } from '../merge/engine';
 import { seenIn } from '../merge/history';
-import { commentedOn, inTrash, isByRow, isObj, LISTS, placeOf, regOf, TREE, type Reg } from '../merge/registers';
+import { commentedOn, flagOf, inTrash, isByRow, isObj, LISTS, placeOf, regOf, THREADS, TREE, type Reg } from '../merge/registers';
 import { parseAnchor } from '../flag-threads';
 import type { ReviewStep } from './session';
 
@@ -249,14 +249,16 @@ export class Reviewer {
     if (r.type === 'para' || r.type === 'file') return text.trim() ? { text, markup: true } : note('Empty');
     if (r.type === 'pos') return note('In another place');
     // (what only says that something is there: the row, or the list with what is in it)
-    if (['row', 'col', 'cell'].includes(r.type) && text === '-') return note(isGone);
-    if (r.type === 'row' || r.type === 'col') if (!text.startsWith('[')) return this.rowOf(key);
+    if ((r.type === 'row' || r.type === 'cell') && text === '-') return note(isGone);
+    // (a column's value is how it is aligned: that is said only where it is what differs)
+    if (r.type === 'col' && beside.length > 1 && beside.every((x) => x !== null) && new Set(beside).size > 1) { const [at] = listIn(text) ?? []; return note(`Alignment: ${typeof at === 'string' && at ? plainName(at) : 'Default'}`); }
+    if (r.type === 'row' || r.type === 'col') return this.rowOf(key);
     if (r.type === 'value' && text.startsWith('@')) return note('With what is in it');
     let v: unknown;
     try { v = text.startsWith('{') && r.type === 'value' ? jsonValue(text).v : (JSON.parse(text) as unknown); } catch { return { text }; }
     if (r.type !== 'value' && Array.isArray(v)) {
       const l = v as unknown[];
-      if (r.type === 'row' || r.type === 'col') v = l.map((x) => this.cell(x)).filter(Boolean).join(' | '); else v = this.cell(l[0]);
+      v = this.cell(l[0]);
       return v ? { text: v as string, markup: true } : note('Empty');
     }
     const path = pathOf(r.item), field = r.owner.startsWith('c-') && path[0] === 'values' ? this.def(r.owner, path[1]) : null, isOne = !!field?.parts || field?.kind === 'attachments' || (isObj(v) && 'nucleus' in v);
@@ -278,10 +280,20 @@ export class Reviewer {
   private rowOf(key: string): Said {
     const r = regOf(key)!, g = this.view.grid(r.item), i = (r.type === 'row' ? g.rows : g.cols).indexOf(key), cells = i < 0 ? this.lastCells(r) : r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i]);
     const text = cells.map((c) => this.said(c)).filter(Boolean).join(' | ');
-    return text ? { text, markup: true } : { text: 'Empty', isNote: true };
+    return text ? { text } : { text: 'Empty', isNote: true };
   }
   /** What is on the page now. */
-  private sayNow(key: string): Said { const v = this.view.shown(key); return this.say(key, shownText(this.s, v), undefined, [], v?.value ?? null); }
+  private sayNow(key: string): Said {
+    // (a reference that several added is one, with what each of them has)
+    const v = this.view.shown(key), all = [...this.s.aliases.values()].find((l) => l.includes(key));
+    return this.say(key, all ? (this.view.reference(all)?.text ?? null) : shownText(this.s, v), undefined, [], v?.value ?? null);
+  }
+  /** What became of a comment that was resolved and is no longer there as that (null: it wasn't resolved). The registers of its thread stay as they were. */
+  private sayUnresolved(thread: string): Said | null {
+    const was = last(this.s.versions(`${thread}@resolved`), (v) => v.value !== null)?.value;
+    if (!was || !flagIn(was)) return null;
+    return { text: this.view.val(flagOf(thread)) !== null ? 'Reopened' : 'Deleted', isNote: true };
+  }
   private cell(x: unknown): string { return isObj(x) ? partText(x.text) || partText(x.comment) || this.sayField(null, x) : partText(x); }
 
   /** Which part of its card a register is. */
@@ -302,7 +314,10 @@ export class Reviewer {
   /** The cells a row or column had when it was last there. */
   private lastCells(r: Reg): string[] {
     const l = (this.s.file(r.file)?.parts.get(r.item)?.cell ?? []).filter((k) => { const c = regOf(k)!; return (r.type === 'row' ? c.part : c.col) === r.part; });
-    return l.flatMap((k) => { const v = last(this.s.versions(k), (x) => x.value !== null && x.value !== '-'); return v ? [v.value!] : []; });
+    // (as the table has them now, and without the ones of a column or row that is gone too)
+    const g = this.view.grid(r.item), across = (r.type === 'row' ? g.cols : g.rows).map((k) => regOf(k)!.part), at = (k: string): number => { const c = regOf(k)!; return across.indexOf(r.type === 'row' ? c.col! : c.part); };
+    const there = across.length ? l.filter((k) => at(k) >= 0).sort((a, b) => at(a) - at(b)) : l;
+    return there.flatMap((k) => { const v = last(this.s.versions(k), (x) => x.value !== null && x.value !== '-'); return v ? [v.value!] : []; });
   }
   private said(cell: string | undefined): string { try { return plainMarkup(this.cell((JSON.parse(cell ?? '[]') as unknown[])[0]), (ref) => this.mention(ref)).trim(); } catch { return ''; } }
   /** What a mention of a compound in a text prints. */
@@ -455,12 +470,24 @@ export class Reviewer {
       const { old, now } = this.before(key, l);
       if (r.type === 'pos') { isMoved ||= old !== null && now !== null && old !== now && (!!r.file || !keys.some(([k]) => k === `${r.owner}@in`)); continue; }
       if (old === now) continue;
-      if (r.type === 'resolved') { out.push({ what: '', old: null, now: { text: now && flagIn(now) ? 'Resolved' : 'Reopened', isNote: true } }); continue; }
+      if (r.type === 'resolved') {
+        const both = [old, now], [was, is] = both.map((v) => (v && flagIn(v) ? this.say(key, v, undefined, both) : null));
+        out.push({ what: '', old: was && is && was.text !== is.text ? was : null, now: is ?? { text: 'Reopened', isNote: true } });
+        continue;
+      }
+      if (old === '@thread' && now === null) {
+        const said = this.sayUnresolved(key);
+        if (said && !keys.some(([k]) => k === `${key}@resolved`)) out.push({ what: '', old: null, now: said });
+        continue;
+      }
       // (a list or a table that is there now, or what kind a file is: its parts say what is in it)
       if ([old, now].some((v) => v !== null && isHolder(r, v))) {
         if (r.type === 'file' && now === null) out.push({ what: '', old: null, now: { text: 'Deleted', isNote: true } });
+        // (a text that is a picture or another file now, or the other way round)
+        else if (r.type === 'file' && [old, now].some((v) => v !== null && !isHolder(r, v))) out.push({ what: '', old: null, now: this.sayNow(key) });
         continue;
       }
+      if (r.type === 'col' && old !== null && now !== null) { out.push({ what: 'Column', old: this.say(key, old, undefined, [old, now]), now: this.say(key, now, undefined, [old, now]) }); continue; }
       if (r.type === 'row' || r.type === 'col') {
         const said = this.rowOf(key);
         lines.add(`${r.item} ${r.part}`);
@@ -501,13 +528,15 @@ export class Reviewer {
       // (of several saves: one card)
       const id = `${p.id} ${e.at}`, was = back.get(id);
       if (was) { was.reopen!.unshift({ undo: e.id }); continue; }
-      const isWhole = p.id.endsWith('|@in'), k = e.changes.map((c) => c.key).find((x) => this.place(x)?.id === p.id)!, v = this.view.val(k);
-      const now: Said | null = isWhole ? { text: this.view.where(p.owner) === 'live' ? 'Put back' : 'Taken out', isNote: true } : v !== null && isHolder(regOf(k)!, v) && regOf(k)!.type === 'value' ? null : safely(() => this.sayNow(k), null);
+      const isWhole = p.id.endsWith('|@in'), its = e.changes.map((c) => c.key).filter((x) => this.place(x)?.id === p.id), thread = its.map((x) => regOf(x)!).find((r) => r.item.startsWith(THREADS))?.item;
+      // (what was done to a comment is said, not what is kept of it)
+      const k = its.find((x) => regOf(x)!.type === 'resolved') ?? its[0], v = this.view.val(k), said = !isWhole && thread && this.view.val(thread) === null ? this.sayUnresolved(thread) : null;
+      const now: Said | null = isWhole ? { text: this.view.where(p.owner) === 'live' ? 'Put back' : 'Taken out', isNote: true } : said ? said : v !== null && isHolder(regOf(k)!, v) && regOf(k)!.type === 'value' ? null : safely(() => this.sayNow(k), null);
       back.set(id, { ...this.card(isWhole ? { ...p, what: this.kindOf(p.owner) } : p, e, e.id), type: 'done', of: 'update', choice: 'rejected', isMine: true, remarks: e.note ? [{ by: e.by, at: e.at, text: e.note.text }] : [], now, reopen: [{ undo: e.id }], ord: ordOf(e.id) });
     }
     pushAll(out, back.values());
     for (const u of this.updates((card, e) => isSeen(seen, card, e), (e) => seqOf(e.id) <= own(seen.base, e.who))) {
-      out.push({ id: u.id, owner: u.owner, field: u.field, name: u.name, what: u.what, by: u.by, who: u.who, at: u.at, remarks: u.remarks, type: 'done', of: 'update', choice: 'accepted', isMine: true, now: u.did !== 'changed' ? { text: plainName(u.did), isNote: true } : u.parts.at(-1)?.now ?? null, reopen: null, unsee: u.id, ord: ordOf(u.entries.at(-1)!) });
+      out.push({ id: u.id, owner: u.owner, field: u.field, name: u.name, what: u.what, by: u.by, who: u.who, at: u.at, remarks: u.remarks, type: 'done', of: 'update', choice: 'accepted', isMine: true, now: u.did !== 'changed' ? { text: plainName(u.did), isNote: true } : last(u.parts, (x) => x.now !== null)?.now ?? null, reopen: null, unsee: u.id, ord: ordOf(u.entries.at(-1)!) });
     }
     return out.sort((a, b) => b.ord - a.ord).map(({ ord: _, ...c }) => c);
   }
