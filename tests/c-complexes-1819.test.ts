@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+//
+// Typed complexes, ions in square brackets and ferrocenes in files, from the outside review of Chemweave #1819,
+// read by the real chemistry engine. One describe for each line of changes/c-complexes-1819.md, in its order.
+
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+import { structures } from '../src/cli/ops';
+import { countElectrons } from '../src/chem/electrons';
+import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
+import { labelGraph } from '../src/chem/labels';
+import { readSpecies } from '../src/chem/species';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { readCml, writeCml } from '../src/io/cml';
+import { Doc, type Atom } from '../src/model';
+import { bracketCharge } from '../src/text/charge-digits';
+
+type Read = { smiles: string; formula: string };
+const read = async (d: Doc) => { const got = (await structures(d)) as unknown as Read[]; return { formula: got.map((s) => s.formula).join(' '), smiles: got.map((s) => s.smiles).join('.') }; };
+const lone = (label: string, z: number, more: Partial<Atom> = {}) => { const d = new Doc(); d.edit('label', () => { d.addAtom(0, 0, z, { label, ...more }); }); return d; };
+const cdxml = (d: Doc) => readCdxml(writeCdxml(d)).doc;
+const cml = (d: Doc) => { const e = new Doc(); e.restoreContents(readCml(writeCml(d.contents(), 'x'))!); return e; };
+/** Each label's formula on Canvas, and the same with what a ChemDraw file gives back. */
+const formulas = async (list: readonly (readonly [string, number, string])[]) => {
+  for (const [text, z, formula] of list) {
+    const d = lone(text, z), got = await read(d);
+    expect(got.formula, text).toBe(formula);
+    expect(await read(cdxml(d)), text).toEqual(got);
+  }
+};
+
+describe('an ion of one element in square brackets or with a raised minus', () => {
+  it('is the same ion when a ChemDraw file is opened again', async () => {
+    // no source needed: the ions typed, superoxide, ozonide, S2− and N2+
+    await formulas([['O2⁻', 8, 'O2−'], ['[O2]-', 8, 'O2−'], ['[O2]⁻', 8, 'O2−'], ['[O3]-', 8, 'O3−'], ['[S2]-', 16, 'S2−'], ['[N2]+', 7, 'N2+'], ['O2²⁻', 8, 'O2 2−']]);
+  });
+});
+
+describe('a complex ion with its charge set apart by a space', () => {
+  it('is the same ion when a ChemDraw file is opened again', async () => {
+    // no source needed: the formulas and charges typed
+    await formulas([['Fe(CN)6 3-', 26, 'C6FeN6 3−'], ['MoO2(O2)2 2-', 42, 'MoO6 2−'], ['Co(NH3)6 3+', 27, 'CoH18N6 3+'], ['[Fe(CN)6]1-', 26, 'C6FeN6−'], ['Fe⁺²', 26, 'Fe 2+']]);
+  });
+});
+
+describe('halides before their metal with a charge of 2−', () => {
+  it('are that metal’s complex ion', async () => {
+    // no source needed: the formulas typed, with the charge (tetrachloridoplatinate(2−), IUPAC Red Book 2005, IR-9.2)
+    await formulas([['Cl4Pt2-', 78, 'Cl4Pt 2−'], ['Cl4Pd2-', 46, 'Cl4Pd 2−'], ['Cl2Pd2-', 46, 'Cl2Pd 2−'], ['(PPh3)2ClRh2+', 45, 'C36H30ClP2Rh 2+'], ['(CO)3Cl3Re2-', 75, 'C3Cl3O3Re 2−']]);
+  });
+});
+
+describe('isocyanides, acetates and cyanamide on a metal', () => {
+  it('are whole ligands, with no hydrogen added', async () => {
+    // no source needed: the formulas typed (MeNC is C2H3N, PhNC C7H5N, acetate C2H3O2, trifluoroacetate C2F3O2, cyanamide CN2)
+    await formulas([
+      ['Pd(MeNC)2Cl2', 46, 'C4H6Cl2N2Pd'], ['Pd(CNMe)2Cl2', 46, 'C4H6Cl2N2Pd'], ['Pd(PhNC)2Cl2', 46, 'C14H10Cl2N2Pd'], ['Pd(CNPh)2Cl2', 46, 'C14H10Cl2N2Pd'],
+      ['Pd(CF3CO2)2', 46, 'C4F6O4Pd'], ['Pd(CF3COO)2', 46, 'C4F6O4Pd'], ['Cl2Pd(O2CCF3)2', 46, 'C4Cl2F6O4Pd'], ['ClFe(CNtBu)4', 26, 'C20H36ClFeN4'], ['Zn(NCN)', 30, 'CN2Zn'],
+    ]);
+    expect((await read(lone('Pd(CH3CO2)2', 46))).smiles).toBe((await read(lone('Pd(OAc)2', 46))).smiles);
+    expect(readSpecies('Zn(NCN)')?.graph.atoms).toHaveLength(4);
+  });
+});
+
+describe('EDTA', () => {
+  it('is a name that is not read, never deuterium and tritium', () => {
+    expect(['EDTA', 'EDTA4-', 'Na2EDTA', 'Fe(EDTA)'].map((t) => labelGraph(t, 0))).toEqual([null, null, null, null]);
+    expect(labelGraph('XD', 0)?.atoms).toHaveLength(2);
+  });
+});
+
+describe('Electron Count of a typed ion', () => {
+  it('takes a charge digit on the line with its sign raised, and one set apart after the metal', () => {
+    const count = (text: string, z: number) => { const d = lone(text, z); return countElectrons(d, [...d.atoms.keys()][0]).map(({ charge, oxidation, l, x }) => [charge, oxidation, l, x]); };
+    // no source needed: the charge typed, and the oxidation state of each ion by counting its ligands (IUPAC Red Book 2005, IR-5.4.2.2)
+    expect([count('Fe3⁺', 26), count('PdCl42⁻', 46), count('Fe(CO)42⁻', 26)]).toEqual([[[3, 3, 0, 0]], [[-2, 2, 0, 4]], [[-2, -2, 4, 0]]]);
+    expect([count('(bpy)3Ru 2+', 44), count('Fe(CN)6 1-', 26)]).toEqual([[[2, 2, 6, 0]], [[-1, 5, 0, 6]]]);
+  });
+});
+
+describe('a ferrocene with its rings drawn as lines, in a Chem4Word structure', () => {
+  const sandwich = (d: Doc, x: number, z: number, label: string | null, split: boolean) => d.edit('sandwich', () => {
+    const metal = d.addAtom(x, 0, z, label ? { label } : {}).id;
+    for (const y of [-50, 50]) {
+      const ring = Array.from({ length: 5 }, (_, i) => d.addAtom(x + 14 * Math.cos(2 * Math.PI * i / 5), y + 14 * Math.sin(2 * Math.PI * i / 5), 6).id);
+      ring.forEach((a, i) => d.addBond(a, ring[(i + 1) % 5], 1.5, 'solid', { circle: true }));
+      bondHapto(d, metal, ring);
+    }
+    if (split) for (const b of [...d.bonds.values()]) if ((b.a1 === metal || b.a2 === metal) && haptoEnd(d, b)) splitHapto(d, b.id);
+  });
+  const charges = (d: Doc) => [...new DOMParser().parseFromString(writeCml(d.contents(), 'x'), 'application/xml').getElementsByTagNameNS('*', 'atom')].map((a) => +(a.getAttribute('formalCharge') ?? 0)).filter((q) => q).sort((p, q) => p - q);
+  it('keeps its charges beside another complex, and those typed in its metal’s label', async () => {
+    const two = new Doc();
+    sandwich(two, 0, 26, null, false);
+    sandwich(two, 300, 26, null, true);
+    // (iron(II), iron(III) in ferrocenium, and cyclopentadienides, C5H5⁻: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., ch. 25)
+    expect(charges(two)).toEqual([-1, -1, -1, -1, 2, 2]);
+    // (zirconium(IV) with a chloride written on it: 3+)
+    for (const [label, z] of [['Fe+', 26], ['ZrCl+', 40]] as const) {
+      const d = new Doc();
+      sandwich(d, 0, z, label, true);
+      expect(charges(d), label).toEqual([-1, -1, 3]);
+      expect((await read(cml(d))).formula, label).toBe((await read(d)).formula);
+    }
+  });
+});
+
+describe('what the first version of these changes got wrong', () => {
+  it('reads I3 after a complex as Electron Count does', () => {
+    // no source needed: one triiodide, or three iodides on the ammine of cobalt(III)
+    const iodine = (t: string) => readSpecies(t)!.graph.atoms.filter((a) => a.z === 53).map((a) => a.charge);
+    expect(['[Cu(bpy)2]I3', '[Rh(COD)2]I3', '[Cp2Fe]I3', '[Co(NH3)6]I3'].map(iodine)).toEqual([[0, -1, 0], [0, -1, 0], [0, -1, 0], [-1, -1, -1]]);
+  });
+  it('keeps the 2 of a carbonyl dimer a count while it is typed', () => {
+    expect(['[Mn(CO)5]2-', '[Co(CO)4]2-', '[Fe(CO)4]2-', '[Fe(CN)6]4-'].map((t) => bracketCharge(t, t.length - 1))).toEqual([0, 0, 1, 1]);
+  });
+});

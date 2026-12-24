@@ -270,7 +270,9 @@ function organicAnions(label: string): string {
  * −2), as plain digits would run the count and the charge together. Other raised digits (¹³CO, η⁵) stay.
  */
 function plainLabel(label: string): { text: string; charge?: number } {
-  const t = label.trim();
+  let t = label.trim();
+  // (only the sign raised, after a charge digit on the line, Fe3⁺ and PdCl42⁻: as Fe3+ and PdCl42− are read)
+  if (/\d[⁺⁻]$/.test(t) && (!raisedCharge(t) || /[₀-₉]\d[⁺⁻]$/.test(t))) t = plainSigns(t);
   if (!/[₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/.test(t)) return { text: t };
   const digits = (s: string) => s.replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))).replace(/⁺/g, '+').replace(/⁻/g, '−');
   const lowered = (s: string) => s.replace(/[₀-₉]/g, digits);
@@ -316,8 +318,13 @@ function metalLabelParts(label: string, charged = false): LabelParts | null {
     const salt = alkaliSaltParts(label);
     if (salt) return salt;
   }
+  // (a metal after its ligands with its charge set apart, (bpy)3Ru 2+: as (bpy)3Ru2+)
+  if (!boxed && !raised && /\s[2-4][+\-−]$/.test(label)) {
+    const together = label.replace(/\s{1,3}(?=\d[+\-−]$)/, '');
+    if (metalAfterLigands(together)) label = together;
+  }
   // (a charge set apart by a space, MoO2(O2)2 2-)
-  const apart = boxed ? null : /\s{1,3}([2-8]?)([+\-−])$/.exec(label);
+  const apart = boxed ? null : /\s{1,3}([1-8]?)([+\-−])$/.exec(label);
   // (a metal after its ligands with its charge, (bpy)3Ru2+: the metal first, before the charge is taken off)
   const ion = boxed || apart || raised ? null : metalAfterLigands(plainSigns(label));
   if (boxed) label = boxed.ion;
@@ -458,6 +465,9 @@ function boxedParts(boxed: BoxedComplex, read: { z: number; ligands: string[]; o
   if (sum % boxed.count) return null;
   return { ...read, counter, beside: [], sealed: true, charge: boxed.charge ?? (counter.length ? sum / boxed.count : undefined) };
 }
+
+/** Whether a complex in square brackets with I3 after it, [Cu(bpy)2]I3, is read with one triiodide, not three iodides. */
+export const takesTriiodide = (label: string): boolean => !!metalLabelParts(label)?.counter?.some((c) => c.name === 'I3');
 
 /** The ligands of the classical ammine, aqua and halide complexes, whose metals are commonly 3+ (Housecroft and Sharpe, 5th ed., 2018, chapter 21). */
 const HARD_LIGANDS: ReadonlySet<string> = new Set(['NH3', 'H2O', 'OH2', 'en', 'py', 'bpy', 'bipy', 'phen', 'MeCN', 'NCMe', 'F', 'Cl', 'Br', 'I', 'OH']);

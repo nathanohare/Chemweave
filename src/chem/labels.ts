@@ -46,7 +46,7 @@ export const NICKNAMES: Record<string, string> = Object.assign(Object.create(nul
   CO2R: 'C(=O)O*', CHO: 'C=O', COMe: 'C(C)=O', OAc: 'OC(C)=O', OTf: 'OS(=O)(=O)C(F)(F)F', SO2Ph: 'S(=O)(=O)c1ccccc1',
   SO2Me: 'S(=O)(=O)C', Bpin: 'B1OC(C)(C)C(C)(C)O1', BPin: 'B1OC(C)(C)C(C)(C)O1', Cp: 'C1C=CC=C1',
   // solvents and ligands, bonded through the atom a metal would hold
-  THF: 'O1CCCC1', DMF: 'O=CN(C)C', DMSO: 'O=S(C)C', Et2O: 'O(CC)CC', DME: 'O(C)CCOC', MeCN: 'N#CC', NCMe: 'N#CC', NCEt: 'N#CCC', NCiPr: 'N#CC(C)C', NCtBu: 'N#CC(C)(C)C', NCCD3: 'N#CC([2H])([2H])[2H]', PhCN: 'N#Cc1ccccc1',
+  THF: 'O1CCCC1', DMF: 'O=CN(C)C', DMSO: 'O=S(C)C', Et2O: 'O(CC)CC', DME: 'O(C)CCOC', MeCN: 'N#CC', NCMe: 'N#CC', NCEt: 'N#CCC', MeNC: '[C-]#[N+]C', EtNC: '[C-]#[N+]CC', iPrNC: '[C-]#[N+]C(C)C', nBuNC: '[C-]#[N+]CCCC', PhNC: '[C-]#[N+]c1ccccc1', BnNC: '[C-]#[N+]Cc1ccccc1', MesNC: '[C-]#[N+]c1c(C)cc(C)cc1C', NCiPr: 'N#CC(C)C', NCtBu: 'N#CC(C)(C)C', NCCD3: 'N#CC([2H])([2H])[2H]', PhCN: 'N#Cc1ccccc1',
   HMPA: 'O=P(N(C)C)(N(C)C)N(C)C',
   'o-Tol': 'c1ccccc1C', 'm-Tol': 'c1cccc(C)c1', oTol: 'c1ccccc1C', mTol: 'c1cccc(C)c1',
   // phosphines (P first; the second P of a chelating one is left free)
@@ -380,9 +380,11 @@ export function anyGroupNames(a: { label: string | null; group?: string }): stri
  * that read as a formula too (PNP, IMe: P–N–P, I–Me), so labels such as PNPh keep their meaning.
  */
 // (and nitriles written from their N, whose first letters would take the NCiPr of NCiPr2)
-const WHOLE_ONLY = new Set<string>(['NCEt', 'NCiPr', 'NCtBu']);
+// (and isocyanides, the ligand alone in its brackets, Pd(MeNC)2Cl2, whose letters would be a chain)
+const ISOCYANIDES = ['MeNC', 'EtNC', 'iPrNC', 'nBuNC', 'PhNC', 'BnNC', 'MesNC'];
+const WHOLE_ONLY = new Set<string>(['NCEt', 'NCiPr', 'NCtBu', ...ISOCYANIDES]);
 /** The Ligand Library's abbreviations. */
-const LIGAND_NAMES: ReadonlySet<string> = new Set(LIGANDS.flatMap((l) => l.abbr));
+const LIGAND_NAMES: ReadonlySet<string> = new Set([...LIGANDS.flatMap((l) => l.abbr), ...ISOCYANIDES]);
 
 // Formula-like entries (CO2Me, NO2, CF3…) are shown as their elements so they can be
 // reversed the ChemDraw way (MeO2C, O2N, F3C); true abbreviations stay whole. Phosphines
@@ -617,7 +619,7 @@ export function tokenize(label: string): Token[] {
   while (i < label.length) {
     const rest = label.slice(i);
     const start = i;
-    let tok: Token | null = null;
+    let tok: Token | null = null, word: string | undefined;
     let g = GENERIC_NAMES.get(label[i])?.find((x) => rest.startsWith(x) && !/[a-z]/.test(rest[x.length] ?? ''));
     const num = NUMBERED_GENERIC.exec(rest)?.[0];
     if (num && !/[a-z]/.test(rest[num.length] ?? '') && (!g || num.length > g.length)) g = num;
@@ -637,6 +639,10 @@ export function tokenize(label: string): Token[] {
     } else if (nick && (!g || nick.length >= g.length)) {
       tok = { kind: 'nick', text: nick, count: 1, charge: '' };
       i += nick.length;
+    } else if (g && (word = /^[A-Z]{3,}(?![a-z])/.exec(rest)?.[0]) && /[DT]/.test(word) && [...word].every((c) => /[DT]/.test(c) || GENERIC.has(c))) {
+      // (EDTA is a word, not two groups of any kind with a deuterium and a tritium)
+      tok = { kind: 'other', text: word, count: 1, charge: '' };
+      i += word.length;
     } else if (g && !(g.length === 1 && elementNumber(rest.slice(0, 2)) !== undefined && /[a-z]/.test(rest[1] ?? ''))) {
       tok = { kind: 'generic', text: g, count: 1, charge: '' };
       i += g.length;
@@ -4512,6 +4518,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     return r;
   }
   if (!NICKNAMES[label]) label = metalFormula(label);
+  // (NCN alone on a metal is cyanamide, NCN²⁻, as Electron Count has it, not a chain with a hydrogen on its N nor the pincer)
+  if (/^[A-Z][a-z]?\(NCN\)$/.test(label)) label = label.replace('(', '(=');
   // (an ion in square brackets with its charge after them, [Fe(CN)6]3− or [PF6]−, as it is without them: Fe(CN)6³⁻, PF6⁻)
   const boxed = NICKNAMES[label] ? null : /^\[([^[\]]{1,80})\]([2-8]?[+\-−])$/.exec(plainSigns(label));
   if (boxed) {
@@ -4850,8 +4858,8 @@ const CHAIN_IONS = /^(?:(S|Se|Te)([2-9]|1\d)|(O)(3))$/;
  * label or charge, read as readingBonds says.
  */
 export function chargedDiatomic(label: string, ext: number, charge: number): MiniGraph | undefined {
-  // (N2+ and O2+ with the + typed: the same ions)
-  const name = label.trim();
+  // (N2+ and O2+ with the + typed: the same ions; and the O2 of [O2], with its charge beside the brackets)
+  const name = charge ? label.trim().replace(/^\[([A-Z][a-z]?[2-9])\]$/, '$1') : label.trim();
   const typed = ext === 0 && !charge && !NICKNAMES[name] ? typedCharge(name) : null;
   if (typed && (typed.digit || /^[NO]2$/.test(typed.body) && typed.charge === 1 || oxoMetalate(typed.body, typed.charge))) return chargedDiatomic(typed.body, ext, typed.charge);
   if (ext !== 0 || !charge) return undefined;
@@ -4869,7 +4877,7 @@ export function chargedDiatomic(label: string, ext: number, charge: number): Min
     const atoms = Array.from({ length: n }, (_, i) => (i === 0 ? at(z, -1) : i < n - 1 ? at(z, 0) : charge === -2 ? at(z, -1) : at(z, 0, 2)));
     return { atoms, bonds: atoms.slice(1).map((_, i) => ({ a: i, b: i + 1, order: 1 })) };
   }
-  const order = diatomicOrder(label);
+  const order = diatomicOrder(name);
   if (!order || (charge !== 1 && charge !== -1 && charge !== -2)) return undefined;
   const z = name[0] === 'N' ? 7 : 8;
   // (the atom that gives the metal its pair is the first: the + is on the other)

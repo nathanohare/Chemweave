@@ -14,6 +14,7 @@ import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
 import { GROUP_LIKE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
+import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
@@ -278,7 +279,8 @@ function readComplexSalt(body: string): Species | null {
   const n = Number(m[3] || 1);
   let beside: MiniGraph[] = [], q = 0;
   if (m[4]) {
-    const anion = counterAnion(m[4]);
+    // (I3 with no brackets is a triiodide on what isn't an ammine or the like, [Cu(bpy)2]I3: as Electron Count has it)
+    const anion = counterAnion(m[4] === 'I3' && takesTriiodide(body) ? '(I3)' : m[4]);
     if (!anion) return null;
     beside = Array<MiniGraph>(anion.count).fill(anion.graph);
     q = -anion.count * anion.charge;

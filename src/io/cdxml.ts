@@ -3281,7 +3281,18 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
  * "Fe+2", "Ca++", "+H3N", or typed raised, "SO4²⁻"): the characters from `from` up to `to`. The whole text when it shows no such charge.
  */
 export function chargelessSpan(text: string, charge: number | undefined): { from: number; to: number } {
-  text = plainSigns(text);
+  const span = chargeSpan(text, charge);
+  // (nor the space it was set apart by, Fe(CN)6 3−, nor the 1 of [Fe(CN)6]1−)
+  if (span.to < text.length) {
+    if (Math.abs(charge!) === 1 && /(?:\]|\s)1$/.test(text.slice(0, span.to))) span.to--;
+    while (span.to > span.from && /\s/.test(text[span.to - 1])) span.to--;
+  }
+  return span;
+}
+
+function chargeSpan(text: string, charge: number | undefined): { from: number; to: number } {
+  // (raised signs written several times, Fe⁺⁺, or before their number, Fe⁺²)
+  if (/[⁺⁻](?:[⁺⁻]|[²³⁴⁵⁶⁷⁸])$/.test(text)) text = plainSigns(text).replace(/[⁺⁻][²³⁴⁵⁶⁷⁸]$/, (s) => (s[0] === '⁺' ? '+' : '−') + s[1].normalize('NFKC'));
   const all = { from: 0, to: text.length };
   if (!charge || !Number.isInteger(charge)) return all;
   // (its digits, its sign or both raised, SO4²⁻, SO42⁻ or SO4²-: the digit on the line only where the charge is that one)

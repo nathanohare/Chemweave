@@ -65,7 +65,7 @@ const ONE_THIOLATE = /\((?:OPh|SMe|SEt|SPh|StBu)\)(?!\d)/g;
 /** A hydride written last, after a ligand's brackets: the H of [Rh(cod)H], not of water, [Ni(cat)2H2O]. */
 const HYDRIDE_LAST = /\)\d*H\]/;
 /** The metals of an odd number of electrons whose neutral carbonyls are dimers by a metal–metal bond, Mn2(CO)10 and Co2(CO)8, where Fe(CO)4 and Cr(CO)5 with 2− are ions (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 24 to 26). */
-const CARBONYL_DIMER = /^\[(?:(?:Mn|Tc|Re)\(CO\)5|(?:Co|Rh|Ir)\(CO\)4)\]2$/;
+const CARBONYL_DIMER = /^\[(?:(?:Mn|Tc|Re)\(CO\)5|(?:Co|Rh|Ir)\(CO\)4)\]2?$/;
 
 /** A carboxylate or sulfonate written in another way than those of BRIDGING: [1] how many. */
 const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA)(?![a-z])\)?(\d*)/g;

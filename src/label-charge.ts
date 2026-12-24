@@ -8,7 +8,7 @@ export const MAX_CHARGE = 15;
 export function labelCharge(label: string | null | undefined): number {
   if (!label) return 0;
   // (set apart by a space, Fe(CN)6 3-: the digit is the charge's)
-  const apart = /\S\s{1,3}([2-8])([+\-−])$/.exec(label);
+  const apart = /\S\s{1,3}([1-8])([+\-−])\s*$/.exec(label);
   if (apart) return (apart[2] === '+' ? 1 : -1) * Number(apart[1]);
   const toks = tokenize(label);
   const text = toks[toks.length - 1]?.charge ?? '';

@@ -1043,11 +1043,12 @@ function ionicHapto(c: Contents): Contents {
   // the atoms of each ring or chain, and the 1½ bonds joined to them (a fused benzo ring), whose bonds are written as the molfile has them
   // (and those of an odd ligand on the same metal with a line to each of its atoms, the other ring of a ferrocene after
   // Split Hapto Bond, whose charge the metal's counts too)
-  const metals = new Set(hapto.length ? hapto.flatMap((h) => c.bonds.filter((b) => b.a1 === h.id || b.a2 === h.id).map((b) => (b.a1 === h.id ? b.a2 : b.a1))) : c.atoms.filter((a) => isMetalAtom(a)).map((a) => a.id));
+  // (and a ferrocene drawn so beside another hapto complex)
+  const metals = new Set(c.atoms.filter((a) => isMetalAtom(a)).map((a) => a.id));
   const onLines = lineLigands(d, metals, { has: (id) => !byId.get(id)?.multi }).filter((l) => l.atoms.length % 2 === 1);
   if (!hapto.length && !onLines.length) return c;
-  // (only the metals of those ligands, and less the charge a metal's label has written in it, ZrCl+, which the label keeps)
-  const ofLines = new Set(onLines.map((l) => l.metal));
+  // (only the metals of those ligands and of the hapto bonds)
+  const ofLigands = new Set([...onLines.map((l) => l.metal), ...hapto.flatMap((h) => c.bonds.filter((b) => b.a1 === h.id || b.a2 === h.id).map((b) => (b.a1 === h.id ? b.a2 : b.a1)))]);
   const typed = (a: Atom) => (a.label && metals.has(a.id) ? ionCharge({ ...a, charge: 0 }) : 0);
   const system = new Set<number>([...hapto.flatMap((a) => a.multi!), ...onLines.flatMap((l) => l.atoms)]);
   const adj = new Map<number, Bond[]>();
@@ -1083,7 +1084,9 @@ function ionicHapto(c: Contents): Contents {
     // (a ring atom labelled with its bare symbol, C, is written as the molfile writer took it: as unlabelled, with its hydrogens)
     atoms: c.atoms.map((a) => {
       let out = a;
-      if ((system.has(a.id) || (hapto.length ? metals : ofLines).has(a.id)) && charge.has(a.id) && charge.get(a.id)! - typed(a) !== a.charge) out = { ...out, charge: charge.get(a.id)! - typed(a) };
+      if ((system.has(a.id) || ofLigands.has(a.id)) && charge.has(a.id) && charge.get(a.id)! !== a.charge) out = { ...out, charge: charge.get(a.id)! };
+      // (a charge written in a metal's label, Fe+ or ZrCl+, is part of that one, so no longer in the label too)
+      if (out !== a && typed(a)) out = { ...out, label: labelWithoutCharge(a.label!, a.z) };
       if (system.has(a.id) && a.label && a.label === SYMBOLS[a.z] && !isMetalAtom(a)) out = { ...out, label: null };
       return out;
     }),
