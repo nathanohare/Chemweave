@@ -10958,11 +10958,12 @@ function toggleLayoutTitle(): void {
 
 async function renameLayout(): Promise<void> {
   const d = masterViewNow();
+  finishTyping();
+  // (after what was typed is put in, which makes the layout anew)
   const def = d?.pageLayout();
   if (!d || !def) return;
-  finishTyping();
   const got = await ask('Rename Layout', [{ name: 'name', label: 'Layout name', value: def.name }], { ok: 'Rename' });
-  if (got?.name.trim() && masterViewNow() === d && d.pageLayout() === def) d.setLayoutMeta({ name: got.name.trim() }, 'Rename Layout');
+  if (got?.name.trim() && masterViewNow() === d && d.pageLayout()?.id === def.id) d.setLayoutMeta({ name: got.name.trim() }, 'Rename Layout');
 }
 
 /**

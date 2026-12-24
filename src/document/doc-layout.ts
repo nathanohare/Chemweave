@@ -1701,7 +1701,8 @@ export class DocLayouter {
     this.parted = [];
     const lastSec = sec;
     // (where the lines are now: the columns a section ends with are evened out after they are set)
-    const inColumn = (i: number): string => `${pages.findIndex((g) => i >= g.first && i < g.end)} ${lines[i].band?.[0]}`;
+    // (a line across the whole page and one in the columns under or over it are not in two columns)
+    const parted = (i: number, k: number): boolean => { const a = lines[i].band?.[0], b = lines[k].band?.[0]; return pages.findIndex((g) => i >= g.first && i < g.end) !== pages.findIndex((g) => k >= g.first && k < g.end) || (a !== undefined && b !== undefined && a !== b); };
     for (let p = 0; p < n; p++) {
       if (!paras[p].keepNext) continue;
       const first = p;
@@ -1710,7 +1711,7 @@ export class DocLayouter {
       // (on their own section's page, which can be another size than the last one's)
       useSection(secOf[first] ?? 0);
       const chain = Array.from({ length: p - first + 1 }, (_, i) => first + i), reach = chain.map(floatsBelow);
-      if (!reach.some(Boolean) || !chain.slice(1).some((q) => endIn[q - 1] !== undefined && setIn[q] !== undefined && inColumn(endIn[q - 1]) !== inColumn(setIn[q]))) continue;
+      if (!reach.some(Boolean) || !chain.slice(1).some((q) => endIn[q - 1] !== undefined && setIn[q] !== undefined && parted(endIn[q - 1]!, setIn[q]!))) continue;
       // (not those no page can hold: the headings, and the start of the text or the figures beside them)
       let at = 0, low = 0;
       chain.forEach((q, i) => {

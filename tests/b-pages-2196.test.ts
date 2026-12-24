@@ -52,6 +52,15 @@ describe('a window answered after another drawing came up', () => {
     expect(flash).toHaveBeenCalledTimes(left ? 2 : 0);
   });
 
+  it.each([[true], [false]])('Rename Layout renames the layout it was asked for, also after typing in it (another layout: %s)', async (left) => {
+    const set = vi.fn();
+    let id = 'own-1', def = { id, name: 'Before' };
+    const d = { pageLayout: () => def, setLayoutMeta: set };
+    // (putting in what was typed makes the layout anew)
+    await run<() => Promise<void>>(body('async function renameLayout('), { masterViewNow: () => d, finishTyping: () => { def = { ...def }; }, ask: async () => { if (left) id = 'own-2'; def = { ...def, id }; return { name: 'After' }; } })();
+    expect(set).toHaveBeenCalledTimes(left ? 0 : 1);
+  });
+
   it.each([[true], [false]])('Map Number Format and Insert Picture work on the drawing they were chosen for (left: %s)', async (left) => {
     const { doc, flash, leave, sameDrawing } = app(), done = vi.fn();
     const wait = <T>(v: T) => async () => { if (left) leave(); return v; };

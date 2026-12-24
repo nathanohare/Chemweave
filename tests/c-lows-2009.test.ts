@@ -312,6 +312,16 @@ describe('Keep with Next beside a floating picture, a footnote or space', () => 
     expect(new Set([...at(14), ...at(15)])).toEqual(new Set(['0 326']));
   });
 
+  it('leaves a heading over a section of two columns on the same page where it is', () => {
+    const start = newDocument(), section = { kind: 'continuous', page: { ...start.page, w: 616, h: 400, left: 40, right: 40, top: 40, bottom: 40, cols: 2 }, hf: start.hf } as never;
+    const objects = { 1: picture(60, 60, { float: float({ x: 0, y: 0 }) }) };
+    const t = docOf([...many(5), ['#1Heading', { keepNext: true }], ['word', { section }], ...many(3)], objects, { w: 616 });
+    const l = layouter(), once = vi.spyOn(l as unknown as { layoutOnce: () => DocLayout }, 'layoutOnce'), lay = l.layout(t);
+    expect(lay.text.lines.some((x) => x.band)).toBe(true);
+    expect(pagesOf(lay, 5)).toEqual(pagesOf(lay, 0));
+    expect(once).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves a long heading whose last lines are with the text after it as it was', () => {
     const lay = layouter().layout(docOf([[`${words(23)}#1`], [`#2${words(29)}`, { keepNext: true }], [words(23)], [words(28)]], { 1: note(words(22)), 2: picture(180, 160, { float: float({ x: 0, y: 1, wrap: 'topBottom' }) }) }));
     expect(lay.pages).toHaveLength(2);
