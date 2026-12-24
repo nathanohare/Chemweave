@@ -47,7 +47,7 @@ describe('a polymer, CH3–[CH2CH2]n–CH3, is never written as butane', () => {
   it('on the clipboard', async () => {
     setSmilesMaker(molToSmiles);
     expect(await structureSmiles(polyethylene())).toBe(PE);
-    // (a count is drawn out: octane, no source needed)
+    // (no source needed: a count is drawn out, two ends and three units of two carbons, octane)
     expect(await structureSmiles(polyethylene('3'))).toBe('CCCCCCCC');
   });
   it('in a picture’s alt text and a SMILES list', async () => {
