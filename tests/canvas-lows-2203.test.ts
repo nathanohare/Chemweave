@@ -9,6 +9,7 @@ import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { toMolfile } from '../src/chem/molfile';
 import { textRuns } from '../src/chem/arrow-text';
+import { repeatGroups } from '../src/chem/polymer';
 import { askedConflicts, planNumbers, numberConflicts, type NumberConflict } from '../src/chem/compound-numbers';
 import { plainMeasure } from '../src/chem/reaction';
 import { plainText } from '../src/richtext';
@@ -93,6 +94,22 @@ describe('Expand Label on a label with a bond at each end', () => {
     doc.edit('Double', () => doc.updateBond(bond.id, { order: 2 }));
     expect(ed.expandableLabels()).toEqual([]);
   });
+  it('keeps repeat brackets round all of a unit drawn as one label', () => {
+    for (const label of ['CH2CH2', 'CONH', 'OCH2']) for (const tail of [1, 5]) {
+      const { doc, ed, id } = drawn(label, tail), a = doc.atoms.get(id)!, L = doc.style.bondLength;
+      doc.edit('Brackets', () => {
+        doc.addShape({ kind: 'bracket', x1: a.x - 0.45 * L, y1: a.y + L, x2: a.x - 0.45 * L, y2: a.y - L, bracketPair: 1 } as never);
+        doc.addShape({ kind: 'bracket', x1: a.x + 0.45 * L, y1: a.y - L, x2: a.x + 0.45 * L, y2: a.y + L, bracketPair: 1, repeat: 'n' } as never);
+      });
+      expect(repeatGroups(doc)[0].inner).toEqual([id]);
+      const had = new Set(doc.atoms.keys());
+      ed.expandLabels(ed.expandableLabels(), new Map());
+      const made = [...doc.atoms.keys()].filter((x) => !had.has(x)), g = repeatGroups(doc);
+      expect(g).toHaveLength(1);
+      expect([label, tail, [...g[0].inner].sort((x, y) => x - y)]).toEqual([label, tail, [id, ...made]]);
+      expect(g[0].crossing).toHaveLength(2);
+    }
+  });
   it('leaves one in a ring', () => {
     const doc = new Doc(), L = doc.style.bondLength;
     let id = 0;
@@ -111,11 +128,11 @@ describe('Text over an arrow', () => {
   const marked = (text: string) => textRuns(text).map((r) => (r.sub ? `_${r.text}` : r.sup ? `^${r.text}` : r.text)).join('|');
   // (an ion's charge goes at the upper right: IUPAC Red Book 2005, IR-4.4.2.2)
   it('raises the sign of an ion with a charge of one', () => {
-    expect(['[PF6]-', '[Ag(NH3)2]+', '[Bu4N]+[PF6]-', 'NH4+ Cl-', 'NO3-(aq)', 'Na+/K+', 'Me3O+BF4-'].map(marked)).toEqual(
-      ['[PF|_6|]|^-', '[Ag(NH|_3|)|_2|]|^+', '[Bu|_4|N]|^+|[PF|_6|]|^-', 'NH|_4|^+| Cl|^-', 'NO|_3|^-|(aq)', 'Na|^+|/K|^+', 'Me|_3|O|^+|BF|_4|^-']);
+    expect(['[PF6]-', '[Ag(NH3)2]+', '[Bu4N]+[PF6]-', 'NH4+ Cl-', 'NO3-(aq)', 'Na+/K+', 'Me3O+BF4-', 'n-Bu4N+ Br-', 'NH4+Cl-/H2O', '[Bu4N]+[PF6]-.'].map(marked)).toEqual(
+      ['[PF|_6|]|^-', '[Ag(NH|_3|)|_2|]|^+', '[Bu|_4|N]|^+|[PF|_6|]|^-', 'NH|_4|^+| Cl|^-', 'NO|_3|^-|(aq)', 'Na|^+|/K|^+', 'Me|_3|O|^+|BF|_4|^-', 'n-Bu|_4|N|^+| Br|^-', 'NH|_4|^+|Cl|^-|/H|_2|O', '[Bu|_4|N]|^+|[PF|_6|]|^-|.']);
   });
   it('leaves a hyphen, a dash or a plus between reagents on the line', () => {
-    expect(['Ph- group', 'K2CO3- then', 'NaH + MeI', '(+)-BINAP', 'step 1-', 'Pd/C- H2', 'Red-Al', 'K2CO3+ MeI', 'H2O2+ NaOH', 'Pd(OAc)2+[nBu4N]Br', 'Et3N+\nMsCl', 'Zn+ AcOH', '4-Cl- and 4-Br-aryl', 'DIBAL-H-', 'H- and C-nucleophiles', '[Pd]- and [Cu]-cat.', 'BF3-\nOEt2'].flatMap(textRuns).filter((r) => r.sup)).toEqual([]);
+    expect(['Ph- group', 'K2CO3- then', 'NaH + MeI', '(+)-BINAP', 'step 1-', 'Pd/C- H2', 'Red-Al', 'K2CO3+ MeI', 'H2O2+ NaOH', 'Pd(OAc)2+[nBu4N]Br', 'Et3N+\nMsCl', 'Zn+ AcOH', '4-Cl- and 4-Br-aryl', 'DIBAL-H-', 'H- and C-nucleophiles', '[Pd]- and [Cu]-cat.', '[Pd(0)]- and', 'BF3-\nOEt2'].flatMap(textRuns).filter((r) => r.sup)).toEqual([]);
   });
 });
 
@@ -203,6 +220,10 @@ describe('H-Dot on a bold bond between two ring-fusion carbons', () => {
     doc.edit('Wedge', () => { doc.updateAtom(b, { hDot: undefined }); doc.updateBond(bond, { display: 'wedge' }); });
     expect(ed.markH(a, 'dot')).toBe(false);
     expect(said[1]).toContain('three single bonds');
+    // (nor could this one with the bond plain: four bonds)
+    doc.edit('Bold', () => { doc.updateBond(bond, { display: 'bold' }); doc.addBond(a, doc.addAtom(100, 80, 6).id, 1); });
+    expect(ed.markH(a, 'dot')).toBe(false);
+    expect(said[2]).toContain('three single bonds');
   });
 });
 
@@ -234,7 +255,7 @@ describe('The fill of a pasted cell', () => {
   // (of two declarations the later counts, and background sets background-color: CSS Backgrounds 3, 2.10; CSS Cascade 4, 6.4.4)
   it('is the last one its style gives, unless one is marked important', () => {
     const td = (style: string) => { const e = document.createElement('td'); e.setAttribute('style', style); return fillOf(e); };
-    expect(['background-color:#000000;background:#ffffff', 'background:#ffffff;background-color:#000000', 'background-color:#000000;background:none', 'background-color:#000000 !important;background:#ffffff'].map(td))
-      .toEqual(['pale', 'dark', null, 'dark']);
+    expect(['background-color:#000000;background:#ffffff', 'background:#ffffff;background-color:#000000', 'background-color:#000000;background:none', 'background-color:#000000 !important;background:#ffffff', 'background-color:#000000;background:notacolor', 'background-color:#000000;background:no-repeat center white'].map(td))
+      .toEqual(['pale', 'dark', null, 'dark', 'dark', 'pale']);
   });
 });

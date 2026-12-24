@@ -215,7 +215,7 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
     sup.add(m.end);
   }
   // (the sign of an ion with a charge of one, which has no number: [PF6]-, NH4+, Na+)
-  for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;]))|[+\-−–](?=$|[\s,;/)]|\((?:aq|s|l|g)\)))/g)) {
+  for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;/)]|\.(?:\s|$)))|[+\-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g)) {
     const at = m.index! + 1;
     if (!sup.has(at) && singlyCharged(text, at)) sup.add(at);
   }
@@ -238,8 +238,10 @@ function singlyCharged(text: string, at: number): boolean {
   }
   const ion = text.slice(from, at).replace(/^\d+(?=[A-Z[(])/, ''), plus = text[at] === '+';
   // (part of a longer word, 4-Cl- and DIBAL-H-: a hyphen)
-  if (/[-−–]/.test(text[from - 1] ?? '')) return false;
+  if (/[-−–]/.test(text[from - 1] ?? '')) return plus && /(?:^|[^A-Za-z\d])[nst]$/.test(text.slice(Math.max(0, from - 3), from - 1)) && /^(?:Bu|Pr|Pent|Hex|Oct)4[NP]$/.test(ion);
   // (a count after a metal dimer and a dash, [Rh(cod)Cl]2-, is no charge: read above; nor is what follows [Pd] or [1], a short name)
+  // (nor is it after an oxidation state, [Pd(0)]- and)
+  if (/^\[[A-Z][a-z]?\((?:0|[IVX]{1,4})\)\]$/.test(ion) && !plus) return false;
   if (/^\[.*\]$/.test(ion)) return /[A-Z].*[A-Z\d]/.test(ion);
   return plus ? ONE_PLUS.test(ion) : PLAIN_ANIONS.has(ion) || ONE_MINUS.test(ion);
 }

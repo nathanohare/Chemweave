@@ -84,8 +84,22 @@ export function expandBetween(doc: Doc, id: number): number[] {
     else if (k < to && !doc.bondBetween(ids[k], ids[to])) doc.addBond(ids[k], ids[to], order, 'solid', extra);
   }
   tookPlace(doc, a, ids);
+  if (brackets) drawIn(doc, brackets, a, ids, bond);
   followBrackets(doc, brackets);
   return ids;
+}
+
+/**
+ * The atoms a label became, put in the copy of the drawing before (bracketedCopy) all but where the label was: a repeat
+ * unit drawn as one label is all of them, so its brackets go round them all.
+ */
+function drawIn(doc: Doc, before: Doc, a: Atom, ids: readonly number[], bond: Bond): void {
+  const made = new Set(ids), tiny = 1e-4 * doc.style.bondLength;
+  before.bulk(() => {
+    before.removeBond(bond.id);
+    ids.forEach((id, k) => { if (id !== a.id) { const { x: _x, y: _y, ...rest } = structuredClone(doc.atoms.get(id)!); before.addAtom(a.x + tiny * (k + 1), a.y, rest.z, rest); } });
+    for (const b of doc.bonds.values()) if ((made.has(b.a1) || made.has(b.a2)) && !before.bondBetween(b.a1, b.a2)) before.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
+  });
 }
 
 /** The turn that has the bond from `was` back to the label at `a` point back along `dir`. */

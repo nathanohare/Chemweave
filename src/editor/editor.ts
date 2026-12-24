@@ -9489,7 +9489,9 @@ export class Editor {
     if (!off && !canMarkH(this.doc, id)) {
       // (a bold, hashed or dashed bond with no narrow end describes the atom it starts at: the other one can take the mark)
       const other = [...(this.doc.adj.get(id) ?? [])].map((bid) => this.doc.bonds.get(bid)!)
-        .find((b) => !isWedge(b.display) && b.display !== 'wavy' && stereoAnchor(this.doc, b) === id && canMarkH(this.doc, b.a1 === id ? b.a2 : b.a1));
+        .filter((b) => !isWedge(b.display) && b.display !== 'wavy' && stereoAnchor(this.doc, b) === id && canMarkH(this.doc, b.a1 === id ? b.a2 : b.a1))
+        // (and only where this atom could with the bond plain: not a carbon with four bonds, or a nitrogen)
+        .find((b) => { const plain = new Doc(); plain.loadFrom(this.doc); plain.bulk(() => plain.updateBond(b.id, { display: 'solid' })); return canMarkH(plain, id); });
       this.onNotice(other ? 'The bold, hashed or dashed bond here already shows this carbon\'s configuration. Put the H-Dot or H-Dash on the carbon at the other end of that bond, or make the bond plain first.'
         : 'H-Dot and H-Dash go on a carbon with three single bonds and one hydrogen, such as a ring-fusion carbon, with no wedge, bold, hashed, dashed or wavy bond of its own.');
       return false;
