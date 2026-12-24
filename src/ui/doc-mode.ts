@@ -5396,8 +5396,10 @@ export class DocumentMode {
     return to < 0 ? para : to;
   }
 
-  private noParaOn(page: number): void {
-    this.host.flash(`No paragraph that starts on page ${page + 1} can hold the figure, so it stays on its own paragraph's page.`, 6000);
+  /** Say that a figure can't be on a page, and which page it is on with its own paragraph (the next one, where the figure pushed that paragraph over). */
+  private noParaOn(page: number, id?: number): void {
+    const on = this.file?.layout().objects.find((o) => o.id === id)?.page;
+    this.host.flash(`No paragraph that starts on page ${page + 1} can hold the figure, so it is on ${on === undefined || on === page ? "its own paragraph's page" : `page ${on + 1}, with its own paragraph`}.`, 6000);
   }
 
   /** While a figure (and its group) is dragged over another page than it is on, which it goes to only when let go: where it will be, to outline there. Null on its own page. */
@@ -5480,7 +5482,7 @@ export class DocumentMode {
       else if (k >= 5 || Math.abs(now.y - y) < 0.5) return true;
     }
     f.ed.update(was, null, ...sel);
-    if (!quiet) this.noParaOn(page);
+    if (!quiet) this.noParaOn(page, all[0].id);
     return false;
   }
 
@@ -5544,7 +5546,7 @@ export class DocumentMode {
     // (one that text goes round, dropped across the bottom margin, takes its new paragraph to the next page with it: kept on
     // this page instead, up from the margin, as one dropped on another page is)
     const now = f.layout().objects.find((o) => o.id === id);
-    if (now && now.page !== lead.page) this.floatOnPage(lead.page, boxes, true);
+    if (now && now.page !== lead.page && !this.floatOnPage(lead.page, boxes, true)) this.noParaOn(lead.page, id);
   }
 
   /** Insert > Shapes: a shape from the library, as a drawing in the text at the caret (double-click to change it). */

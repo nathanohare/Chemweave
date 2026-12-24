@@ -91,6 +91,20 @@ describe('Dragging a floating figure', () => {
       expect(f.t).toBe(before);
     }
   }, 60000);
+  it('says where it went when no paragraph on its page can hold it there', async () => {
+    const flash = vi.fn();
+    // (a long paragraph from page 1 fills page 2 but for a few lines, where the only paragraph that starts there does)
+    let said = 0;
+    for (let n = 340; n < 400; n += 4) {
+      const { dm, f } = await docMode({ runs: [{ text: `${'heat the flask gently '.repeat(n)}\n` }, objectRun(5, {}), { text: 'Last' }], objects: { 5: pic({ wrap: 'topBottom' }, { h: 20 }) }, paras: [{}, {}] } as never, { flash });
+      const o = at(f, 5), page = o.page, pg = f.layout().pages[page], foot = pg.top + pg.h - pg.setup.bottom;
+      flash.mockClear();
+      drag(dm, { x: o.x + 5, y: o.y + 5 }, { x: o.x + 5, y: foot - 5 });
+      const on = at(f, 5).page;
+      if (on !== page) { said++; expect(flash.mock.calls.flat().join(), String(n)).toContain(`so it is on page ${on + 1}, with its own paragraph`); } else expect(flash).not.toHaveBeenCalled();
+    }
+    expect(said).toBeGreaterThan(0);
+  }, 60000);
   it('beside its own paragraph, a long one, it goes up from the margin', async () => {
     const { dm, f } = await start([{ text: 'Start\n' }, objectRun(5, {}), { text: 'heat the flask gently '.repeat(700) }], { 5: pic({}) }, 2);
     const o = at(f, 5), pg = f.layout().pages[0], foot = pg.top + pg.h - pg.setup.bottom;
