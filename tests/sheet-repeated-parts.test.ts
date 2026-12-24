@@ -193,7 +193,9 @@ describe('a workbook that uses one part in many places', () => {
     const link = `<externalLink xmlns="${M}"><!--${'x'.repeat(1_000_000)}--></externalLink>`;
     const wb = (n: number) => `<workbook xmlns="${M}" xmlns:r="${R}"><sheets><sheet name="S" sheetId="1" r:id="s0"/></sheets><externalReferences>${'<externalReference r:id="e"/>'.repeat(n)}</externalReferences></workbook>`;
     const got = await readXlsx(book(1, () => '<sheetData/>', { 'xl/workbook.xml': wb(60), 'xl/_rels/workbook.xml.rels': rels([['s0', 'worksheet', 'worksheets/sheet0.xml'], ['e', 'externalLink', 'externalLinks/e.xml']]), 'xl/externalLinks/e.xml': link }));
-    expect(got.book.externalLinks.length).toBeLessThan(8);
+    // (the others are left bare, each in its place: formulas name a linked workbook by its number)
+    expect(got.book.externalLinks).toHaveLength(60);
+    expect(got.book.externalLinks.filter((l) => JSON.stringify(l).length > 100_000).length).toBeLessThan(8);
     expect(got.warnings).toContain(CUT);
     const PANES = 'http://schemas.microsoft.com/office/2011/relationships/webextensiontaskpanes';
     const panes = await readXlsx(book(1, () => '<sheetData/>', { '_rels/.rels': rels([['r1', 'officeDocument', 'xl/workbook.xml'], ...Array.from({ length: 40 }, (_, i) => [`p${i}`, PANES, 'xl/panes.xml'] as [string, string, string])]), 'xl/panes.xml': '<taskpanes xmlns="urn:x"/>' }));
