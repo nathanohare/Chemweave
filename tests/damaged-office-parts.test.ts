@@ -9,6 +9,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Deck } from '../src/deck/deck';
 import { writePptx } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
+import { DAMAGED_KEPT } from '../src/io/kept-parts';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { readDocx } from '../src/io/docx';
 import { Workbook } from '../src/sheet/workbook';
@@ -43,9 +44,9 @@ describe('PowerPoint: parts beside the slides', () => {
   });
   it.each([
     ['speaker notes', /^ppt\/notesSlides\/notesSlide2\.xml$/, 'The speaker notes of some slides were damaged or missing from this file, and were left out.', ['Note 1', '', 'Note 3']],
-    ['show settings', /^ppt\/presProps\.xml$/, 'The Set Up Show and print settings of this file were damaged, so the usual ones are used.', undefined],
-    ['view settings', /^ppt\/viewProps\.xml$/, 'The view settings of this file (its guides and grid) were damaged, so the usual ones are used.', undefined],
-    ['tags', /^ppt\/tags\/[^/]*\.xml$/, 'Some of the data Chemweave and other programs keep beside the slides was damaged and was left out; what it belongs to came in as PowerPoint shows it.', undefined],
+    ['show settings', /^ppt\/presProps\.xml$/, 'The Set Up Show and print settings of this file were damaged or missing, so the usual ones are used.', undefined],
+    ['view settings', /^ppt\/viewProps\.xml$/, 'The view settings of this file (its guides and grid) were damaged or missing, so the usual ones are used.', undefined],
+    ['tags', /^ppt\/tags\/[^/]*\.xml$/, 'Some of the data Chemweave and other programs keep beside the slides was damaged or missing and was left out; what it belongs to came in as PowerPoint shows it.', undefined],
   ])('damaged %s cost only themselves', async (_, which, said, notes) => {
     const got = open(hurt(await deck(), which));
     expect(got.slides).toHaveLength(3);
@@ -128,10 +129,13 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
     expect(linksOf(zipSync(saved))).toEqual(['Stock.xlsx', 'Prices.xlsx']);
     expect(strFromU8(saved['[Content_Types].xml']).split('externalLink+xml')).toHaveLength(3);
   });
-  it('content types nested too deep are refused, as any part is', async () => {
+  it('content types nested too deep are left out unread, and that is said', async () => {
     const f = linked();
     f['[Content_Types].xml'] = strToU8(`${'<a>'.repeat(6000)}${'</a>'.repeat(6000)}`);
-    await expect(readXlsx(zip(f))).rejects.toThrow('nested more than');
+    const got = await readXlsx(zip(f));
+    expect(got.warnings).toContain(DAMAGED_KEPT);
+    expect(got.warnings).not.toContain(LINK);
+    expect(linksOf(await writeXlsx(got.book, pictures))).toEqual(['Stock.xlsx', 'Prices.xlsx']);
   });
   it('a link listed twice, or to a part that is no link, keeps its place', async () => {
     const list = async (more: string, id: string, target: string, type = 'externalLink') => {
@@ -144,6 +148,15 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
     expect(await list(one, 'zz', 'externalLinks/externalLink1.xml')).toEqual(['Stock.xlsx', 'Stock.xlsx', 'Prices.xlsx']);
     expect(await list(one, 'zz', 'styles.xml')).toEqual(['Missing workbook.xlsx', 'Stock.xlsx', 'Prices.xlsx']);
     expect(await list(`<externalReference/>${one}`, 'zz', 'externalLinks/externalLink3.xml')).toEqual(['Missing workbook.xlsx', 'Missing workbook.xlsx', 'Stock.xlsx', 'Prices.xlsx']);
+  });
+  it('a large link listed again keeps its place without its values, and so do the links after it', async () => {
+    const f = linked();
+    f['xl/externalLinks/externalLink1.xml'] = strToU8(strFromU8(f['xl/externalLinks/externalLink1.xml']).replace('</externalLink>', `<!--${' '.repeat(6_000_000)}--></externalLink>`));
+    f['xl/workbook.xml'] = strToU8(strFromU8(f['xl/workbook.xml']).replace(/(<externalReference [^>]*\/>)/, '$1$1'));
+    const got = await readXlsx(zip(f));
+    expect(got.warnings.some((w) => w.startsWith('This workbook uses the same part'))).toBe(true);
+    expect(got.warnings).not.toContain(LINK);
+    expect(linksOf(await writeXlsx(got.book, pictures))).toEqual(['Stock.xlsx', 'Stock.xlsx', 'Prices.xlsx']);
   });
   it('a great many links that name no part are cut, and said', async () => {
     const f = linked();
@@ -172,7 +185,7 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
     wb.sheets[0].setInput(0, 0, '5');
     const files = hurt(unzipSync(await writeXlsx(wb, pictures)), /docProps\/app\.xml$/);
     files['_rels/.rels'] = strToU8(strFromU8(files['_rels/.rels']).replace(/<Relationship [^>]*app\.xml[^>]*\/>/, ''));
-    expect((await readXlsx(zip(files))).warnings).toEqual(['Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or the file\'s properties, was damaged and was left out.']);
+    expect((await readXlsx(zip(files))).warnings).toEqual(['Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or the file\'s properties, was damaged or missing and was left out.']);
   });
 });
 
