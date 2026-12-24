@@ -68,7 +68,7 @@ describe('a label typed with lowered digits as characters', () => {
 });
 
 describe('a ketone and the like written from its O', () => {
-  // (acetone, dimethyl sulfoxide, dimethylformamide, benzaldehyde and trimethylphosphine oxide: PubChem CID 180, 679, 6228, 240 and 69680)
+  // (acetone, dimethyl sulfoxide, dimethylformamide, benzaldehyde and trimethylphosphine oxide: PubChem CID 180, 679, 6228 and 240, and CAS 676-96-0)
   const names = [['OCMe2', 'CC(C)=O'], ['OC(CH3)2', 'CC(C)=O'], ['OSMe2', 'CS(C)=O'], ['OCHNMe2', 'CN(C)C=O'], ['OCHPh', 'O=Cc1ccccc1'], ['OPMe3', 'CP(C)(C)=O']] as const;
   it('is that molecule on its own', async () => {
     for (const [label, want] of names) expect(await read(label, 8), label).toBe(want);
