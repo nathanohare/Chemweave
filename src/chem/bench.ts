@@ -4,7 +4,7 @@
 // shows (the mass and volume of 0.5 mmol, say).
 
 import { oneSpace } from '../text/space-runs';
-import { SAME_IN_BRACKETS, SLASH_REMARK, anotherSubstance, changeAt, closedCup, densityText, gasAlone, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, plainDegrees, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, type Change } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, anotherSubstance, changeAt, closedCup, densityText, gasAlone, gasInUnit, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, plainDegrees, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, type Change } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -253,7 +253,6 @@ export function readDensity(texts: string[], name = ''): number | null {
     // (after a value in g/L, a gas's, a number with nothing at all said of it is the gas's too, against air: "1.25 g/L; 1.5")
     let gas = false;
     for (const [i, t] of clauses.entries()) {
-      if (gasAlone(clauses[i + 1], clauses[i + 2])) continue;
       const gasBefore = gas;
       for (const m of t.matchAll(DENSITY)) {
         const end = m.index! + m[0].length;
@@ -267,19 +266,17 @@ export function readDensity(texts: string[], name = ''): number | null {
         if (/^g\s*\/\s*l/.test(u)) { gas ||= !/solub|dissol|miscib|water/i.test(lead + tail.slice(0, 60)); continue; }
         const g = /^kg\s*\/\s*(?:m|cu)/.test(u) ? v / 1000 : v;
         if (g >= 0.05 && g <= 25) return g;
-        // (a gas's in kg/m³, "1.25 kg/m³; 1.5")
-        if (g > 0 && g < 0.01) gas = true;
       }
+      if (gasAlone(clauses[i + 1], clauses[i + 2])) continue;
       const rel = relativeDensity(t);
       // (nor one whose label has another unit, "Relative density (g/L): 1.25")
       if (rel && !/gas|vapou?r|air(?!-free)/i.test(rel[1] ?? '') && !otherLabel(rel[1] ?? '')) {
         const at = rel.index + rel[0].length - rel[2].length;
         // (a decimal comma, "1,25", is not read, and the same range as a density with its unit)
         const v = toNum(rel[2]);
-        if (!solutionDensity(t.slice(0, at)) && !hasPowerOfTen(t.slice(rel.index + rel[0].length)) && !isGasDensity(t.slice(0, at), t.slice(rel.index + rel[0].length)) && !anotherSubstance(t.slice(rel.index + rel[0].length), name) && v >= 0.05 && v <= 25) return v;
+        if (!solutionDensity(t.slice(0, at)) && !hasPowerOfTen(t.slice(rel.index + rel[0].length)) && !isGasDensity(t.slice(0, at), t.slice(rel.index + rel[0].length)) && !anotherSubstance(t.slice(rel.index + rel[0].length), name) && v >= 0.05 && v <= 23) return v;
       }
-      // (g/L written another way: "1.25 g/dm³", "1.25 g L-1")
-      if (/^[^;\d]{0,40}\d+(?:\.\d+)? ?g(?: ?\/ ?dm\^?[3³]| l ?[-−⁻][1¹])/i.test(t) && !/solub|dissol|miscib|water/i.test(t)) gas = true;
+      gas ||= gasInUnit(t);
       // a bare number that can only be a density: one that starts its clause, on its own ("0.98",
       // "0.98 at 20 °C/4 °C", "1.434 @ 20 °C (LIQ)", "0.98 to 0.99"; a range's first number), not a
       // percentage or a number with another unit

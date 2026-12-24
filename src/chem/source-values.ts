@@ -398,8 +398,8 @@ export function anotherSubstance(after: string, name = ''): boolean {
 
 /** What makes a percentage in the brackets of a density's label a solution's: "(10% solution, 20 °C)", "(30% aq.)", "(10% w/v)", "(50% in ethanol)"; "(100% solution)" and "(99% purity)" are the compound itself. */
 const SOLUTION_WORDS = /\b(?:solutions?|solns?|aq|aqueous|w\/v|wt\/vol|v\/v)\b|% ?(?:w\/w |by (?:weight|volume) )?in [a-z]/i;
-/** The same said without a percentage: "(1 M solution)", "(0.5 N aqueous solution)", "(1.5 M)", "(saturated solution)". */
-const OF_STRENGTH = /^\(\d+(?:\.\d+)? ?[MN]\)$|\b(?:saturated|\d+(?:\.\d+)? ?(?:M|N|m|mol\/[Ll]|molar|normal|molal))\b[^()[\]]{0,30}\b(?:solutions?|solns?)\b/;
+/** The same said without a percentage: "(1 M solution)", "(1M aq. NaOH)", "(1.5 M)", "(1 mol/L)", "(saturated solution)", "(saturated aqueous)". */
+const OF_STRENGTH = /\d ?(?:[MN]|mol\/[Ll]|[Mm]olar|[Nn]ormal|[Mm]olal)(?![\w/])|\bsaturated\b[^()[\]]{0,30}\b(?:solutions?|solns?|aq|aqueous)\b/;
 /** Whether the text before a value, or a whole text, names a solution as what it is of. */
 export const solutionNamed = (before: string): boolean => OF_SOLUTION.test(before);
 /** The same for a density, whose label may name the solution in brackets. */
@@ -416,6 +416,11 @@ export function solutionDensity(before: string): boolean {
 }
 /** Whether the parts after a density's, between semicolons, are the word gas or vapor and at most the source, which says what the density is of: "1.25; gas; (NTP, 1992)"; not "0.637; vapor; about 3.4", the vapor's own. */
 export const gasAlone = (part: string | undefined, next: string | undefined): boolean => /^\s*(?:gas|vapou?r)\s*$/i.test(part ?? '') && /^\s*(?:\(|$)/.test(next ?? '');
+/** Whether a part of a density's text gives a gas's in kg/m³, g/dm³ or their powers: "1.25 kg/m³", "1.25 g/dm³", "1.25 g L-1", under 50; not "1050 g/dm³" or a solubility. The number after it is then against air. */
+export function gasInUnit(part: string): boolean {
+  const m = /^[^\d]{0,40}(\d+(?:\.\d+)?)\s?(?:kg ?(?:\/ ?(?:cu ?m|m\^?[3³])|[·.]? ?m ?[-−⁻][3³])|g ?(?:\/ ?dm\^?[3³]|[·.]? ?(?:dm ?[-−⁻][3³]|l ?[-−⁻][1¹])))/i.exec(part.slice(0, 200));
+  return !!m && Number(m[1]) < 50 && !/solub|dissol|miscib|water/i.test(part);
+}
 /** An amount a number is given for, straight after it: the "/100 mL" of "1.02/100 mL", "per 100 g", "in 100 c.c.": no density. */
 export const PER_AMOUNT = /^ ?(?:\/|per\b|in\b) ?\d+ ?(?:[mcd]?l|cc|c\. ?c|cu|cubic|[cd]?m[3³]?|[km]?g|gms?|grams?|lbs?)(?![a-z])/i;
 
