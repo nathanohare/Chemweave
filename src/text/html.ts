@@ -288,6 +288,9 @@ const CSS_VALUES: Record<string, RegExp> = {
 const VERTICAL = /^(?:baseline|sub|super|top|text-top|middle|bottom|text-bottom)$/i;
 const SIZE_WORD = /^(?:(?:xx?-|xxx-)?(?:small|large)|medium|larger|smaller)$/i;
 
+/** A background with a picture, a function's color or one of its keywords, or a length. */
+const BACKGROUND = /\(|(?:^|[\s,/])(?:none|(?:no-)?repeat(?:-[xy])?|space|round|scroll|fixed|local|left|right|top|bottom|center|cover|contain|auto|(?:border|padding|content)-box|[-+]?[\d.]+(?:%|[a-z]{1,4})?)(?=$|[\s,/])/i;
+
 /** Whether a property can have a value (true for a property not known here). */
 function cssTakes(prop: string, v: string): boolean {
   if (!v) return false;
@@ -296,6 +299,8 @@ function cssTakes(prop: string, v: string): boolean {
   if (prop === 'vertical-align') return VERTICAL.test(v) || LENGTH.test(v);
   if (prop === 'font-size') return SIZE_WORD.test(v) || (LENGTH.test(v) && !v.startsWith('-'));
   if (prop === 'margin-top' || prop === 'margin-bottom') return v.toLowerCase() === 'auto' || LENGTH.test(v);
+  // (the shorthand: something in it that a background can have)
+  if (prop === 'background') return BACKGROUND.test(v) || v.slice(0, 500).split(/[\s,/]+/).some((w) => isCssColor(w)) || isCssColor(v);
   return CSS_VALUES[prop]?.test(v) ?? true;
 }
 
