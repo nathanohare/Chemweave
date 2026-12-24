@@ -4,6 +4,7 @@
 // An acyl group's label with two bonds, COPh or PhCO: its carbon has no bond left for its C=O, so it is marked, not saved as an ether.
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { countElectrons } from '../src/chem/electrons';
 import { inPlaceSmiles } from '../src/chem/expand';
 import { toMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
@@ -149,17 +150,28 @@ describe('a metal ion typed with its ligands first', () => {
     // Formulas by hand from the names; the ions are in Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed.: tris(2,2'-bipyridine)ruthenium(2+) (ch. 25),
     // tetraamminecopper(2+) (ch. 28), hexaaquairon(3+) and tetracarbonylferrate(2−) (ch. 25); the first two are bis(triphenylphosphine)- and bis(acetonitrile)palladium(2+)
     ['(PPh3)2Pd2+', 'C36H30P2Pd 2+'], ['(MeCN)2Pd2+', 'C4H6N2Pd 2+'], ['(bpy)3Ru2+', 'C30H24N6Ru 2+'], ['(NH3)4Cu2+', 'CuH12N4 2+'], ['(H2O)6Fe3+', 'FeH12O6 3+'], ['Cp2Zr2+', 'C10H10Zr 2+'],
+    ['(CO)4Fe2−', 'C4FeO4 2−'], ['(PPh3)2(CO)Pd2+', 'C37H30OP2Pd 2+'],
   ])('%s is one metal with its charge', (label, formula) => {
     const doc = drawn(label, 0).doc, id = [...doc.atoms.keys()][0];
     expect(labelTip(label, [0])?.formula).toBe(formula);
     const m = RDKit.get_mol(toMolfile(doc, [id]).molblock);
-    try { expect(formulaFromJson(m.get_json()).charge).toBe(Number(formula.slice(-2, -1))); } finally { m.delete(); }
+    try { expect(formulaFromJson(m.get_json()).charge).toBe(Number(formula.slice(-2, -1)) * (formula.endsWith('−') ? -1 : 1)); } finally { m.delete(); }
+  });
+  it.each([
+    // no source needed: the charge typed, and the d count it leaves the metal (group number less oxidation state)
+    ['(PPh3)2Pd2+', 2, 8], ['(bpy)3Ru2+', 2, 6], ['(NH3)4Cu2+', 2, 9], ['(H2O)6Fe3+', 3, 5], ['Cp2Zr2+', 2, 0], ['(CO)4Fe2−', -2, 10], ['(CO)5Mn−', -1, 8],
+  ])('%s is counted with its ligands and charge', (label, charge, d) => {
+    const doc = drawn(label, 0).doc, count = countElectrons(doc, [...doc.atoms.keys()][0])[0];
+    expect([count.charge, count.dn, count.notes]).toEqual([charge, d, []]);
   });
   it('a metal with a count of its own, or in a cluster, keeps it', () => {
     // no source needed: atoms counted in the label
     expect(labelTip('Pd2(PPh3)2+', [0])?.formula).toMatch(/Pd2\+$/);
     expect(labelTip('(PPh3)2Pd2Cl2', [0])?.formula).toContain('Pd2');
     expect(labelTip('(CO)9Co3+', [0])?.formula).toContain('Co3');
+    expect(labelTip('(CO)9(CMe)Co3+', [1])?.formula).toContain('Co3');
+    expect(labelTip('Cp2(CO)4Fe2+', [1])?.formula).toContain('Fe2');
+    expect(labelTip('(PPh3)2Pd12+', [0])?.formula).toContain('Pd12');
     expect(splitCharge('(PPh3)2Pd₂⁺')).toEqual({ body: '(PPh3)2Pd2', charge: 1 });
   });
 });
