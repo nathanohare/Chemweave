@@ -38,6 +38,9 @@ describe('a flash point', () => {
     expect(flash('270 °F for the 80:20 mixture')).toBeNull();
     // (only the mixture's, not the compound's own beside it, a small share's, or one in the sentence before)
     expect(flash('132 °C (open cup), 127 °C for a 65% 2,4:35% 2,6 TDI mixture')).toBe(132);
+    expect(flash('127 °C (closed cup), 132 °C (open cup) for the 80:20 mixture')).toBe(127);
+    expect(flash('127 °C and 132 °C for the 80:20 mixture')).toBe(127);
+    expect(flash('132 °C, open cup, for the 80:20 mixture')).toBeNull();
     expect(flash('100 °C for a 5% w/w mixture')).toBe(100);
     expect(flash('Flash point 40 °C for a 50% sample. Mixture with air is explosive.')).toBe(40);
     expect(flash('270 °F (EPA, 1998)')).toBeCloseTo(132.2, 1);

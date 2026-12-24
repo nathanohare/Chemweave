@@ -241,7 +241,7 @@ export function wholeLabel(label: string, ext: 0 | 1): MiniGraph | null {
 }
 
 /** Is a label a whole molecule (wholeLabel) whose first atom is another one once it has a bond to the rest: H2NCH2Ph and HOCH2Ph, read from the ring then, not from the N or O written first? */
-export function readFromFarEnd(label: string): boolean {
+export function joinedFromFarEnd(label: string): boolean {
   const alone = wholeLabel(label, 0)?.atoms[0], joined = alone && labelGraph(label, 1)?.atoms[0];
   return !!alone && !!joined && (alone.z !== joined.z || (alone.hCount ?? 0) !== (joined.hCount ?? 0));
 }

@@ -449,10 +449,20 @@ const PRODUCT = /\b(?:herbicides?|insecticides?|miticides?|acaricides?|fungicide
 const IGNITION = /(?:\b|auto|self)[- ]?ignit(?:es|ion)\b|\bexplodes\b/i;
 /**
  * A mixture's flash point: a remark that gives the compound's share of it, "(60% MEKP)", "/Chlorinated camphene 60%/"
- * (20 to 89%: a grade of 95% is the compound, and a few percent is of something else), "for a 80% 2,4:20% 2,6 TDI mixture" or "for the 80/20 mixture", or "Combustible solution)". Not a
+ * (20 to 89%: a grade of 95% is the compound, and a few percent is of something else), or "Combustible solution)". Not a
  * purity, or a share of water, moisture or what is lost.
  */
-const SHARE = /[(/] ?(?!anhydrous|purity|loss|lel\b|uel\b|relative|humidity|moisture|water|less than|at least)(?:[a-z][a-z ]{0,40} )?[2-8]\d ?%(?: (?!purity|pure|anhydrous ?[)/]|loss|relative|humidity|moisture|max|water ?[)/])[a-z][a-z ]{0,40})?[)/]|\bcombustible solution\)|\bfor (?:an?|the) [2-8]\d ?(?:%|[:/] ?\d\d) (?:[^;()°.]|\.\d){0,40}\bmixture\b/i;
+const SHARE = /[(/] ?(?!anhydrous|purity|loss|lel\b|uel\b|relative|humidity|moisture|water|less than|at least)(?:[a-z][a-z ]{0,40} )?[2-8]\d ?%(?: (?!purity|pure|anhydrous ?[)/]|loss|relative|humidity|moisture|max|water ?[)/])[a-z][a-z ]{0,40})?[)/]|\bcombustible solution\)/i;
+/** A reading said to be a mixture's: "for a 80% 2,4:20% 2,6 TDI mixture", "for the 80/20 mixture". */
+const MIXTURE = /\bfor (?:an?|the) [2-8]\d ?(?:%|[:/] ?\d\d) (?:[^;()°.]|\.\d){0,40}\bmixture\b/i;
+/** A part of a flash point's text without the reading that is a mixture's (MIXTURE): what comes before it, or nothing. */
+function withoutMixture(part: string): string {
+  const at = MIXTURE.exec(part)?.index;
+  if (at === undefined) return part;
+  // (from the last comma, period or "and" with a reading after it: "127 °C (closed cup), 132 °C (open cup) for the 80:20 mixture")
+  for (const m of [...part.slice(0, at).matchAll(/[,.] | and /g)].reverse()) if (/\d ?° ?[CF]\b/.test(part.slice(m.index, at))) return part.slice(0, m.index);
+  return '';
+}
 /** One reading in two units, the second in brackets or after a slash: "174 °F/ 345 °C", "106-109 °F /(41.11-42.78 °C)/". */
 const TWO_UNITS = /(?:^|[^\d.,])([-−]?\d{1,5}(?:\.\d{1,4})?) ?(?:°|deg\.?)? ?([CF]) ?(?:[(/=] ?[(/]?|,) ?(?:(?:[<>~]|below|above|over|about) ?)?([-−]?\d{1,5}(?:\.\d{1,4})?)(?: ?(?:to|[-–−]) ?([-−]?\d{1,5}(?:\.\d{1,4})?))? ?(?:°|deg\.?)? ?([CF])\b/gi;
 /** Whether a part gives one reading as two that are over 5 °C apart, so one of them is a misprint and nothing says which. */
@@ -466,7 +476,7 @@ function unitsDisagree(part: string): boolean {
 /**
  * A flash point's text without the parts that are not the compound's own: a solution's (withoutSolutions), a
  * commercial product's ("66 °C (OPEN CUP); COMMERCIAL GRADE IS 8 °C", "82 °F (CLOSED CUP) /DURSBAN 4E/"), an ignition temperature, its impurities', and a
- * mixture's (SHARE), and a reading whose °F and °C disagree. A product's name goes with the flash point after its comma ("Commercial
+ * mixture's (SHARE, MIXTURE), and a reading whose °F and °C disagree. A product's name goes with the flash point after its comma ("Commercial
  * grade, flash point 8 °C"), while "may contain impurities" after a comma is only a remark. A °F written after the bracketed °C is put with its number ("76 (24 °C) °F"). A zero written for the O of an open cup is no temperature ("252 °F 0C"),
  * where the reading before it isn't 0 °C itself ("32 °F 0C").
  */
@@ -480,7 +490,8 @@ export const ownFlash = (text: string): string => withoutSolutions(oneSpace(text
   // (with the impurities' own flash point, when it says one)
   .replace(/[,.] ?may contain [a-z ]{0,40}\bimpurities\b(?: (?:(?:with|having) (?:an? )?(?:lower )?flash ?points?\b|whose flash ?points? (?:is|are)\b)(?:[^;,.]|\.\d){0,80}(?=[;,.]|$))?/gi, '')
   .replace(/( ?° ?[CF]\)?) and (?=flash ?point\b)/gi, '$1; ')
-  .split(/;|, ?(?=(?:\d{1,4}(?:\.\d{1,2})?[-–−])?\d{1,4}(?:\.\d{1,2})? ?° ?[CF] for (?:an?|the) [2-8]\d ?[%:/])|[,.] ?(?=(?:(?:pure|commercial|technical|flash ?point)\b|(?:auto|self)?[- ]?ignit(?:es|ion)\b))/i)
+  .split(/;|[,.] ?(?=(?:(?:pure|commercial|technical|flash ?point)\b|(?:auto|self)?[- ]?ignit(?:es|ion)\b))/i)
+  .map(withoutMixture)
   .filter((part) => ![COMMERCIAL, IGNITION].some((re) => re.test(part.split(/\d/)[0])) && !PRODUCT.test(part) && !SHARE.test(part) && !/\bimpurities\b/i.test(part) && !unitsDisagree(part)).join(';');
 
 /** A salt of a metal that forms ions only: solid at room temperature, with no vapor and no boiling point near water's. */
