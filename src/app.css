@@ -6662,6 +6662,42 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .si-dash-color { display: grid; grid-template-columns: 26px 230px 44px auto; align-items: center; gap: 8px; }
 .si-dash-swatch { display: inline-flex; justify-content: center; align-items: center; height: 20px; border: 1px solid var(--line); }
 .si-dash-colors .si-link { align-self: flex-start; margin: 4px 0 0; padding: 0; }
+/* Review of a shared project: the Reviewing Pane at the right, the marks on the page, the counts in the tree. */
+#si-pane.si-reviewing { padding-right: min(var(--si-review-w, 320px), 40%); }
+.si-review { position: absolute; top: 0; right: 0; bottom: 0; width: min(var(--si-review-w, 320px), 40%); z-index: 4; display: flex; flex-direction: column; min-width: 0; background: var(--panel); border-left: 1px solid var(--line); font-size: var(--fs-sm); }
+.si-review[hidden] { display: none; }
+.si-review-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 10px; }
+.si-review-title { font-weight: 600; }
+.si-review-tabs { display: flex; border-bottom: 1px solid var(--line); }
+.si-review-tabs > button { flex: 1; padding: 4px 2px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: var(--fs-sm); cursor: pointer; }
+.si-review-tabs > button:hover { color: var(--text); }
+.si-review-tabs > button[aria-selected='true'] { color: var(--text); border-bottom-color: var(--si-ink); }
+.si-review-list { flex: 1; min-height: 0; overflow: auto; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+.si-review-none { margin: 4px; }
+.si-review-card { flex: none; padding: 5px 8px 6px; border: 1px solid var(--line); border-left: 3px solid var(--who, var(--line)); border-radius: var(--r-control); overflow-wrap: anywhere; }
+.si-review-card.on, .si-review-mark.on { background: color-mix(in srgb, var(--text) 6%, var(--panel)); }
+.si-review-by { display: flex; justify-content: space-between; gap: 8px; }
+.si-review-who { color: var(--who, var(--text)); font-weight: 600; }
+.si-review-at { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.si-review-at:hover { text-decoration: underline; }
+.si-review-v { margin-top: 2px; }
+.si-review-note { margin-top: 3px; color: var(--muted); }
+.si-review-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.si-review-why { flex: 1 1 100%; box-sizing: border-box; resize: vertical; font: inherit; }
+.si-review-pic { display: block; max-width: 200px; background: #fff; border-radius: var(--r-control); }
+.si-review-pic svg { display: block; width: 100%; height: auto; max-height: 130px; }
+:is(.si-review, .si-review-mark) del { color: var(--muted); }
+:is(.si-review, .si-review-mark) ins { text-decoration: underline; }
+.si-field.si-review-c, .si-cpd-head.si-review-c { box-shadow: -3px 0 0 var(--danger); }
+.si-field.si-review-u:not(.si-review-c), .si-cpd-head.si-review-u:not(.si-review-c) { box-shadow: -3px 0 0 var(--muted); }
+.si-review-mark { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 2px 6px; border-left: 2px solid var(--who, var(--line)); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.si-cpd-head > .si-review-mark { grid-column: 1 / -1; }
+.si-review-mark > .si-review-what { flex: 1 1 160px; min-width: 0; }
+.si-review-mark > .si-review-acts { margin-top: 0; }
+.si-review-strip { display: flex; flex-direction: column; gap: 4px; }
+.si-news { flex: none; min-width: 14px; padding: 0 4px; box-sizing: border-box; border-radius: 7px; background: var(--muted); color: var(--panel); font-size: 10px; line-height: 14px; text-align: center; }
+.si-news.conflict { background: var(--danger); }
+.si-row > .si-news:first-of-type { margin-left: auto; }
 .si-field.si-flash { outline: 2px solid var(--accent); outline-offset: 1px; animation: si-flash-fade var(--m-hi) var(--ease-hi) forwards; }
 @keyframes si-flash-fade { to { outline-color: transparent; } }
 

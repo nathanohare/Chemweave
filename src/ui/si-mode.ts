@@ -113,7 +113,9 @@ import { openTrash } from './si-trash';
 import { compoundsUnder } from '../si/trash';
 import { saveSnapshot } from '../si/snapshot';
 import { journalOf, type UndoStep } from '../si/journal';
-import type { Screen } from '../si/share/live';
+import type { LiveProject, Screen } from '../si/share/live';
+import type { Reviewed } from '../si/share/session';
+import type { SiReview } from './si-review';
 import { lookupName, PUBCHEM_PAGE, withoutRacemicCenters } from '../si/pubchem-name';
 import { PASTE_TYPE_LABELS, guessPastedType, hasFluorine, keptLine, pastedStem } from '../si/spectrum-paste';
 import { FIXED_COLUMNS, sectionPath, availableColumns, buildRows, chosenColumns, columnWidths, fieldLabel, filterOf, hiddenFixed, isCompact, isSplit, movedColumns, projectScope, sectionScope, setView, statusColors, storeStatusColors, summarize, summaryText, type DashboardFacts, type FixedColumn, type Row, type Scope } from '../si/dashboard';
@@ -629,6 +631,27 @@ const RIBBON = `
         <button data-si="show-resolved" aria-pressed="false" title="Also show resolved flags and comments in gray (click Reopen on a card to reopen it)">Show Resolved</button>
       </div>
     </div><div class="rb-label">Comments</div></div>
+    <div class="rb-group" data-si-shared hidden><div class="rb-row">
+      <button class="rb-big" data-si="review-pane" data-ic="review-pane" aria-pressed="true" title="Reviewing Pane: every conflict and every change others made in this shared project, with who made it, when, and what it was before"><span class="rb-icon">☰</span>Reviewing Pane</button>
+      <div class="rb-col">
+        <label class="rb-field" title="How others’ changes show on the page: All Markup (who changed it, and to what), Simple Markup (a bar beside each changed field), No Markup">Display <select data-si-review="display" aria-label="Display for Review">
+          <option value="all">All Markup</option><option value="simple">Simple Markup</option><option value="none">No Markup</option>
+        </select></label>
+        <label class="rb-field" title="Whose changes are listed, and accepted or rejected with Accept All Shown and Reject All Shown">Show <select data-si-review="who" aria-label="Reviewers"><option value="">All Reviewers</option></select></label>
+      </div>
+    </div><div class="rb-label">Tracking</div></div>
+    <div class="rb-group" data-si-shared hidden><div class="rb-row">
+      <button class="rb-big" data-si="review-accept" title="Accept, and go to the next: use the other person’s version of a conflict, or mark a change as seen"><span class="rb-icon">✓</span>Accept</button>
+      <button class="rb-big" data-si="review-reject" title="Reject, and go to the next: keep your version of a conflict, or put back what was there before a change"><span class="rb-icon">✗</span>Reject</button>
+      <div class="rb-col">
+        <button data-si="review-accept-all" title="Accept every conflict and change listed for the reviewers chosen in Show">Accept All Shown</button>
+        <button data-si="review-reject-all" title="Reject every conflict and change listed for the reviewers chosen in Show">Reject All Shown</button>
+      </div>
+      <div class="rb-col">
+        <button data-si="review-prev" title="Go to the conflict or change before this one">◀ Previous</button>
+        <button data-si="review-next" title="Go to the next conflict or change">Next ▶</button>
+      </div>
+    </div><div class="rb-label">Changes</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="warnings" data-ic="check-structure" title="Every automatic warning in the project (HRMS, NMR, yields, spectra, IDs), by compound: dismiss or restore them"><span class="rb-icon">⚠</span>Warnings</button>
       <button class="rb-big" data-si="manuscript-check" data-ic="si-check" title="Manuscript Check: compare the manuscript (Word or PDF) with the SI: compounds missing from either, and yields, ee and dr that differ"><span class="rb-icon">⇄</span>Manuscript Check</button>
@@ -2393,7 +2416,65 @@ export class SiMode {
     if (key !== this.shownKey) { const changed = this.shownKey === ''; this.shownKey = key; this.renderPage(); this.liveSoon(150, changed); } else { this.relabel(); this.liveSoon(); }
     this.paintWarnings();
     this.status();
+    this.paintReview();
     this.projectChecksSoon(p);
+  }
+
+  /** The Review tab's parts, made once a shared project is open (si-review.ts). */
+  private review: SiReview | null = null;
+  /** A project others change too is open, or (null) isn't shared any more: `run` runs what changes its files, with others' changes let in. */
+  async showShared(p: SiProject, live: LiveProject | null, run?: (f: () => Promise<Reviewed>) => Promise<Reviewed>): Promise<void> {
+    if (live && !this.review) {
+      const { SiReview } = await import('./si-review');
+      this.review ??= new SiReview({
+        idOf: (at, id) => (at.compounds.some((c) => c.id === id) ? displayId(at === this.project && this.report ? this.report : at.idReport(), id) : null),
+        orderOf: (at, owner) => this.placesOf(at).get(owner) ?? -1,
+        go: (owner, what) => this.goToOwner(owner, what),
+        pictureOf: (mol) => this.host.pictureOf(mol),
+        flash: (text, ms) => this.host.flash(text, ms),
+        run: async (at, f) => {
+          const go = this.runs.get(at);
+          if (!go) throw new Error('this project is not shared any more');
+          this.isActing = true;
+          try { await this.saved(at); return await go(f); } finally { this.isActing = false; }
+        },
+        // (after what is on its way: a step that is open is ended first)
+        did: (at, label, act) => void this.queued(at, async () => journalOf(at.folder)?.did(label, act)).catch((e: unknown) => console.error('That can’t be undone', e)),
+        changed: () => { if (this.project) { this.renderTree(); this.paintReview(); this.status(); this.host.changed(); } },
+      }, this.pane, this.ribbon);
+    }
+    if (live && run) this.runs.set(p, run); else this.runs.delete(p);
+    this.review?.share(p, live);
+    this.reviewNow(p);
+  }
+  private readonly runs = new WeakMap<SiProject, (f: () => Promise<Reviewed>) => Promise<Reviewed>>();
+  /** A decision about others' changes is being made: what it changes goes in though an Undo is under way. */
+  private isActing = false;
+  /** Something may have come that changed no file here (a conflict, someone's decision): the tree, the Review tab and the status bar. */
+  reviewNow(p: SiProject): void { if (this.review && this.project === p) { this.renderTree(); this.paintReview(); this.status(); } }
+  private paintReview(): void {
+    const { pick } = this;
+    this.review?.paint(this.project, this.page, pick.kind === 'project' || pick.kind === 'references' ? '' : 'id' in pick ? pick.id : '-');
+  }
+  /** Where each page of a project comes, by what it is of. */
+  private placesOf(p: SiProject): ReadonlyMap<string, number> {
+    if (this.places?.p === p && this.places.revision === p.revision) return this.places.at;
+    const at = new Map<string, number>([['', 0]]), add = (id: string): void => { if (!at.has(id)) at.set(id, at.size); };
+    const walk = (l: readonly SiSection[]): void => { for (const s of l) { add(s.id); for (const it of s.items) { add(it.id); if (it.kind === 'scheme') for (const c of it.children) add(c.id); } walk(s.children); } };
+    walk(p.top);
+    for (const s of p.sections) add(s.id);
+    for (const c of p.compounds) add(c.id);
+    this.places = { p, revision: p.revision, at };
+    return at;
+  }
+  private places: { p: SiProject; revision: number; at: ReadonlyMap<string, number> } | null = null;
+  /** The page of a compound, a section or a scheme ('' for the project's own, where `what` can be its references). */
+  private goToOwner(owner: string, what: string): void {
+    const p = this.project;
+    if (!p) return;
+    const to: Pick = !owner ? { kind: what === 'References' ? 'references' : 'project' } : owner.startsWith('c-') ? { kind: 'compound', id: owner } : owner.startsWith('k-') ? { kind: 'scheme', id: owner } : { kind: 'section', id: owner };
+    // (its spectra page is of the same compound)
+    if (JSON.stringify(to) !== JSON.stringify(this.pick) && !('id' in to && this.pick.kind === 'spectra' && this.pick.id === to.id)) this.go(to);
   }
 
   /**
@@ -2824,7 +2905,8 @@ export class SiMode {
       const done = cs.filter((c) => { const k = p.completion(c); return k.filled === k.total; }).length;
       lead = `${s.name}: ${done} of ${cs.length} compound${cs.length === 1 ? '' : 's'} complete`;
     }
-    const bits = [lead, `${flags} flag${flags === 1 ? '' : 's'}`, `${warns} warning${warns === 1 ? '' : 's'}`, ...(p.readOnly ? ['Open read-only'] : [])];
+    const review = this.review?.counts(p)?.all;
+    const bits = [lead, ...(review?.[0] ? [`${review[0]} conflict${review[0] === 1 ? '' : 's'} to review`] : []), ...(review?.[1] ? [`${review[1]} new update${review[1] === 1 ? '' : 's'}`] : []), `${flags} flag${flags === 1 ? '' : 's'}`, `${warns} warning${warns === 1 ? '' : 's'}`, ...(p.readOnly ? ['Open read-only'] : [])];
     this.host.hint(bits.join(' · '));
   }
 
@@ -2864,7 +2946,7 @@ export class SiMode {
     const pick = this.pick;
     const pickKey = JSON.stringify(pick);
     // what each row shows (the rows are only made again when one of them changed)
-    interface RowSpec { depth: number; icon: string; text: string; sel: Pick; title?: string; cls?: string; cid?: string }
+    interface RowSpec { depth: number; icon: string; text: string; sel: Pick; title?: string; cls?: string; cid?: string; /** Conflicts and new updates on its page (shared projects). */ news?: [number, number] }
     const specs: RowSpec[] = [];
     const row = (depth: number, icon: string, text: string, sel: Pick, more: Partial<RowSpec> = {}): void => { specs.push({ depth, icon, text, sel, ...more }); };
     row(0, svg('si', 16), p.title, { kind: 'project' }, { cls: 'si-root' });
@@ -2932,6 +3014,13 @@ export class SiMode {
       shown.push({ ...x, tw: i === 0 ? '' : kids[i] ? (closed ? 'shut' : 'open') : 'leaf' });
     }
 
+    const news = this.review?.counts(p);
+    if (news) {
+      // (what a folded row hides is counted on it)
+      const seen = new Set<string>(), of = (x: RowSpec): [number, number] => { const o = x.sel.kind === 'project' ? '' : ['section', 'scheme', 'compound'].includes(x.sel.kind) && 'id' in x.sel ? x.sel.id : null; if (o === null || seen.has(o)) return [0, 0]; seen.add(o); return news.of(o); };
+      let at = -1;
+      for (const x of specs) { if (shown[at + 1] && shown[at + 1].sel === x.sel) { at++; shown[at].news = [0, 0]; } const n = of(x), t = shown[at].news!; t[0] += n[0]; t[1] += n[1]; }
+    }
     const mark = (r: HTMLElement): void => {
       const on = r.dataset.sel === pickKey;
       r.classList.toggle('on', on);
@@ -2965,6 +3054,9 @@ export class SiMode {
       const t = el('span', 'si-row-text');
       if (x.cid !== undefined) t.append(el('b', 'si-cid', x.cid), document.createTextNode(' ' + x.text)); else t.textContent = x.text;
       r.append(t);
+      const [n, m] = x.news ?? [0, 0];
+      if (n) { const d = el('span', 'si-news conflict', String(n)); d.title = `${n} conflict${n === 1 ? '' : 's'} to review`; r.append(d); }
+      if (m) { const d = el('span', 'si-news', String(m)); d.title = `${m} new update${m === 1 ? '' : 's'} from others`; r.append(d); }
       if (x.title) r.title = x.title;
       if (x.cls) r.classList.add(x.cls);
       r.dataset.sel = JSON.stringify(x.sel);
@@ -6801,8 +6893,10 @@ export class SiMode {
   private typedAt = 0;
   private composing = false;
   private watchTyping(): void {
-    this.pane.addEventListener('input', () => { this.isTyped = true; this.typedAt = Date.now(); }, true);
-    this.pane.addEventListener('compositionstart', () => { this.composing = true; }, true);
+    // (a comment being written in the Reviewing Pane is nothing of the project yet)
+    const isOwn = (e: Event): boolean => e.target instanceof Element && !!e.target.closest('.si-review');
+    this.pane.addEventListener('input', (e) => { if (isOwn(e)) return; this.isTyped = true; this.typedAt = Date.now(); }, true);
+    this.pane.addEventListener('compositionstart', (e) => { if (!isOwn(e)) this.composing = true; }, true);
     this.pane.addEventListener('compositionend', () => { this.composing = false; }, true);
   }
 
@@ -6830,7 +6924,7 @@ export class SiMode {
     return {
       isBusy: () => {
         if (this.project !== p) return false;
-        if (this.isTyped || this.composing || this.undos > 0 || this.drawings > 0) return true;
+        if (this.isTyped || this.composing || (this.undos > 0 && !this.isActing) || this.drawings > 0) return true;
         if (isAsked()) return false;
         const at = document.activeElement;
         return Date.now() - this.typedAt < TYPING_REST_MS || !!document.querySelector('dialog[open]') || [...this.tables, ...this.figures].some((t) => t.el.contains(at) && this.typingWhy() !== null);
@@ -7566,7 +7660,9 @@ export class SiMode {
   private static NO_STEP = new Set(['import-si', 'trash', 'reload', 'snapshot', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'spelling', 'live-preview', 'save-snapshot-docx',
     'paste', 'cut', 'copy', 'find', 'replace', 'go-to', 'select-all', 'cover-page', 'toc', 'manage-references', 'bibliography', 'page-setup', 'header', 'footer', 'page-number',
     'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary', 'manuscript-check', 'view-multiple', 'show-marks', 'nav-pane', 'page-collapse', 'view-ruler',
-    'new-comment', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved']);
+    'new-comment', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved',
+    // (each decision is a step of its own: si-review.ts)
+    'review-pane', 'review-accept', 'review-reject', 'review-accept-all', 'review-reject-all', 'review-prev', 'review-next']);
 
   /** A ribbon command, as one step of Undo (named as on its button). */
   async run(cmd: string): Promise<void> {
@@ -7627,6 +7723,14 @@ export class SiMode {
     await this.preview?.flush();
     await this.commitAll();
     if (this.project !== p) return;
+    if (j.isAct(redo)) {
+      let did: string | null = null;
+      try { did = await j.actAgain(redo); } catch (e) { this.host.flash(e instanceof Error ? e.message : String(e), 9000); }
+      this.host.changed();
+      if (this.project === p) this.refresh();
+      if (did !== null) this.host.flash(`${redo ? 'Redid' : 'Undid'} ${did}.`, 2500);
+      return;
+    }
     let label: string | null = null;
     try {
       // (in the project's queue, with the folder read again: no change runs between the files put back and the page drawn from them;
@@ -7662,7 +7766,7 @@ export class SiMode {
   }
 
   /** Commands that change nothing in the project, so they work when it is open read-only (looking, finding, copying, compiling). */
-  private static READ_ONLY_OK = new Set(['reload', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved',
+  private static READ_ONLY_OK = new Set(['reload', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved', 'review-pane', 'review-prev', 'review-next',
     'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse',
     // (only take the person to a page or to the project's settings, which show read-only)
     'cover-page', 'toc', 'manage-references', 'bibliography', 'manuscript-check', 'page-setup', 'header', 'footer', 'page-number', 'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary']);
@@ -7925,6 +8029,9 @@ export class SiMode {
         this.commentState();
         return;
       }
+      case 'review-pane': case 'review-accept': case 'review-reject': case 'review-accept-all': case 'review-reject-all': case 'review-prev': case 'review-next':
+        await this.review?.command(cmd);
+        return;
       case 'show-resolved':
         SiMode.showResolved = !SiMode.showResolved;
         this.commentState();

@@ -106,6 +106,8 @@ function slug(s: string): string {
 }
 /** A working copy's own ID: new each time a project is opened. The computer's name is in it, as OneDrive names a second version of a file by it. */
 export const newWho = (computer: string, random: string): string => `${slug(computer).toUpperCase()}_${random.replace(/[^A-Za-z0-9]/g, '').slice(0, 32)}`;
+/** Whether two working copies are of one computer. */
+export const isSameComputer = (a: string, b: string): boolean => computerOf(a) !== '' && computerOf(a) === computerOf(b);
 const computerOf = (who: string): string => (who.includes('_') ? who.slice(0, who.lastIndexOf('_')) : '');
 
 /**
@@ -180,6 +182,7 @@ export class Session {
   private constructor(readonly store: Store, readonly copy: Copy, readonly me: Me, readonly who: string, private history: History, readonly blobs: Blobs, private files: Files, private readonly now: () => Date) { this.start = startFile(history); }
 
   get state(): History['state'] { return this.history.state; }
+  get historyId(): string { return this.history.id; }
   /** The history, for keeping with the working copy. */
   historyFiles(): Files { return historyFiles(this.history, this.blobs, this.who); }
 

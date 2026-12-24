@@ -1,0 +1,138 @@
+// @vitest-environment jsdom
+// The Review tab on the page of a shared SI project: the Reviewing Pane, the marks and the ribbon.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SiProject } from '../src/si/project';
+import type { Reviewed } from '../src/si/share/session';
+import { SiMode } from '../src/ui/si-mode';
+import { C, C2 } from './si-merge-helpers';
+import { settle } from './si-share-cloud';
+import { two, type Program } from './si-share-program';
+
+const tick = (ms = 60): Promise<void> => new Promise((r) => { setTimeout(r, ms); });
+const $ = <T extends HTMLElement = HTMLElement>(s: string): T | null => document.querySelector<T>(s);
+const texts = (s: string): string[] => [...document.querySelectorAll(s)].map((x) => (x.textContent ?? '').replace(/\s+/g, ' ').trim());
+beforeEach(() => { localStorage.clear(); localStorage.setItem('si.livePreview', 'off'); });
+afterEach(() => { vi.restoreAllMocks(); document.body.replaceChildren(); });
+
+/** The page of `at`'s program, as main.ts shows it. */
+async function page(at: Program) {
+  document.body.innerHTML = '<div id="work"></div>';
+  const flashes: string[] = [];
+  const host: Record<string, unknown> = { contentsOf: () => null, pictureOf: () => '', analyze: async () => null, smiles: async () => null, siFacts: async (m: string[]) => m.map(() => null), sizeOf: () => null, siStyle: () => ({}), openDocuments: () => [], drawingFiles: () => null, contentsOfCdxml: () => null, flash: (t: string) => { flashes.push(t); } };
+  const m = new SiMode(new Proxy(host, { get: (t, k: string) => (k in t ? t[k] : () => undefined) }) as never);
+  const show = (pick: unknown = { kind: 'project' }): void => m.show({ id: 1, mode: 'si', name: 'x', si: at.project, sheetState: { pick } } as never);
+  // (a page fills in what it can when it is first shown)
+  for (const id of [C, C2]) { show({ kind: 'compound', id }); await tick(150); }
+  show();
+  let touched = 0;
+  const run = async (f: () => Promise<Reviewed>): Promise<Reviewed> => { const got = await f(); if (got.isIn) touched++; return got; };
+  const share = async (p: SiProject = at.project): Promise<void> => { at.live.show(m.screenOf(p, () => false)); await m.showShared(p, at.live, run); };
+  await tick(100);
+  const cmd = async (c: string): Promise<void> => { await (m as unknown as { run(c: string): Promise<void> }).run(c); await tick(); };
+  return { m, flashes, share, cmd, show, touched: () => touched, undo: async (redo = false) => { await m.undo(redo); await tick(); } };
+}
+/** Both typed a yield of C (a conflict), and B one of C2 (an update); A's page has it all. */
+async function changed() {
+  const t = await two(), { a, b, cloud } = t, at = await page(a);
+  await at.share();
+  await a.set(C, '94'); await b.set(C, '91'); await b.set(C2, '83');
+  await a.live.save(); settle(cloud); await b.live.save(); settle(cloud); await a.live.save(); at.m.reviewNow(a.project); await tick();
+  return { ...t, page: at };
+}
+const press = async (scope: string, text: string): Promise<void> => { const b = [...document.querySelectorAll<HTMLButtonElement>(`${scope} button`)].find((x) => x.textContent === text); if (!b) throw new Error(`no ${text} in ${scope}: ${texts(scope).join(' | ')}`); expect(b.disabled).toBe(false); b.click(); await tick(150); };
+const tabs = (): string[] => texts('.si-review-tabs button');
+const news = (): string[] => texts('.si-news');
+const isOff = (c: string): boolean => $<HTMLButtonElement>(`[data-si="${c}"]`)!.disabled;
+
+describe('the Review tab', () => {
+  it('is there only while the project is shared', async () => {
+    const { a } = await two(), at = await page(a);
+    const seen = (): unknown[] => [[...document.querySelectorAll<HTMLElement>('[data-si-shared]')].map((g) => g.hidden), $('.si-review')?.hidden ?? true];
+    expect(seen()).toEqual([[true, true], true]);
+    await at.share();
+    expect(seen()).toEqual([[false, false], false]);
+    expect([tabs(), news(), isOff('review-accept'), isOff('review-next')]).toEqual([['Conflicts (0)', 'Updates (0)', 'Reviewed (0)'], [], true, true]);
+    await at.m.showShared(a.project, null);
+    expect(seen()).toEqual([[true, true], true]);
+  });
+
+  it('lists conflicts and updates, counts them in the tree, and marks the fields on the page', async () => {
+    const { page: at } = await changed();
+    expect([tabs(), news().sort()]).toEqual([['Conflicts (1)', 'Updates (1)', 'Reviewed (0)'], ['1', '1']]);
+    expect(texts('.si-review-card .si-review-v')).toEqual([expect.stringContaining('94'), expect.stringContaining('91')]);
+    at.show({ kind: 'compound', id: C }); await tick();
+    expect(texts('.si-field[data-key="yield"].si-review-c .si-review-mark')).toEqual([expect.stringMatching(/^B.*91/)]);
+    at.show({ kind: 'compound', id: C2 }); await tick();
+    expect(texts('.si-field[data-key="yield"].si-review-u .si-review-mark')).toEqual([expect.stringMatching(/^B/)]);
+    const d = $<HTMLSelectElement>('[data-si-review="display"]')!, pick = async (v: string): Promise<number[]> => { d.value = v; d.dispatchEvent(new Event('change', { bubbles: true })); await tick(); return [document.querySelectorAll('.si-review-mark').length, document.querySelectorAll('.si-review-u').length]; };
+    expect([await pick('simple'), await pick('none'), await pick('all')]).toEqual([[0, 1], [0, 0], [1, 1]]);
+  });
+
+  it('accepts a conflict from its card; Undo opens it again and Redo accepts it again', async () => {
+    const { a, page: at } = await changed();
+    at.show({ kind: 'compound', id: C }); await tick();
+    await press('.si-review-card', 'Accept');
+    expect([a.get(C), tabs(), at.touched()]).toEqual(['91', ['Conflicts (0)', 'Updates (1)', 'Reviewed (1)'], 1]);
+    await at.undo();
+    expect([a.get(C), tabs(), at.flashes]).toEqual(['94', ['Conflicts (1)', 'Updates (1)', 'Reviewed (0)'], ['Undid Accept.']]);
+    await at.undo(true);
+    expect([a.get(C), tabs()[0]]).toEqual(['91', 'Conflicts (0)']);
+  });
+
+  it('rejects an update from its mark on the page, with Undo; Accept only marks it as seen', async () => {
+    const { a, page: at } = await changed(), was = (await two()).a.get(C2);
+    at.show({ kind: 'compound', id: C2 }); await tick();
+    await press('.si-review-mark', 'Reject');
+    expect([a.get(C2), tabs()[1]]).toEqual([was, 'Updates (0)']);
+    await at.undo();
+    expect([a.get(C2), tabs()[1]]).toEqual(['83', 'Updates (1)']);
+    at.show({ kind: 'compound', id: C2 }); await tick();
+    await press('.si-review-mark', 'Accept');
+    // (and it goes on to the conflict)
+    expect([a.get(C2), tabs(), (at.m as unknown as { pick: unknown }).pick]).toEqual(['83', ['Conflicts (1)', 'Updates (0)', 'Reviewed (1)'], { kind: 'compound', id: C }]);
+    await at.undo();
+    expect([a.get(C2), tabs()[1]]).toEqual(['83', 'Updates (1)']);
+  });
+
+  it('goes to the next with Accept, and does all shown as one step', async () => {
+    const { a, page: at } = await changed();
+    await at.cmd('review-next');
+    expect((at.m as unknown as { pick: unknown }).pick).toEqual({ kind: 'compound', id: C });
+    await at.cmd('review-reject');
+    expect([a.get(C), tabs(), (at.m as unknown as { pick: unknown }).pick]).toEqual(['94', ['Conflicts (0)', 'Updates (1)', 'Reviewed (1)'], { kind: 'compound', id: C2 }]);
+    await at.undo();
+    await at.cmd('review-accept-all');
+    expect([a.get(C), tabs()]).toEqual(['91', ['Conflicts (0)', 'Updates (0)', 'Reviewed (2)']]);
+    await at.undo();
+    expect([a.get(C), tabs()]).toEqual(['94', ['Conflicts (1)', 'Updates (1)', 'Reviewed (0)']]);
+  });
+
+  it('sends the comment given with a decision, and Reopen opens it for everyone', async () => {
+    const { a, b, cloud, page: at } = await changed();
+    await press('.si-review-card', 'Add Comment');
+    const t = $<HTMLTextAreaElement>('.si-review-why')!;
+    t.value = 'Weighed <b>again</b>'; t.dispatchEvent(new Event('input', { bubbles: true }));
+    await press('.si-review-card', 'Accept with Comment');
+    expect(at.flashes).toEqual([]);
+    await press('.si-review-tabs', 'Reviewed (1)');
+    expect(texts('.si-review-card')).toEqual([expect.stringContaining('A: Weighed <b>again</b>')]);
+    await a.live.save(); settle(cloud); await b.live.save(); settle(cloud);
+    expect(b.live.session.state.conflicts.map((c) => [c.state, c.decisions.map((d) => d.note)])).toEqual([[expect.not.stringMatching(/^open$/), ['Weighed <b>again</b>']]]);
+    await press('.si-review-card', 'Reopen');
+    expect([a.get(C), tabs()[0]]).toEqual(['94', 'Conflicts (1)']);
+  });
+
+  it('remembers on this computer what was seen', async () => {
+    const { a, page: at } = await changed();
+    at.show({ kind: 'compound', id: C2 }); await tick();
+    await press('.si-review-mark', 'Accept');
+    const next = await page(a); await next.share();
+    expect(tabs().slice(0, 2)).toEqual(['Conflicts (1)', 'Updates (0)']);
+  });
+
+  it('changes nothing in a project that is read-only', async () => {
+    const { a, page: at } = await changed();
+    a.project.readOnly = true; at.m.reviewNow(a.project);
+    expect([isOff('review-accept'), isOff('review-accept-all'), [...document.querySelectorAll<HTMLButtonElement>('.si-review-acts button')].every((x) => x.disabled)]).toEqual([true, true, true]);
+  });
+});
