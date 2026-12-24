@@ -555,6 +555,7 @@ export class SiTableEditor {
           before: () => { for (const b of this.boxes) b.commit(); ids = idsNow(this.t!); typing = this.typingNow(); },
           // (from here on the table is an edit of what the file has now, also when it can't be written)
           changed: (told, file) => { this.base = cloneJson(file); this.merged(ids, told, typing); this.showNotes(was); },
+          replacedCaption: () => this.host.flash('This table’s caption was also changed in the project’s folder. The one entered here was kept.'),
         });
         // (as this table is when it is shown again: a file with short rows, or more columns than here, is no edit of this editor's)
         squareUp(saved);
@@ -787,12 +788,20 @@ export class SiTableEditor {
     e.preventDefault();
     e.stopPropagation();
     if (!this.t) return;
-    const at = { ...this.sel }, seen = this.seen();
+    const at = { ...this.sel }, seen = this.seen(), box = (e.target as HTMLElement | null)?.closest<HTMLElement>('.si-rich') ?? null, chosen = box && selectionIn(box);
     void this.host.readClipboard(e).then(async (p) => {
       if (p.kind === 'table') { await this.pasteBlock(at, p.rows, seen); return; }
       const rel = await this.pics.fromPasted(p);
       if (rel) await this.put(at, seen, rel, 'Paste');
-      else if (text && !refused) document.execCommand('insertText', false, text.replace(/\s+/g, (run) => (run.includes('\n') ? ' ' : run)));
+      else if (text && !refused) {
+        // (into the cell it was given for, also when another box has the keys by now)
+        if (box && document.activeElement !== box) {
+          if (!box.isConnected) { this.host.flash('The table was drawn again while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
+          this.focusIn(box);
+          if (chosen) selectIn(box, chosen);
+        }
+        document.execCommand('insertText', false, text.replace(/\s+/g, (run) => (run.includes('\n') ? ' ' : run)));
+      }
     });
   }
 

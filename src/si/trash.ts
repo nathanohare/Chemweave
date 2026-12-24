@@ -413,7 +413,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
     for (const m of ((await p.readSectionText(x).catch(() => '')).match(/!(?:figure|table)\{([^}]*)\}/g) ?? [])) used.add(m.slice(m.indexOf('{') + 1, -1));
   }
   let id = str(e.info.object_id);
-  const text = await p.readSectionText(s);
+  const text = await p.readSectionText(s, true);
   const lines = text.split('\n');
   const mark = (x: string): string => `!${kind}{${x}}`;
   const inText = !!id && lines.some((l) => { const [q] = parseMarkup(l); return (kind === 'table' ? q?.table : q?.figure) === id; });

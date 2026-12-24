@@ -94,7 +94,7 @@ import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
 import { cloneJson } from '../si/pyjson';
 import { authorShown, blankRef, cleanRef, fetchDoi, groupName, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
-import { newTable, tableFileName } from '../si/tables';
+import { newTable } from '../si/tables';
 import { NO_TEXT_IN_DRAWING, nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
@@ -3454,7 +3454,7 @@ export class SiMode {
     t.append(th);
     out.append(t);
     const drawn = this.drawn;
-    void this.pendingOf(p).then(() => p.readSectionText(s)).then(async (text) => {
+    void this.pendingOf(p).then(() => p.readSectionText(s, true)).then(async (text) => {
       // (another page was drawn while the text was read: this one is gone)
       if (drawn !== this.drawn || this.project !== p) return;
       // each figure's and table's caption, for its tag in the text (a project open read-only: an
@@ -3643,7 +3643,7 @@ export class SiMode {
     await this.act(async () => {
       const file = await pics.writePending(rel);
       await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: caption });
-      const text = (await p.readSectionText(s)).trimEnd();
+      const text = (await p.readSectionText(s, true)).trimEnd();
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}}`);
     }, true, undefined, undefined, 'Insert Figure');
     this.focusTable = labelKey('figure', id);
@@ -3841,7 +3841,7 @@ export class SiMode {
     const id = newId('t');
     await this.act(async () => {
       await p.writeTable(s, { ...newTable(id), [CAPTION_KEY]: 'Caption of the table' });
-      const text = (await p.readSectionText(s)).trimEnd();
+      const text = (await p.readSectionText(s, true)).trimEnd();
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!table{${id}}`);
     });
     this.focusTable = labelKey('table', id);
@@ -5221,10 +5221,7 @@ export class SiMode {
       }
     }
     await this.act(async () => {
-      const t = await p.readTable(s, ref.id);
-      if (!t) throw new SiProjectError(`The table’s file (${await tableFileName(p.folder, s.folder, ref.id)}) is missing or could not be read.`);
-      apply(t);
-      await p.writeTable(s, t);
+      await p.changeTable(s, ref.id, apply);
     }, true, undefined, undefined, 'widths' in change ? 'Column Width' : 'AutoFit Column');
   }
 

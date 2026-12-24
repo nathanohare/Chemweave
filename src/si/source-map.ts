@@ -138,7 +138,7 @@ export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
       const kind = m[1] as 'figure' | 'table', id = m[2];
       return { read: () => p.objectCaption(sec, kind, id), write: (t) => p.setObjectCaption(sec, kind, id, t) };
     }
-    return { read: () => p.readSectionText(sec), write: (t) => p.writeSectionText(sec, t) };
+    return { read: () => p.readSectionText(sec, true), write: (t) => p.writeSectionText(sec, t) };
   }
   if (s.owner === 'f') {
     if (s.field === 'general' || s.field === 'cover') {

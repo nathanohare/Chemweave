@@ -29,6 +29,7 @@ import { withOwnIds, markIds } from './table-ids';
 import { squareUp, tableFile } from './tables';
 import { GRID_KEYS, isOneOfTwo, mergeWhole, type Told } from './table-merge';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, leadMarkerKept, liftCaptions, storedCaption } from './object-captions';
+import { clashOf, takeOutside } from './outside-change';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, markAdductTyped, partText, type FieldDef, type FieldEntry } from './fields';
 import { MAX_EDITED_CELLS, tableSize } from './tables';
@@ -114,6 +115,11 @@ export interface SiScheme {
 export interface SiLock { user: string; computer: string; opened_at: string; session: string }
 
 export class SiProjectError extends Error {}
+
+/** The files that are kept in memory whole while the project is open, and saved from there. */
+const isWatched = (rel: string): boolean => rel === REFERENCES_FILE || [SECTION_FILE, COMPOUND_FILE, SCHEME_FILE].includes(rel.slice(rel.lastIndexOf('/') + 1)) && rel.startsWith(`${SECTIONS_DIR}/`);
+/** What of them says which pages there are: held in memory as the pages themselves, so another program's is never put in by itself. */
+const ORDERS: ReadonlySet<string> = new Set(['compound_order', 'children', 'id', 'type']);
 
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -426,7 +432,9 @@ export class SiProject {
     }
     if (text === null) return { ok: true, data: undefined };
     try {
-      return { ok: true, data: parsePyJson(text) };
+      const data = parsePyJson(text);
+      if (isWatched(rel)) this.known.set(rel, JSON.stringify(data));
+      return { ok: true, data };
     } catch {
       return { ok: false, why: 'could not be read (corrupted or manually edited)' };
     }
@@ -464,6 +472,7 @@ export class SiProject {
     // (never writable again here: the lock may have been found lost while the folder was read)
     this.readOnly = this.readOnly || fresh.readOnly;
     this.texts = fresh.texts;
+    this.known = fresh.known;
     this.present = fresh.present;
     this.skipped = fresh.skipped;
     this.savedTree = fresh.savedTree;
@@ -800,7 +809,36 @@ export class SiProject {
   }
 
   private async writeJson(rel: string, data: unknown): Promise<void> {
+    if (!isWatched(rel)) { await this.folder.writeText(rel, dumpPyJson(data)); return; }
+    await this.takeOutsideChange(rel, data);
+    const written = JSON.stringify(data);
     await this.folder.writeText(rel, dumpPyJson(data));
+    this.known.set(rel, written);
+  }
+
+  /** Files watched for changes by another program (isWatched, a section's text) → what they held when last read or saved here. */
+  private known = new Map<string, string>();
+
+  /**
+   * A file about to be saved that another program changed since it was read here: what only that
+   * program changed is put into `data` too. Where both changed one thing, nothing is saved, once:
+   * the person is told, and saving it again keeps theirs (Undo then has the other version).
+   */
+  private async takeOutsideChange(rel: string, data: unknown): Promise<void> {
+    const was = this.known.get(rel);
+    if (was === undefined) return;
+    const text = await this.folder.readText(rel);
+    let now: unknown;
+    // (gone, or not readable as what it should be: saved whole, as it is here)
+    try { if (text !== null) now = parsePyJson(text); } catch { /* (undefined) */ }
+    if (now === undefined || JSON.stringify(now) === was) return;
+    const base: unknown = JSON.parse(was), clash = clashOf(base, data, now, ORDERS);
+    if (clash === null) { takeOutside(base, data, now); return; }
+    this.changedOutside(rel, JSON.stringify(now), clash);
+  }
+  private changedOutside(rel: string, now: string, what: string): never {
+    this.known.set(rel, now);
+    throw new SiProjectError(`${rel} was changed by another program since it was read here, and so was the same part of it here (${what}), so it was not saved over. Save the change again to replace that version (Undo brings it back), or choose Project ▸ Reload Project to see it.`);
   }
 
   /** The section tree as saved: sections that couldn't be read keep their places. */
@@ -1275,16 +1313,22 @@ export class SiProject {
     await this.freeAnchored(k.children.map((c) => c.id), s);
   }
 
-  /** The text of a Custom section. */
-  readSectionText(s: SiSection): Promise<string> {
-    return this.readGuarded(join(s.folder, TEXT_CONTENT_FILE));
+  /** The text of a Custom section. `isSeen`: it is shown on the page, or changed as it is now; else (a check, the preview) the page may still show the text from before, and a save of that one is told of the change (writeSectionText). */
+  async readSectionText(s: SiSection, isSeen = false): Promise<string> {
+    const path = join(s.folder, TEXT_CONTENT_FILE), text = await this.readGuarded(path);
+    if (isSeen || !this.known.has(path)) this.known.set(path, text);
+    return text;
   }
   async writeSectionText(s: SiSection, text: string): Promise<void> {
     this.checkWritable();
     // (before a file is written or moved: a section in the Trash, or from before the project was read again, is left)
     this.checkThere(s, s.name);
-    this.checkReadable(join(s.folder, TEXT_CONTENT_FILE));
-    await this.folder.writeText(join(s.folder, TEXT_CONTENT_FILE), text);
+    const path = join(s.folder, TEXT_CONTENT_FILE);
+    this.checkReadable(path);
+    const was = this.known.get(path), now = was === undefined ? null : await this.folder.readText(path);
+    if (now !== null && now !== was && now !== text) this.changedOutside(path, now, 'its text');
+    await this.folder.writeText(path, text);
+    this.known.set(path, text);
   }
 
   /**
@@ -1384,6 +1428,16 @@ export class SiProject {
     const got = await this.readJson(await tableFile(this.folder, s.folder, id));
     return got.ok && got.data && typeof got.data === 'object' && !Array.isArray(got.data) ? withOwnIds(got.data as Json) : null;
   }
+  /** Change a table as its file has it now, with no other change of it in between (saveTableEdits). */
+  changeTable(s: SiSection, id: string, change: (table: Json) => void): Promise<void> {
+    return this.exclusive(async () => {
+      const t = await this.readTable(s, id);
+      if (!t) throw new SiProjectError(`The table’s file (${await tableFile(this.folder, s.folder, id)}) is missing or could not be read.`);
+      change(t);
+      await this.writeTable(s, t);
+    });
+  }
+
   /** (`table` as readTable gave it, or checked like that: what its rows are called is taken to be right.) */
   async writeTable(s: SiSection, table: Json): Promise<void> {
     this.checkWritable();
@@ -1399,9 +1453,10 @@ export class SiProject {
    * called just before and after `table` gets other rows or columns, with nothing else running between;
    * `told`: what the person is to be told where both changed one thing (the editor's stays), and `file`:
    * the table as the file had it, which `table` is now an edit of, whether or not it can be written.
+   * `on.replacedCaption`: the caption given took the place of another one the file had got meanwhile.
    * `on.room`: how many cells the table may have, with the other tables on its page.
    */
-  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string, base?: Json, on: { before?: () => void; changed?: (told: Told, file: Json) => void; room?: number } = {}): Promise<Json> {
+  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string, base?: Json, on: { before?: () => void; changed?: (told: Told, file: Json) => void; replacedCaption?: () => void; room?: number } = {}): Promise<Json> {
     return this.exclusive(async () => {
       this.checkWritable();
       const current = await this.readTable(s, id);
@@ -1427,8 +1482,12 @@ export class SiProject {
         }
         if (isNew) tell = () => on.changed?.(got, disk);
       }
-      if (caption !== undefined) next[CAPTION_KEY] = caption;
-      else if (Object.hasOwn(current, CAPTION_KEY)) next[CAPTION_KEY] = current[CAPTION_KEY];
+      if (caption !== undefined) {
+        // (changed there too, to another one: this one stays, said as for the label)
+        const other = current[CAPTION_KEY];
+        if (base && other !== undefined && other !== caption && other !== base[CAPTION_KEY]) { const said = tell; tell = () => { said(); on.replacedCaption?.(); }; }
+        next[CAPTION_KEY] = caption;
+      } else if (Object.hasOwn(current, CAPTION_KEY)) next[CAPTION_KEY] = current[CAPTION_KEY];
       else delete next[CAPTION_KEY];
       markIds(next);
       // (a copy as written: the editor's cells can change while the file is written)
@@ -2733,6 +2792,7 @@ export class SiProject {
       }
     };
     re(this.texts);
+    re(this.known);
     re(this.present);
     // (an unreadable text file moved with its compound stays never written over; kept in lower case)
     const lf = from.toLowerCase() + '/';
