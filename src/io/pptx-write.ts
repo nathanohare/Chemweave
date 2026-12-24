@@ -936,6 +936,8 @@ function sizeType(s: SlideSize): string {
   return type ? ` type="${type}"` : '';
 }
 
+/** What a video shows until it plays when its own picture is damaged. */
+const PLAIN_POSTER = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"><rect width="16" height="9" fill="#808080"/></svg>';
 /** The longest side, in pixels, of a poster drawn from an SVG. */
 const POSTER_PX = 4096;
 
@@ -2174,6 +2176,11 @@ class Writer {
   private async rasterPoster(poster: string, box: Rect): Promise<{ poster: string; svg?: Uint8Array }> {
     let still: { mime: string; bytes: Uint8Array; ext?: string };
     try { still = fromDataUrl(poster); } catch { return { poster }; }
+    // (a damaged one: a plain gray in its place, so the video stays, and PowerPoint has no picture it can't open)
+    if (brokenBitmap(still.mime, still.bytes)) {
+      this.pictureLost();
+      try { return { poster: dataUrl(await this.opts.svgToPng(PLAIN_POSTER, 16, 9), 'image/png') }; } catch { return { poster }; }
+    }
     if (mediaExt(still) !== 'svg') return { poster };
     const w = box.x2 - box.x1, h = box.y2 - box.y1;
     if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) return { poster };

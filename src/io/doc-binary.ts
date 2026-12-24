@@ -250,15 +250,15 @@ const NFC_FORMAT: Record<number, NumFormat> = { 0: 'decimal', 1: 'upperRoman', 2
  * (kept in its id) with the levels' formats; none when it is the usual 1. a. i.
  */
 function schemeOfLevels(levels: ListLevel[], at: number): { scheme?: string } {
-  // (a level with no number placeholder in its text isn't one that can be worked out: the usual 1. a. i.)
-  if (!levels[at]?.text.includes('%')) return {};
+  // (a level with no text at all isn't one that can be worked out: the usual 1. a. i.; one with only words, Part, shows them)
+  if (!levels[at]?.text) return {};
   const fmtOf = (l: ListLevel): NumFormat | null => (l.nfc === NFC_BULLET || l.nfc === NFC_NONE ? null : NFC_FORMAT[l.nfc] ?? 'decimal');
   const same = (l: ListLevel | undefined, i: number, sc: (typeof LIST_SCHEMES)[number]) => !!l && fmtOf(l) === sc.levels[i].fmt && l.text === sc.levels[i].text;
   const fits = LIST_SCHEMES.filter((sc) => same(levels[at], at, sc));
   const whole = fits.find((sc) => levels.every((l, i) => !fmtOf(l) || i > 8 || same(l, i, sc)));
   let id: string | null | undefined = whole?.id;
   if (id === undefined && levels[at] && fmtOf(levels[at])) {
-    id = ownSchemeId(LIST_SCHEMES[0].levels.map((d, i) => { const l = levels[i], f = l && fmtOf(l); return l && f ? { fmt: f, text: l.text.includes('%') ? l.text : d.text } : undefined; }));
+    id = ownSchemeId(LIST_SCHEMES[0].levels.map((d, i) => { const l = levels[i], f = l && fmtOf(l); return l && f ? { fmt: f, text: l.text || d.text } : undefined; }));
   }
   id ??= fits[0]?.id;
   return id ? { scheme: id } : {};
