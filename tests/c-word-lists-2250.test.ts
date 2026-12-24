@@ -85,4 +85,9 @@ describe('What is said of a list in a Word file that was not kept', () => {
     const { warnings } = await readDocx(wordFile(`<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr><w:r><w:t>Plot</w:t></w:r></w:p>${field(' TOC \\o &quot;1-3&quot; \\h \\t &quot;Caption,1&quot; ', 'Plot 2')}`));
     expect(warnings).toEqual([expect.stringMatching(/^A table of contents that lists other lines than one made here would .*captions/)]);
   });
+
+  it('is a reference list, not a text box, in a table cell', async () => {
+    const { warnings } = await readDocx(wordFile(`<w:tbl><w:tr><w:tc>${field(' ADDIN ZOTERO_BIBL {} CSL_BIBLIOGRAPHY ', '1. Doe, J.')}</w:tc></w:tr></w:tbl><w:p/>`));
+    expect(warnings.join('\n')).toBe('Reference lists inside table cells were left out.');
+  });
 });
