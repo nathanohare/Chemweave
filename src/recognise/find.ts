@@ -119,24 +119,42 @@ export function findDrawings(ink: Uint8Array, w: number, h: number, prose: Box[]
  * `at` gives the ink in a cell of the coarse grid (`c` pixels), `reach` the gap a dashed line may have.
  */
 function ruled(b: Box & { ink: number }, at: (gx: number, gy: number) => number, c: number, reach: number): boolean {
-  const gx0 = Math.floor(b.x / c), gy0 = Math.floor(b.y / c), nx = Math.ceil(b.w / c), ny = Math.ceil(b.h / c);
-  const on = new Uint8Array(nx * ny);
-  const lines = (many: number, long: number, cell: (line: number, i: number) => number) => {
-    for (let line = 0; line < many; line++) {
-      for (let i = 0; i < long; i++) {
-        if (!at(gx0 + (cell(line, i) % nx), gy0 + Math.floor(cell(line, i) / nx))) continue;
-        let end = i;
-        for (let j = i + 1; j < long && j - end <= reach; j++) if (at(gx0 + (cell(line, j) % nx), gy0 + Math.floor(cell(line, j) / nx))) end = j;
-        if (end - i + 1 >= 0.6 * long) for (let j = i; j <= end; j++) on[cell(line, j)] = 1;
-        i = end;
-      }
-    }
+  const gx0 = Math.floor(b.x / c), gy0 = Math.floor(b.y / c), wide = Math.ceil(b.w / c), high = Math.ceil(b.h / c);
+  /** How much of the ink lies on such lines, on squares of `f` cells; `turn` is how far a line drifts to the side for each square along it. */
+  const grid = (f: number) => {
+    const nx = Math.ceil(wide / f), ny = Math.ceil(high / f), cells = new Uint32Array(nx * ny);
+    for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) cells[Math.floor(y / f) * nx + Math.floor(x / f)] += at(gx0 + x, gy0 + y);
+    return (turn: number): number => {
+      // (a tilted line crosses from one row of squares to the next, so the squares beside it count as well)
+      const on = new Uint8Array(nx * ny), sides = turn ? [-1, 0, 1] : [0];
+      const lines = (many: number, long: number, cell: (line: number, i: number) => number, drift: number) => {
+        const off = Math.ceil(Math.abs(drift) * long);
+        for (let line = -off; line < many + off; line++) {
+          // (a line that leaves the box is not drawn there: -1)
+          const place = (i: number, side: number) => { const l = line + Math.round(drift * i) + side; return l >= 0 && l < many ? cell(l, i) : -1; };
+          const inked = (i: number) => sides.some((side) => { const k = place(i, side); return k >= 0 && cells[k] > 0; });
+          for (let i = 0; i < long; i++) {
+            if (!inked(i)) continue;
+            let end = i;
+            for (let j = i + 1; j < long && j - end <= reach; j++) if (inked(j)) end = j;
+            if (end - i + 1 >= 0.6 * long) for (let j = i; j <= end; j++) for (const side of sides) { const k = place(j, side); if (k >= 0) on[k] = 1; }
+            i = end;
+          }
+        }
+      };
+      lines(ny, nx, (y, x) => y * nx + x, turn);
+      lines(nx, ny, (x, y) => y * nx + x, -turn);
+      let level = 0;
+      for (let k = 0; k < on.length; k++) if (on[k]) level += cells[k];
+      return level / b.ink;
+    };
   };
-  lines(ny, nx, (y, x) => y * nx + x);
-  lines(nx, ny, (x, y) => y * nx + x);
-  let level = 0;
-  for (let k = 0; k < on.length; k++) if (on[k]) level += at(gx0 + (k % nx), gy0 + Math.floor(k / nx));
-  return level >= 0.5 * b.ink;
+  if (grid(1)(0) >= 0.5) return true;
+  // (a scanned or photographed page is a little askew: up to 5 degrees either way, in steps of one square over the longer side; on at
+  // most 150 squares a side, so a large picture takes no longer)
+  const f = Math.ceil(Math.max(wide, high) / 150), steps = Math.ceil(0.09 * Math.max(12, Math.ceil(Math.max(wide, high) / f))), tilted = grid(f);
+  for (let k = 1; k <= steps; k++) if (tilted((0.09 * k) / steps) >= 0.7 || tilted((-0.09 * k) / steps) >= 0.7) return true;
+  return false;
 }
 
 /**

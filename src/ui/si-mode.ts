@@ -8455,7 +8455,7 @@ function focusKeys(root: HTMLElement): Map<string, HTMLElement> {
 const OBJECT_WORDS: Record<string, string> = { 't-': 'Table', 'f-': 'Figure', 'k-': 'Scheme' };
 
 /** Check items in a list (searchable); resolves with those checked (none when cancelled). */
-function pickFromList<T>(title: string, items: T[], main: (x: T) => string, sub: (x: T) => string, empty: string): Promise<T[]> {
+export function pickFromList<T>(title: string, items: T[], main: (x: T) => string, sub: (x: T) => string, empty: string): Promise<T[]> {
   return new Promise((resolve) => {
     const d = el('dialog', 'ask si-pick');
     const form = el('form');
@@ -8468,8 +8468,8 @@ function pickFromList<T>(title: string, items: T[], main: (x: T) => string, sub:
     const list = el('div', 'si-pick-list');
     const chosen = new Set<T>();
     const fill = (): void => {
-      // (compatibility form: a formula shown C₈H₁₀ is found by typing C8H10)
-      const find = (t: string) => t.normalize('NFKC').toLowerCase();
+      // (compatibility form: a formula shown C₈H₁₀ is found by typing C8H10; and a typed − finds a stored -, as in the Compound Library)
+      const find = (t: string) => t.normalize('NFKC').toLowerCase().replaceAll('−', '-');
       const q = find(search.value.trim());
       const rows = items.filter((x) => !q || find(main(x) + ' ' + sub(x)).includes(q)).slice(0, 400).map((x) => {
         const l = el('label', 'si-pick-row');
