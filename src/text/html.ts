@@ -629,13 +629,28 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     return !!up && !BLOCKS.has(up.tagName.toUpperCase()) && textAfter(up);
   };
 
-  /** A comment, spaces, or a tag round nothing (one inside another too), but not a picture or a line break. */
-  const nothing = (n: Node): boolean => {
-    let k = n;
-    // bounded: one step down the tree each time
-    while (k.nodeType === 1 && k.firstChild && !k.firstChild.nextSibling && !BLOCKS.has(k.nodeName.toUpperCase())) k = k.firstChild;
-    if (k.nodeType === 1) return !k.firstChild && !BLOCKS.has(k.nodeName.toUpperCase()) && !/^(TD|TH|BR|HR|IMG|SVG|INPUT|CANVAS|OBJECT|EMBED|VIDEO|IFRAME)$/i.test(k.nodeName);
-    return k.nodeType === 8 || !(k.nodeValue ?? '').trim();
+  /** Whether an element keeps its text's spaces and line breaks (<pre>, or white-space: pre on it or round it). */
+  const keepsSpaces = (el: Element | null): boolean => {
+    for (let e = el; e; e = e.parentElement) {
+      const ws = styleDecl(e, 'white-space');
+      if (ws) return /^pre(-wrap)?$/i.test(ws);
+      if (e.tagName.toUpperCase() === 'PRE') return true;
+    }
+    return false;
+  };
+  /** A comment, spaces (`kept`: where they are kept, they are text, but for line breaks alone), what isn't shown (a style), or tags with nothing else in them, but not a picture or a line break. */
+  const nothing = (n: Node, kept: boolean): boolean => {
+    const todo = [n];
+    // (a tag round more than 50 others is taken to hold something)
+    for (let k = 0, x = todo.pop(); x; x = todo.pop()) {
+      const tag = x.nodeName.toUpperCase();
+      if (++k > 50) return false;
+      if (x.nodeType === 3 && (kept ? /[^\r\n]/.test(x.nodeValue ?? '') : x.nodeValue?.trim())) return false;
+      if (x.nodeType !== 1 || (SKIP.has(tag) && tag !== 'O:P')) continue;
+      if (BLOCKS.has(tag) || /^(TD|TH|BR|HR|IMG|SVG|INPUT|CANVAS|OBJECT|EMBED|VIDEO|IFRAME)$/.test(tag)) return false;
+      for (let c = x.firstChild, m = 0; c && m <= 50; c = c.nextSibling, m++) todo.push(c);
+    }
+    return true;
   };
 
   /** Does the block this node is in end right after it, or another block start there? */
@@ -645,7 +660,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       if (at !== n && block(at)) return true;
       let s = at.nextSibling;
       // (past spaces, a comment, as the clipboard's EndFragment, and tags with nothing in them; not past more than a page has, as a made-up one could)
-      for (let k = 0; s && k < 200 && nothing(s); k++) s = s.nextSibling;
+      const kept = !!s && keepsSpaces(at.parentElement);
+      for (let k = 0; s && k < 200 && nothing(s, kept); k++) s = s.nextSibling;
       if (s) return block(s);
     }
     return true;

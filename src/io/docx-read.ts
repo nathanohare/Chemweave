@@ -1836,8 +1836,9 @@ class DocxReader {
     const meant = own && said.startsWith(own.whole) ? own.whole.length : whole && said.startsWith(whole, first) ? first + whole.length : 0;
     // (not the start of a longer word of the note's own, in one run and look: "correspondingly" where the mark is "corresponding"; in writing
     // that puts no spaces between words nothing tells the two apart, and it is the mark)
-    // (the first with something in it: an empty one can come before the mark's)
-    const alone = Array.from(note.getElementsByTagNameNS(this.W, 't')).find((x) => x.textContent?.trim())?.textContent?.trim() === whole;
+    // (the text of the first run that shows some, all its pieces: "corresponding" and "ly" in one are one word)
+    const words = (r: Element) => kids(r, 't').map((t) => t.textContent ?? '').join('').trim();
+    const alone = words(Array.from(note.getElementsByTagNameNS(this.W, 'r')).find((x) => words(x) && !this.vanished(x)) ?? note) === whole;
     const inWord = meant > 0 && !alone && WORD_END.test(said[meant - 1]) && WORD_END.test(said[meant] ?? '') && rt.normalizeRuns(rt.sliceRuns(runs, meant - 1, meant + 1)).length === 1;
     const typed = inWord ? 0 : meant;
     if (typed) runs = rt.sliceRuns(runs, typed, rt.plainText(runs).length);

@@ -22,7 +22,7 @@ import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
-import { canonicalPicture } from './picture-parts';
+import { asPictureFile, canonicalPicture } from './picture-parts';
 import { BORDER_SPACE } from '../document/para-borders';
 import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTableNote, CellRoom, TableFit, NOTE_SCALE } from '../table';
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
@@ -39,7 +39,7 @@ import { linkFromTarget, officeLink } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
-import { TOC_INDENT, captionSwitch, entryRuns, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries } from '../document/toc';
+import { TOC_INDENT, captionSwitch, entryRuns, isPageLabel, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep, listsPart, outsideQuotes, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
@@ -187,16 +187,6 @@ const MAX_FORM_ITEMS = 25;
 
 const SYMBOLS: Record<string, string> = {
   emdash: '—', endash: '–', bullet: '•', lquote: '‘', rquote: '’', ldblquote: '“', rdblquote: '”', emspace: '\u2003', enspace: '\u2002', qmspace: '\u2005', '~': '\u00a0', '-': '', _: '‑', zwj: '\u200d', zwnj: '\u200c',
-};
-
-/**
- * The kind of page numbers a piece of an index's line has, with commas between them: the letters before each (none for 12, 14-15; "S" for S3, S4), or
- * "roman" for small Roman ones; null for anything else (a "C" before a 4 is an entry's word, not a page, and so may a small c, d or m be).
- */
-const pageKind = (piece: string): string | null => {
-  const parts = piece.split(',').map((x) => x.trim()).filter(Boolean), own = /^[A-Za-z]{0,3}(?=\d)/.exec(parts[0] ?? '')?.[0];
-  if (!parts.length) return null;
-  return parts.every((p) => (own === undefined ? /^[ivxl]{1,10}(?:[-\u2013][ivxl]{1,10})?$/.test(p) : p.startsWith(own) && /^\d{1,6}(?:[-\u2013][A-Za-z]{0,3}\d{1,6})?$/.test(p.slice(own.length)))) ? own ?? 'roman' : null;
 };
 
 /** Open an RTF file as a document. */
@@ -799,20 +789,21 @@ class RtfReader {
       if (!items) known.set(key, (items = listItems(itemsOf(o))));
       const sep = o.kind === 'index' ? o.sep : undefined;
       const have = items;
-      // (an index's own separator before its page numbers, as the comma listsAll knows: a space can stand in the entry and between the numbers too,
-      // so the last place it stands at is tried, then the first with only page numbers after it)
-      const listed = (x: string): boolean => {
-        if (!sep) return listsAll([x], have);
-        const last = x.lastIndexOf(sep), as = (i: number) => i > 0 && listsAll([`${x.slice(0, i)}, ${x.slice(i + sep.length)}`], have);
-        if (as(last)) return true;
+      // (an index's own separator before its page numbers, as the comma listsAll knows: a space can stand in the entry and between the numbers too, so each
+      // place it stands at with only page numbers after it, commas between them, can be the one)
+      const listed = (line: string): boolean => {
+        const x = line.trimEnd(), places: number[] = [];
         // (from the end, each piece between two separators read once)
-        let first = last, end = x.length, kind: string | null = null;
-        for (let i = last; i > 0; i = x.lastIndexOf(sep, i - 1)) { // bounded: each step goes back in the line
-          const k = pageKind(x.slice(i + sep.length, end));
-          if (k === null || (kind !== null && k !== kind)) break;
-          kind = k; first = end = i;
+        let end = x.length;
+        for (let i = sep ? x.lastIndexOf(sep) : 0; i > 0; i = x.lastIndexOf(sep!, i - 1)) { // bounded: each step goes back in the line
+          const piece = x.slice(i + sep!.length, end), whole = end < x.length ? piece.replace(/,$/, '') : piece;
+          if ((end < x.length && whole === piece) || !whole.split(',').every((p) => isPageLabel(p.trim()))) break;
+          // (after a space, a letter or a capital can be the entry's own: "vitamin C", "vitamin B12", "factor VIII")
+          if (sep!.trim() || /^(?:\d|S\d|[ivx]+\b|passim)/.test(whole)) places.push(i);
+          end = i;
         }
-        return as(first) || listsAll([x], have);
+        // (an entry that ends in numbers of its own has few of them)
+        return places.slice(-20).concat(places.slice(0, 1)).some((i) => listsAll([`${x.slice(0, i)}, ${x.slice(i + sep!.length)}`], have)) || listsAll([x], have);
       };
       if (paras.slice(from, to).every((rs) => listed(rt.plainText(rs)))) out.add(at);
     }
@@ -3643,6 +3634,7 @@ class RtfWriter {
     try { got = fromDataUrl(src); } catch { this.deps.warn?.(RTF_PICTURE_NOTE); return ''; }
     // (by its usual name: image/pjpeg is a JPEG)
     const mime = canonicalPicture(got.mime);
+    got.bytes = asPictureFile(mime, got.bytes);
     // turned or flipped (Arrange > Rotate): the picture as it is seen, in its turned bounding box (RTF's \pict has no turn of its own)
     if (turn) {
       const part = await croppedPart(got.bytes, mime, crop ?? NO_CROP, w, h, this.deps, turn);
