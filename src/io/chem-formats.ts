@@ -573,7 +573,8 @@ function bondOf(a: number, b: number, order: number, stereo: number, v3000: bool
  */
 function labelHeadZ(a: FAtom): number | undefined {
   if (!a.label || !(a.iso || a.rad)) return undefined;
-  const z = labelGraph(a.sym)?.atoms[0]?.z;
+  // (a charge inside the label, NH2+CH3, is no part of its first element)
+  const z = (labelGraph(a.sym) ?? labelGraph(a.sym.replace(/[+−-](?=[A-Z(])/g, '')))?.atoms[0]?.z;
   return z && z > 0 ? z : undefined;
 }
 

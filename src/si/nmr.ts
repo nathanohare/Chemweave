@@ -20,7 +20,7 @@ import { after, notAfter } from '../regex-behind';
 import { LIST_END, decimalCommas } from '../chem/nmr/decimal-comma';
 import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
-import { LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
+import { LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
 import { outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
@@ -453,9 +453,9 @@ function shiftsIn(text: string, from: number, to: number, ratios = false): numbe
  *  "170.5 (s)", "7.26 (s, 1H)", "128 (2C)" (PEAK_DETAILS_START); never with a reference's or a solvent's bracket after it,
  *  "77.16 (CDCl3 as reference)", "77.16 (ref. CDCl3)" (rule-6 review of batch 1446). */
 function oneShift(inside: string, after: string): boolean {
-  const first = /\d+(?:\.\d+)?/.exec(inside);
+  const first = /[-−]?\d+(?:\.\d+)?/.exec(inside);
   // (one with decimals and no shifts after the bracket, "(δ 25.6 (299 K))", is the shift)
-  if (first && temperatureTwice(inside, first.index, first.index + first[0].length, true)) return first[0].includes('.') && !/\d/.test(after);
+  if (first && temperatureTwice(inside, first.index, first.index + first[0].length, true)) return first[0].includes('.') && !shiftsAfter(after);
   const m = /^[\s:]*[-−]?\d{1,5}(?:[.,]\d{1,6})?\s*(?:ppm\s*)?(?:\(([^()]{0,80})\)\s*)?$/.exec(inside);
   if (!m) return false;
   const details = m[1];
@@ -571,6 +571,8 @@ export function peaks(text: string): Peak[] {
     // (a number with a unit after it, or a year, is a condition and no shift: "170.5, 128.4; 16 scans", "…, 25 °C"
     // (isCondition, as Check NMR Data reads it; outside review of PR #1282)
     if (temperatureTwice(data, m.index, m.index + m[1].length) || !data.startsWith('(', mEnd) && isCondition(data, m.index, m.index + m[0].trimEnd().length)) continue;
+    // (nor the number of a compound or table the text turns to after the list, "See compound 1.", as in Check NMR Data)
+    if (out.length && isCited(data, m.index)) continue;
     // (nor a ratio's number, "(δ ppm, CDCl3 1:1, 170.5)", as the δ bracket's reader reads it)
     // (nor a label's before a colon, "isomer 1: 7 (s, 1H)", "C-1: 7")
     if (!m[2] && (inRatio(data, m.index, m.index + m[1].length) || isLabelNumber(data, m.index, m.index + m[1].length))) continue;

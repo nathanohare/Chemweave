@@ -40,7 +40,7 @@ import { hasChangesAnywhere } from './document/revisions';
 import { adoptSaved } from './io/document-file';
 import {
   FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, savesAsDownload, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion, saveQuestionOpen,
-  showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf, sameFile,
+  showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf, sameFile, fileThereAlready,
 } from './io/files';
 import type { OpenFiles } from './io/save-copy';
 import type { FileStamp } from './keep/recovery';
@@ -852,6 +852,13 @@ export class Workspace {
     next.windowOf = null;
     Object.assign(next, { ref: main.ref, name: main.name, stamp: main.stamp, stampUnknown: main.stampUnknown, autoSave: main.autoSave, savedAt: main.savedAt, savedHow: main.savedHow, savedEdits: main.savedEdits, dirty: main.dirty });
     for (const w of this.tabs) if (w.windowOf === main) w.windowOf = next;
+    // (a save of the file not over yet, on a drive that stopped answering: this window's saves wait for it too, or its older contents could land last)
+    const under = this.writing.get(main);
+    if (under) {
+      this.writing.set(next, under);
+      const over = () => { if (this.writing.get(next) === under) this.writing.delete(next); };
+      under.then(over, over);
+    }
     return next;
   }
 
@@ -2122,8 +2129,8 @@ export class Workspace {
     return this.writing.has(tab) || this.savingAs.has(tab);
   }
 
-  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. `own`: the app made the name up (io/files.ts writeFile). `end`: lets go of the file this save took (takeHandle), when another place is asked for instead. */
-  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own = false, end?: () => void): Promise<boolean> {
+  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. `own`: the app made the name up (io/files.ts writeFile); 'new': only as a new file too, and the failure for one there already (fileThereAlready) is thrown on, for the caller to choose another name. `end`: lets go of the file this save took (takeHandle), when another place is asked for instead. */
+  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own: boolean | 'new' = false, end?: () => void): Promise<boolean> {
     // one save of a tab at a time, in the order they were asked for: an earlier save (AutoSave)
     // finishing after a later one would put the older contents back in the file
     const before = this.writing.get(tab);
@@ -2166,7 +2173,7 @@ export class Workspace {
     return tab.changes;
   }
 
-  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], asked = false, own = false): Promise<boolean | 'save-as'> {
+  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], asked = false, own: boolean | 'new' = false): Promise<boolean | 'save-as'> {
     const auto = how === 'autosaved';
     // what the tab holds now: changes made while the file is being written stay unsaved
     const edits = tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits ?? 0;
@@ -2214,7 +2221,7 @@ export class Workspace {
       // (an AutoSave already encoding when the Save Changes question opened or Don't Save was chosen
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
-      await writeFile(ref, name, enc.data, enc.type, { own });
+      await writeFile(ref, name, enc.data, enc.type, { own: !!own, ...(own === 'new' ? { createNew: true } : {}) });
       // (what a CSV or SD file was saved with is what it was asked about: the next save asks only about what is added)
       if (tab.book && VALUES_FILES.has(extensionOf(name))) formatsRead.set(tab.book, { ext: extensionOf(name), formats: formatsOf(tab.book, extensionOf(name)) });
       if (!auto) { enc.note = saveNoteWith(enc.note, [...said, this.officeNoteFor(tab, name)]); this.autoTold.delete(tab); }
@@ -2228,6 +2235,7 @@ export class Workspace {
         if (!auto) this.hooks.flash(`${tab.name} was not saved: finish the structure being drawn first (Apply or Cancel), then save.`, 7000);
         return false;
       }
+      if (own === 'new' && fileThereAlready(e)) throw e;
       const msg = `Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`;
       if (auto) this.hooks.autoSaveFailed?.(tab, msg);
       else await showError(msg);
@@ -2295,10 +2303,20 @@ export class Workspace {
       if (!onDisk || (opts.copyIn && outside)) {
         // into the workspace folder, under a name no other file there has
         const ext = t.wordInside ? DOCX.extension : copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && (valuesFileLoses(t.book.sheet, extensionOf(t.name)) || formattedByHand(t.book)));
-        let name = freeName(safeFileName(withExtension(t.name, ext)), taken);
-        while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(name, taken); }
-        taken.add(name);
-        if (!(await this.writeTo(t, { kind: 'path', path: joinPath(folder, name) }, name, 'saved', [], false, true))) return false;
+        const first = safeFileName(withExtension(t.name, ext));
+        let name = freeName(first, taken);
+        // (a file that arrives there between the look and the write is not replaced: the next name is tried)
+        for (let tries = 0, written = false; !written; tries++) {
+          while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(first, taken); }
+          taken.add(name);
+          try {
+            if (!(await this.writeTo(t, { kind: 'path', path: joinPath(folder, name) }, name, 'saved', [], tries > 0, 'new'))) return false;
+            written = true;
+          } catch (e) {
+            if (!fileThereAlready(e) || tries >= 100) { await showError(`Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`); return false; }
+            name = freeName(first, taken);
+          }
+        }
       } else if (t.dirty && opts.saveChanges) {
         if (!(await this.save(t))) return false;
       }

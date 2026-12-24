@@ -118,12 +118,12 @@ function readings(text: string): Reading[] {
     for (let k = 0; k < all.length; k++) {
       const m = all[k], unit = m[3].toUpperCase(), c = toC(toNum(m[1]), unit);
       const before = clause.slice(k ? all[k - 1].index + all[k - 1][0].length : 0, m.index);
+      // (nor one it is said not to decompose at, "no decomposition below 150 °C")
+      denied = deniedAt(before) || (denied && WITH_DENIED.test(before));
       // ("10 mm Hg at 25 °C", "specific gravity 1.03 at 20 °C/4 °C", "loses water at 100 °C": the
       // temperature something else was measured at or happens at, not a boiling point; "decomposes at 200 °C" is read, as the Physical Constants table reads it)
       if (/(?:^|[^a-z])(?:at|@) ?$/i.test(before) && !/(?:boils|distill?s|subl[a-z]{0,6}|decomp(?:oses)?|(?:boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition|explodes|\bb\.?p\.?|boiling point) (?:at|@) ?$/i.test(before)) continue;
       // (nor "triple point (graphite-liquid-gas), 4492 °C")
-      // (nor one it is said not to decompose at, "no decomposition below 150 °C")
-      denied = deniedAt(before) || (denied && WITH_DENIED.test(before));
       if (/triple point/i.test(before) || denied) continue;
       if (k && /^ ?\/ ?$/.test(before) && all[k - 1][3].toUpperCase() === unit) continue;
       // (passing over the same value in another unit, "212 °F (100 °C) at 760 mm Hg")
