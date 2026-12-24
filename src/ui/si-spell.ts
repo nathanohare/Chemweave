@@ -369,6 +369,12 @@ function caretAt(block: Block, index: number): void {
   r.collapse(true);
   sel.removeAllRanges();
   sel.addRange(r);
+  // (after the ₄ of H₂SO₄ what is typed next is on the line, not part of the subscript)
+  const within = (n: Node | null | undefined, tag: string): Element | null => (n instanceof Element ? n : n?.parentElement)?.closest(tag) ?? null;
+  for (const [tag, command] of [['sub', 'subscript'], ['sup', 'superscript']] as const) {
+    const on = within(before?.[0], tag);
+    if (on && within(at[index]?.[0], tag) !== on && document.queryCommandState?.(command)) document.execCommand(command);
+  }
 }
 
 /** Every formatting problem in a box fixed (Fix All in This Text). */

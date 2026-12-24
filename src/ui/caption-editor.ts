@@ -189,17 +189,18 @@ export class CaptionEditor {
     ta.addEventListener('dblclick', (e) => { if (this.padPressed !== 'pen') this.padPass(e, () => new MouseEvent(e.type, e)); });
     ta.addEventListener('pointermove', (e) => { if (e.pointerType !== 'pen' || !e.buttons) this.padHover(e); });
     ta.addEventListener('wheel', (e) => this.padPass(e, () => new WheelEvent(e.type, e)), { passive: false });
-    for (const el of [ta, this.bar] as HTMLElement[]) {
-      el.addEventListener('focusout', (e) => {
-        const to = e.relatedTarget as Node | null;
-        if (this.asking || (to && (to === ta || this.bar.contains(to) || keepsTyping(to)))) return;
-        // a click on the bar (or in a window that types here, such as Insert Symbol) keeps the text open; anything else outside ends the editing
-        setTimeout(() => { if (!this.closed && !this.asking && d.activeElement !== ta && !this.bar.contains(d.activeElement) && !keepsTyping(d.activeElement)) this.finish(); }, 0);
-      });
-    }
+    for (const el of [ta, this.bar] as HTMLElement[]) el.addEventListener('focusout', (e) => this.focusLeft(e));
     this.blink = setInterval(() => { this.caretOn = !this.caretOn; this.h.redraw(); }, 530);
     ta.focus({ preventScroll: true });
     this.changed('text');
+  }
+
+  /** The keys left the text, its bar or its right-click menu: anything outside them ends the editing. */
+  private focusLeft(e: FocusEvent): void {
+    const ta = this.ta, d = this.h.host.ownerDocument, to = e.relatedTarget as Node | null;
+    if (this.asking || (to && (to === ta || this.bar.contains(to) || keepsTyping(to)))) return;
+    // a click on the bar (or in a window that types here, such as Insert Symbol) keeps the text open; anything else outside ends the editing
+    setTimeout(() => { if (!this.closed && !this.asking && d.activeElement !== ta && !this.bar.contains(d.activeElement) && !keepsTyping(d.activeElement)) this.finish(); }, 0);
   }
 
   get isOpen(): boolean {
@@ -512,6 +513,9 @@ export class CaptionEditor {
     const menu = d.createElement('div');
     menu.className = 'text-menu';
     menu.setAttribute('role', 'menu');
+    // (the arrow keys go to its items: the text stays open)
+    menu.dataset.keepsTyping = '';
+    menu.addEventListener('focusout', (e) => this.focusLeft(e));
     const item = (label: string, on: (() => void) | null, title?: string) => {
       const b = d.createElement('button');
       b.type = 'button';
@@ -552,9 +556,12 @@ export class CaptionEditor {
   }
 
   private closeMenu(): void {
-    if (!this.menu) return;
-    this.menu.remove();
+    const menu = this.menu;
+    if (!menu) return;
     this.menu = null;
+    // (the keys go back to the text from an item of it, so a click elsewhere ends the editing as it does from the text)
+    if (menu.contains(menu.ownerDocument.activeElement)) this.ta.focus({ preventScroll: true });
+    menu.remove();
     this.menuDone?.();
     this.menuDone = null;
     this.h.host.ownerDocument.removeEventListener('pointerdown', this.closeMenuOutside, true);
