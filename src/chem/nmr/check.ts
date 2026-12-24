@@ -10,7 +10,7 @@ import { J_ASSIGNED, J_READ, J_VALUE, withoutUncertainties } from './j-label';
 import { reportSolvent, samplesOf } from './known-peaks';
 import { preferredSolvent } from './solvents';
 import { leftOutAt, longNumberNote, shortenLongNumbers, type LongNumber } from './long-numbers';
-import { LITERATURE_SQUARE, lastNumberEnd, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios } from './frequency';
+import { LITERATURE_SQUARE, lastNumberEnd, listAfterHeading, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios } from './frequency';
 import { outsideBrackets, plainReport, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, withRoundBrackets } from './shift-labels';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)", "170 (C=O)"; not a
@@ -151,7 +151,10 @@ function inLabel(body: string, at: number): boolean {
 export { plainDigits };
 
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
-export function parsePeakLists(text: string): MeasuredList[] {
+export const parsePeakLists = (text: string): MeasuredList[] => parsePeakReport(text).lists;
+
+/** The lists of a report, and what to say of one none of whose numbers could be read, each with too many digits (longNumberNote). */
+export function parsePeakReport(text: string): { lists: MeasuredList[]; leftOut: string[] } {
   // (a non-breaking hyphen, as in "DMSO‑d₆", or a Unicode hyphen is a hyphen; the minus sign
   // U+2212 that journals and Copy as SI Text print, as in "−5.3", and its full-width and small
   // forms are a minus, not a positive shift. An en dash or figure dash is a range's dash, "7.40–7.28",
@@ -240,7 +243,8 @@ export function parsePeakLists(text: string): MeasuredList[] {
     if (last && last.nuc === m.nuc && (more || !(last.dec || (last.bare && !m.head))) && !another) { last.text += part; last.dec = last.dec || dec(part); last.bare = last.bare || bareList(part); }
     else blocks.push({ nuc: m.nuc, text: part });
   });
-  return blocks.map((b) => parseBlock(b.text, b.nuc)).filter((l) => l.peaks.length);
+  const lists = blocks.map((b) => parseBlock(b.text, b.nuc));
+  return { lists: lists.filter((l) => l.peaks.length), leftOut: lists.flatMap((l) => (!l.peaks.length && l.longNote ? [l.longNote] : [])) };
 }
 
 /** Whether a place in the text lies inside a pair of round brackets (one never closed doesn't count). */
@@ -318,6 +322,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // list: "δH (400 MHz, CDCl3) 7.26 (s, 1H), δH 2.10 (s, 3H)")
   // (but a δ after the header's comma, "(101 MHz, CDCl3), δ 171, 60", is the heading: outside review of PR #1290)
   const sliced = delta >= 0 && (!/,\s*$/.test(body.slice(0, delta)) || /^[\s,]*$/.test(body.slice(0, delta)));
+  // (a list that starts with a δ, or right after its heading, has started: a plain C after its first number is a carbon's)
+  const started = sliced || listAfterHeading(text);
   if (sliced) body = body.slice(delta + 1);
   // (a shift with too many digits is read rounded, and said so)
   const long: LongNumber[] = [];
@@ -415,7 +421,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // (a number with a unit after it, or a year, is a condition and no shift, and ends the list's first run: "170.5,
       // 128.4; 16 scans", "…, 25 °C", "(101 MHz, CDCl3), 25.0 °C" after the shifts; isCarbonCondition, as the SI Project reads
       // them; outside review of PR #1282)
-      if (temperatureTwice(body, m.index, m.index + m[1].length) || (!m[3] && isCarbonCondition(body, m.index, m.index + m[0].length, sliced || out.peaks.length > 0))) { run = false; continue; }
+      if (temperatureTwice(body, m.index, m.index + m[1].length) || (!m[3] && isCarbonCondition(body, m.index, m.index + m[0].length, started || out.peaks.length > 0))) { run = false; continue; }
       // (any other word that starts with a whole number, "3F", is no shift either, and the run goes on past it; but one with a
       // multiplicity's letter, its unit or, above 100, a bare C is, "171, 162d, 115", "14ppm", "171C")
       if (!m[3] && m[2] === undefined && !m[1].includes('.')) {
@@ -424,7 +430,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       }
       // (but a range's start is one whose end has decimals close to it, "δC76 – 77.5")
       // (and one with a bare C after it is a shift with its label, "171.4, 60 C")
-      if (!m[1].includes('.') && !m[3] && !run && !((sliced || out.peaks.length > 0) && labeledCarbon(body, m.index, m.index + m[0].length)) && !(m[2]?.includes('.') && num(m[2]) > num(m[1]) && num(m[2]) - num(m[1]) <= 5 && !out.peaks.length && !NAMES_COMPOUND.test(body.slice(Math.max(0, m.index - 12), m.index)))) continue;
+      if (!m[1].includes('.') && !m[3] && !run && !((started || out.peaks.length > 0) && labeledCarbon(body, m.index, m.index + m[0].length)) && !(m[2]?.includes('.') && num(m[2]) > num(m[1]) && num(m[2]) - num(m[1]) <= 5 && !out.peaks.length && !NAMES_COMPOUND.test(body.slice(Math.max(0, m.index - 12), m.index)))) continue;
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       const whole = m[3] ? peakBracket(body, m.index + m[0].length, closes) : null;
       // (a number no carbon's shift can be, "1234" in "170, 1234, 128, 21", is passed over with its bracket, and the run goes on after a bare

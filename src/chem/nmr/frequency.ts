@@ -887,6 +887,20 @@ const mayBeCount = (n: string): boolean => /^\s{0,3}\d{1,2}\s{0,3}$/.test(n) && 
  *  brackets may still give its temperature, "13C NMR, 101 MHz, CDCl3, 25 C, 171.4". */
 export const isCarbonCondition = (text: string, start: number, end: number, started: boolean): boolean =>
   isTemperature(text, start, end) || ((!started || !labeledCarbon(text, start, end)) && isCondition(text, start, end));
+/** Whether a list's first number stands right after its heading, whose bracket or colon ended it: "13C NMR (101 MHz, CDCl3) 25.0 C", "13C NMR: 25.0 C".
+ *  Not after a comma, "13C NMR (101 MHz, CDCl3), 25 C, 171.4", where the conditions may go on. */
+export function listAfterHeading(text: string): boolean {
+  let at = text.indexOf('NMR');
+  if (at < 0) return false;
+  at += 3;
+  while (text[at] === ' ' || text[at] === ':') at++;
+  if (text[at] === '(') {
+    let depth = 0;
+    for (const stop = Math.min(text.length, at + 400); at < stop; at++) { if (text[at] === '(') depth++; else if (text[at] === ')' && !--depth) break; }
+    if (text[at++] !== ')') return false;
+  } else if (!text.slice(0, at).trimEnd().endsWith(':')) return false;
+  return /^\s{0,3}:?\s{0,3}[-−–]?\d/.test(text.slice(at, at + 12));
+}
 /** Whether a word before a number or a range, "at 25–50 C", names a temperature, with a bare C after it. */
 const isTemperature = (text: string, start: number, end: number): boolean => BARE_C_ANY.test(text.slice(end, end + 20)) && NAMES_TEMPERATURE.test(text.slice(Math.max(0, start - 60), start));
 /** Whether a number of a list that has started is a carbon's shift by the bare C after it (isCarbonCondition). */

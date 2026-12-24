@@ -11,8 +11,8 @@ const WHOLE = 6, DECIMALS = 8;
 /** Whether a number has too many digits to be read as it is. */
 export const tooManyDigits = (n: string): boolean => { const s = n.replace(/^[-−]/, ''), point = s.indexOf('.'); return (point < 0 ? s.length : point) > WHOLE || (point >= 0 && s.length - point - 1 > DECIMALS); };
 
-/** What may stand before a shift with no decimals: the list's start, a separator, a bracket, δ or a range's dash. A word before one, "batch 0000128", makes it none. */
-const STARTS_ITEM = /(?:^|[,;:(\n]|δ\s?[HC]?|\d\s{0,3}[-‒–—−])\s{0,3}[-−–]?$/;
+/** What may stand before a shift with no decimals: the list's start (with the H or C of a heading's δH or δC), a separator, a bracket, δ or a range's dash. A word before one, "batch 0000128", makes it none. */
+const STARTS_ITEM = /(?:^(?:\s{0,3}[HC])?|[,;:(\n]|δ\s?[HC]?|\d\s{0,3}[-‒–—−])\s{0,3}[-−–]?$/;
 /** The number with too many digits at `at` of a list, read whole, when it stands where a shift would; else ''. `to`: where its digits, or its range's, end. */
 export function leftOutAt(list: string, at: number, to: number): string {
   let from = at;
@@ -35,7 +35,7 @@ export function shortenLongNumbers(list: string, long: LongNumber[]): string {
     if (!tooManyDigits(typed)) return typed;
     const before = list.slice(Math.max(0, at - 12), at), end = at + typed.length;
     // (part of a longer number, "1.2.128400000", or of a name)
-    if (/[A-Za-z_]$/.test(before) && !/δ\s?[HC]$/.test(before) || /\d\.$/.test(before) || (list[end] === '.' && /\d/.test(list[end + 1] ?? ''))) return typed;
+    if (/[A-Za-z_]$/.test(before) && !/δ\s?[HC]$/.test(before) && !(at < 5 && /^\s{0,3}[HC]$/.test(before)) || /\d\.$/.test(before) || (list[end] === '.' && /\d/.test(list[end + 1] ?? ''))) return typed;
     if (NAMED.test(before) || UNIT.test(list.slice(end, end + 12))) return typed;
     const point = typed.indexOf('.'), whole = (point < 0 ? typed : typed.slice(0, point)).replace(/^0+(?=\d)/, '');
     if (whole.length > 5) return typed;

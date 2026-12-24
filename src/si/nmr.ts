@@ -20,7 +20,7 @@ import { after, notAfter } from '../regex-behind';
 import { LIST_END, decimalCommas } from '../chem/nmr/decimal-comma';
 import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
-import { LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
+import { labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
 import { leftOutAt, longNumberNote, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
 import { outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
@@ -542,6 +542,7 @@ const NUMBER = '[−-]?\\d+(?:\\.\\d+)?';
 
 /** The headings of a text, [1] the nucleus or "carbon": "13C{1H} NMR", "13C-APT NMR", "Carbon NMR". */
 const HEADING = /\b(\d{1,3}\s?[A-Z][a-z]?|[Cc]arbon|[Pp]roton)(?:\s?\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR/g;
+const plainNucleus = (nucleus: string): string => nucleus.replace(/\s/, '').toLowerCase();
 const isCarbon = (nucleus: string): boolean => /^\s{0,3}(?:13\s?C(?![a-z])|carbon)/i.test(nucleus);
 
 /** Every peak in a report, with the bracketed details after it (which may hold brackets of their own). */
@@ -561,10 +562,14 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
   const carbon = /^[^δ𝛿]*?(?:\b13\s?C(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR)/u.test(plainHeading(plainDigits(text))) && !/(?:NMR|RMN)[^]{1,4000}(?:NMR|RMN)/.test(text);
   // (whether the shift at a place is a carbon's, by the last heading before it, the report's own nucleus where it has none: the headings
   // later in the list are passed in step with it)
-  const later = [...data.matchAll(HEADING)], first = [...plainHeading(plainDigits(text.slice(0, 400))).matchAll(HEADING)][0];
+  // (plainDigits: "¹³C NMR" too; it changes no place)
+  const later = [...plainDigits(data).matchAll(HEADING)], whole = plainHeading(plainDigits(text)), headings = [...whole.matchAll(HEADING)];
+  const first = headings[0]?.index < 400 ? headings[0] : undefined;
   let next = 0, ofCarbon = isCarbon(first ? first[1] : plainDigits(nucleus));
-  // (a list that starts with a δ, or whose header stands before it, has started)
-  const started = /[δ𝛿]/u.test(text);
+  // (a list with a δ, or that stands right after its heading, has started: each nucleus's own, never by the δ of another's)
+  const begun = (part: string): boolean => /[δ𝛿]/u.test(part) || listAfterHeading(part);
+  const begunFor = new Set(headings.filter((h, i) => begun(whole.slice(h.index, headings[i + 1]?.index))).map((h) => plainNucleus(h[1])));
+  let started = first ? begunFor.has(plainNucleus(first[1])) || begun(whole.slice(0, first.index)) : begun(whole.slice(0, headings[0]?.index)), before = 0;
   let pos = 0, base = 0, counted = 0, depth = 0, lastEnd = 0;
   for (;;) {
     pattern.lastIndex = pos;
@@ -577,7 +582,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     if (counted < base) { counted = base; depth = 0; }
     for (; counted < m.index; counted++) { if (data[counted] === '(') depth++; else if (data[counted] === ')' && depth) depth--; }
     if (depth > 0) continue;
-    for (; next < later.length && later[next].index < m.index; next++) ofCarbon = isCarbon(later[next][1]);
+    for (; next < later.length && later[next].index < m.index; next++) { ofCarbon = isCarbon(later[next][1]); started = begunFor.has(plainNucleus(later[next][1])); before = out.length; }
     // (nor are the locants of a name in the list, "21.0, 1,2,3-trichlorobenzene", as Check NMR Data reads it)
     const locants = locantsEnd(data, m.index);
     if (locants >= 0) { pos = lastEnd = locants; continue; }
@@ -586,7 +591,9 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     if (/^\d{1,3}$/.test(m[1]) && (labelNumberAt(data, m.index) || carbonCountAt(data, m.index, /ppm\s{0,3},\s{0,3}$/.test(data.slice(Math.max(0, m.index - 9), m.index))))) { lastEnd = m.index + m[1].length; continue; }
     // (a number with a unit after it, or a year, is a condition and no shift: "170.5, 128.4; 16 scans", "…, 25 °C"
     // (isCondition, as Check NMR Data reads it; outside review of PR #1282)
-    if (temperatureTwice(data, m.index, m.index + m[1].length) || !data.startsWith('(', mEnd) && (ofCarbon ? isCarbonCondition(data, m.index, m.index + m[0].trimEnd().length, started || out.length > 0) : isCondition(data, m.index, m.index + m[0].trimEnd().length))) continue;
+    // (and a later list's heading with no brackets may end in its temperature, "…. 13C NMR, 101 MHz, CDCl3, 25 C, 171.4", as the first one's does: dataPart)
+    if (next > 0 && ofCarbon && !started && out.length === before && !data.startsWith('(', mEnd) && labeledCarbon(data, m.index, m.index + m[0].trimEnd().length)) continue;
+    if (temperatureTwice(data, m.index, m.index + m[1].length) || !data.startsWith('(', mEnd) && (ofCarbon ? isCarbonCondition(data, m.index, m.index + m[0].trimEnd().length, started || out.length > before) : isCondition(data, m.index, m.index + m[0].trimEnd().length))) continue;
     // (nor the number of a compound or table the text turns to after the list, "See compound 1.", as in Check NMR Data)
     if (out.length && isCited(data, m.index)) continue;
     // (nor a ratio's number, "(δ ppm, CDCl3 1:1, 170.5)", as the δ bracket's reader reads it)

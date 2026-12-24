@@ -4,9 +4,10 @@
 // b. A shift typed with too many digits, "0000128.4" or "128.400000000", is read, rounded to two decimals, with a note that says so.
 // Both readers, Check NMR Data's and the SI Project's, read them alike. The numbers are made up and name no compound.
 import { describe, expect, it } from 'vitest';
-import { checkData, parsePeakLists } from '../../src/chem/nmr/check';
+import { checkData, parsePeakLists, parsePeakReport } from '../../src/chem/nmr/check';
 import { shortenLongNumbers } from '../../src/chem/nmr/long-numbers';
 import * as siNmr from '../../src/si/nmr';
+import { peakReadNote } from '../../src/ui/nmr-panel';
 import { overBudget } from '../matrix';
 
 const C = '13C NMR (101 MHz, CDCl3) δ ', H = '1H NMR (400 MHz, CDCl3) δ ';
@@ -45,6 +46,12 @@ describe('decision: a number with a plain C after it, in a 13C list', () => {
     expect(siNmr.peaks(`${H}7.26 (s, 1H). ${C}170.5, 25.0 C`).map((p) => p.shift)).toContain(25);
     expect(siNmr.peaks(`${C}170.5, 25.0 C. 19F NMR (376 MHz, CDCl3) δ -62.1`).map((p) => p.shift).slice(0, 2)).toEqual([170.5, 25]);
   });
+  it('is one after a heading in raised digits, and as the only shift right after its heading', () => {
+    const raised = '¹H NMR (400 MHz, CDCl₃) δ 7.26 (s, 1H). ¹³C NMR (101 MHz, CDCl₃) δ 170.5, 25.0 C';
+    expect(siNmr.peaks(raised).map((p) => p.shift)).toContain(25);
+    expect(parsePeakLists(raised)[1].peaks.map((p) => p.value)).toEqual([170.5, 25]);
+    for (const head of ['13C NMR (101 MHz, CDCl3) ', '13C NMR (101 MHz, CDCl3): ', '¹³C NMR (101 MHz, CDCl₃) ', '13C NMR: ']) for (const list of ['25.0 C', '25.0 C, 14.1']) expect([head, shifts(head + list)]).toEqual([head, list.includes(',') ? [25, 14.1] : [25]]);
+  });
   it('(guard) is a temperature after "at", "mp" or "T =", with a degree sign, in the header, and in a 1H list', () => {
     for (const end of [', at 25 C', ' at 25.0 C', '; mp 120 C', '; T = 25 C', ', 25.0 °C', ', 25 °C', '; 298 K']) expect([end, shifts(`${C}171.36, 60.49${end}`)]).toEqual([end, [171.36, 60.49]]);
     expect(shifts('13C NMR (101 MHz, CDCl3, 25 C) δ 171.36, 60.49')).toEqual([171.36, 60.49]);
@@ -56,6 +63,10 @@ describe('decision: a number with a plain C after it, in a 13C list', () => {
     for (const head of ['13C NMR (CDCl3, 25 C) ', '13C NMR (DMSO-d6, 80 C): ', '13C NMR, 101 MHz, CDCl3, 25 C, ', '13C NMR, 101 MHz, CDCl3, 120.0 C, δ ', '13C NMR δ (CDCl3, 25.0 C) ', '13C NMR (101 MHz, DMSO-d6) δ (ppm, 80 C): '])
       expect([head, shifts(`${head}171.36, 60.49`)]).toEqual([head, [171.36, 60.49]]);
     expect(shifts('13C NMR δ 170.5 (C=O), 60.5 (CH2) (101 MHz, CDCl3), 25.0 C')).toEqual([170.5, 60.5]);
+    // (in a list of its own whose heading has no brackets, whatever δ another nucleus's list has)
+    const after = `${H}7.26 (s, 1H). 13C NMR, 101 MHz, CDCl3, 25 C, 171.36, 60.49`;
+    expect(siNmr.peaks(after).map((p) => p.shift)).not.toContain(25);
+    expect(parsePeakLists(after)[1].peaks.map((p) => p.value)).toEqual([171.36, 60.49]);
     // (and a count of carbons stays one)
     expect(shifts(`${C}129.07 2C, 21.46`)).toEqual([129.07, 21.46]);
     expect(shifts(`${C}170.5 ppm, 2 C, 97.0`)).toEqual([170.5, 97]);
@@ -80,6 +91,19 @@ describe('decision: a shift typed with too many digits', () => {
     expect(shifts(`${C}0000170,0000128`)).toEqual([170, 128]);
     expect(shifts(`${H}7.265000000 (s, 1H), 1.005000000 (s, 3H)`)).toEqual([7.27, 1.01]);
     expect(note(`${C}−0000005.3, 14.1`)).toContain('−0000005.3 was read as −5.3');
+  });
+  it('is read glued to its δC or δH, and with zeros before and three decimals after a comma', () => {
+    expect(shifts('13C NMR (101 MHz, CDCl3) δC128.400000000, 14.1')).toEqual([128.4, 14.1]);
+    expect(shifts('13C NMR (101 MHz, CDCl3) δC0000128, 14.1')).toEqual([128, 14.1]);
+    expect(shifts('1H NMR (400 MHz, CDCl3) δH7.260000000 (s, 1H), 2.10 (s, 3H)')).toEqual([7.26, 2.1]);
+    for (const list of ['0000128,400, 14,1', '000128,4, 14,1', '000128,400, 14,1']) expect([list, shifts(C + list)]).toEqual([list, [128.4, 14.1]]);
+  });
+  it('is said to be left out where it was the only number of the list', () => {
+    const gone = '123456789012 was left out: too many digits for a shift.';
+    expect(parsePeakReport(`${C}123456789012`)).toEqual({ lists: [], leftOut: [gone] });
+    expect(siNmr.readPeaks(`${C}123456789012`).note).toBe(gone);
+    expect(peakReadNote(`${C}123456789012`)).toBe(gone);
+    expect(peakReadNote(`${H}7.26 (s, 1H). ${C}123456789012`)).toMatch(/1 peak.*\. 123456789012 was left out/);
   });
   it('is said among the findings of the check', () => {
     const list = parsePeakLists(`${C}128.400000000, 14.1`)[0];
