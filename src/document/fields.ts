@@ -9,6 +9,7 @@ import type { ParaStyle, TextRun } from '../model';
 import type { DocObject, PageNumFormat } from './document';
 import { innerMarks, shownInText, type InnerPlace, type PageOf } from './inner-objects';
 import { formatNumber } from '../text/paragraphs';
+import { isCutCell } from './revisions';
 
 /**
  * The fields offered, by Word's names; and two kept from Word files that aren't offered: 'word',
@@ -175,7 +176,12 @@ function marksOf(t: FieldDoc, cells?: Map<string, string>, places?: Map<string, 
   };
   t.paras.forEach((p, i) => { for (const m of p?.marks ?? []) add(m, i); });
   // (one in a table's cell, a text box or a note: the same walk, in the same order, as a link's)
-  if (t.objects) for (const m of innerMarks({ runs: t.runs, objects: t.objects }, t.gone, t.shown)) add(m.name, m.para, m.text, m.at);
+  if (t.objects) {
+    const inner = innerMarks({ runs: t.runs, objects: t.objects }, t.gone, t.shown);
+    // (those of cells cut with Track Changes on come last: one is where the cells were pasted, as for a link (cellBookmarks in bookmarks.ts))
+    const cut = (m: (typeof inner)[number]): boolean => { const o = t.objects![m.at.id]; return o?.kind === 'table' && !!m.at.cell && isCutCell(o.table.rows[m.at.cell.r][m.at.cell.c].paras?.[m.at.para] ?? {}); };
+    for (const last of [false, true]) for (const m of inner) if (cut(m) === last) add(m.name, m.para, m.text, m.at);
+  }
   return out;
 }
 

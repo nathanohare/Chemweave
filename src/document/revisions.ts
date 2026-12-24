@@ -656,7 +656,7 @@ export function decideEverywhere<T extends WithObjects>(t: T, accept: boolean): 
 }
 
 /** Every text of a document: its own, those in its objects and its headers and footers. */
-const allTexts = (t: WithObjects): InnerText[] => [t as InnerText, ...innerTexts(t), ...hfTexts(t)];
+export const allTexts = (t: WithObjects): InnerText[] => [t as InnerText, ...innerTexts(t), ...hfTexts(t)];
 
 /**
  * `out` (`t` with every change decided) with the marks of text moved from one of its texts to another (from a paragraph into a table
@@ -760,7 +760,7 @@ function everywhere<T extends WithObjects>(t: T, f: (x: Revisable) => Revisable)
 }
 
 /** The document with `inner` made of each of its texts but its own: its text boxes', notes', table cells' (`cell`), headers' and footers'. */
-function innerMapped<T extends WithObjects>(t: T, inner: <X extends InnerText>(x: X, cell?: boolean) => X): T {
+export function innerMapped<T extends WithObjects>(t: T, inner: <X extends InnerText>(x: X, cell?: boolean) => X): T {
   const objects: WithObjects['objects'] = {};
   for (const [k, o] of Object.entries(t.objects)) {
     if ((o.kind === 'textbox' || o.kind === 'note') && o.runs) objects[+k] = inner(o as typeof o & InnerText);
