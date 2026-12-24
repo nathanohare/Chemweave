@@ -562,6 +562,8 @@ export interface StereoLabel {
   offset?: boolean;
   /** From ChemDraw's file: `text` stands until the structure changes, with a warning where the rules work out otherwise. */
   fromFile?: boolean;
+  /** Placed and sized by Chemweave when it was saved, not by a person or another program: it keeps its place while Settings gives the size it was saved at, and is placed anew at another. */
+  auto?: boolean;
   /** A typed label's text before it was typed (a file's, or one saved with the drawing): it comes back when the typed text is cleared. */
   typedOver?: { text: string; fromFile?: boolean };
 }

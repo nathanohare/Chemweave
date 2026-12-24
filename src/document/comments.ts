@@ -9,7 +9,7 @@
 
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
-import { charactersOf } from '../text/graphemes';
+import { UNSEEN, charactersOf } from '../text/graphemes';
 
 /** One note: who wrote it, when (an ISO date and time) and what it says (plain text, lines split by \n). */
 export interface CommentNote {
@@ -215,10 +215,10 @@ export function commentSpan(text: string, start: number, end: number): [number, 
   const starts = [from];
   for (const ch of chars) starts.push(starts[starts.length - 1] + ch.length);
   const found = starts.findIndex((x) => x >= start), at = found < 0 ? chars.length : found;
-  const isWord = (ch: string | undefined) => !!ch && /^[\p{L}\p{N}_'’-]/u.test(ch);
+  const isWord = (k: number): boolean => { for (let i = 0; i < 32 && k > 0 && UNSEEN.test(chars[k] ?? ''); i++) k--; return /^[\p{L}\p{N}_'’-]/u.test(chars[k] ?? ''); };
   let a = at, b = at;
-  while (isWord(chars[a - 1])) a--;
-  while (isWord(chars[b])) b++;
+  while (isWord(a - 1)) a--;
+  while (isWord(b)) b++;
   if (b === a) { if (at > 0) a--; else if (chars.length) b++; else return null; }
   return [starts[a], starts[b]];
 }

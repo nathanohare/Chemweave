@@ -14,6 +14,7 @@ import type { Arrow, Atom, Bond, Caption, Frame, MadeLabel, Pin, Shape, StereoLa
 import { takesAction } from '../model';
 import { chemDrawSafeText } from '../richtext';
 import { colorChannels } from '../render/css-color';
+import { minOf } from './min-max';
 
 /** The tag's name. */
 export const MORE_TAG = 'Chem Illustrator settings';
@@ -71,7 +72,7 @@ export function labelSeen(t: Element): string {
  * hand that the file has no way to say, being the way the label runs by itself. `elementOut` is the
  * atom's element, given when the reader would take it for another.
  */
-export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: string | null, packed = false, just?: 'left' | 'right', elementOut?: number): Record<string, unknown> | null {
+export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: StereoSeen | null, packed = false, just?: 'left' | 'right', elementOut?: number): Record<string, unknown> | null {
   const v: Record<string, unknown> = {};
   if (!packed && a.depth !== undefined && num(a.depth)) v.depth = a.depth;
   if (seen !== null) {
@@ -86,7 +87,7 @@ export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: 
     if (just) l.just = just;
     if (Object.keys(l).length) v.label = { ...l, seen };
   }
-  if (a.stereoLabel?.manual && stereo !== null) v.stereo = { manual: true, ...(a.stereoLabel.fromFile ? { fromFile: true } : {}), ...typedOverOut(a.stereoLabel), seen: stereo };
+  if (stereo) stereoOut(v, a.stereoLabel, stereo);
   return Object.keys(v).length ? v : null;
 }
 
@@ -131,10 +132,10 @@ export function zPrint(e: Element, bond: (id: string) => Element | null): string
  * element itself, if any, and `zAt` the print of its order among the bonds it crosses as written
  * (zPrint): a place among crossing bonds is used again only while ChemDraw's order there is unchanged.
  */
-export function bondMore(b: Bond, stereo: string | null, fileZ: number | undefined, zAt: string | null, packed = false): Record<string, unknown> | null {
+export function bondMore(b: Bond, stereo: StereoSeen | null, fileZ: number | undefined, zAt: string | null, packed = false): Record<string, unknown> | null {
   const v: Record<string, unknown> = {};
   if (!packed && b.z !== undefined && num(b.z) && b.z !== fileZ) { v.z = b.z; v.zAt = zAt; }
-  if (b.stereoLabel?.manual && stereo !== null) v.stereo = { manual: true, ...(b.stereoLabel.fromFile ? { fromFile: true } : {}), ...typedOverOut(b.stereoLabel), seen: stereo };
+  if (stereo) stereoOut(v, b.stereoLabel, stereo);
   return Object.keys(v).length ? v : null;
 }
 
@@ -190,6 +191,21 @@ function endsOf(bs: Element[]): Map<string, string[]> {
   return ends;
 }
 
+/**
+ * How a structure is drawn: where each atom is from its left and top, in the hundredths of a point a
+ * file has, and each bond's look between them, whatever order and ids another program gives them. A
+ * wedge changed, or the structure turned or redrawn, in another program no longer matches. (An element
+ * or charge changed there still does: it says nothing of the wedges and which way round the ring is.)
+ */
+export function drawnPrint(f: Element): string {
+  const { ns, bs } = fragParts(f);
+  const places = ns.map((n) => (n.getAttribute('p') ?? '').trim().split(/\s+/).map((v) => Math.round(Number(v) * 100)));
+  const left = minOf(places.map(([x]) => x)), top = minOf(places.map(([, y]) => y));
+  const at = new Map(ns.map((n, i) => [n.getAttribute('id') ?? '', `${places[i][0] - left},${places[i][1] - top}`]));
+  const end = (b: Element, k: string) => at.get(b.getAttribute(k) ?? '') ?? '?';
+  return hash([...at.values()].sort().join(';') + '|' + bs.map((b) => `${end(b, 'B')}-${end(b, 'E')}:${b.getAttribute('Display') ?? ''}`).sort().join(';'));
+}
+
 /** A bond's own place among crossing bonds to keep, and its print (zPrint), or null. */
 export type BondZ = { z: number; at: string | null } | null;
 
@@ -204,9 +220,11 @@ export type BondZ = { z: number; at: string | null } | null;
  * - while the structure's print holds, the values go back by place (ids renumbered, atoms moved);
  * - otherwise each goes back to the element with its id while that atom's own print holds, so an
  *   atom added, deleted or changed in ChemDraw drops only its own value (review F8a-R06).
+ * `asDrawn`: a chair or other ring in perspective has a wedge drawn by hand on it, which says nothing of
+ * which way round the ring is; the tag says so while the structure is drawn as it is (drawnPrint).
  * Null when no atom or bond needs anything.
  */
-export function fragMore(f: Element, depths: (number | null)[], zs: BondZ[]): Record<string, unknown> | null {
+export function fragMore(f: Element, depths: (number | null)[], zs: BondZ[], asDrawn = false): Record<string, unknown> | null {
   const { ns, bs } = fragParts(f);
   const ends = endsOf(bs);
   const v: Record<string, unknown> = {};
@@ -216,6 +234,7 @@ export function fragMore(f: Element, depths: (number | null)[], zs: BondZ[]): Re
   zs.forEach((z, i) => { if (z && bs[i]) bz.push([i, bs[i].getAttribute('id') ?? '', z.z, z.at]); });
   if (ad.length) v.depth = ad;
   if (bz.length) v.z = bz;
+  if (asDrawn) v.asDrawn = drawnPrint(f);
   if (!Object.keys(v).length) return null;
   v.at = fragPrint(f);
   return v;
@@ -248,11 +267,24 @@ export function fragMoreIn(v: Record<string, unknown>, f: Element, atomOf: (n: E
   }
 }
 
-/** A stereo label typed by hand stays typed by hand while ChemDraw shows the text it was given. */
+/** A stereo label's text, size and place (as StereoLabel's dx and dy) as an element has them. */
+export interface StereoSeen { text: string; size: number; dx: number; dy: number }
+
+/** What a stereo label's tag says: that it was typed by hand, that Chemweave placed it (`auto`, the size and place it was given), or both. */
+function stereoOut(v: Record<string, unknown>, l: StereoLabel | undefined, seen: StereoSeen): void {
+  const auto = (!l || l.auto) && [seen.size, seen.dx, seen.dy].every(num) ? { auto: [seen.size, seen.dx, seen.dy].map((n) => Math.round(n * 100) / 100) } : {};
+  if (l?.manual) v.stereo = { manual: true, ...auto, ...(l.fromFile ? { fromFile: true } : {}), ...typedOverOut(l), seen: seen.text };
+  else if (auto.auto) v.stereo = { ...auto, seen: seen.text };
+}
+
+/** A stereo label typed by hand stays typed by hand while ChemDraw shows the text it was given; one Chemweave placed stays so while its text, size and place are the ones it was given. */
 function stereoIn(o: Atom | Bond, s: unknown): void {
-  const st = s as { manual?: unknown; fromFile?: unknown; seen?: unknown; typedOver?: unknown } | undefined;
-  if (!st || st.manual !== true || !o.stereoLabel || o.stereoLabel.text !== st.seen) return;
-  const { fromFile: _f, typedOver: _t, ...rest } = o.stereoLabel;
+  const st = s as { manual?: unknown; auto?: unknown; fromFile?: unknown; seen?: unknown; typedOver?: unknown } | undefined;
+  const l = o.stereoLabel;
+  if (!st || !l || l.text !== st.seen) return;
+  if (Array.isArray(st.auto) && [l.size, l.dx, l.dy].every((n, i) => Math.abs(n - Number((st.auto as unknown[])[i])) < 0.03)) l.auto = true;
+  if (st.manual !== true) return;
+  const { fromFile: _f, typedOver: _t, ...rest } = l;
   // (the text it was typed over, which comes back when the typed text is cleared: review F057)
   const t = st.typedOver as { text?: unknown; fromFile?: unknown } | undefined;
   const typedOver = t && typeof t === 'object' && typeof t.text === 'string' ? { typedOver: { text: t.text, ...(t.fromFile === true ? { fromFile: true } : {}) } } : {};

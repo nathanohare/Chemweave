@@ -4,6 +4,7 @@
 // spelling check knows chemistry words. The panel on the right shows the paragraph's formatting,
 // its style, the page and the figure picked, every value of which can be typed in.
 
+import { charBefore } from '../regex-behind';
 import { SCALE_MOST, pictureScale } from '../document/picture-scale';
 import { sameThumb } from '../io/picture-thumb';
 import { samePath } from '../io/same-path';
@@ -131,7 +132,7 @@ import { DocProofingUI } from './doc-proofing-ui';
 import { DEFAULT_ZONE } from '../text/hyphenate';
 import { insertTitledBlock } from '../document/insert-block';
 import { HF_KEYS, HF_PRESETS, hfKeyFor, hfOnPage, hfPresetPicture, insertInZone, kindOf, plainHf, plainLook, zonesAsBody, type HfPreset } from '../document/hf-bodies';
-import { SEQ_HIDDEN_TEXT, type FieldCode } from '../document/fields';
+import { SEQ_HIDDEN_TEXT, pageNumberAs, type FieldCode } from '../document/fields';
 import { docPagePrefs } from './mode-prefs';
 import { popupMenu } from './sheet-view';
 import { wordPasteChoices } from './paste-options';
@@ -264,13 +265,25 @@ export interface DocPaste {
 
 /**
  * What the fields copied in a box show: as numbered in the document's text, in the markup view shown
- * (`gone`), and those not in it (a header's or footer's page number or title) as the copied text shows them.
+ * (`gone`), and those not in it (a header's or footer's title) as the copied text shows them; a header's or footer's page number
+ * as on the page it is typed in on.
  */
 function copiedFieldTexts(f: DocFile, runs: TextRun[]): Map<number, string> {
   const { t, gone } = f, { pages, count } = f.pagesForFields();
   const all = savedFieldTexts(t, pages, count, gone);
   if (runs.some((r) => r.obj !== undefined && !all.has(r.obj))) for (const [k, v] of fieldTexts({ ...t, runs }, pages, count)) if (!all.has(k)) all.set(k, v);
+  const at = f.box?.hf, page = at && f.layout().pages[at.page];
+  if (page) for (const r of runs) { const o = r.obj !== undefined ? t.objects[r.obj] : undefined; if (o?.kind === 'field' && o.code === 'page') all.set(r.obj!, pageNumberAs(o, page.num ?? page.number)); }
   return all;
+}
+
+/** Paragraphs read from a copy's HTML with the bookmarks, index entries and marked citations they had where they were copied (`from`); a header or footer has bookmarks only, as its text is in no index. */
+function marksBrought(paras: ParaStyle[], from: ParaStyle[], kind: OwnBox | null): ParaStyle[] {
+  if (Math.abs(paras.length - from.length) > 1) return paras;
+  return paras.map((p, i) => {
+    const { marks, xe, ta } = from[i] ?? {};
+    return marks || (kind !== 'hf' && (xe || ta)) ? { ...p, ...(marks ? { marks } : {}), ...(kind !== 'hf' && xe ? { xe } : {}), ...(kind !== 'hf' && ta ? { ta } : {}) } : p;
+  });
 }
 
 /** The attribute that marks the HTML of a copy made in a header, note or text box as this window's copy (see clip.stamp). */
@@ -634,6 +647,7 @@ export class DocumentMode {
       hfChange: (change) => this.hfChange(change),
       styleChange: (change) => this.styleChange(change),
       editFigure: (id) => this.editFigure(id),
+      pickedParas: () => this.pickedParas(),
       block: () => {
         const b = this.file?.box?.cell ? this.rangeNow() : null, o = b ? this.file!.t.objects[this.cellRange!.id] : undefined;
         return b && o?.kind === 'table' ? { id: this.cellRange!.id, cells: blockCells(o.table, b) } : null;
@@ -1182,6 +1196,21 @@ export class DocumentMode {
         this.host.flash(`Unknown table command ${cmd}`);
       }
     }
+  }
+
+  /** The paragraphs of every cell dragged across (a cell that keeps none has one with nothing set), or null with no cells chosen. */
+  private blockParas(): ParaStyle[] | null {
+    const f = this.file, b = f?.box?.cell ? this.rangeNow() : null;
+    const o = b ? f!.t.objects[this.cellRange!.id] : undefined;
+    return b && o?.kind === 'table' ? blockCells(o.table, b).flatMap(({ r, c }) => { const p = o.table.rows[r][c].paras; return p?.length ? p.map((x) => x ?? {}) : [{}]; }) : null;
+  }
+
+  /** The settings of every paragraph selected, those of cells dragged across too (none with the caret in one). */
+  private pickedParas(): ParaStyle[] {
+    const ed = this.file?.textEd;
+    if (!ed) return [];
+    const [first, last] = ed.selectedParas();
+    return this.blockParas() ?? (last > first ? ed.t.paras.slice(first, last + 1).map((p) => p ?? {}) : []);
   }
 
   /**
@@ -2086,7 +2115,7 @@ export class DocumentMode {
       ['Select Text with Similar Formatting', () => this.selectSimilar()],
       ['Selection Pane…', () => this.arranging.selectionPane()],
       null,
-      ['Go To… (Ctrl+G)', () => void this.goToDialog()],
+      ['Go To… (Ctrl+G)', () => { this.run('doc-go-to'); }],
     ]);
   }
 
@@ -2125,10 +2154,12 @@ export class DocumentMode {
     if (!got || this.file !== f) return;
     const kind = got.what as GoToKind;
     this.goToKind = kind;
-    if (kind === 'bookmark' && bookmarkInner(f.t, got.n.trim()) && this.goToPlace(`#${got.n.trim()}`)) return;
+    if (kind === 'bookmark' && bookmarkInner(f.t, got.n.trim()) && this.goToPlace(`#${got.n.trim()}`)) { this.left = null; return; }
     const at = goToOffset(kind, kind === 'bookmark' ? got.n : got.n.replace('−', '-'), f.t, f.layout(), f.ed.start);
     const name = GO_TO_KINDS.find(([k]) => k === kind)?.[1].toLowerCase() ?? kind;
     if (at === null) { this.host.flash(kind === 'bookmark' ? `There is no bookmark called ${got.n.trim()}.` : `There is no such ${name} in this document.`); return; }
+    // (gone to, even where the cursor of the text was already: not back into the cell or header it was asked from)
+    this.left = null;
     f.ed.setCaret(at);
     const c = f.ed.caret();
     this.view.revealTop({ x1: c.x, y1: c.y1, x2: c.x, y2: c.y2 });
@@ -3098,7 +3129,7 @@ export class DocumentMode {
       const before = box.ed.t;
       // (HTML with no text in it, as a shape cut here has: nothing goes in, and the selected text stays)
       const some = r ? r.runs.some((x) => x.text) : !!t;
-      const paras = r ? parasToPaste(r.paras) : undefined;
+      const paras = r ? parasToPaste(own && !plain ? marksBrought(r.paras, own.paras, kind) : r.paras) : undefined;
       if (r && some) box.ed.replaceSelection(rt.normalizeRuns(r.runs.map((x) => ({ ...x, obj: undefined }))), paras && pastedMarks(paras, f.t, box.ed.t, box.ed.start, box.ed.end));
       else if (t) box.ed.pastePlain(t);
       else this.host.flash(NOTHING_TO_PASTE);
@@ -4023,7 +4054,7 @@ export class DocumentMode {
     const there = (marks.find((b) => b.name === got.name) ?? marks.find((b) => b.name === typed))?.name ?? marks.find((b) => plain(b.name) === plain(typed))?.name;
     // (put here again, one whose name is a valid one takes its capitals as typed now)
     const name = there !== undefined && !(got.what === 'add' && bookmarkName(there) === there) ? there : bookmarkName(typed);
-    if (got.what === 'go') { if (!this.goToPlace(`#${name}`)) this.host.flash(`There is no bookmark called ${name}.`); return; }
+    if (got.what === 'go') { if (this.goToPlace(`#${name}`)) this.left = null; else this.host.flash(`There is no bookmark called ${name}.`); return; }
     if (got.what === 'delete') {
       if (bookmarkPara(f.t, name) < 0) { this.host.flash(`There is no bookmark called ${name}.`); return; }
       // (a protected document can refuse the change: it says so itself, and nothing was done; so for the other commands that tell what they did)
@@ -5621,6 +5652,11 @@ export class DocumentMode {
     this.focus();
   }
 
+  /** After a command that asks first: when it was canceled, so that the document is as it was, typing goes on where it was. */
+  private thenBack(asked: Promise<unknown>): void {
+    void asked.then(() => this.goBack(true));
+  }
+
   private runNow(cmd: string): boolean {
     const f = this.file;
     if (!f) return false;
@@ -5674,7 +5710,7 @@ export class DocumentMode {
     if (pick) { this.pickCommand(pick[1], pick[2]); this.focus(); return true; }
     const align = (j: 'left' | 'center' | 'right' | 'justify') => ed.setSelectedParas({ align: j === 'left' ? undefined : j }, 'align');
     switch (cmd) {
-      case 'text-to-table': void this.tables.textToTableDialog(); break;
+      case 'text-to-table': this.thenBack(this.tables.textToTableDialog()); break;
       case 'nav-pane': this.nav.toggle(); this.updateRibbon(); break;
       // Home > Show/Hide ¶: marks for spaces, tabs and paragraph ends, on screen only
       case 'show-marks':
@@ -5792,27 +5828,27 @@ export class DocumentMode {
       case 'make-figure': { const id = this.pickedObject(); if (id !== null) this.makeFigure(id); break; }
       case 'figure-fit': { const id = this.pickedObject(); if (id !== null) this.fitFigure(id, false); break; }
       case 'remove-figure': { const id = this.pickedObject(); if (id !== null) this.fitFigure(id, true); break; }
-      case 'structure-from-name-doc': case 'name-to-structure': void this.fromName(); break;
-      case 'insert-picture': void this.insertPicture(); break;
-      case 'insert-object': void this.insertEmbedded(); break;
-      case 'paste-object': void this.pasteObject(); break;
-      case 'open-object': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || !o.embed) { this.host.flash('Click an embedded object first (or double-click it).'); break; } void this.openEmbedded(id); break; }
+      case 'structure-from-name-doc': case 'name-to-structure': this.thenBack(this.fromName()); break;
+      case 'insert-picture': this.thenBack(this.insertPicture()); break;
+      case 'insert-object': this.thenBack(this.insertEmbedded()); break;
+      case 'paste-object': this.thenBack(this.pasteObject()); break;
+      case 'open-object': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || !o.embed) { this.host.flash('Click an embedded object first (or double-click it).'); this.goBack(true); break; } void this.openEmbedded(id); break; }
       case 'insert-text-box': this.insertTextBox(); break;
       case 'wrap-inline': case 'wrap-square': case 'wrap-topBottom': case 'wrap-behind': case 'wrap-front': {
         const id = this.pickedObject() ?? (f.box && !f.box.hf ? f.box.id : null);
-        if (id === null) { this.host.flash('Click a structure, picture or text box first, then choose how text wraps around it.'); break; }
+        if (id === null) { this.host.flash('Click a structure, picture or text box first, then choose how text wraps around it.'); this.goBack(true); break; }
         this.setWrap(id, cmd.slice(5) as WrapKind | 'inline');
         break;
       }
-      case 'insert-table': void this.insertTable(); break;
+      case 'insert-table': this.thenBack(this.insertTable()); break;
       case 'insert-chart': this.insertChart(); break;
-      case 'edit-chart': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || !o.chart) { this.host.flash('Click a chart first (or double-click it).'); break; } this.editChart(id); break; }
+      case 'edit-chart': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || !o.chart) { this.host.flash('Click a chart first (or double-click it).'); this.goBack(true); break; } this.editChart(id); break; }
       case 'pic-remove-bg': { const id = this.formatTarget(); if (id !== null) void this.formatPicture(id); break; }
       // (as Word's Reset Picture: the looks go, the crop and size stay; taking the crop off and
       // leaving the height would stretch a picture cropped to proportions)
       case 'pic-reset': { const id = this.formatTarget(); if (id !== null) this.setPictureFx(id, { bright: undefined, contrast: undefined, sharpen: undefined, recolor: undefined, alpha: undefined, clear: undefined, bg: undefined, shape: undefined }, undefined, 'Reset Picture'); break; }
-      case 'picture-format': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || o.chart || o.embed) { this.host.flash(o?.kind === 'picture' && o.embed ? 'An embedded object shows its program\'s picture: change it by opening the object.' : 'Click a picture first.'); break; } void this.formatPicture(id); break; }
-      case 'alt-text': void this.altText(); break;
+      case 'picture-format': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || o.chart || o.embed) { this.host.flash(o?.kind === 'picture' && o.embed ? 'An embedded object shows its program\'s picture: change it by opening the object.' : 'Click a picture first.'); this.goBack(true); break; } void this.formatPicture(id); break; }
+      case 'alt-text': this.thenBack(this.altText()); break;
       case 'make-editable': void this.makeEditable(lastEditStyle()); break;
       case 'make-editable-match': void this.makeEditable('match'); break;
       case 'make-editable-default': void this.makeEditable('default'); break;
@@ -5821,45 +5857,45 @@ export class DocumentMode {
       case 'compare-original': this.compareOriginal(); break;
       case 'convert-to-figure': this.convertToFigure(); break;
       case 'trace-original': this.setTrace({ on: !this.traceNow()?.on }); break;
-      case 'insert-caption': void this.insertCaption(); break;
-      case 'cross-reference': void this.crossReference(); break;
-      case 'compound-number': void this.compoundNumber(); break;
+      case 'insert-caption': this.thenBack(this.insertCaption()); break;
+      case 'cross-reference': this.thenBack(this.crossReference()); break;
+      case 'compound-number': this.thenBack(this.compoundNumber()); break;
       case 'si-link': void this.siUi.linkMenu(); break;
       case 'si-compound': void this.siUi.insertCompound(); break;
       case 'si-reference': void this.siUi.insertReference(); break;
       case 'si-check': void this.siUi.showCheck(); break;
       case 'si-update': void this.siUi.update(true, true); break;
       case 'si-renumber': void this.siUi.renumberSi(); break;
-      case 'insert-citation': void this.insertCitation(cite); break;
-      case 'zotero-cite': void this.zotero('addEditCitation', cite); break;
-      case 'zotero-bib': void this.zotero('addEditBibliography'); break;
+      case 'insert-citation': this.thenBack(this.insertCitation(cite)); break;
+      case 'zotero-cite': this.thenBack(this.zotero('addEditCitation', cite)); break;
+      case 'zotero-bib': this.thenBack(this.zotero('addEditBibliography')); break;
       case 'zotero-refresh': void this.zotero('refresh'); break;
-      case 'zotero-prefs': void this.zotero('setDocPrefs'); break;
+      case 'zotero-prefs': this.thenBack(this.zotero('setDocPrefs')); break;
       case 'zotero-unlink': void this.zotero('removeCodes'); break;
       case 'insert-bibliography': this.insertBibliography(); break;
-      case 'insert-toc': void this.insertToc(); break;
-      case 'insert-tof': void this.insertTof(); break;
-      case 'mark-entry': void this.indexes.markEntry(); break;
-      case 'insert-index': void this.indexes.insertIndex(); break;
-      case 'mark-citation': void this.indexes.markCitation(); break;
-      case 'insert-toa': void this.indexes.insertToa(); break;
-      case 'restrict-editing': void this.indexes.restrictEditing(); break;
-      case 'insert-form-text': void this.indexes.insertFormField('text'); break;
-      case 'insert-form-check': void this.indexes.insertFormField('check'); break;
-      case 'insert-form-drop': void this.indexes.insertFormField('drop'); break;
+      case 'insert-toc': this.thenBack(this.insertToc()); break;
+      case 'insert-tof': this.thenBack(this.insertTof()); break;
+      case 'mark-entry': this.thenBack(this.indexes.markEntry()); break;
+      case 'insert-index': this.thenBack(this.indexes.insertIndex()); break;
+      case 'mark-citation': this.thenBack(this.indexes.markCitation()); break;
+      case 'insert-toa': this.thenBack(this.indexes.insertToa()); break;
+      case 'restrict-editing': this.thenBack(this.indexes.restrictEditing()); break;
+      case 'insert-form-text': this.thenBack(this.indexes.insertFormField('text')); break;
+      case 'insert-form-check': this.thenBack(this.indexes.insertFormField('check')); break;
+      case 'insert-form-drop': this.thenBack(this.indexes.insertFormField('drop')); break;
       case 'insert-footnote': this.insertNote(false); break;
       case 'insert-endnote': this.insertNote(true); break;
       case 'note-options': void this.noteOptions().then(() => this.goBack()); break;
-      case 'insert-equation': void this.insertEquation(); break;
-      case 'insert-link': void this.editLink(); break;
+      case 'insert-equation': this.thenBack(this.insertEquation()); break;
+      case 'insert-link': this.thenBack(this.editLink()); break;
       case 'remove-link': if (!ed.linkHere()) { this.host.flash('Put the cursor in a link first.'); break; } ed.removeLink(); break;
       case 'open-link': { const l = ed.linkHere(); if (!l) { this.host.flash('Put the cursor in a link first.'); break; } void followLink(l.link); break; }
-      case 'insert-bookmark': void this.bookmarkDialog(); break;
-      case 'insert-date': void this.inserts.dateTime(); return true;
-      case 'doc-go-to': void this.goToDialog(); return true;
+      case 'insert-bookmark': this.thenBack(this.bookmarkDialog()); break;
+      case 'insert-date': this.thenBack(this.inserts.dateTime()); return true;
+      case 'doc-go-to': this.thenBack(this.goToDialog()); return true;
       case 'select-similar': this.selectSimilar(); return true;
-      case 'insert-field': void this.inserts.field(); return true;
-      case 'doc-property': void this.inserts.property(); return true;
+      case 'insert-field': this.thenBack(this.inserts.field()); return true;
+      case 'doc-property': this.thenBack(this.inserts.property()); return true;
       case 'doc-properties': void this.inserts.properties().then(() => this.goBack()); return true;
       case 'blank-page': this.inserts.blankPage(); break;
       case 'remove-cover': this.inserts.removeCover(); break;
@@ -5869,10 +5905,10 @@ export class DocumentMode {
       case 'spelling-grammar': this.proofing.spelling(this.ribbonButton('spelling-grammar')); return true;
       case 'thesaurus': void this.proofing.lookUp(this.ribbonButton('thesaurus')); return true;
       case 'word-count': { const f = this.file; if (!f) return true; const lay = f.layout(); this.proofing.wordCount(lay.pages.length, lay.text.lines.length, this.ribbonButton('word-count')); return true; }
-      case 'edit-equation': { const m = this.pickedMath(); if (m === null) { this.host.flash('Click an equation first (or double-click it).'); break; } void this.editEquation(m); break; }
+      case 'edit-equation': { const m = this.pickedMath(); if (m === null) { this.host.flash('Click an equation first (or double-click it).'); this.goBack(true); break; } this.thenBack(this.editEquation(m)); break; }
       case 'track-changes': void this.toggleTracking().then(() => this.goBack()); break;
       case 'review-name': void this.askReviewName().then(() => this.goBack()); break;
-      case 'design-default': void this.designDefault(); return true;
+      case 'design-default': this.thenBack(this.designDefault()); return true;
       case 'selection-pane': this.arranging.selectionPane(this.ribbonButton('selection-pane')); return true;
       case 'markup-all': case 'markup-simple': case 'markup-none': case 'markup-original': {
         const f = this.file;
@@ -5881,8 +5917,8 @@ export class DocumentMode {
         this.view.paint();
         break;
       }
-      case 'compare-docs': case 'combine-docs': void this.compare(cmd === 'combine-docs'); break;
-      case 'new-comment': void this.comments.add(); return true;
+      case 'compare-docs': case 'combine-docs': this.thenBack(this.compare(cmd === 'combine-docs')); break;
+      case 'new-comment': this.thenBack(this.comments.add()); return true;
       case 'delete-comment': this.comments.remove(); break;
       case 'delete-all-comments': this.comments.removeAll(); break;
       case 'resolve-comment': this.comments.toggleResolved(); break;
@@ -5892,7 +5928,7 @@ export class DocumentMode {
       case 'accept-all': case 'reject-all': this.decideAll(cmd === 'accept-all'); break;
       case 'next-change': case 'prev-change': this.goToChange(cmd === 'next-change'); break;
       case 'manage-references': void this.manageReferences().then(() => this.goBack()); break;
-      case 'edit-figure': { const id = this.pickedObject(); if (id === null) { this.host.flash('Click a structure or scheme first, then Edit Drawing (or double-click it).'); break; } this.editFigure(id, true); break; }
+      case 'edit-figure': { const id = this.pickedObject(); if (id === null) { this.host.flash('Click a structure or scheme first, then Edit Drawing (or double-click it).'); this.goBack(true); break; } this.editFigure(id, true); break; }
       case 'view-vertical': this.arrange(false, 1, false); break;
       case 'view-sideways': if (this.view.sideways) this.arrange(false, 1, false); else this.arrange(true, 1, true); break;
       case 'view-multiple': this.arrange(false, this.view.perRow > 1 ? 1 : 2, true); break;
@@ -5950,14 +5986,14 @@ export class DocumentMode {
         return true;
       }
       case 'hf-show-text': this.hfShowText = !this.hfShowText; this.redraw(); this.updateRibbon(); return true;
-      case 'hf-picture': void this.headerPicture(); return true;
+      case 'hf-picture': this.thenBack(this.headerPicture()); return true;
       case 'hf-plain': this.headerPlain(); return true;
       case 'footer-edit': this.editHfHere('footer'); return true;
       case 'numbers-s': {
         this.setSection(({ hf }) => ({ hf: { ...hf, prefix: hf.prefix === 'S' ? '' : 'S', numbers: hf.numbers === 'none' ? 'footer-center' : hf.numbers } }), 'Page Numbers');
         break;
       }
-      case 'page-number-format': void this.pageNumberFormat(); return true;
+      case 'page-number-format': this.thenBack(this.pageNumberFormat()); return true;
       default: {
         const m = /^(margins|paper|orient|numbers|columns|breaks|linenums|hyphen)-(.*)$/.exec(cmd);
         if (!m || !this.layoutCommand(m[1], m[2])) return false;
@@ -6217,7 +6253,7 @@ export class DocumentMode {
       { name: 'leader', label: 'Leader', value: 'none', options: [{ value: 'none', label: 'None' }, { value: 'dot', label: '.......' }, { value: 'hyphen', label: '-------' }, { value: 'underscore', label: '______' }] },
     ], { ok: 'Insert' });
     this.focus();
-    if (!got || f.box !== b) return;
+    if (!got || this.file !== f || f.box !== b) return;
     const sec = this.section();
     const W = Math.max(36, sec.page.w - sec.page.left - sec.page.right);
     const pos = got.align === 'left' ? 0 : got.align === 'center' ? W / 2 : W;
@@ -7801,7 +7837,7 @@ export class DocumentMode {
       ed.setItems({ list: 'number', scheme: scheme || undefined, cont: undefined }, f.box ? undefined : [first, last]);
     } else if (what === 'watermark') {
       if (v === 'remove') this.setPageLook({ watermark: undefined }, 'Remove Watermark');
-      else if (v === 'custom') void this.customWatermark();
+      else if (v === 'custom') this.thenBack(this.customWatermark());
       else if (WATERMARKS[Number(v)]) this.setPageLook({ watermark: { ...(f.t.watermark ?? defaultWatermark()), text: WATERMARKS[Number(v)] } }, 'Watermark');
     }
   }
@@ -7956,11 +7992,15 @@ export class DocumentMode {
     const ed = this.ed;
     let a = ed.start, b = ed.end;
     if (a === b) {
-      // (with accents typed after a letter; one after anything else is no word)
-      const w = /[\p{L}\p{N}\p{M}]/u, mark = /\p{M}/u;
-      while (a > 0 && w.test(ed.text[a - 1])) a--;
-      while (b < ed.text.length && w.test(ed.text[b])) b++;
-      while (a < b && mark.test(ed.text[a])) a++;
+      // (with accents typed after a letter, and soft hyphens and joiners within it; one after anything else is no word)
+      const w = /[\p{L}\p{N}\p{M}\u00ad\u200c\u200d\u2060]/u, mark = /[\p{M}\u00ad\u200c\u200d\u2060]/u;
+      // (by whole characters: 𝑥 is two code units)
+      const next = (k: number): string => String.fromCodePoint(ed.text.codePointAt(k) ?? 32);
+      for (let c = charBefore(ed.text, a); w.test(c); c = charBefore(ed.text, a)) a -= c.length;
+      // bounded: each step takes a character of the text
+      while (b < ed.text.length && w.test(next(b))) b += next(b).length;
+      // bounded: each step takes a character of the word
+      while (a < b && mark.test(next(a))) a += next(a).length;
     }
     if (a === b) { this.host.flash('Select the text to apply the character style to first.'); return; }
     ed.update(id ? applyCharStyle(f.t, a, b, id) : clearCharStyle(f.t, a, b), id ? 'Character Style' : 'Clear Character Style');
@@ -8224,6 +8264,11 @@ export class DocumentMode {
     this.shownLengths.set(el, { text, pt });
   }
 
+  private showNoLength(el: HTMLInputElement): void {
+    el.value = '';
+    this.shownLengths.delete(el);
+  }
+
   /** The length in a ribbon box, in points: the one shown when its text is as it was (Enter with nothing typed), not that text read back, which is rounded. */
   private lengthIn(el: HTMLInputElement, read: (text: string) => number | null): number | null {
     const was = this.shownLengths.get(el);
@@ -8291,14 +8336,17 @@ export class DocumentMode {
     if (active !== font) font.value = s.font ?? '';
     if (active !== size) size.value = s.size !== undefined ? String(Math.round(s.size * 100) / 100) : '';
     if (active !== colour) colour.value = s.color ?? '#000000';
+    // (lists and boxes are empty when the paragraphs picked differ, so that Enter with nothing typed changes none)
+    const picked = this.pickedParas();
     if (active !== lineSel) {
-      const v = para.linePt ? '' : String(para.line ?? 1);
+      const lineOf = (p: ParaStyle) => (p.linePt ? '' : String(p.line ?? 1)), v = picked.some((p) => lineOf(p) !== lineOf(para)) ? '' : lineOf(para);
       lineSel.value = [...lineSel.options].some((o) => o.value === v) ? v : '';
     }
     // Layout > Paragraph: indents and spacing
-    for (const [id, v] of [['#doc-ind-left', para.indent ?? 0, 'in'], ['#doc-ind-right', para.indentRight ?? 0, 'in'], ['#doc-sp-before', para.spaceBefore ?? 0, 'pt'], ['#doc-sp-after', para.spaceAfter ?? 0, 'pt']] as const) {
-      const el = this.ribbon.querySelector<HTMLInputElement>(id);
-      if (el && el !== active) this.showLengthIn(el, v, showLength(v, id.includes('ind') ? lengthUnit() : 'pt'));
+    for (const [id, key] of [['#doc-ind-left', 'indent'], ['#doc-ind-right', 'indentRight'], ['#doc-sp-before', 'spaceBefore'], ['#doc-sp-after', 'spaceAfter']] as const) {
+      const el = this.ribbon.querySelector<HTMLInputElement>(id), v = para[key] ?? 0;
+      if (el && el !== active && picked.some((p) => Math.abs((p[key] ?? 0) - v) >= 0.01)) this.showNoLength(el);
+      else if (el && el !== active) this.showLengthIn(el, v, showLength(v, id.includes('ind') ? lengthUnit() : 'pt'));
     }
     const pick = (id: string, v: string) => {
       const el = this.ribbon.querySelector<HTMLSelectElement>(id);
@@ -8402,7 +8450,9 @@ export class DocumentMode {
       const w = this.ribbon.querySelector<HTMLInputElement>('#doc-tbl-width');
       if (w && w !== active) {
         const cw = f.box?.cell ? tg.t.cols[tg.c] : tg.t.cols[0];
-        this.showLengthIn(w, cw, showLength(cw, lengthUnit()));
+        // (a whole table picked whose columns differ: empty, so that Enter with nothing typed changes none)
+        if (!f.box?.cell && tg.t.cols.some((x) => Math.abs(x - cw) >= 0.01)) this.showNoLength(w);
+        else this.showLengthIn(w, cw, showLength(cw, lengthUnit()));
       }
       const shade = this.ribbon.querySelector<HTMLInputElement>('#doc-tbl-shade');
       if (shade && shade !== active) shade.value = tg.t.rows[tg.r]?.[tg.c]?.fill ?? '#ffffff';

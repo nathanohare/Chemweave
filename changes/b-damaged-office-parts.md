@@ -1,0 +1,3 @@
+Fixed: Files: a PowerPoint file whose speaker notes, view settings, show settings or saved Chemweave data are damaged opens now, without what was damaged and with a message; it was refused before.
+Fixed: Spreadsheet: a link to another workbook that is damaged in an Excel file is saved again as a sound one, in its place, so the file opens in Excel and formulas still read the right workbook. A message says that the values saved with it were left out. Damaged pictures in cells and data types are left out too.
+Fixed: Files: slides, sheets, speaker notes, headers, footers and footnotes that are missing from a damaged Office file are said when it opens.

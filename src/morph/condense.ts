@@ -109,6 +109,18 @@ class Same {
     if (!ways) of.set(g, ways = f.size === g.size && A.orders(f) === B.orders(g) && kinds(A, f) === kinds(B, g) ? isomorphisms(A, B, f, g, [], [], () => ++this.spent <= SAME_BUDGET) : []);
     return ways;
   }
+  /** How many atoms of `f` have double bonds other than their partners' in `g`, the way that agrees best: none for a benzene ring drawn either way. */
+  moved(f: Keys, g: Keys): number {
+    const { A, B } = this, bonds = (gr: Graph, k: string) => gr.nbr(k).reduce((n, q) => n + gr.order(k, q), 0);
+    let least = Infinity;
+    for (const way of this.ways(f, g)) {
+      let n = 0;
+      for (const k of f) if (bonds(A, k) !== bonds(B, way.get(k)!)) n++;
+      if (n < least) least = n;
+      if (!least) break;
+    }
+    return Math.min(least, f.size);
+  }
   /** How many molecules of A are the same as `g` of B, less how many of B are. */
   private more(g: Keys): number {
     const mine = [...this.A.frags.values()].filter((f) => this.ways(f, g).length);
@@ -240,7 +252,8 @@ function withLeaving(A: Graph, B: Graph, same: Same, m: NodeMap, group: Keys, pr
   const spend = () => ++spent <= BUDGET;
   const put = (more: NodeMap) => { for (const [k, v] of more) if (!out.has(k) && !taken.has(v)) { out.set(k, v); taken.add(v); } };
   const free = (f: Keys, g: Keys) => ![...f].some((k) => out.has(k) || group.has(k)) && ![...g].some((k) => taken.has(k));
-  // molecules alike are paired so that they move least together: those in a row stay in their order
+  // molecules alike are paired so that they move least together: those in a row stay in their order (two that differ in where a
+  // double bond sits, each with its own first)
   const middle = (g: Graph, ks: Iterable<string>) => { const p = [...ks].map((k) => g.sc.nodes.get(k)!.p); return { x: p.reduce((a, q) => a + q.x, 0) / p.length, y: p.reduce((a, q) => a + q.y, 0) / p.length }; };
   const a0 = middle(A, A.sc.nodes.keys()), b0 = middle(B, B.sc.nodes.keys());
   for (const f of A.frags.values()) {
@@ -248,7 +261,7 @@ function withLeaving(A: Graph, B: Graph, same: Same, m: NodeMap, group: Keys, pr
     const fs = gs.length ? [...A.frags.values()].filter((x) => free(x, gs[0]) && same.ways(x, gs[0]).length) : [];
     if (!fs.length) continue;
     const q = gs.map((g) => middle(B, g));
-    const [rows, cols] = linearSumAssignment(fs.map((x) => { const p = middle(A, x); return q.map((t) => (p.x - a0.x - t.x + b0.x) ** 2 + (p.y - a0.y - t.y + b0.y) ** 2); }));
+    const [rows, cols] = linearSumAssignment(fs.map((x) => { const p = middle(A, x); return q.map((t, j) => same.moved(x, gs[j]) * 1e9 + (p.x - a0.x - t.x + b0.x) ** 2 + (p.y - a0.y - t.y + b0.y) ** 2); }));
     rows.forEach((row, i) => {
       // (of its own symmetric ways, the one that keeps its double bonds and shape)
       let near: [number, NodeMap] | null = null;

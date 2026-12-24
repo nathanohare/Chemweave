@@ -253,7 +253,9 @@ export function richToPlain(text: ClipText): string {
 interface Ctx extends rt.RunStyle { pos?: 'sub' | 'sup'; /** Inside <pre> (or text styled white-space:pre): spaces and line breaks stay. */ pre?: boolean; /** The nearest fill behind the text. */ behind?: 'dark' | 'pale' }
 
 const BLOCKS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'TR', 'BLOCKQUOTE', 'PRE', 'TABLE', 'UL', 'OL', 'DL', 'DT', 'DD', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER']);
-const SKIP = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'META', 'LINK', 'XML', 'O:P', 'TEMPLATE', 'NOSCRIPT', 'DESC', 'METADATA', 'DEFS']);
+/** Elements whose text is never pasted: styles, scripts, the page's head and title, a phonetic guide's small text (rt, rtc, rp), and an SVG's description, metadata and definitions. */
+export const NOT_TEXT: ReadonlySet<string> = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'RT', 'RTC', 'RP', 'DESC', 'METADATA', 'DEFS']);
+const SKIP = new Set([...NOT_TEXT, 'META', 'LINK', 'XML', 'O:P', 'TEMPLATE', 'NOSCRIPT']);
 
 /** CSS colour → #rrggbb (or null for black and anything unreadable), read as CSS reads one (css-color.ts colorChannels). */
 export function cssColor(v: string): string | null {
