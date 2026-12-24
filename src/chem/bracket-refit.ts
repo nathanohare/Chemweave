@@ -369,6 +369,9 @@ export function bracketsAt(before: Doc, after: Doc, how: BracketsAt = {}): { end
 
 /** Drawings whose repeat brackets followBrackets could not put round the right atoms alone (or can't tell which those are). */
 const unsettled = new WeakSet<Doc>();
+let unsettledTimes = 0;
+/** How often that has happened, for a command that changes drawings kept in slides, cells or documents: more than before it means one of them. */
+export const timesUnsettled = (): number => unsettledTimes;
 /** Whether that happened in this drawing since it was last asked, for the command that did it to say so (BRACKETS_UNSETTLED). */
 export const bracketsUnsettled = (doc: Doc): boolean => unsettled.delete(doc);
 export const BRACKETS_UNSETTLED = 'Check the repeat brackets: they may not go round the right atoms now.';
@@ -401,7 +404,7 @@ export function followBrackets(doc: Doc, before: Doc | null, how?: BracketsAt): 
   if (how?.quick) return left;
   // (or another structure's brackets go round atoms that came to them)
   const into = brackets.some((s) => { const g = repeatGroupOf(doc, s); return !!g && (before.shapes.has(g.other.id) || g.inner.some((id) => own.atoms.has(id))); });
-  if (left || unsure || into) unsettled.add(doc);
+  if (left || unsure || into) { unsettled.add(doc); unsettledTimes++; }
   return left;
 }
 

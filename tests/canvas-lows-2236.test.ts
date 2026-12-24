@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkDrawing } from '../src/accessibility';
 import { parseOwnTemplates } from '../src/chem/templates';
-import { bracketsUnsettled } from '../src/chem/bracket-refit';
+import { BRACKETS_UNSETTLED, bracketsUnsettled, timesUnsettled } from '../src/chem/bracket-refit';
 import { repeatGroups } from '../src/chem/polymer';
 import { plainMeasure } from '../src/chem/reaction';
 import { applySchemePlan, planCleanUp } from '../src/chem/scheme-layout';
@@ -17,6 +17,7 @@ import { Doc, type Shape } from '../src/model';
 import { frame } from '../src/morph/frame';
 import { paintFrame } from '../src/morph/paint';
 import { sceneOf } from '../src/morph/scene';
+import { heldNotice } from '../src/ui/held-notice';
 import { whiteToClear } from '../src/render/background';
 import { Renderer } from '../src/render/renderer';
 import { importSettings, loadSettings, parseSettings, settingsText } from '../src/settings';
@@ -82,6 +83,20 @@ describe('own templates that can\'t be read', () => {
     expect(parseOwnTemplates([{ ...good, bonds: [[0, 1, 1, null]] }])[0].bonds).toEqual([[0, 1, 1]]);
   });
 
+  it('keeps a variable attachment with no look of its own, however often it is saved', () => {
+    const ring = [0, 1, 2, 3, 4, 5].map((k) => [Math.cos(k * Math.PI / 3), Math.sin(k * Math.PI / 3), 'C']);
+    const own = (v: unknown[]) => ({ id: 'own-3', name: 'Ring', atoms: [...ring, [3, 0, 'C']], bonds: ring.map((_, k) => [k, (k + 1) % 6, 1]), variable: [v] });
+    for (const [more, order] of [[[null], undefined], [[null, null], undefined], [[null, null, null], undefined], [['solid', null, null], undefined], [[null, 0], undefined], [[null, null, 2], 2]] as const) {
+      let file: unknown = [own([6, [0, 1], [0, 1, 2, 3, 4, 5], ...more])];
+      for (let k = 0; k < 3; k++) {
+        const got = parseOwnTemplates(file);
+        expect(got[0].variable, JSON.stringify(more)).toHaveLength(1);
+        expect(got[0].variable![0][5]).toBe(order);
+        file = JSON.parse(JSON.stringify(got));
+      }
+    }
+  });
+
   it('says which are left out, once, and keeps them in the file', async () => {
     const said: string[] = [];
     let file = JSON.stringify({ app: 'Chem Illustrator', version: 1, templates: [good, bad] });
@@ -119,13 +134,13 @@ describe('bonds at labels', () => {
   });
 
   it('keep that margin in the animation too, and go to it by degrees', () => {
-    const start = (own: object, to: object, t: number) => {
-      const make = (more: object) => {
+    const start = (own: object, to: object, t: number, atO: object = {}, atC: object = {}, turned = false) => {
+      const make = (more: object, back = false) => {
         const doc = new Doc();
-        doc.edit('Draw', () => { doc.addBond(doc.addAtom(0, 0, 8).id, doc.addAtom(40, 0, 6).id, 1, 'solid', more); });
+        doc.edit('Draw', () => { const o = doc.addAtom(0, 0, 8, atO).id, c = doc.addAtom(40, 0, 6, atC).id; doc.addBond(back ? c : o, back ? o : c, 1, 'solid', more); });
         return sceneOf(doc, [...doc.atoms.keys()], rendererOf());
       };
-      const A = make(own), B = make(to), same = (m: Iterable<string>): Map<string, string> => new Map([...m].map((k) => [k, k]));
+      const A = make(own), B = make(to, turned), same = (m: Iterable<string>): Map<string, string> => new Map([...m].map((k) => [k, k]));
       const F = frame(A, B, { nmap: same(A.nodes.keys()), bmap: same(A.bonds.keys()), shifts: new Map(), slides: [] }, t);
       const xs: number[] = [];
       const seen = new Proxy({}, { get: (_t, k) => (k === 'moveTo' || k === 'lineTo' ? (x: number) => xs.push(x) : () => ({ width: 0 })), set: () => true });
@@ -135,6 +150,11 @@ describe('bonds at labels', () => {
     };
     const wide = { marginWidth: new Doc().style.marginWidth + 3 }, usual = start({}, {}, 0);
     expect(start(wide, wide, 0)).toBeCloseTo(usual + 3, 6);
+    // (each end by itself, as the drawing: the far atom's own margin says nothing of this end; and drawn from the other end)
+    const own = { marginWidth: new Doc().style.marginWidth };
+    expect(start(wide, wide, 0, {}, own)).toBeCloseTo(usual + 3, 6);
+    expect(start(wide, wide, 0, own)).toBeCloseTo(usual, 6);
+    for (const t of [0, 0.5, 1]) expect(start(wide, wide, t, {}, own, true), String(t)).toBeCloseTo(usual + 3, 6);
     const half = start({}, wide, 0.5);
     expect(half).toBeGreaterThan(usual + 0.5);
     expect(half).toBeLessThan(usual + 2.5);
@@ -193,11 +213,24 @@ describe('repeat brackets', () => {
         doc.addAtom(x + 1.5 * L, y - 0.55 * L, 8);
       }
     });
-    const t = performance.now();
+    const t = performance.now(), times = timesUnsettled();
     doc.edit('Drawing Style', () => applyStyle(doc, { ...doc.style, bondLength: 6 * L }, 'restyle'));
     expect(performance.now() - t).toBeLessThan(5000);
     const wrong = repeatGroups(doc).filter((g) => g.inner.length !== 2).length;
+    expect(wrong).toBeGreaterThan(0);
     expect(bracketsUnsettled(doc)).toBe(wrong > 0);
+    // (a drawing in a slide or a document has no editor to ask: the command counts)
+    expect(timesUnsettled() > times).toBe(wrong > 0);
+  });
+
+  it('are still asked about when the command has a message of its own', () => {
+    const over: (() => void)[] = [], notice = heldNotice((f) => over.push(f));
+    expect(notice.join('Done.')).toBe('Done.');
+    notice.hold(BRACKETS_UNSETTLED);
+    expect(notice.join('Done.')).toBe(`Done. ${BRACKETS_UNSETTLED}`);
+    expect(notice.join(BRACKETS_UNSETTLED)).toBe(BRACKETS_UNSETTLED);
+    over.forEach((f) => f());
+    expect(notice.join('Done.')).toBe('Done.');
   });
 
   it('stay round both ions of a salt when one of them is in a locked figure', () => {

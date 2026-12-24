@@ -210,7 +210,7 @@ export function paintFrame(ctx: Ctx, F: FrameData, style: MStyle, t: number, swa
       const la = ln.whole ? 1 : Math.min(1, Math.max(0, bx.alpha));
       const anchor = i === 0 ? at0 : at1, far = i === 0 ? at1 : at0;
       const ink = la === 1 ? bx.ink : bx.ink.map((k) => k.map((v, j) => { const o = j % 2 ? anchor.y : anchor.x; return o + la * (v - o); }));
-      const e = inkCut(anchor, far, ink, la * roomAt(ln, bx.margin));
+      const e = inkCut(anchor, far, ink, la * roomAt(ln, i === 0 ? 0 : 1, bx.margin));
       if (i === 0) t0 = e; else t1 = e;
     });
     [t0, t1] = keepSome(t0, t1);
@@ -232,8 +232,8 @@ export function paintFrame(ctx: Ctx, F: FrameData, style: MStyle, t: number, swa
         // (a crossed line leaves a label at a slant, so it is stopped at its letters again)
         const a = q0, b = q1;
         let u = 0, v = 0;
-        if (labelled[0]) { const bx = F.boxes.get(ln.ends[0])!; u = inkCut(a, b, bx.ink, roomAt(ln, bx.margin)); }
-        if (labelled[1]) { const bx = F.boxes.get(ln.ends[1])!; v = inkCut(b, a, bx.ink, roomAt(ln, bx.margin)); }
+        if (labelled[0]) { const bx = F.boxes.get(ln.ends[0])!; u = inkCut(a, b, bx.ink, roomAt(ln, 0, bx.margin)); }
+        if (labelled[1]) { const bx = F.boxes.get(ln.ends[1])!; v = inkCut(b, a, bx.ink, roomAt(ln, 1, bx.margin)); }
         // (as far as it slants: crossed lines on their way to level ones)
         const k = Math.min(1, Math.abs(far - off) / (ln.look?.gap || style.gap));
         [u, v] = keepSome(u * k, v * k);
@@ -406,8 +406,8 @@ export function paintFrame(ctx: Ctx, F: FrameData, style: MStyle, t: number, swa
 /** Two points the same (an atom shared by two bonds sits at one place in a frame). */
 const same = (a: Vec, b: Vec) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
 
-/** The gap a line keeps from a label with this margin: its own as far as it has one. */
-const roomAt = (ln: { look?: BondLook }, margin: number): number => margin + (ln.look?.ownMargin ?? 0) * ((ln.look?.margin ?? margin) - margin);
+/** The gap a line keeps from a label with this margin at one of its ends: its own as far as it has one. */
+const roomAt = (ln: { look?: BondLook }, end: 0 | 1, margin: number): number => margin + (ln.look?.ownMargin?.[end] ?? 0) * ((ln.look?.margin ?? margin) - margin);
 
 /** The drawing's widths, at the size of a stroke with none of its own. */
 function plainLook(st: MStyle, w: number): BondLook {

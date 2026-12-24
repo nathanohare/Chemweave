@@ -241,8 +241,10 @@ function mainOf(sc: MScene, bid: string, P: Map<string, Vec>, begin?: Vec): Main
 const pairKind = (m: Main) => m.stereo?.display ?? (m.cross ? 'cross' : m.dashed ? 'dashed' : 'solid');
 const secondOf = (b: MBond): SecondLook | undefined => b.second ?? (b.aromatic ? 'dashed' : undefined);
 
-function lerpLook(a: BondLook, b: BondLook, t: number): BondLook {
-  return { line: lerp(a.line, b.line, t), bold: lerp(a.bold, b.bold, t), hash: lerp(a.hash, b.hash, t), gap: lerp(a.gap, b.gap, t), wedge: lerp(a.wedge, b.wedge, t), len: lerp(a.len, b.len, t), ...(a.ownMargin || b.ownMargin ? { margin: lerp(a.margin ?? b.margin!, b.margin ?? a.margin!, t), ownMargin: lerp(a.ownMargin ?? 0, b.ownMargin ?? 0, t) } : {}) };
+/** `along`: both bonds are stored starting at the same atom. */
+function lerpLook(a: BondLook, b: BondLook, t: number, along = true): BondLook {
+  const from = a.ownMargin ?? [0, 0], to = b.ownMargin ?? [0, 0];
+  return { line: lerp(a.line, b.line, t), bold: lerp(a.bold, b.bold, t), hash: lerp(a.hash, b.hash, t), gap: lerp(a.gap, b.gap, t), wedge: lerp(a.wedge, b.wedge, t), len: lerp(a.len, b.len, t), ...(a.ownMargin || b.ownMargin ? { margin: lerp(a.margin ?? b.margin!, b.margin ?? a.margin!, t), ownMargin: [lerp(from[0], to[along ? 0 : 1], t), lerp(from[1], to[along ? 1 : 0], t)] } : {}) };
 }
 
 /** The side a double bond's second line is on, or a triple bond's dashed one (0: neither). */
@@ -606,7 +608,7 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     }
     // (the product may store the bond the other way round)
     const along = nmap.get(first) === bb.b;
-    const col = lerpC(a.color, bb.color, t), wid = lerp(a.w, bb.w, t), look = lerpLook(lookOf(A, a), lookOf(B, bb), t);
+    const col = lerpC(a.color, bb.color, t), wid = lerp(a.w, bb.w, t), look = lerpLook(lookOf(A, a), lookOf(B, bb), t, along);
     const most = Math.max(a.order, bb.order);
     let second = a.order >= 2 ? 1 : 0;
     let side = sideOf(A, aid, PA);
