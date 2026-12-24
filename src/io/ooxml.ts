@@ -4,6 +4,7 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { cfbPeek, isCfb } from './cfb';
 import { odfMimetype } from './odf-mime';
+import { ODF_PASSWORD_NOTE } from './sheet-sniff';
 import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused } from './xml';
 import { cxStereoGroups, stereoAtoms } from '../chem/namer';
 import { colorChannels } from '../render/css-color';
@@ -342,16 +343,18 @@ export function odfWithPassword(bytes: Uint8Array): boolean {
   try {
     // (a manifest is a few kilobytes: one stated as more than 4 MB is not unpacked, nor a `mimetype` of more than 1 KB;
     // and only the first one listed of each, as a damaged zip can list the same name many times)
-    const seen = new Set<string>();
+    let manifests = 0, mimetypes = 0;
     const files = unzipSync(bytes, { filter: (f) => {
-      const wanted = f.name === 'META-INF/manifest.xml' ? 4 * 1024 * 1024 : f.name === 'mimetype' && first === null ? 1024 : 0;
-      if (!wanted || seen.has(f.name)) return false;
-      seen.add(f.name);
-      return zipEntryBytes(f) < wanted;
+      if (f.name === 'META-INF/manifest.xml') return ++manifests === 1 && zipEntryBytes(f) < 4 * MB;
+      return f.name === 'mimetype' && first === null && ++mimetypes === 1 && zipEntryBytes(f) < 1024;
     } });
     if (first === null && !(files.mimetype && strFromU8(files.mimetype).startsWith('application/vnd.oasis.opendocument.'))) return false;
-    const m = files['META-INF/manifest.xml'];
-    return !!m && strFromU8(m).includes('encryption-data');
+    const encrypted = (m: Uint8Array | undefined): boolean => !!m && strFromU8(m).includes('encryption-data');
+    if (encrypted(files['META-INF/manifest.xml'])) return true;
+    if (manifests < 2) return false;
+    // (or the last one, which a reader that unpacks them all is left with: never all of a hostile zip's)
+    let at = 0;
+    return encrypted(unzipSync(bytes, { filter: (f) => f.name === 'META-INF/manifest.xml' && ++at === manifests && zipEntryBytes(f) < 4 * MB })['META-INF/manifest.xml']);
   } catch { return false; /* a damaged zip: its own reader says so */ }
 }
 
@@ -518,6 +521,8 @@ export class PackageReader {
   private relCache = new Map<string, Map<string, { type: string; target: string; external: boolean }>>();
 
   constructor(bytes: Uint8Array) {
+    // (an OpenDocument file with a password, renamed .pptx say: said so here, for every command that reads an Office file)
+    if (odfWithPassword(bytes)) throw new PackageError(ODF_PASSWORD_NOTE);
     this.files = unzipPackage(bytes);
   }
 
