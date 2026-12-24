@@ -108,7 +108,7 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
   // Ligand Library: its terminal C gives the metal its lone pair, an L ligand)
   if (!graph && isocyanideLabel(label)) return true;
   // (a phosphine with one or two tert-butyls, PtBu2Et, whose first letters spell platinum)
-  if (!graph && !others && /^Pt-?Bu/.test(label) && isPhosphine(label)) return true;
+  if (!graph && !others && /Pt-?Bu/.test(label) && isPhosphine(label)) return true;
   const g = graph ?? labelHeadGraph(label, others);
   const head = g?.atoms[0];
   if (!g || !head || head.dummy) return false;
