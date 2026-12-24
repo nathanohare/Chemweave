@@ -79,6 +79,24 @@ describe('rejecting and reopening, again and again', () => {
       await t.a.live.review(cards[0].reopen!); await sync(t);
     }
   });
+  for (const [name, start, mine, theirs] of [
+    ['deleted and replaced', enc('One.'), null, Uint8Array.of(0xff, 0xfe, 0, 0x80)], ['replaced and deleted', enc('One.'), Uint8Array.of(0xff, 0xfe, 0, 0x80), null],
+    ['made text and replaced', Uint8Array.of(0xff, 0xfe, 0, 0x81), enc('One.'), Uint8Array.of(0xff, 0xfe, 0, 0x80)],
+  ] as const) it(`a file that was ${name} waits again after Reopen`, async () => {
+    const t = await two(), at = (p: Program): string => `${p.project.compound(C).folder}/notes.txt`, bytes = async (p: Program): Promise<string> => String(await p.folder.readBytes(at(p)));
+    const put = async (p: Program, b: Uint8Array | null): Promise<void> => { if (b) await p.folder.writeBytes(at(p), b); else await p.folder.remove(at(p)); };
+    await put(t.b, start); await sync(t);
+    const was = seenAll(t.a.live.session.state), open = (): ConflictCard[] => reviewer(t.a).open(was).filter((c): c is ConflictCard => c.type === 'conflict'), got: Record<string, string[]> = { accept: [], reject: [] };
+    await put(t.a, mine); await put(t.b, theirs); await sync(t);
+    for (const choice of ['accept', 'reject', 'accept', 'reject'] as const) {
+      expect([choice, open().length]).toEqual([choice, 1]);
+      await t.a.live.review([{ decide: open()[0].id, choice }]); await sync(t);
+      expect([choice, open().length, await bytes(t.a)]).toEqual([choice, 0, await bytes(t.b)]);
+      got[choice].push(await bytes(t.a));
+      await t.a.live.review(reviewer(t.a).done(was).filter((c) => c.of === 'conflict')[0].reopen!); await sync(t);
+    }
+    expect([new Set(got.accept).size, new Set(got.reject).size, got.accept[0] !== got.reject[0]]).toEqual([1, 1, true]);
+  });
   it('a reply that went with a rejection returns with it, whatever was answered since', async () => {
     const t = await two(), { a, b } = t, replies = async (p: Program): Promise<string[]> => ((JSON.parse((await p.folder.readText('chemweave-flags.json')) ?? '{}') as { threads?: Record<string, { replies?: { text: string }[] }> }).threads?.[at]?.replies ?? []).map((r) => r.text);
     await b.project.setFlag(b.project.compound(C), 'yield', true, 'Weigh again'); await b.project.replyToFlag(at, 'Did it'); await sync(t);

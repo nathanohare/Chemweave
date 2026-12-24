@@ -105,9 +105,9 @@ function slug(s: string): string {
   return short.slice(0, 30) || 'computer';
 }
 /** A working copy's own ID: new each time a project is opened. The computer's name is in it, as OneDrive names a second version of a file by it. */
-export const newWho = (computer: string, random: string): string => `${slug(computer).toUpperCase()}_${random.replace(/[^A-Za-z0-9]/g, '').slice(0, 32)}`;
+export const newWho = (computer: string, random: string): string => `${slug(computer).toUpperCase()}_${random.replace(/[^A-Za-z0-9]/g, '').slice(0, 24)}`;
 /** The ID a copy goes on by in another history ("LAPTOP_4c1f", "LAPTOP_4c1f-2", "LAPTOP_4c1f-3"), and the one it had first. */
-const nextWho = (who: string): string => { const first = firstWho(who); return `${first}-${who === first ? 2 : Number(who.slice(first.length + 1)) + 1}`; };
+const nextWho = (who: string): string => { const first = firstWho(who), n = `-${who === first ? 2 : Number(who.slice(first.length + 1)) + 1}`; return first.slice(0, 64 - n.length) + n; };
 const firstWho = (who: string): string => who.replace(/(_[^_]*?)-\d+$/, '$1');
 /** Whether two working copies are of one computer. */
 export const isSameComputer = (a: string, b: string): boolean => computerOf(a) !== '' && computerOf(a) === computerOf(b);
@@ -239,8 +239,7 @@ export class Session {
 
   /** The end of the names of the change files made here. */
   private get device(): string { return `${slug(this.me.computer)}-${slug(this.me.device).slice(0, 8)}`; }
-  /** The name of this working copy's own change file. */
-  /** (The same file when this copy went on with another history: what it says there replaces what it said before.) */
+  /** The name of this working copy's own change file: the same one when it goes on with another history, as what it says there replaces what it said before. */
   get ownFile(): string { return `${slug(this.me.by)} ${firstWho(this.who).slice(this.who.lastIndexOf('_') + 1)} (${this.device})${CHANGE_FILE_EXT}`; }
 
   /** Keep the history beside the working copy (also by whoever opened it, once `files` are written there). What can't be kept now is kept the next time: this person's work never waits for it. */
@@ -491,7 +490,10 @@ export class Session {
    * else there under the same name.
    */
   private adopt(theirs: { history: History; blobs: Blobs }, problems: Problem[]): boolean {
-    const { history, start, who } = this, me = nextWho(this.who), items = theirs.history.state.start, was: History = { id: history.id, state: newState(this.state.start), ranks: new Map(history.ranks) };
+    const { history, start, who } = this, items = theirs.history.state.start, was: History = { id: history.id, state: newState(this.state.start), ranks: new Map(history.ranks) };
+    let me = nextWho(who);
+    // (after a crash it may have been there already by a name it doesn't know of)
+    for (const all = new Set(theirs.history.state.entries.map((e) => e.who)); all.has(me);) me = nextWho(me);
     try {
       addEntries(was, this.state.entries.filter((e) => this.shared.has(e.id)), history.ranks);
       const from: History = { ...was, state: newState(this.state.start) };

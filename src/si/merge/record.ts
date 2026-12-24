@@ -506,7 +506,7 @@ export function decisionOn(s: State, c: Conflict, choice: 'accept' | 'reject', n
         if (state !== 'open' && !isContainer(key) && !l.some(decided)) continue;
         if (!isContainer(key) && l.length === 1 && l[0].value === valueOf(p) && all.shown(key) === l[0]) continue;
         // (a file that stays: that it was taken out is taken back, so that all there was of it is there again)
-        const out = l.filter((v) => v.value === null);
+        const out = l.filter((v) => v.value === null && !all.isTakenBack(v));
         if (!goes && state === 'open' && regOf(key)!.type === 'file' && valueOf(p)?.startsWith('[') && out.length === 1 && out[0].entry) { w.changes.set(key, { key, after: null, over: [], undo: out[0].entry.id }); continue; }
         w.write(key, valueOf(p), { over: l.map(idOf), ...(entry === null ? {} : { origin: entry }) });
       }
@@ -563,8 +563,8 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     if (view.shown(v.key) !== v) { stays.add(v); stuck.add(v.key); continue; }
     const since = sinceIn(v);
     if (since.length) { stays.add(v); for (const k of since) stuck.add(k); }
-    // (what brought something back only stops counting: it is deleted again as it was, waiting for whom it waited)
-    else if (!before(v)?.group) goes.add(v);
+    // (what brought something back only stops counting: it is deleted again as it was, waiting for whom it waited. So does a choice between two: both wait again)
+    else if (!before(v)?.group && !(e.decisions?.length && v.over.length > 1)) goes.add(v);
   }
   // (and what was brought back by taking back that it was deleted)
   for (const v of all) if (v.undo && drops(v.reg, view.shown(v.key)?.value ?? null, v.undo.value)) {

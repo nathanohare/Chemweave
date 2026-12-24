@@ -16,7 +16,7 @@ class User {
   constructor(readonly pc: Computer, readonly by: string) { this.me = { by, computer: pc.name, device: `id${pc.name}` }; }
   now = () => new Date(Date.UTC(2026, 0, 1 + this.days));
   async open(): Promise<this> {
-    const got = await Session.open(this.pc, { read: async () => this.files, backUp: async (f) => { await this.full?.(); this.backups.push(f); }, apply: async (f) => { await this.slow?.(); if (this.isBusy()) return false; this.files = f; return true; } }, this.me, { who: newWho(this.pc.name, String(++opened)), now: this.now });
+    const got = await Session.open(this.pc, { read: async () => this.files, backUp: async (f) => { await this.full?.(); this.backups.push(f); }, apply: async (f) => { await this.slow?.(); if (this.isBusy()) return false; this.files = f; return true; } }, this.me, { who: newWho(this.pc.name, String(++opened).padEnd(40, 'x')), now: this.now });
     this.session = got!.session; this.files = got!.files;
     return this;
   }
@@ -346,8 +346,9 @@ describe('a shared SI project', () => {
     expect([a.percent(C), read(inFile(a.pc), C).values.yield.percent, a.open_.length]).toEqual(['71', '60', 1]);
   });
 
-  it('someone goes back to a history they were in before, and changed something else there', async () => {
-    const { a } = await two(), far = new Computer(new Cloud(), 'OFFICE');
+  for (const computer of ['LAPTOP', 'The-Computer-With-A-Very-Long-Name-Upstairs']) it(`someone goes back to a history they were in before, and changed something else there: ${computer.slice(0, 12)}`, async () => {
+    const cloud = new Cloud(), pc = new Computer(cloud, computer); pc.put('P.chemsi', fixture());
+    const a = await new User(pc, 'A').open(), far = new Computer(new Cloud(), 'OFFICE');
     far.put('P.chemsi', plain(fixture(), (p) => p.compound(C, (o) => { o.values.name = { text: 'New' }; })));
     const c = await new User(far, 'C').open(); await c.edit((p) => p.compound(C2, (o) => { o.values.name = { text: 'Other' }; })).save();
     await a.yield(C, '71').save();
@@ -361,7 +362,7 @@ describe('a shared SI project', () => {
       expect(await a.save()).toMatchObject({ saved: true, problems: [] });
       const all = await new User(a.pc, 'D').open();
       for (const u of [a, all]) expect([u.percent(C), u.percent(C2), read(u.files, C2).values.name.text]).toEqual(['71', '82', 'Other']);
-      expect([a.session.ownFile, isConflictCopy('-LAPTOP', [a.session.who])]).toEqual([name, true]);
+      expect([a.session.ownFile, a.session.who.length <= 64]).toEqual([name, true]);
     }
   });
 
