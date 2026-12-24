@@ -51,7 +51,7 @@ import { tidyFx } from '../render/picture-fx';
 import { TABLE_TAG, cellLabelText, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, withTableMarks, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
-import { STYLE_ARROW_LIMITS, cleanScheme } from '../drawing-styles';
+import { STYLE_ARROW_LIMITS, cleanScheme, withinRange } from '../drawing-styles';
 import { cleanTiedLook } from '../editor/tied-look';
 import { freshBox, withoutBook, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
@@ -401,7 +401,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (typeof v.font === 'string' && v.font.trim()) doc.style.arrowTextFont = v.font.trim().slice(0, 80);
       if (typeof v.resultsSize === 'number' && v.resultsSize > 0 && v.resultsSize < 400) doc.style.resultsTextSize = v.resultsSize;
       if (typeof v.resultsFont === 'string' && v.resultsFont.trim()) doc.style.resultsTextFont = v.resultsFont.trim().slice(0, 80);
-      const pt = (x: unknown, k: keyof typeof STYLE_ARROW_LIMITS) => (typeof x === 'number' && x > 0 && x <= 30 ? Math.max(STYLE_ARROW_LIMITS[k][0], x) : undefined);
+      const pt = (x: unknown, k: keyof typeof STYLE_ARROW_LIMITS) => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? withinRange(STYLE_ARROW_LIMITS[k], x) : undefined);
       if (pt(v.width, 'arrowWidth')) doc.style.arrowWidth = pt(v.width, 'arrowWidth');
       if (pt(v.head, 'arrowHeadLength')) doc.style.arrowHeadLength = pt(v.head, 'arrowHeadLength');
       if (pt(v.headWidth, 'arrowHeadWidth')) doc.style.arrowHeadWidth = pt(v.headWidth, 'arrowHeadWidth');

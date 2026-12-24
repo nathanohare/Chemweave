@@ -342,9 +342,9 @@ export function makeRoomForPair(doc: Doc, id: number, charge: (id: number, to: n
   // (boron and its like gain a hydrogen with a minus charge: BH3 has no way to take a pair)
   if (e.h > 0 && implicitHydrogens(a.z, doc.valenceSum(id), a.charge - 1) < e.h) { charge(id, a.charge - 1); return true; }
   const bonds = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!), other = (b: { a1: number; a2: number }) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
-  // (a hydrogen drawn as an atom, on nothing else, with nothing said about it and nothing stuck to it)
+  // (a hydrogen drawn as an atom, on nothing else, an agostic C–H's metal included, with nothing said about it and nothing stuck to it)
   const held = heldAtoms(doc);
-  const h = bonds.find((b) => { const o = other(b); return b.order === 1 && b.display === 'solid' && o.z === 1 && !o.label && !o.charge && !o.isotope && !o.mapNo && !o.color && !held.has(o.id) && doc.degree(o.id) === 1; });
+  const h = bonds.find((b) => { const o = other(b); return b.order === 1 && b.display === 'solid' && o.z === 1 && !o.label && !o.charge && !o.isotope && !o.mapNo && !o.color && !held.has(o.id) && doc.degree(o.id) === 1 && !doc.centresOf.get(o.id)?.length; });
   if (h) { doc.removeAtom(other(h).id); charge(id, a.charge - 1); return true; }
   // (the π bond to the atom that can best be left without it: a carbon before a sulfur or phosphorus. Never one that can't
   // be: the O of C=O or N of C≡N would be read as OH2⁺, given hydrogens nobody drew, and an N⁺ has no more to lose)
