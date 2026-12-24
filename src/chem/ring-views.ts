@@ -1593,6 +1593,18 @@ function puckeredRings(doc: Doc, atoms: Set<number>, lay: RingLayout | null, fla
 }
 
 /**
+ * Whether these atoms could hold a ring in perspective (shapedRingIn) once they are read from a file: they have a ring
+ * and aren't on the grid of flat hexagons. In a cage, which of its rings shapedRingIn meets goes by the order of the bonds, which a file read again
+ * has otherwise than the drawing saved: this doesn't.
+ */
+export function mayHaveShapedRing(doc: Doc, atoms: Set<number>): boolean {
+  if (atoms.size < 6) return false;
+  let ends = 0;
+  for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) if (!outsideValence(doc.bonds.get(bid)!)) ends++;
+  return ends / 2 >= atoms.size && !onHexGrid(doc, atoms);
+}
+
+/**
  * Is a six-membered ring of these atoms drawn as a chair or boat (not a regular hexagon)? Clean
  * Up, which draws every ring flat, then leaves no depths behind.
  */
