@@ -10,7 +10,7 @@
 
 import type { Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
-import { chemText, ionCharge, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
+import { chemText, ionCharge, ionWithCount, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
 import { isCondition, isStepResult, reagentPieces, strength, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { hasWildcard } from './formula';
