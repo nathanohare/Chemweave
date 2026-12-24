@@ -88,6 +88,13 @@ export function ruleHome(ranges: Range[]): { row: number; col: number } {
   return ranges.reduce((h, r) => ({ row: Math.min(h.row, r.r1), col: Math.min(h.col, r.c1) }), { row: Infinity, col: Infinity });
 }
 
+/**
+ * A rule that a cell (`x`) is between two others, or isn't, as a formula: either of them the lower one. Plain
+ * comparisons, which take text and count an empty cell as 0: MIN and MAX leave both out.
+ */
+export const betweenFormula = (op: 'between' | 'notBetween', x: string, a: string, b: string): string =>
+  (op === 'between' ? `=OR(AND(${x}>=${a},${x}<=${b}),AND(${x}>=${b},${x}<=${a}))` : `=AND(OR(${x}<${a},${x}>${b}),OR(${x}<${b},${x}>${a}))`);
+
 let nextId = 1;
 export function newCondFormat(ranges: Range[], rule: CfRule, stop?: boolean): CondFormat {
   return { id: nextId++, ranges: ranges.map((r) => ({ ...r })), rule, ...(stop ? { stop } : {}) };

@@ -7,7 +7,7 @@ import type { Sheet, Cell, CellBlock, CellStyle } from './workbook';
 import { sumRangesFrom, sumRangesIn, valueInput } from './workbook';
 import { openShownGroups } from './outline';
 import { Range, keyOf, rangeName, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
-import { shiftFormula, nameFormulaAt, transposeFormula, formulaRefs, mapRefs, parseFormula, type RefToken } from './formula';
+import { shiftFormula, transposeFormula, formulaRefs, mapRefs, parseFormula, type RefToken } from './formula';
 import { dateKind } from './numfmt';
 import { Value, isError, isPercent, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
@@ -17,7 +17,7 @@ import { fillOnSpill, type SpillHit } from './spill-guard';
 import { elementNumber } from '../chem/elements';
 import { cxMatch } from '../chem/reaction-io';
 import { criteriaNumber, wildcardFinder, wildcardSource } from './fn-criteria';
-import { newValidation } from './validation';
+import { blockExtras, pasteExtras } from './paste-extras';
 import { pushAll } from '../io/min-max';
 import { calculatedAt, calculatedIn, cellHoldsContent } from './cell-holds';
 import { plainScripts } from '../text/plain-scripts';
@@ -749,69 +749,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
     return target;
   }
   if (o.what === 'validation') {
-    if (src) {
-      const rules = src.sheet.validations.filter((v) => v.ranges.some((x) => x.r1 <= src.range.r2 && src.range.r1 <= x.r2 && x.c1 <= src.range.c2 && src.range.c1 <= x.c2));
-      // formulas in validation rules are relative to the first cell of the rule's first range
-      const rebase = (text: string | undefined, always: boolean, orig: { row: number; col: number }, next: { row: number; col: number }, turn: boolean): string | undefined => {
-        if (!text) return text;
-        const t = text.trim();
-        if (!t) return text;
-        const isFormula = t.startsWith('=');
-        if (!isFormula && !always) return text;
-        const f = isFormula ? t : `=${t}`;
-        let out: string;
-        if (turn) {
-          const from = { row: src.range.r1 + rowAt(next.col - at.col), col: src.range.c1 + colAt(next.row - at.row) };
-          out = transposeFormula(nameFormulaAt(f, from.row - orig.row, from.col - orig.col), from, next, true);
-        } else {
-          out = nameFormulaAt(f, next.row - orig.row, next.col - orig.col);
-        }
-        return isFormula ? out : out.slice(1);
-      };
-      const rest = s.validations.flatMap((v) => {
-        const ranges = v.ranges.flatMap((x) => cut(x, target));
-        if (!ranges.length) return [];
-        const orig = { row: v.ranges[0]?.r1 ?? 0, col: v.ranges[0]?.c1 ?? 0 };
-        const next = { row: ranges[0].r1, col: ranges[0].c1 };
-        if (orig.row === next.row && orig.col === next.col) return [{ ...v, ranges }];
-        return [{ ...v, ranges, value1: rebase(v.value1, v.kind === 'custom', orig, next, false), value2: rebase(v.value2, false, orig, next, false) }];
-      });
-      // each rule goes where its own cells go (a list over column A and a number rule over
-      // column B land over the first and second pasted columns), turned with Transpose
-      const place = (x: Range): Range[] => {
-        const r1 = Math.max(x.r1, src.range.r1), r2 = Math.min(x.r2, src.range.r2), c1 = Math.max(x.c1, src.range.c1), c2 = Math.min(x.c2, src.range.c2);
-        if (r1 > r2 || c1 > c2) return [];
-        // the block's rows (and columns) holding the rule's cells, in runs: those left out of the copy are not there
-        const runs = (from: number, to: number, count: number, at: (k: number) => number): [number, number][] => {
-          const out: [number, number][] = [];
-          for (let k = 0; k < count; k++) {
-            if (at(k) < from || at(k) > to) continue;
-            const last = out[out.length - 1];
-            if (last && last[1] === k - 1) last[1] = k; else out.push([k, k]);
-          }
-          return out;
-        };
-        const rowRuns = runs(r1 - src.range.r1, r2 - src.range.r1, block.rows, rowAt), colRuns = runs(c1 - src.range.c1, c2 - src.range.c1, block.cols, colAt);
-        return rowRuns.flatMap(([a, b]) => colRuns.flatMap(([c, d]) => {
-          const p = o.transpose ? { r1: at.row + c, r2: at.row + d, c1: at.col + a, c2: at.col + b } : { r1: at.row + a, r2: at.row + b, c1: at.col + c, c2: at.col + d };
-          const out = { r1: p.r1, c1: p.c1, r2: Math.min(p.r2, target.r2), c2: Math.min(p.c2, target.c2) };
-          return out.r1 <= out.r2 && out.c1 <= out.c2 ? [out] : [];
-        }));
-      };
-      const moved = rules.flatMap((v) => {
-        const ranges = v.ranges.flatMap(place);
-        if (!ranges.length) return [];
-        const orig = { row: v.ranges[0]?.r1 ?? 0, col: v.ranges[0]?.c1 ?? 0 };
-        const next = { row: ranges[0].r1, col: ranges[0].c1 };
-        const { id: _id, ranges: _ranges, ...rule } = v;
-        return [newValidation(ranges, {
-          ...rule,
-          value1: rebase(v.value1, v.kind === 'custom', orig, next, !!o.transpose),
-          value2: rebase(v.value2, false, orig, next, !!o.transpose),
-        })];
-      });
-      s.setValidations([...rest, ...moved]);
-    }
+    if (src) pasteExtras(s, blockExtras(src.sheet, src.range), block, { ...at, transpose: o.transpose }, { validation: true });
     return target;
   }
   // whole rows and columns copied bring their own formatting, and that of their empty cells, as with
@@ -907,6 +845,8 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
     }
   }
   s.takeColumns(again);
+  // (with an operation or Skip Blanks the cells there are changed, not replaced: they keep their own)
+  if (looks && !op && !o.skipBlanks && block.extras) pasteExtras(s, block.extras, block, { ...at, transpose: o.transpose }, { merges: true, conditional: true, validation: o.what !== 'formats' });
   return target;
 }
 

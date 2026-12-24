@@ -7,7 +7,7 @@
 import { xml, xmlAttr, hex6, kid, kids, onOff } from './ooxml';
 import { mainXml, keptWithDxfs, withDxfs, X14_NS, XM_NS } from './xlsx-view';
 import type { CondFormat, CfRule, CfLook, CfValue, CfOp, IconSetName } from '../sheet/conditional';
-import { newCondFormat, isTrueFalse, ruleHome } from '../sheet/conditional';
+import { newCondFormat, isTrueFalse, ruleHome, betweenFormula } from '../sheet/conditional';
 import type { TableDef } from '../sheet/table-styles';
 import { Range, parseRange, cellName, rangeName } from '../sheet/refs';
 import { tokenize } from '../sheet/formula';
@@ -285,13 +285,13 @@ const isLiteral = (f: string): boolean => {
 
 const OP_SIGNS: Partial<Record<CfOp, string>> = { gt: '>', ge: '>=', lt: '<', le: '<=', eq: '=', ne: '<>' };
 
-/** A cellIs rule as a formula rule: its first cell compared with the operands (between takes them either way round). */
+/** A cellIs rule as a formula rule: its first cell compared with the operands (between takes them either way round, as text too; an empty cell counts as 0, which MIN and MAX leave out). */
 function cellIsFormula(op: CfOp, first: string, formulas: string[]): string | null {
   const [a, b] = formulas.map((f) => f.trim());
   if (!a) return null;
   if (op === 'between' || op === 'notBetween') {
     if (!b) return null;
-    return op === 'between' ? `=AND(${first}>=MIN(${a},${b}),${first}<=MAX(${a},${b}))` : `=OR(${first}<MIN(${a},${b}),${first}>MAX(${a},${b}))`;
+    return betweenFormula(op, first, `(${a})`, `(${b})`);
   }
   return `=${first}${OP_SIGNS[op]}(${a})`;
 }

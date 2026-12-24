@@ -73,6 +73,8 @@ export interface Kind<T extends { ranges: Range[] }> {
   /** The rule with each of its formulas (each starting with =) passed through `fn`. */
   map(rule: T, fn: (f: string) => string): T;
   fresh(rule: T): T;
+  /** Pasted on more cells of its sheet it goes on being one rule. */
+  spreads?: true;
 }
 
 /** `fn` for a formula stored with or without its =. */
@@ -92,6 +94,7 @@ export const CONDITIONAL: Kind<CondFormat> = {
     return formula === cf.rule.formula ? cf : { ...cf, rule: { ...cf.rule, formula } };
   },
   fresh: (cf) => ({ ...cf, id: newCondFormatId() }),
+  spreads: true,
 };
 
 export const VALIDATION: Kind<Validation> = {
@@ -111,10 +114,13 @@ const textsOf = <T extends { ranges: Range[] }>(kind: Kind<T>, rule: T): string[
 };
 
 /** A rule on other cells, its formulas written again for the first of them, so each cell still reads what it did. */
-function onRanges<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, ranges: Range[]): T {
+export function onRanges<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, ranges: Range[]): T {
   const a = kind.home(rule.ranges), b = kind.home(ranges);
   return { ...kind.map(rule, (f) => nameFormulaAt(f, b.row - a.row, b.col - a.col)), ranges };
 }
+
+/** Do two rules' formulas say the same on the second one's cells? */
+export const readsAlike = <T extends { ranges: Range[] }>(kind: Kind<T>, a: T, b: T): boolean => textsOf(kind, onRanges(kind, a, b.ranges)).join('\n') === textsOf(kind, b).join('\n');
 
 /** A rule taken off a block of cells (null when it was on no others). */
 export function ruleOutside<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, block: Range): T | null {

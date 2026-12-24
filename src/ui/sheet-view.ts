@@ -1484,7 +1484,7 @@ export class SheetView {
       return;
     }
     const path = new Path2D(shapePath(o.shape ?? 'rect', w, h));
-    // (a flipped shape's outline is mirrored about the center of its box, as a picture is; its text is not)
+    // (a flipped shape's outline is mirrored about the center of its box, as a picture is; its text is not, but a vertical flip turns it upside down, as Office has it)
     ctx.save();
     if (o.flipH || o.flipV) { ctx.translate(o.flipH ? w : 0, o.flipV ? h : 0); ctx.scale(o.flipH ? -1 : 1, o.flipV ? -1 : 1); }
     if (look.fill !== 'none') { ctx.fillStyle = look.fill; ctx.fill(path); }
@@ -1501,6 +1501,7 @@ export class SheetView {
       const total = lines.length * lh;
       let y = valign === 'top' ? pad * 0.6 : valign === 'bottom' ? h - pad * 0.6 - total : (h - total) / 2;
       ctx.save();
+      if (o.flipV) { ctx.translate(w, h); ctx.rotate(Math.PI); }
       ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.clip();
       ctx.font = font;
       ctx.fillStyle = look.color;
