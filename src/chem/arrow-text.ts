@@ -14,7 +14,8 @@ import type { Measure } from '../editor/arrange';
 import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits, formulaMatches } from '../text/chemtext';
-import { dimerUnit } from '../text/charge-digits';
+import { NON_METALS, dimerUnit } from '../text/charge-digits';
+import { elementNumber } from './elements';
 import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
 import { moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
 import { isNumberedList, STEP_MARK } from './step-list';
@@ -214,8 +215,39 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
     for (let i = m.end - n + 1; i < m.end; i++) { sub.delete(i); sup.add(i); }
     sup.add(m.end);
   }
+  // (the sign of an ion with a charge of one, which has no number: [PF6]-, NH4+, Na+)
+  for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[)|[+\-−–](?=$|[\s,;/)]|\((?:aq|s|l|g)\)))/g)) {
+    const at = m.index! + 1;
+    if (!sup.has(at) && singlyCharged(text, at)) sup.add(at);
+  }
   return { sub, sup };
 }
+
+/** Ions with no count in them that a minus after them makes: a word such as "Ph-" or "TBS-" ends in a hyphen instead. */
+const PLAIN_ANIONS: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I', 'H', 'OH', 'HO', 'SH', 'HS', 'CN', 'NC', 'SCN', 'NCS', 'OCN', 'NCO', 'OAc', 'AcO', 'OTf', 'TfO', 'OTs', 'TsO', 'OMs', 'MsO', 'OMe', 'MeO', 'OEt', 'EtO', 'OtBu', 'tBuO', 'OPh', 'PhO', 'ClO', 'BArF']);
+
+/** Whether the sign at `at` in an arrow's text is the charge of the ion just before it: a formula with a count or in brackets, or one of a few plain ions. */
+function singlyCharged(text: string, at: number): boolean {
+  // (back to where the ion starts; far enough for any that is written over an arrow)
+  let from = at, depth = 0;
+  while (from > 0 && at - from < 120) {
+    const c = text[from - 1];
+    if (c === ')' || c === ']') depth++;
+    else if (c === '(' || c === '[') { if (!depth) break; depth--; }
+    else if (!depth && !/[A-Za-z\d]/.test(c)) break;
+    from--;
+  }
+  const ion = text.slice(from, at).replace(/^\d+(?=[A-Z[(])/, ''), plus = text[at] === '+';
+  // (a count after a metal dimer and a dash, [Rh(cod)Cl]2-, is no charge: read above)
+  if (/^\[.*\]$/.test(ion)) return true;
+  if (/^[A-Z][a-z]?$/.test(ion) && elementNumber(ion) !== undefined) return plus ? !NON_METALS.has(ion) || ion === 'H' : PLAIN_ANIONS.has(ion);
+  if (!/\d/.test(ion)) return !plus && PLAIN_ANIONS.has(ion);
+  // (H2O2- and K2CO3- end in a dash; a formula typed with a sign and nothing after it is an ion where it is one of a non-metal)
+  return formulaMatches(ion).some((m) => m.start === 0 && m.end === ion.length) && (plus || ONE_MINUS.test(ion));
+}
+
+/** The formulas of anions with a charge of one that are written with a count (IUPAC Red Book 2005, Table IX). */
+const ONE_MINUS = /^(?:[A-Z][a-z]?[F]\d|BH4|B(?:Ph|C6F5|\(C6F5\)|\(OH\))4|BH3CN|NO[23]|N3|ClO[234]|BrO3|IO[34]|HSO[34]|HCO3|H2PO4|MnO4|ReO4|NTf2|N\(SO2CF3\)2|CF3(?:SO3|CO2|COO)|CH3(?:CO2|COO)|HCO2|I3|Br3|AlCl4|FeCl4|SO3CF3|O2CCF3)$/;
 
 /** Plain text as caption runs: formulas' digits as subscripts and a complex ion's charge raised, in the look of `like` (its first run). */
 export function textRuns(text: string, like?: Partial<TextRun>[]): TextRun[] {

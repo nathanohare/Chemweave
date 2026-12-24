@@ -7556,7 +7556,7 @@ export class Editor {
       return { took: withTiedText(doc, took), smart: true };
     }
     // (text tied to a structure that keeps atoms Delete keeps, of a bond Shift+clicked out, stays with it)
-    const all = withCompoundParts(doc, this.sel), kept = this.keptByNotes(this.sel, all);
+    const all = withCompoundParts(doc, this.withCellStructures(this.sel)), kept = this.keptByNotes(this.sel, all);
     // (and the hydrogen a stereocentre that goes is read by, or a repeat group isn't whole without, which the copy takes: not left behind on its own)
     const read = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all));
     const hs = [...read, ...hydrogensOfHeld(doc, new Set([...all.atoms, ...read]))].filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
