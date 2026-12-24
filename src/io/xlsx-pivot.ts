@@ -215,10 +215,16 @@ function readItem(el: Element): Value {
 }
 
 /** The keys (itemKey) of a cache field's items: its groups (Jan, Feb, ...) when it is grouped (18.10.1.38 groupItems), else its shared items. */
-function itemsOf(f: Element): string[] {
-  const grouped = kid(f, 'fieldGroup', 'groupItems');
-  return [...((grouped ?? kid(f, 'sharedItems'))?.children ?? [])].map((x) => itemKey(readItem(x)));
+function itemsOf(f: Element): readonly string[] {
+  let items = itemsRead.get(f);
+  if (!items) {
+    const grouped = kid(f, 'fieldGroup', 'groupItems');
+    itemsRead.set(f, (items = [...((grouped ?? kid(f, 'sharedItems'))?.children ?? [])].map((x) => itemKey(readItem(x)))));
+  }
+  return items;
 }
+/** Those of the cache fields read already: many PivotTables may share one cache. */
+const itemsRead = new WeakMap<Element, readonly string[]>();
 
 /**
  * A PivotTable from Excel's parts (its pivot table and cache definition), placed on its sheet.
@@ -335,7 +341,7 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
  * key): the writer leaves the others out. Anything else Excel changed makes them differ.
  * `wroteEnd`: the last row of the block as written (the model keeps it), when known.
  */
-export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, string[]>, wroteEnd?: number): boolean {
+export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, readonly string[]>, wroteEnd?: number): boolean {
   // (with what Excel can change and its file says: the layout, subtotals, grand totals, where the
   // values go, the sort, the text for empty cells and the value fields' names)
   const axisOf = (p: PivotTable) => new Set([...p.rows, ...p.cols, ...p.filters]);
@@ -366,8 +372,8 @@ export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Recor
 }
 
 /** The keys of each cache field's shared items, by field name (what samePivot checks hidden items against). */
-export function pivotCacheItems(cache: Document | null): Record<string, string[]> {
-  const out: Record<string, string[]> = Object.create(null);
+export function pivotCacheItems(cache: Document | null): Record<string, readonly string[]> {
+  const out: Record<string, readonly string[]> = Object.create(null);
   if (!cache) return out;
   for (const f of kids(kid(cache.documentElement, 'cacheFields'), 'cacheField')) {
     const name = f.getAttribute('name');

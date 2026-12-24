@@ -123,7 +123,7 @@ describe('changes made with the table commands', () => {
   });
   it('a table sorted by another program, that left what the rows were called, is told by what it says', () => {
     const named = withTable(['Substrate', 'Yield'], ['Toluene', '1'], ['Benzene', '2'], ['Xylene', '3']), [a, b, s] = team(named, 'a', 'b', 's');
-    edit(a, (t) => { insertRow(t, 1); t.rows[1][0].text = 'Furan'; }); b.get(a); s.get(a);
+    edit(a, (t) => { insertRow(t, 1); t.rows[1][0].text = 'Furan'; t.rows[1][1].text = '4'; }); b.get(a); s.get(a);
     elsewhere(a, (t) => { t.rows = [t.rows[0], t.rows[4], t.rows[3], t.rows[2], t.rows[1]]; });
     edit(b, type(2, 1, 'TYPED')); s.get(a, b);
     expect([s.open, textsOf(shared(s)).find((r) => r.includes('TYPED'))]).toEqual([[], ['Toluene', 'TYPED']]);

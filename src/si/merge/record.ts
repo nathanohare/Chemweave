@@ -8,7 +8,7 @@ import { isByPlace } from '../ids';
 import { SNAPSHOTS_DIR } from '../snapshot';
 import { markOf } from '../table-ids';
 import { BLANK, flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, LISTS, listsIn, oneText, placeOf, regOf, TREE, WHOLE, type Reg } from './registers';
-import { aboutRow, columnsOf, isEmptyCell, rowsOf } from './tables';
+import { columnsOf, isEmptyCell, knownBy, placeAfter, rowsOf } from './tables';
 import { alikeText, movedIn, splitText, stretches, type Alike } from './values';
 
 /** What an entry does, before it is one. */
@@ -178,7 +178,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
 
   // what is in them
   /** Texts without IDs: which became which is told once, here. */
-  const align = (space: string, had: readonly { key: string; text: string }[], after: readonly string[], alike: Alike | undefined, change: (key: string, i: number) => void, make: (id: string, i: number) => string, remove: (key: string) => void, idBy: (i: number) => string | null = () => null, asOne = true, known?: readonly (number | null)[], called?: readonly string[]): (string | null)[] => {
+  const align = (space: string, had: readonly { key: string; text: string }[], after: readonly string[], alike: Alike | undefined, change: (key: string, i: number) => void, make: (id: string, i: number) => string, remove: (key: string) => void, idBy: (i: number) => string | null = () => null, asOne = true, known?: readonly (number | null)[], called?: readonly string[], placed?: (isOut: (i: number) => boolean) => (at: number, i: number) => number): (string | null)[] => {
     const from = had.map((x) => x.text), kept = new Array<string | null>(after.length).fill(null), out: number[] = [], instead = new Map<number, string>();
     if (known) { const there = new Set(known); known.forEach((i, j) => { if (i !== null) kept[j] = had[i].key; }); had.forEach((_, i) => { if (!there.has(i)) out.push(i); }); }
     else for (const x of stretches(from, after, alike)) {
@@ -197,9 +197,14 @@ export function changesOf(s: State, who: string, now: Items): Draft {
       if (j < 0) { remove(had[i].key); continue; }
       kept[j] = had[i].key; moved.add(had[i].key);
     }
-    let prev = '';
+    let prev = '', last = -1;
+    const isOut = new Set(out), whereTo = placed && out.length ? placed((i) => isOut.has(i)) : null;
     after.forEach((t, i) => {
       const key = kept[i], ref = key && !moved.has(key) ? refOf(view.shown(`${key}@pos`)) : undefined;
+      if (whereTo) {
+        // (after rows that are taken out, that would be read as its own if they stay)
+        if (ref) last = known![i]!; else { const at = whereTo(last, i), past = at > last ? refOf(view.shown(`${had[at].key}@pos`)) : undefined; if (past) { prev = past; last = at; } }
+      }
       if (key && ref) { prev = ref; if (had.find((x) => x.key === key)!.text !== t) change(key, i); return; }
       if (key) { prev = hang(space, prev, key, (r, at) => w.write(`${key}@pos`, r, { at })); if (had.find((x) => x.key === key)!.text !== t) change(key, i); return; }
       // (it has a name of its own, also when it was there before)
@@ -286,8 +291,10 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     const had = cur.rows.map((key, i) => ({ key, text: text(cur.cells[i], both.map((x) => x[0])) })), after = g.rows.map((r) => text(r, both.map((x) => x[1])));
     const rowAt = new Map(cur.rows.map((k, i) => [k, i]));
     const rowIds = ids?.rows, rows = rowIds ? rowIds.map((x) => rowAt.get(`${item}@r/${x}`) ?? null) : rowsOf(cur.cells, g.rows, oldCols.map((i) => (i < 0 ? null : i)), heads);
-    const known = new Map<string, string[]>();
-    const rowKeys = align(`${item}@r`, had, after, undefined, () => undefined, (id) => { w.write(`${item}@r/${id}`, '1'); return `${item}@r/${id}`; }, (key) => { const { said, above } = aboutRow(cur.cells, rowAt.get(key)!, heads[0], (c) => oldCols.includes(c)), about = [...above.map((x) => x.text), ...said.map((x) => x.text)]; takeOut(key, about.length ? { about } : {}); known.set(key, [...above.map((x) => cur.rows[x.at]), ...said.map((x) => cur.cols[x.at])]); }, (i) => `${own} ${after[i]}`, false, rows, rowIds);
+    const known = new Map<string, string[]>(), thereNow = new Set(oldCols);
+    let byWhat: ReturnType<typeof knownBy> | null = null;
+    const rowKeys = align(`${item}@r`, had, after, undefined, () => undefined, (id) => { w.write(`${item}@r/${id}`, '1'); return `${item}@r/${id}`; }, (key) => { byWhat ??= knownBy(cur.cells, heads[0], (c) => thereNow.has(c)); const { about, rows: l, cols } = byWhat(rowAt.get(key)!); takeOut(key, about.length ? { about } : {}); known.set(key, [...l.map((i) => cur.rows[i]), ...cols.map((c) => cur.cols[c])]); }, (i) => `${own} ${after[i]}`, false, rows, rowIds,
+      rowIds ? undefined : (isOut) => placeAfter(cur.cells, g.rows, oldCols.map((i) => (i < 0 ? null : i)), heads, isOut));
     // (rows told by what they say, that are others now: what they were known by, and went as well, stays as long as they do)
     if (!rowIds) for (const [key, l] of known) for (const k of l) { const d = outs.get(k); if (d) (d.names ??= []).push(key); }
     rowKeys.forEach((rk, i) => colKeys.forEach((ck, j) => {
