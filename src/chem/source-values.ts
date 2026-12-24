@@ -487,8 +487,8 @@ export const ownFlash = (text: string): string => withoutSolutions(oneSpace(text
     return Math.abs(toCelsius(whole, u)) <= 1 ? all : `${all.slice(0, -2)}OC`;
   }))
   .replace(/(\b(?:commercial|technical) (?:grades?|products?|materials?|formulations?)), ?(?=flash ?point\b)/gi, '$1 ')
-  // (with the impurities' own flash point, when it says one)
-  .replace(/[,.] ?may contain [a-z ]{0,40}\bimpurities\b(?: (?:(?:with|having) (?:an? )?(?:lower )?flash ?points?\b|whose flash ?points? (?:is|are)\b)(?:[^;,.]|\.\d){0,80}(?=[;,.]|$))?/gi, '')
+  // (with the impurities' own flash point, when it says one: its reading too where a comma or "e.g." comes between)
+  .replace(/[,.] ?may contain [a-z ]{0,40}\bimpurities\b(?: (?:(?:with|having) (?:an? )?(?:lower )?flash ?points?\b|whose flash ?points? (?:is|are)\b)(?:(?:e\.g\.|i\.e\.|(?!flash ?point|\bpure\b)(?:[^;.]|\.(?! ?[a-z]))){0,80}?\d ?° ?[CF]\b(?:[^;,.]|\.\d){0,40}|(?:[^;,.]|\.\d){0,80})(?=[;,.]|$))?/gi, '')
   .replace(/( ?° ?[CF]\)?) and (?=flash ?point\b)/gi, '$1; ')
   .split(/;|[,.] ?(?=(?:(?:pure|commercial|technical|flash ?point)\b|(?:auto|self)?[- ]?ignit(?:es|ion)\b))/i)
   .map(withoutMixture)

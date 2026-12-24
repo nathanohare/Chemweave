@@ -24,6 +24,12 @@ describe('a flash point', () => {
     expect(flash('Flash point 55 °C, may contain impurities')).toBe(55);
     expect(flash('Commercial grade, may contain impurities with a flash point of 8 °C. Pure compound: 55 °C')).toBe(55);
     expect(flash('may contain impurities with a flash point of 8 °C, flash point 55 °C')).toBe(55);
+    for (const between of [', e.g., ', ', e.g. about ', ' (closed cup), ', ', ']) {
+      expect(flash(`may contain impurities with a lower flash point${between}8 °C (closed cup)`), between).toBeNull();
+      expect(flash(`Flash point 55 °C, may contain impurities with a lower flash point${between}8.5 °C (closed cup)`), between).toBe(55);
+    }
+    expect(flash('may contain impurities having a lower flash point, flash point 55 °C')).toBe(55);
+    expect(flash('may contain impurities having a lower flash point. Pure compound: 127 °C')).toBe(127);
   });
 
   it('is read beside a remark of how much is anhydrous', () => {
