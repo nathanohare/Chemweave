@@ -2945,6 +2945,14 @@ class LabelBuilder {
     return (this.heads.has(b) ? this.open(b) : (lowestValence(at.z, at.charge) ?? 0) - this.used(b)) <= (!this.ext && !this.inner && b === 0 ? 2 : 1);
   }
 
+  /** Do these items, in brackets, make one group with its only free bond on its first atom? */
+  static isBranch(items: Item[]): boolean {
+    const b = new LabelBuilder(0);
+    b.inner = true;
+    b.seq(items);
+    return !b.bad && b.open(0) === 1 && b.g.atoms.every((_, i) => !i || !b.open(i));
+  }
+
   private group(it: GroupItem, more = false): void {
     if (this.oxyanion(it)) return;
     // (the bond written first in its brackets takes its first atom's room: the O of C(=NOH) is no oxo)
@@ -2953,7 +2961,7 @@ class LabelBuilder {
     sub.link = it.count > 1 && !it.order && isMethyleneLink(it.group) && this.linksHere(more);
     // (an aryl written with its ring last, the (4-MeC6H4) of P(4-MeC6H4)3: joined by the ring)
     const last = it.group[it.group.length - 1];
-    sub.seq((it.group.length > 1 && isPhenylene(last) && !it.group.some(isBond) && ((terminal(it.group[0]) && acylBefore(it.group)) || perhaloFirst(it.group, 1))) || it.group);
+    sub.seq((it.group.length > 1 && isPhenylene(last) && !it.group.some(isBond) && ((terminal(it.group[0]) && acylBefore(it.group)) || perhaloFirst(it.group, 1))) || leadingBranch(it.group) || it.group);
     sub.attachAryl(this.backbone >= 0 ? 1 : this.ext);
     const n = sub.g.atoms.length;
     // (hydrogens in brackets of their own, Rh(H)Cl2, C(H)3: on the atom before)
@@ -3175,11 +3183,25 @@ const ATE: ReadonlySet<number> = new Set([5, 13, 14, 15, 33, 51]);
 const bareChalcogen = (it: Item | undefined): it is { tok: Token } => !!it && 'tok' in it && it.tok.kind === 'el'
   && (it.tok.text === 'O' || it.tok.text === 'S' || it.tok.text === 'Se') && it.tok.count <= 1 && !it.tok.charge;
 
+/**
+ * A group in brackets written with its own groups first, the (Me2N) of (Me2N)2C=O or the (Me3C) of (Me3C)2C=O: its items with the atom
+ * they hang from moved to the front, where that atom has the one bond left; null for any other.
+ */
+function leadingBranch(items: Item[]): Item[] | null {
+  if (items.length < 2 || !terminal(items[0])) return null;
+  // (an ester written from its alkyl, the (EtO2C) of (EtO2C)2CN2: CO2Et)
+  const [first, o, c] = items;
+  const ester = items.length === 3 && 'tok' in first && first.tok.kind === 'nick' && first.tok.count <= 1 && !first.tok.charge && plainItem(o, 'O', 2) && plainItem(c, 'C', 1) ? [c, o, first] : null;
+  const turned = ester ?? leadingGroupsFirst(items);
+  return turned && LabelBuilder.isBranch(turned) ? turned : null;
+}
+
 /** A terminal piece of a label: an abbreviation, R group or one-bond element (F, Cl). */
 function terminal(it: Item): boolean {
   if (isBond(it)) return false;
   if (!('tok' in it)) {
     // (HO)2B, (MeO)3Si: groups that hang off the atom after them
+    if (leadingBranch(it.group)) return true;
     const b = new LabelBuilder(0);
     b.seq(it.group);
     if (b.g.atoms.length === 1 && oneBond(b.g.atoms[0].z)) return true;
@@ -3729,7 +3751,7 @@ function diazoItems(items: Item[], ext = 0, inside = false): Item[] {
     if (read !== items || counted < 3 || items[k + 1] || !el(items[c], 'C')) return read;
   }
   const two = c === 1 && k === items.length - 1 && end - 1 === c ? items[0] : undefined;
-  if (two && 'group' in two && two.count === 2) return [items[c], group, two];
+  if (two && 'group' in two && two.count === 2) return [items[c], group, { ...two, rev: true }];
   if (end === k && c === k - 1 && !('group' in items[k]) && el(items[c - 1], 'O', 2)) return azo();
   return [...items.slice(0, end), group, ...more(items.slice(k + 1))];
 }
@@ -4352,7 +4374,7 @@ export function formulaGroups(written: Token[]): Token[] {
       // (after O2 or S2 of a sulfonyl or a halogen count, CF2CN or SO2N3, it is still the group)
       if (prev && prev.kind === 'el' && prev.text !== 'H' && prev.count > 1 && !['O', 'S'].includes(prev.text) && !oneBond(elementNumber(prev.text) ?? 0)
         // (nor after an azo group's N2, PhN2C6H4OMe or C6H5N2C6H5)
-        && !(prev.text === 'N' && prev.count === 2 && out.length > 1 && FORMULA_RINGS.test(name))) continue;
+        && !(prev.text === 'N' && prev.count === 2 && (FORMULA_RINGS.test(name) || (name === 'CN' && out.length > 1)))) continue;
       out.push({ kind: 'nick', text: name, count: 1, charge: name.endsWith('+') ? '' : toks[j - 1].charge, ...(toks[i].at !== undefined ? { at: toks[i].at } : {}) });
       i = j - 1;
       done = true;

@@ -349,7 +349,10 @@ function metalLabelParts(label: string, charged = false): LabelParts | null {
     let used = t[0].length;
     let order = 1;
     const spelled = t[3] !== undefined ? spelledAnionAt(rest) : null;
-    if (spelled) [name, n, used] = [spelled, 1, spelled.length];
+    // (two or more written without brackets, PdOAc2 or CuOTf2: each an anion of its own, as the label is read)
+    const several = /^(O(?:Ac|Piv|Bz|Tf|Ts|Ms))([2-4])(?!\d)/.exec(rest);
+    if (several) [name, n, used] = [several[1], Number(several[2]), several[0].length];
+    else if (spelled) [name, n, used] = [spelled, 1, spelled.length];
     else if (t[3] !== undefined) {
       // a group written without brackets is one ligand, not its atoms one by one: a known
       // abbreviation (PdOAc, PdOTf, PtMe2, PdBH4), an atom with what is on it (PdCH3, PdOMe,

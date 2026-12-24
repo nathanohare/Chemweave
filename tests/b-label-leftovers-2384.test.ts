@@ -125,6 +125,19 @@ describe('a nitrile, azide or nitro group written first, joined by what is writt
   });
 });
 
+describe('groups in brackets written with their own groups first', () => {
+  // Structures by name in PubChem: hexamethyldisilazane, hexamethylphosphoramide, tetramethylurea, diisopropyl ketone, di-tert-butyl ketone,
+  // diisopropyl ether, hexafluoroacetone, bis(tributyltin) oxide, tetrakis(dimethylamido)titanium, tris(dimethylamino)phosphine
+  it.each([['(Me3Si)2NH', 'C[Si](C)(C)N[Si](C)(C)C'], ['(Me2N)3P=O', 'CN(C)P(=O)(N(C)C)N(C)C'], ['(Me2N)2C=O', 'CN(C)C(=O)N(C)C'], ['(Me2CH)2C=O', 'CC(C)C(=O)C(C)C'], ['(Me3C)2C=O', 'CC(C)(C)C(=O)C(C)(C)C'],
+    ['(Me2CH)2O', 'CC(C)OC(C)C'], ['(F3C)2C=O', 'FC(F)(F)C(=O)C(F)(F)F'], ['(Bu3Sn)2O', 'CCCC[Sn](CCCC)(CCCC)O[Sn](CCCC)(CCCC)CCCC'], ['Ti(NMe2)4', 'CN(C)[Ti](N(C)C)(N(C)C)N(C)C'], ['Ti(Me2N)4', 'CN(C)[Ti](N(C)C)(N(C)C)N(C)C'], ['P(Me2N)3', 'CN(C)P(N(C)C)N(C)C']])('%s', (label, smiles) => {
+    expect(saved(drawn(label))).toBe(canonical(smiles));
+  });
+  // Structures by name in PubChem: 3-diazopentane-2,4-dione, diethyl diazomalonate, dimethyl methylenemalonate
+  it.each([['(MeCO)2CN2', 'CC(=O)C(=[N+]=[N-])C(C)=O'], ['(EtO2C)2CN2', 'CCOC(=O)C(=[N+]=[N-])C(=O)OCC'], ['(MeO2C)2C=CH2', 'COC(=O)C(=C)C(=O)OC']])('%s, an acyl or ester group twice', (label, smiles) => {
+    expect(saved(drawn(label))).toBe(canonical(smiles));
+  });
+});
+
 describe('ligands and complexes written in other ways', () => {
   // no source needed: each ligand is written out from its name, di-tert-butyl(p-tolyl)phosphine, dimethyl sulfide and so on
   it.each([
@@ -151,12 +164,22 @@ describe('ligands and complexes written in other ways', () => {
     expect(count('ClIr(CO)(PPh3)2')).toEqual([1, 16]);
     expect(count('ClAu(PPh3)')).toEqual([1, 14]);
   });
+  it('counts two acetates or triflates without brackets as two anions', () => {
+    // no source needed: the same formula with its brackets, a metal(II) with two X ligands
+    for (const [label, same] of [['PdOAc2', 'Pd(OAc)2'], ['CuOTf2', 'Cu(OTf)2'], ['PdPPh3OAc2', 'Pd(PPh3)(OAc)2'], ['RhOPiv3', 'Rh(OPiv)3']]) {
+      const count = (text: string) => { const { doc, id } = drawn(text), c = countElectrons(doc, id)[0]; return [c.oxidation, c.dn, c.electrons, c.classification]; };
+      expect(count(label), label).toEqual(count(same));
+    }
+    const { doc, id } = drawn('PdOAc2');
+    expect(countElectrons(doc, id)[0]).toMatchObject({ oxidation: 2, dn: 8, x: 2 });
+  });
   it('leaves a chain in brackets after the metal a chain', () => {
     // no source needed: a propane-1,3-diyl on the methyl drawn beside it, with MgBr at its end
     expect(saved(drawn('BrMg(CH2)3', 1))).toBe(canonical('CCC[CH2][Mg]Br'));
     expect(saved(drawn('BrMg(CH2CH2)2', 1))).toBe(canonical('CCCC[CH2][Mg]Br'));
     expect(saved(drawn('BrMg(C6H4)', 1))).toBe(canonical('Cc1ccc([Mg]Br)cc1'));
     expect(saved(drawn('BrMg(CMe2CH2)', 1))).toBe(canonical('CC[C](C)(C)[Mg]Br'));
+    for (const [label, smiles] of [['BrMg(CEt2CH2)', 'CC[C](CC)(CC)[Mg]Br'], ['BrMg(CMe(Et)CH2)', 'CC[C](C)(CC)[Mg]Br'], ['BrMg(SiMe2CH2)', 'CC[Si](C)(C)[Mg]Br']]) expect(saved(drawn(label, 1)), label).toBe(canonical(smiles));
     // (and a methyl or tert-butyl in brackets one group on the metal)
     expect(saved(drawn('Cl2Zr(C(CH3)3)2'))).toBe(saved(drawn('ZrCl2(CMe3)2')));
   });
@@ -199,8 +222,8 @@ describe('a plain bold or hashed bond drawn towards a label between two bonds', 
     expect(centers > 0).toBe(!/^(?:CH2CH2|CONH)$/.test(label));
   });
   it('a stereo group on a label is its stereocentre\'s, first or later, before and after Expand Label', () => {
-    for (const label of ['CHMe', 'CH(OH)CH2', 'CH2CH(OH)', 'OCH(Me)', 'COCH(Me)']) {
-      const { doc, id } = chain(label, 0, /^(?:C[OH]|O)2?C/.test(label), 'bold');
+    for (const label of ['CHMe', 'CH(OH)CH2', 'CH2CH(OH)', 'OCH(Me)', 'COCH(Me)', 'CMe2CH(OH)', 'CF2CH(OH)', 'SO2CH(OH)']) {
+      const { doc, id } = chain(label, 0, /^(?:C[OH]|O|CMe|CF|SO)2?C/.test(label), 'bold');
       doc.edit('Stereo Group', () => doc.updateAtom(id, { enhStereo: { type: 'and', group: 1 } }));
       const grouped = () => {
         const text = toMolfile(doc, [...doc.atoms.keys()], '', { files: true }).molblock, at = /STERAC1 ATOMS=\(1 (\d+)\)/.exec(text)?.[1], m = RDKit.get_mol(text);
@@ -215,18 +238,31 @@ describe('a plain bold or hashed bond drawn towards a label between two bonds', 
   // no source needed: the R or S is compared with the one of the same drawing with its label expanded
   it('a label shows the R or S of the atom it writes, first or later, as after Expand Label', async () => {
     const shown = async (doc: Doc) => { const live = new LiveStereo(doc, async (jobs) => jobs.map((j) => stereoTags(RDKit, j.molblock, j.skip, 'undecided', j.generic))); await live.update(); return live; };
-    for (const label of ['CHMe', 'CH(OH)CH2', 'CH2CH(OH)', 'CH2CH(F)', 'CH2CH(NH2)', 'OCH(Me)', 'CH2CHMe', 'COCH(Me)', 'CH2CH2', 'CMe(OH)CH2', 'CH2CMe(OH)']) {
+    for (const label of ['CHMe', 'CH(OH)CH2', 'CH2CH(OH)', 'CH2CH(F)', 'CH2CH(NH2)', 'OCH(Me)', 'CH2CHMe', 'COCH(Me)', 'CMe2CH(OH)', 'CF2CH(OH)', 'SO2CH(OH)', 'CH2CH2', 'CMe(OH)CH2', 'CH2CMe(OH)']) {
       let told = 0;
       for (const [deg, second, display, flip] of (() => { const all: [number, boolean, BondDisplay, number][] = []; each((...x) => all.push(x)); return all; })()) {
         const { doc, id } = chain(label, deg, second, display, undefined, flip), before = await shown(doc), own = before.atom(id) ?? null, all = [...before.atomEntries()];
         doc.edit('Expand Label', () => { expandBetween(doc, id); });
         const after = [...(await shown(doc)).atomEntries()].map(([, l]) => l);
-        if (/CMe/.test(label)) { expect(own, label).toBe(null); continue; }
+        if (/CMe\(/.test(label)) { expect(own, label).toBe(null); continue; }
         expect(all.map(([, l]) => l), `${label} ${deg} ${second} ${display} ${flip}`).toEqual(after);
         expect(own, `${label} ${deg} ${second} ${display} ${flip}`).toBe(after[0] ?? null);
         if (own) told++;
       }
-      expect(told > 0, label).toBe(!/CH2CH2|CMe/.test(label));
+      expect(told > 0, label).toBe(!/CH2CH2|CMe\(/.test(label));
+    }
+  });
+  // no source needed: the R or S is compared with the one of the same drawing with its label expanded
+  it('a wedge from the later of two atoms that both can have an R or S is that one\'s', async () => {
+    const shown = async (doc: Doc) => { const live = new LiveStereo(doc, async (jobs) => jobs.map((j) => stereoTags(RDKit, j.molblock, j.skip, 'undecided', j.generic))); await live.update(); return live; };
+    for (const label of ['CHMeCH(OH)', 'CH(OH)CH(OH)']) for (const flip of [1, -1]) for (const display of ['wedge', 'hash'] as const) {
+      const { doc, id } = chain(label, 0, true, 'solid', undefined, flip);
+      doc.edit('Wedge', () => { const b = [...doc.bonds.values()].find((x) => x.a1 === id && doc.atoms.get(x.a2)!.x > 0)!; doc.updateBond(b.id, { display: display === 'hash' ? 'hashWedge' : display }); });
+      const own = (await shown(doc)).atom(id);
+      doc.edit('Expand Label', () => { expandBetween(doc, id); });
+      const after = [...(await shown(doc)).atomEntries()].map(([, l]) => l);
+      expect(after, `${label} ${flip} ${display}`).toHaveLength(1);
+      expect(own, `${label} ${flip} ${display}`).toBe(after[0]);
     }
   });
   it('leaves the bond to the atom beside a label that can hold no R or S', () => {

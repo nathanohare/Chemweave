@@ -9,7 +9,7 @@
 import { Doc, Bond, Atom, StereoInfo, PARTIAL, isOxideBond, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { drawnAsSingle } from './aromatic';
-import { labelBridge } from './diatomic-bridge';
+import { groupText, labelBridge } from './diatomic-bridge';
 import { axialTags } from './axial';
 import { haworthEdges } from './haworth';
 import { drawnAxes } from './axis-keep';
@@ -77,20 +77,6 @@ function labelledCentre(doc: Doc, id: number, b: Bond): { g: MiniGraph; at: numb
   if (!PYRAMIDAL.has(atom.z) && (inside.some((x) => x.order !== 1) || outside.some((bid) => doc.bonds.get(bid)!.order !== 1))) return null;
   const said = inside.map((x) => groupText(g, at, x.to, x.order));
   return new Set(said).size === said.length ? { g, at, end } : null;
-}
-
-/** What a group of a label is made of, atom layer by atom layer from the atom it is on, to tell two apart: the methyls of CMe2 are alike. */
-function groupText(g: MiniGraph, from: number, to: number, order: number): string {
-  const seen = new Set([from, to]), out: string[] = [`${order}`];
-  let layer = [to];
-  for (let n = 0; n < 50 && layer.length; n++) {
-    out.push(layer.map((k) => `${g.atoms[k].z}.${g.atoms[k].iso ?? 0}.${g.atoms[k].charge}.${g.atoms[k].hCount ?? ''}`).sort().join());
-    const next = g.bonds.filter((b) => layer.includes(b.a) !== layer.includes(b.b)).map((b) => ({ to: layer.includes(b.a) ? b.b : b.a, order: b.order })).filter((x) => !seen.has(x.to));
-    out.push(next.map((x) => x.order).sort().join(''));
-    layer = [...new Set(next.map((x) => x.to))];
-    for (const k of layer) seen.add(k);
-  }
-  return out.join('|');
 }
 
 /** Which way a wedge, hash or bold bond goes at its stereocentre, and which atom that is; null for one that says neither up nor down. */
