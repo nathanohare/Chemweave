@@ -13,15 +13,13 @@ const si = (t: string): Shift[] => peaks(t).map((p) => plain(Math.min(p.shift, p
 const both = (t: string, shifts: Shift[]): void => { expect([t, check(t), si(t)]).toEqual([t, [shifts], shifts]); };
 
 describe('Typed NMR reports in less common forms', () => {
-  it('labels joined to shifts and shifts in one bracket are read', () => {
+  it('labels joined to whole-number shifts, with commas or glued to them, are read past', () => {
     both(`${C}δ C1 81,3, C2 21,0`, [81.3, 21]);
     both(`${C}C-1 81,3, C-2 21,0`, [81.3, 21]);
     both(`${C}δ C1, 14, C2 (21.0)`, [14, 21]);
     both(`${C}δ C1 (170)`, [170]);
     both(`${C}δ C=O (170), CH3 (21)`, [170, 21]);
     both(`${C}δ C=O (176,0), CH3 (21,0)`, [176, 21]);
-    both(`${C}δ ArC (140.2, 128.4, 2C)`, [140.2, 128.4]);
-    both(`${C}δ ArC (140,2, 128,4, 2C), CH3 (21,0)`, [140.2, 128.4, 21]);
     both(`${C}δC C-1a – 98,44, C-2 – 70,12`, [98.44, 70.12]);
     both(`${C}δC C-1a – 98.44, C-2 – 70.12`, [98.44, 70.12]);
     both(`${C}δ 170, 128, 1,2-Dichloroethane(43), 21`, [170, 128, 43, 21]);
@@ -31,28 +29,40 @@ describe('Typed NMR reports in less common forms', () => {
     both(`13C NMR, CDCl3, 101 MHz: 170.5, 128.4, 21.0`, [170.5, 128.4, 21]);
     both(`NMR 13C (101 MHz, CDCl3) δ 170.5, 128.4, 21.0`, [170.5, 128.4, 21]);
     both(`RMN 13C (101 MHz, CDCl3) δ 170,5, 128,4, 21,0`, [170.5, 128.4, 21]);
-    both(`${C}δ 170 (C=O), 128, 60, 21`, [170, 128, 60, 21]);
-    both(`${C}δ 170.5 (C=O), 128, 60, 21`, [170.5, 128, 60, 21]);
     both(`${H}δ 5,32 (s, 1H); 1,27 (s, 3H)`, [5.32, 1.27]);
-    both(`${C}ArC (140.2, 128.4), 21.0`, [140.2, 128.4, 21]);
-    both(`${C}δ 170.5, CH3 (14.1, 8.5)`, [170.5, 14.1, 8.5]);
-    both(`${C}δ Cp* (95.4, 9.8), 21.0`, [95.4, 9.8, 21]);
     both(`${C}C1170,5, C2 128,4`, [170.5, 128.4]);
     both(`${C}δC14, 22, C15, 28`, [22, 28]);
   });
-  it('whole numbers in square brackets and straight after the header too, a proton list\'s as they were', () => {
-    both(`${C}C1 (184), C2 (168), C3 (115)`, [184, 168, 115]);
-    both(`${C}C=O [184], OMe (146), CH 95`, [184, 146, 95]);
-    expect(check(`${C}δ 170.5, 21.0. ${H}δ 7.26 (s, 1H), OH (15), CH3 (3)`)).toEqual([[170.5, 21], [7.26]]);
+  it('several shifts in one bracket are all read', () => {
+    both(`${C}δ ArC (140.2, 128.4, 2C)`, [140.2, 128.4]);
+    both(`${C}δ ArC (140,2, 128,4, 2C), CH3 (21,0)`, [140.2, 128.4, 21]);
+    both(`${C}ArC (140.2, 128.4), 21.0`, [140.2, 128.4, 21]);
+    both(`${C}δ 170.5, CH3 (14.1, 8.5)`, [170.5, 14.1, 8.5]);
+    both(`${C}δ Cp* (95.4, 9.8), 21.0`, [95.4, 9.8, 21]);
+    both(`13C NMR (101 MHz, CDCl3, assigned by HMBC) δ ArC (140.2, 128.4), 21.0`, [140.2, 128.4, 21]);
   });
-  it('ranges in words or with no bracket are read', () => {
+  it('ranges in words, with a letter or with no details are read whole', () => {
     both(`${H}δ 8.50–6.00, 2.10 (s, 3H)`, [[6, 8.5], 2.1]);
     both(`${H}δ 7.26 to 7.20 (m, 2H), 2.10 (s, 3H)`, [[7.2, 7.26], 2.1]);
     both(`${H}δ 7.26–7.20 m (2H), 2.10 (s, 3H)`, [[7.2, 7.26], 2.1]);
+    both(`${H}δ 7.26–7.20 m, 5.10 (s, 1H), 2.10 (s, 3H)`, [[7.2, 7.26], 5.1, 2.1]);
+  });
+  it('whole numbers after a shift with its group are read', () => {
+    both(`${C}δ 170 (C=O), 128, 60, 21`, [170, 128, 60, 21]);
+    both(`${C}δ 170.5 (C=O), 128, 60, 21`, [170.5, 128, 60, 21]);
+  });
+  it('solvents, other data and coupled partners are no shifts', () => {
     both(`${H}δ 7.26 (d, J = 8.0 Hz, 1H) [2.10], 2.10 (s, 3H)`, [7.26, 2.1]);
     both(`${C}δ 170.5 [2.10], 21.0`, [170.5, 21]);
-    both(`${H}δ 7.26–7.20 m, 5.10 (s, 1H), 2.10 (s, 3H)`, [[7.2, 7.26], 5.1, 2.1]);
     both(`${C}δ 170.5 (C=O) [H-2, 3.4], 128.4`, [170.5, 128.4]);
+    both(`${C}δ 170.5, 128.4, Acetone (206.3)`, [170.5, 128.4]);
+    both(`${C}δ 170.5, 128.4, 21.0, Minor (169.5)`, [170.5, 128.4, 21]);
+    both(`${C}δ 170.5, 128.4, 21.0; HPLC (12.4, 13.5)`, [170.5, 128.4, 21]);
+    both(`${C}δ 170.5, 128.4, 21.0; DEPT (128.4, 21.0)`, [170.5, 128.4, 21]);
+    both(`${C}δ 170.5, 128.4, 21.0; J (12.4, 13.5)`, [170.5, 128.4, 21]);
+    both(`${C}δ 170.5, 128.4, 21.0; HMBC (128.4, 21.0)`, [170.5, 128.4, 21]);
+    both(`${C}δ 170.5, 21.0, Acetone (206.3, 29.8)`, [170.5, 21]);
+    both(`${C}δ 170.5, 21.0, DMSO (39.5 ppm, 40.1 ppm)`, [170.5, 21]);
   });
   it('the literature is left out in more forms', () => {
     both(`${C}δ 21.4, 19.2, lit. C2 (21.0), C3 (19.0)`, [21.4, 19.2]);
@@ -66,17 +76,13 @@ describe('Typed NMR reports in less common forms', () => {
     both(`${C}δ 170.5, −3.4, 60.5; lit. 171.0; −3.5; 60.9`, [170.5, -3.4, 60.5]);
     both(`${C}δ 170.5, 60.5; lit. 171.0; 61`, [170.5, 60.5]);
   });
-  it('solvents, other spectra and remarks are no shifts', () => {
+  it('a remark after the list adds no shift', () => {
     both(`${C}δ 170.5 (C2), 128.4, 21.0; C1 (15) was assigned`, [170.5, 128.4, 21]);
-    both(`${C}δ 170.5, 128.4, Acetone (206.3)`, [170.5, 128.4]);
-    both(`${C}δ 170.5, 128.4, 21.0, Minor (169.5)`, [170.5, 128.4, 21]);
-    both(`${C}δ 170.5, 128.4, 21.0; HPLC (12.4, 13.5)`, [170.5, 128.4, 21]);
-    both(`${C}δ 170.5, 128.4, 21.0; DEPT (128.4, 21.0)`, [170.5, 128.4, 21]);
-    both(`${C}δ 170.5, 128.4, 21.0; J (12.4, 13.5)`, [170.5, 128.4, 21]);
-    both(`${C}δ 170.5, 128.4, 21.0; HMBC (128.4, 21.0)`, [170.5, 128.4, 21]);
-    both(`${C}δ 170.5, 21.0, Acetone (206.3, 29.8)`, [170.5, 21]);
-    both(`${C}δ 170.5, 21.0, DMSO (39.5 ppm, 40.1 ppm)`, [170.5, 21]);
-    both(`13C NMR (101 MHz, CDCl3, assigned by HMBC) δ ArC (140.2, 128.4), 21.0`, [140.2, 128.4, 21]);
+  });
+  it('whole numbers in square brackets and straight after the header too, a proton list\'s as they were', () => {
+    both(`${C}C1 (184), C2 (168), C3 (115)`, [184, 168, 115]);
+    both(`${C}C=O [184], OMe (146), CH 95`, [184, 146, 95]);
+    expect(check(`${C}δ 170.5, 21.0. ${H}δ 7.26 (s, 1H), OH (15), CH3 (3)`)).toEqual([[170.5, 21], [7.26]]);
   });
   it('a word after a shift takes nothing away, and a remark adds nothing', () => {
     expect(si(`${C}170.5, C2 (128) br, C3 (21) br`)).toEqual([170.5, 128, 21]);
