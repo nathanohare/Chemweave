@@ -2338,6 +2338,93 @@ function acidAnion(items: Item[]): Item[] | null {
   return [one, c, { tok: { ...o.tok, count: o.tok.count - 1 } }, h];
 }
 
+/**
+ * A sulfinate, sulfonate, phosphinate, carboxylate, dithiocarbamate or xanthate with no bond to a structure, however it is written
+ * (PhSO2, O2SPh, SO2Ph, O3SMe, Ph2PO2, O2P(OEt)2, H2PO2, O2CPh, Et2NCS2, S2COEt), from the O or S that carries its −: O–S(=O)–Ph,
+ * not a chain O–O–S. Null for any other items.
+ */
+function oxyanion(items: Item[]): Item[] | null {
+  const n = items.length, whole = (out: Item[]): Item[] | null => { const b = new LabelBuilder(1); b.seq(out); return b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() ? out : null; };
+  const one = (it: { tok: Token }): Item => ({ tok: { ...it.tok, count: 1, explicit: false } });
+  const oxo = (it: { tok: Token }): Item => ({ group: [one(it)], count: 1, charge: '', order: 2 });
+  if (n < 3 || items.some(isBond)) return null;
+  const [a, b] = items, y = items[n - 2], z = items[n - 1];
+  const sulfonate = sulfonateAnion(items);
+  if (sulfonate) return sulfonate;
+  const two = (it: Item | undefined): it is { tok: Token } => plainItem(it, 'O', 2) || plainItem(it, 'S', 2);
+  const center = (it: Item | undefined, o: Item) => plainItem(it, 'C', 1) || (plainItem(o, 'O') && (plainItem(it, 'S', 1) || plainItem(it, 'P', 1)));
+  // (what is on it: for a carbon or sulfur one group, by its C; for a phosphorus two, or hydrogens)
+  const on = (its: Item[], c: Item, before: boolean): Item[] | null => {
+    if (!plainItem(c, 'P')) return !before ? its : acylBefore(its);
+    return before ? its.map((it) => ('group' in it ? { ...it, rev: true } : it)) : its;
+  };
+  const made = (o: { tok: Token }, c: Item, rest: Item[], before: boolean): Item[] | null => {
+    const r = on(rest, c, before), first = r?.[0];
+    if (!r || !first || (isH(first) && !plainItem(c, 'P')) || (plainItem(c, 'S') && !(carbonNick(first) || plainItem(first, 'C') || isPhenylene(first)))) return null;
+    return whole([one(o), c, ...(isH(first) ? r : []), oxo(o), ...(isH(first) ? [] : r)]);
+  };
+  if (two(a) && center(b, a)) return made(a, b, items.slice(2), false);
+  if (two(z) && center(y, z)) return made(z, y, items.slice(0, -2), true);
+  return (plainItem(a, 'S', 1) || plainItem(a, 'P', 1)) && plainItem(b, 'O', 2) ? made(b, a, items.slice(2), false) : null;
+}
+
+/** A halogen's oxygens with one − (ClO, ClO2, ClO3, BrO3, IO4), each O with its bond single and the halogen with the charge left, as the files write perchlorate; null for any other items. */
+function halogenOxide(items: Item[]): MiniGraph | null {
+  const [x, o] = items;
+  if (items.length !== 2 || !plainItem(x) || !['Cl', 'Br', 'I'].includes(x.tok.text) || x.tok.count > 1 || !plainItem(o, 'O') || o.tok.count > 4) return null;
+  const n = Math.max(1, o.tok.count), at = (z: number, charge: number): MiniAtom => ({ z, charge, aromatic: false, dummy: false });
+  return { atoms: [at(elementNumber(x.tok.text)!, n - 1), ...Array.from({ length: n }, () => at(8, -1))], bonds: Array.from({ length: n }, (_, i) => ({ a: 0, b: i + 1, order: 1 })) };
+}
+
+/** The anion of a group written with its own atom last, which its − goes on in place of a bond ((Me3Si)2N, EtS, Ph2P, Me3SiO): the group joined by that atom; null for any other label. */
+function anionGroup(text: string): MiniGraph | null {
+  const g = text ? groupWritten(text)?.g : null, head = g?.atoms[0];
+  return g && head && [7, 8, 14, 15, 16, 32, 34, 50, 52].includes(head.z) && !head.charge ? { atoms: g.atoms.map((x) => ({ ...x })), bonds: g.bonds } : null;
+}
+
+/** An alkali metal's ion and the anion written with it (NaBH4, KOtBu, PhSO2Na, KReO4), not bonded; null where the anion isn't read. */
+function alkaliSalt(cation: Item, own: Item[], last: boolean, text = ''): Part & { over: OverValent[] } | null {
+  const metal = new LabelBuilder(0);
+  metal.seq([cation]);
+  metal.g.atoms[0].charge = 1;
+  // (NaHCO3, Na(HCO3) and KMeSO3: the − on an O, as on its own)
+  const [only] = own, inside = own.length === 1 && !isBond(only) && 'group' in only && only.count <= 1 && !only.charge ? only.group : own;
+  const read = acidAnion(inside) ?? oxyanion(inside);
+  if (last && !read) return null;
+  // (a metal's or nonmetal's oxygens, ReO4 and VO3: the ion, its charge on an O)
+  const known = read || last ? null : halogenOxide(inside) ?? oxoMetalate(inside.map(itemText).join(''), -1), ion = known?.atoms.some((x) => x.z === 8 && x.charge) ? known : null;
+  const anion = new LabelBuilder(0);
+  if (!ion) anion.seq(read ?? own);
+  const built = ion ? null : anion.finish(), group = ion || read || (built && anion.whole() && !anion.overValent().length) ? null : anionGroup(text);
+  if (group) { group.atoms[0].charge -= 1; }
+  const ga = group ?? (ion ? { atoms: ion.atoms.map((x) => ({ ...x })), bonds: ion.bonds } : built);
+  if (!ga) return null;
+  // (else where a − beside the anion's own label goes: MeSO2S on its last S, EtO on its O)
+  if (!ion && !group && !own.some((it) => (isBond(it) ? false : 'tok' in it ? it.tok.charge : it.charge))) {
+    const at = read ? 0 : negativeChargeSite(ga.atoms, ga.atoms.map((_, i) => ga.bonds.reduce((t, b) => t + (b.a === i || b.b === i ? b.order : 0), 0)), 0, -1, undefined, ga.bonds);
+    ga.atoms[Math.max(0, at)].charge -= 1;
+  }
+  const joined = (p: MiniGraph, q: MiniGraph): MiniGraph => ({ atoms: [...p.atoms, ...q.atoms], bonds: [...p.bonds, ...q.bonds.map((b) => ({ ...b, a: b.a + p.atoms.length, b: b.b + p.atoms.length }))] });
+  return { g: last ? joined(ga, metal.g) : joined(metal.g, ga), over: group ? [] : anion.overValent().map((o) => ({ ...o, atom: o.atom + (last ? 0 : 1) })) };
+}
+
+/** alkaliSalt for a salt written with its metal last, as an acid's sodium salt is: PhSO2Na, CF3SO3K. Null for any other label. */
+function alkaliLast(items: Item[]): ReturnType<typeof alkaliSalt> {
+  const m = items[items.length - 1], own = items.slice(0, -1);
+  return plainItem(m, undefined, 1) && ALKALI.has(m.tok.text) && !own.some((it) => !isBond(it) && ('tok' in it ? it.tok.charge : it.charge)) ? alkaliSalt(m, own, true) : null;
+}
+
+/** An anion on its own with its − typed after it (O2SPh−) or beside it, from the O or S that carries it (oxyanion); null for any other label. */
+function chargedOxyanion(items: Item[], charge: number): Item[] | null {
+  if (charge === -1) return oxyanion(items);
+  const last = items[items.length - 1];
+  if (charge || isBond(last)) return null;
+  const q = 'tok' in last ? last.tok.charge : last.charge;
+  if (!/^1?[-−]$/.test(q)) return null;
+  const out = oxyanion([...items.slice(0, -1), 'tok' in last ? { tok: { ...last.tok, charge: '' } } : { ...last, charge: '' }]), first = out?.[0];
+  return out && first && 'tok' in first ? [{ tok: { ...first.tok, charge: q } }, ...out.slice(1)] : null;
+}
+
 /** A sulfonate as a metal's ligand, SO3Me, O3SMe, MeSO3 or CF3SO3, joined by one of its O as OSO2Me is; null for any other items. */
 function sulfonateAnion(items: Item[]): Item[] | null {
   const n = items.length;
@@ -4282,8 +4369,8 @@ function phenylenePosition(toks: Token[]): Token[] {
 }
 
 /** A label read: its graph, atoms with too many bonds, and the atom each element token made (LabelBuilder.pos). */
-/** `dianion`: the graph has a phosphate's 2− on its oxygens (phosphateDianion). */
-interface LabelRead { g: MiniGraph | null; over: OverValent[]; dianion?: true; pos?: Map<number, number>; written?: Set<number> }
+/** `dianion`: the graph has a phosphate's 2− on its oxygens (phosphateDianion). `oxyanion`: it is read from the O or S that takes a − beside it (chargedOxyanion). */
+interface LabelRead { g: MiniGraph | null; over: OverValent[]; dianion?: true; oxyanion?: true; pos?: Map<number, number>; written?: Set<number> }
 
 const graphCache = new Map<string, LabelRead>();
 
@@ -4498,7 +4585,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
   let nick: string | null = NICKNAMES[label] ? label : null;
   // (a salt of an ammonium or phosphonium has no atom for a bond: not a chain through its halide, HPCy3Cl as Cl–P)
   if (ext > 0 && !nick && !mass && isOniumSalt(label)) return r;
-  let ion: MiniGraph | undefined, acid: Part | null = null;
+  let ion: MiniGraph | undefined, acid: Part | null = null, salt: ReturnType<typeof alkaliSalt> = null, anionFirst: Item[] | null = null;
   // (a metal's oxide alone, Mn2O7 or Fe3O4: its atoms as they are, with no hydrogens; one not read is left so)
   const oxide = ext === 0 && !charge && !mass && !nick ? metalCompound(label) : undefined;
   if (oxide !== undefined) { r.g = oxide; return r; }
@@ -4514,20 +4601,12 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
   else if (!nick && (isGenericLabel(label) || isElementList(label))) r.g = { atoms: [{ z: 0, charge: 0, aromatic: false, dummy: true }], bonds: [] };
   else if (!nick && ext === 0 && (items = groupItems(formulaGroups(tokenize(label)))) && items.length > 1 && 'tok' in items[0] && ALKALI.has(items[0].tok.text) && items[0].tok.count <= 1 && !items[0].tok.charge && !items.slice(1).every(isH)) {
     // a salt written as one label (NaBH4, KOtBu, LiAlH4): the metal cation and the anion, not bonded
-    const cation = new LabelBuilder(0);
-    cation.seq([items[0]]);
-    const anion = new LabelBuilder(0);
-    // (NaHCO3, Na(HCO3) and KMeSO3: the − on an O, as on its own)
-    const own = items.slice(1), [only] = own, inside = own.length === 1 && !isBond(only) && 'group' in only && only.count <= 1 && !only.charge ? only.group : own;
-    anion.seq(acidAnion(inside) ?? sulfonateAnion(inside) ?? own);
-    const ga = anion.finish();
-    if (ga) {
-      cation.g.atoms[0].charge = 1;
-      if (!items.slice(1).some((it) => (isBond(it) ? false : 'tok' in it ? it.tok.charge : it.charge))) ga.atoms[0].charge -= 1;
-      const off = cation.g.atoms.length;
-      r.g = { atoms: [...cation.g.atoms, ...ga.atoms], bonds: ga.bonds.map((b) => ({ ...b, a: b.a + off, b: b.b + off })) };
-      r.over = anion.overValent().map((o) => ({ ...o, atom: o.atom + off }));
-    }
+    salt = alkaliSalt(items[0], items.slice(1), false, label.slice(itemText(items[0]).length));
+    if (salt) { r.g = salt.g; r.over = salt.over; }
+    items = null;
+  } else if (!nick && ext === 0 && !mass && items && items.length > 2 && (salt = alkaliLast(items))) {
+    // (PhSO2Na and PhSO3Na: its two ions, as PhCO2Na is)
+    r.g = salt.g; r.over = salt.over;
     items = null;
   } else if (!nick && ext <= 1 && (r.g = isocyanideGraph(label))) {
     // (an isocyanide, MeNC or CNPh: R–N⁺≡C⁻ joined by its C, as tBuNC from the Ligand Library)
@@ -4565,7 +4644,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     // (a group 13 metal written after its ligands taking a dative bond, ClAlEt2 or EtAlCl2, read from the
     // metal too, the acceptor, as for an ordinary bond; outside review of PR #1318)
     } else if (items && ext === 0 && (ds = deuteriumsFirst(items))) items = ds === 'unread' ? null : ds;
-    else if (items && ext === 0 && !new LabelBuilder(0).metalOxyanion(items)) items = metalInside(items, 0) ?? oxygensFirst(items, 0) ?? carboxylateAnion(items) ?? hydrogensFirst(items, 0) ?? ateFirst(items) ?? leadingGroupsFirst(items) ?? items;
+    else if (items && ext === 0 && !new LabelBuilder(0).metalOxyanion(items)) items = metalInside(items, 0) ?? (anionFirst = chargedOxyanion(items, charge)) ?? oxygensFirst(items, 0) ?? carboxylateAnion(items) ?? hydrogensFirst(items, 0) ?? ateFirst(items) ?? leadingGroupsFirst(items) ?? items;
   }
   // an abbreviation is read as one token, so a second bond to it shows up as too many bonds
   if (nick) items = [{ tok: { kind: 'nick', text: nick, count: 1, charge: '' } }];
@@ -4576,6 +4655,13 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     r.g = b.finish();
     if (r.g && b.shortOfHydrogens()) r.g = null;
     if (r.g) metalOxo(r.g, ext);
+    if (r.g && anionFirst) r.oxyanion = true;
+    // (a − typed after an amide's, thiolate's or phosphide's group written first, (Me3Si)2N−, or beside it)
+    const minus = ext || nick || mass || anionFirst || b.whole() ? null : charge === -1 ? label : charge ? null : /^(.+[A-Za-z)])[-−]$/.exec(label)?.[1] ?? null, group = minus && anionGroup(minus);
+    if (group) {
+      if (!charge) group.atoms[0].charge -= 1;
+      return { g: group, over: [], oxyanion: true };
+    }
     if (r.g) { joinStereoRefs(r.g); r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); }
     if (r.g && ext === 2 && !nick) ringAnion(r);
     const acyl = r.g && !nick ? fullAcyl(label, ext, r.g, b, mass) : null;
@@ -5243,6 +5329,8 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
   // (I3 or Br3 alone with a − beside it is the ion I3− and Br3− are, its atoms joined as they are there: the − is the caller's to add)
   const ion = ext === 0 && a.charge === -1 ? BARE_IONS[a.label?.trim() ?? ''] : undefined;
   if (ion) return ion;
+  // (a sulfinate's or phosphinate's − beside it, O2SPh and PhSO2: read from the O that takes it)
+  if (a.charge === -1 && ext === 0 && a.label) { const r = buildLabel(a.label, 0, -1); if (r.oxyanion) return r.g; }
   // (a phosphate's 2−, one on each of two oxygens: the graph carries its charges, negativeChargeSite adds none)
   if (a.charge === -2 && a.label) { const r = buildLabel(a.label, ext, -2); if (r.dianion) return r.g; }
   return a.label ? labelGraph(a.label, ext, a.charge ? undefined : bonds) : null;
