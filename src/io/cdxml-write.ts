@@ -32,7 +32,8 @@ import { asDrawn, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { captionSpecies, loneIon, readSpecies } from '../chem/species';
-import { onContactsOnly, atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
+import { mayHaveShapedRing } from '../chem/ring-views';
+import { onContactsOnly, atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel, wedgeEnd } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
@@ -4273,13 +4274,26 @@ class CdxmlWriter {
       }
       put(e, bondMore(b, own.stereo, place ? fileZ(e) : undefined, place ? zAt(e) : null, !!f), own.old);
     }
+    // (the reader takes the wedges on a ring drawn in perspective for what another program says of the
+    // whole ring, and turns the ring to suit: not one drawn here by hand on it)
+    const wedgedShape = new Set<Element>(), shaped = new Map<number, boolean>();
+    for (const b of doc.bonds.values()) {
+      if (shaped.get(b.a1) === false || !wedgeEnd(doc, b)) continue;
+      const e = elOf('b', b.id), f = e && fragOf(e);
+      if (!f || wedgedShape.has(f)) continue;
+      if (!shaped.has(b.a1)) {
+        const atoms = doc.fragmentOf(b.a1), is = mayHaveShapedRing(doc, atoms);
+        for (const id of atoms) shaped.set(id, is);
+      }
+      if (shaped.get(b.a1)) { wedgedShape.add(f); frags.add(f); }
+    }
     for (const f of frags) {
       const depths: (number | null)[] = [], zs: BondZ[] = [];
       for (let k = f.firstElementChild; k; k = k.nextElementSibling) {
         if (k.nodeName === 'n') { const d = atomAt.get(k)?.depth; depths.push(d !== undefined && Number.isFinite(d) ? d : null); }
         else if (k.nodeName === 'b') zs.push(bondAt.get(k) ?? null);
       }
-      put(f, fragMore(f, depths, zs));
+      put(f, fragMore(f, depths, zs, wedgedShape.has(f)));
     }
     for (const c of doc.captions.values()) {
       const e = elOf('c', c.id);

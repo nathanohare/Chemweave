@@ -58,6 +58,12 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
   return centreRank(doc, b.a2) > start && !(start && doc.atoms.get(b.a2)?.hDot) ? b.a2 : b.a1;
 }
 
+/** Which way a wedge, hash or bold bond goes at its stereocentre, and which atom that is; null for one that says neither up nor down. */
+export function wedgeEnd(doc: Doc, b: Bond): { up: boolean; at: number } | null {
+  const sense = stereoSense(b), at = sense === 'up' || sense === 'down' ? stereoAnchor(doc, b) : null;
+  return at === null ? null : { up: sense === 'up', at };
+}
+
 /**
  * How far an atom's bonds make it a stereocentre: 0 fewer than three, 1 three or more only with the hydrogens
  * drawn on it (a CH2, CHO or NH) or with two of one isotope alike (CD3), 2 three or more besides. One
