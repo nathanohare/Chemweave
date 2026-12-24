@@ -102,6 +102,17 @@ describe('a metal with a halide or other group written before it and ligands aft
     // no source needed: zirconocene-type and cyclooctadiene platinum dichlorides on a methyl; their chlorides counted
     for (const [label, n] of [['(COD)PtCl2', 2], ['Cp2TiCl2', 2], ['ClPd(PPh3)2Cl', 2]] as const) expect(saved(drawn(label, 1)).split('Cl').length - 1, label).toBe(n);
   });
+  it('a hydride and a halide after the metal are both on it, not HCl', () => {
+    // no source needed: chloridobis(cyclopentadienyl)hydridozirconium (Schwartz's reagent) and chloridodimethylstannane, written out as sigma-bonded rings
+    expect(saved(drawn('Cp2ZrHCl', 0))).toBe(canonical('Cl[ZrH](C1C=CC=C1)C1C=CC=C1'));
+    expect(saved(drawn('Cp2ZrHCl', 1))).toBe(canonical('C[ZrH](Cl)(C1C=CC=C1)C1C=CC=C1'));
+    expect(saved(drawn('Me2SnHCl', 0))).toBe(canonical('C[SnH](C)Cl'));
+  });
+  it('a trihalomethyl group written first keeps its acid between two bonds too', () => {
+    // no source needed: dimethylpalladium with a trichloroacetate, and methylpalladium with a trifluoropropanoate, written out
+    expect(saved(drawn('Cl3CCO2Pd(PPh3)2', 2))).toBe(canonical('C[Pd](C)OC(=O)C(Cl)(Cl)Cl' + L + L));
+    expect(saved(drawn('F3CCH2CO2Pd(PPh3)2', 1))).toBe(canonical('C[Pd]OC(=O)CC(F)(F)F' + L + L));
+  });
   it('NCC6H4CO2SiMe2 keeps its nitrile, joined by the silicon', () => {
     // no source needed: trimethylsilyl 4-cyanobenzoate and 3-cyanopropanoate, written out
     for (const [label, smiles] of [['NCC6H4CO2SiMe2', 'C[Si](C)(C)OC(=O)c1ccc(C#N)cc1'], ['NC(CH2)2CO2SiMe2', 'C[Si](C)(C)OC(=O)CCC#N']] as const) expect(saved(drawn(label, 1)), label).toBe(canonical(smiles));

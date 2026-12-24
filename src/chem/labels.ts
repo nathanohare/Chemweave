@@ -3302,15 +3302,15 @@ function acyloxyFirst(items: Item[], ext: number): Item[] | 'unread' | null {
   // (what is before the C is a group with one bond, joined by its end: Me, CF3, PhCH2, MeO, or a formyl's H)
   const formyl = before.length === 1 && isH(before[0]) && 'tok' in before[0] && before[0].tok.count <= 1;
   const one = new LabelBuilder(0), whole = new LabelBuilder(ext);
-  // (F3C has the C's one bond, though its F3 is written first)
-  const f3 = before.length === 2 && 'tok' in before[0] && ['F', 'Cl', 'Br', 'I'].some((x) => el(before[0], x, 3)) && el(before[1], 'C');
-  one.seq(f3 ? [before[1], before[0]] : before);
-  const r = !named && !formyl && one.g.atoms.reduce((t, _, i) => t + one.open(i), 0) === 1 ? acylBefore(before) : null;
+  // (F3C or F3CCH2 has one bond, though its F3 is written first)
+  const f3 = before.length > 1 && 'tok' in before[0] && ['F', 'Cl', 'Br', 'I'].some((x) => el(before[0], x, 3)) && el(before[1], 'C');
+  one.seq(f3 ? before.slice(2) : before);
+  const r = !named && !formyl && ((f3 && before.length === 2) || one.g.atoms.reduce((t, _, i) => t + one.open(i), 0) === (f3 ? 2 : 1)) ? acylBefore(before) : null;
   if (!named && !formyl && !r) return null;
   // (one that reads whole as written, CH2OCO2SiMe3, is joined by its first atom; a nitro's N, NO2CH2CO2SiMe2, has no bond for that)
   const nitro = el(items[0], 'N') && el(items[1], 'O', 2);
   whole.seq(items);
-  if (!formyl && !nitro && whole.finish() && whole.whole() && !whole.overValent().length) return null;
+  if (!formyl && !nitro && !f3 && whole.finish() && whole.whole() && !whole.overValent().length) return null;
   // (MeCO2PO, whose P would have an oxygen and no more; a metal's, MeCO2ZnO, is a link)
   const on = (items[k] as { tok: Token }).tok.text;
   if (oxo) return ACYLOXY_ON.has(on) && !(ext === 2 && named && (on === 'P' || on === 'As')) ? 'unread' : null;
@@ -3397,7 +3397,8 @@ function metalInside(items: Item[], ext: number): Item[] | null {
   const metal = (it: Item | undefined) => !!it && 'tok' in it && it.tok.kind === 'el' && it.tok.count <= 1 && isMetal(elementNumber(it.tok.text) ?? 0);
   // (the last of two next to each other, Bu3SnPd(PPh3)2)
   const k = items.findIndex((it, i) => metal(it) && !metal(items[i + 1]));
-  if (k < 1 || k === items.length - 1) return null;
+  // (nor hydrogens and a halogen after it, Cp2ZrHCl: a hydride, not HCl; nor a carbonyl before one alone, COPdNEt3)
+  if (k < 1 || k === items.length - 1 || (isH(items[k + 1]) && !items.slice(k).some((it) => 'group' in it))) return null;
   const builds = (its: Item[], n = ext) => { const b = new LabelBuilder(n); b.seq(its); return !!b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() ? b : null; };
   const el = (it: Item | undefined, sym: string, count = 1) => !!it && 'tok' in it && it.tok.kind === 'el' && it.tok.text === sym && Math.max(1, it.tok.count) === count && !it.tok.charge && !it.tok.mass;
   const nick = (text: string): Item => ({ tok: { kind: 'nick', text, count: 1, charge: '' } });
@@ -3414,7 +3415,7 @@ function metalInside(items: Item[], ext: number): Item[] | null {
   if (!end && !formyl && !terminal(items[0]) && [ext, ...(ext > 1 ? [1] : [])].some((m) => { const b = builds(items, m); return !!b && !b.joinsLike(); })) return null;
   const [c, h, o] = ['C', 'H', 'O'].map((sym) => written.find((it) => el(it, sym)));
   const before = bare ? null : formyl && c && h && o ? [c, h, { group: [o], count: 1, charge: '' }] : sulfonateFirst(lead, 1) ?? acylBefore(lead);
-  if (!before && !bare) return null;
+  if ((!before && !bare) || (!ext && n === 2 && el(written[0], 'C') && el(written[1], 'O'))) return null;
   const on: Item[] = [items[k], ...(before ? [{ group: before, count: 1, charge: '', hang: true }] : lead)];
   // (one ligand with no brackets around it too, ClAuPPh3 or ClAuP(OMe)3)
   const donor = ['P', 'As', 'Sb', 'S', 'Se', 'N'].some((sym) => el(rest[0], sym));
