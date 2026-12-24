@@ -41,8 +41,12 @@ const kid = (el: Element | null | undefined, name: string): Element | null => {
 const num = (el: Element | null, attr: string, dflt: number): number => {
   const v = el?.getAttribute(attr);
   const n = v ? emuOf(v) : NaN;
-  return Number.isFinite(n) ? n : dflt;
+  return Number.isFinite(n) ? Math.max(0, Math.min(MOST_EFFECT * EMU, n)) : dflt;
 };
+/** The largest shadow, glow, soft edge or bevel read, in points (22 inches, PowerPoint's largest line and type): the schema allows millions of them. */
+const MOST_EFFECT = 1584;
+/** An effect's length in points, from a file: from 0 to the largest read. */
+export const effectPt = (v: string | null): number => { const n = v ? emuOf(v) / EMU : 0; return Number.isFinite(n) ? Math.max(0, Math.min(MOST_EFFECT, n)) : 0; };
 const BEVEL_IDS = new Set<string>(BEVELS.map((b) => b.id));
 
 /**
