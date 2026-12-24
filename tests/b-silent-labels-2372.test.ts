@@ -39,7 +39,7 @@ describe('a nitrile, azide, nitro or isothiocyanate written first', () => {
     ['N3SiMe3', '[N-]=[N+]=N[Si](C)(C)C'], ['NCSnBu3', 'N#C[Sn](CCCC)(CCCC)CCCC'], ['N3CH2Ph', '[N-]=[N+]=NCc1ccccc1'], ['NCC6H4Br', 'N#Cc1ccc(Br)cc1'],
     ['NCNH2', 'N#CN'], ['NCCH=CH2', 'N#CC=C'], ['NCCO2Me', 'N#CC(=O)OC'], ['SCNPh', 'S=C=Nc1ccccc1'], ['OCNPh', 'O=C=Nc1ccccc1'],
     // (as named above)
-    ['O2NC6H4Br', 'O=[N+]([O-])c1ccc(Br)cc1'], ['N3SO2C6H4CH3', '[N-]=[N+]=NS(=O)(=O)c1ccc(C)cc1'], ['NCC6H5', 'N#Cc1ccccc1'],
+    ['O2NC6H4Br', 'O=[N+]([O-])c1ccc(Br)cc1'], ['NO2CH3', 'C[N+](=O)[O-]'], ['NO2CH2CO2H', 'O=C(O)C[N+](=O)[O-]'], ['NO2Ph', 'O=[N+]([O-])c1ccccc1'], ['N3SO2C6H4CH3', '[N-]=[N+]=NS(=O)(=O)c1ccc(C)cc1'], ['NCC6H5', 'N#Cc1ccccc1'],
   ])('%s on its own is that molecule', (label, smiles) => {
     expect(saved(drawn(label))).toBe(canonical(smiles));
     expect(warned(drawn(label))).toBe('');

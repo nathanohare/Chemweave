@@ -3449,7 +3449,7 @@ function metalInside(items: Item[], ext: number): Item[] | null {
 
 /**
  * A label with a nitrile, azide, nitro, isocyanate or isothiocyanate written first and a group with no bond left after it:
- * NCCH2CO2Me, N3SiMe3, NCNMe2, O2NC6H4Br, SCNPh. It is that whole molecule, not a chain through the N and C with
+ * NCCH2CO2Me, N3SiMe3, NCNMe2, O2NC6H4Br, NO2CH3, SCNPh. It is that whole molecule, not a chain through the N and C with
  * hydrogens the text doesn't write; `full` is true, and a bond to it is one too many. One whose last atom has room for
  * the bond is joined by that atom, NCCH2SiMe2 by its Si. Null for any other label: one that starts with an amide's N
  * (NCOMe, NCSMe) or an amine's (NCH2CO2H), one a carbon joins (NCCH2), and with a bond sign, charge or mass number in
@@ -3458,7 +3458,7 @@ function metalInside(items: Item[], ext: number): Item[] | null {
 function multipleBondFirst(items: Item[], ext: number): { items: Item[]; full: boolean } | null {
   const el = (it: Item | undefined, sym: string, count = 1) => !!it && 'tok' in it && it.tok.kind === 'el' && it.tok.text === sym && Math.max(1, it.tok.count) === count && !it.tok.charge && !it.tok.mass;
   const cn = el(items[0], 'N') && el(items[1], 'C'), cyanate = el(items[1], 'C') && el(items[2], 'N') && (el(items[0], 'O') || el(items[0], 'S'));
-  const [text, n] = cyanate ? [el(items[0], 'O') ? 'NCO' : 'NCS', 3] : cn ? ['CN', 2] : el(items[0], 'N', 3) ? ['N3', 1] : !ext && el(items[0], 'O', 2) && el(items[1], 'N') ? ['NO2', 2] : ['', 0];
+  const [text, n] = cyanate ? [el(items[0], 'O') ? 'NCO' : 'NCS', 3] : cn ? ['CN', 2] : el(items[0], 'N', 3) ? ['N3', 1] : (!ext && el(items[0], 'O', 2) && el(items[1], 'N')) || (el(items[0], 'N') && el(items[1], 'O', 2) && items[2] && !isH(items[2])) ? ['NO2', 2] : ['', 0];
   const rest = items.slice(n), next = rest[0];
   if (!n || !next || isBond(next)) return null;
   // (a nitrile's C is on a carbon, a silicon and its like, a nitrogen, a phosphorus or a halogen: not on the hydrogens or groups of an amine's own carbon)
