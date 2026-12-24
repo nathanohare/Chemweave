@@ -47,7 +47,12 @@ export async function shareSaved(path: string, w: SiWorking, counter: ChangeCoun
   return LiveProject.open(await placeOf(path, w, counter, call, device), { isThere: true });
 }
 /** Save As: the project and its history to another file. False when something else was written there meanwhile. */
-export const saveSharedTo = (live: LiveProject, path: string, call: Call): Promise<boolean> => live.saveTo(new DiskStore(path, call));
+export function saveSharedTo(live: LiveProject, path: string, call: Call): Promise<boolean> {
+  const to = new DiskStore(path, call), from = live.session.store;
+  // (the hidden files its project file was opened with go along)
+  if (from instanceof DiskStore) to.hidden = from.hidden;
+  return live.saveTo(to);
+}
 
 /** What there is to tell about what came from others, or couldn't. `lasting`: what stays so until someone does something about it. */
 export function wordsOf(got: Got, name: string): { came: string; lasting: string[] } {

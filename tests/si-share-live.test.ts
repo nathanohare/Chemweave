@@ -46,11 +46,11 @@ describe('a shared project open in the app', () => {
     const { cloud, a, b } = await two(), file = await b.pc.stamp();
     expect(await a.live.hasNews()).toBe(false);
     await b.set(C, '82');
-    expect((await b.live.sync()).saved).toBe(false);
+    expect((await b.live.sync())!.saved).toBe(false);
     expect([b.live.isWhole, await b.pc.stamp()]).toEqual([false, file]);
     settle(cloud);
     expect(await a.live.hasNews()).toBe(true);
-    expect((await a.live.sync()).brought.map((e) => e.by)).toEqual(['B']);
+    expect((await a.live.sync())!.brought.map((e) => e.by)).toEqual(['B']);
     expect([a.get(C), a.draws, a.counter.dirty, await a.live.hasNews()]).toEqual(['82', 1, false, false]);
   });
 
@@ -63,7 +63,7 @@ describe('a shared project open in the app', () => {
     await b.live.sync();
     expect(b.live.isWhole).toBe(false);
     b.ms += WHOLE_EVERY;
-    expect([(await b.live.sync()).saved, b.live.isWhole]).toEqual([true, true]);
+    expect([(await b.live.sync())!.saved, b.live.isWhole]).toEqual([true, true]);
     settle(cloud); await a.live.sync();
     expect([a.get(C), a.get(C2)]).toEqual(['82', '83']);
   });
@@ -72,7 +72,7 @@ describe('a shared project open in the app', () => {
     const { cloud, a, b } = await two();
     await b.set(C, '82'); await b.live.sync(); settle(cloud);
     a.isBusy = true;
-    expect(await a.live.sync()).toMatchObject({ isChanged: false, problems: [{ what: 'later' }] });
+    expect(await a.live.sync())!.toMatchObject({ isChanged: false, problems: [{ what: 'later' }] });
     expect([a.draws, await a.live.hasNews()]).toEqual([0, true]);
     a.isBusy = false;
     await a.live.sync();
@@ -83,7 +83,7 @@ describe('a shared project open in the app', () => {
     const { a } = await two();
     a.pc.put('changes/x.chemchanges', enc('x'));
     expect(await a.live.hasNews()).toBe(true);
-    expect((await a.live.sync()).problems).toHaveLength(1);
+    expect((await a.live.sync())!.problems).toHaveLength(1);
     expect(await a.live.hasNews()).toBe(false);
   });
 
@@ -104,7 +104,7 @@ describe('a shared project open in the app', () => {
     const { exists } = a.disk; a.disk.exists = async (p) => (await exists.call(a.disk, p)) || [...a.disk.files.keys()].some((x) => x.toLowerCase() === p.toLowerCase());
     await a.folder.writeBytes(`${at}/NMR.pdf`, enc('mine')); await b.folder.writeBytes(`${at}/nmr.pdf`, enc('theirs'));
     await b.live.save(); settle(cloud);
-    expect(await a.live.sync()).toMatchObject({ isChanged: false, problems: [{ what: 'names', detail: `${at}/NMR.pdf and ${at}/nmr.pdf` }] });
+    expect(await a.live.sync())!.toMatchObject({ isChanged: false, problems: [{ what: 'names', detail: `${at}/NMR.pdf and ${at}/nmr.pdf` }] });
     await a.folder.move(`${at}/NMR.pdf`, `${at}/NMR 2.pdf`);
     expect((await a.live.save()).problems).toEqual([]);
     expect([...a.disk.files.keys()].filter((p) => p.startsWith(at)).map((p) => p.slice(at.length + 1)).filter((n) => /nmr/i.test(n)).sort()).toEqual(['NMR 2.pdf', 'nmr.pdf']);
@@ -182,6 +182,68 @@ describe('a shared project open in the app', () => {
     expect(await put).toBe(true); await add;
     expect([order, p.sections.map((x) => x.name)]).toEqual([['in', 'done', 'added'], ['Mine']]);
     expect(await p.takeIn(async () => false)).toBe(false);
+  });
+
+  it('brings in others’ changes with AutoSave off, giving away nothing unsaved here', async () => {
+    const { cloud, a, b } = await two();
+    await b.set(C, '82'); await b.live.sync(); settle(cloud);
+    let isUnsaved = false;
+    expect((await a.live.look(() => isUnsaved))!.brought).toHaveLength(1);
+    expect(a.get(C)).toBe('82');
+    // (something changed here, just as it looks)
+    await a.set(C2, '99'); await b.set(C, '83'); await b.live.sync(); settle(cloud);
+    isUnsaved = true;
+    expect(await a.live.look(() => isUnsaved)).toBeNull();
+    settle(cloud); await b.live.sync();
+    expect([b.get(C2) === '99', a.get(C)]).toEqual([false, '82']);
+    // (Don't Save, chosen while an AutoSave is on its way)
+    let asked = 0;
+    expect(await a.live.sync(() => ++asked > 1)).toBeNull();
+    settle(cloud); await b.live.sync();
+    expect(b.get(C2) === '99').toBe(false);
+  });
+
+  it('writes the project file by itself only for one’s own changes, and that long after them', async () => {
+    const { cloud, a, b } = await two(), file = await a.pc.stamp();
+    a.ms += 3 * WHOLE_EVERY; b.ms += 3 * WHOLE_EVERY;
+    await b.set(C, '82');
+    expect(b.live.isDue).toBe(false);
+    await b.live.sync(); settle(cloud);
+    expect([a.live.isDue, (await a.live.sync())!.saved]).toEqual([false, false]);
+    a.ms += 2 * WHOLE_EVERY;
+    expect([a.live.isDue, a.live.isOwnWhole, await a.pc.stamp()]).toEqual([false, true, file]);
+  });
+
+  it('reads the project file only when it changed, and goes on when it can’t be read', async () => {
+    const { cloud, a, b } = await two();
+    let reads = 0;
+    const { project } = a.pc;
+    a.pc.project = async () => { reads++; return project.call(a.pc); };
+    await a.set(C, '82'); await a.live.sync();
+    expect(reads).toBe(0);
+    await a.live.save();
+    expect(reads).toBe(1);
+    await a.live.save();
+    expect(reads).toBe(1);
+    settle(cloud); await b.live.save(); settle(cloud);
+    await b.set(C, '83'); await b.live.save(); settle(cloud);
+    a.pc.project = async () => { throw new Error('invalid zip data'); };
+    await a.set(C2, '71');
+    const got = await a.live.save();
+    expect([got.saved, got.problems.map((x) => x.what)]).toEqual([false, ['damaged']]);
+    settle(cloud); await b.live.sync();
+    expect(b.get(C2)).toBe('71');
+    a.pc.project = project;
+    expect((await a.live.save()).saved).toBe(true);
+  });
+
+  it('gives Save As a history of its own, so neither file’s changes go into the other', async () => {
+    const { cloud, a } = await two();
+    await a.set(C, '82'); await a.live.save(); settle(cloud);
+    const there = new Computer(new Cloud(), 'LAPTOP');
+    expect(await a.live.saveTo(there)).toBe(true);
+    const [x, y] = [await a.pc.project(), await there.project()].map((p) => (JSON.parse(new TextDecoder().decode([...p!.files].find(([n]) => n.endsWith('chemweave-history.json'))![1])) as { id: string; entries: unknown[] }));
+    expect([x.id === y.id, y.entries.length]).toEqual([false, x.entries.length]);
   });
 
   it('gives the Spectra section one ID wherever it is added', async () => {

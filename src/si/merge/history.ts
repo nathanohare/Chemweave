@@ -42,6 +42,9 @@ const contentHash = (items: Items): string => hashOf(new TextEncoder().encode(JS
 /** An SI project with its history: `id` says which history it is, so two are never mixed. `ranks`: the places the shared project gave its entries. */
 export interface History { id: string; state: State; ranks: Map<string, number> }
 
+/** An ID for a copy that goes its own way from here on (Save As): the same start, but never put together with the first. */
+export const copyId = (id: string): string => `${id.split('.')[0]}.${crypto.randomUUID()}`;
+
 /** Whether each piece can be in a history: a file's name that means another folder on another computer, for one, can't. */
 function mustFit(items: Items): void {
   for (const [k, it] of items) if (!readable(it.kind, it.value) || !isPiece(k, it.kind, [it.value])) throw new HistoryError('name', `This can’t be in a shared project: ${k.slice(k.indexOf(':') + 1).replace(/[@#].*$/, '')}`);
@@ -420,7 +423,7 @@ export function openHistory(files: Files, who = '', me: { by: string; at: string
     if (!Array.isArray(o) || !isText(o[0]) || !isKind(o[1]) || !isText(o[2]) || !readable(o[1], o[2]) || !isPiece(o[0], o[1], [o[2]])) return damaged();
     start.set(o[0], { kind: o[1], value: o[2] } satisfies Item);
   }
-  if (contentHash(start) !== v.id) return damaged();
+  if (contentHash(start) !== v.id.split('.')[0]) return damaged();
   const entries = (v.entries as unknown[]).map(readEntry);
   if (entries.some((e) => !e) || new Set(entries.map((e) => e!.id)).size !== entries.length) return damaged();
   // (the places entries got in the shared project, those without one last)

@@ -19,7 +19,7 @@ async function get(invoke: Invoke, cmd: string, args: Record<string, unknown>): 
 /** The project file at `path`, and what is beside it. */
 export class DiskStore implements Store {
   /** What the project file held besides the files a save writes: its hidden files (unpack-memory.ts). */
-  private hidden = new Set<string>();
+  hidden: ReadonlySet<string> = new Set<string>();
   /** What was renamed as the project file was unpacked, and the folder in it that is the project's (folder.ts, MemoryFolder). */
   renamed: readonly string[] = [];
   renamedRoot = '';
@@ -39,7 +39,7 @@ export class DiskStore implements Store {
   }
   async writeProject(files: Files, over: string | null): Promise<string | null> {
     const folder = new MemoryFolder(this.path);
-    folder.files = new Map(files); folder.keptHidden = this.hidden;
+    folder.files = new Map(files); folder.keptHidden = new Set(this.hidden);
     return send<string | null>(this.invoke, 'si_share_replace', await packMemoryInTurns(folder), { project: this.path, over });
   }
 

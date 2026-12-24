@@ -32,14 +32,15 @@ export const backupKey = (path: string): string => hashOf(new TextEncoder().enco
 
 export class LiveProject {
   private screen: Screen | null = null;
-  private wholeAt: number;
+  /** Since when something made here is not in the project file (null: all of it is). */
+  private waits: number | null = null;
   /** When to try something again, with nothing new in the folder; and how long after that the time after. */
   private again = Infinity;
   private wait = 0;
   /** `changes` when the files were last read for a save or an AutoSave that worked. */
   private keptAt = -1;
 
-  private constructor(readonly session: Session, private readonly at: Place, /** What opening it brought, or could not. */ readonly first: Got) { this.wholeAt = this.now(); this.after(first); }
+  private constructor(readonly session: Session, private readonly at: Place, /** What opening it brought, or could not. */ readonly first: Got) { this.after(first); }
   private now(): number { return (this.at.now?.() ?? new Date()).getTime(); }
 
   private static copyFor(at: Place, screen: () => Screen | null, make: (o: { changes: () => number; isBusy: () => boolean; now?: () => Date }) => WorkingCopy): Copy {
@@ -49,11 +50,11 @@ export class LiveProject {
   private static shown(copy: Copy, screen: () => Screen | null): Copy {
     return {
       read: () => copy.read(), backUp: (f) => copy.backUp(f), remember: (h) => copy.remember!(h),
-      apply: async (files, before) => {
+      apply: async (files, before, backup) => {
         const s = screen();
-        if (!s) return copy.apply(files, before);
+        if (!s) return copy.apply(files, before, backup);
         let isIn: Awaited<ReturnType<Copy['apply']>> = false;
-        await s.put(async () => (isIn = await copy.apply(files, before)) === true);
+        await s.put(async () => (isIn = await copy.apply(files, before, backup)) === true);
         return isIn;
       },
     };
@@ -68,9 +69,17 @@ export class LiveProject {
     if (o.isThere) {
       // (others' changes may be waiting for this file already, from before it was saved over)
       const before = await copy.read();
-      await copy.backUp(before);
-      if (await copy.apply(withoutHistory(got.files), before) !== true) return null;
-    } else for (const [path, b] of withoutHistory(got.files)) await at.folder.writeBytes(path, b);
+      if (await copy.apply(withoutHistory(got.files), before, await copy.backUp(before)) !== true) return null;
+    } else {
+      const names = new Map<string, string>();
+      for (const [path, b] of withoutHistory(got.files)) {
+        // (two people each added a file of one name in other capitals: a disk that takes them for one would lose the first)
+        const other = names.get(path.toLowerCase());
+        if (other !== undefined && await at.folder.exists(path)) throw new Error(`it has two files whose names differ only in capital letters, ${other} and ${path}, which this computer can’t keep side by side: rename one of them on another computer`);
+        names.set(path.toLowerCase(), path);
+        await at.folder.writeBytes(path, b);
+      }
+    }
     // (from here on it can be gone on with after a crash: before, there was nothing in it to lose)
     await got.session.remember();
     it.live = new LiveProject(got.session, at, got.got);
@@ -90,22 +99,35 @@ export class LiveProject {
   /** The project's page, once there is one: until then others' changes go into the files only. */
   show(screen: Screen | null): void { this.screen = screen; }
 
-  /** Whether all this person changed is in the project file. */
+  /** Whether something is being typed, or on its way: others' changes would wait. */
+  get isBusy(): boolean { return !!this.screen?.isBusy(); }
+
+  /** Whether all this person changed is in the project file (what others changed is theirs to put there). */
+  get isOwnWhole(): boolean { return this.keptAt === this.at.changes() && this.session.isOwnIn; }
+
+  /** Whether all that is here is in the project file. */
   get isWhole(): boolean { return this.keptAt === this.at.changes() && this.session.isWhole; }
 
   /** Whether others changed anything since the last look, or something is to be tried again. */
   async hasNews(): Promise<boolean> { return this.now() >= this.again || !(await this.session.isCurrent()); }
 
   /** Whether the project file has waited long enough for what is in the change file only (`sync` then writes it). */
-  get isDue(): boolean { return !this.isWhole && this.now() - this.wholeAt >= WHOLE_EVERY; }
+  get isDue(): boolean { return this.waits !== null && this.now() - this.waits >= WHOLE_EVERY; }
 
-  /** AutoSave: this person's changes to where the others see them, and the others' into this copy. `saved`: whether the project file has everything now. */
-  async sync(): Promise<Saved> {
-    if (this.isDue) return this.save();
-    const at = this.at.changes(), got = await this.session.keep();
+  /** AutoSave: this person's changes to where the others see them, and the others' into this copy. `saved`: whether the project file has everything now. Null, with nothing written: `isOver` says by now that nothing is to be saved (Don't Save). */
+  async sync(isOver?: () => boolean): Promise<Saved | null> {
+    if (this.isDue && !isOver?.()) return this.save();
+    const at = this.at.changes(), got = await this.session.keep(isOver);
+    if (!got) return null;
     this.after(got, at);
-    if (this.isWhole) this.wholeAt = this.now();
     return { ...got, saved: this.isWhole };
+  }
+
+  /** Only the others' changes into this copy, while it has nothing that is not saved (`isUnsaved`: then nothing is done, and null). */
+  async look(isUnsaved: () => boolean): Promise<Got | null> {
+    const at = this.at.changes(), got = await this.session.keep(isUnsaved);
+    if (got) this.after(got, at);
+    return got;
   }
 
   /** Save: the project file with everyone's changes in it. */
@@ -113,7 +135,7 @@ export class LiveProject {
     const at = this.at.changes(), got = await this.session.save();
     this.after(got, at);
     // (also when it could not be written: the next try is a while later, not at every AutoSave)
-    this.wholeAt = this.now();
+    if (this.waits !== null) this.waits = this.now();
     return got;
   }
 
@@ -126,6 +148,7 @@ export class LiveProject {
     this.wait = late.some((p) => p.where) ? Math.min(Math.max(this.wait * 2, 5000), 5 * 60_000) : 0;
     this.again = late.length ? this.now() + (late.some((p) => !p.where) ? 0 : this.wait) : Infinity;
     if (at !== undefined) this.keptAt = at;
+    this.waits = this.session.isOwnIn ? null : this.waits ?? this.now();
   }
 }
 

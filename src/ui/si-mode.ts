@@ -1666,7 +1666,7 @@ export class SiMode {
       pictureOf: (m) => this.host.pictureOf(m),
       // (display only, so the quick drawing: drawingFiles is a Promise when a cropped picture is in it)
       drawingSvg: (c) => { if (this.host.drawingSvgNow) return this.host.drawingSvgNow(c); const f = this.host.drawingFiles(c); return f && !(f instanceof Promise) ? f.svg : null; },
-      editStructure: (c, t, done) => this.host.editStructure(c, t, done),
+      editStructure: (c, t, done) => this.draw(c, t, done),
       readClipboard: () => this.host.readClipboard(),
       idOf: (c) => this.idOf(c),
       chosen: (x) => { if (x === this.schemePage) this.schemeShown(x); },
@@ -3591,7 +3591,7 @@ export class SiMode {
       label: this.label,
       mentionable: this.mentionable,
       pickFiles: (l, x) => this.host.pickFiles(l, x),
-      editStructure: (c, title, done, style) => this.host.editStructure(c, title, done, style),
+      editStructure: (c, title, done, style) => this.draw(c, title, done, style),
       drawingFiles: (d, style) => this.host.drawingFiles(d, style),
       contentsOfCdxml: (x) => this.host.contentsOfCdxml(x),
       readClipboard: (e) => this.host.readClipboard(e),
@@ -6697,6 +6697,16 @@ export class SiMode {
   }
 
   /** Something typed since it was last all saved (commitAll), when that was, and whether a character is being composed. */
+  /** Structures of the project being drawn in the editor: they go into a page that others' changes would replace. */
+  private drawings = 0;
+  private draw(contents: Parameters<SiModeHost['editStructure']>[0], title: string, done: Parameters<SiModeHost['editStructure']>[2], style?: Parameters<SiModeHost['editStructure']>[3]): void {
+    this.drawings++;
+    let isOver = false;
+    const over = (): void => { if (!isOver) { isOver = true; this.drawings--; } };
+    try { this.host.editStructure(contents, title, (got) => { over(); done(got); }, style); } catch (e) { over(); throw e; }
+  }
+  /** Others' changes are being put in the project shown, or in another tab's. */
+  isTakingIn = false;
   private isTyped = false;
   private typedAt = 0;
   private composing = false;
@@ -6716,7 +6726,7 @@ export class SiMode {
     return {
       isBusy: () => {
         if (this.project !== p) return false;
-        if (this.isTyped || this.composing || this.undos > 0) return true;
+        if (this.isTyped || this.composing || this.undos > 0 || this.drawings > 0) return true;
         if (isAsked()) return false;
         const at = document.activeElement;
         return Date.now() - this.typedAt < TYPING_REST_MS || !!document.querySelector('dialog[open]') || [...this.tables, ...this.figures].some((t) => t.el.contains(at) && this.typingWhy() !== null);
@@ -6738,7 +6748,8 @@ export class SiMode {
           p.stopSaving(`Others’ changes were put in, but Chemweave could not read the project again from its files (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what is saved. So that it isn't saved over them, it is read-only here now. To keep a copy, use File ▸ Save As; to go on editing, close it and open it again.`);
         }
         if (!isIn) return;
-        journalOf(p.folder)?.changedUnder();
+        this.isTakingIn = true;
+        try { journalOf(p.folder)?.changedUnder(); } finally { this.isTakingIn = false; }
         this.forgetStructure(undefined, p);
         this.kept(p).stale = true;
         if (this.project !== p) return;
@@ -6758,7 +6769,7 @@ export class SiMode {
    * a plain box's own.)
    */
   private holdPlace(): (isDrawn: boolean) => Promise<void> {
-    const top = this.page.scrollTop, typed: [command: string, text?: string][] = [];
+    const top = this.page.scrollTop, typed: (() => void)[] = [];
     const rich = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>('.si-rich') : null;
     const boxes = (): [string, HTMLElement][] => {
       const seen = new Map<string, number>();
@@ -6770,17 +6781,19 @@ export class SiMode {
     };
     const key = rich && this.page.contains(rich) ? boxes().find(([, e]) => e === rich)?.[0] : undefined, at = key !== undefined ? selectionIn(rich!) : null;
     const hold = (e: InputEvent): void => {
-      const command = ({ insertText: 'insertText', insertParagraph: 'insertParagraph', insertLineBreak: 'insertLineBreak', deleteContentBackward: 'delete', deleteContentForward: 'forwardDelete' } as Record<string, string>)[e.inputType];
       if (!e.cancelable) return;
-      e.preventDefault();
-      if (command) typed.push([command, e.data ?? undefined]);
+      const again = typedAgain(e);
+      if (again) { e.preventDefault(); typed.push(again); }
     };
     this.pane.addEventListener('beforeinput', hold, true);
     return async (isDrawn) => {
       try {
         if (!isDrawn) return;
         this.page.scrollTop = top;
-        const back = key === undefined ? undefined : boxes().find(([k]) => k === key)?.[1];
+        if (key === undefined) return;
+        // (a table's boxes come once its file is read: a moment, not for ever)
+        let back: HTMLElement | undefined;
+        for (let i = 0; i < 40 && !(back = boxes().find(([k]) => k === key)?.[1]); i++) await new Promise((r) => setTimeout(r, 25));
         if (!back) return;
         // (its text may still be being read: a moment, not for ever)
         for (let i = 0; i < 40 && back.isConnected && back.getAttribute('aria-busy'); i++) await new Promise((r) => setTimeout(r, 25));
@@ -6792,7 +6805,9 @@ export class SiMode {
         if (at) selectIn(back, at);
       } finally {
         this.pane.removeEventListener('beforeinput', hold, true);
-        for (const [command, text] of typed) document.execCommand(command, false, text);
+        const at = document.activeElement, isBox = at instanceof HTMLElement && this.pane.contains(at) && (at.isContentEditable || at.matches('input, textarea'));
+        if (isBox) for (const f of typed) f();
+        else if (typed.length) this.host.flash('Someone else’s changes came in just as you typed, and the box is gone, so the last keys were not put in. Type them again.', 7000);
       }
     };
   }
@@ -8085,7 +8100,7 @@ export class SiMode {
     const rev = p.revision;
     void p.readStructure(c).then((mol) => {
       const contents = mol ? this.host.contentsOf(mol) : null;
-      this.host.editStructure(contents, `${this.idOf(c)} ${compoundName(c) || 'Structure'}`.trim(), (got) => {
+      this.draw(contents, `${this.idOf(c)} ${compoundName(c) || 'Structure'}`.trim(), (got) => {
         if (!got || !this.sameCompound(p, c, rev, 'structure')) return;
         if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
         const m = this.host.molfileOf(got);
@@ -8458,6 +8473,18 @@ export function guessSpectrum(name: string): string {
   const seen = nucleiInFileName(name)[0];
   if (seen) return (SPECTRUM_TYPES as readonly string[]).includes(seen) ? seen : 'Other NMR';
   return '1H';
+}
+
+/** What a box is about to do (typing, a paste, a word deleted, Bold), to be done a moment later where the caret then is; null for what is let through (Undo, which is the project's). */
+function typedAgain(e: InputEvent): (() => void) | null {
+  const run = (command: string, text?: string) => () => { document.execCommand(command, false, text); };
+  const simple = ({ insertParagraph: 'insertParagraph', insertLineBreak: 'insertLineBreak', deleteContentBackward: 'delete', deleteContentForward: 'forwardDelete', deleteByCut: 'delete', deleteContent: 'delete', formatBold: 'bold', formatItalic: 'italic', formatUnderline: 'underline', formatSubscript: 'subscript', formatSuperscript: 'superscript' } as Record<string, string>)[e.inputType];
+  if (simple) return run(simple);
+  const way = /^delete(Word|SoftLine|HardLine)(Backward|Forward)$/.exec(e.inputType);
+  if (way) return () => { getSelection()?.modify('extend', way[2].toLowerCase(), way[1] === 'Word' ? 'word' : 'lineboundary'); document.execCommand('delete'); };
+  if (!e.inputType.startsWith('insert') || e.inputType === 'insertCompositionText') return null;
+  const html = e.dataTransfer?.getData('text/html') ?? '', text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
+  return html && (e.target as HTMLElement).isContentEditable ? run('insertHTML', html) : text ? run('insertText', text) : null;
 }
 
 /**

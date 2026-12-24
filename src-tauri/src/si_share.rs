@@ -99,7 +99,7 @@ fn list(project: &Path) -> Result<serde_json::Value, String> {
     let copies: Vec<String> = files_in(folder_of(project))?
         .into_iter()
         .filter(|(n, _)| *n != own)
-        .filter_map(|(n, _)| n.strip_prefix(&stem).and_then(|r| r.strip_suffix(".chemsi")).filter(|r| !r.is_empty()).map(str::to_string))
+        .filter_map(|(n, _)| n.strip_prefix(&stem).and_then(|r| r.len().checked_sub(EXT.len() + 1).filter(|at| r.is_char_boundary(*at) && r[*at..].eq_ignore_ascii_case(".chemsi")).map(|at| &r[..at])).filter(|r| !r.is_empty()).map(str::to_string))
         .collect();
     let changes: Vec<(String, String)> = files_in(&dir)?.into_iter().filter(|(n, _)| is_change(n)).collect();
     let files: Vec<String> = files_in(&dir.join("files"))?.into_iter().map(|(n, _)| n).filter(|n| is_hash(n)).collect();

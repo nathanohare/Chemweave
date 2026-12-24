@@ -35,8 +35,8 @@ interface Seen { stamp: string; at: number; bytes: Uint8Array }
 const COARSE = 3000;
 const NOTE = 'share.json', SLOTS = ['history-a.json', 'history-b.json'] as const;
 const enc = (v: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(v) + '\n');
-/** What of the folder is the project's content (the Word snapshot is made again from it). */
-const isOurs = (p: string): boolean => isContent(p) && !isSnapshotDocx(p);
+/** What of the folder is the project's content: not the Word snapshot, which is made again from it, nor the mark Office keeps beside a file it has open, which a project file never holds (unpack-memory.ts). */
+const isOurs = (p: string): boolean => isContent(p) && !isSnapshotDocx(p) && !p.split('/').some((x) => x.startsWith('~$'));
 
 function readNote(b: Uint8Array): Note | null {
   let v: unknown;
@@ -83,9 +83,14 @@ export class WorkingCopy implements Copy {
 
   async read(): Promise<Files> {
     await this.putRight();
-    const at = this.o.changes(), { files, all } = await this.look();
-    this.readAt = at; this.all = all;
-    return files;
+    // (read again when something was changed here meanwhile: a compound half-way through a move is in neither place)
+    // bounded: three times, and then as it is
+    for (let i = 0; ; i++) {
+      const at = this.o.changes(), { files, all } = await this.look();
+      if (at !== this.o.changes() && i < 2) continue;
+      this.readAt = at; this.all = all;
+      return files;
+    }
   }
 
   /** Every file as it is now; one that hasn't changed since the last look is not read again. */
@@ -113,9 +118,10 @@ export class WorkingCopy implements Copy {
     return { files, all };
   }
 
-  async backUp(files: Files): Promise<void> { await backUp(this.own, files, this.now()); }
+  /** Gives the name of the backup that has them (made now, or the newest one, when nothing changed since it). */
+  async backUp(files: Files): Promise<string | null> { return ((await backUp(this.own, files, this.now())) ?? (await backups(this.own))[0])?.name ?? null; }
 
-  async apply(files: Files, before: Files): Promise<boolean | { clash: string }> {
+  async apply(files: Files, before: Files, backup: string | null): Promise<boolean | { clash: string }> {
     if (this.o.isBusy?.() || this.o.changes() !== this.readAt) return false;
     const touched: Touched[] = [];
     for (const p of new Set([...before.keys(), ...files.keys()])) {
@@ -136,10 +142,9 @@ export class WorkingCopy implements Copy {
       const other = [...this.all].find((x) => x.toLowerCase() === p.toLowerCase());
       return other ? { clash: `${other} and ${p}` } : false;
     }
-    const last = (await backups(this.own))[0];
-    if (!last) return false;
+    if (!backup) return false;
     if (this.o.isBusy?.() || this.o.changes() !== this.readAt) return false;
-    try { await this.write({ ...this.note, applying: { backup: last.name, files: touched } }); } catch { return false; }
+    try { await this.write({ ...this.note, applying: { backup, files: touched } }); } catch { return false; }
     try {
       await this.takeOut(gone, new Set(files.keys()));
       for (const [p, , to] of touched) if (to !== null) await this.folder.writeBytes(p, files.get(p)!);

@@ -80,7 +80,7 @@ describe('the working copy of a shared project', () => {
     expect(await a.session.keep()).toMatchObject({ isChanged: false, problems: [{ what: 'later' }] });
     a.isBusy = () => false;
     // (between reading the files and writing: not counted, as this program did not do it)
-    const { backUp } = a.copy; a.copy.backUp = async (f) => { await backUp.call(a.copy, f); a.set(C, 'name', 'by hand'); a.changes--; };
+    const { backUp } = a.copy; a.copy.backUp = async (f) => { const name = await backUp.call(a.copy, f); a.set(C, 'name', 'by hand'); a.changes--; return name; };
     expect(await a.session.keep()).toMatchObject({ isChanged: false, problems: [{ what: 'later' }] });
     a.copy.backUp = backUp;
     await a.session.keep();
