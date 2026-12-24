@@ -190,25 +190,27 @@ export function cleanPhoto(p: Pixels): Pixels {
   return { width: p.width, height: p.height, data: out };
 }
 
+/** How far from the paper's own gray level a pixel of it may be. */
+const PAPER_NEAR = 3;
+
 /**
- * A picture on light gray or tinted paper with the paper made white: its colors are taken over
- * the paper's own, the commonest light color in it. One already on white, one with no plain paper
+ * A picture on gray or tinted paper with the paper made white: its colors are taken over
+ * the paper's own, the commonest color in it. One already on white, one with no plain paper
  * (a photo) and one drawn in lines lighter than its paper are left as they are.
  */
 export function whitePaper(p: Pixels): Pixels {
   const n = p.width * p.height, d = p.data;
   const over = (i: number, c: number) => { const a = d[i * 4 + 3] / 255; return d[i * 4 + c] * a + 255 * (1 - a); };
-  const gray = new Uint8Array(n), many = new Uint32Array(256);
-  for (let i = 0; i < n; i++) { gray[i] = Math.round(0.299 * over(i, 0) + 0.587 * over(i, 1) + 0.114 * over(i, 2)); many[gray[i]]++; }
+  const gray = grayLevels(p), many = new Uint32Array(256);
+  for (let i = 0; i < n; i++) many[gray[i]]++;
   let paper = 255;
   for (let v = 254; v >= 0; v--) if (many[v] > many[paper]) paper = v;
-  if (paper > 253 || paper < 150) return p;
-  const NEAR = 3;
+  if (paper > 253 || paper < DARKEST_PAPER) return p;
   const rgb = [0, 0, 0];
   let on = 0, darker = 0, lighter = 0;
   for (let i = 0; i < n; i++) {
-    if (gray[i] < paper - NEAR) { if (gray[i] < paper * 0.8) darker++; continue; }
-    if (gray[i] > paper + NEAR) { lighter++; continue; }
+    if (gray[i] < paper - PAPER_NEAR) { if (gray[i] < paper * 0.8) darker++; continue; }
+    if (gray[i] > paper + PAPER_NEAR) { lighter++; continue; }
     on++;
     for (let c = 0; c < 3; c++) rgb[c] += over(i, c);
   }
@@ -219,6 +221,55 @@ export function whitePaper(p: Pixels): Pixels {
     out[i * 4 + 3] = 255;
   }
   return { width: p.width, height: p.height, data: out };
+}
+
+/** The darkest paper a picture is read on: darker than this, black lines don't stand out from it. */
+const DARKEST_PAPER = 100;
+
+/** How far a pixel of a flat fill may be from its mean, as a scan or a JPEG has it. */
+const FILL_NOISE = 5;
+
+/**
+ * The flat gray tones a picture is filled with (a gray page, a card behind a structure), by gray level: 1 for a tone that lies in solid
+ * squares of `side` pixels over at least 2% of the picture. `side` is more than any stroke is thick, so a structure drawn in gray is
+ * no tone. Light tones only: a dark panel holds light lines.
+ */
+export function paperTones(gray: Uint8Array, w: number, h: number, side: number): Uint8Array {
+  const tones = new Uint8Array(256);
+  const k = Math.max(8, Math.round(side) || 8);
+  const many = new Uint32Array(256);
+  // (squares half over each other, so that a fill not much wider than one holds one wherever it lies; each counts for its own quarter)
+  const step = k >> 1;
+  // bounded: step is at least 4, and w and h are a picture's size
+  for (let y = 0; y + k <= h; y += step) {
+    // bounded: step is at least 4
+    for (let x = 0; x + k <= w; x += step) {
+      let sum = 0;
+      for (let j = y; j < y + k; j++) for (let i = x; i < x + k; i++) sum += gray[j * w + i];
+      const g = Math.round(sum / (k * k));
+      if (g < DARKEST_PAPER || g > 253) continue;
+      let flat = true;
+      for (let j = y; flat && j < y + k; j++) for (let i = x; i < x + k; i++) if (Math.abs(gray[j * w + i] - g) > FILL_NOISE) { flat = false; break; }
+      if (flat) many[g] += step * step;
+    }
+  }
+  // (a tone and the levels one off it are the same fill, rounded)
+  const least = Math.max(step * step, 0.02 * w * h);
+  for (let g = DARKEST_PAPER; g < 254; g++) {
+    if (!many[g] || many[g - 1] + many[g] + many[g + 1] < least) continue;
+    for (let d = -FILL_NOISE - 1; d <= FILL_NOISE + 1; d++) tones[Math.min(255, g + d)] = 1;
+  }
+  return tones;
+}
+
+/** How dark each pixel is as a gray level (0 black, 255 white), over white where it is see-through. */
+export function grayLevels(p: Pixels): Uint8Array {
+  const n = p.width * p.height, d = p.data, gray = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = d[i * 4 + 3] / 255;
+    gray[i] = Math.round((0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]) * a + 255 * (1 - a));
+  }
+  return gray;
 }
 
 /** A picture no bigger than `most` pixels on its longer side (photos from phones are huge). */

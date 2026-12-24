@@ -180,14 +180,19 @@ describe('repeat brackets of two structures at one level of an energy diagram', 
     }
   }, 60_000);
 
-  it('are not doubled when a structure is deleted and drawn again with another level', async () => {
+  it('go with a structure that is deleted, when the other one is drawn again with another level', async () => {
+    // (it stays deleted, coordinators #2237: the other keeps its own brackets and count, none left behind or doubled)
     for (const tall of [6, 17]) for (const which of [0, 1]) {
       const { doc, id, again } = diagram(tall);
       doc.edit('Delete', () => { for (const x of doc.shapes.get(id)!.frame!.speciesAtoms![which]) doc.removeAtom(x); });
       for (let i = 0; i < 3; i++) {
         again();
-        expect(await formulas(doc, id)).toEqual(BOTH);
-        expect(held(doc)).toEqual(ONE_EACH);
+        const left = doc.shapes.get(id)!.energy!.paths[1 - which].points[1].drawn!, d = new Doc();
+        d.restoreContents(structuredClone(left));
+        expect((await structures(d))[0].formula).toBe(BOTH[1 - which]);
+        expect(doc.shapes.get(id)!.energy!.paths[which].points[1].drawn).toBeUndefined();
+        expect(held(doc)).toEqual([ONE_EACH[1 - which]]);
+        expect([...doc.shapes.values()].filter((s) => s.kind === 'bracket')).toHaveLength(2);
       }
     }
   });

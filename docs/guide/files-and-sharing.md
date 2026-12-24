@@ -161,7 +161,7 @@ While you work, each tab with unsaved changes is copied every 2 minutes (choose 
 With AutoSave on, a file that has been saved saves itself a few seconds after your last change (30 seconds unless you change it), and every two minutes or so during long stretches of work. Switch it on for every file in AutoSave and Recovery Options, or for the file showing with **File ▸ AutoSave** (a file never saved is saved first). It is off unless you switch it on.
 
 - AutoSave never writes CSV, TSV or SD files, which keep only one sheet's values (and an SD file, one column's structures).
-- If AutoSave can't write a file (a full disk, a network drive gone), a notice says so and AutoSave waits until you save it with Ctrl+S. Your changes are still in the tab and in the recovery copies.
+- If AutoSave can't write a file (a full disk, a network drive gone), a notice says so and AutoSave waits until you save it with Ctrl+S. Your changes are still in the tab and in the recovery copies. A save that takes more than two minutes goes on by itself while AutoSave saves your other files.
 - A file reopened from its recovery copy after a crash isn't AutoSaved until you save it yourself with Ctrl+S.
 - AutoSave is one switch for a file, whichever of its windows you use it in.
 - In a browser, AutoSave works in Chrome and Edge for files opened from or saved to your computer.

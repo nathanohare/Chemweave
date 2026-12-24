@@ -124,9 +124,9 @@ describe('an orbital on an atom', () => {
     expect(fresh.every((s) => s.grp === grp && s.pin?.ref[0] === a && s.orb?.kind === 'sp3' && s.orb.look === 'colour')).toBe(true);
     const back = readOrbital(fresh)!;
     expect(back.spec.angle).toBeCloseTo(60, 6);
-    // the lobes' points are on the atom
+    // the lobes' points are a bond's width off the atom
     const at = doc.atoms.get(a)!;
-    for (const s of fresh) { expect(tip(s).x).toBeCloseTo(at.x, 6); expect(tip(s).y).toBeCloseTo(at.y, 6); }
+    for (const s of fresh) expect(Math.hypot(tip(s).x - at.x, tip(s).y - at.y)).toBeCloseTo(doc.style.lineWidth, 6);
   });
 
   it('a p orbital becomes a single lobe and back again', () => {
@@ -170,7 +170,7 @@ describe('the single-lobe button', () => {
     expect(angleOfDir(openDirection([{ x: -0.87, y: 0.5 }, { x: 0.87, y: 0.5 }]))).toBeCloseTo(0, 4);
   });
 
-  it('puts a lobe on a clicked atom, its point on the atom, away from the bond, stuck to it', () => {
+  it('puts a lobe on a clicked atom, its point beside the atom, away from the bond, stuck to it', () => {
     const { doc, a } = ethane();
     const ed = editor(doc);
     ed.setTool('sym-lobe');
@@ -182,7 +182,7 @@ describe('the single-lobe button', () => {
     expect(s.rot).toBeCloseTo(270, 4);
     expect(s.pin?.ref[0]).toBe(a);
     const at = doc.atoms.get(a)!;
-    expect(tip(s).x).toBeCloseTo(at.x, 6);
+    expect(tip(s).x).toBeCloseTo(at.x - doc.style.lineWidth, 6);
     expect(tip(s).y).toBeCloseTo(at.y, 6);
     // a second lobe keeps clear of the first and of the bond
     (ed as unknown as { placeSymbol(k: string, h: unknown, p: unknown): void }).placeSymbol('Lobe', { kind: 'atom', id: a }, at);

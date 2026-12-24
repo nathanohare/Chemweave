@@ -14,6 +14,7 @@ import type { Arrow, Atom, Bond, Caption, Frame, MadeLabel, Pin, Shape, StereoLa
 import { takesAction } from '../model';
 import { chemDrawSafeText } from '../richtext';
 import { colorChannels } from '../render/css-color';
+import { pinAxes } from './orbital-tag';
 import { minOf } from './min-max';
 
 /** The tag's name. */
@@ -48,6 +49,7 @@ export function pinIn(v: unknown, ref: RefIn): Pin | undefined {
     ...(num(p.len) ? { len: p.len } : {}), ...(vec(p.dir) ? { dir: { x: p.dir.x, y: p.dir.y } } : {}),
     // (which way its atoms' frame ran when it was last put in place, so a turn of them about it is told from a turn by hand)
     ...(vec(p.turn) ? { turn: { x: p.turn.x, y: p.turn.y } } : {}),
+    ...pinAxes(p),
   };
 }
 

@@ -170,6 +170,8 @@ export const COMMAND_ICONS: Record<string, string> = {
   'ungroup-smart-scheme': svg('<rect x="2" y="8" width="6" height="8" stroke-dasharray="2 1.6"/><rect x="16" y="8" width="6" height="8" stroke-dasharray="2 1.6"/><path d="M10.5 12h3M11.2 10l-1.7 2 1.7 2M12.8 10l1.7 2-1.7 2"/>'),
   'arrange-scheme': svg('<rect x="2" y="4" width="5" height="5"/><rect x="17" y="4" width="5" height="5"/><rect x="2" y="15" width="5" height="5"/><rect x="17" y="15" width="5" height="5"/><path d="M8.5 6.5h6.5M13.5 5l1.5 1.5L13.5 8M8.5 17.5h6.5M13.5 16l1.5 1.5-1.5 1.5"/>'),
   'scheme-settings': svg('<path d="M3 6h18M3 18h18"/><circle cx="8" cy="6" r="2.2"' + filled() + '/><circle cx="16" cy="18" r="2.2"' + filled() + '/><path d="M6 12h10M14 10l2 2-2 2"/>'),
+  // two carbons of a π bond with their lobes, and an energy level under each other beside them
+  'pi-orbitals': svg('<ellipse cx="5.5" cy="7.5" rx="2.6" ry="4"' + filled() + '/><ellipse cx="5.5" cy="16.5" rx="2.6" ry="4"/><ellipse cx="12" cy="7.5" rx="2.6" ry="4"' + filled() + '/><ellipse cx="12" cy="16.5" rx="2.6" ry="4"/><path d="M5.5 12H12"/><path d="M17 6h5M17 18h5" stroke-width="2"/>'),
   'p-orbitals': svg('<path d="M7 12C4.5 9 4.5 3.5 7 3.5S9.5 9 7 12z"' + filled() + '/><path d="M7 12c-2.5 3-2.5 8.5 0 8.5S9.5 15 7 12z"/><path d="M17 12C14.5 9 14.5 3.5 17 3.5S19.5 9 17 12z"' + filled() + '/><path d="M17 12c-2.5 3-2.5 8.5 0 8.5s2.5-5.5 0-8.5z"/>'),
   'copy-torsion-data': svg('<rect x="8" y="8" width="12.5" height="13" rx="1"/><path d="M16 8V3.5H3.5V17H8"/><path d="M10 17c1.2-5 2.4-5 3.6 0s2.4 4 3.6 0" stroke-width="1.2"/>'),
   'unlink-newman': svg('<path d="M9.5 7.5L11 6a3.5 3.5 0 0 1 5 5l-1.5 1.5M14.5 16.5L13 18a3.5 3.5 0 0 1-5-5l1.5-1.5"/><path d="M3 3l3 3M21 21l-3-3M16.5 3v2.5M3 16.5h2.5"/>'),
