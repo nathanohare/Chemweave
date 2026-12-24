@@ -278,8 +278,13 @@ export function centered(n: number, at: (i: number) => number): { mean: number; 
   for (let i = 0; i < n; i++) d += off[i] = at(i) - first;
   const m = d / n;
   for (let i = 0; i < n; i++) off[i] -= m;
+  // (from -1E308 to 1E308, a difference is past the largest number where the mean isn't)
+  if (!off.every(Number.isFinite)) { let s = 0; for (let i = 0; i < n; i++) s += at(i); for (let i = 0; i < n; i++) off[i] = at(i) - s / n; return { mean: s / n, off }; }
   return { mean: first + m, off };
 }
+
+/** The sum of the squares of how far each number is from their mean. */
+export const devSq = (xs: number[]): number => centered(xs.length, (i) => xs[i]).off.reduce((s, d) => s + d * d, 0);
 
 /** The step between neighboring numbers of a size. */
 const ulp = (a: number): number => (a > 0 ? 2 ** (Math.floor(Math.log2(a)) - 52) : 0);
@@ -343,6 +348,8 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
     return distinctValues(xs.map((row) => row[j])) < 2;
   };
   for (let c = 0; c < k; c++) {
+    // (with x too large for its sums, no column can be told from another)
+    if (lost) break;
     if (!(A[c][c] > 0) || constantColumn(c) || Math.abs(M[c][c]) <= 1e-12 * A[c][c]) { dropped[c] = true; continue; }
     const piv = M[c][c];
     for (let j = 0; j < k; j++) { M[c][j] /= piv; inv[c][j] /= piv; }
@@ -368,7 +375,7 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
   }
   const ssreg = sstot - ssresid;
   const s2 = df > 0 ? ssresid / df : NaN;
-  const se = coef.map((_, a) => (dropped[a] ? 0 : Math.sqrt(s2 * inv[a][a])));
+  const se = coef.map((_, a) => (lost ? NaN : dropped[a] ? 0 : Math.sqrt(s2 * inv[a][a])));
   let seIntercept = NaN;
   if (constant) {
     // var(b) = s²(1/n + mx' (X'X)⁻¹ mx)

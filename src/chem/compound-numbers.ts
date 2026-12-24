@@ -290,9 +290,14 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
   const texts = new Map([...salts.keys()].map((it) => [it, textsOf(it).map((l) => plainText(doc.captions.get(l.caption!)!.runs).trim())]));
   // (a text kept as it is, though it reads as a number: the salt's other numbers go all the same)
   const keptText = new Map<Item, Item>();
+  const isKept = (l: Item) => !!opts.notNumbers?.has(l.caption!);
   for (const it of salts.keys()) {
-    const n = numberOf(doc, textsOf(it), opts, [...texts].flatMap(([x, ts]) => (x === it ? [] : ts)), salts.size);
-    if (n) (opts.notNumbers?.has(n.caption!) ? keptText : numbers).set(it, n);
+    const others = [...texts].flatMap(([x, ts]) => (x === it ? [] : ts));
+    const n = numberOf(doc, textsOf(it), opts, others, salts.size);
+    if (n && isKept(n)) keptText.set(it, n);
+    // (a yield kept as it is, 95, may stand over the structure's number, 3a; a salt's other numbers go, as below)
+    const own = n && isKept(n) ? salts.get(it)!.length > 1 ? undefined : numberOf(doc, textsOf(it).filter((l) => !isKept(l)), opts, others, salts.size) : n;
+    if (own) numbers.set(it, own);
   }
   // (ions numbered one by one before they were grouped: the salt keeps one of their numbers, the rest go)
   const more = new Map<Item, Item[]>();
@@ -300,7 +305,7 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     const one = numbers.get(it) ?? (opts.keep ? undefined : keptText.get(it));
     if (!one || ions.length < 2) continue;
     const others = [...texts].flatMap(([x, ts]) => (x === it ? [] : ts));
-    const rest = ions.map((x) => numberOf(doc, under.get(x) ?? [], opts, others, salts.size)).filter((l): l is Item => !!l && l !== one && !opts.notNumbers?.has(l.caption!));
+    const rest = ions.map((x) => numberOf(doc, (under.get(x) ?? []).filter((l) => !isKept(l)), opts, others, salts.size)).filter((l): l is Item => !!l && l !== one);
     if (rest.length) more.set(it, rest);
   }
   const out: NumberPlan['labels'] = [];
@@ -377,6 +382,23 @@ export function numberConflicts(doc: Doc, plan: NumberPlan, opts: Pick<NumberOpt
     for (const id of l.drop ?? []) look(id, l.salt ?? l.item.atoms, '');
   }
   return out;
+}
+
+/**
+ * Ask about every text that may not be a number (`ask`, as numberConflicts gives them: those to keep, null when canceled) until
+ * the plan with the answers changes none that wasn't asked about: a yield kept over a number, 95 over 3a, leaves 3a to ask about.
+ */
+export async function askedConflicts(conflicts: (notNumbers: Set<number>) => NumberConflict[], ask: (list: NumberConflict[]) => Promise<Set<number> | null>): Promise<Set<number> | null> {
+  const keep = new Set<number>(), asked = new Set<number>();
+  // bounded: each round asks about texts that no round before it did
+  for (;;) {
+    const list = conflicts(keep).filter((c) => !asked.has(c.caption));
+    if (!list.length) return keep;
+    const kept = await ask(list);
+    if (!kept) return null;
+    for (const c of list) asked.add(c.caption);
+    for (const id of kept) keep.add(id);
+  }
 }
 
 /** What parts the keys of a salt's ions in wholeKey. */

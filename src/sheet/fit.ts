@@ -35,6 +35,9 @@ export interface Fit {
   n: number;
 }
 
+/** Is it a fit whose value at x = 0 has to be more than 0 (a curve through e^…, or 1/y₀)? */
+export const fromAbove = (k: FitKind): boolean => k === 'exp' || k === 'order1' || k === 'order2';
+
 export const FIT_NAMES: Record<FitKind, string> = {
   linear: 'Linear', poly2: 'Polynomial (x²)', poly3: 'Polynomial (x³)', poly4: 'Polynomial (x⁴)', poly5: 'Polynomial (x⁵)', poly6: 'Polynomial (x⁶)', exp: 'Exponential', log: 'Logarithmic', power: 'Power',
   order1: 'First-Order Decay', order2: 'Second-Order Decay', arrhenius: 'Arrhenius (k Against T)', eyring: 'Eyring (k Against T)', hammett: 'Hammett (Against σ)',
@@ -171,7 +174,7 @@ export function fitPoints(kind: FitKind, xs: number[], ys: number[], intercept?:
     px.push(x); py.push(y);
   }
   // (a curve through e^… never reaches 0 or below: a file can ask for that value at x = 0, and no such curve has it)
-  if ((kind === 'exp' || kind === 'order1') && intercept !== undefined && !(intercept > 0)) return null;
+  if (fromAbove(kind) && intercept !== undefined && !(intercept > 0)) return null;
   if (isChemFit(kind)) return chemFit(kind, px, py, intercept, celsius);
   const degree = polyOrder(kind) || 1;
   if (px.length < degree + 1 - (intercept !== undefined && (kind === 'linear' || kind.startsWith('poly')) ? 1 : 0) || px.length < 2) return null;
@@ -221,8 +224,8 @@ function chemFit(kind: ChemFitKind, px: number[], py: number[], intercept: numbe
       return l ? { kind, coef: [Math.exp(l.c[0]), -l.c[1]], centred: l.centred, r2: l.r2, n: px.length } : null;
     }
     case 'order2': {
-      // 1/y = 1/y₀ + k·x
-      const l = line(px, py.map((y) => 1 / y));
+      // 1/y = 1/y₀ + k·x; a fixed y₀ fixes the intercept
+      const l = line(px, py.map((y) => 1 / y), intercept !== undefined ? 1 / intercept : undefined);
       return l && l.c[0] !== 0 ? { kind, coef: [1 / l.c[0], l.c[1]], r2: l.r2, n: px.length } : null;
     }
     case 'arrhenius': {

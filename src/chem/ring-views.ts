@@ -2262,36 +2262,6 @@ export function dropChairDepths(doc: Doc, chairs: readonly ShapedChairs[]): void
   }
 }
 
-/**
- * The handedness (drawnHand's sign) each stereocentre of these atoms has as the chemistry engine is shown it: by the
- * shape of its chair (flatStandIn's wedges), or by a wedge in the drawing. Centres nothing shows are left out.
- */
-function handsShown(doc: Doc, atoms: Set<number>): Map<number, number> {
-  const st = flatStandIn(doc, atoms), d = st ? laidOut(doc, atoms, st) : doc, out = new Map<number, number>();
-  for (const c of possibleStereocentres(d, atoms)) for (const bid of d.adj.get(c) ?? []) {
-    const b = d.bonds.get(bid)!, s = stereoSense(b);
-    if ((s !== 'up' && s !== 'down') || stereoAnchor(d, b) !== c) continue;
-    const hand = drawnHand(d, c, bid, s === 'up');
-    if (hand) { out.set(c, hand); break; }
-  }
-  return out;
-}
-
-/**
- * Take a structure's depths away (`flat`), unless a stereocentre would read as its mirror image, or as none, without
- * them: a chair rotated by more than about a quarter turn looks as its mirror image does (coordinators #1815). False:
- * it keeps them. Call inside an edit.
- */
-export function flatUnlessMirrored(doc: Doc, atoms: Iterable<number>, flat: () => void): boolean {
-  const ids = new Set(atoms), was = handsShown(doc, ids);
-  const depths = [...ids].map((id) => { const a = doc.atoms.get(id); return { id, depth: a?.depth, xyz: a?.xyz }; });
-  flat();
-  const now = handsShown(doc, ids);
-  if (![...was].some(([c, hand]) => now.get(c) !== hand)) return true;
-  for (const { id, depth, xyz } of depths) if (doc.atoms.has(id)) doc.updateAtom(id, { depth, xyz });
-  return false;
-}
-
 /** Turn atoms on the page (`turn`), their chairs staying the molecules they are read as (coordinators #1763). Call inside an edit. */
 export function keepChairs(doc: Doc, atoms: ReadonlySet<number>, turn: () => void): void {
   const chairs = shapedChairs(doc, atoms);
