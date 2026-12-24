@@ -297,7 +297,7 @@ function endPair(doc: Doc, e: PushEnd): [number, number] | null {
 }
 
 /** A bond drawn with a π bond beside its σ line: a double bond, or an aromatic one drawn with a dashed second line (not one drawn as a plain line, `plain`). */
-const drawnDouble = (b: Bond): boolean => (b.order === 2 || (b.order === 1.5 && !b.circle && !b.plain)) && (b.display ?? 'solid') === 'solid';
+const drawnDouble = (b: Bond): boolean => !b.sigma && (b.order === 2 || (b.order === 1.5 && !b.circle && !b.plain)) && (b.display ?? 'solid') === 'solid';
 
 /** Which side a double bond's second line is on when the renderer isn't there to say: as set, else inside its ring, else centred. */
 function sideOf(doc: Doc, b: Bond): number {
@@ -950,7 +950,8 @@ function shownMiddle(doc: Doc, m: Measure, id: number): Vec {
 function bondHalfWidth(doc: Doc, b: Bond): number {
   const gap = doubleBondGap({ ...doc.style, ...bondWidths(doc.style, b) });
   if (drawnDouble(b)) return gap / 2;
-  return b.order === 3 && (b.display ?? 'solid') === 'solid' ? gap : 0;
+  if (b.order === 3 && (b.display ?? 'solid') === 'solid') return b.sigma ? gap / 2 : gap;
+  return 0;
 }
 
 /** Whether another bond of an atom lies between its bond `bond` and the point `p`, the short way round the atom. */

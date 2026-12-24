@@ -54,7 +54,7 @@ import { siPreviewPrefs } from './mode-prefs';
 import { captionSrc, compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
 import { CUSTOM_TEXT_FILE, customShown, customTextJson, readCustomText, readCustomTextToChange } from '../si/custom-text';
 import { PREVIEW_FORMAT_FILE, paraLookOf, previewFormatsJson, readPreviewFormats, readPreviewFormatFileToChange, type FormatLook, type RunFormatLook } from '../si/preview-format';
-import { BULLET_LIBRARY, LIST_SCHEMES, indentPatch, listPatch, numberedListRange } from '../text/paragraphs';
+import { BULLET_LIBRARY, LIST_SCHEMES, indentPatch, listPatch, numberedListRange, wholeItems } from '../text/paragraphs';
 import type { ParaStyle } from '../model';
 import type * as rt from '../richtext';
 import { FontBox } from './font-box';
@@ -113,6 +113,9 @@ import { openTrash } from './si-trash';
 import { compoundsUnder } from '../si/trash';
 import { saveSnapshot } from '../si/snapshot';
 import { journalOf, type UndoStep } from '../si/journal';
+import type { LiveProject, Screen } from '../si/share/live';
+import type { Reviewed } from '../si/share/session';
+import type { SiReview } from './si-review';
 import { lookupName, PUBCHEM_PAGE, withoutRacemicCenters } from '../si/pubchem-name';
 import { PASTE_TYPE_LABELS, guessPastedType, hasFluorine, keptLine, pastedStem } from '../si/spectrum-paste';
 import { FIXED_COLUMNS, sectionPath, availableColumns, buildRows, chosenColumns, columnWidths, fieldLabel, filterOf, hiddenFixed, isCompact, isSplit, movedColumns, projectScope, sectionScope, setView, statusColors, storeStatusColors, summarize, summaryText, type DashboardFacts, type FixedColumn, type Row, type Scope } from '../si/dashboard';
@@ -248,6 +251,9 @@ interface Kept {
    */
   undone: Map<string, number>;
 }
+
+/** How long after the last key others' changes to a shared project still wait. */
+const TYPING_REST_MS = 1500;
 
 /** The most pages of one spectrum file the live preview draws. */
 const SPECTRA_PREVIEW_PAGES = 20;
@@ -625,6 +631,27 @@ const RIBBON = `
         <button data-si="show-resolved" aria-pressed="false" title="Also show resolved flags and comments in gray (click Reopen on a card to reopen it)">Show Resolved</button>
       </div>
     </div><div class="rb-label">Comments</div></div>
+    <div class="rb-group" data-si-shared hidden><div class="rb-row">
+      <button class="rb-big" data-si="review-pane" data-ic="review-pane" aria-pressed="true" title="Reviewing Pane: every conflict and every change others made in this shared project, with who made it, when, and what it was before"><span class="rb-icon">☰</span>Reviewing Pane</button>
+      <div class="rb-col">
+        <label class="rb-field" title="How others’ changes show on the page: All Markup (who changed it, and to what), Simple Markup (a bar beside each changed field), No Markup">Display <select data-si-review="display" aria-label="Display for Review">
+          <option value="all">All Markup</option><option value="simple">Simple Markup</option><option value="none">No Markup</option>
+        </select></label>
+        <label class="rb-field" title="Whose changes are listed, and accepted or rejected with Accept All Shown and Reject All Shown">Show <select data-si-review="who" aria-label="Reviewers"><option value="">All Reviewers</option></select></label>
+      </div>
+    </div><div class="rb-label">Tracking</div></div>
+    <div class="rb-group" data-si-shared hidden><div class="rb-row">
+      <button class="rb-big" data-si="review-accept" title="Accept, and go to the next: use the other person’s version of a conflict, or mark a change as seen"><span class="rb-icon">✓</span>Accept</button>
+      <button class="rb-big" data-si="review-reject" title="Reject, and go to the next: keep your version of a conflict, or put back what was there before a change"><span class="rb-icon">✗</span>Reject</button>
+      <div class="rb-col">
+        <button data-si="review-accept-all" title="Accept every conflict and change listed for the reviewers chosen in Show">Accept All Shown</button>
+        <button data-si="review-reject-all" title="Reject every conflict and change listed for the reviewers chosen in Show">Reject All Shown</button>
+      </div>
+      <div class="rb-col">
+        <button data-si="review-prev" title="Go to the conflict or change before this one">◀ Previous</button>
+        <button data-si="review-next" title="Go to the next conflict or change">Next ▶</button>
+      </div>
+    </div><div class="rb-label">Changes</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="warnings" data-ic="check-structure" title="Every automatic warning in the project (HRMS, NMR, yields, spectra, IDs), by compound: dismiss or restore them"><span class="rb-icon">⚠</span>Warnings</button>
       <button class="rb-big" data-si="manuscript-check" data-ic="si-check" title="Manuscript Check: compare the manuscript (Word or PDF) with the SI: compounds missing from either, and yields, ee and dr that differ"><span class="rb-icon">⇄</span>Manuscript Check</button>
@@ -972,6 +999,7 @@ export class SiMode {
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { const w = this.page.clientWidth; if (w) this.page.classList.toggle('si-narrow', w < 560); }).observe(this.page);
     this.live = this.livePane();
     this.wirePageScroll();
+    this.watchTyping();
     let collapsed = false;
     try { collapsed = localStorage.getItem('si.pageCollapsed') === 'on'; } catch { /* (shown) */ }
     this.setPageCollapsed(collapsed, false);
@@ -1665,7 +1693,7 @@ export class SiMode {
       pictureOf: (m) => this.host.pictureOf(m),
       // (display only, so the quick drawing: drawingFiles is a Promise when a cropped picture is in it)
       drawingSvg: (c) => { if (this.host.drawingSvgNow) return this.host.drawingSvgNow(c); const f = this.host.drawingFiles(c); return f && !(f instanceof Promise) ? f.svg : null; },
-      editStructure: (c, t, done) => this.host.editStructure(c, t, done),
+      editStructure: (c, t, done) => this.draw(c, t, done),
       readClipboard: () => this.host.readClipboard(),
       idOf: (c) => this.idOf(c),
       chosen: (x) => { if (x === this.schemePage) this.schemeShown(x); },
@@ -2002,6 +2030,8 @@ export class SiMode {
     // (what it toggles or steps from is read from the text shown: the last change shown first)
     if (!(await pv.ready())) return;
     const INDENT = 36;
+    /** The paragraphs selected with the whole of the list items they are in, their Shift+Enter lines too (as Document mode's Bullets). */
+    const items = (): [number, number] => wholeItems(pv.allParas(), pv.selectedParaRange() ?? [0, 0]);
     /** A list taken off: its bullet and number format too, so they don't come back with the next list. */
     const listOff = (patch: Partial<ParaStyle>): Partial<ParaStyle> => ('list' in patch && !patch.list ? { ...patch, bullet: undefined, scheme: undefined } : patch);
     switch (cmd) {
@@ -2011,13 +2041,16 @@ export class SiMode {
       // (a height in points taken off too, as Document mode's Line Spacing does; Single kept as 1, over the journal style's)
       case 'line': { const n = Number(value); if (n > 0) await pv.paraFormat({ line: n, linePt: '', lineRule: '' }, 'Line Spacing'); break; }
       case 'page-break': await pv.paraFormat({ pageBreak: !pv.paraValue('pageBreak') }, 'Page Break', { one: true }); break;
-      case 'bullets': case 'numbering': await pv.paraFormat(paraLookOf(listOff(listPatch(pv.selectedParas(), cmd === 'bullets' ? 'bullet' : 'number'))), cmd === 'bullets' ? 'Bullets' : 'Numbering'); break;
-      case 'bulletlib': if (value) await pv.paraFormat({ list: 'bullet', bullet: value === 'default' ? '' : BULLET_LIBRARY[Number(value)] ?? '' }, 'Bullets'); break;
+      case 'bullets': case 'numbering': {
+        const range = items(), of = pv.allParas().slice(range[0], range[1] + 1);
+        await pv.paraFormat(paraLookOf(listOff(listPatch(of, cmd === 'bullets' ? 'bullet' : 'number'))), cmd === 'bullets' ? 'Bullets' : 'Numbering', { range });
+        break;
+      }
+      case 'bulletlib': if (value) await pv.paraFormat({ list: 'bullet', bullet: value === 'default' ? '' : BULLET_LIBRARY[Number(value)] ?? '' }, 'Bullets', { range: items() }); break;
       case 'multilevel': {
         if (!value) break;
         // (a number format is for the whole list, as in Document mode: the numbered items next to those selected take it too)
-        const sel = pv.selectedParaRange();
-        if (!sel) break;
+        const sel = items();
         await pv.paraFormat({ list: 'number', scheme: LIST_SCHEMES.find((x) => x.id === value)?.id ?? '' }, 'Multilevel List', { range: numberedListRange(pv.allParas(), sel[0], sel[1]) });
         break;
       }
@@ -2325,6 +2358,7 @@ export class SiMode {
    */
   commitAll(preview = true): Promise<void> {
     const p = this.project;
+    if (preview) this.isTyped = false;
     for (const f of this.flushers) f();
     // (what was typed in the live preview: written in the queue by itself, after what is on its way, and waited for)
     const typed = preview ? this.preview?.flush() : undefined;
@@ -2387,7 +2421,71 @@ export class SiMode {
     if (key !== this.shownKey) { const changed = this.shownKey === ''; this.shownKey = key; this.renderPage(); this.liveSoon(150, changed); } else { this.relabel(); this.liveSoon(); }
     this.paintWarnings();
     this.status();
+    this.paintReview();
     this.projectChecksSoon(p);
+  }
+
+  /** The Review tab's parts, made once a shared project is open (si-review.ts). */
+  private review: SiReview | null = null;
+  /** A project others change too is open, or (null) isn't shared any more: `run` runs what changes its files, with others' changes let in. */
+  async showShared(p: SiProject, live: LiveProject | null, run?: (f: () => Promise<Reviewed>) => Promise<Reviewed>): Promise<void> {
+    if (this.sharedAs.get(p) !== live && this.sharedAs.has(p)) journalOf(p.folder)?.forgetActs();
+    this.sharedAs.set(p, live);
+    if (live && !this.review) {
+      const { SiReview } = await import('./si-review');
+      this.review ??= new SiReview({
+        idOf: (at, id) => (at === this.project && this.report ? this.report : at.idReport()).ids.get(id) || null,
+        orderOf: (at, owner) => this.placesOf(at).get(owner) ?? -1,
+        namesOf: (at) => { const r = at === this.project && this.report ? this.report : at.idReport(); return [...this.placesOf(at).keys()].map((id) => `${id} ${r.ids.get(id) ?? ''}`).join('\n'); },
+        go: (owner, what) => this.goToOwner(owner, what),
+        pictureOf: (mol) => this.host.pictureOf(mol),
+        flash: (text, ms) => this.host.flash(text, ms),
+        run: async (at, f) => {
+          const go = this.runs.get(at);
+          if (!go) throw new Error('this project is not shared any more');
+          this.isActing = true;
+          try { await this.saved(at); return await go(f); } finally { this.isActing = false; }
+        },
+        // (after what is on its way: a step that is open is ended first)
+        did: (at, label, act) => void this.queued(at, async () => journalOf(at.folder)?.did(label, act)).catch((e: unknown) => console.error('That can’t be undone', e)),
+        changed: () => { if (this.project) { this.renderTree(); this.paintReview(); this.status(); this.host.changed(); } },
+      }, this.pane, this.ribbon);
+    }
+    // (it was shared as something else, or no more, by the time the Review tab was read)
+    if (this.sharedAs.get(p) !== live) return;
+    if (live && run) this.runs.set(p, run); else this.runs.delete(p);
+    this.review?.share(p, live);
+    this.reviewNow(p);
+  }
+  private readonly sharedAs = new WeakMap<SiProject, LiveProject | null>();
+  private readonly runs = new WeakMap<SiProject, (f: () => Promise<Reviewed>) => Promise<Reviewed>>();
+  /** A decision about others' changes is being made: what it changes goes in though an Undo is under way. */
+  private isActing = false;
+  /** Something may have come that changed no file here (a conflict, someone's decision): the tree, the Review tab and the status bar. */
+  reviewNow(p: SiProject): void { if (this.review && this.project === p) { this.renderTree(); this.paintReview(); this.status(); } }
+  private paintReview(): void {
+    const { pick } = this;
+    this.review?.paint(this.project, this.page, pick.kind === 'project' || pick.kind === 'references' ? '' : 'id' in pick ? pick.id : '-');
+  }
+  /** Where each page of a project comes, by what it is of. */
+  private placesOf(p: SiProject): ReadonlyMap<string, number> {
+    if (this.places?.p === p && this.places.revision === p.revision) return this.places.at;
+    const at = new Map<string, number>([['', 0]]), add = (id: string): void => { if (!at.has(id)) at.set(id, at.size); };
+    const walk = (l: readonly SiSection[]): void => { for (const s of l) { add(s.id); for (const it of s.items) { add(it.id); if (it.kind === 'scheme') for (const c of it.children) add(c.id); } walk(s.children); } };
+    walk(p.top);
+    for (const s of p.sections) add(s.id);
+    for (const c of p.compounds) add(c.id);
+    this.places = { p, revision: p.revision, at };
+    return at;
+  }
+  private places: { p: SiProject; revision: number; at: ReadonlyMap<string, number> } | null = null;
+  /** The page of a compound, a section or a scheme ('' for the project's own, where `what` can be its references). */
+  private goToOwner(owner: string, what: string): void {
+    const p = this.project;
+    if (!p) return;
+    const to: Pick = !owner ? { kind: what === 'References' ? 'references' : 'project' } : owner.startsWith('c-') ? { kind: 'compound', id: owner } : owner.startsWith('k-') ? { kind: 'scheme', id: owner } : { kind: 'section', id: owner };
+    // (its spectra page is of the same compound)
+    if (JSON.stringify(to) !== JSON.stringify(this.pick) && !('id' in to && this.pick.kind === 'spectra' && this.pick.id === to.id)) this.go(to);
   }
 
   /**
@@ -2818,7 +2916,8 @@ export class SiMode {
       const done = cs.filter((c) => { const k = p.completion(c); return k.filled === k.total; }).length;
       lead = `${s.name}: ${done} of ${cs.length} compound${cs.length === 1 ? '' : 's'} complete`;
     }
-    const bits = [lead, `${flags} flag${flags === 1 ? '' : 's'}`, `${warns} warning${warns === 1 ? '' : 's'}`, ...(p.readOnly ? ['Open read-only'] : [])];
+    const review = this.review?.counts(p)?.all;
+    const bits = [lead, ...(review?.[0] ? [`${review[0]} conflict${review[0] === 1 ? '' : 's'} to review`] : []), ...(review?.[1] ? [`${review[1]} new update${review[1] === 1 ? '' : 's'}`] : []), `${flags} flag${flags === 1 ? '' : 's'}`, `${warns} warning${warns === 1 ? '' : 's'}`, ...(p.readOnly ? ['Open read-only'] : [])];
     this.host.hint(bits.join(' · '));
   }
 
@@ -2858,7 +2957,7 @@ export class SiMode {
     const pick = this.pick;
     const pickKey = JSON.stringify(pick);
     // what each row shows (the rows are only made again when one of them changed)
-    interface RowSpec { depth: number; icon: string; text: string; sel: Pick; title?: string; cls?: string; cid?: string }
+    interface RowSpec { depth: number; icon: string; text: string; sel: Pick; title?: string; cls?: string; cid?: string; /** Conflicts and new updates on its page (shared projects). */ news?: [number, number] }
     const specs: RowSpec[] = [];
     const row = (depth: number, icon: string, text: string, sel: Pick, more: Partial<RowSpec> = {}): void => { specs.push({ depth, icon, text, sel, ...more }); };
     row(0, svg('si', 16), p.title, { kind: 'project' }, { cls: 'si-root' });
@@ -2926,6 +3025,13 @@ export class SiMode {
       shown.push({ ...x, tw: i === 0 ? '' : kids[i] ? (closed ? 'shut' : 'open') : 'leaf' });
     }
 
+    const news = this.review?.counts(p);
+    if (news) {
+      // (what a folded row hides is counted on it)
+      const seen = new Set<string>(), of = (x: RowSpec): [number, number] => { const o = x.sel.kind === 'project' ? '' : ['section', 'scheme', 'compound'].includes(x.sel.kind) && 'id' in x.sel ? x.sel.id : null; if (o === null || seen.has(o)) return [0, 0]; seen.add(o); return news.of(o); };
+      let at = -1;
+      for (const x of specs) { if (shown[at + 1] && shown[at + 1].sel === x.sel) { at++; shown[at].news = [0, 0]; } const n = of(x), t = shown[at].news!; t[0] += n[0]; t[1] += n[1]; }
+    }
     const mark = (r: HTMLElement): void => {
       const on = r.dataset.sel === pickKey;
       r.classList.toggle('on', on);
@@ -2959,6 +3065,9 @@ export class SiMode {
       const t = el('span', 'si-row-text');
       if (x.cid !== undefined) t.append(el('b', 'si-cid', x.cid), document.createTextNode(' ' + x.text)); else t.textContent = x.text;
       r.append(t);
+      const [n, m] = x.news ?? [0, 0];
+      if (n) { const d = el('span', 'si-news conflict', String(n)); d.title = `${n} conflict${n === 1 ? '' : 's'} to review`; r.append(d); }
+      if (m) { const d = el('span', 'si-news', String(m)); d.title = `${m} new update${m === 1 ? '' : 's'} from others`; r.append(d); }
       if (x.title) r.title = x.title;
       if (x.cls) r.classList.add(x.cls);
       r.dataset.sel = JSON.stringify(x.sel);
@@ -3594,7 +3703,7 @@ export class SiMode {
       label: this.label,
       mentionable: this.mentionable,
       pickFiles: (l, x) => this.host.pickFiles(l, x),
-      editStructure: (c, title, done, style) => this.host.editStructure(c, title, done, style),
+      editStructure: (c, title, done, style) => this.draw(c, title, done, style),
       drawingFiles: (d, style) => this.host.drawingFiles(d, style),
       contentsOfCdxml: (x) => this.host.contentsOfCdxml(x),
       readClipboard: (e) => this.host.readClipboard(e),
@@ -6780,6 +6889,140 @@ export class SiMode {
     p.stopSaving(`A change failed, and Chemweave could not read the project again from its files (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what was saved. So that it isn't saved over them, it is read-only here now. To keep a copy, use File ▸ Save As; to go on editing, close it and open it again.`);
   }
 
+  /** Something typed since it was last all saved (commitAll), when that was, and whether a character is being composed. */
+  /** Structures of the project being drawn in the editor: they go into a page that others' changes would replace. */
+  private drawings = 0;
+  private draw(contents: Parameters<SiModeHost['editStructure']>[0], title: string, done: Parameters<SiModeHost['editStructure']>[2], style?: Parameters<SiModeHost['editStructure']>[3]): void {
+    this.drawings++;
+    let isOver = false;
+    const over = (): void => { if (!isOver) { isOver = true; this.drawings--; } };
+    try { this.host.editStructure(contents, title, (got) => { over(); done(got); }, style); } catch (e) { over(); throw e; }
+  }
+  /** Others' changes are being put in the project shown, or in another tab's. */
+  isTakingIn = false;
+  private isTyped = false;
+  private typedAt = 0;
+  private composing = false;
+  private watchTyping(): void {
+    // (a comment being written in the Reviewing Pane is nothing of the project yet)
+    const isOwn = (e: Event): boolean => e.target instanceof Element && !!e.target.closest('.si-review');
+    this.pane.addEventListener('input', (e) => { if (isOwn(e)) return; this.isTyped = true; this.typedAt = Date.now(); }, true);
+    this.pane.addEventListener('compositionstart', (e) => { if (!isOwn(e)) this.composing = true; }, true);
+    this.pane.addEventListener('compositionend', () => { this.composing = false; }, true);
+  }
+
+  /**
+   * Save what was typed in a project once the typing has stopped, so that what is not a change
+   * (typed and taken back, or typed in a search box) doesn't hold up others' changes for ever.
+   * `isAuto`: AutoSave is on; without it, a plain box being typed in waits until it is left.
+   * True when it did: the next look goes on from there.
+   */
+  settleTyping(p: SiProject, isAuto: boolean): boolean {
+    if (this.project !== p || !this.isTyped || this.composing || Date.now() - this.typedAt < TYPING_REST_MS) return false;
+    const at = document.activeElement;
+    if (!isAuto && at instanceof HTMLElement && this.pane.contains(at) && at.matches('input:not([type="search"]), textarea')) return false;
+    void this.commitAll();
+    return true;
+  }
+
+  /**
+   * What a shared project needs of the page (src/si/share/live.ts). `isAsked`: the person asked
+   * for it (Ctrl+S), so what was typed is saved already and only what is typed since holds it up;
+   * by itself, others' changes wait until the typing stops, a table or figure is left and no
+   * window is open that has a page of the project in hand.
+   */
+  screenOf(p: SiProject, isAsked: () => boolean): Screen {
+    return {
+      isBusy: () => {
+        if (this.project !== p) return false;
+        if (this.isTyped || this.composing || (this.undos > 0 && !this.isActing) || this.drawings > 0) return true;
+        if (isAsked()) return false;
+        const at = document.activeElement;
+        return Date.now() - this.typedAt < TYPING_REST_MS || !!document.querySelector('dialog[open]') || [...this.tables, ...this.figures].some((t) => t.el.contains(at) && this.typingWhy() !== null);
+      },
+      put: (put) => this.takeIn(p, put),
+    };
+  }
+
+  /** `put` writes others' changes into the project's files, in its queue; when it did, the project is read again and what shows is drawn again, with what has the keys kept. */
+  async takeIn(p: SiProject, put: () => Promise<boolean>): Promise<void> {
+    await this.queued(p, async () => {
+      const hold = this.project === p ? this.holdPlace() : null;
+      let isIn = false;
+      try {
+        try {
+          await p.takeIn(async () => (isIn = await put()));
+        } catch (e) {
+          if (!isIn) throw e;
+          p.stopSaving(`Others’ changes were put in, but Chemweave could not read the project again from its files (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what is saved. So that it isn't saved over them, it is read-only here now. To keep a copy, use File ▸ Save As; to go on editing, close it and open it again.`);
+        }
+        if (!isIn) return;
+        this.isTakingIn = true;
+        try { journalOf(p.folder)?.changedUnder(); } finally { this.isTakingIn = false; }
+        this.forgetStructure(undefined, p);
+        this.kept(p).stale = true;
+        if (this.project !== p) return;
+        this.shownKey = '';
+        try { this.refresh(); } catch (e) { console.error('SI page could not be drawn', e); }
+        void this.loadDictionary(true);
+        this.host.changed();
+      } finally {
+        await hold?.(isIn);
+      }
+    });
+  }
+
+  /**
+   * Keeps what is typed while the page is about to be drawn again, and gives back what puts the
+   * keys, the selection and the scrolled place where they were, then types it. (renderPage keeps
+   * a plain box's own.)
+   */
+  private holdPlace(): (isDrawn: boolean) => Promise<void> {
+    const top = this.page.scrollTop, typed: (() => void)[] = [], p = this.project;
+    const rich = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>('.si-rich') : null;
+    const boxes = (): [string, HTMLElement][] => {
+      const seen = new Map<string, number>();
+      return [...this.page.querySelectorAll<HTMLElement>('.si-rich')].map((e) => {
+        const base = `${e.closest<HTMLElement>('[data-key]')?.dataset.key ?? ''}|${e.getAttribute('aria-label') ?? ''}|${e.className}`, n = seen.get(base) ?? 0;
+        seen.set(base, n + 1);
+        return [`${base}#${n}`, e];
+      });
+    };
+    const key = rich && this.page.contains(rich) ? boxes().find(([, e]) => e === rich)?.[0] : undefined, at = key !== undefined ? selectionIn(rich!) : null;
+    const hold = (e: InputEvent): void => {
+      if (!e.cancelable) return;
+      const again = typedAgain(e);
+      if (again) { e.preventDefault(); typed.push(again); }
+    };
+    this.pane.addEventListener('beforeinput', hold, true);
+    return async (isDrawn) => {
+      try {
+        // (another tab shows by now: its page stays as it is)
+        if (!isDrawn || this.project !== p) return;
+        this.page.scrollTop = top;
+        if (key === undefined) return;
+        // (a table's boxes come once its file is read: a moment, not for ever)
+        let back: HTMLElement | undefined;
+        for (let i = 0; i < 40 && !(back = boxes().find(([k]) => k === key)?.[1]); i++) await new Promise((r) => setTimeout(r, 25));
+        if (!back) return;
+        // (its text may still be being read: a moment, not for ever)
+        for (let i = 0; i < 40 && back.isConnected && back.getAttribute('aria-busy'); i++) await new Promise((r) => setTimeout(r, 25));
+        if (this.project !== p) return;
+        this.page.scrollTop = top;
+        // (the person went on to something else meanwhile)
+        const now = document.activeElement;
+        if (!back.isConnected || (now && now !== document.body && now !== rich)) return;
+        back.focus({ preventScroll: true });
+        if (at) selectIn(back, at);
+      } finally {
+        this.pane.removeEventListener('beforeinput', hold, true);
+        const at = document.activeElement, isBox = at instanceof HTMLElement && this.pane.contains(at) && (at.isContentEditable || at.matches('input, textarea'));
+        if (isBox && this.project === p) for (const f of typed) f();
+        else if (typed.length) this.host.flash('Someone else’s changes came in just as you typed, and the box is gone, so the last keys were not put in. Type them again.', 7000);
+      }
+    };
+  }
+
   /** `f` in a project's queue: after the changes on their way, before any made later. */
   private queued<T>(p: SiProject, f: () => Promise<T>): Promise<T> {
     const k = this.kept(p);
@@ -7428,7 +7671,9 @@ export class SiMode {
   private static NO_STEP = new Set(['import-si', 'trash', 'reload', 'snapshot', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'spelling', 'live-preview', 'save-snapshot-docx',
     'paste', 'cut', 'copy', 'find', 'replace', 'go-to', 'select-all', 'cover-page', 'toc', 'manage-references', 'bibliography', 'page-setup', 'header', 'footer', 'page-number',
     'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary', 'manuscript-check', 'view-multiple', 'show-marks', 'nav-pane', 'page-collapse', 'view-ruler',
-    'new-comment', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved']);
+    'new-comment', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved',
+    // (each decision is a step of its own: si-review.ts)
+    'review-pane', 'review-accept', 'review-reject', 'review-accept-all', 'review-reject-all', 'review-prev', 'review-next']);
 
   /** A ribbon command, as one step of Undo (named as on its button). */
   async run(cmd: string): Promise<void> {
@@ -7489,6 +7734,14 @@ export class SiMode {
     await this.preview?.flush();
     await this.commitAll();
     if (this.project !== p) return;
+    if (j.isAct(redo)) {
+      let did: string | null = null;
+      try { did = await j.actAgain(redo); } catch (e) { this.host.flash(e instanceof Error ? e.message : String(e), 9000); }
+      this.host.changed();
+      if (this.project === p) this.refresh();
+      if (did !== null) this.host.flash(`${redo ? 'Redid' : 'Undid'} ${did}.`, 2500);
+      return;
+    }
     let label: string | null = null;
     try {
       // (in the project's queue, with the folder read again: no change runs between the files put back and the page drawn from them;
@@ -7524,7 +7777,7 @@ export class SiMode {
   }
 
   /** Commands that change nothing in the project, so they work when it is open read-only (looking, finding, copying, compiling). */
-  private static READ_ONLY_OK = new Set(['reload', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved',
+  private static READ_ONLY_OK = new Set(['reload', 'project-settings', 'warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved', 'review-pane', 'review-prev', 'review-next',
     'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse',
     // (only take the person to a page or to the project's settings, which show read-only)
     'cover-page', 'toc', 'manage-references', 'bibliography', 'manuscript-check', 'page-setup', 'header', 'footer', 'page-number', 'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary']);
@@ -7787,6 +8040,9 @@ export class SiMode {
         this.commentState();
         return;
       }
+      case 'review-pane': case 'review-accept': case 'review-reject': case 'review-accept-all': case 'review-reject-all': case 'review-prev': case 'review-next':
+        await this.review?.command(cmd);
+        return;
       case 'show-resolved':
         SiMode.showResolved = !SiMode.showResolved;
         this.commentState();
@@ -8068,7 +8324,7 @@ export class SiMode {
     const rev = p.revision;
     void p.readStructure(c).then((mol) => {
       const contents = mol ? this.host.contentsOf(mol) : null;
-      this.host.editStructure(contents, `${this.idOf(c)} ${compoundName(c) || 'Structure'}`.trim(), (got) => {
+      this.draw(contents, `${this.idOf(c)} ${compoundName(c) || 'Structure'}`.trim(), (got) => {
         if (!got || !this.sameCompound(p, c, rev, 'structure')) return;
         if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
         const m = this.host.molfileOf(got);
@@ -8441,6 +8697,18 @@ export function guessSpectrum(name: string): string {
   const seen = nucleiInFileName(name)[0];
   if (seen) return (SPECTRUM_TYPES as readonly string[]).includes(seen) ? seen : 'Other NMR';
   return '1H';
+}
+
+/** What a box is about to do (typing, a paste, a word deleted, Bold), to be done a moment later where the caret then is; null for what is let through (Undo, which is the project's). */
+function typedAgain(e: InputEvent): (() => void) | null {
+  const run = (command: string, text?: string) => () => { document.execCommand(command, false, text); };
+  const simple = ({ insertParagraph: 'insertParagraph', insertLineBreak: 'insertLineBreak', deleteContentBackward: 'delete', deleteContentForward: 'forwardDelete', deleteByCut: 'delete', deleteContent: 'delete', formatBold: 'bold', formatItalic: 'italic', formatUnderline: 'underline', formatSubscript: 'subscript', formatSuperscript: 'superscript' } as Record<string, string>)[e.inputType];
+  if (simple) return run(simple);
+  const way = /^delete(Word|SoftLine|HardLine)(Backward|Forward)$/.exec(e.inputType);
+  if (way) return () => { getSelection()?.modify('extend', way[2].toLowerCase(), way[1] === 'Word' ? 'word' : 'lineboundary'); document.execCommand('delete'); };
+  if (!e.inputType.startsWith('insert') || e.inputType === 'insertCompositionText') return null;
+  const html = e.dataTransfer?.getData('text/html') ?? '', text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
+  return html && (e.target as HTMLElement).isContentEditable ? run('insertHTML', html) : text ? run('insertText', text) : null;
 }
 
 /**

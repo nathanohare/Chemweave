@@ -194,6 +194,8 @@ const boxOf = (ps: { x: number; y: number }[]) => ({
 
 /** A figure's drawn items turned and flipped about its middle, as `turnAbout` turns a canvas. */
 export function turnItems(items: Item[], o: { x: number; y: number; w: number; h: number }, turn: { rot: number; flipH: boolean; flipV: boolean }): Item[] {
+  // (flipped both ways: turned half round, its words too)
+  if (turn.flipH && turn.flipV) turn = { rot: turn.rot + 180, flipH: false, flipV: false };
   const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
   const a = (turn.rot * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
   const sx = turn.flipH ? -1 : 1, sy = turn.flipV ? -1 : 1;

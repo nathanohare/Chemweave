@@ -28,7 +28,7 @@ import { readMark } from '../chem/label-marks';
 import { labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from '../chem/label-own-marks';
 import { laterJoinValence, metalEnds } from '../chem/later-joins';
 import { layoutText, SINGLE } from '../text/layout';
-import { asDrawn, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem/hybrid';
+import { asHybrid, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem/hybrid';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { captionSpecies, ionOfOne, loneIonAsFiled, readSpecies } from '../chem/species';
@@ -47,7 +47,8 @@ import { pageExtent, pageCount, pageTag } from '../page-grid';
 import { isInk } from '../design/ink';
 import { geoDef, isCompoundPathId, isPathId, shapeOutline, isPenId, moveSteps, outlineParts, shapeTextArea, turnSteps, type GeoStep } from '../design/geo';
 import { FADE, tint } from '../colours';
-import { fillInk, mix, ringShadowGroups, ringShadowSize, shadowLook } from '../render/fills';
+import { SHEET_EDGES } from '../chem/pi-surface';
+import { fillInk, fillShade, mix, shadeAt, ringShadowGroups, ringShadowSize, shadowLook } from '../render/fills';
 import { shapeShadow } from '../render/highlight-fx';
 import { parseColor } from '../render/vector';
 import { layoutTable, cellAlign, isCovered, spanOf, partAt, NOTE_SCALE } from '../table';
@@ -2335,7 +2336,7 @@ class CdxmlWriter {
 
   private patchBond(e: Element, kept: Bond, was?: Bond | null): void {
     // (a hybrid's bond goes out as it is drawn, its own order in our tag)
-    const b = asDrawn(kept), o = was && asDrawn(was);
+    const b = asHybrid(kept), o = was && asHybrid(was);
     const fileB = e.getAttribute('B');
     e.setAttribute('B', this.nodeId(b.a1));
     e.setAttribute('E', this.nodeId(b.a2));
@@ -2647,7 +2648,7 @@ class CdxmlWriter {
     const v: Record<string, unknown> = {};
     for (const end of ['tail', 'head'] as const) {
       const p = r.pin[end];
-      if (p) v[end] = { on: p.on, ref: p.ref.map((id) => this.nodeId(id)), at: [Math.round(p.at.x * 1e4) / 1e4, Math.round(p.at.y * 1e4) / 1e4], hand: p.hand, ...(p.len ? { len: Math.round(p.len * 1e4) / 1e4 } : {}), ...(p.dir ? { dir: [Math.round(p.dir.x * 1e4) / 1e4, Math.round(p.dir.y * 1e4) / 1e4] } : {}), ...(p.turn ? { turn: [Math.round(p.turn.x * 1e6) / 1e6, Math.round(p.turn.y * 1e6) / 1e6] } : {}) };
+      if (p) v[end] = { on: p.on, ref: p.ref.map((id) => this.nodeId(id)), at: [Math.round(p.at.x * 1e4) / 1e4, Math.round(p.at.y * 1e4) / 1e4], hand: p.hand, ...(p.len ? { len: Math.round(p.len * 1e4) / 1e4 } : {}), ...(p.dir ? { dir: [Math.round(p.dir.x * 1e4) / 1e4, Math.round(p.dir.y * 1e4) / 1e4] } : {}), ...(p.turn ? { turn: [Math.round(p.turn.x * 1e6) / 1e6, Math.round(p.turn.y * 1e6) / 1e6] } : {}), ...(p.dir3 ? { dir3: p.dir3 } : {}), ...(p.right3 ? { right3: p.right3 } : {}) };
     }
     return JSON.stringify(v);
   }
@@ -3034,7 +3035,9 @@ class CdxmlWriter {
     if (s.filled) {
       const fc = fillInk(s);
       // (ChemDraw has no see-through colors: highlighter ink is as it looks on white)
-      const ink = s.fill === 'faded' ? tint(fc, FADE) : isInk(s) && s.transparency ? mix(fc, '#ffffff', Math.min(1, s.transparency)) : fc;
+      // (nor any that shade as a lobe's: it is the color it has about halfway; the light on a π surface is paler and paler tints)
+      const shade = fillShade(s), lobe = !!shade?.light, light = s.orb?.pi?.sheet === undefined ? 0 : s.orb.pi.sheet % SHEET_EDGES;
+      const ink = s.fill === 'faded' ? tint(fc, FADE) : isInk(s) && s.transparency ? mix(fc, '#ffffff', Math.min(1, s.transparency)) : light && s.color ? tint(s.color, 0.07 * light) : lobe ? (shade!.steps ? shadeAt(shade!, 0.5) : mix(s.fill2 ?? fc, fc, 0.45)) : fc;
       // an icon's holes, and a shape's of several curves (each part is filled on its own in ChemDraw) are painted over in white
       if ((def.icon || isCompoundPathId(s.geo)) && s.kind === 'geo') for (const p of outlineParts(out.body)) curves(p.steps, 'fill', p.depth % 2 ? '#ffffff' : ink, p.depth % 2 === 0);
       else curves(out.body, 'fill', ink, true);
@@ -3427,7 +3430,7 @@ class CdxmlWriter {
     if ((s.filled && (s.fill || s.fillColor || s.transparency)) || s.pattern) {
       // (with the colour written beside it: a recolour in ChemDraw wins over the tag)
       const seen = { color: (ink ?? '#000000').toLowerCase() };
-      const v = { fill: s.fill, fillColor: s.fillColor, color: s.color, fill2: s.fill2, gradAngle: s.gradAngle, gradRadial: s.gradRadial, pattern: s.pattern, patternColor: s.patternColor, patternSize: s.patternSize, patternTransparency: s.patternTransparency, patternClear: s.patternClear, transparency: s.transparency || undefined, ...(s.filled ? {} : { filled: false }), seen };
+      const v = { fill: s.fill, fillColor: s.fillColor, color: s.color, fill2: s.fill2, gradAngle: s.gradAngle, gradRadial: s.gradRadial, shadeSteps: s.shadeSteps, pattern: s.pattern, patternColor: s.patternColor, patternSize: s.patternSize, patternTransparency: s.patternTransparency, patternClear: s.patternClear, transparency: s.transparency || undefined, ...(s.filled ? {} : { filled: false }), seen };
       g.appendChild(this.el('objecttag', { TagType: 'String', Name: FILL_TAG, Value: JSON.stringify(v), Visible: 'no' }));
     }
     for (const c of kids(g)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === FRAME_TAG) g.removeChild(c);
