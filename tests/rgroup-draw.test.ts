@@ -114,6 +114,36 @@ describe('a drawn R group on a core', () => {
     expect(drawnGroupProblem(change((d) => { d.removeBond([...d.bonds.keys()][0]); }))).toMatch(/not bonded/);
   });
 
+  it('goes beside a typed group with a ring in one label: NR1R2', () => {
+    for (const [r1, r2] of [[phenyl(), 'Ph'], ['Ph', phenyl()]] as GroupValue[][]) expect(inchi(made({ 0: 'NR1R2' }, { R1: r1, R2: r2 }).molblock)).toBe(TRIPHENYLAMINE);
+    expect(inchi(made({ 0: 'NR1R2' }, { R1: phenyl(), R2: 'H' }).molblock)).toBe(inchi(made({ 0: 'NHPh' }, {}).molblock));
+  });
+
+  it('gives a C=C no E or Z that nobody drew', () => {
+    for (const at of [{ 0: 'CH=CHR1' }, { 0: 'N=NR1' }]) expect(inchi(made(at, { R1: phenyl() }).molblock)).not.toContain('/b');
+    // (E drawn within the group stays)
+    const styryl = group((d, c) => {
+      const L = d.style.bondLength, b = d.addAtom(c.x + L / 2, c.y - L * 0.866), e = d.addAtom(b.x + L, b.y, 17);
+      d.addBond(c.id, b.id, 2); d.addBond(b.id, e.id);
+    });
+    expect(inchi(made({ 0: 'R1' }, { R1: styryl }).molblock)).toContain('/b');
+  });
+
+  it('keeps its own &1 center apart from the core\'s &1', () => {
+    const { doc, ids } = benzene({ 0: 'R1', 3: 'R2' });
+    doc.edit('Stereo', () => doc.updateAtom(ids[1], { enhStereo: { type: 'and', group: 1 } }));
+    const g = group((d, c) => d.updateAtom(c.id, { enhStereo: { type: 'and', group: 1 } }));
+    const out = withGroups(doc, ids, { R1: g, R2: g });
+    expect([...out.atoms.values()].flatMap((a) => (a.enhStereo ? [a.enhStereo.group] : [])).sort()).toEqual([1, 2, 3]);
+  });
+
+  it('names an R group it can\'t go on: a double bond where the ring has no hydrogen to give', () => {
+    const { doc, ids } = benzene({ 0: 'R1' }), failed = new Set<string>();
+    const oxo = group((d, c) => { d.updateAtom(c.id, { z: 8 }); d.updateBond([...d.bonds.keys()][0], { order: 2 }); });
+    withGroups(doc, ids, { R1: oxo }, failed);
+    expect([...failed]).toEqual(['R1']);
+  });
+
   it('is pictured with an R group typed as H left out, as anyone draws it, except on a wedge', () => {
     const { doc, ids } = benzene({ 0: 'R1', 3: 'R2' });
     expect(rowStructure(doc, ids, { R1: phenyl(), R2: 'H' }).atoms.size).toBe(12);
@@ -151,5 +181,8 @@ describe('a drawn R group on a core', () => {
     const sites = genericSites(doc, ids);
     const v = buildVariant(doc, ids, sites, sites.map((s) => (s.kind === 'rgroup' && s.label === 'R1' ? phenyl() : 'OMe')));
     expect(inchi(toMolfile(v, v.atoms.keys()).molblock)).toBe(METHOXYBIPHENYL);
+    // (inside a longer label too, drawn or typed)
+    const o = benzene({ 0: 'OR1' }), inside = genericSites(o.doc, o.ids, true);
+    for (const pick of [phenyl(), 'Ph']) { const w = buildVariant(o.doc, o.ids, inside, [pick]); expect(inchi(toMolfile(w, w.atoms.keys()).molblock)).toBe(DIPHENYL_ETHER); }
   });
 });

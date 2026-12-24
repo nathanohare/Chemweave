@@ -416,7 +416,7 @@ describe('R-Group Table', () => {
     i.dispatchEvent(e);
   };
   const pasted = (at: string, text: string, labels = ['R1', 'R2']) => {
-    const g = rGroupGrid(labels, [], (i) => String(i + 1));
+    const g = rGroupGrid(labels, []);
     document.body.replaceChildren(g.el);
     paste(box(g.el, at), text);
     return g.read();
@@ -431,7 +431,7 @@ describe('R-Group Table', () => {
     // a first row that is a compound is kept, whatever its number
     expect(pasted('Compound 1 number', 'No.\tMe\tCl\n1b\tEt\tBr\n')).toEqual([{ number: 'No.', values: ['Me', 'Cl'] }, want[1]]);
     // (only numbers pasted: nothing to compare, nothing left out)
-    const g = rGroupGrid(['R1'], [{ values: ['Me'] }, { values: ['Et'] }], (i) => String(i + 1));
+    const g = rGroupGrid(['R1'], [{ values: ['Me'] }, { values: ['Et'] }]);
     paste(box(g.el, 'Compound 1 number'), '1a\n1b\n');
     expect(g.read().map((r) => r.number)).toEqual(['1a', '1b']);
   });
@@ -439,7 +439,7 @@ describe('R-Group Table', () => {
 
 describe('R-Group Table, a compound whose group reads as the column does', () => {
   const paste = (labels: string[], at: string, text: string) => {
-    const g = rGroupGrid(labels, [], (i) => String(i + 1));
+    const g = rGroupGrid(labels, []);
     document.body.replaceChildren(g.el);
     const e = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: { getData: (t: string) => string } };
     e.clipboardData = { getData: () => text };

@@ -3,15 +3,15 @@
 // placed over the window's box, so it can't be a modal window, which would cover it: it dims the page itself.
 
 import type { Contents } from '../model';
-import { drawnGroupProblem, groupOnly, type DrawnGroup } from '../chem/rgroup-draw';
+import { groupOnly, type DrawnGroup } from '../chem/rgroup-draw';
 import { drawToolsRow, type DrawToolsHost } from './draw-tools';
 import { infoIcon } from './info-tip';
 
 /** The program's drawing tools, working in the window's box. */
 export interface GroupDrawing extends DrawToolsHost {
-  /** Draw `contents` in the box `area` gives the place of on screen; `done` hears the drawing when it ends (null: canceled). */
+  /** Draw `contents` in the box `area` gives the place of on screen; `done` hears the drawing when it ends (null: canceled, or ended from outside, as by another tab, with a drawing that is no group). */
   start(contents: Contents, area: () => DOMRect | null, done: (c: Contents | null) => void): void;
-  /** End the drawing: true keeps it, false cancels. */
+  /** End the drawing: true keeps it (unless something is wrong with it, which is said), false cancels. */
   finish(keep: boolean): void;
   /** A drawing to start from: an attachment point, its bond ending in `label` when one was typed. */
   blank(label?: string): Contents;
@@ -19,7 +19,6 @@ export interface GroupDrawing extends DrawToolsHost {
   clear(): void;
   /** Esc, as pressed on the drawing: ends what a tool is doing, then cancels, asking first when something was drawn. */
   escape(): void;
-  flash(text: string, ms?: number): void;
 }
 
 const INFO = 'Draw the group outward from the attachment point (the wavy line), using these buttons, the toolbox and the usual keys: point at an atom and type N, O, Cl…, or draw bonds from it. The end of the starting bond is a CH₃ until you change it.';
@@ -64,10 +63,7 @@ export function drawGroup(label: string, start: { group?: DrawnGroup; typed?: st
       e.stopPropagation();
       if (apply) dr.finish(true); else dr.escape();
     });
-    const begin = (c: Contents) => dr.start(c, () => (box.isConnected ? box.getBoundingClientRect() : null), ended);
     const ended = (got: Contents | null) => {
-      const wrong = got && drawnGroupProblem(got);
-      if (got && wrong) { dr.flash(wrong, 6000); begin(got); return; }
       tools.stop();
       d.close();
       d.remove();
@@ -76,6 +72,6 @@ export function drawGroup(label: string, start: { group?: DrawnGroup; typed?: st
     };
     document.body.append(d);
     d.show();
-    begin(start.group?.drawing ?? dr.blank(start.typed));
+    dr.start(start.group?.drawing ?? dr.blank(start.typed), () => (box.isConnected ? box.getBoundingClientRect() : null), ended);
   });
 }

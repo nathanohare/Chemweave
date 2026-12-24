@@ -10,7 +10,7 @@ import { hasWildcard } from './formula';
 import { isHidden } from '../live/visible';
 import { bracketRegions, expandNumbered, movedCuts, repeatGroups, cutBondAtoms, unpairedRepeatAtoms, unpairedRepeats, type RepeatGroup } from './polymer';
 import { inPolygon } from '../geom';
-import { graftGroups, groupGiven, groupText, isDrawnGroup, type GroupValue } from './rgroup-draw';
+import { graftGroup, groupGiven, groupText, isDrawnGroup, openLabel, type GroupValue } from './rgroup-draw';
 import type { CopiedDrawing } from '../io/table-clip';
 import type { DocStyle } from '../style';
 import type { TextRun } from '../model';
@@ -57,16 +57,44 @@ function groupTokens(label: string): { name: string; at: number; end: number; n:
 /** The group typed, or nothing for one that was drawn (graftGroups puts it on). */
 const typedOf = (v: GroupValue | undefined): string | undefined => (typeof v === 'string' ? v.trim() : undefined);
 
+/** What is given for an R group (only the table's own groups: a label such as "toString" is no key of the object's prototype). */
+const valueIn = (values: Readonly<Record<string, GroupValue>>, label: string): GroupValue | undefined => (Object.prototype.hasOwnProperty.call(values, label) ? values[label] : undefined);
+
+/** A group typed is read the way an atom label is: none of the R label's file reading, group, letter marks or raised digits. */
+const TYPED = { label: null, fileLabel: undefined, hByRule: undefined, group: undefined, cdxInner: undefined, labelMarks: undefined, supDigits: undefined } as const;
+
+/**
+ * The R groups written inside longer labels (the R of OR) filled in, inside an edit: typed ones written into the label
+ * (OMe), a label with a drawn one drawn out as atoms, whose R groups' atoms it gives, still to fill. `failed` gets a drawn
+ * group whose label can't be drawn out.
+ */
+export function fillLabels(doc: Doc, atomIds: Iterable<number>, values: Readonly<Record<string, GroupValue>>, bondLength: number, failed?: Set<string>): number[] {
+  const out: number[] = [];
+  for (const id of atomIds) {
+    const a = doc.atoms.get(id);
+    if (!a?.label || a.multi || a.group || isGenericLabel(a.label)) continue;
+    const drawn = groupTokens(a.label).map((g) => g.name).filter((n) => isDrawnGroup(valueIn(values, n)));
+    if (drawn.length) {
+      const made = openLabel(doc, id, bondLength);
+      if (made) out.push(...made); else for (const n of drawn) failed?.add(n);
+      continue;
+    }
+    const label = labelWithGroups(a.label, values);
+    if (label) doc.updateAtom(id, { ...TYPED, label });
+  }
+  return out;
+}
+
 /**
  * The label with each R group written inside it replaced by its typed group (OR, R = Me: OMe;
  * NR2, R = Et: N(Et)2). A group is put in brackets unless it is one plain token, so that SR with
  * nBu doesn't read as tin (S(nBu)), nor SR with iPr as silicon; a bare element other than H is
  * bracketed too, so CR with N is C(N), not cyano.
  */
-function labelWithGroups(label: string, values: Record<string, GroupValue>): string | undefined {
+function labelWithGroups(label: string, values: Readonly<Record<string, GroupValue>>): string | undefined {
   let out = '', at = 0, changed = false;
   for (const g of groupTokens(label)) {
-    const v = Object.prototype.hasOwnProperty.call(values, g.name) ? typedOf(values[g.name]) : undefined;
+    const v = typedOf(valueIn(values, g.name));
     if (!v) continue;
     const toks = tokenize(v);
     const plain = toks.length === 1 && toks[0].count <= 1 && !toks[0].charge && /^[A-Z][A-Za-z]*$/.test(v);
@@ -84,9 +112,10 @@ function labelWithGroups(label: string, values: Record<string, GroupValue>): str
 /**
  * The compound with these groups in place of the R labels, as a drawing of its own (each atom with the id it has
  * in `doc`; a drawn group's further atoms have new ones). A group is typed the way an atom label is (Me, Ph, OMe,
- * CO2Et, Cl, H…) or drawn (rgroup-draw.ts); an empty one leaves the R label as it is.
+ * CO2Et, Cl, H…) or drawn (rgroup-draw.ts); an empty one leaves the R label as it is. `failed` gets the R groups
+ * whose drawing can't be put on, which stay as they are too.
  */
-export function withGroups(doc: Doc, atomIds: Iterable<number>, values: Record<string, GroupValue>): Doc {
+export function withGroups(doc: Doc, atomIds: Iterable<number>, values: Record<string, GroupValue>, failed?: Set<string>): Doc {
   const ids = new Set([...atomIds].filter((id) => doc.atoms.has(id)));
   const tmp = new Doc();
   tmp.style = doc.style;
@@ -99,18 +128,12 @@ export function withGroups(doc: Doc, atomIds: Iterable<number>, values: Record<s
       const a = doc.atoms.get(id)!;
       const { x, y, z, ...rest } = a;
       const whole = a.label && !a.multi && isGenericLabel(a.label);
-      // (only the table's own groups: a label such as "toString" is no key of the object's prototype)
-      const v = whole && Object.prototype.hasOwnProperty.call(values, a.label!) ? typedOf(values[a.label!]) : undefined;
-      // (an R group inside a longer label, the R of OR: the label with the group written in)
-      const inLabel = a.label && !whole && !a.multi && !a.group ? labelWithGroups(a.label, values) : undefined;
-      // (a group typed is read the way an atom label is: none of the R label's file reading, group,
-      // letter marks or raised digits)
-      const typed = { label: null, fileLabel: undefined, hByRule: undefined, group: undefined, cdxInner: undefined, labelMarks: undefined, supDigits: undefined };
+      const v = whole ? typedOf(valueIn(values, a.label!)) : undefined;
       tmp.addAtom(x, y, v === 'H' ? 1 : v ? 6 : z, {
         ...rest,
         ...(a.multi ? { multi: a.multi.filter((m) => ids.has(m)) } : {}),
         ...(a.ringOf ? { ringOf: a.ringOf.filter((m) => ids.has(m)) } : {}),
-        ...(v === 'H' ? typed : v ? { ...typed, label: v } : inLabel ? { ...typed, label: inLabel } : {}),
+        ...(v === 'H' ? TYPED : v ? { ...TYPED, label: v } : {}),
       });
     }
     const seen = new Set<number>();
@@ -122,18 +145,24 @@ export function withGroups(doc: Doc, atomIds: Iterable<number>, values: Record<s
       const { a1, a2, order: o, display, ...rest } = b;
       tmp.addBond(a1, a2, o, display, rest);
     }
-    if (Object.values(values).some(isDrawnGroup)) graftGroups(tmp, values, (l) => groupTokens(l).map((g) => g.name), medianBond(tmp));
+    const L = medianBond(tmp), made = fillLabels(tmp, ids, values, L, failed);
+    for (const id of made) { const v = typedOf(valueIn(values, tmp.atoms.get(id)!.label!)); if (v) tmp.updateAtom(id, { ...TYPED, z: v === 'H' ? 1 : 6, label: v === 'H' ? null : v }); }
+    // (the core's own R labels, not one left in a group as drawn or typed)
+    const drawn = [...ids, ...made].flatMap((id) => { const l = tmp.atoms.get(id)!.label, v = l && isGenericLabel(l) ? valueIn(values, l) : undefined; return isDrawnGroup(v) ? [[id, l!, v] as const] : []; });
+    for (const [id, l, v] of drawn) if (!graftGroup(tmp, id, v, L)) failed?.add(l);
   });
   return tmp;
 }
 
-/** A compound of the table as it is drawn for a look at it: withGroups, a group typed as H left to the atom it is on (as anyone draws it) unless its bond is a wedge. */
+/** A compound of the table as it is drawn for a look at it: withGroups, a group typed as H left to the atom it is on (as anyone draws it) unless its bond is a wedge, with the core's repeat brackets. */
 export function rowStructure(doc: Doc, atomIds: Iterable<number>, values: Record<string, GroupValue>): Doc {
   const out = withGroups(doc, atomIds, values);
+  const inside = new Set(atomIds);
   out.bulk(() => {
+    for (const s of new Set(repeatGroups(doc).filter((g) => g.inner.some((id) => inside.has(id))).flatMap((g) => [g.label, g.other]))) out.addShape(structuredClone(s));
     for (const a of [...out.atoms.values()]) {
       const was = doc.atoms.get(a.id)?.label, bonds = out.adj.get(a.id) ?? [];
-      if (a.z !== 1 || a.label || !was || values[was] !== 'H' || bonds.length !== 1) continue;
+      if (a.z !== 1 || a.label || !was || valueIn(values, was) !== 'H' || bonds.length !== 1) continue;
       const b = out.bonds.get(bonds[0])!, on = out.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!;
       if (b.display === 'solid' && b.order === 1 && on.z === 6 && !on.label && !on.multi) out.removeAtom(a.id);
     }
@@ -197,14 +226,16 @@ export function nextNumber(n: string, long = false): string | null {
  * series (SM) is passed over: the row below it goes on from the last that is.
  */
 export function seriesNumbers(typed: readonly (string | undefined)[]): string[] {
+  // (the numbers typed, then also each one given)
   const own = new Set(typed.flatMap((t) => (t?.trim() ? [t.trim()] : [])));
   let last: string | null = null;
   return typed.map((t) => {
     const mine = t?.trim();
     if (mine) { if (nextNumber(mine) !== null) last = mine; return mine; }
     let n: string = last === null ? '1' : nextNumber(last, true) ?? last;
-    for (let k = 0; k < typed.length && own.has(n); k++) n = nextNumber(n, true) ?? n;
+    for (let k = 0; k <= typed.length && own.has(n); k++) n = nextNumber(n, true) ?? n;
     last = n;
+    own.add(n);
     return n;
   });
 }
@@ -218,7 +249,7 @@ export const CALCULATED_COLUMNS = { formula: 'Formula', mw: 'MW', exact: 'Exact 
 export const DEFAULT_RGROUP_COLUMNS: readonly RGroupColumn[] = [{ kind: 'formula', on: true }, { kind: 'mw', on: true }, { kind: 'exact', on: false }, { kind: 'custom', name: 'Yield (%)', on: true }];
 
 /** The most custom columns kept, and the longest name of one. */
-const CUSTOM_MAX = 40, NAME_MAX = 200;
+export const CUSTOM_MAX = 40, NAME_MAX = 200;
 
 /** The columns saved in the settings, in their order: each calculated one once (added at the end, off, when it isn't there). */
 export function parseRGroupColumns(raw: unknown): RGroupColumn[] {

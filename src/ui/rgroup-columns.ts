@@ -1,7 +1,7 @@
 // The R-Group Table's columns: one list of the calculated columns and the ones filled in by hand, each
 // switched on or off by its box and moved by its grip (dragged, or with the arrow keys).
 
-import { CALCULATED_COLUMNS, type RGroupColumn } from '../chem/rgroup';
+import { CALCULATED_COLUMNS, CUSTOM_MAX, NAME_MAX, type RGroupColumn } from '../chem/rgroup';
 import { addInfo } from './info-tip';
 import { dragRow, moved } from './row-drag';
 
@@ -21,6 +21,10 @@ export function rGroupColumnList(start: readonly RGroupColumn[]): { el: HTMLElem
   list.setAttribute('role', 'list');
   const items = () => [...list.children] as HTMLElement[];
   const nameOf = (c: RGroupColumn) => (c.kind === 'custom' ? c.name.trim() || 'New column' : CALCULATED_COLUMNS[c.kind]);
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'plate-add';
+  add.textContent = '+ Column';
   /** The rows drawn again, the focus on `focus` of row `at`. */
   const draw = (at = -1, focus = '') => {
     list.replaceChildren(...cols.map((c, i) => {
@@ -50,6 +54,7 @@ export function rGroupColumnList(start: readonly RGroupColumn[]): { el: HTMLElem
         const name = document.createElement('input');
         name.type = 'text';
         name.value = c.name;
+        name.maxLength = NAME_MAX;
         name.placeholder = 'e.g. ee (%)';
         name.setAttribute('aria-label', 'Column heading');
         name.addEventListener('input', () => { c.name = name.value; named(); });
@@ -71,11 +76,10 @@ export function rGroupColumnList(start: readonly RGroupColumn[]): { el: HTMLElem
       return row;
     }));
     items()[at]?.querySelector<HTMLElement>(focus)?.focus();
+    add.disabled = cols.filter((c) => c.kind === 'custom').length >= CUSTOM_MAX;
+    add.title = add.disabled ? `Up to ${CUSTOM_MAX} added columns` : '';
+    if (at >= 0) wrap.dispatchEvent(new CustomEvent('rg-change', { bubbles: true }));
   };
-  const add = document.createElement('button');
-  add.type = 'button';
-  add.className = 'plate-add';
-  add.textContent = '+ Column';
   add.addEventListener('click', () => { cols.push({ kind: 'custom', name: '', on: true }); draw(cols.length - 1, 'input[type=text]'); });
   draw();
   wrap.append(head, list, add);

@@ -97,8 +97,8 @@ import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analy
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup } from './chem/polymer';
-import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, parseRGroupColumns, type RowMass } from './chem/rgroup';
-import { attachmentStart, canDrawGroup, groupGiven, restartGroup } from './chem/rgroup-draw';
+import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RowMass } from './chem/rgroup';
+import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import { rGroupColumnList } from './ui/rgroup-columns';
@@ -4621,7 +4621,7 @@ function whyDrawingCannotRun(cmd: string, lazy = false): string | null | undefin
     case 'expand-generic': {
       if (!picked.structure) return 'Select a generic structure first (R groups, an element list such as [Cl, Br, I], or a variable attachment).';
       const r = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited!;
-      return genericSites(doc, [...doc.fragmentOf(r)]).length ? null : 'This structure has nothing to expand. Give it R groups (R1, R2…), an element list such as [Cl, Br, I], or a variable attachment.';
+      return genericSites(doc, [...doc.fragmentOf(r)], true).length ? null : 'This structure has nothing to expand. Give it R groups (R1, R2…), an element list such as [Cl, Br, I], or a variable attachment.';
     }
     case 'resolve-comment': case 'delete-comment': return ws.active.mode === 'slides' ? slideCmts?.whyNoComment() ?? null : undefined;
     case 'delete-all-comments': return ws.active.mode === 'slides' ? slideCmts?.whyNoComments() ?? null : undefined;
@@ -9978,7 +9978,11 @@ const knowledgeBaseHost = {
     return typeof got === 'string' ? got : { smiles: unitToSearch([got[0]]) };
   },
   drawing: {
-    start: (c, area, done) => editCellStructure(c, 'Search Structure', done, sheetStyle(), undefined, area),
+    start: (c, area, done) => {
+      const problem = (got: Contents) => (got.atoms.length ? null : 'Draw a structure to search for first.');
+      editCellStructure(c, 'Search Structure', (got) => done(got && !problem(got) ? got : null), sheetStyle(), undefined, area);
+      if (cellEdit) cellEdit.problem = problem;
+    },
     finish: (keep) => { if (!kbArea) return; if (keep) void doneCellStructure(); else finishCellStructure(false); },
     tool: (t) => { if (typeof t === 'number') editor.pickElement(t); else pickTool(t); overlay.focus(); },
     current: () => (editor.toolName === 'element' ? editor.element : editor.toolName),
@@ -12315,7 +12319,7 @@ function activeStructureDoc(): Doc | null {
 // Drawing a structure for a cell: the drawing area floats over the sheet, with Done and Cancel.
 // The cell's drawing is swapped into the editor's document while it's drawn (the sheet's tab
 // leaves that document empty), so every drawing tool, key and check works on it as usual.
-let cellEdit: { done: (c: Contents | null) => void; /** What it is drawn from, as the cell or figure has it. */ from: Contents | null; saved: Doc; view: typeof renderer.view } | null = null;
+let cellEdit: { done: (c: Contents | null) => void; /** What is wrong with the drawing, asked before Done: said, and the drawing goes on. */ problem?: (c: Contents) => string | null; /** What it is drawn from, as the cell or figure has it. */ from: Contents | null; saved: Doc; view: typeof renderer.view } | null = null;
 
 /** The drawing area holds a structure drawn for something else, not this tab's drawing (a save would write that structure to the file). */
 function drawingLent(tab: Tab): boolean {
@@ -12379,6 +12383,8 @@ function selectionContents(): Contents | string {
 
 /** Done: a figure first checks its structures still fit it (or the user goes back to drawing). */
 async function doneCellStructure(): Promise<void> {
+  const wrong = cellEdit?.problem?.(doc.contents());
+  if (wrong) { flash(wrong, 6000); overlay.focus(); return; }
   const p = place;
   if (p?.beforeDone && cellEdit && doc.canUndo()) {
     if (!(await p.beforeDone(doc.contents()))) { overlay.focus(); return; }
@@ -20146,11 +20152,12 @@ async function setRepeatGroup(): Promise<void> {
 let rGroupLast: { rows: RGroupRow[]; /** Expand Generic Structure's compound number (2 for 2a, 2b…). */ prefix: string; /** The R groups the rows are for (R1, R2…). */ labels?: string[] } = { rows: [], prefix: '' };
 
 /** The drawing tools for a group of the R-Group Table, drawn in the core's own style. */
-const groupDrawing = (style: DocStyle): GroupDrawing => ({
+const groupDrawing = (style: DocStyle, problem: (c: Contents) => string | null): GroupDrawing => ({
   start: (c, area, done) => {
     // (a bond to draw with where nothing but Select was picked, and the canvas's own tool back afterward)
     const { drawing } = knowledgeBaseHost, before = drawing.current(), tab = ws.active;
-    editCellStructure(c, 'Draw Group', (got) => { if (ws.active === tab && drawing.current() !== before) drawing.tool(before); done(got); }, style, undefined, area);
+    editCellStructure(c, 'Draw Group', (got) => { if (ws.active === tab && drawing.current() !== before) drawing.tool(before); done(got && !problem(got) ? got : null); }, style, undefined, area);
+    if (cellEdit) cellEdit.problem = problem;
     if (before === 'select') drawing.tool('bond-single');
   },
   finish: (keep) => knowledgeBaseHost.drawing.finish(keep),
@@ -20159,7 +20166,6 @@ const groupDrawing = (style: DocStyle): GroupDrawing => ({
   blank: (label) => attachmentStart(style, label),
   clear: () => { editor.finishUnfinished(); editor.clearSelection(); restartGroup(doc); editor.setKeyHot(null); editor.changed(); overlay.focus(); },
   escape: () => { overlay.focus(); overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); },
-  flash,
 });
 
 /** A small picture of a drawing `w` × `h` for the R-Group Table's window, painted once it is on the page. */
@@ -20188,14 +20194,20 @@ async function rGroupTable(): Promise<void> {
   const gone = () => !ids.every((id) => doc.atoms.has(id));
   const style = { ...doc.style };
   let win: AskWindow | null = null;
+  // (the core as it is now, to try a drawn group on while the drawing area holds the group)
+  const core = withGroups(doc, ids, {});
+  const wrongWith = (label: string) => (c: Contents): string | null => {
+    const failed = new Set<string>(), wrong = drawnGroupProblem(c);
+    if (!wrong) withGroups(core, ids, { [label]: { drawing: groupOnly(c) } }, failed);
+    return wrong ?? (failed.size ? `This group can't take the place of ${label}: check the bond from the attachment point. It can't be a wedge where the structure's own bond to ${label} is one, or a double bond where the structure has no hydrogen to give up.` : null);
+  };
   const grid = rGroupGrid(labels, rowsForLabels(rGroupLast.rows, rGroupLast.labels, labels), {
     // (the drawing area can't show over a modal window: put aside while a group is drawn)
     draw: async (label, start) => {
       win?.hide();
-      const got = await drawGroup(label, start, groupDrawing(style));
+      const got = await drawGroup(label, start, groupDrawing(style, wrongWith(label)));
       if (here.left()) { win?.cancel(); return null; }
       win?.show();
-      if (win && got) markDialogChanged(win.el);
       return got;
     },
     cantDraw: (label) => (cellEdit ? 'Groups can only be typed while a structure is open in a box. To draw one, make the table in a Canvas file.' : canDrawGroup(doc, groups.find((g) => g.label === label)!.atoms) ? null : `${label} can't be drawn here because it is part of a longer label. Label an atom ${label} on its own to draw it.`),
@@ -20206,16 +20218,21 @@ async function rGroupTable(): Promise<void> {
   const body = document.createElement('div');
   body.className = 'rg-body';
   body.append(grid.el, columns.el);
+  // (a group drawn or removed, a row deleted or a column moved is a change no box tells the window of)
+  body.addEventListener('rg-change', () => { if (win) markDialogChanged(win.el); });
   const got = await ask('R-Group Table', [], { ok: 'Create Table', className: 'rg-window', body, onOpen: (w) => { win = w; } });
+  const parsed = grid.read(), cols = columns.read();
+  const numbers = seriesNumbers(parsed.map((r) => r.number));
+  // (kept too when the window had to close because the drawing changed or went, not when it was canceled)
+  if (got || here.left()) {
+    // (Expand Generic Structure starts from the same series: 2 when the table's is 2a, 2b…)
+    rGroupLast = { rows: parsed, prefix: /\da$/.test(numbers[0] ?? '') ? numbers[0].slice(0, -1) : '', labels };
+    rgroupColumns = cols;
+    storeSettings();
+  }
   if (!got || here.left()) return;
   // (the window stays up while the drawing can be changed: the structure may have lost atoms meanwhile)
   if (gone()) { flash('The R-group table was not made: the structure was changed while the window was open. Try again.', 6000); return; }
-  const parsed = grid.read(), cols = columns.read();
-  const numbers = seriesNumbers(parsed.map((r) => r.number));
-  // (Expand Generic Structure starts from the same series: 2 when the table's is 2a, 2b…)
-  rGroupLast = { rows: parsed, prefix: numbers[0]?.endsWith('a') ? numbers[0].slice(0, -1) : rGroupLast.prefix, labels };
-  rgroupColumns = cols;
-  storeSettings();
   if (!parsed.length) { flash('Type or draw at least one compound\'s groups.'); return; }
   const rows = parsed.map((r, i) => ({ number: numbers[i], values: r.values }));
   const wants = (...kinds: string[]) => cols.some((c) => c.on && kinds.includes(c.kind));
@@ -20260,7 +20277,7 @@ async function expandGeneric(): Promise<void> {
   const root = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited;
   if (root === null || !doc.atoms.has(root)) { flash('Select a generic structure first (R groups, an element list such as [Cl, Br, I], or a variable attachment).'); return; }
   const ids = [...doc.fragmentOf(root)];
-  const sites = genericSites(doc, ids);
+  const sites = genericSites(doc, ids, true);
   if (!sites.length) { flash('This structure has nothing to expand. Give it R groups (R1, R2…), an element list such as [Cl, Br, I], or a variable attachment.'); return; }
   const here = sameDrawing('Drawing the structures', 'done');
   const step = doc.topStep;
@@ -20277,7 +20294,7 @@ async function expandGeneric(): Promise<void> {
     { value: 'every', label: 'Every combination of the choices below' },
   ] });
   sites.forEach((s, i) => {
-    if (s.kind === 'rgroup') fields.push({ name: 's' + i, label: s.label, value: useTable ? [...new Set(tableRows.flatMap((r) => { const v = r.values[tableCol(s.label)]; return typeof v === 'string' ? [v] : []; }))].join(', ') : '', disabledWhen: useTable ? (v) => v.mode === 'table' : undefined, placeholder: 'e.g. Me, Et, Ph, H', help: 'Each choice typed as you would label an atom, separated by commas. H leaves a hydrogen. Empty keeps the R label.' + (useTable ? ' Used with Every combination; the table\'s compounds use their own rows.' : '') });
+    if (s.kind === 'rgroup') fields.push({ name: 's' + i, label: s.label, value: useTable ? [...new Set(tableRows.flatMap((r) => { const v = r.values[tableCol(s.label)]; return typeof v === 'string' ? [v] : []; }))].join(', ') : '', disabledWhen: useTable ? (v) => v.mode === 'table' : undefined, placeholder: 'e.g. Me, Et, Ph, H', help: 'Each choice typed as you would label an atom, separated by commas. H leaves a hydrogen. Empty keeps the R label.' + (useTable ? ' Used with Every combination, which takes only typed groups; the table\'s compounds use their own rows, drawn groups too.' : '') });
     else if (s.kind === 'list') fields.push({ name: 's' + i, label: s.label, value: s.elements.join(', '), help: 'The elements this atom can be. Take any out to leave them out.' });
     else fields.push({ name: 's' + i, label: `Position of ${doc.atoms.get(s.sub)?.label ?? 'the group'}`, value: 'all', options: [
       { value: 'all', label: `Each ring position with a hydrogen (${s.ring.length})` },

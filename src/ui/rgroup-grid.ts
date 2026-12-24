@@ -97,7 +97,9 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     const rows = [...body.rows];
     const last = rows.map(filled).lastIndexOf(true);
     const counted = rows.filter((tr, i) => i > last || filled(tr));
-    const numbers = seriesNumbers(counted.map((tr) => boxOf(tr.cells[0]).value));
+    const typed = counted.map((tr) => boxOf(tr.cells[0]).value), given = counted.filter(filled).length;
+    // (a number typed in a blank row takes none from the compounds: the table won't have it)
+    const numbers = [...seriesNumbers(typed.slice(0, given)), ...seriesNumbers(typed).slice(given)];
     let next = 0;
     rows.forEach((tr, i) => {
       const no = boxOf(tr.cells[0]);
@@ -173,7 +175,7 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     del.textContent = '×';
     del.title = 'Delete compound';
     del.setAttribute('aria-label', 'Delete compound');
-    del.addEventListener('click', () => { hidePreview(); tr.remove(); if (!body.rows.length) addRow(); renumber(); });
+    del.addEventListener('click', () => { hidePreview(); tr.remove(); if (!body.rows.length) addRow(); changed(); });
     tr.insertCell().append(del);
     return tr;
   };
@@ -212,7 +214,13 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
       clearTimeout(timer);
       if (tr) timer = window.setTimeout(() => showPreview(tr), PREVIEW_AFTER);
     });
-    body.addEventListener('pointerleave', () => { over = null; hidePreview(); });
+    // (touch has no pointer to rest: a press held on the row)
+    body.addEventListener('pointerdown', (e) => {
+      const tr = (e.target as Element).closest('tr');
+      if (e.pointerType === 'touch' && tr) timer = window.setTimeout(() => showPreview(tr), PREVIEW_AFTER);
+    });
+    for (const t of ['pointerup', 'pointercancel'] as const) body.addEventListener(t, (e) => { if (e.pointerType === 'touch' && !tip) clearTimeout(timer); });
+    body.addEventListener('pointerleave', (e) => { over = null; if (e.pointerType !== 'touch') hidePreview(); });
     for (const t of ['pointerdown', 'keydown', 'input'] as const) table.addEventListener(t, hidePreview, true);
   }
   /** A change that no box tells of (a group drawn or taken away). */
@@ -241,7 +249,8 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
       cells.forEach((c, k) => {
         const at = row.cells[col0 + k], box = at?.querySelector('input');
         if (!box) return;
-        if (at.classList.contains('rg-val')) show(at, c); else box.value = c;
+        // (an empty cell leaves a drawing alone: it is empty where a drawing was copied from)
+        if (at.classList.contains('rg-val')) { if (c || !drawn.has(at as HTMLTableCellElement)) show(at as HTMLTableCellElement, c); } else box.value = c;
       });
     });
     renumber();

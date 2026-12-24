@@ -2,7 +2,7 @@
 // point (a wavy line on the end of a bond), put on a core in place of its R label. The atom the R label
 // was on becomes the group's first atom, so what names it (a repeat unit, a multicenter point) still does.
 
-import { outsideValence, type Atom, type Bond, type Contents, type Doc } from '../model';
+import { copyCrossing, enhancedGroupsFor, outsideValence, type Atom, type Bond, type Contents, type Doc } from '../model';
 import { ACS_1996 } from '../style';
 import { structureDoc } from '../sheet/structure-doc';
 import { atomLabelGraph, isGenericLabel, type MiniGraph } from './labels';
@@ -82,6 +82,11 @@ export function groupOnly(drawing: Contents): Contents {
 /** Fields that tie an atom to one place (its group, alt text, map number…): left off copies. */
 export const OWN_FIELDS = ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'cdxInner', 'alt', 'mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'focal', 'stack', 'turnMorph'] as const;
 
+/** A double bond with a group on both ends whose E or Z nobody drew: crossed (drawn wavy), either one. */
+function eitherWay(doc: Doc, b: Bond | undefined): void {
+  if (b?.order === 2 && b.display === 'solid' && doc.degree(b.a1) > 1 && doc.degree(b.a2) > 1) doc.updateBond(b.id, { display: 'wavy' });
+}
+
 const plainBond = (b: Bond): boolean => b.display === 'solid';
 
 /** The middle angle of the widest gap between `taken` angles. */
@@ -96,7 +101,8 @@ function openAngle(taken: readonly number[], at = 0.5): number {
 /**
  * Put a drawn group in place of the R label on atom `id` of `doc`, inside an edit: turned to point away from
  * the core, at the core's bond length. False, with nothing changed, when it can't be: a drawing that is no one
- * group, or wedges on both sides of the one bond, which can't say both centers' configurations.
+ * group, wedges on both sides of the one bond, which can't say both centers' configurations, or a double bond
+ * to an atom of the core with no hydrogen left for it.
  */
 export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: number): boolean {
   const a = doc.atoms.get(id);
@@ -106,9 +112,13 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
   const { point, first, bond } = at;
   const core = bondsOf(doc, id);
   const special = !plainBond(bond) || bond.order !== 1;
-  if (special && core.length > 1) return false;
+  if (special && core.length !== 1) return false;
   const joint = core.length === 1 ? core[0] : null;
   if (joint && !plainBond(bond) && !plainBond(joint)) return false;
+  if (joint && bond.order > joint.order) {
+    const far = doc.atoms.get(other(joint, id))!;
+    if (!far.label && !far.multi && hasImplicitH(far.z) && implicitHydrogens(far.z, doc.valenceSum(far.id), far.charge) < bond.order - joint.order) return false;
+  }
   // the way out: from the atoms the core bonds it by
   let dx = 0, dy = 0;
   for (const b of core) {
@@ -130,22 +140,28 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
   };
   const { x: ax, y: ay } = a, kept = doc.adj.get(id)?.length ? core : [];
   const ids = new Map<number, number>([[first.id, id]]);
+  // (its &1 or or1 is no center of the core's &1: numbered apart, as a pasted structure's is)
+  const stereo = enhancedGroupsFor([...doc.atoms.values()].filter((x) => x !== a), [...g.atoms.values()].map((x) => x.enhStereo));
+  const numbered = (x: Atom): Partial<Atom> => (x.enhStereo && x.enhStereo.type !== 'abs' ? { enhStereo: { ...x.enhStereo, group: stereo(x.enhStereo.type, x.enhStereo.group ?? 1) } } : {});
   const blank = Object.fromEntries(Object.keys(a).filter((f) => !['id', 'x', 'y', 'enhStereo'].includes(f)).map((f) => [f, undefined])) as Partial<Atom>;
-  doc.updateAtom(id, { ...blank, label: null, charge: 0, isotope: 0, just: 'auto', z: 6, ...bare(first), x: ax, y: ay });
+  doc.updateAtom(id, { ...blank, label: null, charge: 0, isotope: 0, just: 'auto', z: 6, enhStereo: undefined, ...bare(first), ...numbered(first), x: ax, y: ay });
   const rest = [...g.atoms.values()].filter((x) => x !== point && x !== first).sort((p, q) => Number(!!p.multi) - Number(!!q.multi));
   for (const x of rest) {
     const p = place(x), { z, ...more } = bare(x);
     ids.set(x.id, doc.addAtom(p.x, p.y, z, {
       ...more,
+      ...numbered(x),
       ...(x.multi ? { multi: x.multi.flatMap((m) => ids.get(m) ?? []) } : {}),
       ...(x.ringOf ? { ringOf: x.ringOf.flatMap((m) => ids.get(m) ?? []) } : {}),
     }).id);
   }
+  const bonds = new Map<number, number>();
   for (const b of g.bonds.values()) {
     if (b === bond) continue;
     const { id: _id, a1, a2, order, display, ...more } = structuredClone(b);
-    doc.addBond(ids.get(a1)!, ids.get(a2)!, order, display, more);
+    bonds.set(b.id, doc.addBond(ids.get(a1)!, ids.get(a2)!, order, display, more).id);
   }
+  copyCrossing(doc, g.bonds.values(), bonds);
   // the one bond both were drawn with: the core's, unless the group's says more (=O, a wedge from its first atom)
   if (special && joint && kept.length) {
     const far = other(joint, id), { id: _id, a1, a2: _a2, order, display, ...more } = structuredClone(bond);
@@ -154,6 +170,8 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
       doc.addBond(a1 === point.id ? far : id, a1 === point.id ? id : far, Math.max(order, joint.order), display, { ...more, id: joint.id });
     } else if (order > joint.order) doc.updateBond(joint.id, { order });
   }
+  // (drawn apart from the core, the group says nothing of E or Z at the bond between them)
+  if (joint) eitherWay(doc, doc.bondBetween(id, other(joint, id)));
   return true;
 }
 
@@ -181,10 +199,10 @@ function openable(doc: Doc, a: Atom): MiniGraph | null {
   return g;
 }
 
-/** Draw a label out in place as plain atoms, its R groups labels of their own. False, with nothing changed, when it can't be. Inside an edit. */
-function openLabel(doc: Doc, id: number, bondLength: number): boolean {
+/** Draw a label out in place as plain atoms, its R groups labels of their own, whose atoms it gives. Null, with nothing changed, when it can't be. Inside an edit. */
+export function openLabel(doc: Doc, id: number, bondLength: number): number[] | null {
   const a = doc.atoms.get(id), g = a && openable(doc, a);
-  if (!a || !g) return false;
+  if (!a || !g) return null;
   const near = g.atoms.map(() => [] as { to: number; order: number }[]);
   for (const b of g.bonds) { near[b.a].push({ to: b.b, order: b.order }); near[b.b].push({ to: b.a, order: b.order }); }
   const own = (k: number, charge = 0): Partial<Atom> & { z: number } => {
@@ -207,24 +225,13 @@ function openLabel(doc: Doc, id: number, bondLength: number): boolean {
       todo.push(n.to);
     });
   }
-  return true;
+  // (a label's C=C says nothing of E or Z either)
+  const made = new Set(ids.values());
+  for (const b of [...made].flatMap((x) => bondsOf(doc, x))) eitherWay(doc, doc.bonds.get(b.id));
+  return [...made].filter((x) => { const l = doc.atoms.get(x)!.label; return !!l && isGenericLabel(l); });
 }
 
 /** Whether a drawn group can take the place of an R group everywhere it is (`atoms`): alone as a label, or in one that can be drawn out (OR1, CO2R). */
 export function canDrawGroup(doc: Doc, atoms: readonly number[]): boolean {
   return atoms.every((id) => { const a = doc.atoms.get(id); return !!a?.label && (isGenericLabel(a.label) || !!openable(doc, a)); });
-}
-
-/**
- * Put the drawn groups among `values` on a core whose typed groups are in already (rgroup.ts withGroups), inside an
- * edit. `inside(label)`: the R groups written inside a longer label. A group that can't be put on leaves its R label.
- */
-export function graftGroups(doc: Doc, values: Readonly<Record<string, GroupValue>>, inside: (label: string) => string[], bondLength: number): void {
-  const drawn = (name: string): DrawnGroup | undefined => {
-    const v = Object.prototype.hasOwnProperty.call(values, name) ? values[name] : undefined;
-    return isDrawnGroup(v) ? v : undefined;
-  };
-  for (const a of [...doc.atoms.values()]) if (a.label && !a.multi && !a.group && !isGenericLabel(a.label) && inside(a.label).some(drawn)) openLabel(doc, a.id, bondLength);
-  // (the core's R labels as they are now: an R left in a drawn group is that group's own)
-  for (const [a, g] of [...doc.atoms.values()].flatMap((a) => { const g = a.label && !a.multi ? drawn(a.label) : undefined; return g ? [[a, g] as const] : []; })) graftGroup(doc, a.id, g, bondLength);
 }

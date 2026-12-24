@@ -734,11 +734,6 @@ export class KnowledgeBaseWindow {
 
   /** The drawing ended: Search (with the drawing) or Cancel (null). */
   private async drawEnded(got: Contents | null): Promise<void> {
-    if (got && !got.atoms.length) {
-      this.host.flash('Draw a structure to search for first.');
-      this.startDrawing(this.drawStart());
-      return;
-    }
     const on = this.drawOn;
     this.closeDraw(false);
     if (!got) return;

@@ -2,12 +2,16 @@
 // The R-Group Table's window: one compound number per row that the next rows go on from, one list of columns to
 // switch on and move, groups drawn with the pencil, and the whole structure shown for the row under the pointer.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 import { DEFAULT_RGROUP_COLUMNS, nextNumber, parseRGroupColumns, seriesNumbers, type RGroupColumn } from '../src/chem/rgroup';
 import { attachmentStart, type DrawnGroup, type GroupValue } from '../src/chem/rgroup-draw';
 import { parseSettings, settingsText } from '../src/settings';
 import { ACS_1996 } from '../src/style';
 import { ask, type AskWindow } from '../src/ui/ask';
 import { drawGroup, type GroupDrawing } from '../src/ui/draw-group';
+import { installModalGuard } from '../src/ui/modal-guard';
+import { dialogChanged, markDialogChanged } from '../src/ui/outside-click';
 import { rGroupColumnList } from '../src/ui/rgroup-columns';
 import { PREVIEW_AFTER, rGroupGrid } from '../src/ui/rgroup-grid';
 
@@ -32,6 +36,8 @@ describe('compound numbers', () => {
     expect(seriesNumbers(['2a', 'SM', undefined])).toEqual(['2a', 'SM', '2b']);
     expect(seriesNumbers(['SM', undefined])).toEqual(['SM', '1']);
     expect(seriesNumbers(['2a', undefined, '2b'])).toEqual(['2a', '2c', '2b']);
+    expect(seriesNumbers(['2a', undefined, '2b', undefined])).toEqual(['2a', '2c', '2b', '2d']);
+    expect(seriesNumbers([undefined, undefined, undefined, '2', undefined])).toEqual(['1', '3', '4', '2', '5']);
   });
   it('stay numbers, all different, down a very long table', () => {
     const got = seriesNumbers(['2a', ...new Array<undefined>(1499).fill(undefined)]);
@@ -69,6 +75,14 @@ describe('the column list', () => {
     l.el.querySelector<HTMLButtonElement>('button[title="Delete column"]')!.click();
     expect(names(l)).toEqual(['formula', 'mw', 'exact off', 'ee (%)']);
   });
+  it('stops at the most columns the settings keep, and says when it changed', () => {
+    const l = show(Array.from({ length: 39 }, (_, i): RGroupColumn => ({ kind: 'custom', name: `c${i}`, on: true })));
+    const add = l.el.querySelector<HTMLButtonElement>('.plate-add')!, heard = vi.fn();
+    l.el.addEventListener('rg-change', heard);
+    expect(add.disabled).toBe(false);
+    add.click();
+    expect([add.disabled, heard.mock.calls.length]).toEqual([true, 1]);
+  });
   it('is kept in the settings in its order, and anything odd in a settings file is left out', () => {
     const cols: RGroupColumn[] = [{ kind: 'custom', name: 'ee (%)', on: false }, { kind: 'mw', on: true }, { kind: 'formula', on: false }, { kind: 'exact', on: true }];
     expect(parseSettings(settingsText({ ...parseSettings(null), rgroupColumns: cols })).rgroupColumns).toEqual(cols);
@@ -102,6 +116,16 @@ describe('drawing a group from the grid', () => {
     expect(g.read()).toEqual([]);
     expect(named(g.el, 'Compound 1 R1').hidden).toBe(false);
   });
+  it('keeps a drawing an empty cell is pasted over', () => {
+    const g1 = methyl(), g = rGroupGrid(['R1', 'R2'], [{ values: ['Me', 'H'] }, { values: [g1, 'H'] }], {});
+    const e = Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { getData: () => 'Cl\tBr\n\tF\n' } });
+    named(g.el, 'Compound 1 R1').dispatchEvent(e);
+    expect(g.read().map((r) => r.values)).toEqual([['Cl', 'Br'], [g1, 'F']]);
+  });
+  it('shows the numbers the table will have, whatever is typed in a blank row below', () => {
+    const g = rGroupGrid(['R1'], [{ number: '2a', values: ['Me'] }, { values: ['Et'] }, { number: '2b', values: [''] }]);
+    expect(named(g.el, 'Compound 2 number').placeholder).toBe('2b');
+  });
   it('says why a group can\'t be drawn', () => {
     const g = rGroupGrid(['R1'], [], { draw: async () => null, cantDraw: () => 'Because' });
     const b = named(g.el, 'Draw Compound 1 R1') as unknown as HTMLButtonElement;
@@ -112,9 +136,9 @@ describe('drawing a group from the grid', () => {
 describe('the drawing window', () => {
   function open(group?: DrawnGroup) {
     let done: (c: DrawnGroup['drawing'] | null) => void = () => {};
-    const clear = vi.fn(), escape = vi.fn(), said: string[] = [], starts: DrawnGroup['drawing'][] = [];
-    const dr: GroupDrawing = { start: (c, _a, d) => { starts.push(c); done = d; }, finish: (keep) => done(keep ? starts.at(-1)! : null), tool: () => {}, current: () => 'chain', blank: (l) => attachmentStart(ACS_1996, l), clear, escape, flash: (t) => said.push(t) };
-    return { clear, escape, got: drawGroup('R1', { group }, dr), done: (c: DrawnGroup['drawing'] | null) => done(c), said, starts, button: (t: string) => [...document.querySelectorAll<HTMLButtonElement>('.group-draw button')].find((b) => b.textContent === t)! };
+    const clear = vi.fn(), escape = vi.fn(), starts: DrawnGroup['drawing'][] = [];
+    const dr: GroupDrawing = { start: (c, _a, d) => { starts.push(c); done = d; }, finish: (keep) => done(keep ? starts.at(-1)! : null), tool: () => {}, current: () => 'chain', blank: (l) => attachmentStart(ACS_1996, l), clear, escape };
+    return { clear, escape, got: drawGroup('R1', { group }, dr), starts, button: (t: string) => [...document.querySelectorAll<HTMLButtonElement>('.group-draw button')].find((b) => b.textContent === t)! };
   }
   it('gives the drawing with the label typed for the table, and closes', async () => {
     const w = open();
@@ -123,11 +147,8 @@ describe('the drawing window', () => {
     expect(await w.got).toEqual({ drawing: { ...w.starts[0], captions: [], arrows: [], shapes: [] }, text: '4-MeOC6H4' });
     expect(document.querySelector('.group-draw')).toBeNull();
   });
-  it('gives nothing when canceled, and keeps the drawing up when it isn\'t one group', async () => {
+  it('gives nothing when canceled', async () => {
     const w = open();
-    w.done({ atoms: [], bonds: [], captions: [], arrows: [], shapes: [] });
-    expect(w.said[0]).toMatch(/attachment point/);
-    expect(document.querySelector('.group-draw')).not.toBeNull();
     // (Clear is a step of the drawing's own; Esc in the window's boxes and buttons is the drawing's too, which asks first)
     w.button('Clear').click();
     expect(w.clear).toHaveBeenCalledTimes(1);
@@ -178,18 +199,48 @@ describe('the whole structure of a row', () => {
   });
 });
 
+it('a press held on a row shows its structure on a touch screen, a tap does not', () => {
+  vi.useFakeTimers();
+  const g = rGroupGrid(['R1'], [{ values: ['Me'] }], { preview: () => document.createElement('canvas') });
+  document.body.append(g.el);
+  const cell = g.el.querySelector('tbody td')!, send = (t: string) => cell.dispatchEvent(Object.assign(new Event(t, { bubbles: true }), { pointerType: 'touch', buttons: 1 }));
+  send('pointerdown'); vi.advanceTimersByTime(200); send('pointerup'); vi.advanceTimersByTime(2000);
+  expect(document.querySelector('.rg-preview')).toBeNull();
+  send('pointerdown'); vi.advanceTimersByTime(PREVIEW_AFTER + 10);
+  expect(document.querySelector('.rg-preview')).not.toBeNull();
+});
+
 describe('a window put aside', () => {
   it('comes back as it was, its closing meanwhile no Cancel', async () => {
+    installModalGuard();
     let w!: AskWindow, ended = false;
     const got = ask('Test', [{ name: 'a', label: 'A', value: '1' }], { onOpen: (x) => { w = x; } }).then((v) => { ended = true; return v; });
+    markDialogChanged(w.el);
     w.hide();
     expect(w.el.open).toBe(false);
     await new Promise((r) => setTimeout(r, 20));
     expect(ended).toBe(false);
     w.show();
+    expect(dialogChanged(w.el)).toBe(true);
     await new Promise((r) => setTimeout(r, 20));
     expect([w.el.open, ended]).toEqual([true, false]);
     w.cancel();
     expect(await got).toBeNull();
+  });
+});
+
+describe('a drawing with something wrong with it', () => {
+  it('is refused by Done, which leaves it up as it is, and is never kept by an end from outside', async () => {
+    const main = readFileSync('src/main.ts', 'utf8').replace(/\r\n/g, '\n');
+    const at = main.indexOf('async function doneCellStructure(');
+    const js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const flash = vi.fn(), finish = vi.fn();
+    const run = (problem: () => string | null) => (new Function('cellEdit', 'place', 'doc', 'flash', 'overlay', 'finishCellStructure', `${js}; return doneCellStructure();`) as (...a: unknown[]) => Promise<void>)({ problem }, null, { contents: () => ({}) }, flash, { focus: () => {} }, finish);
+    await run(() => 'Wrong');
+    expect([flash.mock.calls[0][0], finish.mock.calls.length]).toEqual(['Wrong', 0]);
+    await run(() => null);
+    expect(finish).toHaveBeenCalledWith(true);
+    // (another tab, New or Save ends it with finishCellStructure itself: what is wrong comes back as nothing drawn, and no drawing starts meanwhile)
+    expect(main).toContain('done(got && !problem(got) ? got : null)');
   });
 });

@@ -1,6 +1,7 @@
 // Small windows that ask for a value or two (Rotate…, Scale…). The desktop app can't rely on
 // the browser's own prompt boxes, so these are drawn by the page.
 
+import { dialogChanged, markDialogChanged } from './outside-click';
 import { macKeys } from './mac-keys';
 import { bindNumericStep, keepInRange, setAutoNumber } from './num-range';
 import { previewSlot, showDialog } from './dialog-host';
@@ -424,13 +425,13 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
     }
     cancel.addEventListener('click', () => done(null));
     // (put aside, its close is no Cancel; its close event comes a moment later, maybe once it shows again)
-    let aside = false;
+    let aside = false, changed = false;
     d.addEventListener('close', () => { if (!aside && !d.open) done(null); });
     showDialog(d);
     opts.onOpen?.({
       el: d,
-      hide: () => { if (finished || aside) return; aside = true; d.close(); },
-      show: () => { if (finished || !aside) return; aside = false; if (!d.open) d.showModal(); },
+      hide: () => { if (finished || aside) return; aside = true; changed = dialogChanged(d); d.close(); },
+      show: () => { if (finished || !aside) return; aside = false; if (!d.open) d.showModal(); if (changed) markDialogChanged(d); },
       cancel: () => done(null),
     });
     // the pictures of the choices, drawn now and again as anything changes
