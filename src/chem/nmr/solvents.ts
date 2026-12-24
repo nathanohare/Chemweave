@@ -56,6 +56,12 @@ export const SOLVENT_NAMES: Record<string, string[]> = Object.fromEntries(Object
 /** Every spelling → its solvent's usual name ("meod" → "CD3OD"). */
 export const ALIASES = new Map<string, string>(Object.entries(SOLVENT_NAMES).flatMap(([name, list]) => list.map((a) => [a, name] as [string, string])));
 
+/** Common solvents that are no NMR solvent of the table, by their full names. */
+const OTHER_SOLVENTS = new Set(['acetic acid', 'dichloroethane', 'diethyl ether', 'dioxane', 'ethanol', 'ether', 'ethyl acetate', 'heptane', 'hexane', 'hexanes', 'isopropanol', 'pentane', 'water']);
+const PLAIN_NAMES = new Set(SOLVENTS.flatMap((s) => [...s.plain, ...s.plainImpurity, ...(s.headerOnly ?? [])]).map(plainSolvent));
+/** Whether a whole label is a plain solvent's name, "Acetone", "Hexanes". */
+export const isSolventName = (label: string): boolean => PLAIN_NAMES.has(plainSolvent(label)) || OTHER_SOLVENTS.has(label.trim().toLowerCase());
+
 const ALNUM = /[\p{L}\p{N}]/u;
 
 /** The first NMR solvent a text names (the longest spelling where two start at the same place). */
