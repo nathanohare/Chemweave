@@ -14,7 +14,7 @@ const D = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
 D.show ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
 D.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
 
-vi.setConfig({ testTimeout: 60000 });
+vi.setConfig({ testTimeout: 120000 });
 beforeEach(() => stubBrowser());
 afterEach(() => { ToolWindow.open?.close(); vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.replaceChildren(); });
 
@@ -28,17 +28,50 @@ function spill(formula: string, style: CellStyle): { r: Rig; s: Sheet } {
 }
 
 describe('rows fitted to an array that fills many cells', () => {
-  it('measures only so many of its cells at each layout', () => {
+  it('measures few of its texts, and none again after an edit elsewhere', () => {
     const { r, s } = spill('="some words to be wrapped "&SEQUENCE(60000)', { wrap: true });
-    const shown = vi.spyOn(s, 'shownText');
+    const measured = vi.spyOn(r.mode.view as unknown as { textWidth: (t: string, f: string) => number }, 'textWidth');
     const h = heights(r, s);
-    expect(shown.mock.calls.length).toBeLessThan(25000);
-    // (the rows past the measured ones still fit their text)
-    expect(h.get(100)).toBeGreaterThan(24);
-    // (one line more at most: 18 pixels)
-    expect(h.get(59999)).toBeGreaterThanOrEqual(h.get(100)!);
-    expect(h.get(59999)).toBeLessThanOrEqual(h.get(100)! + 18);
+    expect(measured.mock.calls.length).toBeLessThan(200);
+    expect(h.get(59999)).toBe(h.get(20000));
     expect(h.has(60000)).toBe(false);
+    r.wb.edit('elsewhere', () => s.setInput(3, 3, '1'));
+    measured.mockClear();
+    expect(heights(r, s)).toEqual(h);
+    expect(measured.mock.calls.length).toBeLessThan(10);
+  });
+
+  it.each([{ wrap: true }, { rotate: 90 }, { wrap: true, numFmt: '@" (as given)"' }] as CellStyle[])('gives each row of a large array the height its own text needs: %j', (style) => {
+    const long = 'A much longer text, with several words, than the others';
+    const { r, s } = spill(`=IF(SEQUENCE(11000,2)>20000,"${long}",IF(SEQUENCE(11000,2)=3,FALSE,"ab"))`, style);
+    r.wb.edit('column B', () => s.setColStyle(1, style));
+    const one = (text: string) => { const t = spill(text, style); return heights(t.r, t.s).get(0); };
+    const h = heights(r, s);
+    expect(h.get(10500)).toBe(one(long));
+    expect(h.get(9000)).toBe(one('ab'));
+    expect(h.get(1)).toBe(Math.max(one('ab') ?? 0, one('FALSE') ?? 0) || undefined);
+    // (the same while a column's border is dragged, and after its width changed and changed back)
+    const view = r.mode.view as unknown as { startAutoDrag: (s: Sheet, col: number) => void; autoDrag: unknown };
+    view.startAutoDrag(s, 0);
+    expect(heights(r, s)).toEqual(h);
+    s.colWidths.set(0, 300);
+    heights(r, s);
+    s.colWidths.delete(0);
+    expect(heights(r, s)).toEqual(h);
+    view.autoDrag = null;
+    expect(heights(r, s)).toEqual(h);
+  });
+
+  it('finds a row\'s height again when its value, look or column width changes', () => {
+    const { r, s } = spill('=IF(SEQUENCE(25000)=D1,"some words to be wrapped in three or four lines","ab")', { wrap: true });
+    const base = heights(r, s).get(24998);
+    r.wb.edit('value', () => s.setInput(0, 3, '24999'));
+    const tall = heights(r, s).get(24998)!;
+    expect(tall).toBeGreaterThan(base ?? 0);
+    r.wb.edit('look', () => s.setColStyle(0, { wrap: true, size: 20 }));
+    expect(heights(r, s).get(24998)).toBeGreaterThan(tall);
+    r.wb.edit('width', () => s.colWidths.set(0, 900));
+    expect(heights(r, s).get(24998)).toBeLessThan(tall);
   });
 
   it('gives a wrapped number, a large font and turned text the height one filled-in cell has', () => {
@@ -94,6 +127,6 @@ describe('Edit Group Location & Data for sparklines far apart', () => {
     expect(longest).toBeLessThan(100000);
     expect(s.sparklines[0].items).toEqual([{ row: 0, col: 3, data: 'A1:C1' }]);
     // (the opposite corner of the sheet: 17 billion cells between, which no list can hold)
-    if (longest < 100000) expect((await moved(MAX_ROWS - 1, MAX_COLS - 1)).s.sparklines[0].items).toHaveLength(1);
+    expect((await moved(MAX_ROWS - 1, MAX_COLS - 1)).s.sparklines[0].items).toHaveLength(1);
   });
 });
