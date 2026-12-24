@@ -260,7 +260,7 @@ const LEADING_SYMBOL = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(
 const HALIDE_AT = /^(?:Cl|Br|F|I)(?![a-z])/;
 
 /** A group on phosphorus with its count, as written in a phosphine's formula. */
-const ON_PHOSPHORUS = /(Ph|Mes|Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|t-?Bu|Pr|Bu|Cy|Bn|Tol|Ad|H)([23]?)/y;
+const ON_PHOSPHORUS = /(3,5-Xyl|[omp]-Tol|Ph|Mes|Xyl|Ar|Het|Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|t-?Bu|Pr|Bu|Cy|Bn|Tol|Ad|H)([23]?)/y;
 
 /**
  * A phosphine's formula out of its brackets, with its P first and its tert-butyls in brackets, where Pt would be platinum: MePPh2 and
@@ -276,7 +276,7 @@ function phosphine(name: string): string | null {
     if (!m) return null;
     on += Number(m[2] || 1);
     if (on > 3) return null;
-    if (/^t-?Bu/.test(m[0])) tert += Number(m[2] || 1); else groups.push(m[0].replace('-', ''));
+    if (/^t-?Bu/.test(m[0])) tert += Number(m[2] || 1); else groups.push(/^(?:3,|[omp]-)/.test(m[0]) ? `(${m[1]})${m[2]}` : m[0].replace('-', ''));
     at += m[0].length;
   }
   if (!donor || on !== 3) return null;
@@ -381,7 +381,7 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
 function phosphineBracketed(label: string): string {
   for (const m of label.matchAll(/[A-Z][a-z]?(?![a-z])/g)) {
     if (GROUP_LIKE.has(m[0]) || !isMetal(elementNumber(m[0]) ?? 0)) continue;
-    const from = m.index + m[0].length, name = /^P(?:(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu)|Pr|Bu)[23]?){1,3}(?=(?:Cl|Br|I|F|Me|O(?:Ac|Tf|Ts|Ms|Bz|Piv|H|Me)|OCOCF3|NTf2|CN|BF4|[PS]F6|SbF6)\d?(?:$|[A-Z(])|\((?!P))/.exec(label.slice(from, from + 24))?.[0];
+    const from = m.index + m[0].length, name = /^P(?:(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu)|Pr|Bu)[23]?){1,3}(?=(?:Cl|Br|I|F|Me|O(?:Ac|Tf|Ts|Ms|Bz|Piv|H|Me)|OCOCF3|NTf2|CN|BF4|PF6|SbF6)\d?(?:$|[A-Z(])|\((?!P))/.exec(label.slice(from, from + 24))?.[0];
     if (!name) continue;
     // (the longest that is a whole phosphine: the Me of PdPPh3Me is the metal's, that of PdPPh2MeCl2 the phosphine's; never one that a count follows, PdPPh2Me2Cl)
     for (let end = name.length; end > 3; end--) if (isPhosphine(name.slice(0, end)) && !/^\d/.test(label.slice(from + end))) return `${label.slice(0, from)}(${name.slice(0, end)})${label.slice(from + end)}`;
@@ -408,7 +408,8 @@ function spellMetal(label: string): string {
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);
   // (a phosphine with tert-butyls that is a label of its own, TolPtBu2, and a thioether in brackets of its own, (Me2S): not platinum, not a chain)
-  if (/Pt-?Bu/.test(t) && isPhosphine(t)) return phosphine(t)!;
+  const bare = /^\([^()]*\)$/.test(t) ? t.slice(1, -1) : t;
+  if (/Pt-?Bu/.test(bare) && isPhosphine(bare)) return phosphine(bare)!;
   if (/^\(.*S\)$/.test(t) && THIOETHER.test(t.slice(1, -1))) return t.slice(1, -1);
   if (own) return `[${metalFormula(own[1])}]${own[2]}`;
   const ion = metalAfterLigands(t);
@@ -434,8 +435,8 @@ function spellMetal(label: string): string {
   const first = /^([A-Z][a-z]?)/.exec(t)?.[1];
   if (!first || !isMetal(elementNumber(first) ?? 0)) {
     // (halides, then the metal and its ligands in brackets, Cl2Pd(PPh3)2: PdCl2(PPh3)2; not a chain's, BrMg(CH2)3)
-    const halides = /^((?:(?:Cl|Br|F|I)[2-6]?(?![a-z]))+)([A-Z][a-z]?)(?=\((?!O?C(?:[HFD]2?(?!\d)|6H4|[=≡#])))/.exec(t);
-    if (halides && !(/^(?:Mg|Zn|Cd|Hg|Al|Sn)$/.test(halides[2]) && /^\(C\d?H/.test(t.slice(halides[0].length))) && !GROUP_LIKE.has(halides[2]) && !ALKALI_METAL.test(halides[2]) && isMetal(elementNumber(halides[2]) ?? 0)) return metalFormula(halides[2] + halides[1] + t.slice(halides[0].length));
+    const halides = /^((?:(?:Cl|Br|F|I)[2-6]?(?![a-z]))+)([A-Z][a-z]?)(?=\((?!O?C(?:[HFD]2?(?!\d)|6H4|[=≡#])|(?:O?C(?:Me2?C|\([A-Z][a-zA-Z\d]{0,8}\)2|6F4|10H[68]\))|(?:Si|Ge|Sn)(?:Me|Et|Ph)2\))))/.exec(t);
+    if (halides && !(/^(?:Mg|Zn|Cd|Hg|Al|Sn)$/.test(halides[2]) && /^\(C(?:\d?H|O2)/.test(t.slice(halides[0].length))) && !GROUP_LIKE.has(halides[2]) && !ALKALI_METAL.test(halides[2]) && isMetal(elementNumber(halides[2]) ?? 0)) return metalFormula(halides[2] + halides[1] + t.slice(halides[0].length));
     // (a halide or group before the metal, ClPd(Me3P)2 or ClPd(OC)2: the ligands after it as they are read there)
     const metal = [...t.matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((m) => !GROUP_LIKE.has(m[0]) && isMetal(elementNumber(m[0]) ?? 0) && !/^(?:Pt-?Bu|N(?:iPr|iBu))/.test(t.slice(m.index)));
     const from = metal ? metal.index + metal[0].length : 0;

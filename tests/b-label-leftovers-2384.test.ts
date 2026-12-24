@@ -32,7 +32,6 @@ function drawn(label: string, bonds = 0): { doc: Doc; id: number } {
 }
 const warned = ({ doc, id }: { doc: Doc; id: number }): string => atomWarnings(doc, doc.atoms.get(id)!).join(' ');
 const saved = ({ doc }: { doc: Doc }, files = false): string => canonical(toMolfile(doc, doc.atoms.keys(), '', { files }).molblock);
-const formula = (label: string): string | undefined => labelTip(label, [])?.formula;
 
 describe('a diazo group written in a label', () => {
   // Structures by name in PubChem: diazomethane, ethyl diazoacetate, trimethylsilyldiazomethane, phenyldiazomethane, dimethyl diazomalonate
@@ -66,6 +65,34 @@ describe('a diazo group written in a label', () => {
   });
 });
 
+describe('azo compounds written as one label', () => {
+  // Structures by name in PubChem: azo-tert-butane, 2,2'-azobis(2-methylpropionitrile), azoethane, hexafluoroazomethane,
+  // 2,2'-azopropane, azobenzene, 4-methoxyazobenzene, 1,4-bis(phenylazo)benzene, diethyl azodicarboxylate
+  it.each([
+    ['Me3CN2CMe3', 'CC(C)(C)N=NC(C)(C)C'], ['Me3CN=NCMe3', 'CC(C)(C)N=NC(C)(C)C'], ['(CH3)3CN2C(CH3)3', 'CC(C)(C)N=NC(C)(C)C'], ['NCC(Me)2N2C(Me)2CN', 'CC(C)(C#N)N=NC(C)(C)C#N'],
+    ['C2H5N2C2H5', 'CCN=NCC'], ['CF3N2CF3', 'FC(F)(F)N=NC(F)(F)F'], ['Me2CHN2CHMe2', 'CC(C)N=NC(C)C'], ['Me2CHN=NCHMe2', 'CC(C)N=NC(C)C'], ['(Ph)N2(Ph)', 'c1ccc(cc1)N=Nc1ccccc1'],
+    ['C6H5N2C6H5', 'c1ccc(cc1)N=Nc1ccccc1'], ['PhN2(C6H4OMe)', 'COc1ccc(cc1)N=Nc1ccccc1'], ['PhN2C6H4N2Ph', 'c1ccc(cc1)N=Nc1ccc(cc1)N=Nc1ccccc1'], ['EtOC(O)N2C(O)OEt', 'CCOC(=O)N=NC(=O)OCC'],
+  ])('%s', (label, smiles) => { expect(saved(drawn(label))).toBe(canonical(smiles)); expect(warned(drawn(label))).toBe(''); });
+  it('reads each of two azo or diazo groups', () => {
+    // no source needed: each written out from its label
+    for (const [label, smiles] of [['CH3N2CH2CH2N2CH3', 'CN=NCCN=NC'], ['PhN2CH2N2Ph', 'c1ccc(cc1)N=NCN=Nc1ccccc1'], ['N2CHN2Ph', '[N-]=[N+]=CN=Nc1ccccc1']]) expect(saved(drawn(label)), label).toBe(canonical(smiles));
+    // (a carbon with a bond too many is still flagged)
+    expect(warned(drawn('N2CHCH2N2'))).toContain('5 bonds');
+  });
+  it('keeps an acyl after N2H one, and a diazo salt', () => {
+    // no source needed: the acetyl is written C(O)Me; sodium diazoacetate by name in PubChem
+    expect(saved(drawn('N2HC(O)Me', 1))).toMatch(/C\(C\)=O|C\(=O\)/);
+    expect(labelTip('N2CHCO2Na', [])?.formula).toBe('C2HN2NaO2');
+  });
+});
+
+describe('groups written first with a double bond after their atom', () => {
+  // Structures by name in PubChem: acetone, isobutene, phosgene, tetrafluoroethylene, dimethyl sulfoxide, trimethylphosphine oxide, methylenetriphenylphosphorane, acetone azine
+  it.each([['Me2C=O', 'CC(C)=O'], ['Me2C=CH2', 'CC(C)=C'], ['Cl2C=O', 'O=C(Cl)Cl'], ['F2C=CF2', 'FC(F)=C(F)F'], ['Me2S=O', 'CS(C)=O'], ['Me3P=O', 'CP(C)(C)=O'], ['Ph3P=CH2', 'C=P(c1ccccc1)(c1ccccc1)c1ccccc1'], ['Me2C=NN=CMe2', 'CC(C)=NN=C(C)C']])('%s', (label, smiles) => {
+    expect(saved(drawn(label))).toBe(canonical(smiles));
+  });
+});
+
 describe('a nitrile, azide or nitro group written first, joined by what is written last', () => {
   // no source needed: each written out from its label, with a methyl on the atom it ends in
   it.each([['NO2CH2CO2', 'COC(=O)C[N+](=O)[O-]'], ['NCCH2CO2', 'COC(=O)CC#N'], ['NCCH=CH', 'CC=CC#N'], ['N3CH=CH', 'CC=CN=[N+]=[N-]']])('%s on a bond', (label, smiles) => {
@@ -82,6 +109,10 @@ describe('a nitrile, azide or nitro group written first, joined by what is writt
     expect(saved(drawn('N3Ar', 1))).toBe(canonical('C*N=[N+]=[N-]'));
     expect(saved(drawn('SCNAr', 1))).toBe(canonical('C*N=C=S'));
   });
+  it('and keeps what is written after the aryl group', () => {
+    // no source needed: each written out from its label, with a methyl on its aryl group
+    for (const [label, smiles] of [['O2NArBr', 'C*(Br)[N+](=O)[O-]'], ['N3ArMe', 'C*(C)N=[N+]=[N-]'], ['SCNArCl', 'C*(Cl)N=C=S'], ['NCArOMe', 'C*(OC)C#N']]) expect(saved(drawn(label, 1)), label).toBe(canonical(smiles));
+  });
 });
 
 describe('ligands and complexes written in other ways', () => {
@@ -89,6 +120,8 @@ describe('ligands and complexes written in other ways', () => {
   it.each([
     ['TolPtBu2', 'Cc1ccc(P(C(C)(C)C)C(C)(C)C)cc1'], ['MePtBu2', 'CP(C(C)(C)C)C(C)(C)C'], ['PtBuPh2', 'CC(C)(C)P(c1ccccc1)c1ccccc1'], ['AdPtBu2', 'CC(C)(C)P(C(C)(C)C)C12CC3CC(CC(C3)C1)C2'], ['(Me2S)', 'CSC'],
     ['PdCl2((MeO)3P)2', 'Cl[Pd]Cl.COP(OC)OC.COP(OC)OC'], ['Pd(MeOPPh2)2', '[Pd].COP(c1ccccc1)c1ccccc1.COP(c1ccccc1)c1ccccc1'], ['PdCl2(Me2SO)2', 'Cl[Pd]Cl.CS(C)=O.CS(C)=O'],
+    ['o-TolPtBu2', 'Cc1ccccc1P(C(C)(C)C)C(C)(C)C'], ['3,5-XylPtBu2', 'Cc1cc(C)cc(P(C(C)(C)C)C(C)(C)C)c1'], ['ArPtBu2', '*P(C(C)(C)C)C(C)(C)C'], ['PtBu2Ar', '*P(C(C)(C)C)C(C)(C)C'], ['(TolPtBu2)', 'Cc1ccc(P(C(C)(C)C)C(C)(C)C)cc1'],
+    ['PdCl2(o-TolPPh2)2', 'Cl[Pd]Cl.Cc1ccccc1P(c1ccccc1)c1ccccc1.Cc1ccccc1P(c1ccccc1)c1ccccc1'], ['Cl2Ge(1,4-dioxane)', 'Cl[Ge]Cl.C1COCCO1'],
     ['GeCl2(dioxane)', 'Cl[Ge]Cl.C1COCCO1'], ['GeCl2·dioxane', 'Cl[Ge]Cl.C1COCCO1'],
   ])('%s reads as its name says', (label, smiles) => { expect(saved(drawn(label))).toBe(canonical(smiles)); });
   it('platinum alkyls stay platinum', () => {
@@ -96,6 +129,9 @@ describe('ligands and complexes written in other ways', () => {
   });
   it('a phosphine without brackets before an acetate or triflate leaves it on the metal', () => {
     for (const [label, same] of [['PdPPh3OAc', 'Pd(OAc)(PPh3)'], ['AgPPh3OTf', 'Ag(OTf)(PPh3)'], ['AuPPh3NTf2', 'Au(NTf2)(PPh3)']]) expect(saved(drawn(label)), label).toBe(saved(drawn(same)));
+  });
+  it('two acetates or triflates without brackets are two', () => {
+    for (const [label, same] of [['Pd(PPh3)OAc2', 'Pd(PPh3)(OAc)2'], ['PdPPh3OAc2', 'Pd(PPh3)(OAc)2'], ['PdOAc2', 'Pd(OAc)2'], ['CuOTf2', 'Cu(OTf)2']]) expect(saved(drawn(label)), label).toBe(saved(drawn(same)));
   });
   it('counts the electrons of halides written before the metal', () => {
     // Pd(II) and Pt(II) with 16, Ir(I) with 16 (Vaska's complex), Au(I) with 14: Housecroft and Sharpe, Inorganic Chemistry, 5th ed., 2018, chapter 24
@@ -110,6 +146,9 @@ describe('ligands and complexes written in other ways', () => {
     expect(saved(drawn('BrMg(CH2)3', 1))).toBe(canonical('CCC[CH2][Mg]Br'));
     expect(saved(drawn('BrMg(CH2CH2)2', 1))).toBe(canonical('CCCC[CH2][Mg]Br'));
     expect(saved(drawn('BrMg(C6H4)', 1))).toBe(canonical('Cc1ccc([Mg]Br)cc1'));
+    expect(saved(drawn('BrMg(CMe2CH2)', 1))).toBe(canonical('CC[C](C)(C)[Mg]Br'));
+    // (and a methyl or tert-butyl in brackets one group on the metal)
+    expect(saved(drawn('Cl2Zr(C(CH3)3)2'))).toBe(saved(drawn('ZrCl2(CMe3)2')));
   });
   it('gives a metal with only neutral ligands no hydrogens', () => {
     for (const label of ['(PPh3)2Pb', '(CO)4In', 'Al(THF)']) expect(saved(drawn(label)), label).not.toMatch(/\[\w+H\d?\]/);
@@ -179,6 +218,23 @@ describe('a plain bold or hashed bond drawn towards a label between two bonds', 
       const bold = [...doc.bonds.values()].find((b) => b.display === 'bold')!;
       expect(mirrorRule(doc)(bold), label).toBe('hash');
       expect(chiralShown(doc), label).toBe(true);
+    }
+  });
+  it('of a label with two ring atoms, only at the end that is the stereocenter', () => {
+    // no source needed: 1,4-dioxan-2-ol, whose one stereocenter is the CH that has the OH
+    for (const label of ['CH(OH)CH2', 'CH2CH(OH)']) for (const from of [4, 1]) {
+      const doc = new Doc();
+      const [bold, id] = doc.edit('Draw', () => {
+        const ids = [0, 1, 2, 3, 4].map((k) => doc.addAtom(20 * Math.sin(k * 0.4 * Math.PI), -20 * Math.cos(k * 0.4 * Math.PI), k === 1 || k === 4 ? 8 : 6, k ? {} : { label }).id);
+        for (let k = 1; k < 4; k++) doc.addBond(ids[k], ids[k + 1]);
+        doc.addBond(ids[5 - from], ids[0]);
+        return [doc.addBond(ids[from], ids[0], 1, 'bold').id, ids[0]];
+      });
+      const told = mirrorRule(doc)(doc.bonds.get(bold)!), shown = chiralShown(doc), before = saved({ doc });
+      doc.edit('Expand Label', () => { expandBetween(doc, id); });
+      const chiral = saved({ doc }).includes('@');
+      expect([told, shown, before], `${label} ${from}`).toEqual([chiral ? 'hash' : 'bold', chiral, saved({ doc })]);
+      expect(chiral, `${label} ${from}`).toBe((label === 'CH(OH)CH2') === (from === 4));
     }
   });
 });

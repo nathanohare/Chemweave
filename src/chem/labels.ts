@@ -2292,6 +2292,12 @@ function metalAnions(items: Item[], ext: number): Item[] | null {
     }
     const acid = hydroxide ? null : acidAnion(run), sulfonate = acid || !(starts(i) || carbonNick(it) || plainItem(it, 'C')) ? null : sulfonateAnion(run);
     // (OMs, OTs and OPh, one ligand each, not an oxo with a sulfonyl or aryl on the metal; but VOPc is an oxo's)
+    // (two of them without brackets, PdPPh3OAc2 or PdOAc2: each an acetate, no oxo with two acetyls)
+    if (starts(i) && plainItem(it, 'O', 1) && next && 'tok' in next && /^(?:Ac|Piv|Bz|Tf|Ts|Ms)$/.test(next.tok.text) && next.tok.count > 1 && next.tok.count < 5 && !next.tok.charge) {
+      out.push({ group: [it, { tok: { ...next.tok, count: 1 } }], count: next.tok.count, charge: '' });
+      i++;
+      continue;
+    }
     if (starts(i) && plainItem(it, 'O', 1) && (carbonNick(next) || sulfurNick(next))) {
       out.push({ group: [it, next], count: 1, charge: '' });
       i++;
@@ -3578,24 +3584,25 @@ function multipleBondFirst(items: Item[], ext: number): { items: Item[]; full: b
   if (!('tok' in last) && 'group' in last && last.group.length === 1 && (el(last.group[0], 'O') || el(last.group[0], 'S')) && items.length > n + 1) return text === 'NO2' && el(items[0], 'N') ? multipleBondFirst([...items.slice(0, -1), last.group[0]], ext) : null;
   // (a nitrile's C is on a carbon, a silicon and its like, a nitrogen, a phosphorus or a halogen: not on the hydrogens or groups of an amine's own carbon)
   // (nor a group that starts with a carbon, a silicon or a sulfonyl's sulfur, NCPh, NCTMS or NCTs, but the N-acyl NCOMe)
+  const aryl = (it: Item) => 'tok' in it && it.tok.kind === 'nick' && /^(?:Ar|Het)$/.test(it.tok.text) && NICKNAMES[it.tok.text] === '*' && it.tok.count <= 1;
   const group = rest.length === 1 && 'tok' in next && next.tok.kind === 'nick' && next.tok.count <= 1 && !next.tok.charge ? NICKNAMES[next.tok.text] : undefined;
-  if (cn && !(group && /^(?:C(?!l)|c|\[Si\]|S\(|\*$)/.test(group)) && !onCarbon(next) && !('tok' in next && next.tok.kind === 'el' && next.tok.count <= 1 && ['Si', 'Ge', 'Sn', 'N', 'P', 'As', 'F', 'Cl', 'Br', 'I'].includes(next.tok.text))) return null;
+  if (cn && !aryl(next) && !(group && /^(?:C(?!l)|c|\[Si\]|S\(|\*$)/.test(group)) && !onCarbon(next) && !('tok' in next && next.tok.kind === 'el' && next.tok.count <= 1 && ['Si', 'Ge', 'Sn', 'N', 'P', 'As', 'F', 'Cl', 'Br', 'I'].includes(next.tok.text))) return null;
   const at = 'tok' in items[0] ? items[0].tok.at : undefined;
   const nick: Item = { tok: { kind: 'nick', text, count: 1, charge: '', ...(at !== undefined ? { at } : {}) } };
   const reads = (its: Item[], m: number) => { const b = new LabelBuilder(m); b.seq(its); return !!b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.joinsLike() && b.isSaturated(); };
   const whole = [nick, ...rest];
   // (one with a group of any kind, O2NAr, has room there for the bond)
-  const aryl = (it: Item) => 'tok' in it && it.tok.kind === 'nick' && /^(?:Ar|Het|HetAr)$/.test(it.tok.text) && NICKNAMES[it.tok.text] === '*' && it.tok.count <= 1;
   const generic = () => { const b = new LabelBuilder(0); b.seq(whole); return b.g.atoms.some((x) => x.dummy); };
   if (reads(whole, 0) && !(ext && generic())) return { items: whole, full: true };
   // (a salt, NCCH2CO2Na or NCCH(Na)CO2Et: what it is of the acid, with the alkali metal where the hydrogen is)
   const acid = asAcid(whole);
   if (acid && reads(acid, 0)) return { items: whole, full: true };
   if (!ext) return null;
+  // (an aryl group of no kind has room for the bond, NCAr, N3Ar and O2NArBr, with what is written after it)
+  if (aryl(next)) return { items: [next, { group: [nick], count: 1, charge: '', hang: true }, ...rest.slice(1)], full: false };
   for (let k = items.length - 1; k >= n; k--) {
     const it = items[k];
-    // (an aryl group of no kind has room for the bond, NCAr and N3Ar; an acetate's end, NO2CH2CO2, is joined by its O)
-    if (aryl(it) && k === n) return { items: [it, { group: [nick], count: 1, charge: '', hang: true }], full: false };
+    // (an acetate's end, NO2CH2CO2, is joined by its O)
     if (k === items.length - 1 && ext === 1 && (el(it, 'O', 2) || el(it, 'O')) && k > n) {
       const acyl = carboxylateFirst([nick, ...rest], ext, true);
       if (acyl && acyl !== 'unread' && reads(acyl, ext)) return { items: acyl, full: false };
@@ -3614,8 +3621,9 @@ function multipleBondFirst(items: Item[], ext: number): { items: Item[]; full: b
  * A formula with an N2 written on a carbon, as the diazo compound it stands for: CH2N2, EtO2CCHN2, N2CHCO2Et, COCHN2, C(N2)CO2Et.
  * Read as a chain it would be a hydrazine, with hydrogens the text doesn't write. Its carbon has two hydrogens at most; an N2 with
  * its own hydrogens, CH2N2H3, is left, and so is one before an oxygen or another element, a molecular formula such as CH2N2O.
+ * Between two groups it is an azo group. `inside`: what is written after another N2 of the label, joined to that.
  */
-function diazoItems(items: Item[], ext = 0): Item[] {
+function diazoItems(items: Item[], ext = 0, inside = false): Item[] {
   const el = (it: Item | undefined, sym: string, count = 1) => !!it && 'tok' in it && it.tok.kind === 'el' && it.tok.text === sym && Math.max(1, it.tok.count) === count && !it.tok.charge && !it.tok.mass;
   const n2 = (it: Item | undefined) => el(it, 'N', 2) || (!!it && 'group' in it && it.count === 1 && !it.charge && it.group.length < 3 && (it.group.length === 1 || (isBond(it.group[0]) && it.group[0].bond === 2)) && el(it.group[it.group.length - 1], 'N', 2));
   const double = (it: Item | undefined) => !!it && isBond(it) && it.bond === 2;
@@ -3623,9 +3631,10 @@ function diazoItems(items: Item[], ext = 0): Item[] {
   const group: Item = { group: [{ tok: { kind: 'nick', text: DIAZO_GROUP, count: 1, charge: '' } }], count: 1, charge: '', hang: true, order: 2 };
   const k = items.findIndex(n2);
   // (nor in a metal's label, whose N2 is a ligand, and calcium cyanamide, CaCN2)
-  if (k < 0 || items.some((it) => 'tok' in it && it.tok.kind === 'el' && isMetal(elementNumber(it.tok.text) ?? 0))) return items;
+  // (but for the alkali metal of a salt, N2CHCO2Na)
+  if (k < 0 || items.some((it, i) => 'tok' in it && it.tok.kind === 'el' && isMetal(elementNumber(it.tok.text) ?? 0) && !(ALKALI.has(it.tok.text) && i > k + 1))) return items;
   // (what is after it may have one of its own, N2CHCOCHN2; a label has at most a few)
-  const more = (its: Item[]): Item[] => (its.some(n2) && its.length < items.length ? diazoItems(its) : its);
+  const more = (its: Item[]): Item[] => (its.some(n2) && its.length < items.length ? diazoItems(its, 1, true) : its);
   const oxygen = (it: Item | undefined) => el(it, 'O') || el(it, 'O', 2) || (!!it && 'group' in it && it.group.length === 1 && el(it.group[0], 'O')) || (!!it && isBond(it));
   // (beside a carbonyl's carbon it is an azo group: EtO2CN2CO2Et, and N2CONH2 on a bond, never a second double bond on that carbon)
   // (and so it is between any two groups, whose hydrogens the text would write on a hydrazine: PhN2Ph, CH3N2CH3, BocN2Boc)
@@ -3633,23 +3642,29 @@ function diazoItems(items: Item[], ext = 0): Item[] {
   const azo = (): Item[] => {
     // (one in brackets is on the carbon before it, PhCOC(N2)Me)
     if ('group' in items[k]) return items;
-    const left = items[k - 1], next = items[k + 1];
-    const before = k === 0 ? ext === 1 : hydrogens(left) ? el(items[k - 2], 'C') : el(left, 'C') || (el(left, 'O') && el(items[k - 2], 'C')) || ('tok' in left && left.tok.kind !== 'el' && left.tok.count <= 1);
-    const after = el(next, 'C') || (!!next && 'tok' in next && next.tok.kind !== 'el' && next.tok.count <= 1);
-    return before && after ? [...items.slice(0, k), n1(), { bond: 2 }, n1(), ...items.slice(k + 1)] : items;
+    // (joined to a carbon, with its hydrogens, halogens or groups in brackets written after it, C2H5, CF3, C(Me)2 or C(O), or to one group)
+    const carbon = (it: Item | undefined) => !!it && 'tok' in it && it.tok.kind === 'el' && it.tok.text === 'C' && !it.tok.charge;
+    const one = (it: Item | undefined) => !!it && !isBond(it) && !oxygen(it) && ('group' in it ? it.count === 1 && !it.charge : it.tok.kind !== 'el' && it.tok.count <= 1);
+    const next = items[k + 1];
+    let j = k - 1;
+    while (j > 0 && !carbon(items[j]) && (hydrogens(items[j]) || 'group' in items[j] || el(items[j], 'O') || isBond(items[j]) || (terminal(items[j]) && 'tok' in items[j] && (items[j] as { tok: Token }).tok.kind === 'el'))) j--; // bounded: j goes down to 0
+    const before = k === 0 ? ext === 1 : (j < k && carbon(items[j])) || one(items[k - 1]);
+    return before && (carbon(next) || one(next)) ? [...items.slice(0, k), n1(), { bond: 2 }, n1(), ...more(items.slice(k + 1))] : items;
   };
   const goesOn = (it: Item | undefined) => !it || el(it, 'C') || (!isBond(it) && ('group' in it || it.tok.kind !== 'el'));
   // (written first: N2CHCO2Et, N2=CHCO2Et, N2C(CO2Me)2)
   if (k === 0) {
     // (and from the other end, N2HC)
-    if (hydrogens(items[1]) && hydrogens(items[1]) < 3 && el(items[2], 'C') && goesOn(items[3])) return [items[2], items[1], group, ...more(items.slice(3))];
+    if (hydrogens(items[1]) && hydrogens(items[1]) < 3 && el(items[2], 'C') && goesOn(items[3]) && !oxygen(items[3])) return [items[2], items[1], group, ...more(items.slice(3))];
     const c = double(items[1]) ? 2 : 1, h = hydrogens(items[c + 1]);
     if (!el(items[c], 'C') || h > 2 || (!h && c === 1 && oxygen(items[2]))) return c === 1 ? azo() : items;
     return [...items.slice(c, h ? c + 2 : c + 1), group, ...more(items.slice(h ? c + 2 : c + 1))];
   }
   const end = double(items[k - 1]) ? k - 1 : k, c = hydrogens(items[end - 1]) ? end - 2 : end - 1;
   // (with the groups before and after it and its hydrogens the carbon has two bonds left for the N2: not CH2N2CH3, a chain)
-  if (!el(items[c], 'C') || (c > 0 ? 1 : 0) + hydrogens(items[end - 1]) + (k + 1 < items.length ? 1 : 0) > 2 || !goesOn(items[k + 1])) return end === k ? azo() : items;
+  // (groups written before their carbon each take a bond of it, the Me3 of Me3CN2CMe3; joined to an N2 before, it has that bond too)
+  const lead = items.slice(0, Math.max(0, c)), counted = lead.length && lead.every((it) => terminal(it)) ? lead.reduce((t, it) => t + (isBond(it) ? 0 : 'tok' in it ? Math.max(1, it.tok.count) : it.count), 0) : c > 0 ? 1 : inside && k + 1 < items.length && !('group' in items[k]) ? ext : 0;
+  if (!el(items[c], 'C') || counted + hydrogens(items[end - 1]) + (k + 1 < items.length ? 1 : 0) > 2 || !goesOn(items[k + 1])) return end === k ? azo() : items;
   const two = c === 1 && k === items.length - 1 && end - 1 === c ? items[0] : undefined;
   if (two && 'group' in two && two.count === 2) return [items[c], group, two];
   if (end === k && c === k - 1 && !('group' in items[k]) && el(items[c - 1], 'O', 2)) return azo();
@@ -4164,7 +4179,6 @@ export function rCountedAfter(tokAt: (j: number) => Token | null | undefined, k:
  * the same either way; read forwards, two or more would bond to each other.
  */
 function leadingGroupsFirst(items: Item[]): Item[] | null {
-  if (items.some(isBond)) return null;
   let k = 0, groups = 0;
   for (; k < items.length && terminal(items[k]); k++) {
     const it = items[k];
@@ -4175,7 +4189,8 @@ function leadingGroupsFirst(items: Item[]): Item[] | null {
   if (!atom || !('tok' in atom) || atom.tok.kind !== 'el' || atom.tok.text === 'H' || atom.tok.count > 1) return null;
   // (one group before an O, N, S or P still moves it to the front: MeOH and MeNH2 given to a metal
   // give it the O's or N's lone pair, so that atom comes first)
-  if (groups < 1 || (groups < 2 && !DONOR_ATOMS.has(atom.tok.text))) return null;
+  // (with a bond written after it, the groups before it hang from it too: (MeO)2C=O and Me2C=CH2, not a chain MeO–OMe)
+  if (groups < 1 || (groups < 2 && (items.some(isBond) || !DONOR_ATOMS.has(atom.tok.text)))) return null;
   // (PhIO is iodosylbenzene, PhI=O: an I after an aryl group holds the O after it, not PhOI)
   const last = items[k - 1], lead = items[0];
   if (k === 2 && atom.tok.text === 'O' && !atom.tok.charge && k + 1 === items.length && 'tok' in last && last.tok.kind === 'el' && last.tok.text === 'I' && last.tok.count <= 1 && !last.tok.charge
@@ -4272,7 +4287,9 @@ export function formulaGroups(written: Token[]): Token[] {
       // (hydrogens written first are the first atom's, as on the left of a bond: H2NCO is H2N–C=O)
       if (name !== 'N2+' && out.length && out.every((t) => t.kind === 'el' && t.text === 'H')) continue;
       // (after O2 or S2 of a sulfonyl or a halogen count, CF2CN or SO2N3, it is still the group)
-      if (prev && prev.kind === 'el' && prev.text !== 'H' && prev.count > 1 && !['O', 'S'].includes(prev.text) && !oneBond(elementNumber(prev.text) ?? 0)) continue;
+      if (prev && prev.kind === 'el' && prev.text !== 'H' && prev.count > 1 && !['O', 'S'].includes(prev.text) && !oneBond(elementNumber(prev.text) ?? 0)
+        // (nor after an azo group's N2, PhN2C6H4OMe or C6H5N2C6H5)
+        && !(prev.text === 'N' && prev.count === 2 && out.length > 1 && FORMULA_RINGS.test(name))) continue;
       out.push({ kind: 'nick', text: name, count: 1, charge: name.endsWith('+') ? '' : toks[j - 1].charge, ...(toks[i].at !== undefined ? { at: toks[i].at } : {}) });
       i = j - 1;
       done = true;
@@ -4381,7 +4398,7 @@ const WHOLE_FORMULAS: Record<string, string> = Object.assign(Object.create(null)
   N3H: 'N=[N+]=[N-]', OCNH: 'N=C=O', SCNH: 'N=C=S',
   'I3-': '[I-](I)I', 'Br3-': '[Br-].BrBr', 'O2+': '[O+]=[O]',
   // (the 1,4-dioxane complex of germanium dichloride, as its two parts: the Ge(II) has no hydrogen)
-  ...Object.fromEntries(['Cl', 'Br'].flatMap((x) => [`Ge${x}2(dioxane)`, `Ge${x}2·dioxane`, `Ge${x}2•dioxane`, `Ge${x}2(1,4-dioxane)`, `${x}2Ge(dioxane)`].map((name) => [name, `[Ge](${x})${x}.C1COCCO1`]))),
+  ...Object.fromEntries(['Cl', 'Br'].flatMap((x) => [`Ge${x}2(dioxane)`, `Ge${x}2·dioxane`, `Ge${x}2•dioxane`, `Ge${x}2(1,4-dioxane)`, `Ge${x}2·1,4-dioxane`, `Ge${x}2•1,4-dioxane`, `Ge${x}2·(dioxane)`, `${x}2Ge(dioxane)`, `${x}2Ge(1,4-dioxane)`].map((name) => [name, `[Ge](${x})${x}.C1COCCO1`]))),
   B2pin2: 'B1(OC(C)(C)C(C)(C)O1)B1OC(C)(C)C(C)(C)O1', 'B2(pin)2': 'B1(OC(C)(C)C(C)(C)O1)B1OC(C)(C)C(C)(C)O1',
   B2cat2: 'B1(Oc2ccccc2O1)B1Oc2ccccc2O1', 'B2(cat)2': 'B1(Oc2ccccc2O1)B1Oc2ccccc2O1',
 });

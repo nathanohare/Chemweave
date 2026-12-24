@@ -3,7 +3,7 @@
 
 import type { Doc } from '../model';
 import { depthCentres } from './ring-views';
-import { stereocentresWithLabels, stereoAnchor, stereoSense } from './stereo';
+import { meetsCentre, stereocentresWithLabels, stereoAnchor, stereoSense } from './stereo';
 
 /** Does a structure added since `before` show a configuration (a wedge or hash, an H-Dot or H-Dash, or a chair's shape)? */
 export function chiralShown(doc: Doc, before = 0): boolean {
@@ -20,7 +20,7 @@ export function chiralShown(doc: Doc, before = 0): boolean {
     const at = stereoAnchor(doc, b);
     if (at === null) continue;
     centres ??= stereocentresWithLabels(doc, [...doc.atoms.keys()].filter((id) => id >= before));
-    if (centres.has(at)) return true;
+    if (centres.has(at) && meetsCentre(doc, b, at)) return true;
   }
   for (const a of doc.atoms.values()) if (a.id >= before && a.hDot) return true;
   // (or by a ring drawn in perspective: a chair's configuration is in its shape and depths, its

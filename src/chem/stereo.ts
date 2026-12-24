@@ -65,7 +65,7 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
  * Whether the atom of a label between two bonds that `b` is joined to can be a stereocentre by the groups the text writes: the C of
  * CHMe or CH(OH)CH2 (its element, and the order of its bond there), not of CH2, CO or CMe2, nor the N of NMe. Two more groups on one atom, CMe(OH), have no sides in a label.
  */
-function labelledCentre(doc: Doc, id: number, b: Bond): { z: number; order: number } | null {
+function labelledCentre(doc: Doc, id: number, b: Bond): { g: MiniGraph; at: number; end: (bid: number) => number } | null {
   const a = doc.atoms.get(id)!, adj = (doc.adj.get(id) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
   if (!a.label || adj.length !== 2) return null;
   const link = labelBridge(doc, a), g = link?.graph ?? atomLabelGraph(a, adj.reduce((t, bid) => t + doc.bonds.get(bid)!.order, 0));
@@ -76,7 +76,7 @@ function labelledCentre(doc: Doc, id: number, b: Bond): { z: number; order: numb
   if ((atom.z === 7 || atom.z === 8) && !atom.charge && !a.charge) return null;
   if (!PYRAMIDAL.has(atom.z) && (inside.some((x) => x.order !== 1) || outside.some((bid) => doc.bonds.get(bid)!.order !== 1))) return null;
   const said = inside.map((x) => groupText(g, at, x.to, x.order));
-  return new Set(said).size === said.length ? { z: atom.z, order: Math.max(...inside.map((x) => x.order)) } : null;
+  return new Set(said).size === said.length ? { g, at, end } : null;
 }
 
 /** What a group of a label is made of, atom layer by atom layer from the atom it is on, to tell two apart: the methyls of CMe2 are alike. */
@@ -134,28 +134,42 @@ const endsAllene = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).so
 });
 
 /**
- * possibleStereocentres with the atoms of labels between two bonds that hold a third group, CHMe or CHOH in a ring: asked of a copy
- * with that group drawn beside the atom.
+ * possibleStereocentres with the atoms of labels between two bonds that hold a third group, CHMe, CHOH or CH(OH)CH2 in a ring: asked
+ * of a copy with those labels' atoms drawn out.
  */
 export function stereocentresWithLabels(doc: Doc, atoms: Iterable<number>, axial = false): Set<number> {
-  const ids = [...atoms], labelled = new Map<number, { z: number; order: number }>();
-  for (const id of ids) if (doc.atoms.get(id)?.label) for (const bid of doc.adj.get(id) ?? []) { const c = labelledCentre(doc, id, doc.bonds.get(bid)!); if (c) labelled.set(id, c); }
+  const ids = [...atoms], labelled = new Map<number, { g: MiniGraph; ats: Set<number>; end: (bid: number) => number }>();
+  for (const id of ids) if (doc.atoms.get(id)?.label) for (const bid of doc.adj.get(id) ?? []) { const c = labelledCentre(doc, id, doc.bonds.get(bid)!); if (c) { const own = labelled.get(id); if (own) own.ats.add(c.at); else labelled.set(id, { g: c.g, ats: new Set([c.at]), end: c.end }); } }
   if (!labelled.size) return possibleStereocentres(doc, ids, axial);
-  const copy = new Doc(), at = new Map<number, number>(), back = new Map<number, number>();
+  const copy = new Doc(), at = new Map<number, number>(), back = new Map<number, number>(), parts = new Map<number, number[]>();
   copy.edit('Copy', () => {
     for (const id of ids) {
       const { id: _id, x, y, z, ...rest } = doc.atoms.get(id)!, own = labelled.get(id);
-      const made = copy.addAtom(x, y, own?.z ?? z, own ? { charge: rest.charge } : structuredClone(rest)).id;
+      if (own) {
+        const made = own.g.atoms.map((g, k) => copy.addAtom(x + k, y, g.dummy ? 6 : g.z, { charge: g.charge + (k ? 0 : rest.charge ?? 0), ...(g.iso ? { isotope: g.iso } : {}), ...(g.dummy ? { label: `${rest.label}/${k}` } : {}) }).id);
+        for (const x of own.g.bonds) copy.addBond(made[x.a], made[x.b], x.order);
+        parts.set(id, made);
+        at.set(id, made[0]);
+        for (const k of own.ats) back.set(made[k], id);
+        continue;
+      }
+      const made = copy.addAtom(x, y, z, structuredClone(rest)).id;
       at.set(id, made);
       back.set(made, id);
-      if (own) copy.addBond(made, (own.order === 2 ? copy.addAtom(x + 1, y, 8) : copy.addAtom(x + 1, y, 6, { label: rest.label })).id, own.order);
     }
     for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
       const { id: _id, a1, a2, order, display, ...rest } = doc.bonds.get(bid)!;
-      if (a1 === id && at.has(a2)) copy.addBond(at.get(a1)!, at.get(a2)!, order, display, { ...rest, beginAttach: undefined, endAttach: undefined });
+      const place = (a: number): number => parts.get(a)?.[labelled.get(a)!.end(bid)] ?? at.get(a)!;
+      if (a1 === id && at.has(a2)) copy.addBond(place(a1), place(a2), order, display, { ...rest, beginAttach: undefined, endAttach: undefined });
     }
   });
   return new Set([...possibleStereocentres(copy, copy.atoms.keys(), axial)].flatMap((id) => back.get(id) ?? []));
+}
+
+/** Whether a bond meets a stereocentre of stereocentresWithLabels at `at`: for a label between two bonds, that the atom of it this bond is on is one, the CH of CH(OH)CH2 and not its CH2. */
+export function meetsCentre(doc: Doc, b: Bond, at: number): boolean {
+  const joined = (doc.adj.get(at) ?? []).filter((bid) => !contactBond(doc.bonds.get(bid)!));
+  return !doc.atoms.get(at)!.label || joined.length !== 2 || !!labelledCentre(doc, at, b);
 }
 
 /**
@@ -577,7 +591,7 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     // transition state's chair, is: see contactBond)
     rings ??= ringBondIds(doc, contactBond);
     if (!rings.has(b.id)) return turnedDisplay(b.display);
-    return stereoSense(b) !== 'either' && (isCentre(at) || showsAxis(b)) ? turnedDisplay(b.display) : b.display;
+    return stereoSense(b) !== 'either' && ((isCentre(at) && meetsCentre(doc, b, at)) || showsAxis(b)) ? turnedDisplay(b.display) : b.display;
   };
 }
 
