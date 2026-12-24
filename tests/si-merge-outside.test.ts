@@ -995,6 +995,29 @@ describe('comments of two people in one place', () => {
     expect((await opened(c.files)).s.allFlags().flatMap((f) => [f.flag.comment, ...f.thread.replies.map((r) => r.text)])).toEqual(['EDITED', 'ANSWER']);
     expect(c.h.state.entries.at(-1)!.exact ?? []).toEqual([]);
   });
+  it('taking back that a comment with answers was opened again resolves it, and back', async () => {
+    for (const anchorOf of [{ compound: C, field: 'hrms' }, { compound: C }]) for (const isLate of [false, true]) {
+      const [a] = team(fixture(), 'a');
+      await app(a, (p) => p.addFlagNote(anchorOf, 'MINE', false));
+      const { anchor } = (await opened(a.files)).s.allFlags()[0];
+      const back = (): string[] => { const { stuck, ...u } = undoing(a.h.state, 'a', a.h.state.entries.at(-1)!); if (u.changes.length) addEntry(a.h.state, a.me, u); a.show(); return stuck; };
+      const now = async () => (await opened(a.files)).s.allFlags().map((f) => [!!f.thread.resolved, f.flag.comment, ...f.thread.replies.map((r) => r.text)]);
+      await app(a, (p) => p.replyToFlag(anchor, 'ANSWER'));
+      await app(a, (p) => p.resolveFlag(anchor, true)); await app(a, (p) => p.resolveFlag(anchor, false));
+      const reopened = a.h.state.entries.at(-1)!;
+      // (answered once more since: resolved with that answer too)
+      if (isLate) await app(a, (p) => p.replyToFlag(anchor, 'LATER'));
+      const { stuck, ...u } = undoing(a.h.state, 'a', reopened); addEntry(a.h.state, a.me, u); a.show();
+      const said = ['MINE', 'ANSWER', ...(isLate ? ['LATER'] : [])];
+      expect([stuck, await now()]).toEqual([[], [[true, ...said]]]);
+      expect([back(), await now()]).toEqual([[], [[false, ...said]]]);
+      // (a resolve that was put back, and that taken back: resolved)
+      await app(a, (p) => p.resolveFlag(anchor, true));
+      expect([back(), await now()]).toEqual([[], [[false, ...said]]]);
+      expect([back(), await now()]).toEqual([[], [[true, ...said]]]);
+      expect(lostIn(a.h.state)).toEqual([]);
+    }
+  });
   it('taking back a comment that has answers leaves it, and says so', async () => {
     const [a, b, s] = team(fixture(), 'a', 'b', 's');
     await app(a, (p) => p.setFlag(p.compound(C), 'hrms', true, 'MINE'));

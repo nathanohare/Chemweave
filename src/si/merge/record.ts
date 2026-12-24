@@ -617,8 +617,9 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     const r = regOf(k)!, at = r.type === 'resolved' && view.val(r.item) === null && !w.changes.has(r.item) ? flagOf(r.item) : null;
     if (at && w.changes.has(at) && view.val(at) !== null) for (const x of [k, at]) { w.changes.delete(x); stuck.add(x); }
   }
-  // (a comment that was answered since stays, with the answers)
-  for (const k of [...w.changes.keys()]) { const on = threadOn(k), v = s.version(k, e.id); if (on && v && (v.undo ? !v.undo.undo && v.undo.value === null : v.value !== null && v.over.every((o) => o.value === null)) && !w.changes.has(on) && view.val(on) !== null) { w.changes.delete(k); stuck.add(k); } }
+  // (a comment that was answered since stays, with the answers; not one that goes back to resolved, its thread keeping it and them: a reopen put back, or a resolve that was put back)
+  const toResolved = (on: string): boolean => { const k = `${on}@resolved`, v = w.changes.has(k) ? s.version(k, e.id) : undefined, to = v && (v.undo ?? before(v))?.value; return !!to && !!flagIn(to); };
+  for (const k of [...w.changes.keys()]) { const on = threadOn(k), v = s.version(k, e.id); if (on && v && !toResolved(on) && (v.undo ? !v.undo.undo && v.undo.value === null : v.value !== null && v.over.every((o) => o.value === null)) && !w.changes.has(on) && view.val(on) !== null) { w.changes.delete(k); stuck.add(k); } }
   // (what that save moved from one cell to another stays where it is now when it can't go back to where it was: it would be in neither)
   const cells = all.filter((v) => v.reg.type === 'cell' && v.value !== before(v)?.value), backTo = (v: Ver): string | null => (v.undo ?? before(v))?.value ?? null;
   for (let more = cells.some((v) => stuck.has(v.key)); more;) {
