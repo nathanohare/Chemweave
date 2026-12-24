@@ -7,6 +7,9 @@
 import type { KeepStore } from './store';
 import { getText, getChecked, putText, keyPart } from './store';
 
+/** The longest one tab's recovery copy is waited for. */
+export const COPY_MS = 120_000;
+
 /** When a file on disk last changed, and its size (to notice changes made elsewhere). */
 export interface FileStamp {
   modified: number;
@@ -241,7 +244,7 @@ export class Recovery {
         // made records the new name only with the next copy, of what the tab then holds)
         const meta = { name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, ...flagsOf(t) };
         try {
-          const c = await t.copy();
+          const c = await this.made(t);
           const ext = /\.([A-Za-z0-9]+)$/.exec(c.name)?.[1] ?? 'bin';
           const file = `tab-${t.id}.${ext.toLowerCase()}`;
           await this.backAgain(file);
@@ -260,6 +263,18 @@ export class Recovery {
       if (failed.size) throw failed.values().next().value;
       return n;
     });
+  }
+
+  /** Copies being made, by tab: one that never finishes is not begun again. */
+  private making = new Set<number>();
+
+  /** The tab's copy, waited for no longer than COPY_MS, so one that never finishes doesn't hold up the other tabs'. */
+  private async made(t: Copyable): Promise<Awaited<ReturnType<Copyable['copy']>>> {
+    if (this.making.has(t.id)) throw new Error('its last recovery copy is still being made');
+    this.making.add(t.id);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('making its recovery copy took too long')), COPY_MS); });
+    try { return await Promise.race([t.copy().finally(() => this.making.delete(t.id)), late]); } finally { clearTimeout(timer); }
   }
 
   /**

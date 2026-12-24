@@ -52,6 +52,8 @@ const UNREAD_TRIES = 6;
 const LOCKS_END_MS = 2000;
 /** How long one tab's disk or lock check holds up the others'. It goes on by itself after that, and what it finds still counts. */
 const CHECK_MS = 2000;
+/** The longest one tab's AutoSave holds up the others': one that takes longer (a network drive that stopped answering) goes on by itself. */
+export const AUTO_SAVE_MS = 120_000;
 /** The web version's browser lock for a running session is this plus the session's id. */
 const SESSION_LOCK = 'chemweave-session:';
 
@@ -120,6 +122,8 @@ export class Keeper {
   /** Writes started, by tab: a disk check that began before a write isn't trusted after it. */
   private writes = new Map<number, number>();
   private saving = false;
+  /** Tabs whose AutoSave took longer than AUTO_SAVE_MS and isn't over: not saved again until it is. */
+  private slow = new Set<number>();
   private pointerDown = false;
   /** When the last key, wheel turn or pointer press came: a big drawing takes a moment to save, so not in the middle of typing or panning. */
   private lastInput = 0;
@@ -288,11 +292,13 @@ export class Keeper {
     const p = this.prefs;
     // AutoSave, one tab at a time
     if (!this.saving && !this.busy()) {
-      const due = this.auto.due(this.ws.fileTabs.map((t) => ({ id: t.id, token: this.ws.token(t), dirty: t.dirty, on: this.autoOn(t) })), now, p.autoSaveSeconds * 1000);
+      const due = this.auto.due(this.ws.fileTabs.map((t) => ({ id: t.id, token: this.ws.token(t), dirty: t.dirty, on: this.autoOn(t) && !this.slow.has(t.id) })), now, p.autoSaveSeconds * 1000);
       const tab = this.ws.tabs.find((t) => t.id === due[0]);
       if (tab) {
         this.saving = true;
-        try { await this.ws.save(tab, 'autosaved'); } finally { this.saving = false; this.auto.done(tab.id); }
+        this.slow.add(tab.id);
+        await within(this.ws.save(tab, 'autosaved').finally(() => { this.slow.delete(tab.id); this.auto.done(tab.id); }), AUTO_SAVE_MS);
+        this.saving = false;
       }
     }
     // recovery copies, and saying the app is still running
