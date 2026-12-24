@@ -213,3 +213,24 @@ describe('lobes in perspective', () => {
     for (const bad of [[0, 1], [0.5, 1e9], [NaN, 1], ['0.5', 1], [0.5], 'x', null, [1.1, 1.2]]) expect(tag(bad)).toBeUndefined();
   });
 });
+
+describe('a blended surface on a flat drawing', () => {
+  it.each(['h', 'v'] as const)('goes to the mirrored place when its rotated molecule is flipped (%s)', (way) => {
+    const { doc, atoms } = polyene(4), ed = editorOn(doc);
+    addPi(doc, atoms, { style: 'mo', look: 'colour', side: true, size: 16 });
+    const all = () => { ed.sel = { atoms: new Set(atoms), bonds: new Set(doc.bonds.keys()), captions: new Set(), arrows: new Set(), shapes: new Set(piParts(doc).map((s) => s.id)) }; };
+    all();
+    ed.rotateBy(90);
+    /** The middle of each phase's two pieces about the middle of the molecule. */
+    const places = () => {
+      const at = [...doc.atoms.values()], c = { x: at.reduce((t, a) => t + a.x, 0) / 4, y: at.reduce((t, a) => t + a.y, 0) / 4 };
+      return piParts(doc).filter((s) => shows(s) && s.orb!.pi!.sheet! % 10 === 0).map((s) => ({ color: s.fillColor, x: (s.x1 + s.x2) / 2 - c.x, y: (s.y1 + s.y2) / 2 - c.y })).sort((a, b) => a.color!.localeCompare(b.color!) || a.x - b.x);
+    };
+    const mirrored = places().map((p) => ({ ...p, ...(way === 'h' ? { x: -p.x } : { y: -p.y }) })).sort((a, b) => a.color!.localeCompare(b.color!) || a.x - b.x);
+    all();
+    ed.flip(way);
+    const now = places();
+    expect(now.length).toBe(mirrored.length);
+    now.forEach((p, i) => { expect(p.color).toBe(mirrored[i].color); expect(p.x).toBeCloseTo(mirrored[i].x, 0); expect(p.y).toBeCloseTo(mirrored[i].y, 0); });
+  });
+});

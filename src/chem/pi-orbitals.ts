@@ -20,7 +20,7 @@ import { newGroupNumber } from '../group-numbers';
 import { atomNormal, facingBond, inPerspective, outOfFrame } from './atom-frame';
 import type { ParameterSet } from './huckel';
 import { lobeAlong, lobeLength, lobeStart } from './lobe-3d';
-import { facingViewer, isUpper, labelGap, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, turnedOnPage, type OrbitalLook, type OrbitalStyle } from './orbitals';
+import { facingViewer, isUpper, labelGap, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, type OrbitalLook, type OrbitalStyle } from './orbitals';
 import type { V3 } from './perspective';
 import { piSurface, type SurfaceAtom, SHEET_EDGES } from './pi-surface';
 import { bondKey, piSystems, solvePi, type PiSettings, type PiSolution, type PiSystem } from './pi-system';
@@ -247,7 +247,7 @@ function partsOf(doc: Doc, m: Made): { atom: number; shape: Omit<Shape, 'id'> }[
       const way = end ? neg(up) : up, dir = laid(way), near = deep ? Math.max(-1, Math.min(1, round(d[i] + (way[2] * full) / 2 / deepness, 100))) : d[i], len = full * (look.near ? nearness(near, look.scale) : 1), off = !!m.off?.has(`${atom}|${end}`), seen = !blended && !off && share(m.c[i], top, look.equal) > NODE;
       const orb = orbOf(2 * i + end, up, deep ? way[2] > NEARER : upright && isUpper(up[1], !end), tag({ ...(off ? { off: true } : {}), ...(solid || look.near ? { d: near } : {}) }, m.c[i], m.settings.atoms?.get(atom)));
       if (seen) orb.gap = round(lobeStart(dir, gap), 1e6);
-      const shape = seen ? { ...lobeAlong(a, dir, len, gap), ...paint(look, orb) } : nothing(a);
+      const shape = seen ? { ...lobeAlong(a, dir, len, gap), ...paint(look, orb) } : { ...nothing(a), ...(blended && upright ? { rot: lobeAlong(a, way, 1).rot } : {}) };
       out.push({ atom, shape: { ...shape, orb: seen ? offLabels(doc, atom, { ...shape, orb }) : orb }, depth: z[i] + (way[2] * len) / 2 });
     }
   });
@@ -455,15 +455,15 @@ export function refitPi(doc: Doc, parts: Shape[], changed: boolean): void {
     // (its structure was in perspective until now: up the page, as on any flat drawing)
     if (o.parts.some((s) => Math.abs(s.orb!.up?.[2] ?? 0) > 1e-3)) { put(doc, { atoms: ids, c: o.c, look: o.look, up: ids.map(() => UPRIGHT), settings: o.settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts); return; }
     // turned on the page, they turn with the structure (chem/pins.ts), and are upright no more
-    const blended = o.look.style === 'mo', s = o.parts.find((p) => !isSheet(p) && (blended || shows(p))), a = s && shapeAxis(s);
+    const blended = o.look.style === 'mo', s = o.parts.find((p) => !isSheet(p) && (blended ? !p.orb!.pi!.off : shows(p))) ?? (blended ? o.parts.find((p) => !isSheet(p)) : undefined), a = s && shapeAxis(s);
     if (!s || !a) return;
+    const k = s.orb!.part % 2 ? -1 : 1, up: V3 = [a.x * k, a.y * k, 0];
     if (blended) {
-      // (its lobes' parts, with nothing to see, were put in upright: how far they are turned now is how far it was)
-      const by = Math.atan2(a.x, -a.y), up = turnedOnPage(sideOf(o), Math.abs(by) < 1e-6 ? 0 : by), next: Made = { atoms: ids, c: o.c, look: o.look, up: ids.map(() => up), settings: o.settings, part: o.part, id: s.orb!.id ?? newOrbitalId(doc) };
-      if (by || !placedAs(doc, next, o.parts)) put(doc, next, parts);
+      // (its lobes' parts, with nothing to see, point the way the lobes did and are turned and flipped with the structure)
+      const next: Made = { atoms: ids, c: o.c, look: o.look, up: ids.map(() => up), settings: o.settings, part: o.part, id: s.orb!.id ?? newOrbitalId(doc) };
+      if (dot(up, sideOf(o)) < 1 - 1e-9 || !placedAs(doc, next, o.parts)) put(doc, next, parts);
       return;
     }
-    const k = s.orb!.part % 2 ? -1 : 1, up: V3 = [a.x * k, a.y * k, 0];
     const turned = dot(up, sideOf(o)) < 1 - 1e-9;
     // (an atom moved up or down the page is farther or nearer than it was, and so are the others beside it)
     if (o.look.near) { const d = depths(doc, ids, turned ? up : sideOf(o)).d; if (o.parts.some((x) => !isSheet(x) && Math.abs((x.orb!.pi!.d ?? 0) - d[half(x)]) > 0.02)) { put(doc, { atoms: ids, c: o.c, look: o.look, up: ids.map(() => (turned ? up : sideOf(o))), settings: o.settings, part: o.part, id: s.orb!.id ?? newOrbitalId(doc) }, parts); return; } }

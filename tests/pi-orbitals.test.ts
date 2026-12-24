@@ -45,6 +45,14 @@ describe('the electrons each atom gives', () => {
     expect(electrons(doc, atoms)).toEqual([null, 1, 1, 2]);
   });
 
+  it('a vinyl sulfoxide drawn S⁺–O⁻ has the same π system as one drawn S=O: the vinyl group’s', () => {
+    for (const s of [[{ z: 16, charge: 1 }, { z: 8, charge: -1 }, 1], [{ z: 16 }, { z: 8 }, 2]] as const) {
+      const { doc, atoms } = build([{}, {}, s[0], s[1], {}], [[0, 1, 2], [1, 2, 1], [2, 3, s[2]], [2, 4, 1]]);
+      const got = piSystems(doc, atoms);
+      expect(typeof got === 'string' ? got : got.map((x) => x.atoms.map((a) => a.id).sort((a, b) => a - b))).toEqual([atoms.slice(0, 2)]);
+    }
+  });
+
   it('a sulfone’s S=O bonds are no part of a π system, and the vinyl group beside them is', () => {
     const { doc, atoms } = build([{}, {}, { z: 16 }, { z: 8 }, { z: 8 }, {}], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [2, 4, 2], [2, 5, 1]]);
     const got = piSystems(doc, atoms);

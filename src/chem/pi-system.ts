@@ -66,6 +66,9 @@ function electronsAt(f: Frame, i: number): number | null {
   // (sulfones, phosphates and sulfoxides drawn S=O: the bond to oxygen isn't a π bond of this kind)
   if (shell > 8) return null;
   if (pi) return 1;
+  // (nor is it where the same group is drawn S⁺–O⁻)
+  const charge = (k: number) => f.sites[k].room - f.drawn.nb[k] - f.sites[k].nbrs.reduce((t, n) => t + f.drawn.pi[n.b], 0);
+  if (s.z > 10 && charge(i) > 0 && s.nbrs.some((n) => f.sites[n.to].z === 8 && charge(n.to) < 0)) return null;
   // (an odd electron is the one in the p orbital, the pairs beside it in the plane: a phenoxyl's O, an aminyl's N)
   if (nb % 2) return 1;
   if (nb >= 2) return shell <= 6 ? 0 : 2;
