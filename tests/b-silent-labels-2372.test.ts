@@ -52,7 +52,7 @@ describe('a nitrile, azide, nitro or isothiocyanate written first', () => {
     // no source needed: the bonds the label writes, joined by the atom with room for the bond
     ['NCCH2', 'CCC#N'], ['NCCH2CH2', 'CCCC#N'], ['N3CH2CH2O', 'COCCN=[N+]=[N-]'], ['NCCH2SiMe2', 'C[Si](C)(C)CC#N'], ['N3SiMe2', 'C[Si](C)(C)N=[N+]=[N-]'],
     // no source needed: an acyl or a sulfonyl last, joined by its C or S
-    ['NCCH2CO', 'CC(=O)CC#N'], ['N3CH2CO', 'CC(=O)CN=[N+]=[N-]'], ['O2NC6H4CO', 'CC(=O)c1ccc([N+](=O)[O-])cc1'], ['NO2C6H4SO2', 'CS(=O)(=O)c1ccc([N+](=O)[O-])cc1'], ['NCC6H4SO', 'CS(=O)c1ccc(C#N)cc1'], ['NCCH2CONH', 'CNC(=O)CC#N'],
+    ['NCCH2CO', 'CC(=O)CC#N'], ['N3CH2CO', 'CC(=O)CN=[N+]=[N-]'], ['O2NC6H4CO', 'CC(=O)c1ccc([N+](=O)[O-])cc1'], ['NO2C6H4SO2', 'CS(=O)(=O)c1ccc([N+](=O)[O-])cc1'], ['NCC6H4SO', 'CS(=O)c1ccc(C#N)cc1'], ['NCCH2S(O)', 'CS(=O)CC#N'], ['NCCH2P(O)', 'C[PH](=O)CC#N'], ['NO2C6H4C(O)', 'CC(=O)c1ccc([N+](=O)[O-])cc1'], ['NCCH2CONH', 'CNC(=O)CC#N'],
     // no source needed: an amine's N first, with the bond on it, stays one
     ['NCH2CO2H', 'CNCC(=O)O'], ['NCOMe', 'CNC(C)=O'], ['NCMe2OH', 'CNC(C)(C)O'],
   ])('%s with room for a bond is joined by its own atom', (label, smiles) => {
