@@ -240,7 +240,7 @@ export function jsonTable(text: string, path = ''): QTable {
 export function htmlTables(html: string): { name: string; table: QTable }[] {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   // (a phonetic guide's small text is not a cell's)
-  for (const el of doc.querySelectorAll('table rt, table rtc, table rp')) el.remove();
+  for (const el of doc.querySelectorAll('table ruby rt, table ruby rtc, table ruby rp')) el.remove();
   const out: { name: string; table: QTable }[] = [];
   doc.querySelectorAll('table').forEach((t, i) => {
     // cells spanning rows or columns are copied into each place they cover

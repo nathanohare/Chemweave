@@ -99,6 +99,12 @@ describe('Text with a phonetic guide in a Word file', () => {
     expect(withoutGuides(wide)).toBe(true);
     expect(wide.documentElement.textContent).toBe('漢a'.repeat(N));
     // (the look of the run a guide is in, for text in a tracked change under it too)
+    // (looks copied without end cost a small damaged file its memory)
+    const many = new DOMParser().parseFromString(`<w:p ${NS}><w:r><w:rPr>${'<w:b/>'.repeat(500)}</w:rPr><w:t>first</w:t>${`${one('<w:r><w:t>漢</w:t></w:r>')}<w:t>a</w:t>`.repeat(N)}</w:r></w:p>`, 'application/xml');
+    withoutGuides(many);
+    expect(many.documentElement.textContent).toBe(`first${'漢a'.repeat(N)}`);
+    expect(many.documentElement.firstElementChild!.firstElementChild!.localName).toBe('rPr');
+    expect(many.getElementsByTagNameNS(W_NS, 'b').length).toBeLessThanOrEqual(200_000);
     const kept = new DOMParser().parseFromString(`<w:p ${NS}><w:r><w:rPr><w:b/></w:rPr>${one('<w:ins><w:r><w:t>漢</w:t></w:r></w:ins>')}</w:r></w:p>`, 'application/xml');
     withoutGuides(kept);
     expect(kept.documentElement.innerHTML).toContain('<w:r><w:rPr><w:b/></w:rPr><w:t>漢</w:t></w:r>');
@@ -117,6 +123,7 @@ describe('Text with a phonetic guide in a Word file', () => {
     const run = (x: string) => `<w:r>${x}</w:r>`, eq = 'EQ \\* jc2 \\* hps10 \\o\\ad(\\s\\up 9(guide),BASE)';
     const old = wordFile(p(t('Acid ') + run('<w:fldChar w:fldCharType="begin"/>') + run(`<w:instrText>${eq.slice(0, 20)}</w:instrText>`) + run(`<w:instrText>${eq.slice(20)}</w:instrText>`) + run('<w:fldChar w:fldCharType="end"/>') + t(' end')));
     expect(readSiDocx('a.docx', old).paras.map((x) => x.runs.map((r) => r.text).join(''))).toEqual(['Acid BASE end']);
+    expect(readSiDocx('a.docx', wordFile(p(t('Acid ') + `<w:fldSimple w:instr="${eq}"/>` + t(' end')))).paras.map((x) => x.runs.map((r) => r.text).join(''))).toEqual(['Acid BASE end']);
     expect([...(await readFile('a.docx', old) as unknown as { tokens: Iterable<string> }).tokens]).toEqual(expect.arrayContaining(['base']));
     const { tokens } = await readFile('a.docx', file) as unknown as { tokens: Iterable<string> };
     expect([...tokens]).toEqual(expect.arrayContaining(['base']));
@@ -132,13 +139,15 @@ describe('Text with a phonetic guide in other files and in pasted text', () => {
     expect(overlaidText(GUIDE)).toEqual({ text: 'BASE', note: GUIDES_NOTE });
     expect(overlaidText(ROUND)).toEqual({ text: '7', note: ENCLOSED_NOTE });
     expect(overlaidText('EQ \\o\\ac(○,\\s\\up 2(10)) \\* MERGEFORMAT')).toEqual({ text: '10', note: ENCLOSED_NOTE });
-    expect(overlaidText('EQ \\o(\\s\\up 9(a, b);x\\,y)')).toEqual({ text: 'x,y', note: GUIDES_NOTE });
+    expect(overlaidText('EQ \\o\\ad(\\s\\up 9(a, b);x\\,y)')).toEqual({ text: 'x,y', note: GUIDES_NOTE });
     // (a semicolon between the parts where the comma is the decimal sign)
     expect(overlaidText('EQ \\o\\ad(\\s\\up 9(g);1,5)')).toEqual({ text: '1,5', note: GUIDES_NOTE });
   });
 
   it('is all the characters where neither is a guide or a sign round the other', () => {
     expect(overlaidText('EQ \\o(x,¯)')).toEqual({ text: 'x¯', note: LAID_OVER_NOTE });
+    // (a bar or a charge raised over the text is no guide: only Word's Phonetic Guide has \\* jc or \\ad)
+    expect(overlaidText('EQ \\o(\\s\\up 6(–),x)')).toEqual({ text: 'x–', note: LAID_OVER_NOTE });
     // (a sulfate's index and charge, one over the other)
     expect(overlaidText('EQ \\o(\\s\\up 5(2−),\\s\\do 3(4))')).toEqual({ text: '42−', note: LAID_OVER_NOTE });
     // (a paragraph's or a cell's end in a damaged instruction ends nothing)
@@ -173,6 +182,11 @@ describe('Text with a phonetic guide in other files and in pasted text', () => {
     const note = Object.values(doc.objects).find((o) => o.kind === 'note');
     if (note) expect(note.kind === 'note' && rt.plainText(note.runs)).toBe('Note BASE end');
     expect(warnings).toEqual(expect.arrayContaining([GUIDES_NOTE, LAID_OVER_NOTE]));
+  });
+
+  it('is not read from an old .doc file where the field was deleted under Track Changes', () => {
+    const body = `x \x13 ${GUIDE}\x15 y\r`, end = body.indexOf('\x15');
+    expect(textOf(readDoc(makeDoc([{ text: body, runs: [[2, end, [0x00, 0x08, 1]]] }])).doc)).toBe('x  y');
   });
 
   it('shows in a .docx file that has it as such a field, which is saved back', async () => {

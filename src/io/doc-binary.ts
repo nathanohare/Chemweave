@@ -274,10 +274,10 @@ const MAX_FIELD_DEPTH = 64;
  * What a field met in an outer field's instruction shows is part of that instruction, not text.
  */
 class FieldStack {
-  private all: { inCode: boolean; code: string; link?: string; /** Where its result starts. */ from?: number }[] = [];
+  private all: { inCode: boolean; code: string; seen: string; link?: string; /** Where its result starts. */ from?: number }[] = [];
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
-  private codes: { inCode: boolean; code: string; link?: string }[] = [];
-  private links: { inCode: boolean; code: string; link?: string }[] = [];
+  private codes: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
+  private links: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
   /**
    * The outermost fields let go past the cap, in the order they began: each is true while still in its instruction. It is the outermost
    * and not the newest that go, so fields that never end (a damaged file) don't cost the links after them.
@@ -286,7 +286,7 @@ class FieldStack {
   /** How many of those are still in their instruction (what is read in one then is that instruction, not text). */
   private goneInCode = 0;
   /** Where the instruction of a field let go is read to and dropped. */
-  private sink = { inCode: true, code: '' };
+  private sink = { inCode: true, code: '', seen: '' };
 
   get length(): number { return this.all.length + this.goneCode.length; }
 
@@ -297,7 +297,7 @@ class FieldStack {
       if (old.inCode) { this.goneInCode++; this.codes.shift(); }
       if (this.links[0] === old) this.links.shift();
     }
-    const f: FieldStack['all'][number] = { inCode: true, code: '' };
+    const f: FieldStack['all'][number] = { inCode: true, code: '', seen: '' };
     this.all.push(f);
     this.codes.push(f);
   }
@@ -318,20 +318,20 @@ class FieldStack {
     if (f.link) this.links.push(f);
   }
 
-  /** The end of the innermost field, at character `at`; the instruction of one with no result, or an empty one. */
+  /** The end of the innermost field, at character `at`; the instruction (what of it is neither deleted nor hidden) of one with no result, or an empty one. */
   end(at: number): string | undefined {
     const f = this.all.pop();
     if (!f) { if (this.goneCode.pop()) this.goneInCode--; return undefined; }
     if (f.inCode) this.codes.pop();
     if (this.links[this.links.length - 1] === f) this.links.pop();
-    return f.inCode || f.from === at - 1 ? f.code : undefined;
+    return f.inCode || f.from === at - 1 ? f.seen : undefined;
   }
 
   /** Text read now is part of this field's instruction (the innermost field still in its code), or none. */
-  code(): { code: string } | undefined {
+  code(): { code: string; seen: string } | undefined {
     const f = this.codes[this.codes.length - 1];
     if (f || !this.goneInCode) return f;
-    this.sink.code = '';
+    this.sink.code = this.sink.seen = '';
     return this.sink;
   }
 
@@ -1042,7 +1042,7 @@ class DocReader {
         }
         // (what a field in an outer field's instruction shows is part of that instruction, not text)
         const field = fields.code();
-        if (field) { field.code += ch; continue; }
+        if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += ch; continue; }
         if (c.deleted || c.hidden) continue;
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
         // (a line break, 0x0B, ends a line of the paragraph: the next is a soft line of it, as in the text)
@@ -1082,7 +1082,7 @@ class DocReader {
     const code = fields.end(at), got = code !== undefined ? equationText(code) : null;
     if (!got || c.deleted || c.hidden) return '';
     const outer = fields.code();
-    if (outer) { outer.code += got.text; return ''; }
+    if (outer) { outer.code += got.text; outer.seen += got.text; return ''; }
     this.warnings.add(got.note);
     return got.text;
   }
@@ -1275,7 +1275,7 @@ class DocReader {
       }
       // (what a field in an outer field's instruction shows is part of that instruction, not text)
       const field = fields.code();
-      if (field) { field.code += ch; continue; }
+      if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += ch; continue; }
       if (c.deleted) { this.warnings.add('Tracked deletions were left out (the text is as it will read).'); continue; }
       if (c.hidden && code !== 0x0d && code !== 0x07) continue;
       const link = fields.link();

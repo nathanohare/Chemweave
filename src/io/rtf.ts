@@ -976,7 +976,7 @@ class RtfReader {
 
   /** An EQ field that lays characters over one another, with no result: the text it is on, Word's phonetic guides and enclosed characters; any other EQ field is said to be left out (equationText). */
   private overlaidField(inst: string): void {
-    const got = this.st.dest === 'text' ? equationText(inst) : null;
+    const got = this.st.dest === 'text' && !this.st.hidden ? equationText(inst) : null;
     if (!got) return;
     this.warnings.add(got.note);
     this.chars(got.text);
