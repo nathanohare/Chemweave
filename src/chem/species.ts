@@ -17,7 +17,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, 
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, type MiniAtom, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
@@ -511,6 +511,22 @@ function readFragment(body: string): Species | null {
 export interface ReadOptions {
   /** The box is set to Chemical: a group or atom on its own (OH, CH3, NO2, Cl) is read as the radical or atom it stands for. */
   fragments?: boolean;
+}
+
+/**
+ * The one atom that a label with its charge typed in it stands for (Cl⁻, NH4+, Ca²⁺ alone, or NH3+ and O− with `bonds` to the
+ * rest), or null for any other label: more atoms, an abbreviation (Me−, and Ar⁺ or Ts⁻, which are no argon or tennessine), one
+ * with a mass (D+), and what no one atom is (Cl2−, H2+).
+ */
+export function ionOfOne(label: string, bonds: number): MiniAtom | null {
+  const ion = bonds ? null : readSpecies(label, { fragments: true });
+  // (an NH3+ alone is no ion there is, but its label says what it is as well)
+  const at = [ion?.expected === undefined ? ion?.graph : null, labelGraph(label, bonds ? 1 : 0)].find((g) => g?.atoms.length === 1 && g.atoms[0].charge && !g.atoms[0].dummy)?.atoms[0];
+  if (!at || at.iso) return null;
+  const word = /^[A-Za-z]+/.exec(label.trim())?.[0] ?? '';
+  // (Pr³⁺ and Ac³⁺ are the metals')
+  if (NICKNAMES[word] && (Math.abs(at.charge) === 1 || at.z === 6)) return null;
+  return Math.abs(at.charge) > 1 && [1, 9, 17, 35, 53].includes(at.z) ? null : at;
 }
 
 /**
