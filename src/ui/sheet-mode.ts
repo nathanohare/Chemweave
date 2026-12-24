@@ -25,7 +25,8 @@ import { fillReagentTable } from '../sheet/reagents';
 import { unitPrefs } from '../sheet/template-units';
 import { smilesCandidate, smilesPrefs, writtenAsSmiles } from '../sheet/smiles-cells';
 import { shiftFormula } from '../sheet/formula';
-import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
+import { calculatedIn, cellHoldsContent, mergedAcross } from '../sheet/cell-holds';
+import { openShownGroups } from '../sheet/outline';
 import { inTheWay } from '../sheet/placement';
 import { MAX_CELLS, cutShort, deleteCount, lastLine, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
@@ -1486,19 +1487,21 @@ export class SheetMode {
     // (as in Excel, where Merge & Center is off in a table: a file with merged cells in one opens there as damaged)
     if (s.tables.some((t) => rangesOverlap(t.range, R))) { this.host.flash('Cells in a table can\'t be merged. Use Table Design ▸ Convert to Range first.'); return; }
     if (R.r2 - R.r1 > 5000 || R.c2 - R.c1 > 500) { this.host.flash('That is too large a block to merge.'); return; }
-    // (a link with no text counts too: it goes unless it is all there is, or in the corner)
-    const filled = s.keysIn(R).filter((k) => { const c = s.cells.get(k); return c?.input || c?.structure || c?.rich || (c?.link && k !== keyOf(R.r1, R.c1)); });
-    // (the corner's link too, where the value or link moved in brings another)
-    const corner = s.cell(R.r1, R.c1);
-    const twoLinks = !!corner?.link && filled.length === 1 && filled[0] !== keyOf(R.r1, R.c1) && !!s.cells.get(filled[0])?.link;
-    const other = twoLinks ? s.cells.get(filled[0]) : undefined, bareLinks = !other?.input && !other?.structure && !other?.rich;
+    // (a lone apostrophe is an empty cell typed as text, as Sheet.merge has it; a link with no text is no value, but only one link stays)
+    const at = s.keysIn(R).sort((a, b) => a - b), corner = keyOf(R.r1, R.c1);
+    const values = at.filter((k) => { const c = s.cells.get(k); return (c?.input && c.input !== "'") || c?.structure || c?.rich; });
+    // (the link that stays: the corner's when the value is there, the value's own, else the corner's, and with no value the first)
+    const linked = at.filter((k) => s.cells.get(k)?.link), has = (k: number) => linked.includes(k);
+    const kept = values.length ? (values[0] !== corner && has(values[0]) ? values[0] : has(corner) ? corner : null) : linked[0] ?? null;
+    const lost = linked.length - (kept === null ? 0 : 1);
     if (!this.edit('Merge and Center', (sh) => {
       // (Sheet.merge keeps the first value when the top-left cell is empty, and clears the rest)
       sh.merge(R);
       sh.patchStyle({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 }, { align: 'center' });
     })) return;
-    if (filled.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
-    else if (twoLinks) this.host.flash(bareLinks ? 'Merging keeps only the upper left link (Undo brings the other back).' : 'Merging keeps only one link, that of the value kept (Undo brings the other back).', 6000);
+    if (values.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
+    else if (lost) this.host.flash(kept === null ? `Merging removes the link${lost > 1 ? 's' : ''} of the other cells (Undo brings ${lost > 1 ? 'them' : 'it'} back).`
+      : kept === values[0] && kept !== corner ? `Merging keeps only one link, that of the value kept (Undo brings the other${lost > 1 ? 's' : ''} back).` : `Merging keeps only the upper left link (Undo brings the other${lost > 1 ? 's' : ''} back).`, 6000);
   }
 
   private colourMenu(x: number, y: number, which: 'color' | 'fill'): void {
@@ -1717,6 +1720,7 @@ export class SheetMode {
         if (hide) for (let r = R.r1, end = this.reachOf(R, 'row'); r <= end; r++) sh.setRowHidden(r, true);
         else {
           for (const r of [...sh.hiddenRows.keys()]) if (r >= R.r1 && r <= R.r2) sh.setRowHidden(r, false);
+          openShownGroups(sh, 'row');
           // (a row made 0 pixels high is out of sight too: it has the standard height again)
           for (const [r, px] of [...sh.rowHeights]) if (px === 0 && r >= R.r1 && r <= R.r2) sh.setRowHeight(r, undefined);
         }
@@ -2227,13 +2231,31 @@ export class SheetMode {
     if (!s || !wb || !this.finishTyping()) return;
     const at = this.cellToDrawIn(s, row, col);
     if (!at) return;
-    const { r, c } = at;
-    const cell = s.cell(r, c);
+    let { r, c } = at;
+    const cell = s.cell(r, c), place = s.follow(r, c);
     this.host.editStructure(cell?.structure?.contents ?? null, `Structure in ${cellName(r, c)}${wb.sheets.length > 1 ? ` (${s.name})` : ''}`, (contents) => {
       // (nor on a sheet deleted while the drawing window was open)
+      if (!contents) place.stop();
       if (!contents || this.book !== wb || !wb.sheets.includes(s)) return;
       // (OK with the drawing unchanged changes nothing: a structure read from a file keeps the
       // record it was read from, one that couldn't be drawn included)
+      // (rows or columns put in or taken out while it was open: the drawing goes back to the structure it came from, wherever that is now)
+      // (a copy of it is another cell's, so where its own cell went comes first)
+      place.stop();
+      const holds = (k: number) => s.cells.get(k)?.structure === cell?.structure;
+      const now = place.at && (!cell?.structure || holds(keyOf(place.at.row, place.at.col))) ? place.at : null;
+      if (now) { r = now.row; c = now.col; }
+      else if (cell?.structure && !holds(keyOf(r, c))) for (const k of s.cells.keys()) if (holds(k)) { r = rowOf(k); c = colOf(k); break; }
+      // (its cell was deleted meanwhile: never over what has moved there, but in the first empty cell to the right, and that is said)
+      const gone = !place.at && !(cell?.structure && holds(keyOf(r, c)));
+      if (gone) {
+        if (isBlankDrawing(contents)) { v.focus(); return; }
+        ({ row: r, col: c } = place.last);
+        const under = s.underMerge({ r1: r, c1: c, r2: r, c2: MAX_COLS - 1 });
+        const taken = (col: number) => s.hiddenCols.has(col) || cellHoldsContent(s.cell(r, col)) || s.values.has(keyOf(r, col)) || under(r, col);
+        while (c < MAX_COLS - 1 && taken(c)) c++; // bounded: a sheet has MAX_COLS columns
+        if (taken(c)) { this.host.flash('The cell for this structure was deleted while the drawing window was open, and its row has no empty cell.', 9000); return; }
+      }
       const was = s.cell(r, c)?.structure;
       // (nor does an empty drawing where there is no structure to take away: what was typed there meanwhile stays)
       if (!was && isBlankDrawing(contents)) { v.selectCell(r, c); v.focus(); return; }
@@ -2243,7 +2265,8 @@ export class SheetMode {
         const typed = isBlankDrawing(contents) || cell?.input === s.cell(r, c)?.input ? '' : s.cell(r, c)?.input ?? '';
         const spill = isBlankDrawing(contents) ? null : s.spillAt(r, c), stops = !!spill && !spill.blocked && (spill.row !== r || spill.col !== c);
         wb.edit(cell?.structure ? 'Change Structure' : 'Draw Structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
-        if (stops) this.host.flash(`The structure in ${cellName(r, c)} is in the way of the array from ${cellName(spill.row, spill.col)}, which now shows #SPILL!. Undo, or move the structure to another cell.`, 9000);
+        if (gone) this.host.flash(`The cell for this structure was deleted while the drawing window was open, so the structure is in ${cellName(r, c)}.`, 9000);
+        else if (stops) this.host.flash(`The structure in ${cellName(r, c)} is in the way of the array from ${cellName(spill.row, spill.col)}, which now shows #SPILL!. Undo, or move the structure to another cell.`, 9000);
         else if (typed) this.host.flash(`The structure replaced what was typed in ${cellName(r, c)} while the drawing window was open. Undo brings it back.`, 9000);
       }
       v.selectCell(r, c);
@@ -2263,6 +2286,13 @@ export class SheetMode {
       return true;
     }
     return false;
+  }
+
+  /** Does a merged block over these rows reach over column `col` and the one before? A column put in there would widen it. Says so. */
+  private refusesColumnInMerge(s: Sheet, r1: number, r2: number, col: number): boolean {
+    if (!mergedAcross(s, col, r1, r2)) return false;
+    this.host.flash('A merged cell is in the way of the new column. Unmerge it, then try again.', 8000);
+    return true;
   }
 
   /** The array that fills both this cell and the one to its left, if one does: a column put in here would cut it. */
@@ -2293,7 +2323,7 @@ export class SheetMode {
     if (texts.length) {
       // (the structures go in a column of their own beside the names: not when that pushes cells off the sheet)
       if (R.c1 + 1 >= MAX_COLS || s.insertLosesData('col', R.c1 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-      if (this.refusesColumnInSpill(s, texts, R.c1 + 1)) return;
+      if (this.refusesColumnInSpill(s, texts, R.c1 + 1) || this.refusesColumnInMerge(s, texts[0].r, texts[texts.length - 1].r, R.c1 + 1)) return;
       // a header (a word over names) is left alone when the column has several names
       this.host.flash(`Reading ${texts.length} name${texts.length > 1 ? 's' : ''}…`, 30000);
       const got: { r: number; contents: Contents }[] = [];
@@ -2319,9 +2349,10 @@ export class SheetMode {
       });
       if (moved) { this.host.flash('The names changed while they were being read, so no structures were drawn. Select the names and try again.', 8000); return; }
       // (nor when an array has spilled there meanwhile)
-      if (this.refusesColumnInSpill(s, texts, col)) return;
+      if (this.refusesColumnInSpill(s, texts, col) || this.refusesColumnInMerge(s, texts[0].r, texts[texts.length - 1].r, col)) return;
       // (an array's row over the names is no header, and a word put into it would block the array)
-      const headed = R.r1 > 0 && !this.spillAcross(s, R.r1 - 1, col);
+      // (nor is a title merged over them and the next column)
+      const headed = R.r1 > 0 && !this.spillAcross(s, R.r1 - 1, col) && !mergedAcross(s, col, R.r1 - 1, R.r1 - 1);
       // into the sheet the names were read from, even when another tab or sheet shows by now
       const wrote = this.editSheet(s, 'Structures from Names', (sh) => {
         sh.insertCols(col, 1);
@@ -2686,6 +2717,9 @@ export class SheetMode {
     if (table?.header && first > table.range.r1 + 1) top = table.range.r1 + 1;
     if (top < first && typeof s.values.get(keyOf(top - 1, col)) === 'string') { first = top; header = top - 1; }
     const at = region.c2 + 1;
+    // (a title merged over the block and the next column is no heading of the new one; a table's own must be unmerged first)
+    if (header >= 0 && !table && mergedAcross(s, at, header, header)) header = -1;
+    if (this.refusesColumnInMerge(s, header >= 0 ? header : first, region.r2, at)) return;
     const ref = cellName(first, col);
     const headStyle = header >= 0 ? s.styleAt(header, col) : undefined;
     const hm = hammett?.columns ?? [];
@@ -2913,17 +2947,19 @@ export class SheetMode {
   }
 
   /** One cell for an HTML table: its look as the <td>'s attributes, and what it shows (a structure as a picture, for printing). */
-  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number; limits?: SparkLimitsKept }): { attrs: string; body: string; look?: string } {
+  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number; limits?: SparkLimitsKept; /** Structures as lines and shapes, not pictures. */ lines?: boolean }): { attrs: string; body: string; look?: string } {
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const picture = (): string | null => {
       const st = pictures ? s.cell(r, c)?.structure : undefined;
       if (!st) return null;
-      const b = this.pictures.box(st), bmp = this.pictures.bitmap(st, 4, true);
+      const b = this.pictures.box(st), svg = fit?.lines ? this.pictures.printSvg(st) : null, bmp = svg ? null : this.pictures.bitmap(st, 4, true);
       const url = bmp && canvasPngUrl(bmp);
-      if (!url) return null;
+      if (!svg && !url) return null;
       // printed pages: shrunk to fit the cell, as the grid shows it (points to pixels: 4/3)
       const k = fit ? Math.min(1, (fit.w - 4) / (b.w * 4 / 3), (fit.h - 4) / (b.h * 4 / 3)) : 1;
-      return `<img src="${url}" style="width:${b.w * k}pt;height:${b.h * k}pt" alt="">`;
+      const size = `style="width:${b.w * k}pt;height:${b.h * k}pt"`;
+      // (its labels are the structure's own, whatever the cell's font is)
+      return svg ? svg.replace('<svg ', () => `<svg ${size.slice(0, -1)};font-weight:400;font-style:normal;direction:ltr" `) : `<img src="${url}" ${size} alt="">`;
     };
     // what the cell shows (its table's look and its conditional formatting too), not only what it was given
     const st = s.shownStyleAt(r, c);
@@ -3019,14 +3055,14 @@ export class SheetMode {
 
   /** File > Print and Print Preview: the sheet's pages, as its page setup lays them out. */
   /** (`sheet`, by its place in the workbook: that one in place of the one showing, for the whole workbook) */
-  printedSheet(opts: { sheet?: number; selection: boolean; ignoreArea: boolean; file: string; cut?: CutObjects; numbers?: { from: number; total: number } }): PrintedSheet | null {
+  printedSheet(opts: { sheet?: number; selection: boolean; ignoreArea: boolean; file: string; cut?: CutObjects; numbers?: { from: number; total: number }; /** Structures in cells as lines and shapes, not pictures. */ lines?: boolean }): PrintedSheet | null {
     if (opts.sheet !== undefined) { this.view.commitEdit(); return this.view.asSheet(opts.sheet, () => this.printedSheet({ ...opts, sheet: undefined })); }
     const v = this.view, s = v.sheet, wb = this.book;
     if (!s || !wb) return null;
     v.commitEdit();
     const sel = opts.selection ? chosenCells(s, growToMerges(s, v.sel.range), (r, c) => v.runningWidth(r, c)) : null;
     if (opts.selection && !sel) return null;
-    return printSheet(wb, s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.numbers ? { numbers: opts.numbers } : {}), ...(opts.cut ? { cut: opts.cut } : {}) });
+    return printSheet(wb, s, this.printDeps(opts.lines), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.numbers ? { numbers: opts.numbers } : {}), ...(opts.cut ? { cut: opts.cut } : {}) });
   }
 
   /** How many pages a sheet of the workbook prints on (Print Entire Workbook's page numbers). */
@@ -3037,7 +3073,7 @@ export class SheetMode {
   }
 
   /** The cells printed as the grid shows them. */
-  private printDeps(): SheetPrintDeps {
+  private printDeps(lines = false): SheetPrintDeps {
     // (the sizes of the sheet showing now: its pages are made later, when another may be)
     const at = this.view.sizesNow(), wb = this.book, sheet = this.view.sheet;
     const limits: SparkLimitsKept = new Map();
@@ -3048,7 +3084,7 @@ export class SheetMode {
         const m = sh.mergeAt(r, c);
         const w = m ? Array.from({ length: m.c2 - m.c1 + 1 }, (_, i) => at.col(m.c1 + i)).reduce((a, b) => a + b, 0) : at.col(c);
         const h = m ? Array.from({ length: m.r2 - m.r1 + 1 }, (_, i) => at.row(m.r1 + i)).reduce((a, b) => a + b, 0) : at.row(r);
-        return this.cellHtml(sh, r, c, true, { w, h, limits, ...(part === undefined ? {} : { part }) });
+        return this.cellHtml(sh, r, c, true, { w, h, limits, lines, ...(part === undefined ? {} : { part }) });
       },
     };
   }

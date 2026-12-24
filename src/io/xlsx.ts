@@ -24,7 +24,7 @@ import { placedSrc, srcTurn, turnedBy, turnsBy, uprightPicture } from '../render
 import { isoSerial } from '../sheet/dates';
 import { GRID_NAME, gridOf, gridNameXml, crossRefs, cutAway, heldCells, readGridName, readsKey, restoreCopies, restoreSheet, tidy, rowKey, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Drawn, type Grid, type Mover, type PutBack } from './xlsx-relocate';
 import { officeLink, linkFromTarget } from '../links';
-import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables } from '../sheet/workbook';
+import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables, runsIn } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
 import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
@@ -46,7 +46,7 @@ import type { ExcelStyles, ExcelLook, NamedCellStyle, Cell } from '../sheet/work
 import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
-import { PartRefused, parseNoDoctype } from './xml';
+import { PartRefused, PartTooDeep, parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
 import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn, datesAsFiled } from './xlsx-dashboard';
@@ -58,7 +58,7 @@ import { seenValidationId, newValidationId, typedListItems, typedListText } from
 import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
 import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, quarterTurned, readObjects, ReadAnchor, sheetKeptInks, inkAnchorXml, cellFinder } from './xlsx-print';
-import { RepeatRoom, xmlCost } from './repeat-room';
+import { COLUMNS_CUT, ColumnRoom, RepeatRoom, xmlCost } from './repeat-room';
 import { addInkPart, contentPartInk, inkChoice } from './inkml';
 import { paperFromFile } from '../sheet/page-setup';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
@@ -90,7 +90,7 @@ import { chemdrawObject, chemdrawProg, chemdrawCdx, oleCellTag, OLE_CELL_STREAM 
 import { maxOf, minOf, pushAll } from './min-max';
 import { splitDigits } from '../text/digits';
 import { notAfter } from '../regex-behind';
-import { settleFolded, FOLDED_ANY } from '../sheet/outline';
+import { settleFolded, foldedSpans, FOLDED_ANY } from '../sheet/outline';
 import { soundDashboard, soundSheetChart, soundStyle, storedContents } from './clip-check';
 export { applyTint };
 
@@ -268,6 +268,35 @@ export function usesUnknownFunction(text: string, names: ReadonlySet<string>): b
 /** Does a formula read another workbook ([1]Sheet1!A1 or '[2]My data'!A1, numbered by the workbook's external links)? */
 function readsOtherWorkbook(text: string): boolean {
   return /(^|[^A-Za-z0-9_.'"])'?\[[1-9]\d*\]/.test(text.replace(/"(?:[^"]|"")*"/g, '""'));
+}
+
+/** What is said of a link to another workbook that can't be read. */
+const DAMAGED_LINK = 'A link to another workbook was damaged in this file or missing from it. The link was kept, without the values Excel saved with it.';
+
+/** And of one whose workbook isn't known either. */
+const LOST_WORKBOOK = 'Missing workbook.xlsx';
+const LOST_LINK = `A link to another workbook was damaged in this file or missing from it, with the name of that workbook. It was kept as a link to "${LOST_WORKBOOK}", so that the formulas after it still read the right ones.`;
+const LINKS_CUT = 'This workbook lists more links to other workbooks that are not in the file than can be kept. The links after those were left out.';
+
+const LINK_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml';
+/** Links whose part the file doesn't name, kept in their place, at most: a file of nothing but those would take minutes to save. */
+const MOST_LOST_LINKS = 1000;
+
+/** Is a relationship of this type the one from a link to its workbook (Excel has a few kinds: a path, a missing one, one in its start folder)? */
+const toWorkbook = (type: string): boolean => type.endsWith('/externalLinkPath') || type.includes('/xlExternalLinkPath/');
+
+/** A link to another workbook with nothing but the workbook it is to, as its relationships say (ECMA-376 part 1, 18.14.7), or a name for one they don't. */
+function bareLink(pkg: PackageReader, path: string): Pick<KeptTree, 'parts' | 'rels'> & { known: boolean } {
+  let to: { type: string; target: string } | undefined;
+  try {
+    const out = !path ? [] : [...pkg.rels(path).values()].filter((r) => r.external);
+    to = out.find((r) => toWorkbook(r.type)) ?? out[0];
+  } catch { /* damaged too */ }
+  return {
+    known: !!to,
+    parts: [{ path, xml: `${HEAD}<externalLink xmlns="${MAIN}"><externalBook xmlns:r="${RNS}" r:id="rId1"/></externalLink>`, type: LINK_TYPE }],
+    rels: [{ from: path, type: to && toWorkbook(to.type) ? to.type : `${RNS}/externalLinkPath`, target: to?.target ?? LOST_WORKBOOK, external: true, id: 'rId1' }],
+  };
 }
 
 /** The file an external link points at, by its name ("Inventory.xlsx"; '' when the link doesn't say). */
@@ -749,6 +778,10 @@ export interface ModelSheet {
    * cleared in Excel (filterHid tells that).
    */
   filterMarked?: true;
+  /** Rows a filter left out that is not on the sheet any more (Advanced Filter, in place), as runs: Excel's file says only that they are hidden. */
+  leftOut?: [number, number][];
+  /** The blocks Advanced Filter copied to, so the next copy to one replaces all of it. */
+  extracts?: Range[];
   /** Rows grown to fit (Excel is given them as set heights), with their heights in pixels: they keep fitting here. */
   autoRows?: [number, number][];
   /** Rows Excel had fitted itself (given back to it as set heights), with their heights in pixels: fitted rows again here. */
@@ -1224,6 +1257,11 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const ms: ModelSheet = { name: s.name, id: si + 1, cells: [], defs: [...s.colDefs].map(([col, def]) => ({ col, def })), chemCols: [], filter: s.filter };
     if (s.filter && hidesRows(s, s.filter)) ms.filterHid = true;
     if (s.filter && Object.values(s.filter.conditions).some((c) => c?.kind === 'substructure')) ms.filterMarked = true;
+    // (those of an AutoFilter with a condition are told by the condition)
+    const inFilter = s.filter && Object.keys(s.filter.conditions).length ? s.filterRows() : null;
+    const leftOut = runsIn([...s.hiddenRows].filter(([r, by]) => by === 'filter' && !(inFilter && r >= inFilter.r1 && r <= inFilter.r2)).map(([r]) => r));
+    if (leftOut.length) ms.leftOut = leftOut;
+    if (s.extracts.length) ms.extracts = s.extracts;
     if (book.date1904) ms.limits1904 = true;
     /** A number of a filter or a rule on these cells, as the file holds it (a date counted from 1904). */
     const limitIn = limitShift(s, book.date1904, -1);
@@ -2440,13 +2478,13 @@ const MOST_AGAIN = 100_000;
 const MOST_PIVOTS_AGAIN = 3_000_000;
 /** The most linked cells read from a sheet, and from all the sheets of a workbook together. */
 const MOST_LINKS = 250_000, MOST_BOOK_LINKS = 1_000_000;
-/** The most columns of a workbook given a width because their sheet says one for all it doesn't list: those of 64 whole sheets. */
-const MOST_DEFAULT_COLS = 64 * MAX_COLS;
 /** And of the parts charts keep (their colors, pictures): several charts may well share a large picture. */
 const MOST_CHART_PARTS_AGAIN = 2_000_000;
 /** The most rows of a workbook hidden because their sheets hide every row they don't list: those of two whole sheets. */
 const MOST_UNLISTED = 2 * MAX_ROWS;
 
+/** What is said when a sheet the workbook lists isn't in the file. */
+const SHEET_MISSING = 'Some sheets are missing from this file; they were left empty.';
 /** What is said when text cells point to text the file doesn't have. */
 const TEXT_MISSING = 'The text of some cells is missing from this file; those cells were left empty.';
 
@@ -2546,8 +2584,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   const pivotCacheOf = once((path: string) => pkg.xml(path));
   /** The text of a query table's part. */
   const queryText = once((path: string) => pkg.text(path));
-  /** The linked cells, the unlisted hidden rows and the columns of a sheet's default width there is room for yet in the workbook. */
-  let linksInBook = MOST_BOOK_LINKS, unlistedInBook = MOST_UNLISTED, defaultColsInBook = MOST_DEFAULT_COLS;
+  /** The linked cells and the unlisted hidden rows there is room for yet in the workbook. */
+  let linksInBook = MOST_BOOK_LINKS, unlistedInBook = MOST_UNLISTED;
+  const columnRoom = new ColumnRoom();
   /** The ChemDraw data of an embedded object and the cell it was saved for, found once for each part however many objects show it. */
   const cdxOf = once((bin: Uint8Array) => { const cdx = chemdrawCdx(bin); return cdx && { cdx, print: bytesHash(cdx) }; }), cellTagOf = once(oleCellTag);
   /** The structure in ChemDraw data and what reading it had to say, by the data's print: read once however many cells hold it (a structure is replaced when changed, never changed in place). */
@@ -2699,13 +2738,45 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   book.kept = readKeptParts(pkg, { main: wbPath, damaged: (note) => { if (!warnings.includes(note)) warnings.push(note); }, ours: (r) => r.namespaceURI === MODEL_NS, theme: true, ...(keepConnections ? { trees: [KEPT_FEATURE_REL.connections] } : {}) });
   if (book.kept?.theme) book.kept.theme.look = JSON.stringify(workbookTheme);
   // links to other workbooks (formulas reading [1]Sheet1!A1), kept as they are to save back in the same order
-  const linkTree = once((path: string) => readTree(pkg, path));
+  // (formulas name each link by its place in the list, so each keeps one: a damaged or missing one as a link to the same workbook without its saved values)
+  const linkTree = once((path: string): Pick<KeptTree, 'parts' | 'rels'> | null => {
+    let damaged = false;
+    try {
+      const tree = pkg.has(path) ? readTree(pkg, path, false, () => { damaged = true; }) : null;
+      if (!tree || damaged) return null;
+      // (its XML names the workbook by a relationship, which may be what is missing; read from the text, as the part can be tens of megabytes)
+      const text = tree.parts.find((p) => p.path === path)?.xml;
+      if (text !== undefined && !/[<:]externalLink[\s>]/.test(text)) return null; // (another kind of part)
+      const book = /[<:]externalBook\s([^<>]*)/.exec((text ?? '').slice(0, 10_000))?.[1] ?? '', id = /:id\s*=\s*["']([^"']*)["']/.exec(book)?.[1];
+      if (id && !pkg.rels(path).has(id)) return null;
+      return { ...tree, parts: tree.parts.map((p) => (p.type || p.path !== path ? p : { ...p, type: LINK_TYPE })) };
+    } catch (e) {
+      if (e instanceof PartTooDeep) throw e;
+      return null; // its relationships are damaged
+    }
+  });
+  const say = (note: string) => { if (!warnings.includes(note)) warnings.push(note); };
+  const usedLinks = new Set<string>();
+  let lost = 0;
   for (const ref of kids(kid(root, 'externalReferences'), 'externalReference')) {
-    const r = rels.get(rAttr(ref, 'id') ?? '');
-    const tree = r && !r.external ? linkTree(r.target) : null;
-    if (r && tree && !treeFits(again, tree)) { repeatsCut = true; break; }
-    if (r && tree) book.externalLinks.push({ from: 'main', type: r.type, path: r.target, ...tree });
+    const named = rels.get(rAttr(ref, 'id') ?? ''), r = named && !named.external && named.type.endsWith('/externalLink') ? named : undefined;
+    const got = r ? linkTree(r.target) : null, bare = got ? null : bareLink(pkg, r?.target ?? '');
+    if (bare) {
+      if (++lost > MOST_LOST_LINKS) { say(LINKS_CUT); break; }
+      say(bare.known ? DAMAGED_LINK : LOST_LINK);
+    }
+    let tree: Pick<KeptTree, 'parts' | 'rels'> = got ?? bare!, path = r?.target ?? '';
+    if (!treeFits(again, tree)) { repeatsCut = true; break; }
+    // (each is saved as a part of its own: one the list names twice, or that isn't in the file, gets a name nothing has)
+    if (bare || usedLinks.has(partKey(path))) {
+      const from = path;
+      for (let n = usedLinks.size + 1; path === from || pkg.has(path) || usedLinks.has(partKey(path)); n++) path = `xl/externalLinks/externalLink${n}.xml`;
+      tree = { parts: tree.parts.map((p) => (p.path === from ? { ...p, path } : p)), rels: tree.rels.map((x) => (x.from === from ? { ...x, from: path } : x)) };
+    }
+    usedLinks.add(partKey(path));
+    book.externalLinks.push({ from: 'main', type: r?.type ?? `${RNS}/externalLink`, path, parts: tree.parts, rels: tree.rels });
   }
+  if (pkg.typesDamaged) say(DAMAGED_KEPT);
   // another program's text is shown as it wrote it (Q1 stays Q1); ours as it was made here
   book.autoChem = !!model && model.autoChem !== false;
 
@@ -2804,7 +2875,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     // so is one of the same name, where another sheet still has its hidden name, as Excel's Document Inspector takes all of them out)
     const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME && /^\s*\d+\s*$/.test(d.getAttribute('localSheetId') ?? '')).map((d) => Number(d.getAttribute('localSheetId'))));
     let app: Element | null = null;
-    try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { /* damaged: its note is readKeptParts' */ }
+    // (its note is readKeptParts', or is given here for one no relationship names)
+    try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { if (!warnings.includes(DAMAGED_KEPT)) warnings.push(DAMAGED_KEPT); }
     const application = kid(app, 'Application')?.textContent?.trim() ?? '';
     const keepsNames = gridded.size > 0 || /^Microsoft/i.test(application);
     const isNew = (x: ModelSheet, si: number) => (x.name === book.sheets[si].name ? gridded.size > 0 : keepsNames) && !!x.grid && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
@@ -2934,6 +3006,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       const s = book.sheets[si];
       const path = rels.get(rAttr(el, 'id') ?? '')?.target;
       const doc = xmlAt(path, si);
+      if ((!path || !pkg.has(path)) && !warnings.includes(SHEET_MISSING)) warnings.push(SHEET_MISSING);
       const fileSheetId = Number(el.getAttribute('sheetId'));
       sheetDocs.push({ name: s.name, ws: doc?.documentElement ?? null, ...(Number.isInteger(fileSheetId) && el.hasAttribute('sheetId') ? { sheetId: fileSheetId } : {}) });
       if (!doc) return;
@@ -2971,35 +3044,29 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       const widthSet = new Set<number>();
       // (Excel's ranges don't overlap: a damaged file's are read only so far)
       let colBudget = 4 * MAX_COLS;
+      const takenBefore = columnRoom.taken;
       for (const col of kids(kid(ws, 'cols'), 'col')) {
         // (columns count from 1: a damaged range that begins before that begins at the first)
         const min = Math.max(1, Math.trunc(Number(col.getAttribute('min')))) - 1, max = Math.min(Math.trunc(Number(col.getAttribute('max'))) - 1, MAX_COLS - 1);
         // (one that is no number, "wide" or nothing at all, is from a damaged file: the usual width)
         const said = col.getAttribute('width')?.trim(), w = said && !Number.isNaN(Number(said)) ? Number(said) : null;
-        const hidden = isOn(col.getAttribute('hidden'));
+        const px = w === null ? null : Math.min(pxFromWidth(w), MAX_LINE_PX);
+        const hidden = isOn(col.getAttribute('hidden')) || (px !== null && px <= 0);
         const st = col.getAttribute('style') ? xfs[Number(col.getAttribute('style'))] : undefined;
+        // (a damaged file's level below none, or that is no number, is none)
+        const lv = Math.max(0, Math.trunc(Number(col.getAttribute('outlineLevel') ?? 0)) || 0), folded = isOn(col.getAttribute('collapsed'));
+        const wide = px !== null && px > 0 && px !== DEFAULT_COL_W, settings = [hidden, wide, st, lv > 0, folded].filter(Boolean).length;
         // every column of the range, to the end of the sheet too (hidden columns right of a table stay hidden)
         const last = Math.min(max, min + colBudget - 1);
         if (last >= min) colBudget -= last - min + 1;
-        for (let c = min; c <= last; c++) {
-          if (w !== null) {
-            const px = Math.min(pxFromWidth(w), MAX_LINE_PX);
-            // (dragged shut in Excel, a width of 0: hidden, of the usual width once shown again)
-            if (px <= 0) s.setColHidden(c, true);
-            else {
-              if (px !== DEFAULT_COL_W) s.setColWidth(c, px);
-              widthSet.add(c);
-            }
-          }
-          if (hidden) s.setColHidden(c, true);
-          if (st) s.setColStyle(c, st);
-          const lv = Number(col.getAttribute('outlineLevel') ?? 0);
-          if (lv > 0) s.setColLevel(c, lv);
-          if (isOn(col.getAttribute('collapsed'))) s.setColFolded(c, FOLDED_ANY);
-        }
+        // (dragged shut in Excel, a width of 0: hidden, of the usual width once shown again)
+        const to = columnRoom.upTo(min, last, settings);
+        s.readColumns(min, to, { ...(wide ? { width: px } : {}), hidden, ...(st ? { style: st } : {}), level: lv, folded: folded ? FOLDED_ANY : 0 });
+        // (past the room, the sheet's standard width isn't put in their place)
+        if (px !== null && px > 0) for (let c = min; c <= last; c++) widthSet.add(c);
       }
       // (a few letters can say all the columns of a sheet: another sheet of this part costs what they made, and the sheet itself)
-      const sheetMade = 100 + xmlCost(pkg.bytes(path!)) + 4 * MAX_COLS - colBudget;
+      const sheetMade = 100 + xmlCost(pkg.bytes(path!)) + Math.max(4 * MAX_COLS - colBudget, columnRoom.taken - takenBefore);
       again.made(path!, sheetMade);
 
       // cells
@@ -3187,12 +3254,12 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       const dr = xmlAt(drawingPath, si);
       if (defW !== DEFAULT_COL_W && dr) maxCol = Math.max(maxCol, lastDrawnCol(dr, (c) => (s.hiddenCols.has(c) ? 0 : widthSet.has(c) ? s.colWidths.get(c) ?? DEFAULT_COL_W : defW)));
       let filled = 0;
-      // budget: a cell reference past Excel's last column isn't read (parseCellRef), and a cell with none is one on from the last
-      // budget: the columns of 64 whole sheets in a workbook (defaultColsInBook); a sheet read again from this part costs what they made too
-      if (defW !== DEFAULT_COL_W) for (let c = 0; c <= maxCol; c++) if (!widthSet.has(c)) {
-        if (defaultColsInBook-- <= 0) { notKept.add('the default column width of some sheets'); break; }
-        s.setColWidth(c, defW);
-        filled++;
+      if (defW !== DEFAULT_COL_W) {
+        // (a sheet read again from this part costs what these made too)
+        const fill = (from: number, to: number) => { const last = columnRoom.upTo(from, to, 1); s.readColumns(from, last, { width: defW }); filled += last - from + 1; };
+        let from = 0;
+        // budget: a cell reference past Excel's last column isn't read (parseCellRef), and a cell with none is one on from the last
+        for (let c = 0; c <= maxCol + 1; c++) if (c > maxCol || widthSet.has(c)) { if (c > from) fill(from, c - 1); from = c + 1; }
       }
       if (filled) again.made(path!, sheetMade + filled);
       // (after the cells, which would otherwise take Excel's fit off)
@@ -3250,14 +3317,17 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       if (af && afRange) {
         const conditions: Record<number, Condition> = {};
         const marked = new Set<number>();
+        let unread = false;
         for (const fc of kids(af, 'filterColumn')) {
           const col = afRange.c1 + Number(fc.getAttribute('colId') ?? 0);
           const cond = readFilterColumn(fc);
           if (cond) conditions[col] = withLimits(cond, limitOut(colBelow(afRange, col)));
-          else if (substructureMark(fc)) marked.add(col);
+          else if (substructureMark(fc)) { marked.add(col); unread = true; }
           // (a column with only its button hidden says nothing of its rows)
-          else if (fc.firstElementChild) notKept.add('some filter settings');
+          else if (fc.firstElementChild) { notKept.add('some filter settings'); unread = true; }
         }
+        // (a condition that can't be asked about a row: those hidden in the list are the filter's, but for a folded group's)
+        if (unread) markFiltered(s, afRange);
         filters.push({ s, f: { range: afRange, conditions }, marked });
       }
 
@@ -3319,6 +3389,13 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         restored.changed += got.changed;
         for (const k of got.unsure) { unsure.add(k); unsureCells.push(`${quoteSheet(s.name)}!${cellName(rowOf(k), colOf(k))}`); }
         parts.push({ s, ms, m: full, raw, put: got.put });
+        // (a row shown in Excel meanwhile is no longer left out)
+        if (s.hiddenRows.size) for (const [a, b] of ms.leftOut ?? []) for (let r = a; r <= b; r++) { // bounded: the runs are in order and end within MAX_ROWS (soundModel)
+          const to = mover.row(r);
+          if (to !== null && s.hiddenRows.has(to)) s.setRowHidden(to, true, 'filter');
+        }
+        const copied = (ms.extracts ?? []).flatMap((x) => { const to = moveFilter({ range: x, conditions: {} }, mover); return to ? [to.range] : []; });
+        if (copied.length) s.setExtracts(copied);
         const mine = ms.filter ? moveFilter(ms.filter, mover) : null;
         if (mine && afRange && sameRange(mine.range, afRange)) {
           const i = filters.findIndex((x) => x.s === s);
@@ -3400,14 +3477,16 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (got.autoFilter && afr) {
           const conditions: Record<number, Condition> = {};
           const marked = new Set<number>();
+          let unread = false;
           for (const fc of kids(got.autoFilter, 'filterColumn')) {
             const col = afr.c1 + Number(fc.getAttribute('colId') ?? 0);
             const cond = readFilterColumn(fc);
             if (cond) conditions[col] = withLimits(cond, limitOut(colBelow(afr, col)));
-            else if (substructureMark(fc)) marked.add(col);
+            else if (substructureMark(fc)) { marked.add(col); unread = true; }
             // (a column with only its button hidden says nothing of its rows)
-            else if (fc.firstElementChild) notKept.add('some filter settings');
+            else if (fc.firstElementChild) { notKept.add('some filter settings'); unread = true; }
           }
+          if (unread) markFiltered(s, afr);
           tableFilters.push({ range: afr, conditions, marked, set: kids(got.autoFilter, 'filterColumn').length > 0 });
         }
       }
@@ -3900,6 +3979,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       `shown as #VALUE! here, and kept for Excel unless ${richCells > 1 ? 'the cells are' : 'the cell is'} changed.`);
   } else if (richCells) notKept.add(`${richCells} ${what(richCells > 1).replace(/^a /, '')} placed in ${richCells > 1 ? 'cells' : 'a cell'}`);
   for (const item of leftOut.items()) notKept.add(item);
+  if (columnRoom.cut) warnings.push(COLUMNS_CUT);
   if (repeatsCut) warnings.push('This workbook uses the same part (a sheet, drawing, chart, table, PivotTable or list of notes, say) in a great many places. Past a limit, the repeats were left out.');
   if (reshapedPictures) notKept.add(`the Crop to Shape of ${reshapedPictures} picture${reshapedPictures > 1 ? 's' : ''} (shown as ${reshapedPictures > 1 ? 'rectangles' : 'a rectangle'})`);
   if (foreignPictures) notKept.add(`${foreignPictures} picture${foreignPictures > 1 ? 's' : ''} or chart${foreignPictures > 1 ? 's' : ''}`);
@@ -3986,6 +4066,9 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     grid: (v) => thing(v) && list(whole)(v.cols) && list(whole)(v.rows) && (v.cross === undefined || list(whole)(v.cross)),
     held: list((x) => Array.isArray(x) && x.length === 4 && x.every((n) => typeof n === 'number')),
     chemOffCols: list(whole), chemOffRows: list(whole), autoRows: pairs, fitRows: pairs, standIn: pairs,
+    // (in order and apart, so no row is gone through twice)
+    leftOut: (v) => pairs(v) && (v as [number, number][]).every(([a, b], i, all) => whole(b) && a <= b && b < MAX_ROWS && (!i || a > all[i - 1][1])),
+    extracts: list((x) => thing(x) && whole(x.r1) && whole(x.c1) && whole(x.r2) && whole(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number) && (x.r2 as number) < MAX_ROWS && (x.c2 as number) < MAX_COLS),
     cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: list(thing), validationsLeftOutAt: Array.isArray, pivotEnds: thing,
     condFormats: list(thing), tables: list(thing), dataTables: list(thing), pivots: list(thing),
   };
@@ -4159,7 +4242,9 @@ export function structurePictures(dr: Document, colPx: (c: number) => number, ro
  * can say any number) and the offsets into it in pixels. */
 function anchorPos(el: Element | null): { col: number; colOff: number; row: number; rowOff: number } {
   const cell = (name: string, n: number) => Math.min(n - 1, Math.max(0, Math.trunc(Number(kid(el, name)?.textContent ?? 0)) || 0));
-  return { col: cell('col', MAX_COLS), colOff: emuPx(kid(el, 'colOff')?.textContent), row: cell('row', MAX_ROWS), rowOff: emuPx(kid(el, 'rowOff')?.textContent) };
+  // (no cell is larger than MAX_LINE_PX here)
+  const off = (name: string) => Math.max(-MAX_LINE_PX, Math.min(MAX_LINE_PX, emuPx(kid(el, name)?.textContent) || 0));
+  return { col: cell('col', MAX_COLS), colOff: off('colOff'), row: cell('row', MAX_ROWS), rowOff: off('rowOff') };
 }
 
 /** The last column a drawing's objects reach (-1 for none), its columns as wide as `colPx` says. */
@@ -4283,6 +4368,12 @@ function unescapeWildcards(t: string): string | null {
     out += ch;
   }
   return out;
+}
+
+/** Mark the hidden rows of a filter's list as the filter's (setRowHidden), but for a folded group's: for one with a condition that can't be asked about a row. */
+function markFiltered(s: Sheet, R: Range): void {
+  const folds = foldedSpans(s, 'row');
+  for (const r of [...s.hiddenRows.keys()]) if (r > R.r1 && r <= R.r2 && !folds.some((g) => r >= g.from && r <= g.to)) s.setRowHidden(r, true, 'filter');
 }
 
 /** Rows under a filter's header row hidden now. */

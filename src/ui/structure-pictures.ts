@@ -7,6 +7,7 @@ import { ACS_1996, type DocStyle } from '../style';
 import type { Sheet, Structure, Workbook } from '../sheet/workbook';
 import { structureDoc } from '../sheet/structure-doc';
 import { recordPicture, pictureCanvas, Picture } from '../render/picture';
+import { itemsToSvg } from '../render/svg';
 
 /** Bitmaps kept at most. */
 const KEEP = 400;
@@ -82,6 +83,12 @@ export class StructurePictures {
   box(s: Structure): { w: number; h: number } {
     const p = this.record(s).pic;
     return p ? { w: p.box.x2 - p.box.x1, h: p.box.y2 - p.box.y1 } : { w: 1, h: 1 };
+  }
+
+  /** The picture as SVG for printing (its bonds marked: svg.ts itemsToSvg); null for one with a photo in it, which stays a picture. */
+  printSvg(s: Structure): string | null {
+    const pic = this.record(s).pic;
+    return pic && !pic.items.some((it) => it.kind === 'image') ? itemsToSvg(pic.items, pic.box, true) : null;
   }
 
   /** The picture as a bitmap at `scale` pixels per point (or a little more). Null when it isn't made yet, unless `make`. */
