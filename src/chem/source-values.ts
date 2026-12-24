@@ -33,10 +33,26 @@ export const joinedMinus = (s: string): string => s.replace(/(^|[,;:(=<>~≈])(\
 /** What a compound does at a temperature its source gives, other than melt or boil. */
 export type Change = 'decomposes' | 'sublimes' | 'explodes';
 // (a compound that is explosive explodes at no temperature given; "Dec. 1992" is a month)
-const CHANGE = /\b(?:dec(?![a-z]|\.? \d{4})|decomp|subl(?![a-z])|sublim|explod|explosion)/i;
+const CHANGE = /\b(?:dec(?![a-z]|\.?,? ?\d{4}\b(?! ?(?:°|deg|[CFK]\b)))|decomp|subl(?![a-z])|sublim|explod|explosion)/i;
+/** What stands right before a change that is denied: "does not (readily) decompose", "no (sign of) decomposition", "without decomposition". */
+const DENIED = /\b(?:(?:does|do|did|will|would) not (?:(?:readily|easily|noticeably|appreciably) )?|(no|without) (?:(?:any|sign of|signs of|noticeable|appreciable|significant|apparent|visible|thermal) ){0,2})$/i;
+/** Said of it before in the clause, "without decomposition" says that it does: "cannot be distilled without decomposition". */
+const NOT_WITHOUT = /\b(?:not|cannot|never|no|hardly|difficult|impossible|unable)\b|n['’]t\b/i;
+/** Does the text say the change `what` happens, not only deny it? */
+function says(text: string, what: RegExp): boolean {
+  const t = text.replace(/\s+/g, ' ');
+  return [...t.matchAll(what)].some((m) => {
+    const before = t.slice(Math.max(0, m.index - 200), m.index), d = DENIED.exec(before);
+    return !d || (!!d[1] && NOT_WITHOUT.test(before.slice(0, d.index).split(/[;,]|\. /).pop()!));
+  });
+}
+/** Does the text say it decomposes or explodes ("does not decompose" does not)? */
+export const saysItBreaksDown = (t: string): boolean => says(t, /decomp|explodes?\b/gi);
+/** Does the text say it sublimes ("no sublimation" does not)? */
+export const saysItSublimes = (t: string): boolean => says(t, /\bsubl(?:im|\b)/gi);
 const changeOf = (s: string): Change => (/^s/i.test(s) ? 'sublimes' : /^e/i.test(s) ? 'explodes' : 'decomposes');
 /** Said right after a temperature, past the same value in another unit: "(392 °F) (decomposes)", ", dec.", " with slight decomposition", " /Sublimation temperature/". */
-const CHANGE_AFTER = /^ ?(?:(?:to|-|–) ?\d{1,5}(?:\.\d{1,3})? ?° ?[CFK]\b ?|\([^()]{1,20}\) ?|approximately ?)?[,(/]? ?(?:with |and |under )?(?:slight |some |partial |rapid |gradual )?(dec(?![a-z])|decomp|subl(?![a-z])|sublim|explod|explosion)([^();,]{0,60})/i;
+const CHANGE_AFTER = /^ ?(?:(?:to|-|–) ?\d{1,5}(?:\.\d{1,3})? ?° ?[CFK]\b ?|\([^()]{1,20}\) ?|approximately ?)?[,(/]? ?(?:with |and |under )?(?:slight |some |partial |rapid |gradual )?(dec(?![a-z]|\.?,? ?\d{4}\b(?! ?(?:°|deg|[CFK]\b)))|decomp|subl(?![a-z])|sublim|explod|explosion)([^();,]{0,60})/i;
 /** The temperature or vacuum that a change said after another temperature has for itself: "194 °C (sublimes at 135 °C)", "150 °C, decomposes when heated above 200 °C", "(sublimes in vacuo)". */
 const ITS_OWN = /\d ?(?:°|deg|[CFK]\b)|\b(?:room|higher|elevated|vacuum|vacuo)\b/i;
 

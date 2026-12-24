@@ -137,9 +137,17 @@ const known = (g: Given): Cells | undefined => (typeof g === 'function' ? g() : 
 /** A reference to one cell, or undefined. */
 const oneCell = (g: Given): Cells | undefined => { const r = known(g); return r?.kind === 'cell' && !r.broken && !r.spill ? r : undefined; };
 /** Was the part just worked out (`a`) an array of one value? */
-export const oneOfArray = (a: Arg): boolean => given === 'array' || (isBlock(a) && !!a.array && !isMulti(a));
+export const oneOfArray = (a: Arg): boolean => given === 'array' || (isBlock(a) && (!!a.array || !!a.spilled) && !isMulti(a));
 /** A plain value worked out from others, one of an array when any of them was. */
 function valueFrom<T extends Arg>(a: T, ofArray: boolean): T { given = ofArray && !isMulti(a) ? 'array' : undefined; return a; }
+
+/** The answer IF, IFS, SWITCH or CHOOSE picked: one of an array when what it was picked by was. */
+function picked(a: Arg, ofArray: boolean): Arg {
+  if (!ofArray || isMulti(a)) return a;
+  // (a cell stays one, for ROW and SUMIF)
+  if (oneCell(given)) return { block: [[scalar(a)]], h: 1, w: 1, spilled: true } as Block;
+  return valueFrom(scalar(a), true);
+}
 
 /** What IFERROR and IFNA give. */
 function asValue<T extends Arg>(a: T): T {
@@ -166,7 +174,7 @@ function evalNode(n: Node, host: EvalHost): Arg {
       if (r.spill) {
         const sp = host.spill ? host.spill(r.sheet, r.a.row, r.a.col) : ERR.ref();
         if (isError(sp)) return plain(sp);
-        const cells = blockOf(host, r.sheet, sp);
+        const cells: Block = { ...blockOf(host, r.sheet, sp), spilled: true };
         given = rangeRef(r.sheet, sp);
         return cells;
       }
@@ -768,7 +776,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
   FIELDVALUE: (argNodes, host) => fieldValue(argNodes, host),
   IF: (argNodes, host) => {
     if (argNodes.length < 2 || argNodes.length > 3) return plain(ERR.value('IF needs 2 or 3 arguments: IF(test, if true, if false)'));
-    const test = evalNode(argNodes[0], host);
+    const test = evalNode(argNodes[0], host), one = oneOfArray(test);
     // an answer left empty (IF(A1,,1)) is 0, as in Excel, not empty text (which arithmetic turns away)
     const answer = (i: number): Arg => slotValue(argNodes[i], host);
     if (isMulti(test)) {
@@ -778,8 +786,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
     }
     const c = toBool(scalar(test));
     if (isError(c)) return plain(c);
-    if (c) return answer(1);
-    return argNodes.length > 2 ? answer(2) : plain(false);
+    return picked(c ? answer(1) : argNodes.length > 2 ? answer(2) : plain(false), one);
   },
   IFERROR: (argNodes, host) => {
     if (argNodes.length !== 2) return plain(ERR.value('IFERROR needs 2 arguments'));
@@ -841,13 +848,15 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
       }
       return plain(ERR.na('None of the tests is TRUE'));
     };
+    let one = false;
     for (let i = 0; i < argNodes.length; i += 2) {
       const test = evalNode(argNodes[i], host);
+      one ||= oneOfArray(test);
       // a test for each value of an array: every answer from here on may be needed
       if (isMulti(test)) return plain(lift([test, ...argNodes.slice(i + 1).map((a, k) => (k % 2 ? evalNode(a, host) : slotValue(a, host)))], pick));
       const c = toBool(scalar(test));
       if (isError(c)) return plain(c);
-      if (c) return slotValue(argNodes[i + 1], host);
+      if (c) return picked(slotValue(argNodes[i + 1], host), one);
     }
     return plain(ERR.na('None of the tests is TRUE'));
   },
@@ -867,6 +876,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
       return i < rest.length ? rest[i] : plain(none());
     };
     const given = evalNode(argNodes[0], host);
+    let one = oneOfArray(given);
     /** The arguments from i on, for a value or a match that is an array (every one may be needed). */
     const from = (i: number): Arg[] => argNodes.slice(i).map((a, k) => (k % 2 === 0 && i + k + 1 < argNodes.length ? evalNode(a, host) : slotValue(a, host)));
     if (isMulti(given)) return plain(lift([given, ...from(1)], pick));
@@ -875,16 +885,17 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
     let i = 1;
     for (; i + 1 < argNodes.length; i += 2) {
       const match = evalNode(argNodes[i], host);
+      one ||= oneOfArray(match);
       if (isMulti(match)) return plain(lift([v, match, slotValue(argNodes[i + 1], host), ...from(i + 2)], pick));
       const m = scalar(match);
       if (isError(m)) return plain(m);
-      if (hit(m, v)) return slotValue(argNodes[i + 1], host);
+      if (hit(m, v)) return picked(slotValue(argNodes[i + 1], host), one);
     }
-    return i < argNodes.length ? slotValue(argNodes[i], host) : plain(none());
+    return i < argNodes.length ? picked(slotValue(argNodes[i], host), one) : plain(none());
   },
   CHOOSE: (argNodes, host) => {
     if (argNodes.length < 2) return plain(ERR.value('CHOOSE needs a number and the values to choose from'));
-    const index = evalNode(argNodes[0], host);
+    const index = evalNode(argNodes[0], host), one = oneOfArray(index);
     if (isMulti(index)) {
       // a choice for each index of an array: CHOOSE({1,2},B2:B9,A2:A9) puts two columns side by side
       return plain(lift([index, ...argNodes.slice(1).map((a) => slotValue(a, host))], ([x, ...choices]) => {
@@ -893,7 +904,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
       }));
     }
     const i = chooseIndex(scalar(index), argNodes.length - 1);
-    return isError(i) ? plain(i) : slotValue(argNodes[i], host);
+    return isError(i) ? plain(i) : picked(slotValue(argNodes[i], host), one);
   },
   OFFSET: (argNodes, host) => {
     const r = offsetRef(argNodes, host);
@@ -1167,7 +1178,8 @@ function callEager(name: string, def: FnDef, argNodes: Node[], host: EvalHost, s
     if (isBlock(got) && (got.h > 1 || got.w > 1 || got.array || got.at || !oneCell(g))) return got;
     const v = scalar(got);
     // text in a single cell that is pointed at is left out of a sum, as in a range (only typed text is read as a number)
-    if (BY_REFERENCE.has(name) && !isError(v) && oneCell(g) && !known(g)!.asValue) return { block: [[v]], h: 1, w: 1 } as Block;
+    // (and text in an array of one, as in any array)
+    if (BY_REFERENCE.has(name) && !isError(v) && (g === 'array' || (oneCell(g) && !known(g)!.asValue))) return { block: [[v]], h: 1, w: 1 } as Block;
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added; an error
     // of the reference itself, as of a sheet that isn't there, stays one)
