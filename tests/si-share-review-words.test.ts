@@ -183,6 +183,42 @@ describe('what others changed, in words', () => {
     expect(list(z.t.a, z.was).join()).not.toContain('Reopened');
   });
 
+  it('says what became of a comment when several saves were put back at once, and when that was taken back', async () => {
+    const at = compoundAnchor(C, 'yield'), flag: Do = async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', true, 'Weigh again'); };
+    const resolve = (isDone: boolean): Do => async (p) => { await p.project.resolveFlag(at, isDone); }, edit = (text: string): Do => async (p) => { await p.project.editFlagNote(at, null, text); };
+    const x = await apart(none, flag), open = seenAll(x.a.live.session.state);
+    await later(x, [x.b, resolve(true)]); await later(x, [x.b, edit('Dry it')]);
+    expect(list(x.a, open).join()).toContain('Resolved: Dry it');
+    await rejectAll(x, open);
+    expect(done(x.a, open)).toEqual(['Comment on Yield: Reopened']);
+    const y = await apart(none, async (p) => { await flag(p); await resolve(true)(p); }), had = seenAll(y.a.live.session.state);
+    await later(y, [y.b, resolve(false)]); await later(y, [y.b, edit('Dry it')]);
+    await rejectAll(y, had);
+    expect(done(y.a, had)).toEqual(['Comment on Yield: Resolved: Weigh again']);
+    // (put back, opened again, and then deleted by the other one)
+    const z = await apart(none, async (p) => { await flag(p); await resolve(true)(p); }), was = seenAll(z.a.live.session.state);
+    await later(z, [z.b, edit('Dry it')]); await rejectAll(z, was);
+    const [card] = reviewer(z.a).done(was);
+    await z.a.live.review(card.reopen!); await later(z);
+    const then = seenAll(z.a.live.session.state);
+    await later(z, [z.b, async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', false); }]);
+    expect(list(z.a, then)).toEqual(['2c ▸ Comment on Yield (B): - → Deleted']);
+    // (resolved again with the same comment: nothing to say)
+    const w = await apart(none, async (p) => { await flag(p); await resolve(true)(p); }), same = seenAll(w.a.live.session.state);
+    await later(w, [w.b, async (p) => { await resolve(false)(p); await p.project.resolveFlag(at, true, { by: 'B', at: '2031-01-01T00:00:00' }); }]);
+    expect(list(w.a, same)).toEqual([]);
+  });
+
+  it('lists a file that is an empty list now, and no column whose alignment says the same', async () => {
+    const at = (p: Program): string => `${p.project.compound(C).folder}/extra.json`;
+    const t = await apart(none, async (p) => { await p.folder.writeBytes(at(p), Uint8Array.of(0xff, 0xfe, 0, 0x80)); }), was = seenAll(t.a.live.session.state);
+    await later(t, [t.b, async (p) => { await p.folder.writeText(at(p), '{}\n'); }]);
+    expect(list(t.a, was).join()).toContain('The whole file');
+    const u = await apart(none, edited((o) => { o.columns.length = 2; })), had = seenAll(u.a.live.session.state);
+    await later(u, [u.b, edited((o) => { while (o.columns.length < 6) o.columns.push('center'); })]);
+    expect(list(u.a, had)).toEqual([]);
+  });
+
   it('says a text that someone replaced by another kind of file, after an edit and against one', async () => {
     const at = (p: Program): string => `${p.project.compound(C).folder}/notes.txt`, text = (t: string): Do => async (p) => { await p.folder.writeBytes(at(p), enc(t)); }, other: Do = async (p) => { await p.folder.writeBytes(at(p), Uint8Array.of(0xff, 0xfe, 0, 0x80)); };
     const t = await apart(none, text('One.')), was = seenAll(t.a.live.session.state);

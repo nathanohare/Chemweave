@@ -16,7 +16,7 @@ import { plainMarkup } from '../markup';
 import { decPath, define, jsonValue, ownerOf, pathOf, type BlobValue } from '../merge/items';
 import { flagIn, hasSeen, shownText, type Conflict, type Entry, type Put, type State, type Ver, type View } from '../merge/engine';
 import { seenIn } from '../merge/history';
-import { commentedOn, flagOf, inTrash, isByRow, isObj, LISTS, placeOf, regOf, THREADS, TREE, type Reg } from '../merge/registers';
+import { commentedOn, flagOf, threadOn, inTrash, isByRow, isObj, LISTS, placeOf, regOf, THREADS, TREE, type Reg } from '../merge/registers';
 import { parseAnchor } from '../flag-threads';
 import type { ReviewStep } from './session';
 
@@ -83,6 +83,8 @@ function last<T>(l: readonly T[], is: (x: T) => boolean): T | undefined { for (l
 const isHolder = (r: Reg, v: string): boolean => (r.type === 'value' && v.startsWith('@')) || (r.type === 'file' && (v === 'text' || v === 'json'));
 /** A card is there whatever is in it: what can't be read of one doesn't cost the others. */
 function safely<T>(f: () => T, or: T): T { try { return f(); } catch (e) { console.error('A change could not be shown', e); return or; } }
+/** How a column is aligned (centered when nothing else is said). */
+const alignmentOf = (v: string): string => { const [at] = listIn(v) ?? []; return at === 'left' || at === 'right' ? plainName(at) : 'Center'; };
 const UNREADABLE: Said = { text: 'Changed in a way that can’t be shown here', isNote: true };
 /** The list a file's value or text is, when it is one: a text can start with a bracket too. */
 function listIn(text: string): unknown[] | null { if (!text.startsWith('[')) return null; try { const v: unknown = JSON.parse(text); return Array.isArray(v) ? v : null; } catch { return null; } }
@@ -251,7 +253,7 @@ export class Reviewer {
     // (what only says that something is there: the row, or the list with what is in it)
     if ((r.type === 'row' || r.type === 'cell') && text === '-') return note(isGone);
     // (a column's value is how it is aligned: that is said only where it is what differs)
-    if (r.type === 'col' && beside.length > 1 && beside.every((x) => x !== null)) { const [at] = listIn(text) ?? []; return note(`Alignment: ${at === 'left' || at === 'center' || at === 'right' ? plainName(at) : 'Default'}`); }
+    if (r.type === 'col' && beside.length > 1 && beside.every((x) => x !== null)) return note(`Alignment: ${alignmentOf(text)}`);
     if (r.type === 'row' || r.type === 'col') return this.rowOf(key);
     if (r.type === 'value' && text.startsWith('@')) return note('With what is in it');
     let v: unknown;
@@ -288,26 +290,32 @@ export class Reviewer {
     const v = this.view.shown(key), all = [...this.s.aliases.values()].find((l) => l.includes(key));
     return this.say(key, all ? (this.view.reference(all)?.text ?? null) : shownText(this.s, v), undefined, beside, v?.value ?? null);
   }
-  /** A register's version that stood before the entry in this place (what was taken back by then didn't). */
-  private stood(key: string, ord: number): string | null {
-    let v = last(this.s.versions(key), (x) => x.ord < ord);
-    for (let n = 0; v?.undo && n < 10_000; n++) v = v.undo.over[0];
-    return v?.value ?? null;
+  /** The last version made before the entry in this place that had not been taken back by then (nor what took it back been taken back…), and that `is` one looked for. */
+  private stood(key: string, ord = Infinity, is: (value: string | null) => boolean = () => true): string | null {
+    const all = this.s.versions(key).filter((v) => v.ord < ord), back = new Map<Ver, boolean>();
+    // (what takes something back comes after it: so from the last one)
+    for (const v of [...all].reverse()) if (v.undo && !back.get(v)) back.set(v.undo, true);
+    return last(all, (v) => !v.undo && !back.get(v) && is(v.value))?.value ?? null;
   }
-  /** Whether a comment was resolved or opened again since the entry in this place, or deleted once it was resolved. A thread that goes leaves its registers as they were: only while it is there do they count. */
-  private resolution(thread: string, ord: number): Part | null {
-    const at = `${thread}@resolved`, of = (t: string | null, v: string | null): string | null => (t !== null && v && flagIn(v) ? v : null);
-    const was = of(this.stood(thread, ord), this.stood(at, ord)), is = of(this.view.val(thread), this.view.val(at)), note = (text: string): Part => ({ what: '', old: null, now: { text, isNote: true } });
+  /**
+   * Whether a comment was resolved or opened again since the entry in this place, or deleted once it was resolved. A thread
+   * that goes leaves its registers as they were: only while it is there do they count. `isBack`: it was put back so.
+   */
+  private resolution(thread: string, ord: number, isBack = false): Part | null {
+    const at = `${thread}@resolved`, on = flagOf(thread), of = (t: string | null, v: string | null): string => (t !== null && v ? flagIn(v) : '');
+    const said = (t: string): string => { const x: unknown = t.startsWith('[') ? (JSON.parse(t) as unknown[])[0] : t.startsWith('{') ? jsonValue(t).v : null; return isObj(x) ? partText(x.comment).trim() : ''; };
+    const was = of(this.stood(thread, ord), this.stood(at, ord)), is = of(this.view.val(thread), this.view.val(at)), note = (text: string): Said => ({ text, isNote: true }), flag = this.view.val(on);
     if (is) {
-      if (is === was) return null;
-      const [old, now] = [was, is].map((v) => (v ? this.say(at, v, undefined, [was, is]) : null));
-      return { what: '', old: old && old.text !== now!.text ? old : null, now };
+      // (what it said before, resolved or not, when it says something else now)
+      const then = was || (this.stood(on, ord) ?? ''), [a, b] = [said(then), said(is)], isEdited = !!then && a !== b;
+      if (was && !isEdited) return null;
+      const now = note(isEdited && b ? `Resolved: ${b}` : 'Resolved');
+      return { what: '', old: was && isEdited ? note(a ? `Resolved: ${a}` : 'Resolved') : null, now };
     }
     if (!was) return null;
-    const flag = this.view.val(flagOf(thread)), said = (t: string, isList: boolean): string => { const x: unknown = isList ? (JSON.parse(t) as unknown[])[0] : jsonValue(t).v; return isObj(x) ? partText(x.comment).trim() : ''; };
-    if (flag === null) return note('Deleted');
+    if (flag === null) return { what: '', old: null, now: note('Deleted') };
     // (flagged anew with another comment: that is what is said then)
-    return said(flag, false) === said(flagIn(was), true) ? note('Reopened') : null;
+    return isBack || said(flag) === said(was) ? { what: '', old: null, now: note('Reopened') } : null;
   }
   private cell(x: unknown): string { return isObj(x) ? partText(x.text) || partText(x.comment) || this.sayField(null, x) : partText(x); }
 
@@ -334,10 +342,7 @@ export class Reviewer {
     const across = this.view.sorted((isRow ? parts?.col : parts?.row) ?? []), at = new Map(across.map((k, i) => [regOf(k)!.part, i])), of = (k: string): string => { const c = regOf(k)!; return (isRow ? c.col : c.part) ?? ''; };
     const open = new Set(this.s.conflicts.flatMap((c) => (c.state === 'open' && c.id.endsWith('|deleted') ? [...c.accept, ...c.reject].map((p) => p[0]) : [])));
     const shown = there.size ? l.filter((k) => { const i = at.get(of(k)); return i !== undefined && (there.has(across[i]) || open.has(across[i])); }).sort((a, b) => at.get(of(a))! - at.get(of(b))!) : l;
-    return shown.flatMap((k) => {
-      const all = this.s.versions(k), isBack = (x: Ver): boolean => all.some((u) => u.undo === x && !all.some((w) => w.undo === u)), v = last(all, (x) => x.value !== null && x.value !== '-' && !isBack(x));
-      return v ? [v.value!] : [];
-    });
+    return shown.flatMap((k) => this.stood(k, undefined, (v) => v !== null && v !== '-') ?? []);
   }
   private said(cell: string | undefined): string { try { return plainMarkup(this.cell((JSON.parse(cell ?? '[]') as unknown[])[0]), (ref) => this.mention(ref)).trim(); } catch { return ''; } }
   /** What a mention of a compound in a text prints. */
@@ -504,10 +509,10 @@ export class Reviewer {
       if ([old, now].some((v) => v !== null && isHolder(r, v))) {
         if (r.type === 'file' && now === null) out.push({ what: '', old: null, now: { text: 'Deleted', isNote: true } });
         // (a text that is a picture or another file now, or the other way round)
-        else if (r.type === 'file' && !((now === 'text' || now === 'json') && keys.some(([k]) => { const x = regOf(k)!; return x.type !== 'file' && x.file === r.file && this.view.val(k) !== null; })) && [old, now].some((v) => v !== null && !isHolder(r, v))) out.push({ what: '', old: null, now: this.sayNow(key) });
+        else if (r.type === 'file' && !((now === 'text' || now === 'json') && keys.some(([k]) => { const x = regOf(k)!; const v = this.view.val(k); return x.type !== 'file' && x.file === r.file && v !== null && !isHolder(x, v); })) && [old, now].some((v) => v !== null && !isHolder(r, v))) out.push({ what: '', old: null, now: this.sayNow(key) });
         continue;
       }
-      if (r.type === 'col' && old !== null && now !== null) { out.push({ what: 'Column', old: this.say(key, old, undefined, [old, now]), now: this.say(key, now, undefined, [old, now]) }); continue; }
+      if (r.type === 'col' && old !== null && now !== null) { if (alignmentOf(old) !== alignmentOf(now)) out.push({ what: 'Column', old: this.say(key, old, undefined, [old, now]), now: this.say(key, now, undefined, [old, now]) }); continue; }
       if (r.type === 'row' || r.type === 'col') {
         const said = this.rowOf(key);
         lines.add(`${r.item} ${r.part}`);
@@ -537,7 +542,7 @@ export class Reviewer {
         now: c.kind === 'check' ? { text: 'Checked', isNote: true } : c.kind === 'order' ? null : safely(() => (isDeletion ? this.sayDeleted(puts[0]) : this.sayPut(puts[0], both)), null), reopen: [{ undo: d.entry, keys: undefined }], ord: ordOf(d.entry),
       });
     }
-    const gone = new Set(this.s.entries.flatMap((e) => (e.undid ? [e.undid] : []))), back = new Map<string, DoneCard & { ord: number }>();
+    const gone = new Set(this.s.entries.flatMap((e) => (e.undid ? [e.undid] : []))), back = new Map<string, { p: Place; l: Entry[] }>();
     for (const e of this.s.entries) {
       // (what one put back of someone else's, unless that was taken back again)
       if (!e.undid || gone.has(e.id) || !this.names.isMine(e)) continue;
@@ -547,20 +552,33 @@ export class Reviewer {
       if (!p) continue;
       // (of several saves: one card)
       const id = `${p.id} ${e.at}`, was = back.get(id);
-      if (was) { was.reopen!.unshift({ undo: e.id }); continue; }
-      const isWhole = p.id.endsWith('|@in'), its = e.changes.map((c) => c.key).filter((x) => this.place(x)?.id === p.id), thread = its.map((x) => regOf(x)!).find((r) => r.item.startsWith(THREADS))?.item;
-      // (what was done to a comment is said, not what is kept of it)
-      const k = its.find((x) => regOf(x)!.type === 'resolved') ?? its[0], v = this.view.val(k), said = isWhole || !thread ? null : this.resolution(thread, this.s.entries.indexOf(e))?.now ?? (v === null || this.view.val(thread) === null ? { text: 'Deleted', isNote: true } : null);
-      // (a column that was there before and after: how it is aligned)
-      const col = regOf(k)!.type === 'col' ? this.before(k, [e]).old : null;
-      const now: Said | null = isWhole ? { text: this.view.where(p.owner) === 'live' ? 'Put back' : 'Taken out', isNote: true } : said ? said : v !== null && isHolder(regOf(k)!, v) && regOf(k)!.type === 'value' ? null : safely(() => this.sayNow(k, col === null ? [] : [col, v]), null);
-      back.set(id, { ...this.card(isWhole ? { ...p, what: this.kindOf(p.owner) } : p, e, e.id), type: 'done', of: 'update', choice: 'rejected', isMine: true, remarks: e.note ? [{ by: e.by, at: e.at, text: e.note.text }] : [], now, reopen: [{ undo: e.id }], ord: ordOf(e.id) });
+      if (was) was.l.push(e); else back.set(id, { p, l: [e] });
     }
-    pushAll(out, back.values());
+    for (const { p, l } of back.values()) {
+      const [e] = l, isWhole = p.id.endsWith('|@in');
+      const now: Said | null = isWhole ? { text: this.view.where(p.owner) === 'live' ? 'Put back' : 'Taken out', isNote: true } : safely(() => this.sayBack(p, l), null);
+      out.push({ ...this.card(isWhole ? { ...p, what: this.kindOf(p.owner) } : p, e, e.id), type: 'done', of: 'update', choice: 'rejected', isMine: true, remarks: e.note ? [{ by: e.by, at: e.at, text: e.note.text }] : [], now, reopen: [...l].reverse().map((x) => ({ undo: x.id })), ord: ordOf(e.id) });
+    }
     for (const u of this.updates((card, e) => isSeen(seen, card, e), (e) => seqOf(e.id) <= own(seen.base, e.who))) {
       out.push({ id: u.id, owner: u.owner, field: u.field, name: u.name, what: u.what, by: u.by, who: u.who, at: u.at, remarks: u.remarks, type: 'done', of: 'update', choice: 'accepted', isMine: true, now: u.did !== 'changed' ? { text: plainName(u.did), isNote: true } : last(u.parts, (x) => x.now !== null)?.now ?? null, reopen: null, unsee: u.id, ord: ordOf(u.entries.at(-1)!) });
     }
     return out.sort((a, b) => b.ord - a.ord).map(({ ord: _, ...c }) => c);
+  }
+  /** What is on the page since these entries put something back. */
+  private sayBack(p: Place, l: readonly Entry[]): Said | null {
+    const its = l.flatMap((e) => e.changes.map((c) => ({ e, key: c.key }))).filter((x) => this.place(x.key)?.id === p.id), regs = its.map((x) => regOf(x.key)!);
+    const thread = regs.find((r) => r.item.startsWith(THREADS))?.item ?? its.map((x) => threadOn(x.key)).find((x) => x);
+    if (thread) {
+      const got = this.resolution(thread, Math.min(...l.map((e) => this.s.entries.indexOf(e))), true)?.now;
+      if (got) return got;
+      // (what it is about, a reply or the comment itself, was put there by what was put back)
+      if (regs.some((r) => r.item.startsWith(THREADS)) ? this.view.val(thread) === null : this.view.val(its[0].key) === null) return { text: 'Deleted', isNote: true };
+    }
+    const { e, key } = its.find((x) => regOf(x.key)!.type === 'resolved') ?? its[0], r = regOf(key)!, v = this.view.val(key);
+    if (v !== null && r.type === 'value' && isHolder(r, v)) return null;
+    // (a column that was there before and after: how it is aligned)
+    const col = r.type === 'col' ? this.before(key, [e]).old : null;
+    return this.sayNow(key, col === null ? [] : [col, v]);
   }
   /** Whether an entry is someone else's own work (and no decision). */
   private isOther(id: string): boolean { const e = this.entry(id); return !!e && !this.names.isMine(e) && !e.decisions; }
