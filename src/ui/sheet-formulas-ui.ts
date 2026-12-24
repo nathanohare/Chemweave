@@ -408,7 +408,7 @@ export class SheetFormulas {
     const t = nameBlock(this.shownFormula(n));
     if (!t) { this.host.flash(`${n.name} is ${this.shownFormula(n)}, not a block of cells.`); return true; }
     const i = t.sheet ? wb.sheets.findIndex((sh) => sh.name.toLowerCase() === t.sheet!.toLowerCase()) : wb.sheets.indexOf(v.sheet);
-    if (i < 0) { this.host.flash(`${n.name} refers to a sheet that isn't there (${n.formula}).`); return true; }
+    if (i < 0) { this.host.flash(`${n.name} refers to a sheet that isn't there (${this.shownFormula(n)}).`); return true; }
     v.goSheet(i);
     // (typing that broke its cell's rule keeps its sheet showing until its alert is answered)
     if (v.sheet !== wb.sheets[i]) return true;

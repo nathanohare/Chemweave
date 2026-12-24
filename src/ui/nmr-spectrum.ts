@@ -516,7 +516,7 @@ export class SpectrumWindow {
     plot.addEventListener('wheel', (e) => {
       e.preventDefault();
       if (!this.d) return;
-      if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) { this.pan(-e.deltaX * (e.deltaMode === 1 ? 16 : 1)); return; }
+      if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) { this.pan(-e.deltaX * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1)); return; }
       if (e.ctrlKey && performance.now() - lastGesture < 250) return; // Safari sends its pinch as gesture events too
       this.setY(wheelZoom(this.view.y, e.deltaY, e.deltaMode, e.ctrlKey));
     }, { passive: false });

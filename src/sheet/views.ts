@@ -29,6 +29,8 @@ export interface CustomSheetView {
   /** The sheet, by name. */
   sheet: string;
   hiddenRows: number[];
+  /** Those of them that a filter left out (an Advanced Filter, or one of `filter`'s). */
+  filteredRows?: number[];
   hiddenCols: number[];
   view: SheetViewOpts | null;
   filter?: Filter | null;
@@ -56,6 +58,8 @@ export function newGuid(): string {
   return `{${hex(8)}-${hex(4)}-${hex(4)}-${hex(4)}-${hex(12)}}`;
 }
 
+const filteredRows = (s: Sheet): number[] => [...s.hiddenRows].filter(([, by]) => by === 'filter').map(([r]) => r).sort((a, b) => a - b);
+
 /** How the workbook is being looked at now, as a custom view. */
 export function captureView(wb: Workbook, name: string, opts: { printSettings: boolean; hiddenAndFilters: boolean; active?: (s: Sheet) => [number, number] | undefined }, guid = newGuid()): CustomView {
   return {
@@ -63,6 +67,7 @@ export function captureView(wb: Workbook, name: string, opts: { printSettings: b
     sheets: wb.sheets.filter((s) => !s.dashboard).map((s) => ({
       sheet: s.name,
       hiddenRows: opts.hiddenAndFilters ? [...s.hiddenRows.keys()].sort((a, b) => a - b) : [],
+      ...(opts.hiddenAndFilters ? { filteredRows: filteredRows(s) } : {}),
       hiddenCols: opts.hiddenAndFilters ? [...s.hiddenCols.keys()].sort((a, b) => a - b) : [],
       view: s.viewOpts ? { ...s.viewOpts } : null,
       ...(opts.hiddenAndFilters ? { filter: s.filter ? JSON.parse(JSON.stringify(s.filter)) as Filter : null } : {}),
@@ -83,8 +88,12 @@ export function applyView(wb: Workbook, v: CustomView): { sheet: Sheet | undefin
       if (sv.filter !== undefined) s.restoreFilter(sv.filter ? JSON.parse(JSON.stringify(sv.filter)) as Filter : null);
       const rows = new Set(sv.hiddenRows), cols = new Set(sv.hiddenCols);
       for (const r of [...s.hiddenRows.keys()]) if (!rows.has(r)) s.setRowHidden(r, false);
-      // (a row a filter hid is hidden by the view from now on, unless the view has a filter of its own)
-      for (const r of rows) { if (!s.filter && s.hiddenRows.get(r) === 'filter') s.setRowHidden(r, false); s.setRowHidden(r, true); }
+      // (a row a filter hid is hidden by the view from now on, unless the view keeps it as filtered out, or is an older one, with no such list, and a filter of its own)
+      const left = new Set(sv.filteredRows);
+      for (const r of rows) {
+        if ((sv.filteredRows || !s.filter) && s.hiddenRows.get(r) === 'filter' && !left.has(r)) s.setRowHidden(r, false);
+        s.setRowHidden(r, true, left.has(r) ? 'filter' : undefined);
+      }
       for (const c of [...s.hiddenCols.keys()]) if (!cols.has(c)) s.setColHidden(c, false);
       for (const c of cols) s.setColHidden(c, true);
       openShownGroups(s, 'row');
