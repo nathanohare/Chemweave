@@ -854,7 +854,7 @@ export class Workspace {
   /** The tab a save of `tab` was for: the window that took over its file while it was written (handOver), which then has the file as this save left it. */
   private savedFor(tab: Tab, was: FileRef): Tab {
     const heir = this.heirOf(tab);
-    if (heir === tab || !(heir.ref === was || sameRef(heir.ref, was))) return tab;
+    if (heir === tab || !(heir.ref === was || sameRef(heir.ref, was) || sameRef(heir.ref, tab.ref))) return tab;
     Object.assign(heir, { ref: tab.ref, name: tab.name, stamp: tab.stamp, stampUnknown: tab.stampUnknown, savedAt: tab.savedAt, savedHow: tab.savedHow, savedEdits: tab.savedEdits, dirty: tab.dirty });
     delete heir.wordInside;
     return heir;
@@ -2274,6 +2274,8 @@ export class Workspace {
     tab.stamp = await stampOf(ref);
     // (one that couldn't be taken leaves the file unchecked: the next save asks, as an SI project's does)
     tab.stampUnknown = !tab.stamp && (ref.kind === 'path' || ref.kind === 'handle');
+    // (typed in while its stamp was read, in another window too: that is unsaved)
+    if (!drawing) tab.dirty = (tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits) !== edits;
     const of = this.savedFor(tab, was);
     this.syncWindows(of);
     this.hooks.saved?.(of, typeof enc.data === 'string' ? new TextEncoder().encode(enc.data) : enc.data, how, was);

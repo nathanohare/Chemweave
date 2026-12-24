@@ -365,7 +365,8 @@ export class Recovery {
     if (this.gone.has(file)) await this.store.remove(this.key(file)).then(() => this.gone.delete(file), () => {});
     if (this.goneListed.has(file) && !this.gone.has(file)) await this.writeManifest();
     await this.store.put(this.key(file), data);
-    if (this.gone.delete(file)) await this.writeManifest();
+    // (a list that can't be written still calls it so)
+    if (this.gone.delete(file)) try { await this.writeManifest(); } catch (e) { this.gone.add(file); throw e; }
   }
 
   private forgetTab(id: number): void {
@@ -411,6 +412,7 @@ export class Recovery {
   dropCopies(keep: ReadonlySet<number> = new Set()): Promise<void> {
     return this.serial(async () => {
       const gone = [...this.tabs].filter(([id]) => !keep.has(id));
+      for (const id of [...this.making.keys()]) if (!keep.has(id)) this.making.delete(id);
       if (this.tabs.size === gone.length && !this.locks.length) {
         this.tabs.clear();
         this.tokens.clear();
@@ -458,6 +460,7 @@ export class Recovery {
     return this.serial(async () => {
       this.tabs.clear();
       this.tokens.clear();
+      this.making.clear();
       this.gone.clear();
       this.locks = [...new Set(locks)].sort();
       await this.store.remove(`${FOLDER}/${keyPart(this.session)}`);

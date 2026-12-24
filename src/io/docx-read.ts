@@ -4615,31 +4615,55 @@ class DocxReader {
   private drawingsGiven = new Set<Document>();
   private drawingOf = new Map<Element, OurDrawing>();
 
+  private partsGiven = new Set<string>();
+
+  /** The ChemDraw objects of a part (each w:object's first, as `vml` reads it), with their CDX's print and alt text. */
+  private chemdrawsIn(doc: Document, part: string): OurOle[] {
+    const out: OurOle[] = [];
+    for (const object of Array.from(doc.getElementsByTagNameNS('*', 'object'))) {
+      const ole = object.getElementsByTagNameNS('*', 'OLEObject')[0], id = ole && rAttr(ole, 'id');
+      if (!id || !isChemDraw(ole.getAttribute('ProgID') ?? '') || object.closest('Fallback')) continue;
+      const rel = this.pkg.rels(part).get(id), print = rel && !rel.external ? this.chemdrawIn(rel.target)?.print : undefined;
+      if (print) out.push({ ole, print, alt: writtenAlt(object.getElementsByTagNameNS('*', 'shape')[0]?.getAttribute('alt')?.trim() ?? '') });
+    }
+    return out;
+  }
+
+  /** Those of the parts whose objects have no drawings yet. */
+  private laterChemdraws(): OurOle[] {
+    const types: string[] = [DOCX_REL.header, DOCX_REL.footer, DOCX_REL.footnotes, DOCX_REL.endnotes], out: OurOle[] = [];
+    const parts = new Set([this.main, ...[...this.pkg.rels(this.main).values()].filter((r) => !r.external && types.includes(r.type)).map((r) => r.target)]);
+    for (const part of parts) {
+      if (this.partsGiven.has(part)) continue;
+      // (a part that can't be read is told of when its turn comes)
+      try { const doc = this.pkg.xml(part); if (doc) pushAll(out, this.chemdrawsIn(doc, part)); } catch { /* none of it */ }
+    }
+    return out;
+  }
+
   /**
    * Which of our drawings each ChemDraw object of a part is. The same structure saved twice has one CDX, so those are told apart by
    * their alt text where it says which (as many objects as drawings have it); the rest are, in order, the drawings left. Only with
    * more objects than drawings is one taken for a copy (of the drawing whose alt text it has), not for one whose alt text was changed.
+   * The drawings that objects of parts not read yet (the text, read after its headers) say they are stay theirs.
    */
   private giveDrawings(of: Element): void {
     const doc = of.ownerDocument;
     if (this.drawingsGiven.has(doc)) return;
     this.drawingsGiven.add(doc);
     const group = <T>(list: T[], key: (x: T) => string): Map<string, T[]> => { const m = new Map<string, T[]>(); for (const x of list) { const k = key(x), at = m.get(k); if (at) at.push(x); else m.set(k, [x]); } return m; };
-    type Ole = { ole: Element; print: string; alt: string };
-    const oles: Ole[] = [];
-    for (const ole of Array.from(doc.getElementsByTagNameNS('*', 'OLEObject'))) {
-      if (!isChemDraw(ole.getAttribute('ProgID') ?? '') || ole.closest('Fallback')) continue;
-      const print = this.chemdrawIn(this.relTarget(rAttr(ole, 'id')))?.print;
-      const alt = Array.from(ole.parentElement?.getElementsByTagNameNS('*', 'shape') ?? [])[0]?.getAttribute('alt') ?? '';
-      if (print) oles.push({ ole, print, alt: writtenAlt(alt.trim()) });
-    }
     const drawings = group(Object.values(this.model?.drawings ?? {}).filter((d): d is OurDrawing => !!d?.cdx && !!d.contents && !this.drawingsTaken.has(d)), (d) => d.cdx!);
+    this.partsGiven.add(this.part);
+    const oles = this.chemdrawsIn(doc, this.part), later = new Map<string, number>(), key = (o: OurOle): string => `${o.print} ${o.alt}`;
+    if ([...drawings.values()].some((ds) => ds.length > 1)) for (const o of this.laterChemdraws()) later.set(key(o), (later.get(key(o)) ?? 0) + 1);
     for (const [print, objects] of group(oles, (o) => o.print)) {
-      const byAlt = group(drawings.get(print) ?? [], (d) => writtenAlt(d.alt ?? ''));
-      const give = (o: Ole, d: OurDrawing) => { this.drawingOf.set(o.ole, d); this.drawingsTaken.add(d); };
+      // (without those that objects of other parts say they are)
+      const mine = (drawings.get(print) ?? []).filter((d) => { const k = `${print} ${writtenAlt(d.alt ?? '')}`, n = later.get(k) ?? 0; if (n) later.set(k, n - 1); return !n; });
+      const byAlt = group(mine, (d) => writtenAlt(d.alt ?? ''));
+      const give = (o: OurOle, d: OurDrawing) => { this.drawingOf.set(o.ole, d); this.drawingsTaken.add(d); };
       for (const [alt, same] of group(objects, (o) => o.alt)) { const ds = byAlt.get(alt); if (ds?.length === same.length) same.forEach((o, i) => give(o, ds[i])); }
       let rest = objects.filter((o) => !this.drawingOf.has(o.ole));
-      const left = (drawings.get(print) ?? []).filter((d) => !this.drawingsTaken.has(d));
+      const left = mine.filter((d) => !this.drawingsTaken.has(d));
       if (rest.length > left.length) {
         let more = rest.length - left.length;
         const met = new Map<string, number>();
@@ -6302,6 +6326,8 @@ export function turnInGroup(inner: Turn, outer: Turn): Turn {
 }
 
 /** Alt text as it is compared: its spaces one space each, without the characters no XML file can hold. */
+/** A ChemDraw object in a Word file, with its CDX's print and its alt text. */
+type OurOle = { ole: Element; print: string; alt: string };
 type OurDrawing = NonNullable<DocxModel['drawings'][number]>;
 const plainAlt = (t: string): string => t.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim();
 /** The alt text written for a structure with none of its own (structureAltText). */

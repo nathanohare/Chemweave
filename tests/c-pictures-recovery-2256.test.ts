@@ -47,12 +47,16 @@ describe('A structure on several sheets', () => {
 });
 
 describe('Two ChemDraw objects of one structure in a Word file', () => {
-  it('keep their own alt text when one\'s is changed to the other\'s', async () => {
+  const cased = () => {
     const d = newDocument(), n = runStyleOf(d.styles.Normal), N = paraFromStyle(d.styles.Normal, {});
     const doc: DocText = { ...d, runs: rt.normalizeRuns([{ ...n, text: 'Before\n' }, objectRun(1, n), { ...n, text: ' and ' }, objectRun(2, n)]), paras: [N, N],
       objects: { 1: { kind: 'drawing', contents: ethane('Feed'), alt: 'Figure 1' }, 2: { kind: 'drawing', contents: ethane('Product'), alt: 'Figure 2' } } };
     const cdx = cdxmlToCdx('<?xml version="1.0"?><CDXML><page id="1"><fragment id="2"><n id="3" p="0 0"/><n id="4" p="14 0"/><b id="5" B="3" E="4"/></fragment></page></CDXML>');
     const deps = { async picture() { return { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"/>', w: 60, h: 40 }; }, async svgToPng() { return PNG; }, chemdrawObjects: true, cdx: () => cdx } as unknown as DocxDeps;
+    return { doc, deps };
+  };
+  it('keep their own alt text when one\'s is changed to the other\'s', async () => {
+    const { doc, deps } = cased();
     const files = unzipSync(await writeDocx(doc, deps)), xml = strFromU8(files['word/document.xml']);
     const alts = async (now: string) => Object.values((await readDocx(zipSync({ ...files, 'word/document.xml': strToU8(now) }))).doc.objects).map((o) => (o.kind === 'drawing' ? [o.alt, contentsAlt(o.contents)] : [o.kind]));
     expect(await alts(xml)).toEqual([['Figure 1', 'Feed'], ['Figure 2', 'Product']]);
@@ -64,6 +68,25 @@ describe('Two ChemDraw objects of one structure in a Word file', () => {
     // (and a copy made in Word of the first one, put before the second, is one of the first)
     const object = /<w:r>(?:(?!<w:r>).)*?<w:object.*?<\/w:object><\/w:r>/s.exec(xml)![0];
     expect(await alts(xml.replace(object, object + object))).toEqual([['Figure 1', 'Feed'], ['Figure 1', 'Feed'], ['Figure 2', 'Product']]);
+  });
+  it('nor does a change in the header take the drawing of one in the text', async () => {
+    const { doc, deps } = cased(), n = runStyleOf(doc.styles.Normal);
+    const files = unzipSync(await writeDocx({ ...doc, runs: [{ ...n, text: 'Before ' }, objectRun(1, n)], paras: [doc.paras[0]], hf: { ...doc.hf, bodies: { header: { runs: [objectRun(2, n)], paras: [doc.paras[0]] } } } } as DocText, deps));
+    const header = Object.keys(files).find((f) => /^word\/header\d*\.xml$/.test(f) && strFromU8(files[f]).includes('OLEObject'))!;
+    files[header] = strToU8(strFromU8(files[header]).replace('alt="Figure 2"', 'alt="New"'));
+    const { doc: got } = await readDocx(zipSync(files));
+    const alts = Object.values(got.objects).map((o) => (o.kind === 'drawing' ? [o.alt, contentsAlt(o.contents)] : [o.kind]));
+    expect(alts).toContainEqual(['Figure 1', 'Feed']);
+    expect(alts).toContainEqual(['New', undefined]);
+  });
+  it('and a thousand objects and shapes in one are read in a moment', async () => {
+    const { doc, deps } = cased();
+    const files = unzipSync(await writeDocx(doc, deps)), xml = strFromU8(files['word/document.xml']);
+    const ole = /<o:OLEObject[^>]*\/>/.exec(xml)![0];
+    files['word/document.xml'] = strToU8(xml.replace(ole, ole + '<v:shape xmlns:v="urn:schemas-microsoft-com:vml"/>'.repeat(1000) + ole.repeat(1000)));
+    const at = performance.now();
+    expect(Object.values((await readDocx(zipSync(files))).doc.objects)).toHaveLength(2);
+    expect(performance.now() - at).toBeLessThan(3000);
   });
 });
 
