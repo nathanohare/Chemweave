@@ -2876,6 +2876,9 @@ export async function shownSrc(o: { src: string; fx?: PictureFx; crop?: { l: num
 }
 
 
+/** A smaller copy made of a picture that is in the file too often to go in whole each time. */
+interface SmallerCopy { bytes: Uint8Array; kind: 'png' | 'jpeg' }
+
 export interface RtfDeps {
   /** A picture with its Picture Format effects worked in (Crop to Shape, Remove Background, recolor...), as PNG; null when it can't be made. */
   effectsPicture?(p: { src: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }): Promise<Uint8Array | null>;
@@ -2885,6 +2888,8 @@ export interface RtfDeps {
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
   /** A PNG of an SVG picture (w × h pixels). */
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
+  /** The same as a JPEG, for a picture with no see-through part; null when it can't be made. */
+  svgToJpeg?(svg: string, w: number, h: number): Promise<Uint8Array | null>;
   /** The part of a cropped picture left, as PNG (turned and flipped as shown, with `turn`); without it (or when it fails) a cropped picture is left out, never saved whole. */
   cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }): Promise<Uint8Array | null>;
   /** How each paragraph's page is labelled, and how many pages the text has, as laid out here (what a NUMPAGES field shows in the saved file; 1 when not laid out). */
@@ -3683,10 +3688,10 @@ class RtfWriter {
   private written = new Map<string, { bytes: Uint8Array; hex: string }>();
   private pictureText = 0;
   private againText = 0;
-  private smaller = new Map<string, { of: Uint8Array; small: Uint8Array | null }>();
+  private smaller = new Map<string, { of: Uint8Array; small: SmallerCopy | null }>();
 
   /** A picture's bytes as text, or those of a smaller copy (`px`) when there is no room for it whole; null when there is none for either. */
-  private async pictureHex(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', w: number, h: number): Promise<{ hex: string; px?: { w: number; h: number } } | null> {
+  private async pictureHex(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', w: number, h: number): Promise<{ hex: string; as?: SmallerCopy['kind']; px?: { w: number; h: number } } | null> {
     const size = bytes.length * 2 + Math.ceil(bytes.length / 64), print = bytesHash(bytes), was = this.written.get(print);
     const again = !!was && sameBytes(was.bytes, bytes);
     const room = this.deps.room ?? { again: AGAIN_TEXT, all: PICTURE_TEXT };
@@ -3696,10 +3701,10 @@ class RtfWriter {
       let made = this.smaller.get(key);
       if (!made || !sameBytes(made.of, bytes)) this.smaller.set(key, (made = { of: bytes, small: await this.smallerCopy(bytes, kind, px) }));
       const { small } = made;
-      if (small && small.length < bytes.length && this.pictureText + small.length * 2.1 <= room.all) {
+      if (small && small.bytes.length < bytes.length && this.pictureText + small.bytes.length * 2.1 <= room.all) {
         this.deps.warn?.(RTF_SMALLER_NOTE);
-        this.pictureText += small.length * 2.1;
-        return { hex: hexLines(small), px };
+        this.pictureText += small.bytes.length * 2.1;
+        return { hex: hexLines(small.bytes), as: small.kind, px };
       }
       if (!fits) { this.deps.warn?.(RTF_TOO_LARGE_NOTE); return null; }
     }
@@ -3710,11 +3715,13 @@ class RtfWriter {
     return { hex };
   }
 
-  /** A PNG of a picture at `px` pixels, or null when it can't be made (a metafile, or no page to draw on). */
-  private async smallerCopy(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', px: { w: number; h: number }): Promise<Uint8Array | null> {
+  /** A picture at `px` pixels, a JPEG as a JPEG (as a PNG a photo is often larger than it was), or null when it can't be made (a metafile, which goes in as it is only when it can't be drawn here, or no page to draw on). */
+  private async smallerCopy(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', px: { w: number; h: number }): Promise<SmallerCopy | null> {
     if (!this.deps.svgToPng || (kind !== 'png' && kind !== 'jpeg') || px.w * px.h > 12e6 || Math.max(px.w, px.h) > 8000) return null;
     try {
-      return await this.deps.svgToPng(`<svg xmlns="http://www.w3.org/2000/svg" width="${px.w}" height="${px.h}" viewBox="0 0 ${px.w} ${px.h}"><image width="${px.w}" height="${px.h}" preserveAspectRatio="none" href="${dataUrl(bytes, `image/${kind}`)}"/></svg>`, px.w, px.h);
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${px.w}" height="${px.h}" viewBox="0 0 ${px.w} ${px.h}"><image width="${px.w}" height="${px.h}" preserveAspectRatio="none" href="${dataUrl(bytes, `image/${kind}`)}"/></svg>`;
+      const jpeg = kind === 'jpeg' ? await this.deps.svgToJpeg?.(svg, px.w, px.h) : null;
+      return jpeg ? { bytes: jpeg, kind: 'jpeg' } : { bytes: await this.deps.svgToPng(svg, px.w, px.h), kind: 'png' };
     } catch { return null; }
   }
 
@@ -3722,7 +3729,8 @@ class RtfWriter {
     const got = await this.pictureHex(bytes, kind, w, h);
     if (!got) return '';
     const { hex } = got;
-    if (got.px) { px = got.px; kind = 'png'; }
+    if (got.px) px = got.px;
+    if (got.as) kind = got.as;
     // (a metafile's size is in hundredths of a millimeter; 8 is MM_ANISOTROPIC, stretched to the size given: RTF 1.9.1, Pictures)
     if (kind === 'emf' || kind === 'wmf') return `{\\pict\\${kind === 'emf' ? 'emfblip' : 'wmetafile8'}\\picw${Math.round((w * 2540) / 72)}\\pich${Math.round((h * 2540) / 72)}\\picwgoal${twip(w)}\\pichgoal${twip(h)}\n${hex}}`;
     const pw = px?.w ?? Math.round(w / 0.75), ph = px?.h ?? Math.round(h / 0.75);

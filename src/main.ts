@@ -7147,6 +7147,7 @@ function officePictures(kind: 'pptx' | 'docx'): OfficePictureDeps {
   return {
     png: async (d, pic, dpi) => new Uint8Array(await (await canvasPng(pictureCanvas(d, pic, dpi).canvas)).arrayBuffer()),
     svgToPng,
+    svgToJpeg,
     cdxMeasure: measureText,
     smiles: drawingSmiles,
     fonts: bundledFaces,
@@ -10672,13 +10673,23 @@ async function removeWhite(ids: number[]): Promise<void> {
 
 /** A PNG of an SVG picture, for programs that can't show SVG (w × h pixels, kept to a sensible size). */
 async function svgToPng(svg: string, w: number, h: number): Promise<Uint8Array> {
+  return new Uint8Array(await (await canvasPng(await svgCanvas(svg, w, h))).arrayBuffer());
+}
+
+/** A JPEG of an SVG picture with no see-through part, such as a photo in one; null when the browser gives none. */
+async function svgToJpeg(svg: string, w: number, h: number): Promise<Uint8Array | null> {
+  const c = await svgCanvas(svg, w, h), blob = await new Promise<Blob | null>((done) => c.toBlob(done, 'image/jpeg', 0.85));
+  return blob?.type === 'image/jpeg' ? new Uint8Array(await blob.arrayBuffer()) : null;
+}
+
+async function svgCanvas(svg: string, w: number, h: number): Promise<HTMLCanvasElement> {
   const k = Math.min(1, 8000 / w, 8000 / h, Math.sqrt(12e6 / (w * h)));
-  const img = await loadImage(svgDataUrl(svg));
+  const img = await loadImage(svgDataUrl(svg), false);
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(w * k));
   c.height = Math.max(1, Math.round(h * k));
   c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
-  return new Uint8Array(await (await canvasPng(c)).arrayBuffer());
+  return c;
 }
 
 // a picture that has just loaded is drawn, on the slide and in the slide list: a burst of

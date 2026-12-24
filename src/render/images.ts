@@ -203,12 +203,16 @@ export function imageFailed(src: string): boolean {
   return cache.get(src)?.failed ?? false;
 }
 
-/** Load a picture and wait for it. */
-export function loadImage(src: string): Promise<HTMLImageElement> {
+/** Load a picture and wait for it; it is kept for the page to draw, unless it was made only for now (`keep` false). */
+export function loadImage(src: string, keep = true): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
-      if (!cache.has(src)) cache.set(src, { img, ready: true, failed: false });
+      if (keep && !cache.has(src)) {
+        const now = paintTurn();
+        cache.set(src, { img, ready: true, failed: false, used: now });
+        forgetOld(now);
+      }
       resolve(img);
     };
     img.onerror = () => reject(new Error('This picture could not be read'));
