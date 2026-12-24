@@ -10,7 +10,7 @@ import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } 
 import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, otherIsMetal, outsideValence, applyBase, captionBase, isChartFrame, stripBase, type Contents, type StepRoles, type MorphStep, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity, putInBox, type ParaStyle, type Frame } from '../model';
 import { fitParas, paraCount, paraShared } from '../text/paragraphs';
 import type { RichText } from '../text/editing';
-import { doubleBondGap, scaleOwnLabels, scaleOwnWidths } from '../style';
+import { newArrowSizes, doubleBondGap, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
 import { fixedText } from '../ui/minus-text';
@@ -5120,8 +5120,7 @@ export class Editor {
     out.bulk(() => {
       for (const a of [...out.atoms.values()]) out.updateAtom(a.id, { x: a.x + dx, y: a.y + dy });
       for (const s of [...out.shapes.values()]) out.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) });
-      const lw = doc.style.lineWidth;
-      out.addArrow({ tail, head, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5 });
+      out.addArrow({ tail, head, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, ...newArrowSizes(doc.style) });
     });
     const b = out.bounds()!;
     const sel = insertDrawing(doc, out, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }, 'Draw Next Intermediate');
@@ -6040,7 +6039,7 @@ export class Editor {
     doc.edit('Smart Scheme', () => {
       let sel = withFrameContents(doc, this.sel);
       if (picked.length < 2) {
-        const L = doc.style.bondLength, lw = doc.style.lineWidth;
+        const L = doc.style.bondLength;
         // (four in rows of two, so rows and snake show what they do; a tree: one species leading to three)
         const wraps = layout === 'rows' || layout === 'snake', fan = layout === 'tree';
         const names = fan ? ['Starting material', 'Product 1', 'Product 2', 'Product 3'] : wraps ? ['Starting material', 'Intermediate 1', 'Intermediate 2', 'Product'] : ['Starting material', 'Intermediate', 'Product'];
@@ -6052,7 +6051,7 @@ export class Editor {
         for (let i = 0; i + 1 < caps.length; i++) {
           const a = fan ? 0 : i, p = spot(a), q = spot(i + 1);
           const r = doc.addArrow({
-            headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5,
+            headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, ...newArrowSizes(doc.style),
             tail: { x: p.x + 3.5 * L, y: p.y - 0.3 * L }, head: { x: q.x - 3.5 * L, y: q.y - 0.3 * L },
             step: { reactants: ['c' + caps[a].id], products: ['c' + caps[i + 1].id], above: [], below: [], manual: true },
           });
@@ -7114,15 +7113,18 @@ export class Editor {
     for (const ar of doc.arrows.values()) if (!oleHidden(ar) && !held.arrows.has(ar.id) && arrowPoints(ar, 24, turnsIn(doc.shapes)).every((q) => inside(q.x, q.y))) this.sel.arrows.add(ar.id);
     // (a line of ink by its points: a loop drawn close round a slanted one leaves its box's corners out)
     const inkWithin = (s: Shape) => { const t = shapeTurn(s), m = shapeMid(s); return inkLine(s)!.pts.every((q) => { const o = t ? turnAbout(q, m, t) : q; return inside(o.x, o.y); }); };
-    // (a turned shape by the corners it shows, an oval by its edge and a line by its ends: their boxes have empty corners)
+    // (a turned shape by the corners it shows, an oval by its edge and a line all along, as an arrow is, so not one that leaves a bent loop between its ends: their boxes have empty corners)
     const edgeOf = (s: Shape): Vec[] => {
-      if (s.kind === 'line') return [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }];
+      if (s.kind === 'line') {
+        const n = Math.min(400, Math.max(24, Math.ceil(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) / 5)));
+        return Array.from({ length: n + 1 }, (_, k) => ({ x: s.x1 + ((s.x2 - s.x1) * k) / n, y: s.y1 + ((s.y2 - s.y1) * k) / n }));
+      }
       if (s.kind !== 'oval') return shapeTurn(s) ? shapeCorners(s) : [];
       const m = shapeMid(s), t = shapeTurn(s), a = Math.abs(s.x2 - s.x1) / 2, b = Math.abs(s.y2 - s.y1) / 2;
       return Array.from({ length: 24 }, (_, k) => turnAbout({ x: m.x + a * Math.cos((k * Math.PI) / 12), y: m.y + b * Math.sin((k * Math.PI) / 12) }, m, t));
     };
     const edgeWithin = (s: Shape) => { const e = edgeOf(s); return e.length > 0 && e.every((q) => inside(q.x, q.y)); };
-    for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && (isInk(s) ? inkWithin(s) : within(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s)) || edgeWithin(s))) this.sel.shapes.add(s.id);
+    for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && (isInk(s) ? inkWithin(s) : s.kind === 'line' ? edgeWithin(s) : within(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s)) || edgeWithin(s))) this.sel.shapes.add(s.id);
   }
 
   /**

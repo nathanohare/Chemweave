@@ -33,17 +33,17 @@ import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat, formatValue } from '../sheet/numfmt';
 import { filterText, filterValue } from '../sheet/filter-value';
 import { UNITS, unitFormat } from '../sheet/units';
-import { isError, CellError, ChemistryEngineError, Value, maxOf, readTyped } from '../sheet/values';
+import { isError, CellError, ChemistryEngineError, Value, readTyped } from '../sheet/values';
 import { readDateTime } from '../sheet/dates';
 import { anyElement, holdsCompound, isotopeCell, listedPeaks, noAtoms, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
 import { hasWildcard } from '../chem/formula';
-import { parsePasted, toDelimited } from '../sheet/csv';
+import { toDelimited } from '../sheet/csv';
 import { SheetChem } from '../sheet/sheet-chem';
 import { isBlankDrawing, shownStructure, structureMolfile, structurePrint } from '../sheet/structure-doc';
 import { textOfDrawing } from '../sheet/drawing-text';
-import { raisedCells } from '../sheet/raised-text';
+import { pastedBlock } from '../sheet/raised-text';
 import { StructurePictures } from './structure-pictures';
 import { canvasPngUrl } from '../render/canvas-url';
 import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, type HammettSetup, type PropertyAnswer } from './property-dialog';
@@ -3225,10 +3225,7 @@ export class SheetMode {
     // (a text box copied from a slide is its words, not a structure)
     if (!block && got.drawing) block = textOfDrawing(got.drawing);
     if (!block && !got.drawing && got.text !== undefined && got.text !== '') {
-      const rows = parsePasted(got.text);
-      const width = maxOf(rows.map((x) => x.length));
-      const raised = got.html ? raisedCells(got.html, rows) : null;
-      block = { rows: rows.length, cols: width, cells: rows.map((x, i) => x.map((t, j) => (t === '' ? undefined : raised?.get(`${i},${j}`) ?? { input: t } as Cell))), origin: null, foreign: true };
+      block = { ...pastedBlock(got.text, got.html), foreign: true };
     }
     return { got, block, fromClip };
   }
