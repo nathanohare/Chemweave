@@ -562,11 +562,13 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
   const stays = new Set<Ver>(), goes = new Set<Ver>(), left = new Set<string>();
   const made = all.filter((v) => !v.undo && drops(v.reg, v.value, before(v)?.value ?? null));
   for (const v of made) {
-    if (view.shown(v.key) !== v) { stays.add(v); stuck.add(v.key); continue; }
+    // (what was decided, beside what they put there themselves, which waits: that is what they have before them)
+    const isBeside = view.shown(v.key) !== v && !!e.decisions?.length && view.heads(v.key).includes(v);
+    if (view.shown(v.key) !== v && !isBeside) { stays.add(v); stuck.add(v.key); continue; }
     const since = sinceIn(v);
     if (since.length) { stays.add(v); for (const k of since) stuck.add(k); }
     // (what brought something back only stops counting: it is deleted again as it was, waiting for whom it waited. So does a choice between two: both wait again)
-    else if (!before(v)?.group && !(e.decisions?.length && v.over.length > 1)) goes.add(v);
+    else if (!isBeside && !before(v)?.group && !(e.decisions?.length && v.over.length > 1)) goes.add(v);
   }
   // (and what was brought back by taking back that it was deleted)
   for (const v of all) if (v.undo && drops(v.reg, view.shown(v.key)?.value ?? null, v.undo.value)) {

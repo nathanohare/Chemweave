@@ -6,3 +6,4 @@ Fixed: SI Project ▸ Shared projects: a computer no longer stops saving into th
 Fixed: SI Project ▸ Review: when one person edited a file and two others replaced it, choosing one of the files dropped the other without a word. It now waits for its own answer.
 Fixed: SI Project ▸ Review: Reject and Reopen no longer leave answers without their comment, or lose an older resolved comment of the same field. What can't be put back whole stays as it is, and a message says so.
 Fixed: SI Project ▸ Shared projects: a comment that one person deleted while another took back that it was resolved keeps its answers until someone decides.
+Fixed: SI Project ▸ Review: a file that one person deleted and others replaced or edited can be decided. Accept and Reject of its deletion did nothing, as what one of them put there was in no question any more.
