@@ -315,7 +315,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
         const written = haptic ? realBonds.map((b) => haptic.kekule.get(b.id) ?? (b.order === 1.5 && !aromaticBondInRing(doc, b.id) ? 1 : b.order)) : orders;
         const few = tooFewBonds(a, written, haptic?.charged.get(a.id));
         // (whatever way the label was read: hydrogens it doesn't write, or a peroxide it doesn't name, mean it was likely meant as something else)
-        const doubt = few ? undefined : labelDoubt(a.label, headExt, a.charge) ?? (toMetal && !headExt && !metalEnds(doc, a.id).size && givesFromCarbon(a.label) ? 'carbon' : undefined);
+        const doubt = few || later?.taken ? undefined : labelDoubt(a.label, headExt, a.charge) ?? (toMetal && !headExt && !metalEnds(doc, a.id).size && givesFromCarbon(a.label) ? 'carbon' : undefined);
         if (few) out.push(few);
         else if (doubt) out.push(`“${a.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'carbon' ? 'the metal is joined to a carbon that has no bond left' : 'two of its oxygens are joined to each other'}. Check its structure, or draw it.`);
       }

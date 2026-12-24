@@ -42,6 +42,7 @@ describe('a label written from its far end with a double or triple bond', () => 
     expect(saved(doc)).toBe(canonical(at));
     expect(warned(doc)).toBe('');
   });
+  // no source needed: the same groups with the metal in place of the carbon
   it.each(GROUPS)('%s joins a metal by that atom too', (text, group) => {
     const doc = label(text, 46);
     expect(saved(doc)).toBe(canonical(text === 'EtO2CCH=CHC6H4' ? '[Pd]c1ccc(cc1)C=CC(=O)OCC' : group.startsWith('C(=O)') ? '[Pd]C(=O)C=C' : `[Pd]${group}`));
@@ -81,7 +82,7 @@ describe('a salt of an alkali metal', () => {
   });
   it('gives a metal a pair from its O, not from the carbon or ring written first', () => {
     for (const text of ['CH3COONa', 'PhCOONa', 'HCO2Na', 'NCCH2COOK']) expect(saved(label(text, 46)), text).toMatch(/\[O-\]->\[Pd\]/);
-    // (a group with a bond of its own is joined by that)
+    // no source needed: a group with a bond of its own is joined by that
     expect(saved(label('SO3Na', 46))).toBe(canonical('O=S(=O)([Pd])O[Na]'));
     expect(saved(label('CH2CO2Na', 6))).toBe(canonical('CCC(=O)O[Na]'));
   });
