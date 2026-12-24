@@ -76,7 +76,7 @@ export function settleLoose(doc: Doc, before: Before): HeldBefore {
     if (untouched && (!!shifted(atoms, before) || atoms.every((x) => before.get('a' + x.id) === null))) { setLoose(doc, atoms, undefined); continue; }
     // (joined to a structure that a cell or item holds: held with it)
     const others = atoms.filter((x) => !x.loose && before.get('a' + x.id) !== null), by = others.length ? middle(others) : null;
-    let loose = a.loose;
+    let loose = a.loose as Atom['loose'];
     if (by) for (const s of holders) if (inBox(s, by)) loose = withKind(loose, kindOf(s), false);
     setLoose(doc, atoms, loose);
   }
