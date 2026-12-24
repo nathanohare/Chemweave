@@ -13,6 +13,8 @@ export interface CompoundCard {
   fields: Record<string, string | number>;
   /** When the card was looked up (ISO time). */
   looked?: string;
+  /** The cell's structure was a racemate or a relative configuration, and the record is of the enantiomer drawn (pubchem.ts FoundAs). */
+  as?: 'drawn';
 }
 
 /** The fields in the order the card lists them, with a few other names each may be asked for by. */

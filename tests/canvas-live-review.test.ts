@@ -4,6 +4,7 @@
 // grid, what stays selected, what the keys do from a check box, and how one-atom molecules look.
 // (Plumbing test: the sizes and places are invented; the formulas' sources are cited beside them.)
 
+import { heldNotice } from '../src/ui/held-notice';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -464,7 +465,7 @@ describe('the hint while something new follows the pointer', () => {
     onTestFinished(() => { over.remove(); said.remove(); });
     const noop = () => undefined;
     const { flash, placeWithPointer } = fromMain(['flash', 'placeWithPointer'], {
-      $: (q: string) => document.querySelector(q), macKeys: (t: string) => t, flashTimer: 0, flashes: 0,
+      $: (q: string) => document.querySelector(q), macKeys: (t: string) => t, flashTimer: 0, flashes: 0, bracketNotice: heldNotice(),
       renderer: { toScreen: (p: unknown) => p, toDoc: (x: number, y: number) => ({ x, y }) }, drawDrawing: noop, popupHost: () => document.body, modalWindowOpen, ws: { active: {} }, doc: { contentsKey: 'k' }, pasteCentre: noop,
     });
     const place = () => placeWithPointer({ doc: new Doc(), box: { x1: 0, y1: 0, x2: 40, y2: 30 } }, 'diagram');

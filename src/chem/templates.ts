@@ -213,7 +213,9 @@ export function parseOwnTemplates(raw: unknown, unread: unknown[] = []): Templat
     const distinct = (l: unknown[]) => new Set(l).size === l.length;
     const variable = Array.isArray(t.variable) ? t.variable.filter((v) => Array.isArray(v) && idx(v[0]) && Array.isArray(v[1]) && Array.isArray(v[2])
       && v[2].length >= 2 && v[2].every(idx) && distinct(v[2]) && v[1].length >= 2 && v[1].every((i) => v[2].includes(i)) && distinct(v[1])
-      && !v[2].includes(v[0]) && (v[3] === undefined || v[3] === null || BOND_DISPLAYS.has(v[3])) && (v[4] === undefined || v[4] === null || (Number.isInteger(v[4]) && v[4] >= 0)) && (v[5] === undefined || BOND_ORDERS.has(v[5]))).map((v) => (v[3] === null ? [v[0], v[1], v[2], undefined, v[4], v[5]] as TemplateVariable : v)) : [];
+      && !v[2].includes(v[0]) && (v[3] === undefined || v[3] === null || BOND_DISPLAYS.has(v[3])) && (v[4] === undefined || v[4] === null || (Number.isInteger(v[4]) && v[4] >= 0)) && (v[5] === undefined || v[5] === null || BOND_ORDERS.has(v[5])))
+      // (as few slots as it needs: an empty one is written to the file as null)
+      .map((v) => (v[3] !== null && v[5] !== null ? v : [v[0], v[1], v[2], ...(v[5] ? [v[3] ?? 'solid', v[4] ?? null, v[5]] : typeof v[4] === 'number' ? [v[3] ?? 'solid', v[4]] : v[3] ? [v[3]] : [])] as TemplateVariable)) : [];
     // (groups that share a point, by its number, share its atoms and ring too: a later one that
     // doesn't keeps a point of its own)
     const firstOf = new Map<number, TemplateVariable>();

@@ -166,7 +166,7 @@ export function cleanStyle(raw: unknown): DocStyle | null {
   if (typeof r.arrowTextFont === 'string' && r.arrowTextFont.trim()) out.arrowTextFont = r.arrowTextFont.trim();
   if (typeof r.resultsTextSize === 'number' && Number.isFinite(r.resultsTextSize) && r.resultsTextSize > 0) out.resultsTextSize = r.resultsTextSize;
   if (typeof r.resultsTextFont === 'string' && r.resultsTextFont.trim()) out.resultsTextFont = r.resultsTextFont.trim();
-  for (const k of ARROW_SIZES) { const v = r[k]; if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = Math.min(30, Math.max(STYLE_ARROW_LIMITS[k][0], v)); }
+  for (const k of ARROW_SIZES) { const v = r[k]; if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = withinRange(STYLE_ARROW_LIMITS[k], v); }
   const scheme = cleanScheme(r.scheme);
   if (scheme) out.scheme = scheme;
   const idLook = cleanTiedLook(r.idLook), tiedLook = cleanTiedLook(r.tiedLook);
