@@ -50,10 +50,13 @@ describe('a diazo group written in a label', () => {
     expect(saved(drawn('CH2N2H3', 1))).toBe(canonical('CCNN'));
     expect(saved(drawn('NHNH2', 1))).toBe(canonical('CNN'));
   });
-  // Azodicarboxylates by name in PubChem: diethyl, diisopropyl and di-tert-butyl azodicarboxylate
-  it.each([['EtO2CN2CO2Et', 'CCOC(=O)N=NC(=O)OCC'], ['iPrO2CN2CO2iPr', 'CC(C)OC(=O)N=NC(=O)OC(C)C'], ['BocN2Boc', 'CC(C)(C)OC(=O)N=NC(=O)OC(C)(C)C']])('%s is an azo compound, not a diazo one', (label, smiles) => {
-    if (label !== 'BocN2Boc') expect(saved(drawn(label))).toBe(canonical(smiles));
-    expect(saved(drawn(label))).not.toContain('=[N+]=[N-]');
+  // Structures by name in PubChem: 1-diazopropan-2-one, dimethyl (1-diazo-2-oxopropyl)phosphonate, tosyldiazomethane, 2-diazo-1-phenylpropan-1-one
+  it.each([
+    ['AcCHN2', 'CC(=O)C=[N+]=[N-]'], ['(MeO)2P(O)C(N2)COMe', 'COP(=O)(OC)C(=[N+]=[N-])C(C)=O'], ['TsCHN2', 'Cc1ccc(cc1)S(=O)(=O)C=[N+]=[N-]'], ['PhCOC(N2)Me', 'CC(=[N+]=[N-])C(=O)c1ccccc1'], ['PhCOC(=N2)Me', 'CC(=[N+]=[N-])C(=O)c1ccccc1'],
+  ])('%s is the diazo compound', (label, smiles) => { expect(saved(drawn(label))).toBe(canonical(smiles)); expect(warned(drawn(label))).toBe(''); });
+  // Azobenzene, azomethane and azodicarboxylates by name in PubChem: diethyl, diisopropyl and di-tert-butyl azodicarboxylate
+  it.each([['EtO2CN2CO2Et', 'CCOC(=O)N=NC(=O)OCC'], ['iPrO2CN2CO2iPr', 'CC(C)OC(=O)N=NC(=O)OC(C)C'], ['BocN2Boc', 'CC(C)(C)OC(=O)N=NC(=O)OC(C)(C)C'], ['PhN2Ph', 'c1ccc(cc1)N=Nc1ccccc1'], ['CH3N2CH3', 'CN=NC']])('%s is an azo compound, not a diazo one', (label, smiles) => {
+    expect(saved(drawn(label))).toBe(canonical(smiles));
   });
   it('a carbonyl after an N2 on a bond is an azo group, and each N2 of two is read', () => {
     // no source needed: each written out from its label, the first with a methyl on its N
@@ -100,6 +103,8 @@ describe('ligands and complexes written in other ways', () => {
   it('leaves a chain in brackets after the metal a chain', () => {
     // no source needed: a propane-1,3-diyl on the methyl drawn beside it, with MgBr at its end
     expect(saved(drawn('BrMg(CH2)3', 1))).toBe(canonical('CCC[CH2][Mg]Br'));
+    expect(saved(drawn('BrMg(CH2CH2)2', 1))).toBe(canonical('CCCC[CH2][Mg]Br'));
+    expect(saved(drawn('BrMg(C6H4)', 1))).toBe(canonical('Cc1ccc([Mg]Br)cc1'));
   });
   it('gives a metal with only neutral ligands no hydrogens', () => {
     for (const label of ['(PPh3)2Pb', '(CO)4In', 'Al(THF)']) expect(saved(drawn(label)), label).not.toMatch(/\[\w+H\d?\]/);
@@ -153,18 +158,19 @@ describe('a plain bold or hashed bond drawn towards a label between two bonds', 
     }
   });
   it('turns over with the mirror image in a ring, as on its group drawn out', () => {
-    const ring = (label?: string, z?: number): Doc => {
+    const ring = (label?: string, z?: number, order = 1): Doc => {
       const doc = new Doc();
       doc.edit('Draw', () => {
         const ids = [0, 1, 2, 3, 4, 5].map((k) => doc.addAtom(20 * Math.cos(k * Math.PI / 3), 20 * Math.sin(k * Math.PI / 3), k === 3 ? 8 : 6, k === 0 && label ? { label } : {}).id);
+        if (order === 2) doc.updateAtom(ids[0], { z: 16 });
         ids.forEach((id, k) => { if (k) doc.addBond(ids[k - 1], id); });
         doc.addBond(ids[5], ids[0], 1, 'bold');
         doc.addBond(ids[4], doc.addAtom(-20, -36, 9).id);
-        if (z) doc.addBond(ids[0], doc.addAtom(40, 0, z).id);
+        if (z) doc.addBond(ids[0], doc.addAtom(40, 0, z).id, order);
       });
       return doc;
     };
-    for (const [label, z] of [['CHMe', 6], ['CHOH', 8]] as const) for (const doc of [ring(label), ring(undefined, z)]) {
+    for (const [label, z, order] of [['CHMe', 6, 1], ['CHOH', 8, 1], ['S(O)', 8, 2]] as const) for (const doc of [ring(label), ring(undefined, z, order)]) {
       const bold = [...doc.bonds.values()].find((b) => b.display === 'bold')!;
       expect(mirrorRule(doc)(bold), label).toBe('hash');
       expect(chiralShown(doc), label).toBe(true);

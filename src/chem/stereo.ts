@@ -63,20 +63,20 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
 
 /**
  * Whether the atom of a label between two bonds that `b` is joined to can be a stereocentre by the groups the text writes: the C of
- * CHMe or CH(OH)CH2, not of CH2, CO or CMe2, nor the N of NMe. Two more groups on one atom, CMe(OH), have no sides in a label.
+ * CHMe or CH(OH)CH2 (its element, and the order of its bond there), not of CH2, CO or CMe2, nor the N of NMe. Two more groups on one atom, CMe(OH), have no sides in a label.
  */
-function labelledCentre(doc: Doc, id: number, b: Bond): boolean {
+function labelledCentre(doc: Doc, id: number, b: Bond): { z: number; order: number } | null {
   const a = doc.atoms.get(id)!, adj = (doc.adj.get(id) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
-  if (!a.label || adj.length !== 2) return false;
+  if (!a.label || adj.length !== 2) return null;
   const link = labelBridge(doc, a), g = link?.graph ?? atomLabelGraph(a, adj.reduce((t, bid) => t + doc.bonds.get(bid)!.order, 0));
-  if (!g || g.atoms.length < 2) return false;
+  if (!g || g.atoms.length < 2) return null;
   const end = (bid: number) => (link && bid === link.second ? link.at ?? 0 : 0), at = end(b.id), atom = g.atoms[at];
   const outside = adj.filter((bid) => end(bid) === at), inside = g.bonds.filter((x) => x.a === at || x.b === at).map((x) => ({ to: x.a === at ? x.b : x.a, order: x.order })).filter((x) => g.atoms[x.to].z !== 1 || !!g.atoms[x.to].iso);
-  if (outside.length + inside.length < 3 || (outside.length > 1 && inside.length > 1) || !hasImplicitH(atom.z)) return false;
-  if ((atom.z === 7 || atom.z === 8) && !atom.charge && !a.charge) return false;
-  if (!PYRAMIDAL.has(atom.z) && (inside.some((x) => x.order !== 1) || outside.some((bid) => doc.bonds.get(bid)!.order !== 1))) return false;
+  if (outside.length + inside.length < 3 || (outside.length > 1 && inside.length > 1) || !hasImplicitH(atom.z)) return null;
+  if ((atom.z === 7 || atom.z === 8) && !atom.charge && !a.charge) return null;
+  if (!PYRAMIDAL.has(atom.z) && (inside.some((x) => x.order !== 1) || outside.some((bid) => doc.bonds.get(bid)!.order !== 1))) return null;
   const said = inside.map((x) => groupText(g, at, x.to, x.order));
-  return new Set(said).size === said.length;
+  return new Set(said).size === said.length ? { z: atom.z, order: Math.max(...inside.map((x) => x.order)) } : null;
 }
 
 /** What a group of a label is made of, atom layer by atom layer from the atom it is on, to tell two apart: the methyls of CMe2 are alike. */
@@ -138,16 +138,17 @@ const endsAllene = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).so
  * with that group drawn beside the atom.
  */
 export function stereocentresWithLabels(doc: Doc, atoms: Iterable<number>, axial = false): Set<number> {
-  const ids = [...atoms], labelled = ids.filter((id) => { const bid = doc.atoms.get(id)?.label ? doc.adj.get(id)?.[0] : undefined; return bid !== undefined && labelledCentre(doc, id, doc.bonds.get(bid)!); });
-  if (!labelled.length) return possibleStereocentres(doc, ids, axial);
+  const ids = [...atoms], labelled = new Map<number, { z: number; order: number }>();
+  for (const id of ids) if (doc.atoms.get(id)?.label) for (const bid of doc.adj.get(id) ?? []) { const c = labelledCentre(doc, id, doc.bonds.get(bid)!); if (c) labelled.set(id, c); }
+  if (!labelled.size) return possibleStereocentres(doc, ids, axial);
   const copy = new Doc(), at = new Map<number, number>(), back = new Map<number, number>();
   copy.edit('Copy', () => {
     for (const id of ids) {
-      const { id: _id, x, y, z, ...rest } = doc.atoms.get(id)!, own = labelled.includes(id);
-      const made = copy.addAtom(x, y, own ? atomLabelGraph(doc.atoms.get(id)!, 2)?.atoms[0].z ?? 6 : z, own ? { charge: rest.charge } : structuredClone(rest)).id;
+      const { id: _id, x, y, z, ...rest } = doc.atoms.get(id)!, own = labelled.get(id);
+      const made = copy.addAtom(x, y, own?.z ?? z, own ? { charge: rest.charge } : structuredClone(rest)).id;
       at.set(id, made);
       back.set(made, id);
-      if (own) copy.addBond(made, copy.addAtom(x + 1, y, 6, { label: rest.label }).id);
+      if (own) copy.addBond(made, (own.order === 2 ? copy.addAtom(x + 1, y, 8) : copy.addAtom(x + 1, y, 6, { label: rest.label })).id, own.order);
     }
     for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
       const { id: _id, a1, a2, order, display, ...rest } = doc.bonds.get(bid)!;
