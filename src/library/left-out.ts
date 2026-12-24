@@ -11,6 +11,6 @@ export function leftOutNotes(x: LeftOut): string[] {
   return [
     ...(x.missed ? [`${n(x.missed)}: ${x.missed === 1 ? x.stopped : 'the chemistry engine stopped or took too long on them. It was restarted and works for everything else.'}`] : []),
     ...(x.unread ? [`${n(x.unread)}: ${x.unread === 1 ? 'it' : 'they'} couldn't be read (check the valences).`] : []),
-    ...(x.repeats ? [`${n(x.repeats)}. ${x.repeats === 1 ? REPEAT_LEFT_SMILES : REPEAT_LEFT_SMILES.replace('The structure has', 'Each has').replace('it has no', 'has no')}`] : []),
+    ...(x.repeats ? [x.repeats === 1 ? `${n(1)}. ${REPEAT_LEFT_SMILES}` : `${n(x.repeats)}: each has a numbered repeat group that can't be drawn out, so it has no one SMILES.`] : []),
   ];
 }

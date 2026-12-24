@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { leftOutNotes } from '../src/library/left-out';
 import { emptyLibrary, type LibraryData } from '../src/library/library';
 import type { Library } from '../src/library/library-store';
 import * as st from '../src/settings';
@@ -46,6 +47,43 @@ describe('settings changed in two browser tabs', () => {
     b.m.settingsSet(['snapAngleStep']);
     await b.save({});
     expect(stored().snapAngleStep).toBe(15);
+  });
+  it('are put together where both changed one list or one group of choices', async () => {
+    await (await tab()).save({ guides: { slides: true, design: true }, nicknames: { Old: 'CC', Gone: 'C' }, dictionary: ['one', 'two'] });
+    const [a, b] = await both();
+    await a.save({ guides: { slides: false, design: true }, nicknames: { Old: 'CC', Foo: 'CO' }, dictionary: ['one', 'two', 'three'] });
+    await b.save({ guides: { slides: true, design: false }, nicknames: { Old: 'CC', Gone: 'C', Bar: 'CN' }, dictionary: ['two', 'four'] });
+    const want = { guides: { slides: false, design: false }, nicknames: { Old: 'CC', Foo: 'CO', Bar: 'CN' }, dictionary: ['two', 'three', 'four'] };
+    expect(stored()).toMatchObject(want);
+    expect(Object.keys(stored().nicknames)).toHaveLength(3);
+    // (and stay so at the next change in either)
+    await b.save({ snapAngleStep: 30 });
+    await a.save({ fixedLength: !a.s.fixedLength });
+    expect(stored()).toMatchObject({ ...want, snapAngleStep: 30 });
+  });
+  it('are kept whole where two say one thing together: a citation style and what is changed in it', async () => {
+    await (await tab()).save({ citeStyle: 'acs', citeOptions: {} });
+    const [a, b] = await both();
+    await a.save({ citeStyle: 'rsc', citeOptions: {} });
+    await b.save({ citeOptions: { etAl: 3 } as never });
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ citeStyle: 'acs', citeOptions: { etAl: 3 } });
+  });
+  it('stay unset, or are unset by a reset, where a setting is left out of the file', async () => {
+    await (await tab()).save({ animations: 'off' } as never);
+    let [a, b] = await both();
+    await a.save({ animations: undefined } as never);
+    await b.save({ snapAngleStep: 30 });
+    expect(stored().animations).toBeUndefined();
+    [a, b] = await both();
+    await a.save({ animations: 'off' } as never);
+    b.m.settingsSet(['animations']);
+    await b.save({});
+    expect(stored().animations).toBeUndefined();
+  });
+  it('an import sets only what is in its file', async () => {
+    const s = st.parseSettings(null), got = st.importSettings(JSON.stringify({ app: 'Chem Illustrator', kind: 'settings', version: 1, snapAngleStep: 30, ai: {}, recentFiles: [] }), s)!;
+    expect(got.keys).toContain('snapAngleStep');
+    for (const k of ['ai', 'recentFiles', 'fixedLength']) expect(got.keys).not.toContain(k);
   });
   it('are written whole where the stored ones are damaged or gone, and again after a full storage', async () => {
     await (await tab()).save({ snapAngleStep: 15 });
@@ -100,5 +138,10 @@ describe('structures left out as others are added to the Compound Library', () =
     expect(await structuresFor(null, each, said)).toHaveLength(1);
     expect(await structuresFor(null, each, said)).toHaveLength(1);
     expect(said).toEqual({ stopped: 'It stopped.', missed: 2, unread: 2 });
+  });
+  it('are said in words for one and for several', () => {
+    expect(leftOutNotes({ stopped: '' })).toEqual([]);
+    expect(leftOutNotes({ stopped: 'It stopped.', missed: 1, unread: 2 })).toEqual(["1 structure wasn't added: It stopped.", "2 structures weren't added: they couldn't be read (check the valences)."]);
+    expect(leftOutNotes({ stopped: '', repeats: 2 })[0]).toMatch(/^2 structures weren't added: each has a numbered repeat group/);
   });
 });

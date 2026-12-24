@@ -9,7 +9,7 @@ import type { DocStyle } from '../style';
 import type { StylePreset } from '../drawing-styles';
 import { addMolfile } from '../io/chem-formats';
 import type { ReadGraph } from './molscribe';
-import { inkBox, whiteCards, type Pixels } from './picture';
+import { inkBox, type Pixels } from './picture';
 import { addReadAt, readBonds, readPlaced } from './to-drawing';
 import { leftover, leftoverPng, partPixels, type StructureInk } from './leftover';
 import { withoutFrames } from './frames';
@@ -260,9 +260,7 @@ export function editableFromParts(parts: PartRead[], picture: Pixels, ptPerPx: n
       const match = choice === 'match';
       const lw = ds.arrowWidth ?? ds.lineWidth;
       // (a line with no head is taken only when long: a short one is a bond left of a structure not read)
-      // (a gray card behind them made white to find them, and to take them off it)
-      const seen = whiteCards(rest, 0.2);
-      const arrows = findArrows(seen.p, Math.max(12, unit * 0.9)).filter((a) => a.headStyle !== 'none' || a.tailStyle !== 'none' || Math.hypot(a.head.x - a.tail.x, a.head.y - a.tail.y) > 3 * unit);
+      const arrows = findArrows(rest, Math.max(12, unit * 0.9)).filter((a) => a.headStyle !== 'none' || a.tailStyle !== 'none' || Math.hypot(a.head.x - a.tail.x, a.head.y - a.tail.y) > 3 * unit);
       for (const a of arrows) {
         doc.addArrow({
           tail: at(a.tail), head: at(a.head), headStyle: a.headStyle, tailStyle: a.tailStyle, headType: a.headType, line: 'solid', noGo: false, equilibrium: a.equilibrium, sweep: 0,
@@ -271,12 +269,11 @@ export function editableFromParts(parts: PartRead[], picture: Pixels, ptPerPx: n
           ...(match ? { lineWidth: r2(a.lineWidth * K) } : ds.arrowWidth ? { lineWidth: ds.arrowWidth } : {}),
         });
       }
-      rest = rubOut(rest, arrows.flatMap((a) => a.marks), seen.card);
-      const bare = arrows.length ? rubOut(seen.p, arrows.flatMap((a) => a.marks)) : seen.p;
-      const restMarks = marksOf(bare);
+      rest = rubOut(rest, arrows.flatMap((a) => a.marks));
+      const restMarks = marksOf(rest);
       // text that touches lines left in the picture (the labels of a structure not read) stays with them
       const atomsPx = inks.flatMap((k) => k.atoms);
-      const caps = captionsFrom(texts, bare, restMarks).filter((c) => {
+      const caps = captionsFrom(texts, rest, restMarks).filter((c) => {
         if (!c.marks.length || touchesLines(c, restMarks)) return false;
         const text = c.lines.join(' ');
         // on a bond read (what is left of a hashed bond reads as 1s and Is)
@@ -299,7 +296,7 @@ export function editableFromParts(parts: PartRead[], picture: Pixels, ptPerPx: n
         const runs = textRuns(c.lines.join('\n')).map((r) => ({ ...r, ...(match ? { size: r2(size) } : {}), ...(c.bold ? { bold: true } : {}) }));
         doc.addCaption({ x: c.x * K, y: c.y * K, runs, justify: c.center ? 'center' : 'left' });
       }
-      rest = rubOut(rest, caps.flatMap((c) => c.marks), seen.card);
+      rest = rubOut(rest, caps.flatMap((c) => c.marks));
       if (!marksOf(rest, Math.max(8, (0.12 * unit) ** 2)).length) rest = null;
     }
     if (rest) doc.addShape({ kind: 'picture', x1: 0, y1: 0, x2: p.width * K, y2: p.height * K, src: leftoverPng(rest), px: { w: p.width, h: p.height }, alt: 'The rest of the original picture (arrows and text)' });

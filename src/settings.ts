@@ -652,14 +652,14 @@ export function exportText(s: Settings, date = new Date()): string {
  * use now: what the file leaves out stays as it is, and so does what belongs to this computer.
  * A file saved from the Hotkeys window changes the keys only. Null when the file is neither.
  */
-export function importSettings(text: string, now: Settings): { settings: Settings; only?: 'hotkeys'; /** What of the file there was no room for, as a sentence. */ cut?: string } | null {
+export function importSettings(text: string, now: Settings): { settings: Settings; only?: 'hotkeys'; /** The settings the file gives. */ keys: string[]; /** What of the file there was no room for, as a sentence. */ cut?: string } | null {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return null; }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   if (r.kind === 'hotkeys') {
     if (!r.hotkeys || typeof r.hotkeys !== 'object' || Array.isArray(r.hotkeys)) return null;
-    return { settings: { ...now, hotkeys: r.hotkeys as KeyOverrides }, only: 'hotkeys' };
+    return { settings: { ...now, hotkeys: r.hotkeys as KeyOverrides }, only: 'hotkeys', keys: ['hotkeys'] };
   }
   if (r.app !== 'Chem Illustrator' || (r.kind !== undefined && r.kind !== 'settings')) return null;
   const merged: Record<string, unknown> = { ...JSON.parse(settingsText(now)), ...r };
@@ -673,7 +673,9 @@ export function importSettings(text: string, now: Settings): { settings: Setting
   delete kept.assistantLook;
   merged.ai = fileAi ? { ...kept, ...(fileAi.assistantLook ? { assistantLook: fileAi.assistantLook } : {}) } : now.ai;
   const cut = [palettesCut(r.palettes), templatesUnreadText(r.templates)].filter(Boolean).join(' ');
-  return { settings: parseSettings(JSON.stringify(merged)), ...(cut ? { cut } : {}) };
+  // (not the AI settings, which are this computer's but for one)
+  const keys = Object.keys(r).filter((k) => k !== 'ai' && !(THIS_COMPUTER as readonly string[]).includes(k));
+  return { settings: parseSettings(JSON.stringify(merged)), keys, ...(cut ? { cut } : {}) };
 }
 
 /** What to say of the templates in saved settings that can't be read: once, as they are then kept apart (Settings.templatesUnread). Null when all can. */
@@ -795,33 +797,87 @@ type Texts = Map<string, string>;
 const textsOf = (text: string): Texts => new Map(Object.entries(JSON.parse(text) as Record<string, unknown>).map(([k, v]) => [k, JSON.stringify(v)]));
 /** This window's settings as it last read or saved them, and as they stood in the browser's storage then: another tab of the page saves there too. */
 let mine: Texts | null = null, seen: Texts = new Map();
+/** Those set on purpose since (settingsSet). */
+const forced = new Set<string>();
 
 /** The settings this window starts with (loadSettings', once they are in use): from here on it saves over another tab's only what is changed here. */
 export function settingsInUse(s: Settings): void {
   mine = textsOf(settingsText(s));
+  forced.clear();
   if (isTauri()) return;
   try { seen = textsOf(localStorage.getItem(STORAGE_KEY) ?? '{}'); } catch { seen = new Map(); }
 }
 
 /** Settings set on purpose, though they may be what this window has already (an import, a reset): the next save writes them over another tab's. */
 export function settingsSet(keys: readonly string[]): void {
-  for (const k of keys) mine?.delete(k);
+  for (const k of keys) forced.add(k);
+}
+
+/** Settings of separate choices by name, and lists of things with a name each: what two tabs changed in one of them is put together. (Any other is one choice: the last one made.) */
+const BY_FIELD: ReadonlySet<string> = new Set(['hotkeys', 'nicknames', 'guides', 'autoChemRules', 'chemCheckRules', 'cursorAids', 'templatesOnNew', 'pasteLabels', 'modeColours', 'slidePanes']);
+const BY_NAME: ReadonlySet<string> = new Set(['templates', 'slideThemes', 'palettes', 'myStyles', 'darkPalettes', 'highlightLooks', 'formatFavorites', 'quickParts', 'dictionary', 'replacements']);
+/** Settings that say something only together: a style, and what is changed in it. */
+const TOGETHER: readonly (readonly string[])[] = [['citeStyle', 'citeOptions']];
+
+const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** `theirs` with what was changed from `was` to `now`, field by field. */
+function withFields(theirs: unknown, was: unknown, now: unknown): unknown {
+  if (!isMap(theirs) || !isMap(was) || !isMap(now)) return now;
+  const out = new Map(Object.entries(theirs));
+  for (const f of new Set([...Object.keys(was), ...Object.keys(now)])) {
+    const a = Object.hasOwn(was, f) ? was[f] : undefined, b = Object.hasOwn(now, f) ? now[f] : undefined;
+    if (JSON.stringify(a) === JSON.stringify(b)) continue;
+    if (b === undefined) out.delete(f); else out.set(f, withFields(out.get(f), a, b));
+  }
+  return Object.fromEntries(out);
+}
+/** A list's things by their names (a word is its own, a replacement's the text typed); null when two have one name, or one has none. */
+function byName(list: unknown): Map<string, unknown> | null {
+  if (!Array.isArray(list)) return null;
+  const out = new Map<string, unknown>();
+  for (const x of list) {
+    const name: unknown = typeof x === 'string' ? x : Array.isArray(x) ? x[0] : isMap(x) ? x.name : null;
+    if (typeof name !== 'string' || out.has(name)) return null;
+    out.set(name, x);
+  }
+  return out;
+}
+/** `theirs` with the things added, changed and deleted from `was` to `now`. */
+function withThings(theirs: unknown, was: unknown, now: unknown): unknown {
+  const out = byName(theirs), a = byName(was), b = byName(now);
+  if (!out || !a || !b) return now;
+  for (const name of a.keys()) if (!b.has(name)) out.delete(name);
+  for (const [name, x] of b) if (JSON.stringify(x) !== JSON.stringify(a.get(name))) out.set(name, x);
+  return [...out.values()];
 }
 
 /** Save this window's settings in the browser: with those another tab changed since, where this window left them alone. */
 function saveBesideOtherTabs(text: string): void {
-  const own = JSON.parse(text) as Record<string, unknown>, now = textsOf(text), was = mine;
-  let kept: Record<string, unknown> = {};
-  const stored = localStorage.getItem(STORAGE_KEY);
+  const now = textsOf(text), was = mine, stored = localStorage.getItem(STORAGE_KEY);
+  const out = JSON.parse(text) as Record<string, unknown>, theirs = new Set<string>();
   // (nothing there, or damaged: written whole)
   if (was && stored !== null && settingsReadable(stored)) {
-    const there = JSON.parse(stored) as Record<string, unknown>;
-    kept = Object.fromEntries(Object.entries(there).filter(([k, v]) => k !== 'app' && k !== 'version' && now.get(k) === was.get(k) && JSON.stringify(v) !== seen.get(k)));
+    const there = textsOf(stored);
+    const changed = (k: string) => forced.has(k) || now.get(k) !== was.get(k);
+    for (const k of new Set([...now.keys(), ...seen.keys(), ...there.keys()])) {
+      const t = there.get(k);
+      if (k === 'app' || k === 'version' || forced.has(k) || t === seen.get(k)) continue;
+      const read = (x: string | undefined): unknown => (x === undefined ? undefined : JSON.parse(x));
+      if (!changed(k)) {
+        if (TOGETHER.some((l) => l.includes(k) && l.some(changed))) continue;
+        if (t === undefined) delete out[k]; else out[k] = read(t);
+      } else if (BY_FIELD.has(k)) out[k] = withFields(read(t), read(was.get(k)), read(now.get(k)));
+      else if (BY_NAME.has(k)) out[k] = withThings(read(t), read(was.get(k)), read(now.get(k)));
+      else continue;
+      theirs.add(k);
+    }
   }
-  localStorage.setItem(STORAGE_KEY, Object.keys(kept).length ? JSON.stringify({ ...own, ...kept }, null, 2) + '\n' : text);
+  localStorage.setItem(STORAGE_KEY, theirs.size ? JSON.stringify(out, null, 2) + '\n' : text);
   // (only once saved: a full storage leaves them to be written next time)
   mine = now;
-  for (const k of new Set([...now.keys(), ...seen.keys()])) if (!Object.hasOwn(kept, k)) { const v = now.get(k); if (v === undefined) seen.delete(k); else seen.set(k, v); }
+  forced.clear();
+  // (what another tab changed is still that, next time)
+  for (const k of new Set([...now.keys(), ...seen.keys()])) if (!theirs.has(k)) { const v = now.get(k); if (v === undefined) seen.delete(k); else seen.set(k, v); }
 }
 
 let pending: { timer: ReturnType<typeof setTimeout>; write: () => Promise<void> } | null = null;

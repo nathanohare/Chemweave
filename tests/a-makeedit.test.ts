@@ -11,7 +11,7 @@ vi.mock('../src/ui/import-structures', () => ({ decodePicture: vi.fn(async () =>
 import { cardPixels, inkBox, whitePaper } from '../src/recognise/picture';
 import { findDrawings } from '../src/recognise/find';
 import { schemeParts } from '../src/recognise/leftover';
-import { findFrames, withoutFrames } from '../src/recognise/frames';
+import { findFrames } from '../src/recognise/frames';
 import { captionsFrom, marksOf, textRuns, type ReadLine } from '../src/recognise/scheme-extras';
 import { editableFromParts } from '../src/recognise/editable';
 import { makeEditable, restyle, type MakeEditableHost } from '../src/ui/doc-make-editable';
@@ -446,23 +446,6 @@ describe('a card darker than light gray', () => {
     for (let y = 20; y < 280; y++) for (let x = 20; x < 400; x++) p.data.set([...CARD, 255], (y * 700 + x) * 4);
     return p;
   };
-  it('has its boxes and arrows found, and taken off it', () => {
-    const p = carded();
-    // (a box 2 pixels thick, and an arrow with a solid head)
-    for (const y of [50, 170]) line(p, [50, y], [180, y]);
-    for (const x of [50, 180]) line(p, [x, 50], [x, 170]);
-    word(p, 100, 105, 5);
-    line(p, [220, 110], [340, 110]);
-    for (let x = 340; x <= 364; x++) fill(p, x, 110 - Math.round((364 - x) / 3), x, 110 + Math.round((364 - x) / 3));
-    const { p: bare, frames } = withoutFrames(p);
-    expect(frames).toHaveLength(1);
-    expect(frames[0].x1).toBeCloseTo(50, -1);
-    // (the card's gray where the box was)
-    expect([...bare.data.subarray((50 * 700 + 90) * 4, (50 * 700 + 90) * 4 + 3)]).toEqual(CARD);
-    const made = editableFromParts([], p, 0.5, 'match', ACS_1996, [], []);
-    expect(made.contents.arrows).toHaveLength(1);
-    expect(made.contents.shapes.filter((s) => s.kind === 'rect')).toHaveLength(1);
-  });
   it('keeps colored ink as light as the card', () => {
     const p = carded(), on = hexagon(120, 140, 60);
     ring(p, on);
