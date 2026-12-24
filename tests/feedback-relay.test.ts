@@ -34,6 +34,16 @@ const post = (report: unknown, headers: Record<string, string> = { 'X-Chemweave'
 const png = { name: 'page.png', type: 'image/png', data: 'iVBORw0KGgo=' };
 
 describe('the relay', () => {
+  it('rejects a browser origin outside the Chemweave sites', async () => {
+    const res = await post({ title: 'x' }, { 'X-Chemweave': '1', Origin: 'https://malicious.example' });
+    expect(res.status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+  it('accepts the desktop and browser app origins', async () => {
+    const res = await post({ title: 'x' }, { 'X-Chemweave': '1', Origin: 'tauri://localhost' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('tauri://localhost');
+  });
   it('files a private report in the private repo, with the email and the picture committed there', async () => {
     const res = await post({ kind: 'problem', visibility: 'private', title: '[Bug] Wedge', body: 'Flips.', email: 'me@lab.edu', picture: png });
     expect(res.status).toBe(200);
