@@ -150,4 +150,62 @@ describe('Edit Group Location & Data for sparklines far apart', () => {
     // (the opposite corner of the sheet: 17 billion cells between, which no list can hold)
     expect((await moved(MAX_ROWS - 1, MAX_COLS - 1)).s.sparklines[0].items).toHaveLength(1);
   });
+
+  it('moves a group that is in no one row or column to cells that are new to it', async () => {
+    const r = rig(), s = r.wb.sheet;
+    r.wb.edit('fill', () => {
+      const g = makeSparklines('line', parseRange('A1:C2')!, parseRange('D1:D2')!) as SparklineGroup;
+      s.setSparklines([{ ...g, items: [g.items[0], { ...g.items[1], row: MAX_ROWS - 1, col: MAX_COLS - 1 }] }]);
+    });
+    r.mode.view.select(parseRange('D1')!, { r: 0, c: 3 });
+    r.priv.sparks.editGroup();
+    const [data, place] = boxes();
+    data.value = 'A1:C1'; place.value = 'F1';
+    await submit();
+    expect(s.sparklines[0].items).toEqual([{ row: 0, col: 5, data: 'A1:C1' }]);
+  });
+});
+
+describe('typed cells with Wrap Text, and AutoFit Column Width, in very large columns', () => {
+  type View = { textWidth: (t: string, f: string) => number; startAutoDrag: (s: Sheet, col: number) => void; autoDrag: unknown; fittedWidth: (s: Sheet, col: number) => number };
+  const N = 21000;
+  /** Column A filled with typed texts, a long one far down. */
+  function typed(): { r: Rig; s: Sheet; view: View } {
+    const r = rig(), s = r.wb.sheet;
+    r.wb.edit('fill', () => {
+      s.setColStyle(0, { wrap: true });
+      for (let row = 0; row < N; row++) s.setInput(row, 0, row === 20500 ? 'one much longer text than any of the others' : `text number ${row}`);
+    });
+    return { r, s, view: r.mode.view as unknown as View };
+  }
+
+  it('measures none of the typed texts again after an edit elsewhere', () => {
+    const { r, s, view } = typed(), h = heights(r, s);
+    expect(h.get(20500)).toBeGreaterThan(h.get(20499)!);
+    r.wb.edit('elsewhere', () => s.setInput(3, 3, '1'));
+    const measured = vi.spyOn(view, 'textWidth');
+    expect(heights(r, s)).toEqual(h);
+    expect(measured.mock.calls.length).toBeLessThan(10);
+    r.wb.edit('there', () => s.setInput(20500, 0, 'ab'));
+    expect(heights(r, s).get(20500) ?? 0).toBeLessThan(h.get(20500)!);
+  });
+
+  it('AutoFit Column Width measures only the widest', () => {
+    const { s, view } = typed();
+    const measured = vi.spyOn(view, 'textWidth');
+    const w = view.fittedWidth(s, 0);
+    expect(w).toBeGreaterThanOrEqual(6 * 'one much longer text than any of the others'.length);
+    expect(measured.mock.calls.length).toBeLessThan(5000);
+  });
+
+  it('dragging the border of the column wraps no text until it is let go', () => {
+    const { r, s, view } = typed(), h = heights(r, s);
+    view.startAutoDrag(s, 0);
+    s.colWidths.set(0, 400);
+    const measured = vi.spyOn(view, 'textWidth');
+    expect(heights(r, s)).toEqual(h);
+    expect(measured.mock.calls.length).toBe(0);
+    view.autoDrag = null;
+    expect(heights(r, s).get(20500)).toBeLessThan(h.get(20500)!);
+  });
 });
