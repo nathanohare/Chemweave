@@ -2736,10 +2736,13 @@ class LabelBuilder {
     return this.counted.some((i) => implicitHydrogens(this.g.atoms[i].z, this.used(i), this.g.atoms[i].charge) > (i === 0 && !this.ext && this.g.atoms[0].hCount !== undefined ? 1 : 0));
   }
 
-  /** Would an atom written as an element, with no hydrogens written on it, be given some (the C of PhCOMe joined by its C)? */
-  fillsAny(): boolean {
-    return this.g.atoms.some((a, i) => !a.dummy && !this.body.has(i) && !this.heads.has(i) && a.hCount === undefined && implicitHydrogens(a.z, this.used(i), a.charge) > 0);
+  /** Would an atom written as an element, with no hydrogens written on it, be given some (the C of PhCOMe joined by its C)? `noMetal`: one that isn't a metal or a ligand's N, O, P or halogen on one. */
+  fillsAny(noMetal = false): boolean {
+    return this.g.atoms.some((a, i) => !a.dummy && !(noMetal && (isMetal(a.z) || (a.z !== 6 && this.g.bonds.some((b) => (b.a === i || b.b === i) && isMetal(this.g.atoms[b.a === i ? b.b : b.a].z))))) && !this.body.has(i) && !this.heads.has(i) && a.hCount === undefined && implicitHydrogens(a.z, this.used(i), a.charge) > 0);
   }
+
+  /** Does it join two O to each other? */
+  joinsOxygens(): boolean { return this.g.bonds.some((b) => [b.a, b.b].every((k) => this.g.atoms[k].z === 8 && !this.g.atoms[k].dummy)); }
 
   /** Does it join two O, or two halogens, to each other, as a label read from the wrong atom does (the Cl–Cl of ClOCl read from its O)? */
   joinsLike(): boolean {
@@ -3903,7 +3906,7 @@ function groupsFirst(items: Item[], ext: number, link: boolean): { items: Item[]
  * from the atom it is read from already (`read`), where it can't be read whole from the end either, and with no bond written in it.
  */
 function chainFirst(items: Item[], read: Item[], ext: number): Item[] | null {
-  if (ext !== 1 || !items.some(isBond)) return null;
+  if (!ext || !items.some(isBond)) return null;
   const whole = (its: Item[]) => { const b = new LabelBuilder(ext); b.seq(its); return !!b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.fillsAny() && !b.joinsLike(); };
   if (whole(read)) return null;
   let before: Item[] | null = null, order = 0, own: Item[] = [], parts = 0;
@@ -3917,7 +3920,8 @@ function chainFirst(items: Item[], read: Item[], ext: number): Item[] | null {
     own = [];
   }
   const out = joined();
-  return out && whole(out) ? out : null;
+  // (with two bonds, only a carbon's, HOCH2CH=C: O=SMe2 is a whole molecule)
+  return out && (ext === 1 || plainItem(out[0], 'C', 1)) && whole(out) ? out : null;
 }
 
 /** Whether a label with a = or ≡ in it is a group joined by the atom written last (chainFirst), EtO2CCH=CH, not a whole molecule, EtO2CCH=CH2. */
@@ -4137,11 +4141,6 @@ function readBackwards(items: Item[], ext: number): Item[] | null {
   if ('tok' in first && first.tok.kind === 'el' && (first.tok.text === 'O' || first.tok.text === 'S') && first.tok.count > 1 && !first.tok.charge && units[0].length === 1) {
     const mid = units[1];
     const centre = mid[0];
-    // (O2CH, a formate as O2CMe is an acetate: its hydrogen is written on the C)
-    if (units.length === 2 && ext === 1 && first.tok.text === 'O' && first.tok.count === 2 && plainItem(centre, 'C', 1) && mid.length === 2 && 'tok' in mid[1] && mid[1].tok.count <= 1 && !mid[1].tok.charge) {
-      const one: Item = { tok: { ...first.tok, count: 1, explicit: false } };
-      return [one, centre, { group: [one], count: 1, charge: '', order: 2 }, mid[1]];
-    }
     if (units.length > 2 && first.tok.count === 2 && 'tok' in centre && centre.tok.kind === 'el' && (centre.tok.text === 'C' || centre.tok.text === 'S') && centre.tok.count <= 1 && mid.length === 1) {
       const one: Item = { tok: { ...first.tok, count: 1, explicit: false } };
       return [one, centre, { tok: { ...first.tok, count: 1, explicit: false } }, ...units.slice(2).flat()];
@@ -4932,6 +4931,8 @@ function acylOver(g: MiniGraph, charge: number): OverValent[] {
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   if (!NICKNAMES[label]) label = metalFormula(label);
+  // (a formate, as O2CMe is an acetate; HO2C, with its hydrogen first, is a carboxyl)
+  if (label === 'O2CH') label = 'OCHO';
   // (a complex in round brackets, (FeOHSO4), by what is in them)
   const inner = NICKNAMES[label] ? null : roundComplex(label);
   if (inner) {
@@ -5876,8 +5877,9 @@ export const CARBONYL_AS_DRAWN: MiniGraph = parseSmiles('C#O');
 /** What makes a reading doubtful (LabelDoubt), whatever way the label was taken apart. A label of one element with its hydrogens, NH or P, has its own check. */
 function doubtOf(label: string, b: LabelBuilder, g: MiniGraph, ext: number): LabelDoubt | undefined {
   if (g.atoms.length < 2) return undefined;
-  if (b.joinsLike() && !/O[-–]?O/.test(label)) return 'oxygens';
-  return ext > 0 && b.fillsAny() ? 'hydrogens' : undefined;
+  // (a peroxide written as one, tBuOOH, Bz2O2 or Pt(O2)(PPh3)2, and the elements)
+  if (b.joinsOxygens() && !/O[-–]?O|\(O2\)|2O2$|^O[23]$/.test(label)) return 'oxygens';
+  return ext > 0 && b.fillsAny(true) ? 'hydrogens' : undefined;
 }
 
 /** Whether a label written out gives a metal its pair from a carbon or silicon that has none, all four of its bonds single or to an O (EtO2CCH=CH2, Me4Si, HO2CCH2). */

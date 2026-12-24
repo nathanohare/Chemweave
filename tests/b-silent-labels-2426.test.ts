@@ -85,8 +85,21 @@ describe('a salt of an alkali metal', () => {
     expect(saved(label('SO3Na', 46))).toBe(canonical('O=S(=O)([Pd])O[Na]'));
     expect(saved(label('CH2CO2Na', 6))).toBe(canonical('CCC(=O)O[Na]'));
   });
-  it('with two or more metals is flagged on a bond', () => {
-    for (const text of ['K2CO3', 'Na2SO3', 'K3Fe(CN)6', 'Na2HPO3']) expect(warned(label(text, 6)), text).not.toBe('');
+  it('is flagged on a carbon, and on a metal when its anion cannot be joined to it', () => {
+    for (const text of ['K2CO3', 'Na2SO3', 'K3Fe(CN)6', 'Na2HPO3', 'PhONa', 'MeOLi', 'NaOAc', 'KO2CCH3', 'NaCl', 'NaBF4', 'HOOCCH2COONa', 'NaOCH2CH2ONa', '(Me3Si)2NLi', 'nBuLi', 'HPO3Na2']) expect(warned(label(text, 6)), text).not.toBe('');
+    for (const text of ['NaOAc', 'KO2CCH3', 'K2S', 'K2SnCl6', 'LiN(SiMe3)2', 'NaOOCCOONa']) expect(warned(label(text, 46)), text).not.toBe('');
+    // (a group with a bond of its own is no salt)
+    for (const text of ['ONa', 'OLi', 'CO2Na', 'NaO2C', 'NaO3SCH2CH2CH2', 'C6H4CO2Na', 'CH2ONa', 'Li']) expect(warned(label(text, 6)), text).toBe('');
+  });
+  it('with a nitro or azide in it gives the pair of its carboxylate or phenolate', () => {
+    // no source needed: the salts drawn out, with the bond on the anion's O
+    expect(saved(label('O2NC6H4ONa', 46))).toBe(canonical('[Na+].O=[N+]([O-])c1ccc([O-]->[Pd])cc1'));
+    expect(saved(label('N3CH2COONa', 46))).toBe(canonical('[Na+].[N-]=[N+]=NCC(=O)[O-]->[Pd]'));
+  });
+  it('of a diacid or diol has both metals as ions', () => {
+    // PubChem: disodium oxalate, disodium malonate
+    expect(saved(label('NaOOCCOONa'))).toBe(canonical('[Na+].[Na+].[O-]C(=O)C(=O)[O-]'));
+    expect(saved(label('NaO2CCH2CO2Na'))).toBe(canonical('[Na+].[Na+].[O-]C(=O)CC(=O)[O-]'));
   });
 });
 
@@ -98,6 +111,8 @@ describe('other labels read as what they name', () => {
     expect(saved(label('CNCMe2NC'))).toBe(canonical('[C-]#[N+]C(C)(C)[N+]#[C-]'));
     expect(saved(label('CNCH(Me)NC'))).toBe(canonical('[C-]#[N+]C(C)[N+]#[C-]'));
     expect(labelDonates('CNCMe2NC')).toBe(true);
+    // no source needed: three isocyanides, as the text spells
+    expect(saved(label('CNCH2CH(NC)CH2NC'))).toBe(canonical('[C-]#[N+]CC([N+]#[C-])C[N+]#[C-]'));
     // (one isocyanide, and the amine that is none)
     expect(saved(label('CNCMe3'))).toBe(canonical('[C-]#[N+]C(C)(C)C'));
   });
@@ -114,10 +129,29 @@ describe('other labels read as what they name', () => {
     // no source needed: joined as O2CMe, an acetate, is
     expect(saved(label('O2CH', 46))).toBe(canonical('[Pd]OC=O'));
     expect(saved(label('O2CH', 6))).toBe(canonical('COC=O'));
+    // no source needed: a carboxyl, with its hydrogen on an O
+    expect(saved(label('HO2C', 6))).toBe(canonical('CC(=O)O'));
   });
   it('Cu(I) is not taken for the iodide', () => {
     for (const text of ['Cu(I)', 'Au(I)', 'Rh(I)', 'Cu(I)Cl', 'LCu(I)', 'Ni(I)', 'Pd(I)', 'Cu(I)(MeCN)4']) expect(warned(label(text)), text).not.toBe('');
     // (the iodide, and an iodide in brackets beside other ligands)
     for (const text of ['CuI', 'PdI2', 'Pd(I)(Ph)']) expect(warned(label(text)), text).toBe('');
+  });
+});
+
+describe('a label that may be read wrongly, however it was taken apart', () => {
+  it('is flagged when it is given hydrogens it does not show', () => {
+    for (const text of ['MeC=O', 'MeCH=CH2', 'EtO2CCH=CH2', 'HCO2H', 'NCOMe', 'CPh2', 'CMe', 'S=C=NPh']) expect(warned(label(text, 6)), text).not.toBe('');
+  });
+  it('is flagged when two oxygens are joined that it does not write so', () => {
+    for (const text of ['O2CPh', 'MeO2C', 'O4P']) expect(warned(label(text)), text).toMatch(/oxygens are joined/);
+    for (const text of ['tBuOOH', 'OOH', 'H2O2', 'O2', 'O3', 'Bz2O2', 'Pt(O2)(PPh3)2']) expect(warned(label(text)), text).not.toMatch(/oxygens are joined/);
+  });
+  it('is flagged on a metal it would join by a carbon with no bond or pair to give', () => {
+    for (const text of ['HO2CCH2CO2Me', 'Me4Si', 'CH2Cl2', 'MeCH=CH2', 'MeC≡CMe']) expect(warned(label(text, 46)), text).not.toBe('');
+  });
+  it('and ordinary groups and ligands are not', () => {
+    for (const text of ['Me', 'OMe', 'CO2Me', 'MeO2C', 'NHBoc', 'BocHN', 'NMe2', 'SO2Ph', 'CH2OH', 'HOCH2', 'CHMe2', 'C6H4OMe', 'OOtBu', 'PO(OEt)2', 'B(OH)2', 'SiMe3', 'CH2CH=CH2', 'CF3', 'N3', 'NO2', 'O2N', 'MgBr', 'ZnCl', 'Pd(PPh3)2Cl', 'Mn(CO)5', 'SnBu3']) expect(warned(label(text, 6)), text).toBe('');
+    for (const text of ['CO', 'PPh3', 'THF', 'MeCN', 'C2H4', 'CH2=CH2', 'COD', 'C6H6', 'PhMe', 'OAc', 'O2CMe', 'Me2C=O', 'MeCO2H', 'Cp', 'IMes', 'CH2Ph']) expect(warned(label(text, 46)), text).toBe('');
   });
 });
