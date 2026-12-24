@@ -55,6 +55,7 @@ import { addInk } from './editor/stacking';
 import { Editor, TOOLS, attachKindOf, type AttachKind, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
+import { figureBox } from './editor/table-figs';
 import { atomsBox, type Align, units, moveUnit, joinLoose, withFrameContents } from './editor/arrange';
 import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
@@ -98,9 +99,11 @@ import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analy
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup } from './chem/polymer';
-import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
+import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RGroupRow, type RowMass } from './chem/rgroup';
+import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup, type GroupValue } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
-import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
+import { rGroupGrid } from './ui/rgroup-grid';
+import { drawGroup, type GroupDrawing } from './ui/draw-group';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns, fragmentSource, fragmentUnchanged } from './chem/fragments';
@@ -295,7 +298,10 @@ import { stoichRows } from './chem/stoich-rows';
 import { cxSmiles, cxSmilesLeftOut, cxLeftOutNote, isReactionSmiles, isRxn, parseRxn, reactionFileGroups, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, rxnWrittenHere, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
 import { formulaCharacters, hasWildcard, withoutCharge } from './chem/formula';
-import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
+import { NO_PI, piSystems, solvePi, type PiSettings } from './chem/pi-system';
+import { pushAll } from './io/min-max';
+import { clearTurn, atomsKey, isPiPart, putPi, readPi, redrawPi, type PiLook, type PiPatch } from './chem/pi-orbitals';
+import { ORBITAL_KINDS, ORBITAL_LOOKS, ORBITAL_STYLES, angleOfDir, labelGap, lobeLine, lobeStyle, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
 import { BATCH_FORMATS, BATCH_INPUTS, batchSummary, readBatchFile, smilesLine, uniqueName, writeBatchItem, writeNewBatchFile, type BatchDeps, type BatchFormat } from './io/batch-convert';
@@ -323,7 +329,8 @@ import { TypingDialog } from './ui/typing-dialog';
 import { ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColoursOnly, modeColour } from './ui/mode-colours';
 import { typingPrefs, setTypingPrefs, onTypingPrefs } from './text/typing';
 import { NicknameChooser } from './ui/nickname-chooser';
-import { ask, askChoice, type Field } from './ui/ask';
+import { ask, askChoice, type AskWindow, type Field } from './ui/ask';
+import { markDialogChanged } from './ui/outside-click';
 import { heldNotice } from './ui/held-notice';
 import { pageSizeFields, pageSizeOf } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
@@ -369,7 +376,8 @@ import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice, ScanRan } from './ui/newman-chart-tab';
 import { NOT_RELAXED } from './chem/conformer-rank';
 import { newmanCentres, newmanTextSize, parseNewmanPrefs, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
-import { depthCues } from './editor/perspective';
+import { depthCues, sheetTurn } from './editor/perspective';
+import { times, turnX, turnZ } from './chem/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
 import type { QmOptions } from './chem/qm-input';
 import { NameDialog } from './ui/name-dialog';
@@ -401,6 +409,9 @@ import { JournalFolder, journalOf } from './si/journal';
 import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/folder';
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
+import type { LiveProject as LiveProjectT } from './si/share/live';
+import type { Got as SiGotT, Saved as SiSavedT } from './si/share/session';
+import type { SharedFile as SharedFileT } from './ui/si-share';
 import type { SiAccess } from './ui/doc-si';
 import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups, labelsWarned, pasteQuestions } from './ui/stereo-group-ask';
@@ -2582,8 +2593,8 @@ function crystalOptions(file?: { name: string; text: string }) {
 }
 
 /** How the last orbital was asked for, so the next starts the same way (and the single-lobe button's phases and size). */
-const orbitalChoice: Record<string, string> = { kind: 'p', look: 'shaded', size: '1.1', angle: 'Auto', flip: 'false', c0: PHASE_COLOURS[0], c1: PHASE_COLOURS[1] };
-editor.lobeLook = () => ({ look: (ORBITAL_LOOKS.some((k) => k.value === orbitalChoice.look) ? orbitalChoice.look : 'shaded') as OrbitalLook, size: orbitalSize(orbitalChoice.size), flip: orbitalChoice.flip === 'true', ...phaseColours(orbitalChoice) });
+const orbitalChoice: Record<string, string> = { kind: 'p', style: 'line', look: 'shaded', size: '1.1', angle: 'Auto', flip: 'false', c0: PHASE_COLOURS[0], c1: PHASE_COLOURS[1] };
+editor.lobeLook = () => ({ look: (ORBITAL_LOOKS.some((k) => k.value === orbitalChoice.look) ? orbitalChoice.look : 'shaded') as OrbitalLook, ...(lobeStyle(orbitalChoice.style) ? { style: lobeStyle(orbitalChoice.style) } : {}), size: orbitalSize(orbitalChoice.size), flip: orbitalChoice.flip === 'true', ...phaseColours(orbitalChoice) });
 
 /** Which way an orbital on this atom points when left to choose: hybrids away from its bonds, a single lobe into the most open space, others up. */
 function orbitalAngle(kind: OrbitalKind, atom: Atom | undefined): number {
@@ -2611,22 +2622,24 @@ function phaseColours(v: Record<string, string>): { colours?: [string, string] }
 function orbitalSpec(v: Record<string, string>, atom: Atom | undefined): OrbitalSpec {
   const kind = (ORBITAL_KINDS.some((k) => k.value === v.kind) ? v.kind : 'p') as OrbitalKind;
   const a = readAngle(v.angle);
-  return { kind, look: (ORBITAL_LOOKS.some((k) => k.value === v.look) ? v.look : 'shaded') as OrbitalLook, angle: a === 'auto' ? orbitalAngle(kind, atom) : a, size: orbitalSize(v.size) * doc.style.bondLength, ...(v.flip === 'true' ? { flip: true } : {}), ...phaseColours(v) };
+  return { kind, look: (ORBITAL_LOOKS.some((k) => k.value === v.look) ? v.look : 'shaded') as OrbitalLook, ...(lobeStyle(v.style) ? { style: lobeStyle(v.style) } : {}), ...(kind === 'p' ? { face: true } : {}), angle: a === 'auto' ? orbitalAngle(kind, atom) : a, size: orbitalSize(v.size) * doc.style.bondLength, ...(v.flip === 'true' ? { flip: true } : {}), ...(kind === 'p' && a !== 'auto' && a ? { fixed: true } : {}), ...phaseColours(v) };
 }
 
 /** A picture of an orbital as the window will draw it: on its atom with the atom's bonds, as it will look there. */
-function orbitalPreview(spec: OrbitalSpec, atom: Atom | undefined, at?: Vec): Node {
+function orbitalPreview(asked: OrbitalSpec, atom: Atom | undefined, at?: Vec): Node {
   const x = new Doc();
   x.style = { ...doc.style };
+  const spec = { ...asked, line: lobeLine(x) };
   x.edit('Preview', () => {
-    let c = at ?? { x: 0, y: 0 };
+    let c = at ?? { x: 0, y: 0 }, on: number | undefined;
     if (atom) {
       const a = x.addAtom(atom.x, atom.y, atom.z);
       x.updateAtom(a.id, { label: atom.label, charge: atom.charge });
       for (const n of doc.neighbors(atom.id)) { const m = x.addAtom(n.x, n.y, n.z); x.updateAtom(m.id, { label: n.label }); x.addBond(a.id, m.id); }
       c = atom;
+      on = a.id;
     }
-    for (const sh of orbitalShapes(spec, c)) x.addShape(sh);
+    for (const sh of orbitalShapes(spec, c, undefined, on === undefined ? undefined : labelGap(x, on))) x.addShape(sh);
   });
   const pic = recordPicture(x, 4);
   const box = document.createElement('div');
@@ -2639,6 +2652,7 @@ function orbitalPreview(spec: OrbitalSpec, atom: Atom | undefined, at?: Vec): No
 function orbitalFields(v: Record<string, string>): Field[] {
   return [
     { name: 'kind', label: 'Orbital', value: v.kind, options: ORBITAL_KINDS },
+    { name: 'style', label: 'Shading', value: v.style, options: ORBITAL_STYLES },
     { name: 'look', label: 'Phases', value: v.look, options: ORBITAL_LOOKS, colors: { when: 'colour', items: [{ name: 'c0', value: v.c0 ?? PHASE_COLOURS[0], label: 'First phase color' }, { name: 'c1', value: v.c1 ?? PHASE_COLOURS[1], label: 'Second phase color' }] } },
     { name: 'angle', label: 'Rotation', value: v.angle, unit: '°' },
     { name: 'size', label: 'Lobe length', value: v.size, type: 'number', unit: 'bond lengths' },
@@ -2661,7 +2675,7 @@ async function insertOrbital(quick: boolean): Promise<void> {
   }
   const made: number[] = [];
   doc.edit(v.kind === 'p' && quick ? 'p Orbitals' : 'Orbital', () => {
-    for (const at of atoms.length ? atoms : [undefined]) made.push(...putOrbital(doc, orbitalSpec(v, at), at ?? pasteCentre(), at?.id));
+    for (const at of atoms.length ? atoms : [undefined]) pushAll(made, putOrbital(doc, orbitalSpec(v, at), at ?? pasteCentre(), at?.id));
     editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(made) };
     if (!atoms.length) editor.placeClear(placingPage(), true);
   });
@@ -2683,28 +2697,88 @@ function restyleOrbitals(list: Shape[][], patch: Partial<OrbitalSpec>, autoAngle
       const now = readOrbital(parts);
       if (!now) continue;
       const spec: OrbitalSpec = { ...now.spec, ...patch };
-      if (!spec.flip) delete spec.flip;
+      // (made a p orbital, it faces the viewer as a new one does)
+      if (patch.kind === 'p' && now.spec.kind !== 'p') spec.face = true;
+      for (const k of ['flip', 'fixed', 'behind', 'style', 'face'] as const) if (!spec[k]) delete spec[k];
+      // (an angle typed in for a p orbital is the one it keeps, also once its structure is tilted; 0 on a flat drawing is the usual one)
+      if (patch.angle !== undefined && (spec.up || spec.kind === 'p')) { if (spec.up || spec.angle) spec.fixed = true; else delete spec.fixed; }
       // a phase color changed: only that one, each orbital keeping its other color
       if (colour[0] || colour[1]) { const c = spec.colours ?? PHASE_COLOURS; spec.colours = [colour[0] ?? c[0], colour[1] ?? c[1]]; }
       // Auto: each points its own way on its own atom
-      if (autoAngle) { const at = orbitalAtom(doc, parts); spec.angle = orbitalAngle(spec.kind, at !== undefined ? doc.atoms.get(at) : undefined); }
-      made.push(...redrawOrbital(doc, parts, spec));
+      if (autoAngle) { const at = orbitalAtom(doc, parts); spec.angle = orbitalAngle(spec.kind, at !== undefined ? doc.atoms.get(at) : undefined); delete spec.up; delete spec.right; delete spec.fixed; }
+      pushAll(made, redrawOrbital(doc, parts, spec));
     }
   });
   editor.sel = { ...editor.sel, shapes: new Set([...[...editor.sel.shapes].filter((id) => doc.shapes.has(id)), ...made]) };
   editor.changed();
 }
 
+/** Chemistry ▸ Orbitals ▸ π Molecular Orbitals: the Hückel orbitals of each π system the selected atoms are in, starting with the HOMO. */
+function insertPiOrbitals(): void {
+  finishTyping();
+  const picked = new Set(editor.sel.atoms);
+  for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) picked.add(b.a1).add(b.a2); }
+  if (!picked.size) { flash(WHY.piOrbitals); return; }
+  // (one atom or bond stands for the whole system; more, but not all of it, for a part of it)
+  const got = piSystems(doc, picked, picked.size > 2);
+  if (typeof got === 'string') { flash(NO_PI[got]); return; }
+  if (got.length > MOST_PI) { flash(`The selection has ${got.length} separate π systems. Select up to ${MOST_PI}.`); return; }
+  // one that has its orbitals already is selected, to change them, not drawn over
+  const made: number[] = [], there = new Map(orbitalsAmong(doc, doc.shapes.keys()).filter((parts) => isPiPart(parts[0])).map((parts) => [atomsKey(parts), parts]));
+  const next = got.filter((s) => { const has = there.get(s.atoms.map((a) => a.id).sort((a, b) => a - b).join()); if (has) pushAll(made, has.map((x) => x.id)); return !has; });
+  if (next.length) doc.edit('π Molecular Orbitals', () => {
+    for (const system of next) {
+      const whole = piSystems(doc, system.atoms.map((a) => a.id)), part = typeof whole !== 'string' && whole.some((s) => s.atoms.length > system.atoms.length && s.atoms.some((a) => a.id === system.atoms[0].id));
+      const r = solvePi(system)?.result;
+      if (!r) continue;
+      // (the highest orbital with an electron: a radical's SOMO)
+      const level = Math.max(0, ...r.homo, ...r.somo);
+      pushAll(made, putPi(doc, system, { ...piChoice, size: piChoice.size * doc.style.bondLength, level }, part));
+    }
+  });
+  if (!made.length) return;
+  editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(made) };
+  editor.changed();
+  revealStylePanel();
+}
+/** The most π systems given orbitals at once. */
+const MOST_PI = 12;
+/** How the last π system's orbitals were drawn, so the next starts the same way (the size in bond lengths). */
+let piChoice: Omit<PiLook, 'level'> = { look: 'shaded', size: 0.8, equal: true, side: true };
+
+/** Draw the selected π systems' orbitals again with some of their look, or the values of the calculation, changed. */
+function restylePi(ids: number[], look: PiPatch, settings?: PiSettings): void {
+  const list = orbitalsAmong(doc, ids).filter((parts) => isPiPart(parts[0]));
+  const made: number[] = [];
+  const next = Object.fromEntries(Object.entries(look).map(([k, v]) => [k, v === false && k !== 'blended' ? undefined : v])) as typeof look;
+  doc.edit(look.level !== undefined ? 'Change Energy Level' : settings ? 'Change Hückel Values' : 'Change Orbitals', () => {
+    for (const parts of list) pushAll(made, redrawPi(doc, parts, next, settings) ?? parts.map((p) => p.id));
+  });
+  const o = readPi(made.flatMap((id) => doc.shapes.get(id) ?? []));
+  if (o && !settings && look.level === undefined) { const { level: _, ...rest } = o.look; piChoice = { ...rest, size: rest.size / doc.style.bondLength }; }
+  editor.sel = { ...editor.sel, shapes: new Set([...[...editor.sel.shapes].filter((id) => doc.shapes.has(id)), ...made]) };
+  editor.changed();
+}
+
+/** Tilt Molecule: the structures under some orbitals leaned back from the page, so the lobes above and below them show. */
+function tiltForOrbitals(atomIds: number[]): void {
+  const turn = sheetTurn(doc, atomIds), on = new Set(atomIds), z = clearTurn([...new Set(atomIds.map((id) => Math.min(...doc.fragmentOf(id))))].map((id) => [...doc.fragmentOf(id)].filter((a) => on.has(a)).map((a) => doc.atoms.get(a)!)), 0.5 * doc.style.bondLength);
+  doc.edit('Tilt Molecule', () => { turn.apply(doc, times(turnX((-68 * Math.PI) / 180), turnZ((z * Math.PI) / 180)), true); });
+  editor.changed();
+}
+
 /** Edit Orbital… (or a double-click on one): the Orbital window with the selected orbitals' settings, to draw them again. */
 async function editOrbital(): Promise<void> {
   finishTyping();
-  const list = selectedOrbitals();
-  if (!list.length) { flash(WHY.orbital); return; }
+  const all = selectedOrbitals(), list = all.filter((parts) => !isPiPart(parts[0]));
+  if (!all.length) { flash(WHY.orbital); return; }
+  // (a π system's settings are in the Style panel, beside its energy levels)
+  if (!list.length) { revealStylePanel(); return; }
   const first = readOrbital(list[0]);
   if (!first) return;
   const atomId = orbitalAtom(doc, list[0]);
   const atom = atomId !== undefined ? doc.atoms.get(atomId) : undefined;
-  const was: Record<string, string> = { kind: first.spec.kind, look: first.spec.look, angle: String(Math.round(first.spec.angle * 10) / 10), size: String(Math.round((first.spec.size / doc.style.bondLength) * 100) / 100), flip: String(!!first.spec.flip), c0: boxHex(first.spec.colours?.[0], PHASE_COLOURS[0]), c1: boxHex(first.spec.colours?.[1], PHASE_COLOURS[1]) };
+  const was: Record<string, string> = { kind: first.spec.kind, style: first.spec.style ?? 'line', look: first.spec.look, angle: String(Math.round(first.spec.angle * 10) / 10), size: String(Math.round((first.spec.size / doc.style.bondLength) * 100) / 100), flip: String(!!first.spec.flip), c0: boxHex(first.spec.colours?.[0], PHASE_COLOURS[0]), c1: boxHex(first.spec.colours?.[1], PHASE_COLOURS[1]) };
   const here = sameDrawing(list.length > 1 ? 'The change to the orbitals' : 'The change to the orbital', 'made');
   const got = await ask(list.length > 1 ? `Edit ${list.length} Orbitals` : 'Edit Orbital', orbitalFields(was), {
     ok: 'Apply',
@@ -2716,11 +2790,12 @@ async function editOrbital(): Promise<void> {
   const patch: Partial<OrbitalSpec> = {};
   if (got.kind !== was.kind) patch.kind = got.kind as OrbitalKind;
   if (got.look !== was.look) patch.look = got.look as OrbitalLook;
+  if (got.style !== was.style) patch.style = lobeStyle(got.style);
   if (got.flip !== was.flip) patch.flip = got.flip === 'true';
   const colour: [string?, string?] = [got.c0 !== was.c0 ? boxHex(got.c0, was.c0) : undefined, got.c1 !== was.c1 ? boxHex(got.c1, was.c1) : undefined];
   if (got.size !== was.size) patch.size = orbitalSize(got.size) * doc.style.bondLength;
   if (got.angle !== was.angle) { const a = readAngle(got.angle); if (a !== 'auto') patch.angle = a; }
-  orbitalChoice.look = got.look; orbitalChoice.flip = got.flip; orbitalChoice.size = got.size; orbitalChoice.c0 = got.c0; orbitalChoice.c1 = got.c1;
+  orbitalChoice.look = got.look; orbitalChoice.style = got.style; orbitalChoice.flip = got.flip; orbitalChoice.size = got.size; orbitalChoice.c0 = got.c0; orbitalChoice.c1 = got.c1;
   const auto = readAngle(got.angle) === 'auto';
   if (Object.keys(patch).length || auto || colour[0] || colour[1]) restyleOrbitals(list, patch, auto, colour);
 }
@@ -4621,7 +4696,7 @@ function whyDrawingCannotRun(cmd: string, lazy = false): string | null | undefin
     case 'expand-generic': {
       if (!picked.structure) return 'Select a generic structure first (R groups, an element list such as [Cl, Br, I], or a variable attachment).';
       const r = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited!;
-      return genericSites(doc, [...doc.fragmentOf(r)]).length ? null : 'This structure has nothing to expand. Give it R groups (R1, R2…), an element list such as [Cl, Br, I], or a variable attachment.';
+      return genericSites(doc, [...doc.fragmentOf(r)], true).length ? null : 'This structure has nothing to expand. Give it R groups (R1, R2…), an element list such as [Cl, Br, I], or a variable attachment.';
     }
     case 'resolve-comment': case 'delete-comment': return ws.active.mode === 'slides' ? slideCmts?.whyNoComment() ?? null : undefined;
     case 'delete-all-comments': return ws.active.mode === 'slides' ? slideCmts?.whyNoComments() ?? null : undefined;
@@ -10001,7 +10076,11 @@ const knowledgeBaseHost = {
     return typeof got === 'string' ? got : { smiles: unitToSearch([got[0]]) };
   },
   drawing: {
-    start: (c, area, done) => editCellStructure(c, 'Search Structure', done, sheetStyle(), undefined, area),
+    start: (c, area, done) => {
+      const problem = (got: Contents) => (got.atoms.length ? null : 'Draw a structure to search for first.');
+      editCellStructure(c, 'Search Structure', (got) => done(got && !problem(got) ? got : null), sheetStyle(), undefined, area);
+      if (cellEdit) cellEdit.problem = problem;
+    },
     finish: (keep) => { if (!kbArea) return; if (keep) void doneCellStructure(); else finishCellStructure(false); },
     tool: (t) => { if (typeof t === 'number') editor.pickElement(t); else pickTool(t); overlay.focus(); },
     current: () => (editor.toolName === 'element' ? editor.element : editor.toolName),
@@ -10026,15 +10105,7 @@ const knowledgeBaseHost = {
       const canon = mb ? await chem.molToSmiles(mb).catch(failed) : null;
       return canon ? { smiles: canon } : said.stopped || 'The group couldn\'t be read (check its valences).';
     },
-    group: () => {
-      const d = structureDoc({ atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, sheetStyle());
-      d.bulk(() => {
-        const point = d.addAtom(0, 0, 0, { attach: 'Wavy' });
-        const first = d.addAtom(d.style.bondLength, 0);
-        d.addBond(point.id, first.id);
-      });
-      return d.contents();
-    },
+    group: () => attachmentStart(sheetStyle()),
   },
 } satisfies KnowledgeBaseHost;
 const knowledgeBase = madeLater(async (): Promise<KnowledgeBaseWindow> => new (await import('./ui/knowledge-base')).KnowledgeBaseWindow(knowledgeBaseHost));
@@ -12354,7 +12425,7 @@ function activeStructureDoc(): Doc | null {
 // Drawing a structure for a cell: the drawing area floats over the sheet, with Done and Cancel.
 // The cell's drawing is swapped into the editor's document while it's drawn (the sheet's tab
 // leaves that document empty), so every drawing tool, key and check works on it as usual.
-let cellEdit: { done: (c: Contents | null) => void; /** What it is drawn from, as the cell or figure has it. */ from: Contents | null; saved: Doc; view: typeof renderer.view } | null = null;
+let cellEdit: { done: (c: Contents | null) => void; /** What is wrong with the drawing, asked before Done: said, and the drawing goes on. */ problem?: (c: Contents) => string | null; /** What it is drawn from, as the cell or figure has it. */ from: Contents | null; saved: Doc; view: typeof renderer.view } | null = null;
 
 /** The drawing area holds a structure drawn for something else, not this tab's drawing (a save would write that structure to the file). */
 function drawingLent(tab: Tab): boolean {
@@ -12418,6 +12489,8 @@ function selectionContents(): Contents | string {
 
 /** Done: a figure first checks its structures still fit it (or the user goes back to drawing). */
 async function doneCellStructure(): Promise<void> {
+  const wrong = cellEdit?.problem?.(doc.contents());
+  if (wrong) { flash(wrong, 6000); overlay.focus(); return; }
   const p = place;
   if (p?.beforeDone && cellEdit && doc.canUndo()) {
     if (!(await p.beforeDone(doc.contents()))) { overlay.focus(); return; }
@@ -13200,7 +13273,8 @@ function siJournal(folder: SiFolderT): JournalFolder {
     siMode?.folderChanged(j);
     // A completed edit invalidates both the Word snapshot and linked manuscripts, even in another tab.
     const si = ws.tabs.find((t) => t.si?.folder === j)?.si;
-    if (si) { siChanged(si.key); siSnapshots?.changed(si); }
+    // (what someone else changed in a shared project is in the snapshot their Chemweave makes, beside the same file)
+    if (si) { siChanged(si.key); if (!siMode?.isTakingIn) siSnapshots?.changed(si); }
   };
   return j;
 }
@@ -13241,6 +13315,17 @@ interface SiFileState {
   noteRetry?: { ms: number; timer: number | null };
   /** Its tab (or the window) closed: nothing more is tried for it on a timer. */
   closed?: boolean;
+  /** It is shared with others (ui/si-share.ts): saved into the project with theirs. */
+  live?: LiveProjectT;
+  /** A Save by hand of it is being made: others' changes needn't wait for a rest in the typing. */
+  asked?: number;
+  /** Being shared as the file it was just saved to. */
+  sharing?: boolean;
+  /** Whether others changed something is being looked up, and when that was last done. */
+  looking?: boolean;
+  lookedAt?: number;
+  /** What was told about others' changes that couldn't be put in (said once while it stays so). */
+  told?: Set<string>;
 }
 const siFileStates = new WeakMap<SiProjectT, SiFileState>();
 /** SI project files being opened now, by path (so one asked for twice opens once). */
@@ -13256,6 +13341,16 @@ const PACK_STOPPED = 'The save was stopped';
 function stopSiAutoSave(st: { autoPack?: string }): void {
   const packing = st.autoPack;
   if (packing) void siFiles().then((f) => f.cancelPack(packing)).catch((e: unknown) => console.error('The AutoSave could not be stopped', e));
+}
+
+/** Whether SI project files are opened as shared ones (the desktop app; ui/si-share.ts says how to switch it off to look into a problem). */
+const sharesSi = (): boolean => { try { return isTauri() && localStorage.getItem('chemweave-si-share') !== '0'; } catch { return false; } };
+/** An ID of this installation, for the names of its change files. */
+function siDevice(): string {
+  const KEY = 'chemweave-si-device';
+  const made = Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => x.toString(16).padStart(2, '0')).join('');
+  try { const had = localStorage.getItem(KEY); if (had) return had; localStorage.setItem(KEY, made); } catch { /* another one each time: only more change files */ }
+  return made;
 }
 
 async function siFiles(): Promise<SiFilesT> {
@@ -13323,11 +13418,12 @@ const SI_NOTE_RETRY_MS = 2000, SI_NOTE_RETRY_MOST_MS = 60000;
  * not saved yet, so Save asks where); `create` makes a new project titled so; `unsaved`: it has
  * changes not in any file yet (a converted folder, a recovered copy, a zip that isn't a project file).
  */
-async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?: string; unsaved?: boolean; readOnly?: boolean; stamp?: FileStamp | null; suggest?: string; recovered?: boolean; behind?: boolean } = {}): Promise<SiProjectT | null> {
+async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?: string; unsaved?: boolean; readOnly?: boolean; stamp?: FileStamp | null; suggest?: string; recovered?: boolean; behind?: boolean; shared?: SharedFileT; problem?: string } = {}): Promise<SiProjectT | null> {
   const [{ SiProject, SiProjectError }, { DiskFolder }, { ChangeCounter, renamedNote }, { setSnapshotFolder }] = await Promise.all([import('./si/project'), import('./si/folder'), import('./si/packed'), import('./si/snapshot-docx')]);
-  const counter = new ChangeCounter(new DiskFolder(w.root, siCall));
+  const counter = opts.shared?.counter ?? new ChangeCounter(new DiskFolder(w.root, siCall));
   let project: SiProjectT;
   try {
+    if (opts.shared?.renamed.length) await fixRenamedRefs(counter.inner, opts.shared.renamed, opts.shared.renamedRoot);
     // (its own files that name a file renamed as it was unpacked by the old name are given the new one, before it is
     // read; a recovered copy's too: one an earlier version made may still have the old names)
     if (w.renamed?.length && opts.create === undefined) await fixRenamedRefs(new DiskFolder(w.root, siCall), w.renamed, { working: w.working, root: w.root });
@@ -13337,6 +13433,8 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
     // (files Windows can't make under their own names were kept under another, and saving keeps them
     // so: a problem shown on the project's page, which stays, not a passing message)
     if (w.renamed?.length) project.addOpenWarning(renamedNote(w.renamed));
+    if (opts.shared?.renamed.length) project.addOpenWarning(renamedNote(opts.shared.renamed));
+    if (opts.problem) project.addOpenWarning(opts.problem);
     if (!project.readOnly) {
       const me = await invoke<{ user: string; host: string }>('who_am_i').catch(() => ({ user: '', host: '' }));
       await project.acquireLock(me.user || 'Chemweave', me.host);
@@ -13362,6 +13460,7 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
   counter.saved = opts.unsaved || opts.create !== undefined ? -1 : counter.changes;
   siFileStates.set(project, st);
   if (file) setSnapshotFolder(project, new DiskFolder(dirOfPath(file), siCall));
+  if (opts.shared) st.live = opts.shared.live;
   counter.onChange = () => {
     const t = siTabOf(project);
     if (t) ws.noteChange(t);
@@ -13374,8 +13473,9 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
   tab.ref = file ? { kind: 'path', path: file } : { kind: 'none' };
   tab.name = file ? baseName(file) : opts.suggest ?? `${project.title}.chemsi`;
   ws.noteChange(tab);
-  // (open read-only: the lock beside the file is the other person's, left as it is)
-  if (file && !project.readOnly) void keeper.lockFor(tab, file);
+  if (st.live) { showSiShared(project, st, st.live); void tellSiShared(project, st, st.live.first); }
+  // (open read-only: the lock beside the file is the other person's, left as it is; a shared one has none, as anyone may have it open)
+  if (file && !project.readOnly && !st.live) void keeper.lockFor(tab, file);
   if (file) rememberFile(file);
   void noteSiSource(project, st, counter.dirty);
   st.notedDirty = counter.dirty;
@@ -13416,6 +13516,173 @@ async function siTarget(chosen: string, tab?: Tab): Promise<string | null> {
   return file;
 }
 
+// ---- shared SI project files (src/si/share, ui/si-share.ts)
+
+/** Open a project file as a shared one: null when it couldn't be opened (said), 'plain' (and why) when it can only be opened read-only, by itself. */
+async function openSiShared(path: string, opts: { behind?: boolean } = {}): Promise<SiProjectT | null | { plain: string }> {
+  const [{ openShared }, packed, files] = await Promise.all([import('./ui/si-share'), import('./si/packed'), siFiles()]);
+  let w: SiWorkingT;
+  try { w = await files.fresh(packed.siFileStem(path)); } catch (e) { await showError(`${baseName(path)} could not be opened: ${e instanceof Error ? e.message : String(e)}`); return null; }
+  const stamp = await stampOf({ kind: 'path', path });
+  let shared: SharedFileT | null;
+  try {
+    shared = await openShared(path, w, siCall, siDevice());
+  } catch (e) {
+    await files.discard(w).catch(() => {});
+    return { plain: `${baseName(path)} could not be opened together with others’ changes (${e instanceof Error ? e.message : String(e)}), so it is open read-only. File ▸ Save As saves a copy you can edit.` };
+  }
+  if (!shared) { await files.discard(w).catch(() => {}); await showError(`${baseName(path)} is no longer there.`); return null; }
+  return openSiWorking(w, path, { stamp, shared, behind: opts.behind });
+}
+
+/** The page shows what others change in a shared project from now on. */
+function showSiShared(p: SiProjectT, st: SiFileState, live: LiveProjectT): void {
+  live.show(siMode!.screenOf(p, () => !!st.asked));
+  void siMode!.showShared(p, live, async (f) => {
+    await siSavesDone(st);
+    st.asked = (st.asked ?? 0) + 1;
+    const run = f();
+    const saving = (st.saving = run.then(() => true, () => false));
+    // (what was decided goes to the others with the next AutoSave or Save, as what is typed does)
+    try { const got = await run; if (got.isIn) st.counter.touch(); return got; } finally { st.asked--; if (st.saving === saving) st.saving = null; }
+  }).catch((e: unknown) => { console.error('The Review tab could not be shown', e); });
+}
+
+/** Say what others changed, and what couldn't be put in (once, while it stays so; it is on the project's page too). */
+async function tellSiShared(p: SiProjectT, st: SiFileState, got: SiGotT): Promise<string[]> {
+  const { wordsOf } = await import('./ui/si-share');
+  const { came, lasting } = wordsOf(got, p.file ? baseName(p.file) : p.title), told = st.told ?? new Set<string>();
+  st.told = new Set(lasting);
+  const news = lasting.filter((x) => !told.has(x));
+  for (const x of news) p.addOpenWarning(x);
+  if (news.length) flash(news.join(' '), 12000); else if (came) flash(came, 5000);
+  siMode?.reviewNow(p);
+  return lasting;
+}
+
+/** Save a shared project: by hand into the project file, by itself into this person's change file beside it. Others' changes come in with it. */
+async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: LiveProjectT, how: SaveHow): Promise<boolean> {
+  const file = p.file!, isOver = (): boolean => how === 'autosaved' && (!!st.discarded || ws.discardChosen(tab) || saveQuestionOpen());
+  if (isOver()) return false;
+  const run = (async (): Promise<boolean> => {
+    let changes = 0, got: SiSavedT;
+    const once = async (): Promise<SiSavedT | null> => {
+      // what is being typed is written to the working copy first
+      await siMode?.saved(p).catch(() => {});
+      if (isOver()) return null;
+      changes = st.counter.changes;
+      return how === 'autosaved' ? live.sync(isOver) : live.save();
+    };
+    if (how === 'saved') st.asked = (st.asked ?? 0) + 1;
+    try {
+      const first = await once();
+      if (!first) return false;
+      got = first;
+      // (something was typed, or changed, just as others' changes were to go in)
+      for (let i = 0; i < 3 && how === 'saved' && !got.saved && got.problems.some((x) => x.what === 'later' && !x.where); i++) got = (await once()) ?? got;
+    } catch (e) {
+      const msg = `${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
+      if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
+      else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
+      return false;
+    } finally { if (how === 'saved') st.asked!--; }
+    // (what was changed here is in the change file beside the project file by now, whether or not that one could be written)
+    st.autoPaused = st.untilSaved = false;
+    // (the project file is another one now, or can't be read: the tab stays unsaved, for Save As, or until it can)
+    const isApart = !got.saved && got.problems.some((x) => !x.where && ['other', 'newer', 'damaged'].includes(x.what));
+    if (got.saved) { st.stamp = await stampOf({ kind: 'path', path: file }); st.stampUnknown = !st.stamp; }
+    if (!isApart) st.counter.saved = changes;
+    st.notedDirty = st.counter.dirty;
+    if (!isApart) { tab.savedAt = Date.now(); tab.savedHow = how; }
+    ws.noteChange(tab);
+    renderTabs();
+    updateTitle();
+    void noteSiSource(p, st, st.counter.dirty);
+    const lasting = await tellSiShared(p, st, got);
+    if (how === 'saved' && got.saved && !lasting.length) flash(`Saved ${baseName(file)}`, 3500);
+    if (isApart) {
+      if (how === 'saved') await showError(`${lasting.join('\n')}\n\nYour changes are kept in the folder “${baseName(file).replace(/\.chemsi$/i, '')} Changes” beside it.`);
+      else st.autoPaused = true;
+      return false;
+    }
+    if (how === 'saved' && !got.saved) flash(`Your changes are saved in the folder “${baseName(file).replace(/\.chemsi$/i, '')} Changes” beside ${baseName(file)}, where the others get them. ${baseName(file)} itself could not be written this time${lasting.length ? `: ${lasting.join(' ')}` : '; the next save tries again.'}`, 12000);
+    return true;
+  })();
+  st.saving = run;
+  try { return await run; } finally { if (st.saving === run) st.saving = null; }
+}
+
+/** Save As of a shared project: with its history, to another file that then goes its own way. */
+async function saveSiSharedAs(tab: Tab, p: SiProjectT, st: SiFileState, live: LiveProjectT, file: string): Promise<boolean> {
+  await siSavesDone(st);
+  const { saveSharedTo } = await import('./ui/si-share');
+  const run = (async (): Promise<boolean> => {
+    await siMode?.saved(p).catch(() => {});
+    const changes = st.counter.changes;
+    try {
+      if (!(await saveSharedTo(live, file, siCall))) { await showError(`${baseName(file)} was changed by another program just now, so nothing was saved over it. Try again, or choose another name.`); return false; }
+    } catch (e) {
+      await showError(`${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}. Your changes are kept.`);
+      return false;
+    }
+    st.stamp = await stampOf({ kind: 'path', path: file });
+    st.stampUnknown = !st.stamp;
+    st.counter.saved = changes;
+    st.notedDirty = st.counter.dirty;
+    st.autoPaused = st.untilSaved = false;
+    tab.savedAt = Date.now();
+    tab.savedHow = 'saved';
+    ws.noteChange(tab);
+    flash(`Saved ${baseName(file)}`, 3500);
+    return true;
+  })();
+  st.saving = run;
+  try { return await run; } finally { if (st.saving === run) st.saving = null; }
+}
+
+/** How often a shared project looks whether others changed anything. */
+const SI_LOOK_MS = 6000;
+/** Others' changes into a shared project with nothing unsaved in it: nothing here is saved by it, nor is what is being typed. */
+async function bringSiShared(p: SiProjectT, st: SiFileState, live: LiveProjectT): Promise<void> {
+  const run = live.look(() => st.counter.dirty || !!st.discarded).then(async (got) => { if (got) await tellSiShared(p, st, got); return true; });
+  st.saving = run;
+  try { await run; } finally { if (st.saving === run) st.saving = null; }
+}
+/** Others' changes to the shared projects open are brought in as they arrive, and the project file is written when it has waited long enough. */
+function lookForSiChanges(): void {
+  for (const t of ws.tabs) {
+    const p = t.si, st = p ? siFileStates.get(p) : undefined, live = st?.live;
+    if (!p || !st || !live || p.readOnly || st.saving || st.sharing || st.looking || st.closed || st.discarded || st.untilSaved || Date.now() - (st.lookedAt ?? 0) < SI_LOOK_MS) continue;
+    // (with AutoSave off, what was changed here goes to the others only with a Save, and theirs come in with it)
+    const isSaving = siAutoSaveOn(t) && !st.autoPaused;
+    if (st.counter.dirty && !isSaving) continue;
+    // (what is being typed is finished first)
+    if (siMode?.settleTyping(p, isSaving) || live.isBusy) continue;
+    st.looking = true;
+    st.lookedAt = Date.now();
+    // (the folder can't be reached: looked at again later)
+    void live.hasNews().catch(() => false).then(async (isNews) => {
+      if (st.saving || st.closed || st.live !== live || live.isBusy) return;
+      if (isSaving && (live.isDue || (isNews && st.counter.dirty))) await saveSiShared(t, p, st, live, 'autosaved');
+      else if (isNews) await bringSiShared(p, st, live);
+    }).catch((e: unknown) => console.error('Others’ changes could not be looked up', e)).finally(() => { st.looking = false; });
+  }
+}
+
+/** A project just saved to its own file (a new one, Save As) is shared from now on. When it can't be, it is read-only: a later save would leave its history out. */
+async function shareSiSaved(tab: Tab): Promise<void> {
+  const p = tab.si, st = p ? siFileStates.get(p) : undefined;
+  if (!p?.file || !st || !sharesSi() || p.readOnly) return;
+  const file = p.file, { shareSaved } = await import('./ui/si-share');
+  let live: LiveProjectT | null = null, why = '';
+  await siMode?.takeIn(p, async () => { live = await shareSaved(file, st.working, st.counter, siCall, siDevice()); return !!live && (live.first.isChanged || !!live.first.brought.length); }).catch((e: unknown) => { why = e instanceof Error ? e.message : String(e); });
+  if (!live) { p.stopSaving(`${baseName(file)} was saved, but it could not be opened for working on with others${why ? ` (${why})` : ''}. Close it and open it again to go on editing.`); return; }
+  st.live = live;
+  showSiShared(p, st, live);
+  await keeper.unlockFor(tab, file).catch(() => {});
+  void tellSiShared(p, st, (live as LiveProjectT).first);
+}
+
 /** File ▸ Open SI Project… (`at`: a file or folder given; `behind`: in a tab behind the one showing), or File ▸ New ▸ SI Project… (`create`). */
 async function openSiProject(create: boolean, at?: string, o: { behind?: boolean } = {}): Promise<SiProjectT | null> {
   if (!isTauri()) {
@@ -13448,7 +13715,7 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     const p = await openSiWorking(w, file, { create: title });
     // (the file is there from the start, as a new Word file saved is)
     const tab = p && siTabOf(p);
-    if (tab) await saveSiFile(tab, 'saved', true);
+    if (tab && await saveSiFile(tab, 'saved', true)) await shareSiSaved(tab);
     return p;
   }
   const path = at ?? await pickFilePath([{ name: 'SI projects', extensions: [...packed.SI_OPEN_EXTS] }]).catch(async (e) => { await showError(String(e)); return null; });
@@ -13462,8 +13729,13 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
   try {
     // a .zip of a project folder (an SI Assistant snapshot, or a project sent zipped) opens as a new project: Save asks where
     const projectFile = /\.chemsi$/i.test(path);
-    let readOnly = false;
-    if (projectFile) {
+    let readOnly = false, problem: string | undefined;
+    if (projectFile && sharesSi()) {
+      const got = await openSiShared(path, { behind: o.behind });
+      if (!got || !('plain' in got)) return got;
+      readOnly = true;
+      problem = got.plain;
+    } else if (projectFile) {
       const held = await keeper.heldBy(path).catch(() => null);
       if (held) {
         const pick = await askChoice('SI Project Open Elsewhere', `${baseName(path)} is open by ${holderText(held)}. If you both save, the last save wins and the other changes are lost.`, [
@@ -13478,7 +13750,7 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     const stamp = projectFile ? await stampOf({ kind: 'path', path }) : null;
     let w: SiWorkingT;
     try { w = await files.unpack(path); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return null; }
-    return await openSiWorking(w, projectFile ? path : null, { unsaved: !projectFile, readOnly, stamp, suggest: projectFile ? undefined : baseName(packed.asSiFile(path)), behind: o.behind });
+    return await openSiWorking(w, projectFile ? path : null, { unsaved: !projectFile, readOnly, problem, stamp, suggest: projectFile ? undefined : baseName(packed.asSiFile(path)), behind: o.behind });
   } finally {
     siOpening.delete(folderKey(path));
   }
@@ -13552,6 +13824,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
   if (!file) return how === 'autosaved' ? false : saveSiFileAs(tab);
   if (p.readOnly && !to) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
   if (!to && !st.counter.dirty && how === 'autosaved') return true;
+  if (!to && st.live) return saveSiShared(tab, p, st, st.live, how);
   if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the working copy first
@@ -13658,6 +13931,17 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
   // a project open read-only (someone else has it open, or it was taken over) opens read-only again
   const readOnly = p.readOnly;
   const autoSave = tab.autoSave;
+  if (st.live) {
+    // (what was saved is in the project file or the change file beside it, and comes back from there)
+    if (await fileMissing(file) !== false) { st.autoPaused = paused; await showError(`${baseName(file)} is not there now, so the project was left as it is.`); return; }
+    const had = st.counter.saved;
+    st.discarded = true;
+    st.counter.saved = st.counter.changes;
+    ws.noteChange(tab);
+    if (!(await ws.close(tab))) { st.discarded = false; st.counter.saved = had; st.autoPaused = paused; ws.noteChange(tab); return; }
+    keepAutoSave(await openSiProject(false, file), autoSave);
+    return;
+  }
   // the file is read first: if it can't be (gone, offline, damaged), the tab stays as it is
   const files = await siFiles();
   let w: SiWorkingT;
@@ -13702,14 +13986,20 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
     if (ok) { rememberFile(file); flash(`Saved a copy as ${baseName(file)}. Open it to edit it (this tab stays read-only).`, 8000); }
     return ok;
   }
-  if (!(await saveSiFile(tab, 'saved', true, file))) return false;
+  if (st.live && !(was && samePath(was, file))) {
+    if (!(await saveSiSharedAs(tab, p, st, st.live, file))) return false;
+  } else if (!(await saveSiFile(tab, 'saved', true, st.live ? undefined : file))) return false;
+  else if (st.live) return true;
   if (was && !samePath(was, file)) await keeper.unlockFor(tab, was);
   const oldKey = p.key;
+  // (the file it was shared as is not its own any more; nothing saves by itself until it is shared as the new one)
+  if (st.live) { st.live.show(null); void siMode?.showShared(p, null); }
+  st.live = undefined;
   p.file = file;
   tab.ref = { kind: 'path', path: file };
   tab.name = baseName(file);
   setSnapshotFolder(p, new DiskFolder(dirOfPath(file), siCall));
-  void keeper.lockFor(tab, file);
+  if (sharesSi()) { st.sharing = true; try { await shareSiSaved(tab); } finally { st.sharing = false; } } else void keeper.lockFor(tab, file);
   rememberFile(file);
   siLinked.delete(oldKey);
   siChanged(oldKey);
@@ -13730,9 +14020,10 @@ setInterval(() => {
   // (nor a project whose changes Don't Save threw away)
   const tabs = ws.tabs.filter((t) => t.si && (siFileStates.has(t.si) || siWebStates.has(t.si)) && !(siFileStates.get(t.si) ?? siWebStates.get(t.si))?.discarded);
   if (!tabs.length) return;
+  lookForSiChanges();
   const due = siAutoClock.due(tabs.map((t) => {
     const st = siFileStates.get(t.si!) ?? siWebStates.get(t.si!)!;
-    return { id: t.id, token: st.counter.changes, dirty: st.counter.dirty, on: siAutoSaveOn(t) && !st.autoPaused && !st.saving };
+    return { id: t.id, token: st.counter.changes, dirty: st.counter.dirty, on: siAutoSaveOn(t) && !st.autoPaused && !st.saving && !('sharing' in st && st.sharing) };
   }), Date.now(), keepPrefs.autoSaveSeconds * 1000);
   for (const id of due) {
     const t = ws.tabs.find((x) => x.id === id);
@@ -13792,12 +14083,29 @@ async function recoverSiCopies(): Promise<void> {
   if (pick !== 'open') return;
   for (const o of offer) {
     const file = o.src.file && !ws.tabs.some((t) => t.si?.file && samePath(t.si.file, o.src.file!)) ? o.src.file : null;
+    const shared = file ? await reopenSiShared(file, o.w) : null;
+    if (shared) {
+      const st = shared.p?.file ? siFileStates.get(shared.p) : undefined;
+      if (st) st.autoPaused = st.untilSaved = true;
+      continue;
+    }
     // (the stamp kept with the copy, null when none could be taken then: never one taken now, after the file may have changed)
     const p = await openSiWorking(o.w, file, { unsaved: true, recovered: true, stamp: o.src.stamp, suggest: o.src.file ? baseName(o.src.file) : undefined });
     // (as for every file reopened after a crash, src/keep/keeper.ts: AutoSave waits for a Save by hand)
     const st = p && siFileStates.get(p);
     if (st) st.autoPaused = st.untilSaved = true;
   }
+}
+
+/** The working copy of a shared project left with unsaved changes (after a crash, or over an update), opened again as one. Null: it was no shared one, or sharing is off; `p` null: it could not be opened now (said). */
+async function reopenSiShared(file: string, w: SiWorkingT, behind = false): Promise<{ p: SiProjectT | null } | null> {
+  if (!sharesSi()) return null;
+  const { recoverShared } = await import('./ui/si-share');
+  const got = await recoverShared(file, w, siCall, siDevice()).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))));
+  if (got instanceof Error) { await showError(`${baseName(file)} could not be opened with the unsaved changes now: ${got.message}\n\nThe unsaved changes are kept in ${w.root}, and are offered again the next time Chemweave starts.`); return { p: null }; }
+  if (!got) return null;
+  // (what it was made from is gone: it is a project of its own, never saved over the shared one)
+  return { p: await openSiWorking(w, got === 'alone' ? null : file, { unsaved: true, recovered: true, behind, ...(got === 'alone' ? { suggest: baseName(file) } : { shared: got }) }) };
 }
 
 /** Open an SI project kept in memory: for trying the tab in a browser without files (development),
@@ -14553,6 +14861,11 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
     if (pending) { st.notedDirty = true; await noteSiSource(si, st, true); stopNoteRetry(st); }
   }
   if (web) await siSavesDone(web);
+  // (a shared one: what is in this person's change file only goes into the project file now; when it can't, it is safe there)
+  if (st?.live) {
+    st.live.show(null);
+    if (!st.discarded && !st.counter.dirty && !si.readOnly && !st.live.isOwnWhole) await st.live.save().catch((e: unknown) => console.warn('The project file could not be written as it closed; the changes are in the change file beside it', e));
+  }
   if ((!si.readOnly || si.stoppedSaving) && si.lock && (await si.lockStillOurs().catch(() => false))) {
     await journalOf(si.folder)?.clear().catch(() => {});
     await si.release().catch(() => {});
@@ -16002,6 +16315,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'mo-diagram': () => void plateFigure('mo', null),
   'd-orbital-splitting': () => void dSplitDiagram(null),
   'p-orbitals': () => void insertOrbital(true),
+  'pi-orbitals': () => insertPiOrbitals(),
   orbital: () => void insertOrbital(false),
   gel: () => void plateFigure('gel', null),
   'crystal-structure': () => void plateFigure('crystal', null),
@@ -17333,8 +17647,7 @@ function highlightSample(colour: string, style: HighlightStyle): HTMLCanvasEleme
 }
 
 /** Draw `d` fitted (with a margin, never larger than `most`×) into `canvas` on white, for a window's preview. */
-function paintDocFitted(d: Doc, canvas: HTMLCanvasElement, most = 3): void {
-  const box = d.bounds();
+function paintDocFitted(d: Doc, canvas: HTMLCanvasElement, most = 3, pad = 14, box = d.bounds()): void {
   const w = canvas.clientWidth || 220, h = canvas.clientHeight || 140, dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
@@ -17343,7 +17656,7 @@ function paintDocFitted(d: Doc, canvas: HTMLCanvasElement, most = 3): void {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const bw = Math.max(1, box.x2 - box.x1), bh = Math.max(1, box.y2 - box.y1), pad = 14;
+  const bw = Math.max(1, box.x2 - box.x1), bh = Math.max(1, box.y2 - box.y1);
   const k = Math.min((w - 2 * pad) / bw, (h - 2 * pad) / bh, most);
   ctx.setTransform(k * dpr, 0, 0, k * dpr, (w / 2 - (box.x1 + bw / 2) * k) * dpr, (h / 2 - (box.y1 + bh / 2) * k) * dpr);
   drawDrawing(ctx, d);
@@ -17452,6 +17765,8 @@ let recentFiles: string[] = [];
 let recentSymbols: string[] = [];
 /** Each Knowledge Base table's columns as dragged (Settings `kbColumns`). */
 let kbColumns: Settings['kbColumns'] = {};
+/** The R-Group Table's columns as last used (Settings `rgroupColumns`). */
+let rgroupColumns: Settings['rgroupColumns'] = parseRGroupColumns(null);
 function rememberFile(path: string): void {
   recentFiles = addRecent(recentFiles, path);
   renderRecent();
@@ -17582,7 +17897,8 @@ const restartHooks: RestartHooks = {
     // (unsaved changes to a project open already, or open elsewhere now: they open apart from its file, and Save As keeps them)
     const elsewhere = !!withRenamed && !!si.file && !!(await keeper.heldBy(si.file).catch(() => null));
     const file = si.file && !elsewhere && !ws.tabs.some((t) => t.si?.file && samePath(t.si.file, si.file!)) ? si.file : null;
-    const p = withRenamed
+    const shared = withRenamed && file ? await reopenSiShared(file, withRenamed, true) : null;
+    const p = shared ? shared.p : withRenamed
       ? await openSiWorking(withRenamed, file, { unsaved: true, recovered: true, stamp: si.stamp, suggest: si.file ? baseName(si.file) : undefined, behind: true })
       : si.file ? await openSiProject(false, si.file, { behind: true }) : null;
     return p ? siTabOf(p) ?? null : null;
@@ -18788,6 +19104,7 @@ function currentSettings(): Settings {
     recentFiles,
     recentSymbols,
     kbColumns,
+    rgroupColumns,
     scheme: { ...schemePrefs },
     analysis: structuredClone(analysisPrefs()),
     newman: structuredClone(newmanPrefs),
@@ -19096,6 +19413,7 @@ function applySettings(s: Settings): void {
   recentFiles = s.recentFiles;
   recentSymbols = s.recentSymbols;
   kbColumns = s.kbColumns;
+  rgroupColumns = s.rgroupColumns;
   keepPrefs = s.keep;
   tickAutoSave();
   ownLooks = s.highlightLooks;
@@ -20184,7 +20502,36 @@ async function setRepeatGroup(): Promise<void> {
   else flash(`${groups[0].inner.length} atom${groups[0].inner.length === 1 ? '' : 's'} in the repeat unit, joined by ${groups[0].crossing.length} bond${groups[0].crossing.length === 1 ? '' : 's'} crossing the brackets.`);
 }
 
-let rGroupLast: { rows: RGroupRow[]; prefix: string; cols: string; extra: string; /** The R groups the rows are for (R1, R2…). */ labels?: string[] } = { rows: [], prefix: '', cols: 'formula-mw', extra: 'Yield (%)' };
+let rGroupLast: { rows: RGroupRow[]; /** Expand Generic Structure's compound number (2 for 2a, 2b…). */ prefix: string; /** The R groups the rows are for (R1, R2…). */ labels?: string[] } = { rows: [], prefix: '' };
+
+/** The drawing tools for a group of the R-Group Table, drawn in the core's own style. */
+const groupDrawing = (style: DocStyle, problem: (c: Contents) => string | null): GroupDrawing => ({
+  start: (c, area, done) => {
+    // (a bond to draw with where nothing but Select was picked, and the canvas's own tool back afterward)
+    const { drawing } = knowledgeBaseHost, before = drawing.current(), tab = ws.active;
+    editCellStructure(c, 'Draw Group', (got) => { if (ws.active === tab && drawing.current() !== before) drawing.tool(before); done(got && !problem(got) ? got : null); }, style, undefined, area);
+    if (cellEdit) cellEdit.problem = problem;
+    if (before === 'select') drawing.tool('bond-single');
+  },
+  finish: (keep) => knowledgeBaseHost.drawing.finish(keep),
+  tool: (t) => knowledgeBaseHost.drawing.tool(t),
+  current: () => knowledgeBaseHost.drawing.current(),
+  blank: (label) => attachmentStart(style, label),
+  clear: () => { editor.finishUnfinished(); editor.clearSelection(); restartGroup(doc); editor.setKeyHot(null); editor.changed(); overlay.focus(); },
+  escape: () => { overlay.focus(); overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); },
+});
+
+/** How many pixels a point of the page takes in the R-Group Table's window. */
+const RGROUP_SCALE = 1.5;
+
+/** A small picture of a drawing `w` × `h` for the R-Group Table's window, painted once it is on the page. */
+function smallPicture(d: Doc, w: number, h: number, most: number, pad: number, box = d.bounds()): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
+  requestAnimationFrame(() => paintDocFitted(d, canvas, most, pad, box));
+  return canvas;
+}
 
 /**
  * Chemistry > Polymers and R-Groups > R-Group Table: a table under a core structure with R groups (R1, R2…) listing what
@@ -20199,47 +20546,82 @@ async function rGroupTable(): Promise<void> {
   if (!groups.length) { flash('This structure has no R groups. Type R1, R2… (or R, X, Ar) as atom labels where the groups go.'); return; }
   const labels = groups.map((g) => g.label);
   // the compounds as a grid, one row each (G5-10); the rows kept from last time when the R groups match
-  let prefix = rGroupLast.prefix;
   const here = sameDrawing('The R-group table', 'made');
-  const grid = rGroupGrid(labels, rowsForLabels(rGroupLast.rows, rGroupLast.labels, labels), (i) => rowNumbers(i + 1, prefix)[i]);
-  const got = await ask('R-Group Table', [
-    { name: 'prefix', label: 'Compound number', value: rGroupLast.prefix, placeholder: 'e.g. 2 for 2a, 2b…' },
-    { name: 'cols', label: 'Calculated', value: rGroupLast.cols, options: [
-      { value: 'formula-mw', label: 'Formula and MW' },
-      { value: 'formula-mw-exact', label: 'Formula, MW and exact mass' },
-      { value: 'none', label: 'Nothing' },
-    ] },
-    { name: 'extra', label: 'Columns to fill in', value: rGroupLast.extra, placeholder: 'e.g. Yield (%), ee (%)' },
-  ], { ok: 'Create Table', body: grid.el, onInput: (v) => { if (v.prefix !== prefix) { prefix = v.prefix; grid.refresh(); } } });
+  const gone = () => !ids.every((id) => doc.atoms.has(id));
+  const style = { ...doc.style };
+  let win: AskWindow | null = null;
+  // (the core as it is now, to try a drawn group on while the drawing area holds the group)
+  const core = withGroups(doc, ids, {});
+  const wrongWith = (label: string) => (c: Contents): string | null => {
+    const failed = new Set<string>(), wrong = drawnGroupProblem(c);
+    if (!wrong) withGroups(core, ids, { [label]: { drawing: groupOnly(c) } }, failed);
+    return wrong ?? (failed.size ? `This group can't take the place of ${label}: check the bond from the attachment point. It can't be a wedge where the structure's own bond to ${label} is one, or a double bond where the structure has no hydrogen to give up.` : null);
+  };
+  // (null for a row that gets no formula: a group left empty, or one that could be anything, #366)
+  const massesOf = (values: GroupValue[][]): Promise<RowMass[]> => {
+    const mols = rowMolfiles(doc, ids, labels, values.map((v) => ({ values: v })));
+    return rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))),
+      (m, r) => (m?.left.length ? countedRow(doc, m, r, (mb, cuts, joins) => chem.fragments(mb, cuts, joins)) : undefined));
+  };
+  const grid = rGroupGrid(labels, rowsForLabels(rGroupLast.rows, rGroupLast.labels, labels), {
+    // (the drawing area can't show over a modal window: put aside while a group is drawn)
+    draw: async (label, start) => {
+      win?.hide();
+      const got = await drawGroup(label, start, groupDrawing(style, wrongWith(label)));
+      if (here.left()) { win?.cancel(); return null; }
+      win?.show();
+      return got;
+    },
+    cantDraw: (label) => (cellEdit ? 'Groups can only be typed while a structure is open in a box. To draw one, make the table in a Canvas file.' : canDrawGroup(doc, groups.find((g) => g.label === label)!.atoms) ? null : `${label} can't be drawn here because it is part of a longer label. Label an atom ${label} on its own to draw it.`),
+    // (at the table's own scale in the window, with the room its labels and the wavy line take, as its cell on the canvas has)
+    picture: (g) => {
+      const d = structureDoc(g.drawing, style), b = figureBox(d, new Set(d.atoms.keys()), undefined, plainMeasure(d))!;
+      return smallPicture(d, Math.ceil((b.x2 - b.x1) * RGROUP_SCALE) + 8, Math.ceil((b.y2 - b.y1) * RGROUP_SCALE) + 8, RGROUP_SCALE, 4, b);
+    },
+    calculate: async (values) => (gone() ? null : massesOf(values)),
+    preview: (values) => (gone() ? null : smallPicture(rowStructure(doc, ids, Object.fromEntries(labels.map((l, k) => [l, values[k]]))), 240, 170, 1.8, 10)),
+  }, rgroupColumns);
+  grid.el.style.setProperty('--rg-font', `"${style.captionFont.replace(/["\\]/g, '')}", Arial, sans-serif`);
+  grid.el.style.setProperty('--rg-size', `${style.captionSize * RGROUP_SCALE}px`);
+  const body = document.createElement('div');
+  body.className = 'rg-body';
+  body.append(grid.el);
+  // (a group drawn or removed, a row deleted or a column moved is a change no box tells the window of)
+  body.addEventListener('rg-change', () => { if (win) markDialogChanged(win.el); });
+  const got = await ask('R-Group Table', [], { ok: 'Create Table', className: 'rg-window', body, onOpen: (w) => { win = w; } });
+  const parsed = grid.read(), cols = grid.columns();
+  const numbers = seriesNumbers(parsed.map((r) => r.number));
+  // (kept too when the window had to close because the drawing changed or went, not when it was canceled)
+  if (got || here.left()) {
+    // (Expand Generic Structure starts from the same series: 2 when the table's is 2a, 2b…)
+    rGroupLast = { rows: parsed, prefix: /\da$/.test(numbers[0] ?? '') ? numbers[0].slice(0, -1) : '', labels };
+    rgroupColumns = cols;
+    storeSettings();
+  }
   if (!got || here.left()) return;
   // (the window stays up while the drawing can be changed: the structure may have lost atoms meanwhile)
-  const gone = () => !ids.every((id) => doc.atoms.has(id));
   if (gone()) { flash('The R-group table was not made: the structure was changed while the window was open. Try again.', 6000); return; }
-  const parsed = grid.read();
-  rGroupLast = { rows: parsed, prefix: got.prefix, cols: got.cols, extra: got.extra, labels };
-  if (!parsed.length) { flash('Type at least one compound\'s groups.'); return; }
-  const numbers = rowNumbers(parsed.length, got.prefix);
-  const rows = parsed.map((r, i) => ({ number: r.number ?? numbers[i], values: r.values }));
-  const cols = { formula: got.cols !== 'none', mw: got.cols !== 'none', exact: got.cols === 'formula-mw-exact', extra: got.extra.split(',').map((e) => e.trim()).filter((e) => e) };
+  if (!parsed.some((r) => r.values.some(groupGiven))) { flash('Type or draw at least one compound\'s groups.'); return; }
+  const rows = parsed.map((r, i) => ({ ...r, number: numbers[i] }));
+  const wants = (...kinds: string[]) => cols.some((c) => c.on && kinds.includes(c.kind));
   let masses: RowMass[] = rows.map(() => null);
-  if (cols.formula) {
-    // (null for a row that gets no formula: a group left empty, or one that could be anything, #366)
-    const mols = rowMolfiles(doc, ids, labels, rows);
-    masses = await rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))),
-      (m, r) => (m?.left.length ? countedRow(doc, m, r, (mb, cuts, joins) => chem.fragments(mb, cuts, joins)) : undefined));
+  if (wants('formula', 'mw', 'exact')) {
+    masses = await massesOf(rows.map((r) => r.values));
     if (here.left()) return;
   }
   if (gone()) { flash('The R-group table was not made: the structure was changed while it was being calculated. Try again.', 6000); return; }
-  const t = tableFromCells(rGroupCells(labels, rows, masses, cols), textMeasure, doc.style.captionSize);
+  // (a drawn group is drawn in its cell)
+  renderer.useStyle(doc);
+  const { table: t, place } = tableWithStructures(rGroupCells(labels, rows, masses, cols, style), doc.style, { text: textMeasure, measure: plainMeasure, layoutOf: (x) => renderer.tableLayout(x) });
   const atoms = ids.map((id) => doc.atoms.get(id)!);
   const top = { x: (Math.min(...atoms.map((a) => a.x)) + Math.max(...atoms.map((a) => a.x))) / 2, y: Math.max(...atoms.map((a) => a.y)) + doc.style.bondLength * 1.2 };
-  placeTable(t, 'R-group table', top);
+  placeTable(t, 'R-group table', top, place);
   const bad = masses.filter((m) => !m).length;
-  const note = cols.formula && bad
+  const note = wants('formula', 'mw', 'exact') && bad
     ? (bad === 1
       ? 'Table created. 1 compound’s formula couldn’t be determined (an empty or unrecognized group, or a repeat group that can’t be counted) and shows ?. Double-click the cell to enter it.'
       : `Table created. ${bad} compounds’ formulas couldn’t be determined (empty or unrecognized groups, or repeat groups that can’t be counted) and show ?. Double-click a cell to enter one.`)
-    : cols.mw && masses.some((m) => m?.units)
+    : wants('mw', 'exact') && masses.some((m) => m?.units)
       ? 'Table created. A polymer’s formula is given per repeat unit; its mass depends on the chain length, so it shows ?. Double-click a cell to change it.'
     : 'Made the table. Double-click any cell to change it; the Style panel has its rows, columns and lines.';
   flash(note, 8000);
@@ -20260,7 +20642,7 @@ async function expandGeneric(): Promise<void> {
   const root = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited;
   if (root === null || !doc.atoms.has(root)) { flash('Select a generic structure first (R groups, an element list such as [Cl, Br, I], or a variable attachment).'); return; }
   const ids = [...doc.fragmentOf(root)];
-  const sites = genericSites(doc, ids);
+  const sites = genericSites(doc, ids, true);
   if (!sites.length) { flash('This structure has nothing to expand. Give it R groups (R1, R2…), an element list such as [Cl, Br, I], or a variable attachment.'); return; }
   const here = sameDrawing('Drawing the structures', 'done');
   const step = doc.topStep;
@@ -20268,7 +20650,7 @@ async function expandGeneric(): Promise<void> {
   // the R-Group Table's compounds, when it was last made for these same R groups
   // (matched by the R groups' names, each row's groups in the order of rLabels)
   // (each with its place in the table, blank rows counted too, so its number is the one the table shows)
-  const tableRows = rowsForLabels(rGroupLast.rows.map((r, at) => ({ ...r, at })), rGroupLast.labels, rLabels).filter((r) => r.values.every((v) => v));
+  const tableRows = rowsForLabels(rGroupLast.rows.map((r, at) => ({ ...r, at })), rGroupLast.labels, rLabels).filter((r) => r.values.every(groupGiven));
   const useTable = rLabels.length > 0 && tableRows.length > 0;
   const tableCol = (label: string) => rLabels.indexOf(label);
   const fields: Field[] = [];
@@ -20277,14 +20659,14 @@ async function expandGeneric(): Promise<void> {
     { value: 'every', label: 'Every combination of the choices below' },
   ] });
   sites.forEach((s, i) => {
-    if (s.kind === 'rgroup') fields.push({ name: 's' + i, label: s.label, value: useTable ? [...new Set(tableRows.map((r) => r.values[tableCol(s.label)]))].join(', ') : '', disabledWhen: useTable ? (v) => v.mode === 'table' : undefined, placeholder: 'e.g. Me, Et, Ph, H', help: 'Each choice typed as you would label an atom, separated by commas. H leaves a hydrogen. Empty keeps the R label.' + (useTable ? ' Used with Every combination; the table\'s compounds use their own rows.' : '') });
+    if (s.kind === 'rgroup') fields.push({ name: 's' + i, label: s.label, value: useTable ? [...new Set(tableRows.flatMap((r) => { const v = r.values[tableCol(s.label)]; return typeof v === 'string' ? [v] : []; }))].join(', ') : '', disabledWhen: useTable ? (v) => v.mode === 'table' : undefined, placeholder: 'e.g. Me, Et, Ph, H', help: 'Each choice typed as you would label an atom, separated by commas. H leaves a hydrogen. Empty keeps the R label.' + (useTable ? ' Used with Every combination, which takes only typed groups; the table\'s compounds use their own rows, drawn groups too.' : '') });
     else if (s.kind === 'list') fields.push({ name: 's' + i, label: s.label, value: s.elements.join(', '), help: 'The elements this atom can be. Take any out to leave them out.' });
     else fields.push({ name: 's' + i, label: `Position of ${doc.atoms.get(s.sub)?.label ?? 'the group'}`, value: 'all', options: [
       { value: 'all', label: `Each ring position with a hydrogen (${s.ring.length})` },
       { value: 'keep', label: 'Keep it as a variable attachment' },
     ] });
   });
-  fields.push({ name: 'prefix', label: 'Compound number', value: rGroupLast.prefix, placeholder: 'e.g. 2 for 2a, 2b…' });
+  fields.push({ name: 'prefix', label: 'Compound number', value: rGroupLast.prefix, placeholder: 'e.g. 2 for 2a, 2b…', ...(useTable ? { disabledWhen: (v) => v.mode === 'table', help: 'Used with Every combination. The table\'s compounds keep their own numbers.' } : {}) });
   fields.push({ name: 'dedupe', label: 'Draw structures that come out the same once', type: 'checkbox', value: 'true' });
   const got = await ask('Expand Generic Structure', fields, { ok: 'Expand' });
   if (!got || here.left()) return;
@@ -20314,7 +20696,7 @@ async function expandGeneric(): Promise<void> {
   if (raw.length && !rest.length) { flash('Nothing to expand: no combination of these positions fits the ring (each ring atom takes only as many groups as it has hydrogens). Change the positions and expand again.', 8000); return; }
   if (rest.length * (table ? tableRows.length : 1) > EXPAND_MAX) { flash(`That makes more than ${EXPAND_MAX} structures. Give fewer choices and expand again.`, 8000); return; }
   if (table) {
-    const tableNums = rowNumbers(rGroupLast.rows.length, got.prefix);
+    const tableNums = seriesNumbers(rGroupLast.rows.map((r) => r.number));
     const nums: string[] = [];
     picks = [];
     tableRows.forEach((row) => rest.forEach((o, oi) => {
@@ -20322,7 +20704,7 @@ async function expandGeneric(): Promise<void> {
       rIdx.forEach((i) => { p[i] = row.values[tableCol((sites[i] as { label: string }).label)]; });
       otherIdx.forEach((i, k) => { p[i] = o[k]; });
       picks.push(p);
-      const n = row.number ?? tableNums[row.at];
+      const n = tableNums[row.at];
       nums.push(rest.length > 1 ? n + '-' + (oi + 1) : n);
     }));
     numberOf = (k) => nums[k];
@@ -21534,6 +21916,7 @@ stylePanel.orbital = {
   edit: () => void editOrbital(),
   restyle: (ids, patch) => restyleOrbitals(orbitalsAmong(doc, ids), patch),
 };
+stylePanel.pi = { restyle: restylePi, tilt: tiltForOrbitals, mark: (ids) => editor.markAtoms(ids) };
 stylePanel.energy = {
   edit: (id) => void energyDiagram(id),
   restyle: (id, patch, onto) => { const d = doc.shapes.get(id)?.energy; if (d) editor.putEnergyDiagram({ ...d, ...patch }, pasteCentre(), id, undefined, onto); },
@@ -22929,7 +23312,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
 // Apply on a Settings page uses its settings and keeps them. Pages about the open file (Drawing
 // Style) apply to that file; their Set as Default is for new files too.
 /** Settings that change by themselves (recent files, pane sizes): never part of a page's changes. */
-const RUNNING_SETTINGS = ['recentFiles', 'recentSymbols', 'kbColumns', 'lastVersion', 'welcomed', 'welcomeOff', 'skipVersion', 'splitWidth', 'slidePaneWidth', 'notesHeight', 'fileTypesOffered', 'wordObjectsOffered'];
+const RUNNING_SETTINGS = ['recentFiles', 'recentSymbols', 'kbColumns', 'rgroupColumns', 'lastVersion', 'welcomed', 'welcomeOff', 'skipVersion', 'splitWidth', 'slidePaneWidth', 'notesHeight', 'fileTypesOffered', 'wordObjectsOffered'];
 const settingsHost: SettingsHost = {
   snapshot: () => {
     const s = JSON.parse(JSON.stringify(currentSettings())) as Record<string, unknown>;
