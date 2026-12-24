@@ -656,7 +656,7 @@ export class Presenter {
     // at a kiosk only Esc (and clicks on links and buttons) do anything: no jumping to a typed slide number either
     if (this.opts.kiosk && k !== 'Escape') return;
     if (/^[0-9]$/.test(k)) { this.typed += k; return; }
-    if (k === 'Enter' && this.typed) { this.go(Number(this.typed) - 1); this.typed = ''; return; }
+    if (k === 'Enter' && this.typed) { this.go(Number(this.typed) - firstSlideNumber(this.deck?.settings)); this.typed = ''; return; }
     this.typed = '';
     if (k === 'Escape') { if (!this.player?.lookBack()) this.stop(); }
     else if (['ArrowRight', 'ArrowDown', ' ', 'Enter', 'PageDown', 'n', 'N'].includes(k)) this.next();
