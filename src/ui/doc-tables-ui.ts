@@ -14,7 +14,7 @@ import {
   BORDER_PICKS, BORDER_STYLES, BORDER_WIDTHS, DEFAULT_MARGINS, TABLE_STYLES, applyBorders, cellMargins, clearBorders, lookOfTable, resolveTable, strokeOf,
   type BorderPick, type CellBlock, type TableStyleDef,
 } from '../document/table-styles';
-import { MAX_COLUMNS, SEPARATOR_NAMES, guessSeparator, splitTable, tableToText, textToTable, type Separator } from '../document/table-convert';
+import { MAX_COLUMNS, SEPARATOR_NAMES, guessSeparator, rowTexts, splitTable, tableToText, textToTable, type Separator } from '../document/table-convert';
 import { ask } from './ask';
 import { popupMenu } from './sheet-view';
 import { parseLength, showLength } from './doc-panel';
@@ -238,7 +238,7 @@ export class DocTablesUI {
     const ed = f.ed;
     const [a, b] = ed.selectedParas();
     const text = rt.plainText(f.t.runs);
-    const lines = text.split('\n').slice(a, b + 1);
+    const lines = rowTexts(f.t, a, b);
     const guess = guessSeparator(lines);
     const counts = (sep: string, other = '') => {
       const ch = sep === 'tab' ? '\t' : sep === 'comma' ? ',' : sep === 'semicolon' ? ';' : other.slice(0, 1) || '-';
@@ -249,7 +249,7 @@ export class DocTablesUI {
       { name: 'other', label: 'Other character', value: '-', help: 'Used when "Other" is chosen.' },
       { name: 'cols', label: 'Number of columns', value: counts(typeof guess === 'string' ? guess : 'other'), type: 'number', follow: (values, changed) => (changed === 'sep' || (changed === 'other' && values.sep === 'other') ? counts(values.sep, values.other) : undefined), help: 'With Paragraphs, how many paragraphs go in each row.' },
       { name: 'style', label: 'Style', value: 'grid', options: [{ value: 'grid', label: 'Grid lines (Table Grid)' }, { value: 'acs', label: 'ACS rules' }, { value: 'none', label: 'No lines' }, { value: 'GridTable4-Accent1', label: 'Grid Table 4 - Accent 1' }] },
-    ], { ok: 'Convert', note: `${b - a + 1} paragraph${b > a ? 's' : ''}: each becomes a row, cut into cells at the separator.` });
+    ], { ok: 'Convert', note: `${lines.length} paragraph${lines.length > 1 ? 's' : ''}: each becomes a row, cut into cells at the separator.` });
     this.host.focus();
     if (!got || this.host.file() !== f) return;
     const sep: Separator = got.sep === 'other' ? { other: got.other || '-' } : got.sep as Separator;
