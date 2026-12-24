@@ -45,6 +45,20 @@ describe('what others changed, in words', () => {
     expect(list(a).sort()).toEqual(['2d ▸ Compound (B): deleted', 'Benzyl alcohol ▸ Compound (B): added']);
   });
 
+  it('says a text that starts with a bracket, a JSON file and pictures for what they are', async () => {
+    const { a, b } = await apart(none, async (p) => { await p.folder.writeBytes(`${p.project.compound(C).folder}/notes.txt`, enc('[1] A note.')); });
+    expect(list(a)).toEqual(['2c ▸ Notes (B): - → [1] A note.']);
+    const r = reviewer(b), at = (rel: string): string => `${C}:${rel}@file`, hash = 'ab'.repeat(32);
+    for (const t of ['[1] A note.', '[see the ESI]', '["quoted"]', '[["a","b"]]', '[]']) expect(r.say(at('notes.txt'), t)).toEqual({ text: t, markup: true });
+    expect(r.say(at('compound.json'), '["{}","1"]')).toEqual({ text: 'The file with all that is in it', isNote: true });
+    expect(r.say(at('spectra/a.pdf'), JSON.stringify([['a.pdf', hash, 4]]))).toEqual({ text: 'a.pdf', files: [['a.pdf', hash, 4]] });
+  });
+
+  it('says a comment that one person resolved and another opened again as that', async () => {
+    const { a } = await two(), r = reviewer(a), key = ':chemweave-flags.json#/threads/x@resolved';
+    expect([r.say(key, '{"by": "B", "at": "2", "flag": {"comment": "Weigh again", "by": "A", "at": "1"}}'), r.say(key, null)]).toEqual([{ text: 'Resolved', isNote: true }, { text: 'Reopened', isNote: true }]);
+  });
+
   it('says a table’s rows, a text’s paragraphs, a setting and a comment', async () => {
     const { a } = await apart(none, async (p) => {
       await table((o) => o.rows.splice(3, 1))(p);

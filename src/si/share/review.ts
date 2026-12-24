@@ -79,6 +79,11 @@ export type ReviewCard = ConflictCard | UpdateCard | DoneCard;
 /** The last of a list that is so. */
 function last<T>(l: readonly T[], is: (x: T) => boolean): T | undefined { for (let i = l.length - 1; i >= 0; i--) if (is(l[i])) return l[i]; return undefined; }
 
+/** The list a file's value or text is, when it is one: a text can start with a bracket too. */
+function listIn(text: string): unknown[] | null { if (!text.startsWith('[')) return null; try { const v: unknown = JSON.parse(text); return Array.isArray(v) ? v : null; } catch { return null; } }
+/** A picture or another file of its own: its name, and what it is kept as. */
+const isBlob = (x: unknown): x is BlobValue[number] => Array.isArray(x) && x.length === 3 && typeof x[0] === 'string' && typeof x[1] === 'string' && /^[0-9a-f]{64}$/.test(x[1]) && typeof x[2] === 'number';
+
 /** What takes back these entries of one's own, the last one first. */
 export const undoSteps = (made: readonly string[]): ReviewStep[] => [...made].reverse().map((undo) => ({ undo }));
 
@@ -224,10 +229,16 @@ export class Reviewer {
   /** A register's (or a whole piece's) value, as `shownText` gives it. `beside`: two versions shown side by side, of which only what differs is said when they are of many parts. */
   say(key: string, text: string | null, isGone = 'Not there', beside: readonly (string | null)[] = []): Said {
     const r = regOf(key)!, note = (t: string): Said => ({ text: t, isNote: true });
+    if (r.type === 'resolved') return note(text && flagIn(text) ? 'Resolved' : 'Reopened');
     if (text === null) return note(isGone);
     if (r.type === 'in') { const p = placeOf(text.includes('|') ? text : `${text}|-`); return note(inTrash(p) ? 'Deleted' : p.up ? `In ${this.nameOf(p.up)}` : 'In the project'); }
-    if (r.type === 'para' || (r.type === 'file' && !text.startsWith('['))) return text.trim() ? { text, markup: true } : note('Empty');
-    if (r.type === 'file') { const l = JSON.parse(text) as BlobValue; return { text: l.map(([n]) => n).join(', '), files: l }; }
+    if (r.type === 'file') {
+      const l = listIn(text);
+      if (l?.length && l.every(isBlob)) return { text: l.map(([n]) => n).join(', '), files: l };
+      // (a file of settings or a table: its pieces, which are nothing to read)
+      if (l && /\.json$/i.test(r.file)) return note('The file with all that is in it');
+    }
+    if (r.type === 'para' || r.type === 'file') return text.trim() ? { text, markup: true } : note('Empty');
     if (r.type === 'pos') return note('In another place');
     let v: unknown;
     try { v = text.startsWith('{') && r.type === 'value' ? jsonValue(text).v : (JSON.parse(text) as unknown); } catch { return { text }; }
