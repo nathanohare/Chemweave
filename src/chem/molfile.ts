@@ -19,7 +19,7 @@ import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { ringsThroughBond } from './rings-through-bond';
 import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
-import { isLoneCompound, loneIon, readSpecies } from './species';
+import { isLoneCompound, loneIon, readSpecies, type Species } from './species';
 import { labelBridge, type LabelBridge } from './diatomic-bridge';
 import { bridgingPairs, pairsWanted, givenPairs, labelGivesPair, metalZ } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
@@ -502,6 +502,10 @@ function ligandsAsFiled(label: string, engine: MiniGraph): MiniGraph | null {
   return heavy(gp) === heavy(engine) ? gp : null;
 }
 
+/** T on its own as an atom's label, tritium, read as D is (in a text box a T alone is a temperature). */
+const loneTritium = (label: string): Species | null => (label.trim() !== 'T' ? null
+  : { body: 'T', written: 0, charge: 0, graph: { atoms: [{ z: 1, charge: 0, aromatic: false, dummy: false, iso: 3, hCount: 0 }], bonds: [] }, name: 'T radical', kind: 'radical' });
+
 /**
  * Whether a label is written to a file as a superatom group, so it comes back as the label: any
  * label of several atoms, and a one-atom label that is more than its atom's element with
@@ -930,9 +934,14 @@ function axisWedge(doc: Doc, a: Atom): number | undefined {
   if (a.label || bonds.length !== 3) return undefined;
   const wedge = bonds.find((b) => b.order === 1.5 && (stereoSense(b) === 'up' || stereoSense(b) === 'down') && stereoAnchor(doc, b) === a.id);
   const axis = wedge && bonds.find((b) => b.order === 1 && !stereoSense(b)), far = axis && (axis.a1 === a.id ? axis.a2 : axis.a1);
-  if (!far || doc.degree(far) !== 3 || ringsThroughBond(doc, axis.id).length) return undefined;
+  if (!far || ringsThroughBond(doc, axis.id).length) return undefined;
+  const end = doc.atoms.get(far)!;
   const others = (doc.adj.get(far) ?? []).filter((bid) => bid !== axis.id).map((bid) => doc.bonds.get(bid)!);
-  return others.some((b) => b.order === 1.5 || b.order === 2) && others.every((b) => ringsThroughBond(doc, b.id).length) ? wedge.id : undefined;
+  // (or a nitrogen with its pair in a double bond beside it, an N-arylpyrrole's, a lactam's or an anilide's: flat too, as flatN in axial.ts has it)
+  const flat = (at: number) => [6, 7].includes(doc.atoms.get(at)!.z) && (doc.adj.get(at) ?? []).some((bid) => { const o = doc.bonds.get(bid)!.order; return o === 2 || o === 1.5; });
+  const bonded = doc.degree(far), hydrogens = end.z !== 7 || bonded !== 2 ? 0 : end.label ? labelHydrogens(end.label, 7) ?? 0 : implicitHydrogens(7, doc.valenceSum(far), 0);
+  if (end.z === 7 && !end.charge && bonded + hydrogens === 3 && others.every((b) => b.order === 1) && others.some((b) => flat(b.a1 === far ? b.a2 : b.a1))) return wedge.id;
+  return bonded === 3 && others.some((b) => b.order === 1.5 || b.order === 2) && others.every((b) => ringsThroughBond(doc, b.id).length) ? wedge.id : undefined;
 }
 
 /**
@@ -1342,7 +1351,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // as a text box set to Chemical reads it, with no hydrogens the label doesn't show
     // (a label that keeps its own group from a file is written as that group, not as the label reads here)
     // (not a generic label, a lone Ar is the aryl group, not argon)
-    const lone = a.label && !isGenericLabel(a.label) && !a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, id) ? readSpecies(a.label, { fragments: true }) : null;
+    const lone = a.label && !isGenericLabel(a.label) && !a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, id) ? readSpecies(a.label, { fragments: true }) ?? loneTritium(a.label) : null;
     // (beside a metal ion, on an ionic or hydrogen bond, only an ion with its charge typed, SO42−, or a listed compound, NH4Cl)
     if (lone && !lone.expected && (lone.written || !doc.adj.get(id)?.length || isLoneCompound(a)) && !lone.graph.atoms.some((ga) => ga.dummy)) {
       attach.set(id, atoms.length);

@@ -46,7 +46,7 @@ import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
 import { readRibbons, ribbonContextMenu, applyRibbon, dropAnchorFor, mirrorPressed, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
 import { cmdSel, htmlText } from './ui/escape';
-import { QUICK_ACCESS_FROM, buttonFor, commandAt, commandOf, onDropArrow, setCommandTip, under } from './ui/command-button';
+import { QUICK_ACCESS_FROM, buttonFor, buttonsFor, commandAt, commandOf, onDropArrow, setCommandTip, under } from './ui/command-button';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
 import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type PageSetup, type PageWalls, takesAction } from './model';
@@ -60,6 +60,7 @@ import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
+import { withoutLeftOut } from './io/extract-drawing';
 import { svgDataUrl } from './io/xml';
 import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
@@ -5039,9 +5040,14 @@ const liveHost: LiveHost = {
 };
 const liveLink = new LiveLink(liveHost);
 
+/** The Assistant's buttons, copies in groups of your own included, show only once an AI model is linked. */
+function showAssistantButtons(): void {
+  for (const b of document.querySelectorAll<HTMLElement>(buttonsFor('assistant'))) b.hidden = aiPrefs.provider === 'none';
+}
+
 /** Edit > Assistant is only there once an AI model is linked. */
 function showAssistantMenu(): void {
-  for (const b of document.querySelectorAll<HTMLElement>('[data-cmd="assistant"]')) b.hidden = aiPrefs.provider === 'none';
+  showAssistantButtons();
   if (aiPrefs.provider === 'none') assistantBar.now()?.close();
   showInk();
 }
@@ -5795,6 +5801,9 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   return { atoms, species: placeSpecies(doc, caps, editor.measure()) };
 }
 
+/** The drawing those atoms are written from: without the bonds Shift+clicked out of the selection, as Copy leaves them (all are written with nothing selected, or one atom or bond standing for its structure). */
+const chemistryFrom = (): Doc => (editor.sel.atoms.size && !loneAtomStructure() ? withoutLeftOut(doc, editor.copyTargets(editor.copySelection())) : doc);
+
 /** Each text box read as chemistry, and whether it has a problem (for the marks on screen). */
 let chemMarkKey = '';
 function chemMark(c: Caption): 'chem' | 'warn' | null {
@@ -6396,12 +6405,13 @@ async function copySmiles(): Promise<void> {
   if (!selectionHoldsStructure()) { flash(SELECT_STRUCTURE_TO_COPY); return; }
   if (!chem.ready) { flash(engineDownText('')); return; }
   const { atoms, species } = chemistryInSelection();
+  const from = chemistryFrom();
   // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept, numbered
   // repeat groups drawn out)
-  const { molblock, repeatLeft } = smilesMolfile(doc, atoms, species);
+  const { molblock, repeatLeft } = smilesMolfile(from, atoms, species);
   if (repeatLeft) { flash(REPEAT_LEFT_SMILES, 8000); return; }
   const here = sameDrawing('The SMILES', 'copied');
-  const smiles = await smilesForCopy(molblock, polymerForm(doc, [...atoms], species, undefined, undefined, { mapped: true }), {
+  const smiles = await smilesForCopy(molblock, polymerForm(from, [...atoms], species, undefined, undefined, { mapped: true }), {
     problem: () => {
       const ids = new Set(atoms);
       const bad = checks.list().find((w) => w.kind === 'atom' && ids.has(w.id) && !onlyPlace(w.text));
@@ -6476,7 +6486,7 @@ function copyMolfile(): Promise<void> {
   // no structure: nothing copied, and it says why rather than copying an empty molfile (review F316)
   if (!atoms.length && !species.length) { flash(NOTHING_TO_COPY); return Promise.resolve(); }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
-  const ex = molfileToSave(doc, atoms, '', { species });
+  const ex = molfileToSave(chemistryFrom(), atoms, '', { species });
   return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
 }
 
@@ -10241,7 +10251,7 @@ window.addEventListener('pointerup', (e) => {
 /** Whether the slide's References box may not open its tick list now: not in Normal view of a slide's drawing, text being typed, or something selected. */
 function refsPopupBlocked(s: { canvas?: unknown; refList?: unknown }): boolean {
   if (ws.active.mode !== 'slides' || masterViewNow() || slideViewNow() !== 'normal' || s.canvas || s.refList) return true;
-  if (editor.tool.kind !== 'select' || editor.typingCaption) return true;
+  if (editor.tool.kind !== 'select' || editor.typingCaption || editor.typingLabel) return true;
   const sel = editor.sel;
   return sel.atoms.size + sel.bonds.size + sel.captions.size + sel.arrows.size + sel.shapes.size > 0;
 }
@@ -11549,7 +11559,7 @@ async function exportMolfile(): Promise<void> {
   const { atoms: ids, species } = chemistryInSelection();
   if (!ids.length && !species.length) { flash('There is no structure to export.'); return; }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
-  const ex = molfileToSave(doc, ids, '', { species });
+  const ex = molfileToSave(chemistryFrom(), ids, '', { species });
   const { molblock } = ex;
   await saveCopy(withExtension(focusTab().name, MOL.extension), MOL, async (target) => {
     try {
@@ -17046,9 +17056,11 @@ splitInsert.addEventListener('click', async () => {
   if (isEmpty(part)) { flash('Draw something first.'); return; }
   if (ws.active !== pair.target) showTab(pair.target);
   if (pair.target.mode === 'document') {
+    fitPasted(part, docStyle());
     setSplitSide(false);
     await docMode?.insertChecked(part.contents());
   } else if (pair.target.mode === 'sheet') {
+    fitPasted(part, sheetStyle());
     setSplitSide(false);
     await sheetMode?.insertChecked(part.contents());
   } else {
@@ -22575,6 +22587,7 @@ function applyRibbons(): void {
   // (a command that can't run says why, as on the Quick Access Toolbar)
   const run = (cmd: string) => { finishTyping(); runOrSay(cmd, { why: (c) => whyCannotRun(c), run: command, label: menuLabel, flash: (m) => flash(m) }); };
   for (const info of ribbonsNow()) applyRibbon(info, ribbonPrefs[info.id], { run });
+  showAssistantButtons();
   fitRibbons();
 }
 
@@ -23081,7 +23094,7 @@ function pagesInUse(p: PageSetup): Set<string> {
   for (const o of paintedObjects(doc)) boxes.push(o.box);
   const set = usedPages(p, boxes);
   // a new, empty drawing shows its first page white, ready to draw on, not greyed as unused
-  if (!set.size) set.add(pageKey(0, 0));
+  if (!boxes.length) set.add(pageKey(0, 0));
   usedCache = { doc, version: doc.stamp, w: p.w, h: p.h, set };
   return usedCache.set;
 }

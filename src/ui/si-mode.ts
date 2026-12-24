@@ -67,6 +67,7 @@ import { fillListPickers } from './list-pickers';
 import { stepSize } from '../text/format';
 import type { DocView } from './doc-view';
 import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
+import { scriptText, spectrumRuns } from '../si/format';
 import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { ChangedOutsideError, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
@@ -1943,7 +1944,7 @@ export class SiMode {
   /** A Font group command on the Live Preview's selection (si-preview.ts format). */
   private async formatPreview(pv: SiPreview, cmd: string, value?: string): Promise<void> {
     // (Undo names the command)
-    const names: Record<string, string> = { bold: 'Bold', italic: 'Italic', underline: 'Underline', strike: 'Strikethrough', subscript: 'Subscript', superscript: 'Superscript', clear: 'Clear All Formatting', font: 'Font', size: 'Font Size', grow: 'Grow Font', shrink: 'Shrink Font', color: 'Font Color', 'small-caps': 'Small Caps', highlight: 'Highlight' };
+    const names: Record<string, string> = { bold: 'Bold', italic: 'Italic', underline: 'Underline', strike: 'Strikethrough', subscript: 'Subscript', superscript: 'Superscript', clear: 'Clear All Formatting', font: 'Font', size: 'Font Size', grow: 'Increase Font Size', shrink: 'Decrease Font Size', color: 'Font Color', 'small-caps': 'Small Caps', highlight: 'Highlight' };
     const TOGGLES = { bold: 'bold', italic: 'italic', underline: 'underline', strike: 'strike', subscript: 'sub', superscript: 'sup', 'small-caps': 'smallCaps' } as const;
     if (Object.hasOwn(TOGGLES, cmd)) { await pv.toggleLook(TOGGLES[cmd as keyof typeof TOGGLES], names[cmd]); pv.input.focus(); return; }
     if (!(await pv.ready())) return;
@@ -1957,7 +1958,7 @@ export class SiMode {
         const parts = pv.selectionSizes();
         if (parts.length > 1) {
           // text of several sizes: each stretch steps from its own size, all in one Undo step
-          await pv.formatEach(parts.map((p) => ({ start: p.start, end: p.end, look: { size: stepSize(p.size ?? base, by) } })), cmd === 'grow' ? 'Grow Font' : 'Shrink Font');
+          await pv.formatEach(parts.map((p) => ({ start: p.start, end: p.end, look: { size: stepSize(p.size ?? base, by) } })), cmd === 'grow' ? 'Increase Font Size' : 'Decrease Font Size');
         } else look = { size: stepSize(pv.selectionValue('size') ?? base, by) };
         break;
       }
@@ -4292,7 +4293,7 @@ export class SiMode {
           const inp = el('input');
           inp.value = now;
           const auto = part.key === 'struct_caption' ? captionText(c, { ...it, struct_caption: '' }) : part.key === 'title' && def.key === 'spectra' ? headerParts(c, { ...it, title: '' }, this.idOf(c), 1).join('') : '';
-          inp.placeholder = auto ? `auto: ${auto}` : part.label?.includes('automatic') ? 'automatic' : part.placeholder ?? '';
+          inp.placeholder = auto ? `auto: ${scriptText(spectrumRuns([auto], true, p.settings.format_text !== false))}` : part.label?.includes('automatic') ? 'automatic' : part.placeholder ?? '';
           input = inp;
           cell.classList.add('si-att-wide');
         }

@@ -272,6 +272,8 @@ function ownObjects(doc: Doc, src: Doc, ids: Record<RefKind, Map<number, number>
   const lists = [[doc.atoms, new Set(ids.a.values())], [doc.captions, new Set(ids.c.values())], [doc.arrows, new Set(ids.r.values())], [doc.shapes, new Set(ids.s.values())]] as const;
   const pasted = new Set<number>(), here = new Set<number>();
   for (const [list, news] of lists) for (const x of list.values()) if (x.ole) (news.has(x.id) ? pasted : here).add(x.ole.id);
+  // (and an object deleted here, whose records stay in case of Undo: a pasted one with its number would take them on)
+  for (const k of doc.kept) if (k.ole !== undefined && !Object.keys(k.refs).length) here.add(k.ole);
   // (past any number a file's objects get, so not another slide's object either)
   let next = Math.max(1_000_000, maxOf(here), maxOf(pasted));
   for (const id of pasted) if (here.has(id) && bareOf(doc, id) !== bareOf(src, id)) out.set(id, ++next);

@@ -4,7 +4,7 @@
 // shows (the mass and volume of 0.5 mmol, say).
 
 import { oneSpace } from '../text/space-runs';
-import { SAME_IN_BRACKETS, SLASH_REMARK, STARTS_VALUE, WITH_DENIED, deniedAt, anotherSubstance, changeAt, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, plainDegrees, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, gasAlone, gasInUnit, type Change } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherSubstance, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, plainDegrees, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, gasAlone, gasInUnit, type Change } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -64,6 +64,8 @@ export function unitAfterNumber(rest: string): 'g/mL' | 'kg/m3' | 'other' | null
 }
 // The name before a relative density.
 const RELATIVE_DENSITY = /relative density|specific gravity/i;
+/** One with no such name, said by what it is compared with: "(H₂O, 4 °C = 1): 1.2", "Density (water = 1): 0.98". */
+const AGAINST_WATER = /^\s*(?:(?:liquid )?density ?:? ?)?(?=\( ?(?:water|h[2₂]o)\b[^()]{0,40}= ?1(?:\.0{1,3})?(?: at [^()]{1,12})?\))/i;
 // (a decimal comma, "1,25", is not read; a comma after a number with a decimal point is a separator only when a
 // temperature follows it, "1.25,20 °C": "1.5,3.0" and "0.9,5" are no density; outside review of PR #1250)
 const PLAIN_NUMBER = /^(?:\d+\.\d+(?!\d|\.\d)(?:(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))|(?!,\d))|\d+(?!\d|[.,]\d))/;
@@ -177,7 +179,7 @@ function valueAfter(t: string, from: number, first = /^[^:\d([]*:?\s*/): { at: n
  * 15); null where only a temperature follows its name ("3.654 at 21.7 °C, relative density to water at 4 °C").
  */
 function relativeDensity(t: string): { index: number; 0: string; 1: string; 2: string } | null {
-  const name = RELATIVE_DENSITY.exec(t);
+  const name = RELATIVE_DENSITY.exec(t) ?? AGAINST_WATER.exec(t);
   if (!name) return null;
   const from = name.index + name[0].length, m = valueAfter(t, from);
   // (a gas's, "Specific gravity of gas at 20 °C: 1.5")
@@ -218,7 +220,7 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
   let other: { c: number; how: Change } | null = null;
   for (const raw of texts) {
     const t = joinedMinus(plainDegrees(withLeadingZero(oneSpace(raw))));
-    let last = 0, denied = false;
+    let last = 0, denied = false, kept = 0;
     for (const [k, m] of temperatures(t).entries()) {
       const end = m.index + m[0].length, at = end - m[0].length + m[0].indexOf(m[1]);
       // (its clause so far, back to the last temperature: never more than 200 characters)
@@ -227,11 +229,14 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
       denied = deniedAt(before) || (denied && WITH_DENIED.test(since));
       last = end;
       if (denied) continue;
+      // (one it changes at, after those it is said to be stable to, is as good as the first)
+      const first = !k || (!kept && !!changeAt(before, ''));
+      kept++;
       // (after the first one, a temperature is a melting point only where the text says so or a clause starts with it,
       // so that the 20 °C of "Decomposes at 200 °C; density 1.2 at 20 °C" is none)
       // (nor the melting point of what it turns into, "to the oxide, which melts at 2000 °C")
-      if (k && /\bwhich melts/i.test(before)) continue;
-      if (k && !/melt|\bm\.? ?p\b|fusion/i.test(before) && !(cut >= 0 && STARTS_VALUE.test(before))) continue;
+      if (!first && /\bwhich melts/i.test(before)) continue;
+      if (!first && !/melt|\bm\.? ?p\b|fusion/i.test(before) && !(cut >= 0 && startsValue(before, t.slice(end, end + 80)))) continue;
       const change = changeAt(before, t.slice(end, end + 80)), c = celsiusOf(m);
       // (nor is "100 °C (sublimes)" taken before one another source gives)
       if (!change?.only && change?.how !== 'sublimes') return change ? { c, how: change.how } : { c };
