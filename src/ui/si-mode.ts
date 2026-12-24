@@ -8244,7 +8244,7 @@ export class SiMode {
       const got = addStructures(d, ins, p.key);
       added = got.added.length;
       known = got.known.length;
-      return noteMentions(got.lib, p.key, ins.map((x) => ({ smiles: x.smiles, ...(x.label ? { label: x.label } : {}) })));
+      return noteMentions(got.lib, p.key, ins.map((x) => ({ smiles: x.smiles, molfile: x.molfile, ...(x.label ? { label: x.label } : {}) })));
     });
     const { notSavedYet } = await import('./message-wait');
     const unsaved = notSavedYet(lib.unsavedWhy?.() ?? '');

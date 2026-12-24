@@ -1253,11 +1253,16 @@ function massKinds(row: string[], under: string[][], comma: boolean): (string | 
  */
 function twoRowHeader(rows: string[][], r: number, comma: boolean): string[] | null {
   const top = rows[r], low = rows[r + 1];
-  if (!low || [...top, ...low].some((c) => cellNumber(c, comma) !== null) || top.filter((c) => c.trim()).length > low.filter((c) => c.trim()).length) return null;
+  if (!low || [...top, ...low].some((c) => cellNumber(c, comma) !== null)) return null;
+  // (a title over the table is no row of groups; Compound or Intensity, named only above, leaves its cell below empty)
+  if (top.filter((c, k) => c.trim() && low[k]?.trim()).length < 1 || low.filter((c) => c.trim()).length < 2) return null;
   const under = rows.slice(r + 2, r + 202);
   const both = (row: string[]): boolean => { const kinds = massKinds(row, under, comma); return kinds.includes('calc') && kinds.includes('meas') && kinds.every((k, c) => !k || columnNumbers(under, c, comma) === 'exact'); };
   if (both(top)) return null;
   // ("m/z" over "calcd" and "found")
+  // (Intensity named only above keeps its name)
+  const filled = low.map((c, k) => (c.trim() ? c : top[k] ?? ''));
+  if (both(filled)) return filled;
   if (both(low)) return low;
   let group = '';
   const joined = low.map((c, k) => { if (top[k]?.trim()) group = top[k].trim(); return `${group} ${c.trim()}`.trim(); });

@@ -494,6 +494,19 @@ function verticalAxis(lines: Line[]): Set<Line> {
   return out;
 }
 
+/**
+ * Whether the only compound a page still names once an axis's numbers are left out may be one more of the same series:
+ * compounds' labels 1, 2 and 3 as far apart as an axis's numbers, and the 4 beside them. The page then names none.
+ * More than four numbers are an axis (a 2D spectrum's 1 to 8 ppm), and the label beside them names the spectrum.
+ */
+function inSeries(cid: string, ticks: Set<Line>, ids: string[]): boolean {
+  const values = [...new Set([...ticks].map(linePlain))];
+  if (!/^\d+$/.test(cid) || !values.length || values.length > 4 || !values.every((v) => ids.includes(v))) return false;
+  const all = values.map(Number).sort((a, b) => a - b);
+  const step = Math.min(...all.slice(1).map((v, i) => v - all[i]));
+  return !all.includes(Number(cid)) && all.some((v) => Math.abs(v - Number(cid)) === step);
+}
+
 interface PageLines { lines: Line[]; height: number }
 
 /**
@@ -546,6 +559,9 @@ export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[
     // (nor is a number of a vertical axis a compound's)
     const ticks = verticalAxis(lines);
     const pageIds = new Set(lines.filter((L) => !numbers.has(L) && !ticks.has(L)).map((L) => idOfLine(L, ids)).filter(Boolean));
+    // ("Compound 4" or "4 in CDCl3" is a label for certain, a bare 4 may be one of the row)
+    const [only] = pageIds;
+    if (pageIds.size === 1 && inSeries(only, ticks, ids) && lines.every((L) => numbers.has(L) || ticks.has(L) || idOfLine(L, ids) !== only || linePlain(L) === only)) pageIds.clear();
     const left = spans.length ? Math.min(...spans.map((s) => s.x0)) : 36;
     const right = spans.length ? Math.max(...spans.map((s) => s.x1)) : 576;
     // (page numbers and footers, not the spectrum's own axis, which on a full-page spectrum is as low)
