@@ -299,7 +299,11 @@ let spacesCut = 0;
 
 function paraText(el: Element, left: { n: number }): string {
   let s = '';
-  for (let n = el.firstChild; n; n = n.nextSibling) {
+  // (walked without calling itself: spans can be thousands deep. `open`: the elements the walk is inside of)
+  const open: Node[] = [];
+  let n: Node | null = el.firstChild;
+  while (n || open.length) {
+    if (!n) { n = open.pop()!.nextSibling; continue; }
     if (n.nodeType === 3 || n.nodeType === 4) { const t = n.nodeValue ?? ''; s += t; left.n = Math.max(0, left.n - t.length); }
     else if (n.nodeType === 1) {
       const e = n as Element;
@@ -316,8 +320,9 @@ function paraText(el: Element, left: { n: number }): string {
       else if (e.localName === 'tab') s += '\t';
       else if (e.localName === 'line-break') s += '\n';
       // (nor a phonetic guide's small text, over the text read)
-      else if (e.localName !== 'annotation' && e.localName !== 'ruby-text') s += paraText(e, left);
+      else if (e.localName !== 'annotation' && e.localName !== 'ruby-text') { open.push(e); n = e.firstChild; continue; }
     }
+    n = n.nextSibling;
   }
   return s;
 }

@@ -16,7 +16,8 @@ import { shownNotes } from '../src/io/xlsx-notes';
 import { restoreSheet, STILL } from '../src/io/xlsx-relocate';
 import type { Chart } from '../src/sheet/chart';
 import { newChartBox } from '../src/sheet/chart-box';
-import { makeStructure, Workbook, type Sheet } from '../src/sheet/workbook';
+import { DEFAULT_COL_W, DEFAULT_ROW_H } from '../src/sheet/layout';
+import { makeStructure, Sheet, Workbook } from '../src/sheet/workbook';
 
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const zip = (f: Record<string, string>) => zipSync(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, strToU8(v)])));
@@ -104,6 +105,30 @@ describe('an Excel file', () => {
     expect([{ marker: 'constructor' }, { dash: 'x"/>' }, { scheme: '</a:solidFill><x/>' }].map(with1)).toEqual([false, false, false]);
   });
 
+  it('opens with many charts that end at the last row, each as tall as its rows', async () => {
+    const XDR = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing', C = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+    const at = (row: number, to: number) => `<xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${to}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${row + 2}" name="Chart ${row}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><a:graphic><a:graphicData uri="${C}"><c:chart r:id="c"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`;
+    const bytes = excel('<cols><col min="2" max="2" width="20" customWidth="1"/></cols><sheetData><row r="5" ht="60" customHeight="1"/><row r="6" hidden="1"/></sheetData><drawing r:id="d"/>', {
+      'xl/drawings/d.xml': `<xdr:wsDr xmlns:xdr="${XDR}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${R}" xmlns:c="${C}">${at(0, 10)}${Array.from({ length: 800 }, (_, i) => at(i + 1, 1048575)).join('')}</xdr:wsDr>`,
+      'xl/drawings/_rels/d.xml.rels': rels(`<Relationship Id="c" Type="${R}/chart" Target="../charts/c.xml"/>`),
+      'xl/charts/c.xml': `<c:chartSpace xmlns:c="${C}"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:val><c:numRef><c:f>Data!$A$1:$A$3</c:f></c:numRef></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>`,
+    }, `<Relationship Id="d" Type="${R}/drawing" Target="../drawings/d.xml"/>`);
+    let sheet!: Sheet;
+    expect(await took(async () => { sheet = (await readXlsx(bytes)).book.sheet; })).toBeLessThan(4000);
+    expect(sheet.charts).toHaveLength(801);
+    // (its size: ten rows, one 60 pt tall (80 px) and one hidden, and two columns)
+    const rows = (n: number) => n * DEFAULT_ROW_H + 80;
+    expect([sheet.charts[0], sheet.charts[1]].map((c) => [Math.round(c.w - DEFAULT_COL_W), Math.round(c.h)])).toEqual([[sheet.colWidths.get(1), rows(8)], [sheet.colWidths.get(1), rows(1048572)]]);
+  }, 60_000);
+
+  it('opens with an embedded object whose place is never finished', async () => {
+    const part = '<from/><col>1</col><row>1</row>';
+    const bytes = excel(`<sheetData/><oleObjects><oleObject progId="Word.Document.12" shapeId="1025" r:id="o"><objectPr><anchor>${part.repeat(260)}</anchor></objectPr></oleObject></oleObjects>`, { 'xl/embeddings/o.docx': 'made up' }, `<Relationship Id="o" Type="${R}/package" Target="../embeddings/o.docx"/>`);
+    let sheet!: Sheet;
+    expect(await took(async () => { sheet = (await readXlsx(bytes)).book.sheet; })).toBeLessThan(3000);
+    expect(sheet.ole!.map((x) => [x.progId, x.at])).toEqual([['Word.Document.12', undefined]]);
+  }, 60_000);
+
   it('opens with sparklines and custom views on cells past the sheet, and is saved again', async () => {
     const X = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main', far = 'Z'.repeat(230);
     const { book } = await readXlsx(excel(`<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><customSheetViews><customSheetView guid="{00000000-0000-0000-0000-000000000001}"><selection activeCell="${far}1"/></customSheetView></customSheetViews>` +
@@ -161,9 +186,11 @@ describe('an OpenDocument spreadsheet', () => {
   }));
   const num = (v: number, more = '') => `<table:table-cell office:value-type="float" office:value="${v}" ${more}/>`;
 
-  it('with a value past the last column still has the rows after it', () => {
-    const { book } = open(`<table:table-row table:number-rows-repeated="3"><table:table-cell table:number-columns-repeated="16384"/>${num(9)}</table:table-row><table:table-row table:number-rows-repeated="4">${num(5)}</table:table-row>`);
-    expect([0, 3, 4, 5, 6, 7].map((r) => book.sheet.value(r, 0))).toEqual([null, 5, 5, 5, 5, null]);
+  it('with a tall row whose only value is past the last column keeps no height for each of its copies', () => {
+    const style = '<style:style style:name="tall" style:family="table-row"><style:table-row-properties style:row-height="2cm"/></style:style>';
+    const { book } = open(`<table:table-row table:style-name="tall" table:number-rows-repeated="50000"><table:table-cell table:number-columns-repeated="16384"/>${num(9)}</table:table-row><table:table-row>${num(5)}</table:table-row>`, style);
+    expect(book.sheet.rowHeights.size).toBeLessThanOrEqual(1000);
+    expect(book.sheet.value(50000, 0)).toBe(5);
   });
 
   it('opens with empty text across columns whose looks say nothing', async () => {
@@ -171,7 +198,27 @@ describe('an OpenDocument spreadsheet', () => {
     const empty = '<table:table-row><table:table-cell table:number-columns-repeated="16384" office:value-type="string"><text:p/></table:table-cell></table:table-row>';
     const plain = (n: string) => `<style:style style:name="${n}" style:family="table-cell"/>`;
     let book: Workbook | undefined;
-    expect(await took(() => { ({ book } = open(columns + empty.repeat(400) + `<table:table-row>${num(5)}</table:table-row>`, plain('a') + plain('b'))); })).toBeLessThan(1500);
-    expect(book!.sheet.value(400, 0)).toBe(5);
+    expect(await took(() => { ({ book } = open(columns + empty.repeat(3000) + `<table:table-row>${num(5)}</table:table-row>`, plain('a') + plain('b'))); })).toBeLessThan(3000);
+    expect(book!.sheet.value(3000, 0)).toBe(5);
+  }, 60_000);
+
+  it('opens with rows, or a cell\u2019s text, inside thousands of groups', () => {
+    const deep = (name: string, inside: string) => `<${name}>`.repeat(4900) + inside + `</${name}>`.repeat(4900);
+    expect(open(deep('table:table-row-group', `<table:table-row>${num(5)}</table:table-row>`)).book.sheet.value(0, 0)).toBe(5);
+    expect(open(deep('table:table-column-group', '<table:table-column/>') + `<table:table-row>${num(5)}</table:table-row>`).book.sheet.value(0, 0)).toBe(5);
+    const { book } = open(`<table:table-row><table:table-cell office:value-type="string"><text:p>a${deep('text:span', 'b<text:tab/>c')}d</text:p></table:table-cell></table:table-row>`);
+    expect(book.sheet.value(0, 0)).toBe('ab\tcd');
+  }, 60_000);
+
+  it('reads no more cells for many filters than for one', () => {
+    const tests = [0, 1, 2, 3].map((k) => `<table:filter-condition table:field-number="${k}" table:value="z" table:operator="="/>`).join('');
+    const filters = Array.from({ length: 30 }, (_, i) => `<table:database-range table:name="f${i}" table:target-range-address="S.A1:S.D60001"><table:filter><table:filter-and>${tests}</table:filter-and></table:filter></table:database-range>`).join('');
+    const rows = `<table:table-row>${num(1).repeat(4)}</table:table-row><table:table-row table:number-rows-repeated="59999">${num(1).repeat(4)}</table:table-row><table:table-row table:visibility="filter">${num(1).repeat(4)}</table:table-row>`;
+    const was = Sheet.prototype.shownText;
+    let looked = 0;
+    Sheet.prototype.shownText = () => { looked++; return ''; };
+    try { open(`${rows}</table:table><table:database-ranges>${filters}</table:database-ranges><table:table table:name="T">`); } finally { Sheet.prototype.shownText = was; }
+    expect(looked).toBeGreaterThan(200_000);
+    expect(looked).toBeLessThanOrEqual(8_000_000); // (each cell read twice: for the values shown, then to see that the same rows hide)
   }, 60_000);
 });
