@@ -1453,7 +1453,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     let laid: { x: number; y: number }[] | null = null;
     const marked = !opts.stereo && hasStereoMarks(g);
     if (marked) stereoLabels.push({ base, g });
-    if (files || marked) {
+    // (and where it is between two atoms, so that a wedge from it says the same to the engine as in a file, however the drawing is turned)
+    if (files || marked || bridgeEnd.has(id)) {
       const near = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => inSet.has(n)).map((n) => stand?.moves.get(n) ?? doc.atoms.get(n)!);
       const mx = near.reduce((t, p) => t + (p.x - first.x) / L, 0) / (near.length || 1), my = near.reduce((t, p) => t - (p.y - first.y) / L, 0) / (near.length || 1);
       const len = Math.hypot(x - mx, y - my);
@@ -2002,7 +2003,7 @@ function multipleGroups(groups: RepeatToWrite[], map: number[], sgroups: MSgroup
  * Where the atoms of a group with a bond at each end (labelBridge) go, along the line from one neighbor to the other and
  * across it, in bond lengths: the chain from its first atom to atom `end` within the label's half bond, its other atoms beside it.
  */
-function alongLink(g: MiniGraph, end: number): [number, number][] {
+export function alongLink(g: MiniGraph, end: number): [number, number][] {
   const from = new Map<number, number>([[0, -1]]), queue = [0];
   for (const k of queue) for (const b of g.bonds) if (b.a === k || b.b === k) { const o = b.a === k ? b.b : b.a; if (!from.has(o)) { from.set(o, k); queue.push(o); } }
   const path: number[] = [];

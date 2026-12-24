@@ -1,7 +1,7 @@
 // Expand Label for a label with a bond at each end, (CH2)2, CONH or OCH2: drawn out as the chain it stands for, one bond at
 // its first atom and the other at its last, with the smaller side of the structure moved along to make room.
 
-import type { Atom, Bond, Doc } from '../model';
+import { isWedge, turnedOverWedge, type Atom, type Bond, type Doc } from '../model';
 import { add, angleOf, dist, mul, norm, sub, type Vec } from '../geom';
 import { bondLength, sideOf, sproutDir } from './chemgeom';
 import { labelBridge, type LabelBridge } from './diatomic-bridge';
@@ -9,6 +9,7 @@ import { diatomicOrder } from './labels';
 import { moveRigid } from './join';
 import { hasImplicitH } from './elements';
 import { tookPlace } from './expand';
+import { alongLink } from './molfile';
 import { keepChairs } from './ring-views';
 import { bracketedCopy, followBrackets } from './bracket-refit';
 
@@ -45,7 +46,7 @@ export const expandsBetween = (doc: Doc, a: Atom | undefined): boolean => planOf
 export function expandBetween(doc: Doc, id: number): number[] {
   const a = doc.atoms.get(id), plan = planOf(doc, a);
   if (!a || !plan) return [];
-  const { link: { graph }, here, far, bond, side } = plan, L = bondLength(doc, a);
+  const { link, link: { graph }, here, far, bond, side } = plan, L = bondLength(doc, a);
   const near = bond.a1 === id ? bond.a2 : bond.a1, was = { ...doc.atoms.get(near)! }, length = dist(was, a);
   const brackets = bracketedCopy(doc, doc.fragmentOf(id));
   const extra = a.s && a.s !== 1 ? { s: a.s } : {}, look = { ...extra, ...(a.color ? { color: a.color } : {}) };
@@ -58,8 +59,8 @@ export function expandBetween(doc: Doc, id: number): number[] {
   doc.updateAtom(id, { z: graph.atoms[here].z, label: null });
   const ids: number[] = [];
   ids[here] = id;
-  const grow = (from: number, to: number, order: number) => {
-    const at = doc.atoms.get(ids[from])!, p = add(at, mul(sproutDir(doc, at.id, order), L));
+  const grow = (from: number, to: number, order: number, turn = (dir: Vec) => dir) => {
+    const at = doc.atoms.get(ids[from])!, p = add(at, mul(turn(sproutDir(doc, at.id, order)), L));
     ids[to] = doc.addAtom(p.x, p.y, graph.atoms[to].z, look).id;
     doc.addBond(at.id, ids[to], order, 'solid', extra);
   };
@@ -70,10 +71,18 @@ export function expandBetween(doc: Doc, id: number): number[] {
   for (let i = 0; i < queue.length; i++) for (const { to } of next[queue[i]]) if (!back.has(to)) { back.set(to, queue[i]); queue.push(to); }
   const chain: number[] = [];
   for (let k: number | undefined = far; k !== undefined && k !== here && k >= 0; k = back.get(k)) chain.unshift(k);
+  // (with a wedge from the label on an atom that has one more group, CH(OH)CH2, the chain turns the way that leaves the group on the
+  // side the saved file has it, so the wedge says the same as before: R stays R)
+  const kept = doc.bonds.get(doc.adj.get(id)![0])!, start = doc.atoms.get(kept.a1 === id ? kept.a2 : kept.a1)!;
+  const wedged = (b: Bond) => b.a1 === id && isWedge(b.display);
+  const turned = (k: number, b: Bond, along: Vec) => (dir: Vec): Vec => {
+    const u = norm(along), other = mirrored(dir, u);
+    return !wedged(b) || next[k].length !== 2 || (u.x * dir.y - u.y * dir.x) * (here === 0 ? 1 : -1) > 0 ? dir : other;
+  };
   let from = here;
-  for (const to of chain) { grow(from, to, next[from].find((x) => x.to === to)!.order); from = to; }
+  for (const to of chain) { grow(from, to, next[from].find((x) => x.to === to)!.order, from === here ? turned(here, kept, sub(a, start)) : undefined); from = to; }
   // then the side of the structure past it, turned to carry on from its last atom
-  const end = doc.atoms.get(ids[far])!, dir = clearDir(doc, end, sproutDir(doc, end.id, bond.order), side, was, a, length);
+  const end = doc.atoms.get(ids[far])!, dir = turned(far, bond, sub(end, doc.neighbors(end.id)[0]))(clearDir(doc, end, sproutDir(doc, end.id, bond.order), side, was, a, length));
   keepChairs(doc, side, () => moveRigid(doc, side, was, turnTo(dir, was, a), sub(add(end, mul(dir, length)), was)));
   const { id: _id, a1: _a1, a2: _a2, ...rest } = structuredClone(bond);
   // (the character of the label it met is gone with the label)
@@ -83,11 +92,32 @@ export function expandBetween(doc: Doc, id: number): number[] {
     if (ids[to] === undefined) grow(k, to, order);
     else if (k < to && !doc.bondBetween(ids[k], ids[to])) doc.addBond(ids[k], ids[to], order, 'solid', extra);
   }
+  for (const [k, b] of [[here, kept], [far, bond]] as const) if (wedged(b)) keepWedge(doc, link, ids, k, doc.bondBetween(ids[k], b.a2)!);
   tookPlace(doc, a, ids);
   if (brackets) drawIn(doc, brackets, a, ids, bond);
   followBrackets(doc, brackets);
   return ids;
 }
+
+/**
+ * A wedge that went from the label, now from its atom `k`: swapped for the other kind where the atoms drawn out lie round that atom
+ * the other way than in a saved file (alongLink), as they may with two more groups on it, CMe(OH)CH2, so it says the same as before.
+ */
+function keepWedge(doc: Doc, link: LabelBridge, ids: readonly number[], k: number, wedge: Bond): void {
+  const other = turnedOverWedge(wedge.display), at = doc.atoms.get(ids[k])!, laid = alongLink(link.graph, link.at!);
+  const inside = link.graph.bonds.flatMap((b) => (b.a === k ? [b.b] : b.b === k ? [b.a] : []));
+  if (other === wedge.display || inside.length < 2) return;
+  // (angles counterclockwise as the page shows them, whose y runs down)
+  const seen = (q: Vec) => Math.atan2(at.y - q.y, q.x - at.x);
+  const drawn = inside.map((j) => seen(doc.atoms.get(ids[j])!)), saved = inside.map((j) => Math.atan2(laid[j][1] - laid[k][1], laid[j][0] - laid[k][0]));
+  // (with three bonds the wedge's own place counts; with four it is the three others seen past it that do)
+  if (inside.length === 2) { drawn.push(seen(doc.atoms.get(wedge.a2)!)); saved.push(k === 0 ? Math.PI : 0); }
+  const round = ([p, q, r]: number[]) => { const turn = (x: number) => (((x - p) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI); return turn(q) < turn(r); };
+  if (round(drawn) !== round(saved)) doc.updateBond(wedge.id, { display: other });
+}
+
+/** `dir` on the other side of the line along `u`. */
+const mirrored = (dir: Vec, u: Vec): Vec => { const t = 2 * (dir.x * u.x + dir.y * u.y); return { x: t * u.x - dir.x, y: t * u.y - dir.y }; };
 
 /**
  * The atoms a label became, put in the copy of the drawing before (bracketedCopy) all but where the label was: a repeat
@@ -109,7 +139,7 @@ const turnTo = (dir: Vec, was: Vec, a: Vec): number => angleOf(mul(dir, -1)) - a
 function clearDir(doc: Doc, end: Atom, dir: Vec, side: ReadonlySet<number>, was: Vec, a: Vec, length: number): Vec {
   const before = doc.neighbors(end.id)[0];
   if (!before) return dir;
-  const u = norm(sub(end, before)), t = 2 * (dir.x * u.x + dir.y * u.y), other = { x: t * u.x - dir.x, y: t * u.y - dir.y };
+  const other = mirrored(dir, norm(sub(end, before)));
   const near = 0.7 * doc.style.bondLength;
   const met = (d: Vec): number => {
     const turn = turnTo(d, was, a), c = Math.cos(turn), s = Math.sin(turn), to = add(end, mul(d, length));
