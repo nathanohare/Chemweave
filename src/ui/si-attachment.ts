@@ -313,7 +313,7 @@ export class SiAttachmentPage {
       this.urls.push(u);
       pages = [{ src: u }];
     }
-    if (!pages?.length) { stage.append(el('p', 'muted si-note', ext === 'tif' || ext === 'tiff' ? 'TIFF pictures print, but can’t be shown here.' : `${file} could not be shown.`)); return; }
+    if (!pages?.length) { stage.append(el('p', 'muted si-note', ext === 'tif' || ext === 'tiff' ? 'TIFF pictures can’t be shown here or placed in the document. Save the picture as PNG and attach that.' : `${file} could not be shown.`)); return; }
     pages.forEach((pg, i) => {
       const paper = el('div', 'si-attach-paper');
       const img = el('img');

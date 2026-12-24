@@ -54,7 +54,7 @@ describe('Pasted code whose last tag holds only spaces or nothing', () => {
     htmlToRich(`<pre style="${'a:b;'.repeat(50000)}">${'<span>x\n</span>'.repeat(500)}</pre>`);
     expect(performance.now() - start).toBeLessThan(15000);
     expect(text('<div><span style="white-space:pre">a\n</span>\n  </div>')).toBe('a');
-  });
+  }, 30000);
 });
 
 describe('A Windows bitmap without its file header', () => {

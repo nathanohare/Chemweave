@@ -21,6 +21,7 @@ import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, isoc
 import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
+import { isOniumSalt, leadingOnium } from './onium';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { reagentPieces } from './stoichiometry';
@@ -210,7 +211,12 @@ function readSalt(body: string): Species | null {
     const parts = [...Array(n).fill(gc), ...Array(m).fill(ga)];
     return { body, written: 0, charge: 0, graph: joined(parts), name: cat ? `${cat.name} ${anion.name}` : `${elementName(c)} ${anion.name}`, kind: 'reagent' };
   }
-  return null;
+  // (any other ammonium or phosphonium with four groups or hydrogens written out: MePPh3Br, HPCy3BF4)
+  const onium = isOniumSalt(body) ? leadingOnium(body) : null;
+  if (!onium) return null;
+  const rest = /^[[(](.*)[\])]$/.exec(onium.rest)?.[1] ?? onium.rest;
+  const anion = HALIDES.has(rest) ? parseSmiles(`[${rest}-]`) : [lookUp(rest, 0), lookUp(rest, -1)].filter((e) => e?.kind === 'anion').map((e) => entryGraph(e!))[0];
+  return anion && netCharge(anion) === -1 ? { body, written: 0, charge: 0, graph: joined([parseSmiles(onium.smiles), anion]), kind: 'reagent' } : null;
 }
 
 /**
