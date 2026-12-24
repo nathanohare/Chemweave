@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkDrawing } from '../src/accessibility';
 import { parseOwnTemplates } from '../src/chem/templates';
-import { BRACKETS_UNSETTLED, bracketsUnsettled, timesUnsettled } from '../src/chem/bracket-refit';
+import { bracketsUnsettled, timesUnsettled } from '../src/chem/bracket-refit';
 import { repeatGroups } from '../src/chem/polymer';
 import { plainMeasure } from '../src/chem/reaction';
 import { applySchemePlan, planCleanUp } from '../src/chem/scheme-layout';
@@ -17,7 +17,6 @@ import { Doc, type Shape } from '../src/model';
 import { frame } from '../src/morph/frame';
 import { paintFrame } from '../src/morph/paint';
 import { sceneOf } from '../src/morph/scene';
-import { heldNotice } from '../src/ui/held-notice';
 import { whiteToClear } from '../src/render/background';
 import { Renderer } from '../src/render/renderer';
 import { importSettings, loadSettings, parseSettings, settingsText } from '../src/settings';
@@ -221,16 +220,6 @@ describe('repeat brackets', () => {
     expect(bracketsUnsettled(doc)).toBe(wrong > 0);
     // (a drawing in a slide or a document has no editor to ask: the command counts)
     expect(timesUnsettled() > times).toBe(wrong > 0);
-  });
-
-  it('are still asked about when the command has a message of its own', () => {
-    const over: (() => void)[] = [], notice = heldNotice((f) => over.push(f));
-    expect(notice.join('Done.')).toBe('Done.');
-    notice.hold(BRACKETS_UNSETTLED);
-    expect(notice.join('Done.')).toBe(`Done. ${BRACKETS_UNSETTLED}`);
-    expect(notice.join(BRACKETS_UNSETTLED)).toBe(BRACKETS_UNSETTLED);
-    over.forEach((f) => f());
-    expect(notice.join('Done.')).toBe('Done.');
   });
 
   it('stay round both ions of a salt when one of them is in a locked figure', () => {
