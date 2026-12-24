@@ -8,6 +8,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { formulaFromJson } from '../src/chem/formula';
 import { graphSmiles } from '../src/chem/group-smiles';
 import { labelAtomAt, labelGraph, labelOverValent } from '../src/chem/labels';
+import { labelTip, labelTipBonds } from '../src/chem/label-tip';
 import { toMolfile } from '../src/chem/molfile';
 import { readSpecies } from '../src/chem/species';
 import { Doc } from '../src/model';
@@ -84,5 +85,33 @@ describe('a molecule typed with its acid or aldehyde first', () => {
     // no source needed: the text gives the C its three groups
     expect(typed('HO2CMe2Br')[0]).toBe('CC(C)(Br)OO');
     expect(typed('OHCMe2SH')[0]).toBe('CC(C)(O)S');
+  });
+  it('has the same atoms in its tooltip as on the canvas', () => {
+    // benzaldehyde (CID 240), butanoic acid (CID 264), silver trifluoroacetate (CID 76299), formic acid (CID 284)
+    for (const [label, formula] of [['OHCPh', 'C7H6O'], ['HO2CnPr', 'C4H8O2'], ['AgO2CCF3', 'C2AgF3O2'], ['HO2CH', 'CH2O2']]) {
+      const doc = new Doc();
+      const id = doc.edit('Draw', () => doc.addAtom(0, 0, 6, { label }).id), tip = labelTip(label, labelTipBonds(doc, doc.atoms.get(id)!));
+      expect([tip?.formula, tip?.smiles.includes('*')], label).toEqual([formula, false]);
+    }
+  });
+  it('keeps the hydrogen of formic acid and its ester whatever the charge', () => {
+    // formate, CID 283
+    const doc = new Doc();
+    const id = doc.edit('Draw', () => doc.addAtom(0, 0, 6, { label: 'HO2CH', charge: -1 }).id), mol = RDKit.get_mol(toMolfile(doc, [id]).molblock);
+    try { expect(mol.get_smiles()).toBe('O=C[O-]'); } finally { mol.delete(); }
+    expect([labelOverValent('HO2CH', 0, -1).length, labelOverValent('HO2CH', 0, 1).length, labelOverValent('MeO2CH', 0, -1).length]).toEqual([0, 1, 1]);
+  });
+  it('is not made by adding or dropping atoms of a group that is short of hydrogens', () => {
+    // no source needed: read from the left as before, the acetate and the carbonate the text spells
+    expect(typed('MeCO2CPh')[0]).toBe('CC(=O)OCc1ccccc1');
+    expect(typed('MeOCO2CPh')[0]).toBe('COC(=O)OCc1ccccc1');
+    // no source needed: an iodide is no carbene ligand, and S and Se have two bonds
+    expect(typed('OHCMeI')[0]).toBe('CC(O)I');
+    expect(typed('OHCMeSH')[0]).toBe('CC(O)S');
+    expect(typed('HO2CMe2SeH')[0]).toBe('CC(C)([SeH])OO');
+  });
+  it('takes a cyclohexyl written cHx, and its O by a click', () => {
+    expect(typed('HO2CcHx')).toEqual(['O=C(O)C1CCCCC1', 'C7H12O2']); // cyclohexanecarboxylic acid, CID 7413
+    expect(labelGraph('HO2CPh', 0)!.atoms[labelAtomAt('HO2CPh', 0, 1)!].z).toBe(8);
   });
 });

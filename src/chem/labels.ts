@@ -3860,8 +3860,13 @@ function groupWritten(text: string): Part | null {
   const { g, over, written, pos } = readLabel(text, 1, 0);
   if (!g?.atoms.length || over.length || !fullAsWritten(g, written, 0)) return null;
   // (a halogen that joins has no other bond, nor a sulfur without =O two more: BrMe2 of HO2CMe2Br is no group)
-  const z = g.atoms[0].z, own = g.bonds.filter((b) => b.a === 0 || b.b === 0);
-  if (own.length && ([9, 17, 35, 53].includes(z) || (z === 16 && own.length > 1 && !own.some((b) => b.order === 2)))) return null;
+  const z = g.atoms[0].z, own = g.bonds.filter((b) => b.a === 0 || b.b === 0), h = g.atoms[0].hCount ?? 0;
+  if (own.length && ([9, 17, 35, 53].includes(z) || ([16, 34, 52].includes(z) && own.length + h > 1 && !own.some((b) => b.order === 2)))) return null;
+  // (nor is MeI, a halide, the carbene IMe written backwards)
+  const halogen = /(?:F|Cl|Br|I)$/.exec(text)?.[0];
+  if (halogen && !g.atoms.some((a) => a.z === elementNumber(halogen))) return null;
+  // (nor MeOC, with nothing on its C, an acetyl written backwards)
+  if (/[OSN]C$/.test(text)) return null;
   return { g, pos };
 }
 
@@ -3870,7 +3875,8 @@ function alkylBefore(lead: string): Part | null {
   const { g, over, written, pos } = buildLabel(`${lead}OH`, 0), o = pos?.get(lead.length);
   if (!g || over.length || o === undefined || o < 0 || g.atoms[o]?.z !== 8 || !fullAsWritten(g, written, -1)) return null;
   const bonds = g.bonds.filter((b) => b.a === o || b.b === o);
-  if (bonds.length !== 1) return null;
+  // (MeCOH is an aldehyde, and no group is left of it without its O)
+  if (bonds.length !== 1 || bonds[0].order !== 1) return null;
   // (the joining atom first, and the O left out)
   const at = bonds[0].a === o ? bonds[0].b : bonds[0].a, order = [at, ...g.atoms.map((_, i) => i).filter((i) => i !== at && i !== o)];
   const now = new Map(order.map((was, i) => [was, i]));
@@ -3891,7 +3897,7 @@ const FIRST_CATIONS = new Set([...ALKALI, 'Ag', 'Tl']);
  * tBuOOCOPh and PhCOOOCOPh, whose C is the CO of an acyl, a perester and a peroxide.
  */
 function acylFirst(label: string): Part | null {
-  const m = label.length <= 80 ? /^(?:(OH)|(.{1,40}?)(O2|OO|O))C(?:(?![a-z0-9])|(?=(?:[tnsic]|sec|tert|iso)-?(?:Bu|Pr|Pent|Hex|Hept|Oct|Am)|[omp]-))(?!O(?![A-Za-z(])|\(=?O\)|H.)(.{1,60})$/.exec(label) : null;
+  const m = label.length <= 80 ? /^(?:(OH)|(.{1,40}?)(O2|OO|O))C(?:(?![a-z0-9])|(?=(?:[tnsic]|sec|tert|iso)-?(?:Bu|Pr|Pent|Hex|Hept|Oct|Am)|c-?Hx|[omp]-))(?!O(?![A-Za-z(])|\(=?O\)|H.)(.{1,60})$/.exec(label) : null;
   if (!m) return null;
   const [, aldehyde, lead = '', oxygens, rest] = m;
   // (HOCOMe and tBuOOCOPh: the C is a carbonyl's already)
@@ -3909,8 +3915,9 @@ function acylFirst(label: string): Part | null {
     r = joinedParts(r, one ? 0 : 2, on, 0);
   }
   const pos = new Map(r.pos);
-  // (HO2CH, formic acid: the C's hydrogen)
-  if (rest !== 'H') {
+  // (HO2CH, formic acid: the C's hydrogen, which no charge takes the place of)
+  if (rest === 'H') r.g.atoms[0].hCount = 1;
+  else {
     const body = groupWritten(rest);
     if (!body || body.g.atoms[0].dummy !== isGenericLabel(rest) || isMetal(body.g.atoms[0].z)) return null;
     r = joinedParts(r, 0, body, start);
@@ -3921,12 +3928,23 @@ function acylFirst(label: string): Part | null {
   const c = start - 1, o = c - (oxygens?.length ?? 1);
   pos.set(c, 0).set(aldehyde ? 0 : o, one ? 1 : 2);
   if (oxygens === 'OO') pos.set(o + 1, 1);
+  if (lead === 'H') pos.set(0, pos.get(o)!);
   if (!salt) return { g: r.g, pos };
   const cation: MiniGraph = { atoms: [{ z: elementNumber(lead)!, charge: 1, aromatic: false, dummy: false }], bonds: [] };
   return {
     g: { atoms: [...cation.atoms, ...r.g.atoms], bonds: r.g.bonds.map((b) => ({ ...b, a: b.a + 1, b: b.b + 1 })) },
     pos: new Map([[0, 0], ...[...pos].map(([k, i]): [number, number] => [k, i < 0 ? i : i + 1])]),
   };
+}
+
+/** Whether a label typed on its own is a whole molecule with its acid, ester, amide, aldehyde or acyl halide first (acylFirst). */
+export function isAcylFirst(label: string): boolean {
+  try {
+    return !NICKNAMES[label] && !WHOLE_FORMULAS[label] && !!acylFirst(label);
+  } catch (e) {
+    if (!(e instanceof TooBig)) throw e;
+    return false;
+  }
 }
 
 /** Two parts of a label as one, `at` of the first joined to the first atom of the second, whose text starts at `from`. */
@@ -3944,7 +3962,8 @@ function acylOver(g: MiniGraph, charge: number): OverValent[] {
   if (!charge) return [];
   const used = (k: number) => valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), g.atoms[k].z);
   if (charge === -1 && g.atoms.some((a, k) => k === 2 && ((a.z === 8 && used(2) === 1) || (a.z === 7 && used(2) < 3)))) return [];
-  return used(0) > 3 ? [{ atom: 0, z: 6, used: used(0), max: 3, h: 0 }] : [];
+  const h = g.atoms[0].hCount ?? 0;
+  return used(0) + h > 3 ? [{ atom: 0, z: 6, used: used(0) + h, max: 3, h }] : [];
 }
 
 function readLabel(label: string, ext: number, charge: number, mass = 0): LabelRead {
