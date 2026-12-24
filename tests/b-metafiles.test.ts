@@ -166,10 +166,11 @@ describe('a Windows metafile of bitmaps on one place', () => {
       return r;
     };
     const said: string[] = [], file = wmf(big(SRCAND), big(SRCPAINT));
-    expect(dibInWmf(file, 50e6, () => said.push('read'), () => said.push('too large'))).toBeNull();
+    // (compared here: a failure must not print 48 MB)
+    expect(dibInWmf(file, 50e6, () => said.push('read'), () => said.push('too large')) === null).toBe(true);
     expect(said).toEqual(['too large']);
     // (one alone needs no working out)
-    expect(dibInWmf(wmf(big(SRCCOPY)))).not.toBeNull();
+    expect(dibInWmf(wmf(big(SRCCOPY))) !== null).toBe(true);
     const over = readCdxml(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1"><embeddedobject id="9" BoundingBox="10 10 110 60" CompressedWindowsMetafile="${zlibSync(file).reduce((s, b) => s + b.toString(16).padStart(2, '0'), '')}"/></page></CDXML>`);
     expect(over.stats.notes?.join(' ')).toContain('not unpacked');
   });
