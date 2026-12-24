@@ -282,6 +282,8 @@ async function impurities(p: SiProject, host: SiSettingsHost): Promise<void> {
   const show = document.createElement('select');
   show.setAttribute('aria-label', 'Show the rows of');
   const showLabel = document.createElement('label');
+  // (which rows are shown is no setting: Apply stays off)
+  showLabel.dataset.noDirty = '';
   showLabel.append('Show ', show);
   const add = document.createElement('button');
   add.type = 'button';
@@ -371,6 +373,8 @@ async function impurities(p: SiProject, host: SiSettingsHost): Promise<void> {
       const el = body.closest('form')?.querySelector<HTMLInputElement>(`[data-field="${name}"] input`);
       if (el) el.value = String(v);
     }
+    // (the Settings window turns Apply on)
+    body.dispatchEvent(new Event('change', { bubbles: true }));
   }));
   load(projectImpurityTable(s));
   if (p.readOnly) for (const el of body.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>('input, button, select')) if (el !== show) el.disabled = true;
@@ -465,7 +469,12 @@ async function styles(p: SiProject, host: SiSettingsHost): Promise<void> {
     reset.textContent = 'Reset';
     reset.title = `${name} as Chemweave makes it`;
     for (const el of [font, size, bold, italic, color, align, before, after, line, reset]) tr.insertCell().append(el);
-    const controls = (): StyleLook => cleanLook({ font: font.value, size: Number(size.value), bold: bold.checked, italic: italic.checked, color: color.value, align: align.value, spaceBefore: Number(before.value), spaceAfter: Number(after.value), line: Number(line.value) });
+    // What a number box says: the nearest it can be when it is out of range, and what it was filled with when it is empty.
+    const numOf = (x: HTMLInputElement, k: 'size' | 'spaceBefore' | 'spaceAfter' | 'line'): number | undefined => {
+      const v = x.value.trim() === '' ? NaN : Number(x.value);
+      return Number.isFinite(v) ? Math.max(Number(x.min), Math.min(Number(x.max), v)) : filled[k];
+    };
+    const controls = (): StyleLook => cleanLook({ font: font.value, size: numOf(size, 'size'), bold: bold.checked, italic: italic.checked, color: color.value, align: align.value, spaceBefore: numOf(before, 'spaceBefore'), spaceAfter: numOf(after, 'spaceAfter'), line: numOf(line, 'line') });
     // What the boxes held when last filled, and which properties had a value of their own then: a
     // property that still holds what it was filled with, and had no value of its own, follows the
     // default (Compound Title and Contents Heading follow Normal as it is set now, not as it was when this opened).
@@ -503,9 +512,12 @@ async function styles(p: SiProject, host: SiSettingsHost): Promise<void> {
       if (id === 'Normal') return;
       const look = read();
       const got = controls() as Record<string, unknown>;
-      for (const k of touched) (look as Record<string, unknown>)[k] = got[k];
+      // (a font box emptied has none: the default's)
+      for (const k of touched) if (got[k] !== undefined) (look as Record<string, unknown>)[k] = got[k];
       fill(look, true);
     };
+    // (a number box left shows what is taken)
+    for (const [x, k] of [[size, 'size'], [before, 'spaceBefore'], [after, 'spaceAfter'], [line, 'line']] as const) x.addEventListener('change', () => { x.value = String(numOf(x, k)); });
     for (const [x, k] of [[font, 'font'], [size, 'size'], [bold, 'bold'], [italic, 'italic'], [color, 'color'], [align, 'align'], [before, 'spaceBefore'], [after, 'spaceAfter'], [line, 'line']] as const) {
       for (const ev of ['input', 'change']) x.addEventListener(ev, () => { touched.add(k); });
     }

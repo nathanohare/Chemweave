@@ -43,7 +43,7 @@ let projectWords = new Set<string>();
 /** The personal words the speller was last given (null: none given yet, or the project changed). */
 let personalSeen: { own: readonly string[]; project: ReadonlySet<string>; given: ReadonlySet<string> } | null = null;
 const misspelled = new Map<HTMLElement, Range[]>();
-const formatting = new Map<HTMLElement, { r: Range; issue: Issue; block: Node }[]>();
+const formatting = new Map<HTMLElement, { r: Range; issue: Issue; block: Block }[]>();
 const SPELL = 'si-misspelled', FORMAT = 'si-format';
 
 const supported = (): boolean => typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined';
@@ -62,8 +62,14 @@ const leave = (): ReadonlySet<string> => new Set([...projectWords, ...ignored]);
 
 type At = [Text | null, number];
 
+/**
+ * A paragraph of a box: the nodes it is made of (asked for again after an edit, which can replace them), and the element around them, whose
+ * own look is not the text's.
+ */
+interface Block { nodes: () => readonly Node[]; top: () => Node }
+
 /** The text of a box's paragraph (its text nodes, outside links), with where each character is. */
-function textOf(block: Node): { text: string; at: At[] } {
+function textOf(block: Block): { text: string; at: At[] } {
   let text = '';
   const at: At[] = [];
   const walk = (n: Node): void => {
@@ -76,17 +82,18 @@ function textOf(block: Node): { text: string; at: At[] } {
     if (n instanceof HTMLElement && (n.dataset.ref || n.tagName === 'BR')) { text += ' '; at.push([null, 0]); return; }
     for (const c of n.childNodes) walk(c);
   };
-  walk(block);
+  for (const n of block.nodes()) walk(n);
   return { text, at };
 }
 
 /** How a character looks now (subscript, superscript, italic), for the formatting check. */
-function lookOf(at: At[], block: Node): (i: number) => CharLook {
+function lookOf(at: At[], block: Block): (i: number) => CharLook {
+  const top = block.top();
   return (i) => {
     const look: CharLook = { pos: 'base', italic: false };
     let n: Node | null = at[i]?.[0] ?? null;
     let pos: CharLook['pos'] | null = null;
-    while (n && n !== block) {
+    while (n && n !== top) {
       if (n instanceof HTMLElement) {
         if (!pos && n.tagName === 'SUB') pos = 'sub';
         else if (!pos && n.tagName === 'SUP') pos = 'sup';
@@ -99,7 +106,27 @@ function lookOf(at: At[], block: Node): (i: number) => CharLook {
   };
 }
 
-const blocksOf = (box: HTMLElement): Node[] => ([...box.childNodes].some((n) => n instanceof HTMLElement && n.tagName === 'DIV') ? [...box.childNodes] : [box]);
+/**
+ * A box's paragraphs: each <div> or <p> is one, and so is what stands between them (the first line of a box, which the browser puts in none:
+ * H<sub>2</sub>O is one paragraph's text, not three).
+ */
+function blocksOf(box: HTMLElement): Block[] {
+  const own = (n: Node): boolean => n instanceof HTMLElement && (n.tagName === 'DIV' || n.tagName === 'P');
+  const parts = (): Node[][] => {
+    const out: Node[][] = [];
+    let open = false;
+    for (const n of box.childNodes) {
+      if (own(n) || !open) out.push([n]); else out[out.length - 1].push(n);
+      open = !own(n);
+    }
+    return out;
+  };
+  if (![...box.childNodes].some(own)) return [{ nodes: () => [box], top: () => box }];
+  return parts().map((_, k) => {
+    const nodes = (): Node[] => parts()[k] ?? [];
+    return { nodes, top: () => { const [n] = nodes(); return n && own(n) ? n : box; } };
+  });
+}
 
 function rangeOf(at: At[], start: number, end: number): Range | null {
   const a = at[start], b = at[end - 1];
@@ -144,7 +171,7 @@ export function checkSpelling(box: HTMLElement): void {
   const caret = sel && sel.rangeCount && sel.isCollapsed && box.contains(sel.anchorNode) ? sel.getRangeAt(0) : null;
   const atCaret = (r: Range): boolean => !!caret && caret.startContainer === r.endContainer && caret.startOffset === r.endOffset;
   const words = leave();
-  const issues: { r: Range; issue: Issue; block: Node }[] = [];
+  const issues: { r: Range; issue: Issue; block: Block }[] = [];
   if (typingPrefs.chemCheck !== false) {
     for (const block of blocksOf(box)) {
       const { text, at } = textOf(block);
@@ -196,7 +223,7 @@ const hit = (r: Range, x: number, y: number): boolean => [...r.getClientRects()]
  * editing, so the box saves them and one Ctrl+Z undoes them all.
  */
 let applying = false;
-function applyEdits(box: HTMLElement, block: Node, edits: readonly FixEdit[]): void {
+function applyEdits(box: HTMLElement, block: Block, edits: readonly FixEdit[]): void {
   if (!edits.length) return;
   applying = true;
   try { if (!editAtOnce(box, block, edits)) editAll(box, block, edits); } finally { applying = false; }
@@ -205,10 +232,10 @@ function applyEdits(box: HTMLElement, block: Node, edits: readonly FixEdit[]): v
 interface Look { pos: 'base' | 'sub' | 'sup'; italic: boolean; bold: boolean; underline: boolean }
 
 /** How a character of the paragraph looks now (as the box reads it back). */
-function fullLookOf(t: Text, block: Node): Look {
+function fullLookOf(t: Text, top: Node): Look {
   const look: Look = { pos: 'base', italic: false, bold: false, underline: false };
   let pos: Look['pos'] | null = null;
-  for (let n: Node | null = t.parentNode; n && n !== block; n = n.parentNode) {
+  for (let n: Node | null = t.parentNode; n && n !== top; n = n.parentNode) {
     if (!(n instanceof HTMLElement)) continue;
     if (!pos && n.tagName === 'SUB') pos = 'sub';
     else if (!pos && n.tagName === 'SUP') pos = 'sup';
@@ -227,15 +254,15 @@ const escapeHtml = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g,
  * the box writes formatting: b, i, u, then sub or sup) and put in with one insertHTML, so they
  * are one undo step. False (nothing done) when the stretch holds a mention or a line break.
  */
-function editAtOnce(box: HTMLElement, block: Node, edits: readonly FixEdit[]): boolean {
+function editAtOnce(box: HTMLElement, block: Block, edits: readonly FixEdit[]): boolean {
   const { text, at } = textOf(block);
   const lo = Math.min(...edits.map((e) => e.start)), hi = Math.max(...edits.map((e) => e.end));
   if (lo < 0 || hi > text.length || hi <= lo) return false;
-  const chars: { ch: string; look: Look }[] = [];
+  const chars: { ch: string; look: Look }[] = [], top = block.top();
   for (let i = lo; i < hi; i++) {
     const t = at[i][0];
     if (!t) return false;
-    chars.push({ ch: text[i], look: fullLookOf(t, block) });
+    chars.push({ ch: text[i], look: fullLookOf(t, top) });
   }
   // the formatting first (where the characters are now), then the new text, from the end back,
   // each piece looking like the first character it replaces (as the document editor does it)
@@ -276,7 +303,7 @@ function editAtOnce(box: HTMLElement, block: Node, edits: readonly FixEdit[]): b
 }
 
 /** The changes one by one (each its own undo step): where they can't be made at once. */
-function editAll(box: HTMLElement, block: Node, edits: readonly FixEdit[]): void {
+function editAll(box: HTMLElement, block: Block, edits: readonly FixEdit[]): void {
   if (document.activeElement !== box) box.focus();
   const sel = getSelection();
   if (!sel) return;
@@ -294,14 +321,14 @@ function editAll(box: HTMLElement, block: Node, edits: readonly FixEdit[]): void
 }
 
 /** Fix one formatting problem: the caret goes after it. */
-function fix(box: HTMLElement, block: Node, issue: Issue): void {
+function fix(box: HTMLElement, block: Block, issue: Issue): void {
   const grow = issue.edits.reduce((n, e) => n + (e.text !== undefined ? e.text.length - (e.end - e.start) : 0), 0);
   applyEdits(box, block, issue.edits);
   caretAt(block, issue.end + grow);
 }
 
 /** The caret after character `index - 1` of a paragraph. */
-function caretAt(block: Node, index: number): void {
+function caretAt(block: Block, index: number): void {
   const { at } = textOf(block);
   const sel = getSelection();
   if (!sel) return;
@@ -391,7 +418,7 @@ export function formatTyped(box: HTMLElement): void {
   const sel = getSelection();
   if (!sel || !sel.rangeCount || !sel.isCollapsed || !box.contains(sel.anchorNode)) return;
   const caret = sel.getRangeAt(0);
-  const block = blocksOf(box).find((b) => b === box || b.contains(caret.startContainer));
+  const block = blocksOf(box).find((b) => b.nodes().some((n) => n.contains(caret.startContainer)));
   if (!block) return;
   const { text, at } = textOf(block);
   // (the caret's place in the paragraph's text)
