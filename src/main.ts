@@ -121,7 +121,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { moveStructure } from './chem/move-structure';
-import { relaidWithBrackets, type Relaid } from './chem/bracket-refit';
+import { BRACKETS_UNSETTLED, relaidWithBrackets, timesUnsettled, type Relaid } from './chem/bracket-refit';
 import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
 import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, copiedDrawing, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
@@ -323,6 +323,7 @@ import { ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColours
 import { typingPrefs, setTypingPrefs, onTypingPrefs } from './text/typing';
 import { NicknameChooser } from './ui/nickname-chooser';
 import { ask, askChoice, type Field } from './ui/ask';
+import { heldNotice } from './ui/held-notice';
 import { pageSizeFields, pageSizeOf } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { isInk } from './design/ink';
@@ -1477,7 +1478,7 @@ function setHint(text: string): void {
 /** A hint for the step in hand is showing (it stays until the editor takes it back). */
 let stepHintOn = false;
 editor.onHint = (text) => { stepHintOn = !!text; if (text) setHint(text); else editor.onToolChange(editor.toolName); };
-editor.onNotice = (text, ms) => flash(text, ms);
+editor.onNotice = (text, ms) => { flash(text, ms); if (text === BRACKETS_UNSETTLED) bracketNotice.hold(text); };
 // a drag under way, or the keyboard highlight coming or going: the status bar's hints follow
 editor.onStatus = () => { if (statusReady) showToolStatus(); };
 // Canvas mode starts on Select (the marquee, Space), as new and opened drawings do too
@@ -5929,6 +5930,9 @@ editor.askChainLength = async (last) => {
 /** Nicknames the person defined (kept in the settings file). */
 let ownNicknames: Record<string, string> = {};
 
+/** Saved templates that couldn't be read, kept in the settings file. */
+let templatesUnread: Settings['templatesUnread'];
+
 /** Put these templates in the My templates palette. */
 function useOwnTemplates(list: Template[]): void {
   setOwnTemplates(list);
@@ -6767,9 +6771,12 @@ function sameSelection(what = 'The clean-up'): { changed: () => boolean } {
 }
 
 let flashTimer = 0, flashes = 0;
+/** What a command's repeat brackets need looked at, said along with its own message. */
+const bracketNotice = heldNotice();
 /** Say something at the foot of the window for a while. The function given back puts this message away early (never one said since). */
 function flash(msg: string, ms = 3500, action?: { label: string; run: () => void }): () => void {
-  const el = $('#flash'), mine = ++flashes;
+  const el = $('#flash'), mine = ++flashes, said = bracketNotice.join(msg);
+  if (said !== msg) { msg = said; ms = Math.max(ms, 7000); }
   el.textContent = macKeys(msg);
   el.classList.toggle('has-action', !!action);
   if (action) {
@@ -10798,7 +10805,7 @@ async function drawingStyleDialog(): Promise<void> {
   ownStyles = kept.own;
   modeStyles = kept.modeStyles;
   storeSettings();
-  const next = keepAnswers(kept.style, current);
+  const next = keepAnswers(kept.style, current), unsettled = timesUnsettled();
   if (deck) deck.setDrawingStyle(next, got.how);
   else if (book) {
     book.setDrawingStyle(next, (c, old) => restyleContents(c, old, next, got.how));
@@ -10814,6 +10821,7 @@ async function drawingStyleDialog(): Promise<void> {
     doc.edit(`Drawing Style: ${next.name}`, () => applyStyle(doc, next, got.how, ownStyles));
     editor.changed();
   }
+  if (timesUnsettled() > unsettled) editor.onNotice(BRACKETS_UNSETTLED);
   flash(`Structures are now drawn in ${next.name}${got.forNew ? `, and new ${STYLE_KINDS[mode].plural} will start in it` : ''}.`, 4000);
 }
 
@@ -14977,9 +14985,10 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       const next = presetNamed(name)?.style;
       if (!next) return;
       finishTyping();
-      const deck = deckNow();
+      const deck = deckNow(), unsettled = timesUnsettled();
       if (deck) deck.setDrawingStyle({ ...next }, 'restyle');
       else { doc.edit(`Drawing Style: ${next.name}`, () => applyStyle(doc, { ...next }, 'restyle', ownStyles)); editor.changed(); }
+      if (timesUnsettled() > unsettled) editor.onNotice(BRACKETS_UNSETTLED);
       flash(`Structures are now drawn in ${next.name}.`, 4000);
     },
     exportFor: (r) => {
@@ -18662,6 +18671,7 @@ function currentSettings(): Settings {
     modeColours,
     nicknames: ownNicknames,
     templates: ownTemplates(),
+    ...(templatesUnread ? { templatesUnread } : {}),
     splitWidth,
     slidePaneWidth: slidePanes.width,
     notesHeight: slidePanes.notesH,
@@ -18983,6 +18993,7 @@ function applySettings(s: Settings): void {
   ownNicknames = s.nicknames;
   addNicknames(ownNicknames);
   useOwnTemplates(s.templates);
+  templatesUnread = s.templatesUnread;
   splitWidth = s.splitWidth;
   slidePanes.width = s.slidePaneWidth;
   slidePanes.notesH = s.notesHeight;

@@ -101,6 +101,9 @@ export interface BondLook {
   wedge: number;
   /** The bond length its waves are sized by. */
   len: number;
+  /** The gap it keeps from the letters at its ends, and how far each end goes by that rather than by the label's own (0 to 1). */
+  margin?: number;
+  ownMargin?: [number, number];
 }
 
 /**
@@ -488,6 +491,9 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
   const side = order === 2 && !(b.order === 2 && b.display === 'wavy') ? r.doubleSide(doc, b) : order === 3 && b.line2 === 'dash' ? (b.dpos === 'right' ? 1 : -1) : 0;
   const main = ringed ? 'solid' : mainLook(b, order);
   const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
+  // (as the drawing has it: an atom's own margin comes first)
+  // (and a line to each atom of a ligand goes by the labels' own)
+  if (b.marginWidth !== undefined && !b.spokes && (p.marginWidth === undefined || q.marginWidth === undefined)) Object.assign(look, { margin: b.marginWidth, ownMargin: [p, q].map((a) => (a.marginWidth === undefined ? 1 : 0)) });
   const label = (a: Atom) => r.atomInfo(doc, a).boxes.length > 0;
   const bare: [boolean, boolean] = [doc.degree(p.id) > 1 && !label(p), doc.degree(q.id) > 1 && !label(q)];
   const farLabel = label(q);
