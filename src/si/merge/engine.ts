@@ -113,7 +113,7 @@ export interface Ver { key: string; reg: Reg; value: string | null; entry: Entry
 interface Group { d: Deletion; entry: Entry; ord: number; since: number; of: Ver[]; with: Ver[]; contested: boolean; first: number; wins: boolean; touches: Ver[]; letGo: ReadonlySet<string>; kind: 'folder' | 'file' | 'row' }
 
 const idOf = (v: Ver): string => v.entry?.id ?? '';
-const seqOf = (e: Entry): number => Number(e.id.slice(e.id.lastIndexOf('.') + 1));
+export const seqOf = (e: Entry): number => Number(e.id.slice(e.id.lastIndexOf('.') + 1));
 /** Whether `e` was made by someone who had `was` already. */
 export const hasSeen = (e: Entry, was: Entry): boolean => e.who === was.who || (e.saw[was.who] ?? 0) >= seqOf(was);
 const apart = (a: Entry | null, b: Entry | null): boolean => !!a && !!b && !hasSeen(a, b) && !hasSeen(b, a);
@@ -431,7 +431,8 @@ export class State {
     const { undo } = v;
     if (undo?.reg.type !== 'resolved' || undo.value === null || !flagIn(undo.value)) return false;
     const at = flagOf(undo.reg.item), was = this.version(at, idOf(undo));
-    return !!was && this.versions(at).some((x) => !!x.entry && !x.undo && replaces(x, was) && !hasSeen(x.entry, v.entry!));
+    // (that it was flagged again counts no more once it was taken back)
+    return !!was && this.versions(at).some((x) => !!x.entry && !x.undo && replaces(x, was) && !hasSeen(x.entry, v.entry!) && !this.versions(at).some((y) => y.undo === x && y.entry && hasSeen(v.entry!, y.entry)));
   }
   /** The versions of a register that waited for a decision when someone deleted what it is in, and that they did not have before them: nobody decided about those. */
   #waitingFor(e: Entry, key: string): Ver[] {
@@ -486,7 +487,12 @@ export class State {
       } else {
         look(v.key, (x) => x.value !== null);
         // (a thread that goes as its comment is put back in the field, which was flagged again)
-        if (reg.item.startsWith(':chemweave-flags.json#/threads/')) { const at = flagOf(reg.item); if (g.entry.changes.some((c) => c.key === at && c.undo !== undefined)) look(at, (x) => x.value !== null); }
+        if (reg.item.startsWith(':chemweave-flags.json#/threads/')) {
+          const at = flagOf(reg.item);
+          if (g.entry.changes.some((c) => c.key === at && c.undo !== undefined)) look(at, (x) => x.value !== null);
+          // (or that it was resolved was taken back, which puts its comment in the field again)
+          for (const x of this.versions(at)) if (x.entry && x.undo?.value === null && x.undo.entry && unseen(x.entry) && hasSeen(g.entry, x.undo.entry) && puts(x) && x.undo.over.some((o) => o.value !== null)) out.add(x);
+        }
         const inside = (k: string): boolean => reg.type === 'file' || k.startsWith(`${reg.item}/`) || k.startsWith(`${reg.item}@`);
         for (const l of [f.paras, f.values, ...[...f.parts.values()].flatMap((x) => Object.values(x))]) for (const k of l) if (k !== v.key && inside(k)) { const t = regOf(k)!.type; look(k, t === 'row' || t === 'col' ? (x) => x.value !== null : undefined); }
       }

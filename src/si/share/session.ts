@@ -493,7 +493,7 @@ export class Session {
     const { history, start, who } = this, items = theirs.history.state.start, was: History = { id: history.id, state: newState(this.state.start), ranks: new Map(history.ranks) };
     let me = nextWho(who);
     // (after a crash it may have been there already by a name it doesn't know of)
-    for (const all = new Set(theirs.history.state.entries.map((e) => e.who)); all.has(me);) me = nextWho(me);
+    for (const all = new Set([...theirs.history.state.entries, ...[...this.read.values()].flatMap((f) => (f.file.history === theirs.history.id ? f.file.entries : []))].map((e) => e.who)); all.has(me);) me = nextWho(me);
     try {
       addEntries(was, this.state.entries.filter((e) => this.shared.has(e.id)), history.ranks);
       const from: History = { ...was, state: newState(this.state.start) };

@@ -2,11 +2,12 @@
 import { describe, expect, it } from 'vitest';
 import { compoundAnchor } from '../src/si/flag-threads';
 import { type ConflictCard, type DoneCard, Reviewer, seenAll, type Seen, type UpdateCard } from '../src/si/share/review';
-import { C, C2, enc } from './si-merge-helpers';
+import { C, C2, enc, S } from './si-merge-helpers';
 import { addEntry, stateAt } from '../src/si/merge/history';
 import { undoing } from '../src/si/merge/record';
-import { settle } from './si-share-cloud';
-import { type Program, two } from './si-share-program';
+import { fixture } from './si-merge-fixture';
+import { Cloud, Computer, settle } from './si-share-cloud';
+import { Program, two } from './si-share-program';
 
 type Both = Awaited<ReturnType<typeof two>>;
 const reviewer = (p: Program): Reviewer => new Reviewer(p.live.session.state, p.live.session.who, { compound: () => null, isMine: (e) => e.who === p.live.session.who });
@@ -110,5 +111,77 @@ describe('rejecting and reopening, again and again', () => {
     await new Promise((r) => { setTimeout(r, 1100); }); await b.project.replyToFlag(at, 'Second'); await sync(t);
     await reopen();
     for (const p of [a, b]) expect([...await replies(p)].sort()).toEqual(['Did it', 'First', 'Second']);
+  });
+});
+
+interface Doing { a: Program; b: Program; undo(id: string): Promise<void>; all(): Promise<void>; flag(text: string): Promise<void> }
+const last = (p: Program): string => p.live.session.state.entries.at(-1)!.id;
+/** The comment in the field, and what each thread has: its resolved comment, and the replies. */
+const comments = async (p: Program): Promise<[string | null, Record<string, (string | null)[]>]> => {
+  const f = JSON.parse((await p.folder.readText('chemweave-flags.json')) ?? '{}') as { threads?: Record<string, { resolved?: { flag: { comment: string } }; replies?: { text: string }[] }> }, o = JSON.parse((await p.folder.readText(`${p.project.compound(C).folder}/compound.json`))!) as { flags?: Record<string, { comment: string }> };
+  return [o.flags?.yield?.comment ?? null, Object.fromEntries(Object.entries(f.threads ?? {}).map(([k, x]) => [k.startsWith('n:') ? 'note' : 'main', [x.resolved?.flag.comment ?? null, ...(x.replies ?? []).map((r) => r.text)]]))];
+};
+describe('a comment is in its field or resolved, and has its answers, whatever is rejected', () => {
+  const cases: [string, (x: Doing) => Promise<void>, string | null, Record<string, (string | null)[]>][] = [
+    ['a new one with a reply over a resolved one, answered since', async ({ a, b, undo, all, flag }) => { await flag('OLD'); await b.project.resolveFlag(at, true); await all(); await flag('NEW'); await b.project.replyToFlag(at, 'r1'); await b.live.save(); const id = last(b); await all(); await a.project.replyToFlag(at, 'ANSWER'); await all(); await undo(id); }, 'NEW', {'main': [null, 'r1', 'ANSWER'], 'note': ['OLD']}],
+    ['a new one over a resolved one with an answer, answered since', async ({ a, b, undo, all, flag }) => { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await all(); await flag('NEW'); await b.live.save(); const id = last(b); await all(); await b.project.replyToFlag(at, 'r1'); await all(); await undo(id); }, 'NEW', {'note': ['OLD', 'OLD-A'], 'main': [null, 'r1']}],
+    ['a new one over a resolved one with an answer', async ({ a, b, undo, all, flag }) => { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await all(); await flag('NEW'); await b.live.save(); const id = last(b); await all(); await undo(id); }, null, {'main': ['OLD', 'OLD-A']}],
+    ['put back, answered, and rejected again', async ({ a, b, undo, all, flag }) => { await flag('MINE'); await b.live.save(); const id = last(b); await all(); await undo(id); await undo(last(a)); await b.project.replyToFlag(at, 'ANSWER'); const x = last(a); await all(); await undo(x); }, 'MINE', {'main': [null, 'ANSWER']}],
+    ['opened again, and its text changed since', async ({ a, b, undo, all, flag }) => { await flag('M'); await b.project.replyToFlag(at, 'r'); await b.project.resolveFlag(at, true); await all(); await b.project.resolveFlag(at, false); await b.live.save(); const id = last(b); await b.project.editFlagNote(at, null, 'M2'); await all(); await undo(id); }, 'M2', {'main': [null, 'r']}],
+    ['resolved, and its text changed since', async ({ a, b, undo, all, flag }) => { await flag('M'); await b.project.replyToFlag(at, 'r'); await all(); await b.project.resolveFlag(at, true); await b.live.save(); const id = last(b); await b.project.editFlagNote(at, null, 'M2'); await all(); await undo(id); }, null, {'main': ['M2', 'r']}],
+    ['opened again and deleted, and both rejected', async ({ a, b, undo, all, flag }) => { await flag('M'); await b.project.replyToFlag(at, 'r'); await b.project.resolveFlag(at, true); await all(); await b.project.resolveFlag(at, false); await b.live.save(); const id = last(b); await all(); await b.project.deleteFlag(at); await b.live.save(); const d = last(b); await all(); await undo(id); await undo(d); }, 'M', {'main': [null, 'r']}],
+    ['without replies: a rejection taken back after it was answered, and the answer too', async ({ a, b, undo, all, flag }) => { await flag('M'); await b.project.resolveFlag(at, true); await all(); await b.project.resolveFlag(at, false); await b.live.save(); const id = last(b); await all(); await undo(id); const r = last(a); await b.project.replyToFlag(at, 'ANSWER'); await all(); await undo(r); await undo(last(a)); }, null, {'main': ['M']}],
+    ['without replies: opened again, and answered since', async ({ a, b, undo, all, flag }) => { await flag('M'); await b.project.resolveFlag(at, true); await all(); await b.project.resolveFlag(at, false); await b.live.save(); const id = last(b); await all(); await b.project.replyToFlag(at, 'ANSWER'); await all(); await undo(id); }, 'M', {'main': [null, 'ANSWER']}],
+    ['resolved and opened again, and both rejected', async ({ a, b, undo, all, flag }) => { await flag('M'); await b.project.replyToFlag(at, 'r'); await all(); await b.project.resolveFlag(at, true); await b.live.save(); const x = last(b); await b.project.resolveFlag(at, false); await b.live.save(); const y = last(b); await all(); await undo(y); await undo(x); }, 'M', {'main': [null, 'r']}],
+    ['deleted while it was opened again by a rejection', async ({ a, b, undo, all, flag }) => { await flag('M'); await b.project.replyToFlag(at, 'r'); await all(); await b.project.resolveFlag(at, true); await b.live.save(); const x = last(b); await all(); await b.project.deleteFlag(at); await undo(x); }, 'M', {'main': [null, 'r']}],
+    ['written, and answered since', async ({ a, b, undo, all, flag }) => { await flag('M'); await b.live.save(); const x = last(b); await all(); await b.project.replyToFlag(at, 'ANSWER'); await all(); await undo(x); }, 'M', {'main': [null, 'ANSWER']}],
+    ['deleted', async ({ a, b, undo, all, flag }) => { await flag('M'); await b.project.replyToFlag(at, 'r'); await all(); await b.project.deleteFlag(at); await b.live.save(); const x = last(b); await all(); await undo(x); }, 'M', {'main': [null, 'r']}],
+    ['resolved while its text was changed', async ({ a, b, undo, all, flag }) => { await flag('M'); await b.project.replyToFlag(at, 'r'); await all(); await a.project.editFlagNote(at, null, 'M2'); await b.project.resolveFlag(at, true); await b.live.save(); const x = last(b); await all(); await undo(x); }, 'M2', {'main': [null, 'r']}],
+  ];
+  for (const [name, act, open, threads] of cases) it(name, async () => {
+    const t = await two(), { a, b } = t, all = (): Promise<void> => sync(t);
+    await act({ a, b, all, flag: (text) => b.project.setFlag(b.project.compound(C), 'yield', true, text), undo: async (id) => { const before = await comments(a), got = await a.live.review([{ undo: id }]); if (!got.isIn) expect([got.stuck.length > 0, await comments(a)]).toEqual([true, before]); await all(); } });
+    expect(await comments(a)).toEqual([open, threads]);
+    // (deleted by who doesn't have it any more: it waits for their answer)
+    expect([await comments(b), t.a.live.session.state.conflicts.filter((c) => c.state === 'open').length]).toEqual(name.startsWith('deleted while') ? [[open, {}], 1] : [[open, threads], 0]);
+  });
+});
+
+describe('three people', () => {
+  const three = async () => {
+    const cloud = new Cloud(), pcs = ['LAPTOP', 'DESKTOP-2', 'OFFICE'].map((n) => new Computer(cloud, n)); pcs[0].put('P.chemsi', fixture()); settle(cloud);
+    const all = await Promise.all(pcs.map((p, i) => new Program(p, 'ABC'[i]).open()));
+    return { all, sync: async () => { for (let i = 0; i < 3; i++) for (const p of all) { await p.live.save(); settle(cloud); } } };
+  };
+  for (const what of ['added', 'deleted', 'changed'] as const) it(`each can reject and reopen the same change: ${what}`, async () => {
+    const { all, sync } = await three(), [a, b, c] = all; await a.set(C, '11'); await sync();
+    const was = seenAll(a.live.session.state), before = b.get(C2);
+    const id = what === 'added' ? (await b.project.addCompound(S)).id : C2; if (what === 'deleted') await b.project.deleteCompound(C2); else if (what === 'changed') await b.set(C2, '99');
+    await sync();
+    const now = (p: Program): unknown => { try { return what === 'changed' ? p.get(id) : !!p.project.compound(id); } catch { return false; } }, is = what === 'changed' ? '99' : what === 'added', not = what === 'changed' ? before : what !== 'added';
+    for (const p of [a, c, a, c, c]) {
+      const [card, ...more] = reviewer(p).open(was).filter((x): x is UpdateCard => x.type === 'update');
+      expect([all.map(now), more.length, reviewer(p).done(was).filter((x) => x.choice === 'rejected').length]).toEqual([[is, is, is], 0, 0]);
+      expect(await p.live.review(card.reject)).toMatchObject({ isIn: true, stuck: [], left: [] }); await sync();
+      const [back, ...others] = reviewer(p).done(was).filter((x) => x.choice === 'rejected');
+      expect([all.map(now), others.length]).toEqual([[not, not, not], 0]);
+      expect(await p.live.review(back.reopen!)).toMatchObject({ isIn: true, stuck: [], left: [] }); await sync();
+    }
+  });
+  for (const nth of [0, 1]) for (const first of ['accept', 'reject'] as const) it(`a file that one edited and two replaced: the other one waits still (${first} ${nth + 1})`, async () => {
+    const { all, sync } = await three(), [a] = all, at = (p: Program): string => `${p.project.compound(C).folder}/notes.txt`, bytes = [enc('One, more.'), Uint8Array.of(0xff, 0xfe, 0, 0x81), Uint8Array.of(0xff, 0xfe, 0, 0x82)];
+    await a.folder.writeBytes(at(a), enc('One.')); await sync();
+    const was = seenAll(a.live.session.state), open = (): ConflictCard[] => reviewer(a).open(was).filter((x): x is ConflictCard => x.type === 'conflict');
+    for (const [i, p] of all.entries()) await p.folder.writeBytes(at(p), bytes[i]);
+    await sync();
+    const { id } = open()[nth], other = open()[1 - nth].id, second = first === 'accept' ? 'reject' : 'accept';
+    const decide = async (choice: 'accept' | 'reject'): Promise<void> => { await a.live.review([{ decide: id, choice }]); await sync(); expect(open().map((c) => c.id)).toEqual([other]); /* (theirs stays on the others' pages while it waits) */ expect([choice, ...(await a.folder.readBytes(at(a)))!]).toEqual([choice, ...bytes[choice === 'accept' ? nth + 1 : 0]]); };
+    await decide(first);
+    await a.live.review(reviewer(a).done(was).filter((x) => x.of === 'conflict')[0].reopen!); await sync();
+    expect(open().map((c) => c.id).sort()).toEqual([id, other].sort());
+    await decide(second);
+    await a.live.review([{ decide: other, choice: 'accept' }]); await sync();
+    expect(open()).toEqual([]);
+    for (const p of all) expect([...(await p.folder.readBytes(at(p)))!]).toEqual([...bytes[2 - nth]]);
   });
 });
