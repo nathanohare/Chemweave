@@ -1,6 +1,6 @@
 // A SMILES (or a CXSMILES with its |…| extras) as a molfile, by the chemistry engine (RDKit).
 
-import { cxSmiles } from './reaction-io';
+import { cxForEngine, cxSmiles } from './reaction-io';
 import { elementNumber, groupNumber } from './elements';
 import { smilesGraph, hasMacrocycle } from './engine-guard';
 
@@ -59,7 +59,7 @@ function pairsFromDonors(molblock: string): string {
  */
 export function smilesMolblock(rdkit: { get_mol(s: string): EngineMol | null }, smiles: string): string | null {
   const cx = cxSmiles(smiles);
-  const mol = rdkit.get_mol(smiles.trim());
+  const mol = rdkit.get_mol(cxForEngine(smiles.trim()));
   if (!mol || !mol.is_valid()) { mol?.delete(); return null; }
   try {
     // (CoordGen takes minutes over a big ring, and the one engine here answers one request at a time: a

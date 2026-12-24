@@ -13,6 +13,8 @@ import { atomWarnings } from '../src/chem/warnings';
 import { possibleStereocentres } from '../src/chem/stereo';
 import { ringStereocentre, viewRingOf } from '../src/chem/ring-views';
 import { cxFields } from '../src/chem/reaction-io';
+import { smilesMolblock } from '../src/chem/smiles-molfile';
+import { molProps } from '../src/chem/props';
 import { queryNotes, readKet, readMolfile, readMrv, countQueries } from '../src/io/chem-formats';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -146,6 +148,11 @@ describe('groups that are alike', () => {
       expect(differ(typed('CH2'), typed('CH3'))).toBe(true);
       expect(differ(typed('Aux', 6, '[C@H](C)Cl'), typed('Aux', 6, '[C@@H](C)Cl'))).toBe(true);
     });
+    it('tells a group from an astatine-210 of the drawing', () => {
+      const at210: Group = (d, at, x, y) => { d.addBond(at, d.addAtom(x, y, 85, { isotope: 210 }).id, 1); };
+      expect(differ(at210, chain(1))).toBe(true);
+      expect(differ(at210, at210)).toBe(false);
+    });
     it('compares groups of other sizes without going through them', () => {
       const start = performance.now();
       expect(differ(typed('Et'), chain(2400))).toBe(true);
@@ -161,6 +168,21 @@ describe('CXSMILES fields', () => {
     expect(cxFields('&1:1,7;;Sg:n:3::ht')).toEqual(['&1:1,7', 'Sg:n:3::ht']);
     expect(cxFields('Sg:n:3,4:a;bar:ht;r')).toEqual(['Sg:n:3,4:a;bar:ht', 'r']);
     expect(cxFields('atomProp:0.note.a;b:c,&1:1')).toEqual(['atomProp:0.note.a;b:c', '&1:1']);
+  });
+});
+
+describe('CXSMILES with its fields parted by semicolons, given to the chemistry engine', () => {
+  // (made up: a chlorinated chain with a repeat unit; with commas it is as ChemAxon documents CXSMILES)
+  const text = (sep: string) => `C[C@H](Cl)CCC |Sg:n:3,4::ht${sep}&1:1|`;
+  it('gives the same molfile as with commas: its stereo group, and its repeat unit head-to-tail', () => {
+    const got = smilesMolblock(RDKit, text(';'))!;
+    expect(got).toBe(smilesMolblock(RDKit, text(',')));
+    expect(got).toMatch(/MDLV30\/STERAC1/);
+    expect(got).toMatch(/CONNECT=HT/);
+    for (const x of ['CCO |;&1:1|', 'C[C@H](Cl)CCC |&1:1;Sg:n:3,4::ht;r|', 'C[C@H](Cl)CCC |Sg:n:3,4::ht;;(,,;,,)|', 'C[C@H](Cl)CCC |$;;;;;A$;&1:1|']) expect(() => smilesMolblock(RDKit, x), x).not.toThrow();
+  });
+  it('gives a sheet the same values', () => {
+    expect(molProps(RDKit, text(';'))).toEqual(molProps(RDKit, text(',')));
   });
 });
 

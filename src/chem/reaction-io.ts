@@ -157,6 +157,15 @@ export function cxFields(extras: string): string[] {
   return fields;
 }
 
+/**
+ * A CXSMILES as the chemistry engine reads it, with a comma between two fields a semicolon parts: at one the engine drops the field after
+ * it, or takes it for part of the last. Any other text (a plain SMILES, a molfile) is as it was.
+ */
+export function cxForEngine(text: string): string {
+  const cx = text.includes(';') ? cxSmiles(text) : null;
+  return cx?.extras.includes(';') ? `${cx.smiles} |${cxFields(cx.extras).join(',')}|` : text;
+}
+
 /** A CXSMILES field's name: "(" for coordinates, "$" for atom labels, "$_AV" for atom values, else what is before its first colon (Sg, LN, m, &1). */
 export const cxFieldName = (f: string): string => (f.startsWith('(') ? '(' : f.startsWith('$_AV:') ? '$_AV' : f.startsWith('$') ? '$' : /^[^:]*/.exec(f)![0]);
 

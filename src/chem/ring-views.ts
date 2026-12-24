@@ -834,8 +834,11 @@ function sameGroup(doc: Doc, x: ViewRing['subs'][number], y: ViewRing['subs'][nu
   let centre = 0;
   copy.edit('Compare Groups', () => {
     centre = copy.addAtom(0, 0, 6).id;
-    // (astatine-210: a third group that is neither of them)
-    copy.addBond(centre, copy.addAtom(0, 0, 85, { isotope: 210 }).id, 1);
+    // (an astatine of a mass number that no atom of the two has or names: a third group that is neither of them)
+    let mass = 210;
+    // bounded: each step leaves out a mass number that one of the atoms (GROUP_ATOMS at most) has
+    while ([...x.branch, ...y.branch].some((id) => { const a = doc.atoms.get(id)!; return a.isotope === mass || !!a.label?.includes(String(mass)); })) mass++;
+    copy.addBond(centre, copy.addAtom(0, 0, 85, { isotope: mass }).id, 1);
     const at = new Map<number, number>();
     for (const id of [...x.branch, ...y.branch]) {
       const { id: _, multi: _m, ...a } = doc.atoms.get(id)!;
