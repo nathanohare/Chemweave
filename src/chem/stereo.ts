@@ -306,7 +306,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
         if (keep) { keep = false; continue; }
         size.set(c, size.get(c)! - members.length);
         size.set(fresh, members.length);
-        for (const i of members) { cls[i] = fresh; for (const [j] of heavy[i]) next.add(j); }
+        // (a hydrogen drawn out is not among its atom's heavy neighbors, and tells it nothing new)
+        for (const i of members) { cls[i] = fresh; if (!loneH[i]) for (const [j] of heavy[i]) next.add(j); }
         fresh++;
       }
     }
@@ -609,6 +610,8 @@ export function stereoTags(RDKit: any, molblock: string, skip: readonly number[]
   if (generic === 'highest' || !high.ok) return high;
   const table = readCtab(molblock);
   if (!table || !table.atoms.some((a) => a.sym === 'Og')) return high;
+  // (one R at most, highest everywhere, and still no center: none for any other R)
+  if (!high.atoms.length && !high.bonds.length && !high.undecided?.length && new Set(groups.map(([, name]) => name)).size < 2) return high;
   let blocks: { all: string[]; hydrogen: string | null };
   try {
     blocks = probeBlocks(table, groups);

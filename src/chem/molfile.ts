@@ -48,7 +48,7 @@ export interface MolExport {
   typed?: TypedAtoms[];
   /** Labels that could not be interpreted (shown as warnings). */
   unknownLabels: string[];
-  /** Molfile atoms that belong to multi-atom labels (positions made up, so no stereo label for them). */
+  /** Molfile atoms that belong to multi-atom labels (positions made up, so no stereo label for them), but for the atom a wedged or doubly bonded label between two bonds is on. */
   inLabel: number[];
   /**
    * Molfile atoms that stand for undefined groups (R, Ar, labels that can't be read), each with
@@ -1022,6 +1022,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     return L && k !== null && k < L.n ? L.base + k : attach.get(id)!;
   };
   const unknown: string[] = [];
+  // (wedges from a label with three bonds that are left to the one that says the same alone: keptMark)
+  const unsaid = new Set<number>();
   const inLabel: number[] = [];
   const genericAt: [number, string][] = [];
   const first = opts.stereo && ids.length ? doc.atoms.get(ids[0])! : { x: 0, y: 0 };
@@ -1341,7 +1343,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (hydrogens written on an element the engine counts otherwise, PbH4 or SnH4: kept by its valence)
       const stated = missing <= 0 && !ga.dummy ? statedValence(ga, used[k], ga.charge, kb.some((b) => b.order === 2 && (b.a === k || b.b === k)))
         // (an oxide's metal in a low state, Al2O or Mg2O, which the engine fills with hydrogens; metalOxide)
-        ?? (ga.hCount === 0 && !ga.charge && used[k] > 0 && isMetal(ga.z) && !hasImplicitH(ga.z) ? Math.round(used[k]) : undefined) : undefined;
+        ?? (ga.hCount === 0 && !ga.charge && (used[k] > 0 || g.atoms.length > 1) && isMetal(ga.z) && !hasImplicitH(ga.z) ? Math.round(used[k]) : undefined) : undefined;
       const ang = k * 2.4, r = k === 0 ? 0 : 0.35 + 0.05 * k;
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
       atoms.push({
@@ -1467,6 +1469,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // marked as a superatom S-group with the label, so other programs (and this one) show the label.
     // (laid out for the engine too where the group has stereo, which the places show)
     let laid: { x: number; y: number }[] | null = null;
+    // (whether it is between two bonds at an angle, not in a line or among three: only then does the drawing say which side its group is on)
+    let bent = false;
     const marked = !opts.stereo && hasStereoMarks(g);
     if (marked) stereoLabels.push({ base, g });
     // (and where it is between two atoms, so that a wedge from it says the same to the engine as in a file, however the drawing is turned)
@@ -1477,6 +1481,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const near = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => inSet.has(n)).map((n) => stand?.moves.get(n) ?? doc.atoms.get(n)!);
       const mx = near.reduce((t, p) => t + (p.x - first.x) / L, 0) / (near.length || 1), my = near.reduce((t, p) => t - (p.y - first.y) / L, 0) / (near.length || 1);
       const len = Math.hypot(x - mx, y - my);
+      if (near.length === 2) {
+        const [p, q] = near.map((n) => { const u = (n.x - first.x) / L - x, v = -(n.y - first.y) / L - y, d = Math.hypot(u, v) || 1; return { x: u / d, y: v / d }; });
+        bent = Math.hypot(p.x + q.x, p.y + q.y) > 0.1;
+      }
       // (one between two atoms: its atoms along the line where the label is, each end towards its own neighbor)
       const link = bridgeEnd.get(id), far = link && doc.bonds.get(link.second);
       if (!link || !far) laid = layOutGroup(g, x, y, near.length && len > 1e-6 ? { x: (x - mx) / len, y: (y - my) / len } : { x: 1, y: 0 });
@@ -1603,6 +1611,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       return Math.abs(cross) < 0.05 * Math.hypot(p.x - at.x, p.y - at.y) * Math.hypot(r.x - at.x, r.y - at.y);
     };
     const oneOn = drawnOn.length >= 2 && !(drawnOn.length === 2 && inLine()) && drawnOn.every((bid) => doc.bonds.get(bid)!.order === 1) && g.bonds.filter((b) => b.a === 0 || b.b === 0).length === 1;
+    const three = oneOn && drawnOn.length === 3 && !isMetal(g.atoms[0].z) ? marksAround(doc, id, stand?.moves) : null;
+    if (three) { const kept = keptMark(three); for (const l of three) if (l.up && l.bid !== kept) unsaid.add(l.bid); }
     g.atoms.forEach((ga, k) => {
       // (for the engine, spread expanded atoms a little so no two share a position)
       const ang = (k * 2.4);
@@ -1614,7 +1624,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const fx = fixed.get(k);
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
       map.push(k === 0 ? id : -1);
-      if (g!.atoms.length > 1 && !(k === 0 && oneOn)) inLabel.push(base + k);
+      // (the atom the label is on has its own place, opposite its bonds, where it is laid out for its wedge or double bond: CHMe shows its R or S)
+      if (g!.atoms.length > 1 && !(k === 0 && (oneOn || (laid && shown && bent)))) inLabel.push(base + k);
     });
     // (a chain double bond inside the label, the CH=CH of CH=CHCH3, is "cis or trans", 3, as a
     // written group's is: its atoms are placed by the layout, not drawn, so their coordinates must
@@ -1740,7 +1751,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // written plain. Only a ring of atoms the file holds, joined by bonds that count: not one closed
       // by a dative, hydrogen, ionic or partial bond, nor through a metal (an η² alkene drawn with a
       // bond from each carbon), nor through a label that stands for more than one atom.)
-      const stereo = sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4
+      const stereo = unsaid.has(b.id) ? 0 : sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4
         : order === 2 && b.order === 2 && drawn.display === 'wavy'
           && !drawnCisRing(doc, b, inSet) ? 3 : 0;
       const to = from === drawn.a1 ? drawn.a2 : drawn.a1;
@@ -2067,18 +2078,44 @@ export function bendSide(from: { x: number; y: number }, at: { x: number; y: num
  * half the page or more free, and the group goes there, or none is a wedge.
  */
 function besideWedge(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: number; y: number }>): { x: number; y: number } | null {
-  const at = moves?.get(id) ?? doc.atoms.get(id)!;
-  const lines = (doc.adj.get(id) ?? []).map((bid) => {
-    const b = doc.bonds.get(bid)!, n = b.a1 === id ? b.a2 : b.a1, p = moves?.get(n) ?? doc.atoms.get(n)!;
-    return { ang: Math.atan2(at.y - p.y, p.x - at.x), kind: wedgeEnd(doc, b)?.at !== id ? 'plain' : b.display };
-  }).sort((p, q) => p.ang - q.ang);
-  if (lines.length !== 3) return null;
+  const lines = marksAround(doc, id, moves);
+  if (!lines) return null;
+  const kept = keptMark(lines);
   const gaps = lines.map((l, i) => (lines[(i + 1) % 3].ang - l.ang + 2 * Math.PI) % (2 * Math.PI));
   if (gaps.some((v) => v > Math.PI - 0.02)) return null;
-  const kinds = lines.map((l) => l.kind), alone = kinds.findIndex((k) => kinds.filter((o) => o === k).length === 1), w = new Set(kinds).size === 2 ? alone : kinds.findIndex((k) => k !== 'plain');
+  const w = lines.findIndex((l) => l.bid === kept);
   if (w < 0) return null;
   const after = gaps[w], before = gaps[(w + 2) % 3], ang = after >= before ? lines[w].ang + after / 2 : lines[w].ang - before / 2;
   return { x: Math.cos(ang), y: Math.sin(ang) };
+}
+
+/** A bond at an atom: its direction on the page (y up), and 1 for a wedge from the atom, −1 for a hash, 0 for any other line. */
+interface Mark { bid: number; ang: number; up: number }
+
+/** The three bonds of an atom going round it, or null for one with more or fewer. */
+function marksAround(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: number; y: number }>): Mark[] | null {
+  const at = moves?.get(id) ?? doc.atoms.get(id)!, adj = doc.adj.get(id) ?? [];
+  if (adj.length !== 3) return null;
+  return adj.map((bid): Mark => {
+    const b = doc.bonds.get(bid)!, n = b.a1 === id ? b.a2 : b.a1, p = moves?.get(n) ?? doc.atoms.get(n)!, end = wedgeEnd(doc, b);
+    return { bid, ang: Math.atan2(at.y - p.y, p.x - at.x), up: end?.at !== id ? 0 : end.up ? 1 : -1 };
+  }).sort((p, q) => p.ang - q.ang);
+}
+
+/**
+ * Of the wedges and hashes from an atom with three bonds drawn, the one to write: the first, where each says the same on its own about the hydrogen
+ * or group not drawn there. A reader takes several of them with a fourth bond for something else: two wedges and the Me of CMe are not two wedges
+ * and the H of CH. Null where they contradict each other (a wedge and a hash all round, or a wedge on the middle and on the outer bond of a T),
+ * which says nothing.
+ */
+function keptMark(lines: readonly Mark[]): number | null {
+  const marked = lines.filter((l) => l.up);
+  // (which way round the three go, seen from in front, with that one toward the reader: the sign of the volume they span)
+  const turn = (m: Mark): number => {
+    const i = lines.indexOf(m), q = lines[(i + 1) % 3], r = lines[(i + 2) % 3];
+    return Math.sign(m.up * Math.sin(r.ang - q.ang));
+  };
+  return marked.length && marked.every((m) => turn(m) === turn(marked[0])) ? marked[0].bid : null;
 }
 
 /** A label's atoms as laid out, turned about the first so that the bonds from it to the others point, taken together, along `away`. */

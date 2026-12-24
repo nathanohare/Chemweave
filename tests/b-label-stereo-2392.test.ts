@@ -64,10 +64,28 @@ describe('a label with its groups written first', () => {
   it.each([
     // no source needed: the groups the label writes, each on the atom written after them, and that atom on the methyl drawn
     ['(Me3Si)2N', 'CN([Si](C)(C)C)[Si](C)(C)C'], ['(Me3Si)2CH', 'CC([Si](C)(C)C)[Si](C)(C)C'], ['(Me3Si)3Si', 'C[Si]([Si](C)(C)C)([Si](C)(C)C)[Si](C)(C)C'], ['(Ph2P)2N', 'CN(P(c1ccccc1)c1ccccc1)P(c1ccccc1)c1ccccc1'],
+    ['(Me2N)2C=N', 'CN=C(N(C)C)N(C)C'], ['(Me2N)3P=N', 'CN=P(N(C)C)(N(C)C)N(C)C'], ['(EtO2C)2C=CH', 'CC=C(C(=O)OCC)C(=O)OCC'], ['(Me3Si)2NC≡C', 'CC#CN([Si](C)(C)C)[Si](C)(C)C'],
+    ['(EtO2C)2CHCH=CH', 'CC=CC(C(=O)OCC)C(=O)OCC'], ['Me2C=CH', 'CC=C(C)C'], ['Me2C=CHCH2', 'CCC=C(C)C'], ['(MeO)2C=CH', 'CC=C(OC)OC'], ['Ph2C=N', 'CN=C(c1ccccc1)c1ccccc1'], ['F2C=CH', 'CC=C(F)F'],
+    // (by the P, which has room for the bond, not its O)
+    ['(Me2N)2P=O', 'CN(C)P(C)(=O)N(C)C'], ['(EtO)2P=O', 'CCOP(C)(=O)OCC'],
     ['(Me2CH)2N', 'CC(C)N(C)C(C)C'], ['(Me3SiO)2CH', 'CC(O[Si](C)(C)C)O[Si](C)(C)C'], ['CH(Me2N)2', 'CC(N(C)C)N(C)C'], ['(Me3SiCH2)2N', 'CN(C[Si](C)(C)C)C[Si](C)(C)C'], ['((CH3)3Si)2N', 'CN([Si](C)(C)C)[Si](C)(C)C'],
   ])('%s on a bond is joined by its last atom', (text, smiles) => {
     expect(saved(label(text, 6))).toBe(canonical(smiles));
     expect(warned(label(text, 6))).toBe('');
+  });
+  it.each(['(Me2N)3P', '(Me3Si)2S', '(Me2N)3PO', '(Me2N)2CO', '(Me2N)2C=O', '(Me3Si)2C=CH2', 'Me2C=O', '(MeO)3P=O'])('%s, a whole molecule, is flagged on a bond', (text) => {
+    expect(warned(label(text, 6))).toContain('bonds');
+  });
+  it.each([['Ph2C=N', 7], ['Ph3P=N', 7], ['Ph2C=CH', 6], ['Ph3P=CH', 6], ['F2C=CH', 6], ['(Me2N)2C=N', 7]])('%s on palladium is joined by its last atom', (text, z) => {
+    // no source needed: the atom the label writes last, z, has the bond to Pd, and no hydrogen is made up on it
+    const block = toMolfile(label(text, 46), label(text, 46).atoms.keys(), '', {}).molblock, m = RDKit.get_mol(block), g = JSON.parse(m.get_json()).molecules[0];
+    m.delete();
+    const at = g.atoms.findIndex((x: { z?: number }) => x.z === 46), bond = g.bonds.find((b: { atoms: number[] }) => b.atoms.includes(at));
+    expect(g.atoms[bond.atoms.find((k: number) => k !== at)].z ?? 6).toBe(z);
+    expect(bond.bo ?? 1).toBe(1);
+  });
+  it('an oxidation number is not iodine', () => {
+    for (const text of ['Co(III)', '[Fe(III)(CN)6]']) expect(warned(label(text)), text).not.toBe('');
   });
   it('a hydrogen sulfate or a carboxylate in brackets is still joined by its O', () => {
     // no source needed: HSO4 is O–SO2–OH and O2CCF3 is O–C(=O)–CF3; [bis(trifluoroacetoxy)iodo]benzene by name in PubChem
@@ -91,7 +109,7 @@ describe('a salt or anion written as one label', () => {
     expect(saved(label(text))).toBe(canonical(smiles));
     expect(warned(label(text))).toBe('');
   });
-  // no source needed: the formula each label writes
+  // Formulas by name in PubChem: sodium tungstate, sodium molybdate, potassium perrhenate, sodium hypophosphite
   it.each([['Na2WO4', 'Na2O4W'], ['Na2MoO4', 'MoNa2O4'], ['KReO4', 'KO4Re'], ['NaH2PO2', 'H2NaO2P']])('%s has the formula it writes', (text, formula) => { expect(labelTip(text, [])?.formula).toBe(formula); });
   it.each([
     // (by name in PubChem, as above)
@@ -99,6 +117,10 @@ describe('a salt or anion written as one label', () => {
   ])('%s is the same ion with its − typed or beside it', (text, smiles) => {
     expect([saved(label(`${text}−`)), saved(label(text, 0, -1))]).toEqual([canonical(smiles), canonical(smiles)]);
   });
+  it.each([
+    // by name in PubChem: hydrogen sulfite, hydrogen selenite, dihydrogen phosphite, benzenesulfinate, formate
+    ['SO3H', 'OS(=O)[O-]'], ['HSO3', 'OS(=O)[O-]'], ['SeO3H', 'O[Se](=O)[O-]'], ['PO3H2', 'O[PH](=O)[O-]'], ['SO2Ph', '[O-]S(=O)c1ccccc1'], ['O2CH', '[O-]C=O'],
+  ])('%s with a − beside it has it on an O', (text, smiles) => { expect(saved(label(text, 0, -1))).toBe(canonical(smiles)); });
 });
 
 describe('an isocyanide written from its alkyl', () => {
@@ -111,6 +133,10 @@ describe('an isocyanide written from its alkyl', () => {
     expect(smiles).toMatch(/#/);
     // (IUPAC 2021 atomic weights: C 12.011, H 1.008, N 14.007, Pd 106.42)
     expect(all.amw).toBeCloseTo(carbons * 12.011 + hydrogens * 1.008 + 14.007 + 106.42, 1);
+  });
+  it('CN(CH2)6NC is a diisocyanide', () => {
+    // 1,6-diisocyanohexane, by name in PubChem
+    expect(saved(label('CN(CH2)6NC'))).toBe(canonical('[C-]#[N+]CCCCCC[N+]#[C-]'));
   });
   it('an amine written from its CH3 stays one', () => { expect(saved(label('CH3HNC', 46))).not.toMatch(/#/); });
 });
@@ -167,6 +193,19 @@ describe('R and S beside labels', () => {
       compared++;
     }
     expect(compared).toBe(90);
+  });
+  it('CMe and CD with two or three wedges alike read as CH there, and a wedge beside a hash says nothing', () => {
+    // no source needed: as above; a wedge and a hash next to a plain line contradict each other (IUPAC 2006 recommendations, ST-1.1.10)
+    const W = 'wedge', H = 'hashWedge', o = 'solid';
+    for (const turn of [0, 40, 115, 200]) for (const ways of [[W, W, o], [W, o, W], [o, H, H], [W, W, W], [H, H, H], [W, H, o], [o, H, W]] as const) {
+      const [h, d, me] = ['CH', 'CD', 'CMe'].map((text) => { const { doc, ids } = center(text, [0, 110, 235].map((a) => a + turn), [...ways]); return letter(doc, ids[0]).replace('?', ''); });
+      expect([d, me], `${turn} ${ways}`).toEqual([h, h]);
+      expect(h !== '').toBe(!((ways as readonly string[]).includes(W) && (ways as readonly string[]).includes(H)));
+    }
+  });
+  it('a hydrogen drawn out does not tell two groups alike apart', () => {
+    const { doc, ids } = drawing([[0, 0, 6], [-1, 0, 6, { label: 'Et' }], [1, 0, 6], [2, 0, 6], [2, 1, 1], [1, 1, 1], [0, 1, 8], [0, -1, 7]], [[0, 1], [0, 2], [2, 3], [3, 4], [2, 5], [0, 6], [0, 7]]);
+    expect(possibleStereocentres(doc, doc.atoms.keys()).has(ids[0])).toBe(false);
   });
   /** A center with a wedge to its last branch, each branch a row of atoms. */
   const branches = (rows: [number, object?][][]) => {
