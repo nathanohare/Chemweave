@@ -54,6 +54,7 @@ const LEFT_OUT: Record<string, string> = {
   entries: 'The folder holds too many files and folders to search whole: choose a smaller folder.',
   depth: 'Folders nested more than 12 deep were not searched.',
   device: 'Files and folders with a name Windows keeps for a device (such as NUL or AUX) were not searched.',
+  link: 'Links to files and folders elsewhere were not followed, so what they point to was not searched.',
   unreadable: 'Some files or folders could not be opened, so they were not searched.',
 };
 /** What to say after a search of a folder's files that `listed` holds, when some were left out ('' when none were). */
