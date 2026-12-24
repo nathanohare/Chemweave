@@ -482,8 +482,8 @@ export class DocPanel {
   /** How wide a column is on a page set up so. */
   private columnRoom(p: PageSetup): number {
     const w = p.w - p.left - p.right;
-    // (columnsOf never gives less than it lays text out in)
-    const { n, gap } = columnsOf(p, w);
+    // (with the space as it is set: columnsOf narrows one that leaves no room, and never gives less than it lays text out in)
+    const { n } = columnsOf(p, w), gap = n > 1 ? Math.max(0, p.colGap ?? COL_GAP) : 0;
     return (w - gap * (n - 1)) / n;
   }
 

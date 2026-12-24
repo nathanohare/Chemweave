@@ -6,7 +6,7 @@ import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber, otherQuantity } from '../chem/bench';
 import { ESTIMATE_NOTE, boilingAtOneAtm, carriedToOneAtm, nearNormal, pressureAtStart, pressureBefore } from '../chem/boiling-point';
-import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, changeAt, closedCup, WITH_DENIED, deniedAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, plainDegrees, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit } from '../chem/source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, changeAt, closedCup, WITH_DENIED, deniedAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -190,8 +190,10 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   // the text as read: tolerances out ("326 +/- 4 °C" is 326), "ca.78" as "ca 78"
   const plain = plainDegrees(t), own = kind === 'flash' ? ownFlash(plain) : withoutSolutions(plain);
   const p = own.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca ');
-  type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; closed: boolean; unread: boolean; breaks: boolean; melts: boolean };
+  type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; closed: boolean; unread: boolean; breaks: boolean; melts: boolean; changes: boolean };
   const hits: Hit[] = [];
+  // (the end of the last temperature that is no melting point: water lost, a glass transition)
+  let notMelting = 0;
   let deniedTo = 0;
   for (const m of p.matchAll(TEMP)) {
     const at = m.index ?? 0, end = at + m[0].length;
@@ -209,6 +211,12 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     // (nor one it is said not to decompose at, "no decomposition below 150 °C")
     if (deniedAt(p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, deniedTo, p.lastIndexOf(';', at) + 1, at - 200), at)) || (deniedTo && WITH_DENIED.test(p.slice(deniedTo, at)))) { deniedTo = end; continue; }
     if (isCondition(p, at, end, unit)) continue;
+    // a temperature it loses its water at, or a glass transition, is no melting point
+    if (kind === 'mp') {
+      const lead = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, notMelting, p.lastIndexOf(';', at) + 1, p.lastIndexOf('. ', at) + 1), at);
+      // (nor the same in its other unit, "120 °C (248 °F)")
+      if (meltsNot(lead, p.slice(end, end + 80)) || (notMelting && lead.trim() === '(' && /^\)/.test(p.slice(end)))) { notMelting = end; continue; }
+    }
     // a boiling point's pressure is part of the value read ("at 760 mm Hg" needs no note)
     // ("243.5 °C, decomp (760 mm Hg)")
     const said = boiling ? /^,? ?\(?decomp[a-z]{0,8}\.?\)?(?= ?\()/i.exec(p.slice(end, end + 24))?.[0].length ?? 0 : 0;
@@ -225,7 +233,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     // one or the last ";"; outside review of #1078)
     const own = boiling ? ownPart(seg.split(/vapou?r/i)[0], unit || 'C', toCelsius(m[1], unit || 'C')) : '';
     const unread = boiling && pr === null && ((again && last.unread) || lead !== null || PRESSURE_UNREAD.test(own) || VACUUM_BEFORE.test(since));
-    hits.push({ at, end: normal ? end + said + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread, breaks: pr === null && boiling && !/boil|distil|\bb\.? ?p\b/i.test(since) && !!changeAt(since, p.slice(end, end + 160)), melts: (!hits.length || (startsValue(since, p.slice(end, end + 80)) && /;[^;]*$/.test(p.slice(Math.max(0, at - 40), at))) || /melt|\bm\.? ?p\b|fusion/i.test(since)) && !/\bwhich melts/i.test(since) && !changeAt(since, '')?.only && changeAt('', p.slice(end, end + 80))?.how !== 'sublimes' });
+    hits.push({ at, end: normal ? end + said + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread, breaks: pr === null && boiling && !/boil|distil|\bb\.? ?p\b/i.test(since) && !!changeAt(since, p.slice(end, end + 160)), melts: ((!hits.length && !notMelting) || (startsValue(since, p.slice(end, end + 80)) && /;[^;]*$/.test(p.slice(Math.max(0, at - 40), at))) || /melt|\bm\.? ?p\b|fusion/i.test(since)) && !/\bwhich melts/i.test(since) && !changeAt(since, '')?.only && changeAt('', p.slice(end, end + 80))?.how !== 'sublimes', changes: !!changeAt(since, p.slice(end, end + 80)) });
   }
   if (!hits.length) return { value: null, note: noteText(t) };
   // at normal pressure first, then one with no pressure given, then the one at the pressure nearest it
@@ -238,7 +246,9 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
       ?? boils.reduce((x, y) => (off(y) < off(x) ? y : x))
     : kind === 'flash' ? hits.find((x) => x.closed) ?? hits[0]
       // (one it melts at before one it only decomposes or sublimes at, as readMeltingPoint takes it)
-      : hits.find((x) => x.melts) ?? hits[0];
+      // (after water lost or a glass transition, only what is said to melt, decompose or sublime: not a density's or a flash point's)
+      : hits.find((x) => x.melts) ?? (notMelting ? hits.find((x) => x.changes) : hits[0])!;
+  if (!h) return { value: null, note: noteText(t) };
   if (h.unread) return { value: null, note: noteText(t) };
   // the qualifier goes with the reading, even when the source's own °C is taken below
   const q = qualifier(p.slice(0, h.at));

@@ -499,6 +499,12 @@ export function isMetalLabel(label: string): boolean {
   return leadingMetal(t) !== null;
 }
 
+/** The complex a whole label in round brackets is, the PdCl2 of (PdCl2); null for any other label ((PtBu3) is a phosphine). */
+export function roundComplex(label: string): string | null {
+  const m = /^\((([A-Z][a-z]?)(?![a-z])[^()]*(?:\([^()]*\)[^()]*)*)\)$/.exec(label.trim());
+  return m && isMetal(elementNumber(m[2]) ?? 0) && !GROUP_LIKE.has(m[2]) && !startsAsGroup(label) && m[1] !== m[2] ? m[1] : null;
+}
+
 /**
  * Labels whose first letters read like a metal but are a group's: P with tert-butyls (PtBu2, not
  * Pt), N with isopropyls or isobutyls (NiPr2, diisopropylamino, not Ni), and MOM or MEM ethers;

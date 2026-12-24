@@ -8,7 +8,7 @@
 
 import { Doc, applyBase, captionBase, flipsFreely, frozenStereo, pictureRadius, type Arrow, type Caption, type Media, type Shape } from '../model';
 import { shapeDef } from '../render/picture-fx';
-import { flatten, insideOutline, isPenId, moveSteps } from '../design/geo';
+import { flatten, insideOutline, moveSteps } from '../design/geo';
 import { playableUrl, playWindow, volumeAt } from './media';
 import { layoutText, PPT_SINGLE } from '../text/layout';
 import { measureText } from '../render/renderer';
@@ -36,6 +36,7 @@ import {
   buildSteps, partStates, slideParts, partOf, hostOf, mainAnims, triggerSeqs, splitParas, expandParas, moved, wholeOnParas,
   type Anim, type Emph, type Part, type PartState, type Step, type Transition, type Side,
 } from './animation';
+import { filledAsOutline, openCurve } from './held-emphasis';
 
 const ease = (p: number) => 1 - (1 - p) ** 3;
 /** The longest a click on a canvas slide takes to play backwards (seconds): longer ones are sped up. */
@@ -925,9 +926,9 @@ function recoloured(doc: Doc, part: Part, colour: string): Doc {
       for (const sh of [...d.shapes.values()]) {
         if (sh.kind === 'picture' || sh.kind === 'table') continue;
         // (a line, a bracket, a sign or an open curve is drawn in its line's colour, and has nothing to fill)
-        if (sh.kind === 'line' || sh.kind === 'bracket' || sh.kind === 'symbol' || (isPenId(sh.geo) && !sh.filled && !sh.picFill)) { d.updateShape(sh.id, { color: colour }); continue; }
-        // (a picture fill is drawn in preference to any colour, so it goes)
-        d.updateShape(sh.id, { filled: true, fillColor: colour, fill: undefined, picFill: undefined });
+        if (sh.kind === 'line' || sh.kind === 'bracket' || sh.kind === 'symbol' || openCurve(sh)) { d.updateShape(sh.id, { color: colour }); continue; }
+        // (a picture fill is drawn in preference to any colour, so it goes; one filled in its outline's color gets no outline by it)
+        d.updateShape(sh.id, { filled: true, fillColor: colour, fill: undefined, picFill: undefined, ...(filledAsOutline(sh) ? { color: colour } : {}) });
       }
     } else {
       for (const c of [...d.captions.values()]) d.updateCaption(c.id, { runs: c.runs.map((r) => ({ ...r, color: colour })) });

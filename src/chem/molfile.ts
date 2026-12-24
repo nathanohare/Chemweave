@@ -531,6 +531,8 @@ function labelZ(g: MiniGraph, z: number | undefined): number | undefined {
 }
 
 const STATED_H = statedH;
+/** Elements a label can show with two bonds and no hydrogens: a carbene's C, the Si and Ge of SiF2 and GeCl2, the Bi of BiO. */
+const DIVALENT: ReadonlySet<number> = new Set([6, 14, 32, 83]);
 
 /**
  * The valence to write for a label's atom that states its hydrogens (the H4 of PbH4) on an element
@@ -1538,7 +1540,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const fixed = new Map<number, { val: number; rad: number }>();
     const abbreviation = !!(a.group || NICKNAMES[a.label!]);
     // (one atom too, a CH2 radical contracted under a name of its own: [CH2] keeps its two hydrogens)
-    if ((g.atoms.length > 1 || (abbreviation && val === undefined)) && (abbreviation || g.atoms.some((ga) => (ga.hCount !== undefined && !ga.dummy && (ga.hCount || isMetal(ga.z)) && STATED_H(ga.z)) || (ga.hCount === 0 && ga.z === 6 && !ga.charge)))) {
+    if ((g.atoms.length > 1 || (abbreviation && val === undefined)) && (abbreviation || g.atoms.some((ga) => (ga.hCount !== undefined && !ga.dummy && (ga.hCount || isMetal(ga.z)) && STATED_H(ga.z)) || (ga.hCount === 0 && DIVALENT.has(ga.z) && !ga.charge)))) {
       const used = g.atoms.map((_, k) => (k === 0 ? own : 0));
       // (a bond that meets another atom of the label, by its BeginAttach or EndAttach, counts on
       // that atom, not the first: F–CH2SiH2–Cl keeps both of the SiH2's hydrogens)
@@ -1560,8 +1562,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
           if (v !== undefined) { fixed.set(k, { val: v, rad: 0 }); return; }
           if (!hasImplicitH(ga.z)) return;
         }
-        // (and the C of a carbene written in a metal's label, Pd(IMes)Cl2, its pair given to the metal)
-        if (!abbreviation && !(ga.z === 6 && ga.hCount === 0 && !ga.charge && used[k] - coordAt[k] === 2)) return;
+        // (and the Ge of GeCl2, the C of a carbene written in a metal's label, Pd(IMes)Cl2, its pair given to the metal)
+        if (!abbreviation && !(DIVALENT.has(ga.z) && ga.hCount === 0 && !ga.charge && used[k] - coordAt[k] === 2)) return;
         const v = used[k] - coordAt[k], missing = implicitHydrogens(ga.z, v, ga.charge + (k === qAt ? q : 0)) - ga.hCount;
         if (missing > 0) fixed.set(k, { val: Math.round(v) + ga.hCount, rad: files ? 0 : missing === 1 ? 2 : missing === 2 ? 1 : 0 });
       });
