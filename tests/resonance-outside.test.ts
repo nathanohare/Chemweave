@@ -159,11 +159,12 @@ describe('commands on a drawn hybrid', () => {
   // draws or stores the dashed lines may look at them: a new reader is added here once it is one of those.
   it('only drawing and file code looks at a hybrid’s dashed lines', () => {
     const files = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts')).map((f) => f.replace(/\\/g, '/'));
-    const readers = files.filter((f) => /\basDrawn\(|\.hybrid\b/.test(readFileSync(`src/${f}`, 'utf8'))).sort();
+    const readers = files.filter((f) => /\bas(?:Drawn|Hybrid)\(|\.hybrid\b/.test(readFileSync(`src/${f}`, 'utf8'))).sort();
     expect(readers).toEqual([
       'chem/cleanup.ts', // tells two looks apart
       'chem/double-bond-side.ts', // where the lines run
       'chem/hybrid.ts',
+      'chem/orbital-follow.ts', // which bonds are drawn without the line of an orbital's π bond
       'chem/push-electrons.ts', // takes the look off a product
       'chem/resonance-draw.ts', // draws one
       'deck/deck.ts', // tells two looks apart

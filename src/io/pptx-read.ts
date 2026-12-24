@@ -5445,7 +5445,7 @@ const SHOW_JUMP_OF: Record<string, string> = { firstslide: '#first', lastslide: 
 const GONE = Symbol('gone');
 /** A design shape's look: taken from PowerPoint when its fill, outline or effects were changed there. */
 // duplicate-ok: what PowerPoint can change; the Format Painter's list also has what only this program has
-const GEO_LOOK_KEYS = ['color', 'filled', 'fill', 'fillColor', 'fill2', 'gradAngle', 'gradRadial', 'pattern', 'patternColor', 'patternSize', 'patternTransparency', 'patternClear', 'fade', 'transparency', 'lineWidth', 'lineTransparency', 'bold', 'dashed', 'dotted', 'hashSpacing', 'shadow', 'shadowBetween', 'shadowSize', 'shadowBlur', 'shadowAngle', 'shadowColor', 'shadowOpacity', 'glow', 'softEdge', 'reflection', 'bevel', 'picFill'] as const;
+const GEO_LOOK_KEYS = ['color', 'filled', 'fill', 'fillColor', 'fill2', 'gradAngle', 'gradRadial', 'shadeSteps', 'pattern', 'patternColor', 'patternSize', 'patternTransparency', 'patternClear', 'fade', 'transparency', 'lineWidth', 'lineTransparency', 'bold', 'dashed', 'dotted', 'hashSpacing', 'shadow', 'shadowBetween', 'shadowSize', 'shadowBlur', 'shadowAngle', 'shadowColor', 'shadowOpacity', 'glow', 'softEdge', 'reflection', 'bevel', 'picFill'] as const;
 /** A text box's settings PowerPoint has no place for, kept from our tag when PowerPoint's text is read. */
 const OWN_CAPTION_KEYS = ['piece', 'ole', 'grp', 'grpPath', 'grpName', 'stack', 'attach', 'ignoreWarnings', 'chem', 'results'] as const;
 
@@ -6151,7 +6151,13 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
  */
 function separateOrbitals(doc: Doc, shapes: Shape[]): void {
   // (an orbital of one shape, in no group, is a group of its own)
-  const where = (sh: Shape) => sh.grp ?? `shape${sh.id}`;
+  // (a π system's lobes are one orbital whatever groups they are in, unless there are two of the same lobe: a copy)
+  const parts = new Set<string>(), copied = new Set<number>();
+  for (const { orb } of shapes) if (orb?.kind === 'pi' && orb.id !== undefined) { const key = `${orb.id}|${orb.part}`; if (parts.has(key)) copied.add(orb.id); else parts.add(key); }
+  // (of copies whose lobes are in no group, the first of each lobe go together, then the second)
+  const nth = new Map<string, number>(), turnOf = new Map<number, number>();
+  for (const { id, grp, orb } of shapes) if (grp === undefined && orb?.id !== undefined && copied.has(orb.id)) { const key = `${orb.id}|${orb.part}`, n = nth.get(key) ?? 0; nth.set(key, n + 1); turnOf.set(id, n); }
+  const where = (sh: Shape) => (sh.orb?.kind === 'pi' && sh.orb.id !== undefined && !copied.has(sh.orb.id) ? 'π' : sh.grp ?? (turnOf.has(sh.id) ? `copy${turnOf.get(sh.id)}` : `shape${sh.id}`));
   const groupsOf = new Map<number, Set<number | string>>();
   for (const sh of shapes) {
     const id = sh.orb?.id;
@@ -6394,7 +6400,7 @@ function roundRadius(spPr: Element | null, box: Pick<Shape, 'x1' | 'y1' | 'x2' |
 const PLAIN_SHAPE_FIELDS: { [K in Exclude<keyof Shape, 'id' | 'kind' | 'x1' | 'y1' | 'x2' | 'y2' | 'name' | 'hidden' | 'ring' | 'pin' | 'frame'>]-?: 'number' | 'string' | 'boolean' | 'object' } = {
   piece: 'number', ppt: 'boolean', pen: 'string', grp: 'number', grpPath: 'object', grpName: 'string', stack: 'number', poly: 'object', geo: 'string', adjust: 'object', orbital: 'string', orb: 'object',
   text: 'object', textAlign: 'string', textValign: 'string', lineWidth: 'number', lineTransparency: 'number', transparency: 'number', rot: 'number', flipH: 'boolean', flipV: 'boolean', dashed: 'boolean',
-  hashSpacing: 'number', dotted: 'boolean', filled: 'boolean', fill: 'string', fill2: 'string', gradAngle: 'number', gradRadial: 'boolean',
+  hashSpacing: 'number', dotted: 'boolean', filled: 'boolean', fill: 'string', fill2: 'string', gradAngle: 'number', gradRadial: 'boolean', shadeSteps: 'number',
   pattern: 'string', patternColor: 'string', patternSize: 'number', patternTransparency: 'number', patternClear: 'boolean', fillColor: 'string',
   fade: 'number', rounded: 'boolean', radius: 'number', shadow: 'boolean', shadowBetween: 'boolean', shadowSize: 'number', shadowColor: 'string',
   shadowOpacity: 'number', shadowAngle: 'number', shadowBlur: 'number', glow: 'object', softEdge: 'number', bevel: 'object', reflection: 'object',
@@ -6432,7 +6438,7 @@ function plainShapeFields(s: Record<string, unknown>): Partial<Shape> {
 
 /** A box's, oval's or line's look, as PowerPoint can change it (see ourShape). */
 // duplicate-ok: the part of GEO_LOOK_KEYS a plain box or line has (hashSpacing for its dashes)
-const PLAIN_LOOK_KEYS = ['color', 'filled', 'fillColor', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'dashed', 'dotted', 'bold', 'lineWidth', 'hashSpacing', 'shadow', 'shadowSize', 'pattern', 'patternColor', 'patternSize', 'patternTransparency', 'patternClear', 'transparency', 'lineTransparency'] as const;
+const PLAIN_LOOK_KEYS = ['color', 'filled', 'fillColor', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'shadeSteps', 'dashed', 'dotted', 'bold', 'lineWidth', 'hashSpacing', 'shadow', 'shadowSize', 'pattern', 'patternColor', 'patternSize', 'patternTransparency', 'patternClear', 'transparency', 'lineTransparency'] as const;
 
 /**
  * What each thing on a slide saved here (read with ids from READING_IDS up) is numbered once read:
