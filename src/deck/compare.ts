@@ -548,7 +548,7 @@ function shapeKey(s: Shape): string {
   // (with its line color: a style's lines are drawn in it)
   if (s.kind === 'table') { const line = tableLine(s); return `table:${stable(s.table)}${line ? `:${line}` : ''}`; }
   // (nor by the numbers each deck gives its own things: its group, its bracket's other half, its place in the order, what a frame is round)
-  const { id: _i, x1: _a, y1: _b, x2: _c, y2: _d, z: _z, grp: _g, grpPath: _p, grpName: _n, bracketPair: _bp, piece: _pc, stack: _s, name: _m, ole: _o, ppt: _pp, ...look } = s;
+  const { id: _i, x1: _a, y1: _b, x2: _c, y2: _d, z: _z, grp: _g, grpPath: _p, grpName: _n, bracketPair: _bp, piece: _pc, stack: _s, name: _m, pen: _pn, ole: _o, ppt: _pp, ...look } = s;
   return `shape:${stable({ ...look, ...(s.frame ? { frame: { padX: s.frame.padX, padY: s.frame.padY, fit: s.frame.fit } } : {}), ...(s.newman?.link ? { newman: { ...s.newman, link: true } } : {}), ...(s.smart?.marked ? { smart: { ...s.smart, marked: undefined } } : {}), ...(s.orb ? { orb: { ...s.orb, id: undefined } } : {}) })}`;
 }
 

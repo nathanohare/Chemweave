@@ -457,12 +457,23 @@ class DocxWriter {
   private numberedList(p: ParaStyle, info: ListInfo | undefined, before: ParaStyle | undefined, cur: number): number {
     let got = this.pickNumbered(p, info, before, cur);
     if (p.list !== 'number' || p.cont) return got;
+    // (an item written in a list kept from the file is not one of the list made here: Word doesn't count it there)
+    if (info?.n !== undefined && this.keptItem(p)) return got;
     const level = Math.max(0, Math.min(8, p.level ?? 0));
+    // (an item made here between those of a kept list, 2. between a kept 1. and 3.: Word counts it from the items made here alone, so it
+    // starts a list at the number shown)
     // (a level further in that Word would go on counting from earlier items of the list, past deeper ones, where ListCounter counts it
     // afresh, a. bullet i. then a. again: a list that starts the level again, as for the item after a bullet; worked out as Word counts)
-    if (level > 0 && got > 0 && info?.n !== undefined && got === cur && this.ownNext(got, level, false) !== info.n) got = this.newList(`n${p.scheme ?? ''}`, info.n, level);
+    if ((level > 0 || this.keptNumCount > 0) && got > 0 && info?.n !== undefined && got === cur && this.ownNext(got, level, false) !== info.n) got = this.newList(`n${p.scheme ?? ''}`, info.n, level);
     if (got > 0) this.ownNext(got, level, true);
     return got;
+  }
+
+  /** The file's own list an item is still written in (its id there): while the item's list is of the kind it was read as, with its number's look; undefined for any other. */
+  private keptItem(p: ParaStyle): string | undefined {
+    if (!p.list || p.cont) return undefined;
+    const raw = keptPPr(p), key = p.list === 'bullet' ? `b${p.bullet ?? ''}` : `n${p.scheme ?? ''}`;
+    return raw.num !== undefined && raw.nk === key && raw.nl === JSON.stringify(p.numLook ?? null) && this.keptNumIds.has(raw.num) ? raw.num : undefined;
   }
 
   /** Word's counts of the lists made here, by their levels (abstractNum): each level's last number, and a list's own start for a level not yet counted in it. */
@@ -1250,7 +1261,8 @@ class DocxWriter {
       // the file's own list while the item's list is of the kind it was read as (and its number's look),
       // decided along the run of items so Word numbers each as it is numbered here (G2-13)
       const level = Math.max(0, Math.min(8, ps.level ?? 0));
-      kept = raw.num !== undefined && raw.nk === key && raw.nl === JSON.stringify(ps.numLook ?? null) ? this.keptListId(raw.num, level, ps.list === 'number') : undefined;
+      const from = this.keptItem(ps);
+      kept = from !== undefined ? this.keptListId(from, level, ps.list === 'number') : undefined;
       // a numbered list's own Word list (so it counts from 1), else the one its kind shares
       const id = kept ?? String((ps.list === 'number' && listNum > 0 && this.numKeys[listNum - 1] === key ? listNum : this.sharedNum(key)) + this.keptNumCount);
       pPr.push(`<w:numPr><w:ilvl w:val="${Math.max(0, Math.min(8, ps.level ?? 0))}"/><w:numId w:val="${id}"/></w:numPr>`);

@@ -2039,7 +2039,7 @@ class Writer {
     // programs without equations show its picture (300 dots per inch)
     let fallback = '';
     try {
-      const svg = new TextDecoder().decode(fromDataUrl(shapeMathPicture(m, this.measure)).bytes);
+      const svg = new TextDecoder().decode(fromDataUrl(shapeMathPicture(m, this.measure, { w, h })).bytes);
       const k = 300 / 72;
       const png = await this.opts.svgToPng(svg, Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
       fallback = picXml(id, name, this.addMedia(path, png, 'png'), null, box, null, null, undefined, alt || mathText(m.tex), undefined, { rot: s.rot, hidden: s.hidden });
@@ -2957,8 +2957,8 @@ export function groupXml(id: number, name: string, box: Rect, kids: string, nvPr
     `<p:grpSpPr><a:xfrm>${off}${ext}<a:chOff x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:chExt cx="${Math.max(0, emu(box.x2 - box.x1))}" cy="${Math.max(0, emu(box.y2 - box.y1))}"/></a:xfrm></p:grpSpPr>${kids}</p:grpSp>`;
 }
 
-/** Whether a line of ink has nothing PowerPoint's own ink has no place for. */
-const inkOnly = (s: Shape): boolean => isPenInk(s) && plainInk(s) && s.x1 <= s.x2 && s.y1 <= s.y2 && !(['rot', 'flipH', 'flipV', 'link', 'alt', 'hidden', 'locked', 'text'] as const).some((k) => s[k]);
+/** Whether a line of ink has nothing PowerPoint's own ink has no place for (a name given to it is one). */
+const inkOnly = (s: Shape): boolean => isPenInk(s) && !s.pen && plainInk(s) && s.x1 <= s.x2 && s.y1 <= s.y2 && !(['rot', 'flipH', 'flipV', 'link', 'alt', 'hidden', 'locked', 'text'] as const).some((k) => s[k]);
 
 /** An ink object as its file had it (p:contentPart, ECMA-376 Part 1, 19.3.1.14, with [MS-PPTX]'s p14 properties), with its `lines` as shapes for programs that don't know ink (LibreOffice takes a choice that asks only for p14, and shows nothing of it: aink, Office 2016's ink, it leaves alone). */
 function inkPartXml(id: number, rid: string, { ink, x, y }: KeptInk, tags: string, lines: string): string {

@@ -115,6 +115,10 @@ const SECOND_PRESSURE = /^ ?(?:\((?:SRC:)? ?[<>~]? ?\d[^();°]{0,30}(?:Hg|torr|P
 const AT_AFTER = /^\s*(?:\(\s*)?(?:(?:at|@)\s*)?([−-]?\d+(?:\.\d+)?)\s*(?:°\s*|deg(?:rees?)?\.?\s*)?([CFK])\b/i;
 /** A temperature right before a pressure, with a colon ("At 20 °C: 2.3 kPa", "(77 °F): 0.6 mmHg", or one that starts its clause). */
 const AT_BEFORE = /(?:\bat|@|\(|^|;) ?([−-]?\d+(?:\.\d+)?) ?(?:°|deg[a-z]*\.?)? ?([CFK]) ?\)? ?: ?$/i;
+/** The same in brackets with no colon, "(20 °C) 12 hPa": only where it starts its clause or follows "vapor pressure", as after a pressure it is that one's. */
+const AT_IN_BRACKETS = /(?:^|;|\b(?:VP|vapou?r pressures?)[,:]?) ?[([] ?(?:at |@ ?)?([−-]?\d+(?:\.\d+)?) ?(?:°|deg[a-z]*\.?)? ?([CFK]) ?[)\]] ?$/i;
+/** Another temperature in brackets and its own pressure after a reading: "(20 °C) 12 hPa (50 °C) 40 hPa". */
+const NEXT_IN_BRACKETS = /^ ?,? ?[([][^()[\]]{1,20}[)\]] ?[<>~]? ?\d/;
 /** A limit's words between that temperature and the pressure. */
 const LIMIT_WORDS = /(?:[<>~≈≤≥]|less than|greater than|about|approximately) ?$/i;
 
@@ -146,7 +150,10 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
   const atC = (h: Hit): number | null => {
     const after = t.slice(h.end, h.end + 400).split(';')[0];
     const rest = after.replace(SECOND_PRESSURE, '').replace(/^ ?[)/]+ ?(?=at\b|@)/i, ' ').split(/,|\. /)[0];
-    return saneCelsius(AT_AFTER.exec(rest) ?? AT_BEFORE.exec((h.at > 80 ? '…' : '') + t.slice(Math.max(0, h.at - 80), h.at).replace(LIMIT_WORDS, '')));
+    const before = (h.at > 80 ? '…' : '') + t.slice(Math.max(0, h.at - 80), h.at).replace(LIMIT_WORDS, '');
+    const bracketed = AT_IN_BRACKETS.exec(before);
+    if (bracketed && NEXT_IN_BRACKETS.test(after)) return saneCelsius(bracketed);
+    return saneCelsius(AT_AFTER.exec(rest) ?? AT_BEFORE.exec(before) ?? bracketed);
   };
   let first: Hit | null = null;
   for (const m of t.matchAll(VP_PATTERN)) {
