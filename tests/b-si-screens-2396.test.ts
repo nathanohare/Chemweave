@@ -4,6 +4,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { MemoryFolder } from '../src/si/folder';
+import { pictureMessage } from '../src/si/ms-reports';
 import { SI_STYLES_FILE } from '../src/si/si-styles';
 import type { SiProject } from '../src/si/project';
 import { askCrop } from '../src/ui/si-crop';
@@ -76,6 +77,17 @@ describe('Project Settings ▸ Styles', () => {
     await vi.waitFor(async () => expect((await s.saved()).Normal.size).toBe(15));
     expect((await s.saved()).SICompound?.font).toBeUndefined();
   });
+  it('an emptied font or number goes on following Normal through later changes', async () => {
+    const s = await settings('styles', stored);
+    set(s.box('Compound Title font'), '');
+    set(s.box('Compound Title line spacing'), '');
+    for (const font of ['A', 'Ar', 'Arial']) set(s.box('Normal font'), font);
+    set(s.box('Normal line spacing'), '1.5');
+    expect([s.box('Compound Title font').value, s.box('Compound Title line spacing').value]).toEqual(['Arial', '1.5']);
+    button('Save').click();
+    await vi.waitFor(async () => expect((await s.saved()).Normal.font).toBe('Arial'));
+    expect((await s.saved()).SICompound).toBeUndefined();
+  });
   it('an emptied number keeps what was saved, and one out of range is the nearest that can be', async () => {
     const s = await settings('styles', stored);
     set(s.box('Normal size'), '');
@@ -114,15 +126,24 @@ describe('the formatting check in a box of several lines', () => {
     expect(await marked('H<sub>2</sub>SO<sub>4</sub> was added.<div>Then water.</div>')).toEqual([]);
     expect(await marked('Then H2S<b>O4</b> was added.<div>Then water.</div>')).toContain('H2SO4');
   });
+  it('takes no longer for a box of thousands of lines than its lines need', async () => {
+    const box = document.createElement('div');
+    box.innerHTML = `First line${'<div>Then water.</div>'.repeat(3000)}`;
+    document.body.append(box);
+    // (each line asked for its place a number of times that does not grow with the box)
+    const seen = vi.spyOn(box, 'childNodes', 'get');
+    checkSpelling(box);
+    expect(seen.mock.calls.length).toBeLessThan(10);
+  });
   it('keeps two paragraphs apart', async () => {
     // (joined, the 4 of the first and the C of the second hid the formula)
     expect(await marked('<p>Then H2SO4</p><p>Cooled.</p>')).toContain('H2SO4');
   });
 });
 
-it('a TIFF attachment is not said to print, as compiling leaves it out', () => {
-  const text = readFileSync('src/ui/si-attachment.ts', 'utf8');
-  expect(text).not.toContain('TIFF pictures print');
-  expect(readFileSync('src/si/compile-doc.ts', 'utf8')).toContain('TIFF pictures are not placed in the document yet');
+it('a TIFF picture is not said to print, as compiling leaves it out', () => {
+  expect(pictureMessage('scan.tif')).not.toContain('print');
+  expect(pictureMessage('scan.png')).toContain('print');
+  expect(readFileSync('src/ui/si-attachment.ts', 'utf8')).not.toContain('TIFF pictures print');
 });
 vi.setConfig({ testTimeout: 30000 });

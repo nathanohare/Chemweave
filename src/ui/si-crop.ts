@@ -67,7 +67,7 @@ export function askCrop(url: string, w: number, h: number, start: Crop): Promise
         ratio.value = '';
         show();
       };
-      n.addEventListener('input', () => { typed.set(s, take); });
+      n.addEventListener('input', () => { if (n.value === String(Math.round(crop[s] * 1000) / 10)) typed.delete(s); else typed.set(s, take); });
       n.addEventListener('change', () => { typed.delete(s); take(); });
       boxes[s] = n;
       l.append(label, n, '%');

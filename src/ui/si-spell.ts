@@ -112,20 +112,27 @@ function lookOf(at: At[], block: Block): (i: number) => CharLook {
  */
 function blocksOf(box: HTMLElement): Block[] {
   const own = (n: Node): boolean => n instanceof HTMLElement && (n.tagName === 'DIV' || n.tagName === 'P');
-  const parts = (): Node[][] => {
-    const out: Node[][] = [];
-    let open = false;
-    for (const n of box.childNodes) {
-      if (own(n) || !open) out.push([n]); else out[out.length - 1].push(n);
-      open = !own(n);
-    }
-    return out;
-  };
-  if (![...box.childNodes].some(own)) return [{ nodes: () => [box], top: () => box }];
-  return parts().map((_, k) => {
-    const nodes = (): Node[] => parts()[k] ?? [];
-    return { nodes, top: () => { const [n] = nodes(); return n && own(n) ? n : box; } };
-  });
+  const kids = [...box.childNodes];
+  if (!kids.some(own)) return [{ nodes: () => [box], top: () => box }];
+  const out: Block[] = [];
+  let before: Node | null = null, open = false;
+  for (const n of kids) {
+    if (own(n)) { out.push({ nodes: () => [n], top: () => n }); before = n; open = false; continue; }
+    if (open) continue;
+    open = true;
+    // (known by the paragraph before it, as an edit puts other nodes in its place)
+    const from = before;
+    out.push({
+      nodes: () => {
+        const got: Node[] = [];
+        if (from && from.parentNode !== box) return got;
+        for (let x = from ? from.nextSibling : box.firstChild; x && !own(x); x = x.nextSibling) got.push(x);
+        return got;
+      },
+      top: () => box,
+    });
+  }
+  return out;
 }
 
 function rangeOf(at: At[], start: number, end: number): Range | null {

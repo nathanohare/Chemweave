@@ -373,7 +373,7 @@ async function impurities(p: SiProject, host: SiSettingsHost): Promise<void> {
       const el = body.closest('form')?.querySelector<HTMLInputElement>(`[data-field="${name}"] input`);
       if (el) el.value = String(v);
     }
-    // (the Settings window turns Apply on)
+    // (the Settings window compares the page with what was saved again, and so turns Apply on)
     body.dispatchEvent(new Event('change', { bubbles: true }));
   }));
   load(projectImpurityTable(s));
@@ -517,9 +517,14 @@ async function styles(p: SiProject, host: SiSettingsHost): Promise<void> {
       fill(look, true);
     };
     // (a number box left shows what is taken)
-    for (const [x, k] of [[size, 'size'], [before, 'spaceBefore'], [after, 'spaceAfter'], [line, 'line']] as const) x.addEventListener('change', () => { x.value = String(numOf(x, k)); });
+    const numbers = new Set<Element>([size, before, after, line]);
     for (const [x, k] of [[font, 'font'], [size, 'size'], [bold, 'bold'], [italic, 'italic'], [color, 'color'], [align, 'align'], [before, 'spaceBefore'], [after, 'spaceAfter'], [line, 'line']] as const) {
-      for (const ev of ['input', 'change']) x.addEventListener(ev, () => { touched.add(k); });
+      for (const ev of ['input', 'change']) x.addEventListener(ev, () => {
+        // (one emptied has no value typed for it: it goes back to following the default, or to the value it had)
+        const empty = x.value.trim() === '';
+        if (ev === 'change' && numbers.has(x)) x.value = String(numOf(x as HTMLInputElement, k as 'size'));
+        if (empty) touched.delete(k); else touched.add(k);
+      });
     }
     if (id === 'Normal') for (const x of [font, size, bold, italic, color, align, before, after, line]) for (const ev of ['input', 'change']) x.addEventListener(ev, () => { for (const r of rows) if (r.id !== 'Normal') r.follow(); });
     reset.addEventListener('click', () => fill({}));
