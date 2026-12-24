@@ -1326,8 +1326,8 @@ export class DocLayouter {
     // room for paragraph borders above and below the text
     const bRoom = paras.some((q) => q.border) ? borderRoom(paras) : null;
     let paraStart = 0;
-    /** The page and column each paragraph's first line is in, and its last, and the paragraphs that start one. */
-    const setIn: string[] = [], endIn: string[] = [], atTop = new Set<number>();
+    /** Each paragraph's first line and its last, and the paragraphs that start a page or column. */
+    const setIn: number[] = [], endIn: number[] = [], atTop = new Set<number>();
     /** The frame being set (its top, and its left edge from the column's, and width), while its paragraphs are. */
     let frameAt: { top: number; x: number; w: number } | null = null;
     /** A paragraph is in the frame of the one above it (Word: the same frame properties, and no clearing break between them). */
@@ -1640,9 +1640,9 @@ export class DocLayouter {
         if (i === 0) {
           paraTops[paraTops.length - 1] = { y: pageTop(pageIdx) + page.top + cursor, page: pageIdx };
           if (!canMove()) atTop.add(p);
-          setIn[p] = `${pageIdx} ${col}`;
+          setIn[p] = lines.length;
         }
-        endIn[p] = `${pageIdx} ${col}`;
+        endIn[p] = lines.length;
         const l = pl[i];
         const above = l.above ?? l.ascent;
         const top = pageTop(pageIdx) + page.top + cursor;
@@ -1712,6 +1712,9 @@ export class DocLayouter {
     this.ahead = found;
     this.parted = [];
     const lastSec = sec;
+    // (where the lines are now: the columns a section ends with are evened out after they are set)
+    // (a line across the whole page and one in the columns under or over it are not in two columns)
+    const parted = (i: number, k: number): boolean => { const a = lines[i].band?.[0], b = lines[k].band?.[0]; return pages.findIndex((g) => i >= g.first && i < g.end) !== pages.findIndex((g) => k >= g.first && k < g.end) || (a !== undefined && b !== undefined && a !== b); };
     for (let p = 0; p < n; p++) {
       if (!paras[p].keepNext) continue;
       const first = p;
@@ -1719,9 +1722,8 @@ export class DocLayouter {
       if (p === first || starts.has(first) || atTop.has(first)) continue;
       // (on their own section's page, which can be another size than the last one's)
       useSection(secOf[first] ?? 0);
-      if (cs.n > 1) continue;
       const chain = Array.from({ length: p - first + 1 }, (_, i) => first + i), reach = chain.map(floatsBelow);
-      if (!reach.some(Boolean) || !chain.slice(1).some((q) => endIn[q - 1] !== undefined && setIn[q] !== undefined && endIn[q - 1] !== setIn[q])) continue;
+      if (!reach.some(Boolean) || !chain.slice(1).some((q) => endIn[q - 1] !== undefined && setIn[q] !== undefined && parted(endIn[q - 1]!, setIn[q]!))) continue;
       // (not those no page can hold: the headings, and the start of the text or the figures beside them)
       let at = 0, low = 0;
       chain.forEach((q, i) => {

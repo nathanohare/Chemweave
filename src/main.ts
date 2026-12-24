@@ -2497,28 +2497,30 @@ async function plateFigure(kind: PlateKind | null, id: number | null, file?: { n
   const now = id !== null ? doc.shapes.get(id)?.plate ?? null : null;
   const k = now?.kind ?? kind ?? 'tlc';
   const L = doc.style.bondLength;
+  const here = sameDrawing('The figure', now ? 'changed' : 'added');
   const got = k === 'mo'
     ? (now?.mo?.dsplit ? await askDSplit(now, L, paintPlatePreview) : await askMo(now, L, paintPlatePreview, presetArg))
     : k === 'crystal' ? await askCrystal(now, L, crystalOptions(file))
     : await askPlate(k, now, L, paintPlatePreview);
-  if (!got) return;
+  if (!got || here.left()) return;
   if (now) { editor.putPlateAt(got, pasteCentre(), id!, deckNow()?.size); return; }
   const prev = editor.platePreview(got);
   const what = got.mo?.dsplit ? 'd-orbital splitting diagram' : got.kind === 'mo' ? 'MO diagram' : got.kind === 'crystal' ? 'crystal structure' : got.kind === 'tlc' ? 'TLC plate' : 'gel';
   const at = await placeWithPointer(prev, what);
-  if (at) editor.putPlateAt(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
+  if (at && !here.left()) editor.putPlateAt(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
 }
 
 /** Insert ▸ Diagrams ▸ d-Orbital Splitting, or edit an existing splitting diagram (`id`). */
 async function dSplitDiagram(id: number | null): Promise<void> {
   finishTyping();
   const now = id !== null ? doc.shapes.get(id)?.plate ?? null : null;
+  const here = sameDrawing('The figure', now ? 'changed' : 'added');
   const got = await askDSplit(now, doc.style.bondLength, paintPlatePreview);
-  if (!got) return;
+  if (!got || here.left()) return;
   if (now) { editor.putPlateAt(got, pasteCentre(), id!, deckNow()?.size); return; }
   const prev = editor.platePreview(got);
   const at = await placeWithPointer(prev, 'd-orbital splitting diagram');
-  if (at) editor.putPlateAt(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
+  if (at && !here.left()) editor.putPlateAt(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
 }
 editor.onPlate = (id) => void plateFigure(null, id);
 
@@ -3699,6 +3701,7 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
   const activePreset = !old && presetId ? (newmanPreset(presetId) ?? NEWMAN_PRESETS[0]).id : undefined;
   const canPick = !old && hasValidNewmanBond(doc);
   const L0 = doc.style.bondLength || 14.4;
+  const here = sameDrawing(old ? 'The projection' : 'The projection or chart', old ? 'redrawn' : 'added');
   const got = await askNewman(start, {
     xtb: !!conformerTools(w.ex.molblock).xtb,
     autoTextSize: newmanTextSize({ ...newmanPrefs.look, text: undefined }, doc.style.captionSize),
@@ -3727,12 +3730,12 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
       copy: (c, scan) => void copyText(torsionCsv(torsionData(scan as ChartScan, c)), `Copied ${(scan as ChartScan).points.length} angles and energies: paste them into a spreadsheet.`),
     },
   });
-  if (!got) return;
+  if (!got || here.left()) return;
   lastNewman = { kind: got.choice.kind, source: got.choice.source, linked: built ? lastNewman.linked : got.choice.linked };
   if ('chart' in got) {
     const chart = torsionData(got.scan as ChartScan, got.chart);
     const at = await placeWithPointer(editor.torsionPreview(chart), 'chart');
-    if (at) editor.putTorsionChart(chart, { ...(built ? {} : { near: front }), page: deckNow()?.size, at });
+    if (at && !here.left()) editor.putTorsionChart(chart, { ...(built ? {} : { near: front }), page: deckNow()?.size, at });
     return;
   }
   if (!built && (!doc.atoms.has(front) || !doc.atoms.has(back))) { flash('The structure was changed while the window was open. Open Newman Projection again.'); return; }
@@ -3743,7 +3746,7 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
   if (old) { editor.putNewmanProjection(data, { id: editId, mark, linked, page: deckNow()?.size }); return; }
   // a new one follows the pointer until a click (or, dragged out of the window, until the button is let go) places it
   const at = await placeWithPointer(editor.newmanPreview(data, undefined, linkRs(data)), data.kind === 'sawhorse' ? 'sawhorse' : 'projection', got.drag);
-  if (!at) return;
+  if (!at || here.left()) return;
   if (!built && (!doc.atoms.has(front) || !doc.atoms.has(back))) { flash('The structure was changed before the projection was placed. Open Newman Projection again.'); return; }
   if (!built && fragmentKey(doc, front) !== openedOn) { flash('The structure was changed before the projection was placed, so it was not made from it. Open Newman Projection again.'); return; }
   editor.putNewmanProjection(data, { mark, linked, page: deckNow()?.size, at });
@@ -5439,8 +5442,9 @@ async function arrangeInGrid(): Promise<void> {
     const boxed = us.filter((_, i) => odd[i]), moves = offsets.filter((_, i) => odd[i]);
     return gridBoundsPreview(boxed, moves, pic ? { box: pic.box, svg: (box) => itemsToSvg(pic.items, box) } : undefined);
   };
+  const here = sameDrawing('The grid', 'arranged');
   const got = await askGridLayout(n, start, preview);
-  if (!got) return;
+  if (!got || here.left()) return;
   lastGridGaps = { rowGap: got.rowGap, colGap: got.colGap };
   if (!editor.arrangeGrid({ kind: 'grid', cols: got.cols, gap: got.colGap, rowGap: got.rowGap, colGap: got.colGap })) flash('They are already in that grid.');
 }
@@ -5557,7 +5561,7 @@ async function cleanUpChoices(): Promise<void> {
     return pic ? pictureSvg(pic).replace(/^<\?xml[^>]*>\s*/, '') : '';
   };
   const got = await askCleanUpOption(labels, preview);
-  if (!got) return;
+  if (!got || here.left()) return;
   const did = editor.applyCleanUp(pickOf(got.option, got.turn, got.mirror));
   if (editor.bracketsHeld) flash(did ? SOME_HELD : BRACKETS_HELD, did ? 6000 : 5000);
 }
@@ -5890,9 +5894,11 @@ async function checkLabels(): Promise<void> {
 }
 
 editor.askChainLength = async (last) => {
+  const here = sameDrawing('The chain');
   const got = await ask('Chain', [{ name: 'n', label: 'Number of atoms', value: String(last), type: 'number' }],
     { ok: 'Draw', note: 'Clicking an atom adds a chain of this many atoms. Alt+click draws the same number again without asking.' });
-  const n = got ? Math.round(Number(got.n)) : NaN;
+  if (!got || here.left()) return null;
+  const n = Math.round(Number(got.n));
   return n >= 1 ? n : null;
 };
 
@@ -5915,10 +5921,11 @@ async function saveTemplate(): Promise<void> {
   // a lone atom (one right-clicked) stands for its whole structure
   const ids = editor.sel.atoms.size === 1 && !editor.sel.bonds.size ? chosenStructures().flatMap((f) => [...f]) : [...editor.sel.atoms];
   if (!ids.length) { flash('Select a structure first, then save it as a template.'); return; }
+  const here = sameDrawing('The template', 'saved');
   const got = await ask('Save as Template', [{ name: 'name', label: 'Name', value: '' }],
     { ok: 'Save', note: 'The selected structure goes into My templates on the toolbar (the last template palette). It is kept in your settings file, so it is there every time.' });
   const name = got?.name.trim();
-  if (!name) return;
+  if (!name || here.left()) return;
   const t = templateFromAtoms(doc, ids, name, `own-${Date.now().toString(36)}`);
   if (!t) { flash('Nothing to save: select atoms and bonds.'); return; }
   useOwnTemplates([...ownTemplates(), t]);
@@ -6213,10 +6220,12 @@ function putMapLook(look: MapLook, box?: MapBoxStyle): void {
  */
 async function mapFormatCommand(switchLook = true): Promise<void> {
   finishTyping();
+  const here = sameDrawing('The map number format', 'applied');
   const { askMapFormat } = await import('./ui/map-format');
+  if (here.left()) return;
   const now = docMapLook(doc.style);
   const got = await askMapFormat(now.custom);
-  if (!got) return;
+  if (!got || here.left()) return;
   setMapLook(switchLook ? 'custom' : now.look, got);
 }
 
@@ -10285,7 +10294,7 @@ async function referencesSlideOptions(): Promise<void> {
   const got = await ask('References Slide', [{ name: 'which', label: 'List', value: s.refList.which, options: [{ value: 'shown', label: 'The references shown on slides, in the order they appear' }, { value: 'all', label: 'Every reference in the presentation' }, { value: 'none', label: 'Nothing (a normal slide again)' }] }], {
     ok: 'Apply', note: 'This slide lists the presentation\'s references and keeps the list up to date. Its title is ordinary text.',
   });
-  if (!got || deckNow() !== d) return;
+  if (!got || deckNow() !== d || d.current !== s) return;
   d.setRefList(got.which === 'none' ? undefined : { which: got.which === 'all' ? 'all' : 'shown' });
 }
 
@@ -10323,8 +10332,9 @@ async function insertReference(): Promise<void> {
 }
 
 async function insertPicture(): Promise<void> {
+  const here = sameDrawing('The picture', 'inserted');
   const p = await pickPicture();
-  if (p && !(await placeDrawingInside(p.bytes, p.mime, null))) await placePicture(p.bytes, p.mime, null);
+  if (p && !here.left() && !(await placeDrawingInside(p.bytes, p.mime, null))) await placePicture(p.bytes, p.mime, null);
 }
 
 /**
@@ -10948,11 +10958,12 @@ function toggleLayoutTitle(): void {
 
 async function renameLayout(): Promise<void> {
   const d = masterViewNow();
+  finishTyping();
+  // (after what was typed is put in, which makes the layout anew)
   const def = d?.pageLayout();
   if (!d || !def) return;
-  finishTyping();
   const got = await ask('Rename Layout', [{ name: 'name', label: 'Layout name', value: def.name }], { ok: 'Rename' });
-  if (got?.name.trim() && masterViewNow() === d) d.setLayoutMeta({ name: got.name.trim() }, 'Rename Layout');
+  if (got?.name.trim() && masterViewNow() === d && d.pageLayout()?.id === def.id) d.setLayoutMeta({ name: got.name.trim() }, 'Rename Layout');
 }
 
 /**
@@ -17198,13 +17209,13 @@ function applyHighlightLook(look: HighlightLookPreset): void {
 
 /** Chemistry > Highlight and Fill > Highlight Look…: pick a look for the selection. */
 async function chooseHighlightLook(): Promise<void> {
-  const looks = allLooks();
+  const looks = allLooks(), here = sameDrawing('The highlight style', 'applied');
   const got = await ask('Highlight Style', [
     { name: 'look', label: 'Style', value: '0', options: looks.map((l, i) => ({ value: String(i), label: i >= BUILT_IN_LOOKS.length ? `${l.name} (custom)` : l.name })),
       help: 'The ready-made styles keep the highlight\'s color; custom styles have their color too. Save the style of a highlight you have set up with Chemistry ▸ Highlight and Fill ▸ Save Highlight Style.' },
   ], { ok: 'Apply', preview: { title: 'Preview', draw: (v) => { const l = looks[Number(v.look)] ?? looks[0]; return highlightSample(l.colour ?? highlightColour, l.style); } } });
   const look = got && looks[Number(got.look)];
-  if (look) applyHighlightLook(look);
+  if (look && !here.left()) applyHighlightLook(look);
 }
 
 /** A small structure (a benzene ring and a short chain) with a highlight in `colour` and `style`, for the Highlight Style window's preview. */
