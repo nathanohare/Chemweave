@@ -40,6 +40,11 @@ describe('Typed NMR reports in less common forms', () => {
     both(`${C}C1170,5, C2 128,4`, [170.5, 128.4]);
     both(`${C}δC14, 22, C15, 28`, [22, 28]);
   });
+  it('whole numbers in square brackets and straight after the header too, a proton list\'s as they were', () => {
+    both(`${C}C1 (184), C2 (168), C3 (115)`, [184, 168, 115]);
+    both(`${C}C=O [184], OMe (146), CH 95`, [184, 146, 95]);
+    expect(check(`${C}δ 170.5, 21.0. ${H}δ 7.26 (s, 1H), OH (15), CH3 (3)`)).toEqual([[170.5, 21], [7.26]]);
+  });
   it('ranges in words or with no bracket are read', () => {
     both(`${H}δ 8.50–6.00, 2.10 (s, 3H)`, [[6, 8.5], 2.1]);
     both(`${H}δ 7.26 to 7.20 (m, 2H), 2.10 (s, 3H)`, [[7.2, 7.26], 2.1]);

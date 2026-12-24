@@ -146,12 +146,12 @@ const BARE_RANGE = /([,;:]\s{0,3}|δH?\s{0,3})(\d{1,2}\.\d{1,3}\s?[-‒–—−
 /** A shift alone with its multiplicity and no bracket, "2.10 s", which no reader takes: a list with one is not read in part. */
 const BARE_PEAK = /(?:^|[^\d.–-])\d{1,2}\.\d{1,3}\s{1,3}(?:m|br\ss|s|d|t|q|dd)\s{0,3}(?:[,;]|\.?\s{0,3}$)/;
 /** A carbon's or its group's label with a whole-number shift in its bracket, "C1 (170)", "C=O (170)": [1] what is before, [2] the shift. */
-const WHOLE_LABELED = /([,;:=]\s{0,3}|δC?\s{0,3})(?:C(?:q|H[23₂₃]?)?-?\d{1,2}[a-z'′]{0,2}|C=[OCN]|C≡[CN]|CO|Cq|(?:[ON]?C)?H[23₂₃]|[ON]?Me|Ar(?:-?CH?)|CH?-?Ar)\s{0,3}\(\s{0,3}(\d{2,3})\s{0,3}(?:ppm\s{0,3})?\)/g;
+const WHOLE_LABELED = /([,;:=]\s{0,3}|δC?\s{0,3}|MHz(?:[^()]|\([^()]{0,30}\)){0,60}\)\s{0,3}:?\s{0,3})(?:C(?:q|H[23₂₃]?)?-?\d{1,2}[a-z'′]{0,2}|C=[OCN]|C≡[CN]|CO|Cq|CH|(?:[ON]?C)?H[23₂₃]|[ON]?Me|Ar(?:-?CH?)|CH?-?Ar)\s{0,3}[([]\s{0,3}(\d{1,3})\s{0,3}(?:ppm\s{0,3})?[)\]]/g;
 /** Words in a carbon list whose bracket "(15) were assigned" is a remark's, no shift's: after WHOLE_LABELED, more of them and then a word. */
 const REMARK_AFTER = /^(?:\s{0,3}(?:,|and|&)\s{0,3}(?:and\s{1,3})?C[A-Za-z\d'′-]{0,5}\s{0,3}\(\d{1,3}\)){0,6}\s{1,3}(?!and\s|ppm)[a-z]{2,}/;
 /** A group of carbons with the shifts of each in one bracket, "ArC (140.2, 128.4)", "aromatic C [140.2; 128.4 ppm]", "ArC (140,2, 128,4, 2C)", straight after
  *  the header too: [1] what is before, [2] the group, [3] the shifts. */
-const SHIFTS_IN_BRACKET = /([,;:=]\s{0,3}|δC?\s{0,3}|MHz[^()]{0,40}\)\s{0,3})(Ar(?:-?CH?)?|C-?Ar|CHAr|[Aa]rom(?:atic|\.)?(?:\sCH?)?|C(?:q|H[23₂₃]?)?|C=[OCN]|C≡[CN]|CO|Ph|[ON]?Me|OCH[3₃]|Cp)\s{0,3}[([]\s{0,3}((?:\d{1,3}\.\d{1,3}(?:\s{0,3}ppm)?(?:\s{0,3},\s{0,3}\d{1,2}\s?C(?![A-Za-z\d]))?(?:\s{0,3}[,;]\s{0,3}|(?=\s{0,3}[)\]]))){2,9}|(?:\d{1,3},\d{1,2}(?:\s{0,3}ppm)?(?:\s{0,3},\s{1,3}\d{1,2}\s?C(?![A-Za-z\d]))?(?:\s{0,3}(?:,\s|;)\s{0,3}|(?=\s{0,3}[)\]]))){2,9})\s{0,3}[)\]]/g;
+const SHIFTS_IN_BRACKET = /([,;:=]\s{0,3}|δC?\s{0,3}|MHz(?:[^()]|\([^()]{0,30}\)){0,60}\)\s{0,3}:?\s{0,3})(Ar(?:-?CH?)?|C-?Ar|CHAr|[Aa]rom(?:atic|\.)?(?:\sCH?)?|C(?:q|H[23₂₃]?)?|C=[OCN]|C≡[CN]|CO|Ph|[ON]?Me|OCH[3₃]|Cp)\s{0,3}[([]\s{0,3}((?:\d{1,3}\.\d{1,3}(?:\s{0,3}ppm)?(?:\s{0,3},\s{0,3}\d{1,2}\s?C(?![A-Za-z\d]))?(?:\s{0,3}[,;]\s{0,3}|(?=\s{0,3}[)\]]))){2,9}|(?:\d{1,3},\d{1,2}(?:\s{0,3}ppm)?(?:\s{0,3},\s{1,3}\d{1,2}\s?C(?![A-Za-z\d]))?(?:\s{0,3}(?:,\s|;)\s{0,3}|(?=\s{0,3}[)\]]))){2,9})\s{0,3}[)\]]/g;
 /** The groups whose carbons may be below 10 ppm: "CH3 (14.1, 8.5)", "Cp (95.4, 9.8)". */
 const LOW_GROUP = /^(?:CH[3₃]|[ON]?Me|OCH[3₃]|Cp)$/;
 /** A solvent's, standard's or impurity's shifts in its bracket, "DMSO (39.5, 40.1)", "Acetone (206.3)", or numbers that are other
@@ -214,7 +214,10 @@ export function plainReport(textIn: string): string {
     // (its own list alone, from its δ or heading: a ¹H list before it has decimals of its own)
     const first = wholes[0].index + wholes[0][1].length, list = text.slice(Math.max(0, first - 3000), first);
     const start = Math.max(0, list.lastIndexOf('δ'), list.lastIndexOf('13C'), list.lastIndexOf('13 C'), list.lastIndexOf('¹³C'));
-    if (!/[,;:=δ]\s{0,3}\d{1,3}\.\d{1,3}(?!\d|\s?MHz)/.test(list.slice(start))) text = text.replace(WHOLE_LABELED, wholes.length > 1 ? '$1$2' : '$1$2 (1C)');
+    if (!/[,;:=δ]\s{0,3}\d{1,3}\.\d{1,3}(?!\d|\s?MHz)/.test(list.slice(start))) {
+      // (straight after the header the list gets the δ it leaves out)
+      text = text.replace(WHOLE_LABELED, (w: string, pre: string, shift: string, at: number, all: string) => (inCarbonList(all, at + pre.length) ? `${pre}${pre.startsWith('MHz') ? 'δ ' : ''}${shift}${wholes.length > 1 ? '' : ' (C)'}` : w));
+    }
   }
   if (wholes.length) text = text.replace(WHOLE_LABELED, (w: string, pre: string, _shift: string, at: number, all: string) => (REMARK_AFTER.test(all.slice(at + w.length, at + w.length + 160)) ? pre : w));
   // (a name with places and its shift glued to it, "1,2-Dichloroethane(43)", as with a space, "1,2-Dichloroethane 43")
