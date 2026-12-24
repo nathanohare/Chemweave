@@ -24,7 +24,8 @@ import { linkAtPoint } from '../links';
 import { typingPrefs } from '../text/typing';
 import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, shapeOutline, traceSteps, turnSteps } from '../design/geo';
 import { distinctChoices } from '../chem/template-choices';
-import { angleOfDir, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook } from '../chem/orbitals';
+import { untinted } from '../chem/pi-orbitals';
+import { angleOfDir, labelGap, lobeLine, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook, type OrbitalStyle } from '../chem/orbitals';
 import { OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
@@ -800,7 +801,7 @@ export class Editor {
   /** A double-click on an orbital (its parts selected): the Edit Orbital window. */
   onOrbital: () => void = () => {};
   /** The single-lobe button's phases and length (in bond lengths): those last picked in the Orbital window. */
-  lobeLook: () => { look: OrbitalLook; size: number; flip: boolean; colours?: [string, string] } = () => ({ look: 'shaded', size: 1.1, flip: false });
+  lobeLook: () => { look: OrbitalLook; style?: OrbitalStyle; size: number; flip: boolean; colours?: [string, string] } = () => ({ look: 'shaded', size: 1.1, flip: false });
   /** A double-click on a diagram away from its words: open its text and look (the frame's id). */
   onDiagram: (id: number) => void = () => {};
   /** A chart (on a slide or drawing) was double-clicked: open its data and settings. */
@@ -3197,6 +3198,11 @@ export class Editor {
     const b = doc.bonds.get(id)!;
     this.lastEdited = b.a1;
     // (a resonance hybrid's partial bond becomes a bond of the tool's own kind)
+    // (a click changes the bond that is seen, and this one isn't: a third line on it would be drawn as a second)
+    if (b.sigma && t.display === 'solid' && t.order <= 3) {
+      this.say(`This is a ${b.order === 3 ? 'triple' : b.order === 2 ? 'double' : 'partial double'} bond, drawn with Single Bonds under its orbitals. To change it, select the orbitals and set Bonds to All Bonds in the Style panel.`);
+      return;
+    }
     if (b.hybrid) { doc.updateBond(id, { order: t.order, display: t.display, line2: t.line2 }); return; }
     if (t.display === 'solid' && t.order === 1) {
       // single → double → triple → single
@@ -5284,7 +5290,7 @@ export class Editor {
   /** An orbital's single lobe for the lobe button, with the phases and length last picked in the Orbital window. */
   private lobeSpec(dir: Vec) {
     const k = this.lobeLook();
-    return { kind: 'lobe' as const, look: k.look, size: k.size * this.doc.style.bondLength, angle: angleOfDir(dir), ...(k.flip ? { flip: true } : {}), ...(k.colours ? { colours: k.colours } : {}) };
+    return { kind: 'lobe' as const, look: k.look, ...(k.style ? { style: k.style } : {}), size: k.size * this.doc.style.bondLength, angle: angleOfDir(dir), ...(k.flip ? { flip: true } : {}), ...(k.colours ? { colours: k.colours } : {}) };
   }
 
   /**
@@ -12050,6 +12056,13 @@ export class Editor {
     ctx.restore();
   }
 
+  private marked: { atoms: number[]; sel: Selection } | null = null;
+  /** Ring these atoms on the drawing (never saved or printed) until something else is selected. */
+  markAtoms(ids: number[]): void {
+    this.marked = ids.length ? { atoms: ids, sel: this.sel } : null;
+    this.requestOverlay();
+  }
+
   private drawOverlay(): void {
     this.captionEd?.place();
     const ctx = this.r.clearOverlay();
@@ -12107,15 +12120,25 @@ export class Editor {
       for (const id of s.arrows) { const r = doc.arrows.get(id); if (r) arrowPoints(r, 24, turnsIn(doc.shapes)).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); }
       ctx.stroke();
       ctx.lineJoin = 'miter';
+      const plain = untinted(doc, s.shapes);
       for (const id of s.shapes) {
         const sh = doc.shapes.get(id);
         // a table being typed into shows only a thin frame, so its text stays easy to read
         if (sh && id === this.r.tableEdit?.id) { const b = this.r.tableBox(sh); ctx.save(); ctx.lineWidth = px; ctx.strokeRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1); ctx.restore(); }
         else if (sh?.kind === 'table') { const b = this.r.tableBox(sh); ctx.fillRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1); }
-        else if (sh && !sh.smart) outlineShape(ctx, sh);
+        else if (sh && !sh.smart && !plain.has(id)) outlineShape(ctx, sh);
       }
     }
     this.drawVariableAtoms(ctx, px);
+    if (this.marked) {
+      // (ringed only while what they were ringed for is still selected)
+      if (this.marked.sel !== this.sel) this.marked = null;
+      else {
+        ctx.strokeStyle = mk.hot;
+        ctx.lineWidth = 2 * px;
+        for (const id of this.marked.atoms) { const a = doc.atoms.get(id); if (a) { ctx.beginPath(); ctx.arc(a.x, a.y, doc.style.bondLength * 0.3, 0, Math.PI * 2); ctx.stroke(); } }
+      }
+    }
     this.roleTags = [];
     if (s.arrows.size === 1 && s.atoms.size + s.captions.size + s.shapes.size === 0) this.lastRoleArrow = [...s.arrows][0];
     if (this.linking && this.linkingCurrent()) this.drawLinking(ctx, px);
@@ -12595,7 +12618,8 @@ export class Editor {
 
   /** A single lobe as it will be placed: its point at `at`, pointing along `dir`. */
   private drawLobeGhost(ctx: CanvasRenderingContext2D, at: Vec, dir: Vec): void {
-    const sh = orbitalShapes(this.lobeSpec(dir), at)[0];
+    const on = 'id' in at ? this.doc.atoms.get((at as Atom).id) : undefined;
+    const sh = orbitalShapes({ ...this.lobeSpec(dir), line: lobeLine(this.doc) }, at, undefined, on && labelGap(this.doc, on.id))[0];
     const def = GEO_BY_ID.get(ORBITAL_LOBE);
     if (!def) return;
     const steps = turnSteps(moveSteps(def.draw(sh.x2 - sh.x1, sh.y2 - sh.y1).body, sh.x1, sh.y1), partCentre(sh), sh.rot ?? 0);
