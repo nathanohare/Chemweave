@@ -141,7 +141,7 @@ export function withoutRatios(text: string): string {
  *  60.5" (a comma after it): the labels, when two or more of the list's shifts have one. */
 const SPACED_LABELS = /((?:^|[,;])\s{0,3})[CH]\s{1,2}\d{1,2}[a-z'′″]{0,2}\s{1,3}(?=\d{1,3}(?:\.\d{1,3})?\s{0,3}(?:[,;(]|$))/g;
 /** The same with whole-number shifts among them, "C1, 171, C2, 60": every shift has a label, and one is too large for a label's number. */
-const WHOLE_COMMA_LABELS = /((?:^|[,;])\s{0,3})[CH]-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}(?=(\d{1,3})(?:\.\d{1,3})?\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?(?:[,;]\s{0,3}[CH]-?\d{1,2}[a-z'′″]{0,2}\s{0,2},|[.;,]?\s{0,3}$))/g;
+const WHOLE_COMMA_LABELS = /((?:^|[,;])\s{0,3})[CH]-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}(?=(\d{1,3})(?:\.\d{1,3})?\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?(?:[,;]\s{0,3}[CH]-?\d{1,2}[a-z'′″]{0,2}\s{0,2},|,(?=[\d\s.,]{1,300}$)|[.;,]?\s{0,3}$))/g;
 const COMMA_LABELS = /((?:^|[,;])\s{0,3})[CH]-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}(?=\d{1,3}\.\d{1,3}\s{0,3}(?:[,;(]|$))/g;
 /** Labels with a comma after them and any shifts, "C1, 14, C2, 21, C3, 60.5", "C1, 340, C2, 128.4": [2] and [3] the first two labels' numbers. */
 const COMMA_LABELED_ANY = /^\s*([CH])-?(\d{1,2})[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}(?:\.\d{1,3})?\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?[,;]\s{0,3}\1-?(\d{1,2})[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}(?![\d:=])/;
@@ -190,14 +190,14 @@ function literatureShift(text: string): number {
 /** The heading of another list, "13C NMR", "¹³C{¹H} NMR", "RMN de 13C". */
 const NEXT_HEADING = /^(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})\s?[A-Z][a-z]?(?:\s{0,3}\{[^{}]{0,30}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?(?:NMR|RMN)|(?:Carbon|Proton|NMR|RMN)(?![A-Za-z]))/i;
 /** Where a list of the literature's shifts that goes on at `at` ends: at the next semicolon, the end of the sentence, a δH or δC or another list's
- *  heading, outside brackets. */
-function literatureListEnd(text: string, at: number): number {
+ *  heading, outside brackets. `semicolons`: they stand between its shifts, "lit. 170.6; 128.5; 21.1". */
+function literatureListEnd(text: string, at: number, semicolons = false): number {
   let depth = 0;
   for (let end = at; end < text.length; end++) {
     const ch = text[end];
     if (ch === '(' || ch === '[' || ch === '{') depth++;
     else if (ch === ')' || ch === ']' || ch === '}') { if (!depth) return end; depth--; }
-    else if (!depth && (ch === ';' || ch === '\n' || (ch === '.' && /\s/.test(text[end + 1] ?? '')) || (ch === 'δ' && /^δ\s{0,3}[HC]/.test(text.slice(end, end + 6)))
+    else if (!depth && ((ch === ';' && !(semicolons && /^;\s{0,3}\d{1,3}[.,]\d{1,3}(?!\d)/.test(text.slice(end, end + 12)))) || ch === '\n' || (ch === '.' && /\s/.test(text[end + 1] ?? '')) || (ch === 'δ' && /^δ\s{0,3}[HC]/.test(text.slice(end, end + 6)))
       || (/[\dcprn⁰¹²³⁴-⁹]/i.test(ch) && !/[A-Za-z\d.⁰¹²³⁴-⁹]/.test(text[end - 1] ?? '') && NEXT_HEADING.test(text.slice(end, end + 50))))) return end;
   }
   return text.length;
@@ -253,11 +253,16 @@ export function withoutLiteratureShifts(text: string): string {
     // the first compares the shift just before, "170, lit. 171, 128")
     const bare = !labeled && !/[δ𝛿]/u.test(m[0]) && !/^[-−]?\d{1,3}\.\d/.test(text.slice(end, end + 6));
     const whole = /[;.\n]\s{0,3}$/.test(before) || again || (bare && (first % 1 !== 0 || last % 1 !== 0 || Math.abs(value - last) > Math.max(1, last * 0.02)));
-    if (labeled && !whole) continue;
+    // ("128.4, lit. C2 (128.5)": the one shift, with its label)
+    if (labeled && !whole) {
+      const one = Math.abs(value - last) <= near ? /^[^()[\]]{1,14}[([][^()[\]]{1,60}[)\]]/.exec(text.slice(end, end + 80)) : null;
+      if (one) { out += `${text.slice(from, start)} `; from = end + one[0].length; }
+      continue;
+    }
     // (one with a decimal comma waits for withoutLaterLiterature, after the commas are read)
     if (!whole && /^[-−]?\d{1,3},\d/.test(text.slice(end, end + 6))) continue;
     out += `${text.slice(from, start)} `;
-    from = whole ? literatureListEnd(text, end) : end + literatureShift(text.slice(end, end + 130));
+    from = whole ? literatureListEnd(text, end, /[;]\s{0,3}$/.test(before) && first !== last && Math.abs(value - first) < Math.abs(value - last) && /\d\s{0,3}(?:\([^()]{0,80}\)\s{0,3})?;\s{0,3}\d/.test(text.slice(at, start))) : end + literatureShift(text.slice(end, end + 130));
   }
   return out + text.slice(from);
 }

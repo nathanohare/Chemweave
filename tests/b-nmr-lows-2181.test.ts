@@ -1,0 +1,64 @@
+// Typed NMR reports: more ways the literature values, labels and the data after a list are written. Every report here is made up for the
+// test; its numbers only have to come back as they were typed.
+import { describe, expect, it } from 'vitest';
+import { parsePeakLists } from '../src/chem/nmr/check';
+import { couplings, peaks } from '../src/si/nmr';
+
+const C = '13C NMR (101 MHz, CDCl3) ', H = '1H NMR (400 MHz, CDCl3) ';
+const check = (t: string): number[][] => parsePeakLists(t).map((l) => l.peaks.map((p) => Number(p.value.toFixed(3))));
+const si = (t: string): number[] => peaks(t).map((p) => p.shift);
+/** Both readers find just these shifts, as one list. */
+const both = (t: string, shifts: number[]): void => { expect([t, check(t), si(t)]).toEqual([t, [shifts], shifts]); };
+
+describe('Typed NMR reports ▸ the literature', () => {
+  it('its values are left out in more forms', () => {
+    both(`${H}lit. δ 7.30 (d, J = 88.1 Hz); found δ 7.26 (d, J = 8.0 Hz, 1H), 2.10 (s, 3H)`, [7.26, 2.1]);
+    expect(couplings(`${H}lit. δ 7.30 (d, J = 88.1 Hz); found δ 7.26 (d, J = 8.0 Hz, 1H)`).map((c) => c.value)).toEqual([8]);
+    both(`${H}δ 5.30 (s, 1H), 2.10 (s, 3H), reported: 5.32, 2.12`, [5.3, 2.1]);
+    both(`${H}δ 5.30 (s, 1H), 2.10 (s, 3H), lit. (CDCl3, 400 MHz) 5.32, 2.12`, [5.3, 2.1]);
+    both(`${C}δ 170,5; 128,4; 21,0; lit. 170,6; 128,5; 21,1`, [170.5, 128.4, 21]);
+    both(`${C}δ 170.5, lit. 171, 128.4`, [170.5, 128.4]);
+    both(`${C}δ 170.5, 128.4, lit. C2 (128.5)`, [170.5, 128.4]);
+    both(`${C}δ 170.5, 128.4, lit. 14: 170.4, 128.3`, [170.5, 128.4]);
+    // (one compared with the shift before it, the list going on after a semicolon)
+    both(`${C}δ 170.5; lit. 170.6; 128.4; 21.0`, [170.5, 128.4, 21]);
+  });
+  it('the numbers of references are no shifts', () => {
+    for (const t of ['; see ref. 12, 13', ', as in lit. 12, 13 and 14', ', lit. 12–14', '; ref. [12]']) both(`${C}δ 170.5, 128.4, 21.0${t}`, [170.5, 128.4, 21]);
+  });
+});
+
+describe('Typed NMR reports ▸ labels', () => {
+  it('less usual labels, and several before one shift, give the shift alone', () => {
+    both(`${H}δ N(CH3)2 (2.95, s, 6H), 7-CH3 (2.35, s, 3H), 2×CH3 (1.35, s, 6H), =CH (5.35, s, 1H)`, [2.95, 2.35, 1.35, 5.35]);
+    both(`${H}δ Cp* (1.80, s, 15H), 7.26 (d, 1H)`, [1.8, 7.26]);
+    both(`${H}δ H 2/H 6 (7.26, 2H, d), 2.10 (s, 3H)`, [7.26, 2.1]);
+    both(`${C}δ Cq 3 (99.0), C4 (21.0)`, [99, 21]);
+    both(`${C}δ CH3-1, CH3-2 (21.0), C1 (170.5)`, [21, 170.5]);
+    both(`${C}δ C-1 [170.5], C-2,6 [128.4], C-4 [21.0]`, [170.5, 128.4, 21]);
+    both(`${C}δ 170.5 ppm, 2 C, 97.0, 21.0`, [170.5, 97, 21]);
+  });
+  it('whole-number shifts in the brackets of labels are read', () => {
+    both(`${C}δ C1 (170), C2 (128), C3 (21)`, [170, 128, 21]);
+    both(`${C}δ C1, 14, C2, 21, C3, 28, 128, 170`, [14, 21, 28, 128, 170]);
+  });
+  it('a multiplicity after a range with no brackets', () => {
+    expect(check(`${H}δ 7.26–7.20 m, 2.10 (s, 3H)`)).toEqual([[7.23, 2.1]]);
+    expect(check(`${H}δ H-2 (7.26 to 7.20, 2H, m), 2.10 (s, 3H)`)).toEqual([[7.23, 2.1]]);
+  });
+  it('several shifts in one bracket, and a list that starts with a group and no δ', () => {
+    both(`${C}δ C=O (170.5), ArC (140.2, 128.4), 21.0`, [170.5, 140.2, 128.4, 21]);
+    both(`${C}C=O (176.0), CH3 (23.2)`, [176, 23.2]);
+    // (a solvent's are none of the compound's)
+    expect(si(`${C}δ 170.5, DMSO (39.5, 40.1), 21.0`)).toEqual([170.5, 21]);
+  });
+  it('a carbon’s proton partners in square brackets are none of its list', () => {
+    both(`${C}δ 170.5 [H-2, 3.4], 21.0 [2.10, 5.30]`, [170.5, 21]);
+  });
+});
+
+describe('Typed NMR reports ▸ what ends a list', () => {
+  it('a rotation or an ion’s mass in more forms', () => {
+    for (const t of ['. α_D^20 +25.3', '. α²⁵₄₀₅ +25.3', '. α(25 °C, 589 nm) +25.3', '; specific rotation +25.3', '. [a]²⁰₅₈₉ +25.3', '; (M+H)+ 123.0441', '; M+ 122.0368', '; ESI+ 123.0441']) both(`${C}δ 128.4, 21.0${t}`, [128.4, 21]);
+  });
+});
