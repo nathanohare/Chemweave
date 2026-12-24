@@ -2,7 +2,8 @@
 
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error a plain JavaScript script
-import { manifest, installers, portableZip, newestTag, withEarlier, missingSystems, releaseBody } from '../scripts/release.mjs';
+import { manifest, installers, portableZip, newestTag, withEarlier, waitingFor, systemFeed, releaseBody } from '../scripts/release.mjs';
+import { cleanNotes } from '../src/updates';
 import { unzipSync, strFromU8 } from 'fflate';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -61,16 +62,45 @@ describe('releases', () => {
     expect(both.platforms['windows-x86_64'].signature).toBe('WIN');
     expect(both.platforms['darwin-aarch64'].signature).toBe('MAC');
     expect(both.pub_date).toBe('2026-10-14T20:00:00.000Z');
-    expect(missingSystems(both)).toEqual(['Linux']);
+    expect(waitingFor(both, ['windows', 'macos', 'linux'])).toEqual(['linux']);
+    expect(waitingFor(both, ['windows'])).toEqual([]);
     // a job run again replaces its own lines, and another version's file is never mixed in
     expect(withEarlier(manifest('0.1.91', '', { [all.windows.files[0].as]: 'AGAIN' }), first).platforms['windows-x86_64'].signature).toBe('AGAIN');
     expect(withEarlier(later, { ...first, version: '0.1.90' })).toBe(later);
     expect(withEarlier(later, null)).toBe(later);
   });
 
+  // Two versions close together: Linux of the newer one is out before the older one's Mac app.
+  // Reading one file for every system, a Mac would be offered neither.
+  it('offers each system its own newest version, whatever order the builds finish in', () => {
+    const mac = (v: string) => manifest(v, '', { [installers(v).macos.files[1].as]: 'MAC' });
+    const linux = (v: string) => manifest(v, '', { [installers(v).linux.files[0].as]: 'LINUX' });
+    expect(systemFeed(linux('0.1.100'), 'linux', linux('0.1.99')).version).toBe('0.1.100');
+    const late = systemFeed(mac('0.1.99'), 'macos', mac('0.1.98'));
+    expect(late.version).toBe('0.1.99');
+    expect(Object.keys(late.platforms).every((k) => k.startsWith('darwin-'))).toBe(true);
+    // an older build that finishes last doesn't take a newer one's place; the same one again does
+    expect(systemFeed(mac('0.1.99'), 'macos', mac('0.1.100'))).toBe(null);
+    expect(systemFeed(mac('0.1.99'), 'macos', mac('0.1.99'))?.version).toBe('0.1.99');
+    expect(systemFeed(linux('0.1.100'), 'macos', null)).toBe(null);
+  });
+
+  it('the app reads the files the workflow writes, and the complete version when it can not', () => {
+    const rs = readFileSync('src-tauri/src/lib.rs', 'utf8');
+    const conf = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+    expect(/const COMPLETE_FEED: &str = "([^"]+)"/.exec(rs)?.[1]).toBe(conf.plugins.updater.endpoints[0]);
+    const feeds = [...rs.matchAll(/const LATEST_FEED: &str = "([^"]+)"/g)].map((m) => m[1]);
+    expect(feeds).toEqual(['windows', 'macos', 'linux'].map((s) => `https://github.com/nathanohare/Chemweave/releases/download/latest-installers/${s}.json`));
+    expect(readFileSync('.github/workflows/desktop-publish.yml', 'utf8')).toContain('gh release upload latest-installers "$RUNNER_TEMP/feed/$SYSTEM.json" --clobber');
+  });
+
+  it('leaves the line about installers still to come out of the notes the app shows', () => {
+    expect(cleanNotes(releaseBody('### Fixed\n\n- Undo works.', ['macos', 'linux']))).toBe('### Fixed\n- Undo works.');
+  });
+
   it('says on the release which installers are still to come, and nothing once all are there', () => {
-    expect(releaseBody('Notes\n', ['macOS'])).toMatch(/^Notes\n\nThe installer for macOS will be added here when ready\. .*earlier version/);
-    expect(releaseBody('Notes', ['Windows', 'macOS', 'Linux'])).toContain('The installers for Windows, macOS and Linux will be added');
+    expect(releaseBody('Notes\n', ['macos'])).toMatch(/^Notes\n\nThe installer for macOS will be added here when ready\. .*releases\/latest\)/);
+    expect(releaseBody('Notes', ['windows', 'macos', 'linux'])).toContain('The installers for Windows, macOS and Linux will be added');
     expect(releaseBody('Notes', [])).toBe('Notes\n');
   });
 
@@ -91,12 +121,15 @@ describe('releases', () => {
       writeFileSync(at(`${all.linux.files[0].as}.sig`), 'LINUX');
       writeFileSync(at('before.json'), JSON.stringify(manifest('0.1.91', 'Notes', { [all.windows.files[0].as]: 'WIN' })));
       expect(make().status).toBe(0);
-      expect(missingSystems(JSON.parse(readFileSync(at('latest.json'), 'utf8')))).toEqual(['macOS']);
+      expect(JSON.parse(readFileSync(at('latest.json'), 'utf8')).waiting).toEqual(['macos']);
       expect(readFileSync(at('body.txt'), 'utf8')).toContain('The installer for macOS');
       const stable = run('complete', '0.1.91', at('latest.json'));
       expect(stable.status).toBe(1);
       expect(stable.stderr).toContain('no installer for macOS');
-      expect(run('complete', '0.1.91', at('before.json')).status).toBe(1);
+      // a version from before this list was only ever published complete
+      expect(run('complete', '0.1.91', at('before.json')).status).toBe(0);
+      expect(run('feed', '0.1.91', 'linux', at('latest.json'), at('none.json'), at('linux.json')).status).toBe(0);
+      expect(Object.keys(JSON.parse(readFileSync(at('linux.json'), 'utf8')).platforms)).toEqual(['linux-x86_64', 'linux-x86_64-appimage'].filter((k) => k in JSON.parse(readFileSync(at('latest.json'), 'utf8')).platforms));
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 

@@ -1,5 +1,6 @@
 // Updates for the desktop app. Each build of main is published as a GitHub release with a small
-// file (latest.json) naming its version and installer. The app reads that file, and if the version
+// file naming its version and installer (one for each system, as soon as that system's is built:
+// .github/workflows/desktop-publish.yml). The app reads that file, and if the version
 // is newer it offers to download the installer, check its signature against the public key built
 // into the app (tauri.conf.json), install it and restart. Nothing is installed without asking.
 //
@@ -67,15 +68,7 @@ export async function appVersion(): Promise<string> {
   return getVersion();
 }
 
-/** There is a newer version, but its installer for this system isn't on the release yet (each system's joins it when ready). */
-export class InstallerNotReady extends Error {
-  override name = 'InstallerNotReady';
-}
-
-/** What update_check fails with then (NO_INSTALLER_YET in src-tauri/src/lib.rs). */
-const NO_INSTALLER_YET = 'no-installer-yet';
-
-/** Ask GitHub for a newer version on a channel. Null when this is the newest; throws when GitHub can't be reached, and InstallerNotReady. */
+/** Ask GitHub for a newer version on a channel. Null when this is the newest; throws when GitHub can't be reached. */
 export async function findRelease(channel: UpdateChannel = 'latest'): Promise<Release | null> {
   if (!canUpdate) return null;
   const { invoke } = await import('@tauri-apps/api/core');
@@ -83,8 +76,7 @@ export async function findRelease(channel: UpdateChannel = 'latest'): Promise<Re
   const inPlace = (await portableInfo())?.updatesInPlace ?? false;
   // the app's own check (src-tauri/src/lib.rs), which can read either channel; the updater's
   // JavaScript then downloads and installs what it found
-  const found = await invoke<ConstructorParameters<typeof Update>[0] | null>('update_check', { channel, target: inPlace ? PORTABLE_TARGET : null })
-    .catch((e: unknown) => { throw e === NO_INSTALLER_YET ? new InstallerNotReady('its installer for this computer is not ready yet') : e; });
+  const found = await invoke<ConstructorParameters<typeof Update>[0] | null>('update_check', { channel, target: inPlace ? PORTABLE_TARGET : null });
   if (!found) return null;
   const u = new Update(found);
   return {
@@ -154,7 +146,7 @@ export function cleanNotes(body: string): string {
     .split(/\r?\n## Checklist\b/)[0]
     .split(/\r?\n/)
     .map((l) => l.trim().replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1'))
-    .filter((l) => l && !/^(Merge (pull request|branch)\b|Every version: CHANGELOG\.md|Co-Authored-By:|Claude-Session:|🤖 |https:\/\/claude\.ai\/|_Requested by|## What this changes$)/i.test(l))
+    .filter((l) => l && !/^(Merge (pull request|branch)\b|Every version: CHANGELOG\.md|Co-Authored-By:|Claude-Session:|🤖 |https:\/\/claude\.ai\/|_Requested by|The installers? for .+ will be added here when ready\b|## What this changes$)/i.test(l))
     .join('\n');
 }
 

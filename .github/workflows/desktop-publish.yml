@@ -2,13 +2,26 @@ name: Desktop app, publish
 
 # Puts one system's installers (or the command line's packages) on the release of this version of
 # main, for the Desktop app workflow (desktop.yml): the first to be ready makes the release, and the
-# others are added to it. latest.json, which the app's File > Check for Updates reads, gains each
-# system's line with its installers; the release's notes say which systems are still to come.
+# others are added to it. The release's notes say which systems are still to come, and it becomes
+# "latest" (where the download links go) once it has them all.
+#
+# The app's Latest update channel reads one small file for its own system (windows.json, macos.json
+# or linux.json) on a release tagged "latest-installers" (src-tauri/src/lib.rs), so each system is
+# offered a version as soon as its own installer is there. That release is a pre-release, like the
+# Stable channel's, so it never becomes "latest".
 on:
   workflow_call:
     inputs:
       artifact:
         description: What to publish (the name of the build's artifact)
+        type: string
+        required: true
+      system:
+        description: The system it is for (windows, macos or linux; empty for the command line)
+        type: string
+        default: ''
+      systems:
+        description: Every system this version is built for
         type: string
         required: true
 
@@ -32,6 +45,8 @@ jobs:
       queue: max
     env:
       VERSION: 0.1.${{ github.run_number }}
+      SYSTEM: ${{ inputs.system }}
+      SYSTEMS: ${{ inputs.systems }}
     steps:
       # the whole history and its tags: the notes are the change files added since the last release
       - uses: actions/checkout@v7
@@ -52,14 +67,16 @@ jobs:
           # what is on the release already, so its latest.json gains this system's line
           mkdir -p "$RUNNER_TEMP/before"
           made=false
-          if gh release view "v$VERSION" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"; then
+          node scripts/retry.mjs -- gh release list --limit 100 --json tagName --jq '.[].tagName' > "$RUNNER_TEMP/tags.txt"
+          if grep -qxF "v$VERSION" "$RUNNER_TEMP/tags.txt"; then
             made=true
-            if grep -qx latest.json "$RUNNER_TEMP/assets.txt"; then
+            node scripts/retry.mjs -- gh release view "v$VERSION" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"
+            if grep -qxF latest.json "$RUNNER_TEMP/assets.txt"; then
               node scripts/retry.mjs -- gh release download "v$VERSION" --pattern latest.json --dir "$RUNNER_TEMP/before" --clobber
             fi
           fi
           # latest.json (for a system's installers), and the notes with which systems are still to come
-          node scripts/release.mjs manifest "$VERSION" "$RUNNER_TEMP/notes.txt" out "$RUNNER_TEMP/before/latest.json" "$RUNNER_TEMP/body.txt"
+          node scripts/release.mjs manifest "$VERSION" "$RUNNER_TEMP/notes.txt" out "$RUNNER_TEMP/before/latest.json" "$RUNNER_TEMP/body.txt" "$SYSTEMS"
           # the signatures are inside latest.json; the release lists the installers, latest.json last,
           # so it never names one that isn't there yet
           files=(); for f in out/*; do [[ "$f" == *.sig || "$f" == */latest.json ]] || files+=("$f"); done
@@ -74,15 +91,31 @@ jobs:
           node scripts/retry.mjs -- gh release upload "v$VERSION" "${files[@]}" --clobber
           if [ -f out/latest.json ]; then node scripts/retry.mjs -- gh release upload "v$VERSION" out/latest.json --clobber; fi
           node scripts/retry.mjs -- gh release edit "v$VERSION" --notes-file "$RUNNER_TEMP/body.txt"
-      - name: Mark the highest version as latest
-        # (the command line alone, before any installer, is no update yet)
-        if: ${{ hashFiles('out/latest.json') != '' }}
+      - name: Offer it to the app on this system
+        if: inputs.system != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # (only releases with a latest.json: one that has just the command line so far would leave the
-          # app's update check with nothing to read)
-          node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select((.draft or .prerelease) | not) | select(any(.assets[]; .name == "latest.json")) | {tagName: .tag_name}]' > "$RUNNER_TEMP/releases.json"
+          mkdir -p "$RUNNER_TEMP/feed/now"
+          if ! grep -qxF latest-installers "$RUNNER_TEMP/tags.txt"; then
+            gh release create latest-installers --prerelease --latest=false --target "$GITHUB_SHA" --title "Latest channel" --notes "What the app's Latest update channel reads: the newest version with an installer for each system. To download Chemweave, use the newest version's own release."
+          fi
+          node scripts/retry.mjs -- gh release view latest-installers --json assets --jq '.assets[].name' > "$RUNNER_TEMP/feeds.txt"
+          if grep -qxF "$SYSTEM.json" "$RUNNER_TEMP/feeds.txt"; then
+            node scripts/retry.mjs -- gh release download latest-installers --pattern "$SYSTEM.json" --dir "$RUNNER_TEMP/feed/now" --clobber
+          fi
+          # (written only when this version isn't older than the one offered now: builds can finish out of order)
+          node scripts/release.mjs feed "$VERSION" "$SYSTEM" out/latest.json "$RUNNER_TEMP/feed/now/$SYSTEM.json" "$RUNNER_TEMP/feed/$SYSTEM.json"
+          if [ -f "$RUNNER_TEMP/feed/$SYSTEM.json" ]; then
+            node scripts/retry.mjs -- gh release upload latest-installers "$RUNNER_TEMP/feed/$SYSTEM.json" --clobber
+          fi
+      - name: Mark the highest complete version as latest
+        if: inputs.system != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! node scripts/release.mjs complete "$VERSION" out/latest.json; then echo "Not marked latest yet."; exit 0; fi
+          node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '[{tagName: .tag_name}]' > "$RUNNER_TEMP/releases.json"
           newest=$(node scripts/release.mjs newest "$VERSION" "$RUNNER_TEMP/releases.json")
           node scripts/retry.mjs -- gh release edit "$newest" --latest
           echo "Latest release: $newest"

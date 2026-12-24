@@ -1,4 +1,5 @@
-// Used by the Desktop app workflow (.github/workflows/desktop.yml) to publish each build of main
+// Used by the Desktop app workflow (.github/workflows/desktop.yml, with desktop-build.yml and
+// desktop-publish.yml) to publish each build of main
 // as a release that the app's updater can find, with installers for Windows, macOS and Linux.
 //
 //   node scripts/release.mjs prepare <version> <sign: true|false>
@@ -7,19 +8,24 @@
 //   node scripts/release.mjs collect <version> <platform: windows|macos|linux> <out dir>
 //     After a build: copies that platform's installers (and the updater's signatures) into
 //     <out dir> with names without spaces, and on Windows makes the portable zip.
-//   node scripts/release.mjs manifest <version> <notes file> <dir> [<earlier latest.json> [<body file>]]
+//   node scripts/release.mjs manifest <version> <notes file> <dir> [<earlier latest.json> [<body file> [<systems>]]]
 //     Once a platform is built and collected into <dir>: writes latest.json there, the newest
 //     version, what changed, and where each platform's signed installer is, with those an earlier
 //     publish of the same version put in <earlier latest.json> (there may be none). <body file>
-//     gets the release's notes, which also say which systems' installers are still to come. (With
+//     gets the release's notes, which also say which of the <systems> ("windows macos linux" if
+//     left out) are still to come, and so does latest.json's own "waiting" list. (With
 //     only the command line's packages in <dir>, latest.json isn't written.)
+//   node scripts/release.mjs feed <version> <system> <latest.json> <current feed> <out file>
+//     Writes what the app on that system reads for the Latest channel: its own lines of
+//     latest.json. Nothing is written when the current feed (there may be none) is of a newer
+//     version. So each system is offered its own newest version, however late the others are.
 //   node scripts/release.mjs complete <version> <latest.json>
-//     Fails unless latest.json has an installer for every system (Mark a release as stable).
+//     Fails when installers of that version are still to come.
 //   node scripts/release.mjs newest <version> <releases file>
-//     After publishing: prints the tag of the highest version among the releases in <releases
-//     file> (a list of { tagName }) and this one, the release to mark "latest". The
-//     updater reads releases/latest/download/latest.json, so "latest" must never go to an older
-//     build that happened to finish publishing last.
+//     Once a version is complete: prints the tag of the highest version among the releases in
+//     <releases file> (a list of { tagName }) and this one, the release to mark "latest". The
+//     download links go there, and apps up to 0.1.367 read its latest.json, so "latest" must never
+//     go to an incomplete version, or to an older one that happened to finish publishing last.
 //
 // Before each release, the full undo sweep (npm run build, then npm run undo-audit) is run by
 // hand and must report nothing: see "How releases are made" in docs/developers.md. (It takes
@@ -114,13 +120,17 @@ export function manifest(version, notes, signatures, date = new Date()) {
   return { version, notes: notes.trim(), pub_date: date.toISOString(), platforms };
 }
 
-/** The systems a release can be for, by the start of their names in latest.json. */
-const SYSTEMS = [['windows', 'Windows'], ['darwin', 'macOS'], ['linux', 'Linux']];
+/** The systems a release can be for: the installer latest.json must have for each, and the names of its other lines. */
+const SYSTEMS = {
+  windows: { name: 'Windows', key: 'windows-x86_64', all: 'windows-' },
+  macos: { name: 'macOS', key: 'darwin-aarch64', all: 'darwin-' },
+  linux: { name: 'Linux', key: 'linux-x86_64', all: 'linux-' },
+};
 
-/** The systems latest.json has no installer for yet. */
-export function missingSystems(latest) {
-  const has = Object.keys(latest?.platforms ?? {});
-  return SYSTEMS.filter(([key]) => !has.some((p) => p.startsWith(`${key}-`))).map(([, name]) => name);
+/** Those of the systems `planned` for this version that latest.json has no installer for yet. */
+export function waitingFor(latest, planned) {
+  for (const s of planned) if (!Object.hasOwn(SYSTEMS, s)) throw new Error(`Not a system: ${s}`);
+  return planned.filter((s) => !Object.hasOwn(latest.platforms, SYSTEMS[s].key));
 }
 
 /** latest.json with the installers an earlier publish of the same version put in `before` as well. */
@@ -129,11 +139,24 @@ export function withEarlier(latest, before) {
   return { ...latest, pub_date: before.pub_date ?? latest.pub_date, platforms: { ...before.platforms, ...latest.platforms } };
 }
 
-/** The release's notes, with the systems whose installers are still to come, for whoever is there to download one. */
-export function releaseBody(notes, missing) {
-  if (!missing.length) return `${notes.trim()}\n`;
-  const names = missing.length > 1 ? `${missing.slice(0, -1).join(', ')} and ${missing.at(-1)}` : missing[0];
-  return `${notes.trim()}\n\nThe ${missing.length > 1 ? 'installers' : 'installer'} for ${names} will be added here when ready. Until then, use the one of an [earlier version](https://github.com/${REPO}/releases).\n`;
+/**
+ * What the app on one system reads for the Latest channel: latest.json with that system's lines
+ * only. Null when the one it reads now (`current`) is of a newer version, or there is nothing to list.
+ */
+export function systemFeed(latest, system, current) {
+  const platforms = Object.fromEntries(Object.entries(latest.platforms).filter(([k]) => k.startsWith(SYSTEMS[system].all)));
+  if (!Object.hasOwn(platforms, SYSTEMS[system].key)) return null;
+  if (current && newestTag([`v${current.version}`, `v${latest.version}`]) !== `v${latest.version}`) return null;
+  const { waiting: _, ...rest } = latest;
+  return { ...rest, platforms };
+}
+
+/** The release's notes, with the systems whose installers are still to come, for whoever is there to download one (src/updates.ts leaves that line out of What's New). */
+export function releaseBody(notes, waiting) {
+  if (!waiting.length) return `${notes.trim()}\n`;
+  const names = waiting.map((s) => SYSTEMS[s].name);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  return `${notes.trim()}\n\nThe ${names.length > 1 ? 'installers' : 'installer'} for ${list} will be added here when ready. Until then, [the latest complete version](https://github.com/${REPO}/releases/latest) has one for every system.\n`;
 }
 
 /** The tag with the highest x.y.z version, compared number by number (0.1.100 is above 0.1.99). */
@@ -187,22 +210,31 @@ if (!run) {
     console.log(`${p.portable.exe} → ${p.portable.zip}, ${p.portable.update}`);
   }
 } else if (cmd === 'manifest') {
-  const [notesFile, dir, beforeFile, bodyFile] = rest;
+  const [notesFile, dir, beforeFile, bodyFile, planned = Object.keys(SYSTEMS).join(' ')] = rest;
   const signatures = {};
   for (const n of readdirSync(dir)) if (n.endsWith('.sig')) signatures[n.slice(0, -4)] = readFileSync(join(dir, n), 'utf8').trim();
   const notes = readFileSync(notesFile, 'utf8');
   const before = beforeFile && existsSync(beforeFile) ? JSON.parse(readFileSync(beforeFile, 'utf8')) : null;
   const own = manifest(version, notes, signatures);
   const latest = withEarlier(own, before);
+  // (kept in the file, for `complete`; the updater passes over it)
+  latest.waiting = waitingFor(latest, planned.split(' ').filter(Boolean));
   if (Object.keys(own.platforms).length) {
     writeFileSync(join(dir, 'latest.json'), JSON.stringify(latest, null, 2) + '\n');
     console.log(`Wrote latest.json for ${version}: ${Object.keys(latest.platforms).join(', ')}`);
   } else if (readdirSync(dir).some((n) => /\.(?:exe|msi|dmg|AppImage|deb|rpm)$/.test(n))) throw new Error('No signed installers to list');
   // (the command line's packages have no line in latest.json)
-  if (bodyFile) writeFileSync(bodyFile, releaseBody(notes, missingSystems(latest)));
+  if (bodyFile) writeFileSync(bodyFile, releaseBody(notes, latest.waiting));
+} else if (cmd === 'feed') {
+  const [system, latestFile, currentFile, out] = rest;
+  const current = existsSync(currentFile) ? JSON.parse(readFileSync(currentFile, 'utf8')) : null;
+  const feed = systemFeed(JSON.parse(readFileSync(latestFile, 'utf8')), system, current);
+  if (feed) writeFileSync(out, JSON.stringify(feed, null, 2) + '\n');
+  console.log(feed ? `${system}: ${version} is the version to offer` : `${system}: ${current?.version ?? 'nothing'} stays the version to offer`);
 } else if (cmd === 'complete') {
-  const missing = missingSystems(JSON.parse(readFileSync(rest[0], 'utf8')));
-  if (missing.length) { console.error(`Version ${version} has no installer for ${missing.join(' or ')} yet.`); process.exit(1); }
+  // (versions from before 0.1.368 don't say, and were published only when complete)
+  const waiting = JSON.parse(readFileSync(rest[0], 'utf8')).waiting ?? [];
+  if (waiting.length) { console.error(`Version ${version} has no installer for ${waiting.map((s) => SYSTEMS[s]?.name ?? s).join(' or ')} yet.`); process.exit(1); }
 } else if (cmd === 'newest') {
   const tags = JSON.parse(readFileSync(rest[0], 'utf8')).map((r) => r.tagName);
   console.log(newestTag([...tags, `v${version}`]));

@@ -142,7 +142,7 @@ describe('main-only workflows are tried on their pull request without publishing
         `    needs: [plan, ${job}]`,
         `    if: \${{ !cancelled() && needs.plan.outputs.release == 'true' && needs.${job}.result == 'success' }}`,
       ].join('\n'));
-      expect(jobOf(src, `publish-${job}`), job).toContain(`artifact: ${artifact}\n`);
+      expect(jobOf(src, `publish-${job}`), job).toContain(`artifact: ${artifact}\n${job === 'command-line' ? '' : `      system: ${job}\n`}      systems: `);
     }
     expect(src).toMatch(/npm:\n\s+needs: \[plan, command-line, publish-command-line\]\n(\s+#.*\n)*\s+if: \$\{\{ !cancelled\(\) && needs\.plan\.outputs\.release == 'true' && needs\.command-line\.result == 'success' && needs\.publish-command-line\.result == 'success' && vars\.NPM_PUBLISH == 'true' \}\}/);
     // code signing and notarization only on main: a pull request builds unsigned (maintainer, 2026-11-24)
@@ -170,14 +170,17 @@ describe('main-only workflows are tried on their pull request without publishing
     // one publish at a time, and every one of them gets its turn: without "queue: max" GitHub
     // drops the one that was waiting when another arrives (docs.github.com, Workflow syntax, concurrency)
     expect(text('desktop-publish.yml')).toMatch(/concurrency:\n\s+group: publish-release\n\s+cancel-in-progress: false\n\s+queue: max\n/);
-    // "latest" goes only to a release the app's update check can read
-    expect(text('desktop-publish.yml')).toContain('select(any(.assets[]; .name == "latest.json"))');
+    // "latest" goes only to a complete version: the download links and older apps read it
+    const mark = stepScript(text('desktop-publish.yml'), 'Mark the highest complete version as latest');
+    expect(mark.indexOf('release.mjs complete "$VERSION" out/latest.json')).toBeGreaterThan(-1);
+    expect(mark.indexOf('release.mjs complete')).toBeLessThan(mark.indexOf('--latest'));
   });
 
   it('a version is marked Stable only once every system has its installer', () => {
     const src = text('stable.yml');
     const check = src.indexOf('node "$release" complete "${TAG#v}" latest.json');
     expect(check).toBeGreaterThan(0);
+    expect(src.slice(check).split('\n')[0]).toMatch(/\|\| \{ .*exit 1; \}$/);
     expect(check).toBeLessThan(src.indexOf('mv latest.json stable.json'));
   });
 

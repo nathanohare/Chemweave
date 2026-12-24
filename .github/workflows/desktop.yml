@@ -8,11 +8,11 @@ name: Desktop app
 # Mac, with notarization) also happens only on main: a pull request or a run on another branch
 # builds unsigned (maintainer, 2026-11-24: signing failures have been rare, so they aren't tried early).
 #
-# Each build of main is published as a release (Releases on the repository's page) with a
-# latest.json file, which is what the app's File > Check for Updates reads. Each system's installers
-# are built and published on their own (desktop-build.yml, desktop-publish.yml): the first ones ready
-# make the release and the others join it, so one system that is held up (GitHub had no Mac to give
-# for hours on 2026-12-23) doesn't keep an update from the others. The installers are
+# Each build of main is published as a release (Releases on the repository's page). Each system's
+# installers are built and published on their own (desktop-build.yml, desktop-publish.yml): the first
+# ones ready make the release and the others join it, and the app's File > Check for Updates offers
+# each system its own newest version, so one system that is held up (GitHub had no Mac to give for
+# hours on 2026-12-23) doesn't keep an update from the others. The installers are
 # signed for the updater with the TAURI_SIGNING_PRIVATE_KEY secret (Settings > Secrets and
 # variables > Actions); without that secret the builds still run but nothing is published.
 # Separately, the Windows app and installers are code-signed with Azure Artifact Signing once
@@ -57,7 +57,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      all: ${{ steps.pick.outputs.all }}
+      systems: ${{ steps.pick.outputs.systems }}
       release: ${{ steps.pick.outputs.release }}
     steps:
       - id: pick
@@ -66,7 +66,7 @@ jobs:
           ALL: ${{ inputs.all }}
           SIGNED: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
-          if [ "$PRIVATE" = "true" ] && [ "$ALL" != "true" ]; then echo "all=false" >> "$GITHUB_OUTPUT"; else echo "all=true" >> "$GITHUB_OUTPUT"; fi
+          if [ "$PRIVATE" = "true" ] && [ "$ALL" != "true" ]; then echo "systems=windows" >> "$GITHUB_OUTPUT"; else echo "systems=windows macos linux" >> "$GITHUB_OUTPUT"; fi
           if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$SIGNED" = "true" ]; then echo "release=true" >> "$GITHUB_OUTPUT"; else echo "release=false" >> "$GITHUB_OUTPUT"; fi
 
   windows:
@@ -82,7 +82,7 @@ jobs:
   # GitHub had no Apple silicon one, macos-latest, to give for hours on 2026-12-23)
   macos:
     needs: plan
-    if: needs.plan.outputs.all == 'true'
+    if: contains(needs.plan.outputs.systems, 'macos')
     uses: ./.github/workflows/desktop-build.yml
     with:
       platform: macos
@@ -93,7 +93,7 @@ jobs:
 
   linux:
     needs: plan
-    if: needs.plan.outputs.all == 'true'
+    if: contains(needs.plan.outputs.systems, 'linux')
     uses: ./.github/workflows/desktop-build.yml
     with:
       platform: linux
@@ -137,6 +137,8 @@ jobs:
     uses: ./.github/workflows/desktop-publish.yml
     with:
       artifact: chem-illustrator-windows
+      system: windows
+      systems: ${{ needs.plan.outputs.systems }}
     secrets: inherit
 
   publish-macos:
@@ -147,6 +149,8 @@ jobs:
     uses: ./.github/workflows/desktop-publish.yml
     with:
       artifact: chem-illustrator-macos
+      system: macos
+      systems: ${{ needs.plan.outputs.systems }}
     secrets: inherit
 
   publish-linux:
@@ -157,6 +161,8 @@ jobs:
     uses: ./.github/workflows/desktop-publish.yml
     with:
       artifact: chem-illustrator-linux
+      system: linux
+      systems: ${{ needs.plan.outputs.systems }}
     secrets: inherit
 
   publish-command-line:
@@ -167,6 +173,7 @@ jobs:
     uses: ./.github/workflows/desktop-publish.yml
     with:
       artifact: chemweave-command-line
+      systems: ${{ needs.plan.outputs.systems }}
     secrets: inherit
 
   # The command line on npm ("npm install -g chemweave"), by npm's trusted publishing: npm takes

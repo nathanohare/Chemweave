@@ -72,11 +72,6 @@ export class UpdateUI {
     try {
       r = await findRelease(channel);
     } catch (e) {
-      // (by its name: the version is out, and each system's installer joins it when it is ready)
-      if (e instanceof Error && e.name === 'InstallerNotReady') {
-        await askChoice('Check for Updates', `A newer version is out, but its installer for this computer isn’t ready yet. Check again later. You have version ${mine}.`, [{ value: 'close', label: 'Close', primary: true }], 'close', where);
-        return;
-      }
       const why = stable ? 'Couldn’t find the stable version on GitHub (none may have been marked yet, or GitHub can’t be reached)' : 'Couldn’t reach GitHub to check for a newer version';
       await askChoice('Check for Updates', `${why} (${String(e)}). You have version ${mine}.`, [{ value: 'close', label: 'Close', primary: true }], 'close', where);
       return;

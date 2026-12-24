@@ -29,14 +29,6 @@ describe('Check for Updates message', () => {
     expect(askChoice).toHaveBeenCalledWith('Check for Updates', 'You have the newest version (web).', expect.any(Array), 'close', where);
   });
 
-  it('says a newer version is out when only its installer for this computer is still to come', async () => {
-    const e = new Error('not ready');
-    e.name = 'InstallerNotReady';
-    vi.mocked(findRelease).mockRejectedValue(e);
-    await ui.check();
-    expect(askChoice).toHaveBeenCalledWith('Check for Updates', 'A newer version is out, but its installer for this computer isn’t ready yet. Check again later. You have version web.', expect.any(Array), 'close', where);
-  });
-
   it('keeps the settings help separate when the check fails', async () => {
     vi.mocked(appVersion).mockResolvedValue('web');
     vi.mocked(findRelease).mockRejectedValue(new Error('Offline'));

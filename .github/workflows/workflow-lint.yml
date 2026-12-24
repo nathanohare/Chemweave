@@ -27,4 +27,4 @@ jobs:
       - uses: docker://rhysd/actionlint:1.7.7
         with:
           # (it doesn't know concurrency's queue key yet, which GitHub added in 2026)
-          args: -color -ignore 'unexpected key "queue"'
+          args: -color -ignore 'unexpected key "queue" for "concurrency" section'

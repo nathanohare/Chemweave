@@ -6,13 +6,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const steps = vi.hoisted(() => [] as string[]);
-const fail = vi.hoisted(() => ({ download: false, check: '' }));
+const fail = vi.hoisted(() => ({ download: false }));
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => true,
   Channel: class { onmessage: (n: number) => void = () => {}; },
   invoke: async (cmd: string, args?: { onProgress?: { onmessage(n: number): void } }) => {
     if (cmd === 'portable_info') return { folder: 'X:/Chemweave', writable: true, updatesInPlace: true };
-    if (cmd === 'update_check' && fail.check) throw fail.check;
     if (cmd === 'update_check') return { rid: 1, currentVersion: '1.0.0', version: '1.0.1', rawJson: {} };
     if (cmd === 'portable_download_update') {
       if (fail.download) throw new Error('offline');
@@ -33,10 +32,9 @@ vi.mock('@tauri-apps/plugin-updater', () => ({
   },
 }));
 
-import { readFileSync } from 'node:fs';
 import { findRelease } from '../src/updates';
 
-beforeEach(() => { steps.length = 0; fail.download = false; fail.check = ''; });
+beforeEach(() => { steps.length = 0; fail.download = false; });
 
 describe('updating the portable Windows app in place', () => {
   it('downloads and checks first, then puts the safety nets away, then swaps the app in', async () => {
@@ -60,15 +58,5 @@ describe('an update given up after it was downloaded', () => {
     const r = (await findRelease('latest'))!;
     await expect(r.install(() => {}, async () => { steps.push('closing'); throw new Error('could not keep the tabs'); })).rejects.toThrow('could not keep the tabs');
     expect(steps).toEqual(['download', 'closing', 'forget']);
-  });
-});
-
-describe('a newer version whose installer for this system is still to come', () => {
-  it('is told apart from GitHub not answering, by the text the desktop side sends', async () => {
-    const sent = /const NO_INSTALLER_YET: &str = "([^"]+)"/.exec(readFileSync('src-tauri/src/lib.rs', 'utf8'))?.[1];
-    fail.check = sent!;
-    await expect(findRelease('latest')).rejects.toMatchObject({ name: 'InstallerNotReady' });
-    fail.check = 'error sending request';
-    await expect(findRelease('latest')).rejects.toBe('error sending request');
   });
 });
