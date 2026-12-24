@@ -52,7 +52,7 @@ import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData,
 import { dashboardStandIn, datesAsFiled } from './xlsx-dashboard';
 import { mapDashboardRefs, Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds, withRuleNumbers, hidesLook } from './xlsx-format';
-import type { CondFormat, type CfValue, CfLook } from '../sheet/conditional';
+import type { CondFormat, CfValue, CfLook } from '../sheet/conditional';
 import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
 import { seenValidationId, newValidationId, typedListItems, typedListText } from '../sheet/validation';
 import type { Validation } from '../sheet/validation';

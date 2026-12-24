@@ -136,7 +136,7 @@ describe('an Excel file', () => {
     let sheet!: Sheet;
     expect(await took(async () => { sheet = (await readXlsx(bytes)).book.sheet; })).toBeLessThan(3000);
     // (nor when its last cell is there and the ones before it are not finished)
-    const open = excel(`<sheetData/><oleObjects><oleObject progId="Word.Document.12" shapeId="1025" r:id="o"><objectPr><anchor>${'<from/>'.repeat(15_000)}<col>1</col><row>1</row><to/><col>2</col><row>2</row></anchor></objectPr></oleObject></oleObjects>`, { 'xl/embeddings/o.docx': 'made up' }, `<Relationship Id="o" Type="${R}/package" Target="../embeddings/o.docx"/>`);
+    const open = excel(`<sheetData/><oleObjects><oleObject progId="Word.Document.12" shapeId="1025" r:id="o"><objectPr><anchor>${'<from/>'.repeat(2000)}${'x'.repeat(400_000)}<col>1</col><row>1</row><to/><col>2</col><row>2</row></anchor></objectPr></oleObject></oleObjects>`, { 'xl/embeddings/o.docx': 'made up' }, `<Relationship Id="o" Type="${R}/package" Target="../embeddings/o.docx"/>`);
     expect(await took(() => readXlsx(open))).toBeLessThan(3000);
     expect(sheet.ole!.map((x) => [x.progId, x.at])).toEqual([['Word.Document.12', undefined]]);
   }, 60_000);
