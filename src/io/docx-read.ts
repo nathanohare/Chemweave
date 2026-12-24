@@ -449,13 +449,16 @@ function readContents(reader: DocxReader, again: (asLines: ReadonlySet<number>) 
   return kept.size ? again(kept).read() : got;
 }
 
-/** Whether a text is these pieces in order, with anything between them: from its start to its end. */
+/**
+ * Whether a text is these pieces in order, with anything between them: from its start to its end. Pieces of only spaces say
+ * nothing (one beside a field that shows nothing isn't saved), and with no others any text would do: false.
+ */
 function hasPieces(text: string, pieces: string[]): boolean {
-  if (!pieces.length) return false;
+  if (!pieces.some((x) => x.trim())) return false;
   const first = pieces[0].trimStart(), last = pieces[pieces.length - 1].trimEnd();
   if (!text.startsWith(first) || !text.endsWith(last)) return false;
   let at = first.length;
-  for (const x of pieces.slice(1, -1)) { const i = text.indexOf(x, at); if (i < 0) return false; at = i + x.length; }
+  for (const x of pieces.slice(1, -1)) { if (!x.trim()) continue; const i = text.indexOf(x, at); if (i < 0) return false; at = i + x.length; }
   return at <= text.length - last.length;
 }
 

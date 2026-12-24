@@ -12,6 +12,7 @@ import { fieldTexts, newDocument, type DocObject, type DocText } from '../src/do
 import { itemsFromText } from '../src/document/form-items';
 import { makeDoc } from './doc-binary-maker';
 import * as rt from '../src/richtext';
+import type { TextRun } from '../src/model';
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', OFFICE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const wordFile = (body: string) => zipSync({
@@ -117,6 +118,20 @@ describe('A cross-reference to a bookmark\'s text with fields in it', () => {
     const files = unzipSync(file);
     files['word/document.xml'] = strToU8(strFromU8(files['word/document.xml']).replace('By Researcher here', 'By Researcher there'));
     expect(rt.plainText((await readDocx(zipSync(files))).doc.runs)).toContain('see By Researcher there');
+  });
+
+  it('is not taken for all of a paragraph of fields alone when it shows a part of one', async () => {
+    const save = async (runs: TextRun[], words: string, props = {}) => {
+      const t = textDoc([{ text: 'see ' }, { text: '\ufffc', obj: 1 }, { text: '\n' }, ...runs], [{}, { marks: ['here'] }], { 1: { kind: 'field', code: 'ref', target: 'here' }, 2: { kind: 'field', code: 'author' }, 3: { kind: 'field', code: 'title' } });
+      const files = unzipSync(await writeDocx({ ...t, props }, deps([]))), x = strFromU8(files['word/document.xml']);
+      const now = words ? x.replace('One Two', words) : x;
+      return (await readDocx(zipSync({ ...files, 'word/document.xml': strToU8(now) }))).doc;
+    };
+    const fields: TextRun[] = [{ text: '\ufffc', obj: 2 }, { text: ' ' }, { text: '\ufffc', obj: 3 }];
+    expect(rt.plainText((await save(fields, 'One of Two', { author: 'One', title: 'Two' })).runs)).toContain('see One of Two');
+    // (a field that shows nothing, with only a space beside it)
+    const { objects } = await save([...fields, { text: ' here' }], '', { title: 'Two' });
+    expect(Object.values(objects)).toContainEqual(expect.objectContaining({ kind: 'field', code: 'ref', target: 'here' }));
   });
 
   it('is not made longer than fits in memory by many fields', () => {

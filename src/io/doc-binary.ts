@@ -1066,7 +1066,7 @@ class DocReader {
       let mark = '', cut = 0;
       if (typed) {
         // (nothing says how long it is: as much of the text there as the note starts with too, where Word types it again; else what looks the same there)
-        const said = rt.plainText(r).trimStart(), end = Math.min(ccpText, i + 1 < n ? this.u32(t, ref.fc + 4 * (i + 1)) : ccpText, at + MAX_TYPED_MARK);
+        const said = rt.plainText(r).trimStart(), end = Math.min(ccpText, chars.length, i + 1 < n ? this.u32(t, ref.fc + 4 * (i + 1)) : ccpText, at + MAX_TYPED_MARK);
         const lookAt = (k: number) => lookup(chp, chars[k].fc), one = lookAt(at);
         let there = '', alike = 0;
         // budget: at most MAX_TYPED_MARK characters
