@@ -29,6 +29,7 @@ import { ask } from './ask';
 import { modalWindowOpen } from './window-drop';
 import { clockText } from '../deck/show-link';
 import { Recorder } from '../deck/narration';
+import { wheelFactor } from '../editor/input-prefs';
 
 const NOTES_KEY = 'chem-illustrator.rehearse-notes';
 /** How long the end of a rehearsal waits for the recordings to finish (ms). */
@@ -222,8 +223,7 @@ export class Presenter {
       if (this.player?.canLookRound) {
         e.preventDefault();
         const p = this.point(e);
-        const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-        this.player.zoomAt(Math.exp(-dy * 0.0015), p.x, p.y);
+        this.player.zoomAt(wheelFactor(e), p.x, p.y);
         return;
       }
       this.wheelSlide(e);

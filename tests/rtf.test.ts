@@ -140,9 +140,11 @@ describe('Tracked changes in RTF (#763)', () => {
     const { doc } = readRtf(bytes(src));
     expect(doc.runs.find((r) => r.text.includes('\n'))?.rev).toBe('del|Researcher|');
     expect(rt.plainText(decide(doc, true).runs)).toBe('KeepNext');
-    // (saved, a deleted paragraph mark joins its paragraph to the next, as before #1081)
+    // (saved, it is still one)
     const again = readRtf(await writeRtf(doc, {})).doc;
-    expect(rt.plainText(again.runs)).toBe('Keep oldNext');
+    expect(rt.plainText(again.runs)).toBe('Keep old\nNext');
+    expect(again.runs.find((r) => r.text.includes('\n'))?.rev).toBe('del|Researcher|');
+    expect(rt.plainText(decide(again, true).runs)).toBe('KeepNext');
   });
 
   it('keeps a paragraph mark inserted inside the inserted group as an insertion, so rejecting joins the paragraphs', () => {
@@ -177,7 +179,7 @@ describe('Tracked changes in RTF (#763)', () => {
     expect(again.runs.find((r) => r.text === 'overnight ')?.rev).toBe('ins|Researcher|2026-12-04T10:31:00Z');
   });
 
-  it('accepts a changed paragraph mark or object and a formatting change, which RTF can\'t mark, and says so', async () => {
+  it('accepts a changed object and a formatting change, which RTF can\'t mark, and says so, and keeps a changed paragraph mark', async () => {
     const d = newDocument();
     const N = runStyleOf(d.styles.Normal);
     const del = 'del|Researcher|2026-12-04T10:30:00Z';
@@ -190,9 +192,9 @@ describe('Tracked changes in RTF (#763)', () => {
     const warned: string[] = [];
     const again = readRtf(await writeRtf(t, { warn: (n) => warned.push(n) })).doc;
     expect(warned).toEqual([RTF_CHANGES_NOTE]);
-    // the deleted text is kept as a deletion; its paragraph mark and the picture are taken away
-    expect(rt.plainText(again.runs)).toBe('Stir wellovernight.');
-    expect(again.runs.find((r) => r.text === ' well')?.rev).toBe(del);
+    // the deleted text and paragraph mark are kept as a deletion; the picture is taken away
+    expect(rt.plainText(again.runs)).toBe('Stir well\novernight.');
+    expect(again.runs.filter((r) => r.rev).map((r) => [r.text, r.rev])).toEqual([[' well\n', del]]);
     expect(Object.keys(again.objects)).toEqual([]);
   });
 });

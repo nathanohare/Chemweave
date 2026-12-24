@@ -7,6 +7,7 @@
 import { cfbStreams } from './cfb';
 import { Workbook, CellStyle, type Sheet } from '../sheet/workbook';
 import { colName, fixSheetNames, quoteSheets, keyOf, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
+import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { normalizeFormula } from '../sheet/formula';
 import type { DefinedName } from '../sheet/names';
 import { BUILTIN_FORMATS, pxFromWidth, textInput } from './xlsx';
@@ -288,12 +289,23 @@ interface FormulaWorld {
   /** EXTERNSHEET's entries: the first and last sheet of each (-1 for another workbook). */
   xti: { first: number; last: number }[];
   names: string[];
+  /** Functions newer than the format, by the number of the name that stands for each (_xlfn.STDEV.S). */
+  newer?: ReadonlyMap<number, string>;
   /** Filled in with the numbers of the names a formula uses, when given. */
   used?: Set<number>;
 }
 
 /** The message of an Unreadable thrown for a formula's length, which depends on the cell it is written out for. */
 const TOO_LONG = 'too long';
+
+/** Starts the name of a newer function on the stack until it is called: no part of a formula can hold it. */
+const NEWER = '\u0001';
+const KNOWN = new Set(FUNCTION_NAMES);
+/** The function a name stands for that Excel gives functions newer than the format (_xlfn.STDEV.S), if it is worked out here. */
+function newerFunction(name: string): string | undefined {
+  const fn = /^_xlfn\.(?:_xlws\.)?([A-Z][A-Z0-9.]*)$/i.exec(name)?.[1].toUpperCase();
+  return fn && KNOWN.has(fn) ? fn : undefined;
+}
 
 /** Thrown for a formula that can't be read. (Not an Error: noting where each was thrown takes far longer than the reading, and a file can hold thousands.) */
 class Unreadable {
@@ -398,14 +410,23 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
         break;
       }
       case 0x22: {
-        const n = d[i] & 0x7f, tab = u16(d, i + 1) & 0x7fff;
+        const n = d[i] & 0x7f, code = u16(d, i + 1), tab = code & 0x7fff;
         i += 3;
+        // (a function by name: the first of its arguments is the name)
+        if (code === 255) {
+          const [fn] = n > 0 && st.length >= n ? st.splice(st.length - n, 1) : [''];
+          if (!fn.startsWith(NEWER)) throw new Unreadable('function');
+          call(fn.slice(1), n - 1);
+          break;
+        }
         const f = FTAB.get(tab);
         if (!f) throw new Unreadable('function');
         call(f.name, n);
         break;
       }
       case 0x23: {
+        const fn = world.newer?.get(u16(d, i) - 1);
+        if (fn) { st.push(NEWER + fn); i += 4; break; }
         const name = world.names[u16(d, i) - 1];
         world.used?.add(u16(d, i) - 1);
         if (!name) throw new Unreadable('name');
@@ -431,7 +452,7 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
     // the bytes after it are the record's other fields, never part of the formula)
     if (i > end) throw new Unreadable('token past the formula');
   }
-  if (st.length !== 1) throw new Unreadable('stack');
+  if (st.length !== 1 || st[0].includes(NEWER)) throw new Unreadable('stack');
   if (st[0].length > MAX_FORMULA_LENGTH) throw new Unreadable(TOO_LONG);
   return st[0];
 }
@@ -441,13 +462,13 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
  * that can't be told), and those that use them, out of `world` ('': a formula that uses one is unreadable, and shows the value last calculated,
  * not a name that isn't there). Gives how many it was relative references for.
  */
-function blankUnreadNames(recs: { builtin: boolean; itab: number; d: Uint8Array; at: number; cce: number; breaks: number[] }[], world: FormulaWorld, tabs: (number | undefined)[]): number {
+function blankUnreadNames(recs: { name: string; builtin: boolean; itab: number; d: Uint8Array; at: number; cce: number; breaks: number[] }[], world: FormulaWorld, tabs: (number | undefined)[]): number {
   let relative = 0;
   const uses = new Map<number, number[]>();
   const gone: { i: number; far: boolean }[] = [];
   recs.forEach((n, i) => {
     // (itab counts every BOUNDSHEET from 1; a name on a chart or macro sheet is left out)
-    if (n.builtin || !n.cce || n.at >= n.d.length || (n.itab && tabs[n.itab - 1] === undefined)) { gone.push({ i, far: false }); return; }
+    if (n.builtin || /^_xl(?:fn|pm)\./i.test(n.name) || !n.cce || n.at >= n.d.length || (n.itab && tabs[n.itab - 1] === undefined)) { gone.push({ i, far: false }); return; }
     const used = new Set<number>();
     try { formulaText(n.d, n.at, n.at + n.cce, null, 0, { ...world, used }, n.breaks); } catch (e) {
       gone.push({ i, far: e instanceof RelativeName });
@@ -469,6 +490,9 @@ function blankUnreadNames(recs: { builtin: boolean; itab: number; d: Uint8Array;
  * runs of them; the rest keep no format. A large block of one format counts as one, however many cells it has (BlankBlocks).
  */
 export const MAX_BLANK_CELLS = 1_000_000;
+
+/** The built-in name of an AutoFilter's range ([MS-XLS] 2.4.150, Lbl). */
+const FILTER_DATABASE = 0x0d;
 
 /** The most entries EXTERNSHEET's list can have: a formula names one by a 16-bit number (ixti in [MS-XLS]'s PtgRef3d). */
 const MAX_XTI = 65_536;
@@ -617,7 +641,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     const a = own && first >= 0 ? tabs[first] : undefined, b = own && last >= 0 ? tabs[last] : undefined;
     return a === undefined || b === undefined ? { first: -1, last: -1 } : { first: a, last: b };
   });
-  const world: FormulaWorld = { sheetNames: names, xti, names: nameRecs.map((n) => n.name) };
+  const newer = new Map(nameRecs.flatMap((n, i) => { const fn = n.builtin ? undefined : newerFunction(n.name); return fn ? [[i, fn] as const] : []; }));
+  const world: FormulaWorld = { sheetNames: names, xti, names: nameRecs.map((n) => n.name), newer };
   const relativeNames = biff8 ? blankUnreadNames(nameRecs, world, tabs) : 0;
   const book = new Workbook(names);
   // another program's text is shown as it wrote it (Q1 stays Q1, not Q₁)
@@ -858,6 +883,15 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         for (const r of listed) if (r > last) last = r;
         // budget: a record's row is at most 65,535, and MAX_ROWS rows are hidden so in all the sheets together
         for (let r = 0; r <= last && unlistedLeft > 0; r++) if (!listed.has(r)) { s.setRowHidden(r, true); unlistedLeft--; }
+      }
+      // (the rows the filter hid are its own, as in an .xlsx file: its range is the sheet's _FilterDatabase name, a PtgArea3d)
+      if (active) for (const n of nameRecs) {
+        if (!n.builtin || n.d[15] !== FILTER_DATABASE || !n.itab || tabs[n.itab - 1] !== si) continue;
+        const at = n.at + (n.d[14] & 1 ? 2 : 1); // (past the name, one character)
+        if (n.d[at] !== 0x3b || at + 11 > n.d.length) continue;
+        const r1 = u16(n.d, at + 3), r2 = u16(n.d, at + 5);
+        for (const r of [...s.hiddenRows.keys()]) if (r > r1 && r <= r2) s.setRowHidden(r, true, 'filter');
+        break; // (a sheet has one)
       }
       if (filtering) (active && s.hiddenRows.size ? filteredSheets : filterOnly).push(`"${names[si]}"`);
       if (sh.hidden) warnings.push(`The sheet "${names[si]}" was hidden; it shows here.`);

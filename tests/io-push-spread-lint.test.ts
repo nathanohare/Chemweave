@@ -64,7 +64,6 @@ export const KNOWN: Record<string, number> = {
   'src/io/pdf-fonts.ts': 1,
   'src/io/pptx-write.ts': 1,
   'src/io/round-trip-check.ts': 2,
-  'src/io/rtf.ts': 1,
   'src/io/sheet-files.ts': 1,
   'src/kb/tables.ts': 1,
   'src/keep/recovery.ts': 1,
