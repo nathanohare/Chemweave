@@ -793,13 +793,28 @@ function bareCelsius(text: string, start: number, end: number): boolean {
   return !CARBON_LABEL.test(tail);
 }
 /** A shift straight after a heading's temperature, " 171.4, 60.5", with no temperature of its own ("253 (−20 °C) 148 (25 °C)" are two shifts). */
-const FIRST_SHIFT = /^\s{1,3}[-−]?\d{1,4}(?:\.\d{1,4})?(?![\d.]|\s{0,3}[([]\s{0,3}[-−]?\d{1,3}\s{0,3}(?:K|[°º˚℃]))/;
+const FIRST_SHIFT = /^\s{1,3}[-−]?\d{1,4}(?:\.\d{1,4})?(?![\d.]|\s{0,3}[([]\s{0,3}[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:K|[°º˚℃]))/;
 /** A number on its own with no unit after it, as a shift stands in a list: the 7.26 of "7.26 (s, 1H)", not the 101 of "101 MHz", nor the 13 of "13C". */
-const LONE_NUMBER = /(?:^|[^\w.:])\d{1,3}(?:[.,]\d{1,6})?(?![\w.:°º˚℃%]|\s{0,3}(?:-?\s?[Mm][Hh][Zz]|Hz|ppm|K\b|[°º˚℃%]|C\b))/;
+const LONE_NUMBER = /(?:^|[^\w.:])\d{1,3}(?:[.,]\d{1,6})?(?![\w.:°º˚℃%]|\s{0,3}(?:-?\s?[Mm][Hh][Zz]|Hz|ppm|K\b|[°º˚℃%]|C\b))/g;
 /** Whether a shift stands before `start`, after the last δ (or the last 400 characters). */
 function shiftBefore(text: string, start: number): boolean {
   const before = text.slice(Math.max(0, start - 400), start);
-  return LONE_NUMBER.test(before.slice(before.lastIndexOf('δ') + 1));
+  return before.slice(before.lastIndexOf('δ') + 1).search(LONE_NUMBER) >= 0;
+}
+/** The words before a number that name a compound, table or figure the text turns to after a list, "See compound 1", "cf. Table 2", "see compounds 1 and 2". */
+const CITED = /(?:(?:^|[^A-Za-z])(?:see|also|cf\.?|as\sfor|same\sas)\s{1,3}(?:compounds?|cmpds?\.?|products?|entry|entries|table|fig(?:ure|\.)|scheme|refs?\.?)|(?:^|[.;]\s{0,3})(?:Compounds?|Table|Figure|Fig\.|Scheme|Refs?\.))\s{1,3}(?:\d{1,3}(?:\.\d{1,2})?[a-z]?(?:,\s{0,3}(?:and\s{1,3})?|\s{1,3}(?:and|to)\s{1,3})){0,4}$/i;
+/** Whether the number at `at` is a compound's, table's or figure's the text turns to (CITED), and no shift. */
+export const isCited = (text: string, at: number): boolean => CITED.test(text.slice(Math.max(0, at - 60), at));
+/** Whether a list of shifts goes on from here, within 400 characters and before another spectrum: a number that is no unit's, "101 MHz",
+ *  "mp 101–103 °C", and no compound's, "See compound 1" (isCited, NAMES_COMPOUND). */
+export function shiftsAfter(text: string): boolean {
+  const next = text.slice(0, 400), other = next.search(/\d{1,3}[A-Z][a-z]?(?:\s{0,3}\{[^{}]{0,20}\})?[\s-]{0,3}NMR/), rest = other < 0 ? next : next.slice(0, other);
+  for (const m of rest.matchAll(/(^|[^\w.])[-−]?\d{1,5}(?:[.,]\d{1,6})?/g)) {
+    const at = m.index + m[1].length, end = m.index + m[0].length;
+    const after = rest.slice(end, end + 40), range = /^\s{0,2}[-–−]\s{0,2}\d{1,4}(?:\.\d{1,2})?/.exec(after), unit = range ? after.slice(range[0].length) : after;
+    if (!UNIT_AFTER.test(unit) && !MHZ_AFTER.test(unit) && !isCited(rest, at) && !NAMES_COMPOUND.test(rest.slice(Math.max(0, at - 12), at))) return true;
+  }
+  return false;
 }
 /** Whether the number from `start` to `end` is a temperature with the same one in its bracket, at the end of a heading,
  *  "(δ 25 (298 K)): 171.4", "(δ 20.0 (293.15 K)): 7.26", "δ 298 [25 °C]: 171.4": never a shift with the temperature it was measured at, "25.4 (298 K), 14.1",
@@ -816,7 +831,7 @@ export function temperatureTwice(text: string, start: number, end: number, close
   const own = Number(text.slice(start, end).replace('−', '-')), other = Number(m[1].replace('−', '-'));
   return Math.abs((m[2] === 'K' ? other - own : own - other) - 273.15) <= (decimal ? 0.5 : 1) && (listAfter || !shiftBefore(text, start))
     // (one with decimals and nothing after it is the list, "31P NMR (δ 25.6 (299 K))")
-    && !(decimal && !closed && !/\d/.test(text.slice(end + m[0].length, end + m[0].length + 400)));
+    && !(decimal && !closed && !shiftsAfter(text.slice(end + m[0].length)));
 }
 /** Whether the number that ends at `end` (and starts at `start`) is a condition, not a shift: a unit after it (UNIT_AFTER),
  *  a year ("2019"), or a number with a bare C that is a temperature (bareCelsius). */

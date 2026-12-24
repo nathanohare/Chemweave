@@ -155,20 +155,32 @@ function tidy(part: string): string {
   }
   return t.slice(lo, hi + 1);
 }
+/** A lock in a bracket whose words are parted by commas, with a temperature, "25 °C", "298 K", "25.0 C", "rt", or none (withoutLocks). */
+const LOCK_IN_BRACKET = /([([])(?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}\s{0,3}(?:,\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{1,3}|,\s{0,3}(?:(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},\s{0,3})?)(?:external\s{1,3}|ext\.?\s{1,3})?lock(?:ed)?\s{0,3}(?=[)\]])/gi;
 /** A bracket in a header's part that names the lock's solvent: "(CDCl3 lock)", "[D2O external lock]", "(D2O, lock)", "(CDCl3-lock)", "(CDCl3 locked)",
- *  "(CDCl3 lock, 25 °C)", with some words after it, "at 25 °C", and one bracket more, "(298 K)"; [1] what is before it, [2] what is after it. */
-const LOCK_BRACKET = /^(.*?)\s{0,3}[([]\s{0,3}[^\s,;()[\]]{1,20}?(?:\s{0,3},\s{0,3}|\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]]((?:\s{0,3}[^\s()[\]][^()[\]]{0,60})?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?)$/i;
+ *  "(CDCl3 lock, 25 °C)", "(CDCl3, 25 °C, lock)", with some words after it, "at 25 °C", one bracket more, "(298 K)", and a second solvent after that, "/ CD3OD"; [1] what is before it, [2] what is after it. */
+const LOCK_BRACKET = /^(.*?)\s{0,3}[([](?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}?(?:\s{0,3},\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C)))?(?:\s{0,3},\s{0,3}|\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]]((?:\s{0,3}[^\s()[\]][^()[\]]{0,60})?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?(?:\s{0,3}[/+:&][^()[\]]{0,60}|\s{1,3}(?:and|in)\s[^()[\]]{0,60})?)$/i;
+/** The bracket straight after a lock's, "(298 K)" of "(CDCl3 lock) (298 K) / CD3OD". */
+const BRACKET_FIRST = /^\s{0,3}[([][^()[\]]{1,40}[)\]]/;
 /** The lock's solvent as a part of its own, "acetone, CDCl3 lock". */
 const LOCK_PART = /^\s{0,3}[^\s,;()[\]]{1,20}(?:\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?(?:lock(?:ed)?|\(lock(?:ed)?\))\s{0,3}$/i;
 /** Whether text names a solvent, deuterated or not. */
 const isSolvent = (text: string): boolean => !!(solventKey(text, true, true) || assumedDeuteration(text, true) || preferredSolvent(text)) || (text.length <= 60 && PROTIATED_BESIDE.test(text));
 /** A header's part with another solvent's lock in a bracket taken out: "acetone (CDCl3 lock)" is "acetone", and "acetone (CDCl3 lock) / CD3OD", with
- *  a second solvent of the sample's after it, "acetone / CD3OD"; null where there is none, or nothing before it names a solvent (`names`). `alone`: only what is before the bracket. */
+ *  a second solvent of the sample's after it, "acetone / CD3OD"; null where there is none, or nothing before it names a solvent (`names`). `alone`: one solvent only, the first, or a deuterated one
+ *  other than D2O after a plain one, "CD3OD", as a header with a frequency is read. */
 export function withoutLock(part: string, names: (text: string) => boolean = isSolvent, alone = false): string | null {
   const m = LOCK_BRACKET.exec(part.trim()), own = m?.[1].trim();
   if (!m || !own || !names(own)) return null;
-  const joined = !alone && /^\s{0,3}(?:[/+:&]|and\s|in\s)\s{0,3}/i.exec(m[2]);
-  return joined && names(m[2].slice(joined[0].length).trim()) ? own + m[2] : own;
+  const after = m[2].replace(BRACKET_FIRST, ''), joined = /^\s{0,3}(?:[/+:&]|and\s|in\s)\s{0,3}/i.exec(after);
+  const second = joined ? after.slice(joined[0].length).trim() : '';
+  if (!second || !names(second)) return own;
+  if (alone) {
+    // (only its name, without a ratio or a temperature, "CD3OD 9:1"; a capillary's or a reference's is no solvent of the sample)
+    const other = withoutReference(second) === second && !/\b(?:capillary|insert|tube)\b/i.test(second) ? preferredSolvent(second) : null;
+    return other && other.name !== 'D2O' && looksDeuterated(other.written) && !looksDeuterated(own) ? other.written : own;
+  }
+  return own + after;
 }
 /** The D2O a sample was shaken with to exchange its OH and NH, no solvent of the spectrum: "exchanges in D2O", "exchange
  *  checked with D2O", "exch. with D2O", "disappears on addition of D2O", "shaken with D2O", "D2O exchangeable", "D2O shake", "on D2O addition". */
@@ -178,20 +190,24 @@ export const withoutExchange = (t: string): string => t.replace(EXCHANGE, (w: st
 /** A header's part up to where it turns to a reference (withoutReference), and with no lock's solvent after the sample's
  *  own (withoutLock). "sample (CDCl3 lock)", which names no other, keeps its bracket. */
 const sampleOf = (part: string, alone = false): string => withoutReference(withoutLock(part, isSolvent, alone) ?? part);
+/** What is dissolved in a sample's solvent as often as it is the solvent: water and acids. */
+const ADDITIVE = /^(?:H2O|water|TFA|CF3CO2H|CF3COOH|AcOH|CH3CO2H|CH3COOH|H2SO4|(?:trifluoroacetic|acetic|formic)\s{1,3}acid)$/i;
 /** Whether a part of a header is a solvent and no more than how much of it there is or what is in it: "acetone", "0.1 M in CH2Cl2", "neat",
- *  "CH2Cl2 (0.5 mL)"; not one with other words, "water suppression", "TFA as external standard", nor CFCl3, the 19F reference. */
+ *  "CH2Cl2 (0.5 mL)", "0.1 M CH2Cl2", "90% H2O / 10% D2O"; not one with other words, "water suppression", "TFA as external standard", nor CFCl3, the 19F reference. */
 function whollySolvent(part: string): boolean {
-  const t = part.trim().replace(/^.{0,40}\sin\s{1,3}/i, '').replace(/\s{0,3}\([^()]{0,30}\)$/, '').trim();
+  const t = part.trim().replace(/^.{0,40}\sin\s{1,3}/i, '').replace(/\s{0,3}\([^()]{0,30}\)$/, '').replace(/^[\d.]{1,8}\s{0,3}(?:m?M|[mµμ][Ll])\s{1,3}/, '').replace(/\s{1,3}[\d.]{1,8}\s{0,3}(?:m?M|[mµμ][Ll])$/, '').trim();
   if (!t || t.length > 60 || /^CFCl3$/i.test(t) || withoutReference(part) !== part) return false;
-  return !!(solventKey(t, true, true) || assumedDeuteration(t, true)) || PROTIATED_BESIDE.exec(t)?.[0] === t || onlySolvents(t);
+  // (an acid or water with an amount, "5% TFA", "0.1 M water", is dissolved in the lock's solvent)
+  if ((/^\d/.test(part.trim()) || t !== part.trim()) && ADDITIVE.test(t.replace(/^[\d.]{1,8}\s{0,3}%\s{0,3}/, ''))) return false;
+  return !!(solventKey(t, true, true) || assumedDeuteration(t, true)) || PROTIATED_BESIDE.exec(t)?.[0] === t || onlySolvents(t, true);
 }
 /** The parts of a header with the lock's own left out, "CDCl3 lock", where another names a solvent. */
 export const withoutLockParts = (parts: string[]): string[] => (parts.some((p) => LOCK_PART.test(p)) && parts.some((p) => !LOCK_PART.test(p) && whollySolvent(p)) ? parts.filter((p) => !LOCK_PART.test(p)) : parts);
 /** The parts of a header read for the sample's solvent only (withoutLockParts, sampleOf). */
 export const samplesOf = (parts: string[]): string[] => withoutLockParts(parts).map((p) => sampleOf(p));
-/** Text with each solvent named as a lock taken out: "C6D6 lock", "CDCl3 external lock", "D2O-locked", "C6D6 for lock", "(D2O, lock)". */
+/** Text with each solvent named as a lock taken out: "C6D6 lock", "CDCl3 external lock", "D2O-locked", "C6D6 for lock", "(D2O, lock)", "(D2O, 25 °C, lock)". */
 export const withoutLocks = (text: string): string => text.replace(/(?=[^\s,;()[\]\d]{0,20}\d)[^\s,;()[\]]{1,20}?(?:\s{1,3}|-)(?:(?:external|ext\.?|insert|coaxial|deuterium|internal|for|as)\s{1,3}){0,2}\(?lock(?:ed)?(?![A-Za-z])/gi, ' ')
-  .replace(/([([])\s{0,3}[^\s,;()[\]]{1,20}\s{0,3},\s{0,3}(?:external\s{1,3}|ext\.?\s{1,3})?lock(?:ed)?\s{0,3}(?=[)\]])/gi, '$1');
+  .replace(LOCK_IN_BRACKET, '$1');
 /** Whether text names a solvent with no deuterium, "CH2Cl2", "neat". */
 export const namesProtiated = (text: string): boolean => PROTIATED_BESIDE.test(text);
 /** The solvent a report header names, from the text before and after its frequency (`bracketed`: they are the contents of a bracketed spectrometer header, where MeOH and DCM name a solvent too), "(acetone, 400 MHz)"
@@ -247,10 +263,10 @@ function holdsChcl3(part: string): boolean {
   const third = preferredSolvent(`${rest.slice(0, other.start)} ${rest.slice(other.end)}`, false);
   return !third || third.name === 'D2O' || !looksDeuterated(third.written);
 }
-/** Whether a part of a header is nothing but solvents, their ratios and the signs between them ("CDCl3 + D2O", "CDCl3/CD3OD 9:1", "CD3OD in CDCl3 (1:1)"). */
-function onlySolvents(part: string): boolean {
+/** Whether a part of a header is nothing but solvents, their ratios and the signs between them ("CDCl3 + D2O", "CDCl3/CD3OD 9:1", "CD3OD in CDCl3 (1:1)"); `protiated`: one with no deuterium counts too, "H2O/D2O 9:1". */
+function onlySolvents(part: string, protiated = false): boolean {
   const pieces = part.replace(/\(\s{0,3}[\d:.]{1,12}\s{0,3}\)/g, ' ').split(/[+/:&,]|\band\b|\bin\b/i).map((x) => x.trim().replace(/^[\d.]{1,8}\s{0,3}(?:%|v\/v|\bparts?\b)?\s{0,3}/i, '').replace(/\s{1,3}[\d:.]{1,8}$/, '').trim()).filter(Boolean);
-  return pieces.length > 0 && pieces.length <= 8 && pieces.every((x) => !!solventKey(x, true, true) || x.toLowerCase().replace(/[^a-z0-9]/g, '') === 'chcl3');
+  return pieces.length > 0 && pieces.length <= 8 && pieces.every((x) => !!solventKey(x, true, true) || x.toLowerCase().replace(/[^a-z0-9]/g, '') === 'chcl3' || (protiated && PROTIATED_BESIDE.exec(x)?.[0] === x));
 }
 /** The solvent a whole report names, as the header readers of Check NMR Data and the SI Project both
  *  read it: the bracketed header's ("(400 MHz, CDCl3)", `reportHeader`) when it names one; else a part of the

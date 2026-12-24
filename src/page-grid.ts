@@ -168,13 +168,54 @@ export const MAX_PRINT_PAGES = 10000;
 /** The key of a page in the set of pages in use. */
 export const pageKey = (c: number, r: number) => `${c},${r}`;
 
+/**
+ * The pages with something on them, by pageKey. Something over more pages than are printed at once is
+ * kept as the block of pages it covers (`blocks`), which `has` answers for too.
+ */
+class UsedPages extends Set<string> {
+  readonly blocks: Extent[] = [];
+  override has(key: string): boolean {
+    if (super.has(key) || !this.blocks.length) return super.has(key);
+    const [c, r] = key.split(',').map(Number);
+    return this.blocks.some((b) => inExtent(b, c, r));
+  }
+}
+
+const inExtent = (e: Extent, c: number, r: number): boolean => r >= e.r0 && r <= e.r1 && c >= e.c0 && c <= e.c1;
+/** The blocks of pages in use inside the page grid `e`. */
+function blocksIn(e: Extent, used: Set<string>): Extent[] {
+  const out: Extent[] = [];
+  for (const b of used instanceof UsedPages ? used.blocks : []) {
+    const c0 = Math.max(b.c0, e.c0), c1 = Math.min(b.c1, e.c1), r0 = Math.max(b.r0, e.r0), r1 = Math.min(b.r1, e.r1);
+    if (c0 <= c1 && r0 <= r1) out.push({ c0, c1, r0, r1 });
+  }
+  return out;
+}
+
+/** How many pages some blocks cover together, one covered twice counted once: a band of rows at a time, never page by page. */
+function pagesOfBlocks(blocks: readonly Extent[]): number {
+  const rows = [...new Set(blocks.flatMap((b) => [b.r0, b.r1 + 1]))].sort((a, b) => a - b);
+  const across = [...blocks].sort((a, b) => a.c0 - b.c0);
+  let n = 0;
+  for (let i = 0; i + 1 < rows.length; i++) {
+    let wide = 0, end = -Infinity;
+    for (const b of across) {
+      if (b.r0 > rows[i] || b.r1 < rows[i] || b.c1 < end) continue;
+      wide += b.c1 + 1 - Math.max(b.c0, end);
+      end = b.c1 + 1;
+    }
+    n += wide * (rows[i + 1] - rows[i]);
+  }
+  return n;
+}
+
 /** The pages the boxes reach into (something across a page boundary is on both pages). */
 export function usedPages(p: PageSetup, boxes: Iterable<Rect>): Set<string> {
-  const out = new Set<string>();
+  const out = new UsedPages();
   for (const b of boxes) {
     const c0 = cell(b.x1, p.w), c1 = Math.max(c0, lastCell(b.x2, p.w)), r0 = cell(b.y1, p.h), r1 = Math.max(r0, lastCell(b.y2, p.h));
-    // (a box over a huge area is cut down to a sane number of pages)
-    if ((c1 - c0 + 1) * (r1 - r0 + 1) > 10000) continue;
+    // (a box over a huge area is kept as one block, never walked page by page)
+    if ((c1 - c0 + 1) * (r1 - r0 + 1) > MAX_PRINT_PAGES) { out.blocks.push({ c0, c1, r0, r1 }); continue; }
     for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) out.add(pageKey(c, r));
   }
   return out;
@@ -193,10 +234,18 @@ export function pagesToPrint(e: Extent, used: Set<string>, skipEmpty: boolean): 
       for (let r = e.r0; r <= e.r1 && out.length < MAX_PRINT_PAGES; r++) for (let c = e.c0; c <= e.c1 && out.length < MAX_PRINT_PAGES; c++) out.push({ c, r });
       return out;
     }
+    const blocks = blocksIn(e, used);
     for (const k of used) {
       const [c, r] = k.split(',').map(Number);
-      if (r >= e.r0 && r <= e.r1 && c >= e.c0 && c <= e.c1) out.push({ c, r });
+      if (inExtent(e, c, r) && !blocks.some((b) => inExtent(b, c, r))) out.push({ c, r });
     }
+    // (the first pages of each block, none twice)
+    blocks.forEach((b, i) => {
+      let left = MAX_PRINT_PAGES;
+      for (let r = b.r0; r <= b.r1 && left > 0; r++) for (let c = b.c0; c <= b.c1 && left > 0; c++, left--) {
+        if (!blocks.slice(0, i).some((x) => inExtent(x, c, r))) out.push({ c, r });
+      }
+    });
     return out.sort((a, b) => a.r - b.r || a.c - b.c).slice(0, MAX_PRINT_PAGES);
   }
   for (let r = e.r0; r <= e.r1; r++) for (let c = e.c0; c <= e.c1; c++) if (!skipEmpty || used.has(pageKey(c, r))) out.push({ c, r });
@@ -212,10 +261,11 @@ export function printLimitNote(e: Extent, used: Set<string>, skipEmpty: boolean)
   if (grid <= MAX_PRINT_PAGES) return null;
   let n = grid;
   if (skipEmpty) {
-    n = 0;
+    const blocks = blocksIn(e, used);
+    n = pagesOfBlocks(blocks);
     for (const k of used) {
       const [c, r] = k.split(',').map(Number);
-      if (r >= e.r0 && r <= e.r1 && c >= e.c0 && c <= e.c1) n++;
+      if (inExtent(e, c, r) && !blocks.some((b) => inExtent(b, c, r))) n++;
     }
   }
   const num = (v: number) => v.toLocaleString('en-US');

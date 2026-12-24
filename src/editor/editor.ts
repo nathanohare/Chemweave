@@ -10663,6 +10663,9 @@ export class Editor {
     done?.();
   }
 
+  /** Whether an atom's label is being typed. */
+  get typingLabel(): boolean { return this.labelInput !== null; }
+
   private captionEd: CaptionEditor | null = null;
   /** The caption being typed in (null for a new one). */
   private captionEdId: number | null = null;

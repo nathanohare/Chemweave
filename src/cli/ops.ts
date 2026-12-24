@@ -160,17 +160,17 @@ function range(values: Iterable<number>): [number, number] {
 /**
  * Several structures in one drawing, side by side in a row, each laid out from SMILES or a name
  * as pasting it in the app would. Throws with why for the first that can't be read. One structure
- * alone is a record (its parts, such as a salt's ions, are one compound).
+ * alone is a record (its parts, such as a salt's ions, are one compound). `notes`: the warnings, each with who says it.
  */
-export async function drawingOfMany(inputs: { text: string; kind?: 'smiles' | 'name' }[], name = 'structures'): Promise<Drawing & { warnings: string[] }> {
+export async function drawingOfMany(inputs: { text: string; kind?: 'smiles' | 'name' }[], name = 'structures'): Promise<Drawing & { warnings: string[]; notes: string[] }> {
   const doc = new Doc();
-  const warnings: string[] = [];
+  const warnings: string[] = [], notes: string[] = [];
   const each: Drawing[] = [];
   const L = doc.style.bondLength;
   let right: number | null = null;
   for (const [n, it] of inputs.entries()) {
     const read = await readStructureText(it.text, it.kind);
-    for (const w of read.warnings) warnings.push(w);
+    for (const w of read.warnings) { warnings.push(w); notes.push(`${read.named ? 'Name reader' : 'Note'}: ${w}`); }
     const own = new Doc();
     own.bulk(() => { addRead(own, read); });
     each.push({ name: `${name} ${n + 1}`, doc: own, record: true });
@@ -192,7 +192,7 @@ export async function drawingOfMany(inputs: { text: string; kind?: 'smiles' | 'n
     doc.moveAtoms(ids, 36 - x, 36 - y);
   });
   // (one structure alone is a record; several are kept as one record each for the formats that hold many)
-  return { name, doc, warnings, record: inputs.length === 1, ...(inputs.length > 1 ? { each } : {}) };
+  return { name, doc, warnings, notes, record: inputs.length === 1, ...(inputs.length > 1 ? { each } : {}) };
 }
 
 /** Show the R, S, E and Z labels of a drawing made here. */
@@ -225,16 +225,16 @@ function nameReason(message: string): string {
 /**
  * Text that is SMILES or a chemical name, as a laid-out molfile. With no `kind`, SMILES is tried
  * first and then the name (a word like "CO" reads as SMILES, so ask for a name to be sure).
- * `attach`: the atoms (counted from 0) that are points of attachment, from a substituent's name.
+ * `named`: it was read as a name. `attach`: the atoms (counted from 0) that are points of attachment, from a substituent's name.
  */
-export async function readStructureText(text: string, kind?: 'smiles' | 'name'): Promise<{ molblock: string; smiles: string; warnings: string[]; attach: number[] }> {
+export async function readStructureText(text: string, kind?: 'smiles' | 'name'): Promise<{ molblock: string; smiles: string; warnings: string[]; attach: number[]; named: boolean }> {
   const t = text.trim();
   if (!t) throw new Error('An empty SMILES or name was given.');
   // (a CXSMILES is SMILES, a space and its |…| extras)
   if (kind === 'smiles' || (kind !== 'name' && (!/\s/.test(t) || cxSmiles(t)))) {
     // (only a SMILES the engine can't read falls through; an engine that broke is told, so a valid SMILES isn't taken for a name)
     const mb = await smilesToMol(t).catch((e) => { if (e instanceof EngineBrokeError || e instanceof WebAssembly.RuntimeError) throw e; return null; });
-    if (mb) return { molblock: mb, smiles: t, warnings: drawnLeftOut(t, mb), attach: [] };
+    if (mb) return { molblock: mb, smiles: t, warnings: drawnLeftOut(t, mb), attach: [], named: false };
     if (kind === 'smiles') throw new Error(`The SMILES "${t}" could not be read (check valences, ring closures and brackets).`);
   }
   const r = parseReply(await parseName(cleanName(t)));
@@ -248,7 +248,7 @@ export async function readStructureText(text: string, kind?: 'smiles' | 'name'):
   }
   const mb = await smilesToMol(r.smiles);
   if (!mb) throw new Error(`The name "${t}" was read as ${r.smiles}, which could not be laid out.`);
-  return { molblock: mb, smiles: r.smiles, warnings: [...r.warnings, ...cxNotes(r.smiles)], attach: attachmentAtoms(r.smiles) };
+  return { molblock: mb, smiles: r.smiles, warnings: [...r.warnings, ...cxNotes(r.smiles)], attach: attachmentAtoms(r.smiles), named: true };
 }
 
 /** The records of an SD file: each one's name (first line), molblock, and data fields after "M  END". */

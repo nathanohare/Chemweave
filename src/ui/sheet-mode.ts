@@ -3793,8 +3793,8 @@ export class SheetMode {
     const note = s.noteAt(r, c);
     press('show-note', !!note?.shown);
     for (const [name, on] of [['edit-note', note?.kind === 'note'], ['show-note', note?.kind === 'note'], ['delete-note', !!note]] as const) {
-      const b = this.ribbon.querySelector<HTMLButtonElement>(`[data-sh="${cssEscape(name)}"]`);
-      if (b) b.disabled = !on;
+      // (its copies in groups of your own too)
+      for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>(`[data-sh="${cssEscape(name)}"]`)) b.disabled = !on;
     }
     // (Edit ▸ Data Tools ▸ Remove Embedded Objects is greyed, saying why, by the can-run table as its menu opens)
     for (const m of document.querySelectorAll('[role="menuitemcheckbox"][data-cmd="show-all-notes"]')) m.setAttribute('aria-checked', String(this.notes.showAll));

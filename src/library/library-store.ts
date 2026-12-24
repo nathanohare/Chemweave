@@ -553,13 +553,17 @@ export class Library {
     const renamed = new Map<string, string>();
     const reserved = new Set([...names].map((n) => n.toLowerCase()));
     for (const n of taken) reserved.add(n);
+    // (the names whose PDFs this move has put there or found there: where capitals don't count, one is never the cut-short copy of another)
+    const placed = new Set<string>();
     for (const name of names) {
       try {
         const bytes = await find(from, name);
         // (one not here already is not lost by the move)
         if (!bytes) continue;
         const there = await find(place, name);
-        if (!there || !there.length || isStartOf(there, bytes)) {
+        const others = placed.has(name.toLowerCase()) && !!there && there.length !== bytes.length;
+        if (!others && (!there || !there.length || isStartOf(there, bytes))) {
+          placed.add(name.toLowerCase());
           // (nothing there, an empty file or a copy cut short: the same file again is not written)
           if (!there || there.length !== bytes.length) await place.writeFile(name, bytes);
           continue;
@@ -577,6 +581,8 @@ export class Library {
           // (a copy kept under it by an earlier move is the same file, or the start of it: used again)
           if (!held || isStartOf(held, bytes)) next = tryName;
         }
+        // (nor for another PDF moved after it, whose name differs in capitals only)
+        reserved.add(next.toLowerCase());
         if (!held || held.length !== bytes.length) await place.writeFile(next, bytes);
         renamed.set(name, next);
       } catch {

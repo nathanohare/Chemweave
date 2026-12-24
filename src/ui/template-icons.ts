@@ -25,6 +25,8 @@ const CODED = new Set<Template['group']>(['amino', 'nucleic']);
 
 /** Label size and clearance as fractions of the bond length (ACS Document 1996: 10 pt labels on 14.4 pt bonds). */
 const FONT = ACS_1996.labelSize / ACS_1996.bondLength;
+/** The space between a hashed bond's strokes, as a fraction of the bond length. */
+const HASHES = ACS_1996.hashSpacing / ACS_1996.bondLength;
 const MARGIN = ACS_1996.marginWidth / ACS_1996.bondLength;
 /** Height of the three-letter code under an amino acid. */
 const CODE_H = 12;
@@ -294,7 +296,13 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
       return;
     }
     if (disp === 'bold') { line(p, q, boldWidth); return; }
-    if (disp === 'dash' || disp === 'hash' || disp === 'ionic') { line(p, q, 1, true); return; }
+    if (disp === 'hash') {
+      // short strokes across the bond, spread evenly end to end, as the drawing shows it
+      const n = Math.max(2, Math.floor(d / Math.max(2, HASHES * k)) + 1), w = boldWidth / 2;
+      for (let i = 0; i < n; i++) { const c = { x: p.x + (dx * i) / (n - 1), y: p.y + (dy * i) / (n - 1) }; line({ x: c.x + nx * w, y: c.y + ny * w }, { x: c.x - nx * w, y: c.y - ny * w }, 0.8); }
+      return;
+    }
+    if (disp === 'dash' || disp === 'ionic') { line(p, q, 1, true); return; }
     if (disp === 'hydrogen') {
       // round dots spread evenly end to end, as the drawing shows a hydrogen bond
       const len = Math.hypot(dx, dy), n = Math.max(2, Math.floor(len / 3) + 1);
@@ -329,8 +337,8 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     // (a style no double or triple bond is drawn in is plain; so is a triple bond's middle line, unless bold)
     const main = disp === 'bold' || ((o === 2 || o === 1.5) && disp !== 'hydrogen' && disp !== 'ionic') ? disp : undefined;
     if (onArc.has(key(a, b))) { drawLine(main, p, q); return; }
-    // (the lines beside a bold one stand clear of its width)
-    const gap = off + (disp === 'bold' ? (boldWidth - 1) / 2 : 0);
+    // (the lines beside a bold or hashed one stand clear of its width)
+    const gap = off + (disp === 'bold' || disp === 'hash' ? (boldWidth - 1) / 2 : 0);
     if (o === 2 && disp === 'wavy') {
       // Double (Either): two lines that cross
       line({ x: p.x + (nx * gap) / 2, y: p.y + (ny * gap) / 2 }, { x: q.x - (nx * gap) / 2, y: q.y - (ny * gap) / 2 });
@@ -390,6 +398,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     // (a double or triple one, an =O on any ring atom, as lines side by side; an aromatic one as
     // two, a quadruple one as four: #321 on #1145)
     const n = bo === 1.5 || bo === 2 ? 2 : bo === 3 ? 3 : bo === 4 ? 4 : 1, d = { x: c.x - s.x, y: c.y - s.y }, l = Math.hypot(d.x, d.y) || 1, nx = -d.y / l, ny = d.x / l;
+    if (disp === 'hash' && n === 1) { drawLine('hash', s, c); continue; }
     for (let j = 0; j < n; j++) { const o = (j - (n - 1) / 2) * off; line({ x: s.x + nx * o, y: s.y + ny * o }, { x: c.x + nx * o, y: c.y + ny * o }, 1, dash || (bo === 1.5 && j === 1)); }
   }
   // a Newman projection's circle and back bonds
