@@ -48,7 +48,7 @@ import { isInk } from '../design/ink';
 import { geoDef, isCompoundPathId, isPathId, shapeOutline, isPenId, moveSteps, outlineParts, shapeTextArea, turnSteps, type GeoStep } from '../design/geo';
 import { FADE, tint } from '../colours';
 import { SHEET_EDGES } from '../chem/pi-surface';
-import { fillInk, fillShade, mix, ringShadowGroups, ringShadowSize, shadowLook } from '../render/fills';
+import { fillInk, fillShade, mix, shadeAt, ringShadowGroups, ringShadowSize, shadowLook } from '../render/fills';
 import { shapeShadow } from '../render/highlight-fx';
 import { parseColor } from '../render/vector';
 import { layoutTable, cellAlign, isCovered, spanOf, partAt, NOTE_SCALE } from '../table';
@@ -3027,8 +3027,8 @@ class CdxmlWriter {
       const fc = fillInk(s);
       // (ChemDraw has no see-through colors: highlighter ink is as it looks on white)
       // (nor any that shade as a lobe's: it is the color it has about halfway; the light on a π surface is paler and paler tints)
-      const lobe = !!fillShade(s)?.light, light = s.orb?.pi?.sheet === undefined ? 0 : s.orb.pi.sheet % SHEET_EDGES;
-      const ink = s.fill === 'faded' ? tint(fc, FADE) : isInk(s) && s.transparency ? mix(fc, '#ffffff', Math.min(1, s.transparency)) : light && s.color ? tint(s.color, 0.07 * light) : lobe ? mix(s.fill2 ?? fc, fc, 0.45) : fc;
+      const shade = fillShade(s), lobe = !!shade?.light, light = s.orb?.pi?.sheet === undefined ? 0 : s.orb.pi.sheet % SHEET_EDGES;
+      const ink = s.fill === 'faded' ? tint(fc, FADE) : isInk(s) && s.transparency ? mix(fc, '#ffffff', Math.min(1, s.transparency)) : light && s.color ? tint(s.color, 0.07 * light) : lobe ? (shade!.steps ? shadeAt(shade!, 0.5) : mix(s.fill2 ?? fc, fc, 0.45)) : fc;
       // an icon's holes, and a shape's of several curves (each part is filled on its own in ChemDraw) are painted over in white
       if ((def.icon || isCompoundPathId(s.geo)) && s.kind === 'geo') for (const p of outlineParts(out.body)) curves(p.steps, 'fill', p.depth % 2 ? '#ffffff' : ink, p.depth % 2 === 0);
       else curves(out.body, 'fill', ink, true);
@@ -3414,7 +3414,7 @@ class CdxmlWriter {
     if ((s.filled && (s.fill || s.fillColor || s.transparency)) || s.pattern) {
       // (with the colour written beside it: a recolour in ChemDraw wins over the tag)
       const seen = { color: (ink ?? '#000000').toLowerCase() };
-      const v = { fill: s.fill, fillColor: s.fillColor, color: s.color, fill2: s.fill2, gradAngle: s.gradAngle, gradRadial: s.gradRadial, pattern: s.pattern, patternColor: s.patternColor, patternSize: s.patternSize, patternTransparency: s.patternTransparency, patternClear: s.patternClear, transparency: s.transparency || undefined, ...(s.filled ? {} : { filled: false }), seen };
+      const v = { fill: s.fill, fillColor: s.fillColor, color: s.color, fill2: s.fill2, gradAngle: s.gradAngle, gradRadial: s.gradRadial, shadeSteps: s.shadeSteps, pattern: s.pattern, patternColor: s.patternColor, patternSize: s.patternSize, patternTransparency: s.patternTransparency, patternClear: s.patternClear, transparency: s.transparency || undefined, ...(s.filled ? {} : { filled: false }), seen };
       g.appendChild(this.el('objecttag', { TagType: 'String', Name: FILL_TAG, Value: JSON.stringify(v), Visible: 'no' }));
     }
     for (const c of kids(g)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === FRAME_TAG) g.removeChild(c);

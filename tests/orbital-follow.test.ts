@@ -26,7 +26,7 @@ describe('a flat drawing', () => {
     doc.edit('Move', () => { for (const id of atoms) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: a.x + 10, y: a.y + 5 }); } });
     const now = shapesOf(doc, ids);
     expect(now.map((s) => s.geo)).toEqual(was);
-    expect(now.every((s) => !s.orb!.up && !s.pin!.dir3 && !s.orb!.front)).toBe(true);
+    expect(now.every((s) => !s.orb!.up && !s.pin!.dir3 && !!s.orb!.front === (s.orb!.part === 1))).toBe(true);
   });
 });
 

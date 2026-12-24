@@ -5250,7 +5250,7 @@ export class Editor {
   /** An orbital's single lobe for the lobe button, with the phases and length last picked in the Orbital window. */
   private lobeSpec(dir: Vec) {
     const k = this.lobeLook();
-    return { kind: 'lobe' as const, look: k.look, ...(k.style ? { style: k.style } : {}), behind: true, size: k.size * this.doc.style.bondLength, angle: angleOfDir(dir), ...(k.flip ? { flip: true } : {}), ...(k.colours ? { colours: k.colours } : {}) };
+    return { kind: 'lobe' as const, look: k.look, ...(k.style ? { style: k.style } : {}), size: k.size * this.doc.style.bondLength, angle: angleOfDir(dir), ...(k.flip ? { flip: true } : {}), ...(k.colours ? { colours: k.colours } : {}) };
   }
 
   /**

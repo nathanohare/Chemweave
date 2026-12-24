@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { NO_PI, piSystems, solvePi } from '../src/chem/pi-system';
+import { lobeLine } from '../src/chem/orbitals';
 import { coefficients, readPi, redrawPi, shows, solutionOf, twistOf } from '../src/chem/pi-orbitals';
 import { shapeAxis } from '../src/chem/pins';
 import { MAX_PI_ATOMS } from '../src/chem/huckel';
@@ -104,7 +105,7 @@ describe('the object', () => {
     expect(lobes(doc).length).toBe(4);
     expect(lobes(doc).every((s) => s.lineWidth === 2 && s.fillColor === '#ff0000')).toBe(true);
     doc.undo();
-    expect(lobes(doc).every((s) => s.lineWidth === undefined)).toBe(true);
+    expect(lobes(doc).every((s) => s.lineWidth === lobeLine(doc))).toBe(true);
   });
 
   it('every level can be shown in turn, each undone in one step', () => {
@@ -189,7 +190,7 @@ describe('the structure under it changes', () => {
     for (const s of lobes(doc)) expect(order.indexOf(`s${s.id}`) > at).toBe(!!s.orb!.front);
   });
 
-  it('Side View stands them up the page, flat or tilted', () => {
+  it('Face Viewer stands them up the page, flat or tilted', () => {
     const { doc, atoms } = polyene(4);
     addPi(doc, atoms, { level: 0, side: true });
     const upright = () => lobes(doc).every((s) => Math.abs(shapeAxis(s)!.x) < 1e-6);

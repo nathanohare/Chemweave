@@ -152,7 +152,7 @@ const background = { tol: 0, keep: [[0]], drop: [[0]] } satisfies Record<keyof B
 const fx = { bright: 0, contrast: 0, sharpen: 0, recolor, alpha: 0, clear: '', bg: background, shape: '', shapeAdj: { prst: '', gd: '' } } satisfies Record<keyof PictureFx, Spec>;
 const media = { src: '', once: true, audio: true, trimStart: 0, trimEnd: 0, fadeIn: 0, fadeOut: 0, start: '', vol: 0, mute: true, rewind: true,
   hide: true, across: true, narration: true, full: true, length: 0 } satisfies Record<keyof Media, Spec>;
-const orb = { kind: '', look: '', style: '', flip: true, colours: [''], part: 0, id: (v: unknown) => typeof v === 'number' && Number.isFinite(v), up: () => true, right: () => true, fixed: true, front: true, behind: true, gap: 0, pi: () => true } satisfies Record<keyof OrbitalTag, Spec>;
+const orb = { kind: '', look: '', style: '', flip: true, colours: [''], part: 0, id: (v: unknown) => typeof v === 'number' && Number.isFinite(v), up: () => true, right: () => true, fixed: true, front: true, behind: true, face: true, gap: 0, pi: () => true } satisfies Record<keyof OrbitalTag, Spec>;
 // (an orbital number that is no id a file keeps is left off the tag, as reading a file does: soundOrbitalIds)
 const glow = { color: '', size: 0, transparency: 0 } satisfies Record<keyof ShapeGlow, Spec>;
 const bevel = { kind: '', w: 0, h: 0 } satisfies Record<keyof ShapeBevel, Spec>;
@@ -266,7 +266,7 @@ const shape = {
   geo: '', adjust: { prst: '', gd: '' }, orbital: '', orb, text: orNull((v) => fits(v, { runs: [run], paras: [para] }, 'text', 1) && obj(v) && Array.isArray(v.runs)),
   textAlign: oneOf('left', 'center', 'right', 'justify'), textValign: oneOf('top', 'middle', 'bottom'), lineWidth: 0, transparency: 0,
   x1: 0, y1: 0, x2: 0, y2: 0, rot: 0, flipH: true, flipV: true, dashed: true, hashSpacing: length, dotted: true, filled: true, fill: str,
-  fill2: '', gradAngle: 0, gradRadial: true, pattern: str,
+  fill2: '', gradAngle: 0, gradRadial: true, shadeSteps: 0, pattern: str,
   patternColor: '', patternSize: 0, patternTransparency: 0, patternClear: true, lineTransparency: 0, fillColor: '', fade: 0, rounded: true, radius: 0, shadow: true,
   shadowBetween: true, shadowSize: 0, shadowColor: '', shadowOpacity: 0, shadowAngle: 0, shadowBlur: 0, glow, softEdge: 0, bevel, reflection,
   picFill, bold: true, symbol: '', bracket: oneOf('square', 'round', 'curly'), pair: true, bracketPair: 0, repeat: '', ignoreWarnings: true,

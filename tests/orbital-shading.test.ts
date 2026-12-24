@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+//
+// Matte lobes, lobes that face the viewer or are true to the angle they are seen at, and which lobes are
+// drawn over the structure.
+
+import { describe, expect, it } from 'vitest';
+import { ORBITAL_LOBE } from '../src/design/geo';
+import { putOrbital, readOrbital, redrawOrbital, type OrbitalLook, type OrbitalSpec } from '../src/chem/orbitals';
+import { clearTurn, readPi, redrawPi, shows, type PiLook } from '../src/chem/pi-orbitals';
+import { shapeAxis } from '../src/chem/pins';
+import { fillShade, shadedPieces, shadeStops } from '../src/render/fills';
+import { pictureSvg, recordPicture } from '../src/render/picture';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
+import type { Doc, Shape } from '../src/model';
+import { addPi, build, drawnOrder, editorOn, pick, piParts, polyene, shapesOf, sixRing, snapshot, turn } from './orbital-kit';
+
+const seen = (doc: Doc) => piParts(doc).filter(shows);
+const redraw = (doc: Doc, look: Partial<PiLook>) => doc.edit('Style', () => redrawPi(doc, piParts(doc), look));
+const long = (s: Shape) => s.y2 - s.y1;
+const wide = (s: Shape) => s.x2 - s.x1;
+const spec = (more: Partial<OrbitalSpec> = {}): OrbitalSpec => ({ kind: 'p', look: 'shaded', angle: 0, size: 12, ...more });
+/** Whether a shape is drawn over the structure. */
+const over = (doc: Doc, s: Shape) => { const order = drawnOrder(doc); return order.indexOf(`s${s.id}`) > order.indexOf('structure'); };
+
+describe('matte lobes', () => {
+  it.each(['shaded', 'solid', 'colour', 'outline'] as OrbitalLook[])('are filled with five flat tones of their phase’s color, lightest where the light falls (%s)', (look) => {
+    const { doc, atoms } = polyene(4);
+    addPi(doc, atoms, { style: 'matte', look, side: true });
+    for (const s of seen(doc)) {
+      const shade = fillShade(s)!, stops = shadeStops(shade), tones = [...new Set(stops.map((g) => g.color))];
+      expect(tones.length).toBe(5);
+      expect(stops.every((g, i) => !i || g.at > stops[i - 1].at)).toBe(true);
+      const light = tones.map((c) => parseInt(c.slice(1, 3), 16) + parseInt(c.slice(3, 5), 16) + parseInt(c.slice(5, 7), 16));
+      expect(light).toEqual([...light].sort((a, b) => b - a));
+      const box = { x: 0, y: 0, w: 10, h: 20 };
+      expect(new Set(shadedPieces([[{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 20 }, { x: 0, y: 20 }]], box, shade).map((p) => p.color))).toEqual(new Set(tones));
+    }
+  });
+
+  it('are the same few tones in a picture', () => {
+    const { doc, atoms } = polyene(2);
+    addPi(doc, atoms, { style: 'matte', look: 'colour', side: true });
+    const svg = pictureSvg(recordPicture(doc, 2)!);
+    const tones = new Set(seen(doc).flatMap((s) => shadeStops(fillShade(s)!).map((g) => g.color)));
+    expect(tones.size).toBe(10);
+    for (const c of tones) expect(svg.toLowerCase()).toContain(c);
+  });
+
+  it('keep a line and color set by hand from one shading to another, and are saved in a .cdxml file', () => {
+    const { doc, atoms } = polyene(4);
+    addPi(doc, atoms, { side: true });
+    const id = seen(doc)[0].id, part = seen(doc)[0].orb!.part;
+    doc.edit('Outline', () => doc.updateShape(id, { lineWidth: 2, color: '#00aa00' }));
+    for (const style of ['matte', '3d', undefined, 'matte'] as const) {
+      redraw(doc, { style });
+      expect(seen(doc).find((s) => s.orb!.part === part)).toMatchObject({ lineWidth: 2, color: '#00aa00' });
+      expect(seen(doc).filter((s) => s.lineWidth === 2).length).toBe(1);
+    }
+    const back = readCdxml(writeCdxml(doc)).doc;
+    expect(readPi(piParts(back))!.look).toMatchObject({ style: 'matte', side: true });
+    expect(seen(back).every((s) => s.shadeSteps === 5)).toBe(true);
+  });
+});
+
+describe('lobes that face the viewer', () => {
+  it('are drawn at their full length however the molecule is tilted; true to the angle they are circles from the top', () => {
+    const { doc, atoms } = sixRing();
+    addPi(doc, atoms, { side: true });
+    for (const tilt of [50, 20, -60, -30]) {
+      turn(doc, [1, 0, 0], tilt);
+      for (const s of seen(doc)) { expect(s.geo).toBe(ORBITAL_LOBE); expect(long(s)).toBeCloseTo(12, 4); expect(Math.abs(shapeAxis(s)!.x)).toBeLessThan(1e-3); }
+    }
+    // (nearly flat again: straight from the top)
+    redraw(doc, { side: undefined });
+    turn(doc, [1, 0, 0], 20);
+    for (const s of seen(doc)) expect(long(s)).toBeCloseTo(wide(s), 1);
+  });
+
+  it('point along the projection of their own direction, and stand up the page again when the drawing is flattened', () => {
+    const { doc, atoms } = sixRing(), ed = editorOn(doc);
+    addPi(doc, atoms, { side: true });
+    turn(doc, [Math.SQRT1_2, Math.SQRT1_2, 0], 60);
+    for (const s of seen(doc)) {
+      const a = shapeAxis(s)!, u = s.orb!.up!, k = (s.orb!.part % 2 ? -1 : 1) / Math.hypot(u[0], u[1]);
+      expect(Math.abs(u[2])).toBeGreaterThan(0.3);
+      expect(a.x).toBeCloseTo(u[0] * k, 4);
+      expect(a.y).toBeCloseTo(u[1] * k, 4);
+    }
+    pick(ed, atoms);
+    ed.flattenSelection();
+    for (const s of seen(doc)) expect(shapeAxis(s)!.y).toBeCloseTo(s.orb!.part % 2 ? 1 : -1, 4);
+  });
+
+  it('is one step to undo, and nothing changes when nothing moved', () => {
+    const { doc, atoms } = sixRing();
+    addPi(doc, atoms, { side: true });
+    turn(doc, [1, 0, 0], 60);
+    const was = snapshot(doc);
+    doc.edit('Nothing', () => { const a = doc.atoms.get(atoms[0])!; doc.updateAtom(a.id, { x: a.x }); });
+    expect(snapshot(doc)).toBe(was);
+    redraw(doc, { side: undefined, style: 'matte' });
+    expect(snapshot(doc)).not.toBe(was);
+    doc.undo();
+    expect(snapshot(doc)).toBe(was);
+  });
+
+  it('a single p orbital can too, and gives back what it was drawn with', () => {
+    const { doc, atoms } = sixRing();
+    const ids = doc.edit('p', () => putOrbital(doc, spec({ face: true }), doc.atoms.get(atoms[0])!, atoms[0]));
+    turn(doc, [1, 0, 0], 60);
+    for (const s of shapesOf(doc, ids)) { expect(s.geo).toBe(ORBITAL_LOBE); expect(long(s)).toBeCloseTo(12, 4); }
+    const now = readOrbital(shapesOf(doc, ids))!, at = doc.atoms.get(atoms[0])!;
+    expect(now.spec).toMatchObject({ face: true });
+    expect(now.spec.size).toBeCloseTo(12, 4);
+    expect(now.at.x).toBeCloseTo(at.x, 3);
+    expect(now.at.y).toBeCloseTo(at.y, 3);
+    const made = doc.edit('True Angle', () => redrawOrbital(doc, shapesOf(doc, ids), { ...now.spec, face: undefined }));
+    // (seen 60° from the top: sin 60° of the length, and the tip's own roundness)
+    expect(long(shapesOf(doc, made)[0])).toBeLessThan(11.5);
+  });
+});
+
+describe('which lobes cover the structure', () => {
+  it('on a flat drawing the upper ones, as seen from a little above; on a tilted one those on the near side', () => {
+    const { doc, atoms } = polyene(4);
+    addPi(doc, atoms, { side: true });
+    for (const tilt of [0, 60]) {
+      if (tilt) turn(doc, [1, 0, 0], tilt);
+      for (const s of seen(doc)) expect(over(doc, s)).toBe(tilt ? s.orb!.up![2] * (s.orb!.part % 2 ? -1 : 1) > 0 : s.orb!.part % 2 === 0);
+    }
+    redraw(doc, { behind: true });
+    expect(seen(doc).some((s) => over(doc, s))).toBe(false);
+  });
+
+  it('the same for a p orbital on one atom', () => {
+    const { doc, atoms } = polyene(4);
+    const ids = doc.edit('p', () => putOrbital(doc, spec(), doc.atoms.get(atoms[1])!, atoms[1]));
+    expect(shapesOf(doc, ids).map((s) => over(doc, s))).toEqual([false, true]);
+  });
+
+  it('never one that would cover the label of another atom', () => {
+    // (phenoxide with its O straight up the page from the carbon it is on)
+    const { doc, atoms } = build([{}, {}, {}, {}, {}, {}, { z: 8, charge: -1 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1]], 6);
+    addPi(doc, atoms, { side: true, level: -1 });
+    const up = (atom: number) => seen(doc).find((s) => s.pin!.ref[0] === atom && s.orb!.part % 2 === 0)!;
+    expect(over(doc, up(atoms[0]))).toBe(false);
+    expect(over(doc, up(atoms[1]))).toBe(true);
+    const ids = doc.edit('p', () => putOrbital(doc, spec(), doc.atoms.get(atoms[0])!, atoms[0]));
+    expect(shapesOf(doc, ids).some((s) => over(doc, s))).toBe(false);
+  });
+});
+
+describe('Tilt Molecule', () => {
+  it('turns a ring whose atoms would stand one behind another, and leaves a chain as it is', () => {
+    for (const start of [0, 30]) {
+      const { doc, atoms } = sixRing();
+      turn(doc, [0, 0, 1], start);
+      const at = atoms.map((id) => doc.atoms.get(id)!), deg = clearTurn(at, 7.2), r = (deg * Math.PI) / 180;
+      const xs = at.map((p) => p.x * Math.cos(r) - p.y * Math.sin(r)).sort((a, b) => a - b);
+      expect(Math.abs(deg)).toBeLessThanOrEqual(30);
+      for (let i = 1; i < xs.length; i++) expect(xs[i] - xs[i - 1]).toBeGreaterThan(2.5);
+    }
+    const chain = polyene(6);
+    expect(clearTurn(chain.atoms.map((id) => chain.doc.atoms.get(id)!), 7.2)).toBe(0);
+    expect(clearTurn([], 7.2)).toBe(0);
+  });
+});

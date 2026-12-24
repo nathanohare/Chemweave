@@ -3,7 +3,7 @@
 
 import { addInfo } from './info-tip';
 import { bindSizeInputs } from './size-units';
-import type { OrbitalLook } from '../chem/orbitals';
+import { lobeStyle, ORBITAL_STYLES, type OrbitalLook, type OrbitalStyle } from '../chem/orbitals';
 import {
   D_GEOMETRIES,
   DSPLIT_PRESETS,
@@ -89,6 +89,7 @@ interface SavedMoStyle {
   labelBack?: 'white';
   pictures?: boolean;
   pictureLook?: OrbitalLook;
+  pictureStyle?: OrbitalStyle;
 }
 
 let lastDSplitLook: SavedDSplitStyle = {};
@@ -572,6 +573,7 @@ export function askMo(
       if ('labelBack' in lastMoLook) spec = { ...spec, labelBack: lastMoLook.labelBack };
       if (lastMoLook.pictures !== undefined) spec = { ...spec, pictures: lastMoLook.pictures || undefined };
       if (lastMoLook.pictureLook !== undefined) spec = { ...spec, pictureLook: lastMoLook.pictureLook };
+      if (lastMoLook.pictureStyle !== undefined) spec = { ...spec, pictureStyle: lastMoLook.pictureStyle };
       if (presetArg) {
         const applied = applyMoPresetArg(spec, presetArg);
         spec = applied.spec;
@@ -611,7 +613,8 @@ export function askMo(
       <div class="dlg-periph-opts">
         <label class="ask-row ask-check" data-row="mixing"><input name="mixing" type="checkbox" /><span class="mo-mix-head">π Below σ (2s–2p Mixing)</span></label>
         <label class="ask-row ask-check"><input name="pictures" type="checkbox" /><span>Orbital lobe pictures</span></label>
-        <label class="ask-row" data-row="picture-look"><span class="ask-name">Picture Style</span><select name="pictureLook"><option value="shaded">Shaded</option><option value="solid">Solid Black</option><option value="colour">Color</option><option value="outline">Outline</option></select></label>
+        <label class="ask-row" data-row="picture-look"><span class="ask-name">Picture Phases</span><select name="pictureLook"><option value="shaded">Shaded</option><option value="solid">Solid Black</option><option value="colour">Color</option><option value="outline">Outline</option></select></label>
+        <label class="ask-row" data-row="picture-style"><span class="ask-name">Picture Shading</span><select name="pictureStyle">${ORBITAL_STYLES.map((o) => `<option value="${o.value}">${o.label}</option>`).join('')}</select></label>
         <label class="ask-row ask-check"><input name="axis" type="checkbox" /><span>Energy axis</span></label>
         <label class="ask-row ask-check"><input name="labelBack" type="checkbox" /><span>White background behind names</span></label>
       </div>
@@ -634,6 +637,8 @@ export function askMo(
     const fillBtn = $<HTMLButtonElement>('[data-act=fill]');
     const picInp = $<HTMLInputElement>('input[name=pictures]');
     const picLookRow = $<HTMLElement>('[data-row=picture-look]');
+    const picStyleRow = $<HTMLElement>('[data-row=picture-style]');
+    const picStyleSel = $<HTMLSelectElement>('select[name=pictureStyle]');
     const picLookSel = $<HTMLSelectElement>('select[name=pictureLook]');
     const axisInp = $<HTMLInputElement>('input[name=axis]');
     const labelBackInp = $<HTMLInputElement>('input[name=labelBack]');
@@ -668,7 +673,8 @@ export function askMo(
       picInp.disabled = isMol;
       picInp.checked = !isMol && !!spec.pictures;
       picLookSel.value = spec.pictureLook ?? 'shaded';
-      picLookRow.hidden = isMol || !picInp.checked;
+      picStyleSel.value = spec.pictureStyle ?? 'line';
+      picLookRow.hidden = picStyleRow.hidden = isMol || !picInp.checked;
 
       axisInp.checked = spec.axis;
       labelBackInp.checked = spec.labelBack === 'white';
@@ -682,7 +688,7 @@ export function askMo(
         axis: axisInp.checked,
         labelBack: labelBackInp.checked ? 'white' : undefined,
         pictures: wantPics ? true : undefined,
-        ...(wantPics ? { pictureLook: picLookSel.value as OrbitalLook } : {}),
+        ...(wantPics ? { pictureLook: picLookSel.value as OrbitalLook, pictureStyle: lobeStyle(picStyleSel.value) } : {}),
       };
       if (!labelBackInp.checked) delete mo.labelBack;
       if (!wantPics) delete mo.pictures;
@@ -777,12 +783,17 @@ export function askMo(
 
     picInp.addEventListener('change', () => {
       spec = { ...spec, pictures: picInp.checked || undefined };
-      picLookRow.hidden = !!spec.molecule || !picInp.checked;
+      picLookRow.hidden = picStyleRow.hidden = !!spec.molecule || !picInp.checked;
       redraw();
     });
 
     picLookSel.addEventListener('change', () => {
       spec = { ...spec, pictureLook: picLookSel.value as OrbitalLook };
+      redraw();
+    });
+
+    picStyleSel.addEventListener('change', () => {
+      spec = { ...spec, pictureStyle: lobeStyle(picStyleSel.value) };
       redraw();
     });
 
@@ -822,6 +833,7 @@ export function askMo(
           labelBack: out.mo.labelBack,
           pictures: out.mo.pictures,
           pictureLook: out.mo.pictureLook,
+          pictureStyle: out.mo.pictureStyle,
         };
       }
       closeModal(d);

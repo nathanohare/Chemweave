@@ -1,7 +1,7 @@
 // Atomic and hybrid orbitals drawn on atoms (Chemistry ▸ Orbitals): s, p, d (cloverleaf and dz²),
 // sp/sp²/sp³ hybrids and single lobes, as balloon-shaped lobes (design/geo.ts ORBITAL_LOBE) and
 // ovals. The two phases are told apart by shading, by colour, or not at all, as the user picks, and
-// the lobes are drawn as in a line drawing or as solids. They start clear of their atom's label.
+// the lobes are drawn as in a line drawing, in flat matte tones or with a light on them. They start clear of their atom's label.
 // Each orbital is one group of ordinary shapes, so it can be recoloured, resized or taken apart;
 // on an atom, its lobes are stuck to the atom (chem/pins.ts) and go and turn where it goes. Each
 // part remembers how its orbital was asked for (Shape.orb), so the orbital can be changed later.
@@ -22,8 +22,8 @@ import { labelBonds, labelSpec, layoutLabel } from './labels';
 
 export type OrbitalKind = 's' | 'p' | 'd' | 'dz2' | 'sp' | 'sp2' | 'sp3' | 'lobe';
 export type OrbitalLook = 'shaded' | 'solid' | 'colour' | 'outline';
-/** Lobes as in a line drawing (not set), or shaded as solids. */
-export type OrbitalStyle = '3d';
+/** How lobes are shaded: as in a line drawing (not set), in a few flat tones, or with a light on them (Glossy). */
+export type OrbitalStyle = 'matte' | '3d';
 
 export const ORBITAL_KINDS: { value: OrbitalKind; label: string }[] = [
   { value: 'p', label: 'p (two lobes)' },
@@ -43,10 +43,13 @@ export const ORBITAL_LOOKS: { value: OrbitalLook; label: string }[] = [
   { value: 'outline', label: 'Outlines only (no phases)' },
 ];
 
-export const ORBITAL_STYLES: { value: OrbitalStyle | '2d'; label: string }[] = [
-  { value: '2d', label: '2-D Lobes' },
-  { value: '3d', label: '3-D Lobes' },
+export const ORBITAL_STYLES: { value: OrbitalStyle | 'line'; label: string }[] = [
+  { value: 'line', label: 'Line Drawing' },
+  { value: 'matte', label: 'Matte' },
+  { value: '3d', label: 'Glossy' },
 ];
+/** A shading as a file, a window or a script has it: one of lobes' own, or none for a line drawing. */
+export const lobeStyle = (v: unknown): OrbitalStyle | undefined => (v === 'matte' || v === '3d' ? v : undefined);
 
 export interface OrbitalSpec {
   kind: OrbitalKind;
@@ -70,7 +73,18 @@ export interface OrbitalSpec {
   fixed?: boolean;
   /** Its lobes nearer the reader aren't drawn over the structure (see OrbitalTag.behind). */
   behind?: boolean;
+  /** A p orbital seen in perspective with its lobes at their full length (see OrbitalTag.face). */
+  face?: boolean;
+  /** The line its lobes are drawn with, in points (lobeLine). */
+  line?: number;
 }
+
+/** The line of a lobe in a drawing: thinner than its bonds, so the structure is what stands out. */
+export const lobeLine = (doc: Doc): number => Math.round(doc.style.lineWidth * 60) / 100;
+/** The gray of the lobes' lines in a line drawing: lighter than the bonds'. */
+const LOBE_INK = '#444444';
+/** How many flat tones a matte lobe has. */
+const MATTE_TONES = 5;
 
 export const PHASE_COLOURS: [string, string] = ['#3b6fb6', '#d0453b'];
 
@@ -88,28 +102,35 @@ export function phaseInks(spec: Pick<OrbitalSpec, 'look' | 'colours'>): [string,
 }
 
 /** How one phase is filled and outlined in a look. */
-export function phase(spec: Pick<OrbitalSpec, 'look' | 'colours' | 'flip' | 'style'>, which: 0 | 1): Partial<Shape> {
+export function phase(spec: Pick<OrbitalSpec, 'look' | 'colours' | 'flip' | 'style' | 'line'>, which: 0 | 1): Partial<Shape> {
   const k = (spec.flip ? 1 - which : which) as 0 | 1;
+  const lineWidth = spec.line ?? 0.36;
+  if (spec.style === 'matte') {
+    const c = phaseInks(spec)[k];
+    return { filled: true, fill: 'shaded', shadeSteps: MATTE_TONES, fillColor: c, color: mix(c, '#000000', 0.4), lineWidth };
+  }
   if (spec.style === '3d') {
     const c = phaseInks(spec)[k];
-    return { filled: true, fill: 'shaded', fillColor: c, color: mix(c, '#000000', 0.45), lineWidth: 0.35, lineTransparency: 0.5 };
+    return { filled: true, fill: 'shaded', fillColor: c, color: mix(c, '#000000', 0.45), lineWidth, lineTransparency: 0.5 };
   }
   if (spec.look === 'colour') {
     const c = chosen(spec)[k];
-    return { filled: true, fill: 'shaded', fill2: '#ffffff', fillColor: c, color: mix(c, '#000000', 0.25) };
+    return { filled: true, fill: 'shaded', fill2: '#ffffff', fillColor: c, color: mix(c, '#000000', 0.25), lineWidth };
   }
-  if (spec.look === 'outline' || k === 1) return { filled: true, fillColor: '#ffffff', color: '#000000' };
-  if (spec.look === 'solid') return { filled: true, fillColor: '#1c1c1c', color: '#000000' };
-  return { filled: true, fill: 'shaded', fill2: '#ffffff', fillColor: '#1c1c1c', color: '#000000' };
+  if (spec.look === 'outline' || k === 1) return { filled: true, fillColor: '#ffffff', color: LOBE_INK, lineWidth };
+  if (spec.look === 'solid') return { filled: true, fillColor: '#1c1c1c', color: LOBE_INK, lineWidth };
+  return { filled: true, fill: 'shaded', fill2: '#ffffff', fillColor: '#1c1c1c', color: LOBE_INK, lineWidth };
 }
 
 /**
  * How far from an atom, along a direction on the page, a lobe starts: clear of its label, if it has one (laid out
- * with Arial's widths, so a drawing is the same wherever it is made).
+ * with Arial's widths, so a drawing is the same wherever it is made), or a hair off the bonds, so that a
+ * lobe's point and a double bond's second line don't run into one.
  */
 export function labelGap(doc: Doc, id: number): (dir: Vec) => number {
   const a = doc.atoms.get(id), spec = !a || a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(id), doc.degree(id), !a.hideCharge, !!a.showCarbon);
-  if (!a || !spec) return () => 0;
+  if (!a) return () => 0;
+  if (!spec) { const off = doc.degree(id) ? doc.style.lineWidth : 0; return () => off; }
   const size = doc.style.labelSize * (a.s ?? 1), room = 0.12 * size;
   const { boxes } = layoutLabel(spec, labelBonds(doc, a), size, (t, s) => arialWidth(t, s), a.just);
   return ({ x, y }) => {
@@ -124,6 +145,19 @@ export function labelGap(doc: Doc, id: number): (dir: Vec) => number {
   };
 }
 
+/** Whether a lobe reaches over the label of an atom other than its own: it is then drawn behind the structure, so the label can be read. */
+export function coversLabel(doc: Doc, own: number, s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2' | 'rot' | 'kind'>): boolean {
+  const c = shapeCentre(s), r = ((s.rot ?? 0) * Math.PI) / 180, half = Math.abs(s.y2 - s.y1) / 2, wide = Math.abs(s.x2 - s.x1) / 2, size = doc.style.labelSize;
+  for (const a of doc.atomsNear(c, Math.max(half, wide) + size)) {
+    if (a.id === own || a.attach || a.multi || !labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon)) continue;
+    const dx = a.x - c.x, dy = a.y - c.y, x = dx * Math.cos(r) + dy * Math.sin(r), y = -dx * Math.sin(r) + dy * Math.cos(r), room = 0.4 * size;
+    if ((x / (wide + room)) ** 2 + (y / (half + room)) ** 2 < 1) return true;
+  }
+  return false;
+}
+/** A lobe's tag, not over the structure where that would cover another atom's label. */
+export const offLabels = (doc: Doc, own: number, s: Omit<Shape, 'id'>): OrbitalTag => { const { front, ...orb } = s.orb!; return front && !coversLabel(doc, own, s) ? { ...orb, front } : orb; };
+
 /** How far out a lobe starts, by its direction (labelGap). */
 type Gap = (dir: Vec) => number;
 /** How far out this part starts, clear of the label of the atom it is on now (0 for a sphere or ring, which are round the atom). */
@@ -131,7 +165,7 @@ export function startNow(s: Pick<Shape, 'kind' | 'x1' | 'y1' | 'x2' | 'y2' | 'ro
   const o = s.orb!, axis = s.kind === 'geo' ? shapeAxis(s) : null, up = o.up?.length === 3 ? o.up as V3 : null;
   if (!axis) return 0;
   const dir = !up ? null : o.kind === 'pi' ? up : lobeDirs(o.kind as OrbitalKind, up, (o.right?.length === 3 ? o.right as V3 : null) ?? across(up))?.[o.part]?.dir, cos = dir ? Math.min(1, Math.hypot(dir[0], dir[1])) : 1;
-  return lobeStart([axis.x * cos, axis.y * cos, 0], gap);
+  return lobeStart(o.face || o.pi?.side ? [axis.x, axis.y, 0] : [axis.x * cos, axis.y * cos, 0], gap);
 }
 const none: Gap = () => 0;
 
@@ -150,8 +184,10 @@ const BACK: Record<string, number> = { sp3: 0.3, sp2: 0.36, sp: 0.42 };
 
 /** What each part of an orbital remembers. */
 function tagOf(spec: OrbitalSpec, part: number, id?: number): OrbitalTag {
-  return { kind: spec.kind, look: spec.look, ...(spec.style ? { style: spec.style } : {}), ...(spec.flip ? { flip: true } : {}), ...(spec.colours ? { colours: spec.colours } : {}), part, ...(id !== undefined ? { id } : {}), ...(spec.up ? { up: spec.up.map(short) } : {}), ...(spec.right ? { right: spec.right.map(short) } : {}), ...(spec.fixed ? { fixed: true } : {}), ...(spec.behind ? { behind: true } : orbitalDepths(spec)[part] > NEARER ? { front: true } : {}) };
+  return { kind: spec.kind, look: spec.look, ...(spec.style ? { style: spec.style } : {}), ...(spec.flip ? { flip: true } : {}), ...(spec.colours ? { colours: spec.colours } : {}), part, ...(id !== undefined ? { id } : {}), ...(spec.up ? { up: spec.up.map(short) } : {}), ...(spec.right ? { right: spec.right.map(short) } : {}), ...(spec.fixed ? { fixed: true } : {}), ...(spec.face && spec.kind === 'p' ? { face: true } : {}), ...(spec.behind ? { behind: true } : isFront(spec, part) ? { front: true } : {}) };
 }
+/** Whether a part is over its structure: the lobe nearer the reader, and on a flat drawing a p orbital's first one, as if the molecule were seen from a little above. */
+const isFront = (spec: OrbitalSpec, part: number): boolean => (spec.up ? orbitalDepths(spec)[part] > NEARER : spec.kind === 'p' && part === 1);
 /** How far out of the page a lobe must point (the sine of the angle) to be drawn over its structure. */
 export const NEARER = 0.03;
 const short = (v: number): number => Math.round(v * 1e6) / 1e6 || 0;
@@ -207,6 +243,12 @@ function lobeDirs(kind: OrbitalKind, up: V3, right: V3): ({ dir: V3; k: number; 
 /** A direction turned on the page (radians, clockwise). */
 export const turnedOnPage = (v: V3, r: number): V3 => { const c = Math.cos(r), s = Math.sin(r); return [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]]; };
 
+/** A direction laid in the page, as one facing the viewer is drawn; up the page for one that points straight at them. */
+export const facingViewer = (v: V3): V3 => { const l = Math.hypot(v[0], v[1]); return l > 0.02 ? [v[0] / l, v[1] / l, 0] : [0, v[2] < 0 ? 1 : -1, 0]; };
+
+/** The way a lobe is drawn: its own, or laid in the page for a p orbital that faces the viewer. */
+const drawnDir = (spec: Pick<OrbitalSpec, 'kind' | 'face'>, dir: V3): V3 => (spec.face && spec.kind === 'p' ? facingViewer(dir) : dir);
+
 /** Any unit vector square to this one, as level on the page as can be. */
 export function across(v: V3): V3 {
   const l = Math.hypot(v[0], v[1]);
@@ -217,7 +259,7 @@ export function across(v: V3): V3 {
 function lobes3d(spec: OrbitalSpec, up: V3, at: Vec, gap: Gap): Omit<Shape, 'id'>[] {
   const L = spec.size;
   return lobeDirs(spec.kind, up, spec.right ?? across(up)).map((l) => {
-    if (l) return { ...lobeAlong(at, l.dir, L * l.k, gap), ...phase(spec, l.phase) };
+    if (l) return { ...lobeAlong(at, drawnDir(spec, l.dir), L * l.k, gap), ...phase(spec, l.phase) };
     // a dz²'s ring lies square to its axis: a circle seen down it, and never thinner than the ring is thick
     const rw = L * 0.62, rh = Math.max(L * 0.2, rw * Math.abs(up[2])), rot = angleOfDir({ x: up[0], y: up[1] });
     return { kind: 'oval' as const, x1: at.x - rw, y1: at.y - rh, x2: at.x + rw, y2: at.y + rh, ...(rot ? { rot } : {}), ...phase(spec, 1) };
@@ -267,14 +309,14 @@ export function readOrbital(parts: Shape[]): { spec: OrbitalSpec; at: Vec } | nu
   const kind = t.kind as OrbitalKind;
   const vec = (v: number[] | undefined): V3 | undefined => (v?.length === 3 ? [v[0], v[1], v[2]] : undefined);
   const up = vec(t.up), right = vec(t.right);
-  const base = { kind, ...(t.fixed ? { fixed: true } : {}), ...(t.behind ? { behind: true } : {}), look: (LOOKS.has(t.look) ? t.look : 'shaded') as OrbitalLook, ...(t.style === '3d' ? { style: '3d' as const } : {}), ...(t.flip ? { flip: true } : {}), ...(t.colours ? { colours: t.colours } : {}) };
+  const base = { kind, ...(t.fixed ? { fixed: true } : {}), ...(t.behind ? { behind: true } : {}), ...(t.face ? { face: true } : {}), look: (LOOKS.has(t.look) ? t.look : 'shaded') as OrbitalLook, ...(lobeStyle(t.style) ? { style: lobeStyle(t.style) } : {}), ...(t.flip ? { flip: true } : {}), ...(t.colours ? { colours: t.colours } : {}) };
   // seen in perspective: a lobe's width tells the size, whichever way it is turned, and the angle is the way the orbital leans on the page
   if (up && kind !== 's') {
     const part = tagged.find((s) => s.kind === 'geo' && lobeDirs(kind, up, up)[s.orb!.part]) ?? tagged[0];
     const l = lobeDirs(kind, up, right ?? across(up))[part.orb!.part];
     const size = l ? lobeLength(part) / l.k : Math.abs(part.x2 - part.x1) / 2 / 0.62;
     // (where the lobe is drawn for an atom at the origin says how far its middle is from the atom)
-    const off = l ? shapeCentre(lobeAlong({ x: 0, y: 0 }, l.dir, size * l.k)) : { x: 0, y: 0 }, mid = shapeCentre(part), out = l && part.orb!.gap ? shapeAxis(part) : null;
+    const off = l ? shapeCentre(lobeAlong({ x: 0, y: 0 }, drawnDir(base, l.dir), size * l.k)) : { x: 0, y: 0 }, mid = shapeCentre(part), out = l && part.orb!.gap ? shapeAxis(part) : null;
     if (out) { off.x += out.x * part.orb!.gap!; off.y += out.y * part.orb!.gap!; }
     return { spec: { ...base, up, ...(right ? { right } : {}), angle: angleOfDir({ x: up[0], y: up[1] }), size }, at: { x: mid.x - off.x, y: mid.y - off.y } };
   }
@@ -417,7 +459,8 @@ function standing(doc: Doc, spec: OrbitalSpec, atom: number): Pick<OrbitalSpec, 
  * Put an orbital in the drawing (inside an edit), centred on `at`: grouped when it has more than
  * one part, and stuck to `atom` when given. Returns the ids of its parts.
  */
-export function putOrbital(doc: Doc, given: OrbitalSpec, at: Vec, atom?: number, grp?: number): number[] {
+export function putOrbital(doc: Doc, asked: OrbitalSpec, at: Vec, atom?: number, grp?: number): number[] {
+  const given = { ...asked, line: lobeLine(doc) };
   const spec = atom !== undefined && !given.up && given.kind !== 's' && inPerspective(doc, atom) ? { ...given, ...standing(doc, given, atom) } : given;
   const depth = orbitalDepths(spec);
   // (put in from the back, so the part nearest the reader is drawn last)
@@ -426,7 +469,7 @@ export function putOrbital(doc: Doc, given: OrbitalSpec, at: Vec, atom?: number,
   return shapes.map((sh) => {
     const flat = atom !== undefined ? makePin(doc, 'atom', [atom], shapeCentre(sh), shapeAxis(sh)) ?? undefined : undefined;
     const pin = flat && spec.up ? pinIn3d(doc, flat, spec) : flat;
-    return doc.addShape({ ...sh, ...(g !== undefined ? { grp: g } : {}), ...(pin ? { pin } : {}) }).id;
+    return doc.addShape({ ...sh, ...(atom !== undefined ? { orb: offLabels(doc, atom, sh) } : {}), ...(g !== undefined ? { grp: g } : {}), ...(pin ? { pin } : {}) }).id;
   });
 }
 

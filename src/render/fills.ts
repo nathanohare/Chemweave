@@ -373,6 +373,8 @@ export interface FillShade {
   via?: { at: number; color: string };
   /** An orbital's lobe: which way its light comes from in its own box (it is turned about, the light isn't). */
   light?: Vec;
+  /** Flat tones, this many, rather than an even change (Shape.shadeSteps). */
+  steps?: number;
 }
 
 /**
@@ -382,9 +384,10 @@ export interface FillShade {
 export function fillShade(s: Shape): FillShade | null {
   if (!s.filled || (s.fill !== 'shaded' && s.fill !== 'gradient')) return null;
   const c = fillInk(s), shaded = s.fill === 'shaded';
-  if (shaded && isLobe(s)) return { shaded, radial: true, angle: 0, light: lobeLight(s), ...lobeTones(s, c) };
+  const steps = s.shadeSteps && s.shadeSteps > 1 ? { steps: Math.min(32, Math.round(s.shadeSteps)) } : {};
+  if (shaded && isLobe(s)) return { shaded, radial: true, angle: 0, light: lobeLight(s), ...lobeTones(s, c), ...steps };
   return {
-    shaded, from: shaded ? tint(c, SHADE) : c, to: shaded ? c : s.fill2 ?? '#ffffff',
+    ...steps, shaded, from: shaded ? tint(c, SHADE) : c, to: shaded ? c : s.fill2 ?? '#ffffff',
     radial: shaded ? s.kind === 'oval' : !!s.gradRadial, angle: shaded ? 45 : s.gradAngle ?? 90,
   };
 }
@@ -402,7 +405,9 @@ function lobeLight(s: Pick<Shape, 'rot' | 'flipH' | 'flipV'>): Vec {
  * The tones of a shaded lobe, from its light spot to its rim. With a second colour (white, usually) that is
  * most of the lobe and the rim darkens, as in a line drawing; without, it is a solid of its colour with the light on it.
  */
-function lobeTones(s: Pick<Shape, 'fill2'>, c: string): Pick<FillShade, 'from' | 'to' | 'via'> {
+function lobeTones(s: Pick<Shape, 'fill2' | 'shadeSteps'>, c: string): Pick<FillShade, 'from' | 'to' | 'via'> {
+  // (matte: tints of its color alone, with no bright spot and no dark rim)
+  if (s.shadeSteps && !s.fill2) return { from: mix(c, '#ffffff', 0.62), to: mix(c, '#ffffff', 0.06) };
   if (s.fill2) return { from: s.fill2, via: { at: 0.45, color: mix(s.fill2, c, 0.14) }, to: c };
   return { from: tint(c, 0.8), via: { at: 0.5, color: c }, to: mix(c, '#000000', 0.42) };
 }
@@ -411,6 +416,16 @@ function lobeTones(s: Pick<Shape, 'fill2'>, c: string): Pick<FillShade, 'from' |
 export function shadeAt({ from, to, via }: Pick<FillShade, 'from' | 'to' | 'via'>, t: number): string {
   if (!via) return mix(from, to, t);
   return t < via.at ? mix(from, via.color, t / via.at) : mix(via.color, to, (t - via.at) / (1 - via.at));
+}
+
+/** The colors along a fill, for a gradient that can only hold colors at places: two at each edge between flat tones, a hair apart so the edge isn't jagged. */
+export function shadeStops(shade: Pick<FillShade, 'from' | 'to' | 'via' | 'steps'>): { at: number; color: string }[] {
+  const { from, to, via, steps: n } = shade;
+  if (!n) return [{ at: 0, color: from }, ...(via ? [via] : []), { at: 1, color: to }];
+  return Array.from({ length: n }, (_, i) => i).flatMap((i) => {
+    const color = shadeAt(shade, i / (n - 1));
+    return [{ at: i ? i / n + 0.006 : 0, color }, { at: i < n - 1 ? (i + 1) / n - 0.006 : 1, color }];
+  });
 }
 
 /** The colour of a shape's fill that is all one colour (a faded one's light tint). */
@@ -422,7 +437,7 @@ export const flatInk = (s: Shape): string => (s.fill === 'faded' ? tint(fillInk(
  * hair's breadth over each other, which leaves no pale line between them. The colours run across the shape's
  * `box`, whichever part of it this is, as the screen's do; what lies past their ends has the end colours.
  */
-export function shadedPieces(region: Vec[][], box: GradientBox, shade: FillShade, solid = false, steps = 32): { region: Vec[][]; color: string }[] {
+export function shadedPieces(region: Vec[][], box: GradientBox, shade: FillShade, solid = false, steps = shade.steps ?? 32): { region: Vec[][]; color: string }[] {
   const out: { region: Vec[][]; color: string }[] = [];
   const lap = solid ? 0.002 : 0;
   const add = (r: Vec[][], i: number) => { const kept = r.filter((p) => p.length > 2); if (kept.length) out.push({ region: kept, color: shadeAt(shade, i / (steps - 1)) }); };

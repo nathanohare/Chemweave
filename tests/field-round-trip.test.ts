@@ -354,6 +354,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     fill2: { v: '#336699', with: { filled: true, fill: 'gradient', fillColor: '#ffd966' } },
     gradAngle: { v: 45, with: { filled: true, fill: 'gradient', fillColor: '#ffd966' } },
     gradRadial: { v: true, with: { filled: true, fill: 'gradient', fillColor: '#ffd966' } },
+    shadeSteps: { v: 5, with: { filled: true, fill: 'shaded', fillColor: '#3b6fb6' } },
     pattern: { v: 'crosshatch', with: { filled: true, fillColor: '#ffd966' } },
     patternColor: { v: '#336699', with: { filled: true, fillColor: '#ffd966', pattern: 'crosshatch' } },
     patternSize: { v: 6, with: { filled: true, fillColor: '#ffd966', pattern: 'crosshatch' } },

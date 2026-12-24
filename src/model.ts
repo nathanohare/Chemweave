@@ -1498,8 +1498,8 @@ export interface StepRoles {
 export interface OrbitalTag {
   kind: string;
   look: string;
-  /** Lobes shaded as solids ('3d'), or a π system's orbital as one blended surface ('mo'); not set for lobes as in a line drawing. */
-  style?: '3d' | 'mo';
+  /** Lobes in a few flat tones ('matte') or with a light on them ('3d', Glossy), or a π system's orbital as one blended surface ('mo'); not set for lobes as in a line drawing. */
+  style?: 'matte' | '3d' | 'mo';
   flip?: boolean;
   colours?: [string, string];
   part: number;
@@ -1522,6 +1522,8 @@ export interface OrbitalTag {
   front?: boolean;
   /** All of it is drawn behind the structure, wherever its lobes are in space. */
   behind?: boolean;
+  /** A p orbital seen in perspective whose lobes are drawn at their full length, facing the viewer, whatever the angle they are seen at (a π system's: PiTag.side). */
+  face?: boolean;
   /** How far from its atom this lobe starts, clear of the label (chem/orbitals.ts labelGap). Not set for one on no atom, or drawn before lobes kept off labels. */
   gap?: number;
   /** A π system's orbital (kind 'pi'; chem/pi-orbitals.ts): the same on every part but for `c`, `e` and `h`, which are its atom's. */
@@ -1534,7 +1536,7 @@ export interface PiTag {
   level: number;
   /** Its coefficient on this atom. */
   c: number;
-  /** The lobes stand upright on the page, whatever way the structure is turned. */
+  /** The lobes face the viewer: drawn at their full length whatever the angle they are seen at, and up the page on a flat drawing. */
   side?: boolean;
   /** Every lobe the same size, whatever its coefficient. */
   equal?: boolean;
@@ -1542,9 +1544,9 @@ export interface PiTag {
   part?: boolean;
   /** Deleted by hand: a part with nothing to see, so the object still knows the atom. */
   off?: boolean;
-  /** 3-D lobes: nearer ones are drawn larger. */
+  /** Glossy lobes: nearer ones are drawn larger. */
   near?: boolean;
-  /** 3-D lobes: how near the reader its atom is in the molecule, from −1 (farthest) to 1. */
+  /** Glossy lobes: how near the reader its atom is in the molecule, from −1 (farthest) to 1. */
   d?: number;
   /** The blended surface's own see-through amount, 0 to 1. */
   clear?: number;
@@ -1648,6 +1650,8 @@ export interface Shape {
   /** The gradient's direction in degrees: 0 left to right, 90 top to bottom. */
   gradAngle?: number;
   gradRadial?: boolean;
+  /** A shaded or gradient fill in this many flat tones (2 to 32), one beside the other, as if drawn by hand; not set for one that changes evenly. */
+  shadeSteps?: number;
   /** Lines or dots drawn over the fill (or on their own when there is no fill): hatching, stippling. */
   pattern?: Pattern;
   /** The pattern's colour (the outline colour when not given) and its spacing in points. */

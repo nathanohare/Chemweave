@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// How orbitals are drawn: lobes as in a line drawing, lobes shaded as solids, and a π system's orbital as one
+// How orbitals are drawn: lobes as in a line drawing, glossy lobes, and a π system's orbital as one
 // blended surface; clear of the labels under them, and the same object whichever way they are drawn.
 
 import { describe, expect, it } from 'vitest';
@@ -23,12 +23,12 @@ const silhouettes = (doc: Doc) => seen(doc).filter((s) => s.orb!.pi!.sheet! % SH
 const phenoxide = () => build([{}, {}, {}, {}, {}, {}, { z: 8, charge: -1 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1]], 6);
 
 describe('lobes keep off the label of their atom', () => {
-  it('start outside the letters, in every direction, and at the atom where there are none', () => {
+  it('start outside the letters, in every direction, and a hair off the bonds where there are none', () => {
     const { doc, atoms } = phenoxide(), gap = labelGap(doc, atoms[6]), size = doc.style.labelSize;
     // (a capital letter is 0.716 of the type size tall in Arial, set about its atom)
     expect(gap({ x: 0, y: -1 })).toBeGreaterThan(0.358 * size);
     expect(gap({ x: 0, y: -1 })).toBeLessThan(0.7 * size);
-    expect(labelGap(doc, atoms[0])({ x: 0, y: -1 })).toBe(0);
+    expect(labelGap(doc, atoms[0])({ x: 0, y: -1 })).toBe(doc.style.lineWidth);
   });
 
   it('for a π system and a p orbital, flat and tilted', () => {
@@ -64,7 +64,7 @@ describe('the look of a lobe', () => {
     }
   });
 
-  it('3-D lobes nearer the reader are larger, and only with Nearer Lobes Larger', () => {
+  it('glossy lobes nearer the reader are larger, and only with Nearer Lobes Larger', () => {
     const { doc, atoms } = sixRing();
     addPi(doc, atoms, { style: '3d', look: 'colour', equal: true, near: true, size: 12 });
     turn(doc, [1, 0, 0], 65);
@@ -102,7 +102,7 @@ describe('the blended surface', () => {
     const { doc, atoms } = polyene(4);
     addPi(doc, atoms, { level: 1, size: 12 });
     turn(doc, [1, 0, 0], 60);
-    const lobes = snapshot(doc).length, id = piParts(doc)[0].orb!.id;
+    const lobes = piParts(doc).map((s) => structuredClone(s)), id = piParts(doc)[0].orb!.id;
     redraw(doc, { style: 'mo', look: 'colour' });
     expect(readPi(piParts(doc))!.look).toMatchObject({ style: 'mo', level: 1, look: 'colour' });
     expect(readPi(piParts(doc))!.look.size).toBeCloseTo(12, 2);
@@ -111,7 +111,12 @@ describe('the blended surface', () => {
     redraw(doc, { style: undefined, look: 'shaded', level: 1 });
     expect(piParts(doc).length).toBe(8);
     expect(seen(doc).length).toBe(8);
-    expect(Math.abs(snapshot(doc).length - lobes)).toBeLessThan(60);
+    // (each lobe as it was; its size is read back from the surface, to a hundredth of a point)
+    piParts(doc).forEach((s, i) => {
+      for (const k of ['x1', 'y1', 'x2', 'y2'] as const) expect(Math.abs(s[k] - lobes[i][k])).toBeLessThan(0.01);
+      const paint = ({ geo, rot, fill, fill2, fillColor, color, lineWidth, orb }: Shape) => ({ geo, rot, fill, fill2, fillColor, color, lineWidth, orb });
+      expect(paint(s)).toEqual(paint(lobes[i]));
+    });
   });
 
   it('follows a turn in its own plane, a turn on the page and a move; and nothing changes when nothing moved', () => {
@@ -183,14 +188,14 @@ describe('what is done by hand, and what changes under an orbital', () => {
     const { doc, atoms } = polyene(4), a = doc.atoms.get(atoms[1])!, [, up] = p(doc, atoms[1]);
     doc.edit('Narrower', () => doc.updateShape(up, { x1: shape(doc, up).x1 + 1, x2: shape(doc, up).x2 - 1 }));
     const before = snapshot(doc), bottom = () => shape(doc, up).y2, wide = shape(doc, up).x2 - shape(doc, up).x1;
-    expect(bottom()).toBeCloseTo(a.y, 6);
+    expect(bottom()).toBeCloseTo(a.y - doc.style.lineWidth, 6);
     doc.edit('Nitrogen', () => doc.updateAtom(atoms[1], { z: 7 }));
     const clear = a.y - bottom();
     expect(clear).toBeCloseTo(labelGap(doc, atoms[1])({ x: 0, y: -1 }), 5);
     expect(clear).toBeGreaterThan(3);
     expect(shape(doc, up).x2 - shape(doc, up).x1).toBeCloseTo(wide, 6);
     doc.edit('Carbon', () => doc.updateAtom(atoms[1], { z: 6 }));
-    expect(bottom()).toBeCloseTo(a.y, 5);
+    expect(bottom()).toBeCloseTo(a.y - doc.style.lineWidth, 5);
     doc.undo(); doc.undo();
     expect(snapshot(doc)).toBe(before);
   });
@@ -210,7 +215,7 @@ describe('what is done by hand, and what changes under an orbital', () => {
     expect(o.at.y).toBeCloseTo(a.y, 5);
   });
 
-  it('a color, line or size set by hand stays through 2-D and 3-D, a new transparency and a change elsewhere', () => {
+  it('a color, line or size set by hand stays through another shading, a new transparency and a change elsewhere', () => {
     const { doc, atoms } = polyene(4);
     addPi(doc, atoms, { level: 1 });
     turn(doc, [1, 0, 0], 60);
@@ -230,7 +235,7 @@ describe('what is done by hand, and what changes under an orbital', () => {
     expect(now()).toMatchObject({ fillColor: '#228833', transparency: 0.65 });
   });
 
-  it('3-D lobes keep their size through turns and changes, whether or not the nearer are larger', () => {
+  it('glossy lobes keep their size through turns and changes, whether or not the nearer are larger', () => {
     for (const near of [true, false]) {
       const { doc, atoms } = build([{}, {}, { charge: 1 }], [[0, 1, 2], [1, 2, 1]]);
       addPi(doc, atoms, { level: 0, size: 12, equal: true });
@@ -283,7 +288,7 @@ describe('what is done by hand, and what changes under an orbital', () => {
     expect(mine().color).toBe('#aa3377');
   });
 
-  it('a long surface in a side view has its upper side in front, as a short one has', () => {
+  it('a long surface that faces the viewer has its upper side in front, as a short one has', () => {
     for (const n of [4, 40]) {
       const { doc, atoms } = polyene(n);
       addPi(doc, atoms, { level: 0, side: true, behind: false });

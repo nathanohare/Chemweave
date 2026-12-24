@@ -1793,7 +1793,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const cleared = !!fill && !filling && (whole || !curves[fill.at] || !fills(curves[fill.at]));
     if (cleared && !line) return false;
     const drop = (...keys: (keyof Shape)[]) => { for (const k of keys) delete (s as Record<string, unknown>)[k]; };
-    const FILL = ['fill', 'fill2', 'gradAngle', 'gradRadial', 'fade'] as const;
+    const FILL = ['fill', 'fill2', 'gradAngle', 'gradRadial', 'shadeSteps', 'fade'] as const;
     const base = s.fillColor ?? s.color;
     if (line && outline && hexOf(outline) !== line.hex) {
       // (a fill in the outline's color stays the color it is)
@@ -2786,6 +2786,7 @@ export function fillExtras(v: Partial<Shape>): Partial<Shape> {
   if (hex(v.fill2)) out.fill2 = hex(v.fill2);
   if (typeof v.gradAngle === 'number' && isFinite(v.gradAngle)) out.gradAngle = v.gradAngle;
   if (v.gradRadial === true) out.gradRadial = true;
+  if (typeof v.shadeSteps === 'number' && Number.isInteger(v.shadeSteps) && v.shadeSteps >= 2 && v.shadeSteps <= 32) out.shadeSteps = v.shadeSteps;
   const patterns = ['hatch', 'backhatch', 'crosshatch', 'horizontal', 'vertical', 'grid', 'dots', 'dense-dots'];
   if (typeof v.pattern === 'string' && patterns.includes(v.pattern)) out.pattern = v.pattern;
   if (hex(v.patternColor)) out.patternColor = hex(v.patternColor);

@@ -5,6 +5,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { outOfFrame } from '../src/chem/atom-frame';
+import { ORBITAL_LOBE } from '../src/design/geo';
 import { orbitalParts, putOrbital, readOrbital, redrawOrbital, type OrbitalSpec } from '../src/chem/orbitals';
 import { putPi, readPi, redrawPi, shows, solutionOf } from '../src/chem/pi-orbitals';
 import { piSystems, solvePi } from '../src/chem/pi-system';
@@ -211,20 +212,22 @@ describe('small changes by hand', () => {
     expect(Math.abs(upOf(doc.shapes.get(ids[0])!)[0])).toBeCloseTo(1, 3);
   });
 
-  it('Side View and back, on a flat and on a tilted ring', () => {
+  it('Face Viewer and back, on a flat and on a tilted ring', () => {
     for (const tilt of [0, 50]) {
       const { doc, atoms } = sixRing();
       addPi(doc, atoms);
       if (tilt) turn(doc, [1, 0, 0], tilt);
       const up = upOf(seen(doc)[0]).map(Math.abs);
       doc.edit('Side', () => redrawPi(doc, piParts(doc), { side: true }));
-      expect(upOf(seen(doc)[0])).toEqual([0, -1, 0]);
+      // (on the tilted ring they keep their directions in space, and are drawn in the page)
+      if (!tilt) expect(upOf(seen(doc)[0])).toEqual([0, -1, 0]);
+      for (const s of seen(doc)) { expect(s.geo).toBe(ORBITAL_LOBE); expect(Math.abs(shapeAxis(s)!.x)).toBeLessThan(1e-3); }
       doc.edit('Follow', () => redrawPi(doc, piParts(doc), { side: undefined }));
       upOf(seen(doc)[0]).forEach((v, i) => expect(Math.abs(v)).toBeCloseTo(up[i], 4));
     }
   });
 
-  it('a structure with a side view is rotated by angles without an error', async () => {
+  it('a structure whose lobes face the viewer is rotated by angles without an error', async () => {
     const { doc, atoms } = sixRing(), ed = editorOn(doc);
     addPi(doc, atoms, { side: true });
     turn(doc, [1, 0, 0], 50);
@@ -240,7 +243,7 @@ describe('small changes by hand', () => {
     ed.flattenSelection();
     const now = shapesOf(doc, ids);
     expect(now.map((s) => s.geo)).toEqual(plain);
-    expect(now.every((s) => !s.orb!.up && !s.orb!.front && !s.pin!.dir3)).toBe(true);
+    expect(now.every((s) => !s.orb!.up && !!s.orb!.front === (s.orb!.part === 1) && !s.pin!.dir3)).toBe(true);
     expect(readOrbital(now)!.spec.angle).toBeCloseTo(0, 6);
   });
 

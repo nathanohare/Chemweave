@@ -24,7 +24,7 @@ export function soundOrbitalTag(value: unknown): OrbitalTag | undefined {
   const up = unitAxis(v.up), right = unitAxis(v.right), pi = soundPiTag(v.pi);
   // (a π system's part with nothing sound about the system is no orbital any more)
   if (v.kind === 'pi' && !pi) return undefined;
-  return { kind: v.kind, look: v.look, ...(v.style === '3d' || (v.style === 'mo' && v.kind === 'pi') ? { style: v.style } : {}), ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id, ...(up ? { up } : {}), ...(up && right ? { right } : {}), ...(v.fixed === true ? { fixed: true } : {}), ...(v.front === true ? { front: true } : {}), ...(v.behind === true ? { behind: true } : {}), ...(typeof v.gap === 'number' && v.gap >= 0 && v.gap <= 1e4 ? { gap: v.gap } : {}), ...(pi ? { pi } : {}) };
+  return { kind: v.kind, look: v.look, ...(v.style === 'matte' || v.style === '3d' || (v.style === 'mo' && v.kind === 'pi') ? { style: v.style } : {}), ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id, ...(up ? { up } : {}), ...(up && right ? { right } : {}), ...(v.fixed === true ? { fixed: true } : {}), ...(v.front === true ? { front: true } : {}), ...(v.behind === true ? { behind: true } : {}), ...(v.face === true ? { face: true } : {}), ...(typeof v.gap === 'number' && v.gap >= 0 && v.gap <= 1e4 ? { gap: v.gap } : {}), ...(pi ? { pi } : {}) };
 }
 
 /** What a π system's part keeps, made sound: undefined without an energy level or a coefficient. */

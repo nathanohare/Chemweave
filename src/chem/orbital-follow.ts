@@ -9,7 +9,7 @@
 
 import type { Atom, Bond, Doc, Entity, Shape } from '../model';
 import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from './atom-frame';
-import { angleOfDir, labelGap, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
+import { angleOfDir, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import { apply, type M3, type V3 } from './perspective';
 import { atomsKey, clearNodes, isPiPart, keepPlace, refitPi, shows } from './pi-orbitals';
 import { pinHeld, shapeAxis } from './pins';
@@ -232,6 +232,7 @@ function upNow(doc: Doc, atom: number, pin: NonNullable<Shape['pin']>, spec: Orb
 /** Draw the parts again in place, each phase and look as it is: the shape drawn last takes the lobe nearest the reader. */
 function draw(doc: Doc, parts: Shape[], spec: OrbitalSpec, at: { x: number; y: number }): void {
   const depth = orbitalDepths(spec), atom = orbitalAtom(doc, parts), all = orbitalShapes(spec, at, parts[0].orb!.id, atom === undefined ? undefined : labelGap(doc, atom));
+  if (atom !== undefined) for (const s of all) s.orb = offLabels(doc, atom, s);
   const byPart = new Map(parts.map((p) => [p.orb!.part, p]));
   // (a part deleted by hand stays deleted)
   const order = [...all.keys()].filter((i) => byPart.has(i)).sort((a, b) => depth[a] - depth[b] || a - b);
