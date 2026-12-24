@@ -1,7 +1,7 @@
 // A structure in a cell as a drawing of its own: for drawing its picture, editing it, and
 // writing it as a molfile for the chemistry engine.
 
-import { Doc, Contents } from '../model';
+import { Doc, isMetalAtom, Contents } from '../model';
 import type { DocStyle } from '../style';
 import { drawnOutMolfile } from '../chem/molfile';
 import { repeatGroups } from '../chem/polymer';
@@ -9,6 +9,7 @@ import { isPolymer } from '../chem/polymer-smiles';
 import { drawingSpecies } from '../io/chem-formats';
 import { isHidden, withoutHidden } from '../live/visible';
 import type { Structure } from './workbook';
+import { leftOutStereo } from '../chem/left-out-stereo';
 
 /** A document holding a cell's drawing (new things drawn in it get ids of their own). */
 export function structureDoc(contents: Contents, style: DocStyle): Doc {
@@ -46,7 +47,7 @@ export function isBlankDrawing(c: Contents): boolean {
 }
 
 /** A cell's drawing as one molfile (all its molecules together, and its typed counterions), or why it can't be. */
-export function structureMolfile(contents: Contents, style: DocStyle, opts: { attachKinds?: boolean; /** Only for one molecule: a polymer is refused, as one unit with its ends is another compound. */ molecule?: boolean } = {}): { molblock: string | null; problem?: string; repeatLeft?: boolean; empty?: boolean } {
+export function structureMolfile(contents: Contents, style: DocStyle, opts: { attachKinds?: boolean; /** Only for one molecule: a polymer is refused, as one unit with its ends is another compound. */ molecule?: boolean } = {}): { molblock: string | null; problem?: string; unknown?: boolean; repeatLeft?: boolean; empty?: boolean; isomer?: string } {
   if (!contents.atoms.length) return { molblock: null, problem: 'There is no structure in this cell', empty: true };
   const d = structureDoc(contents, style);
   // (with the counterions typed as text that balance its charge and what is grouped with it or set
@@ -54,12 +55,15 @@ export function structureMolfile(contents: Contents, style: DocStyle, opts: { at
   // and the weight are the salt's, and a racemate is not its enantiomer)
   // (numbered repeat groups drawn out, as the Analysis panel weighs them: CH3–[CH2]4–CH3 is hexane,
   // never the propane its drawn atoms alone are; one too large to draw out gives no answer, not one unit's)
-  if (opts.molecule && isPolymer(d.atoms.keys(), repeatGroups(d))) return { molblock: null, problem: 'The structure is a polymer (a repeat group labeled n), so it has no one formula, weight, SMILES or InChI' };
   const species = drawingSpecies(d);
   const m = drawnOutMolfile(d, d.atoms.keys(), { enhanced: true, ...(species.length ? { species } : {}), ...(opts.attachKinds ? { attachKinds: true } : {}) });
-  if (m.unknownLabels.length) return { molblock: null, problem: `Can't read the label${m.unknownLabels.length > 1 ? 's' : ''} ${m.unknownLabels.join(', ')}` };
+  if (m.unknownLabels.length) return { molblock: null, problem: `Can't read the label${m.unknownLabels.length > 1 ? 's' : ''} ${m.unknownLabels.join(', ')}`, unknown: true };
+  if (opts.molecule && isPolymer(d.atoms.keys(), repeatGroups(d))) return { molblock: null, problem: 'The structure is a polymer (a repeat group labeled n), so it has no one formula, weight, SMILES or InChI' };
   if (m.repeatLeft) return { molblock: null, problem: 'The structure has a numbered repeat group that can\'t be drawn out (too large to draw out, or with no one way to repeat it)', repeatLeft: true };
-  return { molblock: m.molblock };
+  // (the engine's molfile leaves out a bond drawn dative to a metal and an η-bonded ring, so which of a metal's ligands are opposite each
+  // other is read from the molfile written for files, as the Compound Library keeps it; '' where it doesn't show it)
+  if (!contents.atoms.some((a) => { const x = d.atoms.get(a.id); return !!x && isMetalAtom(x); })) return { molblock: m.molblock };
+  return { molblock: m.molblock, isomer: leftOutStereo(drawnOutMolfile(d, d.atoms.keys(), { files: true, ...(species.length ? { species } : {}) }).molblock) };
 }
 
 /** Each structure's shown part (a structure is never changed in place), with an id of its own, kept apart from the structures' own ids. */

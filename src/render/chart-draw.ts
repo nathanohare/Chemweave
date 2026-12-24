@@ -3,7 +3,7 @@
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
 import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
-import { niceTicks, logTicks, chartPalette, isXY, hasLevels, catTexts, labelTexts, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
+import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, labelTexts, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
 import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
@@ -79,7 +79,7 @@ export function picksEqual(a: CategoryPick | undefined, b: CategoryPick | undefi
   if (!a || !b || a.length !== b.length) return false;
   return a.every((p, i) => p.level === b[i].level && p.value === b[i].value);
 }
-const TEXT = '#404040', AXIS = '#bfbfbf', GRID = '#e3e3e3';
+const TEXT = CHART_TEXT, AXIS = '#bfbfbf', GRID = '#e3e3e3';
 export const CHART_FONT = 'Arial';
 
 // ---------------------------------------------------------------- text with sub- and superscripts
@@ -394,8 +394,14 @@ const VECTOR_STEPS = 10;
  * screen's (or picture's) pixels, the first, the lowest, the highest and the last, in their order, cover what the
  * whole run covers. A gap (NaN) stays a gap. Only a canvas's own pixels count, so a line zoomed in on has more points.
  */
-function thinned(ctx: Ctx, pts: [number, number][]): [number, number][] {
+function thinned(ctx: Ctx, pts: [number, number][], dashed = false): [number, number][] {
   return byColumn(ctx, pts, 4, (i, end) => {
+    // (a dashed line's dashes go by its length: only a run that goes one way throughout keeps that)
+    if (dashed) for (const at of [0, 1]) {
+      let up = false, down = false;
+      for (let j = i + 1; j <= end; j++) { if (pts[j][at] > pts[j - 1][at]) up = true; else if (pts[j][at] < pts[j - 1][at]) down = true; }
+      if (up && down) return null;
+    }
     let low = i, high = i;
     for (let j = i + 1; j <= end; j++) { if (pts[j][1] < pts[low][1]) low = j; if (pts[j][1] > pts[high][1]) high = j; }
     return [...new Set(low < high ? [i, low, high, end] : [i, high, low, end])].map((j) => pts[j]);
@@ -415,12 +421,17 @@ function thinnedEdge(ctx: Ctx, pts: [number, number][]): [number, number][] {
   });
 }
 
-/** Points with each run of more than `most` in one column of pixels put through `few` (its first and last places); a gap (NaN) stays one gap. */
-function byColumn(ctx: Ctx, pts: [number, number][], most: number, few: (first: number, last: number) => [number, number][]): [number, number][] {
-  if (pts.length < THIN_FROM) return pts;
+/** How many steps there are to one of the chart's pixels: the canvas's own, or those of a vector picture. */
+function stepsOf(ctx: Ctx): number {
   const m = 'items' in ctx ? null : ctx.getTransform?.();
   // (turned, the columns would not be the screen's: thinned as finely as a vector picture)
-  const k = m && !m.b && !m.c && m.a ? Math.abs(m.a) : Math.max(1, m ? Math.hypot(m.a, m.b) : 1) * VECTOR_STEPS;
+  return m && !m.b && !m.c && m.a ? Math.abs(m.a) : Math.max(1, m ? Math.hypot(m.a, m.b) : 1) * VECTOR_STEPS;
+}
+
+/** Points with each run of more than `most` in one column of pixels put through `few` (its first and last places; null: kept as it is); a gap (NaN) stays one gap. */
+function byColumn(ctx: Ctx, pts: [number, number][], most: number, few: (first: number, last: number) => [number, number][] | null): [number, number][] {
+  if (pts.length < THIN_FROM) return pts;
+  const k = stepsOf(ctx);
   const out: [number, number][] = [];
   for (let i = 0; i < pts.length;) {
     const col = Math.floor(pts[i][0] * k);
@@ -431,8 +442,8 @@ function byColumn(ctx: Ctx, pts: [number, number][], most: number, few: (first: 
     }
     let end = i;
     while (end + 1 < pts.length && Math.floor(pts[end + 1][0] * k) === col && Number.isFinite(pts[end + 1][1])) end++;
-    if (end - i < most) for (let j = i; j <= end; j++) out.push(pts[j]);
-    else for (const p of few(i, end)) out.push(p);
+    const kept = end - i < most ? null : few(i, end);
+    if (kept) for (const p of kept) out.push(p); else for (let j = i; j <= end; j++) out.push(pts[j]);
     i = end + 1;
   }
   return out;
@@ -440,8 +451,7 @@ function byColumn(ctx: Ctx, pts: [number, number][], most: number, few: (first: 
 
 /** A line through points (NaN points leave a gap), cut off at the edge of the box. */
 function polyline(ctx: Ctx, all: [number, number][], box: Box, dashed = false): void {
-  // (the dashes of a dashed line go by its whole length)
-  const pts = dashed ? all : thinned(ctx, all);
+  const pts = thinned(ctx, all, dashed);
   ctx.beginPath();
   let penX = NaN, penY = NaN;
   for (let i = 1; i < pts.length; i++) {
@@ -488,6 +498,65 @@ export function drawMarker(ctx: Ctx, shape: MarkerShape, x: number, y: number, s
   }
   ctx.fillStyle = color;
   (ctx as CanvasRenderingContext2D).fill();
+}
+
+/**
+ * Whether a series' next marker is to be drawn: all of a series of few points, and of a great many one for each half
+ * pixel (or step of a vector picture), since one of the same color and size there hides the others (not of markers of a
+ * pixel or two, which only together fill one).
+ */
+function markersApart(ctx: Ctx, points: number, size: number): (x: number, y: number) => boolean {
+  if (points < THIN_FROM || size * stepsOf(ctx) < 3) return () => true;
+  const k = stepsOf(ctx) * ('items' in ctx ? 1 : 2), had = new Set<number>();
+  return (x, y) => {
+    const at = Math.floor(x * k) * 1e7 + Math.floor(y * k);
+    if (had.has(at)) return false;
+    had.add(at);
+    return true;
+  };
+}
+
+/**
+ * Upright and level strokes drawn together: as they are, or of a great many, those that lie over one another in one column
+ * or row of pixels as one, which fills it as they do together (however thin each is).
+ */
+function strokes(ctx: Ctx, points: number): { up: (x: number, y0: number, y1: number) => void; along: (y: number, x0: number, x1: number) => void; done: () => void } {
+  const up = (x: number, a: number, b: number) => { ctx.moveTo(x, a); ctx.lineTo(x, b); };
+  const along = (y: number, a: number, b: number) => { ctx.moveTo(a, y); ctx.lineTo(b, y); };
+  ctx.beginPath();
+  if (points < THIN_FROM) return { up, along, done: () => ctx.stroke() };
+  const k = stepsOf(ctx), width = ctx.lineWidth;
+  type Lines = Map<number, { at: number; spans: [number, number][] }>;
+  const ups: Lines = new Map(), alongs: Lines = new Map();
+  const into = (lines: Lines) => (at: number, a: number, b: number) => {
+    const n = Math.floor(at * k), had = lines.get(n);
+    if (had) had.spans.push([a, b]); else lines.set(n, { at, spans: [[a, b]] });
+  };
+  const draw = (lines: Lines, line: typeof up, alone: boolean) => {
+    for (const [n, { at, spans }] of lines) {
+      if ((spans.length === 1) !== alone) continue;
+      if (alone) { line(at, ...spans[0]); continue; }
+      // (from the lower end of each to its upper, those that meet joined)
+      const sorted = spans.map(([a, b]): [number, number] => (a < b ? [a, b] : [b, a])).sort((p, q) => p[0] - q[0]), mid = (n + 0.5) / k;
+      let [a, b] = sorted[0];
+      for (const [c, d] of sorted) {
+        if (c > b + 1 / k) { line(mid, a, b); a = c; b = d; } else if (d > b) b = d;
+      }
+      line(mid, a, b);
+    }
+  };
+  return {
+    up: into(ups), along: into(alongs),
+    done: () => {
+      draw(ups, up, true); draw(alongs, along, true);
+      ctx.stroke();
+      ctx.lineWidth = Math.max(width, 1 / k);
+      ctx.beginPath();
+      draw(ups, up, false); draw(alongs, along, false);
+      ctx.stroke();
+      ctx.lineWidth = width;
+    },
+  };
 }
 
 const dashOf = (d: string | undefined): number[] => (d === 'dash' ? [6, 4] : d === 'dot' ? [1.5, 3] : []);
@@ -652,7 +721,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const family = chart.font ? `${cssFamily(chart.font)}, ${CHART_FONT}` : CHART_FONT;
   const fs = chart.fontSize ?? 12;
   const looks: LabelLooks = { cells: new Map(data0.flatMap((d) => [...(d.looks ?? [])])), cut: new Map() };
-  const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, looks, ...more });
+  const ink = chartInk(chart);
+  const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, looks, color: ink, ...more });
   const kind = chart.kind;
   const fits = chartFits(chart, shares);
 
@@ -1111,14 +1181,26 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       ctx.lineWidth = s.lineWidth ?? 1.5;
       ctx.lineCap = 'butt';
       ctx.setLineDash(dashOf(s.dash));
+      // (of a great many, the longest each way in each column of pixels stands for them, as wide as the column: a stick starts at zero, and so do its dashes)
+      const many = d.ys.length >= THIN_FROM, k = many ? stepsOf(ctx) : 0, longest = new Map<number, { x: number; y: number; more: boolean }>();
       ctx.beginPath();
       d.ys.forEach((v, j) => {
         const x = ptX(d, j);
         if (!Number.isFinite(v) || !Number.isFinite(x) || x < plot.x || x > plot.x + plot.w) return;
-        ctx.moveTo(x, zeroY);
-        ctx.lineTo(x, vAxis.log && !(v > 0) ? zeroY : clampY(Y(vAxis.frac(v)), plot));
+        const y = vAxis.log && !(v > 0) ? zeroY : clampY(Y(vAxis.frac(v)), plot);
+        if (!many) { ctx.moveTo(x, zeroY); ctx.lineTo(x, y); return; }
+        const col = Math.floor(x * k) * 2 + (y > zeroY ? 1 : 0), had = longest.get(col);
+        if (!had) longest.set(col, { x, y, more: false });
+        else { had.more = true; had.x = (Math.floor(x * k) + 0.5) / k; if (Math.abs(y - zeroY) > Math.abs(had.y - zeroY)) had.y = y; }
       });
+      for (const { x, y, more } of longest.values()) if (!more) { ctx.moveTo(x, zeroY); ctx.lineTo(x, y); }
       ctx.stroke();
+      if (many) {
+        ctx.lineWidth = Math.max(ctx.lineWidth, 1 / k);
+        ctx.beginPath();
+        for (const { x, y, more } of longest.values()) if (more) { ctx.moveTo(x, zeroY); ctx.lineTo(x, y); }
+        ctx.stroke();
+      }
       ctx.setLineDash([]);
     });
     // the zero line, when it isn't the bottom of the plot (calculated peaks drawn downwards)
@@ -1150,11 +1232,11 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const s = chart.series[i];
     const bars = isBar(i);
     if (d.plus && !boxes) {
-      ctx.strokeStyle = '#404040'; ctx.lineWidth = 1; ctx.setLineDash([]);
+      ctx.strokeStyle = ink; ctx.lineWidth = 1; ctx.setLineDash([]);
       // a cap at each end the bars run to (only the top or the bottom for bars one way)
       const dir = s.errors?.dir;
       const ends = dir === 'plus' ? [true] : dir === 'minus' ? [false] : [false, true];
-      ctx.beginPath();
+      const lines = strokes(ctx, d.ys.length);
       d.ys.forEach((v, j) => {
         if (!Number.isFinite(v)) return;
         const c = bars ? barMid(i, j) : ptX(d, j);
@@ -1167,25 +1249,25 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
         if (horizontal) {
           const seg = clipSegment(errAt(lo), c, errAt(hi), c, plot);
           if (!seg) return;
-          ctx.moveTo(seg[0], c); ctx.lineTo(seg[2], c);
-          for (const x of ends.filter(capped).map((t) => errAt(t ? hi : lo))) if (x >= plot.x && x <= plot.x + plot.w) { ctx.moveTo(x, c - 3); ctx.lineTo(x, c + 3); }
+          lines.along(c, seg[0], seg[2]);
+          for (const x of ends.filter(capped).map((t) => errAt(t ? hi : lo))) if (x >= plot.x && x <= plot.x + plot.w) lines.up(x, c - 3, c + 3);
         } else {
           if (!Number.isFinite(c)) return;
           const seg = clipSegment(c, errAt(hi, i), c, errAt(lo, i), plot);
           if (!seg) return;
-          ctx.moveTo(c, seg[1]); ctx.lineTo(c, seg[3]);
-          for (const y of ends.filter(capped).map((t) => errAt(t ? hi : lo, i))) if (y >= plot.y && y <= plot.y + plot.h) { ctx.moveTo(c - 3, y); ctx.lineTo(c + 3, y); }
+          lines.up(c, seg[1], seg[3]);
+          for (const y of ends.filter(capped).map((t) => errAt(t ? hi : lo, i))) if (y >= plot.y && y <= plot.y + plot.h) lines.along(y, c - 3, c + 3);
         }
       });
-      ctx.stroke();
+      lines.done();
     }
     if (noLine(i)) return;
     const a = axisOf(i);
     const marker = s.marker ?? (kind === 'scatter' && !s.sticks ? 'circle' : 'none');
-    const size = s.markerSize ?? 7;
-    d.ys.forEach((v, j) => {
+    const size = s.markerSize ?? 7, apart = markersApart(ctx, d.ys.length, size);
+    if (marker !== 'none') d.ys.forEach((v, j) => {
       const x = ptX(d, j), y = Number.isFinite(v) && (!a.log || v > 0) ? Y(a.frac(v)) : NaN;
-      if (Number.isFinite(x) && Number.isFinite(y) && inside(x, y)) drawMarker(ctx, marker, x, y, size, d.color);
+      if (Number.isFinite(x) && Number.isFinite(y) && inside(x, y) && apart(x, y)) drawMarker(ctx, marker, x, y, size, d.color);
     });
   });
 
@@ -1368,7 +1450,7 @@ function labelGroups(labels: string[], at: (j: number) => number, size: (label: 
 
 /** Label categories, skipping some when they would overlap. */
 function labelCats(_ctx: Ctx, cats: string[], at: (j: number) => number, band: number, need: number, draw: (label: string, pos: number) => void): void {
-  const every = Math.max(1, Math.ceil(need / Math.max(1, band)));
+  const every = Math.max(1, Math.ceil(need / Math.max(1e-6, band)));
   cats.forEach((c, j) => { if (j % every === 0) draw(c, at(j)); });
 }
 
@@ -1427,28 +1509,37 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
     const f = Math.max(0, Math.min(1, a.frac(v)));
     return [cx + Math.cos(ang(j)) * R * f, cy + Math.sin(ang(j)) * R * f];
   };
-  // the web: a ring at each tick, and the spokes
+  // the web: a ring at each tick, and the spokes (of a great many categories, no more than make the ring round, and none closer than two pixels)
+  const ringStep = Math.max(1, Math.ceil(n / 720)), spokeStep = Math.max(1, Math.ceil(n / (Math.PI * R)));
   ctx.lineWidth = 1; ctx.setLineDash([]);
   if (chart.y.grid !== false) {
     ctx.strokeStyle = GRID;
     for (const t of a.ticks) {
       ctx.beginPath();
-      for (let j = 0; j <= n; j++) { const [x, y] = at(j % n, t); if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+      for (let j = 0; j < n + ringStep; j += ringStep) { // bounded: a whole step of 1 or more, up to the number of categories
+        const [x, y] = at(j < n ? j : 0, t); if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
       ctx.stroke();
     }
   }
   ctx.strokeStyle = AXIS;
   ctx.beginPath();
   // (to the outer ring whichever way the axis runs: with its order reversed, the maximum is at the middle)
-  for (let j = 0; j < n; j++) { ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang(j)) * R, cy + Math.sin(ang(j)) * R); }
+  for (let j = 0; j < n; j += spokeStep) { // bounded: a whole step of 1 or more, up to the number of categories
+    ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang(j)) * R, cy + Math.sin(ang(j)) * R); }
   ctx.stroke();
   // the series
   data.forEach((d, i) => {
     const s = chart.series[i];
     const pts = d.ys.map((v, j) => (Number.isFinite(v) ? at(j, v) : at(j, a.min)));
     if (!pts.length) return;
+    // (a great many are thinned as a line's or an area's are, by their distance along the outer ring and out from the middle)
+    let outline = pts;
+    if (pts.length >= THIN_FROM) {
+      const round = d.ys.map((v, j): [number, number] => [(2 * Math.PI * R * j) / n, R * Math.max(0, Math.min(1, a.frac(Number.isFinite(v) ? v : a.min)))]);
+      outline = (chart.filled ? thinnedEdge(ctx, round) : thinned(ctx, round, dashOf(s.dash).length > 0)).map(([l, r]) => { const t = l / R - Math.PI / 2; return [cx + Math.cos(t) * r, cy + Math.sin(t) * r]; });
+    }
     ctx.beginPath();
-    pts.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    outline.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
     ctx.closePath();
     if (chart.filled) {
       ctx.fillStyle = withAlpha(d.color, 0.6);
@@ -1460,8 +1551,8 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
       ctx.strokeStyle = d.color; ctx.lineWidth = s.lineWidth ?? 2; ctx.lineJoin = 'round';
       ctx.setLineDash(dashOf(s.dash)); ctx.stroke(); ctx.setLineDash([]);
     }
-    const marker = s.marker ?? 'none';
-    for (const [x, y] of pts) drawMarker(ctx, marker, x, y, s.markerSize ?? 7, d.color);
+    const marker = s.marker ?? 'none', apart = markersApart(ctx, pts.length, s.markerSize ?? 7);
+    if (marker !== 'none') for (const [x, y] of pts) if (apart(x, y)) drawMarker(ctx, marker, x, y, s.markerSize ?? 7, d.color);
   });
   // values shown
   data.forEach((d, i) => {
@@ -1474,13 +1565,24 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
   });
   // the scale up the first spoke, and the categories round the outside
   for (const t of a.ticks) { const [x, y] = at(0, t); text(ctx, a.label(t), x + 4, y + tickFs * 0.35, opt(tickFs * 0.9, { plain: true })); }
+  // (one that would lie over much of the one before it, or of the first, is left off; of a great many, only one for each line of text round the ring is tried)
+  const labelStep = Math.max(1, Math.floor((n * tickFs) / (2 * Math.PI * (R + 6)))), placed: Box[] = [];
+  // (of a great many, with a space between them too: two numbers side by side read as one)
+  const [side, above] = labelStep > 1 ? [-0.4, 0.15] : [0.3, 0.4];
+  const over = (a: Box, b: Box) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > tickFs * side && tickFs - Math.abs(a.y - b.y) > tickFs * above;
   cats.forEach((c, j) => {
+    if (j % labelStep) return;
     const cos = Math.cos(ang(j)), sin = Math.sin(ang(j));
     const x = cx + cos * (R + 6), y = cy + sin * (R + 6) + tickFs * 0.35 + sin * tickFs * 0.5;
     // (cut short where it would run off its side of the chart)
     const align = Math.abs(cos) < 0.2 ? 'center' : cos > 0 ? 'left' : 'right', toRight = area.x + area.w - x, toLeft = x - area.x;
     const room = align === 'center' ? 2 * Math.min(toRight, toLeft) : align === 'left' ? toRight : toLeft;
-    text(ctx, fitText(ctx, c, room, opt(tickFs, { plain: true })), x, y, opt(tickFs, { plain: true, align }));
+    const name = fitText(ctx, c, room, opt(tickFs, { plain: true })), wide = measure(ctx, name, opt(tickFs, { plain: true }));
+    if (!wide) return;
+    const box = { x: align === 'center' ? x - wide / 2 : align === 'left' ? x : x - wide, y, w: wide, h: tickFs };
+    if (placed.length && (over(box, placed[placed.length - 1]) || over(box, placed[0]))) return;
+    placed.push(box);
+    text(ctx, name, x, y, opt(tickFs, { plain: true, align }));
   });
   return { plot, fitLabels: [], fits: [] };
 }

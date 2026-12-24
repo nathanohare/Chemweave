@@ -730,6 +730,8 @@ export interface ModelCell {
    * row (rowKey), each as a number: where those are on opening tells how Excel moved the formula.
    */
   reads?: number;
+  /** The blocks it reads by whole columns and defined names, as saved (sheet, first row and column, last row and column); only for one that uses a name. */
+  wide?: [string, number, number, number, number][];
   row?: number;
   /** The last row and column of the array it spilled (its other cells were saved as values). */
   spill?: [number, number];
@@ -1925,7 +1927,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   // the columns and rows each part points at, in a hidden name Excel moves when rows and columns are
   // put in or taken out (with the cells other sheets' parts point at: coordinators #771)
   const cross = crossRefs(gridSheets);
-  heldCells(gridSheets);
+  heldCells(gridSheets, book.names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })));
   for (const { ms, name, si } of gridSheets) {
     // (a dashboard's stand-in always has one, which says whose sheet it is when Excel gives the id of a deleted sheet to a new one)
     const grid = gridOf(ms, name, cross.get(name.toLowerCase())) ?? (ms.dashboard ? { cols: [0], rows: [0] } : null);
@@ -2486,6 +2488,12 @@ const MOST_UNLISTED = 2 * MAX_ROWS;
 
 /** What is said when a sheet the workbook lists isn't in the file. */
 const SHEET_MISSING = 'Some sheets are missing from this file; they were left empty.';
+/** And when the file doesn't say which of its parts one is. */
+const SHEET_LOST = 'This file doesn\'t say which of its parts some sheets are in; they were left empty here, and saving over the file leaves out what they held.';
+/** What is said when something a sheet names isn't in the file. */
+const PART_MISSING = 'Some drawings, tables or notes are missing from this file and were left out; the cells were read.';
+/** What is said when a part beside the cells is nested too deeply. */
+const PART_DEEP = 'A part of this file (such as its styles or theme) is nested too deeply to be read and was left out; the cells were read.';
 /** What is said when text cells point to text the file doesn't have. */
 const TEXT_MISSING = 'The text of some cells is missing from this file; those cells were left empty.';
 
@@ -2602,17 +2610,18 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     return got;
   };
 
-  const relTarget = (type: string) => [...rels.values()].find((r) => r.type === type)?.target ?? null;
-  // (an optional part that is damaged, an unclosed element, an entity or nested too deep, costs what it holds, said with `note`, not the
+  const relTarget = (type: string) => [...rels.values()].find((r) => r.type === type && !r.external)?.target ?? null;
+  // (an optional part that the file names but doesn't have, or that is damaged, an unclosed element, an entity or nested too deep, costs what it holds, said with `note`, not the
   // workbook, as Word's are read: docx-read.ts optionalXml; the part is dropped, so it is not read again or saved back)
   const optionalXml = (path: string | null, note: string): Document | null => {
     if (!path) return null;
-    try { return pkg.xml(path); } catch { pkg.drop(path); warnings.push(note); return null; }
+    if (!pkg.has(path)) warnings.push(note);
+    try { return pkg.xml(path); } catch (e) { pkg.drop(path); warnings.push(e instanceof PartTooDeep ? PART_DEEP : note); return null; }
   };
-  const themeDoc = optionalXml(relTarget(RELS.theme), 'The theme of this file (its theme fonts and colors) was damaged and was left out; the cells were read.');
+  const themeDoc = optionalXml(relTarget(RELS.theme), 'The theme of this file (its theme fonts and colors) was damaged or missing and was left out; the cells were read.');
   const theme = readTheme(themeDoc);
   const workbookTheme = readWorkbookTheme(themeDoc);
-  const stylesDoc = optionalXml(relTarget(RELS.styles), 'The cell styles of this file (its number formats, fonts, fills and borders) were damaged and were left out; the cells were read.');
+  const stylesDoc = optionalXml(relTarget(RELS.styles), 'The cell styles of this file (its number formats, fonts, fills and borders) were damaged or missing and were left out; the cells were read.');
   // (only a cell's number format tells a date from a number: without them the 1462 days a 1904 workbook's dates are lower by can't be put back)
   if (date1904 && !stylesDoc && relTarget(RELS.styles)) warnings.push('This workbook counts its dates from 1904. Without its cell styles, dates in it can\'t be told from other numbers: its dates, and formulas that use them, may be about four years (1,462 days) too early.');
   const excelStyles: ExcelStyles = {};
@@ -2628,7 +2637,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     dxfs: dxfEls.map(mainXml),
   };
   const personsPath = relTarget(NOTES_REL.persons);
-  const personsDoc = optionalXml(personsPath, 'The list of people who wrote this file\'s threaded comments was damaged and was left out; the comments were read without their authors\' names.');
+  const personsDoc = optionalXml(personsPath, 'The list of people who wrote this file\'s threaded comments was damaged or missing and was left out; the comments were read without their authors\' names.');
   const ssPath = relTarget(RELS.sharedStrings);
   // (never opened with its text cells empty: a save would make that permanent)
   let sharedDoc: Document | null = null;
@@ -2761,13 +2770,13 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   let lost = 0;
   for (const ref of kids(kid(root, 'externalReferences'), 'externalReference')) {
     const named = rels.get(rAttr(ref, 'id') ?? ''), r = named && !named.external && named.type.endsWith('/externalLink') ? named : undefined;
-    const got = r ? linkTree(r.target) : null, bare = got ? null : bareLink(pkg, r?.target ?? '');
+    const whole = r ? linkTree(r.target) : null, got = whole && treeFits(again, whole) ? whole : null, bare = got ? null : bareLink(pkg, r?.target ?? '');
     if (bare) {
       if (++lost > MOST_LOST_LINKS) { say(LINKS_CUT); break; }
-      say(bare.known ? DAMAGED_LINK : LOST_LINK);
+      // (one listed too many times for its size: the links after it keep their places)
+      if (whole) repeatsCut = true; else say(bare.known ? DAMAGED_LINK : LOST_LINK);
     }
     let tree: Pick<KeptTree, 'parts' | 'rels'> = got ?? bare!, path = r?.target ?? '';
-    if (!treeFits(again, tree)) { repeatsCut = true; break; }
     // (each is saved as a part of its own: one the list names twice, or that isn't in the file, gets a name nothing has)
     if (bare || usedLinks.has(partKey(path))) {
       const from = path;
@@ -2777,13 +2786,14 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     usedLinks.add(partKey(path));
     book.externalLinks.push({ from: 'main', type: r?.type ?? `${RNS}/externalLink`, path, parts: tree.parts, rels: tree.rels });
   }
-  if (pkg.typesDamaged) say(DAMAGED_KEPT);
+  if (!pkg.typesSound()) say(DAMAGED_KEPT);
   // another program's text is shown as it wrote it (Q1 stays Q1); ours as it was made here
   book.autoChem = !!model && model.autoChem !== false;
 
   // macros (.xlsm): kept byte for byte to save back, never run
   const vbaPath = relTarget(RELS.vbaProject);
   const vbaBytes = vbaPath ? pkg.bytes(vbaPath) : null;
+  if (vbaPath && !vbaBytes) say('The macros of this file are missing from it and were left out.');
   if (vbaPath && vbaBytes) {
     const signatures: Record<string, Uint8Array> = {};
     for (const r of pkg.rels(vbaPath).values()) {
@@ -3007,7 +3017,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       const s = book.sheets[si];
       const path = rels.get(rAttr(el, 'id') ?? '')?.target;
       const doc = xmlAt(path, si);
-      if ((!path || !pkg.has(path)) && !warnings.includes(SHEET_MISSING)) warnings.push(SHEET_MISSING);
+      if (!path) say(SHEET_LOST); else if (!pkg.has(path)) say(SHEET_MISSING);
       const fileSheetId = Number(el.getAttribute('sheetId'));
       sheetDocs.push({ name: s.name, ws: doc?.documentElement ?? null, ...(Number.isInteger(fileSheetId) && el.hasAttribute('sheetId') ? { sheetId: fileSheetId } : {}) });
       if (!doc) return;
@@ -3251,8 +3261,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       }
       blanks.finish(s);
       // (the drawing is read here for the columns it reaches, below for where Excel moved the structures' pictures, and then for its own pictures and charts)
-      const drawingPath = [...pkg.rels(path!).values()].find((r) => r.type === RELS.drawing)?.target;
+      const drawingPath = [...pkg.rels(path!).values()].find((r) => r.type === RELS.drawing && !r.external)?.target;
       const dr = xmlAt(drawingPath, si);
+      if (drawingPath && !pkg.has(drawingPath)) say(PART_MISSING);
       if (defW !== DEFAULT_COL_W && dr) maxCol = Math.max(maxCol, lastDrawnCol(dr, (c) => (s.hiddenCols.has(c) ? 0 : widthSet.has(c) ? s.colWidths.get(c) ?? DEFAULT_COL_W : defW)));
       let filled = 0;
       if (defW !== DEFAULT_COL_W) {
@@ -3443,8 +3454,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       const tables: TableDef[] = [];
       const tableFilters: { range: Range; conditions: Record<number, Condition>; marked: Set<number>; set: boolean }[] = [];
       for (const [rid, r] of pkg.rels(path!)) {
-        if (r.type !== RELS.table) continue;
+        if (r.type !== RELS.table || r.external) continue;
         const td = xmlAt(r.target, `${si} ${rid}`);
+        if (!pkg.has(r.target)) say(PART_MISSING);
         const queryPath = keepConnections ? queryTableOf(pkg, r.target) : null;
         const got = td ? readTable(td, tables.length + 1, queryPath && mayRead(queryPath, `${si} ${rid}`) ? queryText(queryPath) : null, dxfEls) : null;
         if (!got) continue;
@@ -3718,7 +3730,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       }
       // notes and comments, and data validation
       const sheetRelList = [...pkg.rels(path!).values()];
-      const relOf = (type: string) => sheetRelList.find((r) => r.type === type)?.target;
+      const relOf = (type: string) => sheetRelList.find((r) => r.type === type && !r.external)?.target;
       const commentsPath = relOf(NOTES_REL.comments), vmlAt = relOf(NOTES_REL.vml), vmlPath = vmlAt && mayRead(vmlAt, si) ? vmlAt : undefined, threadedPath = relOf(NOTES_REL.threaded);
       leftOut.sheet(pkg, path!, ws, vmlPath ? pkg.text(vmlPath) : null, (t) => keptQueries.has(t));
       // embedded objects (a ChemDraw structure pasted into Excel, an embedded Word file): kept to save back
@@ -3780,6 +3792,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       // (a dashboard holds no embedded objects: those Excel added go to the sheet beside it with the cells)
       if (ole.length) { const onDash = excelOn.get(s); if (onDash) onDash.ole = ole; else s.ole = ole; pushAll(oleObjects, ole); }
       if (commentsPath || threadedPath) {
+        if ([commentsPath, threadedPath].some((p) => p && !pkg.has(p))) say(PART_MISSING);
         const notes = readNotes(xmlAt(commentsPath, si), shownNotes(vmlPath ? pkg.text(vmlPath) : null), xmlAt(threadedPath, si), personsDoc);
         // (a dashboard holds no notes: those Excel added go to the sheet beside it with the cells)
         const onDash = excelOn.get(s);
@@ -3838,7 +3851,6 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= c2; c++) s.setLink(r, c, link);
       }
     });
-    restored.changed += cutAway(parts, raws);
     // defined names (Excel's own, for print areas and filters, are its business)
     const names: DefinedName[] = [];
     for (const d of kids(kid(root, 'definedNames'), 'definedName')) {
@@ -3858,6 +3870,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         ...(isOn(d.getAttribute('hidden')) ? { hidden: true } : {}),
       });
     }
+    restored.changed += cutAway(parts, raws, names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })));
     if (names.length) book.setNames(names);
     if (Array.isArray(model?.queries)) {
       const qs = model.queries.filter((q) => q && typeof q.id === 'number' && typeof q.name === 'string' && q.source && Array.isArray(q.steps));
