@@ -444,7 +444,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // one between commas; not "; 310 (M+), 105, 77")
       const large = m[2] === undefined ? largeShift(a, !m[1].includes('.'), gap, body.slice(m.index + m[1].length, m.index + m[1].length + 24), out.peaks[0]?.value, out.peaks[out.peaks.length - 1]?.value) : 'shift';
       if (large === 'end') break;
-      if (large === 'skip') { if (run) runEnd = re.lastIndex; continue; }
+      if (large === 'skip') { if (standsAsShift(body, m.index, m.index + m[1].length)) range.push(m[1]); if (run) runEnd = re.lastIndex; continue; }
       if (a < -50 || a > MAX_CARBON) { if (standsAsShift(body, m.index, m.index + m[1].length)) range.push(m[1]); if (whole) re.lastIndex = whole.end; if (run && !whole && (/^\s{0,3},\s{0,3}$/.test(gap) || (!out.peaks.length && !gap.trim()))) runEnd = re.lastIndex; continue; }
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: whole ? body.slice(m.index, whole.end) : m[0], ...(whole ? readParen(whole.details, nuc) : {}) };
       if (whole) re.lastIndex = whole.end;

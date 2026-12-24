@@ -53,10 +53,13 @@ const listed = (of: string[]): string => (of.length > 5 ? `${of.slice(0, 5).join
 
 /** What a reader leaves out of a list for another reason than its digits: numbers no shift of the nucleus can be, and groups whose numbers it could not tell for shifts. */
 export interface LeftOut { range: string[]; groups: string[] }
-/** Whether a number out of a nucleus's range stands where a shift would, between a list's commas and in no bracket: "…, 401.0, …", not "[M+H]+ 421.2", "ν = 2950 (m)" or "FTIR (770.5, 698.2)". */
+/** Whether a number out of a nucleus's range stands where a shift would, between a list's commas and in no bracket: "…, 401.0, …", "25 (s, 1H)", not "[M+H]+ 421.2",
+ *  "ν = 2950 (m)" or "FTIR (770.5, 698.2)". A whole number only with a count of its nucleus, or between two commas. */
 export function standsAsShift(list: string, at: number, end: number): boolean {
-  const before = list.slice(Math.max(0, at - 200), at);
-  return /\.\d/.test(list.slice(at, end)) && /(?:^|[,;δ])\s{0,3}$/.test(before) && before.lastIndexOf('(') <= before.lastIndexOf(')') && /^\s{0,3}(?:$|[,;(]|\.(?!\d))/.test(list.slice(end, end + 8));
+  const before = list.slice(Math.max(0, at - 200), at), after = list.slice(end, end + 80);
+  if (!/(?:^|[,;δ\n]|[\d)]\s{1,3}and)\s{0,3}$/.test(before) || before.lastIndexOf('(') > before.lastIndexOf(')')) return false;
+  if (/\.\d/.test(list.slice(at, end))) return /^(?:C(?:q|H[23₂₃]?)?(?![A-Za-z\d]))?\s{0,3}(?:ppm\s{0,3})?(?:$|[,;(\n]|\.(?!\d)|and\s|[‒–—−-]\s{0,3}\d)/.test(after);
+  return /^\s{0,3}\((?:[^()]{0,40}[\s,;])?\d{1,2}\s?[HC](?![A-Za-z\d])/.test(after) || (/,\s{0,3}$/.test(before) && /^\s{0,3},\s{0,3}\d{1,3}(?:\.\d|\s{0,3}(?:[,;.(]|$))/.test(after));
 }
 /** What to say of the numbers with too many digits: the shortened ones that were read as one of these shifts, and those left out, `other` too; null when there are none. */
 export function longNumberNote(long: readonly LongNumber[], shifts: readonly number[], leftOut: readonly string[], other: LeftOut = { range: [], groups: [] }): string | null {

@@ -66,6 +66,34 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
   it('an SI Project report’s own nucleus tells a list with no heading', () => {
     expect(readPeaks('δ 170.0, Boc (28.3, 80.1), 14.1', '13C').peaks.map((p) => p.shift)).toEqual([170, 28.3, 80.1, 14.1]);
   });
+  it('labels with a number, a point or an O or S before them are read', () => {
+    read(`${C}170.0, Rotamer 1 (80.1, 79.5), Rotamer 2 (28.3), 14.1.`, [170, 80.1, 79.5, 28.3, 14.1]);
+    for (const item of ['arom. C (140.2, 128.4)', 'arom. (140.2, 128.4)']) read(`${C}170.0, ${item}, 14.1.`, [170, 140.2, 128.4, 14.1]);
+    for (const [item, shift] of [['OSiMe3 (-1.1)', -1.1], ['OSi(CH3)3 (-1.1)', -1.1], ['SC(CH3)3 (28.3)', 28.3], ['SCH(CH3)2 (22.5)', 22.5], ['ON(CH3)2 (45.5)', 45.5], ['NC(CH3)3 (28.3)', 28.3], ['and C(CH3)3 (28.3)', 28.3]] as [string, number][]) read(`${C}170.0, ${item}, 14.1.`, [170, shift, 14.1]);
+    read('13C NMR (101 MHz, CDCl3): C(CH3)3 (28.3), 14.1.', [28.3, 14.1]);
+    read(`${C}170.0, 14.1 and SiMe3 (-1.1) and Boc (28.3, 80.1).`, [170, 14.1, -1.1, 28.3, 80.1]);
+    read(`${C}170.0, CH3 (14.1/13.8), C=O (170.5 and 169.8), 14.1.`, [170, 14.1, 13.8, 170.5, 169.8, 14.1]);
+  });
+  it('a list with decimal commas keeps them under a frequency with a point', () => {
+    read('13C NMR (100.6 MHz, CDCl3): ArC (140,2, 128,4), 60,5, 14,1.', [140.2, 128.4, 60.5, 14.1]);
+  });
+  it('a proton’s shift beside a carbon’s, or alone, is no carbon’s', () => {
+    for (const item of ['OMe (55.3, 3.80)', 'OMe (55.3/3.80)', 'OMe (55.3 and 3.80)', 'OMe (55.3,3.80)', 'and OMe (55.3, 3.80)', 'OMe (55.3, 3.801)']) read(`${C}170.0, ${item}, 14.1.`, [170, 55.3, 14.1]);
+    for (const item of ['OMe (3.80)', 'Cp (4.15)']) expect(both(`${C}170.0, ${item}, 14.1.`).si, item).toEqual({ shifts: [170, 14.1], note: `${item} was not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.` });
+  });
+  it('a remark in one peak’s bracket stops no later group', () => {
+    for (const remark of ['C=O, lit. 170.9', 'C=O, assigned by HMBC', 'NOE']) read(`${C}170.0 (${remark}), Boc (28.3, 80.1), 14.1.`, [170, 28.3, 80.1, 14.1]);
+  });
+  it('a number out of range is named however it is typed', () => {
+    for (const n of ['401.0 ppm', '401.0Cq', '401.0 (C-1)']) read(`${C}170.0, ${n}, 14.1.`, [170, 14.1], '401.0 was left out: outside the range of this nucleus’s shifts.');
+    read(`${C}170.0, 14.1 and 401.0.`, [170, 14.1], '401.0 was left out: outside the range of this nucleus’s shifts.');
+    read(`${C}170.0, 401, 14.1.`, [170, 14.1], '401 was left out: outside the range of this nucleus’s shifts.');
+    expect(both(`${H}7.26 (s, 1H), 25 (s, 1H), 2.10 (s, 3H)`).check.note).toBe('25 was left out: outside the range of this nucleus’s shifts.');
+    for (const nucleus of ['13C', '13C{1H}', '13c', 'Carbon']) expect(readPeaks('δ 170.0, 401.0, C=O (170.5), Boc (28.3, 80.1), 14.1', nucleus), nucleus).toMatchObject({ peaks: [170, 170.5, 28.3, 80.1, 14.1].map((shift) => ({ shift })), note: '401.0 was left out: outside the range of this nucleus’s shifts.' });
+  });
+  it('a word for other data is read by neither reader', () => {
+    for (const item of ['melting point (120.5)', 'vacuum grease (29.7)', 'minor conformer (79.5)', 'isolated yield (85.0)', 'impurity (29.7)', 'purity (98.5)']) read(`${C}170.0, ${item}, 14.1.`, [170, 14.1]);
+  });
   it('a long list of groups is read quickly', () => {
     const t = performance.now();
     for (const item of ['Ar (', 'aryl carbons (140.2, 128.4', 'NH (8.10), ', 'Rotamers (80.1, 79.5), ', 'a (1.1,', 'lit ']) both(C + '170.0, ' + item.repeat(4000));

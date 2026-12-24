@@ -332,7 +332,7 @@ export function dataPart(text: string, /** Gets the shifts with too many digits,
   // (and an italic 𝛿 from a PDF as δ)
   // (and a heading "RMN 13C" as "13C NMR")
   // (and with no literature's shifts after the measured ones, as in Check NMR Data)
-  text = withRoundBrackets(withoutLiteratureShifts(plainReport(plainHeading(plainMinus(plainDelta(text))), /^\s*(?:13\s?C|¹³C)/.test(nucleus)).replace(LITERATURE_SQUARE, ' ')));
+  text = withRoundBrackets(withoutLiteratureShifts(plainReport(plainHeading(plainMinus(plainDelta(text))), isCarbon(plainDigits(nucleus))).replace(LITERATURE_SQUARE, ' ')));
   // (labels right after the header, "13C NMR (101 MHz, CDCl3) C=O (176.0), CH3 (23.2)", with the δ left out)
   if (!text.includes('δ')) text = text.replace(/(NMR\s{0,3}\([^()]{0,40}MHz[^()]{0,40}\)\s{0,3}:?\s{0,3})(?=[A-Z][A-Za-z\d=]{0,8}\s{0,3}\(\s{0,3}\d{1,3}\.\d)/, '$1δ ');
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
@@ -385,7 +385,7 @@ export function dataPart(text: string, /** Gets the shifts with too many digits,
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, 170.5", is no shift, as in Check NMR Data)
   // (and a note on which compound it is, "of 3 (major isomer)", before the first shift, as in Check NMR Data)
   const kept = shortenLongNumbers(withoutOtherData(withoutLaterLiterature(data)), long);
-  return unlabelled(withoutHeadingNote(withoutFrequencies(d >= 0 ? kept : kept.replace(/^\s{0,3}:\s{0,3}/, ''))), d >= 0, ownElement(read));
+  return unlabelled(withoutHeadingNote(withoutFrequencies(d >= 0 ? kept : kept.replace(/^\s{0,3}:\s{0,3}/, ''))), d >= 0, ownElement(read) || (isCarbon(plainDigits(nucleus)) ? 'C' : /^\s*(?:1\s?H(?![a-z])|proton)/i.test(plainDigits(nucleus)) ? 'H' : ''));
 }
 
 /** A peak list without the data an SI paragraph goes on with after its shifts, "; [α]D 25.3 (c 1.0, CHCl3)", "; HRMS … Found: 123.0443", as
@@ -559,7 +559,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
   // read in one pass)
   const closes = bracketCloses(data);
   // (a number no carbon's shift can be, "1234", is none in a 13C report (on its own: another nucleus's may follow in the text); a carbene's or a metal carbonyl's, up to about 400, is one)
-  const carbon = /^[^δ𝛿]*?(?:\b13\s?C(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR)/u.test(plainHeading(plainDigits(text))) && !/(?:NMR|RMN)[^]{1,4000}(?:NMR|RMN)/.test(text);
+  const carbon = (isCarbon(plainDigits(nucleus)) && !/NMR|RMN/.test(text)) || /^[^δ𝛿]*?(?:\b13\s?C(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR)/u.test(plainHeading(plainDigits(text))) && !/(?:NMR|RMN)[^]{1,4000}(?:NMR|RMN)/.test(text);
   // (whether the shift at a place is a carbon's, by the last heading before it, the report's own nucleus where it has none: the headings
   // later in the list are passed in step with it)
   // (plainDigits: "¹³C NMR" too; it changes no place)
@@ -614,7 +614,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     const numberEnd = m.index + m[0].trimEnd().length;
     const large = carbon && !m[2] ? largeShift(num(m[1]), !m[1].includes('.'), data.slice(lastEnd, m.index), data.slice(numberEnd, numberEnd + 24), out[0]?.shift, out[out.length - 1]?.shift) : 'shift';
     if (large === 'end') break;
-    if (large === 'skip') { lastEnd = numberEnd; continue; }
+    if (large === 'skip') { if (standsAsShift(data, m.index, m.index + m[1].length)) range.push(m[1]); lastEnd = numberEnd; continue; }
     let details = '';
     if (data.startsWith('(', mEnd)) {
       const close = closes(mEnd);
