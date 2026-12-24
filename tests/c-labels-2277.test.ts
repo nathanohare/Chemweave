@@ -12,8 +12,6 @@ import { StructureChecks } from '../src/chem/warnings';
 import { bracketCharge, dimerUnit, sureCharges } from '../src/text/charge-digits';
 import { metalEnds } from '../src/chem/later-joins';
 import { Doc } from '../src/model';
-import { Editor } from '../src/editor/editor';
-import { Renderer } from '../src/render/renderer';
 
 /** A label on its own (`on` 0) or on an atom of element `on`; its element `z`. */
 function labeled(label: string, z: number, on = 0) {
@@ -30,42 +28,6 @@ const read = (label: string, z: number, on = 0) => smiles(labeled(label, z, on).
 const warnings = (doc: Doc) => { const c = new StructureChecks(doc); c.update(); return [...c.atoms.values()].flat(); };
 /** L and X of a platinum with this label on it. */
 const lx = (label: string, z: number) => { const { doc, metal } = labeled(label, z, 78); return countElectrons(doc, metal).map((c) => [c.l, c.x])[0]; };
-
-/** The label an atom of element `z` keeps with `text` typed in its label box, joined to an atom of element `on` when given. */
-function typed(text: string, on = 0): { label: string | null; doc: Doc; metal: number } {
-  window.requestAnimationFrame = () => 0;
-  // (jsdom has no canvas: one that draws nothing and measures every character 5 units wide)
-  const ctx: unknown = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 }) : k === 'getTransform' ? () => new DOMMatrix() : () => ({ addColorStop: () => undefined })), set: () => true });
-  (HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx;
-  const doc = new Doc(), scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
-  host.append(scene, overlay);
-  document.body.append(host);
-  const ed = new Editor(doc, new Renderer(scene, overlay), host);
-  ed.paused = true;
-  let id = 0, metal = 0;
-  doc.edit('Draw', () => { id = doc.addAtom(0, 0, 6).id; if (on) { metal = doc.addAtom(20, 0, on).id; doc.addBond(id, metal, 1); } });
-  ed.editLabel(id);
-  const box = document.querySelector<HTMLElement>('.label-input')!;
-  box.textContent = text;
-  box.dispatchEvent(new Event('input'));
-  box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  host.remove();
-  return { label: doc.atoms.get(id)!.label, doc, metal };
-}
-
-describe('a label typed with lowered digits as characters', () => {
-  it('is that label with plain digits, on a carbon and on a metal', async () => {
-    for (const [text, plain] of [['CF₃', 'CF3'], ['CO₂⁻', 'CO2⁻'], ['C₆H₅', 'C6H5'], ['CO₂Me', 'CO2Me'], ['C₂H₄', 'C2H4'], ['C₅Me₅', 'C5Me5'], ['S₂CNEt₂', 'S2CNEt2'], ['N₃⁻', 'N3⁻']] as const) {
-      expect(typed(text, 6).label, text).toBe(plain);
-      const got = typed(text, 78), want = typed(plain, 78);
-      expect(await smiles(got.doc), text).toBe(await smiles(want.doc));
-      expect(countElectrons(got.doc, got.metal), text).toEqual(countElectrons(want.doc, want.metal));
-    }
-  });
-  it('but stays as typed where a count would be read as a charge, or for a generic group', () => {
-    expect([typed('F₂⁻').label, typed('R₁', 6).label]).toEqual(['F₂⁻', 'R₁']);
-  });
-});
 
 describe('a ketone and the like written from its O', () => {
   // (acetone, dimethyl sulfoxide, dimethylformamide, benzaldehyde and trimethylphosphine oxide: PubChem CID 180, 679, 6228 and 240, and CAS 676-96-0)

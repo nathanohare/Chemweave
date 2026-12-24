@@ -4173,19 +4173,6 @@ export function isAcylFirst(label: string): boolean {
   }
 }
 
-/**
- * A label typed or pasted with its counts as lowered characters, CF₃, C₂H₄ or N₃⁻, with plain digits, which are drawn lowered
- * and which everything that reads a label knows. Each character keeps its place. Left as it is when it is no chemistry so
- * (a compound's number), when it is a generic group (R₁), and when a lowered count would be read as the charge's (F₂⁻).
- */
-export function plainLabelDigits(label: string): string {
-  if (!/[₀-₉]/.test(label) || label.length > 80) return label;
-  const plain = label.replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080));
-  if (isGenericLabel(plain)) return label;
-  const g = labelGraph(plain, 1) ?? labelGraph(plain, 0);
-  return !g || (g.atoms.length === 1 && /[₀-₉][⁺⁻+\-−]/.test(label)) ? label : plain;
-}
-
 /** Two parts of a label as one, `at` of the first joined to the first atom of the second, whose text starts at `from`. */
 function joinedParts(p: Part, at: number, q: Part, from: number): Part {
   const n = p.g.atoms.length, pos = new Map(p.pos);
