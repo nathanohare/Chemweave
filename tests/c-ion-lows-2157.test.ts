@@ -13,6 +13,7 @@ import { oneBondSmiles } from '../src/chem/expand';
 import { labelGraph } from '../src/chem/labels';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
+import { readScene, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile } from '../src/io/chem-formats';
 import { sureCharges } from '../src/text/charge-digits';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -117,5 +118,38 @@ describe('the charge after a complex with alkyls and aryls', () => {
   it('stays as typed where the groups are on a ligand and the 2 may count a dimer', () => {
     // (dimethyl sulfoxide and triphenylphosphine oxide, two chlorides that can bridge)
     for (const text of ['[PtCl2(S(O)Me2)]2-', '[PtCl2(P(O)Ph3)]2-', '[PtCl2(P(Ph)3)]2-', '[PtCl2(NHMe2)]2-', '[PtCl2Me2PhP]2-', '[PtCl2Me2AsMe]2-']) expect(raised(text), text).toBe('');
+  });
+});
+
+describe('a complex ion with neutral ligands saved to a file', () => {
+  // (no source needed: ammonia, water, acetonitrile and carbon monoxide bonded by their lone pairs, one bond from each to the metal)
+  const IONS = [['[Co(NH3)6]', 3, 6], ['[Fe(H2O)6]', 2, 6], ['[Cu(MeCN)4]', 1, 4], ['[Fe(CO)4]', -2, 4], ['[Ru(bpy)3]', 2, 6]] as const;
+  const typed = (text: string, q: number, beside: boolean) => (beside ? label(text, q) : label(`${text}${Math.abs(q) > 1 ? Math.abs(q) : ''}${q > 0 ? '+' : '-'}`)).doc;
+  /** The coordination bonds of a molfile. */
+  const coordination = (text: string) => (text.match(/^M {2}V30 \d+ 9 \d+ \d+/gm) ?? []).length;
+  it('has them bonded to the metal, with the charge typed in the label or beside it', () => {
+    for (const [text, q, n] of IONS) for (const beside of [true, false]) {
+      const doc = typed(text, q, beside);
+      expect(coordination(writeMolFile(doc).text), `${text} ${beside}`).toBe(n);
+      expect((writeCdxml(doc).match(/Order="dative"/g) ?? []).length, `${text} ${beside}`).toBe(n);
+      // (CML has a single bond for each)
+      const metal = readScene('cml', writeCmlFile(doc).text)!.mols[0];
+      expect(metal.bonds.filter((b) => b.a === 0 || b.b === 0).length, `${text} ${beside}`).toBe(n);
+    }
+  });
+  it('is the label again when the file is opened', () => {
+    for (const [text, q] of IONS) for (const beside of [true, false]) {
+      const doc = typed(text, q, beside), want = [...doc.atoms.values()].map((a) => [a.label, a.charge || 0]);
+      for (const [format, write] of [['mol', writeMolFile], ['mrv', writeMrvFile], ['ket', writeKetFile]] as const) {
+        const back = readScene(format, write(doc).text)!;
+        expect(back.mols.flatMap((m) => m.atoms).map((a) => [a.sym, a.charge ?? 0]), `${format} ${text} ${beside}`).toEqual(want);
+      }
+    }
+  });
+  it('is the label too in a file from before the bonds were written', () => {
+    const file = writeMolFile(label('[Co(NH3)6]', 3).doc).text;
+    const old = file.replace(/^M {2}V30 \d+ 9 .*\n/gm, '').replace(/^M {2}V30 (?:BEGIN|END) BOND\n/gm, '').replace(/COUNTS 7 6/, 'COUNTS 7 0');
+    expect(coordination(old)).toBe(0);
+    expect(readScene('mol', old)!.mols.flatMap((m) => m.atoms).map((a) => [a.sym, a.charge ?? 0])).toEqual([['[Co(NH3)6]', 3]]);
   });
 });

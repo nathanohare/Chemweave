@@ -972,6 +972,12 @@ export function stepMembers(doc: Doc, roles: StepRoles, items: Item[], m: Measur
  */
 export const loneIon = (label: string, charge: number): MiniGraph | null => loneIonSpecies(label, charge)?.graph ?? null;
 
+/** loneIon's ion as a file has it: a complex's neutral ligands, the NH3 of [Co(NH3)6] with a 3+, joined to its metal by coordination bonds. */
+export function loneIonAsFiled(label: string, charge: number): MiniGraph | null {
+  const ion = loneIonSpecies(label, charge);
+  return ion && (ion.drawn && !ion.drawn.atoms.some((x) => x.dummy) ? ion.drawn : ion.graph);
+}
+
 /** The ion loneIon reads, with a complex's `drawn` atoms and bonds too, its neutral ligands joined to the metal. */
 function loneIonSpecies(label: string, charge: number): Pick<Species, 'graph' | 'drawn'> | null {
   // (an en dash for the sign, SO42– or SO4––)
