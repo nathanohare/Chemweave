@@ -7,6 +7,9 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { inPlaceSmiles } from '../src/chem/expand';
 import { toMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
+import { formulaFromJson } from '../src/chem/formula';
+import { labelTip } from '../src/chem/label-tip';
+import { splitCharge } from '../src/chem/species';
 import { Doc } from '../src/model';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -138,5 +141,25 @@ describe('a metal with a halide or other group written before it and ligands aft
   it('one that reads from its first atom is joined by it still', () => {
     // no source needed: ethyl- and methoxypalladium chloride and butylzinc chloride, written out
     for (const [label, smiles] of [['CH2Pd(PPh3)2Cl', 'CC[Pd]Cl' + L + L], ['OPd(PPh3)2Cl', 'CO[Pd]Cl' + L + L], ['ClZn(CH2)3', 'CCCC[Zn]Cl']] as const) expect(saved(drawn(label, 1)), label).toBe(canonical(smiles));
+  });
+});
+
+describe('a metal ion typed with its ligands first', () => {
+  it.each([
+    // Formulas by hand from the names; the ions are in Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed.: tris(2,2'-bipyridine)ruthenium(2+) (ch. 25),
+    // tetraamminecopper(2+) (ch. 28), hexaaquairon(3+) and tetracarbonylferrate(2−) (ch. 25); the first two are bis(triphenylphosphine)- and bis(acetonitrile)palladium(2+)
+    ['(PPh3)2Pd2+', 'C36H30P2Pd 2+'], ['(MeCN)2Pd2+', 'C4H6N2Pd 2+'], ['(bpy)3Ru2+', 'C30H24N6Ru 2+'], ['(NH3)4Cu2+', 'CuH12N4 2+'], ['(H2O)6Fe3+', 'FeH12O6 3+'], ['Cp2Zr2+', 'C10H10Zr 2+'],
+  ])('%s is one metal with its charge', (label, formula) => {
+    const doc = drawn(label, 0).doc, id = [...doc.atoms.keys()][0];
+    expect(labelTip(label, [0])?.formula).toBe(formula);
+    const m = RDKit.get_mol(toMolfile(doc, [id]).molblock);
+    try { expect(formulaFromJson(m.get_json()).charge).toBe(Number(formula.slice(-2, -1))); } finally { m.delete(); }
+  });
+  it('a metal with a count of its own, or in a cluster, keeps it', () => {
+    // no source needed: atoms counted in the label
+    expect(labelTip('Pd2(PPh3)2+', [0])?.formula).toMatch(/Pd2\+$/);
+    expect(labelTip('(PPh3)2Pd2Cl2', [0])?.formula).toContain('Pd2');
+    expect(labelTip('(CO)9Co3+', [0])?.formula).toContain('Co3');
+    expect(splitCharge('(PPh3)2Pd₂⁺')).toEqual({ body: '(PPh3)2Pd2', charge: 1 });
   });
 });

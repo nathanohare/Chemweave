@@ -270,8 +270,11 @@ export function metalFormula(label: string): string {
     const phosphite = /^\((.+)O\)3P$/.exec(lead[1]);
     const ligand = (phosphite ? `P(O${phosphite[1]})3` : lead[1].endsWith('3P') ? `P${lead[1].slice(0, -2)}3` : lead[1]).replace('-', '');
     // (the ligands straight after the metal, Pd(PPh3)2Cl2: put after the rest, (PPh3)2NiPr2 would read as an amine)
-    // (a count or charge written on the metal stays on it, (PPh3)2Pd2+ as Pd2(PPh3)2+, not run into
-    // the ligands' count as Pd(PPh3)22+)
+    // (a count written on the metal stays on it, (PPh3)2Pd2Cl2 as Pd2(PPh3)2Cl2, not run into the ligands' count)
+    // (the digit before the sign is the metal's charge, (PPh3)2Pd2+, after a count of its own if it has one, (PPh3)2Pd22+: its
+    // signs written out, as chargeDigitAt reads it)
+    const ion = /^(\d?)([2-4])([+\-−])$/.exec(lead[4]);
+    if (ion && (ion[1] || Number(lead[2] || 1) <= 6)) return `${lead[3]}${ion[1]}${metalLigand(`(${ligand})`)}${lead[2]}${ion[3].repeat(Number(ion[2]))}`;
     const own = /^\d*/.exec(lead[4])![0];
     return `${lead[3]}${own}${metalLigand(`(${ligand})`)}${lead[2]}${lead[4].slice(own.length)}`;
   }
