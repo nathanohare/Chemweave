@@ -438,3 +438,73 @@ describe('the mark of a loose structure', () => {
     expect(doc.atoms.get(ids[0])!.loose).toBeUndefined();
   });
 });
+
+describe('two tables lying over one structure', () => {
+  for (const holder of [0, 1, null]) {
+    it(`a save keeps it where it is (${holder === null ? 'neither holds it' : `table ${holder + 1} holds it`})`, () => {
+      const page = setup(), { doc } = page;
+      const at = { x: 670, y: 175 }, early = holder === null ? addEthane(doc, at) : [];
+      const ts = [addTable(page, { x: 130, y: 150 }), addTable(page, { x: 700, y: 700 })];
+      const ids = holder === null ? early : addEthane(doc, cellAt(page, ts[holder], 1, 1));
+      // the other one (or the second) is moved over it, a little off its cell's middle
+      const mover = ts[holder === 1 ? 0 : 1], c = cellAt(page, mover, 1, 1), to = mid(doc, ids);
+      pick(page, [], [mover]);
+      nudge(page, to.x - c.x + 5, to.y - c.y + 3);
+      const was = places(doc, ids);
+      for (const id of ts) { const s = doc.shapes.get(id)!, m = mid(doc, ids); expect(m.x > s.x1 && m.x < s.x2 && m.y > s.y1 && m.y < s.y2).toBe(true); }
+      let back = doc;
+      for (let i = 0; i < 2; i++) back = readCdxml(writeCdxml(back)).doc;
+      const now = [...back.atoms.values()].map((a) => [a.x, a.y]);
+      expect(now).toHaveLength(2);
+      now.forEach((p, i) => p.forEach((v, j) => expect(Math.abs(v - was[i][j])).toBeLessThan(0.1)));
+      const lay = (t: Parameters<Page['r']['tableLayout']>[0]) => page.r.tableLayout(t);
+      expect([...back.shapes.values()].filter((s) => s.kind === 'table').map((s) => tableContents(back, s, lay).length)).toEqual(ts.map((_, i) => (i === holder ? 2 : 0)));
+    });
+  }
+});
+
+describe('a loose structure joined to another', () => {
+  /** Ethane under a table's middle cell, not held by it. */
+  function under(page: Page) {
+    const { doc } = page, tid = addTable(page, { x: 100, y: 300 });
+    const ids = addEthane(doc, by(cellAt(page, tid, 1, 1), 2, -147));
+    pick(page, [], [tid]);
+    nudge(page, 0, -150);
+    expect(doc.atoms.get(ids[0])!.loose).toBe('table');
+    return { tid, ids };
+  }
+
+  it('keeps the marks of both when the other is loose too', () => {
+    const page = setup(), { doc } = page;
+    // just below where the table will be, under an item of a diagram
+    const other = addEthane(doc, { x: 500, y: 205 });
+    const frame = doc.edit('Diagram', () => putDiagram(doc, POINTS, newDiagram('honeycomb', 'A\nB\nC'), { x: 900, y: 900 }));
+    const item = [...doc.shapes.values()].find((s) => s.name === 'Item 2')!, m = mid(doc, other);
+    pick(page, [], [frame]);
+    nudge(page, m.x - (item.x1 + item.x2) / 2, m.y - (item.y1 + item.y2) / 2);
+    expect(doc.atoms.get(other[0])!.loose).toBe('diagram');
+    const { tid, ids } = under(page); const all = [...other, ...ids];
+    doc.edit('Bond', () => doc.addBond(ids[1], other[0], 1));
+    expect(all.map((id) => doc.atoms.get(id)!.loose)).toEqual(all.map(() => 'both'));
+    expect(rooms(doc, tid)).toBe(0);
+  });
+
+  it('is held when the other is held', () => {
+    const page = setup(), { doc } = page, { tid, ids } = under(page);
+    const other = addEthane(doc, cellAt(page, tid, 0, 0));
+    doc.edit('Bond', () => doc.addBond(ids[1], other[0], 1));
+    expect(doc.atoms.get(ids[0])!.loose).toBeUndefined();
+    expect(rooms(doc, tid)).toBe(1);
+  });
+
+  it('stays loose when the other lies in the table\'s title, where no cell holds it', () => {
+    const page = setup(), { doc } = page, { tid, ids } = under(page);
+    const s = doc.shapes.get(tid)!, titled = { ...s.table!, title: [{ text: 'Example' }] }, lay = page.r.tableLayout(titled);
+    doc.edit('Title', () => doc.updateShape(tid, { table: titled, x2: s.x1 + lay.width, y2: s.y1 + lay.height }));
+    const now = doc.shapes.get(tid)!, other = addEthane(doc, { x: mid(doc, ids).x, y: now.y1 + lay.ys[0] / 2 });
+    expect(lay.ys[0]).toBeGreaterThan(2);
+    doc.edit('Bond', () => doc.addBond(ids[1], other[0], 1));
+    expect(doc.atoms.get(ids[0])!.loose).toBe('table');
+    expect(rooms(doc, tid)).toBe(0);
+  });
+});

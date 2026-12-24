@@ -128,7 +128,7 @@ import { chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
 import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, signsOf, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
-import { markLoose, settleLoose } from './loose';
+import { markLoose, settleLoose, type Over } from './loose';
 import { cellExtras, overCells, putInCells, refitTableFigures, tableCells, tableContents } from './table-figs';
 import { energyFrameOf, energyLevelAt, energyPlotGeometry, energySpanAt, insertEnergySpeciesAt, plotFromBox, putEnergy, refitEnergy, withEnergyPoint, xFracAtX, type EnergyData } from '../design/energy';
 import { SMART_LAYOUTS, layoutFits, addBranch, addLoop, arrangeSmart, branchSpots, fanSteps, removeBranch, resizeSmart, reverseStep, readSmart, smartIsFree, smartLayoutOf, cleanUpCycle, formatSmart, removeLoop, setLoopMiddle, setStepNames, setStepReagentArrows, type LoopJoin, stepToHolder, stepHolderToText, fillHolder, fillHoldersDrawn, holderFrameOf, holderToSlotText, insertSlot, makeSmart, moveSlot, refitSmart, removeSlot, setSlotRuns, setSlotStructure, setSlotText, setStepRuns, setStepStructure, setStepText, smartFrameOf, smartHoldsStructures, smartMarks, slotToHolder, ungroupSmart, type SmartData, type StepPart, type TextPart } from '../chem/smart-scheme';
@@ -968,7 +968,8 @@ export class Editor {
       // a structure that a table or diagram only lies over isn't in its cells or items
       let marked = tables || diagrams;
       if (!marked) for (const a of this.doc.atoms.values()) if (a.loose) { marked = true; break; }
-      const was = marked ? settleLoose(this.doc, before) : null, none: ReadonlySet<number> = new Set();
+      const over: Over = (s, shapeOf) => (s.kind === 'table' ? overCells(s, (t) => this.r.tableLayout(t)) : overItems(s, shapeOf));
+      const was = marked ? settleLoose(this.doc, before, over) : null, none: ReadonlySet<number> = new Set();
       // structures in table cells: room kept for them, and centred there
       const inCells = !tables ? none : refitTableFigures(this.doc, before, this.measure(), (t) => this.r.tableLayout(t));
       if (tied) refitAttached(this.doc, before, this.measure());
@@ -979,7 +980,7 @@ export class Editor {
       if (diagrams) refitDiagrams(this.doc, before, this.measure());
       // then the structures its items hold: space kept for each (growing the diagram if needed), each centered in it
       const inItems = !diagrams ? none : refitDiagramStructures(this.doc, before, this.measure());
-      if (was) markLoose(this.doc, was, { table: inCells, diagram: inItems }, (s, shapeOf) => (s.kind === 'table' ? overCells(s, (t) => this.r.tableLayout(t)) : overItems(s, shapeOf)));
+      if (was) markLoose(this.doc, was, { table: inCells, diagram: inItems }, over);
       // a Smart Scheme's species moved by hand: its arrows and their conditions follow
       if (smart) { fillHoldersDrawn(this.doc, before, this.measure()); refitSmart(this.doc, before, this.measure(), this.structuresLocked); }
       // (with the labels measured however many atoms are selected, or a frame just put round them would be cut back)

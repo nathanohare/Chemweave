@@ -19,16 +19,17 @@ const inBox = (s: Shape, p: Vec): boolean => p.x >= Math.min(s.x1, s.x2) && p.x 
 
 type Kind = 'table' | 'diagram';
 const kindOf = (s: Shape): Kind => (s.kind === 'table' ? 'table' : 'diagram');
+const hasKind = (l: Atom['loose'], k: Kind): boolean => l === k || l === 'both';
 /** The mark with this kind of holder added or taken away. */
 function withKind(l: Atom['loose'], k: Kind, on: boolean): Atom['loose'] {
-  const has = (x: Kind) => (x === k ? on : l === x || l === 'both');
+  const has = (x: Kind) => (x === k ? on : hasKind(l, x));
   return has('table') && has('diagram') ? 'both' : has('table') ? 'table' : has('diagram') ? 'diagram' : undefined;
 }
 const setLoose = (doc: Doc, atoms: Atom[], loose: Atom['loose']): void => { for (const a of atoms) if (a.loose !== loose) doc.updateAtom(a.id, { loose }); };
 
 /** Is this structure one that tables (or diagrams) only lie over? */
 export function isLoose(doc: Doc, f: Iterable<number>, kind: Kind): boolean {
-  for (const id of f) { const l = doc.atoms.get(id)?.loose; if (l === kind || l === 'both') return true; }
+  for (const id of f) { if (hasKind(doc.atoms.get(id)?.loose, kind)) return true; }
   return false;
 }
 
@@ -45,6 +46,9 @@ function shifted(atoms: Atom[], before: Before): Vec | null {
   return d && Math.hypot(d.x, d.y) > 1e-3 ? d : null;
 }
 
+/** Whether a point is in a cell or item of `s`, with the drawing's other shapes as `shapeOf` gives them. */
+export type Over = (s: Shape, shapeOf: (id: number) => Shape | null | undefined) => (p: Vec) => boolean;
+
 /** How things were before a change: the tables, and the diagrams with their shapes (null: made by it), and the atoms it made or moved. */
 export interface HeldBefore { shapes: ReadonlyMap<number, Shape | null>; moved: ReadonlySet<number> }
 
@@ -53,7 +57,8 @@ export interface HeldBefore { shapes: ReadonlyMap<number, Shape | null>; moved: 
  * brought up to date (one it uncovers is still not the table's while the table is fitted: see markLoose). Gives how
  * things were, for markLoose. Call inside the edit.
  */
-export function settleLoose(doc: Doc, before: Before): HeldBefore {
+export function settleLoose(doc: Doc, before: Before, over: Over): HeldBefore {
+  const now = (id: number) => doc.shapes.get(id);
   const holders = [...doc.shapes.values()].filter(holds), shapes = new Map<number, Shape | null>(), moved = new Set<number>();
   const keep = (id: number) => {
     const s = before.has('s' + id) ? before.get('s' + id) as Shape | null : doc.shapes.get(id);
@@ -74,10 +79,14 @@ export function settleLoose(doc: Doc, before: Before): HeldBefore {
     // (dragged, or put down as a copy, by itself: it goes where it was put)
     const untouched = holders.every((s) => !inBox(s, at) || !before.has('s' + s.id));
     if (untouched && (!!shifted(atoms, before) || atoms.every((x) => before.get('a' + x.id) === null))) { setLoose(doc, atoms, undefined); continue; }
-    // (joined to a structure that a cell or item holds: held with it)
-    const others = atoms.filter((x) => !x.loose && before.get('a' + x.id) !== null), by = others.length ? middle(others) : null;
-    let loose = a.loose as Atom['loose'];
-    if (by) for (const s of holders) if (inBox(s, by)) loose = withKind(loose, kindOf(s), false);
+    // (joined to a structure that a cell or item holds: held with it; two loose ones joined: the marks of both)
+    let loose: Atom['loose'];
+    for (const k of ['table', 'diagram'] as const) {
+      const others = atoms.filter((x) => !hasKind(x.loose, k) && before.get('a' + x.id) !== null);
+      if (others.length === atoms.length) continue;
+      const by = others.length ? middle(others) : null;
+      if (!by || !holders.some((s) => kindOf(s) === k && inBox(s, by) && over(s, now)(by))) loose = withKind(loose, k, true);
+    }
     setLoose(doc, atoms, loose);
   }
   return { shapes, moved };
@@ -86,10 +95,9 @@ export function settleLoose(doc: Doc, before: Before): HeldBefore {
 /**
  * After the tables and diagrams are fitted to a change: the structures that stayed put and that one of them changed (or
  * made) now lies over, where none of its kind did before, are marked, but not those fitted into them (`held`). Those
- * nothing lies over any more lose the mark. `over` says whether a point is in a cell or item of `s`, with the drawing's
- * other shapes as `shapeOf` gives them. Call inside the edit.
+ * nothing lies over any more lose the mark. Call inside the edit.
  */
-export function markLoose(doc: Doc, was: HeldBefore, held: Record<Kind, ReadonlySet<number>>, over: (s: Shape, shapeOf: (id: number) => Shape | null | undefined) => (p: Vec) => boolean): void {
+export function markLoose(doc: Doc, was: HeldBefore, held: Record<Kind, ReadonlySet<number>>, over: Over): void {
   const holders = [...doc.shapes.values()].filter(holds), seen = new Set<number>();
   for (const a of [...doc.atoms.values()]) {
     if (!a.loose || seen.has(a.id)) continue;
