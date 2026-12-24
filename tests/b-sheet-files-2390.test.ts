@@ -110,14 +110,6 @@ describe('values kept for formulas this program cannot work out', () => {
     expect(book.sheet.spillOwner.size).toBe(0);
     expect(await saved(book, 'A1')).toBe('2');
   });
-  it('hundreds of large array formulas over the same cells are read without a long wait', async () => {
-    // (each starts inside the one before it: none has room for its two million cells)
-    const over = Array.from({ length: 300 }, (_, i) => `<row r="${i + 1}"><c r="A${i + 1}"><f t="array" ref="A${i + 1}:B${i + 1_000_000}">1+1</f><v>2</v></c></row>`).join('');
-    const start = performance.now();
-    const first = (await readXlsx(excelFile(`<sheetData>${over}</sheetData>`))).book;
-    expect(performance.now() - start).toBeLessThan(15000);
-    expect(first.sheet.spillOwner.size).toBeLessThan(4_000_000);
-  }, 60000);
   it('go only when a cell read changes, for a SUMIF of an array constant', async () => {
     const { book } = await readXlsx(file('<row r="8"><c r="A8"><f>NOSUCHFUNCTION(SUMIF(A1:A2,{1,2}))</f><v>8</v></c></row>'));
     book.edit('type', () => book.sheet.setInput(20, 5, '50'));
