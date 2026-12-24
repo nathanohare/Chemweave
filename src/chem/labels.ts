@@ -2524,9 +2524,9 @@ function inPieces(g: MiniGraph): boolean {
   return reached.size < g.atoms.length;
 }
 
-/** Whether a label with a carbon, phosphorus or sulfur in it was read with a bond between two oxygens or two sulfurs that its text writes with one count, the O2 of NaO2SMe. */
+/** Whether a label with a carbon or phosphorus in it, or a sulfur after its oxygens, was read with a bond between two oxygens or two sulfurs that its text writes with one count, the O2 of NaO2SMe. */
 function chainedPair(g: MiniGraph, text: string): boolean {
-  return /^[(\[]?(?:O|S)[2-4]\)?[A-Z(]/.test(text) && g.bonds.some((b) => (g.atoms[b.a].z === 8 || g.atoms[b.a].z === 16) && g.atoms[b.a].z === g.atoms[b.b].z) && g.atoms.some((a) => a.z === 6 || a.z === 15);
+  return /^[(\[]?(?:O|S)[2-4]\)?[A-Z(]/.test(text) && g.bonds.some((b) => (g.atoms[b.a].z === 8 || g.atoms[b.a].z === 16) && g.atoms[b.a].z === g.atoms[b.b].z) && g.atoms.some((a) => a.z === 6 || a.z === 15 || (a.z === 16 && /^[(\[]?O/.test(text)));
 }
 
 /** An alkali metal's ion and the anion written with it (NaBH4, KOtBu, PhSO2Na, KReO4), not bonded; null where the anion isn't read. */
@@ -3517,6 +3517,7 @@ const itemText = (it: Item): string => isBond(it) ? (it.bond === 2 ? '=' : '#') 
  * read as an ester's O, –O–C(=O)Me.
  */
 function reversedItems(items: Item[], ext: number): Item[] | 'unread' | null {
+  const filled = (its: Item[]) => { const b = new LabelBuilder(ext); b.seq(its); return !!b.finish() && b.whole() && !b.overValent().length && !b.fillsAny(); };
   // (a bond written in it: read as written, but for an acyloxy end with a bond in what is before
   // its C, CH2=CHCO2 or HC≡CCO2, an acrylate or a propiolate, joined by its O as MeCO2 is; one that
   // can't be read so is read as written)
@@ -3528,7 +3529,10 @@ function reversedItems(items: Item[], ext: number): Item[] | 'unread' | null {
   if (sulfate) return sulfate;
   // (a phosphinate, H2PO2 or Ph2PO2 on a carbon or a metal: joined by one of its oxygens)
   const phosphinate = ext === 1 && items.length > 2 && plainItem(items[items.length - 2], 'P', 1) && plainItem(items[items.length - 1], 'O', 2) ? oxyanion(items) : null;
-  if (phosphinate) return phosphinate;
+  if (phosphinate && filled(phosphinate)) return phosphinate;
+  // (one group on the P, MeOPO2 or PhPO3, leaves a bond of it to make: not read, so it is flagged)
+  const [y, z] = items.slice(-2);
+  if (ext === 1 && items.length > 2 && plainItem(y, 'P', 1) && (phosphinate || plainItem(z, 'O', 2) || plainItem(z, 'O', 3)) && (carbonNick(items[0]) || isHydroxide(items[1], items[0]))) return 'unread';
   const hFirst = hydrogensFirst(items, ext);
   if (hFirst) return hFirst;
   // (a whole aldehyde, PhCHO or MeCHO, has no bond for a structure: read as written, so it is flagged, not backwards as an ether)
@@ -4507,11 +4511,24 @@ function sameAround(a: MiniGraph, b: MiniGraph): boolean {
   return a.atoms.length === b.atoms.length && around(a) === around(b);
 }
 
+/** EtO(Ph)PO2 and MeNH(Ph)P=O, a group written without its brackets before others in them on a P, as (EtO)(Ph)PO2: not a chain through the P. Any other items as they are. */
+function etherFirst(items: Item[]): Item[] {
+  const n = items.findIndex((it) => !isBond(it) && 'group' in it), p = items.findIndex((it) => plainItem(it, 'P', 1));
+  if (n < 2 || p <= n || items.slice(0, n).some(isBond) || !items.slice(n, p).every((it) => 'group' in it)) return items;
+  // (a CH2 or CH3 full with what is before it, MeOCH2(Ph)PO2 and CH3(Ph)PO2, is on the P too)
+  const h = items[n - 1], full = 'tok' in h && isH(h) && plainItem(items[n - 2], 'C', 1) && h.tok.count === (n > 2 ? 2 : 3);
+  if (full) return [{ group: items.slice(0, n), count: 1, charge: '' }, ...items.slice(n)];
+  const last = isH(items[n - 1]) && plainItem(items[n - 2], 'N', 1) && n > 2 ? items[n - 2] : items[n - 1];
+  if (!['O', 'S', 'N'].some((x) => plainItem(last, x, 1)) || (plainItem(last, 'N', 1) && last === items[n - 1])) return items;
+  return [{ group: items.slice(0, n), count: 1, charge: '' }, ...items.slice(n)];
+}
+
 /**
  * A label's items with each group in brackets that ends in the atom it is joined by after more than one group on it, (Me3Si)2N, (Me2N)3P or
  * (Me3SiO)2CH, written from that atom: (SiMe3)2N. Read as it stands it would be a chain, CMe2–Me–Si. Others are left as they are.
  */
-function joinedByLast(items: Item[] | null): Item[] | null {
+function joinedByLast(written: Item[] | null): Item[] | null {
+  const items = written && etherFirst(written);
   return items && items.map((it, i) => {
     const next = items[i + 1];
     // (one that starts the label with nothing after it to hang from, (Me3Si)2 or (Me2N)Ph, is a chain as it was)

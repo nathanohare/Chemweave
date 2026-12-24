@@ -362,6 +362,20 @@ describe('long chains and labels', () => {
 });
 
 describe('acids, salts and whole molecules read from another end', () => {
+  // no source needed: each is what its text spells, a phosphinate or phosphonate joined by one of its oxygens, or a phosphoryl by its P
+  it.each([
+    ['EtO(Ph)PO2', 'COP(=O)(OCC)c1ccccc1', '[Pd]OP(=O)(OCC)c1ccccc1'], ['MeNH(Ph)PO2', 'COP(=O)(NC)c1ccccc1', '[Pd]OP(=O)(NC)c1ccccc1'],
+    ['CH3CH2O(Ph)PO2', 'COP(=O)(OCC)c1ccccc1', '[Pd]OP(=O)(OCC)c1ccccc1'], ['MeOCH2(Ph)PO2', 'COP(=O)(COC)c1ccccc1', '[Pd]OP(=O)(COC)c1ccccc1'],
+    ['EtO(Ph)P(O)', 'CP(=O)(OCC)c1ccccc1', '[Pd]P(=O)(OCC)c1ccccc1'], ['Ph(EtO)PO2', 'COP(=O)(OCC)c1ccccc1', '[Pd]OP(=O)(OCC)c1ccccc1'],
+  ])('%s keeps each group on its phosphorus, on a carbon and on a metal', (text, carbon, metal) => {
+    expect(saved(label(text, 6))).toBe(canonical(carbon));
+    expect(saved(label(text, 46))).toBe(canonical(metal));
+    expect(warned(label(text, 6))).toBe('');
+  });
+  it('MeOPO2, PhPO3 and NaO3SNH2, which leave an atom short of a bond or join its oxygens, are flagged', () => {
+    for (const text of ['MeOPO2', 'EtOPO3', 'PhPO3', 'PhPO2', 'HOPO2']) expect(warned(label(text, 6)), text).not.toBe('');
+    for (const text of ['NaO3SNH2', 'NaO3S(OH)', 'NaO3SF']) expect(warned(label(text)), text).not.toBe('');
+  });
   // PubChem: disodium hydrogen phosphite, sodium dihydrogen phosphite, sodium bisulfite, 1,4-diisocyanobut-2-yne
   it.each([
     ['Na2HPO3', '[Na+].[Na+].[O-][PH](=O)[O-]'], ['SO3HNa', '[Na+].OS(=O)[O-]'], ['PO3H2Na', '[Na+].[O-][PH](=O)O'], ['NaH2PO3', '[Na+].[O-][PH](=O)O'], ['NaPO3H2', '[Na+].[O-][PH](=O)O'], ['PO3H2−', '[O-][PH](=O)O'],
