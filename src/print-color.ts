@@ -70,7 +70,9 @@ const OUTLINED = new Set(['path', 'rect', 'circle', 'ellipse', 'polygon', 'polyl
 /** Whether a tag is an SVG shape with an outline (or a line) in a light color or white. */
 function lightOutline(name: string, attrs: string): boolean {
   if (!OUTLINED.has(name.toLowerCase())) return false;
-  const c = parseColor(/\sstroke\s*=\s*["']([^"']*)["']/.exec(attrs)?.[1] ?? '');
+  // (a style attribute's is over the shape's own)
+  const css = [...(/\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attrs)?.slice(1).find(Boolean) ?? '').matchAll(/(?:^|;)\s*stroke\s*:\s*([^;]*)/gi)].pop()?.[1];
+  const c = parseColor((css ?? /\sstroke\s*=\s*["']([^"']*)["']/.exec(attrs)?.[1] ?? '').replace(/!important\s*$/i, '').trim());
   return !!c && luma(c) >= 0.5;
 }
 
@@ -105,7 +107,7 @@ const TEXT_TAGS = new Set(['text', 'tspan', 'textpath']);
  * (the words of a page) is never touched.
  */
 export function recolorMarkup(html: string, mode: ColorMode): string {
-  if (mode !== 'bw' && html.includes(' data-')) html = html.replace(/<path\b[^>]*>/g, (tag) => tag.replace(/ data-(?:ink|band|edge)="1"/g, ''));
+  if (mode !== 'bw' && html.includes(' data-')) html = html.replace(/<path\b[^>]*>/g, (tag) => (/ data-edge="[^"1]/.test(tag) ? '' : tag.replace(/ data-(?:ink|band|edge)="1"/g, '')));
   if (mode === 'color') return html;
   return html.replace(/<style\b[^>]*>[\s\S]*?<\/style>|<([a-zA-Z][\w:-]*)(\s[^>]*)?>/g, (tag: string, name: string | undefined, attrs: string | undefined) => {
     if (!name) {
@@ -130,7 +132,9 @@ export function recolorMarkup(html: string, mode: ColorMode): string {
       return `${sp}${an}${eq}${quote}${recolorValue(v, mode, p)}${quote}`;
     });
     const line = mode === 'bw' && !ink && lightOutline(name, attrs);
-    const edge = / data-edge="1"/.test(attrs) && isPale(/\sfill="([^"]*)"/.exec(attrs)?.[1] ?? '') ? ' stroke="#000000" stroke-width="0.75"' : '';
+    // (a gradient's outline says its two colors: render/svg.ts; white at one end is lost on paper too)
+    const shades = / data-edge="([^"]*)"/.exec(attrs)?.[1], pale = shades === '1' ? isPale(/\sfill="([^"]*)"/.exec(attrs)?.[1] ?? '') : !!shades?.split(';').some((v) => luma(parseColor(v) ?? { r: 0, g: 0, b: 0, a: null }) >= 0.5);
+    const edge = pale ? ' stroke="#000000" stroke-width="0.75"' : '';
     return `<${name}${tint ? ' data-tint="1"' : ''}${edge}${line ? ' data-ink="line"' : ''}${out}>`;
   });
 }
