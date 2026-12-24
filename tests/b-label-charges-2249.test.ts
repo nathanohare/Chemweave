@@ -167,3 +167,39 @@ describe('labels read as chains or elements', () => {
     expect(readSpecies('Na+')!.graph.atoms.map((x) => [x.z, x.charge])).toEqual([[11, 1]]);
   });
 });
+
+describe('a listed compound or a charge given twice beside another atom', () => {
+  /** A label joined to a second one. */
+  const beside = (label: string, charge: number, to: string, display?: 'hydrogen' | 'ionic'): { doc: Doc; id: number } => {
+    const doc = new Doc();
+    const id = doc.edit('Draw', () => {
+      const l = doc.addAtom(0, 0, 6, { label, charge }).id;
+      const b = doc.addBond(doc.addAtom(-20, 0, 6, { label: to }).id, l);
+      if (display) b.display = display;
+      return l;
+    });
+    return { doc, id };
+  };
+  it.each(['DIBAL-H', 'mCPBA', 'toluene', 'pyridine'])('%s on a hydrogen or ionic bond has no warning', (label) => {
+    for (const display of ['hydrogen', 'ionic'] as const) {
+      const d = beside(label, 0, 'OMe', display);
+      expect(atomWarnings(d.doc, d.doc.atoms.get(d.id)!), display).toEqual([]);
+    }
+    const word = beside('banana', 0, 'OMe', 'hydrogen');
+    expect(atomWarnings(word.doc, word.doc.atoms.get(word.id)!)).toHaveLength(1);
+  });
+  it.each(['OH', 'NH2', 'CN'])('%s with its charge twice is drawn out from a metal as it is with it once', (label) => {
+    const smi = (l: string, charge: number): string => { const d = beside(l, charge, 'Pt'); return expandSmiles(d.doc, d.id, oneBondSmiles(d.doc, d.doc.atoms.get(d.id)!)!); };
+    expect(smi(`${label}-`, -1)).toBe(smi(`${label}-`, 0));
+    expect(smi(`${label}-`, -1)).not.toContain('*');
+  });
+  it.each(['O2', 'O3', 'S2'])('%s− with a charge of −1 on a metal is saved as with the charge once', (label) => {
+    const file = (l: string): string => { const d = beside(l, -1, 'Pt'); return toMolfile(d.doc, d.doc.atoms.keys()).molblock; };
+    for (const sign of ['-', '–', '−']) expect(file(label + sign), sign).toBe(file(label));
+  });
+  it('Ac+ and NMe4+ on their own show no open bond', () => {
+    // no source needed: acetylium and tetramethylammonium, written out
+    expect(canonical(tip(drawn('Ac+', 0, true)) ?? '')).toBe(canonical('C[C+]=O'));
+    expect(canonical(tip(drawn('NMe4+', 0, true)) ?? '')).toBe(canonical('C[N+](C)(C)C'));
+  });
+});

@@ -5,6 +5,7 @@
 import { radioGroup } from './radio-keys';
 import type { Doc, TextRun } from '../model';
 import type { Rect } from '../geom';
+import { shapeRect } from '../objects';
 import { besideSpot } from './beside';
 import type { Measure } from '../editor/arrange';
 import {
@@ -577,12 +578,7 @@ export class SmartPane {
     if (this.shown === null || this.host || this.pressed) return;
     const s = this.hooks.doc().shapes.get(this.shown);
     if (!s) { this.hide(); return; }
-    const r = this.hooks.screenRect({
-      x1: Math.min(s.x1, s.x2),
-      y1: Math.min(s.y1, s.y2),
-      x2: Math.max(s.x1, s.x2),
-      y2: Math.max(s.y1, s.y2),
-    });
+    const r = this.hooks.screenRect(shapeRect(s));
     const area = this.hooks.area();
     const compact = this.folded || this.el.classList.contains('tucked');
     const w = this.el.offsetWidth || (compact ? 116 : 268);

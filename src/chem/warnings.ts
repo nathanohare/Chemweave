@@ -7,7 +7,7 @@
 
 import { isMetalAtom, isOxideBond, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type AtomWatch, type Bond, type Doc, type Shape } from '../model';
 import { metalCarbonyl, ringAround } from './hapto';
-import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle } from './aromatic';
+import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle, ringDoubles } from './aromatic';
 import { lineLigands } from './hapto-kekule';
 import { onContactsOnly, stereoDisagrees } from './stereo';
 import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
@@ -191,6 +191,13 @@ function laterJoins(doc: Doc, a: Atom, ext: number, donated: boolean): { taken: 
   return { taken, over };
 }
 
+/** Whether this atom of an aromatic ring has only single bonds in it where the ring's double bonds are written out. */
+function singleInRing(doc: Doc, a: Atom): boolean {
+  const ring = (doc.adj.get(a.id) ?? []).filter((bid) => aromaticBondInRing(doc, bid));
+  const doubles = ring.length ? ringDoubles(doc, ring[0]) : null;
+  return !!doubles && !ring.some((bid) => doubles.has(bid));
+}
+
 /** Problems with one atom on its own: too many bonds, an unreadable label, an impossible isotope. */
 export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are drawn on it. */ pairs = 0): string[] {
   // (a charge its label says too is one charge: NH3+ with +1 is read as NH3+ is)
@@ -238,7 +245,11 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
   // A label such as pyrrole's NH supplies the lone pair in an odd aromatic ring with no
   // other donor. Otherwise the count includes a double bond.
   const head = a.label ? atomLabelGraph(a, 1)?.atoms[0] : undefined;
-  const z = !a.label ? a.z : head && !head.dummy && LONE_PAIR_DONORS.has(head.z) && doc.inOddAromaticRing(a.id) ? head.z : 6;
+  // (an NH or NMe in a pyridone's six-membered ring, whose C=O leaves the ring no double bond for it, gives its pair as well; and
+  // an atom that has its double bond drawn, that ring's C=O or a carbon of a ring beside it drawn with double bonds, takes no second one)
+  const settled = orders.includes(1.5) && orders.some((o) => o >= 2) && singleInRing(doc, a);
+  const gives = !!head && !head.dummy && LONE_PAIR_DONORS.has(head.z);
+  const z = settled ? 8 : !a.label ? a.z : gives && (doc.inOddAromaticRing(a.id) || (head.z !== 5 && orders.includes(1.5) && singleInRing(doc, a))) ? head.z : 6;
   // (a charge lets a ring carbon go without a double bond only in an odd-sized carbocyclic ring: cyclopentadienide, not a phenyl anion or a 2-thienyl anion)
   // (and one labeled C, CH, CD or with a group, CMe, as Cp⁻ or fluorenide's C9 may be, with its charge
   // on the atom or typed in the label, CH-: the label names the same carbon)
@@ -254,7 +265,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
     // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
     else if (!a.group && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && loneIon(a.label, a.charge)) { /* nothing to say */ }
     // (one the reading of labels can't take in, written as a text box reads it, molfile.ts: [Fe(CN)6]3−, SO42– with an en dash)
-    else if (!a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0)) && readAsText(a.label, !!doc.adj.get(a.id)?.length)) { /* nothing to say */ }
+    else if (!a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0)) && (readAsText(a.label, !!doc.adj.get(a.id)?.length) || isLoneCompound(a))) { /* nothing to say */ }
     // (nor on an ionic or a dative bond, which takes none of its valence)
     else if (!a.group && chargedDiatomic(a.label, ext, a.charge)) { /* nothing to say */ }
     // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)

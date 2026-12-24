@@ -6,6 +6,7 @@ import { girolamiDensity, ringKinds, DENSITY_SMARTS, type DensityGroups } from '
 import { formulaFromJson, countsFromJson, hillFormula, hasUnknownAtoms } from './formula';
 import { SYMBOLS } from './elements';
 import { leftOutStereo } from './left-out-stereo';
+import { cxForEngine } from './reaction-io';
 import { joback, esolLogS, vapourPressure, fishtine, henryConstant, oneCompound, jobackTb, type JobackResult } from './analysis';
 import { estimatePka, type PkaSite } from './pka';
 import type { MolProps } from '../sheet/properties';
@@ -41,7 +42,7 @@ function sheetSmiles(RDKit: any, mol: any, input: string): string {
 export function molProps(RDKit: any, input: string): MolProps | { error: string } {
   let mol: any = null;
   try {
-    mol = RDKit.get_mol(input);
+    mol = RDKit.get_mol(cxForEngine(input));
   } catch {
     mol = null;
   }

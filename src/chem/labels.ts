@@ -1490,9 +1490,9 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
     const clear = free(rings) ?? (rings.length ? free([]) : null);
     if (clear) return clear;
   }
-  // (a wedge's wide end needs more room: past 0.92 there is no bond left to cut back, and it would cover the sign)
+  // (a wedge's wide end needs more room: past 0.65 only a narrow stub of the wedge is left)
   // (two lines of a double bond with one cut to about a third read as a single bond)
-  if (first.worst <= 0.8 && first.widest <= 0.92 && first.lost <= 0.55) return home;
+  if (first.worst <= 0.8 && first.widest <= 0.65 && first.lost <= 0.55) return home;
   const raised = home.dy, lowered = baseline + size * 0.22;
   const spots = [
     dir !== 'up' && { x: -w / 2, dy: top - 0.05 * size },
