@@ -81,7 +81,11 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
   if (lines.length === 1) {
     // (never a group, CH3CO2, PhCO or HOCH2C#C, whose own bond the line is)
     const g = NICKNAMES[label] ? null : wholeLabel(label, 0);
-    if (!g) return out;
+    if (!g) {
+      const k = !given && !charAt(lines[0]) && !NICKNAMES[label] ? fullFirst(label) : null;
+      if (k) out.set(lines[0].id, { k, gives: false });
+      return out;
+    }
     const bondsOf = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ to: b.a === k ? b.b : b.a, order: b.order }));
     // (an O, N, P or S at its lowest valence has a pair, as has a sulfoxide S; the S of a sulfone or the P of a phosphine oxide has none)
     const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && !g.atoms[k].aromatic && (filled(g, k) === lowestValence(g.atoms[k].z) || (g.atoms[k].z === 16 && filled(g, k) === 4)));
@@ -119,6 +123,18 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
   out.set(lines[pick].id, { k: n, gives: true });
   out.set(lines[1 - pick].id, { k: 0, gives: false });
   return out;
+}
+
+/**
+ * The last atom of a label written with its CH3 first, CH3O, CH3NH, CH3CH2O or CH3CH2, when that is the one atom with a
+ * bond to make: a methoxide written so is bonded by its O, as H3CO is, not by a methyl that has all its bonds.
+ */
+function fullFirst(label: string): number | null {
+  if (!/^CH3(?!\d)/.test(label)) return null;
+  const g = labelGraph(label, 1), n = (g?.atoms.length ?? 0) - 1;
+  if (!g || n < 1 || g.atoms.some((x) => x.dummy || x.charge || x.aromatic) || g.atoms[0].z !== 6 || filled(g, 0) !== 4) return null;
+  const short = g.atoms.flatMap((x, k) => { const low = lowestValence(x.z); return low === undefined || filled(g, k) === low ? [] : [low - filled(g, k)]; });
+  return short.length === 1 && short[0] === 1 && filled(g, n) === (lowestValence(g.atoms[n].z) ?? 0) - 1 ? n : null;
 }
 
 /**

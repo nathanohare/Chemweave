@@ -170,7 +170,7 @@ const donorsSame = new Map<string, boolean>();
  * whether it gives a lone pair and its bonds' kind; `join`, the same for the joining atom (the first).
  * Null when there are more than `most` of them (no match for a name with that many). An aromatic five-ring's
  * N, O or S drawn Kekulé (pyrrole's NH, furan's O) is described as the aromatic spelling is. The first
- * `x` atoms spelled O⁻ or S⁻ on one single bond are described as the OH or SH they come from.
+ * `x` atoms spelled O⁻ or S⁻ on one single bond, or N⁻ on two (nacnac's, a porphyrin's), are described as the OH, SH or NH they come from.
  */
 function donorSites(g: MiniGraph, most: number, x: number): { sites: number[]; kinds: string[]; join: string } | null {
   const sum = new Array<number>(g.atoms.length).fill(0);
@@ -180,10 +180,10 @@ function donorSites(g: MiniGraph, most: number, x: number): { sites: number[]; k
     kind[k] = Math.max(kind[k], b.order >= 3 ? 3 : b.order > 1 ? 2 : 1);
   }
   const near = neighborsOf(g);
-  const anions = new Set(g.atoms.flatMap((p, k) => (p.charge === -1 && (p.z === 8 || p.z === 16) && !p.hCount && sum[k] === 1 ? [k] : [])).slice(0, x));
+  const anions = new Set(g.atoms.flatMap((p, k) => (p.charge === -1 && !p.hCount && (p.z === 7 ? 2 : p.z === 8 || p.z === 16 ? 1 : 0) === sum[k] ? [k] : [])).slice(0, x));
   const describe = (k: number) => {
     const x = anions.has(k) ? { ...g.atoms[k], charge: 0 } : g.atoms[k];
-    const inRing = !x.aromatic && fiveRingPair(g, near, k);
+    const inRing = !x.aromatic && fiveRingPair(g, near, k, x.charge);
     if (x.aromatic || inRing) kind[k] = Math.max(kind[k], 2);
     if (x.dummy || !DONOR_ELEMENTS.has(x.z)) return `${x.dummy ? '*' : x.z}${x.charge || ''}`;
     // (a lone pair to give as drawn, givesLonePair's test for an L donor: no charge, and its bonds
@@ -216,8 +216,8 @@ function neighborsOf(g: MiniGraph): { to: number; order: number }[][] {
  * ring's other four atoms are two pairs, each joined by a double bond in the ring, aromatic, or the
  * shared side of a fused benzene ring whose double bonds are drawn the other way (indole).
  */
-function fiveRingPair(g: MiniGraph, near: { to: number; order: number }[][], k: number): boolean {
-  if (g.atoms[k].charge || near[k].some((b) => b.order !== 1)) return false;
+function fiveRingPair(g: MiniGraph, near: { to: number; order: number }[][], k: number, charge: number): boolean {
+  if (charge || near[k].some((b) => b.order !== 1)) return false;
   const double = (i: number) => near[i].find((b) => b.order === 2)?.to;
   const paired = (i: number, order: number, j: number) => {
     if (order === 2 || (g.atoms[i].aromatic && g.atoms[j].aromatic)) return true;

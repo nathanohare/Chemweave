@@ -2947,6 +2947,7 @@ class LabelBuilder {
     }
     this.halidesCharge();
     this.sharedCharge();
+    this.esterCharge();
     return this.g.atoms.length ? this.g : null;
   }
 
@@ -2966,6 +2967,20 @@ class LabelBuilder {
       a.charge = 0;
       c.charge = -1;
     });
+  }
+
+  /**
+   * The − typed at the end of a carboxylate or sulfonate written from the O that joins, O2CMe−, O2CCF3− or OSO2CF3−, is
+   * that O's, as in OAc− and OTf−: the C, S or F it was read on has all its bonds.
+   */
+  private esterCharge(): void {
+    const at = (j: number) => this.g.bonds.filter((b) => b.a === j || b.b === j), o = this.g.atoms[0], own = at(0);
+    if (o?.z !== 8 || o.dummy || o.charge || o.hCount || this.body.has(0) || own.length !== 1 || own[0].order !== 1) return;
+    const c = own[0].a === 0 ? own[0].b : own[0].a, oxo = at(c).some((b) => b.order === 2 && this.g.atoms[b.a === c ? b.b : b.a].z === 8);
+    const charged = this.g.atoms.flatMap((a, i) => (a.charge ? [i] : [])), i = charged[0], x = this.g.atoms[i];
+    if (!oxo || (this.g.atoms[c].z !== 6 && this.g.atoms[c].z !== 16) || charged.length !== 1 || x.charge !== -1 || x.dummy || this.body.has(i)) return;
+    if (i !== c && !HALIDES.has(x.z) && !(x.z === 6 && this.used(i) > 3)) return;
+    [o.charge, x.charge] = [-1, 0];
   }
 
   /**
@@ -4001,6 +4016,11 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0): LabelRead
   if (r) return r;
   try {
     r = readLabel(label, ext, charge, mass);
+    // (a carboxylate or sulfonate ion on its own, O2CMe−, is the one it is when bonded, not a peroxide with a C⁻)
+    if (ext === 0 && /^O2[CS]/.test(label) && r.g?.atoms[0]?.z === 8 && !r.g.atoms[0].charge) {
+      const ion = readLabel(label, 1, charge, mass);
+      if (ion.g?.atoms[0]?.charge === -1) r = ion;
+    }
   } catch (e) {
     // (a label of thousands of atoms, (CH2)1000000, is not read)
     if (!(e instanceof TooBig)) throw e;
