@@ -5909,6 +5909,9 @@ editor.askChainLength = async (last) => {
 /** Nicknames the person defined (kept in the settings file). */
 let ownNicknames: Record<string, string> = {};
 
+/** Saved templates that couldn't be read, kept in the settings file. */
+let templatesUnread: Settings['templatesUnread'];
+
 /** Put these templates in the My templates palette. */
 function useOwnTemplates(list: Template[]): void {
   setOwnTemplates(list);
@@ -18627,6 +18630,7 @@ function currentSettings(): Settings {
     modeColours,
     nicknames: ownNicknames,
     templates: ownTemplates(),
+    ...(templatesUnread ? { templatesUnread } : {}),
     splitWidth,
     slidePaneWidth: slidePanes.width,
     notesHeight: slidePanes.notesH,
@@ -18948,6 +18952,7 @@ function applySettings(s: Settings): void {
   ownNicknames = s.nicknames;
   addNicknames(ownNicknames);
   useOwnTemplates(s.templates);
+  templatesUnread = s.templatesUnread;
   splitWidth = s.splitWidth;
   slidePanes.width = s.slidePaneWidth;
   slidePanes.notesH = s.notesHeight;

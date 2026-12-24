@@ -113,6 +113,8 @@ export interface Settings {
   nicknames: Record<string, string>;
   /** Drawings saved as templates (Chemistry > Nicknames and Templates > Save as Template), in the "My templates" palette. */
   templates: Template[];
+  /** Templates in the settings file that couldn't be read (a later version's), kept as they are. */
+  templatesUnread?: unknown[];
   /** Split view: the share of the window's width the drawing beside a document, sheet or slides takes (0.2 to 0.8). */
   splitWidth: number;
   /** Slides: how wide the slide list on the left is, and how tall the speaker notes are (drag their edges), in pixels. */
@@ -536,7 +538,10 @@ export function parseSettings(text: string | null | undefined): Settings {
   if (typeof r.reviewName === 'string') s.reviewName = r.reviewName.trim().slice(0, 80);
   s.quickParts = parseQuickParts(r.quickParts);
   s.docDesign = parseDesign(r.docDesign);
-  s.templates = parseOwnTemplates(r.templates);
+  // (those that can't be read are tried again each time, and stay in the file)
+  const unread: unknown[] = [];
+  s.templates = parseOwnTemplates([...(Array.isArray(r.templates) ? r.templates : []), ...(Array.isArray(r.templatesUnread) ? r.templatesUnread : [])], unread);
+  if (unread.length) s.templatesUnread = unread.slice(0, 200);
   if (typeof r.splitWidth === 'number' && isFinite(r.splitWidth)) s.splitWidth = Math.min(0.8, Math.max(0.2, r.splitWidth));
   if (typeof r.slidePaneWidth === 'number' && isFinite(r.slidePaneWidth)) s.slidePaneWidth = Math.round(Math.min(SLIDE_PANE_MAX, Math.max(SLIDE_PANE_MIN, r.slidePaneWidth)));
   if (typeof r.notesHeight === 'number' && isFinite(r.notesHeight)) s.notesHeight = Math.round(Math.min(NOTES_MAX, Math.max(NOTES_MIN, r.notesHeight)));
@@ -659,8 +664,18 @@ export function importSettings(text: string, now: Settings): { settings: Setting
   const kept: AiPrefs = { ...now.ai };
   delete kept.assistantLook;
   merged.ai = fileAi ? { ...kept, ...(fileAi.assistantLook ? { assistantLook: fileAi.assistantLook } : {}) } : now.ai;
-  const cut = palettesCut(r.palettes);
+  const cut = [palettesCut(r.palettes), templatesUnreadText(r.templates)].filter(Boolean).join(' ');
   return { settings: parseSettings(JSON.stringify(merged)), ...(cut ? { cut } : {}) };
+}
+
+/** What to say of the templates in saved settings that can't be read: once, as they are then kept apart (Settings.templatesUnread). Null when all can. */
+export function templatesUnreadText(raw: unknown): string | null {
+  const unread: unknown[] = [];
+  parseOwnTemplates(raw, unread);
+  if (!unread.length) return null;
+  const names = unread.map((t) => (t as { name?: unknown }).name).filter((n): n is string => typeof n === 'string' && !!n.trim()).map((n) => `\u201c${n.trim().slice(0, 60)}\u201d`);
+  const shown = names.slice(0, 3).join(', '), one = unread.length === 1;
+  return `${one ? 'One of your templates' : `${unread.length} of your templates`}${shown ? ` (${shown}${unread.length > 3 ? ', \u2026' : ''})` : ''} couldn\u2019t be read, so ${one ? 'it isn\u2019t' : 'they aren\u2019t'} in My templates. ${one ? 'It stays' : 'They stay'} in the settings file.`;
 }
 
 /** The settings couldn't be read this time: saving would write over them, so it doesn't. */
@@ -745,6 +760,8 @@ async function readSettings(notice: (msg: string) => void, store: SettingsStore)
   }
   if (settingsReadable(text)) {
     void store.writeBackup(text).catch(() => {});
+    const unread = templatesUnreadText((JSON.parse(text) as { templates?: unknown }).templates);
+    if (unread) notice(unread);
     return parseSettings(text);
   }
   let where = '';

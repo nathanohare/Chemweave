@@ -7,7 +7,7 @@
 // the way the still drawing draws them.
 
 import type { Rect, Vec } from '../geom';
-import { perp } from '../geom';
+import { keepSome, perp } from '../geom';
 import { traceHDot } from '../render/atom-marks';
 import { endTip, joinWideEnds, LINE_MITRE_LIMIT, meetBeside, type EndJoin, type WideEnd } from '../render/bond-joins';
 import { chargeCut } from '../render/renderer';
@@ -213,7 +213,7 @@ export function paintFrame(ctx: Ctx, F: FrameData, style: MStyle, t: number, swa
       const e = inkCut(anchor, far, ink, la * bx.margin);
       if (i === 0) t0 = e; else t1 = e;
     });
-    if (t0 + t1 >= 0.95) { t0 = Math.min(t0, 0.45); t1 = Math.min(t1, 0.45); }
+    [t0, t1] = keepSome(t0, t1);
     const d = { x: p1.x - p0.x, y: p1.y - p0.y };
     [p0, p1] = [{ x: p0.x + d.x * t0, y: p0.y + d.y * t0 }, { x: p1.x - d.x * t1, y: p1.y - d.y * t1 }];
     const shown = (k: string | undefined) => k !== undefined && (F.boxes.get(k)?.alpha ?? 0) > (ln.whole ? 0.01 : 0.45);
@@ -236,11 +236,9 @@ export function paintFrame(ctx: Ctx, F: FrameData, style: MStyle, t: number, swa
         if (labelled[1]) { const bx = F.boxes.get(ln.ends[1])!; v = inkCut(b, a, bx.ink, bx.margin); }
         // (as far as it slants: crossed lines on their way to level ones)
         const k = Math.min(1, Math.abs(far - off) / (ln.look?.gap || style.gap));
-        u *= k; v *= k;
-        if (u + v < 0.95) {
-          q0 = { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
-          q1 = { x: b.x + (a.x - b.x) * v, y: b.y + (a.y - b.y) * v };
-        }
+        [u, v] = keepSome(u * k, v * k);
+        q0 = { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
+        q1 = { x: b.x + (a.x - b.x) * v, y: b.y + (a.y - b.y) * v };
       }
       const { nbrs, trim = 1, meet = 0 } = ln.inner;
       const s0 = q0, s1 = q1;
@@ -266,12 +264,10 @@ export function paintFrame(ctx: Ctx, F: FrameData, style: MStyle, t: number, swa
     // a line that would run under a charge starts past it
     const g0 = F.boxes.get(ln.ends[0])?.sign, g1 = F.boxes.get(ln.ends[1])?.sign;
     if (g0 || g1) {
-      const u = g0 ? chargeCut(q0, q1, g0) * g0.alpha : 0, v = g1 ? chargeCut(q1, q0, g1) * g1.alpha : 0;
-      if (u + v < 0.95) {
-        const a = q0, b = q1;
-        q0 = { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
-        q1 = { x: b.x + (a.x - b.x) * v, y: b.y + (a.y - b.y) * v };
-      }
+      const [u, v] = keepSome(g0 ? chargeCut(q0, q1, g0) * g0.alpha : 0, g1 ? chargeCut(q1, q0, g1) * g1.alpha : 0);
+      const a = q0, b = q1;
+      q0 = { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
+      q1 = { x: b.x + (a.x - b.x) * v, y: b.y + (a.y - b.y) * v };
     }
     if (Math.hypot(q1.x - q0.x, q1.y - q0.y) < 1e-6) continue;
     raw.push({ ...ln, p0: q0, p1: q1, trimmed: [p0, p1], labelled, atoms: [at0, at1] });

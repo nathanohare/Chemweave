@@ -12,7 +12,7 @@ import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionO
 import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
 import { chainArc, piLooksOf } from '../chem/hapto';
 import { crossingGapsCached, type FrontLine } from '../chem/crossing';
-import { dist, Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, normAngle, DEG } from '../geom';
+import { dist, Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, normAngle, DEG, keepSome } from '../geom';
 import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
 import { joinWideEnds, lineMitres, endTip, meetBeside, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
@@ -81,6 +81,9 @@ export interface View {
   ox: number;
   oy: number;
 }
+
+/** The gap a bond keeps from the label at one of its ends: the atom's own setting, else the bond's own, else the drawing's. */
+const labelMargin = (info: AtomCache, a: Atom, b: Bond | undefined): number => (a.marginWidth === undefined && b?.marginWidth !== undefined ? b.marginWidth : info.margin);
 
 interface AtomCache {
   layout: LabelLayout | null;
@@ -1474,10 +1477,10 @@ export class Renderer {
     // (the corners of a bold bond's or a wedge's wide end clear the letters too)
     const wide = (a: Atom) => (b ? bondEndHalf(doc.style, b, a.id) : doc.style.lineWidth / 2);
     // (from a letter off the atom it may cross the rest of the label on its way out)
-    let t1 = Math.max(inkCut(ps, qs, ps === p ? ip.ink : ip.allInk, ip.margin, Math.max(ip.margin, wide(p))), chargeCut(ps, qs, ip.charge, wide(p) - doc.style.lineWidth * (p.s ?? 1) / 2));
-    let t2 = Math.max(inkCut(qs, ps, qs === q ? iq.ink : iq.allInk, iq.margin, Math.max(iq.margin, wide(q))), chargeCut(qs, ps, iq.charge, wide(q) - doc.style.lineWidth * (q.s ?? 1) / 2));
-    if (t1 + t2 >= 0.95) { t1 = Math.min(t1, 0.45); t2 = Math.min(t2, 0.45); }
-    const d = sub(qs, ps);
+    const mp = labelMargin(ip, p, b), mq = labelMargin(iq, q, b);
+    const c1 = Math.max(inkCut(ps, qs, ps === p ? ip.ink : ip.allInk, mp, Math.max(mp, wide(p))), chargeCut(ps, qs, ip.charge, wide(p) - doc.style.lineWidth * (p.s ?? 1) / 2));
+    const c2 = Math.max(inkCut(qs, ps, qs === q ? iq.ink : iq.allInk, mq, Math.max(mq, wide(q))), chargeCut(qs, ps, iq.charge, wide(q) - doc.style.lineWidth * (q.s ?? 1) / 2));
+    const [t1, t2] = keepSome(c1, c2), d = sub(qs, ps);
     return [add(ps, mul(d, t1)), sub(qs, mul(d, t2))];
   }
 
@@ -1495,8 +1498,7 @@ export class Renderer {
   private clearCharges(doc: Doc, p: Atom, q: Atom, a: Vec, c: Vec, extra = 0): [Vec, Vec] {
     const cp = this.atomInfo(doc, p).charge, cq = this.atomInfo(doc, q).charge;
     if (!cp && !cq) return [a, c];
-    const t1 = chargeCut(a, c, cp, extra), t2 = chargeCut(c, a, cq, extra);
-    if (t1 + t2 >= 0.95) return [a, c];
+    const [t1, t2] = keepSome(chargeCut(a, c, cp, extra), chargeCut(c, a, cq, extra));
     const d = sub(c, a);
     return [add(a, mul(d, t1)), sub(c, mul(d, t2))];
   }
@@ -2019,9 +2021,8 @@ export class Renderer {
   private cutAtLabels(doc: Doc, p: Atom, q: Atom, a: Vec, c: Vec): [Vec, Vec] {
     const ip = this.atomInfo(doc, p), iq = this.atomInfo(doc, q);
     // (bondEnds has cleared the letters beside the bond's middle; here only what this line itself would touch)
-    const half = doc.style.lineWidth * (doc.bondBetween(p.id, q.id)?.s ?? 1) / 2;
-    const t1 = inkCut(a, c, ip.allInk, ip.margin, half), t2 = inkCut(c, a, iq.allInk, iq.margin, half);
-    if (t1 + t2 >= 0.95) return [a, c];
+    const b = doc.bondBetween(p.id, q.id), half = doc.style.lineWidth * (b?.s ?? 1) / 2;
+    const [t1, t2] = keepSome(inkCut(a, c, ip.allInk, labelMargin(ip, p, b), half), inkCut(c, a, iq.allInk, labelMargin(iq, q, b), half));
     const d = sub(c, a);
     return [add(a, mul(d, t1)), sub(c, mul(d, t2))];
   }

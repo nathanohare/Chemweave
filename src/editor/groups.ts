@@ -28,6 +28,8 @@ export type MemberFilter = (kind: 'atom' | 'caption' | 'arrow' | 'shape', id: nu
 export function groupMembers(doc: Doc, grp: number, ok: MemberFilter = () => true): Selection {
   const sel = empty();
   for (const a of doc.atoms.values()) if (a.grp === grp && ok('atom', a.id)) sel.atoms.add(a.id);
+  // (a structure is grouped whole: atoms of one drawn on in an earlier version, with no group of their own, are in it too)
+  for (const id of sel.atoms) for (const n of doc.neighbors(id)) if (n.grp === undefined && ok('atom', n.id)) sel.atoms.add(n.id);
   for (const b of doc.bonds.values()) if (sel.atoms.has(b.a1) && sel.atoms.has(b.a2)) sel.bonds.add(b.id);
   for (const c of doc.captions.values()) if (c.grp === grp && ok('caption', c.id)) sel.captions.add(c.id);
   for (const r of doc.arrows.values()) if (r.grp === grp && ok('arrow', r.id)) sel.arrows.add(r.id);
@@ -58,8 +60,9 @@ export function withGroups(doc: Doc, sel: Selection, ok: MemberFilter = () => tr
 
 /**
  * A structure is grouped whole: atoms this change joined to a grouped structure (drawn on, a ring or a template put on, a
- * structure outside the group bonded to it) go in its group, so sizing or moving the group takes them along. A piece
- * that is in a group of its own stays in that. Runs inside the edit, before frames refit.
+ * structure outside the group bonded to it) go in its group, so sizing or moving the group takes them along. A bond
+ * drawn between two groups makes them one, the group of the bond's first atom: sizing or moving either alone would
+ * stretch the bond. Runs inside the edit, before frames refit.
  */
 export function keepGroupsWhole(doc: Doc, before: ReadonlyMap<string, unknown>): void {
   for (const [key, was] of before) {
@@ -67,6 +70,15 @@ export function keepGroupsWhole(doc: Doc, before: ReadonlyMap<string, unknown>):
     if (key[0] !== 'b' || was) continue;
     const b = doc.bonds.get(Number(key.slice(1)));
     if (!b) continue;
+    const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
+    if (p?.grp !== undefined && q?.grp !== undefined && p.grp !== q.grp && before.get('a' + p.id) !== null && before.get('a' + q.id) !== null) {
+      const { grp, grpName, grpPath } = p, m = groupMembers(doc, q.grp), to = { grp, grpName, grpPath };
+      for (const id of m.atoms) doc.updateAtom(id, to);
+      for (const id of m.captions) doc.updateCaption(id, to);
+      for (const id of m.arrows) doc.updateArrow(id, to);
+      for (const id of m.shapes) doc.updateShape(id, to);
+      continue;
+    }
     for (const [from, to] of [[b.a1, b.a2], [b.a2, b.a1]]) {
       const a = doc.atoms.get(from), o = doc.atoms.get(to);
       // (a structure pasted or read is as it came: its atoms are new too)

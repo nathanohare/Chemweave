@@ -9,6 +9,7 @@ import type { Rect, Vec } from '../geom';
 import { add, dot, mul, sub } from '../geom';
 import { isHidden } from '../live/visible';
 import { figureHeld } from '../editor/frames';
+import { heldWith } from './bracket-refit';
 import { focalPoint } from './focal';
 import type { Measure } from '../editor/arrange';
 import { atomsShiftedBy, moveItemShape, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, ROLE_LIMITS, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
@@ -395,7 +396,13 @@ function straighten(f: Frame): Frame {
   return { ...f, u, n };
 }
 
-/** Whether a scheme item is locked: in a locked figure (`held`: figureHeld's locked parts), or a locked picture. */
+/** What locked figures hold (figureHeld), with the structures that share a pair of repeat brackets with one: moved without it, a salt's other ion would leave the brackets, or take them along. */
+export function lockedParts(doc: Doc): ReturnType<typeof figureHeld>['locked'] {
+  const locked = figureHeld(doc).locked;
+  return locked.atoms.size ? { ...locked, atoms: heldWith(doc, locked.atoms) } : locked;
+}
+
+/** Whether a scheme item is locked: in a locked figure (`held`: lockedParts), or a locked picture. */
 export const isLockedItem = (doc: Doc, held: ReturnType<typeof figureHeld>['locked'], it: Item): boolean =>
   it.atoms.some((id) => held.atoms.has(id)) || (it.caption !== undefined && held.captions.has(it.caption)) || (it.shape !== undefined && !!doc.shapes.get(it.shape)?.locked);
 
@@ -453,7 +460,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   const all = stepsRead(doc, items);
   // (a step with an arrow, structure or text in a locked figure is left as it is: laying it out as if that moved would plan its
   // other parts for a place it never takes; the other steps are still tidied)
-  const held = figureHeld(doc).locked;
+  const held = lockedParts(doc);
   const touchesLocked = (ref: string): boolean => {
     const it = find(ref);
     return !!it && isLockedItem(doc, held, it);
@@ -744,7 +751,7 @@ export function applySchemePlan(doc: Doc, m: Measure, plan: SchemePlan, label = 
     const items = schemeItems(doc, m);
     const find = itemFinder(items);
     // (a locked figure's structures, text and arrows stay where they are, whatever the plan makes of the rest)
-    const locked = figureHeld(doc).locked;
+    const locked = lockedParts(doc);
     // (a structure's repeat brackets move with it, and so does a box or a pair of brackets drawn round it; outside review of #1285)
     const move = structureMover(doc), round = shapesRound(doc, items), beside = textBeside(doc, items, round);
     for (const [ref, d] of plan.shifts) {
