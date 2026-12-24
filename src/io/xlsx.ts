@@ -730,6 +730,8 @@ export interface ModelCell {
    * row (rowKey), each as a number: where those are on opening tells how Excel moved the formula.
    */
   reads?: number;
+  /** The blocks it reads by whole columns and defined names, as saved (sheet, first row and column, last row and column); only for one that uses a name. */
+  wide?: [string, number, number, number, number][];
   row?: number;
   /** The last row and column of the array it spilled (its other cells were saved as values). */
   spill?: [number, number];
@@ -1925,7 +1927,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   // the columns and rows each part points at, in a hidden name Excel moves when rows and columns are
   // put in or taken out (with the cells other sheets' parts point at: coordinators #771)
   const cross = crossRefs(gridSheets);
-  heldCells(gridSheets);
+  heldCells(gridSheets, book.names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })));
   for (const { ms, name, si } of gridSheets) {
     // (a dashboard's stand-in always has one, which says whose sheet it is when Excel gives the id of a deleted sheet to a new one)
     const grid = gridOf(ms, name, cross.get(name.toLowerCase())) ?? (ms.dashboard ? { cols: [0], rows: [0] } : null);
@@ -3849,7 +3851,6 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= c2; c++) s.setLink(r, c, link);
       }
     });
-    restored.changed += cutAway(parts, raws);
     // defined names (Excel's own, for print areas and filters, are its business)
     const names: DefinedName[] = [];
     for (const d of kids(kid(root, 'definedNames'), 'definedName')) {
@@ -3869,6 +3870,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         ...(isOn(d.getAttribute('hidden')) ? { hidden: true } : {}),
       });
     }
+    restored.changed += cutAway(parts, raws, names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })));
     if (names.length) book.setNames(names);
     if (Array.isArray(model?.queries)) {
       const qs = model.queries.filter((q) => q && typeof q.id === 'number' && typeof q.name === 'string' && q.source && Array.isArray(q.steps));

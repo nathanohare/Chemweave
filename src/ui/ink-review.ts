@@ -6,7 +6,7 @@
 import { aiAsk, aiBase, aiName, isLocalAddress, localOnlyBlock, type AiPrefs } from '../ai/link';
 import { logRequest } from '../ai/assistant';
 import { arrowInk, arrowLine, boxOfPoints, INK_ARROWS, inkMarks, inkPicture, inkQuestion, readInkAnswer, missedItems, replacedInk, type InkItem, type InkLine, type InkMark } from '../ai/ink-read';
-import { drawThings, unsureCharges, type InkThing } from '../ai/ink-draw';
+import { drawThings, drawsSomething, unsureCharges, type InkThing } from '../ai/ink-draw';
 import { checkRead, type Engine } from '../recognise/check';
 import { canvasPngUrl } from '../render/canvas-url';
 import { resultPicture } from './import-review';
@@ -223,9 +223,9 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
   cancel.addEventListener('click', () => void leave());
   go.addEventListener('click', () => {
     if (!rows) { void send(); return; }
-    const chosen = rows.filter((r) => r.tick.checked && r.thing);
+    const ticked = rows.filter((r) => r.tick.checked && r.thing), chosen = ticked.filter((r) => drawsSomething(r.thing!, h.style));
     // (the window stays open with what was read when it can't go in)
-    const why = h.convert(chosen.map((r) => r.thing!), replacedInk(chosen.map((r) => r.item), rows.map((r) => r.item), marks));
+    const why = !chosen.length && ticked.length ? 'Nothing would be drawn for what is checked, so the ink was left as it was.' : h.convert(chosen.map((r) => r.thing!), replacedInk(chosen.map((r) => r.item), rows.map((r) => r.item), marks));
     failed = why ?? '';
     if (why) say(); else d.close();
   });

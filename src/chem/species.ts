@@ -17,7 +17,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, 
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, type MiniAtom, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalOxide } from './metal-oxides';
@@ -512,6 +512,22 @@ export interface ReadOptions {
 }
 
 /**
+ * The one atom that a label with its charge typed in it stands for (Cl⁻, NH4+, Ca²⁺ alone, or NH3+ and O− with `bonds` to the
+ * rest), or null for any other label: more atoms, an abbreviation (Me−, and Ar⁺ or Ts⁻, which are no argon or tennessine), one
+ * with a mass (D+), and what no one atom is (Cl2−, H2+).
+ */
+export function ionOfOne(label: string, bonds: number): MiniAtom | null {
+  const ion = bonds ? null : readSpecies(label, { fragments: true });
+  // (an NH3+ alone is no ion there is, but its label says what it is as well)
+  const at = [ion?.expected === undefined ? ion?.graph : null, labelGraph(label, bonds ? 1 : 0)].find((g) => g?.atoms.length === 1 && g.atoms[0].charge && !g.atoms[0].dummy)?.atoms[0];
+  if (!at || at.iso) return null;
+  const word = /^[A-Za-z]+/.exec(label.trim())?.[0] ?? '';
+  // (Pr³⁺ and Ac³⁺ are the metals')
+  if (NICKNAMES[word] && (Math.abs(at.charge) === 1 || at.z === 6)) return null;
+  return Math.abs(at.charge) > 1 && [1, 9, 17, 35, 53].includes(at.z) ? null : at;
+}
+
+/**
  * What a text box's whole text is, as chemistry, or null when it is ordinary text. One line,
  * one species; BF4 without its charge is still tetrafluoroborate (with `expected` set).
  */
@@ -670,11 +686,18 @@ function arrowCaptions(doc: Doc, m: Measure): Set<number> {
  * together. From 2 to 9 of an ion with its charge written; a molecule's number (2 H2O) is a scheme's, and left as text.
  */
 function countedIon(text: string): Species | null {
+  const read = ionWithCount(text);
+  if (!read) return null;
+  const { n, ion } = read;
+  return { ...ion, charge: n * ion.charge, graph: joined(Array(n).fill(ion.graph)), ...(ion.drawn ? { drawn: joined(Array(n).fill(ion.drawn)) } : {}) };
+}
+
+/** An ion with how many there are of it written first (countedIon): the number and one of the ion, or null. */
+export function ionWithCount(text: string): { n: number; ion: Species } | null {
   const m = /^\s*([2-9])\s*(?=[A-Z([])/.exec(text), ion = m && readSpecies(text.slice(m[0].length));
   // (2B−, 3C+: a compound's number as soon as a boron's or carbon's ion, unless a space sets it apart)
   if (!m || !ion || !ion.written || ion.expected !== undefined || (/^[A-Z]$/.test(ion.body) && !/\s$/.test(m[0]) && !/^[HFIK]$/.test(ion.body))) return null;
-  const n = Number(m[1]);
-  return { ...ion, charge: n * ion.charge, graph: joined(Array(n).fill(ion.graph)), ...(ion.drawn ? { drawn: joined(Array(n).fill(ion.drawn)) } : {}) };
+  return { n: Number(m[1]), ion };
 }
 
 /** How a text box in this drawing is read. */
@@ -803,7 +826,9 @@ export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | nul
   const r = captionReading(doc, c, m);
   if (r.species || r.why !== 'arrow') return r.species;
   const text = chemText(c.runs).trim(), whole = readSpecies(text);
-  if (whole) return whole;
+  // ("2 Cl−": as many of the ion)
+  const known = whole ?? countedIon(text) ?? countedIon(withoutPhase(text));
+  if (known) return known;
   // (a phase and what follows it are left off one reagent alone: "NH3 (l) at reflux, NaBH4" names two, and
   // an amount, "HCl (g) in dioxane (2 equiv)", is one the Stoichiometry Table reads with its reagent)
   const [piece, next] = reagentPieces(text);

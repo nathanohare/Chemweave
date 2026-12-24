@@ -15,6 +15,7 @@ import { hillFormula, mainSpecies, parseMFormulaAndCharge, sameFormula, type Cou
 import { bareId, isIdLabel, type ImportPlan, type ImportedCompound } from './si-import';
 import type { DocObject } from './si-import-read';
 import { pushAll } from '../io/min-max';
+import { placesOf } from '../io/far-places';
 
 type Box = [number, number, number, number];   // left, top, right, bottom (pt, y down)
 
@@ -47,9 +48,9 @@ const kids = (el: Element): Element[] => Array.from(el.children);
 const CONTAINERS = new Set(['CDXML', 'page', 'group']);
 
 function boxOf(el: Element): Box | null {
-  const v = (el.getAttribute('BoundingBox') ?? '').trim().split(/\s+/).filter(Boolean).map(Number);
-  if (v.length === 4 && v.every(Number.isFinite)) return [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])];
-  const pts = kids(el).filter((c) => c.tagName === 'n').map((n) => (n.getAttribute('p') ?? '').trim().split(/\s+/).slice(0, 2).map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
+  const v = placesOf(el.getAttribute('BoundingBox'));
+  if (v.length === 4) return [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])];
+  const pts = kids(el).filter((c) => c.tagName === 'n').map((n) => placesOf(n.getAttribute('p')).slice(0, 2)).filter((p) => p.length === 2);
   if (!pts.length) return null;
   return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
 }
