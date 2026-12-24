@@ -484,13 +484,14 @@ export const sameAsPart = (pkg: PackageReader, path: string, kept: ChartBox, got
   return sameBoxData(kept, got.box, true, cappedLabels(full), full, got.emptied);
 };
 
-/** The references of a chart's error amounts that have their numbers beside them in the file, but none left (cleared in Word or PowerPoint); one with no list at all, as older files have it, is not among them. */
+/** The references of a chart's error amounts that have their numbers beside them in the file, but none left (cleared in Word or PowerPoint: no entry, an empty one, or an error such as #N/A); one with no list at all, as older files have it, is not among them. */
 function emptiedAmounts(doc: Document): Set<string> {
   const out = new Set<string>();
   for (const el of named(doc, C_NS, ['numRef']).numRef) {
     if (el.parentElement?.localName !== 'plus' && el.parentElement?.localName !== 'minus') continue;
     const f = kids(el, 'f')[0]?.textContent, cache = kids(el, 'numCache')[0];
-    if (f && cache && !kids(cache, 'pt').length) out.add(amountsRef(f));
+    const number = (v: string) => !!v.trim() && Number.isFinite(Number(v));
+    if (f && cache && !kids(cache, 'pt').some((p) => number(kids(p, 'v')[0]?.textContent ?? ''))) out.add(amountsRef(f));
   }
   return out;
 }

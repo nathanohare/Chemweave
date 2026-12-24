@@ -36,6 +36,10 @@ describe('a text\'s effects given as a container (a:effectDag, ECMA-376 part 1, 
     expect(kept(`<a:effectDag><a:blend blend="over"><a:cont>${glow}${bad}</a:cont></a:blend></a:effectDag>`)).toBe(`<a:effectDag><a:blend blend="over"><a:cont>${glow}</a:cont></a:blend></a:effectDag>`);
     expect(kept(`<a:effectDag>${glow}<a:outerShdw blurRad="5pt" dist="100"><a:srgbClr val="000000"/></a:outerShdw></a:effectDag>`)).toContain('<a:outerShdw dist="100">');
   });
+  it('lose the effect a damaged container is all of, and a plain list a container it can\'t have', () => {
+    expect(kept(`<a:effectDag><a:blend blend="over"><a:cont bad="1" rad="x">${glow}</a:cont></a:blend>${glow}</a:effectDag>`)).toBe(`<a:effectDag>${glow}</a:effectDag>`);
+    expect(kept(`<a:effectLst><a:cont>${glow}${bad}</a:cont>${glow}</a:effectLst>`)).toBe(`<a:effectLst>${glow}</a:effectLst>`);
+  });
   it('are looked through once, however deep containers go', () => {
     const deep = (n: number) => `<a:effectDag>${'<a:cont>'.repeat(n)}${glow}${bad}${'</a:cont>'.repeat(n)}</a:effectDag>`;
     expect(kept(deep(1500))).toBe(deep(1500).replace(bad, ''));
@@ -88,6 +92,12 @@ describe('error amounts of a chart cleared in PowerPoint', () => {
     expect(boxData(await back(plus))[0].plus?.some(Number.isFinite) ?? false).toBe(false);
     expect(boxData(await back((x) => minus(plus(x))))[0].minus?.some(Number.isFinite) ?? false).toBe(false);
     expect((await back((x) => x)).cells).toEqual(box.cells);
+  });
+  it.each([['empty', '<c:v/>'], ['an error', '<c:v>#N/A</c:v>'], ['blank', '<c:v> </c:v>']])('stay cleared where each entry is %s', async (_n, v) => {
+    const plus = (x: string) => x.replace(/<c:plus>.*?<\/c:plus>/, (all) => all.replace(/<c:v>[^<]*<\/c:v>/g, v));
+    const [s] = boxData(await back(plus));
+    expect(s.plus?.some(Number.isFinite) ?? false).toBe(false);
+    expect(s.minus).toEqual([1, 2, 3]);
   });
 });
 
@@ -147,5 +157,8 @@ describe('what is said of an Office file\'s parts', () => {
     const f = await deck({ comments: [{ id: 1, author: 'Researcher', date: '2026-01-02T03:04:05Z', text: 'Look here', x: 10, y: 10 }] });
     const got = readPptx(zipSync(change(change(f, /^ppt\/(?:commentAuthors|authors)\.xml$/, () => '<broken>'), /^ppt\/(?:modernC|c)omments\//, () => '<broken>')));
     expect(got.warnings).toEqual(['Some comments could not be read and were left out.']);
+    // (nor where the authors are lost but there is no comment)
+    const none = readPptx(zipSync(change(change(f, /^ppt\/(?:commentAuthors|authors)\.xml$/, () => '<broken>'), /^ppt\/(?:modernC|c)omments\//, (x) => x.replace(/(<p\w*:cmLst[^>]*>).*(<\/p\w*:cmLst>)/s, '$1$2'))));
+    expect(none.warnings).toEqual([]);
   });
 });

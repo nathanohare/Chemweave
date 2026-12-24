@@ -2084,26 +2084,24 @@ class Reader {
         for (const [k, v] of readCommentAuthors(list)) this.authors.set(k, v);
       }
     }
-    try {
-      let noAuthors = false;
-      const part = (type: string, authors: string) => {
+    // (each kind on its own: one that can't be read doesn't take the other's comments with it)
+    const read = <T>(type: string, authors: string, comments: (xml: Document) => T[]): T[] => {
+      try {
         const p = this.r.relOfType(path, type);
         if (p && !this.r.has(p)) this.warnings.add(COMMENTS_WARNING);
-        if (!p || !this.r.has(p) || !this.mayReadAgain(p)) return null;
-        const xml = this.r.xml(p);
+        if (!p || !this.r.has(p) || !this.mayReadAgain(p)) return [];
+        const xml = this.r.xml(p), got = xml ? comments(xml) : [];
         // (a list of authors that is lost is said only where there are comments to miss it)
-        noAuthors ||= this.authorsLost.has(authors);
-        return xml;
-      };
-      const legacy = part(COMMENT_REL.comments, COMMENT_REL.authors), modern = part(COMMENT_REL.modernComments, COMMENT_REL.modernAuthors);
-      const out = readLegacyComments(legacy, this.authors), all = [...out, ...readModernComments(modern, this.authors, out.length)];
-      if (noAuthors) this.warnings.add(AUTHORS_WARNING);
-      return all;
-    } catch (e) {
-      if (sideRefusal(e)) throw e;
-      this.warnings.add(COMMENTS_WARNING);
-      return [];
-    }
+        if (got.length && this.authorsLost.has(authors)) this.warnings.add(AUTHORS_WARNING);
+        return got;
+      } catch (e) {
+        if (sideRefusal(e)) throw e;
+        this.warnings.add(COMMENTS_WARNING);
+        return [];
+      }
+    };
+    const legacy = read(COMMENT_REL.comments, COMMENT_REL.authors, (x) => readLegacyComments(x, this.authors!));
+    return legacy.concat(read(COMMENT_REL.modernComments, COMMENT_REL.modernAuthors, (x) => readModernComments(x, this.authors!, legacy.length)));
   }
 
   /** PowerPoint's custom layouts read so far (by their part), as layouts of the deck's master. */

@@ -837,7 +837,14 @@ export function heldCells(sheets: WrittenSheet[], names: readonly BookName[] = [
     const cells = new Map(sheets.map((s) => { const on = s.name.toLowerCase(); return [on, cellsByCol(s.keys, s.at, [...blocks.values()].filter((b) => b.on === on))]; }));
     // (a cell in several blocks counts once: those read already are marked, and stepped over)
     const met = new Map<Filled, Int32Array>();
-    const spans = (on: string, b: Range) => { const out: [Filled, number, number][] = []; for (const [c, l] of cells.get(on) ?? []) if (c >= b.c1 && c <= b.c2) out.push([l, firstFrom(l, b.r1), firstFrom(l, b.r2 + 1)]); return out; };
+    const spans = (on: string, b: Range) => {
+      const out: [Filled, number, number][] = [], cols = cells.get(on);
+      const add = (l: Filled | undefined) => { if (l) out.push([l, firstFrom(l, b.r1), firstFrom(l, b.r2 + 1)]); };
+      // (the block's columns or those with cells, whichever are fewer)
+      if (cols && b.c2 - b.c1 < cols.size) for (let c = b.c1; c <= b.c2; c++) add(cols.get(c)); // bounded: fewer than the filled columns
+      else for (const [c, l] of cols ?? []) if (c >= b.c1 && c <= b.c2) add(l);
+      return out;
+    };
     const mark = (l: Filled, lo: number, hi: number) => {
       let next = met.get(l);
       if (!next) { next = new Int32Array(l.length + 1); for (let k = 0; k < next.length; k++) next[k] = k; met.set(l, next); }

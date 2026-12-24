@@ -535,7 +535,7 @@ function sameAsTyped(a: ChartBox, b: ChartBox): boolean {
 const sameNumber = (a: string, b: string): boolean => /^-?\d+(\.\d+)?$/.test(a) && /^-?\d+(\.\d+)?$/.test(b) && Number(a) === Number(b);
 
 /** A reference to error amounts, as sameBoxData compares them: in capitals, without its "=", the "$"s and the quotes round its sheet. */
-export const amountsRef = (f: string): string => f.trim().replace(/^=/, '').replace(/[$']/g, '').toUpperCase();
+export const amountsRef = (f: string): string => f.trim().replace(/^=\s*/, '').replace(/[$']/g, '').toUpperCase();
 
 /**
  * Do two boxes chart the same numbers (so our own copy can stand in for what Word or PowerPoint saved)? `olderBox`: `b` is

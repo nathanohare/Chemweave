@@ -236,14 +236,15 @@ function soundEffects(xml: unknown): string | undefined {
   const list = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}">${xml}</x>`).documentElement.firstElementChild;
   if (!list || !/^effect(?:Lst|Dag)$/.test(list.localName) || list.namespaceURI !== NS_DML) return undefined;
   // (a container, and an effect that holds one, is cleaned inside, not taken out whole; each is looked through once, however deep they go)
-  const holds = (e: Element) => e.localName === 'cont' || kids(e).some((c) => c.localName === 'cont');
+  const holds = (e: Element) => list.localName === 'effectDag' && (e.localName === 'cont' || kids(e).some((c) => c.localName === 'cont'));
   const todo = [list];
   for (let of = todo.pop(); of; of = todo.pop()) for (const e of Array.from(of.children)) {
     if (holds(e) && !Array.from(e.attributes).some(badNumber)) { todo.push(e); continue; }
     if (!badValues(e)) continue;
     const shadow = /Shdw$/.test(e.localName);
     if (shadow) for (const a of Array.from(e.attributes)) if (badNumber(a)) e.removeAttributeNode(a);
-    if (!shadow) e.remove(); else if (badValues(e)) {
+    // (an effect made of a container goes with it)
+    if (!shadow) (e.localName === 'cont' && of !== list && of.localName !== 'cont' ? of : e).remove(); else if (badValues(e)) {
       const usual = parseNoDoctype(`<x xmlns:a="${NS_DML}"><a:prstClr val="black"><a:alpha val="40000"/></a:prstClr></x>`).documentElement.firstElementChild!;
       e.replaceChildren(e.ownerDocument.importNode(usual, true));
     }

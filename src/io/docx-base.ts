@@ -115,7 +115,7 @@ export function badW14(el: Element): boolean {
     if (e.namespaceURI !== W14_NS || a.namespaceURI !== W14_NS) return false;
     if (a.localName === 'val' && e.localName === 'srgbClr') return !/^[0-9a-f]{6}$/i.test(a.value);
     const words = W14_WORDS.get(`${e.localName} ${a.localName}`) ?? W14_WORDS.get(a.localName);
-    if (words) return !words.has(a.value.trim());
+    if (words) return !words.has(a.value);
     const lim = a.localName === 'val' ? W14_VALUES.get(e.localName) : e.localName === 'fillToRect' ? PERCENT : W14_NUMBERS.get(a.localName);
     if (!lim) return false;
     const v = /^\s*[+-]?\d{1,15}\s*$/.test(a.value) ? Number(a.value) : NaN;
