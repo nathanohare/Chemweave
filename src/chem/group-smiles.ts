@@ -2,9 +2,9 @@
 // structure, for nicknames of the person's own and contracted labels.
 
 import { isMetalAtom, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
-import { GROUP_13, SYMBOLS, implicitHydrogens, maxValence, valenceOfBonds, hasImplicitH } from './elements';
+import { GROUP_13, SYMBOLS, implicitHydrogens, lowestValence, maxValence, valenceOfBonds, hasImplicitH } from './elements';
 import { labelIsotopeAtom, labelMarksGoTo, placeLabelCharge } from './label-own-marks';
-import { atomLabelGraph, freshSids, kekulize, labelAtomAt, labelGraph, labelJoinAt, parseSmiles, readAsWritten, sidOf, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
+import { atomLabelGraph, freshSids, kekulize, labelDonates, labelAtomAt, labelGraph, labelJoinAt, parseSmiles, readAsWritten, sidOf, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { labelBridge } from './diatomic-bridge';
 import { chargedMetal, joinsLater, laterJoinValence } from './later-joins';
 import { shownValence } from './molfile';
@@ -322,7 +322,8 @@ const HALIDE = /^(?:F|Cl|Br|I)$/;
 /**
  * Whether an atom is a boron, aluminum, gallium, indium or thallium with more bonds in the group than its three and its
  * charge stand for: one is a lone pair given to it, the chloride's in a ring of two AlMe2 bridged by Cl, and a
- * SMILES with all of them ordinary bonds is one no program reads. Its bond to the rest of the drawing counts too, and
+ * SMILES with all of them ordinary bonds is one no program reads. Its bond to the rest of the drawing counts too, save
+ * one to an O, N, P or S there that gives it its pair (AlCl3 on an ether), which the label's own bond is read as, and
  * so does a charge typed in the label. A halide between two of them has a bond too many itself, so a ring with one is
  * always refused, whatever charge or bonds the metals have (AlMe2−, AlMe).
  */
@@ -334,7 +335,8 @@ function takesPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean {
   if (!far.some((k) => ids.has(k))) return false;
   const bridging = far.some((k) => { const x = doc.atoms.get(k)!; return ids.has(k) && x.charge !== 1 && HALIDE.test(x.label || SYMBOLS[x.z]) && (doc.adj.get(k) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!)).length > 1; });
   const charge = a.charge + (a.label ? atomLabelGraph(a, lines.length)?.atoms[0]?.charge ?? 0 : 0);
-  return bridging || lines.length + bondsAt(doc, a) - doc.degree(id) - 3 + Math.min(0, charge) > 0;
+  const given = far.filter((k) => { const x = doc.atoms.get(k)!; return !ids.has(k) && !x.charge && (x.label ? !x.group && labelDonates(x.label, doc.degree(k) - 1) : [7, 8, 15, 16].includes(x.z) && (doc.adj.get(k) ?? []).map((bid) => doc.bonds.get(bid)!).reduce((n, b) => n + (outsideValence(b) ? 0 : b.order), 0) > (lowestValence(x.z) ?? 0)); }).length;
+  return bridging || lines.length - given + bondsAt(doc, a) - doc.degree(id) - 3 + Math.min(0, charge) > 0;
 }
 
 /**
