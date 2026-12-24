@@ -264,6 +264,8 @@ export interface Atom {
    * dot for an H toward the viewer, a hashed one for an H away.
    */
   hDot?: 'dot' | 'dash';
+  /** A table's cell or a diagram's item lies over its structure without holding it: it was there first (editor/loose.ts). */
+  loose?: boolean;
   /** A stacked label with ChemDraw's LineHeight auto: its lines 1.15 of the size apart, not the tighter usual. */
   stackedLoose?: boolean;
   /** The file's node said which way the label runs (ChemDraw's LabelDisplay), so a save says so too. */
@@ -1969,7 +1971,7 @@ export interface TableCell {
   valign?: 'center' | 'bottom';
   /** Documents: the way its text runs in Word (w:textDirection), kept for Word; shown across here. */
   textDir?: 'tbRl' | 'btLr' | 'lrTbV' | 'tbRlV' | 'tbLrV';
-  /** Drawings: room kept at the top of the cell for a structure dropped into it (its width and height, in points; 0 for one read from a file with no room noted, until the next change measures it). A cell without it holds no structure, though one may lie over it. */
+  /** Drawings: room kept at the top of the cell for a structure dropped into it (its width and height, in points). */
   fig?: { w: number; h: number };
   /** Documents: the cell's own borders (Word's cell borders), over the table style's. */
   borders?: CellBorders;

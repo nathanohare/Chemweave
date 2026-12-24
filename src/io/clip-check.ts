@@ -162,7 +162,7 @@ const atom = {
   ...common, x: 0, y: 0, z: (v: unknown) => num(v) && (v as number) >= 0 && (v as number) < 200, label: orNull(str), charge: 0, isotope: 0,
   just: oneOf('auto', 'left', 'right'), fileLabel: true, hByRule: true, ringH: oneOf('circle', 'explicit'), color: '', s: 0, face: 0, font: '', marginWidth: 0, xyz: [0], depth: 0, group: '',
   cdxInner: { label: '', type: '', nick: '', xml: '', charge: 0, x: 0, y: 0, isotope: 0, radical: oneOf('singlet', 'doublet', 'triplet') }, alt: '', showCarbon: true, asTyped: true, bare: true, hideCharge: true,
-  supDigits: true, labelMarks: '', centred: true, stacked: oneOf('up', 'down'), hDot: oneOf('dot', 'dash'), stackedLoose: true, fixedDir: true,
+  supDigits: true, labelMarks: '', centred: true, stacked: oneOf('up', 'down'), hDot: oneOf('dot', 'dash'), stackedLoose: true, loose: true, fixedDir: true,
   showStereo: true, stereoLabel, ignoreWarnings: true, highlight: '', hl: highlight, radical: oneOf('singlet', 'doublet', 'triplet'), attach: '',
   attachNum: 0, atomNumber: '', showNumber: true, numberLabel, mapNo: 0, focal: true, enhStereo: enh, multi: ids, kekule: true, variable: true, ringOf: ids,
   // (made sound, or dropped, by sanitizeEcount when pasted: soundContents)

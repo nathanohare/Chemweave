@@ -196,6 +196,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     stacked: { v: 'up', with: { label: 'OMe' } },
     hDot: { v: 'dash' },
     stackedLoose: { v: true, with: { label: 'OMe', stacked: 'up' } },
+    loose: { v: true },
     fixedDir: { v: true, with: { label: 'OMe', just: 'left' } },
     showStereo: { v: true },
     stereoLabel: { v: STEREO },

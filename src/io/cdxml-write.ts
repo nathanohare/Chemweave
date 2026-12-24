@@ -2185,7 +2185,7 @@ class CdxmlWriter {
       const lay = layoutTable(t, this.doc.style.captionSize, measure);
       const cells = kids(table).filter((k) => k.nodeName === 'page');
       const byFrag = new Map<Element, number[]>();
-      for (const id of [...structuresOver(this.doc, s, () => lay).values()].flatMap((f) => [...f])) {
+      for (const id of structuresOver(this.doc, s, () => lay)) {
         const f = this.fragOfAtom.get(id);
         if (f) byFrag.set(f, [...(byFrag.get(f) ?? []), id]);
       }
@@ -3085,7 +3085,7 @@ class CdxmlWriter {
     const measure = this.opts.textMeasure ?? ((text: string, size: number, _f: string, style: string) => arialWidth(text, size, /bold/.test(style)));
     // (a table holding structures is written again, so its cells hold them as they are now)
     // (and one whose cells held structures, now deleted, so they don't come back from the file)
-    if (e && o && sameExcept(s, o, []) && !structuresOver(this.doc, s, (x) => layoutTable(x, this.doc.style.captionSize, measure)).size && !cellStructures(e)) return;
+    if (e && o && sameExcept(s, o, []) && !structuresOver(this.doc, s, (x) => layoutTable(x, this.doc.style.captionSize, measure)).length && !cellStructures(e)) return;
     const el = this.tableElement(s, t, e?.getAttribute('id') ?? String(s.id));
     if (e) this.keepTableParts(e, el, !!o && sameExcept(s, o, []), !!o && s.color !== o.color);
     // (a table the file gave its own place in the drawing order keeps it, whether it was a table or a group of table and title, and is now the same or the other)
@@ -3210,7 +3210,7 @@ class CdxmlWriter {
     t.rows.forEach((row, r) => row.forEach((cell, c) => {
       if ((cell.span ?? 1) > 1) spans.push([r, c, cell.span!]);
       if (cell.align) aligns.push([r, c, cell.align]);
-      if (cell.fig?.w && cell.fig.h) figs.push([r, c, cell.fig.w, cell.fig.h]);
+      if (cell.fig) figs.push([r, c, cell.fig.w, cell.fig.h]);
       if ((cell.rowSpan ?? 1) > 1) rowSpans.push([r, c, cell.rowSpan!]);
       if (cell.fill) fills.push([r, c, cell.fill]);
       else if (cell.noFill) noFills.push([r, c]);
@@ -3218,8 +3218,6 @@ class CdxmlWriter {
     if (spans.length) tag.spans = spans;
     if (aligns.length) tag.cellAlign = aligns;
     if (figs.length) tag.figs = figs;
-    const over = [...structuresOver(this.doc, s, () => lay).keys()].map((k) => k.split(',').map(Number) as [number, number]).filter(([r, c]) => !t.rows[r]?.[c]?.fig);
-    if (over.length) tag.over = over;
     if (rowSpans.length) tag.rowSpans = rowSpans;
     if (fills.length) tag.fills = fills;
     if (noFills.length) tag.noFills = noFills;

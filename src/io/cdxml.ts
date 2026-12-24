@@ -1085,7 +1085,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
    */
   const readTable = (tbl: Element, outer: Element | null, parts: TableParts) => {
     const read: ReadCell[] = [];
-    const figs: Element[] = [], drawnIn = new Set<ReadCell['cell']>();
+    const figs: Element[] = [];
     /** Add a text's runs to a cell (after any it has, on a new line). */
     const addText = (cell: ReadCell['cell'], t: Element) => {
       const c = captionOf(t);
@@ -1129,7 +1129,6 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
             const was = [ch, ...descendants(ch)];
             [copy, ...descendants(copy)].forEach((e, i) => cellOrig.set(e, was[i]));
             figs.push(copy);
-            drawnIn.add(cell);
           }
         } else if (ch.nodeName !== 'objecttag' && ch.nodeName !== CDX_OBJECT) skip(`${ch.nodeName} in a table cell`);
       }
@@ -1199,8 +1198,6 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       table.edges = cellBorders.map((row) => row.map((b) => ({ ...b })));
       table.edgesKey = tableShapeKey(table);
     }
-    // a cell with a structure in it holds it (its room measured at the next change), but not one saved here under a table that only lay over it
-    if (drawnIn.size) table.rows = table.rows.map((row, r) => row.map((cell, c) => (cell.fig || !drawnIn.has(grid.rows[r][c].cell) || tag?.over?.some(([rr, cc]) => rr === r && cc === c) ? cell : { ...cell, fig: { w: 0, h: 0 } })));
     // the table's corner: its first cell, less the room its title takes
     const lay = layoutTable(table, st.captionSize, (t, size, _f, style) => arialWidth(t, size, /bold/.test(style)));
     const x1 = grid.rows[0][0].x1, y1 = grid.rows[0][0].y1 - lay.ys[0];

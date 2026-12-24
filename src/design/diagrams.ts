@@ -33,6 +33,7 @@ import { findIcons, iconsLoaded, isIconId, leadingIcon, ICON_PREFIX } from './ic
 import { earlierTaskLine, markedAxis, parseTaskLine, placeOnAxis, type TimeSpan } from './timescale';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
+import { isLoose } from '../editor/loose';
 
 // ---------------------------------------------------------------- the data
 
@@ -1697,7 +1698,8 @@ function itemCandidates(doc: Doc, slots: Map<number, ItemSlot>, structures: Set<
   if (frame) for (const sh of doc.shapes.values()) if (sh.id !== frame.id && sh.frame && isDataFrame(sh) && keeps(sh)) for (const a of sh.frame.atoms) elsewhere.add(a);
   const listed = new Set(frame?.frame?.atoms ?? []);
   for (const atoms of structures) {
-    if (!take(atoms)) continue;
+    // (one the diagram only lies over isn't its own)
+    if (isLoose(doc, atoms) || !take(atoms)) continue;
     if (elsewhere.size && [...atoms].some((a) => elsewhere.has(a)) && ![...atoms].some((a) => listed.has(a))) continue;
     const c = structureMiddle(doc, atoms);
     const away = (r: Rect) => Math.hypot(c.x - (r.x1 + r.x2) / 2, c.y - (r.y1 + r.y2) / 2);
@@ -1817,6 +1819,12 @@ function fragmentAnchors(doc: Doc, atoms: Set<number>): number[] {
     out.push(id);
   }
   return out;
+}
+
+/** Whether a point is in one of a diagram's items (`shapeOf` gives its shapes as they are now, or as they were). */
+export function overItems(frame: Shape, shapeOf: (id: number) => Shape | null | undefined): (p: Vec) => boolean {
+  const slots = [...itemSlots(frame, shapeOf).values()];
+  return (p) => slots.some(({ shape: r }) => p.x >= r.x1 && p.x <= r.x2 && p.y >= r.y1 && p.y <= r.y2);
 }
 
 /** The atoms of the structures a diagram's items hold now (to move with it). */

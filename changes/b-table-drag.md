@@ -1,1 +1,1 @@
-Fixed: Canvas: a table dragged past a structure, or left lying over one, no longer picks it up into a cell; only a structure dragged onto a table goes into a cell. A diagram dragged past a structure leaves it where it is too.
+Fixed: Canvas: a table or diagram moved past or onto a structure leaves the structure where it is. Only a structure that is itself dragged, pasted or drawn there goes into the table's cell or the diagram's item.

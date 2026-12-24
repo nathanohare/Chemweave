@@ -86,6 +86,13 @@ function drag({ ev }: Page, from: { x: number; y: number }, to: { x: number; y: 
 
 const by = (p: { x: number; y: number }, dx: number, dy: number) => ({ x: p.x + dx, y: p.y + dy });
 
+/** Select just these. */
+function pick({ ed }: Page, atoms: number[], shapes: number[]) {
+  ed.sel = { atoms: new Set(atoms), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(shapes) };
+}
+/** The arrow keys' move. */
+const nudge = ({ doc, ed }: Page, dx: number, dy: number) => doc.edit('Nudge', () => (ed as unknown as { moveSelection(x: number, y: number): void }).moveSelection(dx, dy));
+
 describe('a table dragged over a structure', () => {
   it('passes over it without picking it up', () => {
     const page = setup(), { doc, ed } = page;
@@ -147,6 +154,67 @@ describe('a table dragged over a structure', () => {
   });
 });
 
+describe('a table left lying over a structure, one of its cells holding another', () => {
+  /** A table whose cell (1, 1) holds ethane, dragged so that cell lies over a second ethane, `off` from the first. */
+  function over(off: { x: number; y: number }) {
+    const page = setup(), { doc, ed } = page;
+    const tid = addTable(page, { x: 100, y: 300 });
+    const own = addEthane(doc, { x: 500, y: 500 });
+    ed.sel.atoms = new Set(own);
+    drag(page, mid(doc, own), cellAt(page, tid, 1, 1));
+    const other = addEthane(doc, by(mid(doc, own), off.x, off.y - 100));
+    pick(page, [], [tid]);
+    const from = cellAt(page, tid, 2, 2);
+    drag(page, from, by(from, 0, -100));
+    return { ...page, page, tid, own, other, was: places(doc, other) };
+  }
+
+  // (beside its room, and right on the structure it holds)
+  for (const off of [{ x: 12, y: 0 }, { x: 0.5, y: 0.5 }]) {
+    it(`takes only its own along when dragged and nudged again (${off.x}, ${off.y})`, () => {
+      const { doc, page, tid, own, other, was } = over(off);
+      pick(page, [], [tid]);
+      nudge(page, 3, 0);
+      const from = cellAt(page, tid, 2, 2), at = mid(doc, own);
+      drag(page, from, by(from, 0, 5));
+      expect(places(doc, other)).toEqual(was);
+      expect(mid(doc, own).y).toBeCloseTo(at.y + 5, 3);
+      // and off it again
+      drag(page, by(from, 0, 5), by(from, 0, 45));
+      expect(places(doc, other)).toEqual(was);
+      expect(mid(doc, own).y).toBeCloseTo(at.y + 45, 3);
+    });
+
+    it(`doesn't take the other when its own is deleted, dragged out or changed (${off.x}, ${off.y})`, () => {
+      const a = over(off);
+      a.doc.edit('Delete', () => { for (const id of a.own) a.doc.removeAtom(id); });
+      expect(places(a.doc, a.other)).toEqual(a.was);
+      expect(rooms(a.doc, a.tid)).toBe(0);
+      const b = over(off);
+      pick(b.page, b.own, []);
+      nudge(b.page, 0, 2000);
+      expect(places(b.doc, b.other)).toEqual(b.was);
+      expect(rooms(b.doc, b.tid)).toBe(0);
+      const c = over(off);
+      c.doc.edit('Draw', () => { const p = c.doc.atoms.get(c.own[1])!; c.doc.addBond(c.own[1], c.doc.addAtom(p.x + 7, p.y - 12, 6).id, 1); });
+      expect(places(c.doc, c.other)).toEqual(c.was);
+      expect(rooms(c.doc, c.tid)).toBe(1);
+    });
+  }
+
+  it('keeps that after a save, and undoes the drag in one step', () => {
+    const { doc, page, tid, own } = over({ x: 0.5, y: 0.5 });
+    const back = readCdxml(writeCdxml(doc)).doc, s = [...back.shapes.values()].find((x) => x.kind === 'table')!;
+    expect(back.atoms.size).toBe(4);
+    expect(tableContents(back, s, (t) => page.r.tableLayout(t))).toHaveLength(2);
+    const y = doc.shapes.get(tid)!.y1;
+    doc.undo();
+    expect(doc.shapes.get(tid)!.y1).toBeCloseTo(y + 100, 3);
+    expect([...doc.atoms.values()].some((a) => a.loose)).toBe(false);
+    expect(tableContents(doc, doc.shapes.get(tid)!, (t) => page.r.tableLayout(t)).sort()).toEqual([...own].sort());
+  });
+});
+
 describe('a structure dragged onto a table', () => {
   it('goes into the cell, in one undo step', () => {
     const page = setup(), { doc, ed } = page;
@@ -174,6 +242,61 @@ describe('a structure a table was left lying over', () => {
     expect(rooms(doc, tid)).toBe(0);
     ed.sel = { ...ed.sel, atoms: new Set(ids), bonds: new Set(), shapes: new Set() };
     drag(page, mid(doc, ids), by(mid(doc, ids), 6, 0));
+    expect(rooms(doc, tid)).toBe(1);
+  });
+});
+
+describe('a loose structure under an empty cell', () => {
+  function under() {
+    const page = setup(), { doc } = page;
+    const tid = addTable(page, { x: 100, y: 300 });
+    const ids = addEthane(doc, by(cellAt(page, tid, 1, 1), 2, -147));
+    pick(page, [], [tid]);
+    const from = cellAt(page, tid, 2, 2);
+    drag(page, from, by(from, 0, -150));
+    return { page, doc, ed: page.ed, tid, ids };
+  }
+
+  it('stays loose when a bond is added to it or it is flipped', () => {
+    const { page, doc, ed, tid, ids } = under(), was = places(doc, ids);
+    doc.edit('Draw', () => { const p = doc.atoms.get(ids[1])!; doc.addBond(ids[1], doc.addAtom(p.x + 7, p.y - 12, 8).id, 1); });
+    expect(places(doc, ids)).toEqual(was);
+    pick(page, [...doc.atoms.keys()], []);
+    ed.flip('h');
+    expect(rooms(doc, tid)).toBe(0);
+  });
+
+  it('is copied loose with the table, and neither table takes the copy in', () => {
+    const { page, doc, tid, ids } = under();
+    pick(page, ids, [tid]);
+    const from = cellAt(page, tid, 2, 2);
+    drag(page, from, by(from, 20, 8), { ctrlKey: true });
+    const tables = [...doc.shapes.values()].filter((s) => s.kind === 'table');
+    expect(tables).toHaveLength(2);
+    expect(doc.atoms.size).toBe(4);
+    expect(tables.map((t) => rooms(doc, t.id))).toEqual([0, 0]);
+  });
+
+  it('is loose no more once the table is moved away', () => {
+    const { page, doc, tid, ids } = under();
+    expect(doc.atoms.get(ids[0])!.loose).toBe(true);
+    pick(page, [], [tid]);
+    nudge(page, 0, 300);
+    expect(doc.atoms.get(ids[0])!.loose).toBeUndefined();
+  });
+
+  it('is left alone by a table that grows over it', () => {
+    const page = setup(), { doc } = page;
+    const tid = addTable(page, { x: 100, y: 300 }), s = doc.shapes.get(tid)!;
+    const ids = addEthane(doc, { x: cellAt(page, tid, 1, 1).x, y: s.y2 + 4 }), was = places(doc, ids);
+    const held = addEthane(doc, { x: 600, y: 600 });
+    doc.edit('Draw', () => { const p = doc.atoms.get(held[1])!; doc.addBond(held[1], doc.addAtom(p.x + 7, p.y - 30, 6).id, 1); });
+    pick(page, [...doc.atoms.keys()].filter((id) => !ids.includes(id)), []);
+    const a = doc.atoms.get(held[0])!;
+    drag(page, a, by(cellAt(page, tid, 1, 1), -7, 0));
+    expect(rooms(doc, tid)).toBe(1);
+    addEthane(doc, { x: 700, y: 700 });
+    expect(places(doc, ids)).toEqual(was);
     expect(rooms(doc, tid)).toBe(1);
   });
 });
@@ -209,5 +332,22 @@ describe('a diagram dragged past a structure', () => {
     drag(page, by(c, 15, 0), by(c, 15, -400));
     expect(doc.shapes.get(frame)!.y1).toBeCloseTo(0, 0);
     expect(places(doc, ids)).toEqual(was);
+  });
+
+  it('and one left lying over it takes it in neither at the next change nor when nudged', () => {
+    const page = setup(), { doc } = page;
+    const frame = doc.edit('Diagram', () => putDiagram(doc, POINTS, newDiagram('honeycomb', 'A\nB\nC'), { x: 100, y: 400 }));
+    const item = [...doc.shapes.values()].find((s) => s.name === 'Item 2')!;
+    const c = { x: (item.x1 + item.x2) / 2, y: (item.y1 + item.y2) / 2 };
+    const ids = addEthane(doc, by(c, 3, -200)), was = places(doc, ids);
+    pick(page, [], [frame]);
+    drag(page, by(c, 15, 0), by(c, 15, -200));
+    addEthane(doc, { x: 900, y: 900 });
+    nudge(page, 0, 3);
+    expect(places(doc, ids)).toEqual(was);
+    // dragged itself, it goes in
+    pick(page, ids, []);
+    nudge(page, 1, 0);
+    expect(doc.shapes.get(frame)!.diagram!.figs).toBeDefined();
   });
 });
