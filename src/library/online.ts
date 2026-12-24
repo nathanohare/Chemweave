@@ -5,7 +5,7 @@
 // Zotero's.
 
 import { cleanRef, groupAuthor, newRefId, untagged, type RefType } from '../document/references';
-import { cleanLibRef, type LibCollection, type LibraryData, type LibReference } from './library';
+import { UNKNOWN_LIBRARY, cleanLibRef, zoteroLongId, type LibCollection, type LibraryData, type LibReference } from './library';
 import { trimEndChars } from '../text/space-runs';
 
 /** Read a web address's text (the desktop app reads it itself; a browser where the site allows it). */
@@ -245,7 +245,7 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
 function collectionIds(list: Json[], had: LibCollection[], library?: string): Map<string, string> {
   const byId = new Map(had.map((c) => [c.id, c]));
   return new Map(list.map((c) => {
-    const key = str(c.key), short = `z-${key}`, long = `z-${library}-${key}`;
+    const key = str(c.key), short = `z-${key}`, long = zoteroLongId(library ?? '', short);
     const owner = byId.get(short)?.zotero;
     const taken = !!library && (byId.has(long) || (!!owner && owner !== library && owner !== UNKNOWN_LIBRARY));
     return [key, taken ? long : short];
@@ -302,6 +302,8 @@ export async function fetchZotero(link: ZoteroLink, get: WebGet): Promise<Zotero
   return { collections, items };
 }
 
+export { UNKNOWN_LIBRARY };
+
 /** The Zotero link kept on this computer can be opened but not read as one: trying again won't help, connecting again does. */
 export class DamagedZoteroLinkError extends Error {}
 
@@ -315,9 +317,6 @@ export function parseZoteroLink(text: string | null): ZoteroLink | null {
   if (typeof library !== 'string' || typeof key !== 'string') throw new DamagedZoteroLinkError('damaged');
   return { library, key, version: typeof version === 'number' && Number.isFinite(version) ? version : 0 };
 }
-
-/** The owner recorded for a collection brought in from Zotero before libraries were recorded, when its library can't be known. */
-export const UNKNOWN_LIBRARY = 'unknown';
 
 /**
  * Bring what was read from Zotero into the library as it is now (call it at the moment of the
@@ -392,7 +391,11 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
   for (const c of cols) if (!known.has(c.id)) collections.push(c);
   // collections Zotero no longer has are marked deleted, so the next save's merge doesn't bring them back
   const deleted = { ...lib.deleted };
-  for (const c of gone) deleted[c.id] = Math.max(now, c.modified);
+  // (under both its ids: the short one may be another library's collection on another computer, which this mark is not of)
+  for (const c of gone) {
+    deleted[c.id] = Math.max(now, c.modified);
+    if (!c.id.startsWith(`z-${link.library}-`)) deleted[zoteroLongId(link.library, c.id)] = deleted[c.id];
+  }
   return { lib: { ...lib, references: refs, collections, deleted }, added, updated, version };
 }
 

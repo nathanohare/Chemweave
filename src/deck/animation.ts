@@ -422,8 +422,9 @@ function linesAfter(was: string[], now: string[]): (number | undefined)[] {
 /**
  * The animations of single paragraphs after an edit of their text boxes' text, each still on its own
  * paragraph, as in PowerPoint; one whose paragraph is gone goes too (and the next, if it played With
- * it, starts as it did). `textOf` gives a text box's paragraphs before and after, or null when its
- * text wasn't edited. The same list when nothing moved.
+ * it, starts as it did). A paragraph typed into a text box whose every paragraph has its own animation
+ * gets one like that of the paragraph before it. `textOf` gives a text box's paragraphs before and after,
+ * or null when its text wasn't edited. The same list when nothing moved.
  */
 export function followParas(anims: Anim[], textOf: (captionId: number) => { was: string[]; now: string[] } | null): Anim[] {
   const maps = new Map<number, (number | undefined)[] | null>();
@@ -448,7 +449,48 @@ export function followParas(anims: Anim[], textOf: (captionId: number) => { was:
     gone = null;
     out.push(next);
   }
+  for (const [id, map] of maps) {
+    const t = map && textOf(id);
+    if (t && animateNew(out, id, t, map)) changed = true;
+  }
   return changed ? out : anims;
+}
+
+/**
+ * Give each paragraph new in a text box an animation like that of the paragraph before it (of the one after, for a new
+ * first paragraph), right after it, where every paragraph the text box had has just one of its own, all with the same
+ * effect. `list` changed in place; true when one was added. `map`: which paragraph now each of those before is.
+ */
+function animateNew(list: Anim[], id: number, { was, now }: { was: string[]; now: string[] }, map: (number | undefined)[]): boolean {
+  const shown = (texts: string[]) => texts.flatMap((x, k) => (x.trim() ? [k] : []));
+  const kept = new Set(shown(was).map((k) => map[k])), before = [...kept].filter((k): k is number => k !== undefined);
+  const mine = list.filter((a) => a.target.kind === 'caption' && a.target.id === id);
+  // (one alone is no way of bringing the text in)
+  if (shown(was).length < 2 || !before.length || mine.length !== before.length) return false;
+  const of = new Map(mine.map((a) => [a.target.para, a])), kind = (a: Anim) => JSON.stringify([a.effect, !!a.exit, a.from ?? '', a.trigger ? targetKey(a.trigger) : '']);
+  if (!before.every((k) => of.has(k)) || mine.some((a) => a.byPara || kind(a) !== kind(mine[0]))) return false;
+  let added = false, prev: Anim | undefined;
+  for (const k of shown(now)) {
+    const own = of.get(k);
+    if (own) { prev = own; continue; }
+    if (kept.has(k)) continue;
+    const later = before.filter((x) => x > k), next = later.length ? of.get(Math.min(...later)) : undefined, like = prev ?? next!;
+    const a: Anim = { ...like, target: { ...like.target, para: k } };
+    let at = list.indexOf(like);
+    if (prev) {
+      // (paragraphs that come in together stay together; what plays with or after the one before goes on doing so)
+      if (next && next.start !== 'click') a.start = next.start;
+      at++;
+      if (a.start === 'click') while (at < list.length && list[at].start !== 'click' && !mine.includes(list[at])) at++;
+    } else {
+      const rest = new Set(mine.filter((x) => x !== like).map((x) => x.start));
+      if (rest.size === 1 && !rest.has('click')) list[at] = { ...like, start: [...rest][0] };
+    }
+    list.splice(at, 0, a);
+    prev = a;
+    added = true;
+  }
+  return added;
 }
 
 // ---------------------------------------------------------------- what moves

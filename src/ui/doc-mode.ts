@@ -52,6 +52,7 @@ import { closeHighlightMenu, FIRST_HIGHLIGHT, showHighlightMenu } from './highli
 import { NO_TEXT_IN_DRAWING, pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
 import { searchDocument } from '../document/navigation';
+import { textsUnder } from '../document/text-under';
 import type { NavHit } from '../document/navigation';
 import { changeCells, flatText, type OwnText, type CellPlace, type TextPlace } from '../document/flat-text';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
@@ -114,7 +115,7 @@ import type { TableData } from '../model';
 import {
   canMerge, coveringCell, deleteColumn, deleteRow, emptyTable, evenColumns, fillColumns, nearestSide, shadeCells, valignCells, insertColumn, keepWidth, tableFromCells, insertRow, isCovered, mergeDown, mergeRight, nextCell, rowSpanOf, setColumnAlign, setColumnWidth, setPart, splitCell, spanOf,
 } from '../table';
-import { PaintDrag, cellMargins, type CellBlock } from '../document/table-styles';
+import { CELL_PAD, PaintDrag, cellMargins, type CellBlock } from '../document/table-styles';
 import { blockOf, canMergeBlock, mergeBlock } from '../document/table-convert';
 import { DocTablesUI, LOOK_OPTIONS, penControlsIn, showPen, wirePen, type PenControls } from './doc-tables-ui';
 import { DocNav } from './doc-nav';
@@ -436,6 +437,12 @@ const BOX_TAKES: Record<OwnBox, (kind: string) => boolean> = {
   note: (k) => k === 'cite',
   textbox: (k) => !LISTS_AND_BOXES.includes(k),
 };
+
+/** What a header, note or text box takes live from a copy made in the document's text or a table cell: citations, fields, numbers and references, not figures (a header, only fields, as from the Insert tab). */
+const takesFromText = (kind: OwnBox) => (k: string): boolean => (kind === 'hf' ? k === 'field' : ['cite', 'field', 'seq', 'ref', 'si'].includes(k) && BOX_TAKES[kind](k));
+
+/** A paragraph's settings without its style and those for the page it was on (breaks, lines kept together), which mean nothing in a box. */
+const offThePage = ({ style: _s, pageBreak: _p, colBreak: _c, keepNext: _n, keepLines: _k, noWidow: _w, clear: _f, ...p }: ParaStyle): ParaStyle => p;
 
 /** What a table cell takes none of in a paste (a table goes in as a table in the cell). */
 const NOT_IN_CELL = LISTS_AND_BOXES.filter((k) => k !== 'table');
@@ -2677,9 +2684,9 @@ export class DocumentMode {
     if ((e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(e.key)) && this.host.key(e)) e.preventDefault();
   }
 
-  /** The shape picked (not a plain text box), when no box is typed into: what is typed goes into it (as in PowerPoint), not in place of it. */
+  /** The shape picked (not a plain text box), in the text or in a table cell typed into: what is typed goes into it (as in PowerPoint), not in place of it. */
   private pickedShape(): number | null {
-    const id = this.file?.box ? null : this.pickedObject();
+    const id = this.file?.box && !this.file.box.cell ? null : this.pickedObject();
     const o = id !== null ? this.file?.t.objects[id] : undefined;
     return o?.kind === 'textbox' && o.geo && !isInkObject(o) ? id : null;
   }
@@ -2815,8 +2822,8 @@ export class DocumentMode {
     // window's copy: a chart cut and pasted back here is moved, and keeps the workbook its file came with,
     // as a drawing's chart does, ownDrawing)
     const posted = Object.fromEntries(Object.entries(objects).map(([k, o]) => [k, o.kind === 'picture' && o.chart && 'book' in o.chart ? { ...o, chart: withoutBook(o.chart) } : o]));
-    // (copied in a header, note or text box: which, and the text its fields showed)
-    const all = box ? copiedFieldTexts(f, sel.runs) : null;
+    // (copied in a header, note or text box: which; and the text its fields showed)
+    const all = box || sel.runs.some((r) => r.obj !== undefined) ? copiedFieldTexts(f, sel.runs) : null;
     const shown = all ? Object.fromEntries(Object.keys(objects).flatMap((k) => (all.has(Number(k)) ? [[k, all.get(Number(k))!]] : []))) : undefined;
     const hidden = runs.flatMap((r) => (r.obj !== undefined && goneInView(r, f.review) ? [r.obj] : []));
     const where = { ...(box ? { box } : {}), ...(hidden.length ? { hidden } : {}) };
@@ -2895,7 +2902,8 @@ export class DocumentMode {
       const html = markLeftOut(richToHtml(flat, { defaultSize: 11, ownParas: sel.paras, looks: looksOf(f.t, sel.paras) }), leftOutOf(f.t.objects, sel.runs));
       // a logo, page number, equation or citation in it: this window's own copy too, so Paste here
       // puts it back (a cut header keeps its picture); as the markup view shows it, as the text is
-      if (texts) {
+      // (or a bookmark or index entry: cut, it goes along with its text)
+      if (texts || (sel.paras.length > 1 && sel.paras.some((p) => p?.marks || p?.xe || p?.ta))) {
         this.keepOwnCopy(f, sel, plain, e.clipboardData, this.boxKind(f)!);
         this.stampCopy(e.clipboardData, html);
       } else {
@@ -3140,10 +3148,21 @@ export class DocumentMode {
       // logo or page number cut): with them (copied in the text, it comes as its text, below, as
       // a header takes no citation and a note no picture)
       const kind = this.boxKind(f);
-      if (own && !plain && kind && own.box === kind && own.runs.some((r) => r.obj !== undefined)) { this.pasteOwnInBox(own, kind); return; }
+      if (own && !plain && kind && own.box === kind) { this.pasteOwnInBox(own, kind); return; }
       const h = plain ? '' : html || read?.html || read?.mark || '';
       const t = text0 || read?.text || '';
       const r = h ? htmlToRich(h) : null;
+      // (copied in the text or a table cell: its citations, fields and numbers go in live, the rest as its
+      // text, formatted as the text of any copy pasted here is; with a table or list in it, all as text)
+      if (own && !own.box && !plain && kind && r && Math.abs(r.paras.length - own.paras.length) < 2) {
+        const kinds = own.runs.flatMap((x) => (x.obj === undefined ? [] : [own!.objects[x.obj]?.kind]));
+        if (kinds.some(takesFromText(kind)) && !kinds.some((k) => k !== 'note' && LISTS_AND_BOXES.includes(k))) {
+          const paras = marksBrought(own.paras.map((_, i) => offThePage(r.paras[i] ?? {})), own.paras, kind);
+          const runs = own.runs.filter((x) => !goneInView(x, f.review)).map(({ size: _s, font: _f, ...x }) => x);
+          this.pasteOwnInBox({ ...own, runs, paras }, kind, takesFromText(kind));
+          return;
+        }
+      }
       const before = box.ed.t;
       // (HTML with no text in it, as a shape cut here has: nothing goes in, and the selected text stays)
       const some = r ? r.runs.some((x) => x.text) : !!t;
@@ -3211,17 +3230,20 @@ export class DocumentMode {
         const own = nextObjectId(f.t);
         const drawn = cellsForDocument(cells!, own + 1, f.t.drawingStyle, (c, s) => figures.size(c, s));
         const t0 = tableFromCells(drawn.rows, this.host.measure, N.size, { head: 0 });
+        // (as wide as each cell's text in the document's font with its margins, so none of it wraps; a long text is held to a sensible width)
+        const least = 2 * N.size + 2 * CELL_PAD.x, most = 40 * N.size + 2 * CELL_PAD.x;
+        t0.cols = fitDocColumns({ ...t0, lines: 'grid' }, f, Infinity).cols.map((w) => Math.max(least, Math.min(most, w)));
         for (const [k, w] of drawn.width) t0.cols[k] = Math.max(t0.cols[k], w);
         // as wide as its text needs, up to the width of the text
         const wide = t0.cols.reduce((a, b) => a + b, 0);
-        const k = wide > room ? room / wide : 1;
+        if (wide > room) t0.cols = narrowedTo(t0.cols, room);
         // each table after the one before it, in an empty paragraph of its own
         if (last >= 0) {
           const at = objectOffsets(f.t.runs).get(last);
           if (at !== undefined) { f.ed.replace(at + 1, at + 1, [{ ...f.ed.typingStyle(), text: '\n' }], undefined, null); f.ed.setCaret(at + 2, false); }
         }
         last = nextObjectId(f.t);
-        if (!this.insertTableObject({ ...t0, cols: t0.cols.map((w) => Math.floor(w * k * 100) / 100), lines: 'grid', head: 0, align: Array(t0.cols.length).fill('left') }, i ? null : 'Paste table', false, drawn.objects)) return;
+        if (!this.insertTableObject({ ...t0, cols: t0.cols.map((w) => Math.floor(w * 100) / 100), lines: 'grid', head: 0, align: Array(t0.cols.length).fill('left') }, i ? null : 'Paste table', false, drawn.objects)) return;
       }
       // (rows left out to stay within the paste's limits are said; review of PR #1085)
       const cut = grids.map((g) => rowsLeftOutNote(g!)).filter(Boolean);
@@ -3269,9 +3291,10 @@ export class DocumentMode {
   /**
    * This window's own copy, made in a box of the same kind, pasted into the header, footer, note
    * or text box typed into: its figures and fields with it, as far as such a box takes them
-   * (BOX_TAKES), the rest as the text they showed.
+   * (BOX_TAKES), the rest as the text they showed. Or a copy made in the text, with what such a box
+   * takes of that (takesFromText).
    */
-  private pasteOwnInBox(own: OwnCopy, kind: OwnBox): void {
+  private pasteOwnInBox(own: OwnCopy, kind: OwnBox, takes: (kind: string) => boolean = BOX_TAKES[kind]): void {
     const f = this.file!;
     const b = f.box!;
     if (own.from !== this.docKey(f)) own = refsAsHere(own, f.t.references);
@@ -3285,7 +3308,7 @@ export class DocumentMode {
       if (r.obj === undefined) return r.text.includes(OBJECT_CHAR) ? [] : [r];
       const id = ids.get(r.obj);
       const o = id === undefined ? undefined : all[id];
-      if (id !== undefined && o && BOX_TAKES[kind](o.kind)) { placed.add(id); return [{ ...r, obj: id }]; }
+      if (id !== undefined && o && takes(o.kind)) { placed.add(id); return [{ ...r, obj: id }]; }
       const text = own.shown?.[r.obj];
       const { obj: _, ...rest } = r;
       return text ? [{ ...rest, text }] : [];
@@ -3310,7 +3333,7 @@ export class DocumentMode {
     // again from here, so the paste is the document's step of Undo alone (not also one of the
     // box's own, whose Undo would leave the figures behind and make a step over the paste)
     if (!b.hf) this.boxAgain();
-    this.sayLeftOut(own, kind, (id) => { const to = ids.get(id); return (to !== undefined && placed.has(to)) || !!own.shown?.[id]; });
+    this.sayLeftOut(own, kind, (id) => { const to = ids.get(id); return (to !== undefined && placed.has(to)) || (own.box ? !!own.shown?.[id] : !NOT_AS_TEXT.includes(own.objects[id]?.kind)); });
   }
 
   /** Did a protected document turn away a paste into the box typed into: its text is as it was `before` (`any`: there was something to put in; with nothing, only the protection tells). */
@@ -3995,8 +4018,23 @@ export class DocumentMode {
       const s = linkAtPoint(f.box.ed.layout(), f.box.ed.t.runs, p.x, p.y);
       if (s) return s.link;
     }
+    // (in a table cell, text box or note not typed in too)
+    for (const u of textsUnder(f.t, f.layout(), p)) {
+      const s = linkAtPoint(u.lay, u.runs, u.x, u.y);
+      if (s) return s.link;
+    }
     const lay = f.layout().text;
     return linkAtPoint(lay, f.t.runs, p.x, p.y)?.link ?? shownLinkAt(lay, p.x, p.y);
+  }
+
+  /** The SI field or linked compound number under a point of the page: in the text, or in a table cell, text box or note. */
+  private siFieldAt(f: DocFile, p: { x: number; y: number }): number | null {
+    if (!f.t.siLink || f.box?.hf) return null;
+    for (const u of textsUnder(f.t, f.layout(), p)) {
+      const id = DocSiUI.fieldAt(u.lay, f.t, u.x, u.y, f.gone);
+      if (id !== null) return id;
+    }
+    return DocSiUI.fieldAt(f.layout().text, f.t, p.x, p.y, f.gone);
   }
 
   /** Insert > Link (Ctrl+K): link the selection, change the link the caret is in, or type a new one. */
@@ -4382,10 +4420,12 @@ export class DocumentMode {
     const p = this.view.toDoc(e.clientX, e.clientY);
     // a link: Ctrl+click follows it, as in Word (a plain click in Read Mode)
     if (((isMac ? e.metaKey : e.ctrlKey) || this.reading) && !e.shiftKey && !e.altKey) {
-      const link = this.linkAtPoint(p);
+      // (not one hidden under a picture or figure floating over the text)
+      const top = this.objectAt(e.clientX, e.clientY), hidden = top !== null && f.t.objects[top]?.kind !== 'textbox' && this.floatsOver(top);
+      const link = hidden ? null : this.linkAtPoint(p);
       if (link) { void followLink(link); return; }
       // a compound number or label of the linked SI: open it in the SI
-      const si = f.box ? null : DocSiUI.fieldAt(f.layout().text, f.t, p.x, p.y, f.gone);
+      const si = hidden ? null : this.siFieldAt(f, p);
       if (si !== null) { this.siUi.follow(si); return; }
     }
     const now0 = performance.now();
@@ -4629,8 +4669,8 @@ export class DocumentMode {
       // (a figure turned about a quarter has its corners' arrows the other way)
       const onSide = picked !== null && Math.abs(Math.sin(((turnOf(f.t.objects[picked])?.rot ?? 0) * Math.PI) / 180)) > Math.SQRT1_2;
       // a structure: a hand, since a double-click opens it for drawing (and a click picks it)
-      const link = id === null || o?.kind === 'table' || o?.kind === 'textbox' ? this.linkAtPoint(p) : null;
-      const siField = !link && id === null && !f.box ? DocSiUI.fieldAt(f.layout().text, f.t, p.x, p.y, f.gone) : null;
+      const link = id === null || o?.kind === 'table' || o?.kind === 'textbox' || o?.kind === 'note' ? this.linkAtPoint(p) : null;
+      const siField = !link && (id === null || o?.kind === 'table' || o?.kind === 'textbox' || o?.kind === 'note') ? this.siFieldAt(f, p) : null;
       const tip = link ? linkTip(link, !this.reading) : siField !== null ? this.siUi.tip(siField) : '';
       if (this.view.scroller.title !== tip) this.view.scroller.title = tip;
       if ((link || siField !== null) && (this.reading || (isMac ? e.metaKey : e.ctrlKey))) { this.view.scroller.style.cursor = 'pointer'; return; }
@@ -8741,6 +8781,17 @@ export function fitDocColumns(t: TableData, f: DocFile, textW: number): TableDat
   });
   const total = cols.reduce((a, b) => a + b, 0);
   return { ...t, cols: total > textW ? cols.map((w) => (w * textW) / total) : cols };
+}
+
+/** Columns wider together than `room` made to fit it: the widest ones only, so that the narrow ones keep their text on one line. */
+export function narrowedTo(cols: number[], room: number): number[] {
+  let left = room, most = Infinity;
+  [...cols].sort((a, b) => a - b).forEach((w, i) => {
+    if (most !== Infinity) return;
+    const even = left / (cols.length - i);
+    if (w > even) most = even; else left -= w;
+  });
+  return cols.map((w) => Math.min(w, most));
 }
 
 const EDIT_STYLE_KEY = 'chem-illustrator.makeEditable.style';

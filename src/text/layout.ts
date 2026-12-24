@@ -212,6 +212,8 @@ export interface LaidLine {
   band?: [number, number];
   /** The last line of its paragraph. */
   last: boolean;
+  /** Its paragraph's shading, and where that starts and ends on this line, from the start indent to the end one. */
+  shade?: { color: string; x1: number; x2: number };
   /** A line of a block that a field shows (a bibliography): the field's id. */
   block?: number;
   /** A table's row (the table is `block`): which row it is. */
@@ -559,6 +561,7 @@ function inColumns(f: TextFrame, defaultSize: number, measure: Measure): TextLay
     l.left += dx;
     for (const g of l.pieces) g.x += dx;
     if (l.marker) l.marker = { ...l.marker, x: l.marker.x + dx };
+    if (l.shade) l.shade = { ...l.shade, x1: l.shade.x1 + dx, x2: l.shade.x2 + dx };
     l.band = [dx, dx + w];
     inCol++;
     y2 = Math.max(y2, l.y + (l.below ?? l.descent));
@@ -1104,8 +1107,16 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       if (prev.para !== l.para) y += (paras[prev.para].spaceAfter ?? 0) + (paras[l.para].spaceBefore ?? 0);
     }
     l.y = y;
+    const prev0 = prev;
     prev = l;
     const room = Math.max(0, boxWidth - l.left - (paras[l.para].indentRight ?? 0) - (l.cutRight ?? 0));
+    const p = paras[l.para];
+    if (p.shade) {
+      // (a first line set in is shaded from where its paragraph's other lines start; a hanging one, or a list's bullet, further out)
+      const inset = prev0?.para === l.para || p.list ? 0 : Math.max(0, p.firstLine ?? 0);
+      const from = Math.min(l.left - (l.cutLeft ?? 0) - inset, l.marker?.x ?? Infinity), to = l.left + room + (l.cutRight ?? 0);
+      l.shade = p.rtl ? { color: p.shade, x1: boxWidth - to, x2: boxWidth - from } : { color: p.shade, x1: from, x2: to };
+    }
     const align = paras[l.para].align ?? f.justify;
     let shift = 0;
     if (align === 'center') shift = (room - l.width) / 2;

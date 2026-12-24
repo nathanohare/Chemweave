@@ -2336,6 +2336,7 @@ function shiftLine(l: LaidLine, dx: number, dy: number, offset: number, para: nu
     x: l.x + dx,
     pieces: l.pieces.map((g) => ({ ...g, start: g.start + offset, x: g.x + dx })),
     marker: l.marker ? { ...l.marker, start: l.marker.start + offset, x: l.marker.x + dx } : undefined,
+    ...(l.shade ? { shade: { ...l.shade, x1: l.shade.x1 + dx, x2: l.shade.x2 + dx } } : {}),
   };
 }
 
