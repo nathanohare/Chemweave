@@ -3694,7 +3694,7 @@ export class SiMode {
       // (the box's text shows an older project's captions as moved: they are moved first)
       await p.liftSectionCaptions(s, keepInline);
       await p.checkSectionText(s, t, was);
-      if (t.includes(`!figure{${id}}`) && !hasFigure(s, id)) {
+      if (parseMarkup(t).some((x) => x.figure === id) && !hasFigure(s, id)) {
         const file = await pics.writePending(rel!);
         await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
       }
@@ -3740,9 +3740,10 @@ export class SiMode {
       // (the box's text shows an older project's captions as moved: they are moved first)
       await p.liftSectionCaptions(s, keepInline);
       await p.checkSectionText(s, t, was);
+      const placed = new Set(parseMarkup(t).map((x) => x.figure));
       for (const c of copies) {
         // (taken out of the text again before it was saved, or saved already)
-        if (!t.includes(`!figure{${c.id}}`) || hasFigure(s, c.id)) continue;
+        if (!placed.has(c.id) || hasFigure(s, c.id)) continue;
         const from = this.figureSection(s, c.from);
         if (!from) throw new SiProjectError('The copied figure is no longer in the project.');
         await p.copyTextFigure(from, c.from, s, c.id, c.caption);
