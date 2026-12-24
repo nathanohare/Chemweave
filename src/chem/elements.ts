@@ -260,7 +260,7 @@ const LEADING_SYMBOL = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(
 const HALIDE_AT = /^(?:Cl|Br|F|I)(?![a-z])/;
 
 /** A group on phosphorus with its count, as written in a phosphine's formula. */
-const ON_PHOSPHORUS = /(3,5-Xyl|[omp]-Tol|Ph|Mes|Xyl|Ar|Het|Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|t-?Bu|Pr|Bu|Cy|Bn|Tol|Ad|H)([23]?)/y;
+const ON_PHOSPHORUS = /(3,5-Xyl|[omp]-Tol|Ph|Mes|Ar|Het|Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|t-?Bu|Pr|Bu|Cy|Bn|Tol|Ad|H)([23]?)/y;
 
 /**
  * A phosphine's formula out of its brackets, with its P first and its tert-butyls in brackets, where Pt would be platinum: MePPh2 and
@@ -441,10 +441,10 @@ function spellMetal(label: string): string {
     const metal = [...t.matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((m) => !GROUP_LIKE.has(m[0]) && isMetal(elementNumber(m[0]) ?? 0) && !/^(?:Pt-?Bu|N(?:iPr|iBu))/.test(t.slice(m.index)));
     const from = metal ? metal.index + metal[0].length : 0;
     if (!from || !/^[A-Za-z\d]*\(/.test(t.slice(from))) return t;
-    return t.slice(0, from) + t.slice(from).replace(/\((OC|[A-Za-z\d-]{3,12})\)(?=\d*(?:$|[A-Z(+\-−]))/g, (g, name: string) => (name === 'OC' || THIOETHER.test(name) || isPhosphine(name) ? metalLigand(g) : g));
+    return t.slice(0, from) + t.slice(from).replace(/\((OC|(?:3,5-)?[A-Za-z\d-]{3,12})\)(?=\d*(?:$|[A-Z(+\-−]))/g, (g, name: string) => (name === 'OC' || THIOETHER.test(name) || isPhosphine(name) ? metalLigand(g) : g));
   }
   const spelt = t.replace(/\(\((Me|Et|Ph|[in]-?Pr|n-?Bu)O\)3P\)/g, (_g, group: string) => `(P(O${group.replace('-', '')})3)`);
-  return spelt.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\([A-Za-z\d-]{2,12}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
+  return spelt.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\((?:3,5-)?[A-Za-z\d-]{2,12}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
 }
 
 /**
@@ -485,7 +485,7 @@ function metalLigand(g: string): string {
   const thioether = THIOETHER.exec(g.slice(1, -1));
   if (thioether) return `(S(${thioether[1].replace('-', '')})2)`;
   // (a phosphine with groups before its P and after it, or a hydrogen last: (MePPh2), (PhPMe2), (Ph2PH), (Me2PPh))
-  const mixed = /^\([A-Za-z][A-Za-z\d-]{2,12}\)$/.test(g) && (!/^\(P(?![hr])/.test(g) || /^\(Pt-?Bu/.test(g)) ? phosphine(g.slice(1, -1)) : null;
+  const mixed = /^\((?:3,5-)?[A-Za-z][A-Za-z\d-]{2,12}\)$/.test(g) && (!/^\(P(?![hr])/.test(g) || /^\(Pt-?Bu/.test(g)) ? phosphine(g.slice(1, -1)) : null;
   if (mixed && !DONOR_LAST.test(g)) return `(${mixed})`;
   const nitrile = NITRILE.exec(g);
   if (nitrile) return `(NC${(nitrile[1] ?? nitrile[2]).replace('-', '').replace(/^(?:CH2CH3|C2H5)$/, 'Et')})`;

@@ -66,11 +66,11 @@ describe('a diazo group written in a label', () => {
 });
 
 describe('azo compounds written as one label', () => {
-  // Structures by name in PubChem: azo-tert-butane, 2,2'-azobis(2-methylpropionitrile), azoethane, hexafluoroazomethane,
+  // Structures by name in PubChem: azo-tert-butane, 2,2'-azobis(2-methylpropionitrile), azoethane, 1,1'-azobutane, hexafluoroazomethane,
   // 2,2'-azopropane, azobenzene, 4-methoxyazobenzene, 1,4-bis(phenylazo)benzene, diethyl azodicarboxylate
   it.each([
     ['Me3CN2CMe3', 'CC(C)(C)N=NC(C)(C)C'], ['Me3CN=NCMe3', 'CC(C)(C)N=NC(C)(C)C'], ['(CH3)3CN2C(CH3)3', 'CC(C)(C)N=NC(C)(C)C'], ['NCC(Me)2N2C(Me)2CN', 'CC(C)(C#N)N=NC(C)(C)C#N'],
-    ['C2H5N2C2H5', 'CCN=NCC'], ['CF3N2CF3', 'FC(F)(F)N=NC(F)(F)F'], ['Me2CHN2CHMe2', 'CC(C)N=NC(C)C'], ['Me2CHN=NCHMe2', 'CC(C)N=NC(C)C'], ['(Ph)N2(Ph)', 'c1ccc(cc1)N=Nc1ccccc1'],
+    ['C2H5N2C2H5', 'CCN=NCC'], ['CF3N2CF3', 'FC(F)(F)N=NC(F)(F)F'], ['NCCMe2N2CMe2CN', 'CC(C)(C#N)N=NC(C)(C)C#N'], ['CH3(CH2)3N2(CH2)3CH3', 'CCCCN=NCCCC'], ['Me2CHN2CHMe2', 'CC(C)N=NC(C)C'], ['Me2CHN=NCHMe2', 'CC(C)N=NC(C)C'], ['(Ph)N2(Ph)', 'c1ccc(cc1)N=Nc1ccccc1'],
     ['C6H5N2C6H5', 'c1ccc(cc1)N=Nc1ccccc1'], ['PhN2(C6H4OMe)', 'COc1ccc(cc1)N=Nc1ccccc1'], ['PhN2C6H4N2Ph', 'c1ccc(cc1)N=Nc1ccc(cc1)N=Nc1ccccc1'], ['EtOC(O)N2C(O)OEt', 'CCOC(=O)N=NC(=O)OCC'],
   ])('%s', (label, smiles) => { expect(saved(drawn(label))).toBe(canonical(smiles)); expect(warned(drawn(label))).toBe(''); });
   it('reads each of two azo or diazo groups', () => {
@@ -78,6 +78,10 @@ describe('azo compounds written as one label', () => {
     for (const [label, smiles] of [['CH3N2CH2CH2N2CH3', 'CN=NCCN=NC'], ['PhN2CH2N2Ph', 'c1ccc(cc1)N=NCN=Nc1ccccc1'], ['N2CHN2Ph', '[N-]=[N+]=CN=Nc1ccccc1']]) expect(saved(drawn(label)), label).toBe(canonical(smiles));
     // (a carbon with a bond too many is still flagged)
     expect(warned(drawn('N2CHCH2N2'))).toContain('5 bonds');
+    expect(warned(drawn('Me3CN2'))).toContain('5 bonds');
+  });
+  it('a label of thousands of N2 is left unread, not an error', () => {
+    for (const label of [`Ph${'N2CH2'.repeat(3000)}N2Ph`, `${'N2CHCO'.repeat(3000)}CHN2`]) expect(() => labelTip(label, [])).not.toThrow();
   });
   it('keeps an acyl after N2H one, and a diazo salt', () => {
     // no source needed: the acetyl is written C(O)Me; sodium diazoacetate by name in PubChem
@@ -112,6 +116,9 @@ describe('a nitrile, azide or nitro group written first, joined by what is writt
   it('and keeps what is written after the aryl group', () => {
     // no source needed: each written out from its label, with a methyl on its aryl group
     for (const [label, smiles] of [['O2NArBr', 'C*(Br)[N+](=O)[O-]'], ['N3ArMe', 'C*(C)N=[N+]=[N-]'], ['SCNArCl', 'C*(Cl)N=C=S'], ['NCArOMe', 'C*(OC)C#N']]) expect(saved(drawn(label, 1)), label).toBe(canonical(smiles));
+    // (joined by its other end where that has room, O2NArO as O2NC6H4O, and whole on its own)
+    for (const [label, smiles] of [['O2NArO', 'CO*[N+](=O)[O-]'], ['O2NArNH', 'CN*[N+](=O)[O-]'], ['NCArCO', 'CC(=O)*C#N'], ['O2NArSO2', 'CS(=O)(=O)*[N+](=O)[O-]']]) expect(saved(drawn(label, 1)), label).toBe(canonical(smiles));
+    for (const [label, smiles] of [['O2NArBr', 'Br*[N+](=O)[O-]'], ['NCArOMe', 'CO*C#N'], ['O2NHetAr', '*[N+](=O)[O-]']]) expect(saved(drawn(label)), label).toBe(canonical(smiles));
   });
 });
 
@@ -120,7 +127,7 @@ describe('ligands and complexes written in other ways', () => {
   it.each([
     ['TolPtBu2', 'Cc1ccc(P(C(C)(C)C)C(C)(C)C)cc1'], ['MePtBu2', 'CP(C(C)(C)C)C(C)(C)C'], ['PtBuPh2', 'CC(C)(C)P(c1ccccc1)c1ccccc1'], ['AdPtBu2', 'CC(C)(C)P(C(C)(C)C)C12CC3CC(CC(C3)C1)C2'], ['(Me2S)', 'CSC'],
     ['PdCl2((MeO)3P)2', 'Cl[Pd]Cl.COP(OC)OC.COP(OC)OC'], ['Pd(MeOPPh2)2', '[Pd].COP(c1ccccc1)c1ccccc1.COP(c1ccccc1)c1ccccc1'], ['PdCl2(Me2SO)2', 'Cl[Pd]Cl.CS(C)=O.CS(C)=O'],
-    ['o-TolPtBu2', 'Cc1ccccc1P(C(C)(C)C)C(C)(C)C'], ['3,5-XylPtBu2', 'Cc1cc(C)cc(P(C(C)(C)C)C(C)(C)C)c1'], ['ArPtBu2', '*P(C(C)(C)C)C(C)(C)C'], ['PtBu2Ar', '*P(C(C)(C)C)C(C)(C)C'], ['(TolPtBu2)', 'Cc1ccc(P(C(C)(C)C)C(C)(C)C)cc1'],
+    ['o-TolPtBu2', 'Cc1ccccc1P(C(C)(C)C)C(C)(C)C'], ['3,5-XylPtBu2', 'Cc1cc(C)cc(P(C(C)(C)C)C(C)(C)C)c1'], ['ArPtBu2', '*P(C(C)(C)C)C(C)(C)C'], ['PtBu2Ar', '*P(C(C)(C)C)C(C)(C)C'], ['ClAu(3,5-XylPtBu2)', 'Cl[Au].Cc1cc(C)cc(P(C(C)(C)C)C(C)(C)C)c1'], ['(TolPtBu2)', 'Cc1ccc(P(C(C)(C)C)C(C)(C)C)cc1'],
     ['PdCl2(o-TolPPh2)2', 'Cl[Pd]Cl.Cc1ccccc1P(c1ccccc1)c1ccccc1.Cc1ccccc1P(c1ccccc1)c1ccccc1'], ['Cl2Ge(1,4-dioxane)', 'Cl[Ge]Cl.C1COCCO1'],
     ['GeCl2(dioxane)', 'Cl[Ge]Cl.C1COCCO1'], ['GeCl2·dioxane', 'Cl[Ge]Cl.C1COCCO1'],
   ])('%s reads as its name says', (label, smiles) => { expect(saved(drawn(label))).toBe(canonical(smiles)); });
