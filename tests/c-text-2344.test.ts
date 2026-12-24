@@ -33,6 +33,8 @@ describe('boiling points', () => {
   it('a length after one is no pressure', () => {
     for (const t of ['100 °C, 5 micron filter', '100 °C (0.5 micron membrane)']) expect(bp(t), t).toEqual(both('100'));
     expect(bp('100 °C at 50 microns')).toEqual(both('-'));
+    for (const t of ['capillary 3 mm, 100 °C', 'column 10 mm, 100 °C']) expect(bp(t), t).toEqual(both('100'));
+    for (const t of ['10 mm: 100 °C', 'bp 10 mm, 100 °C']) expect(bp(t), t).toEqual(bp('100 °C at 10 mm Hg'));
   });
   it('a pressure after "under", with the word pressure, or as a range with decimals', () => {
     const plain = bp('100 °C at 10 mm Hg');
@@ -43,6 +45,10 @@ describe('boiling points', () => {
     for (const t of ['10 psig: 120 °C', 'at 10 barg: 120 °C', '120 °C at 1 atm gauge', '120 °C under 760 mm Hg gauge pressure', 'at 10 psig, 120 °C', 'at 10 psi gauge: 120 °C', 'at 1.0x10⁻³ mm Hg: 120 °C', '10⁻³ mm Hg: 120 °C', 'at 1.0×10-3 mm Hg: 120 °C', '10⁻² psi: 120 °C', '10⁻² in. Hg: 120 °C', '10⁰ barg: 120 °C', '10¹ psig: 120 °C', '10² µm Hg: 120 °C']) expect(bp(t), t).toEqual(both('-'));
     // (1 atm = 101325 Pa: NIST SP 811, appendix B.8)
     for (const t of ['760 mm Hg: 120 °C', '1.013×10⁵ Pa: 120 °C', '10⁵ Pa, 120 °C', '1.013×10^5 Pa: 120 °C', 'At 1.013x10+5 Pa: 120 °C', '100 °C at 10⁻² mm Hg, 120 °C at atmospheric pressure', '10⁵ Pa: 120 °C; 50 °C at 10 mm Hg']) expect(bp(t), t).toEqual(both('120'));
+  });
+  it('a comma or a point straight before the pressure does not hide it', () => {
+    for (const t of ['Vigreux column,10 mm Hg: 120 °C', 'b.p.10 mm Hg: 120 °C']) expect(bp(t), t).toEqual(bp('10 mm Hg: 120 °C'));
+    for (const t of ['.5 mm Hg: 120 °C', 'at -10 mm Hg: 120 °C']) expect(bp(t)[0], t).not.toBe('120');
   });
   it('"bp: decomposes at" is no boiling point beside one under vacuum', () => {
     for (const t of ['bp: decomposes at 250 °C; 100 °C at 10 mm Hg', '482 °F (250 °C) decomposes; 119 °C at 10 mm Hg']) expect(bp(t), t).toEqual(both('-'));
@@ -79,6 +85,8 @@ describe('densities', () => {
     expect(readDensity(['Density (gas) (water = 1): 0.98'])).toBeNull();
     // (what else stands after "liquid" says what the number is)
     for (const t of ['Density (liquid, g/L): 1.25', 'Density (solid, bulk): 0.5', 'Density (liquid, 10% aq.): 1.07']) expect(readDensity([t]), t).toBeNull();
+    for (const t of ['Density (liquid, 20 °C): 1.07 (10% aq.)', '1.07 (10% aq.)', '1.07 g/mL (10 wt% in water)', '1.07 at 20 °C (5% w/v)']) expect([densityCell(t)?.value ?? null, readDensity([t])], t).toEqual([null, null]);
+    for (const t of ['1.07 (98% w/w)', '1.07 g/mL (99%)', '1.07 (100% in water)']) expect([densityCell(t)?.value, readDensity([t])], t).toEqual([1.07, 1.07]);
     for (const t of ['Density (liquid, at 20 °C): 0.98', 'Density (liquid, 20/4 °C): 0.98', 'Density (liquid, 293 K): 0.98']) expect(readDensity([t]), t).toBe(0.98);
   });
 });
@@ -148,6 +156,9 @@ describe('Manuscript Check: Word tables', () => {
     expect(fields([['', 'Before', 'After'], ['Entry', 'ee', 'er'], ['1', '80%', '97:3']])).toEqual([{ entry: '1', er: '97:3' }]);
     expect(fields([['', 'Before', 'After'], ['Entry', 'er', 'ee'], ['1', '90:10', '97%']])).toEqual([{ entry: '1', ee: '97' }]);
     expect(fields([['', 'Before', 'After'], ['Entry', 'ee', 'ee'], ['1', '80%', '']])).toEqual([{ entry: '1', ee: '80' }]);
+    // ("—" and the like after it give nothing to go by)
+    for (const none of ['—', 'n.d.', 'trace']) expect(fields([['', 'Before', 'After'], ['Entry', 'er', 'ee'], ['1', '90:10', none]]), none).toMatchObject([{ er: '90:10' }]);
+    expect(fields([['', 'Before', 'After'], ['Entry', 'er', 'ee'], ['1', '90:10', 'rac']])).not.toMatchObject([{ er: '90:10' }]);
   });
   it('"80%" and "80" in two groups are one yield', () => {
     expect(fields([['', 'Ligand L1', 'Ligand L2'], ['Entry', 'Yield', 'Yield'], ['1', '80%', '80']])).toEqual([{ entry: '1', yield: '80' }]);
@@ -175,6 +186,8 @@ describe('Import SI: er, dr and ee', () => {
       expect(one.left.join(' '), t).toContain('6:1');
     }
     expect(read('White solid (45 mg, 90%). 90 to 10 ER.').ee).toBe('90:10 er');
+    // (listed as it is printed, "to" and all)
+    for (const t of ['97 to 3 er before recrystallization', 'er 97 to 3 before recrystallization']) expect(read(`White solid (45 mg, 90%). 99% ee, ${t}.`).left.join(' '), t).toContain(t);
     expect(read('White solid (45 mg, 90%, 10:1 dr (starting material recovered)).').dr).toBe('10:1');
   });
   it('"97 to 3 er", "DR." at a sentence’s end and "E.R. (S/R = 3:97)" are read', () => {
@@ -182,6 +195,11 @@ describe('Import SI: er, dr and ee', () => {
     for (const t of ['er (97 to 3)', 'er (HPLC) 97 to 3', 'er of 97 to 3', '(97 to 3) er', '( 97 to 3 ) er', 'E.R. (S/R = 97 to 3)', 'er = 97 to 3', 'er (97 to 3, HPLC)']) expect(read(`White solid (45 mg, 90%). ${t}.`).ee, t).toBe('97:3 er');
     expect(read('White solid (45 mg, 90%). 10:1 DR.')).toMatchObject({ dr: '10:1', left: [] });
     expect(read('White solid (45 mg, 90%). E.R. (S/R = 3:97).')).toMatchObject({ ee: '3:97 er', left: [] });
+  });
+  it('a percentage of ee or de is no eluent', () => {
+    const eluent = (t: string): unknown => { const c = newCompound('1a', 'x'); parseData(t, c); return c.values.ee?.eluent; };
+    for (const t of ['99% ee, er (97:3) before recrystallization.', '97:3 er, 99% de.', '99% ee.']) expect(eluent(t), t).toBeUndefined();
+    expect(eluent('99% ee, 10% iPrOH/hexanes, 1.0 mL/min.')).toBe('10% iPrOH/hexanes');
   });
   it('a dr of before in a later sentence is listed, and the brackets of a method stay whole', () => {
     expect(read('97:3 er (HPLC). The major isomer had 10:1 dr before recrystallization.')).toMatchObject({ ee: '97:3 er', dr: undefined, left: ['10:1 dr before recrystallization'] });

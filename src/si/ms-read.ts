@@ -570,7 +570,9 @@ export function wordTable(rows: string[][]): P.Table | null {
       // (beside an ee or er of "After", none of "Before" is kept: the er 90:10 before it, the ee 97% after it)
       if (cols.some((k) => EARLIER.test(titles[k]))) {
         const now = P.rowFields(Object.fromEntries(Object.entries(cells).filter(([t]) => !EARLIER.test(t))));
-        if ((now.ee ?? now.er) !== undefined) for (const f of ['ee', 'er']) if (now[f] === undefined) { delete fields[f]; if (f === 'er') delete fields.ee_from_er; }
+        // (one that is given: "—" or "n.d." after it says nothing)
+        const given = (v: unknown): boolean => /\d/.test(String(v ?? '')) || P.isRacemic(v);
+        if (given(now.ee) || given(now.er)) for (const f of ['ee', 'er']) if (now[f] === undefined) { delete fields[f]; if (f === 'er') delete fields.ee_from_er; }
       }
       outRows.push({ cells, fields, bbox: [] as unknown as P.TableRow['bbox'] });
     }

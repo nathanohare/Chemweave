@@ -446,6 +446,8 @@ const IN_SOLUTION = /\(\s*(?!100 ?%)\d+(?:\.\d+)?(?: ?[-–] ?\d+(?:\.\d+)?)? ?%
 /** A solution named before its values: "Solution: 225 °F", "88% solution: 42 °C"; "100% solution:" is the compound itself. */
 const OF_SOLUTION = /(?:^|[^%\d] ?|(?!100 ?%)\b\d+(?:\.\d+)? ?% ?)\b(?:solutions?|solns?)\.? ?:/i;
 const DISSOLVED = /\b(?:aq|aqueous|solns?|solutions?|slurry|emulsions?|mixtures?|in water)\b/i;
+/** The same in brackets with no word for a solution: "1.07 (10% aq.)", "(10 wt% in water)", "(5% w/v)"; "(98% w/w)" and "(99%)" are how pure it is. */
+const PART_OF_IT = /\(\s?(?!100(?:\.0+)? ?(?:wt\.? ?)?%)\d{1,3}(?:\.\d{1,3})?(?: ?[-–] ?\d{1,3}(?:\.\d{1,3})?)? ?(?:wt\.? ?)?%,? ?(?:w\/w ?|by (?:weight|volume) ?)?(?:aq(?:ueous)?(?![a-z])|w\/v|wt\/vol|v\/v|in [a-z])/i;
 /** Words with a salt's ending that name none: "/estimate/", "/approximate value/". */
 const NO_SALT = /^(?:(?:under|over)?estimate|(?:in)?adequate|approximate|intermediate|immediate|moderate|(?:in)?accurate|separate|appropriate|alternate|ultimate|calculate|evaluate|extrapolate|interpolate|saturate|evaporate|indicate|(?:du|tri)plicate|replicate|certificate|composite|opposite|(?:in)?definite|(?:in)?finite|website|despite|inside|outside|beside|provide|guide)$/;
 /**
@@ -455,7 +457,7 @@ const NO_SALT = /^(?:(?:under|over)?estimate|(?:in)?adequate|approximate|interme
  */
 export function anotherSubstance(after: string, name = ''): boolean {
   const own = name.toLowerCase();
-  if (IN_SOLUTION.test(after) || DISSOLVED.test(STRENGTH.exec(after)?.[0] ?? '')) return true;
+  if (IN_SOLUTION.test(after) || PART_OF_IT.test(after) || DISSOLVED.test(STRENGTH.exec(after)?.[0] ?? '')) return true;
   for (const [remark] of after.matchAll(SLASH_REMARK)) {
     if (DISSOLVED.test(remark)) return true;
     if (own && (remark.toLowerCase().replace(/\([^()]*\)/g, ' ').match(/[a-z]{3,}(?:ate|ite|ide)\b/g) ?? []).some((w) => !w.endsWith('hydrate') && !NO_SALT.test(w) && !own.includes(w))) return true;

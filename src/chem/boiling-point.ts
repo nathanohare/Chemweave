@@ -65,6 +65,8 @@ export function pressureAtStart(text: string): { mmHg: number; length: number } 
   const gauge = /^ ?\(?(?:g\b|gauge|gage)/i.test(text.slice(m[0].length));
   return { mmHg: hi < lo || gauge ? NaN : lo * mmHgPer(m[3]), length: m[0].length };
 }
+/** Whether the bare "mm" found in a text before a temperature is a length, "capillary 3 mm, 100 °C": a pressure has a colon or "pressure" after it, or "bp" straight before it. */
+const isLength = (text: string, m: RegExpExecArray): boolean => /^mm$/i.test(m[3]) && !/:\s?$|pressure/i.test(text.slice(m.index)) && !/\bb\.?p\.? ?:? ?$/i.test(text.slice(0, m.index));
 /**
  * The pressure in mmHg written right before a temperature, at the end of the text before it: "bp10 ", "at 10 mm Hg: ". After
  * another temperature (`later`) only with a colon, as "100 °C at 10 mm Hg, 250 °C" has the first one's there. Null when none.
@@ -79,9 +81,9 @@ export function pressureBefore(before: string, later: boolean): number | null {
   if (!m) return null;
   if (!(later ? /^ ?\]? ?\)?(?: ?\(?(?:gauge|gage|g)\)?)?(?: pressure)? ?: ?$/i : /^ ?\]? ?\)?(?: ?\(?(?:gauge|gage|g)\)?)?(?: pressure)? ?[:,=]? ?$/i).test(t.slice(m.index + m[0].length))) return null;
   if (/[\d×^*⁻] ?$|\d ?[.,+−-]$/.test(t.slice(0, m.index))) return NaN;
-  if (/[.,+−-]$/.test(t.slice(0, m.index))) return null;
-  // ("capillary 3 mm, 100 °C" is a length: a bare mm is a pressure here only with a colon or "pressure" after it)
-  if (/^mm$/i.test(m[3]) && !/:\s?$|pressure/i.test(t.slice(m.index))) return null;
+  // (".5 mm Hg" or "-10 mm Hg" is one that can't be read; "foo,10 mm Hg" and "b.p.10 mm Hg" are read)
+  if (/[+−-]$|(?:^|[^A-Za-z])\.$/.test(t.slice(0, m.index))) return NaN;
+  if (isLength(t, m)) return null;
   return pressureAtStart(t.slice(m.index))?.mmHg ?? null;
 }
 /** A pressure written with a power of ten at the end of the text before a temperature: "1.0×10⁻³ mm Hg: ", "10⁵ Pa, ", "1.013×10^5 Pa: ". */
@@ -154,10 +156,11 @@ function readings(text: string): Reading[] {
     // Is each pressure written before its temperature ("760 mm Hg: 245 °C, 10 mm Hg: 118 °C") or after
     // it? Before, when every temperature has one before it and none follows the last: the text between two
     // temperatures reads the same either way.
-    const first = found.length > 0 && found.every((f) => pressureIn(f.before)) && !pressureIn(found[found.length - 1].own);
+    const pressuresAhead = (before: string): RegExpExecArray[] => [...before.matchAll(PRESSURES)].filter((p) => !isLength(before, p));
+    const first = found.length > 0 && found.every((f) => pressuresAhead(f.before).length) && !pressureIn(found[found.length - 1].own);
     let was: ReturnType<typeof changeAt> = null;
     found.forEach(({ m, c, before, own, rest }, k) => {
-      const ahead = [...before.matchAll(PRESSURES)], sub = BP_SUBSCRIPT.exec(before);
+      const ahead = pressuresAhead(before), sub = BP_SUBSCRIPT.exec(before);
       // (of two between one temperature and the next, "118 °C at 10 mm Hg, 760 mm Hg: 245 °C", the first is the earlier one's)
       const lead = first || k === 0 || ahead.length > 1 ? ahead[ahead.length - 1] : undefined;
       const after = first ? null : pressureIn(own), p = after ?? lead;

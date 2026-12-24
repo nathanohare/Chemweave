@@ -954,8 +954,9 @@ export function parseEe(textIn: string): Values {
   if (method) value.method = method.group(1);
   const col = columnIn(text);
   if (col) value.column = rstrip(cleanSpace(col.name), ' ,;.');
-  const elu = search(ELUENT, col ? text.slice(col.end) : text);
-  if (elu && !fullmatch(rx('\\d+(?:\\.\\d+)?\\s*%\\s*ee'), elu[0])) value.eluent = strip(elu[0]);
+  // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)")
+  const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|purity|pure|conversion)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
+  if (elu) value.eluent = strip(elu[0]);
   const flow = search(rx('(\\d+(?:\\.\\d+)?)\\s*mL\\s*/\\s*min'), text);
   if (flow) value.flow = flow.group(1);
   const nm = search(rx('(?:λ\\s*=?\\s*)?(\\d{3})\\s*nm\\b'), text);
@@ -1260,8 +1261,13 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     let from = 0;
     into.unrecognised = into.unrecognised.map((t, k) => {
       const own = t.replace(/\.$/, ''), at = k < kept ? -1 : text.indexOf(own, from);
-      if (at >= 0) from = at;
-      return at < 0 ? t : raw.slice(at, at + own.length) + t.slice(own.length);
+      if (at < 0) return t;
+      from = at;
+      // (with what stands in the text as printed where the text read has only spaces: "97 to 3 er" is read as "   97:3 er")
+      let a = at, b = at + own.length;
+      while (text[a - 1] === ' ') a--;
+      while (text[b] === ' ') b++;
+      return raw.slice(a, b).trim() + t.slice(own.length);
     });
   }
 }

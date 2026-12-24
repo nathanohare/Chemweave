@@ -832,7 +832,7 @@ export function isCited(text: string, at: number): boolean {
   // (a shift of the product's, "Product 171, 60, 21")
   if (!m[1] && /^\d{3}\s{0,3},\s{0,3}\d/.test(text.slice(at, at + 12)) && !CITED_LIST.test(before)) return false;
   // (nor the first of three falling ones with no decimals after one compound's name, "Product 28, 21, 14"; not "See compound 28, 21, 14")
-  const falling = /^(\d{2})\s{0,3},\s{0,3}(\d{1,2})\s{0,3},\s{0,3}(\d{1,2})(?![\w.-])/.exec(text.slice(at, at + 24));
+  const falling = /^(\d{2})\s{0,3},\s{0,3}(\d{1,2})\s{0,3},\s{0,3}(\d{1,2})(?!\.\d|[\w-])/.exec(text.slice(at, at + 24));
   if (!m[1] && falling && Number(falling[1]) > Number(falling[2]) && Number(falling[2]) > Number(falling[3]) && /(?:^|[^A-Za-z\s]\s{0,3})(?:compound|cmpd\.?|product)\s{1,3}$/i.test(before)) return false;
   return !/\d[a-z]?\s{0,3},\s{0,3}$/i.test(m[1]) || CITED_LIST.test(before);
 }
@@ -852,11 +852,13 @@ export function shiftsAfter(text: string): boolean {
   return false;
 }
 /** Whether the number at `at` is a pH, a pD or a pKa and no shift, "δ 2.1, pH 7.4", "pH of ca. 7.4 (phosphate buffer)", also the second of two, "pH 7.4 ± 0.1",
- *  "pH 7.4 and 9.0"; not a proton's label, "oH 7.45, mH 7.20, pH 7.05". */
+ *  "pH 7.4 and 9.0"; not a proton's label beside another's, "oH 7.45, mH 7.20, pH 7.05", "pH 7.05, mH 7.20". */
 export function isAcidity(text: string, at: number): boolean {
   const before = text.slice(Math.max(0, at - 240), at);
-  return /(?:^|[^A-Za-z])p(?:[HD]\*?|K[aₐ])\s{0,3}(?:(?:of|was|is|at|adjusted\s{1,3}to)\s{1,3})?(?:ca\.?|about|[=:≈~∼<>≤≥])?\s{0,3}(?:\d{1,2}(?:[.,]\d{1,2})?\s{0,3}(?:\/|±|and|to|[-–−])\s{0,3}|\d{1,2},(?=$)){0,3}$/.test(before)
-    && !/(?:^|[^A-Za-z])[om]H(?![A-Za-z])/.test(before);
+  // (only a bare "pH 7.05" can be a proton's: not a pKa, "pH of 7.4" or "pH 7.4 buffer")
+  const labels = /(?:^|[^A-Za-z])[om]H\s{0,3}[=:]?\s{0,3}\d/, proton = /(?:^|[^A-Za-z])pH\s{0,3}[=:]?\s{0,3}$/.test(before)
+    && !/^[\d.,]{1,6}\s{0,3}\(?(?:[A-Za-z0-9]{1,12}\s{1,3})?(?:buffer|phosphate|D2O|D₂O|H2O|H₂O)/.test(text.slice(at, at + 40)) && (labels.test(before) || labels.test(text.slice(at, at + 60)));
+  return !proton && /(?:^|[^A-Za-z])p(?:[HD]\*?|K[aₐ])\s{0,3}(?:(?:of|was|is|at|adjusted\s{1,3}to)\s{1,3})?(?:ca\.?|about|[=:≈~∼<>≤≥])?\s{0,3}(?:\d{1,2}(?:[.,]\d{1,2})?\s{0,3}(?:\/|±|and|to|[-–−])\s{0,3}|\d{1,2},(?=$)){0,3}$/.test(before);
 }
 /** Whether the number from `start` to `end` is a temperature with the same one in its bracket, at the end of a heading,
  *  "(δ 25 (298 K)): 171.4", "(δ 20.0 (293.15 K)): 7.26", "δ 298 [25 °C]: 171.4": never a shift with the temperature it was measured at, "25.4 (298 K), 14.1",

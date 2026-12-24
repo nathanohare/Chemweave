@@ -139,9 +139,13 @@ describe('An NMR report', () => {
   it('with a proton\'s label pH beside oH and mH keeps its shift', () => {
     for (const end of [', pH 7.4 (phosphate buffer)', ', pKa 4.8 (lit.)', ', pD 7.4 (buffer)']) expect(checked(`1H NMR (400 MHz, D2O) δ 3.60 (s, 3H), 2.10 (s, 3H)${end}`), end).toEqual([3.6, 2.1]);
     expect(inSi('1H NMR (400 MHz, CDCl3) δ oH 7.45, mH 7.20, pH 7.05')).toEqual([7.45, 7.2, 7.05]);
+    expect(inSi('1H NMR (400 MHz, CDCl3) δ pH 7.05, mH 7.20, oH 7.45')).toEqual([7.05, 7.2, 7.45]);
+    // (an acidity after them is still none)
+    for (const end of [', pKa 4.8', ', pD 7.4', ', pH 7.4 (phosphate buffer)', ', pH of 7.4']) expect(inSi(`1H NMR (400 MHz, D2O) δ oH 7.45, mH 7.20${end}`), end).toEqual([7.45, 7.2]);
   });
   it('that goes on with a compound\'s name and whole numbers keeps the first of them', () => {
     expect(inSi('13C NMR (101 MHz, CDCl3) δ 171.4, 60.5. Product 28, 21, 14')).toEqual([171.4, 60.5, 28, 21, 14]);
+    expect(inSi('13C NMR (101 MHz, CDCl3) δ 171.4, 60.5. Product 28, 21, 14.')).toEqual([171.4, 60.5, 28, 21, 14]);
     // (a compound's number is still none)
     expect(inSi('13C NMR (101 MHz, CDCl3) δ 171.4, 60.5. Product 28')).toEqual([171.4, 60.5]);
     expect(inSi('13C NMR (101 MHz, CDCl3) δ 171.4, 60.5. Entry 12, 5, 3')).not.toContain(12);
