@@ -70,6 +70,8 @@ export interface Entry {
   decisions?: Decision[];
   /** The project was put back to what it was after this entry ('' for the start). */
   restored?: string;
+  /** What its author says about it, or about someone else's change (`about`: the registers it is of). */
+  note?: { text: string; about: string[] };
 }
 
 export interface Conflict {

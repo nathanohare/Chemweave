@@ -69,12 +69,13 @@ export function seenIn(s: State): Record<string, number> {
 
 const mustRead = (e: Entry): void => { if (!readEntry(e)) throw new HistoryError('name', 'This change can’t be written into the project’s history.'); };
 /** Add an entry of `me` with these changes or decisions, and apply it. */
-export function addEntry(s: State, me: Author, what: Partial<Draft> & { decisions?: DecisionDraft[]; restored?: string }): Entry {
+export function addEntry(s: State, me: Author, what: Partial<Draft> & { decisions?: DecisionDraft[]; restored?: string; note?: Entry['note'] }): Entry {
   const saw = seenIn(s), changes = new Map((what.changes ?? []).map((c) => [c.key, c])), deletions = [...(what.deletions ?? [])], decisions: Decision[] = [];
   for (const { changes: c, deletions: d, ...own } of what.decisions ?? []) { for (const x of c) changes.set(x.key, x); pushAll(deletions, d); decisions.push(own); }
   const e: Entry = { id: `${me.who}.${(saw[me.who] ?? 0) + 1}`, n: 1 + s.entries.reduce((m, x) => Math.max(m, x.n), 0), who: me.who, by: me.by, at: me.at, saw: Object.fromEntries(Object.entries(saw).filter(([w]) => w !== me.who)), changes: [...changes.values()] };
   if (deletions.length) e.deletions = deletions;
   if (decisions.length) e.decisions = decisions;
+  if (what.note) e.note = what.note;
   // (what waited when the whole project was put back is decided by that)
   const open = what.restored === undefined ? [] : s.conflicts.filter((c) => c.state === 'open');
   if (what.restored !== undefined) e.restored = what.restored;
@@ -384,6 +385,7 @@ export function readEntry(v: unknown): Entry | null {
     && isOptional(d.names, (l) => { const of = regOf((d.of as string[])[0])!; return (of.type === 'row' || of.type === 'col') && areTexts(l) && new Set(l).size === l.length && l.every((k) => { const r = regOf(k); return out.has(k) && r?.type === 'row' && r.item === of.item; }); });
   const isExact = (x: unknown): boolean => Array.isArray(x) && isText(x[0]) && isOrNull(x[1]) && isKind(x[2]) && isOrNull(x[3]) && readable(x[2], x[3]) && isPiece(x[0], x[2], [x[3]]);
   if (!isOptional(v.deletions, (l) => Array.isArray(l) && l.every(isDeletion)) || !isOptional(v.exact, (l) => Array.isArray(l) && l.every(isExact)) || !isOptional(v.decisions, (l) => Array.isArray(l) && l.every(isDecision)) || !isOptional(v.restored, isText)) return null;
+  if (!isOptional(v.note, (x) => isObj(x) && isText(x.text) && areTexts(x.about) && x.about.every((k) => !!regOf(k)))) return null;
   // (each thing once)
   const deleted = (v.deletions ?? []) as Deletion[], of = deleted.flatMap((d) => d.of);
   if (new Set(of).size !== of.length || deleted.some((d) => new Set(d.with).size !== d.with.length)) return null;

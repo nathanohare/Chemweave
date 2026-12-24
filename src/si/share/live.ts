@@ -11,7 +11,7 @@ import { hashOf } from '../merge/items';
 import { withoutHistory } from '../merge/history';
 import { CHANGE_FILE_EXT } from './change-file';
 import type { BackupFolder } from './backups';
-import { newWho, Session, type Copy, type Got, type Me, type Problem, type Saved, type Store } from './session';
+import { newWho, Session, type Copy, type Got, type Me, type Problem, type Reviewed, type ReviewStep, type Saved, type Store } from './session';
 import { WorkingCopy, type Beside } from './working';
 
 /** How long changes may be in the change file only before the project file is written too. */
@@ -137,6 +137,13 @@ export class LiveProject {
     this.after(got, at);
     // (also when it could not be written: the next try is a while later, not at every AutoSave)
     if (this.waits !== null) this.waits = this.now();
+    return got;
+  }
+
+  /** Decide about others' changes (Review tab). It is not in a file the others see until the next AutoSave or Save. */
+  async review(steps: readonly ReviewStep[], isWhole = false): Promise<Reviewed> {
+    const got = await this.session.review(steps, isWhole);
+    this.waits = this.session.isOwnIn ? null : this.waits ?? this.now();
     return got;
   }
 

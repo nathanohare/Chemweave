@@ -21,7 +21,9 @@ type Change =
   | { kind: 'write'; path: string; before: Uint8Array | null; after: string }
   | { kind: 'move'; from: string; to: string };
 
-export interface UndoStep { label: string; changes: Change[] }
+/** Does what a step that is no change of files is taken back by, and gives what takes that back in turn; it throws when it can't. */
+export type Act = () => Promise<Act>;
+export interface UndoStep { label: string; changes: Change[]; act?: Act }
 
 /** The most steps kept (the oldest goes first). */
 export const MAX_STEPS = 100;
@@ -153,7 +155,7 @@ export class JournalFolder implements SiFolder {
   private finish(): void {
     const s = this.open;
     this.open = null;
-    if (!s?.changes.length) return;
+    if (!s?.changes.length && !s?.act) return;
     this.undos.push(s);
     const gone = this.redos;
     this.redos = [];
@@ -164,6 +166,28 @@ export class JournalFolder implements SiFolder {
     this.dropped = keep ? { step: s, redos: gone } : null;
     this.forget([...(before?.redos ?? []), ...(keep ? [] : gone), ...this.trim()]);
     this.onChange?.();
+  }
+
+  /** Something was done that is not in the project's files as this folder sees them (a decision in a shared project): one step, taken back by `act`. */
+  did(label: string, act: Act): void {
+    if (this.depth > 0) throw new Error('A step is open');
+    this.settle();
+    this.open = { label, changes: [], act };
+    this.finish();
+  }
+
+  /** Whether the step Undo (or Redo) would take back is one of `did`: actAgain does it then, and not undo or redo. */
+  isAct(redo: boolean): boolean { this.settle(); return !!(redo ? this.redos : this.undos).at(-1)?.act; }
+
+  /** Take back the last step when it is one of `did`; its name. What it changes goes in as others' changes do, so no Undo of files may be under way, nor be waited for by it. */
+  async actAgain(redo: boolean): Promise<string | null> {
+    const step = (redo ? this.redos : this.undos).at(-1);
+    if (!step?.act) return null;
+    const act = await step.act(), list = redo ? this.redos : this.undos, at = list.lastIndexOf(step);
+    if (at >= 0) list.splice(at, 1);
+    (redo ? this.undos : this.redos).push({ label: step.label, changes: [], act });
+    this.onChange?.();
+    return step.label;
   }
 
   /** The Redo steps the last step ended, kept so takeBack can give them back with it. */
@@ -279,6 +303,7 @@ export class JournalFolder implements SiFolder {
     const from = redo ? this.redos : this.undos;
     const step = from[from.length - 1];
     if (!step) return null;
+    if (step.act) throw new UndoError(`${redo ? 'Redo' : 'Undo'} ${step.label} is not a change of files.`);
     const changed = await this.changedSince(step);
     if (changed.length) {
       const names = changed.slice(0, 3).join(', ') + (changed.length > 3 ? ` and ${changed.length - 3} more` : '');

@@ -24,7 +24,7 @@ import { pushAll } from '../../io/min-max';
 import { differences, newState, type Entry } from '../merge/engine';
 import { addEntries, addEntry, copyId, HistoryError, historyFiles, isSameEntry, LostError, mergeChecked, openHistory, OtherHistoryError, rankAll, record, recordOutside, SameEntryError, stateAt, withoutHistory, type History } from '../merge/history';
 import { filesOf, hashOf, isContent, itemsOf, ownerOf, type Blobs, type Files, type Items } from '../merge/items';
-import { decisionOn } from '../merge/record';
+import { decisionOn, undoing } from '../merge/record';
 import { isObj } from '../merge/registers';
 import { FORMAT_VERSION } from '../project';
 import { arrived, CHANGE_FILE_EXT, filesIn, madeFrom, openFrom, readChangeFile, readStart, startFile, startOf, writeChangeFile, type ChangeFile } from './change-file';
@@ -79,6 +79,23 @@ export interface Got {
   problems: Problem[];
 }
 export interface Saved extends Got { saved: boolean }
+
+/** One thing a person does in a review: decide a conflict, take back what an entry changed (`keys`: only these registers of it), or say something about a change. */
+export type ReviewStep = { decide: string; choice: 'accept' | 'reject'; note?: string } | { undo: string; keys?: readonly string[]; note?: Entry['note'] } | { note: NonNullable<Entry['note']> };
+/** `isIn`: it was done, all that could be. */
+export interface Reviewed {
+  isIn: boolean;
+  isChanged: boolean;
+  /** The entries it made. */
+  made: string[];
+  /** Steps that could not be done: what they were about was settled, or changed again since. */
+  left: ReviewStep[];
+  /** Registers that stay as they are, as they were changed again since. */
+  stuck: string[];
+  /** Files that would have to be there and were not kept: nothing was done. */
+  missing: string[];
+  problems: Problem[];
+}
 
 /** (What has letters that are not in A to Z gets a hash in place of them, so that two such names are not one.) */
 function slug(s: string): string {
@@ -356,6 +373,48 @@ export class Session {
       if (isOpen) await this.remember();
       return { isChanged, brought, missing, problems };
     } catch (e) { back(); throw e; }
+  }
+
+  /**
+   * What this person decides about others' changes: into the history and the working copy, all of
+   * it or nothing. It goes to the others as what they type does, with the next AutoSave or Save.
+   * `isWhole`: nothing is done when any of it can't be.
+   */
+  review(steps: readonly ReviewStep[], isWhole = false): Promise<Reviewed> {
+    return this.inTurn(async () => {
+      await this.record();
+      const made: string[] = [], left: ReviewStep[] = [], stuck = new Set<string>(), missing: string[] = [], me = { who: this.who, by: this.me.by, at: this.now().toISOString() };
+      const got = await this.taking(true, async (problems) => {
+        // (on a copy: a history that is in use is never changed by what may not be done)
+        const s = stateAt(this.state, this.state.entries.length), next: History = { ...this.history, state: s };
+        for (const step of steps) {
+          let e: Entry | null = null;
+          if ('decide' in step) {
+            const c = s.conflicts.find((x) => x.id === step.decide);
+            if (c) e = addEntry(s, me, { decisions: [decisionOn(s, c, step.choice, step.note)] });
+          } else if ('undo' in step) {
+            const was = s.entries.find((x) => x.id === step.undo);
+            if (was) {
+              const { stuck: stays, ...draft } = undoing(s, this.who, was, step.keys ? was.changes.filter((c) => step.keys!.includes(c.key)) : was.changes);
+              for (const k of stays) stuck.add(k);
+              // (that a structure and its data were looked at changes nothing: taken back by saying the other)
+              const checked = draft.changes.length ? [] : (was.decisions ?? []).filter((d) => d.was.kind === 'check').flatMap((d) => { const c = s.conflicts.find((x) => x.id === d.conflict); return c ? [decisionOn(s, c, d.choice === 'accept' ? 'reject' : 'accept')] : []; });
+              if (draft.changes.length || checked.length) e = addEntry(s, me, { ...draft, decisions: checked, note: step.note });
+            }
+          } else e = addEntry(s, me, { note: step.note });
+          if (e) made.push(e.id); else left.push(step);
+        }
+        if (!made.length || (isWhole && (left.length || stuck.size))) { made.length = 0; return; }
+        const had = [this.state.items, this.state.view(this.who).items];
+        for (const items of [s.items, s.view(this.who).items]) for (const [k, it] of items) {
+          if (it.kind === 'blob' && had.every((x) => x.get(k)?.value !== it.value)) for (const [name, hash] of JSON.parse(it.value) as [string, string][]) if (!this.blobs.has(hash) && !missing.includes(name)) missing.push(name);
+        }
+        if (missing.length) return;
+        this.merge(next, new Map(), '', problems);
+      });
+      const isIn = made.length > 0 && !missing.length && !got.problems.length;
+      return { isIn, isChanged: got.isChanged, made: isIn ? made : [], left, stuck: [...stuck], missing, problems: got.problems };
+    });
   }
 
   /** Merge another copy's history in, or say why not. */

@@ -1,45 +1,16 @@
 // A shared SI project open in the app (src/si/share/live.ts): several people's programs, each with
 // the project itself (SiProject) on its working copy, as the page has it.
 import { describe, expect, it } from 'vitest';
-import { MemoryFolder, type SiFolder } from '../src/si/folder';
+import { MemoryFolder } from '../src/si/folder';
 import { JournalFolder } from '../src/si/journal';
 import { ChangeCounter } from '../src/si/packed';
 import { SiProject, SPECTRA_ID } from '../src/si/project';
-import type { BackupFolder } from '../src/si/share/backups';
-import { backupKey, LiveProject, problemText, WHOLE_EVERY, type Place } from '../src/si/share/live';
+import { backupKey, LiveProject, problemText, WHOLE_EVERY } from '../src/si/share/live';
 import { SHARED_FORMAT } from '../src/si/share/session';
-import type { Beside } from '../src/si/share/working';
 import { fixture } from './si-merge-fixture';
 import { C, C2, enc } from './si-merge-helpers';
 import { Cloud, Computer, settle } from './si-share-cloud';
-
-const mapFolder = (m: Map<string, Uint8Array>): BackupFolder & Beside => ({ list: async () => [...m.keys()], read: async (n) => m.get(n) ?? null, write: async (n, b) => { m.set(n, b); }, remove: async (n) => { m.delete(n); } });
-
-class Program {
-  disk = new MemoryFolder('copy'); beside = new Map<string, Uint8Array>(); own = new Map<string, Uint8Array>();
-  counter!: ChangeCounter; folder!: SiFolder; project!: SiProject; live!: LiveProject;
-  ms = Date.UTC(2026, 0, 1); isBusy = false; draws = 0;
-  constructor(readonly pc: Computer, readonly by: string) {}
-  place(): Place {
-    this.counter = new ChangeCounter(this.disk); this.folder = new JournalFolder(this.counter);
-    return { store: this.pc, folder: this.disk, beside: mapFolder(this.beside), own: mapFolder(this.own), me: { by: this.by, computer: this.pc.name, device: `id${this.pc.name}` }, changes: () => this.counter.changes, now: () => new Date(++this.ms) };
-  }
-  private async shown(live: LiveProject | null): Promise<this> {
-    this.live = live!;
-    this.project = await SiProject.open(this.folder);
-    this.live.show({ isBusy: () => this.isBusy, put: async (put) => { if (await put()) { await this.project.reload(); this.draws++; } } });
-    return this;
-  }
-  async open(): Promise<this> { this.disk = new MemoryFolder('copy'); this.beside.clear(); return this.shown(await LiveProject.open(this.place())); }
-  async again(): Promise<this> { return this.shown(await LiveProject.recover(this.place())); }
-  get(id: string, field = 'yield'): unknown { const v = this.project.compound(id).data.values as Record<string, { percent?: string; text?: string }>; return v[field]?.percent ?? v[field]?.text; }
-  async set(id: string, percent: string): Promise<void> { const c = this.project.compound(id); (c.data.values as Record<string, unknown>).yield = { percent }; await this.project.saveCompound(c); }
-}
-async function two() {
-  const cloud = new Cloud(), pcs = ['LAPTOP', 'DESKTOP-2'].map((n) => new Computer(cloud, n));
-  pcs[0].put('P.chemsi', fixture()); settle(cloud);
-  return { cloud, a: await new Program(pcs[0], 'A').open(), b: await new Program(pcs[1], 'B').open() };
-}
+import { Program, two } from './si-share-program';
 
 describe('a shared project open in the app', () => {
   it('shows another person’s change after their AutoSave, before the project file is written', async () => {
