@@ -22,8 +22,9 @@ describe('a cyclopentadienyl ring written as a formula', () => {
     // iron(II) d⁶ with two, 6 + 12; zirconium(IV) and titanium(IV) d⁰ with two and two chlorides, 12 + 4; rhodium(III) 6 + 6 + 4
     for (const text of ['Fe(C5H4Me)2', 'Fe(C5(CH3)5)2', 'Fe(C5(CH3)4H)2', 'Fe(C5H4PPh2)2', 'Fe(C5H3(SiMe3)2)2', 'Fe(C5H3tBu2)2', 'Fe(C5Me4Et)2', 'Fe(C5H4NMe2)2', 'Fe(MeC5H4)2', 'FeC5Me5(CO)2Cl']) expect(count(text), text).toEqual([[2, 6, 18]]);
     for (const text of ['Zr(C5H4tBu)2Cl2', 'Ti(C5HMe4)2Cl2', 'Ti(C5Me4H)2Cl2', 'Ti(C9H7)2Cl2']) expect(count(text), text).toEqual([[4, 0, 16]]);
-    // (NiC5H5NO stays unread, with no ligand counted, as NiCpNO is: nickel(0) d¹⁰; not a pyridine and an oxygen)
-    expect(count('NiC5H5NO')).toEqual([[0, 10, 10]]);
+    // (NiC5H5NO is read as NiCpNO is, not as a pyridine and an oxygen: 18 electrons, nickel's 10, 5 from Cp and 3 from a linear NO,
+    // each as Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., 2014, chapter 13, counts it; NO is LX, so nickel(II) d⁸)
+    for (const text of ['NiC5H5NO', 'NiCpNO', 'Ni(C5H5)(NO)']) expect(count(text), text).toEqual([[2, 8, 18]]);
     expect(count('Rh(C5Me5)Cl2')).toEqual([[3, 6, 16]]);
     // (cymantrene's methyl derivative, manganese(I), 18 electrons)
     for (const text of ['Mn(C5H4Me)(CO)3', 'MnC5H4Me(CO)3']) expect(count(text), text).toEqual([[1, 6, 18]]);
