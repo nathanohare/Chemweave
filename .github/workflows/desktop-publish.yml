@@ -67,8 +67,7 @@ jobs:
           # what is on the release already, so its latest.json gains this system's line
           mkdir -p "$RUNNER_TEMP/before"
           made=false
-          node scripts/retry.mjs -- gh release list --limit 100 --json tagName --jq '.[].tagName' > "$RUNNER_TEMP/tags.txt"
-          if grep -qxF "v$VERSION" "$RUNNER_TEMP/tags.txt"; then
+          if gh release view "v$VERSION" --json tagName > /dev/null; then
             made=true
             node scripts/retry.mjs -- gh release view "v$VERSION" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"
             if grep -qxF latest.json "$RUNNER_TEMP/assets.txt"; then
@@ -97,12 +96,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/feed/now"
-          if ! grep -qxF latest-installers "$RUNNER_TEMP/tags.txt"; then
+          # (asked by name: a list gives the newest releases first, and this one keeps its first date)
+          if ! gh release view latest-installers --json tagName > /dev/null; then
             gh release create latest-installers --prerelease --latest=false --target "$GITHUB_SHA" --title "Latest channel" --notes "What the app's Latest update channel reads: the newest version with an installer for each system. To download Chemweave, use the newest version's own release."
           fi
           node scripts/retry.mjs -- gh release view latest-installers --json assets --jq '.assets[].name' > "$RUNNER_TEMP/feeds.txt"
           if grep -qxF "$SYSTEM.json" "$RUNNER_TEMP/feeds.txt"; then
             node scripts/retry.mjs -- gh release download latest-installers --pattern "$SYSTEM.json" --dir "$RUNNER_TEMP/feed/now" --clobber
+          else
+            # none yet, or lost in a failed upload: then not older than the newest complete version
+            node scripts/retry.mjs -- gh release view --json tagName --jq '{version: (.tagName | ltrimstr("v"))}' > "$RUNNER_TEMP/feed/now/$SYSTEM.json"
           fi
           # (written only when this version isn't older than the one offered now: builds can finish out of order)
           node scripts/release.mjs feed "$VERSION" "$SYSTEM" out/latest.json "$RUNNER_TEMP/feed/now/$SYSTEM.json" "$RUNNER_TEMP/feed/$SYSTEM.json"
@@ -115,7 +118,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! node scripts/release.mjs complete "$VERSION" out/latest.json; then echo "Not marked latest yet."; exit 0; fi
-          node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '[{tagName: .tag_name}]' > "$RUNNER_TEMP/releases.json"
+          node scripts/retry.mjs -- gh release view --json tagName --jq '[{tagName}]' > "$RUNNER_TEMP/releases.json"
           newest=$(node scripts/release.mjs newest "$VERSION" "$RUNNER_TEMP/releases.json")
           node scripts/retry.mjs -- gh release edit "$newest" --latest
           echo "Latest release: $newest"

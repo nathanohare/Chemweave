@@ -41,7 +41,7 @@ jobs:
             tag="v${WANTED#v}"
           else
             # (the one marked "latest": the newest that has every system's installer, desktop-publish.yml)
-            tag=$(node scripts/retry.mjs -- gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+            tag=$(node scripts/retry.mjs -- gh release view --json tagName --jq .tagName)
           fi
           gh release view "$tag" --json tagName > /dev/null || { echo "There is no release $tag"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"

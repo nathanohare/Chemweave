@@ -170,6 +170,10 @@ describe('main-only workflows are tried on their pull request without publishing
     // one publish at a time, and every one of them gets its turn: without "queue: max" GitHub
     // drops the one that was waiting when another arrives (docs.github.com, Workflow syntax, concurrency)
     expect(text('desktop-publish.yml')).toMatch(/concurrency:\n\s+group: publish-release\n\s+cancel-in-progress: false\n\s+queue: max\n/);
+    // the release the app reads is asked for by name: it keeps its first date, so a list of the
+    // newest 100 would leave it out after a while, and every publish would stop there
+    expect(text('desktop-publish.yml')).toContain('if ! gh release view latest-installers --json tagName');
+    expect(text('desktop-publish.yml')).not.toContain('gh release list');
     // "latest" goes only to a complete version: the download links and older apps read it
     const mark = stepScript(text('desktop-publish.yml'), 'Mark the highest complete version as latest');
     expect(mark.indexOf('release.mjs complete "$VERSION" out/latest.json')).toBeGreaterThan(-1);

@@ -26,5 +26,6 @@ jobs:
       # the official image, at a fixed version, with shellcheck inside it
       - uses: docker://rhysd/actionlint:1.7.7
         with:
-          # (it doesn't know concurrency's queue key yet, which GitHub added in 2026)
-          args: -color -ignore 'unexpected key "queue" for "concurrency" section'
+          # (it doesn't know concurrency's queue key yet, which GitHub added in 2026; the dots stand for
+          # the message's spaces and quotes, which this line would be split at)
+          args: -color -ignore unexpected.key..queue..for..concurrency..section
