@@ -1,0 +1,7 @@
+Fixed: Check NMR Data and SI Project: carbon shifts are read after labels such as "C1 (170), C=O (170)" with whole numbers, "δC14, 22, C15, 28" and "C1170,5, C2 128,4", and after a name with its shift glued to it, "1,2-Dichloroethane(43)".
+Fixed: Check NMR Data and SI Project: several shifts in one bracket, such as "ArC (140.2, 128.4, 2C)", "CH3 (14.1, 8.5)" and "Cp* (95.4, 9.8)", are all read, also with decimal commas, straight after the header, or with "assigned by HMBC" in the header.
+Fixed: Check NMR Data and SI Project: proton ranges written "7.26 to 7.20 (m, 2H)" and "7.26–7.20 m (2H)" are read whole, and a wide range with no details, "8.50–6.00", is no longer left out of Check NMR Data.
+Fixed: Check NMR Data: whole-number shifts after a shift with its group, "170.5 (C=O), 128, 60, 21", are read.
+Fixed: Check NMR Data: numbers in a bracket that belong to a solvent or to other data, such as "Acetone (206.3)", "HPLC (12.4, 13.5)", "Minor (169.5)" or "HMBC (128.4, 21.0)", and a coupled partner in square brackets, "[2.10]" or "[H-2, 3.4]", are no longer taken for shifts.
+Fixed: Check NMR Data and SI Project: literature shifts are left out in more forms: before "found δ" with a comma or a reference's number, with "ppm" before each semicolon, in lists with negative or whole-number shifts, and a whole number up to 4 ppm from the measured one.
+Fixed: SI Project: a coupling with no J before one that has it, "(dd, 7.5 Hz, J = 2.0 Hz)", is read, and a remark after the list, "C1 (15) was assigned", adds no shift.
