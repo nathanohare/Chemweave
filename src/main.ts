@@ -60,6 +60,7 @@ import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
+import { withoutLeftOut } from './io/extract-drawing';
 import { svgDataUrl } from './io/xml';
 import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
@@ -5792,6 +5793,9 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   return { atoms, species: placeSpecies(doc, caps, editor.measure()) };
 }
 
+/** The drawing those atoms are written from: without the bonds Shift+clicked out of the selection, as Copy leaves them. */
+const chemistryFrom = (): Doc => withoutLeftOut(doc, editor.copySelection());
+
 /** Each text box read as chemistry, and whether it has a problem (for the marks on screen). */
 let chemMarkKey = '';
 function chemMark(c: Caption): 'chem' | 'warn' | null {
@@ -6390,12 +6394,13 @@ async function copySmiles(): Promise<void> {
   if (!selectionHoldsStructure()) { flash(SELECT_STRUCTURE_TO_COPY); return; }
   if (!chem.ready) { flash(engineDownText('')); return; }
   const { atoms, species } = chemistryInSelection();
+  const from = chemistryFrom();
   // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept, numbered
   // repeat groups drawn out)
-  const { molblock, repeatLeft } = smilesMolfile(doc, atoms, species);
+  const { molblock, repeatLeft } = smilesMolfile(from, atoms, species);
   if (repeatLeft) { flash(REPEAT_LEFT_SMILES, 8000); return; }
   const here = sameDrawing('The SMILES', 'copied');
-  const smiles = await smilesForCopy(molblock, polymerForm(doc, [...atoms], species, undefined, undefined, { mapped: true }), {
+  const smiles = await smilesForCopy(molblock, polymerForm(from, [...atoms], species, undefined, undefined, { mapped: true }), {
     problem: () => {
       const ids = new Set(atoms);
       const bad = checks.list().find((w) => w.kind === 'atom' && ids.has(w.id) && !onlyPlace(w.text));
@@ -6470,7 +6475,7 @@ function copyMolfile(): Promise<void> {
   // no structure: nothing copied, and it says why rather than copying an empty molfile (review F316)
   if (!atoms.length && !species.length) { flash(NOTHING_TO_COPY); return Promise.resolve(); }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
-  const ex = molfileToSave(doc, atoms, '', { species });
+  const ex = molfileToSave(chemistryFrom(), atoms, '', { species });
   return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
 }
 
@@ -11524,7 +11529,7 @@ async function exportMolfile(): Promise<void> {
   const { atoms: ids, species } = chemistryInSelection();
   if (!ids.length && !species.length) { flash('There is no structure to export.'); return; }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
-  const ex = molfileToSave(doc, ids, '', { species });
+  const ex = molfileToSave(chemistryFrom(), ids, '', { species });
   const { molblock } = ex;
   await saveCopy(withExtension(focusTab().name, MOL.extension), MOL, async (target) => {
     try {
