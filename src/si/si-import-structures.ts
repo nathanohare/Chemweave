@@ -107,6 +107,10 @@ function hasElementList(frag: Element): boolean {
   return Array.from(frag.getElementsByTagName('n')).some((n) => ['ElementList', 'ElementListNickname'].includes(n.getAttribute('NodeType') ?? '') || n.hasAttribute('ElementList'));
 }
 
+/** Whether a fragment has a quadruple bond (metal to metal), which a compound's structure, a molfile, holds as a single one. */
+const hasQuadruple = (frag: Element): boolean => Array.from(frag.getElementsByTagName('b')).some((b) => b.getAttribute('Order') === '4');
+export const QUADRUPLE_AS_SINGLE = 'Quadruple bonds came in as single bonds: a compound’s structure can’t hold one.';
+
 /** The structures of a drawing with their places, each with the ID label nearest below or beside it. */
 export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'molfileOf'>): Structure[] {
   const root = parseCdxml(cdxml);
@@ -187,7 +191,7 @@ async function drawnStructures(objects: DocObject[], tools: StructureTools, note
     const cdxml = read.text;
     const structures = drawingStructures(cdxml, tools);
     // (its element lists are said with the compound; what isn't shown yet is no part of a structure)
-    if (structures.length) notes.add({ told: { ...read.stats.told, elementLists: 0, unlabelledLists: 0 }, otherNotes: read.stats.otherNotes, skipped: {} });
+    if (structures.length) notes.add({ told: { ...read.stats.told, elementLists: 0, unlabelledLists: 0 }, otherNotes: [...(read.stats.otherNotes ?? []), ...(structures.some((s) => s.frags.some(hasQuadruple)) ? [QUADRUPLE_AS_SINGLE] : [])], skipped: {} });
     // (a charged structure without a label is a counter-ion, or a reagent salt's ion ("AgOTf" drawn beside
     // the compound), when the drawing has a labeled or neutral structure; in a drawing of only unlabeled
     // ions it is a counter-ion when a larger ion of the opposite charge takes it: that one is the compound)
