@@ -284,6 +284,7 @@ const CSS_VALUES: Record<string, RegExp> = {
   'font-style': /^(?:normal|italic|oblique(?:\s.*)?)$/i,
   'text-decoration': /(?:^|\s)(?:none|underline|overline|line-through|blink)(?:\s|$)/i,
   'text-decoration-line': /^(?:none|(?:(?:underline|overline|line-through|blink)\s*)+)$/i,
+  display: /^(?:none|contents|inline-(?:block|table|flex|grid|grid-lanes)|(?:table|ruby)-[a-z-]+|-(?:webkit|moz|ms)-[a-z-]+|(?:block|inline|run-in|flow|flow-root|table|flex|grid|grid-lanes|ruby|math|list-item)(?:\s+[a-z-]+){0,2})$/i,
   'white-space': /^(?:normal|nowrap|pre|pre-wrap|pre-line|break-spaces|collapse|preserve)(?:\s.*)?$/i,
   'text-align': /^(?:left|right|center|justify|start|end|match-parent|justify-all|-webkit-[a-z]+|-moz-[a-z]+)$/i,
 };
@@ -391,14 +392,17 @@ const kept = (s: string): string => s.replace(/[\ufdd0-\ufdd2]/g, '').replace(/\
 const unkept = (s: string): string => s.replace(/\ufdd0/g, ' ').replace(/\ufdd1/g, '\t');
 
 /** An element its page or Word hides (display: none, or Word's mso-hide: all, in its own style; the hidden attribute): nobody saw its text when it was copied. */
-const notShown = (el: Element): boolean => {
+const notShown = (el: Element, word: boolean): boolean => {
   const style = el.getAttribute('style') ?? '';
   const display = /display/i.test(style) ? styleDecl(el, 'display') : null;
-  return display ? /^none$/i.test(display) : el.hasAttribute('hidden') || (/mso-hide/i.test(style) && /^all$/i.test(styleDecl(el, 'mso-hide') ?? ''));
+  if (display ? /^none$/i.test(display) : el.hasAttribute('hidden')) return true;
+  // (beside a display that shows it, only in Word's own HTML: an e-mail's button has the two so that Outlook alone leaves it out)
+  return (word || !display) && (/mso-hide/i.test(style) && /^all$/i.test(styleDecl(el, 'mso-hide') ?? ''));
 };
 /** Take what isn't shown out of pasted HTML, before any of it is read. A table's hidden rows and cells stay, as Excel pastes those of the cells copied, so its columns stay in line. */
 export function dropHidden(dom: Document): void {
-  for (const el of dom.querySelectorAll('[style], [hidden]')) if (!/^(?:HTML|BODY|TBODY|THEAD|TFOOT|TR|TD|TH|COL|COLGROUP)$/i.test(el.tagName) && notShown(el)) el.remove();
+  const word = [...dom.documentElement.attributes].some((a) => a.value === 'urn:schemas-microsoft-com:office:word');
+  for (const el of dom.querySelectorAll('[style], [hidden]')) if (!/^(?:HTML|BODY|TBODY|THEAD|TFOOT|TR|TD|TH|COL|COLGROUP)$/i.test(el.tagName) && notShown(el, word)) el.remove();
 }
 
 /**

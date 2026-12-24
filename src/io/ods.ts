@@ -489,7 +489,7 @@ export const REPEATED_MERGES = 10_000;
 interface LostNames { refused: number; unread: number }
 
 /** Text a formula can use as a name. */
-const NAME_LIKE = /^[\p{L}_][\p{L}\p{M}\p{N}_.]*$/u;
+const NAME_LIKE = /^[\p{L}_][\p{L}\p{M}\p{Nd}_.]*$/u;
 
 /**
  * The names a spreadsheet (or one sheet, `sheet`) defines: its table:named-expressions (OpenDocument 1.3

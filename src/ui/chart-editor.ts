@@ -12,10 +12,10 @@ import { SheetView, MAX_BLOCK_CELLS } from './sheet-view';
 import { SheetCharts } from './sheet-chart-ui';
 import { addInfo } from './info-tip';
 import { setChartPaneHandle } from './chart-pane-hub';
-import { Workbook, copyRange, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
+import { Workbook, copyRange, type Sheet } from '../sheet/workbook';
 import { Chart, ChartKind, CHART_NAMES, boundedChartFromRange, sameChartData, nameIsRef, mapChartRefs, hasLevels } from '../sheet/chart';
 import { ChartBox, boxSheetName, sheetCells, trimmedCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
-import { parsePasted } from '../sheet/csv';
+import { inRaisedLetters, pastedBlock } from '../sheet/raised-text';
 import { parseRange, type Range } from '../sheet/refs';
 import { adjustFormula } from '../sheet/formula';
 import { dragPress } from './drag-press';
@@ -362,7 +362,7 @@ class ChartPane {
       if (!text) { if (pasteLacksText((e as ClipboardEvent).clipboardData)) this.pasteNative(e); return; }
       e.preventDefault();
       e.stopPropagation();
-      this.pasteText(text);
+      this.pasteText(text, (e as ClipboardEvent).clipboardData?.getData('text/html'));
     }, true);
     document.addEventListener('pointerdown', (e) => { if (!this.presetMenu.hidden && !(e.target as Element).closest?.('.cpane-menu, .cpane-presets-btn')) this.presetMenu.hidden = true; }, true);
   }
@@ -753,15 +753,14 @@ class ChartPane {
     });
   }
 
-  private pasteText(text: string): void {
+  private pasteText(text: string, html?: string): void {
     const wb = this.wb, sheet = this.sheet, view = this.view;
     if (!wb || !sheet || !view) return;
     // (split at tabs only, as Excel's Paste does: a cell with a comma pastes as one)
-    const rows = parsePasted(text);
-    if (!rows.length) return;
-    let width = 0;
-    for (const x of rows) width = Math.max(width, x.length);
-    const block: CellBlock = { rows: rows.length, cols: width, cells: rows.map((x) => x.map((t) => (t === '' ? undefined : { input: t } as Cell))), origin: null };
+    const block = pastedBlock(text, html);
+    if (!block.rows) return;
+    // (a chart keeps the letters of its data and not their looks: a raised part goes in as raised letters)
+    for (const row of block.cells) row.forEach((x, j) => { if (x?.runs) row[j] = { input: inRaisedLetters(x) }; });
     const { r, c } = view.sel.active;
     wb.edit('Paste', () => sheet.paste({ row: r, col: c }, block, 'all'));
     view.select({ r1: r, c1: c, r2: r + block.rows - 1, c2: c + block.cols - 1 }, { r, c }, { r, c });
