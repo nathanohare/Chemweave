@@ -929,7 +929,8 @@ function keptAnion(a: Atom): number {
 function countedMetal(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);
   if (a?.label && !a.charge && sanitizeEcount(a.ecount)?.charge === undefined && GROUP_IN_BRACKETS.test(splitBeside(a.label.trim()).main)) return false;
-  if (isMetalAtom(a)) return true;
+  // (nor a contracted group's: its name need not say what is on the metal)
+  if (isMetalAtom(a)) return !(a?.label && (a.group || NICKNAMES[a.label]));
   if (!a?.label?.includes('[') || a.group || a.multi || (doc.adj.get(id) ?? []).some((bid) => !outsideValence(doc.bonds.get(bid)!))) return false;
   const parts = metalLabelParts(a.label);
   return !!parts && parts.sealed && isMetal(parts.z) && parts.ligands.length > 0;

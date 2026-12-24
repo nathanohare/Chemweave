@@ -87,6 +87,8 @@ function metalAlkyls(formula: string): number {
   return count;
 }
 
+/** A carboxylate or sulfonate, however it is written: [1] how many. */
+const ACID = /(?:O(?:Ac|Piv|Tf|Ts|Ms|Bz)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA)(?![a-z])\)?(\d*)/g;
 /**
  * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
  * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
@@ -108,7 +110,9 @@ export function dimerUnit(formula: string): boolean {
     return ions < 2 && !(halides > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));
   }
   if (/B\d+H\d/.test(f) || (halides === 3 && /^\[?[A-Z][a-z]?\]?\d*$/.test(f.replace(BRIDGING, '').replace(/F(?![a-z])\d*/g, '')))) return false;
-  return halides + ions + (alkyls === 3 && halides + ions === 1 ? 0 : alkyls) < 4 && groups.some((g) => g.n <= 2);
+  // (carboxylates and sulfonates beside a halide have charges too, [PdCl2(OAc)2]2-, [PdCl(OAc)3]2-; alone they bridge, [Pd(OAc)2]3)
+  const acids = halides ? [...formula.matchAll(ACID)].reduce((t, m) => t + Number(m[1] || 1), 0) : 0;
+  return halides + ions + acids + (alkyls === 3 && halides + ions === 1 ? 0 : alkyls) < 4 && groups.some((g) => g.n <= 2);
 }
 
 /** The bracket that closes just before `end` in `text`, whole: the [Cp*Fe] of [Cp*Fe]2- (looked for 200 characters back at most). */
