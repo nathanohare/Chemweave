@@ -2,7 +2,7 @@ Fixed: Canvas: The help of the diagram window no longer speaks of layouts withou
 Fixed: Spreadsheet: Turning on Header Row under a filter also filters by what formulas that read the new header now show, where the row above the table was free.
 Fixed: Files: With recovery copies switched off, a document with a second window keeps the recovery copy it was reopened from when the first window closes.
 Fixed: Document: An equation field in the Symbol font in an old .doc file is read when a setting in it has brackets inside quotes.
-Fixed: Document: A character put in with Insert > Symbol after a backslash in an equation field of an old .doc file shows as itself, not as a bracket.
+Fixed: Document: A character put in with Insert ▸ Symbol after a backslash in an equation field of an old .doc file shows as itself, not as a bracket.
 Fixed: Document: An equation field that lays characters over one another is read when its text has a backslash of its own.
 Fixed: Document: Text a web page hides is no longer pasted when a later display setting in its style is one browsers ignore, such as "inline block".
 Fixed: Document: Hidden text of a web page is known as hidden when its style has a comment in it.
