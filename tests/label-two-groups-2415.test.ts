@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { expandInPlace, expandWithMolblock, inPlaceSmiles } from '../src/chem/expand';
 import { toMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
+import { unsaidWedges } from '../src/chem/label-sides';
 import { molExportNotes, molNoteSentences, writeMolFile } from '../src/io/chem-formats';
 import { Doc, type BondDisplay } from '../src/model';
 
@@ -53,8 +54,8 @@ describe('a label with two groups on its atom, between two bonds', () => {
   it('Check Structure says that its wedge shows no R or S', () => {
     const says = (label: string, display: BondDisplay = 'wedge') => { const { doc, id } = chain(label, 0, false, display); return atomWarnings(doc, doc.atoms.get(id)!).join(' '); };
     for (const label of ['CMe(OH)', 'P(O)Ph']) { expect(says(label), label).toMatch(/shows no R or S/); expect(says(label, 'solid'), label).toBe(''); }
-    // (one group, two alike, or a group with a bond at each end say the same as before)
-    for (const label of ['CHMe', 'CMe2', 'SiMe2', 'CMe(OH)CH2']) expect(says(label), label).toBe('');
+    // (one group, or two alike, say the same as before)
+    for (const label of ['CHMe', 'CMe2', 'SiMe2', 'CHMeCH2', 'CMe2CH2']) expect(says(label), label).toBe('');
   });
   it('a wedge to a label with one group, or two alike, stays as it is drawn', () => {
     for (const label of ['CHMe', 'CMe2']) { const { doc } = chain(label); expect(toMolfile(doc, doc.atoms.keys(), '', { files: true }).wedgesUnsaid, label).toBeUndefined(); }
@@ -116,10 +117,10 @@ describe('a label with two groups on its atom, between two bonds', () => {
       const x = one(label, { charge });
       expect([flagged(x), smiles(x.doc).includes('@'), smiles(x.doc, true).includes('@')], label).toEqual([true, false, false]);
     }
-    expect(flagged(one('CMe(CO2)', { charge: -1 }))).toBe(true);
+    expect(flagged(one('CHMeCO2', { charge: -1 }))).toBe(true);
   });
   it('on one bond, an atom that can have no R or S keeps its wedge', () => {
-    for (const [label, more] of [['NO2', {}], ['CMeEt', { radical: 'doublet' }], ['SO2', { charge: -1 }], ['NMeEt', { charge: -1 }], ['SMe', {}]] as const) expect(flagged(one(label, more)), label).toBe(false);
+    for (const [label, more] of [['NO2', {}], ['CMeEt', { radical: 'doublet' }], ['CMeEt', { charge: 1 }], ['NMeEt', { charge: -1 }], ['BMeEt', { charge: 1 }], ['SMe', {}], ['PdMeCl', {}]] as const) expect(flagged(one(label, more)), label).toBe(false);
   });
   it('a metal with two different groups shows no R or S either', () => {
     for (const label of ['PdMeCl', 'TiMeCl', 'ZnMeCl', 'PtClMe']) each((deg, second, display) => {
@@ -133,6 +134,47 @@ describe('a label with two groups on its atom, between two bonds', () => {
     const drawn = (group: string): boolean => { const { doc, id } = chain('CX2'); doc.edit('Group', () => doc.updateAtom(id, { group })); return flagged({ doc, id }); };
     expect([drawn('C([C@H](C)O)[C@@H](C)O'), drawn('C(/C=C/C)/C=C\\C'), drawn('C(c1ccccc1)c1cccnc1'), drawn('C([CH]C)CC')]).toEqual([true, true, true, true]);
     expect([drawn('C([C@H](C)O)[C@H](C)O'), drawn('C([C@H](C)O)[C@@H](O)C'), drawn('C(/C=C/C)/C=C/C'), drawn('C(c1ccccc1)C1=CC=CC=C1'), drawn('C(c1ccccc1C)C1=C(C)C=CC=C1')]).toEqual([false, false, false, false, false]);
+  });
+  it('a label with a bond at each end has no R or S at the end with two groups, however the drawing is turned', () => {
+    for (const label of ['CMe(OH)CH2', 'CH2CMe(OH)', 'CMe(OH)CMe2']) {
+      let marked = 0;
+      each((deg, second, display) => {
+        const x = chain(label, deg, second, display), warns = flagged(x);
+        marked += warns ? 1 : 0;
+        expect([smiles(x.doc).includes('@'), smiles(x.doc, true).includes('@')], `${label} ${deg} ${second} ${display}`).toEqual([false, false]);
+        expect(toMolfile(x.doc, x.doc.atoms.keys(), '', { files: true }).wedgesUnsaid ?? 0).toBe(warns ? 1 : 0);
+      });
+      // (half of them: the wedge at the end with two groups, not at the other)
+      expect(marked, label).toBe(10);
+    }
+  });
+  it('an acid\'s two oxygens, alike in the anion, make no R or S', () => {
+    for (const label of ['P(O)(O)', 'PO2', 'P(O)(OH)', 'SO2'] as const) {
+      const x = label === 'SO2' ? one(label, { charge: -1 }) : chain(label);
+      if (label !== 'SO2') x.doc.edit('Charge', () => x.doc.updateAtom(x.id, { charge: -1 }));
+      expect([smiles(x.doc).includes('@'), smiles(x.doc, true).includes('@')], label).toEqual([false, false]);
+    }
+  });
+  it('a group of any size from a file is compared in little time', () => {
+    const big = (n: number): string => `C(${'C'.repeat(n)})${'C'.repeat(n - 1)}O`;
+    const { doc, id } = chain('CX2');
+    for (const n of [200, 20000]) {
+      doc.edit('Group', () => doc.updateAtom(id, { group: big(n) }));
+      unsaidWedges(doc, doc.atoms.get(id));
+      const t = performance.now();
+      expect(unsaidWedges(doc, doc.atoms.get(id))).toHaveLength(1);
+      expect(performance.now() - t, String(n)).toBeLessThan(1000);
+    }
+  });
+  it('a written hydrogen is no group, a deuterium is, and marks on an alkene with two alike ends say nothing', () => {
+    const drawn = (group: string): boolean => { const { doc, id } = chain('CX2'); doc.edit('Group', () => doc.updateAtom(id, { group })); return flagged({ doc, id }); };
+    expect([drawn('C([H])C'), drawn('C([2H])C'), drawn('C(/C=C(C)/C)/C=C(C)\\C')]).toEqual([false, true, false]);
+  });
+  it('on one bond, an N that gives its pair to a metal or boron has four groups', () => {
+    const x = one('NMeEt');
+    expect(flagged(x)).toBe(false);
+    x.doc.edit('Draw', () => x.doc.addBond(x.id, x.doc.addAtom(17, 10, 5).id, 1, 'dative'));
+    expect(flagged(x)).toBe(true);
   });
   it('Expand Label takes an and/or mark off with the wedge, and one undo brings both back', () => {
     const x = chain('CMe(OH)');

@@ -1464,7 +1464,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const groups = g.bonds.filter((b) => (b.a === 0 || b.b === 0) && (g.atoms[b.a === 0 ? b.b : b.a].z !== 1 || !!g.atoms[b.a === 0 ? b.b : b.a].iso)).length;
     const twoSides = groups > (bridgeEnd.has(id) ? 2 : 1);
     let sidesUnsaid = false;
-    if (twoSides) for (const bid of unsaidWedges(doc, a, g)) if (endOf(id, doc.bonds.get(bid)!) === base) { unsaid.add(bid); sidesUnsaid = true; }
+    for (const bid of unsaidWedges(doc, a, g)) {
+      const far = endOf(id, doc.bonds.get(bid)!) !== base;
+      if (far && !bridgeEnd.has(id)) continue;
+      unsaid.add(bid);
+      if (!far) sidesUnsaid = true;
+    }
     const marked = !opts.stereo && hasStereoMarks(g);
     if (marked) stereoLabels.push({ base, g });
     // (and where it is between two atoms, so that a wedge from it says the same to the engine as in a file, however the drawing is turned)

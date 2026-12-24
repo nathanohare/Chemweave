@@ -6138,11 +6138,11 @@ async function expandLabel(full = false): Promise<void> {
     }
     const same = list.filter((x) => asItIs(x.id) === was.get(x.id));
     changed += list.length - same.length;
-    const wedges = same.flatMap((x) => unsaidWedges(doc, doc.atoms.get(x.id)));
+    const wedges = same.flatMap((x) => x.template ? [] : unsaidWedges(doc, doc.atoms.get(x.id)));
     const got = same.length ? editor.expandLabels(same, mbs, join, full) : 0;
     if (!got) break;
     n += got;
-    madePlain += wedges.filter((bid) => (doc.bonds.get(bid)?.display ?? 'solid') === 'solid').length;
+    madePlain += wedges.filter((bid) => { const b = doc.bonds.get(bid); return !!b && (b.display ?? 'solid') === 'solid'; }).length;
     join = true;
     for (const id of editor.sel.atoms) all.add(id);
     list = full ? editor.expandableLabels().filter((x) => !failed.includes(doc.atoms.get(x.id)?.label ?? '')) : [];
