@@ -31,10 +31,10 @@ import { Doc, isMetalAtom, outsideValence, oxideBond, PARTIAL } from '../model';
 import { toMolfile } from '../chem/molfile';
 import { drawnDepthWedges, drawnHand, keepShapeWedges } from '../chem/ring-views';
 import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, maxValence, metalBondRoom, saturatedOnium, spinOneIsSinglet, statedH, SYMBOLS } from '../chem/elements';
-import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
-import { ionCharge } from '../chem/species';
+import { hLabel, labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
 import { descendants, parseNoDoctype } from './xml';
+import { ionCharge, ionOfOne } from '../chem/species';
 import { cutTo } from '../text/space-runs';
 import { bringNear, MAX_PLACE, soundLengths, soundNumbers, type PlaceIn } from './far-places';
 
@@ -508,6 +508,20 @@ function cmlElementType(a: Atom): string {
 }
 
 /**
+ * An atom labeled as one element with its charge typed in the label (Cl−, NH4+ or Ca²⁺ alone, NH3+ or O− on a carbon) as
+ * that element with the charge beside it, which CML has a place for (formalCharge); any other atom as it is.
+ */
+function chargeBeside(a: Atom, bonds: number): Atom {
+  if (!a.label || a.charge || a.group || !/[+\-−–⁺⁻]/.test(a.label)) return a;
+  const only = ionOfOne(a.label, bonds);
+  if (!only) return a;
+  const typed = only.hCount ?? 0;
+  // (an OH, NH2 or SH joined to the rest with a −: one hydrogen fewer, as the molfile and ChemDraw writers have it)
+  const h = only.charge === -1 && bonds && [7, 8, 15, 16, 33, 34].includes(only.z) ? Math.min(typed, ruleHydrogens(only.z, bonds, -1)) : typed;
+  return { ...a, z: only.z, label: hLabel(only.z, h), charge: only.charge };
+}
+
+/**
  * A molecule's chemistry, for telling whether a structure is still the same one: each atom's
  * type, charge and isotope with its bonds (order and stereo mark) and neighbors. Moving or
  * turning a structure keeps it; changing an atom, a bond or a wedge does not.
@@ -872,6 +886,9 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
  */
 export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
   c = ionicHapto(c);
+  const joined = new Map<number, number>();
+  for (const b of c.bonds) if (!outsideValence(b)) for (const id of [b.a1, b.a2]) joined.set(id, (joined.get(id) ?? 0) + Math.max(1, Math.floor(b.order)));
+  c = { ...c, atoms: c.atoms.map((a) => chargeBeside(a, joined.get(a.id) ?? 0)) };
   const shapeWedges = chairWedges(c);
   const shapeWedgeOf = (b: Bond) => (b.display === 'solid' && b.order === 1 ? shapeWedges.get(b.id) : undefined);
   const names = keptNames(old);
