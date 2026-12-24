@@ -136,7 +136,7 @@ describe('a salt or anion written as one label', () => {
   // Structures by name in PubChem: sodium benzenesulfinate, sodium benzenesulfonate, sodium methanesulfinate, potassium chlorate, sodium chlorite, potassium perrhenate,
   // sodium diethyldithiocarbamate, sodium hypophosphite, sodium ethanethiolate, sodium bis(trimethylsilyl)amide, sodium tungstate, sodium diethyl dithiophosphate
   it.each([
-    ['PhSO2Na', '[Na+].[O-]S(=O)c1ccccc1'], ['NaO2SPh', '[Na+].[O-]S(=O)c1ccccc1'], ['NaO3SPh', '[Na+].[O-]S(=O)(=O)c1ccccc1'], ['NaSO2Me', '[Na+].[O-]S(C)=O'],
+    ['KCNBH3', '[K+].[BH3-]C#N'], ['PhSO2Na', '[Na+].[O-]S(=O)c1ccccc1'], ['NaO2SPh', '[Na+].[O-]S(=O)c1ccccc1'], ['NaO3SPh', '[Na+].[O-]S(=O)(=O)c1ccccc1'], ['NaSO2Me', '[Na+].[O-]S(C)=O'],
     ['KClO3', '[K+].[O-][Cl+2]([O-])[O-]'], ['NaClO2', '[Na+].[O-][Cl+][O-]'], ['NaS2CNEt2', '[Na+].[S-]C(=S)N(CC)CC'], ['NaH2PO2', '[Na+].O=[PH2][O-]'],
     ['NaEtS', '[Na+].CC[S-]'], ['Na(Me3Si)2N', '[Na+].C[Si](C)(C)[N-][Si](C)(C)C'], ['(EtO)2PS2Na', '[Na+].CCOP(=S)([S-])OCC'],
   ])('%s is its two ions', (text, smiles) => {

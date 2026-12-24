@@ -2456,6 +2456,8 @@ function carbonFirst(g: MiniGraph): boolean {
 
 /** An alkali metal's ion and the anion written with it (NaBH4, KOtBu, PhSO2Na, KReO4), not bonded; null where the anion isn't read. */
 function alkaliSalt(cation: Item, own: Item[], last: boolean, text = ''): Part & { over: OverValent[] } | null {
+  // (KCNBH3, like NaCNBH3, is the cyanoborohydride, its cyanide's C on the B)
+  if (/^(?:CN|\(CN\))BH3$/.test(text)) return alkaliSalt(cation, groupItems(formulaGroups(tokenize('BH3CN')))!, last, 'BH3CN');
   const metal = new LabelBuilder(0);
   metal.seq([cation]);
   metal.g.atoms[0].charge = 1;
