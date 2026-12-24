@@ -3405,6 +3405,13 @@ class CdxmlWriter {
     return isTint(fade, 2) ? fade : null;
   }
 
+  /** Marks a line, box or oval drawn dotted, in a tag of our own: ChemDraw has dashes only, and it and CDX drop attributes they don't know. */
+  private dotted(g: Element, s: Shape): void {
+    g.removeAttribute(DOTTED_ATTR);
+    for (const c of kids(g)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === DOTTED_TAG) g.removeChild(c);
+    if (s.dotted) g.appendChild(this.el('objecttag', { TagType: 'String', Name: DOTTED_TAG, Value: 'yes', Visible: 'no' }));
+  }
+
   private fillShape(g: Element, s: Shape): void {
     for (const k of ['GraphicType', 'LineType', 'RectangleType', 'OvalType', 'SymbolType', 'BracketType', 'Center3D', 'MajorAxisEnd3D', 'MinorAxisEnd3D', 'ArrowType', 'CornerRadius', 'ShadowSize']) g.removeAttribute(k);
     const style = [s.dashed && 'Dashed', s.bold && 'Bold'].filter(Boolean).join(' ') || null;
@@ -3440,7 +3447,7 @@ class CdxmlWriter {
       set(s.bold ? 'BoldWidth' : 'LineWidth', f2(s.lineWidth));
       g.removeAttribute(s.bold ? 'LineWidth' : 'BoldWidth');
     } else for (const k of ['LineWidth', 'BoldWidth']) g.removeAttribute(k);
-    this.ownDash(g, !!s.dashed && s.hashSpacing === undefined);
+    this.ownDash(g, !!(s.dashed || s.dotted) && s.hashSpacing === undefined);
     set('HashSpacing', s.dashed && s.hashSpacing !== undefined ? f2(s.hashSpacing) : null);
     // corner radius and shadow size are in hundredths of the graphic's line width
     const lwRef = Number(g.getAttribute('LineWidth')) || this.doc.style.lineWidth;
@@ -3450,17 +3457,15 @@ class CdxmlWriter {
         set('BoundingBox', box(s));
         // ChemDraw has no dotted line: it shows dashes, and the dots come back on opening here
         set('LineType', s.dotted ? [s.bold && 'Bold', 'Dashed'].filter(Boolean).join(' ') : style);
-        // (dotted in a tag of our own: ChemDraw and CDX drop attributes they don't know)
-        g.removeAttribute(DOTTED_ATTR);
-        for (const c of kids(g)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === DOTTED_TAG) g.removeChild(c);
-        if (s.dotted) g.appendChild(this.el('objecttag', { TagType: 'String', Name: DOTTED_TAG, Value: 'yes', Visible: 'no' }));
+        this.dotted(g, s);
         break;
       case 'rect':
         set('GraphicType', 'Rectangle');
         // ChemDraw puts a box's shadow toward the first corner it stores, and stores the
         // bottom-right corner first
         set('BoundingBox', s.shadow ? box({ x1: Math.max(s.x1, s.x2), y1: Math.max(s.y1, s.y2), x2: Math.min(s.x1, s.x2), y2: Math.min(s.y1, s.y2) }) : box(s));
-        set('RectangleType', [s.rounded && 'RoundEdge', s.shadow && 'Shadow', filled, s.dashed && 'Dashed', s.bold && 'Bold'].filter(Boolean).join(' ') || 'Plain');
+        set('RectangleType', [s.rounded && 'RoundEdge', s.shadow && 'Shadow', filled, (s.dashed || s.dotted) && 'Dashed', s.bold && 'Bold'].filter(Boolean).join(' ') || 'Plain');
+        this.dotted(g, s);
         // in hundredths of the line width, as ChemDraw stores them
         set('CornerRadius', s.rounded ? String(Math.round(((s.radius ?? 6 * this.doc.style.lineWidth) / lwRef) * 100)) : null);
         set('ShadowSize', s.shadow ? String(Math.round(((s.shadowSize ?? 4 * this.doc.style.lineWidth) / lwRef) * 100)) : null);
@@ -3490,7 +3495,8 @@ class CdxmlWriter {
         const t = ((s.rot ?? 0) * Math.PI) / 180, cos = Math.cos(t), sin = Math.sin(t);
         set('MajorAxisEnd3D', pt3({ x: c.x + rx * cos, y: c.y + rx * sin }));
         set('MinorAxisEnd3D', pt3({ x: c.x - ry * sin, y: c.y + ry * cos }));
-        set('OvalType', [Math.abs(rx - ry) < 0.01 && 'Circle', filled, s.dashed && 'Dashed', s.bold && 'Bold', s.shadow && 'Shadowed'].filter(Boolean).join(' ') || null);
+        set('OvalType', [Math.abs(rx - ry) < 0.01 && 'Circle', filled, (s.dashed || s.dotted) && 'Dashed', s.bold && 'Bold', s.shadow && 'Shadowed'].filter(Boolean).join(' ') || null);
+        this.dotted(g, s);
         // in hundredths of the line width, as for a box (and, as there, ours by default when not set)
         set('ShadowSize', s.shadow ? String(Math.round(((s.shadowSize ?? 4 * this.doc.style.lineWidth) / lwRef) * 100)) : null);
         break;
