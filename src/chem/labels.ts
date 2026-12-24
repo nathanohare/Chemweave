@@ -60,7 +60,7 @@ export const NICKNAMES: Record<string, string> = Object.assign(Object.create(nul
   IMes: '[C]1N(c2c(C)cc(C)cc2C)C=CN1c1c(C)cc(C)cc1C', SIMes: '[C]1N(c2c(C)cc(C)cc2C)CCN1c1c(C)cc(C)cc1C',
   IPr: '[C]1N(c2c(C(C)C)cccc2C(C)C)C=CN1c1c(C(C)C)cccc1C(C)C', SIPr: '[C]1N(c2c(C(C)C)cccc2C(C)C)CCN1c1c(C(C)C)cccc1C(C)C',
   // π ligands and anionic ones
-  'Cp*': 'C1(C)C(C)=C(C)C(C)=C1C', Ind: 'C1C=Cc2ccccc12', COD: 'C1=CCCC=CCC1', NBD: 'C1=CC2C=CC1C2',
+  'Cp*': 'C1(C)C(C)=C(C)C(C)=C1C', C5Me5: 'C1(C)C(C)=C(C)C(C)=C1C', Ind: 'C1C=Cc2ccccc12', COD: 'C1=CCCC=CCC1', NBD: 'C1=CC2C=CC1C2',
   dba: 'O=C(C=Cc1ccccc1)C=Cc1ccccc1', 'p-cymene': 'c1cc(C(C)C)ccc1C', C6Me6: 'c1(C)c(C)c(C)c(C)c(C)c1C',
   acac: 'OC(C)=CC(C)=O', hfac: 'OC(C(F)(F)F)=CC(C(F)(F)F)=O', OPiv: 'OC(=O)C(C)(C)C', TFA: 'OC(=O)C(F)(F)F',
   // groups on phosphorus in the Ligand Library's drawings (P(3,5-Xyl)2 on Xyl-BINAP, PAd2, P(DTBM)2)
@@ -2261,6 +2261,8 @@ class LabelBuilder {
    * read (HOCH2 read from its C, MeO from its O), so a character of the text finds its atom (labelAtomAt).
    */
   pos = new Map<number, number>();
+  /** The diol a label starts with, its first O and where its atoms end. */
+  private firstDiol: { name: string; head: number; end: number } | null = null;
   /** Atoms whose hydrogens the text counts for them all together, the C6 of C6H4 or the C2 of C2H5. */
   private counted: number[] = [];
   /** Where the hydrogens written before any atom (H2N, HO) start in the text: they go on the next atom. */
@@ -2665,15 +2667,18 @@ class LabelBuilder {
    * Bcat, B(pin), (pin)B: a diol's abbreviation on a boron with a bond still free is joined by both its
    * O, the ring Bpin has, not by one with an OH left over (#1503). So is one on a metal, and oxalate:
    * Fe(ox)3 3−, Ti(cat)3 2−; and a salen or a porphyrin (DIANIONS). `head`: its first O or N.
+   * `first`: the diol began the label, so a boron that is a later group's own, as in pinBpin−, may take its second O too.
    */
-  private closeDiol(b: number, name: string, head: number, charge = ''): void {
+  private closeDiol(b: number, name: string, head: number, charge = '', end = this.g.atoms.length, first = false): void {
+    // (a label that starts with it, pinBH or (pin)BCl: closed on the boron after it once all is read)
+    if (b < 0 && DIOLS.has(name)) this.firstDiol = { name, head, end };
     const metal = b >= 0 && !this.g.atoms[b].dummy && isMetal(this.g.atoms[b].z);
     const z = this.g.atoms[head].z;
-    if (b < 0 || !(metal ? twoAcidH(name) : DIOLS.has(name) && this.g.atoms[b].z === 5) || this.heads.has(b) || (z !== 8 && !(metal && z === 7))) return;
+    if (b < 0 || !(metal ? twoAcidH(name) : DIOLS.has(name) && this.g.atoms[b].z === 5) || (this.heads.has(b) && !first) || (z !== 8 && !(metal && z === 7))) return;
     // (four bonds on a borate's B, B(cat)2−, its charge written after)
     if (!metal && this.used(b) + 1 > (charge && signedCharge(charge) < 0 ? 4 : 3)) return;
     const ends: number[] = [];
-    for (let i = head + 1; i < this.g.atoms.length; i++) {
+    for (let i = head + 1; i < end; i++) {
       const a = this.g.atoms[i], own = this.g.bonds.filter((x) => x.a === i || x.b === i);
       if (a.z === z && !a.charge && !a.iso && own.length === (z === 8 ? 1 : 2) && own.every((x) => x.order === 1)) ends.push(i);
     }
@@ -2804,6 +2809,17 @@ class LabelBuilder {
 
   finish(): MiniGraph | null {
     this.attachAryl(this.ext);
+    const d = this.firstDiol;
+    if (d) {
+      this.firstDiol = null;
+      const on = this.g.bonds.filter((x) => (x.a === d.head) !== (x.b === d.head)).map((x) => (x.a === d.head ? x.b : x.a)).find((i) => i >= d.end && this.g.atoms[i].z === 5);
+      if (on !== undefined) {
+        // (the − typed last is the borate's, though it stands after a halogen or an OH: pinBF2−, pinB(Me)OH−)
+        const boron = this.g.atoms[on], last = this.g.bonds.filter((x) => (x.a === on || x.b === on) && x.order === 1).map((x) => this.g.atoms[x.a === on ? x.b : x.a]).find((a) => a.charge === -1 && (HALIDES.has(a.z) || (a.z === 8 && !!a.hCount)));
+        if (last && !boron.charge && this.used(on) === 3) { last.charge = 0; boron.charge = -1; }
+        this.closeDiol(on, d.name, d.head, boron.charge < 0 ? '−' : '', d.end, true);
+      }
+    }
     if (!this.g.atoms.length && this.pendingH) {
       // "H" on its own is a hydrogen atom, "H2" a hydrogen molecule, "H+" a proton, "H−" hydride
       const n = this.pendingH, q = this.pendingCharge;
@@ -3665,9 +3681,9 @@ const DONOR_ATOMS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
  * longer label) whose atoms read one by one would be wrong: unsaturated or charged (CN, N3, NO2,
  * NCO) or a ring (C6H5). Inside a longer label (CH2CN, OC6H5, CH2NO2) they are read as the group.
  */
-const FORMULA_GROUPS = ['C6H11', 'C6H5', 'C6F5', 'C10H7', 'C6H4', 'C5H5', 'C2H3', 'C3H5', 'NCO', 'NCS', 'NO2', 'N2+', 'N3', 'CN'];
-/** The rings among them, which more of the label can follow (C6H5CH2, C6H4OMe). */
-const FORMULA_RINGS = /^C(?:6|10)/;
+const FORMULA_GROUPS = ['C6H11', 'C6H5', 'C6F5', 'C10H7', 'C6H4', 'C5H5', 'C5Me5', 'C2H3', 'C3H5', 'NCO', 'NCS', 'NO2', 'N2+', 'N3', 'CN'];
+/** The rings among them, which more of the label can follow (C6H5CH2, C6H4OMe, C5Me5RhCl2). */
+const FORMULA_RINGS = /^C(?:6|10|5Me5)/;
 
 /** Atoms whose bracketed, counted O are the O of the same formula without the brackets (plainOxo). */
 // duplicate-ok: elements that hold an oxo in a condensed label, not the ones an NMR shift rule knows
@@ -3705,7 +3721,8 @@ export function formulaGroups(written: Token[]): Token[] {
       let text = '', j = i;
       while (j < toks.length && text.length < name.length) {
         const t = toks[j];
-        if (t.kind !== 'el') break;
+        // (the Me of C5Me5 is an abbreviation of its own)
+        if (t.kind !== 'el' && !(t.kind === 'nick' && t.text === 'Me' && name === 'C5Me5')) break;
         const plus = t.charge === '+' && name.endsWith('+') ? '+' : '';
         const piece = t.text + (t.count > 1 || t.explicit ? t.count : '') + plus;
         if (!name.startsWith(text + piece)) break;
@@ -3714,8 +3731,11 @@ export function formulaGroups(written: Token[]): Token[] {
         // (a charge only on its last atom)
         if (t.charge && text !== name) { text = ''; break; }
       }
-      if (text !== name) continue;
+      // (NC5Me5 is a pyridine, not an amine, wherever it is in the label: Pd(NC5Me5)2Cl2)
+      if (text !== name || (name === 'C5Me5' && out[out.length - 1]?.text === 'N')) continue;
       const next = toks[j], prev = out[out.length - 1];
+      // (nor is C5Me5N, with nothing more on its nitrogen)
+      if (name === 'C5Me5' && next?.text === 'N' && next.count === 1 && !next.charge && (!toks[j + 1] || toks[j + 1].text === ')')) continue;
       // (a chain group only at the end of the label or its brackets: the CN of CNtBu, an isocyanide, is C then N)
       if (!FORMULA_RINGS.test(name) && next && !(next.kind === 'other' && next.text === ')')) continue;
       // not an amine (CNH2), nor after a count (the N3 of C3N3Cl3, a ring of three C and three N)
