@@ -13,7 +13,8 @@ import { Deck } from '../src/deck/deck';
 import { plainMeasure } from '../src/chem/reaction';
 import { rightOfEverything } from '../src/live/painted';
 import { plainText } from '../src/richtext';
-import { rowNumbers, rowsForLabels } from '../src/chem/rgroup';
+import { rowNumbers, rowsForLabels, seriesNumbers } from '../src/chem/rgroup';
+import { groupGiven } from '../src/chem/rgroup-draw';
 import { combinations, splitChoices, validPick } from '../src/chem/markush';
 import { lookCaption } from '../src/editor/tied-look';
 import { analysisHtml, type PanelExtras } from '../src/ui/analysis-panel';
@@ -54,7 +55,7 @@ describe('Expand Generic Structure with the R-Group Table\'s compounds', () => {
     const expand = run<() => Promise<void>>(fn('async function expandGeneric('), 'expandGeneric', {
       doc, editor: { ...editorOf(doc), sel: { atoms: new Set([ids[0]]) } }, sameDrawing: here, flash: vi.fn(), EXPAND_MAX: 200,
       genericSites: () => [{ kind: 'rgroup', label: 'R1', atoms: [ids[0]] }, { kind: 'rgroup', label: 'R2', atoms: [ids[2]] }],
-      rGroupLast: { rows: saved, labels: ['R1', 'R2'], prefix: '' }, rowsForLabels, rowNumbers, combinations, splitChoices, validPick,
+      rGroupLast: { rows: saved, labels: ['R1', 'R2'], prefix: '' }, rowsForLabels, rowNumbers, seriesNumbers, groupGiven, combinations, splitChoices, validPick,
       ask: async () => ({ mode: 'table', prefix, dedupe: 'false' }), buildVariant: () => ({ atoms: new Map([[1, {}]]) }), structureBox: () => null,
       drawCopies: (_d: Doc, _i: number[], v: unknown[]) => v.map(() => [ids[0]]), measureText: () => 0, rightOfEverything,
       lookCaption: (_d: Doc, _r: string, _a: unknown, runs: { text: string }[]) => { said.push(plainText(runs)); return { x: 0, y: 0, runs, justify: 'left' }; }, placeAttached: () => {},
@@ -64,9 +65,11 @@ describe('Expand Generic Structure with the R-Group Table\'s compounds', () => {
   }
   it('keeps each compound\'s number when a row before it has a blank group', async () => {
     expect(await numbers('')).toEqual(['1', '3']);
-    expect(await numbers('2')).toEqual(['2a', '2c']);
-    // a number typed in the table is still that row's
-    expect(await numbers('', [rows[1], { values: ['Ph', 'H'], number: '7x' }, rows[0]])).toEqual(['7x', '3']);
+    // (the window's own number is for Every combination: the table's compounds keep the table's)
+    expect(await numbers('5')).toEqual(['1', '3']);
+    expect(await numbers('', [{ ...rows[0], number: '2a' }, rows[1], rows[2]])).toEqual(['2a', '2c']);
+    // a number typed in the table is still that row's, and the rows below go on from it
+    expect(await numbers('', [rows[1], { values: ['Ph', 'H'], number: '7x' }, rows[0]])).toEqual(['7x', '7y']);
   });
 });
 

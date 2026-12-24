@@ -95,6 +95,19 @@ describe('rows fitted to an array that fills many cells', () => {
     expect(h.get(20500)).toBe(3 * 18 + 6);
   });
 
+  it('gives a wrapped date the lines it is drawn in, when its letters by themselves are a little wider', () => {
+    const date: CellStyle = { wrap: true, numFmt: 'yyyy-mm-dd hh:mm:ss' };
+    // (a letter by itself is 6.1 wide, in a whole text 6: a line of ten is 60 wide, not 61)
+    const heightIn = (rows: number, at: number) => {
+      const { r, s } = spill(`=SEQUENCE(${rows},1,40000,0)`, date);
+      vi.spyOn(r.mode.view as unknown as { textWidth: (t: string) => number }, 'textWidth').mockImplementation((t) => (t.length === 1 ? 6.1 : 6 * t.length));
+      s.colWidths.set(0, 60.5 + 2 * 3);
+      while (s.colWidths.get(0)! < 90 && (heights(r, s).get(1) ?? 0) < 40) s.colWidths.set(0, s.colWidths.get(0)! + 0.5);
+      return [s.colWidths.get(0), heights(r, s).get(at)];
+    };
+    expect(heightIn(21000, 20500)).toEqual(heightIn(5, 3));
+  });
+
   it('gives a wrapped number, a large font and turned text the height one filled-in cell has', () => {
     for (const style of [{ wrap: true }, { size: 24 }, { rotate: 90 }, { wrap: true, numFmt: 'yyyy-mm-dd hh:mm:ss' }, { wrap: true, size: 20, numFmt: '0"\n"' }, { wrap: true, numFmt: '0"\r"0' }] as CellStyle[]) {
       const { r, s } = spill('=SEQUENCE(4,1,40000,0)', style);

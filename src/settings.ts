@@ -5,6 +5,7 @@
 
 import { defaultInkLooks, parseInkLooks, type InkLooks } from './design/ink';
 import { DEFAULT_FOCAL_PREFS, parseFocalPrefs, type FocalPrefs } from './chem/focal';
+import { parseRGroupColumns, type RGroupColumn } from './chem/rgroup';
 import { parseKbLayouts, type KbLayout } from './kb/tables';
 import { type OrientPrefs, DEFAULT_ORIENT, parseOrient } from './orientation-prefs';
 import { DEFAULT_NUDGE, parseNudge, WHEEL_DOES, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
@@ -381,6 +382,8 @@ export interface Settings {
   live: LivePrefs;
   /** Each Knowledge Base table's columns as the user dragged them (widths, order), by table. */
   kbColumns: Record<string, KbLayout>;
+  /** The R-Group Table's columns as last used: which are on, their order and the custom ones. */
+  rgroupColumns: RGroupColumn[];
 }
 
 /** Limits for dragging the slide list's edge and the speaker notes' top edge, in pixels. */
@@ -425,6 +428,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ai: DEFAULT_AI,
   live: DEFAULT_LIVE,
   kbColumns: {},
+  rgroupColumns: parseRGroupColumns(null),
   straightenLinear: true,
   cursorAids: { ...DEFAULT_CURSOR_AIDS },
   haptoDelocalized: true,
@@ -445,7 +449,7 @@ const STORAGE_KEY = 'chem-illustrator.settings';
 
 /** Read settings saved as text, keeping only what makes sense. */
 export function parseSettings(text: string | null | undefined): Settings {
-  const s: Settings = { ...DEFAULT_SETTINGS, hotkeys: {}, autoChemRules: { ...DEFAULT_AUTO_CHEM_RULES }, chemCheckRules: { ...DEFAULT_CHEM_CHECK_RULES }, replacements: DEFAULT_SETTINGS.replacements.map(([a, b]) => [a, b]), dictionary: [], modeColours: { ...DEFAULT_MODE_COLOURS }, nicknames: {}, templates: [], palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null, myStyles: [], modeStyles: {}, darkPalettes: [], guides: { ...DEFAULT_SETTINGS.guides }, orient: { ...DEFAULT_ORIENT }, pageLook: { ...DEFAULT_PAGE_LOOK }, docPins: [], recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], scheme: { ...DEFAULT_SCHEME_PREFS }, analysis: parseAnalysisPrefs(null), newman: parseNewmanPrefs(null), focal: { ...DEFAULT_FOCAL_PREFS }, siPreview: { ...DEFAULT_SI_PREVIEW }, keep: { ...DEFAULT_KEEP }, ai: { ...DEFAULT_AI }, live: { ...DEFAULT_LIVE, allowed: [] }, kbColumns: {}, officeStructures: { ...DEFAULT_SETTINGS.officeStructures } };
+  const s: Settings = { ...DEFAULT_SETTINGS, hotkeys: {}, autoChemRules: { ...DEFAULT_AUTO_CHEM_RULES }, chemCheckRules: { ...DEFAULT_CHEM_CHECK_RULES }, replacements: DEFAULT_SETTINGS.replacements.map(([a, b]) => [a, b]), dictionary: [], modeColours: { ...DEFAULT_MODE_COLOURS }, nicknames: {}, templates: [], palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null, myStyles: [], modeStyles: {}, darkPalettes: [], guides: { ...DEFAULT_SETTINGS.guides }, orient: { ...DEFAULT_ORIENT }, pageLook: { ...DEFAULT_PAGE_LOOK }, docPins: [], recentFiles: [], recentSymbols: [], highlightLooks: [], formatFavorites: [], quickParts: [], scheme: { ...DEFAULT_SCHEME_PREFS }, analysis: parseAnalysisPrefs(null), newman: parseNewmanPrefs(null), focal: { ...DEFAULT_FOCAL_PREFS }, siPreview: { ...DEFAULT_SI_PREVIEW }, keep: { ...DEFAULT_KEEP }, ai: { ...DEFAULT_AI }, live: { ...DEFAULT_LIVE, allowed: [] }, kbColumns: {}, rgroupColumns: parseRGroupColumns(null), officeStructures: { ...DEFAULT_SETTINGS.officeStructures } };
   if (!text) return s;
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return s; }
@@ -601,6 +605,7 @@ export function parseSettings(text: string | null | undefined): Settings {
   s.ai = parseAiPrefs(r.ai);
   s.live = parseLivePrefs(r.live);
   s.kbColumns = parseKbLayouts(r.kbColumns);
+  s.rgroupColumns = parseRGroupColumns(r.rgroupColumns);
   if (Array.isArray(r.dictionary)) s.dictionary = r.dictionary.filter((w): w is string => typeof w === 'string' && w.trim() !== '').map((w) => w.trim());
   if (typeof r.straightenLinear === 'boolean') s.straightenLinear = r.straightenLinear;
   if (r.cursorAids) s.cursorAids = parseCursorAids(r.cursorAids);

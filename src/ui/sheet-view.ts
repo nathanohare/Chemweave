@@ -248,10 +248,14 @@ interface ColumnFit { width: number; large: boolean; marks: Map<string, number>;
 interface FitLook { tall: boolean; oneLine: number; number: boolean; font: string; mark: number; whole: (t: string) => number; sum: (t: string) => number }
 /** Whether a look can need a row taller than the standard one. */
 const isTall = (st: CellStyle | undefined): boolean => !!st && (!!st.wrap || !!st.rotate || (st.size ?? 0) > CELL_SIZE);
+/** A text's width by its letters, to compare with `width`. Pairs of letters are set closer together or further apart, so one close to the edge is measured whole. */
+function widthNear(text: string, width: number, sum: (t: string) => number, whole: (t: string) => number): number {
+  const w = sum(text);
+  return Math.abs(w - width) < 2 + width * 0.03 ? whole(text) : w;
+}
 /** How many lines a text takes in a width; for a long text that takes at least `most`, only that it does. */
 function linesUpTo(most: number, text: string, width: number, sum: (t: string) => number, whole: (t: string) => number): number {
-  // (letters are set closer together or further apart by pairs: a width close to the edge is measured)
-  const widthOf = (t: string) => { const w = sum(t); return Math.abs(w - width) < 2 + width * 0.03 ? whole(t) : w; };
+  const widthOf = (t: string) => widthNear(t, width, sum, whole);
   const enough = Math.max(1000, (most * width) / 2);
   if (text.length > enough) {
     const lines = wrapWords(text.slice(0, enough), width, widthOf, true).length;
@@ -626,13 +630,13 @@ export class SheetView {
     return h;
   }
 
-  /** The height a value needs in a cell `width` wide with Wrap Text on or turned text: `linesIn` counts the lines a text takes. */
-  private textHeight(v: Value, style: CellStyle, width: number, widthOf: (t: string) => number, linesIn: (t: string, w: number) => number): number {
+  /** The height a value needs in a cell `width` wide with Wrap Text on or turned text: `linesIn` counts the lines a text takes, and `widthOf` may be told the width its answer is compared with. */
+  private textHeight(v: Value, style: CellStyle, width: number, widthOf: (t: string, room?: number) => number, linesIn: (t: string, w: number) => number): number {
     const shown = formatValue(v, style.numFmt), lh = this.lineHeight(style);
     if (style.wrap) {
       const w = width - 2 * textPad(style, style.align ?? shown.align);
       // (a number is never broken inside: it is rounded or #### as it is drawn)
-      return linesIn(typeof v === 'number' ? numberWrapping(v, shown.text, style.numFmt, w, widthOf) : shown.text, w) * lh + 6;
+      return linesIn(typeof v === 'number' ? numberWrapping(v, shown.text, style.numFmt, w, (t) => widthOf(t, w)) : shown.text, w) * lh + 6;
     }
     // turned text: as tall as it reaches
     if (style.rotate === 255) return [...shown.text].length * lh + 6;
@@ -728,7 +732,7 @@ export class SheetView {
     if (found && found.v === v && found.style === style && found.font === look.font) return found.h;
     const { whole, sum, font } = look;
     const h = fit.large
-      ? this.textHeight(v, style, fit.width, sum, (t, w) => linesUpTo(Math.ceil(MAX_AUTO_ROW / this.lineHeight(style)), t, w, sum, whole))
+      ? this.textHeight(v, style, fit.width, (t, w) => (w === undefined ? sum(t) : widthNear(t, w, sum, whole)), (t, w) => linesUpTo(Math.ceil(MAX_AUTO_ROW / this.lineHeight(style)), t, w, sum, whole))
       : this.textHeight(v, style, fit.width, whole, (t, w) => this.linesOf(t, font, w));
     fit.cells.set(row, { v, style, font, h });
     return h;
