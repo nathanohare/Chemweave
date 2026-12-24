@@ -67,7 +67,7 @@ export function captureView(wb: Workbook, name: string, opts: { printSettings: b
     sheets: wb.sheets.filter((s) => !s.dashboard).map((s) => ({
       sheet: s.name,
       hiddenRows: opts.hiddenAndFilters ? [...s.hiddenRows.keys()].sort((a, b) => a - b) : [],
-      ...(opts.hiddenAndFilters && filteredRows(s).length ? { filteredRows: filteredRows(s) } : {}),
+      ...(opts.hiddenAndFilters ? { filteredRows: filteredRows(s) } : {}),
       hiddenCols: opts.hiddenAndFilters ? [...s.hiddenCols.keys()].sort((a, b) => a - b) : [],
       view: s.viewOpts ? { ...s.viewOpts } : null,
       ...(opts.hiddenAndFilters ? { filter: s.filter ? JSON.parse(JSON.stringify(s.filter)) as Filter : null } : {}),
@@ -88,10 +88,10 @@ export function applyView(wb: Workbook, v: CustomView): { sheet: Sheet | undefin
       if (sv.filter !== undefined) s.restoreFilter(sv.filter ? JSON.parse(JSON.stringify(sv.filter)) as Filter : null);
       const rows = new Set(sv.hiddenRows), cols = new Set(sv.hiddenCols);
       for (const r of [...s.hiddenRows.keys()]) if (!rows.has(r)) s.setRowHidden(r, false);
-      // (a row a filter hid is hidden by the view from now on, unless the view has a filter of its own or keeps the row as filtered out)
+      // (a row a filter hid is hidden by the view from now on, unless the view keeps it as filtered out, or is an older one, with no such list, and a filter of its own)
       const left = new Set(sv.filteredRows);
       for (const r of rows) {
-        if (!s.filter && s.hiddenRows.get(r) === 'filter' && !left.has(r)) s.setRowHidden(r, false);
+        if ((sv.filteredRows || !s.filter) && s.hiddenRows.get(r) === 'filter' && !left.has(r)) s.setRowHidden(r, false);
         s.setRowHidden(r, true, left.has(r) ? 'filter' : undefined);
       }
       for (const c of [...s.hiddenCols.keys()]) if (!cols.has(c)) s.setColHidden(c, false);

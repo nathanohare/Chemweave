@@ -70,6 +70,21 @@ describe('rows an Advanced Filter left out', () => {
   });
 });
 
+describe('a custom view of rows hidden by hand', () => {
+  it('has them so again after an AutoFilter left some out', () => {
+    const { wb, s } = list(false), filter = { range: R(0, 0, 5, 0), conditions: {} };
+    wb.edit('Filter', () => s.setFilter(filter));
+    wb.edit('Hide', () => s.setRowHidden(2, true));
+    const view = captureView(wb, 'one hidden', { printSettings: false, hiddenAndFilters: true });
+    wb.edit('Filter', () => { s.setFilter({ ...filter, conditions: { 0: { kind: 'compare', op: '>=', value: 3 } } } as never); s.applyFilter(); });
+    expect(marks(s)).toEqual([[1, 'filter'], [2, 'filter']]);
+    wb.edit('View', () => { applyView(wb, view); });
+    expect(marks(s)).toEqual([[2, true]]);
+    // (SUBTOTAL(9) counts a row hidden by hand)
+    expect(s.value(0, 4)).toBe(15);
+  });
+});
+
 describe('a cut whose paste asks a question', () => {
   const drawing = (): Contents => { const d = new Doc(); d.edit('draw', () => { const a = d.addAtom(-6, 0), b = d.addAtom(6, 0); d.addBond(a.id, b.id); }); return d.contents(); };
   /** A1 and A2 (a structure and x) cut, and pasted on `at` while `asking` happens with the question open. */

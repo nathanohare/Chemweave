@@ -1904,7 +1904,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const outlinePr = outlinePrXml(s);
     const tabColor = own.excel?.tabColor ?? '';
     // (rows an Advanced Filter left out, with no AutoFilter: filterMode says that the sheet has rows a filter hid, ECMA-376 Part 1, 18.3.1.82)
-    const filterMode = s.filter ? !filterTable : leftOut.length > 0;
+    const filterMode = (!!s.filter && !filterTable) || leftOut.length > 0;
     const sheetPr = filterMode || page.fitToPage || outlinePr || code || tabColor
       ? `<sheetPr${code}${filterMode ? ' filterMode="1"' : ''}>${tabColor}${outlinePr}${page.fitToPage ? '<pageSetUpPr fitToPage="1"/>' : ''}</sheetPr>`
       : '';
