@@ -1458,7 +1458,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     return true;
   }
   if (kind in PARSERS) {
-    const value = PARSERS[kind](piece);
+    // ("10:1 dr before recrystallization" is not what the compound has: the ratio beside it is)
+    const own = kind === 'dr' ? withoutAnother(piece) : { text: piece, parts: [] };
+    const value = PARSERS[kind](own.text);
     if (kind === 'rotation' && value.value && values.rotation?.wavelength && !value.wavelength && rotationText.has(values.rotation)) {
       // (measured at several lines: the field holds the one at the D line, as before the wavelength box, and the other is kept as text)
       into.unrecognised.push(rotationText.get(values.rotation)!);
@@ -1467,11 +1469,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     }
     if (!Object.keys(value).length) return false;
     if (kind in values) return false;
-    // ("10:1 dr before recrystallization" is not what the compound has)
-    if (kind === 'dr' && !parseDr(withoutAnother(piece).text).value) return false;
     values[kind] = value;
     // (what was read of it is kept; what no box holds is shown with the unrecognized text)
-    if (kind === 'dr') { const { left } = readDr(piece); if (left) into.unrecognised.push(left); }
+    if (kind === 'dr') { const { left } = readDr(own.text); pushAll(into.unrecognised, left ? [...own.parts, left] : own.parts); }
     if (kind === 'mp') { const { left } = readMp(piece); if (left) into.unrecognised.push(left); }
     if (kind === 'rotation') {
       rotationText.set(value, piece);

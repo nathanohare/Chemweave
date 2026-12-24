@@ -350,7 +350,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     if (!m[3] && gasAlone(parts[1], parts[2])) continue;
     const before = t.slice(Math.max(start, at - 60), at).toLowerCase();
     // "(water = 1)", a degree ("deg 15 C"), a temperature ("at 20/4"), a refractive index ("n = 1.42"), a critical density, or a gas's or vapor's density: not this value
-    if (/(?:(?:water|air|h[2₂]o|hydrogen|h[2₂])[ ,(]{1,3}(?:at |@ ?)?\d[^:;=]{0,20}|water|air|h[2₂]o?|hydrogen|steam|nitrogen|oxygen|\b[no][2₂]|\bn(?:\d\d(?:\.\d)?)? ?\/? ?d?(?:\d\d(?:\.\d)?)?)\s*=\s*$|deg\s*$|(?:\bat|@)\s*$|critical/.test(before)) continue;
+    if (/(?:(?:water|air|h[2₂]o|hydrogen|h[2₂]|steam|nitrogen|oxygen|\b[no][2₂])[ ,(]{1,3}(?:at |@ ?)?\d[^:;=]{0,20}|water|air|h[2₂]o?|hydrogen|steam|nitrogen|oxygen|\b[no][2₂]|\bn(?:\d\d(?:\.\d)?)? ?\/? ?d?(?:\d\d(?:\.\d)?)?)\s*=\s*$|deg\s*$|(?:\bat|@)\s*$|critical/.test(before)) continue;
     // (nor the 1 of "(water (g) = 1)" or "(water, dry = 1)")
     if (/^1(?:\.0+)?$/.test(m[1]) && !m[3] && /(?:water|air|h[2₂]o) ?(?:\([^()]{1,20}\)|, ?[a-z]{1,8}\.?)\s?=\s?$/.test(before)) continue;
     // a number with no unit counts only at the start of a part, after a density's label, a colon or
@@ -358,7 +358,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     if (!m[3] && !/^[\s(]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relative density|liquid|solid)[^0-9]{0,24})?(?:[<>~≈≤≥]|approx\w*\.?|about|greater than|less than)?\s*$/i.test(t.slice(start, at)) && !/(?:^\s*\([^)]*\)|[:=])\s*$/.test(t.slice(start, at)) && !(measured && measured.at >= start && LABEL_ALONE.test(t.slice(start, measured.at)) && (m[1].includes('.') || /[a-z]/i.test(t.slice(start, measured.at))) && QUALIFIER_ALONE.test(t.slice(measured.end, at).trim()))) continue;
     // (nor one against air or hydrogen at a temperature, "(air, 0 °C = 1): 2.5": a gas's)
     // redos-ok: `before` is no longer than 60 letters
-    if (/\b(?:(?:air|hydrogen|steam|nitrogen|oxygen|[hno][2₂])[ ,(]{1,3}[^:;=]{1,24}|(?:hydrogen|steam|nitrogen|oxygen|[hno][2₂])\s?|(?:water|h[2₂]o) ?\((?:g|steam|gas|vap)[^()]{0,12}\)\s?)=\s*1(?:\.0+)?\s*\)?\s*:?\s*$/i.test(before)) continue;
+    if (/\b(?:(?:air|hydrogen|steam|nitrogen|oxygen|[hno][2₂])[ ,(]{1,3}[^:;=]{1,24}|(?:hydrogen|steam|nitrogen|oxygen|[hno][2₂])\s?|(?:water|h[2₂]o) ?\((?:g|steam|gas|vap)[^()]{0,12}\)\s?)=\s*1(?:\.0+)?(?:,? ?(?:at |@ ?)?[-−]?\d{1,3}(?:\.\d{1,2})? ?° ?[cf])?\s*\)?\s*:?\s*$/i.test(before)) continue;
     if (isGasDensity(t.slice(Math.max(start, at - 200), at), about, !!m[3])) continue;
     if (isBulk(t.slice(start, at), about)) continue;
     // (the part before gives a gas's in another unit: "1.25 g dm-3; 1.5")

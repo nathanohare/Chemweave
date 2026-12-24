@@ -30,10 +30,10 @@ import type { Tab, Workspace } from '../src/workspace';
 
 describe('The lock file of an open SI project', () => {
   const PATH = '/w/a.chemsi', LOCK = lockPath(PATH);
-  const open = async (readOnly = false) => {
+  const open = async (readOnly = false, isShared = false) => {
     disk.clear();
     document.body.replaceChildren();
-    const tab = { id: 1, name: 'a.chemsi', mode: 'si', si: { readOnly }, ref: { kind: 'path', path: PATH } } as unknown as Tab;
+    const tab = { id: 1, name: 'a.chemsi', mode: 'si', si: { readOnly, isShared }, ref: { kind: 'path', path: PATH } } as unknown as Tab;
     const tabs = [tab], prefs = { ...DEFAULT_KEEP, warnOpenElsewhere: true, lockFiles: true };
     const keeper = new Keeper({ ws: { tabs, fileTabs: [] } as unknown as Workspace, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore());
     // (a look at the locks now, not after the half minute between two)
@@ -61,6 +61,21 @@ describe('The lock file of an open SI project', () => {
     tab.ref = { kind: 'path', path: '/w/b.chemsi' };
     await Promise.all([writing, keeper.lockFor(tab, '/w/b.chemsi')]);
     expect([...disk.keys()]).toEqual([lockPath('/w/b.chemsi')]);
+    keeper.dropped(tab);
+    await vi.waitFor(() => expect(disk.size).toBe(0));
+  });
+  it('is not written for a project several people work on at once', async () => {
+    const { keeper, tab, look } = await open(false, true);
+    await look();
+    expect(disk.size).toBe(0);
+    disk.set(LOCK, theirs());
+    await look();
+    expect(document.body.textContent).not.toContain('is open elsewhere');
+    // (shared while its lock is being written: it goes again)
+    disk.clear();
+    tab.si!.isShared = false;
+    await look();
+    expect(disk.has(LOCK)).toBe(true);
     keeper.dropped(tab);
     await vi.waitFor(() => expect(disk.size).toBe(0));
   });
@@ -122,6 +137,7 @@ describe('An NMR report', () => {
     }
   });
   it('with a proton\'s label pH beside oH and mH keeps its shift', () => {
+    for (const end of [', pH 7.4 (phosphate buffer)', ', pKa 4.8 (lit.)', ', pD 7.4 (buffer)']) expect(checked(`1H NMR (400 MHz, D2O) δ 3.60 (s, 3H), 2.10 (s, 3H)${end}`), end).toEqual([3.6, 2.1]);
     expect(inSi('1H NMR (400 MHz, CDCl3) δ oH 7.45, mH 7.20, pH 7.05')).toEqual([7.45, 7.2, 7.05]);
   });
   it('that goes on with a compound\'s name and whole numbers keeps the first of them', () => {

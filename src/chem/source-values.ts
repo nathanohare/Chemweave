@@ -70,7 +70,7 @@ export function deniedAt(before: string): boolean {
   const all = [...t.matchAll(/\b(?:dec(?![a-z])|decomp|explo|sublim|melt|boil)/gi)], m = all[all.length - 1];
   const d = m && UP_TO.test(t.slice(m.index)) ? denialOf(t.slice(0, m.index)) : null;
   // ("does not melt below 300 °C"; not "decomposes without melting at 200 °C" or "does not melt but softens at 120 °C")
-  if (m && /^[mb]/i.test(m[0])) return !!d && !d[1] && /^[a-z]{4,7} (?:at|below|under|up to|to|until|before|above|between|from)\b/i.test(t.slice(m.index));
+  if (m && /^[mb]/i.test(m[0])) return !!d && !/^without$/i.test(d[1] ?? '') && /^[a-z]{4,7}(?: (?:readily|easily|completely|noticeably|appreciably|(?:when|if|on|upon) (?:being )?heat(?:ed|ing))){0,2} (?:at|below|under|up to|to|until|before|above|between|from)\b/i.test(t.slice(m.index));
   return !!d && !/melt|boil|distil|sublim|flash|\b[mb]\.? ?p\b/i.test(t.slice(0, d.index).split(/[;,]|\. /).pop()!);
 }
 /** Up to a temperature it is said to be stable to. */

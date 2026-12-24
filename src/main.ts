@@ -13459,7 +13459,7 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
   counter.saved = opts.unsaved || opts.create !== undefined ? -1 : counter.changes;
   siFileStates.set(project, st);
   if (file) setSnapshotFolder(project, new DiskFolder(dirOfPath(file), siCall));
-  if (opts.shared) st.live = opts.shared.live;
+  if (opts.shared) { st.live = opts.shared.live; project.isShared = true; }
   counter.onChange = () => {
     const t = siTabOf(project);
     if (t) ws.noteChange(t);
@@ -13677,6 +13677,7 @@ async function shareSiSaved(tab: Tab): Promise<void> {
   await siMode?.takeIn(p, async () => { live = await shareSaved(file, st.working, st.counter, siCall, siDevice()); return !!live && (live.first.isChanged || !!live.first.brought.length); }).catch((e: unknown) => { why = e instanceof Error ? e.message : String(e); });
   if (!live) { p.stopSaving(`${baseName(file)} was saved, but it could not be opened for working on with others${why ? ` (${why})` : ''}. Close it and open it again to go on editing.`); return; }
   st.live = live;
+  p.isShared = true;
   showSiShared(p, st, live);
   await keeper.unlockFor(tab, file).catch(() => {});
   void tellSiShared(p, st, (live as LiveProjectT).first);
@@ -13994,6 +13995,7 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   // (the file it was shared as is not its own any more; nothing saves by itself until it is shared as the new one)
   if (st.live) { st.live.show(null); void siMode?.showShared(p, null); }
   st.live = undefined;
+  p.isShared = false;
   p.file = file;
   tab.ref = { kind: 'path', path: file };
   tab.name = baseName(file);

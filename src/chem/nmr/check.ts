@@ -378,6 +378,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       // (a temperature given both ways at the end of the heading, "(δ 20 (293 K)): 7.26", is no shift)
       if (m[2] === undefined && temperatureTwice(body, m.index, m.index + m[1].length)) { re.lastIndex = m.index + m[0].length; continue; }
+      // ("pH 7.4 (phosphate buffer)": what the solvent is, as in a 13C list)
+      if (isAcidity(body, m.index)) continue;
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (m[3] === undefined && !(m[1].includes('.') && m[2]?.includes('.') && (a >= b ? a - b <= 3 : b - a <= 0.3) && /^[\s,;]{0,6}$/.test(body.slice(peaksEnd, m.index)))) continue;
       if (a > 20 || b > 20) continue;

@@ -85,7 +85,7 @@ export function pressureBefore(before: string, later: boolean): number | null {
   return pressureAtStart(t.slice(m.index))?.mmHg ?? null;
 }
 /** A pressure written with a power of ten at the end of the text before a temperature: "1.0×10⁻³ mm Hg: ", "10⁵ Pa, ", "1.013×10^5 Pa: ". */
-const RAISED_BEFORE = /(?:(\d{1,4}(?:\.\d{1,4})?) ?[x×*·] ?|^|[^\w.])10 ?(?:\^ ?([-−–+]?\d{1,2})|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})|([-−–+]\d{1,2})) ?\[?(mm(?: ?| of )(?:Hg|mercury)|mm|cm ?Hg|m?torr|[mµμu]?bar|[hkM]?Pa|atm|microns?(?: ?Hg)?)(?![A-Za-z])([^;\d°]{0,20}?)[:,=]? ?$/i;
+const RAISED_BEFORE = /(?:(\d{1,4}(?:\.\d{1,4})?) ?[x×*·] ?|^|[^\w.])10 ?(?:\^ ?([-−–+]?\d{1,2})|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})|([-−–+]\d{1,2})) ?\[?(mm(?: ?| of )(?:Hg|mercury)|mm|cm ?Hg|in\.? ?Hg|[uµμ]m ?(?:Hg|mercury)|m?torr|[mµμu]?bar|barg|psi[ag]?|[hkM]?Pa|atm|microns?(?: ?Hg)?)(?![A-Za-z])([^;\d°]{0,20}?)[:,=]? ?$/i;
 /** That pressure in mmHg (NaN: a gauge pressure, or a unit not read), or null. */
 function raisedBefore(before: string): number | null {
   const m = RAISED_BEFORE.exec(before.slice(-80));
@@ -105,7 +105,7 @@ function mmHgPer(unit: string): number {
   // (a gauge pressure isn't the one it boiled at)
   if (/^(?:psig|barg)$/i.test(unit)) return NaN;
   const u = unit.toLowerCase().replace(/[ .]/g, '').replace(/^atmospheres?$/, 'atm');
-  if (/^(?:[uµμ]mhg|micromet.*|microns?(?:hg)?|mtorr)$/.test(u)) return 0.001;
+  if (/^(?:[uµμ]m(?:hg|mercury)|micromet.*|microns?(?:hg)?|mtorr)$/.test(u)) return 0.001;
   const by: Record<string, number> = { mbar: 0.750062, hpa: 0.750062, kpa: 7.50062, mpa: 7500.62, pa: 0.00750062, atm: 760, bar: 750.062, psi: 51.7149, psia: 51.7149, cmhg: 10, inhg: 25.4 };
   return by[u] ?? 1;
 }

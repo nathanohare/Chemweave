@@ -1038,8 +1038,9 @@ export class Keeper {
   private async checkSiLock(t: Tab): Promise<void> {
     if (t.ref.kind !== 'path') return;
     // (read-only since: whose it is has been said)
-    if (t.si?.readOnly) { if (this.holders.delete(t.id)) closeNotice(`lock-${t.id}`); return; }
-    const path = t.ref.path, open = () => !this.ended && this.ws.tabs.includes(t) && !t.si?.readOnly && t.ref.kind === 'path' && t.ref.path === path;
+    // (nor has one that several work on at once a lock file: anyone may have it open)
+    if (t.si?.readOnly || t.si?.isShared) { if (this.holders.delete(t.id)) closeNotice(`lock-${t.id}`); return; }
+    const path = t.ref.path, open = () => !this.ended && this.ws.tabs.includes(t) && !t.si?.readOnly && !t.si?.isShared && t.ref.kind === 'path' && t.ref.path === path;
     const h = await this.holder(path);
     if (!open()) return;
     const text = h ? holderText(h) : '';

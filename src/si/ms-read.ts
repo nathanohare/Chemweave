@@ -568,9 +568,9 @@ export function wordTable(rows: string[][]): P.Table | null {
         if ((f === 'er' || (f === 'ee' && one.er !== undefined)) && one.ee_from_er !== undefined) fields.ee_from_er = one.ee_from_er;
       }
       // (beside an ee or er of "After", none of "Before" is kept: the er 90:10 before it, the ee 97% after it)
-      if (cols.some((k) => grouped.has(k) && EARLIER.test(titles[k]))) {
+      if (cols.some((k) => EARLIER.test(titles[k]))) {
         const now = P.rowFields(Object.fromEntries(Object.entries(cells).filter(([t]) => !EARLIER.test(t))));
-        if ((now.ee ?? now.er) !== undefined) for (const f of ['ee', 'er']) if (now[f] === undefined) delete fields[f];
+        if ((now.ee ?? now.er) !== undefined) for (const f of ['ee', 'er']) if (now[f] === undefined) { delete fields[f]; if (f === 'er') delete fields.ee_from_er; }
       }
       outRows.push({ cells, fields, bbox: [] as unknown as P.TableRow['bbox'] });
     }

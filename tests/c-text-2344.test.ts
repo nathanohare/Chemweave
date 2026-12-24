@@ -40,7 +40,7 @@ describe('boiling points', () => {
     for (const t of ['100 °C under 10 mm Hg pressure', 'under 10 mm Hg pressure, 100 °C', 'under 10 mm Hg pressure: 100 °C', 'bp10-15.5 100 °C', 'Under 10 mm pressure: 100 °C', '10 mm pressure, 100 °C', '100 °C at 10 mm pressure']) expect(bp(t), t).toEqual(plain);
   });
   it('a gauge pressure or one with raised digits before one is not passed over', () => {
-    for (const t of ['10 psig: 120 °C', 'at 10 barg: 120 °C', '120 °C at 1 atm gauge', '120 °C under 760 mm Hg gauge pressure', 'at 10 psig, 120 °C', 'at 10 psi gauge: 120 °C', 'at 1.0x10⁻³ mm Hg: 120 °C', '10⁻³ mm Hg: 120 °C', 'at 1.0×10-3 mm Hg: 120 °C']) expect(bp(t), t).toEqual(both('-'));
+    for (const t of ['10 psig: 120 °C', 'at 10 barg: 120 °C', '120 °C at 1 atm gauge', '120 °C under 760 mm Hg gauge pressure', 'at 10 psig, 120 °C', 'at 10 psi gauge: 120 °C', 'at 1.0x10⁻³ mm Hg: 120 °C', '10⁻³ mm Hg: 120 °C', 'at 1.0×10-3 mm Hg: 120 °C', '10⁻² psi: 120 °C', '10⁻² in. Hg: 120 °C', '10⁰ barg: 120 °C', '10¹ psig: 120 °C', '10² µm Hg: 120 °C']) expect(bp(t), t).toEqual(both('-'));
     // (1 atm = 101325 Pa: NIST SP 811, appendix B.8)
     for (const t of ['760 mm Hg: 120 °C', '1.013×10⁵ Pa: 120 °C', '10⁵ Pa, 120 °C', '1.013×10^5 Pa: 120 °C', 'At 1.013x10+5 Pa: 120 °C', '100 °C at 10⁻² mm Hg, 120 °C at atmospheric pressure', '10⁵ Pa: 120 °C; 50 °C at 10 mm Hg']) expect(bp(t), t).toEqual(both('120'));
   });
@@ -56,7 +56,7 @@ describe('boiling points', () => {
 
 describe('melting points', () => {
   it('a range or a list a source denies is no melting point', () => {
-    for (const t of ['No decomposition from 100 °C to 150 °C', 'No decomposition or sublimation below 200 °C', 'does not melt or decompose below 300 °C', 'does not melt, sublime or decompose below 300 °C', 'does not melt below 300 °C', 'no decomposition between 100 and 300 °C']) expect(mp(t), t).toEqual(both('-'));
+    for (const t of ['No decomposition from 100 °C to 150 °C', 'No decomposition or sublimation below 200 °C', 'does not melt or decompose below 300 °C', 'does not melt, sublime or decompose below 300 °C', 'does not melt below 300 °C', 'no decomposition between 100 and 300 °C', 'No decomposition or melting below 200 °C', 'no melting below 200 °C', 'Does not melt when heated to 300 °C', 'does not melt readily below 300 °C']) expect(mp(t), t).toEqual(both('-'));
     expect(mp('does not melt or decompose at 300 °C; melts at 350 °C')).toEqual(both('350'));
     for (const t of ['does not melt, decomposes at 250 °C', 'Decomposes from 250 °C', 'Decomposes without melting at 250 °C (482 °F)', 'melts without decomposition at 250 °C']) expect(mp(t), t).toEqual(both('250'));
   });
@@ -71,12 +71,15 @@ describe('melting points', () => {
 
 describe('densities', () => {
   it('a gas’s against hydrogen or steam, and the 1 it is compared with, are not the compound’s', () => {
-    for (const t of ['(H2, 0 °C = 1): 2.5', '(hydrogen, 0 °C = 1): 2.5', '(water (g) = 1): 0.6', '(water (steam) = 1): 0.6', '(steam = 1): 0.6', '(nitrogen = 1): 1.5']) expect([densityCell(t)?.value, readDensity([t])], t).toEqual([null, null]);
+    for (const t of ['(H2, 0 °C = 1): 2.5', '(hydrogen, 0 °C = 1): 2.5', '(water (g) = 1): 0.6', '(water (steam) = 1): 0.6', '(steam = 1): 0.6', '(nitrogen = 1): 1.5', '(steam, 100 °C = 1): 0.6', '(N₂, 0 °C = 1): 1.5', '(oxygen, 0 °C = 1): 1.5', '(water (g) = 1, 100 °C): 0.6']) expect([densityCell(t)?.value, readDensity([t])], t).toEqual([null, null]);
   });
   it('against water, with the temperature after the 1 or "(liquid)" after the word density', () => {
     for (const t of ['(water = 1, 20 °C): 0.98', 'Density (liquid) (H₂O, 4 °C = 1): 0.98', 'Density (liquid) (water = 1): 0.98', 'Density (liquid): 0.98', 'Density (liquid, 20 °C) (water = 1): 0.98']) expect([densityCell(t)?.value, readDensity([t])], t).toEqual([0.98, 0.98]);
     for (const t of ['water (liquid) = 0.997 g/cm3', 'Specific gravity relative to water (liquid) = 0.98']) expect(densityCell(t)?.value, t).toBeCloseTo(0.99, 1);
     expect(readDensity(['Density (gas) (water = 1): 0.98'])).toBeNull();
+    // (what else stands after "liquid" says what the number is)
+    for (const t of ['Density (liquid, g/L): 1.25', 'Density (solid, bulk): 0.5', 'Density (liquid, 10% aq.): 1.07']) expect(readDensity([t]), t).toBeNull();
+    for (const t of ['Density (liquid, at 20 °C): 0.98', 'Density (liquid, 20/4 °C): 0.98', 'Density (liquid, 293 K): 0.98']) expect(readDensity([t]), t).toBe(0.98);
   });
 });
 
@@ -141,6 +144,9 @@ describe('Manuscript Check: Word tables', () => {
   it('the er of "Before" is not kept beside the ee of "After"', () => {
     expect(fields([['', 'Before', 'After'], ['Entry', 'ee / er', 'ee / er'], ['1', '90:10', '97%']])).toEqual([{ entry: '1', ee: '97' }]);
     expect(fields([['', 'Before', '', 'After', ''], ['Entry', 'ee', 'er', 'ee', 'er'], ['1', '80%', '90:10', '94%', '']])).toEqual([{ entry: '1', ee: '94' }]);
+    // (titles that differ)
+    expect(fields([['', 'Before', 'After'], ['Entry', 'ee', 'er'], ['1', '80%', '97:3']])).toEqual([{ entry: '1', er: '97:3' }]);
+    expect(fields([['', 'Before', 'After'], ['Entry', 'er', 'ee'], ['1', '90:10', '97%']])).toEqual([{ entry: '1', ee: '97' }]);
     expect(fields([['', 'Before', 'After'], ['Entry', 'ee', 'ee'], ['1', '80%', '']])).toEqual([{ entry: '1', ee: '80' }]);
   });
   it('"80%" and "80" in two groups are one yield', () => {
@@ -162,11 +168,18 @@ describe('Import SI: er, dr and ee', () => {
     for (const t of ['99% ee (from 94% ee starting material).', '99% ee (starting material 95% ee).', '99% ee (before recrystallization: 94% ee).', '80% ee before recrystallization and 99% ee after.', 'White solid (45 mg, 90%, 99% ee (starting material, 95% ee)).']) expect(read(t).ee, t).toBe('99% ee');
     expect(read('99% ee, 10:1 dr (starting material).')).toMatchObject({ ee: '99% ee', dr: undefined });
     expect(read('94% ee of starting material was recovered.').ee).toBeUndefined();
+    // (a dr of its own after it is the one saved)
+    for (const t of ['White solid (45 mg, 90%). dr 6:1 before recrystallization, dr 10:1 after.', '97:3 er. dr 6:1 (starting material), dr 10:1.']) {
+      const one = read(t);
+      expect(one.dr, t).toBe('10:1');
+      expect(one.left.join(' '), t).toContain('6:1');
+    }
     expect(read('White solid (45 mg, 90%). 90 to 10 ER.').ee).toBe('90:10 er');
     expect(read('White solid (45 mg, 90%, 10:1 dr (starting material recovered)).').dr).toBe('10:1');
   });
   it('"97 to 3 er", "DR." at a sentence’s end and "E.R. (S/R = 3:97)" are read', () => {
     expect(read('White solid (45 mg, 90%). 97 to 3 er.')).toMatchObject({ ee: '97:3 er', left: [] });
+    for (const t of ['er (97 to 3)', 'er (HPLC) 97 to 3', 'er of 97 to 3', '(97 to 3) er', '( 97 to 3 ) er', 'E.R. (S/R = 97 to 3)', 'er = 97 to 3', 'er (97 to 3, HPLC)']) expect(read(`White solid (45 mg, 90%). ${t}.`).ee, t).toBe('97:3 er');
     expect(read('White solid (45 mg, 90%). 10:1 DR.')).toMatchObject({ dr: '10:1', left: [] });
     expect(read('White solid (45 mg, 90%). E.R. (S/R = 3:97).')).toMatchObject({ ee: '3:97 er', left: [] });
   });
