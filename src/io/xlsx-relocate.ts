@@ -14,7 +14,7 @@
 
 import { Sheet, Filter, Condition, makeStructure, type Cell, type CellStyle, type Structure } from '../sheet/workbook';
 import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, splitAreas, MAX_COLS, MAX_ROWS, type Range } from '../sheet/refs';
-import { formulaRefs, isWholeRows, mapRefs, nameRefAt, shiftFormula, tokenize, type RefToken } from '../sheet/formula';
+import { formulaRefs, isWholeRows, mapRefs, nameRefAt, shiftFormula, nameParts, tokenize, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
 import { boundNameTokens } from '../sheet/array-formulas';
 import { mapChartRefs } from '../sheet/chart';
@@ -778,22 +778,27 @@ function wideReader(names: readonly BookName[]): (formula: string, sheet: string
   };
   return (formula, sheet, row, col) => {
     const out: Block[] = [];
-    const add = (r: RefToken, named?: boolean) => {
+    const add = (r: RefToken, home: string, named?: boolean) => {
       if (r.broken) return;
       const b = r.b ?? r.a;
-      out.push({ on: (r.sheet ?? sheet).toLowerCase(), r1: Math.min(r.a.row, b.row), r2: Math.max(r.a.row, b.row), c1: Math.min(r.a.col, b.col), c2: Math.max(r.a.col, b.col), ...(named ? { named } : {}) });
+      out.push({ on: (r.sheet ?? home).toLowerCase(), r1: Math.min(r.a.row, b.row), r2: Math.max(r.a.row, b.row), c1: Math.min(r.a.col, b.col), c2: Math.max(r.a.col, b.col), ...(named ? { named } : {}) });
     };
     const own = partsOf(formula);
-    for (const x of own.refs) if (x.kind === 'cols') add(x);
-    // (each name once, however many of the others use it)
-    const met = new Set<BookName>(), todo = [...own.words];
-    for (let word = todo.pop(); word !== undefined; word = todo.pop()) {
-      const n = by.get(keyFor(sheet, word)) ?? by.get(keyFor(undefined, word));
-      if (!n || met.has(n)) continue;
-      met.add(n);
+    for (const x of own.refs) if (x.kind === 'cols') add(x, sheet);
+    // (each name once, however many of the others use it, as the sheet it is read on finds it: Workbook.nameFor)
+    const met = new Set<string>(), todo = own.words.map((word) => ({ word, home: sheet }));
+    for (let next = todo.pop(); next !== undefined; next = todo.pop()) {
+      const { sheet: on, name } = nameParts(next.word);
+      // (Data!Amounts: the name of that sheet's own, and no other)
+      const n = on !== undefined ? by.get(keyFor(on, name)) : by.get(keyFor(next.home, name)) ?? by.get(keyFor(undefined, name));
+      if (!n) continue;
+      // (a sheet's own name reads its own sheet's cells and names, wherever it is used)
+      const home = n.on ?? next.home, key = `${keyFor(n.on, n.name)} ${home.toLowerCase()}`;
+      if (met.has(key)) continue;
+      met.add(key);
       const is = partsOf(n.formula);
-      for (const x of is.refs) add(nameRefAt(x, row, col), true);
-      for (const w of is.words) todo.push(w);
+      for (const x of is.refs) add(nameRefAt(x, row, col), home, true);
+      for (const word of is.words) todo.push({ word, home });
     }
     return out;
   };
