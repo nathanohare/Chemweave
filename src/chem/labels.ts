@@ -3738,7 +3738,7 @@ function groupsFirst(items: Item[], ext: number, link: boolean): { items: Item[]
     for (const by of units.length > 2 && order > 1 ? [0, 1] : [0]) {
       const back = (by ? units.slice(0, -1) : units).reverse().flatMap((u, i) => [...u.own, ...(!i && by ? [{ group: end.own, count: 1, charge: '', order } as Item] : []), ...(u.bond ? [u.bond] : [])]);
       if (!by) units.reverse();
-      back.push(...out.slice(1, atom + 1));
+      pushAll(back, out.slice(1, atom + 1));
       if (reads(back, ext)) return { items: back, full: false };
     }
   }

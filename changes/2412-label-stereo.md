@@ -4,7 +4,7 @@ Fixed: Canvas: Na2WO4, Na2MoO4 and similar salts have the right formula.
 Fixed: Canvas: CH3CH2NC, CN(CH2)6NC and longer alkyl isocyanides written as a label on a metal are no longer read as amines.
 Fixed: Canvas: Aromatic Rings: Circle or Kekulé leaves out five-membered rings with an SO2, SO, POPh or NMe2⁺ label, and the six-membered ring of 2H-indene, which are not aromatic.
 Fixed: Canvas: an S or PhP label in a circled thiazole or similar ring, and an SO2 or POPh label in a circled ring, no longer gain hydrogens or an OH when saved.
-Fixed: Canvas: a stereocenter drawn as a label, such as CHMe or CMe, shows its R or S.
+Fixed: Canvas: a stereocenter drawn as a CMe or CD label with three bonds shows its R or S.
 Fixed: Canvas: a CMe or CD label with three bonds around it has the same configuration as a CH there, also with two or three wedges.
 Fixed: Canvas: a stereocenter whose R or S depends on what an R group or a metal M stands for is no longer given one.
 Fixed: Canvas: sulfilimines and sulfoximines with a label such as NTs are found as stereocenters.
