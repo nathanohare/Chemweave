@@ -282,6 +282,7 @@ import { installRibbonFlyouts, markRibbonFlyouts } from './ui/ribbon-flyout';
 import { buildColourGalleries, buildSelectGalleries } from './ui/select-gallery';
 import { RENAMED_TOOLS, TEMPLATES, Template, templateById, ownTemplates, setOwnTemplates, templateFromAtoms, placeTemplate, freePlacement } from './chem/templates';
 import { expandSmiles, freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
+import { unsaidWedges } from './chem/label-sides';
 import { joinGroupOf, nameInPlaceOf } from './chem/take-place';
 import { centreEnd, haptoEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
@@ -6116,7 +6117,7 @@ async function expandLabel(full = false): Promise<void> {
   const asItIs = (id: number): string | null => { const a = doc.atoms.get(id); return a ? JSON.stringify([a.z, a.label, a.group, a.charge, a.isotope, doc.degree(id)]) : null; };
   // (why the engine was not ready when a label was asked about: it may be by the end)
   let down = '';
-  let n = 0, changed = 0;
+  let n = 0, changed = 0, madePlain = 0;
   const all = new Set(made);
   // a text box drawn out is a step already: the rounds after it join that step
   let join = made.length > 0;
@@ -6137,6 +6138,7 @@ async function expandLabel(full = false): Promise<void> {
     }
     const same = list.filter((x) => asItIs(x.id) === was.get(x.id));
     changed += list.length - same.length;
+    madePlain += same.filter((x) => unsaidWedges(doc, doc.atoms.get(x.id)).length).length;
     const got = same.length ? editor.expandLabels(same, mbs, join, full) : 0;
     if (!got) break;
     n += got;
@@ -6148,6 +6150,7 @@ async function expandLabel(full = false): Promise<void> {
   if (failed.length) flash(notExpanded([...new Set(failed)], down), 6000);
   else if (changed) flash(CHANGED_MEANWHILE, 6000);
   else if (!n && !made.length) flash('Nothing to expand.');
+  else if (madePlain) flash('A wedge at a label such as CMe(OH) is now a plain bond: the label did not say which side each group is on. Add a wedge to show R or S.', 8000);
 }
 /** What Expand Label says of labels and text changed or deleted while the engine drew them. */
 const CHANGED_MEANWHILE = 'Labels changed in the meantime were left as they are: use Expand Label again to expand them.';

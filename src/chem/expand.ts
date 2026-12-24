@@ -21,6 +21,7 @@ import { laterJoinValence, metalEnds } from './later-joins';
 import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { shownValence } from './molfile';
 import { onContactsOnly } from './stereo';
+import { unsaidWedges } from './label-sides';
 import { aloneGraph, ionAsLabel, isLoneCompound } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
@@ -1035,6 +1036,8 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   }
   groups.forEach((g, gi) => g.atoms.forEach((i, m) => { pts[i] = where[gi].at[m]; }));
   const best = pts;
+  // (a wedge from a label that doesn't say which side its groups are on, CMe(OH), showed no R or S: made plain, or where the groups are put would make one up)
+  for (const bid of unsaidWedges(doc, a)) doc.updateBond(bid, { display: 'solid' });
   const extra = a.s && a.s !== 1 ? { s: a.s } : {};
   const colour = a.color ? { color: a.color } : {};
   const head = elementNumber(o.sym) ?? 6;
