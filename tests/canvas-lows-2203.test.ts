@@ -8,6 +8,12 @@ import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { toMolfile } from '../src/chem/molfile';
+import { textRuns } from '../src/chem/arrow-text';
+import { askedConflicts, planNumbers, numberConflicts, type NumberConflict } from '../src/chem/compound-numbers';
+import { plainMeasure } from '../src/chem/reaction';
+import { plainText } from '../src/richtext';
+import { emptyTable } from '../src/table';
+import { splitPasteLine } from '../src/ui/energy-dialog';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -90,5 +96,67 @@ describe('Expand Label on a label with a bond at each end', () => {
     const ed = editorOf(doc);
     ed.sel = { atoms: new Set([id]), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
     expect(ed.expandableLabels()).toEqual([]);
+  });
+});
+
+describe('Text over an arrow', () => {
+  const marked = (text: string) => textRuns(text).map((r) => (r.sub ? `_${r.text}` : r.sup ? `^${r.text}` : r.text)).join('|');
+  // (an ion's charge goes at the upper right: IUPAC Red Book 2005, IR-4.4.2.2)
+  it('raises the sign of an ion with a charge of one', () => {
+    expect(['[PF6]-', '[Ag(NH3)2]+', '[Bu4N]+[PF6]-', 'NH4+ Cl-', 'NO3-(aq)', 'Na+/K+'].map(marked)).toEqual(
+      ['[PF|_6|]|^-', '[Ag(NH|_3|)|_2|]|^+', '[Bu|_4|N]|^+|[PF|_6|]|^-', 'NH|_4|^+| Cl|^-', 'NO|_3|^-|(aq)', 'Na|^+|/K|^+']);
+  });
+  it('leaves a hyphen, a dash or a plus between reagents on the line', () => {
+    expect(['Ph- group', 'K2CO3- then', 'NaH + MeI', '(+)-BINAP', 'step 1-', 'Pd/C- H2', 'Red-Al'].flatMap(textRuns).filter((r) => r.sup)).toEqual([]);
+  });
+});
+
+describe('Rows pasted in the Energy Diagram window', () => {
+  it('keep a semicolon in a name between quotes', () => {
+    expect(splitPasteLine('"TS; anti";12,5')).toEqual(['TS; anti', '12,5']);
+    expect(splitPasteLine('"a ""b""; c";"1,5";2')).toEqual(['a "b"; c', '1,5', '2']);
+    expect(splitPasteLine('TS;12,5')).toEqual(['TS', '12,5']);
+  });
+});
+
+describe('Cut of a table', () => {
+  it('takes the structures in its cells, as Copy does', () => {
+    const doc = new Doc(), ed = editorOf(doc);
+    let table = 0, atoms: number[] = [];
+    doc.edit('Table', () => {
+      table = doc.addShape({ kind: 'table', x1: 50, y1: 50, x2: 250, y2: 150, table: { ...emptyTable(2, 2), cols: [100, 100], rowHeights: [50, 50] } as never }).id;
+      atoms = [doc.addAtom(90, 75, 6).id, doc.addAtom(110, 75, 6).id];
+      doc.addBond(atoms[0], atoms[1], 1);
+    });
+    ed.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([table]) };
+    const { took } = ed.cutTargets();
+    expect([...took.atoms].sort()).toEqual([...ed.copyTargets(ed.copySelection()).atoms].sort());
+    expect([...took.atoms].sort()).toEqual(atoms);
+    ed.selectWithNotes(took, null);
+    ed.deleteSelection({ asIs: true, whole: true });
+    expect([doc.atoms.size, doc.bonds.size, doc.shapes.size]).toEqual([0, 0, 0]);
+    doc.undo();
+    expect([doc.atoms.size, doc.bonds.size, doc.shapes.size]).toEqual([2, 1, 1]);
+  });
+});
+
+describe('Number Compounds with a yield over the number', () => {
+  it('asks about both, keeps the yield and renumbers the number', async () => {
+    const doc = new Doc(), m = plainMeasure(doc);
+    const y: number[] = [], n: number[] = [];
+    doc.edit('Draw', () => ['95', '94'].forEach((text, i) => {
+      doc.addBond(doc.addAtom(i * 100 - 12, 0, 6).id, doc.addAtom(i * 100 + 12, 0, 6).id, 1);
+      y.push(doc.addCaption({ x: i * 100, y: 14, runs: [{ text }], justify: 'center' }).id);
+      n.push(doc.addCaption({ x: i * 100, y: 28, runs: [{ text: `${3 + i}a` }], justify: 'center' }).id);
+    }));
+    const plan = (notNumbers: Set<number>) => planNumbers(doc, m, new Set(), { start: 1, notNumbers });
+    const asked: string[][] = [];
+    const kept = await askedConflicts((k) => numberConflicts(doc, plan(k)), async (list: NumberConflict[]) => { asked.push(list.map((c) => c.from)); return new Set(list.filter((c) => c.maybeYield).map((c) => c.caption)); });
+    expect([asked, [...kept!]]).toEqual([[['95', '94'], ['3a', '4a']], y]);
+    expect(plan(kept!).labels.map((l) => [l.caption, l.text])).toEqual([[n[0], '1'], [n[1], '2']]);
+    // (canceled in the second window: nothing is numbered)
+    let round = 0;
+    expect(await askedConflicts((k) => numberConflicts(doc, plan(k)), async () => (round++ ? null : new Set(y)))).toBeNull();
+    expect([...y, ...n].map((id) => plainText(doc.captions.get(id)!.runs))).toEqual(['95', '94', '3a', '4a']);
   });
 });
