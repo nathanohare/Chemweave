@@ -71,7 +71,8 @@ function pieces(html: string, cells: boolean, keep: (ref: string) => boolean = (
     if (tag === 'SUB' || tag === 'SUP') next.pos = tag === 'SUB' ? 'sub' : 'sup';
     // (what its style says goes before what the tag is)
     next.b = css.bold ?? next.b; next.i = css.italic ?? next.i; next.u = css.underline ?? next.u;
-    if (css.valign) next.pos = css.valign === 'normal' ? '' : css.valign === 'super' ? 'sup' : 'sub';
+    // (a subscript that a page's style sets on the baseline is lowered another way there: it stays one)
+    if (css.valign === 'normal') { if (tag !== 'SUB' && tag !== 'SUP') next.pos = ''; } else if (css.valign) next.pos = css.valign === 'super' ? 'sup' : 'sub';
     // (one break between blocks, not one for each that starts: a list item holding a paragraph is one line;
     // the cells of a table row are kept apart by a tab with `cells`, else by a space)
     // (a block that starts right inside the one that just started adds none: <li><p>, or Word's <td><p>;

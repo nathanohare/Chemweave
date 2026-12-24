@@ -131,7 +131,7 @@ import { DIALOG_LAUNCHER_ICON, fontGroupHtml, siFontBoxes, SI_FONT_OFF, SI_FONT_
 import { RIBBON_ICONS } from './ribbon-icons';
 import { paintCanRun } from './can-run';
 import { formulaStyleRange } from './si-formula';
-import { allBoxes } from '../si/scheme-edit';
+import { allBoxes, renameScheme } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
 import { dragPress } from './drag-press';
 import { trimEndWhere } from '../text/space-runs';
@@ -2324,7 +2324,7 @@ export class SiMode {
     if (box) putHtml(box, html);
     return true;
   }
-  private static FIRST_LETTER = 'The selection starts with a number or sign to lower or raise: select that paragraph by itself first.';
+  private static FIRST_LETTER = 'The selection starts with a number or sign to lower or raise: select that paragraph alone first.';
 
   /** Formula style on the selected text: numbers lowered (CH₂Cl₂), charges raised (PF₆⁻), as the other modes do. */
   private formulaStyle(): void {
@@ -7435,7 +7435,7 @@ export class SiMode {
     const got = await ask(k ? 'Rename Scheme Page' : 'Rename Section', [{ name: 'name', label: 'Name', value: now }], { ok: 'Rename' });
     if (!got || !got.name.trim() || got.name.trim() === now) return;
     await this.act(async () => {
-      if (k) { k.data.name = got.name.trim(); await p.saveScheme(k); } else await p.renameSection(sec!.id, got.name);
+      if (k) await renameScheme(p, k, got.name); else await p.renameSection(sec!.id, got.name);
     });
     this.shownKey = '';
     this.refresh();
@@ -8900,7 +8900,8 @@ function typedAgain(e: InputEvent): (() => void) | null {
   if (way) return () => { getSelection()?.modify('extend', way[2].toLowerCase(), way[1] === 'Word' ? 'word' : 'lineboundary'); document.execCommand('delete'); };
   if (!e.inputType.startsWith('insert') || e.inputType === 'insertCompositionText') return null;
   const html = e.dataTransfer?.getData('text/html') ?? '', text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
-  return html && (e.target as HTMLElement).isContentEditable ? run('insertHTML', html) : text ? run('insertText', text) : null;
+  const box = (e.target as HTMLElement).closest<HTMLElement>('.si-rich');
+  return html && (e.target as HTMLElement).isContentEditable ? (box ? () => { putHtml(box, html); } : run('insertHTML', html)) : text ? run('insertText', text) : null;
 }
 
 /**

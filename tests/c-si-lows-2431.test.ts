@@ -64,7 +64,14 @@ describe('Project Settings', () => {
     await tick(20);
   };
   it('Reset to Built-in Table changes nothing where the table is the built-in one', async () => {
+    vi.spyOn(globalThis as unknown as { requestAnimationFrame: (f: () => void) => number }, 'requestAnimationFrame').mockImplementation((f) => { setTimeout(f); return 1; });
     await settings('impurities');
+    // (Apply can turn on here: it is off as nothing changed)
+    const label = document.querySelector<HTMLInputElement>('[data-field="tolH"] input')!, was = label.value;
+    set(label, '0.5');
+    await tick(20);
+    expect(button('Apply').disabled).toBe(false);
+    set(label, was);
     button('Reset to Built-in Table').click();
     await tick(5);
     button('Reset').click();
@@ -106,6 +113,8 @@ describe('formulas formatted in a text box', () => {
       const t = document.createElement('template');
       t.innerHTML = value;
       const first = t.content.firstChild!, last = t.content.lastChild!;
+      if (first instanceof Text) first.data = first.data.replace(/^ /, '\u00a0');
+      if (last instanceof Text) last.data = last.data.replace(/ $/, '\u00a0');
       r.insertNode(t.content);
       const next = last.nextSibling, before = first.previousSibling;
       if (next instanceof Text) next.data = next.data.replace(/^ /, '\u00a0');
@@ -127,7 +136,7 @@ describe('formulas formatted in a text box', () => {
     const at = b.firstChild as Text, sel = getSelection()!;
     sel.removeAllRanges();
     const r = document.createRange();
-    r.setStart(at, 11);
+    r.setStart(at, 12);
     r.collapse(true);
     sel.addRange(r);
     // (no source needed: how dichloromethane and water are written)
@@ -136,9 +145,18 @@ describe('formulas formatted in a text box', () => {
     expect(b.textContent).toBe('Then CH2Cl2 was added at\u00a0H2O here.');
     // (as Formula Style does it on a selection)
     const mode = makeMode(), c = box('The CH2Cl2 used');
-    sel.selectAllChildren(c);
-    inside(mode).formulaStyle();
-    expect(c.textContent).not.toContain('\u00a0');
+    // (the formula alone, and with the space before or after it)
+    for (const [from, to] of [[4, 10], [3, 10], [4, 11]]) {
+      c.textContent = 'The CH2Cl2 used';
+      const s = document.createRange();
+      s.setStart(c.firstChild!, from);
+      s.setEnd(c.firstChild!, to);
+      sel.removeAllRanges();
+      sel.addRange(s);
+      inside(mode).formulaStyle();
+      expect(c.innerHTML).toContain('<sub>2</sub>');
+      expect(c.textContent).toBe('The CH2Cl2 used');
+    }
   });
 });
 
@@ -203,6 +221,9 @@ describe('text pasted or dropped into an SI text', () => {
       expect(looks(dropped(html).text), html).toEqual([['x', [expect.any(String)]], ['y', []]]);
       expect(dropped(pasted).text, html).toBe(dropped(html).text);
     }
+    // (a page's own style for every subscript, lowered with its position: https://github.com/necolas/normalize.css, "sub")
+    const own = 'H<sub style="font-size: 75%; line-height: 0; position: relative; vertical-align: baseline; bottom: -0.25em">2</sub>O';
+    expect([dropped(own).text, dropped(cleanPastedHtml(own, true)).text]).toEqual(['H_{2}O', 'H_{2}O']);
   });
   it('is stored with its italics inside a subscript or superscript, not across its brace', () => {
     // (no source needed: how the sulfate ion is written)
@@ -254,24 +275,41 @@ describe('a scheme’s page', () => {
     expect(x.el.querySelector('.si-cond-top [data-ref^="struct:"]')).toBeNull();
   });
   it('is as it was after a box, a step, a move or an alignment that could not be saved', async () => {
-    const { p, scheme, step } = await page();
+    const { p, scheme, step, f } = await page();
     await schemeEdit.addBox(p, scheme, schemeEdit.START);
     await schemeEdit.addStep(p, scheme);
-    const d = schemeEdit.editorData(scheme), now = (): string => JSON.stringify([scheme.data, scheme.children.map((c) => c.id)]), was = now();
+    const d = schemeEdit.editorData(scheme), empty = String(d.starting.at(-1)!.id), sid = await schemeEdit.addInlineStructure(p, scheme, 'first\n');
+    // (a box with a picture of its own, and a compound that no box shows)
+    const own = d.starting.at(-1)!, free = await p.addSchemeCompound(scheme, 0, 'Another');
+    await p.folder.writeText(`${scheme.folder}/editor/x.svg`, '<svg/>');
+    own.picture = 'editor/x.svg';
+    own.label = 'S9';
+    await p.saveScheme(scheme);
+    const files = (): string => JSON.stringify([...f.files.keys()].filter((k) => !k.startsWith('build/')).sort()), mol = (): string => decode(f, `${scheme.folder}/editor/${sid}.mol`);
+    const now = (): unknown => structuredClone([scheme.data, scheme.children.map((c) => c.id)]), was = now(), had = files(), drawn = mol(), settings = JSON.stringify(p.settings);
     const works = failing(p, 'scheme.json');
     for (const f of [
       () => schemeEdit.addBox(p, scheme, schemeEdit.START), () => schemeEdit.addStep(p, scheme), () => schemeEdit.moveBox(p, scheme, String(d.starting[0].id), 1),
       () => schemeEdit.moveStep(p, scheme, step.id, 1), () => schemeEdit.setConditionsAlign(p, scheme, step.id, 'top', 'right'),
+      () => schemeEdit.setBoxStructure(p, scheme, empty, 'new\n'), () => schemeEdit.setInlineStructure(p, scheme, sid, 'new\n'), () => schemeEdit.linkCompound(p, scheme, empty, free.id),
+      () => schemeEdit.setSchemeLayout(p, scheme, { cond_size_pt: 13 }), () => schemeEdit.renameScheme(p, scheme, 'Another name'),
     ]) {
       await expect(f()).rejects.toThrow('The disk is full.');
-      expect(now()).toBe(was);
+      expect(now()).toEqual(was);
+      expect(files()).toBe(had);
+      expect(mol()).toBe(drawn);
     }
     works();
+    const again = failing(p, 'settings.json');
+    vi.spyOn(p, 'saveSettings').mockRejectedValueOnce(new Error('The disk is full.'));
+    await expect(schemeEdit.setProjectLayout(p, { cond_size_pt: 13 })).rejects.toThrow('The disk is full.');
+    expect(JSON.stringify(p.settings)).toBe(settings);
+    again();
   });
 });
 
 it('footnotes that could not be saved are not saved with another change to the table', async () => {
-  const { p, j } = await openProject(), s = p.sections.find((x) => x.name === 'Reaction Optimization')!, ID = 't-1ece4eb2';
+  const { p, j, f } = await openProject(), s = p.sections.find((x) => x.name === 'Reaction Optimization')!, ID = 't-1ece4eb2';
   const e = new SiTableEditor({
     project: p, section: s, flash: () => {}, label: () => '', mentionable: () => [], selectionChanged: () => {}, remove: async () => {}, textWidth: () => 468, painter: () => null, stopPainting: () => {}, labelChanged: () => {},
     step: (l: string, f: () => Promise<void>) => j.step(l, f), pickFiles: async () => [],
@@ -283,9 +321,20 @@ it('footnotes that could not be saved are not saved with another change to the t
   notes.el.textContent = 'a) New note.';
   notes.commit();
   await tick(30);
+  // (a second text that can't be saved either: the first is not taken for the table's)
+  notes.el.textContent = 'a) Newer note.';
+  notes.commit();
+  await tick(30);
   works();
   expect((inside(e).t as unknown as Json).footnotes).toEqual(had);
-  expect(notes.text).toBe('a) New note.');
+  // (another program's footnotes, taken in with the next change here, are kept in the table and not put over what was typed)
+  const path = [...f.files.keys()].find((k) => k.endsWith(`/tables/${ID}.json`))!, theirs = JSON.parse(decode(f, path)) as Json;
+  theirs.footnotes = ['b) Theirs.'];
+  await p.folder.writeText(path, JSON.stringify(theirs));
+  (inside(e).noteBox as unknown as SiRichBox).commit = () => {};
+  await e.setHeaderRows(1);
+  expect(JSON.parse(decode(f, path)).footnotes).toEqual(['b) Theirs.']);
+  expect(notes.text).toBe('a) Newer note.');
 });
 
 it('a second Replace waits for the first, and does not open its fields to typing', async () => {

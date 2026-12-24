@@ -9,20 +9,22 @@ function placesIn(box: HTMLElement): { nodes: [Text, number][]; length: number }
 }
 
 /**
- * `html` put over the selection in `box`. The browser makes a space beside it a non-breaking one, which
- * would be saved as if it had been typed (400&nbsp;MHz): one that was plain is made plain again.
+ * `html` put over the selection in `box`. The browser makes a space beside it, or at its edges, a non-breaking
+ * one, which would be saved as if it had been typed (400&nbsp;MHz): one that was plain is made plain again.
  */
 export function putHtml(box: HTMLElement, html: string): boolean {
   const sel = getSelection();
-  if (!sel?.rangeCount) return false;
-  const r = sel.getRangeAt(0), upTo = document.createRange();
+  if (!sel?.rangeCount) return document.execCommand('insertHTML', false, html);
+  const r = sel.getRangeAt(0), upTo = document.createRange(), put = document.createElement('template');
   upTo.selectNodeContents(box);
   upTo.setEnd(r.startContainer, r.startOffset);
-  const text = placesIn(box).nodes.map(([n]) => n.data).join(''), before = upTo.toString().length, after = text.length - before - r.toString().length;
+  put.innerHTML = html;
+  const text = placesIn(box).nodes.map(([n]) => n.data).join(''), from = upTo.toString().length, added = put.content.textContent ?? '', after = text.slice(from + r.toString().length);
   const isDone = document.execCommand('insertHTML', false, html);
-  const { nodes, length } = placesIn(box);
-  for (const [at, was] of [[before - 1, text[before - 1]], [length - after, text[text.length - after]]] as const) {
-    const n = was === ' ' ? nodes.find(([x, from]) => at >= from && at < from + x.length) : undefined;
+  const { nodes, length } = placesIn(box), end = length - after.length;
+  // (each place beside or at an edge of what was put in, with the character there should be)
+  for (const [at, was] of [[from - 1, text[from - 1]], [from, added[0]], [end - 1, added[added.length - 1]], [end, after[0]]] as const) {
+    const n = was === ' ' ? nodes.find(([x, i]) => at >= i && at < i + x.length) : undefined;
     if (n && n[0].data[at - n[1]] === '\u00a0') n[0].replaceData(at - n[1], 1, ' ');
   }
   return isDone;

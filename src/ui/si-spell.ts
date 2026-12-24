@@ -477,6 +477,14 @@ export function formatTyped(box: HTMLElement): void {
   if (!edits.length) return;
   applyEdits(box, block, edits);
   caretAt(block, index);
+  if (index === text.length) plainOnceTypedOn(box);
+}
+
+/** The space just typed at the end of a line, which the browser made a non-breaking one to show it: a plain one once a letter follows it (which the browser forgets when the words before it were formatted). */
+function plainOnceTypedOn(box: HTMLElement): void {
+  const r = getSelection()?.rangeCount ? getSelection()!.getRangeAt(0) : null, n = r?.startContainer, i = (r?.startOffset ?? 0) - 1;
+  if (!(n instanceof Text) || n.data[i] !== '\u00a0') return;
+  box.addEventListener('input', () => { if (n.isConnected && n.data[i] === '\u00a0' && /^\S/.test(n.data.slice(i + 1))) n.replaceData(i, 1, ' '); }, { once: true });
 }
 
 /**

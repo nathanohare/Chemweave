@@ -13,6 +13,7 @@ import { mergeWhole, type Told } from '../si/table-merge';
 import { SiRichBox, refKeeper, selectIn, selectionIn, type BoxSelection } from './si-rich';
 import { SiPictures, pictureStep, type SiPictureHost } from './si-picture';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
+import { putHtml } from './si-insert';
 import { addInfo } from './info-tip';
 import { FORMAT_KEY, MAX_EDITED_CELLS, tableSize } from '../si/tables';
 import type { TableIds } from '../si/ids';
@@ -338,13 +339,16 @@ export class SiTableEditor {
   /** The footnotes as typed; put back as they were when they can't be saved, so nothing saved later takes them along (they stay in their box, saved with it). */
   private async saveNotes(v: string): Promise<void> {
     if (!this.t) return;
-    const was = this.t.footnotes, had = 'footnotes' in this.t, now = v.split('\n').filter((x) => x.trim());
+    const now = v.split('\n').filter((x) => x.trim()), shown = this.notesShown;
     this.notesShown = v;
     if (await this.tryChange(() => { this.t!.footnotes = now; }, false)) return;
     this.noteBox?.unsaved();
+    // (what the box shows is not the table's: another program's footnotes are not put over it)
+    if (this.notesShown === v) this.notesShown = shown;
     // (typed or taken from the file since: that stays)
     if (JSON.stringify(this.t.footnotes) !== JSON.stringify(now)) return;
-    if (had) this.t.footnotes = was; else delete this.t.footnotes;
+    // (as last saved, which may be another program's now, and not another text that could not be saved)
+    if (this.base && 'footnotes' in this.base) this.t.footnotes = cloneJson(this.base.footnotes); else delete this.t.footnotes;
   }
 
   private bottom(): HTMLElement {
@@ -837,7 +841,7 @@ export class SiTableEditor {
         }
         // (one cell copied from Excel or Word, or lines of a Word text: its bold, italics, sub- and superscripts kept, as in the page's other boxes)
         const left = { out: false }, clean = html ? cleanPastedHtml(html, false, refKeeper({}), left) : '';
-        if (clean && (hasFormatting(clean) || left.out)) document.execCommand('insertHTML', false, clean);
+        if (clean && (hasFormatting(clean) || left.out)) { if (box) putHtml(box, clean); else document.execCommand('insertHTML', false, clean); }
         else if (!left.out) document.execCommand('insertText', false, text.replace(/\s+/g, (run) => (run.includes('\n') ? ' ' : run)));
       }
     });

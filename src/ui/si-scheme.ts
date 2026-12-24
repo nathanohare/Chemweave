@@ -588,6 +588,8 @@ export class SiSchemePage {
                 // (typed in meanwhile: what is in the box is saved with it later, so it stays)
                 if (box.text !== text) { if (!(e instanceof ChangedOutsideError)) box.unsaved(); throw e; }
                 box.set(was);
+                // (typed before and not saved yet: saved with what is typed next, or when the box is left)
+                if (was !== E.findStep(k, where.step)?.[where.which]) box.unsaved();
                 await out(e);
               }
             });

@@ -273,6 +273,15 @@ describe('what others changed, in words', () => {
     expect(said).toContain('Reopened');
     expect(said).toContain('Resolved: Dry it');
     expect(said).not.toMatch(/Deleted|Kept/);
+    // (an open one deleted, or a reply to it, against a reply: nothing was opened again)
+    const gone: Do = async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', false); }, reply: Do = async (p) => { await p.project.replyToFlag(at, 'Done'); };
+    const flag: Do = async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', true, 'Weigh again'); };
+    const both: Do = async (p) => { await flag(p); await reply(p); }, cut: Do = async (p) => { await p.project.removeFlagReply(at, 0); }, other: Do = async (p) => { await p.project.editFlagNote(at, 0, 'Not yet'); };
+    for (const [first, fa, fb, text] of [[flag, gone, reply, 'Deleted / Kept, with what was changed in it'], [flag, reply, gone, 'Kept, with what was changed in it / Deleted'], [both, cut, other, 'Deleted / Kept, with what was changed in it']] as const) {
+      const z = await apart(none, first);
+      await fa(z.a); await later(z, [z.b, fb]);
+      expect(list(z.a).filter((k) => k.includes(' / ')).join()).toContain(text);
+    }
   });
 
   it('lists an edit of a reference that two added as the edit alone', async () => {

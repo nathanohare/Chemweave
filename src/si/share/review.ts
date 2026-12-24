@@ -389,17 +389,21 @@ export class Reviewer {
         return { ...out, here: { text: 'The order on your page', isNote: true }, other: { text: moved ? `Moved ${moved}` : 'Another order', isNote: true }, base: null };
       }
       const isDeletion = c.id.endsWith('|deleted'), first = (l: readonly Put[]): Put | undefined => l.find((p) => p[0] === (c.key.includes('#') || !isDeletion ? l[0]?.[0] : `${place.owner}@in`)) ?? l[0];
-      const both = isDeletion ? [] : [mine, theirs].map((l) => this.textOf(l[0])), shown = (l: readonly Put[]): Said => (isDeletion ? this.sayDeleted(first(l)) : this.sayPut(first(l), both));
+      const both = isDeletion ? [] : [mine, theirs].map((l) => this.textOf(l[0])), shown = (l: readonly Put[]): Said => (isDeletion ? this.sayDeleted(first(l), [...c.accept, ...c.reject]) : this.sayPut(first(l), both));
       return { ...out, here: safely(() => shown(mine), UNREADABLE), other: safely(() => shown(theirs), UNREADABLE), base: isDeletion || c.base === null ? null : safely(() => this.say(c.accept[0][0], c.base, undefined, both), null) };
     });
   }
   /** One side of a deletion that someone changed something in meanwhile. */
-  private sayDeleted(p: Put | undefined): Said {
+  private sayDeleted(p: Put | undefined, all: readonly Put[], isDecided = false): Said {
     if (!p) return { text: 'Deleted', isNote: true };
     const v = this.valueOf(p), r = regOf(p[0])!;
-    // (a resolved comment opened again goes from the resolved ones: that is no deletion)
-    if (r.type === 'value' && threadOn(p[0]) === null && r.item.startsWith(THREADS) && this.view.val(flagOf(r.item)) !== null) {
-      const at = `${r.item}@resolved`, is = this.stood(at, undefined, (x) => x !== null);
+    // (a resolved comment opened again goes from the resolved ones, and is a flag again in the same step: that is no deletion)
+    const flag = r.type === 'value' && threadOn(p[0]) === null && r.item.startsWith(THREADS) ? flagOf(r.item) : '', opens = flag ? all.find(([key, entry]) => key === p[0] && !!entry && this.valueOf([key, entry]) === null && (this.s.version(flag, entry)?.value ?? null) !== null)?.[1] : null;
+    // (decided for the resolved one, it can still be open: then it is only said to be kept)
+    if (opens && (v === null || !isDecided || this.view.val(flag) === null)) {
+      const at = `${r.item}@resolved`, by = this.entry(opens);
+      // (as the other side wrote it, who had not seen it opened)
+      const is = last(this.s.versions(at), (x) => x.value !== null && !x.undo && !!x.entry && !!by && !hasSeen(by, x.entry))?.value ?? this.stood(at, undefined, (x) => x !== null);
       return v === null ? this.say(at, null) : this.say(at, is, undefined, [is, is]);
     }
     if (v === null || (r.type === 'in' && inTrash(placeOf(v)))) return { text: 'Deleted', isNote: true };
@@ -557,7 +561,7 @@ if (threads.has(thread)) continue;
       const puts = c.state === 'accepted' ? c.accept : c.reject, isDeletion = c.id.endsWith('|deleted'), both = !isDeletion && puts[0] && ['col', 'resolved'].includes(regOf(puts[0][0])?.type ?? '') ? [c.accept, c.reject].map((l) => (l[0] ? this.textOf(l[0]) : null)) : [];
       out.push({
         ...this.card(this.placeOfConflict(c), d, c.id), type: 'done', of: 'conflict', choice: c.state, isMine: this.names.isMine(d), remarks: d.note ? [{ by: d.by, at: d.at, text: d.note }] : [],
-        now: c.kind === 'check' ? { text: 'Checked', isNote: true } : c.kind === 'order' ? null : safely(() => (isDeletion ? this.sayDeleted(puts[0]) : this.sayPut(puts[0], both)), null), reopen: [{ undo: d.entry, keys: undefined }], ord: ordOf(d.entry),
+        now: c.kind === 'check' ? { text: 'Checked', isNote: true } : c.kind === 'order' ? null : safely(() => (isDeletion ? this.sayDeleted(puts[0], [...c.accept, ...c.reject], true) : this.sayPut(puts[0], both)), null), reopen: [{ undo: d.entry, keys: undefined }], ord: ordOf(d.entry),
       });
     }
     const gone = new Set(this.s.entries.flatMap((e) => (e.undid ? [e.undid] : []))), back = new Map<string, { p: Place; l: Entry[] }>();
