@@ -10,6 +10,7 @@ import { BOX_COLS, fullCols } from './toolbox-defaults';
 import { showContextMenu, topMenuEntry, type MenuItem } from './context-menu';
 import { commandIcon } from './command-icons';
 import { COMMAND_NAMES } from '../editor/keymap';
+import { wheelBy } from '../editor/input-prefs';
 import { parseSideLayouts, type SideLayout } from './side-sections';
 import { listToGrid, narrowed, parseGrid, withoutGone, type Grid } from './toolbox-grid';
 import { dragPress } from './drag-press';
@@ -975,7 +976,7 @@ export class Toolboxes {
       }
       if (body.scrollWidth <= body.clientWidth) return;
       e.preventDefault();
-      body.scrollLeft += e.deltaY;
+      body.scrollLeft += wheelBy(e, body)[1];
     }, { passive: false });
   }
 
