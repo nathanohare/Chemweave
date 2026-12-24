@@ -4169,6 +4169,12 @@ function acylOver(g: MiniGraph, charge: number): OverValent[] {
 
 function readLabel(label: string, ext: number, charge: number, mass = 0): LabelRead {
   const r: LabelRead = { g: null, over: [] };
+  // (Pr³⁺, Ac³⁺ or Np⁴⁺ alone is the metal's ion, not a propyl, acetyl or neopentyl: none of those has two charges or more)
+  const cation = ext === 0 && !charge && !mass ? /^([A-Z][a-z])([²³⁴])⁺$/.exec(label.trim()) : null;
+  if (cation && NICKNAMES[cation[1]] && isMetal(elementNumber(cation[1]) ?? 0)) {
+    r.g = { atoms: [{ z: elementNumber(cation[1])!, charge: '²³⁴'.indexOf(cation[2]) + 2, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
+    return r;
+  }
   // (lowered digits typed or pasted as characters, CF₃ and CO₂⁻, are its counts; not in F₂⁻, whose 2 would be read as the charge's)
   if (!NICKNAMES[label]) label = metalFormula(/^[A-Z][a-z]?[₂-₉][⁺⁻+\-−]/.test(label) ? label : label.replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080)));
   // (an ion in square brackets with its charge after them, [Fe(CN)6]3− or [PF6]−, as it is without them: Fe(CN)6³⁻, PF6⁻)
@@ -4581,6 +4587,8 @@ export const unreadIon = (label: string, ext: number, charge: number): boolean =
   if (count && elementNumber(count[1]) !== undefined && (!count[2] || isMetal(elementNumber(count[1])!)) && chargeDigitAt(label.trim()) === undefined) return true;
   const m = ext === 0 ? /^((?:F|Cl|Br|I)2)([-−+]?)$/.exec(label.trim()) : null;
   if (m) return !NICKNAMES[m[1]] && (!!charge || !!m[2]);
+  // (Cl²⁻ and H²⁺, charges no halide or hydrogen has: a Cl₂⁻ with its 2 raised, as likely)
+  if (ext === 0 && /^(?:(?:F|Cl|Br|I)[²³⁴-⁹]⁻|[HDT][²³⁴-⁹]⁺)$/.test(label.trim())) return true;
   // (the signs typed at its end, of one kind, or the digit and sign after a count, SO42−)
   const text = label.trim(), typed = charge ? null : typedCharge(text), body = typed?.body ?? text, q = typed?.charge ?? charge;
   if (ext !== 0) return !!typed?.digit && overOxidized(body, ext, q);
