@@ -8,7 +8,7 @@ import { labelCharge, oneCharge } from '../label-charge';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, maxValence, negativeChargeSite, negativeChargeSites, v2000LineMass, valenceOfBonds } from './elements';
+import { SYMBOLS, bracketedComplex, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, maxValence, negativeChargeSite, negativeChargeSites, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, readingBonds, diatomicOrder, labelGraph, labelJoinAt, labelOverValent, laterAtom, nameStandsForGroup, parseSmiles, readAsWritten, unreadIon, type MiniGraph } from './labels';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
@@ -157,6 +157,8 @@ export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
   const deg = doc.degree(a.id);
   const alone = aloneOf(doc, a);
   if (alone) return miniSmiles(alone);
+  // (a complex ion in square brackets whose ligands can't be joined to its metal, [Al(H2O)6] with a 3+, stays a label)
+  if (a.charge && !a.group && deg === 0 && bracketedComplex(a.label ?? '')) return null;
   if (a.label && !a.group && unreadIon(a.label, (doc.adj.get(a.id) ?? []).every((id) => outsideValence(doc.bonds.get(id)!)) ? 0 : deg, a.charge)) return null;
   if (oxideFromLater(doc, a)) return null;
   const b = deg === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
