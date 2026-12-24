@@ -615,7 +615,7 @@ import { splitSlide, arialMeasure, roughBox, type SlideParts } from '../deck/spl
 import { runKept, keptNow, paraKept, frameNow, pptUnderline } from './pptx-keep';
 import { stackItems, usesStacking, type StackItem } from '../editor/stacking';
 import { stepsTag } from './step-tag';
-import { OBJECT_LOST_NOTE, PICTURE_EFFECTS_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
+import { OBJECT_LOST_NOTE, PICTURE_EFFECTS_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_FLAT_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
 import { isPlaceholderPng, placeholderBox, placeholderPng, placeholderSvg } from './picture-placeholder';
 import { RepeatCache, textKey } from './repeat-cache';
 export { splitSlide, slideDiagrams, arialMeasure, type SlideParts, type SlideDiagram } from '../deck/split-slide';
@@ -936,8 +936,6 @@ function sizeType(s: SlideSize): string {
   return type ? ` type="${type}"` : '';
 }
 
-/** What a video shows until it plays when its own picture is damaged. */
-const PLAIN_POSTER = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"><rect width="16" height="9" fill="#808080"/></svg>';
 /** The longest side, in pixels, of a poster drawn from an SVG. */
 const POSTER_PX = 4096;
 
@@ -2178,8 +2176,8 @@ class Writer {
     try { still = fromDataUrl(poster); } catch { return { poster }; }
     // (a damaged one: a plain gray in its place, so the video stays, and PowerPoint has no picture it can't open)
     if (brokenBitmap(still.mime, still.bytes)) {
-      this.pictureLost();
-      try { return { poster: dataUrl(await this.opts.svgToPng(PLAIN_POSTER, 16, 9), 'image/png') }; } catch { return { poster }; }
+      this.pictureLost(PICTURE_STANDIN_FLAT_NOTE);
+      return { poster: dataUrl(placeholderPng(), 'image/png') };
     }
     if (mediaExt(still) !== 'svg') return { poster };
     const w = box.x2 - box.x1, h = box.y2 - box.y1;

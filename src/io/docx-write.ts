@@ -1217,7 +1217,7 @@ class DocxWriter {
     const before = this.beforeJoined, after = this.afterJoined;
     this.beforeJoined = this.afterJoined = '';
     // (nothing but the parts in the line: no line break for it, but a page or column break it starts with is written before them, as before a table)
-    if (after && !body) return para + (ps ? breakBefore(ps, false) : '') + after;
+    if (after && !body) return para + (ps ? breakBefore(ps, false) : '') + before + after;
     // (text joined after a part is a paragraph of its own, not put back before the part, in the line's own style and settings)
     if (before || para.endsWith('</w:altChunk>')) return `${para}${ps ? breakBefore(ps, false) : ''}${before}<w:p>${this.joinedProps ? `<w:pPr>${this.joinedProps}</w:pPr>` : ''}${body}</w:p>${after}`;
     return joinTo(para, body, ps) + after;

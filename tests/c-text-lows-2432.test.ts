@@ -10,6 +10,7 @@ import { Deck, type DeckData } from '../src/deck/deck';
 import { newDocument, type DocObject, type DocText } from '../src/document/document';
 import { readDoc } from '../src/io/doc-binary';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
+import { PICTURE_STANDIN_FLAT_NOTE } from '../src/io/picture-note';
 import { readPptx } from '../src/io/pptx-read';
 import { writePptx } from '../src/io/pptx-write';
 import { readRtf, writeRtf } from '../src/io/rtf';
@@ -121,10 +122,13 @@ describe('an index of an .rtf file with page ranges in capital Roman numbers', (
 });
 
 describe('columns in a text box with too much space between them', () => {
-  const lay = (colGap: number) => layoutText({ runs: [{ text: 'one two three four' }], paras: [{}], justify: 'left', wrap: 100, boxH: 24, cols: 2, colGap } as never, 10, (t, size) => [...t].length * size * 0.5);
+  const lay = (colGap: number, more: object = {}) => layoutText({ runs: [{ text: 'one two three four' }], paras: [{}], justify: 'left', wrap: 100, boxH: 24, cols: 2, colGap, ...more } as never, 10, (t, size) => [...t].length * size * 0.5);
   it('stay inside the box', () => {
     for (const l of lay(400).lines) expect(l.band![1]).toBeLessThanOrEqual(100.001);
     expect(lay(400).lines.at(-1)!.band![0]).toBeCloseTo(90);
+    // (many narrow ones that fit keep the space they ask for)
+    const many = lay(5, { cols: 16, boxH: 10 }).lines;
+    expect(many[1].band![0] - many[0].band![1]).toBeCloseTo(5);
     // (one that fits is as it was)
     expect(lay(20).lines.at(-1)!.band).toEqual([60, 100]);
   });
@@ -134,10 +138,9 @@ describe('a video whose own still picture is damaged', () => {
   it('is saved with a plain one, and says so', async () => {
     const deck = new Deck(), on = new Doc(), notes: string[] = [];
     on.edit('Video', () => { on.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 200, y2: 200, src: `data:image/bmp;base64,${btoa('no bitmap')}`, video: { src: `data:video/mp4;base64,${btoa('film')}`, start: 'click', once: true } } as never); });
-    const png = Uint8Array.from('\x89PNG\r\n\x1a\nplain', (c) => c.charCodeAt(0));
-    const file = await writePptx({ size: deck.size, master: deck.master, slides: [{ id: 1, layout: 'blank', doc: on, notes: '' }] } as DeckData, { async picture() { return null; }, async svgToPng() { return png; }, notes } as never);
+    const file = await writePptx({ size: deck.size, master: deck.master, slides: [{ id: 1, layout: 'blank', doc: on, notes: '' }] } as DeckData, { async picture() { return null; }, async svgToPng() { throw new Error('no drawing here'); }, notes } as never);
     expect(Object.keys(unzipSync(file)).filter((n) => n.startsWith('ppt/media/')).map((n) => n.split('.').pop()).sort()).toEqual(['mp4', 'png']);
-    expect(notes).toHaveLength(1);
+    expect(notes).toEqual([PICTURE_STANDIN_FLAT_NOTE]);
     expect((readPptx(file).slides[0].contents.shapes[0] as { video?: object }).video).toBeTruthy();
   });
 });

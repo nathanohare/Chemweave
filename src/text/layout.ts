@@ -541,8 +541,8 @@ function shrunk(f: TextFrame, defaultSize: number, measure: Measure): TextLayout
  */
 function inColumns(f: TextFrame, defaultSize: number, measure: Measure): TextLayout {
   const n = Math.max(2, Math.min(16, Math.round(f.cols!)));
-  // (a space too large for the box leaves each column a character's width, and none past the box's side)
-  const gap = Math.max(0, Math.min(f.colGap ?? 0, (f.wrap! - n * Math.min(f.wrap! / n, defaultSize)) / (n - 1)));
+  // (a space the box has no room for leaves each column a character's width, and none past the box's side)
+  const asked = Math.max(0, f.colGap ?? 0), gap = asked * (n - 1) < f.wrap! - n ? asked : Math.max(0, (f.wrap! - n * defaultSize) / (n - 1));
   const w = Math.max(1, (f.wrap! - gap * (n - 1)) / n);
   const lay = layoutPlain({ ...f, cols: undefined, wrap: w }, defaultSize, measure);
   const ls = lay.lines;
