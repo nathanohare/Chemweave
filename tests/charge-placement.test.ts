@@ -5,7 +5,7 @@
 // an atom keep the way they were aimed through a CDXML save.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Doc } from '../src/model';
+import { Doc, type BondDisplay } from '../src/model';
 import { chargeInk, chargePrefs, labelBonds, labelSpec, layoutLabel, type LabelBond } from '../src/chem/labels';
 import { plainMeasure } from '../src/chem/reaction';
 import { symbolAt } from '../src/chem/mechanism';
@@ -33,6 +33,27 @@ const hits = (run: { dx: number; dy: number; size: number; text: string }, deg: 
 };
 
 afterEach(() => { chargePrefs.clear = chargePrefs.outside = false; });
+
+/** An O⁻ at the wide end of a wedge drawn at this angle from its carbon: where the sign goes, and how much of the wedge is left past it. */
+const wedgeOnOxide = (deg: number, look: BondDisplay = 'wedge') => {
+  const doc = new Doc();
+  let id = 0;
+  doc.edit('draw', () => { const c = doc.addAtom(0, 0, 6).id, d = fromAngle(deg * DEG); id = doc.addAtom(14.4 * d.x, 14.4 * d.y, 8, { charge: -1 }).id; doc.addBond(c, id, 1, look); });
+  const lay = layoutLabel(labelSpec(8, null, -1, 0, 1, 1)!, labelBonds(doc, doc.atoms.get(id)!), 10, measure), run = lay.runs[lay.charge!];
+  const back = fromAngle((deg + 180) * DEG), end = { x: back.x * 14.4, y: back.y * 14.4 };
+  // (the wedge is 1.5 pt to each side of its middle at the O)
+  const under = chargeInk(run.text, run.dx, run.dy, run.size, measure).map((r) => passParam({ x: 0, y: 0 }, end, { x1: r.x1 - 1.5, y1: r.y1 - 1.5, x2: r.x2 + 1.5, y2: r.y2 + 1.5 }));
+  return 14.4 * (1 - Math.max(...under));
+};
+
+describe('a wedge whose wide end is at an O⁻', () => {
+  it('is not cut to a stub by the sign', () => {
+    for (let deg = 0; deg < 360; deg += 5) expect(wedgeOnOxide(deg), String(deg)).toBeGreaterThan(5.5);
+  });
+  it('nor is a bold bond', () => {
+    for (let deg = 0; deg < 360; deg += 5) expect(wedgeOnOxide(deg, 'bold'), String(deg)).toBeGreaterThan(5.5);
+  });
+});
 
 describe('passParam', () => {
   const r = { x1: 2, y1: -2, x2: 6, y2: 2 };

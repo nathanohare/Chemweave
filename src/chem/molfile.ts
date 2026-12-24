@@ -5,6 +5,7 @@
 import { crosses } from '../geom';
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
+import { oneCharge } from '../label-charge';
 import { Doc, isOxideBond, oxideStart, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, usedStereoGroups, type Atom, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { haptoKekule, lineLigands } from './hapto-kekule';
@@ -15,9 +16,10 @@ import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonyl
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
 import { onContactsOnly, stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
+import { ringsThroughBond } from './rings-through-bond';
 import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
-import { loneIon, readSpecies } from './species';
+import { isLoneCompound, loneIon, readSpecies } from './species';
 import { labelBridge, type LabelBridge } from './diatomic-bridge';
 import { bridgingPairs, pairsWanted, givenPairs, labelGivesPair, metalZ } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
@@ -235,7 +237,7 @@ export interface MSgroup { atoms: number[]; label: string }
  * unit, `label` as drawn. Each with its brackets as drawn (in bond lengths, y up; the labelled one
  * last), square or round.
  */
-export interface MRepeat { kind: 'MUL' | 'SRU'; atoms: number[]; parents: number[]; mult: number; label: string; brackets: [number, number, number, number][]; round?: boolean }
+export interface MRepeat { kind: 'MUL' | 'SRU'; atoms: number[]; parents: number[]; mult: number; label: string; brackets: [number, number, number, number][]; round?: boolean; /** A file's unit joined head-to-head or either way round, not head-to-tail. */ otherWay?: boolean }
 
 /**
  * A repeat group to write with its brackets (with `files`): the drawing's atoms of each unit, in
@@ -922,6 +924,17 @@ function takesContacts(a: Atom | undefined): boolean {
   return !at || at.row > 7 || (at.col >= 3 && at.col <= 11);
 }
 
+/** The wedged or hashed 1½ bond at the end of a biaryl's axis (an atom of one ring of multiple bonds single-bonded to one of another), or none. */
+function axisWedge(doc: Doc, a: Atom): number | undefined {
+  const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!);
+  if (a.label || bonds.length !== 3) return undefined;
+  const wedge = bonds.find((b) => b.order === 1.5 && (stereoSense(b) === 'up' || stereoSense(b) === 'down') && stereoAnchor(doc, b) === a.id);
+  const axis = wedge && bonds.find((b) => b.order === 1 && !stereoSense(b)), far = axis && (axis.a1 === a.id ? axis.a2 : axis.a1);
+  if (!far || doc.degree(far) !== 3 || ringsThroughBond(doc, axis.id).length) return undefined;
+  const others = (doc.adj.get(far) ?? []).filter((bid) => bid !== axis.id).map((bid) => doc.bonds.get(bid)!);
+  return others.some((b) => b.order === 1.5 || b.order === 2) && others.every((b) => ringsThroughBond(doc, b.id).length) ? wedge.id : undefined;
+}
+
 /**
  * The atoms joined to one another that a metal has a partial bond to each of, two or more, and those bonds. Of three or
  * more, none is a hydrogen: an alkene and a C–H beside it are two contacts, and one hapto bond from all three would
@@ -1087,7 +1100,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         // (an atom of a ring fused to an η⁵ ring written out above: the drawing's own NH test sees
         // the shared bond as 1½, so a fused pyrrole's N is written out here from the bonds as written)
         || (doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid));
-    if (charged.has(id) || !needsKekule) continue;
+    // (a wedge on a 1½ bond at a biaryl's axis says which atropisomer it is, and only a single bond can carry it in a molfile)
+    const axis = axisWedge(doc, a);
+    if (charged.has(id) || !needsKekule && axis === undefined) continue;
     const start = (doc.adj.get(id) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5 && !kekule.has(bid) && !seen15.has(bid));
     if (!start.length) continue;
     const part = new Set<number>();
@@ -1104,7 +1119,15 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // written trivalent and neutral; with no such pattern the ring's bonds stay aromatic, bond type
     // 4, which both V2000 and V3000 have: BIOVIA CTfile Formats 2020, bond block)
     const doubles = kekuleDoubles(doc, part, true, kekule);
-    if (doubles) for (const bid of part) kekule.set(bid, doubles.has(bid) ? 2 : 1);
+    // (the wedged bond single, where that leaves the same atoms with no double bond: an azole's N–H stays where it is drawn)
+    const held = new Set<number>(), bare = (x: ReadonlySet<number>) => [...ends15].filter((at) => !(doc.adj.get(at) ?? []).some((bid) => x.has(bid))).sort((p, q) => p - q).join();
+    const ends15 = new Set([...part].flatMap((bid) => [doc.bonds.get(bid)!.a1, doc.bonds.get(bid)!.a2]));
+    for (const at of ends15) { const w = axisWedge(doc, doc.atoms.get(at)!); if (w !== undefined && part.has(w)) held.add(w); }
+    const others = held.size && doubles ? kekuleDoubles(doc, new Set([...part].filter((bid) => !held.has(bid))), true, new Map([...kekule, ...[...held].map((bid): [number, number] => [bid, 1])])) : null;
+    const write = others && doubles && bare(others) === bare(doubles) ? others : needsKekule ? doubles : null;
+    if (write) for (const bid of part) kekule.set(bid, write.has(bid) ? 2 : 1);
+    // (another of the ring's atoms may still ask for alternating bonds: an N–H, a charge)
+    else if (!needsKekule) for (const bid of part) seen15.delete(bid);
   }
   // A metal's single line to a later atom of a label that is full with the label's own bonds and
   // hydrogens, the N of CH2NH2 on Pt, is that atom's lone pair given (labelJoinAt): a dative bond,
@@ -1310,7 +1333,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     for (const b of coord) bonds.push({ a: base + b.a, b: base + b.b, order: 9, stereo: 0 });
   };
   for (const id of ids) {
-    const a = doc.atoms.get(id)!;
+    // (a charge the label's text says too, NH3+ with +1, is on the label's atoms already)
+    const drawn = doc.atoms.get(id)!, a = oneCharge(drawn);
     const at = stand?.moves.get(id) ?? a;
     const x = (at.x - first.x) / L, y = -(at.y - first.y) / L;
     let g: MiniGraph | null = null;
@@ -1319,8 +1343,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a label that keeps its own group from a file is written as that group, not as the label reads here)
     // (not a generic label, a lone Ar is the aryl group, not argon)
     const lone = a.label && !isGenericLabel(a.label) && !a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, id) ? readSpecies(a.label, { fragments: true }) : null;
-    // (beside a metal ion, on an ionic or hydrogen bond, only an ion with its charge typed, SO42−)
-    if (lone && !lone.expected && (lone.written || !doc.adj.get(id)?.length) && !lone.graph.atoms.some((ga) => ga.dummy)) {
+    // (beside a metal ion, on an ionic or hydrogen bond, only an ion with its charge typed, SO42−, or a listed compound, NH4Cl)
+    if (lone && !lone.expected && (lone.written || !doc.adj.get(id)?.length || isLoneCompound(a)) && !lone.graph.atoms.some((ga) => ga.dummy)) {
       attach.set(id, atoms.length);
       // (for a file, a metal with neutral ligands, Fe(CO)5, RhCl(COD), keeps them joined by
       // coordination bonds, as a bonded label's are; the engine's reading leaves them out)
@@ -1401,7 +1425,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
           ?? ((doc.adj.get(id) ?? []).every((b) => bridging.has(b)) && doc.degree(id) ? 0 : undefined)
         : undefined;
       atoms.push({
-        sym: rg ? 'R#' : sym, x, y, charge: a.charge + (charged.get(id) ?? 0), iso, rad, ...(opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(hapticValence.has(id) ? { val: hapticValence.get(id)! } : stated !== undefined ? { val: stated } : bare !== undefined ? { val: bare } : {}),
+        sym: rg ? 'R#' : sym, x, y, charge: drawn.charge + (charged.get(id) ?? 0), iso, rad, ...(opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(hapticValence.has(id) ? { val: hapticValence.get(id)! } : stated !== undefined ? { val: stated } : bare !== undefined ? { val: bare } : {}),
         ...(rg ? { rg: +rg[1] } : aliases && dummyLabel ? { alias: a.label! } : {}), ...((files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}),
       });
       map.push(id);

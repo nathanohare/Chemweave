@@ -14,7 +14,7 @@
 // has them through RDKit); the electron mass is CODATA 2018 (chem/hrms.ts).
 
 import { ISOTOPES, hydrogenLabelKey, tooManyForPattern } from '../chem/analysis';
-import { ALIASES, ELECTRON, MAX_ADDUCT_LENGTH } from '../chem/hrms';
+import { ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge } from '../chem/hrms';
 import { elementNumber, isMetal, SYMBOLS } from '../chem/elements';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
 import { DEEP_LIMIT, longestPathBound, v2000Lines } from '../chem/engine-guard';
@@ -386,11 +386,17 @@ export function parseAdduct(label: string): Adduct {
   const multimer = m[1] ? Number(m[1]) : 1;
   if (multimer === 0) throw new ChemError(`“${label}”: the number of M can't be 0 (use “[M+H]+” or “[2M+Na]+”).`);
   const delta: Counts = new Map();
+  let lost = 0, others = 0;
+  for (const p of pieces) {
+    const n = p[2] ? Number(p[2]) : 1;
+    if (p[1] === '-' && p[3] === 'TFA') lost += n; else others += (p[1] === '+' ? n : -n) * partCharge(p[3]);
+  }
+  const acid = lostTfaIsAcid(lost, others, (m[4] ? Number(m[4]) : 1) * (m[6] === '+' ? 1 : -1));
   for (const p of pieces) {
     if (p[2] && Number(p[2]) === 0) throw new ChemError(`“${label}”: “${p[0]}” adds or takes away none. Leave it out, or write how many.`);
     const n = (p[2] ? Number(p[2]) : 1) * (p[1] === '+' ? 1 : -1);
-    // (TFA added, as in [M+TFA−H]−, is the acid; taken away, the anion of a TFA salt)
-    const abbr = p[3] === 'TFA' && p[1] === '+' ? 'C2HF3O2' : Object.hasOwn(ADDUCT_ABBREVIATIONS, p[3]) ? ADDUCT_ABBREVIATIONS[p[3]] : p[3];
+    // (TFA added, as in [M+TFA−H]−, is the acid; taken away, the anion of a TFA salt, unless a proton is added too)
+    const abbr = p[3] === 'TFA' && (p[1] === '+' || acid) ? 'C2HF3O2' : Object.hasOwn(ADDUCT_ABBREVIATIONS, p[3]) ? ADDUCT_ABBREVIATIONS[p[3]] : p[3];
     const formula = abbr.replace(new RegExp(`([${SUPER}]+)([A-Z][a-z]?)`, 'g'), (all, mass: string, sym: string) => {
       try {
         isotopeKey(sym, Number(superToPlain(mass)));

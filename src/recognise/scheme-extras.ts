@@ -54,7 +54,7 @@ export function marksOf(p: Pixels, min = 1): Mark[] {
  * What color the picture is just round a mark: white, or the pale color of the panel it is drawn
  * on (a gray card on a white page).
  */
-export function paperRound(p: Pixels, m: Mark): [number, number, number, number] {
+export function paperRound(p: Pixels, m: Pick<Mark, 'pixels'>, /** Whether a pixel is ink: not a gray card's own. */ inked: (k: number) => boolean = (k) => dark(p, k) > INK): [number, number, number, number] {
   const W = p.width, H = p.height, sum = [0, 0, 0];
   let near = 0, pale = 0;
   for (const k of m.pixels) {
@@ -62,7 +62,7 @@ export function paperRound(p: Pixels, m: Mark): [number, number, number, number]
     for (const [nx, ny] of [[x - 3, y], [x + 3, y], [x, y - 3], [x, y + 3]]) {
       if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
       const j = ny * W + nx, d = dark(p, j);
-      if (d > INK) continue;
+      if (inked(j)) continue;
       near++;
       if (d <= 0.04) continue;
       pale++;

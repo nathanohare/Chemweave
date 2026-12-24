@@ -110,6 +110,7 @@ import { labelHydrogens, labelWithoutCharge } from '../chem/hydrogen-count';
 import { moveBelow, placeNumber } from './number-place';
 import type { TextsUnder } from '../chem/scheme-layout';
 import { ionCharge } from '../chem/species';
+import { chargeBeside } from '../label-charge';
 import { canMarkH, dropStaleHMarks, removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
@@ -128,7 +129,8 @@ import { chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
 import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, signsOf, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
-import { cellExtras, putInCells, refitTableFigures, tableCells, tableContents } from './table-figs';
+import { markLoose, settleLoose, type Over } from './loose';
+import { cellExtras, overCells, putInCells, refitTableFigures, tableCells, tableContents } from './table-figs';
 import { energyFrameOf, energyLevelAt, energyPlotGeometry, energySpanAt, insertEnergySpeciesAt, plotFromBox, putEnergy, refitEnergy, withEnergyPoint, xFracAtX, type EnergyData } from '../design/energy';
 import { SMART_LAYOUTS, layoutFits, addBranch, addLoop, arrangeSmart, branchSpots, fanSteps, removeBranch, resizeSmart, reverseStep, readSmart, smartIsFree, smartLayoutOf, cleanUpCycle, formatSmart, removeLoop, setLoopMiddle, setStepNames, setStepReagentArrows, type LoopJoin, stepToHolder, stepHolderToText, fillHolder, fillHoldersDrawn, holderFrameOf, holderToSlotText, insertSlot, makeSmart, moveSlot, refitSmart, removeSlot, setSlotRuns, setSlotStructure, setSlotText, setStepRuns, setStepStructure, setStepText, smartFrameOf, smartHoldsStructures, smartMarks, slotToHolder, ungroupSmart, type SmartData, type StepPart, type TextPart } from '../chem/smart-scheme';
 import type { SmartFormat } from '../chem/smart-format';
@@ -138,7 +140,7 @@ import { followDrawn } from '../design/dsplit';
 import { drawEyeMark, newmanCentre, newmanFrameOf, putMark, putNewman, refitNewman, remarked, type NewmanData } from '../design/newman';
 import { putTorsion, refitTorsion, torsionFrameOf, type TorsionData } from '../design/torsion';
 import {
-  applyDiagramStructures, diagramContents, diagramFrameOf, heldLane, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
+  applyDiagramStructures, diagramContents, diagramFrameOf, overItems, heldLane, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
 } from '../design/diagrams';
 import { attachWhereItIs, placeAttached, refitAttached, withTiedText } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
@@ -155,7 +157,7 @@ import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SY
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
 import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
-import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
+import { tokenize, addNicknames, isBuiltInNickname, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, type BracketForm, bracketLip, paintedBox, unionRect,
@@ -453,6 +455,20 @@ function isAtomText(text: string): boolean {
   return (elementNumber(text) ?? 0) > 0 || labelGraph(text, 1) !== null;
 }
 
+const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
+/**
+ * A label pasted with small Unicode digits and signs (BH₄⁻, SO₄²⁻), as it is typed (BH4-, SO42-), where it reads as a formula so; any
+ * other as it is, and one with raised digits anywhere but in its charge (C²H₃, O¹³CH₃, PR¹₂, R¹), which are no counts. A metal
+ * whose symbol is a group's name too (Pr³⁺, Ac³⁺) stays raised: ionOfOne reads it so, and Pr3+ is a propyl.
+ */
+function plainFormula(text: string): string {
+  const t = text.trim();
+  if (!/^[^⁰¹²³⁴-⁹⁺⁻₊₋]+(?:[⁰¹²³⁴-⁹]{0,2}[⁺⁻])?$/.test(t) || !/[₀-₉⁺⁻]/.test(t) || /^R\d?[⁰¹²³⁴-⁹⁺⁻]/.test(t)) return text;
+  if (NICKNAMES[/^[A-Za-z]*/.exec(t)![0]] && /^[A-Za-z]+[⁰¹²³⁴-⁹]+[⁺⁻]$/.test(t)) return text;
+  const plain = t.replace(/[₀-₉⁰¹²³⁴-⁹⁺⁻]/g, (c) => '01234567890123456789+-'[SMALL.indexOf(c)]);
+  return labelGraph(plain) || labelGraph(plain, 1) ? plain : text;
+}
+
 /** An S arrow drawn freely, its first bend to the side `side` (as addArrow counts it). */
 const freeS = (side: number): Vec[] => [{ x: 0.25, y: -0.8 * side }, { x: 0.75, y: 0.8 * side }];
 
@@ -522,6 +538,8 @@ interface Drag {
   stay?: ReadonlySet<number>;
   /** A drag that moves the selection: the repeat brackets that go with its structures, as they were round them when it began. */
   brackets?: readonly number[];
+  /** A drag that moves the selection: the atoms its tables and diagrams held when it began. */
+  contents?: ReadonlySet<number>;
   mode: 'none' | 'pan' | 'move' | 'marquee' | 'draw' | 'handle' | 'rotate' | 'text' | 'route' | 'pen' | 'reshape' | 'turn3d' | 'guide' | 'spot' | 'ink' | 'ink-erase';
   last: Vec;
   /** Drawing ink: the pen it is drawn with (its points are in `path`). */
@@ -962,8 +980,13 @@ export class Editor {
       for (const c of this.doc.captions.values()) if (c.attach) { tied = true; break; }
       // ring fills first, then labels beside their structures: a frame round a structure takes in both
       if (rings) refitRingFills(this.doc, before);
+      // a structure that a table or diagram only lies over isn't in its cells or items
+      let marked = tables || diagrams;
+      if (!marked) for (const a of this.doc.atoms.values()) if (a.loose) { marked = true; break; }
+      const over: Over = (s, shapeOf) => (s.kind === 'table' ? overCells(s, (t) => this.r.tableLayout(t)) : overItems(s, shapeOf));
+      const was = marked ? settleLoose(this.doc, before, over) : null, none: ReadonlySet<number> = new Set();
       // structures in table cells: room kept for them, and centred there
-      if (tables) refitTableFigures(this.doc, before, this.measure(), (t) => this.r.tableLayout(t));
+      const inCells = !tables ? none : refitTableFigures(this.doc, before, this.measure(), (t) => this.r.tableLayout(t));
       if (tied) refitAttached(this.doc, before, this.measure());
       // an energy diagram resized by hand is drawn again to fill its frame, before frames refit
       if (energy) refitEnergy(this.doc, before, this.measure());
@@ -971,7 +994,8 @@ export class Editor {
       // a diagram resized by hand is drawn again in its new box; words typed into its shapes go into its text
       if (diagrams) refitDiagrams(this.doc, before, this.measure());
       // then the structures its items hold: space kept for each (growing the diagram if needed), each centered in it
-      if (diagrams) refitDiagramStructures(this.doc, before, this.measure());
+      const inItems = !diagrams ? none : refitDiagramStructures(this.doc, before, this.measure());
+      if (was) markLoose(this.doc, was, { table: inCells, diagram: inItems }, over);
       // a Smart Scheme's species moved by hand: its arrows and their conditions follow
       if (smart) { fillHoldersDrawn(this.doc, before, this.measure()); refitSmart(this.doc, before, this.measure(), this.structuresLocked); }
       // (with the labels measured however many atoms are selected, or a frame just put round them would be cut back)
@@ -1606,9 +1630,10 @@ export class Editor {
   /** The selection without the members of these groups. */
   private lessGroups(groups: number[]): Selection {
     const doc = this.doc, s = this.sel, out = (g: number | undefined) => g === undefined || !groups.includes(g);
+    const held = new Set(groups.flatMap((g) => [...groupMembers(doc, g).atoms]));
     return {
-      atoms: new Set([...s.atoms].filter((id) => out(doc.atoms.get(id)?.grp))),
-      bonds: new Set([...s.bonds].filter((id) => out(doc.atoms.get(doc.bonds.get(id)?.a1 ?? -1)?.grp))),
+      atoms: new Set([...s.atoms].filter((id) => !held.has(id))),
+      bonds: new Set([...s.bonds].filter((id) => !held.has(doc.bonds.get(id)?.a1 ?? -1))),
       captions: new Set([...s.captions].filter((id) => out(doc.captions.get(id)?.grp))),
       arrows: new Set([...s.arrows].filter((id) => out(doc.arrows.get(id)?.grp))),
       shapes: new Set([...s.shapes].filter((id) => out(doc.shapes.get(id)?.grp))),
@@ -7286,25 +7311,36 @@ export class Editor {
     return true;
   }
 
-  private moveSelection(dx: number, dy: number, stay?: ReadonlySet<number>, drag?: { brackets?: readonly number[] }): void {
+  /** The atoms of the structures the selected tables' cells and diagrams' items hold (a diagram's are found by position, as they are after opening a file). */
+  private heldBySelected(): Set<number> {
+    const doc = this.doc, out = new Set<number>();
+    for (const id of this.sel.shapes) {
+      const sh = doc.shapes.get(id);
+      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) out.add(a);
+      if (sh?.diagram) for (const a of diagramContents(doc, sh)) out.add(a);
+    }
+    return out;
+  }
+
+  private moveSelection(dx: number, dy: number, stay?: ReadonlySet<number>, drag?: { brackets?: readonly number[]; contents?: ReadonlySet<number> }): void {
     const doc = this.doc;
+    // (in a drag, the structures its tables and diagrams held where it began: not those they pass over on the way)
+    const contents = drag?.contents ?? this.heldBySelected();
+    if (drag) drag.contents = contents;
     // a frame that follows its contents takes them with it
     const sel: Selection = { atoms: new Set(this.sel.atoms), bonds: this.sel.bonds, captions: new Set(this.sel.captions), arrows: new Set(this.sel.arrows), shapes: new Set(this.sel.shapes) };
     for (const id of this.sel.shapes) {
       // a ring's fill takes its structure along (it sits on the ring's atoms)
       const ring = doc.shapes.get(id)?.ring;
       if (ring?.length && doc.atoms.has(ring[0])) for (const a of doc.fragmentOf(ring[0])) sel.atoms.add(a);
-      // a table takes the structures in its cells along
       const sh = doc.shapes.get(id);
-      // (but not, given `stay`, structures that were there before a copy of the table was put over them)
-      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) if (!stay?.has(a)) sel.atoms.add(a);
-      // a diagram brings the structures its items hold (found by position, as they are after opening a file)
-      // (but not, given `stay`, structures that were there before a new diagram was put over them)
-      if (sh?.diagram) diagramContents(doc, sh).forEach((a) => { if (!stay?.has(a)) sel.atoms.add(a); });
       if (!sh || !carriesContents(sh)) continue;
       const m = frameMembers(doc, sh.frame!);
       for (const k of ['atoms', 'captions', 'arrows', 'shapes'] as const) for (const x of m[k]) sel[k].add(x);
     }
+    // a table or diagram takes the structures it holds along
+    // (but not, given `stay`, structures that were there before a copy of it was put over them)
+    for (const a of contents) if (!stay?.has(a) && doc.atoms.has(a)) sel.atoms.add(a);
     // the structures' repeat brackets go with them, picked or not (in a drag, those round them where it began)
     const brackets = drag?.brackets ?? this.bracketsMoving(sel.atoms);
     if (drag) drag.brackets = brackets;
@@ -9539,10 +9575,14 @@ export class Editor {
     const element = !a.label || labelHydrogens(labelWithoutCharge(a.label, a.z), a.z) !== null;
     const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !otherIsMetal(doc, b, id))
       .reduce((sum, b) => sum + (b.order >= 2 ? b.order : 1), 0);
-    const full = !a.radical && doc.degree(id) > 1 && ((element && !less && (a.z === 6 || a.z === 7 || a.z === 8) && implicitHydrogens(a.z, doc.valenceSum(id), ionCharge(a)) <= 0)
-      || (!!a.label && (!element || !!less) && labelOverValent(less?.label ?? a.label, bonds + 1, a.charge).length > 0));
-    if (full) this.onNotice('This atom has no hydrogen for an attachment point to replace.');
-    return full;
+    // (an atom at the end of a double bond, a C=O's oxygen, too: as the point it would leave the double bond going to it)
+    const full = !a.radical && (doc.degree(id) > 1 || bonds > 1) && ((element && !less && (a.z === 6 || a.z === 7 || a.z === 8) && implicitHydrogens(a.z, doc.valenceSum(id), ionCharge(a)) <= 0)
+      || (!!a.label && (!element || !!less) && labelOverValent(less?.label ?? a.label, bonds + 1, chargeBeside(less ? { ...a, label: less.label } : a)).length > 0));
+    // (nor the S of a C=S, nor an oxygen double-bonded to a metal)
+    const ends = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
+    const noH = full || (!a.radical && element && !less && ends.length === 1 && ends[0].order >= 2 && implicitHydrogens(a.z, ends[0].order, ionCharge(a)) <= 0);
+    if (noH) this.onNotice('This atom has no hydrogen for an attachment point to replace.');
+    return noH;
   }
 
   /** The way a new bond from an atom goes that ends clear of every drawn atom: the usual one where it does, else the nearest to it; the usual one again where none does. */
@@ -9571,7 +9611,7 @@ export class Editor {
     // (an OH or NH2 stays, bonded to the point: making it the point would take the O or N out of the drawing)
     // (nor an NHBoc or BocHN; an OMe or NO2 has no hydrogen to give up, so becomes the point as a carbon does)
     const less = a.label && !a.group ? labelLessOneH(a.label, a.z) : null;
-    const keepsAtom = less?.group || (a.z !== 6 && a.z !== 0 && (a.label ? !!less : implicitHydrogens(a.z, doc.valenceSum(id), a.charge) > 0));
+    const keepsAtom = less?.group || (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order >= 2 && !outsideValence(b); }) || (a.z !== 6 && a.z !== 0 && (a.label ? !!less : implicitHydrogens(a.z, doc.valenceSum(id), a.charge) > 0));
     const own = this.ownBondPoints.get(doc.contentsKey) ?? new Map<number, { was: Partial<Atom>; left: Pick<Atom, 'label' | 'z'> }>();
     this.ownBondPoints.set(doc.contentsKey, own);
     const plain: Partial<Atom> = { z: 0, label: null, charge: 0, fileLabel: false, isotope: 0 };
@@ -10321,6 +10361,7 @@ export class Editor {
    */
   applyLabel(id: number, text: string, asElement = false, keepText = false): void {
     const was = this.doc.atoms.get(id);
+    text = plainFormula(text);
     this.labelByRule(id, text, asElement);
     const now = this.doc.atoms.get(id);
     // (an attachment point labeled is that atom or group, a point no more, which would hide the label)

@@ -4499,13 +4499,13 @@ export class SiMode {
     calc.replaceChildren();
     calc.append('Calcd for ', formulaNode(mono.formula));
     if (sp.manual) {
-      const differs = auto && !sameFormula(auto.info.counts, sp.info.counts) ? ` (structure gives ${auto.info.formula})` : '';
+      const differs = auto && !sameFormula(auto.info.counts, sp.info.counts) ? ` (structure gives ${formulaCharacters(auto.info.formula)})` : '';
       calc.append(el('span', 'si-manual-mark', ' ✎'));
       calc.title = `Custom M formula${differs}.`;
     }
     calc.append(` ${adductDisplay(adduct)}: `, el('b', '', mono.mz.toFixed(4)));
     if (r.found !== null && r.ppm !== null) {
-      const peak = r.matched && r.matched !== mono ? ` (compared with the ${r.matched.mz.toFixed(4)} peak, ${r.matched.formula})` : '';
+      const peak = r.matched && r.matched !== mono ? ` (compared with the ${r.matched.mz.toFixed(4)} peak, ${formulaCharacters(r.matched.formula)})` : '';
       // (an error that couldn't be calculated is shown as a problem, never with a check mark)
       const ppm = Number.isFinite(r.ppm) ? `${r.ppm >= 0 ? '+' : ''}${r.ppm.toFixed(1)} ppm` : '';
       const bad = outOfTolerance(r);
@@ -5223,6 +5223,12 @@ export class SiMode {
 
   /** Pictures in drawings finished loading: the Live Preview is laid out again with them. */
   picturesLoaded(): void { this.preview?.picturesLoaded(); }
+
+  /** R/S and E/Z labels are known: the scheme shown is drawn again with them, and the Live Preview when it was laid out without (`seen`). */
+  labelsCame(seen: boolean): void {
+    if (seen) this.preview?.picturesLoaded();
+    void this.schemePage?.drawPreview().catch(() => {});
+  }
 
   /**
    * A table's column border dragged in the Live Preview (every column's new width, points), or
@@ -8606,7 +8612,7 @@ function focusKeys(root: HTMLElement): Map<string, HTMLElement> {
 const OBJECT_WORDS: Record<string, string> = { 't-': 'Table', 'f-': 'Figure', 'k-': 'Scheme' };
 
 /** Check items in a list (searchable); resolves with those checked (none when cancelled). */
-function pickFromList<T>(title: string, items: T[], main: (x: T) => string, sub: (x: T) => string, empty: string): Promise<T[]> {
+export function pickFromList<T>(title: string, items: T[], main: (x: T) => string, sub: (x: T) => string, empty: string): Promise<T[]> {
   return new Promise((resolve) => {
     const d = el('dialog', 'ask si-pick');
     const form = el('form');
@@ -8619,8 +8625,8 @@ function pickFromList<T>(title: string, items: T[], main: (x: T) => string, sub:
     const list = el('div', 'si-pick-list');
     const chosen = new Set<T>();
     const fill = (): void => {
-      // (compatibility form: a formula shown C₈H₁₀ is found by typing C8H10)
-      const find = (t: string) => t.normalize('NFKC').toLowerCase();
+      // (compatibility form: a formula shown C₈H₁₀ is found by typing C8H10; and a typed − finds a stored -, as in the Compound Library)
+      const find = (t: string) => t.normalize('NFKC').toLowerCase().replaceAll('−', '-');
       const q = find(search.value.trim());
       const rows = items.filter((x) => !q || find(main(x) + ' ' + sub(x)).includes(q)).slice(0, 400).map((x) => {
         const l = el('label', 'si-pick-row');

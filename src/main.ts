@@ -67,7 +67,7 @@ import { openRoundTripWindow, type RoundTripResult } from './ui/round-trip-windo
 import { CommandLog, type LoggedCommand } from './ui/command-log';
 import { onFrameRedrawn } from './design/frame-redrawn';
 import { readCml } from './io/cml';
-import { ChemClient } from './chem/client';
+import { ChemClient, isEngineMessage } from './chem/client';
 import type { FragmentResult } from './worker/chem-worker';
 import { COMMON_ADDUCTS } from './chem/hrms';
 import { addLookups, lookupOf, type LookedUp } from './chem/lookup-smiles';
@@ -121,7 +121,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { moveStructure } from './chem/move-structure';
-import { relaidWithBrackets, type Relaid } from './chem/bracket-refit';
+import { BRACKETS_UNSETTLED, relaidWithBrackets, timesUnsettled, type Relaid } from './chem/bracket-refit';
 import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
 import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, copiedDrawing, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
@@ -250,7 +250,7 @@ import { refreshZooms, summaryParts, zoomGrid, zoomShape, zoomsReady } from './d
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
 import { newChartBox, sizedBox } from './sheet/chart-box';
 import { chartBoxPng } from './render/chart-box-paint';
-import { cropPagesForSvg, cropPicturesForSvg, itemsToSvg } from './render/svg';
+import { cropPagesForSvg, itemsToSvg } from './render/svg';
 import { itemsToEmfWithPictures, type EmfBox } from './render/emf';
 import type { Item } from './render/vector';
 import { PAPERS, defaultPaper, placeSvg } from './print-layout';
@@ -323,6 +323,7 @@ import { ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColours
 import { typingPrefs, setTypingPrefs, onTypingPrefs } from './text/typing';
 import { NicknameChooser } from './ui/nickname-chooser';
 import { ask, askChoice, type Field } from './ui/ask';
+import { heldNotice } from './ui/held-notice';
 import { pageSizeFields, pageSizeOf } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { isInk } from './design/ink';
@@ -1480,7 +1481,7 @@ function setHint(text: string): void {
 /** A hint for the step in hand is showing (it stays until the editor takes it back). */
 let stepHintOn = false;
 editor.onHint = (text) => { stepHintOn = !!text; if (text) setHint(text); else editor.onToolChange(editor.toolName); };
-editor.onNotice = (text, ms) => flash(text, ms);
+editor.onNotice = (text, ms) => { flash(text, ms); if (text === BRACKETS_UNSETTLED) bracketNotice.hold(text); };
 // a drag under way, or the keyboard highlight coming or going: the status bar's hints follow
 editor.onStatus = () => { if (statusReady) showToolStatus(); };
 // Canvas mode starts on Select (the marquee, Space), as new and opened drawings do too
@@ -4215,10 +4216,11 @@ async function saveSpectraToLibrary(mol: LibraryForms, entries: Omit<LibSpectrum
   const notes = mol.notes;
   // (the file the structure is in: a canvas live beside a document, once clicked, rather than the document;
   // taken before the waits below, so a tab switched to meanwhile is not recorded as the source)
+  const said: EngineSaid = { stopped: '' };
   let waited: [Library, Awaited<ReturnType<typeof weighMolfiles>>[number] | undefined] | undefined;
-  const t = await takenBefore(() => ws.mainOf(focusTab()), async () => { const l = await useLibrary(); waited = [l, (await weighMolfiles([mol.engine]))[0]]; });
+  const t = await takenBefore(() => ws.mainOf(focusTab()), async () => { const l = await useLibrary(); waited = [l, (await weighMolfiles([mol.engine], said))[0]]; });
   const [lib, w] = waited!;
-  if (!w) { flash('This structure could not be read for the Compound Library.'); return; }
+  if (!w) { flash(said.stopped || 'This structure could not be read for the Compound Library.'); return; }
   const { addStructures } = await import('./ui/compound-library');
   const now = Date.now();
   let id = '', kept = 0, added = false;
@@ -5931,6 +5933,9 @@ editor.askChainLength = async (last) => {
 /** Nicknames the person defined (kept in the settings file). */
 let ownNicknames: Record<string, string> = {};
 
+/** Saved templates that couldn't be read, kept in the settings file. */
+let templatesUnread: Settings['templatesUnread'];
+
 /** Put these templates in the My templates palette. */
 function useOwnTemplates(list: Template[]): void {
   setOwnTemplates(list);
@@ -6769,9 +6774,12 @@ function sameSelection(what = 'The clean-up'): { changed: () => boolean } {
 }
 
 let flashTimer = 0, flashes = 0;
+/** What a command's repeat brackets need looked at, said along with its own message. */
+const bracketNotice = heldNotice();
 /** Say something at the foot of the window for a while. The function given back puts this message away early (never one said since). */
 function flash(msg: string, ms = 3500, action?: { label: string; run: () => void }): () => void {
-  const el = $('#flash'), mine = ++flashes;
+  const el = $('#flash'), mine = ++flashes, said = bracketNotice.join(msg);
+  if (said !== msg) { msg = said; ms = Math.max(ms, 7000); }
   el.textContent = macKeys(msg);
   el.classList.toggle('has-action', !!action);
   if (action) {
@@ -6838,9 +6846,9 @@ function sdProgress(done: number, total: number): void {
 /** The progress note printCutProgress last showed, while cropped pictures are cut for a printout or a PDF ('' when none). */
 let printCutNote = '';
 /**
- * Says how far cutting a printout's or a PDF's cropped pictures down to the part shown has got (File ▸ Print and File ▸ Export ▸
- * Export PDF: each is read, cut and made a picture again before the print window opens or the PDF is written), once there are more
- * than a few, in words true of both; the note is taken down when they are done.
+ * Says how far cutting a printout's, a PDF's or an exported picture's cropped pictures down to the part shown has got (File ▸ Print and File ▸ Export ▸
+ * Export PDF or Export Picture as SVG or EPS: each is read, cut and made a picture again before the print window opens or the file is
+ * written), once there are more than a few, in words true of all; the note is taken down when they are done.
  */
 function printCutProgress(done: number, total: number): void {
   if (total < 4) return;
@@ -9551,9 +9559,14 @@ function withoutMasses(r: FragmentResult): FragmentResult {
   return hasWildcard(r) ? { ...r, formula: '', mw: 0, exact: 0 } : r;
 }
 
-async function weighMolfiles(mbs: string[]): Promise<(FragmentResult | null)[]> {
+/** What the chemistry engine said when it stopped on a structure asked about ('' while it answers), said instead of calling the structure unreadable, and how many it gave no answer for. */
+interface EngineSaid { stopped: string; missed?: number }
+
+async function weighMolfiles(mbs: string[], said?: EngineSaid): Promise<(FragmentResult | null)[]> {
   if (!mbs.length) return [];
-  const res = await chem.analyze(mbs.map((molblock) => ({ molblock, map: [] }))).catch(() => null);
+  const stopped = (why: string, n: number) => { if (said && isEngineMessage(why)) { said.stopped ||= why; said.missed = (said.missed ?? 0) + n; } };
+  const res = await chem.analyze(mbs.map((molblock) => ({ molblock, map: [] }))).catch((e: unknown) => { stopped(e instanceof Error ? e.message : String(e), mbs.length); return null; });
+  for (const x of res?.results ?? []) if (x?.engineFailed) stopped(x.error ?? '', 1);
   return mbs.map((_, i) => { const r = res?.results[i]; return r && !r.error && r.smiles ? withoutMasses(r) : null; });
 }
 
@@ -9567,7 +9580,7 @@ async function foundSmiles(found: Found[]): Promise<string[]> {
 }
 
 /** Structures of a drawing (each fragment's atoms, with its number) ready for the library. */
-async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[]): Promise<StructureIn[]> {
+async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[], said?: EngineSaid): Promise<StructureIn[]> {
   // a charged structure's counterions grouped with it, drawn (Br⁻) or typed as text (BF4−), are
   // part of its salt: in its molfile, so in the formula and weight, and in the drawing kept
   const parts = withSalts(d, given);
@@ -9588,7 +9601,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   const named = parts.map((p, i) => genericNamesOf(d, p.atoms).length > 0 || left[i]);
   // (a polymer, brackets labeled n, is kept as one: its SMILES says which atoms repeat, and it has no formula or weight)
   const forms = parts.map((p, i) => (left[i] ? null : polymerForm(d, p.atoms, placeSpecies(d, p.ions), groups, owners)));
-  const w = await weighMolfiles(mbs);
+  const w = await weighMolfiles(mbs, said);
   const polymers = await Promise.all(forms.map(polymerFrom));
   const out: StructureIn[] = [];
   parts.forEach((p, i) => {
@@ -9624,21 +9637,22 @@ function pickedDrawing(): Doc | null {
 /** The structures selected in the tab showing; a string says why there are none. */
 async function selectedForLibrary(): Promise<StructureIn[] | string> {
   if (!chem.ready) return engineDownText();
+  const said: EngineSaid = { stopped: '' };
   if (docActive() || sheetActive()) {
     const d = pickedDrawing();
     if (!d?.atoms.size) return docActive() ? 'Click a structure in the document first.' : 'Click a cell with a structure in it first.';
-    return withSmiles(await structuresFor(d, partsOf(d)));
+    return withSmiles(await structuresFor(d, partsOf(d), said), said);
   }
   const frags = chosenStructures();
   if (!frags.length) return WHY.library;
   const atoms = new Set(frags.flatMap((f) => [...f]));
-  return withSmiles(await structuresFor(doc, partsOf(doc, atoms)));
+  return withSmiles(await structuresFor(doc, partsOf(doc, atoms), said), said);
 }
 
 /** The structures that have a SMILES (not one with a numbered repeat group too large to draw out); a string says why there are none. */
-function withSmiles(got: StructureIn[]): StructureIn[] | string {
+function withSmiles(got: StructureIn[], said?: EngineSaid): StructureIn[] | string {
   const usable = got.filter((s) => s.smiles);
-  return usable.length ? usable : got.length ? REPEAT_LEFT_SMILES : 'The structure couldn\'t be read (check its valences).';
+  return usable.length ? usable : got.length ? REPEAT_LEFT_SMILES : said?.stopped || 'The structure couldn\'t be read (check its valences).';
 }
 
 /** Every structure with a compound number in the tab with the keys (a canvas beside a document, once clicked). */
@@ -9653,8 +9667,9 @@ async function numberedForLibrary(): Promise<StructureIn[] | string> {
   else docs.push(ws.docOf(t));
   // (every drawing is read before the first wait: the slide showing is the app's own drawing, which
   // shows another slide or tab if one is picked while the weights are worked out)
-  for (const got of await Promise.all(docs.map((d) => structuresFor(d, partsOf(d).filter((p) => p.label))))) out.push(...got.filter((s) => s.smiles));
-  return out.length ? out : 'No structure in this file has a compound number under it (Chemistry ▸ Labels and Numbers ▸ Number Compounds… adds them).';
+  const said: EngineSaid = { stopped: '' };
+  for (const got of await Promise.all(docs.map((d) => structuresFor(d, partsOf(d).filter((p) => p.label), said)))) out.push(...got.filter((s) => s.smiles));
+  return out.length ? out : said.stopped || 'No structure in this file has a compound number under it (Chemistry ▸ Labels and Numbers ▸ Number Compounds… adds them).';
 }
 
 /** A library compound as a drawing in `style`, with its number under it. */
@@ -9771,16 +9786,17 @@ const compoundHost = {
     // (the notes go with the library's own "Added" message, so neither hides the other)
     const notes = r.notes.length ? ['Note: ' + r.notes.join(' ')] : [];
     const d = structureDoc(r.contents, ACS_1996);
-    const [s] = await structuresFor(d, [{ atoms: [...d.atoms.keys()] }]);
-    if (!s) return { error: 'The structure couldn\'t be read.' };
+    const said: EngineSaid = { stopped: '' };
+    const [s] = await structuresFor(d, [{ atoms: [...d.atoms.keys()] }], said);
+    if (!s) return { error: said.stopped || 'The structure couldn\'t be read.' };
     // a name typed is kept as its name, a CAS RN as its CAS RN; SMILES isn't either
     const cas = readCas(text);
     if (cas?.kind === 'cas') return { ...s, cas: cas.cas, name: casMemory.byCas(cas.cas)?.name ?? '', notes };
     const smiles = chem.ready ? await molfileOrSmiles(text, (x) => chem.smilesToMol(x)).catch(() => null) : null;
     return smiles ? { ...s, notes } : { ...s, name: text.trim(), notes };
   },
-  fromMolfiles: async (mbs, notes) => {
-    const w = await weighMolfiles(mbs);
+  fromMolfiles: async (mbs, notes, said = { stopped: '' }) => {
+    const w = await weighMolfiles(mbs, said);
     // (a record whose stereo is given only by 3-D coordinates is drawn from the engine's flat layout
     // of it, one at a time; the record itself is what is kept)
     // (only the records the engine could read: the others are skipped, so not laid out or counted)
@@ -9987,8 +10003,9 @@ const knowledgeBaseHost = {
       const d = structureDoc(c, sheetStyle());
       const points = [...d.atoms.values()].filter((a) => a.attach).length;
       if (on && points > 1) return `Draw the group out from one attachment point (this drawing has ${points}).`;
-      const got = await structuresFor(d, partsOf(d));
-      if (!got.length) return 'The structure couldn\'t be read (check its valences).';
+      const said: EngineSaid = { stopped: '' };
+      const got = await structuresFor(d, partsOf(d), said);
+      if (!got.length) return said.stopped || 'The structure couldn\'t be read (check its valences).';
       if (got.some((g) => !g.smiles)) return REPEAT_LEFT_SMILES;
       if (!on || !points) return { smiles: unitToSearch(got) };
       // (one unit with its ends would be another group)
@@ -9996,9 +10013,10 @@ const knowledgeBaseHost = {
       const smiles = got.map((g) => g.smiles).join('.');
       // a group: its attachment point joined to the structure it sits on (a benzene ring)
       const joined = joinAttachment(smiles, on);
-      const mb = joined ? await chem.smilesToMol(joined).catch(() => null) : null;
-      const canon = mb ? await chem.molToSmiles(mb).catch(() => null) : null;
-      return canon ? { smiles: canon } : 'The group couldn\'t be read (check its valences).';
+      const failed = (e: unknown) => { if (e instanceof Error && isEngineMessage(e.message)) said.stopped ||= e.message; return null; };
+      const mb = joined ? await chem.smilesToMol(joined).catch(failed) : null;
+      const canon = mb ? await chem.molToSmiles(mb).catch(failed) : null;
+      return canon ? { smiles: canon } : said.stopped || 'The group couldn\'t be read (check its valences).';
     },
     group: () => {
       const d = structureDoc({ atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, sheetStyle());
@@ -10067,8 +10085,9 @@ const findHost = {
     // written (saltMolfile): its and/or stereo groups too, so a typed racemate finds racemates)
     const ex = drawnOutMolfile(d, d.atoms.keys(), { enhanced: true });
     if (ex.repeatLeft) return { error: REPEAT_LEFT_SMILES };
-    const [w] = await weighMolfiles([ex.molblock]);
-    return w?.smiles ?? { error: 'The structure couldn\'t be read.' };
+    const said: EngineSaid = { stopped: '' };
+    const [w] = await weighMolfiles([ex.molblock], said);
+    return w?.smiles ?? { error: said.stopped || 'The structure couldn\'t be read.' };
   },
   deps: {
     read: (path) => readPath(path),
@@ -10732,13 +10751,17 @@ onImageReady(() => {
 });
 
 // and what was painted before its R/S and E/Z labels were known
-let labelsTimer = 0;
+let labelsTimer = 0, labelsSeen = false;
 onStereoWorkedOut(() => {
   // (at once: a document being saved or printed is laid out next, with its figures at their size)
-  if (figures.takeLoadingSeen() && docActive()) docMode?.fontsChanged();
+  const seen = figures.takeLoadingSeen();
+  if (seen && docActive()) docMode?.fontsChanged();
+  labelsSeen ||= seen;
   if (labelsTimer) return;
   labelsTimer = window.setTimeout(() => {
     labelsTimer = 0;
+    siMode?.labelsCame(labelsSeen);
+    labelsSeen = false;
     slideList.labelsCame();
     if (sorterOn) sorterList.labelsCame();
     if (ws.active.mode === 'sheet') sheetMode?.view.refresh();
@@ -10789,7 +10812,7 @@ async function drawingStyleDialog(): Promise<void> {
   ownStyles = kept.own;
   modeStyles = kept.modeStyles;
   storeSettings();
-  const next = keepAnswers(kept.style, current);
+  const next = keepAnswers(kept.style, current), unsettled = timesUnsettled();
   if (deck) deck.setDrawingStyle(next, got.how);
   else if (book) {
     book.setDrawingStyle(next, (c, old) => restyleContents(c, old, next, got.how));
@@ -10805,6 +10828,7 @@ async function drawingStyleDialog(): Promise<void> {
     doc.edit(`Drawing Style: ${next.name}`, () => applyStyle(doc, next, got.how, ownStyles));
     editor.changed();
   }
+  if (timesUnsettled() > unsettled) editor.onNotice(BRACKETS_UNSETTLED);
   flash(`Structures are now drawn in ${next.name}${got.forNew ? `, and new ${STYLE_KINDS[mode].plural} will start in it` : ''}.`, 4000);
 }
 
@@ -12028,10 +12052,10 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       if (type === SVG) {
         // (cropped pictures cut down to the part shown: a clip would keep the rest in the file)
         const p = recorded!;
-        const cut = await cropPicturesForSvg(p.items, imagePixels);
-        const text = itemsToSvg(cut.items, p.box);
+        const missed = await cropPagesForSvg([p], imagePixels, printCutProgress).finally(endPrintCutProgress);
+        const text = itemsToSvg(p.items, p.box);
         await writeFile(target.ref, target.name, inside ? svgWithDrawing(text, inside) : text, SVG);
-        const left = cut.missed + unmade;
+        const left = missed + unmade;
         if (left) note += ` without ${left === 1 ? 'one picture' : `${left} pictures`} that could not be read`;
       }
       else if (type === EMF) {
@@ -12046,9 +12070,9 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       else if (type === EPS) {
         // (cropped pictures cut down to the part shown, as for SVG: a clip would keep the rest in the file)
         const p = recorded!;
-        const cut = await cropPicturesForSvg(p.items, imagePixels);
-        await writeFile(target.ref, target.name, await itemsToEps(cut.items, p.box, pdfImage, name.replace(/\.[^.]+$/, '')), EPS);
-        const left = cut.missed + unmade, what = unmade ? 'picture' : 'cropped picture';
+        const missed = await cropPagesForSvg([p], imagePixels, printCutProgress).finally(endPrintCutProgress);
+        await writeFile(target.ref, target.name, await itemsToEps(p.items, p.box, pdfImage, name.replace(/\.[^.]+$/, '')), EPS);
+        const left = missed + unmade, what = unmade ? 'picture' : 'cropped picture';
         if (left) note += ` without ${left === 1 ? `one ${what}` : `${left} ${what}s`} that could not be read`;
       }
       else {
@@ -14724,6 +14748,8 @@ async function siPicture(link: SiLink, key: string): Promise<string | null> {
   if (!p || !c || !p.hasStructure(c)) return null;
   const mol = await p.readStructure(c);
   const d = mol ? keptMolfileDoc(mol, siStyleOf(p)) : null;
+  // (the panel keeps the picture: drawn once its R/S and E/Z labels are known)
+  if (d) await stereoReady([d]);
   return d ? drawingSvg(d, null) : null;
 }
 
@@ -15199,9 +15225,10 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       const next = presetNamed(name)?.style;
       if (!next) return;
       finishTyping();
-      const deck = deckNow();
+      const deck = deckNow(), unsettled = timesUnsettled();
       if (deck) deck.setDrawingStyle({ ...next }, 'restyle');
       else { doc.edit(`Drawing Style: ${next.name}`, () => applyStyle(doc, { ...next }, 'restyle', ownStyles)); editor.changed(); }
+      if (timesUnsettled() > unsettled) editor.onNotice(BRACKETS_UNSETTLED);
       flash(`Structures are now drawn in ${next.name}.`, 4000);
     },
     exportFor: (r) => {
@@ -18885,6 +18912,7 @@ function currentSettings(): Settings {
     modeColours,
     nicknames: ownNicknames,
     templates: ownTemplates(),
+    ...(templatesUnread ? { templatesUnread } : {}),
     splitWidth,
     slidePaneWidth: slidePanes.width,
     notesHeight: slidePanes.notesH,
@@ -19206,6 +19234,7 @@ function applySettings(s: Settings): void {
   ownNicknames = s.nicknames;
   addNicknames(ownNicknames);
   useOwnTemplates(s.templates);
+  templatesUnread = s.templatesUnread;
   splitWidth = s.splitWidth;
   slidePanes.width = s.slidePaneWidth;
   slidePanes.notesH = s.notesHeight;

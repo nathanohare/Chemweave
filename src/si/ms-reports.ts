@@ -945,6 +945,8 @@ const WORD_PAIRS: Record<string, true> = { 'calc,exp': true, 'calc,meas': true }
 
 /** The mass column names in a header line or a header cell (rawNames): each cell on its own where tabs or wide spaces set them apart, or where every m/z has its word after it. */
 function massNames(text: string): [number, number, string][] {
+  // (every name has a letter: a row of numbers, most of a long report, is not looked through)
+  if (!/[a-z]/i.test(text)) return [];
   const out: [number, number, string][] = [];
   const add = (from: number, to: number, names: typeof cellNames) => { for (const [a, b, kind] of names(text.slice(from, to))) out.push([from + a, from + b, kind]); };
   const gaps = [...text.matchAll(/\t\s*|\s{2,}(?![\s(])/g)].filter((m) => m.index > 0 && m.index + m[0].length < text.length);
@@ -1093,11 +1095,13 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
   const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
   let columns: string[] | null = null;
   let kinds: (string | null)[] | null = null;
+  let header = null as { line: string; columns: string[]; kinds: (string | null)[] | null } | null;
   let idle = 0;
   let under: { kind: 'calc' | 'meas'; got: boolean } | null = null;
   for (const line of text.split(/\r\n?|\n/)) {
-    const head = headerColumns(line);
-    if (head) { columns = head; kinds = headerKinds(line, head); idle = 0; under = null; continue; }
+    // (a long report has the same header on every page: read once)
+    if (line !== header?.line) { const head = headerColumns(line); if (head) header = { line, columns: head, kinds: headerKinds(line, head) }; }
+    if (line === header?.line) { ({ columns, kinds } = header); idle = 0; under = null; continue; }
     // (a line that is only a heading, "Calculated m/z" or "Found m/z", over the values under it: the
     // numbers below are of its kind, so a calculated value is never taken for a found m/z)
     // (only the lines of nothing but numbers right under it: a blank line after them, or any other line,
