@@ -2,7 +2,7 @@
 // molfiles back (for pasted SMILES). Abbreviation labels are expanded into real atoms so
 // formula, mass and stereo come out right; "R"-type labels become dummy atoms.
 
-import { crosses } from '../geom';
+import { crosses, turnAbout } from '../geom';
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
 import { oneCharge } from '../label-charge';
@@ -2039,8 +2039,8 @@ function turnedAway(g: MiniGraph, laid: { x: number; y: number }[], away: { x: n
   let x = 0, y = 0;
   for (const b of g.bonds) if (b.a === 0 || b.b === 0) { const p = laid[b.a === 0 ? b.b : b.a], d = Math.hypot(p.x - o.x, p.y - o.y) || 1; x += (p.x - o.x) / d; y += (p.y - o.y) / d; }
   if (Math.hypot(x, y) < 1e-6) return laid;
-  const turn = Math.atan2(away.y, away.x) - Math.atan2(y, x), c = Math.cos(turn), s = Math.sin(turn);
-  return laid.map((p) => ({ x: o.x + (p.x - o.x) * c - (p.y - o.y) * s, y: o.y + (p.x - o.x) * s + (p.y - o.y) * c }));
+  const turn = (Math.atan2(away.y, away.x) - Math.atan2(y, x)) * 180 / Math.PI;
+  return laid.map((p) => turnAbout(p, o, turn));
 }
 
 /**
