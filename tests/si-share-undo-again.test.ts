@@ -1,8 +1,8 @@
 // Rejecting others' changes in a shared SI project, and taking that back, over and over (src/si/merge/record.ts).
 import { describe, expect, it } from 'vitest';
 import { compoundAnchor } from '../src/si/flag-threads';
-import { type DoneCard, Reviewer, seenAll, type Seen, type UpdateCard } from '../src/si/share/review';
-import { C, C2 } from './si-merge-helpers';
+import { type ConflictCard, type DoneCard, Reviewer, seenAll, type Seen, type UpdateCard } from '../src/si/share/review';
+import { C, C2, enc } from './si-merge-helpers';
 import { addEntry, stateAt } from '../src/si/merge/history';
 import { undoing } from '../src/si/merge/record';
 import { settle } from './si-share-cloud';
@@ -63,5 +63,34 @@ describe('rejecting and reopening, again and again', () => {
     const { stuck, ...draft } = undoing(s, 'third', e, e.changes.filter((c) => c.key === `${C2}@in`));
     addEntry(s, { who: 'third', by: 'C', at: '2031-01-01T00:00:00Z' }, { ...draft, undid: e.id });
     expect([stuck, s.view(null).where(C2), s.view('third').where(C2)]).toEqual([[], 'live', 'live']);
+  });
+  it('a file that one person edited and another replaced can be decided again after Reopen', async () => {
+    const t = await two(), notes = (p: Program): string => `${p.project.compound(C).folder}/notes.txt`;
+    await t.b.folder.writeBytes(notes(t.b), enc('One.')); await sync(t);
+    const was = seenAll(t.a.live.session.state), open = (): ConflictCard[] => reviewer(t.a).open(was).filter((c): c is ConflictCard => c.type === 'conflict');
+    await t.a.folder.writeBytes(notes(t.a), enc('One, and more.')); await t.b.folder.writeBytes(notes(t.b), Uint8Array.of(0xff, 0xfe, 0, 0x80)); await sync(t);
+    for (const choice of ['accept', 'reject', 'accept', 'reject'] as const) {
+      expect([choice, open().length]).toEqual([choice, 1]);
+      expect((await t.a.live.review([{ decide: open()[0].id, choice }])).isIn).toBe(true); await sync(t);
+      const cards = reviewer(t.a).done(was).filter((c) => c.of === 'conflict');
+      expect([choice, open().length, cards.map((c) => c.choice)]).toEqual([choice, 0, [`${choice}ed`]]);
+      const [mine, theirs] = await Promise.all([t.a, t.b].map((p) => p.folder.readBytes(notes(p))));
+      expect([...mine!]).toEqual([...theirs!]);
+      await t.a.live.review(cards[0].reopen!); await sync(t);
+    }
+  });
+  it('a reply that went with a rejection returns with it, whatever was answered since', async () => {
+    const t = await two(), { a, b } = t, replies = async (p: Program): Promise<string[]> => ((JSON.parse((await p.folder.readText('chemweave-flags.json')) ?? '{}') as { threads?: Record<string, { replies?: { text: string }[] }> }).threads?.[at]?.replies ?? []).map((r) => r.text);
+    await b.project.setFlag(b.project.compound(C), 'yield', true, 'Weigh again'); await b.project.replyToFlag(at, 'Did it'); await sync(t);
+    const was = seenAll(a.live.session.state);
+    await b.project.resolveFlag(at, true); await sync(t);
+    const reject = async (): Promise<void> => { await a.live.review(updates(t, was)[0].reject); await sync(t); }, reopen = async (): Promise<void> => { await a.live.review(rejected(t, was)[0].reopen!); await sync(t); };
+    await reject();
+    await b.project.replyToFlag(at, 'First'); await sync(t);
+    await reopen(); await reject();
+    expect(await replies(a)).toEqual(['Did it']);
+    await new Promise((r) => { setTimeout(r, 1100); }); await b.project.replyToFlag(at, 'Second'); await sync(t);
+    await reopen();
+    for (const p of [a, b]) expect([...await replies(p)].sort()).toEqual(['Did it', 'First', 'Second']);
   });
 });

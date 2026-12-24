@@ -502,7 +502,7 @@ export function decisionOn(s: State, c: Conflict, choice: 'accept' | 'reject', n
     // (it is there already, wherever it was put since)
     if (goes || state === 'open' || !there) {
       for (const p of puts) {
-        const [key, entry] = p, l = loose(s, key).filter((v) => goes || (isContainer(key) && !isBlobbed(v)) || v.value === null || named.has(v) || (state !== 'open' && decided(v)));
+        const [key, entry] = p, l = loose(s, key).filter((v) => goes || (isContainer(key) && !isBlobbed(v)) || v.value === null || named.has(v) || (state === 'open' ? all.isTakenBack(v) : decided(v)));
         if (state !== 'open' && !isContainer(key) && !l.some(decided)) continue;
         if (!isContainer(key) && l.length === 1 && l[0].value === valueOf(p) && all.shown(key) === l[0]) continue;
         // (a file that stays: that it was taken out is taken back, so that all there was of it is there again)
@@ -540,7 +540,7 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
   const all = which.flatMap((c) => { const v = s.version(c.key, e.id); return v ? [v] : []; });
   const holders = all.filter((v) => !v.undo && (v.reg.type === 'in' || v.reg.type === 'file'));
   // (a folder that is put back once more is written over the first time, which was taken back: what was there before is what that was written over)
-  const before = (v: Ver): Ver | undefined => { let o: Ver | undefined = v.over[0]; if (v.reg.type === 'in') while (o && view.isTakenBack(o) && o.over.length) o = o.over[0]; return o; };
+  const before = (v: Ver): Ver | undefined => { let o: Ver | undefined = v.over[0]; if (v.reg.type === 'in') while (o && view.isTakenBack(o)) o = o.over[0]; return o; };
   const holds = new Map<string, Set<string>>();
   const holdersIn = (k: string): Set<string> => { let h = holds.get(k); if (!h) holds.set(k, (h = holdersOf(view, k))); return h; };
   /** What was changed in each holder since. */
