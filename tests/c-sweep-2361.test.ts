@@ -15,7 +15,7 @@ import { labelSpec } from '../src/chem/labels';
 import { pairCount } from '../src/chem/lone-pairs';
 import { joinBonds } from '../src/chem/join';
 import { formulaFromJson } from '../src/chem/formula';
-import { setStereoEngine } from '../src/chem/off-screen-stereo';
+import { retryStereo, setStereoEngine } from '../src/chem/off-screen-stereo';
 import type { StereoTags } from '../src/chem/stereo';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -46,9 +46,27 @@ describe('a mass number on an inner atom of a ChemDraw group label', () => {
     const spec = labelSpec(8, 'CH2OH', 0, 18, 1, 1)!;
     expect([spec.isotope, spec.tokens[spec.isoAt!]?.text]).toEqual([18, 'O']);
   });
+  it('is not put on another atom of its element, the one the label joins by', () => {
+    const xml = file('CH2CH3', 6, 13).replace('</fragment><t', '<n id="30" NodeType="ExternalConnectionPoint" p="10 0"/><b id="31" B="30" E="7"/><b id="32" B="7" E="20"/></fragment><t');
+    const { doc, stats } = readCdxml(xml);
+    // no source needed: propane, with no mass number
+    expect(read(doc).smiles).toBe(canon('CCC'));
+    expect(stats.notes).toHaveLength(1);
+    // (the file keeps it, and one on the atom the label joins by is still that atom's)
+    expect(writeCdxml(doc)).toContain('Isotope="13"');
+    expect(read(readCdxml(xml.replace('B="30" E="7"', 'B="30" E="20"')).doc).smiles).toBe(canon('C[13CH2]C'));
+  });
+  it('leaves the joining atom its lone pairs', () => {
+    // no source needed: a sulfide's sulfur has two lone pairs and an amine's nitrogen one, by their valence electrons
+    for (const [label, z, mass, n] of [['SCH2CH2OH', 8, 18, 2], ['OCH2CH2NH2', 7, 15, 2], ['NHCH2CH2OH', 8, 18, 1]] as const) {
+      const d = readCdxml(file(label, z, mass)).doc;
+      expect(pairCount(d, [...d.atoms.values()].find((a) => a.label)!.id), label).toBe(n);
+    }
+  });
   it('that the label can\'t show is said, and is never put on another element', () => {
     for (const marked of [1, 2]) {
       const { doc, stats } = readCdxml(file('CO2H', 8, 18, marked));
+      // no source needed: acetic acid, with no mass number
       expect(read(doc).smiles).toBe(canon('CC(=O)O'));
       expect(stats.notes?.filter((n) => /mass number on one of its inner atoms/.test(n))).toHaveLength(1);
     }
@@ -115,6 +133,23 @@ describe('R/S labels of a drawing outside the window', () => {
     expect(await info.ready()).toBe(true);
     expect(calls).toBe(2);
   });
+  it('are asked for again on screen when the engine is back, but not for ever', async () => {
+    for (const during of [false, true]) {
+      let calls = 0;
+      // (the engine is replaced while the batch it ran out of time on is still being answered, or after)
+      setStereoEngine(async (jobs) => { calls++; if (during) retryStereo(); return jobs.map((): StereoTags => ({ ok: false, atoms: [], bonds: [], retryable: true })); });
+      const d = new Doc();
+      let c = 0;
+      d.edit('Draw', () => {
+        c = d.addAtom(0, 0, 6, { showStereo: true }).id;
+        d.addBond(c, d.addAtom(14, 0, 17).id, 1, 'wedge');
+        d.addBond(c, d.addAtom(-7, 12, 6).id);
+        d.addBond(c, d.addAtom(-7, -12, 9).id);
+      });
+      for (let i = 0; i < 10; i++) { d.stereo!.atom(c); await new Promise((r) => { setTimeout(r); }); if (!during) retryStereo(); }
+      expect(calls).toBe(3);
+    }
+  });
 });
 
 describe('the lone pairs of an atom a phosphate label joins by', () => {
@@ -169,7 +204,7 @@ describe('benzene joined onto a five-membered ring', () => {
 describe('a salt of a metal\'s oxo ion typed as its formula', () => {
   it('has no hydrogens the formula doesn\'t write', () => {
     // no source needed: each formula is the label itself, in Hill order
-    const want: Record<string, string> = { MgCrO4: 'CrMgO4', BaFeO4: 'BaFeO4', ZnCrO4: 'CrO4Zn', Ag2CrO4: 'Ag2CrO4', PbCrO4: 'CrO4Pb', CaWO4: 'CaO4W', PbMoO4: 'MoO4Pb', BaMnO4: 'BaMnO4', BiVO4: 'BiO4V', AgReO4: 'AgO4Re', BaCr2O7: 'BaCr2O7' };
+    const want: Record<string, string> = { MgCrO4: 'CrMgO4', BaFeO4: 'BaFeO4', ZnCrO4: 'CrO4Zn', Ag2CrO4: 'Ag2CrO4', PbCrO4: 'CrO4Pb', CaWO4: 'CaO4W', PbMoO4: 'MoO4Pb', BaMnO4: 'BaMnO4', BiVO4: 'BiO4V', AgReO4: 'AgO4Re', KReO4: 'KO4Re', NaTcO4: 'NaO4Tc', BaCr2O7: 'BaCr2O7' };
     for (const [label, formula] of Object.entries(want)) {
       const d = new Doc();
       d.edit('Draw', () => { d.addAtom(0, 0, 6, { label }); });
@@ -178,7 +213,7 @@ describe('a salt of a metal\'s oxo ion typed as its formula', () => {
   });
   it('is the metal ions and the ion', () => {
     const smiles = (label: string) => { const d = new Doc(); d.edit('Draw', () => { d.addAtom(0, 0, 6, { label }); }); return read(d).smiles; };
-    // (chromate, [O-][Cr](=O)(=O)[O-]: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, chapter 23)
+    // Source: (chromate, [O-][Cr](=O)(=O)[O-]) N. N. Greenwood and A. Earnshaw, Chemistry of the Elements, 2nd ed., 1997, chapter 23)
     expect(smiles('Ag2CrO4')).toBe(canon('[Ag+].[Ag+].[O-][Cr](=O)(=O)[O-]'));
     expect(smiles('BaCrO4')).toBe(canon('[Ba+2].[O-][Cr](=O)(=O)[O-]'));
   });

@@ -623,6 +623,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       // (its element where the inner atoms with that mass number are of one, other than hydrogen, which is a D of the label's: the O of CH2OH, not the C the label joins by)
       const markedZ = new Set(marked.map((k) => num(k, 'Element', 6)));
       const isotopeZ = markedZ.size === 1 && !markedZ.has(1) ? [...markedZ][0] : undefined;
+      // (none of them the atom the label is joined through, as the file has it: the second C of CH2CH3)
+      const points = new Set(marked.length ? kids(inner!).filter((k) => k.getAttribute('NodeType') === 'ExternalConnectionPoint').map((k) => k.getAttribute('id')) : []);
+      const joined = new Set(points.size ? kids(inner!).filter((k) => k.nodeName === 'b').flatMap((b) => { const p = b.getAttribute('B'), q = b.getAttribute('E'); return [...(points.has(p) ? [q] : []), ...(points.has(q) ? [p] : [])]; }) : []);
+      const isotopeInside = joined.size > 0 && !marked.some((k) => joined.has(k.getAttribute('id')));
       // a label's charge may be kept only on an atom of its inner fragment (BF4− as ChemDraw saves it)
       const charge = n.hasAttribute('Charge') || !inner ? num(n, 'Charge', 0)
         : kids(inner).reduce((q, k) => q + (k.nodeName === 'n' ? num(k, 'Charge', 0) : 0), 0);
@@ -756,7 +760,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
           atom.z = isotopeZ ?? fileLabelZ({ label: txt, group: atom.group, isotope: atom.isotope });
           // (on one of a label's like atoms, an O of CO2H: which one can't be shown, so it is said)
           const g = isotopeZ !== undefined && !atom.group ? labelGraph(txt) : null;
-          if (g && !g.atoms.some((x) => x.iso) && labelIsotopeAtom(txt, atom.z, g.atoms.map((x) => x.z), atom.isotope) < 0 && !(stats.otherNotes ?? []).includes(INNER_ISOTOPE_NOTE)) other(INNER_ISOTOPE_NOTE);
+          const at = g ? labelIsotopeAtom(txt, atom.z, g.atoms.map((x) => x.z), atom.isotope) : -1;
+          // (nor on the label's first atom, where it is another of that element's)
+          const elsewhere = at === 0 && isotopeInside;
+          if (g && !g.atoms.some((x) => x.iso) && (at < 0 || elsewhere) && !(stats.otherNotes ?? []).includes(INNER_ISOTOPE_NOTE)) other(INNER_ISOTOPE_NOTE);
+          if (elsewhere) atom.isotope = 0;
         }
         // the label's inner fragment as ChemDraw has it (written back while the label is unchanged)
         const innerEl = kids(n).find((k) => k.nodeName === 'fragment');
