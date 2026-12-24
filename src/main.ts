@@ -350,7 +350,7 @@ import { canScaleUi, setUiScale, stepUiScale, uiScale, UI_SCALES } from './ui/ui
 import { installTouchUi, keypadShowing, setTouchMode, showKeypad, touchMode, touchOn } from './ui/touch-ui';
 import { FeedbackDialog } from './ui/feedback-dialog';
 import { addRecent, removeRecent, recentLabel } from './recent';
-import { canKeepHandles, forgetHandles, handleFor, isHandleEntry, keepHandle } from './recent-handles';
+import { canKeepHandles, forgetHandles, handleFor, isHandleEntry, keepHandle, mayWrite } from './recent-handles';
 import { groupWarnings, type WarningItem } from './ui/warning-groups';
 import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names';
 import { Model3dBuilder } from './chem/model3d';
@@ -9727,7 +9727,7 @@ async function openAt(path: string, spot: Spot | null, atoms: number[] = []): Pr
 
 /** The structures in an open tab, as they are now (not as saved). */
 function foundInTab(t: Tab): Found[] {
-  if (t.deck) { const deck = t.deck; return foundInSlides(deck.slides.length, (i) => deck.docOf(i)); }
+  if (t.deck) { const deck = t.deck; return foundInSlides(deck.slides.length, (i) => deck.docOf(i), firstSlideNumber(deck.settings)); }
   if (t.document) return foundInDocument(t.document.t);
   if (t.book) return foundInWorkbook(t.book);
   // (a charged structure with its counterions, as the other kinds of file and the library's saved structures have it)
@@ -13834,14 +13834,6 @@ async function siWebTabOf(handle: FileHandle, but?: Tab): Promise<Tab | undefine
   return undefined;
 }
 const SI_WEB_NO_SNAPSHOT = 'Snapshots are saved beside the project file, which the web version can’t do: File ▸ Save As saves a copy, and Compile to Document makes the Word file.';
-
-/** Whether the browser lets this page write to the file (asked for when `ask`: only straight after a click or key). */
-async function mayWrite(handle: FileHandle, ask: boolean): Promise<boolean> {
-  const h = handle as FileHandle & { queryPermission?(o: { mode: 'readwrite' }): Promise<string>; requestPermission?(o: { mode: 'readwrite' }): Promise<string> };
-  if (!h.queryPermission) return true;
-  if ((await h.queryPermission({ mode: 'readwrite' }).catch(() => 'prompt')) === 'granted') return true;
-  return ask && (await h.requestPermission?.({ mode: 'readwrite' }).catch(() => 'denied')) === 'granted';
-}
 
 /**
  * The web version: an SI project opened from a file's bytes (null with `create`: a new project
@@ -19672,10 +19664,10 @@ $('#analysis-body').addEventListener('click', (e) => {
   if (kind === 'cas') {
     const st = r?.smiles ? casStateOf(lookupOf(r)) : null;
     if (st?.kind !== 'found') return;
-    if (texts.length) { underText('CAS Caption', casRuns(st.cas[0])); return; }
+    if (texts.length) { underText('CAS Caption', casRuns(st.cas[0], st.note)); return; }
     const m = editor.measure();
     doc.edit('CAS Caption', () => {
-      const c = doc.addCaption(lookCaption(doc, 'caption', frag, casRuns(st.cas[0]), {}, true));
+      const c = doc.addCaption(lookCaption(doc, 'caption', frag, casRuns(st.cas[0], st.note), {}, true));
       placeAttached(doc, c, m);
     });
     editor.changed();
@@ -19684,7 +19676,7 @@ $('#analysis-body').addEventListener('click', (e) => {
   }
   if (kind === 'pcname' || kind === 'pccas' || kind === 'pchaz') {
     const st = r && pubchemStates.get(lookupOf(r));
-    const runs = st?.kind === 'found' ? pubchemRuns(kind, st.c) : null;
+    const runs = st?.kind === 'found' ? pubchemRuns(kind, st.c, st.as) : null;
     if (!runs) return;
     const step = kind === 'pcname' ? 'Name Caption' : kind === 'pccas' ? 'CAS Caption' : 'Hazards Caption';
     if (texts.length) { underText(step, runs); return; }
