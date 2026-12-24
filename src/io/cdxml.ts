@@ -1531,7 +1531,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       case 'Line': {
         if (bb.length < 4) return;
         const lt = g.getAttribute('LineType') ?? '';
-        add({ ...base, kind: 'line', x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], dashed: lt.includes('Dashed'), bold: lt.includes('Bold'), ...(g.getAttribute(DOTTED_ATTR) === 'yes' || kids(g).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === DOTTED_TAG && k.getAttribute('Value') === 'yes') ? { dotted: true } : {}) });
+        add({ ...base, kind: 'line', x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], dashed: lt.includes('Dashed'), bold: lt.includes('Bold'), ...(lt.includes('Dashed') && (g.getAttribute(DOTTED_ATTR) === 'yes' || kids(g).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === DOTTED_TAG && k.getAttribute('Value') === 'yes')) ? { dotted: true } : {}) });
         return;
       }
       case 'Rectangle': {

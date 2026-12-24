@@ -4610,6 +4610,9 @@ class DocxReader {
   }
 
   private pictureLooks = new Map<string, string | null>();
+  /** The drawings of our part already given to a ChemDraw object read, and which each object got. */
+  private drawingsTaken = new Set<object>();
+  private drawingOf = new Map<Element, NonNullable<DocxModel['drawings'][number]>>();
 
   private relTarget(id: string | null): string | null {
     if (!id) return null;
@@ -4733,10 +4736,14 @@ class DocxReader {
     if (!drawings) return false;
     const inside = this.chemdrawIn(this.relTarget(rAttr(ole, 'id')));
     if (!inside) return false;
-    // (the same structure saved twice has one CDX: the one whose alt text this has, where one does)
+    // (the same structure saved twice has one CDX: the one whose alt text this has, where one does. Each is taken once,
+    // while there are others, so one whose alt text was changed to the first one's isn't read as a copy of the first)
     const descr = shape?.getAttribute('alt')?.trim() ?? '', same = Object.values(drawings).filter((d) => d?.cdx === inside.print && d.contents);
-    const m = same.find((d) => d.alt !== undefined && plainAlt(d.alt) === plainAlt(descr)) ?? same[0];
+    const left = same.filter((d) => !this.drawingsTaken.has(d)), from = left.length ? left : same;
+    const m = this.drawingOf.get(ole) ?? from.find((d) => d.alt !== undefined && plainAlt(d.alt) === plainAlt(descr)) ?? from[0];
     if (!m) return false;
+    this.drawingsTaken.add(m);
+    this.drawingOf.set(ole, m);
     if (!this.mayUseDrawing(m)) { this.warn('drawingTooLarge'); return false; }
     const natural = shownSize({ w: m.w, h: m.h }, 1, this.textW);
     const scale = Math.abs(natural.w - shown.w) < 0.75 || m.w <= 0 ? undefined : round(shown.w / m.w, 1e4);

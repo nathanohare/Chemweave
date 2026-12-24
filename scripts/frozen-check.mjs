@@ -73,8 +73,20 @@ export function lostFrozen(before, after) {
   const free = [...[...cur.values()].filter((l) => !old.has(l.what)), ...now.filter((l) => !l.what)];
   // (the pairs that lose least first, so a list is not taken for another that has some of its values too)
   const pairs = moved.flatMap((l) => free.map((f) => ({ l, f, less: missing(l, f) }))).sort((a, b) => a.less.length - b.less.length || (b.l.values.length - b.less.length) - (a.l.values.length - a.less.length));
-  const taken = new Set();
-  for (const { l, f, less } of pairs) if (!lost.has(l) && !taken.has(f)) { lost.set(l, less); taken.add(f); }
+  const taken = new Set(), found = new Map();
+  for (const { l, f, less } of pairs) if (!lost.has(l) && !taken.has(f)) { lost.set(l, less); taken.add(f); found.set(l, f); }
+  // (and then any two lists that lose less in all with each other's: the closest pair first is not always the best for both)
+  for (let better = true; better;) {
+    better = false;
+    for (const a of found.keys()) for (const b of moved) {
+      if (a === b) continue;
+      const fa = found.get(a), fb = found.get(b), a2 = fb ? missing(a, fb) : a.values, b2 = missing(b, fa);
+      if (a2.length + b2.length >= lost.get(a).length + (lost.get(b) ?? b.values).length) continue;
+      lost.set(a, a2); lost.set(b, b2); found.set(b, fa);
+      if (fb) found.set(a, fb); else found.delete(a);
+      better = true;
+    }
+  }
   return [...old.values(), ...was.filter((l) => !l.what)].flatMap((l) => lost.get(l) ?? l.values);
 }
 
