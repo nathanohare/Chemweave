@@ -23,21 +23,27 @@ export const PUBMED_SUMMARY = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esu
 /** What marks the PubMed ids after it: a link, "PMID:", "PMIDs", MEDLINE's "PMID- " or "PubMed ID". */
 const PMID_MARK = /(?:pubmed\.ncbi\.nlm\.nih\.gov\/|ncbi\.nlm\.nih\.gov\/pubmed\/|[?&]pmid=|\b(?:PMIDs?|PubMed\s+IDs?)\b(?:\s*[-:#])?)\s*(?=\d|$)/gi;
 
-/** Text without its list's own numbers where it starts with one, "1) 123 2) 456", and without the next one at its end: they count up, from 1 when there is one alone ("(2020) 142" has none). */
-function unnumbered(text: string): string {
-  if (!/^\s*\(?\d{1,4}\)/.test(text)) return text;
-  const marks = [...text.matchAll(/(?:^|[\s,;])\(?(\d{1,4})\)/g)].map((m) => Number(m[1]));
-  if (marks.length === 1 ? marks[0] !== 1 : marks.some((n, i) => n !== marks[0] + i)) return text;
-  const ids = text.replace(/(^|[\s,;])\(?\d{1,4}\)/g, '$1 '), words = ids.split(/[\s,;]+/).filter(Boolean);
-  return words.length > marks.length && Number(words[words.length - 1]) === marks[marks.length - 1] + 1 ? words.slice(0, -1).join(' ') : ids;
+/**
+ * Text without its list's own numbers where it starts with one, "1) 123 2) 456", and without the next one at its end. They count
+ * up, any other is left ("(2020)"); one alone is a list's when it is 1, or on a line that goes on with a list (`goesOn`).
+ */
+function unnumbered(text: string, goesOn = false): string {
+  const first = /^\s*\(?(\d{1,4})\)/.exec(text);
+  if (!first) return text;
+  let next = Number(first[1]);
+  const start = next;
+  const ids = text.replace(/(^|[\s,;])\(?(\d{1,4})\)/g, (all, before: string, n: string) => { if (Number(n) !== next) return all; next++; return `${before} `; });
+  if (next === start + 1 && start !== 1 && !goesOn) return text;
+  const words = ids.split(/[\s,;]+/).filter(Boolean);
+  return words.length > next - start && Number(words[words.length - 1]) === next ? words.slice(0, -1).join(' ') : ids;
 }
 
 /** A list's number alone before a mark: only spaces, marks or "and" before it. */
 const LONE_NUMBER = /^(?:\s|[,;]|\band\b|&)(?:[\s,;&]|\band\b)*\d+$/i;
 
 /** The ids listed in a line from `at` on, and whether the line has nothing else after `at`. */
-function idsFrom(line: string, at: number): { ids: string[]; whole: boolean } {
-  const plain = unnumbered(line.slice(at));
+function idsFrom(line: string, at: number, goesOn = false): { ids: string[]; whole: boolean } {
+  const plain = unnumbered(line.slice(at), goesOn);
   if (plain !== line.slice(at)) return idsFrom(plain, 0);
   const ids: string[] = [];
   let long = false;
@@ -76,9 +82,9 @@ export function parsePmids(text: string): string[] {
   let open = false;
   for (const line of text.split(/\r\n?|\n/)) {
     if (open) {
-      const { ids, whole } = idsFrom(line, 0);
+      const { ids, whole } = idsFrom(line, 0, true);
       // (a list number alone on its line, its record on the next, ends them)
-      open = whole && !/^\s*\d{1,4}[.:]\s*$/.test(line);
+      open = whole && !/^\s*\d{1,4}[.:)]\s*$/.test(line);
       if (open) { ids.forEach(add); continue; }
     }
     for (const m of line.matchAll(PMID_MARK)) {

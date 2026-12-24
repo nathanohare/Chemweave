@@ -390,7 +390,7 @@ const subToDigits = (s: string): string => s.replace(/[₀-₉]/g, (d) => String
 /** A group in brackets whose letters are elements' and give what it holds: O, CN, CH3, C5H5 (not COD or OAc). F or I alone can be a note of one: only with a count. */
 const PLAIN_GROUP = /^(?:O|CN|NC|CO|NO|OH|SH|NCS|SCN|OCN|NCO|(?=[A-Za-z0-9]*\d|(?:Cl|Br)$)(?:(?:Cl|Br|Si|[HBCNOFPSI])\d{0,3}){1,12})$/;
 /** A metal's oxidation state in brackets, [Ru(II)(bpy)3]2+: no atoms. */
-const OXIDATION_STATE = /\((?:I{1,3}|IV|VI{0,3})\)(?!\d)/g;
+const OXIDATION_STATE = /([A-Z][a-z]?)\((?:I{1,3}|IV|VI{0,3})\)(?!\d)/g;
 /** What a ligand or group written by its name (bpy, PPh3, OAc, Ph) adds to a formula, as its label is read in a drawing; '' when it is none. */
 function namedGroup(name: string): string {
   if (name === 'Me') return 'CH3';
@@ -405,15 +405,15 @@ function namedGroup(name: string): string {
   return ext && more > 0 ? f.replace(/H(\d+)|H(?![a-z])/, (_h, n?: string) => { const left = Number(n ?? 1) - more; return left > 0 ? `H${left === 1 ? '' : left}` : ''; }) : f;
 }
 /** A formula's groups in brackets counted out, from the innermost: Fe(CN)6 → FeC6N6, N(CH3)4 → NC4H12, Ru(bpy)3 → RuC30H24N6. '' when one of them can't be counted, or there is none. */
-function groupsOut(f: string): string {
+function groupsOut(f: string, ion = false): string {
   // (brackets round the whole of it stay: a number after them is the charge, ((CH3)4N)2+)
   const whole = /^\((.*\(.*)\)(\d*)$/.exec(f);
-  if (whole && balanced(whole[1])) { const inside = groupsOut(whole[1]); return inside && `(${inside})${whole[2]}`; }
+  if (whole && balanced(whole[1])) { const inside = groupsOut(whole[1], ion); return inside && `(${inside})${whole[2]}`; }
   let out = f;
   for (let k = 0; k < 6 && out.includes('('); k++) {
     let known = true;
     out = out.replace(/\(([^()]{1,60})\)(\d*)/g, (all, name: string, n: string) => {
-      const group = n.length > 3 || (n && !Number(n)) ? '' : PLAIN_GROUP.test(name) || (Number(n) > 1 && /^[FI]$/.test(name)) ? name : namedGroup(name);
+      const group = n.length > 3 || (n && !Number(n)) ? '' : PLAIN_GROUP.test(name) || ((ion || Number(n) > 1) && /^[FI]$/.test(name)) ? name : namedGroup(name);
       if (!group) known = false;
       return !group ? all : group.replace(/([A-Z][a-z]?)(\d*)/g, (_a, el: string, c: string) => { const count = Number(c || 1) * Number(n || 1); return el + (count === 1 ? '' : count); });
     });
@@ -455,9 +455,9 @@ function ionCharges(textIn: string, adduct: string): string {
     // (a raised range of citations, C10H16N2²–³, is no charge)
     .replace(/([A-Za-z0-9\])])[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[-–]\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?![+\-−–⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹])/g, '$1')
     // (the groups of an ion in square brackets, [Fe(CN)6]4−, [Ru(bpy)3]2+, when all can be counted: any other is left as it is)
-    .replace(/\[(?!\d?M(?![a-z]))(?=[A-Za-z0-9]{0,60}\()([A-Z(][A-Za-z0-9*()-]{1,120})\](?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹]|\d{0,2}[+\-−–⁺⁻•·]))/g, (ion, all: string) => { const inside = all.replace(OXIDATION_STATE, ''), out = groupsOut(inside) || (inside !== all && !inside.includes('(') ? inside : ''); return out ? `[${out}]` : ion; })
+    .replace(/\[(?!\d?M(?![a-z]))(?=[A-Za-z0-9]{0,60}\()([A-Z(][A-Za-z0-9*()-]{1,120})\](?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹]|\d{0,2}[+\-−–⁺⁻•·]))/g, (ion, all: string) => { const inside = all.replace(OXIDATION_STATE, '$1'), out = groupsOut(inside, true) || (inside !== all && !inside.includes('(') ? inside : ''); return out ? `[${out}]` : ion; })
     // (and those of a condensed formula without them, C16H33N(CH3)3+; none is read when a counted group isn't known, not only the part before it)
-    .replace(/(\bcalc(?:ulate)?d\.?\s*(?:mass\s*)?(?:for\s*)?)((?:\[\d{1,3}[A-Z][a-z]?\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?=[A-Z])|[A-Za-z0-9*()]){2,120})/i, (all, before: string, f: string) => (!f.includes('(') || !balanced(f) || !/^[A-Z([⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(f) || /^\([^()]*\)\d*$/.test(f) ? all : before + (groupsOut(f) || (/\((?!M(?![a-z]))[A-Z][^()]*\)\d/.test(f) ? '' : f))))
+    .replace(/(\bcalc(?:ulate)?d\.?\s*(?:mass\s*)?(?:for\s*)?)((?:\[\d{1,3}[A-Z][a-z]?\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?=[A-Z])|[A-Za-z0-9*()]){2,120})/i, (all, before: string, f: string) => (!f.includes('(') || !balanced(f) || !/^[A-Z([⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(f) || /^\([^()]*\)\d*$/.test(f) ? all : before + (groupsOut(f) || (/\((?!M(?![a-z]))[A-Z[][^()]*\)\d/.test(f) ? '' : f))))
     // (a charge set apart from the formula by a space, C10H16N2 2+ or C10H16N2 ²⁺)
     .replace(/(\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{1,60})\s([2-9])([+⁺\-−⁻])(?![A-Za-z0-9(]|\s(?!m\s?\/|found|obs|meas|calc)[a-z]{3})/g, (_m, f: string, n: string, sign: string) => f + plainToSuper(n) + sign)
     .replace(/([A-Za-z0-9\])])\s([²³⁴⁵⁶⁷⁸⁹][•·]?[+⁺\-−⁻])(?![A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])/g, '$1$2')

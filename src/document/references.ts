@@ -195,7 +195,7 @@ export function surname(author: string): string {
   if (group !== null) return group;
   if (a.includes(',')) return a.split(',')[0].trim();
   // (U. S. LEE, with a space between, is a person's)
-  if (groupLike(a) && (GROUP_WORD.test(a) || !/^[A-Z]\. [A-Z]\. /.test(a))) return a;
+  if (groupLike(a) && (GROUP_WORD.test(a) || OF_COUNTRY.test(a) || !/^[A-Z]\. [A-Z]\. /.test(a))) return a;
   const parts = a.split(/\s+/);
   // (initials after the family name, as PubMed writes them, "Smith JA" or "van der Berg J.": not a family name in capitals, LEE or XU)
   // (and a suffix or degree after the name)

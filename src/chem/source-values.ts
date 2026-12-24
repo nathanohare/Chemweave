@@ -98,7 +98,7 @@ export function qualifier(before: string): string {
 // punctuation. A comma is part of a number only before each three digits: "25,17.5 mmHg" is no 2517.5)
 // redos-ok: a run of spaces is one space by then (oneSpace), and the digits are at most 40
 const VP_PATTERN = guardedAt(/((?:\d{1,3}(?:,\d{3}){1,12}|\d{1,40})(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|mbar|bar|psi)\b/gi,
-  (at, t) => !/\d/.test(t[at - 1] ?? '') && !/\d ?e ?[-+−–]? ?$/i.test(t.slice(Math.max(0, at - 5), at)) && !/\d[.,]$/.test(t.slice(Math.max(0, at - 2), at)));
+  (at, t) => !/\d/.test(t[at - 1] ?? '') && !/\d ?e ?[-+−–]? ?$/i.test(t.slice(Math.max(0, at - 6), at)) && !/\d[.,]$/.test(t.slice(Math.max(0, at - 2), at)));
 /** The unit written in square brackets, "118 [mm Hg] @20 °C", as many records have it. */
 const BRACKETED_UNIT = /\[ ?(mm ?Hg|torr|kPa|hPa|MPa|Pa|atm|mbar|bar|psi) ?\]/gi;
 /** A number and a dash or ^ right before a reading: a range's first number, or a power of ten that lost its raised digits. */

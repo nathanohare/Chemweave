@@ -49,7 +49,7 @@ it('a reagent with a note in brackets after it is that reagent', () => {
 
 it('a vapor pressure is never read from the exponent of a number it cannot read whole', () => {
   expect(readVaporPressure('25,1.2e-3 mmHg')).toBeNull();
-  for (const s of ['1.2 e-3 mmHg', '1,2e–3 mmHg']) expect(readVaporPressure(s)?.v, s).not.toBe(3);
+  for (const s of ['1.2 e-3 mmHg', '1,2e–3 mmHg', '1,2 e - 3 mmHg']) expect(readVaporPressure(s)?.v, s).not.toBe(3);
   expect(readVaporPressure('1.2e-3 mmHg')?.v).toBe(0.0012);
   expect(readVaporPressure('at 25 °C, 3 mmHg')?.v).toBe(3);
 });
@@ -60,6 +60,7 @@ it('a dr of three parts that add up to 100 is read whole however it is spaced', 
   expect(dr('5 : 90 : 5 dr.')).toBe('5:90:5');
   expect(dr('5 : 90:5 d.r.')).toBe('5:90:5');
   expect(dr('0.5 : 99:0.5 dr.')).toBe('0.5:99:0.5');
+  expect(dr('0.1 : 99.8:0.1 dr.')).toBe('0.1:99.8:0.1');
   for (const s of ['1 : 90:10 dr.', '2: 90:10 dr.']) expect(dr(s)).toBe('90:10');
 });
 
@@ -77,6 +78,14 @@ describe('the Stoichiometry Table', () => {
       return [c.id, n.id, x.id];
     });
     expect((await rowsOf(doc, { role: 'Reagent', atoms })).length).toBe(1);
+  });
+  it.each([[['NMe3⁺'], ['SO3⁻'], 1], [['NMe3⁺', 'CO2⁻'], ['OH'], 2]])('counts the raised signs of groups on larger structures: %j beside %j', async (one, other, rows) => {
+    const doc = new Doc();
+    const atoms = doc.edit('t', () => [one, other].flatMap((labels, k) => {
+      const c = doc.addAtom(k * 200, 0), ids = labels.map((label, i) => { const a = doc.addAtom(k * 200 + (i ? -20 : 20), 0, label.startsWith('N') ? 7 : label.startsWith('S') ? 16 : label.startsWith('O') ? 8 : 6, { label }); doc.addBond(c.id, a.id, 1); return a.id; });
+      return [c.id, ...ids];
+    }));
+    expect((await rowsOf(doc, { role: 'Reagent', atoms })).length).toBe(rows);
   });
 });
 

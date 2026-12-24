@@ -8,7 +8,7 @@
 // stay together). Text set to Plain is listed but not read as a compound. The formulas and
 // weights come from the chemistry engine (`analyze`), asked once for every row.
 
-import type { Doc } from '../model';
+import type { Atom, Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
 import { chemText, ionCharge, ionWithCount, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
 import { isCondition, isStepResult, reagentPieces, strength, type StoichRow } from './stoichiometry';
@@ -17,6 +17,12 @@ import { hasWildcard } from './formula';
 
 /** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
 export type StoichAnalyze = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: ({ formula: string; mw: number; smiles?: string; props?: { unknownAtoms?: boolean }; error?: string } | undefined)[] } | null>;
+
+/** The charge a label ends with in raised signs, NMe3⁺ or SO3⁻, on a group of a larger structure too (ionCharge reads the signs on the line). */
+function raisedCharge(a: Atom): number {
+  const m = a.label && !a.group ? /([²³⁴⁵⁶⁷⁸⁹]?)([⁺⁻])$/.exec(a.label.trim()) : null;
+  return m ? (m[2] === '⁺' ? 1 : -1) * (m[1] ? '²³⁴⁵⁶⁷⁸⁹'.indexOf(m[1]) + 2 : 1) : 0;
+}
 
 export async function stoichRows(doc: Doc, members: readonly StepMember[], analyze: StoichAnalyze): Promise<StoichRow[]> {
   const rows: StoichRow[] = [];
@@ -71,7 +77,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     }
     // (a fragment with a net charge, its atoms' or a label's own, NMe3+, is an ion; a nitro group's or an azide's N⁺ and O⁻ or N⁻ add up
     // to none, so a neutral molecule drawn that way is still a molecule of its own)
-    const charged = frags.some((f) => f.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a) || typedIonCharge(a) : 0); }, 0) !== 0);
+    const charged = frags.some((f) => f.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a) || typedIonCharge(a) || raisedCharge(a) : 0); }, 0) !== 0);
     if (frags.length > 1 && !charged) {
       // (each numbered repeat group drawn out: CH3-[CH2]4-CH3 is hexane, not the propane drawn)
       for (const f of frags) read({ role: w.role, name: '' }, drawnOutMolfile(doc, f), f);

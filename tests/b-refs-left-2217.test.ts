@@ -35,8 +35,8 @@ describe('Formulas in Import SI', () => {
   });
   it('an oxidation state, a note or a single letter in brackets adds no atoms', () => {
     // vanadyl acetylacetonate's cation and trisoxalatoferrate: acetylacetonate C5H7O2, oxalate C2O4 (PubChem CID 31261 and 971, less their acid hydrogens)
-    expect(['[Ru(II)(bpy)3]2+', '[Fe(III)(CN)6]3−', '[V(O)(acac)2]+', '[Fe(ox)3]3−', 'C6H5C(O)OCH3Na+'].map(hill)).toEqual(['C30H24N6Ru²+', 'C6FeN6³−', 'C10H14O5V+', 'C6FeO12³−', 'C8H8NaO2+']);
-    expect(['C10H12O(S)', 'C10H12NO2(I)', 'C10H12NO2(M)2', '[Ru(BPY)3]2+', '[(CH3)2N]2CH+'].map(printed)).toEqual(['C10H12O', 'C10H12NO2', 'C10H12NO2', '', '']);
+    expect(['[Ru(II)(bpy)3]2+', '[Fe(III)(CN)6]3−', '[V(O)(acac)2]+', '[Fe(ox)3]3−', 'C6H5C(O)OCH3Na+', '[Cu(bpy)2(I)]+', '[Cu(I)(bpy)2]+'].map(hill)).toEqual(['C30H24N6Ru²+', 'C6FeN6³−', 'C10H14O5V+', 'C6FeO12³−', 'C8H8NaO2+', 'C20H16CuIN4+', 'C20H16CuN4+']);
+    expect(['C10H12O(S)', 'C10H12NO2(I)', 'C10H12NO2(M)2', '[Ru(BPY)3]2+', '[(CH3)2N]2CH+', '([13C]H3)4N+'].map(printed)).toEqual(['C10H12O', 'C10H12NO2', 'C10H12NO2', '', '', '']);
     const start = performance.now();
     printed(`[A(${'Ph9'.repeat(20)})2]+ `.repeat(1500));
     expect(performance.now() - start).toBeLessThan(2000);
@@ -64,6 +64,7 @@ describe('PubMed IDs in a list', () => {
     expect([parsePmids('1) 123 2) 456'), parsePmids('(1) 123 (2) 456'), parsePmids('1) 31234567\n2) 31234568')]).toEqual([['123', '456'], ['123', '456'], ['31234567', '31234568']]);
     expect(parsePmids('31234567 (2020)')).toEqual(['31234567']);
     expect([parsePmids('PMIDs: 1) 31234567 2) 31234568'), parsePmids('1)123 2)456'), parsePmids('1) 31234567 2) 31234568 3'), parsePmids('1) 31234567 2')]).toEqual([['31234567', '31234568'], ['123', '456'], ['31234567', '31234568'], ['31234567']]);
+    expect([parsePmids('PMIDs: 1) 31234567\n2) 31234568\n3) 31234569'), parsePmids('PMIDs:\n1) 31234567\n2) 31234568'), parsePmids('PMIDs: 1) 31234567 (2020)'), parsePmids('PMID: 31234567\n2) Smith J')]).toEqual([['31234567', '31234568', '31234569'], ['31234567', '31234568'], ['31234567'], ['31234567']]);
     expect([parsePmids('(2020) 142, 1234'), parsePmids('(12) 3456 789')]).toEqual([[], []]);
   });
   it('the next record\'s number after "and" is no ID', () => {
@@ -82,6 +83,7 @@ describe('Names in references', () => {
   it('an institution with a small word is still a group', () => {
     const { ref } = cites.fromEndNote('<EndNote><Cite><record><contributors><authors><author>Example Chemicals,</author></authors></contributors><titles><title>T</title></titles></record></Cite></EndNote>')!.items[0];
     for (const name of ['Institut de Example', 'Banco del Example', 'Museum van Example']) expect(cites.endNoteRecord({ ...ref, authors: [name] }), name).toContain(`<author>${name},</author>`);
+    for (const name of ['Colleen van Example', 'Bankole van Example', 'Constance de Example']) expect(cites.endNoteRecord({ ...ref, authors: [name] }), name).toContain(`<author>${name}</author>`);
   });
   it('initials after a family name are not taken for it', () => {
     expect(['Smith JA', 'Smith J', 'Smith J. A.', 'van der Berg AB', 'Smith JTB'].map(surname)).toEqual(['Smith', 'Smith', 'Smith', 'van der Berg', 'Smith']);
@@ -89,7 +91,7 @@ describe('Names in references', () => {
   });
   it('a group that starts with a country\'s initials is named whole', () => {
     expect([surname('U.K. Met Office'), groupLike('U.K. Met Office'), surname('U.S. EPA')]).toEqual(['U.K. Met Office', true, 'U.S. EPA']);
-    expect([surname('U.S. Example Jane Roe'), groupLike('U.S. Example Roe'), surname('UK Met Office')]).toEqual(['Roe', false, 'UK Met Office']);
+    expect([surname('U.S. Example Jane Roe'), groupLike('U.S. Example Roe'), surname('UK Met Office'), surname('U. S. Geological Survey')]).toEqual(['Roe', false, 'UK Met Office', 'U. S. Geological Survey']);
     expect(shortLabel({ authors: ['U.K. Met Office'], title: 'T', year: '2020' } as Reference)).toBe('U.K. Met Office 2020');
   });
   it('a superscript in a box or in two pairs of braces is raised', () => {
