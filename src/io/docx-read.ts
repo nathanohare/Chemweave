@@ -62,7 +62,7 @@ import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { RepeatRoom, xmlCost } from './repeat-room';
 import { ObjectNotes } from './chemdraw-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
-import { BIB_MARK, CHART_NAME, CHUNK_FIELD, CHUNK_REL, CHUNK_TEXT, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, textDirection, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
+import { BIB_MARK, CHART_NAME, CHUNK_FIELD, CHUNK_REL, CHUNK_TEXT, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, badW14, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, textDirection, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
 import { wordTablePrintMatches, wordChangedCells, chartPrintMatches } from './native-print';
 import { citationNumbers, citationTexts, cleanRef, type Piece as BibPiece, type Reference } from '../document/references';
 import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zoteroStyleOf, MANAGERS, type CiteLive, type CiteManager, type ManagerCite } from '../document/live-cites';
@@ -89,6 +89,7 @@ import { pagePenField } from '../design/ink';
 import { wordOutlines, wordShapePaths } from './word-shape-path';
 import { chordLocal } from '../objects';
 import { maxOf, minOf, pushAll } from './min-max';
+import { GUIDES_NOTE, overlaidText, withoutGuides } from './phonetic';
 import { presetColorHex } from '../css-colors';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { trimEndWhere } from '../text/space-runs';
@@ -731,7 +732,7 @@ class DocxReader {
     const pkg = this.pkg;
     this.main = pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
     this.part = this.main;
-    const doc = pkg.xml(this.main);
+    const doc = this.textPart(pkg.xml(this.main));
     const root = doc?.documentElement;
     const body = root && kid(root, 'body');
     if (!root || !body) throw new Error('This is not a Word document');
@@ -953,6 +954,12 @@ class DocxReader {
 
   // ---------------------------------------------------------------- theme, styles, lists, our part
 
+  /** A part whose text is read, its phonetic guides left out (and said so): withoutGuides. */
+  private textPart(doc: Document | null): Document | null {
+    if (doc && withoutGuides(doc)) this.warnings.add(GUIDES_NOTE);
+    return doc;
+  }
+
   /**
    * An optional part as XML: a damaged one (an unclosed comment, an entity, nested too deep) costs what it holds, said with
    * `note`, not the document, as the properties and settings are read; null when there is none.
@@ -961,7 +968,7 @@ class DocxReader {
     if (!path) return null;
     // (one whose text or looks the document needs, named but not in the file, is as lost as a damaged one)
     if (NEEDED.includes(note) && !this.pkg.has(path)) this.warn(note);
-    try { return this.pkg.xml(path); } catch { this.pkg.drop(path); this.damaged.add(path); this.warn(note); return null; }
+    try { return this.textPart(this.pkg.xml(path)); } catch { this.pkg.drop(path); this.damaged.add(path); this.warn(note); return null; }
   }
   /** The parts found damaged, which the package has no more. */
   private readonly damaged = new Set<string>();
@@ -989,7 +996,7 @@ class DocxReader {
       // Word 2010's text effects (glow, reflection, 3-D...) set on the text itself, kept as Word
       // wrote them, with what is drawn here read from them (a style's, such as ligatures for
       // the whole document, aren't put on every run)
-      if (direct && c.namespaceURI === W14_NS && c.prefix === 'w14' && (W14_FX as readonly string[]).includes(c.localName)) {
+      if (direct && c.namespaceURI === W14_NS && c.prefix === 'w14' && (W14_FX as readonly string[]).includes(c.localName) && !badW14(c)) {
         fx.push(elementXml(c).replaceAll(` xmlns:w14="${W14_NS}"`, ''));
         continue;
       }
@@ -1079,7 +1086,7 @@ class DocxReader {
           if (v && !none && /^[0-9a-f]{6}$/i.test(v)) {
             out.outline = `#${v.toLowerCase()}`;
             const w = Number(c.getAttributeNS(c.namespaceURI, 'w') || c.getAttribute('w14:w') || 0);
-            if (w && Math.abs(w / 12700 - 0.75) > 0.01) out.outlineW = Math.round((w / 12700) * 100) / 100;
+            if (w > 0 && w <= 20116800 && Math.abs(w / 12700 - 0.75) > 0.01) out.outlineW = Math.round((w / 12700) * 100) / 100;
           }
           break;
         }
@@ -1087,7 +1094,7 @@ class DocxReader {
           if (c.getElementsByTagNameNS('*', 'noFill').length) { out.noFill = true; break; }
           const al = c.getElementsByTagNameNS('*', 'alpha')[0];
           const v = al ? Number(al.getAttributeNS(al.namespaceURI, 'val') || al.getAttribute('w14:val') || 0) : 0;
-          if (v > 0) out.transparency = Math.round((v / 100000) * 100) / 100;
+          if (v > 0 && v <= 100000) out.transparency = Math.round((v / 100000) * 100) / 100;
           break;
         }
       }
@@ -3719,12 +3726,16 @@ class DocxReader {
     if (/^ADDIN\s+(EN\.CITE|ZOTERO|CSL|Mendeley|RW)/i.test(ins) && !/^ADDIN\s+EN\.CITE\.DATA/i.test(ins)) this.warn('citations');
     if (!ins || /^ADDIN\b/i.test(ins)) return;
     // a SYMBOL field with no result, or a blank one: the character its instruction gives, in its font, as Word shows it
-    const signed = !f.inner && !f.props.hidden && !f.shown?.hidden ? symbolSign(ins, (f.shown ?? f.props).font ?? '') : null;
+    // (and an EQ field that lays characters over one another, a phonetic guide of an older file: the text it is on)
+    const over = !f.inner && !f.props.hidden && !f.shown?.hidden ? overlaidText(ins) : null;
+    const signed = over ? { ch: over.text, font: undefined, size: undefined } : !f.inner && !f.props.hidden && !f.shown?.hidden ? symbolSign(ins, (f.shown ?? f.props).font ?? '') : null;
     if (signed && !this.hasResultText(f, simple) && !this.hasResultText(f, simple, true) && this.plainResult(f, simple)) {
       const at = f.shown ?? f.props, font = signed.font ?? at.font, greek = rt.isSymbolFont(font);
       const look: RProps = { ...at, ...(greek ? { font: ctx.base.font } : signed.font ? { font: signed.font } : {}), ...(signed.size ? { size: signed.size } : {}) };
       const text = greek ? rt.fromSymbolFont(signed.ch) : signed.ch;
       f.swallow = true;
+      // (kept as its field, but for one in a cell, which holds text only)
+      if (over && ctx.cell) this.warnings.add(over.note);
       if (ctx.cell) this.piece(ctx).runs.push({ ...this.runStyle(look), text });
       else this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text }, look);
       return;
@@ -4755,7 +4766,7 @@ class DocxReader {
       const natural = shownSize(own, 1, this.textW);
       if (Math.abs(natural.w - fullW) > 0.01 * fullW) scale = round(fullW / own.w, 1e4);
     }
-    const alt = keep.alt && !contentsAlt(contents) ? { alt: keep.alt } : {};
+    const alt = altOf(contents, undefined, keep.alt ?? '');
     const wordLook = c && own && own.w > 0 && own.h > 0 ? { wordLook: { crop: c, print: contentsPrint(contents), w: own.w, h: own.h } } : {};
     return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(look ? { look } : {}), ...(float ? { float } : {}), ...(ole ? { ole } : {}), ...turn, ...(keep.wordPr ? { wordPr: keep.wordPr } : {}), ...alt, ...wordLook }, r) !== null || ctx.cell;
   }
@@ -6230,9 +6241,9 @@ export function turnInGroup(inner: Turn, outer: Turn): Turn {
   return turnOf(deg + (h !== v ? -own : own), !!inner.flipH !== h, !!inner.flipV !== v);
 }
 
-/** The alt text written for a structure with none of its own (structureAltText). */
 /** Alt text as it is compared: its spaces one space each, without the characters no XML file can hold. */
 const plainAlt = (t: string): string => t.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim();
+/** The alt text written for a structure with none of its own (structureAltText). */
 const MADE_ALT = /^Chemical structure( \(SMILES\): | or scheme$)/;
 /**
  * The alt text one of our drawings has now, given what Word has for it (`descr`) and what was written (`written`, not in older
@@ -6242,8 +6253,11 @@ const MADE_ALT = /^Chemical structure( \(SMILES\): | or scheme$)/;
 function altOf(contents: Contents, written: string | undefined, descr: string): { alt?: string } {
   const own = contentsAlt(contents), now = descr && !MADE_ALT.test(descr) ? { alt: descr } : {};
   if (!own) return now;
-  if (written === undefined || plainAlt(written) === plainAlt(descr)) return plainAlt(descr) === plainAlt(own) || written === undefined ? {} : now;
+  // (a lone shape's, which older files didn't write: what they have for the drawing is its own)
+  const lone = contents.atoms.length ? undefined : contents.shapes[0];
+  if (written === undefined || plainAlt(written) === plainAlt(descr)) return plainAlt(descr) === plainAlt(own) || (written === undefined && !lone) ? {} : now;
   for (const a of contents.atoms) delete a.alt;
+  if (lone) delete lone.alt;
   return now;
 }
 

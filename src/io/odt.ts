@@ -39,6 +39,7 @@ import { kid, kids, unzipPackage, MediaFiles, PackageError, xml } from './ooxml'
 import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, headingId, shortMark, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
 import { maxOf, pushAll } from './min-max';
+import { GUIDES_NOTE } from './phonetic';
 import { linePoints, lineTimes } from '../text/line-spacing';
 import { chunkLostNote, TURNED_CELLS_NOTE, chunkKey } from './docx-base';
 
@@ -68,7 +69,7 @@ function textMarked(start: Element): string {
   let out = '', n: Node | null = start;
   // bounded: each pass goes on to the next node of the paragraph, and it ends at the paragraph's last one, once the text is too long for an entry, or after more nodes than that has
   for (let nodes = 0; n && out.length <= MAX_ENTRY && nodes < 2 * MAX_ENTRY; nodes++) {
-    let next: Node | null = n === start ? null : n.nodeType === 1 && /^(note|annotation|frame)$/.test((n as Element).localName) ? null : n.firstChild;
+    let next: Node | null = n === start ? null : n.nodeType === 1 && /^(note|annotation|frame|ruby-text)$/.test((n as Element).localName) ? null : n.firstChild;
     for (let up: Node | null = n; !next && up; up = up.parentNode) {
       if (up.nodeType === 1 && isPara(up as Element)) return '';
       next = up.nextSibling;
@@ -1301,6 +1302,8 @@ class OdtReader {
         case 's': out.push({ ...look, ...(link ? { link } : {}), text: ' '.repeat(Math.min(1000, spaceCount(attr(c, 'text', 'c')))) }); break;
         case 'tab': out.push({ ...look, ...(link ? { link } : {}), text: '\t' }); break;
         case 'line-break': out.push({ ...look, text: '\n' }); break;
+        // a phonetic guide (text:ruby, ODF 1.3 Part 3, 6.4): the text it is on is read as any other, its small text left out
+        case 'ruby-text': if (c.textContent?.trim()) this.warnings.add(GUIDES_NOTE); break;
         case 'note': {
           const body = kid(c, 'note-body'), cited = kid(c, 'note-citation');
           // (a mark of its own in place of a number: text:label, ODF 1.3 Part 3, 19.848)
@@ -1832,7 +1835,7 @@ function bodyText(el: Element, inherited?: string): [string, string | undefined]
     if (n.nodeType !== 1) continue;
     const e = n as Element;
     const name = e.localName;
-    if (n !== el && (name === 'note' || name === 'annotation' || name === 'frame' || name === 'deletion')) continue;
+    if (n !== el && (name === 'note' || name === 'annotation' || name === 'frame' || name === 'deletion' || name === 'ruby-text')) continue;
     // (nor a drawing's shape, as inlineIn leaves it out)
     if (n !== el && e.namespaceURI === NS.draw) continue;
     // (a tab, spaces and a line break, which have no text of their own, as inlineIn reads them)

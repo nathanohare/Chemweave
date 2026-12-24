@@ -26,6 +26,7 @@ import { BORDER_SPACE } from '../document/para-borders';
 import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTableNote, CellRoom, TableFit, NOTE_SCALE } from '../table';
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
 import { bytesHash, sameBytes } from './ooxml';
+import { equationText } from './phonetic';
 import { dibInWmf, emfInWmf } from '../render/wmf-read';
 import { uprightPicture } from '../render/upright';
 import { hasFx, hidesPart, knownShape, tidyFx } from '../render/picture-fx';
@@ -909,7 +910,7 @@ class RtfReader {
       this.dropDown(this.field);
       if (this.openRef?.field === this.field) this.openRef = null;
       // (one with hidden text in its result, and nothing else, shows nothing)
-      if (!this.field.shown && !this.field.hidden) this.symbolField(this.field.inst);
+      if (!this.field.shown && !this.field.hidden) { this.symbolField(this.field.inst); this.overlaidField(this.field.inst); }
       if (this.field.shown && this.field.outer) this.field.outer.shown = true;
       if (this.field.hidden && this.field.outer) this.field.outer.hidden = true;
       // (a contents or an index with no result text)
@@ -971,6 +972,14 @@ class RtfReader {
     if (!within) this.chars(ch);
     else if (!sign) within.inst += this.unSymbol(ch).replace(/["\\]/g, '\\$&');
     this.signFont = undefined;
+  }
+
+  /** An EQ field that lays characters over one another, with no result: the text it is on, Word's phonetic guides and enclosed characters; any other EQ field is said to be left out (equationText). */
+  private overlaidField(inst: string): void {
+    const got = this.st.dest === 'text' && !this.st.hidden ? equationText(inst) : null;
+    if (!got) return;
+    this.warnings.add(got.note);
+    this.chars(got.text);
   }
 
   /** The font of the text being read, as the font table names it. */
