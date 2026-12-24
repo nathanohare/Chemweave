@@ -14,7 +14,7 @@ import { aloneGraph, ionCharge, isLoneCompound } from './species';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
 import { hapticReading } from './molfile';
-import { metalOxide } from './metal-oxides';
+import { metalCompound } from './metal-oxides';
 import { metalEnds } from './later-joins';
 
 import { ligandByAbbr } from './ligands';
@@ -103,7 +103,7 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   const given = givenPairs(g, text, { ext: Math.round(sum) });
   const formula = groupFormula(given ?? g, ion ? 0 : sum);
   // (nor has a metal's oxide a place to join)
-  if ((ion && !ext.length) || (!own && !charge && taken === 0 && metalOxide(text))) return { smiles: graphSmilesOf(g), formula, name: undefined };
+  if ((ion && !ext.length) || (!own && !charge && taken === 0 && metalCompound(text))) return { smiles: graphSmilesOf(g), formula, name: undefined };
   // (drawn with each such ligand's bond to the metal dative, N->[Pt], so the picture shows the same
   // hydrogens as the formula; review of PR #1083; read as Expand Label draws it (drawnComplex), so a
   // cod or nbd, bonded side-on, is beside its metal, never on it by one carbon)
@@ -209,13 +209,13 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   // (and one with a name and several atoms, PO4 3− or SO4 2−: the ion itself, as the file has it)
   if (!bonds.length && a.label && (ionCharge(a) || /[–⁺⁻]$/.test(a.label)) && aloneGraph(a, onContactsOnly(doc, a.id) ? 0 : 1)) return [];
   // (nor has a listed compound on its own, NaHCO3, NH4Cl or HNO3, a bond to give; a metal's oxide is below)
-  if (!bonds.length && onContactsOnly(doc, a.id) && isLoneCompound(a) && metalOxide(a.label!) === undefined) return [];
+  if (!bonds.length && onContactsOnly(doc, a.id) && isLoneCompound(a) && metalCompound(a.label!) === undefined) return [];
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
   if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
   // (a metal's sulfate or carbonate with no bond, CuSO4 or Fe2(CO3)3, is the whole compound; SnBu3 or MgBr is a group still)
   if (!bonds.length && a.label && !a.group && /^[A-Z][a-z]?[23]?(?:SO[34]|CO3|PO4|\((?:SO[34]|CO3|PO4)\)[2-4])$/.test(a.label.trim()) && isMetalLabel(a.label)) return [];
   // (a metal's oxide on its own, Mn2O7, is a whole compound, with no bond to give; one that isn't read, V6O13, has no tooltip)
-  if (a.label && !a.group && metalOxide(a.label) !== undefined) return [0];
+  if (a.label && !a.group && metalCompound(a.label) !== undefined) return [0];
   // (nor has a molecule typed with its acid or aldehyde first, HO2CPh, OHCPh or AgO2CCF3)
   if (!bonds.length && a.label && !a.group && isAcylFirst(a.label.trim())) return [];
   // (nor has one that can only be read whole, MeCO2SiMe3 or (CH2PPh2)2)
