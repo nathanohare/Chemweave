@@ -11,11 +11,11 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { BRACKETED_GROUP, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds } from './elements';
+import { BRACKETED_GROUP, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds, tertiaryGroup } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
-import { labelMarksGoTo } from './label-own-marks';
+import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
 import { notAfter } from '../regex-behind';
@@ -112,8 +112,8 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
   const salt = graph ? null : saltAnionAt(label);
   if (salt !== null) return salt >= 0 && !others;
   if (!graph && /^\(?(?:Li|Na|K|Rb|Cs)[2-9]/.test(label) && !NICKNAMES[label]) return false;
-  // (a phosphine with one or two tert-butyls, PtBu2Et, whose first letters spell platinum)
-  if (!graph && !others && /^Pt-?Bu/.test(label) && isPhosphine(label)) return true;
+  // (a phosphine with one or two tert-butyls, PtBu2Et or PtBu2(Me), whose first letters spell platinum)
+  if (!graph && !others && (tertiaryGroup(label) || (/^Pt-?Bu/.test(label) && isPhosphine(label)))) return true;
   const g = graph ?? labelHeadGraph(label, others);
   const head = g?.atoms[0];
   if (!g || !head || head.dummy) return false;
@@ -1030,6 +1030,12 @@ export function labelSpec(z: number, label: string | null, charge: number, isoto
     const head = isotope > 0 ? massHead(label) : undefined;
     const own = !!head && !head.dummy && !head.iso && labelMarksGoTo(z, head.z, label, isotope);
     const tokens = tokenize(label);
+    // (or on an atom inside the label, the O of CH2OH, before its own symbol there)
+    const inner = !own && head && !head.dummy && z > 1 && z !== 6 ? labelGraph(label)?.atoms : undefined;
+    const at = inner ? labelIsotopeAtom(label, z, inner.map((x) => x.z), isotope) : -1;
+    const sym = at > 0 && !inner![at].iso ? tokens.findIndex((t) => t.kind === 'el' && t.text === SYMBOLS[z]) : -1;
+    // (the first symbol, the Cl of ClCH2, counts: the label joins by its CH2)
+    if (sym >= 0) return { tokens, hCount: 0, charge: shown, isotope, isoAt: sym };
     return { tokens, hCount: 0, charge: shown, ...(own ? { isotope, isoAt: isotopeToken(label, tokens, head.z) } : {}) };
   }
   if (z === 6 && degree > 0 && isotope === 0 && !showCarbon) return null;
@@ -2598,6 +2604,19 @@ const OXYANION_BONDS: Record<string, number[] | undefined> = Object.assign(Objec
   SO4: [2, 2, 1, 1], SO3: [2, 1, 1], CO3: [2, 1, 1], PO4: [2, 1, 1, 1],
 });
 
+/**
+ * The charges of the metals' oxo ions in their simple salts, without the sign: chromate, dichromate, molybdate, tungstate, manganate and
+ * permanganate, ferrate, vanadate, perrhenate and pertechnetate (Greenwood and Earnshaw, 2nd ed., 1997, chapters 22 to 25).
+ */
+const METALATES: Record<string, readonly number[] | undefined> = Object.assign(Object.create(null) as Record<string, number[]>, {
+  CrO4: [2], Cr2O7: [2], MoO4: [2], WO4: [2], MnO4: [1, 2], FeO4: [2], VO4: [3], ReO4: [1], TcO4: [1],
+});
+/** The charges of the metal ions those salts are made with (the same, the chapter of each group). */
+const SALT_CATIONS: Record<string, readonly number[] | undefined> = Object.assign(Object.create(null) as Record<string, number[]>, {
+  Li: [1], Na: [1], K: [1], Rb: [1], Cs: [1], Ag: [1], Tl: [1], Be: [2], Mg: [2], Ca: [2], Sr: [2], Ba: [2], Ra: [2], Zn: [2], Cd: [2], Sn: [2], Pb: [2], Hg: [2], Al: [3], In: [3], Cr: [3],
+  Mn: [2], Fe: [2, 3], Co: [2], Ni: [2], Cu: [2], Bi: [3], Sc: [3], Y: [3], La: [3], Ce: [3], Nd: [3], Sm: [3], Eu: [3], Gd: [3], Tb: [3], Dy: [3], Ho: [3], Er: [3], Tm: [3], Yb: [3], Lu: [3],
+});
+
 /** Builds the atoms of a label, reading it the way a chemist writes a condensed formula. */
 class LabelBuilder {
   g: MiniGraph = { atoms: [], bonds: [] };
@@ -3042,6 +3061,7 @@ class LabelBuilder {
     const el = (it: Item | undefined, most: number) => (it && 'tok' in it && it.tok.kind === 'el' && it.tok.count >= 1 && it.tok.count <= most && !it.tok.charge && !it.tok.mass ? it.tok : null);
     const [mt, st, ot] = [el(m, 3), el(s, 1), el(o, 4)];
     const orders = st && ot ? OXYANION_BONDS[st.text + 'O' + ot.count] : undefined;
+    if (items.length === 3 && this.metalateSalt(items)) return true;
     if (items.length !== 3 || !mt || !st || !ot || ot.text !== 'O' || !orders || !isMetal(elementNumber(mt.text) ?? 0)) return false;
     const ends = orders.filter((order) => order === 1).length, count = Math.max(1, mt.count);
     if (ALKALI.has(mt.text) ? count !== ends || this.ext : count > ends || (count > 1 && this.ext)) return false;
@@ -3060,6 +3080,26 @@ class LabelBuilder {
     this.backbone = oxygens[oxygens.length - 1];
     this.mark(mt.at, metals.length === 1 ? metals[0] : -1);
     this.mark(st.at, center);
+    this.mark(ot.at, -1);
+    return true;
+  }
+
+  /**
+   * A salt of a metal's oxo ion written as a formula (MgCrO4, Ag2CrO4, CaWO4, BiVO4, K2FeO4, BaCr2O7): the metal ions
+   * and the ion, [O-][Cr](=O)(=O)[O-], where their charges are equal (METALATES, SALT_CATIONS), with no hydrogens. False for any other label.
+   */
+  private metalateSalt(items: Item[]): boolean {
+    const [mt, xt, ot] = items.map((it) => ('tok' in it && it.tok.kind === 'el' && !it.tok.charge && !it.tok.mass ? it.tok : null));
+    if (this.ext || !mt || !xt || ot?.text !== 'O') return false;
+    const q = METALATES[`${xt.text}${xt.count > 1 ? xt.count : ''}O${ot.count}`], each = SALT_CATIONS[mt.text], count = Math.max(1, mt.count);
+    const charge = q?.find((c) => each?.includes(c / count));
+    const ion = charge ? oxoMetalate(`${xt.text}${xt.count > 1 ? xt.count : ''}O${ot.count}`, -charge) : null;
+    if (!charge || !ion) return false;
+    const metals = Array.from({ length: count }, () => this.add(elementNumber(mt.text)!, { hCount: 0, charge: charge / count })); // bounded: a cation's charge is 1 at least, the ion's 3 at most
+    const off = this.g.atoms.length;
+    this.addSub(ion);
+    this.mark(mt.at, metals.length === 1 ? metals[0] : -1);
+    this.mark(xt.at, xt.count > 1 ? -1 : off);
     this.mark(ot.at, -1);
     return true;
   }
@@ -4914,8 +4954,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   // (an aryl isocyanide written out on a metal, Ni(CNC6H4Me)4, is not read: its CN is no nitrile on a ring, as in 4-CNC6H4)
   if (/(?:^|[^-])CNC6H[45]/.test(label) && isMetal(elementNumber(/^[A-Z][a-z]?/.exec(label)?.[0] ?? '') ?? 0) && !NICKNAMES[label]) return r;
   // (an oxidation number, Co(III), Pt(IV)Cl4 or [Fe(III)(CN)6], is not iodine or vanadium: not read, so it is flagged)
-  // (nor Cu(I), Au(I), Rh(I) and the like on their own, which the iodide is written without brackets for)
-  if (/\((?:I{2,3}|IV|VI{0,3})\)|(?:Cu|Ag|Au|Tl|Rh|Ir|Co|In|Ga|Ni|Pd|Pt|Fe|Mn|Ru|Os|Hg|Re|Mo|W|Tc)\(I\)/.test(label) && !NICKNAMES[label]) return r;
+  // (nor Cu(I), Au(I) or Rh(I), nor Ni(I) or Pd(I) but beside another ligand in brackets, Pd(I)(Ph): the iodide is written CuI)
+  if (/\((?:I{2,3}|IV|VI{0,3})\)|(?:Cu|Ag|Au|Tl|Rh|Ir|In|Ga)\(I\)|(?:Co|Ni|Pd|Pt|Fe|Mn|Ru|Os|Hg|Re|Mo|W|Tc)\(I\)(?!\()/.test(label) && !NICKNAMES[label]) return r;
   // (nor is a salt of two or more alkali metals on a bond, which has no atom for it)
   if (ext > 0 && /^(?:Li|Na|K|Rb|Cs)[2-9]/.test(label) && !NICKNAMES[label]) return r;
   // (nor a whole salt of one, PhONa or NaOAc, whose anion is no group on a carbon)
@@ -4939,7 +4979,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   else if (!nick && !charge && (ion = typedChainIon(label, ext))) r.g = ion;
   else if (!nick && (isGenericLabel(label) || isElementList(label))) r.g = { atoms: [{ z: 0, charge: 0, aromatic: false, dummy: true }], bonds: [] };
   else if (!nick && ext === 0 && !charge && !mass && (ion = alkaliOxoSalt(label))) r.g = ion;
-  else if (!nick && ext === 0 && (items = joinedByLast(groupItems(formulaGroups(tokenize(label))))) && items.length > 1 && 'tok' in items[0] && ALKALI.has(items[0].tok.text) && items[0].tok.count <= 1 && !items[0].tok.charge && !items.slice(1).every(isH)) {
+  else if (!nick && ext === 0 && (items = joinedByLast(groupItems(formulaGroups(tokenize(label))))) && items.length > 1 && 'tok' in items[0] && ALKALI.has(items[0].tok.text) && items[0].tok.count <= 1 && !items[0].tok.charge && !items.slice(1).every(isH) && !new LabelBuilder(0).metalOxyanion(items)) {
     // a salt written as one label (NaBH4, KOtBu, LiAlH4): the metal cation and the anion, not bonded
     salt = alkaliSalt(items[0], items.slice(1), false, label.slice(itemText(items[0]).length));
     if (salt) { r.g = salt.g; r.over = salt.over; r.salt = salt.own ?? new Set(); if (r.g && !charge) alkaliIons(r.g); }
@@ -5838,6 +5878,15 @@ function doubtOf(label: string, b: LabelBuilder, g: MiniGraph, ext: number): Lab
   if (g.atoms.length < 2) return undefined;
   if (b.joinsLike() && !/O[-–]?O/.test(label)) return 'oxygens';
   return ext > 0 && b.fillsAny() ? 'hydrogens' : undefined;
+}
+
+/** Whether a label written out gives a metal its pair from a carbon or silicon that has none, all four of its bonds single or to an O (EtO2CCH=CH2, Me4Si, HO2CCH2). */
+export function givesFromCarbon(label: string): boolean {
+  if (NICKNAMES[label] || L_LIGANDS.has(label) || isocyanideLabel(label)) return false;
+  const g = labelHeadGraph(label), head = g?.atoms[0];
+  if (!g || !head || head.dummy || head.aromatic || head.charge || (head.z !== 6 && head.z !== 14)) return false;
+  const own = g.bonds.filter((b) => b.a === 0 || b.b === 0);
+  return !own.some((b) => b.order === 3 || (b.order === 2 && g.atoms[b.a === 0 ? b.b : b.a].z === 6)) && !(head.z === 6 && valenceOfBonds(own.map((b) => b.order), 6) + (head.hCount ?? 0) < 4);
 }
 
 /** Whether a label that can be read may have been read wrongly, and by what sign. */

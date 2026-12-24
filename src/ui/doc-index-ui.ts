@@ -120,7 +120,7 @@ export class DocIndexUI {
     if (o.type === 'check' && got.checked === 'true') out.checked = true;
     if (o.type === 'drop') {
       // (a blank line is a blank entry, as Word's list can have one; the blank lines at the end are only a typed Enter)
-      out.items = itemsFromText(got.items, o.items);
+      out.items = itemsFromText(got.items, o.items, o.value);
       if (o.value !== undefined && out.items.includes(o.value)) out.value = o.value;
     }
     return out;

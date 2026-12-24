@@ -116,8 +116,8 @@ describe('other labels read as what they name', () => {
     expect(saved(label('O2CH', 6))).toBe(canonical('COC=O'));
   });
   it('Cu(I) is not taken for the iodide', () => {
-    for (const text of ['Cu(I)', 'Au(I)', 'Rh(I)']) expect(warned(label(text)), text).not.toBe('');
+    for (const text of ['Cu(I)', 'Au(I)', 'Rh(I)', 'Cu(I)Cl', 'LCu(I)', 'Ni(I)', 'Pd(I)', 'Cu(I)(MeCN)4']) expect(warned(label(text)), text).not.toBe('');
     // (the iodide, and an iodide in brackets beside other ligands)
-    for (const text of ['CuI', 'Pd(I)(Ph)', 'Pd(I)']) expect(warned(label(text)), text).toBe('');
+    for (const text of ['CuI', 'PdI2', 'Pd(I)(Ph)']) expect(warned(label(text)), text).toBe('');
   });
 });

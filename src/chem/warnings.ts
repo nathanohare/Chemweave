@@ -16,7 +16,7 @@ import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
 import { chargedBridge, labelBridge } from './diatomic-bridge';
-import { atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelDoubt, labelOverValent, linkRetyped, noPairWithBond, tokenize, type OverValent } from './labels';
+import { atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, givesFromCarbon, labelDoubt, labelOverValent, linkRetyped, noPairWithBond, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
 import { oneCharge } from '../label-charge';
@@ -294,7 +294,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
       const over = a.group || (!bonds && onContactsOnly(doc, a.id) && isLoneCompound(a)) ? [] : ate ? [ate] : stated ?? (metal
         ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && o.h > 0 && o.used - o.max > toMetal)
         // (a C has no lone pair for a metal: COPh on a carbon and Pd is over its valence)
-        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > (o.z === 6 && (bonds > toMetal || realBonds.some((x) => x.order > 1) || noPairWithBond(a.label!, 1)) ? 0 : toMetal)), ...(later?.over ?? []),
+        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > (o.z === 6 && (ext === bonds || bonds > toMetal || realBonds.some((x) => x.order > 1) || noPairWithBond(a.label!, 1)) ? 0 : toMetal)), ...(later?.over ?? []),
           // (an isocyanide, MeNC or tBuNC, is a whole molecule: its C⁻ of R–N⁺≡C⁻ has a lone pair for a metal
           // and no room for a bond to a carbon)
           ...(headExt > 0 && !a.charge && isocyanideLabel(a.label) ? [{ atom: 0, z: 6, used: 3 + headExt, max: 3, h: 0 }] : [])]);
@@ -315,9 +315,9 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
         const written = haptic ? realBonds.map((b) => haptic.kekule.get(b.id) ?? (b.order === 1.5 && !aromaticBondInRing(doc, b.id) ? 1 : b.order)) : orders;
         const few = tooFewBonds(a, written, haptic?.charged.get(a.id));
         // (whatever way the label was read: hydrogens it doesn't write, or a peroxide it doesn't name, mean it was likely meant as something else)
-        const doubt = few ? undefined : labelDoubt(a.label, headExt, a.charge);
+        const doubt = few ? undefined : labelDoubt(a.label, headExt, a.charge) ?? (toMetal && !headExt && !metalEnds(doc, a.id).size && givesFromCarbon(a.label) ? 'carbon' : undefined);
         if (few) out.push(few);
-        else if (doubt) out.push(`“${a.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : 'two of its oxygens or halogens are joined to each other'}. Check its structure, or draw it.`);
+        else if (doubt) out.push(`“${a.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : doubt === 'carbon' ? 'the metal is joined to a carbon that has no bond left' : 'two of its oxygens or halogens are joined to each other'}. Check its structure, or draw it.`);
       }
     }
   } else {
