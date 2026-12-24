@@ -53,7 +53,7 @@ const undated = (t: string): string => t
   .replace(/\bdec(?=\.?,? ?(?:\d{1,2},? ?)?\d{4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b))|[-/]\d{1,4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b))|\.? ?['’]\d\d\b)/gi, 'day')
   // ("to 3 dec. places", "2 dec pl"; and DEC, diethyl carbonate, named in capitals where the text is not in capitals)
   .replace(/\bdec(?=\.? ?(?:pl\b|places?\b))/gi, 'day')
-  .replace(/\bDEC\b(?![.,]? ?\d)/g, (m, at: number) => (/[a-z]{3}/.test(t) ? 'DAY' : m));
+  .replace(/\bDEC\b(?![.,]? ?\d)/g, (m: string) => (/[a-z]{3}/.test(t) ? 'DAY' : m));
 /** Does the text say it decomposes or explodes, "dec." too ("does not decompose" does not; "does not decompose at 100 °C" leaves it open, so it counts)? */
 export const saysItBreaksDown = (t: string): boolean => says(undated(plainDegrees(t)), /decomp|explodes?\b|\bdec(?![a-z])/gi, true);
 /** From a denied change to the temperature it is denied at: "decomposition below ", "decompose when heated to about ". */
