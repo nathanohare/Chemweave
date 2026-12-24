@@ -823,7 +823,7 @@ function readV3000(lines: string[]): Ctab | null {
  * label in `groups` (molfile index, label) are the same group; different groups (R1, R2) also get
  * copies where each is the highest while the others are the lowest, and the other way round.
  * A stand-in's free places are counted from its bond orders, not its number of bonds. So that a group can come between
- * two chains that differ further out (CH2CH2OH and CH2CH2CH3), each element is tried with each element of the structure on it
+ * two chains that differ further out (CH2CH2OH and CH2CH2CH3), each element is tried with each element bonded to it in the structure on it
  * too, and a carbon with one. `hydrogen`: the copy with every R that can be H made one, or null.
  */
 function probeBlocks(table: Ctab, groups: readonly [number, string][]): { all: string[]; hydrogen: string | null } {
@@ -834,7 +834,6 @@ function probeBlocks(table: Ctab, groups: readonly [number, string][]): { all: s
     else if (PROBE_VALENCE[a.sym]) elements.add(a.sym);
   });
   if (!generic.length) return { all: [], hydrogen: null };
-  const own = [...elements];
   for (const b of table.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
   // (an element between each two in the CIP order that the structure has, B counted as one)
   const present = PROBE_ORDER.map((e, i) => (e === 'B' || elements.has(e) ? i : -1)).filter((i) => i >= 0);
@@ -865,9 +864,13 @@ function probeBlocks(table: Ctab, groups: readonly [number, string][]): { all: s
     out.push(build(() => ({ e, heavy: false })));
     out.push(build(() => ({ e, heavy: true })));
   }
-  // (a halogen has no place for another atom; and no more pairs than a large structure can be asked about in a moment)
-  const pairs = own.filter((e) => (PROBE_VALENCE[e] ?? 0) > 1).flatMap((e) => own.map((f): [string, string] => [e, f])).slice(0, 48);
-  for (const [e, f] of pairs) {
+  // (two chains that differ further out do so by an atom one of them has on another: the pairs bonded in the structure, few in a large one too;
+  // a halogen has no place for another atom)
+  const pairs = new Map<string, [string, string]>();
+  for (const b of table.bonds) for (const [e, f] of [[b.a, b.b], [b.b, b.a]].map(([x, y]) => [table.atoms[x].sym, table.atoms[y].sym])) {
+    if ((PROBE_VALENCE[e] ?? 0) > 1 && PROBE_VALENCE[f]) pairs.set(`${e} ${f}`, [e, f]);
+  }
+  for (const [e, f] of pairs.values()) {
     out.push(build(() => ({ e, heavy: true, with: f })));
     if (e === 'C') out.push(build(() => ({ e, heavy: true, with: f, one: true })));
   }

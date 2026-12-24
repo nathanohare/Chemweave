@@ -254,6 +254,20 @@ describe('R and S beside labels', () => {
     expect(new Set([of('Ph'), of('Me')]).size).toBe(2);
     expect(of('R')).toBe('?');
   });
+  it('and so it does in a structure of twelve elements, whatever order they were drawn in', () => {
+    // (CIP, IUPAC 2013 P-92.2 as above: the center in the chain of N, O, Si, P, S, Se and halogens is the one drawn last)
+    const of = (text: string) => {
+      const chain: [number, object?][] = [[7], [8], [14], [15], [16], [34], [5]], atoms: At[] = chain.map(([z], i) => [i, 10, z]), bonds: Line[] = chain.slice(1).map((_, i): Line => [i, i + 1]);
+      [9, 17, 35, 53].forEach((z, i) => { bonds.push([[2, 2, 3, 6][i], atoms.length]); atoms.push([[2, 2, 3, 6][i] + (i === 1 ? 0.3 : 0), i === 1 ? 9 : 11, z]); });
+      const c = atoms.length;
+      atoms.push([0, 0, 6], [-0.87, 0.5, 6], [-1.74, 1, 6], [-2.6, 1.5, 8], [0.87, 0.5, 6], [1.74, 1, 6], [2.6, 1.5, 6], [0, -1, 6], [0, -2, 6, { label: text }]);
+      bonds.push([c, c + 1], [c + 1, c + 2], [c + 2, c + 3], [c, c + 4], [c + 4, c + 5], [c + 5, c + 6], [c, c + 7, 1, 'wedge'], [c + 7, c + 8], [c + 3, 0]);
+      const { doc, ids } = drawing(atoms, bonds);
+      return letter(doc, ids[c]);
+    };
+    expect(new Set([of('Ph'), of('Me')]).size).toBe(2);
+    expect(of('R')).toBe('?');
+  });
   it('so does an R that can be H beside a CD3', () => {
     const of = (text: string) => branches([[[8]], [[6, { label: 'CD3' }]], [[6], [6, { label: text }]]]);
     expect(new Set([of('Me'), branches([[[8]], [[6, { label: 'CD3' }]], [[6]]])]).size).toBe(2);
@@ -350,7 +364,7 @@ describe('long chains and labels', () => {
 describe('acids, salts and whole molecules read from another end', () => {
   // PubChem: disodium hydrogen phosphite, sodium dihydrogen phosphite, sodium bisulfite, 1,4-diisocyanobut-2-yne
   it.each([
-    ['Na2HPO3', '[Na+].[Na+].[O-][PH](=O)[O-]'], ['NaH2PO3', '[Na+].[O-][PH](=O)O'], ['NaPO3H2', '[Na+].[O-][PH](=O)O'], ['PO3H2−', '[O-][PH](=O)O'],
+    ['Na2HPO3', '[Na+].[Na+].[O-][PH](=O)[O-]'], ['SO3HNa', '[Na+].OS(=O)[O-]'], ['PO3H2Na', '[Na+].[O-][PH](=O)O'], ['NaH2PO3', '[Na+].[O-][PH](=O)O'], ['NaPO3H2', '[Na+].[O-][PH](=O)O'], ['PO3H2−', '[O-][PH](=O)O'],
     ['NaSO3H', '[Na+].OS(=O)[O-]'], ['KSO3H', '[K+].OS(=O)[O-]'], ['CNCH2C≡CCH2NC', '[C-]#[N+]CC#CC[N+]#[C-]'],
   ])('%s has its charges on the atoms that carry them', (text, smiles) => {
     expect(saved(label(text))).toBe(canonical(smiles));
