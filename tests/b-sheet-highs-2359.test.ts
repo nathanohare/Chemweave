@@ -198,6 +198,24 @@ describe('typed cells with Wrap Text, and AutoFit Column Width, in very large co
     expect(measured.mock.calls.length).toBeLessThan(5000);
   });
 
+  it('AutoFit Column Width finds a text that is wider than many formulas', () => {
+    const { r, s, view } = typed();
+    // (subscripts are measured at their smaller size)
+    vi.spyOn(view, 'textWidth').mockImplementation((t, f) => t.length * 0.4 * Number(/([\d.]+)px/.exec(f)![1]));
+    r.wb.edit('formulas', () => { for (let row = 1; row < N; row++) s.setInput(row, 0, row < 3000 ? 'C55H12O6C6H12O6' : 'ab'); s.setInput(0, 0, 'Formula of it a'); });
+    const w = view.fittedWidth(s, 0);
+    r.wb.edit('no formulas', () => { for (let row = 1; row < N; row++) s.setInput(row, 0, 'ab'); });
+    expect(w).toBe(view.fittedWidth(s, 0));
+  });
+
+  it('dragging a border goes through the cells of its column only', () => {
+    const { s, view } = typed();
+    view.startAutoDrag(s, 1);
+    const styled = vi.spyOn(s, 'styleAt');
+    (view as unknown as { autoHeights: (s: Sheet) => void }).autoHeights(s);
+    expect(styled.mock.calls.length).toBe(0);
+  });
+
   it('dragging the border of the column wraps no text until it is let go', () => {
     const { r, s, view } = typed(), h = heights(r, s);
     view.startAutoDrag(s, 0);
