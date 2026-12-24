@@ -212,6 +212,10 @@ describe('saving and opening tables', () => {
 });
 
 describe('pasting cells', () => {
+  it('keeps a pasted list out of the table parser', () => {
+    const html = '<ul><li>First item</li><li>Second item</li></ul>';
+    expect(pastedTable(html, '•\tA\n•\tB')).toBeNull();
+  });
   it('reads an HTML table (as Excel and Word copy it), with joined cells and subscripts', () => {
     const html = `<table><tr><td>entry</td><td colspan="2">conditions</td></tr><tr><td rowspan="2">1</td><td>Pd(OAc)<sub>2</sub></td><td><b>THF</b></td></tr><tr><td>x</td><td>y</td></tr><tr><td></td><td></td></tr></table>`;
     const rows = parseHtmlTable(html)!;

@@ -377,7 +377,8 @@ export function dataPart(text: string): string {
   }
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, 170.5", is no shift, as in Check NMR Data)
   // (and a note on which compound it is, "of 3 (major isomer)", before the first shift, as in Check NMR Data)
-  return unlabelled(withoutHeadingNote(withoutFrequencies(withoutOtherData(withoutLaterLiterature(data)).replace(d >= 0 ? /^$/ : /^\s{0,3}:\s{0,3}/, ''))), d >= 0, ownElement(read));
+  const cleaned = d >= 0 ? data : data.replace(/^\s{0,3}:\s{0,3}/, '');
+  return unlabelled(withoutHeadingNote(withoutFrequencies(withoutOtherData(withoutLaterLiterature(cleaned)))), d >= 0, ownElement(read));
 }
 
 /** A peak list without the data an SI paragraph goes on with after its shifts, "; [α]D 25.3 (c 1.0, CHCl3)", "; HRMS … Found: 123.0443", as

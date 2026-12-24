@@ -9,6 +9,7 @@ import { fitParas, lineGroups, listMarkers, splitParagraphs } from '../text/para
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
 import { safeColor } from '../render/css-string';
+import { cleanPastedHtml } from '../ui/si-paste-html';
 
 /**
  * A pasted cell: its text (with bold, italic, subscripts and so on), how many columns it spans and
@@ -357,20 +358,13 @@ function listText(html: string, text: string): boolean {
   if (!text.includes('\t') || tabsAfterMarks(text)) return true;
   const bare = (s: string) => s.replace(/\s+/g, '');
   const items = new Set<string>();
-  const page = new DOMParser().parseFromString(html, 'text/html');
-  const walk = page.createTreeWalker(page, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-  let line = '';
-  const done = () => { if (line) items.add(line); line = ''; };
-  for (let n = walk.nextNode(); n; n = walk.nextNode()) { // bounded: each node of the copied page once
-    if (n.nodeType === Node.ELEMENT_NODE) { if (/^(?:P|LI|UL|OL|DIV|BR|PRE)$/.test(n.nodeName)) done(); }
-    else if (inList(n.parentElement)) line += bare(n.nodeValue ?? '');
+  const cleaned = cleanPastedHtml(html, true);
+  for (const line of cleaned.replace(/<br>/gi, '\n').replace(/<[^>]+>/g, '').split(/\n/)) {
+    const item = bare(line);
+    if (item) items.add(item);
   }
-  done();
   return text.split(/\r?\n/).some((l) => l.includes('\t') && (items.has(bare(l)) || items.has(bare(l.slice(l.indexOf('\t'))))));
 }
-
-/** Whether an element is in an item of a list, a web page's or Word's. */
-const inList = (el: Element | null): boolean => !!el?.closest('li') || /mso-list\s*:\s*l\d/i.test(el?.closest('p')?.getAttribute('style') ?? '');
 
 /**
  * A table from what's on the clipboard: an HTML table if there is one, else tab-separated text; null for a

@@ -17,6 +17,7 @@ import { keyOf } from '../src/sheet/refs';
 import { Sheet, Workbook } from '../src/sheet/workbook';
 import type { CompoundCard } from '../src/sheet/compound';
 import { SheetCompounds } from '../src/ui/sheet-compound-ui';
+import { hidesLook } from '../src/io/xlsx-format';
 
 const u16 = (v: number) => [v & 0xff, (v >> 8) & 0xff];
 const u32 = (v: number) => [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >>> 24) & 0xff];
@@ -40,6 +41,12 @@ describe('An old Excel file with a damaged list of sheets', () => {
     const inside = BOF(0x10).length + NUMBER(0, 0, 1).length;
     const { book } = readXls(workbook((at) => [...BOF(5), ...BOUNDSHEET(at, 'Good'), ...BOUNDSHEET(at + inside, 'Bad'), ...EOF], [...first, ...EOF]));
     expect(book.sheets[0].cells.size).toBe(3);
+  });
+
+  describe('conditional format look sanitization', () => {
+    it('removes nested XML formatting tags completely', () => {
+      expect(hidesLook({ fileLook: { font: '<<b>b</b>>' } } as never)).toBe(true);
+    });
   });
 
   it('also when it calls a chart in the sheet a worksheet', () => {

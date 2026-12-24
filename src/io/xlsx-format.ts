@@ -214,7 +214,14 @@ export function withRuleNumbers(cf: CondFormat, fn: (v: number) => number): Cond
 /** Whether a look has something shown in Excel and not here (what it only turns off, or old settings for wide text, doesn't count). */
 export function hidesLook(look: CfLook | undefined): boolean {
   const { font, ...more } = look?.fileLook ?? {};
-  return Object.keys(more).length > 0 || (!!look?.fileFill && look.fileFill.fill === look.fill) || !!font?.replace(/<(?:condense|extend)\b[^>]*>|<\w+ val="(?:0|false|none)"\/>/g, '');
+  if (Object.keys(more).length > 0 || (!!look?.fileFill && look.fileFill.fill === look.fill)) return true;
+  if (!font) return false;
+  let bare = font;
+  for (let was = ''; was !== bare;) {
+    was = bare;
+    bare = bare.replace(/<(?:condense|extend)\b[^>]*>|<\w+ val="(?:0|false|none)"\/>/g, '');
+  }
+  return !!bare;
 }
 
 /** The highlight looks (dxfs) of a styles part. `colour` reads a colour element. */

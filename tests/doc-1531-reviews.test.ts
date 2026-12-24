@@ -56,6 +56,9 @@ describe('superscripts in the titles of imported references', () => {
     const mml = '<mml:math><mml:msup><mml:mn>10</mml:mn><mml:mrow><mml:mo>-</mml:mo><mml:mn>6</mml:mn></mml:mrow></mml:msup></mml:math> M <math><msubsup><mi>SO</mi><mn>4</mn><mrow><mn>2</mn><mo>-</mo></mrow></msubsup></math>';
     expect(plainTitle(mml)).toBe('10⁻⁶ M SO4²⁻');
   });
+  it('removes nested tags completely instead of exposing a tag after one pass', () => {
+    expect(fromCrossref({ type: 'journal-article', title: ['<<i>i>Example</i>>'] }).title).not.toContain('<');
+  });
 });
 
 describe('a number turned in a cell too short for it', () => {
