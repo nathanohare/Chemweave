@@ -218,6 +218,34 @@ describe('a wedge that starts at a label between two bonds', () => {
       expect(shown(told.doc), `${label} ${deg} ${second} ${display}`).toEqual([`${told.id} ${shown(one.doc)[0].split(' ')[1]}`]);
     });
   });
+  it('shows it wherever the label is in the drawing', () => {
+    for (const deg of turns) {
+      const make = (z?: number) => {
+        const { doc, id } = chain('CHMe', deg, false, 'wedge', z), copy = new Doc(), at = new Map<number, number>();
+        copy.edit('Draw', () => {
+          for (const a of [...doc.atoms.values()].reverse()) at.set(a.id, copy.addAtom(a.x + 70, a.y - 30, a.z, { label: a.label }).id);
+          for (const b of doc.bonds.values()) copy.addBond(at.get(b.a1)!, at.get(b.a2)!, b.order, b.display);
+        });
+        return { doc: copy, id: at.get(id)! };
+      };
+      const out = make(6), told = make();
+      expect(shown(out.doc)).toHaveLength(1);
+      expect(shown(told.doc), String(deg)).toEqual([`${told.id} ${shown(out.doc)[0].split(' ')[1]}`]);
+    }
+  });
+  it('shows none where the drawing does not say which side the group is on: two bonds in a line, or three', () => {
+    for (const deg of turns) for (const [label, order, three] of [['CHMe', 1, false], ['CMe', 2, false], ['CMe', 1, true]] as const) {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        // (drawn after another atom, so that the label is not where the structure is measured from)
+        const x = at(doc, deg, 34, 20, 7), a = at(doc, deg, 0, 0, 6, { label }), l = at(doc, deg, three ? -17 : -20, three ? 10 : 0, 6), r = at(doc, deg, three ? 17 : 20, three ? 10 : 0, 6);
+        doc.addBond(l, at(doc, deg, -34, 20, 8)); doc.addBond(r, x);
+        doc.addBond(a, l, 1, order === 1 ? 'wedge' : 'solid'); doc.addBond(a, r, order);
+        if (three) doc.addBond(a, at(doc, deg, 0, -20, 9));
+      });
+      expect(shown(doc), `${label} ${deg}`).toEqual([]);
+    }
+  });
   it('=CMe– has the E or Z its group drawn out has', () => {
     // the double bond at 90°, the other bond at 210° and the CH3 at 330°, and turned
     for (const deg of turns) for (const flip of [1, -1]) {
