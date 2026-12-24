@@ -117,7 +117,7 @@ function cellHtml(td: Element): string {
 /** Is a cell filled, by itself, its row, its section or its table, or on a dark fill of a column it is in (`cols`) or of what the table is in? */
 function filled(td: Element, cols: Element[]): boolean {
   for (let e: Element | null = td; e; e = e.tagName === 'TABLE' ? null : e.parentElement) {
-    if (e.hasAttribute('bgcolor') || styleDecl(e, 'background-color') || styleDecl(e, 'background')) return true;
+    if (e.hasAttribute('bgcolor') || styleDecl(e, 'background-color') || styleDecl(e, 'background') || /gradient\(/i.test(styleDecl(e, 'background-image') ?? '')) return true;
   }
   return cols.some((col) => (fillOf(col) ?? (col.parentElement?.tagName === 'COLGROUP' ? fillOf(col.parentElement) : null)) === 'dark');
 }

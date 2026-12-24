@@ -9,6 +9,7 @@ import { cappedLabels, chartXml, readChartXml, levelBlock, exLevels, seriesAcros
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
 import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, cacheCells, MAX_BOX_PADDING, PX_PER_PT, sameBoxData, sizedBox, noteShared, sharedLook, type ChartCache, type SharedChart, type SharedLook } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
+import { MAX_ROWS } from '../sheet/refs';
 import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
 
 export { CT_CHART, REL_CHART, CX_NS };
@@ -128,10 +129,10 @@ export function keptCopy(box: ChartBox, kept: boolean): ChartBox {
  * since (Edit Data: a formula, another sheet), kept while the data stays as it is now. Never a
  * workbook from the copy itself (it holds none: keptCopy).
  */
-export function withFileBook(chosen: ChartBox, kept: ChartBox, got: { box: ChartBox; xlsx?: string; xlsxPart?: string; moved?: boolean }): ChartBox {
+export function withFileBook(chosen: ChartBox, kept: ChartBox, got: { refs: string; xlsx?: string; xlsxPart?: string }): ChartBox {
   const { book: _own, ...rest } = chosen;
-  // (not when the references were moved to fit the cached values on one sheet: they no longer name the workbook's cells)
-  if (!got.xlsx || got.moved || JSON.stringify(chartRefs(got.box.chart)) !== JSON.stringify(chartRefs(kept.chart))) return rest;
+  // (by the references as the file has them, not as they were moved to fit the cached values on one sheet: those name the workbook's cells)
+  if (!got.xlsx || got.refs !== JSON.stringify(chartRefs(kept.chart))) return rest;
   return { ...rest, book: { xlsx: got.xlsx, key: kept.book?.key || boxBookKey(rest), ...(got.xlsxPart ? { part: got.xlsxPart } : {}) } };
 }
 
@@ -200,24 +201,25 @@ const SPARSE = 10, SHORT = 1000;
 const isSparse = (count: number, points: number): boolean => count > SHORT && points * SPARSE < count;
 /** Room for a cache's values, all empty (`sparse`: its length alone, so that a count a file only claims takes no room). */
 function emptyValues(count: number, sparse: boolean): string[] {
-  // budget: no more than MAX_POINTS, or than our own copy of the chart has (pointCount)
+  // budget: no more than MAX_POINTS, or than ten for each point there is (isSparse)
   if (!sparse) return Array(count).fill('');
   const out: string[] = [];
   out.length = count;
   return out;
 }
+/** The place after a cache's last point, of those before `most`. */
+const lastPlace = (places: number[], most: number): number => places.reduce((m, i) => (Number.isInteger(i) && i >= m && i < most ? i + 1 : m), 0);
 /**
  * The empty places a cache makes: those before the last point of a sparse one, which become rows of the chart's cells (none
  * past the cells of its reference, `ref`), and every one of another, which is kept with all its places.
  */
 const emptyIn = (places: number[], count: number, sparse: boolean, ref: string): number => {
   if (!sparse) return Math.max(0, count - places.length);
-  const most = Math.min(count, cacheCells(ref));
-  return Math.max(0, places.reduce((m, i) => (Number.isInteger(i) && i >= m && i < most ? i + 1 : m), 0) - places.length);
+  return Math.max(0, lastPlace(places, Math.min(count, cacheCells(ref))) - places.length);
 };
 
-/** The most points a cache keeps. */
-const MAX_POINTS = 100_000;
+/** The most points a cache keeps that are not in the file, only in the count it gives. */
+export const MAX_POINTS = 100_000;
 
 /** A chart part's elements of these names, in the file's order, found in one walk (a list from the document is slow to go through outside a browser). */
 function named<K extends string>(doc: Document, ns: string, names: readonly K[]): Record<K, Element[]> {
@@ -232,18 +234,51 @@ function named<K extends string>(doc: Document, ns: string, names: readonly K[])
   return out;
 }
 
-/** The numbers and labels a chart part cached beside each of its references (`most`: the most points of one, and of them all, where they are to be other than a file's usual). */
-export function cachesOf(doc: Document, cut?: { values: number }, file: { values: number; empty?: number } = { values: 0 }, most: { points: number; all: number } = { points: MAX_POINTS, all: CACHE_TOTAL }): ChartCache[] {
+/**
+ * The numbers and labels a chart part cached beside each of its references. Of one reference, all the points that are in the
+ * file; where the chart has more than CACHE_TOTAL of them, the longest ones are cut to one length, so that no series is left without.
+ * `most`: the most points of one, and of them all, where they are to be others than a file's usual.
+ */
+export function cachesOf(doc: Document, cut?: { values: number }, file: { values: number; empty?: number } = { values: 0 }, most?: { points: number; all: number }): ChartCache[] {
+  if (most) return cachesUpTo(doc, cut, file, most);
+  const lost = { values: 0 }, counted = { ...file }, state = { long: false, over: false, sizes: [] as number[] };
+  const all = cachesUpTo(doc, lost, counted, { all: CACHE_TOTAL }, state);
+  if (state.long && state.over) {
+    // (the length that uses all of the chart's room: the short ones whole, and the rest shared evenly by the others; MAX_POINTS where it is the file that has no more)
+    let left = CACHE_TOTAL, points = MAX_POINTS;
+    state.sizes.sort((a, b) => a - b).some((n, i, sizes) => {
+      const each = Math.floor(left / (sizes.length - i));
+      left -= n;
+      if (n > each) points = Math.max(points, each);
+      return n > each;
+    });
+    return cachesUpTo(doc, cut, file, { points, all: CACHE_TOTAL });
+  }
+  Object.assign(file, counted);
+  if (cut) cut.values += lost.values;
+  return all;
+}
+
+/** cachesOf, with at most `most.points` of each (all that are in the file without it); `state`: whether one had more than MAX_POINTS, whether one was left out for room, and how long each is. */
+function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { values: number; empty?: number }, most: { points?: number; all: number }, state?: { long: boolean; over: boolean; sizes: number[] }): ChartCache[] {
   const out: ChartCache[] = [];
+  const pointsOf = (places: number[], count: string | null | undefined): number => {
+    // (and the empty places after the last point, where most of those the file counts have one)
+    const said = Number(count), last = lastPlace(places, MAX_ROWS), whole = said > last && said <= MAX_ROWS && !isSparse(said, places.length) ? said : last;
+    const n = most.points ?? Math.max(MAX_POINTS, whole);
+    if (state && n > MAX_POINTS) state.long = true;
+    return n;
+  };
   // (at most a million cached values in all, counted before each cache's room is made: a damaged
   // file with many huge caches is cut short instead of using up memory)
   // (and at most FILE_TOTAL in all the charts of its file, counted in `file`)
   let budget = most.all;
   // (of those, only the points that are there: a long range with few values in it takes nothing from the file's other charts)
   const room = (n: number, points: number, gaps: number): boolean => {
-    if (n > budget) { budget = 0; if (cut) cut.values += n; return false; }
+    state?.sizes.push(n);
+    if (n > budget) { budget = 0; if (state) state.over = true; if (cut) cut.values += n; return false; }
     const empty = (file.empty ?? 0) + gaps;
-    if (file.values + points > FILE_TOTAL || empty > FILE_EMPTY) { if (cut) cut.values += points || 1; return false; }
+    if (file.values + points > FILE_TOTAL || empty > FILE_EMPTY) { if (state) state.over = true; if (cut) cut.values += points || 1; return false; }
     budget -= n;
     file.values += points;
     file.empty = empty;
@@ -259,7 +294,7 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
     kids(dim, 'lvl').slice(0, block?.levels ?? 1).forEach((lvl, li) => {
       if (!f) return;
       const pts = kids(lvl, 'pt');
-      const places = placesOf(pts), count = pointCount(lvl.getAttribute('ptCount'), places, cut, most.points), sparse = isSparse(count, pts.length);
+      const places = placesOf(pts), count = pointCount(lvl.getAttribute('ptCount'), places, cut, pointsOf(places, lvl.getAttribute('ptCount'))), sparse = isSparse(count, pts.length);
       const ref = block ? block.ref(li) : f;
       if (!room(count, pts.length, emptyIn(places, count, sparse, ref))) return;
       const values: string[] = emptyValues(count, sparse);
@@ -283,7 +318,7 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
       const cache = kids(el, tag === 'numRef' ? 'numCache' : 'strCache')[0];
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');
-      const places = placesOf(pts), count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), places, cut, most.points), sparse = isSparse(count, pts.length);
+      const places = placesOf(pts), said = kids(cache, 'ptCount')[0]?.getAttribute('val'), count = pointCount(said, places, cut, pointsOf(places, said)), sparse = isSparse(count, pts.length);
       if (!room(count, pts.length, emptyIn(places, count, sparse, f))) continue;
       const values: string[] = emptyValues(count, sparse);
       for (let k = 0; k < pts.length; k++) {
@@ -302,7 +337,7 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
     const cache = kids(el, 'multiLvlStrCache')[0];
     const lvls = kids(cache, 'lvl');
     const places = lvls.flatMap((l) => placesOf(kids(l, 'pt')));
-    const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), places, cut, most.points);
+    const said = kids(cache, 'ptCount')[0]?.getAttribute('val'), n = pointCount(said, places, cut, pointsOf(places, said));
     // (a reference with no cache covers every level its block has, as the Excel reader counts them)
     // (which way the block runs is told by the count the file gives, as the Excel reader tells it: none when it gives none)
     const given = Number(kids(cache, 'ptCount')[0]?.getAttribute('val') ?? 0) || 0;
@@ -323,6 +358,7 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
   return out;
 }
 
+/** The most points kept of a chart in all. */
 const CACHE_TOTAL = 1_000_000;
 /**
  * The most cached points kept of all the charts of a file together: more than any file saved here can hold, as one unzips
@@ -333,7 +369,7 @@ export const FILE_TOTAL = 20_000_000;
 export const FILE_EMPTY = 5_000_000;
 
 /** What readChart gives. */
-interface ReadChart { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; moved?: boolean; lost?: string[] }
+interface ReadChart { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; /** The chart's references as the file has them (chartRefs). */ refs: string; lost?: string[] }
 /** A chart read once for its file, and what it is in each theme it is shown in. */
 interface ThemedChart extends SharedChart { box: ChartBox; themed: Map<string, Chart> }
 /** A chart part as read for its file (in no theme yet), with its own color map. */
@@ -475,9 +511,9 @@ function readPart(pkg: PackageReader, path: string): PartRead | null {
   // on one sheet, as they no longer name the workbook's cells: coordinators #736; where some of its numbers were
   // too many to show, the workbook still has them all)
   const { xlsx, part, tooBig } = embeddedBook(pkg, path, doc);
-  const moved = JSON.stringify(chartRefs(box.chart)) !== JSON.stringify(chartRefs(got.chart));
+  const refs = JSON.stringify(chartRefs(got.chart)), moved = JSON.stringify(chartRefs(box.chart)) !== refs;
   if (xlsx && !moved) box = { ...box, book: { xlsx, key: boxBookKey(box), ...(part ? { part } : {}) } };
-  return { places: 0, pictures: [], themed: new Map(), box, own: chartColorMap(doc), got: { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), ...(moved ? { moved } : {}), ...(got.lost ? { lost: got.lost } : {}) } };
+  return { places: 0, pictures: [], themed: new Map(), box, own: chartColorMap(doc), got: { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), refs, ...(got.lost ? { lost: got.lost } : {}) } };
 }
 
 /**

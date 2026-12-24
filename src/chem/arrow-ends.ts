@@ -6,12 +6,14 @@
 // set of arrows leaves every atom with an octet is for Check Arrows, as an arrow drawn first may
 // need the next one to make room for it.
 
-import type { Doc } from '../model';
+import type { Atom, Doc } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import type { Vec } from '../geom';
+import { labelCharge } from '../label-charge';
 import { dist } from '../geom';
-import { electronsOf, OCTET } from './atom-electrons';
-import { groupNumber } from './elements';
+import { electronsOf, OCTET, valenceElectrons } from './atom-electrons';
+import { groupNumber, hasImplicitH, implicitHydrogens, isMetal, valenceOfBonds } from './elements';
+import { atomLabelGraph } from './labels';
 import { shellOf } from './lone-pairs';
 import { arrowRules, isLonePair, pairOwner, sameEnd, unpairedOn, type PushEnd } from './mechanism';
 
@@ -29,6 +31,23 @@ function sharedBond(doc: Doc, id: number): boolean {
   const b = doc.bonds.get(id);
   return !!b && !outsideValence(b) && b.display !== 'dative';
 }
+
+/** Whether a label with its plus typed in it (NH4+, MeNH3+, Na+) has no `k` electrons to give at any of its atoms; false where they can't be told. */
+export function typedPlusOnly(doc: Doc, id: number, k: 1 | 2): boolean {
+  const a = doc.atoms.get(id);
+  if (!a?.label || a.charge || a.group || labelCharge(a.label) <= 0) return false;
+  const ext = Math.round(doc.valenceSum(id)), g = atomLabelGraph(a, ext);
+  return !!g && g.atoms.every((x, i) => {
+    const v = valenceElectrons(x.z);
+    // (a cation of groups 1 and 2 has none left, nor has aluminum's; another metal's may)
+    if (x.dummy || v === null || isMetal(x.z)) return !x.dummy && (v === 1 || v === 2 || x.z === 13);
+    const bonds = valenceOfBonds(g.bonds.filter((b) => b.a === i || b.b === i).map((b) => b.order), x.z) + (i === 0 ? ext : 0);
+    return v - x.charge - bonds - (x.hCount ?? (hasImplicitH(x.z) ? implicitHydrogens(x.z, bonds, x.charge) : 0)) < k;
+  });
+}
+
+/** Whether an atom is a transition metal, whose d electrons a cation of it may still give. */
+const givesD = (a: Atom): boolean => { const g = groupNumber(a.z) ?? 0; return isMetalAtom(a) && g >= 3 && g <= 11; };
 
 /**
  * Where an arrow moving `k` electrons (2, or 1 for a fishhook) that is drawn from `e` starts, or
@@ -50,6 +69,8 @@ export function startAt(doc: Doc, e: PushEnd, k: 1 | 2): PushEnd | null {
     // (a minus whose atom has only bonds, that of BH4−, is no lone pair)
     if (symbol === 'CircleMinus' && arrowRules.fromMinus) {
       const x = o === null ? null : shellOf(doc, o), a = o === null ? undefined : doc.atoms.get(o);
+      // (nor of PF6 or SbF6, or a hydride written from its hydrogens, H4B)
+      if (a?.label && /^(?:H4(?:B|Al|Ga)|(?:P|As|Sb|Si)F6)$/.test(a.label.trim())) return null;
       if (!x || x.nb >= k) return e;
       // (nor that of a label's own boron or aluminum, BH4 or BF4; the minus of a CO2 or SO3 is an oxygen's)
       if (a?.label && groupNumber(a.z) === 13) return null;
@@ -60,9 +81,9 @@ export function startAt(doc: Doc, e: PushEnd, k: 1 | 2): PushEnd | null {
   // (gone: undone while the arrow was being drawn)
   if (!a) return null;
   if (x) return x.nb - (k === 2 ? unpairedOn(doc, e.id) : 0) >= k ? e : null;
-  // (its electrons can't be told: a label or metal is taken to have some, but not with a plus charge, unless it is a
-  // transition metal, whose d electrons it may give)
-  return a.charge > 0 && !(isMetalAtom(a) && (groupNumber(a.z) ?? 0) >= 3 && (groupNumber(a.z) ?? 0) <= 11) ? null : e;
+  // (its electrons can't be told: a label or metal is taken to have some, but not with a plus charge, its own or typed (NH4+), unless
+  // it is a transition metal, whose d electrons it may give, or the plus is on another atom of the label, choline's N)
+  return (a.charge > 0 && !givesD(a)) || typedPlusOnly(doc, e.id, k) ? null : e;
 }
 
 /** Can an atom take part in a new bond: it has room in its shell, or a bond that can give way? */
@@ -71,6 +92,8 @@ function takesBond(doc: Doc, id: number): boolean {
   if (!a || !x) return !!a;
   const shell = x.nb + 2 * (x.bonds + x.h) + x.dative;
   if (shell < (a.z <= 2 ? 2 : 8)) return true;
+  // (helium, neon and argon make no bond with a full shell; krypton and xenon do)
+  if (a.z === 2 || a.z === 10 || a.z === 18) return false;
   if (!OCTET.has(a.z) && a.z !== 1 && a.z !== 17 && a.z !== 35 && a.z !== 53) return true;
   // (a full shell: only by losing a bond, which a lone anion such as Cl⁻ has none of, and an O⁻ would not)
   // (its hydrogens count, though none is drawn: water, H₃O⁺, HBr)
