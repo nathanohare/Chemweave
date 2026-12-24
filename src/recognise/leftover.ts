@@ -110,8 +110,10 @@ export function leftover(p: Pixels, read: StructureInk[], whole: Box[] = []): Pi
   const W = p.width, H = p.height, n = W * H;
   const seen = new Int32Array(n).fill(-1);
   let marks: Mark[] = [];
-  // (a gray card darker than the palest ink is a panel too, told by its solid squares: no bond is as thick as those)
-  const gray = grayLevels(p), tones = paperTones(gray, W, H, Math.max(12, read.reduce((most, r) => Math.max(most, r.bondPx), 0)));
+  // (a gray card darker than the palest ink is a panel too, told by its solid squares: wider than any bond is thick, a bold one too, and
+  // much smaller than a ring, so that a card with little room round its structure still has some)
+  const side = read.reduce((most, r) => Math.max(most, 0.25 * r.bondPx, 3 * (r.lineWidthPx ?? 0)), 12);
+  const gray = grayLevels(p), tones = paperTones(gray, W, H, side);
   const inked = (k: number) => dark(p, k) > INK && !tones[gray[k]];
   /** The pixels joined to `s` that are marks by `is` and not yet in one. */
   const markAt = (s: number, is: (k: number) => boolean, free: number, id: number): Mark => {

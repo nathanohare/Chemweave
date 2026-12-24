@@ -43,6 +43,19 @@ describe('Excel: a damaged part beside the cells', () => {
     expect(got.book.sheets[0].value(0, 0)).toBe(7);
     expect(got.warnings).toContain(LEFT_OUT);
   });
+  it('so do damaged relationships of the query a table is filled by, and the table stays', async () => {
+    const got = await book([['a', 'table', '../tables/table1.xml']], {
+      'xl/_rels/workbook.xml.rels': rels([['s1', 'worksheet', 'worksheets/sheet1.xml'], ['c1', 'connections', 'connections.xml']]),
+      'xl/connections.xml': `<connections xmlns="${M}"><connection id="1" name="Q" type="5"/></connections>`,
+      'xl/tables/table1.xml': `<table xmlns="${M}" id="1" name="T" displayName="T" ref="A1:A2" tableType="queryTable"><tableColumns count="1"><tableColumn id="1" name="7" queryTableFieldId="1"/></tableColumns></table>`,
+      'xl/tables/_rels/table1.xml.rels': rels([['q1', 'queryTable', '../queryTables/queryTable1.xml']]),
+      'xl/queryTables/queryTable1.xml': `<queryTable xmlns="${M}" name="Q" connectionId="1"/>`,
+      'xl/queryTables/_rels/queryTable1.xml.rels': HURT,
+    });
+    expect(got.book.sheets[0].value(0, 0)).toBe(7);
+    expect(got.book.sheets[0].tables).toHaveLength(1);
+    expect(got.warnings.join(' ')).toMatch(/quer|damaged/i);
+  });
   it('a workbook whose hidden sheet of drop-down items is damaged is still refused, so a save does not lose them', async () => {
     const b = new Workbook(['One']), pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
     const items = Array.from({ length: 80 }, (_, i) => `solvent number ${i}`);
@@ -123,6 +136,17 @@ describe('structures on gray', () => {
     const rest = leftover(p, [{ atoms: left, bonds: left.map((_, i) => ({ a: i, b: (i + 1) % 6, order: 1, display: 'plain' })), labelled: left.map(() => false), bondPx: 50 }])!;
     left.forEach((a, i) => { const b = left[(i + 1) % 6]; expect(Math.abs(level(rest, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2) - 192)).toBeLessThan(3); });
     expect(level(rest, 280, 20)).toBe(255);
+  });
+  it.each([40, 55, 60, 90])('a card that fits closely round a structure with bonds of %i pixels stays, and the structure goes', (L) => {
+    const w = Math.round(2.4 * L), h = Math.round(2.6 * L);
+    for (const off of [0, 7, 19, 31]) {
+      const p = page(w + 60 + off, h + 60 + off), pts = corners(20 + off + w / 2, 20 + off + h / 2, L);
+      panel(p, 20 + off, 20 + off, 20 + off + w, 20 + off + h, 192);
+      ring(p, pts);
+      const rest = leftover(p, [{ atoms: pts, bonds: pts.map((_, i) => ({ a: i, b: (i + 1) % 6, order: 1, display: 'plain' })), labelled: pts.map(() => false), bondPx: L, lineWidthPx: 2 }])!;
+      pts.forEach((a, i) => { const b = pts[(i + 1) % 6]; expect(Math.abs(level(rest, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2) - 192)).toBeLessThan(3); });
+      expect(level(rest, 24 + off, 24 + off)).toBe(192);
+    }
   });
   it('a structure drawn in gray is ink, not a card', () => {
     const p = page(440, 260);

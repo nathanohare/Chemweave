@@ -238,21 +238,23 @@ export function paperTones(gray: Uint8Array, w: number, h: number, side: number)
   const tones = new Uint8Array(256);
   const k = Math.max(8, Math.round(side) || 8);
   const many = new Uint32Array(256);
-  // bounded: k is at least 8, and w and h are a picture's size
-  for (let y = 0; y + k <= h; y += k) {
-    // bounded: k is at least 8
-    for (let x = 0; x + k <= w; x += k) {
+  // (squares half over each other, so that a fill not much wider than one holds one wherever it lies; each counts for its own quarter)
+  const step = k >> 1;
+  // bounded: step is at least 4, and w and h are a picture's size
+  for (let y = 0; y + k <= h; y += step) {
+    // bounded: step is at least 4
+    for (let x = 0; x + k <= w; x += step) {
       let sum = 0;
       for (let j = y; j < y + k; j++) for (let i = x; i < x + k; i++) sum += gray[j * w + i];
       const g = Math.round(sum / (k * k));
       if (g < DARKEST_PAPER || g > 253) continue;
       let flat = true;
       for (let j = y; flat && j < y + k; j++) for (let i = x; i < x + k; i++) if (Math.abs(gray[j * w + i] - g) > FILL_NOISE) { flat = false; break; }
-      if (flat) many[g] += k * k;
+      if (flat) many[g] += step * step;
     }
   }
   // (a tone and the levels one off it are the same fill, rounded)
-  const least = Math.max(k * k, 0.02 * w * h);
+  const least = Math.max(step * step, 0.02 * w * h);
   for (let g = DARKEST_PAPER; g < 254; g++) {
     if (!many[g] || many[g - 1] + many[g] + many[g + 1] < least) continue;
     for (let d = -FILL_NOISE - 1; d <= FILL_NOISE + 1; d++) tones[Math.min(255, g + d)] = 1;
