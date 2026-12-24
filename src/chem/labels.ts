@@ -4124,6 +4124,12 @@ function acylOver(g: MiniGraph, charge: number): OverValent[] {
 
 function readLabel(label: string, ext: number, charge: number, mass = 0): LabelRead {
   const r: LabelRead = { g: null, over: [] };
+  // (Pr³⁺, Ac³⁺ or Np⁴⁺ alone is the metal's ion, not a propyl, acetyl or neopentyl: none of those has two charges or more)
+  const cation = ext === 0 && !charge && !mass ? /^([A-Z][a-z])([²³⁴])⁺$/.exec(label.trim()) : null;
+  if (cation && NICKNAMES[cation[1]] && isMetal(elementNumber(cation[1]) ?? 0)) {
+    r.g = { atoms: [{ z: elementNumber(cation[1])!, charge: '²³⁴'.indexOf(cation[2]) + 2, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
+    return r;
+  }
   if (!NICKNAMES[label]) label = metalFormula(label);
   // (a complex in brackets, (FeOHSO4), or [Cu(NH3)4] with its 2+ beside it, by what is in them)
   const inner = NICKNAMES[label] ? null : bracketedComplex(label);
@@ -4494,6 +4500,8 @@ export const unreadIon = (label: string, ext: number, charge: number): boolean =
   if (count && elementNumber(count[1]) !== undefined && (!count[2] || isMetal(elementNumber(count[1])!)) && chargeDigitAt(label.trim()) === undefined) return true;
   const m = ext === 0 ? /^((?:F|Cl|Br|I)2)([-−+]?)$/.exec(label.trim()) : null;
   if (m) return !NICKNAMES[m[1]] && (!!charge || !!m[2]);
+  // (Cl²⁻ and H²⁺, charges no halide or hydrogen has: a Cl₂⁻ with its 2 raised, as likely)
+  if (ext === 0 && /^(?:(?:F|Cl|Br|I)[²³⁴-⁹]⁻|[HDT][²³⁴-⁹]⁺)$/.test(label.trim())) return true;
   // (the signs typed at its end, of one kind, or the digit and sign after a count, SO42−)
   const text = label.trim(), typed = charge ? null : typedCharge(text), body = typed?.body ?? text, q = typed?.charge ?? charge;
   if (ext !== 0) return !!typed?.digit && overOxidized(body, ext, q);
