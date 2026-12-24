@@ -61,6 +61,7 @@ describe('an adduct in one label, saved', () => {
       doc.edit('Draw', () => { const m = doc.addAtom(0, 0, 6, { label: metal }).id; donors.forEach((label, k) => doc.addBond(doc.addAtom(k ? 20 : -20, 0, 6, { label }).id, m, 1, display)); });
       return doc;
     };
+    // no source needed: the labels typed above, which come back as they were typed
     for (const display of ['solid', 'dative'] as const) {
       expect(reopened(pair('AlCl3', ['THF'], display)), display).toEqual({ atoms: ['AlCl3', 'THF'], dative: 1 });
       expect(reopened(pair('SnCl4', ['THF', 'THF'], display)), display).toEqual({ atoms: ['SnCl4', 'THF', 'THF'], dative: 2 });
