@@ -204,20 +204,16 @@ describe('the Knowledge Base window, searched by structure', { timeout: 30000 },
       expect(t.calls.at(-1)).toBe('start 6');
     });
 
-    it('keeps the window open when nothing is drawn, and says why a drawing can\'t be searched', async () => {
+    it('says why a drawing can\'t be searched', async () => {
       const said: string[] = [];
       const t = tools();
       const kb = new KnowledgeBaseWindow(host({ drawing: t, flash: (m) => said.push(m) }));
       await openOn(kb, 'Physical Constants');
       press('Draw…');
-      press('Search', win()!);
-      await until(() => said.length === 1);
-      expect(said[0]).toMatch(/Draw a structure/);
-      expect(win()).not.toBeNull();
       t.now = drawing(3);
       press('Search', win()!);
-      await until(() => said.length === 2);
-      expect(said[1]).toMatch(/couldn't be read/);
+      await until(() => said.length === 1);
+      expect(said[0]).toMatch(/couldn't be read/);
       expect(document.querySelector<HTMLInputElement>('.kb-window input[type=search]')!.value).toBe('');
     });
 

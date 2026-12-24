@@ -135,6 +135,9 @@ function digitsEnd(body: string, at: number): number {
 }
 const num = (s: string): number => Number(s.replace('−', '-'));
 const DASH = String.raw`\s*[-‒–—−]\s*`;
+/** A shift or a range of them in a 1H list, with [3] its bracket, and in a 13C list (made once: a long report has thousands of lists). */
+const PROTON_PEAK = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?(?:\\s*(\\()|\\s{0,3}(?:ppm\\s{0,3})?(?=[,;](?!\\s{0,3}(?:[a-z]{1,4}|\\d{1,2}\\s?H)\\b)|\\.?\\s{0,8}$))`, 'g');
+const CARBON_PEAK = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?(?:\\s*(\\())?`, 'g');
 // A shift starts outside a label or other number.
 const NON_SHIFT_PREFIX = /[\p{L}\p{N}_]/u;
 
@@ -363,7 +366,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   if (nuc === '1H') {
     // (a multiplet's range may have no details, "7.26–7.20, 2.10 (s, 3H)"; a shift alone needs its bracket, and so does a range in what follows the list)
     let peaksEnd = 0;
-    const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?(?:\\s*(\\()|\\s{0,3}(?:ppm\\s{0,3})?(?=[,;](?!\\s{0,3}(?:[a-z]{1,4}|\\d{1,2}\\s?H)\\b)|\\.?\\s{0,8}$))`, 'g');
+    const re = PROTON_PEAK;
+    re.lastIndex = 0;
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
       if (tooLong(body, m)) { const end = digitsEnd(body, m.index); leftOut.push(leftOutAt(body, m.index, end)); re.lastIndex = end; continue; }
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
@@ -380,7 +384,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       out.peaks.push(p);
     }
   } else {
-    const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?(?:\\s*(\\())?`, 'g');
+    const re = CARBON_PEAK;
+    re.lastIndex = 0;
     // (a whole number is a shift in the run of numbers that starts the list straight after an early header or a δ, "(101
     // MHz, CDCl3) 170, 128, 21", "C=O 170, CH 128.4", "δ 171 C, 60 CH2, 21 CH3", as the SI Project reads it (listStartsAt;
     // after a δ: outside review of PR #1282); elsewhere bare whole numbers are no shifts: years, counts)

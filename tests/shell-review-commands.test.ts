@@ -213,6 +213,7 @@ describe('an SI project reopened after a crash', () => {
       isTauri: () => true, packed: { recoveryAction: () => 'offer' }, ws: { tabs: [] }, siFileStates: new Map([[project, st]]), baseName: (p: string) => p, samePath: () => false, askChoice: async () => 'open',
       siFiles: async () => ({ leftOver: async () => [{ working: '/w/1', root: '/w/1/Example SI' }], source: async () => ({ file: '/w/Example.chemsi', title: 'Example', stamp: { modified: 1, size: 1 } }) }),
       openSiWorking: async () => project,
+      reopenSiShared: async () => null,
     })();
     expect(st.autoPaused).toBe(true);
   });

@@ -524,6 +524,13 @@ export function decisionOn(s: State, c: Conflict, choice: 'accept' | 'reject', n
   return { conflict: c.id, choice, ...(note ? { note } : {}), was, ...w.draft };
 }
 
+/** Whether something was made of a version since, other than what was itself taken back again. */
+function isMadeOf(s: State, key: string, v: Ver): boolean {
+  const since = s.versions(key).filter((x) => x.ord > v.ord).sort((a, b) => b.ord - a.ord), back = new Set<Ver>();
+  for (const x of since) { if (back.has(x)) continue; if (!x.undo || x.undo.ord <= v.ord) return true; back.add(x.undo); }
+  return false;
+}
+
 /**
  * Taking back what one save (or decision) did, or only some of it (`which`): each thing is again
  * what it was before, unless something was made of it since. Those stay, and are in `stuck`.
@@ -577,7 +584,7 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     const { reg, key } = v;
     if (v.undo) {
       // (taking back what was taken back: when nothing was made of it since)
-      if (s.versions(key).some((x) => x.ord > v.ord)) stuck.add(key); else w.changes.set(key, { key, after: null, over: [], undo: e.id });
+      if (isMadeOf(s, key, v)) stuck.add(key); else w.changes.set(key, { key, after: null, over: [], undo: e.id });
       continue;
     }
     const isIn = reg.type === 'in' || (reg.type === 'pos' && !reg.file);

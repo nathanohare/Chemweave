@@ -6662,6 +6662,42 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .si-dash-color { display: grid; grid-template-columns: 26px 230px 44px auto; align-items: center; gap: 8px; }
 .si-dash-swatch { display: inline-flex; justify-content: center; align-items: center; height: 20px; border: 1px solid var(--line); }
 .si-dash-colors .si-link { align-self: flex-start; margin: 4px 0 0; padding: 0; }
+/* Review of a shared project: the Reviewing Pane at the right, the marks on the page, the counts in the tree. */
+#si-pane.si-reviewing { padding-right: min(var(--si-review-w, 320px), 40%); }
+.si-review { position: absolute; top: 0; right: 0; bottom: 0; width: min(var(--si-review-w, 320px), 40%); z-index: 4; display: flex; flex-direction: column; min-width: 0; background: var(--panel); border-left: 1px solid var(--line); font-size: var(--fs-sm); }
+.si-review[hidden] { display: none; }
+.si-review-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 10px; }
+.si-review-title { font-weight: 600; }
+.si-review-tabs { display: flex; border-bottom: 1px solid var(--line); }
+.si-review-tabs > button { flex: 1; padding: 4px 2px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: var(--fs-sm); cursor: pointer; }
+.si-review-tabs > button:hover { color: var(--text); }
+.si-review-tabs > button[aria-selected='true'] { color: var(--text); border-bottom-color: var(--si-ink); }
+.si-review-list { flex: 1; min-height: 0; overflow: auto; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+.si-review-none { margin: 4px; }
+.si-review-card { flex: none; padding: 5px 8px 6px; border: 1px solid var(--line); border-left: 3px solid var(--who, var(--line)); border-radius: var(--r-control); overflow-wrap: anywhere; }
+.si-review-card.on, .si-review-mark.on { background: color-mix(in srgb, var(--text) 6%, var(--panel)); }
+.si-review-by { display: flex; justify-content: space-between; gap: 8px; }
+.si-review-who { color: var(--who, var(--text)); font-weight: 600; }
+.si-review-at { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.si-review-at:hover { text-decoration: underline; }
+.si-review-v { margin-top: 2px; }
+.si-review-note { margin-top: 3px; color: var(--muted); }
+.si-review-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.si-review-why { flex: 1 1 100%; box-sizing: border-box; resize: vertical; font: inherit; }
+.si-review-pic { display: block; max-width: 200px; background: #fff; border-radius: var(--r-control); }
+.si-review-pic svg { display: block; width: 100%; height: auto; max-height: 130px; }
+:is(.si-review, .si-review-mark) del { color: var(--muted); }
+:is(.si-review, .si-review-mark) ins { text-decoration: underline; }
+.si-field.si-review-c, .si-cpd-head.si-review-c { box-shadow: -3px 0 0 var(--danger); }
+.si-field.si-review-u:not(.si-review-c), .si-cpd-head.si-review-u:not(.si-review-c) { box-shadow: -3px 0 0 var(--muted); }
+.si-review-mark { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 2px 6px; border-left: 2px solid var(--who, var(--line)); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.si-cpd-head > .si-review-mark { grid-column: 1 / -1; }
+.si-review-mark > .si-review-what { flex: 1 1 160px; min-width: 0; }
+.si-review-mark > .si-review-acts { margin-top: 0; }
+.si-review-strip { display: flex; flex-direction: column; gap: 4px; }
+.si-news { flex: none; min-width: 14px; padding: 0 4px; box-sizing: border-box; border-radius: 7px; background: var(--muted); color: var(--panel); font-size: var(--fs-xs); line-height: 14px; text-align: center; }
+.si-news.conflict { background: var(--danger); }
+.si-row > .si-news:first-of-type { margin-left: auto; }
 .si-field.si-flash { outline: 2px solid var(--accent); outline-offset: 1px; animation: si-flash-fade var(--m-hi) var(--ease-hi) forwards; }
 @keyframes si-flash-fade { to { outline-color: transparent; } }
 
@@ -6815,14 +6851,58 @@ dialog.tabs-dialog { width: min(94vw, 560px); }
   .tabs-body { grid-template-columns: minmax(0, 1fr); }
 }
 /* G5-10: Chemistry ▸ R-Group Table's compounds, one row each */
-.rg-grid-wrap { margin-top: 8px; }
-.rg-grid-title { margin: 6px 0 4px; font-size: var(--fs-md); }
-.rg-grid-scroll { max-height: 40vh; overflow: auto; }
-.rg-grid { border-collapse: collapse; }
-.rg-grid th { font-weight: 600; font-size: var(--fs-sm); color: var(--muted); text-align: left; padding: 0 4px 2px; }
-.rg-grid td { padding: 1px 2px; }
-.rg-grid td > input[type='text'] { width: 6.5em; box-sizing: border-box; }
-.rg-grid td:first-child > input[type='text'] { width: 4em; }
+.rg-body { min-width: min(420px, 80vw); }
+.rg-grid-title { margin: 2px 0 4px; font-size: var(--fs-md); }
+/* the table as it stands on the canvas: its own font on white paper, ACS rules, whatever the theme */
+.rg-grid-scroll { max-height: 60vh; overflow: auto; padding: 14px 4px 4px 0; border: 1px solid var(--line); border-radius: var(--r-control); background: #ffffff; color: #000000; --muted: #5b6570; --accent: #0b7285; --accent-soft: #e3eef1; }
+.rg-grid { border-collapse: separate; border-spacing: 0; margin: 0 auto; font-family: var(--rg-font, Arial, sans-serif); font-size: var(--rg-size, 15px); line-height: 1.2; }
+.rg-grid :is(th, td) { position: relative; padding: 0.25em 0.4em; font-weight: 400; text-align: center; vertical-align: top; }
+.rg-grid :is(th, td):not(.rg-side) { min-width: 2.6em; }
+.rg-grid .rg-no { text-align: left; }
+.rg-grid thead th:not(.rg-side) { border-top: 1px solid #000000; border-bottom: 1px solid #000000; }
+.rg-grid tfoot td:not(.rg-side) { padding: 0; border-top: 1px solid #000000; }
+.rg-grid sub, .rg-grid sup { font-size: 0.72em; line-height: 0; }
+.rg-grid sub { vertical-align: -0.25em; }
+.rg-grid sup { vertical-align: 0.4em; }
+.rg-grid :is(.rg-val, .rg-own, .rg-no):hover { background: var(--accent-soft); }
+.rg-text { position: relative; display: inline-block; vertical-align: top; min-width: 1.8em; max-width: 24em; min-height: 1.2em; }
+.rg-show { display: block; white-space: pre; overflow: hidden; }
+form .rg-grid .rg-text > input[type='text'] { position: absolute; inset: 0 -0.3em; width: calc(100% + 0.6em); box-sizing: border-box; margin: 0; padding: 0 0.2em; border: 0; border-radius: 0; background: none; box-shadow: none; font: inherit; text-align: inherit; color: transparent; caret-color: #000000; }
+form .rg-grid .rg-text > input[type='text']::placeholder { color: transparent; }
+form .rg-grid .rg-text > input[type='text']:focus { background: #ffffff; color: #000000; outline: 2px solid var(--accent); outline-offset: 1px; }
+form .rg-grid .rg-text > input[type='text']:focus::placeholder { color: #6b7280; }
+form .rg-grid .rg-no input { font-weight: 700; }
+.rg-hint .rg-show, .rg-blank .rg-no .rg-show { color: #6b7280; }
+.rg-pick { padding-right: 0.8em; }
+.rg-pick::after { content: ''; position: absolute; right: 0; top: 50%; width: 5px; height: 5px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+.rg-pick > select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.rg-pick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rg-note { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-sm); }
+.rg-note:empty { display: none; }
+.rg-calc.rg-stale { opacity: 0.45; }
+.rg-grid button { border-color: transparent; background: none; color: var(--muted); }
+.rg-grid button:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
+.rg-side { width: 20px; min-width: 20px; }
+.rg-grid .rg-grip { display: inline-flex; align-items: center; justify-content: center; padding: 2px 4px; cursor: grab; touch-action: none; opacity: 0.7; }
+.rg-grid :is(tr:hover, th:hover) > :is(.rg-side, .rg-extra) > .rg-grip-row, .rg-grid .rg-extra:hover > .rg-grip-col, .rg-grid .rg-grip:is(:hover, :focus-visible) { opacity: 1; }
+.rg-grid .rg-grip-col { position: absolute; left: 50%; top: -13px; padding: 2px 6px; transform: translateX(-50%); }
+.rg-grid .rg-add { padding: 0 6px; font-size: var(--fs-md); line-height: 20px; }
+.rg-grid .rg-add-row { display: block; width: 100%; margin-top: 2px; }
+.rg-grid .rg-over { position: absolute; right: 0; top: 50%; z-index: 1; display: inline-flex; padding: 2px; transform: translateY(-50%); background: #ffffff; opacity: 0; }
+.rg-grid .rg-empty > .rg-draw { opacity: 0.7; }
+.rg-grid td:is(:hover, :focus-within) > .rg-over, html.touch-ui .rg-grid .rg-over { opacity: 1; }
+.rg-grid .rg-val { padding-right: 27px; padding-left: 27px; }
+.rg-grid .rg-pic { display: inline-flex; padding: 0; color: #000000; font: inherit; }
+.rg-pic canvas, .rg-preview canvas { display: block; }
+.col-drop-before { box-shadow: inset 2px 0 0 var(--accent); }
+.col-drop-after { box-shadow: inset -2px 0 0 var(--accent); }
+/* Draw R1: the drawing area is placed over the window's box, so the window dims the page itself (it can't be modal) */
+dialog.group-draw { position: fixed; inset: var(--dlg-top, 0px) 0 0; z-index: 59; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: rgb(0 0 0 / 0.3); }
+dialog.group-draw > .kb-draw { top: max(96px, var(--dlg-top, 0px)); }
+.group-draw .kb-draw-foot { align-items: center; }
+.group-draw-text .info-icon { margin-left: 4px; vertical-align: -1px; }
+.group-draw-text { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; font-size: var(--fs-sm); }
+.group-draw-text input { width: 10em; font: inherit; padding: 2px 5px; }
 /* G5-34: the SI tab's status bar ends with the zoom every mode has (it zooms the Live Preview) */
 #si-statusbar[hidden], body:not(.si-mode) #si-statusbar { display: none; }
 #si-statusbar.si-zoom-off { opacity: 0.5; }
