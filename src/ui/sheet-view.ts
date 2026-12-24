@@ -235,8 +235,15 @@ type Floating = { at: Chart['at']; w: number; h: number };
 const HANDLE = 7;
 /** How many texts' line counts are kept (linesOf). */
 const MAX_LINE_COUNTS = 100_000;
-/** The most cells of one array whose text is measured whole; a larger array's text is measured letter by letter (SheetView.letterWidths). */
+/** The most cells of one array, or of a sheet's shorter columns together (longColumns), whose text is measured whole; the others' is measured letter by letter (SheetView.letterWidths). */
 const MEASURED_WHOLE = 20_000;
+/** The columns of a sheet with more cells than are measured whole, past its shortest ones, which are: a short column beside a very long one is measured exactly. */
+function longColumns(s: Sheet): Set<number> {
+  const counts = new Map<number, number>();
+  for (const k of s.cells.keys()) { const c = colOf(k); counts.set(c, (counts.get(c) ?? 0) + 1); }
+  let sum = 0;
+  return new Set([...counts].sort((a, b) => a[1] - b[1]).filter(([, n]) => (sum += n) > MEASURED_WHOLE).map(([c]) => c));
+}
 /** How often a font has arrived: texts measured before it did are measured again. */
 let fontsArrived = 0;
 globalThis.document?.fonts?.addEventListener?.('loadingdone', () => { fontsArrived++; });
@@ -633,15 +640,17 @@ export class SheetView {
   /** The height a value needs in a cell `width` wide with Wrap Text on or turned text: `linesIn` counts the lines a text takes, and `widthOf` may be told the width its answer is compared with. */
   private textHeight(v: Value, style: CellStyle, width: number, widthOf: (t: string, room?: number) => number, linesIn: (t: string, w: number) => number): number {
     const shown = formatValue(v, style.numFmt), lh = this.lineHeight(style);
-    if (style.wrap) {
+    // (turned text is drawn on one line, with Wrap Text on too)
+    if (style.wrap && !style.rotate) {
       const w = width - 2 * textPad(style, style.align ?? shown.align);
       // (a number is never broken inside: it is rounded or #### as it is drawn)
       return linesIn(typeof v === 'number' ? numberWrapping(v, shown.text, style.numFmt, w, (t) => widthOf(t, w)) : shown.text, w) * lh + 6;
     }
     // turned text: as tall as it reaches
-    if (style.rotate === 255) return [...shown.text].length * lh + 6;
+    const text = shown.text.replace(/\n/g, ' ');
+    if (style.rotate === 255) return [...text].length * lh + 6;
     const a = ((style.rotate ?? 0) * Math.PI) / 180;
-    return Math.abs(widthOf(shown.text) * Math.sin(a)) + Math.abs(lh * Math.cos(a)) + 6;
+    return Math.abs(widthOf(text) * Math.sin(a)) + Math.abs(lh * Math.cos(a)) + 6;
   }
 
   /**
@@ -712,7 +721,7 @@ export class SheetView {
     };
     const lookOf = (style: CellStyle): FitLook => {
       const font = this.font(style, 1);
-      return { tall: isTall(style), oneLine: this.lineHeight(style) + 6, number: !!style.wrap && oneLineNumber(style.numFmt), font, ...fontOf(font) };
+      return { tall: isTall(style), oneLine: this.lineHeight(style) + 6, number: !!style.wrap && !style.rotate && oneLineNumber(style.numFmt), font, ...fontOf(font) };
     };
     const known = new Map<CellStyle, FitLook>();
     return (style) => {
@@ -744,7 +753,7 @@ export class SheetView {
   /** The heights the filled-in cells `cells` need, in the columns `of` takes. */
   private typedHeights(s: Sheet, cells: Iterable<[number, Measured]>, lookOf: (style: CellStyle) => FitLook, of: (col: number) => boolean, add: (row: number, h: number) => void): void {
     const was = this.typedFits.get(s), kept = new Map<number, ColumnFit>(), seen = new Map<number, number>();
-    const large = s.cells.size > MEASURED_WHOLE;
+    const large = s.cells.size > MEASURED_WHOLE ? longColumns(s) : null;
     for (const [k, c] of cells) {
       const row = rowOf(k), col = colOf(k);
       if (!of(col)) continue;
@@ -754,8 +763,8 @@ export class SheetView {
       if (s.mergeAt(row, col)) continue;
       let fit = kept.get(col);
       if (!fit) {
-        const width = s.colWidths.get(col) ?? DEFAULT_COL_W, before = was?.get(col);
-        kept.set(col, fit = before?.width === width && before.large === large ? before : { width, large, marks: new Map(), cells: new Map() });
+        const width = s.colWidths.get(col) ?? DEFAULT_COL_W, before = was?.get(col), long = !!large?.has(col);
+        kept.set(col, fit = before?.width === width && before.large === long ? before : { width, large: long, marks: new Map(), cells: new Map() });
       }
       seen.set(col, (seen.get(col) ?? 0) + 1);
       add(row, this.fitted(fit, row, s.value(row, col), style, lookOf(style)));
