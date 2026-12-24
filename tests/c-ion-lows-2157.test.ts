@@ -35,7 +35,7 @@ function label(text: string, charge = 0): { doc: Doc; id: number } {
 /** The structure of a label typed alone, saved to a ChemDraw XML file and opened again, and its warnings. */
 function reopened(text: string) {
   const doc = readCdxml(writeCdxml(label(text).doc)).doc;
-  return { smiles: engine(doc), warnings: [...doc.atoms.values()].flatMap((a) => atomWarnings(doc, a.id)) };
+  return { smiles: engine(doc), warnings: [...doc.atoms.values()].flatMap((a) => atomWarnings(doc, a)) };
 }
 
 describe('an ion typed with a raised sign first or doubled, opened again from a ChemDraw XML file', () => {
