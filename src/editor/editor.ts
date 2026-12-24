@@ -453,14 +453,15 @@ function isAtomText(text: string): boolean {
   return (elementNumber(text) ?? 0) > 0 || labelGraph(text, 1) !== null;
 }
 
-const SMALL = '₀₁₂₃₄₅₆₇₈₉₊₋⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻', SMALL_FOR = '0123456789+-0123456789+-';
-/** A label pasted with small Unicode digits and signs (BH₄⁻), as it is typed (BH4-), where it reads as a formula so; any other as it is. */
+const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
+/**
+ * A label pasted with small Unicode digits and signs (BH₄⁻, SO₄²⁻), as it is typed (BH4-, SO42-), where it reads as a formula so; any
+ * other as it is, and one with raised digits anywhere but in its charge (C²H₃, O¹³CH₃, PR¹₂, R¹), which are no counts.
+ */
 function plainFormula(text: string): string {
-  if (!/[₀-₉₊₋⁰¹²³⁴-⁹⁺⁻]/.test(text)) return text;
-  // (R¹ stays raised as pasted, whatever the setting for R1 is, and the mass number of ¹³CH₃ is read as it stands)
-  const mass = /^[⁰¹²³⁴-⁹]+/.exec(text.trim())?.[0] ?? '';
-  if (/^[A-Z][a-z]?['′]?[⁰¹²³⁴-⁹]+$/.test(text.trim())) return text;
-  const plain = mass + text.trim().slice(mass.length).replace(/[₀-₉₊₋⁰¹²³⁴-⁹⁺⁻]/g, (c) => SMALL_FOR[SMALL.indexOf(c)]);
+  const t = text.trim();
+  if (!/^[^⁰¹²³⁴-⁹⁺⁻₊₋]+(?:[⁰¹²³⁴-⁹]{0,2}[⁺⁻])?$/.test(t) || !/[₀-₉⁺⁻]/.test(t) || /^R\d?[⁰¹²³⁴-⁹⁺⁻]/.test(t)) return text;
+  const plain = t.replace(/[₀-₉⁰¹²³⁴-⁹⁺⁻]/g, (c) => '01234567890123456789+-'[SMALL.indexOf(c)]);
   return labelGraph(plain) || labelGraph(plain, 1) ? plain : text;
 }
 

@@ -311,11 +311,8 @@ export function sceneOf(doc: Doc, atoms: Iterable<number>, r: Renderer, nums?: M
     const an = anums?.get(id);
     if (an) n.anum = an;
     const deep = a.color ? undefined : back?.get(id);
-    if (deep !== undefined) {
-      n.color = hexRgb(shadeLook(shadeStep(deep)).color);
-      if (n.label) n.label.color = n.color;
-      if (n.charge) n.charge.color = n.color;
-    }
+    // (its letters, as the renderer shades them: a bare carbon's charge, dots and H mark stay black)
+    if (deep !== undefined && n.label) n.label.color = hexRgb(shadeLook(shadeStep(deep)).color);
     sc.nodes.set(String(id), n);
   }
   for (const b of doc.bonds.values()) {

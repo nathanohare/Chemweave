@@ -15,6 +15,7 @@ import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonyl
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
 import { onContactsOnly, stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
+import { ringsThroughBond } from './rings-through-bond';
 import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { loneIon, readSpecies } from './species';
@@ -922,15 +923,15 @@ function takesContacts(a: Atom | undefined): boolean {
   return !at || at.row > 7 || (at.col >= 3 && at.col <= 11);
 }
 
-/** The wedged or hashed 1½ bond at the end of a biaryl's axis (a ring atom single-bonded to another ring's), or none. */
+/** The wedged or hashed 1½ bond at the end of a biaryl's axis (an atom of one ring of multiple bonds single-bonded to one of another), or none. */
 function axisWedge(doc: Doc, a: Atom): number | undefined {
   const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!);
-  if (bonds.length !== 3) return undefined;
+  if (a.label || bonds.length !== 3) return undefined;
   const wedge = bonds.find((b) => b.order === 1.5 && (stereoSense(b) === 'up' || stereoSense(b) === 'down') && stereoAnchor(doc, b) === a.id);
-  if (!wedge) return undefined;
-  const axis = bonds.find((b) => b.order === 1 && !stereoSense(b)), far = axis && (axis.a1 === a.id ? axis.a2 : axis.a1);
-  const ringed = (doc.adj.get(far ?? -1) ?? []).filter((bid) => { const o = doc.bonds.get(bid)!.order; return o === 1.5 || o === 2; });
-  return far !== undefined && doc.degree(far) === 3 && ringed.length ? wedge.id : undefined;
+  const axis = wedge && bonds.find((b) => b.order === 1 && !stereoSense(b)), far = axis && (axis.a1 === a.id ? axis.a2 : axis.a1);
+  if (!far || doc.degree(far) !== 3 || ringsThroughBond(doc, axis.id).length) return undefined;
+  const others = (doc.adj.get(far) ?? []).filter((bid) => bid !== axis.id).map((bid) => doc.bonds.get(bid)!);
+  return others.some((b) => b.order === 1.5 || b.order === 2) && others.every((b) => ringsThroughBond(doc, b.id).length) ? wedge.id : undefined;
 }
 
 /**
@@ -1099,7 +1100,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         // the shared bond as 1½, so a fused pyrrole's N is written out here from the bonds as written)
         || (doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid));
     // (a wedge on a 1½ bond at a biaryl's axis says which atropisomer it is, and only a single bond can carry it in a molfile)
-    const axis = a.label ? undefined : axisWedge(doc, a);
+    const axis = axisWedge(doc, a);
     if (charged.has(id) || !needsKekule && axis === undefined) continue;
     const start = (doc.adj.get(id) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5 && !kekule.has(bid) && !seen15.has(bid));
     if (!start.length) continue;
@@ -1116,16 +1117,16 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (strict: only an atom with room for one more bond takes a double bond, so a ring O is never
     // written trivalent and neutral; with no such pattern the ring's bonds stay aromatic, bond type
     // 4, which both V2000 and V3000 have: BIOVIA CTfile Formats 2020, bond block)
-    const set = (doubles: ReadonlySet<number>) => { for (const bid of part) kekule.set(bid, doubles.has(bid) ? 2 : 1); };
-    const held = new Set<number>();
-    for (const x of new Set([...part].flatMap((bid) => [doc.bonds.get(bid)!.a1, doc.bonds.get(bid)!.a2]))) { const w = axisWedge(doc, doc.atoms.get(x)!); if (w !== undefined && part.has(w)) held.add(w); }
-    if (held.size) {
-      const others = kekuleDoubles(doc, new Set([...part].filter((bid) => !held.has(bid))), true, new Map([...kekule, ...[...held].map((bid): [number, number] => [bid, 1])]));
-      if (others) { set(others); continue; }
-    }
-    if (!needsKekule) continue;
     const doubles = kekuleDoubles(doc, part, true, kekule);
-    if (doubles) set(doubles);
+    // (the wedged bond single, where that leaves the same atoms with no double bond: an azole's N–H stays where it is drawn)
+    const held = new Set<number>(), bare = (x: ReadonlySet<number>) => [...ends15].filter((at) => !(doc.adj.get(at) ?? []).some((bid) => x.has(bid))).sort((p, q) => p - q).join();
+    const ends15 = new Set([...part].flatMap((bid) => [doc.bonds.get(bid)!.a1, doc.bonds.get(bid)!.a2]));
+    for (const at of ends15) { const w = axisWedge(doc, doc.atoms.get(at)!); if (w !== undefined && part.has(w)) held.add(w); }
+    const others = held.size && doubles ? kekuleDoubles(doc, new Set([...part].filter((bid) => !held.has(bid))), true, new Map([...kekule, ...[...held].map((bid): [number, number] => [bid, 1])])) : null;
+    const write = others && doubles && bare(others) === bare(doubles) ? others : needsKekule ? doubles : null;
+    if (write) for (const bid of part) kekule.set(bid, write.has(bid) ? 2 : 1);
+    // (another of the ring's atoms may still ask for alternating bonds: an N–H, a charge)
+    else if (!needsKekule) for (const bid of part) seen15.delete(bid);
   }
   // A metal's single line to a later atom of a label that is full with the label's own bonds and
   // hydrogens, the N of CH2NH2 on Pt, is that atom's lone pair given (labelJoinAt): a dative bond,
