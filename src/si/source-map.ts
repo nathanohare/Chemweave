@@ -19,7 +19,7 @@
 
 import type { Run } from './markup';
 import type { Json, SiCompound, SiProject, SiSection } from './project';
-import { valuesOf } from './project';
+import { SiProjectError, valuesOf } from './project';
 import { partText } from './fields';
 
 /** A stretch of the compiled document (character offsets, end not included) and where it came from. */
@@ -107,8 +107,15 @@ function setAt(v: unknown, path: string[] | (string | number)[], text: string): 
 /** How a source is read and written in its project. */
 export interface SourceAccess {
   read(): Promise<string | null>;
-  write(text: string): Promise<void>;
+  /** `was`: the stored text that `text` was made from; one that another program saved since is not written over. */
+  write(text: string, was?: string): Promise<void>;
 }
+
+/** Refuses to write `t`, made from `was`, over a value that is another by now. */
+function checkSame(now: string, t: string, was: string | undefined): void {
+  if (was !== undefined && now !== was && now !== t) throw new SiProjectError('Another program changed this meanwhile, so your change was not saved. Make it again once the new text is shown.');
+}
+const knowing = (was: string | undefined): string[] | undefined => (was === undefined ? undefined : [was]);
 
 /** Reading and writing the stored text a source names (null: it names nothing that can be written, or it is gone). */
 export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
@@ -117,13 +124,15 @@ export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
   if (s.owner === 'c') {
     const c: SiCompound | undefined = p.compounds.find((x) => x.id === s.id);
     if (!c) return null;
-    if (s.path === '@text') return { read: async () => p.compoundText(c, s.field), write: (t) => p.writeCompoundText(c, s.field, t) };
+    if (s.path === '@text') return { read: async () => p.compoundText(c, s.field), write: (t, was) => p.writeCompoundText(c, s.field, t, knowing(was)) };
     return {
       read: async () => {
         const v = getAt(valuesOf(c)[s.field], s.path);
         return v === undefined ? null : partText(v as Json[string]);
       },
-      write: async (t) => {
+      write: async (t, was) => {
+        const now = getAt(valuesOf(c)[s.field], s.path);
+        checkSame(now === undefined ? '' : partText(now as Json[string]), t, was);
         const v = setAt(valuesOf(c)[s.field], steps(s.path), t);
         await p.setValue(c, s.field, v);
       },
@@ -136,17 +145,17 @@ export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
       const m = /^(figure|table):(.+)$/.exec(s.path);
       if (!m) return null;
       const kind = m[1] as 'figure' | 'table', id = m[2];
-      return { read: () => p.objectCaption(sec, kind, id), write: (t) => p.setObjectCaption(sec, kind, id, t) };
+      return { read: () => p.objectCaption(sec, kind, id), write: (t, was) => p.setObjectCaption(sec, kind, id, t, was) };
     }
-    return { read: () => p.readSectionText(sec), write: (t) => p.writeSectionText(sec, t) };
+    return { read: () => p.readSectionText(sec), write: (t, was) => p.writeSectionText(sec, t, knowing(was)) };
   }
   if (s.owner === 'f') {
     if (s.field === 'general' || s.field === 'cover') {
       const which = s.field;
-      return { read: () => p.readFrontText(which), write: (t) => p.writeFrontText(which, t) };
+      return { read: () => p.readFrontText(which), write: (t, was) => p.writeFrontText(which, t, knowing(was)) };
     }
     if (s.field === 'settings' && s.path === 'title') {
-      return { read: async () => partText(p.settings.title as Json[string]), write: async (t) => { p.settings.title = t; await p.saveSettings(); } };
+      return { read: async () => partText(p.settings.title as Json[string]), write: async (t, was) => { checkSame(partText(p.settings.title as Json[string]), t, was); p.settings.title = t; await p.saveSettings(); } };
     }
     return null;
   }
@@ -154,7 +163,7 @@ export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
     const [sid, gpId] = s.id.split('/');
     const sec = p.sections.find((x) => x.id === sid);
     if (!sec) return null;
-    return { read: () => p.readGpText(sec, gpId), write: (t) => p.writeGpText(gpId, t) };
+    return { read: () => p.readGpText(sec, gpId), write: (t, was) => p.writeGpText(gpId, t, knowing(was)) };
   }
   return null;
 }

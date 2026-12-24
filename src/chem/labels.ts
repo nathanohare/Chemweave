@@ -240,6 +240,12 @@ export function wholeLabel(label: string, ext: 0 | 1): MiniGraph | null {
   return whole ? g : null;
 }
 
+/** Is a label a whole molecule (wholeLabel) whose first atom is another one once it has a bond to the rest: H2NCH2Ph and HOCH2Ph, read from the ring then, not from the N or O written first? */
+export function joinedFromFarEnd(label: string): boolean {
+  const alone = wholeLabel(label, 0)?.atoms[0], joined = alone && labelGraph(label, 1)?.atoms[0];
+  return !!alone && !!joined && (alone.z !== joined.z || (alone.hCount ?? 0) !== (joined.hCount ?? 0));
+}
+
 /** A label joined by a bond at each end, read as its text says: its atoms and the one the bond at the end of its text meets. */
 export interface LinkRead { graph: MiniGraph; /** The atom the text's left end is. */ left: number; /** The atom the text's right end is. */ right: number }
 
@@ -3866,6 +3872,21 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0): LabelRead
   return r;
 }
 
+/**
+ * A − typed after a group that is full, the CH3 of CCH3− or the CF3 of CCF3−, in a label with two single bonds to the rest: on
+ * the carbon the label starts with, which has the room for it, a cyclopentadienide's or any other carbanion's, as in CMe− (Red Book 2005, IR-10.2.5).
+ */
+function ringAnion(r: LabelRead): void {
+  const g = r.g!, k = g.atoms.findIndex((a) => a.charge), at = g.atoms[k], head = g.atoms[0];
+  if (k <= 0 || at.charge !== -1 || at.dummy || g.atoms.some((a, i) => i !== k && a.charge) || head.z !== 6 || head.dummy || head.hCount) return;
+  const own = (i: number) => g.bonds.filter((b) => b.a === i || b.b === i);
+  if (own(0).length !== 1 || own(0)[0].order !== 1) return;
+  const used = valenceOfBonds(own(k).map((b) => b.order), at.z) + (at.hCount ?? 0);
+  if (!([6, 14, 32, 50].includes(at.z) ? used === 4 : [9, 17, 35, 53].includes(at.z) && used === 1)) return;
+  g.atoms = g.atoms.map((a, i) => (i === k ? { ...a, charge: 0 } : i ? a : { ...a, charge: -1 }));
+  r.over = r.over.filter((o) => o.atom !== k);
+}
+
 /** Whether a graph has the atoms' bonds full where the text wrote them as elements: no atom short of a hydrogen it doesn't write. `joined`: the atom with one more bond. */
 function fullAsWritten(g: MiniGraph, written: Set<number> | undefined, joined: number): boolean {
   return ![...written ?? []].some((i) => {
@@ -4068,6 +4089,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     if (r.g && b.shortOfHydrogens()) r.g = null;
     if (r.g) metalOxo(r.g, ext);
     if (r.g) { joinStereoRefs(r.g); r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); }
+    if (r.g && ext === 2 && !nick) ringAnion(r);
     const anion = r.g && phosphateDianion(r.g, ext, charge);
     if (anion) { r.dianion = true; r.g = anion.g; r.over = b.overValent().filter((o) => o.atom !== anion.at); }
     // (dinitrogen and dioxygen taking no bond from the structure, N2 or O2 given a metal a pair by a
