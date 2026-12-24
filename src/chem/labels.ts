@@ -20,6 +20,9 @@ import { anyMarks, readMark, withMark } from './label-marks';
 import { notAfter } from '../regex-behind';
 import { pushAll } from '../io/min-max';
 
+/** The signs that write a bond in a label, and its order. */
+const BOND_SIGNS: Record<string, number> = { '=': 2, '#': 3, '≡': 3 };
+
 /**
  * Abbreviations, each written as SMILES whose first atom is the one bonded to the structure.
  * A subset of ChemDraw's 156 defaults (User Guide pp. 83–84) plus common protecting groups.
@@ -580,6 +583,9 @@ export function tokenize(label: string): Token[] {
   // (the brackets still open, and the one the last closing bracket closed, or −1: looked for backwards from each it was quadratic)
   const opened: number[] = [];
   let closedAt = -1;
+  // (the closing brackets of a double bond written in brackets on an atom of the chain: C(=O), and each of S(=O)(=O))
+  const doubles = new Set<Token>();
+  const main = (t: Token | undefined) => t?.kind === 'el' && ['C', 'Si', 'N', 'O', 'S', 'P'].includes(t.text);
   let rDigits: Set<number> | undefined;
   // (where the run of charge signs that ends the label starts: a sign is a charge only inside it.
   // Found once, as a test of the rest of the label per sign was quadratic in a long run of signs)
@@ -626,9 +632,9 @@ export function tokenize(label: string): Token[] {
       // (PPh3)2NiPr2, doesn't; review of PR #1083)
       const close = out[out.length - 1]?.kind === 'other' && out[out.length - 1].text === ')' ? out.length - 1 : -1;
       const open = close >= 0 ? closedAt : -1;
-      const inside = out[open + 1], main = (t: Token | undefined) => t?.kind === 'el' && ['C', 'Si', 'N', 'O', 'S', 'P'].includes(t.text);
+      const inside = out[open + 1];
       // (and after a double bond written in brackets, C(=O)NiPr2)
-      const chainIn = open >= 0 && ((inside?.kind === 'el' && ['C', 'Si'].includes(inside.text)) || (inside?.kind === 'other' && !!BOND_SIGNS[inside.text] && main(out[open - 1])));
+      const chainIn = open >= 0 && ((inside?.kind === 'el' && ['C', 'Si'].includes(inside.text)) || doubles.has(out[close]));
       const afterMain = chainIn || (!!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text));
       // (alone in brackets of its own, (PtBu3) or [NiPr2], as isMetalLabel reads it: startsAsGroup)
       const bracketed = /^[([]$/.test(out[out.length - 1]?.text ?? '') && BRACKETED_GROUP.test(rest);
@@ -695,7 +701,11 @@ export function tokenize(label: string): Token[] {
     tok.at = start;
     if (tok.kind === 'generic' && /\d$/.test(tok.text) && (rDigits ??= new Set(rNumberDigits(label))).has(start + tok.text.length - 1)) tok.rNum = true;
     if (tok.kind === 'other' && tok.text === '(') opened.push(out.length);
-    else if (tok.kind === 'other' && tok.text === ')') closedAt = opened.pop() ?? -1;
+    else if (tok.kind === 'other' && tok.text === ')') {
+      closedAt = opened.pop() ?? -1;
+      const first = out[closedAt + 1], on = out[closedAt - 1];
+      if (closedAt >= 0 && first?.kind === 'other' && BOND_SIGNS[first.text] && (main(on) || doubles.has(on))) doubles.add(tok);
+    }
     out.push(tok);
     if (tok.text !== 'H') lastNotH = tok;
   }
@@ -2141,7 +2151,6 @@ interface BondItem { bond: number }
 
 const isH = (it: Item) => 'tok' in it && it.tok.kind === 'el' && it.tok.text === 'H';
 const isBond = (it: Item): it is BondItem => 'bond' in it;
-const BOND_SIGNS: Record<string, number> = { '=': 2, '#': 3, '≡': 3 };
 
 /** The most atoms a label is read into ((CH2)1000000 is not read: it would take the program down). */
 export const MAX_LABEL_ATOMS = 2000;
@@ -2759,6 +2768,8 @@ class LabelBuilder {
         pushAll(this.g.bonds, sub.g.bonds.map((x) => ({ a: x.a + off, b: x.b + off, order: x.order })));
         for (const i of sub.body) this.body.add(i + off);
         for (const i of sub.heads) this.heads.add(i + off);
+        for (const [i, o] of sub.far) this.far.set(i + off, o + off);
+        for (const i of sub.ligands) this.ligands.add(i + off);
         pushAll(this.counted, sub.counted.map((i) => i + off));
         this.bond(b, off, it.order);
         for (const [at, i] of sub.pos) this.mark(at, i < 0 ? -1 : i + off);

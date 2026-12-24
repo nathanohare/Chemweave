@@ -41,10 +41,14 @@ describe('a label with a double bond written first in brackets', () => {
       ['C(=O)OMe', 'CC(=O)OC'], ['S(=O)2Ph', 'CS(=O)(=O)c1ccccc1'], ['C(=NH)NH2', 'CC(=N)N'], ['S(=O)(=NH)Me', 'CS(C)(=O)=N'], ['P(=O)(OEt)2', 'CP(=O)(OCC)OCC'],
       ['NHC(=O)Me', 'CNC(C)=O'], ['C(=CH2)Me', 'C=C(C)C'], ['CH(=O)', 'CC=O'], ['C(=S)NMe2', 'CC(=S)N(C)C'], ['MeOC(=O)', 'CC(=O)OC'],
       ['H2NC(=NH)', 'CC(=N)N'], ['MeC(=CH2)', 'C=C(C)C'], ['C(=NOH)Me', 'CC(C)=NO'], ['C(=NSO2Me)Me', 'CC(C)=NS(C)(=O)=O'], ['C(=O)NiPr2', 'CC(=O)N(C(C)C)C(C)C'], ['S(=O)OMe', 'CS(=O)OC'],
+      ['S(=O)(=O)NiPr2', 'CS(=O)(=O)N(C(C)C)C(C)C'], ['S(=O)2NiPr2', 'CS(=O)(=O)N(C(C)C)C(C)C'], ['S(=O)(=NH)NiPr2', 'CS(=O)(=N)N(C(C)C)C(C)C'], ['CH2P(=O)PtBu2', 'CC[PH](=O)P(C(C)(C)C)C(C)(C)C'],
     ] as const) for (const side of [-1, 1]) {
       const { doc } = label(text, 0, side);
       expect({ smiles: engine(doc), warnings: warnings(doc) }, `${text} ${side}`).toEqual({ smiles: canon(smiles), warnings: [] });
     }
+  });
+  it('has no warning for the ligands of a metal inside it', () => {
+    expect(warnings(label('C(=NPdCl2(NCMe)2)Me', 0, -1).doc)).toEqual(warnings(label('CH2NHPdCl2(NCMe)2', 0, -1).doc));
   });
   it('is said where the atom has no room for it, or where it can\'t be read', () => {
     expect(warnings(label('C(=O)(=O)Me', 0, -1).doc).join()).toContain('C in “C(=O)(=O)Me” has 6 bonds (max 4)');
