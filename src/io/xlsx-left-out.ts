@@ -52,7 +52,9 @@ export function connectionsKept(pkg: PackageReader, wbPath: string): boolean {
 /** The query table part of a table a data query fills, when it can be kept (it leads to no parts of its own). */
 export function queryTableOf(pkg: PackageReader, tablePath: string): string | null {
   const r = [...pkg.rels(tablePath).values()].find((x) => x.type === REL.queryTable && !x.external);
-  return r && pkg.has(r.target) && !pkg.rels(r.target).size ? r.target : null;
+  if (!r || !pkg.has(r.target)) return null;
+  // (one whose own relationships are damaged is left out, as one that leads to more parts is: the table's cells are read all the same)
+  try { return pkg.rels(r.target).size ? null : r.target; } catch { return null; }
 }
 
 export class LeftOut {
