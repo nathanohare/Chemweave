@@ -141,7 +141,7 @@ export class SheetCompounds {
           if (!found.length) { this.host.flash(stopped, 8000); return; }
           break;
         }
-        if (card) found.push({ ...t, card: { ...card, name: t.shown }, drawn: said.as === 'drawn' });
+        if (card) found.push({ ...t, card: { ...card, name: t.shown, ...(said.as === 'drawn' ? { as: said.as } : {}) }, drawn: said.as === 'drawn' });
         else missed.push(t.shown);
       }
     } finally {
@@ -163,7 +163,8 @@ export class SheetCompounds {
         if (onlyCards ? cell?.compound?.cid !== f.card.cid
           : f.sid !== undefined ? cell?.structure?.id !== f.sid
             : cell?.structure || sh.spillOwner.has(k) || sh.effectiveInput(f.r, f.c)?.startsWith('=') || sh.values.get(k) !== f.was) continue;
-        sh.setCompound(f.r, f.c, f.card);
+        // (a refresh asks by the card's number, which says nothing of the structure it was found for)
+        sh.setCompound(f.r, f.c, onlyCards && cell?.compound?.as === 'drawn' ? { ...f.card, as: 'drawn' } : f.card);
         made++;
         if (f.drawn) drawn++;
       }
@@ -249,6 +250,7 @@ export class SheetCompounds {
     h.append(el('strong', undefined, card.name));
     if (card.fields.Name && card.fields.Name !== card.name) h.append(document.createTextNode(` (PubChem: ${card.fields.Name})`));
     box.append(h);
+    if (card.as === 'drawn') box.append(el('p', 'warn small', foundAsText(card.as)));
     const t = el('table', 'cp-compound-fields');
     for (const [name, value] of cardFields(card)) {
       if (name === 'Name' || name === 'PubChem page') continue;
