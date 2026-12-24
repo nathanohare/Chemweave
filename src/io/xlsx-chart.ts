@@ -241,7 +241,7 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
  * all (chartData keeps the outer levels to it alone): a label past it is saved empty (the chart keeps its
  * categories, only their text is left out). The same data, untouched, where it is within.
  */
-function cappedLabels(data: SeriesData[]): SeriesData[] {
+export function cappedLabels(data: SeriesData[]): SeriesData[] {
   let total = 0;
   for (const d of data) {
     total += d.name.length;
