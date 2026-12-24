@@ -37,6 +37,7 @@ import { is3D } from '../src/io/molfile-3d';
 import { sharedStereoGroups } from '../src/io/ole-kept';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from '../src/io/sd-paste';
 import { atomsBox } from '../src/editor/arrange';
+import { newArrowSizes } from '../src/style';
 import { chartTab, type ChartChoice } from '../src/ui/newman-chart-tab';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -507,7 +508,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     const flashes: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(body('async function pasteReaction('), 'pasteReaction', {
       askStereoGroups: async () => 'renumber', reactionFileGroups,
-      isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, atomsBox, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
+      isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, atomsBox, newArrowSizes, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => {}, placeClear: () => {} },
       placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {},
@@ -527,7 +528,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     const flashes: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(body('async function pasteReaction('), 'pasteReaction', {
       askStereoGroups: async () => 'renumber', reactionFileGroups,
-      isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, atomsBox, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
+      isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, atomsBox, newArrowSizes, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => { throw new Error('Clean Up Reaction failed'); }, placeClear: () => {}, changed: () => {} },
       placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {},

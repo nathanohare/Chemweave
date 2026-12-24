@@ -5,7 +5,8 @@ import type { TextRun } from '../model';
 import { htmlToRich } from '../text/html';
 import { lineCell, splitsNumber } from './drawing-text';
 import { raisedOnly } from './rich-text';
-import type { Cell } from './workbook';
+import { parsePasted } from './csv';
+import type { Cell, CellBlock } from './workbook';
 
 /** Could this text be a number with a raised or lowered part, as far as it goes without the HTML (which is only then asked for)? */
 export const mayBeRaised = (text: string): boolean => /\d[eE]?[\d+\-−–]|\d[.,]\d/.test(text);
@@ -60,6 +61,31 @@ export function raisedCells(html: string, rows: readonly (readonly string[])[]):
   }
   // (words left over: the text is not all of what the HTML holds, and what was matched may be other cells')
   return at === words.length ? out : none;
+}
+
+/** The cells of pasted text, split at tabs as Excel's Paste does, with the raised and lowered parts of its numbers from the HTML beside it. */
+export function pastedBlock(text: string, html?: string | null): CellBlock {
+  const rows = parsePasted(text);
+  let cols = 0;
+  for (const x of rows) cols = Math.max(cols, x.length);
+  const raised = html ? raisedCells(html, rows) : null;
+  return { rows: rows.length, cols, cells: rows.map((x, i) => x.map((t, j) => (t === '' ? undefined : raised?.get(`${i},${j}`) ?? { input: t } as Cell))), origin: null };
+}
+
+/**
+ * What to type for a cell's text with its raised and lowered parts as letters of their own, 10⁵. A part that has no such
+ * letters, as the a of a footnote, is left plain, and the cell is still text where it was so (its leading apostrophe kept).
+ */
+export function inRaisedLetters(cell: Cell): string {
+  const plain = '0123456789+-−– \u00a0';
+  let out = '', left = false;
+  for (const r of cell.runs ?? []) {
+    const letters = r.pos === 'sub' ? '₀₁₂₃₄₅₆₇₈₉₊₋₋₋ \u00a0' : '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁻ \u00a0';
+    const can = !!r.pos && [...r.text].every((ch) => plain.includes(ch));
+    if (r.pos && !can) left = true;
+    out += can ? [...r.text].map((ch) => letters[plain.indexOf(ch)]).join('') : r.text;
+  }
+  return cell.input?.startsWith("'") && (left || /^\s*[='+-]/.test(out)) ? `'${out}` : out;
 }
 
 /** A cell's text in runs, raised and lowered as `moved` says from its `next` on; `at` is where the text starts among the letters without spaces. */
