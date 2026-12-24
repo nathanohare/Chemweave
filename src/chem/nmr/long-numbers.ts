@@ -53,6 +53,11 @@ const listed = (of: string[]): string => (of.length > 5 ? `${of.slice(0, 5).join
 
 /** What a reader leaves out of a list for another reason than its digits: numbers no shift of the nucleus can be, and groups whose numbers it could not tell for shifts. */
 export interface LeftOut { range: string[]; groups: string[] }
+/** Whether a number out of a nucleus's range stands where a shift would, between a list's commas and in no bracket: "…, 401.0, …", not "[M+H]+ 421.2", "ν = 2950 (m)" or "FTIR (770.5, 698.2)". */
+export function standsAsShift(list: string, at: number, end: number): boolean {
+  const before = list.slice(Math.max(0, at - 200), at);
+  return /\.\d/.test(list.slice(at, end)) && /(?:^|[,;δ])\s{0,3}$/.test(before) && before.lastIndexOf('(') <= before.lastIndexOf(')') && /^\s{0,3}(?:$|[,;(]|\.(?!\d))/.test(list.slice(end, end + 8));
+}
 /** What to say of the numbers with too many digits: the shortened ones that were read as one of these shifts, and those left out, `other` too; null when there are none. */
 export function longNumberNote(long: readonly LongNumber[], shifts: readonly number[], leftOut: readonly string[], other: LeftOut = { range: [], groups: [] }): string | null {
   if (!long.length && !leftOut.length && !other.range.length && !other.groups.length) return null;
@@ -63,6 +68,6 @@ export function longNumberNote(long: readonly LongNumber[], shifts: readonly num
   if (gone.length) out.push(`${listed(gone)} ${gone.length > 1 ? 'were' : 'was'} left out: too many digits for a shift.`);
   const { range, groups } = other;
   if (range.length) out.push(`${listed([...new Set(range)].map((n) => n.replace(/^-/, '−')))} ${new Set(range).size > 1 ? 'were' : 'was'} left out: outside the range of this nucleus’s shifts.`);
-  if (groups.length) out.push(`${listed([...new Set(groups)])} ${new Set(groups).size > 1 ? 'were' : 'was'} left out: not clear that the numbers in brackets are shifts.`);
+  if (groups.length) out.push(`${listed([...new Set(groups)])} ${new Set(groups).size > 1 ? 'were' : 'was'} not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.`);
   return out.length ? out.join(' ') : null;
 }

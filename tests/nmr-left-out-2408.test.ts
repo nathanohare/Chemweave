@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { parsePeakReport } from '../src/chem/nmr/check';
 import { readPeaks } from '../src/si/nmr';
 
+// The numbers only try how a list is typed: they are round values inside the usual ranges of each group (carbons 0 to 220 ppm, protons 0 to 12 ppm:
+// E. Pretsch, P. Bühlmann, M. Badertscher, Structure Determination of Organic Compounds, 4th ed., Springer, 2009), of no measured compound. The
+// solvents' are those of G. R. Fulmer et al., Organometallics 2010, 29, 2176 (doi:10.1021/om100106e).
 const C = '13C NMR (101 MHz, CDCl3) δ ', H = '1H NMR (400 MHz, CDCl3) δ ';
 /** What Check NMR Data and an SI Project each read of a list, and what each says of the rest. */
 function both(text: string) {
@@ -22,7 +25,8 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
     for (const [item, shifts] of [
       ['SiMe3 (-1.1)', [-1.1]], ['SiMe3 (−1.1)', [-1.1]], ['Rotamers (80.1, 79.5)', [80.1, 79.5]], ['CH2 (35.2, 8.5)', [35.2, 8.5]],
       ['Boc (28.3, 80.1)', [28.3, 80.1]], ['TBS (25.9, 18.2, -4.5)', [25.9, 18.2, -4.5]], ['TBS (-4.5)', [-4.5]], ['acetal (101.2)', [101.2]],
-      ['aryl carbons (140.2, 128.4)', [140.2, 128.4]], ['C4 (128.4, 128.1)', [128.4, 128.1]],
+      ['aryl carbons (140.2, 128.4)', [140.2, 128.4]], ['Rotamers (80.1/79.5)', [80.1, 79.5]], ['Boc (28.3 and 80.1)', [28.3, 80.1]],
+      ['ArC (140.2,128.4)', [140.2, 128.4]], ['C(CH3)3 (28.3)', [28.3]], ['Si(CH3)3 (-1.1)', [-1.1]], ['and Boc (28.3, 80.1)', [28.3, 80.1]],
     ] as [string, number[]][]) read(`${C}170.0, ${item}, 14.1.`, [170, ...shifts, 14.1]);
   });
   it('a carbon’s type glued to its shift leaves the shift', () => {
@@ -33,8 +37,8 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
     read(`${C}170.0, 401.0, 402.0, 14.1.`, [170, 14.1], '401.0 and 402.0 were left out: outside the range of this nucleus’s shifts.');
   });
   it('a group whose numbers may be something else is named', () => {
-    read(`${H}7.26 (s, 1H), NH (8.10), 2.10 (s, 3H)`, [7.26, 2.1], 'NH (8.10) was left out: not clear that the numbers in brackets are shifts.');
-    expect(both(`${C}170.0, Ar (7.40, 7.30), 14.1.`).si).toEqual({ shifts: [170, 14.1], note: 'Ar (7.40, 7.30) was left out: not clear that the numbers in brackets are shifts.' });
+    read(`${H}7.26 (s, 1H), NH (8.10), 2.10 (s, 3H)`, [7.26, 2.1], 'NH (8.10) was not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.');
+    expect(both(`${C}170.0, Ar (7.40, 7.30), 14.1.`).si).toEqual({ shifts: [170, 14.1], note: 'Ar (7.40, 7.30) was not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.' });
   });
   it('solvents, minor isomers, other data and the literature are neither read nor named', () => {
     for (const item of ['CDCl3 (77.2)', 'DMSO (39.5)', 'TMS (0.0)', 'minor (169.5)', 'minor isomer (169.5, 80.2)', 'J (245.0)']) read(`${C}170.0, ${item}, 14.1.`, [170, 14.1]);
@@ -43,6 +47,21 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
     read(`${C}C=O (170.5), OMe (55.2); lit. C=O (171.0), OMe (55.9)`, [170.5, 55.2]);
     read(`${C}170.0, 14.1; HRMS (ESI) m/z calcd for C12H12 299.1234, found 299.1230; purity (98.5).`, [170, 14.1]);
     read(`${H}7.26 (s, 1H), 2.10 (s, 3H); Rf (0.35); HPLC (98.5)`, [7.26, 2.1]);
+  });
+  it('a word that names no group of the compound is not read as one', () => {
+    for (const item of ['exact mass (299.12)', 'retention time (12.4)']) read(`${C}170.0, 14.1; ${item}.`, [170, 14.1]);
+    for (const item of ['melting point (120.5)', 'isolated yield (85.0)', 'minor conformer (79.5)', 'vacuum grease (29.7)', 'coupling (245.0)', 'predicted (170.2)']) expect(both(`${C}170.0, ${item}, 14.1.`).si, item).toEqual({ shifts: [170, 14.1], note: null });
+    for (const item of ['silicone grease (0.07)', 'minor conformer (5.10)', 'HPLC purity (98.5)']) read(`${H}7.80 (s, 1H), 2.10 (s, 3H); ${item}.`, [7.8, 2.1]);
+    read(`${C}170.0, 14.1; [M+H]+ 421.2.`, [170, 14.1]);
+    expect(both(`${H}7.26 (s, 1H), 2.10 (s, 3H); ν = 2950 (m), 1715 (s) cm–1.`).check).toEqual({ shifts: [7.26, 2.1], note: null });
+  });
+  it('a fluorinated carbon or a peak’s own literature value before a group loses nothing', () => {
+    read(`${C}170.0, 162.0 (d, J = 245.0 Hz, CF), ArC (140.2, 128.4), 14.1.`, [170, 162, 140.2, 128.4, 14.1]);
+    read(`${C}170.0 (lit. 170.9), ArC (140.2, 128.4), 21.0.`, [170, 140.2, 128.4, 21]);
+    expect(both('Known compound (lit. 12). 13C NMR (101 MHz, CDCl3): 170.0, CH3 (21.0, 14.1), 60.2.').si).toEqual({ shifts: [170, 21, 14.1, 60.2], note: null });
+  });
+  it('an SI Project report’s own nucleus tells a list with no heading', () => {
+    expect(readPeaks('δ 170.0, Boc (28.3, 80.1), 14.1', '13C').peaks.map((p) => p.shift)).toEqual([170, 28.3, 80.1, 14.1]);
   });
   it('a long list of groups is read quickly', () => {
     const t = performance.now();
