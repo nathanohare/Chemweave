@@ -688,11 +688,18 @@ function arrowCaptions(doc: Doc, m: Measure): Set<number> {
  * together. From 2 to 9 of an ion with its charge written; a molecule's number (2 H2O) is a scheme's, and left as text.
  */
 function countedIon(text: string): Species | null {
+  const read = ionWithCount(text);
+  if (!read) return null;
+  const { n, ion } = read;
+  return { ...ion, charge: n * ion.charge, graph: joined(Array(n).fill(ion.graph)), ...(ion.drawn ? { drawn: joined(Array(n).fill(ion.drawn)) } : {}) };
+}
+
+/** An ion with how many there are of it written first (countedIon): the number and one of the ion, or null. */
+export function ionWithCount(text: string): { n: number; ion: Species } | null {
   const m = /^\s*([2-9])\s*(?=[A-Z([])/.exec(text), ion = m && readSpecies(text.slice(m[0].length));
   // (2B−, 3C+: a compound's number as soon as a boron's or carbon's ion, unless a space sets it apart)
   if (!m || !ion || !ion.written || ion.expected !== undefined || (/^[A-Z]$/.test(ion.body) && !/\s$/.test(m[0]) && !/^[HFIK]$/.test(ion.body))) return null;
-  const n = Number(m[1]);
-  return { ...ion, charge: n * ion.charge, graph: joined(Array(n).fill(ion.graph)), ...(ion.drawn ? { drawn: joined(Array(n).fill(ion.drawn)) } : {}) };
+  return { n: Number(m[1]), ion };
 }
 
 /** How a text box in this drawing is read. */
@@ -821,7 +828,9 @@ export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | nul
   const r = captionReading(doc, c, m);
   if (r.species || r.why !== 'arrow') return r.species;
   const text = chemText(c.runs).trim(), whole = readSpecies(text);
-  if (whole) return whole;
+  // ("2 Cl−": as many of the ion)
+  const known = whole ?? countedIon(text) ?? countedIon(withoutPhase(text));
+  if (known) return known;
   // (a phase and what follows it are left off one reagent alone: "NH3 (l) at reflux, NaBH4" names two, and
   // an amount, "HCl (g) in dioxane (2 equiv)", is one the Stoichiometry Table reads with its reagent)
   const [piece, next] = reagentPieces(text);

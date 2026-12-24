@@ -1581,7 +1581,7 @@ class CdxmlWriter {
     // later atom full with the label's own bonds, the N of CH2CH2NH2 or the Cl of CH2Cl on Pt, is
     // that atom's lone pair, a dative bond (labelJoinAt), which takes none of the label's valence;
     // coordinators #1346)
-    const joins = new Map<number, { k: number; dative: boolean }>();
+    const joins = new Map<number, { k: number; dative: boolean }>(), ends = a.group ? new Map<number, { k: number; gives: boolean }>() : metalEnds(this.doc, a.id);
     if (!a.group) {
       const own = (this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
       const all = valenceOfBonds(own.map((b) => b.order));
@@ -1593,7 +1593,7 @@ class CdxmlWriter {
       }
       // (a line whose atom one line at a time can't tell, the O of PhCH2OH or acetone or the S of PhCH2SMe
       // on Pt: a dative bond from that atom, as the molfile writer has it, not from the label's first)
-      for (const [bid, { k, gives }] of metalEnds(this.doc, a.id)) {
+      for (const [bid, { k, gives }] of ends) {
         donations.delete(bid);
         if (k || gives) joins.set(bid, { k, dative: gives }); else joins.delete(bid);
       }
@@ -1609,7 +1609,8 @@ class CdxmlWriter {
         // (an oxide's arrow attached to no letter, from the N of Me2NCH2: oxideStart)
         const start = !at && b.a1 === a.id && isOxideBond(this.doc, b) ? oxideStart(this.doc, b) : 0;
         if (start) joins.set(b.id, { k: start, dative: false });
-        if (!at || !outsideValence(b) || donations.has(b.id)) continue;
+        // (nor one whose donor was found above, the O of PhCH2OH for an arrow at its first character)
+        if (!at || !outsideValence(b) || donations.has(b.id) || ends.has(b.id)) continue;
         const metal = otherIsMetal(this.doc, b, a.id);
         const { k } = labelJoinAt(label, ext, at, 0, metal);
         // (a dative one to a metal is that atom's lone pair, as one at the label's first atom is, headDonations)
