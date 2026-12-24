@@ -523,6 +523,8 @@ export class CaptionEditor {
       b.addEventListener('click', () => { this.closeMenu(); on?.(); this.ta.focus({ preventScroll: true }); });
       menu.appendChild(b);
     };
+    // (a line between the items, or the edge, takes no keys from the text)
+    menu.addEventListener('mousedown', (e) => e.preventDefault());
     if (issue) {
       item(`${issue.message}: change to ${issue.fixed}`, () => this.ed.fix(issue.edits, 'fix'));
       item('Leave as Written', () => { ignored.add(this.ed.text.slice(issue.start, issue.end).toLowerCase()); this.checked = null; this.h.redraw(); });
@@ -546,7 +548,7 @@ export class CaptionEditor {
       const into = () => { if (under) this.ed.goIntoLink(under, hit); };
       for (const l of linkMenuLines(link, () => { into(); void this.editLink(); }, () => { into(); this.ed.removeLink(); })) item(l.label, l.run, l.title);
     }
-    this.menuDone = placeTextMenu(menu, clientX, clientY, d, () => { this.closeMenu(); this.ta.focus({ preventScroll: true }); });
+    this.menuDone = placeTextMenu(menu, clientX, clientY, this.ta, d, () => { this.closeMenu(); this.ta.focus({ preventScroll: true }); });
     this.menu = menu;
     d.addEventListener('pointerdown', this.closeMenuOutside, true);
   }
