@@ -10748,13 +10748,17 @@ onImageReady(() => {
 });
 
 // and what was painted before its R/S and E/Z labels were known
-let labelsTimer = 0;
+let labelsTimer = 0, labelsSeen = false;
 onStereoWorkedOut(() => {
   // (at once: a document being saved or printed is laid out next, with its figures at their size)
-  if (figures.takeLoadingSeen() && docActive()) docMode?.fontsChanged();
+  const seen = figures.takeLoadingSeen();
+  if (seen && docActive()) docMode?.fontsChanged();
+  labelsSeen ||= seen;
   if (labelsTimer) return;
   labelsTimer = window.setTimeout(() => {
     labelsTimer = 0;
+    siMode?.labelsCame(labelsSeen);
+    labelsSeen = false;
     slideList.labelsCame();
     if (sorterOn) sorterList.labelsCame();
     if (ws.active.mode === 'sheet') sheetMode?.view.refresh();
@@ -14515,6 +14519,8 @@ async function siPicture(link: SiLink, key: string): Promise<string | null> {
   if (!p || !c || !p.hasStructure(c)) return null;
   const mol = await p.readStructure(c);
   const d = mol ? keptMolfileDoc(mol, siStyleOf(p)) : null;
+  // (the panel keeps the picture: drawn once its R/S and E/Z labels are known)
+  if (d) await stereoReady([d]);
   return d ? drawingSvg(d, null) : null;
 }
 

@@ -293,7 +293,7 @@ export interface BracketsAt {
  * pair's repeat unit now.
  */
 export function bracketsAt(before: Doc, after: Doc, how: BracketsAt = {}): { ends: Map<number, Ends>; left: number; unsure: number } {
-  const now = partOf(after, new Set(after.atoms.keys()), [...before.shapes.values(), ...(how.brackets ?? [])]), L = before.style.bondLength;
+  const now = partOf(after, new Set(after.atoms.keys()), [...before.shapes.values(), ...(how.brackets ?? [])]), L = after.style.bondLength;
   // (the innermost first: a bracket round another group goes round its brackets too)
   const beside = how.beside ?? new Set<number>(), all = repeatGroups(before);
   const groups = all.map((g) => {

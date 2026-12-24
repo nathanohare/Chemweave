@@ -1,7 +1,8 @@
 // Structures in the cells of a table in a drawing. A structure dropped so its middle is in a
 // cell belongs to that cell: the cell keeps room for it at its top (its text goes underneath),
 // the column widens to fit it, and it is centred there. It moves with the table, and dragging
-// it out of the table takes it out of the cell. Worked out from where things are as each change
+// it out of the table takes it out of the cell. A table moved over a structure that stays put
+// doesn't take it in: the structure is marked (loose.ts). Otherwise worked out from where things are as each change
 // finishes, so nothing but the room kept needs saving.
 
 import type { Doc, Entity, Shape, TableData } from '../model';
@@ -10,6 +11,7 @@ import { cellMovedTo, forgetShifts, partAt, rowSpanOf, spanOf, type TableLayout 
 import { selectionBox, type Measure, type Selection } from './arrange';
 import { followPins, hasPins, mapArrowPins } from '../chem/pins';
 import { refitRingFills } from '../chem/ring-fill';
+import { isLoose } from './loose';
 import { repeatBracketsOf, structureMover } from '../chem/move-structure';
 
 const atomsOnly = (atoms: Set<number>, brackets: Iterable<number> = []): Selection => ({ atoms, bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(brackets) });
@@ -41,7 +43,40 @@ function inCells(doc: Doc, t: TableData, lay: TableLayout, at: Vec, frags: Set<n
   return out;
 }
 
-/** The structures sitting in a table's cells now (to move with it). */
+/**
+ * For a table's own structures: not one it only lies over (loose.ts), nor, where tables lie over each other, one that
+ * sits in the room another's cell keeps for it.
+ */
+function ownOf(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout): (f: Set<number>) => boolean {
+  const others = [...doc.shapes.values()].filter((o) => o.id !== s.id && o.kind === 'table' && o.table);
+  const toRoom = (o: Shape, c: Vec): number => {
+    if (c.x < o.x1 || c.x > o.x2 || c.y < o.y1 || c.y > o.y2) return Infinity;
+    const lay = layoutOf(o.table!), part = partAt(o.table!, lay, sub(c, { x: o.x1, y: o.y1 }));
+    const room = part && typeof part !== 'string' && lay.figs.find((x) => x.r === part.r && x.c === part.c)?.box;
+    if (!room) return Infinity;
+    const d = sub(c, add(mid(room), { x: o.x1, y: o.y1 }));
+    return Math.hypot(d.x, d.y);
+  };
+  return (f) => {
+    if (isLoose(doc, f, 'table')) return false;
+    if (!others.length) return true;
+    const c = atomsMiddle(doc, f), near = Math.min(...others.map((o) => toRoom(o, c)));
+    return near === Infinity || toRoom(s, c) <= near;
+  };
+}
+
+/** The atoms of the structures lying over a table's cells, its own or not (each is saved in its cell, where ChemDraw shows it). */
+export function structuresOver(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout): number[] {
+  return s.kind === 'table' && s.table ? [...inCells(doc, s.table, layoutOf(s.table), { x: s.x1, y: s.y1 }, doc.fragments(), () => true).values()].flatMap((f) => [...f]) : [];
+}
+
+/** Whether a point is in one of a table's cells. */
+export function overCells(s: Shape, layoutOf: (t: TableData) => TableLayout): (p: Vec) => boolean {
+  const lay = layoutOf(s.table!);
+  return (p) => { const part = partAt(s.table!, lay, { x: p.x - s.x1, y: p.y - s.y1 }); return !!part && typeof part !== 'string'; };
+}
+
+/** The structures a table's cells hold now (to move with it). */
 export function tableContents(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout): number[] {
   return [...tableCells(doc, s, layoutOf).values()].flatMap((f) => [...f]);
 }
@@ -52,9 +87,9 @@ export function figureRoom(b: Rect, bondLength: number): { w: number; h: number 
   return { w: Math.round((b.x2 - b.x1 + 2 * pad) * 100) / 100, h: Math.round((b.y2 - b.y1 + 2 * pad) * 100) / 100 };
 }
 
-/** The structures in each of a table's cells now, as `r,c` → atoms. */
+/** The structures each of a table's cells holds now, as `r,c` → atoms. */
 export function tableCells(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout): Map<string, Set<number>> {
-  return s.kind === 'table' && s.table ? inCells(doc, s.table, layoutOf(s.table), { x: s.x1, y: s.y1 }, doc.fragments(), () => true) : new Map();
+  return s.kind === 'table' && s.table ? inCells(doc, s.table, layoutOf(s.table), { x: s.x1, y: s.y1 }, doc.fragments(), ownOf(doc, s, layoutOf)) : new Map();
 }
 
 /** What else lies in a table's cells: text and arrows, each with its cell, and the middles of those cells. */
@@ -113,11 +148,14 @@ export function putInCells(doc: Doc, s: Shape, cells: ReadonlyMap<string, Set<nu
 
 /**
  * After a change: each table's structures held in their cells (room kept, column widened,
- * centred), and room let go where a structure has left. Call inside the edit.
+ * centred), and room let go where a structure has left. Gives the atoms of those held. Call inside the edit.
  */
-export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure, layoutOf: (t: TableData) => TableLayout): void {
+export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure, layoutOf: (t: TableData) => TableLayout): Set<number> {
   const tables = [...doc.shapes.values()].filter((s) => s.kind === 'table' && s.table);
-  if (!tables.length) return;
+  const all = new Set<number>();
+  if (!tables.length) return all;
+  // (a table moved: another whose cells' rooms were never worked out, read from a file, has them now, so what it holds is told apart)
+  const anyTable = tables.some((s) => before.has('s' + s.id));
   let atomsChanged = false;
   for (const k of before.keys()) if (k[0] === 'a') { atomsChanged = true; break; }
   const L = doc.style.bondLength;
@@ -126,7 +164,7 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
   let move: ReturnType<typeof structureMover> | undefined, bracketsOf: ReturnType<typeof repeatBracketsOf> | undefined;
   for (const s of tables) {
     const was = before.get('s' + s.id) as Shape | null | undefined;
-    if (!atomsChanged && !was && !s.table!.rows.some((r) => r.some((c) => c.fig))) continue;
+    if (!atomsChanged && !anyTable && !s.table!.rows.some((r) => r.some((c) => c.fig))) continue;
     frags ??= doc.fragments();
     const t = s.table!;
     const lay = layoutOf(t);
@@ -134,11 +172,12 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
     const oldT = was && was.kind === 'table' && was.table ? was.table : t;
     const oldAt = was && was.kind === 'table' ? { x: was.x1, y: was.y1 } : { x: s.x1, y: s.y1 };
     const movedNow = (f: Set<number>) => [...f].some((id) => before.has('a' + id));
+    const own = ownOf(doc, s, layoutOf);
     // (a row or column put in or taken out renumbers the cells: a structure that stayed put goes with its cell, not
     // with the row and column number; one in a cell taken out goes with it, in the same undo step)
     const kept = new Map<string, Set<number>>();
     const gone: Set<number>[] = [];
-    for (const [k, f] of inCells(doc, oldT, layoutOf(oldT), oldAt, frags, (f) => !movedNow(f))) {
+    for (const [k, f] of inCells(doc, oldT, layoutOf(oldT), oldAt, was === null ? [] : frags, (f) => !movedNow(f) && own(f))) {
       const [r0, c0] = k.split(',').map(Number);
       const to = cellMovedTo(oldT, t, r0, c0);
       if (!to) { gone.push(f); continue; }
@@ -166,11 +205,12 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
     if (gone.length) frags = doc.fragments();
     // (a structure moved into a cell that holds one already joins it: a counter-ion added later)
     const held = new Map(kept);
-    for (const [k, f] of inCells(doc, t, lay, { x: s.x1, y: s.y1 }, frags, movedNow)) {
+    for (const [k, f] of inCells(doc, t, lay, { x: s.x1, y: s.y1 }, frags, (f) => movedNow(f) && own(f))) {
       const had = held.get(k);
       if (had) for (const id of f) had.add(id);
       else held.set(k, f);
     }
+    for (const f of held.values()) for (const id of f) all.add(id);
     // the room each cell needs now (with the structure's repeat brackets, which stand out past its atoms)
     if (held.size) bracketsOf ??= repeatBracketsOf(doc);
     const brackets = new Map([...held].map(([k, f]) => [k, bracketsOf!(f)]));
@@ -223,4 +263,5 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
   if (moved && hasPins(doc)) followPins(doc);
   // the ring fills ran before this: they follow the atoms moved here
   if (moved) refitRingFills(doc, before);
+  return all;
 }
