@@ -2619,10 +2619,12 @@ class RtfReader {
     if (!first || !this.rows.every((r) => parseRev(r.rev)?.kind === first.kind)) return undefined;
     // (the mark on a row's end can be one left on from text before the table: the cells' text is marked too where the table is)
     if (this.rows.some((row) => row.cells.some((c) => c.runs.some((r) => !r.rev && r.obj === undefined && r.text.trim())))) return undefined;
+    // (a row another person put in or deleted keeps that person's mark on its text)
+    const whole = this.rows[0].rev;
     for (const row of this.rows) {
-      if (row.cells.some((c) => c.runs.some((r) => r.rev === row.rev))) row.cells = row.cells.map((c) => ({ ...c, runs: rt.normalizeRuns(c.runs.map((r) => { if (r.rev !== row.rev) return r; const { rev: _rev, ...rest } = r; return rest; })) }));
+      if (row.cells.some((c) => c.runs.some((r) => r.rev === whole))) row.cells = row.cells.map((c) => ({ ...c, runs: rt.normalizeRuns(c.runs.map((r) => { if (r.rev !== whole) return r; const { rev: _rev, ...rest } = r; return rest; })) }));
     }
-    return this.rows[0].rev;
+    return whole;
   }
 
   /** The table read so far, ended. */

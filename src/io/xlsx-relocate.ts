@@ -823,13 +823,13 @@ export function heldCells(sheets: WrittenSheet[], names: readonly BookName[] = [
     if (!x.formula) continue;
     const reads = of(x.formula, name, x.r, x.c);
     // (kept as saved: Excel moves a name's cells with it, and nothing in the file says from where)
-    if (reads.some((b) => b.named)) x.wide = reads.map((b) => [b.on, b.r1, b.c1, b.r2, b.c2]);
+    if (reads.length <= MOST_BLOCKS && reads.some((b) => b.named)) x.wide = reads.map((b) => [b.on, b.r1, b.c1, b.r2, b.c2]);
     for (const b of reads) blocks.set(blockKey(b), b);
   }
   let held = heldIn(sheets, read);
   if (!held) return;
   if (blocks.size) {
-    const cells = new Map(sheets.map((s) => [s.name.toLowerCase(), cellsByCol(s.keys, s.at)]));
+    const cells = new Map(sheets.map((s) => { const on = s.name.toLowerCase(); return [on, cellsByCol(s.keys, s.at, [...blocks.values()].filter((b) => b.on === on))]; }));
     let n = [...held.values()].reduce((t, l) => t + l.length, 0);
     const sized = [...blocks.values()].filter((b) => (wide += b.c2 - b.c1 + 1) <= 10 * MAX_HELD).map((b) => ({ b, n: cellsIn(cells.get(b.on), b, () => {}) })).sort((a, b) => a.n - b.n);
     for (const x of sized) {
@@ -842,15 +842,21 @@ export function heldCells(sheets: WrittenSheet[], names: readonly BookName[] = [
   for (const [s, list] of held) if (list.length) s.ms.held = list.sort((a, b) => a[0] - b[0]).map(([k, h]) => [rowOf(k), colOf(k), h, counts.get(h) ?? 1]);
 }
 
+/** The most blocks read by a formula with a name in it that are kept with it. */
+const MOST_BLOCKS = 50;
+
 /** The cells of a sheet that hold something, by column: their rows, in order, and what each holds (spillHash). */
 type ByCol = Map<number, { r: number; h: number }[]>;
 
-function cellsByCol(keys: Iterable<number>, at: (k: number) => Wrote): ByCol {
+/** `blocks`: only the columns these read. */
+function cellsByCol(keys: Iterable<number>, at: (k: number) => Wrote, blocks: Iterable<Range>): ByCol {
   const out: ByCol = new Map();
-  for (const k of keys) {
-    const h = spillHash(at(k));
+  const wanted = new Set<number>();
+  for (const b of blocks) for (let c = b.c1; c <= b.c2 && wanted.size < MAX_COLS; c++) wanted.add(c);
+  if (wanted.size) for (const k of keys) {
+    const c = colOf(k), h = wanted.has(c) ? spillHash(at(k)) : 0;
     if (!h) continue;
-    const c = colOf(k), l = out.get(c);
+    const l = out.get(c);
     if (l) l.push({ r: rowOf(k), h }); else out.set(c, [{ r: rowOf(k), h }]);
   }
   for (const l of out.values()) l.sort((a, b) => a.r - b.r);
@@ -951,10 +957,10 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
   const of = wideReader(names);
   /** What each formula reads by whole columns and names, as saved and as it is now. */
   const wide = new Map<PutBack, { was: Block; is: Block }[]>();
-  for (const { s, put } of sheets) for (const f of put) {
+  for (const { s, ms, put } of sheets) for (const f of put) {
     const is = of(f.formula, s.name, f.r, f.c);
     if (!is.length) continue;
-    const saved = Array.isArray(f.x.wide) ? f.x.wide.filter((b) => Array.isArray(b)).map(([on, r1, c1, r2, c2]): Block => ({ on: String(on), r1, c1, r2, c2 })) : of(f.x.formula!, s.name, f.x.r, f.x.c);
+    const saved = Array.isArray(f.x.wide) ? f.x.wide.filter((b) => Array.isArray(b) && typeof b[0] === 'string').map(([on, r1, c1, r2, c2]): Block => ({ on, r1, c1, r2, c2 })) : of(f.x.formula!, ms.name, f.x.r, f.x.c);
     if (saved.length === is.length) wide.set(f, is.map((b, i) => ({ was: saved[i], is: b })));
   }
   if (!gone.size && !wide.size) return 0;
@@ -995,36 +1001,54 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
     const before = count(key('was', was, a), wasAt.get(was)?.get(h), inside(a)), after = count(key('now', now, b), nowAt.get(now)?.get(h), inside(b));
     return before >= 0 && after >= before;
   };
-  /** By sheet, the cells noted when it was saved, where they were, and the filled cells now; and how many cells of the workbook hold each value noted, then and now. */
-  const heldBy = new Map<string, ByCol>(), nowBy = new Map<string, ByCol>(), heldN = new Map<number, number>();
+  /**
+   * By sheet (its name when saved), the cells noted then, each where it was, and which of those places are empty or hold something else now;
+   * by sheet (its name now), the filled cells now; and how many cells of the workbook hold each value noted, then and now.
+   */
+  const heldBy = new Map<string, ByCol>(), moved = new Map<string, Map<number, 'empty' | 'other'>>(), nowBy = new Map<string, ByCol>(), heldN = new Map<number, number>();
   let nowN = new Map<number, number>();
   if (wide.size) {
-    for (const { s, ms, raw } of sheets) {
-      const key = s.name.toLowerCase(), cols: ByCol = new Map();
-      if (Array.isArray(ms.held)) for (const [r, c, h, n] of ms.held) { heldN.set(h, n); const l = cols.get(c); if (l) l.push({ r, h }); else cols.set(c, [{ r, h }]); }
+    const blocks = new Map([...wide.values()].flat().map(({ is }) => [blockKey(is), is]));
+    for (const { s, ms, m, raw } of sheets) {
+      const cols: ByCol = new Map(), places = new Map<number, 'empty' | 'other'>(), on = s.name.toLowerCase();
+      if (Array.isArray(ms.held)) for (const [r, c, h, n] of ms.held) {
+        heldN.set(h, n);
+        const l = cols.get(c), row = m.row(r), col = m.col(c), v = row === null || col === null ? undefined : raw.get(keyOf(row, col));
+        if (l) l.push({ r, h }); else cols.set(c, [{ r, h }]);
+        if (row !== null && col !== null && spillHash(v ?? null) !== h) places.set(keyOf(r, c), empty(v) ? 'empty' : 'other');
+      }
       for (const l of cols.values()) l.sort((a, b) => a.r - b.r);
-      heldBy.set(key, cols);
-      nowBy.set(key, cellsByCol(raw.keys(), (k) => raw.get(k) ?? null));
+      heldBy.set(ms.name.toLowerCase(), cols);
+      moved.set(ms.name.toLowerCase(), places);
+      nowBy.set(on, cellsByCol(raw.keys(), (k) => raw.get(k) ?? null, [...blocks.values()].filter((b) => b.on === on)));
     }
     nowN = countOf(new Set(heldN.keys()), raws.map((raw) => ({ keys: raw.keys(), at: (k) => raw.get(k) ?? null })));
   }
   const cutFrom = new Map<string, boolean>();
+  let wideLooks = MAX_PLACES;
   /**
-   * Whether a cell was cut out of a block: fewer of its cells hold a value than did, though as many of the workbook do, and its place
-   * is empty or fewer of the block's cells are filled (where rows put in elsewhere leave a cell's place not known).
+   * Whether a cell was cut out of a block: fewer of its cells hold a value than did, though as many of the workbook do; the value is not
+   * where it was (as it is where a name was given other cells); and its place is empty, or, where rows put in elsewhere leave its place not
+   * known, fewer of the block's cells are filled while they go down as far as they did (they don't where a row was taken out).
    */
   const lost = ({ was, is }: { was: Block; is: Block }): boolean => {
     const key = `${blockKey(was)} ${blockKey(is)}`, had = cutFrom.get(key);
     if (had !== undefined) return had;
-    const less = new Map<number, number>(), vacant = left.get(was.on);
     // (once too many were looked through it is not known, and the value Excel shows is kept where any cell was cut away)
     let out = left.size > 0;
-    if (looks >= 0) {
-      const before = cellsIn(heldBy.get(was.on), was, (h) => less.set(h, (less.get(h) ?? 0) + 1));
-      const after = cellsIn(nowBy.get(is.on), is, (h) => { const n = less.get(h); if (n) less.set(h, n - 1); });
-      looks -= before + after;
-      const away = new Set([...less].flatMap(([h, n]) => (n > 0 && (nowN.get(h) ?? 0) >= (heldN.get(h) ?? 1) ? [h] : [])));
-      out = away.size > 0 && (after < before || [...(vacant ?? [])].some(([c, l]) => c >= was.c1 && c <= was.c2 && l.some((e) => e.row >= was.r1 && e.row <= was.r2 && away.has(e.h))));
+    if (wideLooks >= 0) {
+      const less = new Map<number, number>(), there = heldBy.get(was.on), places = moved.get(was.on);
+      let lastWas = -1, lastIs = -1;
+      const before = cellsIn(there, was, (h, r) => { less.set(h, (less.get(h) ?? 0) + 1); lastWas = Math.max(lastWas, r); });
+      const after = cellsIn(nowBy.get(is.on), is, (h, r) => { const n = less.get(h); if (n) less.set(h, n - 1); lastIs = Math.max(lastIs, r); });
+      wideLooks -= 2 * before + after;
+      const fewer = after < before && lastIs >= lastWas;
+      out = false;
+      cellsIn(there, was, (h, r, c) => {
+        if (out || !less.get(h) || (nowN.get(h) ?? 0) < (heldN.get(h) ?? 1)) return;
+        const at = places?.get(keyOf(r, c));
+        out = at === 'empty' || (at === 'other' && fewer);
+      });
     }
     cutFrom.set(key, out);
     return out;

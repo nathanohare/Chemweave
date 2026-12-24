@@ -91,6 +91,18 @@ describe('A chemistry formula reading whole columns or a defined name, once a ce
     expect(await opened(moved(f, cut('A2', 'A9')), 0, 3)).toEqual({ input: '=SUM(A:A)*MW("CCO")', said: false });
   });
 
+  it('stays a formula where a name was given other cells, or a row was taken out, in Excel', async () => {
+    const formula = '=SUM(Amounts)*MW("CCO")', f = await saved(await book({ A1: '5', A2: '6', A3: '7', D1: formula }, NAMED));
+    for (const now of ['$A$1:$A$2', '$B$1:$B$3', '$A$2:$A$9']) {
+      const file = { ...f, 'xl/workbook.xml': strToU8(strFromU8(f['xl/workbook.xml']).replace('$A$1:$A$3', now)) };
+      expect(await opened(file, 0, 3), now).toEqual({ input: formula, said: false });
+    }
+    // (row 2 taken out, and its value 2 now in another cell, as a count of what is left gives it)
+    const g = await saved(await book({ A1: '1', A2: '2', A3: '3', B1: '9', D1: '=SUM(A:A)*MW("CCO")' }));
+    const out = moved(g, (at) => (at === 'A2' ? 'B1' : at === 'B1' ? null : at === 'A3' ? 'A2' : at));
+    expect(await opened(out, 0, 3)).toEqual({ input: '=SUM(A:A)*MW("CCO")', said: false });
+  });
+
   it('is told from the cells\' values where rows were put in first, and with LET\'s own names', async () => {
     // (a row put in above the first in Excel, then the 6 cut out of the column to E9: 5, 7 and 8 are left in it, a row further down)
     const down = (at: string) => (at === 'A2' ? 'E9' : at.replace(/\d+$/, (n) => String(Number(n) + 1)));
@@ -106,6 +118,10 @@ describe('A chemistry formula reading whole columns or a defined name, once a ce
       const row = await opened({ ...moved(f, (at) => at.replace(/\d+$/, (n) => String(Number(n) + 1))), 'xl/workbook.xml': strToU8(book2) }, 1, 3);
       expect(row, formula).toEqual({ input: formula, said: false });
     }
+    // (the sheet renamed in Excel as well)
+    const named = await saved(await book({ A1: '5', A2: '6', A3: '7', D1: '=SUM(Amounts)*MW("CCO")' }, NAMED));
+    const other = { ...moved(named, cut('A2', 'E7')), 'xl/workbook.xml': strToU8(strFromU8(named['xl/workbook.xml']).replace(/name="Data"/, 'name="Run"').replace(/Data!/g, 'Run!')) };
+    expect((await opened(other, 0, 3)).said).toBe(true);
     // (a name LET gives is not the workbook's of that name: cutting a cell of that one changes nothing here)
     const formula = '=LET(Amounts,B1,Amounts*MW("CCO"))';
     const f = await saved(await book({ A1: '5', A2: '6', A3: '7', B1: '2', D1: formula }, NAMED));
