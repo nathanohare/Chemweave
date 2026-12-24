@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { Doc, type Atom } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { countElectrons } from '../src/chem/electrons';
-import { linkRead } from '../src/chem/labels';
+import { linkRead, tokenize } from '../src/chem/labels';
 import { atomWarnings } from '../src/chem/warnings';
 import { labelTip, labelTipBonds, labelTipJoins } from '../src/chem/label-tip';
 import { inPlaceSmiles } from '../src/chem/expand';
