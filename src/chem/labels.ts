@@ -2317,7 +2317,7 @@ class LabelBuilder {
       if (own && [16, 34, 52].includes(a.z)) { chalcogen = true; free = u ? u % 2 : 2; }
       else if (own && [15, 33].includes(a.z)) { chalcogen = true; free = u ? (u + 1) % 2 || (u < 3 ? 3 - u : 0) : 3; }
       else free = this.open(i);
-      if (free > 0) at.push(...(free === 1 ? [i] : [i, i]));
+      for (let k = 0; k < Math.min(free, 2); k++) at.push(i);
     });
     return chalcogen && at.length === 1 ? at[0] : -1;
   }
