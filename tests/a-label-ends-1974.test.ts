@@ -158,6 +158,12 @@ describe('what a label between two bonds is not read as', () => {
       expect(read(again)).not.toMatch(/[\\/]/);
     }
   });
+  it('takes the longest name that fits at each place', () => {
+    const names = (l: string) => tokenize(l).map((t) => t.text);
+    expect(names('OEWG')).toEqual(['O', 'EWG']);
+    expect(names('CH2LG')).toEqual(['C', 'H', 'LG']);
+    expect(names('CH2Boc')).toEqual(['C', 'H', 'Boc']);
+  });
   it('reads a label of a hundred thousand characters without failing', () => {
     const { doc, id } = between('CO'.repeat(70000));
     expect(() => { toMolfile(doc, doc.atoms.keys()); atomWarnings(doc, doc.atoms.get(id)!); }).not.toThrow();

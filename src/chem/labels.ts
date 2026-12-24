@@ -409,7 +409,7 @@ const DT_FORMULA = (k: string): boolean => {
   const parts = rest.match(/[A-Z][a-z]?\d*/g) ?? [];
   return /[DT]/.test(rest) && parts.join('') === rest && parts.every((x) => { const e = trimEndChars(x, '0123456789'); return e === 'D' || e === 'T' || elementNumber(e) !== undefined; });
 };
-/** The names by their first letter, so that a label isn't tried against every name at every letter of it (a very long one took seconds). */
+/** The names by their first character, so that a label isn't tried against every name at every letter of it (slow for a very long one). */
 const byFirstLetter = (names: string[]): Map<string, string[]> => { const m = new Map<string, string[]>(); for (const n of names) { const at = m.get(n[0]); if (at) at.push(n); else m.set(n[0], [n]); } return m; };
 const nickNames = () => byFirstLetter(Object.keys(NICKNAMES)
   .filter((k) => !(/^[CNOSB][A-Z0-9]/.test(k) && formulaLike(k)) && !PHOSPHINE.test(k) && !WHOLE_ONLY.has(k))
