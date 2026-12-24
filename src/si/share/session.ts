@@ -444,8 +444,8 @@ export class Session {
     if (!at) { this.stamp = null; this.shared = new Set(); return; }
     if (at.stamp === this.stamp) return;
     const got = await this.openShared(at.files, problems);
-    if (got) this.keepRest(at.files);
     if (!got || !(got.history.id === this.history.id ? this.merge(got.history, got.blobs, '', problems) : this.adopt(got, problems))) return;
+    this.keepRest(at.files);
     at.accept?.();
     this.stamp = at.stamp;
     this.shared = new Set(got.history.state.entries.map((e) => e.id));

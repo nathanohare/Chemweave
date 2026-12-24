@@ -126,6 +126,16 @@ describe('what others changed, in words', () => {
     expect(list(t.a, was)).toEqual(['Reaction Optimization ▸ Table (B): Row: 3 | new 3 | *a* | 0 °C | 30 min | 90 → Deleted']);
     const row = reviewer(t.a).open(was)[0] as UpdateCard;
     expect(row.parts[0].old).toEqual({ text: '3 | new 3 | *a* | 0 °C | 30 min | 90' });
+    // (in the table's order, and not what was typed and put back before)
+    const z = await apart(none, edited((o) => { insertColumn(o, 1); o.rows.forEach((r, i) => { r[1].text = `n${i}`; }); })), had = seenAll(z.a.live.session.state);
+    await later(z, [z.b, edited((o) => { o.rows[3][6].text = '12'; })]); await rejectAll(z, had);
+    const then = seenAll(z.a.live.session.state);
+    await later(z, [z.b, edited((o) => { deleteRow(o, 3); })]);
+    expect(list(z.a, then)).toEqual(['Reaction Optimization ▸ Table (B): Row: 3 | n3 | NaBH4 (1.5) | EtOH | 0 °C | 30 min | 90 → Deleted']);
+    const w = await apart(edited((o) => { insertColumn(o, 1); o.rows.forEach((r, i) => { r[1].text = `n${i}`; }); }), none);
+    await edited((o) => { deleteColumn(o, 1); deleteRow(o, 3); })(w.a); await edited((o) => { o.rows[3][1].text = 'typed'; })(w.b);
+    for (let i = 0; i < 2; i++) for (const p of [w.a, w.b]) { await p.live.save(); settle(w.cloud); }
+    expect(list(w.a).join('; ')).toContain('Deleted / 3 | typed | NaBH4');
     // (what someone typed where a row and a column go is in the question about the row)
     const x = await apart(edited((o) => { deleteColumn(o, 5); deleteRow(o, 3); }), edited((o) => { o.rows[3][5].text = '91'; }));
     expect(list(x.a).join('; ')).toContain('Deleted / 3 | NaBH4 (1.5) | EtOH | 0 °C | 30 min | 91');
@@ -153,6 +163,45 @@ describe('what others changed, in words', () => {
     const v = await apart(none, async (p) => { await flag('Weigh again')(p); await resolve(true)(p); }), then = seenAll(v.a.live.session.state);
     await later(v, [v.b, async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', false); }]);
     expect(list(v.a, then)).toEqual(['2c ▸ Comment on Yield (B): - → Deleted']);
+  });
+
+  it('says what became of a resolved comment over several saves, and when that was put back', async () => {
+    const at = compoundAnchor(C, 'yield'), flag = (text: string): Do => async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', true, text); };
+    const resolve = (isDone: boolean): Do => async (p) => { await p.project.resolveFlag(at, isDone); }, edit = (text: string): Do => async (p) => { await p.project.editFlagNote(at, null, text); };
+    const start = async () => { const t = await apart(none, async (p) => { await flag('Weigh again')(p); await resolve(true)(p); }); return { t, was: seenAll(t.a.live.session.state) }; };
+    const x = await start();
+    await later(x.t, [x.t.b, edit('Dry it')]); await later(x.t, [x.t.b, resolve(false)]);
+    expect(list(x.t.a, x.was).join()).not.toContain('Resolved');
+    expect(list(x.t.a, x.was).join()).toContain('Dry it');
+    const y = await start();
+    await later(y.t, [y.t.b, resolve(false)]);
+    await rejectAll(y.t, y.was);
+    expect(done(y.t.a, y.was)).toEqual(['Comment on Yield: Resolved']);
+    const z = await start();
+    await later(z.t, [z.t.b, flag('Another matter')]);
+    expect(list(z.t.a, z.was).join()).toContain('Another matter');
+    expect(list(z.t.a, z.was).join()).not.toContain('Reopened');
+  });
+
+  it('says a text that someone replaced by another kind of file, after an edit and against one', async () => {
+    const at = (p: Program): string => `${p.project.compound(C).folder}/notes.txt`, text = (t: string): Do => async (p) => { await p.folder.writeBytes(at(p), enc(t)); }, other: Do = async (p) => { await p.folder.writeBytes(at(p), Uint8Array.of(0xff, 0xfe, 0, 0x80)); };
+    const t = await apart(none, text('One.')), was = seenAll(t.a.live.session.state);
+    await later(t, [t.b, text('Two.')]); await later(t, [t.b, other]);
+    expect(list(t.a, was)).toEqual(['2c ▸ Notes (B): - → notes.txt']);
+    const u = await apart(none, text('One.')), mine = u.a.folder.writeBytes(at(u.a), enc('One, and more.'));
+    await mine; await other(u.b);
+    for (let i = 0; i < 2; i++) for (const p of [u.a, u.b]) { await p.live.save(); settle(u.cloud); }
+    const card = list(u.a).find((x) => x.includes(' / '));
+    expect(card).toContain('Kept, with what was changed in it');
+    expect(card).toContain('notes.txt');
+  });
+
+  it('lists a reference another person added that is one with one’s own', async () => {
+    const add = (id: string, title: string): Do => async (p) => { await p.folder.writeText('references.json', JSON.stringify([{ id, title, doi: '10.1000/one' }], null, 2) + '\n'); };
+    const t = await apart(add('r-aaaaaa1', 'A title'), add('r-bbbbbb2', 'A title'));
+    expect(list(t.a).join()).toMatch(/A title/);
+    expect(list(t.b).join()).toMatch(/A title/);
+    expect([...list(t.a), ...list(t.b)].join()).not.toMatch(/→ -/);
   });
 
   it('says a resolved comment that was edited, and lists a text that is another kind of file now', async () => {
