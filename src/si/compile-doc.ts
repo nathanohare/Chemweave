@@ -753,7 +753,7 @@ class Compiler {
       if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; ${left}.`);
       return false;
     }
-    if (cut) this.notes.push(`${where}: ${name} is incomplete (its file ends too soon), so part of the picture may be blank. Replace it with a complete copy.`);
+    if (cut) this.noteCutShort(name, where);
     const of = /\.pdf$/i.test(name) ? this.pdfPageCount ?? pics.length : 1;
     const frame = figure && pics.length === 1 && of === 1 && pics[0] ? figureFrame(figure.place, pics[0].w, this.textW) : undefined;
     if (figure && figure.place.position !== 'inline' && !frame) this.notes.push(`${where}: ${name} has more than one page; printed in the line.`);
@@ -765,6 +765,11 @@ class Compiler {
       this.b.endPara(this.full({ align: frame ? 'center' : align ?? 'center', keepNext: true, spaceAfter: 4, ...(frame ? { frame } : {}) }, true));
     }
     return figure ? { frame } : true;
+  }
+
+  /** Say that a picture's file ends too soon (pngCutShort). */
+  private noteCutShort(name: string, where: string): void {
+    this.notes.push(`${where}: ${name} is incomplete (its file ends too soon), so part of the picture may be blank. Replace it with a complete copy.`);
   }
 
   /** A figure's picture cropped and turned: an SVG here, a photo by the host (null when it can't be). */
@@ -868,6 +873,7 @@ class Compiler {
       const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, widthCm ? (widthCm / 2.54) * PT : undefined, 1))[0] : pictureObject(name, bytes, { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined);
       if (/\.pdf$/i.test(name)) this.noteUndrawnAt({ owner: owner.key, field: 'table', file: image });
       if (!pic) { if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: the picture ${name} in a table cell could not be read; omitted.`); continue; }
+      if (pngCutShort(bytes)) this.noteCutShort(name, where);
       pictures.set(`${r}:${k}`, this.b.reserve(pic));
     }
     // each cell: its text (and picture) into its place in the shape
@@ -1282,6 +1288,7 @@ class Compiler {
     const pic = /\.pdf$/i.test(name) ? (await this.pdfPictures(bytes, name, where, room, undefined, 1))[0] ?? null : pictureObject(name, bytes, room);
     if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
     if (!pic && !/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; omitted.`);
+    if (pic && pngCutShort(bytes)) this.noteCutShort(name, where);
     if (pic && (this.pdfPageCount ?? 1) > 1) this.notes.push(`${where}: ${name} has ${this.pdfPageCount} pages; only the first ${onlyFirst}.`);
     return pic;
   }
@@ -1464,6 +1471,7 @@ class Compiler {
         } else {
           const pic = pictureObject(file, bytes, { w: 1e6, h: 1e6 });
           if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture${/\.tiff?$/i.test(file) ? ' (TIFF pictures are not placed in the document yet)' : ''}; omitted.`); continue; }
+          if (pngCutShort(bytes)) this.noteCutShort(file, where);
           pages = [{ src: pic.src, w: pic.w, h: pic.h, ...(pic.px ? { px: pic.px } : {}) }];
         }
         // (a page that could not be drawn is a box saying so, the pages after it keeping their numbers and settings)
@@ -1690,6 +1698,7 @@ class Compiler {
     if (kind === 'picture') {
       const pic = pictureObject(file, bytes, room);
       if (!pic) { this.notes.push(`${where}: ${file} could not be read as a picture; omitted.`); return; }
+      if (pngCutShort(bytes)) this.noteCutShort(file, where);
       start();
       title();
       this.b.object(pic);
