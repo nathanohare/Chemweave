@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+//
+// Settings of two browser tabs, and other small leftovers of 24 December 2026. (no source needed: the values are the
+// tests' own text)
+
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { emptyLibrary, type LibraryData } from '../src/library/library';
+import type { Library } from '../src/library/library-store';
+import * as st from '../src/settings';
+import { CompoundLibraryWindow, type CompoundLibraryHost } from '../src/ui/compound-library';
+
+type Tab = { s: st.Settings; m: typeof st; save: (more: Partial<st.Settings>) => Promise<void> };
+/** Two tabs of the page: each has a copy of the module of its own. */
+const copies: (typeof st)[] = [];
+beforeAll(async () => { for (let k = 0; k < 2; k++) { vi.resetModules(); copies.push(await import('../src/settings')); } }, 60_000);
+/** One of them, just opened. */
+async function tab(m = copies[0]): Promise<Tab> {
+  const t: Tab = { s: await m.loadSettings(), m, save: async (more) => { t.s = { ...t.s, ...more }; m.saveSettings(t.s); await m.flushSettings(); } };
+  m.settingsInUse?.(t.s);
+  return t;
+}
+const both = async () => [await tab(copies[0]), await tab(copies[1])];
+const KEY = 'chem-illustrator.settings';
+const stored = () => st.parseSettings(localStorage.getItem(KEY));
+
+describe('settings changed in two browser tabs', () => {
+  beforeEach(() => localStorage.clear());
+  it('are all kept', async () => {
+    await (await tab()).save({ fixedLength: true });
+    const [a, b] = await both();
+    await a.save({ titleBar: a.s.titleBar, fixedLength: false });
+    await b.save({ stickyHotspot: !b.s.stickyHotspot });
+    await b.save({ snapAngleStep: 30 });
+    expect(stored()).toMatchObject({ fixedLength: false, stickyHotspot: b.s.stickyHotspot, snapAngleStep: 30 });
+    // (changed in both: the last one)
+    await b.save({ fixedLength: false });
+    await a.save({ fixedLength: true });
+    expect(stored().fixedLength).toBe(true);
+  });
+  it('are written over where they are set on purpose, as by an import', async () => {
+    await (await tab()).save({ snapAngleStep: 15 });
+    const [a, b] = await both();
+    await a.save({ snapAngleStep: 30 });
+    b.m.settingsSet(['snapAngleStep']);
+    await b.save({});
+    expect(stored().snapAngleStep).toBe(15);
+  });
+  it('are written whole where the stored ones are damaged or gone, and again after a full storage', async () => {
+    await (await tab()).save({ snapAngleStep: 15 });
+    const a = await tab();
+    localStorage.setItem(KEY, '{damaged');
+    await a.save({ fixedLength: false });
+    expect(stored()).toMatchObject({ snapAngleStep: 15, fixedLength: false });
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+    await a.save({ snapAngleStep: 30 });
+    full.mockRestore();
+    await a.save({});
+    expect(stored().snapAngleStep).toBe(30);
+  });
+});
+
+describe('structures left out as others are added to the Compound Library', () => {
+  beforeAll(() => {
+    const dlg = HTMLDialogElement.prototype;
+    dlg.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+    dlg.show ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+    dlg.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
+    Element.prototype.scrollIntoView ??= function () { /* jsdom has none */ };
+  });
+  const MOL = 'x\n  test\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0\nM  END\n';
+  for (const button of ['Add Selected', 'Add Numbered from File']) {
+    it(`are said, with why (${button})`, async () => {
+      let data: LibraryData = emptyLibrary();
+      const lib = { load: async () => {}, get now() { return data; }, onChange: () => () => {}, change: (f: (l: LibraryData) => LibraryData) => { data = f(data); }, problem: '' } as unknown as Library;
+      const flash = vi.fn((_text: string) => {});
+      // (methane, as SMILES; two others have no answer from the engine and one can't be read)
+      const read = async (said?: { stopped: string; missed?: number; unread?: number }) => { if (said) Object.assign(said, { stopped: 'It stopped.', missed: 2, unread: 1 }); return [{ molfile: MOL, smiles: 'C', formula: 'CH4', mw: 16.04, label: '1' }]; };
+      const host = { flash, selected: read, numbered: read, insertsInto: () => 'the drawing', picture: () => null, fileName: () => '', location: async () => {} } as unknown as CompoundLibraryHost;
+      await new CompoundLibraryWindow(lib, host).open([]);
+      [...document.querySelectorAll('dialog.compound-library button')].find((b) => b.textContent === button)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await vi.waitFor(() => expect(flash).toHaveBeenCalled());
+      expect(data.compounds).toHaveLength(1);
+      expect(flash.mock.calls.at(-1)![0]).toMatch(/Added 1 compound .*2 structures weren't added: the chemistry engine stopped.* 1 structure wasn't added: it couldn't be read/);
+      document.querySelectorAll('dialog').forEach((d) => d.remove());
+    });
+  }
+  it('are counted as the structures are read', async () => {
+    const main = readFileSync('src/main.ts', 'utf8'), at = main.indexOf('async function structuresFor(');
+    const js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const none = () => null, each = [{ atoms: [1] }, { atoms: [2] }, { atoms: [3] }];
+    const deps: Record<string, unknown> = {
+      withSalts: () => each, repeatGroups: none, saltMolfile: () => '', flagOwners: none, copiedDrawing: () => ({ contents: none }), libraryPart: none, numberedLeft: none, genericNamesOf: () => [],
+      polymerForm: none, placeSpecies: none, polymerFrom: async () => null,
+      weighMolfiles: async (_: string[], said: { stopped: string; missed?: number }) => { Object.assign(said, { stopped: 'It stopped.', missed: 1 }); return [{ smiles: 'C', formula: 'CH4', mw: 16.04 }, null, null]; },
+    };
+    const structuresFor = new Function(...Object.keys(deps), `${js}; return structuresFor;`)(...Object.values(deps)) as (d: unknown, given: unknown[], said: object) => Promise<unknown[]>;
+    const said = { stopped: '' };
+    expect(await structuresFor(null, each, said)).toHaveLength(1);
+    expect(await structuresFor(null, each, said)).toHaveLength(1);
+    expect(said).toEqual({ stopped: 'It stopped.', missed: 2, unread: 2 });
+  });
+});

@@ -14,7 +14,7 @@ import { afterSmiles, closedSmiles } from '../chem/reaction-io';
 import type { DocStyle } from '../style';
 import { STYLE_PRESETS } from '../drawing-styles';
 import type { ReadResult } from '../recognise/reader';
-import { shownPart, whitePaper, type Pixels } from '../recognise/picture';
+import { shownPart, whiteCards, whitePaper, type Pixels } from '../recognise/picture';
 import { editableFromParts, readFrame, type Editable, type PartRead, type PictureLook, type StyleChoice } from '../recognise/editable';
 import { strokeWidthPx } from '../recognise/measure';
 import { partPixels, schemeParts } from '../recognise/leftover';
@@ -184,7 +184,8 @@ export async function readPicture(host: MakeEditableHost, pic: Picture, ds: DocS
   // the boxes round structures taken out first (editableFromParts takes them out the same way)
   // (and the arrows: an arrow reaching from one box to the next joins them into one part)
   const framed = withoutFrames(shown.p).p;
-  const bare = rubOut(framed, findArrows(framed, Math.max(12, 25 / shown.ptPerPx)).filter((a) => a.headStyle !== 'none' || a.tailStyle !== 'none').flatMap((a) => a.marks));
+  const seen = whiteCards(framed, 0.2);
+  const bare = rubOut(framed, findArrows(seen.p, Math.max(12, 25 / shown.ptPerPx)).filter((a) => a.headStyle !== 'none' || a.tailStyle !== 'none').flatMap((a) => a.marks), seen.card);
   const boxes = schemeParts(bare, partGap(shown.ptPerPx));
   const parts: FromPictureRead[] = [];
   const problems: string[] = [];

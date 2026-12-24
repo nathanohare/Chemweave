@@ -234,9 +234,9 @@ const FILL_NOISE = 5;
  * squares of `side` pixels over at least 2% of the picture. `side` is more than any stroke is thick, so a structure drawn in gray is
  * no tone. Light tones only: a dark panel holds light lines.
  */
-export function paperTones(gray: Uint8Array, w: number, h: number, side: number): Uint8Array {
+export function paperTones(gray: Uint8Array, w: number, h: number, side: number, /** Takes the middle pixel of each solid square. */ squares?: number[]): Uint8Array {
   const tones = new Uint8Array(256);
-  const k = Math.max(8, Math.round(side) || 8);
+  const k = squareOf(side);
   const many = new Uint32Array(256);
   // (squares half over each other, so that a fill not much wider than one holds one wherever it lies; each counts for its own quarter)
   const step = k >> 1;
@@ -250,7 +250,9 @@ export function paperTones(gray: Uint8Array, w: number, h: number, side: number)
       if (g < DARKEST_PAPER || g > 253) continue;
       let flat = true;
       for (let j = y; flat && j < y + k; j++) for (let i = x; i < x + k; i++) if (Math.abs(gray[j * w + i] - g) > FILL_NOISE) { flat = false; break; }
-      if (flat) many[g] += step * step;
+      if (!flat) continue;
+      many[g] += step * step;
+      squares?.push((y + step) * w + x + step);
     }
   }
   // (a tone and the levels one off it are the same fill, rounded)
@@ -260,6 +262,36 @@ export function paperTones(gray: Uint8Array, w: number, h: number, side: number)
     for (let d = -FILL_NOISE - 1; d <= FILL_NOISE + 1; d++) tones[Math.min(255, g + d)] = 1;
   }
   return tones;
+}
+
+/** The side of the solid squares a card is told by, in whole pixels. */
+const squareOf = (side: number): number => Math.max(8, Math.round(side) || 8);
+
+/** How far a pixel may be from a card's color in red, green or blue, and be the card's: colored ink as light as the card is further off. */
+const CARD_NEAR = 40;
+
+/** The pixels of a picture that are paper though they are not white: 1 for each on a flat gray or tinted card (paperTones) in the card's own color. */
+export function cardPixels(p: Pixels, side: number): Uint8Array {
+  const n = p.width * p.height, d = p.data, on = new Uint8Array(n), squares: number[] = [];
+  const gray = grayLevels(p), tones = paperTones(gray, p.width, p.height, side, squares);
+  const near = (i: number, j: number) => Math.abs(d[i * 4] - d[j * 4]) <= CARD_NEAR && Math.abs(d[i * 4 + 1] - d[j * 4 + 1]) <= CARD_NEAR && Math.abs(d[i * 4 + 2] - d[j * 4 + 2]) <= CARD_NEAR;
+  // (a square of one gray can hold two colors, ink as light as its card: the middle has to be the color of its edges)
+  const r = (squareOf(side) >> 1) - 1, W = p.width, even = (k: number) => [-1, 0, 1].every((y) => [-1, 0, 1].every((x) => near(k, k + r * (y * W + x))));
+  // (one pixel for each color the cards have; more than a few are a photo's, told by the gray alone)
+  const cards: number[] = [];
+  for (const k of squares) if (tones[gray[k]] && !cards.some((c) => near(c, k)) && even(k) && cards.push(k) > 20) break;
+  for (let i = 0; i < n; i++) if (tones[gray[i]] && (cards.length > 20 || d[i * 4 + 3] < 255 || cards.some((c) => near(c, i)))) on[i] = 1;
+  return on;
+}
+
+/** A picture with its darker cards made white, to look for lines on them: a card darker than the palest ink (`ink`, 0 to 1) is otherwise one mark with all that is drawn on it. The picture itself where it has none. */
+export function whiteCards(p: Pixels, ink: number): { p: Pixels; card: Uint8Array | null } {
+  // (squares wider than a stroke is thick)
+  const card = cardPixels(p, 20), gray = grayLevels(p);
+  if (!card.some((x, i) => x && 1 - gray[i] / 255 > ink)) return { p, card: null };
+  const data = new Uint8ClampedArray(p.data);
+  for (let i = 0; i < card.length; i++) if (card[i]) data.set([255, 255, 255, 255], i * 4);
+  return { p: { width: p.width, height: p.height, data }, card };
 }
 
 /** How dark each pixel is as a gray level (0 black, 255 white), over white where it is see-through. */

@@ -8,10 +8,10 @@ import type { Pixels } from '../src/recognise/picture';
 let decoded: Pixels | null = null;
 vi.mock('../src/ui/import-structures', () => ({ decodePicture: vi.fn(async () => decoded) }));
 
-import { inkBox, whitePaper } from '../src/recognise/picture';
+import { cardPixels, inkBox, whitePaper } from '../src/recognise/picture';
 import { findDrawings } from '../src/recognise/find';
 import { schemeParts } from '../src/recognise/leftover';
-import { findFrames } from '../src/recognise/frames';
+import { findFrames, withoutFrames } from '../src/recognise/frames';
 import { captionsFrom, marksOf, textRuns, type ReadLine } from '../src/recognise/scheme-extras';
 import { editableFromParts } from '../src/recognise/editable';
 import { makeEditable, restyle, type MakeEditableHost } from '../src/ui/doc-make-editable';
@@ -435,5 +435,48 @@ describe('changing between the original and the default style', () => {
     const got = (await restyle(old, 'match', ACS_1996))!;
     expect(got.fromPicture!.at.w).toBeCloseTo(d0.fromPicture!.at.w, 4);
     expect(got.fromPicture!.at.h).toBeCloseTo(d0.fromPicture!.at.h, 4);
+  });
+});
+
+describe('a card darker than light gray', () => {
+  const CARD: [number, number, number] = [190, 190, 190];
+  /** A white page with such a card on it. */
+  const carded = () => {
+    const p = blank(700, 300);
+    for (let y = 20; y < 280; y++) for (let x = 20; x < 400; x++) p.data.set([...CARD, 255], (y * 700 + x) * 4);
+    return p;
+  };
+  it('has its boxes and arrows found, and taken off it', () => {
+    const p = carded();
+    // (a box 2 pixels thick, and an arrow with a solid head)
+    for (const y of [50, 170]) line(p, [50, y], [180, y]);
+    for (const x of [50, 180]) line(p, [x, 50], [x, 170]);
+    word(p, 100, 105, 5);
+    line(p, [220, 110], [340, 110]);
+    for (let x = 340; x <= 364; x++) fill(p, x, 110 - Math.round((364 - x) / 3), x, 110 + Math.round((364 - x) / 3));
+    const { p: bare, frames } = withoutFrames(p);
+    expect(frames).toHaveLength(1);
+    expect(frames[0].x1).toBeCloseTo(50, -1);
+    // (the card's gray where the box was)
+    expect([...bare.data.subarray((50 * 700 + 90) * 4, (50 * 700 + 90) * 4 + 3)]).toEqual(CARD);
+    const made = editableFromParts([], p, 0.5, 'match', ACS_1996, [], []);
+    expect(made.contents.arrows).toHaveLength(1);
+    expect(made.contents.shapes.filter((s) => s.kind === 'rect')).toHaveLength(1);
+  });
+  it('keeps colored ink as light as the card', () => {
+    const p = carded(), on = hexagon(120, 140, 60);
+    ring(p, on);
+    // (orange of the card's own luminance: 0.299 r + 0.587 g + 0.114 b)
+    const orange = [255, 178, 81];
+    expect(Math.round(0.299 * orange[0] + 0.587 * orange[1] + 0.114 * orange[2])).toBe(190);
+    for (let y = 100; y < 106; y++) for (let x = 250; x < 330; x++) p.data.set([...orange, 255], (y * 700 + x) * 4);
+    const card = cardPixels(p, 20);
+    expect(card[200 * 700 + 300]).toBe(1);
+    expect(card[103 * 700 + 290]).toBe(0);
+    expect(schemeParts(p, 10)).toHaveLength(1);
+    // (a tinted card is one all the same, and so is a noisy one)
+    const tint = blank(300, 300, [214, 226, 200]);
+    for (let i = 0; i < 300 * 300; i++) for (let c = 0; c < 3; c++) tint.data[i * 4 + c] += (i * 7 + c) % 5 - 2;
+    expect(cardPixels(tint, 20).reduce((n, x) => n + x, 0)).toBe(300 * 300);
   });
 });

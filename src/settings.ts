@@ -790,6 +790,40 @@ async function readSettings(notice: (msg: string) => void, store: SettingsStore)
   return parseSettings(null);
 }
 
+/** Settings by name, each as text to compare. */
+type Texts = Map<string, string>;
+const textsOf = (text: string): Texts => new Map(Object.entries(JSON.parse(text) as Record<string, unknown>).map(([k, v]) => [k, JSON.stringify(v)]));
+/** This window's settings as it last read or saved them, and as they stood in the browser's storage then: another tab of the page saves there too. */
+let mine: Texts | null = null, seen: Texts = new Map();
+
+/** The settings this window starts with (loadSettings', once they are in use): from here on it saves over another tab's only what is changed here. */
+export function settingsInUse(s: Settings): void {
+  mine = textsOf(settingsText(s));
+  if (isTauri()) return;
+  try { seen = textsOf(localStorage.getItem(STORAGE_KEY) ?? '{}'); } catch { seen = new Map(); }
+}
+
+/** Settings set on purpose, though they may be what this window has already (an import, a reset): the next save writes them over another tab's. */
+export function settingsSet(keys: readonly string[]): void {
+  for (const k of keys) mine?.delete(k);
+}
+
+/** Save this window's settings in the browser: with those another tab changed since, where this window left them alone. */
+function saveBesideOtherTabs(text: string): void {
+  const own = JSON.parse(text) as Record<string, unknown>, now = textsOf(text), was = mine;
+  let kept: Record<string, unknown> = {};
+  const stored = localStorage.getItem(STORAGE_KEY);
+  // (nothing there, or damaged: written whole)
+  if (was && stored !== null && settingsReadable(stored)) {
+    const there = JSON.parse(stored) as Record<string, unknown>;
+    kept = Object.fromEntries(Object.entries(there).filter(([k, v]) => k !== 'app' && k !== 'version' && now.get(k) === was.get(k) && JSON.stringify(v) !== seen.get(k)));
+  }
+  localStorage.setItem(STORAGE_KEY, Object.keys(kept).length ? JSON.stringify({ ...own, ...kept }, null, 2) + '\n' : text);
+  // (only once saved: a full storage leaves them to be written next time)
+  mine = now;
+  for (const k of new Set([...now.keys(), ...seen.keys()])) if (!Object.hasOwn(kept, k)) { const v = now.get(k); if (v === undefined) seen.delete(k); else seen.set(k, v); }
+}
+
 let pending: { timer: ReturnType<typeof setTimeout>; write: () => Promise<void> } | null = null;
 
 /** Save settings shortly (several quick changes make one write). Failures are reported, never fatal. */
@@ -801,7 +835,7 @@ export function saveSettings(s: Settings, onError: (msg: string) => void = () =>
     try {
       // (in a browser this happens at once, before anything is awaited, so a page being left still gets it)
       if (isTauri()) await desktopSettings.write(text);
-      else localStorage.setItem(STORAGE_KEY, text);
+      else saveBesideOtherTabs(text);
     } catch (e) {
       onError(`Settings were not saved: ${e}`);
     }

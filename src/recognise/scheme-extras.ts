@@ -74,11 +74,11 @@ export function paperRound(p: Pixels, m: Pick<Mark, 'pixels'>, /** Whether a pix
 }
 
 /** The picture with these marks made paper (and the soft edges round them). */
-export function rubOut(p: Pixels, marks: Mark[]): Pixels {
+export function rubOut(p: Pixels, marks: Mark[], /** The pixels of a gray card (whiteCards): paper, however dark. */ card: Uint8Array | null = null): Pixels {
   const out = new Uint8ClampedArray(p.data);
   const W = p.width, H = p.height;
   for (const m of marks) {
-    const paper = paperRound(p, m);
+    const paper = card ? paperRound(p, m, (k) => dark(p, k) > INK && !card[k]) : paperRound(p, m);
     for (const k of m.pixels) {
       const x = k % W, y = (k - x) / W;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {

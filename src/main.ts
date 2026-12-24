@@ -323,7 +323,7 @@ import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look
 import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, setPageInput, wheelBy, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
 import { keymap, COMMAND_NAMES, nameNudges, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeepsUndo, fieldKeyHandler, fieldsSaved, fileKeyAction, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
-import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
+import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsInUse, settingsSet, THIS_COMPUTER, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, autoArrowGap, ARROW_GAP_MAX, arrowRules } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
 import { TypingDialog } from './ui/typing-dialog';
@@ -491,6 +491,7 @@ import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, moveLibrary, moveLibraryHome, forgetDamagedPlace, DamagedPlaceError, LIBRARY_FILE } from './library/library-store';
 import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/closing';
 import { measuredReports } from './library/saved-reports';
+import type { LeftOut } from './library/left-out';
 import { newId, noteMentions, sameIsomer, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, parseZoteroLink } from './library/online';
 import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, isomerMolfile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
@@ -9643,8 +9644,8 @@ function withoutMasses(r: FragmentResult): FragmentResult {
   return hasWildcard(r) ? { ...r, formula: '', mw: 0, exact: 0 } : r;
 }
 
-/** What the chemistry engine said when it stopped on a structure asked about ('' while it answers), said instead of calling the structure unreadable, and how many it gave no answer for. */
-interface EngineSaid { stopped: string; missed?: number }
+/** What the chemistry engine said when it stopped on a structure asked about ('' while it answers), said instead of calling the structure unreadable, how many it gave no answer for, and how many were left out for another reason. */
+type EngineSaid = LeftOut;
 
 async function weighMolfiles(mbs: string[], said?: EngineSaid): Promise<(FragmentResult | null)[]> {
   if (!mbs.length) return [];
@@ -9685,8 +9686,14 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   const named = parts.map((p, i) => genericNamesOf(d, p.atoms).length > 0 || left[i]);
   // (a polymer, brackets labeled n, is kept as one: its SMILES says which atoms repeat, and it has no formula or weight)
   const forms = parts.map((p, i) => (left[i] ? null : polymerForm(d, p.atoms, placeSpecies(d, p.ions), groups, owners)));
-  const w = await weighMolfiles(mbs, said);
+  const own: EngineSaid = { stopped: '' }, w = await weighMolfiles(mbs, own);
   const polymers = await Promise.all(forms.map(polymerFrom));
+  if (said) {
+    const none = parts.filter((_, i) => !w[i] || (forms[i] && !polymers[i])).length, missed = own.missed ?? 0;
+    said.stopped ||= own.stopped;
+    if (missed) said.missed = (said.missed ?? 0) + missed;
+    if (none > missed) said.unread = (said.unread ?? 0) + none - missed;
+  }
   const out: StructureIn[] = [];
   parts.forEach((p, i) => {
     const r = w[i];
@@ -9718,10 +9725,9 @@ function pickedDrawing(): Doc | null {
   return null;
 }
 
-/** The structures selected in the tab showing; a string says why there are none. */
-async function selectedForLibrary(): Promise<StructureIn[] | string> {
+/** The structures selected in the tab showing; a string says why there are none, and `said` takes how many of them were left out. */
+async function selectedForLibrary(said: EngineSaid = { stopped: '' }): Promise<StructureIn[] | string> {
   if (!chem.ready) return engineDownText();
-  const said: EngineSaid = { stopped: '' };
   if (docActive() || sheetActive()) {
     const d = pickedDrawing();
     if (!d?.atoms.size) return docActive() ? 'Click a structure in the document first.' : 'Click a cell with a structure in it first.';
@@ -9736,11 +9742,12 @@ async function selectedForLibrary(): Promise<StructureIn[] | string> {
 /** The structures that have a SMILES (not one with a numbered repeat group too large to draw out); a string says why there are none. */
 function withSmiles(got: StructureIn[], said?: EngineSaid): StructureIn[] | string {
   const usable = got.filter((s) => s.smiles);
+  if (said && usable.length < got.length) said.repeats = (said.repeats ?? 0) + got.length - usable.length;
   return usable.length ? usable : got.length ? REPEAT_LEFT_SMILES : said?.stopped || 'The structure couldn\'t be read (check its valences).';
 }
 
 /** Every structure with a compound number in the tab with the keys (a canvas beside a document, once clicked). */
-async function numberedForLibrary(): Promise<StructureIn[] | string> {
+async function numberedForLibrary(said: EngineSaid = { stopped: '' }): Promise<StructureIn[] | string> {
   if (!chem.ready) return engineDownText();
   const t = ws.mainOf(focusTab());
   const out: StructureIn[] = [];
@@ -9751,9 +9758,9 @@ async function numberedForLibrary(): Promise<StructureIn[] | string> {
   else docs.push(ws.docOf(t));
   // (every drawing is read before the first wait: the slide showing is the app's own drawing, which
   // shows another slide or tab if one is picked while the weights are worked out)
-  const said: EngineSaid = { stopped: '' };
-  for (const got of await Promise.all(docs.map((d) => structuresFor(d, partsOf(d).filter((p) => p.label), said)))) out.push(...got.filter((s) => s.smiles));
-  return out.length ? out : said.stopped || 'No structure in this file has a compound number under it (Chemistry ▸ Labels and Numbers ▸ Number Compounds… adds them).';
+  for (const got of await Promise.all(docs.map((d) => structuresFor(d, partsOf(d).filter((p) => p.label), said)))) out.push(...got);
+  const usable = withSmiles(out, said);
+  return out.length ? usable : said.stopped || 'No structure in this file has a compound number under it (Chemistry ▸ Labels and Numbers ▸ Number Compounds… adds them).';
 }
 
 /** A library compound as a drawing in `style`, with its number under it. */
@@ -9862,8 +9869,8 @@ async function noteFileCompounds(tab: Tab): Promise<void> {
 // (the window is loaded when first opened)
 const compoundHost = {
   flash,
-  selected: () => selectedForLibrary(),
-  numbered: () => numberedForLibrary(),
+  selected: (said) => selectedForLibrary(said),
+  numbered: (said) => numberedForLibrary(said),
   fromText: async (text) => {
     const r = await textToStructure(text, ACS_1996);
     if ('error' in r) return r;
@@ -19144,6 +19151,7 @@ async function importSettingsFile(say: (text: string, ms?: number) => void = fla
   if (!read) { say(`${got.name} isn't a Chemweave settings file (use one saved with Export Settings).`); return; }
   applySettings(read.settings);
   emptyDrawingTakesDefaultPage();
+  settingsSet(read.only ? [read.only] : Object.keys(read.settings).filter((k) => !(THIS_COMPUTER as readonly string[]).includes(k)));
   storeSettings();
   // (a Settings page open, the General page's Import Settings among them, starts again from what was imported: its
   // Discard would otherwise put the old settings back. The page is new, so the message goes to the status bar)
@@ -19470,6 +19478,7 @@ void loadSettings((msg) => flash(msg, 12000)).then((s) => {
   applySettings(s);
   emptyDrawingTakesDefaultPage();
   settingsLoaded = true;
+  settingsInUse(currentSettings());
   // (after the tabs kept over an update are open again: the copies offered at start would otherwise be offered as they open)
   void startAfterReopen(tabsReopened.opened, (made) => keeper.start(made));
   // (web SI projects left unsaved by a closed tab or a crash: offered back a moment after starting)
@@ -23193,6 +23202,7 @@ function resetSettingsKeys(keys: readonly (keyof Settings)[], parts: { [K in key
     patch[k] = was;
   }
   applySettings({ ...cur, ...patch } as Settings);
+  settingsSet(Object.keys(patch));
   storeSettings();
 }
 

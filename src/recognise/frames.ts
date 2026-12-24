@@ -4,7 +4,7 @@
 // as part of a structure becomes bonds, and boxes touching arrows join a whole scheme into one
 // part), and made a box of its own: its line width, rounded corners and shadow as drawn.
 
-import type { Pixels } from './picture';
+import { whiteCards, type Pixels } from './picture';
 import { marksOf, rubOut, type Mark } from './scheme-extras';
 
 /** A box found: its sides through the middle of its lines (pixels), line width, corners and shadow. */
@@ -109,6 +109,7 @@ export function findFrames(p: Pixels): FoundFrame[] {
 
 /** The picture with its boxes taken out, and the boxes. */
 export function withoutFrames(p: Pixels): { p: Pixels; frames: FoundFrame[] } {
-  const frames = findFrames(p);
-  return { p: frames.length ? rubOut(p, frames.flatMap((f) => f.marks)) : p, frames };
+  // (on a card darker than the palest ink too)
+  const seen = whiteCards(p, INK), frames = findFrames(seen.p);
+  return { p: frames.length ? rubOut(p, frames.flatMap((f) => f.marks), seen.card) : p, frames };
 }
