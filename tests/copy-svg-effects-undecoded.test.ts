@@ -166,7 +166,7 @@ describe('Copy as SVG of a picture whose effects could not be made', () => {
     const main = readFileSync('src/main.ts', 'utf8');
     const command = (from: string) => { const at = main.indexOf(from); expect(at).toBeGreaterThan(-1); return main.slice(at, main.indexOf('\n  },', at)); };
     // the spreadsheet's (a structure in a cell) and the Document's
-    for (const body of [command("'copy-svg': async () => {\n    const d = activeStructureDoc();"), command("'copy-svg': async () => {\n    const d = pickedFigureDoc();")]) {
+    for (const body of [command("'copy-svg': async () => {\n    const d = activeStructureDoc();"), command("'copy-svg': async () => {\n    const o = pickedFigure();")]) {
       expect(body).toContain('SVG_NOT_READ');
       expect(body).toContain('missedPicturesNote(got.missed)');
     }

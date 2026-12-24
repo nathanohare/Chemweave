@@ -450,8 +450,8 @@ function structureLook(c: Contents, atoms: Atom[], bonds: Bond[], told: Map<numb
   const rings = c.shapes.filter((s) => s.ring?.length && told.has(s.ring[0]));
   if (!rings.length && ![...looks.values(), ...bondLooks.values()].some((l) => l !== '[]')) return '';
   const ringLook = (s: Shape): string => {
-    const { color, fillColor, filled, fill, fill2, gradAngle, gradRadial, pattern, patternColor, patternSize, transparency, shadow } = s;
-    return rounded({ color: hue(color), fillColor: fillColor?.toLowerCase(), filled, fill, fill2, gradAngle, gradRadial, pattern, patternColor, patternSize, transparency, shadow });
+    const { color, fillColor, filled, fill, fill2, gradAngle, gradRadial, shadeSteps, pattern, patternColor, patternSize, transparency, shadow } = s;
+    return rounded({ color: hue(color), fillColor: fillColor?.toLowerCase(), filled, fill, fill2, gradAngle, gradRadial, shadeSteps, pattern, patternColor, patternSize, transparency, shadow });
   };
   const ringsAt = new Map<number, string[]>();
   for (const s of rings) for (const id of s.ring!) ringsAt.set(id, [...(ringsAt.get(id) ?? []), ringLook(s)]);

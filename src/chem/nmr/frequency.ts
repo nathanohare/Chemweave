@@ -158,6 +158,8 @@ export function withoutListLabels(list: string): string {
   for (const re of [SPACED_LABELS, COMMA_LABELS]) {
     if ((out.match(re)?.length ?? 0) >= 2) out = out.replace(re, '$1');
   }
+  // (nothing taken out: the first look has already said that there are none)
+  if (out === list) return out;
   const whole = [...out.matchAll(WHOLE_COMMA_LABELS)];
   if (whole.length >= 2 && (whole.some((m) => Number(m[2]) > 30) || labelsFromFirst(out))) out = out.replace(WHOLE_COMMA_LABELS, '$1');
   return out;
@@ -192,15 +194,15 @@ const NEXT_HEADING = /^(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})\s?[A-Z][a-z]?(?:\s
 /** An isomer's or rotamer's name just before a place: what is "reported" there is that isomer's, not the literature's. */
 export const ISOMER_BEFORE = /(?:^|[^A-Za-z])(?:major|minor|(?:[a-z]{0,12}(?:isom|rotam|om))ers?)(?![A-Za-z])[^\d]{0,40}$/i;
 /** The shifts with decimals of a stretch of a list, in order, its brackets read past. */
-const ownShifts = (text: string): number[] => [...text.replace(/\((?:[^()]|\([^()]{0,300}\)){0,300}\)/g, ' ').matchAll(/(?:^|[^\w.])(\d{1,3}\.\d{1,3})(?![\d.])/g)].map((m) => Number(m[1]));
+const ownShifts = (text: string): number[] => [...text.replace(/\((?:[^()]|\([^()]{0,300}\)){0,300}\)/g, ' ').matchAll(/(?:^|[^\w.])((?:[-−](?=\d))?\d{1,3}\.\d{1,3})(?![\d.])/g)].map((m) => Number(m[1].replace('−', '-')));
 /** Where a list of the literature's shifts that goes on at `at` ends: at the next semicolon, the end of the sentence, a δH or δC or another list's
  *  heading, outside brackets. `measured`: the report's own shifts, where semicolons stand between them and the literature's may go on past one,
  *  "lit. 170.6; 128.5; 21.1": as long as each is close to the next of them, else it is the list's own next shift, "128.6; 128.4; lit. 128.6; 77.2". */
 function literatureListEnd(text: string, at: number, measured: number[] = []): number {
   let depth = 0, k = 0;
   const goesOn = (end: number): boolean => {
-    const m = ++k < measured.length ? /^;\s{0,3}(\d{1,3})[.,](\d{1,3})(?!\d)/.exec(text.slice(end, end + 12)) : null;
-    return !!m && Math.abs(Number(`${m[1]}.${m[2]}`) - measured[k]) <= (measured[k] > 15 ? 1 : 0.1);
+    const m = ++k < measured.length ? /^;\s{0,3}([-−]?\d{1,3})(?:[.,](\d{1,3}))?(?![\d.])/.exec(text.slice(end, end + 13)) : null;
+    return !!m && Math.abs(Number(`${m[1].replace('−', '-')}.${m[2] ?? 0}`) - measured[k]) <= (measured.some((x) => x > 15) ? 1 : 0.1);
   };
   for (let end = at; end < text.length; end++) {
     const ch = text[end];
@@ -271,7 +273,7 @@ export function withoutLiteratureShifts(text: string): string {
     // (one with a decimal comma waits for withoutLaterLiterature, after the commas are read)
     if (!whole && /^[-−]?\d{1,3},\d/.test(text.slice(end, end + 6))) continue;
     out += `${text.slice(from, start)} `;
-    from = whole ? literatureListEnd(text, end, /[;]\s{0,3}$/.test(before) && first !== last && Math.abs(value - first) < Math.abs(value - last) && /\d\s{0,3}(?:\([^()]{0,80}\)\s{0,3})?;\s{0,3}\d/.test(text.slice(at, start)) ? ownShifts(points(text.slice(Math.max(at, from), start))) : []) : end + literatureShift(text.slice(end, end + 130));
+    from = whole ? literatureListEnd(text, end, /[;]\s{0,3}$/.test(before) && first !== last && Math.abs(value - first) < Math.abs(value - last) && /\d\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,80}\)\s{0,3})?[;,]\s{0,3}[-−]?\d/.test(text.slice(at, start)) ? ownShifts(points(text.slice(Math.max(at, from), start))) : []) : end + literatureShift(text.slice(end, end + 130));
   }
   return out + text.slice(from);
 }

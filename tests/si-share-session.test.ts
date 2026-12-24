@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hashOf, itemsOf, HISTORY_FILE, type Files } from '../src/si/merge/items';
 import { addEntries, newHistory, openHistory, record, withoutHistory } from '../src/si/merge/history';
-import { isConflictCopy, KEEP_DAYS, newWho, Session, type Me } from '../src/si/share/session';
+import { lowered, isConflictCopy, KEEP_DAYS, newWho, Session, type Me } from '../src/si/share/session';
 import { madeFrom, openFrom, readChangeFile, startOf, writeChangeFile } from '../src/si/share/change-file';
 import { fixture } from './si-merge-fixture';
 import { C, C2, dec, dice, enc, Person, read, sameItems } from './si-merge-helpers';
@@ -766,7 +766,7 @@ describe('three computers and a folder that synchronizes as it likes', () => {
     settle(cloud);
     const last = await new User(pcs[1], 'D').open(), all = last.session.state;
     expect([...made].filter((id) => !all.entries.some((e) => e.id === id))).toEqual([]);
-    const now = itemsOf(inFile(pcs[0])).items;
+    const now = itemsOf(lowered(inFile(pcs[0]))).items;
     for (const u of left) { sameItems(u.session.state.items, now); expect(u.open_.map((c) => c.id).sort()).toEqual(last.open_.map((c) => c.id).sort()); }
     for (const [v, f] of typed) if (f === 'pdf') expect([...inFile(pcs[2]).keys()].some((p) => p.endsWith(`/spectra/${v}.pdf`)), v).toBe(true);
     // (one of a computer that never changed anything can't be told from a file someone named so: it stays, and nothing is in it alone)
