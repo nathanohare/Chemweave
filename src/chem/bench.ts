@@ -231,14 +231,14 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
       if (denied) continue;
       // (one it changes at, after those it is said to be stable to, is as good as the first)
       const first = !k || (!kept && !!changeAt(before, t.slice(end, end + 80)));
-      kept++;
       // (after the first one, a temperature is a melting point only where the text says so or a clause starts with it,
       // so that the 20 °C of "Decomposes at 200 °C; density 1.2 at 20 °C" is none)
       // (nor the melting point of what it turns into, "to the oxide, which melts at 2000 °C")
-      if (!first && /\bwhich melts/i.test(before)) continue;
+      if (k && /\bwhich melts/i.test(before)) continue;
       if (!first && !/melt|\bm\.? ?p\b|fusion/i.test(before) && !(cut >= 0 && startsValue(before, t.slice(end, end + 80)))) continue;
       // (nor one it loses its water at, or a glass transition)
       if (meltsNot(before, t.slice(end, end + 80))) continue;
+      kept++;
       const change = changeAt(before, t.slice(end, end + 80)), c = celsiusOf(m);
       // (nor is "100 °C (sublimes)" taken before one another source gives)
       if (!change?.only && change?.how !== 'sublimes') return change ? { c, how: change.how } : { c };

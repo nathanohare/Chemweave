@@ -9,7 +9,10 @@ const PUG = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug';
 const VIEW = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound';
 export const PUBCHEM_HOST = 'pubchem.ncbi.nlm.nih.gov';
 
+import { readMeltingPoint } from './bench';
+import { meltsNot } from './source-values';
 import { normalBoilingText } from './boiling-point';
+import { trimEndChars } from '../text/space-runs';
 import type { CompoundCard } from '../sheet/compound';
 import { cxFields, cxSmiles, smilesAtoms } from './reaction-io';
 
@@ -249,6 +252,18 @@ function boilingTexts(view: unknown): string[] {
   return normal === undefined || first.includes(normal) ? first : [normal, ...first.slice(0, 2)];
 }
 
+/** Whether a source's text gives only the temperature the compound loses its water at, or a glass transition. */
+function noMelting(t: string): boolean {
+  const m = /\d(?:\s?[-–]\s?\d{1,4})?\s?°\s?[CFK]/.exec(t);
+  return !!m && meltsNot(trimEndChars(t.slice(0, m.index), '0123456789.'), t.slice(m.index + m[0].length)) && readMeltingPoint([t]) === null;
+}
+
+/** The first melting points as written, those that are none last: not "loses 2H2O at 120 °C" first while another source gives one. */
+function meltingTexts(view: unknown): string[] {
+  const all = readValues(view, 20);
+  return [...all.filter((t) => !noMelting(t)), ...all.filter(noMelting)].slice(0, 3);
+}
+
 /** Everything the Analysis panel shows for a compound, by its PubChem number. */
 export async function pubchemCompound(cid: number, fetchFn: Fetch = fetch): Promise<Compound> {
   const props = (await get(`${PUG}/compound/cid/${cid}/property/Title,IUPACName/JSON`, fetchFn)) as { PropertyTable?: { Properties?: Record<string, unknown>[] } } | null;
@@ -265,7 +280,7 @@ export async function pubchemCompound(cid: number, fetchFn: Fetch = fetch): Prom
     iupac: typeof p.IUPACName === 'string' ? p.IUPACName : '',
     cas: casNumbers(syn?.InformationList?.Information?.[0]?.Synonym ?? []),
     hazards: readHazards(ghs),
-    meltingPoint: readValues(mp),
+    meltingPoint: meltingTexts(mp),
     boilingPoint: boilingTexts(bp),
     density: readValues(density),
     vaporPressure: readValues(vp),
@@ -328,7 +343,7 @@ export async function pubchemCard(q: { name: string } | { smiles: string } | { c
   put('CAS', casNumbers(syn?.InformationList?.Information?.[0]?.Synonym ?? [])[0]);
   if (measured) {
     const view = (heading: string) => get(`${VIEW}/${cid}/JSON?heading=${encodeURIComponent(heading)}`, fetchFn);
-    put('Melting point', readValues(await view('Melting Point'), 1)[0]);
+    put('Melting point', meltingTexts(await view('Melting Point'))[0]);
     put('Boiling point', normalBoilingText(readValues(await view('Boiling Point'), 20)));
     put('Density', readValues(await view('Density'), 1)[0]);
     const hz = readHazards(await view('GHS Classification'));
