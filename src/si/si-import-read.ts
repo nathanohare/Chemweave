@@ -20,6 +20,7 @@ import { passwordKind } from '../io/ooxml';
 import { WORD_MAX_COLS } from '../table';
 import { isAlnum, isLower, median, rx, search, match, strip, rstrip, lstrip, sub } from './py';
 import { pushAll } from '../io/min-max';
+import { withoutGuides } from '../io/phonetic';
 
 /** progress(done, total): false stops reading (the result then says it was stopped). */
 export type Progress = ((done: number, total: number) => boolean | void) | null;
@@ -465,6 +466,7 @@ function openDocx(name: string, bytes: Uint8Array): { res: ReadResult; parts: El
     z = unzipDocx(bytes);
     if (!z['word/document.xml']) { const e = new Error('word/document.xml'); e.name = 'KeyError'; throw e; }
     doc = parseXml(new TextDecoder().decode(z['word/document.xml']));
+    withoutGuides(doc);
   } catch (e) {
     res.error = docxProblem(name, e, 'It may be damaged, or still open and locked: save it again from Word.');
     return none;

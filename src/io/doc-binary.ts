@@ -11,6 +11,7 @@ import { COL_GAP, type DocObject, type DocText, type SectionBreak } from '../doc
 import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
+import { ENCLOSED_NOTE, GUIDES_NOTE, overlaidText } from './phonetic';
 import { hyperlinkParts } from './field-link';
 import { linkFromTarget } from '../links';
 import { tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
@@ -315,11 +316,13 @@ class FieldStack {
     if (f.link) this.links.push(f);
   }
 
-  end(): void {
+  /** The end of the innermost field; the instruction of one with no result. */
+  end(): string | undefined {
     const f = this.all.pop();
-    if (!f) { if (this.goneCode.pop()) this.goneInCode--; return; }
+    if (!f) { if (this.goneCode.pop()) this.goneInCode--; return undefined; }
     if (f.inCode) this.codes.pop();
     if (this.links[this.links.length - 1] === f) this.links.pop();
+    return f.inCode ? f.code : undefined;
   }
 
   /** Text read now is part of this field's instruction (the innermost field still in its code), or none. */
@@ -1029,11 +1032,15 @@ class DocReader {
         const code = ch.charCodeAt(0);
         if (code === 0x13) { fields.begin(); continue; }
         if (code === 0x14 && fields.length) { fields.separate(); continue; }
-        if (code === 0x15 && fields.length) { fields.end(); continue; }
+        const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
+        if (code === 0x15 && fields.length) {
+          const text = this.overlaid(fields, c), link = fields.link();
+          if (text) runs.push({ ...this.look(c), ...(link ? { link } : {}), text });
+          continue;
+        }
         // (what a field in an outer field's instruction shows is part of that instruction, not text)
         const field = fields.code();
         if (field) { field.code += ch; continue; }
-        const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
         if (c.deleted || c.hidden) continue;
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
         // (a line break, 0x0B, ends a line of the paragraph: the next is a soft line of it, as in the text)
@@ -1064,6 +1071,19 @@ class DocReader {
 
   /** The first section's columns, when it has more than one. */
   private firstPage: Section['page'] | null = null;
+
+  /**
+   * The innermost field ended at a character that looks as `c`: the text it is on where it lays characters over one another and has no result
+   * (Word's phonetic guides and enclosed characters: overlaidText), else ''. In another field's instruction it is part of that.
+   */
+  private overlaid(fields: FieldStack, c: Chp): string {
+    const code = fields.end(), got = code !== undefined ? overlaidText(code) : null;
+    if (!got || c.deleted || c.hidden) return '';
+    const outer = fields.code();
+    if (outer) { outer.code += got.text; return ''; }
+    this.warnings.add(got.guide ? GUIDES_NOTE : ENCLOSED_NOTE);
+    return got.text;
+  }
 
   /** Pictures and drawn shapes left out (in the text and the notes). */
   private pictures = 0;
@@ -1227,6 +1247,17 @@ class DocReader {
       cellLine = null;
       cellCounter = new ListCounter();
     };
+    /** Text read at file position `fc`, put in the cell or the paragraph it is in. */
+    const putText = (text: string, base: rt.RunStyle, link: string | undefined, fc: number) => {
+      if (lookup(pap, fc)?.inTable || cell.length) {
+        // (the paragraph a character is in says whether it is in a table, from its paragraph mark)
+        cell.push({ ...base, ...(link ? { link } : {}), text });
+        return;
+      }
+      if (rows.length) flushTable();
+      if (pend && pend.look === base && pend.link === link) pend.text += text;
+      else { flushText(); pend = { text, look: base, link }; }
+    };
     for (let cp = 0; cp < chars.length; cp++) {
       const { ch, fc } = chars[cp];
       const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
@@ -1235,7 +1266,11 @@ class DocReader {
       if (started) pushAll(pendingMarks, started);
       if (code === 0x13) { fields.begin(); continue; }
       if (code === 0x14 && fields.length) { fields.separate(); continue; }
-      if (code === 0x15 && fields.length) { fields.end(); continue; }
+      if (code === 0x15 && fields.length) {
+        const text = this.overlaid(fields, c);
+        if (text) putText(text, this.look(c), fields.link(), fc);
+        continue;
+      }
       // (what a field in an outer field's instruction shows is part of that instruction, not text)
       const field = fields.code();
       if (field) { field.code += ch; continue; }
@@ -1300,14 +1335,7 @@ class DocReader {
         else if (code < 0x20) continue;
       }
       if (text === ch && code >= 0x20) { const shown = this.shownChar(c, ch); if (!shown.text) continue; text = shown.text; base = shown.look; }
-      if (lookup(pap, fc)?.inTable || cell.length) {
-        // (the paragraph a character is in says whether it is in a table, from its paragraph mark)
-        cell.push({ ...base, ...(link ? { link } : {}), text });
-        continue;
-      }
-      if (rows.length) flushTable();
-      if (pend && pend.look === base && pend.link === link) pend.text += text;
-      else { flushText(); pend = { text, look: base, link }; }
+      putText(text, base, link, fc);
     }
     if (cell.length) endCell();
     if (row.length) rows.push({ cells: row });

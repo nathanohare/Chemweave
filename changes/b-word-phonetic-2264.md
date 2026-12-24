@@ -1,0 +1,2 @@
+Fixed: Text with a phonetic guide (furigana, ruby, or pinyin over the characters) in a Word file is read and stays in the file when it is saved: the text was dropped without a message, and saving deleted it. The small guide itself is left out, and Chemweave says so.
+Fixed: The same text is read from .rtf and older .doc files, by Import SI and Manuscript Check, and without its guide run into it from .odt files and pasted web pages. Characters with a circle round them (Word's Enclose Characters) are read from .rtf and .doc files too.
