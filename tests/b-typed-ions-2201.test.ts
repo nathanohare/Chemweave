@@ -72,6 +72,8 @@ describe('a thiol, thioether or phosphine in brackets', () => {
   });
   it.each([
     // no source needed: N-methylcysteine and its methyl ester, 2-(methylamino)ethanethiol, 2-methoxyethanethiol and the others, written out
+    ['HSCH2CH(CO2H)S', 'CSC(CS)C(=O)O'], ['HSCH2CH(CO2H)NMe', 'CN(C)C(CS)C(=O)O'], ['HSC(CH3)2CH(CO2H)NH', 'CNC(C(=O)O)C(C)(C)S'], ['HS(CH2)3', 'CCCCS'], ['HS(CH2CH2O)3', 'COCCOCCOCCS'], ['HSCH2CMe2O', 'COC(C)(C)CS'], ['HSCH2CH(CO2H)', 'CC(CS)C(=O)O'],
+    ['HSCH2CH2COS', 'CSC(=O)CCS'], ['HSC6H4O', 'COc1ccc(S)cc1'], ['HSCH2CH2OCH2CH2O', 'COCCOCCS'],
     ['HSCH2CH(CO2H)NH', 'CNC(CS)C(=O)O'], ['HSCH2CH(CO2Me)NH', 'CNC(CS)C(=O)OC'], ['HSCH2CH2NH', 'CNCCS'], ['HSCH2CH2O', 'COCCS'], ['HSCH2CH2S', 'CSCCS'],
     ['HSeCH2CH(CO2H)NH', 'CNC(C[SeH])C(=O)O'], ['H2PCH2CH2NH', 'CNCCP'], ['HSCH2CH(NH2)CO', 'CC(=O)C(N)CS'], ['HSCH2CH2CO', 'CC(=O)CCS'],
   ])('%s, a thiol, selenol or phosphine written first, is joined by its other end', (label, smiles) => {

@@ -3037,11 +3037,60 @@ function reversedItems(items: Item[], ext: number): Item[] | 'unread' | null {
   if (hFirst) return hFirst;
   const sulfonate = sulfonateFirst(items, ext) ?? oxygensFirst(items, ext) ?? perhaloFirst(items, ext);
   if (sulfonate) return sulfonate;
+  const thiol = thiolFirst(items, ext);
+  if (thiol) return thiol;
   const back = readBackwards(items, ext);
   const acyl = carboxylateFirst(items, ext, back !== null) ?? joinedInside(items, ext, back);
   // (an acyloxy end whose part before the C can't be read whole, MeCHCO2 or CH2CH2PhCO2: 'unread',
   // so the label is shown as one that can't be read, not read backwards as a peroxide with no flag)
   return acyl ?? acyloxyFirst(items, ext) ?? esterJoinedLast(items, ext) ?? back;
+}
+
+/**
+ * A thiol, selenol, phosphine or arsine written first (HSCH2CH2O, H2PCH2CH2NH, a cysteine's HSCH2CH(CO2H)NH):
+ * joined by the last atom of its chain, as HOCH2CH2O is, though its S or P has room for the bond in a higher
+ * valence. Only for a plain chain of carbons with their hydrogens or groups, phenylenes, and O, S or NH between two
+ * of them (HSCH2CH2OCH2CH2O), and only where the last atom has just that bond to make: not one with an acyl's or
+ * thioacyl's bare C (HSCH2CO, HSCH2CH2COS), one that ends in a bare N (HSCH2CN) or a formyl (HSCHO), nor one with
+ * no bond left (HSCH2CH2OH), which read as before. Null for any other label.
+ */
+function thiolFirst(items: Item[], ext: number): Item[] | null {
+  const isEl = (it: Item | undefined, syms: string[]) => !!it && 'tok' in it && it.tok.kind === 'el' && syms.includes(it.tok.text) && it.tok.count <= 1 && !it.tok.charge && !it.tok.mass;
+  const x = isH(items[0]) ? 1 : 0, h = items[1 - x];
+  if (ext !== 1 || items.length < 3 || !isEl(items[x], ['S', 'Se', 'P', 'As']) || !isH(h) || !('tok' in h) || h.tok.charge
+    || Math.max(1, h.tok.count) !== (isEl(items[x], ['S', 'Se']) ? 1 : 2)) return null;
+  const reads = (out: Item[]): Item[] | null => {
+    const b = new LabelBuilder(ext);
+    b.seq(out);
+    return b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() ? out : null;
+  };
+  // (HS(CH2)3 and HS(CH2CH2O)3, as HO(CH2)3 is)
+  const run = items[2];
+  if (items.length === 3 && 'group' in run && !run.charge && run.count > 1 && !terminal(run) && isEl(run.group[0], ['C'])) return reads([{ ...run, rev: true }, items[x], h]);
+  // (the last atom of the chain: what is written after it is its own, the H of NH, the CO2H of CH(CO2H), the Me of NMe)
+  let k = items.length - 1;
+  while (k > 2 && (isBond(items[k]) || isH(items[k]) || 'group' in items[k] || terminal(items[k]))) k--;
+  if (items.length < 4 || k < 3 || !(isEl(items[k], ['C', 'N', 'O', 'S', 'Se']) || isPhenylene(items[k])) || (k === items.length - 1 && isEl(items[k], ['C', 'N']))) return null;
+  for (let i = 2; i <= k; i++) {
+    const it = items[i], next = items[i + 1], prev = items[i - 1];
+    if (isBond(it)) return null;
+    if (isH(it) || isPhenylene(it)) continue;
+    if ('group' in it) { if (isOxoItem(it) || (!terminal(it) && (i !== 2 || it.count < 2))) return null; continue; }
+    // (an OH or NH2 with no brackets, CHOHCH2, is no link of the chain)
+    if (i < k && !isEl(it, ['C']) && !terminal(it) && next && isH(next) && !(isEl(it, ['N']) && 'tok' in next && next.tok.count <= 1)) return null;
+    // (a C with one group and no H, CMeO, is a ketone's)
+    if (isEl(it, ['C']) && next && !isH(next) && !isBond(next) && terminal(next) && ('group' in next ? next.count : Math.max(1, next.tok.count)) < 2 && !(items[i + 2] && terminal(items[i + 2]))) return null;
+    if (i > 2 && terminal(it) && (isH(prev) || isEl(prev, ['C', 'N']))) continue;
+    const own = !!next && !isBond(next) && (isH(next) || terminal(next) || ('group' in next && !isOxoItem(next)));
+    if (isEl(it, ['C']) ? !own : i < k && !((isEl(it, ['O', 'S']) && !isEl(prev, ['C', 'S', 'O'])) || (isEl(it, ['N']) && own))) return null;
+    // (an O, S or N after a bare CH, a formyl's or an imine's, not a chain)
+    if (i === k && !isEl(it, ['C']) && isH(prev) && 'tok' in prev && Math.max(1, prev.tok.count) === 1) return null;
+  }
+  const before = acylBefore(items.slice(0, k));
+  if (!before) return null;
+  let n = k + 1;
+  while (n < items.length && isH(items[n])) n++;
+  return reads([...items.slice(k, n), { group: before, count: 1, charge: '', hang: true }, ...items.slice(n)]);
 }
 
 /** HSO4 joined to a structure, the hydrogen sulfate O–S(=O)2–OH as OSO3H is, not a chain O–O–O–O–S; null for any other label. */
@@ -3422,19 +3471,6 @@ function readBackwards(items: Item[], ext: number): Item[] | null {
       back.seq(rev);
       // (a charged label, HSCH2+, keeps the C-joined reading it had)
       if (rev.some((x) => 'tok' in x && !!x.tok.charge) || (back.finish() && !back.overValent().length)) return rev;
-    }
-    // (HSCH2CH2NH, HSCH2CH2O and a cysteine's HSCH2CH(CO2H)NH the same: the N, O, S or branched C at the other
-    // end joins, as in HOCH2CH2NH; not H2PO or HSSO3, with no chain between, nor a bare N, HSCH2CN,
-    // nor a C=O written CO or CHO)
-    const isBareC = (it: Item): boolean => 'tok' in it && it.tok.kind === 'el' && it.tok.text === 'C' && it.tok.count <= 1;
-    const mid = units[1]?.[0], bare = 'tok' in lastAt && lastAt.tok.kind === 'el' && lastAt.tok.count <= 1 ? lastAt.tok.text : '';
-    const ends = 'group' in lastAt || (last.length > 1 ? bare !== '' : bare === 'O' || bare === 'S' || bare === 'Se');
-    if (units.length > 2 && ends && !(last.length === 1 && bare && (isBareC(items[items.length - 2]) || (isBareC(items[items.length - 3]) && isH(items[items.length - 2]) && itemText(items[items.length - 2]) === 'H'))) && 'tok' in first && first.tok.kind === 'el' && ['S', 'Se', 'P', 'As'].includes(first.tok.text) && first.tok.count <= 1 && !first.tok.charge
-      && !rev.some((x) => 'tok' in x && !!x.tok.charge) && !(mid && 'tok' in mid && ['O', 'S', 'Se', 'P', 'As'].includes(mid.tok.text))) {
-      const back = new LabelBuilder(ext);
-      back.seq(rev);
-      // (one with a group on a C of its chain is then put together by joinedInside)
-      if ((back.finish() && !back.overValent().length) || joinedInside(items, ext, rev)) return rev;
     }
     const fwd = new LabelBuilder(ext);
     fwd.seq(items);
