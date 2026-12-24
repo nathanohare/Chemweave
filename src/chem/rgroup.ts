@@ -76,7 +76,7 @@ export function fillLabels(doc: Doc, atomIds: Iterable<number>, values: Readonly
     const drawn = groupTokens(a.label).map((g) => g.name).filter((n) => isDrawnGroup(valueIn(values, n)));
     if (drawn.length) {
       const made = openLabel(doc, id, bondLength);
-      if (made) out.push(...made); else for (const n of drawn) failed?.add(n);
+      if (made) for (const x of made) out.push(x); else for (const n of drawn) failed?.add(n);
       continue;
     }
     const label = labelWithGroups(a.label, values);
@@ -243,6 +243,20 @@ export function seriesNumbers(typed: readonly (string | undefined)[]): string[] 
 /** A column of the table after the compound numbers and R groups: calculated, or named by the person and filled in by hand. */
 export type RGroupColumn = { kind: 'formula' | 'mw' | 'exact'; on: boolean } | { kind: 'custom'; name: string; on: boolean };
 
+/** A compound of the table: its groups in the order of the labels, its own number if one was typed, and what was filled in under the custom columns, by columnKeys. */
+export interface RGroupRow { number?: string; values: GroupValue[]; own?: Readonly<Record<string, string>> }
+
+/** What each custom column's cells are kept under (its heading, told apart from another of the same heading), null for a calculated one. */
+export function columnKeys(columns: readonly RGroupColumn[]): (string | null)[] {
+  const seen = new Map<string, number>();
+  return columns.map((c) => {
+    if (c.kind !== 'custom') return null;
+    const name = c.name.trim(), n = (seen.get(name) ?? 0) + 1;
+    seen.set(name, n);
+    return `${n}:${name}`;
+  });
+}
+
 /** What the calculated columns are headed. */
 export const CALCULATED_COLUMNS = { formula: 'Formula', mw: 'MW', exact: 'Exact mass' } as const;
 
@@ -280,24 +294,29 @@ function formulaRuns(m: NonNullable<RowMass>): TextRun[] {
   ];
 }
 
+/** A calculated column's cell for one compound: ? where it couldn't be calculated. */
+export function calculatedRuns(kind: keyof typeof CALCULATED_COLUMNS, m: RowMass): TextRun[] {
+  if (kind === 'formula') return m ? formulaRuns(m) : [{ text: '?' }];
+  const n = kind === 'mw' ? m?.mw : m?.exact;
+  return [{ text: n != null ? n.toFixed(kind === 'mw' ? 2 : 4) : '?' }];
+}
+
 /**
  * The table's cells: a heading row, then a row per compound with its number (bold), its groups (typed as text, drawn
  * ones as their drawing or the text given for it), and the columns that are on, in their order: calculated ones filled
- * in, custom ones empty. Everything is an ordinary table afterwards, so any of it can be typed over.
+ * in, custom ones as filled in. Everything is an ordinary table afterwards, so any of it can be typed over.
  */
-export function rGroupCells(labels: string[], rows: { number: string; values: GroupValue[] }[], masses: RowMass[], columns: readonly RGroupColumn[], style?: DocStyle): { runs: TextRun[]; drawing?: CopiedDrawing }[][] {
+export function rGroupCells(labels: string[], rows: { number: string; values: GroupValue[]; own?: RGroupRow['own'] }[], masses: RowMass[], columns: readonly RGroupColumn[], style?: DocStyle): { runs: TextRun[]; drawing?: CopiedDrawing }[][] {
   const cell = (...runs: TextRun[]) => ({ runs: runs.filter((r) => r.text) });
-  const cols = columns.filter((c) => c.on);
+  const cols = columns.filter((c) => c.on), keys = columnKeys(columns).filter((_, i) => columns[i].on);
   const head = [cell({ text: 'Compound' }), ...labels.map((l) => cell({ text: l, formula: true })),
     ...cols.map((c) => cell({ text: c.kind === 'custom' ? c.name : CALCULATED_COLUMNS[c.kind] }))];
   const body = rows.map((r, i) => {
     const m = masses[i];
     const group = (v: GroupValue) => (isDrawnGroup(v) && !v.text && style ? { runs: [], drawing: { contents: v.drawing, style } } : cell({ text: groupText(v), formula: true }));
-    return [cell({ text: r.number, bold: true }), ...r.values.map(group), ...cols.map((c) => {
-      if (c.kind === 'custom') return cell();
-      if (c.kind === 'formula') return m ? cell(...formulaRuns(m)) : cell({ text: '?' });
-      const n = c.kind === 'mw' ? m?.mw : m?.exact;
-      return cell({ text: n != null ? n.toFixed(c.kind === 'mw' ? 2 : 4) : '?' });
+    return [cell({ text: r.number, bold: true }), ...r.values.map(group), ...cols.map((c, k) => {
+      if (c.kind === 'custom') return cell({ text: r.own?.[keys[k]!] ?? '' });
+      return cell(...calculatedRuns(c.kind, m));
     })];
   });
   return [head, ...body];

@@ -1,19 +1,19 @@
 // @vitest-environment jsdom
-// The R-Group Table's window: one compound number per row that the next rows go on from, one list of columns to
-// switch on and move, groups drawn with the pencil, and the whole structure shown for the row under the pointer.
+// The R-Group Table's window: the table as it will stand on the canvas, its rows and columns added, moved, named and
+// deleted right there, one compound number per row that the next rows go on from, groups drawn with the pencil, and the whole structure shown for the row under the pointer.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import { DEFAULT_RGROUP_COLUMNS, nextNumber, parseRGroupColumns, seriesNumbers, type RGroupColumn } from '../src/chem/rgroup';
+import { DEFAULT_RGROUP_COLUMNS, nextNumber, parseRGroupColumns, rGroupCells, seriesNumbers, type RGroupColumn, type RGroupRow, type RowMass } from '../src/chem/rgroup';
 import { attachmentStart, type DrawnGroup, type GroupValue } from '../src/chem/rgroup-draw';
 import { parseSettings, settingsText } from '../src/settings';
 import { ACS_1996 } from '../src/style';
 import { ask, type AskWindow } from '../src/ui/ask';
+import { closeContextMenu } from '../src/ui/context-menu';
 import { drawGroup, type GroupDrawing } from '../src/ui/draw-group';
 import { installModalGuard } from '../src/ui/modal-guard';
 import { dialogChanged, markDialogChanged } from '../src/ui/outside-click';
-import { rGroupColumnList } from '../src/ui/rgroup-columns';
-import { PREVIEW_AFTER, rGroupGrid } from '../src/ui/rgroup-grid';
+import { CALCULATE_AFTER, PREVIEW_AFTER, rGroupGrid } from '../src/ui/rgroup-grid';
 
 const methyl = (text?: string): DrawnGroup => ({ drawing: attachmentStart(ACS_1996), ...(text ? { text } : {}) });
 const named = (el: ParentNode, label: string) => el.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
@@ -21,7 +21,7 @@ const type = (i: HTMLInputElement, v: string) => { i.value = v; i.dispatchEvent(
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
 HTMLDialogElement.prototype.show ??= function (this: HTMLDialogElement) { this.open = true; };
 HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; setTimeout(() => this.dispatchEvent(new Event('close')), 0); };
-afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); });
+afterEach(() => { closeContextMenu(); vi.useRealTimers(); document.body.replaceChildren(); });
 
 describe('compound numbers', () => {
   it('go on from the row above: letters, numbers, a prefix, past z', () => {
@@ -46,44 +46,154 @@ describe('compound numbers', () => {
   });
 });
 
-describe('the column list', () => {
-  const show = (cols: readonly RGroupColumn[] = DEFAULT_RGROUP_COLUMNS) => { const l = rGroupColumnList(cols); document.body.append(l.el); return l; };
-  const names = (l: ReturnType<typeof show>) => l.read().map((c) => (c.kind === 'custom' ? c.name : c.kind) + (c.on ? '' : ' off'));
-  it('has the calculated and custom columns together, each with its own box', () => {
-    const l = show();
-    expect(names(l)).toEqual(['formula', 'mw', 'exact off', 'Yield (%)']);
-    named(l.el, 'Show Exact mass').click();
-    named(l.el, 'Show Yield (%)').click();
-    named(l.el, 'Show Formula').click();
-    expect(names(l)).toEqual(['formula off', 'mw', 'exact', 'Yield (%) off']);
+const press = (el: Element, key: string, more: KeyboardEventInit = {}) => { const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }); el.dispatchEvent(e); return e.defaultPrevented; };
+const choose = (g: HTMLElement, grip: string, item: string) => { named(g, grip).click(); [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((b) => b.textContent === item)!.click(); };
+const menuNow = (g: HTMLElement, of: string) => { named(g, of).click(); const got = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].map((b) => b.textContent + (b.disabled || b.getAttribute('aria-disabled') === 'true' ? ' off' : '')); closeContextMenu(); return got; };
+const live = (rows: RGroupRow[] = [], cols: readonly RGroupColumn[] = DEFAULT_RGROUP_COLUMNS, host = {}) => { const g = rGroupGrid(['R1'], rows, host, cols); document.body.append(g.el); return g; };
+const names = (g: ReturnType<typeof live>) => g.columns().map((c) => (c.kind === 'custom' ? c.name : c.kind) + (c.on ? '' : ' off'));
+
+describe('the columns of the table', () => {
+  it('are added from the + at its end, and deleted from their grip, which + then offers again', () => {
+    const g = live();
+    expect(names(g)).toEqual(['formula', 'mw', 'Yield (%)', 'exact off']);
+    expect(menuNow(g.el, 'Add Column')).toEqual(['Exact mass', 'Custom Column']);
+    choose(g.el, 'Add Column', 'Exact mass');
+    choose(g.el, 'Move Yield (%)', 'Delete Column');
+    choose(g.el, 'Move Formula', 'Delete Column');
+    expect(names(g)).toEqual(['mw', 'exact', 'Yield (%) off', 'formula off']);
+    expect(menuNow(g.el, 'Add Column')).toEqual(['Formula', 'Yield (%)', 'Custom Column']);
   });
-  it('moves any of them with the arrow keys, keeping the focus on its grip', () => {
-    const l = show();
-    const press = (label: string, key: string) => named(l.el, label).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
-    for (let i = 0; i < 5; i++) press('Move Yield (%)', 'ArrowUp');
-    expect(names(l)).toEqual(['Yield (%)', 'formula', 'mw', 'exact off']);
-    expect(document.activeElement).toBe(named(l.el, 'Move Yield (%)'));
-    press('Move Formula', 'ArrowDown');
-    expect(names(l)).toEqual(['Yield (%)', 'mw', 'formula', 'exact off']);
-  });
-  it('adds and deletes custom columns, and leaves out one with no name', () => {
-    const l = show();
-    l.el.querySelector<HTMLButtonElement>('.plate-add')!.click();
-    expect(l.read()).toHaveLength(4);
+  it('a custom one takes the heading typed into it, and is left out with no heading and nothing in it', () => {
+    const g = live();
+    choose(g.el, 'Add Column', 'Custom Column');
+    expect(names(g)).toHaveLength(4);
     type(document.activeElement as HTMLInputElement, ' ee (%) ');
-    expect(names(l).at(-1)).toBe('ee (%)');
-    l.el.querySelector<HTMLButtonElement>('button[title="Delete column"]')!.click();
-    expect(names(l)).toEqual(['formula', 'mw', 'exact off', 'ee (%)']);
+    expect(names(g)).toEqual(['formula', 'mw', 'Yield (%)', 'ee (%)', 'exact off']);
+    // Enter goes on to its first compound
+    expect(press(document.activeElement!, 'Enter')).toBe(true);
+    type(document.activeElement as HTMLInputElement, '94');
+    expect(g.read()).toEqual([{ values: [''], own: { '1:ee (%)': '94' } }]);
   });
-  it('stops at the most columns the settings keep, and says when it changed', () => {
-    const l = show(Array.from({ length: 39 }, (_, i): RGroupColumn => ({ kind: 'custom', name: `c${i}`, on: true })));
-    const add = l.el.querySelector<HTMLButtonElement>('.plate-add')!, heard = vi.fn();
-    l.el.addEventListener('rg-change', heard);
-    expect(add.disabled).toBe(false);
-    add.click();
-    expect([add.disabled, heard.mock.calls.length]).toEqual([true, 1]);
+  it('a calculated one is picked from the list in its heading, which has each only once', () => {
+    const g = live(), pick = named(g.el, 'Column value: MW') as unknown as HTMLSelectElement;
+    expect([...pick.options].map((o) => o.textContent)).toEqual(['MW', 'Exact mass', 'Custom…']);
+    pick.value = 'exact';
+    pick.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(names(g)).toEqual(['formula', 'exact', 'Yield (%)', 'mw off']);
   });
-  it('is kept in the settings in its order, and anything odd in a settings file is left out', () => {
+  it('move with the arrow keys, keeping the focus on the grip', () => {
+    const g = live();
+    for (let i = 0; i < 3; i++) press(named(g.el, 'Move Yield (%)'), 'ArrowLeft');
+    expect(names(g)).toEqual(['Yield (%)', 'formula', 'mw', 'exact off']);
+    expect(document.activeElement).toBe(named(g.el, 'Move Yield (%)'));
+    press(named(g.el, 'Move Formula'), 'ArrowRight');
+    expect(names(g)).toEqual(['Yield (%)', 'mw', 'formula', 'exact off']);
+  });
+  it('stop at the most custom ones the settings keep', () => {
+    const g = live([], Array.from({ length: 39 }, (_, i): RGroupColumn => ({ kind: 'custom', name: `c${i}`, on: true })));
+    choose(g.el, 'Add Column', 'Custom Column');
+    expect(menuNow(g.el, 'Add Column').at(-1)).toBe('Custom Column off');
+  });
+  it('keep what is under each apart when two have one heading, into the table', () => {
+    const cols: RGroupColumn[] = [{ kind: 'custom', name: 'ee', on: true }, { kind: 'mw', on: false }, { kind: 'custom', name: 'ee', on: true }];
+    const g = live([{ values: ['Me'], own: { '1:ee': '90', '2:ee': '95' } }], cols);
+    press(named(g.el, 'Move ee'), 'ArrowRight');
+    const [row] = g.read();
+    expect(rGroupCells(['R1'], [{ ...row, number: '1' }], [null], g.columns())[1].map((c) => c.runs.map((r) => r.text).join(''))).toEqual(['1', 'Me', '95', '90']);
+  });
+});
+
+describe('the rows of the table', () => {
+  const rowsOf = (g: ReturnType<typeof live>) => g.read().map((r) => r.values[0]);
+  const three = () => live([{ values: ['Me'] }, { values: ['Et'] }, { values: ['Ph'] }]);
+  it('are inserted, copied, moved and deleted from their grip', () => {
+    const g = three();
+    choose(g.el, 'Move compound 1', 'Duplicate Row');
+    expect(rowsOf(g)).toEqual(['Me', 'Me', 'Et', 'Ph']);
+    choose(g.el, 'Move compound 4', 'Move Up');
+    choose(g.el, 'Move compound 1', 'Delete Row');
+    expect(rowsOf(g)).toEqual(['Me', 'Ph', 'Et']);
+    choose(g.el, 'Move compound 1', 'Insert Row Above');
+    type(document.activeElement as HTMLInputElement, 'H');
+    expect(rowsOf(g)).toEqual(['H', 'Me', 'Ph', 'Et']);
+    press(named(g.el, 'Move compound 1'), 'ArrowDown');
+    expect(rowsOf(g)).toEqual(['Me', 'H', 'Ph', 'Et']);
+  });
+  it('go on with Enter, which starts another after the last filled one', () => {
+    const g = three();
+    named(g.el, 'Compound 3 R1').focus();
+    expect(press(document.activeElement!, 'Enter')).toBe(true);
+    expect(document.activeElement).toBe(named(g.el, 'Compound 4 R1'));
+    // (a blank one starts no more)
+    press(document.activeElement!, 'Enter');
+    expect(g.el.querySelectorAll('tbody tr')).toHaveLength(4);
+  });
+  it('Ctrl+Z takes back each step, all that was typed in a box as one, and Ctrl+Y brings it back', () => {
+    const g = three(), box = named(g.el, 'Compound 1 R1'), z = (o = {}) => press(document.activeElement!, 'z', { ctrlKey: true, ...o });
+    box.focus();
+    type(box, 'P'); type(box, 'Pr');
+    choose(g.el, 'Move compound 2', 'Delete Row');
+    expect(rowsOf(g)).toEqual(['Pr', 'Ph']);
+    z();
+    expect(rowsOf(g)).toEqual(['Pr', 'Et', 'Ph']);
+    z();
+    expect(rowsOf(g)).toEqual(['Me', 'Et', 'Ph']);
+    expect(g.el.contains(document.activeElement)).toBe(true);
+    z({ shiftKey: true });
+    press(document.activeElement!, 'y', { ctrlKey: true });
+    expect(rowsOf(g)).toEqual(['Pr', 'Ph']);
+  });
+  it('Ctrl+Enter makes the table from any box', () => {
+    const g = three(), form = document.createElement('form'), made = vi.fn((e: Event) => e.preventDefault());
+    form.requestSubmit = () => { form.dispatchEvent(new Event('submit', { cancelable: true })); };
+    form.addEventListener('submit', made);
+    document.body.append(form);
+    form.append(g.el);
+    expect(press(named(g.el, 'Compound 2 R1'), 'Enter', { ctrlKey: true })).toBe(true);
+    expect(made).toHaveBeenCalledTimes(1);
+  });
+  it('paste into the custom columns too, and pass over a calculated one', () => {
+    const g = live([], [{ kind: 'mw', on: true }, { kind: 'custom', name: 'Yield (%)', on: true }]);
+    named(g.el, 'Compound 1 R1').dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { getData: () => 'Me\t1\t85\nEt\t2\t72\n' } }));
+    expect(g.read()).toEqual([{ values: ['Me'], own: { '1:Yield (%)': '85' } }, { values: ['Et'], own: { '1:Yield (%)': '72' } }]);
+  });
+  it('read as they will on the canvas: formulas with real subscripts, bold numbers', () => {
+    const g = live([{ number: '2a', values: ['CO2Et'] }]);
+    const shown = (l: string) => named(g.el, l).previousElementSibling!;
+    expect(shown('Compound 1 R1').querySelector('sub')!.textContent).toBe('2');
+    expect(shown('Compound 2 number').textContent).toBe('2b');
+    expect(shown('Compound 1 number').innerHTML).toContain('bold');
+  });
+});
+
+describe('the calculated columns', () => {
+  // (C7H8O, anisole, 108.14: IUPAC abridged standard atomic weights 2021, C 12.011, H 1.008, O 15.999)
+  const anisole = { formula: 'C7H8O', mw: 108.14, exact: 108.0575 } as unknown as NonNullable<RowMass>;
+  it('follow the typing a moment later, and an answer that comes late is not shown', async () => {
+    vi.useFakeTimers();
+    const answers: ((m: RowMass[]) => void)[] = [], calculate = vi.fn((_: GroupValue[][]) => new Promise<RowMass[]>((r) => answers.push(r)));
+    const g = live([{ values: ['Me'] }], [{ kind: 'mw', on: true }], { calculate });
+    const cell = () => g.el.querySelector('.rg-calc')!.textContent;
+    await vi.advanceTimersByTimeAsync(CALCULATE_AFTER + 10);
+    expect(calculate.mock.calls).toEqual([[[['Me']]]]);
+    type(named(g.el, 'Compound 1 R1'), 'Et');
+    await vi.advanceTimersByTimeAsync(CALCULATE_AFTER + 10);
+    answers[1]([anisole]);
+    await vi.advanceTimersByTimeAsync(0);
+    answers[0]([null]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cell()).toBe('108.14');
+  });
+  it('show ? where the table will', async () => {
+    vi.useFakeTimers();
+    const g = live([{ values: ['Foo'] }], [{ kind: 'mw', on: true }], { calculate: async () => [null] });
+    await vi.advanceTimersByTimeAsync(CALCULATE_AFTER + 10);
+    expect([...g.el.querySelectorAll('.rg-calc')].map((c) => c.textContent)).toEqual(['?', '', '']);
+  });
+});
+
+describe('the columns in the settings', () => {
+  it('are kept in their order, and anything odd in a settings file is left out', () => {
     const cols: RGroupColumn[] = [{ kind: 'custom', name: 'ee (%)', on: false }, { kind: 'mw', on: true }, { kind: 'formula', on: false }, { kind: 'exact', on: true }];
     expect(parseSettings(settingsText({ ...parseSettings(null), rgroupColumns: cols })).rgroupColumns).toEqual(cols);
     expect(parseSettings('{}').rgroupColumns).toEqual(DEFAULT_RGROUP_COLUMNS);
@@ -103,7 +213,7 @@ describe('drawing a group from the grid', () => {
     await settle();
     expect(asked[0]).toEqual({ typed: 'Ph' });
     expect(g.read()).toEqual([{ values: [g1] }]);
-    expect(named(g.el, 'Compound 1 R1').hidden).toBe(true);
+    expect(named(g.el, 'Compound 1 R1')).toBeNull();
     // canceled: as it was
     g.el.querySelector<HTMLButtonElement>('.rg-pic')!.click();
     await settle();
@@ -114,7 +224,7 @@ describe('drawing a group from the grid', () => {
     expect(g.el.querySelector('.rg-pic')!.textContent).toBe('Me*');
     g.el.querySelector<HTMLButtonElement>('.rg-undraw')!.click();
     expect(g.read()).toEqual([]);
-    expect(named(g.el, 'Compound 1 R1').hidden).toBe(false);
+    expect(named(g.el, 'Compound 1 R1').value).toBe('');
   });
   it('keeps a drawing an empty cell is pasted over', () => {
     const g1 = methyl(), g = rGroupGrid(['R1', 'R2'], [{ values: ['Me', 'H'] }, { values: [g1, 'H'] }], {});

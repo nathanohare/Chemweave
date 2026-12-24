@@ -97,11 +97,10 @@ import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analy
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup } from './chem/polymer';
-import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RowMass } from './chem/rgroup';
-import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup } from './chem/rgroup-draw';
+import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RGroupRow, type RowMass } from './chem/rgroup';
+import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup, type GroupValue } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
-import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
-import { rGroupColumnList } from './ui/rgroup-columns';
+import { rGroupGrid } from './ui/rgroup-grid';
 import { drawGroup, type GroupDrawing } from './ui/draw-group';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
@@ -20168,6 +20167,9 @@ const groupDrawing = (style: DocStyle, problem: (c: Contents) => string | null):
   escape: () => { overlay.focus(); overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); },
 });
 
+/** How much larger than on the page the R-Group Table's window shows its table. */
+const RGROUP_SCALE = 1.5;
+
 /** A small picture of a drawing `w` × `h` for the R-Group Table's window, painted once it is on the page. */
 function smallPicture(d: Doc, w: number, h: number, most: number, pad: number): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -20201,6 +20203,12 @@ async function rGroupTable(): Promise<void> {
     if (!wrong) withGroups(core, ids, { [label]: { drawing: groupOnly(c) } }, failed);
     return wrong ?? (failed.size ? `This group can't take the place of ${label}: check the bond from the attachment point. It can't be a wedge where the structure's own bond to ${label} is one, or a double bond where the structure has no hydrogen to give up.` : null);
   };
+  // (null for a row that gets no formula: a group left empty, or one that could be anything, #366)
+  const massesOf = (values: GroupValue[][]): Promise<RowMass[]> => {
+    const mols = rowMolfiles(doc, ids, labels, values.map((v) => ({ values: v })));
+    return rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))),
+      (m, r) => (m?.left.length ? countedRow(doc, m, r, (mb, cuts, joins) => chem.fragments(mb, cuts, joins)) : undefined));
+  };
   const grid = rGroupGrid(labels, rowsForLabels(rGroupLast.rows, rGroupLast.labels, labels), {
     // (the drawing area can't show over a modal window: put aside while a group is drawn)
     draw: async (label, start) => {
@@ -20211,17 +20219,20 @@ async function rGroupTable(): Promise<void> {
       return got;
     },
     cantDraw: (label) => (cellEdit ? 'Groups can only be typed while a structure is open in a box. To draw one, make the table in a Canvas file.' : canDrawGroup(doc, groups.find((g) => g.label === label)!.atoms) ? null : `${label} can't be drawn here because it is part of a longer label. Label an atom ${label} on its own to draw it.`),
-    picture: (g) => smallPicture(structureDoc(g.drawing, style), 72, 40, 1.4, 3),
+    // (at the table's own scale in the window)
+    picture: (g) => { const d = structureDoc(g.drawing, style), b = d.bounds()!; return smallPicture(d, Math.ceil((b.x2 - b.x1) * RGROUP_SCALE) + 8, Math.ceil((b.y2 - b.y1) * RGROUP_SCALE) + 8, RGROUP_SCALE, 4); },
+    calculate: async (values) => (gone() ? values.map(() => null) : massesOf(values)),
     preview: (values) => (gone() ? null : smallPicture(rowStructure(doc, ids, Object.fromEntries(labels.map((l, k) => [l, values[k]]))), 240, 170, 1.8, 10)),
-  });
-  const columns = rGroupColumnList(rgroupColumns);
+  }, rgroupColumns);
+  grid.el.style.setProperty('--rg-font', `"${style.captionFont.replace(/["\\]/g, '')}", Arial, sans-serif`);
+  grid.el.style.setProperty('--rg-size', `${style.captionSize * RGROUP_SCALE}px`);
   const body = document.createElement('div');
   body.className = 'rg-body';
-  body.append(grid.el, columns.el);
+  body.append(grid.el);
   // (a group drawn or removed, a row deleted or a column moved is a change no box tells the window of)
   body.addEventListener('rg-change', () => { if (win) markDialogChanged(win.el); });
   const got = await ask('R-Group Table', [], { ok: 'Create Table', className: 'rg-window', body, onOpen: (w) => { win = w; } });
-  const parsed = grid.read(), cols = columns.read();
+  const parsed = grid.read(), cols = grid.columns();
   const numbers = seriesNumbers(parsed.map((r) => r.number));
   // (kept too when the window had to close because the drawing changed or went, not when it was canceled)
   if (got || here.left()) {
@@ -20234,14 +20245,11 @@ async function rGroupTable(): Promise<void> {
   // (the window stays up while the drawing can be changed: the structure may have lost atoms meanwhile)
   if (gone()) { flash('The R-group table was not made: the structure was changed while the window was open. Try again.', 6000); return; }
   if (!parsed.length) { flash('Type or draw at least one compound\'s groups.'); return; }
-  const rows = parsed.map((r, i) => ({ number: numbers[i], values: r.values }));
+  const rows = parsed.map((r, i) => ({ ...r, number: numbers[i] }));
   const wants = (...kinds: string[]) => cols.some((c) => c.on && kinds.includes(c.kind));
   let masses: RowMass[] = rows.map(() => null);
   if (wants('formula', 'mw', 'exact')) {
-    // (null for a row that gets no formula: a group left empty, or one that could be anything, #366)
-    const mols = rowMolfiles(doc, ids, labels, rows);
-    masses = await rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))),
-      (m, r) => (m?.left.length ? countedRow(doc, m, r, (mb, cuts, joins) => chem.fragments(mb, cuts, joins)) : undefined));
+    masses = await massesOf(rows.map((r) => r.values));
     if (here.left()) return;
   }
   if (gone()) { flash('The R-group table was not made: the structure was changed while it was being calculated. Try again.', 6000); return; }

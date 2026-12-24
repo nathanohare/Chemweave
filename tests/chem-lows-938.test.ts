@@ -449,6 +449,7 @@ describe('R-group grid paste', () => {
     const g = rGroupGrid(['R1', 'R2'], []);
     document.body.append(g.el);
     box(g.el, 'Compound 1 R2').value = 'Cl';
+    box(g.el, 'Compound 1 R2').dispatchEvent(new Event('input', { bubbles: true }));
     paste(box(g.el, 'Compound 1 R1'), 'Me\t');
     expect(box(g.el, 'Compound 1 R1').value).toBe('Me');
     expect(box(g.el, 'Compound 1 R2').value).toBe('Cl');

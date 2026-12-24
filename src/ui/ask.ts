@@ -478,7 +478,8 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
     }
     // (a page of the Settings window takes no focus: src/ui/dialog-host.ts)
     if (d.classList.contains('embedded')) return;
-    const first = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox], [type=color], :disabled), textarea:not(:disabled)');
+    // (a body of the caller's own may name its box to start in)
+    const first = form.querySelector<HTMLInputElement>('input[data-first]') ?? form.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox], [type=color], :disabled), textarea:not(:disabled)');
     first?.focus();
     first?.select();
     // a message with only its one button (About): that button has the focus, not a link in the message

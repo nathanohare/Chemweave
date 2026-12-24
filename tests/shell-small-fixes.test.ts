@@ -81,7 +81,7 @@ describe('losing nothing across an await', () => {
     const r = fn('async function rGroupTable(');
     expect(r.indexOf('if (!got || here.left()) return;')).toBeGreaterThan(r.indexOf("await ask('R-Group Table'"));
     expect(r.indexOf('if (gone())')).toBeGreaterThan(r.indexOf("await ask('R-Group Table'"));
-    expect(r.indexOf('if (gone())')).toBeLessThan(r.indexOf('rowMolfiles('));
+    expect(r.indexOf('if (gone())')).toBeLessThan(r.indexOf('massesOf(rows'));
     const d = fn('async function attachDescriptors(');
     expect(d.indexOf('here.left()')).toBeLessThan(d.indexOf('descriptorName('));
     const a = fn('async function runAnalysis(');
