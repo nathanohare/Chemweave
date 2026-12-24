@@ -553,7 +553,7 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   if (known || metal === null) return known;
   // Na+, Fe3+, Cl−: one element with its charge
   // (Ac+ and Ts+ are an acyl's and a sulfonyl's cation, not actinium's and tennessine's, whose own ions have a larger charge, Ac3+)
-  const z = GROUP_LIKE.has(body) && Math.abs(written) === 1 ? undefined : elementNumber(body);
+  const z = GROUP_LIKE.has(body) && Math.abs(written) === 1 && NICKNAMES[body] ? undefined : elementNumber(body);
   if (z !== undefined && body !== 'D' && body !== 'T') {
     if (!written) {
       if (!opts.fragments) return null;
@@ -1024,14 +1024,6 @@ export function ionAsLabel(a: Pick<Atom, 'label' | 'charge'>): boolean {
   return !!sp?.written && sp.expected === undefined;
 }
 
-/** Whether a graph is a salt's: two ions or more, their charges adding up to none. */
-function isSalt(g: MiniGraph): boolean {
-  if (netCharge(g) || !g.atoms.some((x) => x.charge)) return false;
-  const seen = new Set([0]);
-  for (const i of seen) for (const b of g.bonds) if (b.a === i || b.b === i) seen.add(b.a === i ? b.b : b.a);
-  return seen.size < g.atoms.length;
-}
-
 /** Whether a label with no bond is a listed compound, NH4Cl, NaHCO3 or HNO3: drawn and checked as that (aloneGraph), not atom by atom from its text. */
 export const isLoneCompound = (a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>): boolean =>
   !a.charge && !!a.label && !!aloneGraph(a, 0) && readSpecies(a.label, { fragments: true })?.kind === 'reagent';
@@ -1052,10 +1044,10 @@ export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope
   // (the ions of Fe2(C2O4)3, with a charge or none)
   const salt = splitCharge(a.label);
   if (g && salt && readMetalSalt(salt.body, a.charge || salt.charge)) return g;
-  // (a salt of a listed cation and anion with carbon in it, NaHCO3, NaOAc or KOtBu, is those ions)
-  const ions = read?.kind === 'reagent' && isSalt(read.graph);
+  // (a listed compound with carbon in it, NaHCO3, DMF or NBS, is that compound, not the group its text reads as)
+  const compound = read?.kind === 'reagent';
   // (carbon in a listed ion that its text reads as something else or not at all, C2O42− or C6H5O73−, is drawn as that ion)
   const listed = a.charge ? loneIon(a.label, a.charge) : read?.kind === 'anion' ? read.graph : null;
-  const carbon = !ions && !(listed && (netCharge(listed) < -1 || labelOverValent(a.label, 0, a.charge).length));
+  const carbon = !compound && !(listed && (netCharge(listed) < -1 || labelOverValent(a.label, 0, a.charge).length));
   return g && g.atoms.length > 1 && !g.atoms.some((x) => x.dummy || (x.z === 6 && carbon)) && !g.bonds.some((b) => b.order === 9) ? g : null;
 }

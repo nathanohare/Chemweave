@@ -5,6 +5,7 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
+import { takesBonds } from '../src/chem/aromatic';
 import { formulaFromJson } from '../src/chem/formula';
 import { labelTip, labelTipBonds } from '../src/chem/label-tip';
 import { toMolfile } from '../src/chem/molfile';
@@ -71,7 +72,54 @@ describe('a charge written in the label and given to the atom too', () => {
   });
 });
 
+describe('oxygen ions with their charge given twice', () => {
+  it.each([['O2-', 'O2'], ['O3-', 'O3']])('%s with a charge of -1 is %s with that charge', (label, plain) => {
+    // no source needed: superoxide and ozonide, the same ion with its charge given once
+    const twice = drawn(label, -1, true), once = drawn(plain, -1, true);
+    expect(saved(twice)).toBe(saved(once));
+    expect(formula(toMolfile(twice.doc, twice.doc.atoms.keys()).molblock)).toMatch(new Map([['O2', /^O2/], ['O3', /^O3/]]).get(plain)!);
+    expect(tip(twice)).toBe(tip(once));
+  });
+});
+
+describe('room for a bond', () => {
+  it('is that of the label with its charge given once', () => {
+    // no source needed: ammonium has four bonds, and a carboxylate label one
+    for (const [label, charge] of [['NH3+', 1], ['CO2-', -1], ['SO3-', -1], ['O-', -1], ['NH2+', 1]] as const) {
+      for (const n of [1, 2, 3]) {
+        const twice = drawn(label, charge), once = drawn(label);
+        expect(takesBonds(twice.doc.atoms.get(twice.id)!, n), `${label} ${n}`).toBe(takesBonds(once.doc.atoms.get(once.id)!, n));
+      }
+    }
+  });
+});
+
 describe('a compound typed as one label with no bond', () => {
+  it.each(['hydrogen', 'ionic'] as const)('NH4Cl on a line that is no bond (%s) is saved as its ions', (display) => {
+    // no source needed: ammonium chloride beside water
+    const d = drawn('NH4Cl', 0, true);
+    d.doc.edit('Draw', () => { d.doc.addBond(d.id, d.doc.addAtom(20, 0, 8).id, 1, display); });
+    expect(saved(d)).toBe(canonical('[NH4+].[Cl-].O'));
+    expect(canonical(tip(d) ?? '')).toBe(canonical('[NH4+].[Cl-]'));
+  });
+  it('NH4Cl on a dative bond still has its warning', () => {
+    const d = drawn('NH4Cl', 0, true);
+    d.doc.edit('Draw', () => { d.doc.addBond(d.id, d.doc.addAtom(20, 0, 46).id, 1, 'dative'); });
+    expect(atomWarnings(d.doc, d.doc.atoms.get(d.id)!).join()).toContain('NH4Cl');
+  });
+  it.each([
+    ['NBS', 'BrN1C(=O)CCC1=O', 'C4H4BrNO2'], // N-bromosuccinimide, CID 67184
+    ['DCC', 'C1CCC(CC1)N=C=NC1CCCCC1', 'C13H22N2'], // dicyclohexylcarbodiimide, CID 10868
+    ['DMF', 'CN(C)C=O', 'C3H7NO'], // N,N-dimethylformamide, CID 6228
+    ['C6D6', '[2H]c1c([2H])c([2H])c([2H])c([2H])c1[2H]', 'C6D6'], // benzene-d6, CID 71601
+  ])('%s is that compound in the tooltip and in Expand Label', (label, smiles, f) => {
+    const d = drawn(label, 0, true);
+    expect(canonical(tip(d) ?? '')).toBe(canonical(smiles));
+    expect(formula(tip(d) ?? '')).toBe(f);
+    expect(atomWarnings(d.doc, d.doc.atoms.get(d.id)!)).toEqual([]);
+    expand(d);
+    expect(saved(d)).toBe(canonical(smiles));
+  });
   it.each([
     ['NaHCO3', 'OC(=O)[O-].[Na+]', 'CHNaO3'], // sodium hydrogencarbonate, CID 516892
     ['NaOAc', 'CC(=O)[O-].[Na+]', 'C2H3NaO2'], // sodium acetate, CID 517045
@@ -112,6 +160,8 @@ describe('labels read as chains or elements', () => {
     expect(readSpecies('Ac+')!.graph.atoms.map((x) => x.z).sort()).toEqual([6, 6, 8]);
     expect(readSpecies('Ac3+')!.graph.atoms.map((x) => [x.z, x.charge])).toEqual([[89, 3]]);
     expect(readSpecies('Ts+')?.graph.atoms.some((x) => x.z === 117)).not.toBe(true);
+    // no source needed: americium has no group of its name
+    expect(readSpecies('Am+')!.graph.atoms.map((x) => [x.z, x.charge])).toEqual([[95, 1]]);
     expect(readSpecies('Na+')!.graph.atoms.map((x) => [x.z, x.charge])).toEqual([[11, 1]]);
   });
 });

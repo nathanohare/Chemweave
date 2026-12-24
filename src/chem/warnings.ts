@@ -279,7 +279,7 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
       const stated = a.group ? null : statedOver(a, bonds - (metal ? givenToIt(doc, a) : 0));
       const ate = metal && !a.group ? ateOver(a, ext - givenToIt(doc, a)) : null;
       // (a listed compound on its own, NH4Cl or HNO3, has too many bonds only when its text is read atom by atom)
-      const over = a.group || (!bonds && isLoneCompound(a)) ? [] : ate ? [ate] : stated ?? (metal
+      const over = a.group || (!bonds && onContactsOnly(doc, a.id) && isLoneCompound(a)) ? [] : ate ? [ate] : stated ?? (metal
         ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && o.h > 0 && o.used - o.max > toMetal)
         : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > toMetal), ...(later?.over ?? []),
           // (an isocyanide, MeNC or tBuNC, is a whole molecule: its C⁻ of R–N⁺≡C⁻ has a lone pair for a metal

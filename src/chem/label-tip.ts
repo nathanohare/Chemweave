@@ -7,7 +7,7 @@ import { isMetalLabel } from './elements';
 import { LONE_PAIR, drawnComplex, givenPairs, headDonations, labelGivesPair } from './given-pairs';
 import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
 import { isAcylFirst, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
-import { chargeBeside, oneCharge } from '../label-charge';
+import { oneCharge } from '../label-charge';
 import { withLabelCharge } from './label-own-marks';
 import { onContactsOnly } from './stereo';
 import { aloneGraph, ionCharge, isLoneCompound } from './species';
@@ -75,9 +75,8 @@ export interface LabelTip {
  * propyl group), the tip shows the group, not the name's entry.
  */
 export function labelTip(label: string, ext: number[] = [1], group?: string, joins?: number[], beside = 0): LabelTip | null {
-  const text = label.trim();
   // (a charge its text says too is one charge)
-  const charge = chargeBeside({ label: text, charge: beside });
+  const { label: text, charge } = oneCharge({ label: label.trim(), charge: beside });
   if (!text || isGenericLabel(text)) return null;
   // (a bond to a metal is given as 0: a dative bond, which takes none of the label's valence)
   const sum = ext.reduce((s, o) => s + o, 0);
@@ -206,7 +205,7 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   // (and one with a name and several atoms, PO4 3− or SO4 2−: the ion itself, as the file has it)
   if (!bonds.length && a.label && (ionCharge(a) || /[–⁺⁻]$/.test(a.label)) && aloneGraph(a, onContactsOnly(doc, a.id) ? 0 : 1)) return [];
   // (nor has a listed compound on its own, NaHCO3, NH4Cl or HNO3, a bond to give)
-  if (!bonds.length && isLoneCompound(a)) return [];
+  if (!bonds.length && onContactsOnly(doc, a.id) && isLoneCompound(a)) return [];
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
   if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
   // (a metal's sulfate or carbonate with no bond, CuSO4 or Fe2(CO3)3, is the whole compound; SnBu3 or MgBr is a group still)

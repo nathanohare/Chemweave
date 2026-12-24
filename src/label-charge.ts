@@ -22,7 +22,12 @@ export function chargeBeside(a: { charge: number; label?: string | null; group?:
 }
 
 /** The atom with a charge its label says too left to the label (chargeBeside): what reads the label with the atom's charge reads one charge. */
-export const oneCharge = <A extends { charge: number; label?: string | null; group?: string }>(a: A): A => (a.charge && !chargeBeside(a) ? { ...a, charge: 0 } : a);
+export function oneCharge<A extends { charge: number; label?: string | null; group?: string }>(a: A): A {
+  // (O2- and O3- with a charge of −1 are superoxide and ozonide: the digit is a count there, not the charge)
+  const oxygens = a.charge === -1 && !a.group ? /^(O[23])[-−]$/.exec(a.label ?? '') : null;
+  if (oxygens) return { ...a, label: oxygens[1] };
+  return a.charge && !chargeBeside(a) ? { ...a, charge: 0 } : a;
+}
 
 /** An atom's charge as drawn: its own, or else the one its label writes. */
 export function atomCharge(a: { charge: number; label?: string | null }): number {
