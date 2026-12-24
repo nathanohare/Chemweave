@@ -4,9 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { MemoryFolder, type SiFolder } from '../src/si/folder';
 import { JournalFolder } from '../src/si/journal';
 import { ChangeCounter } from '../src/si/packed';
-import { SiProject } from '../src/si/project';
+import { SiProject, SPECTRA_ID } from '../src/si/project';
 import type { BackupFolder } from '../src/si/share/backups';
 import { backupKey, LiveProject, WHOLE_EVERY, type Place } from '../src/si/share/live';
+import { SHARED_FORMAT } from '../src/si/share/session';
 import type { Beside } from '../src/si/share/working';
 import { fixture } from './si-merge-fixture';
 import { C, C2, enc } from './si-merge-helpers';
@@ -19,7 +20,7 @@ class Program {
   counter!: ChangeCounter; folder!: SiFolder; project!: SiProject; live!: LiveProject;
   ms = Date.UTC(2026, 0, 1); isBusy = false; draws = 0;
   constructor(readonly pc: Computer, readonly by: string) {}
-  private place(): Place {
+  place(): Place {
     this.counter = new ChangeCounter(this.disk); this.folder = new JournalFolder(this.counter);
     return { store: this.pc, folder: this.disk, beside: mapFolder(this.beside), own: mapFolder(this.own), me: { by: this.by, computer: this.pc.name, device: `id${this.pc.name}` }, changes: () => this.counter.changes, now: () => new Date(++this.ms) };
   }
@@ -114,6 +115,53 @@ describe('a shared project open in the app', () => {
     for (const u of [a, b]) await u.project.ensureSpectraSection();
     for (let i = 0; i < 2; i++) for (const u of [a, b]) { await u.live.save(); settle(cloud); }
     for (const u of [a, b]) expect([u.project.sections.filter((s) => s.type === 'spectra').length, u.live.session.state.conflicts.filter((c) => c.state === 'open')]).toEqual([1, []]);
+  });
+
+  const formatIn = async (pc: Computer): Promise<unknown> => (JSON.parse(new TextDecoder().decode((await pc.project())!.files.get('project.json'))) as { format_version?: unknown }).format_version;
+  it('marks a project file that a second person changed, so an older Chemweave opens it read-only, and nobody has made that change', async () => {
+    const { cloud, a, b } = await two();
+    await a.set(C, '71'); await a.live.save(); settle(cloud);
+    expect(await formatIn(a.pc)).toBe(1);
+    await b.set(C2, '83'); await b.live.save(); settle(cloud);
+    expect(await formatIn(b.pc)).toBe(SHARED_FORMAT);
+    const n = b.live.session.state.entries.length;
+    await a.live.sync();
+    expect(a.live.session.state.entries).toHaveLength(n);
+    // (the working copy never has it, and it stays on the file)
+    expect(JSON.parse((await a.disk.readText('project.json'))!)).toMatchObject({ format_version: 1 });
+    await a.set(C, '72'); await a.live.save();
+    expect([await formatIn(a.pc), a.live.session.state.entries.length]).toEqual([SHARED_FORMAT, n + 1]);
+    // (as a program that knows of no shared projects has it)
+    const old = new MemoryFolder('old'); old.files = new Map((await a.pc.project())!.files);
+    expect((await SiProject.open(old)).readOnly).toBe(true);
+    expect([(await new Program(b.pc, 'C').open()).project.readOnly]).toEqual([false]);
+  });
+
+  it('leaves a project file of a newer format alone', async () => {
+    const { cloud, a, b } = await two(), files = new Map((await a.pc.project())!.files);
+    files.set('project.json', enc(new TextDecoder().decode(files.get('project.json')).replace(/"format_version"\s*:\s*\d+/, `"format_version": ${SHARED_FORMAT + 1}`)));
+    a.pc.put('P.chemsi', files); settle(cloud);
+    await b.set(C, '82');
+    expect(await b.live.save()).toMatchObject({ saved: false, problems: [{ what: 'newer', where: '' }] });
+    expect(await formatIn(b.pc)).toBe(SHARED_FORMAT + 1);
+    await expect(new Program(a.pc, 'C').open()).rejects.toThrow('newer version');
+  });
+
+  it('saves to another file with the history, and goes on there without the first one', async () => {
+    const { cloud, a, b } = await two(), other = new Computer(new Cloud(), 'LAPTOP');
+    await b.set(C2, '83'); await b.live.save(); settle(cloud); await a.live.sync();
+    await a.set(C, '71');
+    expect(await a.live.saveTo(other)).toBe(true);
+    // (an older version was there, and what someone changed in it still waits beside it)
+    const first = a.live, next = await LiveProject.open({ ...a.place(), store: other, folder: a.disk, changes: () => 0 }, { isThere: true });
+    expect([next!.session.state.entries.map((e) => e.by).sort(), next!.isWhole, first.session.state.entries.length]).toEqual([['A', 'B'], true, 2]);
+    settle(cloud); await b.live.sync();
+    expect([b.get(C), b.get(C2)]).not.toContain('71');
+  });
+
+  it('gives the Spectra section one ID wherever it is added', async () => {
+    const p = await SiProject.create(new MemoryFolder('new'), 'New');
+    expect((await p.ensureSpectraSection())!.id).toBe(SPECTRA_ID);
   });
 
   it('keeps each project file’s backups in one place, whatever way its path is written', () => {

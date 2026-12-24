@@ -214,6 +214,13 @@ export class JournalFolder implements SiFolder {
     return list.length ? list[list.length - 1].label : null;
   }
 
+  /** Files were changed under this folder by something that isn't the person's to undo (what others changed in a shared project): what was worked out from it is out of date. */
+  changedUnder(): void {
+    this.changes++;
+    this.written++;
+    this.onChange?.();
+  }
+
   /** Forget the history, and empty the holding folder (when the project closes, or opens after a crash). */
   async clear(): Promise<void> {
     while (this.busy) await this.busy;
@@ -275,7 +282,7 @@ export class JournalFolder implements SiFolder {
     const changed = await this.changedSince(step);
     if (changed.length) {
       const names = changed.slice(0, 3).join(', ') + (changed.length > 3 ? ` and ${changed.length - 3} more` : '');
-      throw new UndoError(`${redo ? 'Redo' : 'Undo'} ${step.label} would overwrite changes made outside Chemweave since (to ${names}), so nothing was changed.`);
+      throw new UndoError(`${redo ? 'Redo' : 'Undo'} ${step.label} would overwrite changes made since by someone else or another program (to ${names}), so nothing was changed.`);
     }
     let back: UndoStep;
     try {

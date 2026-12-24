@@ -50,6 +50,8 @@ const TEXT_FIGURE_VECTORS = ['cdxml', 'emf', 'pdf', 'cdx'] as const;
 
 /** The project.json format this reads and writes. A newer one opens read-only (it may hold what this would lose). */
 export const FORMAT_VERSION = 1;
+/** The ID of the Spectra section that opening an older project adds (ensureSpectraSection). */
+export const SPECTRA_ID = 's-5bec74a0';
 export const PROJECT_FILE = 'project.json';
 export const REFERENCES_FILE = 'references.json';
 export const SECTIONS_DIR = 'sections';
@@ -437,6 +439,15 @@ export class SiProject {
    * what is in memory, so a failure part-way changes nothing (and nothing sees a half-read project).
    */
   reload(): Promise<void> { return this.exclusive(() => this.reloadNow()); }
+
+  /** `put` writes others' changes into the project's files (a shared project, share/live.ts); when it did (true), the project is read again before anything else changes it. */
+  takeIn(put: () => Promise<boolean>): Promise<boolean> {
+    return this.exclusive(async () => {
+      if (!(await put())) return false;
+      await this.reloadNow();
+      return true;
+    });
+  }
 
   private async reloadNow(): Promise<void> {
     this.revision++;
@@ -1076,7 +1087,8 @@ export class SiProject {
       const have = this.sections.find((s) => s.type === 'spectra');
       if (have || this.readOnly) return have ?? null;
       if ([...this.skipped.values()].some((f) => f.split('/').length === 2 && f.startsWith(SECTIONS_DIR + '/'))) return null;
-      const id = newId('s');
+      // (the same ID wherever it is added: two people who each open an older project add one section, not two)
+      const id = SPECTRA_ID;
       const folder = join(SECTIONS_DIR, `${id}_${slugify(SPECTRA_NAME, SECTION_SLUG)}`);
       const data: Json = { id, type: 'spectra', name: SPECTRA_NAME, defaults: defaultsJson({ ...sectionDefaults(null, this.settings), ...extra }) };
       const s: SiSection = { id, type: 'spectra', name: SPECTRA_NAME, folder, data, items: [], children: [], parentId: null };

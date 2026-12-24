@@ -77,7 +77,7 @@ import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderT
 import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
-import { KEEP_TAGS, SiRichBox, selectionHasTag, typeInto, type FigureCopy } from './si-rich';
+import { KEEP_TAGS, SiRichBox, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
@@ -112,6 +112,7 @@ import { openTrash } from './si-trash';
 import { compoundsUnder } from '../si/trash';
 import { saveSnapshot } from '../si/snapshot';
 import { journalOf, type UndoStep } from '../si/journal';
+import type { Screen } from '../si/share/live';
 import { lookupName, PUBCHEM_PAGE } from '../si/pubchem-name';
 import { PASTE_TYPE_LABELS, guessPastedType, hasFluorine, keptLine, pastedStem } from '../si/spectrum-paste';
 import { FIXED_COLUMNS, sectionPath, availableColumns, buildRows, chosenColumns, columnWidths, fieldLabel, filterOf, hiddenFixed, isCompact, isSplit, movedColumns, projectScope, sectionScope, setView, statusColors, storeStatusColors, summarize, summaryText, type DashboardFacts, type FixedColumn, type Row, type Scope } from '../si/dashboard';
@@ -247,6 +248,9 @@ interface Kept {
    */
   undone: Map<string, number>;
 }
+
+/** How long after the last key others' changes to a shared project still wait. */
+const TYPING_REST_MS = 1500;
 
 /** The most pages of one spectrum file the live preview draws. */
 const SPECTRA_PREVIEW_PAGES = 20;
@@ -968,6 +972,7 @@ export class SiMode {
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { const w = this.page.clientWidth; if (w) this.page.classList.toggle('si-narrow', w < 560); }).observe(this.page);
     this.live = this.livePane();
     this.wirePageScroll();
+    this.watchTyping();
     let collapsed = false;
     try { collapsed = localStorage.getItem('si.pageCollapsed') === 'on'; } catch { /* (shown) */ }
     this.setPageCollapsed(collapsed, false);
@@ -2320,6 +2325,7 @@ export class SiMode {
    */
   commitAll(preview = true): Promise<void> {
     const p = this.project;
+    if (preview) this.isTyped = false;
     for (const f of this.flushers) f();
     // (what was typed in the live preview: written in the queue by itself, after what is on its way, and waited for)
     const typed = preview ? this.preview?.flush() : undefined;
@@ -6687,6 +6693,107 @@ export class SiMode {
 
   private readBackFailed(p: SiProject, e: unknown): void {
     p.stopSaving(`A change failed, and Chemweave could not read the project again from its files (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what was saved. So that it isn't saved over them, it is read-only here now. To keep a copy, use File ▸ Save As; to go on editing, close it and open it again.`);
+  }
+
+  /** Something typed since it was last all saved (commitAll), when that was, and whether a character is being composed. */
+  private isTyped = false;
+  private typedAt = 0;
+  private composing = false;
+  private watchTyping(): void {
+    this.pane.addEventListener('input', () => { this.isTyped = true; this.typedAt = Date.now(); }, true);
+    this.pane.addEventListener('compositionstart', () => { this.composing = true; }, true);
+    this.pane.addEventListener('compositionend', () => { this.composing = false; }, true);
+  }
+
+  /**
+   * What a shared project needs of the page (src/si/share/live.ts). `isAsked`: the person asked
+   * for it (Ctrl+S), so what was typed is saved already and only what is typed since holds it up;
+   * by itself, others' changes wait until the typing stops, a table or figure is left and no
+   * window is open that has a page of the project in hand.
+   */
+  screenOf(p: SiProject, isAsked: () => boolean): Screen {
+    return {
+      isBusy: () => {
+        if (this.project !== p) return false;
+        if (this.isTyped || this.composing || this.undos > 0) return true;
+        if (isAsked()) return false;
+        const at = document.activeElement;
+        return Date.now() - this.typedAt < TYPING_REST_MS || !!document.querySelector('dialog[open]') || [...this.tables, ...this.figures].some((t) => t.el.contains(at) && this.typingWhy() !== null);
+      },
+      put: (put) => this.takeIn(p, put),
+    };
+  }
+
+  /** `put` writes others' changes into the project's files, in its queue; when it did, the project is read again and what shows is drawn again, with what has the keys kept. */
+  async takeIn(p: SiProject, put: () => Promise<boolean>): Promise<void> {
+    await this.queued(p, async () => {
+      const hold = this.project === p ? this.holdPlace() : null;
+      let isIn = false;
+      try {
+        try {
+          await p.takeIn(async () => (isIn = await put()));
+        } catch (e) {
+          if (!isIn) throw e;
+          p.stopSaving(`Others’ changes were put in, but Chemweave could not read the project again from its files (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what is saved. So that it isn't saved over them, it is read-only here now. To keep a copy, use File ▸ Save As; to go on editing, close it and open it again.`);
+        }
+        if (!isIn) return;
+        journalOf(p.folder)?.changedUnder();
+        this.forgetStructure(undefined, p);
+        this.kept(p).stale = true;
+        if (this.project !== p) return;
+        this.shownKey = '';
+        try { this.refresh(); } catch (e) { console.error('SI page could not be drawn', e); }
+        void this.loadDictionary(true);
+        this.host.changed();
+      } finally {
+        await hold?.(isIn);
+      }
+    });
+  }
+
+  /**
+   * Keeps what is typed while the page is about to be drawn again, and gives back what puts the
+   * keys, the selection and the scrolled place where they were, then types it. (renderPage keeps
+   * a plain box's own.)
+   */
+  private holdPlace(): (isDrawn: boolean) => Promise<void> {
+    const top = this.page.scrollTop, typed: [command: string, text?: string][] = [];
+    const rich = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>('.si-rich') : null;
+    const boxes = (): [string, HTMLElement][] => {
+      const seen = new Map<string, number>();
+      return [...this.page.querySelectorAll<HTMLElement>('.si-rich')].map((e) => {
+        const base = `${e.closest<HTMLElement>('[data-key]')?.dataset.key ?? ''}|${e.getAttribute('aria-label') ?? ''}|${e.className}`, n = seen.get(base) ?? 0;
+        seen.set(base, n + 1);
+        return [`${base}#${n}`, e];
+      });
+    };
+    const key = rich && this.page.contains(rich) ? boxes().find(([, e]) => e === rich)?.[0] : undefined, at = key !== undefined ? selectionIn(rich!) : null;
+    const hold = (e: InputEvent): void => {
+      const command = ({ insertText: 'insertText', insertParagraph: 'insertParagraph', insertLineBreak: 'insertLineBreak', deleteContentBackward: 'delete', deleteContentForward: 'forwardDelete' } as Record<string, string>)[e.inputType];
+      if (!e.cancelable) return;
+      e.preventDefault();
+      if (command) typed.push([command, e.data ?? undefined]);
+    };
+    this.pane.addEventListener('beforeinput', hold, true);
+    return async (isDrawn) => {
+      try {
+        if (!isDrawn) return;
+        this.page.scrollTop = top;
+        const back = key === undefined ? undefined : boxes().find(([k]) => k === key)?.[1];
+        if (!back) return;
+        // (its text may still be being read: a moment, not for ever)
+        for (let i = 0; i < 40 && back.isConnected && back.getAttribute('aria-busy'); i++) await new Promise((r) => setTimeout(r, 25));
+        this.page.scrollTop = top;
+        // (the person went on to something else meanwhile)
+        const now = document.activeElement;
+        if (!back.isConnected || (now && now !== document.body && now !== rich)) return;
+        back.focus({ preventScroll: true });
+        if (at) selectIn(back, at);
+      } finally {
+        this.pane.removeEventListener('beforeinput', hold, true);
+        for (const [command, text] of typed) document.execCommand(command, false, text);
+      }
+    };
   }
 
   /** `f` in a project's queue: after the changes on their way, before any made later. */

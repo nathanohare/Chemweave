@@ -25,6 +25,8 @@ import { differences, newState, type Entry } from '../merge/engine';
 import { addEntries, addEntry, HistoryError, historyFiles, isSameEntry, LostError, mergeChecked, openHistory, OtherHistoryError, rankAll, record, recordOutside, SameEntryError, stateAt, withoutHistory, type History } from '../merge/history';
 import { filesOf, hashOf, itemsOf, ownerOf, type Blobs, type Files, type Items } from '../merge/items';
 import { decisionOn } from '../merge/record';
+import { isObj } from '../merge/registers';
+import { FORMAT_VERSION } from '../project';
 import { arrived, CHANGE_FILE_EXT, filesIn, madeFrom, openFrom, readChangeFile, readStart, startFile, startOf, writeChangeFile, type ChangeFile } from './change-file';
 
 /** How long a change stays in its maker's change file once it is in the project file. */
@@ -116,6 +118,31 @@ function isSameProject(a: Items, b: Items): boolean {
 /** Changes of nobody known, made by another program: like one's own, kept in the change file, as one's own may be made after them. */
 const isOutside = (e: Entry): boolean => e.who.startsWith('outside-');
 
+/**
+ * The project.json format of a project file that more than one person changed. A Chemweave that
+ * knows of no histories opens it read-only, where it would save it without one. It is put on the
+ * project file only: a working copy never has it, so it is nobody's change.
+ */
+export const SHARED_FORMAT = 2;
+const PROJECT = 'project.json', FORMAT = /("format_version"\s*:\s*)\d+/;
+function formatOf(files: Files): number {
+  try { const v: unknown = JSON.parse(new TextDecoder().decode(files.get(PROJECT))); return isObj(v) && typeof v.format_version === 'number' ? v.format_version : 1; } catch { return 1; }
+}
+function withFormat(files: Files, to: number): Files {
+  const v = JSON.parse(new TextDecoder().decode(files.get(PROJECT))) as Record<string, unknown>, enc = new TextEncoder(), text = new TextDecoder().decode(files.get(PROJECT)).replace(FORMAT, `$1${to}`);
+  const bytes = enc.encode(text), out = new Map(files);
+  // (the first one in the text is the project's own, or it is written again whole)
+  out.set(PROJECT, formatOf(new Map([[PROJECT, bytes]])) === to ? bytes : enc.encode(JSON.stringify({ ...v, format_version: to }, null, 2) + '\n'));
+  return out;
+}
+/** The project file's files as a working copy has them. One of a format newer than any known here can't be taken in. */
+function lowered(files: Files): Files {
+  const format = formatOf(files);
+  if (format > SHARED_FORMAT) throw new HistoryError('newer', 'It was saved by a newer version of Chemweave.');
+  return format === SHARED_FORMAT ? withFormat(files, FORMAT_VERSION) : files;
+}
+const raised = (files: Files, isShared: boolean): Files => (isShared && files.has(PROJECT) && formatOf(files) < SHARED_FORMAT ? withFormat(files, SHARED_FORMAT) : files);
+
 export class Session {
   /** Entries in the project file as it was last read or written here. */
   private shared = new Set<string>();
@@ -143,13 +170,13 @@ export class Session {
   static async open(store: Store, copy: Copy, me: Me, o: { who: string; now?: () => Date }): Promise<{ session: Session; files: Files; got: Got } | null> {
     const at = await store.project();
     if (!at) return null;
-    const plain = openHistory(at.files), from = plain.had ? null : await Session.origin(store, at.files, plain.history.state.items), { history, blobs } = from ?? plain;
-    const s = new Session(store, copy, me, o.who, history, blobs, at.files, o.now ?? (() => new Date()));
+    const its = lowered(at.files), plain = openHistory(its), from = plain.had ? null : await Session.origin(store, its, plain.history.state.items), { history, blobs } = from ?? plain;
+    const s = new Session(store, copy, me, o.who, history, blobs, its, o.now ?? (() => new Date()));
     s.stamp = at.stamp; s.shared = new Set(history.state.entries.map((e) => e.id));
     // (what was in it before and was replaced or taken out is only in the change files)
     if (from) await s.fetch(history.state.entries);
     const got = await s.takeIn(false);
-    if (from?.older) { got.problems.push({ what: 'older', where: '' }); await copy.backUp(at.files); }
+    if (from?.older) { got.problems.push({ what: 'older', where: '' }); await copy.backUp(its); }
     return { session: s, files: s.files, got };
   }
 
@@ -249,8 +276,7 @@ export class Session {
       if ((at?.stamp ?? null) !== this.stamp) continue;
       // (their places in the project file are given on a copy: they count only once it is written)
       const history = rankAll({ ...this.history, ranks: new Map(this.history.ranks) });
-      const before = withoutHistory(at?.files ?? this.files), { files: whole } = filesOf(this.state.items, this.blobs, before);
-      for (const [p, b] of historyFiles(history, this.blobs)) whole.set(p, b);
+      const whole = this.whole(history, at?.files ?? null);
       // (nothing new in it: not written, so the folder has nothing to send, nor to make a second version of)
       const stamp = at && (!this.state.entries.length || isSameFiles(whole, at.files)) ? at.stamp : await this.store.writeProject(whole, this.stamp);
       if (stamp === null) continue;
@@ -262,6 +288,24 @@ export class Session {
       return { ...got, saved: true };
     }
     return { ...got, saved: false };
+  }
+
+  /** What the project file is to hold: everyone's changes and the history. `there`: what it holds now. */
+  private whole(history: History, there: Files | null): Files {
+    const { files } = filesOf(this.state.items, this.blobs, withoutHistory(there ? lowered(there) : this.files));
+    for (const [p, b] of historyFiles(history, this.blobs)) files.set(p, b);
+    return raised(files, (there !== null && formatOf(there) >= SHARED_FORMAT) || this.isOfSeveral);
+  }
+  /** Whether more than one person changed it (by their names, or their computers' when they have none). */
+  private get isOfSeveral(): boolean { return new Set(this.state.entries.filter((e) => !isOutside(e)).map((e) => e.by || computerOf(e.who))).size > 1; }
+
+  /** Save As: the project and its history in another project file, which then goes its own way. False when something else was written there meanwhile. */
+  saveTo(store: Store): Promise<boolean> {
+    return this.inTurn(async () => {
+      await this.record();
+      const over = await store.stamp();
+      return (await store.writeProject(this.whole(rankAll({ ...this.history, ranks: new Map(this.history.ranks) }), null), over)) !== null;
+    });
   }
 
   /** Put in what the project file and the change files have that is not here. */
@@ -313,8 +357,9 @@ export class Session {
   }
 
   /** Another version of the project file, read as one of this history. */
-  private async openShared(files: Files, problems: Problem[]): Promise<ReturnType<typeof openHistory> | null> {
+  private async openShared(raw: Files, problems: Problem[]): Promise<ReturnType<typeof openHistory> | null> {
     try {
+      const files = lowered(raw);
       const got = openHistory(files);
       if (got.history.id === this.history.id) {
         // (the project as it was before anyone's changes, saved again)
@@ -454,7 +499,7 @@ export class Session {
       const files = await this.store.readCopy(name).catch(() => null);
       if (!files) { if (isKnown) problems.push({ what: 'later', where: name }); continue; }
       let its: ReturnType<typeof openHistory>;
-      try { its = openHistory(files); } catch { if (isKnown) problems.push({ what: 'damaged', where: name }); continue; }
+      try { its = openHistory(lowered(files)); } catch { if (isKnown) problems.push({ what: 'damaged', where: name }); continue; }
       // (another project, or one without a history: said, and left alone)
       if (!its.had || its.history.id !== this.history.id) { if (isKnown) problems.push({ what: 'other', where: name }); continue; }
       // (the computer that made it may have changed nothing before that is known here: then it says so itself)

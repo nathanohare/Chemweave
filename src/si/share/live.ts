@@ -59,16 +59,23 @@ export class LiveProject {
     };
   }
 
-  /** Open the project file at `at.store`, into its (empty) folder. Null when there is no such file. */
-  static async open(at: Place): Promise<LiveProject | null> {
+  /** Open the project file at `at.store`, into its (empty) folder. Null when there is no such file (or, with `isThere`, when what others changed can't go in now). */
+  static async open(at: Place, o: { /** Its folder has the files of the project file already (it was just saved there). */ isThere?: boolean } = {}): Promise<LiveProject | null> {
     const it: { live: LiveProject | null } = { live: null }, who = newWho(at.me.computer, hashOf(crypto.getRandomValues(new Uint8Array(16))));
     const copy = LiveProject.copyFor(at, () => it.live?.screen ?? null, (o) => new WorkingCopy(at.folder, at.beside, at.own, who, o));
     const got = await Session.open(at.store, copy, at.me, { who, now: at.now });
     if (!got) return null;
-    for (const [path, b] of withoutHistory(got.files)) await at.folder.writeBytes(path, b);
+    if (o.isThere) {
+      // (others' changes may be waiting for this file already, from before it was saved over)
+      const before = await copy.read();
+      await copy.backUp(before);
+      if (await copy.apply(withoutHistory(got.files), before) !== true) return null;
+    } else for (const [path, b] of withoutHistory(got.files)) await at.folder.writeBytes(path, b);
     // (from here on it can be gone on with after a crash: before, there was nothing in it to lose)
     await got.session.remember();
-    return (it.live = new LiveProject(got.session, at, got.got));
+    it.live = new LiveProject(got.session, at, got.got);
+    it.live.keptAt = at.changes();
+    return it.live;
   }
 
   /** Go on with a working copy that a crash left. Null when it was not a shared one, or what it was made from can't be read any more: it is then a project of its own, to be saved elsewhere. */
@@ -89,9 +96,12 @@ export class LiveProject {
   /** Whether others changed anything since the last look, or something is to be tried again. */
   async hasNews(): Promise<boolean> { return this.now() >= this.again || !(await this.session.isCurrent()); }
 
+  /** Whether the project file has waited long enough for what is in the change file only (`sync` then writes it). */
+  get isDue(): boolean { return !this.isWhole && this.now() - this.wholeAt >= WHOLE_EVERY; }
+
   /** AutoSave: this person's changes to where the others see them, and the others' into this copy. `saved`: whether the project file has everything now. */
   async sync(): Promise<Saved> {
-    if (!this.isWhole && this.now() - this.wholeAt >= WHOLE_EVERY) return this.save();
+    if (this.isDue) return this.save();
     const at = this.at.changes(), got = await this.session.keep();
     this.after(got, at);
     if (this.isWhole) this.wholeAt = this.now();
@@ -106,6 +116,9 @@ export class LiveProject {
     this.wholeAt = this.now();
     return got;
   }
+
+  /** Save As: the project and its history in another project file. */
+  saveTo(store: Store): Promise<boolean> { return this.session.saveTo(store); }
 
   private after(got: Got, at?: number): void {
     const late = got.problems.filter((p) => p.what === 'later');
