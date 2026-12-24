@@ -51,15 +51,16 @@ describe('typing after a Fix in an SI Project', () => {
   beforeAll(() => {
     Object.assign(globalThis, { CSS: { highlights: new Map() }, Highlight: class extends Set<Range> {} });
     Range.prototype.getClientRects = () => [{ left: 0, right: 10, top: 0, bottom: 10 }] as unknown as DOMRectList;
-    // (what the browser's editing does, as far as a Fix needs it: text typed at a caret inside a subscript is subscript)
+    // (what the browser's editing does, as far as a Fix needs it: text typed at a caret inside a subscript is subscript, and
+    // a space that the text put in at the end of a paragraph starts with is dropped)
     document.queryCommandState = (command: string) => !!getSelection()!.anchorNode?.parentElement?.closest(command === 'subscript' ? 'sub' : 'sup');
     document.execCommand = ((command: string, _ui: boolean, value: string) => {
       const r = getSelection()!.getRangeAt(0);
-      if (command === 'insertHTML') { r.deleteContents(); r.insertNode(document.createRange().createContextualFragment(value)); } else said.push(command);
+      if (command === 'insertHTML') { r.deleteContents(); r.insertNode(document.createRange().createContextualFragment(value.replace(/^((?:<[^>]*>)*) /, '$1'))); } else said.push(command);
       return true;
     }) as typeof document.execCommand;
   });
-  it.each([['PdCl2', 'PdCl<sub>2</sub>', ['subscript']], ['PdCl2 was added', 'PdCl<sub>2</sub> was added', ['subscript']], ['PdCl2 and PdCl2', 'PdCl<sub>2</sub> and PdCl<sub>2</sub>', ['subscript']], ['H2O was added', 'H<sub>2</sub>O was added', []], ['x<sup>a PdCl2</sup>', 'x<sup>a PdCl<sub>2</sub></sup>', ['subscript']], ['x<span style="vertical-align: super;">a PdCl2</span>', 'x<span style="vertical-align: super;">a PdCl<sub>2</sub></span>', ['subscript']]])('%s: goes on beside the line, not in the subscript', (text, html, commands) => {
+  it.each([['PdCl2', 'PdCl<sub>2</sub>', ['subscript']], ['PdCl2 was added', 'PdCl<sub>2</sub> was added', ['subscript']], ['PdCl2 and PdCl2', 'PdCl<sub>2</sub> and PdCl<sub>2</sub>', ['subscript']], ['H2O was added', 'H<sub>2</sub>O was added', []], ['1.2mmol of PdCl2', '1.2 mmol of PdCl<sub>2</sub>', ['subscript']], ['1.2<b>mmol</b>', '1.2<b> mmol</b>', []], ['x<sup>a PdCl2</sup>', 'x<sup>a PdCl<sub>2</sub></sup>', ['subscript']], ['x<span style="vertical-align: super;">a PdCl2</span>', 'x<span style="vertical-align: super;">a PdCl<sub>2</sub></span>', ['subscript']]])('%s: goes on beside the line, not in the subscript', (text, html, commands) => {
     said.length = 0;
     const box = document.createElement('div');
     box.className = 'si-rich';
@@ -69,7 +70,8 @@ describe('typing after a Fix in an SI Project', () => {
     document.body.append(box);
     checkSpelling(box);
     spellingMenu(box, new MouseEvent('contextmenu', { clientX: 5, clientY: 5, cancelable: true }));
-    [...document.querySelectorAll<HTMLButtonElement>('.popup-menu button')].find((b) => b.textContent!.startsWith(/PdCl2.*PdCl2/.test(text) ? 'Fix All' : 'Fix:'))!.click();
-    expect([box.innerHTML, said]).toEqual([`<div>${html}</div>`, commands]);
+    [...document.querySelectorAll<HTMLButtonElement>('.popup-menu button')].find((b) => b.textContent!.startsWith(/PdCl2.*PdCl2|mmol of/.test(text) ? 'Fix All' : 'Fix:'))!.click();
+    // (jsdom leaves the bold it emptied behind)
+    expect([box.innerHTML.replace('<b></b>', ''), said]).toEqual([`<div>${html}</div>`, commands]);
   });
 });

@@ -1,2 +1,3 @@
-Fixed: Canvas: the arrow keys go through the right-click menu of a text box being typed in. They closed the menu and the text box. Enter runs the item, and any other key goes to the text.
+Fixed: Canvas: the arrow keys go through the right-click menu of a text box being typed in. They closed the menu and the text box. Enter runs the item they mark, Escape closes the menu, and any other key closes it and goes to the text.
 Fixed: SI Project: after Fix or Fix All on a formula that ends in a subscript or superscript, such as PdCl₂, what is typed next is on the line, not in the subscript.
+Fixed: SI Project: Fix and Fix All put the space into an amount such as 1.2mmol also at the end of a paragraph. In a paragraph such as "1.2mmol of PdCl2", or with the unit in bold, it stayed as it was.

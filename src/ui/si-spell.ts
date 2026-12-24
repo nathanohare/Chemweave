@@ -274,7 +274,9 @@ const escapeHtml = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g,
  */
 function editAtOnce(box: HTMLElement, block: Block, edits: readonly FixEdit[]): boolean {
   const { text, at } = textOf(block);
-  const lo = Math.min(...edits.map((e) => e.start)), hi = Math.max(...edits.map((e) => e.end));
+  const first = Math.min(...edits.map((e) => e.start)), hi = Math.max(...edits.map((e) => e.end));
+  // (a browser can drop a space that what is put in starts with, the one of "2 mmol": the character before it goes with it)
+  const lo = edits.some((e) => e.start === first && e.text?.startsWith(' ')) && at[first - 1]?.[0] ? first - 1 : first;
   if (lo < 0 || hi > text.length || hi <= lo) return false;
   const chars: { ch: string; look: Look }[] = [], top = block.top();
   for (let i = lo; i < hi; i++) {
