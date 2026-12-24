@@ -542,7 +542,7 @@ export function parseSettings(text: string | null | undefined): Settings {
   const unread: unknown[] = [];
   s.templates = parseOwnTemplates(r.templates, unread);
   const had = new Set(s.templates.map((t) => t.id));
-  s.templates.push(...parseOwnTemplates(r.templatesUnread, unread).filter((t) => !had.has(t.id)));
+  s.templates = s.templates.concat(parseOwnTemplates(r.templatesUnread, unread).filter((t) => !had.has(t.id)));
   // (each once: the same settings can be imported again and again)
   if (unread.length) s.templatesUnread = [...new Map(unread.map((t) => [JSON.stringify(t), t])).values()];
   if (typeof r.splitWidth === 'number' && isFinite(r.splitWidth)) s.splitWidth = Math.min(0.8, Math.max(0.2, r.splitWidth));

@@ -14,6 +14,9 @@ import { Editor } from '../src/editor/editor';
 import { groupMembers } from '../src/editor/groups';
 import { keepSome } from '../src/geom';
 import { Doc, type Shape } from '../src/model';
+import { frame } from '../src/morph/frame';
+import { paintFrame } from '../src/morph/paint';
+import { sceneOf } from '../src/morph/scene';
 import { whiteToClear } from '../src/render/background';
 import { Renderer } from '../src/render/renderer';
 import { importSettings, loadSettings, parseSettings, settingsText } from '../src/settings';
@@ -113,6 +116,28 @@ describe('bonds at labels', () => {
     const usual = cut(40), wide = new Doc().style.marginWidth + 3;
     expect(cut(40, { marginWidth: wide })).toBeCloseTo(usual + 3, 6);
     expect(cut(40, { marginWidth: wide }, { marginWidth: new Doc().style.marginWidth })).toBeCloseTo(usual, 6);
+  });
+
+  it('keep that margin in the animation too, and go to it by degrees', () => {
+    const start = (own: object, to: object, t: number) => {
+      const make = (more: object) => {
+        const doc = new Doc();
+        doc.edit('Draw', () => { doc.addBond(doc.addAtom(0, 0, 8).id, doc.addAtom(40, 0, 6).id, 1, 'solid', more); });
+        return sceneOf(doc, [...doc.atoms.keys()], rendererOf());
+      };
+      const A = make(own), B = make(to), same = (m: Iterable<string>): Map<string, string> => new Map([...m].map((k) => [k, k]));
+      const F = frame(A, B, { nmap: same(A.nodes.keys()), bmap: same(A.bonds.keys()), shifts: new Map(), slides: [] }, t);
+      const xs: number[] = [];
+      const seen = new Proxy({}, { get: (_t, k) => (k === 'moveTo' || k === 'lineTo' ? (x: number) => xs.push(x) : () => ({ width: 0 })), set: () => true });
+      paintFrame(seen as CanvasRenderingContext2D, F, A.style, t);
+      // (the end at the label, not the far one)
+      return Math.min(...xs.filter((x) => x > 1));
+    };
+    const wide = { marginWidth: new Doc().style.marginWidth + 3 }, usual = start({}, {}, 0);
+    expect(start(wide, wide, 0)).toBeCloseTo(usual + 3, 6);
+    const half = start({}, wide, 0.5);
+    expect(half).toBeGreaterThan(usual + 0.5);
+    expect(half).toBeLessThan(usual + 2.5);
   });
 
   it('change in length by degrees as they get too short for their labels', () => {
