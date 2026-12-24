@@ -106,6 +106,8 @@ export interface ArrangePlan {
   added: NewArrow[];
   /** Reagent arrows of an earlier arrangement, to take away. */
   removed: number[];
+  /** The arrow that added ones look like: the scheme's first. */
+  like?: number;
 }
 
 const union = (a: Rect | null, b: Rect): Rect => (a ? { x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) } : { ...b });
@@ -305,8 +307,10 @@ function arrangeIn(doc: Doc, m: Measure, scope: Scope, opts: ArrangeOptions): Ar
     n.over = Math.max(0, ...tags.map((l) => n.box.y1 - l.box.y1));
     n.under = Math.max(0, ...tags.map((l) => l.box.y2 - n.box.y2));
   }
-  // (arrows it adds look like the scheme's first one: applyArrange)
-  const L = new Layout(sh, bond, sh.links.find((l) => l.arrow)?.arrow?.headLength ?? newArrowSizes(doc.style).headLength);
+  // (arrows it adds look like the scheme's first one, in the order of its steps, not the order they were drawn in: applyArrange)
+  const place = new Map(sh.path?.map((n, k) => [n, k]));
+  const like = sh.links.reduce<Link | undefined>((a, l) => (l.arrow && (!a || (place.get(l.from) ?? 0) < (place.get(a.from) ?? 0)) ? l : a), undefined)?.arrow;
+  const L = new Layout(sh, bond, like?.headLength ?? newArrowSizes(doc.style).headLength);
   if (found) L.net(found.net, found.links, !!opts.anticlockwise, !!opts.reagentArrows, opts.startAngle);
   else if (branching) {
     // each branch keeps the side of its route it is on now (one just made goes where it is told, or where there is room)
@@ -333,6 +337,7 @@ function arrangeIn(doc: Doc, m: Measure, scope: Scope, opts: ArrangeOptions): Ar
   // reagent arrows from an earlier arrangement of these steps go (a new cycle draws its own)
   const mine = new Set(sh.links.map((l) => l.arrow?.id).filter((x) => x !== undefined));
   for (const r of doc.arrows.values()) if (r.reagentFor !== undefined && mine.has(r.reagentFor)) L.plan.removed.push(r.id);
+  if (like) L.plan.like = like.id;
   return L.plan;
 }
 
@@ -1013,7 +1018,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));
     }
     const lw = doc.style.lineWidth;
-    const first = plan.arrows.size ? doc.arrows.get([...plan.arrows.keys()][0]) : undefined;
+    const first = plan.like !== undefined ? doc.arrows.get(plan.like) : undefined;
     // (an equilibrium's two shafts too, and pointing forward even when the first arrow was drawn
     // backwards, its head at its tail end, as new arrows are drawn from tail to head; #796, from #424)
     const look = first

@@ -268,7 +268,7 @@ export function cssColor(v: string): string | null {
 
 /** Text size from CSS, in points. */
 function cssSize(v: string): number | null {
-  const m = /^([\d.]+)\s*(pt|px|em|%)?$/.exec(v.trim());
+  const m = /^([\d.]+)\s*(pt|px|em|%)?$/.exec(v.trim().toLowerCase());
   if (!m) return null;
   const n = Number(m[1]);
   if (!(n > 0)) return null;
