@@ -399,7 +399,7 @@ export class Session {
               for (const k of stays) stuck.add(k);
               // (that a structure and its data were looked at changes nothing: taken back by saying the other)
               const checked = draft.changes.length ? [] : (was.decisions ?? []).filter((d) => d.was.kind === 'check').flatMap((d) => { const c = s.conflicts.find((x) => x.id === d.conflict); return c ? [decisionOn(s, c, d.choice === 'accept' ? 'reject' : 'accept')] : []; });
-              if (draft.changes.length || checked.length) e = addEntry(s, me, { ...draft, decisions: checked, note: step.note });
+              if (draft.changes.length || checked.length) e = addEntry(s, me, { ...draft, decisions: checked, undid: was.id, note: step.note });
             }
           } else e = addEntry(s, me, { note: step.note });
           if (e) made.push(e.id); else left.push(step);

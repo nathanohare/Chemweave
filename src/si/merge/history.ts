@@ -69,12 +69,13 @@ export function seenIn(s: State): Record<string, number> {
 
 const mustRead = (e: Entry): void => { if (!readEntry(e)) throw new HistoryError('name', 'This change can’t be written into the project’s history.'); };
 /** Add an entry of `me` with these changes or decisions, and apply it. */
-export function addEntry(s: State, me: Author, what: Partial<Draft> & { decisions?: DecisionDraft[]; restored?: string; note?: Entry['note'] }): Entry {
+export function addEntry(s: State, me: Author, what: Partial<Draft> & { decisions?: DecisionDraft[]; restored?: string; undid?: string; note?: Entry['note'] }): Entry {
   const saw = seenIn(s), changes = new Map((what.changes ?? []).map((c) => [c.key, c])), deletions = [...(what.deletions ?? [])], decisions: Decision[] = [];
   for (const { changes: c, deletions: d, ...own } of what.decisions ?? []) { for (const x of c) changes.set(x.key, x); pushAll(deletions, d); decisions.push(own); }
   const e: Entry = { id: `${me.who}.${(saw[me.who] ?? 0) + 1}`, n: 1 + s.entries.reduce((m, x) => Math.max(m, x.n), 0), who: me.who, by: me.by, at: me.at, saw: Object.fromEntries(Object.entries(saw).filter(([w]) => w !== me.who)), changes: [...changes.values()] };
   if (deletions.length) e.deletions = deletions;
   if (decisions.length) e.decisions = decisions;
+  if (what.undid) e.undid = what.undid;
   if (what.note) e.note = what.note;
   // (what waited when the whole project was put back is decided by that)
   const open = what.restored === undefined ? [] : s.conflicts.filter((c) => c.state === 'open');
@@ -377,7 +378,7 @@ export function readEntry(v: unknown): Entry | null {
   // (nothing was replaced, taken back or picked that its author had not seen)
   const saw = v.saw as Record<string, number>, own = seqOf(v.id), who = v.who;
   const isSeen = (id: string | null | undefined): boolean => { if (!id) return true; const w = id.slice(0, Math.max(0, id.lastIndexOf('.'))), n = seqOf(id); return w === who ? n < own : Object.hasOwn(saw, w) && n <= saw[w]; };
-  if (changes.some((c) => ![...c!.over, c!.undo, c!.origin].every(isSeen))) return null;
+  if (changes.some((c) => ![...c!.over, c!.undo, c!.origin].every(isSeen)) || !isOptional(v.undid, (x) => isText(x) && x !== '' && isSeen(x))) return null;
   const out = new Set(changes.flatMap((c) => (c!.after === null ? [c!.key] : [])));
   const isDeletion = (d: unknown): d is Deletion => isObj(d) && areTexts(d.of) && areTexts(d.with) && areTexts(d.ids) && [d.decided, d.waits].every((o) => isOptional(o, (x) => x === true)) && d.of.length > 0 && [...d.of, ...d.with].every((k) => keys.has(k))
     && !!WHOLES[regOf(d.of[0])!.type] && d.of.every((k) => WHOLES[regOf(k)!.type] === WHOLES[regOf((d.of as string[])[0])!.type])
