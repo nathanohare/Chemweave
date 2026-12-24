@@ -4209,20 +4209,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     if (r.g) metalOxo(r.g, ext);
     if (r.g) { joinStereoRefs(r.g); r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); }
     if (r.g && ext === 2 && !nick) ringAnion(r);
-    // (an acyl's label with two bonds, COPh or PhCO, has no bond left for its C=O: flagged as such, as MeCO and
-    // C(O)Ph are, not the ether C(OPh) with a hydrogen the label doesn't write)
-    // (with three bonds C(OPh) is a whole carbon, but CON is an amide's still, not C(ON))
-    const oxygenToN = (h: MiniGraph) => h.bonds.some((y) => (h.atoms[y.a].z === 8 && h.atoms[y.b].z === 7) || (h.atoms[y.a].z === 7 && h.atoms[y.b].z === 8));
-    if (r.g && (ext === 2 || (ext === 3 && oxygenToN(r.g))) && !nick && !r.over.length && r.g.atoms[0].z === 6 && !r.g.atoms[0].hCount) {
-      const acyl = readLabel(label, 1, charge, mass), g = acyl.g;
-      if (g && !acyl.over.length && g.atoms[0]?.z === 6 && !g.atoms[0].hCount && g.atoms.length === r.g.atoms.length && !sameBonds(g, r.g)
-        && g.bonds.some((y) => y.order === 2 && ((y.a === 0 && g.atoms[y.b].z === 8) || (y.b === 0 && g.atoms[y.a].z === 8))) && g.bonds.filter((y) => y.a === 0 || y.b === 0).length > 1) {
-        r.g = g;
-        r.pos = acyl.pos;
-        r.written = acyl.written;
-        r.over = [{ atom: 0, z: 6, used: 3 + ext, max: 4, h: 0 }];
-      }
-    }
+    const acyl = r.g && !nick ? fullAcyl(label, ext, r.g, b, mass) : null;
+    if (acyl) { r.g = acyl.g; r.pos = acyl.pos; r.written = acyl.written; r.over = [{ atom: 0, z: 6, used: 3 + ext, max: 4, h: 0 }]; }
     const anion = r.g && phosphateDianion(r.g, ext, charge);
     if (anion) { r.dianion = true; r.g = anion.g; r.over = b.overValent().filter((o) => o.atom !== anion.at); }
     // (dinitrogen and dioxygen taking no bond from the structure, N2 or O2 given a metal a pair by a
@@ -4237,6 +4225,22 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     if (order && r.g?.atoms.length === 2 && r.g.bonds.length === 1 && r.g.atoms.every((x) => !x.dummy && x.z === z)) r.g = { ...r.g, bonds: [{ ...r.g.bonds[0], order }] };
   }
   return r;
+}
+
+/**
+ * An acyl group's label with two bonds, COPh or PhCO (or CSPh, C(NH)Ph): the group it is on one bond, whose C has no
+ * bond left for its C=O, so it is flagged, as MeCO and C(O)Ph are; not the ether C(OPh), `g`, with a hydrogen the label
+ * doesn't write. On three bonds C(OPh) is a whole carbon, and only CON, whose N would be given hydrogens, is an
+ * amide's still. Null for any other label, and for one with a bond at each end, CONH or CO2 (linkRead).
+ */
+function fullAcyl(label: string, ext: number, g: MiniGraph, b: LabelBuilder, mass: number): LabelRead | null {
+  const c = g.atoms[0];
+  if (c.z !== 6 || c.hCount || b.overValent().length || !(ext === 2 || (ext === 3 && b.fillsAny()))) return null;
+  const acyl = readLabel(label, 1, 0, mass), h = acyl.g;
+  if (!h || acyl.over.length || h.atoms.length !== g.atoms.length || h.atoms[0].z !== 6 || h.atoms[0].hCount || sameBonds(h, g)) return null;
+  const onC = h.bonds.filter((y) => y.a === 0 || y.b === 0), other = (y: MiniGraph['bonds'][number]) => h.atoms[y.a === 0 ? y.b : y.a];
+  if (onC.length !== 2 || !onC.some((y) => y.order === 2 && [7, 8, 16, 34].includes(other(y).z)) || onC.some((y) => other(y).z === 1)) return null;
+  return linkRead(label) ? null : acyl;
 }
 
 /** Do two readings of a label have the same bonds, atom for atom? */
