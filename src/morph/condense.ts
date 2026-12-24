@@ -92,6 +92,26 @@ function otherOrders(A: Graph, B: Graph, m: NodeMap, as: Keys): number {
   return n;
 }
 
+/** The double bonds among A's atoms `as` that are drawn cis and are trans in B, or the other way round. */
+function turnedOver(A: Graph, B: Graph, m: NodeMap, as: Keys): number {
+  const at = (g: Graph, k: string) => g.sc.nodes.get(k)!.p;
+  /** Which side of the bond p=q the atom `x` is drawn on: 1, -1, or 0 for one in line with it. */
+  const side = (g: Graph, p: string, q: string, x: string) => {
+    const a = at(g, p), b = at(g, q), c = at(g, x), len = Math.hypot(b.x - a.x, b.y - a.y);
+    const off = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    return Math.abs(off) < 0.05 * len * len ? 0 : Math.sign(off);
+  };
+  let n = 0;
+  for (const p of as) for (const q of A.nbr(p)) {
+    if (p > q || !as.has(q) || A.order(p, q) !== 2 || B.order(m.get(p)!, m.get(q)!) !== 2) continue;
+    const x = A.nbr(p).find((k) => k !== q && as.has(k)), y = A.nbr(q).find((k) => k !== p && as.has(k));
+    if (x === undefined || y === undefined) continue;
+    const [P, Q] = [m.get(p)!, m.get(q)!];
+    if (side(A, p, q, x) * side(A, p, q, y) * side(B, P, Q, m.get(x)!) * side(B, P, Q, m.get(y)!) < 0) n++;
+  }
+  return n;
+}
+
 /**
  * The molecules of A that B has too, the same by their atoms, bonds and bond orders added up (a benzene ring may be
  * drawn either way), worked out once for a step and within a budget of their own: many of them would use up the step's.
@@ -109,13 +129,14 @@ class Same {
     if (!ways) of.set(g, ways = f.size === g.size && A.orders(f) === B.orders(g) && kinds(A, f) === kinds(B, g) ? isomorphisms(A, B, f, g, [], [], () => ++this.spent <= SAME_BUDGET) : []);
     return ways;
   }
-  /** How many atoms of `f` have double bonds other than their partners' in `g`, the way that agrees best: none for a benzene ring drawn either way. */
+  /** How many atoms of `f` have double bonds other than their partners' in `g`, and how many double bonds are cis for trans, the way that agrees best: none for a benzene ring drawn either way. */
   moved(f: Keys, g: Keys): number {
     const { A, B } = this, bonds = (gr: Graph, k: string) => gr.nbr(k).reduce((n, q) => n + gr.order(k, q), 0);
     let least = Infinity;
     for (const way of this.ways(f, g)) {
       let n = 0;
       for (const k of f) if (bonds(A, k) !== bonds(B, way.get(k)!)) n++;
+      if (n < least) n += turnedOver(A, B, way, f);
       if (n < least) least = n;
       if (!least) break;
     }
@@ -266,7 +287,7 @@ function withLeaving(A: Graph, B: Graph, same: Same, m: NodeMap, group: Keys, pr
       // (of its own symmetric ways, the one that keeps its double bonds and shape)
       let near: [number, NodeMap] | null = null;
       for (const way of same.ways(fs[row], gs[cols[i]])) {
-        const cost = otherOrders(A, B, way, fs[row]) * 1e6 + motion(A.sc, B.sc, way);
+        const cost = (otherOrders(A, B, way, fs[row]) + turnedOver(A, B, way, fs[row])) * 1e6 + motion(A.sc, B.sc, way);
         if (!near || cost < near[0]) near = [cost, way];
       }
       if (near) put(near[1]);
@@ -286,6 +307,52 @@ function withLeaving(A: Graph, B: Graph, same: Same, m: NodeMap, group: Keys, pr
       const ways = isomorphisms(A, B, f, g, [], [], spend);
       if (ways.length) { put(ways[0]); break; }
     }
+  }
+  return out;
+}
+
+/**
+ * The pairing with molecules of the same atoms and bonds told apart: 1-butene and 2-butene (or cis and trans) that stand by, drawn
+ * in another order after the step, each go to their own rather than to the one in their place. Only whole molecules paired
+ * with one another change partners, and only where fewer double bonds then move; `forced`, pairs chosen by hand, stay.
+ */
+export function eachToItsOwn(As: MScene, Bs: MScene, m: NodeMap, forced: NodeMap): NodeMap {
+  const A = new Graph(As), B = new Graph(Bs), same = new Same(A, B);
+  if (A.frags.size < 2 || B.frags.size < 2) return m;
+  const pinned = new Set(forced.values()), from = new Map([...m].map(([k, v]) => [v, k]));
+  /** The one molecule a molecule's atoms go to (or come from), 'none' where they have no partners, null where they go to several or a pair of them was chosen by hand. */
+  const partner = (ks: Keys, to: NodeMap, of: Graph, held: { has(k: string): boolean }): string | null => {
+    const at = new Set<string>();
+    for (const k of ks) { if (held.has(k)) return null; const v = to.get(k); if (v !== undefined) at.add(of.sc.nodes.get(v)!.frag); }
+    return at.size > 1 ? null : [...at][0] ?? 'none';
+  };
+  const goes = new Map([...A.frags].map(([k, f]) => [k, partner(f, m, B, forced)])), comes = new Map([...B.frags].map(([k, g]) => [k, partner(g, from, A, pinned)]));
+  const out: NodeMap = new Map(m), done = new Set<string>();
+  for (const [k0, f0] of A.frags) {
+    const g0 = B.frags.get(goes.get(k0) ?? '');
+    if (done.has(k0) || !g0 || !same.ways(f0, g0).length || !same.moved(f0, g0)) continue;
+    // every molecule like it on both sides that is whole after the step, or has no partner
+    let gs = [...B.frags].filter(([k, g]) => comes.get(k) !== null && same.ways(f0, g).length).map(([k]) => k);
+    let fs = [...A.frags].filter(([k, f]) => goes.get(k) !== null && same.ways(f, g0).length).map(([k]) => k);
+    fs = fs.filter((k) => goes.get(k) === 'none' || gs.includes(goes.get(k)!));
+    gs = gs.filter((k) => comes.get(k) === 'none' || fs.includes(comes.get(k)!));
+    for (const k of fs) done.add(k);
+    if (fs.length < 2 && gs.length < 2) continue;
+    const cost = fs.map((f) => gs.map((g) => same.moved(A.frags.get(f)!, B.frags.get(g)!)));
+    // (as many as can be paired; one with no partner now counts as all its atoms)
+    const now = fs.reduce((n, f, i) => { const j = gs.indexOf(goes.get(f)!); return j < 0 ? n : n + cost[i][j]; }, 0) + Math.max(0, Math.min(fs.length, gs.length) - fs.filter((f) => goes.get(f) !== 'none').length) * f0.size;
+    const [rows, cols] = linearSumAssignment(fs.map((f, i) => gs.map((g, j) => cost[i][j] * 1e6 + (goes.get(f) === g ? 0 : 1))));
+    if (rows.reduce((n, row, i) => n + cost[row][cols[i]], 0) >= now) continue;
+    const ways = rows.map((row, i) => same.ways(A.frags.get(fs[row])!, B.frags.get(gs[cols[i]])!));
+    // (a great many molecules use up the search: they stay as they were)
+    if (ways.some((w) => !w.length)) continue;
+    for (const f of fs) for (const k of A.frags.get(f)!) out.delete(k);
+    rows.forEach((row, i) => {
+      const f = A.frags.get(fs[row])!, cost = (way: NodeMap) => (otherOrders(A, B, way, f) + turnedOver(A, B, way, f)) * 1e6 + motion(As, Bs, way);
+      let near = ways[i][0], least = cost(near);
+      for (const way of ways[i].slice(1)) { const c = cost(way); if (c < least) { near = way; least = c; } }
+      for (const [k, v] of near) out.set(k, v);
+    });
   }
   return out;
 }

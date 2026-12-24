@@ -7,9 +7,10 @@ import { isMetalLabel } from './elements';
 import { LONE_PAIR, drawnComplex, givenPairs, headDonations, labelGivesPair } from './given-pairs';
 import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
 import { isAcylFirst, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
+import { oneCharge } from '../label-charge';
 import { withLabelCharge } from './label-own-marks';
 import { onContactsOnly } from './stereo';
-import { aloneGraph, ionCharge, readSpecies } from './species';
+import { aloneGraph, ionCharge, isLoneCompound, readSpecies } from './species';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
 import { hapticReading } from './molfile';
@@ -73,8 +74,9 @@ export interface LabelTip {
  * SMILES a contracted label keeps: when the label's name stands for another group (Ind over a
  * propyl group), the tip shows the group, not the name's entry.
  */
-export function labelTip(label: string, ext: number[] = [1], group?: string, joins?: number[], charge = 0): LabelTip | null {
-  const text = label.trim();
+export function labelTip(label: string, ext: number[] = [1], group?: string, joins?: number[], beside = 0): LabelTip | null {
+  // (a charge its text says too is one charge)
+  const { label: text, charge } = oneCharge({ label: label.trim(), charge: beside });
   if (!text || isGenericLabel(text)) return null;
   // (a bond to a metal is given as 0: a dative bond, which takes none of the label's valence)
   const sum = ext.reduce((s, o) => s + o, 0);
@@ -178,7 +180,8 @@ export function labelTipJoins(doc: Doc, a: Atom): number[] {
  * valence check counts it, so PPh3 on Pd is still PPh3 while OAc or Ph on a metal is one bond.
  * A label with none is a group on one bond.
  */
-export function labelTipBonds(doc: Doc, a: Atom): number[] {
+export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
+  const a = oneCharge(drawn);
   const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
   // (the lines along which the label gives a metal its lone pair, by the molfile writer's rule: a
   // C=NH's N on a metal gives its pair, NH3 with a + of its own on Al− doesn't; and the second line of an
@@ -203,6 +206,8 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   if (a.label && !a.group && (chargedDiatomic(a.label, 0, a.charge) || unreadIon(a.label, 0, a.charge))) return [];
   // (and one with a name and several atoms, PO4 3− or SO4 2−: the ion itself, as the file has it)
   if (!bonds.length && a.label && (ionCharge(a) || /[–⁺⁻]$/.test(a.label)) && aloneGraph(a, onContactsOnly(doc, a.id) ? 0 : 1)) return [];
+  // (nor has a listed compound on its own, NaHCO3, NH4Cl or HNO3, a bond to give; a metal's oxide is below)
+  if (!bonds.length && onContactsOnly(doc, a.id) && isLoneCompound(a) && metalCompound(a.label!) === undefined) return [];
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
   if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
   // (a metal's sulfate or carbonate with no bond, CuSO4 or Fe2(CO3)3, is the whole compound; SnBu3 or MgBr is a group still)

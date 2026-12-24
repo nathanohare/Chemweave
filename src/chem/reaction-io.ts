@@ -112,6 +112,9 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
   return maps;
 }
 
+/** A field that a semicolon can come before: one with a name of ChemAxon's (its text may have others: Sg:n:3,4:a;b:ht), coordinates or $ labels. */
+const CX_AFTER_SEMICOLON = /^;*\s*(?:(?:Sg|SgD|SgH|atomProp|ctu|[ctmrfus]|rb|[wW][UD]?|LN|LO|LP|lp|[CH]|RG|LOG|a|[&o]\d+|\^\d):|r(?=$|[,;])|[($])/;
+
 /** A CXSMILES field that starts with a name and a colon (Sg:, &1:, atomProp:). */
 const CX_NAMED = /^[A-Za-z&^][\w&^]*:/;
 
@@ -127,11 +130,18 @@ const CX_NAMED = /^[A-Za-z&^][\w&^]*:/;
 export function cxFields(extras: string): string[] {
   let parts: string[] = [];
   let depth = 0, dollar = false, cur = '';
-  for (const ch of extras) {
+  // (whether the field being read holds a text of its own, which may have a semicolon in it)
+  let text = false, start = true;
+  for (let i = 0; i < extras.length; i++) {
+    const ch = extras[i];
+    if (start) { const name = CX_NAMED.exec(extras.slice(i, i + 40).trimStart()); if (name) text = /^(?:atomProp|SgD):/.test(name[0]); else if (/^\s*[($]/.test(extras.slice(i, i + 4))) text = false; start = false; }
     if (ch === '$') dollar = !dollar;
     else if (!dollar && ch === '(') depth++;
     else if (!dollar && ch === ')') depth = Math.max(0, depth - 1);
-    if (ch === ',' && !depth && !dollar) { parts.push(cur); cur = ''; } else cur += ch;
+    // (some programs part two fields with a semicolon)
+    const ends = !depth && !dollar && (ch === ',' || (ch === ';' && !text && CX_AFTER_SEMICOLON.test(extras.slice(i + 1, i + 40))));
+    if (ends && ch === ';' && !cur.trim()) { start = true; continue; }
+    if (ends) { parts.push(cur); cur = ''; start = true; } else cur += ch;
   }
   parts.push(cur);
   // (a $ or ( left open, text cut short or mistyped: split at every comma instead, so the fields
@@ -145,6 +155,15 @@ export function cxFields(extras: string): string[] {
     else fields.push(t);
   }
   return fields;
+}
+
+/**
+ * A CXSMILES as the chemistry engine reads it, with a comma between two fields a semicolon parts: at one the engine drops the field after
+ * it, or takes it for part of the last. Any other text (a plain SMILES, a molfile) is as it was.
+ */
+export function cxForEngine(text: string): string {
+  const cx = text.includes(';') ? cxSmiles(text) : null;
+  return cx?.extras.includes(';') ? `${cx.smiles} |${cxFields(cx.extras).join(',')}|` : text;
 }
 
 /** A CXSMILES field's name: "(" for coordinates, "$" for atom labels, "$_AV" for atom values, else what is before its first colon (Sg, LN, m, &1). */

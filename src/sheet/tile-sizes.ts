@@ -6,8 +6,8 @@ export const cardWidth = (v: number | undefined): number => (Number.isFinite(v) 
 export const textSize = (v: number | undefined): number => (Number.isFinite(v) ? Math.min(400, Math.max(4, v!)) : 16);
 /** The gap between a dashboard's tiles in pixels: 0 to 500, or 10 (a new dashboard's) when none is given (or it isn't a number). */
 export const tileGap = (v: number | undefined): number => (Number.isFinite(v) ? Math.min(500, Math.max(0, v!)) : 10);
-/** The height of a dashboard's rows in pixels: 2,000 at most, or 60 (a new dashboard's) when none is given (or it isn't a number). */
-export const tileRow = (v: number | undefined): number => (Number.isFinite(v) && v! > 0 ? Math.min(2000, v!) : 60);
+/** The height of a dashboard's rows in pixels: 20 to 2,000, or 60 (a new dashboard's) when none is given (or it isn't a number). */
+export const tileRow = (v: number | undefined): number => (Number.isFinite(v) && v! > 0 ? Math.min(2000, Math.max(20, v!)) : 60);
 /**
  * A dashboard's columns, rows and gap in pixels on a page `width` wide, everything `zoom` times its size. The gap is held to
  * what leaves its columns some width: tiles would be drawn with none otherwise.

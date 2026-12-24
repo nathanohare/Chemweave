@@ -13,6 +13,7 @@ import { writeCfb } from '../src/io/cfb';
 import { fileValues, keepFileValues } from '../src/io/xlsx-cached';
 import { cellNumbers, cellShiftRanges, searchedShift, sortRows, tableTsv, type KbTable } from '../src/kb/tables';
 import { tokenize } from '../src/sheet/formula';
+import { hidesLook } from '../src/io/xlsx-format';
 import { keyOf } from '../src/sheet/refs';
 import { Sheet, Workbook } from '../src/sheet/workbook';
 import type { CompoundCard } from '../src/sheet/compound';
@@ -212,5 +213,20 @@ describe('Insert Data beside merged cells', () => {
     const { s } = inserted({ r1: 1, c1: 1, r2: 2, c2: 1 }, false);
     expect(s.merges).toEqual([{ r1: 1, c1: 2, r2: 2, c2: 2 }]);
     expect([1, 2].map((r) => s.value(r, 1))).toEqual(['C2H6O', 'C2H6O']);
+  });
+});
+
+describe('What a highlight look has that is not shown here', () => {
+  const hides = (font: string) => hidesLook({ fileLook: { font } });
+  it('counts a font element that shows, not one said to be off or an old setting for wide text', () => {
+    expect(hides('<strike val="0"/><condense val="0"/><extend/><u val="none"/>')).toBe(false);
+    expect(hides('<strike val="0"/><strike/>')).toBe(true);
+    expect(hides('<sz val="14"/>')).toBe(true);
+    expect(hidesLook({ fileLook: { border: '<border/>' } })).toBe(true);
+  });
+  it('reads damaged text quickly', () => {
+    const start = performance.now();
+    hides('<a val="0"/'.repeat(50_000));
+    expect(performance.now() - start).toBeLessThan(2000);
   });
 });
