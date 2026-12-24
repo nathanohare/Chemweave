@@ -2491,6 +2491,7 @@ const SHEET_MISSING = 'Some sheets are missing from this file; they were left em
 /** And when the file doesn't say which of its parts one is. */
 const SHEET_LOST = 'This file doesn\'t say which of its parts some sheets are in; they were left empty here, and saving over the file leaves out what they held.';
 /** What is said when something a sheet names isn't in the file. */
+const PART_DAMAGED = 'Some drawings, charts, tables or notes of this file were damaged and were left out; the cells were read. Saving over the file leaves out what they held.';
 const PART_MISSING = 'Some drawings, tables or notes are missing from this file and were left out; the cells were read.';
 /** What is said when a part beside the cells is nested too deeply. */
 const PART_DEEP = 'A part of this file (such as its styles or theme) is nested too deeply to be read and was left out; the cells were read.';
@@ -2575,6 +2576,20 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     return turned;
   };
   const xmlAt = (path: string | null | undefined, place: string | number, room = again): Document | null => (path && mayRead(path, place, room) ? pkg.xml(path) : null);
+  /** The drawings, charts, tables, PivotTables and notes that can't be read: each costs what it holds, said once, never the workbook. */
+  const badParts = new Set<string>();
+  const besideXml = (path: string): Document | null => {
+    if (badParts.has(path)) return null;
+    const bad = (e: unknown) => {
+      const note = e instanceof PartTooDeep ? PART_DEEP : PART_DAMAGED;
+      if (!warnings.includes(note)) warnings.push(note);
+    };
+    // (damaged relationships cost what the part is linked to, its pictures and charts or a table's query, not the part: they are dropped, and read as none)
+    try { pkg.rels(path); } catch (e) { bad(e); const at = path.lastIndexOf('/') + 1; pkg.drop(`${path.slice(0, at)}_rels/${path.slice(at)}.rels`); }
+    try { return pkg.xml(path); } catch (e) { badParts.add(path); bad(e); return null; }
+  };
+  /** xmlAt for one of those parts. */
+  const besideAt = (path: string | null | undefined, place: string | number): Document | null => (path && mayRead(path, place, again) ? besideXml(path) : null);
   /** The room for the shapes of a sheet's embedded objects. */
   const shapeRoom = (si: number) => (shape: string, place: number, size: () => number): boolean => mayRead(shape, `${si} ${place}`, again, () => size() / 50);
   /** A chart's own part with those it leads to, kept once however many places show the chart. */
@@ -2590,7 +2605,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     return tree;
   };
   /** What PivotTables say of their records, read once for all that share it. */
-  const pivotCacheOf = once((path: string) => pkg.xml(path));
+  const pivotCacheOf = once(besideXml);
   /** The text of a query table's part. */
   const queryText = once((path: string) => pkg.text(path));
   /** The linked cells and the unlisted hidden rows there is room for yet in the workbook. */
@@ -2938,7 +2953,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       };
       sheetEls.forEach((el, si) => {
         const path = rels.get(rAttr(el, 'id') ?? '')?.target, drawing = path ? [...pkg.rels(path).values()].find((r) => r.type === RELS.drawing)?.target : undefined;
-        const doc = xmlAt(drawing, si);
+        const doc = besideAt(drawing, si);
         if (!doc) return;
         for (const p of structureAnchors(doc)) {
           const target = pkg.rels(drawing!).get(p.embed)?.target;
@@ -3262,7 +3277,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       blanks.finish(s);
       // (the drawing is read here for the columns it reaches, below for where Excel moved the structures' pictures, and then for its own pictures and charts)
       const drawingPath = [...pkg.rels(path!).values()].find((r) => r.type === RELS.drawing && !r.external)?.target;
-      const dr = xmlAt(drawingPath, si);
+      const dr = besideAt(drawingPath, si);
       if (drawingPath && !pkg.has(drawingPath)) say(PART_MISSING);
       if (defW !== DEFAULT_COL_W && dr) maxCol = Math.max(maxCol, lastDrawnCol(dr, (c) => (s.hiddenCols.has(c) ? 0 : widthSet.has(c) ? s.colWidths.get(c) ?? DEFAULT_COL_W : defW)));
       let filled = 0;
@@ -3455,9 +3470,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       const tableFilters: { range: Range; conditions: Record<number, Condition>; marked: Set<number>; set: boolean }[] = [];
       for (const [rid, r] of pkg.rels(path!)) {
         if (r.type !== RELS.table || r.external) continue;
-        const td = xmlAt(r.target, `${si} ${rid}`);
+        const td = besideAt(r.target, `${si} ${rid}`);
         if (!pkg.has(r.target)) say(PART_MISSING);
-        const queryPath = keepConnections ? queryTableOf(pkg, r.target) : null;
+        const queryPath = td && keepConnections ? queryTableOf(pkg, r.target) : null;
         const got = td ? readTable(td, tables.length + 1, queryPath && mayRead(queryPath, `${si} ${rid}`) ? queryText(queryPath) : null, dxfEls) : null;
         if (!got) continue;
         // (a query table's link holds while the header cells name its columns as its part does, as they do in Excel's files)
@@ -3544,10 +3559,10 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       const pivots: PivotTable[] = [];
       for (const [rid, r] of pkg.rels(path!)) {
         if (r.type !== PIVOT_REL.table) continue;
-        const td = xmlAt(r.target, `${si} ${rid}`);
-        const cacheTarget = [...pkg.rels(r.target).values()].find((x) => x.type === PIVOT_REL.cache)?.target;
+        const td = besideAt(r.target, `${si} ${rid}`);
+        const cacheTarget = td ? [...pkg.rels(r.target).values()].find((x) => x.type === PIVOT_REL.cache)?.target : undefined;
         const cacheDoc = td && cacheTarget && mayRead(cacheTarget, `${si} ${rid}`, pivotsAgain, () => (pkg.bytes(cacheTarget)?.length ?? 0) / 500) ? pivotCacheOf(cacheTarget) : null;
-        const got = td ? readPivot(td, cacheDoc, s.name, cacheTarget ? pkg.rels(cacheTarget) : undefined) : null;
+        const got = td ? readPivot(td, cacheDoc, s.name, cacheDoc && cacheTarget ? pkg.rels(cacheTarget) : undefined) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const file = keepPivot(pkg, td!, cacheDoc!, cacheTarget!, got, pivotFormats, keptPivotCaches);
         const mine = ms?.pivots?.find((p) => p.name === got.name);
@@ -3630,7 +3645,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           const target = cref ? pkg.rels(drawingPath!).get(rAttr(cref, 'id') ?? '')?.target : undefined;
           // (Excel gives each chart a part of its own: one that many frames name is read again while there is room, then left out and said)
           if (target && !mayRead(target, `${si} chart ${n}`, again, () => 100 + xmlCost(pkg.bytes(target)))) continue;
-          const cxml = target ? pkg.xml(target) : null;
+          const cxml = target ? besideXml(target) : null;
           const cdoc = cxml && withChartCells(cxml);
           const from = kid(anchor, 'from'), to = kid(anchor, 'to');
           // (an absoluteAnchor has a place on the sheet and a size instead of cells)
@@ -3793,7 +3808,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       if (ole.length) { const onDash = excelOn.get(s); if (onDash) onDash.ole = ole; else s.ole = ole; pushAll(oleObjects, ole); }
       if (commentsPath || threadedPath) {
         if ([commentsPath, threadedPath].some((p) => p && !pkg.has(p))) say(PART_MISSING);
-        const notes = readNotes(xmlAt(commentsPath, si), shownNotes(vmlPath ? pkg.text(vmlPath) : null), xmlAt(threadedPath, si), personsDoc);
+        const notes = readNotes(besideAt(commentsPath, si), shownNotes(vmlPath ? pkg.text(vmlPath) : null), besideAt(threadedPath, si), personsDoc);
         // (a dashboard holds no notes: those Excel added go to the sheet beside it with the cells)
         const onDash = excelOn.get(s);
         for (const [k, n] of notes) { if (onDash) onDash.notes.push([k, n]); else s.setNote(rowOf(k), colOf(k), n); }
