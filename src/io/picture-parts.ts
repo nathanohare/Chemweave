@@ -3,7 +3,9 @@
 // is saved back and read again, and no picture's type can change another part's (coordinators #701).
 
 import { pictureMime } from '../render/images';
-export { dibAsBmp } from '../render/image-header';
+import { dibAsBmp } from '../render/image-header';
+
+export { dibAsBmp };
 
 /** Picture types Office's usual list has, each with the extension Office saves it with (no prototype: types come from files). */
 export const PICTURE_EXT: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
@@ -57,6 +59,10 @@ export function canonicalPicture(mime: string): string {
   const m = mime.trim().toLowerCase();
   return ALIAS[m] ?? m;
 }
+
+/** A picture's bytes as a file of its type holds them: a packed DIB (image/dib) with the file header a .bmp has. */
+export const asPictureFile = (mime: string, b: Uint8Array): Uint8Array =>
+  (canonicalPicture(mime) === 'image/bmp' && !(b[0] === 0x42 && b[1] === 0x4d) ? dibAsBmp(b) ?? b : b);
 
 /**
  * Where a picture goes in a package: its extension and content type, and whether that type is the
