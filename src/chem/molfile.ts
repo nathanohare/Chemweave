@@ -48,7 +48,7 @@ export interface MolExport {
   typed?: TypedAtoms[];
   /** Labels that could not be interpreted (shown as warnings). */
   unknownLabels: string[];
-  /** Molfile atoms that belong to multi-atom labels (positions made up, so no stereo label for them). */
+  /** Molfile atoms that belong to multi-atom labels (positions made up, so no stereo label for them), but for the atom a wedged or doubly bonded label between two bonds is on. */
   inLabel: number[];
   /**
    * Molfile atoms that stand for undefined groups (R, Ar, labels that can't be read), each with
@@ -1327,7 +1327,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (hydrogens written on an element the engine counts otherwise, PbH4 or SnH4: kept by its valence)
       const stated = missing <= 0 && !ga.dummy ? statedValence(ga, used[k])
         // (an oxide's metal in a low state, Al2O or Mg2O, which the engine fills with hydrogens; metalOxide)
-        ?? (ga.hCount === 0 && !ga.charge && used[k] > 0 && isMetal(ga.z) && !hasImplicitH(ga.z) ? Math.round(used[k]) : undefined) : undefined;
+        ?? (ga.hCount === 0 && !ga.charge && (used[k] > 0 || g.atoms.length > 1) && isMetal(ga.z) && !hasImplicitH(ga.z) ? Math.round(used[k]) : undefined) : undefined;
       const ang = k * 2.4, r = k === 0 ? 0 : 0.35 + 0.05 * k;
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
       atoms.push({
@@ -1588,7 +1588,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const fx = fixed.get(k);
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
       map.push(k === 0 ? id : -1);
-      if (g!.atoms.length > 1) inLabel.push(base + k);
+      // (the atom the label is on has its own place, opposite its bonds, where it is laid out for its wedge or double bond: CHMe shows its R or S)
+      if (g!.atoms.length > 1 && !(k === 0 && laid && shown)) inLabel.push(base + k);
     });
     // (a chain double bond inside the label, the CH=CH of CH=CHCH3, is "cis or trans", 3, as a
     // written group's is: its atoms are placed by the layout, not drawn, so their coordinates must

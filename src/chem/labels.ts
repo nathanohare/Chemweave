@@ -3585,6 +3585,9 @@ function multipleBondFirst(items: Item[], ext: number): { items: Item[]; full: b
   // (one with a group of any kind, O2NAr, has room there for the bond)
   const generic = () => { const b = new LabelBuilder(0); b.seq(whole); return b.g.atoms.some((x) => x.dummy); };
   if (reads(whole, 0) && !(ext && generic())) return { items: whole, full: true };
+  // (a salt, NCCH2CO2Na or NCCH(Na)CO2Et: what it is of the acid, with the alkali metal where the hydrogen is)
+  const acid = asAcid(whole);
+  if (acid && reads(acid, 0)) return { items: whole, full: true };
   if (!ext) return null;
   for (let k = items.length - 1; k >= n; k--) {
     const it = items[k];
@@ -3594,6 +3597,18 @@ function multipleBondFirst(items: Item[], ext: number): { items: Item[]; full: b
     return out && reads(out, ext) ? { items: out, full: false } : null;
   }
   return null;
+}
+
+/** A formula with a hydrogen for each of its alkali metals, on their own or in brackets; null for one with none. */
+function asAcid(items: Item[]): Item[] | null {
+  let any = false;
+  const out = items.map((it): Item => {
+    if ('group' in it) { const inner = asAcid(it.group); any ||= !!inner; return inner ? { ...it, group: inner } : it; }
+    if (!('tok' in it) || it.tok.kind !== 'el' || !ALKALI.has(it.tok.text) || it.tok.count > 1 || it.tok.charge) return it;
+    any = true;
+    return { ...it, tok: { ...it.tok, text: 'H' } };
+  });
+  return any ? out : null;
 }
 
 /** Atoms an oxo or thioxo is written after, C(O), P(S), SO2: the atom such a label joins by. */
