@@ -1454,11 +1454,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const marked = !opts.stereo && hasStereoMarks(g);
     if (marked) stereoLabels.push({ base, g });
     // (and where it is between two atoms, so that a wedge from it says the same to the engine as in a file, however the drawing is turned)
-    if (files || marked || bridgeEnd.has(id)) {
+    // (with a wedge from it too, CHMe in a chain: its group goes where the drawing leaves room for it, opposite its bonds, which the wedge is read by)
+    const wedged = (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === id && isWedge(b.display); });
+    if (files || marked || wedged || bridgeEnd.has(id)) {
       const near = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => inSet.has(n)).map((n) => stand?.moves.get(n) ?? doc.atoms.get(n)!);
       const mx = near.reduce((t, p) => t + (p.x - first.x) / L, 0) / (near.length || 1), my = near.reduce((t, p) => t - (p.y - first.y) / L, 0) / (near.length || 1);
       const len = Math.hypot(x - mx, y - my);
       laid = layOutGroup(g, x, y, near.length && len > 1e-6 ? { x: (x - mx) / len, y: (y - my) / len } : { x: 1, y: 0 });
+      if (wedged && near.length > 1 && len > 1e-6) laid = turnedAway(g, laid, { x: x - mx, y: y - my });
       // (one between two atoms: its atoms along the line where the label is, each end towards its own neighbor)
       const link = bridgeEnd.get(id), far = link && doc.bonds.get(link.second);
       if (link && far) {
@@ -2017,6 +2020,16 @@ export function alongLink(g: MiniGraph, end: number): [number, number][] {
     out.set(k, [s + 0.05 * n, t + (t < 0 || (!t && n % 2) ? -0.25 : 0.25)]);
   }
   return g.atoms.map((_, k) => out.get(k) ?? [0, 0]);
+}
+
+/** A label's atoms as laid out, turned about the first so that the bonds from it to the others point, taken together, along `away`. */
+function turnedAway(g: MiniGraph, laid: { x: number; y: number }[], away: { x: number; y: number }): { x: number; y: number }[] {
+  const o = laid[0];
+  let x = 0, y = 0;
+  for (const b of g.bonds) if (b.a === 0 || b.b === 0) { const p = laid[b.a === 0 ? b.b : b.a], d = Math.hypot(p.x - o.x, p.y - o.y) || 1; x += (p.x - o.x) / d; y += (p.y - o.y) / d; }
+  if (Math.hypot(x, y) < 1e-6) return laid;
+  const turn = Math.atan2(away.y, away.x) - Math.atan2(y, x), c = Math.cos(turn), s = Math.sin(turn);
+  return laid.map((p) => ({ x: o.x + (p.x - o.x) * c - (p.y - o.y) * s, y: o.y + (p.x - o.x) * s + (p.y - o.y) * c }));
 }
 
 /**
