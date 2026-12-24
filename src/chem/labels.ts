@@ -3462,9 +3462,9 @@ function multipleBondFirst(items: Item[], ext: number): { items: Item[]; full: b
   const rest = items.slice(n), next = rest[0];
   if (!n || !next || isBond(next)) return null;
   // (a nitrile's C is on a carbon, a silicon and its like, a nitrogen, a phosphorus or a halogen: not on the hydrogens or groups of an amine's own carbon)
-  // (nor a group that starts with a carbon, NCPh, but the N-acyl NCOMe)
+  // (nor a group that starts with a carbon, a silicon or a sulfonyl's sulfur, NCPh, NCTMS or NCTs, but the N-acyl NCOMe)
   const group = rest.length === 1 && 'tok' in next && next.tok.kind === 'nick' && next.tok.count <= 1 && !next.tok.charge ? NICKNAMES[next.tok.text] : undefined;
-  if (cn && !(group && /^[Cc](?![a-z])/.test(group)) && !onCarbon(next) && !('tok' in next && next.tok.kind === 'el' && next.tok.count <= 1 && ['Si', 'Ge', 'Sn', 'N', 'P', 'As', 'F', 'Cl', 'Br', 'I'].includes(next.tok.text))) return null;
+  if (cn && !(group && /^(?:C(?!l)|c|\[Si\]|S\()/.test(group)) && !onCarbon(next) && !('tok' in next && next.tok.kind === 'el' && next.tok.count <= 1 && ['Si', 'Ge', 'Sn', 'N', 'P', 'As', 'F', 'Cl', 'Br', 'I'].includes(next.tok.text))) return null;
   const at = 'tok' in items[0] ? items[0].tok.at : undefined;
   const nick: Item = { tok: { kind: 'nick', text, count: 1, charge: '', ...(at !== undefined ? { at } : {}) } };
   const reads = (its: Item[], m: number) => { const b = new LabelBuilder(m); b.seq(its); return !!b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.joinsLike() && b.isSaturated(); };
@@ -4441,7 +4441,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     }
     // (a phosphonium typed without its +, HPCy3 or MePPh3, has four bonds; with H on a carbon it has five, which no one draws)
     const onium = r.g && !charge && !nick && ext < 2 ? leadingOnium(label) : null;
-    if (r.g && onium && !onium.rest && onium.element !== 'N' && !r.over.length && (onium.hydrogens === 1 || (!ext && !onium.hydrogens))) {
+    if (r.g && onium && !onium.rest && onium.element !== 'N' && !r.over.length && (onium.hydrogens || !ext)) {
       const p = r.g.atoms.findIndex((a) => a.z === (onium.element === 'P' ? 15 : 33));
       if (p >= 0) r.over = [{ atom: p, z: r.g.atoms[p].z, used: 4 + ext, max: 3, h: onium.hydrogens }]; // (Me3PtBu read as platinum has no P)
     }

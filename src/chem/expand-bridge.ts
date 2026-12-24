@@ -1,7 +1,7 @@
 // Expand Label for a label with a bond at each end, (CH2)2, CONH or OCH2: drawn out as the chain it stands for, one bond at
 // its first atom and the other at its last, with the smaller side of the structure moved along to make room.
 
-import { isWedge, turnedOverWedge, type Atom, type Bond, type Doc } from '../model';
+import type { Atom, Bond, Doc } from '../model';
 import { add, angleOf, dist, mul, norm, sub, type Vec } from '../geom';
 import { bondLength, sideOf, sproutDir } from './chemgeom';
 import { labelBridge, type LabelBridge } from './diatomic-bridge';
@@ -9,7 +9,8 @@ import { diatomicOrder } from './labels';
 import { moveRigid } from './join';
 import { hasImplicitH } from './elements';
 import { tookPlace } from './expand';
-import { alongLink } from './molfile';
+import { alongLink, bendSide } from './molfile';
+import { stereoAnchor, turnedDisplay, wedgeEnd } from './stereo';
 import { keepChairs } from './ring-views';
 import { bracketedCopy, followBrackets } from './bracket-refit';
 
@@ -47,9 +48,13 @@ export function expandBetween(doc: Doc, id: number): number[] {
   const a = doc.atoms.get(id), plan = planOf(doc, a);
   if (!a || !plan) return [];
   const { link, link: { graph }, here, far, bond, side } = plan, L = bondLength(doc, a);
+  const past = (b: Bond) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!, second = doc.bonds.get(link.second)!;
+  const out = bendSide(past(doc.bonds.get((doc.adj.get(id) ?? []).find((b) => b !== link.second)!)!), a, past(second));
   const near = bond.a1 === id ? bond.a2 : bond.a1, was = { ...doc.atoms.get(near)! }, length = dist(was, a);
   const brackets = bracketedCopy(doc, doc.fragmentOf(id));
   const extra = a.s && a.s !== 1 ? { s: a.s } : {}, look = { ...extra, ...(a.color ? { color: a.color } : {}) };
+  const said = new Map([bond, ...(doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!)].map((b) => [b.id, { of: stereoAnchor(doc, b), wedge: wedgeEnd(doc, b)?.at === id }]));
+  const wedged = (b: Bond) => said.get(b.id)!.wedge;
   doc.removeBond(bond.id);
   for (const bid of [...(doc.adj.get(id) ?? [])]) {
     const b = doc.bonds.get(bid)!;
@@ -74,10 +79,9 @@ export function expandBetween(doc: Doc, id: number): number[] {
   // (with a wedge from the label on an atom that has one more group, CH(OH)CH2, the chain turns the way that leaves the group on the
   // side the saved file has it, so the wedge says the same as before: R stays R)
   const kept = doc.bonds.get(doc.adj.get(id)![0])!, start = doc.atoms.get(kept.a1 === id ? kept.a2 : kept.a1)!;
-  const wedged = (b: Bond) => b.a1 === id && isWedge(b.display);
   const turned = (k: number, b: Bond, along: Vec) => (dir: Vec): Vec => {
     const u = norm(along), other = mirrored(dir, u);
-    return !wedged(b) || next[k].length !== 2 || (u.x * dir.y - u.y * dir.x) * (here === 0 ? 1 : -1) > 0 ? dir : other;
+    return !wedged(b) || next[k].length !== 2 || (u.x * dir.y - u.y * dir.x) * (here === 0 ? out : -out) > 0 ? dir : other;
   };
   let from = here;
   for (const to of chain) { grow(from, to, next[from].find((x) => x.to === to)!.order, from === here ? turned(here, kept, sub(a, start)) : undefined); from = to; }
@@ -92,7 +96,12 @@ export function expandBetween(doc: Doc, id: number): number[] {
     if (ids[to] === undefined) grow(k, to, order);
     else if (k < to && !doc.bondBetween(ids[k], ids[to])) doc.addBond(ids[k], ids[to], order, 'solid', extra);
   }
-  for (const [k, b] of [[here, kept], [far, bond]] as const) if (wedged(b)) keepWedge(doc, link, ids, k, doc.bondBetween(ids[k], b.a2)!);
+  for (const [k, b] of [[here, kept], [far, bond]] as const) {
+    const now = doc.bondBetween(ids[k], b.a1 === id ? b.a2 : b.a1)!;
+    if (wedged(b)) keepWedge(doc, link, out, ids, k, now);
+    // (a plain bold or hashed bond read for the atom past it, which the atom drawn out here would now take: started at that one)
+    else if (said.get(b.id)!.of !== id && now.a1 === ids[k] && stereoAnchor(doc, now) === ids[k]) doc.updateBond(now.id, { a1: now.a2, a2: now.a1, beginAttach: now.endAttach, endAttach: now.beginAttach });
+  }
   tookPlace(doc, a, ids);
   if (brackets) drawIn(doc, brackets, a, ids, bond);
   followBrackets(doc, brackets);
@@ -103,8 +112,8 @@ export function expandBetween(doc: Doc, id: number): number[] {
  * A wedge that went from the label, now from its atom `k`: swapped for the other kind where the atoms drawn out lie round that atom
  * the other way than in a saved file (alongLink), as they may with two more groups on it, CMe(OH)CH2, so it says the same as before.
  */
-function keepWedge(doc: Doc, link: LabelBridge, ids: readonly number[], k: number, wedge: Bond): void {
-  const other = turnedOverWedge(wedge.display), at = doc.atoms.get(ids[k])!, laid = alongLink(link.graph, link.at!);
+function keepWedge(doc: Doc, link: LabelBridge, out: 1 | -1, ids: readonly number[], k: number, wedge: Bond): void {
+  const other = turnedDisplay(wedge.display), at = doc.atoms.get(ids[k])!, laid = alongLink(link.graph, link.at!, out);
   const inside = link.graph.bonds.flatMap((b) => (b.a === k ? [b.b] : b.b === k ? [b.a] : []));
   if (other === wedge.display || inside.length < 2) return;
   // (angles counterclockwise as the page shows them, whose y runs down)

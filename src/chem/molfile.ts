@@ -14,7 +14,7 @@ import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
 import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph } from './labels';
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
-import { onContactsOnly, stereoAnchor, stereoSense } from './stereo';
+import { onContactsOnly, stereoAnchor, stereoSense, wedgeEnd } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { ringsThroughBond } from './rings-through-bond';
 import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
@@ -1455,21 +1455,22 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (marked) stereoLabels.push({ base, g });
     // (and where it is between two atoms, so that a wedge from it says the same to the engine as in a file, however the drawing is turned)
     // (with a wedge from it too, CHMe in a chain: its group goes where the drawing leaves room for it, opposite its bonds, which the wedge is read by)
-    const wedged = (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === id && isWedge(b.display); });
-    if (files || marked || wedged || bridgeEnd.has(id)) {
+    // (and with a double bond from it, =CMe–, whose E or Z the group's place shows)
+    const shown = doc.degree(id) > 1 && (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order === 2 || wedgeEnd(doc, b)?.at === id; });
+    if (files || marked || shown || bridgeEnd.has(id)) {
       const near = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => inSet.has(n)).map((n) => stand?.moves.get(n) ?? doc.atoms.get(n)!);
       const mx = near.reduce((t, p) => t + (p.x - first.x) / L, 0) / (near.length || 1), my = near.reduce((t, p) => t - (p.y - first.y) / L, 0) / (near.length || 1);
       const len = Math.hypot(x - mx, y - my);
-      laid = layOutGroup(g, x, y, near.length && len > 1e-6 ? { x: (x - mx) / len, y: (y - my) / len } : { x: 1, y: 0 });
-      if (wedged && near.length > 1 && len > 1e-6) laid = turnedAway(g, laid, { x: x - mx, y: y - my });
       // (one between two atoms: its atoms along the line where the label is, each end towards its own neighbor)
       const link = bridgeEnd.get(id), far = link && doc.bonds.get(link.second);
+      if (!link || !far) laid = layOutGroup(g, x, y, near.length && len > 1e-6 ? { x: (x - mx) / len, y: (y - my) / len } : { x: 1, y: 0 });
+      if (laid && shown && near.length > 1 && len > 1e-6) laid = turnedAway(g, laid, { x: x - mx, y: y - my });
       if (link && far) {
         const q = doc.atoms.get(far.a1 === id ? far.a2 : far.a1)!, to = stand?.moves.get(q.id) ?? q;
         const other = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).find((b) => b !== far)!;
         const p = doc.atoms.get(other.a1 === id ? other.a2 : other.a1)!, from = stand?.moves.get(p.id) ?? p;
         const dx = to.x - from.x, dy = from.y - to.y, d = Math.hypot(dx, dy) || 1;
-        laid = alongLink(g, link.at).map(([s, t]) => ({ x: x + (s * dx - t * dy) / d, y: y + (s * dy + t * dx) / d }));
+        laid = alongLink(g, link.at, bendSide(from, first, to)).map(([s, t]) => ({ x: x + (s * dx - t * dy) / d, y: y + (s * dy + t * dx) / d }));
       }
       if (files && asGroup(g, a.label!, labelZ(g, a.z), doc.degree(id) > 0)) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: a.label! });
     }
@@ -2004,9 +2005,10 @@ function multipleGroups(groups: RepeatToWrite[], map: number[], sgroups: MSgroup
 
 /**
  * Where the atoms of a group with a bond at each end (labelBridge) go, along the line from one neighbor to the other and
- * across it, in bond lengths: the chain from its first atom to atom `end` within the label's half bond, its other atoms beside it.
+ * across it, in bond lengths: the chain from its first atom to atom `end` within the label's half bond, its other atoms beside it,
+ * the first of them on `side` (bendSide), where the drawing has room for it.
  */
-export function alongLink(g: MiniGraph, end: number): [number, number][] {
+export function alongLink(g: MiniGraph, end: number, side = 1): [number, number][] {
   const from = new Map<number, number>([[0, -1]]), queue = [0];
   for (const k of queue) for (const b of g.bonds) if (b.a === k || b.b === k) { const o = b.a === k ? b.b : b.a; if (!from.has(o)) { from.set(o, k); queue.push(o); } }
   const path: number[] = [];
@@ -2019,7 +2021,16 @@ export function alongLink(g: MiniGraph, end: number): [number, number][] {
     beside.set(p, n + 1);
     out.set(k, [s + 0.05 * n, t + (t < 0 || (!t && n % 2) ? -0.25 : 0.25)]);
   }
-  return g.atoms.map((_, k) => out.get(k) ?? [0, 0]);
+  return g.atoms.map((_, k) => { const [s, t] = out.get(k) ?? [0, 0]; return [s, t * side]; });
+}
+
+/**
+ * The side of a bend `from`–`at`–`to` on the page its outer edge is on: 1 left of the way from `from` to `to`, as for three in a line, −1 right of it.
+ * What a label there has beside its chain, the OH of CH(OH)CH2, goes on it, so that a drawing and its mirror image are mirror images.
+ */
+export function bendSide(from: { x: number; y: number }, at: { x: number; y: number }, to: { x: number; y: number }): 1 | -1 {
+  const ux = to.x - from.x, uy = to.y - from.y, vx = at.x - from.x, vy = at.y - from.y;
+  return ux * vy - uy * vx > 0.05 * Math.hypot(ux, uy) * Math.hypot(vx, vy) ? -1 : 1;
 }
 
 /** A label's atoms as laid out, turned about the first so that the bonds from it to the others point, taken together, along `away`. */

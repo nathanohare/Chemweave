@@ -19,7 +19,7 @@ export function leadingOnium(text: string): Onium | null {
     return inner && !inner.rest ? { ...inner, rest: text.slice(outer[0].length) } : null;
   }
   let at = 0, on = 0, hydrogens = 0, element: Onium['element'] | undefined, branches = '';
-  while (at < text.length && on < 4) { // bounded: each turn adds a group or the one centre
+  while (at < text.length && (on < 4 || !element)) { // bounded: each turn adds a group or the one centre
     GROUP.lastIndex = at;
     // (the P of PtBu3 and the N of NiPr2 are the centre, whatever PtBu or Ni also name)
     const centre: Onium['element'] | undefined = element ? undefined : text.startsWith('As', at) ? 'As' : text[at] === 'N' ? 'N' : text[at] === 'P' && !/^P(?:h|r)/.test(text.slice(at, at + 2)) ? 'P' : undefined;
@@ -33,7 +33,8 @@ export function leadingOnium(text: string): Onium | null {
     if (name === 'H') hydrogens += n;
     else branches += `(${GROUPS[name]})`.repeat(n);
   }
-  if (!element || on !== 4 || /^\d/.test(text.slice(at))) return null;
+  // (nor the lead of Et4Pb or the nickel of Me4Ni, read so far as P or N)
+  if (!element || on !== 4 || /^[\da-z]/.test(text.slice(at))) return null;
   return { smiles: `[${element}${hydrogens ? 'H' : ''}${hydrogens > 1 ? hydrogens : ''}+]${branches}`, hydrogens, element, rest: text.slice(at) };
 }
 

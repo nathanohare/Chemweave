@@ -382,8 +382,19 @@ function phosphineBracketed(label: string): string {
   return label;
 }
 
+const spelled = new Map<string, string>();
 /** Equivalent spellings of coordination formulas for the chemistry reader. Keep the drawn text. */
 export function metalFormula(label: string): string {
+  // (asked several times for every label each time a drawing is read: kept)
+  let t = spelled.get(label);
+  if (t === undefined) {
+    t = spellMetal(label);
+    if (spelled.size >= 5000) spelled.clear();
+    if (label.length <= 200) spelled.set(label, t);
+  }
+  return t;
+}
+function spellMetal(label: string): string {
   const t = phosphineBracketed(label.replace(/^RHCL(?=\(COD\))/, 'RhCl'));
   if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)

@@ -33,12 +33,12 @@ const formula = (label: string): string | undefined => labelTip(label, [])?.form
 
 describe('a nitrile, azide, nitro or isothiocyanate written first', () => {
   // Structures by name in PubChem: cyanoacetic acid, methyl cyanoacetate, trimethylsilyl cyanide, trimethylsilyl azide, tributyltin cyanide,
-  // benzyl azide, 4-bromobenzonitrile, cyanamide, acrylonitrile, methyl cyanoformate, phenyl isothiocyanate, phenyl isocyanate, 1-bromo-4-nitrobenzene, tosyl azide
+  // benzyl azide, nitromethane, nitroacetic acid, nitrobenzene, tosyl cyanide, 4-bromobenzonitrile, cyanamide, acrylonitrile, methyl cyanoformate, phenyl isothiocyanate, phenyl isocyanate, 1-bromo-4-nitrobenzene, tosyl azide
   it.each([
-    ['NCCH2CO2H', 'N#CCC(=O)O'], ['NCCH2CO2Me', 'N#CCC(=O)OC'], ['NCCH2CO2SiMe3', 'N#CCC(=O)O[Si](C)(C)C'], ['NCSiMe3', 'N#C[Si](C)(C)C'],
+    ['NCCH2CO2H', 'N#CCC(=O)O'], ['NCCH2CO2Me', 'N#CCC(=O)OC'], ['NCCH2CO2SiMe3', 'N#CCC(=O)O[Si](C)(C)C'], ['NCSiMe3', 'N#C[Si](C)(C)C'], ['NCTMS', 'N#C[Si](C)(C)C'], ['NCTs', 'Cc1ccc(S(=O)(=O)C#N)cc1'],
     ['N3SiMe3', '[N-]=[N+]=N[Si](C)(C)C'], ['NCSnBu3', 'N#C[Sn](CCCC)(CCCC)CCCC'], ['N3CH2Ph', '[N-]=[N+]=NCc1ccccc1'], ['NCC6H4Br', 'N#Cc1ccc(Br)cc1'],
     ['NCNH2', 'N#CN'], ['NCCH=CH2', 'N#CC=C'], ['NCCO2Me', 'N#CC(=O)OC'], ['SCNPh', 'S=C=Nc1ccccc1'], ['OCNPh', 'O=C=Nc1ccccc1'],
-    // (as named above)
+    // (by name in PubChem, as above)
     ['O2NC6H4Br', 'O=[N+]([O-])c1ccc(Br)cc1'], ['NO2CH3', 'C[N+](=O)[O-]'], ['NO2CH2CO2H', 'O=C(O)C[N+](=O)[O-]'], ['NO2Ph', 'O=[N+]([O-])c1ccccc1'], ['N3SO2C6H4CH3', '[N-]=[N+]=NS(=O)(=O)c1ccc(C)cc1'], ['NCC6H5', 'N#Cc1ccccc1'],
   ])('%s on its own is that molecule', (label, smiles) => {
     expect(saved(drawn(label))).toBe(canonical(smiles));
@@ -98,7 +98,7 @@ describe('a phosphonium or ammonium salt written as one formula', () => {
   // Structures by name in PubChem: methyltriphenylphosphonium bromide, tricyclohexylphosphonium tetrafluoroborate, tri-tert-butylphosphonium chloride, trimethylamine hydrochloride
   it.each([
     ['MePPh3Br', 'C[P+](c1ccccc1)(c1ccccc1)c1ccccc1.[Br-]'], ['HPCy3BF4', 'C1CCCCC1[PH+](C1CCCCC1)C1CCCCC1.F[B-](F)(F)F'], ['[HPCy3]BF4', 'C1CCCCC1[PH+](C1CCCCC1)C1CCCCC1.F[B-](F)(F)F'],
-    ['HPtBu3Cl', 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C.[Cl-]'], ['HNMe3Cl', 'C[NH+](C)C.[Cl-]'],
+    ['HPtBu3Cl', 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C.[Cl-]'], ['HNMe3Cl', 'C[NH+](C)C.[Cl-]'], ['Me4PI', 'C[P+](C)(C)C.[I-]'], ['Bu4PBr', 'CCCC[P+](CCCC)(CCCC)CCCC.[Br-]'], ['Ph4AsCl', 'c1ccc([As+](c2ccccc2)(c2ccccc2)c2ccccc2)cc1.[Cl-]'],
   ])('%s is its two ions', (label, smiles) => {
     expect(saved(drawn(label))).toBe(canonical(smiles));
     expect(warned(drawn(label))).toBe('');
@@ -106,7 +106,7 @@ describe('a phosphonium or ammonium salt written as one formula', () => {
   });
   it('the cation without its plus is marked, and an amine salt on a chain is not one of these', () => {
     for (const label of ['Me3PtBu', '[PtBu2Me2]']) for (const bonds of [0, 1]) expect(() => warned(drawn(label, bonds)), label).not.toThrow();
-    for (const label of ['HPtBu3', 'HPCy3', 'PPh3H']) for (const bonds of [0, 1]) expect(warned(drawn(label, bonds)), label).toContain(`has ${4 + bonds} bonds`);
+    for (const label of ['HPtBu3', 'HPCy3', 'PPh3H', 'H2PPh2']) for (const bonds of [0, 1]) expect(warned(drawn(label, bonds)), label).toContain(`has ${4 + bonds} bonds`);
     expect(warned(drawn('HPPh2', 1))).toBe('');
     expect(warned(drawn('PPh2', 1))).toBe('');
   });
@@ -115,19 +115,19 @@ describe('a phosphonium or ammonium salt written as one formula', () => {
 describe('a wedge that starts at a label between two bonds', () => {
   const at = (doc: Doc, deg: number, x: number, y: number, z: number, more = {}) => { const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180); return doc.addAtom(x * c - y * s, x * s + y * c, z, more).id; };
   /** HOCH2–label–CH2NH2 in a zigzag turned by `deg`, with the wedge on one of its bonds; `z`: the label's group drawn out, pointing away from both. */
-  function chain(label: string, deg: number, second: boolean, display: BondDisplay, z?: number): { doc: Doc; id: number } {
+  function chain(label: string, deg: number, second: boolean, display: BondDisplay, z?: number, flip = 1): { doc: Doc; id: number } {
     const doc = new Doc();
     const id = doc.edit('Draw', () => {
-      const a = at(doc, deg, 0, 0, 6, z ? {} : { label }), l = at(doc, deg, -17, 10, 6), r = at(doc, deg, 17, 10, 6);
+      const a = at(doc, deg, 0, 0, 6, z ? {} : { label }), l = at(doc, deg, -17, 10 * flip, 6), r = at(doc, deg, 17, 10 * flip, 6);
       doc.addBond(l, at(doc, deg, -34, 0, 8)); doc.addBond(r, at(doc, deg, 34, 0, 7));
-      if (z) doc.addBond(a, at(doc, deg, 0, -20, z));
+      if (z) doc.addBond(a, at(doc, deg, 0, -20 * flip, z));
       doc.addBond(a, l, 1, second ? 'solid' : display); doc.addBond(a, r, 1, second ? display : 'solid');
       return a;
     });
     return { doc, id };
   }
   const turns = [0, 40, 115, 200, 290];
-  const each = (fn: (deg: number, second: boolean, display: BondDisplay) => void) => { for (const deg of turns) for (const second of [false, true]) for (const display of ['wedge', 'hashWedge'] as const) fn(deg, second, display); };
+  const each = (fn: (deg: number, second: boolean, display: BondDisplay) => void) => { for (const deg of turns) for (const second of [false, true]) for (const display of ['wedge', 'hashWedge', 'bold', 'hash'] as const) fn(deg, second, display); };
   it.each([['CHMe', 6], ['CHOH', 8], ['CHCl', 17]])('%s reads as its group drawn out does, however the drawing is turned', (label, z) => {
     each((deg, second, display) => {
       const out = saved(chain(label, deg, second, display, z)), told = chain(label, deg, second, display);
@@ -145,6 +145,40 @@ describe('a wedge that starts at a label between two bonds', () => {
       if (before.includes('@')) centers++;
     });
     expect(centers).toBeGreaterThan(0);
+  });
+  it.each(['CHMe', 'CH(OH)CH2', 'CHMeO', 'CMe(OH)CH2'])('%s flipped over with its wedge kept is the mirror image', (label) => {
+    for (const files of [false, true]) {
+      const one = saved(chain(label, 0, false, 'wedge'), files), other = saved(chain(label, 0, false, 'wedge', undefined, -1), files);
+      expect(one).toMatch(/@/);
+      expect(other).toBe(canonical(one.replace(/@+/g, (m) => (m === '@' ? '@@' : '@'))));
+    }
+  });
+  it('a plain bold or hashed bond read for the atom beside the label still is after Expand Label', () => {
+    for (const display of ['bold', 'hash'] as const) {
+      const { doc, id } = chain('CH(OH)CH2', 0, false, display);
+      doc.edit('Draw', () => { doc.addBond(doc.neighbors(id)[0].id, doc.addAtom(-17, 30, 9).id); });
+      const before = saved({ doc });
+      expect(before).toMatch(/@/);
+      doc.edit('Expand Label', () => { expandBetween(doc, id); });
+      expect(saved({ doc })).toBe(before);
+    }
+  });
+  it('=CMe– has the E or Z its group drawn out has', () => {
+    // the double bond at 90°, the other bond at 210° and the CH3 at 330°, and turned
+    for (const deg of turns) for (const flip of [1, -1]) {
+      const make = (label: boolean): Doc => {
+        const doc = new Doc();
+        doc.edit('Draw', () => {
+          const a = at(doc, deg, 0, 0, 6, label ? { label: 'CMe' } : {}), d = at(doc, deg, 0, -20, 6), n = at(doc, deg, -17 * flip, 10, 6);
+          doc.addBond(a, d, 2); doc.addBond(d, at(doc, deg, 17, -30, 17)); doc.addBond(a, n); doc.addBond(n, at(doc, deg, -34 * flip, 0, 7));
+          if (!label) doc.addBond(a, at(doc, deg, 17 * flip, 10, 6));
+        });
+        return doc;
+      };
+      const out = saved({ doc: make(false) });
+      expect(out).toMatch(/[/\\]/);
+      expect([saved({ doc: make(true) }), saved({ doc: make(true) }, true)], `${deg} ${flip}`).toEqual([out, out]);
+    }
   });
   it('Expand Label leaves the wedge a wedge where one more group is on its atom', () => {
     const { doc, id } = chain('CH(OH)CH2', 0, false, 'wedge');
