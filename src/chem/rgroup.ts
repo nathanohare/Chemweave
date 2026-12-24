@@ -3,12 +3,16 @@
 // labels, so its formula and mass can be worked out.
 
 import { Doc } from '../model';
+import { maxOf } from '../io/min-max';
 import { isGenericLabel, rCountedAfter, tokenize } from './labels';
 import { haptoJoins, toMolfile, type MolExport } from './molfile';
 import { hasWildcard } from './formula';
 import { isHidden } from '../live/visible';
 import { bracketRegions, expandNumbered, movedCuts, repeatGroups, cutBondAtoms, unpairedRepeatAtoms, unpairedRepeats, type RepeatGroup } from './polymer';
 import { inPolygon } from '../geom';
+import { graftGroups, groupGiven, groupText, isDrawnGroup, type GroupValue } from './rgroup-draw';
+import type { CopiedDrawing } from '../io/table-clip';
+import type { DocStyle } from '../style';
 import type { TextRun } from '../model';
 
 /**
@@ -50,16 +54,19 @@ function groupTokens(label: string): { name: string; at: number; end: number; n:
   return out;
 }
 
+/** The group typed, or nothing for one that was drawn (graftGroups puts it on). */
+const typedOf = (v: GroupValue | undefined): string | undefined => (typeof v === 'string' ? v.trim() : undefined);
+
 /**
  * The label with each R group written inside it replaced by its typed group (OR, R = Me: OMe;
  * NR2, R = Et: N(Et)2). A group is put in brackets unless it is one plain token, so that SR with
  * nBu doesn't read as tin (S(nBu)), nor SR with iPr as silicon; a bare element other than H is
  * bracketed too, so CR with N is C(N), not cyano.
  */
-function labelWithGroups(label: string, values: Record<string, string>): string | undefined {
+function labelWithGroups(label: string, values: Record<string, GroupValue>): string | undefined {
   let out = '', at = 0, changed = false;
   for (const g of groupTokens(label)) {
-    const v = Object.prototype.hasOwnProperty.call(values, g.name) ? values[g.name]?.trim() : undefined;
+    const v = Object.prototype.hasOwnProperty.call(values, g.name) ? typedOf(values[g.name]) : undefined;
     if (!v) continue;
     const toks = tokenize(v);
     const plain = toks.length === 1 && toks[0].count <= 1 && !toks[0].charge && /^[A-Z][A-Za-z]*$/.test(v);
@@ -75,13 +82,15 @@ function labelWithGroups(label: string, values: Record<string, string>): string 
 }
 
 /**
- * The compound with these groups in place of the R labels, as a molfile. A group is typed the way
- * an atom label is (Me, Ph, OMe, CO2Et, Cl, H…); an empty one leaves the R label as it is.
+ * The compound with these groups in place of the R labels, as a drawing of its own (each atom with the id it has
+ * in `doc`; a drawn group's further atoms have new ones). A group is typed the way an atom label is (Me, Ph, OMe,
+ * CO2Et, Cl, H…) or drawn (rgroup-draw.ts); an empty one leaves the R label as it is.
  */
-export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<string, string>): MolExport {
+export function withGroups(doc: Doc, atomIds: Iterable<number>, values: Record<string, GroupValue>): Doc {
   const ids = new Set([...atomIds].filter((id) => doc.atoms.has(id)));
   const tmp = new Doc();
   tmp.style = doc.style;
+  tmp.reserveIds(maxOf([0, ...ids, ...[...ids].flatMap((id) => doc.adj.get(id) ?? [])]));
   tmp.edit('r', () => {
     // every atom as drawn (a file's label read by its own rule, a ring's middle where a metal is
     // bonded), the multicentre points after the atoms they stand for, then the R groups replaced
@@ -91,7 +100,7 @@ export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<
       const { x, y, z, ...rest } = a;
       const whole = a.label && !a.multi && isGenericLabel(a.label);
       // (only the table's own groups: a label such as "toString" is no key of the object's prototype)
-      const v = whole && Object.prototype.hasOwnProperty.call(values, a.label!) ? values[a.label!]?.trim() : undefined;
+      const v = whole && Object.prototype.hasOwnProperty.call(values, a.label!) ? typedOf(values[a.label!]) : undefined;
       // (an R group inside a longer label, the R of OR: the label with the group written in)
       const inLabel = a.label && !whole && !a.multi && !a.group ? labelWithGroups(a.label, values) : undefined;
       // (a group typed is read the way an atom label is: none of the R label's file reading, group,
@@ -113,8 +122,25 @@ export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<
       const { a1, a2, order: o, display, ...rest } = b;
       tmp.addBond(a1, a2, o, display, rest);
     }
+    if (Object.values(values).some(isDrawnGroup)) graftGroups(tmp, values, (l) => groupTokens(l).map((g) => g.name), medianBond(tmp));
   });
-  return toMolfile(tmp, tmp.atoms.keys());
+  return tmp;
+}
+
+/** The usual length of a structure's bonds (a core scaled by hand gets its groups at its own size). */
+function medianBond(doc: Doc): number {
+  const lens = [...doc.bonds.values()].flatMap((b) => {
+    const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!, d = Math.hypot(p.x - q.x, p.y - q.y);
+    return p.multi || q.multi || d < 1e-6 ? [] : [d];
+  }).sort((p, q) => p - q);
+  return lens[lens.length >> 1] ?? doc.style.bondLength;
+}
+
+/** The compound with these groups in place of the R labels (withGroups), as a molfile. An atom that isn't one of `doc`'s is -1 in its map. */
+export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<string, GroupValue>): MolExport {
+  const ids = new Set(atomIds), tmp = withGroups(doc, ids, values);
+  const m = toMolfile(tmp, tmp.atoms.keys());
+  return { ...m, map: m.map.map((id) => (ids.has(id) ? id : -1)) };
 }
 
 /**
@@ -122,24 +148,77 @@ export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<
  * the same R groups by name (R1 and R2, not R1 and R3, and not any two that merely number alike),
  * each row's groups put in the order of `labels`. Nothing, when the names differ.
  */
-export function rowsForLabels<T extends { values: string[] }>(rows: readonly T[], saved: readonly string[] | undefined, labels: readonly string[]): T[] {
+export function rowsForLabels<T extends { values: GroupValue[] }>(rows: readonly T[], saved: readonly string[] | undefined, labels: readonly string[]): T[] {
   if (!saved || saved.length !== labels.length || new Set(saved).size !== saved.length || !labels.every((l) => saved.includes(l))) return [];
   return rows.filter((r) => r.values.length === saved.length).map((r) => ({ ...r, values: labels.map((l) => r.values[saved.indexOf(l)]) }));
 }
 
+/** a, b… z, aa, ab…: the letters of a series, from 0. */
+const seriesLetter = (i: number): string => (i < 26 ? String.fromCharCode(97 + i) : seriesLetter(Math.floor(i / 26) - 1) + String.fromCharCode(97 + (i % 26)));
+
 /** Compound numbers for the rows: 2a, 2b… after a number, else 1, 2, 3. */
 export function rowNumbers(n: number, prefix: string): string[] {
   const p = prefix.trim();
-  const letter = (i: number): string => (i < 26 ? String.fromCharCode(97 + i) : letter(Math.floor(i / 26) - 1) + String.fromCharCode(97 + (i % 26)));
-  return Array.from({ length: n }, (_, i) => (p ? p + letter(i) : String(i + 1)));
+  return Array.from({ length: n }, (_, i) => (p ? p + seriesLetter(i) : String(i + 1)));
 }
 
-export interface RGroupColumns {
-  formula: boolean;
-  mw: boolean;
-  exact: boolean;
-  /** Headings of extra empty columns to fill in by hand (yield, ee…). */
-  extra: string[];
+/**
+ * The compound number after this one: 2a gives 2b, 2z gives 2aa, 7 gives 8, S12 gives S13, a gives b. Null for a name
+ * that isn't one of a series (SM, ent-A).
+ */
+export function nextNumber(n: string): string | null {
+  const t = n.trim();
+  const digits = /^(\D|.*\D)?(\d{1,15})$/.exec(t);
+  if (digits) return (digits[1] ?? '') + String(Number(digits[2]) + 1).padStart(digits[2].length, '0');
+  // (one or two letters, all small or all capital: 2a, 2AB, not the word in 3ester)
+  const letters = /^(.*\d['′-]?|)([a-z]{1,2}|[A-Z]{1,2})$/.exec(t);
+  if (!letters || (!letters[1] && letters[2].length > 1)) return null;
+  const low = letters[2].toLowerCase(), at = [...low].reduce((v, ch) => v * 26 + ch.charCodeAt(0) - 96, 0);
+  return letters[1] + (low === letters[2] ? seriesLetter(at) : seriesLetter(at).toUpperCase());
+}
+
+/**
+ * Each compound's number: the one typed for it, or the next after the compound above it (2a typed in the first row gives
+ * 2b, 2c…; nothing typed anywhere gives 1, 2, 3…), leaving out the numbers typed for others. A name that isn't one of a
+ * series (SM) is passed over: the row below it goes on from the last that is.
+ */
+export function seriesNumbers(typed: readonly (string | undefined)[]): string[] {
+  const own = new Set(typed.flatMap((t) => (t?.trim() ? [t.trim()] : [])));
+  let last: string | null = null;
+  return typed.map((t) => {
+    const mine = t?.trim();
+    if (mine) { if (nextNumber(mine) !== null) last = mine; return mine; }
+    let n: string = last === null ? '1' : nextNumber(last)!;
+    for (let k = 0; k < typed.length && own.has(n); k++) n = nextNumber(n) ?? n;
+    last = n;
+    return n;
+  });
+}
+
+/** A column of the table after the compound numbers and R groups: calculated, or named by the person and filled in by hand. */
+export type RGroupColumn = { kind: 'formula' | 'mw' | 'exact'; on: boolean } | { kind: 'custom'; name: string; on: boolean };
+
+/** What the calculated columns are headed. */
+export const CALCULATED_COLUMNS = { formula: 'Formula', mw: 'MW', exact: 'Exact mass' } as const;
+
+export const DEFAULT_RGROUP_COLUMNS: readonly RGroupColumn[] = [{ kind: 'formula', on: true }, { kind: 'mw', on: true }, { kind: 'exact', on: false }, { kind: 'custom', name: 'Yield (%)', on: true }];
+
+/** The most custom columns kept, and the longest name of one. */
+const CUSTOM_MAX = 40, NAME_MAX = 200;
+
+/** The columns saved in the settings, in their order: each calculated one once (added at the end, off, when it isn't there). */
+export function parseRGroupColumns(raw: unknown): RGroupColumn[] {
+  if (!Array.isArray(raw)) return DEFAULT_RGROUP_COLUMNS.map((c) => ({ ...c }));
+  const out: RGroupColumn[] = [], calc = new Set<string>();
+  let custom = 0;
+  for (const c of raw.slice(0, 1000) as Record<string, unknown>[]) {
+    if (!c || typeof c !== 'object') continue;
+    const on = c.on === true;
+    if (typeof c.kind === 'string' && Object.hasOwn(CALCULATED_COLUMNS, c.kind) && !calc.has(c.kind)) { calc.add(c.kind); out.push({ kind: c.kind as 'formula', on }); }
+    else if (c.kind === 'custom' && typeof c.name === 'string' && c.name.trim() && custom++ < CUSTOM_MAX) out.push({ kind: 'custom', name: c.name.trim().slice(0, NAME_MAX), on });
+  }
+  for (const kind of Object.keys(CALCULATED_COLUMNS) as (keyof typeof CALCULATED_COLUMNS)[]) if (!calc.has(kind)) out.push({ kind, on: false });
+  return out;
 }
 
 /**
@@ -157,25 +236,24 @@ function formulaRuns(m: NonNullable<RowMass>): TextRun[] {
 }
 
 /**
- * The table's cells: a heading row, then a row per compound with its number (bold), its groups,
- * the worked-out columns and empty extra columns. Everything is ordinary table text afterwards,
- * so any of it can be typed over.
+ * The table's cells: a heading row, then a row per compound with its number (bold), its groups (typed as text, drawn
+ * ones as their drawing or the text given for it), and the columns that are on, in their order: calculated ones filled
+ * in, custom ones empty. Everything is an ordinary table afterwards, so any of it can be typed over.
  */
-export function rGroupCells(labels: string[], rows: { number: string; values: string[] }[], masses: RowMass[], cols: RGroupColumns): { runs: TextRun[] }[][] {
+export function rGroupCells(labels: string[], rows: { number: string; values: GroupValue[] }[], masses: RowMass[], columns: readonly RGroupColumn[], style?: DocStyle): { runs: TextRun[]; drawing?: CopiedDrawing }[][] {
   const cell = (...runs: TextRun[]) => ({ runs: runs.filter((r) => r.text) });
-  const head = [cell({ text: 'Compound' }), ...labels.map((l) => cell({ text: l, formula: true }))];
-  if (cols.formula) head.push(cell({ text: 'Formula' }));
-  if (cols.mw) head.push(cell({ text: 'MW' }));
-  if (cols.exact) head.push(cell({ text: 'Exact mass' }));
-  for (const e of cols.extra) head.push(cell({ text: e }));
+  const cols = columns.filter((c) => c.on);
+  const head = [cell({ text: 'Compound' }), ...labels.map((l) => cell({ text: l, formula: true })),
+    ...cols.map((c) => cell({ text: c.kind === 'custom' ? c.name : CALCULATED_COLUMNS[c.kind] }))];
   const body = rows.map((r, i) => {
     const m = masses[i];
-    const out = [cell({ text: r.number, bold: true }), ...r.values.map((v) => cell({ text: v, formula: true }))];
-    if (cols.formula) out.push(m ? cell(...formulaRuns(m)) : cell({ text: '?' }));
-    if (cols.mw) out.push(cell({ text: m?.mw != null ? m.mw.toFixed(2) : '?' }));
-    if (cols.exact) out.push(cell({ text: m?.exact != null ? m.exact.toFixed(4) : '?' }));
-    for (const _ of cols.extra) out.push(cell());
-    return out;
+    const group = (v: GroupValue) => (isDrawnGroup(v) && !v.text && style ? { runs: [], drawing: { contents: v.drawing, style } } : cell({ text: groupText(v), formula: true }));
+    return [cell({ text: r.number, bold: true }), ...r.values.map(group), ...cols.map((c) => {
+      if (c.kind === 'custom') return cell();
+      if (c.kind === 'formula') return m ? cell(...formulaRuns(m)) : cell({ text: '?' });
+      const n = c.kind === 'mw' ? m?.mw : m?.exact;
+      return cell({ text: n != null ? n.toFixed(c.kind === 'mw' ? 2 : 4) : '?' });
+    })];
   });
   return [head, ...body];
 }
@@ -201,7 +279,7 @@ function unknownRepeat(doc: Doc, ids: ReadonlySet<number>): boolean {
  * or mass. A plain attachment point, with no label, is no such group. Nor does any row have one with
  * brackets that give no number or letter (unknownRepeat). A polymer's n is left for the caller to count (`left`).
  */
-export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readonly string[], rows: readonly { values: readonly string[] }[]): (RowExport | null)[] {
+export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readonly string[], rows: readonly { values: readonly GroupValue[] }[]): (RowExport | null)[] {
   // Expand the core once, including any R labels inside a repeated unit.
   const ids = new Set(atomIds);
   if (unknownRepeat(doc, ids)) return rows.map(() => null);
@@ -209,7 +287,7 @@ export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readon
   const expanded = expandNumbered(doc, ids, groups);
   const left = (expanded?.left ?? groups).filter((g) => g.count !== 1);
   return rows.map((r) => {
-    if (!r.values.every((v) => v)) return null;
+    if (!r.values.every(groupGiven)) return null;
     const m = substituted(expanded?.doc ?? doc, expanded?.ids ?? atomIds, Object.fromEntries(labels.map((l, k) => [l, r.values[k]])));
     if (m.unknownLabels.length || m.generic.some(([, l]) => l)) return null;
     // (where a crossing bond is now, and what holds a hapto complex together, before the copies lose their numbers)

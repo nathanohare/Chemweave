@@ -97,9 +97,12 @@ import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analy
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup } from './chem/polymer';
-import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
+import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, withGroups, parseRGroupColumns, type RowMass } from './chem/rgroup';
+import { attachmentStart, canDrawGroup, groupGiven } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
+import { rGroupColumnList } from './ui/rgroup-columns';
+import { drawGroup, type GroupDrawing } from './ui/draw-group';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns, fragmentSource, fragmentUnchanged } from './chem/fragments';
@@ -322,7 +325,8 @@ import { TypingDialog } from './ui/typing-dialog';
 import { ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColoursOnly, modeColour } from './ui/mode-colours';
 import { typingPrefs, setTypingPrefs, onTypingPrefs } from './text/typing';
 import { NicknameChooser } from './ui/nickname-chooser';
-import { ask, askChoice, type Field } from './ui/ask';
+import { ask, askChoice, type AskWindow, type Field } from './ui/ask';
+import { markDialogChanged } from './ui/outside-click';
 import { pageSizeFields, pageSizeOf } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { isInk } from './design/ink';
@@ -9997,15 +10001,7 @@ const knowledgeBaseHost = {
       const canon = mb ? await chem.molToSmiles(mb).catch(() => null) : null;
       return canon ? { smiles: canon } : 'The group couldn\'t be read (check its valences).';
     },
-    group: () => {
-      const d = structureDoc({ atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, sheetStyle());
-      d.bulk(() => {
-        const point = d.addAtom(0, 0, 0, { attach: 'Wavy' });
-        const first = d.addAtom(d.style.bondLength, 0);
-        d.addBond(point.id, first.id);
-      });
-      return d.contents();
-    },
+    group: () => attachmentStart(sheetStyle()),
   },
 } satisfies KnowledgeBaseHost;
 const knowledgeBase = madeLater(async (): Promise<KnowledgeBaseWindow> => new (await import('./ui/knowledge-base')).KnowledgeBaseWindow(knowledgeBaseHost));
@@ -17413,6 +17409,8 @@ let recentFiles: string[] = [];
 let recentSymbols: string[] = [];
 /** Each Knowledge Base table's columns as dragged (Settings `kbColumns`). */
 let kbColumns: Settings['kbColumns'] = {};
+/** The R-Group Table's columns as last used (Settings `rgroupColumns`). */
+let rgroupColumns: Settings['rgroupColumns'] = parseRGroupColumns(null);
 function rememberFile(path: string): void {
   recentFiles = addRecent(recentFiles, path);
   renderRecent();
@@ -18748,6 +18746,7 @@ function currentSettings(): Settings {
     recentFiles,
     recentSymbols,
     kbColumns,
+    rgroupColumns,
     scheme: { ...schemePrefs },
     analysis: structuredClone(analysisPrefs()),
     newman: structuredClone(newmanPrefs),
@@ -19055,6 +19054,7 @@ function applySettings(s: Settings): void {
   recentFiles = s.recentFiles;
   recentSymbols = s.recentSymbols;
   kbColumns = s.kbColumns;
+  rgroupColumns = s.rgroupColumns;
   keepPrefs = s.keep;
   tickAutoSave();
   ownLooks = s.highlightLooks;
@@ -20143,7 +20143,26 @@ async function setRepeatGroup(): Promise<void> {
   else flash(`${groups[0].inner.length} atom${groups[0].inner.length === 1 ? '' : 's'} in the repeat unit, joined by ${groups[0].crossing.length} bond${groups[0].crossing.length === 1 ? '' : 's'} crossing the brackets.`);
 }
 
-let rGroupLast: { rows: RGroupRow[]; prefix: string; cols: string; extra: string; /** The R groups the rows are for (R1, R2…). */ labels?: string[] } = { rows: [], prefix: '', cols: 'formula-mw', extra: 'Yield (%)' };
+let rGroupLast: { rows: RGroupRow[]; /** Expand Generic Structure's compound number (2 for 2a, 2b…). */ prefix: string; /** The R groups the rows are for (R1, R2…). */ labels?: string[] } = { rows: [], prefix: '' };
+
+/** The drawing tools for a group of the R-Group Table, drawn in the core's own style. */
+const groupDrawing = (style: DocStyle): GroupDrawing => ({
+  start: (c, area, done) => editCellStructure(c, 'Draw Group', done, style, undefined, area),
+  finish: (keep) => knowledgeBaseHost.drawing.finish(keep),
+  tool: (t) => knowledgeBaseHost.drawing.tool(t),
+  current: () => knowledgeBaseHost.drawing.current(),
+  blank: (label) => attachmentStart(style, label),
+  flash,
+});
+
+/** A small picture of a drawing `w` × `h` for the R-Group Table's window, painted once it is on the page. */
+function smallPicture(d: Doc, w: number, h: number, most: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
+  requestAnimationFrame(() => paintDocFitted(d, canvas, most));
+  return canvas;
+}
 
 /**
  * Chemistry > Polymers and R-Groups > R-Group Table: a table under a core structure with R groups (R1, R2…) listing what
@@ -20158,30 +20177,43 @@ async function rGroupTable(): Promise<void> {
   if (!groups.length) { flash('This structure has no R groups. Type R1, R2… (or R, X, Ar) as atom labels where the groups go.'); return; }
   const labels = groups.map((g) => g.label);
   // the compounds as a grid, one row each (G5-10); the rows kept from last time when the R groups match
-  let prefix = rGroupLast.prefix;
   const here = sameDrawing('The R-group table', 'made');
-  const grid = rGroupGrid(labels, rowsForLabels(rGroupLast.rows, rGroupLast.labels, labels), (i) => rowNumbers(i + 1, prefix)[i]);
-  const got = await ask('R-Group Table', [
-    { name: 'prefix', label: 'Compound number', value: rGroupLast.prefix, placeholder: 'e.g. 2 for 2a, 2b…' },
-    { name: 'cols', label: 'Calculated', value: rGroupLast.cols, options: [
-      { value: 'formula-mw', label: 'Formula and MW' },
-      { value: 'formula-mw-exact', label: 'Formula, MW and exact mass' },
-      { value: 'none', label: 'Nothing' },
-    ] },
-    { name: 'extra', label: 'Columns to fill in', value: rGroupLast.extra, placeholder: 'e.g. Yield (%), ee (%)' },
-  ], { ok: 'Create Table', body: grid.el, onInput: (v) => { if (v.prefix !== prefix) { prefix = v.prefix; grid.refresh(); } } });
+  const gone = () => !ids.every((id) => doc.atoms.has(id));
+  const style = { ...doc.style };
+  let win: AskWindow | null = null;
+  const grid = rGroupGrid(labels, rowsForLabels(rGroupLast.rows, rGroupLast.labels, labels), {
+    // (the drawing area can't show over a modal window: put aside while a group is drawn)
+    draw: async (label, start) => {
+      win?.hide();
+      const got = await drawGroup(label, start, groupDrawing(style));
+      if (here.left()) { win?.cancel(); return null; }
+      win?.show();
+      if (win && got) markDialogChanged(win.el);
+      return got;
+    },
+    cantDraw: (label) => (canDrawGroup(doc, groups.find((g) => g.label === label)!.atoms) ? null : `${label} can't be drawn here because it is part of a longer label. Label an atom ${label} on its own to draw it.`),
+    picture: (g) => smallPicture(structureDoc(g.drawing, style), 72, 40, 1.4),
+    preview: (values) => (gone() ? null : smallPicture(withGroups(doc, ids, Object.fromEntries(labels.map((l, k) => [l, values[k]]))), 240, 170, 1.8)),
+  });
+  const columns = rGroupColumnList(rgroupColumns);
+  const body = document.createElement('div');
+  body.className = 'rg-body';
+  body.append(grid.el, columns.el);
+  const got = await ask('R-Group Table', [], { ok: 'Create Table', className: 'rg-window', body, onOpen: (w) => { win = w; } });
   if (!got || here.left()) return;
   // (the window stays up while the drawing can be changed: the structure may have lost atoms meanwhile)
-  const gone = () => !ids.every((id) => doc.atoms.has(id));
   if (gone()) { flash('The R-group table was not made: the structure was changed while the window was open. Try again.', 6000); return; }
-  const parsed = grid.read();
-  rGroupLast = { rows: parsed, prefix: got.prefix, cols: got.cols, extra: got.extra, labels };
-  if (!parsed.length) { flash('Type at least one compound\'s groups.'); return; }
-  const numbers = rowNumbers(parsed.length, got.prefix);
-  const rows = parsed.map((r, i) => ({ number: r.number ?? numbers[i], values: r.values }));
-  const cols = { formula: got.cols !== 'none', mw: got.cols !== 'none', exact: got.cols === 'formula-mw-exact', extra: got.extra.split(',').map((e) => e.trim()).filter((e) => e) };
+  const parsed = grid.read(), cols = columns.read();
+  const numbers = seriesNumbers(parsed.map((r) => r.number));
+  // (Expand Generic Structure starts from the same series: 2 when the table's is 2a, 2b…)
+  rGroupLast = { rows: parsed, prefix: numbers[0]?.endsWith('a') ? numbers[0].slice(0, -1) : rGroupLast.prefix, labels };
+  rgroupColumns = cols;
+  storeSettings();
+  if (!parsed.length) { flash('Type or draw at least one compound\'s groups.'); return; }
+  const rows = parsed.map((r, i) => ({ number: numbers[i], values: r.values }));
+  const wants = (...kinds: string[]) => cols.some((c) => c.on && kinds.includes(c.kind));
   let masses: RowMass[] = rows.map(() => null);
-  if (cols.formula) {
+  if (wants('formula', 'mw', 'exact')) {
     // (null for a row that gets no formula: a group left empty, or one that could be anything, #366)
     const mols = rowMolfiles(doc, ids, labels, rows);
     masses = await rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))),
@@ -20189,16 +20221,18 @@ async function rGroupTable(): Promise<void> {
     if (here.left()) return;
   }
   if (gone()) { flash('The R-group table was not made: the structure was changed while it was being calculated. Try again.', 6000); return; }
-  const t = tableFromCells(rGroupCells(labels, rows, masses, cols), textMeasure, doc.style.captionSize);
+  // (a drawn group is drawn in its cell)
+  renderer.useStyle(doc);
+  const { table: t, place } = tableWithStructures(rGroupCells(labels, rows, masses, cols, style), doc.style, { text: textMeasure, measure: plainMeasure, layoutOf: (x) => renderer.tableLayout(x) });
   const atoms = ids.map((id) => doc.atoms.get(id)!);
   const top = { x: (Math.min(...atoms.map((a) => a.x)) + Math.max(...atoms.map((a) => a.x))) / 2, y: Math.max(...atoms.map((a) => a.y)) + doc.style.bondLength * 1.2 };
-  placeTable(t, 'R-group table', top);
+  placeTable(t, 'R-group table', top, place);
   const bad = masses.filter((m) => !m).length;
-  const note = cols.formula && bad
+  const note = wants('formula', 'mw', 'exact') && bad
     ? (bad === 1
       ? 'Table created. 1 compound’s formula couldn’t be determined (an empty or unrecognized group, or a repeat group that can’t be counted) and shows ?. Double-click the cell to enter it.'
       : `Table created. ${bad} compounds’ formulas couldn’t be determined (empty or unrecognized groups, or repeat groups that can’t be counted) and show ?. Double-click a cell to enter one.`)
-    : cols.mw && masses.some((m) => m?.units)
+    : wants('mw', 'exact') && masses.some((m) => m?.units)
       ? 'Table created. A polymer’s formula is given per repeat unit; its mass depends on the chain length, so it shows ?. Double-click a cell to change it.'
     : 'Made the table. Double-click any cell to change it; the Style panel has its rows, columns and lines.';
   flash(note, 8000);
@@ -20227,7 +20261,7 @@ async function expandGeneric(): Promise<void> {
   // the R-Group Table's compounds, when it was last made for these same R groups
   // (matched by the R groups' names, each row's groups in the order of rLabels)
   // (each with its place in the table, blank rows counted too, so its number is the one the table shows)
-  const tableRows = rowsForLabels(rGroupLast.rows.map((r, at) => ({ ...r, at })), rGroupLast.labels, rLabels).filter((r) => r.values.every((v) => v));
+  const tableRows = rowsForLabels(rGroupLast.rows.map((r, at) => ({ ...r, at })), rGroupLast.labels, rLabels).filter((r) => r.values.every(groupGiven));
   const useTable = rLabels.length > 0 && tableRows.length > 0;
   const tableCol = (label: string) => rLabels.indexOf(label);
   const fields: Field[] = [];
@@ -20236,14 +20270,14 @@ async function expandGeneric(): Promise<void> {
     { value: 'every', label: 'Every combination of the choices below' },
   ] });
   sites.forEach((s, i) => {
-    if (s.kind === 'rgroup') fields.push({ name: 's' + i, label: s.label, value: useTable ? [...new Set(tableRows.map((r) => r.values[tableCol(s.label)]))].join(', ') : '', disabledWhen: useTable ? (v) => v.mode === 'table' : undefined, placeholder: 'e.g. Me, Et, Ph, H', help: 'Each choice typed as you would label an atom, separated by commas. H leaves a hydrogen. Empty keeps the R label.' + (useTable ? ' Used with Every combination; the table\'s compounds use their own rows.' : '') });
+    if (s.kind === 'rgroup') fields.push({ name: 's' + i, label: s.label, value: useTable ? [...new Set(tableRows.flatMap((r) => { const v = r.values[tableCol(s.label)]; return typeof v === 'string' ? [v] : []; }))].join(', ') : '', disabledWhen: useTable ? (v) => v.mode === 'table' : undefined, placeholder: 'e.g. Me, Et, Ph, H', help: 'Each choice typed as you would label an atom, separated by commas. H leaves a hydrogen. Empty keeps the R label.' + (useTable ? ' Used with Every combination; the table\'s compounds use their own rows.' : '') });
     else if (s.kind === 'list') fields.push({ name: 's' + i, label: s.label, value: s.elements.join(', '), help: 'The elements this atom can be. Take any out to leave them out.' });
     else fields.push({ name: 's' + i, label: `Position of ${doc.atoms.get(s.sub)?.label ?? 'the group'}`, value: 'all', options: [
       { value: 'all', label: `Each ring position with a hydrogen (${s.ring.length})` },
       { value: 'keep', label: 'Keep it as a variable attachment' },
     ] });
   });
-  fields.push({ name: 'prefix', label: 'Compound number', value: rGroupLast.prefix, placeholder: 'e.g. 2 for 2a, 2b…' });
+  fields.push({ name: 'prefix', label: 'Compound number', value: rGroupLast.prefix, placeholder: 'e.g. 2 for 2a, 2b…', ...(useTable ? { disabledWhen: (v) => v.mode === 'table', help: 'Used with Every combination. The table\'s compounds keep their own numbers.' } : {}) });
   fields.push({ name: 'dedupe', label: 'Draw structures that come out the same once', type: 'checkbox', value: 'true' });
   const got = await ask('Expand Generic Structure', fields, { ok: 'Expand' });
   if (!got || here.left()) return;
@@ -20273,7 +20307,7 @@ async function expandGeneric(): Promise<void> {
   if (raw.length && !rest.length) { flash('Nothing to expand: no combination of these positions fits the ring (each ring atom takes only as many groups as it has hydrogens). Change the positions and expand again.', 8000); return; }
   if (rest.length * (table ? tableRows.length : 1) > EXPAND_MAX) { flash(`That makes more than ${EXPAND_MAX} structures. Give fewer choices and expand again.`, 8000); return; }
   if (table) {
-    const tableNums = rowNumbers(rGroupLast.rows.length, got.prefix);
+    const tableNums = seriesNumbers(rGroupLast.rows.map((r) => r.number));
     const nums: string[] = [];
     picks = [];
     tableRows.forEach((row) => rest.forEach((o, oi) => {
@@ -20281,7 +20315,7 @@ async function expandGeneric(): Promise<void> {
       rIdx.forEach((i) => { p[i] = row.values[tableCol((sites[i] as { label: string }).label)]; });
       otherIdx.forEach((i, k) => { p[i] = o[k]; });
       picks.push(p);
-      const n = row.number ?? tableNums[row.at];
+      const n = tableNums[row.at];
       nums.push(rest.length > 1 ? n + '-' + (oi + 1) : n);
     }));
     numberOf = (k) => nums[k];
@@ -22887,7 +22921,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
 // Apply on a Settings page uses its settings and keeps them. Pages about the open file (Drawing
 // Style) apply to that file; their Set as Default is for new files too.
 /** Settings that change by themselves (recent files, pane sizes): never part of a page's changes. */
-const RUNNING_SETTINGS = ['recentFiles', 'recentSymbols', 'kbColumns', 'lastVersion', 'welcomed', 'welcomeOff', 'skipVersion', 'splitWidth', 'slidePaneWidth', 'notesHeight', 'fileTypesOffered', 'wordObjectsOffered'];
+const RUNNING_SETTINGS = ['recentFiles', 'recentSymbols', 'kbColumns', 'rgroupColumns', 'lastVersion', 'welcomed', 'welcomeOff', 'skipVersion', 'splitWidth', 'slidePaneWidth', 'notesHeight', 'fileTypesOffered', 'wordObjectsOffered'];
 const settingsHost: SettingsHost = {
   snapshot: () => {
     const s = JSON.parse(JSON.stringify(currentSettings())) as Record<string, unknown>;

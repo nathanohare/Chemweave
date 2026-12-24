@@ -6,6 +6,7 @@
 import { Doc, copyCrossing, outsideValence, type Atom, type Bond, type Shape } from '../model';
 import { maxOf, minOf } from '../io/min-max';
 import { rGroupsOf } from './rgroup';
+import { graftGroup, isDrawnGroup, type DrawnGroup } from './rgroup-draw';
 import { toMolfile, type MolExport } from './molfile';
 import { anyGroupNames, isElementList } from './labels';
 import { readSpecies } from './species';
@@ -116,8 +117,8 @@ export function freeHydrogens(doc: Doc, id: number): number {
 /** Fields that tie an atom to one place (its group, alt text, map number…): left off copies. */
 const OWN_FIELDS = ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'cdxInner', 'alt', 'mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'focal', 'stack', 'turnMorph'] as const;
 
-/** One choice for every site, in the order of `genericSites`: a label, an element, or a ring atom's id. */
-export type GenericPick = (string | number)[];
+/** One choice for every site, in the order of `genericSites`: a label, an element, a group drawn in the R-Group Table, or a ring atom's id. */
+export type GenericPick = (string | number | DrawnGroup)[];
 
 /**
  * Every combination of the choices, the first site changing slowest (R1 = Me with each R2, then
@@ -473,6 +474,10 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
     sites.forEach((s, i) => {
       const v = pick[i];
       if (v === undefined || v === '' || s.kind === 'position') return;
+      if (isDrawnGroup(v)) {
+        if (s.kind === 'rgroup') for (const id of s.atoms) if (tmp.atoms.has(id)) graftGroup(tmp, id, v, L);
+        return;
+      }
       if (s.kind === 'rgroup') {
         const t = String(v).trim();
         for (const id of s.atoms) {

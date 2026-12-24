@@ -5,15 +5,33 @@
 import { addInfo } from './info-tip';
 import { copyWasRefused } from '../io/clipboard';
 import { isCellBlock, withoutTrailingBlanks } from './paste-cells';
+import { popupHost } from './popup-host';
+import { seriesNumbers } from '../chem/rgroup';
+import { groupGiven, groupText, type DrawnGroup, type GroupValue } from '../chem/rgroup-draw';
 
-export interface RGroupRow { number?: string; values: string[] }
+export interface RGroupRow { number?: string; values: GroupValue[] }
+
+/** What the grid asks of the window it is in: drawing a group, and pictures. */
+export interface RGroupGridHost {
+  /** Draw what R group `label` is, starting from what is there; null when canceled. */
+  draw?(label: string, start: { group?: DrawnGroup; typed?: string }): Promise<DrawnGroup | null>;
+  /** Why the groups of a label can't be drawn, or null. */
+  cantDraw?(label: string): string | null;
+  /** A drawn group's small picture. */
+  picture?(group: DrawnGroup): HTMLElement;
+  /** The whole structure of a compound, shown when the pointer rests on its row; null for none. */
+  preview?(values: GroupValue[]): HTMLElement | null;
+}
+
+/** How long the pointer rests on a row before its structure shows (ms). */
+export const PREVIEW_AFTER = 1000;
+
+const PENCIL = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M2.5 13.5l.8-3.2 7.6-7.6 2.4 2.4-7.6 7.6zM9.4 4.2l2.4 2.4"/></svg>';
 
 export interface RGroupGrid {
   el: HTMLElement;
   /** The rows with any group filled in, in order. */
   read(): RGroupRow[];
-  /** Show the numbers the rows will get (after the compound number prefix changes). */
-  refresh(): void;
 }
 
 /** A label or cell to compare: R₁, R¹, r1 and R 1 all read as R1. */
@@ -46,18 +64,20 @@ export function isHeader(line: readonly string[], labels: readonly string[], col
   return match.length > 1 || PLACE.test(match[0][1]) || cells.slice(labels.length + 1 - col0).some((c) => RESULT_WORD.test(c));
 }
 
-export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[], numberHint: (i: number) => string): RGroupGrid {
+export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[], host: RGroupGridHost = {}): RGroupGrid {
   const wrap = document.createElement('div');
   wrap.className = 'rg-grid-wrap';
   const head = document.createElement('h3');
   head.className = 'rg-grid-title';
   head.textContent = 'Compounds';
-  addInfo(head, 'One row per compound. Type each group as you would label an atom (Me, Ph, OMe, CO₂Et, Cl, H), or paste cells from Excel. No. gives a compound its own number; leave it empty to number them in order.');
+  addInfo(head, 'One row per compound. Type each group as you would label an atom (Me, Ph, OMe, CO₂Et, Cl, H), draw it with the pencil, or paste cells from Excel. The compounds are numbered in order from the number typed in the first row: 2a gives 2a, 2b, 2c…, and 5 gives 5, 6, 7… Type a number in any row to go on from there. Rest the pointer on a row to see the whole structure.');
   const table = document.createElement('table');
   table.className = 'rg-grid';
   const hr = table.createTHead().insertRow();
   for (const t of ['No.', ...labels, '']) { const th = document.createElement('th'); th.textContent = t; hr.append(th); }
   const body = table.createTBody();
+  /** The groups that were drawn, by their cell. */
+  const drawn = new WeakMap<HTMLTableCellElement, DrawnGroup>();
   const cellInput = (value: string, label: string) => {
     const i = document.createElement('input');
     i.type = 'text';
@@ -66,38 +86,138 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     i.setAttribute('aria-label', label);
     return i;
   };
-  const filled = (tr: HTMLTableRowElement) => [...tr.querySelectorAll<HTMLInputElement>('td.rg-val input')].some((x) => x.value.trim());
+  const groupCells = (tr: HTMLTableRowElement) => [...tr.querySelectorAll<HTMLTableCellElement>('td.rg-val')];
+  const boxOf = (td: Element) => td.querySelector('input')!;
+  const valueOf = (td: HTMLTableCellElement): GroupValue => drawn.get(td) ?? boxOf(td).value.trim();
+  const valuesOf = (tr: HTMLTableRowElement) => groupCells(tr).map(valueOf);
+  const filled = (tr: HTMLTableRowElement) => valuesOf(tr).some(groupGiven);
   const renumber = () => {
     // a compound's number counts only the rows with a group filled in (read() leaves blank ones out),
     // and the blank rows after the last of them, which are the next compounds
     const rows = [...body.rows];
     const last = rows.map(filled).lastIndexOf(true);
-    let before = 0;
+    const counted = rows.filter((tr, i) => i > last || filled(tr));
+    const numbers = seriesNumbers(counted.map((tr) => boxOf(tr.cells[0]).value));
+    let next = 0;
     rows.forEach((tr, i) => {
-      const no = tr.cells[0].querySelector('input')!;
-      no.placeholder = numberHint(before);
-      if (i > last || filled(tr)) before++;
-      label(tr, no, i);
+      const no = boxOf(tr.cells[0]);
+      no.placeholder = numbers[next] ?? '';
+      if (counted[next] === tr) next++;
+      no.setAttribute('aria-label', `Compound ${i + 1} number`);
+      groupCells(tr).forEach((td, k) => {
+        const name = `Compound ${i + 1} ${labels[k]}`;
+        boxOf(td).setAttribute('aria-label', name);
+        td.querySelector('.rg-draw')?.setAttribute('aria-label', `Draw ${name}`);
+        td.querySelector('.rg-pic')?.setAttribute('aria-label', `${name}, drawn${groupText(valueOf(td)) ? ` (${groupText(valueOf(td))})` : ''}. Edit Drawing`);
+      });
     });
   };
-  const label = (tr: HTMLTableRowElement, no: HTMLInputElement, i: number) => {
-    no.setAttribute('aria-label', `Compound ${i + 1} number`);
-    [...tr.querySelectorAll<HTMLInputElement>('td.rg-val input')].forEach((x, k) => x.setAttribute('aria-label', `Compound ${i + 1} ${labels[k]}`));
+  /** Show a cell as typed, or as the group drawn for it. */
+  const show = (td: HTMLTableCellElement, v: GroupValue) => {
+    const box = boxOf(td), pencil = td.querySelector<HTMLButtonElement>('.rg-draw');
+    td.querySelectorAll('.rg-pic, .rg-undraw').forEach((x) => x.remove());
+    const isDrawn = typeof v !== 'string';
+    box.hidden = isDrawn;
+    if (pencil) pencil.hidden = isDrawn;
+    if (!isDrawn) { drawn.delete(td); box.value = v; return; }
+    drawn.set(td, v);
+    box.value = '';
+    const pic = document.createElement('button');
+    pic.type = 'button';
+    pic.className = 'rg-pic';
+    pic.title = 'Edit Drawing';
+    if (host.picture) pic.append(host.picture(v));
+    if (v.text) { const t = document.createElement('span'); t.textContent = v.text; pic.append(t); }
+    pic.addEventListener('click', () => void draw(td));
+    const off = document.createElement('button');
+    off.type = 'button';
+    off.className = 'plate-x rg-undraw';
+    off.textContent = '×';
+    off.title = 'Remove drawing';
+    off.setAttribute('aria-label', 'Remove drawing');
+    off.addEventListener('click', () => { show(td, ''); changed(); box.focus(); });
+    td.firstElementChild!.append(pic, off);
+  };
+  const draw = async (td: HTMLTableCellElement) => {
+    hidePreview();
+    const v = valueOf(td);
+    const got = await host.draw?.(labels[td.cellIndex - 1], typeof v === 'string' ? { typed: v } : { group: v });
+    if (!td.isConnected) return;
+    if (got) { show(td, got); changed(); }
+    (td.querySelector<HTMLElement>('.rg-pic') ?? td.querySelector<HTMLElement>('.rg-draw'))?.focus();
   };
   const addRow = (r: RGroupRow = { values: [] }, at = body.rows.length): HTMLTableRowElement => {
     const tr = body.insertRow(at);
     tr.insertCell().append(cellInput(r.number ?? '', ''));
-    labels.forEach((l, k) => { const td = tr.insertCell(); td.className = 'rg-val'; td.append(cellInput(r.values[k] ?? '', l)); });
+    labels.forEach((l, k) => {
+      const td = tr.insertCell();
+      td.className = 'rg-val';
+      const line = document.createElement('div');
+      line.append(cellInput('', l));
+      if (host.draw) {
+        const b = document.createElement('button'), why = host.cantDraw?.(l) ?? null;
+        b.type = 'button';
+        b.className = 'rg-draw';
+        b.innerHTML = PENCIL;
+        b.title = why ?? `Draw ${l}`;
+        b.disabled = !!why;
+        b.addEventListener('click', () => void draw(td));
+        line.append(b);
+      }
+      td.append(line);
+      show(td, r.values[k] ?? '');
+    });
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'plate-x';
     del.textContent = '×';
     del.title = 'Delete compound';
     del.setAttribute('aria-label', 'Delete compound');
-    del.addEventListener('click', () => { tr.remove(); if (!body.rows.length) addRow(); renumber(); });
+    del.addEventListener('click', () => { hidePreview(); tr.remove(); if (!body.rows.length) addRow(); renumber(); });
     tr.insertCell().append(del);
     return tr;
   };
+
+  // the whole structure of the compound the pointer rests on, beside the window where there is room
+  let timer = 0, tip: HTMLElement | null = null, over: HTMLTableRowElement | null = null;
+  const hidePreview = () => { clearTimeout(timer); tip?.remove(); tip = null; };
+  const showPreview = (tr: HTMLTableRowElement) => {
+    hidePreview();
+    if (!tr.isConnected || !filled(tr)) return;
+    const pic = host.preview?.(valuesOf(tr));
+    if (!pic) return;
+    tip = document.createElement('div');
+    tip.className = 'calc-mol-tip rg-preview';
+    tip.setAttribute('role', 'tooltip');
+    const paper = document.createElement('div');
+    paper.className = 'calc-mol-tip-paper';
+    paper.append(pic);
+    const no = boxOf(tr.cells[0]), name = document.createElement('div');
+    name.className = 'calc-mol-tip-cap';
+    name.textContent = no.value.trim() || no.placeholder;
+    tip.append(paper, name);
+    popupHost(table).append(tip);
+    const r = tr.getBoundingClientRect(), w = table.closest('dialog')?.getBoundingClientRect() ?? r, t = tip.getBoundingClientRect();
+    const x = w.right + 8 + t.width <= innerWidth - 8 ? w.right + 8 : w.left - 8 - t.width >= 8 ? w.left - 8 - t.width : Math.max(8, Math.min(r.right + 8, innerWidth - t.width - 8));
+    const y = Math.max(8, Math.min((r.top + r.bottom) / 2 - t.height / 2, innerHeight - t.height - 8));
+    tip.style.left = `${Math.round(x)}px`;
+    tip.style.top = `${Math.round(y)}px`;
+  };
+  if (host.preview) {
+    body.addEventListener('pointermove', (e) => {
+      const tr = (e.target as Element).closest('tr');
+      if (e.pointerType === 'touch' || e.buttons || (tr === over && tip)) return;
+      if (tr !== over) hidePreview();
+      over = tr;
+      clearTimeout(timer);
+      if (tr) timer = window.setTimeout(() => showPreview(tr), PREVIEW_AFTER);
+    });
+    body.addEventListener('pointerleave', () => { over = null; hidePreview(); });
+    for (const t of ['pointerdown', 'keydown', 'input'] as const) table.addEventListener(t, hidePreview, true);
+  }
+  /** A change that no box tells of (a group drawn or taken away). */
+  const changed = () => { renumber(); table.dispatchEvent(new CustomEvent('rg-change', { bubbles: true })); };
+
   for (const r of start) addRow(r);
   while (body.rows.length < 2) addRow();
   renumber();
@@ -118,7 +238,11 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     if (lines.length > 1 && isHeader(lines[0], labels, col0)) lines = lines.slice(1);
     lines.forEach((cells, i) => {
       const row = body.rows[row0 + i] ?? addRow();
-      cells.forEach((c, k) => { const box = row.cells[col0 + k]?.querySelector('input'); if (box) box.value = c; });
+      cells.forEach((c, k) => {
+        const at = row.cells[col0 + k], box = at?.querySelector('input');
+        if (!box) return;
+        if (at.classList.contains('rg-val')) show(at, c); else box.value = c;
+      });
     });
     renumber();
   });
@@ -129,15 +253,14 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
   add.addEventListener('click', () => { const tr = addRow(); renumber(); tr.querySelector<HTMLInputElement>('td.rg-val input')?.focus(); });
   const scroll = document.createElement('div');
   scroll.className = 'rg-grid-scroll';
+  scroll.addEventListener('scroll', hidePreview);
   scroll.append(table);
   wrap.append(head, scroll, add);
   return {
     el: wrap,
     read: () => [...body.rows].map((tr) => {
-      const n = tr.cells[0].querySelector('input')!.value.trim();
-      const values = [...tr.querySelectorAll<HTMLInputElement>('td.rg-val input')].map((x) => x.value.trim());
-      return { ...(n ? { number: n } : {}), values };
-    }).filter((r) => r.values.some((v) => v)),
-    refresh: renumber,
+      const n = boxOf(tr.cells[0]).value.trim();
+      return { ...(n ? { number: n } : {}), values: valuesOf(tr) };
+    }).filter((r) => r.values.some(groupGiven)),
   };
 }

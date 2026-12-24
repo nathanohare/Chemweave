@@ -78,12 +78,15 @@ export interface AskActions {
   buttons: { text: string; run: (say: (text: string) => void) => void }[];
 }
 
+/** An ask window that can be put aside (see ask's `onOpen`). */
+export interface AskWindow { el: HTMLDialogElement; hide(): void; show(): void; cancel(): void }
+
 /** What a box holds, as the caller gets it. */
 const valueOf = (el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement): string =>
   !(el instanceof HTMLInputElement && el.type === 'checkbox') ? el.value : el.indeterminate ? 'mixed' : String(el.checked);
 
 /** Show the fields; resolves with what was entered, or null if the window was cancelled. */
-export function ask(title: string, fields: Field[], opts: { ok?: string; note?: string; className?: string; /** Only an OK button, for a message. */ noCancel?: boolean; /** A short list under the note (two columns: what, and its value). */ lines?: [string, string][]; /** A list of points under the note (each a line of its own, left aligned). */ points?: string[]; preview?: AskPreview; /** Called with the values as they are typed or picked (a live preview). */ onInput?: (values: Record<string, string>) => void; /** Looks at what was entered before the window closes: what is wrong with it (said in the window, which stays open), or null. */ check?: (values: Record<string, string>) => string | null; /** A row of buttons under the fields that act at once (Export Settings…), with a name, its help behind an "i", and a line they can write to. */ actions?: AskActions; /** Something of the caller's own under the fields (a table to edit), read by the caller when the window is saved. */ body?: HTMLElement } = {}): Promise<Record<string, string> | null> {
+export function ask(title: string, fields: Field[], opts: { ok?: string; note?: string; className?: string; /** Only an OK button, for a message. */ noCancel?: boolean; /** A short list under the note (two columns: what, and its value). */ lines?: [string, string][]; /** A list of points under the note (each a line of its own, left aligned). */ points?: string[]; preview?: AskPreview; /** Called with the values as they are typed or picked (a live preview). */ onInput?: (values: Record<string, string>) => void; /** Looks at what was entered before the window closes: what is wrong with it (said in the window, which stays open), or null. */ check?: (values: Record<string, string>) => string | null; /** A row of buttons under the fields that act at once (Export Settings…), with a name, its help behind an "i", and a line they can write to. */ actions?: AskActions; /** Something of the caller's own under the fields (a table to edit), read by the caller when the window is saved. */ body?: HTMLElement; /** Given, as the window opens, what puts it aside while something else has the screen (a group drawn on the drawing area, which a modal window would cover) and brings it back as it was. */ onOpen?: (w: AskWindow) => void } = {}): Promise<Record<string, string> | null> {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = opts.className ? `ask ${opts.className}` : 'ask';
@@ -420,8 +423,16 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
       queueMicrotask(live);
     }
     cancel.addEventListener('click', () => done(null));
-    d.addEventListener('close', () => done(null));
+    // (put aside, its close is no Cancel; its close event comes a moment later, maybe once it shows again)
+    let aside = false;
+    d.addEventListener('close', () => { if (!aside && !d.open) done(null); });
     showDialog(d);
+    opts.onOpen?.({
+      el: d,
+      hide: () => { if (finished || aside) return; aside = true; d.close(); },
+      show: () => { if (finished || !aside) return; aside = false; if (!d.open) d.showModal(); },
+      cancel: () => done(null),
+    });
     // the pictures of the choices, drawn now and again as anything changes
     let big: HTMLElement | null = null;
     if (opts.preview) {
