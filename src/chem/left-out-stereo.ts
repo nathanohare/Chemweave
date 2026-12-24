@@ -1,0 +1,111 @@
+// What a molfile's drawing says of a structure's isomer that its SMILES and standard InChIKey leave out: which ligands are
+// opposite each other on a metal (cisplatin and transplatin, fac and mer), and which way round an allene or a hindered
+// biaryl is. Two drawings of one compound must never read as two, so only what a drawing says for sure is told, and two
+// are called different only where both say.
+
+import { isMetal } from './elements';
+import { axialTags, readMol, type Mol } from './axial';
+import { hashLong } from '../long-hash';
+
+/**
+ * Metals whose d8 ions with four ligands are square planar, Pd(II), Pt(II), Rh(I), Ir(I) and Au(III) (Miessler, Fischer and Tarr,
+ * Inorganic Chemistry, 5th ed., Pearson 2014, §9.3.2 and §10.6), with the ion's charge. Not nickel, whose NiCl2(PPh3)2 is a tetrahedron.
+ */
+export const SQUARE_PLANAR: ReadonlyMap<number, number> = new Map([[45, 1], [46, 2], [77, 1], [78, 2], [79, 3]]);
+/** Two bonds of a metal are opposite each other from this angle on, and at right angles in a T within these (degrees). */
+const OPPOSITE = 165, RIGHT = [70, 110] as const;
+/** A larger structure is not looked at (the axes of a long polyphenylene take seconds): atoms, bonds, and atoms times rounds. */
+const MOST_ATOMS = 600, MOST_BONDS = 900, MOST_STEPS = 400_000;
+
+/**
+ * Marks of the heavy atoms (and hydrides), the same for atoms the bonds can't tell apart. By elements, isotopes and what is joined
+ * alone: a dative bond or a pair of charges, a Kekulé form and a drawn hydrogen are ways of drawing one ligand.
+ */
+function ligandMarks(m: Mol): string[] | null {
+  const counts = m.atoms.map((a, i) => a.z !== 1 || a.iso > 0 || m.nbrs[i].some((n) => isMetal(m.atoms[n.to].z)));
+  const next = m.nbrs.map((l) => l.filter((n) => counts[n.to]).map((n) => n.to));
+  let now = m.atoms.map((a, i) => (counts[i] ? `${a.z}/${a.iso}` : '')), kinds = new Set(now).size;
+  // bounded: each round but the last has more kinds of atom than the one before it, and no more than there are atoms
+  for (let left = MOST_STEPS; ;) {
+    left -= now.length;
+    if (left < 0) return null;
+    const was = now;
+    now = was.map((w, i) => (w ? hashLong(`${w}(${next[i].map((j) => was[j]).sort().join()})`) : w));
+    const n = new Set(now).size;
+    if (n <= kinds) return now;
+    kinds = n;
+  }
+}
+
+/** Is a metal's ligand atom one end of a side-on ligand or in an η-bonded ring (Cp, Cp*): a carbon of an all-carbon ring of five, or one bonded to another ligand atom? */
+function sideOn(m: Mol, metal: number, to: number): boolean {
+  const ligands = new Set(m.nbrs[metal].map((n) => n.to)), carbons = (i: number) => m.nbrs[i].flatMap((n) => (m.atoms[n.to].z === 6 ? [n.to] : []));
+  if (m.nbrs[to].some((n) => ligands.has(n.to))) return true;
+  if (m.atoms[to].z !== 6) return false;
+  // (two carbons away on either side and joined there: a ring of five)
+  const two = carbons(to).map((a) => new Set(carbons(a).filter((b) => b !== to)));
+  return two.some((a, i) => two.some((b, j) => j !== i && [...a].some((x) => !b.has(x) && m.nbrs[x].some((n) => b.has(n.to) && !a.has(n.to)))));
+}
+
+/** Is a metal with three or four ligands its square planar d8 ion, by its charge and the ligands that surely take an electron each (a halide, a hydride, an alkyl, an O or S)? */
+function squarePlanar(m: Mol, metal: number): boolean {
+  const { z, charge } = m.atoms[metal], ion = SQUARE_PLANAR.get(z);
+  const takes = m.nbrs[metal].filter(({ to, order }) => {
+    const x = m.atoms[to].z;
+    // (no carbonyl, isocyanide or carbene, also one drawn with a single bond between its two nitrogens: an N-heterocyclic carbene gives a pair)
+    if (x === 6 && m.nbrs[to].filter((n) => n.to !== metal && m.atoms[n.to].z === 7).length === 2) return false;
+    return order === 1 && ([1, 8, 9, 16, 17, 34, 35, 53].includes(x) || (x === 6 && m.nbrs[to].every((n) => n.to === metal || n.order !== 3) && !(m.nbrs[to].length === 2 && m.nbrs[to].some((n) => n.order === 2))));
+  }).length;
+  return ion !== undefined && takes + charge === ion;
+}
+
+/** The marks of the ligands opposite each other round a metal, or null where the drawing doesn't show it. */
+function opposites(m: Mol, metal: number, marks: readonly string[]): string | null {
+  const near = m.nbrs[metal], n = near.length, a = m.atoms[metal];
+  if (n !== 6 && !((n === 4 || n === 3) && squarePlanar(m, metal))) return null;
+  if (near.some(({ to }) => sideOn(m, metal, to))) return null;
+  const turn = near.map(({ to }) => Math.atan2(m.atoms[to].y - a.y, m.atoms[to].x - a.x));
+  const angle = (i: number, j: number) => { const d = Math.abs(turn[i] - turn[j]) * (180 / Math.PI); return d > 180 ? 360 - d : d; };
+  // (six as a flat hexagon with no wedge is how a structure read from a SMILES or a name is laid out, whichever isomer it is)
+  if (n === 6 && !near.some((l) => [1, 6].includes(m.bonds[l.bond].stereo)) && near.every((_, i) => near.filter((_x, j) => j !== i && Math.abs(angle(i, j) - 60) <= 8).length === 2)) return null;
+  const facing = near.map((_, i) => near.flatMap((_x, j) => (j !== i && angle(i, j) >= OPPOSITE ? [j] : [])));
+  const single = facing.filter((l) => l.length === 1).length, none = facing.filter((l) => !l.length).length;
+  if (single + none !== n || none !== (n === 3 ? 1 : 0)) return null;
+  // (three are a T only with the third at right angles to both; four drawn almost on one line show nothing)
+  if (n < 6) for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) { const t = angle(i, j); if (t < OPPOSITE && (n === 3 ? t < RIGHT[0] || t > RIGHT[1] : t < 30)) return null; }
+  const pairs = facing.flatMap((l, i) => (l.length && i < l[0] ? [[i, l[0]]] : []));
+  return pairs.map((p) => p.map((i) => marks[near[i].to]).sort().join('+')).sort().join('&');
+}
+
+/**
+ * What a molfile's drawing says of its isomer beyond its SMILES and InChIKey, as text for differentIsomers ('' for nothing).
+ * Each part is a kind of metal or axis with what is known of each one of that kind, '?' where the drawing doesn't show it.
+ */
+export function leftOutStereo(molblock: string): string {
+  const m = readMol(molblock);
+  if (!m || m.atoms.length > MOST_ATOMS || m.bonds.length > MOST_BONDS) return '';
+  const metals = m.atoms.flatMap((a, i) => (isMetal(a.z) && m.nbrs[i].length > 2 ? [i] : [])), axes = axialTags(molblock, [], 'rings');
+  if (!metals.length && !axes.atoms.length && !axes.bonds.length) return '';
+  const marks = ligandMarks(m);
+  if (!marks) return '';
+  const kinds = new Map<string, string[]>();
+  const say = (kind: string, what: string) => { const l = kinds.get(kind); if (l) l.push(what); else kinds.set(kind, [what]); };
+  for (const i of metals) say(marks[i], opposites(m, i, marks) ?? '?');
+  for (const [i, l] of axes.atoms) say(marks[i], l);
+  const ends = (i: number, j: number) => [marks[i], marks[j]].sort().join('-');
+  for (const [i, j, l] of axes.bonds) say(ends(i, j), l);
+  // (the axes like one of these that the drawing says nothing of: another drawing may show those instead)
+  if (axes.atoms.length) m.atoms.forEach((_, i) => { if (kinds.has(marks[i]) && !isMetal(m.atoms[i].z) && !axes.atoms.some((x) => x[0] === i)) say(marks[i], '?'); });
+  if (axes.bonds.length) m.bonds.forEach(({ a, b }) => { const k = ends(a, b); if (kinds.has(k) && !axes.bonds.some(([i, j]) => (i === a && j === b) || (i === b && j === a))) say(k, '?'); });
+  return [...kinds].filter(([, l]) => l.some((x) => x !== '?')).map(([k, l]) => `${k}=${l.sort().join()}`).sort().join(';');
+}
+
+/** Whether two structures with one SMILES or InChIKey are surely different isomers, by their leftOutStereo. */
+export function differentIsomers(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b || a === b) return false;
+  const other = new Map(b.split(';').map((p) => { const i = p.indexOf('='); return [p.slice(0, i), p.slice(i + 1)]; }));
+  return a.split(';').some((p) => {
+    const i = p.indexOf('='), mine = p.slice(i + 1), theirs = other.get(p.slice(0, i));
+    return theirs !== undefined && mine !== theirs && !mine.includes('?') && !theirs.includes('?') && mine.split(',').length === theirs.split(',').length;
+  });
+}
