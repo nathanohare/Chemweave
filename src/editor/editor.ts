@@ -29,13 +29,14 @@ import { OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templat
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, joinHapto, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
+import { expandBetween, expandsBetween } from '../chem/expand-bridge';
 import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlaceSmiles, labelSmiles, ligandTemplateFor, oneBondSmiles } from '../chem/expand';
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
 import { axesDiffer, axisTurns, drawnAxes, type DrawnAxis } from '../chem/axis-keep';
 import { cleanUpOptions, groupCleanUpOptions, type CleanUpOption } from '../chem/cleanup';
-import { mirrorFileLabels, mirrorRule, turnedHDot, possibleStereocentres } from '../chem/stereo';
+import { mirrorFileLabels, mirrorRule, turnedHDot, possibleStereocentres, stereoAnchor } from '../chem/stereo';
 import { haworthGroupAtoms, haworthOwnBonds, haworthRings, turnHaworthRings } from '../chem/haworth';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
@@ -3563,7 +3564,7 @@ export class Editor {
   /** Is the selection still the structure Tab last picked? */
   private tabPickedNow(): boolean { return this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(','); }
 
-  /** The selected labels Expand Label can draw out: ligands on a metal (by template) and other labels (by SMILES). */
+  /** The selected labels Expand Label can draw out: ligands on a metal and labels with a bond at each end (without the engine: `template`), and other labels (by SMILES). */
   expandableLabels(): { id: number; template: boolean; smiles: string | null }[] {
     const doc = this.doc;
     const out: { id: number; template: boolean; smiles: string | null }[] = [];
@@ -3578,6 +3579,7 @@ export class Editor {
         const smiles = oneBondSmiles(doc, a);
         if (smiles || !labelSmiles(a, deg)) out.push({ id, template: false, smiles });
       }
+      else if (expandsBetween(doc, a)) out.push({ id, template: true, smiles: null });
       else { const smiles = inPlaceSmiles(doc, a); if (smiles) out.push({ id, template: false, smiles }); }
     }
     return out;
@@ -3597,7 +3599,7 @@ export class Editor {
       for (const { id, template } of list) {
         if (!doc.atoms.has(id)) continue;
         const mb = molblocks.get(id);
-        const ids = template ? expandLigand(doc, id, full) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
+        const ids = template ? (expandsBetween(doc, doc.atoms.get(id)) ? expandBetween(doc, id) : expandLigand(doc, id, full)) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
         // (none added: not expanded, a molfile the reader couldn't read)
         if (ids?.length) { added.push(...ids); n++; }
       }
@@ -7559,7 +7561,7 @@ export class Editor {
       return { took: withTiedText(doc, took), smart: true };
     }
     // (text tied to a structure that keeps atoms Delete keeps, of a bond Shift+clicked out, stays with it)
-    const all = withCompoundParts(doc, this.sel), kept = this.keptByNotes(this.sel, all);
+    const all = withCompoundParts(doc, this.withCellStructures(this.sel)), kept = this.keptByNotes(this.sel, all);
     // (and the hydrogen a stereocentre that goes is read by, or a repeat group isn't whole without, which the copy takes: not left behind on its own)
     const read = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all));
     const hs = [...read, ...hydrogensOfHeld(doc, new Set([...all.atoms, ...read]))].filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
@@ -9485,7 +9487,13 @@ export class Editor {
     // (a mark left on an atom that can't have one now, bonded again since, comes off with either)
     const off = !!a.hDot && (a.hDot === mark || !canMarkH(this.doc, id));
     if (!off && !canMarkH(this.doc, id)) {
-      this.onNotice('H-Dot and H-Dash go on a carbon with three single bonds and one hydrogen, such as a ring-fusion carbon, with no wedge, bold, hashed, dashed or wavy bond of its own.');
+      // (a bold, hashed or dashed bond with no narrow end describes the atom it starts at: the other one can take the mark)
+      const other = [...(this.doc.adj.get(id) ?? [])].map((bid) => this.doc.bonds.get(bid)!)
+        .filter((b) => !isWedge(b.display) && b.display !== 'wavy' && stereoAnchor(this.doc, b) === id && canMarkH(this.doc, b.a1 === id ? b.a2 : b.a1))
+        // (and only where this atom could with the bond plain: not a carbon with four bonds, or a nitrogen)
+        .find((b) => { const plain = new Doc(); plain.loadFrom(this.doc); plain.bulk(() => plain.updateBond(b.id, { display: 'solid' })); return canMarkH(plain, id); });
+      this.onNotice(other ? 'The bold, hashed or dashed bond here already shows this carbon\'s configuration. Put the H-Dot or H-Dash on the carbon at the other end of that bond, or make the bond plain first.'
+        : 'H-Dot and H-Dash go on a carbon with three single bonds and one hydrogen, such as a ring-fusion carbon, with no wedge, bold, hashed, dashed or wavy bond of its own.');
       return false;
     }
     this.doc.edit(off ? 'Remove H-Dot or H-Dash' : mark === 'dot' ? 'H-Dot' : 'H-Dash', () => this.doc.updateAtom(id, { hDot: off ? undefined : mark }));
@@ -9537,6 +9545,20 @@ export class Editor {
     return full;
   }
 
+  /** The way a new bond from an atom goes that ends clear of every drawn atom: the usual one where it does, else the nearest to it; the usual one again where none does. */
+  private freeWay(id: number): Vec {
+    const doc = this.doc, a = doc.atoms.get(id)!, L = bondLength(doc, a), usual = sproutDir(doc, id), at = angleOf(usual);
+    const room = (d: Vec, apart: number) => !doc.atomsNear(add(a, mul(d, L)), 0.45 * L).some((x) => x.id !== id && atomDrawn(doc, x.id))
+      && doc.neighbors(id).every((n) => dot(norm(sub(n, a)), d) < Math.cos((apart * Math.PI) / 180));
+    if (room(usual, 0)) return usual;
+    // (30° or more from the bonds it has)
+    for (let turn = 15; turn <= 180; turn += 15) for (const side of [1, -1]) {
+      const d = fromAngle(at + (side * turn * Math.PI) / 180);
+      if (room(d, 30)) return d;
+    }
+    return usual;
+  }
+
   /**
    * Make an atom a point of attachment, or a plain carbon again, as setAttachPoint says, inside an
    * edit (the atom is not a multicentre point). Gives the atom that is the point now.
@@ -9568,7 +9590,7 @@ export class Editor {
     else {
       // (always an atom of its own: never one of another structure that happens to be where it lands)
       const was: Partial<Atom> = { label: a.label, z: a.z, charge: a.charge, fileLabel: a.fileLabel, hByRule: a.hByRule, ringH: a.ringH, labelMarks: a.labelMarks, hDot: a.hDot };
-      const t = sprout(doc, id, 1, 'solid', 0, undefined, () => false);
+      const t = sprout(doc, id, 1, 'solid', 0, this.freeWay(id), () => false);
       doc.updateAtom(t.id, { ...plain, ...look(t.id) });
       // (the new bond takes one of the hydrogens the label shows)
       if (less && a.z === 6 && !less.group) doc.updateAtom(id, { label: less.label, fileLabel: false, hByRule: undefined });
