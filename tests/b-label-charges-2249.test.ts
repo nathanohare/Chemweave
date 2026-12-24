@@ -111,7 +111,8 @@ describe('a compound typed as one label with no bond', () => {
     ['NBS', 'BrN1C(=O)CCC1=O', 'C4H4BrNO2'], // N-bromosuccinimide, CID 67184
     ['DCC', 'C1CCC(CC1)N=C=NC1CCCCC1', 'C13H22N2'], // dicyclohexylcarbodiimide, CID 10868
     ['DMF', 'CN(C)C=O', 'C3H7NO'], // N,N-dimethylformamide, CID 6228
-    ['C6D6', '[2H]c1c([2H])c([2H])c([2H])c([2H])c1[2H]', 'C6D6'], // benzene-d6, CID 71601
+    ['NaCNBH3', '[Na+].N#C[BH3-]', 'CH3BNNa'], // sodium cyanoborohydride, CID 20587905
+    ['C6D6', '[2H]c1c([2H])c([2H])c([2H])c([2H])c1[2H]', 'C6D6'], // benzene-d6, six ring carbons with a deuterium on each
   ])('%s is that compound in the tooltip and in Expand Label', (label, smiles, f) => {
     const d = drawn(label, 0, true);
     expect(canonical(tip(d) ?? '')).toBe(canonical(smiles));
