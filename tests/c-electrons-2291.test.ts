@@ -10,7 +10,6 @@ import { Doc } from '../src/model';
 
 function typed(label: string) { const doc = new Doc(); return { doc, id: doc.edit('Draw', () => doc.addAtom(0, 0, 6, { label }).id) }; }
 const count = (label: string) => { const { doc, id } = typed(label); return countElectrons(doc, id).map((c) => [c.oxidation, c.electrons]); };
-const smiles = async (label: string) => (await structures(typed(label).doc) as unknown as { smiles: string | null }[]).map((s) => s.smiles).join('.');
 /** Metals `z` in a row, all on the N of one nitrosyl drawn N=O or typed `label`. */
 function nitrosyl(z: number, metals: number, label?: string) {
   const doc = new Doc(), ids: number[] = [];
@@ -29,11 +28,17 @@ describe('a complex typed with its ring or chelate first', () => {
     // so the nickel of CpNi(NO) is shown as 2+
     for (const [label, ox, electrons] of [['CpMn(CO)3', 1, 18], ['CpFe(CO)2I', 2, 18], ['CpNi(NO)', 2, 18], ['CpCo(C2H4)2', 1, 18], ['Cp*Ir(CO)2', 1, 18], ['CpTiCl3', 4, 12], ['(cod)PdCl2', 2, 16], ['(dppe)PdCl2', 2, 16], ['[CpRu(MeCN)3]PF6', 2, 18]] as const) expect(count(label), label).toEqual([[ox, electrons]]);
   });
-  it('is the structure it is with the metal first', async () => {
-    for (const [label, same] of [['CpMn(CO)3', 'Mn(Cp)(CO)3'], ['CpTiCl3', 'Ti(Cp)Cl3'], ['(cod)PdCl2', 'Pd(cod)Cl2']] as const) {
-      expect(await smiles(same), same).toBeTruthy();
-      expect(await smiles(label), label).toBe(await smiles(same));
-    }
+  it('is joined to a structure by its metal, and keeps its ethylenes', async () => {
+    // no source needed: a methyl on CpFe(CO)2 is on the iron, as on Fe(Cp)(CO)2, and CpCo(C2H4)2 is Co, C5H5 and two C2H4
+    const methyl = async (label: string) => { const { doc, id } = typed(label); doc.edit('Draw', () => doc.addBond(id, doc.addAtom(20, 0, 6).id, 1)); return ((await structures(doc) as unknown as { smiles: string }[])[0]).smiles; };
+    expect(await methyl('CpFe(CO)2')).toBe(await methyl('Fe(Cp)(CO)2'));
+    expect(await methyl('CpFe(CO)2')).toContain('[CH3][Fe]');
+    const [cobalt] = await structures(typed('CpCo(C2H4)2').doc) as unknown as { formula: string }[];
+    expect(cobalt.formula).toBe('C9H13Co');
+  });
+  it('but not where that would be read wrongly', () => {
+    // (a phosphine's PtBu2, a ferrocenyl, a second metal, a salt with no brackets)
+    for (const label of ['CpPtBu2', 'CpNiPr2', 'CpFeC5H4', 'CpFe(CO)2SnPh3', 'Cp2FePF6']) expect(count(label).filter(([ox]) => ox !== 0), label).toEqual([]);
   });
   it('but a ring on anything else is not', () => {
     for (const label of ['CpCOMe', 'CpNMe2', 'IndOMe', 'CpPPh2']) expect(count(label), label).toEqual([]);
@@ -56,8 +61,8 @@ describe('a nitrosyl drawn N=O on a single bond', () => {
 describe('an N whose O has a group of its own', () => {
   it('is no nitrosyl, and NO still is', () => {
     const note = (label: string) => { const { doc, id } = typed(label); return countElectrons(doc, id)[0].notes.join(); };
-    for (const label of ['PdNOMe', 'PdNOH']) expect(note(label), label).toContain("isn't read for its ligands");
-    for (const label of ['Co(CO)3NO', 'FeNO(CO)3', 'NiNOCl']) expect(note(label), label).toContain('counted as linear');
+    for (const label of ['PdNOMe', 'PdNOH', 'PdNOCH3', 'PdNOTMS']) expect(note(label), label).toContain("isn't read for its ligands");
+    for (const label of ['Co(CO)3NO', 'FeNO(CO)3', 'NiNOCl', 'RuNOH(PPh3)3', 'IrNOPh3P']) expect(note(label), label).toContain('counted as linear');
   });
 });
 

@@ -343,8 +343,8 @@ function metalLabelParts(label: string, charged = false): LabelParts | null {
       if (chain && chain.name.length > (known?.length ?? 0) && chain.name.length > t[3].length) {
         [name, n, used, order] = [chain.name, 1, chain.name.length, chain.order];
       } else if (known && known.length > t[3].length) {
-        // (an N whose O has a group of its own, PdNOMe or PdNOH, is no nitrosyl)
-        if (known === 'NO' && /^(?:H|D|R|Me|Et|Ph|Ar|Bn|Ac|Bz|Tf|Ts|Ms|Piv|[nits]?-?(?:Pr|Bu))(?![a-z])/.test(rest.slice(2))) return null;
+        // (an N whose O has a group of its own, PdNOMe or PdNOH, is no nitrosyl; RuNOH(PPh3)3 has one and a hydride)
+        if (known === 'NO' && /^(?:H$|(?:R|Me|Et|Ph|Ar|Bn|Cy|Ac|Bz|Tf|Ts|Ms|Mes|Piv|TMS|TBS|TIPS|Boc|SiMe3|CH3|CH2(?:Ph|CH3)|[nits]?-?(?:Pr|Bu))(?![a-z\d]|CN))/.test(rest.slice(2))) return null;
         const d = /^\d*/.exec(rest.slice(known.length))![0];
         [name, n, used] = [known, Number(d || 1), known.length + d.length];
       } else if (HYDRIDE_HEADS.has(t[3])) {
