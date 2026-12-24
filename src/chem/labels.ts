@@ -4377,6 +4377,8 @@ export function elementListOf(label: string): string[] | null {
  * Br− and Br2 side by side: the chemistry engine takes no bromine with two bonds, as it takes iodine's.)
  */
 const WHOLE_FORMULAS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
+  // (hydrazoic, isocyanic and isothiocyanic acid, whose one hydrogen ends the text)
+  N3H: 'N=[N+]=[N-]', OCNH: 'N=C=O', SCNH: 'N=C=S',
   'I3-': '[I-](I)I', 'Br3-': '[Br-].BrBr', 'O2+': '[O+]=[O]',
   // (the 1,4-dioxane complex of germanium dichloride, as its two parts: the Ge(II) has no hydrogen)
   ...Object.fromEntries(['Cl', 'Br'].flatMap((x) => [`Ge${x}2(dioxane)`, `Ge${x}2·dioxane`, `Ge${x}2•dioxane`, `Ge${x}2(1,4-dioxane)`, `${x}2Ge(dioxane)`].map((name) => [name, `[Ge](${x})${x}.C1COCCO1`]))),

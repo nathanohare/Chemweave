@@ -72,6 +72,11 @@ describe('a nitrile, azide or nitro group written first, joined by what is writt
     expect(saved(drawn(label, 1))).toBe(canonical(smiles));
     expect(warned(drawn(label, 1))).toBe('');
   });
+  // Structures by name in PubChem: hydrogen azide, isocyanic acid, isothiocyanic acid
+  it.each([['N3H', 'N=[N+]=[N-]'], ['OCNH', 'N=C=O'], ['SCNH', 'N=C=S']])('%s alone is that acid', (label, smiles) => {
+    expect(saved(drawn(label))).toBe(canonical(smiles));
+    expect(warned(drawn(label, 1))).toContain('bonds');
+  });
   it('NCAr, N3Ar and SCNAr are joined by their aryl group', () => {
     expect(saved(drawn('NCAr', 1))).toBe(canonical('C*C#N'));
     expect(saved(drawn('N3Ar', 1))).toBe(canonical('C*N=[N+]=[N-]'));
