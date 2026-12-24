@@ -1578,7 +1578,9 @@ function puckeredRings(doc: Doc, atoms: Set<number>, lay: RingLayout | null, fla
         const nl = Math.hypot(n[0], n[1], n[2]);
         if (!nl) continue;
         const off = Math.max(...pts.map((p) => Math.abs(((p.x - c[0]) * n[0] + (p.y - c[1]) * n[1] + (p.depth! - c[2]) * n[2]) / nl)));
-        if (off > 0.15 * L) out.push(r);
+        // (0.12: a bicyclo[3.2.0]heptane's rings stand 0.14 to 0.15 off, by the bond length its style or
+        // its drawn bonds give; Chem4Word files know only the second, and lost its configuration)
+        if (off > 0.12 * L) out.push(r);
       }
     }
   }
