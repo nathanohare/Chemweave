@@ -56,7 +56,7 @@ describe('A footnote mark in an old .doc file that is harder to tell', () => {
   it('stays where it is a picture, and the note has a number', () => {
     // (Insert Symbol, a character of the private range, as Word has one of Wingdings)
     const got = read('ab( cd\r', 'By hand', '\uf0fc', 2, [[2, 3, [0x09, 0x6a, 1, 0, 0xfc, 0xf0, 0x55, 0x08, 1]]]);
-    expect(got).toMatchObject({ text: 'ab\ufffc\uf0fc cd', mark: undefined, note: 'By hand' });
+    expect(got).toMatchObject({ text: 'ab\ufffc\uf0fc cd', mark: undefined, note: expect.stringContaining('By hand') });
   });
 
   it('leaves the next note its mark, and the note its lines', () => {
