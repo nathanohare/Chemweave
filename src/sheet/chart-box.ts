@@ -534,14 +534,18 @@ function sameAsTyped(a: ChartBox, b: ChartBox): boolean {
 /** Two ways to type one plain number (3.50 and 3.5). */
 const sameNumber = (a: string, b: string): boolean => /^-?\d+(\.\d+)?$/.test(a) && /^-?\d+(\.\d+)?$/.test(b) && Number(a) === Number(b);
 
+/** A reference to error amounts, as sameBoxData compares them: in capitals, without its "=", the "$"s and the quotes round its sheet. */
+export const amountsRef = (f: string): string => f.trim().replace(/^=/, '').replace(/[$']/g, '').toUpperCase();
+
 /**
  * Do two boxes chart the same numbers (so our own copy can stand in for what Word or PowerPoint saved)? `olderBox`: `b` is
  * from a file whose box and whisker charts may have been saved without their outer category levels, so its having none
  * says nothing (the print kept with a chart says so then: it has the levels' reference where they were saved). `da`: the
  * data of `a` as it was saved, where that is not all of it (`full`): a label left out there is blank in the file, or whole
- * where another series that has the same labels saved it.
+ * where another series that has the same labels saved it. `emptied`: the references (amountsRef) of error amounts the file has,
+ * but with no number left in them.
  */
-export function sameBoxData(a: ChartBox, b: ChartBox, olderBox = false, da = boxData(a), full = da): boolean {
+export function sameBoxData(a: ChartBox, b: ChartBox, olderBox = false, da = boxData(a), full = da, emptied?: ReadonlySet<string>): boolean {
   if (sameAsTyped(a, b)) return true;
   const db = boxData(b);
   if (da.length !== db.length) return false;
@@ -558,8 +562,11 @@ export function sameBoxData(a: ChartBox, b: ChartBox, olderBox = false, da = box
   // (a series renamed in Word or PowerPoint; a name not saved, past the most letters, says nothing)
   const name = (t: string) => t.replace(/\s+/g, ' ').trim();
   // (error amounts from cells; a file saved without their numbers says nothing)
-  const amounts = (p: number[] | undefined, q: number[] | undefined) => !q?.some(Number.isFinite) || same(p ?? [], q);
-  const bars = (p: (typeof da)[number], q: (typeof da)[number], i: number) => a.chart.series[i]?.errors?.kind !== 'cells' || (amounts(p.plus, q.plus) && amounts(p.minus, q.minus));
+  const amounts = (p: number[] | undefined, q: number[] | undefined, ref: string | undefined) => (q?.some(Number.isFinite) ? same(p ?? [], q) : !(ref && emptied?.has(amountsRef(ref)) && p?.some(Number.isFinite)));
+  const bars = (p: (typeof da)[number], q: (typeof da)[number], i: number) => {
+    const e = a.chart.series[i]?.errors;
+    return e?.kind !== 'cells' || (amounts(p.plus, q.plus, e.plus) && amounts(p.minus, q.minus, e.minus ?? e.plus));
+  };
   return da.every((s, i) => bars(s, db[i], i) && (!name(db[i].name) || (!s.name && full[i].name) || name(s.name) === name(db[i].name)) && same(s.ys, db[i].ys) && (!xy || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && labels(s, full[i], db[i]) && (levels(s.levels, full[i].levels, db[i].levels) || (olderBox && a.chart.kind === 'box' && !db[i].levels?.length)));
 }
 

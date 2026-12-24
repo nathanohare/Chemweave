@@ -787,7 +787,8 @@ class Reader {
     const out: Record<string, string> = {}, met = new Set<string>();
     for (const t of kids(kid(holder, 'custDataLst'), 'tags')) {
       const rel = this.r.rels(from).get(rAttr(t, 'id') ?? '');
-      if (!rel || met.has(rel.target)) continue;
+      // (a link to data outside the file is no part of it that is missing)
+      if (!rel || rel.external || met.has(rel.target)) continue;
       met.add(rel.target);
       let got = this.tagParts.get(rel.target);
       if (got === undefined) {
@@ -2088,13 +2089,14 @@ class Reader {
         const p = this.r.relOfType(path, type);
         if (p && !this.r.has(p)) this.warnings.add(COMMENTS_WARNING);
         if (!p || !this.r.has(p) || !this.mayReadAgain(p)) return null;
+        const xml = this.r.xml(p);
         // (a list of authors that is lost is said only where there are comments to miss it)
         if (this.authorsLost.has(authors)) this.warnings.add(AUTHORS_WARNING);
-        return p;
+        return xml;
       };
       const legacy = part(COMMENT_REL.comments, COMMENT_REL.authors), modern = part(COMMENT_REL.modernComments, COMMENT_REL.modernAuthors);
-      const out = readLegacyComments(legacy ? this.r.xml(legacy) : null, this.authors);
-      return [...out, ...readModernComments(modern ? this.r.xml(modern) : null, this.authors, out.length)];
+      const out = readLegacyComments(legacy, this.authors);
+      return [...out, ...readModernComments(modern, this.authors, out.length)];
     } catch (e) {
       if (sideRefusal(e)) throw e;
       this.warnings.add(COMMENTS_WARNING);

@@ -7,7 +7,7 @@ import { Package, PackageReader, partKey, kids, rAttr, NS, REL, bareFormula } fr
 import { applyColorMods, themeColorHex, themeSlotHex } from './dml-color';
 import { cappedLabels, chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
-import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, cacheCells, MAX_BOX_PADDING, PX_PER_PT, sameBoxData, sizedBox, noteShared, sharedLook, type ChartCache, type SharedChart, type SharedLook } from '../sheet/chart-box';
+import { ChartBox, amountsRef, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, cacheCells, MAX_BOX_PADDING, PX_PER_PT, sameBoxData, sizedBox, noteShared, sharedLook, type ChartCache, type SharedChart, type SharedLook } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
 import { MAX_ROWS } from '../sheet/refs';
 import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
@@ -369,7 +369,7 @@ export const FILE_TOTAL = 20_000_000;
 export const FILE_EMPTY = 5_000_000;
 
 /** What readChart gives. */
-interface ReadChart { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; /** The chart's references as the file has them (chartRefs). */ refs: string; lost?: string[] }
+interface ReadChart { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; /** Its error amounts with no number left in them (emptiedAmounts). */ emptied?: ReadonlySet<string>; /** The chart's references as the file has them (chartRefs). */ refs: string; lost?: string[] }
 /** A chart read once for its file, and what it is in each theme it is shown in. */
 interface ThemedChart extends SharedChart { box: ChartBox; themed: Map<string, Chart> }
 /** A chart part as read for its file (in no theme yet), with its own color map. */
@@ -474,15 +474,26 @@ function sameWhole(pkg: PackageReader, path: string, kept: ChartBox): boolean {
   if (cut.values) return false;
   // (and as many empty cells as the copy has, so that far apart numbers stay in their rows)
   const whole = boxFromCaches(got.chart, caches, cut, { values: all, padding: kept.cells.reduce((n, r) => n + r.length + 1, MAX_BOX_PADDING) });
-  return !cut.values && sameBoxData(kept, whole, true, data, full);
+  return !cut.values && sameBoxData(kept, whole, true, data, full, emptiedAmounts(doc));
 }
 
 /** Does a chart part (`got`, readChart) still hold the numbers of our own copy of it? */
-export const sameAsPart = (pkg: PackageReader, path: string, kept: ChartBox, got: { box: ChartBox; cut: boolean }): boolean => {
+export const sameAsPart = (pkg: PackageReader, path: string, kept: ChartBox, got: { box: ChartBox; cut: boolean; emptied?: ReadonlySet<string> }): boolean => {
   if (got.cut) return sameWhole(pkg, path, kept);
   const full = boxData(kept);
-  return sameBoxData(kept, got.box, true, cappedLabels(full), full);
+  return sameBoxData(kept, got.box, true, cappedLabels(full), full, got.emptied);
 };
+
+/** The references of a chart's error amounts that have their numbers beside them in the file, but none left (cleared in Word or PowerPoint); one with no list at all, as older files have it, is not among them. */
+function emptiedAmounts(doc: Document): Set<string> {
+  const out = new Set<string>();
+  for (const el of named(doc, C_NS, ['numRef']).numRef) {
+    if (el.parentElement?.localName !== 'plus' && el.parentElement?.localName !== 'minus') continue;
+    const f = kids(el, 'f')[0]?.textContent, cache = kids(el, 'numCache')[0];
+    if (f && cache && !kids(cache, 'pt').length) out.add(amountsRef(f));
+  }
+  return out;
+}
 
 /** The most different copies of ours compared with one chart part. */
 const MAX_COPIES_TRIED = 4;
@@ -513,7 +524,8 @@ function readPart(pkg: PackageReader, path: string): PartRead | null {
   const { xlsx, part, tooBig } = embeddedBook(pkg, path, doc);
   const refs = JSON.stringify(chartRefs(got.chart)), moved = JSON.stringify(chartRefs(box.chart)) !== refs;
   if (xlsx && !moved) box = { ...box, book: { xlsx, key: boxBookKey(box), ...(part ? { part } : {}) } };
-  return { places: 0, pictures: [], themed: new Map(), box, own: chartColorMap(doc), got: { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), refs, ...(got.lost ? { lost: got.lost } : {}) } };
+  const emptied = emptiedAmounts(doc);
+  return { places: 0, pictures: [], themed: new Map(), box, own: chartColorMap(doc), got: { ...(emptied.size ? { emptied } : {}), box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), refs, ...(got.lost ? { lost: got.lost } : {}) } };
 }
 
 /**

@@ -3035,7 +3035,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   book.build(() => {
     sheetEls.forEach((el, si) => {
       const s = book.sheets[si];
-      const path = rels.get(rAttr(el, 'id') ?? '')?.target;
+      // (one that leads out of the file names none of its parts)
+      const rel = rels.get(rAttr(el, 'id') ?? ''), path = rel?.external ? undefined : rel?.target;
       const doc = xmlAt(path, si);
       if (!path) say(SHEET_LOST); else if (!pkg.has(path)) say(SHEET_MISSING);
       const fileSheetId = Number(el.getAttribute('sheetId'));

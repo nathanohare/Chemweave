@@ -835,10 +835,16 @@ export function heldCells(sheets: WrittenSheet[], names: readonly BookName[] = [
   if (!held) return;
   if (blocks.size) {
     const cells = new Map(sheets.map((s) => { const on = s.name.toLowerCase(); return [on, cellsByCol(s.keys, s.at, [...blocks.values()].filter((b) => b.on === on))]; }));
+    // (a cell in several blocks counts once)
+    const met = new Map(sheets.map((s) => [s.name.toLowerCase(), new Set(held!.get(s)?.map((x) => x[0]))]));
     let n = [...held.values()].reduce((t, l) => t + l.length, 0);
     const sized = [...blocks.values()].filter((b) => (wide += b.c2 - b.c1 + 1) <= 10 * MAX_HELD).map((b) => ({ b, n: cellsIn(cells.get(b.on), b, () => {}) })).sort((a, b) => a.n - b.n);
     for (const x of sized) {
-      if ((n += x.n) > MAX_HELD) break;
+      const on = met.get(x.b.on), more: number[] = [];
+      cellsIn(cells.get(x.b.on), x.b, (_h, r, c) => { const k = keyOf(r, c); if (more.length <= MAX_HELD && !on?.has(k)) more.push(k); });
+      if (n + more.length > MAX_HELD) break;
+      n += more.length;
+      for (const k of more) on?.add(k);
       noteRows(read, x.b.on, x.b.r1, x.b.r2, x.b.c1, x.b.c2);
     }
     held = heldIn(sheets, read) ?? held;

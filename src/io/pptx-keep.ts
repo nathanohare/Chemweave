@@ -227,15 +227,19 @@ function onlyFitting<T extends object>(k: T, want: { [K in keyof T]?: Parameters
 }
 
 /**
- * A text's effects (a:effectLst, 20.1.8.25) with a value they can't have, without what holds it: a shadow without that setting,
- * which is then the usual one (its color the usual one too, for a color that is none), any other effect whole. Undefined when nothing is left.
+ * A text's effects (a:effectLst, 20.1.8.25, or a:effectDag, 20.1.8.24) with a value they can't have, without what holds it: a shadow
+ * without that setting, which is then the usual one (its color the usual one too, for a color that is none), any other effect whole.
+ * Undefined when nothing is left, or when an effect that is left names one that went (20.1.8.23 effect).
  */
 function soundEffects(xml: unknown): string | undefined {
   if (typeof xml !== 'string') return undefined;
   const list = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}">${xml}</x>`).documentElement.firstElementChild;
-  if (list?.localName !== 'effectLst' || list.namespaceURI !== NS_DML) return undefined;
-  for (const e of Array.from(list.children)) {
+  if (!list || !/^effect(?:Lst|Dag)$/.test(list.localName) || list.namespaceURI !== NS_DML) return undefined;
+  // (a container in a list of effects holds one of its own)
+  const todo = [list];
+  for (let of = todo.pop(); of; of = todo.pop()) for (const e of Array.from(of.children)) {
     if (!badValues(e)) continue;
+    if (e.localName === 'cont') { todo.push(e); continue; }
     const shadow = /Shdw$/.test(e.localName);
     if (shadow) for (const a of Array.from(e.attributes)) if (badNumber(a)) e.removeAttributeNode(a);
     if (!shadow) e.remove(); else if (badValues(e)) {
@@ -243,6 +247,8 @@ function soundEffects(xml: unknown): string | undefined {
       e.replaceChildren(e.ownerDocument.importNode(usual, true));
     }
   }
+  const names = new Set(['fill', 'line', 'fillLine', 'children', ...[list, ...Array.from(list.getElementsByTagNameNS(NS_DML, 'cont'))].map((e) => e.getAttribute('name'))]);
+  if (Array.from(list.getElementsByTagNameNS(NS_DML, 'effect')).some((e) => !names.has(e.getAttribute('ref')))) return undefined;
   const got = list.childElementCount ? xmlOf(list) : '';
   return got && fits(got, RUN_XML.fx!) ? got : undefined;
 }
