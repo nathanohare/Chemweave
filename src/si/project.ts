@@ -2263,8 +2263,14 @@ export class SiProject {
     this.checkWritable();
     // (where a name came from PubChem is kept only while it is the name, as SI Assistant keeps it)
     if (key === 'name' && isObj(value) && isObj(value.from_pubchem) && value.from_pubchem.name !== value.text) delete value.from_pubchem;
-    valuesOf(c)[key] = value;
-    await this.saveCompound(c);
+    const values = valuesOf(c), had = Object.hasOwn(values, key), was = values[key];
+    values[key] = value;
+    try { await this.saveCompound(c); } catch (e) {
+      // (what could not be saved is not the compound's: it would go in with the next save of something else;
+      // one another program changed too has its values from the file already)
+      if (!(e instanceof ChangedOutsideError) && valuesOf(c)[key] === value) { if (had) values[key] = was; else delete values[key]; }
+      throw e;
+    }
   }
 
   /** Change one part of a parts field ("yield" ▸ "percent") and save. */
@@ -2272,12 +2278,12 @@ export class SiProject {
     this.checkWritable();
     this.checkThere(c, compoundName(c) || 'This compound');
     const values = valuesOf(c);
-    let v = isObj(values[key]) ? (values[key] as Json) : (values[key] = {});
+    let v: Json = isObj(values[key]) ? (cloneJson(values[key]) as Json) : {};
     // (a new part goes before `before`'s keys, where SI Assistant writes it, so the files stay alike)
     if (!(part in v) && before.some((b) => b in v)) {
       const out: Json = {};
       for (const [k, x] of Object.entries(v)) { if (before.includes(k) && !(part in out)) out[part] = text; out[k] = x; }
-      v = values[key] = out;
+      v = out;
     }
     v[part] = text;
     // (typed or chosen on the page, so never taken for the [M+H]+ earlier versions stored: Import SI and the assistant leave it)

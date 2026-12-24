@@ -266,6 +266,13 @@ function escape(text: string): string {
   return out;
 }
 
+/**
+ * Whether a link's id can be written in SI text: a mention's, a citation's or an inline structure's
+ * ends at its brace and is on one line, so an id with a brace or a line break in it (pasted from a
+ * page that isn't an SI text) would end the link early and put lines of its own in the text.
+ */
+export const isWritableRef = (ref: string): boolean => !/[{}\\\r\n\u2028\u2029]/.test(ref);
+
 const mentionOf = (r: Run): string => (r.ref?.startsWith(MENTION) ? r.ref.slice(MENTION.length) : '');
 const structOf = (r: Run): string => (r.ref?.startsWith(STRUCT) ? r.ref.slice(STRUCT.length) : '');
 /** The reference ids a run cites. */

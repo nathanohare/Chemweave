@@ -285,10 +285,16 @@ export async function setBoxStructure(p: SiProject, k: SiScheme, id: string, mol
   await p.saveScheme(k);
 }
 
+/** Save the scheme; when that fails, what was changed is put back (`back`), so typing it again is a change to save. */
+async function savedOr(p: SiProject, k: SiScheme, back: () => void): Promise<void> {
+  try { await p.saveScheme(k); } catch (e) { back(); throw e; }
+}
+
 /** A box's ID label (typed, or a mention "@{c-…}"), its yield (null: automatic) or the label's offset (pt). */
 export async function setBoxValues(p: SiProject, k: SiScheme, id: string, change: { label?: string; yield?: string | null; label_dx?: number; label_dy?: number }): Promise<void> {
   const f = findBox(k, id);
   if (!f) return;
+  const was = { ...f.box };
   if (change.label !== undefined) { if (change.label.trim()) f.box.label = change.label.trim(); else delete f.box.label; }
   if (change.yield !== undefined) { if (change.yield === null) delete f.box.yield; else f.box.yield = change.yield.trim(); }
   for (const key of ['label_dx', 'label_dy'] as const) {
@@ -297,15 +303,27 @@ export async function setBoxValues(p: SiProject, k: SiScheme, id: string, change
     const n = Math.max(-200, Math.min(200, Math.round(v * 10) / 10));
     if (n) f.box[key] = n; else delete f.box[key];
   }
-  await p.saveScheme(k);
+  const now = { ...f.box };
+  await savedOr(p, k, () => {
+    // (only what this change set, and nothing changed again since)
+    for (const key of ['label', 'yield', 'label_dx', 'label_dy']) if (now[key] !== was[key] && f.box[key] === now[key]) { if (key in was) f.box[key] = was[key]; else delete f.box[key]; }
+  });
+}
+
+/** Give a scheme its name in the tree ('' = "Scheme"). */
+export async function renameScheme(p: SiProject, k: SiScheme, typed: string): Promise<void> {
+  const was = k.data.name, name = typed.trim() || 'Scheme';
+  k.data.name = name;
+  await savedOr(p, k, () => { if (k.data.name === name) k.data.name = was; });
 }
 
 /** The conditions above ('top') or under ('bottom') a step's arrow (SI markup). */
 export async function setConditions(p: SiProject, k: SiScheme, stepId: string, which: 'top' | 'bottom', markup: string): Promise<void> {
   const st = findStep(k, stepId);
   if (!st || st[which] === markup) return;
+  const was = st[which];
   st[which] = markup;
-  await p.saveScheme(k);
+  await savedOr(p, k, () => { if (st[which] === markup) st[which] = was; });
 }
 
 /** A step's own alignment of its conditions ('' = the scheme's Layout). */

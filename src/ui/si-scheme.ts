@@ -45,6 +45,8 @@ export interface SiSchemeHost {
   step?<T>(label: string, f: () => Promise<T>): Promise<T>;
   /** The tree and the page are drawn again (the scheme's compounds changed). */
   redraw(): void;
+  /** The scheme has another name: the tree shows it (the page stays, as a command may be about to act on it). */
+  renamed?(): void;
   openCompound(id: string): void;
 }
 
@@ -76,11 +78,36 @@ export class SiSchemePage {
 
   /** Inputs saved on 'change', and saved too when the page's typing is saved (commit): Save, Undo, another page chosen. */
   private flushers = new Map<HTMLInputElement, () => void>();
-  private onChange(input: HTMLInputElement, save: () => void): void {
-    let last = input.value;
-    const run = (): void => { if (input.value === last) return; last = input.value; save(); };
+  private onChange(input: HTMLInputElement, save: () => Promise<boolean>): void {
+    let last: string | null = input.value;
+    const run = (): void => {
+      if (input.value === last) return;
+      const now = last = input.value;
+      // (what could not be saved is saved the next time the page's typing is)
+      this.typed(save().then((ok) => { if (!ok && last === now) last = null; return ok; }));
+    };
     input.addEventListener('change', run);
     this.flushers.set(input, run);
+  }
+
+  /** The saves of what was typed in the strip, still on their way (each: whether it was saved). */
+  private typing = new Set<Promise<boolean>>();
+  private typed(save: Promise<boolean>): void {
+    const s = save.catch(() => false).finally(() => this.typing.delete(s));
+    this.typing.add(s);
+  }
+
+  /**
+   * What is typed in the strip saved, and waited for: a command then comes after it in Undo, and the
+   * strip is drawn again with it.
+   */
+  private async typingSaved(): Promise<void> {
+    // (more can be typed while it is saved; one that can't be saved has said so, and isn't tried over and over)
+    for (let n = 0; n < 8; n++) {
+      this.commit();
+      if (!this.typing.size) return;
+      if ((await Promise.all(this.typing)).includes(false)) return;
+    }
   }
 
   /** Every conditions box, and the name, ID and yield boxes, save what was typed. */
@@ -135,7 +162,7 @@ export class SiSchemePage {
     name.value = str(this.k.data.name);
     name.setAttribute('aria-label', 'Scheme name');
     name.title = 'The scheme’s name (in the tree; printed as “Scheme S1. Name” when its Layout shows a label)';
-    this.onChange(name, () => void this.act('Rename Scheme', async () => { this.k.data.name = name.value.trim() || 'Scheme'; await this.p.saveScheme(this.k); }, true));
+    this.onChange(name, () => this.act('Rename Scheme', () => E.renameScheme(this.p, this.k, name.value), false, true).then((ok) => { if (ok) this.host.renamed?.(); return ok; }));
     const top = el('div', 'si-scheme-head');
     top.append(h, name);
     head.append(top, this.preview);
@@ -155,21 +182,24 @@ export class SiSchemePage {
   }
 
   private async paintNow(): Promise<void> {
-    for (const b of this.boxes) b.commit();
-    this.boxes.length = 0;
-    this.conds.clear();
+    await this.typingSaved();
     const d = E.editorData(this.k);
     // pictures of the structures in the conditions
-    this.inlinePics.clear();
+    const pics = new Map<string, string>();
     const sids = Object.keys(d.inline);
     const inlineMols = await Promise.all(sids.map((sid) => E.inlineMol(this.p, this.k, sid)));
     sids.forEach((sid, i) => {
       const svg = inlineMols[i] ? this.picture(inlineMols[i]) : null;
-      if (svg) this.inlinePics.set(sid, sized(svg, this.layout.cond_structure_pct / 100 * 0.75));
+      if (svg) pics.set(sid, sized(svg, this.layout.cond_structure_pct / 100 * 0.75));
     });
     // (every box's structure is read at once, not one after another)
     const every = [...d.starting, ...d.steps.flatMap((st) => st.products)];
     const boxMols = new Map<Json, string>(await Promise.all(every.map(async (b): Promise<[Json, string]> => [b, await E.boxMol(this.p, this.k, b)])));
+    // (what was typed while they were read too; the page's lists change only now, so the boxes shown until then work as they did)
+    await this.typingSaved();
+    this.boxes.length = 0;
+    this.conds.clear();
+    this.inlinePics = pics;
     const parts: HTMLElement[] = [];
     const side = async (boxes: Json[], where: string): Promise<void> => {
       for (let i = 0; i < boxes.length; i++) {
@@ -225,7 +255,7 @@ export class SiSchemePage {
       lab.setAttribute('aria-label', 'ID label');
       lab.title = 'The ID printed under the structure (bold). Mark as Compound gives it an ID from the ID table and a data page instead.';
       // (only the preview is drawn again: the strip, with the box the person went on to, stays as it is)
-      this.onChange(lab, () => void this.act('Edit Label', () => E.setBoxValues(this.p, this.k, id, { label: lab.value }), false, true));
+      this.onChange(lab, () => this.act('Edit Label', () => E.setBoxValues(this.p, this.k, id, { label: lab.value }), false, true));
       idRow.append(lab);
     }
     const yl = el('input', 'si-scheme-yield');
@@ -234,7 +264,7 @@ export class SiSchemePage {
     yl.placeholder = auto ? `auto: ${percentText(auto)}` : 'yield';
     yl.setAttribute('aria-label', 'Yield');
     yl.title = c ? 'The yield printed under it: empty uses the compound’s Yield field; type to print something else' : 'The yield printed under it (empty: none)';
-    this.onChange(yl, () => void this.act('Edit Yield', () => E.setBoxValues(this.p, this.k, id, { yield: yl.value.trim() ? yl.value : c ? null : '' }), false, true));
+    this.onChange(yl, () => this.act('Edit Yield', () => E.setBoxValues(this.p, this.k, id, { yield: yl.value.trim() ? yl.value : c ? null : '' }), false, true));
     idRow.append(yl);
     wrap.append(pic, idRow);
     const pick = (): void => { this.picked = { kind: 'box', id, where }; this.mark(); this.host.chosen(this); };
@@ -254,7 +284,7 @@ export class SiSchemePage {
         picture: (ref) => this.inlinePics.get(ref.slice(STRUCT.length)) ?? null,
         // (a structure of this scheme's own: one copied from another scheme lives in that one's folder)
         hasStructure: (ref) => Object.hasOwn(E.editorData(this.k).inline, ref.slice(STRUCT.length)),
-        changed: (t) => void this.act('Edit Conditions', () => E.setConditions(this.p, this.k, st.id, which, t), false, true).then((ok) => { if (!ok) rb.unsaved(); }),
+        changed: (t) => this.typed(this.act('Edit Conditions', () => E.setConditions(this.p, this.k, st.id, which, t), false, true).then((ok) => { if (!ok) rb.unsaved(); return ok; })),
       }, true, which === 'top' ? 'Conditions above' : 'Conditions below');
       rb.el.classList.add('si-scheme-cond', `si-cond-${which}`);
       const align = st[`${which}_align`] || this.layout[`${which}_align`];
@@ -396,6 +426,8 @@ export class SiSchemePage {
   async command(cmd: string, arg = ''): Promise<void> {
     const p = this.p, k = this.k;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    // (a ribbon button leaves the typing where it is, so what is typed isn't saved by leaving its box)
+    await this.typingSaved();
     const box = (): Json | null => this.pickedBox()?.box ?? null;
     switch (cmd) {
       case 'draw': {
@@ -512,21 +544,29 @@ export class SiSchemePage {
         let target = at ? this.conds.get(`${at.step}:${at.which}`) : undefined;
         if (!target) { const st = this.pickedStep(); at = st ? { step: st, which: 'top' as const } : null; target = st ? this.conds.get(`${st}:top`) : undefined; }
         if (!target || !at) { this.host.flash('Click in the conditions above or under an arrow first.'); return; }
-        const into = target, where = at;
+        const where = at;
         this.host.editStructure(null, 'Structure in the conditions', (got) => {
           if (!got || !got.atoms.length) return;
           const m = this.host.molfileOf(got);
           if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
           void (async () => {
+            let stale = false;
             // (the stored structure and the conditions that show it are one step of Undo)
             await this.step('Insert Structure', async () => {
+              // (the strip can have been drawn again, or the step removed, while the structure was drawn)
+              const into = this.conds.get(`${where.step}:${where.which}`);
+              const st = E.findStep(k, where.step);
+              if (!into || !st) throw new Error('its arrow is no longer in the scheme.');
               const sid = await E.addInlineStructure(p, k, m.molblock!);
               const svg = this.picture(m.molblock!);
               if (svg) this.inlinePics.set(sid, sized(svg, this.layout.cond_structure_pct / 100 * 0.75));
-              const text = into.insertRef(STRUCT + sid, false);
-              try { await E.setConditions(p, k, where.step, where.which, text); } catch (e) { into.unsaved(); throw e; }
+              const box = this.conds.get(`${where.step}:${where.which}`) ?? into;
+              // (this page itself drawn anew meanwhile: its box is no longer the one shown, so the structure goes after the conditions saved)
+              if (!box.el.isConnected) { stale = true; await E.setConditions(p, k, where.step, where.which, `${st[where.which]}@struct{${sid}}`); return; }
+              const text = box.insertRef(STRUCT + sid, false);
+              try { await E.setConditions(p, k, where.step, where.which, text); } catch (e) { box.unsaved(); throw e; }
             });
-            await this.drawPreview();
+            if (stale) this.host.redraw(); else await this.drawPreview();
             if (m.notes?.length) this.host.flash(m.notes.join(' '), 8000);
           })().catch((e) => this.host.flash(`The structure could not be added: ${e instanceof Error ? e.message : String(e)}`));
         });
