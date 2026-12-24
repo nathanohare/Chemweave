@@ -17,6 +17,8 @@ export interface Block {
   w: number;
   /** Worked out by a function rather than read from cells: where one value is wanted, its first is taken. */
   array?: boolean;
+  /** Read from cells by A1#: an array though it is one cell. */
+  spilled?: true;
   /** Read from cells: the row and column of its top left cell (for @, which picks the cell in the formula's own row or column). */
   at?: { r: number; c: number };
   /** Read from cells on another sheet: its name (unset: the formula's own sheet). */
