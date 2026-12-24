@@ -441,6 +441,12 @@ class CdxmlWriter {
     return `${size('HeadSize', 1000)} ${size('ArrowheadWidth', 250)} ${e.getAttribute('ArrowheadType') ?? 'Solid'}`;
   }
 
+  /** The drawing's line width as its file will have it: a file's own to every decimal, until the style is changed (writeDocStyle). */
+  private docLineWidth(): number {
+    const st = this.doc.style.lineWidth;
+    return parseFloat(this.root.getAttribute('LineWidth') ?? '') === st ? st : Number(f2(st));
+  }
+
   /**
    * A file's own document style (bond length, line widths, label and caption fonts and sizes) and
    * background, where they were changed here since it was read: only the settings that changed are
@@ -2289,12 +2295,12 @@ class CdxmlWriter {
   private bondWidthAttrs(e: Element, b: Bond): void {
     // (its scale is read back from it and the drawing's line width as the file has that: to four decimals where two
     // would change it, or a label placed for that scale is no longer known as its own, ownStereoLabel)
-    this.set(e, 'LineWidth', b.s && b.s !== 1 ? fine(b.s * Number(f2(this.doc.style.lineWidth))) : null);
+    this.set(e, 'LineWidth', b.s && b.s !== 1 ? fine(b.s * this.docLineWidth()) : null);
     // a structure at its own settings: ChemDraw keeps all of them on each bond, so new bonds and
     // its Drawing Settings match the structure
     const own = (b.s !== undefined && b.s !== 1) || b.boldWidth !== undefined || b.hashSpacing !== undefined || b.marginWidth !== undefined || b.bondLength !== undefined || b.bondSpacing !== undefined;
     const w = bondWidths(this.doc.style, b);
-    if (own && !e.hasAttribute('LineWidth')) e.setAttribute('LineWidth', f2(w.lineWidth));
+    if (own && !e.hasAttribute('LineWidth')) e.setAttribute('LineWidth', fine(w.lineWidth === this.doc.style.lineWidth ? this.docLineWidth() : w.lineWidth));
     this.set(e, 'BoldWidth', own ? f2(w.boldWidth) : null);
     this.set(e, 'HashSpacing', own ? f2(w.hashSpacing) : null);
     this.set(e, 'MarginWidth', own ? f2(w.marginWidth) : null);
