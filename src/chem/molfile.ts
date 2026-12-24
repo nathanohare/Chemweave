@@ -1456,8 +1456,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (whether it is between two bonds at an angle, not in a line or among three: only then does the drawing say which side its group is on)
     let bent = false;
     // (nor with two groups of its own on that atom, CMe(OH) or CMe(OH)CH2: the text doesn't say which is on which side)
-    const groups = g.bonds.filter((b) => (b.a === 0 || b.b === 0) && (g.atoms[b.a === 0 ? b.b : b.a].z !== 1 || !!g.atoms[b.a === 0 ? b.b : b.a].iso)).length;
-    const twoSides = groups > (bridgeEnd.has(id) ? 2 : 1);
+    const groupsOn = (k: number): number => g!.bonds.filter((b) => (b.a === k || b.b === k) && (g!.atoms[b.a === k ? b.b : b.a].z !== 1 || !!g!.atoms[b.a === k ? b.b : b.a].iso)).length;
+    const twoSides = groupsOn(0) > (bridgeEnd.has(id) ? 2 : 1);
+    // (the label's other end, the CH(OH) of CH2CH(OH), where only that one can be a stereocentre: the R or S is the label's)
+    const otherEnd = bridgeEnd.get(id)?.at, otherShown = !!otherEnd && groupsOn(0) < 2 && groupsOn(otherEnd) === 2;
     const marked = !opts.stereo && hasStereoMarks(g);
     if (marked) stereoLabels.push({ base, g });
     // (and where it is between two atoms, so that a wedge from it says the same to the engine as in a file, however the drawing is turned)
@@ -1597,8 +1599,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const fx = fixed.get(k);
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
       map.push(k === 0 ? id : -1);
-      // (the atom the label is on has its own place, opposite its bonds, where it is laid out for its wedge or double bond: CHMe shows its R or S)
-      if (g!.atoms.length > 1 && !(k === 0 && laid && shown && bent && !twoSides)) inLabel.push(base + k);
+      // (the atom the label is on has its own place, opposite its bonds, where it is laid out for its wedge or double bond: CHMe shows its R or S, and CH2CH(OH) that of its other end)
+      if (g!.atoms.length > 1 && !(laid && shown && bent && (k === 0 ? !twoSides : k === otherEnd && otherShown))) inLabel.push(base + k);
     });
     // (a chain double bond inside the label, the CH=CH of CH=CHCH3, is "cis or trans", 3, as a
     // written group's is: its atoms are placed by the layout, not drawn, so their coordinates must

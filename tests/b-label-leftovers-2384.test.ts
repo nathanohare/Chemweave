@@ -7,7 +7,8 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { expandBetween } from '../src/chem/expand-bridge';
 import { labelTip } from '../src/chem/label-tip';
 import { toMolfile } from '../src/chem/molfile';
-import { mirrorRule, stereoAnchor } from '../src/chem/stereo';
+import { LiveStereo } from '../src/chem/live-stereo';
+import { mirrorRule, stereoAnchor, stereoTags } from '../src/chem/stereo';
 import { chiralShown } from '../src/chem/shown-configuration';
 import { atomWarnings } from '../src/chem/warnings';
 import { countElectrons } from '../src/chem/electrons';
@@ -194,6 +195,23 @@ describe('a plain bold or hashed bond drawn towards a label between two bonds', 
       if (before.includes('@')) centers++;
     });
     expect(centers > 0).toBe(!/^(?:CH2CH2|CONH)$/.test(label));
+  });
+  // no source needed: the R or S is compared with the one of the same drawing with its label expanded
+  it('a label shows the R or S of the atom it writes, first or later, as after Expand Label', async () => {
+    const shown = async (doc: Doc) => { const live = new LiveStereo(doc, async (jobs) => jobs.map((j) => stereoTags(RDKit, j.molblock, j.skip, 'undecided', j.generic))); await live.update(); return live; };
+    for (const label of ['CHMe', 'CH(OH)CH2', 'CH2CH(OH)', 'CH2CH(F)', 'CH2CH(NH2)', 'OCH(Me)', 'CH2CHMe', 'CH2CH2', 'CMe(OH)CH2', 'CH2CMe(OH)']) {
+      let told = 0;
+      for (const [deg, second, display, flip] of (() => { const all: [number, boolean, BondDisplay, number][] = []; each((...x) => all.push(x)); return all; })()) {
+        const { doc, id } = chain(label, deg, second, display, undefined, flip), before = await shown(doc), own = before.atom(id) ?? null, all = [...before.atomEntries()];
+        doc.edit('Expand Label', () => { expandBetween(doc, id); });
+        const after = [...(await shown(doc)).atomEntries()].map(([, l]) => l);
+        if (/CMe/.test(label)) { expect(own, label).toBe(null); continue; }
+        expect(all.map(([, l]) => l), `${label} ${deg} ${second} ${display} ${flip}`).toEqual(after);
+        expect(own, `${label} ${deg} ${second} ${display} ${flip}`).toBe(after[0] ?? null);
+        if (own) told++;
+      }
+      expect(told > 0, label).toBe(!/CH2CH2|CMe/.test(label));
+    }
   });
   it('leaves the bond to the atom beside a label that can hold no R or S', () => {
     for (const label of ['CO', 'C(O)', 'CONH', 'CMe2', 'NMe', 'SO2', 'SiMe2', 'CH2', 'CMe(OH)']) for (const display of ['bold', 'hash'] as const) {
