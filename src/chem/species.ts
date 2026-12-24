@@ -1004,8 +1004,9 @@ export function ionAsLabel(a: Pick<Atom, 'label' | 'charge'>): boolean {
 /**
  * A label's atoms with their charges, hydrogens and unpaired electrons where it stands on its own (no bond that counts
  * in its valence) and is read as an inorganic molecule or ion: O2 with a −, KO2, Na2O2, ozone, SO4 with a 2−. Expand
- * Label draws these, as the molfile writer writes them. Null for any other label, and for one with carbon or
- * with a metal's neutral ligands, drawn out from its text.
+ * Label draws these, as the molfile writer writes them. A complex with its charge has its ligands
+ * joined to the metal. Null for any other label, and for one with carbon or a metal's neutral ligands and no charge, drawn
+ * out from its text.
  */
 export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>, bonds: number): MiniGraph | null {
   if (!a.label || a.group || isGenericLabel(a.label)) return null;
@@ -1015,11 +1016,13 @@ export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope
   const read = a.charge ? null : readSpecies(a.label, { fragments: true });
   const typed = a.charge ? loneIonSpecies(a.label, a.charge) : null;
   // (a complex with neutral ligands, [Co(NH3)6] with a 3+ beside it, has them joined to the metal by their lone pairs, as Co(NH3)6 has)
-  if (typed?.drawn && !typed.drawn.atoms.some((x) => x.dummy || x.z === 6)) return typed.drawn;
+  if (typed?.drawn) return typed.drawn.atoms.some((x) => x.dummy) ? null : typed.drawn;
   const g = typed ? typed.graph : read && !read.expected && !read.drawn && read.kind !== 'radical' ? read.graph : null;
   // (the ions of Fe2(C2O4)3, with a charge or none)
   const salt = splitCharge(a.label);
   if (g && salt && readMetalSalt(salt.body, a.charge || salt.charge)) return g;
+  // (aluminum's waters can't be joined to it, as readFormula says, and drawn loose they would be another thing: left as the label)
+  if (typed && g?.atoms[0].z === 13 && /\(.*\)\d/.test(a.label) && g.atoms.length > 1 && !g.bonds.some((b) => b.a === 0 || b.b === 0)) return null;
   // (carbon in a listed ion that its text reads as something else or not at all, C2O42− or C6H5O73−, is drawn as that ion)
   const listed = typed ? typed.graph : read?.kind === 'anion' ? read.graph : null;
   const carbon = !(listed && (netCharge(listed) < -1 || labelOverValent(a.label, 0, a.charge).length));

@@ -64,6 +64,15 @@ describe('a metal complex typed with its charge, opened again from a ChemDraw XM
       expect(canon(oneBondSmiles(doc, doc.atoms.get(id)!) ?? ''), text).toBe(canon(`[${metal}+${q}]${`(<-${ligand})`.repeat(n - 1)}<-${ligand}`));
     }
   });
+  it('keeps every ligand on the metal where one has carbon, and stays a label where the waters can\'t be joined', () => {
+    // (no source needed: ammonia, acetonitrile and carbon monoxide bonded by their lone pairs, cyanide by an ordinary bond, written out from the formulas)
+    for (const [text, q, smiles] of [['[Fe(CN)5(NH3)]', -3, 'N#C[Fe-3](C#N)(C#N)(C#N)(C#N)<-[NH3]'], ['[Cu(MeCN)4]', 1, '[Cu+](<-N#CC)(<-N#CC)(<-N#CC)<-N#CC'], ['[Fe(CO)4]', -2, '[Fe-2](<-[C-]#[O+])(<-[C-]#[O+])(<-[C-]#[O+])<-[C-]#[O+]']] as const) {
+      const { doc, id } = label(text, q);
+      expect(canon(oneBondSmiles(doc, doc.atoms.get(id)!) ?? ''), text).toBe(canon(smiles));
+    }
+    const { doc, id } = label('[Al(H2O)6]', 3);
+    expect(oneBondSmiles(doc, doc.atoms.get(id)!)).toBeNull();
+  });
   it('is read the same with its charge beside the label', () => {
     for (const [text, q] of [['[Co(NH3)6]', 3], ['[Fe(H2O)6]', 2], ['[Fe(CN)6]', -3]] as const) {
       const signs = `${Math.abs(q)}${q > 0 ? '+' : '-'}`;
