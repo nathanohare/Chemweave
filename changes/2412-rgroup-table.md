@@ -7,3 +7,4 @@ Added: Canvas: draw a group in the R-Group Table with the pencil in its cell, st
 Added: Canvas: rest the pointer on a row of the R-Group Table window for a second to see that compound's whole structure.
 Added: Canvas: Expand Generic Structure fills R groups inside longer labels too, such as the R of OR or CO2R.
 Fixed: Canvas: a table cell leaves room for the wavy line, star, ball or diamond of an attachment point, so it no longer runs over the table's rules.
+Under the hood: long NMR reports are read about a quarter faster.
