@@ -7,8 +7,12 @@ import { addLookups, lookupOf } from '../src/chem/lookup-smiles';
 import { toMolfile, drawnOutMolfile } from '../src/chem/molfile';
 import { askedAs, type Compound, type Fetch } from '../src/chem/pubchem';
 import { Doc } from '../src/model';
+import { readXlsx, writeXlsx } from '../src/io/xlsx';
+import type { CompoundCard } from '../src/sheet/compound';
+import { Workbook } from '../src/sheet/workbook';
 import * as names from '../src/si/pubchem-name';
 import { casRuns } from '../src/ui/cas-panel';
+import { SheetCompounds } from '../src/ui/sheet-compound-ui';
 import { pubchemRuns } from '../src/ui/pubchem-panel';
 
 const analyze = (mols: { molblock: string; map: number[] }[]) => ask<'analyze'>({ type: 'analyze', mols });
@@ -26,7 +30,7 @@ function alanine(label?: string, group?: { type: 'and' | 'or' | 'abs'; group: nu
   });
   return doc;
 }
-async function key(doc: Doc): Promise<string> {
+async function lookupKey(doc: Doc): Promise<string> {
   const m = toMolfile(doc, doc.atoms.keys()), [r] = (await analyze([{ molblock: m.molblock, map: m.map }])).results;
   await addLookups(doc, [{ r, atoms: doc.atoms.keys(), species: undefined }], [], analyze);
   return lookupOf(r);
@@ -34,20 +38,20 @@ async function key(doc: Doc): Promise<string> {
 
 describe('PubChem ▸ a racemate', () => {
   it('said by the label under it is looked up as one', async () => {
-    for (const label of ['(±)-1', 'rac-1', '(rac)-1', '(+/-)-1', '±-1', '(−/+)-1', '(+/−)-alanine', 'rac-alanine, 92%', '(±)-1\n92%', 'Racemic alanine']) expect(await key(alanine(label)), label).toMatch(/ \|&1:\d+\|$/);
-    expect(await key(alanine('rel-1'))).toMatch(/ \|o1:\d+\|$/);
-    expect(askedAs(await key(alanine('rac-1')))[0]).toMatchObject({ as: 'without' });
-    for (const label of ['1', 'racephedrine', '(+)-1', 'relay', 'Rac1', 'rel. 1.0', 'Rel 100%', 'REL-1017']) expect(await key(alanine(label)), label).not.toContain('|');
+    for (const label of ['(±)-1', 'rac-1', '(rac)-1', '(+/-)-1', '±-1', '(−/+)-1', '(+/−)-alanine', 'rac-alanine, 92%', '(±)-1\n92%', 'Racemic alanine']) expect(await lookupKey(alanine(label)), label).toMatch(/ \|&1:\d+\|$/);
+    expect(await lookupKey(alanine('rel-1'))).toMatch(/ \|o1:\d+\|$/);
+    expect(askedAs(await lookupKey(alanine('rac-1')))[0]).toMatchObject({ as: 'without' });
+    for (const label of ['1', 'racephedrine', '(+)-1', 'relay', 'Rac1', 'rel. 1.0', 'Rel 100%', 'REL-1017']) expect(await lookupKey(alanine(label)), label).not.toContain('|');
     // (not where the drawing says one enantiomer, by its center or its flag)
-    expect(await key(alanine('rac-1', { type: 'abs', group: 1 }))).not.toContain('&');
+    expect(await lookupKey(alanine('rac-1', { type: 'abs', group: 1 }))).not.toContain('&');
     const abs = alanine('rac-1');
     abs.bulk(() => addChiralFlag(abs, [...abs.atoms.keys()], 'Absolute'));
-    expect(await key(abs)).not.toContain('&');
+    expect(await lookupKey(abs)).not.toContain('&');
   }, 60_000);
   it('said by a Rac flag is looked up as one', async () => {
     const doc = alanine();
     doc.bulk(() => addChiralFlag(doc, [...doc.atoms.keys()], 'Racemic'));
-    expect(await key(doc)).toMatch(/\|&1:\d+\|$/);
+    expect(await lookupKey(doc)).toMatch(/\|&1:\d+\|$/);
   }, 60_000);
   it('has its enantiomer\'s name and number marked as that when they are put under it', () => {
     const c = { cid: 5950, title: 'L-alanine', iupac: '', cas: ['56-41-7'], hazards: { signal: null, pictograms: [], statements: [] }, meltingPoint: [], boilingPoint: [], density: [] } as Compound;
@@ -85,5 +89,20 @@ describe('SI Project ▸ Name from PubChem for a racemate', () => {
     expect(names.withoutRacemicCenters(v3000(alanine(undefined, { type: 'or', group: 1 })))).toBeNull();
     const two = v3000(alanine(undefined, { type: 'and', group: 1 })).replace(/ATOMS=\(1 (\d+)\)/, 'ATOMS=(2 $1 2)');
     expect(names.withoutRacemicCenters(two)).toBeNull();
+  });
+});
+
+describe('a compound card made from a racemate', () => {
+  it('says so, after a save too', async () => {
+    const wb = new Workbook(['Sheet1']);
+    // (ids and names: https://pubchem.ncbi.nlm.nih.gov/compound/5950 and .../602)
+    const card = (cid: number, as?: 'drawn') => ({ cid, name: 'alanine', fields: { Formula: 'C3H7NO2' }, ...(as ? { as } : {}) }) as unknown as CompoundCard;
+    wb.edit('cards', () => { wb.sheet.setInput(0, 0, 'a'); wb.sheet.setCompound(0, 0, card(5950, 'drawn')); wb.sheet.setInput(1, 0, 'b'); wb.sheet.setCompound(1, 0, card(602)); });
+    const back = (await readXlsx(await writeXlsx(wb, {} as never))).book.sheet;
+    const shown = [0, 1].map((r) => {
+      const ui = new SheetCompounds({ view: { wb, sheet: back } as never, flash: () => {}, edit: () => undefined, editSheet: () => true } as never);
+      return ui.card(back.cell(r, 0)!.compound!, r, 0).map((e) => e.textContent).join(' ').includes('enantiomer drawn');
+    });
+    expect(shown).toEqual([true, false]);
   });
 });
