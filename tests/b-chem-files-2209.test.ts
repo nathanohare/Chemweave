@@ -160,6 +160,11 @@ describe('a contracted group with a metal in it', () => {
     expect(countElectrons(d, pd)).toHaveLength(1);
     expect(ed.contractLabel('PdL2')).toBeNull();
     expect(countElectrons(d, [...d.atoms.keys()][0])).toEqual([]);
+    // (a file's contracted group whose name is not among the abbreviations)
+    const f = new Doc();
+    let own = 0;
+    f.edit('p', () => { own = f.addAtom(0, 0, 6).id; f.updateAtom(own, { label: 'PdCl2', group: 'Cl[Pd]Cl' }); f.addBond(own, f.addAtom(14, 0, 15).id, 1); });
+    expect(countElectrons(f, own)).toEqual([]);
   });
 });
 
@@ -195,6 +200,9 @@ describe('a figure flipped in Word, written by the command line', () => {
       const { rows } = await compareDrawings(d, { name: 'b', doc });
       expect(rows.flatMap((x) => x.reasons ?? []).filter((x) => !x.startsWith('figureRotation'))).toEqual([]);
     }
+  });
+  it('keeps its turn under a full one', async () => {
+    expect(JSON.stringify(await drawingObjects(of({ flipV: true, rot: 270 })))).toContain('"figureRotation":90');
   });
   it('is turned over without what is added to it', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'flip-')), from = join(dir, 'a.docx'), to = join(dir, 'b.cdxml');

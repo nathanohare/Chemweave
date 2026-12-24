@@ -705,7 +705,7 @@ export function asWordShows(d: Drawing): Drawing {
   const { flipH, flipV, rot = 0, ...rest } = d.figureTransform ?? {};
   if (!!flipH === !!flipV) return d;
   const doc = shownFigure({ kind: 'drawing', contents: d.doc.contents(), flipH, flipV }, d.doc.style);
-  return { ...d, doc, figureTransform: { ...rest, rot: flipV && d.doc.atoms.size ? rot + 180 : rot } };
+  return { ...d, doc, figureTransform: { ...rest, rot: flipV && d.doc.atoms.size ? (((rot + 180) % 360) + 360) % 360 : rot } };
 }
 
 /**
