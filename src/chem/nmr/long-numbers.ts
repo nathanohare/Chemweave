@@ -51,13 +51,18 @@ export function shortenLongNumbers(list: string, long: LongNumber[]): string {
 const shown = (typed: string): string => (typed.length > 24 ? `${typed.slice(0, 20)}… (${typed.length} characters)` : typed);
 const listed = (of: string[]): string => (of.length > 5 ? `${of.slice(0, 5).join(', ')} and ${of.length - 5} more` : of.length > 1 ? `${of.slice(0, -1).join(', ')} and ${of[of.length - 1]}` : of[0]);
 
-/** What to say of the numbers with too many digits: the shortened ones that were read as one of these shifts, and those left out; null when there are none. */
-export function longNumberNote(long: readonly LongNumber[], shifts: readonly number[], leftOut: readonly string[]): string | null {
-  if (!long.length && !leftOut.length) return null;
+/** What a reader leaves out of a list for another reason than its digits: numbers no shift of the nucleus can be, and groups whose numbers it could not tell for shifts. */
+export interface LeftOut { range: string[]; groups: string[] }
+/** What to say of the numbers with too many digits: the shortened ones that were read as one of these shifts, and those left out, `other` too; null when there are none. */
+export function longNumberNote(long: readonly LongNumber[], shifts: readonly number[], leftOut: readonly string[], other: LeftOut = { range: [], groups: [] }): string | null {
+  if (!long.length && !leftOut.length && !other.range.length && !other.groups.length) return null;
   const values = new Set(shifts.map(Math.abs));
   const read = [...new Map(long.filter((n) => values.has(Math.abs(Number(n.short.replace('−', '-'))))).map((n) => [n.typed, n.short]))];
   const out: string[] = [], gone = [...new Set(leftOut)].filter(Boolean).map((n) => shown(n.replace(/^-/, '−')));
   if (read.length) out.push(`${listed(read.map(([typed, short]) => `${shown(typed)} was read as ${short}`))}: typed with more digits than a shift has.`);
   if (gone.length) out.push(`${listed(gone)} ${gone.length > 1 ? 'were' : 'was'} left out: too many digits for a shift.`);
+  const { range, groups } = other;
+  if (range.length) out.push(`${listed([...new Set(range)].map((n) => n.replace(/^-/, '−')))} ${new Set(range).size > 1 ? 'were' : 'was'} left out: outside the range of this nucleus’s shifts.`);
+  if (groups.length) out.push(`${listed([...new Set(groups)])} ${new Set(groups).size > 1 ? 'were' : 'was'} left out: not clear that the numbers in brackets are shifts.`);
   return out.length ? out.join(' ') : null;
 }

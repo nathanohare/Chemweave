@@ -22,7 +22,7 @@ import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, pl
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
 import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
 import { leftOutAt, longNumberNote, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
-import { outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
+import { unreadGroups, outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -550,11 +550,11 @@ export const peaks = (text: string): Peak[] => readPeaks(text).peaks;
 
 /** Every peak, and what to say of numbers typed with too many digits, read rounded or left out (longNumberNote), or null. */
 export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}", for a text with no heading. */ nucleus = ''): { peaks: Peak[]; note: string | null } {
-  const long: LongNumber[] = [], leftOut: string[] = [];
+  const long: LongNumber[] = [], leftOut: string[] = [], range: string[] = [];
   const data = dataPart(text, long);
   const out: Peak[] = [];
   // (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
-  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!(?![sdtqm]\\s{0,3}(?:[,;]|$)|ppm(?![A-Za-z])|C(?![\\w{=≡-]))\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
+  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!(?![sdtqm]\\s{0,3}(?:[,;]|$)|ppm(?![A-Za-z])|C(?:q|H[23]?)?(?![\\w{=≡-]))\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
   // (`depth`: how many more "(" than ")" stand between `base` and `counted`, kept as the list is read, so a long one is
   // read in one pass)
   const closes = bracketCloses(data);
@@ -614,7 +614,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     const numberEnd = m.index + m[0].trimEnd().length;
     const large = carbon && !m[2] ? largeShift(num(m[1]), !m[1].includes('.'), data.slice(lastEnd, m.index), data.slice(numberEnd, numberEnd + 24), out[0]?.shift, out[out.length - 1]?.shift) : 'shift';
     if (large === 'end') break;
-    if (large === 'skip') { lastEnd = numberEnd; continue; }
+    if (large === 'skip') { if (m[1].includes('.')) range.push(m[1]); lastEnd = numberEnd; continue; }
     let details = '';
     if (data.startsWith('(', mEnd)) {
       const close = closes(mEnd);
@@ -627,9 +627,11 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
       else { details = data.slice(mEnd + 1).trim(); pos = data.length; base = pos; }
     }
     lastEnd = Math.max(numberEnd, pos === mEnd ? 0 : pos);
-    if (!overlong && !(carbon && Math.abs(num(m[1])) > MAX_CARBON)) out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details });
+    if (!overlong && carbon && Math.abs(num(m[1])) > MAX_CARBON) { if (m[1].includes('.')) range.push(m[1]); }
+    else if (!overlong) out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details });
   }
-  return { peaks: out, note: longNumberNote(long, out.flatMap((p) => (p.end === null ? [p.shift] : [p.shift, p.end])), leftOut) };
+  const shifts = out.flatMap((p) => (p.end === null ? [p.shift] : [p.shift, p.end]));
+  return { peaks: out, note: longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(data, shifts) }) };
 }
 
 // A coupling constant: "J = 8.3 Hz", "J = 8.3, 2.0 Hz", "2J = 14.0 Hz", "JH–F = 47.6 Hz",

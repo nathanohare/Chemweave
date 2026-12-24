@@ -11,7 +11,7 @@ import { reportSolvent, samplesOf } from './known-peaks';
 import { preferredSolvent } from './solvents';
 import { leftOutAt, longNumberNote, shortenLongNumbers, type LongNumber } from './long-numbers';
 import { LITERATURE_SQUARE, lastNumberEnd, gluedCarbon, listAfterHeading, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios } from './frequency';
-import { outsideBrackets, plainReport, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, withRoundBrackets } from './shift-labels';
+import { outsideBrackets, plainReport, unreadGroups, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, withRoundBrackets } from './shift-labels';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)", "170 (C=O)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
@@ -362,7 +362,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   body = withoutLaterLiterature(body);
   // (nor those in round brackets after a peak's own, "7.26 (d, 1H) (lit. 7.30 (d, J = 8.1 Hz))")
   body = body.replace(/(\)\s{0,3})\(\s{0,3}(?:cf\.?\s{0,3})?(?:lit|literature|reported)(?![A-Za-z])(?:[^()]|\((?:[^()]|\([^()]{0,40}\)){0,120}\)){0,300}\)/gi, '$1');
-  const closes = bracketCloses(body), leftOut: string[] = [];
+  const closes = bracketCloses(body), leftOut: string[] = [], range: string[] = [];
   if (nuc === '1H') {
     // (a multiplet's range may have no details, "7.26–7.20, 2.10 (s, 3H)"; a shift alone needs its bracket, and so does a range in what follows the list)
     let peaksEnd = 0;
@@ -376,7 +376,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       if (m[2] === undefined && temperatureTwice(body, m.index, m.index + m[1].length)) { re.lastIndex = m.index + m[0].length; continue; }
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (m[3] === undefined && !(m[1].includes('.') && m[2]?.includes('.') && (a >= b ? a - b <= 3 : b - a <= 0.3) && /^[\s,;]{0,6}$/.test(body.slice(peaksEnd, m.index)))) continue;
-      if (a > 20 || b > 20) continue;
+      if (a > 20 || b > 20) { if (m[3] !== undefined && PEAK_DETAILS_START.test(body.slice(m.index + m[0].length, m.index + m[0].length + 40))) range.push(m[0].replace(/\s*\($/, '')); continue; }
       if (m[3] === undefined) { peaksEnd = m.index + m[0].length; out.peaks.push({ value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0].trim() }); continue; }
       const whole = peakBracket(body, m.index + m[0].length, closes);
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: body.slice(m.index, whole.end), ...readParen(whole.details, nuc) };
@@ -444,8 +444,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // one between commas; not "; 310 (M+), 105, 77")
       const large = m[2] === undefined ? largeShift(a, !m[1].includes('.'), gap, body.slice(m.index + m[1].length, m.index + m[1].length + 24), out.peaks[0]?.value, out.peaks[out.peaks.length - 1]?.value) : 'shift';
       if (large === 'end') break;
-      if (large === 'skip') { if (run) runEnd = re.lastIndex; continue; }
-      if (a < -50 || a > MAX_CARBON) { if (whole) re.lastIndex = whole.end; if (run && !whole && (/^\s{0,3},\s{0,3}$/.test(gap) || (!out.peaks.length && !gap.trim()))) runEnd = re.lastIndex; continue; }
+      if (large === 'skip') { if (m[1].includes('.')) range.push(m[1]); if (run) runEnd = re.lastIndex; continue; }
+      if (a < -50 || a > MAX_CARBON) { if (m[1].includes('.')) range.push(m[1]); if (whole) re.lastIndex = whole.end; if (run && !whole && (/^\s{0,3},\s{0,3}$/.test(gap) || (!out.peaks.length && !gap.trim()))) runEnd = re.lastIndex; continue; }
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: whole ? body.slice(m.index, whole.end) : m[0], ...(whole ? readParen(whole.details, nuc) : {}) };
       if (whole) re.lastIndex = whole.end;
       else if (MULTIPLET_LETTER.test(body.slice(re.lastIndex, re.lastIndex + 5))) re.lastIndex++;
@@ -454,7 +454,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       runEnd = re.lastIndex;
     }
   }
-  const note = longNumberNote(long, out.peaks.flatMap((p) => [p.lo, p.hi]), leftOut);
+  const shifts = out.peaks.flatMap((p) => [p.lo, p.hi]);
+  const note = longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(body, shifts) });
   if (note) out.longNote = note;
   return out;
 }
