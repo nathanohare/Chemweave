@@ -61,14 +61,36 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
   return rank(b.a2) > start && !(start && doc.atoms.get(b.a2)?.hDot) ? b.a2 : b.a1;
 }
 
-/** Whether the atom of a label between two bonds that `b` is joined to has a third group in the label: the C of CHMe, not of CH2. */
+/**
+ * Whether the atom of a label between two bonds that `b` is joined to can be a stereocentre by the groups the text writes: the C of
+ * CHMe or CH(OH)CH2, not of CH2, CO or CMe2, nor the N of NMe. Two more groups on one atom, CMe(OH), have no sides in a label.
+ */
 function labelledCentre(doc: Doc, id: number, b: Bond): boolean {
   const a = doc.atoms.get(id)!, adj = (doc.adj.get(id) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
   if (!a.label || adj.length !== 2) return false;
   const link = labelBridge(doc, a), g = link?.graph ?? atomLabelGraph(a, adj.reduce((t, bid) => t + doc.bonds.get(bid)!.order, 0));
   if (!g || g.atoms.length < 2) return false;
-  const end = (bid: number) => (link && bid === link.second ? link.at : 0), at = end(b.id);
-  return hasImplicitH(g.atoms[at].z) && adj.filter((bid) => end(bid) === at).length + g.bonds.filter((x) => (x.a === at && g.atoms[x.b].z !== 1) || (x.b === at && g.atoms[x.a].z !== 1)).length >= 3;
+  const end = (bid: number) => (link && bid === link.second ? link.at ?? 0 : 0), at = end(b.id), atom = g.atoms[at];
+  const outside = adj.filter((bid) => end(bid) === at), inside = g.bonds.filter((x) => x.a === at || x.b === at).map((x) => ({ to: x.a === at ? x.b : x.a, order: x.order })).filter((x) => g.atoms[x.to].z !== 1 || !!g.atoms[x.to].iso);
+  if (outside.length + inside.length < 3 || (outside.length > 1 && inside.length > 1) || !hasImplicitH(atom.z)) return false;
+  if ((atom.z === 7 || atom.z === 8) && !atom.charge && !a.charge) return false;
+  if (!PYRAMIDAL.has(atom.z) && (inside.some((x) => x.order !== 1) || outside.some((bid) => doc.bonds.get(bid)!.order !== 1))) return false;
+  const said = inside.map((x) => groupText(g, at, x.to, x.order));
+  return new Set(said).size === said.length;
+}
+
+/** What a group of a label is made of, atom layer by atom layer from the atom it is on, to tell two apart: the methyls of CMe2 are alike. */
+function groupText(g: MiniGraph, from: number, to: number, order: number): string {
+  const seen = new Set([from, to]), out: string[] = [`${order}`];
+  let layer = [to];
+  for (let n = 0; n < 50 && layer.length; n++) {
+    out.push(layer.map((k) => `${g.atoms[k].z}.${g.atoms[k].iso ?? 0}.${g.atoms[k].charge}.${g.atoms[k].hCount ?? ''}`).sort().join());
+    const next = g.bonds.filter((b) => layer.includes(b.a) !== layer.includes(b.b)).map((b) => ({ to: layer.includes(b.a) ? b.b : b.a, order: b.order })).filter((x) => !seen.has(x.to));
+    out.push(next.map((x) => x.order).sort().join(''));
+    layer = [...new Set(next.map((x) => x.to))];
+    for (const k of layer) seen.add(k);
+  }
+  return out.join('|');
 }
 
 /** Which way a wedge, hash or bold bond goes at its stereocentre, and which atom that is; null for one that says neither up nor down. */
@@ -110,6 +132,30 @@ const endsAllene = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).so
   const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1;
   return b.order === 2 && (doc.adj.get(o) ?? []).some((x) => x !== bid && doc.bonds.get(x)!.order === 2);
 });
+
+/**
+ * possibleStereocentres with the atoms of labels between two bonds that hold a third group, CHMe or CHOH in a ring: asked of a copy
+ * with that group drawn beside the atom.
+ */
+export function stereocentresWithLabels(doc: Doc, atoms: Iterable<number>, axial = false): Set<number> {
+  const ids = [...atoms], labelled = ids.filter((id) => { const bid = doc.atoms.get(id)?.label ? doc.adj.get(id)?.[0] : undefined; return bid !== undefined && labelledCentre(doc, id, doc.bonds.get(bid)!); });
+  if (!labelled.length) return possibleStereocentres(doc, ids, axial);
+  const copy = new Doc(), at = new Map<number, number>(), back = new Map<number, number>();
+  copy.edit('Copy', () => {
+    for (const id of ids) {
+      const { id: _id, x, y, z, ...rest } = doc.atoms.get(id)!, own = labelled.includes(id);
+      const made = copy.addAtom(x, y, own ? atomLabelGraph(doc.atoms.get(id)!, 2)?.atoms[0].z ?? 6 : z, own ? { charge: rest.charge } : structuredClone(rest)).id;
+      at.set(id, made);
+      back.set(made, id);
+      if (own) copy.addBond(made, copy.addAtom(x + 1, y, 6, { label: rest.label }).id);
+    }
+    for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
+      const { id: _id, a1, a2, order, display, ...rest } = doc.bonds.get(bid)!;
+      if (a1 === id && at.has(a2)) copy.addBond(at.get(a1)!, at.get(a2)!, order, display, { ...rest, beginAttach: undefined, endAttach: undefined });
+    }
+  });
+  return new Set([...possibleStereocentres(copy, copy.atoms.keys(), axial)].flatMap((id) => back.get(id) ?? []));
+}
 
 /**
  * The atoms the chemistry engine can read a configuration for, from the structure's graph alone:
@@ -503,7 +549,7 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     let got = centres.get(id);
     if (!got) {
       const f = doc.fragmentOf(id);
-      got = possibleStereocentres(doc, f, true);
+      got = stereocentresWithLabels(doc, f, true);
       for (const x of f) centres.set(x, got);
     }
     return got.has(id);

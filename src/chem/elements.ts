@@ -381,7 +381,7 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
 function phosphineBracketed(label: string): string {
   for (const m of label.matchAll(/[A-Z][a-z]?(?![a-z])/g)) {
     if (GROUP_LIKE.has(m[0]) || !isMetal(elementNumber(m[0]) ?? 0)) continue;
-    const from = m.index + m[0].length, name = /^P(?:(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu)|Pr|Bu)[23]?){1,3}(?=(?:Cl|Br|I|F|Me|O(?:Ac|Tf|Ts|Ms|Bz|Piv)|NTf2|BF4|[PS]F6|SbF6)\d?(?:$|[A-Z(])|\((?!P))/.exec(label.slice(from, from + 24))?.[0];
+    const from = m.index + m[0].length, name = /^P(?:(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu)|Pr|Bu)[23]?){1,3}(?=(?:Cl|Br|I|F|Me|O(?:Ac|Tf|Ts|Ms|Bz|Piv|H|Me)|OCOCF3|NTf2|CN|BF4|[PS]F6|SbF6)\d?(?:$|[A-Z(])|\((?!P))/.exec(label.slice(from, from + 24))?.[0];
     if (!name) continue;
     // (the longest that is a whole phosphine: the Me of PdPPh3Me is the metal's, that of PdPPh2MeCl2 the phosphine's)
     for (let end = name.length; end > 3; end--) if (isPhosphine(name.slice(0, end))) return `${label.slice(0, from)}(${name.slice(0, end)})${label.slice(from + end)}`;
@@ -433,8 +433,8 @@ function spellMetal(label: string): string {
   if (moved) return metalFormula(moved);
   const first = /^([A-Z][a-z]?)/.exec(t)?.[1];
   if (!first || !isMetal(elementNumber(first) ?? 0)) {
-    // (halides, then the metal and its ligands in brackets, Cl2Pd(PPh3)2: PdCl2(PPh3)2)
-    const halides = /^((?:(?:Cl|Br|F|I)[2-6]?(?![a-z]))+)([A-Z][a-z]?)(?=\()/.exec(t);
+    // (halides, then the metal and its ligands in brackets, Cl2Pd(PPh3)2: PdCl2(PPh3)2; not a chain's, BrMg(CH2)3)
+    const halides = /^((?:(?:Cl|Br|F|I)[2-6]?(?![a-z]))+)([A-Z][a-z]?)(?=\((?!C(?:[HF]2?|D2)\)))/.exec(t);
     if (halides && !GROUP_LIKE.has(halides[2]) && !ALKALI_METAL.test(halides[2]) && isMetal(elementNumber(halides[2]) ?? 0)) return metalFormula(halides[2] + halides[1] + t.slice(halides[0].length));
     // (a halide or group before the metal, ClPd(Me3P)2 or ClPd(OC)2: the ligands after it as they are read there)
     const metal = [...t.matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((m) => !GROUP_LIKE.has(m[0]) && isMetal(elementNumber(m[0]) ?? 0) && !/^(?:Pt-?Bu|N(?:iPr|iBu))/.test(t.slice(m.index)));

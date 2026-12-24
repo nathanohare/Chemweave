@@ -7,6 +7,8 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { expandBetween } from '../src/chem/expand-bridge';
 import { labelTip } from '../src/chem/label-tip';
 import { toMolfile } from '../src/chem/molfile';
+import { mirrorRule, stereoAnchor } from '../src/chem/stereo';
+import { chiralShown } from '../src/chem/shown-configuration';
 import { atomWarnings } from '../src/chem/warnings';
 import { countElectrons } from '../src/chem/electrons';
 import { Doc, type BondDisplay } from '../src/model';
@@ -48,6 +50,30 @@ describe('a diazo group written in a label', () => {
     expect(saved(drawn('CH2N2H3', 1))).toBe(canonical('CCNN'));
     expect(saved(drawn('NHNH2', 1))).toBe(canonical('CNN'));
   });
+  // Azodicarboxylates by name in PubChem: diethyl, diisopropyl and di-tert-butyl azodicarboxylate
+  it.each([['EtO2CN2CO2Et', 'CCOC(=O)N=NC(=O)OCC'], ['iPrO2CN2CO2iPr', 'CC(C)OC(=O)N=NC(=O)OC(C)C'], ['BocN2Boc', 'CC(C)(C)OC(=O)N=NC(=O)OC(C)(C)C']])('%s is an azo compound, not a diazo one', (label, smiles) => {
+    if (label !== 'BocN2Boc') expect(saved(drawn(label))).toBe(canonical(smiles));
+    expect(saved(drawn(label))).not.toContain('=[N+]=[N-]');
+  });
+  it('a carbonyl after an N2 on a bond is an azo group, and each N2 of two is read', () => {
+    // no source needed: each written out from its label, the first with a methyl on its N
+    expect(saved(drawn('N2CONH2', 1))).toBe(canonical('CN=NC(N)=O'));
+    expect(saved(drawn('N2CHCOCHN2'))).toBe(canonical('[N-]=[N+]=CC(=O)C=[N+]=[N-]'));
+    expect(warned(drawn('GeCl2(dioxane)', 1))).toContain('bonds');
+  });
+});
+
+describe('a nitrile, azide or nitro group written first, joined by what is written last', () => {
+  // no source needed: each written out from its label, with a methyl on the atom it ends in
+  it.each([['NO2CH2CO2', 'COC(=O)C[N+](=O)[O-]'], ['NCCH2CO2', 'COC(=O)CC#N'], ['NCCH=CH', 'CC=CC#N'], ['N3CH=CH', 'CC=CN=[N+]=[N-]']])('%s on a bond', (label, smiles) => {
+    expect(saved(drawn(label, 1))).toBe(canonical(smiles));
+    expect(warned(drawn(label, 1))).toBe('');
+  });
+  it('NCAr, N3Ar and SCNAr are joined by their aryl group', () => {
+    expect(saved(drawn('NCAr', 1))).toBe(canonical('C*C#N'));
+    expect(saved(drawn('N3Ar', 1))).toBe(canonical('C*N=[N+]=[N-]'));
+    expect(saved(drawn('SCNAr', 1))).toBe(canonical('C*N=C=S'));
+  });
 });
 
 describe('ligands and complexes written in other ways', () => {
@@ -70,6 +96,10 @@ describe('ligands and complexes written in other ways', () => {
     expect(count('Cl2Pt(SMe2)2')).toEqual([2, 16]);
     expect(count('ClIr(CO)(PPh3)2')).toEqual([1, 16]);
     expect(count('ClAu(PPh3)')).toEqual([1, 14]);
+  });
+  it('leaves a chain in brackets after the metal a chain', () => {
+    // no source needed: a propane-1,3-diyl on the methyl drawn beside it, with MgBr at its end
+    expect(saved(drawn('BrMg(CH2)3', 1))).toBe(canonical('CCC[CH2][Mg]Br'));
   });
   it('gives a metal with only neutral ligands no hydrogens', () => {
     for (const label of ['(PPh3)2Pb', '(CO)4In', 'Al(THF)']) expect(saved(drawn(label)), label).not.toMatch(/\[\w+H\d?\]/);
@@ -108,5 +138,36 @@ describe('a plain bold or hashed bond drawn towards a label between two bonds', 
       if (before.includes('@')) centers++;
     });
     expect(centers > 0).toBe(!/^(?:CH2CH2|CONH)$/.test(label));
+  });
+  it('leaves the bond to the atom beside a label that can hold no R or S', () => {
+    for (const label of ['CO', 'C(O)', 'CONH', 'CMe2', 'NMe', 'SO2', 'SiMe2', 'CH2', 'CMe(OH)']) for (const display of ['bold', 'hash'] as const) {
+      const doc = new Doc();
+      const [l, c] = doc.edit('Draw', () => {
+        const l = doc.addAtom(0, 0, 6, { label }).id, c = doc.addAtom(-17, 10, 6).id, r = doc.addAtom(17, 10, 6).id;
+        doc.addBond(c, doc.addAtom(-34, 0, 8).id); doc.addBond(c, doc.addAtom(-17, 30, 9).id); doc.addBond(r, doc.addAtom(34, 0, 7).id);
+        doc.addBond(l, c, 1, display); doc.addBond(l, r);
+        return [l, c];
+      });
+      expect(stereoAnchor(doc, doc.bondBetween(l, c)!), label).toBe(c);
+      expect(saved({ doc }), label).toMatch(/@/);
+    }
+  });
+  it('turns over with the mirror image in a ring, as on its group drawn out', () => {
+    const ring = (label?: string, z?: number): Doc => {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const ids = [0, 1, 2, 3, 4, 5].map((k) => doc.addAtom(20 * Math.cos(k * Math.PI / 3), 20 * Math.sin(k * Math.PI / 3), k === 3 ? 8 : 6, k === 0 && label ? { label } : {}).id);
+        ids.forEach((id, k) => { if (k) doc.addBond(ids[k - 1], id); });
+        doc.addBond(ids[5], ids[0], 1, 'bold');
+        doc.addBond(ids[4], doc.addAtom(-20, -36, 9).id);
+        if (z) doc.addBond(ids[0], doc.addAtom(40, 0, z).id);
+      });
+      return doc;
+    };
+    for (const [label, z] of [['CHMe', 6], ['CHOH', 8]] as const) for (const doc of [ring(label), ring(undefined, z)]) {
+      const bold = [...doc.bonds.values()].find((b) => b.display === 'bold')!;
+      expect(mirrorRule(doc)(bold), label).toBe('hash');
+      expect(chiralShown(doc), label).toBe(true);
+    }
   });
 });

@@ -79,7 +79,8 @@ describe('Check NMR Data: a count of carbons written with no bracket', () => {
     expect(checkPeaks(carbon('60, 21, 14, 171C')).map((p) => [p.value, p.n])).toEqual([[60, undefined], [21, undefined], [14, undefined], [171, undefined]]);
   });
   it('still reads a count in brackets, and a whole-number shift', () => {
-    expect(checkPeaks(carbon('129.07 (2C), 21')).map((p) => [p.value, p.n])).toEqual([[129.07, 2]]);
+    // (the 21 after the bracket is a shift too, as the SI Project reads it)
+    expect(checkPeaks(carbon('129.07 (2C), 21')).map((p) => [p.value, p.n])).toEqual([[129.07, 2], [21, undefined]]);
     expect(shifts(carbon('171, 60, 21, 14'))).toEqual([171, 60, 21, 14]);
   });
 });
