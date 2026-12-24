@@ -149,6 +149,20 @@ describe('a comment is in its field or resolved, and has its answers, whatever i
     expect([await comments(b), t.a.live.session.state.conflicts.filter((c) => c.state === 'open').length]).toEqual(name.startsWith('deleted while') ? [[open, {}], 1] : [[open, threads], 0]);
   });
 });
+describe('a comment rejected while its text is changed', () => {
+  for (const choice of ['accept', 'reject'] as const) for (const isOver of [true, false]) it(`a new comment ${isOver ? 'over a resolved one' : 'with a reply'}, whose text is changed while it is rejected, stays, and the rest waits (${choice})`, async () => {
+    const t = await two(), { a, b } = t, flag = (text: string): Promise<void> => b.project.setFlag(b.project.compound(C), 'yield', true, text);
+    if (isOver) { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await sync(t); }
+    await flag('NEW'); if (!isOver) await b.project.replyToFlag(at, 'r');
+    await b.live.save(); const id = last(b); await sync(t);
+    await b.project.editFlagNote(at, null, 'NEW2'); await a.live.review([{ undo: id }]); await sync(t);
+    const there = isOver ? { note: ['OLD', 'OLD-A'] } : { main: [null, 'r'] }, open = (): ConflictCard[] => reviewer(b).open(seenAll(b.live.session.state)).filter((c): c is ConflictCard => c.type === 'conflict');
+    expect([(await comments(a))[0], await comments(b), open().length]).toEqual(['NEW2', ['NEW2', there], 1]);
+    await b.live.review([{ decide: open()[0].id, choice }]); await sync(t);
+    for (const p of [a, b]) expect([await comments(p), (await p.live.save()).problems]).toEqual([['NEW2', choice === 'reject' ? there : {}], []]);
+    expect(open()).toEqual([]);
+  });
+});
 
 describe('three people', () => {
   const three = async () => {

@@ -632,3 +632,17 @@ describe('a compound brought back or moved by the one whose deletion or order wa
     expect(kinds(s)).toEqual([]);
   });
 });
+
+it('taking back one\u2019s own change in something that is in the Trash already doesn\u2019t keep two copies apart', () => {
+  for (const what of ['row', 'yield'] as const) {
+    const [a, b, s] = ['a', 'b', 's'].map((w) => new Person(w, fixture()));
+    if (what === 'row') b.json(b.path(S, 'section.json'), (o) => { o.id_table[3] = '9z'; }); else b.compound(C, (o) => { o.values.yield = { percent: '9.9' }; });
+    b.save(); const own = b.h.state.entries[0];
+    trash(S)(b); b.save(); trash(S)(a); a.save();
+    b.get(a); s.get(a);
+    const u = undoing(b.h.state, 'b', own);
+    addEntry(b.h.state, b.me, u); b.show();
+    expect(() => s.get(b)).not.toThrow();
+    sameItems(s.h.state.items, b.h.state.items);
+  }
+});

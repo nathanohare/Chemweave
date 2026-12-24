@@ -68,14 +68,14 @@ export function waitIn(to: Waits, c: Conflict, texts: readonly string[]): void {
 export const isHeld = (waits: Waits, key: string, text: string): boolean => !!waits.get(about(key))?.has(text);
 
 /** The versions of a register that someone went back on. */
-function takenBack(all: readonly Ver[]): Set<Ver> {
+function takenBack(all: readonly Ver[], s?: State): Set<Ver> {
   const out = new Set<Ver>();
-  for (let i = all.length - 1; i >= 0; i--) if (!out.has(all[i]) && all[i].undo) out.add(all[i].undo!);
+  for (let i = all.length - 1; i >= 0; i--) if (!out.has(all[i]) && all[i].undo && !s?.isVoid(all[i])) out.add(all[i].undo!);
   return out;
 }
 /** The versions that count and that nobody replaced, read from the entries. */
 function standing(s: State, key: string): Ver[] {
-  const all = s.versions(key), out = takenBack(all), over = new Set<Ver>();
+  const all = s.versions(key), out = takenBack(all, s), over = new Set<Ver>();
   for (let i = all.length - 1; i >= 0; i--) {
     const v = all[i];
     if (out.has(v)) continue;
@@ -150,7 +150,7 @@ export function lostIn(s: State, who: string | null = null): string[] {
   // (the copy in the Trash of what is not deleted yet: the thing itself is there)
   const copies = new Set(s.groups.flatMap((g) => (g.contested ? g.with : [])));
   /** Whether someone who had seen `e` deleted, or put something else in place of, one of these. `mine`: for them (a deletion that waits is one only for who made it, and a row's or column's also for what they typed in it themselves; a row's that came first is one for all, and what others typed in it waits). */
-  const wasSeen = (e: Entry | null, key: string, gone: (v: Ver) => boolean, mine: boolean): boolean => s.versions(key).some((v, _, l) => !!v.entry && !v.undo && gone(v) && !takenBack(l).has(v) && (!v.group?.contested || (mine && v.entry.who === who) || v.group.wins || (v.group.kind === 'row' && v.entry.who === e?.who)) && (!e || v.entry === e || since(v.entry, e) || (!!v.group?.wins && v.group.letGo.has(e.who))));
+  const wasSeen = (e: Entry | null, key: string, gone: (v: Ver) => boolean, mine: boolean): boolean => s.versions(key).some((v, _, l) => !!v.entry && !v.undo && gone(v) && !takenBack(l, s).has(v) && (!v.group?.contested || (mine && v.entry.who === who) || v.group.wins || (v.group.kind === 'row' && v.entry.who === e?.who)) && (!e || v.entry === e || since(v.entry, e) || (!!v.group?.wins && v.group.letGo.has(e.who))));
   // (one picked in a decision says what the one it was picked from said: who had seen that one had seen it)
   const isDeleted = (v: Ver, mine: boolean): boolean => {
     const { reg } = v, e = v.origin.entry, none = (x: Ver): boolean => x.value === null;
@@ -179,6 +179,17 @@ export function lostIn(s: State, who: string | null = null): string[] {
     }
     return false;
   };
+  /** Whether what someone changed was in the Trash for them already: that is where they left it. */
+  const wasInTrash = (e: Entry, owner: string): boolean => {
+    const seen = new Set<string>(), left = [owner];
+    for (let id = left.pop(); id !== undefined; id = left.pop()) {
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const l = s.versions(`${id}@in`), back = takenBack(l);
+      for (const x of l) if (x.value) { if (x.entry && !back.has(x) && inTrash(placeOf(x.value)) && hasSeen(e, x.entry) && at.get(x.entry)! < at.get(e)!) return true; left.push(placeOf(x.value).up); }
+    }
+    return false;
+  };
   for (const key of s.regs()) {
     const l = s.versions(key), { reg } = l[0];
     // (a Trash entry's own note is there as long as something is in it)
@@ -195,7 +206,7 @@ export function lostIn(s: State, who: string | null = null): string[] {
       const there = (x: Said, w = v): boolean => x.items.get(file)?.value === w.value || waiting.has(w) || ((reg.type !== 'value' || reg.file === REFS || x.items.has(reg.item)) && places.some((p) => says(w).every((t) => isIn(t, x.in(p), key))));
       // (what they picked in something they deleted is someone else's: that everyone has it is enough)
       // (in the Trash it is there, but someone who had it must have put it there)
-      const here = there(all) && !(v.entry && reg.owner && all.isTrashed(reg.owner)), mine = !own || v.entry?.who !== who || v.origin.entry?.who !== who || there(own) || (here && says(v).every((t) => isHeld(beside, key, t) || places.some((p) => isIn(t, own.in(p), key)))) || left.some((x) => x !== v && x.value !== null && x.entry?.who === who && there(own, x));
+      const here = there(all) && !(v.entry && reg.owner && all.isTrashed(reg.owner) && !wasInTrash(v.entry, reg.owner)), mine = !own || v.entry?.who !== who || v.origin.entry?.who !== who || there(own) || (here && says(v).every((t) => isHeld(beside, key, t) || places.some((p) => isIn(t, own.in(p), key)))) || left.some((x) => x !== v && x.value !== null && x.entry?.who === who && there(own, x));
       // (of several versions replaced at once, one was before whoever did it: that one may be gone)
       if (unseen.has(v)) { if (here || isDeleted(v, false)) unseen.delete(v); continue; }
       if ((!here && !isDeleted(v, false)) || (!mine && !isDeleted(v, true))) lost.push(`${key} ${v.entry?.id ?? ''}`.trimEnd());

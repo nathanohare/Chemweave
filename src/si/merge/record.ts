@@ -4,12 +4,11 @@
 import { pushAll } from '../../io/min-max';
 import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
 import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, newState, NO_ID, replyIds, seqOf, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
-import { compoundAnchor, parseAnchor } from '../flag-threads';
 import { isByPlace } from '../ids';
 import { parsePyJson } from '../pyjson';
 import { SNAPSHOTS_DIR } from '../snapshot';
 import { markOf } from '../table-ids';
-import { BLANK, flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, isObj, LISTS, listsIn, oneText, placeOf, regOf, THREADS, TREE, WHOLE, type Reg } from './registers';
+import { BLANK, flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, isObj, LISTS, listsIn, mainThread, oneText, placeOf, regOf, THREADS, TREE, WHOLE, type Reg } from './registers';
 import { columnsOf, isEmptyCell, knownBy, placeAfter, rowsOf } from './tables';
 import { alikeText, movedIn, splitText, stretches, type Alike } from './values';
 
@@ -632,8 +631,6 @@ function saidIn(value: string | null, isResolved: boolean): string | null {
   const x = isResolved ? (parsePyJson(value) as Record<string, unknown> | null)?.flag : jsonValue(value).v;
   return x ? JSON.stringify(isObj(x) ? [x.comment, x.by, x.at] : x) : null;
 }
-/** The thread of the field that a comment of its own is on (null: it is that one, or on no field). */
-function mainThread(thread: string): string | null { const at = parseAnchor(pathOf(thread)[1]); return at?.kind === 'note' ? THREADS + enc(compoundAnchor(at.id, at.field)) : null; }
 
 /**
  * A comment is in its field or in its thread (resolved), never in both, and what was answered to
