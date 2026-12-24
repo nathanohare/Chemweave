@@ -149,21 +149,6 @@ describe('a comment is in its field or resolved, and has its answers, whatever i
     expect([await comments(b), t.a.live.session.state.conflicts.filter((c) => c.state === 'open').length]).toEqual(name.startsWith('deleted while') ? [[open, {}], 1] : [[open, threads], 0]);
   });
 });
-describe('a comment rejected while its text is changed', () => {
-  for (const choice of ['accept', 'reject'] as const) for (const isOver of [true, false]) it(`a new comment ${isOver ? 'over a resolved one' : 'with a reply'}, whose text is changed while it is rejected, stays, and the rest waits (${choice})`, async () => {
-    const t = await two(), { a, b } = t, flag = (text: string): Promise<void> => b.project.setFlag(b.project.compound(C), 'yield', true, text);
-    if (isOver) { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await sync(t); }
-    await flag('NEW'); if (!isOver) await b.project.replyToFlag(at, 'r');
-    await b.live.save(); const id = last(b); await sync(t);
-    await b.project.editFlagNote(at, null, 'NEW2'); await a.live.review([{ undo: id }]); await sync(t);
-    const there = isOver ? { note: ['OLD', 'OLD-A'] } : { main: [null, 'r'] }, open = (): ConflictCard[] => reviewer(b).open(seenAll(b.live.session.state)).filter((c): c is ConflictCard => c.type === 'conflict');
-    expect([(await comments(a))[0], await comments(b), open().length]).toEqual(['NEW2', ['NEW2', there], 1]);
-    await b.live.review([{ decide: open()[0].id, choice }]); await sync(t);
-    for (const p of [a, b]) expect([await comments(p), (await p.live.save()).problems]).toEqual([['NEW2', choice === 'reject' ? there : {}], []]);
-    expect(open()).toEqual([]);
-  });
-});
-
 describe('three people', () => {
   const three = async () => {
     const cloud = new Cloud(), pcs = ['LAPTOP', 'DESKTOP-2', 'OFFICE'].map((n) => new Computer(cloud, n)); pcs[0].put('P.chemsi', fixture()); settle(cloud);
@@ -225,5 +210,17 @@ describe('three people', () => {
     const ends = await Promise.all(all.map(async (p) => [...((await p.folder.exists(at(p))) ? (await p.folder.readBytes(at(p)))! : [])].join()));
     expect(new Set(ends).size).toBe(1); expect(all.flatMap((_, i) => (by[i] === 'b' ? [bin(i).join()] : []))).toContain(ends[0]);
     for (const p of all) expect((await p.live.save()).problems).toEqual([]);
+  });
+  for (const isNote of [true, false]) it(`rejecting the first comment of a project takes nobody else's with it: ${isNote ? 'a note on a section' : 'a flag with an answer'}`, async () => {
+    const { all, sync } = await three(), [a, b, c] = all; await a.set(C, '11'); await sync();
+    if (isNote) await b.project.addFlagNote({ section: S }, 'Buy more', true); else { await b.project.setFlag(b.project.compound(C), 'yield', true, 'Weigh'); await b.project.replyToFlag(at, 'Did it'); }
+    await b.live.save(); const { id } = b.live.session.state.entries.at(-1)!; await sync();
+    // (a third person wrote about something else meanwhile)
+    await c.project.setFlag(c.project.compound(C2), 'yield', true, 'Odd'); await c.project.replyToFlag(compoundAnchor(C2, 'yield'), 'Again'); await c.live.save();
+    expect(await a.live.review([{ undo: id }])).toMatchObject({ isIn: true, stuck: [] }); await sync();
+    for (const p of all) {
+      const text = `${await p.folder.readText('chemweave-flags.json')}`;
+      expect([['Again', 'Buy more', 'Did it'].filter((x) => text.includes(x)), p.live.session.state.conflicts.filter((x) => x.state === 'open').length, (await p.live.save()).problems]).toEqual([['Again'], 0, []]);
+    }
   });
 });

@@ -104,8 +104,6 @@ export function flagOf(thread: string): string {
   return at?.kind === 'compound' ? `${at.id}:compound.json#/flags/${enc(at.field)}` : `:chemweave-flags.json#/notes/${enc(a)}`;
 }
 
-/** The thread of the field that a comment of its own is on (null: it is that one, or on no field). */
-export function mainThread(thread: string): string | null { const at = parseAnchor(pathOf(thread)[1]); return at?.kind === 'note' ? THREADS + enc(compoundAnchor(at.id, at.field)) : null; }
 /** The thread a comment has once someone answers it (null: not a comment). */
 export function threadOn(flag: string): string | null {
   const field = /^([^:]+):compound\.json#\/flags\/([^/@]+)$/.exec(flag), own = /^:chemweave-flags\.json#\/notes\/([^/@]+)$/.exec(flag);

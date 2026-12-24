@@ -23,7 +23,7 @@ import { normaliseDoi } from '../../document/references';
 import { copyFloats, dumpPyJson, parsePyJson } from '../pyjson';
 import { atKey, dec, define, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, rowsText, type Items, type Kind } from './items';
 import { Tree, type Side } from './order';
-import { BLANK, commentedOn, flagOf, threadOn, HOLDERS, hashText, inTrash, isByRow, isObj, kindAt, listFrom, listKey, listsIn, mainThread, LISTS, NONE, oneText, placeOf, regOf, THREADS, TREE, type Reg } from './registers';
+import { BLANK, commentedOn, flagOf, threadOn, HOLDERS, hashText, inTrash, isByRow, isObj, kindAt, listFrom, listKey, listsIn, LISTS, NONE, oneText, placeOf, regOf, TREE, type Reg } from './registers';
 import { splitText } from './values';
 import { isOtherHeading, namesIn, saySame, saySameAll } from './tables';
 import { IDS_KEY, idsIn, isByPlace, type FiledIds, type TableIds } from '../ids';
@@ -429,17 +429,10 @@ export class State {
   /** Going back on resolving a thread does nothing when the field was flagged again meanwhile, or its being empty was agreed to: its comment has no place to go back to. */
   isVoid(v: Ver): boolean {
     const { undo } = v;
-    // (nor does going back on a new comment, with what it moved out of the field's thread, when its text was changed meanwhile: it stays)
-    if (undo && undo.reg.item.startsWith(THREADS) && this.#changedMeanwhile(v.entry!, flagOf(mainThread(undo.reg.item) ?? undo.reg.item))) return true;
     if (undo?.reg.type !== 'resolved' || undo.value === null || !flagIn(undo.value)) return false;
     const at = flagOf(undo.reg.item), was = this.version(at, idOf(undo));
     // (that it was flagged again counts no more once it was taken back)
     return !!was && this.versions(at).some((x) => !!x.entry && !x.undo && replaces(x, was) && !hasSeen(x.entry, v.entry!) && !this.versions(at).some((y) => y.undo === x && y.entry && hasSeen(v.entry!, y.entry)));
-  }
-  /** The new text someone gave a comment whose writing `e` took back, neither of them having seen the other. */
-  #changedMeanwhile(e: Entry, flag: string): Ver | undefined {
-    const was = this.version(flag, e.id)?.undo, l = this.versions(flag);
-    return was && was.value !== null && !was.undo ? l.find((x) => !!x.entry && !x.undo && x.value !== null && replaces(x, was) && apart(x.entry, e) && !l.some((y) => y.undo === x)) : undefined;
   }
   /** The versions of a register that waited for a decision when someone deleted what it is in, and that they did not have before them: nobody decided about those. */
   #waitingFor(e: Entry, key: string): Ver[] {
@@ -494,11 +487,6 @@ export class State {
       } else {
         look(v.key, (x) => x.value !== null);
         // (a thread that goes as its comment is put back in the field, which was flagged again)
-        // (what goes as a new comment is taken back, whose text was changed meanwhile: that comment stays)
-        if (reg.item.startsWith(THREADS) || (reg.type === 'file' && reg.file === ':chemweave-flags.json')) for (const c of g.entry.changes) {
-          const on = c.undo === undefined ? null : threadOn(c.key), x = on && (reg.type === 'file' || on === (mainThread(reg.item) ?? reg.item)) ? this.#changedMeanwhile(g.entry, c.key) : undefined;
-          if (x) out.add(x);
-        }
         if (reg.item.startsWith(':chemweave-flags.json#/threads/')) {
           const at = flagOf(reg.item);
           if (g.entry.changes.some((c) => c.key === at && c.undo !== undefined)) look(at, (x) => x.value !== null);

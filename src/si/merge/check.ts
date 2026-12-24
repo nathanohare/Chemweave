@@ -68,14 +68,14 @@ export function waitIn(to: Waits, c: Conflict, texts: readonly string[]): void {
 export const isHeld = (waits: Waits, key: string, text: string): boolean => !!waits.get(about(key))?.has(text);
 
 /** The versions of a register that someone went back on. */
-function takenBack(all: readonly Ver[], s?: State): Set<Ver> {
+function takenBack(all: readonly Ver[]): Set<Ver> {
   const out = new Set<Ver>();
-  for (let i = all.length - 1; i >= 0; i--) if (!out.has(all[i]) && all[i].undo && !s?.isVoid(all[i])) out.add(all[i].undo!);
+  for (let i = all.length - 1; i >= 0; i--) if (!out.has(all[i]) && all[i].undo) out.add(all[i].undo!);
   return out;
 }
 /** The versions that count and that nobody replaced, read from the entries. */
 function standing(s: State, key: string): Ver[] {
-  const all = s.versions(key), out = takenBack(all, s), over = new Set<Ver>();
+  const all = s.versions(key), out = takenBack(all), over = new Set<Ver>();
   for (let i = all.length - 1; i >= 0; i--) {
     const v = all[i];
     if (out.has(v)) continue;
@@ -150,7 +150,7 @@ export function lostIn(s: State, who: string | null = null): string[] {
   // (the copy in the Trash of what is not deleted yet: the thing itself is there)
   const copies = new Set(s.groups.flatMap((g) => (g.contested ? g.with : [])));
   /** Whether someone who had seen `e` deleted, or put something else in place of, one of these. `mine`: for them (a deletion that waits is one only for who made it, and a row's or column's also for what they typed in it themselves; a row's that came first is one for all, and what others typed in it waits). */
-  const wasSeen = (e: Entry | null, key: string, gone: (v: Ver) => boolean, mine: boolean): boolean => s.versions(key).some((v, _, l) => !!v.entry && !v.undo && gone(v) && !takenBack(l, s).has(v) && (!v.group?.contested || (mine && v.entry.who === who) || v.group.wins || (v.group.kind === 'row' && v.entry.who === e?.who)) && (!e || v.entry === e || since(v.entry, e) || (!!v.group?.wins && v.group.letGo.has(e.who))));
+  const wasSeen = (e: Entry | null, key: string, gone: (v: Ver) => boolean, mine: boolean): boolean => s.versions(key).some((v, _, l) => !!v.entry && !v.undo && gone(v) && !takenBack(l).has(v) && (!v.group?.contested || (mine && v.entry.who === who) || v.group.wins || (v.group.kind === 'row' && v.entry.who === e?.who)) && (!e || v.entry === e || since(v.entry, e) || (!!v.group?.wins && v.group.letGo.has(e.who))));
   // (one picked in a decision says what the one it was picked from said: who had seen that one had seen it)
   const isDeleted = (v: Ver, mine: boolean): boolean => {
     const { reg } = v, e = v.origin.entry, none = (x: Ver): boolean => x.value === null;
@@ -182,6 +182,7 @@ export function lostIn(s: State, who: string | null = null): string[] {
   /** Whether what someone changed was in the Trash for them already: that is where they left it. */
   const wasInTrash = (e: Entry, owner: string): boolean => {
     const seen = new Set<string>(), left = [owner];
+    // bounded: each folder is looked at once (seen)
     for (let id = left.pop(); id !== undefined; id = left.pop()) {
       if (!id || seen.has(id)) continue;
       seen.add(id);

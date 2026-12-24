@@ -4,11 +4,12 @@
 import { pushAll } from '../../io/min-max';
 import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
 import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, newState, NO_ID, replyIds, seqOf, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
+import { compoundAnchor, parseAnchor } from '../flag-threads';
 import { isByPlace } from '../ids';
 import { parsePyJson } from '../pyjson';
 import { SNAPSHOTS_DIR } from '../snapshot';
 import { markOf } from '../table-ids';
-import { BLANK, flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, isObj, LISTS, listsIn, mainThread, oneText, placeOf, regOf, THREADS, TREE, WHOLE, type Reg } from './registers';
+import { BLANK, flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, isObj, LISTS, listsIn, oneText, placeOf, regOf, THREADS, TREE, WHOLE, type Reg } from './registers';
 import { columnsOf, isEmptyCell, knownBy, placeAfter, rowsOf } from './tables';
 import { alikeText, movedIn, splitText, stretches, type Alike } from './values';
 
@@ -35,6 +36,8 @@ export function holdersOf(view: View, key: string): Set<string> {
 }
 /** The versions nobody replaced, also the ones that count for nothing now. */
 const FLAGS_FILE = ':chemweave-flags.json';
+/** The project's comments file and what every one of them has. */
+const COMMENTS: ReadonlySet<string> = new Set(['@file', '#', '#/version', '#/threads', '#/notes'].map((x) => FLAGS_FILE + x));
 function loose(s: State, key: string): Ver[] {
   const out: Ver[] = [], all = s.versions(key), gone = new Set<Ver>();
   for (let i = all.length - 1; i >= 0; i--) {
@@ -539,7 +542,8 @@ function isMadeOf(s: State, key: string, v: Ver): boolean {
  */
 export function undoing(s: State, who: string, e: Entry, which: readonly Change[] = e.changes): Draft & { stuck: string[] } {
   const view = s.view(who), w = new Writer(s, view), stuck = new Set<string>();
-  const all = which.flatMap((c) => { const v = s.version(c.key, e.id); return v ? [v] : []; });
+  // (the project's comments file stays, empty, with the save that first made it taken back: others may have written in it since, and nobody would know that their comments go with it)
+  const all = which.flatMap((c) => { const v = s.version(c.key, e.id); return v && !(COMMENTS.has(c.key) && v.value !== null && !v.undo && !v.over.some((x) => x.value !== null)) ? [v] : []; });
   const holders = all.filter((v) => !v.undo && (v.reg.type === 'in' || v.reg.type === 'file'));
   // (a folder that is put back once more is written over the first time, which was taken back: what was there before is what that was written over)
   const before = (v: Ver): Ver | undefined => { let o: Ver | undefined = v.over[0]; if (v.reg.type === 'in') while (o && view.isTakenBack(o)) o = o.over[0]; return o; };
@@ -633,6 +637,8 @@ function saidIn(value: string | null, isResolved: boolean): string | null {
   const x = isResolved ? (parsePyJson(value) as Record<string, unknown> | null)?.flag : jsonValue(value).v;
   return x ? JSON.stringify(isObj(x) ? [x.comment, x.by, x.at] : x) : null;
 }
+/** The thread of the field that a comment of its own is on (null: it is that one, or on no field). */
+function mainThread(thread: string): string | null { const at = parseAnchor(pathOf(thread)[1]); return at?.kind === 'note' ? THREADS + enc(compoundAnchor(at.id, at.field)) : null; }
 
 /**
  * A comment is in its field or in its thread (resolved), never in both, and what was answered to
