@@ -70,6 +70,10 @@ export interface Entry {
   decisions?: Decision[];
   /** The project was put back to what it was after this entry ('' for the start). */
   restored?: string;
+  /** The entry (its ID) that it takes back, or some of it. */
+  undid?: string;
+  /** What its author says about it, or about someone else's change (`about`: the registers it is of). */
+  note?: { text: string; about: string[] };
 }
 
 export interface Conflict {
@@ -959,7 +963,7 @@ export const newState = (items: Items): State => new State(items);
 export const viewOf = (s: State, who: string): Items => s.view(who).items;
 
 /** A version as text, to show: a file's or holder's contents, a folder's whole path. */
-function shownText(s: State, v: Ver | undefined): string | null {
+export function shownText(s: State, v: Ver | undefined): string | null {
   const t = v?.value ?? null;
   if (!v || t === null) return null;
   const view = s.view(v.entry?.who ?? null), r = v.reg;

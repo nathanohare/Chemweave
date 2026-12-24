@@ -1,0 +1,134 @@
+// What the Review tab says of others' changes in a shared SI project (src/si/share/review.ts).
+import { describe, expect, it } from 'vitest';
+import type { Json } from '../src/si/project';
+import { markSeen, readSeen, Reviewer, seenAll, type Said, type Seen, type UpdateCard } from '../src/si/share/review';
+import { C, C2, enc, GP, S } from './si-merge-helpers';
+import { settle } from './si-share-cloud';
+import { type Program, two } from './si-share-program';
+
+const T = 's-c1aa3466', IDS: Record<string, string> = { [C]: '2c', [C2]: '2d' };
+const nothing = (): Seen => ({ base: {}, cards: {} });
+const reviewer = (p: Program): Reviewer => new Reviewer(p.live.session.state, p.live.session.who, { compound: (id) => IDS[id] ?? null, isMine: (e) => e.who === p.live.session.who });
+const words = (s: Said | null): string => s?.text ?? '-';
+/** Each card in a line. */
+const list = (p: Program, seen = nothing()): string[] => reviewer(p).open(seen).map((c) => `${c.name} ▸ ${c.what} (${c.by}): ${c.type === 'conflict' ? `${words(c.here)} / ${words(c.other)}` : c.did !== 'changed' ? c.did : c.parts.map((x) => `${x.what ? `${x.what}: ` : ''}${words(x.old)} → ${words(x.now)}`).join('; ')}`);
+type Do = (p: Program) => Promise<unknown>;
+async function apart(fa: Do, fb: Do) {
+  const t = await two();
+  await fa(t.a); await fb(t.b);
+  for (let i = 0; i < 2; i++) for (const p of [t.a, t.b]) { await p.live.save(); settle(t.cloud); }
+  return t;
+}
+const none: Do = async () => {};
+const compound = (id: string, f: (values: Record<string, Json & { [k: number]: Json }>) => void): Do => async (p) => { const c = p.project.compound(id); f(c.data.values as never); await p.project.saveCompound(c); };
+const file = (id: string, rel: string, f: (t: string) => string): Do => async (p) => { const at = `${id.startsWith('c-') ? p.project.compound(id).folder : p.project.section(id).folder}/${rel}`; await p.folder.writeText(at, f((await p.folder.readText(at)) ?? '')); };
+const table = (f: (o: { rows: { text: string }[][] }) => void): Do => file(T, 'tables/t-1ece4eb2.json', (t) => { const o = JSON.parse(t) as { rows: { text: string }[][] }; f(o); return JSON.stringify(o, null, 2) + '\n'; });
+
+describe('what others changed, in words', () => {
+  it('says a compound’s fields as they print', async () => {
+    const { a } = await apart(none, async (p) => {
+      await compound(C, (v) => { v.yield = { percent: '91', mass: '55.6', mass_unit: 'mg' }; v.hrms.found = '163.0531'; v.rf = { value: '0.3', eluent: 'n-hexane/EtOAc 4:1', visualization: '' }; (v.procedure.values as Json).ketone = 'another one'; })(p);
+      await p.folder.writeBytes(`${p.project.compound(C).folder}/notes.txt`, enc('A note.'));
+    });
+    expect(list(a)).toEqual([
+      '2c ▸ Notes (B): - → A note.',
+      '2c ▸ HRMS (B): ESI, [M+Na]+, 163.0532 → ESI, [M+Na]+, 163.0531',
+      '2c ▸ Experimental procedure (B): Ketone: 4′-fluoroacetophenone → Ketone: another one',
+      '2c ▸ Rf (B): 0.13, n-hexane/EtOAc 4:1 → 0.3, n-hexane/EtOAc 4:1',
+      '2c ▸ Yield (B): 96%, 67.3 mg → 91%, 55.6 mg',
+    ].sort((x, y) => list(a).indexOf(x) - list(a).indexOf(y)));
+    expect(reviewer(a).open(nothing()).map((c) => [c.owner, c.field])).toContainEqual([C, 'yield']);
+  });
+
+  it('says what came, went and was moved as one thing each, not by its files', async () => {
+    const { a } = await apart(none, async (p) => { const n = await p.project.addCompound(S, undefined, 'Benzyl alcohol'); expect(n.id).toBeTruthy(); await p.project.deleteCompound(C2); });
+    expect(list(a).sort()).toEqual(['2d ▸ Compound (B): deleted', 'Benzyl alcohol ▸ Compound (B): added']);
+  });
+
+  it('says a table’s rows, a text’s paragraphs, a setting and a comment', async () => {
+    const { a } = await apart(none, async (p) => {
+      await table((o) => o.rows.splice(3, 1))(p);
+      await file(T, 'content.txt', (t) => `${t}\nMore of it.`)(p);
+      p.project.settings.journal_style = 'RSC'; await p.project.saveSettings();
+      await p.project.setFlag(p.project.compound(C), 'yield', true, 'Weigh again');
+      await p.project.setFlag(p.project.compound(C2), 'yield', true);
+    });
+    expect(list(a).sort()).toEqual([
+      '2c ▸ Comment on Yield (B): - → Weigh again', '2d ▸ Comment on Yield (B): - → Flagged for checking', 'Project ▸ Journal style (B): ACS → RSC',
+      'Reaction Optimization ▸ Table (B): Row: 3 | NaBH4 (1.5) | EtOH | 0 °C | 30 min | 90 → Deleted', 'Reaction Optimization ▸ Text (B): - → More of it.',
+    ]);
+  });
+
+  it('leaves out what is made of it since, and what waits in a conflict', async () => {
+    const t = await apart(compound(C, (v) => { v.hrms.found = '1'; }), compound(C, (v) => { v.hrms.found = '2'; v.yield = { percent: '82' }; }));
+    expect(list(t.a)).toEqual(['2c ▸ HRMS (B): ESI, [M+Na]+, 1 / ESI, [M+Na]+, 2', '2c ▸ Yield (B): 96%, 67.3 mg → 82%']);
+    expect(list(t.b)).toEqual(['2c ▸ HRMS (A): ESI, [M+Na]+, 2 / ESI, [M+Na]+, 1']);
+    await t.a.set(C, '85'); await t.a.live.save();
+    expect(list(t.a)).toEqual(['2c ▸ HRMS (B): ESI, [M+Na]+, 1 / ESI, [M+Na]+, 2']);
+  });
+
+  it('says a conflict in a text, a list’s order, a deleted compound, a general procedure and a structure', async () => {
+    const both = async (fa: Do, fb: Do): Promise<string[][]> => { const t = await apart(fa, fb); return [list(t.a), list(t.b)]; };
+    expect(await both(file(T, 'content.txt', (t) => t.replace(/^.*$/m, 'First A')), file(T, 'content.txt', (t) => t.replace(/^.*$/m, 'First B')))).toEqual([['Reaction Optimization ▸ Text (B): First A / First B'], ['Reaction Optimization ▸ Text (A): First B / First A']]);
+    expect(await both((p) => p.project.moveCompound(C, S, 0), (p) => p.project.moveCompound(C, S, 5))).toEqual([['Synthesis and Characterization ▸ Order of compounds (B): The order on your page / Moved 2c'], ['Synthesis and Characterization ▸ Order of compounds (A): The order on your page / Moved 2c']]);
+    expect(await both((p) => p.project.deleteCompound(C), compound(C, (v) => { v.hrms.found = '1'; }))).toEqual([['2c ▸ Compound (B): Deleted / Kept, with what was changed in it'], ['2c ▸ Compound (A): Kept, with what was changed in it / Deleted']]);
+    expect(await both((p) => p.project.updateGeneralProcedure(GP, { name: 'GP X' }), (p) => p.project.updateGeneralProcedure(GP, { name: 'GP Y' }))).toEqual([['Synthesis and Characterization ▸ GP X (B): Name: GP X / Name: GP Y'], ['Synthesis and Characterization ▸ GP Y (A): Name: GP Y / Name: GP X']]);
+    expect(await both(file(C, 'structure.mol', () => 'A'), file(C, 'structure.mol', () => 'B'))).toEqual([['2c ▸ Structure (B): structure.mol / structure.mol'], ['2c ▸ Structure (A): structure.mol / structure.mol']]);
+  });
+
+  it('asks to look at a structure and data that were changed apart, with nothing to keep one of', async () => {
+    const t = await apart(file(C, 'structure.mol', () => 'A'), compound(C, (v) => { v.hrms.found = '1'; })), [c] = reviewer(t.a).open(nothing());
+    expect(c).toMatchObject({ type: 'conflict', kind: 'check', name: '2c', what: 'Structure and data', field: 'structure', reject: null });
+    expect((await t.a.live.review(c.type === 'conflict' ? c.accept : [])).isIn).toBe(true);
+    expect(list(t.a)).toEqual(['2c ▸ HRMS (B): ESI, [M+Na]+, 163.0532 → ESI, [M+Na]+, 1']);
+  });
+});
+
+describe('reviewing them', () => {
+  it('takes the other version with Accept and keeps one’s own with Reject, whoever was first', async () => {
+    for (const who of ['a', 'b'] as const) for (const choice of ['accept', 'reject'] as const) {
+      const t = await apart(compound(C, (v) => { v.hrms.found = 'A'; }), compound(C, (v) => { v.hrms.found = 'B'; })), p = t[who], own = who.toUpperCase(), other = own === 'A' ? 'B' : 'A';
+      const [c] = reviewer(p).open(nothing());
+      if (c.type !== 'conflict') throw new Error('no conflict');
+      expect([c.hereBy, c.otherBy]).toEqual(['', other]);
+      await p.live.review(c[choice]!);
+      expect((p.project.compound(C).data.values as Record<string, Json>).hrms.found).toBe(choice === 'accept' ? other : own);
+      const [d] = reviewer(p).done(nothing());
+      expect([d.of, d.isMine, words(d.now)]).toEqual(['conflict', true, `ESI, [M+Na]+, ${choice === 'accept' ? other : own}`]);
+      await p.live.review(d.reopen!);
+      expect(list(p)).toHaveLength(1);
+    }
+  });
+
+  it('puts back an added, a deleted and a changed one with Reject, and lists that as reviewed', async () => {
+    const t = await apart(none, async (p) => { await p.project.addCompound(S, undefined, 'Benzyl alcohol'); await p.live.save(); await p.project.deleteCompound(C2); await p.set(C, '82'); }), { a, b } = t;
+    const count = a.project.compounds.length;
+    for (const c of reviewer(a).open(nothing())) if (c.type === 'update') expect([c.did, (await a.live.review(c.reject)).isIn]).toEqual([c.did, true]);
+    expect([a.project.compounds.length, a.project.compounds.some((c) => c.id === C2), a.get(C)]).toEqual([count, true, '96']);
+    const done = reviewer(a).done(nothing());
+    expect(done.map((d) => [d.name, d.choice, d.of]).sort()).toEqual([['2c', 'rejected', 'update'], ['2d', 'rejected', 'update'], ['Benzyl alcohol', 'rejected', 'update']].sort());
+    expect(list(a)).toEqual([]);
+    for (let i = 0; i < 2; i++) for (const p of [a, b]) { await p.live.save(); settle(t.cloud); }
+    expect([b.get(C), b.project.compounds.some((c) => c.id === C2)]).toEqual(['96', true]);
+    await a.live.review(done.find((d) => d.name === '2c')!.reopen!);
+    expect([a.get(C), list(a)]).toEqual(['82', ['2c ▸ Yield (B): 96%, 67.3 mg → 82%']]);
+  });
+
+  it('keeps what was seen until it is changed again, and tells the others only what is said about it', async () => {
+    const t = await apart(none, async (p) => { await p.set(C, '82'); }), { a, b, cloud } = t, seen = nothing();
+    const [c] = reviewer(a).open(seen) as UpdateCard[];
+    markSeen(seen, c);
+    expect([list(a, seen), reviewer(a).done(seen).map((d) => [d.choice, d.unsee, words(d.now)])]).toEqual([[], [['accepted', c.id, '82%']]]);
+    expect(list(a, readSeen(JSON.stringify(seen))!)).toEqual([]);
+    await b.set(C, '83'); await b.live.save(); settle(cloud); await a.live.sync();
+    expect(list(a, seen)).toEqual(['2c ▸ Yield (B): 82% → 83%']);
+    expect(list(a, seenAll(a.live.session.state))).toEqual([]);
+    await a.live.review([{ note: { text: 'Thanks', about: [`${C}:compound.json#/values/yield`] } }]);
+    await a.live.save(); settle(cloud); await b.live.sync();
+    expect(reviewer(b).open(nothing()).map((x) => [x.what, x.remarks.map((r) => `${r.by}: ${r.text}`)])).toEqual([['Yield', ['A: Thanks']]]);
+  });
+
+  it('reads nothing from what is no list of what was seen', () => {
+    for (const t of [null, '', '[]', '{"base":{"a":"1"},"cards":{}}', '{"base":{}}', '{"base":{},"cards":{"x":1}}']) expect(readSeen(t)).toBeNull();
+  });
+});
