@@ -931,7 +931,7 @@ const INTENSITY_HEADER = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|
 const VALUE_WORDS = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%|\bscore|\bsignal/gi;
 
 /** Columns of a header set apart by single spaces that all have m/z before their word: "m/z calcd m/z exp." */
-const WORD_LAST = guarded(new RegExp(`((?:m/z|mass|m\\.z\\.) (?:${CALC_WORDS}|${FOUND_WORDS})),? (?:m/z|mass|m\\.z\\.) (?:${CALC_WORDS}|${FOUND_WORDS})(?! ?(?:ion )?(?:m/z|mass))`, 'gi'), (m, s) => m.index === 0 || !/[\w/]/.test(s[m.index - 1]));
+const WORD_LAST = guarded(/((?:m\/z|mass|m\.z\.) (?:(?:calc(?:ulated|d)?\.?|theor(?:etical|y|\.)?|theo\.?|expected|predicted(?!\s+(?:formula|composition))|exact\s+mass|required|requires|target)(?![A-Za-z])|(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl\.?|exp\.?|detected|accurate\s+mass)(?![A-Za-z]))),? (?:m\/z|mass|m\.z\.) (?:(?:calc(?:ulated|d)?\.?|theor(?:etical|y|\.)?|theo\.?|expected|predicted(?!\s+(?:formula|composition))|exact\s+mass|required|requires|target)(?![A-Za-z])|(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl\.?|exp\.?|detected|accurate\s+mass)(?![A-Za-z]))(?! ?(?:ion )?(?:m\/z|mass))/gi, (m, s) => m.index === 0 || !/[\w/]/.test(s[m.index - 1]));
 
 /** The mass column names of one header cell: "m/z exp." is one column, as "m/z (exp.)" is, of the kind its second word says. */
 function cellNames(cell: string): [number, number, string][] {

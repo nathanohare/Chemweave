@@ -115,16 +115,13 @@ export function unclearRatios(text: string): string {
   return '';
 }
 
-/** An er's label: er, e.r. or its name. */
-const ER = String.raw`(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])`;
 /** Words in brackets after a label that say no method: the eluent, whose ratio may come next, "er (hexanes) 90:10". */
 const NOT_HOW = String.raw`[^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent)`;
 /** What may stand between an er's label and its ratio: how it was measured or which way round it is, in brackets; "=", ":", "of", "was" or "is"; and an opened bracket with "S/R =" in it. */
 const HOW = String.raw`\((?:[SR]\s?[\/:]\s?[SR]|(?!${NOT_HOW})[^()\d\/:]{1,24})\)`;
 export const ER_GAP = String.raw`\s?(?:${HOW}\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?`;
-const ER_PART = String.raw`\d{1,3}(?:[.,]\d{1,3})?`;
-const ER_FIRST = new RegExp(String.raw`((?:^|[^A-Za-z])${ER}${ER_GAP}[<>≥≤]?\s?${ER_PART}\s?)(\/|to)(?=\s?${ER_PART}(?!\.?\d|\s?[\/%]|[A-Za-z]))`, 'gi');
-const ER_LAST = new RegExp(String.raw`(${ER_PART}\s?)(\/|to)(\s?${ER_PART}\s?)(?=(?:[)\]]\s?)?${ER}(?!\())`, 'gi');
+const ER_FIRST = /((?:^|[^A-Za-z])(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])\s?(?:\((?:[SR]\s?[\/:]\s?[SR]|(?![^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()\d\/:]{1,24})\)\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(\/|to)(?=\s?\d{1,3}(?:[.,]\d{1,3})?(?!\.?\d|\s?[\/%]|[A-Za-z]))/gi;
+const ER_LAST = /(\d{1,3}(?:[.,]\d{1,3})?\s?)(\/|to)(\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(?=(?:[)\]]\s?)?(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])(?!\())/gi;
 /** Whether two numbers with "to" between them are a ratio, "97 to 3", not a range, "90 to 95". */
 const addsUp = (text: string): boolean => { const n = (text.match(/\d{1,3}(?:[.,]\d{1,3})?/g) ?? []).slice(-2).map((x) => parseFloat(x.replace(',', '.'))); return n.length === 2 && Math.abs(n[0] + n[1] - 100) <= 1; };
 
@@ -155,14 +152,12 @@ export function slashErs(text: string, cell = false): string {
   if (!m || Math.abs(parseFloat(m[2].replace(',', '.')) + parseFloat(m[4].replace(',', '.')) - 100) > 1) return text;
   return `${m[1]}:${m[3]}${text.slice(m[0].length)}`;
 }
-const RATIO_LABEL = String.raw`(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z])`;
-const RATIO_PARTS = String.raw`(?:[<>≥≤]\s?)?${ER_PART}(?:\s?:\s?${ER_PART}){1,6}(?!\.?\d)`;
 /** A label, how the ratio was measured in brackets or the words before it, and the ratio: "er (HPLC) 97:3", "er of 97:3". */
-const HOW_FIRST = new RegExp(String.raw`((?:^|[^A-Za-z.])${RATIO_LABEL})(?:\s?(${HOW})\s?(?:(?:[=:]|of|is|was)\s?)?|\s(?:of|is|was)\s)(${RATIO_PARTS})`, 'gi');
+const HOW_FIRST = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))(?:\s?(\((?:[SR]\s?[\/:]\s?[SR]|(?![^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()\d\/:]{1,24})\))\s?(?:(?:[=:]|of|is|was)\s?)?|\s(?:of|is|was)\s)((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))/gi;
 /** A label and the ratio in brackets, with what else they say: "er (97:3)", "e.r. (S/R = 3:97)", "er (97:3, HPLC)". */
-const IN_BRACKETS = new RegExp(String.raw`((?:^|[^A-Za-z.])${RATIO_LABEL})\s?(?:(?:[=:]|of|is|was)\s?)?[([]\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?(${RATIO_PARTS})\s?(?:[,;]\s?([^()[\]]{1,60})|((?:by|via|determined)\s[^()[\]]{1,60}))?[)\]]`, 'gi');
+const IN_BRACKETS = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))\s?(?:(?:[=:]|of|is|was)\s?)?[([]\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))\s?(?:[,;]\s?([^()[\]]{1,60})|((?:by|via|determined)\s[^()[\]]{1,60}))?[)\]]/gi;
 /** The ratio in brackets before its label: "(97:3) er". */
-const BRACKETS_FIRST = new RegExp(String.raw`[([]\s?(${RATIO_PARTS})\s?[)\]](?=\s?${RATIO_LABEL}(?!\())`, 'gi');
+const BRACKETS_FIRST = /[([]\s?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))\s?[)\]](?=\s?(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z])(?!\())/gi;
 /** What says that a ratio is one of another time or material. */
 const NOT_NOW = /\b(?:before|prior|crude|from|starting)\b/i;
 
