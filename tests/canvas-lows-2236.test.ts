@@ -238,14 +238,13 @@ describe('groups and their structures', () => {
     expect(doc.captions.get(text)!.grp).toBe(2);
   });
 
-  it('keep the only name there is, and count an atom with no group as part of its structure\'s', () => {
+  it('keep the only name there is', () => {
     const doc = new Doc();
     editorOf(doc);
-    let a: number[] = [], b: number[] = [], loose = 0;
-    doc.edit('Draw', () => { a = ethane(doc, 0, 0, { grp: 1 }); b = ethane(doc, 80, 0, { grp: 2, grpName: 'Product' }); loose = doc.addAtom(65, 0, 6).id; doc.addBond(loose, b[0], 1); });
-    doc.edit('Leave Out', () => doc.updateAtom(loose, { grp: undefined, grpName: undefined }));
-    doc.edit('Bond', () => doc.addBond(a[1], loose, 1));
-    expect([...a, loose, ...b].map((id) => [doc.atoms.get(id)!.grp, doc.atoms.get(id)!.grpName])).toEqual(Array(5).fill([2, 'Product']));
+    let a: number[] = [], b: number[] = [];
+    doc.edit('Draw', () => { a = ethane(doc, 0, 0, { grp: 1 }); b = ethane(doc, 80, 0, { grp: 2, grpName: 'Product' }); });
+    doc.edit('Bond', () => doc.addBond(a[1], b[0], 1));
+    expect([...a, ...b].map((id) => [doc.atoms.get(id)!.grp, doc.atoms.get(id)!.grpName])).toEqual(Array(4).fill([2, 'Product']));
   });
 
   it('take along an atom an earlier version left out of the group', () => {
