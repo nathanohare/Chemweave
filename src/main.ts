@@ -5348,13 +5348,27 @@ async function clashesInFile(tab: Tab, srcs: Doc[], skip: (p: PlacedDrawing) => 
   const words = (d: Doc) => [...d.captions.values()].map((c) => plainText(c.runs).trim()).filter(Boolean);
   const wanted = srcs.map((src) => ({ src, labels: new Set(words(src)) })).filter((x) => x.labels.size);
   if (!wanted.length || (!tab.book && !tab.document)) return;
+  // (each structure read once, however many drawings share its label; one whose reading failed is read again)
+  const read = new Map<string, Promise<{ smiles?: string; error?: string }>>();
+  const analyze = async (mols: { molblock: string; map: number[] }[]) => {
+    const fresh = mols.filter((x, i) => !read.has(x.molblock) && mols.findIndex((y) => y.molblock === x.molblock) === i);
+    if (fresh.length) {
+      const answer = chem.analyze(fresh);
+      fresh.forEach((x, i) => {
+        const one = answer.then((a) => a.results[i]);
+        read.set(x.molblock, one);
+        one.catch(() => read.delete(x.molblock));
+      });
+    }
+    return { results: await Promise.all(mols.map((x) => read.get(x.molblock)!)) };
+  };
   for (const p of placedDrawings(tab)) {
     // (only the drawings with one of its texts are read: a sheet can hold thousands)
     const here = words(p.doc);
     if (!here.length || skip(p)) continue;
     for (const { src, labels } of wanted) {
       if (!here.some((t) => labels.has(t) && !found.has(t))) continue;
-      for (const t of await pastedLabelClashes(p.doc, src, plainMeasure(p.doc), plainMeasure(src), (mols) => chem.analyze(mols))) found.add(t);
+      for (const t of await pastedLabelClashes(p.doc, src, plainMeasure(p.doc), plainMeasure(src), analyze)) found.add(t);
       if (over()) return;
     }
   }
@@ -17967,7 +17981,7 @@ async function drawingPreferences(): Promise<void> {
     ...PASTE_MODES.map(([mode, label]) => ({ name: `pasteLabels-${mode}`, group: 'Warn about repeated labels in', label, type: 'checkbox' as const, value: String(pasteQuestions.labels[mode]) })),
     ...(fileOwn ? [
       { name: 'fileGroups', label: 'Stereo group numbers in this file', value: fileOwn.groups ?? '', options: [{ value: '', label: 'As set above' }, ...GROUP_CHOICES], help: 'Saved with the file showing now, and used instead of the setting above.' },
-      { name: 'fileLabels', label: 'Warn about repeated labels in this file', type: 'checkbox' as const, value: String(fileOwn.labels !== false), help: 'Saved with the file showing now. “Don’t ask again” in the warning turns it off.' },
+      { name: 'fileLabels', label: 'Warn about repeated labels in this file', type: 'checkbox' as const, value: String(fileOwn.labels !== false), help: 'Saved with the file showing now. “Don’t ask again” in the warning turns it off. There are no warnings while this kind of file is off under “Warn about repeated labels in”.' },
     ] : []),
     { name: 'mechanism', label: 'Mechanism arrows', type: 'heading', value: '', sec: 'mechanism' },
     { name: 'reroute', label: 'Route mechanism arrows around structures in their path', type: 'checkbox', value: String(editor.options.rerouteArrows),

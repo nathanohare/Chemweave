@@ -303,6 +303,10 @@ const CATCHES_ERRORS = new Set(['IFERROR', 'IFNA', 'ISERROR', 'ISERR', 'ISNA', '
 
 /** The copied cells whose formula was their property column's, not their own. */
 const fromColumn = new WeakSet<Cell>();
+/** Was a copied cell's formula its property column's? (Kept with a copy that leaves the program: ownClipText.) */
+export const isFromColumn = (c: Cell | undefined): boolean => !!c && fromColumn.has(c);
+/** Marks a copied cell read back from the clipboard as one whose formula was its property column's. */
+export const markFromColumn = (c: Cell | undefined): void => { if (c) fromColumn.add(c); };
 
 /** A block of cells taken by Copy, to paste elsewhere. */
 export interface CellBlock {
