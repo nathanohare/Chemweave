@@ -1,4 +1,3 @@
-Fixed: Canvas: A label typed or pasted with lowered digits, such as CF₃, C₂H₄ or N₃⁻, is that label with plain digits, which are drawn lowered, instead of one that can't be read.
 Fixed: Canvas: OCMe2, OSMe2, OCHNMe2, OCHPh and OPMe3 on their own or on a metal are the ketone, sulfoxide, amide, aldehyde and phosphine oxide, not alcohols or alkoxides.
 Fixed: Canvas: HCN, C5H5N, C5H10NH, HNC5H10 and OC4H8 are hydrogen cyanide, pyridine, piperidine and THF, joined to a metal by their N or O.
 Fixed: Canvas: PhI(O2CMe)2, B(O2CMe)3, Bu3SnO2CMe and NH4O2CMe are acetates, as they are with OAc, not peroxides.
