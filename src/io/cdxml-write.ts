@@ -15,7 +15,7 @@ import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, item
 import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
-import { NICKNAMES, labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniAtom, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
+import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniAtom, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid, turnsIn, type TurnOf } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype, MAX_OBJECT_ID } from './xml';
@@ -1640,8 +1640,8 @@ class CdxmlWriter {
     const g = a.group ? atomLabelGraph(a, ext, this.doc.degree(a.id)) : unreadIon(label, ext - later, a.charge) ? undefined : bridge?.graph ?? diatomic ?? (bonds !== ext - later ? labelGraph(label, bonds, this.doc.degree(a.id)) : atomLabelGraph(a, bonds, this.doc.degree(a.id)));
     // (O₂⁻ or O₃⁻ with its count lowered as a character of its own, which no label reading takes: the ion too)
     if (!g && this.typedChain(n, a, label, donations)) return;
-    // (Pr³⁺ and Ac³⁺ as well: the metal's ion, not the nickname of a propyl or acetyl)
-    if ((!g || (g.atoms.length === 1 && Math.abs(g.atoms[0].charge) > 1 && NICKNAMES[/^[A-Za-z]+/.exec(label)?.[0] ?? ''])) && this.raisedIon(n, a, label)) return;
+    // (one typed with a raised charge that the label reader reads too, NH4⁺ and Pr³⁺: one atom, not a fragment or a propyl's nickname)
+    if ((!g || (g.atoms.length === 1 && /[⁺⁻]/.test(label))) && this.raisedIon(n, a, label)) return;
     if (!g) { if (!this.keptInner(n, a, true)) n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
