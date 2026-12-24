@@ -449,10 +449,10 @@ const PRODUCT = /\b(?:herbicides?|insecticides?|miticides?|acaricides?|fungicide
 const IGNITION = /(?:\b|auto|self)[- ]?ignit(?:es|ion)\b|\bexplodes\b/i;
 /**
  * A mixture's flash point: a remark that gives the compound's share of it, "(60% MEKP)", "/Chlorinated camphene 60%/"
- * (20 to 89%: a grade of 95% is the compound, and a few percent is of something else), or "Combustible solution)". Not a
+ * (20 to 89%: a grade of 95% is the compound, and a few percent is of something else), "for a 80% 2,4:20% 2,6 TDI mixture", or "Combustible solution)". Not a
  * purity, or a share of water, moisture or what is lost.
  */
-const SHARE = /[(/] ?(?!anhydrous|purity|loss|lel\b|uel\b|relative|humidity|moisture|water|less than|at least)(?:[a-z][a-z ]{0,40} )?[2-8]\d ?%(?: (?!purity|pure|loss|relative|humidity|moisture|max|water ?[)/])[a-z][a-z ]{0,40})?[)/]|\bcombustible solution\)/i;
+const SHARE = /[(/] ?(?!anhydrous|purity|loss|lel\b|uel\b|relative|humidity|moisture|water|less than|at least)(?:[a-z][a-z ]{0,40} )?[2-8]\d ?%(?: (?!purity|pure|anhydrous|loss|relative|humidity|moisture|max|water ?[)/])[a-z][a-z ]{0,40})?[)/]|\bcombustible solution\)|\bfor an? \d{1,2} ?% [^;()°]{1,40}\bmixture\b/i;
 /** One reading in two units, the second in brackets or after a slash: "174 °F/ 345 °C", "106-109 °F /(41.11-42.78 °C)/". */
 const TWO_UNITS = /(?:^|[^\d.,])([-−]?\d{1,5}(?:\.\d{1,4})?) ?(?:°|deg\.?)? ?([CF]) ?(?:[(/=] ?[(/]?|,) ?(?:(?:[<>~]|below|above|over|about) ?)?([-−]?\d{1,5}(?:\.\d{1,4})?)(?: ?(?:to|[-–−]) ?([-−]?\d{1,5}(?:\.\d{1,4})?))? ?(?:°|deg\.?)? ?([CF])\b/gi;
 /** Whether a part gives one reading as two that are over 5 °C apart, so one of them is a misprint and nothing says which. */
@@ -477,7 +477,8 @@ export const ownFlash = (text: string): string => withoutSolutions(oneSpace(text
     return Math.abs(toCelsius(whole, u)) <= 1 ? all : `${all.slice(0, -2)}OC`;
   }))
   .replace(/(\b(?:commercial|technical) (?:grades?|products?|materials?|formulations?)), ?(?=flash ?point\b)/gi, '$1 ')
-  .replace(/[,.] ?may contain [a-z ]{0,40}\bimpurities\b/gi, '')
+  // (with the impurities' own flash point, when it says one)
+  .replace(/[,.] ?may contain [a-z ]{0,40}\bimpurities\b(?: (?:with|having) (?:an? )?(?:lower )?flash ?points?\b[^;]{0,80})?/gi, '')
   .replace(/( ?° ?[CF]\)?) and (?=flash ?point\b)/gi, '$1; ')
   .split(/;|[,.] ?(?=(?:(?:pure|commercial|technical|flash ?point)\b|(?:auto|self)?[- ]?ignit(?:es|ion)\b))/i)
   .filter((part) => ![COMMERCIAL, IGNITION].some((re) => re.test(part.split(/\d/)[0])) && !PRODUCT.test(part) && !SHARE.test(part) && !/\bimpurities\b/i.test(part) && !unitsDisagree(part)).join(';');
