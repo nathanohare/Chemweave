@@ -2,13 +2,14 @@
 
 import type { Atom, Bond, BondDisplay, Doc, Pin } from '../model';
 import type { Vec } from '../geom';
-import { angleOf, DEG, dot, fromAngle, normAngle, sub } from '../geom';
+import { angleOf, DEG, dist, distToSegment, dot, fromAngle, normAngle, sub } from '../geom';
 import { implicitHydrogens } from './elements';
 import { bondLength, lookFrom, MERGE_FRACTION, sproutDir } from './chemgeom';
 import { det3, type V3 } from './perspective';
 import { haworthFaces } from './haworth';
 import { drawnHand, handWithHydrogen, needsHydrogen, sheetOf } from './ring-views';
 import { stereoAnchor, stereoSense } from './stereo';
+import { arrowDrawn } from '../editor/frames';
 
 /** The atoms to work on: the ones given, or every atom when none are. */
 const scope = (doc: Doc, ids: Iterable<number>): number[] => {
@@ -142,10 +143,22 @@ export function methylState(doc: Doc, ids: Iterable<number>): 'none' | 'hidden' 
 }
 
 /** Atoms an arrow or symbol is stuck to, or to a bond of. */
-export function heldAtoms(doc: Doc): Set<number> {
+export function heldAtoms(doc: Doc, free = false): Set<number> {
   const held = new Set<number>();
   const hold = (pin: Pin | undefined) => { if (pin) for (const id of pin.ref.slice(0, pin.on === 'atom' ? 1 : 2)) held.add(id); };
-  for (const r of doc.arrows.values()) { hold(r.pin?.tail); hold(r.pin?.head); }
+  // (`free`: a shown curved arrow drawn with Alt is stuck to nothing, but a drawn hydrogen it starts or ends right on, or on whose bond, counts all the same)
+  const reach = 0.25 * doc.style.bondLength;
+  const at = (p: Vec) => {
+    for (const x of doc.atomsNear(p, 1.2 * doc.style.bondLength)) {
+      if (x.z !== 1) continue;
+      const n = doc.neighbors(x.id)[0];
+      if (dist(p, x) < reach || (n && distToSegment(p, n, x) < reach && dist(p, n) > reach)) held.add(x.id);
+    }
+  };
+  for (const r of doc.arrows.values()) {
+    hold(r.pin?.tail); hold(r.pin?.head);
+    if (free && (r.sweep || r.bez?.length) && arrowDrawn(doc, r)) { if (!r.pin?.tail) at(r.tail); if (!r.pin?.head) at(r.head); }
+  }
   for (const s of doc.shapes.values()) hold(s.pin);
   return held;
 }
@@ -163,7 +176,7 @@ export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
   const inPoint = new Set<number>();
   for (const a of doc.atoms.values()) for (const m of a.multi ?? []) inPoint.add(m);
   // (nor one an arrow or symbol is stuck to, on the H or its bond: the C–H an elimination's arrows start and end on)
-  const held = heldAtoms(doc);
+  const held = heldAtoms(doc, true);
   for (const id of scope(doc, ids)) {
     const a = doc.atoms.get(id)!;
     // an H itself, or the H atoms on a selected atom
