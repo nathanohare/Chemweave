@@ -1101,9 +1101,9 @@ class DocReader {
    */
   private codeChar(c: Chp, ch: string, field: { sw?: CodeAt }): string {
     const was = field.sw;
-    // (a backslash before a letter starts a switch, which goes on to its bracket; before anything else it makes that an ordinary character)
-    if (was === 'slash') field.sw = /[a-z]/i.test(ch) ? 'switch' : 'text';
-    else if (ch === '\\') field.sw = 'slash';
+    // (a backslash before a letter or a * starts a switch, which goes on to its bracket; before anything else it makes that an ordinary character, itself)
+    if (was === 'slash') { field.sw = /[a-z*]/i.test(ch) ? 'switch' : 'text'; return ch; }
+    if (ch === '\\') field.sw = 'slash';
     else if (ch === '(' && was === 'switch') field.sw = 'text';
     if (c.special && ch === '(' && c.symbol) { const sign = this.shownChar(c, ch).text; return /[\ue000-\uf8ff]/.test(sign) ? ch : sign; }
     // (before its first switch are the field's own words)
