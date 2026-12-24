@@ -8,6 +8,7 @@ import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, boxOf, gluePoint, paintedBox, ELBOW_STUB, turnsIn } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
+import { sigmaBonds } from './chem/orbital-follow';
 import { SYMBOLS } from './chem/elements';
 import { hybridsOnPage, hybridsPlain } from './chem/hybrid';
 import { inkPatch } from './design/ink';
@@ -709,6 +710,11 @@ export interface Bond {
    * dashed third line), where `order` is the best resonance structure's (chem/hybrid.ts). Goes when the bond is given an order.
    */
   hybrid?: 1.5 | 2 | 3;
+  /**
+   * Drawn without the line of the π bond that the orbital on it shows: a double bond as a single one, a triple
+   * one as a double one. The bond itself is what it was. Kept in step with the orbitals (chem/orbital-follow.ts).
+   */
+  sigma?: boolean;
   /**
    * A hapto bond (to a multicentre point) drawn as a line from the metal to each of the point's
    * atoms, rather than one line to their middle.
@@ -1446,6 +1452,13 @@ export interface Pin {
    * middle, where it stays put) is told from a turn of the thing itself by hand.
    */
   turn?: Vec;
+  /**
+   * An orbital's part on a structure turned in perspective: which way the orbital points (and, for one
+   * that isn't round, its other axis) as a unit vector in the 3-D frame of the same atoms
+   * (chem/orbital-follow.ts), so it turns with them out of the page too.
+   */
+  dir3?: number[];
+  right3?: number[];
 }
 
 /**
@@ -1493,6 +1506,8 @@ export interface StepRoles {
 export interface OrbitalTag {
   kind: string;
   look: string;
+  /** Lobes in a few flat tones ('matte') or with a light on them ('3d', Glossy), or a π system's orbital as one blended surface ('mo'); not set for lobes as in a line drawing. */
+  style?: 'matte' | '3d' | 'mo';
   flip?: boolean;
   colours?: [string, string];
   part: number;
@@ -1502,6 +1517,63 @@ export interface OrbitalTag {
    * was kept, where the parts' order and numbers tell (chem/orbitals.ts orbitalParts).
    */
   id?: number;
+  /**
+   * Seen in perspective: which way the orbital points, as a unit vector on the page (x right, y down,
+   * z toward the reader), and its other axis where it isn't round (a cloverleaf d). Not set for one that
+   * lies in the page.
+   */
+  up?: number[];
+  right?: number[];
+  /** Its direction was set by hand: it turns with the structure, and is not stood up again on its atom's plane. */
+  fixed?: boolean;
+  /** This part is nearer the reader than the structure, and is drawn over it. */
+  front?: boolean;
+  /** All of it is drawn behind the structure, wherever its lobes are in space. */
+  behind?: boolean;
+  /** A p orbital seen in perspective whose lobes are drawn at their full length, facing the viewer, whatever the angle they are seen at (a π system's: PiTag.side). */
+  face?: boolean;
+  /** How far from its atom this lobe starts, clear of the label (chem/orbitals.ts labelGap). Not set for one on no atom, or drawn before lobes kept off labels. */
+  gap?: number;
+  /** A π system's orbital (kind 'pi'; chem/pi-orbitals.ts): the same on every part but for `c`, `e` and `h`, which are its atom's. */
+  pi?: PiTag;
+}
+
+/** What each part of a π system's orbital remembers. Its atoms are the ones its parts are pinned to: parts 2i and 2i+1 are the two lobes on atom i. */
+export interface PiTag {
+  /** Which orbital is shown, from 0 for the lowest; −1 for the p orbitals before they mix. */
+  level: number;
+  /** Its coefficient on this atom. */
+  c: number;
+  /** The lobes face the viewer: drawn at their full length whatever the angle they are seen at, and up the page on a flat drawing. */
+  side?: boolean;
+  /** Every lobe the same size, whatever its coefficient. */
+  equal?: boolean;
+  /** Only these atoms of a longer π system, picked by hand. */
+  part?: boolean;
+  /** Deleted by hand: a part with nothing to see, so the object still knows the atom. */
+  off?: boolean;
+  /** Perspective: nearer lobes are drawn larger. */
+  near?: boolean;
+  /** The sizes of the farthest and the nearest lobes, as shares of their usual size, where they aren't the usual ones. */
+  scale?: [number, number];
+  /** With no perspective: the size of every lobe, as a share of its usual size, where it isn't that. */
+  all?: number;
+  /** The π bonds under the orbital are drawn as single bonds (Bond.sigma). */
+  sigma?: boolean;
+  /** Perspective, and glossy lobes: how near the reader its atom is in the molecule, from −1 (farthest) to 1. */
+  d?: number;
+  /** The blended surface's own see-through amount, 0 to 1. */
+  clear?: number;
+  /** A part of the blended surface, not a lobe: which one (chem/pi-orbitals.ts), the lobe length it was drawn for and how wide it was then. */
+  sheet?: number;
+  size?: number;
+  w?: number;
+  /** Set by hand: this atom's π electrons and h, the bonds' k (by the atoms' places), the electrons in all, and the other set of published values. */
+  e?: number;
+  h?: number;
+  k?: number[][];
+  electrons?: number;
+  set?: string;
 }
 
 /** Lines or dots over a fill (Style panel > Pattern). */
@@ -1592,6 +1664,8 @@ export interface Shape {
   /** The gradient's direction in degrees: 0 left to right, 90 top to bottom. */
   gradAngle?: number;
   gradRadial?: boolean;
+  /** An orbital lobe's shaded fill in this many flat tones (2 to 32), one beside the other, as if drawn by hand; not set for one that changes evenly. Other shapes keep it without a use for it. */
+  shadeSteps?: number;
   /** Lines or dots drawn over the fill (or on their own when there is no fill): hatching, stippling. */
   pattern?: Pattern;
   /** The pattern's colour (the outline colour when not given) and its spacing in points. */
@@ -3252,6 +3326,7 @@ export class Doc {
       && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge')) delete next.faceGuessed;
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
+    if (!next.sigma) delete next.sigma;
     // (a dashed, bold or hashed second line is a double bond's, and a dashed third line a triple bond's: a bond given another order loses it, so it doesn't come back when the bond is changed back)
     if (next.line2 && (!line2Fits(next.order, next.line2) || (next.order !== b.order && !('line2' in patch)))) delete next.line2;
     if ((next.a1 !== b.a1 || next.a2 !== b.a2) && !('beginAttach' in patch) && !('endAttach' in patch)) {
@@ -3441,6 +3516,8 @@ export class Doc {
       for (const x of c.arrows) this.rawSet('r', x.id, arcInBounds(clone(x)));
       for (const x of c.shapes) this.rawSet('s', x.id, clone(x));
       if (!hybridsOnPage.allowed) hybridsPlain(this);
+      // (kept without the orbitals on it, a molecule has all its bonds drawn)
+      sigmaBonds(this);
     });
     this.allDirty = true;
   }

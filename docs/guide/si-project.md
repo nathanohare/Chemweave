@@ -14,7 +14,19 @@ An SI project is **one file** (`.chemsi`), which you can save, move, email or sh
 
 **Save** (Ctrl+S) saves the project file, and **AutoSave** is on for SI projects: it saves a few seconds after you stop making changes (the delay is in **File ▸ Versions and Recovery ▸ AutoSave and Recovery Options**). **File ▸ AutoSave** switches it off for one project. While a project is open, Chemweave works in a copy of it in its own data folder, so editing a large project is as quick as a small one, and nothing is lost if Chemweave or the computer stops: the next time Chemweave starts, it offers to open the changes that weren't saved. **Edit ▸ Undo** and **Redo** work as usual and take back one command at a time, until the tab is closed.
 
-While a project is open, a lock file beside it tells Chemweave on another computer that it is in use. If you open a project that someone else has open, Chemweave says who has it before you go on. If the file is saved somewhere else meanwhile (OneDrive bringing a labmate's changes, say), Save asks before it replaces those changes, and AutoSave stops for the project until you choose.
+**Working together.** In the desktop app, several people can have the same project file open at once from a synchronized folder (OneDrive, for example). AutoSave writes your changes to a small file of your own in the folder “<project> Changes” beside the project, so nobody's save replaces anyone else's; others' changes go into your project as they arrive, while you aren't typing. Keep that folder with the project file.
+
+The **Review** tab shows what others did:
+
+- **Conflicts**: you and someone else changed the same thing differently. Your version stays on your page, and theirs on theirs, until one of you chooses. **Accept** uses the other version, **Reject** keeps yours; the choice goes to everyone.
+- **Updates**: what others changed since you last looked. It is in the project already. **Accept** marks it as seen (for you only), **Reject** puts the old version back (for everyone).
+- **Reviewed**: what was decided, and by whom. **Reopen** takes a decision back.
+
+The first time a project is open on a computer, nothing counts as new there: Updates lists what comes from then on.
+
+A red number in the project's tree counts conflicts and a gray one updates, and the changed fields have a bar beside them with the change under it (**Display** makes that less, or nothing; **Show** lists one person's changes). **Add Comment** says why, for the others to read. **Undo** takes back your last decision.
+
+The web version doesn't share a project yet: there, if the file is saved somewhere else meanwhile, Save asks before it replaces those changes.
 
 ## The window
 

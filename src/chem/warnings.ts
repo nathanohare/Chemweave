@@ -266,7 +266,8 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
   // a label giving a metal a lone pair or π-bond (PPh3, NH3, COD) takes no valence from it
   // (a contracted label stands for the group it keeps, whatever its text says)
   const own = a.group ? atomLabelGraph(a, 0) : undefined;
-  const ext = a.label && toMetal && labelDonates(a.label, Math.max(0, bonds - toMetal), own) ? Math.max(0, bonds - toMetal) : bonds;
+  // (a double bond to a metal is no lone pair given it: COPh on Pd=)
+  const ext = a.label && toMetal && !(!a.group && realBonds.some((x) => x.order === 2 || x.order === 3) && /^C(?!N|O$)/.test(a.label)) && labelDonates(a.label, Math.max(0, bonds - toMetal), own) ? Math.max(0, bonds - toMetal) : bonds;
   if (a.label) {
     if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
     // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
@@ -299,7 +300,8 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
       // (a listed compound on its own, NH4Cl or HNO3, has too many bonds only when its text is read atom by atom)
       const over = a.group || (!bonds && onContactsOnly(doc, a.id) && isLoneCompound(a)) ? [] : ate ? [ate] : stated ?? (metal
         ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && o.h > 0 && o.used - o.max > toMetal)
-        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > toMetal), ...(later?.over ?? []),
+        // (a C has no lone pair for a metal: COPh on a carbon and Pd is over its valence)
+        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > (o.z === 6 && (bonds > toMetal || realBonds.some((x) => x.order > 1)) ? 0 : toMetal)), ...(later?.over ?? []),
           // (an isocyanide, MeNC or tBuNC, is a whole molecule: its C⁻ of R–N⁺≡C⁻ has a lone pair for a metal
           // and no room for a bond to a carbon)
           ...(headExt > 0 && !a.charge && isocyanideLabel(a.label) ? [{ atom: 0, z: 6, used: 3 + headExt, max: 3, h: 0 }] : [])]);

@@ -20,7 +20,7 @@
 
 import { chargeDigitAt, plainSigns, raisedCharge } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
+import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -296,9 +296,14 @@ function metalLabelParts(label: string, charged = false): LabelParts | null {
   }
   // (a charge set apart by a space, MoO2(O2)2 2-)
   const apart = boxed ? null : /\s{1,3}([2-8]?)([+\-−])$/.exec(label);
+  // (a metal after its ligands with its charge, (bpy)3Ru2+: the metal first, before the charge is taken off)
+  const ion = boxed || apart || raised ? null : metalAfterLigands(plainSigns(label));
   if (boxed) label = boxed.ion;
   else if (apart) {
     label = label.slice(0, apart.index);
+    charged = true;
+  } else if (ion) {
+    label = metalFormula(plainSigns(label)).slice(0, -ion.signs.length);
     charged = true;
   } else if (raised || /[+\-−]$/.test(label = plainSigns(label))) {
     // (Pd(PPh3)22+ is two phosphines and 2+; of two digits that can't be told apart, Fe(CO)12−, neither is read)

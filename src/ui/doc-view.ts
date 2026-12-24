@@ -756,6 +756,9 @@ export class DocView {
       } else if (o) {
         onPageOf(o);
         const px = 1 / k;
+        const rot = turnOf(t.objects[o.id])?.rot;
+        // (a turned one's frame and handles are turned with it)
+        if (rot) { ctx.save(); turnAbout(ctx, o, { rot, flipH: false, flipV: false }); }
         ctx.strokeStyle = OBJECT_FRAME;
         ctx.lineWidth = 1.2 * px;
         // a structure picked shows only its handles (no box round it); other things their frame too
@@ -766,6 +769,7 @@ export class DocView {
         const hs = 7 * px;
         const corners = structure ? [[o.x, o.y], [o.x + o.w, o.y], [o.x, o.y + o.h], [o.x + o.w, o.y + o.h]] : [[o.x + o.w, o.y + o.h]];
         for (const [x, y] of corners) { ctx.fillRect(x - hs / 2, y - hs / 2, hs, hs); ctx.strokeRect(x - hs / 2, y - hs / 2, hs, hs); }
+        if (rot) ctx.restore();
       }
     }
     if (this.sketch) {

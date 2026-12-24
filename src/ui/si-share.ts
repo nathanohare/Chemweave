@@ -1,0 +1,64 @@
+// A shared SI project in the desktop app: the parts of src/si/share put together for one open
+// project file. main.ts opens, saves and closes with it, and the page (si-mode.ts `screenOf`)
+// shows what others changed.
+//
+// The Review tab (si-review.ts) shows conflicts and who changed what. To look into a problem without
+// sharing: localStorage 'chemweave-si-share' = '0' in the developer tools, then open the file again.
+
+import { DiskFolder } from '../si/folder';
+import { ChangeCounter, type SiWorking } from '../si/packed';
+import { DiskBackups, DiskStore } from '../si/share/disk';
+import { backupKey, LiveProject, problemText, type Place } from '../si/share/live';
+import type { Got, Me } from '../si/share/session';
+import type { Beside } from '../si/share/working';
+
+type Call = <T>(cmd: string, args?: Record<string, unknown>, opts?: { headers: Record<string, string> }) => Promise<T>;
+
+/** An open project that is shared: `counter` is the working copy's change counter, for the page's folder. */
+export interface SharedFile { live: LiveProject; counter: ChangeCounter; renamed: readonly string[]; renamedRoot: string }
+
+/** Who works here, and on which computer, as the change files say it. */
+async function me(call: Call, device: string): Promise<Me> {
+  const at = await call<{ user: string; host: string }>('who_am_i').catch(() => ({ user: '', host: '' }));
+  return { by: at.user, computer: at.host || 'computer', device };
+}
+const besideOf = (w: SiWorking, call: Call): Beside => {
+  const at = new DiskFolder(w.working, call);
+  return { read: (name) => at.readBytes(name), write: (name, bytes) => at.writeBytes(name, bytes) };
+};
+async function placeOf(path: string, w: SiWorking, counter: ChangeCounter, call: Call, device: string): Promise<Place & { store: DiskStore }> {
+  return { store: new DiskStore(path, call), folder: counter.inner, beside: besideOf(w, call), own: new DiskBackups(backupKey(path), call), me: await me(call, device), changes: () => counter.changes };
+}
+const newCounter = (w: SiWorking, call: Call): ChangeCounter => new ChangeCounter(new DiskFolder(w.root, call));
+
+/** Open the project file at `path` into the empty working copy `w`. Null when there is no such file; what can't be shared (saved by a newer version, a damaged history) is thrown. */
+export async function openShared(path: string, w: SiWorking, call: Call, device: string): Promise<SharedFile | null> {
+  const counter = newCounter(w, call), at = await placeOf(path, w, counter, call, device), live = await LiveProject.open(at);
+  return live && { live, counter, renamed: at.store.renamed, renamedRoot: at.store.renamedRoot };
+}
+/** Go on with a working copy that a crash left. 'alone': it was shared, but what it was made from can't be read any more. Null: it never was. */
+export async function recoverShared(path: string, w: SiWorking, call: Call, device: string): Promise<SharedFile | 'alone' | null> {
+  if (!(await besideOf(w, call).read('share.json'))) return null;
+  const counter = newCounter(w, call), live = await LiveProject.recover(await placeOf(path, w, counter, call, device));
+  return live ? { live, counter, renamed: [], renamedRoot: '' } : 'alone';
+}
+/** Share a project that was just saved to `path` from this working copy. */
+export async function shareSaved(path: string, w: SiWorking, counter: ChangeCounter, call: Call, device: string): Promise<LiveProject | null> {
+  return LiveProject.open(await placeOf(path, w, counter, call, device), { isThere: true });
+}
+/** Save As: the project and its history to another file. False when something else was written there meanwhile. */
+export function saveSharedTo(live: LiveProject, path: string, call: Call): Promise<boolean> {
+  const to = new DiskStore(path, call), from = live.session.store;
+  // (the hidden files its project file was opened with go along)
+  if (from instanceof DiskStore) to.hidden = from.hidden;
+  return live.saveTo(to);
+}
+
+/** What there is to tell about what came from others, or couldn't. `lasting`: what stays so until someone does something about it. */
+export function wordsOf(got: Got, name: string): { came: string; lasting: string[] } {
+  const by = [...new Set(got.brought.map((e) => e.by || 'Someone'))], last = by.pop();
+  return {
+    came: last && got.isChanged ? `${by.length ? `${by.join(', ')} and ${last}` : last} changed ${name}. The changes are in the project now, and listed in Review ▸ Reviewing Pane.` : '',
+    lasting: [...got.problems.flatMap((p) => problemText(p, name) ?? []), ...(got.missing.length ? [`The new version of ${got.missing.slice(0, 3).join(', ')}${got.missing.length > 3 ? ` and ${got.missing.length - 3} more` : ''} has not arrived, so the one from before is kept.`] : [])],
+  };
+}

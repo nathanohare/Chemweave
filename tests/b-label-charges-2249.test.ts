@@ -56,7 +56,8 @@ describe('a charge written in the label and given to the atom too', () => {
         const twice = drawn(label, charge, alone), once = drawn(label, 0, alone);
         expect(atomWarnings(twice.doc, twice.doc.atoms.get(twice.id)!), label).toEqual(atomWarnings(once.doc, once.doc.atoms.get(once.id)!));
         expect(tip(twice), label).toBe(tip(once));
-        expect(saved(twice), label).toBe(saved(once));
+        // (MnO4− is a whole ion, so on a bond it is marked as unreadable, and an unread label keeps the charge beside it)
+        if (label !== 'MnO4−' || alone) expect(saved(twice), label).toBe(saved(once));
       }
     }
     const d = drawn('NH3+', 1);

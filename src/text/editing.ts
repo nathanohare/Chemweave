@@ -11,7 +11,7 @@ import type { Rect } from '../geom';
 import * as rt from '../richtext';
 import { charAfter, charBefore } from './clusters';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
-import { copiedParas, cleanPara, editParas, fitParas, goesOn, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, paraShared, storedParas } from './paragraphs';
+import { copiedParas, cleanPara, editParas, fitParas, indentPatch, itemPatches, listPatch, wholeItems, paraAt, paraCount, paraRange, paraShared, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
 import { parseRev, revText, trackFormatting, trackFormattingIn, trackedReplace, trackedReplaceAll, trackingFormatting } from '../document/revisions';
 import { LINK_LOOK, linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
@@ -824,11 +824,8 @@ export class TextEditing {
   }
 
   /** The paragraphs from `a` to `b`, out to the whole of the items their Shift+Enter lines are in. */
-  private wholeItems([a, b]: [number, number]): [number, number] {
-    const paras = this.t.paras;
-    while (a > 0 && paras[a] && goesOn(paras[a])) a--;
-    while (paras[b + 1] && goesOn(paras[b + 1])) b++;
-    return [a, b];
+  private wholeItems(of: [number, number]): [number, number] {
+    return wholeItems(fitParas(this.t.paras, paraCount(this.text)), of);
   }
 
   /** Bullets or numbers on the selected paragraphs; off again if they all have them already. */
