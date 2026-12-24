@@ -26,6 +26,7 @@ import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
 import { bracketsFor } from './cdxml-brackets';
 import { trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
+import { withOverlaidText, withoutGuides } from '../io/phonetic';
 import { WORD_MAX_COLS } from '../table';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
@@ -594,6 +595,8 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
     z = unzipDocx(bytes);
     if (!z['word/document.xml']) { const e = new Error('word/document.xml'); e.name = 'KeyError'; throw e; }
     doc = parseXml(dec.decode(z['word/document.xml']));
+    withoutGuides(doc);
+    withOverlaidText(doc);
   } catch (e) {
     src.error = docxProblem(name, e, 'It may be damaged; save it again from Word.');
     return src;

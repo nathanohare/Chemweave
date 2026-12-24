@@ -2,7 +2,7 @@
 // footer, page numbers, figures and pictures), recorded as shapes and text so the PDF keeps
 // lines and letters sharp and puts every character where it is on screen.
 
-import type { Item } from '../render/vector';
+import type { Item, Seg } from '../render/vector';
 import { VectorContext } from '../render/vector';
 import type { Picture } from '../render/picture';
 import type { Contents } from '../model';
@@ -207,13 +207,14 @@ export function turnItems(items: Item[], o: { x: number; y: number; w: number; h
     const c = one.clip;
     const it = c ? { ...one, clip: boxOf([at(c.x1, c.y1), at(c.x2, c.y1), at(c.x2, c.y2), at(c.x1, c.y2)]) } : one;
     if (it.kind === 'path') {
-      return { ...it, segs: it.segs.map((s) => {
+      const turned = (segs: Seg[]) => segs.map((s): Seg => {
         if (s.k === 'Z') return s;
         const p = at(s.x, s.y);
         if (s.k !== 'C') return { k: s.k, ...p };
         const p1 = at(s.x1, s.y1), p2 = at(s.x2, s.y2);
         return { k: 'C', x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, ...p };
-      }) };
+      });
+      return { ...it, segs: turned(it.segs), ...(it.whole ? { whole: { ...it.whole, segs: turned(it.whole.segs) } } : {}) };
     }
     if (it.kind === 'image') {
       const m = at(it.x + it.w / 2, it.y + it.h / 2);
@@ -555,13 +556,10 @@ export function placeItems(pic: Picture, at: { x: number; y: number; w: number; 
     const it = c ? { ...one, clip: { x1: X(c.x1), y1: Y(c.y1), x2: X(c.x2), y2: Y(c.y2) } } : one;
     if (it.kind === 'text') return { ...it, x: X(it.x), y: Y(it.y), size: it.size * k, widths: it.widths.map((w) => w * k), ...(it.stroke ? { stroke: it.stroke * k } : {}) };
     if (it.kind === 'image') return { ...it, x: X(it.x), y: Y(it.y), w: it.w * kx, h: it.h * ky };
-    return {
-      ...it,
-      ...(it.stroke ? { stroke: { ...it.stroke, width: it.stroke.width * k } } : {}),
-      segs: it.segs.map((s) => (s.k === 'Z' ? s : s.k === 'C'
-        ? { k: 'C', x1: X(s.x1), y1: Y(s.y1), x2: X(s.x2), y2: Y(s.y2), x: X(s.x), y: Y(s.y) }
-        : { k: s.k, x: X(s.x), y: Y(s.y) })),
-    };
+    const put = (segs: Seg[]) => segs.map((s): Seg => (s.k === 'Z' ? s : s.k === 'C'
+      ? { k: 'C', x1: X(s.x1), y1: Y(s.y1), x2: X(s.x2), y2: Y(s.y2), x: X(s.x), y: Y(s.y) }
+      : { k: s.k, x: X(s.x), y: Y(s.y) }));
+    return { ...it, ...(it.stroke ? { stroke: { ...it.stroke, width: it.stroke.width * k } } : {}), segs: put(it.segs), ...(it.whole ? { whole: { ...it.whole, segs: put(it.whole.segs) } } : {}) };
   });
 }
 

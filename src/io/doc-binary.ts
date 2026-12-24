@@ -11,6 +11,7 @@ import { COL_GAP, type DocObject, type DocText, type SectionBreak } from '../doc
 import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
+import { equationText } from './phonetic';
 import { hyperlinkParts } from './field-link';
 import { linkFromTarget } from '../links';
 import { tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
@@ -273,10 +274,10 @@ const MAX_FIELD_DEPTH = 64;
  * What a field met in an outer field's instruction shows is part of that instruction, not text.
  */
 class FieldStack {
-  private all: { inCode: boolean; code: string; link?: string }[] = [];
+  private all: { inCode: boolean; code: string; seen: string; link?: string; /** Where its result starts. */ from?: number }[] = [];
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
-  private codes: { inCode: boolean; code: string; link?: string }[] = [];
-  private links: { inCode: boolean; code: string; link?: string }[] = [];
+  private codes: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
+  private links: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
   /**
    * The outermost fields let go past the cap, in the order they began: each is true while still in its instruction. It is the outermost
    * and not the newest that go, so fields that never end (a damaged file) don't cost the links after them.
@@ -285,7 +286,7 @@ class FieldStack {
   /** How many of those are still in their instruction (what is read in one then is that instruction, not text). */
   private goneInCode = 0;
   /** Where the instruction of a field let go is read to and dropped. */
-  private sink = { inCode: true, code: '' };
+  private sink = { inCode: true, code: '', seen: '' };
 
   get length(): number { return this.all.length + this.goneCode.length; }
 
@@ -296,12 +297,13 @@ class FieldStack {
       if (old.inCode) { this.goneInCode++; this.codes.shift(); }
       if (this.links[0] === old) this.links.shift();
     }
-    const f = { inCode: true, code: '' };
+    const f: FieldStack['all'][number] = { inCode: true, code: '', seen: '' };
     this.all.push(f);
     this.codes.push(f);
   }
 
-  separate(): void {
+  /** The innermost field's result starts, at character `at` of the text. */
+  separate(at: number): void {
     const f = this.all[this.all.length - 1];
     if (!f) {
       const last = this.goneCode.length - 1;
@@ -310,23 +312,26 @@ class FieldStack {
     }
     if (!f.inCode) return;
     f.inCode = false;
+    f.from = at;
     this.codes.pop();
     f.link = hyperlinkOf(f.code);
     if (f.link) this.links.push(f);
   }
 
-  end(): void {
+  /** The end of the innermost field, at character `at`; the instruction (what of it is neither deleted nor hidden) of one with no result, or an empty one. */
+  end(at: number): string | undefined {
     const f = this.all.pop();
-    if (!f) { if (this.goneCode.pop()) this.goneInCode--; return; }
+    if (!f) { if (this.goneCode.pop()) this.goneInCode--; return undefined; }
     if (f.inCode) this.codes.pop();
     if (this.links[this.links.length - 1] === f) this.links.pop();
+    return f.inCode || f.from === at - 1 ? f.seen : undefined;
   }
 
   /** Text read now is part of this field's instruction (the innermost field still in its code), or none. */
-  code(): { code: string } | undefined {
+  code(): { code: string; seen: string } | undefined {
     const f = this.codes[this.codes.length - 1];
     if (f || !this.goneInCode) return f;
-    this.sink.code = '';
+    this.sink.code = this.sink.seen = '';
     return this.sink;
   }
 
@@ -1028,12 +1033,16 @@ class DocReader {
         const { ch, fc } = chars[cp];
         const code = ch.charCodeAt(0);
         if (code === 0x13) { fields.begin(); continue; }
-        if (code === 0x14 && fields.length) { fields.separate(); continue; }
-        if (code === 0x15 && fields.length) { fields.end(); continue; }
+        if (code === 0x14 && fields.length) { fields.separate(cp); continue; }
+        const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
+        if (code === 0x15 && fields.length) {
+          const text = this.overlaid(fields, c, cp), link = fields.link();
+          if (text) runs.push({ ...this.look(c), ...(link ? { link } : {}), text });
+          continue;
+        }
         // (what a field in an outer field's instruction shows is part of that instruction, not text)
         const field = fields.code();
-        if (field) { field.code += ch; continue; }
-        const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
+        if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += ch; continue; }
         if (c.deleted || c.hidden) continue;
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
         // (a line break, 0x0B, ends a line of the paragraph: the next is a soft line of it, as in the text)
@@ -1064,6 +1073,19 @@ class DocReader {
 
   /** The first section's columns, when it has more than one. */
   private firstPage: Section['page'] | null = null;
+
+  /**
+   * The innermost field ended at a character that looks as `c`: the text it is on where it lays characters over one another and has no result
+   * (Word's phonetic guides and enclosed characters: overlaidText), else ''. In another field's instruction it is part of that.
+   */
+  private overlaid(fields: FieldStack, c: Chp, at: number): string {
+    const code = fields.end(at), got = code !== undefined ? equationText(code) : null;
+    if (!got || c.deleted || c.hidden) return '';
+    const outer = fields.code();
+    if (outer) { outer.code += got.text; outer.seen += got.text; return ''; }
+    this.warnings.add(got.note);
+    return got.text;
+  }
 
   /** Pictures and drawn shapes left out (in the text and the notes). */
   private pictures = 0;
@@ -1227,6 +1249,17 @@ class DocReader {
       cellLine = null;
       cellCounter = new ListCounter();
     };
+    /** Text read at file position `fc`, put in the cell or the paragraph it is in. */
+    const putText = (text: string, base: rt.RunStyle, link: string | undefined, fc: number) => {
+      if (lookup(pap, fc)?.inTable || cell.length) {
+        // (the paragraph a character is in says whether it is in a table, from its paragraph mark)
+        cell.push({ ...base, ...(link ? { link } : {}), text });
+        return;
+      }
+      if (rows.length) flushTable();
+      if (pend && pend.look === base && pend.link === link) pend.text += text;
+      else { flushText(); pend = { text, look: base, link }; }
+    };
     for (let cp = 0; cp < chars.length; cp++) {
       const { ch, fc } = chars[cp];
       const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
@@ -1234,11 +1267,15 @@ class DocReader {
       const started = bookmarks.get(cp);
       if (started) pushAll(pendingMarks, started);
       if (code === 0x13) { fields.begin(); continue; }
-      if (code === 0x14 && fields.length) { fields.separate(); continue; }
-      if (code === 0x15 && fields.length) { fields.end(); continue; }
+      if (code === 0x14 && fields.length) { fields.separate(cp); continue; }
+      if (code === 0x15 && fields.length) {
+        const text = this.overlaid(fields, c, cp);
+        if (text) putText(text, this.look(c), fields.link(), fc);
+        continue;
+      }
       // (what a field in an outer field's instruction shows is part of that instruction, not text)
       const field = fields.code();
-      if (field) { field.code += ch; continue; }
+      if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += ch; continue; }
       if (c.deleted) { this.warnings.add('Tracked deletions were left out (the text is as it will read).'); continue; }
       if (c.hidden && code !== 0x0d && code !== 0x07) continue;
       const link = fields.link();
@@ -1300,14 +1337,7 @@ class DocReader {
         else if (code < 0x20) continue;
       }
       if (text === ch && code >= 0x20) { const shown = this.shownChar(c, ch); if (!shown.text) continue; text = shown.text; base = shown.look; }
-      if (lookup(pap, fc)?.inTable || cell.length) {
-        // (the paragraph a character is in says whether it is in a table, from its paragraph mark)
-        cell.push({ ...base, ...(link ? { link } : {}), text });
-        continue;
-      }
-      if (rows.length) flushTable();
-      if (pend && pend.look === base && pend.link === link) pend.text += text;
-      else { flushText(); pend = { text, look: base, link }; }
+      putText(text, base, link, fc);
     }
     if (cell.length) endCell();
     if (row.length) rows.push({ cells: row });
