@@ -4,4 +4,3 @@ Fixed: Canvas: N2 between a metal and a double bond to C, N or O gets no hydroge
 Fixed: Canvas: A metal label with a chain that ends in SO3, such as Cu(CH2)3SO3, is read as a sulfonic acid again.
 Fixed: Canvas: A formula under a structure, such as CF4 or PF6, is not taken for a compound number.
 Fixed: Canvas: Expand Label on Cp and other π ligands selects the middle of the ring with its atoms.
-Fixed: Canvas: An ion typed in square brackets with a bond to it, such as [Fe(CN)6]3- beside K+ or [PF6]-, is read, and is the same ion when a ChemDraw file is opened again.
