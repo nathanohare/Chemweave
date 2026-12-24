@@ -517,6 +517,12 @@ struct UpdateFound {
     raw_json: serde_json::Value,
 }
 
+/// What update_check fails with when there is a newer version, but no installer of it for this
+/// system yet: each system's joins the release when it is ready (.github/workflows/desktop-publish.yml).
+/// src/updates.ts knows it by this text.
+#[cfg(desktop)]
+const NO_INSTALLER_YET: &str = "no-installer-yet";
+
 #[cfg(desktop)]
 /// Help > Check for Updates, and the check when the app starts: ask the chosen channel for a
 /// newer version. Nothing when this is the newest.
@@ -529,7 +535,10 @@ async fn update_check(webview: tauri::Webview, channel: String, target: Option<S
     let Some(update) = updater_for(webview.app_handle(), &channel, target.as_deref())?
         .check()
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| match e {
+            tauri_plugin_updater::Error::TargetNotFound(_) | tauri_plugin_updater::Error::TargetsNotFound(_) => NO_INSTALLER_YET.to_string(),
+            e => e.to_string(),
+        })?
     else {
         return Ok(None);
     };

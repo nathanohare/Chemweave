@@ -50,9 +50,12 @@ jobs:
         env:
           TAG: ${{ steps.pick.outputs.tag }}
         run: |
-          retry="$PWD/scripts/retry.mjs"
+          retry="$PWD/scripts/retry.mjs"; release="$PWD/scripts/release.mjs"
           mkdir -p "$RUNNER_TEMP/s" && cd "$RUNNER_TEMP/s"
           node "$retry" -- gh release download "$TAG" --pattern latest.json --clobber
+          # each system's installers join a release when they are ready (desktop-publish.yml): one that
+          # still lacks a system would leave that system with no stable version at all
+          node "$release" complete "${TAG#v}" latest.json || { echo "::error::$TAG isn't complete yet, so it wasn't marked stable. Run this again when all its installers are on the release, or choose an earlier version."; exit 1; }
           mv latest.json stable.json
           notes="Stable is $TAG ($(date -u +%Y-%m-%d)): a version tried on a real computer before it was offered. The app's Stable update channel installs this one; the Latest channel gets every build."
           if ! gh release view stable --json tagName > /dev/null 2>&1; then

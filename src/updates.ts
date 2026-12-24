@@ -67,7 +67,15 @@ export async function appVersion(): Promise<string> {
   return getVersion();
 }
 
-/** Ask GitHub for a newer version on a channel. Null when this is the newest; throws when GitHub can't be reached. */
+/** There is a newer version, but its installer for this system isn't on the release yet (each system's joins it when ready). */
+export class InstallerNotReady extends Error {
+  override name = 'InstallerNotReady';
+}
+
+/** What update_check fails with then (NO_INSTALLER_YET in src-tauri/src/lib.rs). */
+const NO_INSTALLER_YET = 'no-installer-yet';
+
+/** Ask GitHub for a newer version on a channel. Null when this is the newest; throws when GitHub can't be reached, and InstallerNotReady. */
 export async function findRelease(channel: UpdateChannel = 'latest'): Promise<Release | null> {
   if (!canUpdate) return null;
   const { invoke } = await import('@tauri-apps/api/core');
@@ -75,7 +83,8 @@ export async function findRelease(channel: UpdateChannel = 'latest'): Promise<Re
   const inPlace = (await portableInfo())?.updatesInPlace ?? false;
   // the app's own check (src-tauri/src/lib.rs), which can read either channel; the updater's
   // JavaScript then downloads and installs what it found
-  const found = await invoke<ConstructorParameters<typeof Update>[0] | null>('update_check', { channel, target: inPlace ? PORTABLE_TARGET : null });
+  const found = await invoke<ConstructorParameters<typeof Update>[0] | null>('update_check', { channel, target: inPlace ? PORTABLE_TARGET : null })
+    .catch((e: unknown) => { throw e === NO_INSTALLER_YET ? new InstallerNotReady('its installer for this computer is not ready yet') : e; });
   if (!found) return null;
   const u = new Update(found);
   return {

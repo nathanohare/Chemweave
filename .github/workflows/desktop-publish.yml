@@ -1,0 +1,115 @@
+name: Desktop app, publish
+
+# Puts one system's installers (or the command line's packages) on the release of this version of
+# main, for the Desktop app workflow (desktop.yml): the first to be ready makes the release, and the
+# others are added to it. latest.json, which the app's File > Check for Updates reads, gains each
+# system's line with its installers; the release's notes say which systems are still to come.
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: What to publish (the name of the build's artifact)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: publish
+    permissions:
+      contents: write # to publish releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # One publish at a time, so two installers ready together can't both make the release or lose
+    # each other's line in latest.json, and two versions can't both decide which is "latest". All of
+    # them wait their turn (queue: max): without it GitHub keeps only the newest one waiting, and
+    # the installers of the others would never be published.
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
+      queue: max
+    env:
+      VERSION: 0.1.${{ github.run_number }}
+    steps:
+      # the whole history and its tags: the notes are the change files added since the last release
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.artifact }}
+          path: out
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # what changed: the change files (changes/) added since the last release, never the merge
+          # commit's message, which for staging into main is often an empty pull request template
+          # (the same notes each time: this version's own tag doesn't count as the last release)
+          node scripts/changelog.mjs notes "$RUNNER_TEMP/notes.txt" "$VERSION"
+          # what is on the release already, so its latest.json gains this system's line
+          mkdir -p "$RUNNER_TEMP/before"
+          made=false
+          if gh release view "v$VERSION" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"; then
+            made=true
+            if grep -qx latest.json "$RUNNER_TEMP/assets.txt"; then
+              node scripts/retry.mjs -- gh release download "v$VERSION" --pattern latest.json --dir "$RUNNER_TEMP/before" --clobber
+            fi
+          fi
+          # latest.json (for a system's installers), and the notes with which systems are still to come
+          node scripts/release.mjs manifest "$VERSION" "$RUNNER_TEMP/notes.txt" out "$RUNNER_TEMP/before/latest.json" "$RUNNER_TEMP/body.txt"
+          # the signatures are inside latest.json; the release lists the installers, latest.json last,
+          # so it never names one that isn't there yet
+          files=(); for f in out/*; do [[ "$f" == *.sig || "$f" == */latest.json ]] || files+=("$f"); done
+          # not marked "latest" yet: builds can finish out of order, and an older one must not
+          # take "latest" (and so the updater's latest.json) from a newer one
+          # not through scripts/retry.mjs: a create that fails part way can leave the release
+          # behind, and a second create of the same tag then fails anyway (re-run the job instead:
+          # it adds to the release it finds)
+          if [ "$made" = false ]; then
+            gh release create "v$VERSION" --title "Chemweave $VERSION (beta)" --notes-file "$RUNNER_TEMP/body.txt" --target "$GITHUB_SHA" --latest=false
+          fi
+          node scripts/retry.mjs -- gh release upload "v$VERSION" "${files[@]}" --clobber
+          if [ -f out/latest.json ]; then node scripts/retry.mjs -- gh release upload "v$VERSION" out/latest.json --clobber; fi
+          node scripts/retry.mjs -- gh release edit "v$VERSION" --notes-file "$RUNNER_TEMP/body.txt"
+      - name: Mark the highest version as latest
+        # (the command line alone, before any installer, is no update yet)
+        if: ${{ hashFiles('out/latest.json') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # (only releases with a latest.json: one that has just the command line so far would leave the
+          # app's update check with nothing to read)
+          node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select((.draft or .prerelease) | not) | select(any(.assets[]; .name == "latest.json")) | {tagName: .tag_name}]' > "$RUNNER_TEMP/releases.json"
+          newest=$(node scripts/release.mjs newest "$VERSION" "$RUNNER_TEMP/releases.json")
+          node scripts/retry.mjs -- gh release edit "$newest" --latest
+          echo "Latest release: $newest"
+      # CHANGELOG.md on main, made again from changes/ with this version's section; the only commit
+      # this workflow makes (marked [skip ci], so it doesn't start another build).
+      # main's ruleset (main from staging) lets only admins and deploy keys push to main; GitHub
+      # Actions' own token can't be on its bypass list in a personal repository. So the push goes
+      # over SSH with the CHANGELOG_DEPLOY_KEY key (docs/developers.md, Only staging merges into
+      # main), pinned to GitHub's published host key. The key is checked first, so a missing or
+      # badly pasted secret fails at once with a clear message rather than after the retries.
+      - name: Update CHANGELOG.md
+        env:
+          DEPLOY_KEY: ${{ secrets.CHANGELOG_DEPLOY_KEY }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::The CHANGELOG_DEPLOY_KEY secret is not set, so CHANGELOG.md can't be pushed to main (docs/developers.md, Only staging merges into main)."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/changelog_key"
+          ( umask 077; printf '%s\n' "$DEPLOY_KEY" | tr -d '\r' > "$key" )
+          unset DEPLOY_KEY
+          trap 'rm -f "$key"' EXIT
+          if ! ssh-keygen -y -P '' -f "$key" > /dev/null; then
+            echo "::error::The CHANGELOG_DEPLOY_KEY secret is not a private key without a passphrase; paste the whole private key file again."
+            exit 1
+          fi
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/known_hosts"
+          git remote set-url --push origin "git@github.com:${GITHUB_REPOSITORY}.git"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes"
+          node scripts/retry.mjs -- node scripts/changelog.mjs push "$VERSION"

@@ -2,9 +2,12 @@
 
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error a plain JavaScript script
-import { manifest, installers, portableZip, newestTag } from '../scripts/release.mjs';
+import { manifest, installers, portableZip, newestTag, withEarlier, missingSystems, releaseBody } from '../scripts/release.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 describe('releases', () => {
   it('names every platform the updater asks for, with its signed installer', () => {
@@ -48,6 +51,53 @@ describe('releases', () => {
     const all = installers('0.1.91');
     const m = manifest('0.1.91', '', { [all.windows.files[0].as]: 'WIN' });
     expect(Object.keys(m.platforms)).toEqual(['windows-x86_64', 'windows-x86_64-nsis']);
+  });
+
+  it('adds a system published later to the ones already there', () => {
+    const all = installers('0.1.91');
+    const first = manifest('0.1.91', 'Notes', { [all.windows.files[0].as]: 'WIN' }, new Date('2026-10-14T20:00:00Z'));
+    const later = manifest('0.1.91', 'Notes', { [all.macos.files[1].as]: 'MAC' }, new Date('2026-10-14T23:00:00Z'));
+    const both = withEarlier(later, first);
+    expect(both.platforms['windows-x86_64'].signature).toBe('WIN');
+    expect(both.platforms['darwin-aarch64'].signature).toBe('MAC');
+    expect(both.pub_date).toBe('2026-10-14T20:00:00.000Z');
+    expect(missingSystems(both)).toEqual(['Linux']);
+    // a job run again replaces its own lines, and another version's file is never mixed in
+    expect(withEarlier(manifest('0.1.91', '', { [all.windows.files[0].as]: 'AGAIN' }), first).platforms['windows-x86_64'].signature).toBe('AGAIN');
+    expect(withEarlier(later, { ...first, version: '0.1.90' })).toBe(later);
+    expect(withEarlier(later, null)).toBe(later);
+  });
+
+  it('says on the release which installers are still to come, and nothing once all are there', () => {
+    expect(releaseBody('Notes\n', ['macOS'])).toMatch(/^Notes\n\nThe installer for macOS will be added here when ready\. .*earlier version/);
+    expect(releaseBody('Notes', ['Windows', 'macOS', 'Linux'])).toContain('The installers for Windows, macOS and Linux will be added');
+    expect(releaseBody('Notes', [])).toBe('Notes\n');
+  });
+
+  it('writes latest.json with the earlier systems, none for the command line alone, and stops at unsigned installers', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'release-'));
+    try {
+      const at = (n: string) => join(dir, n);
+      const run = (...a: string[]) => spawnSync(process.execPath, ['scripts/release.mjs', ...a], { encoding: 'utf8' });
+      const make = () => run('manifest', '0.1.91', at('notes.txt'), dir, at('before.json'), at('body.txt'));
+      const all = installers('0.1.91');
+      writeFileSync(at('notes.txt'), 'Notes');
+      writeFileSync(at('chemweave-0.1.91.tgz'), '');
+      expect(make().status).toBe(0);
+      expect(existsSync(at('latest.json'))).toBe(false);
+      expect(readFileSync(at('body.txt'), 'utf8')).toContain('Windows, macOS and Linux');
+      writeFileSync(at(all.linux.files[0].as), '');
+      expect(make().stderr).toContain('No signed installers to list');
+      writeFileSync(at(`${all.linux.files[0].as}.sig`), 'LINUX');
+      writeFileSync(at('before.json'), JSON.stringify(manifest('0.1.91', 'Notes', { [all.windows.files[0].as]: 'WIN' })));
+      expect(make().status).toBe(0);
+      expect(missingSystems(JSON.parse(readFileSync(at('latest.json'), 'utf8')))).toEqual(['macOS']);
+      expect(readFileSync(at('body.txt'), 'utf8')).toContain('The installer for macOS');
+      const stable = run('complete', '0.1.91', at('latest.json'));
+      expect(stable.status).toBe(1);
+      expect(stable.stderr).toContain('no installer for macOS');
+      expect(run('complete', '0.1.91', at('before.json')).status).toBe(1);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   it('marks the highest version latest, whichever finished publishing last', () => {

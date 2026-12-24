@@ -7,12 +7,17 @@
 //   node scripts/release.mjs collect <version> <platform: windows|macos|linux> <out dir>
 //     After a build: copies that platform's installers (and the updater's signatures) into
 //     <out dir> with names without spaces, and on Windows makes the portable zip.
-//   node scripts/release.mjs manifest <version> <notes file> <dir>
-//     Once every platform is built and collected into <dir>: writes latest.json there, the
-//     newest version, what changed, and where each platform's signed installer is.
+//   node scripts/release.mjs manifest <version> <notes file> <dir> [<earlier latest.json> [<body file>]]
+//     Once a platform is built and collected into <dir>: writes latest.json there, the newest
+//     version, what changed, and where each platform's signed installer is, with those an earlier
+//     publish of the same version put in <earlier latest.json> (there may be none). <body file>
+//     gets the release's notes, which also say which systems' installers are still to come. (With
+//     only the command line's packages in <dir>, latest.json isn't written.)
+//   node scripts/release.mjs complete <version> <latest.json>
+//     Fails unless latest.json has an installer for every system (Mark a release as stable).
 //   node scripts/release.mjs newest <version> <releases file>
 //     After publishing: prints the tag of the highest version among the releases in <releases
-//     file> (gh release list --json tagName) and this one, the release to mark "latest". The
+//     file> (a list of { tagName }) and this one, the release to mark "latest". The
 //     updater reads releases/latest/download/latest.json, so "latest" must never go to an older
 //     build that happened to finish publishing last.
 //
@@ -109,6 +114,28 @@ export function manifest(version, notes, signatures, date = new Date()) {
   return { version, notes: notes.trim(), pub_date: date.toISOString(), platforms };
 }
 
+/** The systems a release can be for, by the start of their names in latest.json. */
+const SYSTEMS = [['windows', 'Windows'], ['darwin', 'macOS'], ['linux', 'Linux']];
+
+/** The systems latest.json has no installer for yet. */
+export function missingSystems(latest) {
+  const has = Object.keys(latest?.platforms ?? {});
+  return SYSTEMS.filter(([key]) => !has.some((p) => p.startsWith(`${key}-`))).map(([, name]) => name);
+}
+
+/** latest.json with the installers an earlier publish of the same version put in `before` as well. */
+export function withEarlier(latest, before) {
+  if (before?.version !== latest.version) return latest;
+  return { ...latest, pub_date: before.pub_date ?? latest.pub_date, platforms: { ...before.platforms, ...latest.platforms } };
+}
+
+/** The release's notes, with the systems whose installers are still to come, for whoever is there to download one. */
+export function releaseBody(notes, missing) {
+  if (!missing.length) return `${notes.trim()}\n`;
+  const names = missing.length > 1 ? `${missing.slice(0, -1).join(', ')} and ${missing.at(-1)}` : missing[0];
+  return `${notes.trim()}\n\nThe ${missing.length > 1 ? 'installers' : 'installer'} for ${names} will be added here when ready. Until then, use the one of an [earlier version](https://github.com/${REPO}/releases).\n`;
+}
+
 /** The tag with the highest x.y.z version, compared number by number (0.1.100 is above 0.1.99). */
 export function newestTag(tags) {
   const parse = (t) => /^v?(\d+)\.(\d+)\.(\d+)$/.exec(t)?.slice(1).map(Number);
@@ -160,13 +187,22 @@ if (!run) {
     console.log(`${p.portable.exe} → ${p.portable.zip}, ${p.portable.update}`);
   }
 } else if (cmd === 'manifest') {
-  const [notesFile, dir] = rest;
+  const [notesFile, dir, beforeFile, bodyFile] = rest;
   const signatures = {};
   for (const n of readdirSync(dir)) if (n.endsWith('.sig')) signatures[n.slice(0, -4)] = readFileSync(join(dir, n), 'utf8').trim();
-  const latest = manifest(version, readFileSync(notesFile, 'utf8'), signatures);
-  if (!Object.keys(latest.platforms).length) throw new Error('No signed installers to list');
-  writeFileSync(join(dir, 'latest.json'), JSON.stringify(latest, null, 2) + '\n');
-  console.log(`Wrote latest.json for ${version}: ${Object.keys(latest.platforms).join(', ')}`);
+  const notes = readFileSync(notesFile, 'utf8');
+  const before = beforeFile && existsSync(beforeFile) ? JSON.parse(readFileSync(beforeFile, 'utf8')) : null;
+  const own = manifest(version, notes, signatures);
+  const latest = withEarlier(own, before);
+  if (Object.keys(own.platforms).length) {
+    writeFileSync(join(dir, 'latest.json'), JSON.stringify(latest, null, 2) + '\n');
+    console.log(`Wrote latest.json for ${version}: ${Object.keys(latest.platforms).join(', ')}`);
+  } else if (readdirSync(dir).some((n) => /\.(?:exe|msi|dmg|AppImage|deb|rpm)$/.test(n))) throw new Error('No signed installers to list');
+  // (the command line's packages have no line in latest.json)
+  if (bodyFile) writeFileSync(bodyFile, releaseBody(notes, missingSystems(latest)));
+} else if (cmd === 'complete') {
+  const missing = missingSystems(JSON.parse(readFileSync(rest[0], 'utf8')));
+  if (missing.length) { console.error(`Version ${version} has no installer for ${missing.join(' or ')} yet.`); process.exit(1); }
 } else if (cmd === 'newest') {
   const tags = JSON.parse(readFileSync(rest[0], 'utf8')).map((r) => r.tagName);
   console.log(newestTag([...tags, `v${version}`]));

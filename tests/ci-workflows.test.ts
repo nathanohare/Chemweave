@@ -84,9 +84,20 @@ describe('outside services are tried again (scripts/retry.mjs)', () => {
   });
 
   it('the Windows signing step goes through its own retrying script', () => {
-    expect(text('desktop.yml')).toContain('scripts/sign-windows.mjs');
+    expect(text('desktop-build.yml')).toContain('scripts/sign-windows.mjs');
   });
 });
+
+/** What desktop.yml publishes: the job that makes it, and its artifact. */
+const PUBLISHED = [['windows', 'chem-illustrator-windows'], ['macos', 'chem-illustrator-macos'], ['linux', 'chem-illustrator-linux'], ['command-line', 'chemweave-command-line']];
+
+/** One job of a workflow, from its name to the next job's (or a comment between them). */
+function jobOf(src: string, job: string): string {
+  const at = src.indexOf(`\n  ${job}:\n`);
+  if (at < 0) return '';
+  const end = src.slice(at + 1).search(/\n {2}\S/);
+  return end < 0 ? src.slice(at) : src.slice(at, at + 1 + end + 1);
+}
 
 describe('main-only workflows are tried on their pull request without publishing', () => {
   it('the Web version builds on a pull request that changes it, and deploys only from main', () => {
@@ -125,16 +136,49 @@ describe('main-only workflows are tried on their pull request without publishing
     expect(src).toMatch(/pull_request:\n\s+paths:\n\s+- \.github\/workflows\/desktop\.yml/);
     // the release flag is set only for a push to main with the updater key
     expect(src).toContain('if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$SIGNED" = "true" ]; then echo "release=true"');
-    // (the release and the npm job both wait for the release flag; the release also for every installer)
-    expect(src).toMatch(/publish:\n\s+needs: \[plan, build, command-line\]\n(\s+#.*\n)*\s+if: \$\{\{ !cancelled\(\) && needs\.plan\.outputs\.release == 'true' && needs\.build\.result == 'success' \}\}/);
-    expect(src).toMatch(/npm:\n\s+needs: \[plan, command-line, publish\]\n(\s+#.*\n)*\s+if: \$\{\{ !cancelled\(\) && needs\.plan\.outputs\.release == 'true' && needs\.command-line\.result == 'success' && needs\.publish\.result == 'success' && vars\.NPM_PUBLISH == 'true' \}\}/);
-    // code signing and notarization only on main: a pull request builds unsigned (maintainer, 2026-11-24)
-    for (const step of ['Get the Windows signing tool from the cache', 'Sign the Windows app and installers', 'Sign and notarise the Mac app']) {
-      const at = src.indexOf(`- name: ${step}`);
-      expect(at, step).toBeGreaterThan(0);
-      const body = src.slice(at, src.indexOf('\n      - ', at + 1));
-      expect(body, step).toMatch(/if: matrix\.platform == '\w+' && github\.ref == 'refs\/heads\/main'/);
+    // each publish waits for the release flag and its own build only, and npm for the command line's
+    for (const [job, artifact] of PUBLISHED) {
+      expect(jobOf(src, `publish-${job}`), job).toContain([
+        `    needs: [plan, ${job}]`,
+        `    if: \${{ !cancelled() && needs.plan.outputs.release == 'true' && needs.${job}.result == 'success' }}`,
+      ].join('\n'));
+      expect(jobOf(src, `publish-${job}`), job).toContain(`artifact: ${artifact}\n`);
     }
+    expect(src).toMatch(/npm:\n\s+needs: \[plan, command-line, publish-command-line\]\n(\s+#.*\n)*\s+if: \$\{\{ !cancelled\(\) && needs\.plan\.outputs\.release == 'true' && needs\.command-line\.result == 'success' && needs\.publish-command-line\.result == 'success' && vars\.NPM_PUBLISH == 'true' \}\}/);
+    // code signing and notarization only on main: a pull request builds unsigned (maintainer, 2026-11-24)
+    const build = text('desktop-build.yml');
+    for (const step of ['Get the Windows signing tool from the cache', 'Sign the Windows app and installers', 'Sign and notarise the Mac app']) {
+      const at = build.indexOf(`- name: ${step}`);
+      expect(at, step).toBeGreaterThan(0);
+      const body = build.slice(at, build.indexOf('\n      - ', at + 1));
+      expect(body, step).toMatch(/if: inputs\.platform == '\w+' && github\.ref == 'refs\/heads\/main'/);
+    }
+  });
+
+  // Why (2026-12-23): GitHub had no Mac to give for hours, and the finished Windows and Linux
+  // installers of that version waited for it, because one job published all of them at once.
+  it('each system is built and published on its own, and what is ready together is all published', () => {
+    const src = text('desktop.yml');
+    for (const p of ['windows', 'macos', 'linux']) {
+      const job = jobOf(src, p);
+      expect(job, p).toContain('    needs: plan\n');
+      expect(job, p).toContain('uses: ./.github/workflows/desktop-build.yml');
+      expect(job, p).toContain(`platform: ${p}\n`);
+    }
+    // a version still waiting for a machine must not hold up (or be dropped for) the next one
+    expect(src).toContain('group: desktop-${{ github.event.pull_request.number || github.run_id }}');
+    // one publish at a time, and every one of them gets its turn: without "queue: max" GitHub
+    // drops the one that was waiting when another arrives (docs.github.com, Workflow syntax, concurrency)
+    expect(text('desktop-publish.yml')).toMatch(/concurrency:\n\s+group: publish-release\n\s+cancel-in-progress: false\n\s+queue: max\n/);
+    // "latest" goes only to a release the app's update check can read
+    expect(text('desktop-publish.yml')).toContain('select(any(.assets[]; .name == "latest.json"))');
+  });
+
+  it('a version is marked Stable only once every system has its installer', () => {
+    const src = text('stable.yml');
+    const check = src.indexOf('node "$release" complete "${TAG#v}" latest.json');
+    expect(check).toBeGreaterThan(0);
+    expect(check).toBeLessThan(src.indexOf('mv latest.json stable.json'));
   });
 
   it('the iPad app runs on a pull request that changes it, and never sends one to TestFlight', () => {
@@ -156,7 +200,7 @@ describe('main-only workflows are tried on their pull request without publishing
   });
 
   it('a pull request never gets write access for the whole Web version or Desktop app workflow', () => {
-    for (const f of ['pages.yml', 'desktop.yml']) {
+    for (const f of ['pages.yml', 'desktop.yml', 'desktop-build.yml', 'desktop-publish.yml']) {
       const top = text(f).split('\njobs:')[0];
       expect(top, f).toMatch(/permissions:\n\s+contents: read\n/);
       expect(top, f).not.toMatch(/: write/);
@@ -304,7 +348,7 @@ describe.skipIf(process.platform === 'win32')('the deploy key is tried on the pu
   const src = text('main-from-staging.yml');
   const job = src.slice(src.indexOf('\n  deploy-key:'));
   const script = stepScript(src, 'The CHANGELOG.md push to main can authenticate');
-  const release = stepScript(text('desktop.yml'), 'Update CHANGELOG.md');
+  const release = stepScript(text('desktop-publish.yml'), 'Update CHANGELOG.md');
 
   /** Runs the step with stand-ins for git and ssh-keygen that log each call. `lsRemote` is what
    * `git ls-remote` prints; `push` and `keygen` are the exit codes of the push and the key check. */

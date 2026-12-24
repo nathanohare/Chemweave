@@ -26,4 +26,5 @@ jobs:
       # the official image, at a fixed version, with shellcheck inside it
       - uses: docker://rhysd/actionlint:1.7.7
         with:
-          args: -color
+          # (it doesn't know concurrency's queue key yet, which GitHub added in 2026)
+          args: -color -ignore 'unexpected key "queue"'
