@@ -317,6 +317,13 @@ function cssTakes(prop: string, v: string): boolean {
   return CSS_VALUES[prop]?.test(v) ?? true;
 }
 
+/** Whether the next sign from `at` on, past white space, is a quote mark. */
+function quoteNext(style: string, at: number): boolean {
+  const next = /\s*["']/y;
+  next.lastIndex = at;
+  return next.test(style);
+}
+
 /** A style's declarations: parted at each ";" that is in no quotes and no brackets, a comment read as a space (CSS Syntax 3 §4 and §5). */
 function declarations(style: string): string[] {
   const out: string[] = [];
@@ -334,7 +341,7 @@ function declarations(style: string): string[] {
       said += `${style.slice(from, i)} `;
       from = end < 0 ? style.length : end + 2;
       i = from - 1;
-    } else if (c === '(') { deep++; if (!address && /url$/i.test(style.slice(Math.max(0, i - 3), i)) && !/^\s*["']/.test(style.slice(i + 1, i + 21))) address = deep; }
+    } else if (c === '(') { deep++; if (!address && /(?:^|[^\w\-\u0080-\uffff])url$/i.test(style.slice(Math.max(0, i - 4), i)) && !quoteNext(style, i + 1)) address = deep; }
     else if (c === ')') { if (address === deep) address = 0; deep = Math.max(0, deep - 1); }
     else if (c === ';' && !deep) { out.push(said + style.slice(from, i)); said = ''; from = i + 1; }
   }
@@ -419,8 +426,8 @@ const notShown = (el: Element, word: boolean): boolean => {
 };
 /** Take what isn't shown out of pasted HTML, before any of it is read. A table's hidden rows and cells stay, as Excel pastes those of the cells copied, so its columns stay in line. */
 export function dropHidden(dom: Document): void {
-  // (Word says so itself: an e-mail made for Outlook has Word's namespace too, for its buttons)
-  const word = [...dom.querySelectorAll('meta[name]')].some((m) => /^(?:progid|generator)$/i.test(m.getAttribute('name')!) && /^\s*(?:Word\.Document|Microsoft Word)\b/i.test(m.getAttribute('content') ?? ''));
+  // (Word says so itself: an e-mail made for Outlook has Word's namespace too, for its buttons, and one sent on from Outlook has Word's name with "(filtered medium)")
+  const word = [...dom.querySelectorAll('meta[name]')].some((m) => /^(?:progid|generator)$/i.test(m.getAttribute('name')!) && /^\s*(?:Word\.Document|Microsoft Word)\b(?!.*\(filtered medium\))/i.test(m.getAttribute('content') ?? ''));
   for (const el of dom.querySelectorAll('[style], [hidden]')) if (!/^(?:HTML|BODY|TBODY|THEAD|TFOOT|TR|TD|TH|COL|COLGROUP)$/i.test(el.tagName) && notShown(el, word)) el.remove();
 }
 

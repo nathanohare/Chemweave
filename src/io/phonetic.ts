@@ -166,7 +166,7 @@ export function equationText(inst: string): Overlaid | null {
 
 /** Where a field's instruction goes on after white space and the switches any field can have (\* MERGEFORMAT, \* "Font:MS Mincho"). */
 function pastSwitches(inst: string, from: number): number {
-  const one = /\s*\\\*\s*(?:"[^"]*"|[^\s\\"]+)/y, space = /\s*/y;
+  const one = /\s*\\\*\s*(?:"(?:[^"\\]|\\[\s\S])*"|[^\s\\"]+)/y, space = /\s*/y;
   let i = from;
   // bounded: each pass goes on past one switch, and it ends at the first thing that is not one
   for (;;) { one.lastIndex = i; const m = one.exec(inst); if (!m) break; i += m[0].length; }

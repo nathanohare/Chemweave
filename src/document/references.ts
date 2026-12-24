@@ -517,8 +517,9 @@ function looseAnchors(text: string): Set<number> {
   for (const m of text.matchAll(/<(\/?)a(\s[^<>]*)?>/gi)) {
     // (a link with an address is closed before a bare one)
     if (m[1]) { if (links) links--; else bare.pop(); }
-    else if (m[2]?.trim()) links++;
-    else bare.push(m.index);
+    else if (!m[2]?.trim()) bare.push(m.index);
+    // (only one with a property is a link, <a + b> is text; and one that ends itself needs no </a>)
+    else if (/^\s+[\w:-]+\s*=/.test(m[2]) && !/["'\s]\/$/.test(m[2])) links++;
   }
   return new Set(bare);
 }

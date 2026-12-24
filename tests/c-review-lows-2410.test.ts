@@ -82,6 +82,8 @@ describe('an equation field of an old .doc file', () => {
     rt.plainText(readDoc(makeDoc([{ text: `x\x13${inst}\x15y\r`, runs: looks }], [], undefined, {}, [], [], [], fonts)).doc.runs);
   it('in the Symbol font is read with a bracket in the quotes of a switch', () => {
     expect(read(' EQ \\* "Font (a)" \\o(b,c)')).toBe('xβχy');
+    // (a quote mark with a backslash before it does not end the quotes)
+    expect(read(' EQ \\* "Font \\"a\\" (b)" \\o(b,c)')).toBe('xβχy');
   });
   it('shows a character of Insert ▸ Symbol that has a backslash before it', () => {
     const inst = ' EQ \\o(\\(,c)', at = 2 + inst.indexOf('\\(,') + 1;
@@ -91,6 +93,19 @@ describe('an equation field of an old .doc file', () => {
     expect(shown(2, 0x2b, 0xf0)).toBe('x+cy');
     expect(shown(1, 0x62, 0)).toBe('xbcy');
     expect(shown(1, 0x29, 0)).toBe('x)cy');
+    // (one of a font of signs has no letter to show here, and is no bracket)
+    expect(shown(1, 0x4a, 0xf0)).toBe('xcy');
+  });
+  it('reads a quote mark, a backslash and a sign put in with Insert ▸ Symbol', () => {
+    const put = (inst: string, lo: number, hi = 0) => { const at = 2 + inst.indexOf('('); return read(inst, [[at, at + 1, [0x55, 0x08, 1, 0x09, 0x6a, 1, 0, lo, hi]], [at + 1, 2 + inst.length, symbol]]); };
+    expect(put(' EQ \\* "a( \\o(b,c)', 0x22)).toBe('xβχy');
+    const inst = ' EQ \\o(a(b,c)', at = 2 + inst.indexOf('(b');
+    const sign = (lo: number, hi: number) => read(inst, [[at, at + 1, [0x55, 0x08, 1, 0x09, 0x6a, 1, 0, lo, hi]]]);
+    expect(sign(0x5c, 0)).toBe('xa\\bcy');
+    expect(sign(0x4a, 0xf0)).toBe('xabcy');
+  });
+  it('is read with another in it that lays brackets or commas down', () => {
+    expect(read(' EQ \\o(a,\x13 EQ \\o(b\\,,c\\)) \x15)', [])).toBe('xab,c)y');
   });
 });
 
@@ -120,6 +135,9 @@ describe('hidden text of a web page', () => {
     expect(shows('background:url(a/*b.png);display:none')).toBe(false);
     expect(shows('background:url(a\'b.png);display:none')).toBe(false);
     expect(shows('background:url( \'a;b)\');display:none')).toBe(false);
+    expect(shows(`background:url(${' '.repeat(30)}'a;b)');display:none`)).toBe(false);
+    // (a function whose name only ends in url is none: it can have a comment)
+    expect(shows('color:my-url(/*)*/);display:none')).toBe(false);
   });
 });
 
@@ -129,6 +147,9 @@ describe('a button of an e-mail made for Outlook', () => {
     expect(mail('')).toBe('abc');
     expect(mail('<meta name="viewport" content="width=device-width">')).toBe('abc');
     expect(mail('<meta name=Generator content="Microsoft Word 15">')).toBe('ac');
+    expect(mail('<meta name=ProgId content=Word.Document>')).toBe('ac');
+    // (what Outlook sends on)
+    expect(mail('<meta name=Generator content="Microsoft Word 15 (filtered medium)">')).toBe('abc');
   });
 });
 
@@ -147,6 +168,7 @@ describe('a thesis in a citation manager\'s record', () => {
     const tagged = { ...item, publisher: '<b></b>' };
     expect(cslFromRef({ ...ref, publisher: '<b></b>', ...live(tagged) } as never)).toEqual(tagged);
     expect(back({ type: 'book' })).toMatchObject({ type: 'book', publisher: 'Example University' });
+    expect(cslFromRef({ ...ref, type: 'book', publisher: '<b></b>', ...live(tagged) } as never)).toEqual({ id: 1, type: 'book', title: 'A', publisher: 'Example University' });
   });
 });
 
@@ -154,6 +176,16 @@ describe('a reference with entities written twice', () => {
   it('is not taken for changed in a citation manager\'s record', () => {
     const item = { id: 1, type: 'book', title: 'A &amp;amp;lt; B', publisher: 'Example &amp;amp; Press' };
     expect(cslFromRef({ ...refFromCsl(item), live: { app: 'zotero', id: 1, item } } as never)).toEqual(item);
+  });
+  it('and one typed here, where the record has none, is a change', () => {
+    const item = { id: 1, type: 'book', title: 'A & B' };
+    expect(cslFromRef({ ...refFromCsl(item), title: 'A &amp; B', live: { app: 'zotero', id: 1, item } } as never)).toMatchObject({ title: 'A &amp; B' });
+    // (a file saved with the record's own tags in the title)
+    const tagged = { id: 1, type: 'book', title: 'A <i>B</i>' };
+    expect(cslFromRef({ ...refFromCsl(tagged), title: 'A <i>B</i>', live: { app: 'zotero', id: 1, item: tagged } } as never)).toEqual(tagged);
+    const record = '<record><ref-type name="Book">6</ref-type><titles><title>A &amp; B</title></titles></record>';
+    const ref = refFromEndNote(new DOMParser().parseFromString(record, 'text/xml').documentElement as never, 'r1');
+    expect(endNoteRecord({ ...ref, title: 'A &amp; B', live: { app: 'endnote', record } } as never)).toContain('A &amp;amp; B');
   });
   it('nor in EndNote\'s', () => {
     const record = '<record><ref-type name="Book">6</ref-type><titles><title>A</title></titles><publisher>Example &amp;amp;amp; Press</publisher></record>';
@@ -168,6 +200,9 @@ describe('a title with a link that has no address', () => {
     expect(untagged('The <a href="https://example.com">Example</a> Press</a>')).toBe('The Example Press');
     expect(untagged('Mean radius <a> of <a href="https://example.com">drops</a>')).toBe('Mean radius <a> of drops');
     expect(untagged('<a href="https://example.com">radius <a></a>')).toBe('radius <a>');
+    // (text in the form of a tag, and a link that ends itself, close nothing)
+    expect(untagged('<a>mean <a + b> text</a>')).toBe('mean <a + b> text');
+    expect(untagged('<a>mean <a href="https://example.com"/> text</a>')).toBe('mean text');
   });
 });
 
@@ -177,6 +212,9 @@ describe('a power of ten typed with a unit', () => {
     expect(readWithUnit('−2E3 mg')).toMatchObject({ value: -2000 });
     expect(readWithUnit('1e-3mL')).toMatchObject({ value: 0.001 });
     expect(unitEntry('9.5e1 %', undefined, '%').input).toBe('9.5e1');
+    expect(unitEntry('1.5e−2 %', undefined, '%').input).toBe('1.5e-2');
+    expect(unitEntry('2e5%', undefined, '%').input).toBe('2e5%');
+    expect(unitEntry('1e13 %', undefined, '%').input).toBe('1e13 %');
     // (a code, and one no cell shows in full)
     expect(readWithUnit('2E5M')).toBeNull();
     expect(readWithUnit('1e-200 mL')).toBeNull();
@@ -188,5 +226,9 @@ describe('a power of ten typed with a unit', () => {
     expect(filterValue(s, rows, 0, '−1e-3 mL')).toBe(-0.001);
     expect(filterValue(s, rows, 0, '1e3 µL')).toBe(1);
     expect(filterValue(s, rows, 1, '−1e−3 widgets')).toBe(-0.001);
+    // (a code, and more than a cell shows in full, are text here too)
+    expect(filterValue(s, rows, 0, '2E5mL')).toBe('2E5mL');
+    expect(filterValue(s, rows, 1, '2E5widgets')).toBe('2E5widgets');
+    expect(filterValue(s, rows, 0, '1e13 mL')).toBe('1e13 mL');
   });
 });

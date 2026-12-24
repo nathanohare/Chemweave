@@ -52,13 +52,22 @@ export function unitOfFormat(code: string | undefined): Unit | null {
   return m ? UNITS.find((u) => plain(u.unit) === plain(m[1])) ?? null : null;
 }
 
+/**
+ * The power of ten of a number typed with a unit (0 without one), or null where the text is no amount: a power without
+ * a sign right before the unit, 2E5M, is more likely a code, and one past 12 is more than a cell can show in full.
+ */
+export function powerTyped(power: string | undefined, glued: boolean): number | null {
+  if (power === undefined) return 0;
+  const n = Number(power.replace('−', '-'));
+  return (glued && /^\d/.test(power)) || Math.abs(n) > 12 ? null : n;
+}
+
 /** A number typed with a unit after it: the unit, the number and its decimal places. */
 function typedWithUnit(s: string, units: Unit[] = UNITS): { u: Unit; value: number; decimals: number } | null {
   const m = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+))(?:e([+\-−]?\d{1,3}))?(\s*)(\S.*)$/i.exec(s);
   if (!m) return null;
-  const power = m[2] === undefined ? 0 : Number(m[2].replace('−', '-'));
-  // (a power of ten without a sign or a space, 2E5M, is more likely a code; one past what a cell can show in full is no amount)
-  if (m[2] !== undefined && ((!m[3] && /^\d/.test(m[2])) || Math.abs(power) > 12)) return null;
+  const power = powerTyped(m[2], !m[3]);
+  if (power === null) return null;
   const u = units.find((x) => x.typed.test(m[4].trim()));
   if (!u) return null;
   // a bare C or h glued to an unsigned number (13C, 1H, 3h, 25C) is more likely a nucleus label or a compound code
@@ -163,8 +172,8 @@ export function unitEntry(input: string, numFmt: string | undefined, heading?: s
   const own = formatUnit(numFmt);
   if (own === undefined) return { input };
   const cell = own ?? (heading ? unitNamed(heading) : null);
-  const pct = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d{1,2})?)\s*%$/i.exec(s);
-  if (pct && cell !== null && (SIZES[cell]?.of === 'percent' || SIZES[cell]?.of === 'loading')) return { input: pct[1].replace('−', '-') };
+  const pct = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+)(?:e([+\-−]?\d{1,3}))?)(\s*)%$/i.exec(s);
+  if (pct && powerTyped(pct[2], !pct[3]) !== null && cell !== null && (SIZES[cell]?.of === 'percent' || SIZES[cell]?.of === 'loading')) return { input: pct[1].replace(/−/g, '-') };
   const t = typedWithUnit(s) ?? (cell !== null ? typedWithUnit(s, MORE) : null);
   if (!t) return { input };
   if (t.u.unit === cell) return own === null || MORE.includes(t.u) ? { input: String(t.value) } : { input };

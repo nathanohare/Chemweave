@@ -269,8 +269,8 @@ function schemeOfLevels(levels: ListLevel[], at: number): { scheme?: string } {
 /** The most fields kept open at once; when one more begins, the outermost is let go (what it shows is kept, not its link). */
 const MAX_FIELD_DEPTH = 64;
 
-/** Where the reading of a field's instruction is: after a backslash, in a switch (\up 5), in quotes in one (\* "Font:Arial (a)") or in what a switch's brackets hold; none before its first switch. */
-type CodeAt = 'slash' | 'switch' | 'quotes' | 'text';
+/** Where the reading of a field's instruction is: after a backslash, in a switch (\up 5), in quotes in one (\* "Font:Arial (a)"), after a backslash there, or in what a switch's brackets hold; none before its first switch. */
+type CodeAt = 'slash' | 'switch' | 'quotes' | 'escaped' | 'text';
 
 /**
  * The fields being read in a stretch of text ([MS-DOC] 2.4.1 fields: begin 0x13, separator 0x14, end 0x15). The
@@ -1122,7 +1122,12 @@ class DocReader {
     const code = fields.end(at), got = code !== undefined ? equationText(code) : null;
     if (!got || c.deleted || c.hidden) return '';
     const outer = fields.code();
-    if (outer) { outer.code += got.text; outer.seen += got.text; return ''; }
+    if (outer) {
+      outer.code += got.text;
+      // (in another equation, its brackets, commas and backslashes are text)
+      outer.seen += /^\s*EQ\s/i.test(outer.seen) ? got.text.replace(/[\\(),;]/g, '\\$&') : got.text;
+      return '';
+    }
     this.warnings.add(got.note);
     return got.text;
   }
@@ -1131,7 +1136,12 @@ class DocReader {
   private readCode(c: Chp, ch: string, field: { seen: string; sw?: CodeAt }): void {
     // (a character put in with Insert > Symbol, which the text has as a "(": the sign it shows, but for one of a font such as Wingdings)
     const sign = c.special && ch === '(' && c.symbol ? this.shownChar(c, ch).text : null;
-    if (sign === null || /[\ue000-\uf8ff]/.test(sign)) { field.seen += this.codeChar(c, ch, field); return; }
+    if (sign === null) { field.seen += this.codeChar(c, ch, field); return; }
+    // (which has no character of its own to show here: it is left out, with a backslash before it)
+    if (/[\ue000-\uf8ff]/.test(sign)) {
+      if (field.sw === 'slash') { field.sw = 'text'; field.seen = field.seen.slice(0, -1); }
+      return;
+    }
     if (field.sw === 'slash') {
       field.sw = 'text';
       // (the backslash makes it itself: only a sign that parts or ends what a switch holds needs it still)
@@ -1139,6 +1149,13 @@ class DocReader {
     }
     // (one that is a bracket itself opens what the switch holds)
     else if (field.sw === 'switch' && sign === '(') field.sw = 'text';
+    // (a quote mark opens and closes as a typed one does)
+    else if (field.sw === 'escaped') field.sw = 'quotes';
+    else if (sign === '"' && field.sw === 'quotes') field.sw = 'switch';
+    else if (sign === '"' && field.sw === 'switch') field.sw = 'quotes';
+    // (a backslash in what a switch holds is text, not the start of another)
+    else if (sign === '\\' && field.sw === 'text') field.seen += sign;
+    else if (sign === '\\' && field.sw === 'quotes') field.sw = 'escaped';
     field.seen += sign;
   }
 
@@ -1150,7 +1167,8 @@ class DocReader {
     const was = field.sw;
     // (a backslash before a letter or a * starts a switch, which goes on to its bracket; before anything else it makes that an ordinary character, itself)
     if (was === 'slash') { field.sw = /[a-z*]/i.test(ch) ? 'switch' : 'text'; return ch; }
-    if (was === 'quotes') { if (ch === '"') field.sw = 'switch'; return ch; }
+    if (was === 'escaped') { field.sw = 'quotes'; return ch; }
+    if (was === 'quotes') { if (ch === '"') field.sw = 'switch'; else if (ch === '\\') field.sw = 'escaped'; return ch; }
     if (ch === '\\') field.sw = 'slash';
     else if (was === 'switch' && ch === '"') field.sw = 'quotes';
     else if (ch === '(' && was === 'switch') field.sw = 'text';
