@@ -7,6 +7,9 @@ import { type Range, rangesOverlap } from './refs';
 export const cellHoldsContent = (c: Cell | undefined): boolean =>
   !!c && (!!c.input || !!c.structure || !!c.link || !!c.compound || !!c.array || !!c.rich);
 
+/** Whether a merged block over these rows reaches over both column `col` and the one before: a column put in there would widen it, and what goes in the column would be under it. */
+export const mergedAcross = (s: Sheet, col: number, r1: number, r2: number): boolean => s.merges.some((m) => m.c1 < col && m.c2 >= col && m.r1 <= r2 && m.r2 >= r1);
+
 /**
  * Whether a cell shows something it holds nothing for: a property column's value (not the blank one
  * it has beside a row with no structure), or a cell of an array spilled from another, which can't be
