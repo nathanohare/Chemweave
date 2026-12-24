@@ -479,8 +479,8 @@ function namedChar(name: string): string | null {
   return m ? (m[1] + ENTITY_ACCENTS[m[2]]).normalize('NFC') : null;
 }
 
-/** The tags a title is marked up with (HTML's looks and links, MathML's, and any with a prefix, as MathML's mml:mi), and no other text between < and >. */
-const TITLE_TAG = /<\/?(?:i|b|u|a(?=\s)|p|em|strong|italic|bold|sub|sup|inf|sc|scp|span|small|big|font|tt|strike|del|ins|br|div|math|m(?:row|i|n|o|text|space|style|sub|sup|subsup|over|under|underover|frac|sqrt|root)|[a-z]+:[a-z]+)(?:\s+[\w:-]+\s*=[^<>]*|\s*)\/?>|<\/a>/gi;
+/** The tags a title is marked up with (HTML's looks and links, MathML's, and any with a prefix, as MathML's mml:mi), and no other text between < and >. A bare <a> only where it is closed: see looseAnchors. */
+const TITLE_TAG = /<\/?(?:i|b|u|a|p|em|strong|italic|bold|sub|sup|inf|sc|scp|span|small|big|font|tt|strike|del|ins|br|div|math|m(?:row|i|n|o|text|space|style|sub|sup|subsup|over|under|underover|frac|sqrt|root)|[a-z]+:[a-z]+)(?:\s+[\w:-]+\s*=[^<>]*|\s*)\/?>/gi;
 
 const SUPER: Record<string, string> = { ...Object.fromEntries([...'0123456789'].map((d, i) => [d, '⁰¹²³⁴⁵⁶⁷⁸⁹'[i]])), '+': '⁺', '-': '⁻', '−': '⁻', '–': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', n: 'ⁿ', i: 'ⁱ' };
 
@@ -510,6 +510,16 @@ function raiseTags(text: string): string {
     });
 }
 
+/** Where a text has <a> with no </a> to close it, as in the mean radius <a>: what someone typed, not a tag. */
+function looseAnchors(text: string): Set<number> {
+  const open: { at: number; bare: boolean }[] = [];
+  for (const m of text.matchAll(/<(\/?)a(\s[^<>]*)?>/gi)) {
+    if (m[1]) open.pop();
+    else open.push({ at: m.index, bare: !m[2]?.trim() });
+  }
+  return new Set(open.filter((o) => o.bare).map((o) => o.at));
+}
+
 /**
  * A title as Zotero, PubMed, EndNote or a RIS or BibTeX file has it, as plain text: "CO<sub>2</sub>" → "CO2", "10<sup>6</sup>" → "10⁶", also with its
  * tags written as entities (&lt;sub&gt;). What only looks like a tag stays: "rings with n<5 and m>3".
@@ -519,7 +529,11 @@ export function plainTitle(text: string): string {
   const decoded = text.replace(/&#?\w+;/g, (e) => namedChar(e.slice(1, -1)) ?? stripTags(`x${e}x`).slice(1, -1));
   // (again until none is left, so that one cut in two by another (<<i>i>) goes too; 20 times at most, so a damaged record can't hold the app up)
   let bare = raiseTags(decoded);
-  for (let was = '', n = 0; was !== bare && n < 20; n++) { was = bare; bare = bare.replace(TITLE_TAG, (t) => (/^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : '')); }
+  for (let was = '', n = 0; was !== bare && n < 20; n++) {
+    was = bare;
+    const typed = looseAnchors(bare);
+    bare = bare.replace(TITLE_TAG, (t, at: number) => (typed.has(at) ? t : /^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : ''));
+  }
   return bare.replace(/\s+/g, ' ').trim();
 }
 

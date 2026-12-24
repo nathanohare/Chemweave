@@ -277,13 +277,12 @@ describe('what is said on saving', () => {
 });
 
 describe('the diagram window\'s help', () => {
-  it('says what Tab does in a layout with levels and in one without', () => {
+  it('says what Tab and Shift+Tab do', () => {
     const D = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
     D.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
     D.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
     void askDiagram(null, { preview: () => '<svg xmlns="http://www.w3.org/2000/svg"/>', scale: 1 });
     const html = document.body.innerHTML;
-    expect(html).toContain('In a layout with levels, Tab moves an item a level down');
-    expect(html).toContain('in the others they go to the next and the previous card');
+    expect(html).toContain('Tab moves an item a level down (under the one above it) and Shift+Tab moves it up.');
   });
 });

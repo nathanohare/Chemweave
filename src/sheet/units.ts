@@ -54,16 +54,19 @@ export function unitOfFormat(code: string | undefined): Unit | null {
 
 /** A number typed with a unit after it: the unit, the number and its decimal places. */
 function typedWithUnit(s: string, units: Unit[] = UNITS): { u: Unit; value: number; decimals: number } | null {
-  const m = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+))(\s*)(\S.*)$/.exec(s);
+  const m = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+))(?:e([+\-−]?\d{1,3}))?(\s*)(\S.*)$/i.exec(s);
   if (!m) return null;
-  const u = units.find((x) => x.typed.test(m[3].trim()));
+  const power = m[2] === undefined ? 0 : Number(m[2].replace('−', '-'));
+  // (a power of ten without a sign or a space, 2E5M, is more likely a code; one past what a cell can show in full is no amount)
+  if (m[2] !== undefined && ((!m[3] && /^\d/.test(m[2])) || Math.abs(power) > 12)) return null;
+  const u = units.find((x) => x.typed.test(m[4].trim()));
   if (!u) return null;
   // a bare C or h glued to an unsigned number (13C, 1H, 3h, 25C) is more likely a nucleus label or a compound code
   // than a temperature or a time: those need a space (25 C, 3 h), or the degree sign (25°C); a signed -78C is a temperature
-  if (!m[2] && !/^[+\-−]/.test(m[1]) && ((u.unit === '°C' && m[3] === 'C') || (u.unit === 'h' && /^h$/i.test(m[3])))) return null;
+  if (!m[3] && !/^[+\-−]/.test(m[1]) && ((u.unit === '°C' && m[4] === 'C') || (u.unit === 'h' && /^h$/i.test(m[4])))) return null;
   const num = m[1].replace('−', '-');
-  const decimals = num.includes('.') ? num.split('.')[1].length : 0;
-  return { u, value: Number(num), decimals };
+  const decimals = Math.max(0, (num.includes('.') ? num.split('.')[1].length : 0) - power);
+  return { u, value: Number(`${num}e${power}`), decimals };
 }
 
 /** A number typed with a unit after it ("-78 °C", "5 mol%", "1.2 equiv"): its value and format. */

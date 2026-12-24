@@ -284,10 +284,19 @@ const CSS_VALUES: Record<string, RegExp> = {
   'font-style': /^(?:normal|italic|oblique(?:\s.*)?)$/i,
   'text-decoration': /(?:^|\s)(?:none|underline|overline|line-through|blink)(?:\s|$)/i,
   'text-decoration-line': /^(?:none|(?:(?:underline|overline|line-through|blink)\s*)+)$/i,
-  display: /^(?:none|contents|inline-(?:block|table|flex|grid|grid-lanes)|(?:table|ruby)-[a-z-]+|-(?:webkit|moz|ms)-[a-z-]+|(?:block|inline|run-in|flow|flow-root|table|flex|grid|grid-lanes|ruby|math|list-item)(?:\s+[a-z-]+){0,2})$/i,
   'white-space': /^(?:normal|nowrap|pre|pre-wrap|pre-line|break-spaces|collapse|preserve)(?:\s.*)?$/i,
   'text-align': /^(?:left|right|center|justify|start|end|match-parent|justify-all|-webkit-[a-z]+|-moz-[a-z]+)$/i,
 };
+/** The values display has in one word (CSS Display 3 §2), and the older ones browsers still take. */
+const DISPLAY = /^(?:none|contents|block|inline|run-in|flow|flow-root|table|flex|grid|grid-lanes|ruby|math|list-item|inline-(?:block|table|flex|grid|grid-lanes)|table-(?:row|header|footer|column)-group|table-(?:row|cell|column|caption)|ruby-(?:base|text)(?:-container)?|-webkit-(?:inline-)?(?:box|flex))$/i;
+/** Whether display can have a value: one of its words, or one for the outside and one for the inside, and list-item beside them. */
+function displayTakes(v: string): boolean {
+  if (DISPLAY.test(v)) return true;
+  const words = v.toLowerCase().split(/\s+/), rest = words.filter((w) => w !== 'list-item'), listed = words.length - rest.length;
+  const inside = rest.filter((w) => !/^(?:block|inline|run-in)$/.test(w));
+  return listed < 2 && words.length > 1 && rest.length - inside.length < 2 && inside.length < 2
+    && inside.every((w) => (listed ? /^flow(?:-root)?$/ : /^(?:flow|flow-root|table|flex|grid|grid-lanes|ruby|math)$/).test(w));
+}
 const VERTICAL = /^(?:baseline|sub|super|top|text-top|middle|bottom|text-bottom)$/i;
 const SIZE_WORD = /^(?:(?:xx?-|xxx-)?(?:small|large)|medium|larger|smaller)$/i;
 
@@ -299,6 +308,7 @@ function cssTakes(prop: string, v: string): boolean {
   if (!v) return false;
   if (CSS_WIDE.test(v) || /^var\(/i.test(v)) return true;
   if (prop === 'color' || prop === 'background-color') return isCssColor(v);
+  if (prop === 'display') return displayTakes(v);
   if (prop === 'vertical-align') return VERTICAL.test(v) || LENGTH.test(v);
   if (prop === 'font-size') return SIZE_WORD.test(v) || (LENGTH.test(v) && !v.startsWith('-'));
   if (prop === 'margin-top' || prop === 'margin-bottom') return v.toLowerCase() === 'auto' || LENGTH.test(v);
@@ -307,20 +317,26 @@ function cssTakes(prop: string, v: string): boolean {
   return CSS_VALUES[prop]?.test(v) ?? true;
 }
 
-/** A style's declarations: parted at each ";" that is in no quotes and no brackets (CSS Syntax 3 §5). */
+/** A style's declarations: parted at each ";" that is in no quotes and no brackets, a comment read as a space (CSS Syntax 3 §4 and §5). */
 function declarations(style: string): string[] {
   const out: string[] = [];
-  let from = 0, quote = '', deep = 0;
+  let said = '', from = 0, quote = '', deep = 0, address = 0;
   for (let i = 0; i < style.length; i++) {
     const c = style[i];
     if (c === '\\') i++;
     else if (quote) { if (c === quote || c === '\n') quote = ''; }
     else if (c === '"' || c === "'") quote = c;
-    else if (c === '(') deep++;
-    else if (c === ')') deep = Math.max(0, deep - 1);
-    else if (c === ';' && !deep) { out.push(style.slice(from, i)); from = i + 1; }
+    // (an address in url() without quotes can have the two characters of a comment)
+    else if (c === '/' && style[i + 1] === '*' && !address) {
+      const end = style.indexOf('*/', i + 2);
+      said += `${style.slice(from, i)} `;
+      from = end < 0 ? style.length : end + 2;
+      i = from - 1;
+    } else if (c === '(') { deep++; if (!address && /url$/i.test(style.slice(Math.max(0, i - 3), i))) address = deep; }
+    else if (c === ')') { if (address === deep) address = 0; deep = Math.max(0, deep - 1); }
+    else if (c === ';' && !deep) { out.push(said + style.slice(from, i)); said = ''; from = i + 1; }
   }
-  out.push(style.slice(from));
+  out.push(said + style.slice(from));
   return out;
 }
 
@@ -401,7 +417,8 @@ const notShown = (el: Element, word: boolean): boolean => {
 };
 /** Take what isn't shown out of pasted HTML, before any of it is read. A table's hidden rows and cells stay, as Excel pastes those of the cells copied, so its columns stay in line. */
 export function dropHidden(dom: Document): void {
-  const word = [...dom.documentElement.attributes].some((a) => a.value === 'urn:schemas-microsoft-com:office:word');
+  // (Word says so itself: an e-mail made for Outlook has Word's namespace too, for its buttons)
+  const word = [...dom.querySelectorAll('meta[name]')].some((m) => /^(?:progid|generator)$/i.test(m.getAttribute('name')!) && /^\s*(?:Word\.Document|Microsoft Word)\b/i.test(m.getAttribute('content') ?? ''));
   for (const el of dom.querySelectorAll('[style], [hidden]')) if (!/^(?:HTML|BODY|TBODY|THEAD|TFOOT|TR|TD|TH|COL|COLGROUP)$/i.test(el.tagName) && notShown(el, word)) el.remove();
 }
 

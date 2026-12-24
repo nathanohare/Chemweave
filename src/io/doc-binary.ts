@@ -269,8 +269,8 @@ function schemeOfLevels(levels: ListLevel[], at: number): { scheme?: string } {
 /** The most fields kept open at once; when one more begins, the outermost is let go (what it shows is kept, not its link). */
 const MAX_FIELD_DEPTH = 64;
 
-/** Where the reading of a field's instruction is: after a backslash, in a switch (\up 5) or in what a switch's brackets hold; none before its first switch. */
-type CodeAt = 'slash' | 'switch' | 'text';
+/** Where the reading of a field's instruction is: after a backslash, in a switch (\up 5), in quotes in one (\* "Font:Arial (a)") or in what a switch's brackets hold; none before its first switch. */
+type CodeAt = 'slash' | 'switch' | 'quotes' | 'text';
 
 /**
  * The fields being read in a stretch of text ([MS-DOC] 2.4.1 fields: begin 0x13, separator 0x14, end 0x15). The
@@ -1133,11 +1133,17 @@ class DocReader {
    */
   private codeChar(c: Chp, ch: string, field: { sw?: CodeAt }): string {
     const was = field.sw;
+    // (a character put in with Insert > Symbol, which the text has as a "(": the sign it shows, but for one of a font such as Wingdings)
+    if (c.special && ch === '(' && c.symbol) {
+      const sign = this.shownChar(c, ch).text;
+      if (!/[\ue000-\uf8ff]/.test(sign)) { if (was === 'slash') field.sw = 'text'; return sign; }
+    }
     // (a backslash before a letter or a * starts a switch, which goes on to its bracket; before anything else it makes that an ordinary character, itself)
     if (was === 'slash') { field.sw = /[a-z*]/i.test(ch) ? 'switch' : 'text'; return ch; }
+    if (was === 'quotes') { if (ch === '"') field.sw = 'switch'; return ch; }
     if (ch === '\\') field.sw = 'slash';
+    else if (was === 'switch' && ch === '"') field.sw = 'quotes';
     else if (ch === '(' && was === 'switch') field.sw = 'text';
-    if (c.special && ch === '(' && c.symbol) { const sign = this.shownChar(c, ch).text; return /[\ue000-\uf8ff]/.test(sign) ? ch : sign; }
     // (before its first switch are the field's own words)
     if (field.sw !== 'text' || was === 'switch' || c.font === undefined || ch < ' ' || !rt.isSymbolFont(this.fonts[c.font])) return ch;
     return this.shownChar(c, ch).text;

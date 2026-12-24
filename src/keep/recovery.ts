@@ -393,9 +393,14 @@ export class Recovery {
     });
   }
 
+  /** The closed tabs whose copy is to become another's (move) once its turn comes. */
+  private moving = new Set<number>();
+
   /** Another tab holds what tab `from` held (a window that takes over a document as its first window closes): the copy is that tab's now. */
   move(from: number, to: number): Promise<void> {
+    this.moving.add(from);
     return this.serial(async () => {
+      this.moving.delete(from);
       const had = this.tabs.get(from), token = this.tokens.get(from);
       if (!had || this.tabs.has(to)) return;
       if (this.reopened.has(from)) this.reopened.add(to);
@@ -408,10 +413,11 @@ export class Recovery {
 
   /**
    * While recovery copies are switched off: delete the copies there are, but for those of the tabs
-   * to `keep`, asked once its turn comes: a copy may be on its way to another window (reopened from a copy and not saved yet: it is all there is of their changes). The
+   * `asked` for, once its turn comes, and those on their way to another tab: a copy may be on its way to another window (reopened from a copy and not saved yet: it is all there is of their changes). The
    * list stays while it names lock files, which a start after a crash takes away.
    */
-  dropCopies(keep: (id: number) => boolean = () => false): Promise<void> {
+  dropCopies(asked: (id: number) => boolean = () => false): Promise<void> {
+    const keep = (id: number) => this.moving.has(id) || asked(id);
     return this.serial(async () => {
       const gone = [...this.tabs].filter(([id]) => !keep(id));
       for (const id of [...this.making.keys()]) if (!keep(id)) this.making.delete(id);

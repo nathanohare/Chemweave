@@ -142,7 +142,7 @@ export function refFromCsl(item: Json, id = newRefId()): Reference {
     title: untagged(str(item.title)),
     journal: untagged(str(item['container-title-short']) || str(item.journalAbbreviation) || str(item['container-title'])),
     year, volume: str(item.volume), issue: str(item.issue), pages: str(item.page),
-    doi: str(item.DOI), url: str(item.URL), publisher: untagged(str(item.publisher) || (type === 'thesis' ? str(item.authority) : '')),
+    doi: str(item.DOI), url: str(item.URL), publisher: untagged(str(item.publisher)) || (type === 'thesis' ? untagged(str(item.authority)) : ''),
     note: str(item.note),
   });
 }
@@ -181,7 +181,8 @@ export function cslFromRef(r: Reference): Json {
   const out: Json = stored ? structuredClone(stored) : { id: r.live?.id ?? r.id, type: TO_CSL[r.type] };
   // (a title kept with its tags, by a file saved when they were not taken out, is the manager's own, not a change here)
   const now = { ...r, title: untagged(r.title), journal: untagged(r.journal), publisher: untagged(r.publisher) };
-  const changed = (k: keyof Reference) => !was || JSON.stringify(was[k]) !== JSON.stringify(now[k]);
+  // (as it was read, or so once its tags are out: one whose own words have the look of a tag or an entity is not changed by reading it twice)
+  const changed = (k: keyof Reference) => !was || ![now, r].some((x) => JSON.stringify(was[k]) === JSON.stringify(x[k]));
   const set = (k: string, v: string) => { if (v) out[k] = v; else delete out[k]; };
   if (changed('type')) out.type = TO_CSL[r.type];
   // (names kept without their suffixes, or a group's name with a comma but not its braces, by a file saved when those were not read, are the manager's own too)
@@ -199,7 +200,12 @@ export function cslFromRef(r: Reference): Json {
   if (changed('pages')) set('page', r.pages.replace(/–/g, '-'));
   if (changed('doi')) set('DOI', r.doi);
   if (changed('url')) set('URL', r.url);
-  if (changed('publisher')) set('publisher', r.publisher);
+  // (a thesis whose university is only its authority has it as the publisher here: a new one takes its place, and one deleted doesn't come back)
+  const byAuthority = was?.type === 'thesis' && !!was.publisher && !untagged(str(stored?.publisher));
+  if (changed('publisher') || (byAuthority && changed('type'))) {
+    set('publisher', r.publisher);
+    if (byAuthority || (r.type === 'thesis' && !r.publisher)) delete out.authority;
+  }
   if (changed('note')) set('note', r.note);
   return out;
 }
@@ -335,7 +341,7 @@ export function endNoteRecord(r: Reference): string {
     // (and so is a group's name with EndNote's own commas, by a file saved when they were not read)
     // (one without its braces is a person's now: taken off here)
     const now = { ...r, title: untagged(r.title), journal: untagged(r.journal), publisher: untagged(r.publisher), authors: r.authors.map(authorOfEndNote) };
-    const same = (Object.keys(was) as (keyof Reference)[]).every((k) => k === 'typed' || JSON.stringify(was[k]) === JSON.stringify(now[k]));
+    const same = (Object.keys(was) as (keyof Reference)[]).every((k) => k === 'typed' || [now, r].some((x) => JSON.stringify(was[k]) === JSON.stringify(x[k])));
     if (same) return link.record;
   }
   const num = link?.id ?? '';

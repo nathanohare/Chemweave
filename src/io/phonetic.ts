@@ -174,16 +174,21 @@ function pastSwitches(inst: string, from: number): number {
   return i + (space.exec(inst)?.[0].length ?? 0);
 }
 
+/** A character with a backslash before it that makes it an ordinary one: not a letter or sign of ASCII but the five that part or end what a switch holds. */
+// eslint-disable-next-line no-control-regex
+const ESCAPED = /\\([\\(),;]|[^\u0000-\u007f])/gu;
+
 /** A part of what EQ \o lays down: its text, and whether \s raises ('up') or lowers ('do') it; null for more than that. */
 function overlaidPart(part: string): { text: string; at: string } | null {
   const moved = /^\s*\\s\s*\\(up|do)(?:\s*-?[\d.]+)?\s*\(/i.exec(part);
   const end = part.trimEnd();
   const text = moved && end.endsWith(')') ? end.slice(moved[0].length, -1) : part;
-  // (any other switch, or brackets that are not in pairs with the one taken off)
-  if (/\\[^\\(),;]/.test(text) || (moved && /(?:^|[^\\])[()]/.test(text))) return null;
+  // (any other switch, or brackets that are not in pairs with the one taken off; a backslash before one of these signs, or before a character of no switch, makes it that character)
+  const bare = text.replace(ESCAPED, '');
+  if (bare.includes('\\') || (moved && /[()]/.test(bare))) return null;
   // (nor does a character that ends a paragraph, a cell or a page in the file it is from)
   // eslint-disable-next-line no-control-regex
-  return { text: text.replace(/\\([\\(),;])/g, '$1').replace(/[\u0000-\u001f\u007f]/g, ''), at: moved ? moved[1].toLowerCase() : '' };
+  return { text: text.replace(ESCAPED, '$1').replace(/[\u0000-\u001f\u007f]/g, ''), at: moved ? moved[1].toLowerCase() : '' };
 }
 
 /** What a field's result can show without text. */
