@@ -2828,7 +2828,7 @@ export class Editor {
     const rect = this.r.overlay.getBoundingClientRect();
     const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
     if (wheelZooms(this.wheelDoes?.() ?? 'scroll', e, ctrlIsHeld())) {
-      const f = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025));
+      const f = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : e.deltaMode === 2 ? 1 : 0.0025));
       this.zoomAt(sx, sy, f);
     } else {
       // (in lines, or in pages: a window's width across and its height down)

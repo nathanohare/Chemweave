@@ -3329,6 +3329,8 @@ export class SheetMode {
     // cells cut here move, onto this sheet or another of the workbook (onto one of another workbook they are copied there, and emptied where they were);
     // known before typing in progress goes in, which ends the cut
     let cutClip = fromClip && this.clip?.cut ? this.clip : null;
+    // (cells cut when the paste began go in once, though they come to be copied: what was asked about is what is pasted)
+    const once = !!cutClip;
     /** Where the cells go and what is in the way there (said, and null). */
     const plan = () => {
       // a block pasted on a larger selection that holds it a whole number of times is repeated (as in
@@ -3337,8 +3339,8 @@ export class SheetMode {
       const merge = block.rows * block.cols > 1 ? s.mergeAt(R.r1, R.c1) : null;
       const oneCell = !!merge && merge.r1 === R.r1 && merge.c1 === R.c1 && merge.r2 === R.r2 && merge.c2 === R.c2;
       const selRows = oneCell ? 1 : R.r2 - R.r1 + 1, selCols = oneCell ? 1 : R.c2 - R.c1 + 1;
-      const timesR = !cutClip && selRows % block.rows === 0 && selRows < MAX_ROWS ? selRows / block.rows : 1;
-      const timesC = !cutClip && selCols % block.cols === 0 && selCols < MAX_COLS ? selCols / block.cols : 1;
+      const timesR = !once && selRows % block.rows === 0 && selRows < MAX_ROWS ? selRows / block.rows : 1;
+      const timesC = !once && selCols % block.cols === 0 && selCols < MAX_COLS ? selCols / block.cols : 1;
       // (as many cells as a copy takes at most, a block alone or repeated: more would keep the sheet busy for minutes)
       if (timesR * timesC * block.rows * block.cols > MAX_BLOCK_CELLS) { this.host.flash('That is too many cells to paste at once. Copy fewer cells, or select fewer to fill.'); return null; }
       const top = R.r1, left = R.c1;
@@ -3392,7 +3394,8 @@ export class SheetMode {
       if (!(await this.blockLabelsFree(to.b, fromClip, wb, s, (r, c) => inRange(T, r, c) && !hidden(r) && !below(r, c)))) return;
       // (cut cells changed while the question was open are copied, not moved, as when changed before the paste)
       this.endStaleCut();
-      if (cutClip && this.endedCut === cutClip) cutClip = null;
+      // (and so are those of a cut given up, or followed by another copy, meanwhile)
+      if (cutClip && this.clip !== cutClip) cutClip = null;
       to = plan();
       if (!to) return;
     }

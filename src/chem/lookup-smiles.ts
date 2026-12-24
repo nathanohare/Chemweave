@@ -80,7 +80,9 @@ export async function addLookups(doc: Doc, given: { r: LookedUp; atoms: Iterable
     return [];
   });
   if (ask.length) {
-    const got = await analyze(ask.map((a) => a.mol)).catch(() => null);
+    const mols = ask.map((a) => a.mol);
+    // (an engine that stopped starts again: asked once more, or a racemate would have no look-up buttons and no reason why)
+    const got = await analyze(mols).catch(() => analyze(mols)).catch(() => null);
     ask.forEach(({ r }, i) => { const g = got?.results[i]; r.lookup = g && !g.error ? g.smiles : ''; });
   }
   // (a meso compound is its own mirror image, so a group of all its centers says nothing, and its record is its own)

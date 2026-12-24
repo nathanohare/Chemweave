@@ -1903,8 +1903,10 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const code = vba && own.codeName ? ` codeName="${xmlAttr(own.codeName)}"` : '';
     const outlinePr = outlinePrXml(s);
     const tabColor = own.excel?.tabColor ?? '';
-    const sheetPr = s.filter && !filterTable || page.fitToPage || outlinePr || code || tabColor
-      ? `<sheetPr${code}${s.filter && !filterTable ? ' filterMode="1"' : ''}>${tabColor}${outlinePr}${page.fitToPage ? '<pageSetUpPr fitToPage="1"/>' : ''}</sheetPr>`
+    // (rows an Advanced Filter left out, with no AutoFilter: Excel's Clear shows them again, and its SUBTOTAL passes over them)
+    const filterMode = s.filter ? !filterTable : leftOut.length > 0;
+    const sheetPr = filterMode || page.fitToPage || outlinePr || code || tabColor
+      ? `<sheetPr${code}${filterMode ? ' filterMode="1"' : ''}>${tabColor}${outlinePr}${page.fitToPage ? '<pageSetUpPr fitToPage="1"/>' : ''}</sheetPr>`
       : '';
     // where the sheet was scrolled to and what was selected, and the like, as the file had them
     const viewKey = fr || fc ? paneKey(fr, fc, true) : paneKey(sp?.rows ?? 0, sp?.cols ?? 0);
@@ -3356,6 +3358,12 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         // (a condition that can't be asked about a row: those hidden in the list are the filter's, but for a folded group's)
         if (unread) markFiltered(s, afRange);
         filters.push({ s, f: { range: afRange, conditions }, marked });
+      } else if (!ms?.leftOut && isOn(kid(ws, 'sheetPr')?.getAttribute('filterMode') ?? null)) {
+        // (Excel's own Advanced Filter: its list is in a name of the sheet's)
+        const at = String(allSheetEls.indexOf(el));
+        const name = definedNames.find((d) => d.getAttribute('name') === '_xlnm._FilterDatabase' && d.getAttribute('localSheetId') === at)?.textContent ?? '';
+        const list = parseRange(name.slice(name.lastIndexOf('!') + 1).replaceAll('$', ''));
+        if (list) markFiltered(s, list);
       }
 
       // what Excel can't show for itself, where the cells still hold what was saved (wherever Excel moved them)
