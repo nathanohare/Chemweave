@@ -175,9 +175,10 @@ export function passesOp(value: Value, op: CfOp, a: number | string, b?: number 
   // text and numbers; still to be confirmed in real Excel for conditional formatting)
   if (isError(value)) return false;
   const v: Value = value === null ? 0 : value;
-  const cmp = (x: number | string) => {
-    // (TRUE or FALSE typed as a limit is that value, as in Excel: the text "TRUE" isn't equal to it, and sorts before it)
-    if (typeof v !== 'number' && typeof x === 'string' && isTrueFalse(x)) return compareValues(v, /^true$/i.test(x.trim()));
+  // (TRUE or FALSE typed as a limit is that value, as in Excel: the text "TRUE" isn't equal to it, and sorts before it)
+  const limit = (x: number | string): number | string | boolean => (typeof x === 'string' && isTrueFalse(x) ? /^true$/i.test(x.trim()) : x);
+  const cmp = (typed: number | string) => {
+    const x = limit(typed);
     if (typeof x === 'number' && typeof v === 'number') return sigFigs15(v) - sigFigs15(x);
     if (typeof x === 'number' || typeof v === 'number') return typeof v === 'number' ? -1 : 1; // numbers sort before text
     return compareValues(v, x);
@@ -191,7 +192,7 @@ export function passesOp(value: Value, op: CfOp, a: number | string, b?: number 
     case 'ne': return cmp(a) !== 0;
     case 'between': case 'notBetween': {
       // (either of the two can be the lower one, text too)
-      const turned = b !== undefined && compareValues(a, b) > 0, lo = turned ? b! : a, hi = turned ? a : b ?? a;
+      const turned = b !== undefined && compareValues(limit(a), limit(b)) > 0, lo = turned ? b! : a, hi = turned ? a : b ?? a;
       const inside = cmp(lo) >= 0 && cmp(hi) <= 0;
       return op === 'between' ? inside : !inside;
     }

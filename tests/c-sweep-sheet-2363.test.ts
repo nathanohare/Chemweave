@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Workbook, type CompareOp } from '../src/sheet/workbook';
 import { filterValue } from '../src/sheet/filter-value';
-import { newCondFormat } from '../src/sheet/conditional';
+import { newCondFormat, passesOp } from '../src/sheet/conditional';
 import { CONDITIONAL, VALIDATION, adjustRuleElsewhere, changeOf, onRanges } from '../src/sheet/rule-moves';
+import type { Value } from '../src/sheet/values';
 import { parseRange } from '../src/sheet/refs';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { rig, stubBrowser } from './review-batch12-harness';
@@ -33,6 +34,12 @@ describe('a filter on a column with a unit', () => {
     expect(v.pass('=', '5 uL')).toEqual([]);
     expect(v.pass('=', '500 uL')).toEqual(['0.5 mL']);
     expect(v.pass('<', '0.001 L')).toEqual(['0.5 mL']);
+  });
+  it('or in the unit of its heading, or of the first number that has one', () => {
+    const wb = new Workbook(['S']), s = wb.sheet, rows = { r1: 1, r2: 3 };
+    wb.edit('Fill', () => { for (const [c, col] of [['Time (h)', '1', '5', '10'], ['Yield (%)', '40', '60', '80'], ['x', '0', '1 h', '5 h'], ['Mass', '1', '2', '3']].entries()) col.forEach((t, r) => s.typeInput(r, c, t)); s.patchStyle(R('D2:D4'), { numFmt: '0" kg"' }); });
+    expect([[0, '30 min'], [0, '300 min'], [1, '50%'], [2, '30 min'], [3, '2 kg'], [0, '5 mL']].map(([c, t]) => filterValue(s, rows, c as number, t as string))).toEqual([0.5, 5, 50, 0.5, 2, '5 mL']);
+    expect(filterValue(s, rows, 0, '2*')).toBe('2*');
   });
   it('and finds nothing for a unit the column can\'t be in', () => {
     const t = book(['1 h', '5 h', '10 h']);
@@ -76,6 +83,11 @@ describe('a Highlight Cells rule on the text "TRUE" in an Excel file', () => {
     expect(strFromU8(unzipSync(saved)['xl/worksheets/sheet1.xml'])).toMatch(/<formula>[^<]*(?:"|&quot;)TRUE(?:"|&quot;)/);
     expect(marked((await readXlsx(await file('"true"', 'notEqual'))).book)).toEqual([0, 2]);
   });
+  it('and TRUE is after every text, as one of two limits too', () => {
+    const at = (v: Value) => (['between', 'notBetween'] as const).map((op) => passesOp(v, op, 'TRUE', 'zebra'));
+    expect([true, false, 'zebra', 'zz', 'abc', 5].map((v) => at(v)[0])).toEqual([true, true, true, true, false, false]);
+    expect(at('abc')[1]).toBe(true);
+  });
   it('and one on TRUE still marks the value', async () => {
     const { book } = await readXlsx(await file('TRUE'));
     expect(marked(book)).toEqual([0]);
@@ -99,10 +111,10 @@ describe('a rule on several ranges that reads another sheet', () => {
     expect(at(CONDITIONAL, after, 2, 0)).toBe('=SUM(Sheet1!A3:A6)>0');
   });
   it('and so does Data Validation, whose first range counts', () => {
-    const v = { id: 1, ranges: [R('A4'), R('A1')], kind: 'custom', value1: '=Sheet1!B9>0' } as never;
-    expect(at(VALIDATION, [v], 0, 0)).toBe('=Sheet1!B6>0');
-    const after = adjustRuleElsewhere(VALIDATION, v, 'Sheet2', gone);
-    expect([at(VALIDATION, after, 3, 0), at(VALIDATION, after, 0, 0)]).toEqual(['=Sheet1!B8>0', '=Sheet1!B5>0']);
+    const v = { id: 1, ranges: [R('A4'), R('A1')], kind: 'custom', value1: '=SUM(Sheet1!$A$1:A5)>0' } as never;
+    expect(at(VALIDATION, [v], 0, 0)).toBe('=SUM(Sheet1!$A$1:A2)>0');
+    const after = adjustRuleElsewhere(VALIDATION, v, 'Sheet2', changeOf({ sheet: 'Sheet1', axis: 'row', at: 1, count: -1 } as never));
+    expect([at(VALIDATION, after, 3, 0), at(VALIDATION, after, 0, 0)]).toEqual(['=SUM(Sheet1!$A$1:A4)>0', '=SUM(Sheet1!$A$1:A1)>0']);
   });
 });
 
@@ -119,5 +131,13 @@ describe('Ctrl+Enter from a date left as it was', () => {
     expect(s.value(0, 1)).toBe(45659);
     expect([0, 2, 3, 4].map((c) => s.shownText(0, c))).toEqual(Array(4).fill('2025-01-02'));
     expect(s.value(0, 3)).toBe(45659);
+  });
+  it('and a number leaves a General cell in its General format', () => {
+    const o = rig(['S']), s = o.wb.sheet, view = o.priv.view;
+    o.wb.edit('Fill', () => { s.setInput(0, 0, '1.5'); s.patchStyle(R('A1'), { numFmt: '0.00' }); s.patchStyle(R('B1'), { numFmt: 'General' }); });
+    view.select(R('A1:C1'), { r: 0, c: 0 });
+    view.editCell();
+    view.input.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+    expect([0, 1, 2].map((c) => s.shownText(0, c))).toEqual(['1.50', '1.5', '1.5']);
   });
 });

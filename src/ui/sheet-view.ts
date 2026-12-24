@@ -11,7 +11,7 @@ import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
 import { fillOnSpill, spillText } from '../sheet/spill-guard';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
-import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
+import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell, dateKind } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
@@ -3490,7 +3490,8 @@ export class SheetView {
                 s.typeInput(r, c, own && (own === '@' || own.includes('%')) ? text : raw, runs);
                 // (the format of the cell it comes from, not the one the typing alone suggests: 95.0%, not 95%)
                 // (95% goes in as 95 under a heading that says %: no percentage any more)
-                if (fmt && !own && (s.styleAt(r, c)?.numFmt || held !== text && s.cell(r, c)?.input === raw)) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: fmt });
+                const now = s.styleAt(r, c)?.numFmt;
+                if (fmt && !own && (now && !/^general$/i.test(now) || had && dateKind(fmt) || held !== text && s.cell(r, c)?.input === raw)) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: fmt });
               }
               wrapsAt(r, c);
             }
