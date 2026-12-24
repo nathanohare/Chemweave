@@ -74,7 +74,9 @@ export function dimerUnit(formula: string): boolean {
     return ions < 2 && !(halides > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));
   }
   if (/B\d+H\d/.test(f) || (halides === 3 && /^\[?[A-Z][a-z]?\]?\d*$/.test(f.replace(BRIDGING, '').replace(/F(?![a-z])\d*/g, '')))) return false;
-  return halides + ions + (alkyls === 3 && halides + ions === 1 ? 0 : alkyls) < 4 && groups.some((g) => g.n <= 2);
+  // (acetates beside two halides have charges too, [PdCl2(OAc)2]2-; alone they bridge, [Pd(OAc)2]3)
+  const acids = halides > 1 ? groups.filter((g) => /^O(?:Ac|Piv|Tf|Bz)$/.test(g.name)).reduce((t, g) => t + g.n, 0) : 0;
+  return halides + ions + acids + (alkyls === 3 && halides + ions === 1 ? 0 : alkyls) < 4 && groups.some((g) => g.n <= 2);
 }
 
 /** The bracket that closes just before `end` in `text`, whole: the [Cp*Fe] of [Cp*Fe]2- (looked for 200 characters back at most). */

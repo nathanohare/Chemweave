@@ -41,7 +41,7 @@ import { COMMON_ADDUCTS } from '../chem/hrms';
 import { hasWildcard } from '../chem/formula';
 import { parsePasted, toDelimited } from '../sheet/csv';
 import { SheetChem } from '../sheet/sheet-chem';
-import { isBlankDrawing, shownStructure, structurePrint } from '../sheet/structure-doc';
+import { isBlankDrawing, shownStructure, structureMolfile, structurePrint } from '../sheet/structure-doc';
 import { textOfDrawing } from '../sheet/drawing-text';
 import { StructurePictures } from './structure-pictures';
 import { canvasPngUrl } from '../render/canvas-url';
@@ -3395,8 +3395,9 @@ export class SheetMode {
       // (only what is shown, as Copy As Molfile and Copy As CDXML: hidden text boxes, shapes and ChemDraw objects stay out)
       const st = shownStructure(whole, this.book?.drawingStyle ?? ACS_1996);
       if (st !== whole && !st.contents.atoms.length) { allHidden = true; continue; }
-      // (a polymer's SMILES says which atoms repeat: one unit with its ends would be another compound)
-      const polymer = await this.host.polymerSmiles?.(st.contents, s.wb.drawingStyle ?? ACS_1996);
+      // (a polymer's SMILES says which atoms repeat: one unit with its ends would be another compound; one with a label that can't
+      // be read is refused below as any structure is)
+      const polymer = structureMolfile(st.contents, s.wb.drawingStyle ?? ACS_1996).unknown ? null : await this.host.polymerSmiles?.(st.contents, s.wb.drawingStyle ?? ACS_1996);
       if (polymer) { out.push(polymer); continue; }
       const p = this.chem.structure(st, s.wb.drawingStyle);
       if (isError(p)) {

@@ -446,6 +446,12 @@ class CdxmlWriter {
    * background, where they were changed here since it was read: only the settings that changed are
    * written, so ChemDraw's others stay as they were. True when the file changed.
    */
+  /** The drawing's line width as its file will have it: a file's own to every decimal, until the style is changed (writeDocStyle). */
+  private docLineWidth(): number {
+    const st = this.doc.style.lineWidth;
+    return Number(this.root.getAttribute('LineWidth')) === st ? st : Number(f2(st));
+  }
+
   private writeDocStyle(): boolean {
     const src = this.doc.source!, st = this.doc.style, bg = this.doc.background;
     if (src.style === undefined || src.style === JSON.stringify([st, bg])) return false;
@@ -2289,7 +2295,7 @@ class CdxmlWriter {
   private bondWidthAttrs(e: Element, b: Bond): void {
     // (its scale is read back from it and the drawing's line width as the file has that: to four decimals where two
     // would change it, or a label placed for that scale is no longer known as its own, ownStereoLabel)
-    this.set(e, 'LineWidth', b.s && b.s !== 1 ? fine(b.s * Number(f2(this.doc.style.lineWidth))) : null);
+    this.set(e, 'LineWidth', b.s && b.s !== 1 ? fine(b.s * this.docLineWidth()) : null);
     // a structure at its own settings: ChemDraw keeps all of them on each bond, so new bonds and
     // its Drawing Settings match the structure
     const own = (b.s !== undefined && b.s !== 1) || b.boldWidth !== undefined || b.hashSpacing !== undefined || b.marginWidth !== undefined || b.bondLength !== undefined || b.bondSpacing !== undefined;

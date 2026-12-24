@@ -27,6 +27,7 @@ import { flatten3D, flattenNote, is3D } from '../src/io/molfile-3d';
 import { molfileOrSmiles, ownMolfile } from '../src/chem/text-molfile';
 import { reactionSmiles, rxnBlock, rxnBlockV3000 } from '../src/chem/reaction-io';
 import { plainText } from '../src/richtext';
+import { polymerForm } from '../src/chem/polymer-smiles';
 import { structureDoc } from '../src/sheet/structure-doc';
 import { Renderer } from '../src/render/renderer';
 import { Editor } from '../src/editor/editor';
@@ -334,7 +335,7 @@ describe('Copy Reaction as RXN says what the file could not hold (V01-32)', () =
   async function copy(doc: Doc, groups: number[][]) {
     const said: string[] = [], copied: string[] = [];
     const stepSpecies = runnable<unknown>(mainBody('async function stepSpecies('), 'stepSpecies', {
-      doc, speciesMolfiles, toMolfile, savedMolfile, plainText, hasWildcard: () => false,
+      doc, speciesMolfiles, toMolfile, savedMolfile, plainText, polymerForm, hasWildcard: () => false,
       stepMembers: () => groups.map((atoms, i) => ({ role: ['Starting material', 'Product'][i], atoms, cap: null, species: undefined })),
       chem: { analyze: async (mols: unknown[]) => ({ results: mols.map(() => ({ formula: '', charge: 0, mw: 1, smiles: 'C' })) }) },
     });
@@ -359,5 +360,17 @@ describe('Copy Reaction as RXN says what the file could not hold (V01-32)', () =
     expect(await drawing(undefined, 0.5)).toMatch(/Copied the reaction as an RXN file\..*partial/);
     expect(await drawing(undefined, 4)).toMatch(/Copied the reaction as an RXN file\..*[Qq]uadruple/);
     expect(await drawing()).toBe('Copied the reaction as an RXN file.');
+  });
+  it('and that a polymer is in it as one repeat unit', async () => {
+    const doc = new Doc();
+    const g = doc.edit('Draw', () => {
+      const at = [0, 1, 2, 3].map((k) => doc.addAtom(k * 12.47, k % 2 ? -7.2 : 0, 6).id), other = [0, 1].map((k) => doc.addAtom(200 + k * L, 0, 6).id);
+      for (let k = 1; k < 4; k++) doc.addBond(at[k - 1], at[k], 1);
+      doc.addBond(other[0], other[1], 1);
+      const [l, r] = bracketsAround({ x1: 6.3, y1: -16, x2: 31.1, y2: 8 }, 'square');
+      doc.addShape(l); doc.addShape({ ...r, repeat: 'n' });
+      return [other, at];
+    });
+    expect(await copy(doc, g)).toMatch(/Copied the reaction as an RXN file\. One species \(.*\) is a polymer and is written as one repeat unit with its ends\./);
   });
 });
