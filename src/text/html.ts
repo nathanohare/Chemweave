@@ -576,13 +576,14 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     const href = tag === 'A' ? el.getAttribute('href')?.trim() : null;
     if (href && /^(https?|ftp|mailto|file):/i.test(href)) n.link = href;
     if (/^H[1-6]$/.test(tag)) n.bold = true;
-    const fw = styleDecl(el, 'font-weight');
+    // (CSS's words are the same in capitals)
+    const fw = styleDecl(el, 'font-weight')?.toLowerCase();
     if (fw) n.bold = fw === 'bold' || fw === 'bolder' || Number(fw) >= 600;
-    const fs = styleDecl(el, 'font-style');
+    const fs = styleDecl(el, 'font-style')?.toLowerCase();
     if (fs) n.italic = fs === 'italic' || fs === 'oblique';
     const td = styleDecl(el, 'text-decoration') ?? styleDecl(el, 'text-decoration-line') ?? styleDecl(el, 'text-underline');
-    if (td) n.underline = /underline|single/.test(td);
-    const va = styleDecl(el, 'vertical-align');
+    if (td) n.underline = /underline|single/i.test(td);
+    const va = styleDecl(el, 'vertical-align')?.toLowerCase();
     if (va) n.pos = va === 'sub' ? 'sub' : va === 'super' ? 'sup' : va === 'baseline' && !movedByTop(el, tag) ? undefined : n.pos;
     const col = styleDecl(el, 'color') ?? (tag === 'FONT' ? el.getAttribute('color') : null);
     // (a value CSS can't read, or one that says the text around it, leaves the color it has)

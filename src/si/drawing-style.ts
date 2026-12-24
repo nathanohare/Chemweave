@@ -6,6 +6,7 @@
 // "structure_drawing", so SI Assistant draws the project's structures the same size.
 
 import { ACS_1996, type DocStyle } from '../style';
+import { ARROW_SIZES, STYLE_ARROW_LIMITS, withinRange } from '../drawing-styles';
 import type { Json } from './project';
 
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -38,6 +39,8 @@ export function siDrawingStyle(settings: Json): DocStyle {
   const out: Record<string, unknown> = { ...base };
   for (const [k, v] of Object.entries(raw)) {
     const had = (base as unknown as Record<string, unknown>)[k];
+    const arrow = ARROW_SIZES.find((x) => x === k);
+    if (arrow) { if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = withinRange(STYLE_ARROW_LIMITS[arrow], v); continue; }
     // a hand-edited value of the wrong kind (or a size of nothing) is left at the default
     if (typeof v === 'number') { if (Number.isFinite(v) && v >= 0 && v <= 1000 && (had === undefined || typeof had === 'number')) out[k] = v; }
     else if (typeof v === 'string') { if (v.trim() && (had === undefined || typeof had === 'string')) out[k] = v; }

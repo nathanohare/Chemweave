@@ -649,7 +649,7 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
   if (was?.textSize !== undefined && clean?.textSize === undefined) back.textSize = st.arrowTextSize ?? prefsOf(doc).textSize ?? st.captionSize;
   if (was?.arrowWidth !== undefined && clean?.arrowWidth === undefined) back.arrowWidth = st.arrowWidth ?? st.lineWidth;
   if (was?.headType !== undefined && clean?.headType === undefined) back.headType = 'solid';
-  if (was?.headLength !== undefined && clean?.headLength === undefined) back.headLength = st.arrowHeadLength ?? st.lineWidth * 10;
+  if (was?.headLength !== undefined && clean?.headLength === undefined) back.headLength = newArrowSizes(st).headLength;
   if (Object.keys(back).length) {
     const resultsSize = back.textSize === undefined ? undefined : st.resultsTextSize ?? back.textSize;
     restyleSmart(doc, frameId, back, smartParts(read), resultsSize);
@@ -660,7 +660,7 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
     for (const id of s.frame.arrows) {
       const arrow = doc.arrows.get(id);
       if (arrow?.headLength !== 0 || (arrow.headStyle === 'none' && arrow.tailStyle === 'none')) continue;
-      doc.updateArrow(id, { headLength: st.arrowHeadLength ?? st.lineWidth * 10, headWidth: st.arrowHeadWidth ?? st.lineWidth * 2.5 });
+      doc.updateArrow(id, { headLength: newArrowSizes(st).headLength, headWidth: newArrowSizes(st).headWidth });
     }
   }
   if (smartIsFree(data, read)) { restyleSmart(doc, frameId, data.fmt, smartParts(read)); return true; }

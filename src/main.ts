@@ -12401,13 +12401,14 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
   let html: string | null = null;
   if (text && (markNeeded || mayBeRaised(text))) {
     html = menu ? await menu.html() : e?.clipboardData?.getData('text/html') ?? '';
-    // (HTML the browser would not show can't vouch for the copy: the cut is not taken back)
-    if (markNeeded) mark = copyMarkIn(html);
+    // (HTML the browser would not show can't vouch for the copy: the cut is not taken back; and HTML that was
+    // read says whose copy it is also with no cut waiting: 10⁵ from a web page is not the 105 copied here)
+    if (markNeeded || html) mark = copyMarkIn(html);
   }
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawingOf(d); }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
   // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it)
-  const p = e ? await readPasteEvent(e, true) : text && mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
+  const p = e ? await readPasteEvent(e, true) : text && mayHoldOwnDrawing(text) ? await readWebClipboard(true, undefined, menu!) : null;
   if (p?.kind === 'drawing') return drawingOf(p.doc);
   if (text) return { text, ...(html ? { html } : {}), ...mark };
   if (!p) return {};
@@ -14972,13 +14973,14 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
     if (p.kind === 'drawing') return drawn(p.doc);
     return { ...(html ? { html } : {}), ...(p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime, size: p.size } } : {}) };
   }
-  const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
+  const menu = e ? undefined : await readMenuClipboard();
+  const text = e ? e.clipboardData?.getData('text/plain') ?? '' : menu!.text;
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
-  // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it, or there is no text)
+  // (for the Paste menu all of it is read at once, as Firefox and Safari ask the person at each reading)
   // (with its HTML when that is asked for, where the browser gives it: this window's copy is known by the mark in it, DocMode.isClip)
   const seen: { html?: string } | undefined = !e && text && wantHtml ? {} : undefined;
-  const p = e ? await readPasteEvent(e, true) : seen ? await readWebClipboard(true, seen) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
+  const p = e ? await readPasteEvent(e, true) : seen ? await readWebClipboard(true, seen, menu) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true, undefined, menu) : null;
   // (a drawing beside text that only a look for the mark read is pasted as that text, as before)
   if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return drawn(p.doc);
   // (cells copied from a spreadsheet here: their own table, which the Paste command's text alone doesn't hold)

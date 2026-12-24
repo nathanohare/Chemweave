@@ -1700,11 +1700,14 @@ export function mayHoldOwnDrawing(text: string): boolean {
   return ownSmiles(text, true) || looksLikeChemistry(text) || looksLikeSvgText(text);
 }
 
+/** What one reading of the clipboard gave: its text, its HTML when asked for, and all it holds, where the browser shows that. */
+export interface MenuClipboard { text: string; html: () => Promise<string | null>; items: ClipboardItems }
+
 /**
  * The clipboard's text, and its HTML when asked for, for a Paste from a menu, in one reading: Firefox and Safari put
  * their own question to the person at each. No HTML there is '', and HTML the browser would not show is null.
  */
-export async function readMenuClipboard(): Promise<{ text: string; html: () => Promise<string | null> }> {
+export async function readMenuClipboard(): Promise<MenuClipboard> {
   const board = navigator.clipboard;
   if (typeof board?.read === 'function') {
     try {
@@ -1713,31 +1716,33 @@ export async function readMenuClipboard(): Promise<{ text: string; html: () => P
         const item = items.find((it) => it.types.includes(type));
         return item ? (await item.getType(type)).text() : '';
       };
-      return { text: await get('text/plain'), html: () => get('text/html').catch(() => null) };
+      // (text it names and then doesn't give is no reason to ask the person again)
+      return { text: await get('text/plain').catch(() => ''), html: () => get('text/html').catch(() => null), items };
     } catch (err) {
       // (the person said no: not asked again)
-      if ((err as Error | null)?.name === 'NotAllowedError') return { text: '', html: async () => null };
+      if ((err as Error | null)?.name === 'NotAllowedError') return { text: '', html: async () => null, items: [] };
     }
   }
-  return { text: (await board?.readText?.().catch(() => '')) ?? '', html: async () => null };
+  return { text: (await board?.readText?.().catch(() => '')) ?? '', html: async () => null, items: [] };
 }
 
 /**
  * For the Paste menu item in a browser, which gets no paste event. `cells`: a sheet or document
  * is pasting, which takes a table copied here as its cells rather than as a drawing. `seen` is
  * given the clipboard's HTML whatever is pasted ('' where there is none, left unset where the
- * browser doesn't say), to know this window's own copy by the mark in it.
+ * browser doesn't say), to know this window's own copy by the mark in it. `menu`: the clipboard
+ * as it was just read (readMenuClipboard), so the person is not asked about it a second time.
  */
-export async function readWebClipboard(cells = false, seen?: { html?: string }): Promise<Pasted> {
+export async function readWebClipboard(cells = false, seen?: { html?: string }, menu?: MenuClipboard): Promise<Pasted> {
   const refused = refusedCopy();
   if (refused) return refused;
-  const text = await navigator.clipboard.readText().catch(() => '');
+  const text = menu ? menu.text : await navigator.clipboard.readText().catch(() => '');
   // (a picture, and our own formats, when the browser lets the page see them). Not for a
   // structure's text that can't be a copy of ours: the SMILES of the drawing last copied here, or,
   // where the browser keeps formats of the page's own (Chrome, Edge), a copy in another window.
   // Safari and Firefox ask the person each time the rest of the clipboard is read.
   const mayBeOurs = (!!lastCopy && !!lastText && text.trim() === lastText) || webFormatOk() || !!seen;
-  const items = (looksLikeCdxml(text) || looksLikeChemistry(text)) && !mayBeOurs ? [] : await navigator.clipboard.read?.().catch(() => []) ?? [];
+  const items = menu ? menu.items : (looksLikeCdxml(text) || looksLikeChemistry(text)) && !mayBeOurs ? [] : await navigator.clipboard.read?.().catch(() => []) ?? [];
   // (where the browser won't show the page what else is there, the text is taken as ours as before;
   // a drawing in our own formats is read first: another window's copy of another drawing can have the same SMILES)
   if (ownSmiles(text, !items.length || items.some((it) => it.types.some((t) => t.startsWith('image/'))))) {

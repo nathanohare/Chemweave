@@ -305,7 +305,8 @@ function arrangeIn(doc: Doc, m: Measure, scope: Scope, opts: ArrangeOptions): Ar
     n.over = Math.max(0, ...tags.map((l) => n.box.y1 - l.box.y1));
     n.under = Math.max(0, ...tags.map((l) => l.box.y2 - n.box.y2));
   }
-  const L = new Layout(sh, bond);
+  // (arrows it adds look like the scheme's first one: applyArrange)
+  const L = new Layout(sh, bond, sh.links.find((l) => l.arrow)?.arrow?.headLength ?? newArrowSizes(doc.style).headLength);
   if (found) L.net(found.net, found.links, !!opts.anticlockwise, !!opts.reagentArrows, opts.startAngle);
   else if (branching) {
     // each branch keeps the side of its route it is on now (one just made goes where it is told, or where there is room)
@@ -367,7 +368,8 @@ class Layout {
   /** ... with the numbers over and under its structures. */
   private whole = new Map<number, Rect>();
 
-  constructor(private sh: SchemeShape, private bond: number) {
+  /** `newHead`: how long the heads of arrows it adds are. */
+  constructor(private sh: SchemeShape, private bond: number, private newHead: number) {
     this.g = spacing(bond).gap;
     let b: Rect | null = null;
     // (from what is laid out: a structure left out of a closed loop doesn't move where it starts, or it would be laid over)
@@ -404,7 +406,7 @@ class Layout {
   /** Length of a straight arrow along `u` that fits its conditions. */
   private arrowLength(l: Link, u: Vec): number {
     // (a cycle's step names too: in a line they go under the arrow, as `straight` puts them)
-    return fittedLength(this.textWidth(l, u), l.arrow?.headLength ?? DEFAULT_ARROW.headLength, this.bond);
+    return fittedLength(this.textWidth(l, u), l.arrow?.headLength ?? this.newHead, this.bond);
   }
 
   /** How far a link's conditions reach out on each side of a straight arrow along `u`. */
