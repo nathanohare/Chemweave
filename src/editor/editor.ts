@@ -461,8 +461,11 @@ function isAtomText(text: string): boolean {
 const plainScripts = (t: string): string => t.replace(/[₀-₉⁰¹²³⁴-⁹⁺⁻]/g, (c) => '01234567890123456789+-'[SMALL.indexOf(c)]);
 /** An element with its mass number raised before it, its hydrogens or deuteriums and its charge (¹³CH₃, ¹³CD₃, ¹⁸O⁻, ⁵⁷Fe³⁺): that number and the rest; null for any other text. */
 function massAndLabel(text: string): { mass: number; label: string } | null {
-  const m = /^([⁰¹²³⁴-⁹]{1,3})((?:[A-Z][a-z]?)(?:H[₂-₉2-9]?)?(?:D[₂-₉2-9]?)?(?:[²³⁴]?[⁺⁻]|[+\-−])?)$/.exec(text.trim());
-  return m && { mass: Number(plainScripts(m[1])), label: /[²³⁴][⁺⁻]$/.test(m[2]) ? m[2] : plainScripts(m[2]) };
+  const m = /^([⁰¹²³⁴-⁹]{1,3})((?:[A-Z][a-z]?)(?:H[₂-₉2-9]?(?:D[₂-₉2-9]?)?|D[₂-₉2-9]?(?:H[₂-₉2-9]?)?)?(?:[²³⁴-⁹]?[⁺⁻]|[+\-−])?)$/.exec(text.trim());
+  if (!m) return null;
+  // (a charge of more than one only where it is read on the line: Pr3+ is a propyl, N3- azide)
+  if (/[²³⁴-⁹][⁺⁻]$/.test(m[2]) && plainFormula(m[2]) === m[2]) return null;
+  return { mass: Number(plainScripts(m[1])), label: plainScripts(m[2]) };
 }
 const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
 /**
@@ -4413,7 +4416,7 @@ export class Editor {
     // (or the one arrows have where no size is set: one drawn before the style's head size was set is no head sized by hand)
     const plain = { headLength: lw * 10, headWidth: lw * 2.5 };
     const is = (h: typeof small) => Math.abs((r.headLength ?? usual.headLength) - h.headLength) < 0.01 && Math.abs((r.headWidth ?? usual.headWidth) - h.headWidth) < 0.01;
-    if (push.small && (is(usual) || is(plain))) Object.assign(patch, small);
+    if (push.small && (is(usual) || is(plain) || is(free))) Object.assign(patch, small);
     else if (!push.small && (is(small) || is(free))) Object.assign(patch, usual);
     return patch;
   }
@@ -10420,8 +10423,7 @@ export class Editor {
     }
     const a = this.doc.atoms.get(id);
     if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
-    // (an ion kept raised, Pr³⁺, leaves the atom's element as it was: the mass is the metal's)
-    if (heavy) this.doc.updateAtom(id, { isotope: heavy.mass, ...(this.doc.atoms.get(id)?.label && z ? { z } : {}) });
+    if (heavy) this.doc.updateAtom(id, { isotope: heavy.mass });
   }
 
   private labelByRule(id: number, text: string, asElement: boolean): void {

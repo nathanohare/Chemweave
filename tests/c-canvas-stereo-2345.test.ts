@@ -120,6 +120,8 @@ describe('the smaller head of a short curved arrow', () => {
     const lw = new Doc().style.lineWidth;
     expect(cleaned({ arrowHeadLength: 4 * lw }).headLength).toBeCloseTo(4 * lw, 5);
     expect(cleaned({}).headLength).toBeCloseTo(7 * lw, 5);
+    // (one drawn with the small head before the style's size was set)
+    expect(cleaned({ arrowHeadLength: 4 * lw }, { headLength: 7 * lw, headWidth: 2 * lw }).headLength).toBeCloseTo(4 * lw, 5);
   });
   it('goes by the line the arrow is drawn with, not by the width new arrows get', () => {
     const lw = new Doc().style.lineWidth;
@@ -148,10 +150,14 @@ describe('isotopes', () => {
       let id = 0;
       doc.edit('Label', () => { id = doc.addAtom(0, 0, 6).id; ed.applyLabel(id, text); });
       const a = doc.atoms.get(id)!, block = toMolfile(doc, [id]).molblock;
-      return { z: a.z, mass: a.isotope, charge: Number(/M {2}CHG +1 +1 +(-?\d+)/.exec(block)?.[1] ?? 0) };
+      return { z: a.z, mass: a.isotope, ...(a.label?.startsWith('²') || a.label?.startsWith('¹') ? { label: a.label } : {}), charge: Number(/M {2}CHG +1 +1 +(-?\d+)/.exec(block)?.[1] ?? 0) };
     };
     expect(typed('⁵⁷Fe³⁺')).toEqual({ z: 26, mass: 57, charge: 3 });
     expect(typed('¹⁸O²⁻')).toEqual({ z: 8, mass: 18, charge: -2 });
+    expect(typed('⁵¹V⁵⁺')).toEqual({ z: 23, mass: 51, charge: 5 });
+    expect(typed('¹³CDH₂')).toEqual({ z: 6, mass: 13, charge: 0 });
+    // (Ac3+ and N3- on the line are an acetyl and azide: left as pasted, with the mass number showing)
+    for (const text of ['²²⁵Ac³⁺', '¹⁵N³⁻']) expect(typed(text)).toMatchObject({ mass: 0, label: text });
     expect(typed('¹³CD₃')).toEqual({ z: 6, mass: 13, charge: 0 });
     expect(typed('¹³CH₂D')).toEqual({ z: 6, mass: 13, charge: 0 });
   });
