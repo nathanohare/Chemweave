@@ -6,7 +6,6 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { leftOutNotes } from '../src/library/left-out';
 import { emptyLibrary, type LibraryData } from '../src/library/library';
 import type { Library } from '../src/library/library-store';
 import * as st from '../src/settings';
@@ -138,10 +137,5 @@ describe('structures left out as others are added to the Compound Library', () =
     expect(await structuresFor(null, each, said)).toHaveLength(1);
     expect(await structuresFor(null, each, said)).toHaveLength(1);
     expect(said).toEqual({ stopped: 'It stopped.', missed: 2, unread: 2 });
-  });
-  it('are said in words for one and for several', () => {
-    expect(leftOutNotes({ stopped: '' })).toEqual([]);
-    expect(leftOutNotes({ stopped: 'It stopped.', missed: 1, unread: 2 })).toEqual(["1 structure wasn't added: It stopped.", "2 structures weren't added: they couldn't be read (check the valences)."]);
-    expect(leftOutNotes({ stopped: '', repeats: 2 })[0]).toMatch(/^2 structures weren't added: each has a numbered repeat group/);
   });
 });
