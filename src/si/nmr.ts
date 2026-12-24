@@ -528,7 +528,8 @@ function unlabelled(data: string, afterDelta: boolean, element = ''): string {
     // (what follows the shift in its brackets stays as its details, "C2 (128.4 ppm, CH)", "H-2 (7.26, 2H, d)", "C2 (128.4, 2C)", and so
     // does the other end of a multiplet's range, "H-2 (7.26–7.20, 2H, m)"; and an atom of the list's own nucleus, "Si1
     // (−5.2)" of 29Si, gives its shift too)
-    .replace(/(^\s*|[,;]\s*)(C(?:H[23]?)|NH2?|OH|[A-Z][a-z]?)-?\d+[a-z'′″]*\s*\(\s*([−-]?\d+(?:\.\d{1,3})?(?:\s?[‒–—−-]\s?[−-]?\d+\.\d{1,3})?)\s*(?:ppm\s*)?(?:\)|(,\s*(?:\d{1,2}(?:\.\d{1,2})?\s?(?:[x×]\s?)?(?!Hz)[A-Z]|[^()\s\d])(?:[^()]|\([^()]{0,40}\)){0,120})\))/g, (w, pre: string, label: string, v: string, more: string | undefined, at: number, all: string) => (!outside(all, at) ? w : /^(?:[CH][a-z]?|CH[23]?|Ar|Ph)$/.test(label) || label === element || (more && /\d\s?H(?![A-Za-z])/.test(more)) ? pre + v + (more ? ` (${more.slice(1).trim()})` : '') : pre))
+    // (not a group's formula, whose 2 or 3 is no label's: "NH2 (5.20)", "CH2 (2.45, -0.10)")
+    .replace(/(^\s*|[,;]\s*)(?![CN]H[23]\s*\()(C(?:H[23]?)|NH2?|OH|[A-Z][a-z]?)-?\d+[a-z'′″]*\s*\(\s*([−-]?\d+(?:\.\d{1,3})?(?:\s?[‒–—−-]\s?[−-]?\d+\.\d{1,3})?)\s*(?:ppm\s*)?(?:\)|(,\s*(?:\d{1,2}(?:\.\d{1,2})?\s?(?:[x×]\s?)?(?!Hz)[A-Z]|[^()\s\d])(?:[^()]|\([^()]{0,40}\)){0,120})\))/g, (w, pre: string, label: string, v: string, more: string | undefined, at: number, all: string) => (!outside(all, at) ? w : /^(?:[CH][a-z]?|CH[23]?|Ar|Ph)$/.test(label) || label === element || (more && /\d\s?H(?![A-Za-z])/.test(more)) ? pre + v + (more ? ` (${more.slice(1).trim()})` : '') : pre))
     .replace(/(^\s*|[,;]\s*)[A-Z][a-z]?-\d+[a-z']*(?=\s+[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
     .replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
 }
@@ -552,7 +553,7 @@ export const peaks = (text: string): Peak[] => readPeaks(text).peaks;
 export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}", for a text with no heading. */ nucleus = ''): { peaks: Peak[]; note: string | null } {
   const long: LongNumber[] = [], leftOut: string[] = [], range: string[] = [];
   const data = dataPart(text, long, nucleus);
-  const out: Peak[] = [];
+  const out: Peak[] = [], readAt: [number, number][] = [];
   // (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
   const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!(?![sdtqm]\\s{0,3}(?:[,;]|$)|ppm(?![A-Za-z])|C(?:q|H[23]?)?(?![\\w{=≡-]))\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
   // (`depth`: how many more "(" than ")" stand between `base` and `counted`, kept as the list is read, so a long one is
@@ -628,10 +629,10 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     }
     lastEnd = Math.max(numberEnd, pos === mEnd ? 0 : pos);
     if (!overlong && carbon && Math.abs(num(m[1])) > MAX_CARBON) { if (standsAsShift(data, m.index, m.index + m[1].length)) range.push(m[1]); }
-    else if (!overlong) out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details });
+    else if (!overlong) { readAt.push([m.index, mEnd]); out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details }); }
   }
   const shifts = out.flatMap((p) => (p.end === null ? [p.shift] : [p.shift, p.end]));
-  return { peaks: out, note: longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(data, shifts) }) };
+  return { peaks: out, note: longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(data, readAt) }) };
 }
 
 // A coupling constant: "J = 8.3 Hz", "J = 8.3, 2.0 Hz", "2J = 14.0 Hz", "JH–F = 47.6 Hz",

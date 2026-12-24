@@ -113,6 +113,37 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
     for (const header of ['100.6 MHZ, CDCl3', '101 MHz, CDCl3, 25.0 °C', '100.6 MHz, CDCl3, 298.1 K']) read(`13C NMR (${header}): ArC (140,2, 128,4), 60,5, 14,1.`, [140.2, 128.4, 60.5, 14.1]);
     for (const text of [`${C}170.0, 14.1; lit. 13C NMR: Boc (28.3, 80.1).`]) expect(both(text).si.shifts, text).toEqual([170, 14.1]);
   });
+  it('two groups joined by “and”, each with its proton’s shift too, give their carbons’', () => {
+    read(`${C}170.0, OMe (55.3, 3.80) and OMe (55.1, 3.75), 14.1.`, [170, 55.3, 55.1, 14.1]);
+    for (const item of ['OMe (3.80, 3.75)', 'Cp (4.15, 4.10)', 'CH3 (1.25, 0.88)']) expect(both(`${C}170.0, ${item}, 14.1.`).si, item).toEqual({ shifts: [170, 14.1], note: `${item} was not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.` });
+  });
+  it('every formula of a group is read by its symbol', () => {
+    for (const item of [
+      'N(CH3)3', 'OC(CH3)2', 'SC(CH3)2', 'NC(CH3)2', 'C(Et)3', 'CH(Et)2', 'ON(Et)2', 'O-C(CH3)3', '4-C(CH3)3', 'CO2C(CH3)3', 'C(CH3)2(OH)', 'C(CH3)2OH', 'C(OH)(CH3)2',
+    ]) read(`${C}170.0, ${item} (70.5, 28.3), 14.1.`, [170, 70.5, 28.3, 14.1]);
+    read(`${C}170.0, O-Si(CH3)3 (-1.1), 14.1.`, [170, -1.1, 14.1]);
+    read(`${C}170.0, 14.1; lit. C(CH3)3 (28.9).`, [170, 14.1]);
+  });
+  it('a numbered isomer is read with any bracket, space, number and whole shift', () => {
+    for (const item of ['Rotamer 1 [80.1]', 'Rotamer  1 (80.1)', 'Rotamer 10 (80.1)', 'Conformer 1 (80.1)', 'Major isomer A (80.1)', 'Isomer (80.1)']) read(`${C}170.0, ${item}, 14.1.`, [170, 80.1, 14.1]);
+    read(`${C}170.0, Rotamer 1 (80), 14.1.`, [170, 80, 14.1]);
+    read(`${C}170.0, Minor 1 (80.1), 14.1.`, [170, 14.1]);
+  });
+  it('a first shift out of range is named after any form of the δ', () => {
+    for (const delta of ['δ ', 'δC ', 'δ: ', 'δ = ']) read(`13C NMR (101 MHz, CDCl3) ${delta}401.0, 170.0, 14.1.`, [170, 14.1], '401.0 was left out: outside the range of this nucleus’s shifts.');
+  });
+  it('a group is named though its number stands elsewhere in the list too', () => {
+    read(`${H}7.26 (s, 1H), NH (7.26), 2.10 (s, 3H)`, [7.26, 2.1], 'NH (7.26) was not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.');
+    expect(both(`${H}7.40–7.30 (m, 2H), ArH (7.40, 7.30), 2.10 (s, 3H)`).si.note).toContain('ArH (7.40, 7.30) was not read');
+    for (const item of ['NH2 (5.20)', 'CH2 (2.45, -0.10)']) read(`${H}7.26 (s, 1H), ${item}, 2.10 (s, 3H)`, [7.26, 2.1], `${item} was not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.`);
+  });
+  it('a group with decimal commas is named too', () => {
+    read(`${H}7,80 (s, 1H), ArH (7,40, 7,30), 2,10 (s, 3H)`, [7.8, 2.1], 'ArH (7,40, 7,30) was not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.');
+    expect(both(`${H}7,80 (s, 1H), Rotamer 1 (7,26), 2,10 (s, 3H)`).si.note).toMatch(/Rotamer 1 \(7[.,]26\) was not read/);
+  });
+  it('a header with no brackets, with a temperature or a concentration, keeps decimal commas', () => {
+    for (const header of ['100.6 MHz, CDCl3, 25.0 C', '101 MHz, 0.1 M, CDCl3']) read(`13C NMR, ${header}: ArC (140,2, 128,4), 60,5, 14,1.`, [140.2, 128.4, 60.5, 14.1]);
+  });
   it('a long list of groups is read quickly', () => {
     const t = performance.now();
     for (const item of ['Ar (', 'aryl carbons (140.2, 128.4', 'NH (8.10), ', 'Rotamers (80.1, 79.5), ', 'a (1.1,', 'lit ', 'C(CH3)3 (', 'Rotamer 1 (', 'lit. 13C NMR ', '[', 'NH (8.10) and ', 'ArH (7.40, a']) both(C + '170.0, ' + item.repeat(4000));
