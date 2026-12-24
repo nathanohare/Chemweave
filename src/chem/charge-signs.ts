@@ -25,7 +25,9 @@ export const signSize = (box: Rect): number => Math.max(3, Math.min(box.x2 - box
 /** Every shown symbol, sign or shape with its middle within `r` of a point. */
 const shown = (doc: Doc, p: Vec, r: number): Shape[] => {
   const out: Shape[] = [];
-  for (const s of doc.shapes.values()) if (Math.abs((s.x1 + s.x2) / 2 - p.x) < r && Math.abs((s.y1 + s.y2) / 2 - p.y) < r && !s.hidden && !s.ole?.hidden) out.push(s);
+  for (const s of doc.shapes.values()) if (Math.abs((s.x1 + s.x2) / 2 - p.x) < r && Math.abs((s.y1 + s.y2) / 2 - p.y) < r && !s.hidden && !s.ole?.hidden
+    // (nor on an atom that isn't drawn, a hidden figure's)
+    && !(s.pin?.on === 'atom' && doc.atoms.has(s.pin.ref[0]) && !atomDrawn(doc, s.pin.ref[0]))) out.push(s);
   return out;
 };
 
