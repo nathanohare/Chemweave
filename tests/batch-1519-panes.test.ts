@@ -462,9 +462,10 @@ describe('R-Group Table, a compound whose group reads as the column does', () =>
     expect(paste(['Ar', 'X'], 'number', '1a\tAr\tCl\n1b\tPh\tCl\n')).toEqual(['1a Ar Cl', '1b Ph Cl']);
     expect(paste(['Ar', 'X'], 'Ar', 'Ar\tCl\nPh\tCl\n')).toEqual([' Ar Cl', ' Ph Cl']);
   });
-  it('is kept in every table of numbered compounds, and every named header is left out', () => {
-    const names = ['Ar', 'R', 'X', 'R1', "R'"];
-    for (const a of names) for (const b of [undefined, ...names]) {
+  // (a test for each first label: some 300 tables in all are too many for one test's time on a busy computer)
+  const names = ['Ar', 'R', 'X', 'R1', "R'"];
+  it.each(names)('is kept in every table of numbered compounds, and every named header is left out (%s)', (a) => {
+    for (const b of [undefined, ...names]) {
       if (a === b) continue;
       const L = b ? [a, b] : [a];
       for (const more of ['', '\t90', '\tYield']) {
