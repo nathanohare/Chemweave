@@ -276,7 +276,7 @@ export function itemsToSvg(items: Item[], box: EmfBox, /** For printing: bonds, 
         out.push(`<path d="${d}" ${paint('fill', it.fill)}${ink}${edge ? ' data-edge="1"' : ''}/>`);
         // (and one filled with a gradient: round all of it, after its last piece)
         const around = markInk && it.whole ? pathData(it.whole.segs) : '', more = next?.kind === 'path' ? next : undefined;
-        if (around && !(more?.whole && pathData(more.whole.segs) === around) && !(more?.stroke && pathData(more.segs) === around)) out.push(`<path d="${around}" fill="none" data-edge="${esc(it.whole!.colors)}"/>`);
+        if (around && !(more?.whole && (more.whole === it.whole || pathData(more.whole.segs) === around)) && !(more?.stroke && pathData(more.segs) === around)) out.push(`<path d="${around}" fill="none" data-edge="${esc(it.whole!.colors)}"/>`);
       }
       else if (it.stroke) {
         const st = it.stroke;

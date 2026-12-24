@@ -56,7 +56,9 @@ function drawnSize(el: Element, page: Element): Drawn {
 }
 
 /** The attributes of an SVG, and of HTML in one, that hold a picture's address. */
-const PICTURE_ATTRS = new Set(['href', 'xlink:href', 'src', 'poster', 'data']);
+const PICTURE_ATTRS = new Set(['href', 'src', 'poster', 'data']);
+/** The attributes that hold a style or a url(...) as one does (a title can have a bracket too, and is words). */
+const STYLE_ATTRS = new Set(['style', 'mask', 'filter', 'cursor', 'fill', 'stroke', 'clip-path', 'marker', 'marker-start', 'marker-mid', 'marker-end']);
 /** Characters of a style's address written as CSS escapes (\3a or \: for a colon; a line broken after a \ goes on). */
 const unescapeCss = (s: string): string => (s.includes('\\') ? s.replace(/\\(?:([\da-f]{1,6})\s?|\r\n?|\n|\f|(.))/gisu, (_all, hex?: string, ch?: string) => {
   if (!hex) return ch ?? '';
@@ -105,7 +107,7 @@ function picturesInStyles(svg: string): StylePicture[] {
     return k < 0 ? undefined : { kind: kind.toLowerCase(), at: open - before.length + (before[k - 1] === '\\' && before[k - 2] !== '\\' ? k - 1 : k) };
   };
   // (a name or an apostrophe in a comment is nothing; "/*" in a text or an address starts none)
-  const comments = [...svg.matchAll(/"(?:[^"\\\n]|\\[^])*"|'(?:[^'\\\n]|\\[^])*'|url\([^)\s"'(]*|\/\*[^]*?(?:\*\/|$)/gi)].filter((m) => m[0].startsWith('/*')).map((m) => [m.index, m.index + m[0].length]);
+  const comments = [...svg.matchAll(/"(?:[^"\\\n]|\\[^])*"?|'(?:[^'\\\n]|\\[^])*'?|url\([^)\s"'(]*|\/\*[^]*?(?:\*\/|$)/gi)].filter((m) => m[0].startsWith('/*')).map((m) => [m.index, m.index + m[0].length]);
   let past = 0, told = 0;
   for (let open = svg.indexOf('('); open >= 0; open = svg.indexOf('(', open + 1)) {
     while (told < comments.length && comments[told][1] <= open) told++;
@@ -170,8 +172,8 @@ export async function graySvgUrl(src: string, raster: (src: string) => Promise<s
       let changed = false;
       for (const el of svg.querySelectorAll('*')) {
         for (const a of [...el.attributes]) {
-          const v = a.value, name = a.name.toLowerCase();
-          const now = PICTURE_ATTRS.has(name) ? (/^\s*data:image\//i.test(v) ? await grayOf(v.trim()) : v) : name === 'srcset' ? await graySrcset(v, grayOf) : v.includes('(') ? await grayStyle(v, grayOf) : v;
+          const v = a.value, name = a.localName.toLowerCase();
+          const now = PICTURE_ATTRS.has(name) ? (/^\s*data:image\//i.test(v) ? await grayOf(v.trim()) : v) : name === 'srcset' ? await graySrcset(v, grayOf) : STYLE_ATTRS.has(name) && v.includes('(') ? await grayStyle(v, grayOf) : v;
           if (now !== v) { a.value = now; changed = true; }
         }
         if (el.localName === 'style' && el.textContent) { const now = await grayStyle(el.textContent, grayOf); if (now !== el.textContent) { el.textContent = now; changed = true; } }

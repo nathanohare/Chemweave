@@ -403,7 +403,7 @@ function clean(m: IndexMark): IndexMark {
 export function paragraphsWith(t: Pick<DocText, 'runs'>, find: string): number[] {
   const f = find.trim();
   if (!f) return [];
-  const unseen = '\\u00ad\\u200c\\u200d\\u2060\\ufeff', edge = `(?:[\\ufe00-\\ufe0f]|[^\\p{L}\\p{N}\\p{Mn}\\p{Mc}${unseen}])`;
+  const unseen = '\\u00ad\\u061c\\u200c-\\u200f\\u2060-\\u2064\\ufeff', edge = `(?:[\\ufe00-\\ufe0f]|[^\\p{L}\\p{N}\\p{Mn}\\p{Mc}${unseen}])`;
   const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
   const re = new RegExp(`(?:^|${edge})[${unseen}]*${esc}(?=[${unseen}]*(?:$|${edge}))`, 'iu');
   return rt.plainText(t.runs).split('\n').flatMap((p, i) => (re.test(p) ? [i] : []));

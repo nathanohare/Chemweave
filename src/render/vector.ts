@@ -295,6 +295,13 @@ export class VectorContext {
     return !!cut;
   }
 
+  /** The path traced now with a gradient's two colors: one for all its pieces. */
+  private wholeNow(colors: string): { segs: Seg[]; colors: string } {
+    if (this.wholeKept?.path !== this.path || this.wholeKept.whole.colors !== colors) this.wholeKept = { path: this.path, whole: { segs: this.moved(this.path.segs), colors } };
+    return this.wholeKept.whole;
+  }
+  private wholeKept: { path: VecPath; whole: { segs: Seg[]; colors: string } } | null = null;
+
   /** An item drawn now, cut off by the clip rectangle there is. */
   private put(it: Item): void {
     const a = this.st.alpha;
@@ -312,7 +319,7 @@ export class VectorContext {
     }
     if (this.ink && it.kind === 'path') it = { ...it, ink: true };
     if (this.band && it.kind === 'path') it = { ...it, band: true };
-    if (this.edge && it.kind === 'path') it = { ...it, edge: true, ...(this.band && this.shades ? { whole: { segs: this.moved(this.path.segs), colors: this.shades } } : {}) };
+    if (this.edge && it.kind === 'path') it = { ...it, edge: true, ...(this.band && this.shades ? { whole: this.wholeNow(this.shades) } : {}) };
     this.items.push(this.st.clip ? { ...it, clip: this.st.clip } : it);
   }
 

@@ -5,7 +5,7 @@ Fixed: Document: an index on screen lists its pages in order after an entry move
 Fixed: Print: Pure Black and White outlines a light orbital lobe filled with a gradient, so it can be seen on paper.
 Fixed: Print: Pure Black and White keeps a light outline given in a style attribute of a shape visible on a dark shape.
 Fixed: Print: Grayscale makes more pictures inside an SVG picture gray (given for several sizes, a video's poster, an object, or after spaces or a comment) and leaves the words of the picture as they are.
-Fixed: Spreadsheet: with a print area, Page Layout view shows its page numbers and number of pages in headers and footers, as printed.
+Fixed: Spreadsheet: with a print area, headers and footers in Page Layout view count the pages of the print area, not of all the cells in use.
 Fixed: Spreadsheet: Page Break Preview with Fit To no longer slows down each edit when the print area is the whole sheet.
 Fixed: Text: double-click, Ctrl+Left, Ctrl+Right and New Comment take a word with an optional hyphen or another invisible character in it as one word.
-Fixed: Document: New Comment, Alt Text and Edit Equation put the cursor back in the table cell, text box or header they were started from when they are canceled or have nothing to work on.
+Fixed: Document: New Comment, Alt Text, Edit Equation, Picture Format, Edit Chart and Edit Drawing put the cursor back in the table cell, text box or header they were started from when they are canceled or have nothing to work on.

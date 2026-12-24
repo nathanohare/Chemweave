@@ -132,8 +132,8 @@ export function recolorMarkup(html: string, mode: ColorMode): string {
       return `${sp}${an}${eq}${quote}${recolorValue(v, mode, p)}${quote}`;
     });
     const line = mode === 'bw' && !ink && lightOutline(name, attrs);
-    // (a gradient's outline says its two colors: render/svg.ts)
-    const shades = / data-edge="([^"]*)"/.exec(attrs)?.[1], pale = shades === '1' ? isPale(/\sfill="([^"]*)"/.exec(attrs)?.[1] ?? '') : !!shades?.split(';').some(isPale);
+    // (a gradient's outline says its two colors: render/svg.ts; white at one end is lost on paper too)
+    const shades = / data-edge="([^"]*)"/.exec(attrs)?.[1], pale = shades === '1' ? isPale(/\sfill="([^"]*)"/.exec(attrs)?.[1] ?? '') : !!shades?.split(';').some((v) => luma(parseColor(v) ?? { r: 0, g: 0, b: 0, a: null }) >= 0.5);
     const edge = pale ? ' stroke="#000000" stroke-width="0.75"' : '';
     return `<${name}${tint ? ' data-tint="1"' : ''}${edge}${line ? ' data-ink="line"' : ''}${out}>`;
   });

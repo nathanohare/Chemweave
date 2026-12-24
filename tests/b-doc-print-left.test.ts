@@ -21,7 +21,7 @@ import { recolorMarkup } from '../src/print-color';
 import { recordPicture } from '../src/render/picture';
 import { itemsToSvg } from '../src/render/svg';
 import * as rt from '../src/richtext';
-import { paginate, type PageSetup } from '../src/sheet/page-setup';
+import { pageAt, paginate, type PageSetup } from '../src/sheet/page-setup';
 import { wordEnd, wordStart } from '../src/text/editing';
 import { wordAt } from '../src/text/layout';
 import { graySvgUrl } from '../src/ui/print-pictures';
@@ -132,10 +132,12 @@ describe('Pure Black and White', () => {
   };
   const outlines = (svg: string) => (recolorMarkup(svg, 'bw').match(/<path[^>]*stroke="#000000"[^>]*>/g) ?? []).length;
   it.each(['linear', 'radial'])('outlines a light orbital lobe with a %s gradient once, round all of it', (kind) => {
-    const g = (from: string, to: string) => ({ fill: 'gradient', gradient: { type: kind, from, to, angle: 0 }, fillColor: from, color: from, fillColor2: to });
+    const g = (from: string, to: string) => ({ fill: 'gradient', fill2: to, gradAngle: 0, gradRadial: kind === 'radial', fillColor: from, color: from });
     const svg = lobe(g('#ffcc66', '#ffeecc'));
     expect(svg).toContain('data-band');
     expect(outlines(svg)).toBe(1);
+    // (dark to white: the white end has none on paper)
+    expect(outlines(lobe(g('#303030', '#ffffff')))).toBe(1);
     expect(outlines(lobe(g('#303030', '#101010')))).toBe(0);
     expect(outlines(lobe({ ...g('#ffcc66', '#ffeecc'), lineWidth: 1 }))).toBe(1);
     for (const mode of ['color', 'gray'] as const) expect(recolorMarkup(svg, mode)).not.toMatch(/data-|fill="none"/);
@@ -152,6 +154,7 @@ describe('Grayscale, in an SVG picture', () => {
   it.each([
     ['after many spaces', `<image href="${' '.repeat(120)}${png}"/>`],
     ['after a space written as an entity', `<image href="&#32;${png}"/>`],
+    ['in a link with another prefix', `<image xmlns:x="http://www.w3.org/1999/xlink" x:href="${png}"/>`],
     ['given by srcset', `<foreignObject><h:img srcset="${png} 1x, a.png 2x"/></foreignObject>`],
     ['a video\'s poster', `<foreignObject><h:video poster="${png}"/></foreignObject>`],
     ['an object\'s data', `<foreignObject><h:object data="${png}"/></foreignObject>`],
@@ -159,7 +162,7 @@ describe('Grayscale, in an SVG picture', () => {
     ['after a comment that names image( and has an apostrophe', `<style>/* it's image( */ .a{background:url("${png}")}</style>`],
   ])('a picture %s is gray', async (_what, inside) => { expect(await gray(inside)).toContain(`${png}GRAY`); });
   it('words that look like an address stay as they are', async () => {
-    const words = `<text>url("${png}") and image('${png}')</text>`;
+    const words = `<text>url("${png}") and image('${png}')</text><g aria-label="url(${png})"/>`;
     expect(await gray(`${words}<image href="${png}"/>`)).toContain(words);
   });
   it('one that is no XML is still recolored', async () => {
@@ -181,6 +184,9 @@ describe('the pages of a sheet', () => {
     expect(count).toBeGreaterThan(1);
     expect(seen.length).toBeGreaterThan(0);
     for (const [page, pages] of seen) { expect(pages).toBe(count); expect(page).toBeLessThanOrEqual(count); }
+    // (a page in the view is the printed one that has most of it)
+    const blocks = [{ rows: [[5, 47], [48, 90], [91, 130]], cols: [[0, 0]], first: 1, over: false }] as never as Parameters<typeof pageAt>[0];
+    expect([[0, 42], [43, 85], [86, 128], [200, 242]].map((x) => pageAt(blocks, x as [number, number], [0, 9]))).toEqual([1, 2, 3, 0]);
   });
   it('are found at once with Fit To on a print area of every row, and are the same as without', () => {
     const sizes = { rowH: () => 20, colW: () => 64 };
@@ -206,7 +212,7 @@ describe('the pages of a sheet', () => {
 });
 
 it('a character that shows nothing does not end a word', () => {
-  for (const mark of ['\u00ad', '\u200c', '\u200d', '\u2060', '\ufeff']) {
+  for (const mark of ['\u00ad', '\u200c', '\u200d', '\u200e', '\u2060', '\ufeff']) {
     const text = `a cyclo${mark}hexane b`, from = 2, to = 13 + mark.length;
     expect(wordAt(text, 4)).toEqual([from, to]);
     expect(wordAt(text, 11)).toEqual([from, to]);
@@ -219,7 +225,7 @@ it('a character that shows nothing does not end a word', () => {
   expect(rt.plainText([{ text: 'x' }])).toBe('x');
 });
 
-it.each(['new-comment', 'alt-text', 'edit-equation'])('%s canceled, or with nothing to work on, goes back to the table cell it was started from', async (cmd) => {
+it.each(['new-comment', 'alt-text', 'edit-equation', 'picture-format', 'edit-chart'])('%s canceled, or with nothing to work on, goes back to the table cell it was started from', async (cmd) => {
   setReviewAuthor('');
   const { dm, f, ta } = await docMode({ runs: [objectRun(1, {}), { text: '\nEnd' }], paras: [{}, {}], objects: { 1: table({ runs: [{ text: 'Ketone' }] }) } }, { flash: () => {}, askName: async () => false } as never);
   (dm as unknown as Priv).startCell(1, 0, 0);
