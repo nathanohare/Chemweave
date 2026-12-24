@@ -29,7 +29,7 @@ describe('matte lobes', () => {
     addPi(doc, atoms, { style: 'matte', look, side: true });
     for (const s of seen(doc)) {
       const shade = fillShade(s)!, stops = shadeStops(shade), tones = [...new Set(stops.map((g) => g.color))];
-      expect(tones.length).toBeGreaterThanOrEqual(10);
+      expect(stops.length).toBe(32);
       expect(stops.every((g, i) => !i || g.at > stops[i - 1].at)).toBe(true);
       const light = tones.map((c) => parseInt(c.slice(1, 3), 16) + parseInt(c.slice(3, 5), 16) + parseInt(c.slice(5, 7), 16));
       expect(light).toEqual([...light].sort((a, b) => b - a));
@@ -43,7 +43,7 @@ describe('matte lobes', () => {
     addPi(doc, atoms, { style: 'matte', look: 'colour', side: true });
     const svg = pictureSvg(recordPicture(doc, 2)!);
     const tones = new Set(seen(doc).flatMap((s) => shadeStops(fillShade(s)!).map((g) => g.color)));
-    expect(tones.size).toBeGreaterThanOrEqual(20);
+    expect(tones.size).toBe(32);
     for (const c of tones) expect(svg.toLowerCase()).toContain(c);
   });
 
@@ -59,7 +59,7 @@ describe('matte lobes', () => {
     }
     const back = readCdxml(writeCdxml(doc)).doc;
     expect(readPi(piParts(back))!.look).toMatchObject({ style: 'matte', side: true });
-    expect(seen(back).every((s) => s.shadeSteps! >= 10)).toBe(true);
+    expect(seen(back).every((s) => s.shadeSteps === 16)).toBe(true);
   });
 });
 

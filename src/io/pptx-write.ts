@@ -2901,10 +2901,12 @@ const lineAlpha = (s: Shape): string => (lineClear(s) ? `<a:alpha val="${Math.ro
 function lobeGradient(s: Shape, w: number, h: number, srgb: (hex: string) => string): string | null {
   const shade = fillShade(s);
   if (!shade?.light) return null;
+  // (tones this close together are an even change to the eye, and PowerPoint offers no more than 10 stops to edit)
+  const even = (shade.steps ?? 0) > 5 ? { ...shade, steps: undefined } : shade;
   const { fx, fy, r } = radialSpan({ x: 0, y: 0, w, h }, true, shade.light), far = Math.hypot(Math.max(fx, w - fx), Math.max(fy, h - fy)) || 1, end = Math.min(1, r / far);
   const at = (v: number, of: number) => Math.round(Math.max(0, Math.min(1, v / (of || 1))) * 100000), stop = (t: number, c: string) => `<a:gs pos="${Math.round(t * 100000)}">${srgb(hex6(c))}</a:gs>`;
   const x = at(fx, w), y = at(fy, h);
-  return `<a:gradFill rotWithShape="1"><a:gsLst>${shadeStops(shade).map((g) => stop(g.at * end, g.color)).join('')}${end < 1 ? stop(1, shade.to) : ''}</a:gsLst><a:path path="circle"><a:fillToRect l="${x}" t="${y}" r="${100000 - x}" b="${100000 - y}"/></a:path></a:gradFill>`;
+  return `<a:gradFill rotWithShape="1"><a:gsLst>${shadeStops(even).map((g) => stop(g.at * end, g.color)).join('')}${end < 1 ? stop(1, shade.to) : ''}</a:gsLst><a:path path="circle"><a:fillToRect l="${x}" t="${y}" r="${100000 - x}" b="${100000 - y}"/></a:path></a:gradFill>`;
 }
 
 /** A design shape's place, outline, fill, line and effects (shadow, glow, reflection, soft edges, bevel), as PowerPoint and Word (in groups) both write them. */

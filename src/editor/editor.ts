@@ -3198,6 +3198,11 @@ export class Editor {
     const b = doc.bonds.get(id)!;
     this.lastEdited = b.a1;
     // (a resonance hybrid's partial bond becomes a bond of the tool's own kind)
+    // (a click changes the bond that is seen, and this one isn't: a third line on it would be drawn as a second)
+    if (b.sigma && t.display === 'solid' && t.order <= 3) {
+      this.say(`This is a ${b.order === 3 ? 'triple' : b.order === 2 ? 'double' : 'partial double'} bond, drawn with Single Bonds under its orbitals. To change it, select the orbitals and set Bonds to All Bonds in the Style panel.`);
+      return;
+    }
     if (b.hybrid) { doc.updateBond(id, { order: t.order, display: t.display, line2: t.line2 }); return; }
     if (t.display === 'solid' && t.order === 1) {
       // single → double → triple → single

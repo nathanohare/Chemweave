@@ -16,7 +16,8 @@ import { atomMargin, bondWidths, doubleBondGap, wedgeWidth } from '../style';
 import { bondLayer } from '../chem/crossing';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from '../render/depth-shade';
 import { circledRingsThroughBond } from '../chem/aromatic';
-import { asDrawn } from '../chem/hybrid';
+import { lineOffsets } from '../chem/double-bond-side';
+import { asHybrid } from '../chem/hybrid';
 import type { Rect, Vec } from '../geom';
 import { carbonCharge } from '../render/carbon-charge';
 import { piLooksOf, type PiLook } from '../chem/hapto';
@@ -496,7 +497,9 @@ export function marksAlong(main: MainLook, L: number, k: BondLook, bare: readonl
 }
 
 function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
-  b = asDrawn(b);
+  // (an orbital's lobes aren't animated: the π bonds they stood for are drawn)
+  const hidden = !!b.sigma;
+  b = asHybrid(b);
   const st = doc.style, w = bondWidths(st, b);
   const own = { ...st, boldWidth: w.boldWidth, bondLength: w.bondLength, bondSpacing: w.bondSpacing };
   const look: BondLook = { line: w.lineWidth, bold: w.boldWidth, hash: w.hashSpacing, gap: doubleBondGap(own), wedge: wedgeWidth(own), len: w.bondLength };
@@ -505,7 +508,7 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
   const one = b.display === 'dative' || ringed || (b.order === 1.5 && (!!b.circle || !!b.plain));
   const order = one ? 1 : b.order === 1.5 ? 2 : b.order;
   // (an either double bond is two crossed lines, whichever side its second line was on)
-  const side = order === 2 && !(b.order === 2 && b.display === 'wavy') ? r.doubleSide(doc, b) : order === 3 && b.line2 === 'dash' ? (b.dpos === 'right' ? 1 : -1) : 0;
+  const side = order === 2 && !(b.order === 2 && b.display === 'wavy') ? (hidden ? Math.sign(lineOffsets(doc, { ...b, sigma: undefined }, doc.atoms.get(b.a1)!, 1)?.reduce((t, v) => t + v, 0) ?? 1) : r.doubleSide(doc, b)) : order === 3 && b.line2 === 'dash' ? (b.dpos === 'right' ? 1 : -1) : 0;
   const main = ringed ? 'solid' : mainLook(b, order);
   const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
   // (as the drawing has it: an atom's own margin comes first)

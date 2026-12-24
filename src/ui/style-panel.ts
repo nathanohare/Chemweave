@@ -26,7 +26,7 @@ import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, reset
 import { lobeStyle, ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, ORBITAL_STYLES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec, type OrbitalStyle } from '../chem/orbitals';
 import { borrowedWords, NO_PI, piAtomName, piSystems, piValuesOf, type PiSettings, type PiSolution } from '../chem/pi-system';
 import { SHEET_EDGES } from '../chem/pi-surface';
-import { isPiPart, NEAR_SCALE, piColours, readPi, shows, solutionOf, twistOf, type PiLook, type PiObject } from '../chem/pi-orbitals';
+import { isPiPart, NEAR_SCALE, piColours, readPi, shows, solutionOf, twistOf, type PiObject, type PiPatch } from '../chem/pi-orbitals';
 import { energyText, PARAMETER_SETS, type ParameterSet } from '../chem/huckel';
 import { inPerspective } from '../chem/atom-frame';
 import { levelDiagram, levelTitle, MOST_LEVELS, psi } from './pi-levels';
@@ -199,7 +199,7 @@ export class StylePanel {
   /** Orbitals drawn here (set up by the app): the Edit Orbital window, or the selected ones drawn again with some settings changed. */
   orbital: { edit(): void; restyle(shapeIds: number[], patch: Partial<OrbitalSpec>): void } | null = null;
   /** The orbitals of a π system: draw them again with another level, look or values; tilt their structure; ring atoms on the drawing (none: no rings). */
-  pi: { restyle(shapeIds: number[], look: Partial<PiLook> & { blended?: boolean }, settings?: PiSettings): void; tilt(atomIds: number[]): void; mark(atomIds: number[]): void } | null = null;
+  pi: { restyle(shapeIds: number[], look: PiPatch, settings?: PiSettings): void; tilt(atomIds: number[]): void; mark(atomIds: number[]): void } | null = null;
   /** The atom and the bond of a π system whose values are shown, by their places in it. */
   private piPick = { atom: 0, bond: 0 };
   /** Tie captions to the structure nearest each (Tie to Structure). */
@@ -602,7 +602,7 @@ export class StylePanel {
     const L = this.doc.style.bondLength, ids = shapes.map((x) => x.id), look = first.look;
     // (the part of an atom at a node has nothing to style)
     const drawn = shapes.filter(shows);
-    const set = (patch: Partial<PiLook> & { blended?: boolean }, settings?: PiSettings) => { this.key = ''; this.pi?.restyle(ids, patch, settings); };
+    const set = (patch: PiPatch, settings?: PiSettings) => { this.key = ''; this.pi?.restyle(ids, patch, settings); };
     this.heading(objects.length > 1 ? `${objects.length} π Systems` : 'π Molecular Orbitals');
     const one = objects.length === 1 ? solutionOf(this.doc, first) : null;
     if (objects.length === 1 && !one) {
@@ -633,8 +633,8 @@ export class StylePanel {
       this.check('Perspective', !!look.near, (v) => set({ near: v }), 'Draw the lobes nearer to you larger and the farther ones smaller');
       if (look.near) {
         const [far, near] = look.scale ?? NEAR_SCALE;
-        this.number('Farthest Lobes (%)', Math.round(far * 100), 5, 30, 100, (v) => set({ scale: [v / 100, near] }), 'The size of the lobes farthest from you. In a molecule less than two bonds deep they are nearer to their usual size.');
-        this.number('Nearest Lobes (%)', Math.round(near * 100), 5, 100, 200, (v) => set({ scale: [far, v / 100] }), 'The size of the lobes nearest to you. In a molecule less than two bonds deep they are nearer to their usual size.');
+        this.number('Farthest Lobes (%)', Math.round(far * 100), 5, 30, 100, (v) => set({ far: v / 100 }), 'The size of the lobes farthest from you. In a molecule less than two bonds deep they are nearer to their usual size.');
+        this.number('Nearest Lobes (%)', Math.round(near * 100), 5, 100, 200, (v) => set({ nearest: v / 100 }), 'The size of the lobes nearest to you. In a molecule less than two bonds deep they are nearer to their usual size.');
       }
     }
     const atoms = objects.flatMap((o) => o.atoms.filter((a): a is number => a !== undefined)), flat = !atoms.some((id) => inPerspective(this.doc, id));

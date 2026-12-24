@@ -11,6 +11,7 @@ import type { Atom, Bond, Doc, Entity, Shape } from '../model';
 import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from './atom-frame';
 import { angleOfDir, belongsOver, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import { apply, type M3, type V3 } from './perspective';
+import { asHybrid } from './hybrid';
 import { atomsKey, clearNodes, isPiPart, keepPlace, refitPi, shows } from './pi-orbitals';
 import { pinHeld, shapeAxis } from './pins';
 
@@ -60,17 +61,21 @@ export function followOrbitals(doc: Doc, before?: Before): void {
 
 /** Draw the π bonds under the orbitals that ask for it (PiTag.sigma) as single bonds, and all others as they are. */
 export function sigmaBonds(doc: Doc): void {
-  const on = new Map<number | string, Set<number>>(), want = new Set<number>();
+  const on = new Map<number | string, Set<number>>(), want = new Set<number>(), visible = new Set<number | string>();
   for (const s of doc.shapes.values()) {
-    if (!s.orb?.pi?.sigma || s.pin?.on !== 'atom') continue;
+    if (!s.orb?.pi?.sigma || !isPiPart(s) || s.pin?.on !== 'atom') continue;
     const key = s.orb.id ?? `g${s.grp ?? ''}`, atoms = on.get(key);
+    if (shows(s) && !s.hidden && ((s.transparency ?? 0) < 1 || (s.lineTransparency ?? 0) < 1)) visible.add(key);
+    // (not an atom whose lobes were deleted by hand: nothing there shows its π electrons)
+    if (s.orb.pi.off) continue;
     if (atoms) atoms.add(s.pin.ref[0]); else on.set(key, new Set([s.pin.ref[0]]));
   }
-  for (const atoms of on.values()) for (const a of atoms) for (const id of doc.adj.get(a) ?? []) {
+  for (const [key, atoms] of on) if (visible.has(key)) for (const a of atoms) for (const id of doc.adj.get(a) ?? []) {
     const b = doc.bonds.get(id)!;
-    if (b.order > 1 && b.order <= 3 && atoms.has(b.a1) && atoms.has(b.a2)) want.add(id);
+    const { order } = asHybrid(b);
+    if (order > 1 && order <= 3 && atoms.has(b.a1) && atoms.has(b.a2)) want.add(id);
   }
-  for (const b of [...doc.bonds.values()]) if (!!b.sigma !== want.has(b.id)) doc.updateBond(b.id, { sigma: want.has(b.id) || undefined });
+  for (const b of doc.bonds.values()) if (!!b.sigma !== want.has(b.id)) doc.updateBond(b.id, { sigma: want.has(b.id) || undefined });
 }
 
 /** Put every lobe over its structure or behind it as it now belongs: the page rotated, or a label come, gone or moved. One that changes sides leaves the place in the stack it had. */

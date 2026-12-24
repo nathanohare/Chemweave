@@ -4,17 +4,21 @@
 
 import { describe, expect, it } from 'vitest';
 import { asDrawn } from '../src/chem/hybrid';
-import { NEAR_SCALE, readPi, redrawPi, shows, type PiLook } from '../src/chem/pi-orbitals';
+import { NEAR_SCALE, readPi, redrawPi, shows, type PiPatch } from '../src/chem/pi-orbitals';
 import { lobeLength } from '../src/chem/lobe-3d';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { writeMolFile } from '../src/io/chem-formats';
 import { soundPiTag } from '../src/io/orbital-tag';
 import { pictureSvg, recordPicture } from '../src/render/picture';
-import type { Doc } from '../src/model';
-import { addPi, build, piParts, polyene, sixRing, snapshot, turn } from './orbital-kit';
+import { Doc } from '../src/model';
+import { bondMiddle } from '../src/chem/mechanism';
+import { extractDrawing } from '../src/io/extract-drawing';
+import { sceneOf } from '../src/morph/scene';
+import { Renderer } from '../src/render/renderer';
+import { addPi, build, editorOn, piParts, polyene, sixRing, snapshot, turn } from './orbital-kit';
 
-const redraw = (doc: Doc, look: Partial<PiLook> & { blended?: boolean }) => doc.edit('Style', () => redrawPi(doc, piParts(doc), look));
+const redraw = (doc: Doc, look: PiPatch) => doc.edit('Style', () => redrawPi(doc, piParts(doc), look));
 const lines = (doc: Doc) => [...doc.bonds.values()].map((b) => asDrawn(b).order);
 const orders = (doc: Doc) => [...doc.bonds.values()].map((b) => b.order);
 
@@ -84,6 +88,63 @@ describe('Single Bonds under a π orbital', () => {
   });
 });
 
+describe('Single Bonds elsewhere', () => {
+  const made = () => { const m = polyene(4); addPi(m.doc, m.atoms, { sigma: true, side: true }); return m; };
+
+  it('are left behind with the orbitals when the molecule is copied without them', () => {
+    const { doc } = made(), only = { atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
+    expect(lines(extractDrawing(doc, only))).toEqual([2, 1, 2]);
+    expect(lines(extractDrawing(doc, null))).toEqual([1, 1, 1]);
+    // (and where a drawing is kept as its contents)
+    const kept = doc.contents(), back = new Doc();
+    back.restoreContents(kept);
+    expect(lines(back)).toEqual([1, 1, 1]);
+    back.restoreContents({ ...kept, shapes: [] });
+    expect(lines(back)).toEqual([2, 1, 2]);
+  });
+
+  it('need an orbital that can be seen, with lobes on the bond’s atoms', () => {
+    const { doc, atoms } = made();
+    doc.edit('Hide', () => { for (const s of piParts(doc)) doc.updateShape(s.id, { hidden: true }); });
+    expect(lines(doc)).toEqual([2, 1, 2]);
+    expect([...doc.bonds.values()].some((b) => 'sigma' in b)).toBe(false);
+    doc.undo();
+    doc.edit('Delete', () => { for (const s of piParts(doc)) if (s.pin!.ref[0] === atoms[0]) doc.removeShape(s.id); });
+    expect(lines(doc)).toEqual([2, 1, 1]);
+  });
+
+  it('are drawn with all their lines in an animation, which has no lobes', () => {
+    const { doc, atoms } = made(), ring = sixRing(), canvas = document.createElement('canvas'), r = new Renderer(canvas, canvas);
+    expect([...sceneOf(doc, atoms, r).bonds.values()].map((b) => b.order)).toEqual([2, 1, 2]);
+    addPi(ring.doc, ring.atoms, { side: true });
+    const side = () => [...sceneOf(ring.doc, ring.atoms, new Renderer(canvas, canvas)).bonds.values()].map((b) => b.side), was = side();
+    expect(was.some((s) => s !== 0)).toBe(true);
+    redraw(ring.doc, { sigma: true });
+    expect(side()).toEqual(was);
+  });
+
+  it('have a curved arrow start at the line that is drawn', () => {
+    const { doc, atoms } = sixRing(), id = [...doc.bonds.values()].find((b) => b.order === 2)!.id, m = { atomBoxes: () => [] };
+    const mid = () => { const b = doc.bonds.get(id)!, p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!, at = bondMiddle(doc, m as never, id); return Math.hypot(at.x - (p.x + q.x) / 2, at.y - (p.y + q.y) / 2); };
+    expect(mid()).toBeGreaterThan(0.5);
+    addPi(doc, atoms, { sigma: true });
+    expect(mid()).toBe(0);
+  });
+
+  it('are not changed by a click with a bond tool, which says why', () => {
+    const { doc } = made(), ed = editorOn(doc), id = [...doc.bonds.keys()][0], said: string[] = [];
+    (ed as unknown as { say(t: string): void }).say = (t) => { said.push(t); };
+    const click = (order: number) => doc.edit('Bond', () => (ed as unknown as { clickBond(id: number, t: object, p: object): void }).clickBond(id, { kind: 'bond', order, display: 'solid' }, { x: 0, y: 0 }));
+    click(1); click(2);
+    expect(orders(doc)).toEqual([2, 1, 2]);
+    expect(said.length).toBe(2);
+    expect(said[0]).toContain('double bond');
+    redraw(doc, { sigma: undefined });
+    click(1);
+    expect(orders(doc)).toEqual([3, 1, 2]);
+  });
+});
+
 describe('lobes in perspective', () => {
   const sizes = (doc: Doc) => piParts(doc).filter((s) => shows(s) && s.orb!.part % 2 === 0).map((s) => ({ d: doc.atoms.get(s.pin!.ref[0])!.depth ?? 0, l: lobeLength(s) })).sort((a, b) => a.d - b.d).map((x) => x.l);
 
@@ -91,12 +152,17 @@ describe('lobes in perspective', () => {
     const { doc, atoms } = sixRing();
     addPi(doc, atoms, { style, equal: true, near: true, side: true, size: 12 });
     turn(doc, [1, 0, 0], 65);
-    // (a ring one bond length in radius, leaned back by 65°: its ends are sin 65° of a bond length nearer and farther than its middle)
-    const l = sizes(doc), far = Math.sin((65 * Math.PI) / 180);
+    // (a ring one bond length in radius, leaned back by 65°: its ends are sin 65° of a bond length nearer and farther
+    // than its middle, and the middle of a lobe is half its length times cos 65° nearer or farther than its atom)
+    const L = doc.style.bondLength, at = Math.sin((65 * Math.PI) / 180), lobe = (6 * Math.cos((65 * Math.PI) / 180)) / L;
     expect(NEAR_SCALE).toEqual([0.8, 1.1]);
-    expect(l[0] / 12).toBeCloseTo(1 - 0.2 * far, 2);
-    expect(l[l.length - 1] / 12).toBeCloseTo(1 + 0.1 * far, 2);
-    expect(l).toEqual([...l].sort((a, b) => a - b));
+    for (const s of piParts(doc).filter(shows)) {
+      const d = Math.max(-1, Math.min(1, doc.atoms.get(s.pin!.ref[0])!.depth! / L + (s.orb!.up![2] * (s.orb!.part % 2 ? -1 : 1) > 0 ? lobe : -lobe)));
+      expect(lobeLength(s) / 12).toBeCloseTo(1 + (d < 0 ? 0.2 : 0.1) * d, 2);
+    }
+    const l = piParts(doc).filter(shows).map((s) => lobeLength(s) / 12);
+    expect(Math.min(...l)).toBeCloseTo(Math.max(0.8, 1 - 0.2 * (at + lobe)), 2);
+    expect(Math.max(...l)).toBeLessThanOrEqual(1.1 + 1e-6);
     expect(readPi(piParts(doc))!.look.size).toBeCloseTo(12, 1);
   });
 
@@ -106,10 +172,39 @@ describe('lobes in perspective', () => {
     turn(doc, [1, 0, 0], 65);
     redraw(doc, { scale: [0.6, 1.3] });
     const back = readCdxml(writeCdxml(doc)).doc, l = sizes(back);
-    expect(l[0] / l[l.length - 1]).toBeCloseTo((1 - 0.4 * 0.906) / (1 + 0.3 * 0.906), 2);
+    expect(l[0]).toBeLessThan(0.75 * 12);
+    expect(l[l.length - 1]).toBeGreaterThan(1.2 * 12);
     expect(readPi(piParts(back))!.look).toMatchObject({ near: true, scale: [0.6, 1.3] });
     redraw(doc, { near: undefined });
     for (const v of sizes(doc)) expect(v).toBeCloseTo(12, 2);
+  });
+
+  it.each([undefined, 'matte', '3d'] as const)('are right again after the ring is rotated about its own axis (%s)', (style) => {
+    const { doc, atoms } = sixRing();
+    addPi(doc, atoms, { style, look: 'colour', equal: true, near: true, size: 12 });
+    turn(doc, [1, 0, 0], 60);
+    turn(doc, [0, -Math.sin(Math.PI / 3), Math.cos(Math.PI / 3)], 90);
+    turn(doc, [0, Math.sin(Math.PI / 3), Math.cos(Math.PI / 3)], 90);
+    const l = sizes(doc);
+    redraw(doc, { flip: true });
+    sizes(doc).forEach((v, i) => expect(v).toBeCloseTo(l[i], 2));
+  });
+
+  it('follow an atom moved on a flat drawing', () => {
+    const { doc, atoms } = polyene(6);
+    addPi(doc, atoms, { equal: true, near: true, side: true, size: 12 });
+    const end = () => lobeLength(piParts(doc).find((s) => s.pin!.ref[0] === atoms[5])!);
+    doc.edit('Move', () => { const a = doc.atoms.get(atoms[5])!; doc.updateAtom(a.id, { y: a.y + 3 * doc.style.bondLength }); });
+    expect(end() / 12).toBeCloseTo(1.1, 2);
+  });
+
+  it('keep each object’s own other limit when one is changed', () => {
+    const { doc, atoms } = sixRing();
+    addPi(doc, atoms, { near: true, scale: [0.6, 1.3] });
+    redraw(doc, { far: 0.9 });
+    expect(readPi(piParts(doc))!.look.scale).toEqual([0.9, 1.3]);
+    redraw(doc, { nearest: 1.2 });
+    expect(readPi(piParts(doc))!.look.scale).toEqual([0.9, 1.2]);
   });
 
   it('go no further than a sound file’s limits', () => {

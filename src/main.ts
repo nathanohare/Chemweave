@@ -297,7 +297,7 @@ import { showBalance } from './ui/balance-dialog';
 import { formulaCharacters, hasWildcard, withoutCharge } from './chem/formula';
 import { NO_PI, piSystems, solvePi, type PiSettings } from './chem/pi-system';
 import { pushAll } from './io/min-max';
-import { clearTurn, atomsKey, isPiPart, putPi, readPi, redrawPi, type PiLook } from './chem/pi-orbitals';
+import { clearTurn, atomsKey, isPiPart, putPi, readPi, redrawPi, type PiLook, type PiPatch } from './chem/pi-orbitals';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, ORBITAL_STYLES, angleOfDir, labelGap, lobeLine, lobeStyle, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
@@ -2739,7 +2739,7 @@ const MOST_PI = 12;
 let piChoice: Omit<PiLook, 'level'> = { look: 'shaded', size: 0.8, equal: true, side: true };
 
 /** Draw the selected π systems' orbitals again with some of their look, or the values of the calculation, changed. */
-function restylePi(ids: number[], look: Partial<PiLook> & { blended?: boolean }, settings?: PiSettings): void {
+function restylePi(ids: number[], look: PiPatch, settings?: PiSettings): void {
   const list = orbitalsAmong(doc, ids).filter((parts) => isPiPart(parts[0]));
   const made: number[] = [];
   const next = Object.fromEntries(Object.entries(look).map(([k, v]) => [k, v === false && k !== 'blended' ? undefined : v])) as typeof look;
