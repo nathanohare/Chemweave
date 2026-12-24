@@ -6,7 +6,7 @@
 //     people use (src/, src-tauri/, index.html, public/, opsin-js/) without adding a change file, unless it has
 //     the "no changelog" label; and checks every change file it adds or edits is written right.
 //   node scripts/changelog.mjs notes <out file> [<version>]
-//     For the release of a build of main (.github/workflows/desktop.yml): the change files added
+//     For the release of a build of main (.github/workflows/desktop-publish.yml): the change files added
 //     since the last published version, as the release's notes (Markdown). The app's Help ▸ What's
 //     New and update notice show these notes. A version with no change files lists the titles of
 //     the pull requests it holds instead, never an empty pull request template.

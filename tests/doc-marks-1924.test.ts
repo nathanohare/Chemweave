@@ -298,6 +298,7 @@ describe('small finds', () => {
     const gray = async (style: string) => decodeURIComponent((await graySvgUrl(`data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg"><style>.a{background:${style}}</style></svg>`)}`, async (s) => `${s}GRAY`)).split(',').slice(1).join(','));
     expect(await gray(`image-set(" ${png}" 1x)`)).toContain(`"${png}GRAY"`);
     // (a backslash and a line break in a text are nothing: CSS Syntax Level 3, 4.3.5)
-    for (const nl of ['\n', '\r\n', '\r', '\f']) expect(await gray(`url("data\\${nl}:image/png;base64,iVBOR\\${nl}w0KGgo=")`)).toContain(`"${png}GRAY"`);
+    // (a form feed can't be in an SVG file: XML 1.0, 2.2, Char)
+    for (const nl of ['\n', '\r\n', '\r']) expect(await gray(`url("data\\${nl}:image/png;base64,iVBOR\\${nl}w0KGgo=")`)).toContain(`"${png}GRAY"`);
   });
 });
