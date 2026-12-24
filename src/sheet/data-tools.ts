@@ -4,7 +4,8 @@
 // Workbook.edit, so it is one step to undo.
 
 import type { Sheet, Cell, CellBlock, CellStyle } from './workbook';
-import { sumRangesIn, valueInput } from './workbook';
+import { sumRangesFrom, sumRangesIn, valueInput } from './workbook';
+import { openShownGroups } from './outline';
 import { Range, keyOf, rangeName, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
 import { shiftFormula, transposeFormula, formulaRefs, mapRefs, parseFormula, type RefToken } from './formula';
 import { dateKind } from './numfmt';
@@ -284,14 +285,14 @@ function refRange(ref: RefToken, s: Sheet): Range {
 function sameSheetRefs(s: Sheet, r: number, c: number): Range[] {
   const f = s.formulas.get(keyOf(r, c)) ?? s.effectiveInput(r, c);
   if (!f?.startsWith('=')) return [];
-  const refs = formulaRefs(f);
-  // (SUMIF(A1:A10,">0",B1) adds B1:B10)
-  if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(f)) try { pushAll(refs, sumRangesIn(parseFormula(f.slice(1)), () => undefined)); } catch { /* not a formula that can be read */ }
+  // (with the cells its names stand for, and those SUMIF(A1:A10,">0",B1) adds: B1:B10, or from any that INDEX or IF can pick)
+  const refs = [...s.wb.refsAt(f, s, r, c)];
+  if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(f)) try { sumRangesIn(parseFormula(f.slice(1)), () => undefined, (criteria, sum) => pushAll(refs, sumRangesFrom(criteria, sum) ?? [])); } catch { /* not a formula that can be read */ }
   return refs.filter((x) => !x.broken && (!x.sheet || x.sheet.toLowerCase() === s.name.toLowerCase())).map((x) => refRange(x, s));
 }
 
 /** The runs of rows (or columns) from lo to hi that show, between the hidden ones. */
-function shownRuns(lo: number, hi: number, hidden: Map<number, true>): [number, number][] {
+function shownRuns(lo: number, hi: number, hidden: Map<number, unknown>): [number, number][] {
   const out: [number, number][] = [];
   let from = lo;
   for (const i of [...hidden.keys()].filter((x) => x >= lo && x <= hi).sort((a, b) => a - b)) {
@@ -1455,7 +1456,8 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   const total = Math.max(0, last - L.r1);
   if (!f.copyTo) {
     const ok = new Set(pass);
-    for (let r = L.r1 + 1; r <= last; r++) s.setRowHidden(r, !ok.has(r));
+    for (let r = L.r1 + 1; r <= last; r++) s.setRowHidden(r, !ok.has(r), 'filter');
+    openShownGroups(s, 'row');
     return { shown: pass.length, total };
   }
   const to = f.copyTo;
@@ -1496,5 +1498,6 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
 export function showAllRows(s: Sheet, R: Range): number {
   let n = 0;
   for (const r of [...s.hiddenRows.keys()]) if (r >= R.r1 && r <= R.r2) { s.setRowHidden(r, false); n++; }
+  openShownGroups(s, 'row');
   return n;
 }
