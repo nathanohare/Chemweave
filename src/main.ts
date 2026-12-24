@@ -6149,7 +6149,8 @@ async function expandLabel(full = false): Promise<void> {
   }
   if (full && all.size) editor.selectThese({ atoms: new Set([...all].filter((id) => doc.atoms.has(id))), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
   const plain = madePlain ? ' Wedges at labels such as CMe(OH) are now plain bonds, since the label does not say which side each group is on. Add a wedge to show R or S.' : '';
-  if (failed.length) flash(notExpanded([...new Set(failed)], down) + plain, 6000);
+  const left = notExpanded([...new Set(failed)], down);
+  if (failed.length) flash(plain && !/[.!?]$/.test(left) ? `${left}.${plain}` : left + plain, 6000);
   else if (changed) flash(CHANGED_MEANWHILE + plain, 6000);
   else if (!n && !made.length) flash('Nothing to expand.');
   else if (plain) flash(plain.trim(), 8000);

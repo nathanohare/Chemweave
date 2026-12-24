@@ -104,4 +104,48 @@ describe('a label with two groups on its atom, between two bonds', () => {
       expect(atomWarnings(doc, doc.atoms.get(id)!).join(' '), label).not.toMatch(/shows no R or S/);
     }
   });
+  /** CH3–CHF–label or O–C–label, with a wedge from the label, its only bond. */
+  const one = (label: string, more: object = {}): { doc: Doc; id: number } => {
+    const doc = new Doc();
+    const id = doc.edit('Draw', () => { const a = doc.addAtom(0, 0, 6, { label, ...more }).id, l = doc.addAtom(-17, 10).id; doc.addBond(l, doc.addAtom(-34, 0, 8).id); doc.addBond(a, l, 1, 'wedge'); return a; });
+    return { doc, id };
+  };
+  const flagged = ({ doc, id }: { doc: Doc; id: number }): boolean => /shows no R or S/.test(atomWarnings(doc, doc.atoms.get(id)!).join(' '));
+  it('on one bond, a charge kept beside the label counts', () => {
+    for (const [label, charge] of [['NMeEt', 1], ['NMeEtPr', 1], ['BMeEt', -1]] as const) {
+      const x = one(label, { charge });
+      expect([flagged(x), smiles(x.doc).includes('@'), smiles(x.doc, true).includes('@')], label).toEqual([true, false, false]);
+    }
+    expect(flagged(one('CMe(CO2)', { charge: -1 }))).toBe(true);
+  });
+  it('on one bond, an atom that can have no R or S keeps its wedge', () => {
+    for (const [label, more] of [['NO2', {}], ['CMeEt', { radical: 'doublet' }], ['SO2', { charge: -1 }], ['NMeEt', { charge: -1 }], ['SMe', {}]] as const) expect(flagged(one(label, more)), label).toBe(false);
+  });
+  it('a metal with two different groups shows no R or S either', () => {
+    for (const label of ['PdMeCl', 'TiMeCl', 'ZnMeCl', 'PtClMe']) each((deg, second, display) => {
+      const { doc, id } = chain(label, deg, second, display);
+      expect([flagged({ doc, id }), smiles(doc).includes('@'), smiles(doc, true).includes('@')], label).toEqual([true, false, false]);
+    });
+    const two = chain('PdCl2');
+    expect([flagged(two), toMolfile(two.doc, two.doc.atoms.keys(), '', { files: true }).wedgesUnsaid]).toEqual([false, undefined]);
+  });
+  it('groups that differ only in their own stereo are different, and one drawn two ways is not', () => {
+    const drawn = (group: string): boolean => { const { doc, id } = chain('CX2'); doc.edit('Group', () => doc.updateAtom(id, { group })); return flagged({ doc, id }); };
+    expect([drawn('C([C@H](C)O)[C@@H](C)O'), drawn('C(/C=C/C)/C=C\\C'), drawn('C(c1ccccc1)c1cccnc1'), drawn('C([CH]C)CC')]).toEqual([true, true, true, true]);
+    expect([drawn('C([C@H](C)O)[C@H](C)O'), drawn('C([C@H](C)O)[C@@H](O)C'), drawn('C(/C=C/C)/C=C/C'), drawn('C(c1ccccc1)C1=CC=CC=C1'), drawn('C(c1ccccc1C)C1=C(C)C=CC=C1')]).toEqual([false, false, false, false, false]);
+  });
+  it('Expand Label takes an and/or mark off with the wedge, and one undo brings both back', () => {
+    const x = chain('CMe(OH)');
+    x.doc.edit('Flag', () => x.doc.updateAtom(x.id, { enhStereo: { type: 'or', group: 1 } }));
+    expand(x);
+    expect(x.doc.atoms.get(x.id)!.enhStereo).toBeUndefined();
+    expect(toMolfile(x.doc, x.doc.atoms.keys(), '', { files: true }).molblock).not.toMatch(/STEREL/);
+    x.doc.undo();
+    expect([x.doc.atoms.get(x.id)!.enhStereo, [...x.doc.bonds.values()].some((b) => b.display === 'wedge')]).toEqual([{ type: 'or', group: 1 }, true]);
+  });
+  it('a wedge drawn to a later atom of the label is that atom\'s', () => {
+    const { doc, id } = chain('CMe2OCH2'), bid = [...doc.bonds.values()].find((b) => b.display === 'wedge')!.id;
+    doc.edit('Attach', () => doc.updateBond(bid, { beginAttach: 'CMe2OCH2'.lastIndexOf('C') }));
+    expect(flagged({ doc, id })).toBe(false);
+  });
 });
