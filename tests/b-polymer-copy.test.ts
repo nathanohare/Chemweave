@@ -5,12 +5,16 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { structureKeys, type AnalyzeMols } from '../src/chem/compound-numbers';
+import { ionLabel } from '../src/chem/polymer';
+import { hasStereoGroups, smilesOfPolymer } from '../src/chem/polymer-smiles';
 import { reactionSmiles } from '../src/chem/reaction-io';
 import { smilesLine, type BatchDeps } from '../src/io/batch-convert';
 import { setSmilesMaker, structureSmiles } from '../src/io/clipboard';
 import { drawingSmilesWith } from '../src/io/office-options';
 import { Doc } from '../src/model';
 import { bracketsAround } from '../src/objects';
+import { SheetChem, type ChemEngine } from '../src/sheet/sheet-chem';
+import { structureMolfile } from '../src/sheet/structure-doc';
 import { WORD_ENDS, typingFormats } from '../src/text/chemtext';
 import { respond } from '../src/worker/chem-respond';
 
@@ -74,6 +78,54 @@ describe('a polymer, CH3–[CH2CH2]n–CH3, is never written as butane', () => {
     expect(keys.size).toBe(all.reduce((n, f) => n + f.size, 0));
     expect([pm, turned, blockTurned]).toEqual([pe, peg, block]);
   });
+  it('with which block has which count', async () => {
+    // CH3–[CH2O]n–[CH2CH2]10-20–CH3 and CH3–[CH2O]10-20–[CH2CH2]n–CH3, and the first drawn the other way round
+    const doc = new Doc();
+    const a = chain(doc, [null, null, 'O', null, null, null], [[1, 2, 'n'], [3, 4, '10-20']], 100, 100), b = chain(doc, [null, null, 'O', null, null, null], [[1, 2, '10-20'], [3, 4, 'n']], 100, 150);
+    const c = chain(doc, [null, null, null, 'O', null, null], [[1, 2, '10–20'], [3, 4, 'n']], 100, 200);
+    const keys = await structureKeys(doc, [a, b, c], analyze), [ka, kb, kc] = [a, b, c].map((f) => keys.get([...f][0]));
+    expect(ka).toBeTruthy();
+    expect(kb).not.toBe(ka);
+    expect(kc).toBe(ka);
+  });
+  it('with its atom map numbers', async () => {
+    const doc = polyethylene(), ids = [...doc.atoms.keys()];
+    doc.edit('Map', () => { doc.updateAtom(ids[1], { mapNo: 7 }); doc.updateAtom(ids[3], { mapNo: 5 }); });
+    // (no source needed: the drawing written out by hand, from either end)
+    const got = await smilesOfPolymer(doc, ids, [], molToSmiles, true);
+    expect(['C[CH2:7]C[CH3:5] |Sg:n:1,2:n:ht|', '[CH3:5]C[CH2:7]C |Sg:n:1,2:n:ht|']).toContain(got);
+    expect(await smilesOfPolymer(doc, ids, [], molToSmiles)).toBe(PE);
+  });
+  it('in a cell of a spreadsheet, which gives it no weight or SMILES of one unit', async () => {
+    const doc = polyethylene(), octane = polyethylene('3');
+    expect(structureMolfile(doc.contents(), doc.style, { molecule: true })).toMatchObject({ molblock: null, problem: expect.stringContaining('polymer') });
+    expect(structureMolfile(octane.contents(), octane.style, { molecule: true }).molblock).toBeTruthy();
+    const asked: string[] = [];
+    const engine = { ready: true, props: async (m: string[]) => { asked.push(...m); return m.map(() => ({ error: 'none' })); }, substructure: async (_q: string, m: string[]) => ({ results: m.map(() => true) }) } as unknown as ChemEngine;
+    const chem = new SheetChem(engine, (c, o, style) => structureMolfile(c, style ?? doc.style, o));
+    const st = { id: 1, contents: doc.contents() };
+    chem.structure(st, doc.style);
+    await chem.settled();
+    expect(chem.structure(st, doc.style)).toMatchObject({ code: '#VALUE!', detail: expect.stringContaining('polymer') });
+    expect(asked).toEqual([]);
+    // (still found by what is drawn in it)
+    chem.substructure(st, octane.contents());
+    await chem.settled();
+    expect(chem.substructure(st, octane.contents())).not.toBe(false);
+    chem.dispose();
+  });
+});
+
+describe('brackets round an ion', () => {
+  it('make no polymer of it', async () => {
+    for (const label of ['+', '2+', '2−', '•+', '+•', '•', '‡']) expect(ionLabel(label), label).toBe(true);
+    for (const label of ['n', 'm', '3', '10-20', '10–20', 'n+1', '']) expect(ionLabel(label), label).toBe(false);
+    // (no source needed: the four carbons drawn)
+    expect(await drawingSmilesWith(polyethylene('2+'), molToSmiles)).toBe('CCCC');
+  });
+  it('and only a polymer with and/or groups of its own renumbers the groups of a reaction', () => {
+    expect([PE, 'C[C@H](O)CC |&1:1,Sg:n:3:n:ht|', 'C[C@H](O)CC |a:1,Sg:n:3:n:ht|'].map(hasStereoGroups)).toEqual([false, true, false]);
+  });
 });
 
 /** The digits lowered as `t` is typed, a character at a time. */
@@ -87,6 +139,10 @@ describe('a charge typed after a bracket', () => {
   it('is not lowered with the counts of the formula', () => {
     // (IUPAC Red Book 2005, IR-3.4 and IR-4.4.2.2: the charge follows the formula as a superscript)
     expect(['[SO4]2- ', '[SO4]2– ', '[Fe(CN)6]4-, ', '[PtCl4]2-.'].map(lowered)).toEqual(['[SO₄]2- ', '[SO₄]2– ', '[Fe(CN)₆]4-, ', '[PtCl₄]2-.']);
+  });
+  it('but the count of a repeated group is, before a bond’s hyphen', () => {
+    // (no source needed: condensed formulas, each hyphen a bond)
+    expect(['CH3[CH2]4-CH3 ', 'H2N[CH2]5–COOH ', '[CH2]2-CH3 ', 'Me[SiMe2O]3-SiMe3 '].map(lowered)).toEqual(['CH₃[CH₂]₄-CH₃ ', 'H₂N[CH₂]₅–COOH ', '[CH₂]₂-CH₃ ', 'Me[SiMe₂O]₃-SiMe₃ ']);
   });
   it('but the 2 of a dimer is, and counts with no sign after them', () => {
     expect(['[Rh(cod)Cl]2- ', '[Rh(cod)Cl]2 ', 'K4[Fe(CN)6] ', '[SO4]2 '].map(lowered)).toEqual(['[Rh(cod)Cl]₂- ', '[Rh(cod)Cl]₂ ', 'K₄[Fe(CN)₆] ', '[SO₄]₂ ']);

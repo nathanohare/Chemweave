@@ -151,6 +151,8 @@ export interface SheetModeHost {
   changed(book?: Workbook): void;
   /** Whether the workbook is still open in a tab (for work that finishes after an await). */
   isOpen(book: Workbook): boolean;
+  /** A polymer's SMILES, which says which atoms repeat; undefined for a structure that isn't one, null for one that can't be written. */
+  polymerSmiles?(c: Contents, style: DocStyle): Promise<string | null | undefined>;
   /** A name or SMILES as a drawing in this style (`smilesOnly`: SMILES or a molfile, never read as a name). */
   /** `query`: the atom lists and query bonds the reading found, with their note (one of `notes`), for a column to add up. */
   toStructure(text: string, style: DocStyle, smilesOnly?: boolean): Promise<{ contents: Contents; notes: string[]; query?: { counts: QueryCounts; note: string } } | { error: string }>;
@@ -3356,6 +3358,9 @@ export class SheetMode {
       // (only what is shown, as Copy As Molfile and Copy As CDXML: hidden text boxes, shapes and ChemDraw objects stay out)
       const st = shownStructure(whole, this.book?.drawingStyle ?? ACS_1996);
       if (st !== whole && !st.contents.atoms.length) { allHidden = true; continue; }
+      // (a polymer's SMILES says which atoms repeat: one unit with its ends would be another compound)
+      const polymer = await this.host.polymerSmiles?.(st.contents, s.wb.drawingStyle ?? ACS_1996);
+      if (polymer) { out.push(polymer); continue; }
       const p = this.chem.structure(st, s.wb.drawingStyle);
       if (isError(p)) {
         if (p.code === '#BUSY!') busy = true;

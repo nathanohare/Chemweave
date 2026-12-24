@@ -332,7 +332,7 @@ export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string
   const { molblock, unknownLabels, repeatLeft } = smilesMolfile(d, d.atoms.keys(), species);
   if (unknownLabels.length || repeatLeft) return null;
   // (a polymer's says which atoms repeat: one unit with its ends would be another compound)
-  const polymer = await smilesOfPolymer(d, d.atoms.keys(), species, deps.molToSmiles).catch(() => null);
+  const polymer = await smilesOfPolymer(d, d.atoms.keys(), species, deps.molToSmiles, true).catch(() => null);
   const smi = polymer === undefined ? await deps.molToSmiles(molblock).catch(() => null) : polymer;
   return smi ? `${smi}\t${it.name}` : null;
 }

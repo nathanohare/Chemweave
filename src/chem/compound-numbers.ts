@@ -486,25 +486,25 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   const groups = repeatGroups(doc);
   const list: Set<number>[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
-  // (where each structure's molfiles start in `mols`, and for a polymer its labels)
-  const mine: { from: number; labels?: string }[] = [];
+  // (where each structure's molfiles start in `mols`, and for a polymer what each one's key says besides its SMILES)
+  const mine: { from: number; groups?: string[] }[] = [];
   for (const f of frags) {
     if (!f.size) continue;
     const ex = drawnOutMolfile(doc, f, { genericKeys, enhanced: true, flagOwners: owners }, groups);
     if (ex.repeatLeft) continue;
     list.push(f);
     // (a polymer is keyed with the atoms that repeat, so CH3–[CH2CH2]n–CH3 isn't butane)
-    const form = polymerForm(doc, [...f], [], groups, owners, genericKeys), poly = form && polymerKeyMols(form);
-    mine.push({ from: mols.length, ...(poly ? { labels: poly.labels } : {}) });
-    if (poly) for (const molblock of poly.mols) mols.push({ molblock, map: [] });
+    const form = polymerForm(doc, [...f], [], groups, owners, { genericKeys }), poly = form && polymerKeyMols(form);
+    mine.push({ from: mols.length, ...(poly ? { groups: poly.map((p) => p.groups) } : {}) });
+    if (poly) for (const p of poly) mols.push({ molblock: p.mol, map: [] });
     else mols.push({ molblock: ex.molblock, map: ex.map });
   }
   if (!mols.length) return out;
   const res = await analyze(mols).catch(() => null);
   list.forEach((f, i) => {
-    const { from, labels } = mine[i], got = (res?.results ?? []).slice(from, mine[i + 1]?.from).map((r) => (r.error ? '' : r.smiles ?? ''));
+    const { from, groups: said } = mine[i], got = (res?.results ?? []).slice(from, mine[i + 1]?.from).map((r) => (r.error ? '' : r.smiles ?? ''));
     if (!got.length || got.includes('')) return;
-    const key = labels === undefined ? got[0] : `${got.sort()[0]} |${labels}|`;
+    const key = said ? got.map((s, k) => `${s} |${said[k]}|`).sort()[0] : got[0];
     for (const a of f) out.set(a, key);
   });
   return out;
