@@ -211,6 +211,8 @@ export interface SolveResult {
   g: number[];
   evaluations: number;
   message?: string;
+  /** Stopped at a limit with values that still break a constraint. */
+  broken?: true;
 }
 
 /** Excel's words for each outcome, as the Solver Results window shows them. */
@@ -647,7 +649,7 @@ function grg(p: Problem, ctr: Counter): SolveResult {
     }, p, ctr);
     if (Number.isFinite(kept.at.f) && violation(p, kept.x, kept.at.g) <= violation(p, x, cur.g)) { x = kept.x; cur = kept.at; }
   }
-  if (breaks(x, cur.g)) return done(ctr.out ? 'limit' : 'infeasible');
+  if (breaks(x, cur.g)) return ctr.out ? { ...done('limit'), broken: true } : done('infeasible');
   if (ctr.out) return done('limit');
   const last = settle(p, x, cur, fScale, ctr);
   x = last.x;
@@ -886,6 +888,6 @@ function evolutionary(p: Problem, ctr: Counter): SolveResult {
   }
   // (the best try has a constraint without a number: that is what is wrong, not the limits or the time)
   if (!best.g.every(Number.isFinite)) return { status: 'error', x: p.x0, f: best.f, g: best.g, evaluations: ctr.evaluations };
-  if (best.v > p.precision) return { status: status === 'limit' ? 'limit' : 'infeasible', x: best.x, f: best.f, g: best.g, evaluations: ctr.evaluations };
+  if (best.v > p.precision) return { ...(status === 'limit' ? { status, broken: true } : { status: 'infeasible' }), x: best.x, f: best.f, g: best.g, evaluations: ctr.evaluations };
   return { status, x: best.x, f: best.f, g: best.g, evaluations: ctr.evaluations };
 }
