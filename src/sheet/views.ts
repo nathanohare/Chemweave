@@ -5,6 +5,7 @@
 
 import type { Sheet, Workbook, Filter } from './workbook';
 import type { PageSetup } from './page-setup';
+import { openShownGroups } from './outline';
 
 export type SheetLayoutView = 'normal' | 'pageLayout' | 'pageBreakPreview';
 
@@ -85,6 +86,8 @@ export function applyView(wb: Workbook, v: CustomView): { sheet: Sheet | undefin
       for (const r of rows) s.setRowHidden(r, true);
       for (const c of [...s.hiddenCols.keys()]) if (!cols.has(c)) s.setColHidden(c, false);
       for (const c of cols) s.setColHidden(c, true);
+      openShownGroups(s, 'row');
+      openShownGroups(s, 'col');
     }
     if (v.printSettings && sv.pageSetup !== undefined) s.setPageSetup(sv.pageSetup ? JSON.parse(JSON.stringify(sv.pageSetup)) as PageSetup : null);
     if (sv.active) active.set(s, sv.active);
