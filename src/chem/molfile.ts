@@ -1533,7 +1533,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const fixed = new Map<number, { val: number; rad: number }>();
     const abbreviation = !!(a.group || NICKNAMES[a.label!]);
     // (one atom too, a CH2 radical contracted under a name of its own: [CH2] keeps its two hydrogens)
-    if ((g.atoms.length > 1 || (abbreviation && val === undefined)) && (abbreviation || g.atoms.some((ga) => (ga.hCount && STATED_H(ga.z)) || (ga.hCount === 0 && ga.z === 6 && !ga.charge)))) {
+    if ((g.atoms.length > 1 || (abbreviation && val === undefined)) && (abbreviation || g.atoms.some((ga) => (ga.hCount !== undefined && !ga.dummy && (ga.hCount || isMetal(ga.z)) && STATED_H(ga.z)) || (ga.hCount === 0 && ga.z === 6 && !ga.charge)))) {
       const used = g.atoms.map((_, k) => (k === 0 ? own : 0));
       // (a bond that meets another atom of the label, by its BeginAttach or EndAttach, counts on
       // that atom, not the first: F–CH2SiH2–Cl keeps both of the SiH2's hydrogens)
@@ -1550,7 +1550,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         if (ga.hCount === undefined || ga.dummy) return;
         if (!hasImplicitH(ga.z) || ga.z === 50) {
           // (hydrogens written on an element the engine counts otherwise, the SnH2 or PbH2 of a label: kept by its valence)
-          const v = statedValence(ga, used[k] - coordAt[k], ga.charge + (k === qAt ? q : 0));
+          // (a metal whose label says it has none, (PPh3)2SnCl2 or (THF)2Pb: its bonds only)
+          const v = ga.hCount === 0 && isMetal(ga.z) ? Math.round(used[k] - coordAt[k]) : statedValence(ga, used[k] - coordAt[k], ga.charge + (k === qAt ? q : 0));
           if (v !== undefined) { fixed.set(k, { val: v, rad: 0 }); return; }
           if (!hasImplicitH(ga.z)) return;
         }

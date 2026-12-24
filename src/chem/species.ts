@@ -216,7 +216,7 @@ function readSalt(body: string): Species | null {
   if (!onium) return null;
   const rest = /^[[(](.*)[\])]$/.exec(onium.rest)?.[1] ?? onium.rest;
   const anion = HALIDES.has(rest) ? parseSmiles(`[${rest}-]`) : [lookUp(rest, 0), lookUp(rest, -1)].filter((e) => e?.kind === 'anion').map((e) => entryGraph(e!))[0];
-  return anion && netCharge(anion) === -1 ? { body, written: 0, charge: 0, graph: joined([parseSmiles(onium.smiles), anion]), kind: 'formula' } : null;
+  return anion && netCharge(anion) === -1 ? { body, written: 0, charge: 0, graph: joined([parseSmiles(onium.smiles), anion]), kind: 'reagent' } : null;
 }
 
 /**

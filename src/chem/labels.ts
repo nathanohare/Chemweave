@@ -2958,6 +2958,8 @@ class LabelBuilder {
     }
     this.halidesCharge();
     this.sharedCharge();
+    // (a main-group metal with whole molecules as ligands, (PPh3)2SnCl2 or (THF)2Pb, has the bonds written and no hydrogens filled in)
+    if (this.hasLigands()) for (const m of this.g.atoms) if (!m.dummy && [13, 31, 49, 50, 81, 82, 83].includes(m.z)) m.hCount ??= 0;
     return this.g.atoms.length ? this.g : null;
   }
 
