@@ -39,6 +39,8 @@ export function dragRow(e: PointerEvent, row: HTMLElement, rows: () => HTMLEleme
       if (axis === 'x' ? ev.clientX < b.left + b.width / 2 : ev.clientY < b.top + b.height / 2) { to = i; break; }
     }
     mark(to);
+    // (a list longer than its box scrolls along)
+    all[Math.min(to, all.length - 1)].scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   };
   const end = () => {
     window.removeEventListener('pointermove', move, true);

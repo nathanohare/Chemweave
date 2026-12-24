@@ -13,7 +13,7 @@ import { closeContextMenu } from '../src/ui/context-menu';
 import { drawGroup, type GroupDrawing } from '../src/ui/draw-group';
 import { installModalGuard } from '../src/ui/modal-guard';
 import { dialogChanged, markDialogChanged } from '../src/ui/outside-click';
-import { CALCULATE_AFTER, PREVIEW_AFTER, rGroupGrid } from '../src/ui/rgroup-grid';
+import { CALCULATE_AFTER, PREVIEW_AFTER, ROWS_MAX, rGroupGrid } from '../src/ui/rgroup-grid';
 
 const methyl = (text?: string): DrawnGroup => ({ drawing: attachmentStart(ACS_1996), ...(text ? { text } : {}) });
 const named = (el: ParentNode, label: string) => el.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
@@ -81,6 +81,14 @@ describe('the columns of the table', () => {
     pick.dispatchEvent(new Event('change', { bubbles: true }));
     expect(names(g)).toEqual(['formula', 'exact', 'Yield (%)', 'mw off']);
   });
+  it('deleted after its heading was typed, one comes back with that heading and what was in it', () => {
+    const g = live([{ values: ['Me'], own: { '1:Yield (%)': '85' } }]);
+    type(document.querySelectorAll<HTMLInputElement>('[aria-label="Column heading"]')[0], 'Isolated yield');
+    expect(named(g.el, 'Compound 1 Isolated yield').value).toBe('85');
+    choose(g.el, 'Move Isolated yield', 'Delete Column');
+    choose(g.el, 'Add Column', 'Isolated yield');
+    expect(g.read()[0].own).toEqual({ '1:Isolated yield': '85' });
+  });
   it('move with the arrow keys, keeping the focus on the grip', () => {
     const g = live();
     for (let i = 0; i < 3; i++) press(named(g.el, 'Move Yield (%)'), 'ArrowLeft');
@@ -108,15 +116,15 @@ describe('the rows of the table', () => {
   const three = () => live([{ values: ['Me'] }, { values: ['Et'] }, { values: ['Ph'] }]);
   it('are inserted, copied, moved and deleted from their grip', () => {
     const g = three();
-    choose(g.el, 'Move compound 1', 'Duplicate Row');
+    choose(g.el, 'Move Compound 1', 'Duplicate Row');
     expect(rowsOf(g)).toEqual(['Me', 'Me', 'Et', 'Ph']);
-    choose(g.el, 'Move compound 4', 'Move Up');
-    choose(g.el, 'Move compound 1', 'Delete Row');
+    choose(g.el, 'Move Compound 4', 'Move Up');
+    choose(g.el, 'Move Compound 1', 'Delete Row');
     expect(rowsOf(g)).toEqual(['Me', 'Ph', 'Et']);
-    choose(g.el, 'Move compound 1', 'Insert Row Above');
+    choose(g.el, 'Move Compound 1', 'Insert Row Above');
     type(document.activeElement as HTMLInputElement, 'H');
     expect(rowsOf(g)).toEqual(['H', 'Me', 'Ph', 'Et']);
-    press(named(g.el, 'Move compound 1'), 'ArrowDown');
+    press(named(g.el, 'Move Compound 1'), 'ArrowDown');
     expect(rowsOf(g)).toEqual(['Me', 'H', 'Ph', 'Et']);
   });
   it('go on with Enter, which starts another after the last filled one', () => {
@@ -132,7 +140,7 @@ describe('the rows of the table', () => {
     const g = three(), box = named(g.el, 'Compound 1 R1'), z = (o = {}) => press(document.activeElement!, 'z', { ctrlKey: true, ...o });
     box.focus();
     type(box, 'P'); type(box, 'Pr');
-    choose(g.el, 'Move compound 2', 'Delete Row');
+    choose(g.el, 'Move Compound 2', 'Delete Row');
     expect(rowsOf(g)).toEqual(['Pr', 'Ph']);
     z();
     expect(rowsOf(g)).toEqual(['Pr', 'Et', 'Ph']);
@@ -157,6 +165,38 @@ describe('the rows of the table', () => {
     named(g.el, 'Compound 1 R1').dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { getData: () => 'Me\t1\t85\nEt\t2\t72\n' } }));
     expect(g.read()).toEqual([{ values: ['Me'], own: { '1:Yield (%)': '85' } }, { values: ['Et'], own: { '1:Yield (%)': '72' } }]);
   });
+  const pasteAt = (g: ReturnType<typeof live>, at: string, text: string) => { named(g.el, at).dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { getData: () => text } })); };
+  it('cells pasted with their headings go to the columns they name, others are added, and none goes missing', () => {
+    const g = live();
+    pasteAt(g, 'Compound 1 number', 'No.\tYield\tR1\tMW\tmp (°C)\n2a\t85\tMe\t99\t37\n2b\t72\tEt\t98\t"40\nsublimes"\n');
+    expect(g.read()).toEqual([{ number: '2a', values: ['Me'], own: { '1:Yield (%)': '85', '1:mp (°C)': '37' } }, { number: '2b', values: ['Et'], own: { '1:Yield (%)': '72', '1:mp (°C)': '40 sublimes' } }]);
+    expect(names(g)).toEqual(['formula', 'mw', 'Yield (%)', 'mp (°C)', 'exact off']);
+    expect(g.el.querySelector('.rg-note')!.textContent).toBe('Not all of it was pasted: MW is calculated.');
+    press(document.body, 'z', { ctrlKey: true });
+    expect([g.read(), names(g)]).toEqual([[], ['formula', 'mw', 'Yield (%)', 'exact off']]);
+  });
+  it('cells pasted without headings go to the columns that are filled in, not onto a calculated one', () => {
+    const g = live();
+    pasteAt(g, 'Compound 1 number', '2a\tMe\t85\n2b\tEt\t72\n');
+    expect(g.read().map((r) => r.own)).toEqual([{ '1:Yield (%)': '85' }, { '1:Yield (%)': '72' }]);
+    // one column with its heading
+    pasteAt(g, 'Compound 1 Yield (%)', 'Yield (%)\n90\n91\n');
+    expect(g.read().map((r) => r.own)).toEqual([{ '1:Yield (%)': '90' }, { '1:Yield (%)': '91' }]);
+  });
+  it('a paste longer than the table takes says what is left out', () => {
+    const g = live([], []);
+    pasteAt(g, 'Compound 1 R1', Array.from({ length: ROWS_MAX + 5 }, () => 'Me').join('\n'));
+    expect(g.read()).toHaveLength(ROWS_MAX);
+    expect(g.el.querySelector('.rg-note')!.textContent).toContain('the last 5 are not in it');
+  });
+  it('keeps the rows a change leaves alone, named by where they are now', () => {
+    const g = three(), last = g.el.querySelectorAll('tbody tr')[2];
+    choose(g.el, 'Move Compound 1', 'Delete Row');
+    expect(g.el.querySelectorAll('tbody tr')[1]).toBe(last);
+    expect(last.contains(named(g.el, 'Compound 2 R1'))).toBe(true);
+    choose(g.el, 'Move Compound 2', 'Move Up');
+    expect(rowsOf(g)).toEqual(['Ph', 'Et']);
+  });
   it('read as they will on the canvas: formulas with real subscripts, bold numbers', () => {
     const g = live([{ number: '2a', values: ['CO2Et'] }]);
     const shown = (l: string) => named(g.el, l).previousElementSibling!;
@@ -167,7 +207,7 @@ describe('the rows of the table', () => {
 });
 
 describe('the calculated columns', () => {
-  // (C7H8O, anisole, 108.14: IUPAC abridged standard atomic weights 2021, C 12.011, H 1.008, O 15.999)
+  // (C7H8O, anisole, 108.14: IUPAC abridged standard atomic weights 2021, C 12.011, H 1.008, O 15.999; exact mass 108.0575, PubChem CID 7519)
   const anisole = { formula: 'C7H8O', mw: 108.14, exact: 108.0575 } as unknown as NonNullable<RowMass>;
   it('follow the typing a moment later, and an answer that comes late is not shown', async () => {
     vi.useFakeTimers();
@@ -183,6 +223,24 @@ describe('the calculated columns', () => {
     answers[0]([null]);
     await vi.advanceTimersByTimeAsync(0);
     expect(cell()).toBe('108.14');
+  });
+  it('stay dimmed until the new value is there, are asked for only when a group is new, and ask again after a failure', async () => {
+    vi.useFakeTimers();
+    let fail = true;
+    const calculate = vi.fn(async (v: GroupValue[][]): Promise<RowMass[] | null> => (fail ? null : v.map(() => anisole)));
+    const g = live([{ values: ['Me'] }, { values: ['Me'] }], [{ kind: 'mw', on: true }, { kind: 'custom', name: 'Yield', on: true }], { calculate });
+    const cell = () => { const c = g.el.querySelector('.rg-calc')!; return [c.textContent, c.classList.contains('rg-stale')]; }, wait = () => vi.advanceTimersByTimeAsync(CALCULATE_AFTER + 10);
+    await wait();
+    expect(cell()).toEqual(['', true]);
+    fail = false;
+    type(named(g.el, 'Compound 1 Yield'), '8');
+    await wait();
+    expect(cell()).toEqual(['108.14', false]);
+    type(named(g.el, 'Compound 1 Yield'), '85');
+    await wait();
+    expect(calculate.mock.calls.map(([v]) => v)).toEqual([[['Me']], [['Me']]]);
+    type(named(g.el, 'Compound 1 R1'), 'Et');
+    expect(cell()).toEqual(['108.14', true]);
   });
   it('show ? where the table will', async () => {
     vi.useFakeTimers();

@@ -34,7 +34,7 @@ describe('R-group grid', () => {
     expect(g.el.querySelectorAll('tbody tr')).toHaveLength(4);
     expect(g.read()).toEqual([{ values: ['Me', 'OMe'] }, { number: '7', values: ['Ph', ''] }]);
     // delete the first: the rest move up and are named again
-    g.el.querySelector<HTMLButtonElement>('button[aria-label="Move compound 1"]')!.click();
+    g.el.querySelector<HTMLButtonElement>('button[aria-label="Move Compound 1"]')!.click();
     [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((b) => b.textContent === 'Delete Row')!.click();
     expect(box(g.el, 'Compound 1 number').value).toBe('7');
   });

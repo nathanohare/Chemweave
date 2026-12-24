@@ -20159,7 +20159,7 @@ const groupDrawing = (style: DocStyle, problem: (c: Contents) => string | null):
   escape: () => { overlay.focus(); overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); },
 });
 
-/** How much larger than on the page the R-Group Table's window shows its table. */
+/** How many pixels a point of the page takes in the R-Group Table's window. */
 const RGROUP_SCALE = 1.5;
 
 /** A small picture of a drawing `w` × `h` for the R-Group Table's window, painted once it is on the page. */
@@ -20213,7 +20213,7 @@ async function rGroupTable(): Promise<void> {
     cantDraw: (label) => (cellEdit ? 'Groups can only be typed while a structure is open in a box. To draw one, make the table in a Canvas file.' : canDrawGroup(doc, groups.find((g) => g.label === label)!.atoms) ? null : `${label} can't be drawn here because it is part of a longer label. Label an atom ${label} on its own to draw it.`),
     // (at the table's own scale in the window)
     picture: (g) => { const d = structureDoc(g.drawing, style), b = d.bounds()!; return smallPicture(d, Math.ceil((b.x2 - b.x1) * RGROUP_SCALE) + 8, Math.ceil((b.y2 - b.y1) * RGROUP_SCALE) + 8, RGROUP_SCALE, 4); },
-    calculate: async (values) => (gone() ? values.map(() => null) : massesOf(values)),
+    calculate: async (values) => (gone() ? null : massesOf(values)),
     preview: (values) => (gone() ? null : smallPicture(rowStructure(doc, ids, Object.fromEntries(labels.map((l, k) => [l, values[k]]))), 240, 170, 1.8, 10)),
   }, rgroupColumns);
   grid.el.style.setProperty('--rg-font', `"${style.captionFont.replace(/["\\]/g, '')}", Arial, sans-serif`);
@@ -20236,7 +20236,7 @@ async function rGroupTable(): Promise<void> {
   if (!got || here.left()) return;
   // (the window stays up while the drawing can be changed: the structure may have lost atoms meanwhile)
   if (gone()) { flash('The R-group table was not made: the structure was changed while the window was open. Try again.', 6000); return; }
-  if (!parsed.length) { flash('Type or draw at least one compound\'s groups.'); return; }
+  if (!parsed.some((r) => r.values.some(groupGiven))) { flash('Type or draw at least one compound\'s groups.'); return; }
   const rows = parsed.map((r, i) => ({ ...r, number: numbers[i] }));
   const wants = (...kinds: string[]) => cols.some((c) => c.on && kinds.includes(c.kind));
   let masses: RowMass[] = rows.map(() => null);
