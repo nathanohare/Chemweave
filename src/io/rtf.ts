@@ -28,7 +28,7 @@ import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTable
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
 import { bytesHash, sameBytes } from './ooxml';
 import { equationText } from './phonetic';
-import { dibInWmf, emfInWmf } from '../render/wmf-read';
+import { bmpOfDib, dibInWmf, emfInWmf } from '../render/wmf-read';
 import { uprightPicture } from '../render/upright';
 import { hasFx, hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
@@ -342,48 +342,6 @@ function captionMarksIn(src: string): Set<string> {
 
 /** One level of a list in the list table (\listlevel): its number format (\levelnfc), start (\levelstartat) and text. */
 interface LevelDef { nfc: number; start: number; text: string; /** The font of its number or bullet (\f). */ font?: number }
-
-/**
- * A BMP file of a packed device-independent bitmap (a BITMAPINFO, its colors and its pixels, as RTF's
- * \dibitmap holds it): the file header ([MS-WMF] 2.2.2.9 DeviceIndependentBitmap; the BMP file's
- * BITMAPFILEHEADER, "BM", its size and where its pixels start) put before it. A DIB whose pixels are a
- * JPEG or PNG file (BI_JPEG, 4, or BI_PNG, 5: [MS-WMF] 2.1.1.7 Compression) is that file. Null when its
- * header isn't one of a DIB's sizes, it gives 0 bits a pixel with other pixels, or its colors run past its end.
- */
-function bmpOfDib(dib: Uint8Array): { bytes: Uint8Array; type: string } | null {
-  if (dib.length < 12) return null;
-  const u32 = (at: number) => (dib[at] | (dib[at + 1] << 8) | (dib[at + 2] << 16) | (dib[at + 3] << 24)) >>> 0;
-  const u16 = (at: number) => dib[at] | (dib[at + 1] << 8);
-  const head = u32(0);
-  let colors: number;
-  if (head === 12) {
-    // BITMAPCOREHEADER: three bytes a color, as many as the bits a pixel allow up to 8
-    const bits = u16(10);
-    if (bits === 0) return null;
-    colors = bits <= 8 ? 3 * (1 << bits) : 0;
-  } else if (head === 40 || head === 52 || head === 56 || head === 64 || head === 108 || head === 124) {
-    if (dib.length < 40) return null;
-    const bits = u16(14), compression = u32(16), used = u32(32);
-    // (the JPEG or PNG file after the header, when it is one; an OS/2 header's 4 is another thing, RLE24)
-    if ((compression === 4 || compression === 5) && head !== 64) {
-      const img = dib.subarray(head);
-      const jpeg = img[0] === 0xff && img[1] === 0xd8, png = img[0] === 0x89 && img[1] === 0x50 && img[2] === 0x4e && img[3] === 0x47;
-      return compression === 4 && jpeg ? { bytes: img, type: 'image/jpeg' } : compression === 5 && png ? { bytes: img, type: 'image/png' } : null;
-    }
-    // (0 bits a pixel is only for a JPEG or PNG's)
-    if (bits === 0) return null;
-    // (BI_BITFIELDS and BI_ALPHABITFIELDS after the 40-byte header: three or four masks)
-    const masks = head === 40 ? (compression === 3 ? 12 : compression === 6 ? 16 : 0) : 0;
-    colors = masks + 4 * (used || (bits <= 8 ? 1 << bits : 0));
-  } else return null;
-  const offset = 14 + head + colors;
-  if (offset - 14 > dib.length) return null;
-  const out = new Uint8Array(14 + dib.length);
-  const size = out.length;
-  out.set([0x42, 0x4d, size & 255, (size >>> 8) & 255, (size >>> 16) & 255, (size >>> 24) & 255, 0, 0, 0, 0, offset & 255, (offset >>> 8) & 255, (offset >>> 16) & 255, (offset >>> 24) & 255]);
-  out.set(dib, 14);
-  return { bytes: out, type: 'image/bmp' };
-}
 
 /** The words a placeable metafile's file starts with ([MS-WMF] 2.3.2.3, META_PLACEABLE), and how many bytes that header takes. */
 const PLACEABLE = [0xd7, 0xcd, 0xc6, 0x9a], PLACEABLE_SIZE = 22;
