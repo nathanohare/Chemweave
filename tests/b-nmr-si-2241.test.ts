@@ -90,7 +90,7 @@ it('a method with brackets in its name keeps them where the log says it was not 
 });
 
 describe('a quadruple bond', () => {
-  // (dirhenium, as in octachlorodirhenate(III): Cotton, F. A.; Harris, C. B. Inorg. Chem. 1965, 4, 330; ChemDraw CDXML, Order="4")
+  // (dirhenium, as in octachlorodirhenate(III), Inorg. Chem. 1965, 4, 330; ChemDraw CDXML, Order="4")
   const cdxml = (order: number) => '<?xml version="1.0"?><CDXML><page id="1">'
     + `<fragment id="2" BoundingBox="10 10 38 10"><n id="3" p="10 10" Element="75"/><n id="4" p="24 10" Element="75"/><b id="5" B="3" E="4" Order="${order}"/></fragment>`
     + '<t id="9" p="20 40" BoundingBox="18 32 30 42"><s font="3" size="10">3a</s></t></page></CDXML>';
