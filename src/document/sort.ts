@@ -7,8 +7,8 @@
 import type { ParaStyle, TableData, TextRun } from '../model';
 import * as rt from '../richtext';
 import { rowHeights } from '../table';
-import { continuesLine, fitParas, paraCount, reorderedParas, wholeParas } from '../text/paragraphs';
-import { OBJECT_CHAR, type DocText } from './document';
+import { fitParas, lineGroups, paraCount, reorderedParas, wholeParas } from '../text/paragraphs';
+import { OBJECT_CHAR, ownParagraph, type DocText } from './document';
 import { pushAll } from '../io/min-max';
 import { utcAt } from '../utc-date';
 
@@ -154,9 +154,10 @@ export function sortParagraphs(t: DocText, first: number, last: number, o: SortO
     });
   }
   // a paragraph moves whole, with its lines after a line break (Shift+Enter)
-  const [f0, l0] = wholeParas(paras, Math.max(0, first), Math.min(n - 1, last));
-  const groups: number[][] = [];
-  for (let p = f0; p <= l0; p++) { if (p > f0 && continuesLine(paras[p - 1], paras[p])) groups[groups.length - 1].push(p); else groups.push([p]); }
+  // (a table or a list in the text is one of its own, so a line after a line break under it is too)
+  const own = ownParagraph(t);
+  const [f0, l0] = wholeParas(paras, Math.max(0, first), Math.min(n - 1, last), own);
+  const groups = lineGroups(paras.slice(f0, l0 + 1), (p) => own(p + f0)).map((g) => g.map((p) => p + f0));
   if (o.header) groups.shift();
   if (groups.length < 2) return t;
   // empty paragraphs (none to sort on) stay out of the way at the end, as Word drops them to the bottom

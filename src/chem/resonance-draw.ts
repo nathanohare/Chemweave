@@ -14,7 +14,7 @@ import { chargesByAtoms } from './charge-signs';
 import { chainSide } from './double-bond-side';
 import { implicitHydrogens } from './elements';
 import { asDrawn, hybridsOnPage } from './hybrid';
-import { isAtomSymbol, pairBox, pushArrow, pushPins, SMALL_HEAD, symbolAtom, symbolPin } from './mechanism';
+import { isAtomSymbol, pairBox, pushArrow, pushPins, smallHead, symbolAtom, symbolPin } from './mechanism';
 import { boxOf } from './push-electrons';
 import { plainMeasure } from './reaction';
 import { pushAll } from '../io/min-max';
@@ -39,7 +39,7 @@ export function addFlows(doc: Doc, flows: readonly Flow[], measure: MeasureOf = 
     const arrow: Omit<Arrow, 'id'> = {
       tail: push.tail, head: push.head, headStyle: f.k === 1 ? 'halfLeft' : 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false,
       sweep: push.bez ? 0 : push.sweep, ...(push.bez ? { bez: push.bez } : {}),
-      headLength: push.small ? lw * SMALL_HEAD.length : st.arrowHeadLength ?? lw * 10, headWidth: push.small ? lw * SMALL_HEAD.width : st.arrowHeadWidth ?? lw * 2.5,
+      ...(push.small ? smallHead(lw, { headLength: st.arrowHeadLength, headWidth: st.arrowHeadWidth }) : { headLength: st.arrowHeadLength ?? lw * 10, headWidth: st.arrowHeadWidth ?? lw * 2.5 }),
       ...(st.arrowWidth !== undefined ? { lineWidth: st.arrowWidth } : {}), ...(pin ? { pin } : {}),
     };
     // (a fishhook's one barb is on the outside of its curve)
