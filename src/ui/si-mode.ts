@@ -2443,8 +2443,8 @@ export class SiMode {
         run: async (at, f) => {
           const go = this.runs.get(at);
           if (!go) throw new Error('this project is not shared any more');
-          this.isActing = true;
-          try { await this.saved(at); return await go(f); } finally { this.isActing = false; }
+          this.acting++;
+          try { await this.saved(at); return await go(f); } finally { this.acting--; }
         },
         // (after what is on its way: a step that is open is ended first)
         did: (at, label, act) => void this.queued(at, async () => journalOf(at.folder)?.did(label, act)).catch((e: unknown) => console.error('That can’t be undone', e)),
@@ -2459,8 +2459,8 @@ export class SiMode {
   }
   private readonly sharedAs = new WeakMap<SiProject, LiveProject | null>();
   private readonly runs = new WeakMap<SiProject, (f: () => Promise<Reviewed>) => Promise<Reviewed>>();
-  /** A decision about others' changes is being made: what it changes goes in though an Undo is under way. */
-  private isActing = false;
+  /** How many decisions about others' changes are being made (one can be undone while another is made): what it changes goes in though an Undo is under way. */
+  private acting = 0;
   /** Something may have come that changed no file here (a conflict, someone's decision): the tree, the Review tab and the status bar. */
   reviewNow(p: SiProject): void { if (this.review && this.project === p) { this.renderTree(); this.paintReview(); this.status(); } }
   private paintReview(): void {
@@ -6935,7 +6935,7 @@ export class SiMode {
     return {
       isBusy: () => {
         if (this.project !== p) return false;
-        if (this.isTyped || this.composing || (this.undos > 0 && !this.isActing) || this.drawings > 0) return true;
+        if (this.isTyped || this.composing || (this.undos > 0 && !this.acting) || this.drawings > 0) return true;
         if (isAsked()) return false;
         const at = document.activeElement;
         return Date.now() - this.typedAt < TYPING_REST_MS || !!document.querySelector('dialog[open]') || [...this.tables, ...this.figures].some((t) => t.el.contains(at) && this.typingWhy() !== null);
