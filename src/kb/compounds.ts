@@ -6,7 +6,7 @@ import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber } from '../chem/bench';
 import { ESTIMATE_NOTE, boilingAtOneAtm, nearNormal } from '../chem/boiling-point';
-import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, changeAt, closedCup, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, plainDegrees, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions } from '../chem/source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, changeAt, closedCup, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, plainDegrees, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -204,7 +204,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     if (isCondition(p, at, end, unit)) continue;
     // a boiling point's pressure is part of the value read ("at 760 mm Hg" needs no note)
     // ("243.5 °C, decomp (760 mm Hg)")
-    const said = boiling ? /^,? ?\(?decomp[a-z]{0,8}\)?(?= ?\()/i.exec(p.slice(end, end + 20))?.[0].length ?? 0 : 0;
+    const said = boiling ? /^,? ?\(?decomp[a-z]{0,8}\.?\)?(?= ?\()/i.exec(p.slice(end, end + 24))?.[0].length ?? 0 : 0;
     const pr = boiling ? pressureAfter(p.slice(end + said)) : null;
     const normal = pr !== null && Math.abs(pr.mmHg - 760) < 1;
     const seg = p.slice(end, (p.indexOf(';', end) + 1 || p.length + 1) - 1);
@@ -214,7 +214,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     const own = boiling ? ownPart(seg.split(/vapou?r/i)[0], unit || 'C', toCelsius(m[1], unit || 'C')) : '';
     const since = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, p.lastIndexOf(';', at) + 1), at);
     const unread = boiling && pr === null && (PRESSURE_UNREAD.test(own) || VACUUM_BEFORE.test(since));
-    hits.push({ at, end: normal ? end + said + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread, melts: (!hits.length || /melt|\bm\.? ?p\b|fusion/i.test(since)) && !/\bwhich melts/i.test(since) && !changeAt(since, '')?.only });
+    hits.push({ at, end: normal ? end + said + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread, melts: (!hits.length || (!since.trim() && /;\s*$/.test(p.slice(Math.max(0, at - 40), at))) || /melt|\bm\.? ?p\b|fusion/i.test(since)) && !/\bwhich melts/i.test(since) && !changeAt(since, '')?.only && changeAt('', p.slice(end, end + 80))?.how !== 'sublimes' });
   }
   if (!hits.length) return { value: null, note: noteText(t) };
   // at normal pressure first, then one with no pressure given, then the one at the pressure nearest it
@@ -241,7 +241,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   if (boiling && h.mmHg !== null && !nearNormal(h.mmHg) && h.mmHg > 0) {
     // below 1 mmHg the extrapolation runs hundreds of degrees, and a compound that decomposes never
     // boils at 1 atm (nor is a sublimation temperature a boiling point): no number then, only the measurement behind the "i"
-    if (h.mmHg < 1 || /decomp|explodes/i.test(t) || /\bsubl(?:im|\b)/i.test(p.slice(p.lastIndexOf(';', h.at) + 1).split(';')[0])) return { value: null, note: noteText(t) };
+    if (h.mmHg < 1 || saysItBreaksDown(t) || saysItSublimes(p.slice(p.lastIndexOf(';', h.at) + 1).split(';')[0])) return { value: null, note: noteText(t) };
     const est = (c: number) => Math.round(boilingAtOneAtm(c, h.mmHg!));
     a = est(a);
     if (range !== null) range = est(range);
@@ -290,7 +290,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     const about = t.slice(end, end + 600).split(/;|\.\s+(?=[A-Z])/)[0];
     const before = t.slice(Math.max(start, at - 60), at).toLowerCase();
     // "(water = 1)", a degree ("deg 15 C"), a temperature ("at 20/4"), a refractive index ("n = 1.42"), a critical density, or a gas's or vapor's density: not this value
-    if (/(?:(?:water|air|h2o)[ (]{1,2}(?:at |@ ?)?\d[^:;=]{0,20}|water|air|h[2₂]o?|hydrogen|\bn(?:\d\d(?:\.\d)?)? ?\/? ?d?(?:\d\d(?:\.\d)?)?)\s*=\s*$|deg\s*$|(?:\bat|@)\s*$|critical/.test(before)) continue;
+    if (/(?:(?:water|air|h[2₂]o)[ (]{1,2}(?:at |@ ?)?\d[^:;=]{0,20}|water|air|h[2₂]o?|hydrogen|\bn(?:\d\d(?:\.\d)?)? ?\/? ?d?(?:\d\d(?:\.\d)?)?)\s*=\s*$|deg\s*$|(?:\bat|@)\s*$|critical/.test(before)) continue;
     // a number with no unit counts only at the start of a part, after a density's label, a colon or
     // an equals sign ("5,6-double bond" is not one)
     if (!m[3] && !/^[\s(]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relative density|liquid|solid)[^0-9]{0,24})?(?:[<>~≈≤≥]|approx\w*\.?|about|greater than|less than)?\s*$/i.test(t.slice(start, at)) && !/(?:^\s*\([^)]*\)|[:=])\s*$/.test(t.slice(start, at))) continue;
