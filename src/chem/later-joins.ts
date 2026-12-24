@@ -1,6 +1,6 @@
 // The bonds a label's atom makes at a later atom of its label, as the molfile writer joins them.
 import { isMetalAtom, isWedge, joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
-import { NICKNAMES, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, wholeLabel, type MiniGraph } from './labels';
+import { NICKNAMES, isAcylFirst, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, wholeLabel, type MiniGraph } from './labels';
 import { isMetal, lowestValence, valenceOfBonds } from './elements';
 
 /** Does this bond, one of label `id`'s, join a later atom of the label? `own`: the label's valence from its bonds. A metal's line is left as it was. */
@@ -87,7 +87,8 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
   }
   if (lines.length === 1) {
     // (never a group, CH3CO2, PhCO or HOCH2C#C, whose own bond the line is)
-    const g = NICKNAMES[label] ? null : wholeLabel(label, 0);
+    // (an acid, ester, amide or aldehyde written from its O, HO2CMe, is a whole molecule too)
+    const g = NICKNAMES[label] ? null : wholeLabel(label, 0) ?? (isAcylFirst(label) ? labelGraph(label, 0) : null);
     if (!g) return out;
     const bondsOf = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ to: b.a === k ? b.b : b.a, order: b.order }));
     // (an O, N, P or S at its lowest valence has a pair, as has a sulfoxide S; the S of a sulfone or the P of a phosphine oxide has none)
@@ -102,7 +103,9 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
     // (nothing to say where the line, read by itself, gives that atom's pair already: MeNH2, NMe3)
     const alone = at ? labelJoinAt(label, 1, at, 1, true) : { k: 0, gives: false };
     const already = alone.gives ? alone.k : !alone.k && labelDonates(label) ? drawn : undefined;
-    if (k !== undefined && k !== already) out.set(lines[0].id, { k, gives: true });
+    // (nor where that line would be read as a bond of the atom's own: OCMe2 as an isopropoxide, not acetone)
+    const other = !k && !at ? labelGraph(label, 1) : null;
+    if (k !== undefined && (k !== already || (other && skeleton(other) !== skeleton(g)))) out.set(lines[0].id, { k, gives: true });
     return out;
   }
   // (read as on one bond: its first atom has that one to make, and no other atom any)

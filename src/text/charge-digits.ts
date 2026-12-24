@@ -68,7 +68,9 @@ const HYDRIDE_LAST = /\)\d*H\]/;
 const CARBONYL_DIMER = /^\[(?:(?:Mn|Tc|Re)\(CO\)5|(?:Co|Rh|Ir)\(CO\)4)\]2$/;
 
 /** A carboxylate or sulfonate written in another way than those of BRIDGING: [1] how many. */
-const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA)(?![a-z])\)?(\d*)/g;
+const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA|O2CH(?=[)\]\d])|(?:Ac|Piv|Bz|Tf|Ts|Ms)O(?=[)\]\d])|(?:CH3|CF3|Me|Ph|tBu|\(H)C(?:O2|OO)(?=\)))(?![a-z])\)?(\d*)/g;
+/** An acid or its ester given to a metal whole, which has no charge: the (HOAc)2 of [PdCl2(HOAc)2]. */
+const WHOLE_ACID = /\((?:H|D|Me|Et|iPr|nBu|tBu|Ph)O(?:Ac|Piv|Tf|Bz|Ts|Ms)\)\d*/g;
 /**
  * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
  * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
@@ -80,6 +82,7 @@ const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA)(?![a-z])\)?(\d
  */
 export function dimerUnit(formula: string): boolean {
   if (CARBONYL_DIMER.test(formula)) return true;
+  formula = formula.replace(WHOLE_ACID, '');
   const metals = [...formula.matchAll(/([A-Z][a-z]?)(\d*)/g)].filter((m) => isMetal(SYMBOLS.indexOf(m[1])) && !/^(?:Ac|Pr|Np|Am|Cm|Pm|Es|No)$/.test(m[1]));
   if (metals.length === 1 && Number(metals[0][2]) > 1) return false;
   // (water is no OH, and a fluorine of C6F5, CF3 or PF3 is no fluoride, but on a P or B that is the ion's own: PF4Cl2, BF2Cl2)
@@ -159,7 +162,7 @@ export function sureCharges(text: string): Set<number> {
     const word = formulaStart(t, from);
     const formula = t.slice(word, from), symbols = formulaSymbols(formula) ?? [], last = symbols[symbols.length - 1], count = t.slice(from, i);
     // (TS23- and INT23-: the number of a transition state or an intermediate, not tritium's)
-    if (symbols.includes('T')) continue;
+    if (symbols.includes('T') && !/TFA/.test(formula)) continue;
     // (a plus is never a bond)
     const next = t.slice(i + 1, i + 3);
     if (t[i] !== '+' && (/^(?:>|\(?[\u0370-\u03ff\u00b5])/.test(next) || (count.length === 1 && !formula.endsWith(']') && /^(?:\[|\([A-Z[])/.test(next)))) continue;
