@@ -284,27 +284,59 @@ describe('lobes that face the viewer on a flat drawing', () => {
     return piParts(doc).filter(shows).map((s) => { const w = shapeAxis(s)!; return { bond: deg((w.x * (b.x - a.x) + w.y * (b.y - a.y)) / l), page: deg(w.y) }; });
   };
 
-  it.each([0, 30, 60, 90, 120, 150])('are at right angles to a lone double bond, not along it (rotated by %s°)', (by) => {
-    const { doc, atoms } = polyene(2);
+  /** Rotate a drawing on the page with no depth given to its atoms, or as the 3D tools leave one. */
+  const rotate = (doc: Doc, by: number, flat: boolean) => {
     turn(doc, [0, 0, 1], by);
-    addPi(doc, atoms, { side: true });
-    for (const v of angles(doc, atoms)) expect(v.bond).toBeCloseTo(90, 0);
-    // (seen from above and to the side again, and tilted and flat again: as before)
+    if (flat) doc.edit('Flatten', () => { for (const id of doc.atoms.keys()) doc.updateAtom(id, { depth: undefined }); });
+  };
+  const made = (n: number, by: number, flat: boolean) => { const m = polyene(n); rotate(m.doc, by, flat); addPi(m.doc, m.atoms, { side: true }); return m; };
+
+  it.each([0, 30, 60, 90, 120, 150].flatMap((by) => [[by, true], [by, false]] as const))('are at right angles to a lone double bond, not along it (rotated by %s°, flat: %s)', (by, flat) => {
+    const { doc, atoms } = made(2, by, flat);
+    const right = () => { for (const v of angles(doc, atoms)) expect(v.bond).toBeCloseTo(90, 0); };
+    right();
     redraw(doc, { side: undefined });
     redraw(doc, { side: true });
-    for (const v of angles(doc, atoms)) expect(v.bond).toBeCloseTo(90, 0);
+    right();
+    redraw(doc, { near: true });
+    right();
+    rotate(doc, 20, flat);
+    right();
   });
 
-  it('stand up the page on a level chain and a ring, and across a chain that runs up it', () => {
-    for (const made of [polyene(4), polyene(6), sixRing(), build([{}, {}, { radical: 'doublet' }], [[0, 1, 2], [1, 2, 1]])]) {
-      addPi(made.doc, made.atoms, { side: true });
-      for (const v of angles(made.doc, made.atoms)) expect(v.page).toBeCloseTo(0, 1);
+  it.each([true, false])('stand up the page on a level chain and a ring, and level across a chain that runs up it (flat: %s)', (flat) => {
+    const long = build(Array.from({ length: 6 }, () => ({})), [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1]], 6);
+    // (a ring much longer than it is wide is no chain)
+    long.doc.edit('Move', () => { for (const id of long.atoms) { const a = long.doc.atoms.get(id)!; long.doc.updateAtom(id, { x: 200 + (a.x - 200) * 0.3 }); } });
+    for (const m of [polyene(4), polyene(6), sixRing(), long, build([{}, {}, { radical: 'doublet' }], [[0, 1, 2], [1, 2, 1]])]) {
+      rotate(m.doc, 0, flat);
+      addPi(m.doc, m.atoms, { side: true });
+      for (const v of angles(m.doc, m.atoms)) expect(v.page).toBeCloseTo(0, 1);
     }
-    for (const n of [4, 6]) {
-      const { doc, atoms } = polyene(n);
-      turn(doc, [0, 0, 1], 90);
-      addPi(doc, atoms, { side: true });
-      for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(90, 1);
+    for (const n of [4, 6]) for (const by of [85, 90, 95, -90]) {
+      const { doc, atoms } = made(n, by, flat);
+      const level = () => { for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(90, 1); };
+      level();
+      redraw(doc, { near: true });
+      level();
     }
+  });
+
+  it('start again on the atoms a molecule has grown to, unless they were rotated', () => {
+    const grow = (doc: Doc, from: number) => doc.edit('Draw', () => {
+      const L = doc.style.bondLength, a = doc.atoms.get(from)!, ids = [from];
+      for (let i = 1; i < 6; i++) { ids.push(doc.addAtom(a.x + i * L * Math.cos(Math.PI / 6), a.y + (i % 2 ? L / 2 : 0), 6).id); doc.addBond(ids[i - 1], ids[i], i % 2 ? 1 : 2); }
+    });
+    const upright = made(2, -60, true);
+    expect(angles(upright.doc, upright.atoms)[0].page).toBeCloseTo(90, 0);
+    grow(upright.doc, upright.atoms[1]);
+    expect(piParts(upright.doc).filter(shows).length).toBeGreaterThan(8);
+    for (const v of angles(upright.doc, upright.atoms)) expect(v.page).toBeCloseTo(0, 1);
+    const turned = made(6, 0, true);
+    const ed = editorOn(turned.doc);
+    ed.sel = { atoms: new Set(turned.atoms), bonds: new Set(turned.doc.bonds.keys()), captions: new Set(), arrows: new Set(), shapes: new Set(piParts(turned.doc).map((x) => x.id)) };
+    ed.rotateBy(20);
+    turned.doc.edit('Bond', () => { const l = turned.doc.atoms.get(turned.atoms[5])!, b = turned.doc.addAtom(l.x + 12, l.y + 8, 6).id, c = turned.doc.addAtom(l.x + 24, l.y, 6).id; turned.doc.addBond(l.id, b, 1); turned.doc.addBond(b, c, 2); });
+    for (const v of angles(turned.doc, turned.atoms)) expect(v.page).toBeCloseTo(20, 0);
   });
 });
