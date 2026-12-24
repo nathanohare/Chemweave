@@ -40,12 +40,14 @@ describe('warnings of too many bonds in aromatic rings', () => {
       const n = [[28.8, 0], [36, 12.47], [28.8, 24.9], [14.4, 24.9]].map(([p, q]) => x.addAtom(p, q, 6).id);
       [[i[0], n[0]], [n[0], n[1]], [n[1], n[2]], [n[2], n[3]], [n[3], i[1]]].forEach(([p, q]) => x.addBond(p, q, 1.5));
     });
+    // (no source needed: naphthalene written by hand, to say which molecule the drawing is)
     expect(engine(d)).toBe(smiles('c1ccc2ccccc2c1'));
     expect(warnings(d)).toEqual([]);
   });
   it('has none for 2-pyridone drawn aromatic, its NH typed or not', () => {
     for (const label of ['NH', null]) {
       const d = made((x) => { const i = ring(x, AROMATIC); x.updateAtom(i[0], { z: 7, label }); x.addBond(i[1], x.addAtom(14.4, 25, 8).id, 2); });
+      // (no source needed: 2-pyridone written by hand, to say which molecule the drawing is)
       expect(engine(d), String(label)).toBe(smiles('O=c1cccc[nH]1'));
       expect(warnings(d), String(label)).toEqual([]);
     }

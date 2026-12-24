@@ -21,7 +21,7 @@ import { bracketedCopy, followBrackets } from './bracket-refit';
 import { templateById } from './templates';
 import { ringBonds, ringsThroughBond } from './aromatic';
 import { haworthDepths, haworthEdges, haworthFaces, type HaworthFaces } from './haworth';
-import { centreRank, mayHaveStereo, stereoAnchor, stereoSense, labelReadAsGroup, possibleStereocentres } from './stereo';
+import { centreRank, mayHaveStereo, stereoAnchor, stereoSense, labelReadAsGroup, possibleStereocentres, relabel } from './stereo';
 import { kekulize as labelKekule } from './labels';
 import { apply, centroid, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
 
@@ -851,7 +851,6 @@ function sameGroup(doc: Doc, ring: number, x: ViewRing['subs'][number], y: ViewR
     g.atoms.forEach((m, k) => { const key = keyOf(first && !k, m.z, m.iso ?? 0, '', m.charge, ''); if (k) { more.push(key); nb.push([]); } else keys.push(key); });
     for (const b of labelKekule(g)) { nb[at(b.a)].push([at(b.b), b.order]); nb[at(b.b)].push([at(b.a), b.order]); }
   });
-  const relabel = (list: string[]) => { const u = [...new Set(list)].sort(); const m = new Map(u.map((k, i) => [k, i])); return list.map((k) => m.get(k)!); };
   let cls = relabel([...keys, ...more]);
   for (let round = 0; round <= nb.length; round++) {
     const next = relabel(cls.map((c, i) => `${c}|${nb[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')}`));

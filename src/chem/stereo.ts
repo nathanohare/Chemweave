@@ -98,6 +98,9 @@ const endsAllene = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).so
   return b.order === 2 && (doc.adj.get(o) ?? []).some((x) => x !== bid && doc.bonds.get(x)!.order === 2);
 });
 
+/** A number for each different key, the same for keys that are alike (a round of the comparison of two groups). */
+export const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
+
 /**
  * The atoms the chemistry engine can read a configuration for, from the structure's graph alone:
  * a tetrahedral atom (four single bonds, or three and one hydrogen; not a nitrogen, which inverts)
@@ -217,7 +220,6 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
   // a label told by its text stays a neighbour of it.
   const loneH = nodes.map((n, i) => n.z === 1 && !n.label && !n.charge && !n.rad && n.hIso?.length === 0
     && nb[i].length === 1 && nb[i][0][1] === 1 && !!nodes[nb[i][0][0]].hIso && nodes[nb[i][0][0]].z !== 1);
-  const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
   // Tarjan's bridges and vertex-biconnected blocks. Two rings meeting only at a
   // spiro atom cannot supply each other's second cis/trans centre. The chirality
   // of a 3,9-disubstituted spiro[5.5]undecane is axial (IUPAC Gold Book,
