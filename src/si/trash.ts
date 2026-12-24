@@ -88,12 +88,13 @@ export async function listTrash(p: SiProject): Promise<TrashEntry[]> {
   const top = await p.folder.entries('');
   const own = top.some((e) => e.name === TRASH_DIR && !e.link);
   if (top.some((e) => e.link && (e.name === TRASH_DIR || (!own && e.name.toLowerCase() === TRASH_DIR.toLowerCase())))) return out;
-  for (const e of (await p.folder.entries(TRASH_DIR)).reverse()) {
+  for (const e of (await p.folder.entries(TRASH_DIR, { hidden: true })).reverse()) {
     // (a link in the trash, to a folder elsewhere, is no entry of the project's: not read or listed; coordinators #808)
-    if (e.link) continue;
-    // (a file put there by hand: listed after the rest, so that it can be deleted)
+    if (e.link || (e.folder && e.name.startsWith('.'))) continue;
+    // (a file put there by hand, a hidden one too: listed after the rest, so that it can be deleted)
     if (!e.folder) {
-      if (!trashIgnored(e.name)) loose.push({ id: e.name, kind: 'loose', name: e.name, deletedAt: '', deletedBy: '', pending: false, info: { item: '' } });
+      // (nor what a Mac or a network drive leaves beside files)
+      if (!trashIgnored(e.name) && !e.name.startsWith('._') && !e.name.startsWith('.nfs')) loose.push({ id: e.name, kind: 'loose', name: e.name, deletedAt: '', deletedBy: '', pending: false, info: { item: '' } });
       continue;
     }
     let info: unknown = null;
