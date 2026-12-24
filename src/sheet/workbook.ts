@@ -1769,6 +1769,21 @@ export class Sheet {
     this.put('colWidths', this.colWidths, col, px === undefined ? undefined : Math.max(0, Math.round(px)));
   }
 
+  /**
+   * What a file says of columns c1 to c2, as it is read: with no step to undo, which would take ten times the memory of the
+   * settings themselves (a short range in a file sets every column of a sheet). Only for a workbook being opened.
+   */
+  readColumns(c1: number, c2: number, set: { width?: number; hidden?: boolean; style?: CellStyle; level?: number; folded?: number }): void {
+    const width = set.width === undefined ? undefined : Math.max(0, Math.round(set.width));
+    for (let c = Math.max(0, c1); c <= Math.min(c2, MAX_COLS - 1); c++) {
+      if (width !== undefined) this.colWidths.set(c, width);
+      if (set.hidden) this.hiddenCols.set(c, true);
+      if (set.style) this.colStyles.set(c, set.style);
+      if (set.level && set.level > 0) this.colLevels.set(c, Math.min(7, set.level));
+      if (set.folded) this.colFolded.set(c, set.folded);
+    }
+  }
+
   setRowHeight(row: number, px: number | undefined): void {
     if (row < 0 || row >= MAX_ROWS) return;
     this.put('rowHeights', this.rowHeights, row, px === undefined ? undefined : Math.max(0, Math.round(px)));
