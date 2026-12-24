@@ -4209,6 +4209,20 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     if (r.g) metalOxo(r.g, ext);
     if (r.g) { joinStereoRefs(r.g); r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); }
     if (r.g && ext === 2 && !nick) ringAnion(r);
+    // (an acyl's label with two bonds, COPh or PhCO, has no bond left for its C=O: flagged as such, as MeCO and
+    // C(O)Ph are, not the ether C(OPh) with a hydrogen the label doesn't write)
+    // (with three bonds C(OPh) is a whole carbon, but CON is an amide's still, not C(ON))
+    const oxygenToN = (h: MiniGraph) => h.bonds.some((y) => (h.atoms[y.a].z === 8 && h.atoms[y.b].z === 7) || (h.atoms[y.a].z === 7 && h.atoms[y.b].z === 8));
+    if (r.g && (ext === 2 || (ext === 3 && oxygenToN(r.g))) && !nick && !r.over.length && r.g.atoms[0].z === 6 && !r.g.atoms[0].hCount) {
+      const acyl = readLabel(label, 1, charge, mass), g = acyl.g;
+      if (g && !acyl.over.length && g.atoms[0]?.z === 6 && !g.atoms[0].hCount && g.atoms.length === r.g.atoms.length && !sameBonds(g, r.g)
+        && g.bonds.some((y) => y.order === 2 && ((y.a === 0 && g.atoms[y.b].z === 8) || (y.b === 0 && g.atoms[y.a].z === 8))) && g.bonds.filter((y) => y.a === 0 || y.b === 0).length > 1) {
+        r.g = g;
+        r.pos = acyl.pos;
+        r.written = acyl.written;
+        r.over = [{ atom: 0, z: 6, used: 3 + ext, max: 4, h: 0 }];
+      }
+    }
     const anion = r.g && phosphateDianion(r.g, ext, charge);
     if (anion) { r.dianion = true; r.g = anion.g; r.over = b.overValent().filter((o) => o.atom !== anion.at); }
     // (dinitrogen and dioxygen taking no bond from the structure, N2 or O2 given a metal a pair by a
@@ -4224,6 +4238,10 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
   }
   return r;
 }
+
+/** Do two readings of a label have the same bonds, atom for atom? */
+const sameBonds = (g: MiniGraph, h: MiniGraph): boolean => g.bonds.length === h.bonds.length
+  && g.bonds.every((b, i) => b.a === h.bonds[i].a && b.b === h.bonds[i].b && b.order === h.bonds[i].order);
 
 /**
  * A metal's oxygens written with no hydrogens (ReO3 on a methyl, OCrO3) made oxo, M=O, up to its highest oxidation
