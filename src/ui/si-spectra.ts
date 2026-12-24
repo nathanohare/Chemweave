@@ -679,7 +679,13 @@ export class SiSpectraPage {
         const scale = Number(result.struct_scale), own = this.effective(), e = this.current;
         const isAuto = resizing && !!e && dragged && (own.x === undefined || own.y === undefined);
         const again = isAuto ? this.geometry(e, { ...own, struct_scale: scale }) : null;
-        if (again && (again.spot !== 'on' || again.eff.struct_scale !== scale)) void this.write((page) => { Object.assign(page, { x: eff.x, y: eff.y, struct_scale: scale }); }, 'page');
+        if (e && again && (again.spot !== 'on' || again.eff.struct_scale !== scale)) {
+          const item = e.item, ofFile = this.scope === 'file' && !('struct_scale' in this.pageOwn());
+          void this.write((page) => {
+            Object.assign(page, { x: eff.x, y: eff.y }, ofFile ? {} : { struct_scale: scale });
+            if (ofFile) item.layout = { ...(isObj(item.layout) ? item.layout : {}), struct_scale: scale };
+          }, 'page');
+        }
         else if (resizing) void this.resized(scale);
         else void this.write((page) => { Object.assign(page, result); }, 'page');
       };

@@ -78,7 +78,7 @@ import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderT
 import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
-import { KEEP_TAGS, SiRichBox, onOneLine, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
+import { KEEP_TAGS, SiRichBox, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
@@ -914,6 +914,20 @@ function paragraphsIn(copy: HTMLElement): Range[] {
     if (isLine || !open) { const r = document.createRange(); if (isLine) r.selectNodeContents(n); else r.selectNode(n); out.unshift(r); open = isLine ? null : r; } else open.setEndAfter(n);
   }
   return out;
+}
+
+/** The text in a selection, or in a copy of one, in order. */
+function textIn(at: Range | HTMLElement): Text[] {
+  const root = at instanceof Range ? at.commonAncestorContainer : at;
+  if (root instanceof Text) return [root];
+  const out: Text[] = [], walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.nodeValue && (at instanceof HTMLElement || at.intersectsNode(n))) out.push(n as Text);
+  return out;
+}
+/** The line of a text box, or of a copy from one, that a place is in (null: in none of its own, as a box's first line can be). */
+function lineAt(n: Node, top?: HTMLElement): Node | null {
+  for (let x: Node | null = n; x && x !== top && !(x instanceof HTMLElement && x.classList.contains('si-rich')); x = x.parentNode) if (x.nodeName === 'DIV') return x;
+  return null;
 }
 
 /** The files offered by Insert ▸ HRMS Report (any file can still be dragged in). */
@@ -2263,53 +2277,83 @@ export class SiMode {
     return inner;
   }
 
+  /** The selected plain text, for a command that lowers or raises some of it; null (and said) when there is none, or a mention or a tag is in it. */
+  private plainSelection(none: string, name: string): Range | null {
+    const sel = getSelection();
+    if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash(none); return null; }
+    const r = sel.getRangeAt(0);
+    if (r.cloneContents().querySelector(NOT_PLAIN)) { this.host.flash(`Select plain text only: ${name} leaves compound mentions and citations as they are.`); return null; }
+    // (over several paragraphs, from the first word to the last: a triple-click ends at the start of the
+    // paragraph after it, and the browser drops a space put back at the edge of a paragraph)
+    const worded = textIn(r).filter((n) => n.data.slice(n === r.startContainer ? r.startOffset : 0, n === r.endContainer ? r.endOffset : n.length).trim());
+    const from = worded[0], to = worded[worded.length - 1];
+    if (!from || (lineAt(from) === lineAt(to) && lineAt(r.startContainer) === lineAt(r.endContainer))) return r;
+    const got = document.createRange();
+    let i = from === r.startContainer ? r.startOffset : 0, j = to === r.endContainer ? r.endOffset : to.length;
+    while (i < from.length && !from.data[i].trim()) i++; // bounded: i grows to the end of the text
+    while (j > 0 && !to.data[j - 1].trim()) j--; // bounded: j falls to 0
+    got.setStart(from, i);
+    got.setEnd(to, j);
+    return got;
+  }
+
+  /**
+   * The selected text put back changed (`copy`, of `r`), as typing is, so Ctrl+Z takes it back. Over several
+   * paragraphs the first character stays where it is: with all of a heading or an aligned paragraph
+   * selected, the browser would put the paragraphs after it into it. False when that character is itself changed.
+   */
+  private putBack(r: Range, copy: HTMLElement): boolean {
+    const sel = getSelection()!;
+    if (lineAt(r.startContainer) !== lineAt(r.endContainer) && r.startContainer instanceof Text) {
+      const first = textIn(copy)[0], n = r.startContainer;
+      if (first.parentElement?.closest('sub, sup') && !n.parentElement?.closest('sub, sup')) return false;
+      // (with the spaces after it, which the browser drops from the start of what is put in)
+      const rest = first.data, letter = [...rest][0].length;
+      let size = letter;
+      while (size < rest.length && !rest[size].trim()) size++; // bounded: size grows to the end of the text
+      first.deleteData(0, size);
+      r.setStart(n, r.startOffset + size);
+    }
+    sel.removeAllRanges();
+    sel.addRange(r);
+    document.execCommand('insertHTML', false, copy.innerHTML);
+    return true;
+  }
+  private static FIRST_LETTER = 'The selection starts with a number or sign to lower or raise: select that paragraph by itself first.';
+
   /** Formula style on the selected text: numbers lowered (CH₂Cl₂), charges raised (PF₆⁻), as the other modes do. */
   private formulaStyle(): void {
-    const sel = getSelection();
-    if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash('Select the formula first (CH2Cl2, PF6-), then Formula style.'); return; }
     // (a mention, citation or structure in the selection is left as it is: plain text only)
-    if (sel.getRangeAt(0).cloneContents().querySelector(NOT_PLAIN)) {
-      this.host.flash('Select plain text only: Formula style leaves compound mentions and citations as they are.');
-      return;
-    }
+    const r = this.plainSelection('Select the formula first (CH2Cl2, PF6-), then Formula style.', 'Formula style');
+    if (!r) return;
     // only the numbers and charges are wrapped, where they are: bold, italic and underline round them stay (F5b-R04)
-    const copy = this.copyInPlace(sel.getRangeAt(0));
+    const copy = this.copyInPlace(r);
     const isChanged = paragraphsIn(copy).map((x) => formulaStyleRange(x)).includes(true);
     if (!isChanged) { this.host.flash('Nothing to change: the selection has no numbers or charges to lower or raise.'); return; }
-    // (put back as typing is, so Ctrl+Z takes it back)
-    document.execCommand('insertHTML', false, copy.innerHTML);
+    if (!this.putBack(r, copy)) this.host.flash(SiMode.FIRST_LETTER);
   }
 
   /** Raise Charge Digits on the selected text (text/charge-digits.ts): each ion's charge digits and sign raised, as typing is (Ctrl+Z takes it back). */
   private raiseCharges(): void {
-    const sel = getSelection();
-    if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash('Select the ions first (Fe³⁺, SO₄²⁻), then Raise Charge Digits.'); return; }
-    if (sel.getRangeAt(0).cloneContents().querySelector(NOT_PLAIN)) {
-      this.host.flash('Select plain text only: Raise Charge Digits leaves compound mentions and citations as they are.');
-      return;
+    const r = this.plainSelection('Select the ions first (Fe³⁺, SO₄²⁻), then Raise Charge Digits.', 'Raise Charge Digits');
+    if (!r) return;
+    const copy = this.copyInPlace(r);
+    // (the paragraphs in one text, with a line break between them that is in no node)
+    const at: ([Text, number] | null)[] = [];
+    let text = '', line: Node | null = null;
+    for (const n of textIn(copy)) {
+      const mine = lineAt(n, copy);
+      if (text && mine !== line) { at.push(null); text += '\n'; }
+      line = mine;
+      for (let i = 0; i < n.data.length; i++) at.push([n, i]);
+      text += n.data;
     }
-    const copy = this.copyInPlace(sel.getRangeAt(0));
-    const notes: string[] = [];
-    const isRaised = paragraphsIn(copy).map((x) => { const got = this.raiseIn(x, copy); if (chargeNote.text && !notes.includes(chargeNote.text)) notes.push(chargeNote.text); return got; }).includes(true);
-    if (!isRaised) { this.host.flash(notes.join(' ') || 'Nothing to change: the selection has no charges to raise (Fe³⁺, SO₄²⁻).', 6000); return; }
-    document.execCommand('insertHTML', false, copy.innerHTML);
-    if (notes.length) this.host.flash(notes.join(' '), 6000);
-  }
-
-  /** The charges of one paragraph raised in it (`copy`: what is put back in the box, with it in); false when it has none. */
-  private raiseIn(para: Range, copy: HTMLElement): boolean {
-    const nodes: Text[] = [];
-    const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) if (para.intersectsNode(n)) nodes.push(n as Text);
-    const at: [Text, number][] = [];
-    for (const n of nodes) for (let i = 0; i < n.data.length; i++) at.push([n, i]);
-    const text = nodes.map((n) => n.data).join('');
     const up = (i: number) => !!at[i]?.[0].parentElement?.closest('sup');
     const edits = chargeDigitEdits(text, up, 0, text.length, (i) => !!at[i]?.[0].parentElement?.closest('sub'));
-    if (!edits.length) return false;
+    if (!edits.length) { this.host.flash(chargeNote.text || 'Nothing to change: the selection has no charges to raise (Fe³⁺, SO₄²⁻).', 6000); return; }
     // each raised character in a <sup> of its own, from the end so earlier places stay put; any <sub> round it is left
     for (const e of [...edits].sort((x, y) => y.start - x.start)) {
-      const [node, i] = at[e.start];
+      const [node, i] = at[e.start]!;
       const rest = node.splitText(i);
       rest.splitText(1);
       const sup = document.createElement('sup');
@@ -2323,7 +2367,8 @@ export class SiMode {
         sup.append(rest);
       } else { rest.replaceWith(sup); sup.append(rest); }
     }
-    return true;
+    if (!this.putBack(r, copy)) this.host.flash(SiMode.FIRST_LETTER);
+    else if (chargeNote.text) this.host.flash(chargeNote.text, 6000);
   }
 
   /** The plain field last typed in, with the keys (null: an SI text box, or the Live Preview, was). Its own selection is where it was. */
@@ -2349,7 +2394,7 @@ export class SiMode {
   /** Text put in a plain field as if typed there (Ctrl+Z takes it back): on one line, unless it holds several. */
   private typeInPlain(field: HTMLInputElement | HTMLTextAreaElement, text: string): void {
     if (field.readOnly || field.disabled) return;
-    document.execCommand('insertText', false, field instanceof HTMLInputElement ? onOneLine(text) : text);
+    document.execCommand('insertText', false, field instanceof HTMLInputElement && text.includes('\n') ? text.split('\n').map((x) => x.trim()).filter((x) => x).join(' ') : text);
   }
 
   /** Type text (a symbol) where the person was typing; false when no SI text box was being typed in. */
@@ -2883,7 +2928,8 @@ export class SiMode {
 
   /** Mentions in the boxes of a page that keeps its own (the title page, a scheme, an X-ray structure) as they are now. */
   private relabelPages(): void {
-    for (const b of [...(this.front?.boxes ?? []), ...(this.schemePage?.boxes ?? []), ...(this.xrayPage?.boxes ?? [])]) b.relabel();
+    for (const b of [...(this.front?.boxes ?? []), ...(this.schemePage?.boxes ?? [])]) b.relabel();
+    this.xrayPage?.relabel();
   }
 
   private relabel(): void {
@@ -3015,7 +3061,6 @@ export class SiMode {
     // (a page whose editors save by themselves: a table's or figure's label, the cover, a scheme, an X-ray structure)
     if (this.project && (this.tables.length || this.figures.length || this.front || this.schemePage || this.xrayPage || this.attachPage || this.msPage)) this.kept(this.project).stale = true;
     void this.commitAll(false);
-    this.goingTo = null;
     this.pick = pick;
     this.refresh();
     // (the preview may have folded itself away on this page)
@@ -3289,6 +3334,8 @@ export class SiMode {
     this.page.replaceChildren(out);
     // (another page starts at its top)
     if (key0 !== JSON.stringify(this.pick)) this.page.scrollTop = 0;
+    // (what is drawn, when the page chosen was gone)
+    this.lastPick = JSON.stringify(this.pick);
     for (const x of out.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) this.drawnAs.set(x, x.value);
     if (wasKey && key0 === JSON.stringify(this.pick)) {
       const back = focusKeys(this.page).get(wasKey);
@@ -3588,7 +3635,7 @@ export class SiMode {
       this.boxes.push(textBox);
       textBox.el.dataset.src = gpSrc(s.id, id);
       // (text that couldn't be read stays locked: typing into the empty box would save over the file)
-      void textBox.load(p.readGpText(s, id)).then(() => this.arrive(gpSrc(s.id, id)));
+      textBox.load(p.readGpText(s, id));
       const sentLab = el('div', 'si-gp-label', 'Compound sentence');
       addInfo(sentLab, 'What each compound made by this procedure prints at the start of its procedure. {GP} is this procedure’s name; {scale}, {yield}, {product} and {purification} come from the compound’s fields; other {placeholders} are typed on the compound.');
       const sentence = new SiRichBox(partText(gp.sentence), { label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.act(() => p.updateGeneralProcedure(id, { sentence: v }), false, undefined, () => sentence) }, false, 'Prepared according to {GP} from {starting material} ({scale}).');
@@ -3706,7 +3753,6 @@ export class SiMode {
       this.boxes.push(box);
       box.el.dataset.src = sectionSrc(s.id);
       t.append(box.el);
-      this.arrive(sectionSrc(s.id));
       // the tables and figures under the text, in its order
       // (one editor for each table or figure, however many times the text names it: two would each save their own copy over the other's)
       let nt = 0, nf = 0;
@@ -5581,30 +5627,15 @@ export class SiMode {
     // (the field is on the SI page: shown again if it was hidden)
     if (this.pageCollapsed) this.setPageCollapsed(false);
     if (s.owner === 'c') this.go({ kind: 'compound', id: s.id });
-    else if (s.owner === 's' || s.owner === 'g') {
-      const id = s.id.split('/')[0];
-      // (a general procedure is on its section's General Procedures tab)
-      if (s.owner === 'g' && this.pageTab.get(id) !== 'gps') { this.pageTab.set(id, 'gps'); this.shownKey = ''; }
-      this.go({ kind: 'section', id });
-    }
+    else if (s.owner === 's' || s.owner === 'g') this.go({ kind: 'section', id: s.id.split('/')[0] });
     else if (s.field === 'settings') { void this.run('project-settings'); return; }
     else this.go({ kind: 'project' });
-    this.goingTo = src;
-    this.arrive(src);
-  }
-
-  /** The field Go To Source is on its way to, until it is on the page (a section's text is, once its file is read). */
-  private goingTo: string | null = null;
-  private arrive(src: string): void {
-    if (this.goingTo !== src) return;
     const row = this.pageElementOf(src);
-    // (nor can a box be typed in before its text is read)
-    if (!row || row.getAttribute('aria-busy') === 'true') return;
-    this.goingTo = null;
+    if (!row) return;
     row.scrollIntoView({ block: 'nearest' });
     row.classList.add('si-linked', 'si-linked-go');
     window.setTimeout(() => row.classList.remove('si-linked-go'), 1200);
-    (row.matches('[contenteditable="true"]') ? row : row.querySelector<HTMLElement>('input, select, [contenteditable="true"]'))?.focus({ preventScroll: true });
+    row.querySelector<HTMLElement>('input, select, [contenteditable="true"]')?.focus({ preventScroll: true });
   }
 
   /** The SI page's element for a source: a field's row (or its part), or a text box. */

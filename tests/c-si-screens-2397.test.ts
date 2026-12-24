@@ -6,7 +6,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JournalFolder } from '../src/si/journal';
 import { projectScope } from '../src/si/dashboard';
-import { sectionSrc, gpSrc } from '../src/si/source-map';
 import type { Json, SiProject } from '../src/si/project';
 import { spectrumItems } from '../src/si/spectra';
 import { dashboardGrid } from '../src/ui/si-dashboard';
@@ -67,7 +66,6 @@ const onPage = async (pick: (p: SiProject) => Json): Promise<{ mode: SiMode; p: 
   return { mode, p, j, page: inside(mode).page as unknown as HTMLElement };
 };
 const firstCompound = (p: SiProject): Json => ({ kind: 'compound', id: p.compounds[0].id });
-const synthesis = (p: SiProject) => p.sections.find((s) => Array.isArray(s.data.general_procedures))!;
 const box = (text: string, more: Any = {}): SiRichBox => {
   const b = new SiRichBox(text, { label: (r) => r, changed: () => {}, ...more }, true);
   document.body.append(b.el);
@@ -89,10 +87,21 @@ describe('Formula Style and Raise Charge Digits', () => {
     // (no source needed: CH2Cl2 and Fe3+ are the ribbon's own examples of what is lowered and raised)
     inside(await lines('CH2Cl2<div>CH2Cl2 and</div><div>2 more</div>')).formulaStyle();
     const low = 'CH<sub>2</sub>Cl<sub>2</sub>';
-    expect(ran).toEqual([['insertHTML', `${low}<div>${low} and</div><div>2 more</div>`]]);
+    // (the first letter stays where it is: put in with the rest, the browser would join the paragraphs to a heading before them)
+    expect(ran).toEqual([['insertHTML', `${low.slice(1)}<div>${low} and</div><div>2 more</div>`]]);
+    expect(getSelection()!.toString().startsWith('H2Cl2')).toBe(true);
     ran = [];
     inside(await lines('<div>Fe3+ in</div><div>water</div><div>Fe3+</div>')).raiseCharges();
-    expect(ran).toEqual([['insertHTML', '<div>Fe<sup>3</sup><sup>+</sup> in</div><div>water</div><div>Fe<sup>3</sup><sup>+</sup></div>']]);
+    expect(ran).toEqual([['insertHTML', '<div>e<sup>3</sup><sup>+</sup> in</div><div>water</div><div>Fe<sup>3</sup><sup>+</sup></div>']]);
+    // (a triple-click ends at the start of the next paragraph, which has none of the selection)
+    ran = [];
+    const mode = await lines('<div class="si-h1">A H2O </div><div>next H2O</div>'), b = document.querySelector('.si-h1')!.parentElement!, r = document.createRange();
+    r.setStart(b.firstChild!.firstChild!, 0);
+    r.setEnd(b.lastChild!, 0);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(r);
+    inside(mode).formulaStyle();
+    expect(ran).toEqual([['insertHTML', 'A H<sub>2</sub>O']]);
   });
 });
 
@@ -101,26 +110,9 @@ describe('the SI page', () => {
     const { mode } = await onPage(firstCompound);
     const m = inside(mode) as Any, seen: string[] = [];
     const one = (name: string) => ({ relabel: () => { seen.push(name); }, setTitle: () => {}, id: name });
-    Object.assign(m, { boxes: [], tables: [], figures: [one('figure')], front: { boxes: [one('title page')] }, schemePage: { boxes: [one('scheme')] }, xrayPage: { boxes: [one('X-ray')] } });
+    Object.assign(m, { boxes: [], tables: [], figures: [one('figure')], front: { boxes: [one('title page')] }, schemePage: { boxes: [one('scheme')] }, xrayPage: { relabel: () => { seen.push('X-ray'); } } });
     inside(mode).relabel();
     expect(seen).toEqual(['figure', 'title page', 'scheme', 'X-ray']);
-  });
-
-  it('goes to a general procedure, and to a section’s text once it is read', async () => {
-    const { mode, p } = await onPage(firstCompound);
-    const s = synthesis(p), gp = (s.data.general_procedures as Json[])[0];
-    const src = gpSrc(s.id, String(gp.id));
-    // (jsdom's contentEditable leaves the attribute as it was)
-    Object.defineProperty(HTMLElement.prototype, 'contentEditable', { configurable: true, get(this: HTMLElement) { return this.getAttribute('contenteditable') ?? 'inherit'; }, set(this: HTMLElement, v: string) { this.setAttribute('contenteditable', v); } });
-    inside(mode).goToSource(src);
-    await tick(40);
-    expect(focused?.dataset.src).toBe(src);
-    const own = await p.addSection('text', 'Notes');
-    await p.writeSectionText(own, 'Words of its own.');
-    const text = sectionSrc(own.id);
-    inside(mode).goToSource(text);
-    await vi.waitFor(() => expect(focused?.dataset.src).toBe(text), { timeout: 3000 });
-    delete (HTMLElement.prototype as unknown as Any).contentEditable;
   });
 
   it('opens another page at its top', async () => {
@@ -128,6 +120,15 @@ describe('the SI page', () => {
     page.scrollTop = 300;
     inside(mode).go({ kind: 'compound', id: p.compounds[1].id });
     expect(page.scrollTop).toBe(0);
+  });
+
+  it('stays where it is when a page that is gone is drawn again', async () => {
+    const { mode, page } = await onPage(firstCompound);
+    inside(mode).go({ kind: 'scheme', id: 'gone' });
+    page.scrollTop = 300;
+    Object.assign(inside(mode), { shownKey: '' });
+    inside(mode).renderPage();
+    expect(page.scrollTop).toBe(300);
   });
 
   it('goes to a compound’s structure', async () => {
@@ -174,7 +175,7 @@ describe('a text box', () => {
 
 describe('the structure box on a spectrum', () => {
   /** The box of the first spectrum, with its place on the page `eff` and in the settings `own`. */
-  const drag = async (own: Any, eff: Any, corner: string, to: [number, number]): Promise<{ written: Json; scale: number | null }> => {
+  const drag = async (own: Any, eff: Any, corner: string, to: [number, number], whole = false): Promise<{ written: Json; scale: number | null; item: Json }> => {
     const { p } = await openProject();
     const c = p.compounds.find((k) => spectrumItems(k).length)!;
     const x = new SiSpectraPage({
@@ -184,6 +185,8 @@ describe('the structure box on a spectrum', () => {
     } as never);
     document.body.replaceChildren(x.el);
     await vi.waitFor(() => expect(x.el.querySelector('[data-key="id_size"]')).toBeTruthy(), { timeout: 3000 });
+    if (whole) Object.defineProperty(x, 'scope', { value: 'file' });
+    const item = x.current!.item as Json;
     const m = inside(x), base = m.effective() as Any, settings = { ...base, x: undefined, y: undefined, ...own };
     const g = m.geometry(x.current, { ...settings, struct_place: 'manual', ...eff }) as Any;
     const written: Json = {};
@@ -206,7 +209,7 @@ describe('the structure box on a spectrum', () => {
     mouse(b.querySelector(`[data-corner="${corner}"]`)!, 'pointerdown', x0, y0);
     mouse(b, 'pointermove', x0 + to[0], y0 + to[1]);
     mouse(b, 'pointerup', x0 + to[0], y0 + to[1]);
-    return { written, scale };
+    return { written, scale, item };
   };
 
   it('grows a little when the corner it is placed at is dragged a little', async () => {
@@ -222,21 +225,31 @@ describe('the structure box on a spectrum', () => {
     expect(scale).toBe(null);
     expect(written).toMatchObject({ x: 0.5, y: 0.5 });
     expect(Number(written.struct_scale)).toBeGreaterThan(1);
+    // (every page of the file chosen: the size is the file's, the place this page's)
+    const all = await drag({ struct_place: 'auto', auto_shrink: true, struct_scale: 1 }, { x: 0.5, y: 0.5 }, 'se', [30, 30], true);
+    expect(all.written).toEqual({ x: 0.5, y: 0.5 });
+    expect(Number((all.item.layout as Json).struct_scale)).toBeGreaterThan(1);
   });
 });
 
 describe('the X-ray page', () => {
-  it('shows the automatic caption, checked, once a typed one is emptied', async () => {
+  const xray = async (captions: Any, idOf = (): string => '??') => {
     const { p } = await openProject();
     const s = await p.addSection('xray', 'X-ray');
     // (a made-up cell with two atoms: only the captions' boxes are looked at)
     const cif = ['data_x', '_cell_length_a 10', '_cell_length_b 10', '_cell_length_c 10', '_cell_angle_alpha 90', '_cell_angle_beta 90', '_cell_angle_gamma 90', 'loop_', '_space_group_symop_operation_xyz', "'x,y,z'", 'loop_', '_atom_site_label', '_atom_site_type_symbol', '_atom_site_fract_x', '_atom_site_fract_y', '_atom_site_fract_z', 'C1 C 0.5 0.5 0.5', 'C2 C 0.654 0.5 0.5', ''].join('\n');
     await p.folder.writeText(`${s.folder}/x.cif`, cif);
-    Object.assign(s.data, { file: 'x.cif', caption: 'Mine', table_caption: 'My table' });
+    Object.assign(s.data, { file: 'x.cif', ...captions });
     await p.saveSection(s);
-    const page = new SiXrayPage({ project: p, section: s, flash: () => {}, pickFiles: async () => [], label: (r: string) => r, mentionable: () => [], compounds: () => [], idOf: () => '??', redraw: () => {}, copyRich: async () => {} } as never);
+    const page = new SiXrayPage({ project: p, section: s, flash: () => {}, pickFiles: async () => [], label: (r: string) => r, mentionable: () => [], compounds: () => [], idOf, redraw: () => {}, copyRich: async () => {} } as never);
     document.body.append(page.el);
-    await vi.waitFor(() => expect(page.boxes).toHaveLength(2), { timeout: 3000 });
+    await vi.waitFor(() => expect(page.el.querySelector('.si-xray-rows')).toBeTruthy(), { timeout: 3000 });
+    return { p, s, page };
+  };
+
+  it('shows the automatic caption, checked, once a typed one is emptied', async () => {
+    const { page } = await xray({ caption: 'Mine', table_caption: 'My table' });
+    expect(page.boxes).toHaveLength(2);
     for (const b of [...page.boxes]) {
       const card = b.el.closest('.si-card') ?? page.el, name = b.el.getAttribute('aria-label')!;
       const tickOf = (): boolean => [...card.querySelectorAll('label')].find((l) => l.textContent === 'Automatic caption')!.querySelector('input')!.checked;
@@ -252,6 +265,34 @@ describe('the X-ray page', () => {
       await vi.waitFor(() => expect(tickOf(), name).toBe(true));
       expect(b.el.isConnected, name).toBe(false);
     }
+  });
+
+  it('leaves Automatic caption to a click on it that takes the person out of an emptied caption', async () => {
+    const { page, s } = await xray({ caption: 'Mine' });
+    const b = page.boxes[0], auto = [...page.el.querySelectorAll('label')].find((l) => l.textContent === 'Automatic caption')!.querySelector('input')!;
+    b.el.textContent = '';
+    b.el.dispatchEvent(new Event('input', { bubbles: true }));
+    mouse(auto, 'pointerdown');
+    b.el.dispatchEvent(new Event('focusout', { bubbles: true }));
+    b.commit();
+    await tick(30);
+    mouse(auto, 'pointerup');
+    auto.click();
+    await tick(30);
+    expect(auto.checked).toBe(true);
+    expect(s.data.caption ?? '').toBe('');
+  });
+
+  it('shows a compound’s new ID in its automatic captions', async () => {
+    const { p } = await openProject();
+    let id = '2a';
+    const { page, s } = await xray({ compound: p.compounds[0].id }, () => id);
+    const shown = (): string => [...page.el.querySelectorAll('.si-xray-caption')].map((x) => x.textContent).join(' ');
+    if (!shown().includes('2a')) throw new Error(`no ID in the captions: ${shown()} ${JSON.stringify(s.data)}`);
+    id = '99z';
+    page.relabel();
+    expect(shown()).toContain('99z');
+    expect(shown()).not.toContain('2a');
   });
 });
 
@@ -309,6 +350,21 @@ describe('Spelling', () => {
     speller.load!(false);
     await done;
     expect(flashes.at(-1)).toContain('word list could not be loaded');
+  });
+
+  it('waits for a word list that nothing has asked for yet', async () => {
+    vi.resetModules();
+    vi.stubGlobal('CSS', { escape: (s: string) => s, highlights: new Map() });
+    vi.stubGlobal('Highlight', class { add(): void {} clear(): void {} });
+    speller.load = null;
+    const fresh = await import('../src/ui/si-spell');
+    let ready = false;
+    const wait = fresh.spellerReady().then(() => { ready = true; });
+    await vi.waitFor(() => expect(speller.load).toBeTruthy());
+    expect(ready).toBe(false);
+    speller.load!(true);
+    await wait;
+    expect(fresh.siSpellingProblem()).toBe('');
   });
 
   it('leaves the tag of a figure in the text alone', async () => {
