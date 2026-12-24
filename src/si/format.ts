@@ -160,6 +160,14 @@ const SUB_CHARS = '₀₁₂₃₄₅₆₇₈₉₊₋';
 const SUP_CHARS = '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
 const PLAIN = '0123456789+−';
 
+/** Runs as plain text for a place that holds no formatting (a box's gray hint): subscript and superscript digits as the characters for them (¹H, CDCl₃). */
+export function scriptText(runs: readonly Run[]): string {
+  return runs.map((r) => {
+    const to = r.valign === 'sub' ? SUB_CHARS : r.valign === 'super' ? SUP_CHARS : null;
+    return to ? [...r.text].map((ch) => { const i = PLAIN.indexOf(ch); return i < 0 ? ch : to[i]; }).join('') : r.text;
+  }).join('');
+}
+
 /**
  * Subscript and superscript characters typed as such (SiO₂, ¹H) as plain digits in subscript or
  * superscript runs, so they print in any font (a document's fonts often lack ₂ and ¹).
