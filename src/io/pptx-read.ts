@@ -72,7 +72,7 @@ import { cleanSmart } from '../chem/smart-scheme';
 import { gluePoint, arrowPoints, elbowRoute, boxOf as pointsBox } from '../objects';
 import { stackAsRead, type StackItem } from '../editor/stacking';
 import { roughBox } from '../deck/split-slide';
-import { readEffects } from './pptx-effects';
+import { effectPt, readEffects } from './pptx-effects';
 import { isPlaceholderPng } from './picture-placeholder';
 import { soundLevels, withoutBadNumbers, readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline, runKept, keptNow } from './pptx-keep';
 import { readViewProps, readSlideGuides } from '../deck/guides';
@@ -1643,6 +1643,7 @@ class Reader {
     this.tableSeq.clear();
     this.geoIds.clear();
     this.geoCopies.clear();
+    this.geoOriginals.clear();
     this.readEnds.clear();
     this.flippedGroups = [];
     for (const m of Object.values(this.savedIds)) m.clear();
@@ -1856,7 +1857,7 @@ class Reader {
       // (the tables first: one in a group has the group's number, given with the others')
       ['tables', 'tables', () => this.placeTables(doc)],
       // (before a group new here can be given a number that a saved one had)
-      ['ungrouped', null, () => ungrouped(doc, tags[TAG.wholeGroups], this.ownGroups)],
+      ['ungrouped', null, () => { ungrouped(doc, tags[TAG.wholeGroups], this.ownGroups); partsUngrouped(doc, tags[TAG.partGroups], this.ownGroups); }],
       ['groups', null, () => groupsNumbered(doc)],
       ['ownGroups', null, () => { ownGroupsAlone(doc, this.ownGroups); apartGroupsDone(doc); }],
       // things stacked as PowerPoint stacks them (a white box over part of a scheme stays over it)
@@ -1865,7 +1866,7 @@ class Reader {
       // picture): its steps are joined up again, and its frame finds what it surrounds
       ['steps', null, () => { if (tags[TAG.steps]) restoreSteps(doc, tags[TAG.steps]); }],
       // what things name by id across the slide's pictures, shapes and text (a caption tied to a structure, a pin, a frame's members…)
-      ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds, this.drawn); gluedEnds(doc, this.readEnds, this.geoIds, this.geoCopies, this.flippedGroups); }],
+      ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds, this.drawn); gluedEnds(doc, this.readEnds, this.geoIds, this.geoCopies, this.flippedGroups, this.geoOriginals); }],
       // (text measured as laid out: a caption is inside a frame only if all its text is; placeholder
       // text at its layout's sizes, as it was read)
       ['frames', null, () => { fillFrameMembers(doc, this.slideMeasure(doc)); figureParts(doc); }],
@@ -1937,6 +1938,7 @@ class Reader {
     this.tableParts.clear();
     this.geoIds.clear();
     this.geoCopies.clear();
+    this.geoOriginals.clear();
     this.readEnds.clear();
     this.flippedGroups = [];
     for (const m of Object.values(this.savedIds)) m.clear();
@@ -2398,38 +2400,44 @@ class Reader {
             for (const x of m.values()) if (x.id >= before && x.grp !== undefined) { if (own) x.grpName = own; else delete x.grpName; }
           }
         };
+        // structures' pictures in a turned or flipped group show them unturned: they are drawn again
+        // on save, not kept (coordinators #713)
+        // (and ChemDraw objects in it are written afresh, not as the file had them, unturned)
+        const drawnAgain = () => {
+          if (!gb || !(gb.flipH || gb.flipV || Math.abs(normDegrees(gb.rot)) > 1e-6)) return;
+          this.picPending.length = pending;
+          for (const id of [...this.oleKept.keys()]) if (id > oles) this.oleKept.delete(id);
+        };
+        // a flipped or turned group: everything in it flipped, then turned, together about the group's middle
+        const posed = () => {
+          if (!gb) return;
+          if (fromKids.x || fromKids.y) {
+            const ids = <T extends { id: number }>(m: Map<number, T>) => new Set([...m.values()].filter((e) => e.id >= before).map((e) => e.id));
+            const kb = selectionBox(doc, { atoms: ids(doc.atoms), bonds: ids(doc.bonds), captions: ids(doc.captions), arrows: ids(doc.arrows), shapes: ids(doc.shapes) }, this.slideMeasure(doc));
+            if (kb && fromKids.x) { gb.x1 = kb.x1; gb.x2 = kb.x2; }
+            if (kb && fromKids.y) { gb.y1 = kb.y1; gb.y2 = kb.y2; }
+          }
+          this.poseDrawing(doc, before, gb);
+          // (connectors are on the other sides of the shapes of a flipped one now: gluedEnds)
+          if (gb.flipH || gb.flipV) this.flippedGroups.push({ from: before, to: doc.idMark, h: gb.flipH, v: gb.flipV });
+        };
         this.inHidden = hides;
         this.groupDepth++;
         try {
           if (this.groupDepth > MAX_GROUP_NESTING) this.deepShapes(s, layout, el, inner, doc);
           else this.tree(s, layout, el, inner, doc);
         } catch (e) {
-          // (one that could not be read whole: what was read of it is still its group, not one undone in PowerPoint, ungrouped)
-          if (!diagramTag && !refusal(e)) joined();
+          // (one that could not be read whole: what was read of it is still its group, not one undone in PowerPoint, ungrouped, and turned with it)
+          if (!refusal(e)) { drawnAgain(); if (!diagramTag) joined(); posed(); }
           throw e;
         } finally { this.mirrored = wasMirrored; this.inHidden = wasHidden; this.groupDepth--; }
-        // structures' pictures in a turned or flipped group show them unturned: they are drawn again
-        // on save, not kept (coordinators #713)
-        // (and ChemDraw objects in it are written afresh, not as the file had them, unturned)
-        if (gb && (gb.flipH || gb.flipV || Math.abs(normDegrees(gb.rot)) > 1e-6)) {
-          this.picPending.length = pending;
-          for (const id of [...this.oleKept.keys()]) if (id > oles) this.oleKept.delete(id);
-        }
-        if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows, hides, diagramGroup);
+        drawnAgain();
+        if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows, hides, diagramGroup && this.groupsTag(s.path, el, TAG.tableGroup, { [TAG.tableGroup]: diagramGroup }));
         else joined();
-        // a flipped or turned group: everything in it flipped, then turned, together about the group's middle
-        if (gb && (fromKids.x || fromKids.y)) {
-          const ids = <T extends { id: number }>(m: Map<number, T>) => new Set([...m.values()].filter((e) => e.id >= before).map((e) => e.id));
-          const kb = selectionBox(doc, { atoms: ids(doc.atoms), bonds: ids(doc.bonds), captions: ids(doc.captions), arrows: ids(doc.arrows), shapes: ids(doc.shapes) }, this.slideMeasure(doc));
-          if (kb && fromKids.x) { gb.x1 = kb.x1; gb.x2 = kb.x2; }
-          if (kb && fromKids.y) { gb.y1 = kb.y1; gb.y2 = kb.y2; }
-        }
-        if (gb) this.poseDrawing(doc, before, gb);
-        // (connectors are on the other sides of the shapes of a flipped one now: gluedEnds)
-        if (gb && (gb.flipH || gb.flipV)) this.flippedGroups.push({ from: before, to: doc.idMark, h: gb.flipH, v: gb.flipV });
+        posed();
         break;
       }
-      case 'graphicFrame': this.frame(s, el, t, doc); break;
+      case 'graphicFrame': this.frame(s, ...this.frameInPlace(layout, el, t), doc); break;
       case 'contentPart': {
         const ink = this.inkIn(s, el, t), box = boxOf(kid(el, 'xfrm'), t), mark = doc.idMark;
         // (several lines an animation plays as one are its picture, where the file has one: inkIn)
@@ -2516,42 +2524,74 @@ class Reader {
     if (!nv) return;
     const tags = this.tagsOf(s.path, kid(nv, 'nvPr'));
     const sid = /^\d{1,15}$/.test(tags[TAG.thing] ?? '') ? Number(tags[TAG.thing]) : undefined;
+    const own = /^\d{1,15}$/.test(tags[TAG.thingEl] ?? '') ? elNumber(el) === tags[TAG.thingEl] : undefined;
     // (its group: also where what is stacked between its things kept it out of PowerPoint's group; `piece` its number among those pieces,
     // 0 for a copy PowerPoint made of one, which is in no group but one it was put in there)
-    const was = groupOfTag(tags[TAG.tableGroup]), piece = was?.apart ? apartPiece(doc, was.g, was.name, was.on, was.n) : undefined;
+    const was = groupOfTag(this.groupsTag(s.path, el, TAG.tableGroup, tags)), piece = was?.apart ? apartPiece(doc, was.g, was.name, was.on, was.n) : undefined;
+    const copyOf = was && piece === 0 ? was.g : undefined;
     if (this.tables.length > tables) {
       const tb = this.tables[this.tables.length - 1];
-      if (sid !== undefined) tb.sid = sid;
-      if (was && piece !== 0) { tb.grp = was.g; if (piece) tb.apart = piece; if (was.name) tb.grpName = was.name; }
+      if (sid !== undefined) { tb.sid = sid; tb.isOwn = own; }
+      if (was && piece !== 0) { Object.assign(tb, inGroup(was)); if (piece) { tb.apart = piece; tb.apartOf = was.g; } }
+      if (copyOf !== undefined) tb.copyOf = copyOf;
       return;
     }
     if (sid === undefined && !was) return;
     // (a shape, line, text or ink of a group PowerPoint has in more than one piece)
     if (was && piece !== undefined && nv.localName !== 'nvPicPr' && nv.localName !== 'nvGraphicFramePr') {
-      const set = piece ? { grp: was.g, ...(was.name ? { grpName: was.name } : {}) } : { grp: undefined, grpPath: undefined, grpName: undefined };
+      const set = piece ? inGroup(was) : { grp: undefined, grpPath: undefined, grpName: undefined };
       for (let id = mark; id < doc.idMark; id++) {
         if (doc.shapes.has(id)) doc.updateShape(id, set);
         else if (doc.captions.has(id)) doc.updateCaption(id, set);
         else if (doc.arrows.has(id)) doc.updateArrow(id, set);
         else continue;
-        if (piece) noteApart(doc, id, piece);
+        if (piece) noteApart(doc, id, piece, was.g); else if (copyOf !== undefined) apartOf(doc).copies.set(id, copyOf);
       }
     }
     for (let id = doc.idMark - 1; id >= mark; id--) {
       if (doc.shapes.get(id)?.kind !== 'picture') continue;
-      if (sid !== undefined) this.thingIs(sid, id);
+      if (sid !== undefined) this.thingIs(sid, id, own);
+      if (copyOf !== undefined) apartOf(doc).copies.set(id, copyOf);
       if (was && piece !== 0) {
-        doc.updateShape(id, { grp: was.g, ...(was.name ? { grpName: was.name } : {}) });
-        if (piece) noteApart(doc, id, piece);
+        doc.updateShape(id, inGroup(was));
+        if (piece) noteApart(doc, id, piece, was.g);
       }
       return;
     }
   }
 
+  /** The slide's elements by their own number, for the slide last asked of. */
+  private numbered: { of: Document; els: Map<string, Element> } | null = null;
+  /** The element with this number on the slide `el` is on, if any (the first, where a damaged file has several). */
+  private numberedEl(el: Element, n: number): Element | undefined {
+    if (this.numbered?.of !== el.ownerDocument) {
+      const els = new Map<string, Element>();
+      for (const c of Array.from(el.ownerDocument.getElementsByTagNameNS(NS.p, 'cNvPr'))) { const id = c.getAttribute('id'); if (id && !els.has(id)) els.set(id, c); }
+      this.numbered = { of: el.ownerDocument, els };
+    }
+    return this.numbered.els.get(String(n));
+  }
+  /**
+   * An element's tag of the groups it is in. For a copy PowerPoint made of a thing that is still on the slide (it has the thing's
+   * tag, but another number than the tag gives, and the element with that number has the same tag), told as one of another slide's: no piece of the group.
+   */
+  private groupsTag(from: string, el: Element, key: string, tags: Record<string, string>): string | undefined {
+    const tag = tags[key];
+    if (!tag || tag.length > MAX_GROUPS_TAG) return tag;
+    let v: unknown;
+    try { v = JSON.parse(tag); } catch { return tag; }
+    const all = (Array.isArray(v) ? v : [v]) as ({ e?: unknown; on?: unknown } | null)[];
+    const was = all.find((x) => typeof x?.e === 'number')?.e as number | undefined;
+    if (was === undefined || elNumber(el) === String(was)) return tag;
+    const first = this.numberedEl(el, was)?.parentElement;
+    if (!first || this.tagsOf(from, kid(first, 'nvPr'))[key] !== tag) return tag;
+    return JSON.stringify(Array.isArray(v) ? all.map((x) => (x?.on === undefined ? x : { ...x, on: -1 })) : { ...all[0], on: -1 });
+  }
+
   /** Notes what the picture, table or other thing saved with this id became, for the connectors stuck to it too. */
-  private thingIs(sid: number, id: number): void {
-    this.geoIs(sid, id);
-    this.saveId('s', sid, id);
+  private thingIs(sid: number, id: number, own?: boolean): void {
+    this.geoIs(sid, id, own);
+    this.saveId('s', sid, id, own);
   }
 
   /**
@@ -2624,15 +2664,18 @@ class Reader {
    */
   private altNew(el: Element, c: Element, doc: Doc, shapes: Shape[], atoms: Atom[]): void {
     const alt = c.getAttribute('descr')?.trim() || undefined;
+    const chemdraw = el.localName === 'graphicFrame' && !!this.tagsOf(this.curPath, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.oleCdx];
     if (el.localName === 'sp' || el.localName === 'cxnSp') {
       // (an equation has its box's, equation())
       const sh = shapes.some((x) => x.math) ? undefined : shapes.find((x) => x.kind !== 'picture' && x.kind !== 'table');
-      if (sh && sh.alt !== alt) doc.updateShape(sh.id, { alt });
-    } else if (el.localName === 'pic' && !atoms.length && shapes.length === 1 && shapes[0].kind !== 'picture') {
-      // (a bracket, symbol or orbital, saved as a picture)
+      // (files of before the tags gave an element's number had an alt text in the tag alone for some shapes: not one taken off in PowerPoint)
+      const inTag = () => { const tags = this.tagsOf(this.curPath, kid(el, 'nvSpPr', 'nvPr')), tag = tags[TAG.geo] ?? tags[TAG.shape]; return !!tag && !/"el":\d/.test(tag); };
+      if (sh && sh.alt !== alt && (alt || !inTag())) doc.updateShape(sh.id, { alt });
+    } else if ((el.localName === 'pic' || chemdraw) && !atoms.length && shapes.length === 1 && shapes[0].kind !== 'picture') {
+      // (a bracket, symbol or orbital, saved as a picture or a ChemDraw object)
       const own = alt && !isMadeAlt(alt) ? alt : undefined;
       if (shapes[0].alt !== own) doc.updateShape(shapes[0].id, { alt: own });
-    } else if (!alt && (el.localName === 'pic' || (el.localName === 'graphicFrame' && !!this.tagsOf(this.curPath, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.oleCdx]))) {
+    } else if (!alt && (el.localName === 'pic' || chemdraw)) {
       // (always written with one when its structures have their own, as a ChemDraw object saved here is: it was taken off in PowerPoint)
       for (const a of atoms) if (a.alt) doc.updateAtom(a.id, { alt: undefined });
     } else if ((el.localName === 'pic' || el.localName === 'graphicFrame') && atoms.length && alt && !isMadeAlt(alt)) {
@@ -2773,16 +2816,34 @@ class Reader {
       // (in a group that is one there too, or alone in one: its shapes' own tags say theirs)
       const { grp, grpPath, grpName } = saved?.s ?? {};
       if (savedGroup(grp)) doc.updateShape(made.id, {
-        grp, ...(Array.isArray(grpPath) && grpPath.length > 1 && grpPath.length <= MAX_GROUP_NESTING && grpPath[0] === grp && grpPath.every(savedGroup) ? { grpPath } : {}),
+        grp, ...(groupPath(grpPath, grp) ? { grpPath } : {}),
         ...(typeof grpName === 'string' && grpName.trim() ? { grpName: grpName.trim() } : {}),
       });
       return;
     }
-    const set = piece ? { grp: was.g, ...(was.name ? { grpName: was.name } : {}) } : { grp: undefined, grpPath: undefined, grpName: undefined };
+    const set = piece ? inGroup(was) : { grp: undefined, grpPath: undefined, grpName: undefined };
     // (not one of its shapes that is in a group of its own)
     const own = (x: { grp?: number } | undefined) => x?.grp !== undefined && x.grp !== was.g;
-    for (const id of [made.id, ...shapes]) if (!own(doc.shapes.get(id))) { doc.updateShape(id, set); if (piece) noteApart(doc, id, piece); }
-    for (const id of arrows) if (!own(doc.arrows.get(id))) { doc.updateArrow(id, set); if (piece) noteApart(doc, id, piece); }
+    const note = (id: number) => { if (piece) noteApart(doc, id, piece, was.g); else apartOf(doc).copies.set(id, was.g); };
+    for (const id of [made.id, ...shapes]) if (!own(doc.shapes.get(id))) { doc.updateShape(id, set); note(id); }
+    for (const id of arrows) if (!own(doc.arrows.get(id))) { doc.updateArrow(id, set); note(id); }
+  }
+
+  /**
+   * A table, chart or object and the space it is in: one in a placeholder with no whole place of its own (none, or half of one) where
+   * its layout's or master's placeholder is, on the slide, as a picture's and a text's.
+   */
+  private frameInPlace(layout: Part | null, el: Element, t: Xf): [Element, Xf] {
+    const ph = kid(el, 'nvGraphicFramePr', 'nvPr', 'ph'), own = kid(el, 'xfrm') as Element | null, whole: boolean = placed(own);
+    if (!ph || whole) return [el, t];
+    const from = placeFrom(this.inherited(layout, { type: ph.getAttribute('type') ?? 'obj', idx: ph.getAttribute('idx') }));
+    if (!placed(from)) return [el, t];
+    const xfrm = el.ownerDocument.createElementNS(NS.p, 'p:xfrm');
+    for (const k of kids(from)) xfrm.appendChild(k.cloneNode(true));
+    // (its own turn and flips, where it says them)
+    for (const k of TURNS) { const v = own?.getAttribute(k) ?? from.getAttribute(k); if (v != null) xfrm.setAttribute(k, v); }
+    if (own) own.replaceWith(xfrm); else el.insertBefore(xfrm, kid(el, 'graphic'));
+    return [el, IDENTITY];
   }
 
   /** Tables, charts, and objects from other programs (ChemDraw) in PowerPoint. */
@@ -2916,7 +2977,7 @@ class Reader {
     // (its name and Show/Hide in the Selection Pane stay with it, so they are kept when the structure is changed here)
     const pane = paneOf(nv);
     if (tags[TAG.cdxml] && tags[TAG.oleCdx] === print) {
-      if (!this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag', this.drawingPart.get(tags) ?? '', tags[TAG.drawingGroups])) return false;
+      if (!this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag', this.drawingPart.get(tags) ?? '', this.groupsTag(s.path, el, TAG.drawingGroups, tags))) return false;
       // one of ours saved as a ChemDraw object by the setting: a plain structure again (marked only for its name and Hide)
       if (tags[TAG.oleOwn] === '1') {
         if ((pane.name || pane.hidden) && !hideArrows(doc, from, pane)) markOle(doc, from, { id: ++this.oleCount, prog, plain: true, ...pane });
@@ -2947,7 +3008,7 @@ class Reader {
       const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === print ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;
       const now = new Map<string, number>();
       if (ids) oleIdsBack(made, ids, (k, saved, id) => { this.saveId(k, saved, id); now.set(k + saved, id); });
-      drawingGroupsBack(doc, made, ids ? tags[TAG.drawingGroups] : undefined, (k, id) => now.get(k + id));
+      drawingGroupsBack(doc, made, ids ? this.groupsTag(s.path, el, TAG.drawingGroups, tags) : undefined, (k, id) => now.get(k + id));
     }
     const mark: OleMark = { id: ++this.oleCount, prog, ...pane };
     markOle(doc, from, mark);
@@ -3219,7 +3280,7 @@ class Reader {
       // (after Change Picture there, the new picture comes in); turned and flipped as PowerPoint shows it
       if (this.showsOurPicture(s.path, el, tags[TAG.picPrint])) {
         const mark = doc.idMark;
-        if (this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag', this.drawingPart.get(tags) ?? '', tags[TAG.drawingGroups])) {
+        if (this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag', this.drawingPart.get(tags) ?? '', this.groupsTag(s.path, el, TAG.drawingGroups, tags))) {
           this.poseDrawing(doc, mark, box);
           this.noteMirror(doc, mark, box);
           this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
@@ -3851,13 +3912,17 @@ class Reader {
   private geoIds = new Map<number, number>();
   /** Those a number was saved for that PowerPoint has more than once now (copies made there, with the tags), all of them. */
   private geoCopies = new Map<number, number[]>();
-  /** Notes what the shape saved with this number became; the first of PowerPoint's copies is it. */
-  private geoIs(sid: number, id: number): void {
+  /** Of the numbers whose tags give the element's own number too: whether the element with it is on the slide still (else only copies of it are). */
+  private geoOriginals = new Map<number, boolean>();
+  /** Notes what the shape saved with this number became; the first of PowerPoint's copies is it, or the one that is no copy (`own`: undefined where the file doesn't say). */
+  private geoIs(sid: number, id: number, own?: boolean): void {
+    if (own !== undefined) this.geoOriginals.set(sid, own || !!this.geoOriginals.get(sid));
     const first = this.geoIds.get(sid);
     if (first === undefined) { this.geoIds.set(sid, id); return; }
     const all = this.geoCopies.get(first) ?? [first];
     all.push(id);
-    this.geoCopies.set(first, all);
+    if (own) { this.geoCopies.delete(first); this.geoIds.set(sid, id); }
+    this.geoCopies.set(own ? id : first, all);
   }
   /**
    * What each thing saved here became on this slide, by kind: its id when saved (in its tag, or as
@@ -3867,10 +3932,10 @@ class Reader {
   private savedIds: Record<RefKind, Map<number, number>> = { a: new Map(), b: new Map(), c: new Map(), r: new Map(), s: new Map() };
   /**
    * Notes what a thing saved here became. The first one read keeps it: a copy made in PowerPoint
-   * (Duplicate) carries the same tag, and is not what the slide's links name.
+   * (Duplicate) carries the same tag, and is not what the slide's links name. (`own`: this one is known to be no copy.)
    */
-  private saveId(kind: RefKind, sid: number, id: number): void {
-    if (!this.savedIds[kind].has(sid)) this.savedIds[kind].set(sid, id);
+  private saveId(kind: RefKind, sid: number, id: number, own?: boolean): void {
+    if (own || !this.savedIds[kind].has(sid)) this.savedIds[kind].set(sid, id);
   }
   /** The ends of the connectors saved here, where PowerPoint has them. */
   private readEnds = new Map<number, ReadEnds>();
@@ -3964,7 +4029,7 @@ class Reader {
     if (!arrow.from) delete arrow.from;
     if (!arrow.to) delete arrow.to;
     const r = doc.addArrow(arrow);
-    if (typeof (saved as { sid?: unknown }).sid === 'number') this.saveId('r', (saved as { sid: number }).sid, r.id);
+    if (typeof (saved as { sid?: unknown }).sid === 'number') this.saveId('r', (saved as { sid: number }).sid, r.id, isOwn(el, saved));
     const far = (p: Vec, q: Vec) => Math.hypot(p.x - q.x, p.y - q.y) > 1;
     // (put on their shapes' connection points once the whole slide is read, with every copy PowerPoint made: gluedEnds)
     // (PowerPoint takes stCxn or endCxn off an end whose shape is deleted, or whose connector is pasted on another slide)
@@ -3972,6 +4037,8 @@ class Reader {
     const joined = (saved as { joined?: unknown }).joined;
     const loose = (end: number) => el.localName === 'cxnSp' && !kid(cxn, end ? 'endCxn' : 'stCxn') && (Array.isArray(joined) ? joined[end] === true : undefined);
     this.readEnds.set(r.id, {
+      // (a curved arrow is no connector there, which PowerPoint would take off a shape that is deleted: told by the shape's number, where PowerPoint kept those)
+      drawn: el.localName === 'sp' && !!isOwn(el, saved),
       tail: { at: { x: r.tail.x, y: r.tail.y }, moved: far(r.tail, a.tail), loose: loose(0), glue: a.from },
       head: { at: { x: r.head.x, y: r.head.y }, moved: far(r.head, a.head), loose: loose(1), glue: a.to },
     });
@@ -4112,7 +4179,7 @@ class Reader {
         this.ownClick(sh, kid(sp, 'nvSpPr', 'cNvPr'), !!pr);
       }
       const made = doc.addShape(sh);
-      if (typeof sid === 'number') this.thingIs(sid, made.id);
+      if (typeof sid === 'number') this.thingIs(sid, made.id, isOwn(sp, saved));
       return true;
     }
     const sh = native();
@@ -4126,7 +4193,7 @@ class Reader {
       Object.assign(sh, { ...(stack !== undefined ? { stack } : {}), ...(z !== undefined ? { z } : {}), ...(grp !== undefined ? { grp } : {}), ...(grpName !== undefined ? { grpName } : {}), ...(locked ? { locked } : {}) });
     }
     const made = doc.addShape(sh);
-    if (typeof box0?.sid === 'number') this.thingIs(box0.sid, made.id);
+    if (typeof box0?.sid === 'number') this.thingIs(box0.sid, made.id, isOwn(sp, box0));
     return true;
   }
 
@@ -4189,7 +4256,7 @@ class Reader {
     if (sh.link && !takesAction(sh as Shape)) delete sh.link;
     if (sh.kind !== 'line') this.ownClick(sh, kid(nv, 'cNvPr'), typeof saved?.pr === 'string');
     const made = doc.addShape(sh);
-    if (typeof saved?.sid === 'number') this.thingIs(saved.sid, made.id);
+    if (typeof saved?.sid === 'number') this.thingIs(saved.sid, made.id, isOwn(el, saved));
     return true;
   }
 
@@ -4214,8 +4281,8 @@ class Reader {
     if (sh) {
       out.shadow = true;
       // (dist is 0 when not given, ECMA-376 part 1, 20.1.8.49: a centred shadow, not one 3 pt off)
-      out.shadowSize = +fromEmuOr(sh.getAttribute('dist')).toFixed(2);
-      const blur = fromEmuOr(sh.getAttribute('blurRad'));
+      out.shadowSize = +effectPt(sh.getAttribute('dist')).toFixed(2);
+      const blur = effectPt(sh.getAttribute('blurRad'));
       if (blur) out.shadowBlur = +blur.toFixed(2);
       out.shadowAngle = Math.round(dmlDegrees(sh.getAttribute('dir'))) % 360;
       const c = this.color(sh);
@@ -4670,13 +4737,13 @@ class Reader {
       if (tb.name) sh.name = tb.name;
       if (tb.alt) sh.alt = tb.alt;
       if (tb.hidden) sh.hidden = true;
-      if (tb.grp !== undefined) { sh.grp = tb.grp; if (tb.grpName) sh.grpName = tb.grpName; }
+      if (tb.grp !== undefined) { sh.grp = tb.grp; if (tb.grpPath?.[0] === tb.grp) sh.grpPath = tb.grpPath; if (tb.grpName) sh.grpName = tb.grpName; }
       const made = doc.addShape(sh);
       tb.made = made.id;
-      if (tb.apart) noteApart(doc, made.id, tb.apart);
+      if (tb.apart) noteApart(doc, made.id, tb.apart, tb.apartOf);
       // (a group whose number is still to be given: this is one of its things, groupsNumbered)
       if (tb.grp !== undefined && !savedGroup(tb.grp)) provisional.get(doc)?.things.add('s' + made.id);
-      if (tb.sid !== undefined) this.thingIs(tb.sid, made.id);
+      if (tb.sid !== undefined) this.thingIs(tb.sid, made.id, tb.isOwn);
       if (tb.seq !== undefined) this.tableSeq.set(made.id, tb.seq);
       const spid = this.tableSpids.get(index);
       if (spid !== undefined) this.spidTargets?.set(spid, { kind: 'shape', id: made.id });
@@ -5109,7 +5176,7 @@ class Reader {
         }
       }
       // its own tab stops (21.1.2.2.13 tabLst)
-      const tabs = kids(kid(pPr, 'tabLst'), 'tab').map((t) => {
+      const tabs = kids(kid(pPr, 'tabLst'), 'tab').filter((t) => Number.isFinite(emuOf(t.getAttribute('pos') ?? '0'))).map((t) => {
         const al = t.getAttribute('algn');
         return { pos: +fromEmuOr(t.getAttribute('pos')).toFixed(2), kind: (al === 'ctr' ? 'center' : al === 'r' ? 'right' : al === 'dec' ? 'decimal' : 'left') as NonNullable<ParaStyle['tabs']>[number]['kind'] };
       });
@@ -5828,9 +5895,13 @@ const FRESH_GROUP = GROUP_LIMIT;
 interface QueuedTable {
   key: string | null; table: TableData; frame: Rect; color?: string; own?: string; seq?: number; name?: string; alt?: string; hidden?: boolean;
   /** Its group, and its id when it was saved (TAG.thing). */
-  grp?: number; grpName?: string; sid?: number; made?: number;
+  grp?: number; grpPath?: number[]; grpName?: string; sid?: number; made?: number; isOwn?: boolean;
   /** Saved outside PowerPoint's group of its things, as something else is stacked among them: no sign that it was dragged out there. Which of those pieces it is (apartPiece). */
   apart?: number;
+  /** The group it was a piece of when it was saved. */
+  apartOf?: number;
+  /** The group its tag says, for a copy made in PowerPoint of a piece of it. */
+  copyOf?: number;
 }
 /** A group that kept the number it was saved with, and what it holds: the ids from `from` up to `to`, and its tables. */
 interface OwnGroup { grp: number; from: number; to: number; tables: QueuedTable[] }
@@ -5904,13 +5975,13 @@ function provisionalGroup(doc: Doc, things: string[], inside: ReadonlySet<object
 
 /**
  * The things of a slide being read whose group PowerPoint has in more than one piece: they are the group's though they are
- * outside its PowerPoint group. Each with the piece it came from (`things`); the names those groups were saved with, by
+ * outside its PowerPoint group. Each with the piece it came from (`things`) and the group it was saved in (`of`); the copies PowerPoint made of one, with its group's number (`copies`); the names those groups were saved with, by
  * number (`names`); the pieces read so far (`seen`, by the id each thing was saved with), the slide's own id (`on`), and
  * the groups whose every piece says so (`sure`: files saved before said it only for some kinds of things).
  */
-interface ApartThings { things: Map<number, number>; names: Map<number, string | undefined>; seen: Set<number>; next: number; on: number; sure: Set<number> }
+interface ApartThings { things: Map<number, number>; of: Map<number, number>; copies: Map<number, number>; names: Map<number, string | undefined>; counts: Map<number, number>; seen: Set<number>; next: number; on: number; sure: Set<number> }
 const apartThings = new WeakMap<Doc, ApartThings>();
-const noneApart = (): ApartThings => ({ things: new Map(), names: new Map(), seen: new Set(), next: 1, on: 0, sure: new Set() });
+const noneApart = (): ApartThings => ({ things: new Map(), of: new Map(), copies: new Map(), names: new Map(), counts: new Map(), seen: new Set(), next: 1, on: 0, sure: new Set() });
 function apartOf(doc: Doc): ApartThings {
   const s = apartThings.get(doc) ?? noneApart();
   apartThings.set(doc, s);
@@ -5927,11 +5998,12 @@ function apartPiece(doc: Doc, g: number, name: string | undefined, on: unknown, 
     if (on !== s.on || typeof n !== 'number' || s.seen.has(n)) return 0;
     s.seen.add(n);
     s.sure.add(g);
+    s.counts.set(g, (s.counts.get(g) ?? 0) + 1);
   }
   if (!s.names.has(g)) s.names.set(g, name);
   return s.next++;
 }
-const noteApart = (doc: Doc, id: number, piece: number) => { apartOf(doc).things.set(id, piece); };
+const noteApart = (doc: Doc, id: number, piece: number, g: number | undefined) => { const s = apartOf(doc); s.things.set(id, piece); if (g !== undefined) s.of.set(id, g); };
 const allApart = (doc: Doc, g: number | undefined) => g !== undefined && !!apartThings.get(doc)?.sure.has(g);
 const isApart = (doc: Doc, id: number) => !!apartThings.get(doc)?.things.has(id);
 
@@ -5967,15 +6039,27 @@ function apartGroupsDone(doc: Doc): void {
   }
 }
 
+/** The groups round a thing as a tag has them, outermost first, the first of them `grp`; undefined for one group alone or anything else. */
+const groupPath = (p: unknown, grp: number): number[] | undefined => (Array.isArray(p) && p.length > 1 && p.length <= MAX_GROUP_NESTING && p[0] === grp && p.every(savedGroup) ? p : undefined);
+/** What a thing's tag says of the group it is in, as the thing has it. */
+const inGroup = (was: { g: number; name?: string; path?: number[] }) => ({ grp: was.g, ...(was.path ? { grpPath: was.path } : {}), ...(was.name ? { grpName: was.name } : {}) });
+
 /** The group a table's or picture's tag (TAG.tableGroup) says it is in; null for none. */
-function groupOfTag(tag: string | undefined): { g: number; name?: string; apart: boolean; on?: unknown; n?: unknown } | null {
+function groupOfTag(tag: string | undefined): { g: number; name?: string; path?: number[]; apart: boolean; on?: unknown; n?: unknown } | null {
   try {
-    const was = JSON.parse(tag ?? 'null') as { g?: unknown; name?: unknown; apart?: unknown; on?: unknown; n?: unknown } | null;
+    const was = JSON.parse(tag ?? 'null') as { g?: unknown; name?: unknown; p?: unknown; apart?: unknown; on?: unknown; n?: unknown } | null;
     if (!savedGroup(was?.g)) return null;
     const name = typeof was.name === 'string' ? was.name.trim() : '';
-    return { g: was.g, ...(name ? { name } : {}), apart: was.apart === 1, on: was.on, n: was.n };
+    const path = groupPath(was.p, was.g);
+    return { g: was.g, ...(name ? { name } : {}), ...(path ? { path } : {}), apart: was.apart === 1, on: was.on, n: was.n };
   } catch { return null; }
 }
+
+/** An element's own number on its slide (its p:cNvPr's id). */
+const elNumber = (el: Element): string | null => { for (const nv of kids(el)) { const c = kid(nv, 'cNvPr'); if (c) return c.getAttribute('id'); } return null; };
+
+/** Whether an element is the one its tag was written for, by the number the tag gives it (`el`), not a copy PowerPoint made of it; undefined where the tag gives none. */
+const isOwn = (el: Element, saved: object | null | undefined): boolean | undefined => { const n = (saved as { el?: unknown } | null | undefined)?.el; return typeof n === 'number' ? elNumber(el) === String(n) : undefined; };
 
 /** Whether things of a drawing are one: one molecule's atoms, or a single text, arrow or shape. */
 function oneThing(doc: Doc, things: readonly { k: RefKind; x: { id: number } }[]): boolean {
@@ -6014,6 +6098,8 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
     // (a copy of it made in PowerPoint: its groups are its own, and it is in none where it is one thing alone)
     if (piece === 0) {
       const mine = x?.grp === undefined ? [] : all.filter((t) => t.x.grp === x.grp);
+      // (one put in the group there joins it, groupNew: with a ChemDraw object kept as its file had it, all that is in it)
+      for (const t of e.all === 1 ? all : mine) apartOf(doc).copies.set(t.x.id, e.p[0]);
       if (mine.length && oneThing(doc, mine)) for (const t of mine) { put(t.k, t.x.id, { grp: undefined, grpPath: undefined, grpName: undefined }); inApart.add(t.x.id); }
       continue;
     }
@@ -6026,7 +6112,7 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
       if (lone) for (const t of all) if (t.k === 'a' && !first.has(t.x.id)) for (const id of doc.fragmentOf(t.x.id)) first.set(id, t.x.id);
       for (const t of all) {
         put(t.k, t.x.id, { grp: p[0], grpPath: p.length > 1 ? p : undefined, ...(name ? { grpName: name } : {}) });
-        noteApart(doc, t.x.id, lone ? -(first.get(t.x.id) ?? t.x.id) : piece);
+        noteApart(doc, t.x.id, lone ? -(first.get(t.x.id) ?? t.x.id) : piece, p[0]);
         inApart.add(t.x.id);
       }
       break;
@@ -6052,7 +6138,7 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
     const grp = to.get(x.grp!)!, name = named.get(x.grp!);
     const set = { grp, ...(x.grpPath ? { grpPath: x.grpPath.map((g) => to.get(g) ?? g) } : {}), ...(name ? { grpName: name } : {}) };
     // (each of its things a piece: a group of several in one drawing stays one when the rest of it is gone)
-    if (apart.has(x.grp!)) noteApart(doc, x.id, -x.id);
+    if (apart.has(x.grp!)) noteApart(doc, x.id, -x.id, grp);
     put(k, x.id, set);
   }
 }
@@ -6113,15 +6199,20 @@ function groupNew(doc: Doc, mark: number, tables: QueuedTable[] = [], others: Qu
   // (a group saved here keeps its number, which its things' tags have (a structure's drawing may
   // not), while nothing outside it has that number)
   const all = [...atoms, ...captions, ...arrows, ...shapes];
-  const marked = [...all, ...tables].filter((x) => x.grp !== undefined);
+  // (a copy PowerPoint made of a piece says nothing of the group: a drawing of several things copied is a group by itself until it is put in one)
+  const marked = [...all, ...tables].filter((x) => x.grp !== undefined && !('id' in x && !isApart(doc, x.id) && apartThings.get(doc)?.copies.has(x.id)));
   const was = marked[0]?.grp;
   const inside = new Set<object>(all);
   // (a number saved is a whole number of the size a file's tags keep: below the provisional ones)
   // (nor one with a thing in it that is not one of the group's, when PowerPoint has the group in more than one piece: it was made there of a piece and that thing)
   const pieces = all.filter((x) => isApart(doc, x.id)).length + tables.filter((tb) => tb.apart).length;
-  const own = savedGroup(was) && marked.every((x) => x.grp === was) && (!allApart(doc, was) || pieces === all.length + tables.length)
+  // (a copy made there of one of the group's things, in it like the thing itself, is one of the group's)
+  const s = apartThings.get(doc), split = allApart(doc, was);
+  const copies = split ? all.filter((x) => !isApart(doc, x.id) && s!.copies.get(x.id) === was) : [], tableCopies = split ? tables.filter((tb) => !tb.apart && tb.copyOf === was) : [];
+  const own = savedGroup(was) && marked.every((x) => x.grp === was) && (!split || (pieces > 0 && pieces + copies.length + tableCopies.length === all.length + tables.length))
     && (allApart(doc, was) || !([doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number }>[]).some((m) => [...m.values()].some((e) => e.grp === was && !inside.has(e) && !isApart(doc, e.id)))
     && !others.some((tb) => tb.grp === was && !tb.apart));
+  if (own) { for (const x of copies) noteApart(doc, x.id, s!.next++, was); for (const tb of tableCopies) { tb.apart = s!.next++; tb.apartOf = was; } }
   const grp = own ? was! : provisionalGroup(doc, [...atoms.map((a) => 'a' + a.id), ...captions.map((c) => 'c' + c.id), ...arrows.map((r) => 'r' + r.id), ...shapes.map((x) => 's' + x.id)], inside);
   separateOrbitals(doc, shapes);
   for (const a of atoms) doc.updateAtom(a.id, { grp });
@@ -6147,6 +6238,31 @@ function ungrouped(doc: Doc, tag: string | undefined, groups: OwnGroup[]): void 
   const out = (x: { id: number; grp?: number }) => x.grp !== undefined && whole.has(x.grp) && !isApart(doc, x.id)
     && !still.get(x.grp)?.some((g) => (x.id >= g.from && x.id < g.to) || g.tables.some((tb) => tb.made === x.id));
   const none = { grp: undefined, grpPath: undefined, grpName: undefined };
+  for (const x of [...doc.atoms.values()]) if (out(x)) doc.updateAtom(x.id, none);
+  for (const x of [...doc.captions.values()]) if (out(x)) doc.updateCaption(x.id, none);
+  for (const x of [...doc.arrows.values()]) if (out(x)) doc.updateArrow(x.id, none);
+  for (const x of [...doc.shapes.values()]) if (out(x)) doc.updateShape(x.id, none);
+}
+
+/**
+ * The groups PowerPoint had in more than one piece when the slide was saved, a part of each as a group there (`tag`, TAG.partGroups: with
+ * how many pieces): where every piece is still on the slide and none of them are in a group now, this one or one made there since, it was ungrouped in PowerPoint.
+ */
+function partsUngrouped(doc: Doc, tag: string | undefined, groups: OwnGroup[]): void {
+  const s = apartThings.get(doc);
+  if (!s || !tag || tag.length > MAX_GROUPS_TAG) return;
+  let saved: unknown = null;
+  try { saved = JSON.parse(tag); } catch { return; }
+  const still = new Set(groups.map((g) => g.grp));
+  // (those a piece of which is in another group now, by the group each thing was saved in: a piece can be several things, a structure's atoms or a diagram's shapes)
+  const left = new Set<number>();
+  for (const m of [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number }>[]) for (const x of m.values()) {
+    const g = s.of.get(x.id);
+    if (g !== undefined && x.grp !== g) left.add(g);
+  }
+  const gone = new Set((Array.isArray(saved) ? saved as unknown[] : []).flatMap((x) => (Array.isArray(x) && savedGroup(x[0]) && x[1] === s.counts.get(x[0]) && !left.has(x[0]) && !still.has(x[0]) ? [x[0]] : [])));
+  if (!gone.size) return;
+  const none = { grp: undefined, grpPath: undefined, grpName: undefined }, out = (x: { id: number; grp?: number }) => x.grp !== undefined && gone.has(x.grp) && s.things.has(x.id);
   for (const x of [...doc.atoms.values()]) if (out(x)) doc.updateAtom(x.id, none);
   for (const x of [...doc.captions.values()]) if (out(x)) doc.updateCaption(x.id, none);
   for (const x of [...doc.arrows.values()]) if (out(x)) doc.updateArrow(x.id, none);
@@ -6400,7 +6516,7 @@ function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, 
 
 /** The ends of a connector read back: where PowerPoint has each, whether that is not where it was saved, whether PowerPoint took it off the shape it joined it to (undefined: joined to nothing, in a file that doesn't say whether it was), and what it was saved stuck to. */
 interface ReadEnd { at: Vec; moved: boolean; loose: boolean | undefined; glue: Arrow['from'] }
-interface ReadEnds { tail: ReadEnd; head: ReadEnd }
+interface ReadEnds { tail: ReadEnd; head: ReadEnd; drawn: boolean }
 /** A group flipped in PowerPoint: the ids of what it holds (`from` up to, not including, `to`), and which way it is flipped. */
 interface FlippedGroup { from: number; to: number; h: boolean; v: boolean }
 
@@ -6417,7 +6533,7 @@ function gluedTo(g: Arrow['from'], ids: ReadonlyMap<number, number>): Arrow['fro
  * another side of it to that side. A shape in a flipped group has its right side on the left, or its top at the bottom, so
  * an end on it is on the side it shows on.
  */
-function gluedEnds(doc: Doc, ends: ReadonlyMap<number, ReadEnds>, ids: ReadonlyMap<number, number>, copies: ReadonlyMap<number, number[]>, flipped: readonly FlippedGroup[]): void {
+function gluedEnds(doc: Doc, ends: ReadonlyMap<number, ReadEnds>, ids: ReadonlyMap<number, number>, copies: ReadonlyMap<number, number[]>, flipped: readonly FlippedGroup[], originals: ReadonlyMap<number, boolean>): void {
   const sideNow = (shape: number, port: number) => flipped.reduce((side, f) => (shape >= f.from && shape < f.to && (side % 2 ? f.h : f.v) ? (side + 2) % 4 : side), port);
   for (const [id, read] of ends) {
     const r = doc.arrows.get(id);
@@ -6433,7 +6549,9 @@ function gluedEnds(doc: Doc, ends: ReadonlyMap<number, ReadEnds>, ids: ReadonlyM
       const all = (copies.get(g.shape) ?? [g.shape]).flatMap((k) => { const x = doc.shapes.get(k); return x ? [x] : []; });
       const other = all.find((x) => near(x, sideNow(x.id, g.port)));
       if (other) return on(other, sideNow(other.id, g.port));
-      if (!moved) return loose ?? !!connectionSite(sh, g.port, 1) ? { g: undefined, p } : own;
+      // (nor one drawn as a shape goes to a copy of the shape it was on, which is gone)
+      const gone = read.drawn && !!glue && originals.get(glue.shape) === false;
+      if (!moved) return gone || (loose ?? !!connectionSite(sh, g.port, 1)) ? { g: undefined, p } : own;
       for (const x of all) for (const side of [0, 1, 2, 3]) if (near(x, side)) return on(x, side);
       return { g: undefined, p };
     };
