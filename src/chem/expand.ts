@@ -4,7 +4,7 @@
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
 import { labelIsotopeAtom, labelMarksGoTo, typedAnion, withLabelCharge } from './label-own-marks';
-import { chargeBeside, labelCharge } from '../label-charge';
+import { labelCharge, oneCharge } from '../label-charge';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
@@ -151,7 +151,9 @@ const aloneOf = (doc: Doc, a: Atom): MiniGraph | null => {
  * left as it is rather than drawn joined at the wrong atom. Null too for one atom that shows fewer
  * hydrogens than an unlabeled one would have.
  */
-export function oneBondSmiles(doc: Doc, a: Atom): string | null {
+export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
+  // (a charge the label's text says too is one charge)
+  const a = oneCharge(drawn);
   const deg = doc.degree(a.id);
   const alone = aloneOf(doc, a);
   if (alone) return miniSmiles(alone);
@@ -654,7 +656,7 @@ function givesEZ(a: Atom, ext: number): boolean {
  * the label was, the rest turned whichever way is least crowded. Call inside an edit.
  */
 export function expandWithMolblock(doc: Doc, labelId: number, molblock: string): number[] {
-  const a = doc.atoms.get(labelId)!;
+  const a = oneCharge(doc.atoms.get(labelId)!);
   const raw = readMolblock(molblock);
   // (a molfile with no atom lines read, as the engine writes V3000 for *[CH3][Na] with its dative
   // bond: not expanded (no atoms added), and the label left as it is, rather than an error; nor one
@@ -714,7 +716,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   const written = !nb && !!a.label && !a.group && !a.charge && !NICKNAMES[a.label] && !!labelGraph(a.label, 0)?.atoms.some((x) => x.hCount === 0);
   // (its unpaired electron is one of the drawn atoms' already)
   const from = alone && a.radical ? { ...a, radical: undefined } : a;
-  const q = alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || writtenIn(a, raw) ? 0 : chargeBeside(a);
+  const q = alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || writtenIn(a, raw) ? 0 : a.charge ?? 0;
   const site = labelChargeSite(raw, f, q, dummy);
   raw.atoms.forEach((p, i) => {
     if (i === dummy || i === site.dropH) { ids.push(-1); return; }
@@ -859,7 +861,8 @@ const oxideFromLater = (doc: Doc, a: Atom): boolean => (doc.adj.get(a.id) ?? [])
  * stay on that atom. Null for
  * anything else (a chain such as CH2CH2, whose bonds belong to different atoms).
  */
-export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
+export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
+  const a = oneCharge(drawn);
   const deg = doc.degree(a.id);
   if (!a.label || deg < 2) return null;
   // (nor one whose lines to metals meet two atoms of it, a bridging CN)
@@ -912,7 +915,7 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
  * molfile is laid out from the label's SMILES, its first atom the head. Call inside an edit.
  */
 export function expandInPlace(doc: Doc, labelId: number, molblock: string): number[] {
-  const a = doc.atoms.get(labelId)!;
+  const a = oneCharge(doc.atoms.get(labelId)!);
   const raw = readMolblock(molblock);
   if (!raw.atoms.some((x) => !isDummy(x.sym))) return [];
   const crossed = givesEZ(a, doc.degree(a.id));
@@ -1036,7 +1039,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   // where the molfile writer puts it (review F398)
   const outside = valenceOfBonds((doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => b.order));
   // (none to add where the molfile has it already)
-  const q = writtenIn(a, raw) ? 0 : chargeBeside(a);
+  const q = writtenIn(a, raw) ? 0 : a.charge ?? 0;
   const site = labelChargeOnRing(doc, a) ? { at: 0, dropH: -1 } : labelChargeSite(raw, 0, q, -1, outside);
   // (the label's own isotope and radical, its first atom's, stay when the molfile gives that atom
   // none and it is the drawn atom's element, as the molfile writer puts them; otherwise they go: HN

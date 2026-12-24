@@ -21,6 +21,9 @@ export function chargeBeside(a: { charge: number; label?: string | null; group?:
   return a.charge && !a.group && labelCharge(a.label) === a.charge ? 0 : a.charge;
 }
 
+/** The atom with a charge its label says too left to the label (chargeBeside): what reads the label with the atom's charge reads one charge. */
+export const oneCharge = <A extends { charge: number; label?: string | null; group?: string }>(a: A): A => (a.charge && !chargeBeside(a) ? { ...a, charge: 0 } : a);
+
 /** An atom's charge as drawn: its own, or else the one its label writes. */
 export function atomCharge(a: { charge: number; label?: string | null }): number {
   return a.charge || labelCharge(a.label);

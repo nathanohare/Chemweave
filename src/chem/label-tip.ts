@@ -7,6 +7,7 @@ import { isMetalLabel } from './elements';
 import { LONE_PAIR, drawnComplex, givenPairs, headDonations, labelGivesPair } from './given-pairs';
 import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
 import { isAcylFirst, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
+import { chargeBeside, oneCharge } from '../label-charge';
 import { withLabelCharge } from './label-own-marks';
 import { onContactsOnly } from './stereo';
 import { aloneGraph, ionCharge, isLoneCompound } from './species';
@@ -73,8 +74,10 @@ export interface LabelTip {
  * SMILES a contracted label keeps: when the label's name stands for another group (Ind over a
  * propyl group), the tip shows the group, not the name's entry.
  */
-export function labelTip(label: string, ext: number[] = [1], group?: string, joins?: number[], charge = 0): LabelTip | null {
+export function labelTip(label: string, ext: number[] = [1], group?: string, joins?: number[], beside = 0): LabelTip | null {
   const text = label.trim();
+  // (a charge its text says too is one charge)
+  const charge = chargeBeside({ label: text, charge: beside });
   if (!text || isGenericLabel(text)) return null;
   // (a bond to a metal is given as 0: a dative bond, which takes none of the label's valence)
   const sum = ext.reduce((s, o) => s + o, 0);
@@ -176,7 +179,8 @@ export function labelTipJoins(doc: Doc, a: Atom): number[] {
  * valence check counts it, so PPh3 on Pd is still PPh3 while OAc or Ph on a metal is one bond.
  * A label with none is a group on one bond.
  */
-export function labelTipBonds(doc: Doc, a: Atom): number[] {
+export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
+  const a = oneCharge(drawn);
   const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
   // (the lines along which the label gives a metal its lone pair, by the molfile writer's rule: a
   // C=NH's N on a metal gives its pair, NH3 with a + of its own on Al− doesn't; and the second line of an

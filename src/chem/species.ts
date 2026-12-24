@@ -1036,7 +1036,6 @@ function isSalt(g: MiniGraph): boolean {
 export const isLoneCompound = (a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>): boolean =>
   !a.charge && !!a.label && !!aloneGraph(a, 0) && readSpecies(a.label, { fragments: true })?.kind === 'reagent';
 
-
 /**
  * A label's atoms with their charges, hydrogens and unpaired electrons where it stands on its own (no bond that counts
  * in its valence) and is read as an inorganic molecule or ion: O2 with a −, KO2, Na2O2, ozone, SO4 with a 2−. Expand

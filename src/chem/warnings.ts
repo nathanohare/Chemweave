@@ -19,6 +19,7 @@ import { chargedBridge, labelBridge } from './diatomic-bridge';
 import { atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, linkRetyped, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
+import { oneCharge } from '../label-charge';
 import { ionCharge, isLoneCompound, loneIon, readSpecies } from './species';
 import { givenPairs } from './given-pairs';
 import { metalEnds } from './later-joins';
@@ -191,7 +192,9 @@ function laterJoins(doc: Doc, a: Atom, ext: number, donated: boolean): { taken: 
 }
 
 /** Problems with one atom on its own: too many bonds, an unreadable label, an impossible isotope. */
-export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are drawn on it. */ pairs = 0): string[] {
+export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are drawn on it. */ pairs = 0): string[] {
+  // (a charge its label says too is one charge: NH3+ with +1 is read as NH3+ is)
+  const a = oneCharge(given);
   const out: string[] = [];
   // (only where its electrons can be told: not a metal's or a group's)
   const room = pairs > 0 && electronsOf(doc, a.id, true) ? pairCount(doc, a.id) : pairs;
