@@ -1,32 +1,51 @@
 // Shifts typed with far more digits than a shift has, "128.400000000" from a program's export or "0000128.4" from a slip.
 // Check NMR Data and the SI Project's checks both read them through here, rounded, and say so.
 
-/** A number of a report with too many digits: as typed, and what it was shortened to. */
+import { trimEndChars } from '../../text/space-runs';
+
+/** A number of a peak list with too many digits: as typed, and what it was shortened to. */
 export interface LongNumber { typed: string; short: string }
 
 /** More digits than this before the point, or after it, are too many (the limits of a shift's number in check.ts). */
 const WHOLE = 6, DECIMALS = 8;
+/** Whether a number has too many digits to be read as it is. */
+export const tooManyDigits = (n: string): boolean => { const s = n.replace(/^[-−]/, ''), point = s.indexOf('.'); return (point < 0 ? s.length : point) > WHOLE || (point >= 0 && s.length - point - 1 > DECIMALS); };
 
-/** The text with each number of too many digits that can be a shift, one of at most three digits before its point once its leading
- *  zeros are gone, rounded to two decimals; and those numbers. Any other is left as it is, for the readers to leave out. */
-export function shortenLongNumbers(text: string): { text: string; long: LongNumber[] } {
-  const long: LongNumber[] = [];
-  const out = text.replace(/\d+(?:[.,]\d+)?/g, (typed, at: number) => {
-    const mark = typed.search(/[.,]/), whole = mark < 0 ? typed : typed.slice(0, mark), decimals = mark < 0 ? '' : typed.slice(mark + 1);
-    if (whole.length <= WHOLE && decimals.length <= DECIMALS) return typed;
+/** What may stand before a shift with no decimals: the list's start, a separator, a bracket, δ or a range's dash. A word before one, "batch 0000128", makes it none. */
+const STARTS_ITEM = /(?:^|[,;:(\n]|δ\s?[HC]?|\d\s{0,3}[-‒–—−])\s{0,3}[-−–]?$/;
+/** The number with too many digits at `at` of a list, read whole, when it stands where a shift would; else ''. `to`: where its digits, or its range's, end. */
+export function leftOutAt(list: string, at: number, to: number): string {
+  let from = at;
+  while (from > 0 && /[\d.]/.test(list[from - 1])) from--;
+  return STARTS_ITEM.test(list.slice(Math.max(0, from - 12), from)) ? trimEndChars(list.slice(from, to), '.-‒–—− ') : '';
+}
+/** What stands before or after a number that is a coupling's or a frequency's: "J = 8.000000000", "8.000000000 Hz", "101.000000000 MHz". */
+const NAMED = /=\s{0,3}[-−–]?$/, UNIT = /^\s{0,3}-?\s{0,3}[kMG]?Hz(?![A-Za-z])/i;
+
+/** The digits of a number rounded to two decimals, half up, by its written digits, with one decimal at least: "128.400000000" as "128.4", "5.000000000" as "5.0". */
+function rounded(whole: string, decimals: string): string {
+  const cents = Number(whole + decimals.slice(0, 2).padEnd(2, '0')) + (decimals.charCodeAt(2) >= 53 ? 1 : 0);
+  return (cents / 100).toFixed(2).replace(/0$/, '');
+}
+
+/** A peak list (its decimal commas already points) with each shift of too many digits, once its leading zeros are gone of at most five
+ *  before its point, rounded to two decimals; `long` gets those numbers. Any other is left as it is, for the readers to leave out. */
+export function shortenLongNumbers(list: string, long: LongNumber[]): string {
+  return list.replace(/\d+(?:\.\d+)?/g, (typed, at: number) => {
+    if (!tooManyDigits(typed)) return typed;
+    const before = list.slice(Math.max(0, at - 12), at), end = at + typed.length;
     // (part of a longer number, "1.2.128400000", or of a name)
-    const before = text[at - 1] ?? '', next = text[at + typed.length] ?? '';
-    if (/[A-Za-z_.]/.test(before) && !/δ\s?[HC]$/.test(text.slice(Math.max(0, at - 3), at)) && !(before === '.' && !/\d/.test(text[at - 2] ?? ''))) return typed;
-    if (next === '.' && /\d/.test(text[at + typed.length + 1] ?? '')) return typed;
-    const plain = whole.replace(/^0+(?=\d)/, '');
-    if (plain.length > 3) return typed;
-    // (a comma may part two shifts, "0000128,45", where few digits follow it: only the zeros go)
-    const short = !decimals ? plain : text[at + mark] === ',' && decimals.length <= DECIMALS ? `${plain},${decimals}`
-      : String(Number(Number(`${plain}.${decimals}`).toFixed(2))).replace('.', text[at + mark]);
-    long.push({ typed, short });
+    if (/[A-Za-z_]$/.test(before) && !/δ\s?[HC]$/.test(before) || /\d\.$/.test(before) || (list[end] === '.' && /\d/.test(list[end + 1] ?? ''))) return typed;
+    if (NAMED.test(before) || UNIT.test(list.slice(end, end + 12))) return typed;
+    const point = typed.indexOf('.'), whole = (point < 0 ? typed : typed.slice(0, point)).replace(/^0+(?=\d)/, '');
+    if (whole.length > 5) return typed;
+    // (a registry or batch number is no shift: "0000128-37-0", "batch 0000128")
+    if (point < 0 && (!STARTS_ITEM.test(before) || /^-\d/.test(list.slice(end, end + 2)))) return typed;
+    const short = point < 0 ? whole : rounded(whole, typed.slice(point + 1));
+    const minus = /(?:^|[^\d\s])\s{0,3}([-−–])$/.exec(before)?.[1] ? '−' : '';
+    long.push({ typed: minus + typed, short: minus + short });
     return short;
   });
-  return { text: out, long };
 }
 
 const shown = (typed: string): string => (typed.length > 24 ? `${typed.slice(0, 20)}… (${typed.length} characters)` : typed);
@@ -34,10 +53,11 @@ const listed = (of: string[]): string => (of.length > 5 ? `${of.slice(0, 5).join
 
 /** What to say of the numbers with too many digits: the shortened ones that were read as one of these shifts, and those left out; null when there are none. */
 export function longNumberNote(long: readonly LongNumber[], shifts: readonly number[], leftOut: readonly string[]): string | null {
+  if (!long.length && !leftOut.length) return null;
   const values = new Set(shifts.map(Math.abs));
-  const read = [...new Map(long.filter((n) => values.has(Number(n.short.replace(',', '.')))).map((n) => [n.typed, n.short]))];
-  const out: string[] = [];
+  const read = [...new Map(long.filter((n) => values.has(Math.abs(Number(n.short.replace('−', '-'))))).map((n) => [n.typed, n.short]))];
+  const out: string[] = [], gone = [...new Set(leftOut)].filter(Boolean).map((n) => shown(n.replace(/^-/, '−')));
   if (read.length) out.push(`${listed(read.map(([typed, short]) => `${shown(typed)} was read as ${short}`))}: typed with more digits than a shift has.`);
-  if (leftOut.length) out.push(`${listed([...new Set(leftOut)].map(shown))} ${new Set(leftOut).size > 1 ? 'were' : 'was'} left out: too many digits for a shift.`);
+  if (gone.length) out.push(`${listed(gone)} ${gone.length > 1 ? 'were' : 'was'} left out: too many digits for a shift.`);
   return out.length ? out.join(' ') : null;
 }
