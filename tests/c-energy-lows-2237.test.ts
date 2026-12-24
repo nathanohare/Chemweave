@@ -1,9 +1,11 @@
 // Coordinators #2237: what is done by hand to a species' structure on an energy diagram stays when the diagram is drawn
-// again: a structure deleted, a Group or Ungroup, and orbitals on one atom. The structures are built here from plain
+// again: a structure deleted, a label drawn out, and orbitals on one atom. The structures are built here from plain
 // carbon chains; there are no chemistry values.
 import { describe, expect, it } from 'vitest';
-import { Doc, type Contents, type Shape } from '../src/model';
+import { createRequire } from 'node:module';
+import { Doc, type Contents } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
+import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
 import { putOrbital, type OrbitalSpec } from '../src/chem/orbitals';
 import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
 
@@ -20,6 +22,9 @@ function chain(n: number, orbitals: OrbitalSpec['kind'][] = []): Contents {
   });
   return structuredClone(doc.contents());
 }
+/** The structure with a text under it, in a group. */
+const withNote = (c: Contents): Contents => ({ ...c, captions: [{ id: 900, x: 0, y: 30, runs: [{ text: 'note' }], grp: 1 } as Contents['captions'][number]] });
+const notes = (doc: Doc) => [...doc.captions.values()].filter((t) => t.runs.some((r) => r.text === 'note'));
 function diagram(...structures: Contents[]) {
   let doc = new Doc();
   const d: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', axis: false, w: 1000, h: 180,
@@ -30,10 +35,11 @@ function diagram(...structures: Contents[]) {
     data: () => doc.shapes.get(id)!.energy!,
     edit: (f: (doc: Doc) => void) => ed(doc, () => f(doc)),
     reopen: () => { const c = JSON.parse(JSON.stringify(doc.contents())) as Contents; doc = new Doc(); doc.restoreContents(c); },
-    /** Drawn again with the first energy changed. */
-    redraw: (g: number) => ed(doc, () => {
+    /** Drawn again with the first energy changed, and its structure with `drawn`. */
+    redraw: (g: number, drawn?: Contents) => ed(doc, () => {
       const s = doc.shapes.get(id)!, e = structuredClone(s.energy!), mg = e.margins!;
       e.paths[0].points[0].g = g;
+      if (drawn) e.paths[0].points[0].drawn = drawn;
       putEnergy(doc, plainMeasure(doc), e, { x: s.x1 + mg.l, y: s.y1 + mg.t }, id);
     }),
     lobes: () => [...doc.shapes.values()].filter((s) => s.orb),
@@ -61,20 +67,54 @@ describe('a species whose whole structure is deleted from an energy diagram', ()
     p.redraw(3);
     expect(p.doc.atoms.size).toBe(10);
   });
+  it('leaves its compound number on the drawing, once', () => {
+    const p = diagram(withNote(chain(4)), chain(6));
+    p.edit((doc) => { for (const a of [...doc.atoms.values()].filter((x) => x.x < 500)) doc.removeAtom(a.id); });
+    for (const g of [3, 4]) {
+      p.redraw(g);
+      expect([p.doc.atoms.size, notes(p.doc).length]).toEqual([6, 1]);
+    }
+  });
+  it('is drawn where the settings give it another, the same atoms with an orbital added', () => {
+    const p = diagram(chain(4), chain(6));
+    p.edit((doc) => { for (const a of [...doc.atoms.values()].filter((x) => x.x < 500)) doc.removeAtom(a.id); });
+    p.redraw(3, chain(4, ['p']));
+    expect([p.doc.atoms.size, p.lobes().length]).toEqual([10, 2]);
+  });
+  it('shows the geometry of its file where those are drawn', () => {
+    const p = diagram(chain(4), chain(6));
+    p.edit((doc) => {
+      const s = [...doc.shapes.values()].find((x) => x.energy)!, e = structuredClone(s.energy!);
+      e.structures = true;
+      e.paths[0].points[0].geom = [{ el: 'O', x: 0, y: 0, z: 0 }, { el: 'H', x: 1, y: 0, z: 0 }];
+      doc.updateShape(s.id, { energy: e });
+      for (const a of [...doc.atoms.values()].filter((x) => x.x < 500)) doc.removeAtom(a.id);
+    });
+    p.redraw(3);
+    expect(p.data().paths[0].points.map((q) => q.drawn?.atoms.length)).toEqual([undefined, 6]);
+  });
 });
 
-describe('orbitals on a species of an energy diagram', () => {
-  const groups = (shapes: Shape[]) => new Set(shapes.map((s) => s.grp)).size;
-  it('keep a Group or Ungroup done by hand, with nothing else changed', () => {
-    const p = diagram(chain(4, ['p', 'p']), chain(6));
-    expect([p.lobes().length, groups(p.lobes())]).toEqual([4, 2]);
-    p.edit((doc) => { const g = p.lobes()[0].grp; for (const s of p.lobes()) doc.updateShape(s.id, { grp: g }); });
-    p.redraw(3);
-    expect(groups(p.lobes())).toBe(1);
-    p.edit((doc) => { for (const s of p.lobes()) doc.updateShape(s.id, { grp: undefined }); });
-    p.redraw(4);
-    expect(p.lobes().map((s) => s.grp)).toEqual([undefined, undefined, undefined, undefined]);
+describe('a species of an energy diagram drawn as one label', () => {
+  it('is the expanded structure after Expand Label, once', async () => {
+    const c = chain(1);
+    Object.assign(c.atoms[0], { label: 'CH3CH2OH' });
+    const p = diagram(c, chain(6));
+    const a = [...p.doc.atoms.values()].find((x) => x.label === 'CH3CH2OH')!;
+    const RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
+    const mb = RDKit.get_mol(expandSmiles(p.doc, a.id, oneBondSmiles(p.doc, a)!)).get_molblock();
+    p.edit((doc) => expandWithMolblock(doc, a.id, mb));
+    const size = p.doc.atoms.size;
+    expect(size).toBe(9);
+    for (const g of [3, 4]) {
+      p.redraw(g);
+      expect(p.doc.atoms.size).toBe(size);
+      expect(p.data().paths[0].points[0].drawn?.atoms.length).toBe(size - 6);
+    }
   });
+});
+
+describe('an s and a dz² orbital on one atom of a species of an energy diagram', () => {
   it('stay whole where an s and a dz² are on one atom and the s was sent behind or brought in front', () => {
     const p = diagram(chain(4, ['dz2', 's']), chain(6));
     const parts = () => p.lobes().map((s) => `${s.orb!.kind}${s.orb!.id === p.lobes().find((o) => o.orb!.kind === s.orb!.kind)!.orb!.id}`).sort();
@@ -86,18 +126,19 @@ describe('orbitals on a species of an energy diagram', () => {
     expect(p.lobes().filter((o) => o.fillColor === '#ff0000').map((o) => o.orb!.kind)).toEqual(['s']);
     expect(p.lobes().filter((o) => o.orb!.id === p.lobes().find((x) => x.orb!.kind === 's')!.orb!.id)).toHaveLength(1);
   });
-  it('put on by hand do not join a text of the structure that is in a group', () => {
-    const c = chain(4);
-    c.captions.push({ id: 900, x: 0, y: 30, runs: [{ text: 'note' }], grp: 1 } as Contents['captions'][number]);
-    const p = diagram(c, chain(6));
+});
+
+describe('an orbital put by hand on a species of an energy diagram', () => {
+  it('does not join a text of the structure that is in a group', () => {
+    const p = diagram(withNote(chain(4)), chain(6));
     p.edit((doc) => {
       const a = [...doc.atoms.values()].sort((x, y) => x.x - y.x)[0];
       putOrbital(doc, orbital('p'), a, a.id, 77);
     });
     p.redraw(3);
-    const note = [...p.doc.captions.values()].find((t) => t.runs.some((r) => r.text === 'note'));
+    const [note] = notes(p.doc);
     expect(note).toBeDefined();
     expect(p.lobes().length).toBe(2);
-    expect(p.lobes().some((s) => s.grp === undefined || s.grp === note!.grp)).toBe(false);
+    expect(p.lobes().some((s) => s.grp === undefined || s.grp === note.grp)).toBe(false);
   });
 });

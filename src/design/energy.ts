@@ -1625,11 +1625,19 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // on by hand added, one moved kept where it was moved, one deleted gone), so the redraw keeps them.
     const fresh = new Map<EnergyPoint, Contents>();
     // (a species whose structure the last drawing made, with every atom of it deleted by hand and none found: it goes from
-    // the settings too, not to come back with the next change. One read from a file is drawn from there again)
+    // the settings too, not to come back with the next change. Where File Geometries are drawn, the file's own shows, as after Remove in the window)
     const deleted: Contents = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] };
     if (old.energy && f.speciesAtoms?.length === drew.length) drew.forEach(({ q }, i) => {
       const made = f.speciesAtoms![i];
-      if (Array.isArray(made) && made.length === q.drawn!.atoms.length && !made.some((x) => doc.atoms.has(x)) && !matched.some((x) => x.q === q) && !(before.structures && q.geom?.length)) fresh.set(q, deleted);
+      if (Array.isArray(made) && made.length === q.drawn!.atoms.length && !made.some((x) => doc.atoms.has(x)) && !matched.some((x) => x.q === q)) {
+        fresh.set(q, deleted);
+        // (a text of the structure left where it was, its compound number, stays as a text of the drawing)
+        const sp = q.drawn!.captions.length ? spotOf(q) : undefined;
+        if (sp) for (const t of q.drawn!.captions) {
+          const live = texts.find((x) => Math.abs(x.x - t.x - sp.x) < 0.05 && Math.abs(x.y - t.y - sp.y) < 0.05);
+          if (live) { const { id: _i, ...rest } = live; doc.addCaption(rest); }
+        }
+      }
     });
     // (any sign stuck to its atoms: one put on by hand may not be one of the frame's)
     const pinned = [...doc.shapes.values()].filter((sh) => sh.pin && !energyDrawn(sh));
@@ -1793,8 +1801,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         const moved = !mine || !near(mine.x1, now.x1) || !near(mine.y1, now.y1) || !near(mine.x2, now.x2) || !near(mine.y2, now.y2)
           || JSON.stringify(mine.pin!.at) !== JSON.stringify(now.pin!.at) || mine.pin!.ref.join() !== now.pin!.ref.join();
         // (a look changed by hand, such as a color, counts as a change too, so the redraw keeps it)
-        // (or a Group or Ungroup, or its orbital or bracket pair another)
-        const restyled = !!mine && (lookOf(mine) !== lookOf(now) || mine.grp !== now.grp || mine.orb?.id !== now.orb?.id || mine.bracketPair !== now.bracketPair);
+        const restyled = !!mine && lookOf(mine) !== lookOf(now);
         if (restyled) changed = true;
         if (!mine) absorbed.push(sh.id);
         if (moved) changed = true;
@@ -1862,7 +1869,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       const freshFor = (pi: number, k: number, q: EnergyPoint): { was: Contents; up: Contents } | undefined => {
         if (isOld.has(q)) return freshOf(q);
         const same = olds.filter((o) => o.q.drawn === q.drawn);
-        const one = same.length === 1 ? same[0] : same.find((o) => o.pi === pi && o.q.label === q.label) ?? same.find((o) => o.pi === pi && o.k === k);
+        const one = same.length === 1 ? same[0] : same.find((o) => o.pi === pi && o.k === k && o.q.label === q.label) ?? same.find((o) => o.pi === pi && o.q.label === q.label) ?? same.find((o) => o.pi === pi && o.k === k);
         if (same.length) return one ? freshOf(one.q) : undefined;
         const sig = speciesSig(q.drawn!);
         const o = olds.find((x) => x.pi === pi && x.k === k && x.q.label === q.label && x.q.drawn?.atoms.length && speciesSig(x.q.drawn) === sig);
@@ -1880,7 +1887,12 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       };
       d = { ...d, paths: d.paths.map((p, pi) => ({ ...p, points: p.points.map((q, k) => {
         const up = q.drawn?.atoms.length ? freshFor(pi, k, q) : undefined;
-        if (up?.up === deleted) { const { drawn: _d, ...bare } = q; return bare; }
+        if (up?.up === deleted) {
+          // (one given anew in the window, the same atoms with an orbital added, say, is drawn)
+          if (q.drawn !== up.was && JSON.stringify(q.drawn) !== JSON.stringify(up.was)) return q;
+          const { drawn: _d, ...bare } = q;
+          return bare;
+        }
         return up ? { ...q, drawn: q.drawn === up.was ? up.up : { ...up.up, captions: textsOf(q.drawn!, up.was, up.up) } } : q;
       }) })) };
     }
