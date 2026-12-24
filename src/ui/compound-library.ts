@@ -70,8 +70,8 @@ export interface CompoundLibraryHost {
   numbered(): Promise<StructureIn[] | string>;
   /** A structure from a name or SMILES (with the name as its name, when it was one). `notes`: what the drawing left out (CXSMILES extras) or the name reader said, told with the Added message. */
   fromText(text: string): Promise<(StructureIn & { notes?: string[] }) | { error: string }>;
-  /** Structures from molfiles (an SD file's records); null for one that can't be read. What to say about the rest goes into `notes` when given (else it is flashed). */
-  fromMolfiles(molfiles: string[], notes?: string[]): Promise<(StructureIn | null)[]>;
+  /** Structures from molfiles (an SD file's records); null for one that can't be read. What to say about the rest goes into `notes` when given (else it is flashed), and into `said` what the chemistry engine said when it stopped, and on how many. */
+  fromMolfiles(molfiles: string[], notes?: string[], said?: { stopped: string; missed?: number }): Promise<(StructureIn | null)[]>;
   /** Put a compound into the file showing (with its number under it on a drawing or slide). Returns a message, or '' when done. */
   insert(c: LibCompound): string;
   /** What Insert puts it in ("the drawing", "the cell B4"), or null when it can't (nothing that takes a structure is showing). */
@@ -591,8 +591,8 @@ export class CompoundLibraryWindow {
     const { records: recs, truncated } = readSdRecords(f.text);
     if (!recs.length) { this.host.flash(`No structures were found in ${f.name}.${truncated ? ` ${truncatedNote(truncated)}` : ''}`, truncated ? 9000 : undefined); return; }
     this.host.flash(`Reading ${recs.length} structure${recs.length === 1 ? '' : 's'}…`, 20000);
-    const flatNotes: string[] = [];
-    const made = await this.host.fromMolfiles(recs.map((r) => r.molblock), flatNotes);
+    const flatNotes: string[] = [], said: { stopped: string; missed?: number } = { stopped: '' };
+    const made = await this.host.fromMolfiles(recs.map((r) => r.molblock), flatNotes, said);
     // (the first of these items that holds something: a blank one, <Name> with nothing under it, doesn't hide an <IUPAC Name> after it)
     const item = (r: (typeof recs)[number], ...keys: string[]) => r.data.find(([k, v]) => keys.includes(k.toLowerCase()) && v.trim())?.[1].trim() ?? '';
     const list: StructureIn[] = [];
@@ -608,9 +608,11 @@ export class CompoundLibraryWindow {
       if (before) before.push(here); else given.set(s.smiles, [here]);
     });
     const extra = new Map([...given].map(([smiles, all]) => [smiles, mergeAllDetails(all)]));
-    const bad = made.filter((m) => !m).length;
+    // (one the engine stopped on may be a sound structure: said so, not counted among those that can't be read)
+    const missed = said.missed ?? 0, bad = made.filter((m) => !m).length - missed;
     const notes = [
-      ...(bad ? [`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`] : []),
+      ...(missed ? [`${missed} record${missed === 1 ? '' : 's'} of ${f.name} ${missed === 1 ? 'was' : 'were'} skipped: ${said.stopped}`] : []),
+      ...(bad > 0 ? [`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`] : []),
       ...flatNotes,
       ...(truncated ? [truncatedNote(truncated)] : []),
     ];

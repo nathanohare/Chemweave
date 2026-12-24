@@ -2491,7 +2491,7 @@ const SHEET_MISSING = 'Some sheets are missing from this file; they were left em
 /** And when the file doesn't say which of its parts one is. */
 const SHEET_LOST = 'This file doesn\'t say which of its parts some sheets are in; they were left empty here, and saving over the file leaves out what they held.';
 /** What is said when something a sheet names isn't in the file. */
-const PART_DAMAGED = 'Some drawings, charts, tables or notes of this file were damaged and were left out; the cells were read.';
+const PART_DAMAGED = 'Some drawings, charts, tables or notes of this file were damaged and were left out; the cells were read. Saving over the file leaves out what they held.';
 const PART_MISSING = 'Some drawings, tables or notes are missing from this file and were left out; the cells were read.';
 /** What is said when a part beside the cells is nested too deeply. */
 const PART_DEEP = 'A part of this file (such as its styles or theme) is nested too deeply to be read and was left out; the cells were read.';
@@ -2580,12 +2580,13 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   const badParts = new Set<string>();
   const besideXml = (path: string): Document | null => {
     if (badParts.has(path)) return null;
-    try { return pkg.xml(path); } catch (e) {
-      badParts.add(path);
+    const bad = (e: unknown) => {
       const note = e instanceof PartTooDeep ? PART_DEEP : PART_DAMAGED;
       if (!warnings.includes(note)) warnings.push(note);
-      return null;
-    }
+    };
+    // (damaged relationships cost what the part is linked to, its pictures and charts or a table's query, not the part: they are dropped, and read as none)
+    try { pkg.rels(path); } catch (e) { bad(e); const at = path.lastIndexOf('/') + 1; pkg.drop(`${path.slice(0, at)}_rels/${path.slice(at)}.rels`); }
+    try { return pkg.xml(path); } catch (e) { badParts.add(path); bad(e); return null; }
   };
   /** xmlAt for one of those parts. */
   const besideAt = (path: string | null | undefined, place: string | number): Document | null => (path && mayRead(path, place, again) ? besideXml(path) : null);
@@ -2687,7 +2688,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   const listEl = model?.listSheet ? allSheetEls.find((el) => el.getAttribute('name') === model.listSheet && /^(hidden|veryHidden)$/.test(el.getAttribute('state') ?? '')
     && (model.listSheetId === undefined || Number(el.getAttribute('sheetId')) === model.listSheetId)) : undefined;
   const listPath = listEl ? rels.get(rAttr(listEl, 'id') ?? '')?.target : undefined;
-  for (const row of kids(kid(listPath ? besideXml(listPath)?.documentElement ?? null : null, 'sheetData'), 'row')) {
+  for (const row of kids(kid(listPath ? pkg.xml(listPath)?.documentElement ?? null : null, 'sheetData'), 'row')) {
     for (const c of kids(row, 'c')) {
       const at = parseCellRef(c.getAttribute('r') ?? '');
       if (!at) continue;
@@ -3471,7 +3472,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (r.type !== RELS.table || r.external) continue;
         const td = besideAt(r.target, `${si} ${rid}`);
         if (!pkg.has(r.target)) say(PART_MISSING);
-        const queryPath = keepConnections ? queryTableOf(pkg, r.target) : null;
+        const queryPath = td && keepConnections ? queryTableOf(pkg, r.target) : null;
         const got = td ? readTable(td, tables.length + 1, queryPath && mayRead(queryPath, `${si} ${rid}`) ? queryText(queryPath) : null, dxfEls) : null;
         if (!got) continue;
         // (a query table's link holds while the header cells name its columns as its part does, as they do in Excel's files)
@@ -3559,9 +3560,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       for (const [rid, r] of pkg.rels(path!)) {
         if (r.type !== PIVOT_REL.table) continue;
         const td = besideAt(r.target, `${si} ${rid}`);
-        const cacheTarget = [...pkg.rels(r.target).values()].find((x) => x.type === PIVOT_REL.cache)?.target;
+        const cacheTarget = td ? [...pkg.rels(r.target).values()].find((x) => x.type === PIVOT_REL.cache)?.target : undefined;
         const cacheDoc = td && cacheTarget && mayRead(cacheTarget, `${si} ${rid}`, pivotsAgain, () => (pkg.bytes(cacheTarget)?.length ?? 0) / 500) ? pivotCacheOf(cacheTarget) : null;
-        const got = td ? readPivot(td, cacheDoc, s.name, cacheTarget ? pkg.rels(cacheTarget) : undefined) : null;
+        const got = td ? readPivot(td, cacheDoc, s.name, cacheDoc && cacheTarget ? pkg.rels(cacheTarget) : undefined) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const file = keepPivot(pkg, td!, cacheDoc!, cacheTarget!, got, pivotFormats, keptPivotCaches);
         const mine = ms?.pivots?.find((p) => p.name === got.name);

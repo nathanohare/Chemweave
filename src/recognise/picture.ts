@@ -226,10 +226,13 @@ export function whitePaper(p: Pixels): Pixels {
 /** The darkest paper a picture is read on: darker than this, black lines don't stand out from it. */
 const DARKEST_PAPER = 100;
 
+/** How far a pixel of a flat fill may be from its mean, as a scan or a JPEG has it. */
+const FILL_NOISE = 5;
+
 /**
  * The flat gray tones a picture is filled with (a gray page, a card behind a structure), by gray level: 1 for a tone that lies in solid
- * squares of `side` pixels over at least 2% of the picture. No stroke or letter has such squares, so a structure drawn in gray is no
- * tone. Light tones only: a dark panel holds light lines.
+ * squares of `side` pixels over at least 2% of the picture. `side` is more than any stroke is thick, so a structure drawn in gray is
+ * no tone. Light tones only: a dark panel holds light lines.
  */
 export function paperTones(gray: Uint8Array, w: number, h: number, side: number): Uint8Array {
   const tones = new Uint8Array(256);
@@ -239,10 +242,12 @@ export function paperTones(gray: Uint8Array, w: number, h: number, side: number)
   for (let y = 0; y + k <= h; y += k) {
     // bounded: k is at least 8
     for (let x = 0; x + k <= w; x += k) {
-      const g = gray[y * w + x];
+      let sum = 0;
+      for (let j = y; j < y + k; j++) for (let i = x; i < x + k; i++) sum += gray[j * w + i];
+      const g = Math.round(sum / (k * k));
       if (g < DARKEST_PAPER || g > 253) continue;
       let flat = true;
-      for (let j = y; flat && j < y + k; j++) for (let i = x; i < x + k; i++) if (Math.abs(gray[j * w + i] - g) > 1) { flat = false; break; }
+      for (let j = y; flat && j < y + k; j++) for (let i = x; i < x + k; i++) if (Math.abs(gray[j * w + i] - g) > FILL_NOISE) { flat = false; break; }
       if (flat) many[g] += k * k;
     }
   }
@@ -250,7 +255,7 @@ export function paperTones(gray: Uint8Array, w: number, h: number, side: number)
   const least = Math.max(k * k, 0.02 * w * h);
   for (let g = DARKEST_PAPER; g < 254; g++) {
     if (!many[g] || many[g - 1] + many[g] + many[g + 1] < least) continue;
-    for (let d = -PAPER_NEAR; d <= PAPER_NEAR; d++) tones[Math.min(255, g + d)] = 1;
+    for (let d = -FILL_NOISE - 1; d <= FILL_NOISE + 1; d++) tones[Math.min(255, g + d)] = 1;
   }
   return tones;
 }

@@ -67,7 +67,7 @@ import { openRoundTripWindow, type RoundTripResult } from './ui/round-trip-windo
 import { CommandLog, type LoggedCommand } from './ui/command-log';
 import { onFrameRedrawn } from './design/frame-redrawn';
 import { readCml } from './io/cml';
-import { ChemClient } from './chem/client';
+import { ChemClient, isEngineMessage } from './chem/client';
 import type { FragmentResult } from './worker/chem-worker';
 import { COMMON_ADDUCTS } from './chem/hrms';
 import { addLookups, lookupOf, type LookedUp } from './chem/lookup-smiles';
@@ -9549,14 +9549,14 @@ function withoutMasses(r: FragmentResult): FragmentResult {
   return hasWildcard(r) ? { ...r, formula: '', mw: 0, exact: 0 } : r;
 }
 
-/** What the chemistry engine said when it stopped on a structure asked about ('' while it answers): said instead of calling the structure unreadable. */
-interface EngineSaid { stopped: string }
+/** What the chemistry engine said when it stopped on a structure asked about ('' while it answers), said instead of calling the structure unreadable, and how many it gave no answer for. */
+interface EngineSaid { stopped: string; missed?: number }
 
 async function weighMolfiles(mbs: string[], said?: EngineSaid): Promise<(FragmentResult | null)[]> {
   if (!mbs.length) return [];
-  const stopped = (why: string) => { if (said) said.stopped ||= why; };
-  const res = await chem.analyze(mbs.map((molblock) => ({ molblock, map: [] }))).catch((e: unknown) => { stopped(e instanceof Error ? e.message : String(e)); return null; });
-  for (const x of res?.results ?? []) if (x?.engineFailed) stopped(x.error ?? '');
+  const stopped = (why: string, n: number) => { if (said && isEngineMessage(why)) { said.stopped ||= why; said.missed = (said.missed ?? 0) + n; } };
+  const res = await chem.analyze(mbs.map((molblock) => ({ molblock, map: [] }))).catch((e: unknown) => { stopped(e instanceof Error ? e.message : String(e), mbs.length); return null; });
+  for (const x of res?.results ?? []) if (x?.engineFailed) stopped(x.error ?? '', 1);
   return mbs.map((_, i) => { const r = res?.results[i]; return r && !r.error && r.smiles ? withoutMasses(r) : null; });
 }
 
@@ -9785,11 +9785,8 @@ const compoundHost = {
     const smiles = chem.ready ? await molfileOrSmiles(text, (x) => chem.smilesToMol(x)).catch(() => null) : null;
     return smiles ? { ...s, notes } : { ...s, name: text.trim(), notes };
   },
-  fromMolfiles: async (mbs, notes) => {
-    const said: EngineSaid = { stopped: '' };
+  fromMolfiles: async (mbs, notes, said = { stopped: '' }) => {
     const w = await weighMolfiles(mbs, said);
-    // (said beside the count of the records skipped: a skipped one may be a sound structure)
-    if (said.stopped) notes?.push(said.stopped);
     // (a record whose stereo is given only by 3-D coordinates is drawn from the engine's flat layout
     // of it, one at a time; the record itself is what is kept)
     // (only the records the engine could read: the others are skipped, so not laid out or counted)
@@ -10006,9 +10003,10 @@ const knowledgeBaseHost = {
       const smiles = got.map((g) => g.smiles).join('.');
       // a group: its attachment point joined to the structure it sits on (a benzene ring)
       const joined = joinAttachment(smiles, on);
-      const mb = joined ? await chem.smilesToMol(joined).catch(() => null) : null;
-      const canon = mb ? await chem.molToSmiles(mb).catch(() => null) : null;
-      return canon ? { smiles: canon } : 'The group couldn\'t be read (check its valences).';
+      const failed = (e: unknown) => { if (e instanceof Error && isEngineMessage(e.message)) said.stopped ||= e.message; return null; };
+      const mb = joined ? await chem.smilesToMol(joined).catch(failed) : null;
+      const canon = mb ? await chem.molToSmiles(mb).catch(failed) : null;
+      return canon ? { smiles: canon } : said.stopped || 'The group couldn\'t be read (check its valences).';
     },
     group: () => {
       const d = structureDoc({ atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, sheetStyle());

@@ -27,7 +27,7 @@ const MARK = 0.04;
  */
 export function pageInkOf(p: Pixels, gap: number): Uint8Array {
   const n = p.width * p.height, d = p.data, ink = new Uint8Array(n);
-  const gray = grayLevels(p), tones = paperTones(gray, p.width, p.height, gap);
+  const gray = grayLevels(p), tones = paperTones(gray, p.width, p.height, 3 * gap);
   for (let i = 0; i < n; i++) if (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2] < 600 && !tones[gray[i]]) ink[i] = 1;
   return ink;
 }
@@ -46,7 +46,7 @@ export function schemeParts(p: Pixels, gap: number): Box[] | null {
   const ink = new Uint8Array(n);
   let total = 0;
   // (a gray card or panel behind a structure is paper: as ink it would join all that is drawn on it into one solid mark)
-  const gray = grayLevels(p), tones = paperTones(gray, p.width, p.height, gap);
+  const gray = grayLevels(p), tones = paperTones(gray, p.width, p.height, 3 * gap);
   let card = false;
   for (let i = 0; i < n; i++) if (dark(p, i) > INK) { if (tones[gray[i]]) card = true; else { ink[i] = 1; total++; } }
   if (!total) return null;
@@ -111,7 +111,7 @@ export function leftover(p: Pixels, read: StructureInk[], whole: Box[] = []): Pi
   const seen = new Int32Array(n).fill(-1);
   let marks: Mark[] = [];
   // (a gray card darker than the palest ink is a panel too, told by its solid squares: no bond is as thick as those)
-  const gray = grayLevels(p), tones = paperTones(gray, W, H, Math.max(12, 0.3 * Math.max(0, ...read.map((r) => r.bondPx))));
+  const gray = grayLevels(p), tones = paperTones(gray, W, H, Math.max(12, read.reduce((most, r) => Math.max(most, r.bondPx), 0)));
   const inked = (k: number) => dark(p, k) > INK && !tones[gray[k]];
   /** The pixels joined to `s` that are marks by `is` and not yet in one. */
   const markAt = (s: number, is: (k: number) => boolean, free: number, id: number): Mark => {
