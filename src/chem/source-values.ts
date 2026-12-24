@@ -405,6 +405,9 @@ export function anotherSubstance(after: string, name = ''): boolean {
 
 /** What makes a percentage in the brackets of a density's label a solution's: "(10% solution, 20 °C)", "(30% aq.)", "(10% w/v)", "(50% in ethanol)"; "(100% solution)" and "(99% purity)" are the compound itself. */
 const SOLUTION_WORDS = /\b(?:solutions?|solns?|aq|aqueous|w\/v|wt\/vol|v\/v)\b|% ?(?:w\/w |by (?:weight|volume) )?in [a-z]/i;
+/** The same said without a percentage: "(1 M solution)", "(1M aq. NaOH)", "(1.5 M)", "(1 mol/L)", "(saturated solution)", "(saturated aqueous)". */
+const OF_STRENGTH = /\d ?[MN](?![\w/])/;
+const STRENGTH_WORDS = /\d ?(?:mol ?\/ ?l|molar|normal|molal)(?![\w/])|\bsaturated\b[^()[\]]{0,30}\b(?:solutions?|solns?|aq|aqueous)\b/i;
 /** Whether the text before a value, or a whole text, names a solution as what it is of. */
 export const solutionNamed = (before: string): boolean => OF_SOLUTION.test(before);
 /** The same for a density, whose label may name the solution in brackets. */
@@ -412,12 +415,19 @@ export function solutionDensity(before: string): boolean {
   if (solutionNamed(before)) return true;
   const label = before.slice(-160);
   for (const m of label.matchAll(/\([^()]{0,100}\)|\[[^[\]]{0,100}\]/g)) {
-    if (!SOLUTION_WORDS.test(m[0]) || ![...m[0].matchAll(/(\d+(?:\.\d+)?) ?%/g)].some((p) => Number(p[1]) < 100)) continue;
+    if (!OF_STRENGTH.test(m[0]) && !STRENGTH_WORDS.test(m[0]) && (!SOLUTION_WORDS.test(m[0]) || ![...m[0].matchAll(/(\d+(?:\.\d+)?) ?(?:wt\.? ?)?(?:%|per ?cent\b)/gi)].some((p) => Number(p[1]) < 100))) continue;
     // (only the value's own label: another number after the bracket is another value, "(10% solution) 1.07, pure 0.98")
     const rest = label.slice(m.index + m[0].length);
     if (!rest.includes(';') && !hasNumber(rest.replace(/\b\d{1,2}(?:\.\d)? ?\/ ?\d{1,2}(?:\.\d)?(?![\d.])/g, ''))) return true;
   }
   return false;
+}
+/** Whether the parts after a density's, between semicolons, are the word gas or vapor and at most the source, which says what the density is of: "1.25; gas; (NTP, 1992)"; not "0.637; vapor; about 3.4", the vapor's own. */
+export const gasAlone = (part: string | undefined, next: string | undefined): boolean => /^\s*(?:gas|vapou?r)\s*$/i.test(part ?? '') && /^\s*(?:\(|$)/.test(next ?? '');
+/** Whether a part of a density's text gives a gas's in kg/m³, g/dm³ or their powers: "1.25 kg/m³", "1.25 g/dm³", "1.25 g L-1", under 50; not "1050 g/dm³" or a solubility. The number after it is then against air. */
+export function gasInUnit(part: string): boolean {
+  const m = /^[^\d]{0,40}(\d+(?:\.\d+)?)\s?(?:kg ?(?:\/ ?(?:cu\.? ?m|m\^?[3³])|[·.]? ?m ?\^?[-−⁻][3³])|g ?(?:\/ ?dm\^?[3³]|[·.]? ?(?:dm ?\^?[-−⁻][3³]|l ?\^?[-−⁻][1¹])))/i.exec(part.slice(0, 200));
+  return !!m && Number(m[1]) < 50 && !/solub|dissol|miscib|water/i.test(part);
 }
 /** An amount a number is given for, straight after it: the "/100 mL" of "1.02/100 mL", "per 100 g", "in 100 c.c.": no density. */
 export const PER_AMOUNT = /^ ?(?:\/|per\b|in\b) ?\d+ ?(?:[mcd]?l|cc|c\. ?c|cu|cubic|[cd]?m[3³]?|[km]?g|gms?|grams?|lbs?)(?![a-z])/i;
@@ -459,7 +469,17 @@ const IGNITION = /(?:\b|auto|self)[- ]?ignit(?:es|ion)\b|\bexplodes\b/i;
  * (20 to 89%: a grade of 95% is the compound, and a few percent is of something else), or "Combustible solution)". Not a
  * purity, or a share of water, moisture or what is lost.
  */
-const SHARE = /[(/] ?(?!anhydrous|purity|loss|lel\b|uel\b|relative|humidity|moisture|water|less than|at least)(?:[a-z][a-z ]{0,40} )?[2-8]\d ?%(?: (?!purity|pure|loss|relative|humidity|moisture|max|water ?[)/])[a-z][a-z ]{0,40})?[)/]|\bcombustible solution\)/i;
+const SHARE = /[(/] ?(?!anhydrous|purity|loss|lel\b|uel\b|relative|humidity|moisture|water|less than|at least)(?:[a-z][a-z ]{0,40} )?[2-8]\d ?%(?: (?!purity|pure|anhydrous ?[)/]|loss|relative|humidity|moisture|max|water ?[)/])[a-z][a-z ]{0,40})?[)/]|\bcombustible solution\)/i;
+/** A reading said to be a mixture's: "for a 80% 2,4:20% 2,6 TDI mixture", "for the 80/20 mixture". */
+const MIXTURE = /\bfor (?:an?|the) [2-8]\d ?(?:%|[:/] ?\d\d) (?:[^;()°.]|\.\d){0,40}\bmixture\b/i;
+/** A part of a flash point's text without the reading that is a mixture's (MIXTURE): what comes before it, or nothing. */
+function withoutMixture(part: string): string {
+  const at = MIXTURE.exec(part)?.index;
+  if (at === undefined) return part;
+  // (from the last comma, period or "and" with a reading after it: "127 °C (closed cup), 132 °C (open cup) for the 80:20 mixture")
+  for (const m of [...part.slice(0, at).matchAll(/[,.] | and /g)].reverse()) if (/\d ?° ?[CF]\b/.test(part.slice(m.index, at))) return part.slice(0, m.index);
+  return '';
+}
 /** One reading in two units, the second in brackets or after a slash: "174 °F/ 345 °C", "106-109 °F /(41.11-42.78 °C)/". */
 const TWO_UNITS = /(?:^|[^\d.,])([-−]?\d{1,5}(?:\.\d{1,4})?) ?(?:°|deg\.?)? ?([CF]) ?(?:[(/=] ?[(/]?|,) ?(?:(?:[<>~]|below|above|over|about) ?)?([-−]?\d{1,5}(?:\.\d{1,4})?)(?: ?(?:to|[-–−]) ?([-−]?\d{1,5}(?:\.\d{1,4})?))? ?(?:°|deg\.?)? ?([CF])\b/gi;
 /** Whether a part gives one reading as two that are over 5 °C apart, so one of them is a misprint and nothing says which. */
@@ -473,7 +493,7 @@ function unitsDisagree(part: string): boolean {
 /**
  * A flash point's text without the parts that are not the compound's own: a solution's (withoutSolutions), a
  * commercial product's ("66 °C (OPEN CUP); COMMERCIAL GRADE IS 8 °C", "82 °F (CLOSED CUP) /DURSBAN 4E/"), an ignition temperature, its impurities', and a
- * mixture's (SHARE), and a reading whose °F and °C disagree. A product's name goes with the flash point after its comma ("Commercial
+ * mixture's (SHARE, MIXTURE), and a reading whose °F and °C disagree. A product's name goes with the flash point after its comma ("Commercial
  * grade, flash point 8 °C"), while "may contain impurities" after a comma is only a remark. A °F written after the bracketed °C is put with its number ("76 (24 °C) °F"). A zero written for the O of an open cup is no temperature ("252 °F 0C"),
  * where the reading before it isn't 0 °C itself ("32 °F 0C").
  */
@@ -484,9 +504,11 @@ export const ownFlash = (text: string): string => withoutSolutions(oneSpace(text
     return Math.abs(toCelsius(whole, u)) <= 1 ? all : `${all.slice(0, -2)}OC`;
   }))
   .replace(/(\b(?:commercial|technical) (?:grades?|products?|materials?|formulations?)), ?(?=flash ?point\b)/gi, '$1 ')
-  .replace(/[,.] ?may contain [a-z ]{0,40}\bimpurities\b/gi, '')
+  // (with the impurities' own flash point, when it says one: its reading too where a comma or "e.g." comes between)
+  .replace(/[,.] ?may contain [a-z ]{0,40}\bimpurities\b(?: (?:(?:with|having) (?:an? )?(?:lower )?flash ?points?\b|whose flash ?points? (?:is|are)\b)(?:(?:e\.g\.|i\.e\.|(?!flash ?point|\bpure\b)(?:[^;.]|\.(?! ?[a-z]))){0,80}?\d ?° ?[CF]\b(?:[^;,.]|\.\d){0,40}|(?:[^;,.]|\.\d){0,80})(?=[;,.]|$))?/gi, '')
   .replace(/( ?° ?[CF]\)?) and (?=flash ?point\b)/gi, '$1; ')
   .split(/;|[,.] ?(?=(?:(?:pure|commercial|technical|flash ?point)\b|(?:auto|self)?[- ]?ignit(?:es|ion)\b))/i)
+  .map(withoutMixture)
   .filter((part) => ![COMMERCIAL, IGNITION].some((re) => re.test(part.split(/\d/)[0])) && !PRODUCT.test(part) && !SHARE.test(part) && !/\bimpurities\b/i.test(part) && !unitsDisagree(part)).join(';');
 
 /** A salt of a metal that forms ions only: solid at room temperature, with no vapor and no boiling point near water's. */

@@ -49,7 +49,7 @@ import { oleIds, olePrint, picturePrint, svgWithDrawing, type KeptOle, type Kept
 import { facesToEmbed, toEot, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { srcTurn, uprightPicture } from '../render/upright';
-import { picturePart, PICTURE_EXT } from './picture-parts';
+import { asPictureFile, picturePart, PICTURE_EXT } from './picture-parts';
 import { fillShade, patternClear, patternInk, radialSpan, shadowLook, lineClear } from '../render/fills';
 import { FADE, SHADE, tint } from '../colours';
 import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type LinesOf, type MediaTiming } from '../deck/animation';
@@ -1041,6 +1041,7 @@ class Writer {
     // (placed by the one table, picture-parts.ts: a kind PowerPoint's usual list lacks (#701) keeps its
     // own extension, typed by an override of its own, so it can't retype the file's other parts)
     const place = picturePart(mime, ext, bytes) ?? { ext: 'img', type: 'application/octet-stream', byDefault: false };
+    bytes = asPictureFile(place.type, bytes);
     // (the same bytes typed differently are two parts, each with its own type)
     const key = `${place.ext}|${place.type}`;
     let path = this.mediaFiles.find(bytes, key);

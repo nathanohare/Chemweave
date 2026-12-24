@@ -744,8 +744,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         // keeps its signs, and a charge drawn beside them would be there twice
         const bare = withoutCharge(txt, atom.charge);
         if (atom.charge && bare === txt) atom.hideCharge = true;
-        // (O₂⁻ with its count lowered as a character of its own: O2 with its charge beside it, which is drawn the same and read as the ion)
-        txt = bare !== txt && /^[A-Z][a-z]?[₀-₉]{1,2}$/.test(bare) ? bare.normalize('NFKC') : bare;
+        // (O₂⁻, NH₄⁺ or H₃O⁺ with its count lowered as a character of its own: O2, NH4 or H3O with its charge beside it, which is drawn the same and read as the ion)
+        txt = bare !== txt && /^(?:[A-Z][a-z]?H?[₀-₉]{1,2}|H[₀-₉]{1,2}[A-Z][a-z]?)$/.test(bare) ? bare.normalize('NFKC') : bare;
         // a group's node gives no element: its mass number is that of the atom the label joins by
         if (atom.isotope && !n.hasAttribute('Element') && type && type !== 'Element') atom.z = fileLabelZ({ label: txt, group: atom.group, isotope: atom.isotope });
         // the label's inner fragment as ChemDraw has it (written back while the label is unchanged)

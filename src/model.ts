@@ -373,8 +373,11 @@ export interface ElectronCountSettings {
 /** A metal atom: a metal element, or a label written for one (Pd, PdCl2, LnPd, [M]). */
 export function isMetalAtom(a: Atom | undefined): boolean {
   if (!a || a.multi || a.attach) return false;
-  // (abbreviations that start like a metal are groups: MOM, Allyl, Ind)
-  return a.label ? !NICKNAMES[a.label] && metalLabel(a.label) : isMetal(a.z);
+  if (!a.label) return isMetal(a.z);
+  // (a contracted group or an abbreviation is a metal when the atom it is bonded by is one, whatever its name: an AlCl3
+  // contracted on an ether; those that only start like a metal are groups: MOM, Allyl, Ind)
+  if (a.group || NICKNAMES[a.label]) { const head = atomLabelGraph(a, 1)?.atoms[0]; if (head && !head.dummy && isMetal(head.z)) return true; }
+  return !NICKNAMES[a.label] && metalLabel(a.label);
 }
 
 /**
@@ -399,7 +402,10 @@ function ringCarbonLabel(g: MiniGraph | null, drawn: number): boolean {
 export function ringCarbonCharge(a: Atom): number {
   if (a.z !== 6) return 0;
   if (!a.label) return a.charge;
-  const g = a.group ? null : atomLabelGraph(a, 3), head = g?.atoms[0];
+  let g = a.group ? null : atomLabelGraph(a, 3);
+  // (a − typed after a full group, CCH3−, is the ring's only where the carbon has room for it: read as on two single bonds)
+  if (g && !g.atoms[0]?.charge && labelCharge(a.label) < 0) g = atomLabelGraph(a, 2) ?? g;
+  const head = g?.atoms[0];
   if (!g || !head || head.dummy || head.z !== 6) return 0;
   if (g.bonds.reduce((n, b) => n + (b.a === 0 || b.b === 0 ? b.order : 0), head.hCount ?? 0) > 1) return 0;
   if (!a.charge || labelCharge(a.label)) return head.charge;
