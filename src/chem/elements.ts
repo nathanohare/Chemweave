@@ -261,6 +261,9 @@ const FIRST_LIGAND = /\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-
 /** A metal's label with such ligands first, one to four of them, at least one in brackets. */
 const LIGANDS_FIRST = /^((?:\((?:PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|salen|salophen|TPP|OEP|Pc|TADDOL|VANOL|BINOL|cat|ox|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|On-?Bu)\)3|\((?:MeO|EtO|PhO|i-?PrO|n-?BuO)\)3P|CO|OC)\)\d*|(?:F|Cl|Br|I)(?![a-z])\d?){1,4})([A-Z][a-z]?)(.*)$/;
 
+/** A label with a ring ligand ([1]) or a chelate or ring in brackets ([2]), its count ([3]), a transition metal ([4]) and the metal's other ligands ([5]). */
+const RING_FIRST = /^(?:(Cp[*']?|C5H5|C5Me5|Ind|Tp\*?)|\((Cp[*']?|C5H5|C5Me5|Ind|Tp\*?|cod|COD|nbd|NBD|bpy|bipy|dtbbpy|phen|tpy|terpy|en|dppm|dppe|dppp|dppb|dppf|dcpe|dmpe|BINAP|Xantphos|TMEDA|tmeda|acac|NO)\))(\d?)([A-Z][a-z]?)(?=[A-Z([])(.{1,80})$/;
+
 /** Equivalent spellings of coordination formulas for the chemistry reader. Keep the drawn text. */
 export function metalFormula(label: string): string {
   const t = label.replace(/^RHCL(?=\(COD\))/, 'RhCl');
@@ -268,6 +271,9 @@ export function metalFormula(label: string): string {
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);
   if (own) return `[${metalFormula(own[1])}]${own[2]}`;
+  // (a half-sandwich or chelate complex, its ring or chelate first: CpMn(CO)3, Cp*Ir(CO)2, (cod)PdCl2)
+  const ring = RING_FIRST.exec(t), column1 = ring && !GROUP_LIKE.has(ring[4]) ? groupNumber(elementNumber(ring[4]) ?? 0) ?? 0 : 0;
+  if (ring && column1 >= 3 && column1 <= 12) return `${ring[4]}(${ring[1] ?? ring[2]})${ring[3]}${ring[5]}`;
   // (its ligands before the metal, one after another, a halide or two among them: (PPh3)2PdCl2, (CO)5W, (Ph3P)2ClRh, Cl(CO)Rh(PPh3)2)
   const lead = LIGANDS_FIRST.exec(t);
   // (one CO with no count is an acyl group's as often, the (CO)ZrCp2Cl of an acylzirconocene, and a carbonyl's metal is one of groups 3 to 12: never (CO)2Na)

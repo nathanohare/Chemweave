@@ -343,6 +343,8 @@ function metalLabelParts(label: string, charged = false): LabelParts | null {
       if (chain && chain.name.length > (known?.length ?? 0) && chain.name.length > t[3].length) {
         [name, n, used, order] = [chain.name, 1, chain.name.length, chain.order];
       } else if (known && known.length > t[3].length) {
+        // (an N whose O has a group of its own, PdNOMe or PdNOH, is no nitrosyl)
+        if (known === 'NO' && /^(?:H|D|R|Me|Et|Ph|Ar|Bn|Ac|Bz|Tf|Ts|Ms|Piv|[nits]?-?(?:Pr|Bu))(?![a-z])/.test(rest.slice(2))) return null;
         const d = /^\d*/.exec(rest.slice(known.length))![0];
         [name, n, used] = [known, Number(d || 1), known.length + d.length];
       } else if (HYDRIDE_HEADS.has(t[3])) {
@@ -1105,6 +1107,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   /** Labels of ligands with an X that bridge metals, which each count the whole ligand (below), by atom: its charge is counted against each. */
   const wholeOn = new Map<number, number[]>();
   const xSoFar = new Map<number, number>(metals.map((m) => [m, 0]));
+  /** The metals with a nitrosyl drawn N=O on one single bond. */
+  const bentOn = new Set<number>();
   const notes = new Map<number, string[]>(metals.map((m) => [m, []]));
 
   // ligands written into a metal's own label (PdCl2, Pd(PPh3)4)
@@ -1289,6 +1293,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const caps = [...new Map(plain.map((b) => [metalOf(b), b])).values()];
       if (caps.length < 3 || plain.some((b) => b.order !== 1)) return false;
       share1(name, 3, caps.slice(0, 3));
+      for (const m of caps.slice(3).map(metalOf)) notes.get(m)!.push('A nitrosyl over more than three metals gives its three electrons to three of them, and none here.');
       return true;
     };
 
@@ -1380,6 +1385,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (past its lowest valence, up to its next one: a sulfonyl's S(=O)2R shares an electron, as labelDonates has it)
       const room = low === undefined ? plain.reduce((s, b) => s + b.order, 0) : low > inner + others ? low - inner - others : metalBondRoom(head!.z, inner + others, (head!.charge ?? 0) + a.charge) ?? 0;
       share1(a.label, room, plain);
+      if (a.label === 'N=O' && plain.length === 1 && plain[0].order === 1) bentOn.add(metalOf(plain[0]));
       continue;
     }
     // a carbonyl carbon or an N-heterocyclic carbene gives a lone pair
@@ -1390,6 +1396,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     }
     const off = all.filter((b) => !toMetal.includes(b)), end = off.length === 1 ? doc.atoms.get(off[0].a1 === id ? off[0].a2 : off[0].a1)! : null;
     if (a.z === 7 && !a.charge && off[0]?.order === 2 && end?.z === 8 && !end.label && capsMetals('N')) continue;
+    if (a.z === 7 && !a.charge && !a.radical && off[0]?.order === 2 && end?.z === 8 && !end.label && plain.length === 1 && plain[0].order === 1) bentOn.add(metalOf(plain[0]));
     // as many bonds as the atom has room for are X (shared), the rest L (a lone pair given)
     let own = 0;
     for (const b of all) if (!outsideValence(b) && !toMetal.includes(b)) own += b.order; else if (oxide && b.a2 === id && isOxideBond(doc, b)) own += 2; // (a phosphine oxide's O gives a lone pair)
@@ -1695,6 +1702,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       autoOxidation = group;
     }
     if (rows.get(m)!.some((r) => r.name === 'NO' && r.l === 1 && r.x === 1)) notes.get(m)!.push('NO is counted as linear, LX, giving three electrons. For a bent one, set its type to X. Counted as NO⁺ instead, each NO makes the metal\'s oxidation state two lower.');
+    if (bentOn.has(m) && rows.get(m)!.some((r) => (r.name === 'N' || r.name === 'N=O') && !r.l && r.x === 1)) notes.get(m)!.push('N=O on a single bond is counted as bent, X, giving one electron. For a linear one, set its type to LX.');
     const oxidation = settings.ox ?? autoOxidation;
     const dn = group - oxidation;
     const exp = expectedCount({ group, dn, l, x, z });
