@@ -9688,13 +9688,17 @@ export class Editor {
     const GAP = 7.6, LENGTH = 90;
     const v = { right: { x: 1, y: 0 }, left: { x: -1, y: 0 }, down: { x: 0, y: 1 }, up: { x: 0, y: -1 } }[dir];
     const c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
-    const reach = v.x ? (b.x2 - b.x1) / 2 : (b.y2 - b.y1) / 2;
-    const tail = add(c, mul(v, reach + GAP));
-    const head = add(tail, mul(v, LENGTH));
-    const shift = sub(add(head, mul(v, GAP + reach)), c);
     // (a bond Shift+clicked out of the selection is not copied past the arrow, as Copy leaves it)
-    const part = copiedDrawing(this.doc, this.copySelection());
+    // (with the chiral flag and signs stuck to it, as Copy takes them, but not the text tied to it: a compound's number or name is not the next one's)
+    const sel = this.copySelection();
+    const part = copiedDrawing(this.doc, { ...this.copyTargets(sel), captions: sel.captions });
     const pb = part.bounds();
+    // (the arrow starts past the flag and signs too, and the copy's are past its head)
+    const all = pb ? { x1: Math.min(b.x1, pb.x1), y1: Math.min(b.y1, pb.y1), x2: Math.max(b.x2, pb.x2), y2: Math.max(b.y2, pb.y2) } : b;
+    const edge = v.x ? { x: v.x > 0 ? all.x2 : all.x1, y: c.y } : { x: c.x, y: v.y > 0 ? all.y2 : all.y1 };
+    const tail = add(edge, mul(v, GAP));
+    const head = add(tail, mul(v, LENGTH));
+    const shift = mul(v, 2 * GAP + LENGTH + (v.x ? all.x2 - all.x1 : all.y2 - all.y1));
     this.doc.edit('Reaction Step', () => {
       this.addArrow(tail, head);
       if (pb) this.sel = insertDrawing(this.doc, part, add({ x: (pb.x1 + pb.x2) / 2, y: (pb.y1 + pb.y2) / 2 }, shift));
