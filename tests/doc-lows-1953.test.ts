@@ -166,7 +166,7 @@ describe('Grayscale: pictures in a style inside an SVG picture', () => {
   });
   it('are found after an address of another kind, a comment and an entity', async () => {
     for (const before of ['url("a.png") 1x, ', "/* it's */ ", '&#10; ']) {
-      expect(await gray(`<style>.a{background:image-set(${before}url("${png}") 2x)} .b{background:url("${png}")}</style>`)).toBe(`<svg xmlns="http://www.w3.org/2000/svg"><style>.a{background:image-set(${before}url("${png}GRAY") 2x)} .b{background:url("${png}GRAY")}</style></svg>`);
+      expect(await gray(`<style>.a{background:image-set(${before}url("${png}") 2x)} .b{background:url("${png}")}</style>`)).toBe(`<svg xmlns="http://www.w3.org/2000/svg"><style>.a{background:image-set(${before.replace('&#10;', '\n')}url("${png}GRAY") 2x)} .b{background:url("${png}GRAY")}</style></svg>`);
     }
   });
   it('that never end are left, at once', async () => {

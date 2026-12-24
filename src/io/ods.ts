@@ -315,7 +315,8 @@ function paraText(el: Element, left: { n: number }): string {
       }
       else if (e.localName === 'tab') s += '\t';
       else if (e.localName === 'line-break') s += '\n';
-      else if (e.localName !== 'annotation') s += paraText(e, left);
+      // (nor a phonetic guide's small text, over the text read)
+      else if (e.localName !== 'annotation' && e.localName !== 'ruby-text') s += paraText(e, left);
     }
   }
   return s;
