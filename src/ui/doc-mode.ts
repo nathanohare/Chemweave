@@ -3327,18 +3327,15 @@ export class DocumentMode {
     const cited = new Set([...placed].flatMap((id) => { const o = objects[id]; return o?.kind === 'cite' ? o.refs : []; }));
     const have = new Set((f.t.references ?? []).map((r) => r.id));
     const adding = (own.references ?? []).filter((r) => !have.has(r.id) && cited.has(r.id));
-    const kept = { ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText;
-    const next = this.withoutLeft(kept, own, moved);
+    const next = this.withoutLeft({ ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText, own, moved);
     // (the box's text joins the paste's step of Undo)
     // (with nothing to put in, only the protection tells whether a protected document turned the paste away)
     if (!this.pasteWith(next, () => {
       f.joinBox(() => this.pasteMarked(f, b.ed, rt.normalizeRuns(runs), own.paras, moved, 'edit'));
     }) && (runs.length || f.t.protect?.edit !== 'trackedChanges')) return;
-    // a header's typing goes on in the same step, as after Insert; a note's or text box's starts
-    // again from here, so the paste is the document's step of Undo alone (not also one of the
-    // box's own, whose Undo would leave the figures behind and make a step over the paste)
-    // (a header's too, when the paste took bookmarks from where the text was cut: Undo there would leave them taken)
-    if (!b.hf) this.boxAgain(); else if (next !== kept) this.typingAgain(f);
+    // the typing there starts again from here, so the paste is the document's step of Undo alone (not
+    // also one of the box's own, whose Undo would leave the figures behind and make a step over the paste)
+    this.typingAgain(f);
     this.sayLeftOut(own, kind, (id) => { const to = ids.get(id); return (to !== undefined && placed.has(to)) || (own.box ? !!own.shown?.[id] : !NOT_AS_TEXT.includes(own.objects[id]?.kind)); });
   }
 
@@ -4923,10 +4920,9 @@ export class DocumentMode {
       if (!this.pasteWith({ ...f.t, objects: { ...f.t.objects, [id]: o } } as DocText, () => {
         f.joinBox(() => bed.replace(bed.start, bed.end, [objectRun(id, { ...bed.typingStyle(), ...look })], undefined, 'edit'));
       }, kind)) return id;
-      // (a header's typing goes on in the same step)
       if (!b.hf) b.recorded = false;
       if (o.kind === 'drawing' || o.kind === 'picture') bed.select(at, at + 1);
-      if (b.cell) this.cellAgain(); else this.boxAgain();
+      if (b.cell) this.cellAgain(); else this.typingAgain(f);
       return id;
     }
     const ed = f.ed;

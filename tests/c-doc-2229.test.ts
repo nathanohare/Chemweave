@@ -166,4 +166,39 @@ describe('Text cut from a header and pasted into a footer', () => {
     p.undoStep(true);
     expect(now()).toEqual(after);
   }, 60000);
+  it('comes back a paste at a time with Undo when it is pasted twice, and figures put in twice too', async () => {
+    let clip: { text?: string; html?: string } = {};
+    const bodies = { header: { runs: [{ text: 'Alpha one\nBeta two\nEnd' }], paras: [{ marks: ['A'] }, { marks: ['B'] }, {}] }, footer: { runs: [{ text: 'Foot\nLast' }], paras: [{}, {}] } };
+    const { f, ta, dm } = await docMode({ runs: [{ text: 'Body' }], paras: [{}], hf: { bodies } } as never, { readPaste: async () => clip });
+    const p = dm as unknown as { startHf(page: number, kind: 'header' | 'footer'): boolean; stopBox(): void; undoStep(redo: boolean): void; insertObject(o: unknown): number };
+    const foot = () => { const b = f.t.hf.bodies!.footer!; return [b.runs.map((r) => (r.obj === undefined ? r.text : '#')).join(''), (b.paras ?? []).flatMap((x) => x.marks ?? []).join()]; };
+    p.startHf(0, 'header');
+    f.box!.ed.select(0, 14);
+    const set: Record<string, string> = {}, e = new Event('copy', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', { value: { setData: (k: string, v: string) => { set[k] = v; }, getData: () => '', types: [], files: [] } });
+    ta.dispatchEvent(e);
+    clip = { text: set['text/plain'], html: set['text/html'] };
+    p.stopBox();
+    for (const put of [() => dm.paste(null), async () => { p.insertObject({ kind: 'field', code: 'page' }); }]) {
+      p.startHf(0, 'footer');
+      f.box!.ed.select(4, 4);
+      const seen = [foot()];
+      await put();
+      seen.push(foot());
+      await put();
+      seen.push(foot());
+      expect(new Set(seen.map(String)).size).toBe(3);
+      p.undoStep(false);
+      expect(foot()).toEqual(seen[1]);
+      p.undoStep(false);
+      expect(foot()).toEqual(seen[0]);
+      // (with nothing before them, one more puts neither back)
+      if (seen[0][0] === 'Foot\nLast') { p.undoStep(false); expect(foot()).toEqual(seen[0]); }
+      p.undoStep(true);
+      expect(foot()).toEqual(seen[1]);
+      p.undoStep(true);
+      expect(foot()).toEqual(seen[2]);
+      p.stopBox();
+    }
+  }, 60000);
 });
