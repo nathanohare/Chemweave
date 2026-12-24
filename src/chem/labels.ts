@@ -643,7 +643,9 @@ export function tokenize(label: string): Token[] {
       const chainIn = open >= 0 && ((inside?.kind === 'el' && ['C', 'Si'].includes(inside.text)) || doubles.has(out[close]));
       const afterMain = chainIn || (!!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text));
       // (alone in brackets of its own, (PtBu3) or [NiPr2], as isMetalLabel reads it: startsAsGroup)
-      const bracketed = /^[([]$/.test(out[out.length - 1]?.text ?? '') && BRACKETED_GROUP.test(rest);
+      // (with its hydrogen before it too, (HPtBu3)+ or PdCl2(HPtBu2)2)
+      const own = out[out.length - 1]?.text === 'H' && !(out[out.length - 1].count > 1) ? 'H' : '';
+      const bracketed = /^[([]$/.test(out[out.length - (own ? 2 : 1)]?.text ?? '') && BRACKETED_GROUP.test(own + rest);
       // (and after its own hydrogen, HPtBu3+ or HPtBu2, a phosphonium or a phosphine)
       const phosphineP = (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (bracketed && rest[0] === 'P');
@@ -3283,6 +3285,9 @@ const ACYLOXY_ON = new Set(['B', 'Si', 'Ge', 'Sn', 'P', 'As', 'S', 'Se', 'Te']);
 function acyloxyFirst(items: Item[], ext: number): Item[] | 'unread' | null {
   if (ext < 1 || items.some(isBond)) return null;
   const el = (it: Item | undefined, sym: string, count = 1): boolean => !!it && 'tok' in it && it.tok.kind === 'el' && it.tok.text === sym && Math.max(1, it.tok.count) === count && !it.tok.charge && !it.tok.mass;
+  // (a nitrile or an azide first, NCCH2CO2SiMe2 or N3CH2CO2SiMe2, is that group, with no bond for the structure; NCO2SiMe2 is a carbamate's N)
+  const end = el(items[0], 'N') && el(items[1], 'C') && el(items[2], 'C') ? 2 : el(items[0], 'N', 3) && el(items[1], 'C') ? 1 : 0;
+  if (end) items = [{ tok: { kind: 'nick', text: end === 2 ? 'CN' : 'N3', count: 1, charge: '' } }, ...items.slice(end)];
   const k = items.findIndex((it, i) => i > 0 && 'tok' in it && it.tok.kind === 'el' && it.tok.count <= 1 && (ACYLOXY_ON.has(it.tok.text) || isMetal(elementNumber(it.tok.text) ?? 0)));
   const rest = items.slice(k + 1), oxo = rest.length === 1 && el(rest[0], 'O');
   // (on a metal, its ligands too, MeCO2Pd(PPh3)2)

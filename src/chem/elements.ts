@@ -360,9 +360,9 @@ export function startsAsGroup(label: string): boolean {
 /**
  * NiPr2, NiBu2, PtBu3 or PtBu2Me alone in its brackets, from after the opening one, with a charge or none:
  * the amino or phosphine group. With more in the brackets, [NiBu2(PPh3)2], it is the metal, and so it is in
- * square ones of its own, [PtBu2Me]+.
+ * square ones of its own, [PtBu2Me]+. With its hydrogen too, (HPtBu3)+ or (HPtBu2); (HPtBu) is a platinum's.
  */
-export const BRACKETED_GROUP = /^(?:(?:N(?:iPr|iBu)2?|Pt-?Bu\d?)[+\-−]*[)\]]|(?:Pt-?Bu2(?:Me|Et|Ph|Cy|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2)\))/;
+export const BRACKETED_GROUP = /^(?:(?:N(?:iPr|iBu)2?|Pt-?Bu\d?|HPt-?Bu[23])[+\-−]*[)\]]|(?:Pt-?Bu2(?:Me|Et|Ph|Cy|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2)\))/;
 
 /**
  * The metal written first in a label (past "[", "L" or "Ln"), as its atomic number, or null: a
@@ -442,7 +442,8 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
   // (nor one with two single bonds, a disulfide's: the last S of CH3–S2 −, the acid O of SCH2CO2 −)
   // (a label on its own whose first carbon has room for the charge and whose acid has not lost its proton, CH2CO2 −: the acid's)
   const own = bonds.reduce((t, b) => t + (b.a === head || b.b === head ? b.order : 0), 0);
-  if (q === -1 && atoms[head].z === 6 && atoms[head].hCount && used[head] <= own + 1e-6) {
+  // (an abbreviation's carbon first, MeCHCO2 −, too, and a halogen, ClCHCO2 −)
+  if (q === -1 && [6, 9, 17, 35, 53].includes(atoms[head].z) && atoms[head].hCount !== 0 && used[head] <= own + 1e-6) {
     const oh = acidSite(atoms, bonds, atoms.flatMap((x, i) => (i !== head && x.z === 8 && !x.charge && hasH(i) && bonds.some((b) => (b.a === i || b.b === i) && bonds.some((c) => c !== b && c.order === 2
       && [c.a, c.b].includes(b.a === i ? b.b : b.a) && atoms[[c.a, c.b].find((y) => y !== (b.a === i ? b.b : b.a))!].z === 8)) ? [i] : [])));
     if (oh >= 0) return oh;
