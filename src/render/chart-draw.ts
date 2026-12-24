@@ -3,7 +3,7 @@
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
 import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
-import { niceTicks, logTicks, chartPalette, isXY, hasLevels, catTexts, labelTexts, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
+import { niceTicks, logTicks, chartPalette, chartInk, CHART_TEXT, isXY, hasLevels, catTexts, labelTexts, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
 import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
@@ -79,7 +79,7 @@ export function picksEqual(a: CategoryPick | undefined, b: CategoryPick | undefi
   if (!a || !b || a.length !== b.length) return false;
   return a.every((p, i) => p.level === b[i].level && p.value === b[i].value);
 }
-const TEXT = '#404040', AXIS = '#bfbfbf', GRID = '#e3e3e3';
+const TEXT = CHART_TEXT, AXIS = '#bfbfbf', GRID = '#e3e3e3';
 export const CHART_FONT = 'Arial';
 
 // ---------------------------------------------------------------- text with sub- and superscripts
@@ -721,7 +721,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const family = chart.font ? `${cssFamily(chart.font)}, ${CHART_FONT}` : CHART_FONT;
   const fs = chart.fontSize ?? 12;
   const looks: LabelLooks = { cells: new Map(data0.flatMap((d) => [...(d.looks ?? [])])), cut: new Map() };
-  const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, looks, ...more });
+  const ink = chartInk(chart);
+  const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, looks, color: ink, ...more });
   const kind = chart.kind;
   const fits = chartFits(chart, shares);
 
@@ -1231,7 +1232,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const s = chart.series[i];
     const bars = isBar(i);
     if (d.plus && !boxes) {
-      ctx.strokeStyle = '#404040'; ctx.lineWidth = 1; ctx.setLineDash([]);
+      ctx.strokeStyle = ink; ctx.lineWidth = 1; ctx.setLineDash([]);
       // a cap at each end the bars run to (only the top or the bottom for bars one way)
       const dir = s.errors?.dir;
       const ends = dir === 'plus' ? [true] : dir === 'minus' ? [false] : [false, true];

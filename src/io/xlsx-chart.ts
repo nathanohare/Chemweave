@@ -9,7 +9,7 @@ import { dmlFraction } from './dml-color';
 import { drawingColour } from './xlsx-print';
 import { xml, xmlAttr, hex6, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
-import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
+import { chartInk, MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
 import { percentAxis, percentStacked, textRuns } from '../render/chart-draw';
 
@@ -152,7 +152,7 @@ function trendlineXml(f: SeriesFit, color: string): string {
     `</c:trendline>`;
 }
 
-function errBarsXml(e: ErrorBars, scatter: boolean, d: SeriesData | undefined): string {
+function errBarsXml(e: ErrorBars, scatter: boolean, d: SeriesData | undefined, ink: string): string {
   const type = e.kind === 'fixed' ? 'fixedVal' : e.kind === 'percent' ? 'percentage' : e.kind === 'stdev' ? 'stdDev' : 'cust';
   // (the amounts beside each reference, for programs that draw the bars before the cells are opened; of bars one way only, the
   // other side's are not worked out, chartData, and that reference goes without)
@@ -163,7 +163,7 @@ function errBarsXml(e: ErrorBars, scatter: boolean, d: SeriesData | undefined): 
   const custom = e.kind === 'cells' && e.plus ? `<c:plus>${amounts(e.plus, 'plus')}</c:plus><c:minus>${amounts(e.minus ?? e.plus, 'minus')}</c:minus>` : '';
   // the bars' direction: errBarType (c:errBarType: both, plus or minus)
   return `<c:errBars>${scatter ? v('errDir', 'y') : ''}${v('errBarType', e.dir ?? 'both')}${v('errValType', type)}${v('noEndCap', false)}${custom}` +
-    `${e.kind !== 'cells' ? v('val', e.value ?? (e.kind === 'percent' ? 5 : 1)) : ''}<c:spPr><a:ln w="9525">${fill('#404040')}</a:ln></c:spPr></c:errBars>`;
+    `${e.kind !== 'cells' ? v('val', e.value ?? (e.kind === 'percent' ? 5 : 1)) : ''}<c:spPr><a:ln w="9525">${fill(ink)}</a:ln></c:spPr></c:errBars>`;
 }
 
 /**
@@ -215,7 +215,7 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   const below = sticks && (d?.ys ?? []).some((y) => y < 0) && !(d?.ys ?? []).some((y) => y > 0);
   const dLbls = s.labels ? `<c:dLbls>${lblFmt}${showX || sticks ? v('dLblPos', below ? 'b' : 't') : ''}${v('showLegendKey', false)}${v('showVal', pie ? !!s.pieLabels : !showX)}${v('showCatName', showX)}${v('showSerName', false)}${v('showPercent', pie && s.pieLabels !== 'value')}${v('showBubbleSize', false)}${pie && s.pieLabels === 'both' ? '<c:separator>; </c:separator>' : ''}</c:dLbls>` : '';
   const trend = s.fit && !pie && !radar ? trendlineXml(s.fit, color) : '';
-  const errs = sticks ? sticksXml(color, s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble, d) : '';
+  const errs = sticks ? sticksXml(color, s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble, d, chartInk(c)) : '';
   const xs = d?.xs ?? [], ys = d?.ys ?? [], yFmts = scatter && s.labelX ? undefined : d?.fmts;
   // (numbers only where the cells hold numbers: a label typed as text, 001, has no number to cache;
   // and only where the label is that number: rows of the same label combined (groupSeries) are
@@ -333,7 +333,7 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
     `<c:chart>${titleXml(c.title, c.titleSize ? c.titleSize * 0.75 : sizePt * 1.4, false, c.titleRuns)}${autoTitle === 'title' ? '<c:title><c:overlay val="0"/></c:title>' : ''}${v('autoTitleDeleted', !c.title && !autoTitle)}<c:plotArea><c:layout/>${plot}</c:plotArea>${legend}` +
     `${v('plotVisOnly', !c.showHidden)}${v('dispBlanksAs', 'gap')}</c:chart>` +
     `<c:spPr>${bg}${border}</c:spPr>` +
-    `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(sizePt * 100)}"><a:solidFill><a:srgbClr val="404040"/></a:solidFill>${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>` +
+    `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(sizePt * 100)}">${fill(chartInk(c))}${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>` +
     `</c:chartSpace>`;
 }
 
@@ -394,7 +394,7 @@ export function chartExXml(c: Chart, data: SeriesData[]): string {
     `<cx:chartData>${blocks}</cx:chartData>` +
     `<cx:chart>${title(c.title, c.titleSize ? c.titleSize * 0.75 : sizePt * 1.4, c.titleRuns)}<cx:plotArea><cx:plotAreaRegion>${sers}</cx:plotAreaRegion>${axes}</cx:plotArea>${legend}</cx:chart>` +
     `<cx:spPr>${bg}${border}</cx:spPr>` +
-    `<cx:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(sizePt * 100)}"><a:solidFill><a:srgbClr val="404040"/></a:solidFill>${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></cx:txPr>` +
+    `<cx:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(sizePt * 100)}">${fill(chartInk(c))}${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></cx:txPr>` +
     `</cx:chartSpace>`;
 }
 
@@ -633,7 +633,8 @@ const paintIn = (el: Element | null): { color?: string; scheme?: string } | null
 const groundIn = (sp: Element | null): string | undefined => {
   const gradient = kid(sp, 'gradFill'), pattern = kid(sp, 'pattFill');
   if (!gradient && !pattern) return paintIn(sp)?.color;
-  const share = Number(/^pct(\d+)$/.exec(pattern?.getAttribute('prst') ?? '')?.[1] ?? 30) / 100;
+  // (no share is past the whole, whatever a file says)
+  const share = Math.min(100, Number(/^pct(\d+)$/.exec(pattern?.getAttribute('prst') ?? '')?.[1] ?? 30)) / 100;
   const parts = gradient ? kids(kid(gradient, 'gsLst'), 'gs').map((of) => ({ of, much: 1 })) : [{ of: kid(pattern, 'fgClr'), much: share }, { of: kid(pattern, 'bgClr'), much: 1 - share }];
   const sum = [0, 0, 0];
   let all = 0;

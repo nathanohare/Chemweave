@@ -2,6 +2,7 @@ Changed: Charts: radar charts, sticks, error bars and markers of a great many po
 Fixed: Charts: a chart of a great many categories shows only as many of their names as there is room for. Before, they were written over one another.
 Fixed: Charts: a filled radar chart from an Office file keeps the fill color of a series filled with one of the theme's colors, a gradient or a pattern.
 Fixed: Charts: a trendline, or a chart's background, with a gradient or a pattern in an Office file is no longer shown without its color.
+Fixed: Charts: the text of a chart with a dark background is white, also in a saved Office file. Before, it was dark gray and hard to read.
 Fixed: Charts: a chart from a Word or PowerPoint file keeps all its points, up to a million numbers and labels in the chart. Before, only the first 100,000 of each series were kept.
 Fixed: Charts: error bars taken from cells keep their amounts when the chart is changed in Word or PowerPoint.
 Fixed: Charts: a chart made in Chemweave whose data is far down its sheet keeps the workbook that its Word or PowerPoint file has for it.

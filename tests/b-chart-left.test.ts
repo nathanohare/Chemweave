@@ -8,7 +8,7 @@ import { strFromU8 } from 'fflate';
 import type { Chart, Series, SeriesData } from '../src/sheet/chart';
 import { newChartBox, type ChartBox } from '../src/sheet/chart-box';
 import { chartItems } from '../src/render/chart-draw';
-import { readChartXml } from '../src/io/xlsx-chart';
+import { chartXml, readChartXml } from '../src/io/xlsx-chart';
 import { writeRtf } from '../src/io/rtf';
 import { newDocument, objectRun, type DocText } from '../src/document/document';
 import { closeChartPane, openChartPane, type ChartBinding } from '../src/ui/chart-editor';
@@ -141,6 +141,21 @@ describe('a gradient or a pattern on another part of a chart', () => {
     expect([gradient, pattern, rgb('123456'), rgb('FFFFFF'), '<a:noFill/>'].map(back)).toEqual(['#660080', '#808000', '#123456', undefined, 'none']);
     // (black dots on white, one in twenty)
     expect(back('<a:pattFill prst="pct5"><a:fgClr><a:srgbClr val="000000"/></a:fgClr><a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill>')).toBe('#f2f2f2');
+    // (a share there is not, as a damaged file can say)
+    expect(back(pattern.replace('pct50', 'pct150'))).toBe('#ff0000');
+  });
+  it('has white text on a dark one, when drawn and when saved, and dark text on a light one', () => {
+    const inks = (background: string | undefined, kind: Chart['kind'] = 'line') => {
+      const { items } = drawnOf(kind, [20, 60, 40], { chart: { title: 'Yield', background, w: 600, h: 400 }, data: { plus: [5, 5, 5], minus: [5, 5, 5] } });
+      return [...new Set(items.flatMap((i) => (i.kind === 'text' ? [i.color] : [])))];
+    };
+    expect(inks(read('line', '', '', '', gradient).background)).toEqual(['#ffffff']);
+    expect(['#123456', '#000', '#808000'].map((c) => inks(c))).toEqual([['#ffffff'], ['#ffffff'], ['#ffffff']]);
+    expect([undefined, 'none', '#ffffff', '#f2f2f2', '#ffc000'].map((c) => inks(c))).toEqual(Array(5).fill(['#404040']));
+    expect(inks('#123456', 'decomp')).toEqual(['#ffffff']);
+    const saved = (background?: string) => { const c = read('line', ''); return chartXml({ ...c, background }, []).split('<c:txPr>').pop()!; };
+    expect(saved('#123456')).toContain('<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>');
+    expect(saved()).toContain('<a:solidFill><a:srgbClr val="404040"/></a:solidFill>');
   });
 });
 
