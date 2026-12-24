@@ -12,6 +12,7 @@ import { writeMolFile } from '../src/io/chem-formats';
 import { soundPiTag } from '../src/io/orbital-tag';
 import { pictureSvg, recordPicture } from '../src/render/picture';
 import { Doc } from '../src/model';
+import { shapeAxis } from '../src/chem/pins';
 import { bondMiddle } from '../src/chem/mechanism';
 import { extractDrawing } from '../src/io/extract-drawing';
 import { sceneOf } from '../src/morph/scene';
@@ -272,5 +273,38 @@ describe('a blended surface on a flat drawing', () => {
     const now = places();
     expect(now.length).toBe(mirrored.length);
     now.forEach((p, i) => { expect(p.color).toBe(mirrored[i].color); expect(p.x).toBeCloseTo(mirrored[i].x, 0); expect(p.y).toBeCloseTo(mirrored[i].y, 0); });
+  });
+});
+
+describe('lobes that face the viewer on a flat drawing', () => {
+  /** The angles (degrees, 0 to 90) between the bond or chain and the lobes, and between the page's upright and the lobes. */
+  const angles = (doc: Doc, atoms: number[]) => {
+    const a = doc.atoms.get(atoms[0])!, b = doc.atoms.get(atoms[atoms.length - 1])!, l = Math.hypot(b.x - a.x, b.y - a.y);
+    const deg = (v: number) => (Math.acos(Math.min(1, Math.abs(v))) * 180) / Math.PI;
+    return piParts(doc).filter(shows).map((s) => { const w = shapeAxis(s)!; return { bond: deg((w.x * (b.x - a.x) + w.y * (b.y - a.y)) / l), page: deg(w.y) }; });
+  };
+
+  it.each([0, 30, 60, 90, 120, 150])('are at right angles to a lone double bond, not along it (rotated by %s°)', (by) => {
+    const { doc, atoms } = polyene(2);
+    turn(doc, [0, 0, 1], by);
+    addPi(doc, atoms, { side: true });
+    for (const v of angles(doc, atoms)) expect(v.bond).toBeCloseTo(90, 0);
+    // (seen from above and to the side again, and tilted and flat again: as before)
+    redraw(doc, { side: undefined });
+    redraw(doc, { side: true });
+    for (const v of angles(doc, atoms)) expect(v.bond).toBeCloseTo(90, 0);
+  });
+
+  it('stand up the page on a level chain and a ring, and across a chain that runs up it', () => {
+    for (const made of [polyene(4), polyene(6), sixRing(), build([{}, {}, { radical: 'doublet' }], [[0, 1, 2], [1, 2, 1]])]) {
+      addPi(made.doc, made.atoms, { side: true });
+      for (const v of angles(made.doc, made.atoms)) expect(v.page).toBeCloseTo(0, 1);
+    }
+    for (const n of [4, 6]) {
+      const { doc, atoms } = polyene(n);
+      turn(doc, [0, 0, 1], 90);
+      addPi(doc, atoms, { side: true });
+      for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(90, 1);
+    }
   });
 });

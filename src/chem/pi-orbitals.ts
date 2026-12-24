@@ -186,8 +186,25 @@ function normalsOf(doc: Doc, atoms: number[], held?: (id: number) => V3 | null):
 const dot = (a: readonly number[], b: readonly number[]): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const neg = (a: V3): V3 => [-a[0] || 0, -a[1] || 0, -a[2] || 0];
 
-/** The way lobes that face the viewer point on a flat drawing: up the page, unless they were turned with their structure. */
-const UPRIGHT: V3 = [0, -1, 0];
+/**
+ * The way lobes that face the viewer start on a flat drawing: up the page, as textbooks draw them. Atoms on one line
+ * have theirs at right angles to it, and so has a chain that runs up the page: along the bonds they would be read as σ orbitals.
+ */
+function upright(doc: Doc, atoms: readonly number[]): V3 {
+  const at = atoms.flatMap((id) => doc.atoms.get(id) ?? []), mx = at.reduce((t, a) => t + a.x, 0) / at.length, my = at.reduce((t, a) => t + a.y, 0) / at.length;
+  let xx = 0, yy = 0, xy = 0;
+  for (const a of at) { const x = a.x - mx, y = a.y - my; xx += x * x; yy += y * y; xy += x * y; }
+  // (how far the atoms reach along their longest way and across it, squared)
+  const spread = Math.hypot(xx - yy, 2 * xy), long = (xx + yy + spread) / 2, across = (xx + yy - spread) / 2;
+  if (!(long > 0)) return [0, -1, 0];
+  const line = across < 1e-4 * long;
+  let way = Math.atan2(2 * xy, xx - yy) / 2;
+  if (!line && (across > 0.16 * long || yy <= xx)) return [0, -1, 0];
+  // (a zigzag's longest way is a few degrees off the way it is seen to run)
+  if (!line) way = (Math.round(way / (Math.PI / 12)) * Math.PI) / 12;
+  const x = round(Math.sin(way), 1e6), y = round(-Math.cos(way), 1e6);
+  return y > 0.01 || (y > -0.01 && x < 0) ? [-x || 0, -y || 0, 0] : [x, y, 0];
+}
 
 /** In perspective, the sizes of the farthest and the nearest lobes, as shares of the size in the middle: enough to show the depth without distorting the orbital. */
 export const NEAR_SCALE: [number, number] = [0.8, 1.1];
@@ -366,8 +383,8 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; c
 export function putPi(doc: Doc, system: PiSystem, look: PiLook, part = false): number[] {
   const s = solvePi(system);
   if (!s) return [];
-  const atoms = system.atoms.map((a) => a.id);
-  return put(doc, { atoms, c: coefficients(s, look.level), look, up: look.side ? atoms.map(() => UPRIGHT) : facing(normalsOf(doc, atoms)), settings: {}, part, id: newOrbitalId(doc) });
+  const atoms = system.atoms.map((a) => a.id), side = look.side && upright(doc, atoms);
+  return put(doc, { atoms, c: coefficients(s, look.level), look, up: side ? atoms.map(() => side) : facing(normalsOf(doc, atoms)), settings: {}, part, id: newOrbitalId(doc) });
 }
 
 /** The side toward the reader, or up the page for a system seen edge-on. */
@@ -378,7 +395,7 @@ function facing(up: V3[]): V3[] {
 
 /** Which way the lobes point now, on the side the structure's turning took them to. */
 function upNow(doc: Doc, o: PiObject, atoms: number[]): V3[] {
-  if (o.look.side && !atoms.some((id) => inPerspective(doc, id))) return atoms.map(() => sideOf(o));
+  if (o.look.side && !atoms.some((id) => inPerspective(doc, id))) { const side = sideOf(doc, o); return atoms.map(() => side); }
   const at = new Map(atoms.map((id, i) => [id, i])), pins = new Map(o.parts.flatMap((s) => (s.pin?.on === 'atom' ? [[s.pin.ref[0], s.pin]] : [])));
   const up = normalsOf(doc, atoms, (id) => { const p = pins.get(id); return p?.dir3 ? outOfFrame(doc, p, p.dir3) : null; });
   let vote = 0;
@@ -393,9 +410,9 @@ function upNow(doc: Doc, o: PiObject, atoms: number[]): V3[] {
 }
 
 /** The way lobes that face the viewer point on a flat drawing. */
-function sideOf(o: PiObject): V3 {
+function sideOf(doc: Doc, o: PiObject): V3 {
   const u = o.parts[0].orb!.up;
-  return u?.length === 3 && Math.abs(u[2]) < 1e-3 && Math.hypot(u[0], u[1]) > 0.5 ? [u[0], u[1], 0] : UPRIGHT;
+  return u?.length === 3 && Math.abs(u[2]) < 1e-3 && Math.hypot(u[0], u[1]) > 0.5 ? [u[0], u[1], 0] : upright(doc, o.atoms.filter((a) => a !== undefined));
 }
 
 /** How much longer the lobes a surface is blended from are than ones drawn as lobes: they run together, and lobes that size would hide each other. */
@@ -464,8 +481,8 @@ export function refitPi(doc: Doc, parts: Shape[], changed: boolean): void {
   }
   const deep = ids.some((id) => inPerspective(doc, id));
   if (o.look.side && !deep) {
-    // (its structure was in perspective until now: up the page, as on any flat drawing)
-    if (o.parts.some((s) => Math.abs(s.orb!.up?.[2] ?? 0) > 1e-3)) { put(doc, { atoms: ids, c: o.c, look: o.look, up: ids.map(() => UPRIGHT), settings: o.settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts); return; }
+    // (its structure was in perspective until now: as they start on any flat drawing)
+    if (o.parts.some((s) => Math.abs(s.orb!.up?.[2] ?? 0) > 1e-3)) { put(doc, { atoms: ids, c: o.c, look: o.look, up: ids.map(() => upright(doc, ids)), settings: o.settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts); return; }
     // turned on the page, they turn with the structure (chem/pins.ts), and are upright no more
     const blended = o.look.style === 'mo', s = o.parts.find((p) => !isSheet(p) && (blended ? !p.orb!.pi!.off : shows(p))) ?? (blended ? o.parts.find((p) => !isSheet(p)) : undefined), a = s && shapeAxis(s);
     if (!s || !a) return;
@@ -473,12 +490,12 @@ export function refitPi(doc: Doc, parts: Shape[], changed: boolean): void {
     if (blended) {
       // (its lobes' parts, with nothing to see, point the way the lobes did and are turned and flipped with the structure)
       const next: Made = { atoms: ids, c: o.c, look: o.look, up: ids.map(() => up), settings: o.settings, part: o.part, id: s.orb!.id ?? newOrbitalId(doc) };
-      if (dot(up, sideOf(o)) < 1 - 1e-9 || !placedAs(doc, next, o.parts)) put(doc, next, parts);
+      if (dot(up, sideOf(doc, o)) < 1 - 1e-9 || !placedAs(doc, next, o.parts)) put(doc, next, parts);
       return;
     }
-    const turned = dot(up, sideOf(o)) < 1 - 1e-9;
+    const turned = dot(up, sideOf(doc, o)) < 1 - 1e-9;
     // (an atom moved up or down the page is farther or nearer than it was, and so are the others beside it)
-    if (o.look.near) { const d = depths(doc, ids, turned ? up : sideOf(o)).d; if (o.parts.some((x) => !isSheet(x) && Math.abs((x.orb!.pi!.d ?? 0) - d[half(x)]) > 0.02)) { put(doc, { atoms: ids, c: o.c, look: o.look, up: ids.map(() => (turned ? up : sideOf(o))), settings: o.settings, part: o.part, id: s.orb!.id ?? newOrbitalId(doc) }, parts); return; } }
+    if (o.look.near) { const d = depths(doc, ids, turned ? up : sideOf(doc, o)).d; if (o.parts.some((x) => !isSheet(x) && Math.abs((x.orb!.pi!.d ?? 0) - d[half(x)]) > 0.02)) { put(doc, { atoms: ids, c: o.c, look: o.look, up: ids.map(() => (turned ? up : sideOf(doc, o))), settings: o.settings, part: o.part, id: s.orb!.id ?? newOrbitalId(doc) }, parts); return; } }
     if (turned) for (const x of o.parts) doc.updateShape(x.id, { orb: { ...x.orb!, up: up.map((v) => round(v, 1e6)) } });
     return;
   }
