@@ -41,7 +41,7 @@ function inUnit(s: Sheet, row: number, col: number, typed: unknown, text: string
   const unit = formatUnit(s.styleAt(row, col)?.numFmt ?? '');
   // (a unit only this column's format knows, "0 kg", typed the same way)
   const same = unit ? /^\s*([+\-−]?[\d.,]+)\s*(\S.*)$/.exec(text) : null;
-  const { input } = same && same[2].trim() === unit ? { input: same[1] } : s.unitEntryAt(row, col, text);
+  const { input } = same && same[2].trim() === unit ? { input: same[1].replace('−', '-') } : s.unitEntryAt(row, col, text);
   if (input.startsWith("'")) return text;
   const v = readTyped(input).value;
   return typeof v === 'number' ? v : typeof typed === 'number' ? typed : text;

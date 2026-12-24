@@ -284,6 +284,7 @@ const CSS_VALUES: Record<string, RegExp> = {
   'font-style': /^(?:normal|italic|oblique(?:\s.*)?)$/i,
   'text-decoration': /(?:^|\s)(?:none|underline|overline|line-through|blink)(?:\s|$)/i,
   'text-decoration-line': /^(?:none|(?:(?:underline|overline|line-through|blink)\s*)+)$/i,
+  display: /^(?:none|contents|block|inline|flow|flow-root|(?:inline-)?(?:block|table|flex|grid)|run-in|ruby|list-item|(?:table|ruby)-[a-z-]+|-(?:webkit|moz|ms)-[a-z-]+|(?:block|inline|run-in|flow|flow-root|table|flex|grid|ruby|math|list-item)(?: [a-z-]+){0,2}|math)$/i,
   'white-space': /^(?:normal|nowrap|pre|pre-wrap|pre-line|break-spaces|collapse|preserve)(?:\s.*)?$/i,
   'text-align': /^(?:left|right|center|justify|start|end|match-parent|justify-all|-webkit-[a-z]+|-moz-[a-z]+)$/i,
 };
@@ -394,7 +395,7 @@ const unkept = (s: string): string => s.replace(/\ufdd0/g, ' ').replace(/\ufdd1/
 const notShown = (el: Element): boolean => {
   const style = el.getAttribute('style') ?? '';
   const display = /display/i.test(style) ? styleDecl(el, 'display') : null;
-  return display ? /^none$/i.test(display) : el.hasAttribute('hidden') || (/mso-hide/i.test(style) && /^all$/i.test(styleDecl(el, 'mso-hide') ?? ''));
+  return (display ? /^none$/i.test(display) : el.hasAttribute('hidden')) || (/mso-hide/i.test(style) && /^all$/i.test(styleDecl(el, 'mso-hide') ?? ''));
 };
 /** Take what isn't shown out of pasted HTML, before any of it is read. A table's hidden rows and cells stay, as Excel pastes those of the cells copied, so its columns stay in line. */
 export function dropHidden(dom: Document): void {
