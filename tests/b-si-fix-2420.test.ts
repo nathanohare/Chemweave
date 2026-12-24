@@ -3,6 +3,7 @@
 // SI Projects: a Fix or a correction picked from the right-click menu changes the word it names, also right after
 // typing or another Fix in the same paragraph. (H2SO4, K2CO3 and PdCl2 are formulas of textbook compounds.)
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CaptionEditor, type EditorHost } from '../src/ui/caption-editor';
 import { checkSpelling, spellingMenu } from '../src/ui/si-spell';
 
 vi.mock('../src/text/spelling', async (orig) => {
@@ -97,10 +98,59 @@ describe('a Fix right after the paragraph changed', () => {
     pick('Fix:');
     expect(box.innerHTML).toBe('Then water was added.');
   });
+  it('changes the one clicked of two the same in one paragraph, and nothing once that one is gone', () => {
+    for (const gone of [false, true]) {
+      const box = boxOf('');
+      box.innerHTML = 'PdCl2 and more PdCl2 there.';
+      const text = box.firstChild as Text, rects = Range.prototype.getClientRects;
+      Range.prototype.getClientRects = function (this: Range) { return (this.startOffset > 5 ? [{ left: 0, right: 10, top: 0, bottom: 10 }] : []) as unknown as DOMRectList; };
+      try { spellingMenu(box, new MouseEvent('contextmenu', { clientX: 5, clientY: 5 })); } finally { Range.prototype.getClientRects = rects; }
+      if (gone) text.replaceData(15, 5, 'water'); else text.insertData(0, 'Now then again, ');
+      pick('Fix:');
+      expect(box.innerHTML).toBe(gone ? 'PdCl2 and more water there.' : 'Now then again, PdCl2 and more PdCl<sub>2</sub> there.');
+      box.remove();
+    }
+  });
+  it('is not offered in a box that is read-only, whose problem is still named', () => {
+    const box = boxOf('Then H2SO4 was added.');
+    box.contentEditable = 'false';
+    expect(rightClick(box, 'H2SO4')).toBe(true);
+    expect([...document.querySelectorAll<HTMLButtonElement>('.popup-menu button')].find((b) => b.textContent!.startsWith('Fix:'))!.disabled).toBe(true);
+  });
+  it('leaves a word underlined that the click put the caret after', async () => {
+    const box = boxOf('Then H2SO4 and PdCl2');
+    getSelection()!.collapse(box.firstChild, box.textContent!.length);
+    spellingMenu(box, new MouseEvent('contextmenu', { clientX: 500, clientY: 5 }));
+    await new Promise((r) => { setTimeout(r, 5); });
+    const drawn = (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get('si-format')!;
+    expect([...drawn].map((r) => r.toString())).toEqual(['H2SO4', 'PdCl2']);
+  });
   it('is offered for a word the click put the caret at the end of', () => {
     const box = boxOf('Then H2SO4 was added.');
     getSelection()!.collapse(box.firstChild, 'Then H2SO4'.length);
     expect(rightClick(box, 'H2SO4')).toBe(true);
+  });
+});
+
+describe('the right-click menu of text on the Canvas', () => {
+  /** A caption with its menu open on the second of two formulas. */
+  const caption = (): { ed: CaptionEditor; field: HTMLTextAreaElement } => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const h: EditorHost = { host, view: { scale: 1 }, toScreen: (p) => p, measure: (t, size) => t.length * size * 0.5, defaultSize: 10, redraw: () => {} };
+    const ed = new CaptionEditor(h, { x: 0, y: 0 }, { runs: [{ text: 'H2O and NH3' }] }, {}, () => {}, 0);
+    ed.ed.setCaret(5);
+    ed.contextMenu({ x: 47.5, y: -3 }, 0, 0);
+    expect(document.querySelector('.text-menu')).not.toBeNull();
+    return { ed, field: host.querySelector('textarea')! };
+  };
+  it('closes when an input method starts, or text comes without a key, as its fixes are for the text as it was', () => {
+    const a = caption();
+    a.field.dispatchEvent(new CompositionEvent('compositionstart'));
+    expect(document.querySelector('.text-menu')).toBeNull();
+    const b = caption();
+    b.field.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'a', cancelable: true }));
+    expect(document.querySelector('.text-menu')).toBeNull();
   });
 });
 

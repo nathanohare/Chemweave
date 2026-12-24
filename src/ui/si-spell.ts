@@ -43,8 +43,8 @@ let projectWords = new Set<string>();
 /** The personal words the speller was last given (null: none given yet, or the project changed). */
 let personalSeen: { own: readonly string[]; project: ReadonlySet<string>; given: ReadonlySet<string> } | null = null;
 const misspelled = new Map<HTMLElement, Range[]>();
-/** A formatting problem found in a box: where it is on the page, and which of the box's paragraphs it is in. */
-interface Found { r: Range; issue: Issue; paragraph: number }
+/** A formatting problem found in a box, and where it is on the page (its places in the text are those when it was found). */
+interface Found { r: Range; issue: Issue }
 const formatting = new Map<HTMLElement, Found[]>();
 const SPELL = 'si-misspelled', FORMAT = 'si-format';
 
@@ -172,7 +172,8 @@ function paint(): void {
 
 /**
  * Check a box's text again (spelling once the speller has loaded, the first time). `clicked`: where the box was right-clicked;
- * a word there is checked even with the caret at its end, as the click itself can put it there.
+ * a word there is checked even with the caret at its end, as the click itself can put it there, and one underlined
+ * already stays so.
  */
 export function checkSpelling(box: HTMLElement, clicked?: { x: number; y: number }): void {
   if (!supported()) { box.spellcheck = typingPrefs.spelling; return; }
@@ -181,15 +182,18 @@ export function checkSpelling(box: HTMLElement, clicked?: { x: number; y: number
   // (the word being typed is not underlined until the caret leaves it)
   const sel = getSelection();
   const caret = sel && sel.rangeCount && sel.isCollapsed && box.contains(sel.anchorNode) ? sel.getRangeAt(0) : null;
-  const atCaret = (r: Range): boolean => !!caret && caret.startContainer === r.endContainer && caret.startOffset === r.endOffset && !(clicked && hit(r, clicked.x, clicked.y));
+  const sameEnd = (a: Range, b: Range): boolean => a.endContainer === b.endContainer && a.endOffset === b.endOffset;
+  const drawn = clicked ? [...(formatting.get(box) ?? []).map((f) => f.r), ...(misspelled.get(box) ?? [])] : [];
+  const atCaret = (r: Range): boolean => !!caret && caret.startContainer === r.endContainer && caret.startOffset === r.endOffset
+    && !(clicked && (hit(r, clicked.x, clicked.y) || drawn.some((d) => sameEnd(d, r))));
   const words = leave();
   const issues: Found[] = [];
   if (typingPrefs.chemCheck !== false) {
-    for (const [paragraph, block] of blocksOf(box).entries()) {
+    for (const block of blocksOf(box)) {
       const { text, at } = textOf(block);
       for (const issue of findIssues(text, lookOf(at, block), words, typingPrefs.chemCheckRules)) {
         const r = rangeOf(at, issue.start, issue.end);
-        if (r && !atCaret(r)) issues.push({ r, issue, paragraph });
+        if (r && !atCaret(r)) issues.push({ r, issue });
       }
     }
   }
@@ -333,26 +337,23 @@ function editAll(box: HTMLElement, block: Block, edits: readonly FixEdit[]): voi
 }
 
 /**
- * Fix one formatting problem: the caret goes after it. It is looked for in the paragraph as it is now, since the places
- * its changes are at were counted when it was found, and text typed or fixed before it since moves them. Nothing is
- * changed when it is no longer there.
+ * Fix one formatting problem: the caret goes after it. It is looked for in the text as it is now, by where its range
+ * ends (the browser moves a range with the text around it): the places its changes are at were counted when it was
+ * found, and text typed or fixed before it since moves them. Nothing is changed when it is no longer there.
  */
 function fix(box: HTMLElement, found: Found): void {
-  const block = blocksOf(box)[found.paragraph];
-  if (block) {
-    const { text, at } = textOf(block);
-    let issue: Issue | null = null;
-    for (const i of findIssues(text, lookOf(at, block), leave(), typingPrefs.chemCheckRules)) {
-      if (i.kind !== found.issue.kind || i.fixed !== found.issue.fixed) continue;
-      if (!issue || Math.abs(i.start - found.issue.start) < Math.abs(issue.start - found.issue.start)) issue = i;
-    }
-    if (issue) {
-      const grow = issue.edits.reduce((n, e) => n + (e.text !== undefined ? e.text.length - (e.end - e.start) : 0), 0);
-      applyEdits(box, block, issue.edits);
-      caretAt(block, issue.end + grow);
-    }
-  }
-  checkSpelling(box);
+  const { endContainer, endOffset, collapsed } = found.r;
+  box.focus();
+  if (collapsed || !box.contains(endContainer)) return;
+  const block = blocksOf(box).find((b) => b.nodes().some((n) => n.contains(endContainer)));
+  if (!block) return;
+  const { text, at } = textOf(block);
+  const issue = findIssues(text, lookOf(at, block), leave(), typingPrefs.chemCheckRules)
+    .find((i) => i.kind === found.issue.kind && at[i.end - 1][0] === endContainer && at[i.end - 1][1] + 1 === endOffset);
+  if (!issue) return;
+  const grow = issue.edits.reduce((n, e) => n + (e.text !== undefined ? e.text.length - (e.end - e.start) : 0), 0);
+  applyEdits(box, block, issue.edits);
+  caretAt(block, issue.end + grow);
 }
 
 /** The caret after character `index - 1` of a paragraph. */
@@ -385,8 +386,8 @@ function fixAll(box: HTMLElement): number {
 
 /** Replace a word in the box as if typed (so the box saves it); nothing when the word is no longer there. */
 function replace(box: HTMLElement, r: Range, word: string, text: string): void {
-  if (r.toString() !== word || !box.contains(r.commonAncestorContainer)) { checkSpelling(box); return; }
   box.focus();
+  if (r.toString() !== word || !box.contains(r.commonAncestorContainer)) return;
   const sel = getSelection()!;
   sel.removeAllRanges();
   sel.addRange(r);
@@ -411,12 +412,14 @@ export function spellingMenu(box: HTMLElement, e: MouseEvent, at?: { x: number; 
   checkSpelling(box, { x, y });
   const f = (formatting.get(box) ?? []).find((i) => hit(i.r, x, y));
   const items: Item[] = [];
+  // (a box that can't be typed into: what is wrong is said, and nothing can be changed)
+  const open = box.contentEditable !== 'false';
   if (f) {
     const word = f.r.toString();
     const all = (formatting.get(box) ?? []).length;
     items.push([f.issue.message, () => {}, false]);
-    items.push([`Fix: ${f.issue.fixed}`, () => fix(box, f)]);
-    if (all > 1) items.push([`Fix All ${all} Formatting Problems in This Text`, () => void fixAll(box)]);
+    items.push([`Fix: ${f.issue.fixed}`, () => fix(box, f), open]);
+    if (all > 1) items.push([`Fix All ${all} Formatting Problems in This Text`, () => void fixAll(box), open]);
     items.push(null);
     if (f.issue.kind === 'formula' || f.issue.kind === 'solvent') items.push([`Leave “${word}” as Written in This Project`, () => void addToProject(word), !!project && !project.readOnly]);
     items.push([`Ignore “${word}” Until Chemweave Closes`, () => { ignored.add(word.toLowerCase()); recheckAll(); }]);
@@ -426,7 +429,7 @@ export function spellingMenu(box: HTMLElement, e: MouseEvent, at?: { x: number; 
     if (!r) return false;
     const word = r.toString();
     const sugg = speller.suggestions(word);
-    for (const w of sugg) items.push([w, () => replace(box, r, word, w)]);
+    for (const w of sugg) items.push([w, () => replace(box, r, word, w), open]);
     if (!sugg.length) items.push(['No Suggestions', () => {}, false]);
     items.push(null);
     items.push([`Add “${word}” to This Project’s Dictionary`, () => void addToProject(word), !!project && !project.readOnly]);

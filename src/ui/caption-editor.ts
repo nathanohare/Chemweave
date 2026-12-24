@@ -171,7 +171,8 @@ export class CaptionEditor {
     ta.addEventListener('keydown', (e) => this.onKey(e));
     ta.addEventListener('beforeinput', (e) => this.beforeInput(e));
     ta.addEventListener('input', () => this.onInput());
-    ta.addEventListener('compositionstart', () => this.ed.compositionStart());
+    // (an input method starting closes the right-click menu, as a key does: its fixes are for the text as it was)
+    ta.addEventListener('compositionstart', () => { this.closeMenu(); this.ed.compositionStart(); });
     ta.addEventListener('compositionupdate', (e) => this.ed.compositionUpdate(e.data ?? ''));
     ta.addEventListener('compositionend', (e) => { this.ed.compositionEnd(e.data ?? ''); this.syncInput(); });
     ta.addEventListener('copy', (e) => this.copy(e, false));
@@ -737,6 +738,8 @@ export class CaptionEditor {
   }
 
   private beforeInput(e: InputEvent): void {
+    // (text can come without a key: an emoji picker, dictation)
+    this.closeMenu();
     if (e.isComposing) return;
     const t = e.inputType;
     const ed = this.ed;
@@ -760,6 +763,7 @@ export class CaptionEditor {
   /** Typing a browser didn't announce first (older ones): the field holds what was typed. */
   private onInput(): void {
     if (this.ed.composing !== null) return;
+    this.closeMenu();
     const v = this.ta.value;
     const sel = this.ed.collapsed ? '' : richToPlain(this.ed.selected());
     if (v !== sel) this.ed.type(v);
