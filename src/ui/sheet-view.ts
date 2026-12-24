@@ -12,7 +12,7 @@ import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } fr
 import { fillOnSpill, spillText } from '../sheet/spill-guard';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { dateKind, formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
-import { readTyped, isError, CellError, percentEntry, type Value } from '../sheet/values';
+import { readTyped, isError, CellError, percentEntry, isPercent, type Value } from '../sheet/values';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
 import { freeForText, runsAs, textSpan } from '../sheet/text-run';
@@ -3681,7 +3681,7 @@ export class SheetView {
               else {
                 const had = s.styleAt(r, c)?.numFmt, own = had && /^general$/i.test(had) ? undefined : had;
                 // (a date into a percent or text cell as the box shows it: its day number would be 100 times too small, or a text)
-                s.typeInput(r, c, own && (own === '@' || own.includes('%')) ? text : raw, runs);
+                s.typeInput(r, c, own && (own === '@' || isPercent(own)) ? text : raw, runs);
                 // (the format of the cell it comes from, not the one the typing alone suggests: 95.0%, not 95%)
                 // (95% goes in as 95 under a heading that says %: no percentage any more)
                 const now = s.styleAt(r, c)?.numFmt;
@@ -3771,7 +3771,7 @@ export class SheetView {
     if (!e || !this.sheet) return false;
     if (this.input.value.startsWith('=')) return true;
     const base = this.sheet.styleAt(e.r, e.c);
-    this.input.toggle(key, !!base?.[key as 'bold' | 'italic' | 'underline']);
+    this.input.toggle(key, !!base?.[key as 'bold' | 'italic' | 'underline'], base?.excel?.u);
     this.input.focus();
     this.host.changed();
     return true;

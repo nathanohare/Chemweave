@@ -60,6 +60,33 @@ const MANY: ReadonlySet<string> = new Set(['H', 'D', 'F', 'Cl', 'Br', 'I']);
 const ION_LIGAND = /\((?:CN|NC|NCS|SCN|NCSe|SeCN|NCO|OCN|N3|NO2|ONO|NO3|S(?:H|Me|Et|Ph|tBu)|(C2O4|ox|SO4|SO3|CO3|S2O3|mal|cat|mnt))\)(\d*)/g;
 /** A halide, OH, alkoxide or carboxylate, a group that bridges two metals: [1] its name, [2] how many; not the carbenes IPr, IMes, ICy and IAd. */
 const BRIDGING = /(Cl|Br|I(?!Pr|Mes|Cy|Ad|[a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g;
+/** `f` with each ligand in round brackets of its own, however deep (P(O)Ph3), S(O)Me2 in another pair), as one ·; an alkyl or aryl alone in them, (Me), stays. */
+function ligandsAsDots(f: string): string {
+  let out = '', depth = 0, from = 0;
+  for (let i = 0; i < f.length; i++) {
+    if (f[i] === '(' && depth++ === 0) from = i;
+    else if (f[i] === ')' && depth > 0) {
+      if (--depth === 0) { const ligand = f.slice(from, i + 1); out += /^\((?:Me|Et|Ph|CH3)\)$/.test(ligand) ? ligand : '·'; }
+    } else if (depth === 0) out += f[i];
+  }
+  return depth ? out + f.slice(from) : out;
+}
+
+/** How many alkyls and aryls are on the metal of a complex's formula, one after another too: 2 in [PtMe2Cl2], [PtMePhCl2] and [Pt(Me)(Ph)Cl2]. */
+function metalAlkyls(formula: string): number {
+  const f = ligandsAsDots(formula).replace(/C\d{1,2}(?:H\d{0,2})?Me\d?/g, '·');
+  const before = /^\[?[A-Z][a-z]?(?=\(?(?:Me|Et|Ph|CH3))|[\d)·]|Cl|Br/g, alkyl = /\(?(?:Me|Et|Ph|CH3)(?![a-z])\)?(\d?)/y;
+  let count = 0;
+  while (before.exec(f)) {
+    let run = 0;
+    alkyl.lastIndex = before.lastIndex;
+    for (let m = alkyl.exec(f); m; m = alkyl.exec(f)) { before.lastIndex = alkyl.lastIndex; run += Number(m[1] || 1); }
+    // (not the Me2 of an Me2NH, an Me2S, an Me2PhP or an Me2AsMe)
+    if (!/^(?:[NOPS\d]|As)/.test(f.slice(before.lastIndex, before.lastIndex + 2))) count += run;
+  }
+  return count;
+}
+
 /** A carboxylate or sulfonate, however it is written: [1] how many. */
 const ACID = /(?:O(?:Ac|Piv|Tf|Ts|Ms|Bz)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA)(?![a-z])\)?(\d*)/g;
 /**
@@ -77,7 +104,7 @@ export function dimerUnit(formula: string): boolean {
   const ions = [...f.matchAll(ION_LIGAND)].reduce((t, m) => t + Number(m[2] || 1) * (m[1] ? 2 : 1), 0);
   const halides = groups.filter((g) => !/^O[^H]/.test(g.name)).reduce((t, g) => t + g.n, 0) + [...f.matchAll(/F(?![a-z])\)?(\d*)/g)].reduce((t, m) => t + Number(m[1] || 1), 0);
   // (an alkyl or aryl on the metal has a charge as a halide has, [PtMe2Cl2]2-; not the methyls of a PMe2Ph, a C6Me6 or an Me2NH, nor the three of the tetramer [PtMe3I]4)
-  const alkyls = [...f.replace(/\((?!(?:Me|Et|Ph|CH3)\))[^()]*\)|C\d{1,2}(?:H\d{0,2})?Me\d?/g, '·').matchAll(/(?:^\[?[A-Z][a-z]?|[\d)·]|Cl|Br)\(?(?:Me|Et|Ph|CH3)(?![a-z])\)?(\d?)(?![NOPS\d])/g)].reduce((t, m) => t + Number(m[1] || 1), 0);
+  const alkyls = metalAlkyls(f);
   if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(f)) {
     if (![...f.matchAll(/[A-Z][a-z]?/g)].some((m) => isMetal(SYMBOLS.indexOf(m[0])))) return false;
     return ions < 2 && !(halides > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));

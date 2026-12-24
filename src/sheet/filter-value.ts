@@ -39,9 +39,12 @@ const UNIT_CELLS = 1000;
 /** What was typed, as a number in the unit a cell's format or its heading shows; the text itself where that unit can't say it. */
 function inUnit(s: Sheet, row: number, col: number, typed: unknown, text: string): number | string {
   const unit = formatUnit(s.styleAt(row, col)?.numFmt ?? '');
+  // (a minus sign, −, before a number is read as a hyphen is: this column holds numbers)
+  const as = text.replace(/^\s*−/, '-');
+  if (as !== text) typed = readTyped(as).value;
   // (a unit only this column's format knows, "0 kg", typed the same way)
-  const same = unit ? /^\s*([+\-−]?[\d.,]+)\s*(\S.*)$/.exec(text) : null;
-  const { input } = same && same[2].trim() === unit ? { input: same[1] } : s.unitEntryAt(row, col, text);
+  const same = unit ? /^\s*([+-]?[\d.,]+)\s*(\S.*)$/.exec(as) : null;
+  const { input } = same && same[2].trim() === unit ? { input: same[1] } : s.unitEntryAt(row, col, as);
   if (input.startsWith("'")) return text;
   const v = readTyped(input).value;
   return typeof v === 'number' ? v : typeof typed === 'number' ? typed : text;

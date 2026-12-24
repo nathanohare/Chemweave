@@ -6,6 +6,7 @@
 // step keeps its roles, so a single loop can be arranged again after its text is swapped for
 // structures.
 
+import { newArrowSizes } from '../style';
 import type { Arrow, Caption, Doc, StepRoles, TextRun } from '../model';
 import type { Rect, Vec } from '../geom';
 import { chemRuns } from '../text/chemtext';
@@ -255,7 +256,7 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
     };
     const arrowLook = (): Omit<Arrow, 'id' | 'tail' | 'head'> => ({
       headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0,
-      headLength: doc.style.arrowHeadLength ?? doc.style.lineWidth * 10, headWidth: doc.style.arrowHeadWidth ?? doc.style.lineWidth * 2.5,
+      ...newArrowSizes(doc.style),
     });
     // These arrows have temporary positions. Their complete roles come from the cycle.
     const scope: Scope = { atoms: new Set(), captions: new Set(), shapes: new Set(), arrows: new Set(), fixedRoles: true };

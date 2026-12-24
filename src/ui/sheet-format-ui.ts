@@ -705,6 +705,8 @@ export class SheetFormatting {
       return;
     }
     if (!free && s.insertLosesData('row', R.r1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
+    // (a filter from its first record on, over the same columns: its buttons go up to the new header row, its conditions kept)
+    const F = s.filter?.range, own = !!F && F.r1 === R.r1 && F.c1 === R.c1 && F.c2 === R.c2;
     this.host.edit('Header Row', (sh) => {
       const row = free ? above : R.r1;
       if (!free) sh.insertRows(row, 1);
@@ -713,7 +715,10 @@ export class SheetFormatting {
       // (as text, one like "5 g" too, which a column in mg would take for 5000)
       names.forEach((n, i) => { const t = textInput(n); sh.setInput(row, R.c1 + i, /^\s*[+\-−]?\.?\d/.test(t) ? `'${t}` : t); });
       sh.setTables(sh.tables.map((x) => (x.id === t.id ? { ...x, header: true, range } : x)));
-      if (!sh.filter && !was.noFilter) sh.setFilter({ range, conditions: {} });
+      // (the rows moved down first: the conditions are tried on their values where they are now)
+      if (own && sh.filter && !free) this.host.view.wb?.recalc();
+      if (own && sh.filter) sh.setFilter({ ...sh.filter, range: { ...sh.filter.range, r1: row } });
+      else if (!sh.filter && !was.noFilter) sh.setFilter({ range, conditions: {} });
     });
   }
 
