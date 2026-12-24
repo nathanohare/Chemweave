@@ -6,13 +6,13 @@
 
 import { describe, it, expect } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { Deck, type DeckData } from '../src/deck/deck';
+import { Deck } from '../src/deck/deck';
 import { newDocument, type DocObject, type DocText } from '../src/document/document';
 import { readDoc } from '../src/io/doc-binary';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { PICTURE_STANDIN_FLAT_NOTE } from '../src/io/picture-note';
 import { readPptx } from '../src/io/pptx-read';
-import { writePptx } from '../src/io/pptx-write';
+import { writePptx, type DeckData } from '../src/io/pptx-write';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import { Doc, type ParaStyle, type TextRun } from '../src/model';
 import * as rt from '../src/richtext';
