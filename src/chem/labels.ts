@@ -644,7 +644,8 @@ export function tokenize(label: string): Token[] {
       const afterMain = chainIn || (!!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text));
       // (alone in brackets of its own, (PtBu3) or [NiPr2], as isMetalLabel reads it: startsAsGroup)
       // (with its hydrogen before it too, (HPtBu3)+ or PdCl2(HPtBu2)2)
-      const bracketed = /^[([]$/.test(out[out.length - (out[out.length - 1]?.text === 'H' ? 2 : 1)]?.text ?? '') && BRACKETED_GROUP.test(rest);
+      const own = out[out.length - 1]?.text === 'H' && !(out[out.length - 1].count > 1) ? 'H' : '';
+      const bracketed = /^[([]$/.test(out[out.length - (own ? 2 : 1)]?.text ?? '') && BRACKETED_GROUP.test(own + rest);
       // (and after its own hydrogen, HPtBu3+ or HPtBu2, a phosphonium or a phosphine)
       const phosphineP = (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (bracketed && rest[0] === 'P');

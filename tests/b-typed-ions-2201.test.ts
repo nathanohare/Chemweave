@@ -147,8 +147,9 @@ describe('ions typed as text', () => {
       expect(warned(drawn(label, 0, true)), label).toBe('');
       if (!label.startsWith('Pd')) expect(canonical(tip(drawn(label, 0, true)) ?? ''), label).toBe(canonical(smiles));
     }
-    // no source needed: platinum hydrides with the metal written first
+    // no source needed: platinum hydrides, chloride and butyl, each with two trimethylphosphines beside it
     expect(saved(drawn('HPtCl(PMe3)2', 0, true))).toBe(canonical('[PtH]Cl.CP(C)C.CP(C)C'));
+    expect(saved(drawn('(HPtBu)(PMe3)2', 0, true))).toBe(canonical('CCCC[PtH].CP(C)C.CP(C)C'));
   });
   it.each([
     // no source needed: tetramethylammonium and tri-tert-butylphosphonium, written out
