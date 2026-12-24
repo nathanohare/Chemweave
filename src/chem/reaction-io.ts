@@ -349,8 +349,8 @@ export function groupsAsInMolblock(cx: string, withCoords: string, molblock: str
  * into one |…| block after the whole reaction, as ChemAxon's CXSMILES has it for reactions: atom
  * indices counted across the reaction in the order written (reactants, agents, products), and each
  * species' and/or groups numbered on, so two species' &1 don't become one group (with `shared`,
- * the same name in two species is one group). Extras of any other kind are left out (the engine
- * writes only enhanced stereo here).
+ * the same name in two species is one group). A polymer's repeat groups (Sg:n:1,2:n:ht) are kept too, their
+ * atoms counted on. Extras of any other kind are left out (the engine writes only enhanced stereo here).
  */
 export function reactionSmiles(parts: ReactionParts<string>, shared = false): string {
   let offset = 0;
@@ -359,11 +359,12 @@ export function reactionSmiles(parts: ReactionParts<string>, shared = false): st
   // them (groupsAsInMolblock), so the same name in two species is one group, numbered once)
   const across = new Map<string, string>();
   // (the fields in the order first met; one a: field for every absolute centre)
-  const fields: { name: string; ids: number[] }[] = [];
+  const fields: { name: string; ids: number[] }[] = [], units: string[] = [];
   const side = (list: string[]) => list.map((t) => {
     const cx = cxSmiles(t);
     const smiles = cx ? cx.smiles : t.trim();
     if (cx) {
+      for (const [, atoms, label] of cx.extras.matchAll(/(?:^|,)Sg:n:(\d{1,6}(?:,\d{1,6}){0,5000}):([\w-]{1,24}):ht(?=,|$)/g)) units.push(`Sg:n:${atoms.split(',').map((i) => +i + offset).join(',')}:${label}:ht`);
       // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
       const own = shared ? across : new Map<string, string>();
       let cur: number[] | null = null;
@@ -388,7 +389,7 @@ export function reactionSmiles(parts: ReactionParts<string>, shared = false): st
     return smiles;
   }).join('.');
   const r = side(parts.reactants), a = side(parts.agents), p = side(parts.products);
-  return `${r}>${a}>${p}${fields.length ? ` |${fields.map((x) => `${x.name}:${x.ids.join(',')}`).join(',')}|` : ''}`;
+  return `${r}>${a}>${p}${fields.length || units.length ? ` |${[...fields.map((x) => `${x.name}:${x.ids.join(',')}`), ...units].join(',')}|` : ''}`;
 }
 
 /** Is this text an RXN file? */

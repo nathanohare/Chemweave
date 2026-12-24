@@ -1,0 +1,42 @@
+# Dependency version updates: once a month, into staging (every pull request targets staging,
+# docs/developers.md), grouped so each ecosystem opens at most two: one for minor and patch
+# releases, one for major releases. GitHub reads this file from main only. Security updates ignore
+# target-branch and open against main, where main-from-staging.yml moves them to staging.
+# The Python packages in scripts/recognition are left out on purpose: they are pinned to export a
+# trained model, and newer versions can change what it does.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    target-branch: staging
+    schedule:
+      interval: monthly
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+      npm-major:
+        update-types: [major]
+
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    target-branch: staging
+    schedule:
+      interval: monthly
+    # src-tauri/ counts as part of the app to the changelog check; an update needs no release note
+    labels: [dependencies, no changelog]
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+      cargo-major:
+        update-types: [major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: staging
+    schedule:
+      interval: monthly
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
+      actions-major:
+        update-types: [major]
