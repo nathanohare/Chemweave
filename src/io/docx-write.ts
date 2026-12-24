@@ -36,7 +36,7 @@ import { contentsAlt } from '../accessibility';
 import { THEMES, THEME_COLORS, THEME_FONTS, type DocDesign } from '../document/themes';
 import { DEFAULT_THEME, type WorkbookTheme } from '../sheet/themes';
 import { themeXml } from './xlsx-view';
-import { withoutDoctype } from './xml';
+import { parseNoDoctype, withoutDoctype } from './xml';
 import { facesToEmbed, newGuid, obfuscate, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { asPictureFile, brokenBitmap, picturePart, sniffPicture } from './picture-parts';
@@ -75,7 +75,7 @@ import { appPropsXml, controlTag, corePropsXml, relativeTarget, writeKeptParts, 
 import { defaultTabTwips, settingsChildren } from './docx-settings';
 import { cmlGuid, contentsSig, writeCml } from './cml';
 import {
-  BIB_MARK, CHART_NAME, CHUNK_GONE_NOTE, chunkKey, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, textDirection, twips, toWordDate, type DocxModel,
+  BIB_MARK, CHART_NAME, CHUNK_GONE_NOTE, chunkKey, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, textDirection, twips, toWordDate, type DocxModel, badW14,
 } from './docx-base';
 import { minOf, maxOf, pushAll } from './min-max';
 import { OBJECT_LOST_NOTE, PICTURE_EFFECTS_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE, PICTURE_WORKED_IN_NOTE } from './picture-note';
@@ -3376,8 +3376,20 @@ function textEffects(r: TextRun, color: string | undefined): string {
     textOutline: (r.outline ?? '').toLowerCase() === (was.outline ?? '') && r.outlineW === was.outlineW,
     textFill: !!r.noFill === !!was.noFill && (r.transparency || 0) === (was.transparency || 0) && fillStill(r, kept.get('textFill')),
   };
-  return W14_FX.map((k) => (kept.has(k) && same[k] !== false ? kept.get(k)! : made[k] ?? '')).join('');
+  return W14_FX.map((k) => (kept.has(k) && same[k] !== false && soundW14(kept.get(k)!) ? kept.get(k)! : made[k] ?? '')).join('');
 }
+
+/** Whether a kept text effect can be written back: it can be read, and holds nothing Word calls damaged (a document saved before that was looked at on reading may). */
+function soundW14(xml: string): boolean {
+  let ok = w14Checked.get(xml);
+  if (ok === undefined) {
+    try { const el = parseNoDoctype(`<x xmlns:w14="${W14_NS}">${xml}</x>`).documentElement.firstElementChild; ok = !!el && !badW14(el); } catch { ok = false; }
+    if (w14Checked.size > 500) w14Checked.clear();
+    w14Checked.set(xml, ok);
+  }
+  return ok;
+}
+const w14Checked = new Map<string, boolean>();
 
 /** Whether a run still has the color it was read with beside its kept text fill (docx-read.ts withFillColor): one given to it since wins over the fill, as Word shows the fill, not w:color. */
 function fillStill(r: TextRun, fill: string | undefined): boolean {
