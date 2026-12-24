@@ -15,7 +15,8 @@ import { TEXT_FUNCTIONS } from './fn-text';
 import { STATS_FUNCTIONS } from './fn-stats';
 import { ANALYSIS_FUNCTIONS } from './fn-analysis';
 import { CHEM_FUNCTIONS } from './fn-chem';
-import { MolProps, PROPERTIES, molIdentity, propertyValue } from './properties';
+import { differentIsomers } from '../chem/left-out-stereo';
+import { MolProps, PROPERTIES, identityParts, molIdentity, propertyValue } from './properties';
 import { hammettValue, hammettWhat, orthoAsPara } from './hammett-fn';
 import type { HammettResult } from '../chem/hammett-match';
 import { ISOTOPE_FUNCTIONS, isotopeValue, noAtoms, readsAsFormula, type IsotopeSource } from './isotopes';
@@ -1363,7 +1364,7 @@ function isotopeOf(name: string, from: CompoundSource, extra: Value[], host: Eva
 /**
  * DUPLICATE(B2, B:B): the first other cell of the block holding the same molecule as B2 (the
  * same InChIKey, so the same compound however it was drawn; a racemate and its enantiomer are not
- * the same: molIdentity), or "" when there is none.
+ * the same: molIdentity; nor are cisplatin and transplatin where both are drawn), or "" when there is none.
  */
 function duplicate(argNodes: Node[], host: EvalHost): Value {
   const usage = 'DUPLICATE needs a structure cell and the cells to look in: DUPLICATE(B2,B:B)';
@@ -1380,35 +1381,41 @@ function duplicate(argNodes: Node[], host: EvalHost): Value {
   if (mol === null) return '';
   if (isError(mol)) return mol;
   if (!host.identities) return '';
-  const me = molIdentity(mol);
+  const me = identityParts(molIdentity(mol));
   const range = resolvedRange(b.v, host);
   if (isError(range)) return range;
   const ids = host.identities(b.v.sheet, range);
   // the formula's own sheet named or not (DUPLICATE(B2,Sheet1!B:B) on Sheet1) is the same sheet
   const sameSheet = host.sameSheet ? host.sameSheet(a.v.sheet, b.v.sheet) : (a.v.sheet ?? '').toLowerCase() === (b.v.sheet ?? '').toLowerCase();
   const index = identityIndex(ids);
-  for (const [i, j] of index.first.get(me) ?? []) {
-    const row = range.r1 + i, col = range.c1 + j;
-    if (sameSheet && row === a.v.a.row && col === a.v.a.col) continue;
-    return (b.v.sheet !== undefined && !sameSheet ? `${b.v.sheet}!` : '') + cellName(row, col);
+  // (the first of the cells that aren't surely another isomer: SMILES text, or a drawing that doesn't show it, is any of them)
+  let first: [number, number] | null = null;
+  for (const { isomer, at } of index.first.get(me.id) ?? []) {
+    if (differentIsomers(me.isomer, isomer)) continue;
+    const other = at.find(([i, j]) => !(sameSheet && range.r1 + i === a.v.a.row && range.c1 + j === a.v.a.col));
+    if (other && (!first || other[0] < first[0] || (other[0] === first[0] && other[1] < first[1]))) first = other;
   }
+  if (first) return (b.v.sheet !== undefined && !sameSheet ? `${b.v.sheet}!` : '') + cellName(range.r1 + first[0], range.c1 + first[1]);
   return index.busy ? ERR.busy() : '';
 }
 
-/** Where each molecule of an identities block first appears (its first two cells), worked out once per block. */
-const identityIndexes = new WeakMap<object, { first: Map<string, [number, number][]>; busy: boolean }>();
-function identityIndex(ids: (string | CellError | null)[][]): { first: Map<string, [number, number][]>; busy: boolean } {
+/** Where each molecule of an identities block first appears (its first two cells, for each isomer told apart), worked out once per block. */
+interface IdentityIndex { first: Map<string, { isomer: string; at: [number, number][] }[]>; busy: boolean }
+const identityIndexes = new WeakMap<object, IdentityIndex>();
+function identityIndex(ids: (string | CellError | null)[][]): IdentityIndex {
   let got = identityIndexes.get(ids);
   if (got) return got;
-  const first = new Map<string, [number, number][]>();
+  const first: IdentityIndex['first'] = new Map(), at = new Map<string, [number, number][]>();
   let busy = false;
   for (let i = 0; i < ids.length; i++) {
     for (let j = 0; j < ids[i].length; j++) {
       const id = ids[i][j];
       if (typeof id === 'string') {
-        const at = first.get(id);
-        if (!at) first.set(id, [[i, j]]);
-        else if (at.length < 2) at.push([i, j]);
+        const cells = at.get(id);
+        if (cells) { if (cells.length < 2) cells.push([i, j]); continue; }
+        const one: [number, number][] = [[i, j]], parts = identityParts(id), same = first.get(parts.id);
+        at.set(id, one);
+        if (same) same.push({ isomer: parts.isomer, at: one }); else first.set(parts.id, [{ isomer: parts.isomer, at: one }]);
       } else if (isError(id) && id.code === '#BUSY!') busy = true;
     }
   }

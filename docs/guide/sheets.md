@@ -43,7 +43,7 @@ Click in your table and choose **Home** tab ▸ **Properties** (or **Insert ▸ 
 
 Formula, MW, Exact mass, HRMS m/z, cLogP, TPSA, H-bond donors, H-bond acceptors, Rotatable bonds, logS, pKa, pKaH, bp (est.), mp (est.), SMILES, InChIKey and **Duplicate of**. The last five before SMILES are estimates from the structure, not measured values.
 
-Each column fills itself in for every row and updates when you change a structure. **Duplicate of** names the first other row with the same compound (same InChIKey), so a compound entered twice shows immediately.
+Each column fills itself in for every row and updates when you change a structure. **Duplicate of** names the first other row with the same compound (same InChIKey), so a compound entered twice shows immediately. Two drawings that show different isomers an InChIKey has no sign for are not the same compound: cisplatin and transplatin, *fac* and *mer*, or the two enantiomers of an allene or a hindered biaryl.
 
 Any calculated value can be typed over, for example with a measured mass. The cell is marked as typed over, and **Reset to Calculated** puts the calculated value back.
 
