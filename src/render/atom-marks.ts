@@ -11,6 +11,7 @@
 
 import type { Atom, Doc } from '../model';
 import type { Rect } from '../geom';
+import { bondWidths } from '../style';
 
 const CAP = 0.716; // Arial cap height / font size
 
@@ -88,6 +89,39 @@ export function attachStarSize(labelSize: number): number {
 /** The shaded ball of a polymer bead point of attachment: its radius, from the label size. */
 export function attachBeadSize(labelSize: number): number {
   return 0.65 * labelSize;
+}
+
+/** The wavy line of a point of attachment: how many waves it has, each half the bold width long, and half its length. */
+export function attachWaveSize(labelSize: number, boldWidth: number): { waves: number; half: number } {
+  const waves = Math.max(2, Math.min(60, Math.round((1.5 * labelSize + 3) / (boldWidth / 2))));
+  return { waves, half: (waves * boldWidth) / 4 };
+}
+
+/** `box` with room for the marks of the points of attachment among `atoms` (the wavy line across a bond's end, the star, the ball, the diamond). */
+export function withAttachMarks(doc: Doc, atoms: Iterable<number>, box: Rect): Rect {
+  const out = { ...box };
+  const take = (a: Atom, w: number, h: number) => {
+    out.x1 = Math.min(out.x1, a.x - w); out.x2 = Math.max(out.x2, a.x + w);
+    out.y1 = Math.min(out.y1, a.y - h); out.y2 = Math.max(out.y2, a.y + h);
+  };
+  for (const id of atoms) {
+    const a = doc.atoms.get(id);
+    if (!a?.attach) continue;
+    if (a.attach === 'Wavy') {
+      for (const bid of doc.adj.get(id) ?? []) {
+        const b = doc.bonds.get(bid)!, o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
+        const len = Math.hypot(o.x - a.x, o.y - a.y);
+        if (!len) continue;
+        const { half } = attachWaveSize(doc.style.labelSize * (b.s ?? 1), bondWidths(doc.style, b).boldWidth);
+        take(a, (half * Math.abs(o.y - a.y)) / len, (half * Math.abs(o.x - a.x)) / len);
+      }
+    } else {
+      const size = doc.style.labelSize * (a.s ?? 1);
+      const r = a.attach === 'Star' ? attachStarSize(size) : a.attach === 'PolymerBead' ? attachBeadSize(size) : attachDiamondSize(size);
+      take(a, r, r);
+    }
+  }
+  return out;
 }
 
 /** Whether an attachment point is drawn as a black diamond, with its number in it when it has one: also a kind a file names that this program doesn't know, so that it shows. */

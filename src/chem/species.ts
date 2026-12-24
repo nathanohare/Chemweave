@@ -81,7 +81,8 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   if (/[⁰¹²³⁴⁵⁶⁷⁸⁹][+-]$/.test(t)) t = t.slice(0, -1) + (t.endsWith('+') ? '⁺' : '⁻');
   // (SO42⁻ and [Fe(CN)6]3⁻, only the sign raised: the digit is the charge's where it is with the sign on the line too. After one
   // element alone it counts its atoms, O2⁻ and Al13⁻)
-  if (/\d[⁺⁻]$/.test(t) && /[A-Z].*[A-Z]/.test(t)) {
+  // (nor a digit set as a subscript before it, (PPh3)2Pd₂⁺)
+  if (/\d[⁺⁻]$/.test(t) && !/[₀-₉][⁺⁻]$/.test(written) && /[A-Z].*[A-Z]/.test(t)) {
     const level = t.slice(0, -1) + SUP[t[t.length - 1]];
     if (/\]\d[+-]$/.test(level) || (!SPECIES_BY_NAME.has(t.slice(0, -1)) && chargeDigitAt(level) !== undefined)) t = level;
   }

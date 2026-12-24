@@ -280,13 +280,25 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   const own = withoutExchange(text);
   return (own === text ? null : solventRead(own)) ?? solventRead(text);
 }
+/** What the short headers read last name: a paper writes the same "(400 MHz, CDCl3)" before every compound's list. */
+const headersRead = new Map<string, HeaderSolvent | null>();
+function repeatedHeader(before: string, after: string, protiated: boolean): HeaderSolvent | null {
+  if (before.length + after.length > 200) return headerSolventOf(before, after, true, protiated);
+  const key = `${protiated ? 1 : 0}${before}\0,${after}`;
+  let got = headersRead.get(key);
+  if (got === undefined) {
+    if (headersRead.size >= 100) headersRead.clear();
+    headersRead.set(key, (got = headerSolventOf(before, after, true, protiated)));
+  }
+  return got && { ...got };
+}
 function solventRead(text: string): HeaderSolvent | null {
   const heads = reportHeaders(text);
   const early = heads.find((h) => !h.late);
   // (a report of 2H, run in a protiated solvent: its CHCl3 is no CDCl3)
   const label = /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)[\s-]{0,3}(?:\{[^{}]{0,40}\})?[\s\-‐‑–—−]{0,3}NMR/.exec(plainDigits(text));
   const protiated = !!label && label[1] === '2H';
-  const fromEarly = early ? headerSolventOf(early.before, early.after, true, protiated) : null;
+  const fromEarly = early ? repeatedHeader(early.before, early.after, protiated) : null;
   if (fromEarly) return fromEarly;
   // (a literature comparison's bracket in the preamble names no solvent of this sample: "1H NMR; cf. lit. (300 MHz, acetone); δ")
   let pre = withoutLiteratureBrackets(text.slice(0, preambleEnd(text)));

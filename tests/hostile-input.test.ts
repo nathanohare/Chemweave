@@ -102,6 +102,8 @@ export const READERS: Reader[] = [
   // (the tags a resonance hybrid's bonds and atoms are kept in)
   { entry: 'src/chem/hybrid.ts', fn: 'readHybridBond', sample: '{"order":2,"drawn":1.5}', args: [1.5] },
   { entry: 'src/chem/hybrid.ts', fn: 'readHybridAtom', sample: '{"charge":-1,"radical":"doublet","file":-1,"z":8}', args: [8, -1] },
+  // (what was seen of a shared SI project)
+  { entry: 'src/si/share/review.ts', fn: 'readSeen', sample: '{"base":{"PC_1.1":4},"cards":{"c-1|yield":{"PC_1.1":6}}}', nest: jsonNest },
   { entry: 'src/chem/cif.ts', fn: 'readCif', sample: CIF, grow: cifOf },
   { entry: 'src/io/cdxml.ts', fn: 'readCdxml', sample: CDXML, nest: (n) => '<CDXML>' + '<group>'.repeat(n) + '</group>'.repeat(n) + '</CDXML>', depth: XML_DEPTH, grow: cdxmlOf },
   { entry: 'src/si/ms-reports.ts', fn: 'readMzml', sample: MZML, nest: (n) => '<mzML>' + '<run>'.repeat(n) + '</run>'.repeat(n) + '</mzML>', depth: XML_DEPTH, grow: mzmlOf, growTo: 5_000 },
@@ -117,6 +119,8 @@ export const READERS: Reader[] = [
   { entry: 'src/chem/stereo.ts', fn: 'readCtab', sample: MOL, grow: molOf, growTo: 999 },
   { entry: 'src/chem/reaction-io.ts', fn: 'parseRxn', sample: RXN },
   { entry: 'src/chem/nmr/check.ts', fn: 'parsePeakLists', sample: PEAKS },
+  { entry: 'src/chem/nmr/check.ts', fn: 'parsePeakReport', sample: PEAKS },
+  { entry: 'src/si/nmr.ts', fn: 'readPeaks', sample: PEAKS },
   { entry: 'src/document/references.ts', fn: 'parseBibtex', sample: BIBTEX, nest: (n) => `@article{k, title = ${'{'.repeat(n)}x${'}'.repeat(n)}}`, grow: bibOf, growTo: 5_000 },
   { entry: 'src/document/references.ts', fn: 'parseRis', sample: RIS },
   { entry: 'src/library/online.ts', fn: 'parseZoteroLink', sample: '{"library":"users/1","key":"example","version":4}', nest: jsonNest },
