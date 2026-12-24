@@ -25,7 +25,7 @@ import { isoSerial } from '../sheet/dates';
 import { GRID_NAME, gridOf, gridNameXml, crossRefs, cutAway, heldCells, readGridName, readsKey, restoreCopies, restoreSheet, tidy, rowKey, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Drawn, type Grid, type Mover, type PutBack } from './xlsx-relocate';
 import { officeLink, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables, runsIn } from '../sheet/workbook';
-import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
+import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, typedRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
 import { mapNameSheets, nameParts, normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
 import { formulaParts, mapPlain } from '../sheet/formula-parts';
@@ -1903,7 +1903,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const code = vba && own.codeName ? ` codeName="${xmlAttr(own.codeName)}"` : '';
     const outlinePr = outlinePrXml(s);
     const tabColor = own.excel?.tabColor ?? '';
-    // (rows an Advanced Filter left out, with no AutoFilter: Excel's Clear shows them again, and its SUBTOTAL passes over them)
+    // (rows an Advanced Filter left out, with no AutoFilter: filterMode says that the sheet has rows a filter hid, ECMA-376 Part 1, 18.3.1.82)
     const filterMode = s.filter ? !filterTable : leftOut.length > 0;
     const sheetPr = filterMode || page.fitToPage || outlinePr || code || tabColor
       ? `<sheetPr${code}${filterMode ? ' filterMode="1"' : ''}>${tabColor}${outlinePr}${page.fitToPage ? '<pageSetUpPr fitToPage="1"/>' : ''}</sheetPr>`
@@ -3358,11 +3358,11 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         // (a condition that can't be asked about a row: those hidden in the list are the filter's, but for a folded group's)
         if (unread) markFiltered(s, afRange);
         filters.push({ s, f: { range: afRange, conditions }, marked });
-      } else if (!ms?.leftOut && isOn(kid(ws, 'sheetPr')?.getAttribute('filterMode') ?? null)) {
+      } else if (isOn(kid(ws, 'sheetPr')?.getAttribute('filterMode') ?? null)) {
         // (Excel's own Advanced Filter: its list is in a name of the sheet's)
         const at = String(allSheetEls.indexOf(el));
         const name = definedNames.find((d) => d.getAttribute('name') === '_xlnm._FilterDatabase' && d.getAttribute('localSheetId') === at)?.textContent ?? '';
-        const list = parseRange(name.slice(name.lastIndexOf('!') + 1).replaceAll('$', ''));
+        const list = typedRange(name.slice(name.lastIndexOf('!') + 1));
         if (list) markFiltered(s, list);
       }
 

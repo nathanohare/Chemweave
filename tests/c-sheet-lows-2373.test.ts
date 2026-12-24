@@ -26,7 +26,7 @@ function list(filter = true): { wb: Workbook; s: Sheet } {
   if (filter) wb.edit('Advanced Filter', () => { applyAdvancedFilter(s, { list: R(0, 0, 5, 0), criteria: R(0, 2, 1, 2) } as never); });
   return { wb, s };
 }
-/** The file with Chemweave's own part gone and its text changed, as another program writes it. */
+/** The file with its text changed, as another program writes it. */
 function foreign(bytes: Uint8Array, change: (path: string, xml: string) => string): Uint8Array {
   const files = unzipSync(bytes);
   for (const p of Object.keys(files)) {
@@ -47,6 +47,17 @@ describe('rows an Advanced Filter left out', () => {
     const again = unzipSync(await writeXlsx(book, {} as never));
     expect(strFromU8(again['xl/worksheets/sheet1.xml'])).toContain('filterMode="1"');
   });
+  it('are Excel\'s newest ones in a file saved here with others', async () => {
+    const { wb } = list();
+    const saved = foreign(await writeXlsx(wb, {} as never), (p, xml) => (p === 'xl/worksheets/sheet1.xml' ? xml.replace(/<row [^>]*>/g, (t) => {
+      const shown = t.replace(/ hidden="1"/, '');
+      return / r="[56]"/.test(t) ? shown.replace('<row', '<row hidden="1"') : shown;
+    }) : p === 'xl/workbook.xml' ? xml.replace(/<definedNames>.*<\/definedNames>/s, '').replace('</sheets>', '</sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Sheet1!$A:$A</definedName></definedNames>') : xml));
+    const { book } = await readXlsx(saved);
+    expect(marks(book.sheet)).toEqual([[4, 'filter'], [5, 'filter']]);
+    // (1 + 2 + 3 + 4 + 5 without the last two)
+    expect(book.sheet.value(0, 4)).toBe(6);
+  });
   it('stay filtered when a custom view hides them again', () => {
     const { wb, s } = list();
     wb.edit('Hide', () => s.setRowHidden(8, true));
@@ -62,9 +73,9 @@ describe('rows an Advanced Filter left out', () => {
 describe('a cut whose paste asks a question', () => {
   const drawing = (): Contents => { const d = new Doc(); d.edit('draw', () => { const a = d.addAtom(-6, 0), b = d.addAtom(6, 0); d.addBond(a.id, b.id); }); return d.contents(); };
   /** A1 and A2 (a structure and x) cut, and pasted on `at` while `asking` happens with the question open. */
-  const cut = async (at: Range, asking: (w: ReturnType<typeof rig>) => void | Promise<void>, into?: Workbook) => {
+  const cut = async (at: Range, asking: (w: ReturnType<typeof rig>) => void | Promise<void>, into?: Workbook, reading: (w: ReturnType<typeof rig>) => void = () => {}) => {
     let held: { own?: string } = {};
-    const w: ReturnType<typeof rig> = rig(['Sheet1'], { writeCells: async (own: string) => { held = { own }; }, readCells: async () => held, labelsAllow: async () => { await asking(w); return true; } } as never);
+    const w: ReturnType<typeof rig> = rig(['Sheet1'], { writeCells: async (own: string) => { held = { own }; }, readCells: async () => { reading(w); return held; }, labelsAllow: async () => { await asking(w); return true; } } as never);
     w.wb.edit('data', () => { w.wb.sheet.setStructure(0, 0, drawing()); w.wb.sheet.setInput(1, 0, 'x'); });
     w.mode.view.select(R(0, 0, 1, 0), { r: 0, c: 0 });
     await w.mode.copy(true);
@@ -77,6 +88,11 @@ describe('a cut whose paste asks a question', () => {
     const { from, to } = await cut(R(2, 2, 5, 2), (w) => { w.wb.edit('other', () => w.wb.sheet.setInput(1, 0, 'new')); }, rig(['Sheet1']).wb);
     expect([!!from.cell(0, 0)?.structure, from.cell(1, 0)?.input]).toEqual([true, 'new']);
     expect([2, 4].map((r) => !!to.cell(r, 2)?.structure)).toEqual([true, false]);
+  });
+  it('is still moved when typing went in with the paste', async () => {
+    const w = rig(['Sheet1']).wb;
+    const { from, to } = await cut(R(2, 2), () => {}, w, (x) => { x.mode.view.selectCell(7, 7); x.mode.view.editCell('hi'); });
+    expect([!!to.cell(2, 2)?.structure || !!to.cell(7, 7)?.structure, !!from.cell(0, 0)?.structure]).toEqual([true, false]);
   });
   it('is not emptied when it was given up meanwhile', async () => {
     const other = rig(['Sheet1']).wb;

@@ -3388,6 +3388,8 @@ export class SheetMode {
     };
     let to = plan();
     if (!to) return;
+    // (typing that went in just now ended the cut, which this paste still moves; what ends it from here on makes a copy of it)
+    const held = this.clip;
     // (asked about its labels once nothing else is in the way, and looked at again after the answer, as cells may have changed meanwhile)
     if (what !== 'formats' && blockHasStructure(to.b)) {
       const { target: T, out: hidden, under: below } = to;
@@ -3395,7 +3397,7 @@ export class SheetMode {
       // (cut cells changed while the question was open are copied, not moved, as when changed before the paste)
       this.endStaleCut();
       // (and so are those of a cut given up, or followed by another copy, meanwhile)
-      if (cutClip && this.clip !== cutClip) cutClip = null;
+      if (cutClip && this.clip !== held) cutClip = null;
       to = plan();
       if (!to) return;
     }
