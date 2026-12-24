@@ -64,6 +64,8 @@ export interface PushOpts {
   s?: boolean;
   /** Never an S (a single curve, even through the structure). */
   arcOnly?: boolean;
+  /** The width of the arrow's line, which its head is sized by (the drawing's where none is given). */
+  lineWidth?: number;
   /** The arrow being redrawn, which keeps clear of every other arrow but not of itself. */
   self?: number;
   /**
@@ -490,7 +492,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
   const usual = bend ?? 1;
   const sides = side !== undefined ? [side] : [usual, -usual];
   const skip = endAtoms(doc, from, to);
-  const hl = doc.style.arrowHeadLength ?? doc.style.lineWidth * 10;
+  const lw = o.lineWidth ?? doc.style.lineWidth, hl = doc.style.arrowHeadLength ?? lw * 10;
   const starts = toDraw.length ? toDraw : arrowStarts(doc, m, from, c1, tail, lean, facing);
   // (from one of the atom's own bonds onto it: there is little room between them)
   const target = to.kind === 'atom' ? to.id : -1, by = from.kind === 'bond' ? from.id : -1, close = by >= 0 && !!p0?.includes(target);
@@ -527,7 +529,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
       const along = angleOf(sub(h.at, t.at));
       const curl = usualSweep(chordLen / L);
       const small = chordLen < 0.8 * L;
-      const headLen = 0.8 * (small ? Math.min(hl, doc.style.lineWidth * SMALL_HEAD.length) : hl);
+      const headLen = 0.8 * (small ? Math.min(hl, lw * SMALL_HEAD.length) : hl);
       // (a short one is a U, taller than a circle's arc, so that it is nearly straight where its head is)
       const tallest = uShape(chordLen / L);
       // (too low for its line to show beyond its head)
@@ -1493,12 +1495,12 @@ export function sameEnd(a: PushEnd, b: PushEnd): boolean {
  * structure (as an S where one curve can't; an S-shaped arrow stays one). Null when it can't
  * tell what the arrow is drawn between.
  */
-export function cleanUpArrow(doc: Doc, m: Measure, r: Pick<Arrow, 'tail' | 'head' | 'sweep'> & Partial<Pick<Arrow, 'bez' | 'id' | 'headStyle' | 'pin'>>, addPair = false): PushArrow | null {
+export function cleanUpArrow(doc: Doc, m: Measure, r: Pick<Arrow, 'tail' | 'head' | 'sweep'> & Partial<Pick<Arrow, 'bez' | 'id' | 'headStyle' | 'pin' | 'lineWidth'>>, addPair = false): PushArrow | null {
   const from = drawnEnd(doc, m, r, 'tail');
   let to = drawnEnd(doc, m, r, 'head');
   if (sameEnd(from, to)) to = { kind: 'point', p: r.head };
   if (from.kind === 'point' && to.kind === 'point') return freeArc(doc, m, r);
-  return pushArrow(doc, m, from, to, { s: isSBez(r.bez), self: r.id, ...(addPair ? { addPair, fishhook: halfHead(r) } : halfHead(r) ? { fishhook: true } : {}) });
+  return pushArrow(doc, m, from, to, { s: isSBez(r.bez), self: r.id, ...(r.lineWidth ? { lineWidth: r.lineWidth } : {}), ...(addPair ? { addPair, fishhook: halfHead(r) } : halfHead(r) ? { fishhook: true } : {}) });
 }
 
 /**
