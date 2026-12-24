@@ -820,6 +820,20 @@ export function withoutPhase(name: string): string {
   return name.replace(/ ?\((?:g|l|s|aq)\)(?: (?:in|at) .*)?$/, '');
 }
 
+/** One thing a bracket after a reagent says of how it is used, not of what it is: a pressure, a balloon, an excess, how dry or fine it is. */
+const USE = /^(?:\d+(?:\.\d+)? ?(?:atm|bar|mbar|psig?|[kM]Pa|Torr|mm ?Hg)\.?(?: balloon)?|balloon|bubbled|gas(?:eous)?|excess|xs\.?|dry|anhydrous|(?:oven|flame)[- ]dried|(?:finely |freshly )?(?:ground|powdered|distilled|sublimed|recrystallized)|powder|granules?|pellets?|beads|turnings|shavings|dust|foil|wire|solid|neat|slow addition|dropwise|cat\.?|catalytic|activated|degassed)$/i;
+/**
+ * One reagent of a step, its phase or a note in brackets after it left off: H2 of "H2 (1 atm)", K2CO3 of
+ * "K2CO3 (powdered)". Only a note known to say nothing of the compound: "CuSO4 (pentahydrate)", "PdCl2 (dppf)" and
+ * "Et3N (hydrochloride)" are other compounds, and "NaH (60%)" is not all NaH.
+ */
+export function readReagent(name: string): Species | null {
+  const bare = withoutPhase(name), whole = readSpecies(bare);
+  if (whole) return whole;
+  const m = / ?\(([^()]{1,60})\)$/.exec(bare);
+  return m && m[1].split(/[,;]/).every((x) => USE.test(x.trim())) ? readSpecies(withoutPhase(bare.slice(0, m.index))) : null;
+}
+
 /**
  * The species a text box over or under a reaction arrow names when the step's reagents are read
  * (Copy Reaction as SMILES, Stoichiometry Table): such text stays text in the drawing's own formula
@@ -836,7 +850,7 @@ export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | nul
   // (a phase and what follows it are left off one reagent alone: "NH3 (l) at reflux, NaBH4" names two, and
   // an amount, "HCl (g) in dioxane (2 equiv)", is one the Stoichiometry Table reads with its reagent)
   const [piece, next] = reagentPieces(text);
-  return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readSpecies(withoutPhase(piece.name));
+  return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readReagent(piece.name);
 }
 
 /**

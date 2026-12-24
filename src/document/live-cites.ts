@@ -301,6 +301,9 @@ function endNoteName(a: string): string {
 /** Words of a group's name that say nothing of which group it is. */
 const SMALL_WORDS = new Set(['the', 'and', 'for', 'von', 'van', 'der', 'des', 'del', 'los', 'las', 'les', 'die']);
 
+/** The small words of a family name (van, de la): a person's name may have them among its capitals. */
+const PARTICLES = new Set(['van', 'von', 'der', 'den', 'de', 'del', 'della', 'di', 'da', 'dos', 'du', 'la', 'le', 'ten', 'ter', 'zu', 'zur', 'al', 'el', 'bin', 'ibn']);
+
 /** A reference as an EndNote record: the one EndNote gave when nothing was changed here, else written afresh. */
 export function endNoteRecord(r: Reference): string {
   const link = r.live?.app === 'endnote' ? r.live : undefined;
@@ -321,7 +324,11 @@ export function endNoteRecord(r: Reference): string {
     const lastGone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).map((a) => words(a).pop()));
     /** Whether all the words of a group taken out are among these. */
     const whole = (w: string[]) => [...groups.keys()].some((g) => !here.has(bare(g)) && words(g).length > 1 && words(g).every((x) => w.includes(x)));
-    const personal = (a: string) => { const w = words(a), all = a.trim().split(/\s+/), last = w[w.length - 1]; return all.length > 1 && !whole(w) && (/^\p{Lu}\.$/u.test(all[0]) || (all.length < 4 && !/^(?:\p{Lu}+|New|Global|National|International|European|American)$/u.test(all[0]) && all.every((x) => /^\p{Lu}/u.test(x)) && !w.slice(0, -1).some((x) => gone.has(x)) && !lastGone.has(last))); };
+    /** A word an institution's name starts with in several languages: Institut de Example, Banco de Example. */
+    const institution = /^(?:Instit|Univers|Ban(?:co|ca|k|que)$|Mus[eé](?:um|o|e|u)$|Hospital|H[oô]pital|Soci(?:et|ét|ed)|Laborat|Fund(?:a|ação)|Fondation$|Fondazione$|Cent(?:er|re|ro|rum)$|Gesellschaft|Asso[cz]ia|Stichting|Ord(?:re|en)$|A[ck]ad[eé]mi|Coll(?:ege|[eè]ge|egio|egium)$|Comi(?:t|ssi)|Commi(?:ttee|ssion)|Conse(?:jo|il|lho)$|Consor|Consiglio$|Minist|Agen(?:cy|ce|zia|cia|cija|tur)$|Escuela$|[EÉ]cole$|Verein|Verband|Casa$|Club$|Depart|Team$|Groupe?$|Bureau$|Office$)/i;
+    /** A name's words without a family name's small ones, which aren't first or last: Jane van Example → Jane Example. */
+    const capitals = (all: string[]) => (institution.test(all[0]) ? all : all.filter((x, i) => !i || i === all.length - 1 || !PARTICLES.has(x)));
+    const personal = (a: string) => { const w = words(a), all = a.trim().split(/\s+/), last = w[w.length - 1]; return all.length > 1 && !whole(w) && (/^\p{Lu}\.$/u.test(all[0]) || (capitals(all).length < 4 && !/^(?:\p{Lu}+|New|Global|National|International|European|American)$/u.test(all[0]) && capitals(all).every((x) => /^\p{Lu}/u.test(x)) && !w.slice(0, -1).some((x) => gone.has(x)) && !lastGone.has(last))); };
     renamed = (a) => gone.size > 0 && !/[,{}]/.test(a) && !names.has(a) && (groupLike(a) || (words(a).some((w) => gone.has(w)) && !personal(a)));
     const was = refFromEndNote(rec, r.id);
     // (as in cslFromRef: a title kept with its tags is EndNote's own)
