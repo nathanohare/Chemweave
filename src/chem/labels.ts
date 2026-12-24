@@ -11,7 +11,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { BRACKETED_GROUP, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds } from './elements';
+import { BRACKETED_GROUP, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -108,7 +108,7 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
   // Ligand Library: its terminal C gives the metal its lone pair, an L ligand)
   if (!graph && isocyanideLabel(label)) return true;
   // (a phosphine with one or two tert-butyls, PtBu2Et, whose first letters spell platinum)
-  if (!graph && !others && /^P(?:t-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|t-?Bu(?:Me|Et|Ph|Cy|H)2)$/.test(label)) return true;
+  if (!graph && !others && /^Pt-?Bu/.test(label) && isPhosphine(label)) return true;
   const g = graph ?? labelHeadGraph(label, others);
   const head = g?.atoms[0];
   if (!g || !head || head.dummy) return false;
@@ -4550,7 +4550,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
       r.pos = b.pos;
       r.written = b.written();
       const used = r.g ? ext + valenceOfBonds(r.g.bonds.filter((x) => x.a === 0 || x.b === 0).map((x) => x.order), r.g.atoms[0].z) : 0;
-      if (r.g) r.over = [{ atom: 0, z: r.g.atoms[0].z, used, max: maxValence(r.g.atoms[0].z) ?? 0, h: 0 }];
+      if (r.g) r.over = [{ atom: 0, z: r.g.atoms[0].z, used, max: maxValence(r.g.atoms[0].z, r.g.atoms[0].charge) ?? 0, h: 0 }];
       return r;
     }
     const rev = first ? null : items && ext > 0 ? (ateFirst(items) ?? reversedItems(items, ext)) : null;

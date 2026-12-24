@@ -260,15 +260,15 @@ const LEADING_SYMBOL = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(
 const HALIDE_AT = /^(?:Cl|Br|F|I)(?![a-z])/;
 
 /** A group on phosphorus with its count, as written in a phosphine's formula. */
-const ON_PHOSPHORUS = /(Ph|Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|t-?Bu|Pr|Bu|Cy|Bn|Tol|Mes|H)([23]?)/y;
+const ON_PHOSPHORUS = /(Ph|Mes|Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|t-?Bu|Pr|Bu|Cy|Bn|Tol|H)([23]?)/y;
 
 /**
- * A phosphine's formula out of its brackets, with its P first and one tert-butyl last, where Pt would be platinum: MePPh2 and Ph2PMe as
- * PMePh2 and PPh2Me, HPtBu2 as PHtBu2. Null for anything but one P with three groups or hydrogens.
+ * A phosphine's formula out of its brackets, with its P first and its tert-butyls in brackets, where Pt would be platinum: MePPh2 and
+ * Ph2PMe as PMePh2 and PPh2Me, tBu2PTol as P(tBu)2Tol. Null for anything but one P with three groups or hydrogens.
  */
 function phosphine(name: string): string | null {
   const groups: string[] = [];
-  let on = 0, at = 0, donor = false;
+  let on = 0, at = 0, donor = false, tert = 0;
   while (at < name.length) { // bounded: each turn moves on by the P or a group
     if (!donor && name[at] === 'P' && !/^P[hr]/.test(name.slice(at, at + 2))) { donor = true; at++; continue; }
     ON_PHOSPHORUS.lastIndex = at;
@@ -276,18 +276,23 @@ function phosphine(name: string): string | null {
     if (!m) return null;
     on += Number(m[2] || 1);
     if (on > 3) return null;
-    groups.push(m[0].replace('-', ''));
+    if (/^t-?Bu/.test(m[0])) tert += Number(m[2] || 1); else groups.push(m[0].replace('-', ''));
     at += m[0].length;
   }
-  // (PtBu2Ph is read as it is, PtBuPh2 not)
-  const late = (g: string) => (g.startsWith('H') ? -2 : g === 'tBu2' ? -1 : g === 'tBu' ? 1 : 0);
-  return donor && on === 3 ? `P${groups.sort((a, b) => late(a) - late(b)).join('')}` : null;
+  if (!donor || on !== 3) return null;
+  if (tert === 3) return 'PtBu3';
+  const hydrogens = groups.filter((g) => g.startsWith('H')), others = groups.filter((g) => !g.startsWith('H'));
+  return `P${hydrogens.join('')}${tert ? `(tBu)${tert > 1 ? tert : ''}` : ''}${others.join('')}`;
 }
-const isPhosphine = (name: string): boolean => phosphine(name) !== null;
+/** Whether a name is a phosphine's: one P with three groups or hydrogens, in any order. */
+export const isPhosphine = (name: string): boolean => phosphine(name) !== null;
+
+/** A thioether written S last, Me2S or i-Pr2S, whose S would take one group and the other its carbon. */
+const THIOETHER = /^(Me|Et|Ph|Bn|(?:[int]-?)?(?:Pr|Bu))2S$/;
 
 /** Whole molecules that are ligands and are read as a chain, or as the metal's other atoms, when written before their metal; and those only a halide with them needs. */
-const MOLECULE_LIGAND = /^(?:CO|OC|NH3|H3N|H2O|OH2|THF|Et2O|OEt2)$/;
-const NAMED_LIGAND = /^(?:py|bpy|bipy|phen|en|tmeda|TMEDA|cod|COD|nbd|NBD|dppm|dppe|dppp|dppb|dppf|MeCN|NCMe|CH3CN|NCCH3|PhCN|NCPh|DMSO|dmso|DMF|dmf|SMe2|Me2S|AsPh3|Ph3As)$/;
+const MOLECULE_LIGAND = /^(?:CO|OC|NH3|H3N|H2O|OH2|THF|Et2O|OEt2|SMe2|SEt2|SPh2)$/;
+const NAMED_LIGAND = /^(?:py|bpy|bipy|phen|en|tmeda|TMEDA|cod|COD|nbd|NBD|dppm|dppe|dppp|dppb|dppf|MeCN|NCMe|CH3CN|NCCH3|PhCN|NCPh|DMSO|dmso|DMF|dmf|AsPh3|Ph3As)$/;
 
 /**
  * A label with whole molecules in brackets before its metal, and halides with them or not, written with the metal first:
@@ -305,7 +310,7 @@ function metalFirst(label: string): string | null {
     if (digits.startsWith('0')) return null;
     if (halide) halides.push(halide[0] + digits);
     else {
-      const own = MOLECULE_LIGAND.test(name) || isPhosphine(name);
+      const own = MOLECULE_LIGAND.test(name) || THIOETHER.test(name) || isPhosphine(name);
       if (!own && !NAMED_LIGAND.test(name)) return null;
       moves ||= own;
       groups.push(`(${name})${digits}`);
@@ -429,7 +434,7 @@ function spellMetal(label: string): string {
     const metal = [...t.matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((m) => !GROUP_LIKE.has(m[0]) && isMetal(elementNumber(m[0]) ?? 0) && !/^(?:Pt-?Bu|N(?:iPr|iBu))/.test(t.slice(m.index)));
     const from = metal ? metal.index + metal[0].length : 0;
     if (!from || !/^[A-Za-z\d]*\(/.test(t.slice(from))) return t;
-    return t.slice(0, from) + t.slice(from).replace(/\((OC|[A-Za-z\d-]{3,12})\)(?=\d*(?:$|[A-Z(+\-−]))/g, (g, name: string) => (name === 'OC' || isPhosphine(name) ? metalLigand(g) : g));
+    return t.slice(0, from) + t.slice(from).replace(/\((OC|[A-Za-z\d-]{3,12})\)(?=\d*(?:$|[A-Z(+\-−]))/g, (g, name: string) => (name === 'OC' || THIOETHER.test(name) || isPhosphine(name) ? metalLigand(g) : g));
   }
   return t.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\([A-Za-z\d-]{2,12}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
 }
@@ -465,8 +470,10 @@ const IN_CAPITALS = /^\((?:DPPM|DPPE|DPPP|DPPB|DPPF)\)$/;
 function metalLigand(g: string): string {
   if (IN_CAPITALS.test(g)) return g.toLowerCase();
   if (g === '(OC)') return '(CO)';
+  const thioether = THIOETHER.exec(g.slice(1, -1));
+  if (thioether) return `(S(${thioether[1].replace('-', '')})2)`;
   // (a phosphine with groups before its P and after it, or a hydrogen last: (MePPh2), (PhPMe2), (Ph2PH), (Me2PPh))
-  const mixed = /^\([A-Za-z][A-Za-z\d-]{2,12}\)$/.test(g) && !/^\(P(?![hr])/.test(g) ? phosphine(g.slice(1, -1)) : null;
+  const mixed = /^\([A-Za-z][A-Za-z\d-]{2,12}\)$/.test(g) && (!/^\(P(?![hr])/.test(g) || /^\(Pt-?Bu/.test(g)) ? phosphine(g.slice(1, -1)) : null;
   if (mixed && !DONOR_LAST.test(g)) return `(${mixed})`;
   const nitrile = NITRILE.exec(g);
   if (nitrile) return `(NC${(nitrile[1] ?? nitrile[2]).replace('-', '').replace(/^(?:CH2CH3|C2H5)$/, 'Et')})`;
@@ -526,7 +533,7 @@ export function startsAsGroup(label: string): boolean {
  * the amino or phosphine group. With more in the brackets, [NiBu2(PPh3)2], it is the metal, and so it is in
  * square ones of its own, [PtBu2Me]+. With its hydrogen too, (HPtBu3)+ or (HPtBu2); (HPtBu) is a platinum's.
  */
-export const BRACKETED_GROUP = /^(?:(?:N(?:iPr|iBu)2?|Pt-?Bu\d?|HPt-?Bu[23])[+\-−]*[)\]]|(?:Pt-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2)\))/;
+export const BRACKETED_GROUP = /^(?:(?:N(?:iPr|iBu)2?|Pt-?Bu\d?|HPt-?Bu[23])[+\-−]*[)\]]|(?:Pt-?Bu2(?:Mes?|Et|Ph|Cy|Bn|Tol|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Mes?|Et|Ph|Cy|Bn|Tol|H)2)\))/;
 
 /**
  * The metal written first in a label (past "[", "L" or "Ln"), as its atomic number, or null: a

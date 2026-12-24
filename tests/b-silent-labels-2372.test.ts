@@ -90,6 +90,16 @@ describe('a metal written after its ligands, or with a phosphine without bracket
     expect(formula('(H2O)9Nd3+')).toBe('H18NdO9 3+');
     expect(formula('Cl2(PPh3)2Pd2+')).toBe('C36H30Cl2P2Pd 2+');
   });
+  // no source needed: each ligand is written out from its name (di-tert-butyl(p-tolyl)phosphine, dimethyl sulfide and so on)
+  it.each([
+    ['PdCl2(tBu2PTol)2', '[Pd]', 'CC(C)(C)P(C(C)(C)C)c1ccc(C)cc1'], ['PdCl2(TolPtBu2)2', '[Pd]', 'CC(C)(C)P(C(C)(C)C)c1ccc(C)cc1'],
+    ['PdCl2(PtBu2Tol)2', '[Pd]', 'CC(C)(C)P(C(C)(C)C)c1ccc(C)cc1'], ['(PtBu2Tol)2PdCl2', '[Pd]', 'CC(C)(C)P(C(C)(C)C)c1ccc(C)cc1'],
+    ['PdCl2(tBu2Pt-Bu)2', '[Pd]', 'CC(C)(C)P(C(C)(C)C)C(C)(C)C'], ['PdCl2(PtBuBu2)2', '[Pd]', 'CCCCP(CCCC)C(C)(C)C'],
+    ['PdCl2(MesPPh2)2', '[Pd]', 'Cc1cc(C)cc(C)c1P(c1ccccc1)c1ccccc1'],
+    ['PtCl2(Me2S)2', '[Pt]', 'CSC'], ['Cl2(Me2S)2Pt', '[Pt]', 'CSC'], ['(Me2S)2PtCl2', '[Pt]', 'CSC'], ['PtCl2(i-Pr2S)2', '[Pt]', 'CC(C)SC(C)C'],
+  ])('%s has its two ligands, each whole', (label, metal, ligand) => {
+    expect(saved(drawn(label))).toBe(canonical(`Cl${metal}Cl.${ligand}.${ligand}`));
+  });
   it('reads PtBu2iPr on a metal as a phosphine, whichever group is first', () => {
     // no source needed: the ligand's own structure, di-tert-butyl(isopropyl)phosphine, beside PdCl2
     const both = canonical('Cl[Pd]Cl.CC(C)P(C(C)(C)C)C(C)(C)C.CC(C)P(C(C)(C)C)C(C)(C)C');
