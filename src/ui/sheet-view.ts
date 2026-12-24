@@ -10,7 +10,7 @@
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
 import { fillOnSpill, spillText } from '../sheet/spill-guard';
-import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, rangeMinus, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
 import { chemPieces, showsChem } from '../sheet/cell-text';
@@ -1119,7 +1119,7 @@ export class SheetView {
     const reaches = (at: number): boolean => {
       const as = at === col ? null : runsAs(s, row, at);
       if (!as || (at < col ? as === 'right' : as === 'left')) return false;
-      const style = s.shownStyleAt(row, at), over = this.textWidth(s.shownText(row, at).replace(/\n/g, ' '), this.font(style)) + 6 * this.zoom - this.cols.size(at);
+      const over = this.runningWidth(row, at) * this.zoom - this.cols.size(at);
       const side = as === 'center' ? over / 2 : over;
       return over > 0 && (at < col ? x <= this.cols.pos(at + 1) + side : x >= this.cols.pos(at) - side);
     };
@@ -2585,14 +2585,14 @@ export class SheetView {
     return style?.chem === undefined && showsChem(undefined, v, this.wb?.autoChem, runs) ? { ...style, chem: true } : style;
   }
 
-  /** How wide a cell's text is on one line, with the space at its sides, in pixels at 100% (printing: how far it runs on). */
+  /** How wide a cell's text is on one line, with the space at its sides (its indent), in pixels at 100% (how far it runs on, printed too). */
   runningWidth(r: number, c: number): number {
     const s = this.sheet!, cell = s.cell(r, c);
     if (!cell) return this.measureRunning(r, c);
     // (every row's last text is measured for the page breaks, after every edit: kept by the cell, which an edit replaces)
     const text = s.shownText(r, c), look = this.chemLook(s.shownStyleAt(r, c), s.values.get(keyOf(r, c)) ?? null, runsOf(cell));
     // (all that decides the width: the font holds the zoom and the workbook's own font too)
-    const key = JSON.stringify([text, this.font(look), look?.chem, look?.strike, look?.pos]), kept = this.runningWidths.get(cell);
+    const key = JSON.stringify([text, this.font(look), look?.chem, look?.strike, look?.pos, look?.indent, look?.align]), kept = this.runningWidths.get(cell);
     if (kept?.key === key) return kept.w;
     const w = this.measureRunning(r, c);
     this.runningWidths.set(cell, { key, w });
@@ -2608,7 +2608,7 @@ export class SheetView {
     const text = s.shownText(r, c);
     const looks = (runs && runs.map((x) => x.text).join('') === text) || style?.strike || style?.pos ? looksOf(text, runs && runs.map((x) => x.text).join('') === text ? runs : undefined) : undefined;
     const w = looks ? this.richWidth(text, style, looks) : style?.chem ? this.piecesWidth(text, style) : this.textWidth(text, this.font(style));
-    return w / this.zoom + 6;
+    return w / this.zoom + 2 * textPad(style, style?.align ?? formatValue(v, style?.numFmt).align);
   }
 
   private piecesWidth(text: string, style: CellStyle | undefined): number {
@@ -3700,10 +3700,31 @@ export class SheetView {
     return /[=(,+\-*/^&<>:]$/.test(before);
   }
 
+  /** As in Excel, Shift+click goes on from a cell's address typed by hand just before the insertion point (=SUM(B2), or a range's (=SUM(B2:B3): taken as one clicked. */
+  private pointFromTyped(): void {
+    const inp = this.input, at = inp.selectionStart ?? inp.value.length, before = inp.value.slice(0, at);
+    if (!this.editing || this.pointRef || at !== inp.selectionEnd || !before.startsWith('=')) return;
+    const typed = /[=(,+\-*/^&<>;\s]((\$?[A-Z]{1,3}\$?\d{1,7})(?::\$?[A-Z]{1,3}\$?\d{1,7})?)$/i.exec(before);
+    // (not in a text or a sheet's name in quotes, nor where more of the word follows)
+    if (!typed || (before.split('"').length - 1) % 2 || (before.replace(/"[^"]*"/g, '').split("'").length - 1) % 2 || /^[\w.($!:']/.test(inp.value.slice(at))) return;
+    const cell = parseRange(typed[2].replace(/\$/g, '').toUpperCase());
+    if (!cell) return;
+    this.pointRef = { start: at - typed[1].length, end: at };
+    this.pointFrom = { r: cell.r1, c: cell.c1 };
+    this.pointTyped = typed[2].includes('$') ? typed[2].toUpperCase() : null;
+  }
+
+  /** The address with $ signs typed by hand that Shift+click goes on from, which keeps them ($B$2:B6); null for one clicked. */
+  private pointTyped: string | null = null;
+
   /** Put a reference in the formula being typed, replacing the one put in by the last click. */
   private putRef(range: Range): void {
     const inp = this.input;
-    const text = rangeName(range);
+    // (from the corner at the cell typed with $ signs, which are kept, to the one across: the first corner where merged cells took the range past that cell both ways)
+    const across = (at: number, a: number, b: number): [number, number] => (at === b ? [b, a] : [a, b]);
+    const [r, farR] = across(this.pointFrom.r, range.r1, range.r2), [c, farC] = across(this.pointFrom.c, range.c1, range.c2);
+    const signs = this.pointRef && this.pointTyped ? /^(\$?)[A-Z]+(\$?)/.exec(this.pointTyped) : null;
+    const text = signs ? `${cellName(r, c).replace(/^([A-Z]+)/, (_m, col: string) => `${signs[1]}${col}${signs[2]}`)}:${cellName(farR, farC)}` : rangeName(range);
     const at = this.pointRef ?? { start: inp.selectionStart ?? inp.value.length, end: inp.selectionEnd ?? inp.value.length };
     inp.value = inp.value.slice(0, at.start) + text + inp.value.slice(at.end);
     this.pointRef = { start: at.start, end: at.start + text.length };
@@ -3977,11 +3998,12 @@ export class SheetView {
       return;
     }
     const h = this.hit(x, y);
+    if (e.shiftKey && h.where === 'cell') this.pointFromTyped();
     if (this.pointing() && h.where === 'cell') {
       this.scroller.setPointerCapture(e.pointerId);
       // as in Excel, Shift+click goes on from the cell clicked before, and Ctrl+click adds another reference after it
       const p = this.pointRef;
-      if (!e.shiftKey || !p) this.pointFrom = { r: h.r, c: h.c };
+      if (!e.shiftKey || !p) { this.pointFrom = { r: h.r, c: h.c }; this.pointTyped = null; }
       this.drag = { kind: 'point', pointer: e.pointerId, start: this.pointFrom };
       const range = this.pointed(this.pointFrom, h);
       if (p && !e.shiftKey && (e.ctrlKey || e.metaKey)) {
