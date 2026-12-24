@@ -9,8 +9,9 @@ import { canReadHere, cancelPack, downloadPack, localReader, packReady, readWith
 import { checkRead, type Checked, type Engine } from '../recognise/check';
 import { afterSmiles, closedSmiles } from '../chem/reaction-io';
 import { engineDownText } from '../chem/engine-down';
-import { cleanPhoto, shrinkTo, viewPixels, type PictureView, type Pixels } from '../recognise/picture';
+import { cleanPhoto, shrinkTo, viewPixels, whitePaper, type PictureView, type Pixels } from '../recognise/picture';
 import { findDrawings, isProse, type Box } from '../recognise/find';
+import { pageInkOf } from '../recognise/leftover';
 import { aiName, aiReady, type AiPrefs } from '../ai/link';
 import { fromDataUrl, imageSize } from '../render/images';
 import { pdfTask } from '../render/pdfjs';
@@ -353,15 +354,13 @@ export async function pdfDrawings(bytes: Uint8Array, pick: (pages: number) => Pr
         (isProse(it.str) ? prose : labels).push({ x: t[4], y: t[5] - size, w: it.width * view.scale, h: size * 1.25 });
       }
       const w = canvas.width, h = canvas.height;
-      const px = ctx.getImageData(0, 0, w, h).data;
-      const ink = new Uint8Array(w * h);
-      for (let i = 0; i < w * h; i++) ink[i] = px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2] < 600 ? 1 : 0;
+      const ink = pageInkOf(ctx.getImageData(0, 0, w, h), gap);
       const boxes = findDrawings(ink, w, h, prose, gap, labels);
       boxes.forEach((b, k) => {
         const pad = 6;
         const x = Math.max(0, b.x - pad), y = Math.max(0, b.y - pad), bw = Math.min(w - x, b.w + 2 * pad), bh = Math.min(h - y, b.h + 2 * pad);
         const d = ctx.getImageData(x, y, bw, bh);
-        found.push({ where: boxes.length > 1 ? `Page ${n}, ${k + 1}` : `Page ${n}`, pixels: { width: d.width, height: d.height, data: d.data }, page: n, box: { x, y, w: bw, h: bh } });
+        found.push({ where: boxes.length > 1 ? `Page ${n}, ${k + 1}` : `Page ${n}`, pixels: whitePaper({ width: d.width, height: d.height, data: d.data }), page: n, box: { x, y, w: bw, h: bh } });
       });
       if (boxes.length) pages.push({ n, url: await pagePicture(canvas), width: w, height: h });
       page.cleanup();

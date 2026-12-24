@@ -42,8 +42,16 @@ describe('an acyloxy group written first', () => {
     expect(saved(drawn(label))).toBe(canonical(smiles));
     expect(warned(drawn(label))).toBe('');
   });
+  it.each([
+    // no source needed: methylpalladium(II) acetate and its bis(triphenylphosphine) complex and the others, written out with each phosphine or carbonyl beside the metal
+    ['MeCO2PdCl', 'CC(=O)O[Pd](C)Cl'], ['MeCO2Pd(PPh3)2', 'C[Pd]OC(C)=O.c1ccc(P(c2ccccc2)c2ccccc2)cc1.c1ccc(P(c2ccccc2)c2ccccc2)cc1'], ['AcOPd(PPh3)2', 'C[Pd]OC(C)=O.c1ccc(P(c2ccccc2)c2ccccc2)cc1.c1ccc(P(c2ccccc2)c2ccccc2)cc1'],
+    ['MeCO2Pd(PPh3)Cl', 'CC(=O)O[Pd](C)Cl.c1ccc(P(c2ccccc2)c2ccccc2)cc1'], ['MeCO2Rh(CO)2', 'C[Rh]OC(C)=O.[C-]#[O+].[C-]#[O+]'], ['NO2CH2CO2SiMe2', 'C[Si](C)(C)OC(=O)C[N+](=O)[O-]'],
+  ])('%s, with ligands on its metal or a nitro first, is joined by the atom after it', (label, smiles) => {
+    expect(saved(drawn(label))).toBe(canonical(smiles));
+    expect(warned(drawn(label))).toBe('');
+  });
   it('one that has no bond left is marked', () => {
-    for (const label of ['MeCO2SiMe3', 'AcOSiMe3', 'MeCO2PPh2', 'MeCO2PO']) expect(warned(drawn(label)), label).toContain("can't be read");
+    for (const label of ['MeCO2SiMe3', 'AcOSiMe3', 'MeCO2PPh2', 'MeCO2PPh3', 'MeCO2PO']) expect(warned(drawn(label)), label).toContain("can't be read");
     // no source needed: trimethylsilyl acetate alone
     expect(saved(drawn('MeCO2SiMe3', 0, true))).toBe(canonical('CC(=O)O[Si](C)(C)C'));
     expect(canonical(tip(drawn('MeCO2SiMe3', 0, true)) ?? '')).toBe(canonical('CC(=O)O[Si](C)(C)C'));
@@ -80,6 +88,38 @@ describe('a thiol, thioether or phosphine in brackets', () => {
     expect(saved(drawn(label))).toBe(canonical(smiles));
     expect(warned(drawn(label))).toBe('');
   });
+  // no source needed: labels only
+  it.each(['PhCH(SMe)2', 'MeCH(SMe)2', 'MeN(PPh2)2', 'MeOC6H4(SMe)', 'PhP(SMe)2', 'HN(PPh2)2', 'PhCH(SeMe)2', 'ClCH(SMe)2', 'PhCH2N(CH2PPh2)2', 'MeC(CH2PPh2)3', 'PhN(CH2SMe)2', 'Me3Si(SMe)'])('%s, a whole molecule with no bond left, is marked as its oxygen twin is', (label) => {
+    expect(warned(drawn(label))).toMatch(/^(S|Se|P) in .* bonds \(max [23]\)/);
+  });
+  it.each([
+    // no source needed: 2,2-bis(methylsulfanyl)propane, S,S-dimethyl methylphosphonodithioite and the others, written out
+    ['MeC(SMe)2', 'CSC(C)(C)SC'], ['P(SMe)2', 'CSP(C)SC'], ['PhCH(SMe)', 'CSC(C)c1ccccc1'], ['MeC(CH2SMe)2', 'CSCC(C)(C)CSC'],
+    // no source needed: 1-(methylsulfanyl)-2-(methylsulfanyl)ethane, its phenyl twin and 2-(methylsulfinyl)ethyl methyl sulfide, joined by the thiol's S
+    ['HSCH2CH2SMe', 'CSCCSC'], ['HSCH2CH2SPh', 'CSCCSc1ccccc1'], ['HSCH2CH2S(O)Me', 'CSCCS(C)=O'],
+  ])('%s has a bond left on one atom only, and is joined by it', (label, smiles) => {
+    expect(saved(drawn(label))).toBe(canonical(smiles));
+    expect(warned(drawn(label))).toBe('');
+  });
+  it.each([
+    // no source needed: chains of CH2S and CH2O with an end on each side, written out
+    ['PhS(CH2S)2', 'CSCSCSc1ccccc1'], ['MeS(CH2S)3', 'CSCSCSCSC'], ['HS(CH2S)2', 'CSCSCS'], ['HO(CH2O)3', 'COCOCOCO'], ['MeO(CH2O)2', 'COCOCOC'],
+  ])('%s is a chain, not thioformaldehyde or formaldehyde groups', (label, smiles) => {
+    expect(saved(drawn(label))).toBe(canonical(smiles));
+    expect(warned(drawn(label))).toBe('');
+  });
+  it('(CH2O)3 alone, and CH2O groups on a branching atom, are marked still', () => {
+    for (const label of ['(CH2O)3', '(CH2S)3', 'N(CH2O)2', 'P(CH2O)3']) expect(warned(drawn(label, 0, true)), label).toContain('has 5 bonds');
+    expect(warned(drawn('N(CH2O)2'))).toContain('has 5 bonds');
+  });
+  it('(CH2SH)CH2 typed alone goes on from its carbon, and two such groups are joined by theirs', () => {
+    expect(saved(drawn('(CH2SH)CH2', 0, true))).toBe(saved(drawn('CH2CH2SH', 0, true)));
+    // no source needed: ethane-1,2-dithiol and 1,2-bis(diphenylphosphino)ethane, written out
+    for (const [label, smiles] of [['(CH2SH)2', 'SCCS'], ['(CH2PPh2)2', 'c1ccc(P(CCP(c2ccccc2)c2ccccc2)c2ccccc2)cc1']] as const) {
+      expect(saved(drawn(label, 0, true)), label).toBe(canonical(smiles));
+      expect(warned(drawn(label, 0, true)), label).toBe('');
+    }
+  });
   it('a sulfur or sulfonyl alone in brackets is still in the chain', () => {
     // no source needed: ethyl methyl sulfide and ethyl methyl sulfone
     expect(saved(drawn('CH2(S)CH3'))).toBe(canonical('CCSC'));
@@ -94,6 +134,15 @@ describe('ions typed as text', () => {
     expect(canonical(tip(drawn('HPtBu3+', 0, true)) ?? '')).toBe(canonical('CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C'));
     expect(saved(drawn('HPtBu3BF4', 0, true))).toBe(canonical('CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C.F[B-](F)(F)F'));
     expect(saved(drawn('HPtBu2', 0, true))).toBe(canonical('CC(C)(C)PC(C)(C)C'));
+  });
+  it.each([
+    // no source needed: tetramethylammonium and tri-tert-butylphosphonium, written out
+    ['NMe4', 'C[N+](C)(C)C'], ['HPtBu3', 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C'],
+  ])('%s alone with a + from the Charge tool is the cation in the file, the tooltip and Expand Label', (label, smiles) => {
+    const d = drawn(label, 1, true);
+    expect(saved(d)).toBe(canonical(smiles));
+    expect(canonical(tip(d) ?? '')).toBe(canonical(smiles));
+    expect(canonical(oneBondSmiles(d.doc, d.doc.atoms.get(d.id)!) ?? '')).toBe(canonical(smiles));
   });
   it.each([['CrO4', -2], ['MnO4', -1], ['WO4', -2], ['CrO4--', 0], ['PuO22+', 0], ['MnO4', -2], ['RuO4', -1], ['Cr2O7', -2], ['HCrO4', -1], ['OsO4', 0]])('%s with %d is a whole ion, so on a bond it is marked', (label, charge) => {
     expect(warned(drawn(label, charge))).toContain("can't be read");
