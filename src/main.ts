@@ -249,6 +249,7 @@ import { implicitHydrogens, valenceOfBonds } from './chem/elements';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
 import { refreshZooms, summaryParts, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
+import { mayBeRaised } from './sheet/raised-text';
 import { newChartBox, sizedBox } from './sheet/chart-box';
 import { chartBoxPng } from './render/chart-box-paint';
 import { cropPagesForSvg, itemsToSvg } from './render/svg';
@@ -12315,14 +12316,17 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
     // (a copy of cells made here always carries our own format: without it, the clipboard is another program's)
     if (got) return { ...drawingOf(got), text, foreign: true };
     if (text && looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { ...drawingOf(d), foreign: true }; }
-    if (text) return { text, foreign: true };
+    if (text) {
+      const h = mayBeRaised(text) ? await nativeFirst(['HTML Format']) : null;
+      return { text, ...(h ? { html: fromCfHtml(h[1]) } : {}), foreign: true };
+    }
     return { picture: !!(await nativeFirst(['PNG', 'CF_ENHMETAFILE', 'CF_DIB'])), foreign: true };
   }
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
   // the mark a copy made here puts in its HTML table (a cut pending asks: the text alone can't tell it from the same text copied elsewhere)
   let mark: Pick<ClipboardCells, 'copyId' | 'foreign'> = {};
-  if (markNeeded && text) {
-    let html: string | null = null;
+  let html: string | null = null;
+  if (text && (markNeeded || mayBeRaised(text))) {
     try {
       if (e) html = e.clipboardData?.getData('text/html') ?? '';
       else {
@@ -12331,14 +12335,14 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
       }
     } catch { html = null; }
     // (HTML the browser would not show can't vouch for the copy: the cut is not taken back)
-    mark = copyMarkIn(html);
+    if (markNeeded) mark = copyMarkIn(html);
   }
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawingOf(d); }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
   // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it)
   const p = e ? await readPasteEvent(e, true) : text && mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
   if (p?.kind === 'drawing') return drawingOf(p.doc);
-  if (text) return { text, ...mark };
+  if (text) return { text, ...(html ? { html } : {}), ...mark };
   if (!p) return {};
   // a drawing copied here goes on the clipboard as a picture; the drawing itself is kept for pasting back
   return { picture: p.kind === 'picture' };

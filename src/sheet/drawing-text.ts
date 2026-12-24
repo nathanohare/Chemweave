@@ -12,11 +12,17 @@ function look(r: DrawnRun): RunLook {
   };
 }
 
-/** One line's runs as a cell (undefined for an empty line). */
-function lineCell(line: DrawnRun[]): Cell | undefined {
-  const input = line.map((r) => r.text).join('');
-  if (!input.trim()) return undefined;
+/**
+ * One line's runs as a cell (undefined for an empty line). The cell is text where typing the words would be something
+ * else: with a raised or lowered part, as 10⁵ is not the number 105 (nor 10⁵ mg one of 105 mg), and starting with =, as no words of a drawing are a formula.
+ */
+export function lineCell(line: readonly DrawnRun[]): Cell | undefined {
+  const words = line.map((r) => r.text).join('');
+  if (!words.trim()) return undefined;
   const runs: TextRun[] = line.filter((r) => r.text).map((r) => ({ text: r.text, ...look(r) }));
+  // (some of it, that is: a 5 raised as a whole is a 5)
+  const moved = new Set(runs.filter((r) => r.text.trim()).map((r) => r.pos)).size > 1;
+  const input = words.trimStart().startsWith('=') || words.startsWith("'") || (moved && (!canHoldRuns(words) || /^\s*[+\-−]?[\d.,]/.test(words))) ? `'${words}` : words;
   return { input, ...(canHoldRuns(input) && runs.some((r) => Object.keys(r).length > 1) ? { runs } : {}) };
 }
 
