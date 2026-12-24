@@ -7,7 +7,8 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { strToU8, zipSync } from 'fflate';
+import { strFromU8, strToU8, zipSync } from 'fflate';
+import { makePin } from '../src/chem/pins';
 import { mirrorFileLabels } from '../src/chem/stereo';
 import { writeDrawing } from '../src/cli/ops';
 import type { DocText } from '../src/document/document';
@@ -63,14 +64,33 @@ describe('a curved mechanism arrow dragged by its end', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const p = ed as any;
     p.r.view.scale = 1; p.r.view.x = 0; p.r.view.y = 0;
-    const fire = (type: string, q: Vec) => {
-      const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: q.x, clientY: q.y, button: 0, buttons: type === 'pointerup' ? 0 : 1 });
+    const fire = (type: string, q: Vec, more: object = {}) => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: q.x, clientY: q.y, button: 0, buttons: type === 'pointerup' ? 0 : 1, ...more });
       Object.defineProperty(e, 'pointerId', { value: 1 }); Object.defineProperty(e, 'pointerType', { value: 'mouse' });
       overlay.dispatchEvent(e);
     };
     const place = (q: Vec) => { const s = p.docPoint({ clientX: 0, clientY: 0 }), t = p.docPoint({ clientX: 100, clientY: 0 }), k = 100 / (t.x - s.x); return { x: (q.x - s.x) * k, y: (q.y - s.y) * k }; };
     return { p, fire, place };
   }
+  it('and stays where it is put down free, with Alt, though its other end is on an atom', () => {
+    const doc = new Doc(), L = doc.style.bondLength;
+    const arrow = doc.edit('d', () => {
+      const c = doc.addAtom(100, 200), o1 = doc.addAtom(100 + L, 200, 8), n = doc.addAtom(160, 190, 7);
+      doc.updateAtom(o1.id, { charge: 1 });
+      doc.addBond(c.id, o1.id, 1);
+      const tail = { x: 160, y: 190 };
+      return doc.addArrow({ tail, head: { x: 180, y: 130 }, sweep: -1.2, bent: true, pin: { tail: makePin(doc, 'atom', [n.id], tail)! }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 } as never).id;
+    });
+    const { p, fire, place } = editor(doc);
+    p.sel.arrows = new Set([arrow]);
+    const to = { x: 110.4, y: 193 }, at = () => { const r = doc.arrows.get(arrow)!; return [r.head, r.tail, r.sweep]; };
+    fire('pointerdown', place({ x: 180, y: 130 })); fire('pointermove', place({ x: 160, y: 160 }), { altKey: true }); fire('pointermove', place(to), { altKey: true });
+    const drawn = at();
+    fire('pointerup', place(to), { altKey: true });
+    expect(at()).toEqual(drawn);
+    expect(doc.arrows.get(arrow)!.pin?.head).toBeUndefined();
+    expect(doc.shapes.size).toBe(0);
+  });
   it('makes the charge on the atom it now points to make way, in one step', () => {
     // (protonated methanol, CH3OH2+; the arrow comes in over the + up and right of the oxygen)
     const doc = new Doc(), L = doc.style.bondLength;
@@ -102,7 +122,7 @@ describe('a file\'s stereo label on a structure that is mirrored', () => {
   };
   it('changes its R and S and keeps its r, s, E and Z', () => {
     // (IUPAC 2013 recommendations, P-91.2.1.1: r, s, E and Z are the same in the mirror image)
-    expect(['(2R,3s,4S)', '(R,E)', '2S,3Z', '(1r,4S)'].map(mirrored)).toEqual(['(2S,3s,4R)', '(S,E)', '2R,3Z', '(1r,4R)']);
+    expect(['(2R,3s,4S)', '(R,E)', '2S,3Z', '(1r,4S)', '(m,R)'].map(mirrored)).toEqual(['(2S,3s,4R)', '(S,E)', '2R,3Z', '(1r,4R)', '(m,S)']);
     expect(['(1r,4r)', '(E)', '(2R,x)', '(R)'].map(mirrored)).toEqual(['(1r,4r)', '(E)', '(2R,x)', '(S)']);
   });
 });
@@ -112,7 +132,7 @@ describe('fields in an RTF file', () => {
   it('a reference to a caption whose number field is in small letters goes on following it', () => {
     const live = (seq: string, before = '') => {
       const { doc } = readRtf(latin(String.raw`{\rtf1\ansi See {\field{\*\fldinst{ REF _Ref7 \\h }}{\fldrslt{Figure 1}}}.\par {\*\bkmkstart _Ref7}${before}Figure {\field{\*\fldinst{ ${seq} Figure \\* ARABIC }}{\fldrslt{1}}}{\*\bkmkend _Ref7} Benzene\par}`));
-      return Object.values(doc.objects).some((o) => o.kind === 'field' && o.code === 'captionref') || Object.values(doc.objects).some((o) => o.kind !== 'seq');
+      return Object.values(doc.objects).some((o) => o.kind === 'ref');
     };
     expect([live('SEQ'), live('seq'), live('Seq')]).toEqual([true, true, true]);
     // ("RNA-seq" in a heading is a word)
@@ -190,6 +210,8 @@ describe('the spreadsheet', () => {
     };
     expect(['ION', 'CONC', 'INFO', 'NO'].map(header)).toEqual([true, true, true, true]);
     expect(['CCO', 'ClCCl', 'CCBr'].map(header)).toEqual([false, false, false]);
+    // (NO as a later compound is hydroxylamine)
+    expect((() => { wb.edit('t', () => { for (const r of [0, 1, 2]) s.setCell(r, 0, { input: ['CCO', 'NO', 'CCN'][r] }); s.setInput(1, 1, '1'); }); return (priv as unknown as { hasHeader(s: Sheet, r: Range): boolean }).hasHeader(s, R(0, 0, 2, 1)); })()).toBe(false);
     expect(['CCO', 'ClCCl', 'BrCCBr', 'CCI', 'FC', 'II', 'NCCO', 'C=O'].map(writtenAsSmiles)).not.toContain(false);
   });
 });
@@ -211,6 +233,11 @@ describe('with recovery copies switched off', () => {
     saved.dirty = true;
     await k.tick();
     expect([...k.recovery.tabs.keys()]).toEqual([2]);
+    // (one being reopened keeps its copy, also while it is still being written)
+    tabs.push(tab(3));
+    const written = k.recovery.adopt({ id: 3, name: '3.cdxml', mode: 'drawing', path: null, stamp: null, token: 1 }, 'tab-1.cdxml', strToU8('<CDXML/>'));
+    await Promise.all([k.tick(), written]);
+    expect([...k.recovery.tabs.keys()]).toEqual([2, 3]);
   });
 });
 
@@ -245,6 +272,7 @@ describe('what is said on saving', () => {
     doc.edit('d', () => doc.addShape({ kind: 'picture', src: `data:image/PNG;base64,${PNG}`, x1: 10, y1: 10, x2: 60, y2: 60 } as never));
     const w = await writeDrawing({ name: 'x', doc }, 'cdxml');
     expect(w.notes.join(' ')).not.toContain('left out');
+    expect(typeof w.data === 'string' ? w.data : strFromU8(w.data)).toMatch(/ PNG="/);
   });
 });
 

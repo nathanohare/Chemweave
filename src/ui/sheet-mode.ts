@@ -1852,7 +1852,7 @@ export class SheetMode {
       // (a SMILES left as text over structures or more SMILES, CCO say, is the first compound)
       if (typeof v === 'string' && writtenAsSmiles(v) && !s.styleAt(R.r1, c)?.bold) {
         const below = s.values.get(keyOf(R.r1 + 1, c));
-        if (s.cell(R.r1 + 1, c)?.structure || (typeof below === 'string' && writtenAsSmiles(below))) return false;
+        if (s.cell(R.r1 + 1, c)?.structure || (typeof below === 'string' && writtenAsSmiles(below, true))) return false;
       }
       if (typeof v === 'string' && v) text++;
       else if (v !== undefined && v !== null) other++;

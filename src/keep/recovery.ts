@@ -302,6 +302,8 @@ export class Recovery {
    * tab. `file` names the copy's kind by its extension.
    */
   adopt(t: Omit<Copyable, 'copy' | 'dirty'>, file: string, data: Uint8Array): Promise<void> {
+    // (marked now, not once it is written: with copies switched off, the ones of no reopened tab go meanwhile)
+    this.reopened.add(t.id);
     return this.serial(async () => {
       const ext = /\.([A-Za-z0-9]+)$/.exec(file)?.[1] ?? 'bin';
       const name = `tab-${t.id}.${ext.toLowerCase()}`;

@@ -325,8 +325,8 @@ function captionMarksIn(src: string): Set<string> {
   const out = new Set<string>(), open = new Set<string>();
   // (in small letters only in a field's instruction: "RNA-seq" in a heading is a word)
   let instruction = false;
-  for (const m of src.matchAll(/\\bkmk(start|end) ?(_[^{}\\\r\n]*)|\\fld(inst|rslt)|\b[Ss][Ee][Qq]\b/g)) {
-    if (m[3]) { instruction = m[3] === 'inst'; continue; }
+  for (const m of src.matchAll(/\\bkmk(start|end) ?(_[^{}\\\r\n]*)|\\(fldinst|fldrslt|par)(?![a-z])|\b[Ss][Ee][Qq]\b/g)) {
+    if (m[3]) { instruction = m[3] === 'fldinst'; continue; }
     if (!m[1] && m[0] !== 'SEQ' && !instruction) continue;
     const name = m[2]?.trim().toLowerCase();
     if (!name) { for (const o of open) out.add(o); open.clear(); } else if (m[1] === 'start') open.add(name); else open.delete(name);

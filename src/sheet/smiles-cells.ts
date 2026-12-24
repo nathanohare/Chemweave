@@ -23,9 +23,9 @@ const HEADINGS = new Set(['NO', 'NOS', 'ION', 'IONS', 'CONC', 'CONCN', 'POS', 'I
 /**
  * Is this text a SMILES string rather than a heading? As looksLikeSmiles, and also a plain chain
  * of atoms (CCO, ClCCl), which that leaves out because a word can look like one: not a word used as
- * a heading (CONC), nor one with a halogen inside it, which has only one bond (INFO).
+ * a heading (CONC), nor one with a halogen inside it, which has only one bond (INFO). In a cell under others (`below`), NO is hydroxylamine.
  */
-export function writtenAsSmiles(text: string): boolean {
+export function writtenAsSmiles(text: string, below = false): boolean {
   const t = text.trim();
-  return looksLikeSmiles(t) || (t.length > 1 && !HEADINGS.has(t) && /^(?:Cl|Br|[FI])?[BCNOPS]*(?:Cl|Br|[FI])?$/.test(t));
+  return looksLikeSmiles(t) || (t.length > 1 && (below || !HEADINGS.has(t)) && /^(?:Cl|Br|[FI])?[BCNOPS]*(?:Cl|Br|[FI])?$/.test(t));
 }
