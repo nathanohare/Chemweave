@@ -2496,6 +2496,10 @@ class LabelBuilder {
   isFull(): boolean {
     return this.g.atoms.every((a, i) => (a.dummy ? this.g.atoms[0].z === 15 : this.body.has(i) || (this.heads.has(i) ? this.open(i) === 0 : (lowestValence(a.z, a.charge) ?? 99) === this.used(i))));
   }
+  /** Has every atom the bonds of one of its valences, the S of a sulfonyl six, and no hydrogen left to be filled in? Not with a metal, which has no such count. */
+  isSaturated(): boolean {
+    return this.g.atoms.every((a, i) => this.body.has(i) || (this.heads.has(i) ? this.open(i) === 0 : !a.dummy && hasImplicitH(a.z) && implicitHydrogens(a.z, this.used(i), a.charge) === 0));
+  }
   hasLigands(): boolean { return this.ligands.size > 0; }
   /** The bonds the S, Se, P and other atoms of a group in brackets with one bond to make can have (freeAtom): the S of (SMe) two, not the four or six S can make. */
   private caps = new Map<number, number>();
@@ -3398,7 +3402,7 @@ function metalInside(items: Item[], ext: number): Item[] | null {
   // (the last of two next to each other, Bu3SnPd(PPh3)2)
   const k = items.findIndex((it, i) => metal(it) && !metal(items[i + 1]));
   // (nor hydrogens and a halogen after it, Cp2ZrHCl: a hydride, not HCl; nor a carbonyl before one alone, COPdNEt3)
-  if (k < 1 || k === items.length - 1 || (isH(items[k + 1]) && !items.slice(k).some((it) => 'group' in it))) return null;
+  if (k < 1 || (k < items.length - 1 && isH(items[k + 1]) && !items.slice(k).some((it) => 'group' in it))) return null;
   const builds = (its: Item[], n = ext) => { const b = new LabelBuilder(n); b.seq(its); return !!b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() ? b : null; };
   const el = (it: Item | undefined, sym: string, count = 1) => !!it && 'tok' in it && it.tok.kind === 'el' && it.tok.text === sym && Math.max(1, it.tok.count) === count && !it.tok.charge && !it.tok.mass;
   const nick = (text: string): Item => ({ tok: { kind: 'nick', text, count: 1, charge: '' } });
@@ -3412,6 +3416,9 @@ function metalInside(items: Item[], ext: number): Item[] | null {
   // (a halogen or an abbreviation first has no bond left for the structure, whatever valences a halogen can have; a
   // sulfonate is on the metal by its O, MeSO3Pd(PPh3)2, and a formyl by its C, OCHPd(PPh3)2 and CHOPd(PPh3)2 as HC(O)Pd(PPh3)2)
   const formyl = n === 3 && ['C', 'H', 'O'].every((sym) => written.some((it) => el(it, sym)));
+  // (with one of these first, the metal needs no ligand of its own: NCPdCl, NCCH2ZnBr, OCHPd; any other label with the metal last or halogens alone after it reads from its metal already)
+  const alone = (!!end || formyl) && rest.every((it) => 'tok' in it && it.tok.kind === 'el' && oneBond(elementNumber(it.tok.text) ?? 0) && !isH(it));
+  if (!rest.length && !alone) return null;
   if (!end && !formyl && !terminal(items[0]) && [ext, ...(ext > 1 ? [1] : [])].some((m) => { const b = builds(items, m); return !!b && !b.joinsLike(); })) return null;
   const [c, h, o] = ['C', 'H', 'O'].map((sym) => written.find((it) => el(it, sym)));
   const before = bare ? null : formyl && c && h && o ? [c, h, { group: [o], count: 1, charge: '' }] : sulfonateFirst(lead, 1) ?? acylBefore(lead);
@@ -3420,18 +3427,55 @@ function metalInside(items: Item[], ext: number): Item[] | null {
   // (one ligand with no brackets around it too, ClAuPPh3 or ClAuP(OMe)3)
   const donor = ['P', 'As', 'Sb', 'S', 'Se', 'N'].some((sym) => el(rest[0], sym));
   let grouped = rest.some((it) => 'group' in it);
-  if ((!grouped || donor) && !(rest.length === 2 && el(rest[0], 'C') && el(rest[1], 'O'))) {
+  if (!alone && (!grouped || donor) && !(rest.length === 2 && el(rest[0], 'C') && el(rest[1], 'O'))) {
     const one = new LabelBuilder(0);
     one.seq(rest);
     const whole = !terminal(rest[0]) && !!one.finish() && one.isFull();
     if (!whole && !grouped) return null;
     if (whole) grouped = false;
   }
-  const ligands: Item[] = grouped ? rest : [{ group: rest, count: 1, charge: '' }];
+  const ligands: Item[] = grouped || alone ? rest : [{ group: rest, count: 1, charge: '' }];
   const acyloxy = ligands === rest && ext ? null : acyloxyFirst([...lead, items[k], ...ligands], ext || 1);
   if (acyloxy) return acyloxy === 'unread' ? null : acyloxy;
-  const out = [...on, ...ligands], b = builds(out);
+  const out = [...on, ...ligands];
+  // (one bond too many for the metal, NCCH2ZnBr on a carbon, is flagged on the metal, as MeZnBr's is)
+  if (alone) { const b = new LabelBuilder(ext); b.seq(out); return b.finish() && !b.shortOfHydrogens() ? out : null; }
+  const b = builds(out);
   return b?.hasLigands() && !b.joinsLike() ? out : null;
+}
+
+/**
+ * A label with a nitrile, azide, nitro, isocyanate or isothiocyanate written first and a group with no bond left after it:
+ * NCCH2CO2Me, N3SiMe3, NCNMe2, O2NC6H4Br, SCNPh. It is that whole molecule, not a chain through the N and C with
+ * hydrogens the text doesn't write; `full` is true, and a bond to it is one too many. One whose last atom has room for
+ * the bond is joined by that atom, NCCH2SiMe2 by its Si. Null for any other label: one that starts with an amide's N
+ * (NCOMe, NCSMe) or an amine's (NCH2CO2H), one a carbon joins (NCCH2), and with a bond sign, charge or mass number in
+ * its first group.
+ */
+function multipleBondFirst(items: Item[], ext: number): { items: Item[]; full: boolean } | null {
+  const el = (it: Item | undefined, sym: string, count = 1) => !!it && 'tok' in it && it.tok.kind === 'el' && it.tok.text === sym && Math.max(1, it.tok.count) === count && !it.tok.charge && !it.tok.mass;
+  const cn = el(items[0], 'N') && el(items[1], 'C'), cyanate = el(items[1], 'C') && el(items[2], 'N') && (el(items[0], 'O') || el(items[0], 'S'));
+  const [text, n] = cyanate ? [el(items[0], 'O') ? 'NCO' : 'NCS', 3] : cn ? ['CN', 2] : el(items[0], 'N', 3) ? ['N3', 1] : !ext && el(items[0], 'O', 2) && el(items[1], 'N') ? ['NO2', 2] : ['', 0];
+  const rest = items.slice(n), next = rest[0];
+  if (!n || !next || isBond(next)) return null;
+  // (a nitrile's C is on a carbon, a silicon and its like, a nitrogen, a phosphorus or a halogen: not on the hydrogens or groups of an amine's own carbon)
+  // (nor a group that starts with a carbon, NCPh, but the N-acyl NCOMe)
+  const group = rest.length === 1 && 'tok' in next && next.tok.kind === 'nick' && next.tok.count <= 1 && !next.tok.charge ? NICKNAMES[next.tok.text] : undefined;
+  if (cn && !(group && /^[Cc](?![a-z])/.test(group)) && !onCarbon(next) && !('tok' in next && next.tok.kind === 'el' && next.tok.count <= 1 && ['Si', 'Ge', 'Sn', 'N', 'P', 'As', 'F', 'Cl', 'Br', 'I'].includes(next.tok.text))) return null;
+  const at = 'tok' in items[0] ? items[0].tok.at : undefined;
+  const nick: Item = { tok: { kind: 'nick', text, count: 1, charge: '', ...(at !== undefined ? { at } : {}) } };
+  const reads = (its: Item[], m: number) => { const b = new LabelBuilder(m); b.seq(its); return !!b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.joinsLike() && b.isSaturated(); };
+  const whole = [nick, ...rest];
+  if (reads(whole, 0)) return { items: whole, full: true };
+  if (!ext) return null;
+  for (let k = items.length - 1; k >= n; k--) {
+    const it = items[k];
+    if (isH(it) || terminal(it)) continue;
+    const before = k === n ? [nick] : acylBefore([nick, ...items.slice(n, k)]);
+    const out: Item[] | null = before && [it, ...items.slice(k + 1), { group: before, count: 1, charge: '', hang: true }];
+    return out && reads(out, ext) ? { items: out, full: false } : null;
+  }
+  return null;
 }
 
 /** Atoms an oxo or thioxo is written after, C(O), P(S), SO2: the atom such a label joins by. */
@@ -4344,9 +4388,22 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     if (mass && items && lead && 'tok' in lead && lead.tok.kind === 'el') items = [{ ...lead, tok: { ...lead.tok, mass } }, ...items.slice(1)];
     // (a group 13 metal written after its ligands, Me2Al, Et2AlCl or ClAlEt2, joined by the metal,
     // which takes the bond as an acceptor, as AlEt2Cl is: not by its Cl or an ethyl carbon)
-    const rev = items && ext > 0 ? (ateFirst(items) ?? reversedItems(items, ext)) : null;
+    const first = items && !mass ? multipleBondFirst(items, ext) : null;
+    if (first?.full && ext > 0) {
+      // (no atom of it has room for the bond: the whole molecule, flagged as NCMe on a bond is)
+      const b = new LabelBuilder(0);
+      b.seq(first.items);
+      r.g = b.finish();
+      r.pos = b.pos;
+      r.written = b.written();
+      const used = r.g ? ext + valenceOfBonds(r.g.bonds.filter((x) => x.a === 0 || x.b === 0).map((x) => x.order), r.g.atoms[0].z) : 0;
+      if (r.g) r.over = [{ atom: 0, z: r.g.atoms[0].z, used, max: maxValence(r.g.atoms[0].z) ?? 0, h: 0 }];
+      return r;
+    }
+    const rev = first ? null : items && ext > 0 ? (ateFirst(items) ?? reversedItems(items, ext)) : null;
     let ds: Item[] | 'unread' | null;
-    if (rev === 'unread') items = null;
+    if (first) items = first.items;
+    else if (rev === 'unread') items = null;
     else if (rev) {
       const t = rev.map(itemText).join('');
       // (not with a mass number or a ring's position written in it, which the abbreviation's atoms wouldn't keep)
