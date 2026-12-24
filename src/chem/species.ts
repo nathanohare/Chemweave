@@ -1020,8 +1020,8 @@ export function loneIon(label: string, charge: number): MiniGraph | null {
   // (a salt's ions, Fe2(C2O4)3 −, are read as they are)
   if (ion && readMetalSalt(ion.body, q)) return ion.graph;
   // (a halogen's oxo ion with no name listed, ClO3 −, and a metal's too)
-  // (nor one with carbon whose text has no structure of its own, HC2O4 −)
-  if (Math.abs(q) === 1 && ((ion?.graph.atoms.some((m) => m.z === 6) && !(ion.name && labelOverValent(ion.body, 0).length)) || !(ion?.name || /^(?:Cl|Br|I)O[2-4]$/.test(ion?.body ?? '') || ion && oxoMetalate(ion.body, q)))) return null;
+  // (nor one with carbon whose text has no structure of its own, HC2O4 −, or that is a listed cation, HPtBu3 with a +)
+  if (Math.abs(q) === 1 && ((ion?.graph.atoms.some((m) => m.z === 6) && !(ion.name && (ion.kind === 'cation' || labelOverValent(ion.body, 0).length))) || !(ion?.name || /^(?:Cl|Br|I)O[2-4]$/.test(ion?.body ?? '') || ion && oxoMetalate(ion.body, q)))) return null;
   // (a metal's complex is read from its text, with its ligands' bonds)
   if (ion && !ion.name && ion.body.includes('(') && leadingMetal(ion.body) !== null) return null;
   return ion && !ion.expected && ion.charge === q && ion.graph.atoms.length > 1 && !ion.graph.atoms.some((m) => m.dummy) ? ion.graph : null;
@@ -1060,7 +1060,8 @@ export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope
   if (g && salt && readMetalSalt(salt.body, a.charge || salt.charge)) return g;
   // (a listed compound with carbon in it, NaHCO3, DMF or NBS, is that compound, not the group its text reads as)
   // (nor has the acetyl or tosyl cation, Ac+ or Ts+, on its own an open bond, nor a whole cation, NMe4+ or HPtBu3+)
-  const compound = read?.kind === 'reagent' || (read?.kind === 'cation' && !!read.written);
+  // (its charge typed, or beside it)
+  const compound = read?.kind === 'reagent' || (read?.kind === 'cation' && !!read.written) || (!!g && a.charge > 0);
   // (carbon in a listed ion that its text reads as something else or not at all, C2O42− or C6H5O73−, is drawn as that ion)
   const listed = a.charge ? loneIon(a.label, a.charge) : read?.kind === 'anion' ? read.graph : null;
   const carbon = !compound && !(listed && (netCharge(listed) < -1 || labelOverValent(a.label, 0, a.charge).length));
