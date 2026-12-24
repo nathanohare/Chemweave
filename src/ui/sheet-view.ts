@@ -2503,8 +2503,9 @@ export class SheetView {
     // text too long for its cell runs on over empty cells beside it (as in Excel)
     if (tw > w - 2 * pad && typeof v === 'string') {
       const span = textSpan(s, r, c, (k) => (k === c ? w : this.cols.size(k)), () => tw + 2 * pad, taken);
-      last = span.c2;
       // (a compound's mark is before its name: only what is to its right is the text's)
+      if (s.cell(r, c)?.compound) span.c1 = c;
+      last = span.c2;
       if (span.c1 < c) clipX = X(span.c1);
       clipW = (last > c ? X(last + 1) : x + w) - clipX;
       if (last > c || span.c1 < c) {
@@ -2514,7 +2515,8 @@ export class SheetView {
           // a sparkline, bar or icon in an empty cell was drawn before the text: keep it
           if ((s.sparklines.length && sparklineAt(s.sparklines, r, k)) || s.condLook(r, k)?.bar || s.condLook(r, k)?.icon) continue;
           ctx.fillStyle = '#ffffff';
-          ctx.fillRect(X(k) - 1, y, X(k + 1) - X(k), h - 1);
+          // (the line between it and the next one toward the text's own cell)
+          ctx.fillRect(k < c ? X(k) : X(k) - 1, y, X(k + 1) - X(k), h - 1);
         }
         ctx.fillStyle = shown.color ?? style?.color ?? '#000000';
       }

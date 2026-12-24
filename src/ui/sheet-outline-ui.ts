@@ -59,15 +59,16 @@ export class SheetOutline {
       const sheet = this.view.sheet;
       if (!sheet) return;
       const used = axis === 'row' ? sheet.lastRow : sheet.lastCol;
-      const a = this.span(R, axis)[0], n = groupCount(R, axis, used);
       let ok = true;
       // (every block selected with Ctrl; rows two of them are in go one level deeper, not two)
       const areas = this.view.areas();
+      // (the first block of them too long to be grouped whole)
+      const cut = areas.find((A) => { const [a, b] = this.span(A, axis); return groupCount(A, axis, used) < (a > used ? b - a + 1 : deleteCount(A, axis, used)); });
       if (this.host.edit(`Group ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => {
         for (const { at, n: lines } of selectedLines(areas, axis, (A) => groupCount(A, axis, used))) ok = group(s, axis, at, at + lines - 1) && ok;
       }) === false) return;
       if (!ok) this.host.flash('An outline goes seven levels deep at most.');
-      else if (n < (a > used ? this.span(R, axis)[1] - a + 1 : deleteCount(R, axis, used))) this.host.flash(`Only the first ${n.toLocaleString('en-US')} ${axis === 'row' ? 'rows' : 'columns'} selected are grouped. Select the rest again to group those too.`, 6000);
+      else if (cut) this.host.flash(`Only the first ${groupCount(cut, axis, used).toLocaleString('en-US')} ${axis === 'row' ? 'rows' : 'columns'} selected are grouped. Select the rest again to group those too.`, 6000);
     };
     this.pickAxis(R, 'Group', run, x, y);
   }

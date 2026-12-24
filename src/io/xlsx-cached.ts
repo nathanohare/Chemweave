@@ -292,7 +292,7 @@ class NameReader {
       this.readings++;
       let words = this.words.get(n);
       if (words === undefined) this.words.set(n, (words = isRelativeName(n) ? null : wordsOf(n.formula)));
-      list[depth] = r = words && this.reads(home, words, depth);
+      list[depth] = r = words && this.reads(home, words, depth, n.sheet?.name);
     }
     return r;
   }
@@ -303,7 +303,9 @@ class NameReader {
     return words && this.reads(home, words, 0);
   }
 
-  private reads(home: Sheet, { refs, words }: Words, depth: number): Reads | null {
+  /** `own`: the sheet of a sheet's own name, which its references that name none are on, whichever sheet uses it. */
+  private reads(home: Sheet, { refs: written, words }: Words, depth: number, own?: string): Reads | null {
+    const refs = own === undefined ? written : written.map((r) => (r.sheet === undefined ? { ...r, sheet: own } : r));
     const out: Reads = { refs, names: new Map(), used: 0, count: refs.length + 1, id: ++this.ids, onSheet: refs.some((r) => !r.sheet) };
     for (const [low, times] of words) {
       // (the formula's sheet's own name wins over the workbook's, as when it is worked out)
@@ -312,7 +314,8 @@ class NameReader {
       const n = sheet !== undefined ? on && this.byName.get(on)?.get(name) : this.byName.get(home)?.get(low) ?? this.byName.get(undefined)?.get(low);
       out.used = (out.used + Math.imul(n ? this.sigOf(n) : hash(`no|${low}`), times)) >>> 0;
       if (!n) continue;
-      const more = depth < 4 ? this.named(n, home, depth + 1) : null;
+      // (a sheet's own name uses the names of its sheet)
+      const more = depth < 4 ? this.named(n, n.sheet ?? home, depth + 1) : null;
       if (!more) return null;
       out.names.set(more, (out.names.get(more) ?? 0) + times);
       out.used = (out.used + Math.imul(more.used, times)) >>> 0;

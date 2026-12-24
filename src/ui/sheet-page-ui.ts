@@ -126,7 +126,7 @@ export class SheetPage {
     // (every block selected with Ctrl prints on pages of its own, in the order selected, as in Excel)
     const v = this.view, blocks = [...(v.sel.more ?? []), v.sel.range].map(printed);
     const list = (add ? blocks : blocks.slice(1)).reduce(withPrintBlock, add ? now : [blocks[0]]);
-    if (add && list === now) { this.host.flash(`${blocks.map(rangeName).join(', ')} is in the print area already.`); return; }
+    if (add && list === now) { this.host.flash(`${blocks.map(rangeName).join(', ')} ${blocks.length > 1 ? 'are' : 'is'} in the print area already.`); return; }
     this.set(add ? 'Add to Print Area' : 'Set Print Area', { printArea: list });
     this.view.showPageBreaks = true;
     this.host.flash(`Print area: ${list.map(rangeName).join(', ')}. ${list.length > 1 ? 'Each range prints on its own pages.' : 'Only these cells will print.'}`, 5000);

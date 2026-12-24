@@ -242,6 +242,25 @@ describe('A sheet\'s own name used from another sheet', () => {
     wb.edit('t', () => data.setInput(0, 0, '8'));
     expect(out.value(0, 0)).toBe(38);
   });
+  it('uses the names and cells of its own sheet, and follows them', async () => {
+    const wb = new Workbook(['Data', 'Out']), [data, out] = wb.sheets;
+    wb.edit('t', () => {
+      data.setInput(0, 0, '10'); data.setInput(0, 1, '2'); data.setInput(0, 2, '4'); out.setInput(5, 0, '1000');
+      // (All: the workbook's, so it uses the Rate of the sheet that asks)
+      wb.setNames([{ name: 'Rate', formula: '=Data!$B$1', sheet: data }, { name: 'Rate', formula: '=Out!$A$6', sheet: out }, { name: 'Mass', formula: '=Data!$A$1*Rate*All', sheet: data },
+        { name: 'All', formula: '=Rate' }, { name: 'Here', formula: '=$A$1', sheet: data }]);
+      ['=Data!Mass', '=All+Data!Mass+All', '=Data!Here', '=SUMIF(Data!$A$1:$C$1,">0",Data!Here)'].forEach((f, r) => out.setInput(r, 1, f));
+    });
+    const all = () => [0, 1, 2, 3].map((r) => out.value(r, 1));
+    expect(all()).toEqual([40, 2040, 10, 16]);
+    wb.edit('t', () => data.setInput(0, 1, '3'));
+    expect(all()).toEqual([90, 2090, 10, 17]);
+    // (the other sheet's Rate changes only what asks for it there)
+    wb.edit('t', () => out.setInput(5, 0, '1'));
+    expect(all()).toEqual([90, 92, 10, 17]);
+    wb.edit('t', () => data.setInput(0, 0, '1'));
+    expect(all()).toEqual([9, 11, 1, 8]);
+  });
   it('follows its sheet\'s new name, and is #REF! once the sheet is deleted', () => {
     const { wb, data, runs, out } = book();
     wb.edit('Rename', () => data.rename('Raw data'));
