@@ -18,6 +18,7 @@ import { labelMarksGoTo } from './label-own-marks';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
 import { notAfter } from '../regex-behind';
+import { pushAll } from '../io/min-max';
 
 /**
  * Abbreviations, each written as SMILES whose first atom is the one bonded to the structure.
@@ -625,7 +626,9 @@ export function tokenize(label: string): Token[] {
       // (PPh3)2NiPr2, doesn't; review of PR #1083)
       const close = out[out.length - 1]?.kind === 'other' && out[out.length - 1].text === ')' ? out.length - 1 : -1;
       const open = close >= 0 ? closedAt : -1;
-      const chainIn = open >= 0 && out[open + 1]?.kind === 'el' && ['C', 'Si'].includes(out[open + 1].text);
+      const inside = out[open + 1], main = (t: Token | undefined) => t?.kind === 'el' && ['C', 'Si', 'N', 'O', 'S', 'P'].includes(t.text);
+      // (and after a double bond written in brackets, C(=O)NiPr2)
+      const chainIn = open >= 0 && ((inside?.kind === 'el' && ['C', 'Si'].includes(inside.text)) || (inside?.kind === 'other' && !!BOND_SIGNS[inside.text] && main(out[open - 1])));
       const afterMain = chainIn || (!!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text));
       // (alone in brackets of its own, (PtBu3) or [NiPr2], as isMetalLabel reads it: startsAsGroup)
       const bracketed = /^[([]$/.test(out[out.length - 1]?.text ?? '') && BRACKETED_GROUP.test(rest);
@@ -2143,8 +2146,8 @@ const BOND_SIGNS: Record<string, number> = { '=': 2, '#': 3, '≡': 3 };
 /** The most atoms a label is read into ((CH2)1000000 is not read: it would take the program down). */
 export const MAX_LABEL_ATOMS = 2000;
 class TooBig extends Error {}
-/** A label read in a way that can't hold its text (buildLabel). */
-class Unreadable extends Error {}
+/** The most brackets inside one another that a label is read with: each is read by the one around it, thousands would overflow the stack. */
+const MAX_NESTING = 100;
 
 function groupItems(toks: Token[]): Item[] | null {
   const root: Item[] = [];
@@ -2154,6 +2157,7 @@ function groupItems(toks: Token[]): Item[] | null {
       const g: GroupItem = { group: [], count: 1, charge: '' };
       stack[stack.length - 1].items.push(g);
       stack.push({ items: g.group, g });
+      if (stack.length > MAX_NESTING) return null;
     } else if (t.kind === 'other' && t.text === ')') {
       const top = stack.pop()!;
       if (!top.g || !top.g.group.length) return null;
@@ -2166,7 +2170,7 @@ function groupItems(toks: Token[]): Item[] | null {
       const { g } = stack[stack.length - 1], outer = stack[stack.length - 2]?.items;
       // (or first in brackets after an atom, or after another such group on it: C(=O)OMe, S(=O)(=NH)Me)
       const before = !prev && g && !g.order ? outer[outer.length - 2] : undefined;
-      if (g && before && ('tok' in before ? before.tok.kind === 'el' && (before.tok.text !== 'H' || outer.length > 2) : 'group' in before && !!before.order)) { g.order = BOND_SIGNS[t.text]; continue; }
+      if (g && before && ('tok' in before ? before.tok.kind === 'el' && !HALIDES.has(elementNumber(before.tok.text) ?? 0) && (before.tok.text !== 'H' || outer.length > 2) : 'group' in before && !!before.order)) { g.order = BOND_SIGNS[t.text]; continue; }
       if (!prev || !('tok' in prev) || prev.tok.kind !== 'el') return null;
       items.push({ bond: BOND_SIGNS[t.text] });
     } else if (t.kind === 'other') return null;
@@ -2386,9 +2390,9 @@ class LabelBuilder {
       let used = this.used(i) - (typed || (i === site && a.hCount && (i > 0 || (this.ext > 0 && charge0 === -1 && (a.z === 7 || a.z === 8))) && a.z !== 5 && a.z !== 13) ? 1 : 0);
       // (the lone pair of a neutral ligand in brackets on the label's metal takes none of its valence: the N of PdCl2(NCMe)2, the O of PdCl2(THF)2)
       if (this.ligands.has(i) && !q && (a.z === 7 || a.z === 8) && used - 1 === max) used--;
-      // (a chlorine or bromine has an odd number of bonds, not the four of ClOCl's first Cl on a carbon; nor does an O, S or Se
+      // (a chlorine or bromine has an odd number of bonds, not the four of ClOCl's first Cl on a carbon; nor does an S or Se
       // with two bonds take a 2− no atom of the label can hold, SCH2CH2NH2 2−)
-      const past = i === 0 && this.ext === 1 && ((!q && (a.z === 17 || a.z === 35) && used % 2 === 0) || (used === 2 && q === -2 && charge0 === -2 && (a.z === 8 || a.z === 16 || a.z === 34)));
+      const past = i === 0 && this.ext === 1 && ((!q && (a.z === 17 || a.z === 35) && used % 2 === 0) || (used === 2 && q === -2 && charge0 === -2 && (a.z === 16 || a.z === 34)));
       if (past) out.push({ atom: i, z: a.z, used, max: 1, h: a.hCount ?? 0 });
       else if (max !== undefined && used > max) out.push({ atom: i, z: a.z, used, max, h: a.hCount ?? 0 });
     });
@@ -2403,7 +2407,7 @@ class LabelBuilder {
    * H2P joined so, four)? `overOk`: an atom over its valence is no reason (the label is shown flagged).
    */
   whole(overOk = false): boolean {
-    if (!overOk && this.overValent().length) return false;
+    if (this.bad || (!overOk && this.overValent().length)) return false;
     return this.g.atoms.every((a, i) => {
       if (this.body.has(i) || (a.dummy && !this.heads.has(i))) return true;
       if (this.heads.has(i)) {
@@ -2445,6 +2449,8 @@ class LabelBuilder {
   private ligands = new Set<number>();
   /** The hypervalent I a label's ligands go on (PhICl2), or −1. */
   private hyper = -1;
+  /** Read in a way that can't hold its text, a double bond written with no atom before it: no label. */
+  private bad = false;
   /** The aryl atom a PhICl2-type label bonds to the structure by, when it has one bond (or 0). */
   private arylAttachment = 0;
 
@@ -2569,6 +2575,8 @@ class LabelBuilder {
         // C=O and S(=O)2 written as CO, SO2: as many double-bonded O as the atom has room for,
         // keeping one bond free when more of the label follows (CONH2, SO3H, CO2Me)
         const room = (maxValence(this.g.atoms[b].z, this.g.atoms[b].charge) ?? 4) - this.used(b);
+        // (nor where the oxo is written with its double bond: the last O of S(=O)OMe is a link, a sulfinate's)
+        const written = n === 1 && !!prev && 'group' in prev && !!prev.order;
         // (a negative charge after two or more is on one of them, which is no oxo: SO2−, a sulfinate)
         const then = items[k + 2], oxyanionNext = !!next && 'tok' in next && next.tok.kind === 'el' && !!then && 'tok' in then && then.tok.kind === 'el' && then.tok.text === 'O' && then.tok.count > 1;
         if (z === 8 && n === 2 && more && !t.charge && this.g.atoms.length === 1 && DIOXO.has(SYMBOLS[this.g.atoms[b].z]) && next && !isH(next) && !oxyanionNext) {
@@ -2577,7 +2585,7 @@ class LabelBuilder {
           made();
           return;
         }
-        const oxo = Math.max(0, Math.min(n > 1 && !more && t.charge && signedCharge(t.charge) < 0 ? n - 1 : n, Math.floor((room - (more ? 1 : 0)) / 2)));
+        const oxo = written ? 0 : Math.max(0, Math.min(n > 1 && !more && t.charge && signedCharge(t.charge) < 0 ? n - 1 : n, Math.floor((room - (more ? 1 : 0)) / 2)));
         for (let r = 0; r < oxo; r++) { last = this.add(z, { ...extra }); this.bond(b, last, 2); }
         if (n - oxo > 1) {
           // two or more left over each hang off the atom (PO3H2 is P(=O)(OH)2, not P(=O)–O–OH),
@@ -2652,7 +2660,7 @@ class LabelBuilder {
       this.g.atoms[metal].charge += 1;
     });
     // (mercury(I) is Hg–Hg, Hg2SO4: Housecroft and Sharpe, Inorganic Chemistry, 5th ed., 2018, section 22.9)
-    if (mt.text === 'Hg' && count === 2) this.bond(metals[0], metals[1]);
+    if (mt.text === 'Hg' && count === 2 && ends === 2) this.bond(metals[0], metals[1]);
     this.backbone = oxygens[oxygens.length - 1];
     this.mark(mt.at, metals.length === 1 ? metals[0] : -1);
     this.mark(st.at, center);
@@ -2671,6 +2679,8 @@ class LabelBuilder {
     const a = this.g.atoms[b];
     if (a.dummy || a.z === 1 || isMetal(a.z) || (x.tok.text !== 'O' && (a.z === 16 || a.z === 34))) return null;
     const room = (maxValence(a.z, a.charge) ?? 4) - this.used(b) - (more ? 1 : 0);
+    // (with the = written, C(=O)2Me, never one of them as a link: each has its double bond, and is flagged where there is no room)
+    if (it.order && (it.order !== 2 || room < 2 * it.count)) return null;
     return room >= 2 ? { ...x.tok, count: it.count, explicit: true, charge: it.charge } : null;
   }
 
@@ -2710,7 +2720,8 @@ class LabelBuilder {
 
   private group(it: GroupItem): void {
     if (this.oxyanion(it)) return;
-    const sub = new LabelBuilder(0);
+    // (the bond written first in its brackets takes its first atom's room: the O of C(=NOH) is no oxo)
+    const sub = new LabelBuilder(it.order ?? 0);
     // (an aryl written with its ring last, the (4-MeC6H4) of P(4-MeC6H4)3: joined by the ring)
     const last = it.group[it.group.length - 1];
     sub.seq((it.group.length > 1 && isPhenylene(last) && !it.group.some(isBond) && terminal(it.group[0]) && acylBefore(it.group)) || it.group);
@@ -2727,7 +2738,7 @@ class LabelBuilder {
     // oxo, as CO and SO2 are), not a link in the chain
     const b = this.backbone, only = sub.g.atoms[0];
     // (a bare S too, C(S)NMe2 or P(S)(OEt)2, but not on another S, nor on a metal, where S is a solvent)
-    if (n === 1 && it.count === 1 && !it.charge && (only.z === 8 || only.z === 16 || only.z === 34) && !only.charge && !only.hCount
+    if (n === 1 && it.count === 1 && !it.charge && it.order !== 3 && (only.z === 8 || only.z === 16 || only.z === 34) && !only.charge && !only.hCount
       && !(only.z !== 8 && b >= 0 && ([16, 34].includes(this.g.atoms[b].z) || isMetal(this.g.atoms[b].z))) && b >= 0 && !this.heads.has(b) && !this.g.atoms[b].dummy && this.g.atoms[b].z !== 1) {
       const room = (maxValence(this.g.atoms[b].z, this.g.atoms[b].charge) ?? 4) - this.used(b);
       if (room >= 2) {
@@ -2737,18 +2748,18 @@ class LabelBuilder {
         return;
       }
     }
-    // (read from its other end, with no atom before it, it is no label: its bond would be lost)
-    if (it.order && b < 0) throw new Unreadable();
-    if (it.order) {
+    // (read from its other end, with no atom before it, its bond would be lost: not this way round)
+    if ((it.order && b < 0) || sub.bad) this.bad = true;
+    if (it.order && b >= 0) {
       // (each on the atom before by the bond written: the two of S(=O)2, the NH of C(=NH))
       if (this.g.atoms.length + n * it.count > MAX_LABEL_ATOMS) throw new TooBig();
       for (let r = 0; r < it.count; r++) {
         const off = this.g.atoms.length;
-        this.g.atoms.push(...freshSids(sub.g.atoms));
-        this.g.bonds.push(...sub.g.bonds.map((x) => ({ a: x.a + off, b: x.b + off, order: x.order })));
+        pushAll(this.g.atoms, freshSids(sub.g.atoms));
+        pushAll(this.g.bonds, sub.g.bonds.map((x) => ({ a: x.a + off, b: x.b + off, order: x.order })));
         for (const i of sub.body) this.body.add(i + off);
         for (const i of sub.heads) this.heads.add(i + off);
-        this.counted.push(...sub.counted.map((i) => i + off));
+        pushAll(this.counted, sub.counted.map((i) => i + off));
         this.bond(b, off, it.order);
         for (const [at, i] of sub.pos) this.mark(at, i < 0 ? -1 : i + off);
       }
@@ -2834,6 +2845,7 @@ class LabelBuilder {
   }
 
   finish(): MiniGraph | null {
+    if (this.bad) return null;
     this.attachAryl(this.ext);
     if (!this.g.atoms.length && this.pendingH) {
       // "H" on its own is a hydrogen atom, "H2" a hydrogen molecule, "H+" a proton, "H−" hydride
@@ -3082,7 +3094,7 @@ function oxygensFirst(items: Item[], ext: number): Item[] | null {
   // (a whole sulfonic acid or ester, PhSO3H or PhSO3Me, has no bond for a structure: read as written, so it is
   // shown with one too many, not backwards as a chain S–O–O–O; PhCHSO3H is joined by its CH)
   if (ext && n > 3 && plain(items[n - 3], 'S', 1) && plain(items[n - 2], 'O', 3) && !items.some(isBond) && (plain(items[n - 1], 'H', 1) || terminal(items[n - 1]))) {
-    // (ClCH2CH2SO3H read as written would have a Cl with two bonds and nothing flagged: read from its other end, flagged for its O)
+    // (ClCH2CH2SO3H read as written would have a Cl with two bonds: read from its other end, flagged for its O)
     const inside = joinedInside(items, ext, readBackwards(items, ext)), read = new LabelBuilder(ext);
     if (!inside) read.seq(items);
     return inside ?? (read.finish() && read.overValent().length ? items : null);
@@ -3867,7 +3879,7 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0): LabelRead
     r = readLabel(label, ext, charge, mass);
   } catch (e) {
     // (a label of thousands of atoms, (CH2)1000000, is not read)
-    if (!(e instanceof TooBig || e instanceof Unreadable)) throw e;
+    if (!(e instanceof TooBig)) throw e;
     r = { g: null, over: [] };
   }
   if (graphCache.size > 2000) graphCache.clear();

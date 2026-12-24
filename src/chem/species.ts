@@ -550,9 +550,9 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   // adducts: BF3·OEt2, CuBr·SMe2, Pd2(dba)3·CHCl3
   const pieces = body.split(/[·•]/);
   if (pieces.length > 1) {
-    // (a hydrate's count is of the molecule after it: CuSO4·5H2O, bounded as a salt's ions are)
+    // (a hydrate's count is of the molecule after it: CuSO4·5H2O, bounded as a salt's ions are. Not a name's own number, 2,6-lutidine)
     const read = pieces.map((p, i) => {
-      const n = i ? /^\d+/.exec(p)?.[0] : undefined, one = readSpecies(n ? p.slice(n.length) : p, opts);
+      const n = i ? /^\d+(?=[A-Z([])/.exec(p)?.[0] : undefined, one = readSpecies(n ? p.slice(n.length) : p, opts);
       if (!n || !one) return one;
       const times = Number(n);
       if (n[0] === '0' || times > MAX_SALT_COUNT || one.charge) return null;
