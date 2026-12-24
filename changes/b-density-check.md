@@ -1,0 +1,2 @@
+Fixed: Knowledge Base: a density written after what it was measured at ("Specific gravity 20.5 to 21.5 °C = 0.98", "Specific gravity (20/4 °C) 0.98") is shown, not the temperature.
+Fixed: Knowledge Base and Analysis panel ▸ Lab Calculator: a solution's strength or density ("1.02 M", "(1 M solution): 1.07") and a gas's density against air after one in kg/m³ or g/dm³ are no longer taken for a compound's density.

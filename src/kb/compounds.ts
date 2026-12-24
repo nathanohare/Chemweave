@@ -4,9 +4,9 @@
 
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
-import { unitAfterNumber } from '../chem/bench';
+import { otherQuantity, readDensity, unitAfterNumber } from '../chem/bench';
 import { ESTIMATE_NOTE, boilingAtOneAtm, nearNormal } from '../chem/boiling-point';
-import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, changeAt, closedCup, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, plainDegrees, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions } from '../chem/source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, changeAt, closedCup, densityText, gasAlone, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, plainDegrees, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -276,7 +276,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     // a number that is part of a name ("4-Aminophenol"), of another quantity (kJ/mol, ml/g, %, ×10³), or a temperature
     if (/^-?[A-Za-z]/.test(after) && !m[3]) continue;
     if (/^\s*(?:-\s*\d+(?:\.\d+)?(?![\d.])\s*)?(?:°|deg\s*[CF]\b|deg(?:ree)?s?\b(?!\s*\d)|mm|kpa|atm|wt|%|ppm|k\b|kj|j\b|j\/|kcal|cal\b|ml\/g|g\/100|kmol|mol\b|[x×]\s*10|e[-+]?\d|\.\d|lb\/gal)/i.test(after) || (/^,\d{3}/.test(after) && !(m[1].includes('.') && /^,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b)/.test(after)))) continue;
-    if (hasPowerOfTen(after) || PER_AMOUNT.test(after)) continue;
+    if (hasPowerOfTen(after) || PER_AMOUNT.test(after) || (!m[3] && otherQuantity(after))) continue;
     // a decimal comma ("1,25 g/mL"): a comma and one or two digits, not a group of thousands; a comma after a number
     // that has a decimal point is a separator only when a temperature follows it, "1.25,20 °C", not "1.5,3.0 g/mL" or
     // "1.0,5%" (outside review of PR #1250)
@@ -288,6 +288,8 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     if (inPowerOfTen(t.slice(Math.max(0, at - 20), at))) continue;
     // (what follows it, up to the end of its sentence: what the next one says is another value's)
     const about = t.slice(end, end + 600).split(/;|\.\s+(?=[A-Z])/)[0];
+    const parts = t.slice(end, end + 700).split(';', 3);
+    if (gasAlone(parts[1], parts[2])) continue;
     const before = t.slice(Math.max(start, at - 60), at).toLowerCase();
     // "(water = 1)", a degree ("deg 15 C"), a temperature ("at 20/4"), a refractive index ("n = 1.42"), a critical density, or a gas's or vapor's density: not this value
     if (/(?:(?:water|air|h[2₂]o)[ (]{1,2}(?:at |@ ?)?\d[^:;=]{0,20}|water|air|h[2₂]o?|hydrogen|\bn(?:\d\d(?:\.\d)?)? ?\/? ?d?(?:\d\d(?:\.\d)?)?)\s*=\s*$|deg\s*$|(?:\bat|@)\s*$|critical/.test(before)) continue;
@@ -304,7 +306,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     // (a number with no unit read and a unit of mass per volume after it that this reading doesn't
     // take, "1.2 g/dL", "1.2 (g/L)": that is the number's unit, not g/mL; "1050 (kg/m3)" is kg/m³)
     const after3 = m[3] ? null : unitAfterNumber(t.slice(end).replace(SLASH_REMARK, ' '));
-    if (after3 === 'other') { otherUnit ||= /^[^;]{0,40}\bk?g ?(?:\/ ?|)(?:l|m\^?[3³])\b/i.test(t.slice(end, end + 60)); continue; }
+    if (after3 === 'other') { otherUnit ||= /^[^;]{0,40}\bk?g ?(?:\/ ?|)(?:l|d?m\^?[3³])(?![a-z\d])/i.test(t.slice(end, end + 60)); continue; }
     const unit = (m[3] ?? '').toLowerCase().replace(/\s+/g, '');
     // g/L is a gas's unit, but sources also write it for a liquid's g/mL ("1.368 g/L at 242 °C"):
     // which one can't be told, so that value is left to the note ("1.977 g/L at 0 °C; 0.789 g/mL" gives the second)
@@ -314,8 +316,17 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     const f = /^kg\/(?:cum|m3|m³)$/.test(unit) || after3 === 'kg/m3' ? 1 / 1000 : 1;
     const conv = (s: string) => (f === 1 ? num(s) : Number((num(s) * f).toPrecision(Math.max(2, s.replace(/[-−.\s]/g, '').replace(/^0+/, '').length))));
     const a = conv(m[1]), b = m[2] === undefined ? null : conv(m[2]);
+    // (a gas's in kg/m³, and the number after it is against air, "1.25 kg/m³; 1.5")
+    if (f !== 1 && a > 0 && a < 0.01) otherUnit = true;
     // nothing is denser than about 23 g/mL (osmium); a number this far out is something else
     if (!(a >= 0.05 && a <= 25)) continue;
+    // (a number with no unit is checked against the Lab Calculator's reading of the same text: where that finds another, this
+    // one is what the density was measured at, "Specific gravity 20.5 to 21.5 °C = 0.98", "Specific gravity (20/4 °C) 0.98")
+    const other = m[3] ? null : readDensity([said], name);
+    if (other !== null && other !== a) return { value: other, note: noteText(said) };
+    // (and one with its value after it is a temperature too: "15.6-16.6: 0.98", "20.5 ± 0.5 °C: 0.98", "(20/4 °C): 0.98")
+    // redos-ok: looks at 60 characters
+    if (!m[3] && other === null && (/^\s*(?:(?:±|\/)\s*\d+(?:\.\d+)?\s*)?(?:°\s?[CFK]?\s*)?:\s*\d/.test(t.slice(end, end + 60)) || (/\(\s?$/.test(t.slice(Math.max(0, at - 2), at)) && /^[^()]{0,40}\)\s*[:=]?\s*\d/.test(t.slice(end, end + 60))))) continue;
     const value = shown(qualifier(t.slice(Math.max(0, at - 24), at)), a, b !== null && b > a ? b : null);
     const more = f !== 1 || saysMore(t, at, end, { density: true });
     return { value, note: more ? noteText(said) : null };
