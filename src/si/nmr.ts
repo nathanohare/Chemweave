@@ -540,9 +540,8 @@ const LATER_NUCLEUS = /δ\s*_?\{?(?:\d{1,3})?(?:F|P|B|N|D|Si|Sn|Se|Te|Li|Al|Hg|P
 
 const NUMBER = '[−-]?\\d+(?:\\.\\d+)?';
 
-/** The headings of a text, [1] the nucleus or "carbon": "13C{1H} NMR", "13C-APT NMR", "Carbon NMR"; the first one of a text. */
+/** The headings of a text, [1] the nucleus or "carbon": "13C{1H} NMR", "13C-APT NMR", "Carbon NMR". */
 const HEADING = /\b(\d{1,3}\s?[A-Z][a-z]?|[Cc]arbon|[Pp]roton)(?:\s?\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR/g;
-const HEADING_FIRST = new RegExp(HEADING.source);
 const isCarbon = (nucleus: string): boolean => /^\s{0,3}(?:13\s?C(?![a-z])|carbon)/i.test(nucleus);
 
 /** Every peak in a report, with the bracketed details after it (which may hold brackets of their own). */
@@ -562,7 +561,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
   const carbon = /^[^δ𝛿]*?(?:\b13\s?C(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR)/u.test(plainHeading(plainDigits(text))) && !/(?:NMR|RMN)[^]{1,4000}(?:NMR|RMN)/.test(text);
   // (whether the shift at a place is a carbon's, by the last heading before it, the report's own nucleus where it has none: the headings
   // later in the list are passed in step with it)
-  const later = [...data.matchAll(HEADING)], first = HEADING_FIRST.exec(plainHeading(plainDigits(text.slice(0, 400))));
+  const later = [...data.matchAll(HEADING)], first = [...plainHeading(plainDigits(text.slice(0, 400))).matchAll(HEADING)][0];
   let next = 0, ofCarbon = isCarbon(first ? first[1] : plainDigits(nucleus));
   // (a list that starts with a δ, or whose header stands before it, has started)
   const started = /[δ𝛿]/u.test(text);
