@@ -48,6 +48,8 @@ export function askCrop(url: string, w: number, h: number, start: Crop): Promise
     const sides = document.createElement('div');
     sides.className = 'si-crop-sides';
     const boxes = {} as Record<Side, HTMLInputElement>;
+    // (a number typed and not left yet: Crop takes it too)
+    const typed = new Map<Side, () => void>();
     for (const [s, label] of [['l', 'Left'], ['t', 'Top'], ['r', 'Right'], ['b', 'Bottom']] as [Side, string][]) {
       const l = document.createElement('label');
       const n = document.createElement('input');
@@ -56,7 +58,7 @@ export function askCrop(url: string, w: number, h: number, start: Crop): Promise
       n.max = '99';
       n.step = 'any';
       n.className = 'md-num';
-      n.addEventListener('change', () => {
+      const take = (): void => {
         // (a side typed past the one across from it stops short of it, and the box says where it stopped)
         const opp = ({ l: 'r', r: 'l', t: 'b', b: 't' } as Record<Side, Side>)[s];
         const v = Math.max(0, Math.min(0.99 - crop[opp], (Number(n.value) || 0) / 100));
@@ -64,7 +66,9 @@ export function askCrop(url: string, w: number, h: number, start: Crop): Promise
         n.value = String(Math.round(crop[s] * 1000) / 10);
         ratio.value = '';
         show();
-      });
+      };
+      n.addEventListener('input', () => { if (n.value === String(Math.round(crop[s] * 1000) / 10)) typed.delete(s); else typed.set(s, take); });
+      n.addEventListener('change', () => { typed.delete(s); take(); });
       boxes[s] = n;
       l.append(label, n, '%');
       sides.append(l);
@@ -175,7 +179,7 @@ export function askCrop(url: string, w: number, h: number, start: Crop): Promise
       d.remove();
       resolve(v);
     };
-    form.addEventListener('submit', (e) => { e.preventDefault(); done(cleanCrop(crop)); });
+    form.addEventListener('submit', (e) => { e.preventDefault(); for (const take of typed.values()) take(); done(cleanCrop(crop)); });
     d.addEventListener('close', () => done(null));
     document.body.append(d);
     d.showModal();
