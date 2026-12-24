@@ -144,6 +144,31 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
   it('a header with no brackets, with a temperature or a concentration, keeps decimal commas', () => {
     for (const header of ['100.6 MHz, CDCl3, 25.0 C', '101 MHz, 0.1 M, CDCl3']) read(`13C NMR, ${header}: ArC (140,2, 128,4), 60,5, 14,1.`, [140.2, 128.4, 60.5, 14.1]);
   });
+  it('whole shifts of a group or a numbered isomer are read, in a list with points or commas', () => {
+    for (const [item, shifts] of [
+      ['Rotamer 1 (80, 79)', [80, 79]], ['Rotamer 1 (80, 3C)', [80]], ['Rotamer 1 (2C, 80)', [80]], ['Rotamer 1 (80, 14.1)', [80, 14.1]], ['Rotamer 1 (8)', [8]],
+      ['C(CH3)3 (28)', [28]], ['C(CH3)3 (28 ppm)', [28]], ['C(CH3)3 (28, 3C)', [28]], ['C(CH3)3 (28, 31)', [28, 31]], ['2 x C(CH3)3 (28.3)', [28.3]],
+      ['NHC(CH3)3 (28.3)', [28.3]], ['Si(CH3)2(tBu) (25.9, 18.2, -4.5)', [25.9, 18.2, -4.5]], ['methyl (14.1, 8.5)', [14.1, 8.5]],
+    ] as [string, number[]][]) read(`${C}170.0, ${item}, 14.1.`, [170, ...shifts, 14.1]);
+    read('13C NMR (101 MHz, CDCl3): 170,5, Rotamer 1 (80), 60,5, 14,1.', [170.5, 80, 60.5, 14.1]);
+    for (const [item, shifts] of [['CH3 (21)', [21]], ['CH2 (45, 2C)', [45]]] as [string, number[]][]) expect(both(`${C}170.0, ${item}, 14.1.`).si.shifts, item).toEqual([170, ...shifts, 14.1]);
+    // (another formula's count is no shift either)
+    for (const item of ['P(OEt)2 (62.1)', 'B(OH)2 (128.4)']) { const r = both(`${C}170.0, ${item}, 14.1.`); expect([r.check.shifts.includes(2), r.si.shifts.includes(2)], item).toEqual([false, false]); }
+  });
+  it('a header with no brackets keeps decimal commas whatever else it says', () => {
+    for (const header of ['100.6 MHz, CDCl3 with 0.03% TMS', '100.6 MHz, CDCl3, 25.0 deg C']) read(`13C NMR, ${header}: ArC (140,2, 128,4), 60,5, 14,1.`, [140.2, 128.4, 60.5, 14.1]);
+  });
+  it('the literature’s groups after the list are read by neither reader, whatever they are called', () => {
+    for (const item of ['iPr-methyl (22.5)', 'tBu (28.9)', 'nBu (13.8)', 'Si(CH3)3 (-1.1)']) read(`${C}170.0, 14.1; lit. ${item}.`, [170, 14.1]);
+  });
+  it('spaces between the numbers of a bracket that never closes take no time', () => {
+    const t = performance.now();
+    for (const gap of [' ', '  ', '   ']) for (const sep of [',', ' and', '/', ' ppm,']) for (const n of ['7.40', '128', '7,4', '80, 2C']) for (const name of ['ArH', 'Rotamer 1', 'C(CH3)3']) {
+      const list = `${name} (${`${n}${gap}${sep}${gap}`.repeat(60)}`;
+      for (const head of [C, H]) for (const end of ['', `x${'y'.repeat(90)})`]) { parsePeakReport(head + list + end); readPeaks(head + list + end); }
+    }
+    expect(performance.now() - t).toBeLessThan(8000);
+  });
   it('a long list of groups is read quickly', () => {
     const t = performance.now();
     for (const item of ['Ar (', 'aryl carbons (140.2, 128.4', 'NH (8.10), ', 'Rotamers (80.1, 79.5), ', 'a (1.1,', 'lit ', 'C(CH3)3 (', 'Rotamer 1 (', 'lit. 13C NMR ', '[', 'NH (8.10) and ', 'ArH (7.40, a']) both(C + '170.0, ' + item.repeat(4000));

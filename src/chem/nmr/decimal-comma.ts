@@ -103,8 +103,8 @@ function listCommas(text: string, inside: Uint8Array, from: number, to: number):
     if (comma < 0 && (/^\s?:\s?\d{1,3}(?![.,]?\d)/.test(after) || /(?:^|[^\p{L}\d.,-])\d{1,3}\s?:\s?$/u.test(text.slice(Math.max(0, i - 8), i)))) continue;
     // (nor the number of a label with a space before it, "C 1: 93,70")
     if (comma < 0 && /(?:^|[^\p{L}])[CH]\s{1,2}$/u.test(text.slice(Math.max(0, i - 4), i)) && /^[a-z'′″]{0,2}\s{0,3}(?:[:=(]|[–—-]\s)/.test(after)) continue;
-    // (a temperature in a heading with no brackets, "13C NMR, 100.6 MHz, 25.0 C: 140,2")
-    if (m[0].includes('.') && /^\s{0,2}C\s{0,3}:/.test(after)) continue;
+    // (a temperature in a heading with no brackets, "13C NMR, 100.6 MHz, 25.0 C: 140,2" or "25.0 C, 140,2")
+    if (m[0].includes('.') && /^\s{0,2}(?:deg\.?\s{0,2})?C\s{0,3}(?::|δ|,\s{0,3}(?:δ\s{0,3})?\d{1,3},\d)/.test(after)) continue;
     const previous = last, start = last.comma >= 0 && RANGE_DASH.test(text.slice(last.end, i)) ? last.comma : -1;
     last = { start: i, end, comma: -1 };
     if ((NO_SHIFT_AFTER.test(after) && !MULTIPLET_AFTER.test(after)) || (LABEL_BEFORE.test(before) && !SHIFT_NAME_BEFORE.test(before))) continue;
