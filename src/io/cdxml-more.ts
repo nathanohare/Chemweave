@@ -75,6 +75,7 @@ export function labelSeen(t: Element): string {
 export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: StereoSeen | null, packed = false, just?: 'left' | 'right', elementOut?: number): Record<string, unknown> | null {
   const v: Record<string, unknown> = {};
   if (!packed && a.depth !== undefined && num(a.depth)) v.depth = a.depth;
+  if (a.loose) v.loose = a.loose;
   if (seen !== null) {
     const l: Record<string, unknown> = {};
     if (a.asTyped && a.label) { l.asTyped = true; l.label = a.label; }
@@ -94,6 +95,7 @@ export function atomMore(a: Atom, seen: string | null, look: LabelLook, stereo: 
 /** Puts an atom's settings from its tag back. `seen` is the label's print in the file now (labelSeen), `bonded` whether it has bonds. */
 export function atomMoreIn(a: Atom, v: Record<string, unknown>, seen: string | null, bonded: boolean): void {
   if (num(v.depth)) a.depth = v.depth;
+  if (v.loose === 'table' || v.loose === 'diagram' || v.loose === 'both') a.loose = v.loose;
   const l = v.label as Record<string, unknown> | undefined;
   if (l && typeof l === 'object' && seen !== null && l.seen === seen) {
     if (typeof l.marks === 'string') a.labelMarks = l.marks;

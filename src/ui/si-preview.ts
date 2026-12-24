@@ -79,7 +79,7 @@ export interface SiPreviewHost {
   /** A field's stored value, in the project the text shown was compiled from (`owner`). */
   read(src: string, owner: unknown): Promise<string | null>;
   /** Write a field's new stored value: one step of Undo. */
-  write(src: string, text: string, owner: unknown): Promise<void>;
+  write(src: string, text: string, owner: unknown, /** The stored text it was made from. */ was: string): Promise<void>;
   /** Save the person's own text (all of it). */
   writeCustom(change: (items: CustomText[]) => CustomText[], owner: unknown, label?: string): Promise<void>;
   /** Formatting done here: fields' new formatted text, and the change to the formatting file (preview-format.ts); one step of Undo. */
@@ -913,7 +913,7 @@ export class SiPreview {
       if (next === before.raw) continue;
       try {
         wrote = true;
-        await this.api.write(src, next, owner);
+        await this.api.write(src, next, owner, before.raw);
         this.written.set(src, { printed: now, raw: next });
       } catch (e) {
         failed = true;

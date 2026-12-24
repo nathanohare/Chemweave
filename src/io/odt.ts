@@ -28,7 +28,7 @@ import { docCellAlign } from '../document/doc-layout';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { sameHf, sectionsOf } from '../document/sections';
-import { canonicalPicture, dibAsBmp } from './picture-parts';
+import { asPictureFile, canonicalPicture } from './picture-parts';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
 import { autoNumLabel, bulletIn, defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeOf, splitParagraphs, type ListInfo, type NumFormat, type SchemeLevel } from '../text/paragraphs';
@@ -2451,7 +2451,7 @@ class OdtWriter {
       const m = /^image\/(png|jpeg|jpg|gif|svg\+xml|bmp|webp)$/i.exec(mime);
       if (!m) { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
       // (a packed DIB, image/dib, gets the file header a .bmp has)
-      let bytes = mime === 'image/bmp' && !(got.bytes[0] === 0x42 && got.bytes[1] === 0x4d) ? dibAsBmp(got.bytes) ?? got.bytes : got.bytes, ext = m[1].toLowerCase().replace('jpeg', 'jpg').replace('svg+xml', 'svg');
+      let bytes = asPictureFile(mime, got.bytes), ext = m[1].toLowerCase().replace('jpeg', 'jpg').replace('svg+xml', 'svg');
       // turned or flipped (Arrange > Rotate): the picture as it is seen, in its turned bounding box, cropped too (as rtf.ts)
       const turn = turnOf(o);
       if (turn) {

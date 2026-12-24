@@ -22,7 +22,7 @@ import { moveShapesRound, moveShapesRoundAll, moveTextBeside, shapesRound, textB
 import { arrowFrame, atomsOf, moveItemShape, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
-import { arrowMid, bezPathAt } from '../objects';
+import { arrowMid, bezPathAt, shapeRect } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, type Ellipse } from './cycle-path';
 import { fullName, shortName } from './step-names';
@@ -1148,7 +1148,7 @@ export function fillHoldersDrawn(doc: Doc, before: ReadonlyMap<string, Entity | 
   if (!made.length) return;
   for (const s of [...doc.shapes.values()]) {
     if (!s.holder || holderFrameOf(doc, s.id) === null) continue;
-    const b = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
+    const b = shapeRect(s);
     const inside = made.filter((id) => { const a = doc.atoms.get(id)!; return a.x >= b.x1 && a.x <= b.x2 && a.y >= b.y1 && a.y <= b.y2; });
     if (inside.length) fillHolder(doc, m, s.id, inside, [], false);
   }
