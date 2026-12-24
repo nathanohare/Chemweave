@@ -127,11 +127,17 @@ const CX_NAMED = /^[A-Za-z&^][\w&^]*:/;
 export function cxFields(extras: string): string[] {
   let parts: string[] = [];
   let depth = 0, dollar = false, cur = '';
-  for (const ch of extras) {
+  // (whether the field being read holds a text of its own, which may have a semicolon in it)
+  let text = false, start = true;
+  for (let i = 0; i < extras.length; i++) {
+    const ch = extras[i];
+    if (start) { const name = CX_NAMED.exec(extras.slice(i, i + 40).trimStart()); if (name) text = /^(?:atomProp|SgD):/.test(name[0]); else if (/^\s*[($]/.test(extras.slice(i, i + 4))) text = false; start = false; }
     if (ch === '$') dollar = !dollar;
     else if (!dollar && ch === '(') depth++;
     else if (!dollar && ch === ')') depth = Math.max(0, depth - 1);
-    if (ch === ',' && !depth && !dollar) { parts.push(cur); cur = ''; } else cur += ch;
+    // (some programs part two fields with a semicolon)
+    const ends = !depth && !dollar && (ch === ',' || (ch === ';' && !text && /^\s*(?:[A-Za-z&^][\w&^]*:|[($])/.test(extras.slice(i + 1, i + 40))));
+    if (ends) { parts.push(cur); cur = ''; start = true; } else cur += ch;
   }
   parts.push(cur);
   // (a $ or ( left open, text cut short or mistyped: split at every comma instead, so the fields

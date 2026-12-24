@@ -9529,7 +9529,8 @@ export class Editor {
     const element = !a.label || labelHydrogens(labelWithoutCharge(a.label, a.z), a.z) !== null;
     const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !otherIsMetal(doc, b, id))
       .reduce((sum, b) => sum + (b.order >= 2 ? b.order : 1), 0);
-    const full = !a.radical && doc.degree(id) > 1 && ((element && !less && (a.z === 6 || a.z === 7 || a.z === 8) && implicitHydrogens(a.z, doc.valenceSum(id), ionCharge(a)) <= 0)
+    // (an atom at the end of a double bond, a C=O's oxygen, too: as the point it would leave the double bond going to it)
+    const full = !a.radical && (doc.degree(id) > 1 || bonds > 1) && ((element && !less && (a.z === 6 || a.z === 7 || a.z === 8) && implicitHydrogens(a.z, doc.valenceSum(id), ionCharge(a)) <= 0)
       || (!!a.label && (!element || !!less) && labelOverValent(less?.label ?? a.label, bonds + 1, a.charge).length > 0));
     if (full) this.onNotice('This atom has no hydrogen for an attachment point to replace.');
     return full;
@@ -9547,7 +9548,7 @@ export class Editor {
     // (an OH or NH2 stays, bonded to the point: making it the point would take the O or N out of the drawing)
     // (nor an NHBoc or BocHN; an OMe or NO2 has no hydrogen to give up, so becomes the point as a carbon does)
     const less = a.label && !a.group ? labelLessOneH(a.label, a.z) : null;
-    const keepsAtom = less?.group || (a.z !== 6 && a.z !== 0 && (a.label ? !!less : implicitHydrogens(a.z, doc.valenceSum(id), a.charge) > 0));
+    const keepsAtom = less?.group || (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order >= 2 && !outsideValence(b); }) || (a.z !== 6 && a.z !== 0 && (a.label ? !!less : implicitHydrogens(a.z, doc.valenceSum(id), a.charge) > 0));
     const own = this.ownBondPoints.get(doc.contentsKey) ?? new Map<number, { was: Partial<Atom>; left: Pick<Atom, 'label' | 'z'> }>();
     this.ownBondPoints.set(doc.contentsKey, own);
     const plain: Partial<Atom> = { z: 0, label: null, charge: 0, fileLabel: false, isotope: 0 };

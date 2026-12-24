@@ -7,7 +7,7 @@
 
 import { isMetalAtom, isOxideBond, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type AtomWatch, type Bond, type Doc, type Shape } from '../model';
 import { metalCarbonyl, ringAround } from './hapto';
-import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle } from './aromatic';
+import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle, kekuleDoubles } from './aromatic';
 import { lineLigands } from './hapto-kekule';
 import { onContactsOnly, stereoDisagrees } from './stereo';
 import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
@@ -190,6 +190,20 @@ function laterJoins(doc: Doc, a: Atom, ext: number, donated: boolean): { taken: 
   return { taken, over };
 }
 
+/** Whether a ring atom labeled with a hydrogen (NH) between 1½ bonds has only single bonds where the ring's double bonds are written out. */
+function singleInRing(doc: Doc, a: Atom, head: { hCount?: number }): boolean {
+  if (!head.hCount) return false;
+  const todo = new Set<number>(), seen = new Set([a.id]);
+  for (const id of seen) for (const bid of doc.adj.get(id) ?? []) {
+    if (!aromaticBondInRing(doc, bid)) continue;
+    todo.add(bid);
+    const b = doc.bonds.get(bid)!;
+    seen.add(b.a1 === id ? b.a2 : b.a1);
+  }
+  const doubles = todo.size ? kekuleDoubles(doc, todo, true) : null;
+  return !!doubles && !(doc.adj.get(a.id) ?? []).some((bid) => doubles.has(bid));
+}
+
 /** Problems with one atom on its own: too many bonds, an unreadable label, an impossible isotope. */
 export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are drawn on it. */ pairs = 0): string[] {
   const out: string[] = [];
@@ -235,7 +249,10 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
   // A label such as pyrrole's NH supplies the lone pair in an odd aromatic ring with no
   // other donor. Otherwise the count includes a double bond.
   const head = a.label ? atomLabelGraph(a, 1)?.atoms[0] : undefined;
-  const z = !a.label ? a.z : head && !head.dummy && LONE_PAIR_DONORS.has(head.z) && doc.inOddAromaticRing(a.id) ? head.z : 6;
+  // (an NH in a pyridone's six-membered ring, whose C=O leaves the ring no double bond for it, gives its pair as well; and
+  // an atom that has its double bond drawn, that ring's C=O or a carbon of a ring beside it drawn with double bonds, takes no second one)
+  const settled = orders.includes(1.5) && orders.some((o) => o >= 2);
+  const z = !a.label ? (settled ? 8 : a.z) : settled ? 8 : head && !head.dummy && LONE_PAIR_DONORS.has(head.z) && (doc.inOddAromaticRing(a.id) || singleInRing(doc, a, head)) ? head.z : 6;
   // (a charge lets a ring carbon go without a double bond only in an odd-sized carbocyclic ring: cyclopentadienide, not a phenyl anion or a 2-thienyl anion)
   // (and one labeled C, CH, CD or with a group, CMe, as Cp⁻ or fluorenide's C9 may be, with its charge
   // on the atom or typed in the label, CH-: the label names the same carbon)

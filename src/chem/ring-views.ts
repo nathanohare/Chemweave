@@ -21,7 +21,8 @@ import { bracketedCopy, followBrackets } from './bracket-refit';
 import { templateById } from './templates';
 import { ringBonds, ringsThroughBond } from './aromatic';
 import { haworthDepths, haworthEdges, haworthFaces, type HaworthFaces } from './haworth';
-import { centreRank, mayHaveStereo, stereoAnchor, stereoSense, possibleStereocentres } from './stereo';
+import { centreRank, mayHaveStereo, stereoAnchor, stereoSense, labelReadAsGroup, possibleStereocentres } from './stereo';
+import { kekulize as labelKekule } from './labels';
 import { apply, centroid, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
 
 export type RingView = 'flat' | 'chair' | 'chair-flip' | 'boat';
@@ -819,9 +820,8 @@ export function hydrogensOfGroups(doc: Doc, atoms: ReadonlySet<number>, groups: 
  * classes over both groups at once (as possibleStereocentres does), round by round until they stop
  * splitting, which takes at most one round per atom; groups too large to compare are different.
  */
-function sameGroup(doc: Doc, x: ViewRing['subs'][number], y: ViewRing['subs'][number]): boolean {
+function sameGroup(doc: Doc, ring: number, x: ViewRing['subs'][number], y: ViewRing['subs'][number]): boolean {
   if (doc.bonds.get(x.bond)!.order !== doc.bonds.get(y.bond)!.order) return false;
-  if (x.branch.length !== y.branch.length) return false;
   const ids = [...x.branch, ...y.branch];
   if (ids.length > GROUP_ATOMS) return false;
   const index = new Map(ids.map((id, i) => [id, i]));
@@ -834,15 +834,26 @@ function sameGroup(doc: Doc, x: ViewRing['subs'][number], y: ViewRing['subs'][nu
     }
     return out;
   });
-  const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
-  let cls = relabel(ids.map((id) => {
-    const a = doc.atoms.get(id)!;
-    // (an H typed as the label H is the same as one drawn bare)
-    const label = plainH(doc, id) ? '' : a.label ?? '';
-    // (the first atom of each group is marked: it is the one on the ring)
-    return `${id === x.first || id === y.first ? 'f' : ''}|${a.z}|${a.isotope ?? 0}|${label}|${a.charge ?? 0}|${a.radical ?? ''}`;
-  }));
-  for (let round = 0; round <= ids.length; round++) {
+  // (the first atom of each group is marked: it is the one on the ring)
+  const keyOf = (first: boolean, z: number, iso: number, label: string, charge: number, radical: string) => `${first ? 'f' : ''}|${z}|${iso}|${label}|${charge}|${radical}`;
+  // (an abbreviation is the atoms it stands for, its first in its place, so an Et label and a drawn ethyl are alike:
+  // labelReadAsGroup, as possibleStereocentres has it; one with marks of its own on it is told by its text)
+  const keys: string[] = [], more: string[] = [];
+  ids.forEach((id, i) => {
+    const a = doc.atoms.get(id)!, first = id === x.first || id === y.first;
+    const g = a.label && !a.charge && !a.radical && !a.isotope ? labelReadAsGroup(doc, id, (n) => index.has(n) || n === ring) : null;
+    if (!g) {
+      // (an H typed as the label H is the same as one drawn bare)
+      keys.push(keyOf(first, a.z, a.isotope ?? 0, plainH(doc, id) ? '' : a.label ?? '', a.charge ?? 0, a.radical ?? ''));
+      return;
+    }
+    const at = (k: number) => (k ? ids.length + more.length - g.atoms.length + k : i);
+    g.atoms.forEach((m, k) => { const key = keyOf(first && !k, m.z, m.iso ?? 0, '', m.charge, ''); if (k) { more.push(key); nb.push([]); } else keys.push(key); });
+    for (const b of labelKekule(g)) { nb[at(b.a)].push([at(b.b), b.order]); nb[at(b.b)].push([at(b.a), b.order]); }
+  });
+  const relabel = (list: string[]) => { const u = [...new Set(list)].sort(); const m = new Map(u.map((k, i) => [k, i])); return list.map((k) => m.get(k)!); };
+  let cls = relabel([...keys, ...more]);
+  for (let round = 0; round <= nb.length; round++) {
     const next = relabel(cls.map((c, i) => `${c}|${nb[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')}`));
     const was = new Set(cls).size, now = new Set(next).size;
     cls = next;
@@ -865,7 +876,7 @@ export function ringStereocentre(doc: Doc, vr: ViewRing, id: number): boolean {
   // (a lone explicit H, drawn or typed as the label H, is no group: the atom is a CH2 then, with an
   // implicit H as well)
   if (here.length === 1) return !plainH(doc, here[0].first);
-  return !sameGroup(doc, here[0], here[1]);
+  return !sameGroup(doc, id, here[0], here[1]);
 }
 
 /**
