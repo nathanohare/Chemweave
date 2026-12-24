@@ -149,6 +149,15 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
     expect(await list(one, 'zz', 'styles.xml')).toEqual(['Missing workbook.xlsx', 'Stock.xlsx', 'Prices.xlsx']);
     expect(await list(`<externalReference/>${one}`, 'zz', 'externalLinks/externalLink3.xml')).toEqual(['Missing workbook.xlsx', 'Missing workbook.xlsx', 'Stock.xlsx', 'Prices.xlsx']);
   });
+  it('a large link listed again keeps its place without its values, and so do the links after it', async () => {
+    const f = linked();
+    f['xl/externalLinks/externalLink1.xml'] = strToU8(strFromU8(f['xl/externalLinks/externalLink1.xml']).replace('</externalLink>', `<!--${' '.repeat(6_000_000)}--></externalLink>`));
+    f['xl/workbook.xml'] = strToU8(strFromU8(f['xl/workbook.xml']).replace(/(<externalReference [^>]*\/>)/, '$1$1'));
+    const got = await readXlsx(zip(f));
+    expect(got.warnings.some((w) => w.startsWith('This workbook uses the same part'))).toBe(true);
+    expect(got.warnings).not.toContain(LINK);
+    expect(linksOf(await writeXlsx(got.book, pictures))).toEqual(['Stock.xlsx', 'Stock.xlsx', 'Prices.xlsx']);
+  });
   it('a great many links that name no part are cut, and said', async () => {
     const f = linked();
     f['xl/workbook.xml'] = strToU8(strFromU8(f['xl/workbook.xml']).replace('</externalReferences>', `${'<externalReference/>'.repeat(20_000)}</externalReferences>`));

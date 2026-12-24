@@ -2756,13 +2756,13 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   let lost = 0;
   for (const ref of kids(kid(root, 'externalReferences'), 'externalReference')) {
     const named = rels.get(rAttr(ref, 'id') ?? ''), r = named && !named.external && named.type.endsWith('/externalLink') ? named : undefined;
-    const got = r ? linkTree(r.target) : null, bare = got ? null : bareLink(pkg, r?.target ?? '');
+    const whole = r ? linkTree(r.target) : null, got = whole && treeFits(again, whole) ? whole : null, bare = got ? null : bareLink(pkg, r?.target ?? '');
     if (bare) {
       if (++lost > MOST_LOST_LINKS) { say(LINKS_CUT); break; }
-      say(bare.known ? DAMAGED_LINK : LOST_LINK);
+      // (one listed too many times for its size: the links after it keep their places)
+      if (whole) repeatsCut = true; else say(bare.known ? DAMAGED_LINK : LOST_LINK);
     }
     let tree: Pick<KeptTree, 'parts' | 'rels'> = got ?? bare!, path = r?.target ?? '';
-    if (!treeFits(again, tree)) { repeatsCut = true; break; }
     // (each is saved as a part of its own: one the list names twice, or that isn't in the file, gets a name nothing has)
     if (bare || usedLinks.has(partKey(path))) {
       const from = path;
