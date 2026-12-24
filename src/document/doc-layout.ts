@@ -1578,9 +1578,10 @@ export class DocLayouter {
 
       let i = 0;
       let onPage = 0;
-      // the lines from here on, carried over beside a figure known ahead on this page, go round it
+      // the lines from here on, carried over beside a figure known ahead on this page, or one placed in
+      // this column already (from a paragraph above, in the column before), go round it
       const carry = () => {
-        if (fr || !rects.some((r) => r.ahead)) return;
+        if (fr || !rects.some((r) => r.ahead || (r.y2 > cursor && r.x2 > colX[col] && r.x1 < colX[col] + textW))) return;
         const next = [...parts.filter((q) => q.line < i), partAt(i, cursor, rects, colX[col])];
         const wl = wrapped(p, next).lines;
         // (no room above or below it for a line: under it)
@@ -1633,7 +1634,7 @@ export class DocLayouter {
           }
           do nextColumn(); while (over());
           onPage = 0;
-          if (known.length) { carry(); ft = lineFeet(pl[i]); }
+          if (rects.length) { carry(); ft = lineFeet(pl[i]); }
         }
         // (its first line went to the next page after all, for its footnote: the paragraph is there, for
         // the contents, a bookmark's page and links)

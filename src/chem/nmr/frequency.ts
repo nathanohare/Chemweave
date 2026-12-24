@@ -158,6 +158,8 @@ export function withoutListLabels(list: string): string {
   for (const re of [SPACED_LABELS, COMMA_LABELS]) {
     if ((out.match(re)?.length ?? 0) >= 2) out = out.replace(re, '$1');
   }
+  // (nothing taken out: the first look has already said that there are none)
+  if (out === list) return out;
   const whole = [...out.matchAll(WHOLE_COMMA_LABELS)];
   if (whole.length >= 2 && (whole.some((m) => Number(m[2]) > 30) || labelsFromFirst(out))) out = out.replace(WHOLE_COMMA_LABELS, '$1');
   return out;

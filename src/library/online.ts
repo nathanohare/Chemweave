@@ -129,6 +129,16 @@ export function pubmedAuthor(name: string): string {
   return `${m[1]}${suffix}, ${[...m[2]].map((c) => `${c}.`).join(' ')}`;
 }
 
+/**
+ * An online-only article's number where PubMed gives no pages: its elocationid holds it as the
+ * publisher's item id ("pii: 154078. doi: 10.1016/…"). Only a plain number (with a letter or two before it), and only
+ * with a volume: other publishers put a manuscript's or file's id there, and so do articles not in an issue yet.
+ */
+function articleNumber(d: Json): string {
+  if (!str(d.volume)) return '';
+  return /\bpii:\s*([a-z]{0,2}\d{2,10})(?:\.?\s|\.?$)/i.exec(str(d.elocationid))?.[1] ?? '';
+}
+
 /** A reference from PubMed's summary of an article. */
 export function fromPubmed(uid: string, d: Json): LibReference {
   const ids = arr(d.articleids) as Json[];
@@ -137,7 +147,7 @@ export function fromPubmed(uid: string, d: Json): LibReference {
   // (a group's name, PubMed's CollectiveName, stays as it is: "ATLAS Collaboration CERN" is no one's initials)
   const authors = (arr(d.authors) as Json[]).map((a) => (str(a.authtype) === 'CollectiveName' ? groupAuthor(str(a.name)) : pubmedAuthor(str(a.name)))).filter(Boolean);
   const title = untagged(str(d.title)).replace(/\.$/, '');
-  const r = cleanLibRef({ ...cleanRef({ type: 'article', authors, title, journal: untagged(str(d.source)), year, volume: str(d.volume), issue: str(d.issue), pages: str(d.pages), doi }), pmid: uid });
+  const r = cleanLibRef({ ...cleanRef({ type: 'article', authors, title, journal: untagged(str(d.source)), year, volume: str(d.volume), issue: str(d.issue), pages: str(d.pages) || articleNumber(d), doi }), pmid: uid });
   return r;
 }
 

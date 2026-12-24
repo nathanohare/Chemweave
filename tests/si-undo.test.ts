@@ -123,7 +123,7 @@ describe('Undo and Redo of an SI project', () => {
     const path = [...f.files.keys()].find((k) => k.endsWith('section.json') && f.text(k)!.includes('Experimental data'))!;
     f.files.set(path, new TextEncoder().encode(f.text(path)!.replace('Experimental data', 'Edited in SI Assistant')));
     const now = state(f);
-    await expect(j.undo()).rejects.toThrow(/changes made outside Chemweave/);
+    await expect(j.undo()).rejects.toThrow(/changes made since by someone else or another program/);
     expect(state(f)).toEqual(now);
     expect(j.history(false)).toBe('Rename');
   });

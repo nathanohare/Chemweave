@@ -163,7 +163,7 @@ export function inkWidthPatch(s: Shape, width: number): Partial<Shape> {
 
 /** What a line of ink never takes: the looks of a shape's fill and outline, and its effects. */
 // duplicate-ok: the Format Painter's list also has what ink does take (color, transparency), and model.ts, which it imports, imports this file
-const INK_NOT = ['fill', 'fill2', 'gradAngle', 'gradRadial', 'pattern', 'patternColor', 'patternSize', 'patternTransparency', 'picFill', 'lineTransparency', 'dashed', 'dotted', 'bold',
+const INK_NOT = ['fill', 'fill2', 'gradAngle', 'gradRadial', 'shadeSteps', 'pattern', 'patternColor', 'patternSize', 'patternTransparency', 'picFill', 'lineTransparency', 'dashed', 'dotted', 'bold',
   'shadow', 'shadowSize', 'shadowColor', 'shadowOpacity', 'shadowAngle', 'shadowBlur', 'shadowBetween', 'glow', 'softEdge', 'bevel', 'reflection'] as const satisfies readonly (keyof Shape)[];
 
 /**

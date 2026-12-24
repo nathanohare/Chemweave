@@ -1,6 +1,7 @@
 // The selected things of a drawing as a drawing of their own (copy, export and the pictures kept inside files).
 // Apart from the clipboard so that src/io/picture-embed.ts can use it without a circular import.
 
+import { sigmaBonds } from '../chem/orbital-follow';
 import { Doc, applyBase, carryStereo } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
@@ -116,6 +117,8 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
       out.addShape(copy);
       seen(id);
     }
+    // (copied without the orbitals on it, a molecule has all its bonds drawn)
+    sigmaBonds(out);
   });
   out.reserveIds(maxId);
   // ChemDraw objects kept but not shown (bracketed groups, chemical properties) go with the things
