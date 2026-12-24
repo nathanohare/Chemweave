@@ -180,7 +180,7 @@ describe('Find in Files: a numbered group too large to draw out is no hit', () =
     expect(smilesOfMol(f.molblock)).toBe('CCCCCCCC');
     // (files indexed before are read again)
     // (9 since a polymer is kept as one, 10 since a flipped figure is read as it is shown)
-    expect(INDEX_VERSION).toBe(10);
+    expect(INDEX_VERSION).toBe(11);
     // (an index of an earlier version is dropped, so each file in it is read again)
     expect(Object.keys(parseIndex(JSON.stringify({ version: 6, files: { '/Example Lab/a.cdxml': { size: 10, modified: 1, read: 1, structures: [] } } })).files)).toEqual([]);
     expect(Object.keys(parseIndex(JSON.stringify({ version: 10, files: { '/Example Lab/a.cdxml': { size: 10, modified: 1, read: 1, structures: [] } } })).files)).toEqual(['/Example Lab/a.cdxml']);
