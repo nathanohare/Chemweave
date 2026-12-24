@@ -370,7 +370,8 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
         case 'cellIs': {
           const op = BACK_OPS[c.getAttribute('operator') ?? ''];
           if (!op) break;
-          if (formulas.every(isLiteral)) {
+          // (the text "TRUE" in quotes isn't the value TRUE, which a cell rule here takes the word for: a formula rule says which)
+          if (formulas.every(isLiteral) && !formulas.some((f) => /^\s*"\s*(?:true|false)\s*"\s*$/i.test(f))) {
             rule = { kind: 'cells', op, value: readValue(formulas[0]), ...(formulas[1] !== undefined ? { value2: readValue(formulas[1]) } : {}), look };
           } else {
             // compared with a cell or a formula ("greater than $B$1"): the same test as a formula rule,

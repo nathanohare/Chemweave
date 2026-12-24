@@ -242,10 +242,10 @@ export function adjustRuleElsewhere<T extends { ranges: Range[] }>(kind: Kind<T>
     // (joined with the part before where both read alike)
     const last = parts[parts.length - 1];
     if (last && textsOf(kind, onRanges(kind, last, ranges)).join('\n') === textsOf(kind, part).join('\n')) {
-      parts[parts.length - 1] = { ...last, ranges: joined([...last.ranges, ...ranges]) };
+      parts[parts.length - 1] = onRanges(kind, last, joined([...last.ranges, ...ranges]));
     } else parts.push(part);
   }
-  if (parts.length === 1) return [{ ...parts[0], ranges: rule.ranges }];
+  if (parts.length === 1) return [onRanges(kind, parts[0], rule.ranges)];
   return parts.map((x, i) => (i ? kind.fresh(x) : x));
 }
 
