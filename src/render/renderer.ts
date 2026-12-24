@@ -29,7 +29,7 @@ import { atomStereoText, bondStereoText, axialStyle, stereoText, StereoPlacer, P
 import { stereoLook } from '../chem/stereo-look';
 import { arialWidth } from '../text-metrics';
 import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
-import { attachBeadSize, attachDiamondSize, attachStarSize, hasAttachDiamond, hDotOver, isMapNumber, mapBox, traceHDot } from './atom-marks';
+import { attachBeadSize, attachDiamondSize, attachStarSize, attachWaveSize, hasAttachDiamond, hDotOver, isMapNumber, mapBox, traceHDot } from './atom-marks';
 import { paintMapBox } from './map-box';
 import { layoutText, FONT_STACK, withStack, cssFamily, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
@@ -3757,8 +3757,7 @@ export function attachWave(path: Path2D, at: Vec, across: Vec, labelSize: number
   // (measured from ChemDraw 25's pictures: the waves are a quarter of the bold width high and
   // half of it long, and the line runs about 1.5 label sizes plus 3 points)
   const amp = boldWidth / 4, pitch = boldWidth / 2;
-  const waves = Math.max(2, Math.min(60, Math.round((1.5 * labelSize + 3) / pitch)));
-  const step = pitch, half = (waves * step) / 2;
+  const { waves, half } = attachWaveSize(labelSize, boldWidth), step = pitch;
   const dir = { x: -across.y, y: across.x };
   const s = { x: at.x - across.x * half, y: at.y - across.y * half };
   path.moveTo(s.x, s.y);

@@ -435,7 +435,7 @@ describe('R-group grid paste', () => {
   };
 
   it('pastes a row that ends with an empty cell as cells', () => {
-    const g = rGroupGrid(['R1', 'R2'], [], (i) => String(i + 1));
+    const g = rGroupGrid(['R1', 'R2'], []);
     document.body.append(g.el);
     expect(paste(box(g.el, 'Compound 1 R1'), 'Me\t')).toBe(true);
     expect(box(g.el, 'Compound 1 R1').value).toBe('Me');
@@ -446,9 +446,10 @@ describe('R-group grid paste', () => {
   });
 
   it('does not clear the next box when a single row ends in a tab (Excel does, a text source does not mean it)', () => {
-    const g = rGroupGrid(['R1', 'R2'], [], (i) => String(i + 1));
+    const g = rGroupGrid(['R1', 'R2'], []);
     document.body.append(g.el);
     box(g.el, 'Compound 1 R2').value = 'Cl';
+    box(g.el, 'Compound 1 R2').dispatchEvent(new Event('input', { bubbles: true }));
     paste(box(g.el, 'Compound 1 R1'), 'Me\t');
     expect(box(g.el, 'Compound 1 R1').value).toBe('Me');
     expect(box(g.el, 'Compound 1 R2').value).toBe('Cl');

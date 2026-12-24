@@ -10,7 +10,7 @@ import { dragPress } from './drag-press';
  * letting go, `drop(from, to)` gets its old place and the place it goes (both in that list, `to`
  * counted before the row is taken out); a press that doesn't move does nothing.
  */
-export function dragRow(e: PointerEvent, row: HTMLElement, rows: () => HTMLElement[], drop: (from: number, to: number) => void): void {
+export function dragRow(e: PointerEvent, row: HTMLElement, rows: () => HTMLElement[], drop: (from: number, to: number) => void, /** Across, for columns. */ axis: 'x' | 'y' = 'y'): void {
   // (the main button only: Control-click on a Mac is its right-click)
   if (!dragPress(e)) return;
   e.preventDefault();
@@ -19,25 +19,28 @@ export function dragRow(e: PointerEvent, row: HTMLElement, rows: () => HTMLEleme
   const all = rows();
   const from = all.indexOf(row);
   if (from < 0) return;
-  const y0 = e.clientY;
+  const along = (ev: PointerEvent) => (axis === 'x' ? ev.clientX : ev.clientY), y0 = along(e);
+  const [before, after] = axis === 'x' ? ['col-drop-before', 'col-drop-after'] : ['row-drop-before', 'row-drop-after'];
   let moved = false;
   let to = from;
   const mark = (at: number) => {
-    for (const r of all) r.classList.remove('row-drop-before', 'row-drop-after');
+    for (const r of all) r.classList.remove(before, after);
     if (at === from || at === from + 1) return;
-    if (at < all.length) all[at].classList.add('row-drop-before');
-    else all[all.length - 1].classList.add('row-drop-after');
+    if (at < all.length) all[at].classList.add(before);
+    else all[all.length - 1].classList.add(after);
   };
   const move = (ev: PointerEvent) => {
-    if (!moved && Math.abs(ev.clientY - y0) < 4) return;
+    if (!moved && Math.abs(along(ev) - y0) < 4) return;
     moved = true;
     row.classList.add('row-dragging');
     to = all.length;
     for (let i = 0; i < all.length; i++) {
       const b = all[i].getBoundingClientRect();
-      if (ev.clientY < b.top + b.height / 2) { to = i; break; }
+      if (axis === 'x' ? ev.clientX < b.left + b.width / 2 : ev.clientY < b.top + b.height / 2) { to = i; break; }
     }
     mark(to);
+    // (a list longer than its box scrolls along)
+    all[Math.min(to, all.length - 1)].scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   };
   const end = () => {
     window.removeEventListener('pointermove', move, true);
