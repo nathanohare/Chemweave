@@ -67,6 +67,8 @@ export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash tha
 export const CHAIR_WEDGE_KEPT_NOTE = 'A wedge or hash on a ring drawn as a chair disagrees with the ring\'s shape. Both are kept as drawn: check it, as the configuration is not clear.';
 /** Said of a file with a mass number on one of several like atoms inside a group label (an O of CO2H), which the label can't show. */
 export const INNER_ISOTOPE_NOTE = 'A label has a mass number on one of its inner atoms that can\'t be shown there, so formulas and exports leave it out. To keep it, use Expand Label and set the isotope on that atom.';
+/** What is said of a label whose mass number is on an atom of an abbreviation in it, ¹⁸O in OAc. */
+export const HIDDEN_ISOTOPE_NOTE = 'A label has a mass number on an atom of an abbreviation, where it can\'t be shown. Formulas and exports have it. To see it, use Expand Label.';
 /** Said of a file whose fused or bridged rings are drawn in perspective with nothing to tell their stereochemistry (unreadShapedRing). */
 export const UNREAD_SHAPE_NOTE = 'Fused or bridged rings are drawn in perspective with nothing in the file to tell front from back, so their stereochemistry can\'t be read. Add wedges, or draw them again from a template, if you need it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, drawnPrint, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
@@ -764,6 +766,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
           // (nor on the label's first atom, where it is another of that element's)
           const elsewhere = at === 0 && isotopeInside;
           if (g && !g.atoms.some((x) => x.iso) && (at < 0 || elsewhere) && !(stats.otherNotes ?? []).includes(INNER_ISOTOPE_NOTE)) other(INNER_ISOTOPE_NOTE);
+          // (in an abbreviation, the S of OTs, there is no symbol to write it before: it stays in formulas and files, and is said)
+          else if (at > 0 && !labelSpec(atom.z, txt, 0, atom.isotope, 1, 1)?.isotope && !(stats.otherNotes ?? []).includes(HIDDEN_ISOTOPE_NOTE)) other(HIDDEN_ISOTOPE_NOTE);
           if (elsewhere) atom.isotope = 0;
         }
         // the label's inner fragment as ChemDraw has it (written back while the label is unchanged)

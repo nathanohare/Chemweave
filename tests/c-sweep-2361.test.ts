@@ -47,6 +47,22 @@ describe('a mass number on an inner atom of a ChemDraw group label', () => {
     const spec = labelSpec(8, 'CH2OH', 0, 18, 1, 1)!;
     expect([spec.isotope, spec.tokens[spec.isoAt!]?.text]).toEqual([18, 'O']);
   });
+  it('is drawn at the label\'s first symbol too, where the label joins by its next atom', () => {
+    for (const [label, z, mass, sym] of [['ClCH2', 17, 37, 'Cl'], ['BrCH2', 35, 81, 'Br'], ['FSO2', 9, 18, 'F'], ['HOCH2', 8, 18, 'O']] as const) {
+      const spec = labelSpec(z, label, 0, mass, 1, 1)!;
+      expect([spec.isotope, spec.tokens[spec.isoAt ?? 0]?.text], label).toEqual([mass, sym]);
+      expect(readCdxml(file(label, z, mass)).stats.notes ?? [], label).toEqual([]);
+    }
+    // no source needed: chloroethane with the mass number the file writes on that element
+    expect(read(readCdxml(file('ClCH2', 17, 37)).doc).smiles).toBe(canon('CC[37Cl]'));
+  });
+  it('is said where it is in an abbreviation, which has no symbol to write it before', () => {
+    for (const [label, z, mass] of [['OTs', 16, 34], ['CH2OTMS', 14, 29]] as const) {
+      const { doc, stats } = readCdxml(file(label, z, mass));
+      expect(stats.notes, label).toEqual([expect.stringContaining('Expand Label')]);
+      expect(read(doc).smiles, label).toContain(`[${mass}S`);
+    }
+  });
   it('is not put on another atom of its element, the one the label joins by', () => {
     const xml = file('CH2CH3', 6, 13).replace('</fragment><t', '<n id="30" NodeType="ExternalConnectionPoint" p="10 0"/><b id="31" B="30" E="7"/><b id="32" B="7" E="20"/></fragment><t');
     const { doc, stats } = readCdxml(xml);

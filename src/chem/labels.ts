@@ -958,7 +958,8 @@ export function labelSpec(z: number, label: string | null, charge: number, isoto
     const inner = !own && head && !head.dummy && z > 1 && z !== 6 ? labelGraph(label)?.atoms : undefined;
     const at = inner ? labelIsotopeAtom(label, z, inner.map((x) => x.z), isotope) : -1;
     const sym = at > 0 && !inner![at].iso ? tokens.findIndex((t) => t.kind === 'el' && t.text === SYMBOLS[z]) : -1;
-    if (sym > 0) return { tokens, hCount: 0, charge: shown, isotope, isoAt: sym };
+    // (the first symbol, the Cl of ClCH2, counts: the label joins by its CH2)
+    if (sym >= 0) return { tokens, hCount: 0, charge: shown, isotope, isoAt: sym };
     return { tokens, hCount: 0, charge: shown, ...(own ? { isotope, isoAt: isotopeToken(label, tokens, head.z) } : {}) };
   }
   if (z === 6 && degree > 0 && isotope === 0 && !showCarbon) return null;
