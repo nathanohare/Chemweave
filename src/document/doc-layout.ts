@@ -29,7 +29,7 @@ import { ALL_MARKUP, changesIn, documentColours, goneInView, hasChanges, hasChan
 import { maxOf } from '../io/min-max';
 import { layoutMath, type MathBox } from './math';
 import { needsPages } from './fields';
-import { innerPageKey, pageOfPlace, type InnerPages, type InnerPlace } from './inner-objects';
+import { endnotePageKey, innerPageKey, pageOfPlace, type InnerPages, type InnerPlace } from './inner-objects';
 import { borderRoom, paraFrames, type ParaFrame, type ParaSpan } from './para-borders';
 
 /** A table row is at least one line of Normal text tall. */
@@ -674,6 +674,8 @@ export class DocLayouter {
     const put = (key: string, page: number): void => { out.set(key, lay.pages[page]?.number ?? ''); sheets.set(key, page); };
     for (const [id, tb] of lay.tables) tb.rows.forEach((row, r) => put(innerPageKey(id, r), row.page));
     for (const o of lay.objects) if (t.objects[o.id]?.kind === 'textbox') put(innerPageKey(o.id), o.page);
+    // (an endnote is at the end, not where its mark is)
+    for (const n of lay.notes.values()) { const o = t.objects[n.id]; if (o?.kind === 'note' && o.end) put(endnotePageKey(n.id), n.page); }
     return Object.assign(out, { sheets: { inner: sheets, paras: lay.paraTops.map((pt) => pt.page) } });
   }
 
@@ -703,7 +705,7 @@ export class DocLayouter {
       const heads = Object.values(t.objects).flatMap((o) => (o.kind === 'toc' ? tocWithLeftOut(t, o.levels, lay.fields) : o.kind === 'tof' ? tofEntries(t, o.name, lay.fields) : []));
       const left = new Map(heads.filter((e) => e.left).map((e) => [leftKey(e), leftPage(t, lay, e)]));
       const listed = pageOfPlace(this.tocPages, this.innerPages), found = pageOfPlace(now, inner);
-      const settled = heads.every((e) => (e.left ? this.leftPages.get(leftKey(e)) === left.get(leftKey(e)) : listed(e.para, e.at) === found(e.para, e.at))) && marked.every((m) => listed(m.para, m.at) === found(m.para, m.at)) && (!marked.length || [...ends].every(([id, x]) => this.notePages.get(id) === x)) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && [...inner].every(([k, x]) => this.innerPages.get(k) === x) && this.pageCount === lay.pages.length + pagesLeftOut(t)));
+      const settled = heads.every((e) => (e.left ? this.leftPages.get(leftKey(e)) === left.get(leftKey(e)) : listed(e.para, e.at) === found(e.para, e.at))) && marked.every((m) => listed(m.para, m.at) === found(m.para, m.at) && listed.sheet?.(m.para, m.at) === found.sheet?.(m.para, m.at)) && (!marked.length || [...ends].every(([id, x]) => this.notePages.get(id) === x)) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && [...inner].every(([k, x]) => this.innerPages.get(k) === x) && this.pageCount === lay.pages.length + pagesLeftOut(t)));
       if (settled) break;
       this.tocPages = now;
       this.leftPages = left;
