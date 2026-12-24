@@ -136,7 +136,7 @@ function withFormat(files: Files, to: number): Files {
   return out;
 }
 /** The project file's files as a working copy has them. One of a format newer than any known here can't be taken in. */
-function lowered(files: Files): Files {
+export function lowered(files: Files): Files {
   const format = formatOf(files);
   if (format > SHARED_FORMAT) throw new HistoryError('newer', 'It was saved by a newer version of Chemweave.');
   return format === SHARED_FORMAT ? withFormat(files, FORMAT_VERSION) : files;
@@ -228,8 +228,8 @@ export class Session {
     return next;
   }
 
-  /** Whether the project file lacks something about the changes in it (their places, or its format): one written by an older Chemweave. */
-  private get isUnranked(): boolean { return this.state.entries.some((e) => !this.history.ranks.has(e.id)); }
+  /** The project file as it was last found to hold just what it is to (its stamp), and with how many changes. */
+  private made: { stamp: string; count: number } | null = null;
 
   /** Whether every change made in this copy is in the project file. */
   get isOwnIn(): boolean { return this.stamp !== null && this.state.entries.every((e) => (e.who !== this.who && !isOutside(e)) || this.shared.has(e.id)); }
@@ -287,7 +287,10 @@ export class Session {
       // (never over a project file whose changes are not all in this one, nor while the working copy can't take them)
       if (got.problems.some((p) => p.where === '' && p.what !== 'older')) return { ...got, saved: false };
       // (nothing new for it: not read nor written, so the folder has nothing to send, nor to make a second version of)
-      if (this.isWhole && !copies.names.length && !this.isUnranked && await this.store.stamp() === this.stamp) return { ...got, saved: true };
+      if (this.made && !copies.names.length && this.made.stamp === this.stamp && this.made.count === this.state.entries.length && await this.store.stamp() === this.stamp) {
+        await this.tidy(this.whole(this.history, null)).catch(() => {});
+        return { ...got, saved: true };
+      }
       const at = await this.store.project().catch(() => null);
       if ((at?.stamp ?? null) !== this.stamp) continue;
       // (their places in the project file are given on a copy: they count only once it is written)
@@ -298,6 +301,7 @@ export class Session {
       if (stamp === null) continue;
       this.stamp = stamp; this.history = history;
       this.shared = new Set(this.state.entries.map((e) => e.id));
+      this.made = { stamp, count: this.shared.size };
       for (const name of copies.names) await this.store.putAway(name).catch(() => {});
       await this.writeOwn();
       await this.tidy(whole).catch(() => {});
