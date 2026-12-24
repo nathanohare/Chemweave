@@ -43,7 +43,7 @@ describe('a label pasted with raised digits', () => {
     // (another isotope there before)
     expect(typed('¹⁵NH₂', { isotope: 13 })).toMatchObject({ z: 7, mass: 15 });
     // (no element has that mass, or more than one atom is there)
-    for (const text of ['⁹⁹CH₃', '¹³CO₂Me', '¹³']) expect(typed(text)).toMatchObject({ label: text, mass: 0 });
+    for (const text of ['⁹⁹CH₃', '¹³CO₂Me', '¹⁰Et', '¹⁴Ph', '¹³']) expect(typed(text)).toMatchObject({ label: text, mass: 0 });
   });
 
   it('stays as pasted where its charge would be read as another once it is on the line', () => {
@@ -65,7 +65,7 @@ describe('text over an arrow', () => {
   });
 
   it('raises the charge of an anion before "and" or "or" and something that is no substituent', () => {
-    expect(['Cl- and water', 'OH- or heat', 'I- and ethyl acetate', 'Cl- and chloroform'].map(marked)).toEqual(['Cl|^-| and water', 'OH|^-| or heat', 'I|^-| and ethyl acetate', 'Cl|^-| and chloroform']);
+    expect(['Cl- and water', 'OH- or heat', 'I- and ethyl acetate', 'Cl- and chloroform', 'Cl- and chlorobenzene', 'OH- and t-BuOH'].map(marked)).toEqual(['Cl|^-| and water', 'OH|^-| or heat', 'I|^-| and ethyl acetate', 'Cl|^-| and chloroform', 'Cl|^-| and chlorobenzene', 'OH|^-| and t-BuOH']);
     for (const text of ['F- and Cl-substituted', 'I- and bromoarenes', 'Cl- and brominated arenes']) expect(textRuns(text).filter((r) => r.sup), text).toEqual([]);
   });
 });
@@ -123,7 +123,7 @@ describe('on the canvas', () => {
 
 describe('a molfile', () => {
   it('says which atropisomer an N-arylpyrrole or an anilide is with a circle in its benzene ring, as with alternating bonds', () => {
-    const drawn = (circle: boolean, display: BondDisplay, anilide = false) => {
+    const drawn = (circle: boolean, display: BondDisplay, anilide = '') => {
       const doc = new Doc(), L = 14.4, R5 = L / (2 * Math.sin(Math.PI / 5));
       doc.edit('Draw', () => {
         const at = (cx: number, r: number, m: number, turn: number, z: (k: number) => number) => Array.from({ length: m }, (_, k) => doc.addAtom(cx + r * Math.cos(turn + 2 * Math.PI * k / m), r * Math.sin(turn + 2 * Math.PI * k / m), z(k)).id);
@@ -131,8 +131,8 @@ describe('a molfile', () => {
         ph.forEach((id, k) => doc.addBond(id, ph[(k + 1) % 6], circle ? 1.5 : k % 2 ? 2 : 1, k ? 'solid' : display, circle ? { circle: true } : {}));
         for (const [k, z] of [[1, 17], [5, 35]]) { const p = doc.atoms.get(ph[k])!; doc.addBond(p.id, doc.addAtom(2 * p.x, 2 * p.y, z).id, 1); }
         if (anilide) {
-          // (N-(2-bromo-6-chlorophenyl)acetamide, its N–H not drawn)
-          const n = doc.addAtom(2 * L, 0, 7).id, c = doc.addAtom(2.5 * L, 0.87 * L, 6).id;
+          // (N-(2-bromo-6-chlorophenyl)acetamide, its N–H drawn or not)
+          const n = doc.addAtom(2 * L, 0, 7, anilide === 'N' ? {} : { label: anilide }).id, c = doc.addAtom(2.5 * L, 0.87 * L, 6).id;
           for (const [p, q, o] of [[ph[0], n, 1], [n, c, 1], [c, doc.addAtom(2 * L, 1.73 * L, 8).id, 2], [c, doc.addAtom(3.5 * L, 0.87 * L, 6).id, 1]]) doc.addBond(p, q, o);
           return;
         }
@@ -146,7 +146,7 @@ describe('a molfile', () => {
       return axialTags(toMolfile(doc, doc.atoms.keys()).molblock, [], 'rings').bonds.map((b) => b[2]);
     };
     // (the reference is the same drawing with alternating bonds: how the labels are given is tested in tests/axial.test.ts)
-    for (const anilide of [false, true]) {
+    for (const anilide of ['', 'N', 'NH', 'HN']) {
       const [up, down] = [drawn(false, 'wedge', anilide), drawn(false, 'hashWedge', anilide)];
       expect(up).toHaveLength(1);
       expect(up).not.toEqual(down);

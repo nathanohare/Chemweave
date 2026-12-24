@@ -239,8 +239,8 @@ const PLAIN_ANIONS: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I', 'OH', '
 /** One element with a number and a sign after it, not part of a longer word: Fe3+, N3-. */
 const LONE_ION = notAfter(/(\d{0,2})([A-Z][a-z]?)([2-6])([+\-−–])(?=$|[\s,;:/)→]|\.(?:\s|$)|\((?:aq|s|l|g)\))/g, /[A-Za-z\d)\]+\-−–]/);
 
-/** A word that "F- and" before it shares its end with: bromoarenes, chlorinated, substituted. (Not chloroform, nor another reagent.) */
-const SHARED = /^(?:(?:di|tri|tetra|per)?(?:fluoro|chloro(?!form)|bromo|iodo|halo(?!gen)|cyano|azido|alkoxy)|(?:fluorin|chlorin|bromin|iodin|halogen)ated|substituted|containing|bearing)/i;
+/** A word that "F- and" before it shares its end with: bromoarenes, chlorinated, substituted. (A class of compounds, not a reagent such as chloroform or chlorobenzene.) */
+const SHARED = /^(?:(?:di|tri|tetra|per)?(?:fluoro|chloro|bromo|iodo|halo|cyano|azido|alkoxy)(?:(?:hetero)?ar(?:ene|yl)|alk(?:an|en|yn|yl))|(?:fluorin|chlorin|bromin|iodin|halogen)ated|substituted|containing|bearing)/i;
 
 /** Whether what follows a formula and a hyphen carries on a list that shares its last part: " and Cl-substituted", ", Cl- or Br-aryl"; not another ion, " and Cl-". */
 function leadsList(rest: string): boolean {
@@ -250,7 +250,8 @@ function leadsList(rest: string): boolean {
     if (!sep) return false;
     left = left.slice(sep[0].length);
     const item = /^[^\s,]{1,60}/.exec(left)?.[0] ?? '';
-    if (/[A-Za-z\d)\]][-−–][A-Za-z]/.test(item)) return true;
+    // (the hyphen of t-BuOH or p-TsOH is its own)
+    if (/[A-Za-z\d)\]][-−–][A-Za-z]/.test(item.replace(/^(?:[tnsimop]|tert|sec|iso)[-−–]/, ''))) return true;
     // (the word after "and" is no ion: the hyphen stands for what is left out)
     if (!/[-−–+]$/.test(item)) return /and|or|to|&/.test(sep[0]) && (!item || SHARED.test(item));
     left = left.slice(item.length);

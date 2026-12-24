@@ -10375,9 +10375,9 @@ export class Editor {
    * automatic (Cl, OH) stays written as typed instead, as one with a look of its own must.
    */
   applyLabel(id: number, text: string, asElement = false, keepText = false): void {
-    const was = this.doc.atoms.get(id), found = massAndLabel(text);
-    // (only a mass its element has)
-    const heavy = found && isotopeOk(elementNumber(/^[A-Z][a-z]?/.exec(found.label)![0]) ?? 0, found.mass) ? found : null;
+    const was = this.doc.atoms.get(id), found = massAndLabel(text), z = found && elementNumber(/^[A-Z][a-z]?/.exec(found.label)![0]);
+    // (only a mass its element has, and none on a group: ¹⁰Et)
+    const heavy = found && z && isotopeOk(z, found.mass) ? found : null;
     text = plainFormula(heavy?.label ?? text);
     // (a mass is an element's: ²²⁵Ac is no acetyl)
     this.labelByRule(id, text, asElement || !!heavy);
