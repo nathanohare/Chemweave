@@ -380,7 +380,7 @@ function planText(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: unkno
   if (problems.length) throw new LiveSiError(problems.join('\n'));
   if (now === value) return { said: `${what} already has that text: nothing was changed.`, write: null };
   if (now.trim() && !replace) throw new LiveSiError(keepTyped(what, now.trim()));
-  return { said: `Set ${what}.${flagReminder(c, def.key, value)}`, write: () => ctx.p.writeCompoundText(c, def.key, value), touched: [c] };
+  return { said: `Set ${what}.${flagReminder(c, def.key, value)}`, write: () => ctx.p.writeCompoundText(c, def.key, value, [now]), touched: [c] };
 }
 
 /** The general procedure named by its id or its name ("General Procedure A", capitals and spaces ignored). */

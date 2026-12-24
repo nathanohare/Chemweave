@@ -297,7 +297,9 @@ const NOT_METHOD = /^(?:p?opt|freq|sp|scf|scrf|guess|geom|pop|density|(?:no)?den
  */
 function methodNamed(route: string): string {
   const w = routeWords(route).some((x) => x.includes('/') && !/^iop\b/i.test(x)) ? routeMethod(route) : routeWords(route, true).find((x) => !NOT_METHOD.test(x)) ?? '';
-  return w.replace(/=?\(.*$/, '');
+  // (brackets that are part of a name, ccsdt(q), sapt(dft), are kept: its excitations, or DFT)
+  const named = /^([^=(]*)\((?=[^),])(s?d?t?q?|dft)[,)]/i.exec(w);
+  return named ? `${named[1]}(${named[2]})` : w.replace(/=?\(.*$/, '');
 }
 
 /** HF and density functionals (the usual Gaussian keywords): an SCF method, whose energy is the SCF energy. */

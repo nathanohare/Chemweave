@@ -942,7 +942,7 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
   }
   if (!toSmiles || !cdxmlMol) return out;
   const ser = new XMLSerializer();
-  let listed = 0;
+  let listed = 0, quadruple = 0;
   for (const f of frags) {
     try {
       // (with the repeat brackets round its atoms, which are kept beside the fragment, not in it)
@@ -950,10 +950,11 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
       if (got.elementLists) listed++;
       if (!got.engine) continue;
       const smi = await toSmiles(got.engine);
-      if (smi) out.set(f.id, smi);
+      if (smi) { out.set(f.id, smi); if (got.quadruple) quadruple++; }
     } catch { /* this structure can't be read: labels and values still are */ }
   }
   if (listed) src.notes.push(`“${name}”: ${listed === 1 ? 'a structure has an element list' : `${listed} structures have element lists`} (such as [N,O]), which ${listed === 1 ? 'has' : 'have'} no formula, so ${listed === 1 ? 'it was' : 'they were'} not read (labels and values were still read).`);
+  if (quadruple) src.notes.push(`“${name}”: quadruple bonds were read as single bonds in ${quadruple === 1 ? 'a structure' : `${quadruple} structures`} (labels and values are not changed by it).`);
   return out;
 }
 
@@ -964,7 +965,7 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
  * keeps a list with no label text as a plain atom (carbon unless it names an element), which would
  * give a formula the list never said.
  */
-let cdxmlMol: ((cdxml: string) => { molblock: string | null; engine: string | null; elementLists: number }) | null = null;
+let cdxmlMol: ((cdxml: string) => { molblock: string | null; engine: string | null; elementLists: number; quadruple?: number }) | null = null;
 export async function loadCdxmlReader(): Promise<void> {
   if (cdxmlMol) return;
   const [{ readCdxml: read }, { toMolfile }, { repeatGroups }, { drawingMolfileToKeep }] = await Promise.all([import('../io/cdxml'), import('../chem/molfile'), import('../chem/polymer'), import('../io/chem-formats')]);
@@ -977,11 +978,11 @@ export async function loadCdxmlReader(): Promise<void> {
     // and never the propane its drawn atoms alone are)
     if (repeatGroups(doc).length) {
       const kept = drawingMolfileToKeep(doc);
-      const known = !toMolfile(doc, doc.atoms.keys()).unknownLabels.length;
-      return { molblock: known ? kept : null, engine: known ? kept : null, elementLists };
+      const m = toMolfile(doc, doc.atoms.keys()), known = !m.unknownLabels.length;
+      return { molblock: known ? kept : null, engine: known ? kept : null, elementLists, quadruple: m.quadrupleAsSingle };
     }
     const m = toMolfile(doc, doc.atoms.keys());
-    return m.unknownLabels.length ? { molblock: null, engine: null, elementLists } : { molblock: drawingMolfileToKeep(doc), engine: m.molblock, elementLists };
+    return m.unknownLabels.length ? { molblock: null, engine: null, elementLists } : { molblock: drawingMolfileToKeep(doc), engine: m.molblock, elementLists, quadruple: m.quadrupleAsSingle };
   };
 }
 
