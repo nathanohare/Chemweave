@@ -98,6 +98,40 @@ describe('a label with its groups written first', () => {
   });
 });
 
+describe('what follows a double bond in a label with its groups first', () => {
+  it.each([
+    // no source needed: the groups and bonds the label writes, with the acyl, ester, amide or sulfonyl after them, on the methyl drawn
+    ['Me2C=CHCO', 'CC(=O)C=C(C)C'], ['Me2C=CHCOCH2', 'CCC(=O)C=C(C)C'], ['Me2C=CHCONH', 'CNC(=O)C=C(C)C'], ['Me2C=CHCOO', 'COC(=O)C=C(C)C'], ['Me2C=CHCO2', 'COC(=O)C=C(C)C'],
+    ['Me2C=CHSO2', 'CS(=O)(=O)C=C(C)C'], ['Ph3P=CHCO', 'CC(=O)C=P(c1ccccc1)(c1ccccc1)c1ccccc1'], ['Me3SiC≡CCO', 'CC(=O)C#C[Si](C)(C)C'], ['Ph2C=NCH2CO', 'CC(=O)CN=C(c1ccccc1)c1ccccc1'],
+    ['Me2NC=O', 'CN(C)C(C)=O'], ['Me2NC=NPh', 'CC(N(C)C)=Nc1ccccc1'], ['Ph2P=S', 'CP(=S)(c1ccccc1)c1ccccc1'],
+  ])('%s on a bond', (text, smiles) => {
+    expect(saved(label(text, 6))).toBe(canonical(smiles));
+    expect(warned(label(text, 6))).toBe('');
+  });
+  const twice = (text: string, z: number): Doc => drawing([[0, 0, 6, { label: text }], [1, 0, z]], [[0, 1, 2]]).doc;
+  it.each(['Ph2P=S', 'Ph3P=S', '(Me2N)2C=S', 'Me2C=CHCO'])('%s on a double bond is flagged', (text) => { expect(warned(twice(text, 6))).not.toBe(''); });
+  it.each(['Ph2C=N', 'Me2C=N', '(EtO)2P=O', 'Me2NC=O', '(CH3)2C=CH'])('%s on a double bond to a metal is flagged', (text) => { expect(warned(twice(text, 46))).not.toBe(''); });
+  it('gives a metal no lone pair its atoms do not have', () => {
+    // no source needed: an acyl on the metal by its carbon, and a vinylidene by its last one
+    expect(saved(label('Me2NC=O', 46))).toBe(canonical('CN(C)C(=O)[Pd]'));
+    expect(saved(twice('Me2C=C', 46))).toBe(canonical('[Pd]=C=C(C)C'));
+    expect(warned(label('Me2C=C', 46))).not.toBe('');
+    expect(saved(label('PO3H2', 46, -1))).toBe(canonical('O=P([O-])(O)[Pd]'));
+  });
+  it.each(['Ph3P', 'Me2SO', '(CH3)2SO', 'Me2CO', '(MeO)2CO', '(MeO)3PO', 'PhSH'])('%s, a whole molecule, is flagged on a bond', (text) => { expect(warned(label(text, 6))).not.toBe(''); });
+  it('reads one with a charge, or between two atoms, as before', () => {
+    // no source needed: a phosphonium with its four groups, and –CMe2–O– between two methyls
+    expect(saved(label('Ph3P', 6, 1))).toBe(canonical('C[P+](c1ccccc1)(c1ccccc1)c1ccccc1'));
+    expect(warned(label('Ph3P', 6, 1))).toBe('');
+    expect(saved(drawing([[0, 0, 6, { label: 'Me2CO' }], [-1, 0, 6], [1, 0, 6]], [[0, 1], [0, 2]]).doc)).toBe(canonical('CC(C)(C)OC'));
+  });
+  it('puts a − typed after a sulfonic acid alone on an oxygen, and flags any oxidation number', () => {
+    // hydrogen sulfite: Red Book 2005, table IR-8.1
+    expect(saved(label('SO3H−'))).toBe(canonical('O=S([O-])O'));
+    for (const text of ['Pt(IV)Cl4', 'Mn(IV)O2', 'Mo(VI)O2']) expect(warned(label(text))).not.toBe('');
+  });
+});
+
 describe('a salt or anion written as one label', () => {
   // Structures by name in PubChem: sodium benzenesulfinate, sodium benzenesulfonate, sodium methanesulfinate, potassium chlorate, sodium chlorite, potassium perrhenate,
   // sodium diethyldithiocarbamate, sodium hypophosphite, sodium ethanethiolate, sodium bis(trimethylsilyl)amide, sodium tungstate, sodium diethyl dithiophosphate
@@ -246,6 +280,21 @@ describe('R and S beside labels', () => {
       [...[0, 1, 2, 3, 4, 5].flatMap((k): Line[] => [k ? [k, (k + 1) % 6, 1.5] : [1, 0, 1.5, 'bold'], [6 + k, 6 + ((k + 1) % 6), 1.5]]), [0, 6], [1, 12], [5, 13], [7, 14], [11, 15]]);
     const lines = toMolfile(doc, doc.atoms.keys(), '', {}).molblock.split('\n').slice(4 + 16, 4 + 16 + 17);
     expect(lines.filter((l) => Number(l.slice(9, 12)) > 0).length).toBe(1);
+  });
+});
+
+describe('a T-shaped center', () => {
+  it('has the same letter for CMe with several marks as CH with one, however it is turned', () => {
+    // no source needed: compared with CH in the same place; the groups are F, Cl and Br
+    for (let t = 0; t < 360; t += 45) {
+      const at = (deg: number, z: number): At => [Math.cos(((deg + t) * Math.PI) / 180), Math.sin(((deg + t) * Math.PI) / 180), z];
+      const draw = (text: string, marks: (BondDisplay | undefined)[]) => { const d = drawing([[0, 0, 6, { label: text }], at(0, 9), at(90, 17), at(270, 35)], marks.map((m, i): Line => [0, i + 1, 1, m])); return letter(d.doc, d.ids[0]); };
+      const one = draw('CD', ['wedge', undefined, undefined]);
+      expect(one, `${t}`).toMatch(/^[RS]$/);
+      expect(draw('CH', ['wedge', undefined, undefined]), `${t}`).toBe(one);
+      expect(draw('CD', ['wedge', 'hash', undefined]), `${t}`).toBe(one);
+      expect(draw('CD', ['wedge', 'wedge', undefined]), `${t}`).toBe('');
+    }
   });
 });
 

@@ -2115,10 +2115,11 @@ function marksAround(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: numb
  */
 function keptMark(lines: readonly Mark[]): number | null {
   const marked = lines.filter((l) => l.up);
-  // (which way round the three go, seen from in front, with that one toward the reader: the sign of the volume they span)
+  // (which way round the three go, seen from in front, with that one toward the reader: the other two counterclockwise, or clockwise where they
+  // are half a turn apart or more, as the arms of a T are)
   const turn = (m: Mark): number => {
-    const i = lines.indexOf(m), q = lines[(i + 1) % 3], r = lines[(i + 2) % 3];
-    return Math.sign(m.up * Math.sin(r.ang - q.ang));
+    const i = lines.indexOf(m), q = lines[(i + 1) % 3], r = lines[(i + 2) % 3], gap = (r.ang - q.ang + 2 * Math.PI) % (2 * Math.PI);
+    return gap < Math.PI - 1e-3 ? m.up : -m.up;
   };
   return marked.length && marked.every((m) => turn(m) === turn(marked[0])) ? marked[0].bid : null;
 }
