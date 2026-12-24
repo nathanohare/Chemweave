@@ -1570,7 +1570,8 @@ export class DocLayouter {
         const [h, notesOf] = need + noteArea(ids) <= textH ? [need, ids] : [hs[0], lineFeet(pl[0])];
         if (cursor + h <= textH - footArea(notesOf) + 0.01) break;
         objects.length = objectsAt;
-        rects = rectsBefore;
+        // (a copy each time: the paragraph's own figures are added to it, and it may go on to one more column)
+        rects = rectsBefore.slice();
         found.length = foundAt;
         nextColumn();
         cursor += bRoom?.above[p] ?? 0;

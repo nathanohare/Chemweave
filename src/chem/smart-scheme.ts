@@ -11,7 +11,7 @@
 
 import { scaleInBox, type Arrow, type Caption, type Doc, type Entity, type Frame, type StepRoles, type TextRun } from '../model';
 import { arcCenter, cross, dot, sub, type Rect, type Vec } from '../geom';
-import { scaleOwnLabels, scaleOwnWidths } from '../style';
+import { newArrowSizes, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { chemRuns } from '../text/chemtext';
 import { plainText } from '../richtext';
 import { frameBox, frameMembers } from '../editor/frames';
@@ -757,7 +757,7 @@ const EQUILIBRIUM: Partial<Arrow> = { headStyle: 'halfLeft', tailStyle: 'halfLef
 function arrowLike(doc: Doc, like: Arrow | undefined): Partial<Arrow> {
   return like
     ? { ...(like.equilibrium ? { headStyle: 'full' as const, tailStyle: 'none' as const } : forwardHeads(like)), headType: like.headType, line: like.line, headLength: like.headLength, headWidth: like.headWidth, ...(like.color ? { color: like.color } : {}), ...(like.lineWidth ? { lineWidth: like.lineWidth } : {}) }
-    : { headLength: doc.style.arrowHeadLength ?? doc.style.lineWidth * 10, headWidth: doc.style.arrowHeadWidth ?? doc.style.lineWidth * 2.5 };
+    : newArrowSizes(doc.style);
 }
 
 /** A new species to type over, as a slot (not yet in any step). */

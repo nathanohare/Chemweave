@@ -38,7 +38,7 @@ export { repeatsToWrite };
 import { chargedParts } from '../chem/counterion';
 import { arrowHidden, plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { cxLeftOutNote, RD_RECORD, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
-import { allSpecies, captionReading, captionSpecies, loneIon, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
+import { allSpecies, captionReading, captionSpecies, loneIonAsFiled, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
 import { newBracketPair } from '../editor/groups';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
@@ -1192,17 +1192,17 @@ function labelAsWritten(label: string, ext: number, outside: FAtom[], bonded = f
   if (isCarbonylLabel(label) && outside.some((a) => a && !a.label && isMetal(elementNumber(a.sym) ?? 0))) return CARBONYL_AS_DRAWN;
   let g: MiniGraph | null = null;
   if (!ext && bonded) return labelGraph(label, 0);
-  if (!ext) { const sp = readSpecies(label, { fragments: true }); if (sp && !sp.expected && !sp.graph.atoms.some((a) => a.dummy)) g = sp.graph; }
+  if (!ext) { const sp = readSpecies(label, { fragments: true }); if (sp && !sp.expected && !sp.graph.atoms.some((a) => a.dummy)) g = sp.drawn ?? sp.graph; }
   return g ?? labelGraph(label, ext, outside.length) ?? (ext ? null : labelGraph(label, 1));
 }
 
 /**
  * A label's graph with a charge of the whole group beside it, as the molfile writer writes it: a phosphate's 2−
- * on two oxygens, a lone ion's (loneIon, chargedDiatomic). Null where its charge goes on the label's own atoms as they are.
+ * on two oxygens, a lone ion's (loneIonAsFiled, chargedDiatomic). Null where its charge goes on the label's own atoms as they are.
  */
 function ionAsWritten(label: string, charge: number, ext: number, bonded: boolean): MiniGraph | null {
   if (!charge || Math.abs(charge) > 4) return null;
-  const g = (bonded ? null : loneIon(label, charge)) ?? chargedDiatomic(label, ext, charge) ?? atomLabelGraph({ label, charge }, ext);
+  const g = (bonded ? null : loneIonAsFiled(label, charge)) ?? chargedDiatomic(label, ext, charge) ?? atomLabelGraph({ label, charge }, ext);
   // (a charge typed in the label is its text's, not beside it)
   return g && !labelCharge(label) && netCharge(g) === charge ? g : null;
 }
@@ -1237,7 +1237,10 @@ function labelForms(g: MiniGraph, attachment: number | undefined): ReturnType<ty
  * coordination bonds from the ligands (PdCl2(dppe), PtCl2(en)) and M←C⁻≡O⁺ for Fe(CO)5.
  */
 function sameAsLabel(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[]): boolean {
-  if (sameGroupAsLabel(g, mol, ids, ext, head, near)) return true;
+  // (an ion's complex, [Co(NH3)6]3+, comes with its ligands' coordination bonds: a file from before they were written has none)
+  const own = g.bonds.filter((b) => b.order === 9), bare: MiniGraph = own.length ? { atoms: g.atoms, bonds: g.bonds.filter((b) => b.order !== 9) } : g;
+  if (sameGroupAsLabel(bare, mol, ids, ext, head, near)) return true;
+  if (own.length) return sameWithBonds(own, bare, mol, ids, ext, head, near);
   // (a chelate with a coordination bond from each donor atom, as written now, or from its first
   // only, as written before; review of PR #1083)
   // (and dba, bonded side-on, with no coordination bond, as written now, or with one from
@@ -1258,15 +1261,19 @@ function sameWithCoordination(label: string, g: MiniGraph, mol: FMol, ids: numbe
   const lone = ext ? null : labelGraph(label, 0);
   const given = givenPairs(g, label, { files: true, ext: outward, chelates, sideOn }) ?? (lone && givenPairs(lone, label, { files: true, ext: 0, chelates, sideOn }));
   if (!given) return false;
-  const coord = given.bonds.filter((b) => b.order === 9);
+  // (the coordination bonds take no valence, so the Kekulé structures are the rest's)
+  return sameWithBonds(given.bonds.filter((b) => b.order === 9), { atoms: given.atoms, bonds: given.bonds.filter((b) => b.order !== 9) }, mol, ids, ext, head, near);
+}
+
+/** Whether a group is the label's graph `bare` with the coordination bonds `coord`, each from the same donor atom to the metal. */
+function sameWithBonds(coord: MiniGraph['bonds'], bare: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[]): boolean {
+  const inGroup = new Set(ids);
   const fileDative = near.filter((b) => b.dative && inGroup.has(b.a) && inGroup.has(b.b));
   const metalAt = (k: number) => isMetal(elementNumber(mol.atoms[k]?.sym ?? '') ?? 0);
   // (each from its donor to the metal, as the bond type says: BIOVIA CTfile Formats, V3000 type 9)
   if (fileDative.length !== coord.length || fileDative.some((b) => metalAt(b.a) || !metalAt(b.b))) return false;
-  // (the coordination bonds take no valence, so the Kekulé structures are the rest's; they are
-  // matched as bonds of their own, so each joins the same donor atom as the label's: a bond from
+  // (matched as bonds of their own, so each joins the same donor atom as the label's: a bond from
   // a phenyl carbon of PPh3 is not the P's; review of PR #1083)
-  const bare: MiniGraph = { atoms: given.atoms, bonds: given.bonds.filter((b) => b.order !== 9) };
   return sameGroupAsLabel(bare, mol, ids, ext, head, near, coord);
 }
 

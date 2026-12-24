@@ -1080,7 +1080,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
 }
 
 /** The kinds of picture a ChemDraw file holds as they are (cdxml-write.ts fillPicture). */
-const CHEMDRAW_PICTURES = /^data:image\/(?:png|jpeg|gif|bmp|x-emf)[;,]/;
+const CHEMDRAW_PICTURES = /^data:image\/(?:png|jpeg|gif|bmp|x-emf)[;,]/i;
 
 /**
  * PNGs of a drawing's SVG pictures (an equation's too), which a ChemDraw file can't hold, made here as the
