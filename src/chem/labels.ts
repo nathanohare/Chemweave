@@ -60,7 +60,7 @@ export const NICKNAMES: Record<string, string> = Object.assign(Object.create(nul
   IMes: '[C]1N(c2c(C)cc(C)cc2C)C=CN1c1c(C)cc(C)cc1C', SIMes: '[C]1N(c2c(C)cc(C)cc2C)CCN1c1c(C)cc(C)cc1C',
   IPr: '[C]1N(c2c(C(C)C)cccc2C(C)C)C=CN1c1c(C(C)C)cccc1C(C)C', SIPr: '[C]1N(c2c(C(C)C)cccc2C(C)C)CCN1c1c(C(C)C)cccc1C(C)C',
   // π ligands and anionic ones
-  'Cp*': 'C1(C)C(C)=C(C)C(C)=C1C', Ind: 'C1C=Cc2ccccc12', COD: 'C1=CCCC=CCC1', NBD: 'C1=CC2C=CC1C2',
+  'Cp*': 'C1(C)C(C)=C(C)C(C)=C1C', C5Me5: 'C1(C)C(C)=C(C)C(C)=C1C', Ind: 'C1C=Cc2ccccc12', COD: 'C1=CCCC=CCC1', NBD: 'C1=CC2C=CC1C2',
   dba: 'O=C(C=Cc1ccccc1)C=Cc1ccccc1', 'p-cymene': 'c1cc(C(C)C)ccc1C', C6Me6: 'c1(C)c(C)c(C)c(C)c(C)c1C',
   acac: 'OC(C)=CC(C)=O', hfac: 'OC(C(F)(F)F)=CC(C(F)(F)F)=O', OPiv: 'OC(=O)C(C)(C)C', TFA: 'OC(=O)C(F)(F)F',
   // groups on phosphorus in the Ligand Library's drawings (P(3,5-Xyl)2 on Xyl-BINAP, PAd2, P(DTBM)2)
@@ -3665,9 +3665,9 @@ const DONOR_ATOMS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
  * longer label) whose atoms read one by one would be wrong: unsaturated or charged (CN, N3, NO2,
  * NCO) or a ring (C6H5). Inside a longer label (CH2CN, OC6H5, CH2NO2) they are read as the group.
  */
-const FORMULA_GROUPS = ['C6H11', 'C6H5', 'C6F5', 'C10H7', 'C6H4', 'C5H5', 'C2H3', 'C3H5', 'NCO', 'NCS', 'NO2', 'N2+', 'N3', 'CN'];
-/** The rings among them, which more of the label can follow (C6H5CH2, C6H4OMe). */
-const FORMULA_RINGS = /^C(?:6|10)/;
+const FORMULA_GROUPS = ['C6H11', 'C6H5', 'C6F5', 'C10H7', 'C6H4', 'C5H5', 'C5Me5', 'C2H3', 'C3H5', 'NCO', 'NCS', 'NO2', 'N2+', 'N3', 'CN'];
+/** The rings among them, which more of the label can follow (C6H5CH2, C6H4OMe, C5Me5RhCl2). */
+const FORMULA_RINGS = /^C(?:6|10|5Me5)/;
 
 /** Atoms whose bracketed, counted O are the O of the same formula without the brackets (plainOxo). */
 // duplicate-ok: elements that hold an oxo in a condensed label, not the ones an NMR shift rule knows
@@ -3705,7 +3705,8 @@ export function formulaGroups(written: Token[]): Token[] {
       let text = '', j = i;
       while (j < toks.length && text.length < name.length) {
         const t = toks[j];
-        if (t.kind !== 'el') break;
+        // (the Me of C5Me5 is an abbreviation of its own)
+        if (t.kind !== 'el' && !(t.kind === 'nick' && t.text === 'Me' && name === 'C5Me5')) break;
         const plus = t.charge === '+' && name.endsWith('+') ? '+' : '';
         const piece = t.text + (t.count > 1 || t.explicit ? t.count : '') + plus;
         if (!name.startsWith(text + piece)) break;
@@ -3714,8 +3715,11 @@ export function formulaGroups(written: Token[]): Token[] {
         // (a charge only on its last atom)
         if (t.charge && text !== name) { text = ''; break; }
       }
-      if (text !== name) continue;
+      // (NC5Me5 is a pyridine, not an amine, wherever it is in the label: Pd(NC5Me5)2Cl2)
+      if (text !== name || (name === 'C5Me5' && out[out.length - 1]?.text === 'N')) continue;
       const next = toks[j], prev = out[out.length - 1];
+      // (nor is C5Me5N, with nothing more on its nitrogen)
+      if (name === 'C5Me5' && next?.text === 'N' && next.count === 1 && !next.charge && (!toks[j + 1] || toks[j + 1].text === ')')) continue;
       // (a chain group only at the end of the label or its brackets: the CN of CNtBu, an isocyanide, is C then N)
       if (!FORMULA_RINGS.test(name) && next && !(next.kind === 'other' && next.text === ')')) continue;
       // not an amine (CNH2), nor after a count (the N3 of C3N3Cl3, a ring of three C and three N)
