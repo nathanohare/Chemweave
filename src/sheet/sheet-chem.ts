@@ -81,7 +81,7 @@ export class SheetChem implements ChemHost {
    * @param molfile a structure's drawing as a molfile, or null (with the reason) when it has no structure in it;
    * `style` is the drawing style of its workbook, when known
    */
-  constructor(private engine: ChemEngine, private molfile: (c: Contents, opts?: { attachKinds?: boolean }, style?: DocStyle) => { molblock: string | null; problem?: string; empty?: boolean }) {}
+  constructor(private engine: ChemEngine, private molfile: (c: Contents, opts?: { attachKinds?: boolean; molecule?: boolean }, style?: DocStyle) => { molblock: string | null; problem?: string; empty?: boolean }) {}
 
   structure(s: Structure, style?: DocStyle): Answer {
     const got = this.got(this.byStructure, s.id);
@@ -90,7 +90,7 @@ export class SheetChem implements ChemHost {
     if (!this.wantProps.has(key)) {
       this.wantProps.set(key, {
         input: () => {
-          const m = this.molfile(s.contents, undefined, style);
+          const m = this.molfile(s.contents, { molecule: true }, style);
           if (!m.molblock) { this.keep(this.byStructure, s.id, ERR.value(m.problem ?? 'There is no structure in this cell')); return null; }
           return m.molblock;
         },

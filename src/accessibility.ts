@@ -42,8 +42,9 @@ export function structureAlt(atoms: Iterable<Atom>): string | undefined {
   return best?.alt?.trim();
 }
 
-/** The alt text of the structures in a drawing's contents (their own, joined), if any. */
-export function contentsAlt(c: Pick<Contents, 'atoms'>): string | undefined {
+/** The alt text of the structures in a drawing's contents (their own, joined), or of the one shape that is all there is in it (a bracket, a symbol, an orbital), if any. */
+export function contentsAlt(c: Pick<Contents, 'atoms'> & Partial<Pick<Contents, 'captions' | 'arrows' | 'shapes'>>): string | undefined {
+  if (!c.atoms.length && c.shapes?.length === 1 && !c.captions?.length && !c.arrows?.length) return c.shapes[0].alt?.trim() || undefined;
   const seen = new Set<string>();
   for (const a of [...c.atoms].sort((x, y) => x.id - y.id)) if (a.alt?.trim()) seen.add(a.alt.trim());
   return seen.size ? [...seen].join(' ') : undefined;
