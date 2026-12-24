@@ -83,7 +83,7 @@ describe('an equation field of an old .doc file', () => {
   it('in the Symbol font is read with a bracket in the quotes of a switch', () => {
     expect(read(' EQ \\* "Font (a)" \\o(b,c)')).toBe('xβχy');
   });
-  it('shows a character of Insert > Symbol that has a backslash before it', () => {
+  it('shows a character of Insert ▸ Symbol that has a backslash before it', () => {
     const inst = ' EQ \\o(\\(,c)', at = 2 + inst.indexOf('\\(,') + 1;
     // ([MS-DOC] 2.6.1: sprmCFSpec 0x0855, and sprmCSymbol 0x6A09 with the font and the character: in Symbol 0x61 is alpha and 0x2B a plus sign)
     const shown = (font: number, lo: number, hi: number) => read(inst, [[at, at + 1, [0x55, 0x08, 1, 0x09, 0x6a, font, 0, lo, hi]]]);
