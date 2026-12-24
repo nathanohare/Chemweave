@@ -220,13 +220,14 @@ describe('typed cells with Wrap Text, and AutoFit Column Width, in very large co
     expect(heights(r, s)).toEqual(h);
     expect(measured.mock.calls.length).toBeLessThan(10);
     // (and rotated text, which has no lines to count)
-    r.wb.edit('rotate', () => s.setColStyle(0, { rotate: 60 }));
+    r.wb.edit('rotate', () => s.patchStyle({ r1: 0, c1: 0, r2: N - 1, c2: 0 }, { wrap: undefined, rotate: 60 }));
     const rotated = heights(r, s);
+    expect(rotated.get(20500)).toBeGreaterThan(rotated.get(20499)!);
     r.wb.edit('elsewhere', () => s.setInput(3, 3, '2'));
     measured.mockClear();
     expect(heights(r, s)).toEqual(rotated);
     expect(measured.mock.calls.length).toBeLessThan(10);
-    r.wb.edit('there', () => { s.setColStyle(0, { wrap: true }); s.setInput(20500, 0, 'ab'); });
+    r.wb.edit('there', () => { s.patchStyle({ r1: 0, c1: 0, r2: N - 1, c2: 0 }, { wrap: true, rotate: undefined }); s.setInput(20500, 0, 'ab'); });
     expect(heights(r, s).get(20500) ?? 0).toBeLessThan(h.get(20500)!);
   });
 
