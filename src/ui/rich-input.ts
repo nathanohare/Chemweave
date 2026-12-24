@@ -218,18 +218,18 @@ export class RichInput {
 
   /**
    * Bold, Italic, Underline: on or off for the selected text, or for what is typed next when
-   * nothing is selected. `base`: whether the cell itself has the look.
+   * nothing is selected. `base`: whether the cell itself has the look; `ukind`: its underline's kind.
    */
-  toggle(key: ToggleLook, base = false): void {
+  toggle(key: ToggleLook, base = false, ukind?: string): void {
     // (the selection as it is now: Ctrl+I can come before the browser says Shift+arrow moved it)
     this.keepSelection();
     const { start, end } = this.sel;
     if (start === end) {
       const look = this.typing?.at === start ? this.typing.look : this.looks[start - 1] ?? this.looks[start] ?? {};
-      this.typing = { at: start, look: toggledLook(look, key, base) };
+      this.typing = { at: start, look: toggledLook(look, key, base, ukind) };
       return;
     }
-    this.looks = toggleLooks(this.looks, start, end, key, base);
+    this.looks = toggleLooks(this.looks, start, end, key, base, ukind);
     this.render();
     this.place(start, end);
     this.remember(true);

@@ -21,6 +21,11 @@ let known = new Map<string, StereoTags>();
 let asked = new Map<string, Promise<void>>();
 /** The engine failed on these: asked again for a file, not for each repaint. */
 let failed = new Set<string>();
+/** How often the engine ran out of time on each: one it always does on is not asked for a repaint for ever, each time restarting the engine. */
+let slow = new Map<string, number>();
+const SLOW_TRIES = 3;
+/** Goes up when the engine is back: what it failed on before that is asked again. */
+let restarts = 0;
 /** The engine kept a file waiting for the whole time: no other waits until it has answered something. */
 let stalled = false;
 /** Goes up with each answer: what waits looks again only then. */
@@ -32,15 +37,17 @@ const listeners = new Set<() => void>();
 /** Work out the labels of every drawing outside the window with `runner` (null: none are, as without an engine). */
 export function setStereoEngine(runner: StereoRunner | null): void {
   run = runner;
-  known = new Map(); asked = new Map(); failed = new Set(); batch = []; batchDone = null; stalled = false; answers++;
+  known = new Map(); asked = new Map(); failed = new Set(); slow = new Map(); batch = []; batchDone = null; stalled = false; answers++;
   Doc.offScreenStereo = runner ? infoOf : null;
 }
 
 /** The engine is back after it failed or was restarted: ask again, painting again what waits. */
 export function retryStereo(): void {
   stalled = false;
-  if (!failed.size) return;
-  failed.clear();
+  restarts++;
+  const again = [...failed].filter((k) => (slow.get(k) ?? 0) < SLOW_TRIES);
+  if (!again.length) return;
+  for (const k of again) failed.delete(k);
   answers++;
   tellStereo();
 }
@@ -74,7 +81,13 @@ export const askStereo: StereoRunner = async (jobs) => {
     if (!run) throw new Error('No chemistry engine');
     const got = await run(jobs);
     if (into.size > KNOWN_MAX) into.clear();
-    jobs.forEach((j, i) => { if (got[i]) into.set(stereoKey(j), got[i]); });
+    // (one the engine ran out of time on is no answer: asked again, as LiveStereo does)
+    jobs.forEach((j, i) => {
+      if (!got[i]) return;
+      const k = stereoKey(j);
+      if (!got[i].retryable) into.set(k, got[i]);
+      else if (into === known) slow.set(k, (slow.get(k) ?? 0) + 1);
+    });
     return got;
   } finally {
     // (a failure is an answer too: nothing is stuck)
@@ -94,10 +107,12 @@ function ask(key: string, job: StereoJob): Promise<void> {
     for (let i = 0; i < mine.length; i += STEREO_BATCH) {
       const part = mine.slice(i, i + STEREO_BATCH);
       let ok = false;
+      const before = restarts;
       if (into === known) try { await askStereo(part.map((m) => m.job)); ok = true; } catch { /* said by the engine's own messages */ }
       for (const m of part) {
         waiting.delete(m.key);
-        if (into.has(m.key)) broke.delete(m.key); else broke.add(m.key);
+        // (the answers of a batch tried one by one can come after the engine that ran out of time was replaced: asked again then)
+        if (into.has(m.key) || (before !== restarts && slow.has(m.key) && slow.get(m.key)! < SLOW_TRIES)) broke.delete(m.key); else broke.add(m.key);
       }
       if (ok && into === known) tellStereo();
     }

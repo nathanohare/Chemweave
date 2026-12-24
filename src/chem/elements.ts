@@ -541,11 +541,14 @@ export function startsAsGroup(label: string): boolean {
 }
 
 /**
- * NiPr2, NiBu2, PtBu3 or PtBu2Me alone in its brackets, from after the opening one, with a charge or none:
- * the amino or phosphine group. With more in the brackets, [NiBu2(PPh3)2], it is the metal, and so it is in
+ * NiPr2, NiBu2, NiPr2Et, PtBu3 or PtBu2Me alone in its brackets, from after the opening one, with a charge or none:
+ * the amine or phosphine. With more in the brackets, [NiBu2(PPh3)2], it is the metal, and so PtBu2Me is in
  * square ones of its own, [PtBu2Me]+. With its hydrogen too, (HPtBu3)+ or (HPtBu2); (HPtBu) is a platinum's.
  */
-export const BRACKETED_GROUP = /^(?:(?:N(?:iPr|iBu)2?|Pt-?Bu\d?|HPt-?Bu[23])[+\-−]*[)\]]|(?:Pt-?Bu2(?:Mes?|Et|Ph|Cy|Bn|Tol|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Mes?|Et|Ph|Cy|Bn|Tol|H)2)\))/;
+export const BRACKETED_GROUP = /^(?:(?:N(?:iPr|iBu)(?:2?|2(?:Me|Et|Ph|Bn|Cy|H)|2\((?:Me|Et|Ph|Bn|Cy)\))|Pt-?Bu\d?|HPt-?Bu[23])[+\-−]*[)\]]|(?:(?:Pt-?Bu|N(?:iPr|iBu))2(?:Mes?|Et|Tol|(?:[ni]-?)?Pr|(?:[nits]-?)?Bu|Ph|Bn|Cy|CF3|Cl|H|\((?:Mes?|Et|Tol|(?:[ni]-?)?Pr|(?:[nits]-?)?Bu|Ph|Bn|Cy|CF3|Cl|H)\))|Pt-?Bu(?:Mes?|Et|Ph|Cy|Bn|Tol|H|\((?:Mes?|Et|Ph|Cy|Bn|Tol)\))2)\))/;
+
+/** Whether a label is such an amine or phosphine with three groups on its N or P, PtBu2(Me), PtBuMe2 or NiPr2Et: neutral, with a lone pair. */
+export const tertiaryGroup = (label: string): boolean => /^(?:Pt-?Bu|N(?:iPr|iBu))(?:2[A-Z(]|[A-Z(])/.test(label) && BRACKETED_GROUP.exec(label + ')')?.[0].length === label.length + 1;
 
 /**
  * The metal written first in a label (past "[", "L" or "Ln"), as its atomic number, or null: a
