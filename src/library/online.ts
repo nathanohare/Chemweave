@@ -35,7 +35,7 @@ function idsFrom(line: string, at: number): { ids: string[]; whole: boolean } {
     // (a number followed by a colon is one only after ids too long to be a list's: "PMIDs: 123 456: notes")
     const long = ids.length > 0 && ids.every((x) => x.length > 4);
     // (and one with a colon and more text after it: "31234567 2: Doe J")
-    if (long && m[1].length <= 4 && /^[\s,;]+\d+$/.test(m[0]) && /^:\s*[\p{L}\p{N}]/u.test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
+    if (long && m[1].length <= 4 && /^(?:[\s,;&]|\band\b)+\d+$/i.test(m[0]) && /^\s|^[,;]/.test(m[0]) && /^:\s*[\p{L}\p{N}]/u.test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
     // (and one with a full stop or colon that ends the line, only a space before it: "PMID: 31234567 2.")
     if (ids.length && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && (long ? /^[.:]\s*$/ : /^\.\s*$/).test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
     ids.push(m[1]);
@@ -75,7 +75,8 @@ export function parsePmids(text: string): string[] {
   if (out.size) return [...out];
   // no marks: ids alone, separated by commas, semicolons, "and", spaces or new lines
   // (only trailing punctuation goes: a number in brackets, such as a year, means the text is not a list)
-  const parts = text.split(/[\s,;&]+|\band\b/i).filter((p) => trimEndChars(p, '.:'));
+  // (a number with a bracket closed after it, "1) 123 2) 456", is a list's own when the text starts with one)
+  const parts = (/^\s*\(?\d{1,4}\)\s/.test(text) ? text.replace(/(^|[\s,;])\(?\d{1,4}\)(?=\s|$)/g, '$1') : text).split(/[\s,;&]+|\band\b/i).filter((p) => trimEndChars(p, '.:'));
   const alone = parts.map((p) => trimEndChars(p, '.:')).filter((p) => /^\d{1,9}$/.test(p));
   // (a list's own numbers, "1. 31234567 and 2. 31234568", are no ids: short, with a full stop, each before a longer number, from the first on)
   const marks = new Set(parts.flatMap((p, i) => (/^\d{1,4}[.:]$/.test(p) && /^\d{5,9}[.:]*$/.test(parts[i + 1] ?? '') ? [i] : [])));

@@ -16,6 +16,8 @@ import { newId } from './ids';
 import { eiIonization, negativeEsi, negativeIonization, rotationWavelength } from './fields';
 import * as chem from './chem';
 import { parseAdduct as hrmsAdduct } from '../chem/hrms';
+import { labelDonates, labelGraph } from '../chem/labels';
+import { groupFormula } from '../chem/group-formula';
 import { PURIFICATION_START, purificationTextOf } from './procedures';
 import { boldShare, cleanSpace, mergeRuns, newPara, paraMarkup, paraText, R, runsMarkup, type DocObject, type Para } from './si-import-read';
 import { outline } from './si-import-text';
@@ -384,12 +386,41 @@ export function labelsFromSuperscripts(f: string): string {
 /** Subscript digits (C₈H₁₄NO, [M+NH₄]⁺) as plain ones, as the NMR reader takes them: one character each, so places in the text stay. */
 const subToDigits = (s: string): string => s.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
 
-/** Ligands and groups in a complex ion's formula whose letters are elements' and give what they hold (not COD, OAc or NHC). */
-const PLAIN_GROUP = /\((CN|NC|CO|NO|OH|SH|NCS|SCN|OCN|NCO|(?=[A-Za-z0-9]*\d|Cl\)|Br\)|I\)|F\))(?:(?:Cl|Br|Si|[HBCNOFPSI])\d{0,2}){1,8})\)(\d{0,3})/g;
-/** A formula's groups in brackets counted out: Fe(CN)6 → FeC6N6. */
-const groupsOut = (f: string): string => f.replace(PLAIN_GROUP, (_m, group: string, n: string) => group.replace(/([A-Z][a-z]?)(\d*)/g, (_a, el: string, c: string) => { const k = Number(c || 1) * Number(n || 1); return el + (k === 1 ? '' : k); }));
+/** A group in brackets whose letters are elements' and give what it holds: CN, CH3, C5H5 (not COD or OAc). */
+const PLAIN_GROUP = /^(?:CN|NC|CO|NO|OH|SH|NCS|SCN|OCN|NCO|(?=[A-Za-z0-9]*\d|(?:Cl|Br|I|F)$)(?:(?:Cl|Br|Si|[HBCNOFPSI])\d{0,3}){1,12})$/;
+/** What a ligand or group written by its name (bpy, PPh3, OAc, Ph) adds to a formula, as its label is read in a drawing; '' when it is none. */
+function namedGroup(name: string): string {
+  const lone = labelDonates(name), g = labelGraph(name, lone ? 0 : 1);
+  if (!g || g.atoms.some((a) => a.dummy)) return '';
+  const f = groupFormula(g, lone ? 0 : 1);
+  return /^[A-Za-z0-9]+$/.test(f) ? f : '';
+}
+/** A formula's groups in brackets counted out, from the innermost: Fe(CN)6 → FeC6N6, N(CH3)4 → NC4H12, Ru(bpy)3 → RuC30H24N6. '' when one of them can't be counted, or there is none. */
+function groupsOut(f: string): string {
+  // (brackets round the whole of it stay: a number after them is the charge, ((CH3)4N)2+)
+  const whole = /^\((.*\(.*)\)(\d*)$/.exec(f);
+  if (whole && balanced(whole[1])) { const inside = groupsOut(whole[1]); return inside && `(${inside})${whole[2]}`; }
+  let out = f;
+  for (let k = 0; k < 6 && out.includes('('); k++) {
+    let known = true;
+    out = out.replace(/\(([^()]{1,60})\)(\d{0,3})/g, (all, name: string, n: string) => {
+      const group = PLAIN_GROUP.test(name) ? name : namedGroup(name);
+      if (!group) known = false;
+      return !group ? all : group.replace(/([A-Z][a-z]?)(\d*)/g, (_a, el: string, c: string) => { const count = Number(c || 1) * Number(n || 1); return el + (count === 1 ? '' : count); });
+    });
+    if (!known) return '';
+  }
+  // (isotope labels outside the groups stay, [13C]H3(CH2)2)
+  return out === f || /[^A-Za-z0-9]/.test(out.replace(/\[\d{1,3}[A-Z][a-z]?\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, '')) ? '' : out;
+}
+/** Whether every bracket is closed after it is opened. */
+function balanced(t: string): boolean {
+  let open = 0;
+  for (const c of t) if (c === '(') open++; else if (c === ')' && --open < 0) return false;
+  return open === 0;
+}
 /** An ion printed in square brackets with groups in round ones, [Fe(CN)6]4−. */
-const COMPLEX_ION = /\bcalc[^[]{0,40}\[(?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{0,30}\([^\]]{1,80}\]\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹\d+\-−–⁺⁻]/i;
+const COMPLEX_ION = /\bcalc[^[]{0,40}\[(?!\d?M(?![a-z]))(?:[A-Z][A-Za-z0-9]{0,30})?\([^\]]{1,80}\]\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹\d+\-−–⁺⁻]/i;
 /** Whether a formula has an element that is no nonmetal, nor one an adduct adds (Na, K, Li). */
 const hasMetal = (f: string): boolean => (f.replace(/\[\d+/g, '').match(/[A-Z][a-z]?/g) ?? []).some((e) => !/^(?:H|D|C|N|O|F|P|S|Cl|Br|I|Si|B|Se|Te|As|Na|K|Li)$/.test(e));
 /**
@@ -400,8 +431,13 @@ function ionCharges(text: string, adduct: boolean): string {
   return text
     // (a raised range of citations, C10H16N2²–³, is no charge)
     .replace(/([A-Za-z0-9\])])[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[-–]\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?![+\-−–⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹])/g, '$1')
-    // (the groups of a complex ion, [Fe(CN)6]4−, when all can be counted: [Ru(CO)2(PPh3)]+ is left as it is)
-    .replace(/\[(?!M(?![a-z]))[A-Z][A-Za-z0-9]{0,30}(?:\([A-Z][A-Za-z0-9]{0,20}\)[A-Za-z0-9]{0,30}){1,4}\](?=\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹\d+\-−–⁺⁻])/g, (ion) => { const out = groupsOut(ion); return out.includes('(') ? ion : out; })
+    // (the groups of an ion in square brackets, [Fe(CN)6]4−, [Ru(bpy)3]2+, when all can be counted: any other is left as it is)
+    .replace(/\[(?!\d?M(?![a-z]))(?=[A-Za-z0-9]{0,60}\()([A-Z(][A-Za-z0-9*()-]{1,120})\](?=\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹\d+\-−–⁺⁻])/g, (ion, inside: string) => { const out = groupsOut(inside); return out ? `[${out}]` : ion; })
+    // (and those of a condensed formula without them, C16H33N(CH3)3+; none is read when a counted group isn't known, not only the part before it)
+    .replace(/(\bcalc(?:ulate)?d\.?\s*(?:mass\s*)?(?:for\s*)?)((?:\[\d{1,3}[A-Z][a-z]?\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?=[A-Z])|[A-Za-z0-9*()]){2,120})/i, (all, before: string, f: string) => (!f.includes('(') || !balanced(f) || !/^[A-Z([⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(f) || /^\([^()]*\)\d*$/.test(f) ? all : before + (groupsOut(f) || (/\)\d/.test(f) ? '' : f))))
+    // (a charge set apart from the formula by a space, C10H16N2 2+ or C10H16N2 ²⁺)
+    .replace(/(\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{1,60})\s([2-9])([+⁺\-−⁻])(?![A-Za-z0-9(]|\s(?!m\s?\/|found|obs|meas|calc)[a-z]{3})/g, (_m, f: string, n: string, sign: string) => f + plainToSuper(n) + sign)
+    .replace(/([A-Za-z0-9\])])\s([²³⁴⁵⁶⁷⁸⁹][•·]?[+⁺\-−⁻])(?![A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])/g, '$1$2')
     // (a radical's dots before, after or beside the number, and a space between them)
     .replace(/([A-Za-z0-9\])])\s?[•·]{1,2}\s?([²³⁴⁵⁶⁷⁸⁹2-9])\s?[•·]?\s?([+⁺\-−⁻–])(?![A-Za-z0-9])/g, (_m, end: string, n: string, sign: string) => `${end}${plainToSuper(n)}•${sign}`)
     .replace(/([A-Za-z0-9\])])\s?([²³⁴⁵⁶⁷⁸⁹])\s?[•·]{1,2}\s?([+⁺\-−⁻–])(?![A-Za-z0-9])/g, '$1$2•$3')
@@ -483,6 +519,8 @@ export function parseHrms(textIn: string): [Values, string, string] {
     let f = trimEndChars(printed.replace(/\s/g, ''), '•·').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+');
     const many = /([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(f);
     if (many) f = f.slice(0, many.index) + f.slice(-1);
+    // (a radical's dot by its charge says the ion is M itself, C10H8•+, where no adduct is printed)
+    else if (!a && /[•·]\s?[+⁺\-−⁻]$|[+⁺\-−⁻][•·]$/.test(printed)) value.adduct = /[+⁺]/.test(printed) ? '[M]+•' : '[M]−•';
     f = f.replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
     // (a formula written with bracketed labels and no counts, "[13C]O", is a formula; labels made from
     // superscripts are not enough on their own: "[¹³C]glucose", "³HPLC")
