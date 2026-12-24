@@ -60,7 +60,7 @@ describe('charged and deuterated chain labels (from #999)', () => {
     for (const l of ['C6D6', 'C3D5', 'C6D11']) expect(labelOverValent(l, 1), l).not.toEqual([]);
     // (C6D5 is that ring since: six carbons with a bond more than a chain has, and a D on each but the first)
     expect(labelOverValent('C6D5', 1)).toEqual([]);
-    expect(dOn('C6D5', 1)).toEqual([1, 1, 1, 1, 1]);
+    expect(dOn('C6D5', 1)).toEqual([0, 1, 1, 1, 1, 1]);
     const ring = labelGraph('C6D5', 1)!, c = new Set(ring.atoms.flatMap((a, i) => (a.z === 6 ? [i] : [])));
     expect([c.size, ring.bonds.filter((b) => c.has(b.a) && c.has(b.b)).length]).toEqual([6, 6]);
   });
