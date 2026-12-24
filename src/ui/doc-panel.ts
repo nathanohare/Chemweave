@@ -34,6 +34,8 @@ export interface DocPanelHost {
   editFigure(id: number): void;
   /** The cells of a table dragged across, whose text the paragraph settings change together (null: only where the caret is). */
   block?(): { id: number; cells: { r: number; c: number }[] } | null;
+  /** The settings of every paragraph the paragraph settings change (none: only the one the caret is in). */
+  pickedParas?(): ParaStyle[];
   /** The figure or picture picked on its own. */
   picked(): number | null;
   setScale(id: number, scale: number): void;
@@ -345,6 +347,7 @@ export class DocPanel {
     // Word's Paragraph settings, shared with the SI's Live Preview (para-rows.ts)
     this.updatePara = buildParaRows(s, this.kit, {
       para: () => this.host.file()?.textEd.currentPara() ?? null,
+      all: () => this.host.pickedParas?.() ?? [],
       apply: (patch, kind) => paras(patch, kind),
       indentsOk: (patch) => { const f = this.host.file(); return !f || this.indentsOk(f, patch); },
     }, { colBreak: true, linesId: 'dp-lines' });

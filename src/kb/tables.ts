@@ -190,8 +190,8 @@ const inFull = (t: string): string => t
   .replace(/(^|[(\[,;:<>~≤≥≈±=–]|\p{L}\.?)(\s*)–(?=\d)/gu, (all, before: string, gap: string, at: number, whole: string) =>
     (/^\p{L}/u.test(before) && !minusAfterWord(whole.slice(Math.max(0, at - 24), at + before.length), gap !== '') ? all : `${before}${gap}−`));
 
-/** What makes a number a limit, or about right: < 7.09, ≤ −0.5, ~3. */
-const LIMIT = /^[<>~≤≥≈]\s*/;
+/** What makes a number a limit, or about right: < 7.09, ≤ −0.5, <=3, ~3. */
+const LIMIT = /^(?:[<>]=|[<>~≤≥≈])\s*/;
 
 /** Every number in a cell: "3.76, 1.85" or "7.09 (m), 2.08 (quint)" give each shift. */
 export function cellNumbers(c: Cell): number[] {
