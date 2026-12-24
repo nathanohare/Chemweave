@@ -5,6 +5,7 @@
 // Offsets count characters of the plain text, with each line break (between paragraphs)
 // counting as one. `anchor` is where a selection started and `focus` where it ends (the caret).
 
+import { UNSEEN } from './graphemes';
 import type { Justify, ParaStyle, TextRun } from '../model';
 import type { Rect } from '../geom';
 import * as rt from '../richtext';
@@ -42,13 +43,13 @@ export type Move = 'left' | 'right' | 'wordLeft' | 'wordRight' | 'up' | 'down' |
 /** What changed, for whoever is listening (the screen redraws, the bar updates). */
 export type ChangeKind = 'text' | 'selection';
 
-/** Is the unit at a place part of a word? A half of a letter beyond the basic plane (𝑥) is, and an accent when its letter is (not the mark that makes ❤ an emoji). */
+/** Is the unit at a place part of a word? A half of a letter beyond the basic plane (𝑥) is, and an accent or a character with no width when its letter is (not the mark that makes ❤ an emoji). */
 function isWordChar(text: string, i: number): boolean {
   // (from the first half of a mark beyond the basic plane, a variation selector's, to its second)
   if (isLow(text[i + 1]) && /^\p{M}/u.test(text.slice(i, i + 2))) i++;
   // (a run of marks longer than any letter has is not walked back over)
   for (let k = 0; k < 32 && i > 0; k++) {
-    if (!(/\p{M}/u.test(text[i]) || (isLow(text[i]) && /\p{M}/u.test(text.slice(i - 1, i + 1))))) break;
+    if (!(/\p{M}/u.test(text[i]) || UNSEEN.test(text[i]) || (isLow(text[i]) && /\p{M}/u.test(text.slice(i - 1, i + 1))))) break;
     i -= isLow(text[i]) ? 2 : 1;
   }
   if (i > 0 && isLow(text[i])) i--;

@@ -46,12 +46,14 @@ export interface InnerPages extends ReadonlyMap<string, string> {
 export const withParas = (inner: InnerPages, f: (paras: readonly number[]) => number[]): InnerPages =>
   (inner.sheets ? Object.assign(new Map(inner), { sheets: { inner: inner.sheets.inner, paras: f(inner.sheets.paras) } }) : inner);
 export const innerPageKey = (id: number, row?: number): string => (row === undefined ? String(id) : `${id}:${row}`);
+/** An endnote's own page, at the end of the text: its key among them (one of its own, as a table in the note has its rows' pages). */
+export const endnotePageKey = (id: number): string => `end:${id}`;
 /** PageOf from each paragraph's page and the pages inside objects. */
 export const pageOfPlace = (pages: readonly string[], inner?: InnerPages): PageOf => {
-  // (a note has no page there: a table in one has its own)
+  // (a footnote has no page there: a table in one has its own; an endnote's is not that of the table its mark is in)
   const of = <T>(known: ReadonlyMap<string, T> | undefined, at?: InnerPlace): T | undefined => {
     const on = (x?: InnerPlace) => x && known?.get(innerPageKey(x.id, x.cell?.r));
-    return on(at?.outer) ?? on(at);
+    return (at && !at.cell ? known?.get(endnotePageKey(at.id)) : undefined) ?? on(at?.outer) ?? on(at);
   };
   const sheets = inner?.sheets;
   return Object.assign((p: number, at?: InnerPlace) => of(inner, at) ?? pages[p] ?? '', { sheet: (p: number, at?: InnerPlace) => of(sheets?.inner, at) ?? sheets?.paras[p] });
