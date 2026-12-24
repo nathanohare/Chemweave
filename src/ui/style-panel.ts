@@ -26,7 +26,7 @@ import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, reset
 import { lobeStyle, ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, ORBITAL_STYLES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec, type OrbitalStyle } from '../chem/orbitals';
 import { borrowedWords, NO_PI, piAtomName, piSystems, piValuesOf, type PiSettings, type PiSolution } from '../chem/pi-system';
 import { SHEET_EDGES } from '../chem/pi-surface';
-import { isPiPart, piColours, readPi, shows, solutionOf, twistOf, type PiLook, type PiObject } from '../chem/pi-orbitals';
+import { isPiPart, NEAR_SCALE, piColours, readPi, shows, solutionOf, twistOf, type PiLook, type PiObject } from '../chem/pi-orbitals';
 import { energyText, PARAMETER_SETS, type ParameterSet } from '../chem/huckel';
 import { inPerspective } from '../chem/atom-frame';
 import { levelDiagram, levelTitle, MOST_LEVELS, psi } from './pi-levels';
@@ -566,7 +566,7 @@ export class StylePanel {
   private shading(style: OrbitalStyle | undefined, look: OrbitalLook, on: (patch: { style?: OrbitalStyle; look?: OrbitalLook }) => void): void {
     // (a light on the lobes shows best in color; the other two are as good in gray)
     this.select('Shading', ORBITAL_STYLES.map((o): Opt<OrbitalStyle | 'line'> => [o.value, o.label]), style ?? 'line', (v) => on({ style: lobeStyle(v), ...(v === '3d' && (look === 'shaded' || look === 'solid') ? { look: 'colour' } : {}) }));
-    this.tipOnLast('Line Drawing shades the lobes as textbooks do. Matte fills each lobe with a few flat tones. Glossy puts a light on it. Choose gray or color under Phases.');
+    this.tipOnLast('Line Drawing shades the lobes as textbooks do. Matte shades them softly, like a blended surface. Glossy puts a light on them. Choose gray or color under Phases.');
   }
 
   /** Whether the lobes face the viewer, or are drawn for the angle they are seen at. */
@@ -619,7 +619,7 @@ export class StylePanel {
     const blended = look.style === 'mo';
     this.select<'lobes' | 'mo'>('Style', [['lobes', 'Lobes'], ['mo', 'Blended Surface']], blended ? 'mo' : 'lobes', (v) => set({ blended: v === 'mo' }));
     this.tipOnLast('Lobes puts a pair of lobes on each atom. Blended Surface runs neighboring lobes of the same phase together, with a node where the phase changes: a picture of the Hückel orbital, not a computed one.');
-    if (!blended) this.shading(lobeStyle(look.style), look.look, (patch) => set({ ...patch, near: patch.style === '3d' }));
+    if (!blended) this.shading(lobeStyle(look.style), look.look, (patch) => set(patch));
     this.select('Phases', PHASE_LOOKS, look.look, (v) => set({ look: v }));
     if (look.look === 'colour') {
       const c = piColours(first);
@@ -629,11 +629,20 @@ export class StylePanel {
     if (look.look !== 'outline') this.check('Swap Phases', !!look.flip, (v) => set({ flip: v }));
     this.number(blended ? 'Orbital Size' : 'Lobe Length', round(look.size / L, 100), 0.1, 0.2, 5, (v) => set({ size: v * L }), blended ? 'The length of a lobe before they run together, in bond lengths' : 'The length of the largest lobe, in bond lengths');
     if (!blended) this.check('Size by Coefficient', !look.equal, (v) => set({ equal: !v }), 'Make each lobe as long as its coefficient is large: more of the orbital is on that atom. It does not show distance. Atoms at a node have no lobe either way.');
-    if (look.style === '3d') this.check('Nearer Lobes Larger', !!look.near, (v) => set({ near: v }), 'Draw the lobes nearer to you a little larger than the farther ones');
+    if (!blended) {
+      this.check('Perspective', !!look.near, (v) => set({ near: v }), 'Draw the lobes nearer to you larger and the farther ones smaller');
+      if (look.near) {
+        const [far, near] = look.scale ?? NEAR_SCALE;
+        this.number('Farthest Lobes (%)', Math.round(far * 100), 5, 30, 100, (v) => set({ scale: [v / 100, near] }), 'The size of the lobes farthest from you. In a molecule less than two bonds deep they are nearer to their usual size.');
+        this.number('Nearest Lobes (%)', Math.round(near * 100), 5, 100, 200, (v) => set({ scale: [far, v / 100] }), 'The size of the lobes nearest to you. In a molecule less than two bonds deep they are nearer to their usual size.');
+      }
+    }
     const atoms = objects.flatMap((o) => o.atoms.filter((a): a is number => a !== undefined)), flat = !atoms.some((id) => inPerspective(this.doc, id));
     // (a surface is always true to the angle a tilted molecule is seen at: its parts are where the atoms are in space)
     if (!blended || flat) this.view(!!look.side, (v) => set({ side: v }));
     if (!flat || look.side) this.layering(!!look.behind, (v) => set({ behind: v }));
+    this.select<'all' | 'single'>('Bonds', [['all', 'All Bonds'], ['single', 'Single Bonds']], look.sigma ? 'single' : 'all', (v) => set({ sigma: v === 'single' }));
+    this.tipOnLast('Single Bonds draws the double bonds under the orbitals as single bonds, since the lobes show their π electrons. Only the drawing changes: names, formulas and saved files keep the double bonds.');
     if (flat && this.pi) {
       const row = document.createElement('div');
       row.className = 'style-buttons';

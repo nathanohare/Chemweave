@@ -410,7 +410,8 @@ function lobeLight(s: Pick<Shape, 'rot' | 'flipH' | 'flipV'>): Vec {
  */
 function lobeTones(s: Pick<Shape, 'fill2'>, c: string, matte: boolean): Pick<FillShade, 'from' | 'to' | 'via'> {
   // (matte: tints of its color alone, with no bright spot and no dark rim)
-  if (matte && !s.fill2) return { from: mix(c, '#ffffff', 0.62), to: mix(c, '#ffffff', 0.06) };
+  // (the light falls off slowly, then faster toward the rim, as on a blended surface)
+  if (matte && !s.fill2) return { from: mix(c, '#ffffff', 0.55), via: { at: 0.55, color: mix(c, '#ffffff', 0.3) }, to: mix(c, '#ffffff', 0.03) };
   if (s.fill2) return { from: s.fill2, via: { at: 0.45, color: mix(s.fill2, c, 0.14) }, to: c };
   return { from: tint(c, 0.8), via: { at: 0.5, color: c }, to: mix(c, '#000000', 0.42) };
 }

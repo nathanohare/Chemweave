@@ -19,6 +19,7 @@ import { soundPlateDSplit } from '../design/dsplit';
 import { soundEnergyZeros } from '../design/energy';
 import { soundCrystalLook, soundShapeField } from './clip-check';
 import { pinAxes, soundOrbitalTag } from './orbital-tag';
+import { sigmaBonds } from '../chem/orbital-follow';
 import { farPlacesRead, MAX_PLACE, placesOf } from './far-places';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedBy, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
@@ -2289,6 +2290,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   for (const [a, b] of groupBrackets) if (a !== b && (a.bracketPair === undefined || b.bracketPair === undefined)) a.bracketPair = b.bracketPair = pairNo++;
   // (a torsional energy chart from a file saved before charts had that name gets it, once, as the file is read)
   renameOldTorsionCharts([...doc.shapes.values()].filter((s) => !namedCharts.has(s.id)));
+  // (which bonds an orbital has drawn as single is worked out from the orbitals that are there)
+  doc.bulk(() => sigmaBonds(doc));
   const orig = new Map<string, Entity>();
   // (an entity holding something that can't be copied whole is kept as a shallow copy, rather than the file not opening)
   const copyOf = (e: Entity): Entity => { try { return structuredClone(e); } catch { return { ...e }; } };

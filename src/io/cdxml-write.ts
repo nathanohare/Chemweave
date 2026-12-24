@@ -28,7 +28,7 @@ import { readMark } from '../chem/label-marks';
 import { labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from '../chem/label-own-marks';
 import { laterJoinValence, metalEnds } from '../chem/later-joins';
 import { layoutText, SINGLE } from '../text/layout';
-import { asDrawn, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem/hybrid';
+import { asHybrid, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem/hybrid';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { captionSpecies, ionOfOne, loneIon, readSpecies } from '../chem/species';
@@ -2336,7 +2336,7 @@ class CdxmlWriter {
 
   private patchBond(e: Element, kept: Bond, was?: Bond | null): void {
     // (a hybrid's bond goes out as it is drawn, its own order in our tag)
-    const b = asDrawn(kept), o = was && asDrawn(was);
+    const b = asHybrid(kept), o = was && asHybrid(was);
     const fileB = e.getAttribute('B');
     e.setAttribute('B', this.nodeId(b.a1));
     e.setAttribute('E', this.nodeId(b.a2));

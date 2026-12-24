@@ -710,6 +710,11 @@ export interface Bond {
    */
   hybrid?: 1.5 | 2 | 3;
   /**
+   * Drawn without the line of the π bond that the orbital on it shows: a double bond as a single one, a triple
+   * one as a double one. The bond itself is what it was. Kept in step with the orbitals (chem/orbital-follow.ts).
+   */
+  sigma?: boolean;
+  /**
    * A hapto bond (to a multicentre point) drawn as a line from the metal to each of the point's
    * atoms, rather than one line to their middle.
    */
@@ -1546,9 +1551,13 @@ export interface PiTag {
   part?: boolean;
   /** Deleted by hand: a part with nothing to see, so the object still knows the atom. */
   off?: boolean;
-  /** Glossy lobes: nearer ones are drawn larger. */
+  /** Perspective: nearer lobes are drawn larger. */
   near?: boolean;
-  /** Glossy lobes: how near the reader its atom is in the molecule, from −1 (farthest) to 1. */
+  /** The sizes of the farthest and the nearest lobes, as shares of their usual size, where they aren't the usual ones. */
+  scale?: [number, number];
+  /** The π bonds under the orbital are drawn as single bonds (Bond.sigma). */
+  sigma?: boolean;
+  /** Perspective, and glossy lobes: how near the reader its atom is in the molecule, from −1 (farthest) to 1. */
   d?: number;
   /** The blended surface's own see-through amount, 0 to 1. */
   clear?: number;

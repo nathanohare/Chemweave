@@ -64,7 +64,7 @@ describe('the look of a lobe', () => {
     }
   });
 
-  it('glossy lobes nearer the reader are larger, and only with Nearer Lobes Larger', () => {
+  it('lobes nearer the reader are larger, and only with Perspective', () => {
     const { doc, atoms } = sixRing();
     addPi(doc, atoms, { style: '3d', look: 'colour', equal: true, near: true, size: 12 });
     turn(doc, [1, 0, 0], 65);

@@ -41,8 +41,12 @@ export interface PiLook {
   look: OrbitalLook;
   /** Lobes as in a line drawing (not set), in flat tones or with a light on them, or one blended surface. */
   style?: OrbitalStyle | 'mo';
-  /** Glossy lobes: nearer ones are larger. */
+  /** Perspective: nearer lobes are larger, and farther ones smaller. */
   near?: boolean;
+  /** The sizes of the farthest and the nearest lobes, where not the usual ones (NEAR_SCALE). */
+  scale?: [number, number];
+  /** The π bonds under it are drawn as single bonds (Bond.sigma). */
+  sigma?: boolean;
   colours?: [string, string];
   flip?: boolean;
   /** A blended surface's see-through amount, 0 to 1, when not the usual one. */
@@ -93,12 +97,12 @@ export function readPi(parts: Shape[]): PiObject | null {
   const top = Math.max(...c.map(Math.abs)) || 1;
   // (the length most of them have: one lobe resized by hand doesn't say it for the others)
   // (a surface was drawn for a length: scaled with its structure, it is another)
-  const sizes = own.flatMap((s) => { const p = s.orb!.pi!, k = share(p.c, top, p0.equal) * nearness(p0.near ? p.d : undefined); return !shows(s) ? [] : isSheet(s) ? (p.size && p.w ? [p.size * (Math.abs(1 - (s.x2 - s.x1) / p.w) < 1e-3 ? 1 : (s.x2 - s.x1) / p.w)] : []) : k > NODE ? [lobeLength(s) / k] : []; }).filter((v) => v > 0.1 && v < 2000).sort((a, b) => a - b), size = sizes[sizes.length >> 1];
+  const sizes = own.flatMap((s) => { const p = s.orb!.pi!, k = share(p.c, top, p0.equal) * nearness(p0.near ? p.d : undefined, p0.scale); return !shows(s) ? [] : isSheet(s) ? (p.size && p.w ? [p.size * (Math.abs(1 - (s.x2 - s.x1) / p.w) < 1e-3 ? 1 : (s.x2 - s.x1) / p.w)] : []) : k > NODE ? [lobeLength(s) / k] : []; }).filter((v) => v > 0.1 && v < 2000).sort((a, b) => a - b), size = sizes[sizes.length >> 1];
   const bonds = new Map<string, number>();
   for (const [i, j, k] of p0.k ?? []) { const a = atoms[i], b = atoms[j]; if (a !== undefined && b !== undefined) bonds.set(bondKey(a, b), k); }
   return {
     parts: own, atoms, c, part: !!p0.part,
-    look: { look: (['shaded', 'solid', 'colour', 'outline'].includes(t.look) ? t.look : 'shaded') as OrbitalLook, ...(t.style ? { style: t.style } : {}), ...(p0.near ? { near: true } : {}), ...(p0.clear !== undefined ? { clear: p0.clear } : {}), ...(t.colours ? { colours: t.colours } : {}), ...(t.flip ? { flip: true } : {}), size: size || 20, level: p0.level, ...(p0.side ? { side: true } : {}), ...(p0.equal ? { equal: true } : {}), ...(t.behind ? { behind: true } : {}) },
+    look: { look: (['shaded', 'solid', 'colour', 'outline'].includes(t.look) ? t.look : 'shaded') as OrbitalLook, ...(t.style ? { style: t.style } : {}), ...(p0.near ? { near: true } : {}), ...(p0.scale ? { scale: p0.scale } : {}), ...(p0.sigma ? { sigma: true } : {}), ...(p0.clear !== undefined ? { clear: p0.clear } : {}), ...(t.colours ? { colours: t.colours } : {}), ...(t.flip ? { flip: true } : {}), size: size || 20, level: p0.level, ...(p0.side ? { side: true } : {}), ...(p0.equal ? { equal: true } : {}), ...(t.behind ? { behind: true } : {}) },
     settings: { ...(set.size ? { atoms: set } : {}), ...(bonds.size ? { bonds } : {}), ...(p0.electrons !== undefined ? { electrons: p0.electrons } : {}), ...(p0.set ? { set: p0.set as ParameterSet } : {}) },
   };
 }
@@ -180,8 +184,10 @@ const neg = (a: V3): V3 => [-a[0] || 0, -a[1] || 0, -a[2] || 0];
 /** The way lobes that face the viewer point on a flat drawing: up the page, unless they were turned with their structure. */
 const UPRIGHT: V3 = [0, -1, 0];
 
-/** How much larger a solid lobe is drawn for how near the reader it is. */
-const nearness = (d: number | undefined): number => 1 + 0.16 * (d ?? 0);
+/** In perspective, the sizes of the farthest and the nearest lobes, as shares of the size in the middle: enough to show the depth without distorting the orbital. */
+export const NEAR_SCALE: [number, number] = [0.8, 1.1];
+/** How large a lobe is drawn for how near the reader it is (depths). */
+const nearness = (d = 0, [far, near] = NEAR_SCALE): number => 1 + (d < 0 ? 1 - far : near - 1) * d;
 
 /**
  * How near the reader each atom is, from −1 to 1: all of the way in a molecule two or more bonds deep. On a flat
@@ -226,16 +232,16 @@ function partsOf(doc: Doc, m: Made): { atom: number; shape: Omit<Shape, 'id'> }[
   // (lobes in its place where it is too small or large to be worked out)
   const blended = sheets.length > 0;
   const tag = (extra: Partial<PiTag>, c: number, mine?: { e?: number; h?: number }): PiTag => ({
-    level: look.level, c: round(c, 1e4), ...(look.side ? { side: true } : {}), ...(look.equal ? { equal: true } : {}), ...(look.near ? { near: true } : {}), ...(look.clear !== undefined ? { clear: round(look.clear, 100) } : {}), ...(m.part ? { part: true } : {}), ...extra,
+    level: look.level, c: round(c, 1e4), ...(look.side ? { side: true } : {}), ...(look.equal ? { equal: true } : {}), ...(look.near ? { near: true } : {}), ...(look.scale ? { scale: look.scale } : {}), ...(look.sigma ? { sigma: true } : {}), ...(look.clear !== undefined ? { clear: round(look.clear, 100) } : {}), ...(m.part ? { part: true } : {}), ...extra,
     ...(mine?.e !== undefined ? { e: mine.e } : {}), ...(mine?.h !== undefined ? { h: mine.h } : {}), ...(k.length ? { k } : {}), ...(m.settings.electrons !== undefined ? { electrons: m.settings.electrons } : {}), ...(m.settings.set ? { set: m.settings.set } : {}),
   });
   const orbOf = (part: number, up: V3, front: boolean, pi: PiTag): OrbitalTag => ({ kind: PI_KIND, look: look.look, ...(look.style ? { style: look.style } : {}), ...(look.flip ? { flip: true } : {}), ...(look.colours ? { colours: look.colours } : {}), part, id: m.id, up: up.map((v) => round(v, 1e6)), ...(look.behind ? { behind: true } : front ? { front: true } : {}), pi });
   const out: { atom: number; shape: Omit<Shape, 'id'>; depth: number }[] = [];
   m.atoms.forEach((atom, i) => {
-    const a = doc.atoms.get(atom)!, up = m.up[i], near = solid && look.near ? d[i] : undefined, len = look.size * share(m.c[i], top, look.equal) * nearness(near), gap = labelGap(doc, atom);
+    const a = doc.atoms.get(atom)!, up = m.up[i], near = look.near ? d[i] : undefined, len = look.size * share(m.c[i], top, look.equal) * nearness(near, look.scale), gap = labelGap(doc, atom);
     for (const end of [0, 1] as const) {
       const way = end ? neg(up) : up, dir = laid(way), off = !!m.off?.has(`${atom}|${end}`), seen = !blended && !off && share(m.c[i], top, look.equal) > NODE;
-      const orb = orbOf(2 * i + end, up, deep ? way[2] > NEARER : upright && isUpper(up[1], !end), tag({ ...(off ? { off: true } : {}), ...(solid ? { d: d[i] } : {}) }, m.c[i], m.settings.atoms?.get(atom)));
+      const orb = orbOf(2 * i + end, up, deep ? way[2] > NEARER : upright && isUpper(up[1], !end), tag({ ...(off ? { off: true } : {}), ...(solid || look.near ? { d: d[i] } : {}) }, m.c[i], m.settings.atoms?.get(atom)));
       if (seen) orb.gap = round(lobeStart(dir, gap), 1e6);
       const shape = seen ? { ...lobeAlong(a, dir, len, gap), ...paint(look, orb) } : nothing(a);
       out.push({ atom, shape: { ...shape, orb: seen ? offLabels(doc, atom, { ...shape, orb }) : orb }, depth: z[i] + (way[2] * len) / 2 });
@@ -271,7 +277,7 @@ function paint(look: Pick<PiLook, 'look' | 'colours' | 'flip' | 'style' | 'clear
   if (orb.style === 'mo' && pi.sheet !== undefined) return sheetPaint(look, pi.sheet, !!orb.front);
   const p = phase({ ...look, style: lobeStyle(look.style) }, (pi.c > 0) === (orb.part % 2 === 0) ? 0 : 1);
   // (the farther a solid lobe, the paler)
-  return pi.d !== undefined && pi.d < 0 && p.fillColor ? { ...p, fillColor: tint(p.fillColor, -0.3 * pi.d), color: tint(p.color!, -0.3 * pi.d) } : p;
+  return orb.style === '3d' && pi.d !== undefined && pi.d < 0 && p.fillColor ? { ...p, fillColor: tint(p.fillColor, -0.3 * pi.d), color: tint(p.color!, -0.3 * pi.d) } : p;
 }
 
 /** A blended surface's silhouette in its phase's color, darkest at the rim, and over it the light, each edge a little brighter. */
@@ -386,7 +392,7 @@ const SURFACE_SIZE = 1.25;
 /** What else changes as lobes are blended into a surface, or a surface is drawn as lobes: those start matte, in the surface's own tones. */
 const restyled = (look: PiLook, blended: boolean): Partial<PiLook> => (blended
   // (a surface's two phases are told apart best by color)
-  ? { style: 'mo', near: undefined, size: look.size * SURFACE_SIZE, ...(look.look === 'shaded' || look.look === 'solid' ? { look: 'colour' } : {}) }
+  ? { style: 'mo', size: look.size * SURFACE_SIZE, ...(look.look === 'shaded' || look.look === 'solid' ? { look: 'colour' } : {}) }
   : { style: 'matte', size: look.size / SURFACE_SIZE });
 
 /**

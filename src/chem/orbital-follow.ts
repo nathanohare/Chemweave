@@ -18,7 +18,7 @@ type Before = ReadonlyMap<string, Entity | null>;
 
 /** Draw every orbital the change touched (all of them, with no list of what it did) for the angle it is seen at now. */
 export function followOrbitals(doc: Doc, before?: Before): void {
-  if (before) keepObjects(doc, before);
+  if (before) { keepObjects(doc, before); sigmaBonds(doc); }
   let of: ReturnType<typeof orbitalPartsOf> | null = null;
   const seen = new Set<number>(), todo: Shape[][] = [];
   for (const s of doc.shapes.values()) {
@@ -55,7 +55,22 @@ export function followOrbitals(doc: Doc, before?: Before): void {
       }
     } else refit(doc, parts, before, changed?.moved);
   }
-  if (before) { keepClear(doc); keepOver(doc); }
+  if (before) { keepClear(doc); keepOver(doc); sigmaBonds(doc); }
+}
+
+/** Draw the π bonds under the orbitals that ask for it (PiTag.sigma) as single bonds, and all others as they are. */
+export function sigmaBonds(doc: Doc): void {
+  const on = new Map<number | string, Set<number>>(), want = new Set<number>();
+  for (const s of doc.shapes.values()) {
+    if (!s.orb?.pi?.sigma || s.pin?.on !== 'atom') continue;
+    const key = s.orb.id ?? `g${s.grp ?? ''}`, atoms = on.get(key);
+    if (atoms) atoms.add(s.pin.ref[0]); else on.set(key, new Set([s.pin.ref[0]]));
+  }
+  for (const atoms of on.values()) for (const a of atoms) for (const id of doc.adj.get(a) ?? []) {
+    const b = doc.bonds.get(id)!;
+    if (b.order > 1 && b.order <= 3 && atoms.has(b.a1) && atoms.has(b.a2)) want.add(id);
+  }
+  for (const b of [...doc.bonds.values()]) if (!!b.sigma !== want.has(b.id)) doc.updateBond(b.id, { sigma: want.has(b.id) || undefined });
 }
 
 /** Put every lobe over its structure or behind it as it now belongs: the page rotated, or a label come, gone or moved. One that changes sides leaves the place in the stack it had. */

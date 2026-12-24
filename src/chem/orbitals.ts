@@ -83,8 +83,8 @@ export interface OrbitalSpec {
 export const lobeLine = (doc: Doc): number => Math.round(doc.style.lineWidth * 60) / 100;
 /** The gray of the lobes' lines in a line drawing: lighter than the bonds'. */
 const LOBE_INK = '#444444';
-/** How many flat tones a matte lobe has. */
-const MATTE_TONES = 5;
+/** How many tones a matte lobe has: close enough together to run into each other, as on the blended surface. */
+const MATTE_TONES = 16;
 
 export const PHASE_COLOURS: [string, string] = ['#3b6fb6', '#d0453b'];
 
