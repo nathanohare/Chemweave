@@ -17,7 +17,7 @@
 
 import { trimEndChars } from '../text/space-runs';
 import { parseNoDoctype } from '../io/xml';
-import { authorShown, cleanRef, findDuplicate, groupAuthor, groupLike, groupName, namedAuthors, nameParts, newRefId, plainTitle, surname, type RefType, type Reference } from './references';
+import { authorShown, cleanRef, findDuplicate, groupAuthor, groupLike, groupName, namedAuthors, nameParts, newRefId, untagged, surname, type RefType, type Reference } from './references';
 import { doiOf } from '../links';
 
 export type CiteManager = 'zotero' | 'mendeley' | 'mendeley-cite' | 'endnote';
@@ -139,8 +139,8 @@ export function refFromCsl(item: Json, id = newRefId()): Reference {
   const type = CSL_TYPES[str(item.type)] ?? 'misc';
   return cleanRef({
     id, type, authors,
-    title: plainTitle(str(item.title)),
-    journal: plainTitle(str(item['container-title-short']) || str(item.journalAbbreviation) || str(item['container-title'])),
+    title: untagged(str(item.title)),
+    journal: untagged(str(item['container-title-short']) || str(item.journalAbbreviation) || str(item['container-title'])),
     year, volume: str(item.volume), issue: str(item.issue), pages: str(item.page),
     doi: str(item.DOI), url: str(item.URL), publisher: type === 'thesis' ? str(item.publisher) || str(item.authority) : str(item.publisher),
     note: str(item.note),
@@ -180,7 +180,7 @@ export function cslFromRef(r: Reference): Json {
   const was = stored ? refFromCsl(stored, r.id) : null;
   const out: Json = stored ? structuredClone(stored) : { id: r.live?.id ?? r.id, type: TO_CSL[r.type] };
   // (a title kept with its tags, by a file saved when they were not taken out, is the manager's own, not a change here)
-  const now = { ...r, title: plainTitle(r.title), journal: plainTitle(r.journal) };
+  const now = { ...r, title: untagged(r.title), journal: untagged(r.journal) };
   const changed = (k: keyof Reference) => !was || JSON.stringify(was[k]) !== JSON.stringify(now[k]);
   const set = (k: string, v: string) => { if (v) out[k] = v; else delete out[k]; };
   if (changed('type')) out.type = TO_CSL[r.type];
@@ -259,7 +259,7 @@ export function refFromEndNote(rec: Element, id = newRefId()): Reference {
   const url = Array.from(el(rec, 'urls', 'related-urls')?.children ?? []).map(text).find(Boolean) ?? '';
   return cleanRef({
     id, type, authors,
-    title: plainTitle(text(el(titles, 'title'))), journal: plainTitle(journal),
+    title: untagged(text(el(titles, 'title'))), journal: untagged(journal),
     year: text(el(rec, 'dates', 'year')), volume: text(el(rec, 'volume')), issue: text(el(rec, 'number')), pages: text(el(rec, 'pages')),
     doi: text(el(rec, 'electronic-resource-num')), url, publisher: text(el(rec, 'publisher')), note: '',
   });
@@ -334,7 +334,7 @@ export function endNoteRecord(r: Reference): string {
     // (as in cslFromRef: a title kept with its tags is EndNote's own)
     // (and so is a group's name with EndNote's own commas, by a file saved when they were not read)
     // (one without its braces is a person's now: taken off here)
-    const now = { ...r, title: plainTitle(r.title), journal: plainTitle(r.journal), authors: r.authors.map(authorOfEndNote) };
+    const now = { ...r, title: untagged(r.title), journal: untagged(r.journal), authors: r.authors.map(authorOfEndNote) };
     const same = (Object.keys(was) as (keyof Reference)[]).every((k) => k === 'typed' || JSON.stringify(was[k]) === JSON.stringify(now[k]));
     if (same) return link.record;
   }
