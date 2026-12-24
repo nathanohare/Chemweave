@@ -1162,12 +1162,13 @@ export class SiMode {
       const box = target.closest<HTMLElement>('.si-rich');
       if (box) this.typing = box;
       // (a plain field, on the page or in the preview's Find and comment boxes, takes the ribbon's Clipboard commands and symbols while it is the last place typed in)
+      const plainWas = !!this.plain;
       this.plain = !box && (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && ['text', 'search', 'number', 'email', 'url', 'tel'].includes(target.type))) && target !== this.preview?.input ? target : null;
       // (where the ribbon's Clipboard and Editing commands act: the SI page's boxes, or the Live Preview)
       const was = this.typedIn;
       if (this.preview && target === this.preview.input) this.typedIn = 'preview';
       else if (this.page.contains(target) || this.tree.contains(target)) this.typedIn = 'page';
-      if (this.typedIn !== was) this.fontState();
+      if (this.typedIn !== was || !!this.plain !== plainWas) this.fontState();
       const card = target.closest<HTMLElement>('.si-table-card');
       const t = card ? this.tables.find((x) => x.el === card) ?? null : null;
       if (t) this.tableChosen(t);
@@ -1186,8 +1187,8 @@ export class SiMode {
 
   /** Where the person last typed or clicked to type: a box on the SI page, or the Live Preview. */
   private typedIn: 'page' | 'preview' = 'page';
-  /** The Live Preview when it was the last place typed in and is still shown. */
-  private get previewTyped(): SiPreview | null { return this.typedIn === 'preview' && this.liveOn && !this.pane.classList.contains('si-live-off') && this.preview ? this.preview : null; }
+  /** The Live Preview when it was the last place typed in and is still shown (not while a plain box, such as Find, is typed in). */
+  private get previewTyped(): SiPreview | null { return this.typedIn === 'preview' && !this.plainAt && this.liveOn && !this.pane.classList.contains('si-live-off') && this.preview ? this.preview : null; }
 
   /** The Live Preview, when it is on and shown on this page (it folds itself away on the Dashboard and the lists). */
   private async previewShown(): Promise<SiPreview | null> {
@@ -1989,10 +1990,12 @@ export class SiMode {
     return penControlsIn(this.ribbon, (k) => `[data-si-pen="${k}"]`);
   }
 
+  private static PLAIN_BOX = 'This box holds plain text. Click in a text box first (a procedure, a report, a section’s text or a table’s cell).';
+
   /** Bold, italic, underline, subscript or superscript on the text being typed (the ribbon's Font buttons). */
   private format(cmd: string, value?: string): void {
     // (never the text box, or the preview, typed in before it)
-    if (this.plainTyped()) { this.host.flash('This box holds plain text. Click in a text box first (a procedure, a report, a section’s text or a table’s cell).'); return; }
+    if (this.plainTyped()) { this.host.flash(SiMode.PLAIN_BOX); return; }
     // (where the person last typed in the Live Preview: formatted there, kept across compiles)
     const pv = this.previewTyped;
     if (pv) { void this.formatPreview(pv, cmd, value); return; }
@@ -2137,6 +2140,7 @@ export class SiMode {
   private fontBox: FontBox | null = null;
 
   private fontLauncher(at: HTMLElement): void {
+    if (this.plainAt && this.typedIn === 'preview') { this.host.flash(SiMode.PLAIN_BOX); return; }
     if (!this.previewTyped) { this.fontBox?.close(); this.projectSettings('output'); return; }
     this.fontBox ??= new FontBox({
       look: () => this.previewTyped?.fontLook() ?? null,
@@ -2378,11 +2382,15 @@ export class SiMode {
 
   /** The plain field last typed in, with the keys (null: an SI text box, or the Live Preview, was). Its own selection is where it was. */
   private plain: HTMLInputElement | HTMLTextAreaElement | null = null;
-  private plainTyped(): HTMLInputElement | HTMLTextAreaElement | null {
+  private get plainAt(): HTMLInputElement | HTMLTextAreaElement | null {
     const at = this.plain;
     // (nor one in the Live Preview, once that is folded away)
-    if (!at?.isConnected || at.closest('[hidden]') || (this.pane.classList.contains('si-live-off') && this.live.el.contains(at))) return null;
-    if (document.activeElement !== at) at.focus();
+    return !at?.isConnected || at.closest('[hidden]') || (this.pane.classList.contains('si-live-off') && this.live.el.contains(at)) ? null : at;
+  }
+  /** That field, given the keys again. */
+  private plainTyped(): HTMLInputElement | HTMLTextAreaElement | null {
+    const at = this.plainAt;
+    if (at && document.activeElement !== at) at.focus();
     return at;
   }
 
