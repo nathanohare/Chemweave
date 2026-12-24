@@ -424,9 +424,9 @@ export function refitBrackets(doc: Doc, before: readonly Doc[], was: ReadonlyMap
  * little less high where that is enough, else as followBrackets puts them. Call inside an edit.
  */
 export function keepRepeats(doc: Doc, before: Doc): void {
-  const inner = (g: RepeatGroup | null) => g && [...g.inner].sort((a, b) => a - b).join();
   for (const g of repeatGroups(before)) {
-    const holds = () => { const s = doc.shapes.get(g.label.id); return !!s && inner(repeatGroupOf(doc, s)) === inner(g); };
+    // (the same atoms, with the same bonds through the brackets)
+    const was = reading(before, g), holds = () => { const s = doc.shapes.get(g.label.id), now = s && repeatGroupOf(doc, s); return !!now && reading(doc, now) === was; };
     if (holds()) continue;
     const drawn = (g.other === g.label ? [g.label] : [g.label, g.other]).flatMap((s) => doc.shapes.get(s.id) ?? []).map((s) => ({ ...s }));
     const at = (f: number) => { for (const s of drawn) { const x = (s.x1 + s.x2) / 2, y = (s.y1 + s.y2) / 2; doc.updateShape(s.id, { x1: x + (s.x1 - x) * f, y1: y + (s.y1 - y) * f, x2: x + (s.x2 - x) * f, y2: y + (s.y2 - y) * f }); } };
