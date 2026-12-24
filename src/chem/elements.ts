@@ -350,7 +350,7 @@ export function isMetalLabel(label: string): boolean {
  */
 export function startsAsGroup(label: string): boolean {
   const t = label.trim();
-  if (/^(?:PtBu|N(?:iPr|iBu)|MOM|MEM)/.test(t)) return true;
+  if (/^(?:PtBu|N(?:iPr|iBu)|MOM|MEM)/.test(t) || /^H\d?Pt-?Bu\d?[+]?$/.test(t)) return true;
   const own = /^[[(]/.test(t) ? BRACKETED_GROUP.exec(t.slice(1)) : null;
   // (the P or N of another such group after it, (NiPr2)2PtBu, is no metal either)
   return !!own && !(t.slice(1 + own[0].length).replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? [])
@@ -440,6 +440,13 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
   // (only when the charge would break that atom's valence: B of B(OH)3 − takes it with its four bonds)
   // (nor S or Se with an oxo and an OH, a sulfinic acid's: its O takes the charge)
   // (nor one with two single bonds, a disulfide's: the last S of CH3–S2 −, the acid O of SCH2CO2 −)
+  // (a label on its own whose first carbon has room for the charge and whose acid has not lost its proton, CH2CO2 −: the acid's)
+  const own = bonds.reduce((t, b) => t + (b.a === head || b.b === head ? b.order : 0), 0);
+  if (q === -1 && atoms[head].z === 6 && atoms[head].hCount && used[head] <= own + 1e-6) {
+    const oh = acidSite(atoms, bonds, atoms.flatMap((x, i) => (i !== head && x.z === 8 && !x.charge && hasH(i) && bonds.some((b) => (b.a === i || b.b === i) && bonds.some((c) => c !== b && c.order === 2
+      && [c.a, c.b].includes(b.a === i ? b.b : b.a) && atoms[[c.a, c.b].find((y) => y !== (b.a === i ? b.b : b.a))!].z === 8)) ? [i] : [])));
+    if (oh >= 0) return oh;
+  }
   const oxoS = (atoms[head].z === 16 || atoms[head].z === 34) && (u === 4 || (u === 2 && q === -1));
   if ((atoms[head].hCount === undefined && implicitHydrogens(atoms[head].z, u, 0) > 0) || most === undefined || (u <= most && !oxoS)) return head;
   // (an O or S before an N: the acid of CH(NH2)CO2H, not its amine)

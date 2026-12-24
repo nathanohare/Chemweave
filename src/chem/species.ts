@@ -1009,7 +1009,7 @@ export function loneIon(label: string, charge: number): MiniGraph | null {
   // (nor one with carbon whose text has no structure of its own, HC2O4 −)
   if (Math.abs(q) === 1 && ((ion?.graph.atoms.some((m) => m.z === 6) && !(ion.name && labelOverValent(ion.body, 0).length)) || !(ion?.name || /^(?:Cl|Br|I)O[2-4]$/.test(ion?.body ?? '') || ion && oxoMetalate(ion.body, q)))) return null;
   // (a metal's complex is read from its text, with its ligands' bonds)
-  if (ion && ion.body.includes('(') && leadingMetal(ion.body) !== null) return null;
+  if (ion && !ion.name && ion.body.includes('(') && leadingMetal(ion.body) !== null) return null;
   return ion && !ion.expected && ion.charge === q && ion.graph.atoms.length > 1 && !ion.graph.atoms.some((m) => m.dummy) ? ion.graph : null;
 }
 
@@ -1024,9 +1024,9 @@ export function ionAsLabel(a: Pick<Atom, 'label' | 'charge'>): boolean {
   return !!sp?.written && sp.expected === undefined;
 }
 
-/** Whether a label with no bond is a listed compound, NH4Cl, NaHCO3 or HNO3: drawn and checked as that (aloneGraph), not atom by atom from its text. */
+/** Whether a label with no bond is a listed compound, NH4Cl, NaHCO3 or HNO3, or a metal's salt, Pr2(SO4)3: drawn and checked as that (aloneGraph), not atom by atom from its text. */
 export const isLoneCompound = (a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>): boolean =>
-  !a.charge && !!a.label && !!aloneGraph(a, 0) && readSpecies(a.label, { fragments: true })?.kind === 'reagent';
+  !a.charge && !!a.label && !!aloneGraph(a, 0) && (readSpecies(a.label, { fragments: true })?.kind === 'reagent' || !!readMetalSalt(a.label.trim()));
 
 /**
  * A label's atoms with their charges, hydrogens and unpaired electrons where it stands on its own (no bond that counts

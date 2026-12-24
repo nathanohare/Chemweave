@@ -637,7 +637,8 @@ export function tokenize(label: string): Token[] {
       const afterMain = chainIn || (!!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text));
       // (alone in brackets of its own, (PtBu3) or [NiPr2], as isMetalLabel reads it: startsAsGroup)
       const bracketed = /^[([]$/.test(out[out.length - 1]?.text ?? '') && BRACKETED_GROUP.test(rest);
-      const phosphineP = (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
+      // (and after its own hydrogen, HPtBu3+ or HPtBu2, a phosphonium or a phosphine)
+      const phosphineP = (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (/^H\d?Pt-?Bu\d?[+]?$/.test(label.trim()) && /^Pt/.test(rest)) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (bracketed && rest[0] === 'P');
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
@@ -2300,6 +2301,21 @@ class LabelBuilder {
     return i;
   }
 
+  /**
+   * Whether what is built has one bond to make, as a thiol, thioether, phosphine or sulfonyl has: sulfur and its
+   * like by their next even valence, phosphorus by its next odd one (SMe and SO2Me one, SO2 and SMe2 none).
+   */
+  oneFree(): boolean {
+    let free = 0, chalcogen = false;
+    this.g.atoms.forEach((a, i) => {
+      const own = !this.body.has(i) && !this.heads.has(i) && !a.charge && !a.dummy, u = this.used(i);
+      if (own && [16, 34, 52].includes(a.z)) { chalcogen = true; free += u ? u % 2 : 2; }
+      else if (own && [15, 33].includes(a.z)) { chalcogen = true; free += u ? (u + 1) % 2 || (u < 3 ? 3 - u : 0) : 3; }
+      else free += this.open(i);
+    });
+    return chalcogen && free === 1;
+  }
+
   private bond(a: number, b: number, order = 1): void {
     if (a >= 0 && b >= 0) this.g.bonds.push({ a, b, order });
   }
@@ -2777,7 +2793,10 @@ class LabelBuilder {
     const co = n === 2 && sub.g.bonds.length === 1 && sub.g.bonds[0].order === 2
       && sub.g.atoms[0].z === 6 && sub.g.atoms[1].z === 8 && sub.g.atoms[0].hCount === undefined && !sub.g.atoms[0].charge;
     const onMetal = b >= 0 && isMetal(this.g.atoms[b].z) && !this.g.atoms[b].dummy && (co || whole());
-    const chain = !it.hang && !onMetal && (b < 0 || (open >= 2 && !(n === 1 && oneBond(only.z))));
+    // (so is a group with one bond to make on another atom, CH(SH)CO2H, C(SMe)2 or CH(CH2SH)CO2H: sulfur
+    // and phosphorus take more bonds than they have in a group, so theirs are counted as thiol, thioether or phosphine)
+    const single = b >= 0 && it.group.length > 0 && sub.oneFree();
+    const chain = !it.hang && !onMetal && !single && (b < 0 || (open >= 2 && !(n === 1 && oneBond(only.z))));
     if (this.g.atoms.length + n * it.count > MAX_LABEL_ATOMS) throw new TooBig();
     for (let r = 0; r < it.count; r++) {
       const off = this.g.atoms.length;
@@ -3013,7 +3032,7 @@ function reversedItems(items: Item[], ext: number): Item[] | 'unread' | null {
   const acyl = carboxylateFirst(items, ext, back !== null) ?? joinedInside(items, ext, back);
   // (an acyloxy end whose part before the C can't be read whole, MeCHCO2 or CH2CH2PhCO2: 'unread',
   // so the label is shown as one that can't be read, not read backwards as a peroxide with no flag)
-  return acyl ?? esterJoinedLast(items, ext) ?? back;
+  return acyl ?? acyloxyFirst(items, ext) ?? esterJoinedLast(items, ext) ?? back;
 }
 
 /** HSO4 joined to a structure, the hydrogen sulfate O–S(=O)2–OH as OSO3H is, not a chain O–O–O–O–S; null for any other label. */
@@ -3106,6 +3125,40 @@ function perhaloFirst(items: Item[], ext: number): Item[] | null {
   const b = new LabelBuilder(ext);
   b.seq(out);
   return b.finish() && b.whole() && !b.joinsLike() ? out : null;
+}
+
+/** What an acyloxy group written first is on, besides a carbon: silicon, phosphorus, sulfur and their like, and a metal. */
+const ACYLOXY_ON = new Set(['Si', 'Ge', 'Sn', 'P', 'As', 'S', 'Se']);
+
+/**
+ * An acyloxy group written first on a silicon, phosphorus, sulfur or metal (MeCO2SiMe2, PhCO2PPh2,
+ * AcOSiMe2, MeCO2Pd): joined by that atom, the acyloxy on it by its O, not read backwards with the
+ * oxygens as that atom's oxo (MeCO2S as an ethyl sulfone). 'unread' for one that can't be whole so,
+ * null for any other label.
+ */
+function acyloxyFirst(items: Item[], ext: number): Item[] | 'unread' | null {
+  if (ext < 1 || items.some(isBond)) return null;
+  const el = (it: Item | undefined, sym: string, count = 1): boolean => !!it && 'tok' in it && it.tok.kind === 'el' && it.tok.text === sym && Math.max(1, it.tok.count) === count && !it.tok.charge && !it.tok.mass;
+  const k = items.findIndex((it, i) => i > 0 && 'tok' in it && it.tok.kind === 'el' && it.tok.count <= 1 && (ACYLOXY_ON.has(it.tok.text) || isMetal(elementNumber(it.tok.text) ?? 0)));
+  const rest = items.slice(k + 1), oxo = rest.length === 1 && el(rest[0], 'O');
+  if (k < 2 || (!oxo && !rest.every((it) => isH(it) || terminal(it)))) return null;
+  // (RCO2, RCOO, or an acyl's own name and an O: AcO, BzO)
+  const n = el(items[k - 1], 'O', 2) && el(items[k - 2], 'C') ? 2 : el(items[k - 1], 'O') && el(items[k - 2], 'O') && el(items[k - 3], 'C') ? 3 : 0;
+  const lead = items[0], named = k === 2 && el(items[1], 'O') && 'tok' in lead && lead.tok.kind === 'nick' && ['Ac', 'Bz', 'Piv'].includes(lead.tok.text) && lead.tok.count <= 1;
+  const before = n ? items.slice(0, k - n) : [];
+  if (!named && !(before.length && before.every((it) => !isH(it)) && terminal(before[before.length - 1]) && before.length === 1)) return null;
+  // (MeCO2PO, whose P would have an oxygen and no more)
+  if (oxo) return 'unread';
+  const o: Item = { tok: { kind: 'el', text: 'O', count: 1, charge: '' } };
+  const acyl: Item[] = named ? [items[1], lead] : [o, items[k - n], { group: [{ ...o }], count: 1, charge: '' }, ...before];
+  const out: Item[] = [...items.slice(k), { group: acyl, count: 1, charge: '', hang: true }];
+  const b = new LabelBuilder(ext);
+  b.seq(out);
+  const g = b.finish();
+  if (!g || !b.whole() || b.overValent().length) return 'unread';
+  // (a P with four bonds or an S with three, MeCO2PPh2 on a carbon, would have a hydrogen the text doesn't write)
+  const z = g.atoms[0].z, used = ext + g.bonds.reduce((t, x) => t + (x.a === 0 || x.b === 0 ? x.order : 0), 0) + (g.atoms[0].hCount ?? 0);
+  return ([15, 33].includes(z) && used > 3 && used % 2 === 0) || ([16, 34].includes(z) && used > 2 && used % 2 === 1) ? 'unread' : out;
 }
 
 /**
@@ -4374,7 +4427,12 @@ export const unreadIon = (label: string, ext: number, charge: number): boolean =
   if (m) return !NICKNAMES[m[1]] && (!!charge || !!m[2]);
   // (the signs typed at its end, of one kind, or the digit and sign after a count, SO42−)
   const text = label.trim(), typed = charge ? null : typedCharge(text), body = typed?.body ?? text, q = typed?.charge ?? charge;
-  if (ext !== 0) return !!typed?.digit && overOxidized(body, ext, q);
+  if (ext !== 0) {
+    if (typed?.digit && overOxidized(body, ext, q)) return true;
+    // (chromate, permanganate or tungstate, and a plutonyl with its digits typed, are whole ions, with no bond to give)
+    const metal = /^\[?([A-Z][a-z]?)O\d/.exec(body);
+    return !!metal && isMetal(elementNumber(metal[1]) ?? 0) && (q < 0 || !!typed?.digit) && !!oxoMetalate(body, q);
+  }
   // (Al2(SO4)3 2+, whose aluminum would be 4+)
   if (strangeMetalSalt(body, q)) return true;
   // (fluorides with one charge only, PF6 −: PF62− is no ion)
