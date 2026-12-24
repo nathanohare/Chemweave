@@ -44,6 +44,9 @@ export function laterJoinValence(doc: Doc, id: number, label: string, own: numbe
 /** Elements whose atom, full with the label's own bonds and hydrogens, gives a metal its lone pair (N, O, P, S). */
 const DONORS = new Set([7, 8, 15, 16]);
 
+/** Lithium, sodium, potassium, rubidium and cesium. */
+const ALKALI_Z = new Set([3, 11, 19, 37, 55]);
+
 /** The bonds an atom of a label has in it, its written hydrogens included. */
 const filled = (g: MiniGraph, k: number): number =>
   valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), g.atoms[k].z) + (g.atoms[k].hCount ?? 0);
@@ -81,7 +84,12 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
   if (lines.length === 1) {
     // (never a group, CH3CO2, PhCO or HOCH2C#C, whose own bond the line is)
     const g = NICKNAMES[label] ? null : wholeLabel(label, 0);
-    if (!g) return out;
+    if (!g) {
+      // (a salt written as one label, CH3COONa or PhCOONa: its anion's O or S, not the carbon or ring written first)
+      const salt = NICKNAMES[label] ? null : labelGraph(label, 0), minus = salt?.atoms.some((x) => x.charge > 0 && ALKALI_Z.has(x.z)) ? salt.atoms.findIndex((x) => x.charge < 0 && DONORS.has(x.z)) : 0;
+      if (minus > 0) out.set(lines[0].id, { k: minus, gives: true });
+      return out;
+    }
     const bondsOf = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ to: b.a === k ? b.b : b.a, order: b.order }));
     // (an O, N, P or S at its lowest valence has a pair, as has a sulfoxide S; the S of a sulfone or the P of a phosphine oxide has none)
     const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && !g.atoms[k].aromatic && (filled(g, k) === lowestValence(g.atoms[k].z) || (g.atoms[k].z === 16 && filled(g, k) === 4)));
