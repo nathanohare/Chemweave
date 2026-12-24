@@ -2789,7 +2789,8 @@ class LabelBuilder {
         }
       }
       made();
-      this.setCharge(last, t.charge);
+      // (a charge after deuteriums is the atom's they are on, as after hydrogens: OD⁻, ND₄⁺, BD₄⁻)
+      this.setCharge(z === 1 && b >= 0 && this.g.atoms[b].z > 1 ? b : last, t.charge);
     });
   }
 
