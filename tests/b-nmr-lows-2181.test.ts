@@ -18,6 +18,9 @@ describe('Typed NMR reports ▸ the literature', () => {
     both(`${H}δ 5.30 (s, 1H), 2.10 (s, 3H), lit. (CDCl3, 400 MHz) 5.32, 2.12`, [5.3, 2.1]);
     both(`${C}δ 170,5; 128,4; 21,0; lit. 170,6; 128,5; 21,1`, [170.5, 128.4, 21]);
     both(`${C}δ 170.5, lit. 171, 128.4`, [170.5, 128.4]);
+    both(`${C}δ 170,5, lit. 171, 128,4, 21,0`, [170.5, 128.4, 21]);
+    both(`${C}δ 170.500, lit. 171, 128.400`, [170.5, 128.4]);
+    both(`${C}δ 170,5, 128,4, lit. 14: 170,4, 128,3`, [170.5, 128.4]);
     both(`${C}δ 170.5, 128.4, lit. C2 (128.5)`, [170.5, 128.4]);
     both(`${C}δ 170.5, 128.4, lit. 14: 170.4, 128.3`, [170.5, 128.4]);
     both(`${H}δ 5,30 (s, 1H), 2,10 (s, 3H), reported: 5,32, 2,12`, [5.3, 2.1]);
@@ -53,10 +56,18 @@ describe('Typed NMR reports ▸ labels', () => {
     both(`${C}δ CH₃-1, CH₃-2 (21.0), C1 (170.5)`, [21, 170.5]);
     both(`${C}δ CH3-1,  CH3-2 (21.0),  C1 (170.5)`, [21, 170.5]);
     both(`${C}δ C-1 [170.5], C-2,6 [128.4], C-4 [21.0]`, [170.5, 128.4, 21]);
+    both(`${C}δ C-1 [170.5], C-2,6,8 [128.4], C-4 [21.0]`, [170.5, 128.4, 21]);
     both(`${C}δ 170.5 ppm, 2 C, 97.0, 21.0`, [170.5, 97, 21]);
   });
   it('whole-number shifts in the brackets of labels are read', () => {
     both(`${C}δ C1 (170), C2 (128), C3 (21)`, [170, 128, 21]);
+    // (after a ¹H list, whose own shifts have decimals; and with no δ, after a header with a frequency in decimals)
+    for (const c of [`${C}δ`, '¹³C NMR (101 MHz, CDCl3) δ', '13C NMR (CDCl3, 100.6 MHz):']) {
+      const two = `${H}δ 7.26 (s, 1H), 2.10 (s, 3H). ${c} C1 (170), C2 (128), C3 (21)`;
+      expect([two, check(two), si(two)]).toEqual([two, [[7.26, 2.1], [170, 128, 21]], [7.26, 2.1, 170, 128, 21]]);
+    }
+    const words = `${H}δ 7.26 (s, 1H). ${C}δ 170.5 (C1), 128.4 (C2), 21.0; C1 (15), C2 (20) were assigned`;
+    expect(check(words)[1].slice(0, 3)).toEqual([170.5, 128.4, 21]);
     both(`${C}δ C1, 14, C2, 21, C3, 28, 128, 170`, [14, 21, 28, 128, 170]);
   });
   it('a multiplicity after a range with no brackets', () => {
@@ -84,8 +95,10 @@ describe('Typed NMR reports ▸ labels', () => {
 
 describe('Typed NMR reports ▸ what ends a list', () => {
   it('a rotation or an ion’s mass in more forms', () => {
-    for (const t of ['. α_D^20 +25.3', '. α²⁵₄₀₅ +25.3', '. α(25 °C, 589 nm) +25.3', '; specific rotation +25.3', '. [a]²⁰₅₈₉ +25.3', '; (M+H)+ 123.0441', '; M+ 122.0368', '; ESI+ 123.0441']) both(`${C}δ 128.4, 21.0${t}`, [128.4, 21]);
+    for (const t of ['. α_D^20 +25.3', '. α²⁵₄₀₅ +25.3', '. α^{20}_D +25.3', '. α(25 °C, 589 nm) +25.3', '; specific rotation +25.3', '. [a]²⁰₅₈₉ +25.3', '; (M+H)+ 123.0441', '; M+ 122.0368', '; ESI+ 123.0441']) both(`${C}δ 128.4, 21.0${t}`, [128.4, 21]);
     expect(check(`${C}δ 128.4 (C-F, (M+H)+ 123.0441), 21.0`)).toEqual([[128.4, 21]]);
+    // (after decimal commas too)
+    for (const t of ['. α²⁵₄₀₅ +25,3', '. α^{20}_D +25,3']) both(`${C}δ 128,4, 21,0${t}`, [128.4, 21]);
   });
   it('a rotation named with no value ends no list', () => {
     expect(si(`${H}δ 7.26 (s, 1H). No specific rotation was measured. ${C}δ 128.4, 21.0`)).toEqual([7.26, 128.4, 21]);

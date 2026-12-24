@@ -123,7 +123,7 @@ function staysInList(w: string): boolean {
  *  ref. 14.". [1] what is before, [2] "ref". */
 const REFERENCES = /([,;.]\s{0,3}(?:(?!NMR|HRMS|MS|IR)[A-Za-z]{1,14}\s{1,3}){0,8}?)(?:(?:see|as\sin|cf\.?|from|in)\s{1,3})?(?:(refs?|references?)|lit(?:erature)?)(?:\.\s{0,3}|\s{1,3})\[?\d{1,3}(?:\s{0,3}(?:,|and|&|[-‒–—−])\s{0,3}\d{1,3}(?!\d|\.\d)){0,8}\]?(?=\s{0,3}(?:$|[;)\n:]|\.(?!\d)))/gi;
 /** One shift of the literature's in a whole number after one of the list's in decimals, "170.5, lit. 171, 128.4". */
-const WHOLE_COMPARED = /(\d{1,3}\.\d{1,2})(\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,60}\)\s{0,3})?),\s{0,3}lit(?:erature|\.)?:?\s{1,3}(\d{1,3})(?=\s{0,3}(?:ppm\s{0,3})?,\s{0,3}\d{1,3}\.\d)/gi;
+const WHOLE_COMPARED = /(\d{1,3}[.,]\d{1,4})(\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,60}\)\s{0,3})?),\s{0,3}lit(?:erature|\.)?:?\s{1,3}(\d{1,3})(?=\s{0,3}(?:ppm\s{0,3})?,\s{0,3}\d{1,3}[.,]\d)/gi;
 /** Labels as withoutGroupLabels and withJoinedLabels know them, by what is written: [1] what is before, then the rest up to the bracket with the shift. */
 const LABELS: [RegExp, string][] = [
   // N(CH3)2 is NMe2, 2×CH3 and 7-CH3 are CH3, =CH is CH, Cp* is Cp, and Cq 3 is Cq-3
@@ -133,7 +133,7 @@ const LABELS: [RegExp, string][] = [
   [/((?:[,;:=]|δ[CH]?)\s{0,3}Cp)\*(?=\s{0,3}[([]\s{0,3}\d{1,3}[.,]\d)/g, '$1'],
   [/([,;:=]\s{0,3}|δ[CH]?\s{0,3})(C(?:q|H[23₂₃]?))\s(?=\d{1,2}[a-z'′]{0,2}\s{0,3}[([]\s{0,3}\d{1,3}[.,]\d)/g, '$1$2-'],
   // (several labels of one shift: the first alone, "CH3-1, CH3-2 (21.0)", "H 2/H 6 (7.26, 2H, d)", "C-2,6 [128.4]")
-  [/([,;:=]\s{0,3}|δ[CH]?\s{0,3})((?:C(?:q|H[23₂₃]?)?|H)[\s-]?\d{1,2}[a-z'′]{0,2})(?:\s{0,3}(?:[/&]|,)\s{0,3}(?:(?:C(?:q|H[23₂₃]?)?|H)[\s-]?|(?=\d{1,2}\s{0,3}\[))\d{1,2}[a-z'′]{0,2}){1,4}(?=\s{0,3}[([]\s{0,3}\d{1,3}[.,]\d)/g, '$1$2'],
+  [/([,;:=]\s{0,3}|δ[CH]?\s{0,3})((?:C(?:q|H[23₂₃]?)?|H)[\s-]?\d{1,2}[a-z'′]{0,2})(?:\s{0,3}(?:[/&]|,)\s{0,3}(?:(?:C(?:q|H[23₂₃]?)?|H)[\s-]?|(?=\d{1,2}(?:\s{0,3},\s{0,3}\d{1,2}){0,3}\s{0,3}\[))\d{1,2}[a-z'′]{0,2}){1,4}(?=\s{0,3}[([]\s{0,3}\d{1,3}[.,]\d)/g, '$1$2'],
   // (a range in words, "H-2 (7.26 to 7.20, 2H, m)")
   [/([([]\s{0,3}\d{1,3}\.\d{1,3})\s{1,3}to\s{1,3}(?=\d{1,3}\.\d{1,3}\s{0,3}(?:ppm\s{0,3})?,)/g, '$1–'],
 ];
@@ -169,8 +169,8 @@ export function plainReport(textIn: string): string {
   if (/lit|ref/i.test(text)) {
     text = text.replace(LITERATURE_BEFORE, (w: string, pre: string) => (staysInList(w.slice(pre.length)) ? pre : w))
       // (a reference's number only after a shift with decimals: "δ 170, 128, lit. 171, 129" has shifts)
-      .replace(REFERENCES, (w: string, pre: string, ref: string | undefined, at: number, all: string) => (ref || /[-‒–—−]\s{0,3}\d/.test(w) || /(?:^|[^\d.])\d{1,3}\.\d{1,3}(?![\d.])[^;\n]{0,80}$/.test(all.slice(Math.max(0, at - 90), at)) ? pre + (all[at + w.length] === ':' ? 'lit.' : '') : w))
-      .replace(WHOLE_COMPARED, (w: string, shift: string, details: string, whole: string) => (Math.abs(Number(shift) - Number(whole)) <= 1.5 ? shift + details : w))
+      .replace(REFERENCES, (w: string, pre: string, ref: string | undefined, at: number, all: string) => (ref || /[-‒–—−]\s{0,3}\d/.test(w) || /(?:^|[^\d.])\d{1,3}(?:\.\d{1,3}|,\d{1,2})(?![\d.])[^;\n]{0,80}$/.test(all.slice(Math.max(0, at - 90), at)) ? pre + (all[at + w.length] === ':' ? 'lit.' : '') : w))
+      .replace(WHOLE_COMPARED, (w: string, shift: string, details: string, whole: string) => (Math.abs(Number(shift.replace(',', '.')) - Number(whole)) <= 1.5 ? shift + details : w))
       // (the literature's conditions, "lit. (CDCl3, 400 MHz) 5.32, 2.12", after a shift of the list)
       .replace(/([,;.]\s{0,3}lit(?:erature|\.)?:?)\s{0,3}\([^()]{0,40}MHz[^()]{0,40}\)\s{0,3}:?(?=\s{0,3}\d{1,3}[.,]\d)/gi, (w: string, word: string, at: number, all: string) => (/δ[^δ]*\d/.test(all.slice(Math.max(0, at - 400), at)) ? word : w));
   }
@@ -180,9 +180,12 @@ export function plainReport(textIn: string): string {
   if (!BARE_PEAK.test(text.replace(BARE_RANGE, '$1'))) text = text.replace(BARE_RANGE, '$1$2 ($3)');
   // (carbons' labels with whole-number shifts, two or more, "C1 (170), C2 (128)": one alone may be a shift with its count)
   // (and not in the words after a list whose shifts stand on their own, "170.5 (C1), 21.0; C1 (15), C2 (20) were assigned")
-  if (/13\s?C/.test(text) && (text.match(WHOLE_LABELED) ?? []).length > 1) {
-    const first = text.search(WHOLE_LABELED), list = text.slice(Math.max(0, first - 3000), first);
-    if (!/[,;:=δ]\s{0,3}\d{1,3}\.\d/.test(list.slice(Math.max(0, list.lastIndexOf('δ'))))) text = text.replace(WHOLE_LABELED, '$1$2');
+  const wholes = /13\s?C|¹³C/.test(text) ? [...text.matchAll(WHOLE_LABELED)] : [];
+  if (wholes.length > 1) {
+    // (its own list alone, from its δ or heading: a ¹H list before it has decimals of its own)
+    const first = wholes[0].index + wholes[0][1].length, list = text.slice(Math.max(0, first - 3000), first);
+    const start = Math.max(0, list.lastIndexOf('δ'), list.lastIndexOf('13C'), list.lastIndexOf('13 C'), list.lastIndexOf('¹³C'));
+    if (!/[,;:=δ]\s{0,3}\d{1,3}\.\d{1,3}(?!\d|\s?MHz)/.test(list.slice(start))) text = text.replace(WHOLE_LABELED, '$1$2');
   }
   return text.replace(OTHERS_IN_BRACKET, (w: string, pre: string, label: string) => (NO_ATOM.test(label) || findSolvent(label) ? pre : w))
     .replace(SHIFTS_IN_BRACKET, (w: string, pre: string, shifts: string, at: number, all: string) => (inCarbonList(all, at + pre.length) ? pre + shifts.replace(/;/g, ',') : w));
