@@ -170,7 +170,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/editor/guides.ts#parseGuideLength', 'src/editor/keymap.ts#parseAction', 'src/sheet/units.ts#readWithUnit', 'src/sheet/validation.ts#readDate',
     'src/sheet/validation.ts#readTime', 'src/sheet/refs.ts#parseCellRef', 'src/sheet/refs.ts#parseRange', 'src/sheet/values.ts#readTyped', 'src/sheet/dates.ts#readDateTime',
     'src/chem/biopolymer.ts#parsePeptide', 'src/chem/compound-numbers.ts#parseIdStart', 'src/chem/hrms.ts#parseAdduct', 'src/chem/crystal.ts#parseSymop',
-    'src/chem/cas.ts#readCas', 'src/chem/labels.ts#parseSmiles', 'src/chem/species.ts#readSpecies', 'src/ui/sheet-format-ui.ts#parseRanges',
+    'src/chem/cas.ts#readCas', 'src/chem/labels.ts#parseSmiles', 'src/chem/species.ts#readSpecies', 'src/chem/species.ts#readReagent', 'src/ui/sheet-format-ui.ts#parseRanges',
     'src/ui/sheet-page-ui.ts#readRanges', 'src/ui/para-rows.ts#parseLength', 'src/design/dsplit.ts#parseIon', 'src/design/mo.ts#parseMarkup',
     'src/design/timescale.ts#parseTaskLine', 'src/design/diagrams.ts#parseOutline', 'src/design/plates.ts#parseMarks', 'src/library/online.ts#parsePmids',
     'src/library/library.ts#parseTags', 'src/kb/tables.ts#parseUserTable', 'src/document/math.ts#parseMath', 'src/deck/outline.ts#parseOutline',
