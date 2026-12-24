@@ -20,7 +20,7 @@ import { after, notAfter } from '../regex-behind';
 import { LIST_END, decimalCommas } from '../chem/nmr/decimal-comma';
 import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
-import { labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
+import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
 import { leftOutAt, longNumberNote, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
 import { outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
@@ -583,8 +583,11 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     for (; counted < m.index; counted++) { if (data[counted] === '(') depth++; else if (data[counted] === ')' && depth) depth--; }
     if (depth > 0) continue;
     for (; next < later.length && later[next].index < m.index; next++) { ofCarbon = isCarbon(later[next][1]); started = begunFor.has(plainNucleus(later[next][1])); before = out.length; }
-    // (a C glued to a number is a carbon's label only on one that is no count or mass number, "25.0C", "171C": not "2C" or "13C")
-    if (data[m.index + m[0].length] === 'C' && !/\s$/.test(m[0]) && (!ofCarbon || (!m[1].includes('.') && Number(m[1]) <= 13))) continue;
+    // (a C glued to a number is a carbon's label only on a shift, "25.0C", "171C": not "2C", "13C" or "at 25.0C")
+    const glued = /\s$/.test(m[0]) ? '' : data[mEnd];
+    if (glued === 'C' && (!ofCarbon || !gluedCarbon(data, m.index, m[1]))) continue;
+    // (and "ppm" glued to one is a shift's only in the list, not in the words after it, "referenced to TMS at 0ppm")
+    if (glued === 'p' && !/(?:^|[,;:)]|\d)\s{0,3}$/.test(data.slice(Math.max(0, m.index - 8), m.index))) continue;
     // (nor are the locants of a name in the list, "21.0, 1,2,3-trichlorobenzene", as Check NMR Data reads it)
     const locants = locantsEnd(data, m.index);
     if (locants >= 0) { pos = lastEnd = locants; continue; }

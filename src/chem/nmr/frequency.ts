@@ -915,6 +915,9 @@ export function labeledCarbon(text: string, start: number, end: number): boolean
   const before = text.slice(Math.max(0, start - 81), start);
   return !RANGE_BEFORE.test(before.slice(-8)) && !NAMES_TEMPERATURE.test(before.slice(-60)) && !IN_BRACKET.test(before);
 }
+/** Whether a number with a C glued to it, "25.0C", "171C", is a carbon's shift: one with decimals or over 100, as "2C" and "25C" may be a count, a
+ *  temperature or a mass number; and none after a word that names a temperature. */
+export const gluedCarbon = (text: string, start: number, n: string): boolean => (n.includes('.') || Number(n) > 100) && !NAMES_TEMPERATURE.test(text.slice(Math.max(0, start - 60), start));
 /** A count of carbons written with no bracket, "2C", "2CH", "2xC", "2 × CH2": [1] the count; "2 C", with only a space, is one
  *  only where `spaced` says so (it may be a temperature). */
 const CARBON_COUNT = /^(\d{1,3})(\s{0,2}[x×]\s{0,2}|\s{0,2})C(?:q|H[23]?)?(?![A-Za-z\d=≡(-])/;
