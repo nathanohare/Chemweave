@@ -4493,13 +4493,13 @@ export class SiMode {
     calc.replaceChildren();
     calc.append('Calcd for ', formulaNode(mono.formula));
     if (sp.manual) {
-      const differs = auto && !sameFormula(auto.info.counts, sp.info.counts) ? ` (structure gives ${auto.info.formula})` : '';
+      const differs = auto && !sameFormula(auto.info.counts, sp.info.counts) ? ` (structure gives ${formulaCharacters(auto.info.formula)})` : '';
       calc.append(el('span', 'si-manual-mark', ' ✎'));
       calc.title = `Custom M formula${differs}.`;
     }
     calc.append(` ${adductDisplay(adduct)}: `, el('b', '', mono.mz.toFixed(4)));
     if (r.found !== null && r.ppm !== null) {
-      const peak = r.matched && r.matched !== mono ? ` (compared with the ${r.matched.mz.toFixed(4)} peak, ${r.matched.formula})` : '';
+      const peak = r.matched && r.matched !== mono ? ` (compared with the ${r.matched.mz.toFixed(4)} peak, ${formulaCharacters(r.matched.formula)})` : '';
       // (an error that couldn't be calculated is shown as a problem, never with a check mark)
       const ppm = Number.isFinite(r.ppm) ? `${r.ppm >= 0 ? '+' : ''}${r.ppm.toFixed(1)} ppm` : '';
       const bad = outOfTolerance(r);
@@ -5217,6 +5217,12 @@ export class SiMode {
 
   /** Pictures in drawings finished loading: the Live Preview is laid out again with them. */
   picturesLoaded(): void { this.preview?.picturesLoaded(); }
+
+  /** R/S and E/Z labels are known: the scheme shown is drawn again with them, and the Live Preview when it was laid out without (`seen`). */
+  labelsCame(seen: boolean): void {
+    if (seen) this.preview?.picturesLoaded();
+    void this.schemePage?.drawPreview().catch(() => {});
+  }
 
   /**
    * A table's column border dragged in the Live Preview (every column's new width, points), or
