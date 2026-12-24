@@ -643,7 +643,7 @@ function mainThread(thread: string): string | null { const at = parseAnchor(path
 function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
   const { s, view } = w;
   const onThread = (k: string): string | null => threadOn(k) ?? (k.startsWith(THREADS) ? THREADS + k.slice(THREADS.length).split(/[/@]/)[0] : null);
-  // (each round holds one more back, or ends)
+  // bounded: each round holds back a comment that is in the changes, or ends
   for (;;) {
     const about = new Map<string, string[]>();
     for (const k of w.changes.keys()) { const t = onThread(k); if (t) { const l = about.get(t); if (l) l.push(k); else about.set(t, [k]); } }
