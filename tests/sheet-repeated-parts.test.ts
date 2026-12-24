@@ -115,8 +115,8 @@ describe('a workbook that uses one part in many places', () => {
     expect(same.book.sheets.filter((s) => s.colWidths.size === 16_384)).toHaveLength(7);
     expect(same.warnings).toContain(CUT);
     const own = await readXlsx(book(70, () => wide, {}));
-    expect(own.book.sheets.filter((s) => s.colWidths.size === 16_384)).toHaveLength(64);
-    expect(own.warnings.some((w) => w.includes('the default column width of some sheets'))).toBe(true);
+    expect(own.book.sheets.map((s) => s.colWidths.size)).toEqual(Array(70).fill(16_384));
+    expect(own.warnings).toEqual([]);
   });
   it('one chart that many frames name is read for a limited number of them; charts of their own all are', async () => {
     const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart', n = 8;
