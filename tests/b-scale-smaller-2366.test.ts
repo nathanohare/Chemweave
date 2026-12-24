@@ -27,7 +27,7 @@ describe('scaling a structure near the repeat brackets of another', () => {
     const inner = () => repeatGroups(doc).map((g) => g.inner), was = inner(), brackets = JSON.stringify([...doc.shapes.values()]);
     expect(was[0]).toHaveLength(2);
     ed.sel = { atoms: new Set(other), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
-    ed.scaleSelection(f);
+    ed.scaleSelection(f, { x: 1.5 * L, y: 0 });
     expect(doc.atoms.get(other[1])!.y).toBeCloseTo(2 * L * f);
     expect(inner()).toEqual(was);
     doc.undo();
