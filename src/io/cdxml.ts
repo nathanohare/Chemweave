@@ -33,8 +33,7 @@ import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text'
 import { readPageTag } from '../page-grid';
 import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
-import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
-import { plainSigns } from '../chem/typed-charge';
+import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
@@ -68,6 +67,10 @@ import { wedgeEnd } from '../chem/stereo';
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
 /** Said on opening a chair saved here with a wedge drawn by hand that disagrees with its shape: neither is changed. */
 export const CHAIR_WEDGE_KEPT_NOTE = 'A wedge or hash on a ring drawn as a chair disagrees with the ring\'s shape. Both are kept as drawn: check it, as the configuration is not clear.';
+/** Said of a file with a mass number on one of several like atoms inside a group label (an O of CO2H), which the label can't show. */
+export const INNER_ISOTOPE_NOTE = 'A label has a mass number on one of its inner atoms that can\'t be shown there, so formulas and exports leave it out. To keep it, use Expand Label and set the isotope on that atom.';
+/** What is said of a label whose mass number is on an atom of an abbreviation in it, ¹⁸O in OAc. */
+export const HIDDEN_ISOTOPE_NOTE = 'A label has a mass number on an atom of an abbreviation, where it can\'t be shown. Formulas and exports have it. To see it, use Expand Label.';
 /** Said of a file whose fused or bridged rings are drawn in perspective with nothing to tell their stereochemistry (unreadShapedRing). */
 export const UNREAD_SHAPE_NOTE = 'Fused or bridged rings are drawn in perspective with nothing in the file to tell front from back, so their stereochemistry can\'t be read. Add wedges, or draw them again from a template, if you need it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, drawnPrint, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
@@ -76,6 +79,7 @@ import { addCount, CDX_OBJECT, cdxObjectName, skippedText } from './chemdraw-nam
 import { cutTo } from '../text/space-runs';
 import { plainMeasure } from '../chem/reaction';
 import { factNotes, type ReadFacts } from './chemdraw-notes';
+import { labelIsotopeAtom } from '../chem/label-own-marks';
 
 export interface ReadStats {
   atoms: number;
@@ -620,6 +624,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const mass = inner && !n.hasAttribute('Element') ? n.getAttribute('Isotope') : null;
       const marked = mass ? kids(inner!).filter((k) => k.nodeName === 'n' && k.getAttribute('Isotope') === mass) : [];
       const z = marked.length === 1 ? num(marked[0], 'Element', 6) : num(n, 'Element', 6);
+      // (its element where the inner atoms with that mass number are of one, other than hydrogen, which is a D of the label's: the O of CH2OH, not the C the label joins by)
+      const markedZ = new Set(marked.map((k) => num(k, 'Element', 6)));
+      const isotopeZ = markedZ.size === 1 && !markedZ.has(1) ? [...markedZ][0] : undefined;
+      // (none of them the atom the label is joined through, as the file has it: the second C of CH2CH3)
+      const points = new Set(marked.length ? kids(inner!).filter((k) => k.getAttribute('NodeType') === 'ExternalConnectionPoint').map((k) => k.getAttribute('id')) : []);
+      const joined = new Set(points.size ? kids(inner!).filter((k) => k.nodeName === 'b').flatMap((b) => { const p = b.getAttribute('B'), q = b.getAttribute('E'); return [...(points.has(p) ? [q] : []), ...(points.has(q) ? [p] : [])]; }) : []);
+      const isotopeInside = joined.size > 0 && !marked.some((k) => joined.has(k.getAttribute('id')));
       // a label's charge may be kept only on an atom of its inner fragment (BF4− as ChemDraw saves it)
       const charge = n.hasAttribute('Charge') || !inner ? num(n, 'Charge', 0)
         : kids(inner).reduce((q, k) => q + (k.nodeName === 'n' ? num(k, 'Charge', 0) : 0), 0);
@@ -749,7 +760,18 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         // (O₂⁻, NH₄⁺ or H₃O⁺ with its count lowered as a character of its own: O2, NH4 or H3O with its charge beside it, which is drawn the same and read as the ion)
         txt = bare !== txt && /^(?:[A-Z][a-z]?H?[₀-₉]{1,2}|H[₀-₉]{1,2}[A-Z][a-z]?)$/.test(bare) ? bare.normalize('NFKC') : bare;
         // a group's node gives no element: its mass number is that of the atom the label joins by
-        if (atom.isotope && !n.hasAttribute('Element') && type && type !== 'Element') atom.z = fileLabelZ({ label: txt, group: atom.group, isotope: atom.isotope });
+        if (atom.isotope && !n.hasAttribute('Element') && type && type !== 'Element') {
+          atom.z = isotopeZ ?? fileLabelZ({ label: txt, group: atom.group, isotope: atom.isotope });
+          // (on one of a label's like atoms, an O of CO2H: which one can't be shown, so it is said)
+          const g = isotopeZ !== undefined && !atom.group ? labelGraph(txt) : null;
+          const at = g ? labelIsotopeAtom(txt, atom.z, g.atoms.map((x) => x.z), atom.isotope) : -1;
+          // (nor on the label's first atom, where it is another of that element's)
+          const elsewhere = at === 0 && isotopeInside;
+          if (g && !g.atoms.some((x) => x.iso) && (at < 0 || elsewhere) && !(stats.otherNotes ?? []).includes(INNER_ISOTOPE_NOTE)) other(INNER_ISOTOPE_NOTE);
+          // (in an abbreviation, the S of OTs, there is no symbol to write it before: it stays in formulas and files, and is said)
+          else if (at > 0 && !labelSpec(atom.z, txt, 0, atom.isotope, 1, 1)?.isotope && !(stats.otherNotes ?? []).includes(HIDDEN_ISOTOPE_NOTE)) other(HIDDEN_ISOTOPE_NOTE);
+          if (elsewhere) atom.isotope = 0;
+        }
         // the label's inner fragment as ChemDraw has it (written back while the label is unchanged)
         const innerEl = kids(n).find((k) => k.nodeName === 'fragment');
         if (innerEl && type && typeof XMLSerializer !== 'undefined') {
@@ -3281,20 +3303,25 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
  * "Fe+2", "Ca++", "+H3N", or typed raised, "SO4²⁻"): the characters from `from` up to `to`. The whole text when it shows no such charge.
  */
 export function chargelessSpan(text: string, charge: number | undefined): { from: number; to: number } {
-  const span = chargeSpan(text, charge);
-  // (nor the space it was set apart by, Fe(CN)6 3−, nor the 1 of [Fe(CN)6]1−)
+  const span = writtenCharge(text, charge);
+  // (the space or the ^ before a charge at the end goes with it, Fe(CN)6 4-, Fe(CN)6^4-, and the 1 of [Fe(CN)6]1−)
   if (span.to < text.length) {
     if (Math.abs(charge!) === 1 && /(?:\]|\s)1$/.test(text.slice(0, span.to))) span.to--;
-    while (span.to > span.from && /\s/.test(text[span.to - 1])) span.to--;
+    while (span.to > span.from + 1 && /[\s^]/.test(text[span.to - 1])) span.to--;
   }
   return span;
 }
 
-function chargeSpan(text: string, charge: number | undefined): { from: number; to: number } {
-  // (raised signs written several times, Fe⁺⁺, or before their number, Fe⁺²)
-  if (/[⁺⁻](?:[⁺⁻]|[²³⁴⁵⁶⁷⁸])$/.test(text)) text = plainSigns(text).replace(/[⁺⁻][²³⁴⁵⁶⁷⁸]$/, (s) => (s[0] === '⁺' ? '+' : '−') + s[1].normalize('NFKC'));
+/** chargelessSpan without the space or ^ before the charge taken out. */
+function writtenCharge(text: string, charge: number | undefined): { from: number; to: number } {
   const all = { from: 0, to: text.length };
   if (!charge || !Number.isInteger(charge)) return all;
+  // (its sign first or doubled with any of it raised, SO4⁻², [PtCl4]⁻2, SO4⁻⁻)
+  const signed = /[⁺⁻](?:\d{1,2}|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})$|[-−–+][⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}$|⁺{2,9}$|⁻{2,9}$/.exec(text)?.[0];
+  if (signed) {
+    const number = signed.slice(1).normalize('NFKC'), size = /\d/.test(number) ? Number(number) : signed.length;
+    return /[+⁺]/.test(signed[0]) === charge > 0 && size === Math.abs(charge) ? { from: 0, to: text.length - signed.length } : all;
+  }
   // (its digits, its sign or both raised, SO4²⁻, SO42⁻ or SO4²-: the digit on the line only where the charge is that one)
   const end = /(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[-−–+⁺⁻]|[⁺⁻])$/.exec(text)?.[0];
   if (end) {

@@ -128,7 +128,7 @@ import { moveStructure } from './chem/move-structure';
 import { BRACKETS_UNSETTLED, relaidWithBrackets, timesUnsettled, type Relaid } from './chem/bracket-refit';
 import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
-import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, copiedDrawing, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, copiedDrawing, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readMenuClipboard, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, nativeText, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused, NO_TEXT_IN_DRAWING } from './io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxmlToCdx } from './io/cdx';
@@ -434,7 +434,7 @@ import { structurePlace } from './sheet/layout';
 import type { SheetFileDeps } from './io/sheet-files';
 import { fromEmbedSource, setInstalledChemdrawProg, type Embedded } from './io/ole-object';
 import { objectPicture, type ObjectPicture } from './render/object-picture';
-import { ACS_1996, ANSWERS_STEP, BOND_END_CHOICES, bondEndPrefs, cleanAnswers, DocStyle, docMapLook, GROUP_ANSWERS, keepAnswers, MAP_LOOKS, mapLookPrefs, type GroupAnswer, type MapBoxStyle, type PasteAnswers, type MapLook } from './style';
+import { newArrowSizes, ACS_1996, ANSWERS_STEP, BOND_END_CHOICES, bondEndPrefs, cleanAnswers, DocStyle, docMapLook, GROUP_ANSWERS, keepAnswers, MAP_LOOKS, mapLookPrefs, type GroupAnswer, type MapBoxStyle, type PasteAnswers, type MapLook } from './style';
 import { depthShadePrefs, type DepthShade } from './render/depth-shade';
 import { depthShadeFields } from './ui/depth-shade-fields';
 import { emptyTable, tableFromCells } from './table';
@@ -5282,7 +5282,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   ];
   finishTyping();
   renderer.useStyle(doc);
-  const bl = doc.style.bondLength, gap = bl * 1.2, lw = doc.style.lineWidth;
+  const bl = doc.style.bondLength, gap = bl * 1.2;
   const made: number[] = [], arrows: number[] = [], caps: number[] = [], brackets: number[] = [];
   // (with the atoms' labels, so HO at the end of one structure doesn't run into the next)
   const boxOf = (ids: number[]) => atomsBox(doc, ids, editor.measure());
@@ -5367,7 +5367,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
         ax += b.x2 - b.x1 + gap * 0.5;
       }
       const head = Math.max(tail + bl * 3, ax + gap * 0.5 - gap * 0.5 + gap * 0.5);
-      arrows.push(doc.addArrow({ tail: { x: tail, y: 0 }, head: { x: head, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5 }).id);
+      arrows.push(doc.addArrow({ tail: { x: tail, y: 0 }, head: { x: head, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, ...newArrowSizes(doc.style) }).id);
       x = head + gap;
       mols!.products.forEach((mb, i) => {
         if (i) { x += gap * 0.5; x += plus(x) + gap * 0.5; }
@@ -12368,11 +12368,6 @@ function cdxmlOnClipboard(text: string): Doc | null {
   try { return markIfLastCopy(text, cdxmlDrawing(text)); } catch { return null; }
 }
 
-/** Has the person already let this page read the clipboard? (Firefox and Safari ask each time, and know no such permission.) */
-async function clipboardAllowed(): Promise<boolean> {
-  try { return (await navigator.permissions.query({ name: 'clipboard-read' as PermissionName })).state === 'granted'; } catch { return false; }
-}
-
 /** What's on the clipboard for a paste into a sheet. Drawings (from here or ChemDraw) stay structures. */
 async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<ClipboardCells> {
   const dec = (b: Uint8Array) => trimEndChars(new TextDecoder().decode(b), '\0');
@@ -12400,19 +12395,13 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
     }
     return { picture: !!(await nativeFirst(['PNG', 'CF_ENHMETAFILE', 'CF_DIB'])), foreign: true };
   }
-  const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
+  const menu = e ? null : await readMenuClipboard();
+  const text = e ? e.clipboardData?.getData('text/plain') ?? '' : menu!.text;
   // the mark a copy made here puts in its HTML table (a cut pending asks: the text alone can't tell it from the same text copied elsewhere)
   let mark: Pick<ClipboardCells, 'copyId' | 'foreign'> = {};
   let html: string | null = null;
-  // (the Paste menu asks for the HTML only where the browser gives it without a question of its own, or a cut is pending)
-  if (text && (markNeeded || (mayBeRaised(text) && (e || await clipboardAllowed())))) {
-    try {
-      if (e) html = e.clipboardData?.getData('text/html') ?? '';
-      else {
-        const item = (await navigator.clipboard.read?.())?.find((it) => it.types.includes('text/html'));
-        html = item ? await (await item.getType('text/html')).text() : '';
-      }
-    } catch { html = null; }
+  if (text && (markNeeded || mayBeRaised(text))) {
+    html = menu ? await menu.html() : e?.clipboardData?.getData('text/html') ?? '';
     // (HTML the browser would not show can't vouch for the copy: the cut is not taken back)
     if (markNeeded) mark = copyMarkIn(html);
   }

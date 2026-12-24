@@ -303,6 +303,8 @@ export class Recovery {
    * tab. `file` names the copy's kind by its extension.
    */
   adopt(t: Omit<Copyable, 'copy' | 'dirty'>, file: string, data: Uint8Array): Promise<void> {
+    // (marked now, not once it is written: with copies switched off, the ones of no reopened tab go meanwhile)
+    this.reopened.add(t.id);
     return this.serial(async () => {
       const ext = /\.([A-Za-z0-9]+)$/.exec(file)?.[1] ?? 'bin';
       const name = `tab-${t.id}.${ext.toLowerCase()}`;
@@ -406,13 +408,13 @@ export class Recovery {
 
   /**
    * While recovery copies are switched off: delete the copies there are, but for those of the tabs
-   * in `keep` (reopened from a copy and not saved yet: it is all there is of their changes). The
+   * to `keep`, asked once its turn comes: a copy may be on its way to another window (reopened from a copy and not saved yet: it is all there is of their changes). The
    * list stays while it names lock files, which a start after a crash takes away.
    */
-  dropCopies(keep: ReadonlySet<number> = new Set()): Promise<void> {
+  dropCopies(keep: (id: number) => boolean = () => false): Promise<void> {
     return this.serial(async () => {
-      const gone = [...this.tabs].filter(([id]) => !keep.has(id));
-      for (const id of [...this.making.keys()]) if (!keep.has(id)) this.making.delete(id);
+      const gone = [...this.tabs].filter(([id]) => !keep(id));
+      for (const id of [...this.making.keys()]) if (!keep(id)) this.making.delete(id);
       if (this.tabs.size === gone.length && !this.locks.length) {
         this.tabs.clear();
         this.tokens.clear();

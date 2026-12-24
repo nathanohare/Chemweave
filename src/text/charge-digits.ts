@@ -67,6 +67,33 @@ const HYDRIDE_LAST = /\)\d*H\]/;
 /** The metals of an odd number of electrons whose neutral carbonyls are dimers by a metal–metal bond, Mn2(CO)10 and Co2(CO)8, where Fe(CO)4 and Cr(CO)5 with 2− are ions (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 24 to 26). */
 const CARBONYL_DIMER = /^\[(?:(?:Mn|Tc|Re)\(CO\)5|(?:Co|Rh|Ir)\(CO\)4)\]2?$/;
 
+/** `f` with each ligand in round brackets of its own, however deep (P(O)Ph3), S(O)Me2 in another pair), as one ·; an alkyl or aryl alone in them, (Me), stays. */
+function ligandsAsDots(f: string): string {
+  let out = '', depth = 0, from = 0;
+  for (let i = 0; i < f.length; i++) {
+    if (f[i] === '(' && depth++ === 0) from = i;
+    else if (f[i] === ')' && depth > 0) {
+      if (--depth === 0) { const ligand = f.slice(from, i + 1); out += /^\((?:Me|Et|Ph|CH3)\)$/.test(ligand) ? ligand : '·'; }
+    } else if (depth === 0) out += f[i];
+  }
+  return depth ? out + f.slice(from) : out;
+}
+
+/** How many alkyls and aryls are on the metal of a complex's formula, one after another too: 2 in [PtMe2Cl2], [PtMePhCl2] and [Pt(Me)(Ph)Cl2]. */
+function metalAlkyls(formula: string): number {
+  const f = ligandsAsDots(formula).replace(/C\d{1,2}(?:H\d{0,2})?Me\d?/g, '·');
+  const before = /^\[?[A-Z][a-z]?(?=\(?(?:Me|Et|Ph|CH3))|[\d)·]|Cl|Br/g, alkyl = /\(?(?:Me|Et|Ph|CH3)(?![a-z])\)?(\d?)/y;
+  let count = 0;
+  while (before.exec(f)) {
+    let run = 0;
+    alkyl.lastIndex = before.lastIndex;
+    for (let m = alkyl.exec(f); m; m = alkyl.exec(f)) { before.lastIndex = alkyl.lastIndex; run += Number(m[1] || 1); }
+    // (not the Me2 of an Me2NH, an Me2S, an Me2PhP or an Me2AsMe)
+    if (!/^(?:[NOPS\d]|As)/.test(f.slice(before.lastIndex, before.lastIndex + 2))) count += run;
+  }
+  return count;
+}
+
 /** A carboxylate or sulfonate written in another way than those of BRIDGING: [1] how many. */
 const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA)(?![a-z])\)?(\d*)/g;
 /**
@@ -89,7 +116,7 @@ export function dimerUnit(formula: string): boolean {
   const halides = groups.filter((g) => !/^O(?:Me|Et|iPr|tBu)/.test(g.name)).reduce((t, g) => t + g.n, 0) + [...f.matchAll(/F(?![a-z])\)?(\d*)/g)].reduce((t, m) => t + Number(m[1] || 1), 0);
   const charges = halides + ions;
   // (an alkyl or aryl on the metal has a charge as a halide has, [PtMe2Cl2]2-; not the methyls of a PMe2Ph, a C6Me6 or an Me2NH, nor the three of the tetramer [PtMe3I]4)
-  const alkyls = [...f.replace(/\((?!(?:Me|Et|Ph|CH3)\))[^()]*\)|C\d{1,2}(?:H\d{0,2})?Me\d?/g, '·').matchAll(/(?:^\[?[A-Z][a-z]?|[\d)·]|Cl|Br)\(?(?:Me|Et|Ph|CH3)(?![a-z])\)?(\d?)(?![NOPS\d])/g)].reduce((t, m) => t + Number(m[1] || 1), 0);
+  const alkyls = metalAlkyls(f);
   if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(f)) return !!metals.length && ions < 2 && !(charges > 2 && (groupNumber(SYMBOLS.indexOf(metals[0][1])) ?? 0) > 7) && !(charges > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));
   if (/B\d+H\d/.test(f)) return false;
   if (charges > 2 && metals.length && /^\[?[A-Z][a-z]?(?:\(?(?:F|Cl|Br|I)\)?\d*)+\]?$/.test(f.replace(/\]\d*$/, ']'))) return false;

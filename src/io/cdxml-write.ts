@@ -32,7 +32,7 @@ import { asHybrid, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../che
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { severalAtoms } from '../chem/typed-charge';
-import { captionSpecies, ionOfOne, loneIon, readSpecies } from '../chem/species';
+import { captionSpecies, ionOfOne, loneIonAsFiled, readSpecies } from '../chem/species';
 import { mayHaveShapedRing } from '../chem/ring-views';
 import { onContactsOnly, atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel, wedgeEnd } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
@@ -1629,7 +1629,7 @@ class CdxmlWriter {
     const bridge = labelBridge(this.doc, a);
     if (bridge) { joins.clear(); joins.set(bridge.second, { k: bridge.at, dative: false }); if (bridge.gives !== undefined) joins.set(bridge.gives, { k: 0, dative: true }); }
     // (a charged N2 or O2 ligand with its charge, as the molfile writer has it)
-    const ion = !a.group && onContactsOnly(this.doc, a.id) ? loneIon(label, a.charge) : null;
+    const ion = !a.group && onContactsOnly(this.doc, a.id) ? loneIonAsFiled(label, a.charge) : null;
     if (ion) {
       n.removeAttribute('Element');
       n.setAttribute('NodeType', 'Fragment');
@@ -1696,7 +1696,7 @@ class CdxmlWriter {
     if (!chain?.charge || chain.expected !== undefined || chain.graph.atoms.length < 2) return false;
     n.removeAttribute('Element');
     n.setAttribute('NodeType', 'Fragment');
-    n.insertBefore(this.innerFragment(a, chain.graph, donations), n.firstChild);
+    n.insertBefore(this.innerFragment(a, chain.drawn ?? chain.graph, donations), n.firstChild);
     return true;
   }
 
@@ -3708,7 +3708,9 @@ class CdxmlWriter {
     const idsOf = (st: Element) => (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean);
     const steps = descendants(this.root).filter((e) => e.nodeName === 'step');
     const named = steps.flatMap((st) => [...new Set(idsOf(st))]);
-    if (new Set(named).size === named.length) return;
+    // (an arrow that left its step can be named by another it overlapped with, which it leaves too)
+    const none = [...want.values()].includes(null);
+    if (!none && new Set(named).size === named.length) return;
     const at = new Map<string, Element>();
     for (const e of arrowEls().keys()) for (const x of [e, ...this.legacyOf(e)]) { const id = x.getAttribute('id'); if (id) at.set(id, e); }
     for (let left = named.length; left > 0; left--) { // bounded: each pass but the last takes a name off a step
