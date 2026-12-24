@@ -2261,6 +2261,8 @@ class LabelBuilder {
    * read (HOCH2 read from its C, MeO from its O), so a character of the text finds its atom (labelAtomAt).
    */
   pos = new Map<number, number>();
+  /** The diol a label starts with, its first O and where its atoms end. */
+  private firstDiol: { name: string; head: number; end: number } | null = null;
   /** Atoms whose hydrogens the text counts for them all together, the C6 of C6H4 or the C2 of C2H5. */
   private counted: number[] = [];
   /** Where the hydrogens written before any atom (H2N, HO) start in the text: they go on the next atom. */
@@ -2665,15 +2667,18 @@ class LabelBuilder {
    * Bcat, B(pin), (pin)B: a diol's abbreviation on a boron with a bond still free is joined by both its
    * O, the ring Bpin has, not by one with an OH left over (#1503). So is one on a metal, and oxalate:
    * Fe(ox)3 3−, Ti(cat)3 2−; and a salen or a porphyrin (DIANIONS). `head`: its first O or N.
+   * `first`: the diol began the label, so a boron that is a later group's own, as in pinBpin−, may take its second O too.
    */
-  private closeDiol(b: number, name: string, head: number, charge = ''): void {
+  private closeDiol(b: number, name: string, head: number, charge = '', end = this.g.atoms.length, first = false): void {
+    // (a label that starts with it, pinBH or (pin)BCl: closed on the boron after it once all is read)
+    if (b < 0 && DIOLS.has(name)) this.firstDiol = { name, head, end };
     const metal = b >= 0 && !this.g.atoms[b].dummy && isMetal(this.g.atoms[b].z);
     const z = this.g.atoms[head].z;
-    if (b < 0 || !(metal ? twoAcidH(name) : DIOLS.has(name) && this.g.atoms[b].z === 5) || this.heads.has(b) || (z !== 8 && !(metal && z === 7))) return;
+    if (b < 0 || !(metal ? twoAcidH(name) : DIOLS.has(name) && this.g.atoms[b].z === 5) || (this.heads.has(b) && !first) || (z !== 8 && !(metal && z === 7))) return;
     // (four bonds on a borate's B, B(cat)2−, its charge written after)
     if (!metal && this.used(b) + 1 > (charge && signedCharge(charge) < 0 ? 4 : 3)) return;
     const ends: number[] = [];
-    for (let i = head + 1; i < this.g.atoms.length; i++) {
+    for (let i = head + 1; i < end; i++) {
       const a = this.g.atoms[i], own = this.g.bonds.filter((x) => x.a === i || x.b === i);
       if (a.z === z && !a.charge && !a.iso && own.length === (z === 8 ? 1 : 2) && own.every((x) => x.order === 1)) ends.push(i);
     }
@@ -2804,6 +2809,17 @@ class LabelBuilder {
 
   finish(): MiniGraph | null {
     this.attachAryl(this.ext);
+    const d = this.firstDiol;
+    if (d) {
+      this.firstDiol = null;
+      const on = this.g.bonds.filter((x) => (x.a === d.head) !== (x.b === d.head)).map((x) => (x.a === d.head ? x.b : x.a)).find((i) => i >= d.end && this.g.atoms[i].z === 5);
+      if (on !== undefined) {
+        // (the − typed last is the borate's, though it stands after a halogen or an OH: pinBF2−, pinB(Me)OH−)
+        const boron = this.g.atoms[on], last = this.g.bonds.filter((x) => (x.a === on || x.b === on) && x.order === 1).map((x) => this.g.atoms[x.a === on ? x.b : x.a]).find((a) => a.charge === -1 && (HALIDES.has(a.z) || (a.z === 8 && !!a.hCount)));
+        if (last && !boron.charge && this.used(on) === 3) { last.charge = 0; boron.charge = -1; }
+        this.closeDiol(on, d.name, d.head, boron.charge < 0 ? '−' : '', d.end, true);
+      }
+    }
     if (!this.g.atoms.length && this.pendingH) {
       // "H" on its own is a hydrogen atom, "H2" a hydrogen molecule, "H+" a proton, "H−" hydride
       const n = this.pendingH, q = this.pendingCharge;
