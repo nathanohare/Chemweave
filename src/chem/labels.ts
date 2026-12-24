@@ -2279,8 +2279,8 @@ const METALATES: Record<string, readonly number[] | undefined> = Object.assign(O
 });
 /** The charges of the metal ions those salts are made with (the same, the chapter of each group). */
 const SALT_CATIONS: Record<string, readonly number[] | undefined> = Object.assign(Object.create(null) as Record<string, number[]>, {
-  Li: [1], Na: [1], K: [1], Rb: [1], Cs: [1], Ag: [1], Tl: [1], Mg: [2], Ca: [2], Sr: [2], Ba: [2], Zn: [2], Cd: [2], Pb: [2], Hg: [2],
-  Mn: [2], Fe: [2, 3], Co: [2], Ni: [2], Cu: [2], Bi: [3], Sc: [3], Y: [3], La: [3], Ce: [3], Nd: [3], Eu: [3], Gd: [3],
+  Li: [1], Na: [1], K: [1], Rb: [1], Cs: [1], Ag: [1], Tl: [1], Be: [2], Mg: [2], Ca: [2], Sr: [2], Ba: [2], Ra: [2], Zn: [2], Cd: [2], Sn: [2], Pb: [2], Hg: [2], Al: [3], In: [3], Cr: [3],
+  Mn: [2], Fe: [2, 3], Co: [2], Ni: [2], Cu: [2], Bi: [3], Sc: [3], Y: [3], La: [3], Ce: [3], Nd: [3], Sm: [3], Eu: [3], Gd: [3], Tb: [3], Dy: [3], Ho: [3], Er: [3], Tm: [3], Yb: [3], Lu: [3],
 });
 
 /** Builds the atoms of a label, reading it the way a chemist writes a condensed formula. */

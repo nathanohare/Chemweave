@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { Doc, type Arrow } from '../src/model';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
+import { Editor } from '../src/editor/editor';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
 import { mapAtoms } from '../src/morph/atom-map';
@@ -56,6 +57,12 @@ describe('a mass number on an inner atom of a ChemDraw group label', () => {
     expect(writeCdxml(doc)).toContain('Isotope="13"');
     expect(read(readCdxml(xml.replace('B="30" E="7"', 'B="30" E="20"')).doc).smiles).toBe(canon('C[13CH2]C'));
   });
+  it('stays when the label is given the same text again, as when a letter is made bold', () => {
+    const d = readCdxml(file('CH2OH', 8, 18)).doc, id = [...d.atoms.values()].find((a) => a.label)!.id;
+    d.edit('Label', () => (Editor.prototype.applyLabel as (this: object, id: number, text: string) => void).call(Object.assign(Object.create(Editor.prototype) as object, { doc: d }), id, 'CH2OH'));
+    // no source needed: ethanol with the file's own mass number
+    expect(read(d).smiles).toBe(canon('CC[18OH]'));
+  });
   it('leaves the joining atom its lone pairs', () => {
     // no source needed: a sulfide's sulfur has two lone pairs and an amine's nitrogen one, by their valence electrons
     for (const [label, z, mass, n] of [['SCH2CH2OH', 8, 18, 2], ['OCH2CH2NH2', 7, 15, 2], ['NHCH2CH2OH', 8, 18, 1]] as const) {
@@ -74,30 +81,31 @@ describe('a mass number on an inner atom of a ChemDraw group label', () => {
   });
 });
 
-describe('Map Atoms on an ester made or taken apart', () => {
-  /** Structures in a row with an arrow at '>'; the bonds broken and made, each as its two elements with a C=O's carbon as "acyl". */
-  const map = (items: string[]) => withMeasure((t, s) => arialWidth(t, s), () => {
-    const doc = new Doc(), bl = doc.style.bondLength, lw = doc.style.lineWidth;
-    doc.edit('Draw', () => {
-      let x = 0, prev = '>';
-      for (const s of items) {
-        if (s === '>') { doc.addArrow({ tail: { x, y: 0 }, head: { x: x + bl * 4, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5, lineWidth: lw } as never); x += bl * 5.5; prev = s; continue; }
-        if (prev !== '>') doc.addCaption({ x: x - bl * 1.1, y: 4, runs: [{ text: '+' }], justify: 'left' });
-        const m = RDKit.get_mol(s);
-        m.set_new_coords();
-        const got = addMolfile(doc, m.get_molblock(), 0, 0);
-        m.delete();
-        const xs = got.map((id) => doc.atoms.get(id)!.x), ys = got.map((id) => doc.atoms.get(id)!.y);
-        doc.moveAtoms(got, x - Math.min(...xs), -(Math.min(...ys) + Math.max(...ys)) / 2);
-        x += Math.max(...xs) - Math.min(...xs) + bl * 2;
-        prev = s;
-      }
-    });
-    const name = (id: number) => { const z = doc.atoms.get(id)!.z; return z !== 6 ? (z === 8 ? 'O' : String(z)) : (doc.adj.get(id) ?? []).some((b) => { const q = doc.bonds.get(b)!; return q.order === 2 && doc.atoms.get(q.a1 === id ? q.a2 : q.a1)!.z === 8; }) ? 'acyl' : 'C'; };
-    const said = (ids: number[]) => ids.map((b) => { const q = doc.bonds.get(b)!; return [name(q.a1), name(q.a2)].sort().join('–'); });
-    const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
-    return { broken: said(m.broken), made: said(m.made) };
+/** Structures in a row with an arrow at '>'; the bonds broken and made, each as its two elements with a C=O's carbon as "acyl". */
+const map = (items: string[]) => withMeasure((t, s) => arialWidth(t, s), () => {
+  const doc = new Doc(), bl = doc.style.bondLength, lw = doc.style.lineWidth;
+  doc.edit('Draw', () => {
+    let x = 0, prev = '>';
+    for (const s of items) {
+      if (s === '>') { doc.addArrow({ tail: { x, y: 0 }, head: { x: x + bl * 4, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5, lineWidth: lw } as never); x += bl * 5.5; prev = s; continue; }
+      if (prev !== '>') doc.addCaption({ x: x - bl * 1.1, y: 4, runs: [{ text: '+' }], justify: 'left' });
+      const m = RDKit.get_mol(s);
+      m.set_new_coords();
+      const got = addMolfile(doc, m.get_molblock(), 0, 0);
+      m.delete();
+      const xs = got.map((id) => doc.atoms.get(id)!.x), ys = got.map((id) => doc.atoms.get(id)!.y);
+      doc.moveAtoms(got, x - Math.min(...xs), -(Math.min(...ys) + Math.max(...ys)) / 2);
+      x += Math.max(...xs) - Math.min(...xs) + bl * 2;
+      prev = s;
+    }
   });
+  const name = (id: number) => { const z = doc.atoms.get(id)!.z; return z !== 6 ? (z === 8 ? 'O' : String(z)) : (doc.adj.get(id) ?? []).some((b) => { const q = doc.bonds.get(b)!; return q.order === 2 && doc.atoms.get(q.a1 === id ? q.a2 : q.a1)!.z === 8; }) ? 'acyl' : 'C'; };
+  const said = (ids: number[]) => ids.map((b) => { const q = doc.bonds.get(b)!; return [name(q.a1), name(q.a2)].sort().join('–'); });
+  const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+  return { broken: said(m.broken), made: said(m.made) };
+});
+
+describe('Map Atoms on an ester made or taken apart', () => {
   it('breaks the acyl C–O bond, whichever reactant is drawn first', () => {
     // (acyl-oxygen cleavage: Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391)
     const acyl = { broken: ['O–acyl'], made: ['O–acyl'] };
@@ -113,6 +121,22 @@ describe('Map Atoms on an ester made or taken apart', () => {
   it('keeps the diol whole in an acetal', () => {
     // (the C=O oxygen leaves as water: the same, ch. 11)
     expect(map(['CC(C)=O', 'OCCO', '>', 'CC1(C)OCCO1', 'O'])).toEqual({ broken: ['O–acyl'], made: ['C–O', 'C–O'] });
+  });
+});
+
+describe('Map Atoms where the pairing by how an ester is made does not fit', () => {
+  it('leaves an acyl group that does not react as it is', () => {
+    // no source needed: one ester is cleaved, so one acyl–oxygen bond breaks and one is made, and nothing else changes
+    for (const items of [
+      ['CC(=O)Nc1ccc(OC(C)=O)cc1', 'CO', '>', 'CC(=O)Nc1ccc(O)cc1', 'COC(C)=O'],
+      ['CC(=O)OCc1ccc(OC(C)=O)cc1', 'O', '>', 'CC(=O)OCc1ccc(O)cc1', 'CC(=O)O'],
+      ['CC(=O)OCC(COC(C)=O)OC(C)=O', 'O', '>', 'CC(=O)OCC(O)COC(C)=O', 'CC(=O)O'],
+      ['CC(=O)OCC(C)OC(C)=O', 'O', '>', 'OCC(C)OC(C)=O', 'CC(=O)O'],
+    ]) { const m = map(items); expect([...m.broken, ...m.made].filter((x) => /7|C–C/.test(x)), items[0]).toEqual([]); expect([m.broken.length, m.made.length], items[0]).toEqual([1, 1]); }
+  });
+  it('breaks the C–O bond of an alkyl tosylate, not its S–O bond', () => {
+    // (substitution at the carbon, the tosylate leaving: Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., 2012, ch. 15)
+    expect(map(['CCCCOS(=O)(=O)c1ccc(C)cc1', 'O', '>', 'CCCCO', 'Cc1ccc(S(=O)(=O)O)cc1'])).toEqual({ broken: ['C–O'], made: ['C–O'] });
   });
 });
 
@@ -204,7 +228,7 @@ describe('benzene joined onto a five-membered ring', () => {
 describe('a salt of a metal\'s oxo ion typed as its formula', () => {
   it('has no hydrogens the formula doesn\'t write', () => {
     // no source needed: each formula is the label itself, in Hill order
-    const want: Record<string, string> = { MgCrO4: 'CrMgO4', BaFeO4: 'BaFeO4', ZnCrO4: 'CrO4Zn', Ag2CrO4: 'Ag2CrO4', PbCrO4: 'CrO4Pb', CaWO4: 'CaO4W', PbMoO4: 'MoO4Pb', BaMnO4: 'BaMnO4', BiVO4: 'BiO4V', AgReO4: 'AgO4Re', KReO4: 'KO4Re', NaTcO4: 'NaO4Tc', BaCr2O7: 'BaCr2O7' };
+    const want: Record<string, string> = { MgCrO4: 'CrMgO4', BaFeO4: 'BaFeO4', ZnCrO4: 'CrO4Zn', Ag2CrO4: 'Ag2CrO4', PbCrO4: 'CrO4Pb', CaWO4: 'CaO4W', PbMoO4: 'MoO4Pb', BaMnO4: 'BaMnO4', BiVO4: 'BiO4V', DyVO4: 'DyO4V', SnWO4: 'O4SnW', AgReO4: 'AgO4Re', KReO4: 'KO4Re', NaTcO4: 'NaO4Tc', BaCr2O7: 'BaCr2O7' };
     for (const [label, formula] of Object.entries(want)) {
       const d = new Doc();
       d.edit('Draw', () => { d.addAtom(0, 0, 6, { label }); });

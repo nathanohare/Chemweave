@@ -82,7 +82,7 @@ export const askStereo: StereoRunner = async (jobs) => {
     const got = await run(jobs);
     if (into.size > KNOWN_MAX) into.clear();
     // (one the engine ran out of time on is no answer: asked again, as LiveStereo does)
-    jobs.forEach((j, i) => { 
+    jobs.forEach((j, i) => {
       if (!got[i]) return;
       const k = stereoKey(j);
       if (!got[i].retryable) into.set(k, got[i]);

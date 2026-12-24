@@ -131,8 +131,9 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     out.steps++;
     // (an ester or amide made from an acid and an alcohol or amine, or an acetal, is paired by how it is made, as Animate Reaction
     // pairs it: the bonds kept are as many whichever C–O bond breaks)
+    const own = cfg.exact && cfg.pairs ? sameElement(doc, hint) : chemMap(doc, A, B, hint, new Map(cfg.pairs ?? []));
     const known = cfg.pairs?.length ? null : acylTransfer(A, B, new Map()) ?? acetal(A, B, new Map());
-    const nmap = cfg.exact && cfg.pairs ? sameElement(doc, hint) : chemMap(doc, A, B, hint, new Map(cfg.pairs ?? known ?? []));
+    const nmap = known ? byHowMade(doc, A, B, own, chemMap(doc, A, B, hint, known)) : own;
     const bmap = matchBonds(A, B, nmap);
     if (opts.arrow !== undefined && !inUse) {
       // one step mapped again: its starting materials keep the numbers they have (from the step
@@ -175,6 +176,22 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     if (had && !given.has(had)) { out.numbers.set(id, had); given.add(had); }
   }
   return out;
+}
+
+/**
+ * Of a step's pairing along the bonds (`own`) and the one by how an ester or acetal is made (`made`), the second, unless it breaks and
+ * makes more bonds (it took one of two like acyl groups for the other, the amide's of paracetamol acetate for the ester's), or
+ * breaks a sulfonate's or phosphate's S–O or P–O bond: an alkyl tosylate is substituted at its carbon (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., ch. 15).
+ */
+function byHowMade(doc: Doc, A: MScene, B: MScene, own: NodeMap, made: NodeMap): NodeMap {
+  const kept = matchBonds(A, B, made);
+  if (kept.size < matchBonds(A, B, own).size) return own;
+  const z = (id: number) => doc.atoms.get(id)?.z ?? 0;
+  for (const k of A.bonds.keys()) {
+    const b = kept.has(k) ? undefined : doc.bonds.get(Number(k));
+    if (b && [[b.a1, b.a2], [b.a2, b.a1]].some(([p, q]) => (z(p) === 15 || z(p) === 16) && z(q) === 8)) return own;
+  }
+  return made;
 }
 
 /** The pairs chosen by hand whose atoms are still there, each atom in one pair at most. */
