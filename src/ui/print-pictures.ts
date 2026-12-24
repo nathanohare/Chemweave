@@ -148,8 +148,8 @@ async function grayStyle(css: string, grayOf: (url: string) => Promise<string>):
 /** An image's srcset with its pictures as `grayOf` gives them: each address up to a space, or to a comma at its end. */
 async function graySrcset(set: string, grayOf: (url: string) => Promise<string>): Promise<string> {
   let out = '', done = 0;
-  for (const m of set.matchAll(/(?<=^|\s|,)data:image\/\S*[^\s,]/gi)) {
-    out += set.slice(done, m.index) + (await grayOf(m[0])).replace(/\s/g, (c) => encodeURIComponent(c));
+  for (const m of set.matchAll(/(^|[\s,])(data:image\/\S*[^\s,])/gi)) {
+    out += set.slice(done, m.index) + m[1] + (await grayOf(m[2])).replace(/\s/g, (c) => encodeURIComponent(c));
     done = m.index + m[0].length;
   }
   return out + set.slice(done);

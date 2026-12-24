@@ -217,7 +217,7 @@ function cutSums(lo: number, hi: number, { from, at }: Sums, room: (start: numbe
     while (a < b) { const mid = (a + b) >> 1; if (at[mid - from] > y) b = mid; else a = mid + 1; }
     return a;
   };
-  for (;;) {
+  for (;;) { // bounded: each page starts at least one row after the last
     const s = starts[starts.length - 1], y = at[s - from], full = y + room(s) + 1e-6;
     if (at[hi + 1 - from] <= full) return starts;
     // (the first row that ends past the page; a page has a row with a height before the next begins)
