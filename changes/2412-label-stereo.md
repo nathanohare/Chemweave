@@ -1,0 +1,16 @@
+Fixed: Canvas: labels that start with their groups, such as (Me3Si)2N, (Me2N)3P, Me2C=O or (MeO)3P=O, are no longer read as a chain of those groups when a drawing is saved, named or analyzed.
+Fixed: Canvas: salts and anions written as one label, such as PhSO2Na, NaO2SPh, KClO3 or H2PO2⁻, are read as their ions with the charge on the right atom and without extra hydrogens.
+Fixed: Canvas: Na2WO4, Na2MoO4 and similar salts have the right formula.
+Fixed: Canvas: CH3CH2NC and longer alkyl isocyanides written as a label on a metal are no longer read as amines.
+Fixed: Canvas: Circle Rings leaves out five-membered rings with an SO2, SO, POPh or NMe2⁺ label, and the six-membered ring of 2H-indene, which are not aromatic.
+Fixed: Canvas: an S or PhP label in a circled thiazole or similar ring, and an SO2 or POPh label in a circled ring, no longer gain hydrogens or an OH when saved.
+Fixed: Canvas: a stereocenter drawn as a label, such as CHMe or CMe, shows its R or S.
+Fixed: Canvas: a CMe or CD label with three bonds around it has the same configuration as a CH there.
+Fixed: Canvas: a stereocenter whose R or S depends on what an R group or a metal M stands for is no longer given one.
+Fixed: Canvas: sulfilimines and sulfoximines with a label such as NTs are found as stereocenters.
+Fixed: Canvas: a biaryl drawn with circles keeps its axis when the bold or hashed bond is in the ring next to it.
+Fixed: Canvas: an N-heterocyclic carbene drawn with a plain bond to aluminum, gallium, indium or thallium can be named and analyzed.
+Fixed: Canvas: labels with a hypervalent iodine group, such as CH(ICl2)Me, are read with both groups on the carbon.
+Fixed: Canvas: a wedge or a dative bond drawn over a bond starts at the atom it is drawn from.
+Fixed: Canvas: a benzene ring drawn on a nitrogen bonded to a metal keeps its three double bonds.
+Fixed: Canvas: very long chains and very long labels no longer make the app stop responding.

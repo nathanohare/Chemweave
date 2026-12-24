@@ -2358,6 +2358,8 @@ function oxyanion(items: Item[]): Item[] | null {
   const oxo = (it: { tok: Token }): Item => ({ group: [one(it)], count: 1, charge: '', order: 2 });
   if (n < 3 || items.some(isBond)) return null;
   const [a, b] = items, y = items[n - 2], z = items[n - 1];
+  // (not the C(=O)N of CONHCH2CH2SO3, which read from its S would be a methoxy's)
+  if (plainItem(a, 'C', 1) && plainItem(b, 'O', 1)) return null;
   const sulfonate = sulfonateAnion(items);
   if (sulfonate) return sulfonate;
   const two = (it: Item | undefined): it is { tok: Token } => plainItem(it, 'O', 2) || plainItem(it, 'S', 2);
@@ -2387,7 +2389,9 @@ function halogenOxide(items: Item[]): MiniGraph | null {
 
 /** The anion of a group written with its own atom last, which its − goes on in place of a bond ((Me3Si)2N, EtS, Ph2P, Me3SiO): the group joined by that atom; null for any other label. */
 function anionGroup(text: string): MiniGraph | null {
-  const g = text ? groupWritten(text)?.g : null, head = g?.atoms[0];
+  // (not an acid's hydrogens first, H2SO4, nor a chain of its oxygens)
+  const g = text && !/^H/.test(text) ? groupWritten(text)?.g : null, head = g?.atoms[0];
+  if (g?.bonds.some((b) => g.atoms[b.a].z === 8 && g.atoms[b.b].z === 8)) return null;
   return g && head && [7, 8, 14, 15, 16, 32, 34, 50, 52].includes(head.z) && !head.charge ? { atoms: g.atoms.map((x) => ({ ...x })), bonds: g.bonds } : null;
 }
 
@@ -4205,6 +4209,12 @@ export function rCountedAfter(tokAt: (j: number) => Token | null | undefined, k:
   return !!t && t.kind === 'el' && t.text !== 'H';
 }
 
+/** Whether two readings of a group have the same atom first and the same atoms beside each one: HSO4 read from its S is not O–SO3H. */
+function sameAround(a: MiniGraph, b: MiniGraph): boolean {
+  const around = (g: MiniGraph) => g.atoms.map((x, i) => `${i ? '' : '*'}${x.z}:${g.bonds.flatMap((y) => (y.a === i ? [g.atoms[y.b].z] : y.b === i ? [g.atoms[y.a].z] : [])).sort((p, q) => p - q).join(',')}`).sort().join(' ');
+  return a.atoms.length === b.atoms.length && around(a) === around(b);
+}
+
 /**
  * A label's items with each group in brackets that ends in the atom it is joined by after more than one group on it, (Me3Si)2N, (Me2N)3P or
  * (Me3SiO)2CH, written from that atom: (SiMe3)2N. Read as it stands it would be a chain, CMe2–Me–Si. Others are left as they are.
@@ -4217,15 +4227,15 @@ function joinedByLast(items: Item[] | null): Item[] | null {
     if (isBond(it) || !('group' in it) || it.hang || it.rev || it.order || it.charge || it.group.length < 2 || it.group.some(isBond)) return it;
     // (Me3SiO, whose Si taken as an oxo's leaves the chain one free place too)
     const lead = it.group[0], several = it.group.length > 2 && !isBond(lead) && 'tok' in lead && lead.tok.kind === 'nick' && lead.tok.count > 1;
-    if (!several && terminal(it)) return it;
+    if (!several && terminal(it) || it.group.every((x) => 'tok' in x && ['F', 'Cl', 'Br', 'I'].includes(x.tok.text))) return it;
     // (a second bond to make, the CH2CH2 of (CH2CH2)2N, or a group read from its first atom: not one of these)
-    const from = groupWritten(it.group.map(itemText).join('')) && readBackwards(it.group, 1);
+    const whole = groupWritten(it.group.map(itemText).join(''))?.g, from = whole && readBackwards(it.group, 1);
     if (!from) return it;
     const b = new LabelBuilder(1);
     b.seq(from);
     const g = b.finish(), used = g ? 1 + g.bonds.reduce((t, x) => t + (x.a === 0 || x.b === 0 ? x.order : 0), 0) : 0;
     // (nor one that would take a hydrogen no one wrote, the P of (Ph3P)2N+)
-    const full = g && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && (g.atoms[0].hCount || !implicitHydrogens(g.atoms[0].z, used, 0));
+    const full = g && sameAround(g, whole) && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && (g.atoms[0].hCount || !implicitHydrogens(g.atoms[0].z, used, 0));
     return full ? { ...it, group: from, hang: true } : it;
   });
 }

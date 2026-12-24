@@ -540,9 +540,9 @@ const DIVALENT: ReadonlySet<number> = new Set([6, 14, 32, 83]);
  * those hydrogens; undefined for any other atom, one with no hydrogens written, or a count past the
  * element's highest valence (left to the engine, which says what is wrong with it).
  */
-function statedValence(ga: { z: number; hCount?: number; charge: number }, used: number, charge = ga.charge): number | undefined {
-  // (a hypophosphite's or phosphite's P–H too, H2PO2−: with five bonds to P the engine sees no hydrogen where the label writes them)
-  if (!ga.hCount || !(STATED_H(ga.z) || ([15, 33].includes(ga.z) && implicitHydrogens(ga.z, used, charge) < ga.hCount))) return undefined;
+function statedValence(ga: { z: number; hCount?: number; charge: number }, used: number, charge = ga.charge, oxo = false): number | undefined {
+  // (a hypophosphite's or phosphite's P–H too, H2PO2−: with a P=O (`oxo`) and three bonds or more the engine adds no hydrogen of its own)
+  if (!ga.hCount || !(STATED_H(ga.z) || (oxo && !charge && [15, 33].includes(ga.z) && used + ga.hCount === 5))) return undefined;
   const val = Math.round(used) + ga.hCount;
   const max = maxValence(ga.z, charge);
   return max !== undefined && val > max ? undefined : val;
@@ -1339,7 +1339,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     g.atoms.forEach((ga, k) => {
       const missing = ga.hCount !== undefined && hasImplicitH(ga.z) ? implicitHydrogens(ga.z, used[k], ga.charge) - ga.hCount : 0;
       // (hydrogens written on an element the engine counts otherwise, PbH4 or SnH4: kept by its valence)
-      const stated = missing <= 0 && !ga.dummy ? statedValence(ga, used[k])
+      const stated = missing <= 0 && !ga.dummy ? statedValence(ga, used[k], ga.charge, kb.some((b) => b.order === 2 && (b.a === k || b.b === k)))
         // (an oxide's metal in a low state, Al2O or Mg2O, which the engine fills with hydrogens; metalOxide)
         ?? (ga.hCount === 0 && !ga.charge && used[k] > 0 && isMetal(ga.z) && !hasImplicitH(ga.z) ? Math.round(used[k]) : undefined) : undefined;
       const ang = k * 2.4, r = k === 0 ? 0 : 0.35 + 0.05 * k;
@@ -1568,13 +1568,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       }
       // (a coordination bond, order 9 in a saved file, takes none of either atom's valence)
       const coordAt = g.atoms.map(() => 0);
-      for (const kb of kekulize(g)) { used[kb.a] += kb.order; used[kb.b] += kb.order; if (kb.order === 9) { coordAt[kb.a] += 9; coordAt[kb.b] += 9; } }
+      const pairs = kekulize(g);
+      for (const kb of pairs) { used[kb.a] += kb.order; used[kb.b] += kb.order; if (kb.order === 9) { coordAt[kb.a] += 9; coordAt[kb.b] += 9; } }
       g.atoms.forEach((ga, k) => {
         if (ga.hCount === undefined || ga.dummy) return;
         if (!hasImplicitH(ga.z) || [15, 33, 50].includes(ga.z)) {
           // (hydrogens written on an element the engine counts otherwise, the SnH2 or PbH2 of a label: kept by its valence)
           // (a metal whose label says it has none, (PPh3)2SnCl2 or (THF)2Pb: its bonds only)
-          const v = ga.hCount === 0 && isMetal(ga.z) ? Math.round(used[k] - coordAt[k]) : statedValence(ga, used[k] - coordAt[k], ga.charge + (k === qAt ? q : 0));
+          const v = ga.hCount === 0 && isMetal(ga.z) ? Math.round(used[k] - coordAt[k]) : statedValence(ga, used[k] - coordAt[k], ga.charge + (k === qAt ? q : 0), pairs.some((b) => b.order === 2 && (b.a === k || b.b === k)));
           if (v !== undefined) { fixed.set(k, { val: v, rad: 0 }); return; }
           if (!hasImplicitH(ga.z)) return;
         }
@@ -1595,7 +1596,13 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     }
     // (a stereocenter with one more group in its label, CMe or CHOH between two bonds or more, is drawn as well as one whose groups all are)
     const drawnOn = (doc.adj.get(id) ?? []).filter((bid) => endOf(id, doc.bonds.get(bid)!) === base);
-    const oneOn = drawnOn.length >= 2 && drawnOn.every((bid) => doc.bonds.get(bid)!.order === 1) && g.bonds.filter((b) => b.a === 0 || b.b === 0).length === 1;
+    // (two in a straight line leave it no side of the page: it has none then)
+    const inLine = (): boolean => {
+      const at = doc.atoms.get(id)!, [p, r] = drawnOn.map((bid) => { const b = doc.bonds.get(bid)!; return doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!; });
+      const cross = (p.x - at.x) * (r.y - at.y) - (p.y - at.y) * (r.x - at.x);
+      return Math.abs(cross) < 0.05 * Math.hypot(p.x - at.x, p.y - at.y) * Math.hypot(r.x - at.x, r.y - at.y);
+    };
+    const oneOn = drawnOn.length >= 2 && !(drawnOn.length === 2 && inLine()) && drawnOn.every((bid) => doc.bonds.get(bid)!.order === 1) && g.bonds.filter((b) => b.a === 0 || b.b === 0).length === 1;
     g.atoms.forEach((ga, k) => {
       // (for the engine, spread expanded atoms a little so no two share a position)
       const ang = (k * 2.4);
@@ -2093,7 +2100,7 @@ function turnedAway(g: MiniGraph, laid: { x: number; y: number }[], away: { x: n
 export function layOutGroup(g: MiniGraph, x0: number, y0: number, away: { x: number; y: number }): { x: number; y: number }[] {
   const n = g.atoms.length;
   if (n <= 1) return [{ x: x0, y: y0 }];
-  const pos = laidOut.get(g) ?? groupLayout(g);
+  const pos = laidOut.get(g) ?? standingGroup(g);
   laidOut.set(g, pos);
   // turned so the stand-in lies behind the first atom, opposite `away`
   const turn = Math.atan2(away.y, away.x) - Math.atan2(pos[0].y - pos[n].y, pos[0].x - pos[n].x);
@@ -2101,11 +2108,11 @@ export function layOutGroup(g: MiniGraph, x0: number, y0: number, away: { x: num
   return pos.slice(0, n).map((p) => { const dx = p.x - pos[0].x, dy = p.y - pos[0].y; return { x: x0 + dx * c - dy * s, y: y0 + dx * s + dy * c }; });
 }
 
-/** The places groupLayout gave, by group: many atoms of a drawing can have the same one. */
+/** The places standingGroup gave, by group: many atoms of a drawing can have the same one. */
 const laidOut = new WeakMap<MiniGraph, readonly { x: number; y: number }[]>();
 
 /** A group's atoms laid out at bond length about its first, and last the place of the atom it is bonded to. */
-function groupLayout(g: MiniGraph): readonly { x: number; y: number }[] {
+function standingGroup(g: MiniGraph): readonly { x: number; y: number }[] {
   const n = g.atoms.length;
   // A first guess: each part of the group (a salt has two) as a tree from its first atom, then
   // cleaned up. The rest of the structure is stood in for by one more atom bonded to the first
