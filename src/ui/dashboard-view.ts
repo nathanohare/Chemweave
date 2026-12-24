@@ -347,7 +347,11 @@ export class DashboardView {
         if (st) td.append(this.structureCanvas(st, 90, 60));
         else {
           td.textContent = res.sheet.shownText(r, c);
-          if (typeof res.sheet.value(r, c) === 'number') td.className = 'num';
+          const v = res.sheet.value(r, c);
+          if (typeof v === 'number') td.className = 'num';
+          // (a color its number format gives, [Red] for a negative number)
+          const color = formatValue(v, res.sheet.shownStyleAt(r, c)?.numFmt).color;
+          if (color) td.style.color = safeColor(color) ?? '';
         }
       }
     }

@@ -10,7 +10,7 @@
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
 import { fillOnSpill, spillText } from '../sheet/spill-guard';
-import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, rangeMinus, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
 import { chemPieces, showsChem } from '../sheet/cell-text';
@@ -1119,7 +1119,7 @@ export class SheetView {
     const reaches = (at: number): boolean => {
       const as = at === col ? null : runsAs(s, row, at);
       if (!as || (at < col ? as === 'right' : as === 'left')) return false;
-      const style = s.shownStyleAt(row, at), over = this.textWidth(s.shownText(row, at).replace(/\n/g, ' '), this.font(style)) + 6 * this.zoom - this.cols.size(at);
+      const over = this.runWidth(row, at) - this.cols.size(at);
       const side = as === 'center' ? over / 2 : over;
       return over > 0 && (at < col ? x <= this.cols.pos(at + 1) + side : x >= this.cols.pos(at) - side);
     };
@@ -2610,6 +2610,15 @@ export class SheetView {
     return w / this.zoom + 6;
   }
 
+  /** How wide a text cell is as drawText draws it on one line, with the room at its ends: its indent, and its rich text's or formula's own widths. */
+  private runWidth(r: number, c: number): number {
+    const s = this.sheet!, v = s.values.get(keyOf(r, c)) ?? null, runs = typeof v === 'string' ? runsOf(s.cell(r, c)) : undefined;
+    const style = this.chemLook(s.shownStyleAt(r, c), v, runs), shown = formatValue(v, style?.numFmt), text = shown.text.replace(/\n/g, ' ');
+    const looks = runs && runs.map((x) => x.text).join('') === shown.text ? looksOf(shown.text, runs) : style?.strike || style?.pos ? looksOf(shown.text, undefined) : undefined;
+    const w = looks && looks.length === text.length ? this.richWidth(text, style, looks) : style?.chem ? this.piecesWidth(text, style) : this.textWidth(text, this.font(style));
+    return w + 2 * textPad(style, style?.align ?? shown.align) * this.zoom;
+  }
+
   private piecesWidth(text: string, style: CellStyle | undefined): number {
     return this.widthOfPieces(this.pieces(text), style);
   }
@@ -3699,6 +3708,19 @@ export class SheetView {
     return /[=(,+\-*/^&<>:]$/.test(before);
   }
 
+  /** As in Excel, Shift+click goes on from a cell's address typed by hand just before the insertion point (=SUM(B2): taken as one clicked. */
+  private pointFromTyped(): void {
+    const inp = this.input, at = inp.selectionStart ?? inp.value.length;
+    if (!this.editing || this.pointRef || at !== inp.selectionEnd || !inp.value.startsWith('=')) return;
+    const typed = /[=(,+\-*/^&<>:;\s](\$?[A-Z]{1,3}\$?\d{1,7})$/i.exec(inp.value.slice(0, at));
+    // (not in a text in quotes, nor where more of the word follows)
+    if (!typed || (inp.value.slice(0, at).split('"').length - 1) % 2 || /^[\w.($!:]/.test(inp.value.slice(at))) return;
+    const cell = parseRange(typed[1].replace(/\$/g, '').toUpperCase());
+    if (!cell) return;
+    this.pointRef = { start: at - typed[1].length, end: at };
+    this.pointFrom = { r: cell.r1, c: cell.c1 };
+  }
+
   /** Put a reference in the formula being typed, replacing the one put in by the last click. */
   private putRef(range: Range): void {
     const inp = this.input;
@@ -3976,6 +3998,7 @@ export class SheetView {
       return;
     }
     const h = this.hit(x, y);
+    if (e.shiftKey && h.where === 'cell') this.pointFromTyped();
     if (this.pointing() && h.where === 'cell') {
       this.scroller.setPointerCapture(e.pointerId);
       // as in Excel, Shift+click goes on from the cell clicked before, and Ctrl+click adds another reference after it
