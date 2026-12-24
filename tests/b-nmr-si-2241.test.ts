@@ -117,12 +117,14 @@ it('a scheme page in an SI project is drawn again when the R/S and E/Z labels ar
   });
   const shown = (page as unknown as { preview: HTMLElement }).preview, drawn = vi.spyOn(page, 'drawPreview');
   document.body.append(shown);
+  const settled = async () => { await new Promise((r) => setTimeout(r, 20)); await Promise.all(drawn.mock.results.map((r) => r.value)); drawn.mockClear(); };
   await page.drawPreview();
+  await settled();
   tellStereo();
-  expect(drawn).toHaveBeenCalledTimes(2);
-  await drawn.mock.results[1].value;
+  expect(drawn).toHaveBeenCalledTimes(1);
+  await settled();
   // (a page no longer shown is left alone)
   shown.remove();
   tellStereo();
-  expect(drawn).toHaveBeenCalledTimes(2);
+  expect(drawn).not.toHaveBeenCalled();
 });
