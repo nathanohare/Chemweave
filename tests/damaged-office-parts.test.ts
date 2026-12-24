@@ -9,6 +9,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Deck } from '../src/deck/deck';
 import { writePptx } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
+import { DAMAGED_KEPT } from '../src/io/kept-parts';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { readDocx } from '../src/io/docx';
 import { Workbook } from '../src/sheet/workbook';
@@ -128,10 +129,13 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
     expect(linksOf(zipSync(saved))).toEqual(['Stock.xlsx', 'Prices.xlsx']);
     expect(strFromU8(saved['[Content_Types].xml']).split('externalLink+xml')).toHaveLength(3);
   });
-  it('content types nested too deep are refused, as any part is', async () => {
+  it('content types nested too deep are left out unread, and that is said', async () => {
     const f = linked();
     f['[Content_Types].xml'] = strToU8(`${'<a>'.repeat(6000)}${'</a>'.repeat(6000)}`);
-    await expect(readXlsx(zip(f))).rejects.toThrow('nested more than');
+    const got = await readXlsx(zip(f));
+    expect(got.warnings).toContain(DAMAGED_KEPT);
+    expect(got.warnings).not.toContain(LINK);
+    expect(linksOf(await writeXlsx(got.book, pictures))).toEqual(['Stock.xlsx', 'Prices.xlsx']);
   });
   it('a link listed twice, or to a part that is no link, keeps its place', async () => {
     const list = async (more: string, id: string, target: string, type = 'externalLink') => {
@@ -172,7 +176,7 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
     wb.sheets[0].setInput(0, 0, '5');
     const files = hurt(unzipSync(await writeXlsx(wb, pictures)), /docProps\/app\.xml$/);
     files['_rels/.rels'] = strToU8(strFromU8(files['_rels/.rels']).replace(/<Relationship [^>]*app\.xml[^>]*\/>/, ''));
-    expect((await readXlsx(zip(files))).warnings).toEqual(['Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or the file\'s properties, was damaged and was left out.']);
+    expect((await readXlsx(zip(files))).warnings).toEqual(['Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or the file\'s properties, was damaged or missing and was left out.']);
   });
 });
 

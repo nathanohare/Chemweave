@@ -176,9 +176,9 @@ const MAX_READ_NESTING = 200;
 
 const WARN = {
   links: 'Links were kept as plain text.',
-  deepPart: 'A part of this file (its styles, settings or notes, say) has things nested too deep to be read and was left out; the text was read.',
+  deepPart: 'A part of this file (such as its styles, settings or notes) is nested too deeply to be read and was left out; the text was read.',
   missingSettings: 'The settings of this file are missing and were left out; the text was read.',
-  damagedSettings: 'The settings of this file were damaged and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
+  damagedSettings: 'The settings of this file were damaged, or nested too deeply to be read, and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
   damagedStyles: 'The styles of this file were damaged or missing and were left out; the text was read.',
   damagedNumbering: 'The list numbering of this file was damaged or missing and was left out; the text was read.',
@@ -251,8 +251,6 @@ const WARN = {
   turnedCells: 'Vertical text in table cells is shown across the cell here. It stays vertical in the Word file when saved.',
   turnedLost: 'Vertical text in the cells of some tables was turned to run across the cell.',
 };
-/** The notes of parts a document can't do without: said too when the file names one it doesn't have. */
-const NEEDED: readonly (keyof typeof WARN)[] = ['damagedStyles', 'damagedNumbering', 'damagedNotes', 'damagedComments'];
 
 type Pos = 'base' | 'sub' | 'sup';
 

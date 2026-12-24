@@ -2475,9 +2475,11 @@ const MOST_UNLISTED = 2 * MAX_ROWS;
 /** What is said when a sheet the workbook lists isn't in the file. */
 const SHEET_MISSING = 'Some sheets are missing from this file; they were left empty.';
 /** And when the file doesn't say which of its parts one is. */
-const SHEET_LOST = 'This file doesn\'t say which of its parts some sheets are in; they were left empty.';
+const SHEET_LOST = 'This file doesn\'t say which of its parts some sheets are in; they were left empty here, and saving over the file leaves out what they held.';
 /** What is said when something a sheet names isn't in the file. */
 const PART_MISSING = 'Some drawings, tables or notes are missing from this file and were left out; the cells were read.';
+/** What is said when a part beside the cells is nested too deeply. */
+const PART_DEEP = 'A part of this file (such as its styles or theme) is nested too deeply to be read and was left out; the cells were read.';
 /** What is said when text cells point to text the file doesn't have. */
 const TEXT_MISSING = 'The text of some cells is missing from this file; those cells were left empty.';
 
@@ -2594,13 +2596,13 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     return got;
   };
 
-  const relTarget = (type: string) => [...rels.values()].find((r) => r.type === type)?.target ?? null;
+  const relTarget = (type: string) => [...rels.values()].find((r) => r.type === type && !r.external)?.target ?? null;
   // (an optional part that the file names but doesn't have, or that is damaged, an unclosed element, an entity or nested too deep, costs what it holds, said with `note`, not the
   // workbook, as Word's are read: docx-read.ts optionalXml; the part is dropped, so it is not read again or saved back)
   const optionalXml = (path: string | null, note: string): Document | null => {
     if (!path) return null;
     if (!pkg.has(path)) warnings.push(note);
-    try { return pkg.xml(path); } catch { pkg.drop(path); warnings.push(note); return null; }
+    try { return pkg.xml(path); } catch (e) { pkg.drop(path); warnings.push(e instanceof PartTooDeep ? PART_DEEP : note); return null; }
   };
   const themeDoc = optionalXml(relTarget(RELS.theme), 'The theme of this file (its theme fonts and colors) was damaged or missing and was left out; the cells were read.');
   const theme = readTheme(themeDoc);
@@ -2770,13 +2772,14 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     usedLinks.add(partKey(path));
     book.externalLinks.push({ from: 'main', type: r?.type ?? `${RNS}/externalLink`, path, parts: tree.parts, rels: tree.rels });
   }
-  if (pkg.typesDamaged) say(DAMAGED_KEPT);
+  if (!pkg.typesSound()) say(DAMAGED_KEPT);
   // another program's text is shown as it wrote it (Q1 stays Q1); ours as it was made here
   book.autoChem = !!model && model.autoChem !== false;
 
   // macros (.xlsm): kept byte for byte to save back, never run
   const vbaPath = relTarget(RELS.vbaProject);
   const vbaBytes = vbaPath ? pkg.bytes(vbaPath) : null;
+  if (vbaPath && !vbaBytes) say('The macros of this file are missing from it and were left out.');
   if (vbaPath && vbaBytes) {
     const signatures: Record<string, Uint8Array> = {};
     for (const r of pkg.rels(vbaPath).values()) {
@@ -3244,7 +3247,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       }
       blanks.finish(s);
       // (the drawing is read here for the columns it reaches, below for where Excel moved the structures' pictures, and then for its own pictures and charts)
-      const drawingPath = [...pkg.rels(path!).values()].find((r) => r.type === RELS.drawing)?.target;
+      const drawingPath = [...pkg.rels(path!).values()].find((r) => r.type === RELS.drawing && !r.external)?.target;
       const dr = xmlAt(drawingPath, si);
       if (drawingPath && !pkg.has(drawingPath)) say(PART_MISSING);
       if (defW !== DEFAULT_COL_W && dr) maxCol = Math.max(maxCol, lastDrawnCol(dr, (c) => (s.hiddenCols.has(c) ? 0 : widthSet.has(c) ? s.colWidths.get(c) ?? DEFAULT_COL_W : defW)));
@@ -3430,7 +3433,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       const tables: TableDef[] = [];
       const tableFilters: { range: Range; conditions: Record<number, Condition>; marked: Set<number>; set: boolean }[] = [];
       for (const [rid, r] of pkg.rels(path!)) {
-        if (r.type !== RELS.table) continue;
+        if (r.type !== RELS.table || r.external) continue;
         const td = xmlAt(r.target, `${si} ${rid}`);
         if (!pkg.has(r.target)) say(PART_MISSING);
         const queryPath = keepConnections ? queryTableOf(pkg, r.target) : null;
@@ -3706,7 +3709,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       }
       // notes and comments, and data validation
       const sheetRelList = [...pkg.rels(path!).values()];
-      const relOf = (type: string) => sheetRelList.find((r) => r.type === type)?.target;
+      const relOf = (type: string) => sheetRelList.find((r) => r.type === type && !r.external)?.target;
       const commentsPath = relOf(NOTES_REL.comments), vmlAt = relOf(NOTES_REL.vml), vmlPath = vmlAt && mayRead(vmlAt, si) ? vmlAt : undefined, threadedPath = relOf(NOTES_REL.threaded);
       leftOut.sheet(pkg, path!, ws, vmlPath ? pkg.text(vmlPath) : null, (t) => keptQueries.has(t));
       // embedded objects (a ChemDraw structure pasted into Excel, an embedded Word file): kept to save back

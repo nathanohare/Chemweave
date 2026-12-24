@@ -3,10 +3,10 @@
 // Word, PowerPoint and Excel files that name a part they don't have, or whose list of the parts' types is damaged: what is lost is said
 // (coordinators #2092). The files are built here: written by Chemweave and then damaged, or in code with the element names of ECMA-376 Part 1.
 import { describe, expect, it } from 'vitest';
-import { strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
-import { writePptx } from '../src/io/pptx-write';
+import { TAG, writePptx } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { readXlsx } from '../src/io/xlsx';
 import { readDocx } from '../src/io/docx';
@@ -39,12 +39,23 @@ describe('Word', () => {
     expect((await word([COMMENTS, ['x', type, target]])).warnings).toEqual([said]);
   });
   it('a part nested too deep is not called damaged', async () => {
-    const said = 'A part of this file (its styles, settings or notes, say) has things nested too deep to be read and was left out; the text was read.';
+    const said = 'A part of this file (such as its styles, settings or notes) is nested too deeply to be read and was left out; the text was read.';
     for (const [type, target] of [['styles', 'styles.xml'], ['settings', 'settings.xml']]) expect((await word([COMMENTS, ['x', type, target]], { [`word/${target}`]: DEEP })).warnings, type).toEqual([said]);
   });
+  it('settings nested too deep that held Restrict Editing are said with it', async () => {
+    const settings = `<w:settings xmlns:w="${W}"><w:documentProtection w:edit="readOnly"/>${DEEP}</w:settings>`;
+    expect((await word([COMMENTS, ['x', 'settings', 'settings.xml']], { 'word/settings.xml': settings })).warnings).toEqual(['The settings of this file were damaged, or nested too deeply to be read, and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.']);
+  });
+  it('a missing list of the people who commented is said', async () => {
+    expect((await word([COMMENTS, ['x', 'http://schemas.microsoft.com/office/2011/relationships/people', 'people.xml']])).warnings).toEqual([DAMAGED_KEPT]);
+  });
+  it('something outside the file is not called missing from it', async () => {
+    const outside = rels([COMMENTS, ['x', 'theme', 'https://example.com/theme.xml']]).replace('Target="https:', 'TargetMode="External" Target="https:');
+    expect((await word([], { 'word/_rels/document.xml.rels': outside })).warnings).toEqual([]);
+  });
   it('a damaged list of the parts\' types is said', async () => {
-    for (const types of ['<Types><broken>', DEEP]) {
-      const got = await word([COMMENTS], { '[Content_Types].xml': types });
+    for (const more of [[COMMENTS], [COMMENTS, ['f', 'fontTable', 'fontTable.xml']]] as [string, string, string][][]) for (const types of ['<Types><broken>', DEEP]) {
+      const got = await word(more, { '[Content_Types].xml': types, 'word/fontTable.xml': `<w:fonts xmlns:w="${W}"/>` });
       expect(got.warnings).toEqual([DAMAGED_KEPT]);
       expect(got.doc.runs.map((r) => r.text).join('')).toContain('Text');
     }
@@ -82,6 +93,27 @@ describe('PowerPoint', () => {
       expect(got.warnings).toEqual(['The list of people who wrote this file\'s comments was damaged or missing and was left out; the comments were read without their authors\' names.']);
     }
   });
+  it('a list of authors is not said to be missing where there are no comments', async () => {
+    const f = Object.fromEntries(Object.entries(await deck()).filter(([n]) => !/^ppt\/(?:modernC|c)omments\//.test(n)).map(([n, b]) => [n, /slides\/_rels\//.test(n) ? strToU8(strFromU8(b).replace(/<Relationship [^>]*omments\/[^>]*\/>/g, '')) : b]));
+    expect(readPptx(without(f, /^ppt\/(?:commentAuthors|authors)\.xml$/)).warnings).toEqual([]);
+  });
+  it.each([
+    ['comments', /^ppt\/(?:modernC|c)omments\//, 'Some comments could not be read and were left out.'],
+    ['a theme', /^ppt\/theme\/theme1\.xml$/, 'Some of the presentation\'s theme could not be read, so the usual colors and fonts were used for it.'],
+    ['a slide\'s layout', /^ppt\/slideLayouts\/slideLayout\d+\.xml$/, 'A slide layout could not be read and was left out; its slides use the nearest usual layout.'],
+  ])('missing %s: said', async (_, which, said) => {
+    const got = readPptx(without(await deck(), which));
+    expect(got.warnings).toContain(said);
+    expect(got.slides[0].contents.shapes).toHaveLength(1);
+  });
+  it('a highlight far off the slide is moved closer, and that is said', async () => {
+    const f = await deck(), slide = 'ppt/slides/slide1.xml', slideRels = 'ppt/slides/_rels/slide1.xml.rels';
+    f[slide] = strToU8(strFromU8(f[slide]).replace('</p:spTree>', '<p:pic><p:nvPicPr><p:cNvPr id="90" name="Highlight"/><p:cNvPicPr/><p:nvPr><p:custDataLst><p:tags r:id="far1"/></p:custDataLst></p:nvPr></p:nvPicPr><p:blipFill/><p:spPr/></p:pic></p:spTree>'));
+    f[slideRels] = strToU8(strFromU8(f[slideRels]).replace('</Relationships>', `<Relationship Id="far1" Type="${R}/tags" Target="../tags/far.xml"/></Relationships>`));
+    const at = (x: number) => { f['ppt/tags/far.xml'] = strToU8(`<p:tagLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:tag name="${TAG.highlight}" val="{&quot;x&quot;:${x},&quot;y&quot;:10,&quot;box&quot;:&quot;&quot;}"/></p:tagLst>`); return readPptx(zip(f)).warnings.filter((w) => w.includes('highlight')); };
+    expect(at(100)).toEqual([]);
+    expect(at(1e12)).toEqual(['A highlight on a slide was extremely far from the page: moved closer, to where it can be drawn.']);
+  });
   it('a damaged list of the parts\' types is said', async () => {
     const got = readPptx(without(await deck(), /^\[Content_Types\]\.xml$/, '<Types><broken>'));
     expect(got.warnings).toEqual([DAMAGED_KEPT]);
@@ -113,6 +145,19 @@ describe('Excel', () => {
   });
   it('a sheet no relationship leads to is not called missing', async () => {
     const got = await book({}, [], [['other', 'worksheet', 'worksheets/sheet1.xml']]);
-    expect(got.warnings).toEqual(['This file doesn\'t say which of its parts some sheets are in; they were left empty.']);
+    expect(got.warnings).toEqual(['This file doesn\'t say which of its parts some sheets are in; they were left empty here, and saving over the file leaves out what they held.']);
+  });
+  it('missing macros are said', async () => {
+    expect((await book({}, [], [S1, ['v', 'http://schemas.microsoft.com/office/2006/relationships/vbaProject', 'vbaProject.bin']])).warnings).toEqual(['The macros of this file are missing from it and were left out.']);
+  });
+  it('styles nested too deep are not called damaged', async () => {
+    expect((await book({ 'xl/styles.xml': DEEP }, [], [S1, ['y', 'styles', 'styles.xml']])).warnings).toEqual(['A part of this file (such as its styles or theme) is nested too deeply to be read and was left out; the cells were read.']);
+  });
+  it('a damaged list of the parts\' types is said', async () => {
+    for (const types of ['<Types><broken>', DEEP]) {
+      const got = await book({ '[Content_Types].xml': types });
+      expect(got.warnings).toEqual([DAMAGED_KEPT]);
+      expect(got.book.sheets[0].value(0, 0)).toBe(7);
+    }
   });
 });

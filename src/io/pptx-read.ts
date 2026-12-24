@@ -262,6 +262,7 @@ const NOTES_ART_WARNING = 'Some notes pages were damaged in this file: their tex
 const SHOW_WARNING = 'The Set Up Show and print settings of this file were damaged or missing, so the usual ones are used.';
 const VIEW_WARNING = 'The view settings of this file (its guides and grid) were damaged or missing, so the usual ones are used.';
 const AUTHORS_WARNING = 'The list of people who wrote this file\'s comments was damaged or missing and was left out; the comments were read without their authors\' names.';
+const COMMENTS_WARNING = 'Some comments could not be read and were left out.';
 const LAYOUT_WARNING = 'A slide layout could not be read and was left out; its slides use the nearest usual layout.';
 const MASTER_WARNING = 'Some of the slide master could not be read, so the usual title and text settings were used for the rest of it.';
 const THEME_WARNING = 'Some of the presentation\'s theme could not be read, so the usual colors and fonts were used for it.';
@@ -779,6 +780,8 @@ class Reader {
     return true;
   }
 
+  /** Is a part with the data other programs and this one keep named on a slide, but not in the file? */
+  private tagsMissing = false;
   /** The tags of `holder`; `user`: what makes things of them, where several places share those (a chart part). */
   private tagsOf(from: string, holder: Element | null, user: Element | string | null = holder): Record<string, string> {
     const out: Record<string, string> = {}, met = new Set<string>();
@@ -788,7 +791,8 @@ class Reader {
       met.add(rel.target);
       let got = this.tagParts.get(rel.target);
       if (got === undefined) {
-        const doc = this.sidePart(rel.target, TAGS_WARNING);
+        if (!this.r.has(rel.target)) this.tagsMissing = true;
+        const doc = this.orElse(TAGS_WARNING, () => this.r.xml(rel.target), () => null, sideRefusal);
         if (doc) {
           const raw: Record<string, string> = {};
           for (const tag of Array.from(doc.getElementsByTagNameNS(NS.p, 'tag'))) raw[tag.getAttribute('name') ?? ''] = tag.getAttribute('val') ?? '';
@@ -940,6 +944,8 @@ class Reader {
         ? 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures were read from their pictures, and some text and shapes may look a little different.'
         : 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures came in as pictures, and some text and shapes may look a little different.');
     }
+    // (said for those that are merely missing only where that is not already said of the program that left them out)
+    else if (this.tagsMissing) this.warnings.add(TAGS_WARNING);
     // (a canvas's keyframe slides, joined into one, counted once: the first of them with an entry)
     const counted = new ObjectNotes();
     const placesCounted = new Set<number>();
@@ -1008,6 +1014,7 @@ class Reader {
       return map ? colorMapOf(map) : {};
     }, {});
     const path = this.r.relOfType(masterPath, REL.theme);
+    if (path && !this.r.has(path)) this.warnings.add(THEME_WARNING);
     const el = some(() => kid((path ? this.r.xml(path) : null)?.documentElement, 'themeElements'), null);
     const colors: Record<string, string> = {};
     for (const c of some(() => kids(kid(el, 'clrScheme')), [])) {
@@ -1904,6 +1911,7 @@ class Reader {
     const s = this.part(path)!;
     const layoutPath = this.r.relOfType(path, REL.slideLayout);
     const layout = this.part(layoutPath);
+    if (layoutPath && !this.r.has(layoutPath)) this.warnings.add(LAYOUT_WARNING);
     // theme colors go through the slide's color map: its own, else its layout's, else the master's
     this.clrMap = this.slideMap(s, layout);
     // every theme color on the slide, also where its text and shapes come from our tags (a file saved here)
@@ -2056,23 +2064,38 @@ class Reader {
     return Object.keys(own).length ? own : undefined;
   }
 
-  /** The slide's comments (PowerPoint's of either kind). */
+  /** The people who wrote the comments, of either kind, and which kinds' lists of them can't be read. */
   private authors: Map<string, string> | null = null;
+  private readonly authorsLost = new Set<string>();
+  /** The slide's comments (PowerPoint's of either kind). */
   private comments(path: string): PinnedComment[] {
     const main = this.r.relOfType('', REL.officeDocument) ?? '';
     if (!this.authors) {
       // (where a list can't be read, its names are left blank)
-      this.authors = readCommentAuthors(this.sidePart(this.r.relOfType(main, COMMENT_REL.authors), AUTHORS_WARNING));
-      for (const [k, v] of readCommentAuthors(this.sidePart(this.r.relOfType(main, COMMENT_REL.modernAuthors), AUTHORS_WARNING))) this.authors.set(k, v);
+      this.authors = new Map();
+      for (const type of [COMMENT_REL.authors, COMMENT_REL.modernAuthors]) {
+        const p = this.r.relOfType(main, type);
+        let list: Document | null = null;
+        try { list = p ? this.r.xml(p) : null; } catch (e) { if (sideRefusal(e)) throw e; }
+        if (p && !list) this.authorsLost.add(type);
+        for (const [k, v] of readCommentAuthors(list)) this.authors.set(k, v);
+      }
     }
     try {
-      const part = (type: string) => { const p = this.r.relOfType(path, type); return p && this.r.has(p) && this.mayReadAgain(p) ? p : null; };
-      const legacy = part(COMMENT_REL.comments), modern = part(COMMENT_REL.modernComments);
+      const part = (type: string, authors: string) => {
+        const p = this.r.relOfType(path, type);
+        if (p && !this.r.has(p)) this.warnings.add(COMMENTS_WARNING);
+        if (!p || !this.r.has(p) || !this.mayReadAgain(p)) return null;
+        // (a list of authors that is lost is said only where there are comments to miss it)
+        if (this.authorsLost.has(authors)) this.warnings.add(AUTHORS_WARNING);
+        return p;
+      };
+      const legacy = part(COMMENT_REL.comments, COMMENT_REL.authors), modern = part(COMMENT_REL.modernComments, COMMENT_REL.modernAuthors);
       const out = readLegacyComments(legacy ? this.r.xml(legacy) : null, this.authors);
       return [...out, ...readModernComments(modern ? this.r.xml(modern) : null, this.authors, out.length)];
     } catch (e) {
       if (sideRefusal(e)) throw e;
-      this.warnings.add('Some comments could not be read and were left out.');
+      this.warnings.add(COMMENTS_WARNING);
       return [];
     }
   }
