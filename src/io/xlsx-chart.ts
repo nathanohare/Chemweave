@@ -889,7 +889,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   else if (kind === 'bar') { xAx = valAxes[0] ?? null; yAx = catAxes[0] ?? null; }
   else if (kind === 'combo') {
     const rights = found.filter(isRight).map(groupAxis), lefts = found.filter((g) => !isRight(g)).map(groupAxis);
-    xAx = catAxes.find((a) => !onOff(val(a, 'delete'))) ?? catAxes[0] ?? null;
+    xAx = catAxes.find((a) => !bool(a, 'delete')) ?? catAxes[0] ?? null;
     yAx = lefts[0] ?? valAxes.find((a) => !rights.includes(a)) ?? null;
     y2Ax = rights[0] ?? null;
   } else { xAx = catAxes[0] ?? null; yAx = valAxes[0] ?? null; }
