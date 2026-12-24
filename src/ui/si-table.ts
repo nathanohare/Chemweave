@@ -342,7 +342,8 @@ export class SiTableEditor {
     this.notesShown = v;
     if (await this.tryChange(() => { this.t!.footnotes = now; }, false)) return;
     this.noteBox?.unsaved();
-    if (this.t.footnotes !== now) return;
+    // (typed or taken from the file since: that stays)
+    if (JSON.stringify(this.t.footnotes) !== JSON.stringify(now)) return;
     if (had) this.t.footnotes = was; else delete this.t.footnotes;
   }
 

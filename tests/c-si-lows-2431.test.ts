@@ -1,0 +1,322 @@
+// @vitest-environment jsdom
+//
+// Small things in the SI Project: settings, Crop, the formatting check, an attachment, and saves that
+// fail or come one on another. The texts and numbers are made up, as the screens only keep what is
+// typed; the project is the hand-written fixture. No chemistry values are checked.
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { newDocument, type DocText } from '../src/document/document';
+import type { Contents } from '../src/model';
+import { MemoryFolder } from '../src/si/folder';
+import { compileSi } from '../src/si/compile-doc';
+import { parseMarkup, writeMarkup } from '../src/si/markup';
+import { SiProject, valuesOf, type Json } from '../src/si/project';
+import * as schemeEdit from '../src/si/scheme-edit';
+import { SI_STYLES_FILE } from '../src/si/si-styles';
+import { spectrumItems } from '../src/si/spectra';
+import { SiAttachmentPage } from '../src/ui/si-attachment';
+import { askCrop } from '../src/ui/si-crop';
+import { cleanPastedHtml } from '../src/ui/si-paste-html';
+import { SiPreview } from '../src/ui/si-preview';
+import { SiRichBox } from '../src/ui/si-rich';
+import { SiSchemePage } from '../src/ui/si-scheme';
+import { siSettingsWindow } from '../src/ui/si-settings';
+import { SiSpectraPage } from '../src/ui/si-spectra';
+import * as spell from '../src/ui/si-spell';
+import { SiTableEditor, type SiTableHost } from '../src/ui/si-table';
+import './doc-mode-harness';
+import { decode, makeMode, openProject, show, tabOf, tick } from './review-batch06-helpers';
+
+type Any = Record<string, unknown>;
+type Fn = (...a: unknown[]) => unknown;
+/** Something's private parts, to run the one under test. */
+const inside = (x: unknown): Record<string, Fn> & Any => x as Record<string, Fn> & Any;
+
+beforeAll(() => {
+  const g = globalThis as unknown as Any;
+  g.CSS = { highlights: new Map(), escape: (x: string) => x };
+  g.Highlight = class extends Set<Range> {};
+  const proto = HTMLDialogElement.prototype as unknown as Any;
+  proto.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+  proto.close = function (this: HTMLDialogElement) { this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
+  HTMLCanvasElement.prototype.getContext = (() => new Proxy({}, { get: () => () => {}, set: () => true })) as never;
+  (HTMLCanvasElement.prototype as unknown as Any).setPointerCapture = () => {};
+});
+const realExec = document.execCommand;
+beforeEach(() => { document.body.replaceChildren(); });
+afterEach(() => { document.execCommand = realExec; vi.restoreAllMocks(); });
+
+const set = (el: HTMLInputElement, value: string): void => { el.value = value; for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, { bubbles: true })); };
+const button = (text: string): HTMLButtonElement => [...document.querySelectorAll<HTMLButtonElement>('button')].filter((b) => b.textContent === text).at(-1)!;
+/** Every write of a file whose path ends so fails, until the function given back is called. */
+const failing = (p: SiProject, end: string): (() => void) => {
+  const folder = p.folder as unknown as Record<string, Fn>, real = folder.writeText;
+  const mine = vi.spyOn(folder, 'writeText').mockImplementation(function (this: unknown, ...a: unknown[]) {
+    return String(a[0]).endsWith(end) ? Promise.reject(new Error('The disk is full.')) : real.apply(folder, a);
+  });
+  return () => mine.mockRestore();
+};
+
+describe('Project Settings', () => {
+  const settings = async (page: string, styles = ''): Promise<void> => {
+    const folder = new MemoryFolder('Example');
+    if (styles) await folder.writeText(SI_STYLES_FILE, styles);
+    siSettingsWindow({ settings: {}, readOnly: false, folder } as unknown as SiProject, { save: async (f) => { await f(); }, chooseDrawingStyle: async () => null, dictionaryChanged: () => {} }, page);
+    await tick(20);
+  };
+  it('Reset to Built-in Table changes nothing where the table is the built-in one', async () => {
+    await settings('impurities');
+    button('Reset to Built-in Table').click();
+    await tick(5);
+    button('Reset').click();
+    await tick(20);
+    expect(button('Apply').disabled).toBe(true);
+  });
+  it('a style keeps its own value while Normal passes through the same one', async () => {
+    await settings('styles', JSON.stringify({ version: 1, styles: { SICompound: { line: 1.5 } } }));
+    const at = (label: string): HTMLInputElement => document.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+    for (const v of ['1.4', '1.5', '1.6']) set(at('Normal line spacing'), v);
+    expect(at('Compound Title line spacing').value).toBe('1.5');
+  });
+});
+
+it('Crop keeps a percentage just typed when a handle is dragged next', async () => {
+  const got = askCrop('data:,', 100, 100, { l: 0, t: 0, r: 0, b: 0 });
+  await tick(5);
+  const left = document.querySelector<HTMLInputElement>('.si-crop-sides input')!, canvas = document.querySelector('canvas')!;
+  left.value = '25';
+  left.dispatchEvent(new Event('input', { bubbles: true }));
+  const pointer = (type: string): void => { canvas.dispatchEvent(new MouseEvent(type, { clientX: 60, clientY: 50 })); };
+  pointer('pointerdown');
+  // (the box is left only after the press)
+  left.dispatchEvent(new Event('change', { bubbles: true }));
+  pointer('pointermove');
+  pointer('pointerup');
+  left.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+  expect((await got)?.l).toBe(0.25);
+});
+
+describe('formulas formatted in a text box', () => {
+  /** insertHTML as Chromium does it: the spaces beside what is put in become non-breaking ones. */
+  const chromium = (): void => {
+    document.execCommand = ((cmd: string, _ui?: boolean, value = '') => {
+      const r = getSelection()!.getRangeAt(0);
+      r.deleteContents();
+      if (cmd === 'insertText') { r.insertNode(document.createTextNode(value)); return true; }
+      if (cmd !== 'insertHTML') return true;
+      const t = document.createElement('template');
+      t.innerHTML = value;
+      const first = t.content.firstChild!, last = t.content.lastChild!;
+      r.insertNode(t.content);
+      const next = last.nextSibling, before = first.previousSibling;
+      if (next instanceof Text) next.data = next.data.replace(/^ /, '\u00a0');
+      if (before instanceof Text) before.data = before.data.replace(/ $/, '\u00a0');
+      return true;
+    }) as never;
+  };
+  const box = (html: string): HTMLElement => {
+    const b = document.createElement('div');
+    b.className = 'si-rich';
+    b.contentEditable = 'true';
+    b.innerHTML = html;
+    document.body.append(b);
+    return b;
+  };
+  it('keep the plain spaces round them, and a non-breaking one that was typed', () => {
+    chromium();
+    const b = box('Then CH2Cl2 was added at\u00a0H2O here.');
+    const at = b.firstChild as Text, sel = getSelection()!;
+    sel.removeAllRanges();
+    const r = document.createRange();
+    r.setStart(at, 11);
+    r.collapse(true);
+    sel.addRange(r);
+    // (no source needed: how dichloromethane and water are written)
+    spell.formatTyped(b);
+    expect(b.innerHTML).toContain('<sub>2</sub>');
+    expect(b.textContent).toBe('Then CH2Cl2 was added at\u00a0H2O here.');
+    // (as Formula Style does it on a selection)
+    const mode = makeMode(), c = box('The CH2Cl2 used');
+    sel.selectAllChildren(c);
+    inside(mode).formulaStyle();
+    expect(c.textContent).not.toContain('\u00a0');
+  });
+});
+
+describe('a TIFF', () => {
+  // (a TIFF's first bytes, little-endian: TIFF 6.0, section 2)
+  const TIFF = new Uint8Array([0x49, 0x49, 42, 0, 8, 0, 0, 0]);
+  it('named .png is said to be one on an Attachment page, and a picture that can’t be shown says so', async () => {
+    const { p } = await openProject(), urls = URL as unknown as Any;
+    urls.createObjectURL = () => 'blob:x';
+    urls.revokeObjectURL = () => {};
+    const page = async (name: string, bytes: Uint8Array): Promise<HTMLElement> => {
+      const s = await p.addSection('file', name);
+      await p.attachSectionFile(s, name, bytes);
+      const x = new SiAttachmentPage({ project: p, section: s, flash: () => {}, pickFiles: async () => [], pdfPages: async () => null, redraw: () => {} });
+      await tick(30);
+      return x.el;
+    };
+    expect((await page('scan.png', TIFF)).textContent).toContain('TIFF pictures can’t be shown');
+    const bad = await page('bad.png', new Uint8Array([1, 2, 3, 4]));
+    bad.querySelector('img')!.dispatchEvent(new Event('error'));
+    expect(bad.querySelector('img')).toBeNull();
+    expect(bad.textContent).toMatch(/bad\S*\.png could not be shown/);
+  });
+  it('left out as an HRMS report is said to be one', async () => {
+    const { p } = await openProject(), c = p.compounds[0];
+    if (!(c.data.fields as Json[]).some((x) => x.key === 'hrms')) await p.addField(c, { key: 'hrms' });
+    await p.folder.writeBytes(`${c.folder}/hrms/scan.tif`, TIFF);
+    await p.setValue(c, 'hrms', { ...(valuesOf(c).hrms as Json | undefined), reports: [{ file: 'scan.tif' }], print_reports: true });
+    const { notes } = await compileSi(p, { contentsOf: () => null, sizeOf: () => null, facts: async (m) => m.map(() => null) });
+    expect(notes.filter((n) => n.includes('scan.tif')).join()).toContain('TIFF pictures are not placed in the document yet');
+  });
+});
+
+it('typing over an NMR report that another program deleted leaves the edited one beside it', async () => {
+  const { p } = await openProject(), c = p.compounds[0], mode = makeMode();
+  show(mode, tabOf(p));
+  await tick(20);
+  await p.setValue(c, 'nmr', [{ nucleus: '1H', text: 'one' }, { nucleus: '1H', text: 'two' }]);
+  inside(mode).nmrEditor(document.createElement('div'), c);
+  const first = (inside(mode).boxes as unknown as SiRichBox[]).at(-2)!;
+  await p.setValue(c, 'nmr', [{ nucleus: '1H', text: 'two, edited' }]);
+  first.el.textContent = 'one, typed';
+  first.commit();
+  await tick(40);
+  expect((valuesOf(c).nmr as Json[]).map((r) => r.text)).toEqual(['two, edited', 'one, typed']);
+});
+
+describe('text pasted or dropped into an SI text', () => {
+  const dropped = (html: string): SiRichBox => { const b = new SiRichBox('', { label: (r) => r, changed: () => {} }, true); b.el.innerHTML = `<div>${html}</div>`; return b; };
+  it('keeps the words of a link that is another page’s or names nothing', () => {
+    for (const ref of ['foo', 'c:', 'cite:', 'cite: , ', 'struct: ']) {
+      const html = `See <span data-ref="${ref}">the words</span> here`;
+      expect(dropped(html).text, ref).toBe('See the words here');
+      expect(cleanPastedHtml(html, true), ref).toBe('See the words here');
+    }
+    expect(dropped('<span data-ref="cite:r-1,r-2">1</span>').text).toBe('@cite{r-1,r-2}');
+  });
+  it('reads a style that takes a look off the same way in both', () => {
+    const off = ['font-weight: lighter', 'font-weight: 300', 'font-weight: 500', 'font-weight: normal'].map((s) => `<b>x<span style="${s}">y</span></b>`);
+    for (const html of [...off, '<i>x<span style="font-style: normal">y</span></i>', '<u>x<span style="text-decoration: none">y</span></u>', '<sub>x<span style="vertical-align: baseline">y</span></sub>']) {
+      const pasted = cleanPastedHtml(html, true), looks = (t: string): unknown => parseMarkup(t)[0].runs.map(({ text, ...look }) => [text, Object.keys(look)]);
+      expect(looks(dropped(html).text), html).toEqual([['x', [expect.any(String)]], ['y', []]]);
+      expect(dropped(pasted).text, html).toBe(dropped(html).text);
+    }
+  });
+  it('is stored with its italics inside a subscript or superscript, not across its brace', () => {
+    // (no source needed: how the sulfate ion is written)
+    const runs = [{ text: 'SO' }, { text: '4', valign: 'sub' as const }, { text: '2', valign: 'super' as const, italic: true }, { text: '−', valign: 'super' as const }];
+    const text = writeMarkup([{ runs }]);
+    expect(text).toBe('SO_{4}*^{2}*^{−}');
+    expect(writeMarkup(parseMarkup(text))).toBe(text);
+    expect(writeMarkup([{ runs: [{ text: 'a', valign: 'sub' }, { text: 'b', valign: 'sub', bold: true }] }])).toBe('_{a}**_{b}**');
+  });
+});
+
+describe('a scheme’s page', () => {
+  const page = async (more: Any = {}) => {
+    const o = await openProject(), scheme = o.p.schemes.find((k) => schemeEdit.editorData(k).steps.length)!, said: string[] = [];
+    const x = new SiSchemePage({
+      project: o.p, scheme, flash: (m: string) => { said.push(m); }, label: (r: string) => r, mentionable: () => [], contentsOf: () => null,
+      molfileOf: () => ({ molblock: 'mol\n' }), pictureOf: () => null, drawingSvg: () => null, editStructure: () => {},
+      readClipboard: async () => ({}), idOf: () => '1', chosen: () => {}, redraw: () => {}, openCompound: () => {}, step: (l: string, f: () => Promise<unknown>) => tick(5).then(() => o.j.step(l, f)), ...more,
+    } as never);
+    document.body.append(x.el);
+    await x.paint();
+    const step = schemeEdit.editorData(scheme).steps[0];
+    x.picked = { kind: 'step', id: step.id, which: 'top' };
+    return { ...o, x, scheme, step, said };
+  };
+  it('has the conditions of its steps at every moment it is drawn again', async () => {
+    const { x, step } = await page(), conds = (): unknown => (inside(x).conds as unknown as Map<string, unknown>).get(`${step.id}:top`);
+    let painted = false;
+    const paint = x.paint().then(() => { painted = true; });
+    // bounded: until the page is drawn, or 10,000 turns
+    for (let i = 0; i < 10_000 && !painted; i++) { expect(conds()).toBeTruthy(); await Promise.resolve(); }
+    await paint;
+  });
+  it('keeps no structure, and no file of it, when the conditions with it can’t be saved', async () => {
+    let drawn = (_: Contents): void => {};
+    const { x, scheme, p, f, step, said } = await page({ editStructure: (_c: unknown, _t: string, done: (c: Contents) => void) => { drawn = done; } });
+    // (but for what Undo keeps)
+    const names = (): string[] => [...f.files.keys()].filter((k) => !k.startsWith('build/')).sort(), files = names(), was = step.top;
+    const folder = p.folder as unknown as Record<string, Fn>, real = folder.writeText;
+    // (the conditions with the structure in them are what can't be written)
+    vi.spyOn(folder, 'writeText').mockImplementation((...a: unknown[]) => (String(a[1]).includes('@struct{') ? Promise.reject(new Error('The disk is full.')) : real.apply(folder, a)));
+    await x.command('insert-structure');
+    drawn({ atoms: [{}] } as never);
+    await tick(60);
+    expect(said.at(-1)).toMatch(/^The structure could not be added/);
+    expect(names()).toEqual(files);
+    expect(Object.keys(JSON.parse(decode(f, `${scheme.folder}/scheme.json`)).editor.inline ?? {})).toEqual([]);
+    expect(step.top).toBe(was);
+    expect(x.el.querySelector('.si-cond-top [data-ref^="struct:"]')).toBeNull();
+  });
+  it('is as it was after a box, a step, a move or an alignment that could not be saved', async () => {
+    const { p, scheme, step } = await page();
+    await schemeEdit.addBox(p, scheme, schemeEdit.START);
+    await schemeEdit.addStep(p, scheme);
+    const d = schemeEdit.editorData(scheme), now = (): string => JSON.stringify([scheme.data, scheme.children.map((c) => c.id)]), was = now();
+    const works = failing(p, 'scheme.json');
+    for (const f of [
+      () => schemeEdit.addBox(p, scheme, schemeEdit.START), () => schemeEdit.addStep(p, scheme), () => schemeEdit.moveBox(p, scheme, String(d.starting[0].id), 1),
+      () => schemeEdit.moveStep(p, scheme, step.id, 1), () => schemeEdit.setConditionsAlign(p, scheme, step.id, 'top', 'right'),
+    ]) {
+      await expect(f()).rejects.toThrow('The disk is full.');
+      expect(now()).toBe(was);
+    }
+    works();
+  });
+});
+
+it('footnotes that could not be saved are not saved with another change to the table', async () => {
+  const { p, j } = await openProject(), s = p.sections.find((x) => x.name === 'Reaction Optimization')!, ID = 't-1ece4eb2';
+  const e = new SiTableEditor({
+    project: p, section: s, flash: () => {}, label: () => '', mentionable: () => [], selectionChanged: () => {}, remove: async () => {}, textWidth: () => 468, painter: () => null, stopPainting: () => {}, labelChanged: () => {},
+    step: (l: string, f: () => Promise<void>) => j.step(l, f), pickFiles: async () => [],
+  } as unknown as SiTableHost, ID, 'Table S1');
+  document.body.append(e.el);
+  await e.load();
+  const had = (await p.readTable(s, ID))!.footnotes, works = failing(p, '.json');
+  const notes = inside(e).noteBox as unknown as SiRichBox;
+  notes.el.textContent = 'a) New note.';
+  notes.commit();
+  await tick(30);
+  works();
+  expect((inside(e).t as unknown as Json).footnotes).toEqual(had);
+  expect(notes.text).toBe('a) New note.');
+});
+
+it('a second Replace waits for the first, and does not open its fields to typing', async () => {
+  const host = document.createElement('div'), said: string[] = [];
+  document.body.append(host);
+  let write = (): void => {};
+  const text = 'one two three', pv = new SiPreview(host, {
+    flash: (m: string) => { said.push(m); }, labelOf: () => 'Text', read: async () => text, write: async () => {}, refresh: () => {}, hoverSource: () => {}, pick: () => {},
+    writeFormat: () => new Promise<void>((done) => { write = done; }),
+  } as never);
+  pv.show({ compiled: { doc: { ...newDocument(), runs: [{ text }], paras: [{}] } as DocText, sources: [{ start: 0, end: text.length, src: 's:s-1|content|@text' }], blocks: [], notes: [], custom: [] }, key: 'whole', owner: {}, editable: true } as never);
+  const first = inside(pv).replaceEach([{ a: 0, b: 3, with: 'six' }], 'Replace') as Promise<number>;
+  await tick(5);
+  expect(await inside(pv).replaceEach([{ a: 4, b: 7, with: 'ten' }], 'Replace')).toBe(0);
+  expect(said.at(-1)).toMatch(/still updating/);
+  expect([...(inside(pv).replaced as unknown as Map<string, number>).values()]).toEqual([Infinity]);
+  write();
+  expect(await first).toBe(1);
+});
+
+it('a second move of a spectrum is not made on a page that a failed first one drew again', async () => {
+  const { p } = await openProject(), c = p.compounds.find((k) => spectrumItems(k).length)!;
+  const x = new SiSpectraPage({
+    project: p, compound: c, section: null, flash: () => {}, idOf: () => '2a', contentsOf: () => null, sizeOf: () => null, pictureOf: () => null,
+    pdfPages: async () => [{ src: 'data:image/png;base64,AAAA', w: 792, h: 612 }], contentBox: async () => null, inkMap: async () => null,
+    act: (g: () => Promise<unknown>) => tick(5).then(g).catch(() => { x.el.remove(); }), chosen: () => {}, openSection: () => {}, openData: () => {},
+  } as never);
+  document.body.append(x.el);
+  await vi.waitFor(() => expect(x.el.querySelector('[data-key="id_size"]')).toBeTruthy(), { timeout: 3000 });
+  expect(x.el.querySelectorAll('.si-spectra-list button').length).toBeGreaterThan(1);
+  const save = vi.spyOn(p, 'saveCompound').mockRejectedValue(new Error('The disk is full.'));
+  await Promise.all([x.move(1), x.move(1)]);
+  expect(save).toHaveBeenCalledTimes(1);
+});

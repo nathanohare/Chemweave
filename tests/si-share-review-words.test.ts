@@ -234,6 +234,55 @@ describe('what others changed, in words', () => {
     expect(done(v.a, before)).toEqual(['Table: Deleted']);
   });
 
+  it('says a resolved comment as resolved, deleted or open after a change to it was put back', async () => {
+    const at = compoundAnchor(C, 'yield'), flag: Do = async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', true, 'Weigh again'); }, gone: Do = async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', false); };
+    const resolve = (isDone: boolean): Do => async (p) => { await p.project.resolveFlag(at, isDone); };
+    // (resolved by the other, put back, and resolved again)
+    const x = await apart(none, flag), open = seenAll(x.a.live.session.state);
+    await later(x, [x.b, resolve(true)]); await rejectAll(x, open); await later(x, [x.b, resolve(true)]);
+    expect(done(x.a, open)).toEqual(['Comment on Yield: Resolved']);
+    // (a resolved one deleted, put back, and then deleted again or opened)
+    for (const [then, said] of [[gone, 'Deleted'], [resolve(false), 'Weigh again']] as const) {
+      const y = await apart(none, async (p) => { await flag(p); await resolve(true)(p); }), was = seenAll(y.a.live.session.state);
+      await later(y, [y.b, gone]); await rejectAll(y, was);
+      expect(done(y.a, was)).toEqual(['Comment on Yield: Resolved']);
+      await later(y, [y.b, then]);
+      expect(done(y.a, was)).toEqual([`Comment on Yield: ${said}`]);
+    }
+  });
+
+  it('lists nothing where both resolved one comment at the same time', async () => {
+    const at = compoundAnchor(C, 'yield'), resolve = (by: string, when: string): Do => async (p) => { await p.project.resolveFlag(at, true, { by, at: when }); };
+    const t = await apart(none, async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', true, 'Weigh again'); }), wasA = seenAll(t.a.live.session.state), wasB = seenAll(t.b.live.session.state);
+    await resolve('A', '2031-01-01T00:00:00')(t.a); await resolve('B', '2031-01-01T00:00:05')(t.b);
+    await later(t);
+    expect([list(t.a, wasA), list(t.b, wasB)]).toEqual([[], []]);
+  });
+
+  it('says which comment was kept, and one opened again against an edit of it as opened again', async () => {
+    const at = compoundAnchor(C, 'yield'), edit = (text: string): Do => async (p) => { await p.project.editFlagNote(at, null, text); };
+    const start = async () => apart(none, async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', true, 'Weigh again'); await p.project.resolveFlag(at, true); });
+    const x = await start();
+    await edit('Dry it')(x.a); await later(x, [x.b, edit('Filter it')]);
+    const [c] = reviewer(x.a).open(nothing()).filter((k) => k.type === 'conflict');
+    await x.a.live.review([{ decide: c.id, choice: 'accept' }]);
+    expect(done(x.a, nothing()).join()).toMatch(/Resolved: (Dry|Filter) it/);
+    const y = await start();
+    await y.a.project.resolveFlag(at, false); await later(y, [y.b, edit('Dry it')]);
+    const said = list(y.a).filter((k) => k.includes(' / ')).join();
+    expect(said).toContain('Reopened');
+    expect(said).toContain('Resolved: Dry it');
+    expect(said).not.toMatch(/Deleted|Kept/);
+  });
+
+  it('lists an edit of a reference that two added as the edit alone', async () => {
+    const write = (id: string, title: string): Do => async (p) => { await p.folder.writeText('references.json', JSON.stringify([{ id, title, doi: '10.1000/one' }], null, 2) + '\n'); };
+    const t = await apart(write('r-aaaaaa1', 'A title'), write('r-bbbbbb2', 'A title')), was = seenAll(t.a.live.session.state);
+    await later(t, [t.b, async (p) => { await p.folder.writeText('references.json', ((await p.folder.readText('references.json')) ?? '').replaceAll('A title', 'Another title')); }]);
+    expect(list(t.a, was).join()).toContain('Another title');
+    expect(list(t.a, was).join()).not.toMatch(/→ -/);
+  });
+
   it('lists a file that is an empty list now, and no column whose alignment says the same', async () => {
     const at = (p: Program): string => `${p.project.compound(C).folder}/extra.json`;
     const t = await apart(none, async (p) => { await p.folder.writeBytes(at(p), Uint8Array.of(0xff, 0xfe, 0, 0x80)); }), was = seenAll(t.a.live.session.state);
