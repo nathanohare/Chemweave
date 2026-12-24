@@ -4371,8 +4371,8 @@ export class Editor {
     const small = { headLength: lw * SMALL_HEAD.length, headWidth: lw * SMALL_HEAD.width };
     const look = this.arrowLook;
     const usual = { headLength: look.headLength ?? lw * 10, headWidth: look.headWidth ?? lw * 2.5 };
-    // (the usual one is the tool's now, or the drawing's: one drawn before the tool was changed is no head sized by hand)
-    const st = this.doc.style, plain = { headLength: st.arrowHeadLength ?? lw * 10, headWidth: st.arrowHeadWidth ?? lw * 2.5 };
+    // (or the one arrows have where no size is set: one drawn before the style's head size was set is no head sized by hand)
+    const plain = { headLength: lw * 10, headWidth: lw * 2.5 };
     const is = (h: typeof small) => Math.abs((r.headLength ?? usual.headLength) - h.headLength) < 0.01 && Math.abs((r.headWidth ?? usual.headWidth) - h.headWidth) < 0.01;
     if (push.small && (is(usual) || is(plain))) Object.assign(patch, small);
     else if (!push.small && is(small)) Object.assign(patch, usual);
@@ -4946,7 +4946,7 @@ export class Editor {
         if (others.length ? pull > 0 : n.y > 0) n = mul(n, -1);
         for (const atom of [b.a1, b.a2]) {
           const toward = norm(sub(doc.atoms.get(atom)!, mid));
-          const push = pushArrow(doc, m, { kind: 'bond', id }, { kind: 'atom', id: atom }, { side: dot(perp(toward), n) >= 0 ? 1 : -1, fishhook: true });
+          const push = pushArrow(doc, m, { kind: 'bond', id }, { kind: 'atom', id: atom }, { side: dot(perp(toward), n) >= 0 ? 1 : -1, fishhook: true, lineWidth: this.arrowWidth() });
           if (push) made.push(this.addPushArrow(push, { sweep: 120 * DEG, headStyle: 'halfLeft' }).id);
         }
       }

@@ -78,7 +78,7 @@ function thingsNear(doc: Doc, m: Measure, id: number, skip: ReadonlySet<number>)
   }
   // (nor a hidden figure's text)
   const away = figureHeld(doc).hidden.captions;
-  for (const c of doc.captions.values()) if (!c.hidden && !away.has(c.id) && dist(c, a) < 6 * L && plainText(c.runs).length <= 40) { const b = m.captionBox(c); if (near(b)) boxes.push(b); }
+  for (const c of doc.captions.values()) if (!c.hidden && !c.ole?.hidden && !away.has(c.id) && dist(c, a) < 6 * L && plainText(c.runs).length <= 40) { const b = m.captionBox(c); if (near(b)) boxes.push(b); }
   for (const r of doc.arrows.values()) if ((r.sweep || r.bez?.length) && arrowDrawn(doc, r) && dist(r.tail, a) < 6 * L) for (const p of arrowPath(r, 24)) if (dist(p, a) < 1.2 * L) points.push(p);
   // (far enough from a curved arrow's line for both dots to show clear of it)
   const r = PAIR_SIZE / 2, clear = PAIR_HALF + 0.13 * L;

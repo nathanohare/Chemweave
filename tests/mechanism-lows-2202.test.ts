@@ -5,8 +5,10 @@
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { removableHydrogens } from '../src/chem/hydrogens';
+import { chargeSpot } from '../src/chem/charge-signs';
 import { pairDirs } from '../src/chem/lone-pairs';
 import { SMALL_HEAD, cleanUpArrow, pushArrow, pushPins } from '../src/chem/mechanism';
+import { makePin } from '../src/chem/pins';
 import { plainMeasure } from '../src/chem/reaction';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
@@ -33,6 +35,10 @@ describe('Hiding hydrogens', () => {
     // (from the middle of the other's bond)
     doc.edit('Move', () => doc.updateArrow(arrow, { head: { x: 100, y: 100 - 0.6 * L } }));
     expect(removableHydrogens(doc, [c])).toEqual([h1]);
+    // (nor does a hidden one)
+    doc.edit('Hide', () => doc.updateArrow(arrow, { hidden: true }));
+    expect(removableHydrogens(doc, [c]).length).toBe(2);
+    doc.edit('Show', () => doc.updateArrow(arrow, { hidden: undefined }));
     // (a straight reaction arrow there holds nothing)
     doc.edit('Straight', () => doc.updateArrow(arrow, { sweep: 0 }));
     expect(removableHydrogens(doc, [c]).length).toBe(2);
@@ -55,6 +61,27 @@ describe('Lone pairs beside a hidden diagram', () => {
     };
     expect(place(false, true)).not.toEqual(place(false, false));
     expect(place(true, true)).toEqual(place(true, false));
+  });
+});
+
+describe('A charge beside a hidden diagram', () => {
+  it('is not pushed aside by a sign on an atom of it', () => {
+    const spot = (hidden: boolean, sign: boolean) => {
+      const doc = new Doc(), L = doc.style.bondLength, m = plainMeasure(doc);
+      let o = 0;
+      doc.edit('Draw', () => { o = doc.addAtom(100, 100, 8, { charge: -1 }).id; doc.addBond(doc.addAtom(100, 100 + L, 6).id, o, 1); });
+      const free = chargeSpot(doc, m, o, 5);
+      if (!sign) return [free.x, free.y];
+      doc.edit('Diagram', () => {
+        const x = doc.addAtom(free.x + 0.3 * L, free.y - 0.3 * L, 6).id;
+        doc.addShape({ kind: 'symbol', symbol: 'Minus', x1: free.x - 2, y1: free.y - 2, x2: free.x + 2, y2: free.y + 2, pin: makePin(doc, 'atom', [x], free) } as never);
+        doc.addShape({ kind: 'rect', x1: 60, y1: 60, x2: 140, y2: 98, ...(hidden ? { hidden: true } : {}), energy: {}, frame: { atoms: [x], captions: [], arrows: [], shapes: [], padX: 4, padY: 4, fit: false } } as never);
+      });
+      const at = chargeSpot(doc, m, o, 5);
+      return [at.x, at.y];
+    };
+    expect(spot(false, true)).not.toEqual(spot(false, false));
+    expect(spot(true, true)).toEqual(spot(true, false));
   });
 });
 
@@ -83,11 +110,11 @@ describe('The head of a curved arrow', () => {
     const r = { ...LOOK, tail: thick.tail, head: thick.head, sweep: thick.sweep, bez: thick.bez, pin: pushPins(doc, thick), lineWidth: 3 * doc.style.lineWidth };
     expect(shape(cleanUpArrow(doc, m, r)!)).toEqual(shape(thick));
   });
-  it('of the drawing\'s own size becomes the small one in a tight loop, whatever the arrow tool is set to now', () => {
+  it('drawn before the style\'s head size was set becomes the small one in a tight loop', () => {
     const { doc } = ion(), scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
     host.append(scene, overlay); document.body.append(host);
-    const ed = new Editor(doc, new Renderer(scene, overlay), host) as unknown as { arrowLook: object; pushPatch(r: object, p: object): { headLength?: number } };
-    Object.defineProperty(ed, 'arrowLook', { value: { headLength: 25, headWidth: 9 } });
+    const ed = new Editor(doc, new Renderer(scene, overlay), host) as unknown as { pushPatch(r: object, p: object): { headLength?: number } };
+    doc.edit('Style', () => { doc.style.arrowHeadLength = 25; doc.style.arrowHeadWidth = 9; });
     const lw = doc.style.lineWidth, r = { ...LOOK, tail: { x: 0, y: 0 }, head: { x: 9, y: 0 }, sweep: 1, headLength: 10 * lw, headWidth: 2.5 * lw, lineWidth: lw };
     const push = { tail: r.tail, head: r.head, sweep: 1, small: true };
     expect(ed.pushPatch(r, push).headLength).toBeCloseTo(lw * SMALL_HEAD.length, 6);

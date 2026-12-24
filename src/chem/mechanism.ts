@@ -529,7 +529,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
       const along = angleOf(sub(h.at, t.at));
       const curl = usualSweep(chordLen / L);
       const small = chordLen < 0.8 * L;
-      const headLen = 0.8 * (small ? Math.min(hl, lw * SMALL_HEAD.length) : hl);
+      const headLen = 0.8 * (small ? lw * SMALL_HEAD.length : hl);
       // (a short one is a U, taller than a circle's arc, so that it is nearly straight where its head is)
       const tallest = uShape(chordLen / L);
       // (too low for its line to show beyond its head)
