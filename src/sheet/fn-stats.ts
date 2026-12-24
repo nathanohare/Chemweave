@@ -279,7 +279,9 @@ const rankFn = (avg: boolean): FnDef => ({
     const order = optNumber(args, 2, 0);
     if (isError(order)) return order;
     const asc = order !== 0;
-    const same = (v: number) => sigFigs15(v) === sigFigs15(x);
+    // (numbers equal to 15 digits differ by no more than 1 in the 15th: the others needn't be rounded to tell, which takes long over thousands of cells)
+    const x15 = sigFigs15(x), near = Math.abs(x) * 2e-14;
+    const same = (v: number) => v === x || (Math.abs(v - x) <= near && sigFigs15(v) === x15);
     const ties = xs.filter(same).length;
     if (!ties) return ERR.na('The number is not in the list');
     const before = xs.filter((v) => !same(v) && (asc ? v < x : v > x)).length;

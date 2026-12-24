@@ -112,6 +112,26 @@ function bracketBefore(text: string, end: number): string {
 }
 
 /**
+ * How many digits before the sign at `sign` (typed just now) are the charge of an ion in square brackets, the 2 of [SO4]2-:
+ * all of them, less those of a metal dimer, [Rh(cod)Cl]2-, or of a group that repeats, the 4 of CH3[CH2]4-CH3, whose
+ * hyphen is a bond. 0 where it is no such sign.
+ */
+export function bracketCharge(text: string, sign: number): number {
+  if (!/[+\-−–]/.test(text[sign] ?? '')) return 0;
+  let at = sign;
+  while (at > 0 && /\d/.test(text[at - 1])) at--;
+  if (at === sign || text[at - 1] !== ']') return 0;
+  const formula = bracketBefore(text, at);
+  return dimerUnit(formula) || (text[sign] !== '+' && organicUnit(formula)) ? 0 : sign - at;
+}
+
+/** Whether a bracket's formula is an organic group, which repeats, not an ion: a carbon with hydrogens or a group such as Me, and no metal ([CH2], [CH2CH2O], [SiMe2O]; not [SO4], [Fe(CN)6] or [PtMe4]). */
+function organicUnit(formula: string): boolean {
+  if (!/C\d{0,3}H|CD2|CF2|Me|Et|Pr|Bu|Ph|Bn/.test(formula)) return false;
+  return ![...formula.matchAll(/[A-Z][a-z]?/g)].some((m) => isMetal(SYMBOLS.indexOf(m[0])));
+}
+
+/**
  * The places of the digits and signs of the charges in `text` that are raised without being asked for
  * (labels of schemes and diagrams, converted ink): what Raise Charge Digits raises, less what is as
  * likely something else. Those are a bond or an arrow after a count (Fe2-μ-OH, Co2-(CO)8, [Rh(cod)Cl]2-(BINAP), TS23->INT23),
