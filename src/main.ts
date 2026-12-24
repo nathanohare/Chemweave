@@ -14748,10 +14748,10 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   },
   'copy-svg': async () => {
     const o = pickedFigure();
-    // (as the page shows it, turned and flipped: the other Copy As give a flipped structure as another program reads it)
-    const d = o && structureDoc(o.contents, ws.active.document!.t.drawingStyle);
+    // (turned as on its page; flipped one way as the other Copy As have it, its atom labels written the right way round, both ways as the half turn it is)
+    const d = pickedFigureDoc(), turned = turnOf(o ?? undefined), half = !!turned?.flipH && turned.flipV;
     const turn = copyTurnNow();
-    const got = d ? await drawingSvgToShare(d, null, undefined, turnOf(o)) : await pickedPictureSvg();
+    const got = d ? await drawingSvgToShare(d, null, undefined, (turned?.rot ?? 0) + (half ? 180 : 0)) : await pickedPictureSvg();
     if (got && !got.svg && got.missed) { flash(SVG_NOT_READ, 8000); return; }
     const svg = got?.svg;
     if (!svg) { flash('Click a structure, diagram or picture first, then Copy as SVG.'); return; }

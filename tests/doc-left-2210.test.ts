@@ -8,12 +8,14 @@ import { docMode } from './doc-mode-harness';
 import { objectRun, newDocument, type DocText, type Float } from '../src/document/document';
 import { stackOrder } from '../src/document/arrange';
 import type { DocFile } from '../src/document/doc-file';
-import type { Rect, Vec } from '../src/geom';
+import { turnAbout, type Rect, type Vec } from '../src/geom';
 import { breakPoints, layoutText, widePieces } from '../src/text/layout';
 import { applyPreviewFormats, type PreviewFormat } from '../src/si/preview-format';
 import { fromPubmed } from '../src/library/online';
 import { drawingSvgToShare } from '../src/io/clipboard';
 import { Doc } from '../src/model';
+import { turnItems } from '../src/document/doc-paint';
+import type { Item } from '../src/render/vector';
 
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const pic = (float?: Partial<Float>, more: object = {}) => ({ kind: 'picture', src: PNG, w: 100, h: 80, px: { w: 100, h: 80 }, ...(float ? { float: { wrap: 'square', x: 0, y: 0, ...float } } : {}), ...more });
@@ -54,6 +56,10 @@ describe('Dragging a floating figure', () => {
     expect(view.sketch).toBeNull();
     send('pointermove', { x: 350, y: top + 340 });
     expect(view.sketch).toEqual({ x1: 300, y1: top + 300, x2: 400, y2: top + 380 });
+    // (near the foot of the page: above the bottom margin, where it lands)
+    const pg = f.layout().pages[1], foot = pg.top + pg.h - pg.setup.bottom;
+    send('pointermove', { x: 350, y: pg.top + pg.h - 20 });
+    expect(view.sketch!.y2).toBeCloseTo(foot, 0);
     // back over its own page: no outline
     send('pointermove', { x: 350, y: 300 });
     expect(view.sketch).toBeNull();
@@ -72,6 +78,14 @@ describe('Dragging a floating figure', () => {
     expect(at(f, 5).y).toBeGreaterThan(pg.h / 2);
     f.ed.undo();
     expect(f.t).toBe(before);
+  }, 60000);
+
+  it('with text above and below, dropped there it goes to the next page with no message that says it stayed', async () => {
+    const flash = vi.fn();
+    const { dm, f } = await docMode({ runs: [objectRun(5, {}), { text: lines(90) }], objects: { 5: pic({ wrap: 'topBottom' }) }, paras: Array.from({ length: 90 }, () => ({})) } as never, { flash });
+    const o = at(f, 5), pg = f.layout().pages[0];
+    drag(dm, { x: o.x + 5, y: o.y + 5 }, { x: o.x + 5, y: pg.top + pg.h - pg.setup.bottom - 40 });
+    expect(flash).not.toHaveBeenCalled();
   }, 60000);
 
   it('takes a hidden figure of its group to the same paragraph', async () => {
@@ -103,9 +117,36 @@ describe('A hidden figure picked in the Selection Pane', () => {
     expect(fl(f, 5).yFrom).toBeUndefined();
     document.querySelectorAll('.float-box').forEach((e) => e.remove());
   }, 60000);
+  it('goes to its Position with the rest of its hidden group', async () => {
+    const { dm, f } = await start([objectRun(5, {}), objectRun(6, {}), { text: 'Text' }], { 5: pic({ name: 'A', group: 1, hidden: true }), 6: pic({ name: 'B', group: 1, x: 110, y: 30, hidden: true }) }, 1);
+    const ui = inner(dm).arranging;
+    ui.selectionPane();
+    [...document.querySelectorAll<HTMLElement>('.sel-row .sel-name')].find((e) => e.textContent!.endsWith('B'))!.click();
+    ui.positionMenu(0, 0);
+    choose('Bottom Right, Square Wrapping');
+    const { page } = f.t;
+    expect([fl(f, 6).x, fl(f, 6).y].map(Math.round)).toEqual([page.w - page.left - page.right - 100, page.h - page.top - page.bottom - 80]);
+    expect([fl(f, 6).x - fl(f, 5).x, fl(f, 6).y - fl(f, 5).y].map(Math.round)).toEqual([110, 30]);
+    document.querySelectorAll('.float-box').forEach((e) => e.remove());
+  }, 60000);
 });
 
 describe('A turned picture', () => {
+  it('has the corner dragged follow the mouse, and the corner across stay, at any angle', async () => {
+    for (const rot of [30, 90, 180, 270]) {
+      const { dm, f } = await start([objectRun(5, {}), { text: 'Text' }], { 5: pic({ wrap: 'front', x: 150, y: 150 }, { rot }) }, 1);
+      pick(f, 5);
+      const corner = (sx: number) => { const o = at(f, 5), m = { x: o.x + o.w / 2, y: o.y + o.h / 2 }; return turnAbout({ x: m.x + (sx * o.w) / 2, y: m.y + (sx * o.h) / 2 }, m, rot); };
+      const from = corner(1), across = corner(-1);
+      const to = { x: across.x + (from.x - across.x) * 1.5, y: across.y + (from.y - across.y) * 1.5 };
+      drag(dm, from, to);
+      expect(at(f, 5).w, `${rot}`).toBeCloseTo(150, 0);
+      expect(Math.hypot(corner(1).x - to.x, corner(1).y - to.y), `${rot}`).toBeLessThan(0.5);
+      expect(Math.hypot(corner(-1).x - across.x, corner(-1).y - across.y), `${rot}`).toBeLessThan(0.5);
+      f.ed.undo();
+      expect(at(f, 5).w).toBe(100);
+    }
+  }, 60000);
   it('is resized by its corner where that is shown, turned with it', async () => {
     const { dm, f } = await start([objectRun(5, {}), { text: 'Text' }], { 5: pic({ wrap: 'front', x: 100, y: 100 }, { rot: 90 }) }, 1);
     pick(f, 5);
@@ -120,17 +161,20 @@ describe('A turned picture', () => {
   }, 60000);
 });
 
-describe('Copy as SVG of a figure turned or flipped on its page', () => {
+describe('Copy as SVG of a figure rotated on its page', () => {
   const size = (svg: string) => { const [, , w, h] = /viewBox="([^"]+)"/.exec(svg)![1].split(/[\s,]+/).map(Number); return { w, h }; };
-  const figure = () => { const d = new Doc(); d.edit('Add', () => { d.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 100, y2: 40 } as never); d.addCaption({ x: 10, y: 25, runs: [{ text: 'Word' }] } as never); }); return d; };
-  it('is as the page shows it, its words the right way round', async () => {
-    const flat = size((await drawingSvgToShare(figure(), null, 0))!.svg);
-    const quarter = size((await drawingSvgToShare(figure(), null, 0, { rot: 90, flipH: false, flipV: false }))!.svg);
+  it('is as the page shows it', async () => {
+    const d = new Doc();
+    d.edit('Add', () => { d.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 100, y2: 40 } as never); });
+    const flat = size((await drawingSvgToShare(d, null, 0))!.svg), quarter = size((await drawingSvgToShare(d, null, 0, 90))!.svg);
     expect([quarter.w, quarter.h].map(Math.round)).toEqual([flat.h, flat.w].map(Math.round));
-    const over = (await drawingSvgToShare(figure(), null, 0, { rot: 0, flipH: true, flipV: false }))!.svg;
-    expect(Math.round(size(over).w)).toBe(Math.round(flat.w));
-    expect(over).toContain('Word');
-    expect(over).not.toMatch(/scale\(\s*-1|matrix\(\s*-1/);
+    expect((await drawingSvgToShare(d, null, 0, 360))!.svg).toBe((await drawingSvgToShare(d, null, 0))!.svg);
+  });
+  it('and flipped both ways is a half turn, words and all, in a PDF too', () => {
+    const word = { kind: 'text', x: 10, y: 20, text: 'OH', size: 10, family: 'Arial', widths: [7, 7] } as never as Item, box = { x: 0, y: 0, w: 100, h: 40 };
+    const both = turnItems([word], box, { rot: 0, flipH: true, flipV: true })[0] as { x: number; y: number; angle?: number };
+    // (its start goes to the point across the middle, and it reads the other way up)
+    expect([both.x, both.y, both.angle].map((v) => Math.round(v!))).toEqual([90, 20, 180]);
   });
 });
 
@@ -154,10 +198,12 @@ describe('A table whose width Word keeps as a share of the text\'s', () => {
     const table = { cols: [200, 200], rows: [[{ runs: [{ text: 'A' }] }, { runs: [{ text: 'B' }] }]], width: { pct: 80 } };
     const { dm, f } = await start([objectRun(9, {}), { text: '\nAfter' }], { 9: { kind: 'table', table } }, 2);
     const now = () => (f.t.objects[9] as { table: typeof table }).table;
-    inner(dm).setTable(9, { ...now(), cols: [100, 200] }, 'Column Width');
-    expect(now().width).toEqual({ pct: 60 });
-    inner(dm).setTable(9, { ...now(), cols: [150, 150] }, 'Even Columns');
-    expect(now().width).toEqual({ pct: 60 });
+    const text = f.layout().textW;
+    // (the share of the text's width that the columns take, whatever Word's own share of it was)
+    inner(dm).setTable(9, { ...now(), cols: [text / 4, text / 4] }, 'Column Width');
+    expect(now().width).toEqual({ pct: 50 });
+    inner(dm).setTable(9, { ...now(), cols: [text / 8, text * 3 / 8] }, 'Column Width');
+    expect(now().width).toEqual({ pct: 50 });
     f.ed.undo(); f.ed.undo();
     expect(now().width).toEqual({ pct: 80 });
   }, 60000);
@@ -175,6 +221,11 @@ describe('Text written with no spaces between words', () => {
     }
     // the repeat and shortening marks stay on their word's line
     for (const t of ['ต่างๆนานา', 'กรุงเทพฯเมือง']) for (const w of widePieces(t)) expect(/^[ๆฯ]/.test(w)).toBe(false);
+    // a break where a zero-width space marks a word's end
+    expect(widePieces('ภาษา\u200bไทย')).toEqual(['ภาษา\u200b', 'ไทย']);
+    expect(breakPoints('ភាសា\u200bខ្មែរ')).toEqual([5, 10]);
+    // (never before a consonant with the sign that closes a syllable, U+103A, on it)
+    for (const w of widePieces('ဆိုဒီယမ်ကလိုရိုက်')) expect(w[1]).not.toBe('\u103a');
     // (a no-break space, a formula and English words beside it as before)
     expect(breakPoints('the NaCl solution')).toEqual([4, 9, 17]);
   });
@@ -201,17 +252,20 @@ describe('Bullets in the SI\'s Live Preview', () => {
     expect(out.paras).toEqual([{ list: 'bullet' }, { soft: true, list: 'bullet', cont: true }, { list: 'bullet' }]);
     // and taken off again
     expect(applyPreviewFormats(out, spans, [], three({ list: '' })).paras).toEqual([{}, { soft: true }, {}]);
+    // (past a line of the item with no words)
+    const gap = { runs: [{ text: 'One\n\nmore' }], paras: [{}, { soft: true }, { soft: true }] } as unknown as DocText;
+    expect(applyPreviewFormats(gap, [{ start: 0, end: 9, src: 'p' }], [], [look('a', 0, 'One', { list: 'bullet' }), look('b', 5, 'more', { list: 'bullet' })]).paras[2]).toEqual({ soft: true, list: 'bullet', cont: true });
     // (with no item above it, it has its own)
     expect(applyPreviewFormats(doc(), spans, [], [look('b', 4, 'more', { list: 'bullet' })]).paras[1]).toEqual({ soft: true, list: 'bullet' });
   });
 });
 
 describe('An article number from PubMed', () => {
-  // (elocationid and pages as PubMed's own summaries have them: esummary, read December 2026)
+  // (elocationid as PubMed's esummary has it; the first is PMID 37521200's, read December 2026)
   const pages = (d: object) => fromPubmed('1', { title: 'T', source: 'J Test', volume: '106', pages: '', ...d }).pages;
   it('is taken where there are no pages', () => {
     expect(pages({ elocationid: 'pii: 154078. doi: 10.1016/j.tetlet.2022.154078' })).toBe('154078');
-    expect(pages({ elocationid: 'pii: e0123456. doi: 10.1371/journal.pone.0123456' })).toBe('e0123456');
+    expect(pages({ elocationid: 'pii: e2101234118. doi: 10.1073/pnas.2101234118' })).toBe('e2101234118');
     expect(pages({ elocationid: 'pii: 154078' })).toBe('154078');
     expect(pages({ elocationid: 'pii: 154078. doi: 10.1016/x', pages: '1215' })).toBe('1215');
   });

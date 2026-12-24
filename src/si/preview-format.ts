@@ -382,7 +382,12 @@ export function applyPreviewFormats(doc: DocText, sources: readonly SourceSpan[]
     }
   }
   // (with no bullet or number of their own, as in a document: TextEditing.setItems)
-  if (paras) for (const i of [...joined].sort((a, b) => a - b)) if (paras[i].list && paras[i].list === paras[i - 1]?.list) paras[i] = { ...paras[i], cont: true };
+  if (paras) for (const i of [...joined].sort((a, b) => a - b)) {
+    // (past the item's lines above with no words, which no piece can be kept by)
+    let k = i - 1;
+    while (k > 0 && !paras[k].list && goesOn(paras[k])) k--;
+    if (paras[i].list && paras[i].list === paras[k]?.list) paras[i] = { ...paras[i], cont: true };
+  }
   if (edits.length) runs = rt.applyStyles(runs, edits);
   return runs === doc.runs && !paras ? doc : { ...doc, runs, ...(paras ? { paras } : {}) };
 }

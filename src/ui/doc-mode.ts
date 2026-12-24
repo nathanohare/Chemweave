@@ -358,6 +358,9 @@ const lookExtentOf = (o: DocObject) => lookExtent(lookOf(o));
 /** A floating figure's box (its frame and shadow included) from its top left corner, in the layout's coordinates; `unseen` for one not shown. */
 interface FloatBoxAt { id: number; x: number; y: number; unseen?: boolean }
 
+/** A turned floating figure whose handle is dragged: how it floated, its turn (degrees clockwise) and its size then. */
+interface Turned { float: Float; rot: number; w: number; h: number }
+
 /** Where floating figures' boxes are on the pages (for one hidden in the Selection Pane, where it would be). */
 const boxesOf = (f: DocFile, ids: number[]): FloatBoxAt[] => ids.flatMap((id): FloatBoxAt[] => {
   const lay = f.layout();
@@ -513,7 +516,7 @@ export class DocumentMode {
   private dragging:
     | { kind: 'text' }
     | { kind: 'box' }
-    | { kind: 'resize'; id: number; w0: number; h0?: number; scale0: number; /** The scale at which it is as wide as it can be shown. */ most?: number; x0: number; left?: boolean; top?: boolean; float?: Float; /** Set once the drag has made its undo step (the moves after it join that step). */ recorded?: boolean; /** Where a point is with the figure's turn taken off. */ flat?: (p: Vec) => Vec }
+    | { kind: 'resize'; id: number; w0: number; h0?: number; scale0: number; /** The scale at which it is as wide as it can be shown. */ most?: number; x0: number; left?: boolean; top?: boolean; float?: Float; /** Set once the drag has made its undo step (the moves after it join that step). */ recorded?: boolean; /** Where a point is with the figure's turn taken off. */ flat?: (p: Vec) => Vec; /** One turned and floating: how it floated, moved as it is sized so the corner across stays where it shows. */ turned?: Turned }
     | { kind: 'move'; id: number; from: { x: number; y: number }; float: Float; moved: boolean; others: [number, Float][]; boxes?: FloatBoxAt[]; to?: { x: number; y: number } }
     | { kind: 'inline'; id: number; from: { x: number; y: number }; to: number | null }
     | { kind: 'paint'; drag: PaintDrag }
@@ -521,7 +524,7 @@ export class DocumentMode {
     | { kind: 'figure'; geo?: string; from: { x: number; y: number }; to: { x: number; y: number } }
     | { kind: 'shape'; id: number; w0: number; h0: number; from: { x: number; y: number }; /** A step of Undo made for this drag already (the moves after it join it). */ stepped?: boolean }
     | { kind: 'offer' }
-    | { kind: 'frame'; id: number; frame: FigureFrame; k: number; min: { w: number; h: number }; from: { x: number; y: number }; flat?: (p: Vec) => Vec; /** A step of Undo made for this drag already (the moves after it join it). */ stepped?: boolean }
+    | { kind: 'frame'; id: number; frame: FigureFrame; k: number; min: { w: number; h: number }; from: { x: number; y: number }; flat?: (p: Vec) => Vec; turned?: Turned; /** A step of Undo made for this drag already (the moves after it join it). */ stepped?: boolean }
     | null = null;
   /** Making a document's structures figures: the offer when it opens, and the preview of the figures. */
   private readonly figureOffer: FigureOffer;
@@ -802,6 +805,12 @@ export class DocumentMode {
       },
       float: (id) => this.setWrap(id, 'square'),
       changed: () => this.typingAgain(),
+      hiddenAt: (id) => {
+        const f = this.file, b = f && floatOf(f.t.objects[id]) ? boxesOf(f, [id])[0] : undefined, size = f?.layout().sizes.get(id);
+        if (!f || !b || !size) return null;
+        const [l, t] = lookExtentOf(f.t.objects[id]);
+        return { page: pageAtY(f.layout(), b.y), x: b.x + l, y: b.y + t, w: size.w, h: size.h };
+      },
       keepOnPage: (page, ids) => {
         const f = this.file;
         if (!f) return;
@@ -1068,9 +1077,10 @@ export class DocumentMode {
     if (o?.kind !== 'table') return;
     const keep = go !== undefined ? go : f.box?.id === id ? f.box.cell ?? null : null;
     // (a width Word keeps as a share of the text's goes with the columns, so Word shows the table as wide as here)
-    if (typeof table.width === 'object' && table.width === o.table.width) {
-      const total = (t: TableData) => t.cols.reduce((a, b) => a + b, 0), k = total(table) / Math.max(1e-6, total(o.table));
-      if (Number.isFinite(k) && Math.abs(k - 1) > 0.002) table = { ...table, width: { pct: Math.max(0.02, Math.min(1000, Math.round(table.width.pct * k * 100) / 100)) } };
+    if (typeof table.width === 'object' && typeof o.table.width === 'object' && table.width.pct === o.table.width.pct) {
+      const total = (t: TableData) => t.cols.reduce((a, b) => a + b, 0), now = total(table);
+      const room = this.tableRoom(f, id) + (f.layout().tables.get(id)?.indent ?? 0);
+      if (Math.abs(now - total(o.table)) > 0.5 && room > 0) table = { ...table, width: { pct: Math.max(0.02, Math.min(1000, Math.round((now / room) * 10000) / 100)) } };
     }
     f.endBox();
     // (the Table tab stays up while the table changes)
@@ -4332,6 +4342,20 @@ export class DocumentMode {
     return (p) => turnAbout(p, mid, -rot);
   }
 
+  /** A turned floating figure as its handle is pressed (one lined up in the margins stays so, but from a left corner). */
+  private turnedAt(id: number, o: { w: number; h: number }, left: boolean): { turned?: Turned } {
+    const obj = this.file!.t.objects[id], fl = floatOf(obj), rot = turnOf(obj)?.rot;
+    if (!fl || !rot || (fl.align && !left)) return {};
+    return { turned: { float: unaligned(fl, boxWidth(obj, o.w), this.objectPage(id)), rot, w: o.w, h: o.h } };
+  }
+
+  /** How a turned figure sized to `w` by `h` from a corner floats, for the corner across from it to stay where it shows (it turns about its middle, which moves). */
+  private turnedFloat({ float, rot, w: w0, h: h0 }: Turned, w: number, h: number, left = false, top = false): Float {
+    const dw = (w - w0) / 2, dh = (h - h0) / 2;
+    const q = turnAbout({ x: left ? -dw : dw, y: top ? -dh : dh }, { x: 0, y: 0 }, rot);
+    return { ...float, x: float.x + q.x - dw, y: float.y + (this.upDownFixed([float]) ? 0 : q.y - dh) };
+  }
+
   /** Near the edge of a placed object (where a text box is picked or moved rather than typed into). */
   private nearEdge(id: number, p: { x: number; y: number }): boolean {
     const o = this.file?.layout().objects.find((x) => x.id === id);
@@ -4443,7 +4467,7 @@ export class DocumentMode {
         if (obj.kind === 'drawing') {
           // (from a left corner the figure's left edge moves: one lined up in the margins moves from where that put it, no longer lined up)
           const fl = obj.float && other.left ? unaligned(obj.float, boxWidth(obj, o.w), this.objectPage(picked)) : obj.float;
-          this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, ...this.scaleShown(picked, o.w), x0: other.left ? o.x + o.w : o.x, ...other, ...(fl ? { float: fl } : {}), ...(flat ? { flat } : {}) };
+          this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, ...this.scaleShown(picked, o.w), x0: other.left ? o.x + o.w : o.x, ...other, ...(fl ? { float: fl } : {}), ...(flat ? { flat, ...this.turnedAt(picked, o, other.left) } : {}) };
           s.setPointerCapture(e.pointerId);
           return;
         }
@@ -4463,12 +4487,12 @@ export class DocumentMode {
           const fr = obj.frame, k = o.w / Math.max(1e-6, fr.w);
           const b = emptyContents(obj.contents) ? null : figures.record(obj.contents, f.t.drawingStyle).pic?.box;
           const min = { w: Math.max(18 / k, b ? b.x2 - fr.x : 0), h: Math.max(18 / k, b ? b.y2 - fr.y : 0) };
-          this.dragging = { kind: 'frame', id: picked, frame: fr, k, min, from: q, ...(flat ? { flat } : {}) };
+          this.dragging = { kind: 'frame', id: picked, frame: fr, k, min, from: q, ...(flat ? { flat, ...this.turnedAt(picked, o, false) } : {}) };
           s.setPointerCapture(e.pointerId);
           return;
         }
         const scale = obj.kind === 'drawing' || obj.kind === 'picture' ? this.scaleShown(picked, o.w) : { scale0: obj.kind === 'textbox' ? obj.w : 1 };
-        this.dragging = { kind: 'resize', id: picked, w0: o.w, ...scale, x0: o.x, ...(flat ? { flat } : {}) };
+        this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, ...scale, x0: o.x, ...(flat ? { flat, ...this.turnedAt(picked, o, false) } : {}) };
         s.setPointerCapture(e.pointerId);
         return;
       }
@@ -4641,7 +4665,8 @@ export class DocumentMode {
       // (one step of Undo for the drag: told by the drag itself, as a move that leaves the size as it
       // was, or one back to the first size, would otherwise start a step again)
       if (cur.frame?.w === r(w) && cur.frame?.h === r(h)) return;
-      f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: { ...cur, frame: { ...d.frame, w: r(w), h: r(h) } } } } as DocText, d.stepped ? null : 'Resize Figure');
+      const float = d.turned ? { float: this.turnedFloat(d.turned, w * d.k, h * d.k) } : {};
+      f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: { ...cur, frame: { ...d.frame, w: r(w), h: r(h) }, ...float } } } as DocText, d.stepped ? null : 'Resize Figure');
       if (!d.stepped) this.typingAgain();
       d.stepped = true;
       return;
@@ -4656,7 +4681,8 @@ export class DocumentMode {
       if ((d.left || d.top) && o?.kind === 'drawing') {
         const k = w / d.w0;
         const next: DocObject = { ...o, scale: Math.abs(d.scale0 * k - 1) < 1e-6 ? undefined : d.scale0 * k };
-        if (d.float) next.float = { ...d.float, x: d.float.x + (d.left ? d.w0 - w : 0), y: d.float.y + (d.top && !this.upDownFixed([d.float]) ? (d.h0 ?? 0) * (1 - k) : 0) };
+        if (d.turned) next.float = this.turnedFloat(d.turned, w, d.turned.h * k, d.left, d.top);
+        else if (d.float) next.float = { ...d.float, x: d.float.x + (d.left ? d.w0 - w : 0), y: d.float.y + (d.top && !this.upDownFixed([d.float]) ? (d.h0 ?? 0) * (1 - k) : 0) };
         // the first change of the drag makes its undo step; the rest join it
         f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: next } } as DocText, d.recorded ? null : 'Resize');
         if (!d.recorded) this.typingAgain();
@@ -4664,7 +4690,11 @@ export class DocumentMode {
         return;
       }
       if (o?.kind === 'textbox') this.setBoxWidth(d.id, Math.max(18, d.scale0 + (w - d.w0)), !d.recorded);
-      else this.setScale(d.id, scaleOf(w / d.w0), !d.recorded);
+      else {
+        this.setScale(d.id, scaleOf(w / d.w0), !d.recorded);
+        const k = scaleOf(w / d.w0) / d.scale0;
+        if (d.turned) this.setFloat(d.id, this.turnedFloat(d.turned, d.turned.w * k, d.turned.h * k), null);
+      }
       d.recorded = true;
       return;
     }
@@ -4679,8 +4709,9 @@ export class DocumentMode {
       } else this.setFloat(d.id, { ...d.float, x: d.float.x + dx, y: d.float.y + dy }, d.moved ? null : 'Move');
       d.moved = true;
       d.to = p;
+      const was = this.view.sketch;
       this.view.sketch = this.dropFrame(d);
-      this.view.redraw();
+      if (was || this.view.sketch) this.view.redraw();
       return;
     }
     if (d.kind === 'inline') {
@@ -5377,11 +5408,27 @@ export class DocumentMode {
     const lay = f.layout(), now = lay.objects.find((x) => x.id === d.id);
     if (!now || now.page === pageAtY(lay, d.to.y)) return null;
     const dx = d.to.x - d.from.x, dy = d.to.y - d.from.y;
-    const all = boxes.map((b) => {
-      const o = f.t.objects[b.id], size = lay.sizes.get(b.id) ?? { w: 0, h: 0 }, [, t, , u] = lookExtentOf(o);
-      return { x1: b.x + dx, y1: b.y + dy, x2: b.x + dx + boxWidth(o, size.w), y2: b.y + dy + size.h + t + u };
+    const page = pageAtY(lay, d.to.y);
+    // (no paragraph there to hold it: it goes back to its own page)
+    if (this.paraOnPage(lay, page, d.to.y) < 0) return null;
+    const { all, dx: x, dy: y } = this.onPageAt(lay, page, boxes.map((b) => ({ ...b, x: b.x + dx, y: b.y + dy })));
+    return { x1: Math.min(...all.map((r) => r.x)) + x, y1: Math.min(...all.map((r) => r.y)) + y, x2: Math.max(...all.map((r) => r.x + r.w)) + x, y2: Math.max(...all.map((r) => r.y + r.h)) + y };
+  }
+
+  /** Figures' boxes with their sizes, and how far they move, all together, to be kept on a page (text goes round figures only above the bottom margin). */
+  private onPageAt(lay: DocLayout, page: number, boxes: FloatBoxAt[]): { all: (FloatBoxAt & { w: number; h: number; beside: boolean })[]; dx: number; dy: number } {
+    const f = this.file!, pg = lay.pages[page];
+    const all = boxes.flatMap((b) => {
+      const o = f.t.objects[b.id], fl = floatOf(o), size = lay.sizes.get(b.id);
+      if (!fl || !size) return [];
+      const [, t, , u] = lookExtentOf(o);
+      return [{ ...b, w: boxWidth(o, size.w), h: size.h + t + u, beside: (!fl.yFrom || fl.yFrom === 'para') && (fl.wrap === 'square' || fl.wrap === 'topBottom') }];
     });
-    return { x1: Math.min(...all.map((r) => r.x1)), y1: Math.min(...all.map((r) => r.y1)), x2: Math.max(...all.map((r) => r.x2)), y2: Math.max(...all.map((r) => r.y2)) };
+    const seen = all.filter((b) => !b.unseen);
+    const x1 = Math.min(...seen.map((b) => b.x)), y1 = Math.min(...seen.map((b) => b.y));
+    const x2 = Math.max(...seen.map((b) => b.x + b.w)), y2 = Math.max(...seen.map((b) => b.y + b.h));
+    const foot = pg.top + pg.setup.h - (seen.some((b) => b.beside) ? pg.setup.bottom : 0);
+    return { all, dx: Math.max(pg.x - x1, Math.min(0, pg.x + pg.setup.w - x2)), dy: Math.max(pg.top - y1, Math.min(0, foot - y2)) };
   }
 
   /** A dragged figure (and its group) let go over another page than it is on: put there. False when it is on that page already, or can't go there. */
@@ -5400,7 +5447,7 @@ export class DocumentMode {
    * where given, or as near as the page holds them: they go to a paragraph that starts on that
    * page, in the step of Undo before. False, with nothing changed, when no paragraph can hold them there.
    */
-  private floatOnPage(page: number, boxes: FloatBoxAt[]): boolean {
+  private floatOnPage(page: number, boxes: FloatBoxAt[], /** Say nothing when it can't. */ quiet = false): boolean {
     const f = this.file!;
     const was = f.t, sel = [f.ed.start, f.ed.end] as const;
     const lay0 = f.layout();
@@ -5408,17 +5455,7 @@ export class DocumentMode {
     if (!pg || !boxes.some((b) => f.t.objects[b.id])) return false;
     // the whole group is kept on the page (text goes round figures only above the bottom margin)
     const fromPara = (fl: Float) => !fl.yFrom || fl.yFrom === 'para';
-    const all = boxes.flatMap((b) => {
-      const o = f.t.objects[b.id], fl = floatOf(o), size = lay0.sizes.get(b.id);
-      if (!fl || !size) return [];
-      const [, t, , u] = lookExtentOf(o);
-      return [{ ...b, w: boxWidth(o, size.w), h: size.h + t + u, beside: fromPara(fl) && (fl.wrap === 'square' || fl.wrap === 'topBottom') }];
-    });
-    const seen = all.filter((b) => !b.unseen);
-    const x1 = Math.min(...seen.map((b) => b.x)), y1 = Math.min(...seen.map((b) => b.y));
-    const x2 = Math.max(...seen.map((b) => b.x + b.w)), y2 = Math.max(...seen.map((b) => b.y + b.h));
-    const foot = pg.top + pg.setup.h - (seen.some((b) => b.beside) ? pg.setup.bottom : 0);
-    const dx = Math.max(pg.x - x1, Math.min(0, pg.x + pg.setup.w - x2)), dy = Math.max(pg.top - y1, Math.min(0, foot - y2));
+    const { all, dx, dy } = this.onPageAt(lay0, page, boxes);
     let after = -1;
     // (moving a figure lets the text it was in the way of move up, which can take the paragraph
     // chosen to the page before, or shift it: looked at again until the figure is where it was put)
@@ -5440,7 +5477,7 @@ export class DocumentMode {
       else if (k >= 5 || Math.abs(now.y - y) < 0.5) return true;
     }
     f.ed.update(was, null, ...sel);
-    this.noParaOn(page);
+    if (!quiet) this.noParaOn(page);
     return false;
   }
 
@@ -5502,7 +5539,7 @@ export class DocumentMode {
     // (one that text goes round, dropped across the bottom margin, takes its new paragraph to the next page with it: kept on
     // this page instead, up from the margin, as one dropped on another page is)
     const now = f.layout().objects.find((o) => o.id === id);
-    if (now && now.page !== lead.page) this.floatOnPage(lead.page, boxes);
+    if (now && now.page !== lead.page) this.floatOnPage(lead.page, boxes, true);
   }
 
   /** Insert > Shapes: a shape from the library, as a drawing in the text at the caret (double-click to change it). */

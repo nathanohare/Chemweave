@@ -136,7 +136,7 @@ export function pubmedAuthor(name: string): string {
  */
 function articleNumber(d: Json): string {
   if (!str(d.volume)) return '';
-  return /\bpii:\s*([a-z]{0,2}\d{2,9})(?:\.?\s|\.?$)/i.exec(str(d.elocationid))?.[1] ?? '';
+  return /\bpii:\s*([a-z]{0,2}\d{2,10})(?:\.?\s|\.?$)/i.exec(str(d.elocationid))?.[1] ?? '';
 }
 
 /** A reference from PubMed's summary of an article. */

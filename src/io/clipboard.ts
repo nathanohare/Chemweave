@@ -45,7 +45,7 @@ import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canva
 import { turnedSvgImage } from '../render/upright';
 import { lookExtent, SHADOWS, type FigureLook } from '../document/document';
 import { emfToSvg } from '../render/emf-read';
-import { itemBounds, type Item } from '../render/vector';
+import { itemBounds, mitersInside, type Item } from '../render/vector';
 import { turnItems } from '../document/doc-paint';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
 import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
@@ -1078,20 +1078,17 @@ export function drawingSvg(doc: Doc, sel: Selection | null, margin = 2): string 
   return partSvg(copiedDrawing(doc, sel), margin);
 }
 
-/** How a Document's figure is turned (degrees clockwise) and flipped on its page. */
-type FigureTurn = { rot: number; flipH: boolean; flipV: boolean };
-
-/** A drawing's picture turned and flipped about its middle, as its page shows it (its words read the right way round). */
-function turnedPicture(pic: Picture | null, turn: FigureTurn | null | undefined, margin: number): Picture | null {
-  if (!pic || !turn) return pic;
+/** A drawing's picture turned about its middle (degrees clockwise), as a Document's page shows it. */
+function turnedPicture(pic: Picture | null, turn: number, margin: number): Picture | null {
+  if (!pic || !(turn % 360)) return pic;
   const { x1, y1, x2, y2 } = pic.box;
-  const items = turnItems(pic.items, { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }, turn);
+  const items = turnItems(pic.items, { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }, { rot: turn, flipH: false, flipV: false });
   const b = itemBounds(items);
-  return b ? { ...pic, items, box: { x1: b.x1 - margin, y1: b.y1 - margin, x2: b.x2 + margin, y2: b.y2 + margin } } : pic;
+  return b ? { ...pic, items, box: mitersInside(items, { x1: b.x1 - margin, y1: b.y1 - margin, x2: b.x2 + margin, y2: b.y2 + margin }) } : pic;
 }
 
 /** drawingSvg of a drawing already taken out of the document. */
-function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out. */ told?: { missed: number }, turn?: FigureTurn | null): string | null {
+function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out. */ told?: { missed: number }, turn = 0): string | null {
   if (isEmpty(part)) return null;
   const only = part.shapes.size === 1 && part.atoms.size + part.captions.size + part.arrows.size === 0 ? [...part.shapes.values()][0] : null;
   if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !turn && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx && !only.look) {
@@ -1120,7 +1117,7 @@ interface SharedSvg { svg: string; cropped: boolean; missed: number; unlabeled?:
  * shown, so the part cut away is not in it (`cropped`: there was one; `missed`: ones that couldn't
  * be read, left out).
  */
-export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Room round it, in points (a Document's picture: none, so it is its placed size). */ margin = 2, /** A Document's figure turned or flipped on its page: drawn so. */ turn?: FigureTurn | null): Promise<SharedSvg | null> {
+export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Room round it, in points (a Document's picture: none, so it is its placed size). */ margin = 2, /** A Document's figure turned on its page (degrees clockwise): drawn so. */ turn = 0): Promise<SharedSvg | null> {
   const part = copiedDrawing(doc, sel);
   // (a picture with effects (cut to a shape, its background removed, recolored) reaches the SVG through its effects
   // picture, which is the whole original until its image has decoded: wait for it, so a drawing never shown on screen
