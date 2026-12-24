@@ -32,10 +32,14 @@ describe('a label pasted with raised digits', () => {
     return { z: a.z, mass: a.isotope, label: a.label };
   };
 
+  // (stable isotopes and the longest-lived ones: Meija et al., Pure Appl. Chem. 2016, 88, 293)
   it('is that isotope where they are the mass of its element', () => {
     expect(typed('¹³CH₃')).toEqual({ z: 6, mass: 13, label: null });
     expect(typed('¹⁵NH₂')).toEqual({ z: 7, mass: 15, label: null });
     expect(typed('¹⁸OH')).toEqual({ z: 8, mass: 18, label: null });
+    // (the element, not the group of the same name)
+    expect(typed('¹⁴¹Pr')).toMatchObject({ z: 59, mass: 141 });
+    expect(typed('⁴⁰Ar')).toMatchObject({ z: 18, mass: 40 });
     // (another isotope there before)
     expect(typed('¹⁵NH₂', { isotope: 13 })).toMatchObject({ z: 7, mass: 15 });
     // (no element has that mass, or more than one atom is there)
@@ -43,8 +47,8 @@ describe('a label pasted with raised digits', () => {
   });
 
   it('stays as pasted where its charge would be read as another once it is on the line', () => {
-    // (N³⁻ is nitride, N3- azide: IUPAC Red Book 2005, Table IX)
-    for (const text of ['N³⁻', 'O¹⁸⁻', 'C¹³⁻']) expect(typed(text).label).toBe(text);
+    // (N³⁻ is nitride, N3- azide, and O₂⁻ superoxide, not oxide: IUPAC Red Book 2005, Table IX)
+    for (const text of ['N³⁻', 'O₂⁻', 'O¹⁸⁻', 'C¹³⁻']) expect(typed(text).label).toBe(text);
     expect(typed('SO₄²⁻').label).toBe('SO42-');
     expect(typed('Fe³⁺').label).toBe('Fe3+');
   });
@@ -57,12 +61,12 @@ describe('text over an arrow', () => {
     expect(['Fe2+', 'Mg2+ (aq)', 'Cu2+, air', 'Fe3+/H2O2', 'S2-', 'N3-', 'I3-, hv', 'HCOO-', 'PhS-'].map(marked)).toEqual(
       ['Fe|^2+', 'Mg|^2+| (aq)', 'Cu|^2+|, air', 'Fe|^3+|/H|_2|O|_2', 'S|^2-', 'N|_3|^-', 'I|_3|^-|, hv', 'HCOO|^-', 'PhS|^-']);
     // (a gas or a halogen and the next reagent, a longer word, a bond)
-    for (const text of ['H2+ Pd', 'Br2+ hv', 'Fe2+x', 'alloy-Fe2+', 'S2-S2', 'PhS-Me']) expect(textRuns(text).filter((r) => r.sup), text).toEqual([]);
+    for (const text of ['H2+ Pd', 'Br2+ hv', 'Fe2+x', 'alloy-Fe2+', 'S2-S2', 'PhS-Me', 'N3- and N1-alkylation', 'S2- to S8-rings']) expect(textRuns(text).filter((r) => r.sup), text).toEqual([]);
   });
 
   it('raises the charge of an anion before "and" or "or" and something that is no substituent', () => {
-    expect(['Cl- and water', 'OH- or heat'].map(marked)).toEqual(['Cl|^-| and water', 'OH|^-| or heat']);
-    for (const text of ['F- and Cl-substituted', 'I- and bromoarenes', 'Cl- or arylboronic acid']) expect(textRuns(text).filter((r) => r.sup), text).toEqual([]);
+    expect(['Cl- and water', 'OH- or heat', 'I- and ethyl acetate', 'Cl- and chloroform'].map(marked)).toEqual(['Cl|^-| and water', 'OH|^-| or heat', 'I|^-| and ethyl acetate', 'Cl|^-| and chloroform']);
+    for (const text of ['F- and Cl-substituted', 'I- and bromoarenes', 'Cl- and brominated arenes']) expect(textRuns(text).filter((r) => r.sup), text).toEqual([]);
   });
 });
 
@@ -73,7 +77,7 @@ describe('on the canvas', () => {
     doc.edit('Draw', () => {
       ids = [0, 1, 2, 3].map((k) => doc.addAtom(14 * k, 0, 6).id);
       ids.slice(1).forEach((id, k) => doc.addBond(ids[k], id, 1));
-      text = doc.addCaption(0, 40, [{ text: 'A' }]).id;
+      text = doc.addCaption({ x: 0, y: 40, runs: [{ text: 'A' }] } as never).id;
     });
     // (as an earlier version left it: the last two atoms drawn on later)
     doc.edit('Group', () => { for (const id of ids.slice(0, 2)) doc.updateAtom(id, { grp: 1 }); doc.updateCaption(text, { grp: 1 }); });
@@ -98,44 +102,57 @@ describe('on the canvas', () => {
     ed.sel = { atoms: new Set(ids), bonds: new Set(doc.bonds.keys()), captions: new Set(), arrows: new Set(), shapes: new Set() };
     ed.scaleSelection(1.5);
     expect(inner()).toEqual(was);
+    // (bigger all the same, as far as that atom lets them)
+    const [g] = repeatGroups(doc);
+    expect(Math.abs(g.label.y2 - g.label.y1)).toBeGreaterThan(1.6 * L);
     doc.undo();
     expect(JSON.stringify([...doc.shapes.values()])).toBe(before);
   });
 
-  it('a loop drawn round a turned shape picks it, though the box round it is wider', () => {
+  it('a loop drawn round a turned shape or text picks it, though the box round it is wider', () => withMeasure((t, f) => arialWidth(t, f), () => {
     const doc = new Doc(), ed = editorOf(doc);
-    let bar: Shape;
-    doc.edit('Draw', () => { bar = doc.addShape({ kind: 'rect', x1: -50, y1: -2, x2: 50, y2: 2, rot: 45 } as never); });
+    let bar: Shape, text = 0;
+    doc.edit('Draw', () => { text = doc.addCaption({ x: 0, y: 0, rot: 45, runs: [{ text: 'A long line of text' }] } as never).id; bar = doc.addShape({ kind: 'rect', x1: -50, y1: -2, x2: 50, y2: 2, rot: 45 } as never); });
     // (a band along the turned bar, 20 wide)
     const inside = (x: number, y: number) => Math.abs(x - y) < 20;
     (ed as unknown as { selectWithin(r: object, inside: (x: number, y: number) => boolean, add: boolean): void }).selectWithin({ x1: -60, y1: -60, x2: 60, y2: 60 }, inside, false);
     expect([...ed.sel.shapes]).toEqual([bar!.id]);
-  });
+    expect([...ed.sel.captions]).toEqual([text]);
+  }));
 });
 
 describe('a molfile', () => {
-  it('says which atropisomer an N-arylpyrrole is with a circle in its benzene ring, as with alternating bonds', () => {
-    const drawn = (circle: boolean, display: BondDisplay) => {
+  it('says which atropisomer an N-arylpyrrole or an anilide is with a circle in its benzene ring, as with alternating bonds', () => {
+    const drawn = (circle: boolean, display: BondDisplay, anilide = false) => {
       const doc = new Doc(), L = 14.4, R5 = L / (2 * Math.sin(Math.PI / 5));
       doc.edit('Draw', () => {
         const at = (cx: number, r: number, m: number, turn: number, z: (k: number) => number) => Array.from({ length: m }, (_, k) => doc.addAtom(cx + r * Math.cos(turn + 2 * Math.PI * k / m), r * Math.sin(turn + 2 * Math.PI * k / m), z(k)).id);
-        const ph = at(0, L, 6, 0, () => 6), py = at(2 * L + R5, R5, 5, Math.PI, (k) => (k ? 6 : 7));
+        const ph = at(0, L, 6, 0, () => 6);
         ph.forEach((id, k) => doc.addBond(id, ph[(k + 1) % 6], circle ? 1.5 : k % 2 ? 2 : 1, k ? 'solid' : display, circle ? { circle: true } : {}));
+        for (const [k, z] of [[1, 17], [5, 35]]) { const p = doc.atoms.get(ph[k])!; doc.addBond(p.id, doc.addAtom(2 * p.x, 2 * p.y, z).id, 1); }
+        if (anilide) {
+          // (N-(2-bromo-6-chlorophenyl)acetamide, its N–H not drawn)
+          const n = doc.addAtom(2 * L, 0, 7).id, c = doc.addAtom(2.5 * L, 0.87 * L, 6).id;
+          for (const [p, q, o] of [[ph[0], n, 1], [n, c, 1], [c, doc.addAtom(2 * L, 1.73 * L, 8).id, 2], [c, doc.addAtom(3.5 * L, 0.87 * L, 6).id, 1]]) doc.addBond(p, q, o);
+          return;
+        }
+        const py = at(2 * L + R5, R5, 5, Math.PI, (k) => (k ? 6 : 7));
         py.forEach((id, k) => doc.addBond(id, py[(k + 1) % 5], k === 1 || k === 3 ? 2 : 1));
         doc.addBond(ph[0], py[0], 1);
         // (all four places beside the axis taken, the two on each ring by different halogens)
         const mid = 2 * L + R5;
-        for (const [k, z] of [[1, 17], [5, 35]]) { const p = doc.atoms.get(ph[k])!; doc.addBond(p.id, doc.addAtom(2 * p.x, 2 * p.y, z).id, 1); }
         for (const [k, z] of [[1, 17], [4, 35]]) { const p = doc.atoms.get(py[k])!; doc.addBond(p.id, doc.addAtom(p.x + (p.x - mid) / R5 * L, p.y + p.y / R5 * L, z).id, 1); }
       });
       return axialTags(toMolfile(doc, doc.atoms.keys()).molblock, [], 'rings').bonds.map((b) => b[2]);
     };
     // (the reference is the same drawing with alternating bonds: how the labels are given is tested in tests/axial.test.ts)
-    const [up, down] = [drawn(false, 'wedge'), drawn(false, 'hashWedge')];
-    expect(up).toHaveLength(1);
-    expect(up).not.toEqual(down);
-    expect(drawn(true, 'wedge')).toEqual(up);
-    expect(drawn(true, 'hashWedge')).toEqual(down);
+    for (const anilide of [false, true]) {
+      const [up, down] = [drawn(false, 'wedge', anilide), drawn(false, 'hashWedge', anilide)];
+      expect(up).toHaveLength(1);
+      expect(up).not.toEqual(down);
+      expect(drawn(true, 'wedge', anilide)).toEqual(up);
+      expect(drawn(true, 'hashWedge', anilide)).toEqual(down);
+    }
   });
 });
 

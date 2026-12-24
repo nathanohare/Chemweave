@@ -929,13 +929,14 @@ function axisWedge(doc: Doc, a: Atom): number | undefined {
   if (a.label || bonds.length !== 3) return undefined;
   const wedge = bonds.find((b) => b.order === 1.5 && (stereoSense(b) === 'up' || stereoSense(b) === 'down') && stereoAnchor(doc, b) === a.id);
   const axis = wedge && bonds.find((b) => b.order === 1 && !stereoSense(b)), far = axis && (axis.a1 === a.id ? axis.a2 : axis.a1);
-  if (!far || doc.degree(far) !== 3 || ringsThroughBond(doc, axis.id).length) return undefined;
+  if (!far || ringsThroughBond(doc, axis.id).length) return undefined;
+  const end = doc.atoms.get(far)!;
   const others = (doc.adj.get(far) ?? []).filter((bid) => bid !== axis.id).map((bid) => doc.bonds.get(bid)!);
   // (or a nitrogen with its pair in a double bond beside it, an N-arylpyrrole's, a lactam's or an anilide's: flat too, as flatN in axial.ts has it)
-  const flat = (at: number) => (doc.adj.get(at) ?? []).some((bid) => { const o = doc.bonds.get(bid)!.order; return o === 2 || o === 1.5; });
-  const end = doc.atoms.get(far)!;
-  if (end.z === 7 && !end.charge && others.every((b) => b.order === 1) && others.some((b) => flat(b.a1 === far ? b.a2 : b.a1))) return wedge.id;
-  return others.some((b) => b.order === 1.5 || b.order === 2) && others.every((b) => ringsThroughBond(doc, b.id).length) ? wedge.id : undefined;
+  const flat = (at: number) => [6, 7].includes(doc.atoms.get(at)!.z) && (doc.adj.get(at) ?? []).some((bid) => { const o = doc.bonds.get(bid)!.order; return o === 2 || o === 1.5; });
+  const bonded = doc.degree(far), hydrogens = end.z === 7 && !end.label && bonded === 2 ? implicitHydrogens(7, doc.valenceSum(far), 0) : 0;
+  if (end.z === 7 && !end.charge && bonded + hydrogens === 3 && others.every((b) => b.order === 1) && others.some((b) => flat(b.a1 === far ? b.a2 : b.a1))) return wedge.id;
+  return bonded === 3 && others.some((b) => b.order === 1.5 || b.order === 2) && others.every((b) => ringsThroughBond(doc, b.id).length) ? wedge.id : undefined;
 }
 
 /**

@@ -42,10 +42,11 @@ export function selectedGroups(doc: Doc, sel: Selection): Set<number> {
   const out = new Set<number>();
   const add = (g: number | undefined) => { if (g !== undefined) out.add(g); };
   const seen = new Set<number>();
+  let grouped: boolean | undefined;
   for (const id of sel.atoms) {
     const own = doc.atoms.get(id)?.grp;
     add(own);
-    if (own !== undefined || seen.has(id)) continue;
+    if (own !== undefined || seen.has(id) || !(grouped ??= [...doc.atoms.values()].some((a) => a.grp !== undefined))) continue;
     // (an atom with no group of its own is in its structure's: groupMembers)
     const next = [id];
     seen.add(id);

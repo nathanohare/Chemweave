@@ -109,7 +109,7 @@ import { fillRings, refitRingFills, ringFillsOn } from '../chem/ring-fill';
 import { labelHydrogens, labelWithoutCharge } from '../chem/hydrogen-count';
 import { moveBelow, placeNumber } from './number-place';
 import type { TextsUnder } from '../chem/scheme-layout';
-import { ionCharge } from '../chem/species';
+import { ionCharge, netCharge } from '../chem/species';
 import { canMarkH, dropStaleHMarks, removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
@@ -147,7 +147,7 @@ import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMember
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
-import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, refitBrackets, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
+import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
@@ -472,9 +472,9 @@ function plainFormula(text: string): string {
   if (!/^[^⁰¹²³⁴-⁹⁺⁻₊₋]+(?:[⁰¹²³⁴-⁹]{0,2}[⁺⁻])?$/.test(t) || !/[₀-₉⁺⁻]/.test(t) || /^R\d?[⁰¹²³⁴-⁹⁺⁻]/.test(t)) return text;
   if (NICKNAMES[/^[A-Za-z]*/.exec(t)![0]] && /^[A-Za-z]+[⁰¹²³⁴-⁹]+[⁺⁻]$/.test(t)) return text;
   const plain = plainScripts(t), g = labelGraph(plain) || labelGraph(plain, 1);
-  // (a number read as a count or another charge once it is typed on the line isn't what it says: N³⁻ is no azide, O¹⁸⁻ no chain of eighteen)
+  // (one read as a count or another charge once it is typed on the line isn't what it says: N³⁻ is no azide, O₂⁻ no oxide)
   const said = /([⁰¹²³⁴-⁹]*)([⁺⁻])$/.exec(t), charge = said ? (said[2] === '⁺' ? 1 : -1) * (said[1] ? Number(plainScripts(said[1])) : 1) : 0;
-  return g && (!said?.[1] || g.atoms.reduce((n, a) => n + a.charge, 0) === charge) ? plain : text;
+  return g && (!said || netCharge(g) === charge) ? plain : text;
 }
 
 /** An S arrow drawn freely, its first bend to the side `side` (as addArrow counts it). */
@@ -7083,7 +7083,7 @@ export class Editor {
     }
     const within = (b: Rect) => inside(b.x1, b.y1) && inside(b.x2, b.y2) && inside(b.x1, b.y2) && inside(b.x2, b.y1);
     const held = figureHeld(doc).locked;
-    for (const c of doc.captions.values()) { if (c.hidden || oleHidden(c) || held.captions.has(c.id)) continue; if (within(this.r.captionBox(c))) this.sel.captions.add(c.id); }
+    for (const c of doc.captions.values()) { if (c.hidden || oleHidden(c) || held.captions.has(c.id)) continue; if (within(this.r.captionBox(c)) || (c.rot && turnedCorners(this.r.captionFrame(c), c, c.rot).every((q) => inside(q.x, q.y)))) this.sel.captions.add(c.id); }
     for (const ar of doc.arrows.values()) if (!oleHidden(ar) && !held.arrows.has(ar.id) && arrowPoints(ar, 24, turnsIn(doc.shapes)).every((q) => inside(q.x, q.y))) this.sel.arrows.add(ar.id);
     // (a line of ink by its points: a loop drawn close round a slanted one leaves its box's corners out)
     const inkWithin = (s: Shape) => { const t = shapeTurn(s), m = shapeMid(s); return inkLine(s)!.pts.every((q) => { const o = t ? turnAbout(q, m, t) : q; return inside(o.x, o.y); }); };
@@ -9653,7 +9653,7 @@ export class Editor {
     const inTables = [...doc.shapes.values()].filter((sh) => sh.kind === 'table').map((sh) => ({ id: sh.id, cells: new Map([...tableCells(doc, sh, layoutOf)].filter(([, f]) => [...f].every((id) => s.atoms.has(id)))), extras: cellExtras(doc, sh, layoutOf, s.captions, s.arrows, m) }));
     const was = new Map([...s.atoms].flatMap((id) => { const a = doc.atoms.get(id); return a ? [[id, { x: a.x, y: a.y }] as const] : []; }));
     // (repeat brackets made bigger can come to reach round an atom of a structure beside theirs)
-    const brackets = shapes.size > 0 && [...shapes].some((id) => doc.shapes.get(id)?.kind === 'bracket'), readings = brackets ? repeatReadings(doc) : new Map<number, string>(), held = brackets ? bracketedCopy(doc, s.atoms) : null;
+    const held = [...shapes].some((id) => doc.shapes.get(id)?.repeat) ? bracketedCopy(doc, s.atoms) : null;
     doc.edit('Scale', () => {
       for (const id of s.atoms) {
         const a = doc.atoms.get(id);
@@ -9693,7 +9693,7 @@ export class Editor {
         if (t) { const lay = layoutOf(t); doc.updateShape(id, { x2: p1.x + lay.width, y2: p1.y + lay.height }); }
       }
       for (const { id, cells, extras } of inTables) putInCells(doc, doc.shapes.get(id)!, cells, extras, was, at, m, layoutOf);
-      if (held) refitBrackets(doc, [held], readings);
+      if (held) keepRepeats(doc, held);
     });
     if (!about) this.changed();
     return true;
@@ -10358,7 +10358,8 @@ export class Editor {
     // (only a mass its element has)
     const heavy = found && isotopeOk(elementNumber(/^[A-Z][a-z]?/.exec(found.label)![0]) ?? 0, found.mass) ? found : null;
     text = plainFormula(heavy?.label ?? text);
-    this.labelByRule(id, text, asElement);
+    // (a mass is an element's: ²²⁵Ac is no acetyl)
+    this.labelByRule(id, text, asElement || !!heavy);
     const now = this.doc.atoms.get(id);
     // (an attachment point labeled is that atom or group, a point no more, which would hide the label)
     if (was?.attach) this.doc.updateAtom(id, { attach: undefined, attachNum: undefined });

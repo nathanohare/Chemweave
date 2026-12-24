@@ -314,7 +314,8 @@ export function sceneOf(doc: Doc, atoms: Iterable<number>, r: Renderer, nums?: M
     // (its letters, as the renderer shades them: the sign of its charge too; a bare carbon's charge, dots and H mark stay black)
     if (deep !== undefined && n.label) {
       n.label.color = hexRgb(shadeLook(shadeStep(deep)).color);
-      if (n.charge) n.charge.color = n.label.color;
+      // (not one circled beside it, which is a shape of its own)
+      if (n.charge && !a.hideCharge) n.charge.color = n.label.color;
     }
     sc.nodes.set(String(id), n);
   }
