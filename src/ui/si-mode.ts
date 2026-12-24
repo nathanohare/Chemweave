@@ -54,7 +54,7 @@ import { siPreviewPrefs } from './mode-prefs';
 import { captionSrc, compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
 import { CUSTOM_TEXT_FILE, customShown, customTextJson, readCustomText, readCustomTextToChange } from '../si/custom-text';
 import { PREVIEW_FORMAT_FILE, paraLookOf, previewFormatsJson, readPreviewFormats, readPreviewFormatFileToChange, type FormatLook, type RunFormatLook } from '../si/preview-format';
-import { BULLET_LIBRARY, LIST_SCHEMES, indentPatch, listPatch, numberedListRange } from '../text/paragraphs';
+import { BULLET_LIBRARY, LIST_SCHEMES, indentPatch, listPatch, numberedListRange, wholeItems } from '../text/paragraphs';
 import type { ParaStyle } from '../model';
 import type * as rt from '../richtext';
 import { FontBox } from './font-box';
@@ -2002,6 +2002,8 @@ export class SiMode {
     // (what it toggles or steps from is read from the text shown: the last change shown first)
     if (!(await pv.ready())) return;
     const INDENT = 36;
+    /** The paragraphs selected with the whole of the list items they are in, their Shift+Enter lines too (as Document mode's Bullets). */
+    const items = (): [number, number] => wholeItems(pv.allParas(), pv.selectedParaRange() ?? [0, 0]);
     /** A list taken off: its bullet and number format too, so they don't come back with the next list. */
     const listOff = (patch: Partial<ParaStyle>): Partial<ParaStyle> => ('list' in patch && !patch.list ? { ...patch, bullet: undefined, scheme: undefined } : patch);
     switch (cmd) {
@@ -2011,13 +2013,16 @@ export class SiMode {
       // (a height in points taken off too, as Document mode's Line Spacing does; Single kept as 1, over the journal style's)
       case 'line': { const n = Number(value); if (n > 0) await pv.paraFormat({ line: n, linePt: '', lineRule: '' }, 'Line Spacing'); break; }
       case 'page-break': await pv.paraFormat({ pageBreak: !pv.paraValue('pageBreak') }, 'Page Break', { one: true }); break;
-      case 'bullets': case 'numbering': await pv.paraFormat(paraLookOf(listOff(listPatch(pv.selectedParas(), cmd === 'bullets' ? 'bullet' : 'number'))), cmd === 'bullets' ? 'Bullets' : 'Numbering'); break;
-      case 'bulletlib': if (value) await pv.paraFormat({ list: 'bullet', bullet: value === 'default' ? '' : BULLET_LIBRARY[Number(value)] ?? '' }, 'Bullets'); break;
+      case 'bullets': case 'numbering': {
+        const range = items(), of = pv.allParas().slice(range[0], range[1] + 1);
+        await pv.paraFormat(paraLookOf(listOff(listPatch(of, cmd === 'bullets' ? 'bullet' : 'number'))), cmd === 'bullets' ? 'Bullets' : 'Numbering', { range });
+        break;
+      }
+      case 'bulletlib': if (value) await pv.paraFormat({ list: 'bullet', bullet: value === 'default' ? '' : BULLET_LIBRARY[Number(value)] ?? '' }, 'Bullets', { range: items() }); break;
       case 'multilevel': {
         if (!value) break;
         // (a number format is for the whole list, as in Document mode: the numbered items next to those selected take it too)
-        const sel = pv.selectedParaRange();
-        if (!sel) break;
+        const sel = items();
         await pv.paraFormat({ list: 'number', scheme: LIST_SCHEMES.find((x) => x.id === value)?.id ?? '' }, 'Multilevel List', { range: numberedListRange(pv.allParas(), sel[0], sel[1]) });
         break;
       }
