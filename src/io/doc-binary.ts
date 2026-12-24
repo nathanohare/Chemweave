@@ -9,7 +9,7 @@ import * as rt from '../richtext';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import { COL_GAP, type DocObject, type DocText, type SectionBreak } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
-import { DocBuilder, MAX_NOTE_MARK, fromCp1252, headingId } from './doc-build';
+import { DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, shortMark, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
 import { equationText } from './phonetic';
 import { hyperlinkParts } from './field-link';
@@ -21,6 +21,8 @@ import { trimEndNewlines } from '../text/space-runs';
 export { isDoc } from './doc-sniff';
 
 /** Word's 16 standard colours (ico), by index. */
+/** The longest text a note's typed mark is looked for in. */
+const MAX_TYPED_MARK = 40;
 const ICO = [undefined, '#000000', '#0000ff', '#00ffff', '#00ff00', '#ff00ff', '#ff0000', '#ffff00', '#ffffff', '#000080', '#008080', '#008000', '#800080', '#800000', '#808000', '#808080', '#c0c0c0'];
 
 /** Automatic text color ([MS-DOC] Ico 0, and cvAuto of COLORREF). */
@@ -1001,6 +1003,9 @@ class DocReader {
     return out.sort((a, b) => a.from - b.from);
   }
 
+  /** How many characters of the text each mark typed by hand takes, by its place (0 for a picture, which stays). */
+  private typedMarks = new Map<number, number>();
+
   /** The footnotes' text (each a note object), by the place of its mark in the text. */
   private footnotes(ref: { fc: number; lcb: number }, txt: { fc: number; lcb: number }, ccpText: number, ccpFtn: number, chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[], bookmarks: Map<number, string[]>): Map<number, DocObject> {
     const out = new Map<number, DocObject>();
@@ -1058,18 +1063,34 @@ class DocReader {
         runs.push({ ...shown.look, ...(link ? { link } : {}), text: shown.text });
       }
       let r = rt.normalizeRuns(runs);
-      let mark = '';
+      let mark = '', cut = 0;
       if (typed) {
-        // (nothing says how long it is: as much of the text there as the note starts with too, where Word types it again)
-        const said = rt.plainText(r).trimStart();
-        for (let k = 0; k < MAX_NOTE_MARK && chars[at + k] && chars[at + k].ch > ' ' && chars[at + k].ch === said[k]; k++) mark += said[k];
-        const from = rt.plainText(r).length - said.length + mark.length;
-        if (mark) r = rt.sliceRuns(r, from, rt.plainText(r).length);
-        else mark = chars[at].ch;
+        // (nothing says how long it is: as much of the text there as the note starts with too, where Word types it again; else what looks the same there)
+        const said = rt.plainText(r).trimStart(), end = Math.min(ccpText, i + 1 < n ? this.u32(t, ref.fc + 4 * (i + 1)) : ccpText, at + MAX_TYPED_MARK);
+        const lookAt = (k: number) => lookup(chp, chars[k].fc), one = lookAt(at);
+        let there = '', alike = 0;
+        // budget: at most MAX_TYPED_MARK characters
+        for (let k = at; k < end && chars[k].ch > ' '; k++) {
+          there += this.shownChar(this.chpAt(lookAt(k) ?? NO_CHP, lookup(pap, chars[k].fc)), chars[k].ch).text || ' ';
+          if (lookAt(k) === one && alike === k - at) alike++;
+        }
+        let same = 0;
+        while (same < there.length && there[same] === said[same]) same++;
+        // (as long as the text goes on in that look, it is no mark of its own: its first character)
+        const long = same || (alike <= MAX_NOTE_MARK ? alike : /[\ud800-\udbff]/.test(there[0] ?? '') ? 2 : 1);
+        // (a picture of a font such as Wingdings is no character to number the note by: it stays, and the note has its number before it)
+        const whole = there.slice(0, long).trim();
+        if (whole && !/[\ue000-\uf8ff]/.test(whole)) {
+          mark = shortMark(whole);
+          if (mark !== whole) this.warnings.add(LONG_MARK_NOTE);
+          this.typedMarks.set(at, long);
+        } else this.typedMarks.set(at, 0);
+        cut = same;
       }
       const text = rt.plainText(r);
-      const trimmed = trimEndNewlines(text.trimStart());
-      const lead = text.length - text.replace(/^\s+/, '').length;
+      const start = text.length - text.trimStart().length + cut;
+      const trimmed = trimEndNewlines(text.slice(start).trimStart());
+      const lead = text.length - text.slice(start).trimStart().length;
       r = rt.sliceRuns(r, lead, lead + trimmed.length);
       // (each paragraph after the first follows a break: those cut from its start are passed over)
       const skipped = text.slice(0, lead).split('\n').length - 1;
@@ -1321,11 +1342,13 @@ class DocReader {
       let text = ch;
       const marked = notes.get(cp);
       // (one with a mark typed by hand, which its place in the text starts with)
-      if (marked?.kind === 'note' && marked.mark && code !== 0x02) {
+      const typedMark = this.typedMarks.get(cp);
+      if (marked && typedMark !== undefined) {
         if (cell.length || row.length || lookup(pap, fc)?.inTable) { flushText(); cell.push({ ...look, sub: undefined, sup: true, obj: this.b.reserve(marked), text: '\ufffc' }); }
         else { flushTable(); this.b.object(marked, { ...look, sub: undefined, sup: true }); }
-        cp += marked.mark.length - 1;
-        continue;
+        // (a bookmark that starts inside the mark is kept too)
+        for (let k = 1; k < typedMark; k++) pushAll(pendingMarks, bookmarks.get(cp + k) ?? []);
+        if (typedMark) { cp += typedMark - 1; continue; }
       }
       if (c.special || code < 0x20) {
         if (code === 0x02 && notes.has(cp)) {

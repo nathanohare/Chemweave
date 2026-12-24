@@ -3586,7 +3586,7 @@ class RtfWriter {
     if (o.kind === 'ref' && this.refTargets.has(o.target)) {
       return this.field(` REF ${this.markOf(o.target)} \\h \\* CHARFORMAT `, this.run({ ...r, obj: undefined, text: shown ?? '' }));
     }
-    // a drop-down form field: Word's, with its entries (up to the 25 Word's can have; one whose choice is past them is the text it shows)
+    // a drop-down form field: Word's, with its entries (up to the 25 Word's can have, formItems; one whose choice is none of them is the text it shows)
     if (o.kind === 'form' && o.type === 'drop' && o.items?.length) {
       const items = formItems(o), at = o.value === undefined ? 0 : items.indexOf(o.value);
       if (at >= 0) {

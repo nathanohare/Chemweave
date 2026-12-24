@@ -7,7 +7,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import type { DocObject, PageNumFormat } from './document';
-import { innerMarks, shownInText, type InnerPlace, type PageOf } from './inner-objects';
+import { innerMarks, MOST_WORDS, shownInText, type InnerPlace, type PageOf } from './inner-objects';
 import { formatNumber } from '../text/paragraphs';
 import { isCutCell } from './revisions';
 
@@ -190,7 +190,7 @@ function paraTexts(runs: TextRun[], gone?: (r: TextRun) => boolean, objects?: Re
   // (what an object shows is in its own paragraph, line breaks of it too: a form field's text can have some)
   const texts = [''];
   for (const r of runs) {
-    if (r.obj !== undefined) { if (!gone?.(r)) texts[texts.length - 1] += shownInText(objects?.[r.obj], shown?.get(r.obj)); continue; }
+    if (r.obj !== undefined) { if (!gone?.(r) && texts[texts.length - 1].length < MOST_WORDS) texts[texts.length - 1] += shownInText(objects?.[r.obj], shown?.get(r.obj)); continue; }
     const parts = (gone?.(r) ? r.text.replace(/[^\n]/g, '') : r.text).split('\n');
     texts[texts.length - 1] += parts[0];
     for (let i = 1; i < parts.length; i++) texts.push(parts[i]);
