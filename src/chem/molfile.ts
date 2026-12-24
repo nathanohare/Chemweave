@@ -24,7 +24,7 @@ import { labelBridge, type LabelBridge } from './diatomic-bridge';
 import { bridgingPairs, pairsWanted, givenPairs, labelGivesPair, metalZ } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import type { Vec } from '../geom';
-import { expandNumbered, groupsRound, repeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, type TypedAtoms } from './polymer';
+import { expandNumbered, groupsRound, repeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup, type TypedAtoms, withoutStates } from './polymer';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
 import { fitsV2000, molCoord, molProgramLine } from './molfile-header';
@@ -725,7 +725,8 @@ function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>, groups: readon
  * past 999 atoms or bonds, which V2000 can't count.
  */
 export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<MolfileOptions, 'species' | 'maps' | 'v3000' | 'keepOrder' | 'groupsAcross'> = {}): MolExport {
-  const groups = ids.length ? repeatGroups(doc) : [];
+  // (brackets marked ‡ or • repeat nothing: a molfile has no place for them)
+  const groups = ids.length ? withoutStates(repeatGroups(doc)) : [];
   // (before its repeat groups are looked at: one with a hydrogen left out isn't whole)
   if (groups.length) ids = withHydrogensReadBy(doc, ids, groups);
   const x = groups.length ? expandNumbered(doc, ids, groups, undefined, o.species) : null;

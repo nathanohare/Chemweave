@@ -553,7 +553,9 @@ export function ionOfOneMass(label: string, bonds: number): MiniAtom | null {
   if (!mass) return ionOfOne(label, bonds);
   const at = ionOfOne(label.slice(mass[0].length), bonds), iso = Number(mass[1].normalize('NFKC'));
   // (a nucleus has at least as many nucleons as protons, and four times as many at most in all but a few seen for an instant: ⁸He)
-  return at && iso >= at.z && iso <= 4 * at.z ? { ...at, iso } : null;
+  if (!at || iso < at.z || iso > 4 * at.z) return null;
+  // (the mass is of the element it is written before: ¹⁸H₃O⁺ says nothing of its oxygen)
+  return elementNumber(/^[A-Z][a-z]?/.exec(label.slice(mass[0].length))![0]) === at.z ? { ...at, iso } : null;
 }
 
 /**

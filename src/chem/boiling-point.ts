@@ -13,16 +13,16 @@ import { WITH_DENIED, changeAt, deniedAt, joinedMinus, plainDegrees, saysItBreak
  * long extrapolation Trouton's value alone overshoots (by a median 20 °C on the compounds below),
  * because the heat of vaporization is larger at the lower temperature: the effective ΔS/R of a pair
  * grows with the distance extrapolated, L = ln(760/P). So ΔS/R = 10.58 + k·L, with k fitted
- * (scripts/kb/calibrate-bp-estimate.mjs, which tests/kb-bp-calibration.test.ts reruns) on the 18
- * compounds whose HSDB records give the boiling point at both 760 mmHg and 1 to 300 mmHg (50 pairs;
- * values the source calls extrapolated or decomposing left out): the median over compounds of each
- * compound's median k is 0.627. Left out of the fit one compound at a time, it predicts their
+ * (scripts/kb/calibrate-bp-estimate.mjs, which tests/kb-bp-calibration.test.ts reruns) on the 17
+ * compounds whose HSDB records give the boiling point at both 760 mmHg and 1 to 300 mmHg (44 pairs;
+ * values the source calls extrapolated or decomposing, "dec." too, left out): the median over compounds of each
+ * compound's median k is 0.610. Left out of the fit one compound at a time, it predicts their
  * boiling points with a median error of −1 °C and a mean absolute error of 8 °C (7.5 °C from 5 to
  * 20 mmHg, where most of the table's estimates are, but 17 °C from 1 to 5 mmHg); Trouton's value
  * alone: +20 °C and 23 °C. A single fitted constant does as well overall but runs +6 °C high from 5
  * to 20 mmHg and +11 °C from 1 to 5 mmHg.
  */
-export const BP_ENTROPY_SLOPE = 0.63;
+export const BP_ENTROPY_SLOPE = 0.61;
 const TROUTON = 88 / 8.314;
 /** What an estimated boiling point's note says about it (after the measurement, never cut). */
 export const ESTIMATE_NOTE = 'estimated at 1 atm (760 mmHg) with the Clausius–Clapeyron equation, as a boiling point nomograph does, using Trouton\'s rule with a correction fitted to compounds whose boiling points are known at both pressures. Usually within about 10 °C from 5 mmHg or more; from below 5 mmHg, or for compounds that hydrogen-bond, it can be off by 20 °C or more.';

@@ -51,7 +51,11 @@ export function repeatCount(text: string): number | null {
 }
 
 /** Whether a bracket's label is an ion's charge, a radical's dot or a transition state's double dagger ([M]2+, [M]•+, [TS]‡), which repeats nothing. */
-export const ionLabel = (text: string): boolean => /^(?=.{0,6}[+\-−–•·‡])\d{0,2}[•·]?\d{0,2}[+\-−–]?[•·]?‡?$/.test(text.trim());
+export const ionLabel = (text: string): boolean => {
+  const t = text.trim();
+  // (the double dagger may stand before the dot or the charge, too)
+  return /[+\-−–•·‡]/.test(t) && /^\d{0,2}[•·]?\d{0,2}[+\-−–]?[•·]?$/.test(t.replace('‡', ''));
+};
 
 /** One of those with no charge to count: a transition state's ‡ or a radical's dot alone. */
 export const isStateLabel = (text: string): boolean => ionLabel(text) && /[•·‡]/.test(text) && !/[+\-−–]/.test(text);

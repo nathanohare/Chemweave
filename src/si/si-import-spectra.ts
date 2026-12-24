@@ -412,7 +412,7 @@ function settle(spectra: ImportedSpectrum[]): void {
 // ---------------------------------------------------------------------- PDF
 
 // STEREO (si-import.ts) without its "?", ending the text before the ID, itself not inside a word
-const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:[RSEZ](?:,\s*[RSEZ])*|rac|ent|±|[+−-])\)-|rac-|ent-|\(±\)-)$/;
+const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:[RSEZ](?:,\s*[RSEZ])*|rac|RS|DL|D,L|rel|ent|±|[+−-])\)-|(?:rac|rel|ent|DL|D,L)-|\(±\)-)$/;
 const WORDLIKE = /[\w-]/;
 const ID_THEN_NUCLEUS = /^\d{1,3}[A-Z]/;
 // a figure's, scheme's, table's or page's number written before the place ("Figure S1", "Fig. 2", "page S5"): not an ID

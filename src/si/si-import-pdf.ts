@@ -16,7 +16,7 @@
 import { trimEndChars } from '../text/space-runs';
 import { pdfSpans, readingTask } from './ms-read';
 import type { Span } from './ms-parse';
-import { isIdLabel, STEREO, type ImportPlan } from './si-import';
+import { isIdLabel, STEREO, STEREO_AFTER, type ImportPlan } from './si-import';
 import { linePlain, shownPage, toLines } from './si-import-read';
 import type { ImportedFigure, ImportedSection } from './si-import-text';
 
@@ -157,7 +157,8 @@ function margins(spans: Span[]): [number, number] {
 const plainOf = (s: Span): string => trimEndChars(s.text.trim(), '.');
 /** A label's ID: without its stereo prefix ("(±)-3", "(S)-2a", "rac-5": not part of the ID). */
 const STEREO_START = new RegExp('^' + STEREO);
-const idOf = (s: Span): string => plainOf(s).replace(STEREO_START, '');
+const STEREO_END = new RegExp(STEREO_AFTER + '$');
+const idOf = (s: Span): string => plainOf(s).replace(STEREO_START, '').replace(STEREO_END, '');
 
 function textInside(spans: Span[], box: Box, skip = ''): number {
   const [x0, y0, x1, y1] = box;

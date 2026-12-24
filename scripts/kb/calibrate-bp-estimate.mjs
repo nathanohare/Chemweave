@@ -42,7 +42,7 @@ export function extract() {
     });
     const normal = all.find((x) => x.p === 760);
     if (!normal) continue;
-    if (/extrapolat|decompos/i.test(normal.rest)) { if (all.length > 1) dropped.push(`${r.name}: its 760 mmHg value is ${/extrapolat/i.test(normal.rest) ? 'extrapolated' : 'decomposing'}`); continue; }
+    if (/extrapolat|decomp|\bdec(?![a-z])/i.test(normal.rest)) { if (all.length > 1) dropped.push(`${r.name}: its 760 mmHg value is ${/extrapolat/i.test(normal.rest) ? 'extrapolated' : 'decomposing'}`); continue; }
     const pairs = [];
     for (const x of all.filter((y) => y.p >= 1 && y.p <= 300)) {
       const L = Math.log(760 / x.p);

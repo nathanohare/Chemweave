@@ -48,8 +48,12 @@ function says(text: string, what: RegExp, limited = false): boolean {
     return !d || (limited && ONLY_THERE.test(t.slice(m.index, m.index + 100).replace(/^(?:decomp|explodes?)/i, ''))) || (!!d[1] && NOT_WITHOUT.test(before.slice(0, d.index).split(/[;,]|\. /).pop()!));
   });
 }
-/** The text with the "Dec" of a date or of a name as another word: "Dec 5, 1992", "12-Dec-1992", "Dec '92", "dec-1-ene". "dec. 1000 °C" and "dec/250 °C" are left. */
-const undated = (t: string): string => t.replace(/\bdec(?=\.?,? ?(?:\d{1,2},? ?)?\d{4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b))|[-/]\d{1,4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b))|\.? ?['’]\d\d\b)/gi, 'day');
+/** The text with the "Dec" of a date, of a count of decimal places, or of a name as another word: "Dec 5, 1992", "12-Dec-1992", "Dec '92", "dec-1-ene". "dec. 1000 °C" and "dec/250 °C" are left. */
+const undated = (t: string): string => t
+  .replace(/\bdec(?=\.?,? ?(?:\d{1,2},? ?)?\d{4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b))|[-/]\d{1,4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b))|\.? ?['’]\d\d\b)/gi, 'day')
+  // ("to 3 dec. places", "2 dec pl"; and DEC, diethyl carbonate, named in capitals where the text is not in capitals)
+  .replace(/\bdec(?=\.? ?(?:pl\b|places?\b))/gi, 'day')
+  .replace(/\bDEC\b(?![.,]? ?\d)/g, (m, at: number) => (/[a-z]{3}/.test(t) ? 'DAY' : m));
 /** Does the text say it decomposes or explodes, "dec." too ("does not decompose" does not; "does not decompose at 100 °C" leaves it open, so it counts)? */
 export const saysItBreaksDown = (t: string): boolean => says(undated(plainDegrees(t)), /decomp|explodes?\b|\bdec(?![a-z])/gi, true);
 /** From a denied change to the temperature it is denied at: "decomposition below ", "decompose when heated to about ". */

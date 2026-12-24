@@ -14,3 +14,13 @@ describe('boiling point estimate calibration', () => {
     expect(Math.abs(fitSlope(compounds) - BP_ENTROPY_SLOPE)).toBeLessThan(0.02);
   });
 });
+
+describe('a boiling point its source says it decomposes at', () => {
+  it('is left out of the estimate\'s calibration, "dec." too', () => {
+    // (phenylhydrazine's record in the shipped data: "243.5 °C, decomp (760 mm Hg); 173.5 °C at 100 mm Hg; …")
+    expect(extract().dropped.join(' ')).toContain('Phenylhydrazine');
+    expect(extract().compounds.map((c: { name: string }) => c.name)).not.toContain('Phenylhydrazine');
+    expect(Math.abs(fitSlope(extract().compounds) - BP_ENTROPY_SLOPE)).toBeLessThan(0.02);
+  });
+});
+
