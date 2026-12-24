@@ -94,9 +94,28 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
   it('a word for other data is read by neither reader', () => {
     for (const item of ['melting point (120.5)', 'vacuum grease (29.7)', 'minor conformer (79.5)', 'isolated yield (85.0)', 'impurity (29.7)', 'purity (98.5)']) read(`${C}170.0, ${item}, 14.1.`, [170, 14.1]);
   });
+  it('numbered isomers and other formulas are read, and their digits are no shifts', () => {
+    for (const [item, shifts] of [
+      ['Diastereomer 1 (80.1)', [80.1]], ['Isomer 2 (80.1, 79.5)', [80.1, 79.5]], ['Major 1 (80.1)', [80.1]], ['Rotamer 3 (80.1)', [80.1]],
+      ['C(CH3)2 (28.3)', [28.3]], ['Si(CH3)2 (-1.1)', [-1.1]], ['N(Me)2 (45.5)', [45.5]], ['C(Me)3 (28.3)', [28.3]], ['Si(Et)3 (6.5, 4.4)', [6.5, 4.4]],
+      ['p-C(CH3)3 (28.3)', [28.3]], ['Boc (28.3, 80.1) and Rotamer 1 (79.5)', [28.3, 80.1, 79.5]],
+    ] as [string, number[]][]) read(`${C}170.0, ${item}, 14.1.`, [170, ...shifts, 14.1]);
+    expect(both(`${C}170.0, C(CH3)3 (3C, 28.3), 14.1.`).si.shifts).toEqual([170, 28.3, 14.1]);
+    read(`${C}170,0, Rotamer 1 (80,1), 60,5, 14,1.`, [170, 80.1, 60.5, 14.1]);
+    read(`${H}7.80 (s, 1H), Rotamer 1 (7.26), 2.10 (s, 3H)`, [7.8, 2.1], 'Rotamer 1 (7.26) was not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.');
+  });
+  it('several proton shifts in one bracket are named, with their details too', () => {
+    for (const item of ['ArH (7.40, 7.30, m, 2H)', 'CH2 (2.45, 2.31)', 'NH2 (5.20, 4.80)']) read(`${H}7.80 (s, 1H), ${item}, 2.10 (s, 3H)`, [7.8, 2.1], `${item} was not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.`);
+    read(`${H}7.80 (s, 1H), ArH (7.40, 0.5H, s), 2.10 (s, 3H)`, [7.8, 7.4, 2.1]);
+    read(`${H}7.80 (s, 1H), NH (8.10) and OH (5.20), 2.10 (s, 3H)`, [7.8, 2.1], 'NH (8.10) and OH (5.20) were not read, or not in full: type each shift before its bracket, as in “8.10 (NH)”.');
+  });
+  it('a header’s other decimals and the literature’s own list change nothing', () => {
+    for (const header of ['100.6 MHZ, CDCl3', '101 MHz, CDCl3, 25.0 °C', '100.6 MHz, CDCl3, 298.1 K']) read(`13C NMR (${header}): ArC (140,2, 128,4), 60,5, 14,1.`, [140.2, 128.4, 60.5, 14.1]);
+    for (const text of [`${C}170.0, 14.1; lit. 13C NMR: Boc (28.3, 80.1).`]) expect(both(text).si.shifts, text).toEqual([170, 14.1]);
+  });
   it('a long list of groups is read quickly', () => {
     const t = performance.now();
-    for (const item of ['Ar (', 'aryl carbons (140.2, 128.4', 'NH (8.10), ', 'Rotamers (80.1, 79.5), ', 'a (1.1,', 'lit ']) both(C + '170.0, ' + item.repeat(4000));
+    for (const item of ['Ar (', 'aryl carbons (140.2, 128.4', 'NH (8.10), ', 'Rotamers (80.1, 79.5), ', 'a (1.1,', 'lit ', 'C(CH3)3 (', 'Rotamer 1 (', 'lit. 13C NMR ', '[', 'NH (8.10) and ', 'ArH (7.40, a']) both(C + '170.0, ' + item.repeat(4000));
     expect(performance.now() - t).toBeLessThan(8000);
   });
 });

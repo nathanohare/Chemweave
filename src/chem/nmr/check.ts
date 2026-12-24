@@ -349,7 +349,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // (a proton's label with its shift and details in brackets, "H-2 (7.26, d, J = 8.0 Hz)", as the shift with its details, as the SI Project reads it)
   if (nuc === '1H') {
     const outside = outsideBrackets();
-    body = body.replace(/(^\s*|[,;]\s*)(?:CH[23]?|NH2?|OH|[A-Z][a-z]?)-?\d{1,2}[a-z'′″]{0,2}\s{0,3}\(\s{0,3}(-?\d{1,2}\.\d{1,3}(?:\s?[-‒–—−]\s?-?\d{1,2}\.\d{1,3})?)\s{0,3}(?:ppm\s{0,3})?,\s{0,3}((?:[^()]|\([^()]{0,40}\)){1,120})\)/g, (w: string, pre: string, v: string, more: string, at: number, all: string) => (outside(all, at) ? `${pre}${v} (${more})` : w));
+    body = body.replace(/(^\s*|[,;]\s*)(?:CH[23]?|NH2?|OH|[A-Z][a-z]?)-?\d{1,2}[a-z'′″]{0,2}\s{0,3}\(\s{0,3}(-?\d{1,2}\.\d{1,3}(?:\s?[-‒–—−]\s?-?\d{1,2}\.\d{1,3})?)\s{0,3}(?:ppm\s{0,3})?,(?!\s{0,3}-?\d{1,2}\.\d{1,3}(?!\d|\s?H))\s{0,3}((?:[^()]|\([^()]{0,40}\)){1,120})\)/g, (w: string, pre: string, v: string, more: string, at: number, all: string) => (outside(all, at) ? `${pre}${v} (${more})` : w));
   }
   // (and a carbon's with a multiplicity, "C-2 (128.4, d, J = 8.0 Hz)")
   else {
@@ -376,7 +376,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       if (m[2] === undefined && temperatureTwice(body, m.index, m.index + m[1].length)) { re.lastIndex = m.index + m[0].length; continue; }
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (m[3] === undefined && !(m[1].includes('.') && m[2]?.includes('.') && (a >= b ? a - b <= 3 : b - a <= 0.3) && /^[\s,;]{0,6}$/.test(body.slice(peaksEnd, m.index)))) continue;
-      if (a > 20 || b > 20) { if (a > 0 && standsAsShift(body, m.index, m.index + m[1].length)) range.push(m[1]); continue; }
+      if (a > 20 || b > 20) { if (a > 0 && standsAsShift(body, m.index, m.index + m[1].length)) range.push(a > 20 ? m[1] : m[2]); continue; }
       if (m[3] === undefined) { peaksEnd = m.index + m[0].length; out.peaks.push({ value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0].trim() }); continue; }
       const whole = peakBracket(body, m.index + m[0].length, closes);
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: body.slice(m.index, whole.end), ...readParen(whole.details, nuc) };
@@ -444,7 +444,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // one between commas; not "; 310 (M+), 105, 77")
       const large = m[2] === undefined ? largeShift(a, !m[1].includes('.'), gap, body.slice(m.index + m[1].length, m.index + m[1].length + 24), out.peaks[0]?.value, out.peaks[out.peaks.length - 1]?.value) : 'shift';
       if (large === 'end') break;
-      if (large === 'skip') { if (standsAsShift(body, m.index, m.index + m[1].length)) range.push(m[1]); if (run) runEnd = re.lastIndex; continue; }
+      if (large === 'skip') { if (a > MAX_CARBON && standsAsShift(body, m.index, m.index + m[1].length)) range.push(m[1]); if (run) runEnd = re.lastIndex; continue; }
       if (a < -50 || a > MAX_CARBON) { if (standsAsShift(body, m.index, m.index + m[1].length)) range.push(m[1]); if (whole) re.lastIndex = whole.end; if (run && !whole && (/^\s{0,3},\s{0,3}$/.test(gap) || (!out.peaks.length && !gap.trim()))) runEnd = re.lastIndex; continue; }
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: whole ? body.slice(m.index, whole.end) : m[0], ...(whole ? readParen(whole.details, nuc) : {}) };
       if (whole) re.lastIndex = whole.end;

@@ -57,9 +57,9 @@ export interface LeftOut { range: string[]; groups: string[] }
  *  "ν = 2950 (m)" or "FTIR (770.5, 698.2)". A whole number only with a count of its nucleus, or between two commas. */
 export function standsAsShift(list: string, at: number, end: number): boolean {
   const before = list.slice(Math.max(0, at - 200), at), after = list.slice(end, end + 80);
-  if (!/(?:^|[,;δ\n]|[\d)]\s{1,3}and)\s{0,3}$/.test(before) || before.lastIndexOf('(') > before.lastIndexOf(')')) return false;
+  if (!/(?:^|[,;δ\n]|δ\s{0,3}[:=]|(?:[\d)]|ppm)\s{1,3}and)\s{0,3}$/.test(before) || before.lastIndexOf('(') > before.lastIndexOf(')')) return false;
   if (/\.\d/.test(list.slice(at, end))) return /^(?:C(?:q|H[23₂₃]?)?(?![A-Za-z\d]))?\s{0,3}(?:ppm\s{0,3})?(?:$|[,;(\n]|\.(?!\d)|and\s|[‒–—−-]\s{0,3}\d)/.test(after);
-  return /^\s{0,3}\((?:[^()]{0,40}[\s,;])?\d{1,2}\s?[HC](?![A-Za-z\d])/.test(after) || (/,\s{0,3}$/.test(before) && /^\s{0,3},\s{0,3}\d{1,3}(?:\.\d|\s{0,3}(?:[,;.(]|$))/.test(after));
+  return /^\s{0,3}\((?:[^()]{0,40}[\s,;])?\d{1,2}\s?[HC](?![A-Za-z\d])/.test(after) || (/,\s{0,3}$/.test(before) && /^\s{0,3}(?:ppm\s{0,3})?,\s{0,3}\d{1,3}(?:\.\d|\s{0,3}(?:[,;.(]|$))/.test(after));
 }
 /** What to say of the numbers with too many digits: the shortened ones that were read as one of these shifts, and those left out, `other` too; null when there are none. */
 export function longNumberNote(long: readonly LongNumber[], shifts: readonly number[], leftOut: readonly string[], other: LeftOut = { range: [], groups: [] }): string | null {

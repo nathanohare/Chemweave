@@ -559,7 +559,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
   // read in one pass)
   const closes = bracketCloses(data);
   // (a number no carbon's shift can be, "1234", is none in a 13C report (on its own: another nucleus's may follow in the text); a carbene's or a metal carbonyl's, up to about 400, is one)
-  const carbon = (isCarbon(plainDigits(nucleus)) && !/NMR|RMN/.test(text)) || /^[^δ𝛿]*?(?:\b13\s?C(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR)/u.test(plainHeading(plainDigits(text))) && !/(?:NMR|RMN)[^]{1,4000}(?:NMR|RMN)/.test(text);
+  const carbon = (isCarbon(plainDigits(nucleus)) && !/NMR|RMN/.test(text)) || /^[^δ𝛿]*?(?:\b(?:13\s?C|[Cc]arbon)(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR)/u.test(plainHeading(plainDigits(text))) && !/(?:NMR|RMN)[^]{1,4000}(?:NMR|RMN)/.test(text);
   // (whether the shift at a place is a carbon's, by the last heading before it, the report's own nucleus where it has none: the headings
   // later in the list are passed in step with it)
   // (plainDigits: "¹³C NMR" too; it changes no place)
@@ -614,7 +614,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     const numberEnd = m.index + m[0].trimEnd().length;
     const large = carbon && !m[2] ? largeShift(num(m[1]), !m[1].includes('.'), data.slice(lastEnd, m.index), data.slice(numberEnd, numberEnd + 24), out[0]?.shift, out[out.length - 1]?.shift) : 'shift';
     if (large === 'end') break;
-    if (large === 'skip') { if (standsAsShift(data, m.index, m.index + m[1].length)) range.push(m[1]); lastEnd = numberEnd; continue; }
+    if (large === 'skip') { if (num(m[1]) > MAX_CARBON && standsAsShift(data, m.index, m.index + m[1].length)) range.push(m[1]); lastEnd = numberEnd; continue; }
     let details = '';
     if (data.startsWith('(', mEnd)) {
       const close = closes(mEnd);
