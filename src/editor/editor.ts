@@ -25,7 +25,7 @@ import { typingPrefs } from '../text/typing';
 import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, shapeOutline, traceSteps, turnSteps } from '../design/geo';
 import { distinctChoices } from '../chem/template-choices';
 import { untinted } from '../chem/pi-orbitals';
-import { angleOfDir, labelGap, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook, type OrbitalStyle } from '../chem/orbitals';
+import { angleOfDir, labelGap, lobeLine, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook, type OrbitalStyle } from '../chem/orbitals';
 import { OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
@@ -12551,7 +12551,7 @@ export class Editor {
   /** A single lobe as it will be placed: its point at `at`, pointing along `dir`. */
   private drawLobeGhost(ctx: CanvasRenderingContext2D, at: Vec, dir: Vec): void {
     const on = 'id' in at ? this.doc.atoms.get((at as Atom).id) : undefined;
-    const sh = orbitalShapes(this.lobeSpec(dir), at, undefined, on && labelGap(this.doc, on.id))[0];
+    const sh = orbitalShapes({ ...this.lobeSpec(dir), line: lobeLine(this.doc) }, at, undefined, on && labelGap(this.doc, on.id))[0];
     const def = GEO_BY_ID.get(ORBITAL_LOBE);
     if (!def) return;
     const steps = turnSteps(moveSteps(def.draw(sh.x2 - sh.x1, sh.y2 - sh.y1).body, sh.x1, sh.y1), partCentre(sh), sh.rot ?? 0);

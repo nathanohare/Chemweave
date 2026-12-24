@@ -165,7 +165,7 @@ export function startNow(s: Pick<Shape, 'kind' | 'x1' | 'y1' | 'x2' | 'y2' | 'ro
   const o = s.orb!, axis = s.kind === 'geo' ? shapeAxis(s) : null, up = o.up?.length === 3 ? o.up as V3 : null;
   if (!axis) return 0;
   const dir = !up ? null : o.kind === 'pi' ? up : lobeDirs(o.kind as OrbitalKind, up, (o.right?.length === 3 ? o.right as V3 : null) ?? across(up))?.[o.part]?.dir, cos = dir ? Math.min(1, Math.hypot(dir[0], dir[1])) : 1;
-  return lobeStart(o.face || o.pi?.side ? [axis.x, axis.y, 0] : [axis.x * cos, axis.y * cos, 0], gap);
+  return lobeStart((o.face && o.kind === 'p') || o.pi?.side ? [axis.x, axis.y, 0] : [axis.x * cos, axis.y * cos, 0], gap);
 }
 const none: Gap = () => 0;
 
@@ -186,8 +186,30 @@ const BACK: Record<string, number> = { sp3: 0.3, sp2: 0.36, sp: 0.42 };
 function tagOf(spec: OrbitalSpec, part: number, id?: number): OrbitalTag {
   return { kind: spec.kind, look: spec.look, ...(spec.style ? { style: spec.style } : {}), ...(spec.flip ? { flip: true } : {}), ...(spec.colours ? { colours: spec.colours } : {}), part, ...(id !== undefined ? { id } : {}), ...(spec.up ? { up: spec.up.map(short) } : {}), ...(spec.right ? { right: spec.right.map(short) } : {}), ...(spec.fixed ? { fixed: true } : {}), ...(spec.face && spec.kind === 'p' ? { face: true } : {}), ...(spec.behind ? { behind: true } : isFront(spec, part) ? { front: true } : {}) };
 }
-/** Whether a part is over its structure: the lobe nearer the reader, and on a flat drawing a p orbital's first one, as if the molecule were seen from a little above. */
-const isFront = (spec: OrbitalSpec, part: number): boolean => (spec.up ? orbitalDepths(spec)[part] > NEARER : spec.kind === 'p' && part === 1);
+/** Whether a part is over its structure: the lobe nearer the reader, and on a flat drawing a p orbital's upper one, as if the molecule were seen from a little above. */
+const isFront = (spec: OrbitalSpec, part: number): boolean => (spec.up ? orbitalDepths(spec)[part] > NEARER : spec.kind === 'p' && isUpper(-Math.cos((spec.angle * Math.PI) / 180), part === 1));
+/** Whether of an orbital's two lobes on the page this is the upper one, by how far down the page (`y`) its first one points; lying across the page, the first. */
+export const isUpper = (y: number, first: boolean): boolean => (Math.abs(y) < 1e-6 ? first : (y < 0) === first);
+
+/**
+ * Whether a lobe on an atom belongs over the structure as it is now: on the near side and off the labels of other
+ * atoms. Undefined where that isn't for this to say: a blended surface's parts (they are see-through), one laid behind
+ * the molecule, and one drawn before lobes were put over the structure.
+ */
+export function belongsOver(doc: Doc, s: Shape, deep: boolean): boolean | undefined {
+  const o = s.orb!, atom = s.pin!.ref[0], up = o.up?.length === 3 ? o.up as V3 : undefined;
+  if (o.behind || o.gap === undefined || o.pi?.sheet !== undefined) return undefined;
+  let near: boolean;
+  if (deep) {
+    if (!up) return undefined;
+    const l = o.kind === 'pi' ? { dir: up, k: o.part % 2 ? -1 : 1 } : lobeDirs(o.kind as OrbitalKind, up, (o.right?.length === 3 ? o.right as V3 : null) ?? across(up))?.[o.part];
+    near = !!l && l.dir[2] * l.k > NEARER;
+  } else {
+    const first = o.kind === 'pi' ? o.part % 2 === 0 : o.part === 1, axis = shapeAxis(s);
+    near = (o.kind === 'p' || !!o.pi?.side) && !!axis && isUpper(first ? axis.y : -axis.y, first);
+  }
+  return near && !coversLabel(doc, atom, s);
+}
 /** How far out of the page a lobe must point (the sine of the angle) to be drawn over its structure. */
 export const NEARER = 0.03;
 const short = (v: number): number => Math.round(v * 1e6) / 1e6 || 0;
@@ -309,7 +331,9 @@ export function readOrbital(parts: Shape[]): { spec: OrbitalSpec; at: Vec } | nu
   const kind = t.kind as OrbitalKind;
   const vec = (v: number[] | undefined): V3 | undefined => (v?.length === 3 ? [v[0], v[1], v[2]] : undefined);
   const up = vec(t.up), right = vec(t.right);
-  const base = { kind, ...(t.fixed ? { fixed: true } : {}), ...(t.behind ? { behind: true } : {}), ...(t.face ? { face: true } : {}), look: (LOOKS.has(t.look) ? t.look : 'shaded') as OrbitalLook, ...(lobeStyle(t.style) ? { style: lobeStyle(t.style) } : {}), ...(t.flip ? { flip: true } : {}), ...(t.colours ? { colours: t.colours } : {}) };
+  // (a p orbital from before its upper lobe was put over the structure is behind it, and stays so)
+  const old = kind === 'p' && !up && !tagged.some((s) => s.orb!.front || s.orb!.gap !== undefined);
+  const base = { kind, ...(t.fixed ? { fixed: true } : {}), ...(t.behind || old ? { behind: true } : {}), ...(t.face ? { face: true } : {}), look: (LOOKS.has(t.look) ? t.look : 'shaded') as OrbitalLook, ...(lobeStyle(t.style) ? { style: lobeStyle(t.style) } : {}), ...(t.flip ? { flip: true } : {}), ...(t.colours ? { colours: t.colours } : {}) };
   // seen in perspective: a lobe's width tells the size, whichever way it is turned, and the angle is the way the orbital leans on the page
   if (up && kind !== 's') {
     const part = tagged.find((s) => s.kind === 'geo' && lobeDirs(kind, up, up)[s.orb!.part]) ?? tagged[0];
@@ -502,8 +526,8 @@ export function redrawOrbital(doc: Doc, parts: Shape[], want: OrbitalSpec): numb
   if (grp !== undefined && (keep.grpName || keep.grpPath)) for (const id of ids) doc.updateShape(id, { ...(keep.grpName ? { grpName: keep.grpName } : {}), ...(keep.grpPath ? { grpPath: [...keep.grpPath] } : {}) });
   // in front of or behind other things as it was
   // (unless its lobes go to other sides of the structure now)
-  const sides = (l: Iterable<Shape>) => [...l].map((s) => `${s.orb!.part}${!!s.orb!.front}${!!s.orb!.behind}`).sort().join();
-  const same = sides(parts) === sides(ids.map((id) => doc.shapes.get(id)!)) || !parts.some((s) => s.orb!.up) && !spec.up;
+  const front = new Map(parts.map((s) => [s.orb!.part, !!s.orb!.front]));
+  const same = ids.every((id) => { const o = doc.shapes.get(id)!.orb!; return (front.get(o.part) ?? !!o.front) === !!o.front; });
   // (each lobe in its own place in the stack: a file gives the near ones and the far ones different ones)
   const places = new Map(parts.map((s) => [s.orb!.part, s.stack]));
   if (parts.some((s) => s.stack !== undefined) || keep.z !== undefined) for (const id of ids) doc.updateShape(id, { ...(same ? { stack: places.get(doc.shapes.get(id)!.orb!.part) ?? keep.stack } : {}), ...(keep.z !== undefined ? { z: keep.z } : {}) });

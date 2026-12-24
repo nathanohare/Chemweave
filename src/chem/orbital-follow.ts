@@ -9,7 +9,7 @@
 
 import type { Atom, Bond, Doc, Entity, Shape } from '../model';
 import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from './atom-frame';
-import { angleOfDir, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
+import { angleOfDir, belongsOver, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import { apply, type M3, type V3 } from './perspective';
 import { atomsKey, clearNodes, isPiPart, keepPlace, refitPi, shows } from './pi-orbitals';
 import { pinHeld, shapeAxis } from './pins';
@@ -55,7 +55,18 @@ export function followOrbitals(doc: Doc, before?: Before): void {
       }
     } else refit(doc, parts, before, changed?.moved);
   }
-  if (before) keepClear(doc);
+  if (before) { keepClear(doc); keepOver(doc); }
+}
+
+/** Put every lobe over its structure or behind it as it now belongs: the page rotated, or a label come, gone or moved. One that changes sides leaves the place in the stack it had. */
+function keepOver(doc: Doc): void {
+  for (const s of [...doc.shapes.values()]) {
+    if (!s.orb || s.pin?.on !== 'atom' || !doc.atoms.has(s.pin.ref[0]) || !shows(s)) continue;
+    const over = belongsOver(doc, s, inPerspective(doc, s.pin.ref[0]));
+    if (over === undefined || over === !!s.orb.front) continue;
+    const { front: _, ...orb } = s.orb;
+    doc.updateShape(s.id, { orb: over ? { ...orb, front: true } : orb, stack: undefined });
+  }
 }
 
 /** Move every lobe out from its atom, or back in, by as much as the label there now is larger or smaller than the one it was drawn clear of; what was done to it by hand stays. */

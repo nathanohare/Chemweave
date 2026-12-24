@@ -384,10 +384,13 @@ export interface FillShade {
 export function fillShade(s: Shape): FillShade | null {
   if (!s.filled || (s.fill !== 'shaded' && s.fill !== 'gradient')) return null;
   const c = fillInk(s), shaded = s.fill === 'shaded';
-  const steps = s.shadeSteps && s.shadeSteps > 1 ? { steps: Math.min(32, Math.round(s.shadeSteps)) } : {};
-  if (shaded && isLobe(s)) return { shaded, radial: true, angle: 0, light: lobeLight(s), ...lobeTones(s, c), ...steps };
+  if (shaded && isLobe(s)) {
+    // (a damaged file's number of tones is brought to one that can be drawn)
+    const n = Math.min(32, Math.round(s.shadeSteps ?? 0)), steps = n >= 2 ? n : undefined;
+    return { shaded, radial: true, angle: 0, light: lobeLight(s), ...lobeTones(s, c, !!steps), ...(steps ? { steps } : {}) };
+  }
   return {
-    ...steps, shaded, from: shaded ? tint(c, SHADE) : c, to: shaded ? c : s.fill2 ?? '#ffffff',
+    shaded, from: shaded ? tint(c, SHADE) : c, to: shaded ? c : s.fill2 ?? '#ffffff',
     radial: shaded ? s.kind === 'oval' : !!s.gradRadial, angle: shaded ? 45 : s.gradAngle ?? 90,
   };
 }
@@ -405,9 +408,9 @@ function lobeLight(s: Pick<Shape, 'rot' | 'flipH' | 'flipV'>): Vec {
  * The tones of a shaded lobe, from its light spot to its rim. With a second colour (white, usually) that is
  * most of the lobe and the rim darkens, as in a line drawing; without, it is a solid of its colour with the light on it.
  */
-function lobeTones(s: Pick<Shape, 'fill2' | 'shadeSteps'>, c: string): Pick<FillShade, 'from' | 'to' | 'via'> {
+function lobeTones(s: Pick<Shape, 'fill2'>, c: string, matte: boolean): Pick<FillShade, 'from' | 'to' | 'via'> {
   // (matte: tints of its color alone, with no bright spot and no dark rim)
-  if (s.shadeSteps && !s.fill2) return { from: mix(c, '#ffffff', 0.62), to: mix(c, '#ffffff', 0.06) };
+  if (matte && !s.fill2) return { from: mix(c, '#ffffff', 0.62), to: mix(c, '#ffffff', 0.06) };
   if (s.fill2) return { from: s.fill2, via: { at: 0.45, color: mix(s.fill2, c, 0.14) }, to: c };
   return { from: tint(c, 0.8), via: { at: 0.5, color: c }, to: mix(c, '#000000', 0.42) };
 }

@@ -125,8 +125,6 @@ const TABLE_LINES: Opt<TableData['lines']>[] = [['acs', 'ACS style (rules above 
 /** How an atom's label lines up on the atom (ChemDraw's label alignment; Above and Below are one Center choice). */
 const LABEL_ALIGNS: Opt<LabelAlign>[] = [['auto', 'Auto (away from the bonds)'], ['left', 'Left (OMe)'], ['center', 'Center (stacked on the atom)'], ['right', 'Right (MeO)']];
 
-/** How much longer the lobes a surface is blended from are than ones drawn as lobes: they run together, and lobes that size would hide each other. */
-const SURFACE_SIZE = 1.25;
 const PHASE_LOOKS: Opt<OrbitalLook>[] = ORBITAL_LOOK_NAMES.map((k) => [k.value, k.label]);
 
 type Fill = 'none' | 'solid' | 'faded' | 'shaded' | 'gradient';
@@ -201,7 +199,7 @@ export class StylePanel {
   /** Orbitals drawn here (set up by the app): the Edit Orbital window, or the selected ones drawn again with some settings changed. */
   orbital: { edit(): void; restyle(shapeIds: number[], patch: Partial<OrbitalSpec>): void } | null = null;
   /** The orbitals of a π system: draw them again with another level, look or values; tilt their structure; ring atoms on the drawing (none: no rings). */
-  pi: { restyle(shapeIds: number[], look: Partial<PiLook>, settings?: PiSettings): void; tilt(atomIds: number[]): void; mark(atomIds: number[]): void } | null = null;
+  pi: { restyle(shapeIds: number[], look: Partial<PiLook> & { blended?: boolean }, settings?: PiSettings): void; tilt(atomIds: number[]): void; mark(atomIds: number[]): void } | null = null;
   /** The atom and the bond of a π system whose values are shown, by their places in it. */
   private piPick = { atom: 0, bond: 0 };
   /** Tie captions to the structure nearest each (Tie to Structure). */
@@ -568,7 +566,7 @@ export class StylePanel {
   private shading(style: OrbitalStyle | undefined, look: OrbitalLook, on: (patch: { style?: OrbitalStyle; look?: OrbitalLook }) => void): void {
     // (a light on the lobes shows best in color; the other two are as good in gray)
     this.select('Shading', ORBITAL_STYLES.map((o): Opt<OrbitalStyle | 'line'> => [o.value, o.label]), style ?? 'line', (v) => on({ style: lobeStyle(v), ...(v === '3d' && (look === 'shaded' || look === 'solid') ? { look: 'colour' } : {}) }));
-    this.tipOnLast('Line Drawing is the look of textbook drawings. Matte fills each lobe with a few flat tones. Glossy puts a light on it. Choose gray or color under Phases.');
+    this.tipOnLast('Line Drawing shades the lobes as textbooks do. Matte fills each lobe with a few flat tones. Glossy puts a light on it. Choose gray or color under Phases.');
   }
 
   /** Whether the lobes face the viewer, or are drawn for the angle they are seen at. */
@@ -580,7 +578,7 @@ export class StylePanel {
   /** Whether the lobes nearer the reader are drawn over the structure. */
   private layering(behind: boolean, on: (behind: boolean) => void): void {
     this.select<'depth' | 'behind'>('Layering', [['depth', 'By Depth'], ['behind', 'Behind Molecule']], behind ? 'behind' : 'depth', (v) => on(v === 'behind'));
-    this.tipOnLast('By Depth draws the lobes nearer to you over the molecule and the others behind it. Behind Molecule keeps every bond and label clear of them.');
+    this.tipOnLast('By Depth draws the lobes nearer to you over the molecule and the others behind it. A lobe that would cover another atom\'s label goes behind it too. Behind Molecule keeps every bond and label clear of them.');
   }
 
   /** A warning in a box of its own. */
@@ -604,7 +602,7 @@ export class StylePanel {
     const L = this.doc.style.bondLength, ids = shapes.map((x) => x.id), look = first.look;
     // (the part of an atom at a node has nothing to style)
     const drawn = shapes.filter(shows);
-    const set = (patch: Partial<PiLook>, settings?: PiSettings) => { this.key = ''; this.pi?.restyle(ids, patch, settings); };
+    const set = (patch: Partial<PiLook> & { blended?: boolean }, settings?: PiSettings) => { this.key = ''; this.pi?.restyle(ids, patch, settings); };
     this.heading(objects.length > 1 ? `${objects.length} π Systems` : 'π Molecular Orbitals');
     const one = objects.length === 1 ? solutionOf(this.doc, first) : null;
     if (objects.length === 1 && !one) {
@@ -619,10 +617,7 @@ export class StylePanel {
     if (one) for (const w of this.piWarnings(one)) this.warning(w);
     this.subheading('Format');
     const blended = look.style === 'mo';
-    this.select<'lobes' | 'mo'>('Style', [['lobes', 'Lobes'], ['mo', 'Blended Surface']], blended ? 'mo' : 'lobes', (v) => set(v === 'mo'
-      // (the surface's two phases are told apart best by color)
-      ? { style: 'mo', near: false, size: look.size * SURFACE_SIZE, ...(look.look === 'shaded' || look.look === 'solid' ? { look: 'colour' } : {}) }
-      : { style: 'matte', size: look.size / SURFACE_SIZE }));
+    this.select<'lobes' | 'mo'>('Style', [['lobes', 'Lobes'], ['mo', 'Blended Surface']], blended ? 'mo' : 'lobes', (v) => set({ blended: v === 'mo' }));
     this.tipOnLast('Lobes puts a pair of lobes on each atom. Blended Surface runs neighboring lobes of the same phase together, with a node where the phase changes: a picture of the Hückel orbital, not a computed one.');
     if (!blended) this.shading(lobeStyle(look.style), look.look, (patch) => set({ ...patch, near: patch.style === '3d' }));
     this.select('Phases', PHASE_LOOKS, look.look, (v) => set({ look: v }));
@@ -645,7 +640,7 @@ export class StylePanel {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = 'Tilt Molecule';
-      b.title = 'Tilt the molecule back in perspective, so that the lobes above and below it show, and turn it a little on the page where atoms would stand one behind another. Use the Perspective tool to set the angle.';
+      b.title = 'Tilt the molecule back in perspective, so that the lobes above and below it show, and rotate it a little on the page where atoms would stand one behind another. Use the Perspective tool to set the angle.';
       b.addEventListener('click', () => { this.key = ''; this.pi?.tilt(atoms); });
       row.append(b);
       this.body.append(row);

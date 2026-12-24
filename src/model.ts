@@ -1650,7 +1650,7 @@ export interface Shape {
   /** The gradient's direction in degrees: 0 left to right, 90 top to bottom. */
   gradAngle?: number;
   gradRadial?: boolean;
-  /** A shaded or gradient fill in this many flat tones (2 to 32), one beside the other, as if drawn by hand; not set for one that changes evenly. */
+  /** An orbital lobe's shaded fill in this many flat tones (2 to 32), one beside the other, as if drawn by hand; not set for one that changes evenly. Other shapes keep it without a use for it. */
   shadeSteps?: number;
   /** Lines or dots drawn over the fill (or on their own when there is no fill): hatching, stippling. */
   pattern?: Pattern;

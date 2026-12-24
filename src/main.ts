@@ -2687,6 +2687,8 @@ function restyleOrbitals(list: Shape[][], patch: Partial<OrbitalSpec>, autoAngle
       const now = readOrbital(parts);
       if (!now) continue;
       const spec: OrbitalSpec = { ...now.spec, ...patch };
+      // (made a p orbital, it faces the viewer as a new one does)
+      if (patch.kind === 'p' && now.spec.kind !== 'p') spec.face = true;
       for (const k of ['flip', 'fixed', 'behind', 'style', 'face'] as const) if (!spec[k]) delete spec[k];
       // (an angle typed in for a p orbital is the one it keeps, also once its structure is tilted; 0 on a flat drawing is the usual one)
       if (patch.angle !== undefined && (spec.up || spec.kind === 'p')) { if (spec.up || spec.angle) spec.fixed = true; else delete spec.fixed; }
@@ -2735,10 +2737,10 @@ const MOST_PI = 12;
 let piChoice: Omit<PiLook, 'level'> = { look: 'shaded', size: 0.8, equal: true, side: true };
 
 /** Draw the selected π systems' orbitals again with some of their look, or the values of the calculation, changed. */
-function restylePi(ids: number[], look: Partial<PiLook>, settings?: PiSettings): void {
+function restylePi(ids: number[], look: Partial<PiLook> & { blended?: boolean }, settings?: PiSettings): void {
   const list = orbitalsAmong(doc, ids).filter((parts) => isPiPart(parts[0]));
   const made: number[] = [];
-  const next = Object.fromEntries(Object.entries(look).map(([k, v]) => [k, v === false ? undefined : v])) as Partial<PiLook>;
+  const next = Object.fromEntries(Object.entries(look).map(([k, v]) => [k, v === false && k !== 'blended' ? undefined : v])) as typeof look;
   doc.edit(look.level !== undefined ? 'Change Energy Level' : settings ? 'Change Hückel Values' : 'Change Orbitals', () => {
     for (const parts of list) pushAll(made, redrawPi(doc, parts, next, settings) ?? parts.map((p) => p.id));
   });
@@ -2750,7 +2752,7 @@ function restylePi(ids: number[], look: Partial<PiLook>, settings?: PiSettings):
 
 /** Tilt Molecule: the structures under some orbitals leaned back from the page, so the lobes above and below them show. */
 function tiltForOrbitals(atomIds: number[]): void {
-  const turn = sheetTurn(doc, atomIds), at = atomIds.flatMap((id) => doc.atoms.get(id) ?? []), z = clearTurn(at, 0.5 * doc.style.bondLength);
+  const turn = sheetTurn(doc, atomIds), on = new Set(atomIds), z = clearTurn([...new Set(atomIds.map((id) => Math.min(...doc.fragmentOf(id))))].map((id) => [...doc.fragmentOf(id)].filter((a) => on.has(a)).map((a) => doc.atoms.get(a)!)), 0.5 * doc.style.bondLength);
   doc.edit('Tilt Molecule', () => { turn.apply(doc, times(turnX((-68 * Math.PI) / 180), turnZ((z * Math.PI) / 180)), true); });
   editor.changed();
 }

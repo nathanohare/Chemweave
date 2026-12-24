@@ -20,7 +20,7 @@ import { newGroupNumber } from '../group-numbers';
 import { atomNormal, facingBond, inPerspective, outOfFrame } from './atom-frame';
 import type { ParameterSet } from './huckel';
 import { lobeAlong, lobeLength, lobeStart } from './lobe-3d';
-import { facingViewer, labelGap, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, turnedOnPage, type OrbitalLook, type OrbitalStyle } from './orbitals';
+import { facingViewer, isUpper, labelGap, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, turnedOnPage, type OrbitalLook, type OrbitalStyle } from './orbitals';
 import type { V3 } from './perspective';
 import { piSurface, type SurfaceAtom, SHEET_EDGES } from './pi-surface';
 import { bondKey, piSystems, solvePi, type PiSettings, type PiSolution, type PiSystem } from './pi-system';
@@ -235,7 +235,7 @@ function partsOf(doc: Doc, m: Made): { atom: number; shape: Omit<Shape, 'id'> }[
     const a = doc.atoms.get(atom)!, up = m.up[i], near = solid && look.near ? d[i] : undefined, len = look.size * share(m.c[i], top, look.equal) * nearness(near), gap = labelGap(doc, atom);
     for (const end of [0, 1] as const) {
       const way = end ? neg(up) : up, dir = laid(way), off = !!m.off?.has(`${atom}|${end}`), seen = !blended && !off && share(m.c[i], top, look.equal) > NODE;
-      const orb = orbOf(2 * i + end, up, deep ? way[2] > NEARER : upright && !end, tag({ ...(off ? { off: true } : {}), ...(solid ? { d: d[i] } : {}) }, m.c[i], m.settings.atoms?.get(atom)));
+      const orb = orbOf(2 * i + end, up, deep ? way[2] > NEARER : upright && isUpper(up[1], !end), tag({ ...(off ? { off: true } : {}), ...(solid ? { d: d[i] } : {}) }, m.c[i], m.settings.atoms?.get(atom)));
       if (seen) orb.gap = round(lobeStart(dir, gap), 1e6);
       const shape = seen ? { ...lobeAlong(a, dir, len, gap), ...paint(look, orb) } : nothing(a);
       out.push({ atom, shape: { ...shape, orb: seen ? offLabels(doc, atom, { ...shape, orb }) : orb }, depth: z[i] + (way[2] * len) / 2 });
@@ -380,19 +380,30 @@ function sideOf(o: PiObject): V3 {
   return u?.length === 3 && Math.abs(u[2]) < 1e-3 && Math.hypot(u[0], u[1]) > 0.5 ? [u[0], u[1], 0] : UPRIGHT;
 }
 
+/** How much longer the lobes a surface is blended from are than ones drawn as lobes: they run together, and lobes that size would hide each other. */
+const SURFACE_SIZE = 1.25;
+
+/** What else changes as lobes are blended into a surface, or a surface is drawn as lobes: those start matte, in the surface's own tones. */
+const restyled = (look: PiLook, blended: boolean): Partial<PiLook> => (blended
+  // (a surface's two phases are told apart best by color)
+  ? { style: 'mo', near: undefined, size: look.size * SURFACE_SIZE, ...(look.look === 'shaded' || look.look === 'solid' ? { look: 'colour' } : {}) }
+  : { style: 'matte', size: look.size / SURFACE_SIZE });
+
 /**
  * Draw a π system's orbital again (inside an edit) with some of its look or settings changed, or after
  * its structure was. Returns its parts' ids; null, with nothing changed, when its atoms are no π system.
  */
-export function redrawPi(doc: Doc, parts: Shape[], look: Partial<PiLook> = {}, settings?: PiSettings): number[] | null {
+export function redrawPi(doc: Doc, parts: Shape[], asked: Partial<PiLook> & { blended?: boolean } = {}, settings?: PiSettings): number[] | null {
   const o = readPi(parts);
   if (!o) return null;
+  const { blended, ...given } = asked, look: Partial<PiLook> = blended === undefined || blended === (o.look.style === 'mo') ? given : { ...given, ...restyled(o.look, blended) };
   const sol = solutionOf(doc, settings ? { ...o, settings } : o);
   if (!sol) return null;
   const next = { ...o.look, ...look };
   next.level = Math.max(-1, Math.min(sol.result.orbitals.length - 1, Math.round(next.level)));
   // (on a flat drawing, to face the viewer: upright; no longer to: off the atoms' own planes)
-  const from = !('side' in look) || !!look.side === !!o.look.side ? o : { ...o, look: next, parts: o.parts.map((s) => ({ ...s, orb: { ...s.orb!, up: undefined }, ...(s.pin ? { pin: { ...s.pin, dir3: undefined } } : {}) })) };
+  // (a tilted molecule's lobes keep the side they are on)
+  const from = !('side' in look) || !!look.side === !!o.look.side || o.atoms.some((id) => inPerspective(doc, id!)) ? o : { ...o, look: next, parts: o.parts.map((s) => ({ ...s, orb: { ...s.orb!, up: undefined }, ...(s.pin ? { pin: { ...s.pin, dir3: undefined } } : {}) })) };
   const atoms = o.atoms as number[];
   return put(doc, { atoms, c: coefficients(sol, next.level), look: next, up: upNow(doc, from, atoms), settings: settings ?? o.settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts, { paint: 'look' in look || 'colours' in look || 'flip' in look, clear: 'clear' in look });
 }
@@ -474,14 +485,17 @@ export function keepPlace(doc: Doc, was: Shape, like: Shape): void {
 
 /**
  * How far to turn a molecule on the page (degrees, clockwise, at most 30 either way) before it is tilted back, so
- * that its atoms, and the lobes of width `wide` on them, stand beside each other and not one behind another.
+ * that the atoms of each of these structures, and the lobes of width `wide` on them, stand beside each other and not one behind another.
  */
-export function clearTurn(at: readonly Vec[], wide: number): number {
+export function clearTurn(structures: readonly (readonly Vec[])[], wide: number): number {
   let best = 0, least = Infinity;
   for (const deg of [0, 5, -5, 10, -10, 15, -15, 20, -20, 25, -25, 30, -30]) {
-    const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180), xs = at.map((p) => p.x * c - p.y * s).sort((a, b) => a - b);
+    const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
     let hidden = 0;
-    for (let i = 0; i < xs.length; i++) for (let j = i + 1; j < xs.length && xs[j] - xs[i] < wide; j++) hidden += (1 - (xs[j] - xs[i]) / wide) ** 2;
+    for (const at of structures) {
+      const xs = at.map((p) => p.x * c - p.y * s).sort((a, b) => a - b);
+      for (let i = 0; i < xs.length; i++) for (let j = i + 1; j < xs.length && xs[j] - xs[i] < wide; j++) hidden += (1 - (xs[j] - xs[i]) / wide) ** 2;
+    }
     // (a larger turn only for a clearly better view)
     const cost = hidden + 0.01 * Math.abs(deg);
     if (cost < least - 1e-6) { least = cost; best = deg; }
