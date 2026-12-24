@@ -2530,7 +2530,7 @@ function alkaliSalt(cation: Item, own: Item[], last: boolean, text = ''): { g: M
   // (NaHCO3, Na(HCO3) and KMeSO3: the − on an O, as on its own)
   const [only] = own, inside = own.length === 1 && !isBond(only) && 'group' in only && only.count <= 1 && !only.charge ? only.group : own;
   const read = acidAnion(inside) ?? oxyanion(inside);
-  if (last && !read) return null;
+  if (last && !read && !/^(?:SO3H|SeO3H|PO3H2|HSO3|HSeO3|H2PO3)$/.test(text)) return null;
   // (a metal's or nonmetal's oxygens, ReO4 and VO3: the ion, its charge on an O)
   const known = read || last ? null : halogenOxide(inside) ?? oxoMetalate(inside.map(itemText).join(''), -1), ion = known?.atoms.some((x) => x.z === 8 && x.charge) ? known : null;
   const anion = new LabelBuilder(0);
@@ -2559,7 +2559,7 @@ function alkaliSalt(cation: Item, own: Item[], last: boolean, text = ''): { g: M
 /** alkaliSalt for a salt written with its metal last, as an acid's sodium salt is: PhSO2Na, CF3SO3K. Null for any other label. */
 function alkaliLast(items: Item[]): ReturnType<typeof alkaliSalt> {
   const m = items[items.length - 1], own = items.slice(0, -1);
-  return plainItem(m, undefined, 1) && ALKALI.has(m.tok.text) && !own.some((it) => !isBond(it) && ('tok' in it ? it.tok.charge : it.charge)) ? alkaliSalt(m, own, true) : null;
+  return plainItem(m, undefined, 1) && ALKALI.has(m.tok.text) && !own.some((it) => !isBond(it) && ('tok' in it ? it.tok.charge : it.charge)) ? alkaliSalt(m, own, true, own.map(itemText).join('')) : null;
 }
 
 /** An anion on its own with its − typed after it (O2SPh−) or beside it, from the O or S that carries it (oxyanion); null for any other label. */
