@@ -150,7 +150,7 @@ describe('a metal ion typed with its ligands first', () => {
     // Formulas by hand from the names; the ions are in Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed.: tris(2,2'-bipyridine)ruthenium(2+) (ch. 25),
     // tetraamminecopper(2+) (ch. 28), hexaaquairon(3+) and tetracarbonylferrate(2−) (ch. 25); the first two are bis(triphenylphosphine)- and bis(acetonitrile)palladium(2+)
     ['(PPh3)2Pd2+', 'C36H30P2Pd 2+'], ['(MeCN)2Pd2+', 'C4H6N2Pd 2+'], ['(bpy)3Ru2+', 'C30H24N6Ru 2+'], ['(NH3)4Cu2+', 'CuH12N4 2+'], ['(H2O)6Fe3+', 'FeH12O6 3+'], ['Cp2Zr2+', 'C10H10Zr 2+'],
-    ['(CO)4Fe2−', 'C4FeO4 2−'], ['(PPh3)2(CO)Pd2+', 'C37H30OP2Pd 2+'],
+    ['(CO)4Fe2−', 'C4FeO4 2−'], ['(PPh3)2(CO)Pd2+', 'C37H30OP2Pd 2+'], ['(PtBu3)2Pd2+', 'C24H54P2Pd 2+'], ['(H2O)6Mg2+', 'H12MgO6 2+'],
   ])('%s is one metal with its charge', (label, formula) => {
     const doc = drawn(label, 0).doc, id = [...doc.atoms.keys()][0];
     expect(labelTip(label, [0])?.formula).toBe(formula);
@@ -164,6 +164,10 @@ describe('a metal ion typed with its ligands first', () => {
     const doc = drawn(label, 0).doc, count = countElectrons(doc, [...doc.atoms.keys()][0])[0];
     expect([count.charge, count.dn, count.notes]).toEqual([charge, d, []]);
   });
+  it('an alkali metal keeps its one charge', () => {
+    // no source needed: lithium with four THF, C4H8O each, and the charge typed
+    expect(labelTip('(THF)4Li+', [0])?.formula).toBe('C16H32LiO4+');
+  });
   it('a metal with a count of its own, or in a cluster, keeps it', () => {
     // no source needed: atoms counted in the label
     expect(labelTip('Pd2(PPh3)2+', [0])?.formula).toMatch(/Pd2\+$/);
@@ -172,6 +176,8 @@ describe('a metal ion typed with its ligands first', () => {
     expect(labelTip('(CO)9(CMe)Co3+', [1])?.formula).toContain('Co3');
     expect(labelTip('Cp2(CO)4Fe2+', [1])?.formula).toContain('Fe2');
     expect(labelTip('(PPh3)2Pd12+', [0])?.formula).toContain('Pd12');
+    // (four acetates bridge two metals)
+    expect(labelTip('(OAc)4Rh2+', [0])?.formula).toContain('Rh2');
     expect(splitCharge('(PPh3)2Pd₂⁺')).toEqual({ body: '(PPh3)2Pd2', charge: 1 });
   });
 });

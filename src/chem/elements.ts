@@ -260,29 +260,33 @@ const LEADING_SYMBOL = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(
  * A formula of one metal after its ligands, in brackets or cyclopentadienyls, with a charge typed as 2 to 4 and a sign or as signs:
  * (PPh3)2Pd2+, (NH3)4Cu2+, Cp2Zr2+, (CO)4Fe2−. The number is the metal's charge, not a count of metals, which a dimer has written
  * first or with a count of its own before the charge; past six ligands, a cyclopentadienyl counted as two, it can be a cluster's,
- * (CO)9Co3+, Cp2(CO)4Fe2+.
+ * (CO)9Co3+, Cp2(CO)4Fe2+, and so are four carboxylates, which bridge two, (OAc)4Rh2+. An alkali metal's one charge is the reader's
+ * own, (THF)4Li+, and L names no ligand.
  */
 export function metalAfterLigands(formula: string): { metal: string; ligands: string[]; signs: string } | null {
   const end = /([A-Z][a-z]?)(?:([2-4])([+\-−])|(\+{1,4}|[\-−]{1,4}))$/.exec(formula);
-  if (!end || !end.index || GROUP_LIKE.has(end[1]) || !isMetal(elementNumber(end[1]) ?? 0)) return null;
+  if (!end || !end.index || GROUP_LIKE.has(end[1]) || /^(?:Li|Na|K|Rb|Cs|Fr)$/.test(end[1]) || !isMetal(elementNumber(end[1]) ?? 0)) return null;
+  if (/^\((?:OAc|OPiv|OBz|O2C[^()]*|[^()]*(?:CO2|COO))\)4[A-Z][a-z]?2[+\-−]$/.test(formula)) return null;
   const ligands: string[] = [];
   let at = 0, sites = 0;
   while (at < end.index) {
     const from = at, cp = formula.startsWith('Cp', at);
     if (cp) at += formula[at + 2] === '*' ? 3 : 2;
     else {
+      if (formula[at] !== '(' || formula.startsWith('(L)', at)) return null;
       let depth = 0;
-      do { if (formula[at] === '(') depth++; else if (formula[at] === ')') depth--; else if (!depth) return null; at++; } while (depth && at < end.index);
+      do { if (formula[at] === '(') depth++; else if (formula[at] === ')') depth--; at++; } while (depth && at < end.index);
       if (depth) return null;
     }
     const digits = /^\d*/.exec(formula.slice(at, Math.min(at + 4, end.index)))![0];
+    if (digits.startsWith('0')) return null;
     at += digits.length;
     sites += (cp ? 2 : 1) * Number(digits || 1);
     if (sites > 6) return null;
     ligands.push(formula.slice(from, at));
   }
-  // (one metal: not one with another in a ligand)
-  if (ligands.some((l) => (l.match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && s !== 'Cp' && isMetal(elementNumber(s) ?? 0)))) return null;
+  // (one metal: not one with another in a ligand; the Pt of PtBu3 and the Ni of NiPr2 are no metals)
+  if (ligands.some((l) => (l.replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && s !== 'Cp' && isMetal(elementNumber(s) ?? 0)))) return null;
   return { metal: end[1], ligands, signs: end[4] ?? end[3].repeat(Number(end[2])) };
 }
 
