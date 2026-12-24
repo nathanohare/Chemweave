@@ -2051,6 +2051,7 @@ export class SiMode {
       const update = buildParaRows(sec, kit, {
         // (its alignment as it shows: the style's when it has none of its own)
         para: () => this.previewTyped?.effectivePara() ?? null,
+        all: () => this.previewTyped?.effectiveParas() ?? [],
         apply: (patch) => {
           const pv = this.previewTyped;
           // (Left is set as left: the SI's own paragraphs are justified)

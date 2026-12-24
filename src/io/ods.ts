@@ -884,8 +884,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (filtered.size) {
     readFilters(sheet, book, names, renamed, filtered);
     let n = 0;
-    for (const rows of filtered.values()) n += rows.size;
-    if (n) warnings.push(`${n.toLocaleString('en-US')} row${n > 1 ? 's' : ''} hidden by a filter ${n > 1 ? 'stay' : 'stays'} hidden, but the filter was left out: show ${n > 1 ? 'them' : 'it'} with Show Hidden Rows. Totals made with SUBTOTAL count ${n > 1 ? 'them' : 'it'}.`);
+    book.build(() => { for (const [s, rows] of filtered) for (const r of rows) { n++; s.setRowHidden(r, true, 'filter'); } });
+    if (n) warnings.push(`${n.toLocaleString('en-US')} row${n > 1 ? 's' : ''} hidden by a filter ${n > 1 ? 'stay' : 'stays'} hidden, but the filter was left out: show ${n > 1 ? 'them' : 'it'} with Show Hidden Rows.`);
   }
   if (hiddenSheets) warnings.push(`${hiddenSheets} hidden sheet${hiddenSheets > 1 ? 's show' : ' shows'} here.`);
   const leftOut = (n: number, why: (many: boolean) => string) => { if (n) warnings.push(`${n} name${n > 1 ? 's were' : ' was'} left out, ${why(n > 1)}.`); };

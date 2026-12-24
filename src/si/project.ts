@@ -1411,8 +1411,9 @@ export class SiProject {
    * called just before and after `table` gets other rows or columns, with nothing else running between;
    * `told`: what the person is to be told where both changed one thing (the editor's stays), and `file`:
    * the table as the file had it, which `table` is now an edit of, whether or not it can be written.
+   * `on.room`: how many cells the table may have, with the other tables on its page.
    */
-  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string, base?: Json, on: { before?: () => void; changed?: (told: Told, file: Json) => void } = {}): Promise<Json> {
+  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string, base?: Json, on: { before?: () => void; changed?: (told: Told, file: Json) => void; room?: number } = {}): Promise<Json> {
     return this.exclusive(async () => {
       this.checkWritable();
       const current = await this.readTable(s, id);
@@ -1429,7 +1430,7 @@ export class SiProject {
         squareUp(disk);
         const isNew = GRID_KEYS.some((k) => k !== IDS_KEY && !same(disk[k], base[k])) && GRID_KEYS.some((k) => k !== IDS_KEY && !same(disk[k], table[k])) || Object.keys(disk).some((k) => isOneOfTwo(base, table, disk, k));
         if (isNew) on.before?.();
-        const got = mergeWhole(base, table, disk);
+        const got = mergeWhole(base, table, disk, on.room);
         checkSize(got.table);
         for (const to of [table, next]) {
           for (const k of Object.keys(to)) if (!Object.hasOwn(got.table, k)) delete to[k];

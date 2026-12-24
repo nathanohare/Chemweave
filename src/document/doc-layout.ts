@@ -691,11 +691,11 @@ export class DocLayouter {
       this.pageCount = only.printed.count;
       return this.layoutOnce(t, only);
     }
-    const hasToc = Object.values(t.objects).some((o) => o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa');
+    const hasToc = !this.whole && Object.values(t.objects).some((o) => o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa');
     // an index or table of authorities lists the pages of the paragraphs marked for it
     const marked = Object.values(t.objects).some((o) => o.kind === 'index' || o.kind === 'toa') ? markedPlaces(t, this.goneOf(t)) : [];
     // fields that show page numbers (a bookmark's page, the page, the number of pages) settle the same way
-    const paged = Object.values(t.objects).some((o) => o.kind === 'field' && needsPages(o));
+    const paged = !this.whole && Object.values(t.objects).some((o) => o.kind === 'field' && needsPages(o));
     let lay = this.layoutRound(t, only);
     for (let pass = 0; (hasToc || paged) && pass < 3; pass++) {
       const now = lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? '');
@@ -717,6 +717,15 @@ export class DocLayouter {
 
   /** What the fields, references and note numbers show, in place of working it out from the text (a part of a document laid out by itself: File > Print > Print Selection). */
   fieldsFrom: Map<number, string> | null = null;
+  /** The document this text is a part of and its pages: a table of contents, a table of figures, an index or a table of authorities in the part lists what it does there. */
+  private whole: { t: DocText; lay: DocLayout } | null = null;
+  /** Lays out a part of a document by itself (as fieldsFrom). */
+  partOf(t: DocText, lay: DocLayout): void {
+    this.whole = { t, lay };
+    this.tocPages = lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? '');
+    this.innerPages = this.innerPagesOf(t, lay);
+    this.notePages = this.endPages(t, lay);
+  }
   /** The bibliography's entries, in place of the references cited in the text laid out (as fieldsFrom). */
   entriesFrom: BibEntry[] | null = null;
 
@@ -887,23 +896,24 @@ export class DocLayouter {
     const hasBib = Object.values(t.objects).some((o) => o.kind === 'bib');
     const entries = hasBib ? this.entriesFrom ?? bibliography(t, this.goneOf(t)) : [];
     // the contents' headings, for each depth asked for, and their page numbers from the last layout
+    const listed = this.whole?.t ?? t;
     const tocs = new Map<number, TocEntry[]>();
-    for (const o of Object.values(t.objects)) if (o.kind === 'toc' && !tocs.has(o.levels)) tocs.set(o.levels, tocWithLeftOut(t, o.levels, fields));
+    for (const o of Object.values(t.objects)) if (o.kind === 'toc' && !tocs.has(o.levels)) tocs.set(o.levels, tocWithLeftOut(listed, o.levels, fields));
     // the tables of figures' captions, for each label asked for
     const tofs = new Map<string, TocEntry[]>();
-    for (const o of Object.values(t.objects)) if (o.kind === 'tof' && !tofs.has(o.name)) tofs.set(o.name, tofEntries(t, o.name, fields));
+    for (const o of Object.values(t.objects)) if (o.kind === 'tof' && !tofs.has(o.name)) tofs.set(o.name, tofEntries(listed, o.name, fields));
     const placed = pageOfPlace(this.tocPages, this.innerPages);
-    const pageOf = (p: number, e?: TocEntry) => (e?.left ? this.leftPages.get(leftKey(e)) ?? '' : placed(p, e?.at));
+    const pageOf = (p: number, e?: TocEntry) => (e?.left ? (this.whole ? leftPage(this.whole.t, this.whole.lay, e) : this.leftPages.get(leftKey(e)) ?? '') : placed(p, e?.at));
     const listKey = (m: Map<unknown, TocEntry[]>) => [...m].map(([k, es]) => [k, es.map((e) => [e.level, e.num, e.runs ?? e.text, pageOf(e.para, e), e.para])]);
     // the indexes' and tables of authorities' lines, each kind asked for worked out once
     // (an entry in an endnote is on the endnote's page, as Word lists it; one in deleted text this view hides is not listed)
     const lists = new Map<string, ListItem[]>();
     const markPage = Object.assign((p: number, end?: number, at?: InnerPlace) => (end !== undefined ? this.notePages.get(end) : undefined) ?? placed(p, at), { sheet: placed.sheet });
-    const gone = this.goneOf(t);
+    const gone = this.goneOf(listed);
     const listOf = (o: Extract<DocObject, { kind: 'index' | 'toa' }>): ListItem[] => {
       const k = o.kind === 'index' ? `i${o.letters ? 1 : 0}` : `a${o.cat}${o.passim ? 'p' : ''}`;
       let got = lists.get(k);
-      if (!got) { got = o.kind === 'index' ? indexItems(t, markPage, o.letters, gone) : toaItems(t, o.cat, markPage, o.passim, gone); lists.set(k, got); }
+      if (!got) { got = o.kind === 'index' ? indexItems(listed, markPage, o.letters, gone) : toaItems(listed, o.cat, markPage, o.passim, gone); lists.set(k, got); }
       return got;
     };
     for (const o of Object.values(t.objects)) if (o.kind === 'index' || o.kind === 'toa') listOf(o);
@@ -1314,8 +1324,8 @@ export class DocLayouter {
     // room for paragraph borders above and below the text
     const bRoom = paras.some((q) => q.border) ? borderRoom(paras) : null;
     let paraStart = 0;
-    /** The page and column each paragraph's first line is in, and its last, and the paragraphs that start one. */
-    const setIn: string[] = [], endIn: string[] = [], atTop = new Set<number>();
+    /** Each paragraph's first line and its last, and the paragraphs that start a page or column. */
+    const setIn: number[] = [], endIn: number[] = [], atTop = new Set<number>();
     /** The frame being set (its top, and its left edge from the column's, and width), while its paragraphs are. */
     let frameAt: { top: number; x: number; w: number } | null = null;
     /** A paragraph is in the frame of the one above it (Word: the same frame properties, and no clearing break between them). */
@@ -1628,9 +1638,9 @@ export class DocLayouter {
         if (i === 0) {
           paraTops[paraTops.length - 1] = { y: pageTop(pageIdx) + page.top + cursor, page: pageIdx };
           if (!canMove()) atTop.add(p);
-          setIn[p] = `${pageIdx} ${col}`;
+          setIn[p] = lines.length;
         }
-        endIn[p] = `${pageIdx} ${col}`;
+        endIn[p] = lines.length;
         const l = pl[i];
         const above = l.above ?? l.ascent;
         const top = pageTop(pageIdx) + page.top + cursor;
@@ -1700,6 +1710,9 @@ export class DocLayouter {
     this.ahead = found;
     this.parted = [];
     const lastSec = sec;
+    // (where the lines are now: the columns a section ends with are evened out after they are set)
+    // (a line across the whole page and one in the columns under or over it are not in two columns)
+    const parted = (i: number, k: number): boolean => { const a = lines[i].band?.[0], b = lines[k].band?.[0]; return pages.findIndex((g) => i >= g.first && i < g.end) !== pages.findIndex((g) => k >= g.first && k < g.end) || (a !== undefined && b !== undefined && a !== b); };
     for (let p = 0; p < n; p++) {
       if (!paras[p].keepNext) continue;
       const first = p;
@@ -1707,9 +1720,8 @@ export class DocLayouter {
       if (p === first || starts.has(first) || atTop.has(first)) continue;
       // (on their own section's page, which can be another size than the last one's)
       useSection(secOf[first] ?? 0);
-      if (cs.n > 1) continue;
       const chain = Array.from({ length: p - first + 1 }, (_, i) => first + i), reach = chain.map(floatsBelow);
-      if (!reach.some(Boolean) || !chain.slice(1).some((q) => endIn[q - 1] !== undefined && setIn[q] !== undefined && endIn[q - 1] !== setIn[q])) continue;
+      if (!reach.some(Boolean) || !chain.slice(1).some((q) => endIn[q - 1] !== undefined && setIn[q] !== undefined && parted(endIn[q - 1]!, setIn[q]!))) continue;
       // (not those no page can hold: the headings, and the start of the text or the figures beside them)
       let at = 0, low = 0;
       chain.forEach((q, i) => {
@@ -1795,12 +1807,14 @@ export class DocLayouter {
     if (!pages.some((p) => p.hf.bodies)) return out;
     // (the bookmarks and paragraph texts fields look up, found once for all the pages)
     const fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
+    // (a part of a document, printed by itself: a bookmark's words and page are the whole document's)
+    const whole = this.whole?.t, wholeCache: typeof fieldCache = {};
     // a bookmark's page as the text's own fields have it (settled by layout's passes)
     const pageOfPara = pageOfPlace(this.tocPages, this.innerPages);
     // (the words of a bookmarked paragraph as the view shows them: without the text it leaves out, with what the objects in it show)
     // (as this layout is made, whenever they are asked for: what the next one is made with may differ)
     const { review, colours, cellCtx } = this;
-    const gone = hasChangesAnywhere(t) ? (r: TextRun) => goneInView(r, review) : undefined;
+    const goneFrom = (x: DocText) => (hasChangesAnywhere(x) ? (r: TextRun) => goneInView(r, review) : undefined), gone = goneFrom(t), goneWhole = whole && goneFrom(whole);
     const place = (pg: PageBox, kind: 'header' | 'footer', body: HfBody): HfPlaced => {
       const W = Math.max(36, pg.w - pg.setup.left - pg.setup.right);
       // fields show this page's number (none on a first page left unnumbered)
@@ -1808,7 +1822,7 @@ export class DocLayouter {
       const shown = new Map<number, string>();
       const fieldShown = (id: number, o: FieldObj): string => {
         let s = shown.get(id);
-        if (s === undefined) { s = hfFieldText(o, t, num, pages.length + pagesLeftOut(t), pageOfPara, fieldCache, lines[pg.first]?.para ?? 0, bodyFields, gone); shown.set(id, s); }
+        if (s === undefined) { const far = whole && o.target !== undefined && o.code !== 'abovebelow'; s = hfFieldText(o, far ? whole : t, num, pages.length + pagesLeftOut(t), pageOfPara, far ? wholeCache : fieldCache, lines[pg.first]?.para ?? 0, bodyFields, far ? goneWhole : gone); shown.set(id, s); }
         return s;
       };
       const own = (id: number, room: number): InlineBox | null => {
