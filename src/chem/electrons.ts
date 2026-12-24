@@ -3,7 +3,7 @@
 // (J. Organomet. Chem. 1995, 500, 127), and from that the metal's oxidation state, its dⁿ count
 // and the complex's electron count (18 for a closed shell):
 //   oxidation state = x + q,  dⁿ = m − oxidation state,  electrons = m + 2l + x − q
-// where m is the metal's group number and q the complex's charge. The neutral (covalent) and
+// where m is the metal's valence electrons (its group number, less ten for a p-block metal) and q the complex's charge. The neutral (covalent) and
 // ionic ways of counting give the same totals; they only split them differently (an X ligand is
 // one electron from a neutral radical, or two from an anion on an oxidised metal), so both are
 // shown for each ligand.
@@ -68,7 +68,7 @@ export interface MetalCount {
   symbol: string;
   /** Group number. */
   group: number;
-  /** Valence electrons of the neutral metal atom (valenceElectrons). */
+  /** Valence electrons of the neutral metal atom (metalElectrons). */
   valence: number;
   l: number;
   x: number;
@@ -82,7 +82,7 @@ export interface MetalCount {
    * anion given by an arrow, which takes none of the metal's electrons.
    */
   metalCharge: number;
-  /** The oxidation state (IUPAC 2016: a Z ligand takes none of the metal's electrons), and dⁿ from it. */
+  /** The oxidation state (IUPAC 2016: a Z ligand takes none of the metal's electrons), and dⁿ from it (of a main-group metal, the s and p electrons it keeps: 2 for Sn(II)). */
   oxidation: number;
   dn: number;
   /**
@@ -128,7 +128,7 @@ export const LIGAND_TYPES = ['L', 'X', 'Z', 'X2', 'X3', 'LX', 'L2', 'L2X', 'LX2'
  * metal (groups 13 to 18), so three for aluminum and four for tin (IUPAC Red Book 2005, IR-3.5:
  * the groups numbered 1 to 18; Greenwood & Earnshaw, 2nd ed., 1997, ch. 7 and 10: ns²np¹ and ns²np²).
  */
-const valenceElectrons = (group: number): number => (group > 12 ? group - 10 : group);
+const metalElectrons = (group: number): number => (group > 12 ? group - 10 : group);
 
 /**
  * The electron count expected for a metal: 18 (the 18-electron rule), or 16 for a d⁸ metal of
@@ -136,7 +136,7 @@ const valenceElectrons = (group: number): number => (group > 12 ? group - 10 : g
  * Inorganic Chemistry, 5th ed., section 13.3.3, pp. 485–486 (sixteen-electron square-planar
  * complexes are most common for d⁸ Ni²⁺, Pd²⁺, Pt²⁺, Rh⁺ and Ir⁺), and section 10.6, p. 396
  * ("The d⁸ ions Au(III), Pt(II), Pd(II), Rh(I), and Ir(I) often form square-planar" complexes),
- * which adds gold(III) of group 11. The sites are the ligand bond
+ * which adds gold(III) of group 11. Eight for a main-group metal, which many adducts go past. The sites are the ligand bond
  * number l + x + z (section 13.7, p. 522: often the coordination number). A rule of thumb only:
  * the value can be set by hand.
  */
@@ -1624,7 +1624,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const group = groups.get(m);
     if (group === undefined) continue;
     const a = doc.atoms.get(m)!;
-    const valence = valenceElectrons(group);
+    const valence = metalElectrons(group);
     const settings = sanitizeEcount(a.ecount) ?? {};
     // an oxidation state above the valence electrons would leave fewer than none: not used
     if (settings.ox !== undefined && settings.ox > valence) delete settings.ox;
@@ -1730,9 +1730,9 @@ export function ligandText(r: LigandCount): string {
   return r.name.replace(after(/(\d+)/g, /[A-Za-z)\]]/), (d) => sub(Number(d))) + (r.count > 1 ? ` ×${r.count}` : '');
 }
 
-/** The one-line summary: Rh(I), d⁸, 16 electrons · ML₃X. */
+/** The one-line summary: Rh(I), d⁸, 16 electrons · ML₃X (a main-group metal has no dⁿ: Sn(II), 10 electrons · ML₂X₂). */
 export function countSummary(c: MetalCount): string {
-  return `${c.symbol}(${roman(c.oxidation)}), d${sup(c.dn)}, ${c.electrons} electrons · ${c.classification}`;
+  return `${c.symbol}(${roman(c.oxidation)}), ${isTransitionCount(c) ? `d${sup(c.dn)}, ` : ''}${c.electrons} electrons · ${c.classification}`;
 }
 
 /**
@@ -1741,7 +1741,7 @@ export function countSummary(c: MetalCount): string {
  */
 export function countsDiffer(c: MetalCount): string | null {
   if (c.electrons === c.ionicTotal) return null;
-  return c.settings.ox === undefined ? 'The counts differ: the ligand types give an oxidation state above the group number.' : 'The counts differ: the oxidation state set does not fit the ligand types.';
+  return c.settings.ox === undefined ? 'The counts differ: the ligand types give an oxidation state above the metal\'s valence electrons.' : 'The counts differ: the oxidation state set does not fit the ligand types.';
 }
 
 /** A signed whole number with a real minus sign (+1, 0, −2). */
@@ -1758,10 +1758,10 @@ export function countTable(c: MetalCount, method: ElectronMethod = electronPrefs
   const neutral = method !== 'ionic', ionic = method !== 'neutral';
   const pick = (n: string, i: string): string[] => [...(neutral ? [n] : []), ...(ionic ? [i] : [])];
   const rows: string[][] = [['Ligand', 'Type', ...pick('Neutral', 'Ionic')]];
-  rows.push([c.symbol, 'metal', ...pick(String(c.group), `d${sup(c.dn)}: ${c.dn}`)]);
+  rows.push([c.symbol, 'metal', ...pick(String(c.valence), isTransitionCount(c) ? `d${sup(c.dn)}: ${c.dn}` : String(c.dn))]);
   for (const r of c.ligands) rows.push([ligandText(r), typeText(r.type), ...pick(String(r.neutral * r.count), String(r.ionic * r.count))]);
   // (the charge counted against the metal: the one the total adds up with)
-  if (c.metalCharge) rows.push([`Charge ${signed(c.metalCharge)}`, '', ...pick(signed(-c.metalCharge), `in d${sup(c.dn)}`)]);
+  if (c.metalCharge) rows.push([`Charge ${signed(c.metalCharge)}`, '', ...pick(signed(-c.metalCharge), isTransitionCount(c) ? `in d${sup(c.dn)}` : 'in the metal')]);
   rows.push(['Total', '', ...pick(String(c.electrons), String(c.ionicTotal))]);
   return rows;
 }

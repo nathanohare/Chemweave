@@ -3,7 +3,7 @@
 // electron count. Coordination issue 2440, found in the outside review of pull request #1827.
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { countElectrons, selectedComplex } from '../src/chem/electrons';
+import { countElectrons, countSummary, countTable, selectedComplex } from '../src/chem/electrons';
 import { molfileToSave, readKet, readMolfile, readMrv, writeKetFile, writeMrvFile } from '../src/io/chem-formats';
 import { Doc } from '../src/model';
 
@@ -54,6 +54,28 @@ describe('an adduct in one label, saved', () => {
     }
   });
 
+  it('leaves an adduct drawn on the page as drawn: no charges, its dative bond kept', () => {
+    const reopened = (doc: Doc) => { const m = readMolfile(file(doc))!; return { atoms: m.atoms.map((a) => `${a.sym}${a.charge ?? ''}`).sort(), dative: m.bonds.filter((b) => b.dative).length }; };
+    const pair = (metal: string, donors: string[], display: 'solid' | 'dative') => {
+      const doc = new Doc();
+      doc.edit('Draw', () => { const m = doc.addAtom(0, 0, 6, { label: metal }).id; donors.forEach((label, k) => doc.addBond(doc.addAtom(k ? 20 : -20, 0, 6, { label }).id, m, 1, display)); });
+      return doc;
+    };
+    for (const display of ['solid', 'dative'] as const) {
+      expect(reopened(pair('AlCl3', ['THF'], display)), display).toEqual({ atoms: ['AlCl3', 'THF'], dative: 1 });
+      expect(reopened(pair('SnCl4', ['THF', 'THF'], display)), display).toEqual({ atoms: ['SnCl4', 'THF', 'THF'], dative: 2 });
+      expect(reopened(pair('AlCl3(OEt2)', ['THF'], display)), display).toEqual({ atoms: ['AlCl3(OEt2)', 'THF'], dative: 1 });
+    }
+  });
+
+  it('opens a file saved before, with coordination bonds, as the label', () => {
+    const doc = labelled('AlCl3(OEt2)');
+    const now = molfileToSave(doc, [...doc.atoms.keys()], '', { v3000: true }).molblock, donor = /V30 (\d+) O .*CHG=1/.exec(now)![1];
+    const before = now.replace(/ CHG=-?1/g, '').split('\n').map((l) => (l.endsWith(` 1 1 ${donor}`) || l.endsWith(` 1 ${donor} 1`) ? `${l.split(' ').slice(0, -3).join(' ')} 9 ${donor} 1` : l)).join('\n');
+    expect(before).toMatch(/V30 \d+ 9 \d+ 1$/m);
+    expect(readMolfile(before)!.atoms.map((a) => a.sym)).toEqual(['AlCl3(OEt2)']);
+  });
+
   it('a group whose charges are not its donors\' stays drawn out', () => {
     // (Al⁻ with one donor's + moved to a chlorine is not the label)
     const text = file(labelled('AlCl3(OEt2)'));
@@ -76,10 +98,13 @@ describe('the electron count of a main-group metal', () => {
     expect(count('SnCl4(THF)2')).toMatchObject({ oxidation: 4, dn: 0, electrons: 12, valence: 4 });
     expect(count('SnCl2(THF)2')).toMatchObject({ oxidation: 2, dn: 2, electrons: 10 });
     expect(count('BeCl2(OEt2)2')).toMatchObject({ oxidation: 2, dn: 0, electrons: 8 });
+    // (and the table adds up: aluminum's three electrons, one from each chlorine, two from the ether)
+    expect(countTable(count('AlCl3(OEt2)'), 'neutral').slice(1).map((r) => Number(r[2]))).toEqual([3, 3, 2, 8]);
+    expect(countSummary(count('SnCl2(THF)2'))).toBe('Sn(II), 10 electrons · ML₂X₂');
     expect(count('AlCl3(OEt2)').expected).toMatchObject({ value: 8, reason: 'octet rule' });
   });
 
-  it('leaves the transition metals as they were, and out of the Side Panel no more metals than before', () => {
+  it('leaves the transition metals as they were, and the Side Panel shows no main-group metal', () => {
     // Greenwood & Earnshaw, 2nd ed., 1997, ch. 29 (zinc 3d¹⁰4s²: ZnCl2(THF)2 has four pairs besides its ten d electrons)
     expect(count('ZnCl2(THF)2')).toMatchObject({ oxidation: 2, dn: 10, electrons: 18, valence: 12, group: 12 });
     for (const [label, shown] of [['ZnCl2(THF)2', true], ['AlCl3(OEt2)', false], ['SnCl4(THF)2', false]] as const) {

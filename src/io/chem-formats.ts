@@ -1241,7 +1241,10 @@ function ateAsCoordination(mol: FMol, ids: number[], near: readonly FBond[]): { 
   const inGroup = new Set(ids);
   const metals = new Set(ids.filter((k) => (mol.atoms[k]?.charge ?? 0) < 0 && ADDUCT_MOST[elementNumber(mol.atoms[k].sym) ?? 0] !== undefined));
   if (!metals.size) return null;
-  const atoms = mol.atoms.slice(), out = near.slice();
+  // (only the atoms that are asked about, not the whole file's for each group)
+  const atoms: FAtom[] = [], out = near.slice();
+  for (const k of ids) atoms[k] = mol.atoms[k];
+  for (const b of near) for (const k of [b.a, b.b]) atoms[k] = mol.atoms[k];
   const inside = near.map((b, i) => ({ b, i })).filter(({ b }) => inGroup.has(b.a) && inGroup.has(b.b));
   const oxide = new Set(inside.flatMap(({ b }) => (b.order !== 3 ? [] : (mol.atoms[b.a]?.charge ?? 0) > 0 ? [b.b] : (mol.atoms[b.b]?.charge ?? 0) > 0 ? [b.a] : [])));
   for (const m of metals) {

@@ -1776,7 +1776,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // the same way (review of #795)
   keepDepthDoubles(doc, inSet, atoms, bonds, attach);
   writeLabelStereo(stereoLabels, atoms, bonds);
-  if (files) labelAdductsAsAte(atoms, bonds, inLabel);
+  if (files) labelAdductsAsAte(atoms, bonds, bondAt.values());
   if (files) hydridesAsAtoms(atoms, bonds, map, inLabel, sgroups, (id) => doc.atoms.get(id)?.label ?? undefined);
   else hydridesPastDonors(atoms, bonds);
   if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups, bondAt, typed, contacts);
@@ -2355,7 +2355,7 @@ function keepDepthDoubles(doc: Doc, inSet: Set<number>, atoms: MAtom[], bonds: M
 /** The metals the chemistry engine (RDKit) has a highest valence for, coordination bonds to the metal counted, past which it can't read a structure: beryllium, aluminum, gallium, indium, cesium, lead and bismuth. */
 const ENGINE_MOST: Readonly<Record<number, number>> = { 4: 2, 13: 3, 31: 3, 49: 3, 55: 1, 82: 4, 83: 5 };
 
-/** The most bonds, coordination bonds counted, RDKit reads on a neutral atom of each main-group metal a label's donors can take past it (its atomic_data.cpp valence lists): beryllium, aluminum, gallium, indium, tin and lead (not bismuth, which RDKit refuses either way: three charges or six bonds). */
+/** The most bonds, coordination bonds counted, RDKit reads on a neutral atom of each main-group metal a label's donors can take past it (its atomic_data.cpp valence lists): beryllium, aluminum, gallium, indium, tin and lead (not bismuth, whose BiCl3(THF)3 RDKit refuses either way: three charges or six bonds). */
 export const ADDUCT_MOST: Readonly<Record<number, number>> = { 4: 2, 13: 3, 31: 3, 49: 3, 50: 4, 82: 4 };
 
 /**
@@ -2365,15 +2365,19 @@ export const ADDUCT_MOST: Readonly<Record<number, number>> = { 4: 2, 13: 3, 31: 
  * are written as ordinary ones instead, with the charges of an ate complex (Et2O⁺–Al⁻Cl3), as the
  * engine gets a donor drawn on aluminum: every reader takes these, and the label still comes back
  * by its superatom group. A metal with room (SnCl2(THF)2) keeps its coordination bonds, and so does
- * one with a coordination bond drawn on the page, which the file holds as drawn.
+ * one with a coordination bond drawn on the page, from a THF label or atom: the file holds that as drawn, and
+ * reopened it is the same drawing (no charge on either label).
  */
-function labelAdductsAsAte(atoms: MAtom[], bonds: MBond[], inLabel: readonly number[]): void {
-  const mine = new Set(inLabel), at = new Map<number, { used: number; given: MBond[]; drawn: boolean }>();
+function labelAdductsAsAte(atoms: MAtom[], bonds: MBond[], drawnBonds: Iterable<readonly [number, number]>): void {
+  // (the bonds of the page, from their two atoms: the rest are a label's own)
+  const page = new Set<string>();
+  for (const [a, b] of drawnBonds) page.add(`${a} ${b}`).add(`${b} ${a}`);
+  const at = new Map<number, { used: number; given: MBond[]; drawn: boolean }>();
   for (const b of bonds) for (const k of [b.a, b.b]) {
     if (ADDUCT_MOST[elementNumber(atoms[k].sym) ?? 0] === undefined) continue;
     const n = at.get(k) ?? { used: 0, given: [], drawn: false };
     if (b.order !== 9) n.used += b.order === 10 ? 0 : b.order === 4 ? 1.5 : b.order;
-    else if (b.b === k && mine.has(b.a) && !b.endpts) n.given.push(b);
+    else if (b.b === k && !page.has(`${b.a} ${b.b}`) && !b.endpts) n.given.push(b);
     else n.drawn = true;
     at.set(k, n);
   }
