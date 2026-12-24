@@ -9,6 +9,7 @@
 import { Doc, Bond, Atom, StereoInfo, PARTIAL, isOxideBond, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { drawnAsSingle } from './aromatic';
+import { labelBridge } from './diatomic-bridge';
 import { axialTags } from './axial';
 import { haworthEdges } from './haworth';
 import { drawnAxes } from './axis-keep';
@@ -50,12 +51,24 @@ export function stereoSense(b: Bond): StereoSense | null {
  * unless only the other end has three or more bonds. An end that has them only by the hydrogens drawn
  * on it gives way to one that has them without, so the bond says the same with them shown or hidden. An end with an
  * H-Dot has its configuration from the dot, so a bond that starts at another with three bonds is never taken for it.
+ * A label between two bonds, CHMe or CH(OH)CH2, counts the groups its text writes, as it has them after Expand Label.
  */
 export function stereoAnchor(doc: Doc, b: Bond): number | null {
   if (!stereoSense(b)) return null;
   if (isWedge(b.display) || b.display === 'wavy') return b.a1;
-  const start = centreRank(doc, b.a1);
-  return centreRank(doc, b.a2) > start && !(start && doc.atoms.get(b.a2)?.hDot) ? b.a2 : b.a1;
+  const rank = (id: number) => centreRank(doc, id) || (labelledCentre(doc, id, b) ? 2 : 0);
+  const start = rank(b.a1);
+  return rank(b.a2) > start && !(start && doc.atoms.get(b.a2)?.hDot) ? b.a2 : b.a1;
+}
+
+/** Whether the atom of a label between two bonds that `b` is joined to has a third group in the label: the C of CHMe, not of CH2. */
+function labelledCentre(doc: Doc, id: number, b: Bond): boolean {
+  const a = doc.atoms.get(id)!, adj = (doc.adj.get(id) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
+  if (!a.label || adj.length !== 2) return false;
+  const link = labelBridge(doc, a), g = link?.graph ?? atomLabelGraph(a, adj.reduce((t, bid) => t + doc.bonds.get(bid)!.order, 0));
+  if (!g || g.atoms.length < 2) return false;
+  const end = (bid: number) => (link && bid === link.second ? link.at : 0), at = end(b.id);
+  return hasImplicitH(g.atoms[at].z) && adj.filter((bid) => end(bid) === at).length + g.bonds.filter((x) => (x.a === at && g.atoms[x.b].z !== 1) || (x.b === at && g.atoms[x.a].z !== 1)).length >= 3;
 }
 
 /** Which way a wedge, hash or bold bond goes at its stereocentre, and which atom that is; null for one that says neither up nor down. */

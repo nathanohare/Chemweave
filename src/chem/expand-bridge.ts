@@ -120,7 +120,7 @@ function keepWedge(doc: Doc, link: LabelBridge, out: 1 | -1, ids: readonly numbe
   const seen = (q: Vec) => Math.atan2(at.y - q.y, q.x - at.x);
   const drawn = inside.map((j) => seen(doc.atoms.get(ids[j])!)), saved = inside.map((j) => Math.atan2(laid[j][1] - laid[k][1], laid[j][0] - laid[k][0]));
   // (with three bonds the wedge's own place counts; with four it is the three others seen past it that do)
-  if (inside.length === 2) { drawn.push(seen(doc.atoms.get(wedge.a2)!)); saved.push(k === 0 ? Math.PI : 0); }
+  if (inside.length === 2) { drawn.push(seen(doc.atoms.get(wedge.a1 === ids[k] ? wedge.a2 : wedge.a1)!)); saved.push(k === 0 ? Math.PI : 0); }
   const round = ([p, q, r]: number[]) => { const turn = (x: number) => (((x - p) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI); return turn(q) < turn(r); };
   if (round(drawn) !== round(saved)) doc.updateBond(wedge.id, { display: other });
 }

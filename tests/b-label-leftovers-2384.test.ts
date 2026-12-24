@@ -1,0 +1,112 @@
+// @vitest-environment jsdom
+//
+// What was left of the label batch: diazo groups, phosphines with tert-butyls, halides typed before the metal, metals with only neutral
+// ligands, and a plain bold or hashed bond drawn towards a label between two bonds.
+import { createRequire } from 'node:module';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { expandBetween } from '../src/chem/expand-bridge';
+import { labelTip } from '../src/chem/label-tip';
+import { toMolfile } from '../src/chem/molfile';
+import { atomWarnings } from '../src/chem/warnings';
+import { countElectrons } from '../src/chem/electrons';
+import { Doc, type BondDisplay } from '../src/model';
+
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+
+const canonical = (text: string): string => { const m = RDKit.get_mol(text); if (!m) return 'refused'; try { return m.get_smiles(); } finally { m.delete(); } };
+/** A label with methyls on it. */
+function drawn(label: string, bonds = 0): { doc: Doc; id: number } {
+  const doc = new Doc();
+  const id = doc.edit('Draw', () => {
+    const l = doc.addAtom(0, 0, 6, { label }).id;
+    for (let k = 0; k < bonds; k++) doc.addBond(doc.addAtom(k ? 20 : -20, 0, 6).id, l);
+    return l;
+  });
+  return { doc, id };
+}
+const warned = ({ doc, id }: { doc: Doc; id: number }): string => atomWarnings(doc, doc.atoms.get(id)!).join(' ');
+const saved = ({ doc }: { doc: Doc }, files = false): string => canonical(toMolfile(doc, doc.atoms.keys(), '', { files }).molblock);
+const formula = (label: string): string | undefined => labelTip(label, [])?.formula;
+
+describe('a diazo group written in a label', () => {
+  // Structures by name in PubChem: diazomethane, ethyl diazoacetate, trimethylsilyldiazomethane, phenyldiazomethane, dimethyl diazomalonate
+  it.each([
+    ['CH2N2', 'C=[N+]=[N-]'], ['H2CN2', 'C=[N+]=[N-]'], ['EtO2CCHN2', 'CCOC(=O)C=[N+]=[N-]'], ['N2CHCO2Et', 'CCOC(=O)C=[N+]=[N-]'], ['N2=CHCO2Et', 'CCOC(=O)C=[N+]=[N-]'],
+    ['N2CHSiMe3', 'C[Si](C)(C)C=[N+]=[N-]'], ['PhCHN2', '[N-]=[N+]=Cc1ccccc1'], ['MeO2CC(N2)CO2Me', 'COC(=O)C(=[N+]=[N-])C(=O)OC'],
+  ])('%s on its own is that compound', (label, smiles) => { expect(saved(drawn(label))).toBe(canonical(smiles)); expect(warned(drawn(label))).toBe(''); });
+  // no source needed: a methyl on the carbon the label writes first or last, beside its diazo group
+  it.each([['COCHN2', 'CC(=O)C=[N+]=[N-]'], ['CHN2', 'CC=[N+]=[N-]'], ['N2HC', 'CC=[N+]=[N-]'], ['C(N2)CO2Et', 'CCOC(=O)C(C)=[N+]=[N-]']])('%s takes a bond by its carbon', (label, smiles) => {
+    expect(saved(drawn(label, 1))).toBe(canonical(smiles));
+  });
+  it('flags the whole molecule on a bond, and leaves a hydrazine one', () => {
+    for (const label of ['EtO2CCHN2', 'N2CHCO2Et', 'CH2N2', 'PhCHN2']) expect(warned(drawn(label, 1)), label).not.toBe('');
+    // no source needed: ethylhydrazine and phenylhydrazine as their formulas write them
+    expect(saved(drawn('CH2N2H3', 1))).toBe(canonical('CCNN'));
+    expect(saved(drawn('NHNH2', 1))).toBe(canonical('CNN'));
+  });
+});
+
+describe('ligands and complexes written in other ways', () => {
+  // no source needed: each ligand is written out from its name, di-tert-butyl(p-tolyl)phosphine, dimethyl sulfide and so on
+  it.each([
+    ['TolPtBu2', 'Cc1ccc(P(C(C)(C)C)C(C)(C)C)cc1'], ['MePtBu2', 'CP(C(C)(C)C)C(C)(C)C'], ['PtBuPh2', 'CC(C)(C)P(c1ccccc1)c1ccccc1'], ['AdPtBu2', 'CC(C)(C)P(C(C)(C)C)C12CC3CC(CC(C3)C1)C2'], ['(Me2S)', 'CSC'],
+    ['PdCl2((MeO)3P)2', 'Cl[Pd]Cl.COP(OC)OC.COP(OC)OC'], ['Pd(MeOPPh2)2', '[Pd].COP(c1ccccc1)c1ccccc1.COP(c1ccccc1)c1ccccc1'], ['PdCl2(Me2SO)2', 'Cl[Pd]Cl.CS(C)=O.CS(C)=O'],
+    ['GeCl2(dioxane)', 'Cl[Ge]Cl.C1COCCO1'], ['GeCl2·dioxane', 'Cl[Ge]Cl.C1COCCO1'],
+  ])('%s reads as its name says', (label, smiles) => { expect(saved(drawn(label))).toBe(canonical(smiles)); });
+  it('platinum alkyls stay platinum', () => {
+    for (const label of ['PtMe2', 'Me3PtBu', 'Me3PtI', 'Me2PtBu2', 'MePtBu']) expect(saved(drawn(label)), label).toMatch(/Pt/);
+  });
+  it('a phosphine without brackets before an acetate or triflate leaves it on the metal', () => {
+    for (const [label, same] of [['PdPPh3OAc', 'Pd(OAc)(PPh3)'], ['AgPPh3OTf', 'Ag(OTf)(PPh3)'], ['AuPPh3NTf2', 'Au(NTf2)(PPh3)']]) expect(saved(drawn(label)), label).toBe(saved(drawn(same)));
+  });
+  it('counts the electrons of halides written before the metal', () => {
+    // Pd(II) and Pt(II) with 16, Ir(I) with 16 (Vaska's complex), Au(I) with 14: Housecroft and Sharpe, Inorganic Chemistry, 5th ed., 2018, chapter 24
+    const count = (label: string) => { const { doc, id } = drawn(label), c = countElectrons(doc, id)[0]; return [c.oxidation, c.electrons]; };
+    expect(count('Cl2Pd(PPh3)2')).toEqual([2, 16]);
+    expect(count('Cl2Pt(SMe2)2')).toEqual([2, 16]);
+    expect(count('ClIr(CO)(PPh3)2')).toEqual([1, 16]);
+    expect(count('ClAu(PPh3)')).toEqual([1, 14]);
+  });
+  it('gives a metal with only neutral ligands no hydrogens', () => {
+    for (const label of ['(PPh3)2Pb', '(CO)4In', 'Al(THF)']) expect(saved(drawn(label)), label).not.toMatch(/\[\w+H\d?\]/);
+  });
+});
+
+describe('a plain bold or hashed bond drawn towards a label between two bonds', () => {
+  const at = (doc: Doc, deg: number, x: number, y: number, z: number, more = {}) => { const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180); return doc.addAtom(x * c - y * s, x * s + y * c, z, more).id; };
+  /** HOCH2–label–CH2NH2 in a zigzag turned by `deg`, with a plain bold or hashed bond drawn from one neighbor towards it; `z`: the label's group drawn out, pointing away from both. */
+  function chain(label: string, deg: number, second: boolean, display: BondDisplay, z?: number, flip = 1): { doc: Doc; id: number } {
+    const doc = new Doc();
+    const id = doc.edit('Draw', () => {
+      const a = at(doc, deg, 0, 0, 6, z ? {} : { label }), l = at(doc, deg, -17, 10 * flip, 6), r = at(doc, deg, 17, 10 * flip, 6);
+      doc.addBond(l, at(doc, deg, -34, 0, 8)); doc.addBond(r, at(doc, deg, 34, 0, 7));
+      if (z) doc.addBond(a, at(doc, deg, 0, -20 * flip, z));
+      for (const [end, look] of [[l, second ? 'solid' : display], [r, second ? display : 'solid']] as const) if (look === 'solid') doc.addBond(a, end); else doc.addBond(end, a, 1, look);
+      return a;
+    });
+    return { doc, id };
+  }
+  const each = (fn: (deg: number, second: boolean, display: BondDisplay, flip: number) => void) => { for (const deg of [0, 40, 115, 200, 290]) for (const second of [false, true]) for (const display of ['bold', 'hash'] as const) for (const flip of [1, -1]) fn(deg, second, display, flip); };
+  it.each([['CHMe', 6], ['CHOH', 8], ['CHCl', 17]])('%s reads as its group drawn out does', (label, z) => {
+    each((deg, second, display, flip) => {
+      const out = saved(chain(label, deg, second, display, z, flip)), told = chain(label, deg, second, display, undefined, flip);
+      expect(out).toMatch(/@/);
+      expect([saved(told), saved(told, true)], `${deg} ${second} ${display} ${flip}`).toEqual([out, out]);
+    });
+  });
+  it.each(['CH(OH)CH2', 'CH2CH(OH)', 'CHMeO', 'CMe(OH)CH2', 'CH2CH2', 'CONH'])('%s says the same after Expand Label', (label) => {
+    let centers = 0;
+    each((deg, second, display, flip) => {
+      const { doc, id } = chain(label, deg, second, display, undefined, flip), before = saved({ doc }), file = saved({ doc }, true);
+      doc.edit('Expand Label', () => { expandBetween(doc, id); });
+      expect(doc.atoms.get(id)!.label).toBeNull();
+      expect([before, file], `${deg} ${second} ${display} ${flip}`).toEqual([saved({ doc }), saved({ doc })]);
+      if (before.includes('@')) centers++;
+    });
+    expect(centers > 0).toBe(!/^(?:CH2CH2|CONH)$/.test(label));
+  });
+});
