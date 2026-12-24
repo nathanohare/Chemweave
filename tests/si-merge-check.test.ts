@@ -38,6 +38,13 @@ describe('the look a merge takes at itself', () => {
       for (const now of [lines.filter((_, j) => j !== i), lines.map((x, j) => (j === i ? `${x}!` : x))]) if (!now.includes(l)) expect(lostIn(with_(state, new Map(state.items).set(key, { kind: 'text', value: now.join('\n') }))), l).not.toEqual([]);
     });
   });
+  it('notices a paragraph that is gone when it says what is a mark elsewhere', () => {
+    for (const t of ['text', 'json', '-', '=2']) {
+      const { s } = apart((p) => p.text(p.path(TEXT, 'content.txt'), (x) => `${x}\n${t}`), (p) => p), { state } = s.h, key = `${TEXT}:content.txt`, now = state.items.get(key)!.value.split('\n').filter((x) => x !== t).join('\n');
+      expect(lostIn(state)).toEqual([]);
+      expect(lostIn(with_(state, new Map(state.items).set(key, { kind: 'text', value: now }))), t).not.toEqual([]);
+    }
+  });
   it('notices a waiting version that nobody is asked about', () => {
     const { s } = merged();
     const none = new Proxy(s.h.state, { get: (o, k) => (k === 'conflicts' ? [] : typeof (Reflect.get(o, k, o) as unknown) === 'function' ? (Reflect.get(o, k, o) as (...a: unknown[]) => unknown).bind(o) : Reflect.get(o, k, o)) });
