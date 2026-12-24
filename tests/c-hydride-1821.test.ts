@@ -39,7 +39,9 @@ const DRAW = 'Draw the reagent with that bond', EXPAND = 'Use Expand Label on it
 
 describe('a hydride reagent typed as one label', () => {
   it('known by name is said to give the pair of its B–H or Al–H bond', () => {
-    for (const [label, z] of [['DIBAL-H', 66], ['DIBAL', 66], ['DIBALH', 66], ['Red-Al', 75], ['LTBA', 3]] as const) expect(attack(label, z)).toEqual(said(label, 'an Al–H', DRAW));
+    // (a listed reagent is drawn by Expand Label as that reagent: tests/b-label-charges-2249)
+    for (const label of ['DIBAL-H', 'DIBAL', 'DIBALH']) expect(attack(label, 66)).toEqual(said(label, 'an Al–H', EXPAND));
+    for (const [label, z] of [['Red-Al', 75], ['LTBA', 3]] as const) expect(attack(label, z)).toEqual(said(label, 'an Al–H', DRAW));
     for (const [label, z] of [['Super-Hydride', 16], ['K-Selectride', 19], ['L-Selectride', 6], ['Li-Selectride', 3], ['9-BBN', 5]] as const) expect(attack(label, z)).toEqual(said(label, 'a B–H', DRAW));
     for (const label of ['DIBAL-D', 'dibal-d', 'lad']) expect(attack(label, 66).join()).toMatch(/gives are in an Al–D bond/);
     expect(attack('Me4NBH(OAc)3', 7).join()).toMatch(/gives are in a B–H bond/);
@@ -59,9 +61,9 @@ describe('a hydride reagent typed as one label', () => {
   });
 
   it('is not sent to Expand Label where that draws another structure', () => {
-    for (const [label, z] of [['NaCNBH3', 11], ['Na(AcO)3BH', 11], ['LiEt3BH', 3], ['KCNBH3', 19], ['Na(CN)BH3', 11], ['Na(OAc)3BH', 11], ['Bu4NBH4', 7], ['Me4NBH(OAc)3', 7]] as const) expect(attack(label, z)).toEqual(said(label, 'a B–H', DRAW));
+    for (const [label, z] of [['Na(AcO)3BH', 11], ['LiEt3BH', 3], ['KCNBH3', 19], ['Na(CN)BH3', 11], ['Na(OAc)3BH', 11], ['Me4NBH(OAc)3', 7]] as const) expect(attack(label, z)).toEqual(said(label, 'a B–H', DRAW));
     expect(attack('Li(OtBu)3AlH', 3)).toEqual(said('Li(OtBu)3AlH', 'an Al–H', DRAW));
-    expect(attack('NaBH3CN', 11)).toEqual(said('NaBH3CN', 'a B–H', EXPAND));
+    for (const [label, z] of [['NaBH3CN', 11], ['NaCNBH3', 11], ['Bu4NBH4', 7]] as const) expect(attack(label, z)).toEqual(said(label, 'a B–H', EXPAND));
   });
 });
 

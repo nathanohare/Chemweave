@@ -7,7 +7,7 @@
 import { xml, xmlAttr, hex6, kid, kids, onOff } from './ooxml';
 import { mainXml, keptWithDxfs, withDxfs, X14_NS, XM_NS } from './xlsx-view';
 import type { CondFormat, CfRule, CfLook, CfValue, CfOp, IconSetName } from '../sheet/conditional';
-import { newCondFormat, isTrueFalse, ruleHome } from '../sheet/conditional';
+import { newCondFormat, isTrueFalse, ruleHome, betweenFormula } from '../sheet/conditional';
 import type { TableDef } from '../sheet/table-styles';
 import { Range, parseRange, cellName, rangeName } from '../sheet/refs';
 import { tokenize } from '../sheet/formula';
@@ -211,10 +211,13 @@ export function withRuleNumbers(cf: CondFormat, fn: (v: number) => number): Cond
   }
 }
 
+/** An element of a font that shows nothing in Excel: an old setting for wide text, or a look said to be off. */
+const SHOWS_NOTHING = /^<(?:(?:condense|extend)\b[^<>]*|\w+ val="(?:0|false|none)"\/)>$/;
+
 /** Whether a look has something shown in Excel and not here (what it only turns off, or old settings for wide text, doesn't count). */
 export function hidesLook(look: CfLook | undefined): boolean {
   const { font, ...more } = look?.fileLook ?? {};
-  return Object.keys(more).length > 0 || (!!look?.fileFill && look.fileFill.fill === look.fill) || !!font?.replace(/<(?:condense|extend)\b[^>]*>|<\w+ val="(?:0|false|none)"\/>/g, '');
+  return Object.keys(more).length > 0 || (!!look?.fileFill && look.fileFill.fill === look.fill) || (font?.match(/<[^<>]*>/g) ?? []).some((tag) => !SHOWS_NOTHING.test(tag));
 }
 
 /** The highlight looks (dxfs) of a styles part. `colour` reads a colour element. */
@@ -285,13 +288,13 @@ const isLiteral = (f: string): boolean => {
 
 const OP_SIGNS: Partial<Record<CfOp, string>> = { gt: '>', ge: '>=', lt: '<', le: '<=', eq: '=', ne: '<>' };
 
-/** A cellIs rule as a formula rule: its first cell compared with the operands (between takes them either way round). */
+/** A cellIs rule as a formula rule: its first cell compared with the operands (between takes them either way round, as text too; an empty cell counts as 0, which MIN and MAX leave out). */
 function cellIsFormula(op: CfOp, first: string, formulas: string[]): string | null {
   const [a, b] = formulas.map((f) => f.trim());
   if (!a) return null;
   if (op === 'between' || op === 'notBetween') {
     if (!b) return null;
-    return op === 'between' ? `=AND(${first}>=MIN(${a},${b}),${first}<=MAX(${a},${b}))` : `=OR(${first}<MIN(${a},${b}),${first}>MAX(${a},${b}))`;
+    return betweenFormula(op, first, `(${a})`, `(${b})`);
   }
   return `=${first}${OP_SIGNS[op]}(${a})`;
 }

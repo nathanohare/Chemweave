@@ -67,6 +67,7 @@ import { fillListPickers } from './list-pickers';
 import { stepSize } from '../text/format';
 import type { DocView } from './doc-view';
 import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
+import { scriptText, spectrumRuns } from '../si/format';
 import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { ChangedOutsideError, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
@@ -1943,7 +1944,7 @@ export class SiMode {
   /** A Font group command on the Live Preview's selection (si-preview.ts format). */
   private async formatPreview(pv: SiPreview, cmd: string, value?: string): Promise<void> {
     // (Undo names the command)
-    const names: Record<string, string> = { bold: 'Bold', italic: 'Italic', underline: 'Underline', strike: 'Strikethrough', subscript: 'Subscript', superscript: 'Superscript', clear: 'Clear All Formatting', font: 'Font', size: 'Font Size', grow: 'Grow Font', shrink: 'Shrink Font', color: 'Font Color', 'small-caps': 'Small Caps', highlight: 'Highlight' };
+    const names: Record<string, string> = { bold: 'Bold', italic: 'Italic', underline: 'Underline', strike: 'Strikethrough', subscript: 'Subscript', superscript: 'Superscript', clear: 'Clear All Formatting', font: 'Font', size: 'Font Size', grow: 'Increase Font Size', shrink: 'Decrease Font Size', color: 'Font Color', 'small-caps': 'Small Caps', highlight: 'Highlight' };
     const TOGGLES = { bold: 'bold', italic: 'italic', underline: 'underline', strike: 'strike', subscript: 'sub', superscript: 'sup', 'small-caps': 'smallCaps' } as const;
     if (Object.hasOwn(TOGGLES, cmd)) { await pv.toggleLook(TOGGLES[cmd as keyof typeof TOGGLES], names[cmd]); pv.input.focus(); return; }
     if (!(await pv.ready())) return;
@@ -1957,7 +1958,7 @@ export class SiMode {
         const parts = pv.selectionSizes();
         if (parts.length > 1) {
           // text of several sizes: each stretch steps from its own size, all in one Undo step
-          await pv.formatEach(parts.map((p) => ({ start: p.start, end: p.end, look: { size: stepSize(p.size ?? base, by) } })), cmd === 'grow' ? 'Grow Font' : 'Shrink Font');
+          await pv.formatEach(parts.map((p) => ({ start: p.start, end: p.end, look: { size: stepSize(p.size ?? base, by) } })), cmd === 'grow' ? 'Increase Font Size' : 'Decrease Font Size');
         } else look = { size: stepSize(pv.selectionValue('size') ?? base, by) };
         break;
       }
@@ -4287,7 +4288,7 @@ export class SiMode {
           const inp = el('input');
           inp.value = now;
           const auto = part.key === 'struct_caption' ? captionText(c, { ...it, struct_caption: '' }) : part.key === 'title' && def.key === 'spectra' ? headerParts(c, { ...it, title: '' }, this.idOf(c), 1).join('') : '';
-          inp.placeholder = auto ? `auto: ${auto}` : part.label?.includes('automatic') ? 'automatic' : part.placeholder ?? '';
+          inp.placeholder = auto ? `auto: ${scriptText(spectrumRuns([auto], true, p.settings.format_text !== false))}` : part.label?.includes('automatic') ? 'automatic' : part.placeholder ?? '';
           input = inp;
           cell.classList.add('si-att-wide');
         }
@@ -4493,13 +4494,13 @@ export class SiMode {
     calc.replaceChildren();
     calc.append('Calcd for ', formulaNode(mono.formula));
     if (sp.manual) {
-      const differs = auto && !sameFormula(auto.info.counts, sp.info.counts) ? ` (structure gives ${auto.info.formula})` : '';
+      const differs = auto && !sameFormula(auto.info.counts, sp.info.counts) ? ` (structure gives ${formulaCharacters(auto.info.formula)})` : '';
       calc.append(el('span', 'si-manual-mark', ' ✎'));
       calc.title = `Custom M formula${differs}.`;
     }
     calc.append(` ${adductDisplay(adduct)}: `, el('b', '', mono.mz.toFixed(4)));
     if (r.found !== null && r.ppm !== null) {
-      const peak = r.matched && r.matched !== mono ? ` (compared with the ${r.matched.mz.toFixed(4)} peak, ${r.matched.formula})` : '';
+      const peak = r.matched && r.matched !== mono ? ` (compared with the ${r.matched.mz.toFixed(4)} peak, ${formulaCharacters(r.matched.formula)})` : '';
       // (an error that couldn't be calculated is shown as a problem, never with a check mark)
       const ppm = Number.isFinite(r.ppm) ? `${r.ppm >= 0 ? '+' : ''}${r.ppm.toFixed(1)} ppm` : '';
       const bad = outOfTolerance(r);
@@ -5217,6 +5218,12 @@ export class SiMode {
 
   /** Pictures in drawings finished loading: the Live Preview is laid out again with them. */
   picturesLoaded(): void { this.preview?.picturesLoaded(); }
+
+  /** R/S and E/Z labels are known: the scheme shown is drawn again with them, and the Live Preview when it was laid out without (`seen`). */
+  labelsCame(seen: boolean): void {
+    if (seen) this.preview?.picturesLoaded();
+    void this.schemePage?.drawPreview().catch(() => {});
+  }
 
   /**
    * A table's column border dragged in the Live Preview (every column's new width, points), or
@@ -8456,7 +8463,7 @@ function focusKeys(root: HTMLElement): Map<string, HTMLElement> {
 const OBJECT_WORDS: Record<string, string> = { 't-': 'Table', 'f-': 'Figure', 'k-': 'Scheme' };
 
 /** Check items in a list (searchable); resolves with those checked (none when cancelled). */
-function pickFromList<T>(title: string, items: T[], main: (x: T) => string, sub: (x: T) => string, empty: string): Promise<T[]> {
+export function pickFromList<T>(title: string, items: T[], main: (x: T) => string, sub: (x: T) => string, empty: string): Promise<T[]> {
   return new Promise((resolve) => {
     const d = el('dialog', 'ask si-pick');
     const form = el('form');
@@ -8469,8 +8476,8 @@ function pickFromList<T>(title: string, items: T[], main: (x: T) => string, sub:
     const list = el('div', 'si-pick-list');
     const chosen = new Set<T>();
     const fill = (): void => {
-      // (compatibility form: a formula shown C₈H₁₀ is found by typing C8H10)
-      const find = (t: string) => t.normalize('NFKC').toLowerCase();
+      // (compatibility form: a formula shown C₈H₁₀ is found by typing C8H10; and a typed − finds a stored -, as in the Compound Library)
+      const find = (t: string) => t.normalize('NFKC').toLowerCase().replaceAll('−', '-');
       const q = find(search.value.trim());
       const rows = items.filter((x) => !q || find(main(x) + ' ' + sub(x)).includes(q)).slice(0, 400).map((x) => {
         const l = el('label', 'si-pick-row');

@@ -160,7 +160,7 @@ describe('pictures left out of a PDF or printout', () => {
   it.each([['emf', 'one picture'], ['eps', 'one picture']])('are said after Export Picture as %s', async (format, what) => {
     const said = await runMain('async function exportPicture(', 'exportPicture', {
       ...common, preflightPane: { now: () => null }, ask: async () => ({ format, dpi: '300', bg: 'white', keep: 'false' }), exportSizes: {}, exportBgPref: 'white', keepDrawingInPictures: false,
-      dropUnreadFx: () => 1, itemsToEmfWithPictures: async () => new Uint8Array(), cropPicturesForSvg: async (items: Item[]) => ({ items, missed: 0 }), itemsToEps: async () => '',
+      dropUnreadFx: () => 1, itemsToEmfWithPictures: async () => new Uint8Array(), cropPagesForSvg: async () => 0, printCutProgress: () => {}, endPrintCutProgress: () => {}, itemsToEps: async () => '',
       takeForExport: () => ({ pic: { ...pic, missed: 0 }, snap: {}, inside: null, note: '' }),
     });
     expect(said).toHaveLength(1);

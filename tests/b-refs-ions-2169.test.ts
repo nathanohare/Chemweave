@@ -100,8 +100,10 @@ describe('Charges in Import SI', () => {
   });
   it('of a complex ion with groups in brackets are read', () => {
     expect([f('[Fe(CN)6]4−'), f('[Fe(CN)6]⁴⁻'), f('[Co(NH3)6]3+'), f('[Fe(CN)5(NO)]2-')]).toEqual(['FeC6N6⁴−', 'FeC6N6⁴−', 'CoN6H18³+', 'FeC5N5NO²−']);
-    // (letters that are a ligand's name, not elements)
-    expect([f('[Rh(COD)2]+'), f('[Pd(OAc)3]−'), f('[Ru(CO)2(PPh3)]+')]).toEqual(['', '', '']);
+    // (letters that are a ligand's name, not elements: 1,5-cyclooctadiene C8H12,
+    // acetate C2H3O2, triphenylphosphine C18H15P: PubChem CID 8135, 175 and 11776)
+    expect([f('[Rh(COD)2]+'), f('[Pd(OAc)3]−'), f('[Ru(CO)2(PPh3)]+')]).toEqual(['RhC16H24+', 'PdC6H9O6−', 'RuC2O2C18H15P+']);
+    expect(f('[Ru(CO)2(Unknown)]+')).toBe('');
     expect([f('[Zn(OH)4]2–'), f('[Fe(CN)6] 4−'), f('[Pt(Cl)4]2-'), f('[Co(NH3)6]3⁺')]).toEqual(['ZnO4H4²−', 'FeC6N6⁴−', 'PtCl4²−', 'CoN6H18³+']);
   });
   const read1 = (name: string, line: string) => { const c = parseCompound('1', name, []); parseData(line, c); return [c.values.hrms?.adduct, c.values.hrms?.formula]; };
