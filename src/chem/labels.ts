@@ -4370,6 +4370,13 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     if (r.g && ext === 2 && !nick) ringAnion(r);
     const acyl = r.g && !nick ? fullAcyl(label, ext, r.g, b, mass) : null;
     if (acyl) { r.g = acyl.g; r.pos = acyl.pos; r.written = acyl.written; r.over = [{ atom: 0, z: 6, used: 3 + ext, max: 4, h: 0 }]; }
+    // (an S, Se or Te with two bonds and one group, PhS or SMe between two atoms, has three: a sulfonium with its +, never
+    // the hydrogen no one wrote; their bonding numbers are 2, 4 and 6, IUPAC 2013, P-14.1)
+    const s = r.g?.atoms[0];
+    if (r.g && s && ext >= 2 && !charge && !s.charge && !s.dummy && [16, 34, 52].includes(s.z) && !s.hCount && !r.over.some((o) => o.atom === 0)) {
+      const used = ext + kekulize(r.g).reduce((t, x) => t + (x.a === 0 || x.b === 0 ? x.order : 0), 0);
+      if (used === 3 || used === 5) r.over = [...r.over, { atom: 0, z: s.z, used, max: used - 1, h: 0 }];
+    }
     const anion = r.g && phosphateDianion(r.g, ext, charge);
     if (anion) { r.dianion = true; r.g = anion.g; r.over = b.overValent().filter((o) => o.atom !== anion.at); }
     // (dinitrogen and dioxygen taking no bond from the structure, N2 or O2 given a metal a pair by a

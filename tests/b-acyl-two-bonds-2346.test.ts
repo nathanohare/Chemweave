@@ -69,6 +69,20 @@ describe('an acyl label with more bonds than it has', () => {
   });
 });
 
+describe('a thioether label with two bonds', () => {
+  it.each(['PhS', 'C6D5S', 'SMe', 'MeS', 'SeMe', 'TePh', 'S(O)Me'])('%s has an odd number of bonds, so it is marked', (label) => {
+    expect(warned(drawn(label, 2))).toMatch(/has [35] bonds/);
+    expect(warned(drawn(label, 1))).toBe('');
+  });
+  it('with a plus it is the sulfonium, and a link or a sulfur with nothing on it is as it was', () => {
+    // no source needed: trimethylsulfonium, written out
+    expect(saved(drawn('SMe', 2, 1))).toBe(canonical('C[S+](C)C'));
+    for (const [label, charge] of [['SMe', 1], ['S', 0], ['SCH2', 0], ['SO2', 0], ['SF4', 0]] as const) expect(warned(drawn(label, 2, charge)), label).toBe('');
+    // (a thiolate bridging two metals gives one of them a pair)
+    expect(warned(drawn('SPh', 0, 0, 2))).toBe('');
+  });
+});
+
 describe('a metal with a halide or other group written before it and ligands after it', () => {
   const L = '.c1ccc(P(c2ccccc2)c2ccccc2)cc1';
   it.each([
