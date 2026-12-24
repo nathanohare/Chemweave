@@ -198,6 +198,34 @@ describe('lobes in perspective', () => {
     expect(end() / 12).toBeCloseTo(1.1, 2);
   });
 
+  it('are all scaled by one value without it, which stays apart from the lobe length and the perspective’s own limits', () => {
+    const { doc, atoms } = sixRing();
+    addPi(doc, atoms, { style: 'matte', equal: true, side: true, size: 12 });
+    turn(doc, [1, 0, 0], 65);
+    for (const all of [0.5, 1.5]) {
+      redraw(doc, { all });
+      for (const v of sizes(doc)) expect(v).toBeCloseTo(12 * all, 2);
+      expect(readPi(piParts(doc))!.look).toMatchObject({ all });
+      expect(readPi(piParts(doc))!.look.size).toBeCloseTo(12, 1);
+    }
+    const back = readCdxml(writeCdxml(doc)).doc;
+    expect(readPi(piParts(back))!.look.all).toBe(1.5);
+    redraw(doc, { near: true });
+    expect(Math.max(...sizes(doc))).toBeLessThan(1.11 * 12);
+    redraw(doc, { near: undefined });
+    for (const v of sizes(doc)) expect(v).toBeCloseTo(18, 2);
+  });
+
+  it('can have both limits on one side of the usual size', () => {
+    const { doc, atoms } = sixRing();
+    addPi(doc, atoms, { equal: true, near: true, scale: [1.2, 1.5], side: true, size: 12 });
+    turn(doc, [1, 0, 0], 65);
+    const l = sizes(doc);
+    expect(Math.min(...l) / 12).toBeGreaterThanOrEqual(1.199);
+    expect(Math.max(...l) / 12).toBeGreaterThan(1.45);
+    expect(readPi(piParts(doc))!.look.size).toBeCloseTo(12, 1);
+  });
+
   it('keep each object’s own other limit when one is changed', () => {
     const { doc, atoms } = sixRing();
     addPi(doc, atoms, { near: true, scale: [0.6, 1.3] });
@@ -205,12 +233,19 @@ describe('lobes in perspective', () => {
     expect(readPi(piParts(doc))!.look.scale).toEqual([0.9, 1.3]);
     redraw(doc, { nearest: 1.2 });
     expect(readPi(piParts(doc))!.look.scale).toEqual([0.9, 1.2]);
+    // (one past the other takes it along)
+    redraw(doc, { far: 1.4 });
+    expect(readPi(piParts(doc))!.look.scale).toEqual([1.4, 1.4]);
+    redraw(doc, { nearest: 0.6 });
+    expect(readPi(piParts(doc))!.look.scale).toEqual([0.6, 0.6]);
   });
 
   it('go no further than a sound file’s limits', () => {
     const tag = (scale: unknown) => soundPiTag({ level: 0, c: 0.5, near: true, scale })!.scale;
-    expect(tag([0.7, 1.2])).toEqual([0.7, 1.2]);
-    for (const bad of [[0, 1], [0.5, 1e9], [NaN, 1], ['0.5', 1], [0.5], 'x', null, [1.1, 1.2]]) expect(tag(bad)).toBeUndefined();
+    for (const good of [[0.7, 1.2], [0.5, 1.5], [1.1, 1.4], [0.5, 0.5]]) expect(tag(good)).toEqual(good);
+    const all = (v: unknown) => soundPiTag({ level: 0, c: 0.5, all: v })!.all;
+    expect([0.5, 1.5, 0.49, 1.51, NaN, '1'].map(all)).toEqual([0.5, 1.5, undefined, undefined, undefined, undefined]);
+    for (const bad of [[0.4, 1], [0.5, 1e9], [NaN, 1], ['0.5', 1], [0.5], 'x', null, [1.2, 1.1]]) expect(tag(bad)).toBeUndefined();
   });
 });
 

@@ -1556,6 +1556,8 @@ export interface PiTag {
   near?: boolean;
   /** The sizes of the farthest and the nearest lobes, as shares of their usual size, where they aren't the usual ones. */
   scale?: [number, number];
+  /** With no perspective: the size of every lobe, as a share of its usual size, where it isn't that. */
+  all?: number;
   /** The π bonds under the orbital are drawn as single bonds (Bond.sigma). */
   sigma?: boolean;
   /** Perspective, and glossy lobes: how near the reader its atom is in the molecule, from −1 (farthest) to 1. */

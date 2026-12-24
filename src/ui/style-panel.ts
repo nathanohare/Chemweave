@@ -26,7 +26,7 @@ import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, reset
 import { lobeStyle, ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, ORBITAL_STYLES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec, type OrbitalStyle } from '../chem/orbitals';
 import { borrowedWords, NO_PI, piAtomName, piSystems, piValuesOf, type PiSettings, type PiSolution } from '../chem/pi-system';
 import { SHEET_EDGES } from '../chem/pi-surface';
-import { isPiPart, NEAR_SCALE, piColours, readPi, shows, solutionOf, twistOf, type PiObject, type PiPatch } from '../chem/pi-orbitals';
+import { isPiPart, LOBE_SCALES, NEAR_SCALE, piColours, readPi, shows, solutionOf, twistOf, type PiObject, type PiPatch } from '../chem/pi-orbitals';
 import { energyText, PARAMETER_SETS, type ParameterSet } from '../chem/huckel';
 import { inPerspective } from '../chem/atom-frame';
 import { levelDiagram, levelTitle, MOST_LEVELS, psi } from './pi-levels';
@@ -631,11 +631,12 @@ export class StylePanel {
     if (!blended) this.check('Size by Coefficient', !look.equal, (v) => set({ equal: !v }), 'Make each lobe as long as its coefficient is large: more of the orbital is on that atom. It does not show distance. Atoms at a node have no lobe either way.');
     if (!blended) {
       this.check('Perspective', !!look.near, (v) => set({ near: v }), 'Draw the lobes nearer to you larger and the farther ones smaller');
+      const pc = (v: number) => Math.round(v * 100), [least, most] = LOBE_SCALES.map(pc);
       if (look.near) {
         const [far, near] = look.scale ?? NEAR_SCALE;
-        this.number('Farthest Lobes (%)', Math.round(far * 100), 5, 30, 100, (v) => set({ far: v / 100 }), 'The size of the lobes farthest from you. In a molecule less than two bonds deep they are nearer to their usual size.');
-        this.number('Nearest Lobes (%)', Math.round(near * 100), 5, 100, 200, (v) => set({ nearest: v / 100 }), 'The size of the lobes nearest to you. In a molecule less than two bonds deep they are nearer to their usual size.');
-      }
+        this.number('Farthest Lobes (%)', pc(far), 5, least, most, (v) => set({ far: v / 100 }), 'The size of the lobes farthest from you, as a percentage of Lobe Length. In a molecule less than two bonds deep they are nearer to their usual size.');
+        this.number('Nearest Lobes (%)', pc(near), 5, least, most, (v) => set({ nearest: v / 100 }), 'The size of the lobes nearest to you, as a percentage of Lobe Length. In a molecule less than two bonds deep they are nearer to their usual size.');
+      } else this.number('Lobe Scale (%)', pc(look.all ?? 1), 5, least, most, (v) => set({ all: v / 100 }), 'The size of all the lobes, as a percentage of Lobe Length');
     }
     const atoms = objects.flatMap((o) => o.atoms.filter((a): a is number => a !== undefined)), flat = !atoms.some((id) => inPerspective(this.doc, id));
     // (a surface is always true to the angle a tilted molecule is seen at: its parts are where the atoms are in space)
