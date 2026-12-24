@@ -1466,7 +1466,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (one between two atoms: its atoms along the line where the label is, each end towards its own neighbor)
       const link = bridgeEnd.get(id), far = link && doc.bonds.get(link.second);
       if (!link || !far) laid = layOutGroup(g, x, y, near.length && len > 1e-6 ? { x: (x - mx) / len, y: (y - my) / len } : { x: 1, y: 0 });
-      if (laid && shown && near.length > 1 && len > 1e-6) laid = turnedAway(g, laid, { x: x - mx, y: y - my });
+      const behind = laid && shown && near.length > 2 ? besideWedge(doc, id, stand?.moves) : null;
+      if (laid && behind) laid = turnedAway(g, laid, behind);
+      else if (laid && shown && near.length > 1 && len > 1e-6) laid = turnedAway(g, laid, { x: x - mx, y: y - my });
       if (link && far) {
         const q = doc.atoms.get(far.a1 === id ? far.a2 : far.a1)!, to = stand?.moves.get(q.id) ?? q;
         const other = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).find((b) => b !== far)!;
@@ -1577,6 +1579,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const at = k > 0 && k < g.atoms.length ? k : 0;
       laterPlus.set(at, (laterPlus.get(at) ?? 0) + 1);
     }
+    // (a stereocenter with one more group in its label, CMe or CHOH between two bonds or more, is drawn as well as one whose groups all are)
+    const drawnOn = (doc.adj.get(id) ?? []).filter((bid) => endOf(id, doc.bonds.get(bid)!) === base);
+    const oneOn = drawnOn.length >= 2 && drawnOn.every((bid) => doc.bonds.get(bid)!.order === 1) && g.bonds.filter((b) => b.a === 0 || b.b === 0).length === 1;
     g.atoms.forEach((ga, k) => {
       // (for the engine, spread expanded atoms a little so no two share a position)
       const ang = (k * 2.4);
@@ -1588,7 +1593,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const fx = fixed.get(k);
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
       map.push(k === 0 ? id : -1);
-      if (g!.atoms.length > 1) inLabel.push(base + k);
+      if (g!.atoms.length > 1 && !(k === 0 && oneOn)) inLabel.push(base + k);
     });
     // (a chain double bond inside the label, the CH=CH of CH=CHCH3, is "cis or trans", 3, as a
     // written group's is: its atoms are placed by the layout, not drawn, so their coordinates must
@@ -2033,6 +2038,26 @@ export function alongLink(g: MiniGraph, end: number, side = 1): [number, number]
 export function bendSide(from: { x: number; y: number }, at: { x: number; y: number }, to: { x: number; y: number }): 1 | -1 {
   const ux = to.x - from.x, uy = to.y - from.y, vx = at.x - from.x, vy = at.y - from.y;
   return ux * vy - uy * vx > 0.05 * Math.hypot(ux, uy) * Math.hypot(vx, vy) ? -1 : 1;
+}
+
+/**
+ * Where the group of a label with three bonds all round it goes (the Me of CMe), as the hydrogen of CH there: behind the three, which is next to
+ * the wedge from it (or the one bond unlike the other two) for a reader that goes round the bonds (IUPAC 2006 recommendations, ST-1.1.10). Null where the bonds leave
+ * half the page or more free, and the group goes there, or none is a wedge.
+ */
+function besideWedge(doc: Doc, id: number, moves?: ReadonlyMap<number, { x: number; y: number }>): { x: number; y: number } | null {
+  const at = moves?.get(id) ?? doc.atoms.get(id)!;
+  const lines = (doc.adj.get(id) ?? []).map((bid) => {
+    const b = doc.bonds.get(bid)!, n = b.a1 === id ? b.a2 : b.a1, p = moves?.get(n) ?? doc.atoms.get(n)!;
+    return { ang: Math.atan2(at.y - p.y, p.x - at.x), kind: wedgeEnd(doc, b)?.at !== id ? 'plain' : b.display };
+  }).sort((p, q) => p.ang - q.ang);
+  if (lines.length !== 3) return null;
+  const gaps = lines.map((l, i) => (lines[(i + 1) % 3].ang - l.ang + 2 * Math.PI) % (2 * Math.PI));
+  if (gaps.some((v) => v > Math.PI - 0.02)) return null;
+  const kinds = lines.map((l) => l.kind), alone = kinds.findIndex((k) => kinds.filter((o) => o === k).length === 1), w = new Set(kinds).size === 2 ? alone : kinds.findIndex((k) => k !== 'plain');
+  if (w < 0) return null;
+  const after = gaps[w], before = gaps[(w + 2) % 3], ang = after >= before ? lines[w].ang + after / 2 : lines[w].ang - before / 2;
+  return { x: Math.cos(ang), y: Math.sin(ang) };
 }
 
 /** A label's atoms as laid out, turned about the first so that the bonds from it to the others point, taken together, along `away`. */

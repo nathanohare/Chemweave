@@ -171,24 +171,33 @@ function isocyanideR(label: string): string | null {
   // hydrogens of C2H5 are that C's own)
   const toks = tokenize(r);
   const next = last ? toks[toks.length - 1] : toks[0];
-  if (!next || (next.text !== 'H' && next.count > 1 && (last || next.kind !== 'el'))) return null;
+  // (nor a run of CH2, CH3(CH2)4NC)
+  if (!next || (next.text !== 'H' && next.count > 1 && (last || next.kind !== 'el') && !/\(CH2\)\d{1,3}$/.test(r))) return null;
   // (a hydrogen of the N's own, after a whole abbreviation or a group in brackets, MeHNC, or right after the N, CNHMe: an amine)
   const before = toks[toks.length - 2];
   if (next.text === 'H' && next.count <= 1 && (!last || before?.kind === 'nick' || before?.text === ')')) return null;
+  if (isocyanideHolds(r)) return r;
+  // (a chain written from its far end, CH3CH2NC: from the C on the N, CH2CH3)
+  const items = last ? groupItems(toks) : null, back = items ? acylBefore(items)?.map(itemText).join('') : undefined;
+  return back && back !== r && isocyanideHolds(back) ? back : null;
+}
+
+/** Whether an isocyanide's R reads whole, joined to the N by its first atom (isocyanideR). */
+function isocyanideHolds(r: string): boolean {
   const g = labelGraph(r, 1);
   const head = g?.atoms[0];
-  if (!g || !head || head.dummy || (head.z !== 6 && head.z !== 14)) return null;
+  if (!g || !head || head.dummy || (head.z !== 6 && head.z !== 14)) return false;
   // (its atom on the N an alkyl's, aryl's or silyl's: no double or triple bond of its own, the C≡N of CNCN)
-  if (g.bonds.some((b) => (b.a === 0 || b.b === 0) && b.order > 1 && b.order !== 1.5)) return null;
+  if (g.bonds.some((b) => (b.a === 0 || b.b === 0) && b.order > 1 && b.order !== 1.5)) return false;
   // (R whole: its first atom, written as an element, full with the bond to the N, and no atom written
   // in it left short; an abbreviation's atoms, Me or Ph, take the hydrogens their SMILES gives them)
   const written = buildLabel(r, 1).written;
   const low = lowestValence(head.z, head.charge);
   const own = valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), head.z) + (head.hCount ?? 0) + 1;
-  if (written?.has(0) && !head.aromatic && (low === undefined || own < low)) return null;
+  if (written?.has(0) && !head.aromatic && (low === undefined || own < low)) return false;
   // (nor one with an atom over-full, the C of CH3HNC or CH3CH2HNC: an amine's hydrogen written before its N)
   const over = (k: number) => g.atoms[k].z === 6 && !g.atoms[k].aromatic && valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), 6) + (g.atoms[k].hCount ?? 0) + (k ? 0 : 1) > 4;
-  return shortLater(g, written) || g.atoms.some((_, k) => over(k)) ? null : r;
+  return !shortLater(g, written) && !g.atoms.some((_, k) => over(k));
 }
 
 /**
@@ -2554,11 +2563,13 @@ class LabelBuilder {
     return off;
   }
 
+  private listed: { of: MiniBond[] | null; count: number; on: MiniBond[][] } = { of: null, count: 0, on: [] };
   /** Bonds an atom makes, counting written hydrogens and, for the first atom, the structure's bonds. */
   used(i: number): number {
-    const orders: number[] = [];
-    for (const b of this.g.bonds) if (b.a === i || b.b === i) orders.push(b.order);
-    return valenceOfBonds(orders, this.g.atoms[i].z) + (this.g.atoms[i].hCount ?? 0) + (i === 0 ? this.ext : 0);
+    // (each atom's bonds, listed as they are made: a long label asks this of every atom, many times)
+    if (this.listed.of !== this.g.bonds || this.listed.count > this.g.bonds.length) this.listed = { of: this.g.bonds, count: 0, on: [] };
+    for (; this.listed.count < this.g.bonds.length; this.listed.count++) { const b = this.g.bonds[this.listed.count]; (this.listed.on[b.a] ??= []).push(b); if (b.b !== b.a) (this.listed.on[b.b] ??= []).push(b); }
+    return valenceOfBonds((this.listed.on[i] ?? []).map((b) => b.order), this.g.atoms[i].z) + (this.g.atoms[i].hCount ?? 0) + (i === 0 ? this.ext : 0);
   }
 
   /**
@@ -3053,6 +3064,7 @@ class LabelBuilder {
       sub.g.atoms.forEach((a, i) => { atoms[p(i)] = a; });
       sub.g.atoms = atoms;
       for (const x of sub.g.bonds) { x.a = p(x.a); x.b = p(x.b); }
+      sub.listed.of = null;
       sub.body = new Set([...sub.body].map(p));
       sub.heads = new Set([...sub.heads].map(p));
       sub.counted = sub.counted.map(p);
@@ -3118,6 +3130,7 @@ class LabelBuilder {
     [this.g.atoms[0], this.g.atoms[at]] = [this.g.atoms[at], this.g.atoms[0]];
     const swap = (i: number) => i === 0 ? at : i === at ? 0 : i;
     for (const b of this.g.bonds) { b.a = swap(b.a); b.b = swap(b.b); }
+    this.listed.of = null;
     for (const [p, i] of this.pos) if (i >= 0) this.pos.set(p, swap(i));
     this.body.delete(at);
   }
@@ -3704,7 +3717,8 @@ function joinedInside(items: Item[], ext: number, back: Item[] | null): Item[] |
   } else if (builds(items, false) || !items.some((it, k) => k > 0 && isEl(it, OXO_CENTRES) && isOxoItem(items[k + 1]))) return null;
   const whole = acylBefore(items);
   if (whole && !terminal(whole[0]) && builds(whole)) return whole;
-  for (let k = items.length - 1; k > 0; k--) {
+  // (near the end: each place tried reads the whole label again)
+  for (let k = items.length - 1; k > Math.max(0, items.length - 60); k--) {
     const at = items[k];
     if (!('tok' in at) || at.tok.kind !== 'el' || at.tok.count > 1 || isH(at) || terminal(at)) continue;
     const before = acylBefore(items.slice(0, k));

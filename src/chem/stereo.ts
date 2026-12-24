@@ -287,10 +287,30 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     const h = n.hIso && [...n.hIso, ...nb[i].flatMap(([j]) => (loneH[j] ? [nodes[j].iso] : []))].sort((p, q) => p - q);
     return `${n.z}|${n.label}|${n.charge}|${n.iso}|${n.rad}|${h?.join(',') ?? -1}|${heavy[i].length}`;
   }));
-  for (;;) {
-    const next = relabel(cls.map((c, i) => `${c}|${heavy[i].map(([j, o]) => `${bondKey(i, j, o)}:${cls[j]}`).sort().join(';')}`));
-    if (new Set(next).size === new Set(cls).size) break;
-    cls = next;
+  // (told apart further by their neighbors' classes until nothing changes: only the neighbors of an atom whose class was split are looked
+  // at again, as a chain of thousands of atoms is told apart from its ends, one more atom at a time)
+  const size = new Map<number, number>();
+  for (const c of cls) size.set(c, (size.get(c) ?? 0) + 1);
+  let fresh = size.size;
+  for (let look = nodes.map((_, i) => i); look.length;) {
+    const split = new Map<number, Map<string, number[]>>();
+    for (const i of look) {
+      const kinds = split.get(cls[i]) ?? split.set(cls[i], new Map()).get(cls[i])!, kind = heavy[i].map(([j, o]) => `${bondKey(i, j, o)}:${cls[j]}`).sort().join(';');
+      (kinds.get(kind) ?? kinds.set(kind, []).get(kind)!).push(i);
+    }
+    const next = new Set<number>();
+    for (const [c, kinds] of split) {
+      // (those not looked at are all alike still, and unlike these: they keep the class, or else the first kind does)
+      let keep = [...kinds.values()].reduce((n, m) => n + m.length, 0) === size.get(c);
+      for (const members of kinds.values()) {
+        if (keep) { keep = false; continue; }
+        size.set(c, size.get(c)! - members.length);
+        size.set(fresh, members.length);
+        for (const i of members) { cls[i] = fresh; for (const [j] of heavy[i]) next.add(j); }
+        fresh++;
+      }
+    }
+    look = [...next];
   }
   // A tetrahedral centre as the engine reads one: carbon (or silicon, germanium) with four single
   // bonds or three and a hydrogen; a quaternary N⁺; phosphorus or arsenic with three single bonds
@@ -301,7 +321,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     const a = read[i];
     const n = nb[i].length, ch = a.charge;
     const doubles = nb[i].filter(([, o]) => o !== 1);
-    const doubleTo = (zs: number[]) => doubles.length === 1 && doubles[0][1] === 2 && zs.includes(read[doubles[0][0]].z);
+    const doubleTo = (zs: number[]) => doubles.length === 1 && doubles[0][1] === 2 && zs.includes(nodes[doubles[0][0]].z);
     if (hs[i] < 0) return false;
     switch (a.z) {
       // (two hydrogens only when they differ: CHD)
@@ -309,7 +329,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
       case 7: return ch === 1 && hs[i] === 0 && n === 4 && !doubles.length;
       case 15: case 33: return hs[i] === 0 && ((ch === 0 && n === 3 && !doubles.length) || (ch === 1 && n === 4 && !doubles.length) || (ch === 0 && n === 4 && doubleTo([8, 16, 34])));
       case 16: case 34: return hs[i] === 0 && ((n === 3 && ((ch === 0 && doubleTo([7, 8])) || (ch === 1 && !doubles.length)))
-        || (n === 4 && ch === 0 && doubles.length === 2 && doubles.every(([j, o]) => o === 2 && (read[j].z === 7 || read[j].z === 8))));
+        || (n === 4 && ch === 0 && doubles.length === 2 && doubles.every(([j, o]) => o === 2 && (nodes[j].z === 7 || nodes[j].z === 8))));
       default: return false;
     }
   };
@@ -589,7 +609,7 @@ export function stereoTags(RDKit: any, molblock: string, skip: readonly number[]
   if (generic === 'highest' || !high.ok) return high;
   const table = readCtab(molblock);
   if (!table || !table.atoms.some((a) => a.sym === 'Og')) return high;
-  let blocks: string[];
+  let blocks: { all: string[]; hydrogen: string | null };
   try {
     blocks = probeBlocks(table, groups);
   } catch (e) {
@@ -610,11 +630,13 @@ export function stereoTags(RDKit: any, molblock: string, skip: readonly number[]
       undecidedBonds: high.bonds.filter(([i]) => !free(i)).map(([i, j]) => [i, j] as [number, number]),
     };
   }
-  const runs = [high, ...blocks.map((b) => readTags(RDKit, b, skip)).filter((r) => r.ok)];
+  const runs = [high, ...blocks.all.map((b) => readTags(RDKit, b, skip)).filter((r) => r.ok)];
+  // (R as H: a center it leaves with two alike groups, CH3 and CH2R, is none then, and keeps its label for every other R)
+  const bare = blocks.hydrogen === null ? null : readTags(RDKit, blocks.hydrogen, skip);
   const atomLabels = new Map<number, Set<string>>();
   const bondLabels = new Map<string, Set<string>>();
   const key = (i: number, j: number) => (i < j ? `${i},${j}` : `${j},${i}`);
-  runs.forEach((r) => {
+  [...runs, ...(bare?.ok ? [bare] : [])].forEach((r) => {
     for (const [i, l] of r.atoms) (atomLabels.get(i) ?? atomLabels.set(i, new Set()).get(i)!).add(l);
     for (const [i, j, l] of r.bonds) (bondLabels.get(key(i, j)) ?? bondLabels.set(key(i, j), new Set()).get(key(i, j))!).add(l);
   });
@@ -796,34 +818,39 @@ function readV3000(lines: string[]): Ctab | null {
  * group ranking between two of the structure's elements is tried too. Stand-ins with the same
  * label in `groups` (molfile index, label) are the same group; different groups (R1, R2) also get
  * copies where each is the highest while the others are the lowest, and the other way round.
- * A stand-in's free places are counted from its bond orders, not its number of bonds.
+ * A stand-in's free places are counted from its bond orders, not its number of bonds. So that a group can come between
+ * two chains that differ further out (CH2CH2OH and CH2CH2CH3), each element is tried with each element of the structure on it
+ * too, and a carbon with one. `hydrogen`: the copy with every R that can be H made one, or null.
  */
-function probeBlocks(table: Ctab, groups: readonly [number, string][]): string[] {
+function probeBlocks(table: Ctab, groups: readonly [number, string][]): { all: string[]; hydrogen: string | null } {
   const generic: number[] = [], elements = new Set<string>();
   const used = new Array<number>(table.atoms.length).fill(0);
   table.atoms.forEach((a, k) => {
     if (a.sym === 'Og') generic.push(k);
     else if (PROBE_VALENCE[a.sym]) elements.add(a.sym);
   });
-  if (!generic.length) return [];
+  if (!generic.length) return { all: [], hydrogen: null };
+  const own = [...elements];
   for (const b of table.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
   // (an element between each two in the CIP order that the structure has, B counted as one)
   const present = PROBE_ORDER.map((e, i) => (e === 'B' || elements.has(e) ? i : -1)).filter((i) => i >= 0);
   for (let k = 1; k < present.length; k++) if (present[k] - present[k - 1] > 1) elements.add(PROBE_ORDER[(present[k] + present[k - 1]) >> 1]);
-  /** The molfile with each generic atom k made `pick(k)`: an element, and whether Og atoms fill its free places. */
-  const build = (pick: (k: number) => { e: string; heavy: boolean }): string => {
+  /** The molfile with each generic atom k made `pick(k)`: an element, and the atoms (Og by default) that fill its free places, all or one of them. */
+  const build = (pick: (k: number) => { e: string; heavy: boolean; with?: string; one?: boolean }): string => {
     const sym = new Map<number, string>();
     const added: { x: number; y: number; sym: string; to: number }[] = [];
     for (const k of generic) {
-      const { e, heavy } = pick(k);
-      const room = (PROBE_VALENCE[e] ?? 0) - Math.ceil(used[k] - 1e-6);
+      const { e, heavy, with: on = 'Og', one } = pick(k);
+      const taken = Math.ceil(used[k] - 1e-6), room = e === 'H' ? 1 - taken : (PROBE_VALENCE[e] ?? 0) - taken;
+      // (a metal M with five bonds or more: a light one with as many, sulfur to six, in place of the elements that can't have them)
+      if (e !== 'Og' && taken > 4 && !heavy) sym.set(k, taken > 6 ? 'Ti' : 'S');
       if (e === 'Og' || room < 0) continue;
       sym.set(k, e);
       if (!heavy) continue;
       const { x, y } = table.atoms[k];
-      for (let m = 0; m < room; m++) {
+      for (let m = 0; m < (one ? Math.min(1, room) : room); m++) {
         const ang = (2 * Math.PI * m) / room + 0.3;
-        added.push({ x: x + 0.4 * Math.cos(ang), y: y + 0.4 * Math.sin(ang), sym: 'Og', to: k });
+        added.push({ x: x + 0.4 * Math.cos(ang), y: y + 0.4 * Math.sin(ang), sym: on, to: k });
       }
     }
     return table.write(sym, added);
@@ -834,6 +861,10 @@ function probeBlocks(table: Ctab, groups: readonly [number, string][]): string[]
     out.push(build(() => ({ e, heavy: false })));
     out.push(build(() => ({ e, heavy: true })));
   }
+  for (const e of own) for (const f of own) {
+    out.push(build(() => ({ e, heavy: true, with: f })));
+    if (e === 'C') out.push(build(() => ({ e, heavy: true, with: f, one: true })));
+  }
   const groupOf = new Map(groups);
   const names = [...new Set(generic.map((k) => groupOf.get(k) ?? `#${k}`))];
   if (names.length > 1 && names.length <= 12) {
@@ -843,7 +874,10 @@ function probeBlocks(table: Ctab, groups: readonly [number, string][]): string[]
       out.push(build((k) => (mine(k) ? { e: 'B', heavy: false } : { e: 'Og', heavy: false })));
     }
   }
-  return [...new Set(out)].filter((b) => b !== same);
+  // (R, R1 and R′ can be H; Ar, X and M can't)
+  const bare = generic.filter((k) => used[k] <= 1 && /^R(?![a-z])/.test(groupOf.get(k) ?? ''));
+  const hydrogen = bare.length ? build((k) => (bare.includes(k) ? { e: 'H', heavy: false } : { e: 'Og', heavy: false })) : null;
+  return { all: [...new Set(out)].filter((b) => b !== same), hydrogen };
 }
 
 /** Properties block lines of a V2000 molfile that say nothing about the stereo labels: superatom (abbreviation) S-groups. */
