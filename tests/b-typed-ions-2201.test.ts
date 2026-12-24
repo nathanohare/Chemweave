@@ -55,6 +55,7 @@ describe('an acyloxy group written first', () => {
 describe('a thiol, thioether or phosphine in brackets', () => {
   it.each([
     ['CH(SH)CO2H', 'CC(S)C(=O)O'], ['CH(CH2SH)CO2H', 'CC(CS)C(=O)O'], ['CH(SMe)Me', 'CC(C)SC'], ['C(SH)Me2', 'CC(C)(C)S'],
+    ['CH(SMe)2', 'CSC(C)SC'], ['C(SPh)3', 'CC(Sc1ccccc1)(Sc1ccccc1)Sc1ccccc1'], ['N(PPh2)2', 'CN(P(c1ccccc1)c1ccccc1)P(c1ccccc1)c1ccccc1'], ['CH(SeMe)2', 'C[Se]C(C)[Se]C'],
     ['CH(PPh2)Me', 'CC(C)P(c1ccccc1)c1ccccc1'], ['CH(SO2Ph)Me', 'CC(C)S(=O)(=O)c1ccccc1'],
   ])('%s has it on the atom before', (label, smiles) => {
     // no source needed: 2-mercaptopropanoic acid, 3-mercapto-2-methylpropanoic acid and the others, written out
@@ -77,6 +78,9 @@ describe('ions typed as text', () => {
   it.each([['CrO4', -2], ['MnO4', -1], ['WO4', -2], ['CrO4--', 0], ['PuO22+', 0]])('%s with %d is a whole ion, so on a bond it is marked', (label, charge) => {
     expect(warned(drawn(label, charge))).toContain("can't be read");
     expect(warned(drawn(label, charge, true))).toBe('');
+  });
+  it('CrO3- on a bond, an ester of chromic acid less its proton, is read', () => {
+    expect(warned(drawn('CrO3-'))).toBe('');
   });
   it('a metal’s salt alone is that salt in its tooltip, with no warning', () => {
     // no source needed: praseodymium(III) sulfate, written out

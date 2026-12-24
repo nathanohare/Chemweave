@@ -52,7 +52,8 @@ describe('a charge written in the label and given to the atom too', () => {
   it('has the tooltip and warnings of the label with its charge written alone', () => {
     // no source needed: the same label, its charge given once
     for (const [label, charge] of [['NH3+', 1], ['CO2-', -1], ['CH2BF3-', -1], ['BF4-', -1], ['MnO4−', -1], ['NO+', 1], ['AuCl2-', -1]] as const) {
-      for (const alone of [false, true]) {
+      // (MnO4− is a whole ion, with no bond to give)
+      for (const alone of label === 'MnO4−' ? [true] : [false, true]) {
         const twice = drawn(label, charge, alone), once = drawn(label, 0, alone);
         expect(atomWarnings(twice.doc, twice.doc.atoms.get(twice.id)!), label).toEqual(atomWarnings(once.doc, once.doc.atoms.get(once.id)!));
         expect(tip(twice), label).toBe(tip(once));

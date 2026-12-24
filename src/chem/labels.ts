@@ -4430,8 +4430,9 @@ export const unreadIon = (label: string, ext: number, charge: number): boolean =
   if (ext !== 0) {
     if (typed?.digit && overOxidized(body, ext, q)) return true;
     // (chromate, permanganate or tungstate, and a plutonyl with its digits typed, are whole ions, with no bond to give)
-    const metal = /^\[?([A-Z][a-z]?)O\d/.exec(body);
-    return !!metal && isMetal(elementNumber(metal[1]) ?? 0) && (q < 0 || !!typed?.digit) && !!oxoMetalate(body, q);
+    // (a metal below its highest state has one: the CrO3− of a chromate's ester or of FCrO3−)
+    const metal = /^\[?([A-Z][a-z]?)O(\d)\]?$/.exec(body);
+    return !!metal && isMetal(elementNumber(metal[1]) ?? 0) && (q < 0 ? 2 * Number(metal[2]) + q >= (HIGHEST_STATE[metal[1]] ?? 9) : !!typed?.digit) && !!oxoMetalate(body, q);
   }
   // (Al2(SO4)3 2+, whose aluminum would be 4+)
   if (strangeMetalSalt(body, q)) return true;
