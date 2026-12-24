@@ -1,6 +1,5 @@
 Fixed: Canvas: labels that start with their groups, such as (Me3Si)2N, (Me2N)2C=N, Me2C=CH or (MeO)3P=O, are no longer read as a chain of those groups when a drawing is saved, named or analyzed.
 Fixed: Canvas: salts and anions written as one label, such as PhSO2Na, NaO2SPh, KClO3, KCNBH3, H2PO2⁻ or SO3H⁻, are read as their ions with the charge on the right atom and without extra hydrogens.
-Fixed: Canvas: Na2WO4, Na2MoO4 and similar salts have the right formula.
 Fixed: Canvas: CH3CH2NC, CN(CH2)6NC and longer alkyl isocyanides written as a label on a metal are no longer read as amines.
 Fixed: Canvas: Aromatic Rings: Circle or Kekulé leaves out five-membered rings with an SO2, SO, POPh or NMe2⁺ label, and the six-membered ring of 2H-indene, which are not aromatic.
 Fixed: Canvas: an S or PhP label in a circled thiazole or similar ring, and an SO2 or POPh label in a circled ring, no longer gain hydrogens or an OH when saved.
