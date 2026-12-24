@@ -70,6 +70,14 @@ describe('a thiol, thioether or phosphine in brackets', () => {
     expect(saved(drawn(label))).toBe(canonical(smiles));
     expect(warned(drawn(label))).toBe('');
   });
+  it.each([
+    // no source needed: N-methylcysteine and its methyl ester, 2-(methylamino)ethanethiol, 2-methoxyethanethiol and the others, written out
+    ['HSCH2CH(CO2H)NH', 'CNC(CS)C(=O)O'], ['HSCH2CH(CO2Me)NH', 'CNC(CS)C(=O)OC'], ['HSCH2CH2NH', 'CNCCS'], ['HSCH2CH2O', 'COCCS'], ['HSCH2CH2S', 'CSCCS'],
+    ['HSeCH2CH(CO2H)NH', 'CNC(C[SeH])C(=O)O'], ['H2PCH2CH2NH', 'CNCCP'], ['HSCH2CH(NH2)CO', 'CC(=O)C(N)CS'], ['HSCH2CH2CO', 'CC(=O)CCS'],
+  ])('%s, a thiol, selenol or phosphine written first, is joined by its other end', (label, smiles) => {
+    expect(saved(drawn(label))).toBe(canonical(smiles));
+    expect(warned(drawn(label))).toBe('');
+  });
   it('a sulfur or sulfonyl alone in brackets is still in the chain', () => {
     // no source needed: ethyl methyl sulfide and ethyl methyl sulfone
     expect(saved(drawn('CH2(S)CH3'))).toBe(canonical('CCSC'));

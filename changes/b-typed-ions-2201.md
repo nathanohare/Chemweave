@@ -4,3 +4,4 @@ Fixed: Canvas: HPtBu₃⁺ and HPtBu₃BF₄ are tri-tert-butylphosphonium and i
 Fixed: Canvas: a whole oxide such as CrO₄²⁻, MnO₄⁻, Cr₂O₇²⁻ or OsO₄ on a bond is marked as unreadable; it was saved with extra hydrogens and no warning.
 Fixed: Canvas: the tooltip of a metal salt such as Pr₂(SO₄)₃, and of Al(OH)₄ and B(OH)₄ with a minus charge beside them, shows the right structure, and Pr₂(SO₄)₃ has no false warning.
 Fixed: Canvas: an acid typed on its own with a minus charge beside it, such as CH₂CO₂, has the charge on its oxygen, as it does when the minus is typed in the label.
+Fixed: Canvas: a label that starts with a thiol, selenol or phosphine, such as HSCH₂CH(CO₂H)NH or HSCH₂CH₂O, on the left of a structure is joined by its other end, as HOCH₂CH₂O is. It was joined by its sulfur with no warning.

@@ -3423,6 +3423,19 @@ function readBackwards(items: Item[], ext: number): Item[] | null {
       // (a charged label, HSCH2+, keeps the C-joined reading it had)
       if (rev.some((x) => 'tok' in x && !!x.tok.charge) || (back.finish() && !back.overValent().length)) return rev;
     }
+    // (HSCH2CH2NH, HSCH2CH2O and a cysteine's HSCH2CH(CO2H)NH the same: the N, O, S or branched C at the other
+    // end joins, as in HOCH2CH2NH; not H2PO or HSSO3, with no chain between, nor a bare N, HSCH2CN,
+    // nor a C=O written CO or CHO)
+    const isBareC = (it: Item): boolean => 'tok' in it && it.tok.kind === 'el' && it.tok.text === 'C' && it.tok.count <= 1;
+    const mid = units[1]?.[0], bare = 'tok' in lastAt && lastAt.tok.kind === 'el' && lastAt.tok.count <= 1 ? lastAt.tok.text : '';
+    const ends = 'group' in lastAt || (last.length > 1 ? bare !== '' : bare === 'O' || bare === 'S' || bare === 'Se');
+    if (units.length > 2 && ends && !(last.length === 1 && bare && (isBareC(items[items.length - 2]) || (isBareC(items[items.length - 3]) && isH(items[items.length - 2]) && itemText(items[items.length - 2]) === 'H'))) && 'tok' in first && first.tok.kind === 'el' && ['S', 'Se', 'P', 'As'].includes(first.tok.text) && first.tok.count <= 1 && !first.tok.charge
+      && !rev.some((x) => 'tok' in x && !!x.tok.charge) && !(mid && 'tok' in mid && ['O', 'S', 'Se', 'P', 'As'].includes(mid.tok.text))) {
+      const back = new LabelBuilder(ext);
+      back.seq(rev);
+      // (one with a group on a C of its chain is then put together by joinedInside)
+      if ((back.finish() && !back.overValent().length) || joinedInside(items, ext, rev)) return rev;
+    }
     const fwd = new LabelBuilder(ext);
     fwd.seq(items);
     if (fwd.finish() && fwd.overValent().some((o) => o.atom === 0)) return rev;
