@@ -141,11 +141,12 @@ export const valueCaption = (v: PivotValueField): string => v.name || `${PIVOT_F
  * it, as Excel names them (it won't take two the same, case aside).
  */
 export function valueNames(values: PivotValueField[], fields: string[]): string[] {
-  const used = new Set(fields.map((f) => f.toLowerCase()));
+  const used = new Set(fields.map((f) => f.toLowerCase())), nextOf = new Map<string, number>();
   return values.map((v) => {
-    const base = valueCaption(v);
-    let name = base;
-    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}${n}`;
+    const base = valueCaption(v), low = base.toLowerCase();
+    let name = base, n = nextOf.get(low) ?? 2;
+    for (; used.has(name.toLowerCase()); n++) name = `${base}${n}`;
+    nextOf.set(low, n);
     used.add(name.toLowerCase());
     return name;
   });

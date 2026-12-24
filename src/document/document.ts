@@ -195,11 +195,14 @@ export interface PageSetup {
 /** The space between columns unless set (Word's half inch). */
 export const COL_GAP = 36;
 
+/** The narrowest column (points). */
+const MIN_COL = 36;
 /** The number of columns and the width of each, for a page whose text is `textW` wide. */
 export function columnsOf(page: PageSetup, textW: number): { n: number; gap: number; w: number } {
   const n = Math.max(1, Math.min(4, Math.round(page.cols ?? 1)));
-  const gap = n > 1 ? Math.max(0, page.colGap ?? COL_GAP) : 0;
-  return { n, gap, w: Math.max(36, (textW - gap * (n - 1)) / n) };
+  // (never so wide that the columns have no room left, as a damaged file can give)
+  const gap = n > 1 ? Math.max(0, Math.min(page.colGap ?? COL_GAP, (textW - MIN_COL * n) / (n - 1))) : 0;
+  return { n, gap, w: Math.max(MIN_COL, (textW - gap * (n - 1)) / n) };
 }
 
 export type NumberPlace = 'none' | 'footer-left' | 'footer-center' | 'footer-right' | 'header-left' | 'header-center' | 'header-right';
@@ -819,6 +822,9 @@ export function roomyPage(p: PageSetup): PageSetup {
     out.header = Math.min(out.header, out.top / 2);
     out.footer = Math.min(out.footer, out.bottom / 2);
   }
+  // (a header or footer that would start off the paper: at the usual distance)
+  if (out.header >= out.h) out.header = d.header;
+  if (out.footer >= out.h) out.footer = d.footer;
   return out;
 }
 
@@ -872,11 +878,15 @@ const LIST_WPX = ['num', 'nk', 'nl', 'ni', 'nv', 'nr', 'nd'];
  * its own formatting (contextual spacing, an outline level, text direction...), which a style
  * applied or Clear All Formatting replaces.
  */
-function listWpx(wpx: string | undefined): string | undefined {
+const listWpx = (wpx: string | undefined): string | undefined => wpxPart(wpx, true);
+/** The rest of them: for text put in another document, whose lists are its own. */
+export const withoutListWpx = (wpx: string | undefined): string | undefined => wpxPart(wpx, false);
+
+function wpxPart(wpx: string | undefined, list: boolean): string | undefined {
   if (!wpx) return undefined;
   let raw: Record<string, string>;
   try { raw = JSON.parse(wpx) as Record<string, string>; } catch { return undefined; }
-  const kept = Object.fromEntries(Object.entries(raw).filter(([k]) => LIST_WPX.includes(k)));
+  const kept = Object.fromEntries(Object.entries(raw).filter(([k]) => LIST_WPX.includes(k) === list));
   return Object.keys(kept).length ? JSON.stringify(kept) : undefined;
 }
 
@@ -955,9 +965,17 @@ function mapParagraphRuns(runs: TextRun[], f: (r: TextRun, para: number) => Text
 
 /** The paragraphs from `first` to `last` out to the whole of those with line breaks in them (Shift+Enter): what a style is given to. A table, contents or reference list in the text is one of its own. */
 export function wholeLines(t: DocText, first: number, last: number): [number, number] {
+  return wholeParas(t.paras, first, last, ownParagraph(t));
+}
+
+/** Whether a paragraph is a table, contents or reference list in the text, which no line goes on from or into (one in a text box or a note is not in this paragraph). */
+export function ownParagraph(t: Pick<DocText, 'runs' | 'objects'>): (p: number) => boolean {
   const own = new Set<number>();
-  for (const [id, p] of objectParas(t)) if (['table', 'bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[id]?.kind)) own.add(p);
-  return wholeParas(t.paras, first, last, (p) => own.has(p));
+  let p = 0;
+  for (const r of t.runs) {
+    if (r.obj !== undefined) { if (['table', 'bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[r.obj]?.kind)) own.add(p); } else for (const ch of r.text) if (ch === '\n') p++;
+  }
+  return (k) => own.has(k);
 }
 
 /** Give paragraphs `first` to `last` a named style (Normal, Heading 1…). */

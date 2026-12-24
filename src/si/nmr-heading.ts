@@ -3,7 +3,7 @@
 
 import { NMR_HEADING } from './blocks';
 import { NUCLEI, partText } from './fields';
-import { plainMarkup } from './markup';
+import { parseMarkup, plainMarkup } from './markup';
 
 /** "1H", "¹H", "1H NMR", "1H-NMR", "13C{1H}", "H1" → "1H" or "13C"; '' when it isn't a nucleus Chemweave lists. */
 export function nucleusOf(v: unknown): string {
@@ -42,6 +42,10 @@ export const nearHeading = (text: string): { heading: string; nucleus: string } 
   if (!m) return null;
   // (the nucleus Chemweave lists, or the first one of the element; another word before NMR, "by NMR", is no heading)
   const element = m[2].toLowerCase(), digits = m[1] || m[3];
+  // ("2d nmr": two-dimensional, not deuterium, which a raised 2 or a decoupled nucleus says it is: "²D NMR", "2D{1H} NMR")
+  // (bold, italic or a heading's marks around it say nothing about it)
+  const first = element === 'd' ? parseMarkup(text).flatMap((p) => p.runs).find((r) => r.text.trim()) : undefined;
+  if (first && first.valign !== 'super' && /^\s*2/.test(first.text) && !m[0].includes('{')) return null;
   const known = [ELEMENT_NUCLEI.get(element), ...NUCLEI.filter((n) => n.replace(/^\d+/, '').toLowerCase() === element)];
   const nucleus = known.find((n) => n && (!digits || /^\d+/.exec(n)![0] === digits));
   return nucleus ? { heading: t.slice(0, m[0].length), nucleus } : null;

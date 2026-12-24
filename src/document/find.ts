@@ -171,7 +171,8 @@ export function lookPatch(look: ReplaceLook): Partial<rt.RunStyle> | null {
   if (look.plain) Object.assign(p, { bold: undefined, italic: undefined, underline: undefined, ukind: undefined, ucolor: undefined, sub: undefined, sup: undefined, formula: undefined });
   if (look.bold) p.bold = true;
   if (look.italic) p.italic = true;
-  if (look.underline) p.underline = true;
+  // (a plain line, as the Underline button gives)
+  if (look.underline) Object.assign(p, { underline: true, ukind: undefined });
   // formula, subscript and superscript each set where characters sit, so the last one chosen wins
   if (look.formula) Object.assign(p, { formula: true, sub: undefined, sup: undefined });
   if (look.sub) Object.assign(p, { sub: true, sup: undefined, formula: undefined });

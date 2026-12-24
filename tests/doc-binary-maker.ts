@@ -29,7 +29,7 @@ export interface TestList { nfc: number; start?: number }
 /** A further list override ([MS-DOC] 2.9.131 LFO) of list `lsid` (from 1), after each list's own: the levels it starts again (LFOLVL with fStartAt, from iStartAt). Its ilfo is the number of lists plus its place, from 1. */
 export interface TestOverride { lsid: number; starts: { ilvl: number; start: number }[] }
 
-export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; pieceSize?: number; ccpAtn?: number; ccpEdn?: number; ccpHdd?: number; ccpTxbx?: number; ccpHdrTxbx?: number } = {}, lists: TestList[] = [], overrides: TestOverride[] = [], headers: string[] = []): Uint8Array {
+export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; pieceSize?: number; ccpAtn?: number; ccpEdn?: number; ccpHdd?: number; ccpTxbx?: number; ccpHdrTxbx?: number } = {}, lists: TestList[] = [], overrides: TestOverride[] = [], headers: string[] = [], fonts: string[] = ['Times New Roman', 'Arial']): Uint8Array {
   let main = paras.map((p) => p.text).join('');
   const ftn = notes.map((n) => `\x02 ${n.text}\r`).join('');
   // the header document ([MS-DOC] Headers and Plcfhdd: after the footnote document, in the stories PlcfHdd gives): each story that has content ends with a paragraph mark that is not its content (the guard), and the document with one more
@@ -170,10 +170,10 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
     for (const o of overrides) { tb.u32(0xffffffff); for (const l of o.starts) tb.u32(l.start).u32((l.ilvl & 0x0f) | 0x10); }
     pair(74, lfo, tb.length - lfo);
   }
-  // fonts: Times New Roman, Arial
+  // fonts
   const ff = tb.length;
-  tb.u16(2).u16(0);
-  for (const name of ['Times New Roman', 'Arial']) {
+  tb.u16(fonts.length).u16(0);
+  for (const name of fonts) {
     const data = [...new Array(39).fill(0)];
     for (const ch of name) data.push(ch.charCodeAt(0), 0);
     data.push(0, 0);
