@@ -1,4 +1,4 @@
-Fixed: Knowledge Base: in a range with a unit after its first number, such as "7.2 ppm–7.3", the second number is read as 7.3, not −7.3.
+Fixed: Knowledge Base: a range with a unit after its first number, such as "7.2 ppm–7.3", sorts and searches by 7.3, not −7.3.
 Fixed: Knowledge Base: in a custom table, a column of numbers and limits such as "<10" sorts by number.
 Fixed: Spreadsheet: a sheet of a damaged .xls file no longer loses the rows after a chart in it.
 Fixed: Spreadsheet: Insert Property Column and Structure from Name or SMILES say so when a merged cell is in the way, instead of widening it and hiding what they put in.
