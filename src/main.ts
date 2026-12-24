@@ -46,7 +46,7 @@ import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
 import { readRibbons, ribbonContextMenu, applyRibbon, dropAnchorFor, mirrorPressed, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
 import { cmdSel, htmlText } from './ui/escape';
-import { QUICK_ACCESS_FROM, buttonFor, commandAt, commandOf, onDropArrow, setCommandTip, under } from './ui/command-button';
+import { QUICK_ACCESS_FROM, buttonFor, buttonsFor, commandAt, commandOf, onDropArrow, setCommandTip, under } from './ui/command-button';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
 import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type PageSetup, type PageWalls, takesAction } from './model';
@@ -5039,9 +5039,14 @@ const liveHost: LiveHost = {
 };
 const liveLink = new LiveLink(liveHost);
 
+/** The Assistant's buttons, copies in groups of your own included, show only once an AI model is linked. */
+function showAssistantButtons(): void {
+  for (const b of document.querySelectorAll<HTMLElement>(buttonsFor('assistant'))) b.hidden = aiPrefs.provider === 'none';
+}
+
 /** Edit > Assistant is only there once an AI model is linked. */
 function showAssistantMenu(): void {
-  for (const b of document.querySelectorAll<HTMLElement>('[data-cmd="assistant"]')) b.hidden = aiPrefs.provider === 'none';
+  showAssistantButtons();
   if (aiPrefs.provider === 'none') assistantBar.now()?.close();
   showInk();
 }
@@ -10245,7 +10250,7 @@ window.addEventListener('pointerup', (e) => {
 /** Whether the slide's References box may not open its tick list now: not in Normal view of a slide's drawing, text being typed, or something selected. */
 function refsPopupBlocked(s: { canvas?: unknown; refList?: unknown }): boolean {
   if (ws.active.mode !== 'slides' || masterViewNow() || slideViewNow() !== 'normal' || s.canvas || s.refList) return true;
-  if (editor.tool.kind !== 'select' || editor.typingCaption) return true;
+  if (editor.tool.kind !== 'select' || editor.typingCaption || editor.typingLabel) return true;
   const sel = editor.sel;
   return sel.atoms.size + sel.bonds.size + sel.captions.size + sel.arrows.size + sel.shapes.size > 0;
 }
@@ -17043,9 +17048,11 @@ splitInsert.addEventListener('click', async () => {
   if (isEmpty(part)) { flash('Draw something first.'); return; }
   if (ws.active !== pair.target) showTab(pair.target);
   if (pair.target.mode === 'document') {
+    fitPasted(part, docStyle());
     setSplitSide(false);
     await docMode?.insertChecked(part.contents());
   } else if (pair.target.mode === 'sheet') {
+    fitPasted(part, sheetStyle());
     setSplitSide(false);
     await sheetMode?.insertChecked(part.contents());
   } else {
@@ -22572,6 +22579,7 @@ function applyRibbons(): void {
   // (a command that can't run says why, as on the Quick Access Toolbar)
   const run = (cmd: string) => { finishTyping(); runOrSay(cmd, { why: (c) => whyCannotRun(c), run: command, label: menuLabel, flash: (m) => flash(m) }); };
   for (const info of ribbonsNow()) applyRibbon(info, ribbonPrefs[info.id], { run });
+  showAssistantButtons();
   fitRibbons();
 }
 
@@ -23078,7 +23086,7 @@ function pagesInUse(p: PageSetup): Set<string> {
   for (const o of paintedObjects(doc)) boxes.push(o.box);
   const set = usedPages(p, boxes);
   // a new, empty drawing shows its first page white, ready to draw on, not greyed as unused
-  if (!set.size) set.add(pageKey(0, 0));
+  if (!boxes.length) set.add(pageKey(0, 0));
   usedCache = { doc, version: doc.stamp, w: p.w, h: p.h, set };
   return usedCache.set;
 }

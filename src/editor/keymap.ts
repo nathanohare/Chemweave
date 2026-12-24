@@ -150,6 +150,11 @@ function chordBefore(e: KeyPress, chord: string): string | null {
   return was === chord ? null : was;
 }
 
+/** Whether a chord is a punctuation mark with Ctrl or Alt, which went by another name before (chordBefore). */
+const marksKey = (chord: string): boolean => /^(?:Ctrl\+|Alt\+).*[-+=,/[\]`]$/.test(chord);
+/** Whether `old` can be the name the key of `chord` had before: the same Ctrl and Alt with the mark of a US keyboard, or the 6 of a French - key. */
+const oldName = (old: string, chord: string): boolean => old.slice(0, -1) === chord.slice(0, -1) && (/[-=,./;'[\]`\\]$/.test(old) || (old.endsWith('6') && chord.endsWith('-')));
+
 function keyName(key: string): string {
   if (key === ' ') return 'Space';
   if (key === 'Esc') return 'Escape';
@@ -593,7 +598,12 @@ export class Keymap {
   resetAction(ctx: KeyContext, action: string): void {
     const ch = this.changes[ctx];
     if (!ch) return;
-    for (const [k, a] of Object.entries(ch)) if (a !== DEFAULT_KEYS[ctx][k] && (a === action || DEFAULT_KEYS[ctx][k] === action)) delete ch[k];
+    for (const [k, a] of Object.entries(ch)) if (a !== DEFAULT_KEYS[ctx][k] && (a === action || DEFAULT_KEYS[ctx][k] === action)) {
+      // (a shortcut kept under the name such a key had before would do its work again on a German or French
+      // keyboard, as in bind: the default is written down)
+      if (DEFAULT_KEYS[ctx][k] && Object.keys(ch).some((o) => o !== k && marksKey(k) && oldName(o, k))) ch[k] = DEFAULT_KEYS[ctx][k];
+      else delete ch[k];
+    }
     if (!Object.keys(ch).length) delete this.changes[ctx];
     this.rebuild(ctx);
     this.emit();

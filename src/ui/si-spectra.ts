@@ -19,7 +19,7 @@ import {
 } from '../si/spectra';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
 import { leaveWords, structureFit, structurePicture } from '../si/compile-doc';
-import { spectrumRuns } from '../si/format';
+import { scriptText, spectrumRuns } from '../si/format';
 import { nucleusLabel } from '../si/fields';
 import { addInfo } from './info-tip';
 import { textHeightOf, textWidthOf } from '../si/page-setup';
@@ -805,7 +805,7 @@ export class SiSpectraPage {
       cell.title = tip;
       const box = el('input');
       box.defaultValue = String(e.item[key] ?? '');
-      box.placeholder = auto;
+      box.placeholder = scriptText(spectrumRuns([auto], true, this.p.settings.format_text !== false, { words: this.words }));
       box.disabled = ro;
       box.dataset.key = `text:${key}`;
       this.typed(box, () => void (async () => {

@@ -1110,6 +1110,39 @@ export function morphLook(doc: Doc, anims: Anim[], done: number, fired?: Map<str
   return out;
 }
 
+/** A matched pair (its place in the pairs), or a part of only the first or only the second slide (its place there). */
+type MorphItem = { pair: number } | { from: number } | { to: number };
+
+/**
+ * What a morph draws, back to front: as the first slide has its parts (`first`) or as the second has them. The
+ * other slide's own parts go just behind the matched part that comes after them there, so when the matched parts are in one
+ * order on both slides the two are the same, and at each end every part is in front of and behind what it is on that slide.
+ * `from` and `to`: each slide's parts by their place there, back to front.
+ */
+export function morphOrder(from: readonly number[], to: readonly number[], pairs: readonly (readonly [number, number])[], first: boolean): MorphItem[] {
+  /** One slide's parts split at its matched ones: those before each, those after the last, and the pairs in that slide's order. */
+  const split = (parts: readonly number[], side: 0 | 1) => {
+    const pairAt = new Map(pairs.map((q, i) => [q[side], i]));
+    const before = new Map<number, number[]>(), after = new Map<number, number[]>(), order: number[] = [];
+    let run: number[] = [];
+    const start = run;
+    for (const i of parts) {
+      const pair = pairAt.get(i);
+      if (pair === undefined) { run.push(i); continue; }
+      before.set(pair, run);
+      order.push(pair);
+      after.set(pair, (run = []));
+    }
+    return { before, after, order, start, end: run };
+  };
+  const a = split(from, 0), b = split(to, 1);
+  const lone = (l: readonly number[] | undefined, side: 'from' | 'to'): MorphItem[] => (l ?? []).map((i) => (side === 'from' ? { from: i } : { to: i }));
+  // (the first slide's own parts just in front of the matched part before them, the second's just behind the one after them)
+  const out: MorphItem[][] = [lone(a.start, 'from')];
+  for (const pair of (first ? a : b).order) out.push(lone(b.before.get(pair), 'to'), [{ pair }], lone(a.after.get(pair), 'from'));
+  return [...out, lone(b.end, 'to')].flat();
+}
+
 /** Two slides ready to morph from one to the other at one size. */
 export class MorphFrames {
   private base0 = document.createElement('canvas');
@@ -1117,6 +1150,9 @@ export class MorphFrames {
   private from: Piece[];
   private to: Piece[];
   private pairs: [number, number][];
+  /** What is drawn, back to front, in the first half and in the second (morphOrder). */
+  private early: MorphItem[];
+  private late: MorphItem[];
   private at = { x: 0, y: 0, k: 1 };
   /** The part of the slide shown (the pieces are cut to it). */
   private shown: Rect = { x1: 0, y1: 0, x2: 0, y2: 0 };
@@ -1238,6 +1274,11 @@ export class MorphFrames {
     this.from = pieces(page0, doc0, shown);
     this.to = pieces(page1, doc1, coming ?? slideParts(doc1));
     this.pairs = morphPairs(this.from, this.to);
+    // (the pieces are listed kind by kind: the order they are drawn in is the slide's)
+    const order = (doc: Doc, l: Piece[]) => { const at = frontRanks(doc, l.map((q) => q.part)); return l.map((_, i) => i).sort((a, b) => at.get(l[a].part)! - at.get(l[b].part)! || a - b); };
+    const o0 = order(doc0, this.from), o1 = order(doc1, this.to);
+    this.early = morphOrder(o0, o1, this.pairs, true);
+    this.late = morphOrder(o0, o1, this.pairs, false);
   }
 
   /** One frame, `p` of the way from the first slide to the second. */
@@ -1282,9 +1323,10 @@ export class MorphFrames {
     const turnOf = (pc: Piece) => pc.drawn.rot + pc.rot, solid = (pc: Piece) => pc.drawn.alpha * pc.alpha;
     const alone = (pc: Piece, share: number) => put(pc, middleOf(pc.box), pc.size, turnOf(pc), solid(pc), share);
     const mix = (a: number, b: number) => a + (b - a) * e;
-    const pairedA = new Set(this.pairs.map((q) => q[0])), pairedB = new Set(this.pairs.map((q) => q[1]));
-    this.from.forEach((pc, i) => { if (!pairedA.has(i)) alone(pc, 1 - e); });
-    for (const [i, j] of this.pairs) {
+    for (const item of e < 0.5 ? this.early : this.late) {
+      if ('from' in item) { alone(this.from[item.from], 1 - e); continue; }
+      if ('to' in item) { alone(this.to[item.to], e); continue; }
+      const [i, j] = this.pairs[item.pair];
       const A = this.from[i], B = this.to[j], a = middleOf(A.box), b = middleOf(B.box);
       const c = { x: mix(a.x, b.x), y: mix(a.y, b.y) }, size = { w: mix(A.size.w, B.size.w), h: mix(A.size.h, B.size.h) };
       // (turned the shorter way round)
@@ -1295,7 +1337,6 @@ export class MorphFrames {
       else if (hollow(A) || hollow(B)) { const seen = mix(A.alpha, B.alpha); put(A, c, size, rot, A.drawn.alpha * seen, 1 - e, seen); put(B, c, size, rot, B.drawn.alpha * seen, e, seen); }
       else { put(A, c, size, rot, alpha, 1 - e); put(B, c, size, rot, alpha, e); }
     }
-    this.to.forEach((pc, j) => { if (!pairedB.has(j)) alone(pc, e); });
     ctx.restore();
     ctx.globalAlpha = 1;
   }
