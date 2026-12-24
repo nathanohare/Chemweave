@@ -15,8 +15,7 @@ import { readPptx } from '../src/io/pptx-read';
 import { writePptx } from '../src/io/pptx-write';
 import { readXlsx } from '../src/io/xlsx';
 import { heldCells, type WrittenSheet } from '../src/io/xlsx-relocate';
-import { Doc } from '../src/model';
-import type { TextRun } from '../src/richtext';
+import { Doc, type TextRun } from '../src/model';
 import { boxData, newChartBox, type ChartBox } from '../src/sheet/chart-box';
 import { keyOf } from '../src/sheet/refs';
 
@@ -84,10 +83,10 @@ describe('error amounts of a chart cleared in PowerPoint', () => {
     return readPptx(zipSync(change(await pptx(d), /charts\/chart\d+\.xml$/, to))).slides[0].contents.shapes.find((s) => s.chart)!.chart!;
   };
   it('stay cleared', async () => {
-    const side = (which: string) => (x: string) => x.replace(new RegExp(`(<c:${which}>.*?)<c:pt idx.*?(</c:numCache>)`), '$1$2');
-    expect(boxData(await back(side('plus')))[0]).toMatchObject({ minus: [1, 2, 3] });
-    expect(boxData(await back(side('plus')))[0].plus?.some(Number.isFinite) ?? false).toBe(false);
-    expect(boxData(await back((x) => side('minus')(side('plus')(x))))[0].minus?.some(Number.isFinite) ?? false).toBe(false);
+    const plus = (x: string) => x.replace(/(<c:plus>.*?)<c:pt idx.*?(<\/c:numCache>)/, '$1$2'), minus = (x: string) => x.replace(/(<c:minus>.*?)<c:pt idx.*?(<\/c:numCache>)/, '$1$2');
+    expect(boxData(await back(plus))[0]).toMatchObject({ minus: [1, 2, 3] });
+    expect(boxData(await back(plus))[0].plus?.some(Number.isFinite) ?? false).toBe(false);
+    expect(boxData(await back((x) => minus(plus(x))))[0].minus?.some(Number.isFinite) ?? false).toBe(false);
     expect((await back((x) => x)).cells).toEqual(box.cells);
   });
 });
