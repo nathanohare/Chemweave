@@ -91,11 +91,32 @@ describe('A chemistry formula reading whole columns or a defined name, once a ce
     expect(await opened(moved(f, cut('A2', 'A9')), 0, 3)).toEqual({ input: '=SUM(A:A)*MW("CCO")', said: false });
   });
 
+  it('is told from the cells\' values where rows were put in first, and with LET\'s own names', async () => {
+    // (a row put in above the first in Excel, then the 6 cut out of the column to E9: 5, 7 and 8 are left in it, a row further down)
+    const down = (at: string) => (at === 'A2' ? 'E9' : at.replace(/\d+$/, (n) => String(Number(n) + 1)));
+    for (const [formula, names] of [['=SUM(A:A)*MW("CCO")', []], ['=SUM(Amounts)*MW("CCO")', [{ name: 'Amounts', formula: '=Data!$A$1:$A$4' }]]] as const) {
+      const wb = await book({ A1: '5', A2: '6', A3: '7', A4: '8', D1: formula }, [...names]), was = wb.sheet.value(0, 3) as number;
+      const f = await saved(wb);
+      // (Excel moves the rows the names point at too)
+      const book2 = strFromU8(f['xl/workbook.xml']).replace(/\$A\$1:\$A\$4/g, '$A$2:$A$5').replace(/\$1:\$1(?!\d)/g, '$2:$2');
+      const got = await opened({ ...moved(f, down), 'xl/workbook.xml': strToU8(book2) }, 1, 3);
+      expect(Number(got.input), formula).toBeCloseTo(was, 6);
+      expect(got.said, formula).toBe(true);
+      // (the row alone: still a formula)
+      const row = await opened({ ...moved(f, (at) => at.replace(/\d+$/, (n) => String(Number(n) + 1))), 'xl/workbook.xml': strToU8(book2) }, 1, 3);
+      expect(row, formula).toEqual({ input: formula, said: false });
+    }
+    // (a name LET gives is not the workbook's of that name: cutting a cell of that one changes nothing here)
+    const formula = '=LET(Amounts,B1,Amounts*MW("CCO"))';
+    const f = await saved(await book({ A1: '5', A2: '6', A3: '7', B1: '2', D1: formula }, NAMED));
+    expect(await opened(moved(f, cut('A2', 'E7')), 0, 3)).toEqual({ input: formula, said: false });
+  });
+
   it('still tells a cell cut away from a block when the whole columns read hold too many cells to note', async () => {
     const wb = await book({ G1: '5', G2: '6', D1: '=SUM(G1:G2)*MW("CCO")', D2: '=SUM(A:A)*MW("CCO")' });
     wb.build(() => { for (let r = 0; r < 100_001; r++) wb.sheet.setInput(r, 0, String(r + 10)); });
     const was = wb.sheet.value(0, 3) as number;
-    const got = await opened(moved(await saved(wb), cut('G2', 'H9')), 0, 3);
+    const f = await saved(wb), got = await opened(moved(f, cut('G2', 'H9')), 0, 3);
     expect(Number(got.input)).toBeCloseTo(was, 6);
     expect(got.said).toBe(true);
   }, 60000);
@@ -152,6 +173,12 @@ describe('A table deleted or inserted with tracked changes in an RTF file', () =
     expect(rt.plainText(back.runs)).toContain('After');
   });
 
+  it('is not taken for deleted where only its rows\' ends have a mark, left on from the text before', () => {
+    const row = (x: string) => `\\trowd\\cellx3000\\pard\\intbl {\\deleted0 ${x}}\\cell\\row`;
+    const { doc } = readRtf(strToU8(`{\\rtf1\\ansi{\\*\\revtbl{Unknown;}{Researcher;}}\\deleted\\revauthdel1 gone ${row('a')}${row('b')}\\pard\\deleted0 z\\par}`));
+    expect(tablesOf(doc).map((r) => r.rev)).toEqual([undefined]);
+  });
+
   it('is kept in a header too, and a table with only some rows deleted stays a table', async () => {
     const d = docOf(table());
     const N = runStyleOf(d.styles.Normal);
@@ -169,7 +196,7 @@ describe('An item of a Word file\'s numbered list that is numbered another way h
   const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   const deps: DocxDeps = { async picture() { return null; } };
   const lvl = (i: number, fmt: string, text: string) => `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${fmt}"/><w:lvlText w:val="${text}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${720 * (i + 1)}" w:hanging="360"/></w:pPr></w:lvl>`;
-  const numbering = `<w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="hybridMultilevel"/>${lvl(0, 'decimal', '%1.')}${lvl(1, 'lowerLetter', '%2.')}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>`;
+  const numbering = `<w:abstractNum w:abstractNumId="0"><w:nsid w:val="1A2B3C4D"/><w:multiLevelType w:val="hybridMultilevel"/>${lvl(0, 'decimal', '%1.')}${lvl(1, 'lowerLetter', '%2.')}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>`;
   const item = (t: string, level = 0) => `<w:p><w:pPr><w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>${t}</w:t></w:r></w:p>`;
   const u8 = (s: string) => new Uint8Array(strToU8(s));
   const wordFile = (body: string): Uint8Array => zipSync({

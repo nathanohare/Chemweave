@@ -2607,6 +2607,8 @@ class RtfReader {
   private tableRev(): string | undefined {
     const first = parseRev(this.rows[0]?.rev);
     if (!first || !this.rows.every((r) => parseRev(r.rev)?.kind === first.kind)) return undefined;
+    // (the mark on a row's end can be one left on from text before the table: the cells' text is marked too where the table is)
+    if (this.rows.some((row) => row.cells.some((c) => c.runs.some((r) => !r.rev && r.obj === undefined && r.text.trim())))) return undefined;
     for (const row of this.rows) {
       if (row.cells.some((c) => c.runs.some((r) => r.rev === row.rev))) row.cells = row.cells.map((c) => ({ ...c, runs: rt.normalizeRuns(c.runs.map((r) => { if (r.rev !== row.rev) return r; const { rev: _rev, ...rest } = r; return rest; })) }));
     }
@@ -3009,7 +3011,7 @@ function markedTables(t: DocText): ReadonlySet<number> {
 export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Array> {
   // tracked insertions and deletions of text are written as RTF's revision marks (\revised, \deleted), in
   // headers and footers as in the body; a changed paragraph mark or object, and formatting changes, which
-  // aren't written, are accepted, and said so (but a table's: its rows are marked, as Word marks a table deleted or inserted whole)
+  // aren't written, are accepted, and said so (but a table's in the text, a header or a footer: its rows are marked, as Word marks a table deleted or inserted whole)
   const marked = (r: TextRun, ch: string) => (r.obj === undefined ? ch !== '\n' : tables.has(r.obj));
   const tables = markedTables(t);
   const listed = t, settled = acceptUnkept(t, marked);
@@ -3060,7 +3062,7 @@ export const BOX_MAX = 1584;
 export const boxLen = (v: number | null | undefined, lo: number, or: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(BOX_MAX, Math.max(lo, v)) : or);
 
 /** Said when tracked changes RTF can't mark (formatting changes, and changes to a paragraph mark or an object that isn't a table) are accepted in a saved RTF file. */
-export const RTF_CHANGES_NOTE = 'Tracked formatting changes, and tracked changes to paragraph marks and objects other than tables, were accepted in the RTF file: save as .docx to keep them.';
+export const RTF_CHANGES_NOTE = 'Tracked formatting changes, and tracked changes to paragraph marks and objects other than tables in the text, were accepted in the RTF file: save as .docx to keep them.';
 
 /**
  * A tracked change's date and time as RTF's DTTM (RTF 1.9.1, Character Formatting Properties: \revdttmN;

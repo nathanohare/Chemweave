@@ -698,6 +698,8 @@ export interface ModelCell {
    * row (rowKey), each as a number: where those are on opening tells how Excel moved the formula.
    */
   reads?: number;
+  /** The blocks it reads by whole columns and defined names, as saved (sheet, first row and column, last row and column); only for one that uses a name. */
+  wide?: [string, number, number, number, number][];
   row?: number;
   /** The last row and column of the array it spilled (its other cells were saved as values). */
   spill?: [number, number];
