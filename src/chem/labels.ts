@@ -3714,9 +3714,11 @@ export function formulaGroups(written: Token[]): Token[] {
         // (a charge only on its last atom)
         if (t.charge && text !== name) { text = ''; break; }
       }
-      // (NC5Me5 is a pyridine, not an amine)
-      if (text !== name || (name === 'C5Me5' && out.length === 1 && out[0].text === 'N')) continue;
+      // (NC5Me5 is a pyridine, not an amine, wherever it is in the label: Pd(NC5Me5)2Cl2)
+      if (text !== name || (name === 'C5Me5' && out[out.length - 1]?.text === 'N')) continue;
       const next = toks[j], prev = out[out.length - 1];
+      // (nor is C5Me5N, with nothing more on its nitrogen)
+      if (name === 'C5Me5' && next?.text === 'N' && next.count === 1 && !next.charge && (!toks[j + 1] || toks[j + 1].text === ')')) continue;
       // (a chain group only at the end of the label or its brackets: the CN of CNtBu, an isocyanide, is C then N)
       if (!FORMULA_RINGS.test(name) && next && !(next.kind === 'other' && next.text === ')')) continue;
       // not an amine (CNH2), nor after a count (the N3 of C3N3Cl3, a ring of three C and three N)

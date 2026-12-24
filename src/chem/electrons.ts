@@ -172,9 +172,9 @@ const oneGroup = (rest: string, n: number): string => {
 function formulaRing(label: string): { l: number; x: number; hapto?: number } | undefined {
   if (label.length > 24) return undefined;
   const cp = { l: 2, x: 1, hapto: 5 }, py = { l: 1, x: 0 };
-  if (/^C5(?:Ph5|D5|\((?:CH3|Me|Ph)\)5|HMe4|Me4H)$/.test(label)) return cp;
-  if (/^(?:C5H5N|NC5[HD]5|C5D5N)$/.test(label)) return py;
-  const front = /^(?:[2-4]-)?([A-Za-z\d]{1,8})C5H4(N?)$/.exec(label);
+  if (/^C5(?:Ph5|D5|\((?:CH3|Me|Ph)\)5|HMe4|Me4H|\((?:CH3|Me)\)4H|H\((?:CH3|Me)\)4)$/.test(label)) return cp;
+  if (/^(?:C5H5N|NC5[HD]5|C5D5N|NC5(?:Me5|Me4H|HMe4|\((?:CH3|Me)\)5)|C5Me5N)$/.test(label)) return py;
+  const front = /^(?:[2-4]-)?([A-Za-z\d-]{1,8})C5H4(N?)$/.exec(label);
   if (front) return PLAIN_GROUP.test(front[1]) ? (front[2] ? py : cp) : undefined;
   const m = /^(N?)C5(H[234]|Me4)(.+)$/.exec(label);
   if (!m) return undefined;
@@ -378,7 +378,7 @@ function boxedParts(boxed: BoxedComplex, read: { z: number; ligands: string[]; o
 const HARD_LIGANDS: ReadonlySet<string> = new Set(['NH3', 'H2O', 'OH2', 'en', 'py', 'bpy', 'bipy', 'phen', 'MeCN', 'NCMe', 'F', 'Cl', 'Br', 'I', 'OH']);
 
 /** Whether a complex of these ligands, with `x` X among them, takes three iodides: metal(III), or Pt(IV) and Pd(IV); not Ni, Cu, Ag or the zinc group, seldom 3+. */
-const takesThreeIodides = (z: number, ligands: string[], x: number): boolean => ligands.every((l) => HARD_LIGANDS.has(l))
+const takesThreeIodides = (z: number, ligands: string[], x: number): boolean => ligands.every((l) => HARD_LIGANDS.has(l) || formulaRing(l)?.x === 0)
   && ([46, 78].includes(z) ? x === 1 : x === 0 && ![28, 29, 47, 30, 48, 80].includes(z));
 
 /** The cations a label starts with (the K2 of K2[PtCl4] or K2PtCl4), as counterions, and where the complex starts after them. */
@@ -628,12 +628,13 @@ function nicknameAt(text: string): string | null {
 
 /** The longest abbreviation (OAc, OTf, Me, CF3) that `text` starts with, by exact lookup, or null. */
 function knownGroupAt(text: string): string | null {
-  for (let len = Math.min(text.length, 12); len >= 2; len--) {
+  // (as long as a ring's formula is read: NC5H3(CO2Me)2)
+  for (let len = Math.min(text.length, 24); len >= 2; len--) {
     const head = text.slice(0, len);
-    // (NiC5H5NO is a Cp and a nitrosyl, not a pyridine)
+    // (NiC5H5NO is a Cp and a nitrosyl, not a pyridine; the C5H5N of PdC5H5NOAc or PtC5H5NOH is one)
     // (a group ends where the next one or a count starts, not inside a word: Ph, not Pho…)
     if (/^[a-z]/.test(text.slice(len))) continue;
-    if (NICKNAMES[head] !== undefined || (namedClass(head) && !(head === 'C5H5N' && text[len] === 'O')) || ligandByAbbr(head)) return head;
+    if (NICKNAMES[head] !== undefined || (namedClass(head) && !(head === 'C5H5N' && /^O(?!H|Ac|Me|Et|Ph|Tf|Ts|Ms|Bz|Piv|iPr|tBu)/.test(text.slice(len)))) || ligandByAbbr(head)) return head;
   }
   return null;
 }
