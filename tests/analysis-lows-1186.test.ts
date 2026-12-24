@@ -261,9 +261,10 @@ describe('Check NMR Data: a very long run of digits', () => {
   });
 
   it('reads no part of a number longer than a shift as one', () => {
-    // 128.4 and 77.2 are carbon shifts of a textbook list; the long numbers are none
+    // 128.4 and 77.2 are carbon shifts of a textbook list; the number with seven digits before its point is none, and the one
+    // with nine decimals is read rounded (the maintainer's decision on #2342, tests/decisions/2341-plain-c-and-long-shifts.test.ts)
     const c = parsePeakLists('13C NMR (101 MHz, CDCl3) δ 1234567.5, 128.4, 7.123456789, 77.2')[0];
-    expect(c.peaks.map((p) => p.value)).toEqual([128.4, 77.2]);
+    expect(c.peaks.map((p) => p.value)).toEqual([128.4, 7.12, 77.2]);
     const h = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 12345678 (s, 1H), 7.26 (s, 1H)')[0];
     expect(h.peaks.map((p) => p.value)).toEqual([7.26]);
   });

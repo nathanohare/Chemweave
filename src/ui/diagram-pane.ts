@@ -45,6 +45,8 @@ export interface DiagramPaneHooks {
   restylePlate(id: number, patch: Partial<PlateData>, onto?: object): void;
   restyleNewman(id: number, patch: Partial<NonNullable<Shape['newman']>['look']>): void;
   restyleDiagram(id: number, patch: Partial<DiagramData>, structures?: Record<string, Contents>, onto?: object): void;
+  /** Take back the newest undo step, which typing made and then undid by hand, as if it was never made. */
+  forget?(id: number, step: object): void;
   editDiagramStructure?(frameId: number, lineOneBased: number): void;
   thumbStructure?(contents: Contents, canvas: HTMLCanvasElement): void;
   /** Say why a change wasn't made. */
@@ -220,7 +222,7 @@ export class DiagramPane {
   private settingsFly: HTMLDivElement | null = null;
   private closeFlyListeners: (() => void) | null = null;
   /** The typing going on: its field, the undo step it made, and the drawing just after its last change. */
-  private typing: { field: string; doc: Doc; key: object; step: object; version: number } | null = null;
+  private typing: { field: string; doc: Doc; key: object; step: object; version: number; from: string } | null = null;
   /** A change typed here is being made (the pane is drawn again in it: the field typed in stays as typed). */
   private putting = false;
   /** The drawing's newest undo step when the pane last looked: another one, and the field with the caret is out of date. */
@@ -253,16 +255,24 @@ export class DiagramPane {
    * Make a change typed in `field` (its data-dp-field). Typing that goes on in one field is one undo
    * step until the field is left, however slowly (as text typed on the page and in the Side Panel is):
    * `put` is given the step to join, or nothing after Enter, an Undo or Redo, or any other change to
-   * the drawing (its version is then not the one this typing left).
+   * the drawing (its version is then not the one this typing left). Typing that ends as it began leaves no step.
    */
   private typed(field: string, put: (onto?: object) => void): void {
     const doc = this.hooks.doc(), t = this.typing, was = doc.lastStep();
     const joins = !!t && t.field === field && t.doc === doc && t.key === doc.contentsKey && t.step === was
       && t.version === doc.version;
+    const id = this.shownId, says = () => { const s = id === null ? undefined : doc.shapes.get(id); return JSON.stringify([s?.energy, s?.plate, s?.diagram]); };
+    const from = joins ? t.from : says();
     this.putting = true;
-    try { put(joins ? t.step : undefined); } finally { this.putting = false; }
+    let back = false;
+    try {
+      put(joins ? t.step : undefined);
+      // (the shapes are drawn anew at each key, so the step is taken back whole, not left to say nothing changed)
+      back = joins && id !== null && !!this.hooks.forget && doc.lastStep() === t.step && says() === from;
+      if (back) this.hooks.forget!(id!, t!.step);
+    } finally { this.putting = false; }
     const step = doc.lastStep();
-    this.typing = step && (joins || step !== was) ? { field, doc, key: doc.contentsKey, step, version: doc.version } : null;
+    this.typing = !back && step && (joins || step !== was) ? { field, doc, key: doc.contentsKey, step, version: doc.version, from } : null;
     this.seenStep = step;
     this.madeHere = doc.version;
   }

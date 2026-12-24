@@ -64,6 +64,10 @@ export function canonicalPicture(mime: string): string {
 export const asPictureFile = (mime: string, b: Uint8Array): Uint8Array =>
   (canonicalPicture(mime) === 'image/bmp' && !(b[0] === 0x42 && b[1] === 0x4d) ? dibAsBmp(b) ?? b : b);
 
+/** Whether a picture said to be a Windows bitmap can't be read as one, nor as another kind of picture: no program could show it. */
+export const brokenBitmap = (mime: string, b: Uint8Array): boolean =>
+  canonicalPicture(mime) === 'image/bmp' && !(b[0] === 0x42 && b[1] === 0x4d) && !dibAsBmp(b) && !sniffPicture(b);
+
 /**
  * Where a picture goes in a package: its extension and content type, and whether that type is the
  * extension's default for the whole file (Office's usual kinds) or the part's own (an Override: any

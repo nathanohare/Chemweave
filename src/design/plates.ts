@@ -225,19 +225,24 @@ function thousandsJoined(text: string): string {
   const parts = text.split(/(;|\n|,(?=\s))/);
   const number = (p: string) => /^\s*([\d,.]*)/.exec(p)![1];
   const zero = parts.some((p) => ZERO_GROUP.test(number(p)));
-  const spaced = parts.length > 1 && parts.every((p) => p === ',' || !number(p).includes(',') || THOUSANDS.test(number(p)) || /^[1-9]\d{0,2}(?:,0\d\d)+(?:\.\d+)?$/.test(number(p)));
+  const spaced = parts.length > 1 && parts.every((p) => p === ',' || !number(p).includes(',') || THOUSANDS.test(number(p)) || /^[1-9]\d{0,2}(?:,\d{3}){0,2},0\d\d(?:\.\d+)?$/.test(number(p)));
   const sure = zero || (spaced && parts.some((p) => /^[1-9],/.test(number(p))));
   if (!sure) return text;
   return parts.map((p) => {
     const num = number(p);
     if (!num.includes(',') || p === ',') return p;
     if (spaced) return p.replace(num, num.replace(/,/g, ''));
-    let out = '', lead = '';
-    for (const g of num.split(',')) {
+    let out = '', lead = '', joined = false;
+    const groups = num.split(',');
+    for (const [i, g] of groups.entries()) {
       // (`lead`: the number a group could still belong to)
-      const join = /^[1-9]\d{0,2}(?:0\d\d)*$/.test(lead) && /^0\d\d(?:\.\d+)?$/.test(g) || /^[1-9]$/.test(lead) && /^\d{3}(?:\.\d+)?$/.test(g);
+      // (once a group is joined, one starting with 0 after it is the same number's: 1,200,000)
+      const join: boolean = (joined || /^[1-9]\d{0,2}(?:0\d\d)*$/.test(lead)) && /^0\d\d(?:\.\d+)?$/.test(g) || /^[1-9]$/.test(lead) && /^\d{3}(?:\.\d+)?$/.test(g)
+        // (and two digits and three where a group starting with 0 follows: 12,500,000)
+        || /^[1-9]\d$/.test(lead) && /^\d{3}$/.test(g) && /^0\d\d/.test(groups[i + 1] ?? '');
       out += (out && !join ? ',' : '') + g;
       lead = join ? (g.startsWith('0') ? lead + g : '') : g;
+      joined = join;
     }
     return p.replace(num, out);
   }).join('');

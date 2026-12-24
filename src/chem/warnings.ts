@@ -360,10 +360,12 @@ function tooFewBonds(a: Atom, orders: number[], extraCharge = 0): string | null 
 
 /**
  * A rough check that a mass number fits the element: at least as many nucleons as protons,
- * and not far beyond the heaviest known isotopes (about three times the atomic number).
+ * and not far beyond the heaviest known isotopes (about three times the atomic number; for the lightest elements the
+ * heaviest that has been seen, ⁷H to ²²C, so that a 13 is never a hydrogen's: NUBASE2020, Chin. Phys. C 2021, 45, 030001).
  */
+const HEAVIEST = [16, 7, 10, 13, 16, 21, 22];
 export function isotopeOk(z: number, mass: number): boolean {
-  return Number.isInteger(mass) && mass >= z && mass <= 3 * z + 16;
+  return Number.isInteger(mass) && mass >= z && mass <= (HEAVIEST[z] ?? 3 * z + 16);
 }
 
 /**

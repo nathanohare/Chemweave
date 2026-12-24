@@ -31,7 +31,7 @@ import { headingUnit } from './template-units';
 
 /** Typing that starts as a number (the only kind that can carry a unit). */
 const UNIT_START = /^\s*[+\-−]?\.?\d/;
-import { type TextRun, runsOf, sameRuns } from './rich-text';
+import { type TextRun, raisedOnly, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
 import { dateToEdit, formatValue } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, within, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
@@ -1240,7 +1240,7 @@ export class Sheet {
    */
   patchStyle(r: Range, patch: Partial<CellStyle>): void {
     const wholeCols = r.r1 === 0 && r.r2 >= MAX_ROWS - 1, wholeRows = r.c1 === 0 && r.c2 >= MAX_COLS - 1;
-    if (wholeCols) for (let c = r.c1; c <= Math.min(r.c2, MAX_COLS - 1); c++) this.put('colStyles', this.colStyles, c, patchStyleWith(this.colStyles.get(c), patch));
+    if (wholeCols) for (let c = r.c1; c <= Math.min(r.c2, MAX_COLS - 1); c++) this.put('colStyles', this.colStyles, c, this.lineLook(this.colStyles.get(c), (st) => patchStyleWith(st, patch)));
     // whole rows change the rows' formatting too
     if (wholeRows) {
       const rows = this.wholeRowsIn(r);
@@ -1248,7 +1248,7 @@ export class Sheet {
       // row's change on it, as Excel does (rows over the whole sheet: the columns change themselves)
       if (!wholeCols) this.keepCrossings(rows, [...this.colStyles.keys()], (st) => patchStyleWith(st, patch), true);
       for (const row of rows) {
-        this.put('rowStyles', this.rowStyles, row, patchStyleWith(this.rowStyles.get(row), patch));
+        this.put('rowStyles', this.rowStyles, row, this.lineLook(this.rowStyles.get(row), (st) => patchStyleWith(st, patch)));
       }
     } else if (wholeCols && this.rowStyles.size) {
       // whole columns crossing rows with their own formatting: the cells where they cross take it, as Excel does
@@ -1296,7 +1296,7 @@ export class Sheet {
   private keepCrossings(rows: number[], cols: number[], change: (st: CellStyle | undefined) => CellStyle | undefined, rowsChange = false, few = rows.length * cols.length <= FEW_CROSSINGS): void {
     if (!rows.length || !cols.length) return;
     // what would show without this: the row's look after the change (the column's where the row then has none)
-    const after = rowsChange ? (row: number) => change(this.rowStyles.get(row)) : (row: number) => this.rowStyles.get(row);
+    const after = rowsChange ? (row: number) => this.lineLook(this.rowStyles.get(row), change) : (row: number) => this.rowStyles.get(row);
     const same = (row: number, col: number, next: CellStyle | undefined) => sameStyle(next, after(row) ?? this.colStyles.get(col));
     if (few) {
       for (const row of rows) for (const col of cols) {
@@ -1353,6 +1353,15 @@ export class Sheet {
     // (the plain look where nothing lies under it is what the cells show already)
     const under = !!this.wb.normalStyle || [...this.colStyles.keys()].some((c) => c >= R.c1 && c <= R.c2) || [...this.rowStyles.keys()].some((row) => row >= R.r1 && row <= R.r2);
     if (style || under) this.setRangeStyles([...this.rangeStyles, { range: R, style: style ?? {} }]);
+  }
+
+  /**
+   * A row's or column's own formatting after a change. It stands in place of the Normal style, so one with none
+   * begins from that: the plain look ({}) when the change takes off all that Normal has.
+   */
+  private lineLook(had: CellStyle | undefined, change: (st: CellStyle | undefined) => CellStyle | undefined): CellStyle | undefined {
+    const normal = this.wb.normalStyle, next = change(had ?? normal);
+    return !had && sameStyle(next, normal) ? undefined : next ?? (normal ? {} : undefined);
   }
 
   /**
@@ -1732,8 +1741,9 @@ export class Sheet {
         else if (how === 'all') Object.assign(sides, { top: b, right: b, bottom: b, left: b });
         else { if (col === r.c1) sides.left = b; if (col === r.c2) sides.right = b; }
         if (!Object.keys(sides).length) continue;
-        if (!wholeRows) this.keepCrossings([...this.rowStyles.keys()], [col], (st) => withSides(st, sides));
-        this.put('colStyles', this.colStyles, col, withSides(this.colStyles.get(col), sides));
+        // (over the whole sheet the rows take all four sides, or none, themselves below, but not an outside border's left one)
+        if (!wholeRows || (how === 'outside' && col === 0)) this.keepCrossings([...this.rowStyles.keys()], [col], (st) => withSides(st, sides));
+        this.put('colStyles', this.colStyles, col, this.lineLook(this.colStyles.get(col), (st) => withSides(st, sides)));
       }
     }
     // whole rows: the rows' own formatting takes the sides that run along them (all, none, or the
@@ -1761,9 +1771,7 @@ export class Sheet {
           if (how === 'thick-bottom' && row === r.r2) sides.bottom = { style: 'medium' };
         }
         if (!Object.keys(sides).length) continue;
-        const old = this.rowStyles.get(row);
-        const borders = { ...old?.borders, ...sides } as Partial<Record<Side, Border>>;
-        this.put('rowStyles', this.rowStyles, row, patchStyleWith({ ...old, borders: undefined }, { borders }));
+        this.put('rowStyles', this.rowStyles, row, this.lineLook(this.rowStyles.get(row), (st) => withSides(st, sides)));
       }
     }
     // a large block keeps its empty cells' borders as blocks: its edges and its inside each have the
@@ -1789,8 +1797,19 @@ export class Sheet {
       for (const k of this.keysIn(r)) one(rowOf(k), colOf(k));
       return;
     }
-    for (let row = used.r1; row <= used.r2; row++) for (let col = used.c1; col <= used.c2; col++) one(row, col);
-    if (wholeRows && !wholeCols && r.r2 > used.r2 && r.r2 < MAX_ROWS) for (let col = used.c1; col <= used.c2; col++) one(r.r2, col);
+    if (small) {
+      for (let row = used.r1; row <= used.r2; row++) for (let col = used.c1; col <= used.c2; col++) one(row, col);
+      return;
+    }
+    // the columns' and rows' own formatting has the empty cells' sides, but for the edges that run across it: whole
+    // columns' top edge, and whole rows' left one, as far as the cells in use (or the first 1,000 rows)
+    const keys = this.keysIn(r), edge = (row: number, col: number) => { if (!this.cell(row, col)) keys.push(keyOf(row, col)); };
+    if (wholeCols && how !== 'all' && how !== 'none') for (let col = used.c1; col <= used.c2; col++) edge(r.r1, col);
+    if (wholeRows && !wholeCols && how === 'outside') {
+      for (let row = r.r1; row <= Math.max(used.r2, Math.min(r.r2, r.r1 + 999)); row++) edge(row, 0);
+      if (r.r2 > used.r2 && r.r2 < MAX_ROWS) edge(r.r2, 0);
+    }
+    for (const k of keys) one(rowOf(k), colOf(k));
   }
 
   setColWidth(col: number, px: number | undefined): void {
@@ -2276,7 +2295,8 @@ export class Sheet {
         if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
       }
       const same = what === 'all' && input === src?.input;
-      const runs = same ? runsOf(src) : undefined;
+      // (what is raised or lowered in text from a text box or another program is part of its value: 10⁵ is not 105)
+      const runs = same ? runsOf(src) : what === 'values' && !block.origin && !block.moved && input === src?.input ? raisedOnly(runsOf(src)) : undefined;
       // a Compound card goes with its name, and a legacy array formula stays one
       const compound = same && src?.compound ? { compound: src.compound } : {};
       const array = what === 'all' && src?.array && input?.startsWith('=') ? { array: { ...src.array } } : {};

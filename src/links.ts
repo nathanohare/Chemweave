@@ -278,6 +278,7 @@ export function setLink(runs: TextRun[], start: number, end: number, link: strin
 /** Take the links off the text between two offsets, with their blue and underline. */
 export function removeLink(runs: TextRun[], start: number, end: number): TextRun[] {
   const n = rt.plainText(runs).length;
+  [start, end] = rt.wholeFields(runs, start, end);
   const mid = rt.sliceRuns(runs, start, end).map((r) => (r.link ? plainLook({ ...r }) : r));
   return rt.normalizeRuns([...rt.sliceRuns(runs, 0, start), ...mid, ...rt.sliceRuns(runs, end, n)]);
 }

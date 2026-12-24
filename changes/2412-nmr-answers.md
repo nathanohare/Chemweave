@@ -1,0 +1,2 @@
+Changed: Check NMR Data and SI Project: In a ¹³C list, a number with a plain C after it, such as “170.5 C” or “25.0 C”, is always read as a shift. A temperature needs its degree sign, a word before it such as “at”, “mp” or “T =”, or its place in the header.
+Fixed: Check NMR Data and SI Project: A shift typed with too many digits, such as 0000128.4 or 128.400000000, is read, rounded to two decimals, and a note says so. Before, it was left out without a word.
