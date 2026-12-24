@@ -72,7 +72,7 @@ describe('a charge typed in a label', () => {
       const c = countElectrons(on, fe)[0];
       expect([c.oxidation, c.charge, c.electrons], label).toEqual([2, 1, 12]);
     }
-    // (a carbon with a double bond too has no room for it: read as before)
+    // (a carbon with a double bond too has no room for it: read as before; no source needed: the benzyl anion, the one place left for the −)
     const full = new Doc();
     full.edit('Ring', () => {
       const ids = [0, 1, 2, 3, 4, 5].map((k) => full.addAtom(14 * Math.cos(k * Math.PI / 3), 14 * Math.sin(k * Math.PI / 3), 6, k ? {} : { label: 'CCH3-' }).id);
