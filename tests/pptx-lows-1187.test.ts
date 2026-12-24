@@ -152,11 +152,11 @@ describe('a design shape\'s dotted outline', () => {
     expect(doc.shapes.get(s.id)!.dotted).toBeFalsy();
   });
 
-  it('is offered whichever shape was selected first, and sets only the lines and design shapes', () => {
+  it('is offered whichever shape was selected first, and sets only lines, boxes and design shapes', () => {
     const doc = new Doc();
     const ids: number[] = [];
     const o = { x1: 0, y1: 0, x2: 80, y2: 40, color: '#000000' };
-    doc.edit('Draw', () => { for (const s of [{ kind: 'rect' as const }, { kind: 'line' as const }, { kind: 'geo' as const, geo: 'hexagon' }]) ids.push(doc.addShape({ ...o, ...s }).id); });
+    doc.edit('Draw', () => { for (const s of [{ kind: 'rect' as const }, { kind: 'line' as const }, { kind: 'geo' as const, geo: 'hexagon' }, { kind: 'bracket' as const }]) ids.push(doc.addShape({ ...o, ...s }).id); });
     const section = document.createElement('section'), body = document.createElement('div');
     section.append(Object.assign(document.createElement('h2'), { textContent: 'Style' }));
     const sel = (shapes: number[]) => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(shapes) }) as unknown as Selection;
@@ -168,10 +168,10 @@ describe('a design shape\'s dotted outline', () => {
     expect(box.checked).toBe(false);
     box.checked = true;
     box.dispatchEvent(new Event('change'));
-    expect(ids.map((id) => !!doc.shapes.get(id)!.dotted)).toEqual([false, true, true]);
+    expect(ids.map((id) => !!doc.shapes.get(id)!.dotted)).toEqual([true, true, true, false]);
     p.refresh(true);
     expect(dotted()!.checked).toBe(true);
-    now = sel([ids[0]]);
+    now = sel([ids[3]]);
     p.refresh(true);
     expect(dotted()).toBeUndefined();
   });

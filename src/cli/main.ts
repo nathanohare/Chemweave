@@ -149,7 +149,7 @@ async function draw(inputs: string[], o: Opts): Promise<number> {
   const why = o.output === '-' ? notForTerminal(format) : null;
   if (why) throw new UsageError(why);
   const d = await drawingOfMany(inputs.map((text) => ({ text, kind: kindOf(o) })), 'structures');
-  for (const w of d.warnings) log(`Name reader: ${w}`);
+  for (const n of d.notes) log(n);
   if (o.stereo) showStereo(d);
   const w = await writeDrawing(d, format, o.png);
   await put(o.output, o.output === '-' ? w : { ...w, notes: [...w.notes, ...extensionNote(o.output, format)] }, o.force);
@@ -178,7 +178,7 @@ async function info(inputs: string[], o: Opts): Promise<number> {
         throw new Error('file not found.');
       } else {
         const d = await drawingOfMany([{ text: x, kind: kindOf(o) }], x);
-        for (const w of d.warnings) log(`Name reader: ${w}`);
+        for (const n of d.notes) log(n);
         results.push({ input: x, ...(await describe(d)) });
       }
     } catch (e) {

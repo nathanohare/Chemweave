@@ -170,9 +170,12 @@ export const MAX_SALT_COUNT = 24;
 /** A salt written as one formula: a cation (with a count) and an anion from the list (NaBF4, K2CO3, Ca(OTf)2, NBu4PF6). */
 function readSalt(body: string): Species | null {
   const cations = [...Object.keys(FIXED_CATIONS), ...CATION_ENTRIES].sort((a, b) => b.length - a.length);
-  for (const c of cations) {
-    if (!body.startsWith(c)) continue;
-    let rest = body.slice(c.length);
+  // (an ion of several atoms with its count is in brackets: (NH4)2SO4)
+  const counted = /^\(([A-Za-z0-9]+)\)(?=\d)/.exec(body);
+  if (counted && !CATION_ENTRIES.includes(counted[1])) return null;
+  for (const c of counted ? [counted[1]] : cations) {
+    if (!counted && !body.startsWith(c)) continue;
+    let rest = body.slice(counted ? counted[0].length : c.length);
     let n = 1;
     const cm = /^(\d+)/.exec(rest);
     if (cm) { n = Number(cm[1]); rest = rest.slice(cm[1].length); }
@@ -565,7 +568,15 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   // adducts: BF3·OEt2, CuBr·SMe2, Pd2(dba)3·CHCl3
   const pieces = body.split(/[·•]/);
   if (pieces.length > 1) {
-    const read = pieces.map((p) => readSpecies(p, opts));
+    // (a hydrate's count is of the molecule after it: CuSO4·5H2O, bounded as a salt's ions are. Not a name's own number, 2,6-lutidine)
+    const read = pieces.map((p, i) => {
+      const n = i ? /^\d+(?=[A-Z([])/.exec(p)?.[0] : undefined, one = readSpecies(n ? p.slice(n.length) : p, opts);
+      if (!n || !one) return one;
+      const times = Number(n);
+      if (n[0] === '0' || times > MAX_SALT_COUNT || one.charge) return null;
+      const copies = (g: MiniGraph) => joined(Array<MiniGraph>(times).fill(g));
+      return { ...one, name: `${times} ${one.name ?? one.body}`, graph: copies(one.graph), ...(one.drawn ? { drawn: copies(one.drawn) } : {}) };
+    });
     if (read.some((r) => !r || r.expected) || written) return null;
     const parts = read as Species[];
     // (a complex in it, PdCl2(MeCN)2·CH2Cl2, is drawn with its ligands bonded too)
