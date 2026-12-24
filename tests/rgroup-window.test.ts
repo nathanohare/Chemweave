@@ -294,6 +294,14 @@ describe('drawing a group from the grid', () => {
     const g = rGroupGrid(['R1'], [{ number: '2a', values: ['Me'] }, { values: ['Et'] }, { number: '2b', values: [''] }]);
     expect(named(g.el, 'Compound 2 number').placeholder).toBe('2b');
   });
+  it('shows its pencil in an empty cell, and not over a typed group', () => {
+    const g = rGroupGrid(['R1'], [{ values: ['Me'] }], { draw: async () => null });
+    const empty = () => [...g.el.querySelectorAll('.rg-val')].map((c) => c.classList.contains('rg-empty'));
+    expect(empty()).toEqual([false, true, true]);
+    type(named(g.el, 'Compound 1 R1'), '');
+    type(named(g.el, 'Compound 2 R1'), 'Et');
+    expect(empty()).toEqual([true, false, true]);
+  });
   it('says why a group can\'t be drawn', () => {
     const g = rGroupGrid(['R1'], [], { draw: async () => null, cantDraw: () => 'Because' });
     const b = named(g.el, 'Draw Compound 1 R1') as unknown as HTMLButtonElement;

@@ -6853,8 +6853,9 @@ form .rg-grid .rg-no input { font-weight: 700; }
 .rg-grid .rg-add { padding: 0 6px; font-size: var(--fs-md); line-height: 20px; }
 .rg-grid .rg-add-row { display: block; width: 100%; margin-top: 2px; }
 .rg-grid .rg-over { position: absolute; right: 0; top: 50%; z-index: 1; display: inline-flex; padding: 2px; transform: translateY(-50%); background: #ffffff; opacity: 0; }
+.rg-grid .rg-empty > .rg-draw { opacity: 0.7; }
 .rg-grid td:is(:hover, :focus-within) > .rg-over, html.touch-ui .rg-grid .rg-over { opacity: 1; }
-.rg-grid .rg-val { padding-right: 23px; padding-left: 23px; }
+.rg-grid .rg-val { padding-right: 27px; padding-left: 27px; }
 .rg-grid .rg-pic { display: inline-flex; padding: 0; color: #000000; font: inherit; }
 .rg-pic canvas, .rg-preview canvas { display: block; }
 .col-drop-before { box-shadow: inset 2px 0 0 var(--accent); }

@@ -349,7 +349,9 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
       td.append(pic, button('rg-over rg-undraw', 'Remove Drawing', '×', () => setValue(r.id, k, '', `v${k}`)));
       return [td, (i) => pic.setAttribute('aria-label', `${nameAt(i)}, drawn${text ? ` (${text})` : ''}. Edit Drawing`)];
     }
-    const el = textBox(v, '', formula, (t) => setRow(r.id, (x) => ({ values: x.values.map((y, j) => (j === k ? t.trim() : y)) })));
+    const el = textBox(v, '', formula, (t) => { setRow(r.id, (x) => ({ values: x.values.map((y, j) => (j === k ? t.trim() : y)) })); td.classList.toggle('rg-empty', !t.trim()); });
+    // (an empty cell shows its pencil, faint, without being pointed at)
+    td.classList.toggle('rg-empty', !v.trim());
     const box = el.querySelector('input')!;
     box.dataset.at = `v${k}`;
     td.append(el);
