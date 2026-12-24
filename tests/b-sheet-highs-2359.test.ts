@@ -219,7 +219,14 @@ describe('typed cells with Wrap Text, and AutoFit Column Width, in very large co
     const measured = vi.spyOn(view, 'textWidth');
     expect(heights(r, s)).toEqual(h);
     expect(measured.mock.calls.length).toBeLessThan(10);
-    r.wb.edit('there', () => s.setInput(20500, 0, 'ab'));
+    // (and rotated text, which has no lines to count)
+    r.wb.edit('rotate', () => s.setColStyle(0, { rotate: 60 }));
+    const rotated = heights(r, s);
+    r.wb.edit('elsewhere', () => s.setInput(3, 3, '2'));
+    measured.mockClear();
+    expect(heights(r, s)).toEqual(rotated);
+    expect(measured.mock.calls.length).toBeLessThan(10);
+    r.wb.edit('there', () => { s.setColStyle(0, { wrap: true }); s.setInput(20500, 0, 'ab'); });
     expect(heights(r, s).get(20500) ?? 0).toBeLessThan(h.get(20500)!);
   });
 
