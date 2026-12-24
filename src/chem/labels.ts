@@ -2950,7 +2950,8 @@ class LabelBuilder {
     const b = new LabelBuilder(0);
     b.inner = true;
     b.seq(items);
-    return !b.bad && b.open(0) === 1 && b.g.atoms.every((_, i) => !i || !b.open(i));
+    const head = b.g.atoms[0];
+    return !b.bad && !!head && (b.open(0) === 1 || (lowestValence(head.z, head.charge) ?? 0) - b.used(0) - (head.hCount ?? 0) === 1) && b.g.atoms.every((_, i) => !i || !b.open(i));
   }
 
   private group(it: GroupItem, more = false): void {
@@ -3188,10 +3189,14 @@ const bareChalcogen = (it: Item | undefined): it is { tok: Token } => !!it && 't
  * they hang from moved to the front, where that atom has the one bond left; null for any other.
  */
 function leadingBranch(items: Item[]): Item[] | null {
-  if (items.length < 2 || !terminal(items[0])) return null;
+  if (items.length < 2 || !(terminal(items[0]) || plainItem(items[0], 'H', 1))) return null;
   // (an ester written from its alkyl, the (EtO2C) of (EtO2C)2CN2: CO2Et)
-  const [first, o, c] = items;
-  const ester = items.length === 3 && 'tok' in first && first.tok.kind === 'nick' && first.tok.count <= 1 && !first.tok.charge && plainItem(o, 'O', 2) && plainItem(c, 'C', 1) ? [c, o, first] : null;
+  const [first, o, c, d] = items;
+  // (EtOOC and HO2C are such ones too, and the MeHN of (MeHN)2C=O is NHMe)
+  const nick = 'tok' in first && first.tok.kind === 'nick' && first.tok.count <= 1 && !first.tok.charge, start = nick || plainItem(first, 'H', 1);
+  if (start && items.length === 4 && plainItem(o, 'O', 1) && plainItem(c, 'O', 1) && plainItem(d, 'C', 1)) return [d, { tok: { ...o.tok, count: 2 } }, first];
+  if (start && items.length === 3 && plainItem(o, 'H', 1) && (plainItem(c, 'N', 1) || plainItem(c, 'P', 1))) return [c, o, first];
+  const ester = items.length === 3 && start && plainItem(o, 'O', 2) && plainItem(c, 'C', 1) ? [c, o, first] : null;
   const turned = ester ?? leadingGroupsFirst(items);
   return turned && LabelBuilder.isBranch(turned) ? turned : null;
 }

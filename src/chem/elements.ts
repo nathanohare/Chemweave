@@ -390,6 +390,38 @@ function phosphineBracketed(label: string): string {
 }
 
 const spelled = new Map<string, string>();
+/** The groups of one bond an alkyl or silyl chain in brackets is written with, for chainGoesOn. */
+const ONE_BOND_GROUP = /^(?:Me|Et|Ph|Bn|Cy|(?:[nist]-?)?(?:Pr|Bu)|Cl|Br|[HDFI](?![a-z]))(\d*)/;
+
+/**
+ * Whether the alkyl or silyl groups written in brackets after a metal, the (CEt2CH2) of BrMg(CEt2CH2), leave a bond free besides the
+ * metal's: a chain that joins the drawing by its far end, not a group of the metal's own as in ClZn(CF3), ClSn(CMe3) or ClMg(SiMe3).
+ * Counted from the bonds each atom has (two free on a chain, two more for each C, Si, Ge or Sn, one less for each group on it).
+ */
+function chainGoesOn(text: string): boolean {
+  if (!/^\((?:C(?:\(|(?:[nist]-?)?(?:Pr|Bu)|Me|Et|Ph|Bn|F(?![a-z]))|(?:Si|Ge|Sn)(?!-?(?:Pr|Bu)))/.test(text) || text.length > 200) return false;
+  let left = 2, i = 0;
+  const open: number[] = [];
+  // bounded: i grows by at least one character each time
+  while (i < text.length) {
+    const rest = text.slice(i), oxo = /^\(=?[OS]\)/.exec(rest), one = ONE_BOND_GROUP.exec(rest), atom = /^(?:C(?![a-z])|Si|Ge|Sn|[NPOS](?![a-z]))(\d*)/.exec(rest);
+    if (oxo) { left -= 2; i += oxo[0].length; continue; }
+    if (rest[0] === '(') { open.push(left); i++; continue; }
+    if (rest[0] === ')') {
+      const n = /^\)(\d*)/.exec(rest)!, before = open.pop();
+      if (before === undefined) return false;
+      left = before + (left - before) * Number(n[1] || 1);
+      i += n[0].length;
+      continue;
+    }
+    const hit = one ?? atom;
+    if (!hit) return false;
+    left += Number(hit[1] || 1) * (one ? -1 : /^[OS](?!i|n)/.test(rest) ? 0 : /^[NP]/.test(rest) ? 1 : 2);
+    i += hit[0].length;
+  }
+  return !open.length && left >= 2;
+}
+
 /** Equivalent spellings of coordination formulas for the chemistry reader. Keep the drawn text. */
 export function metalFormula(label: string): string {
   // (asked several times for every label each time a drawing is read: kept, of the very long ones only the last)
@@ -436,7 +468,7 @@ function spellMetal(label: string): string {
   if (!first || !isMetal(elementNumber(first) ?? 0)) {
     // (halides, then the metal and its ligands in brackets, Cl2Pd(PPh3)2: PdCl2(PPh3)2; not a chain's, BrMg(CH2)3)
     const halides = /^((?:(?:Cl|Br|F|I)[2-6]?(?![a-z]))+)([A-Z][a-z]?)(?=\((?!O?C(?:[HFD]2?(?!\d)|6H4|[=≡#])|(?:O?C(?:Me2?C|\([A-Z][a-zA-Z\d]{0,8}\)2|6F4|10H[68]\))|(?:Si|Ge|Sn)(?:Me|Et|Ph)2\))))/.exec(t);
-    if (halides && !(/^(?:Mg|Zn|Cd|Hg|Al|Sn)$/.test(halides[2]) && /^\((?:C(?:\d?H|O2|\(|(?:Me|Et|Ph|Pr|Bu|[nist]-?(?:Pr|Bu)|F)(?!N))|(?:Si|Ge|Sn)[A-Z(])/.test(t.slice(halides[0].length))) && !GROUP_LIKE.has(halides[2]) && !ALKALI_METAL.test(halides[2]) && isMetal(elementNumber(halides[2]) ?? 0)) return metalFormula(halides[2] + halides[1] + t.slice(halides[0].length));
+    if (halides && !(/^(?:Mg|Zn|Cd|Hg|Al|Sn)$/.test(halides[2]) && (/^\(C(?:\d?H|O2)/.test(t.slice(halides[0].length)) || chainGoesOn(t.slice(halides[0].length)))) && !GROUP_LIKE.has(halides[2]) && !ALKALI_METAL.test(halides[2]) && isMetal(elementNumber(halides[2]) ?? 0)) return metalFormula(halides[2] + halides[1] + t.slice(halides[0].length));
     // (a halide or group before the metal, ClPd(Me3P)2 or ClPd(OC)2: the ligands after it as they are read there)
     const metal = [...t.matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((m) => !GROUP_LIKE.has(m[0]) && isMetal(elementNumber(m[0]) ?? 0) && !/^(?:Pt-?Bu|N(?:iPr|iBu))/.test(t.slice(m.index)));
     const from = metal ? metal.index + metal[0].length : 0;

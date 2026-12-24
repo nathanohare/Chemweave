@@ -127,9 +127,9 @@ describe('a nitrile, azide or nitro group written first, joined by what is writt
 
 describe('groups in brackets written with their own groups first', () => {
   // Structures by name in PubChem: hexamethyldisilazane, hexamethylphosphoramide, tetramethylurea, diisopropyl ketone, di-tert-butyl ketone,
-  // diisopropyl ether, hexafluoroacetone, bis(tributyltin) oxide, tetrakis(dimethylamido)titanium, tris(dimethylamino)phosphine
+  // 1,1-bis(diphenylphosphino)methane, 1,3-dimethylurea, malonic acid, diisopropyl ether, hexafluoroacetone, bis(tributyltin) oxide, tetrakis(dimethylamido)titanium, tris(dimethylamino)phosphine
   it.each([['(Me3Si)2NH', 'C[Si](C)(C)N[Si](C)(C)C'], ['(Me2N)3P=O', 'CN(C)P(=O)(N(C)C)N(C)C'], ['(Me2N)2C=O', 'CN(C)C(=O)N(C)C'], ['(Me2CH)2C=O', 'CC(C)C(=O)C(C)C'], ['(Me3C)2C=O', 'CC(C)(C)C(=O)C(C)(C)C'],
-    ['(Me2CH)2O', 'CC(C)OC(C)C'], ['(F3C)2C=O', 'FC(F)(F)C(=O)C(F)(F)F'], ['(Bu3Sn)2O', 'CCCC[Sn](CCCC)(CCCC)O[Sn](CCCC)(CCCC)CCCC'], ['Ti(NMe2)4', 'CN(C)[Ti](N(C)C)(N(C)C)N(C)C'], ['Ti(Me2N)4', 'CN(C)[Ti](N(C)C)(N(C)C)N(C)C'], ['P(Me2N)3', 'CN(C)P(N(C)C)N(C)C']])('%s', (label, smiles) => {
+    ['(Me2CH)2O', 'CC(C)OC(C)C'], ['(F3C)2C=O', 'FC(F)(F)C(=O)C(F)(F)F'], ['(Bu3Sn)2O', 'CCCC[Sn](CCCC)(CCCC)O[Sn](CCCC)(CCCC)CCCC'], ['Ti(NMe2)4', 'CN(C)[Ti](N(C)C)(N(C)C)N(C)C'], ['Ti(Me2N)4', 'CN(C)[Ti](N(C)C)(N(C)C)N(C)C'], ['P(Me2N)3', 'CN(C)P(N(C)C)N(C)C'], ['(Ph2P)2CH2', 'C(P(c1ccccc1)c1ccccc1)P(c1ccccc1)c1ccccc1'], ['(MeHN)2C=O', 'CNC(=O)NC'], ['(HO2C)2CH2', 'OC(=O)CC(=O)O']])('%s', (label, smiles) => {
     expect(saved(drawn(label))).toBe(canonical(smiles));
   });
   // Structures by name in PubChem: 3-diazopentane-2,4-dione, diethyl diazomalonate, dimethyl methylenemalonate
@@ -180,6 +180,8 @@ describe('ligands and complexes written in other ways', () => {
     expect(saved(drawn('BrMg(C6H4)', 1))).toBe(canonical('Cc1ccc([Mg]Br)cc1'));
     expect(saved(drawn('BrMg(CMe2CH2)', 1))).toBe(canonical('CC[C](C)(C)[Mg]Br'));
     for (const [label, smiles] of [['BrMg(CEt2CH2)', 'CC[C](CC)(CC)[Mg]Br'], ['BrMg(CMe(Et)CH2)', 'CC[C](C)(CC)[Mg]Br'], ['BrMg(SiMe2CH2)', 'CC[Si](C)(C)[Mg]Br']]) expect(saved(drawn(label, 1)), label).toBe(canonical(smiles));
+    // (one group on the metal, with no bond left at its end, is no chain: the drawing is joined by the metal)
+    for (const [label, smiles] of [['ClSn(CMe3)', 'CC(C)(C)[Sn](C)Cl'], ['ClZn(CF3)', 'C[Zn](Cl)C(F)(F)F'], ['ClMg(SiMe3)', 'C[Mg](Cl)[Si](C)(C)C'], ['ClZn(SiPr)', 'CC(C)S[Zn](C)Cl'], ['ClZn(CN)', 'C[Zn](Cl)C#N']]) expect(saved(drawn(label, 1)), label).toBe(canonical(smiles));
     // (and a methyl or tert-butyl in brackets one group on the metal)
     expect(saved(drawn('Cl2Zr(C(CH3)3)2'))).toBe(saved(drawn('ZrCl2(CMe3)2')));
   });
@@ -255,9 +257,9 @@ describe('a plain bold or hashed bond drawn towards a label between two bonds', 
   // no source needed: the R or S is compared with the one of the same drawing with its label expanded
   it('a wedge from the later of two atoms that both can have an R or S is that one\'s', async () => {
     const shown = async (doc: Doc) => { const live = new LiveStereo(doc, async (jobs) => jobs.map((j) => stereoTags(RDKit, j.molblock, j.skip, 'undecided', j.generic))); await live.update(); return live; };
-    for (const label of ['CHMeCH(OH)', 'CH(OH)CH(OH)']) for (const flip of [1, -1]) for (const display of ['wedge', 'hash'] as const) {
+    for (const label of ['CHMeCH(OH)', 'CH(OH)CH(OH)']) for (const flip of [1, -1]) for (const display of ['wedge', 'hashWedge', 'bold', 'hash'] as const) {
       const { doc, id } = chain(label, 0, true, 'solid', undefined, flip);
-      doc.edit('Wedge', () => { const b = [...doc.bonds.values()].find((x) => x.a1 === id && doc.atoms.get(x.a2)!.x > 0)!; doc.updateBond(b.id, { display: display === 'hash' ? 'hashWedge' : display }); });
+      doc.edit('Wedge', () => { const b = [...doc.bonds.values()].find((x) => x.a1 === id && doc.atoms.get(x.a2)!.x > 0)!; doc.updateBond(b.id, { display }); });
       const own = (await shown(doc)).atom(id);
       doc.edit('Expand Label', () => { expandBetween(doc, id); });
       const after = [...(await shown(doc)).atomEntries()].map(([, l]) => l);

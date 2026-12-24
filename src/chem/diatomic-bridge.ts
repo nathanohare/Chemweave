@@ -76,7 +76,7 @@ export function chargedBridge(doc: Doc, a: Atom): boolean {
 }
 
 /** How a label between two atoms is joined by a bond at each end: its atoms, the bond that meets a later one of them, and which. The other bond meets the first. `gives`: as DiatomicBridge's. */
-export interface LabelBridge { graph: MiniGraph; second: number; at: number; gives?: number; /** Its one wedge starts at the later of the two atoms. */ later?: boolean }
+export interface LabelBridge { graph: MiniGraph; second: number; at: number; gives?: number; /** Its one wedge, or plain bold or hashed bond, is at the later of the two atoms. */ later?: boolean }
 
 /** What a group of a label is made of, atom layer by atom layer from the atom it is on, to tell two apart: the methyls of CMe2 are alike. */
 export function groupText(g: MiniGraph, from: number, to: number, order: number): string {
@@ -117,8 +117,11 @@ function shownTurned(doc: Doc, a: Atom): boolean {
   return shown.replace(/\W/g, '') !== a.label!.replace(/\W/g, '');
 }
 
-/** Whether `b` is a wedge that starts at the label and `other` is not. */
-const onlyWedge = (a: Atom, b: Bond, other: Bond): boolean => isWedge(b.display) && b.a1 === a.id && !(isWedge(other.display) && other.a1 === a.id);
+/** Whether `b` is drawn up or down at the label, a wedge from it or a plain bold, hashed or dashed bond, and `other` is not. */
+function onlyWedge(a: Atom, b: Bond, other: Bond): boolean {
+  const said = (x: Bond) => (isWedge(x.display) ? x.a1 === a.id : x.display === 'bold' || x.display === 'hash' || x.display === 'dash');
+  return said(b) && !said(other);
+}
 
 /**
  * A label with two bonds that stands for a group with a free valence at each end (linkRead): (CH2)2, CH2CH2, CONH,
