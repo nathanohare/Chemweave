@@ -495,7 +495,8 @@ export function wordTable(rows: string[][]): P.Table | null {
     const grouped = new Set<number>();
     for (const aboveIn of rows.slice(0, h)) {
       if (new Set(aboveIn.filter((c) => c.trim())).size < 2) continue; // a title row across the table
-      const above = [...aboveIn];
+      // (a row shorter than the columns has nothing over the last ones)
+      const above = [...aboveIn, ...header.slice(aboveIn.length).map(() => '')];
       for (let k = 1; k < above.length; k++) {
         const own = header[k]?.trim();
         if (above[k].trim() || !own || !above[k - 1].trim() || RESULTS.includes(P.headerField(above[k - 1])) || header.filter((t) => t.trim() === own).length < 2) continue;
@@ -521,10 +522,16 @@ export function wordTable(rows: string[][]): P.Table | null {
         if (new Set(own.map((k) => row[k].trim())).size < 2) continue;
         // ("Crude" beside "Isolated", "Before" beside "After" recrystallization: the product's own is the other one)
         if (last.length && last.length < own.length) own = last;
-        if (new Set(own.map((k) => row[k].trim())).size > 1) { delete fields[f]; if (f === 'er') delete fields.ee_from_er; continue; }
+        if (new Set(own.map((k) => row[k].trim())).size > 1) {
+          // ("ee / er" over an er: the er is as unknown)
+          if (f === 'er' || (f === 'ee' && own.some((k) => { const er = P.rowFields({ [titles[k]]: row[k] }).er; return er !== undefined && er === fields.er; }))) { delete fields.er; delete fields.ee_from_er; }
+          delete fields[f];
+          continue;
+        }
         const one = P.rowFields({ [titles[own[0]]]: row[own[0]] });
         if (one[f] !== undefined) fields[f] = one[f];
-        if (f === 'er' && one.ee_from_er !== undefined) fields.ee_from_er = one.ee_from_er;
+        if (f === 'ee' && one.er !== undefined) { fields.er = one.er; if (one.ee === undefined) delete fields.ee; }
+        if ((f === 'er' || (f === 'ee' && one.er !== undefined)) && one.ee_from_er !== undefined) fields.ee_from_er = one.ee_from_er;
       }
       outRows.push({ cells, fields, bbox: [] as unknown as P.TableRow['bbox'] });
     }
