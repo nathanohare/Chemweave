@@ -357,9 +357,24 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
   return { metal: end[1], ligands, signs: end[4] ?? end[3].repeat(Number(end[2])) };
 }
 
+/**
+ * A phosphine written with no brackets between its metal and a halide or another group, ClPdPPh3Cl or PdPPh3(OAc)2, in brackets of
+ * its own, ClPd(PPh3)Cl: the halide is the metal's, not the phosphorus's. Any other label as it is.
+ */
+function phosphineBracketed(label: string): string {
+  for (const m of label.matchAll(/[A-Z][a-z]?(?![a-z])/g)) {
+    if (GROUP_LIKE.has(m[0]) || !isMetal(elementNumber(m[0]) ?? 0)) continue;
+    const from = m.index + m[0].length, name = /^P(?:(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu)|Pr|Bu)[23]?){1,3}(?=(?:Cl|Br|I|F|Me)\d?(?:$|[A-Z(])|\((?!P))/.exec(label.slice(from, from + 24))?.[0];
+    if (!name) continue;
+    // (the longest that is a whole phosphine: the Me of PdPPh3Me is the metal's, that of PdPPh2MeCl2 the phosphine's)
+    for (let end = name.length; end > 3; end--) if (isPhosphine(name.slice(0, end))) return `${label.slice(0, from)}(${name.slice(0, end)})${label.slice(from + end)}`;
+  }
+  return label;
+}
+
 /** Equivalent spellings of coordination formulas for the chemistry reader. Keep the drawn text. */
 export function metalFormula(label: string): string {
-  const t = label.replace(/^RHCL(?=\(COD\))/, 'RhCl');
+  const t = phosphineBracketed(label.replace(/^RHCL(?=\(COD\))/, 'RhCl'));
   if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);

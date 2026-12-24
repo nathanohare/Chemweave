@@ -14,6 +14,7 @@ import { bondEndHalf, doubleBondGap } from '../style';
 import { BRACKETED_GROUP, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, valenceOfBonds } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalOxide } from './metal-oxides';
+import { isOniumSalt, leadingOnium } from './onium';
 import { labelMarksGoTo } from './label-own-marks';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
@@ -4347,6 +4348,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
   }
   let items: Item[] | null = null;
   let nick: string | null = NICKNAMES[label] ? label : null;
+  // (a salt of an ammonium or phosphonium has no atom for a bond: not a chain through its halide, HPCy3Cl as Cl–P)
+  if (ext > 0 && !nick && !mass && isOniumSalt(label)) return r;
   let ion: MiniGraph | undefined, acid: Part | null = null;
   // (a metal's oxide alone, Mn2O7 or Fe3O4: its atoms as they are, with no hydrogens; one not read is left so)
   const oxide = ext === 0 && !charge && !mass && !nick ? metalOxide(label) : undefined;
@@ -4433,6 +4436,12 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     if (r.g && s && ext >= 2 && !charge && !s.charge && !s.dummy && [16, 34, 52].includes(s.z) && !s.hCount && !r.over.some((o) => o.atom === 0)) {
       const used = ext + kekulize(r.g).reduce((t, x) => t + (x.a === 0 || x.b === 0 ? x.order : 0), 0);
       if (used > ext && (used === 3 || used === 5)) r.over = [...r.over, { atom: 0, z: s.z, used, max: used - 1, h: 0 }];
+    }
+    // (a phosphonium typed without its +, HPCy3 or MePPh3, has four bonds; with H on a carbon it has five, which no one draws)
+    const onium = r.g && !charge && !nick && ext < 2 ? leadingOnium(label) : null;
+    if (r.g && onium && !onium.rest && onium.element !== 'N' && !r.over.length && (onium.hydrogens === 1 || (!ext && !onium.hydrogens))) {
+      const p = r.g.atoms.findIndex((a) => a.z === (onium.element === 'P' ? 15 : 33));
+      r.over = [{ atom: p, z: r.g.atoms[p].z, used: 4 + ext, max: 3, h: onium.hydrogens }];
     }
     const anion = r.g && phosphateDianion(r.g, ext, charge);
     if (anion) { r.dianion = true; r.g = anion.g; r.over = b.overValent().filter((o) => o.atom !== anion.at); }
