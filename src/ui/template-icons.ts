@@ -10,7 +10,7 @@ import { elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium
 import { arialWidth } from '../text-metrics';
 import { inkCut, ownInk, placeInk, type Ink } from '../chem/label-ink';
 import { ACS_1996 } from '../style';
-import { passParam } from '../geom';
+import { keepSome, passParam } from '../geom';
 import { circleIn, ellipseAxes } from '../chem/aromatic';
 import { chainArc, chainOrder } from '../chem/hapto';
 import { carbonCharge } from '../render/renderer';
@@ -215,8 +215,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   };
   const ends = (a: number, b: number) => {
     const p = P(a), q = P(b);
-    let t1 = cutOf(a, p, q), t2 = cutOf(b, q, p);
-    if (t1 + t2 >= 0.95) { t1 = Math.min(t1, 0.45); t2 = Math.min(t2, 0.45); }
+    const [t1, t2] = keepSome(cutOf(a, p, q), cutOf(b, q, p));
     return [{ x: p.x + (q.x - p.x) * t1, y: p.y + (q.y - p.y) * t1 }, { x: q.x + (p.x - q.x) * t2, y: q.y + (p.y - q.y) * t2 }];
   };
 

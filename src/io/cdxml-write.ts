@@ -10,7 +10,7 @@ import { ruleHydrogens } from '../chem/hydrogen-count';
 import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart, type HighlightStyle, type MorphStep } from '../model';
+import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart, type HighlightStyle, type MorphStep, type TableData } from '../model';
 import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, itemsFor, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBridge } from '../chem/diatomic-bridge';
@@ -41,7 +41,7 @@ import { crystalItems } from '../design/xray';
 import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG, KEKULE_TAG, HYBRID_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, MAX_STEP_ARROWS, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, DASH_TAG, TURN_TAG, FROM_P_TAG, OLD_ARROW_SIZES, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, isOwnFile, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, chargelessSpan, POSITION_ATTRS } from './cdxml';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { atomDrawn, frameTag } from '../editor/frames';
-import { tableContents } from '../editor/table-figs';
+import { structuresOver, tableContents } from '../editor/table-figs';
 import { macPrintInfo, paperOf, SHEETS } from './cdxml-print';
 import { pageExtent, pageCount, pageTag } from '../page-grid';
 import { isInk } from '../design/ink';
@@ -1581,7 +1581,7 @@ class CdxmlWriter {
     // later atom full with the label's own bonds, the N of CH2CH2NH2 or the Cl of CH2Cl on Pt, is
     // that atom's lone pair, a dative bond (labelJoinAt), which takes none of the label's valence;
     // coordinators #1346)
-    const joins = new Map<number, { k: number; dative: boolean }>();
+    const joins = new Map<number, { k: number; dative: boolean }>(), ends = a.group ? new Map<number, { k: number; gives: boolean }>() : metalEnds(this.doc, a.id);
     if (!a.group) {
       const own = (this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
       const all = valenceOfBonds(own.map((b) => b.order));
@@ -1593,7 +1593,7 @@ class CdxmlWriter {
       }
       // (a line whose atom one line at a time can't tell, the O of PhCH2OH or acetone or the S of PhCH2SMe
       // on Pt: a dative bond from that atom, as the molfile writer has it, not from the label's first)
-      for (const [bid, { k, gives }] of metalEnds(this.doc, a.id)) {
+      for (const [bid, { k, gives }] of ends) {
         donations.delete(bid);
         if (k || gives) joins.set(bid, { k, dative: gives }); else joins.delete(bid);
       }
@@ -1609,7 +1609,8 @@ class CdxmlWriter {
         // (an oxide's arrow attached to no letter, from the N of Me2NCH2: oxideStart)
         const start = !at && b.a1 === a.id && isOxideBond(this.doc, b) ? oxideStart(this.doc, b) : 0;
         if (start) joins.set(b.id, { k: start, dative: false });
-        if (!at || !outsideValence(b) || donations.has(b.id)) continue;
+        // (nor one whose donor was found above, the O of PhCH2OH for an arrow at its first character)
+        if (!at || !outsideValence(b) || donations.has(b.id) || ends.has(b.id)) continue;
         const metal = otherIsMetal(this.doc, b, a.id);
         const { k } = labelJoinAt(label, ext, at, 0, metal);
         // (a dative one to a metal is that atom's lone pair, as one at the label's first atom is, headDonations)
@@ -2176,18 +2177,27 @@ class CdxmlWriter {
     // (the ids in the file, found once when a structure first needs its old id back, and kept up to date; and the ids given back, whose references are changed once at the end)
     let taken: Set<string> | null = null;
     const renamed = new Map<string, string>();
-    for (const s of this.doc.shapes.values()) {
-      if (s.kind !== 'table' || !s.table) continue;
-      const t = s.table;
+    // (where tables lie over each other a structure goes in one of them, once: the one that holds it, or else the front one)
+    const tables = [...this.doc.shapes.values()].filter((s) => s.kind === 'table' && s.table && this.tableEls.has(s.id));
+    const home = new Map<Element, number>();
+    if (tables.length > 1) {
+      const lays = new Map(tables.map((s) => [s.table!, layoutTable(s.table!, this.doc.style.captionSize, measure)]));
+      const layoutOf = (t: TableData) => lays.get(t)!;
+      const settle = (s: Shape, ids: number[]) => { for (const id of ids) { const f = this.fragOfAtom.get(id); if (f) home.set(f, s.id); } };
+      for (const s of [...tables].sort((a, b) => (a.z ?? 0) - (b.z ?? 0))) settle(s, structuresOver(this.doc, s, layoutOf));
+      for (const s of tables) settle(s, tableContents(this.doc, s, layoutOf));
+    }
+    for (const s of tables) {
+      const t = s.table!;
       const el = this.tableEls.get(s.id);
       const table = el?.nodeName === 'table' ? el : el ? descendants(el).find((e) => e.nodeName === 'table') : undefined;
       if (!table) continue;
       const lay = layoutTable(t, this.doc.style.captionSize, measure);
       const cells = kids(table).filter((k) => k.nodeName === 'page');
       const byFrag = new Map<Element, number[]>();
-      for (const id of tableContents(this.doc, s, () => lay)) {
+      for (const id of structuresOver(this.doc, s, () => lay)) {
         const f = this.fragOfAtom.get(id);
-        if (f) byFrag.set(f, [...(byFrag.get(f) ?? []), id]);
+        if (f && (home.get(f) ?? s.id) === s.id) byFrag.set(f, [...(byFrag.get(f) ?? []), id]);
       }
       for (const [f, ids] of byFrag) {
         const xs = ids.map((id) => this.doc.atoms.get(id)!.x), ys = ids.map((id) => this.doc.atoms.get(id)!.y);
@@ -3085,7 +3095,7 @@ class CdxmlWriter {
     const measure = this.opts.textMeasure ?? ((text: string, size: number, _f: string, style: string) => arialWidth(text, size, /bold/.test(style)));
     // (a table holding structures is written again, so its cells hold them as they are now)
     // (and one whose cells held structures, now deleted, so they don't come back from the file)
-    if (e && o && sameExcept(s, o, []) && !tableContents(this.doc, s, (x) => layoutTable(x, this.doc.style.captionSize, measure)).length && !cellStructures(e)) return;
+    if (e && o && sameExcept(s, o, []) && !structuresOver(this.doc, s, (x) => layoutTable(x, this.doc.style.captionSize, measure)).length && !cellStructures(e)) return;
     const el = this.tableElement(s, t, e?.getAttribute('id') ?? String(s.id));
     if (e) this.keepTableParts(e, el, !!o && sameExcept(s, o, []), !!o && s.color !== o.color);
     // (a table the file gave its own place in the drawing order keeps it, whether it was a table or a group of table and title, and is now the same or the other)

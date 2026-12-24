@@ -7386,6 +7386,9 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 .diagram-studio .dg-icon-chip,
 .diagram-studio .dg-flow-chip { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; color: var(--accent); font-weight: 600; }
 .diagram-studio .dg-icon-chip svg { width: 13px; height: 13px; flex: none; }
+/* (one width whatever the icon's name, so every card of the list wraps alike; its tooltip has the whole name) */
+.diagram-studio .dg-icon-chip { width: 84px; }
+.diagram-studio .dg-icon-chip .dg-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .diagram-studio .dg-lane-chip { width: 68px; }
 .diagram-studio .dg-date-chip { width: 78px; }
 .diagram-studio .dg-card .dg-row { flex: 1; min-width: 60px; margin: 0 !important; border: 0; background: transparent; padding: 1px 3px; min-height: 20px; }

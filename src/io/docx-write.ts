@@ -39,7 +39,7 @@ import { themeXml } from './xlsx-view';
 import { withoutDoctype } from './xml';
 import { facesToEmbed, newGuid, obfuscate, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
-import { picturePart, sniffPicture } from './picture-parts';
+import { asPictureFile, picturePart, sniffPicture } from './picture-parts';
 import { uprightPicture } from '../render/upright';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, OLE_REL, OLE_TYPE, WrittenObjects } from './ole-object';
@@ -1345,7 +1345,8 @@ class DocxWriter {
     // the paragraph's bookmarks (Insert > Document > Bookmark), round the whole paragraph
     // (not one a legacy form field in it writes round itself, under the same name, as Word has it: that
     // bookmark comes back on the paragraph when the file is read, and is written once, round the field)
-    const formMarks = new Set(runs.flatMap((r) => { const o = r.obj !== undefined ? this.t.objects[r.obj] : undefined; return o?.kind === 'form' ? [formName(o).toLowerCase()] : []; }).filter((n) => n && !this.formNames.has(n)));
+    // (one in a text box or a table in the paragraph too)
+    const formMarks = ps.marks?.length ? this.formsIn(objectsInText(runs)) : new Set<string>();
     // (Word takes names that differ only in capitals as one: the first is written)
     const marks = (ps.marks ?? []).filter((name) => { const key = name.toLowerCase(), fresh = !formMarks.has(key); formMarks.add(key); return fresh; }).map((name) => ({ name, id: this.bookmarkId++ }));
     for (const m of marks) out.push(`<w:bookmarkStart w:id="${m.id}" w:name="${xml(this.wordMark(m.name))}"/>`);
@@ -2260,6 +2261,7 @@ class DocxWriter {
   private async wordPicture(p: { mime: string; bytes: Uint8Array; ext?: string }): Promise<{ place: PicturePlace | null; bytes: Uint8Array }> {
     // (a type that is given but is no picture's: left out, whatever its bytes start as)
     if (!p.ext && p.mime && !/^(?:image\/|application\/octet-stream$)/i.test(p.mime)) return { place: null, bytes: p.bytes };
+    p = { ...p, bytes: asPictureFile(p.mime, p.bytes) };
     const place = picturePart(p.mime, p.ext, p.bytes);
     if (!place || place.type === 'application/octet-stream' || (!place.byDefault && !p.ext && !sniffPicture(p.bytes))) return { place: null, bytes: p.bytes };
     if (!AS_PNG.has(place.type)) {
@@ -2508,22 +2510,24 @@ class DocxWriter {
   }
 
   /** A table's paragraph's bookmarks (moved onto it as the file was read), written just before the table so links to them still find it; also a note's paragraph's. */
+  /** The names (lower case) of the form fields not written yet among these objects and in them: each is a bookmark of its own there. */
+  private formsIn(ids: number[]): Set<string> {
+    const forms = new Set<string>(), walked = new Set<number>(), todo = [...ids];
+    for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
+      if (walked.has(id)) continue;
+      walked.add(id);
+      const o = this.t.objects[id];
+      if (o?.kind === 'form') { const n = formName(o).toLowerCase(); if (n && !this.formNames.has(n)) forms.add(n); }
+      // (not those of a note, which is written without them)
+      else if (o?.kind !== 'note') for (const inner of innerObjects(o)) todo.push(inner);
+    }
+    return forms;
+  }
+
   private tableMarkXml(ps: ParaStyle | undefined, table?: TableData): string {
     let out = '';
-    // (not a name a legacy form field in its cells writes round itself, as for a paragraph's own; and each name once)
-    const forms = new Set<string>();
-    if (table && ps?.marks?.length) {
-      // (those in a table inside a cell too)
-      const todo = table.rows.flatMap((row) => row.flatMap((cell) => objectsInText(cell.runs)));
-      const walked = new Set<number>();
-      for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
-        if (walked.has(id)) continue;
-        walked.add(id);
-        const o = this.t.objects[id];
-        if (o?.kind === 'form') { const n = formName(o); if (n && !this.formNames.has(n.toLowerCase())) forms.add(n.toLowerCase()); }
-        else for (const inner of innerObjects(o)) todo.push(inner);
-      }
-    }
+    // (not a name a legacy form field in its cells writes round itself, as for a paragraph's own, those in a table inside a cell too; and each name once)
+    const forms = table && ps?.marks?.length ? this.formsIn(table.rows.flatMap((row) => row.flatMap((cell) => objectsInText(cell.runs)))) : new Set<string>();
     const seen = new Set<string>();
     for (const name of ps?.marks ?? []) {
       // (Word takes names that differ only in capitals as one)
@@ -2989,8 +2993,6 @@ class DocxWriter {
     // the file's styles that aren't styles here (a journal template's unused ones, character and
     // table styles nothing uses), as Word had them, unless one with the same id is written above
     const written = new Set([...out.join('').matchAll(/<w:style\b[^>]*?\bw:type="([^"]+)"[^>]*?\bw:styleId="([^"]+)"/g)].map((m) => `${m[1]}:${unxml(m[2])}`));
-    const paraIds = new Set([...written].filter((k) => k.startsWith('paragraph:')).map((k) => k.slice(10)));
-    for (const k of t.kept?.styles ?? []) if (k.type === 'paragraph' && !written.has(`paragraph:${k.id}`)) paraIds.add(k.id);
     // (a style id is one style's whatever its kind: Word reads a second style with the id of another as damage)
     const writtenIds = new Set([...written].map((k) => k.slice(k.indexOf(':') + 1)));
     // (a file's default table and character styles, which Word in other languages gives ids of its own, are not kept: the default ones written above
@@ -3003,12 +3005,24 @@ class DocxWriter {
       return true;
     });
     const known = new Set([...written, ...keep.map((k) => `${k.type}:${k.id}`)]);
+    // (styles based on each other in a ring: the one that closes it is based on none)
+    const baseOf = new Map(keep.map((k) => [`${k.type}:${k.id}`, `${k.type}:${unxml(/<w:basedOn\b[^>]*?\bw:val="([^"]*)"/.exec(k.xml)?.[1] ?? '')}`])), closes = new Set<string>(), done = new Set<string>();
+    for (const from of baseOf.keys()) {
+      const way = new Set<string>();
+      let at: string | undefined = from, last = from;
+      while (at !== undefined && baseOf.has(at) && !done.has(at) && !way.has(at)) { way.add(at); last = at; at = baseOf.get(at); } // bounded: each style once
+      if (at !== undefined && way.has(at)) closes.add(last);
+      for (const w of way) done.add(w);
+    }
+    const kindOf: Record<string, string> = { character: 'paragraph', paragraph: 'character' };
     for (const k of keep) {
-      const lk = k.type === 'character' ? /<w:link w:val="([^"]*)"\/>/.exec(k.xml) : null;
-      let x = lk && !paraIds.has(unxml(lk[1])) ? { ...k, xml: k.xml.replace(lk[0], '') } : k;
-      const on = Object.hasOwn(DEFAULTS, k.type) ? /<w:basedOn w:val="([^"]*)"\/>/.exec(x.xml) : null;
-      if (on && !known.has(`${k.type}:${unxml(on[1])}`)) x = { ...x, xml: x.xml.replace(on[0], `<w:basedOn w:val="${DEFAULTS[k.type]}"/>`) };
-      out.push(keptStyleXml(x, this.keptNumIds));
+      // (the styles it names that are not in the file: based on the default one of its kind or on none, no link, no next)
+      const x = k.xml.replace(/<w:(basedOn|next|link)\b[^>]*?\bw:val="([^"]*)"[^>]*\/>/g, (m, what: string, to: string) => {
+        const id = unxml(to), kind = what === 'basedOn' ? k.type : what === 'next' ? 'paragraph' : kindOf[k.type];
+        if (known.has(`${kind}:${id}`) && !(what === 'basedOn' && closes.has(`${k.type}:${k.id}`))) return m;
+        return what === 'basedOn' && Object.hasOwn(DEFAULTS, k.type) ? `<w:basedOn w:val="${DEFAULTS[k.type]}"/>` : '';
+      });
+      out.push(keptStyleXml({ xml: x }, this.keptNumIds));
     }
     out.push('</w:styles>');
     return out.join('');

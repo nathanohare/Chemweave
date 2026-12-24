@@ -4,7 +4,7 @@
 // shows (the mass and volume of 0.5 mmol, say).
 
 import { oneSpace } from '../text/space-runs';
-import { SAME_IN_BRACKETS, SLASH_REMARK, anotherSubstance, changeAt, closedCup, densityText, gasAlone, gasInUnit, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, plainDegrees, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, type Change } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, STARTS_VALUE, WITH_DENIED, deniedAt, anotherSubstance, changeAt, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, plainDegrees, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, gasAlone, gasInUnit, type Change } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -218,17 +218,20 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
   let other: { c: number; how: Change } | null = null;
   for (const raw of texts) {
     const t = joinedMinus(plainDegrees(withLeadingZero(oneSpace(raw))));
-    let last = 0;
+    let last = 0, denied = false;
     for (const [k, m] of temperatures(t).entries()) {
       const end = m.index + m[0].length, at = end - m[0].length + m[0].indexOf(m[1]);
       // (its clause so far, back to the last temperature: never more than 200 characters)
       const since = t.slice(Math.max(last, at - 200), at), cut = Math.max(since.lastIndexOf(';'), since.search(/\.\s(?=[A-Z][^.]*$)/)), before = since.slice(cut + 1);
+      // (nor one it is said not to decompose at, "no decomposition below 150 °C")
+      denied = deniedAt(before) || (denied && WITH_DENIED.test(since));
       last = end;
+      if (denied) continue;
       // (after the first one, a temperature is a melting point only where the text says so or a clause starts with it,
       // so that the 20 °C of "Decomposes at 200 °C; density 1.2 at 20 °C" is none)
       // (nor the melting point of what it turns into, "to the oxide, which melts at 2000 °C")
       if (k && /\bwhich melts/i.test(before)) continue;
-      if (k && !/melt|\bm\.? ?p\b|fusion/i.test(before) && !(cut >= 0 && !before.trim())) continue;
+      if (k && !/melt|\bm\.? ?p\b|fusion/i.test(before) && !(cut >= 0 && STARTS_VALUE.test(before))) continue;
       const change = changeAt(before, t.slice(end, end + 80)), c = celsiusOf(m);
       // (nor is "100 °C (sublimes)" taken before one another source gives)
       if (!change?.only && change?.how !== 'sublimes') return change ? { c, how: change.how } : { c };

@@ -10,6 +10,7 @@ import { ACS_1996, bondWidths, clampSchemeDistance, DocStyle, keepAnswers, scale
 import { cleanTiedLook, restyleTied } from './editor/tied-look';
 import { labelSpec } from './chem/labels';
 import { joinedByBrackets, repeatBracketsOf } from './chem/move-structure';
+import { bracketedCopy, refitBrackets, repeatReadings } from './chem/bracket-refit';
 import { ARROW_SIDES, arrowTexts, textFont, textSize, type ArrowSide } from './chem/arrow-text';
 import { isStepArrow, itemFinder, plainMeasure, schemeItems } from './chem/reaction';
 import { ringShadowSize } from './render/fills';
@@ -165,7 +166,7 @@ export function cleanStyle(raw: unknown): DocStyle | null {
   if (typeof r.arrowTextFont === 'string' && r.arrowTextFont.trim()) out.arrowTextFont = r.arrowTextFont.trim();
   if (typeof r.resultsTextSize === 'number' && Number.isFinite(r.resultsTextSize) && r.resultsTextSize > 0) out.resultsTextSize = r.resultsTextSize;
   if (typeof r.resultsTextFont === 'string' && r.resultsTextFont.trim()) out.resultsTextFont = r.resultsTextFont.trim();
-  for (const k of ARROW_SIZES) { const v = r[k]; if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = Math.min(30, Math.max(STYLE_ARROW_LIMITS[k][0], v)); }
+  for (const k of ARROW_SIZES) { const v = r[k]; if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = withinRange(STYLE_ARROW_LIMITS[k], v); }
   const scheme = cleanScheme(r.scheme);
   if (scheme) out.scheme = scheme;
   const idLook = cleanTiedLook(r.idLook), tiedLook = cleanTiedLook(r.tiedLook);
@@ -284,17 +285,19 @@ function arrowSides(doc: Doc, next: DocStyle): Map<number, ArrowSide> {
 /** Change `doc` to style `next` (`own`: your own saved styles, which it may have been in). Call inside an edit; one undo takes it all back. */
 export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: readonly DocStyle[] = []): void {
   const old = doc.style;
+  let refit = () => {};
   if (how === 'restyle') {
     // (found before anything moves)
     const sides = arrowSides(doc, next);
     // (each structure's repeat brackets are resized with it, so they go on enclosing the same atoms)
-    const bracketsOf = repeatBracketsOf(doc);
+    const bracketsOf = repeatBracketsOf(doc), readings = repeatReadings(doc), held: Doc[] = [];
     // (structures in one pair, a salt's two ions, are resized as one)
     const frags = doc.fragments(), to = joinedByBrackets(doc, frags);
     to.forEach((k, i) => { if (k !== i) for (const id of frags[i]) frags[k].add(id); });
     for (const frag of frags.filter((_, i) => to[i] === i)) {
       const ids = [...frag];
-      const brackets = bracketsOf(frag);
+      const brackets = bracketsOf(frag), copy = brackets.length ? bracketedCopy(doc, frag) : null;
+      if (copy) held.push(copy);
       const lengths: number[] = [];
       for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!;
@@ -333,6 +336,8 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
         if (Object.keys(own).length) doc.updateBond(bid, own);
       }
     }
+    // (resized with their structure, brackets can come to reach round an atom of one beside it)
+    refit = () => refitBrackets(doc, held, readings);
     // ID labels and linked text that still look as the old style made them take the new look
     const restyled = restyleTied(doc, old, next);
     // caption text written in the old style's font and size takes the new one
@@ -395,6 +400,8 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
   }
   // the drawing's map-number look is its own, not part of a drawing style
   doc.setStyle({ ...keepAnswers(next, old), mapLook: old.mapLook, mapBox: old.mapBox });
+  // (by the new style's bond length)
+  refit();
 }
 
 /** Change a stored drawing (a document's figure, a slide) to a new style, as `applyStyle` does. */

@@ -70,7 +70,7 @@ import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { scriptText, spectrumRuns } from '../si/format';
 import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
-import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
+import { ChangedOutsideError, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
 import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
@@ -78,7 +78,7 @@ import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderT
 import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
-import { KEEP_TAGS, SiRichBox, selectionHasTag, typeInto, type FigureCopy } from './si-rich';
+import { KEEP_TAGS, SiRichBox, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
@@ -95,7 +95,7 @@ import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
 import { cloneJson } from '../si/pyjson';
 import { authorShown, blankRef, cleanRef, fetchDoi, groupName, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
-import { newTable, tableFileName } from '../si/tables';
+import { newTable } from '../si/tables';
 import { NO_TEXT_IN_DRAWING, nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
@@ -113,7 +113,7 @@ import { openTrash } from './si-trash';
 import { compoundsUnder } from '../si/trash';
 import { saveSnapshot } from '../si/snapshot';
 import { journalOf, type UndoStep } from '../si/journal';
-import { lookupName, PUBCHEM_PAGE } from '../si/pubchem-name';
+import { lookupName, PUBCHEM_PAGE, withoutRacemicCenters } from '../si/pubchem-name';
 import { PASTE_TYPE_LABELS, guessPastedType, hasFluorine, keptLine, pastedStem } from '../si/spectrum-paste';
 import { FIXED_COLUMNS, sectionPath, availableColumns, buildRows, chosenColumns, columnWidths, fieldLabel, filterOf, hiddenFixed, isCompact, isSplit, movedColumns, projectScope, sectionScope, setView, statusColors, storeStatusColors, summarize, summaryText, type DashboardFacts, type FixedColumn, type Row, type Scope } from '../si/dashboard';
 import { dashboardGrid, pinDashHeads, projectSummaryCard, sectionDashboard, statusColorsBody, type GridOptions } from './si-dashboard';
@@ -869,6 +869,9 @@ const ATT_SHORT: Record<string, string> = { title: 'Header', struct_caption: 'Ca
 
 /** The extensions a pasted picture, or the original kept beside it, can have. */
 const PASTED_EXTS = ['svg', 'png', 'jpg', 'jpeg', 'emf', 'cdxml', 'pdf'];
+
+/** Whether a section keeps a figure's entry. */
+const hasFigure = (x: SiSection, id: string): boolean => !!x.data.figures && typeof x.data.figures === 'object' && !Array.isArray(x.data.figures) && Object.hasOwn(x.data.figures, id);
 
 /** The files offered by Insert ▸ HRMS Report (any file can still be dragged in). */
 const REPORT_EXTS = ['pdf', 'csv', 'tsv', 'txt', 'tab', 'asc', 'xy', 'dat', 'prn', 'xlsx', 'mzml', 'mzxml', 'mzdata', 'xml', 'mgf', 'jdx', 'dx', 'jcamp', 'jcm', 'cdf', 'nc', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'gif', 'svg'];
@@ -3103,6 +3106,7 @@ export class SiMode {
     const wasKey = was instanceof HTMLElement && this.page.contains(was) && /^(INPUT|SELECT|TEXTAREA)$/.test(was.tagName) ? [...focusKeys(this.page)].find(([, e]) => e === was)?.[0] ?? '' : '';
     const wasText = was instanceof HTMLInputElement || was instanceof HTMLTextAreaElement ? { value: was.value, from: was.selectionStart, to: was.selectionEnd } : null;
     this.page.replaceChildren(out);
+    for (const x of out.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) this.drawnAs.set(x, x.value);
     if (wasKey && key0 === JSON.stringify(this.pick)) {
       const back = focusKeys(this.page).get(wasKey);
       if (back && !(back as HTMLInputElement).disabled) {
@@ -3112,7 +3116,9 @@ export class SiMode {
             // (characters typed before the page was drawn again are not lost)
             // (not in the box whose save just failed, with the text that failed: it shows what is saved, rather than saving the same text again and again)
             const failedHere = this.redrawFailed?.input === was && this.redrawFailed.value === wasText?.value;
-            if (wasText && back.value !== wasText.value && !failedHere) { back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }
+            // (nor in one only clicked in: it shows what is saved now, which another program or person may have changed)
+            const isTyped = !!was && this.drawnAs.get(was) !== wasText?.value;
+            if (wasText && isTyped && back.value !== wasText.value && !failedHere) { back.value = wasText.value; back.dispatchEvent(new Event('input', { bubbles: true })); }
             // (the caret where it was in the same text, else at its end)
             const at = wasText && wasText.value === back.value && wasText.from !== null && wasText.to !== null ? [wasText.from, wasText.to] : [back.value.length, back.value.length];
             back.setSelectionRange(at[0], at[1]);
@@ -3162,6 +3168,7 @@ export class SiMode {
         if (this.project === p) this.renderTree();
       },
       redraw: () => { this.shownKey = ''; this.refresh(); },
+      whose: (e, box) => this.whoseBox(p, e, box),
     });
     this.front = front;
     out.append(front.el);
@@ -3394,7 +3401,7 @@ export class SiMode {
       })());
       top.append(name, title, up, down, rm);
       const textLab = el('div', 'si-gp-label', 'Procedure');
-      const textBox = new SiRichBox('', { label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.act(() => p.writeGpText(id, v), false, undefined, () => textBox) }, true, 'The procedure as it prints under its heading: To a solution of {starting material} in…');
+      const textBox = new SiRichBox('', { label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m), changed: (v, knew) => void this.act(() => p.writeGpText(id, v, knew), false, undefined, () => textBox) }, true, 'The procedure as it prints under its heading: To a solution of {starting material} in…');
       this.boxes.push(textBox);
       textBox.el.dataset.src = gpSrc(s.id, id);
       // (text that couldn't be read stays locked: typing into the empty box would save over the file)
@@ -3487,12 +3494,12 @@ export class SiMode {
         objectTitle: (kind: 'figure' | 'table', id: string) => placeholderText(kind, captionPlain(caps.get(key(kind, id)) ?? '', this.label), this.kindLabels.get(labelKey(kind, id)) ?? this.kindAutoLabels.get(labelKey(kind, id)) ?? (kind === 'figure' ? 'Figure' : 'Table')),
         refused: (m: string) => this.host.flash(m),
         // (an older project's captions moved to their figures and tables first, in the same step of Undo)
-        changed: (v) => {
+        changed: (v, knew) => {
           // (the order taken as shown only once it is saved: a save that failed redraws on the next)
           const now = order(v);
-          void this.act(async () => { await p.liftSectionCaptions(s, old.inline); await p.writeSectionText(s, v); shownOrder = now; }, now !== shownOrder, undefined, () => box);
+          void this.act(async () => { await p.liftSectionCaptions(s, old.inline); await p.writeSectionText(s, v, knew); shownOrder = now; }, now !== shownOrder, undefined, () => box);
         },
-        pasteObject: (e, place) => void this.pasteFigure(s, e, place, old.inline),
+        pasteObject: (e, place) => void this.pasteFigure(s, e, place, old.inline, box),
         holdsObject: (e) => this.host.pasteHoldsDrawing?.(e) === true,
         figureFrom: (id, mark) => {
           const from = this.figureSection(s, id);
@@ -3500,7 +3507,7 @@ export class SiMode {
           return from === s ? 'here' : 'other';
         },
         figureMark: (id) => { const from = this.figureSection(s, id); return from ? this.figureMark(from, id) : ''; },
-        pasteFigures: (v, copies) => this.pasteCopies(s, v, copies, old.inline, () => box),
+        pasteFigures: (v, copies, knew) => this.pasteCopies(s, v, copies, old.inline, () => box, knew),
         copyRich: (x, h) => void this.host.copyRich(x, h),
         objectMenu: (at, kind, id, nth, copy) => {
           const name = kind === 'figure' ? 'Figure' : 'Table';
@@ -3583,6 +3590,7 @@ export class SiMode {
       section: s,
       cellsBeside: (t) => this.tables.reduce((n, e) => n + (e === t ? 0 : e.size), 0),
       flash: (m) => this.host.flash(m),
+      whose: (e, box) => this.whoseBox(p, e, box),
       label: this.label,
       mentionable: this.mentionable,
       pickFiles: (l, x) => this.host.pickFiles(l, x),
@@ -3656,11 +3664,11 @@ export class SiMode {
    * Ctrl+V of a drawing or picture in a Custom section's text: a new figure (as Insert ▸ Paste
    * Picture makes) on the caret's line, or after it.
    */
-  private async pasteFigure(s: SiSection, e: ClipboardEvent, place: (para: Paragraph) => string, keepInline: ReadonlySet<string>): Promise<void> {
+  private async pasteFigure(s: SiSection, e: ClipboardEvent, place: (para: Paragraph) => string, keepInline: ReadonlySet<string>, box: SiRichBox): Promise<void> {
     const p = this.project;
     if (!p) return;
     // (read while the paste event lasts: its clipboard data is gone after it)
-    const reading = this.clipboard(e);
+    const chosen = selectionIn(box.el), reading = this.clipboard(e);
     // (the picture is written with the figure, in one step of Undo)
     const pics = new SiPictures(this.tableHost(s), true);
     let rel: string | null = null;
@@ -3668,28 +3676,39 @@ export class SiMode {
       const got = await reading;
       if (!got) return;
       // (text after all, such as a SMILES with no drawing to be found: typed in as text, as a paste of text is)
-      if (got.kind === 'text') { const box = document.activeElement?.closest<HTMLElement>('.si-rich'); if (box) typeInto(box, got.text, (m) => this.host.flash(m)); return; }
+      if (got.kind === 'text') {
+        // (into the box it was given for, also when another has the keys by now)
+        if (!box.el.isConnected) { this.host.flash('The page was drawn again while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
+        if (!box.el.contains(document.activeElement)) { box.el.focus({ preventScroll: true }); if (chosen) selectIn(box.el, chosen); }
+        typeInto(box.el, got.text, (m) => this.host.flash(m));
+        return;
+      }
       rel = await pics.fromPasted(got);
       if (!rel && got.kind !== 'picture') this.host.flash('The clipboard has no picture or drawing. Copy a structure in ChemDraw or Chemweave, or a picture, first.');
     } catch (err) { this.host.flash(`The picture could not be added: ${err instanceof Error ? err.message : String(err)}`); return; }
     if (!rel || this.project !== p) return;
     const id = newId('f');
-    const text = place(parseMarkup(`!figure{${id}}`)[0]);
+    const knew = [...box.knew], text = place(parseMarkup(`!figure{${id}}`)[0]);
     // (the figure gets the focus when the page is drawn again with it)
     this.focusTable = labelKey('figure', id);
-    await this.act(async () => {
+    const save = (t: string, was: readonly string[]): Promise<void> => this.act(async () => {
       // (the box's text shows an older project's captions as moved: they are moved first)
       await p.liftSectionCaptions(s, keepInline);
-      const file = await pics.writePending(rel);
-      await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
-      await p.writeSectionText(s, text);
-    });
+      await p.checkSectionText(s, t, was);
+      if (parseMarkup(t).some((x) => x.figure === id) && !hasFigure(s, id)) {
+        const file = await pics.writePending(rel!);
+        await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
+      }
+      await p.writeSectionText(s, t);
+      if (box.withPasted === save) box.withPasted = null;
+    }, true, undefined, () => box);
+    box.withPasted = save;
+    await save(text, knew);
   }
 
   /** The section that keeps a figure of a text (this one first), if one of the project's still does. */
   private figureSection(s: SiSection, id: string): SiSection | null {
-    const has = (x: SiSection): boolean => !!x.data.figures && typeof x.data.figures === 'object' && !Array.isArray(x.data.figures) && Object.hasOwn(x.data.figures, id);
-    return [s, ...(this.project?.sections ?? [])].find(has) ?? null;
+    return [s, ...(this.project?.sections ?? [])].find((x) => hasFigure(x, id)) ?? null;
   }
 
   /**
@@ -3713,21 +3732,28 @@ export class SiMode {
   }
 
   /** Figures copied from a text and pasted in one: each a figure of its own, in one step of Undo with the text. */
-  private pasteCopies(s: SiSection, text: string, copies: FigureCopy[], keepInline: ReadonlySet<string>, box: () => SiRichBox): void {
+  private pasteCopies(s: SiSection, text: string, copies: FigureCopy[], keepInline: ReadonlySet<string>, box: () => SiRichBox, knew: readonly string[]): void {
     const p = this.project!;
     // (the copy gets the focus when the page is drawn again with it)
     const last = copies[copies.length - 1];
     if (last) this.focusTable = labelKey('figure', last.id);
-    void this.act(async () => {
+    const save = (t: string, was: readonly string[]): void => void this.act(async () => {
       // (the box's text shows an older project's captions as moved: they are moved first)
       await p.liftSectionCaptions(s, keepInline);
+      await p.checkSectionText(s, t, was);
+      const placed = new Set(parseMarkup(t).map((x) => x.figure));
       for (const c of copies) {
+        // (taken out of the text again before it was saved, or saved already)
+        if (!placed.has(c.id) || hasFigure(s, c.id)) continue;
         const from = this.figureSection(s, c.from);
         if (!from) throw new SiProjectError('The copied figure is no longer in the project.');
         await p.copyTextFigure(from, c.from, s, c.id, c.caption);
       }
-      await p.writeSectionText(s, text);
+      await p.writeSectionText(s, t);
+      if (box().withPasted === save) box().withPasted = null;
     }, true, undefined, box, 'Paste');
+    box().withPasted = save;
+    save(text, knew);
   }
 
   /**
@@ -3765,7 +3791,8 @@ export class SiMode {
     if (!facts.inchikey && !facts.info && facts.error) { this.host.flash(`${facts.error} It can’t be looked up in PubChem.`, 8000); return; }
     if (!(await SiMode.pubchemOk())) return;
     this.host.flash('Looking the structure up in PubChem…', 10000);
-    const got = await lookupName(facts.inchikey ?? '', facts.pieces.length || 1, undefined, /MDLV30\/STE(?:RAC|REL)\d/.test(mol!));
+    const flat = withoutRacemicCenters(mol!), flatKey = flat ? (await this.host.siFacts([flat]).catch(() => null))?.[0]?.inchikey ?? '' : '';
+    const got = await lookupName(facts.inchikey ?? '', facts.pieces.length || 1, undefined, /MDLV30\/STE(?:RAC|REL)\d/.test(mol!), flatKey);
     // (the lookup takes up to 10 s: the name is for the structure it was asked for, in this project)
     if (!this.sameStructure(p, c, mol!)) { this.host.flash('The structure changed (or another project is showing) while PubChem was asked, so its name was not used. Look it up again.', 8000); return; }
     if (got.status === 'error' || got.status === 'not_found') { await ask('Name from PubChem', [], { ok: 'Close', noCancel: true, note: got.message }); return; }
@@ -5222,10 +5249,7 @@ export class SiMode {
       }
     }
     await this.act(async () => {
-      const t = await p.readTable(s, ref.id);
-      if (!t) throw new SiProjectError(`The table’s file (${await tableFileName(p.folder, s.folder, ref.id)}) is missing or could not be read.`);
-      apply(t);
-      await p.writeTable(s, t);
+      await p.changeTable(s, ref.id, apply);
     }, true, undefined, undefined, 'widths' in change ? 'Column Width' : 'AutoFit Column');
   }
 
@@ -5244,14 +5268,14 @@ export class SiMode {
       goToSource: (src) => this.goToSource(src),
       labelOf: (src) => this.sourceLabel(src),
       read: async (src, owner) => sourceAccess(asProject(owner), src)?.read() ?? null,
-      write: async (src, text, owner) => {
+      write: async (src, text, owner, was) => {
         const p = asProject(owner);
         const a = sourceAccess(p, src);
         if (!a) throw new Error('The field is gone (deleted, or taken back by Undo).');
         // (one step of Undo; the SI page drawn again with the field's new value)
         const c = parseSrc(src)?.owner === 'c' ? p.compounds.find((x) => x.id === parseSrc(src)!.id) : undefined;
         let done = false;
-        const save = async (): Promise<void> => { await a.write(text); done = true; };
+        const save = async (): Promise<void> => { await a.write(text, was); done = true; };
         if (p !== this.project) await this.change(p, 'Edit in Live Preview', save);
         else await this.act(save, true, c);
         // (act says what went wrong and goes on: the preview must not take the text for saved)
@@ -5277,7 +5301,7 @@ export class SiMode {
             if (!a) throw new Error('The field is gone (deleted, or taken back by Undo).');
             if ((await a.read()) !== x.from) throw new Error(what === 'Replace' ? 'The text changed in the meantime. Run Find again and retry Replace.' : 'The text changed while it was being formatted. Select it and try again.');
           }
-          for (const { a, x } of access) await a!.write(x.text);
+          for (const { a, x } of access) await a!.write(x.text, x.from);
           if (items) await p.folder.writeText(PREVIEW_FORMAT_FILE, previewFormatsJson(items, file?.version));
           done = true;
         };
@@ -6319,7 +6343,7 @@ export class SiMode {
 
   private textBox(body: HTMLElement, c: SiCompound, key: string, placeholder = ''): void {
     const p = this.project!;
-    const box = new SiRichBox(p.compoundText(c, key), { label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m), changed: (t) => void this.act(() => p.writeCompoundText(c, key, t), false, c, () => box) }, true, placeholder);
+    const box = new SiRichBox(p.compoundText(c, key), { label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m), changed: (t, knew) => void this.act(() => p.writeCompoundText(c, key, t, knew), false, c, () => box) }, true, placeholder);
     this.boxes.push(box);
     body.append(box.el);
   }
@@ -6474,9 +6498,22 @@ export class SiMode {
         if (p.revision !== rev) throw new SiProjectError(READ_AGAIN);
         await (j ? (foldOnto ? j.foldStep(label, foldOnto, f) : j.step(label, f)) : f());
         this.sayLeftUndone(p);
+        if (from) this.drawnAs.set(from.input, from.value);
       } catch (e) {
         failed = true;
         p.leftUndone.length = 0;   // (of a step that failed: nothing to say with a later one)
+        // (typed in a box, and changed by another program too: the person says whose stays, the page showing what is saved)
+        if (e instanceof ChangedOutsideError && this.project === p && p.revision === rev && !p.readOnly && (typed || from)) {
+          k.stale = true;
+          if (typed) this.whoseBox(p, e, typed());
+          else {
+            this.whose(p, e, () => void this.act(f, redraw, only, typed, label, foldOnto), () => {}, false);
+            this.redrawFailed = from;
+            this.shownKey = '';
+            try { this.refresh(); } finally { this.redrawFailed = null; }
+          }
+          return;
+        }
         this.host.flash(e instanceof SiProjectError ? e.message : `Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
         // (a text box's save: the page is not drawn again from the folder, which would take away what was typed;
         // the text stays in its box, to be saved again when the box is left, or copied when the project is read-only now)
@@ -6493,6 +6530,7 @@ export class SiMode {
       if (redraw || failed) this.shownKey = '';
       this.redrawFailed = failed ? from : null;
       try { this.refresh(failed || redraw ? undefined : only); } catch (e) { console.error('SI page could not be drawn', e); } finally { this.redrawFailed = null; }
+      if (p.tookOutside()) this.showOutside(p);
     });
     k.queue = run.then(() => {}, () => {});
     return k.queue;
@@ -6512,8 +6550,53 @@ export class SiMode {
       // (what a step that failed left undone isn't said with a later one)
       try { got = await (j ? j.step(label, f) : f()); } catch (e) { p.leftUndone.length = 0; throw e; }
       this.sayLeftUndone(p);
+      // (once the caller has shown its own change)
+      if (p.tookOutside()) setTimeout(() => this.showOutside(p));
       return got;
     });
+  }
+
+  /** The boxes of the page → what each held when it was drawn, or was last saved from it. */
+  private drawnAs = new WeakMap<Element, string>();
+
+  /**
+   * Another program changed values that came in with a save here: the page shows them, drawn again
+   * once nothing is being typed in a text or a table (which would be taken away).
+   */
+  private showOutside(p: SiProject): void {
+    if (this.project !== p) return;
+    const at = document.activeElement;
+    if (at instanceof HTMLElement && this.page.contains(at) && at.isContentEditable) {
+      at.addEventListener('blur', () => setTimeout(() => this.showOutside(p)), { once: true });
+      return;
+    }
+    this.kept(p).stale = true;
+    void this.commitAll(false).then(() => { if (this.project === p) { this.shownKey = ''; this.refresh(); } });
+  }
+
+  /** Whether the person is being asked whose version stays (asked once at a time). */
+  private isAsking = false;
+  /** Something typed here was changed by another program too, and not saved: whose version stays is the person's to say. Cancel: what was typed in a text stays in its box, unsaved (`isText`); a field shows what is saved. */
+  private whose(p: SiProject, e: ChangedOutsideError, mine: () => void, theirs: () => void, isText = true): void {
+    if (this.isAsking) { this.host.flash(e.message, 8000); return; }
+    this.isAsking = true;
+    p.asking(e);
+    const cancel = isText ? 'Cancel saves nothing for now; you are asked again at the next save.' : 'Cancel leaves the other version.';
+    void (e.unreadable
+      ? askChoice<'cancel' | 'theirs' | 'mine'>('File Can’t Be Read', 'Another program changed the file this is saved in, and it can’t be read now. It may be partly synced: wait a moment, then try again.', [
+        { value: 'mine', label: 'Replace the File', careful: true }, { value: 'cancel', label: 'Cancel', primary: true },
+      ], 'cancel', `File: ${e.path}. Replace the File saves it as this project has it, with your change; what the other program changed in it is lost (Undo brings the file back). ${isText ? cancel : 'Cancel saves nothing.'}`)
+      : askChoice<'cancel' | 'theirs' | 'mine'>('Changed by Another Program', 'What you changed here was also changed in the project’s folder by another program since it was read. Whose version do you want to keep?', [
+        { value: 'cancel', label: 'Cancel' }, { value: 'theirs', label: 'Use the Other Version' }, { value: 'mine', label: 'Keep Mine', primary: true, careful: true },
+      ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops what you typed. ${cancel}`)).then((pick) => {
+      this.isAsking = false;
+      if (this.project !== p || pick === 'cancel') return;
+      if (pick === 'mine') { p.keepMine(e); mine(); } else theirs();
+    });
+  }
+  private whoseBox(p: SiProject, e: ChangedOutsideError, box: SiRichBox): void {
+    box.unsaved();
+    this.whose(p, e, () => box.commit(), () => { box.giveUp(); this.kept(p).stale = true; this.shownKey = ''; this.refresh(); });
   }
 
   /** What a change that was made left undone, until it is said: with the command's own message, or alone when it has none. */
