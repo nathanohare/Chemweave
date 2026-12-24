@@ -29,9 +29,9 @@ export interface TestList { nfc: number; start?: number }
 /** A further list override ([MS-DOC] 2.9.131 LFO) of list `lsid` (from 1), after each list's own: the levels it starts again (LFOLVL with fStartAt, from iStartAt). Its ilfo is the number of lists plus its place, from 1. */
 export interface TestOverride { lsid: number; starts: { ilvl: number; start: number }[] }
 
-export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; pieceSize?: number; ccpAtn?: number; ccpEdn?: number; ccpHdd?: number; ccpTxbx?: number; ccpHdrTxbx?: number } = {}, lists: TestList[] = [], overrides: TestOverride[] = [], headers: string[] = [], fonts: string[] = ['Times New Roman', 'Arial']): Uint8Array {
+export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string; /** Its mark, typed by hand in the text too. */ mark?: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; pieceSize?: number; ccpAtn?: number; ccpEdn?: number; ccpHdd?: number; ccpTxbx?: number; ccpHdrTxbx?: number } = {}, lists: TestList[] = [], overrides: TestOverride[] = [], headers: string[] = [], fonts: string[] = ['Times New Roman', 'Arial']): Uint8Array {
   let main = paras.map((p) => p.text).join('');
-  const ftn = notes.map((n) => `\x02 ${n.text}\r`).join('');
+  const ftn = notes.map((n) => `${n.mark ?? '\x02'} ${n.text}\r`).join('');
   // the header document ([MS-DOC] Headers and Plcfhdd: after the footnote document, in the stories PlcfHdd gives): each story that has content ends with a paragraph mark that is not its content (the guard), and the document with one more
   const hdd = headers.length ? headers.map((h) => (h ? `${h}\r` : '')).join('') + '\r' : '';
   const all = main + ftn + (ftn ? '\r' : '') + hdd;
@@ -184,11 +184,11 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
     const fr = tb.length;
     for (const n of notes) tb.u32(n.at);
     tb.u32(main.length);
-    for (let i = 0; i < notes.length; i++) tb.u16(1);
+    for (const n of notes) tb.u16(n.mark ? 0 : 1);
     pair(2, fr, tb.length - fr);
     const ft = tb.length;
     let c = 0;
-    for (const n of notes) { tb.u32(c); c += n.text.length + 3; }
+    for (const n of notes) { tb.u32(c); c += n.text.length + 2 + (n.mark ?? 'x').length; }
     tb.u32(c).u32(c + 1);
     pair(3, ft, tb.length - ft);
   }

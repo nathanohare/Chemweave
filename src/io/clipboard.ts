@@ -1701,6 +1701,28 @@ export function mayHoldOwnDrawing(text: string): boolean {
 }
 
 /**
+ * The clipboard's text, and its HTML when asked for, for a Paste from a menu, in one reading: Firefox and Safari put
+ * their own question to the person at each. No HTML there is '', and HTML the browser would not show is null.
+ */
+export async function readMenuClipboard(): Promise<{ text: string; html: () => Promise<string | null> }> {
+  const board = navigator.clipboard;
+  if (typeof board?.read === 'function') {
+    try {
+      const items = await board.read();
+      const get = async (type: string) => {
+        const item = items.find((it) => it.types.includes(type));
+        return item ? (await item.getType(type)).text() : '';
+      };
+      return { text: await get('text/plain'), html: () => get('text/html').catch(() => null) };
+    } catch (err) {
+      // (the person said no: not asked again)
+      if ((err as Error | null)?.name === 'NotAllowedError') return { text: '', html: async () => null };
+    }
+  }
+  return { text: (await board?.readText?.().catch(() => '')) ?? '', html: async () => null };
+}
+
+/**
  * For the Paste menu item in a browser, which gets no paste event. `cells`: a sheet or document
  * is pasting, which takes a table copied here as its cells rather than as a drawing. `seen` is
  * given the clipboard's HTML whatever is pasted ('' where there is none, left unset where the

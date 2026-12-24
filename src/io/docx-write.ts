@@ -44,7 +44,7 @@ import { uprightPicture } from '../render/upright';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, OLE_REL, OLE_TYPE, WrittenObjects } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
-import { BOX_PAD, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
+import { BOX_PAD, FORM_ITEMS_NOTE, formItems, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
 import { symbolSign } from './doc-build';
 import { hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/sections';
@@ -1759,7 +1759,7 @@ class DocxWriter {
       const tag = o.end ? 'endnote' : 'footnote';
       return n === undefined ? '' : `<w:r><w:rPr><w:rStyle w:val="${o.end ? 'EndnoteReference' : 'FootnoteReference'}"/>${this.runProps({ ...r, sup: undefined }, st, {})}</w:rPr><w:${tag}Reference${o.mark ? ' w:customMarkFollows="1"' : ''} w:id="${n}"/>${o.mark ? `<w:t xml:space="preserve">${xml(o.mark)}</w:t>` : ''}</w:r>`;
     }
-    if (o.kind === 'form') return formField(o, rPr, this.formNames, this.markNames, this.bookmarkId++);
+    if (o.kind === 'form') return formField(o, rPr, this.formNames, this.markNames, this.bookmarkId++, this.deps.warn);
     if (o.kind === 'bib' || o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa' || o.kind === 'math') return '';
     if (o.kind === 'textbox') return this.textBox(main, id, o, rPr);
     // a group of pictures: written once, as Word's group, by its first picture
@@ -3577,7 +3577,7 @@ function formName(o: Extract<DocObject, { kind: 'form' }>): string {
  * A form field as Word's legacy form field: its settings (w:ffData) on the field's start, its
  * name, and a text field's entry or a drop-down's choice as the result.
  */
-function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: Map<string, number>, taken: ReadonlySet<string>, mark: number): string {
+function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: Map<string, number>, taken: ReadonlySet<string>, mark: number, warn?: (note: string) => void): string {
   const base = o.type === 'check' ? 'Check' : o.type === 'drop' ? 'Dropdown' : 'Text';
   let name = formName(o);
   // (capitals and small letters are one in a bookmark's name)
@@ -3589,7 +3589,8 @@ function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: 
     kindXml = `<w:checkBox><w:sizeAuto/><w:default w:val="0"/>${o.checked ? '<w:checked/>' : ''}</w:checkBox>`;
     instr = ' FORMCHECKBOX ';
   } else if (o.type === 'drop') {
-    const items = (o.items ?? []).slice(0, 25);
+    const items = formItems(o);
+    if ((o.items?.length ?? 0) > items.length) warn?.(FORM_ITEMS_NOTE);
     // (no choice is the first entry, as formShown shows it; a blank choice is the blank entry)
     const at = o.value === undefined ? 0 : Math.max(0, items.indexOf(o.value));
     kindXml = `<w:ddList>${at ? `<w:result w:val="${at}"/>` : ''}${items.map((x) => `<w:listEntry w:val="${xml(x)}"/>`).join('')}</w:ddList>`;

@@ -3396,7 +3396,7 @@ class Reader {
     let bytes: Uint8Array | null = null, mime: string | undefined, original: string | undefined;
     if (layer === 'tag') {
       // (not one PowerPoint cut short: the picture then stays as PowerPoint shows it)
-      try { if (origTag && !tagLooksCut(origTag)) ({ bytes, mime } = fromDataUrl(origTag)); } catch { /* lost */ }
+      try { if (origTag && !tagLooksCut(origTag)) { ({ bytes, mime } = fromDataUrl(origTag)); mime = canonicalPicture(mime); } } catch { /* lost */ }
     } else if (layer) {
       const rel = this.r.rels(from).get(layer);
       const target = rel && /\/image$/.test(rel.type ?? '') ? rel.target : undefined;

@@ -214,6 +214,7 @@ const WARN = {
   cellObjects: 'Pictures and structures inside table cells were left out.',
   siLinks: 'Compound numbers were added or removed since this file was saved, so their links to the SI were dropped. References ▸ Linked SI links them again.',
   cellBoxes: 'Text boxes inside table cells were left out.',
+  cellBib: 'Reference lists inside table cells were left out.',
   wmf: 'Some pictures are in the older Windows Metafile (WMF) format, which can\'t be shown here yet. They are kept, and saved back to Word unchanged.',
   pictureFx: 'Some picture effects (artistic effects, saturation, color temperature) were left off.',
   pictureShape: 'Some pictures are cut to a shape (Crop to Shape) that Chemweave doesn\'t draw, so they show as rectangles.',
@@ -232,7 +233,7 @@ const WARN = {
   drawingCrop: 'Cropping and color changes made in Word to some structures aren\'t shown here (the structures stay editable). They are saved back to Word while those structures are unchanged.',
   macros: 'This document has macros (VBA). They are never run here, and they are left out when it is saved.',
   fields: 'Some fields were kept as the text they showed.',
-  contentsLines: 'A table of contents that lists more than headings 1 to 3 was kept as the lines it showed. It no longer updates.',
+  contentsLines: 'A table of contents or figures with other lines than one made here has (its levels, styles, captions, marked entries or page numbers) was kept as the lines it showed. It no longer updates.',
   hidden: 'Hidden text is kept and saved back to Word, but isn\'t shown here.',
   hiddenCells: 'Hidden text in table cells and notes was left out.',
   drawingsAgain: 'Some large structures are shown many times in this file. Past a limit, they came in as pictures, or were left out where they had none.',
@@ -447,6 +448,19 @@ export async function readDocx(bytes: Uint8Array, deps: DocxReadDeps = {}): Prom
 function readContents(reader: DocxReader, again: (asLines: ReadonlySet<number>) => DocxReader): { doc: DocText; warnings: string[] } {
   const got = reader.read(), kept = reader.contentsKept(got.doc);
   return kept.size ? again(kept).read() : got;
+}
+
+/**
+ * Whether a text is these pieces in order, with anything between them: from its start to its end. Pieces of only spaces say
+ * nothing (one beside a field that shows nothing isn't saved), and with no others any text would do: false.
+ */
+function hasPieces(text: string, pieces: string[]): boolean {
+  if (!pieces.some((x) => x.trim())) return false;
+  const first = pieces[0].trimStart(), last = pieces[pieces.length - 1].trimEnd();
+  if (!text.startsWith(first) || !text.endsWith(last)) return false;
+  let at = first.length;
+  for (const x of pieces.slice(1, -1)) { if (!x.trim()) continue; const i = text.indexOf(x, at); if (i < 0) return false; at = i + x.length; }
+  return at <= text.length - last.length;
 }
 
 /**
@@ -3920,6 +3934,21 @@ class DocxReader {
     // the text of the paragraph each bookmark is on (a REF field here shows a whole paragraph's)
     const markText = new Map<string, string>();
     for (const p of this.out) for (const m of p.ps.marks ?? []) if (!markText.has(m.toLowerCase())) markText.set(m.toLowerCase(), p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim());
+    // (one with fields in it, which the reference shows too: the words between them, as what a date or a page number showed is not kept)
+    const between = new Map<string, string[]>();
+    for (const p of this.out) {
+      const marks = (p.ps.marks ?? []).filter((m) => !between.has(m.toLowerCase()));
+      if (!marks.length) continue;
+      const pieces = [''];
+      let whole = true;
+      for (const r of p.runs) {
+        const kind = r.obj === undefined ? undefined : this.objects[r.obj]?.kind;
+        if (r.obj === undefined) pieces[pieces.length - 1] += r.text;
+        else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite') pieces.push('');
+        else if (kind === 'seq' || kind === 'ref') whole = false;
+      }
+      for (const m of marks) between.set(m.toLowerCase(), whole && pieces.length > 1 ? pieces : []);
+    }
     const labels = this.refLabels();
     for (const ref of this.refs) {
       const seq = this.markSeq.get(ref.mark.toLowerCase());
@@ -3930,7 +3959,7 @@ class DocxReader {
       // a bookmark's page, or "above" or "below" it: a field showing it
       else if (marked && (ref.page || ref.above)) this.objects[ref.id] = { kind: 'field', code: ref.page ? 'pageref' : 'abovebelow', target: ref.mark };
       // a bookmark's text, when it is its whole paragraph (else Word's text, as a bookmark here is a paragraph)
-      else if (marked && ref.text.trim() && [markText, labels.paras].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim())) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
+      else if (marked && ref.text.trim() && ([markText, labels.paras].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? []))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
       else { plain.set(ref.id, ref.text); delete this.objects[ref.id]; }
     }
     // (one showing a paragraph's number, a heading's say: Word's field, showing the number Word last gave it, so Word still updates it)
@@ -5487,7 +5516,7 @@ class DocxReader {
     const kept = runs.filter((r) => {
       const o = r.obj !== undefined ? this.objects[r.obj] : undefined;
       if (!o) return true;
-      if (o.kind === 'textbox' || o.kind === 'bib') { this.warn('cellBoxes'); return false; }
+      if (o.kind === 'textbox' || o.kind === 'bib') { this.warn(o.kind === 'bib' ? 'cellBib' : 'cellBoxes'); return false; }
       if ((o.kind === 'drawing' || o.kind === 'picture') && o.float) this.objects[r.obj!] = withFloat(o, undefined);
       return true;
     });
