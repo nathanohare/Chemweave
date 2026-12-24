@@ -199,6 +199,22 @@ describe('repeat brackets', () => {
     expect(now[0].inner).not.toContain(far[0]);
   });
 
+  it('keep their distance by the new style\'s bond length then', () => {
+    const doc = new Doc(), L = doc.style.bondLength;
+    doc.edit('Draw', () => {
+      const ids = [0, 1, 2, 3].map((k) => doc.addAtom(k * L, 0, 6).id);
+      ids.slice(1).forEach((id, k) => doc.addBond(ids[k], id, 1));
+      pair(doc, 0.5 * L, 2.5 * L, 0, 0.8 * L);
+      doc.addAtom(1.5 * L, -1.1 * L, 8);
+    });
+    doc.edit('Drawing Style', () => applyStyle(doc, { ...doc.style, bondLength: 3 * L }, 'restyle'));
+    const [g] = repeatGroups(doc), xs = g.inner.map((id) => doc.atoms.get(id)!.x), at = [g.label, g.other].map((s) => s.x1).sort((a, b) => a - b);
+    expect(g.inner).toHaveLength(2);
+    // (a quarter of a bond at least, as the brackets of any layout)
+    expect(Math.min(...xs) - at[0]).toBeGreaterThan(0.249 * 3 * L);
+    expect(at[1] - Math.max(...xs)).toBeGreaterThan(0.249 * 3 * L);
+  });
+
   it('say so when no place keeps them round the same atoms, and take no long time over many', () => {
     const doc = new Doc(), L = doc.style.bondLength;
     doc.edit('Draw', () => {
