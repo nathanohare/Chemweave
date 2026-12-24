@@ -124,6 +124,11 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       // (a label written ligand first and bonded by a later atom, ClPtCH2: the metal's charge, not the Cl's)
       const metalAt = a.charge && labelAt.has(id) ? chargedMetal(a.label, lg, new Set((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => id === start || ids.has(b.a1 === id ? b.a2 : b.a1)).map((b) => endOf(id, b) - base))) : undefined;
       const at = placeLabelCharge(a.label, own, used, a.charge, labelChargeOnRing(doc, a) ? 0 : metalAt, lg.bonds);
+      // (a + on an amine's or phosphine's N or P adds a hydrogen to those the text writes, as the molfile writer counts it: NHMe with a + is NH2⁺Me)
+      if (at === 0 && a.charge === 1 && !a.group && own.length > 1 && (own[0].z === 7 || own[0].z === 15) && own[0].hCount !== undefined && own[0].charge === 1) {
+        const out = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map(orderOf);
+        own[0].hCount = Math.max(own[0].hCount, implicitHydrogens(own[0].z, Math.ceil(used[0] - read + valenceOfBonds(out, 6) - 1e-6), 1));
+      }
       if (at >= 0) {
         // (a charge no atom of the label can take, CO2Me with a −, can't be written: refused)
         const max = maxValence(own[at].z, own[at].charge);
