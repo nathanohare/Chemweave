@@ -12,6 +12,7 @@ import { copyFloats, cloneJson, dumpPyJson, isFloat, markFloat } from './pyjson'
 import { IDS_KEY, idsIn, type FiledIds } from './ids';
 import { freshId } from './table-ids';
 import { FORMAT_KEY, MAX_EDITED_CELLS, colCount, deleteColumn, deleteRows, insertColumn, insertRows, isJsonObject, rowsOf, spans, split, squareUp, tableIds, type Span } from './tables';
+import { pushAll } from '../io/min-max';
 import { CAPTION_KEY } from './object-captions';
 import type { Json } from './project';
 
@@ -123,7 +124,7 @@ function bothOf(base: Json, mine: Json, theirs: Json, room: number): Merged {
   let more = cloneJson(theirs.rows as unknown as Json) as unknown as unknown[][];
   if ((rowsOf(t).length + more.length) * Math.max(n, colCount(t)) > room) {
     const { rows, other } = changedRows(base, theirs, Math.floor(room / Math.max(1, n, colCount(t))) - rowsOf(t).length - heads(theirs));
-    if (rows.length < more.length) { more = rows.map((i) => more[i]); replaced.push(...other); if (rows.length) below.push('part'); }
+    if (rows.length < more.length) { more = rows.map((i) => more[i]); pushAll(replaced, other); if (rows.length) below.push('part'); }
   }
   if (more.length) {
     for (let c = colCount(t); c < n; c++) insertColumn(t, c);
