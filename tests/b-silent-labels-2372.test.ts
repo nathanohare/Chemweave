@@ -44,12 +44,15 @@ describe('a nitrile, azide, nitro or isothiocyanate written first', () => {
     expect(saved(drawn(label))).toBe(canonical(smiles));
     expect(warned(drawn(label))).toBe('');
   });
+  it('an aryl group of any kind keeps its room for a bond', () => { expect(warned(drawn('O2NAr', 1))).toBe(''); });
   it.each(['NCCH2CO2H', 'NCCH2CO2Me', 'NCCH2CO2SiMe3', 'NCSiMe3', 'N3SiMe3', 'NCSnBu3', 'N3CH2Ph', 'NCNMe2', 'SCNPh'])('%s on a bond is marked, as it has no bond to give', (label) => {
     expect(warned(drawn(label, 1))).toMatch(/has [45] bonds/);
   });
   it.each([
     // no source needed: the bonds the label writes, joined by the atom with room for the bond
     ['NCCH2', 'CCC#N'], ['NCCH2CH2', 'CCCC#N'], ['N3CH2CH2O', 'COCCN=[N+]=[N-]'], ['NCCH2SiMe2', 'C[Si](C)(C)CC#N'], ['N3SiMe2', 'C[Si](C)(C)N=[N+]=[N-]'],
+    // no source needed: an acyl or a sulfonyl last, joined by its C or S
+    ['NCCH2CO', 'CC(=O)CC#N'], ['N3CH2CO', 'CC(=O)CN=[N+]=[N-]'], ['O2NC6H4CO', 'CC(=O)c1ccc([N+](=O)[O-])cc1'], ['NO2C6H4SO2', 'CS(=O)(=O)c1ccc([N+](=O)[O-])cc1'], ['NCC6H4SO', 'CS(=O)c1ccc(C#N)cc1'], ['NCCH2CONH', 'CNC(=O)CC#N'],
     // no source needed: an amine's N first, with the bond on it, stays one
     ['NCH2CO2H', 'CNCC(=O)O'], ['NCOMe', 'CNC(C)=O'], ['NCMe2OH', 'CNC(C)(C)O'],
   ])('%s with room for a bond is joined by its own atom', (label, smiles) => {
@@ -71,7 +74,7 @@ describe('a nitrile, azide, nitro or isothiocyanate written first', () => {
 
 describe('a metal written after its ligands, or with a phosphine without brackets', () => {
   it.each([
-    ['(HPPh2)2PdCl2', 'PdCl2(HPPh2)2'], ['(Ph2PH)2PdCl2', 'PdCl2(HPPh2)2'], ['(HPtBu2)2PdCl2', 'PdCl2(HPtBu2)2'], ['ClPd(Me3P)2', 'PdCl(PMe3)2'], ['ClPd(MePPh2)2', 'PdCl(PPh2Me)2'], ['PdCl2(PhPMe2)2', 'PdCl2(PMe2Ph)2'], ['(tBuPPh2)2PdCl2', 'PdCl2(PPh2tBu)2'], ['PdCl2(tBu2PPh)2', 'PdCl2(PtBu2Ph)2'], ['ClPd(OC)2', 'PdCl(CO)2'], ['(CO)4Fe', 'Fe(CO)4'],
+    ['(HPPh2)2PdCl2', 'PdCl2(HPPh2)2'], ['(Ph2PH)2PdCl2', 'PdCl2(HPPh2)2'], ['(HPtBu2)2PdCl2', 'PdCl2(HPtBu2)2'], ['ClPd(Me3P)2', 'PdCl(PMe3)2'], ['ClPd(MePPh2)2', 'PdCl(PPh2Me)2'], ['PdCl2(PhPMe2)2', 'PdCl2(PMe2Ph)2'], ['(tBuPPh2)2PdCl2', 'PdCl2(PPh2tBu)2'], ['PdCl2(tBu2PPh)2', 'PdCl2(PtBu2Ph)2'], ['PdCl2(n-Bu2Pi-Pr)2', 'PdCl2(PnBu2iPr)2'], ['ClPd(OC)2', 'PdCl(CO)2'], ['(CO)4Fe', 'Fe(CO)4'],
     // no source needed: the same complex written both ways round
     ['(CO)5MnBr', 'Mn(CO)5Br'], ['Cl2(PPh3)2Pd', 'PdCl2(PPh3)2'], ['ClPdPPh3Cl', 'PdCl2(PPh3)'], ['PdPPh3Cl2', 'PdCl2(PPh3)'], ['PdPPh3(OAc)2', 'Pd(OAc)2(PPh3)'], ['AuPPh3Cl', 'AuCl(PPh3)'], ['(CO)8Co2', 'Co2(CO)8'],
   ])('%s is %s', (label, same) => {
@@ -80,11 +83,17 @@ describe('a metal written after its ligands, or with a phosphine without bracket
     expect(warned(drawn(label))).toBe('');
   });
   it('counts one metal with its charge past six waters, and with halides among the ligands', () => {
+    expect(formula('Cl(H2O)6Fe3+')).toBe('ClFeH12O6 3+');
     // no source needed: the formulas add up what the labels write
     expect(formula('(CO)4Fe')).toBe('C4FeO4');
     expect(formula('(H2O)8Ca2+')).toBe('CaH16O8 2+');
     expect(formula('(H2O)9Nd3+')).toBe('H18NdO9 3+');
     expect(formula('Cl2(PPh3)2Pd2+')).toBe('C36H30Cl2P2Pd 2+');
+  });
+  it('reads PtBu2iPr on a metal as a phosphine, whichever group is first', () => {
+    // no source needed: the ligand's own structure, di-tert-butyl(isopropyl)phosphine, beside PdCl2
+    const both = canonical('Cl[Pd]Cl.CC(C)P(C(C)(C)C)C(C)(C)C.CC(C)P(C(C)(C)C)C(C)(C)C');
+    for (const label of ['PdCl2(tBu2PiPr)2', 'PdCl2(PtBu2iPr)2', '(tBu2PiPr)2PdCl2']) expect(saved(drawn(label)), label).toBe(both);
   });
   it('gives tin and lead no hydrogens the label does not write', () => {
     // no source needed: the formulas add up what the labels write
@@ -113,7 +122,9 @@ describe('a phosphonium or ammonium salt written as one formula', () => {
 });
 
 describe('a wedge that starts at a label between two bonds', () => {
-  const at = (doc: Doc, deg: number, x: number, y: number, z: number, more = {}) => { const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180); return doc.addAtom(x * c - y * s, x * s + y * c, z, more).id; };
+  // (away from the page's corner, on each side of it: a label's place on the page must not matter)
+  let off = { x: 0, y: 0 };
+  const at = (doc: Doc, deg: number, x: number, y: number, z: number, more = {}) => { const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180); return doc.addAtom(x * c - y * s + off.x, x * s + y * c + off.y, z, more).id; };
   /** HOCH2–label–CH2NH2 in a zigzag turned by `deg`, with the wedge on one of its bonds; `z`: the label's group drawn out, pointing away from both. */
   function chain(label: string, deg: number, second: boolean, display: BondDisplay, z?: number, flip = 1): { doc: Doc; id: number } {
     const doc = new Doc();
@@ -150,6 +161,10 @@ describe('a wedge that starts at a label between two bonds', () => {
     for (const files of [false, true]) {
       const one = saved(chain(label, 0, false, 'wedge'), files), other = saved(chain(label, 0, false, 'wedge', undefined, -1), files);
       expect(one).toMatch(/@/);
+      for (const place of [{ x: 300, y: 200 }, { x: -300, y: -200 }, { x: 0, y: 500 }]) {
+        off = place;
+        try { expect([saved(chain(label, 0, false, 'wedge'), files), saved(chain(label, 0, false, 'wedge', undefined, -1), files)], JSON.stringify(place)).toEqual([one, other]); } finally { off = { x: 0, y: 0 }; }
+      }
       expect(other).toBe(canonical(one.replace(/@+/g, (m) => (m === '@' ? '@@' : '@'))));
     }
   });

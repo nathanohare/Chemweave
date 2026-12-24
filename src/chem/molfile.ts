@@ -1470,7 +1470,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         const other = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).find((b) => b !== far)!;
         const p = doc.atoms.get(other.a1 === id ? other.a2 : other.a1)!, from = stand?.moves.get(p.id) ?? p;
         const dx = to.x - from.x, dy = from.y - to.y, d = Math.hypot(dx, dy) || 1;
-        laid = alongLink(g, link.at, bendSide(from, first, to)).map(([s, t]) => ({ x: x + (s * dx - t * dy) / d, y: y + (s * dy + t * dx) / d }));
+        laid = alongLink(g, link.at, bendSide(from, at, to)).map(([s, t]) => ({ x: x + (s * dx - t * dy) / d, y: y + (s * dy + t * dx) / d }));
       }
       if (files && asGroup(g, a.label!, labelZ(g, a.z), doc.degree(id) > 0)) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: a.label! });
     }

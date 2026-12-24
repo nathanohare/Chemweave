@@ -108,7 +108,7 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
   // Ligand Library: its terminal C gives the metal its lone pair, an L ligand)
   if (!graph && isocyanideLabel(label)) return true;
   // (a phosphine with one or two tert-butyls, PtBu2Et, whose first letters spell platinum)
-  if (!graph && !others && /^P(?:t-?Bu2(?:Me|Et|Ph|Cy|H)|t-?Bu(?:Me|Et|Ph|Cy|H)2)$/.test(label)) return true;
+  if (!graph && !others && /^P(?:t-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|t-?Bu(?:Me|Et|Ph|Cy|H)2)$/.test(label)) return true;
   const g = graph ?? labelHeadGraph(label, others);
   const head = g?.atoms[0];
   if (!g || !head || head.dummy) return false;
@@ -3458,7 +3458,7 @@ function metalInside(items: Item[], ext: number): Item[] | null {
 function multipleBondFirst(items: Item[], ext: number): { items: Item[]; full: boolean } | null {
   const el = (it: Item | undefined, sym: string, count = 1) => !!it && 'tok' in it && it.tok.kind === 'el' && it.tok.text === sym && Math.max(1, it.tok.count) === count && !it.tok.charge && !it.tok.mass;
   const cn = el(items[0], 'N') && el(items[1], 'C'), cyanate = el(items[1], 'C') && el(items[2], 'N') && (el(items[0], 'O') || el(items[0], 'S'));
-  const [text, n] = cyanate ? [el(items[0], 'O') ? 'NCO' : 'NCS', 3] : cn ? ['CN', 2] : el(items[0], 'N', 3) ? ['N3', 1] : (!ext && el(items[0], 'O', 2) && el(items[1], 'N')) || (el(items[0], 'N') && el(items[1], 'O', 2) && items[2] && !isH(items[2])) ? ['NO2', 2] : ['', 0];
+  const [text, n] = cyanate ? [el(items[0], 'O') ? 'NCO' : 'NCS', 3] : cn ? ['CN', 2] : el(items[0], 'N', 3) ? ['N3', 1] : (el(items[0], 'O', 2) && el(items[1], 'N')) || (el(items[0], 'N') && el(items[1], 'O', 2) && items[2] && !isH(items[2])) ? ['NO2', 2] : ['', 0];
   const rest = items.slice(n), next = rest[0];
   if (!n || !next || isBond(next)) return null;
   // (a nitrile's C is on a carbon, a silicon and its like, a nitrogen, a phosphorus or a halogen: not on the hydrogens or groups of an amine's own carbon)
@@ -3469,11 +3469,13 @@ function multipleBondFirst(items: Item[], ext: number): { items: Item[]; full: b
   const nick: Item = { tok: { kind: 'nick', text, count: 1, charge: '', ...(at !== undefined ? { at } : {}) } };
   const reads = (its: Item[], m: number) => { const b = new LabelBuilder(m); b.seq(its); return !!b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.joinsLike() && b.isSaturated(); };
   const whole = [nick, ...rest];
-  if (reads(whole, 0)) return { items: whole, full: true };
+  // (one with a group of any kind, O2NAr, has room there for the bond)
+  const generic = () => { const b = new LabelBuilder(0); b.seq(whole); return b.g.atoms.some((x) => x.dummy); };
+  if (reads(whole, 0) && !(ext && generic())) return { items: whole, full: true };
   if (!ext) return null;
   for (let k = items.length - 1; k >= n; k--) {
     const it = items[k];
-    if (isH(it) || terminal(it)) continue;
+    if (isH(it) || terminal(it) || (k > n && (((el(it, 'O') || el(it, 'S')) && el(items[k - 1], 'C')) || ((el(it, 'O') || el(it, 'O', 2)) && el(items[k - 1], 'S'))))) continue; // (the =O of an acyl or a sulfonyl, NCCH2CO: joined by its C)
     const before = k === n ? [nick] : acylBefore([nick, ...items.slice(n, k)]);
     const out: Item[] | null = before && [it, ...items.slice(k + 1), { group: before, count: 1, charge: '', hang: true }];
     return out && reads(out, ext) ? { items: out, full: false } : null;
