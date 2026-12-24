@@ -4610,9 +4610,51 @@ class DocxReader {
   }
 
   private pictureLooks = new Map<string, string | null>();
-  /** The drawings of our part already given to a ChemDraw object read, and which each object got. */
-  private drawingsTaken = new Set<object>();
-  private drawingOf = new Map<Element, NonNullable<DocxModel['drawings'][number]>>();
+  /** The drawings of our part already given to a ChemDraw object, the parts whose objects have theirs, and which each got. */
+  private drawingsTaken = new Set<OurDrawing>();
+  private drawingsGiven = new Set<Document>();
+  private drawingOf = new Map<Element, OurDrawing>();
+
+  /**
+   * Which of our drawings each ChemDraw object of a part is. The same structure saved twice has one CDX, so those are told apart by
+   * their alt text where it says which (as many objects as drawings have it); the rest are, in order, the drawings left. Only with
+   * more objects than drawings is one taken for a copy (of the drawing whose alt text it has), not for one whose alt text was changed.
+   */
+  private giveDrawings(of: Element): void {
+    const doc = of.ownerDocument;
+    if (this.drawingsGiven.has(doc)) return;
+    this.drawingsGiven.add(doc);
+    const group = <T>(list: T[], key: (x: T) => string): Map<string, T[]> => { const m = new Map<string, T[]>(); for (const x of list) { const k = key(x), at = m.get(k); if (at) at.push(x); else m.set(k, [x]); } return m; };
+    type Ole = { ole: Element; print: string; alt: string };
+    const oles: Ole[] = [];
+    for (const ole of Array.from(doc.getElementsByTagNameNS('*', 'OLEObject'))) {
+      if (!isChemDraw(ole.getAttribute('ProgID') ?? '') || ole.closest('Fallback')) continue;
+      const print = this.chemdrawIn(this.relTarget(rAttr(ole, 'id')))?.print;
+      const alt = Array.from(ole.parentElement?.getElementsByTagNameNS('*', 'shape') ?? [])[0]?.getAttribute('alt') ?? '';
+      if (print) oles.push({ ole, print, alt: writtenAlt(alt.trim()) });
+    }
+    const drawings = group(Object.values(this.model?.drawings ?? {}).filter((d): d is OurDrawing => !!d?.cdx && !!d.contents && !this.drawingsTaken.has(d)), (d) => d.cdx!);
+    for (const [print, objects] of group(oles, (o) => o.print)) {
+      const byAlt = group(drawings.get(print) ?? [], (d) => writtenAlt(d.alt ?? ''));
+      const give = (o: Ole, d: OurDrawing) => { this.drawingOf.set(o.ole, d); this.drawingsTaken.add(d); };
+      for (const [alt, same] of group(objects, (o) => o.alt)) { const ds = byAlt.get(alt); if (ds?.length === same.length) same.forEach((o, i) => give(o, ds[i])); }
+      let rest = objects.filter((o) => !this.drawingOf.has(o.ole));
+      const left = (drawings.get(print) ?? []).filter((d) => !this.drawingsTaken.has(d));
+      if (rest.length > left.length) {
+        let more = rest.length - left.length;
+        const met = new Map<string, number>();
+        for (const o of rest) {
+          const ds = byAlt.get(o.alt), n = met.get(o.alt) ?? 0;
+          if (!ds) continue;
+          met.set(o.alt, n + 1);
+          if (n < ds.length) give(o, ds[n]); else if (more-- > 0) this.drawingOf.set(o.ole, ds[0]);
+        }
+        rest = rest.filter((o) => !this.drawingOf.has(o.ole));
+      }
+      const free = left.filter((d) => !this.drawingsTaken.has(d));
+      rest.slice(0, free.length).forEach((o, i) => give(o, free[i]));
+    }
+  }
 
   private relTarget(id: string | null): string | null {
     if (!id) return null;
@@ -4736,14 +4778,15 @@ class DocxReader {
     if (!drawings) return false;
     const inside = this.chemdrawIn(this.relTarget(rAttr(ole, 'id')));
     if (!inside) return false;
-    // (the same structure saved twice has one CDX: the one whose alt text this has, where one does. Each is taken once,
-    // while there are others, so one whose alt text was changed to the first one's isn't read as a copy of the first)
-    const descr = shape?.getAttribute('alt')?.trim() ?? '', same = Object.values(drawings).filter((d) => d?.cdx === inside.print && d.contents);
-    const left = same.filter((d) => !this.drawingsTaken.has(d)), from = left.length ? left : same;
-    const m = this.drawingOf.get(ole) ?? from.find((d) => d.alt !== undefined && plainAlt(d.alt) === plainAlt(descr)) ?? from[0];
+    // (one that got none, as one more copy of a drawing also in another part: the one whose alt text it has, where one does)
+    this.giveDrawings(ole);
+    const descr = shape?.getAttribute('alt')?.trim() ?? '';
+    let m = this.drawingOf.get(ole);
+    if (!m) {
+      const same = Object.values(drawings).filter((d) => d?.cdx === inside.print && d.contents);
+      m = same.find((d) => d.alt !== undefined && plainAlt(d.alt) === plainAlt(descr)) ?? same[0];
+    }
     if (!m) return false;
-    this.drawingsTaken.add(m);
-    this.drawingOf.set(ole, m);
     if (!this.mayUseDrawing(m)) { this.warn('drawingTooLarge'); return false; }
     const natural = shownSize({ w: m.w, h: m.h }, 1, this.textW);
     const scale = Math.abs(natural.w - shown.w) < 0.75 || m.w <= 0 ? undefined : round(shown.w / m.w, 1e4);
@@ -6259,9 +6302,12 @@ export function turnInGroup(inner: Turn, outer: Turn): Turn {
 }
 
 /** Alt text as it is compared: its spaces one space each, without the characters no XML file can hold. */
+type OurDrawing = NonNullable<DocxModel['drawings'][number]>;
 const plainAlt = (t: string): string => t.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim();
 /** The alt text written for a structure with none of its own (structureAltText). */
 const MADE_ALT = /^Chemical structure( \(SMILES\): | or scheme$)/;
+/** An alt text to compare, none for one made so. */
+const writtenAlt = (t: string): string => (MADE_ALT.test(t) ? '' : plainAlt(t));
 /**
  * The alt text one of our drawings has now, given what Word has for it (`descr`) and what was written (`written`, not in older
  * files). Its structures' own stays while Word has what was written; one changed or taken off in Word takes its place, so

@@ -8,9 +8,9 @@ const disk = new Map<string, { text: string; at: number }>();
 let clock = 1, hold: Promise<void> | null = null;
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => true,
-  invoke: async (cmd: string, args: Record<string, unknown>) => {
+  invoke: async (cmd: string, args: Record<string, unknown>, o?: { headers: { path: string } }) => {
+    if (cmd === 'write_binary_file') { disk.set(decodeURIComponent(o!.headers.path), { text: new TextDecoder().decode(args as unknown as Uint8Array), at: ++clock }); await hold; return; }
     const path = String(args?.path);
-    if (cmd === 'write_text_file') { await hold; disk.set(path, { text: String(args.contents), at: ++clock }); return; }
     if (cmd === 'path_found' || cmd === 'path_exists') return disk.has(path);
     if (cmd === 'file_stamp') { const f = disk.get(path); return f ? { modified: f.at, size: f.text.length } : null; }
     throw new Error('unexpected ' + cmd);
@@ -18,6 +18,8 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 import { Doc } from '../src/model';
+import * as rt from '../src/richtext';
+import { newDocument, type DocText } from '../src/document/document';
 import { Workspace, type Tab, type WorkspaceHooks } from '../src/workspace';
 import { Keeper } from '../src/keep/keeper';
 import { DEFAULT_KEEP } from '../src/keep/prefs';
@@ -34,10 +36,10 @@ const making = (r: Recovery) => (r as unknown as { making: Map<number, unknown> 
 describe('A recovery copy of a tab whose old copy could not be deleted', () => {
   /** A session with tab 1's saved copy still in its folder, called one being deleted, and what its store refuses (looking at it takes nothing away). */
   const stuck = async () => {
-    const inner = memoryStore(), refuse = { remove: true, put: false };
+    const inner = memoryStore(), refuse = { remove: true, put: false, onPut: async () => {} };
     const store: KeepStore = { ...inner,
       remove: async (key) => { if (key.endsWith('/s')) return; if (refuse.remove && /tab-1/.test(key)) throw new Error('in use'); return inner.remove(key); },
-      put: async (key, bytes) => { if (refuse.put && /tab-1/.test(key)) throw new Error('disk full'); return inner.put(key, bytes); },
+      put: async (key, bytes) => { if (/tab-1/.test(key)) await refuse.onPut(); if (refuse.put && /tab-1/.test(key)) throw new Error('disk full'); return inner.put(key, bytes); },
     };
     const recovery = new Recovery(store, 's', () => 1000);
     await recovery.copy([copyable(1, async () => data(1))]);
@@ -48,7 +50,7 @@ describe('A recovery copy of a tab whose old copy could not be deleted', () => {
       const [s] = await next.leftOver(30);
       return s ? Promise.all(s.tabs.map(async (t) => (await next.read('s', t.file))![0])) : [];
     };
-    return { recovery, refuse, offered };
+    return { recovery, refuse, offered, store };
   };
   it('does not bring the old one back when it can\'t be written', async () => {
     for (const canGo of [false, true]) {
@@ -58,6 +60,14 @@ describe('A recovery copy of a tab whose old copy could not be deleted', () => {
       await expect(recovery.copy([copyable(1, async () => data(2), { token: 2 })])).rejects.toThrow();
       expect(await offered(), String(canGo)).toEqual([]);
     }
+  });
+  it('is not called one being deleted while it is written, so a crash then loses neither', async () => {
+    const { recovery, refuse, store } = await stuck();
+    refuse.remove = false;
+    let listed: unknown;
+    refuse.onPut = async () => { listed = JSON.parse(new TextDecoder().decode((await store.get('recovery/s/session.json'))!)).gone ?? []; };
+    await recovery.copy([copyable(1, async () => data(2), { token: 2 })]);
+    expect(listed).toEqual([]);
   });
   it('is offered once it is written', async () => {
     for (const canGo of [false, true]) {
@@ -78,7 +88,7 @@ describe('A recovery copy that took too long', () => {
       void recovery.copy([copyable(1, () => new Promise((r) => { end = () => r(data(1)); }))]).catch(() => {});
       await vi.advanceTimersByTimeAsync(40_000);
       if (how === 'closed') await recovery.closed(1); else await recovery.copy([copyable(1, async () => data(1), { dirty: false })]);
-      expect(making(recovery)).toBe(1);
+      expect(making(recovery)).toBe(how === 'closed' ? 0 : 1);
       end();
       await vi.advanceTimersByTimeAsync(10);
       expect(making(recovery), how).toBe(0);
@@ -121,26 +131,64 @@ describe('A document\'s other window, when its first is closed during a save tha
     await run(20);
     expect(saved).toContain(2);
   });
-  it('has the file as that save left it', async () => {
-    const ws = new Workspace(new Doc(), { leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {}, measure: (t: string, s: number) => t.length * s * 0.5 } as unknown as WorkspaceHooks);
-    const inner = ws as unknown as { tabs: Tab[]; handOver(t: Tab): Tab | null; drop(t: Tab, heir?: Tab): void };
-    const main = ws.active;
-    main.ref = { kind: 'path', path: '/data/a.cdxml' } as Tab['ref'];
-    main.name = 'a.cdxml';
-    main.dirty = true;
-    const other = { ...main, id: main.id + 100, windowOf: main } as Tab;
-    inner.tabs.push(other);
+  /** A document at /data/a.docx in `windows` windows, with AutoSave's keeper, and a save of the first that has written the file but not ended. */
+  const midSave = async (windows: number, prepare: (keeper: Inner, main: Tab) => void = () => {}, to?: string) => {
+    let keeper!: Inner;
+    const ws = new Workspace(new Doc(), { leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {}, measure: (t: string, s: number) => t.length * s * 0.5,
+      documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async (d: DocText) => new TextEncoder().encode(rt.plainText(d.runs)) },
+      saved: (...a: Parameters<Keeper['saved']>) => keeper.saved(...a), autoSaveFailed: (t: Tab, m: string) => keeper.autoSaveFailed(t, m) } as unknown as WorkspaceHooks);
+    keeper = new Keeper({ ws, prefs: () => ({ ...DEFAULT_KEEP, autoSave: true, recoveryMinutes: 0, lockFiles: false }), setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore()) as unknown as Inner;
+    const inner = ws as unknown as { handOver(t: Tab): Tab | null; drop(t: Tab, heir?: Tab): void; writeTo(t: Tab, ref: Tab['ref'], name: string, how: string): Promise<boolean> };
+    const main = ws.newDocument();
+    disk.set('/data/a.docx', { text: 'x', at: ++clock });
+    Object.assign(main, { ref: { kind: 'path', path: '/data/a.docx' }, name: 'a.docx', stamp: { modified: clock, size: 1 } });
+    for (let i = 1; i < windows; i++) ws.newWindow(main);
+    main.document!.ed.type('Yield');
+    ws.noteChange(main);
+    prepare(keeper, main);
     let go = () => {};
     hold = new Promise<void>((r) => { go = r; });
-    const save = ws.save(main);
-    await new Promise((r) => { setTimeout(r, 50); });
-    expect(inner.handOver(main)).toBe(other);
-    inner.drop(main, other);
-    expect(other.stamp?.modified).toBeUndefined();
-    go();
-    expect(await save).toBe(true);
-    expect(other.stamp).toEqual(main.stamp);
-    expect(other.stamp?.modified).toBe(disk.get('/data/a.cdxml')!.at);
-    expect(other.dirty).toBe(false);
+    const save = to ? inner.writeTo(main, { kind: 'path', path: to }, 'b.docx', 'saved') : ws.save(main);
+    await vi.waitFor(() => expect(disk.get(to ?? '/data/a.docx')?.text).toBe('Yield'));
+    const close = (t: Tab) => { const heir = inner.handOver(t)!; keeper.dropped(t, heir); inner.drop(t, heir); return heir; };
+    return { ws, keeper, main, close, end: async () => { go(); expect(await save).toBe(true); } };
+  };
+  type Inner = Pick<Keeper, 'saved' | 'autoSaveFailed' | 'dropped' | 'isPaused'> & { checkDisk(t: Tab): Promise<void>; told: Map<number, unknown>; paused: Set<number> };
+  it('has the file as that save left it, and doesn\'t take the save for a change by another program', async () => {
+    const { ws, keeper, main, close, end } = await midSave(3);
+    const heir = close(main), third = ws.tabs.find((t) => t.windowOf === heir)!;
+    await keeper.checkDisk(heir);
+    expect([keeper.told.size, keeper.isPaused(heir)]).toEqual([0, false]);
+    await end();
+    expect(heir.stamp?.modified).toBe(disk.get('/data/a.docx')!.at);
+    await keeper.checkDisk(heir);
+    ws.noteChange(heir);
+    expect([keeper.told.size, heir.dirty, third.dirty]).toEqual([0, false, false]);
+    // (and a change by another program after that is still noticed)
+    disk.set('/data/a.docx', { text: 'theirs', at: ++clock });
+    heir.document!.ed.type('!');
+    ws.noteChange(heir);
+    await keeper.checkDisk(heir);
+    expect(keeper.isPaused(heir)).toBe(true);
+  });
+  it('has it when two windows are closed during the one save', async () => {
+    const { keeper, main, close, end } = await midSave(3);
+    const last = close(close(main));
+    await end();
+    await keeper.checkDisk(last);
+    expect([last.stamp?.modified, last.dirty, keeper.told.size]).toEqual([disk.get('/data/a.docx')!.at, false, 0]);
+  });
+  it('goes on with AutoSave once that save by hand is over, when it was held off until one', async () => {
+    const { keeper, main, close, end } = await midSave(2, (k, t) => { k.paused.add(t.id); });
+    const heir = close(main);
+    expect(keeper.isPaused(heir)).toBe(true);
+    await end();
+    expect(keeper.isPaused(heir)).toBe(false);
+  });
+  it('has the new file when that save was a Save As', async () => {
+    const { main, close, end } = await midSave(2, undefined, '/data/b.docx');
+    const heir = close(main);
+    await end();
+    expect([heir.ref, heir.name, heir.dirty]).toEqual([{ kind: 'path', path: '/data/b.docx' }, 'b.docx', false]);
   });
 });

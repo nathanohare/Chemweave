@@ -58,6 +58,12 @@ describe('Two ChemDraw objects of one structure in a Word file', () => {
     expect(await alts(xml)).toEqual([['Figure 1', 'Feed'], ['Figure 2', 'Product']]);
     // (the second is still the second: the first one's alt text of its atoms is not its own)
     expect(await alts(xml.replace('alt="Figure 2"', 'alt="Figure 1"'))).toEqual([['Figure 1', 'Feed'], ['Figure 1', undefined]]);
+    expect(await alts(xml.replace('alt="Figure 1"', 'alt="Figure 2"'))).toEqual([['Figure 2', undefined], ['Figure 2', 'Product']]);
+    // (moved past each other in Word, each is still itself)
+    expect(await alts(xml.replace('alt="Figure 1"', 'alt="F"').replace('alt="Figure 2"', 'alt="Figure 1"').replace('alt="F"', 'alt="Figure 2"'))).toEqual([['Figure 2', 'Product'], ['Figure 1', 'Feed']]);
+    // (and a copy made in Word of the first one, put before the second, is one of the first)
+    const object = /<w:r>(?:(?!<w:r>).)*?<w:object.*?<\/w:object><\/w:r>/s.exec(xml)![0];
+    expect(await alts(xml.replace(object, object + object))).toEqual([['Figure 1', 'Feed'], ['Figure 1', 'Feed'], ['Figure 2', 'Product']]);
   });
 });
 
@@ -73,7 +79,7 @@ describe('A dotted line made solid in ChemDraw', () => {
   });
 });
 
-it('the frozen-print check gives lists renamed together the names that lose least in all', () => {
+it('the frozen-print check finds the pairs of renamed lists that lose less in all than the closest pair first', () => {
   const lists = (...l: [string, string[]][]) => `const F = [${l.map(([what, frozen]) => `{ what: '${what}', frozen: ${JSON.stringify(frozen)} }`).join(', ')}];`;
   // a list whose values the other has too: it is d, and c is the longer one with 3 gone
   expect(lostFrozen(lists(['a', ['1']], ['b', ['1', '2', '3']]), lists(['c', ['1', '2']], ['d', ['1']]))).toEqual(['3']);

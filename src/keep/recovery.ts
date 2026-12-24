@@ -385,7 +385,7 @@ export class Recovery {
   /** The tab is closed: its copy goes now, not with the next round of copies, so a crash before that doesn't bring back what was saved or discarded. */
   closed(id: number): Promise<void> {
     return this.serial(async () => {
-      this.dropMaking(id);
+      this.making.delete(id);
       if (this.tabs.has(id)) await this.dropTabs([id]);
     });
   }

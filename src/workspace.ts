@@ -845,13 +845,19 @@ export class Workspace {
     }
   }
 
-  /** A save of `tab` that ended after another window took over its file (handOver): the file is that window's, saved as this save left it. */
-  private savedForHeir(tab: Tab, was: FileRef): void {
-    let heir = this.heirs.get(tab);
-    for (let next = heir; next; next = this.heirs.get(next)) heir = next;
-    if (!heir || !sameRef(tab.ref, was) || !sameRef(heir.ref, was)) return;
-    Object.assign(heir, { stamp: tab.stamp, stampUnknown: tab.stampUnknown, savedAt: tab.savedAt, savedHow: tab.savedHow, savedEdits: tab.savedEdits, dirty: tab.dirty });
-    this.syncWindows(heir);
+  /** The tab, or once it is closed, the window that has taken over what it held (that window's own, and so on). */
+  private heirOf(tab: Tab): Tab {
+    for (let h = this.heirs.get(tab); h && !this.tabs.includes(tab); h = this.heirs.get(tab)) tab = h;
+    return tab;
+  }
+
+  /** The tab a save of `tab` was for: the window that took over its file while it was written (handOver), which then has the file as this save left it. */
+  private savedFor(tab: Tab, was: FileRef): Tab {
+    const heir = this.heirOf(tab);
+    if (heir === tab || !(heir.ref === was || sameRef(heir.ref, was))) return tab;
+    Object.assign(heir, { ref: tab.ref, name: tab.name, stamp: tab.stamp, stampUnknown: tab.stampUnknown, savedAt: tab.savedAt, savedHow: tab.savedHow, savedEdits: tab.savedEdits, dirty: tab.dirty });
+    delete heir.wordInside;
+    return heir;
   }
 
   /** The tab owning a file is closing while other windows of its document are open: the next window takes over the file. */
@@ -860,6 +866,7 @@ export class Workspace {
     if (!next) return null;
     next.windowOf = null;
     Object.assign(next, { ref: main.ref, name: main.name, stamp: main.stamp, stampUnknown: main.stampUnknown, autoSave: main.autoSave, savedAt: main.savedAt, savedHow: main.savedHow, savedEdits: main.savedEdits, dirty: main.dirty });
+    if (main.wordInside) next.wordInside = true;
     for (const w of this.tabs) if (w.windowOf === main) w.windowOf = next;
     // (a save of the file not over yet, on a drive that stopped answering: this window's saves wait for it too, or its older contents could land last)
     const under = this.writing.get(main);
@@ -1253,7 +1260,7 @@ export class Workspace {
     const was = this.active;
     for (let t of tabs) {
       // (closed meanwhile, another window of the document has what it held)
-      for (let h = this.heirs.get(t); h && !this.tabs.includes(t); h = this.heirs.get(t)) t = h;
+      t = this.heirOf(t);
       while (this.tabs.includes(t) && t.dirty && t.ref.kind === 'none') {
         // (typing held in a cell by a data validation alert would be lost: asked about from where it is then)
         if (t !== this.active && !this.hooks.typingHeld?.(this.active)) this.activate(t);
@@ -2246,7 +2253,7 @@ export class Workspace {
       }
       if (own === 'new' && fileThereAlready(e)) throw e;
       const msg = `Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`;
-      if (auto) this.hooks.autoSaveFailed?.(tab, msg);
+      if (auto) this.hooks.autoSaveFailed?.(this.heirOf(tab), msg);
       else await showError(msg);
       return false;
     }
@@ -2267,9 +2274,9 @@ export class Workspace {
     tab.stamp = await stampOf(ref);
     // (one that couldn't be taken leaves the file unchecked: the next save asks, as an SI project's does)
     tab.stampUnknown = !tab.stamp && (ref.kind === 'path' || ref.kind === 'handle');
-    this.syncWindows(tab);
-    this.savedForHeir(tab, was);
-    this.hooks.saved?.(tab, typeof enc.data === 'string' ? new TextEncoder().encode(enc.data) : enc.data, how, was);
+    const of = this.savedFor(tab, was);
+    this.syncWindows(of);
+    this.hooks.saved?.(of, typeof enc.data === 'string' ? new TextEncoder().encode(enc.data) : enc.data, how, was);
     if (ref.kind === 'path' && !this.quiet) this.hooks.remember?.(ref.path);
     else if (ref.kind === 'handle' && !this.quiet) this.hooks.rememberHandle?.(ref.handle);
     this.hooks.changed();

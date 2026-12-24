@@ -720,13 +720,13 @@ export class Keeper {
   // ---------------------------------------------------------------- changed on disk
 
   private async checkDisk(t: Tab): Promise<void> {
-    if (t.ref.kind === 'none' || !t.stamp || this.prefs.changedOnDisk === 'ignore' || this.isWriting(t)) return;
+    if (t.ref.kind === 'none' || !t.stamp || this.prefs.changedOnDisk === 'ignore' || this.isSaving(t)) return;
     const writes = this.writes.get(t.id) ?? 0, ref = t.ref;
     const disk = await stampOf(ref);
     // (saved somewhere else meanwhile: an answer that took its time is about another file)
     if (!sameRef(ref, t.ref)) return;
     // this app wrote the file meanwhile (or is writing it): the stamp read may be from half way through
-    if (this.isWriting(t) || (this.writes.get(t.id) ?? 0) !== writes) return;
+    if (this.isSaving(t) || (this.writes.get(t.id) ?? 0) !== writes) return;
     if (!this.ws.tabs.includes(t)) return;
     if (sameStamp(disk, t.stamp)) {
       // back as it was after being missing for a while (a sync putting it back): AutoSave goes on
