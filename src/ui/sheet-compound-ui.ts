@@ -9,9 +9,9 @@ import type { Sheet } from '../sheet/workbook';
 import { hasWildcard } from '../chem/formula';
 import { fitsOnSheet, colName, cellName, keyOf, rowOf, colOf, sameRange, inRange, rangesOverlap, SHIFT_OFF_SHEET, type Range } from '../sheet/refs';
 import { isError } from '../sheet/values';
-import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
+import { calculatedIn, cellHoldsContent, mergedAcross } from '../sheet/cell-holds';
 import { type CompoundCard, COMPOUND_FIELDS, cardFields } from '../sheet/compound';
-import { pubchemCard, PubChemError } from '../chem/pubchem';
+import { foundAsText, pubchemCard, PubChemError, type FoundAs } from '../chem/pubchem';
 import { followLink } from './links-ui';
 
 export interface CompoundUiHost {
@@ -119,8 +119,10 @@ export class SheetCompounds {
     if (!list.length && wildNote) { this.host.flash(wildNote.trim(), 8000); return; }
     if (!list.length) { this.host.flash(onlyCards ? 'Select cells holding compounds first.' : 'Select cells with names (Aspirin, DMAP, THF), CAS numbers or drawn structures first.', 6000); return; }
     this.busy = true;
-    const found: { r: number; c: number; card: CompoundCard; shown: string; was: unknown; sid?: number }[] = [];
+    const found: { r: number; c: number; card: CompoundCard; shown: string; was: unknown; sid?: number; drawn?: boolean }[] = [];
     const missed: string[] = [];
+    /** Racemates and relative configurations PubChem has only as the enantiomer drawn. */
+    let drawn = 0;
     /** Why the lookup stopped partway, and how many it left (empty when it reached the end). */
     let stopped = '';
     try {
@@ -130,15 +132,16 @@ export class SheetCompounds {
         // a card looked up again keeps its measured fields if it had them
         const want = onlyCards ? measured || COMPOUND_FIELDS.some((f) => f.slow && s.cell(t.r, t.c)?.compound?.fields[f.name] !== undefined) : measured;
         let card: CompoundCard | null;
+        const said = { as: undefined as FoundAs | undefined };
         try {
-          card = await pubchemCard(t.q, want);
+          card = await pubchemCard(t.q, want, undefined, (as) => { said.as = as; });
         } catch (e) {
           const left = list.length - i;
           stopped = `${e instanceof PubChemError ? e.message : 'Could not reach PubChem.'}${list.length > 1 ? ` ${left} of ${list.length} cells ${left === 1 ? 'was' : 'were'} not looked up.` : ''}`;
           if (!found.length) { this.host.flash(stopped, 8000); return; }
           break;
         }
-        if (card) found.push({ ...t, card: { ...card, name: t.shown } });
+        if (card) found.push({ ...t, card: { ...card, name: t.shown }, drawn: said.as === 'drawn' });
         else missed.push(t.shown);
       }
     } finally {
@@ -162,12 +165,14 @@ export class SheetCompounds {
             : cell?.structure || sh.spillOwner.has(k) || sh.effectiveInput(f.r, f.c)?.startsWith('=') || sh.values.get(k) !== f.was) continue;
         sh.setCompound(f.r, f.c, f.card);
         made++;
+        if (f.drawn) drawn++;
       }
     });
     if (!wrote) return;
     if (!made) { this.host.flash('The cells changed during the PubChem lookup, so they were left unchanged. Try again.' + (stopped && ` ${stopped}`), stopped ? 9000 : 6000); return; }
+    const drawnNote = !drawn ? '' : list.length === 1 ? ` ${foundAsText('drawn')}` : ` ${drawn} ${drawn === 1 ? 'is a racemate or has a relative configuration' : 'are racemates or have relative configurations'}: ${drawn === 1 ? 'its record is' : 'their records are'} of the enantiomer drawn.`;
     const header = missed.length === 1 && list[0].shown === missed[0];
-    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${stopped && ` ${stopped}`}${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a property column.${wildNote}`, (missed.length && !header) || wildNote || stopped ? 9000 : 5000);
+    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${stopped && ` ${stopped}`}${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a property column.${wildNote}${drawnNote}`, (missed.length && !header) || wildNote || drawnNote || stopped ? 9000 : 5000);
   }
 
   refreshCards(): Promise<void> {
@@ -205,17 +210,21 @@ export class SheetCompounds {
     const region = table?.range ?? s.currentRegion(r, c);
     const col = region.c2 + 1;
     if (!fitsOnSheet({ r1, c1: col, r2, c2: col })) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-    const head = r1 > 0 && !s.cell(r1 - 1, c)?.compound && (table ? table.range.r1 === r1 - 1 : typeof s.values.get(keyOf(r1 - 1, c)) === 'string') ? r1 - 1 : -1;
+    // (a title merged over this column and the next is no heading of this one: a table's own must be unmerged first)
+    const title = !table && mergedAcross(s, col, r1 - 1, r1 - 1);
+    const head = r1 > 0 && !title && !s.cell(r1 - 1, c)?.compound && (table ? table.range.r1 === r1 - 1 : typeof s.values.get(keyOf(r1 - 1, c)) === 'string') ? r1 - 1 : -1;
     // the cells the column takes: a table's whole height, as the table grows over them, and any compounds below it
     const grows = !!table && table.range.c2 === col - 1;
     const top = head >= 0 ? head : r1;
     const area = { r1: grows ? Math.min(top, table.range.r1) : top, c1: col, r2: grows ? Math.max(r2, table.range.r2) : r2, c2: col };
+    // (a merged block over the compounds and the new column: a column put in would widen it, its heading or a value in a covered cell)
+    if (mergedAcross(s, col, area.r1, area.r2)) { this.host.flash('A merged cell beside the compounds is in the way. Unmerge it, then insert the data.', 8000); return; }
     // (content, results with nothing typed in their cells, which a formula put there would write over or block,
     // and the cells an array that is blocked now would fill)
     const used = s.keysIn(area).some((k) => cellHoldsContent(s.cells.get(k))) || calculatedIn(s, area)
       || [...s.spillWanted.values(), ...s.dataTables.map((t) => t.ref), ...s.pivots.flatMap((p) => p.last ?? [])].some((R) => rangesOverlap(R, area))
       // (a table grown over merged cells or another table is one Excel can't open: a column is put in there too)
-      || (grows && (s.merges.some((m) => rangesOverlap(m, area)) || s.tables.some((t) => rangesOverlap(t.range, area))));
+      || s.merges.some((m) => rangesOverlap(m, area)) || (grows && s.tables.some((t) => rangesOverlap(t.range, area)));
     // (a data table's results are worked out from the column just left of them: one put in between would part them)
     if (used && s.dataTables.some((t) => t.ref.c1 <= col && t.ref.c2 >= col)) { this.host.flash('A data table (What-If Analysis) is in the way. Move the compounds or the data table, then insert the data.', 8000); return; }
     if (used && s.insertLosesData('col', col, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }

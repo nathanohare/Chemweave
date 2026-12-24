@@ -72,6 +72,11 @@ export async function handleFor(entry: string): Promise<FileHandle | null> {
   return ok ? h : null;
 }
 
+/** Will the browser ask for permission before it reads this file (a handle kept from an earlier visit)? */
+export async function waitsForPermission(h: FileHandle): Promise<boolean> {
+  return (await (h as Handle).queryPermission?.({ mode: 'read' }).catch(() => 'granted')) === 'prompt';
+}
+
 /** Forget the handles no longer in the list. */
 export async function forgetHandles(list: readonly string[]): Promise<void> {
   const keep = new Set(list.map((x) => handleEntry(x)?.id).filter(Boolean));

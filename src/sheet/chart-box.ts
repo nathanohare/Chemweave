@@ -531,9 +531,10 @@ const sameNumber = (a: string, b: string): boolean => /^-?\d+(\.\d+)?$/.test(a) 
  * Do two boxes chart the same numbers (so our own copy can stand in for what Word or PowerPoint saved)? `olderBox`: `b` is
  * from a file whose box and whisker charts may have been saved without their outer category levels, so its having none
  * says nothing (the print kept with a chart says so then: it has the levels' reference where they were saved). `da`: the
- * data of `a` as it was saved, where that is not all of it.
+ * data of `a` as it was saved, where that is not all of it (`full`): a label left out there is blank in the file, or whole
+ * where another series that has the same labels saved it.
  */
-export function sameBoxData(a: ChartBox, b: ChartBox, olderBox = false, da = boxData(a)): boolean {
+export function sameBoxData(a: ChartBox, b: ChartBox, olderBox = false, da = boxData(a), full = da): boolean {
   if (sameAsTyped(a, b)) return true;
   const db = boxData(b);
   if (da.length !== db.length) return false;
@@ -541,14 +542,15 @@ export function sameBoxData(a: ChartBox, b: ChartBox, olderBox = false, da = box
   // (the outer category levels too: labels changed in Word or PowerPoint are theirs to show)
   // (a level with no labels the same however long: one left out past the budget is saved with none, and comes
   // back from Word or PowerPoint as a blank for each category)
-  const levels = (l: string[][] | undefined) => (l ?? []).map((x) => (x.some(Boolean) ? x.join('\u0001') : '')).join('\u0002');
+  const texts = (saved: string[], whole: string[], read: string[]) => saved.length === read.length && read.every((t, j) => t === saved[j] || (!saved[j] && t === whole[j]));
+  const levels = (saved: string[][] = [], whole: string[][] = [], read: string[][] = []) => saved.length === read.length && read.every((l, k) => (!l.some(Boolean) && !saved[k].some(Boolean)) || texts(saved[k], whole[k], l));
   // (labels are saved as they are drawn, a date or 50%: read back they are that text)
   // (an x-y chart saves only the numbers of its x values, compared as such: a text among them is a gap in the file)
   const xy = isXY(a.chart.kind);
-  const labels = (p: (typeof da)[number], q: (typeof da)[number]) => (xy && p.cats.length === q.cats.length && q.cats.every((t, j) => t === '' || t === p.cats[j] || Number.isFinite(p.xs[j]))) || p.cats.join('\u0001') === q.cats.join('\u0001') || catTexts(p).join('\u0001') === catTexts(q).join('\u0001');
+  const labels = (p: (typeof da)[number], f: (typeof da)[number], q: (typeof da)[number]) => (xy && p.cats.length === q.cats.length && q.cats.every((t, j) => t === '' || t === p.cats[j] || Number.isFinite(p.xs[j]))) || texts(p.cats, f.cats, q.cats) || texts(catTexts(p), catTexts(f), catTexts(q));
   // (a series renamed in Word or PowerPoint; a name not saved, past the most letters, says nothing)
   const name = (t: string) => t.replace(/\s+/g, ' ').trim();
-  return da.every((s, i) => (!name(db[i].name) || name(s.name) === name(db[i].name)) && same(s.ys, db[i].ys) && (!xy || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && labels(s, db[i]) && (levels(s.levels) === levels(db[i].levels) || (olderBox && a.chart.kind === 'box' && !db[i].levels?.length)));
+  return da.every((s, i) => (!name(db[i].name) || (!s.name && full[i].name) || name(s.name) === name(db[i].name)) && same(s.ys, db[i].ys) && (!xy || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && labels(s, full[i], db[i]) && (levels(s.levels, full[i].levels, db[i].levels) || (olderBox && a.chart.kind === 'box' && !db[i].levels?.length)));
 }
 
 

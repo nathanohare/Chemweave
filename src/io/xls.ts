@@ -36,8 +36,40 @@ interface SharedParts {
   bytes: number;
   /** The sheets left empty or cut short past that. */
   cut: number;
-  /** Where each sheet starts: one that lacks its EOF ends where the next begins. */
-  starts: Set<number>;
+  /** Where each sheet starts, and whether the list calls it a worksheet: one that lacks its EOF ends where the next begins. */
+  starts: Map<number, boolean>;
+  /** What goesOnAfter found, by where the chart begins. */
+  goesOn: Map<number, boolean>;
+  /** How many more bytes it may go through, for all the sheets together. */
+  ahead: number;
+}
+
+/**
+ * Whether the records of a sheet go on after the chart that begins at `at`, and any others right after it: then they are in
+ * the sheet, whatever the list of sheets says, and no sheets of their own. A listed worksheet, the end of the file or empty
+ * bytes there end the sheet before.
+ */
+function goesOnAfter(b: Uint8Array, at: number, parts: SharedParts): boolean {
+  const passed: number[] = [];
+  let depth = 0, on = false;
+  // bounded: each step passes a record's 4-byte head or more, and takes it from `ahead`
+  for (; at + 4 <= b.length && parts.ahead > 0; at += 4 + u16(b, at + 2)) {
+    parts.ahead -= 4 + u16(b, at + 2);
+    const id = u16(b, at);
+    if (id === R.BOF) {
+      if (at + 8 <= b.length && u16(b, at + 6) === WORKSHEET && (depth === 0 || parts.starts.get(at))) break;
+      if (depth === 0) {
+        // (found out before, for the sheet or chart before this one)
+        const known = parts.goesOn.get(at);
+        if (known !== undefined) { on = known; break; }
+        passed.push(at);
+      }
+      depth++;
+    } else if (id === R.EOF && depth > 0) depth--;
+    else if (depth === 0) { on = id !== 0; break; }
+  }
+  for (const p of passed) parts.goesOn.set(p, on);
+  return on;
 }
 
 /**
@@ -68,8 +100,12 @@ function records(b: Uint8Array, at: number, parts?: SharedParts): Rec[] {
   let again = false;
   const from = at;
   while (at + 4 <= b.length) {
-    if (at !== from && parts?.starts.has(at)) break;
     const id = b[at] | (b[at + 1] << 8), len = b[at + 2] | (b[at + 3] << 8);
+    // (only where a sheet of that kind does begin: a damaged list can name a place in the middle of a good sheet, or a chart in it)
+    if (at !== from && id === R.BOF && parts?.starts.has(at)) {
+      const sheet = at + 8 <= b.length && u16(b, at + 6) === WORKSHEET;
+      if (parts.starts.get(at) === sheet && (sheet || (depth === 0 && !goesOnAfter(b, at, parts)))) break;
+    }
     const data = b.subarray(at + 4, Math.min(b.length, at + 4 + len));
     if (parts) {
       if (parts.bytes <= 0) { parts.cut++; break; }
@@ -445,6 +481,9 @@ export const MAX_XLS_SHEETS = 5_000;
  */
 const MAX_SHARED_SHEETS = 8;
 
+/** The kind of sheet a BOF record begins: a worksheet's ([MS-XLS] 2.4.21). */
+const WORKSHEET = 0x0010;
+
 /** An .xls sheet ends at column IV (Excel 97 to 2003: 65,536 rows by 256 columns). */
 const XLS_COLS = 256;
 
@@ -497,7 +536,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const xtiRaw: { book: number; first: number; last: number }[] = [];
   const nameRecs: { name: string; builtin: boolean; itab: number; d: Uint8Array; at: number; cce: number; breaks: number[] }[] = [];
   let otherSheets = 0, sheetsPast = 0;
-  const starts = new Set<number>();
+  const starts = new Map<number, boolean>();
   for (const rec of globals) {
     const d = rec.data;
     switch (rec.id) {
@@ -538,7 +577,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       }
       case R.BOUNDSHEET: {
         const type = d[5];
-        starts.add(u32(d, 0));
+        starts.set(u32(d, 0), type === 0);
         if (type !== 0) { otherSheets++; tabs.push(undefined); break; }
         if (sheets.length >= MAX_XLS_SHEETS) { sheetsPast++; tabs.push(undefined); break; }
         tabs.push(sheets.length);
@@ -612,7 +651,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       formulaRoom -= Math.max(0, (end - at) / 4 + length - FORMULA_FREE);
     }
   };
-  const parts: SharedParts = { read: new Uint8Array(stream.length), sheets: MAX_SHARED_SHEETS, bytes: 4 * stream.length, cut: 0, starts };
+  const parts: SharedParts = { read: new Uint8Array(stream.length), sheets: MAX_SHARED_SHEETS, bytes: 4 * stream.length, cut: 0, starts, goesOn: new Map(), ahead: 4 * stream.length };
   /** The shared strings as cells take them, each made once, however many cells have it. */
   const sstInput: (string | undefined)[] = [];
   const fileVals = new Map<Sheet, Map<number, FileValue>>();
@@ -624,6 +663,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       const merges: Range[] = [];
       let filtering = false, active = false;
       const listed = new Set<number>();
+      // (Excel's column records don't overlap: a damaged file's are read only so far)
+      let colBudget = 4 * XLS_COLS;
       const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[]; home: string; unreadable?: boolean }[] = [];
       /** The cell of the last FORMULA record: the one a SHRFMLA record goes with. */
       let lastFormula = '';
@@ -760,7 +801,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             // (one that ends before its width is from a damaged file)
             if (d.length < 6) break;
             const first = u16(d, 0), last = Math.min(u16(d, 2), 255), w = u16(d, 4), opts = d.length >= 10 ? u16(d, 8) : 0;
-            for (let k = first; k <= last; k++) {
+            for (let k = first; k <= last && colBudget > 0; k++, colBudget--) {
               s.setColWidth(k, pxFromWidth(w / 256));
               if (opts & 1) s.setColHidden(k, true);
             }
