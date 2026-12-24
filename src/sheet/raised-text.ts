@@ -72,19 +72,20 @@ export function pastedBlock(text: string, html?: string | null): CellBlock {
   return { rows: rows.length, cols, cells: rows.map((x, i) => x.map((t, j) => (t === '' ? undefined : raised?.get(`${i},${j}`) ?? { input: t } as Cell))), origin: null };
 }
 
-/** A cell's text with its raised and lowered parts as letters of their own, 10⁵; undefined where a part has no such letters. */
-export function inRaisedLetters(runs: NonNullable<Cell['runs']>): string | undefined {
-  let out = '';
-  for (const r of runs) {
-    if (!r.pos) { out += r.text; continue; }
-    const letters = r.pos === 'sub' ? '₀₁₂₃₄₅₆₇₈₉₊₋₋₋' : '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁻';
-    for (const ch of r.text) {
-      const at = '0123456789+-−–'.indexOf(ch);
-      if (at < 0) return undefined;
-      out += letters[at];
-    }
+/**
+ * What to type for a cell's text with its raised and lowered parts as letters of their own, 10⁵. A part that has no such
+ * letters, as the a of a footnote, is left plain, and the cell is still text where it was so (its leading apostrophe kept).
+ */
+export function inRaisedLetters(cell: Cell): string {
+  const plain = '0123456789+-−– \u00a0';
+  let out = '', left = false;
+  for (const r of cell.runs ?? []) {
+    const letters = r.pos === 'sub' ? '₀₁₂₃₄₅₆₇₈₉₊₋₋₋ \u00a0' : '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁻ \u00a0';
+    const can = !!r.pos && [...r.text].every((ch) => plain.includes(ch));
+    if (r.pos && !can) left = true;
+    out += can ? [...r.text].map((ch) => letters[plain.indexOf(ch)]).join('') : r.text;
   }
-  return out;
+  return cell.input?.startsWith("'") && (left || /^\s*[='+-]/.test(out)) ? `'${out}` : out;
 }
 
 /** A cell's text in runs, raised and lowered as `moved` says from its `next` on; `at` is where the text starts among the letters without spaces. */

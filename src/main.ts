@@ -434,7 +434,7 @@ import { structurePlace } from './sheet/layout';
 import type { SheetFileDeps } from './io/sheet-files';
 import { fromEmbedSource, setInstalledChemdrawProg, type Embedded } from './io/ole-object';
 import { objectPicture, type ObjectPicture } from './render/object-picture';
-import { ACS_1996, ANSWERS_STEP, BOND_END_CHOICES, bondEndPrefs, cleanAnswers, DocStyle, docMapLook, GROUP_ANSWERS, keepAnswers, MAP_LOOKS, mapLookPrefs, type GroupAnswer, type MapBoxStyle, type PasteAnswers, type MapLook } from './style';
+import { newArrowSizes, ACS_1996, ANSWERS_STEP, BOND_END_CHOICES, bondEndPrefs, cleanAnswers, DocStyle, docMapLook, GROUP_ANSWERS, keepAnswers, MAP_LOOKS, mapLookPrefs, type GroupAnswer, type MapBoxStyle, type PasteAnswers, type MapLook } from './style';
 import { depthShadePrefs, type DepthShade } from './render/depth-shade';
 import { depthShadeFields } from './ui/depth-shade-fields';
 import { emptyTable, tableFromCells } from './table';
@@ -5282,7 +5282,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   ];
   finishTyping();
   renderer.useStyle(doc);
-  const bl = doc.style.bondLength, gap = bl * 1.2, lw = doc.style.lineWidth;
+  const bl = doc.style.bondLength, gap = bl * 1.2;
   const made: number[] = [], arrows: number[] = [], caps: number[] = [], brackets: number[] = [];
   // (with the atoms' labels, so HO at the end of one structure doesn't run into the next)
   const boxOf = (ids: number[]) => atomsBox(doc, ids, editor.measure());
@@ -5367,7 +5367,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
         ax += b.x2 - b.x1 + gap * 0.5;
       }
       const head = Math.max(tail + bl * 3, ax + gap * 0.5 - gap * 0.5 + gap * 0.5);
-      arrows.push(doc.addArrow({ tail: { x: tail, y: 0 }, head: { x: head, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5 }).id);
+      arrows.push(doc.addArrow({ tail: { x: tail, y: 0 }, head: { x: head, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, ...newArrowSizes(doc.style) }).id);
       x = head + gap;
       mols!.products.forEach((mb, i) => {
         if (i) { x += gap * 0.5; x += plus(x) + gap * 0.5; }
@@ -12395,7 +12395,7 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
     return { picture: !!(await nativeFirst(['PNG', 'CF_ENHMETAFILE', 'CF_DIB'])), foreign: true };
   }
   const menu = e ? null : await readMenuClipboard();
-  const text = menu ? menu.text : e?.clipboardData?.getData('text/plain') ?? '';
+  const text = e ? e.clipboardData?.getData('text/plain') ?? '' : menu!.text;
   // the mark a copy made here puts in its HTML table (a cut pending asks: the text alone can't tell it from the same text copied elsewhere)
   let mark: Pick<ClipboardCells, 'copyId' | 'foreign'> = {};
   let html: string | null = null;

@@ -760,7 +760,7 @@ class ChartPane {
     const block = pastedBlock(text, html);
     if (!block.rows) return;
     // (a chart keeps the letters of its data and not their looks: a raised part goes in as raised letters)
-    for (const row of block.cells) row.forEach((x, j) => { const t = x?.runs && inRaisedLetters(x.runs); if (t) row[j] = { input: t }; });
+    for (const row of block.cells) row.forEach((x, j) => { if (x?.runs) row[j] = { input: inRaisedLetters(x) }; });
     const { r, c } = view.sel.active;
     wb.edit('Paste', () => sheet.paste({ row: r, col: c }, block, 'all'));
     view.select({ r1: r, c1: c, r2: r + block.rows - 1, c2: c + block.cols - 1 }, { r, c }, { r, c });

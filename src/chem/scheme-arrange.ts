@@ -4,6 +4,7 @@
 // with their arrows and compound numbers with their structures, so a scheme can be switched
 // from one arrangement to another and back.
 
+import { newArrowSizes } from '../style';
 import type { Arrow, Doc, StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, cross, dot, mul, sub, fromAngle, dist } from '../geom';
@@ -1021,7 +1022,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
         // (with a kind chosen by hand, as a double shaft set to Reaction, so it stays a reaction step)
         ...(first.kind && !first.sweep && !first.bez?.length ? { kind: first.kind } : {}),
       }
-      : { headLength: doc.style.arrowHeadLength ?? lw * 10, headWidth: doc.style.arrowHeadWidth ?? lw * 2.5 };
+      : newArrowSizes(doc.style);
     for (const [id, a] of plan.arrows) {
       const r = doc.arrows.get(id)!;
       // (a line or an arc as laid out: a Bézier curve the arrow had is left behind, or it would stay curved)
@@ -1041,7 +1042,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
     for (const id of plan.removed) doc.removeArrow(id);
     const ids: number[] = [];
     for (const a of plan.added) {
-      const small = a.small ? smallHead(lw, look) : {};
+      const small = a.small ? smallHead(look.lineWidth ?? lw, look) : {};
       const owner = a.reagentOf?.arrow ?? (a.reagentOf?.added !== undefined ? ids[a.reagentOf.added] : undefined);
       const r = doc.addArrow({
         ...DEFAULT_ARROW, ...look, ...small, ...(a.small ? { headStyle: (a.noHead ? 'none' : 'full') as Arrow['headStyle'], tailStyle: 'none' as const, line: 'solid' as const } : {}),

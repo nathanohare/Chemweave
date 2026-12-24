@@ -13,7 +13,7 @@ import * as clipboard from '../src/io/clipboard';
 import { Doc } from '../src/model';
 import { Renderer } from '../src/render/renderer';
 import { newChartBox } from '../src/sheet/chart-box';
-import { closeChartPane, openChartPane, type ChartBinding } from '../src/ui/chart-editor';
+import { closeChartPane, flushChartPane, openChartPane, type ChartBinding } from '../src/ui/chart-editor';
 
 HTMLCanvasElement.prototype.getContext = (() => null) as never;
 vi.stubGlobal('ResizeObserver', class { observe() { /* no layout in jsdom */ } disconnect() { /* nor here */ } });
@@ -27,11 +27,13 @@ describe('Arrange Scheme', () => {
       const atoms = new Set<number>();
       doc.edit('Draw', () => { for (const x of [0, 100, 200]) { const a = doc.addAtom(x, 0, 6), b = doc.addAtom(x + 14, 0, 8); doc.addBond(a.id, b.id, 1); atoms.add(a.id).add(b.id); } });
       applyArrange(doc, m, planArrange(doc, m, { atoms, captions: new Set(), arrows: new Set(), shapes: new Set() } as never, { kind: 'rows', perRow: 3 } as never)!);
-      return [...doc.arrows.values()].map((r) => [r.headLength, r.headWidth]);
+      return [...doc.arrows.values()].map((r) => [r.headLength, r.headWidth, r.lineWidth]);
     };
-    expect(heads({ arrowHeadLength: 9, arrowHeadWidth: 4 })).toEqual([[9, 4], [9, 4]]);
+    expect(heads({ arrowHeadLength: 9, arrowHeadWidth: 4 })).toEqual([[9, 4, undefined], [9, 4, undefined]]);
+    // (an arrow width of 2 and no head size: the head is 10 and 2.5 of those, as the Arrow tool draws it)
+    expect(heads({ arrowWidth: 2, arrowHeadLength: undefined, arrowHeadWidth: undefined })).toEqual([[20, 5, 2], [20, 5, 2]]);
     const lw = new Doc().style.lineWidth;
-    expect(heads({ arrowHeadLength: undefined, arrowHeadWidth: undefined })).toEqual([[lw * 10, lw * 2.5], [lw * 10, lw * 2.5]]);
+    expect(heads({ arrowHeadLength: undefined, arrowHeadWidth: undefined })).toEqual([[lw * 10, lw * 2.5, undefined], [lw * 10, lw * 2.5, undefined]]);
   });
 });
 
@@ -66,8 +68,12 @@ describe('10⁵ copied from another program', () => {
       document.querySelector('.cpane .cpane-grid, .cpane-grid')!.dispatchEvent(e);
     };
     paste('105\t2e-3\t105', '<table><tr><td>10<sup>5</sup></td><td>2e<sup>-3</sup></td><td>105</td></tr></table>');
-    closeChartPane();
+    flushChartPane();
     expect(seen.at(-1)![0].slice(0, 3)).toEqual(['10⁵', '2e⁻³', '105']);
+    // (a raised letter has no letter of its own to go in as; a raised 5.5 stays text, never the number 105.5)
+    paste('105 Ma\t105.5\t=105', '<table><tr><td>10<sup>5</sup> M<sup>a</sup></td><td>10<sup>5.5</sup></td><td>=10<sup>5</sup></td></tr></table>');
+    closeChartPane();
+    expect(seen.at(-1)![0].slice(0, 3)).toEqual(["'10⁵ Ma", "'105.5", "'=10⁵"]);
   });
 
   it('is read by a Paste from the menu together with its text, so the browser asks once', async () => {
