@@ -1501,7 +1501,7 @@ export class SheetMode {
     })) return;
     if (values.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
     else if (lost) this.host.flash(kept === null ? `Merging removes the link${lost > 1 ? 's' : ''} of the other cells (Undo brings ${lost > 1 ? 'them' : 'it'} back).`
-      : kept === values[0] && kept !== corner ? 'Merging keeps only one link, that of the value kept (Undo brings the others back).' : 'Merging keeps only the upper left link (Undo brings the others back).', 6000);
+      : kept === values[0] && kept !== corner ? `Merging keeps only one link, that of the value kept (Undo brings the other${lost > 1 ? 's' : ''} back).` : `Merging keeps only the upper left link (Undo brings the other${lost > 1 ? 's' : ''} back).`, 6000);
   }
 
   private colourMenu(x: number, y: number, which: 'color' | 'fill'): void {
@@ -2240,12 +2240,22 @@ export class SheetMode {
       // (OK with the drawing unchanged changes nothing: a structure read from a file keeps the
       // record it was read from, one that couldn't be drawn included)
       // (rows or columns put in or taken out while it was open: the drawing goes back to the structure it came from, wherever that is now)
-      // (a copy of it is another cell's, so where its own cell went comes first; an Undo meanwhile puts it back without telling)
+      // (a copy of it is another cell's, so where its own cell went comes first)
       place.stop();
       const holds = (k: number) => s.cells.get(k)?.structure === cell?.structure;
       const now = place.at && (!cell?.structure || holds(keyOf(place.at.row, place.at.col))) ? place.at : null;
       if (now) { r = now.row; c = now.col; }
       else if (cell?.structure && !holds(keyOf(r, c))) for (const k of s.cells.keys()) if (holds(k)) { r = rowOf(k); c = colOf(k); break; }
+      // (its cell was deleted meanwhile: never over what has moved there, but in the first empty cell to the right, and that is said)
+      const gone = !place.at && !(cell?.structure && holds(keyOf(r, c)));
+      if (gone) {
+        if (isBlankDrawing(contents)) { v.focus(); return; }
+        ({ row: r, col: c } = place.last);
+        const under = s.underMerge({ r1: r, c1: c, r2: r, c2: MAX_COLS - 1 });
+        const taken = (col: number) => s.hiddenCols.has(col) || cellHoldsContent(s.cell(r, col)) || s.values.has(keyOf(r, col)) || under(r, col);
+        while (c < MAX_COLS - 1 && taken(c)) c++; // bounded: a sheet has MAX_COLS columns
+        if (taken(c)) { this.host.flash('The cell for this structure was deleted while the drawing window was open, and its row has no empty cell.', 9000); return; }
+      }
       const was = s.cell(r, c)?.structure;
       // (nor does an empty drawing where there is no structure to take away: what was typed there meanwhile stays)
       if (!was && isBlankDrawing(contents)) { v.selectCell(r, c); v.focus(); return; }
@@ -2255,7 +2265,8 @@ export class SheetMode {
         const typed = isBlankDrawing(contents) || cell?.input === s.cell(r, c)?.input ? '' : s.cell(r, c)?.input ?? '';
         const spill = isBlankDrawing(contents) ? null : s.spillAt(r, c), stops = !!spill && !spill.blocked && (spill.row !== r || spill.col !== c);
         wb.edit(cell?.structure ? 'Change Structure' : 'Draw Structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
-        if (stops) this.host.flash(`The structure in ${cellName(r, c)} is in the way of the array from ${cellName(spill.row, spill.col)}, which now shows #SPILL!. Undo, or move the structure to another cell.`, 9000);
+        if (gone) this.host.flash(`The cell for this structure was deleted while the drawing window was open, so the structure is in ${cellName(r, c)}.`, 9000);
+        else if (stops) this.host.flash(`The structure in ${cellName(r, c)} is in the way of the array from ${cellName(spill.row, spill.col)}, which now shows #SPILL!. Undo, or move the structure to another cell.`, 9000);
         else if (typed) this.host.flash(`The structure replaced what was typed in ${cellName(r, c)} while the drawing window was open. Undo brings it back.`, 9000);
       }
       v.selectCell(r, c);
