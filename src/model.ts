@@ -264,6 +264,8 @@ export interface Atom {
    * dot for an H toward the viewer, a hashed one for an H away.
    */
   hDot?: 'dot' | 'dash';
+  /** Tables, diagrams or both lie over its structure without holding it: it was there first (editor/loose.ts). */
+  loose?: 'table' | 'diagram' | 'both';
   /** A stacked label with ChemDraw's LineHeight auto: its lines 1.15 of the size apart, not the tighter usual. */
   stackedLoose?: boolean;
   /** The file's node said which way the label runs (ChemDraw's LabelDisplay), so a save says so too. */
@@ -2259,7 +2261,8 @@ export interface Frame {
   atoms: number[];
   /**
    * An energy diagram's drawn species, in drawing order: the atom made for each atom of the species' stored
-   * structure, in that structure's order, 0 for one no longer there. The next redraw finds the species by it.
+   * structure, in that structure's order, 0 for one no longer there; then the other atoms a label of it was drawn
+   * out as (Expand Label). The next redraw finds the species by it.
    */
   speciesAtoms?: number[][];
   captions: number[];

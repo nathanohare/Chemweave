@@ -88,7 +88,7 @@ export function findDrawings(ink: Uint8Array, w: number, h: number, prose: Box[]
     const inside = found.filter((o) => o !== b && o.x >= b.x && o.y >= b.y && o.x + o.w <= b.x + b.w && o.y + o.h <= b.y + b.h);
     if (!inside.length) continue;
     const own = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && !!m[y * w + x] && label[Math.floor(y / c) * gw + Math.floor(x / c)] === b.id;
-    const out = new Set<Box>(ruled(b, (gx, gy) => (label[gy * gw + gx] === b.id ? count[gy * gw + gx] : 0), c, reach) || smoothRound(b, own, gap) ? [b] : inside);
+    const out = new Set<Box>(ruled(b, (gx, gy) => (label[gy * gw + gx] === b.id ? count[gy * gw + gx] : 0), c, reach) || ruledAskew(b, own, gap) || smoothRound(b, own, gap) ? [b] : inside);
     found = found.filter((o) => !out.has(o));
   }
   const kept = found
@@ -137,6 +137,37 @@ function ruled(b: Box & { ink: number }, at: (gx: number, gy: number) => number,
   let level = 0;
   for (let k = 0; k < on.length; k++) if (on[k]) level += at(gx0 + (k % nx), gy0 + Math.floor(k / nx));
   return level >= 0.5 * b.ink;
+}
+
+/**
+ * The same for lines a little askew, as on a scanned or photographed page: up to 5 degrees either way, and thin and straight, so that a
+ * zigzag chain of bonds is none, however long. Most of the ink lies in narrow bands that are inked most of the way across the box.
+ */
+function ruledAskew(b: Box & { ink: number }, own: (x: number, y: number) => boolean, gap: number): boolean {
+  // (in a very small picture a chain's zigzag is no wider than a line)
+  if (gap < 6) return false;
+  // the ink at places evenly spaced along the lines, looked across (for level lines: whole columns of pixels)
+  const inkAcross = (along: number, across: number, at: (i: number, j: number) => boolean) => {
+    const every = Math.max(1, Math.floor(along / 200)), places = Math.ceil(along / every), pts: [number, number][] = [];
+    for (let i = 0; i < places; i++) for (let j = 0; j < across; j++) if (at(i * every, j)) pts.push([i, j]);
+    return { every, places, pts, across };
+  };
+  const level = inkAcross(b.w, b.h, (i, j) => own(b.x + i, b.y + j)), upright = inkAcross(b.h, b.w, (i, j) => own(b.x + j, b.y + i));
+  const BAND = 2;
+  /** The ink on lines that drift to the side by `turn` for each pixel along them. */
+  const onLines = ({ every, places, pts, across }: typeof level, turn: number): number => {
+    const off = Math.ceil(Math.abs(turn) * places * every), n = Math.ceil((across + 2 * off) / BAND) + 2;
+    const inked = new Uint16Array(n), last = new Int32Array(n).fill(-1);
+    const band = ([i, j]: [number, number]) => Math.floor((j - turn * i * every + off) / BAND);
+    // (a line that lies on the edge of two bands is in both: each place counts for its own band and the next)
+    for (const p of pts) { const k = band(p); for (const q of [k, k + 1]) if (last[q] !== p[0]) { last[q] = p[0]; inked[q]++; } }
+    const line = (q: number) => inked[q] >= 0.75 * places;
+    return every * pts.reduce((sum, p) => { const k = band(p); return sum + (line(k) || line(k + 1) ? 1 : 0); }, 0);
+  };
+  // (each step moves the far end of a line by 3 pixels at most, 1.5 from its true place)
+  const steps = Math.ceil((0.09 * Math.max(b.w, b.h)) / 3);
+  for (let k = 1; k <= steps; k++) for (const turn of [(0.09 * k) / steps, (-0.09 * k) / steps]) if (onLines(level, turn) + onLines(upright, -turn) >= 0.7 * b.ink) return true;
+  return false;
 }
 
 /**

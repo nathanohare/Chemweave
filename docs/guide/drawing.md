@@ -215,7 +215,7 @@ To make a custom template, select a structure and click the first button on the 
 - **Frames**: rectangles (plain, rounded, with a shadow, dashed), ovals, circles drawn from the center, a filled circle, and plain, dashed, dotted and bold lines. Drag to draw; Shift while drawing an oval makes a circle. Drag the corner squares to resize.
 - **Brackets**: square, round and curly, transition-state brackets (square, with ‡ at the upper right), and a single left or right half of each kind. Drag a box to put brackets around it, or click a structure to bracket it.
 
-Select any arrow, shape or bracket to change its line width, color, dashes, fill, corners and shadow in the **Style** panel. When the Style panel floats over the canvas, it hides itself while nothing is selected, rather than sitting there empty, and comes back when you select something or open another of its sections.
+Select any arrow, shape or bracket to change its line width, color, dashes or dots, fill, corners and shadow in the **Style** panel. When the Style panel floats over the canvas, it hides itself while nothing is selected, rather than sitting there empty, and comes back when you select something or open another of its sections.
 
 ### Resonance structures
 
@@ -642,7 +642,7 @@ The hexagon button beside a species makes it a structure: a dashed box takes its
 
 **Energy Diagram…** draws a reaction energy diagram from a table: one row per species along the reaction coordinate, and a name and an energy column for each pathway (add pathways to compare routes, each in its own color; leave an energy empty where a pathway has nothing). Choose levels joined by dashed lines or a smooth curve, the axis quantity and unit (ΔG, ΔG°, ΔH, E, ΔE; kcal/mol, kJ/mol, eV), decimal places, the size, whether energies show, the axis, and marking the largest barrier on each pathway (ΔG‡ from the lowest point up to the highest after it). A species two pathways share is drawn once, in black.
 
-Double-click the diagram (or **Edit Energy Diagram…** in the Style panel or right-click menu) to change the numbers; the Style panel also switches the style and the extras immediately. Drag a corner to resize it and it is drawn again to fill the box. Structures you draw on it stay when it is redrawn.
+Double-click the diagram (or **Edit Energy Diagram…** in the Style panel or right-click menu) to change the numbers; the Style panel also switches the style and the extras immediately. Drag a corner to resize it and it is drawn again to fill the box. Structures you draw on it stay when it is redrawn, and one you delete stays deleted.
 
 The window's **Structure** column gives each species a structure of its own: click a cell to draw or edit it in a 6 × 4 in drawing box over the page, with the usual tools, as a spreadsheet cell's structure is drawn (**Enlarge** grows the box; Done brings the window back), or use its menu to paste one, look one up by name or SMILES, use the file's geometry or remove it. **Place structures** puts them above each level, below each level, or above peaks and below valleys. The **Position** column places each species along the reaction coordinate: type numbers in any units (only their spacing counts, so 0, 1, 1.5, 3 puts the third species close to the second) and leave a box empty to space that species evenly between its neighbors.
 

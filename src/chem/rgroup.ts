@@ -2,7 +2,7 @@
 // is in each compound. Each row's compound is made by putting its groups in place of the R
 // labels, so its formula and mass can be worked out.
 
-import { Doc } from '../model';
+import { Doc, type Atom } from '../model';
 import { maxOf } from '../io/min-max';
 import { isGenericLabel, rCountedAfter, tokenize } from './labels';
 import { haptoJoins, toMolfile, type MolExport } from './molfile';
@@ -120,18 +120,24 @@ export function withGroups(doc: Doc, atomIds: Iterable<number>, values: Record<s
   const tmp = new Doc();
   tmp.style = doc.style;
   tmp.reserveIds(maxOf([0, ...ids, ...[...ids].flatMap((id) => doc.adj.get(id) ?? [])]));
+  const noGroup = (a: Atom): boolean => !!a.label && !a.multi && !a.charge && !a.radical && !a.isotope && !doc.degree(a.id)
+    && isGenericLabel(a.label) && typedOf(valueIn(values, a.label)) === 'H';
+  // (a compound that is nothing else keeps its hydrogens)
+  const someLeft = [...ids].some((id) => !noGroup(doc.atoms.get(id)!));
   tmp.edit('r', () => {
     // every atom as drawn (a file's label read by its own rule, a ring's middle where a metal is
     // bonded), the multicentre points after the atoms they stand for, then the R groups replaced
     const order = [...ids].sort((p, q) => Number(!!doc.atoms.get(p)!.multi) - Number(!!doc.atoms.get(q)!.multi));
     for (const id of order) {
       const a = doc.atoms.get(id)!;
+      // (R = H bonded to nothing, a counterion's place left empty, is no hydrogen beside the compound, as in Expand Generic Structure)
+      if (someLeft && noGroup(a)) continue;
       const { x, y, z, ...rest } = a;
       const whole = a.label && !a.multi && isGenericLabel(a.label);
       const v = whole ? typedOf(valueIn(values, a.label!)) : undefined;
       tmp.addAtom(x, y, v === 'H' ? 1 : v ? 6 : z, {
         ...rest,
-        ...(a.multi ? { multi: a.multi.filter((m) => ids.has(m)) } : {}),
+        ...(a.multi ? { multi: a.multi.filter((m) => ids.has(m) && tmp.atoms.has(m)) } : {}),
         ...(a.ringOf ? { ringOf: a.ringOf.filter((m) => ids.has(m)) } : {}),
         ...(v === 'H' ? TYPED : v ? { ...TYPED, label: v } : {}),
       });
@@ -148,7 +154,7 @@ export function withGroups(doc: Doc, atomIds: Iterable<number>, values: Record<s
     const L = medianBond(tmp), made = fillLabels(tmp, ids, values, L, failed);
     for (const id of made) { const v = typedOf(valueIn(values, tmp.atoms.get(id)!.label!)); if (v) tmp.updateAtom(id, { ...TYPED, z: v === 'H' ? 1 : 6, label: v === 'H' ? null : v }); }
     // (the core's own R labels, not one left in a group as drawn or typed)
-    const drawn = [...ids, ...made].flatMap((id) => { const l = tmp.atoms.get(id)!.label, v = l && isGenericLabel(l) ? valueIn(values, l) : undefined; return isDrawnGroup(v) ? [[id, l!, v] as const] : []; });
+    const drawn = [...ids, ...made].flatMap((id) => { const l = tmp.atoms.get(id)?.label, v = l && isGenericLabel(l) ? valueIn(values, l) : undefined; return isDrawnGroup(v) ? [[id, l!, v] as const] : []; });
     for (const [id, l, v] of drawn) if (!graftGroup(tmp, id, v, L)) failed?.add(l);
   });
   return tmp;
