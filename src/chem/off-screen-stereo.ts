@@ -74,7 +74,8 @@ export const askStereo: StereoRunner = async (jobs) => {
     if (!run) throw new Error('No chemistry engine');
     const got = await run(jobs);
     if (into.size > KNOWN_MAX) into.clear();
-    jobs.forEach((j, i) => { if (got[i]) into.set(stereoKey(j), got[i]); });
+    // (one the engine ran out of time on is no answer: asked again, as LiveStereo does)
+    jobs.forEach((j, i) => { if (got[i] && !got[i].retryable) into.set(stereoKey(j), got[i]); });
     return got;
   } finally {
     // (a failure is an answer too: nothing is stuck)

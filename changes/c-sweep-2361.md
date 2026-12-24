@@ -1,0 +1,7 @@
+Fixed: Opening ChemDraw files: a mass number on an inner atom of a group label (the ¹⁸O of CH₂OH, the ³⁷Cl of CH₂Cl) went on the carbon the label joins by. It is now drawn, counted and saved on its own atom, and a note says so where the label can't show it (one O of CO₂H).
+Fixed: Map Atoms: in an esterification, an ester's hydrolysis, or an acetal's formation, the wrong C–O bond could be marked broken and made. Map Atoms now pairs these reactions as Animate Reaction does.
+Fixed: Slides, Document and Spreadsheet: R/S and E/Z labels stayed missing from drawings and exports after the chemistry engine once took too long. They are now worked out again.
+Fixed: Lone pairs: the oxygen of OPO₃²⁻ and OAsO₃²⁻ was given three lone pairs and the phosphorus of PO₃²⁻ one. They now get two and none.
+Fixed: Saving ChemDraw files: an arrow named by two reaction steps, changed to an arrow that is not a reaction arrow, stayed in one of the steps and was a reaction arrow again when the file was reopened.
+Fixed: Join: benzene joined by a bond next to the N of pyrrole, the O of furan, or the CH₂ of cyclopentadiene could leave a carbon with five bonds. The double bonds now move so that every atom has room.
+Fixed: Labels: salts such as MgCrO₄, Ag₂CrO₄, BaFeO₄, CaWO₄ and BiVO₄ were read with hydrogens that the formula doesn't have. They are now read as the metal ion and its chromate, ferrate, tungstate or vanadate.

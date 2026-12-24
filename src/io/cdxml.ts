@@ -31,7 +31,7 @@ import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text'
 import { readPageTag } from '../page-grid';
 import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
-import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
+import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
@@ -65,6 +65,8 @@ import { wedgeEnd } from '../chem/stereo';
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
 /** Said on opening a chair saved here with a wedge drawn by hand that disagrees with its shape: neither is changed. */
 export const CHAIR_WEDGE_KEPT_NOTE = 'A wedge or hash on a ring drawn as a chair disagrees with the ring\'s shape. Both are kept as drawn: check it, as the configuration is not clear.';
+/** Said of a file with a mass number on one of several like atoms inside a group label (an O of CO2H), which the label can't show. */
+export const INNER_ISOTOPE_NOTE = 'A label has a mass number on one of its inner atoms that can\'t be shown there, so formulas and exports leave it out. To keep it, use Expand Label and set the isotope on that atom.';
 /** Said of a file whose fused or bridged rings are drawn in perspective with nothing to tell their stereochemistry (unreadShapedRing). */
 export const UNREAD_SHAPE_NOTE = 'Fused or bridged rings are drawn in perspective with nothing in the file to tell front from back, so their stereochemistry can\'t be read. Add wedges, or draw them again from a template, if you need it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, drawnPrint, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
@@ -73,6 +75,7 @@ import { addCount, CDX_OBJECT, cdxObjectName, skippedText } from './chemdraw-nam
 import { cutTo } from '../text/space-runs';
 import { plainMeasure } from '../chem/reaction';
 import { factNotes, type ReadFacts } from './chemdraw-notes';
+import { labelIsotopeAtom } from '../chem/label-own-marks';
 
 export interface ReadStats {
   atoms: number;
@@ -617,6 +620,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const mass = inner && !n.hasAttribute('Element') ? n.getAttribute('Isotope') : null;
       const marked = mass ? kids(inner!).filter((k) => k.nodeName === 'n' && k.getAttribute('Isotope') === mass) : [];
       const z = marked.length === 1 ? num(marked[0], 'Element', 6) : num(n, 'Element', 6);
+      // (its element where the inner atoms with that mass number are of one, other than hydrogen, which is a D of the label's: the O of CH2OH, not the C the label joins by)
+      const markedZ = new Set(marked.map((k) => num(k, 'Element', 6)));
+      const isotopeZ = markedZ.size === 1 && !markedZ.has(1) ? [...markedZ][0] : undefined;
       // a label's charge may be kept only on an atom of its inner fragment (BF4− as ChemDraw saves it)
       const charge = n.hasAttribute('Charge') || !inner ? num(n, 'Charge', 0)
         : kids(inner).reduce((q, k) => q + (k.nodeName === 'n' ? num(k, 'Charge', 0) : 0), 0);
@@ -746,7 +752,12 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         // (O₂⁻, NH₄⁺ or H₃O⁺ with its count lowered as a character of its own: O2, NH4 or H3O with its charge beside it, which is drawn the same and read as the ion)
         txt = bare !== txt && /^(?:[A-Z][a-z]?H?[₀-₉]{1,2}|H[₀-₉]{1,2}[A-Z][a-z]?)$/.test(bare) ? bare.normalize('NFKC') : bare;
         // a group's node gives no element: its mass number is that of the atom the label joins by
-        if (atom.isotope && !n.hasAttribute('Element') && type && type !== 'Element') atom.z = fileLabelZ({ label: txt, group: atom.group, isotope: atom.isotope });
+        if (atom.isotope && !n.hasAttribute('Element') && type && type !== 'Element') {
+          atom.z = isotopeZ ?? fileLabelZ({ label: txt, group: atom.group, isotope: atom.isotope });
+          // (on one of a label's like atoms, an O of CO2H: which one can't be shown, so it is said)
+          const g = isotopeZ !== undefined && !atom.group ? labelGraph(txt) : null;
+          if (g && !g.atoms.some((x) => x.iso) && labelIsotopeAtom(txt, atom.z, g.atoms.map((x) => x.z), atom.isotope) < 0 && !(stats.otherNotes ?? []).includes(INNER_ISOTOPE_NOTE)) other(INNER_ISOTOPE_NOTE);
+        }
         // the label's inner fragment as ChemDraw has it (written back while the label is unchanged)
         const innerEl = kids(n).find((k) => k.nodeName === 'fragment');
         if (innerEl && type && typeof XMLSerializer !== 'undefined') {

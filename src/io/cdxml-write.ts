@@ -3700,7 +3700,9 @@ class CdxmlWriter {
     const idsOf = (st: Element) => (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean);
     const steps = descendants(this.root).filter((e) => e.nodeName === 'step');
     const named = steps.flatMap((st) => [...new Set(idsOf(st))]);
-    if (new Set(named).size === named.length) return;
+    // (an arrow that left its step can be named by another it overlapped with, which it leaves too)
+    const none = [...want.values()].includes(null);
+    if (!none && new Set(named).size === named.length) return;
     const at = new Map<string, Element>();
     for (const e of arrowEls().keys()) for (const x of [e, ...this.legacyOf(e)]) { const id = x.getAttribute('id'); if (id) at.set(id, e); }
     for (let left = named.length; left > 0; left--) { // bounded: each pass but the last takes a name off a step

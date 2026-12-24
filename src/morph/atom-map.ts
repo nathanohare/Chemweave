@@ -13,6 +13,7 @@ import { reactionSteps, schemeItems, plainMeasure } from '../chem/reaction';
 import { planOf, configOf, savedMorph, type Plan } from './clip';
 import { sceneOf } from './scene';
 import { atomNumbers } from './numbers';
+import { acetal, acylTransfer } from './condense';
 import { resolve } from './mapping';
 import { matchBonds, matchEquivalent, type NodeMap } from './match';
 import type { MScene } from './scene';
@@ -128,7 +129,10 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
       }
     }
     out.steps++;
-    const nmap = cfg.exact && cfg.pairs ? sameElement(doc, hint) : chemMap(doc, A, B, hint, new Map(cfg.pairs ?? []));
+    // (an ester or amide made from an acid and an alcohol or amine, or an acetal, is paired by how it is made, as Animate Reaction
+    // pairs it: the bonds kept are as many whichever C–O bond breaks)
+    const known = cfg.pairs?.length ? null : acylTransfer(A, B, new Map()) ?? acetal(A, B, new Map());
+    const nmap = cfg.exact && cfg.pairs ? sameElement(doc, hint) : chemMap(doc, A, B, hint, new Map(cfg.pairs ?? known ?? []));
     const bmap = matchBonds(A, B, nmap);
     if (opts.arrow !== undefined && !inUse) {
       // one step mapped again: its starting materials keep the numbers they have (from the step

@@ -263,7 +263,8 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
   if (group === null || group < 13) return null;
   let bonds = valenceOfBonds(orders, head.z);
   for (const b of g.bonds) if (b.a === 0 || b.b === 0) bonds += b.order;
-  const v = head.z === 2 ? 2 : group - 10, charge = (head.charge ?? 0) || a.charge;
+  const v = head.z === 2 ? 2 : group - 10, charge = (head.charge ?? 0) || (a.charge && g.atoms.reduce((t, x) => t + x.charge, 0) === a.charge ? 0 : a.charge);
+  // (the charge beside a label whose graph has it already on other atoms, the two O⁻ of OPO3 2−, is not this atom's)
   // (a label that leaves its hydrogens unsaid still has them: the three of Me)
   // (nor has the O of an N-oxide drawn N→O any)
   const oxide = (doc.adj.get(id) ?? []).some((b) => { const x = doc.bonds.get(b)!; return x.a2 === id && isOxideBond(doc, x); });
