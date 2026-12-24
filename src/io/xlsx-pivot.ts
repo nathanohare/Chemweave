@@ -249,7 +249,7 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
   // (records in another workbook, 18.10.1.95 r:id: named as Excel names them, never taken for a sheet here)
   const link = ws.getAttributeNS(RNS, 'id');
   const other = link ? `[${linkedName(links?.get(link)?.target ?? '')}]` : '';
-  const source = sourceName !== null ? (other || ws.getAttribute('sheet') ? `${quoteSheet(other || ws.getAttribute('sheet')!)}!${sourceName}` : sourceName) : ref ? refersTo(other + (ws.getAttribute('sheet') ?? sheetName), ref) : null;
+  const source = sourceName !== null ? (other ? `${quoteSheet(other)}!${sourceName}` : ws.getAttribute('sheet') ? `=${quoteSheet(ws.getAttribute('sheet')!)}!${sourceName}` : sourceName) : ref ? refersTo(other + (ws.getAttribute('sheet') ?? sheetName), ref) : null;
   if (!source) return null;
   const cacheFields = kids(kid(c, 'cacheFields'), 'cacheField');
   const names = cacheFields.map((f) => f.getAttribute('name') ?? '');

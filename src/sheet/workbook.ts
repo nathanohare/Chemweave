@@ -4307,7 +4307,7 @@ export class Workbook {
         if (ts.some((t, i) => t !== s.dataTables[i])) s.setDataTables(ts);
       }
       if (s.pivots.length) {
-        const ps = s.pivots.map((p) => { const source = fn(p.source, s.name); return source === p.source ? p : { ...p, source }; });
+        const ps = s.pivots.map((p) => { const was = p.source.trim(), eq = was.startsWith('=') || !was.includes('!') ? was : '=' + was, source = fn(eq, s.name); return source === eq ? p : { ...p, source }; });
         if (ps.some((p, i) => p !== s.pivots[i])) s.setPivots(ps);
       }
       // data validation limits and lists that are formulas or references

@@ -67,7 +67,7 @@ import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNot
 import { linkedName, dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import { type DataTable, MAX_DATA_TABLE_CELLS, dataTableTooBig, seenDataTableId, newDataTableId } from '../sheet/what-if';
 import { nameTarget } from '../sheet/names';
-import { sourceRange } from '../sheet/pivot-sheet';
+import { sheetName, sourceRange } from '../sheet/pivot-sheet';
 import { type PivotTable, type KeptPivot, type KeptPivotCache, filePivot, seenPivotId, newPivotId } from '../sheet/pivot';
 import { PICTURE_LOST_NOTE } from './picture-note';
 import { Persons, isGuid, notesParts, readNotes, shownNotes, validationsXml, readValidations, NOTES_CT, NOTES_REL } from './xlsx-notes';
@@ -4003,6 +4003,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   // (once every sheet, table and name a PivotTable's source can be in is read)
   for (const s of book.sheets) for (const pt of s.pivots) {
     const file = pivotFiles.get(pt);
+    // (a table written with its sheet is that table, whose name is the workbook's own)
+    const own = file && sheetName(pt.source.trim().replace(/^=/, '')), on = own && book.sheetNamed(own.sheet);
+    if (file && on && on.tables.some((t) => t.name.toLowerCase() === own.name.toLowerCase()) && !book.names.some((n) => n.sheet === on && n.name.toLowerCase() === own.name.toLowerCase())) pt.source = file.source = own.name;
     if (file && needsFile(book, s, pt, file)) keepFile(pkg, pt, file, keptPivotCaches);
   }
 

@@ -60,7 +60,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
   const tmp = new Workbook([s.name]);
   const out = tmp.sheet;
   // the rows showing now, with the slicers and every chart's pick applied
-  const mask = tileMask(book, d);
+  const mask = tileMask(book, d, undefined, s);
   const charts: Chart[] = [];
   /** What each chart shows, as worked out here (the stand-in's cells aren't in the workbook). */
   const data = new Map<number, SeriesData[]>();
@@ -72,7 +72,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
   // chart's in columns of its own, so they never run into another tile's cells
   let spare = 0;
   /** The columns a table's or a gallery's tile shows, by name. */
-  const tileColumns = (t: Extract<Tile, { kind: 'table' | 'gallery' }>): string[] => (t.kind === 'gallery' ? [t.structure, ...(t.labels ?? [])] : t.columns?.length ? t.columns : resolveSource(book, t.source)?.names ?? []);
+  const tileColumns = (t: Extract<Tile, { kind: 'table' | 'gallery' }>): string[] => (t.kind === 'gallery' ? [t.structure, ...(t.labels ?? [])] : t.columns?.length ? t.columns : resolveSource(book, t.source, s)?.names ?? []);
   /** How many columns a tile's cells have: up to the next tile to its right beside it, else as many as it needs. */
   const wide = (t: Tile): number => {
     const b = tileBox(d, t), c0 = cellAt(b.x, DEFAULT_COL_W), r1 = cellAt(b.y, DEFAULT_ROW_H), r2 = cellAt(b.y + b.h, DEFAULT_ROW_H);
@@ -172,7 +172,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
         }
         case 'kpi': {
           title(t.title ?? (t.formula ? 'Formula' : kpiName(t)));
-          const v = kpiValue(book, t, mask);
+          const v = kpiValue(book, t, mask, s);
           // a number stays a number in Excel: the text after it goes in its format
           const fmt = t.numFmt ?? (typeof v === 'number' && !Number.isInteger(v) ? '0.0' : undefined);
           const withSuffix = t.suffix ? withUnit(fmt ?? 'General', t.suffix) : fmt;
@@ -191,12 +191,12 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           break;
         case 'slicer': {
           title(t.title ?? t.column);
-          put(r0 + 1, c0, t.selected?.length ? `Showing ${t.column}: ${slicerWords(book, t).join(', ')}` : `Showing every ${t.column}`);
+          put(r0 + 1, c0, t.selected?.length ? `Showing ${t.column}: ${slicerWords(book, t, s).join(', ')}` : `Showing every ${t.column}`);
           break;
         }
         case 'table': case 'gallery': {
           title(t.title ?? sourceName(t.source));
-          const res = resolveSource(book, t.source);
+          const res = resolveSource(book, t.source, s);
           if (!res) break;
           const cols = tileColumns(t).map((n) => ({ n, c: columnOf(res, n) })).filter((x): x is { n: string; c: number } => x.c !== null).slice(0, wide(t));
           cols.forEach(({ n }, i) => put(r0 + 1, c0 + i, n, { bold: true, borders: { bottom: { style: 'thin', color: '#9aa3b5' } } }));

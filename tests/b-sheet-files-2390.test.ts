@@ -7,7 +7,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Package, REL } from '../src/io/ooxml';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { dashboardStandIn } from '../src/io/xlsx-dashboard';
-import { chartOfColumns, newDashboard, resolveSource, type ChartTile } from '../src/sheet/dashboard';
+import { chartOfColumns, newDashboard, resolveSource, type ChartTile, type Tile } from '../src/sheet/dashboard';
 import { newPivotId, type PivotTable } from '../src/sheet/pivot';
 import { sourceRange, writePivot } from '../src/sheet/pivot-sheet';
 import { newTable } from '../src/sheet/table-styles';
@@ -61,6 +61,12 @@ describe('the charts a dashboard is saved as', () => {
     t.chart.series[0] = { ...t.chart.series[0], y: '=$B$2:$B$3' };
     expect(wb.sheet).toBe(wb.sheets[0]);
     expect([...standIn(wb, t).data.values()][0][0].ys).toEqual([7, 8]);
+    // (a headline number's formula, and a table's block)
+    wb.edit('dash', () => wb.sheets[1].setDashboard({ ...newDashboard(), tiles: [{ id: 2, kind: 'kpi', x: 0, y: 0, w: 3, h: 3, agg: 'sum', formula: '=SUM(B2:B3)' } as Tile, { id: 3, kind: 'table', x: 6, y: 0, w: 6, h: 6, source: { range: '=$B$1:$B$3' } } as Tile] }));
+    const { sheet } = dashboardStandIn(wb, wb.sheets[1]), shown = [...sheet.cells.values()].map((c) => c.input);
+    expect(shown).toContain('15');
+    expect(shown).toContain('8');
+    expect(shown).not.toContain('40');
   });
   it('box charts with no categories stay one box a series', () => {
     const wb = screen(), made = standIn(wb, tile(wb, 'box')).sheet;
@@ -72,7 +78,7 @@ describe('the charts a dashboard is saved as', () => {
 describe('values kept for formulas this program cannot work out', () => {
   const file = (rest: string) => excelFile('<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row><row r="2"><c r="A2"><v>3</v></c><c r="B2"><v>4</v></c></row>' +
     '<row r="5"><c r="A5"><f t="array" ref="A5:B6">NOSUCHMATRIX(A1:B2)</f><v>-2</v></c><c r="B5"><v>7</v></c></row><row r="6"><c r="A6"><v>1.5</v></c><c r="B6"><v>-0.5</v></c></row>' + rest + '</sheetData>');
-  const saved = async (book: Workbook, cell: string) => new RegExp(`<c r="${cell}"[^>]*>(?:<f>[^<]*</f>)?(?:<v>([^<]*)</v>)?`).exec(parts(await writeXlsx(book, pictures))('xl/worksheets/sheet1.xml'))?.[1];
+  const saved = async (book: Workbook, cell: string) => /<v>([^<]*)<\/v>/.exec(parts(await writeXlsx(book, pictures))('xl/worksheets/sheet1.xml').split(`<c r="${cell}"`)[1]?.split('</c>')[0] ?? '')?.[1];
   it('are kept for what reads another cell of an array formula’s block', async () => {
     const { book } = await readXlsx(file('<row r="8"><c r="A8"><f>IFERROR(B5,0)</f><v>7</v></c></row>'));
     expect(await saved(book, 'A8')).toBe('7');
@@ -115,8 +121,17 @@ describe('PivotTables in an Excel file', () => {
     const { cache, bytes } = await again(wb, pivot({ source: 'Data!Results' }));
     expect(cache).toContain('<worksheetSource name="Results" sheet="Data"/>');
     const { book } = await readXlsx(without(bytes));
-    expect(book.sheets[1].pivots[0].source).toBe('Data!Results');
-    expect(sourceRange(book, 'Data!Results', book.sheets[1])).toMatchObject({ range: { r1: 0, c1: 0, r2: 4, c2: 1 } });
+    expect(book.sheets[1].pivots[0].source).toBe('=Data!Results');
+    // (and follows the sheet when it is renamed, however it was typed)
+    book.edit('rename', () => book.sheets[0].rename('Raw data'));
+    expect(parts(await writeXlsx(book, pictures))('xl/pivotCache/pivotCacheDefinition1.xml')).toContain('<worksheetSource name="Results" sheet="Raw data"/>');
+    wb.edit('rename', () => wb.sheets[0].rename('Raw'));
+    expect(wb.sheets[1].pivots[0].source).toBe('=Raw!Results');
+    // (a table is the workbook's own, whatever sheet is written with it)
+    const all = unzipSync(without((await again(screen(), pivot())).bytes)), cachePart = 'xl/pivotCache/pivotCacheDefinition1.xml';
+    all[cachePart] = strToU8(strFromU8(all[cachePart]).replace('name="Screen"', 'name="Screen" sheet="Data"'));
+    expect((await readXlsx(zipSync(all))).book.sheets[1].pivots[0].source).toBe('Screen');
+    expect(sourceRange(book, "='Raw data'!Results", book.sheets[1])).toMatchObject({ range: { r1: 0, c1: 0, r2: 4, c2: 1 } });
   });
 });
 

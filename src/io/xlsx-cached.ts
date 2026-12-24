@@ -9,7 +9,7 @@
 import { pushAll } from './min-max';
 import { sumRangesFrom, sumRangesIn, type Sheet, type Workbook, type Cell } from '../sheet/workbook';
 import { CellError, isError, type Value } from '../sheet/values';
-import { nameParts, parseFormula, tokenize, type RefToken } from '../sheet/formula';
+import { nameParts, parseFormula, tokenize, type Token, type RefToken } from '../sheet/formula';
 import { keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
 import { isRelativeName, type DefinedName } from '../sheet/names';
 
@@ -221,6 +221,20 @@ interface Words {
   words: Map<string, number>;
 }
 
+/** Whether a SUMIF or AVERAGEIF in a formula has a third argument, whose cells go on past those written. */
+function addsMore(toks: Token[]): boolean {
+  /** The brackets open: for a SUMIF's or AVERAGEIF's, its commas so far. */
+  const open: { sum: boolean; commas: number }[] = [];
+  let sum = false;
+  for (const t of toks) {
+    if (t.t === '(') open.push({ sum, commas: 0 });
+    else if (t.t === ')') open.pop();
+    else if (t.t === ',') { const on = open[open.length - 1]; if (on && ++on.commas === 2 && on.sum) return true; }
+    if (t.t !== 'ws') sum = t.t === 'fn' && (t.v === 'SUMIF' || t.v === 'AVERAGEIF');
+  }
+  return false;
+}
+
 /** Looks through a formula's text; null when what it reads isn't written in it. */
 function wordsOf(text: string): Words | null {
   let toks;
@@ -243,7 +257,7 @@ function wordsOf(text: string): Words | null {
         const from = sumRangesFrom(criteria, sum);
         if (from) pushAll(refs, from); else unsized = true;
       }));
-    } catch { unsized = true; /* (not a formula that can be read here: neither is what it adds) */ }
+    } catch { unsized = addsMore(toks); /* (not a formula that can be read here: neither is what it adds) */ }
     if (unsized) return null;
   }
   return { refs, words };

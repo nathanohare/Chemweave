@@ -460,10 +460,11 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     if (at.placement !== (el.localName === 'pic' ? 'oneCell' : 'twoCell')) o.placement = at.placement;
     const ln = kid(spPr, 'ln');
     const styleEl = kid(el, 'style');
-    // (one of the theme's lines or fills in a color, or none with an idx of 0: ECMA-376 Part 1, 20.1.4.2.19 and 20.1.4.2.10, whose fills count 1000 as none too)
+    // (one of the theme's lines or fills in a color, or none with an idx of 0: ECMA-376 Part 1, 20.1.4.2.19 and 20.1.4.2.10, whose fills count 1000 as none too;
+    // a gradient of the shape's own, which isn't drawn here, shows as the style's color)
     const styled = (tag: 'lnRef' | 'fillRef') => {
       const ref = styleEl && kid(styleEl, tag), idx = ref?.getAttribute('idx')?.trim();
-      return !ref ? undefined : idx && (Number(idx) === 0 || (tag === 'fillRef' && Number(idx) === 1000)) ? 'none' : drawingColour(ref.firstElementChild, theme);
+      return !ref ? undefined : idx && (Number(idx) === 0 || (tag === 'fillRef' && Number(idx) === 1000)) && !['gradFill', 'pattFill', 'blipFill'].some((own) => kid(tag === 'lnRef' ? ln : spPr, own)) ? 'none' : drawingColour(ref.firstElementChild, theme);
     };
     const lineCol = fillOf(ln, theme) ?? styled('lnRef');
     const wide = ln?.getAttribute('w')?.trim() ? emuOf(ln.getAttribute('w')) / 12700 : NaN, lineW = Number.isFinite(wide) ? wide : undefined;
