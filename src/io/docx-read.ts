@@ -32,7 +32,7 @@ import { gradFirst, gradientOk } from './docx-write';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
 import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU } from './ooxml';
-import { descendants } from './xml';
+import { descendants, PartTooDeep } from './xml';
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
 import { dataUrl, fromDataUrl, imageSize, pictureDataUrl, pictureMime } from '../render/images';
@@ -177,18 +177,20 @@ const MAX_READ_NESTING = 200;
 
 const WARN = {
   links: 'Links were kept as plain text.',
-  damagedSettings: 'The settings of this file were damaged and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
+  deepPart: 'A part of this file (such as its styles, settings or notes) is nested too deeply to be read and was left out; the text was read.',
+  missingSettings: 'The settings of this file are missing and were left out; the text was read.',
+  damagedSettings: 'The settings of this file were damaged, or nested too deeply to be read, and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
   damagedStyles: 'The styles of this file were damaged or missing and were left out; the text was read.',
   damagedNumbering: 'The list numbering of this file was damaged or missing and was left out; the text was read.',
-  damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged and was left out; the text was read.',
+  damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged or missing and was left out; the text was read.',
   damagedNotes: 'The footnotes or endnotes of this file were damaged or missing and were left out; the text was read.',
   damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged or missing and were left out; the text was read.',
-  damagedCommentTimes: 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged and were left out; the comments, their replies and Resolved marks were read.',
+  damagedCommentTimes: 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged or missing and were left out; the comments, their replies and Resolved marks were read.',
   damagedHeaders: 'A header or footer of this file was damaged and was left out; the text was read.',
   missingHeaders: 'A header or footer is missing from this file and was left out; the text was read.',
   damagedKept: DAMAGED_KEPT,
-  damagedFonts: 'The font list of this file was damaged and was left out (the fonts it names are used as the system has them); the text was read.',
+  damagedFonts: 'The font list of this file was damaged or missing and was left out (the fonts it names are used as the system has them); the text was read.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
   cmtWhole: 'Comments on text in a table, a text box, a footnote or an endnote were kept on the whole table or text box, or on the note\'s number.',
   cmtMoved: 'Comments on an empty paragraph were kept on the text next to it.',
@@ -250,8 +252,6 @@ const WARN = {
   turnedCells: 'Vertical text in table cells is shown across the cell here. It stays vertical in the Word file when saved.',
   turnedLost: 'Vertical text in the cells of some tables was turned to run across the cell.',
 };
-/** The notes of parts a document can't do without: said too when the file names one it doesn't have. */
-const NEEDED: readonly (keyof typeof WARN)[] = ['damagedStyles', 'damagedNumbering', 'damagedNotes', 'damagedComments'];
 
 type Pos = 'base' | 'sub' | 'sup';
 
@@ -742,12 +742,14 @@ class DocxReader {
     for (const path of [pkg.relOfType('', REL.coreProps), pkg.relOfType('', REL.extendedProps), pkg.relOfType('', REL.customProps), settingsPath]) {
       if (!path) continue;
       // (the settings hold Restrict Editing: its loss is said when the damaged part had one, as it is not only a property)
-      try { pkg.xml(path); } catch {
+      if (path === settingsPath && !pkg.has(path)) this.warn('missingSettings');
+      try { pkg.xml(path); } catch (e) {
         const restricted = path === settingsPath && (pkg.text(path) ?? '').indexOf('documentProtection') >= 0;
         pkg.drop(path);
-        this.warn(restricted ? 'damagedSettings' : 'damagedPart');
+        this.warn(restricted ? 'damagedSettings' : e instanceof PartTooDeep ? 'deepPart' : 'damagedPart');
       }
     }
+    if (!pkg.typesSound()) this.warn('damagedKept');
     this.readTheme();
     this.readStyles();
     this.readNumbering();
@@ -966,9 +968,10 @@ class DocxReader {
    */
   private optionalXml(path: string | null | undefined, note: keyof typeof WARN): Document | null {
     if (!path) return null;
-    // (one whose text or looks the document needs, named but not in the file, is as lost as a damaged one)
-    if (NEEDED.includes(note) && !this.pkg.has(path)) this.warn(note);
-    try { return this.textPart(this.pkg.xml(path)); } catch { this.pkg.drop(path); this.damaged.add(path); this.warn(note); return null; }
+    // (one the file names but doesn't have is as lost as a damaged one; a header's note is given where it is asked for, missingHeaders)
+    if (note !== 'damagedHeaders' && !this.pkg.has(path) && !this.damaged.has(path)) this.warn(note);
+    // (one nested too deep may be whole all the same)
+    try { return this.textPart(this.pkg.xml(path)); } catch (e) { this.pkg.drop(path); this.damaged.add(path); this.warn(e instanceof PartTooDeep ? 'deepPart' : note); return null; }
   }
   /** The parts found damaged, which the package has no more. */
   private readonly damaged = new Set<string>();
@@ -4825,15 +4828,21 @@ class DocxReader {
   /** The picture a drawing of our own part was made from, while there is room for copies of it (the drawing itself opens without). */
   private originalOf(m: KeptDrawing): { fromPicture?: FromPicture } {
     if (!m.fromPicture) return {};
+    // (a damaged one is found at its first use, and takes none of the room of the others)
+    if (this.damagedOriginals.has(m.fromPicture)) return {};
     if (this.mayUse(m.fromPicture, m.fromPicture, this.originalsRoom)) {
       const fromPicture = storedFromPicture(m.fromPicture);
       if (fromPicture) return { fromPicture };
+      this.damagedOriginals.add(m.fromPicture);
       this.warn('drawingOriginalDamaged');
       return {};
     }
     this.warn('drawingOriginal');
     return {};
   }
+
+  /** The source pictures of our own part that turned out damaged. */
+  private readonly damagedOriginals = new Set<object>();
 
   /** Which drawings of our own part are sound, each checked once. */
   private readonly soundDrawings = new Map<KeptDrawing, boolean>();

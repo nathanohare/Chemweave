@@ -4,7 +4,7 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { cfbPeek, isCfb } from './cfb';
 import { odfMimetype } from './odf-mime';
-import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused, PartTooDeep } from './xml';
+import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused } from './xml';
 import { cxStereoGroups, stereoAtoms } from '../chem/namer';
 import { colorChannels } from '../render/css-color';
 
@@ -609,16 +609,19 @@ export class PackageReader {
 
   /** Was the list of the parts' types found damaged? */
   typesDamaged = false;
+  /** Whether the list of the parts' types can be read, for a reader that asks it for few parts or none. */
+  typesSound(): boolean {
+    this.contentType('');
+    return !this.typesDamaged;
+  }
   private types: { overrides: Map<string, string>; defaults: Map<string, string> } | null = null;
 
   /** A part's content type, from [Content_Types].xml (its own entry, else its extension's); null when none is given. */
   contentType(path: string): string | null {
     if (!this.types) {
       let doc: Document | null = null;
-      try { doc = this.xml('[Content_Types].xml'); } catch (e) {
-        if (e instanceof PartTooDeep) throw e;
-        this.typesDamaged = true; // no part's type is known
-      }
+      // (damaged, or nested too deep and so never parsed: no part's type is known)
+      try { doc = this.xml('[Content_Types].xml'); } catch { this.typesDamaged = true; }
       this.types = { overrides: new Map(), defaults: new Map() };
       for (const el of Array.from(doc?.documentElement.children ?? [])) {
         const type = el.getAttribute('ContentType') ?? '';
@@ -630,9 +633,9 @@ export class PackageReader {
     return this.types.overrides.get(partKey(path)) ?? this.types.defaults.get(ext) ?? null;
   }
 
-  /** The first relationship of a type from a part. */
+  /** The part the first relationship of a type leads to from a part, not one to something outside the file. */
   relOfType(from: string, type: string): string | null {
-    for (const r of this.rels(from).values()) if (r.type === type) return r.target;
+    for (const r of this.rels(from).values()) if (r.type === type && !r.external) return r.target;
     return null;
   }
 }

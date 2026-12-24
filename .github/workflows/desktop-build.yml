@@ -30,8 +30,9 @@ jobs:
   build:
     name: build
     runs-on: ${{ inputs.os }}
-    # a build takes 10 to 15 minutes; this stops a stuck one long before GitHub's 6 hours
-    timeout-minutes: 60
+    # a build takes 10 to 15 minutes, on an Intel Mac about 35, and notarizing can add 25 when Apple
+    # is slow; this stops a stuck one long before GitHub's 6 hours
+    timeout-minutes: 90
     env:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
