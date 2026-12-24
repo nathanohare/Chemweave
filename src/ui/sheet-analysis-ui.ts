@@ -860,6 +860,8 @@ export class SheetAnalysis {
     // with a line that says so, and stays in the file until another time is typed)
     const badFileTime = m.maxTime !== undefined && Number.isFinite(m.maxTime) && m.maxTime <= 0;
     const maxTime = w.num('Max Time (seconds):', badFileTime ? m.maxTime! : m.maxTime && m.maxTime < 1e6 ? m.maxTime : 30, og);
+    let timeTyped = false;
+    maxTime.addEventListener('input', () => { timeTyped = true; });
     const longTime = m.maxTime !== undefined && m.maxTime >= 1e6 ? m.maxTime : undefined;
     if (longTime !== undefined) og.append(w.note(longTime >= 2147483647 ? 'The saved model has no time limit. Solve stops after 30 seconds here.' : `The saved model has a Max Time of ${longTime.toLocaleString('en-US')} seconds. Solve stops after 30 seconds here.`));
     const seed = w.num('Random Seed (Evolutionary):', m.seed ?? 0, og);
@@ -870,7 +872,7 @@ export class SheetAnalysis {
       goal: goal.get(), value: Number(val.value) || 0,
       vars: vars.value.trim() ? `=${vars.value.trim().replace(/^=/, '')}` : '',
       constraints: constraints.slice(), nonNegative: nonNeg.checked, engine: engine.value as SolverEngine,
-      precision: numberOr(precision.value, 1e-6), intTolerance: numberOr(intTol.value, 1) / 100, maxTime: longTime !== undefined && maxTime.value === '30' ? longTime : numberOr(maxTime.value, 30),
+      precision: numberOr(precision.value, 1e-6), intTolerance: numberOr(intTol.value, 1) / 100, maxTime: longTime !== undefined && !timeTyped && maxTime.value === '30' ? longTime : numberOr(maxTime.value, 30),
       seed: Number(seed.value) || 0, ignoreInt: ignoreInt.checked,
     });
     // Excel takes a Constraint Precision above 0 and below 1 (0 would ask for exact answers and run to Max Time)

@@ -10,6 +10,7 @@ import { newDashboard, type Tile } from '../src/sheet/dashboard';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from '../src/sheet/layout';
 import { modelFromNames, modelNames, defaultModel } from '../src/sheet/solver';
 import { readTemperature } from '../src/chem/bench';
+import { readBoilingPoint } from '../src/chem/boiling-point';
 import { SheetAnalysis } from '../src/ui/sheet-analysis-ui';
 import { DashboardView, type DashHost } from '../src/ui/dashboard-view';
 import { ToolWindow } from '../src/ui/tool-window';
@@ -91,12 +92,16 @@ describe('a Max Time of a million seconds or more in a Solver model from a file'
     const typed = solver(2147483647);
     typed.time.value = '45';
     expect(typed.keep()).toBe(45);
+    // (30 typed over the 30 it shows is another time)
+    const same = solver(2147483647);
+    same.time.dispatchEvent(new Event('input'));
+    expect(same.keep()).toBe(30);
   });
 });
 
 describe('Shift+click after a cell typed by hand in a formula', () => {
   it('goes on from that cell to the one clicked', () => {
-    for (const [text, want] of [['=SUM(B2', '=SUM(B2:B4'], ['=SUM($b$2', '=SUM(B2:B4'], ['=1+B2', '=1+B2:B4']]) {
+    for (const [text, want] of [['=SUM(B2', '=SUM(B2:B4'], ['=SUM(b2', '=SUM(B2:B4'], ['=1+B2', '=1+B2:B4'], ['=SUM(B2:B3', '=SUM(B2:B4'], ['=SUM($B$2', '=SUM($B$2:B4'], ['=SUM($B$2:$B$3', '=SUM($B$2:B4'], ["='My Data'!A1+B2", "='My Data'!A1+B2:B4"]]) {
       const o = open();
       o.view.selectCell(0, 0);
       o.type(text);
@@ -108,7 +113,7 @@ describe('Shift+click after a cell typed by hand in a formula', () => {
     }
   }, SLOW);
   it('still enters what is no address, or is in quotes, and a click without Shift', () => {
-    for (const [text, shiftKey] of [['=5', true], ['="B2', true], ['=SUM(B2)', true], ['=B2', false]] as const) {
+    for (const [text, shiftKey] of [['=5', true], ['="B2', true], ['=SUM(B2)', true], ['=B2', false], ["='My B2", true], ['=Data!B2:B3', true]] as const) {
       const o = open();
       o.view.selectCell(0, 0);
       o.type(text);
@@ -119,7 +124,7 @@ describe('Shift+click after a cell typed by hand in a formula', () => {
 });
 
 describe('the cells under a stroke of the Highlighter', () => {
-  it('take in how far an indented or a bold text runs on', () => {
+  it('take in how far an indented or a raised text runs on', () => {
     const o = open(), W = DEFAULT_COL_W, y = 1.5 * DEFAULT_ROW_H;
     // (six points a character: 10 end just before the first column does, an indent of three takes them past it)
     const chars = Math.floor((W - 8) / 6);
@@ -130,11 +135,13 @@ describe('the cells under a stroke of the Highlighter', () => {
     o.s.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 0 }, { indent: 3 });
     o.view.layout();
     expect(o.view.cellsUnder(past)).toEqual([{ r1: 1, c1: 0, r2: 1, c2: 0 }]);
+    // (printing measures it so too)
+    expect(o.view.runningWidth(1, 0)).toBe(6 * chars + 2 * (3 + 27));
   }, SLOW);
 });
 
-describe('a table tile of a dashboard', () => {
-  it('shows the color a number format gives', () => {
+describe('a dashboard', () => {
+  it('shows the color a number format gives, in a table and a headline number', () => {
     const wb = new Workbook(['Data', 'Dash']), s = wb.sheets[0];
     wb.edit('fill', () => {
       s.setInput(0, 0, 'Change'); s.setInput(1, 0, '-5'); s.setInput(2, 0, '5');
@@ -144,11 +151,12 @@ describe('a table tile of a dashboard', () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
-    wb.sheets[1].dashboard = { ...newDashboard(), tiles: [{ id: 1, kind: 'table', x: 0, y: 0, w: 6, h: 6, source: { table: 'T1' } } as Tile] };
+    wb.sheets[1].dashboard = { ...newDashboard(), tiles: [{ id: 1, kind: 'table', x: 0, y: 0, w: 6, h: 6, source: { table: 'T1' } } as Tile, { id: 2, kind: 'kpi', x: 6, y: 0, w: 3, h: 3, formula: '=Data!A2', numFmt: '0;[Red]-0' } as Tile] };
     const view = new DashboardView(document.body, { wb, zoom: 1, structureBox: () => ({ w: 1, h: 1 }), structureBitmap: () => null, setDashboard: () => {}, picked: () => {}, open: () => {}, contextMenu: () => {}, flash: () => {}, key: () => false } as unknown as DashHost);
     view.show(wb.sheets[1]);
     for (let n = 0; frames.length && n < 20; n++) for (const cb of frames.splice(0)) cb(0);
     expect([...view.el.querySelectorAll('td')].map((td) => [td.textContent, td.style.color])).toEqual([['-5', 'rgb(255, 0, 0)'], ['5', '']]);
+    expect(view.el.querySelector<HTMLElement>('.dash-kpi')!.style.color).toBe('rgb(255, 0, 0)');
   });
 });
 
@@ -159,6 +167,8 @@ describe('a temperature with its unit written out', () => {
     expect(readTemperature(['mp 300 kelvins'])).toBeCloseTo(26.85, 6);
     expect(readTemperature(['212 Fahrenheit'])).toBeCloseTo(100, 6);
     expect(readTemperature(['25 Celsius'])).toBe(25);
-    expect(readTemperature(['5 Kelley'])).toBeNull();
+    expect(readBoilingPoint(['Boiling point: 388 Kelvin'])?.c).toBeCloseTo(114.85, 6);
+    expect(readBoilingPoint(['212 Fahrenheit'])?.c).toBeCloseTo(100, 6);
+    for (const no of ['5 Kelley', '5 Felvin', '25 Kahrenheit']) expect(readTemperature([no]), no).toBeNull();
   });
 });

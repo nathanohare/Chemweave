@@ -291,12 +291,13 @@ export class DashboardView {
     if (!t.title) head.textContent = t.formula ? t.formula : kpiName(t);
     const big = document.createElement('div');
     big.className = 'dash-kpi';
-    const text = v === null ? '–' : isError(v) ? formatValue(v).text : formatValue(v, t.numFmt ?? (typeof v === 'number' && !Number.isInteger(v) ? '0.0' : undefined)).text;
+    const shown = v === null ? null : isError(v) ? formatValue(v) : formatValue(v, t.numFmt ?? (typeof v === 'number' && !Number.isInteger(v) ? '0.0' : undefined));
+    const text = shown?.text ?? '–';
     big.textContent = `${text}${v !== null && t.suffix ? t.suffix : ''}`;
     if (typeof v === 'number' && t.target !== undefined) {
       const good = t.higherIsBetter === false ? v <= t.target : v >= t.target;
       big.classList.add(good ? 'good' : 'bad');
-    }
+    } else if (shown?.color) big.style.color = safeColor(shown.color) ?? '';
     body.append(big);
     if (!t.formula) {
       const res = resolveSource(wb, t.source);

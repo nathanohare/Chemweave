@@ -347,11 +347,12 @@ export const inPowerOfTen = (before: string): boolean => /\d\s{0,9}[xX×*·⋅]\
 /** Whether a number is followed by its power of ten: the 1.2 of "1.2X10-3", "1.2 * 10^-3" or "1.2e-3". */
 export const hasPowerOfTen = (after: string): boolean => /^\s{0,9}[xX×*·⋅]\s{0,9}10(?![\d.])|^[eE][-−–+]?\d/.test(after);
 
-/** Degrees written in the ways sources have for them ("25 deg. C", "25 degs. C", "25 ºC", "25 ℃", "25 oC", "deg. centigrade") as "deg C" or "°C", so that no point there ends a sentence. */
+/** Degrees written in the ways sources have for them ("25 deg. C", "25 degs. C", "25 ºC", "25 ℃", "25 oC", "deg. centigrade") as "deg C" or "°C", and a unit in full ("388 Kelvin") as its letter, so that no point there ends a sentence. */
 export const plainDegrees = (text: string): string => text
   .replace(/º|˚/g, '°').replace(/℃/g, '°C').replace(/℉/g, '°F').replace(/(\d ?)oC(?![\w])/g, '$1°C')
   .replace(/(^|[^a-z])deg(?:rees?|s)?\s?\.\s{0,9}(?=(?:C|F|K|Celsius|centigrade|Fahr(?:enheit)?|Kelvins?)(?![a-z]))/gi, '$1deg ')
-  .replace(/((?:°|deg(?:rees?)?)\s?)(?:centigrade|Fahr(?=[^a-z]|$))/gi, (_m, d: string) => (/centigrade$/i.test(_m) ? `${d}C` : `${d}F`));
+  .replace(/((?:°|deg(?:rees?)?)\s?)(?:centigrade|Fahr(?=[^a-z]|$))/gi, (_m, d: string) => (/centigrade$/i.test(_m) ? `${d}C` : `${d}F`))
+  .replace(/(\d ?|°\s?|deg(?:rees?)?\s?)(?:Celsius|Fahrenheit|Kelvins?)(?![a-z])/gi, (m, d: string) => d + m[d.length].toUpperCase());
 
 /**
  * A density's text as both readers take it apart: degrees written plainly, a
