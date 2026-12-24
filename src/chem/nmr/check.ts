@@ -184,7 +184,7 @@ export function parsePeakLists(text: string): MeasuredList[] {
   // the rest of the paragraph (HRMS, IR, mp, [α]D, Rf), whose numbers aren't shifts
   const ends = [...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C'));
   // (but not a word inside a peak's brackets, "128.4 (C-F, 19F NMR coupled)")
-  const stops = ends.map((m) => m.index!).filter((x) => !inside(x) || t[x] === '(');
+  const stops = ends.map((m) => m.index!).filter((x) => !inside(x) || (t[x] === '(' && (!x || !inside(x - 1) || /[)\]}]/.test(t[x - 1]))));
   // merge marks that follow each other closely ("1H NMR ... δH" is one list)
   // (dec: whether the list holds a decimal number outside a frequency, kept as the list grows)
   const blocks: { nuc: CheckNucleus; text: string; dec?: boolean; bare?: boolean }[] = [];
@@ -322,7 +322,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // ("δC128 (2C)" is a shift with its count, so its δ stays: only a decimal in the brackets is a shift)
   body = body.replace(/δ\s*(?=[HC][-−]?\d+\s*\(\s*[-−]?\d+\.\d)/g, ' ');
   // (a carbon's partners in square brackets, all of protons, "170.5 [H-2, 3.4]", are none of its list)
-  if (nuc === '13C') body = body.replace(/(\d\.\d{1,3}\s{0,3})\[([^[\]]{1,80})\]/g, (w: string, shift: string, inside: string) => { const n = inside.match(/\d{1,3}\.\d{1,3}/g) ?? []; return n.length && n.every((x) => Number(x) < 15) && (n.length > 1 || /H/.test(inside)) ? shift : w; });
+  if (nuc === '13C') body = body.replace(/(\d\.\d{1,3}\s{0,3}(?:ppm\s{0,3})?)\[([^[\]]{1,80})\]/g, (w: string, shift: string, inside: string) => { const n = inside.match(/\d{1,3}\.\d{1,3}/g) ?? []; return n.length && n.every((x) => Number(x) < 15) && (n.length > 1 || /H/.test(inside)) ? shift : w; });
   body = withoutGroupLabels(body, nuc === '1H' ? 'H' : 'C');
   body = withoutListLabels(body).replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
   // (labels before the shifts of a list, "C 1 171, C 2 60", "C2: 128.4", as the SI Project reads past them: withoutShiftLabels)
