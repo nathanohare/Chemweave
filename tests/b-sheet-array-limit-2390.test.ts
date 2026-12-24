@@ -29,7 +29,7 @@ describe('array formulas in a file', () => {
     expect(first.sheet.spillOwner.size).toBeLessThan(4_000_000);
   }, 60000);
   it('thousands of array formulas, each with something in the way of its last cell, stop being looked through at a limit', async () => {
-    const rows = Array.from({ length: 5000 }, (_, i) => `<row r="${i + 1}"><c r="A${i + 1}"><f t="array" ref="A${i + 1}:ALL${i + 1}">1+1</f><v>2</v></c><c r="ALL${i + 1}"><v>1</v></c></row>`).join('');
+    const rows = Array.from({ length: 5000 }, (_, i) => `<row r="${i + 1}"><c r="A${i + 1}"><f t="array" ref="A${i + 1}:ALL${i + 1}">1+1</f><v>2</v></c><c r="ALL${i + 1}"><f>1</f><v>1</v></c></row>`).join('');
     const { sheet } = (await readXlsx(excelFile(`<sheetData>${rows}</sheetData>`))).book;
     sheet.wb.recalc();
     const said = Array.from({ length: 5000 }, (_, i) => { const v = sheet.value(i, 0); return v instanceof CellError ? `${v.code} ${v.detail}` : String(v); });
