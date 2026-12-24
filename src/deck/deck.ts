@@ -2015,7 +2015,7 @@ export class Deck {
       const d = e.slide === this.current && this.attached ? this.host : e.slide.doc;
       const name = (redo ? d.redoLabels() : d.undoLabels())[n] ?? '';
       const at = this.slides.indexOf(e.slide);
-      out.push(at >= 0 ? `${name || '(no name)'} (slide ${at + 1})` : name);
+      out.push(at >= 0 ? `${name || '(no name)'} (slide ${at + firstSlideNumber(this.settings)})` : name);
     }
     return out;
   }
