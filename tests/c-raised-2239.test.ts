@@ -89,18 +89,22 @@ describe('a number with a raised part copied from another program', () => {
     const list = await pastedText('1.\t<105\n2.\t105', '<ol><li>&lt;10<sup>5</sup></li><li>105</li></ol>');
     expect([list(0, 1), list(1, 1).value]).toEqual([{ value: '<105', runs: ['<10', '5:sup'] }, 105]);
   });
+  it('is found beside e, a point, letters a page shows as capitals and any list mark', async () => {
+    const at = await pastedText('COUNTS\t2e-3\t10.5\n*\t1.0e5', '<table><tr><td>Counts</td><td>2e<sup>-3</sup></td><td>10<sup>.5</sup></td></tr></table><ul><li>1.0e<sup>5</sup></li></ul>');
+    expect([at(0, 1).runs, at(0, 2).runs, at(1, 1).runs]).toEqual([['2e', '-3:sup'], ['10', '.5:sup'], ['1.0e', '5:sup']]);
+  });
   it('is found where a page raises it by its own style', async () => {
     // (normalize.css's rule for sup, as Chrome writes it into a copy)
     const at = await pastedText('105', '<p>10<sup style="font-size: 12px; line-height: 0; position: relative; vertical-align: baseline; top: -0.5em;">5</sup></p>');
     expect(at(0, 0).runs).toEqual(['10', '5:sup']);
   });
-  it('stays so with Paste Values, by both commands', async () => {
+  it('stays so with Paste Values and with the formulas and values of Paste Special', async () => {
     const html = '<p><b>10<sup>5</sup></b></p>';
     const v = rig(['Sheet1'], { readCells: async () => ({ text: '105', html, foreign: true }) } as never);
     v.mode.view.select({ r1: 0, c1: 0, r2: 0, c2: 0 }, { r: 0, c: 0 });
     await v.mode.paste(null, 'values');
     expect(runsOf(v.wb.sheet.cell(0, 0))).toEqual([{ text: '10' }, { text: '5', pos: 'sup' }]);
-    expect((await pastedText('105', html, true, 'values'))(0, 0).runs).toEqual(['10', '5:sup']);
+    for (const what of ['values', 'values-numfmt', 'formulas', 'formulas-numfmt', 'no-borders']) expect((await pastedText('105', html, true, what))(0, 0).runs, what).toEqual(['10', '5:sup']);
   });
   it('is not looked for in the HTML of cells with nothing raised, as every copy from Excel', async () => {
     const read = vi.spyOn(DOMParser.prototype, 'parseFromString');

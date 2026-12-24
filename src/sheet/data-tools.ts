@@ -832,7 +832,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       // (and a picture placed in the cell, as a plain paste keeps it: with All, and with Values as it is the cell's value,
       // within the workbook that holds the picture; not a formula's, whose value is pasted in its place)
       const asIs = !op && !block.foreign && input === from?.input && (everything || (valuesOnly && !input?.startsWith('=')));
-      const raised = !op && valuesOnly && !block.origin && !block.moved && input === from?.input ? raisedOnly(from?.runs) : undefined;
+      const raised = !op && (valuesOnly || o.what === 'formulas' || o.what === 'formulas-numfmt') && !block.origin && !block.moved && input === from?.input ? raisedOnly(from?.runs) : undefined;
       const kept = {
         ...(asIs && from?.rich && block.from === s.wb ? { rich: { ...from.rich } } : {}),
         ...(same && from?.runs ? { runs: from.runs } : {}),

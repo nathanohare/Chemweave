@@ -8,12 +8,12 @@ import { raisedOnly } from './rich-text';
 import type { Cell } from './workbook';
 
 /** Could this text be a number with a raised or lowered part, as far as it goes without the HTML (which is only then asked for)? */
-export const mayBeRaised = (text: string): boolean => /\d[\d+\-−–]/.test(text);
+export const mayBeRaised = (text: string): boolean => /\d[eE]?[\d+\-−–]|\d[.,]\d/.test(text);
 
 /** Is anything in the HTML raised or lowered? (Excel's names a vertical-align for every cell: only one that moves text counts.) */
 const RAISES = /<su[bp][\s>]|vertical-align\s*:\s*su/i;
 /** A list item's own number or bullet, which the text has and the HTML's words don't. */
-const MARKER = /^(?:[(]?(?:\d{1,4}|[a-z]|[ivxl]{1,8})[.)]|[•·◦▪o§-])$/i;
+const MARKER = /^(?:[(]?(?:\d{1,4}|[a-z]|[ivxl]{1,8})[.)]|[•·◦▪o§*–-])$/i;
 
 const squeeze = (s: string): string => s.replace(/\s+/g, '');
 
@@ -43,7 +43,8 @@ export function raisedCells(html: string, rows: readonly (readonly string[])[]):
     for (let c = 0; c < rows[r].length; c++) {
       const text = rows[r][c], bare = squeeze(text);
       if (!bare) continue;
-      if (!words.startsWith(bare, at)) {
+      // (a page's text-transform: uppercase is in the text alone)
+      if (words.slice(at, at + bare.length).toLowerCase() !== bare.toLowerCase()) {
         if (MARKER.test(bare)) continue;
         return none;
       }

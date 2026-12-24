@@ -13,13 +13,13 @@ function look(r: DrawnRun): RunLook {
   };
 }
 
-/** Does a raised or lowered digit or sign follow a digit that is not, as in 10⁵, which would read as another number without it? */
+/** Does a raised or lowered digit or sign follow a digit that is not, as in 10⁵ (or 2e⁻³), which would read as another number without it? */
 export function splitsNumber(runs: readonly DrawnRun[]): boolean {
   let last = '', at: string | undefined;
   for (const r of runs) {
     if (!r.text) continue;
     const pos = r.sub ? 'sub' : r.sup ? 'sup' : '';
-    if (pos !== at && /\d$/.test(last) && /^[\d+\-−–]/.test(r.text)) return true;
+    if (pos !== at && /\d[eE]?$/.test(last) && /^(?:[\d+\-−–]|[.,]\d)/.test(r.text)) return true;
     last = r.text;
     at = pos;
   }
