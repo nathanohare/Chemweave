@@ -275,6 +275,19 @@ export function wholeLabel(label: string, ext: 0 | 1): MiniGraph | null {
   return whole ? g : null;
 }
 
+/** The atom that carries the − of a whole salt written as one label with its alkali metal last, CH3COONa or PhSNa; −1 for any other label, a group (SO3Na, CH2CO2Na) too. */
+export function saltAnionAt(label: string): number {
+  const { g, written, over } = buildLabel(label, 0);
+  if (!g || !written || over.length || !g.atoms.some((a) => a.charge > 0 && ALKALI.has(SYMBOLS[a.z]))) return -1;
+  const full = g.atoms.every((a, k) => {
+    if (a.dummy || a.rad) return false;
+    if (a.charge || !written.has(k) || a.aromatic) return true;
+    const low = lowestValence(a.z), used = valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), a.z) + (a.hCount ?? 0);
+    return low === undefined || (used >= low && metalBondRoom(a.z, used) === 0);
+  });
+  return full ? g.atoms.findIndex((a) => a.charge < 0) : -1;
+}
+
 /** Is a label a whole molecule (wholeLabel) whose first atom is another one once it has a bond to the rest: H2NCH2Ph and HOCH2Ph, read from the ring then, not from the N or O written first? */
 export function joinedFromFarEnd(label: string): boolean {
   const alone = wholeLabel(label, 0)?.atoms[0], joined = alone && labelGraph(label, 1)?.atoms[0];
@@ -4026,6 +4039,11 @@ function readBackwards(items: Item[], ext: number): Item[] | null {
   if ('tok' in first && first.tok.kind === 'el' && (first.tok.text === 'O' || first.tok.text === 'S') && first.tok.count > 1 && !first.tok.charge && units[0].length === 1) {
     const mid = units[1];
     const centre = mid[0];
+    // (O2CH, a formate as O2CMe is an acetate: its hydrogen is written on the C)
+    if (units.length === 2 && ext === 1 && first.tok.text === 'O' && first.tok.count === 2 && plainItem(centre, 'C', 1) && mid.length === 2 && 'tok' in mid[1] && mid[1].tok.count <= 1 && !mid[1].tok.charge) {
+      const one: Item = { tok: { ...first.tok, count: 1, explicit: false } };
+      return [one, centre, { group: [one], count: 1, charge: '', order: 2 }, mid[1]];
+    }
     if (units.length > 2 && first.tok.count === 2 && 'tok' in centre && centre.tok.kind === 'el' && (centre.tok.text === 'C' || centre.tok.text === 'S') && centre.tok.count <= 1 && mid.length === 1) {
       const one: Item = { tok: { ...first.tok, count: 1, explicit: false } };
       return [one, centre, { tok: { ...first.tok, count: 1, explicit: false } }, ...units.slice(2).flat()];

@@ -140,7 +140,7 @@ describe('a phosphonium or ammonium salt written as one formula', () => {
 describe('a salt of an acid whose label starts with a nitrile, azide or nitro group', () => {
   // Structures by name in PubChem: sodium cyanoacetate, sodium azidoacetate, sodium nitroacetate, sodium 4-nitrobenzoate, lithium 3-cyanopropanoate
   it.each([
-    ['NCCH2CO2Na', 'N#CCC(=O)[O-].[Na+]'], ['NCCH2COOK', 'N#CCC(=O)O[K]'], ['N3CH2CO2Na', '[N-]=[N+]=NCC(=O)[O-].[Na+]'], ['NO2CH2CO2Na', 'O=[N+]([O-])CC(=O)[O-].[Na+]'], ['O2NCH2CO2Na', 'O=[N+]([O-])CC(=O)[O-].[Na+]'],
+    ['NCCH2CO2Na', 'N#CCC(=O)[O-].[Na+]'], ['NCCH2COOK', 'N#CCC(=O)[O-].[K+]'], ['N3CH2CO2Na', '[N-]=[N+]=NCC(=O)[O-].[Na+]'], ['NO2CH2CO2Na', 'O=[N+]([O-])CC(=O)[O-].[Na+]'], ['O2NCH2CO2Na', 'O=[N+]([O-])CC(=O)[O-].[Na+]'],
     ['O2NC6H4CO2Na', 'O=[N+]([O-])c1ccc(C(=O)[O-])cc1.[Na+]'], ['NCCH2CH2CO2Li', 'N#CCCC(=O)[O-].[Li+]'], ['NCCH(Na)CO2Et', 'N#CC([Na])C(=O)OCC'],
   ])('%s keeps the group, and is flagged on a bond', (label, smiles) => {
     expect(saved(drawn(label))).toBe(canonical(smiles));

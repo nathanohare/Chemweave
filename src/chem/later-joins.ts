@@ -1,6 +1,6 @@
 // The bonds a label's atom makes at a later atom of its label, as the molfile writer joins them.
 import { isMetalAtom, isWedge, joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
-import { NICKNAMES, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, wholeLabel, type MiniGraph } from './labels';
+import { NICKNAMES, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
 import { isMetal, lowestValence, valenceOfBonds } from './elements';
 
 /** Does this bond, one of label `id`'s, join a later atom of the label? `own`: the label's valence from its bonds. A metal's line is left as it was. */
@@ -44,9 +44,6 @@ export function laterJoinValence(doc: Doc, id: number, label: string, own: numbe
 /** Elements whose atom, full with the label's own bonds and hydrogens, gives a metal its lone pair (N, O, P, S). */
 const DONORS = new Set([7, 8, 15, 16]);
 
-/** Lithium, sodium, potassium, rubidium and cesium. */
-const ALKALI_Z = new Set([3, 11, 19, 37, 55]);
-
 /** The bonds an atom of a label has in it, its written hydrogens included. */
 const filled = (g: MiniGraph, k: number): number =>
   valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), g.atoms[k].z) + (g.atoms[k].hCount ?? 0);
@@ -86,7 +83,7 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
     const g = NICKNAMES[label] ? null : wholeLabel(label, 0);
     if (!g) {
       // (a salt written as one label, CH3COONa or PhCOONa: its anion's O or S, not the carbon or ring written first)
-      const salt = NICKNAMES[label] ? null : labelGraph(label, 0), minus = salt?.atoms.some((x) => x.charge > 0 && ALKALI_Z.has(x.z)) ? salt.atoms.findIndex((x) => x.charge < 0 && DONORS.has(x.z)) : 0;
+      const minus = NICKNAMES[label] ? -1 : saltAnionAt(label);
       if (minus > 0) out.set(lines[0].id, { k: minus, gives: true });
       return out;
     }
