@@ -4586,7 +4586,7 @@ export class SiMode {
     mIs.append(el('span', 'si-plabel', 'M is'));
     const sel = el('select');
     sel.setAttribute('aria-label', 'M is');
-    sel.addEventListener('change', () => void this.act(async () => { await p.setPart(c, 'hrms', 'species', sel.value); await this.saveFound(c, p); }, false, c));
+    sel.addEventListener('change', () => { const typed = sel.value; void this.act(async () => { await p.setPart(c, 'hrms', 'species', typed); await this.saveFound(c, p); }, false, c); });
     mIs.append(sel);
     const fcell = el('label', 'si-part');
     fcell.append(el('span', 'si-plabel', 'M formula'));
@@ -4594,7 +4594,7 @@ export class SiMode {
     formula.value = partText(value().formula);
     formula.setAttribute('aria-label', 'M formula');
     formula.title = 'Type M’s formula to use instead of the structure’s (the adduct is still applied). Leave empty to use the structure.';
-    this.bind(formula, () => void this.act(async () => { await p.setPart(c, 'hrms', 'formula', formula.value.trim()); await this.saveFound(c, p); }, false, c));
+    this.bind(formula, () => { const typed = formula.value.trim(); void this.act(async () => { await p.setPart(c, 'hrms', 'formula', typed); await this.saveFound(c, p); }, false, c); });
     fcell.append(formula);
     // the ion label printed in the SI, when it isn't the adduct (e.g. [M−Br]⁺ for a salt: SI Assistant SPEC §13f.3)
     const pcell = el('label', 'si-part si-ion-label');
@@ -5898,6 +5898,9 @@ export class SiMode {
     if (said.length) this.host.flash(said.join(' '), failed.length ? 10000 : undefined);
   }
 
+  /** The fill of a compound's Found box that could not be saved (its value and the reports' match), not tried again until one of them changes. */
+  private readonly fillFailed = new WeakMap<SiCompound, string>();
+
   /** The found-m/z note and the "differs" warning, once the reports are read; fills Found when it should be. */
   private paintReports(c: SiCompound): void {
     const p = this.project!;
@@ -5914,9 +5917,15 @@ export class SiMode {
       // (not straight after an Undo or Redo, which would put back the fill it took back, and Undo never get past it)
       const j = journalOf(p.folder);
       const undone = !!j && this.kept(p).undone.get(c.id) === j.written;
-      if (!p.readOnly && !undone && updateFound(structuredClone(value), m)) {
+      // (nor one that could not be saved: the save's end draws this again, and the same fill would be tried without end)
+      const fill = JSON.stringify([value, m]);
+      if (!p.readOnly && !undone && this.fillFailed.get(c) !== fill && updateFound(structuredClone(value), m)) {
         // (in place: the page's fields, perhaps being typed in, are not made again)
-        await this.act(async () => { await this.saveFound(c, p); }, false, c, undefined, 'Edit', c.folder);
+        await this.act(async () => {
+          this.fillFailed.set(c, fill);
+          await this.saveFound(c, p);
+          this.fillFailed.delete(c);
+        }, false, c, undefined, 'Edit', c.folder);
         return;
       }
       if ((before?.file ?? null) !== (m?.file ?? null) || before?.mz !== m?.mz || before === undefined) { this.check(); this.paintWarnings(); return; }
@@ -6482,10 +6491,14 @@ export class SiMode {
         input = inp;
       }
       input.setAttribute('aria-label', `${def.label}${part.label ? ' ' + part.label : ''}`);
-      const save = (): void => void this.act(async () => {
-        await p.setPart(c, def.key, part.key, input.value);
-        if (def.key === 'hrms') await this.saveFound(c, p);
-      }, false, c);
+      const save = (): void => {
+        // (what the box holds now: a save before this one may show it as saved then, before this one's turn)
+        const typed = input.value;
+        void this.act(async () => {
+          await p.setPart(c, def.key, part.key, typed);
+          if (def.key === 'hrms') await this.saveFound(c, p);
+        }, false, c);
+      };
       if (input instanceof HTMLInputElement) this.bind(input, save); else input.addEventListener('change', save);
       cell.append(input);
       if (part.suffix) cell.append(el('span', 'si-suffix', part.suffix));
@@ -6629,14 +6642,16 @@ export class SiMode {
     const lines: { now: string }[] = [];
     reports().forEach((r, at) => {
       let gone = false;
-      const shown = { now: JSON.stringify(r), next: '' };
+      const id = partText(r.id), shown = { now: JSON.stringify(r), next: '' };
       lines.push(shown);
       const nucleus = (json: string): string => partText((JSON.parse(json) as Json).nucleus);
       // (typed in a line and the line then removed: its box, saved as the page goes, has no report to change)
       const edit = (part: Json): Promise<void> => (gone ? Promise.resolve() : change(at, shown, (list, i) => {
-        // (its own text changed too: the report of its nucleus in its place is the one typed over; none there, or one another line shows, it is a new one)
-        const there = list[at] && partText(list[at].nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
-        const to = i >= 0 ? list[i] : there ? list[at] : null;
+        // (its own text changed too: it is known by its id; without ids the report of its nucleus in its place is the one typed over;
+        // none there, or one another line shows, it is a new one)
+        const byId = id ? list.findIndex((x) => partText(x.id) === id) : -1;
+        const there = list[at] && !(id && partText(list[at].id)) && partText(list[at].nucleus) === nucleus(shown.now) && !lines.some((x) => x !== shown && x.now === JSON.stringify(list[at]));
+        const to = i >= 0 ? list[i] : byId >= 0 ? list[byId] : there ? list[at] : null;
         const next = Object.assign(to ?? { nucleus: nucleus(shown.now), text: '' }, part);
         if (!to) list.push(next);
         shown.next = JSON.stringify(next);
