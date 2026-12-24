@@ -52,6 +52,37 @@ describe('warnings of too many bonds in aromatic rings', () => {
       expect(warnings(d), String(label)).toEqual([]);
     }
   });
+  it('has none for the ring O or NMe of the like of 2-pyridone, typed as labels', () => {
+    for (const [z, label] of [[7, 'NMe'], [8, 'O'], [7, 'HN']] as const) {
+      const d = made((x) => { const i = ring(x, AROMATIC); x.updateAtom(i[0], { z, label }); x.addBond(i[1], x.addAtom(14.4, 25, 8).id, 2); });
+      expect(warnings(d), label).toEqual([]);
+    }
+  });
+  it('still says a C=O on a ring with no other way to write it, and an NH beside a thiazole\'s sulfur', () => {
+    const one = made((x) => { const i = ring(x, AROMATIC); x.addBond(i[1], x.addAtom(14.4, 25, 8).id, 2); });
+    expect(warnings(one).join()).toContain('C has 5 bonds');
+    const azole = made((x) => {
+      const i = [0, 1, 2, 3, 4].map((k) => x.addAtom(12.2 * Math.cos(k * 1.2566), 12.2 * Math.sin(k * 1.2566), k === 2 ? 16 : 6).id);
+      i.forEach((a, k) => x.addBond(a, i[(k + 1) % 5], 1.5));
+      x.updateAtom(i[0], { z: 7, label: 'NH' });
+    });
+    expect(warnings(azole).join()).toContain('4 bonds');
+  });
+  it('are found once for a ring system, however many NH labels it has', () => {
+    // (a strip of fused six-membered rings, an NH in every second one)
+    const d = made((x) => {
+      let [p, q] = [x.addAtom(0, 0, 6).id, x.addAtom(0, 14.4, 6).id];
+      x.addBond(p, q, 1.5);
+      for (let k = 1; k <= 300; k++) {
+        const at = k * 24.9, a = x.addAtom(at - 12.5, -7.2, 6, k % 2 ? { label: 'NH', z: 7 } : {}).id, b = x.addAtom(at - 12.5, 21.6, 6).id, c = x.addAtom(at, 0, 6).id, e = x.addAtom(at, 14.4, 6).id;
+        [[p, a], [a, c], [c, e], [e, b], [b, q]].forEach(([m, n]) => x.addBond(m, n, 1.5));
+        [p, q] = [c, e];
+      }
+    });
+    const start = performance.now();
+    warnings(d);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
   it('still says a carbon with five bonds, and an NH where the ring needs a double bond', () => {
     const five = made((x) => { const i = ring(x, AROMATIC); x.addBond(i[1], x.addAtom(14.4, 25, 8).id, 2); x.addBond(i[1], x.addAtom(30, 10, 6).id, 1); });
     expect(warnings(five).join()).toContain('C has 5 bonds');
@@ -80,6 +111,10 @@ describe('groups that are alike', () => {
     expect(isCentre(carbon(atom(8), typed('Aux', 6, '[C@H](C)Cl'), typed('Aux', 6, '[C@@H](C)Cl')))).toBe(true);
     expect(isCentre(carbon(atom(8), typed('Aux', 6, '[C@H](C)Cl'), typed('Aux', 6, '[C@H](C)Cl')))).toBe(false);
   });
+  it('takes two nitro groups with a heavier oxygen for the same, whichever oxygen was drawn first', () => {
+    const heavy = (first: boolean) => (d: Doc, at: number, x: number, y: number) => { const n = d.addAtom(x, y, 7).id; d.addBond(at, n, 1); for (const s of [10, -10]) d.addBond(n, d.addAtom(1.8 * x + s, 1.8 * y + s, 8, (s > 0) === first ? { isotope: 18 } : {}).id, 2); };
+    expect(isCentre(carbon(atom(8), atom(17), heavy(true), heavy(false)))).toBe(false);
+  });
   it('reads a label with a second bond outside the atoms asked about as no group on one bond', () => {
     const { d, c } = carbon(atom(8), typed('CH2CH2'), typed('CH2CH2'));
     const label = [...d.atoms.values()].find((a) => a.label)!;
@@ -87,24 +122,35 @@ describe('groups that are alike', () => {
     d.edit('more', () => { cl = d.addAtom(-20, -20, 17).id; d.addBond(label.id, cl, 1); });
     expect(possibleStereocentres(d, [...d.atoms.keys()].filter((id) => id !== cl)).has(c)).toBe(true);
   });
-  it('takes an Et label and a drawn ethyl on one ring atom for the same group, in ring views too', () => {
-    const on = (second: 'ethyl' | 'methyl') => {
+  describe('on one ring atom, in ring views too', () => {
+    type Group = (d: Doc, at: number, x: number, y: number) => void;
+    const differ = (...groups: Group[]) => {
       let at = 0, all: number[] = [];
       const d = made((x) => {
         const i = ring(x, [1, 1, 1, 1, 1, 1]);
         at = i[0];
         all = i;
-        x.addBond(at, x.addAtom(26, 8, 6, { label: 'Et' }).id, 1);
-        const m = x.addAtom(26, -8, 6).id;
-        x.addBond(at, m, 1);
-        if (second === 'ethyl') x.addBond(m, x.addAtom(40, -8, 6).id, 1);
+        groups.forEach((g, k) => g(x, at, 26, k ? -8 : 8));
       });
       const found = viewRingOf(d, all);
       if (!('ring' in found)) throw new Error(found.why);
       return ringStereocentre(d, found.ring, at);
     };
-    expect(on('ethyl')).toBe(false);
-    expect(on('methyl')).toBe(true);
+    const chain = (n: number): Group => (d, at, x, y) => { let last = at; for (let k = 0; k < n; k++) { const next = d.addAtom(x + 13 * k, y + (k % 2) * 5, 6).id; d.addBond(last, next, 1); last = next; } };
+    it('takes an Et label and a drawn ethyl for the same', () => {
+      expect(differ(typed('Et'), chain(2))).toBe(false);
+      expect(differ(typed('Et'), chain(1))).toBe(true);
+    });
+    it('takes an NO2 label and a drawn nitro group for the same', () => expect(differ(typed('NO2', 7), nitro)).toBe(false));
+    it('tells a CH2 from a methyl, and two groups of one name', () => {
+      expect(differ(typed('CH2'), typed('CH3'))).toBe(true);
+      expect(differ(typed('Aux', 6, '[C@H](C)Cl'), typed('Aux', 6, '[C@@H](C)Cl'))).toBe(true);
+    });
+    it('compares groups of other sizes without going through them', () => {
+      const start = performance.now();
+      expect(differ(typed('Et'), chain(2400))).toBe(true);
+      expect(performance.now() - start).toBeLessThan(1500);
+    });
   });
 });
 
@@ -112,13 +158,15 @@ describe('CXSMILES fields', () => {
   it('end at a semicolon before another field, not inside one', () => {
     expect(cxFields('&1:1,7;Sg:n:3,4::ht')).toEqual(['&1:1,7', 'Sg:n:3,4::ht']);
     expect(cxFields('(1,2,;3,4,);$R1;;$;m:2:1.3')).toEqual(['(1,2,;3,4,)', '$R1;;$', 'm:2:1.3']);
+    expect(cxFields('&1:1,7;;Sg:n:3::ht')).toEqual(['&1:1,7', 'Sg:n:3::ht']);
+    expect(cxFields('Sg:n:3,4:a;bar:ht;r')).toEqual(['Sg:n:3,4:a;bar:ht', 'r']);
     expect(cxFields('atomProp:0.note.a;b:c,&1:1')).toEqual(['atomProp:0.note.a;b:c', '&1:1']);
   });
 });
 
 describe('a repeat unit joined head-to-head in a file', () => {
   const said = (m: Parameters<typeof countQueries>[0]) => queryNotes(countQueries(m, {})).join();
-  const NOTE = '1 repeat unit joined head-to-head, or either way round, was read as head-to-tail';
+  const NOTE = '1 repeat unit joined head-to-head, or either way around, was read as head-to-tail';
   const ket = (connectivity: string) => JSON.stringify({
     root: { nodes: [{ $ref: 'mol0' }] },
     mol0: { type: 'molecule', atoms: [0, 1, 2, 3].map((x) => ({ label: 'C', location: [x, 0, 0] })), bonds: [0, 1, 2].map((k) => ({ type: 1, atoms: [k, k + 1] })), sgroups: [{ type: 'SRU', atoms: [1, 2], subscript: 'n', connectivity }] },
@@ -158,6 +206,13 @@ describe('Attachment Point on the end of a double bond', () => {
     expect(ed.setAttachPoint(id, 'Wavy')).toBe(false);
     expect(d.atoms.get(id)).toMatchObject({ z: 8 });
     expect(said).toBe('This atom has no hydrogen for an attachment point to replace.');
+  });
+  it('leaves a C=S and a V=O as they are too', () => {
+    const { d, id } = end(16);
+    expect(editorOn(d).setAttachPoint(id, 'Wavy')).toBe(false);
+    let o = 0;
+    const v = made((x) => { o = x.addAtom(0, 0, 8).id; x.addBond(x.addAtom(14.4, 0, 23).id, o, 2); });
+    expect(editorOn(v).setAttachPoint(o, 'Wavy')).toBe(false);
   });
   it('goes on a new bond from a =CH2', () => {
     const { d, id } = end(6), ed = editorOn(d);

@@ -112,6 +112,9 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
   return maps;
 }
 
+/** A field that a semicolon can come before: one with a name of ChemAxon's (its text may have others: Sg:n:3,4:a;b:ht), coordinates or $ labels. */
+const CX_AFTER_SEMICOLON = /^;*\s*(?:(?:Sg|SgD|SgH|atomProp|ctu|[ctmrfus]|rb|[wW][UD]?|LN|LO|LP|lp|[CH]|RG|LOG|a|[&o]\d+|\^\d):|r(?=$|[,;])|[($])/;
+
 /** A CXSMILES field that starts with a name and a colon (Sg:, &1:, atomProp:). */
 const CX_NAMED = /^[A-Za-z&^][\w&^]*:/;
 
@@ -136,7 +139,8 @@ export function cxFields(extras: string): string[] {
     else if (!dollar && ch === '(') depth++;
     else if (!dollar && ch === ')') depth = Math.max(0, depth - 1);
     // (some programs part two fields with a semicolon)
-    const ends = !depth && !dollar && (ch === ',' || (ch === ';' && !text && /^\s*(?:[A-Za-z&^][\w&^]*:|[($])/.test(extras.slice(i + 1, i + 40))));
+    const ends = !depth && !dollar && (ch === ',' || (ch === ';' && !text && CX_AFTER_SEMICOLON.test(extras.slice(i + 1, i + 40))));
+    if (ends && ch === ';' && !cur.trim()) { start = true; continue; }
     if (ends) { parts.push(cur); cur = ''; start = true; } else cur += ch;
   }
   parts.push(cur);

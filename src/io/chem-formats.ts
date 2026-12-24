@@ -206,7 +206,7 @@ export interface FScene {
   queryRepeats?: number;
   /** Copolymer, modification and other bracketed groups of the file, read as their atoms alone (see queryNotes). */
   queryGroups?: number;
-  /** Repeat units joined head-to-head or either way round, read as head-to-tail (see queryNotes). */
+  /** Repeat units joined head-to-head or either way around, read as head-to-tail (see queryNotes). */
   queryJoins?: number;
   /** Aliases on an element's atom that can't be read as chemistry (see queryNotes). */
   queryAliases?: number;
@@ -771,14 +771,14 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
   return { mol: keepSup ? { ...withSup(mol, sup), ...keptUnits(mul) } : !ours && mul.length ? othersUnits(mol, sup, mul) : contract(shown.mol, shown.sup, ours), end: lines[end]?.startsWith('$$$$') ? end : end + 1 };
 }
 
+/** Whether a file's connectivity of a repeat unit is head-to-head (HH) or either (EU), not head-to-tail. */
+const otherWay = (v: unknown): boolean => typeof v === 'string' && /^(?:hh|eu)$/i.test(v.trim());
+
 /**
  * Another program's molfile with its polymer repeat units (SRU S-groups) given brackets here, as a
  * Marvin or Ketcher file's are: read without them, CH3-[CH2CH2]n-CH3 would be butane. Its multiple
  * groups list every unit's atoms, so they stay the whole molecule they are.
  */
-/** Whether a file's connectivity of a repeat unit is head-to-head (HH) or either (EU), not head-to-tail. */
-const otherWay = (v: unknown): boolean => typeof v === 'string' && /^(?:hh|eu)$/i.test(v.trim());
-
 function othersUnits(mol: FMol, sup: SupGroup[], mul: MulGroup[]): FMol {
   const all = mul.filter((g) => g.kind === 'SRU' && g.atoms.length).map((g): RepeatUnit => ({ atoms: g.atoms, label: g.label, ...(g.otherWay ? { otherWay: true } : {}) }));
   if (!all.length) return contract(mol, sup);
@@ -2349,7 +2349,7 @@ export function queryNotes(s: QueryCounts): string[] {
     ...(rp === 1 ? ['1 repeat group was read as one unit, without its brackets and its count or label (its atoms could not be bracketed on their own, it is joined to the rest by other than two bonds, or the file lists it wrongly): check the formula'] : []),
     ...(rp > 1 ? [`${rp} repeat groups were read as one unit each, without their brackets and their counts or labels (their atoms could not be bracketed on their own, they are joined to the rest by other than two bonds, or the file lists them wrongly): check the formula`] : []),
     ...(og ? [`${og} copolymer, modification or other bracketed group${og === 1 ? ' was' : 's were'} read as ${og === 1 ? 'its' : 'their'} atoms alone, without ${og === 1 ? 'its' : 'their'} brackets and type (a drawing has no such group)`] : []),
-    ...(way ? [`${way} repeat unit${way === 1 ? '' : 's'} joined head-to-head, or either way round, ${way === 1 ? 'was' : 'were'} read as head-to-tail (a drawing's brackets don't say which)`] : []),
+    ...(way ? [`${way} repeat unit${way === 1 ? '' : 's'} joined head-to-head, or either way around, ${way === 1 ? 'was' : 'were'} read as head-to-tail (a drawing's brackets don't say which)`] : []),
     ...(al ? [`${al} atom${al === 1 ? '' : 's'} with an alias that can't be read as chemistry ${al === 1 ? 'is' : 'are'} shown as that text, so ${al === 1 ? 'it is' : 'they are'} not in the formula`] : []),
     ...(s.farPlaces ? [`something in the file was ${FAR_NOTE}`] : []),
   ];

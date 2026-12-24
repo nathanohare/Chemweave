@@ -98,9 +98,6 @@ const endsAllene = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).so
   return b.order === 2 && (doc.adj.get(o) ?? []).some((x) => x !== bid && doc.bonds.get(x)!.order === 2);
 });
 
-/** A number for each different key, the same for keys that are alike (a round of the comparison of two groups). */
-export const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
-
 /**
  * The atoms the chemistry engine can read a configuration for, from the structure's graph alone:
  * a tetrahedral atom (four single bonds, or three and one hydrogen; not a nitrogen, which inverts)
@@ -150,7 +147,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
       && g!.bonds.length === hydrogens.length && g!.bonds.every((b) => b.order === 1 && (b.a === 0 || b.b === 0));
     // (two groups contracted to one name but kept as different ones are different)
     const another = a.group && a.group !== NICKNAMES[a.label] && (!g || /[@/\\]/.test(a.group) || !readAsWritten(labelGraph(a.label, nb[i].length), g));
-    if (!oneAtom) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: null, label: another ? `${a.label}|${a.group}` : a.label };
+    if (!oneAtom) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: null, label: another ? `${a.label}\n${a.group}` : a.label };
     // (the atom's own charge beside a label that writes it too, NH3+, is that same charge)
     const charge = (head!.charge ?? 0) + (labelCharge(a.label) ? 0 : a.charge ?? 0);
     const text = a.group ? null : a.label;
@@ -207,7 +204,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
   // bond with the charges on its ends (either: the two are alike).
   nodes.forEach((n, i) => {
     if (n.z !== 7 || n.charge || n.label || nb[i].reduce((t, [, o]) => t + o, n.hIso?.length ?? 0) !== 5) return;
-    const to = nb[i].find(([j, o]) => o === 2 && nodes[j].z === 8 && !nodes[j].charge && !nodes[j].label && nb[j].length === 1);
+    // (the lighter of two, whichever was drawn first)
+    const [to] = nb[i].filter(([j, o]) => o === 2 && nodes[j].z === 8 && !nodes[j].charge && !nodes[j].label && nb[j].length === 1).sort(([j], [k]) => nodes[j].iso - nodes[k].iso);
     if (!to) return;
     to[1] = nb[to[0]][0][1] = 1;
     for (const x of new Set([read[i], n])) if (x) x.charge = 1;
@@ -220,6 +218,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
   // a label told by its text stays a neighbour of it.
   const loneH = nodes.map((n, i) => n.z === 1 && !n.label && !n.charge && !n.rad && n.hIso?.length === 0
     && nb[i].length === 1 && nb[i][0][1] === 1 && !!nodes[nb[i][0][0]].hIso && nodes[nb[i][0][0]].z !== 1);
+  const relabel = (keys: string[]) => { const u = [...new Set(keys)].sort(); const m = new Map(u.map((k, i) => [k, i])); return keys.map((k) => m.get(k)!); };
   // Tarjan's bridges and vertex-biconnected blocks. Two rings meeting only at a
   // spiro atom cannot supply each other's second cis/trans centre. The chirality
   // of a 3,9-disubstituted spiro[5.5]undecane is axial (IUPAC Gold Book,
@@ -356,7 +355,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
 }
 
 /** The most atoms of an abbreviation labelReadAsGroup opens up: telling long chains apart takes a pass for each step along them. */
-const MOST_GROUP_ATOMS = 200;
+export const MOST_GROUP_ATOMS = 200;
 
 /**
  * The atoms an abbreviation stands for, as possibleStereocentres reads it to tell it from other

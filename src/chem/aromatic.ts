@@ -802,7 +802,7 @@ export function ringAromatic(doc: Doc, o: Bond): boolean {
   return o.order === 1.5 && !outsideValence(o) && !isMetalAtom(doc.atoms.get(o.a1)) && !isMetalAtom(doc.atoms.get(o.a2));
 }
 
-const aromaticRings = new WeakMap<Doc, { version: number; inRing: Map<number, boolean> }>();
+const aromaticRings = new WeakMap<Doc, { version: number; inRing: Map<number, boolean>; /** ringDoubles of each bond asked about, one set for its whole ring system. */ doubles: Map<number, ReadonlySet<number> | null> }>();
 
 /** Forget what aromaticBondInRing worked out for this drawing (Doc.restoreVersion). */
 export function forgetAromaticRings(doc: Doc): void {
@@ -819,11 +819,31 @@ export function aromaticBondInRing(doc: Doc, bondId: number): boolean {
   if (!b || !ringAromatic(doc, b)) return false;
   let memo = aromaticRings.get(doc);
   if (memo?.version !== doc.version) {
-    memo = { version: doc.version, inRing: new Map() };
+    memo = { version: doc.version, inRing: new Map(), doubles: new Map() };
     aromaticRings.set(doc, memo);
   }
   if (!memo.inRing.has(bondId)) for (const [id, ring] of systemRingBonds(doc, b.a1)) memo.inRing.set(id, ring);
   return memo.inRing.get(bondId) ?? false;
+}
+
+/**
+ * The bonds of this 1½ ring bond's whole ring system that are double where its double bonds are written out, or null when
+ * it is in no aromatic ring, or its system has no such pattern but one that gives a ring S, Se or Te a double bond in
+ * place of its lone pair (kekuleDoubles). Worked out once for a system in each version of the drawing.
+ */
+export function ringDoubles(doc: Doc, bondId: number): ReadonlySet<number> | null {
+  if (!aromaticBondInRing(doc, bondId)) return null;
+  const memo = aromaticRings.get(doc)!, known = memo.doubles.get(bondId);
+  if (known !== undefined) return known;
+  const system = new Set([bondId]);
+  for (const id of system) {
+    const b = doc.bonds.get(id)!;
+    for (const a of [b.a1, b.a2]) for (const n of doc.adj.get(a) ?? []) if (!system.has(n) && aromaticBondInRing(doc, n)) system.add(n);
+  }
+  let doubles = kekuleDoubles(doc, system, true);
+  if (doubles && [...doubles].some((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2].some((a) => { const { z, charge } = doc.atoms.get(a)!; return !charge && (z === 16 || z === 34 || z === 52); }); })) doubles = null;
+  for (const id of system) memo.doubles.set(id, doubles);
+  return doubles;
 }
 
 /**

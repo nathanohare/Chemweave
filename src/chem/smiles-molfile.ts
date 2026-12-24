@@ -65,7 +65,7 @@ export function smilesMolblock(rdkit: { get_mol(s: string): EngineMol | null }, 
     // (CoordGen takes minutes over a big ring, and the one engine here answers one request at a time: a
     // macrocycle gets the engine's classic layout instead, as the layouts for Clean Up do; when
     // CoordGen fails or throws, the classic layout is tried)
-    if (!cx || !/(^|,)\(/.test(cx.extras)) {
+    if (!cx || !/(^|[,;])\(/.test(cx.extras)) {
       let laid = false;
       if (!hasMacrocycle(smilesGraph(smiles))) {
         try { laid = mol.set_new_coords(true) !== false; } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; }

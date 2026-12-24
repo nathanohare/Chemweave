@@ -21,8 +21,7 @@ import { bracketedCopy, followBrackets } from './bracket-refit';
 import { templateById } from './templates';
 import { ringBonds, ringsThroughBond } from './aromatic';
 import { haworthDepths, haworthEdges, haworthFaces, type HaworthFaces } from './haworth';
-import { centreRank, mayHaveStereo, stereoAnchor, stereoSense, labelReadAsGroup, possibleStereocentres, relabel } from './stereo';
-import { kekulize as labelKekule } from './labels';
+import { centreRank, mayHaveStereo, stereoAnchor, stereoSense, MOST_GROUP_ATOMS, possibleStereocentres } from './stereo';
 import { apply, centroid, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
 
 export type RingView = 'flat' | 'chair' | 'chair-flip' | 'boat';
@@ -815,50 +814,43 @@ export function hydrogensOfGroups(doc: Doc, atoms: ReadonlySet<number>, groups: 
 
 /**
  * Two substituents on one ring atom are the same group: their bonds to the ring, and the whole of
- * each group (element, isotope, label, charge, radical, the order of each bond), so an ethyl and a
- * vinyl, an H and a D, or an n-nonyl and an n-decyl are different. Compared by refining atom
- * classes over both groups at once (as possibleStereocentres does), round by round until they stop
- * splitting, which takes at most one round per atom; groups too large to compare are different.
+ * each group, so an ethyl and a vinyl, an H and a D, or an n-nonyl and an n-decyl are different. Asked
+ * of possibleStereocentres, with copies of the two on a carbon that has an H and an atom like none of
+ * theirs besides: that carbon is no stereocenter when they are alike. So an Et label and a drawn ethyl
+ * are, and an NO2 label and a drawn N(=O)=O. Groups too large to compare are different.
  */
-function sameGroup(doc: Doc, ring: number, x: ViewRing['subs'][number], y: ViewRing['subs'][number]): boolean {
+function sameGroup(doc: Doc, x: ViewRing['subs'][number], y: ViewRing['subs'][number]): boolean {
   if (doc.bonds.get(x.bond)!.order !== doc.bonds.get(y.bond)!.order) return false;
-  const ids = [...x.branch, ...y.branch];
-  if (ids.length > GROUP_ATOMS) return false;
-  const index = new Map(ids.map((id, i) => [id, i]));
-  const nb: [number, number][][] = ids.map((id) => {
-    const out: [number, number][] = [];
-    for (const bid of doc.adj.get(id) ?? []) {
-      const b = doc.bonds.get(bid)!;
-      const j = index.get(b.a1 === id ? b.a2 : b.a1);
-      if (j !== undefined) out.push([j, b.order]);
+  if (x.branch.length + y.branch.length > GROUP_ATOMS) return false;
+  // (how many atoms each may stand for, its plain hydrogens left out: a label is up to MOST_GROUP_ATOMS)
+  const size = (ids: readonly number[]) => {
+    let least = 0, most = 0;
+    for (const id of ids) if (!plainH(doc, id)) { least++; most += doc.atoms.get(id)!.label ? MOST_GROUP_ATOMS : 1; }
+    return { least, most };
+  };
+  const p = size(x.branch), q = size(y.branch);
+  if (p.least > q.most || q.least > p.most || Math.min(p.most, q.most) > 2 * GROUP_ATOMS) return false;
+  const copy = new Doc();
+  let centre = 0;
+  copy.edit('Compare Groups', () => {
+    centre = copy.addAtom(0, 0, 6).id;
+    // (astatine-210: a third group that is neither of them)
+    copy.addBond(centre, copy.addAtom(0, 0, 85, { isotope: 210 }).id, 1);
+    const at = new Map<number, number>();
+    for (const id of [...x.branch, ...y.branch]) {
+      const { id: _, multi: _m, ...a } = doc.atoms.get(id)!;
+      at.set(id, copy.addAtom(a.x, a.y, a.z, a).id);
     }
-    return out;
-  });
-  // (the first atom of each group is marked: it is the one on the ring)
-  const keyOf = (first: boolean, z: number, iso: number, label: string, charge: number, radical: string) => `${first ? 'f' : ''}|${z}|${iso}|${label}|${charge}|${radical}`;
-  // (an abbreviation is the atoms it stands for, its first in its place, so an Et label and a drawn ethyl are alike:
-  // labelReadAsGroup, as possibleStereocentres has it; one with marks of its own on it is told by its text)
-  const keys: string[] = [], more: string[] = [];
-  ids.forEach((id, i) => {
-    const a = doc.atoms.get(id)!, first = id === x.first || id === y.first;
-    const g = a.label && !a.charge && !a.radical && !a.isotope ? labelReadAsGroup(doc, id, (n) => index.has(n) || n === ring) : null;
-    if (!g) {
-      // (an H typed as the label H is the same as one drawn bare)
-      keys.push(keyOf(first, a.z, a.isotope ?? 0, plainH(doc, id) ? '' : a.label ?? '', a.charge ?? 0, a.radical ?? ''));
-      return;
+    const done = new Set<number>();
+    for (const id of at.keys()) for (const bid of doc.adj.get(id) ?? []) {
+      const { id: _, a1, a2, ...b } = doc.bonds.get(bid)!;
+      if (done.has(bid)) continue;
+      done.add(bid);
+      if (at.has(a1) && at.has(a2)) copy.updateBond(copy.addBond(at.get(a1)!, at.get(a2)!, b.order)!.id, b);
     }
-    const at = (k: number) => (k ? ids.length + more.length - g.atoms.length + k : i);
-    g.atoms.forEach((m, k) => { const key = keyOf(first && !k, m.z, m.iso ?? 0, '', m.charge, ''); if (k) { more.push(key); nb.push([]); } else keys.push(key); });
-    for (const b of labelKekule(g)) { nb[at(b.a)].push([at(b.b), b.order]); nb[at(b.b)].push([at(b.a), b.order]); }
+    for (const g of [x, y]) copy.addBond(centre, at.get(g.first)!, 1);
   });
-  let cls = relabel([...keys, ...more]);
-  for (let round = 0; round <= nb.length; round++) {
-    const next = relabel(cls.map((c, i) => `${c}|${nb[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')}`));
-    const was = new Set(cls).size, now = new Set(next).size;
-    cls = next;
-    if (now === was) return cls[index.get(x.first)!] === cls[index.get(y.first)!];
-  }
-  return false;
+  return !possibleStereocentres(copy, copy.atoms.keys()).has(centre);
 }
 
 /**
@@ -875,7 +867,7 @@ export function ringStereocentre(doc: Doc, vr: ViewRing, id: number): boolean {
   // (a lone explicit H, drawn or typed as the label H, is no group: the atom is a CH2 then, with an
   // implicit H as well)
   if (here.length === 1) return !plainH(doc, here[0].first);
-  return !sameGroup(doc, id, here[0], here[1]);
+  return !sameGroup(doc, here[0], here[1]);
 }
 
 /**

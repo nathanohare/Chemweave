@@ -9542,8 +9542,11 @@ export class Editor {
     // (an atom at the end of a double bond, a C=O's oxygen, too: as the point it would leave the double bond going to it)
     const full = !a.radical && (doc.degree(id) > 1 || bonds > 1) && ((element && !less && (a.z === 6 || a.z === 7 || a.z === 8) && implicitHydrogens(a.z, doc.valenceSum(id), ionCharge(a)) <= 0)
       || (!!a.label && (!element || !!less) && labelOverValent(less?.label ?? a.label, bonds + 1, a.charge).length > 0));
-    if (full) this.onNotice('This atom has no hydrogen for an attachment point to replace.');
-    return full;
+    // (nor the S of a C=S, nor an oxygen double-bonded to a metal)
+    const ends = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
+    const noH = full || (!a.radical && element && !less && ends.length === 1 && ends[0].order >= 2 && implicitHydrogens(a.z, ends[0].order, ionCharge(a)) <= 0);
+    if (noH) this.onNotice('This atom has no hydrogen for an attachment point to replace.');
+    return noH;
   }
 
   /** The way a new bond from an atom goes that ends clear of every drawn atom: the usual one where it does, else the nearest to it; the usual one again where none does. */
