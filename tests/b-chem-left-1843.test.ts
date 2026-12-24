@@ -22,16 +22,24 @@ describe('a flash point', () => {
   it('is the compound\'s own, not its impurities\'', () => {
     expect(flash('Flash point 55 °C, may contain impurities with flash point 8 °C (closed cup)')).toBe(55);
     expect(flash('Flash point 55 °C, may contain impurities')).toBe(55);
+    expect(flash('Commercial grade, may contain impurities with a flash point of 8 °C. Pure compound: 55 °C')).toBe(55);
+    expect(flash('may contain impurities with a flash point of 8 °C, flash point 55 °C')).toBe(55);
   });
 
   it('is read beside a remark of how much is anhydrous', () => {
     expect(flash('110 °C (76% anhydrous)')).toBe(110);
     expect(flash('110 °C (60% in water)')).toBeNull();
+    expect(flash('12 °C (70% anhydrous isopropyl alcohol)')).toBeNull();
   });
 
   it('is not a named mixture\'s', () => {
     // (as CAMEO Chemicals words that of toluene 2,6-diisocyanate)
     expect(flash('270 °F for a 80% 2,4:20% 2,6 TDI mixture (EPA, 1998)')).toBeNull();
+    expect(flash('270 °F for the 80:20 mixture')).toBeNull();
+    // (only the mixture's, not the compound's own beside it, a small share's, or one in the sentence before)
+    expect(flash('132 °C (open cup), 127 °C for a 65% 2,4:35% 2,6 TDI mixture')).toBe(132);
+    expect(flash('100 °C for a 5% w/w mixture')).toBe(100);
+    expect(flash('Flash point 40 °C for a 50% sample. Mixture with air is explosive.')).toBe(40);
     expect(flash('270 °F (EPA, 1998)')).toBeCloseTo(132.2, 1);
   });
 });
@@ -50,7 +58,7 @@ describe('a charge typed in a label', () => {
 
   it('is on the ring carbon where the group after it is full, CCH3− and CCF3−', async () => {
     // (methylcyclopentadienide and its trifluoromethyl analog: the ring has the −; IUPAC Red Book 2005, IR-10.2.5)
-    for (const [label, want] of [['CCH3-', 'C[c-]1cccc1'], ['CMe-', 'C[c-]1cccc1'], ['CCF3-', 'FC(F)(F)[c-]1cccc1']]) {
+    for (const [label, want] of [['CCH3-', 'C[c-]1cccc1'], ['CMe-', 'C[c-]1cccc1'], ['CCF3-', 'FC(F)(F)[c-]1cccc1'], ['CSiMe3-', 'C[Si](C)(C)[c-]1cccc1']]) {
       const d = new Doc();
       d.edit('Ring', () => { ring(d, label); });
       expect(await smiles(d), label).toBe(want);
@@ -61,6 +69,13 @@ describe('a charge typed in a label', () => {
       const c = countElectrons(on, fe)[0];
       expect([c.oxidation, c.charge, c.electrons], label).toEqual([2, 1, 12]);
     }
+    // (a carbon with a double bond too has no room for it: read as before)
+    const full = new Doc();
+    full.edit('Ring', () => {
+      const ids = [0, 1, 2, 3, 4, 5].map((k) => full.addAtom(14 * Math.cos(k * Math.PI / 3), 14 * Math.sin(k * Math.PI / 3), 6, k ? {} : { label: 'CCH3-' }).id);
+      ids.forEach((id, k) => full.addBond(id, ids[(k + 1) % 6], k % 2 ? 1 : 2));
+    });
+    expect(await smiles(full)).toBe('[CH2-]c1ccccc1');
     // (a carboxylate keeps it)
     const acid = new Doc();
     acid.edit('Ring', () => { ring(acid, 'CCO2-'); });
@@ -70,10 +85,10 @@ describe('a charge typed in a label', () => {
 
 describe('a label that is a whole molecule', () => {
   it('is joined to aluminum by its N or O, whichever end is written first', async () => {
-    const on = (label: string) => {
+    const on = (label: string, metal = 13) => {
       const d = new Doc();
       d.edit('Adduct', () => {
-        const al = d.addAtom(0, 0, 13).id;
+        const al = d.addAtom(0, 0, metal).id;
         for (const [x, y] of [[0, 20], [0, -20], [20, 0]]) d.addBond(al, d.addAtom(x, y, 17).id);
         d.addBond(d.addAtom(-20, 0, 6, { label }).id, al);
       });
@@ -82,6 +97,7 @@ describe('a label that is a whole molecule', () => {
     for (const [first, last] of [['H2NCH2Ph', 'PhCH2NH2'], ['HOCH2Ph', 'PhCH2OH'], ['H2NMe', 'MeNH2']]) {
       const got = await on(first);
       expect(got, first).toBe(await on(last));
+      for (const metal of [31, 49]) expect(await on(first, metal), first).toBe(await on(last, metal));
       expect(got, first).toMatch(/\[(?:NH2|OH)\+\]/);
     }
   }, 30000);

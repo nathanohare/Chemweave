@@ -3851,8 +3851,8 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0): LabelRead
 }
 
 /**
- * A − typed after a group that is full, the CH3 of CCH3− or the CF3 of CCF3−, in a label with two or more bonds to the rest: on
- * the carbon the label starts with, which has the room for it, a cyclopentadienide's, as in CMe− (Red Book 2005, IR-10.2.5).
+ * A − typed after a group that is full, the CH3 of CCH3− or the CF3 of CCF3−, in a label with two single bonds to the rest: on
+ * the carbon the label starts with, which has the room for it, a cyclopentadienide's or any other carbanion's, as in CMe− (Red Book 2005, IR-10.2.5).
  */
 function ringAnion(r: LabelRead): void {
   const g = r.g!, k = g.atoms.findIndex((a) => a.charge), at = g.atoms[k], head = g.atoms[0];
@@ -3860,7 +3860,7 @@ function ringAnion(r: LabelRead): void {
   const own = (i: number) => g.bonds.filter((b) => b.a === i || b.b === i);
   if (own(0).length !== 1 || own(0)[0].order !== 1) return;
   const used = valenceOfBonds(own(k).map((b) => b.order), at.z) + (at.hCount ?? 0);
-  if (!(at.z === 6 ? used === 4 : [9, 17, 35, 53].includes(at.z) && used === 1)) return;
+  if (!([6, 14, 32, 50].includes(at.z) ? used === 4 : [9, 17, 35, 53].includes(at.z) && used === 1)) return;
   g.atoms = g.atoms.map((a, i) => (i === k ? { ...a, charge: 0 } : i ? a : { ...a, charge: -1 }));
   r.over = r.over.filter((o) => o.atom !== k);
 }
@@ -3944,7 +3944,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     if (r.g && b.shortOfHydrogens()) r.g = null;
     if (r.g) metalOxo(r.g, ext);
     if (r.g) { joinStereoRefs(r.g); r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); }
-    if (r.g && ext >= 2 && !nick) ringAnion(r);
+    if (r.g && ext === 2 && !nick) ringAnion(r);
     const anion = r.g && phosphateDianion(r.g, ext, charge);
     if (anion) { r.dianion = true; r.g = anion.g; r.over = b.overValent().filter((o) => o.atom !== anion.at); }
     // (dinitrogen and dioxygen taking no bond from the structure, N2 or O2 given a metal a pair by a
