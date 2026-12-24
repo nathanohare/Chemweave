@@ -33,6 +33,14 @@ describe('Formulas in Import SI', () => {
   it('a complex ion with its ligands named has its formula', () => {
     expect(['[Ru(bpy)3]2+', '[(bpy)3Ru]2+', '[Pd(OAc)3]−'].map(hill)).toEqual(['C30H24N6Ru²+', 'C30H24N6Ru²+', 'C6H9O6Pd−']);
   });
+  it('an oxidation state, a note or a single letter in brackets adds no atoms', () => {
+    // vanadyl acetylacetonate's cation and trisoxalatoferrate: acetylacetonate C5H7O2, oxalate C2O4 (PubChem CID 31261 and 971, less their acid hydrogens)
+    expect(['[Ru(II)(bpy)3]2+', '[Fe(III)(CN)6]3−', '[V(O)(acac)2]+', '[Fe(ox)3]3−', 'C6H5C(O)OCH3Na+'].map(hill)).toEqual(['C30H24N6Ru²+', 'C6FeN6³−', 'C10H14O5V+', 'C6FeO12³−', 'C8H8NaO2+']);
+    expect(['C10H12O(S)', 'C10H12NO2(I)', 'C10H12NO2(M)2', '[Ru(BPY)3]2+', '[(CH3)2N]2CH+'].map(printed)).toEqual(['C10H12O', 'C10H12NO2', 'C10H12NO2', '', '']);
+    const start = performance.now();
+    printed(`[A(${'Ph9'.repeat(20)})2]+ `.repeat(1500));
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
   it('a charge after a space is kept', () => {
     expect([printed('C10H16N2 2+'), printed('C10H16N2 ²⁺'), printed('C4H4O4 2−')]).toEqual(['C10H16N2²+', 'C10H16N2²+', 'C4H4O4²−']);
     expect(printed('C10H12NO2 2- phenyl')).toBe('C10H12NO2');
@@ -42,6 +50,10 @@ describe('Formulas in Import SI', () => {
     expect(hrms('Compound 2', 'HRMS (ESI) m/z: calcd for C10H8•+ 128.0621; found 128.0620.')).toEqual(['[M]+•', 'C10H8']);
     expect(hrms('Compound 2', 'HRMS (ESI) m/z: calcd for C10H8+• 128.0621; found 128.0620.')).toEqual(['[M]+•', 'C10H8']);
     expect(hrms('Compound 2', 'HRMS (ESI) m/z: calcd for C10H8•− 128.0631; found 128.0630.')).toEqual(['[M]−•', 'C10H8']);
+    // (with two charges: 128.0626 less two electrons, over 2)
+    expect(hrms('Compound 2', 'HRMS (ESI) m/z: calcd for C10H8•2+ 64.0308; found 64.0307.')).toEqual(['[M]2+•', 'C10H8']);
+    // (the dot of a salt or a solvate is no radical's)
+    for (const s of ['C19H42N+·Br−', 'C19H42N+· Cl−', 'C19H42N+·H2O', 'C19H42N+·2H2O']) expect(parseHrms(`HRMS (ESI) m/z: calcd for ${s} 284.3312`)[0].adduct, s).toBeUndefined();
     // (an adduct printed is the one kept)
     expect(parseHrms('HRMS (ESI) [M+H]+ m/z calcd for C10H9•+ 129.0699')[0].adduct).toBe('[M+H]+');
   });
@@ -51,9 +63,12 @@ describe('PubMed IDs in a list', () => {
   it('numbers with a closing bracket are the list\'s own', () => {
     expect([parsePmids('1) 123 2) 456'), parsePmids('(1) 123 (2) 456'), parsePmids('1) 31234567\n2) 31234568')]).toEqual([['123', '456'], ['123', '456'], ['31234567', '31234568']]);
     expect(parsePmids('31234567 (2020)')).toEqual(['31234567']);
+    expect([parsePmids('PMIDs: 1) 31234567 2) 31234568'), parsePmids('1)123 2)456'), parsePmids('1) 31234567 2) 31234568 3'), parsePmids('1) 31234567 2')]).toEqual([['31234567', '31234568'], ['123', '456'], ['31234567', '31234568'], ['31234567']]);
+    expect([parsePmids('(2020) 142, 1234'), parsePmids('(12) 3456 789')]).toEqual([[], []]);
   });
   it('the next record\'s number after "and" is no ID', () => {
     expect(parsePmids('PMIDs: 31234567, 31234568 and 2: Smith')).toEqual(['31234567', '31234568']);
+    expect([parsePmids('PMIDs: 31234567 and 2) Smith J'), parsePmids('PMIDs: 31234567 and 1234: notes')]).toEqual([['31234567'], ['31234567', '1234']]);
     expect(parsePmids('PMIDs: 31234567 and 31234568: notes')).toEqual(['31234567', '31234568']);
   });
 });
@@ -64,12 +79,17 @@ describe('Names in references', () => {
     const back = (name: string) => /<author>(.*?)<\/author>/.exec(cites.endNoteRecord({ ...ref, authors: [name] }))![1];
     expect([back('Jane van Example'), back('Jane van der Example'), back('Example Society')]).toEqual(['Jane van Example', 'Jane van der Example', 'Example Society,']);
   });
+  it('an institution with a small word is still a group', () => {
+    const { ref } = cites.fromEndNote('<EndNote><Cite><record><contributors><authors><author>Example Chemicals,</author></authors></contributors><titles><title>T</title></titles></record></Cite></EndNote>')!.items[0];
+    for (const name of ['Institut de Example', 'Banco del Example', 'Museum van Example']) expect(cites.endNoteRecord({ ...ref, authors: [name] }), name).toContain(`<author>${name},</author>`);
+  });
   it('initials after a family name are not taken for it', () => {
     expect(['Smith JA', 'Smith J', 'Smith J. A.', 'van der Berg AB', 'Smith JTB'].map(surname)).toEqual(['Smith', 'Smith', 'Smith', 'van der Berg', 'Smith']);
-    expect(['Li XU', 'Bruce LEE', 'J. A. Smith', 'J A Smith', 'J. NG', 'IUPAC', ''].map(surname)).toEqual(['XU', 'LEE', 'Smith', 'Smith', 'NG', 'IUPAC', '']);
+    expect(['Li XU', 'Bruce LEE', 'J. A. Smith', 'J A Smith', 'J. NG', 'IUPAC', '', 'Jane LY', 'John FRY', 'John Smith MD', 'Smith JA Jr'].map(surname)).toEqual(['XU', 'LEE', 'Smith', 'Smith', 'NG', 'IUPAC', '', 'LY', 'FRY', 'Smith', 'Smith']);
   });
   it('a group that starts with a country\'s initials is named whole', () => {
     expect([surname('U.K. Met Office'), groupLike('U.K. Met Office'), surname('U.S. EPA')]).toEqual(['U.K. Met Office', true, 'U.S. EPA']);
+    expect([surname('U.S. Example Jane Roe'), groupLike('U.S. Example Roe'), surname('UK Met Office')]).toEqual(['Roe', false, 'UK Met Office']);
     expect(shortLabel({ authors: ['U.K. Met Office'], title: 'T', year: '2020' } as Reference)).toBe('U.K. Met Office 2020');
   });
   it('a superscript in a box or in two pairs of braces is raised', () => {

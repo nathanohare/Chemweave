@@ -183,8 +183,8 @@ const GROUP_WORD = /(?:^|\s)(?:Society|Collaboration|Consortium|Working Group|Co
  */
 const ACRONYM = /^(?:[A-Z][A-Z&]+|(?:[A-Z]\.){3,}|(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|U\. ?N\.)(?: [A-Z][A-Z&]+)?|(?=(?:.*-)?[B-DF-HJ-NP-TV-XZ&]+(?:-|$))[A-Z][A-Z&]+(?:-[A-Z][A-Z&]+)+)$/;
 
-/** A country's or union's initials with two words or more after them: U.K. Met Office. */
-const OF_COUNTRY = /^(?:U\.S\.|U\.K\.|E\.U\.|U\.N\.) \p{Lu}\p{L}+(?: \p{L}+)+$/u;
+/** A country's or union's initials before the name of one of its offices: U.K. Met Office, US Geological Survey (U.S. Example Roe is a person). */
+const OF_COUNTRY = /^(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|U\. ?N\.|US|UK|EU|UN) (?:.* )?(?:Office|Service|Survey|Bureau|Cent(?:er|re)|Pharmacopeia|Dept\.?|Board|Authority|Program(?:me)?)(?= |$)/;
 
 /** Whether a name reads as a group's: with a word only a group's name has, or an acronym (IUPAC, NIOSH-CDC, U.S. EPA). */
 export const groupLike = (name: string): boolean => GROUP_WORD.test(name) || ACRONYM.test(name.trim()) || OF_COUNTRY.test(name.trim());
@@ -198,15 +198,17 @@ export function surname(author: string): string {
   if (groupLike(a) && (GROUP_WORD.test(a) || !/^[A-Z]\. [A-Z]\. /.test(a))) return a;
   const parts = a.split(/\s+/);
   // (initials after the family name, as PubMed writes them, "Smith JA" or "van der Berg J.": not a family name in capitals, LEE or XU)
+  // (and a suffix or degree after the name)
+  while (parts.length > 2 && /^(?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?$/.test(parts[parts.length - 1])) parts.pop();
   let end = parts.length;
   while (end > 1 && areInitials(parts[end - 1]) && !(end === 2 && areInitials(parts[0]))) end--;
   return end < parts.length ? parts.slice(0, end).join(' ') : parts[parts.length - 1] ?? '';
 }
 
 /** Family names of two letters, which in capitals look like initials (XU, NG). */
-const TWO_LETTERS = new Set('AI AN AO BA BO CU DO DU ED EK FU GE GU HA HE HO HU IM JI JU KE KO LE LI LO LU MA MO NG NI OH OU PI PU QI QU RA RO SU TA TO TU UM VO VU WU XI XU YE YI YU ZU'.split(' '));
+const TWO_LETTERS = new Set('AI AN AO AU BA BI BO CU DE DO DU ED EK FU GE GO GU HA HE HO HU IM IP JI JO JU KE KO KU LE LI LO LU LV LY MA MO MU MY NA NG NI OH OU PI PU QI QU RA RO SI SO SU SY TA TO TU TY UM VO VU WU XI XU YE YI YU ZU'.split(' '));
 /** Whether a word is a person's initials: J, J., J.A., JA, or three capitals that can't be said as a word (JTB). */
-const areInitials = (w: string): boolean => /^(?:\p{Lu}\.?|(?:\p{Lu}\.-?){2,4}|\p{Lu}{2}|[B-DF-HJ-NP-TV-Z]{3})$/u.test(w) && !TWO_LETTERS.has(w);
+const areInitials = (w: string): boolean => /^(?:\p{Lu}\.?|(?:\p{Lu}\.-?){2,4}|\p{Lu}{2}|[B-DF-HJ-NP-TV-XZ]{3})$/u.test(w) && !TWO_LETTERS.has(w);
 
 /** "Fulmer 2010", "Fulmer & Miller 2010" or "Smith et al. 2020": how a reference is named in lists. */
 export function shortLabel(r: Reference): string {

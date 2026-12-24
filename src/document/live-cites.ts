@@ -324,8 +324,10 @@ export function endNoteRecord(r: Reference): string {
     const lastGone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).map((a) => words(a).pop()));
     /** Whether all the words of a group taken out are among these. */
     const whole = (w: string[]) => [...groups.keys()].some((g) => !here.has(bare(g)) && words(g).length > 1 && words(g).every((x) => w.includes(x)));
+    /** A word an institution's name starts with in several languages: Institut de Example, Banco de Example. */
+    const institution = /^(?:Inst|Univ|Ban[ckq]|Mus[eé]|Hosp|H[oô]pital|Soci|Labor|Fund|Fond|Cent|Gesell|Asso|Stich|Ordre|Acad|Akad|Coll|Comi|Comm|Cons|Minist|Agen|Escuela|[EÉ]cole|Verein|Verband|Casa|Club|Dep|Team|Group|Bureau|Office)/i;
     /** A name's words without a family name's small ones, which aren't first or last: Jane van Example → Jane Example. */
-    const capitals = (all: string[]) => all.filter((x, i) => !i || i === all.length - 1 || !PARTICLES.has(x));
+    const capitals = (all: string[]) => (institution.test(all[0]) ? all : all.filter((x, i) => !i || i === all.length - 1 || !PARTICLES.has(x)));
     const personal = (a: string) => { const w = words(a), all = a.trim().split(/\s+/), last = w[w.length - 1]; return all.length > 1 && !whole(w) && (/^\p{Lu}\.$/u.test(all[0]) || (capitals(all).length < 4 && !/^(?:\p{Lu}+|New|Global|National|International|European|American)$/u.test(all[0]) && capitals(all).every((x) => /^\p{Lu}/u.test(x)) && !w.slice(0, -1).some((x) => gone.has(x)) && !lastGone.has(last))); };
     renamed = (a) => gone.size > 0 && !/[,{}]/.test(a) && !names.has(a) && (groupLike(a) || (words(a).some((w) => gone.has(w)) && !personal(a)));
     const was = refFromEndNote(rec, r.id);
