@@ -90,7 +90,7 @@ import { chemdrawObject, chemdrawProg, chemdrawCdx, oleCellTag, OLE_CELL_STREAM 
 import { maxOf, minOf, pushAll } from './min-max';
 import { splitDigits } from '../text/digits';
 import { notAfter } from '../regex-behind';
-import { settleFolded, FOLDED_ANY } from '../sheet/outline';
+import { settleFolded, foldedSpans, FOLDED_ANY } from '../sheet/outline';
 import { soundDashboard, soundSheetChart, soundStyle, storedContents } from './clip-check';
 export { applyTint };
 
@@ -3248,14 +3248,17 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       if (af && afRange) {
         const conditions: Record<number, Condition> = {};
         const marked = new Set<number>();
+        let unread = false;
         for (const fc of kids(af, 'filterColumn')) {
           const col = afRange.c1 + Number(fc.getAttribute('colId') ?? 0);
           const cond = readFilterColumn(fc);
           if (cond) conditions[col] = withLimits(cond, limitOut(colBelow(afRange, col)));
-          else if (substructureMark(fc)) marked.add(col);
+          else if (substructureMark(fc)) { marked.add(col); unread = true; }
           // (a column with only its button hidden says nothing of its rows)
-          else if (fc.firstElementChild) notKept.add('some filter settings');
+          else if (fc.firstElementChild) { notKept.add('some filter settings'); unread = true; }
         }
+        // (a condition that can't be asked about a row: those hidden in the list are the filter's, but for a folded group's)
+        if (unread) markFiltered(s, afRange);
         filters.push({ s, f: { range: afRange, conditions }, marked });
       }
 
@@ -3398,14 +3401,16 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (got.autoFilter && afr) {
           const conditions: Record<number, Condition> = {};
           const marked = new Set<number>();
+          let unread = false;
           for (const fc of kids(got.autoFilter, 'filterColumn')) {
             const col = afr.c1 + Number(fc.getAttribute('colId') ?? 0);
             const cond = readFilterColumn(fc);
             if (cond) conditions[col] = withLimits(cond, limitOut(colBelow(afr, col)));
-            else if (substructureMark(fc)) marked.add(col);
+            else if (substructureMark(fc)) { marked.add(col); unread = true; }
             // (a column with only its button hidden says nothing of its rows)
-            else if (fc.firstElementChild) notKept.add('some filter settings');
+            else if (fc.firstElementChild) { notKept.add('some filter settings'); unread = true; }
           }
+          if (unread) markFiltered(s, afr);
           tableFilters.push({ range: afr, conditions, marked, set: kids(got.autoFilter, 'filterColumn').length > 0 });
         }
       }
@@ -4157,7 +4162,9 @@ export function structurePictures(dr: Document, colPx: (c: number) => number, ro
  * can say any number) and the offsets into it in pixels. */
 function anchorPos(el: Element | null): { col: number; colOff: number; row: number; rowOff: number } {
   const cell = (name: string, n: number) => Math.min(n - 1, Math.max(0, Math.trunc(Number(kid(el, name)?.textContent ?? 0)) || 0));
-  return { col: cell('col', MAX_COLS), colOff: emuPx(kid(el, 'colOff')?.textContent), row: cell('row', MAX_ROWS), rowOff: emuPx(kid(el, 'rowOff')?.textContent) };
+  // (no cell is larger than MAX_LINE_PX here)
+  const off = (name: string) => Math.max(-MAX_LINE_PX, Math.min(MAX_LINE_PX, emuPx(kid(el, name)?.textContent) || 0));
+  return { col: cell('col', MAX_COLS), colOff: off('colOff'), row: cell('row', MAX_ROWS), rowOff: off('rowOff') };
 }
 
 /** The last column a drawing's objects reach (-1 for none), its columns as wide as `colPx` says. */
@@ -4281,6 +4288,12 @@ function unescapeWildcards(t: string): string | null {
     out += ch;
   }
   return out;
+}
+
+/** Mark the hidden rows of a filter's list as the filter's (setRowHidden), but for a folded group's: for one with a condition that can't be asked about a row. */
+function markFiltered(s: Sheet, R: Range): void {
+  const folds = foldedSpans(s, 'row');
+  for (const r of [...s.hiddenRows.keys()]) if (r > R.r1 && r <= R.r2 && !folds.some((g) => r >= g.from && r <= g.to)) s.setRowHidden(r, true, 'filter');
 }
 
 /** Rows under a filter's header row hidden now. */
