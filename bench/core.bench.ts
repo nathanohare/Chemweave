@@ -158,6 +158,20 @@ describe('SI project (300 compounds)', async () => {
     const ids = p.idReport();
     for (const c of p.compounds) allWarnings(p, c, ids, factsOf(mols.get(c.id) ?? ''));
   }, { iterations: 5 });
+  // (as when a project is opened: each report's text is one not read before, so nothing kept from an earlier check helps)
+  const reports = p.compounds.flatMap((c) => {
+    const list = (c.data.values as { nmr?: { text?: unknown }[] } | undefined)?.nmr ?? [];
+    return list.filter((r) => typeof r.text === 'string').map((r) => ({ r, text: r.text as string }));
+  });
+  let pass = 0;
+  const letters = (n: number): string => [...n.toString(26)].map((x) => String.fromCharCode(97 + parseInt(x, 26))).join('');
+  bench('check every compound, reports not read before', () => {
+    pass++;
+    reports.forEach(({ r, text }, i) => { r.text = `${text} Sample ${letters(pass)} ${letters(i)}.`; });
+    const ids = p.idReport();
+    for (const c of p.compounds) allWarnings(p, c, ids, factsOf(mols.get(c.id) ?? ''));
+    for (const { r, text } of reports) r.text = text;
+  }, { iterations: 5 });
   bench('compile into a document', async () => {
     await compileSi(p, {
       contentsOf: (mol) => { const s = readScene('mol', mol); return s ? sceneToDoc(s, ACS_1996).doc.contents() : null; },

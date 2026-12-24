@@ -9,21 +9,29 @@ describe('placeTextMenu', () => {
     (menu.children[1] as HTMLButtonElement).disabled = true;
     Object.defineProperty(menu, 'offsetWidth', { value: 200 });
     Object.defineProperty(menu, 'offsetHeight', { value: 300 });
-    const done = placeTextMenu(menu, innerWidth - 10, innerHeight - 10);
+    const field = document.createElement('textarea');
+    document.body.append(field);
+    field.focus();
+    const at = () => menu.querySelector('.at')?.textContent;
+    const done = placeTextMenu(menu, innerWidth - 10, innerHeight - 10, field);
     expect(menu.parentElement).toBe(document.body);
     expect(menu.classList.contains('at-point')).toBe(true);
     expect(parseFloat(menu.style.left)).toBe(innerWidth - 204);
     expect(parseFloat(menu.style.top)).toBe(innerHeight - 304);
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-    expect(document.activeElement?.textContent).toBe('Cut');
+    expect(at()).toBe('Cut');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-    expect(document.activeElement?.textContent).toBe('Paste');
+    expect(at()).toBe('Paste');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
-    expect(document.activeElement?.textContent).toBe('Cut');
+    expect(at()).toBe('Cut');
+    // (the text being typed in keeps the keys: the item is marked, not focused)
+    expect(document.activeElement).toBe(field);
+    expect(field.getAttribute('aria-activedescendant')).toBe(menu.querySelector('.at')!.id);
     done();
-    (menu.children[2] as HTMLElement).focus();
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
-    expect(document.activeElement?.textContent).toBe('Paste');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(at()).toBe('Cut');
+    expect(field.hasAttribute('aria-activedescendant')).toBe(false);
+    field.remove();
   });
 
   it('closes on Escape, and moves back inside the window when the window gets smaller (Interface Size)', () => {
@@ -32,7 +40,7 @@ describe('placeTextMenu', () => {
     Object.defineProperty(menu, 'offsetWidth', { value: 200 });
     Object.defineProperty(menu, 'offsetHeight', { value: 300 });
     let closed = 0;
-    const done = placeTextMenu(menu, 600, 400, document, () => { closed++; });
+    const done = placeTextMenu(menu, 600, 400, document.createElement('textarea'), document, () => { closed++; });
     const was = { w: innerWidth, h: innerHeight };
     Object.defineProperty(window, 'innerWidth', { value: 500, configurable: true });
     Object.defineProperty(window, 'innerHeight', { value: 500, configurable: true });
