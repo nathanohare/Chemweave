@@ -155,14 +155,14 @@ for (const { term } of [...GLOSSARY].sort((a, b) => b.term.length - a.term.lengt
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
 /** Solvents with no entry of their own, before the hyphen of a pair ("MeOH-DCM", "n-heptane-EtOAc"), and the reagents sold as solutions, "TBAF-THF". */
-const UNEXPLAINED_SOLVENT = /(?:^|[^\p{L}\p{N}-])(?:MeOH|EtOH|(?:i|n)-?PrOH|t-?BuOH|H2O|water|(?:(?:n|c|cyclo|iso)-?)?(?:hexanes?|heptanes?|pentanes?)|TBAF|n-?BuLi|toluene|benzene|dioxane|acetone|CH2Cl2|CHCl3|DCE)$/iu;
+const UNEXPLAINED_SOLVENT = /(?:^|[^\p{L}\p{N}-])(?:MeOH|EtOH|(?:i|n)-?PrOH|t-?BuOH|H2O|water|(?:(?:n|c|i|cyclo|iso|methylcyclo)-?)?(?:hexanes?|heptanes?|pentanes?)|iso-?octane|TBAF|BH3|(?:[nst]-?)?BuLi|MeLi|PhLi|LDA|(?:Li|Na|K)HMDS|DIBAL|(?:Me|Et|Ph)MgBr|toluene|benzene|dioxane|acetone|CH2Cl2|CHCl3|DCE)$/iu;
 
 /** The glossary term written at `at` as a word of its own, or null. */
 function termAt(text: string, at: number, paired = false): string | null {
   const terms = TERMS_BY_START.get(text[at].toLowerCase());
   if (!terms || (at > 0 && WORD_CHAR.test(text[at - 1]))) return null;
   // (after a hyphen, only behind a locant or a solvent's own name: the THF of "2-THF" and the DMF of "DCM-DMF", not of "N-DMF")
-  const solvents = paired || (at > 1 && text[at - 1] === '-' && UNEXPLAINED_SOLVENT.test(text.slice(Math.max(0, at - 16), at - 1)));
+  const solvents = paired || (at > 1 && text[at - 1] === '-' && UNEXPLAINED_SOLVENT.test(text.slice(Math.max(0, at - 20), at - 1)));
   if (at > 1 && !solvents && text[at - 1] === '-' && /\p{L}[A-Za-z0-9]{0,20}$/u.test(text.slice(Math.max(0, at - 22), at - 1))) return null;
   // (σp⁺ is another constant than σp, typed "σp+" or "sigma p-" as well)
   return terms.find((t) => text.slice(at, at + t.length).toLowerCase() === t && !/[\p{L}\p{N}⁺⁻]/u.test(text[at + t.length] ?? '')

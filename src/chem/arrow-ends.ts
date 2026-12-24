@@ -36,8 +36,8 @@ function sharedBond(doc: Doc, id: number): boolean {
 export function typedPlusOnly(doc: Doc, id: number, k: 1 | 2): boolean {
   const a = doc.atoms.get(id);
   if (!a?.label || a.charge || a.group) return false;
-  // (its plus raised, or set apart by a space: NH4⁺, NH4 +)
-  const label = a.label.trim().replace(/ {0,3}[+⁺]$/, '+');
+  // (its charge raised, or set apart by a space: NH4⁺, NH4 +, Ca²⁺, Ca 2+)
+  const label = a.label.trim().replace(/ {0,3}([²³⁴]?)[+⁺]$| {1,3}([2-4])[+⁺]$/, (_all, up?: string, digit?: string) => `${up ? '⁰¹²³⁴'.indexOf(up) : digit ?? ''}+`);
   if (labelCharge(label) <= 0) return false;
   const ext = Math.round(doc.valenceSum(id)), g = atomLabelGraph({ ...a, label }, ext);
   return !!g && g.atoms.every((x, i) => {

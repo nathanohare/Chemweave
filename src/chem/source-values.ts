@@ -156,7 +156,7 @@ const CONVERSION = /\bppm\b|\bmg\/(?:l|cu ?m)\b|saturated air/i;
 /** "VP:" or "Vapor pressure" with no other number between it and the reading. */
 const VP_LABEL = /\b(?:VP|vapou?r pressures?)\b[^\d;]*$/i;
 /** The same pressure again in another unit, straight after the first: "(24 mm Hg)", "/SRC: 4.89X10-14 mm Hg/", "(1 hectoPa)". */
-const SECOND_PRESSURE = /^ ?(?:\((?:SRC:)? ?[<>~]? ?\d[^();°]{0,30}(?:Hg|torr|Pa|Pascals?|atm|bar|psi) ?\)+|\/(?:SRC:)? ?[<>~]? ?\d[^/;°]{0,30}(?:Hg|torr|Pa|Pascals?|atm|bar|psi) ?\)?\/)/i;
+const SECOND_PRESSURE = /^ ?(?:\((?:SRC:)? ?(?:[<>~]|(?:ca|approx)\.? |about )? ?\d[^();°]{0,30}(?:Hg|torr|Pa|Pascals?|atm|bar|psi) ?\)+|\/(?:SRC:)? ?[<>~]? ?\d[^/;°]{0,30}(?:Hg|torr|Pa|Pascals?|atm|bar|psi) ?\)?\/)/i;
 /** A temperature right after a pressure ("at 25 °C", "(20 °C)", "@ 20 °C"). */
 const AT_AFTER = /^\s*(?:\(\s*)?(?:(?:at|@)\s*)?([−-]?\d+(?:\.\d+)?)\s*(?:°\s*|deg(?:rees?)?\.?\s*)?([CFK])\b/i;
 /** A temperature right before a pressure, with a colon ("At 20 °C: 2.3 kPa", "(77 °F): 0.6 mmHg", or one that starts its clause). */
@@ -164,9 +164,9 @@ const AT_BEFORE = /(?:\bat|@|\(|^|;) ?([−-]?\d+(?:\.\d+)?) ?(?:°|deg[a-z]*\.?
 /** The same in brackets with no colon, "(20 °C) 12 hPa": only where it starts its clause or follows "vapor pressure", as after a pressure it is that one's. */
 const AT_IN_BRACKETS = /(?:^|;|\b(?:VP|vapou?r pressures?)[,:]?) ?[([] ?(?:at |@ ?)?([−-]?\d+(?:\.\d+)?) ?(?:°|deg[a-z]*\.?)? ?([CFK]) ?[)\]] ?$/i;
 /** Another temperature in brackets and its own pressure after a reading: "(20 °C) 12 hPa (50 °C) 40 hPa". */
-const NEXT_IN_BRACKETS = /^ ?,? ?[([][^()[\]]{1,20}[)\]] ?[<>~]? ?\d/;
+const NEXT_IN_BRACKETS = /^ ?,? ?[([][^()[\]]{1,20}[)\]] ?(?:[<>~≈≤≥]|(?:less than|greater than|about|around|approximately|circa|roughly|ca\.?|approx\.?) )? ?\d/i;
 /** A limit's words between that temperature and the pressure. */
-const LIMIT_WORDS = /(?:[<>~≈≤≥]|less than|greater than|about|approximately|\b(?:ca|approx)\.?) ?$/i;
+const LIMIT_WORDS = /(?:[<>~≈≤≥]|less than|greater than|about|around|approximately|\b(?:circa|roughly|ca\.?|approx\.?)) ?$/i;
 
 /** A temperature in °C from °C, °F or K, when it is one a vapor pressure is measured at (−150 to 500 °C); else null. */
 function saneCelsius(m: RegExpExecArray | null): number | null {
