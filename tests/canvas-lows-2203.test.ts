@@ -4,7 +4,7 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
-import { Doc } from '../src/model';
+import { Doc, type Atom } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { toMolfile } from '../src/chem/molfile';
@@ -86,6 +86,13 @@ describe('Expand Label on a label with a bond at each end', () => {
     ed.expandLabels(ed.expandableLabels(), new Map());
     expect(smilesOf(doc)).toBe(before);
   });
+  it('leaves a label that a chain would not say the same with: isotopes, a ring, a double bond with an E or Z', () => {
+    for (const label of ['CD2CH2', 'CH2CD2', 'OCD2', 'NPhCO', 'CHPhCH2', 'CH=CH', 'N=N', 'CH2CH=CH']) expect([label, drawn(label, 2).ed.expandableLabels()]).toEqual([label, []]);
+    // (F-CH=[NCH2]-Et, trans as drawn)
+    const { doc, ed, id } = drawn('NCH2', 2), bond = doc.bonds.get(doc.adj.get(id)![0])!;
+    doc.edit('Double', () => doc.updateBond(bond.id, { order: 2 }));
+    expect(ed.expandableLabels()).toEqual([]);
+  });
   it('leaves one in a ring', () => {
     const doc = new Doc(), L = doc.style.bondLength;
     let id = 0;
@@ -104,11 +111,11 @@ describe('Text over an arrow', () => {
   const marked = (text: string) => textRuns(text).map((r) => (r.sub ? `_${r.text}` : r.sup ? `^${r.text}` : r.text)).join('|');
   // (an ion's charge goes at the upper right: IUPAC Red Book 2005, IR-4.4.2.2)
   it('raises the sign of an ion with a charge of one', () => {
-    expect(['[PF6]-', '[Ag(NH3)2]+', '[Bu4N]+[PF6]-', 'NH4+ Cl-', 'NO3-(aq)', 'Na+/K+'].map(marked)).toEqual(
-      ['[PF|_6|]|^-', '[Ag(NH|_3|)|_2|]|^+', '[Bu|_4|N]|^+|[PF|_6|]|^-', 'NH|_4|^+| Cl|^-', 'NO|_3|^-|(aq)', 'Na|^+|/K|^+']);
+    expect(['[PF6]-', '[Ag(NH3)2]+', '[Bu4N]+[PF6]-', 'NH4+ Cl-', 'NO3-(aq)', 'Na+/K+', 'Me3O+BF4-'].map(marked)).toEqual(
+      ['[PF|_6|]|^-', '[Ag(NH|_3|)|_2|]|^+', '[Bu|_4|N]|^+|[PF|_6|]|^-', 'NH|_4|^+| Cl|^-', 'NO|_3|^-|(aq)', 'Na|^+|/K|^+', 'Me|_3|O|^+|BF|_4|^-']);
   });
   it('leaves a hyphen, a dash or a plus between reagents on the line', () => {
-    expect(['Ph- group', 'K2CO3- then', 'NaH + MeI', '(+)-BINAP', 'step 1-', 'Pd/C- H2', 'Red-Al'].flatMap(textRuns).filter((r) => r.sup)).toEqual([]);
+    expect(['Ph- group', 'K2CO3- then', 'NaH + MeI', '(+)-BINAP', 'step 1-', 'Pd/C- H2', 'Red-Al', 'K2CO3+ MeI', 'H2O2+ NaOH', 'Pd(OAc)2+[nBu4N]Br', 'Et3N+\nMsCl', 'Zn+ AcOH', '4-Cl- and 4-Br-aryl', 'DIBAL-H-', 'H- and C-nucleophiles', '[Pd]- and [Cu]-cat.', 'BF3-\nOEt2'].flatMap(textRuns).filter((r) => r.sup)).toEqual([]);
   });
 });
 
@@ -159,6 +166,23 @@ describe('Number Compounds with a yield over the number', () => {
     let round = 0;
     expect(await askedConflicts((k) => numberConflicts(doc, plan(k)), async () => (round++ ? null : new Set(y)))).toBeNull();
     expect([...y, ...n].map((id) => plainText(doc.captions.get(id)!.runs))).toEqual(['95', '94', '3a', '4a']);
+  });
+});
+
+describe('Number Compounds with a yield over a salt\'s number', () => {
+  it('asks about both, keeps the yield and takes the old number out', async () => {
+    const doc = new Doc(), m = plainMeasure(doc), text = (x: number, y: number, t: string) => doc.addCaption({ x, y, runs: [{ text: t }], justify: 'center' }).id;
+    let y = 0;
+    doc.edit('Draw', () => {
+      const pair = (x: number, one: Partial<Atom> = {}, grp?: number) => { const a = doc.addAtom(x - 12, 0, 6, { ...one, grp }), b = doc.addAtom(x + 12, 0, 6, { grp }); doc.addBond(a.id, b.id, 1); };
+      pair(0, { label: 'NH3', charge: 1 }, 1); pair(60, { label: 'O', charge: -1 }, 1); pair(200);
+      y = text(0, 20, '95'); text(0, 34, '3a'); text(200, 14, '94');
+    });
+    const plan = (notNumbers: Set<number>) => planNumbers(doc, m, new Set(), { start: 1, notNumbers });
+    const asked: string[][] = [];
+    const kept = await askedConflicts((k) => numberConflicts(doc, plan(k)), async (list: NumberConflict[]) => { asked.push(list.map((c) => c.from)); return new Set(list.filter((c) => c.from === '95').map((c) => c.caption)); });
+    expect([asked, [...kept!]]).toEqual([[['95', '94'], ['3a']], [y]]);
+    expect(plan(kept!).labels.map((l) => [l.text, l.drop?.map((id) => plainText(doc.captions.get(id)!.runs))])).toEqual([['1', ['3a']], ['2', undefined]]);
   });
 });
 

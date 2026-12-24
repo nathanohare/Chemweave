@@ -18,9 +18,15 @@ interface Plan { link: LabelBridge; here: number; far: number; bond: Bond; side:
 function planOf(doc: Doc, a: Atom | undefined): Plan | null {
   if (!a?.label || a.group || a.xyz || a.depth !== undefined || a.isotope || diatomicOrder(a.label)) return null;
   const link = labelBridge(doc, a);
-  // (nor one with an atom whose hydrogens a drawing doesn't add by itself, or a charge)
-  if (!link?.at || link.gives !== undefined || link.graph.atoms.some((x) => x.dummy || x.charge || !hasImplicitH(x.z))) return null;
+  // (nor one with an atom whose hydrogens a drawing doesn't add by itself, a charge, a radical or an isotope: CD2CH2)
+  if (!link?.at || link.gives !== undefined || link.graph.atoms.some((x) => x.dummy || x.charge || x.rad || x.iso || !hasImplicitH(x.z))) return null;
+  // (nor one with a ring in it, whose shape a chain doesn't give: NPhCO)
+  if (link.graph.bonds.length >= link.graph.atoms.length) return null;
   const last = doc.bonds.get(link.second)!, first = doc.bonds.get((doc.adj.get(a.id) ?? []).find((id) => id !== link.second)!)!;
+  // (nor one with a double bond that has an E or Z, in it or to it: the label says neither, or the drawing says which one, and a chain
+  // laid out in a zigzag would answer for it)
+  const single = (k: number) => link.graph.bonds.filter((b) => b.a === k || b.b === k).length < 2 && k !== 0 && k !== link.at;
+  if (last.order === 2 || first.order === 2 || link.graph.bonds.some((b) => b.order === 2 && !single(b.a) && !single(b.b))) return null;
   const past = (b: Bond) => sideOf(doc, b.a1 === a.id ? b.a2 : b.a1, a.id);
   const end = past(last), start = past(first);
   // (in a ring there is no side to move: the ring would have to be drawn again)

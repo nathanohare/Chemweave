@@ -289,8 +289,9 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
   const texts = new Map([...salts.keys()].map((it) => [it, textsOf(it).map((l) => plainText(doc.captions.get(l.caption!)!.runs).trim())]));
   // (a text kept as it is, though it reads as a number: the salt's other numbers go all the same)
   const keptText = new Map<Item, Item>();
+  const isKept = (l: Item) => !!opts.notNumbers?.has(l.caption!);
   for (const it of salts.keys()) {
-    const others = [...texts].flatMap(([x, ts]) => (x === it ? [] : ts)), isKept = (l: Item) => !!opts.notNumbers?.has(l.caption!);
+    const others = [...texts].flatMap(([x, ts]) => (x === it ? [] : ts));
     const n = numberOf(doc, textsOf(it), opts, others, salts.size);
     if (n && isKept(n)) keptText.set(it, n);
     // (a yield kept as it is, 95, may stand over the structure's number, 3a; a salt's other numbers go, as below)
@@ -303,7 +304,7 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     const one = numbers.get(it) ?? (opts.keep ? undefined : keptText.get(it));
     if (!one || ions.length < 2) continue;
     const others = [...texts].flatMap(([x, ts]) => (x === it ? [] : ts));
-    const rest = ions.map((x) => numberOf(doc, under.get(x) ?? [], opts, others, salts.size)).filter((l): l is Item => !!l && l !== one && !opts.notNumbers?.has(l.caption!));
+    const rest = ions.map((x) => numberOf(doc, (under.get(x) ?? []).filter((l) => !isKept(l)), opts, others, salts.size)).filter((l): l is Item => !!l && l !== one);
     if (rest.length) more.set(it, rest);
   }
   const out: NumberPlan['labels'] = [];
