@@ -119,6 +119,8 @@ export const READERS: Reader[] = [
   { entry: 'src/chem/stereo.ts', fn: 'readCtab', sample: MOL, grow: molOf, growTo: 999 },
   { entry: 'src/chem/reaction-io.ts', fn: 'parseRxn', sample: RXN },
   { entry: 'src/chem/nmr/check.ts', fn: 'parsePeakLists', sample: PEAKS },
+  { entry: 'src/chem/nmr/check.ts', fn: 'parsePeakReport', sample: PEAKS },
+  { entry: 'src/si/nmr.ts', fn: 'readPeaks', sample: PEAKS },
   { entry: 'src/document/references.ts', fn: 'parseBibtex', sample: BIBTEX, nest: (n) => `@article{k, title = ${'{'.repeat(n)}x${'}'.repeat(n)}}`, grow: bibOf, growTo: 5_000 },
   { entry: 'src/document/references.ts', fn: 'parseRis', sample: RIS },
   { entry: 'src/library/online.ts', fn: 'parseZoteroLink', sample: '{"library":"users/1","key":"example","version":4}', nest: jsonNest },
