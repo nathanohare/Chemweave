@@ -4375,7 +4375,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     const s = r.g?.atoms[0];
     if (r.g && s && ext >= 2 && !charge && !s.charge && !s.dummy && [16, 34, 52].includes(s.z) && !s.hCount && !r.over.some((o) => o.atom === 0)) {
       const used = ext + kekulize(r.g).reduce((t, x) => t + (x.a === 0 || x.b === 0 ? x.order : 0), 0);
-      if (used === 3 || used === 5) r.over = [...r.over, { atom: 0, z: s.z, used, max: used - 1, h: 0 }];
+      if (used > ext && (used === 3 || used === 5)) r.over = [...r.over, { atom: 0, z: s.z, used, max: used - 1, h: 0 }];
     }
     const anion = r.g && phosphateDianion(r.g, ext, charge);
     if (anion) { r.dianion = true; r.g = anion.g; r.over = b.overValent().filter((o) => o.atom !== anion.at); }
