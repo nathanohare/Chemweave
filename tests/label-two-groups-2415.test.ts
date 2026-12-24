@@ -1,6 +1,7 @@
 // A label with two different groups on its atom, CMe(OH), between two bonds with a wedge from it: the text doesn't say which group is on which side.
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { expandBetween } from '../src/chem/expand-bridge';
 import { expandInPlace, expandWithMolblock, inPlaceSmiles } from '../src/chem/expand';
 import { toMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
@@ -143,6 +144,8 @@ describe('a label with two groups on its atom, between two bonds', () => {
         marked += warns ? 1 : 0;
         expect([smiles(x.doc).includes('@'), smiles(x.doc, true).includes('@')], `${label} ${deg} ${second} ${display}`).toEqual([false, false]);
         expect(toMolfile(x.doc, x.doc.atoms.keys(), '', { files: true }).wedgesUnsaid ?? 0).toBe(warns ? 1 : 0);
+        x.doc.edit('Expand Label', () => { expect(expandBetween(x.doc, x.id).length).toBeGreaterThan(1); });
+        expect([smiles(x.doc).includes('@'), [...x.doc.bonds.values()].some((b) => b.display !== 'solid')]).toEqual([false, !warns]);
       });
       // (half of them: the wedge at the end with two groups, not at the other)
       expect(marked, label).toBe(10);

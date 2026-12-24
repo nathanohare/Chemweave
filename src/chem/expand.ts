@@ -653,7 +653,7 @@ function givesEZ(a: Atom, ext: number): boolean {
 }
 
 /** Makes plain a wedge from a label that doesn't say which side its groups are on, CMe(OH): it showed no R or S, and where the groups are put would make one up. */
-function plainWedges(doc: Doc, id: number): void {
+export function plainWedges(doc: Doc, id: number): void {
   const wedges = unsaidWedges(doc, doc.atoms.get(id));
   for (const bid of wedges) doc.updateBond(bid, { display: 'solid' });
   // (nor an and/or mark, which says how sure an R or S is)

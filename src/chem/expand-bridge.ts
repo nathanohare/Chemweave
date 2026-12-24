@@ -8,7 +8,7 @@ import { labelBridge, type LabelBridge } from './diatomic-bridge';
 import { diatomicOrder } from './labels';
 import { moveRigid } from './join';
 import { hasImplicitH } from './elements';
-import { tookPlace } from './expand';
+import { plainWedges, tookPlace } from './expand';
 import { alongLink, bendSide } from './molfile';
 import { stereoAnchor, turnedDisplay, wedgeEnd } from './stereo';
 import { keepChairs } from './ring-views';
@@ -45,6 +45,9 @@ export const expandsBetween = (doc: Doc, a: Atom | undefined): boolean => planOf
 
 /** Draw the label out between its two bonds; the atoms it became (none where it can't be). Call inside an edit. */
 export function expandBetween(doc: Doc, id: number): number[] {
+  if (!planOf(doc, doc.atoms.get(id))) return [];
+  // (a wedge at an end with two different groups, CMe(OH)CH2, shows no R or S, and none is made up)
+  plainWedges(doc, id);
   const a = doc.atoms.get(id), plan = planOf(doc, a);
   if (!a || !plan) return [];
   const { link, link: { graph }, here, far, bond, side } = plan, L = bondLength(doc, a);
@@ -110,7 +113,7 @@ export function expandBetween(doc: Doc, id: number): number[] {
 
 /**
  * A wedge that went from the label, now from its atom `k`: swapped for the other kind where the atoms drawn out lie round that atom
- * the other way than in a saved file (alongLink), as they may with two more groups on it, CMe(OH)CH2, so it says the same as before.
+ * the other way than in a saved file (alongLink), so it says the same as before.
  */
 function keepWedge(doc: Doc, link: LabelBridge, out: 1 | -1, ids: readonly number[], k: number, wedge: Bond): void {
   const other = turnedDisplay(wedge.display), at = doc.atoms.get(ids[k])!, laid = alongLink(link.graph, link.at!, out);
