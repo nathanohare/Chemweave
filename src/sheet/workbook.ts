@@ -648,7 +648,13 @@ export class Sheet {
   /** The cells whose formula gives an array of one value (=SEQUENCE(1), a FILTER with one match): nothing spills, and A1# is the cell itself. */
   oneCellArrays = new Set<number>();
 
-  constructor(public wb: Workbook, public name: string) {}
+  constructor(public wb: Workbook, private named: string) {}
+
+  get name(): string { return this.named; }
+  set name(name: string) {
+    this.named = name;
+    this.wb.sheetRenamed();
+  }
 
   // ---------------------------------------------------------------- reading
 
@@ -3530,16 +3536,19 @@ export class Workbook {
     return this.sheets[this.active];
   }
 
-  /** The place of each sheet as it was last found, by its name in lower case (not taken without a look at the sheet there). */
-  private sheetPlaces = new Map<string, number>();
+  /** Each sheet by its name in lower case (the first of two alike), and the list they were in; made again when a sheet is renamed or the list changes. */
+  private sheetsByName: { sheets: Sheet[]; count: number; by: Map<string, Sheet> } | null = null;
+
+  /** A sheet has another name (called by Sheet). */
+  sheetRenamed(): void { this.sheetsByName = null; }
 
   sheetNamed(name: string): Sheet | undefined {
-    const low = name.toLowerCase(), at = this.sheetPlaces.get(low), had = at === undefined ? undefined : this.sheets[at];
-    if (had?.name.toLowerCase() === low) return had;
-    const i = this.sheets.findIndex((s) => s.name.toLowerCase() === low);
-    if (i < 0) { this.sheetPlaces.delete(low); return undefined; }
-    this.sheetPlaces.set(low, i);
-    return this.sheets[i];
+    let at = this.sheetsByName;
+    if (!at || at.sheets !== this.sheets || at.count !== this.sheets.length) {
+      at = this.sheetsByName = { sheets: this.sheets, count: this.sheets.length, by: new Map() };
+      for (const s of this.sheets) { const low = s.name.toLowerCase(); if (!at.by.has(low)) at.by.set(low, s); }
+    }
+    return at.by.get(name.toLowerCase());
   }
 
   /** The sheets a 3-D reference's sheet part (Jan:Mar) names, from first to last; none when it names a sheet of its own, or either end is no sheet. */

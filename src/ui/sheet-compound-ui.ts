@@ -9,7 +9,7 @@ import type { Sheet } from '../sheet/workbook';
 import { hasWildcard } from '../chem/formula';
 import { fitsOnSheet, colName, cellName, keyOf, rowOf, colOf, sameRange, inRange, rangesOverlap, SHIFT_OFF_SHEET, type Range } from '../sheet/refs';
 import { isError } from '../sheet/values';
-import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
+import { calculatedIn, cellHoldsContent, mergedAcross } from '../sheet/cell-holds';
 import { type CompoundCard, COMPOUND_FIELDS, cardFields } from '../sheet/compound';
 import { foundAsText, pubchemCard, PubChemError, type FoundAs } from '../chem/pubchem';
 import { followLink } from './links-ui';
@@ -211,14 +211,14 @@ export class SheetCompounds {
     const col = region.c2 + 1;
     if (!fitsOnSheet({ r1, c1: col, r2, c2: col })) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     // (a title merged over this column and the next is no heading of this one: a table's own must be unmerged first)
-    const title = !table && s.merges.some((m) => m.c1 < col && m.c2 >= col && m.r1 <= r1 - 1 && m.r2 >= r1 - 1);
+    const title = !table && mergedAcross(s, col, r1 - 1, r1 - 1);
     const head = r1 > 0 && !title && !s.cell(r1 - 1, c)?.compound && (table ? table.range.r1 === r1 - 1 : typeof s.values.get(keyOf(r1 - 1, c)) === 'string') ? r1 - 1 : -1;
     // the cells the column takes: a table's whole height, as the table grows over them, and any compounds below it
     const grows = !!table && table.range.c2 === col - 1;
     const top = head >= 0 ? head : r1;
     const area = { r1: grows ? Math.min(top, table.range.r1) : top, c1: col, r2: grows ? Math.max(r2, table.range.r2) : r2, c2: col };
     // (a merged block over the compounds and the new column: a column put in would widen it, its heading or a value in a covered cell)
-    if (s.merges.some((m) => m.c1 < col && m.c2 >= col && rangesOverlap(m, area))) { this.host.flash('A merged cell beside the compounds is in the way. Unmerge it, then insert the data.', 8000); return; }
+    if (mergedAcross(s, col, area.r1, area.r2)) { this.host.flash('A merged cell beside the compounds is in the way. Unmerge it, then insert the data.', 8000); return; }
     // (content, results with nothing typed in their cells, which a formula put there would write over or block,
     // and the cells an array that is blocked now would fill)
     const used = s.keysIn(area).some((k) => cellHoldsContent(s.cells.get(k))) || calculatedIn(s, area)
