@@ -332,7 +332,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // ("δC128 (2C)" is a shift with its count, so its δ stays: only a decimal in the brackets is a shift)
   body = body.replace(/δ\s*(?=[HC][-−]?\d+\s*\(\s*[-−]?\d+\.\d)/g, ' ');
   // (a carbon's partners in square brackets, all of protons, "170.5 [H-2, 3.4]", are none of its list)
-  if (nuc === '13C') body = body.replace(/(\d\.\d{1,3}\s{0,3}(?:ppm\s{0,3})?)\[([^[\]]{1,80})\]/g, (w: string, shift: string, inside: string) => { const n = inside.match(/\d{1,3}\.\d{1,3}/g) ?? []; return n.length && n.every((x) => Number(x) < 15) && (n.length > 1 || /H/.test(inside)) ? shift : w; });
+  if (nuc === '13C') body = body.replace(/(\d\.\d{1,3}\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,60}\)\s{0,3})?)\[([^[\]]{1,80})\]/g, (w: string, shift: string, inside: string) => { const n = inside.match(/\d{1,3}\.\d{1,3}/g) ?? []; return n.length && n.every((x) => Number(x) < 15) ? shift : w; });
   body = withoutGroupLabels(body, nuc === '1H' ? 'H' : 'C');
   body = withoutListLabels(body).replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
   // (labels before the shifts of a list, "C 1 171, C 2 60", "C2: 128.4", as the SI Project reads past them: withoutShiftLabels)
@@ -365,7 +365,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // (a temperature given both ways at the end of the heading, "(δ 20 (293 K)): 7.26", is no shift)
       if (m[2] === undefined && temperatureTwice(body, m.index, m.index + m[1].length)) { re.lastIndex = m.index + m[0].length; continue; }
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
-      if (m[3] === undefined && !(m[1].includes('.') && m[2]?.includes('.') && (a >= b ? a - b <= 2 : b - a <= 0.3) && /^[\s,;]{0,6}$/.test(body.slice(peaksEnd, m.index)))) continue;
+      if (m[3] === undefined && !(m[1].includes('.') && m[2]?.includes('.') && (a >= b ? a - b <= 3 : b - a <= 0.3) && /^[\s,;]{0,6}$/.test(body.slice(peaksEnd, m.index)))) continue;
       if (a > 20 || b > 20) continue;
       if (m[3] === undefined) { peaksEnd = m.index + m[0].length; out.peaks.push({ value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0].trim() }); continue; }
       const whole = peakBracket(body, m.index + m[0].length, closes);
@@ -445,8 +445,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   if (note) out.longNote = note;
   return out;
 }
-/** A list whose first shift has a bracket after it and another number next, "14 (C2), 21", "170.5 (C1), 14 (C2), 21", "197 (q, JCF = 32.1 Hz); 135". */
-const LABELED_START = /^[-−]?\d{1,3}(?:\s{0,3}|\.\d{1,3}\s{0,3}(?=\(C-?\d))\((?:[^()]|\([^()]{0,40}\)){1,60}\)\s{0,3}[,;]\s{0,3}[-−]?\d/;
+/** A list whose first shift has a bracket after it and another number next, "14 (C2), 21", "170.5 (C1), 14 (C2), 21", "170.5 (C=O), 128, 60", "197 (q, JCF = 32.1 Hz); 135". */
+const LABELED_START = /^[-−]?\d{1,3}(?:\s{0,3}|\.\d{1,3}\s{0,3}(?=\(C-?\d|\((?:C=[ONSC]|C[qNO]?|(?:[ON]?C)?H[23]?|Ar-?CH?|Ph)\)\s{0,3}[,;]\s{0,3}\d{2,3}\s{0,3}(?:[,;(]|\.?\s{0,3}$)))\((?:[^()]|\([^()]{0,40}\)){1,60}\)\s{0,3}[,;]\s{0,3}[-−]?\d/;
 /** What may stand between a count of carbons with no bracket, "2C" (carbonCountAt), and the shift before it: its "ppm", a carbon's label and a comma. */
 const COUNT_GAP = /^(?:\s{0,3}ppm(?![A-Za-z]))?(?:\s{1,3}C(?:q|[HD][23₂₃]?)?)?\s{0,3},?\s{0,3}$/;
 /** What may stand between two shifts of a list's first run: a carbon's label after the shift before ("171 C, 60 CH2";
