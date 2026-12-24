@@ -180,9 +180,9 @@ export function toggleLooks(looks: RunLook[], start: number, end: number, key: T
   return looks.map((l, i) => (i >= start && i < end ? lookToggled(l, key, on, base) : l));
 }
 
-/** A look with one of them on or off (`base`: the cell's own); an underline taken off takes its kind (double) with it. */
+/** A look with one of them on or off (`base`: the cell's own); an underline taken off takes its kind (double) with it, and one put on is plain. */
 const lookToggled = (l: RunLook, key: ToggleLook, on: boolean, base: boolean): RunLook =>
-  cleanLook({ ...l, [key]: on === base ? undefined : on, ...(key === 'underline' && !on ? { ukind: undefined } : {}) });
+  cleanLook({ ...l, [key]: on === base ? undefined : on, ...(key === 'underline' ? { ukind: undefined } : {}) });
 
 /** The look Bold, Italic… give what is typed next, when pressed with nothing selected. */
 export function toggledLook(look: RunLook, key: ToggleLook, base = false): RunLook {

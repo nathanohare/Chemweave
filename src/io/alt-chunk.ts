@@ -68,7 +68,7 @@ export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, w
   for (let i = text.indexOf('<'); i >= 0; i = text.indexOf('<', i + 1)) if (++tags > MAX_TAGS) return null;
   if (/<(?:img|svg)[\s/>]/i.test(text)) partial?.('pictures');
   if (/<table[\s/>]/i.test(text)) partial?.('tables');
-  const rich = htmlToRich(text, { keepFonts: true });
+  const rich = htmlToRich(text, { keepFonts: true, hidden: true });
   return rich ? { runs: rich.runs, paras: fitParas(rich.paras, paraCount(plainText(rich.runs))), objects: {} } : { runs: [], paras: [], objects: {} };
 }
 

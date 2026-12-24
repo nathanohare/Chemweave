@@ -39,7 +39,7 @@ import { themeXml } from './xlsx-view';
 import { withoutDoctype } from './xml';
 import { facesToEmbed, newGuid, obfuscate, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
-import { asPictureFile, picturePart, sniffPicture } from './picture-parts';
+import { asPictureFile, brokenBitmap, picturePart, sniffPicture } from './picture-parts';
 import { uprightPicture } from '../render/upright';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, OLE_REL, OLE_TYPE, WrittenObjects } from './ole-object';
@@ -375,6 +375,8 @@ class DocxWriter {
   private fallbackTypes = new Set<string>();
   /** Form fields' names, in small letters (each is a bookmark in Word, so each must differ). */
   private formNames = new Map<string, number>();
+  /** The names (lower case) of the text's bookmarks, form fields and captions, which a field with no name of its own isn't given. */
+  private markNames: ReadonlySet<string> = new Set();
   private shown: Map<number, string>;
   /** The headings and captions a contents or table of figures lists: each gets the hidden bookmark its line links to (tocMark). */
   private tocTargets = new Set<number>();
@@ -646,8 +648,15 @@ class DocxWriter {
     // (a letter cut in half at the 40th character is left out whole; `lastNo`: each start's last number, so very many like names are not counted through again)
     const cut = (s: string, n: number) => s.slice(0, n).replace(/[\uD800-\uDBFF]$/, '');
     const lastNo = new Map<string, number>();
+    // (nor is a form field's name kept by a paragraph the field isn't in: Word has one bookmark of a name, and the field's is its own)
+    const forms = this.formsIn(objectsInText(t.runs)), beside = new Set<string>();
+    this.markNames = kept;
+    if (forms.size) splitParagraphs(t.runs).forEach((runs, i) => {
+      const marks = (t.paras[i]?.marks ?? []).map((m) => m.toLowerCase()).filter((m) => forms.has(m));
+      if (marks.length) { const own = this.formsIn(objectsInText(runs)); for (const m of marks) if (!own.has(m)) beside.add(m); }
+    });
     for (const n of names) {
-      if ((n.length <= 40 && WORD_MARK.test(n)) || this.wordNames.has(n.toLowerCase())) continue;
+      if ((n.length <= 40 && WORD_MARK.test(n) && !beside.has(n.toLowerCase())) || this.wordNames.has(n.toLowerCase())) continue;
       const base = cut(bookmarkName(n), 40), stem = cut(base, 32);
       let name = base, k = lastNo.get(stem.toLowerCase()) ?? 1;
       while (kept.has(name.toLowerCase())) name = `${stem}_${++k}`;
@@ -921,7 +930,7 @@ class DocxWriter {
             const brk = breakBefore(ps, p === 0);
             if (brk) out.push(brk);
             // (and its bookmarks, just before the list's first line)
-            const marks = this.tableMarkXml(ps);
+            const marks = this.tableMarkXml(ps, undefined, runs);
             if (marks) out.push(marks);
             own = { ...ps, marks: undefined, pageBreak: undefined, colBreak: undefined };
           }
@@ -1751,7 +1760,7 @@ class DocxWriter {
       const tag = o.end ? 'endnote' : 'footnote';
       return n === undefined ? '' : `<w:r><w:rPr><w:rStyle w:val="${o.end ? 'EndnoteReference' : 'FootnoteReference'}"/>${this.runProps({ ...r, sup: undefined }, st, {})}</w:rPr><w:${tag}Reference${o.mark ? ' w:customMarkFollows="1"' : ''} w:id="${n}"/>${o.mark ? `<w:t xml:space="preserve">${xml(o.mark)}</w:t>` : ''}</w:r>`;
     }
-    if (o.kind === 'form') return formField(o, rPr, this.formNames, this.bookmarkId++);
+    if (o.kind === 'form') return formField(o, rPr, this.formNames, this.markNames, this.bookmarkId++);
     if (o.kind === 'bib' || o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa' || o.kind === 'math') return '';
     if (o.kind === 'textbox') return this.textBox(main, id, o, rPr);
     // a group of pictures: written once, as Word's group, by its first picture
@@ -2261,6 +2270,7 @@ class DocxWriter {
   private async wordPicture(p: { mime: string; bytes: Uint8Array; ext?: string }): Promise<{ place: PicturePlace | null; bytes: Uint8Array }> {
     // (a type that is given but is no picture's: left out, whatever its bytes start as)
     if (!p.ext && p.mime && !/^(?:image\/|application\/octet-stream$)/i.test(p.mime)) return { place: null, bytes: p.bytes };
+    if (brokenBitmap(p.mime, p.bytes)) return { place: null, bytes: p.bytes };
     p = { ...p, bytes: asPictureFile(p.mime, p.bytes) };
     const place = picturePart(p.mime, p.ext, p.bytes);
     if (!place || place.type === 'application/octet-stream' || (!place.byDefault && !p.ext && !sniffPicture(p.bytes))) return { place: null, bytes: p.bytes };
@@ -2524,10 +2534,11 @@ class DocxWriter {
     return forms;
   }
 
-  private tableMarkXml(ps: ParaStyle | undefined, table?: TableData): string {
+  private tableMarkXml(ps: ParaStyle | undefined, table?: TableData, beside: TextRun[] = []): string {
     let out = '';
     // (not a name a legacy form field in its cells writes round itself, as for a paragraph's own, those in a table inside a cell too; and each name once)
-    const forms = table && ps?.marks?.length ? this.formsIn(table.rows.flatMap((row) => row.flatMap((cell) => objectsInText(cell.runs)))) : new Set<string>();
+    // (`beside`: the paragraph's own text round a list in it, with its form fields)
+    const forms = ps?.marks?.length ? this.formsIn([...(table?.rows.flatMap((row) => row.flatMap((cell) => objectsInText(cell.runs))) ?? []), ...objectsInText(beside)]) : new Set<string>();
     const seen = new Set<string>();
     for (const name of ps?.marks ?? []) {
       // (Word takes names that differ only in capitals as one)
@@ -3531,11 +3542,11 @@ function formName(o: Extract<DocObject, { kind: 'form' }>): string {
  * A form field as Word's legacy form field: its settings (w:ffData) on the field's start, its
  * name, and a text field's entry or a drop-down's choice as the result.
  */
-function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: Map<string, number>, mark: number): string {
+function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: Map<string, number>, taken: ReadonlySet<string>, mark: number): string {
   const base = o.type === 'check' ? 'Check' : o.type === 'drop' ? 'Dropdown' : 'Text';
   let name = formName(o);
   // (capitals and small letters are one in a bookmark's name)
-  if (!name || names.has(name.toLowerCase())) { let n = names.size + 1; while (names.has(`${base}${n}`.toLowerCase())) n++; name = `${base}${n}`; }
+  if (!name || names.has(name.toLowerCase())) { let n = names.size + 1; while (names.has(`${base}${n}`.toLowerCase()) || taken.has(`${base}${n}`.toLowerCase())) n++; name = `${base}${n}`; }
   names.set(name.toLowerCase(), 1);
   const help = o.help ? `<w:helpText w:type="text" w:val="${xml(o.help.slice(0, 255))}"/><w:statusText w:type="text" w:val="${xml(o.help.slice(0, 138))}"/>` : '';
   let kindXml: string, instr: string, result = '';

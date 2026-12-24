@@ -49,7 +49,7 @@ import { oleIds, olePrint, picturePrint, svgWithDrawing, type KeptOle, type Kept
 import { facesToEmbed, toEot, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { srcTurn, uprightPicture } from '../render/upright';
-import { asPictureFile, picturePart, PICTURE_EXT } from './picture-parts';
+import { asPictureFile, brokenBitmap, picturePart, PICTURE_EXT } from './picture-parts';
 import { patternClear, patternInk, shadowLook, lineClear } from '../render/fills';
 import { FADE, SHADE, tint } from '../colours';
 import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type LinesOf, type MediaTiming } from '../deck/animation';
@@ -2424,7 +2424,10 @@ class Writer {
       return null;
     }
     // (a photo turned by its Exif orientation goes in upright)
+    if (brokenBitmap(mime, bytes)) { this.pictureLost(); return null; }
     ({ mime, bytes } = await uprightPicture({ mime, bytes }, this.opts.svgToPng));
+    // (as it is written, so its print in the tags is of the file's own bytes)
+    bytes = asPictureFile(mime, bytes);
     const ext = mediaExt({ mime, bytes, ext: came });
     if (!ext) return null;
     const fx = tidyFx(pic?.fx);

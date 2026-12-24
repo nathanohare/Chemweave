@@ -301,7 +301,8 @@ export function togglePatch(current: RunStyle, key: Toggle, base: RunStyle = {})
   if (!on && key === 'strike') return { strike: undefined, dstrike: undefined };
   // turning a subscript or superscript off goes back to formula style if that is the default
   if (!on) return key !== 'formula' && POSITION.includes(key) && base.formula ? { [key]: undefined, formula: true } : { [key]: undefined };
-  const patch: Partial<RunStyle> = { [key]: true };
+  // (put on over text of which a part has a double line: one plain line under all of it, as Word's Underline)
+  const patch: Partial<RunStyle> = { [key]: true, ...(key === 'underline' ? { ukind: undefined } : {}), ...(key === 'strike' ? { dstrike: undefined } : {}) };
   if (POSITION.includes(key)) for (const k of POSITION) if (k !== key) patch[k] = undefined;
   return patch;
 }
