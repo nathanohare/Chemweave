@@ -6037,7 +6037,13 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
  */
 function separateOrbitals(doc: Doc, shapes: Shape[]): void {
   // (an orbital of one shape, in no group, is a group of its own)
-  const where = (sh: Shape) => sh.grp ?? `shape${sh.id}`;
+  // (a π system's lobes are one orbital whatever groups they are in, unless there are two of the same lobe: a copy)
+  const parts = new Set<string>(), copied = new Set<number>();
+  for (const { orb } of shapes) if (orb?.kind === 'pi' && orb.id !== undefined) { const key = `${orb.id}|${orb.part}`; if (parts.has(key)) copied.add(orb.id); else parts.add(key); }
+  // (of copies whose lobes are in no group, the first of each lobe go together, then the second)
+  const nth = new Map<string, number>(), turnOf = new Map<number, number>();
+  for (const { id, grp, orb } of shapes) if (grp === undefined && orb?.id !== undefined && copied.has(orb.id)) { const key = `${orb.id}|${orb.part}`, n = nth.get(key) ?? 0; nth.set(key, n + 1); turnOf.set(id, n); }
+  const where = (sh: Shape) => (sh.orb?.kind === 'pi' && sh.orb.id !== undefined && !copied.has(sh.orb.id) ? 'π' : sh.grp ?? (turnOf.has(sh.id) ? `copy${turnOf.get(sh.id)}` : `shape${sh.id}`));
   const groupsOf = new Map<number, Set<number | string>>();
   for (const sh of shapes) {
     const id = sh.orb?.id;

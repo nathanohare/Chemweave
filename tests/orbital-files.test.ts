@@ -4,6 +4,7 @@
 // saved and opened again or copied: on the same atoms, at the same level, with the values and the paint
 // given by hand, and still able to be redrawn. What a damaged or hostile file says of them is made sound.
 
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { Doc, type Contents, type OrbitalTag, type Shape } from '../src/model';
 import { readPi, redrawPi, shows, solutionOf } from '../src/chem/pi-orbitals';
@@ -147,5 +148,29 @@ describe('what a damaged file says', () => {
       for (const s of d.shapes.values()) for (const v of [s.x1, s.y1, s.x2, s.y2]) expect(Number.isFinite(v), `case ${n}`).toBe(true);
       expect(d.shapes.size).toBeLessThan(40);
     }
+  });
+});
+
+describe('lobes in no group, put into one group in PowerPoint', () => {
+  const S1 = 'ppt/slides/slide1.xml', GRP = '<p:nvGrpSpPr><p:cNvPr id="900" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>';
+  /** The slide with all its shapes in one group, `times` over (simulated, by ECMA-376 Part 1, 19.3.1.22). */
+  async function grouped(times: number): Promise<Doc> {
+    const { doc, atoms } = polyene(4), deck = Deck.blank(new Doc());
+    addPi(doc, atoms, { level: 0 });
+    turn(doc, [1, 0, 0], 60);
+    doc.edit('Ungroup', () => { for (const s of piParts(doc)) doc.updateShape(s.id, { grp: undefined }); });
+    const files = unzipSync(await writePptx({ size: deck.size, master: deck.master, slides: [{ layout: 'blank', doc, notes: '' }] }, pptxOpts));
+    const x = strFromU8(files[S1]), all = x.match(/<p:sp>.*?<\/p:sp>/gs)!.filter((s) => s.includes('custGeom')), first = x.indexOf(all[0]);
+    expect(all).toHaveLength(8);
+    let rest = x;
+    for (const s of all) rest = rest.replace(s, '');
+    const now = `${rest.slice(0, first)}<p:grpSp>${GRP}${all.join('').repeat(times)}</p:grpSp>${rest.slice(first)}`;
+    return docOf(readPptx(zipSync({ ...files, [S1]: strToU8(now) })).slides[0].contents);
+  }
+  it('are still one orbital, and two copies are two', async () => {
+    expect(orbitalsAmong(await grouped(1), piParts(await grouped(1)).map((s) => s.id))).toHaveLength(1);
+    const two = await grouped(2), ids = new Map<number | undefined, number>();
+    for (const s of piParts(two)) ids.set(s.orb!.id, (ids.get(s.orb!.id) ?? 0) + 1);
+    expect([...ids.values()]).toEqual([8, 8]);
   });
 });

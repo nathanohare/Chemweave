@@ -241,7 +241,7 @@ function partsOf(doc: Doc, m: Made): { atom: number; shape: Omit<Shape, 'id'> }[
   if (blended) {
     const up = m.up[0];
     // (the side toward the reader last; in a side view, seen from a little above, that is the upper one)
-    const toward = look.side ? 1 : m.up.reduce((t, u) => t + u[2], 0);
+    const toward = look.side ? m.atoms.length : m.up.reduce((t, u) => t + u[2], 0);
     for (const { end, phase, edges } of sheets) edges.forEach((found, edge) => {
       const sheet = (2 * end + phase) * SHEET_EDGES + edge, dir = end ? -toward : toward, off = !!m.off?.has(`s|${sheet}`);
       if (!found && !off) return;
@@ -259,8 +259,8 @@ const round = (v: number, k: number): number => Math.round(v * k) / k || 0;
 const nothing = (a: Vec): Omit<Shape, 'id'> => ({ kind: 'geo', geo: ORBITAL_LOBE, x1: a.x - 0.05, y1: a.y - 0.05, x2: a.x + 0.05, y2: a.y + 0.05, filled: false, lineWidth: 0 });
 
 /** What of a lobe's outline can be changed by hand, and what of its paint, which its phase gives it otherwise. */
-const OUTLINE = ['lineWidth', 'dashed', 'dotted', 'hashSpacing', 'bold', 'lineTransparency', 'shadow', 'shadowSize', 'shadowColor', 'shadowOpacity', 'shadowAngle', 'shadowBlur', 'transparency'] as const;
-const PAINT = ['filled', 'fillColor', 'color', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'pattern', 'patternColor', 'patternSize', 'patternTransparency'] as const;
+const OUTLINE = ['lineWidth', 'dashed', 'dotted', 'hashSpacing', 'bold', 'lineTransparency', 'shadow', 'shadowSize', 'shadowColor', 'shadowOpacity', 'shadowAngle', 'shadowBlur', 'transparency', 'color'] as const;
+const PAINT = ['filled', 'fillColor', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'pattern', 'patternColor', 'patternSize', 'patternTransparency'] as const;
 
 /** The paint of a part, by its place in the object and the sign of its coefficient. */
 function paint(look: Pick<PiLook, 'look' | 'colours' | 'flip' | 'style' | 'clear'>, orb: OrbitalTag): Partial<Shape> {

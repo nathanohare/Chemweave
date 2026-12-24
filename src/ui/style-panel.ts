@@ -643,7 +643,8 @@ export class StylePanel {
     if (all && blended) {
       // (the light on a surface is parts of it, each with its own: one amount for them all would leave none)
       this.subheading('Transparency');
-      const base = drawn.find((s) => s.orb!.pi!.sheet! % SHEET_EDGES === 0);
+      // (the side toward the reader, where the two start out different: it is the one over the structure)
+      const sides = drawn.filter((s) => s.orb!.pi!.sheet! % SHEET_EDGES === 0), base = sides.find((s) => s.orb!.front) ?? sides[0];
       this.number('Transparency (%)', Math.round((base?.transparency ?? 0) * 100), 5, 0, 95, (v) => set({ clear: v / 100 }), 'How much of the molecule shows through the surface');
       return;
     }
@@ -716,7 +717,7 @@ export class StylePanel {
         const { atoms: _, ...rest } = own;
         on(m.size ? { ...rest, atoms: m } : rest);
       };
-      const auto = piValuesOf(sys, own.set ? { set: own.set } : {});
+      const auto = piValuesOf(sys, { ...(own.set ? { set: own.set } : {}), ...(own.atoms ? { atoms: new Map([...own.atoms].flatMap(([id, { e }]) => (e === undefined ? [] : [[id, { e }] as const]))) } : {}) });
       this.select('Atom', sys.atoms.map((_, k): Opt<string> => [String(k), piAtomName(sys, k)]), String(i), (v) => { this.piPick.atom = Number(v); this.refresh(true); mark(); });
       this.select('Electrons Given', [['', `Auto (${a.electrons})`], ['0', '0'], ['1', '1'], ['2', '2']], mine.e === undefined ? '' : String(mine.e), (v) => withAtom({ e: v === '' ? undefined : Number(v) }));
       field('h', mine.h, `Auto (${(auto?.h[i] ?? s.h[i]).value})`, -10, 10, (v) => withAtom({ h: v }), 'The energy of this atom\'s p orbital is α + hβ. Leave it blank for the published value.');

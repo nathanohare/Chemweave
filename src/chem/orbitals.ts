@@ -461,7 +461,9 @@ export function redrawOrbital(doc: Doc, parts: Shape[], want: OrbitalSpec): numb
   // (unless its lobes go to other sides of the structure now)
   const sides = (l: Iterable<Shape>) => [...l].map((s) => `${s.orb!.part}${!!s.orb!.front}${!!s.orb!.behind}`).sort().join();
   const same = sides(parts) === sides(ids.map((id) => doc.shapes.get(id)!)) || !parts.some((s) => s.orb!.up) && !spec.up;
-  if (keep.stack !== undefined || keep.z !== undefined) for (const id of ids) doc.updateShape(id, { ...(keep.stack !== undefined && same ? { stack: keep.stack } : {}), ...(keep.z !== undefined ? { z: keep.z } : {}) });
+  // (each lobe in its own place in the stack: a file gives the near ones and the far ones different ones)
+  const places = new Map(parts.map((s) => [s.orb!.part, s.stack]));
+  if (parts.some((s) => s.stack !== undefined) || keep.z !== undefined) for (const id of ids) doc.updateShape(id, { ...(same ? { stack: places.get(doc.shapes.get(id)!.orb!.part) ?? keep.stack } : {}), ...(keep.z !== undefined ? { z: keep.z } : {}) });
   return ids;
 }
 

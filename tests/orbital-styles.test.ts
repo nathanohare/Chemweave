@@ -8,7 +8,7 @@ import { energyDrawn } from '../src/design/energy';
 import { flatten, insideOutline, moveSteps, ORBITAL_LOBE, shapeOutline } from '../src/design/geo';
 import { LOBE_WIDTH, PROFILE } from '../src/chem/lobe-3d';
 import { followPins } from '../src/chem/pins';
-import { labelGap, putOrbital, readOrbital } from '../src/chem/orbitals';
+import { labelGap, putOrbital, readOrbital, redrawOrbital } from '../src/chem/orbitals';
 import { readPi, redrawPi, shows, untinted, type PiLook } from '../src/chem/pi-orbitals';
 import { piSurface, SHEET_EDGES } from '../src/chem/pi-surface';
 import { fillShade, shadeAt } from '../src/render/fills';
@@ -261,5 +261,35 @@ describe('what is done by hand, and what changes under an orbital', () => {
   it('an s orbital on a species of an energy diagram is not one of the balls the diagram draws', () => {
     const { doc, atoms } = polyene(2), a = doc.atoms.get(atoms[0])!;
     for (const style of [undefined, '3d'] as const) for (const id of doc.edit('s', () => putOrbital(doc, { kind: 's', look: 'shaded', angle: 0, size: 12, ...(style ? { style } : {}) }, a, a.id))) expect(energyDrawn(shape(doc, id))).toBe(false);
+  });
+
+  it('each lobe of a tilted orbital keeps its own place in the stack when it is drawn again', () => {
+    const { doc, atoms } = polyene(4);
+    turn(doc, [1, 0, 0], 60);
+    const ids = p(doc, atoms[1]);
+    doc.edit('Stacked', () => ids.forEach((id, i) => doc.updateShape(id, { stack: 10 + 10 * i })));
+    const at = (l: number[]) => l.map((id) => [shape(doc, id).orb!.part, shape(doc, id).stack]).sort(), before = at(ids);
+    const next = doc.edit('Longer', () => redrawOrbital(doc, ids.map((id) => shape(doc, id)), { ...readOrbital(ids.map((id) => shape(doc, id)))!.spec, size: 15 }));
+    expect(at(next)).toEqual(before);
+  });
+
+  it('new phases leave an outline color set by hand', () => {
+    const { doc, atoms } = polyene(4);
+    addPi(doc, atoms, { level: 1 });
+    turn(doc, [1, 0, 0], 60);
+    const one = lobes(doc)[0].orb!.part, mine = () => lobes(doc).find((s) => s.orb!.part === one)!;
+    doc.edit('Outline', () => doc.updateShape(mine().id, { color: '#aa3377' }));
+    redraw(doc, { flip: true });
+    expect(mine().color).toBe('#aa3377');
+  });
+
+  it('a long surface in a side view has its upper side in front, as a short one has', () => {
+    for (const n of [4, 40]) {
+      const { doc, atoms } = polyene(n);
+      addPi(doc, atoms, { level: 0, side: true, behind: false });
+      turn(doc, [1, 0, 0], 30);
+      redraw(doc, { style: 'mo' });
+      expect(silhouettes(doc).some((s) => s.orb!.front)).toBe(true);
+    }
   });
 });
