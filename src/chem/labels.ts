@@ -409,9 +409,12 @@ const DT_FORMULA = (k: string): boolean => {
   const parts = rest.match(/[A-Z][a-z]?\d*/g) ?? [];
   return /[DT]/.test(rest) && parts.join('') === rest && parts.every((x) => { const e = trimEndChars(x, '0123456789'); return e === 'D' || e === 'T' || elementNumber(e) !== undefined; });
 };
-const nickNames = () => Object.keys(NICKNAMES)
+/** The names by their first character, so that a label isn't tried against every name at every letter of it (slow for a very long one). */
+const byFirstLetter = (names: string[]): Map<string, string[]> => { const m = new Map<string, string[]>(); for (const n of names) { const at = m.get(n[0]); if (at) at.push(n); else m.set(n[0], [n]); } return m; };
+const nickNames = () => byFirstLetter(Object.keys(NICKNAMES)
   .filter((k) => !(/^[CNOSB][A-Z0-9]/.test(k) && formulaLike(k)) && !PHOSPHINE.test(k) && !WHOLE_ONLY.has(k))
-  .sort((a, b) => b.length - a.length);
+  .sort((a, b) => b.length - a.length));
+const GENERIC_NAMES = byFirstLetter([...GENERIC].sort((a, b) => b.length - a.length));
 let NICK_NAMES = nickNames();
 
 // Every ligand in the Ligand Library works as a typed label (dppf, dtbbpy, IPr*, Cp′), unless the
@@ -606,10 +609,10 @@ export function tokenize(label: string): Token[] {
     const rest = label.slice(i);
     const start = i;
     let tok: Token | null = null;
-    let g = [...GENERIC].filter((x) => rest.startsWith(x) && !/[a-z]/.test(rest[x.length] ?? '')).sort((a, b) => b.length - a.length)[0];
+    let g = GENERIC_NAMES.get(label[i])?.find((x) => rest.startsWith(x) && !/[a-z]/.test(rest[x.length] ?? ''));
     const num = NUMBERED_GENERIC.exec(rest)?.[0];
     if (num && !/[a-z]/.test(rest[num.length] ?? '') && (!g || num.length > g.length)) g = num;
-    const nick = NICK_NAMES.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? '')
+    const nick = NICK_NAMES.get(label[i])?.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? '')
       && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, hasMetal, n)));
     // (a name alone in brackets that is one abbreviation as a whole label, Ti(BINOL)2, is one there too)
     const alone = /^[([]$/.test(out[out.length - 1]?.text ?? '') ? /^(?:H2)?[A-Za-z]+(?=[)\]])/.exec(rest)?.[0] : undefined;
