@@ -317,6 +317,25 @@ function squeeze(spans: [number, number][], base: number): { at: (n: number, sta
   return { at, end: next - 2 };
 }
 
+/** The values a file keeps beside a reference of a chart. `sparse`: nearly all are empty, and only the others are set (by their places). */
+export interface ChartCache { ref: string; values: string[]; sparse?: boolean }
+/** The sheet and block a cache's reference names (one written bottom to top, or right to left, the right way round); null when it names none. */
+function cacheBlock(ref: string): { sheet: string; r1: number; c1: number; r2: number; c2: number } | null {
+  const col = (t: string) => [...t.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  const m = /^(?:'((?:[^']|'')+)'|([^!]+))!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?$/i.exec(ref.replace(/^=/, ''));
+  if (!m) return null;
+  const ca = col(m[3]), ra = Number(m[4]) - 1;
+  const cb = m[5] ? col(m[5]) : ca, rb = m[6] ? Number(m[6]) - 1 : ra;
+  const r1 = Math.min(ra, rb), r2 = Math.max(ra, rb), c1 = Math.min(ca, cb), c2 = Math.max(ca, cb);
+  // (a reference from a file outside the sheet's size, or at row 0, has no cells to put values in)
+  if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS) return null;
+  return { sheet: (m[1] ?? m[2]).replace(/''/g, "'"), r1, c1, r2, c2 };
+}
+/** How many cells a cache's reference has for its values: those placed past them are left out. */
+export function cacheCells(ref: string): number { const b = cacheBlock(ref); return b ? (b.r2 - b.r1 + 1) * (b.c2 - b.c1 + 1) : 0; }
+/** The most sheets a chart's data is taken from (as many as Excel lets a chart have series). */
+const MAX_BOX_SHEETS = 255;
+
 /**
  * A box from a chart and the numbers and labels Word, PowerPoint or Excel cached beside its
  * references: each cached value is put back in its cell, so the chart reads the same data. A
@@ -324,21 +343,15 @@ function squeeze(spans: [number, number][], base: number): { at: (n: number, sta
  * the ones before (a column apart), with the chart's references moved to match. Data that would
  * make a grid too big to keep (far to the right, far down, or columns far apart) is closed up to
  * the top left, its columns and rows in order, one empty one between runs. Values that still do
- * not fit are left out and counted in `cut` (so the reader can say so).
+ * not fit are left out and counted in `cut` (so the reader can say so). `room`: the most values and
+ * empty cells kept, where they are to be others than a file's usual.
  */
-export function boxFromCaches(chart: Chart, caches: { ref: string; values: string[] }[], cut?: { values: number }): ChartBox {
-  const col = (t: string) => [...t.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
-  // each cache's sheet and block (a block written bottom to top, or right to left, the right way round)
-  const blocks: { sheet: string; r1: number; c1: number; r2: number; c2: number; values: string[] }[] = [];
-  for (const { ref, values } of caches) {
-    const m = /^(?:'((?:[^']|'')+)'|([^!]+))!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?$/i.exec(ref.replace(/^=/, ''));
-    if (!m) continue;
-    const ca = col(m[3]), ra = Number(m[4]) - 1;
-    const cb = m[5] ? col(m[5]) : ca, rb = m[6] ? Number(m[6]) - 1 : ra;
-    const r1 = Math.min(ra, rb), r2 = Math.max(ra, rb), c1 = Math.min(ca, cb), c2 = Math.max(ca, cb);
-    // (a reference from a file outside the sheet's size, or at row 0, has no cells to put values in)
-    if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS) continue;
-    blocks.push({ sheet: (m[1] ?? m[2]).replace(/''/g, "'"), r1, c1, r2, c2, values });
+export function boxFromCaches(chart: Chart, caches: ChartCache[], cut?: { values: number }, room?: { values: number; padding: number }): ChartBox {
+  // each cache's sheet and block
+  const blocks: { sheet: string; r1: number; c1: number; r2: number; c2: number; values: string[]; sparse?: boolean }[] = [];
+  for (const { ref, values, sparse } of caches) {
+    const at = cacheBlock(ref);
+    if (at) blocks.push({ ...at, values, sparse });
   }
   const sheetName = blocks[0]?.sheet;
   // (where a block's values go: down a column, across a row, or a block row by row, as far as the
@@ -394,6 +407,7 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     const taken: [number, number][] = [];
     const clear = (a: number, z: number) => z < MAX_COLS && taken.every(([l, r]) => z < l - 1 || a > r + 1);
     for (const [key, bs] of bySheet) {
+      if (out.size >= MAX_BOX_SHEETS) { out.set(key, null); continue; }
       const [left, right] = reach(key, bs);
       const w = right - left;
       const at = !taken.length || clear(left, right) ? left : [0, ...taken.map(([, r]) => r + 2)].sort((x, y) => x - y).find((a) => clear(a, a + w));
@@ -412,6 +426,7 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     const sheets = [...bySheet];
     for (let i = 0; i < sheets.length; i++) {
       const [key, bs] = sheets[i];
+      if (i >= MAX_BOX_SHEETS) { out.set(key, null); continue; }
       const spans = bs.map(used).filter((u): u is [[number, number], [number, number]] => !!u);
       const cols = squeeze(spans.map((u) => u[1]), base), rows = squeeze(spans.map((u) => u[0]), 0);
       if (spans.length && cols.end >= MAX_COLS) { out.set(key, null); continue; }
@@ -425,7 +440,8 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     }
     return out;
   };
-  // the cells, at most MAX_BOX_SLOTS values and MAX_BOX_PADDING empty cells and rows besides (a value
+  const most = room?.values ?? MAX_BOX_SLOTS;
+  // the cells, at most `most` values and `padding` empty cells and rows besides (a value
   // that would pass either is left out and counted)
   const fill = (moves: Map<string, Moves | null>, padding: number): { cells: string[][]; lost: number } => {
     const cells: string[][] = [];
@@ -440,7 +456,7 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
       if (row?.[c]) return;
       // (the empty rows made before this one, and the cells this row grows by)
       const need = Math.max(0, r - cells.length) + Math.max(0, c + 1 - (row?.length ?? 0));
-      if (values + 1 > MAX_BOX_SLOTS || slots + need - values - 1 > padding) { lost++; return; }
+      if (values + 1 > most || slots + need - values - 1 > padding) { lost++; return; }
       slots += need;
       values++;
       while (cells.length <= r) cells.push([]);
@@ -451,11 +467,13 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     for (const b of blocks) {
       const mv = moves.get(b.sheet.toLowerCase());
       // (a sheet with no room: its values are left out, and counted)
-      if (!mv) { lost += b.values.filter((v, k) => { const [r, c] = cellOf(b, k); return v !== '' && r <= b.r2 && c <= b.c2; }).length; continue; }
-      b.values.forEach((v, k) => {
+      const each = (v: string, k: number) => {
         const [r, c] = cellOf(b, k);
-        if (r <= b.r2 && c <= b.c2) put(mv.row(r), mv.col(c), v);
-      });
+        if (!v || r > b.r2 || c > b.c2) return;
+        if (mv) put(mv.row(r), mv.col(c), v); else lost++;
+      };
+      // (only the places set of one that is nearly empty: it can say it has a great many)
+      if (b.sparse) for (const k of Object.keys(b.values)) each(b.values[Number(k)], Number(k)); else b.values.forEach(each);
     }
     for (const row of cells) for (let i = 0; i < row.length; i++) row[i] ??= '';
     return { cells, lost };
@@ -463,11 +481,11 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
   // (kept where it is while that pads it with no more than a tenth of the most a box may have:
   // else closed up, so any chart whose values fit opens whole, and small)
   let moves = asTheyAre();
-  let got = fill(moves, MAX_BOX_PADDING / 10);
+  let got = fill(moves, room?.padding ?? MAX_BOX_PADDING / 10);
   let moved = [...moves.values()].some((m, i) => i > 0 || !m || m.col(0) !== 0);
   if (got.lost) {
     moves = closedUp();
-    got = fill(moves, MAX_BOX_PADDING);
+    got = fill(moves, room?.padding ?? MAX_BOX_PADDING);
     moved = true;
   }
   if (cut && got.lost) cut.values += got.lost;
@@ -519,20 +537,30 @@ const sameNumber = (a: string, b: string): boolean => /^-?\d+(\.\d+)?$/.test(a) 
 /**
  * Do two boxes chart the same numbers (so our own copy can stand in for what Word or PowerPoint saved)? `olderBox`: `b` is
  * from a file whose box and whisker charts may have been saved without their outer category levels, so its having none
- * says nothing (the print kept with a chart says so then: it has the levels' reference where they were saved).
+ * says nothing (the print kept with a chart says so then: it has the levels' reference where they were saved). `da`: the
+ * data of `a` as it was saved, where that is not all of it (`full`): a label left out there is blank in the file, or whole
+ * where another series that has the same labels saved it.
  */
-export function sameBoxData(a: ChartBox, b: ChartBox, olderBox = false): boolean {
+export function sameBoxData(a: ChartBox, b: ChartBox, olderBox = false, da = boxData(a), full = da): boolean {
   if (sameAsTyped(a, b)) return true;
-  const da = boxData(a), db = boxData(b);
+  const db = boxData(b);
   if (da.length !== db.length) return false;
   const same = (x: number[], y: number[]) => x.length === y.length && x.every((v, i) => (Number.isNaN(v) && Number.isNaN(y[i])) || Math.abs(v - y[i]) <= 1e-9 * Math.max(1, Math.abs(v)));
   // (the outer category levels too: labels changed in Word or PowerPoint are theirs to show)
   // (a level with no labels the same however long: one left out past the budget is saved with none, and comes
   // back from Word or PowerPoint as a blank for each category)
-  const levels = (l: string[][] | undefined) => (l ?? []).map((x) => (x.some(Boolean) ? x.join('\u0001') : '')).join('\u0002');
+  const texts = (saved: string[], whole: string[], read: string[]) => saved.length === read.length && read.every((t, j) => t === saved[j] || (!saved[j] && t === whole[j]));
+  const levels = (saved: string[][] = [], whole: string[][] = [], read: string[][] = []) => saved.length === read.length && read.every((l, k) => (!l.some(Boolean) && !saved[k].some(Boolean)) || texts(saved[k], whole[k], l));
   // (labels are saved as they are drawn, a date or 50%: read back they are that text)
-  const labels = (p: (typeof da)[number], q: (typeof da)[number]) => p.cats.join('\u0001') === q.cats.join('\u0001') || catTexts(p).join('\u0001') === catTexts(q).join('\u0001');
-  return da.every((s, i) => same(s.ys, db[i].ys) && (!isXY(a.chart.kind) || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && labels(s, db[i]) && (levels(s.levels) === levels(db[i].levels) || (olderBox && a.chart.kind === 'box' && !db[i].levels?.length)));
+  // (an x-y chart saves only the numbers of its x values, compared as such: a text among them is a gap in the file)
+  const xy = isXY(a.chart.kind);
+  const labels = (p: (typeof da)[number], f: (typeof da)[number], q: (typeof da)[number]) => (xy && p.cats.length === q.cats.length && q.cats.every((t, j) => t === '' || t === p.cats[j] || Number.isFinite(p.xs[j]))) || texts(p.cats, f.cats, q.cats) || texts(catTexts(p), catTexts(f), catTexts(q));
+  // (a series renamed in Word or PowerPoint; a name not saved, past the most letters, says nothing)
+  const name = (t: string) => t.replace(/\s+/g, ' ').trim();
+  // (error amounts from cells; a file saved without their numbers says nothing)
+  const amounts = (p: number[] | undefined, q: number[] | undefined) => !q?.some(Number.isFinite) || same(p ?? [], q);
+  const bars = (p: (typeof da)[number], q: (typeof da)[number], i: number) => a.chart.series[i]?.errors?.kind !== 'cells' || (amounts(p.plus, q.plus) && amounts(p.minus, q.minus));
+  return da.every((s, i) => bars(s, db[i], i) && (!name(db[i].name) || (!s.name && full[i].name) || name(s.name) === name(db[i].name)) && same(s.ys, db[i].ys) && (!xy || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && labels(s, full[i], db[i]) && (levels(s.levels, full[i].levels, db[i].levels) || (olderBox && a.chart.kind === 'box' && !db[i].levels?.length)));
 }
 
 

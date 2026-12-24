@@ -22,7 +22,7 @@ import {
   type CiteStyle, type Piece, type Reference,
 } from '../document/references';
 import { ask } from './ask';
-import { MANAGERS, type CiteManager } from '../document/live-cites';
+import { MANAGERS, withPeople, type CiteManager } from '../document/live-cites';
 import { mergeReferences } from '../deck/slide-refs';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
@@ -151,7 +151,7 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
       // id a Word file's citation would otherwise carry with this paper's details (and Zotero or
       // Mendeley would put the old paper back on Refresh)
       if (out.live && start.doi && out.doi && out.doi.toLowerCase() !== normaliseDoi(start.doi).toLowerCase()) delete out.live;
-      return out;
+      return withPeople(start, out);
     };
     // a DOI cleared or added, or the title made another with no DOI to tell: may be another paper or
     // a correction, so the link stays and the window says what it means

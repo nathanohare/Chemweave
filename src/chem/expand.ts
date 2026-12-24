@@ -474,7 +474,7 @@ function passMetalBond(doc: Doc, old: Bond, label: number, metal: number, donors
 }
 
 /** The atoms a label was drawn out as take its place in its group and in what names it (its compound number, its step, a frame). */
-function tookPlace(doc: Doc, a: Atom, ids: readonly number[]): void {
+export function tookPlace(doc: Doc, a: Atom, ids: readonly number[]): void {
   joinGroupOf(doc, a, ids);
   nameInPlaceOf(doc, 'a' + a.id, ids);
 }

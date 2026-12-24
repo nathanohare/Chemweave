@@ -101,7 +101,7 @@ describe('a drawing window answered when another drawing shows', () => {
   const doc = { edit: undefined as unknown, page: null, bounds: () => null, atoms: new Map(), style: { bondLength: 14.4 }, shapes: new Map([[1, { torsion: { insets: 'all', names: 'textbook' } }]]) };
   const editor = (did: () => void) => ({ hasSelection: () => true, selectionBondLength: () => 0, scaleSelection: did, rotateSelection: did, rotateBy: did, sel: { atoms: new Set() }, wholeDrawingFragments: () => [1, 2], numberConflicts: () => [], toggleChainEnds: () => { did(); return 'changed'; }, turnSelection: did, putNewmanProjection: did, putTorsionChart: did });
   const all = (did: () => void) => ({ editor: new Proxy(editor(did) as Record<string, unknown>, { get: (t, k: string) => t[k] ?? did }), lastTurn: {}, scaleFactor: () => 2, newmanPrefs: { look: {} }, deckNow: () => null, lastTableStyle: '', SLIDE_TABLE_STYLES: [], insertTableOf: did, doc: { ...doc, edit: did },
-    schemePrefs: {}, fullLook: () => ({ bold: true }), numbering: { style: 'numbers', prefix: '', suffix: '' }, startText: () => '1', parseIdStart: () => 1,
+    schemePrefs: {}, fullLook: () => ({ bold: true }), numbering: { style: 'numbers', prefix: '', suffix: '' }, startText: () => '1', parseIdStart: () => 1, askedConflicts: async () => new Set(),
     selectedOrbitals: () => [1], readOrbital: () => ({ spec: { kind: 'p', look: 'plain', angle: 0, size: 14.4, flip: false } }), orbitalAtom: () => undefined, orbitalFields: () => [{ name: 'size', value: '1' }], PHASE_COLOURS: ['#0000ff', '#ff0000'], boxHex: () => undefined, orbitalSize: () => 2, readAngle: () => 0, orbitalChoice: {}, restyleOrbitals: did,
     askWholeDrawing: true, storeSettings: () => {}, PAPER: [], SIDES: [], SIDE_NAMES: {}, pageSizeFields: () => [], inchesText: String, followTypedSize: null });
   const cases: [string, unknown[], Record<string, string>][] = [
@@ -250,7 +250,7 @@ describe('Action Settings on a shape that links to a deleted slide', () => {
     const d = drawing(), shape = { id: 1, link: '#slide=99' };
     const update = vi.fn();
     const run = fromMain<() => Promise<void>>('async function actionSettings(', '\n}\n', 'actionSettings', {
-      ask, flash: d.flash, sameDrawing: d.sameDrawing, deckNow: () => ({ index: 0, slides: [{ id: 1 }] }), slideTitle: () => '', takesAction: () => true,
+      ask, flash: d.flash, sameDrawing: d.sameDrawing, deckNow: () => ({ index: 0, slides: [{ id: 1 }] }), slideTitle: () => '', firstSlideNumber: () => 1, takesAction: () => true,
       SHOW_JUMPS: { '#next': 'Next Slide' }, SHOW_TOOLS: {}, keyOfLink, slideOfLink, retypedLink: (x: string) => x,
       editor: { sel: { shapes: new Set([1]) }, changed: () => {} }, doc: { shapes: new Map([[1, shape]]), edit: (_l: string, fn: () => void) => fn(), updateShape: update },
     });

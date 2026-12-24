@@ -1839,6 +1839,12 @@ export class SiPreview {
     return f && p ? { ...p, align: p.align ?? styleOf(f.t, p).align } : null;
   }
 
+  /** Every paragraph selected, as effectivePara gives one. */
+  effectiveParas(): ParaStyle[] {
+    const f = this.file, at = this.selectedParaRange();
+    return f && at ? f.ed.t.paras.slice(at[0], at[1] + 1).map((p) => ({ ...p, align: p?.align ?? styleOf(f.t, p ?? {}).align })) : [];
+  }
+
   /** The paragraphs selected (the caret's, when nothing is), from 0: [first, last]. */
   selectedParaRange(): [number, number] | null {
     const f = this.file;

@@ -2,6 +2,7 @@
 // code, the file readers and writers, and the caption editor. Offsets count characters of the
 // plain text, with each line break counting as one.
 
+import { charBefore } from './regex-behind';
 import type { TextRun } from './model';
 import { rNumberDigits, rNumberPrefs } from './chem/r-numbers';
 
@@ -616,13 +617,18 @@ export function changeCase(runs: TextRun[], start: number, end: number, mode: Ca
   const text = plainText(runs);
   // where a sentence or a word starts (looking back before the selection, so a word half selected isn't capitalised in the middle)
   const isLetter = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.test(ch);
-  // (the character before an offset, past accents typed as characters of their own: at most 32, so a long run of them is read once)
-  const before = (g: number): number => { let k = g - 1; while (k > g - 33 && /\p{M}/u.test(text[k] ?? '')) k--; return k; };
+  // (the character before an offset, past accents typed as characters of their own and characters that don't show, as joiners and soft hyphens, but no zero-width space, where a word ends (Unicode Standard Annex #29, rule WB4): at most 32, so a long run of them is read once)
+  const startOf = (g: number): number => {
+    let k = g;
+    for (let n = 0, ch = charBefore(text, k); n < 32 && ch !== '\u200b' && /[\p{M}\p{Cf}]/u.test(ch); n++, ch = charBefore(text, k)) k -= ch.length;
+    return k;
+  };
+  const before = (g: number): string => charBefore(text, startOf(g));
   // inside a word: after a letter, or after an apostrophe that follows a letter (don't), but not after an opening quote ('hello')
-  const inWord = (g: number): boolean => isLetter(text[before(g)]) || (/['’]/.test(text[g - 1] ?? '') && isLetter(text[before(g - 1)]));
+  const inWord = (g: number): boolean => isLetter(before(g)) || (/['’]/.test(before(g)) && isLetter(before(startOf(g) - 1)));
   const sentenceStart = (i: number): boolean => {
     let k = i - 1;
-    while (k >= 0 && /[ \t"“'‘(]/.test(text[k])) k--;
+    while (k >= 0 && /[ \t"“'‘(\u00ad\u200b-\u200d\u2060\ufeff]/.test(text[k])) k--;
     return k < 0 || text[k] === '\n' || (/[.!?]/.test(text[k]) && k < i - 1);
   };
   let at = 0;
@@ -631,18 +637,20 @@ export function changeCase(runs: TextRun[], start: number, end: number, mode: Ca
     const a = Math.max(start, at), b = Math.min(end, at + r.text.length);
     if (b <= a || r.obj !== undefined || r.formula) { out.push(r); at += r.text.length; continue; }
     let t = '';
-    for (let i = 0; i < r.text.length; i++) {
-      const ch = r.text[i];
-      const g = at + i;
-      if (g < a || g >= b) { t += ch; continue; }
+    let g = at;
+    // (by whole characters: 𝑥 is two code units)
+    for (const ch of r.text) {
+      const here = g;
+      g += ch.length;
+      if (here < a || g > b) { t += ch; continue; }
       switch (mode) {
         case 'lower': t += caseChar(ch, false); break;
         case 'upper': t += caseChar(ch, true); break;
         case 'toggle': t += caseChar(ch, ch === ch.toLowerCase()); break;
-        case 'title': t += caseChar(ch, !inWord(g)); break;
+        case 'title': t += caseChar(ch, !inWord(here)); break;
         case 'sentence': {
           // the first letter of a sentence is a capital; the rest are as they were but lower case
-          const first = isLetter(ch) && !inWord(g) && sentenceStart(g);
+          const first = isLetter(ch) && !inWord(here) && sentenceStart(here);
           t += caseChar(ch, first);
           break;
         }

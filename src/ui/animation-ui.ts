@@ -8,7 +8,7 @@
 
 import { foldIntoInfo } from './info-tip';
 import type { Doc, HighlightStyle } from '../model';
-import type { Deck } from '../deck/deck';
+import { firstSlideNumber, type Deck } from '../deck/deck';
 import type { Selection } from '../editor/editor';
 import { selectionBox } from '../editor/arrange';
 import { padRect, paintedBox } from '../objects';
@@ -1097,7 +1097,7 @@ export class AnimationUI {
     const d = document.createElement('dialog');
     d.className = 'ask an-preview';
     const h = document.createElement('h2');
-    h.textContent = `Preview: slide ${i + 1}`;
+    h.textContent = `Preview: slide ${i + firstSlideNumber(deck.settings)}`;
     const canvas = document.createElement('canvas');
     const note = document.createElement('p');
     note.className = 'muted small';

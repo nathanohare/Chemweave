@@ -115,9 +115,8 @@ describe('notes about ChemDraw objects changed from Excel', () => {
   /** The app's reader, as far as the workbook's goes: a drawing, with notes that count its element lists. */
   const deps = (keep = true) => ({ readChemdraw: (...[data, , say]: Parameters<NonNullable<XlsxPictures['readChemdraw']>>) => {
     const { doc, stats } = readCdxml(cdxToCdxml(data));
-    let n = stats.elementLists ?? 0;
-    const notes = { count: () => n, join(more: { count(): number }) { n += more.count(); }, texts: () => [`${n} element lists`] };
-    say?.(notes as never);
+    const notesOf = (n: number) => ({ count: () => n, copy: () => notesOf(n), join(more: { count(): number }) { n += more.count(); }, texts: () => [`${n} element lists`] });
+    say?.(notesOf(stats.elementLists ?? 0) as never);
     return keep ? doc.contents() : null;
   } });
 

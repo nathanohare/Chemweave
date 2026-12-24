@@ -16,7 +16,7 @@ import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-obje
 import { inkGeomXml, inkLnXml } from './ink-xml';
 import { addInkPart, inkAlt, inkXfrmXml, keptInks, type KeptInk } from './inkml';
 import { chartPictureNow } from '../render/chart-box-paint';
-import { bookmarksOf, captionRefName } from '../document/bookmarks';
+import { bookmarksOf, captionRefName, marksOnce } from '../document/bookmarks';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { allHf, hfFieldText, numbersFor, pageTotalOf, plainSize, boxesWithoutPageFields, withoutPageFields, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
@@ -26,7 +26,7 @@ import { DEFAULT_MARGINS, builtInStyle } from '../document/table-styles';
 import { PLAIN_LOOK, borderXml, bordersXml, lookXml as tableLookXml, marginsXml, rowHeightXml, tableFloatXml, tableStyleXml, tableWidthXml } from './docx-table-styles';
 import { BORDER_SPACE, cleanBorders } from '../document/para-borders';
 import { fieldInstr } from '../document/fields';
-import { pageOfPlace, type InnerPages, type InnerPlace } from '../document/inner-objects';
+import { pageOfPlace, withParas, type InnerPages, type InnerPlace } from '../document/inner-objects';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
 import { RepeatCache, textKey } from './repeat-cache';
@@ -99,6 +99,8 @@ export interface DocxDeps {
   picture(contents: Contents, style: DocStyle, frame?: FigureFrame, want?: PictureWant): Promise<{ png: Uint8Array; svg?: string; w: number; h: number; x?: number; y?: number; /** The same picture as an EMF, for a ChemDraw object to show until it is opened. */ emf?: Uint8Array; /** What the saved file should say about it (`warn`), such as a cropped picture kept whole in the drawing for editing. */ note?: string } | null>;
   /** A PNG of an SVG picture, for Word versions that can't show SVG (w × h pixels). */
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
+  /** The same as a JPEG, for a picture with no see-through part (RTF); null when it can't be made. */
+  svgToJpeg?(svg: string, w: number, h: number): Promise<Uint8Array | null>;
   /** A picture Word can't hold (WebP) as PNG; null when it can't be read. Without it such pictures are left out. */
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
   /** The part of a picture its cropping leaves, as PNG (for RTF and OpenDocument, which would otherwise hold the whole picture); null when it can't be read. */
@@ -279,7 +281,8 @@ export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise
   // (both asked about the document as given: what they know it by is not the copy the writer works on)
   // (a table sharing its paragraph with text is split from it: Word has tables only between paragraphs)
   const apart = tablesApart(pruneObjects(t), true);
-  return new DocxWriter(apart.t, deps, pagesApart(deps.pages?.(t), apart.from), deps.pageCount?.(t), deps.endnotePages?.(t), deps.gone?.(t), deps.innerPages?.(t)).write(title);
+  const from = apart.from, inner = deps.innerPages?.(t);
+  return new DocxWriter(marksOnce(apart.t), deps, pagesApart(deps.pages?.(t), from), deps.pageCount?.(t), deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner).write(title);
 }
 
 /**
@@ -454,12 +457,23 @@ class DocxWriter {
   private numberedList(p: ParaStyle, info: ListInfo | undefined, before: ParaStyle | undefined, cur: number): number {
     let got = this.pickNumbered(p, info, before, cur);
     if (p.list !== 'number' || p.cont) return got;
+    // (an item written in a list kept from the file is not one of the list made here: Word doesn't count it there)
+    if (info?.n !== undefined && this.keptItem(p)) return got;
     const level = Math.max(0, Math.min(8, p.level ?? 0));
+    // (an item made here between those of a kept list, 2. between a kept 1. and 3.: Word counts it from the items made here alone, so it
+    // starts a list at the number shown)
     // (a level further in that Word would go on counting from earlier items of the list, past deeper ones, where ListCounter counts it
     // afresh, a. bullet i. then a. again: a list that starts the level again, as for the item after a bullet; worked out as Word counts)
-    if (level > 0 && got > 0 && info?.n !== undefined && got === cur && this.ownNext(got, level, false) !== info.n) got = this.newList(`n${p.scheme ?? ''}`, info.n, level);
+    if ((level > 0 || this.keptNumCount > 0) && got > 0 && info?.n !== undefined && got === cur && this.ownNext(got, level, false) !== info.n) got = this.newList(`n${p.scheme ?? ''}`, info.n, level);
     if (got > 0) this.ownNext(got, level, true);
     return got;
+  }
+
+  /** The file's own list an item is still written in (its id there): while the item's list is of the kind it was read as, with its number's look; undefined for any other. */
+  private keptItem(p: ParaStyle): string | undefined {
+    if (!p.list || p.cont) return undefined;
+    const raw = keptPPr(p), key = p.list === 'bullet' ? `b${p.bullet ?? ''}` : `n${p.scheme ?? ''}`;
+    return raw.num !== undefined && raw.nk === key && raw.nl === JSON.stringify(p.numLook ?? null) && this.keptNumIds.has(raw.num) ? raw.num : undefined;
   }
 
   /** Word's counts of the lists made here, by their levels (abstractNum): each level's last number, and a list's own start for a level not yet counted in it. */
@@ -1247,7 +1261,8 @@ class DocxWriter {
       // the file's own list while the item's list is of the kind it was read as (and its number's look),
       // decided along the run of items so Word numbers each as it is numbered here (G2-13)
       const level = Math.max(0, Math.min(8, ps.level ?? 0));
-      kept = raw.num !== undefined && raw.nk === key && raw.nl === JSON.stringify(ps.numLook ?? null) ? this.keptListId(raw.num, level, ps.list === 'number') : undefined;
+      const from = this.keptItem(ps);
+      kept = from !== undefined ? this.keptListId(from, level, ps.list === 'number') : undefined;
       // a numbered list's own Word list (so it counts from 1), else the one its kind shares
       const id = kept ?? String((ps.list === 'number' && listNum > 0 && this.numKeys[listNum - 1] === key ? listNum : this.sharedNum(key)) + this.keptNumCount);
       pPr.push(`<w:numPr><w:ilvl w:val="${Math.max(0, Math.min(8, ps.level ?? 0))}"/><w:numId w:val="${id}"/></w:numPr>`);
@@ -1557,7 +1572,8 @@ class DocxWriter {
   }
 
   /** The page of an index entry or citation: its paragraph's, or that of the endnote, table row or text box it is in. */
-  private markPage = (p: number, end?: number, at?: InnerPlace): string => (end !== undefined ? this.endnotePages?.get(end) : undefined) ?? (this.pages ? pageOfPlace(this.pages, this.innerPages)(p, at) : '');
+  private markPage = Object.assign((p: number, end?: number, at?: InnerPlace): string => (end !== undefined ? this.endnotePages?.get(end) : undefined) ?? (this.pages ? pageOfPlace(this.pages, this.innerPages)(p, at) : ''),
+    { sheet: (p: number, at?: InnerPlace): number | undefined => (this.pages ? pageOfPlace(this.pages, this.innerPages).sheet?.(p, at) : undefined) });
 
   /**
    * An index as Word's INDEX field: its lines as worked out here (Index 1 and Index 2 paragraphs,

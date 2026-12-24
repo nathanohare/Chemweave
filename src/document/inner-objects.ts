@@ -32,15 +32,31 @@ export interface InnerMark { name: string; para: number; text: string; at: Inner
 export interface InnerPlace { id: number; cell?: { r: number; c: number }; para: number; /** For an object inside another, the outermost one and its cell: the one laid out on the pages. */ outer?: InnerPlace }
 
 /** The page a paragraph of the text is on, or (`at`) the place inside an object in it: a table's row or a text box can be on a later page than its paragraph starts on. */
-export type PageOf = (para: number, at?: InnerPlace) => string;
+export interface PageOf {
+  (para: number, at?: InnerPlace): string;
+  /** Which page of the document that is, counted from its first (a page number can start again or be a Roman one); undefined when not known. */
+  sheet?(para: number, at?: InnerPlace): number | undefined;
+}
 /** The page of each row of the tables and of each text box as laid out, by innerPageKey. */
-export type InnerPages = ReadonlyMap<string, string>;
+export interface InnerPages extends ReadonlyMap<string, string> {
+  /** Which page of the document each of them is on, counted from its first, and each paragraph of the text. */
+  sheets?: { inner: ReadonlyMap<string, number>; paras: readonly number[] };
+}
+/** The same pages for a text with other paragraph numbers, `f` giving a list by the old ones as one by the new. */
+export const withParas = (inner: InnerPages, f: (paras: readonly number[]) => number[]): InnerPages =>
+  (inner.sheets ? Object.assign(new Map(inner), { sheets: { inner: inner.sheets.inner, paras: f(inner.sheets.paras) } }) : inner);
 export const innerPageKey = (id: number, row?: number): string => (row === undefined ? String(id) : `${id}:${row}`);
+/** An endnote's own page, at the end of the text: its key among them (one of its own, as a table in the note has its rows' pages). */
+export const endnotePageKey = (id: number): string => `end:${id}`;
 /** PageOf from each paragraph's page and the pages inside objects. */
-export const pageOfPlace = (pages: readonly string[], inner?: InnerPages): PageOf => (p, at) => {
-  const of = (on?: InnerPlace) => on && inner?.get(innerPageKey(on.id, on.cell?.r));
-  // (a note has no page there: a table in one has its own)
-  return of(at?.outer) ?? of(at) ?? pages[p] ?? '';
+export const pageOfPlace = (pages: readonly string[], inner?: InnerPages): PageOf => {
+  // (a footnote has no page there: a table in one has its own; an endnote's is not that of the table its mark is in)
+  const of = <T>(known: ReadonlyMap<string, T> | undefined, at?: InnerPlace): T | undefined => {
+    const on = (x?: InnerPlace) => x && known?.get(innerPageKey(x.id, x.cell?.r));
+    return (at && !at.cell ? known?.get(endnotePageKey(at.id)) : undefined) ?? on(at?.outer) ?? on(at);
+  };
+  const sheets = inner?.sheets;
+  return Object.assign((p: number, at?: InnerPlace) => of(inner, at) ?? pages[p] ?? '', { sheet: (p: number, at?: InnerPlace) => of(sheets?.inner, at) ?? sheets?.paras[p] });
 };
 
 /** The paragraph of a table's cell or a text box that an object is in (the innermost), or null for one in the text itself or a note. */

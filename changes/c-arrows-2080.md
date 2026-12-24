@@ -3,6 +3,5 @@ Fixed: Canvas: A ligand's label with 2−, such as salen, BINOL or ox, is read w
 Fixed: Canvas: N2 between a metal and a double bond to C, N or O gets no hydrogens, whichever way the metal's bond is drawn.
 Fixed: Canvas: A metal label with a chain that ends in SO3, such as Cu(CH2)3SO3, is read as a sulfonic acid again.
 Fixed: Canvas: A formula under a structure, such as CF4 or PF6, is not taken for a compound number.
-Fixed: Canvas: Exporting a repeat group without a hydrogen drawn inside it still writes every unit.
 Fixed: Canvas: Expand Label on Cp and other π ligands selects the middle of the ring with its atoms.
 Fixed: Canvas: An ion typed in square brackets with a bond to it, such as [Fe(CN)6]3- beside K+ or [PF6]-, is read, and is the same ion when a ChemDraw file is opened again.

@@ -8,7 +8,7 @@ import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-mark
 import { guardedAt, notAfter, guarded } from '../regex-behind';
 import { AFTER_NUCLEUS, NUCLEUS } from './nucleus';
 import { formulaUnits } from '../chem/r-numbers';
-import { chargeDigitEdits, chargeNote, dimerUnit, sureCharges } from './charge-digits';
+import { bracketCharge, chargeDigitEdits, chargeNote, dimerUnit, sureCharges } from './charge-digits';
 import { descriptorLetters } from '../chem/stereo-descriptors';
 
 // Element symbols: IUPAC Periodic Table of the Elements (https://iupac.org/what-we-do/periodic-table-of-elements/),
@@ -400,7 +400,8 @@ export const WORD_ENDS = ' ,.;:!?)]}/–-\t\n ';
  * The formatting to give the word that ends at `end` (just before a word-ending key): its
  * formula digits go down, a nucleus before "NMR" goes up, a deuterated solvent's d goes italic
  * and its digits down. A word before it that this word shows to be a gas ("N2 atmosphere") is
- * formatted too, unless it was already a formula before (then the person has seen it).
+ * formatted too, unless it was already a formula before (then the person has seen it). An ion's charge
+ * after its bracket ([SO4]2-) stays as typed when the sign ends the word.
  */
 export function typingFormats(text: string, end: number, look: (i: number) => CharLook, leave: ReadonlySet<string> = new Set(), rules?: Partial<AutoChemRules>): FixEdit[] {
   const upto = text.slice(0, end);
@@ -414,7 +415,9 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
       if (m.start >= wordStart && upto[m.end] === '@' && !/^\S*\.\p{L}/u.test(text.slice(m.end))) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
       if (m.end <= wordStart && !before.has(m.start)) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
     }
-    for (const i of digits) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
+    // (the sign that ends the word says what the number after a bracket is: [SO4]2-)
+    const charge = end - bracketCharge(text, end);
+    for (const i of digits) if (i < charge && look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
   }
   // a nucleus in this word ("13C{1H}"), just before an "NMR" typed now ("1H NMR", "1H–NMR"), or before or in the braces typed now ("13C {1H}", "{1H, 19F}")
   if (rules?.nucleus !== false) {
