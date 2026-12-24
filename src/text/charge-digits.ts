@@ -45,6 +45,13 @@ const MOST_NAMED = 5;
 /** Why the last run left an ion as it was ('' when it left none): for the status bar. */
 export const chargeNote = { text: '' };
 
+/** The note for ions left as typed: each once, and only the first few by name (a paper's formulas can be hundreds). */
+export function leftNote(ions: readonly string[]): string {
+  const kinds = [...new Set(ions)];
+  const named = kinds.length > MOST_NAMED ? `${kinds.slice(0, MOST_NAMED).join(', ')} and ${kinds.length - MOST_NAMED} more` : kinds.join(', ');
+  return kinds.length ? `Left ${named} as typed: the digit could be a count or the charge. Raise it with Superscript if it is the charge.` : '';
+}
+
 /** Atoms of which a formula has many, as an organic one does: the 25 of C12F25- counts them all. */
 const MANY: ReadonlySet<string> = new Set(['H', 'D', 'F', 'Cl', 'Br', 'I']);
 
@@ -111,6 +118,16 @@ function bracketBefore(text: string, end: number): string {
   return text.slice(Math.max(0, i), end);
 }
 
+/** Where the formula that ends at `at` starts: back to a space or the start of the text. A bracket that opens before the ion and closes after it is no part of it: (NO31-), [Fe3+], [Au25-], ((SO4)2-). */
+function formulaStart(text: string, at: number): number {
+  let s = at;
+  for (let depth = 0; s > 0 && /[A-Za-z0-9()[\]]/.test(text[s - 1]); s--) {
+    if (/[)\]]/.test(text[s - 1])) depth++;
+    else if (/[([]/.test(text[s - 1]) && --depth < 0) break;
+  }
+  return s;
+}
+
 /**
  * How many digits before the sign at `sign` (typed just now) are the charge of an ion in square brackets, the 2 of [SO4]2-:
  * all of them, less those of a metal dimer, [Rh(cod)Cl]2-, or of a group that repeats, the 4 of CH3[CH2]4-CH3, whose
@@ -139,26 +156,27 @@ function organicUnit(formula: string): boolean {
  * brackets after a whole ion, (aq.), (0.1 M) or (H2O), is no bond: only a lone metal's count and a hyphen has one there.
  */
 export function sureCharges(text: string): Set<number> {
-  const out = new Set<number>(), said = chargeNote.text;
+  const out = new Set<number>();
   // (a number before an ion counts it, 2Fe3+, and the bracket round one ion is no part of it, (Fe3+))
-  const t = text.replace(/(^|[\s(+,;/])(\d+)(?=[A-Z[(])/g, (_, before: string, n: string) => before + ' '.repeat(n.length)).replace(/\((?=[A-Za-z0-9]{1,40}[+\-−][),;/])/g, ' ');
-  const edits = chargeDigitEdits(t, () => false);
-  chargeNote.text = said;
+  const t = uncounted(text).replace(/\((?=[A-Za-z0-9]{1,40}[+\-−][),;/])/g, ' ');
+  const { edits } = readCharges(t, () => false);
   let run: number[] = [];
   for (const { start: i } of edits) {
     run.push(i);
     if (/\d/.test(t[i])) continue;
     const ion = run;
     run = [];
-    let from = i, word = i;
+    let from = i;
     while (from > 0 && /\d/.test(t[from - 1])) from--;
-    for (word = from; word > 0 && /[A-Za-z0-9()[\]]/.test(t[word - 1]);) word--;
+    const word = formulaStart(t, from);
     const formula = t.slice(word, from), symbols = formulaSymbols(formula) ?? [], last = symbols[symbols.length - 1], count = t.slice(from, i);
     // (TS23- and INT23-: the number of a transition state or an intermediate, not tritium's)
     if (symbols.includes('T')) continue;
     // (a plus is never a bond)
     const next = t.slice(i + 1, i + 3);
     if (t[i] !== '+' && (/^(?:>|\(?[\u0370-\u03ff\u00b5])/.test(next) || (count.length === 1 && !formula.endsWith(']') && /^(?:\[|\([A-Z[])/.test(next)))) continue;
+    // (nor inside a bracket that goes on after it, [Rh2-(cod)2])
+    if (t[i] !== '+' && t[word - 1] === '[' && /^[([]/.test(next)) continue;
     // (nor is the 2 of a metal dimer with a dash after it, [Rh(cod)Cl]2-(BINAP), as in the text over arrows)
     if (t[i] !== '+' && /^[24]$/.test(count) && t[from - 1] === ']' && dimerUnit(bracketBefore(t, from))) continue;
     if (count.length >= 2 && !formula.endsWith(']')) {
@@ -171,15 +189,44 @@ export function sureCharges(text: string): Set<number> {
   return out;
 }
 
+/** `text` with the numbers before formulas, which count them (2Fe3+), blanked. */
+const uncounted = (text: string): string => text.replace(/(^|[\s(+,;/])(\d+)(?=[A-Z[(])/g, (_, before: string, n: string) => before + ' '.repeat(n.length));
+
+/**
+ * The ions in `text` whose digit could be a count or the charge, and where that digit and the sign are, which converted
+ * ink draws as they were written: those Raise Charge Digits leaves, less the ones whose digits are surely the count
+ * (C12H25+, C12H22O11+), and the clusters of one element that sureCharges leaves (Au25-, Ag44-; not a name with a hyphen, "P123- templated").
+ */
+export function ionsAsTyped(text: string): { start: number; end: number; text: string }[] {
+  const t = uncounted(text), sure = sureCharges(text), { edits, unsure } = readCharges(t, () => false);
+  const out = unsure.filter((u) => !u.organic && !/[A-Za-z)]11.$/.test(u.text)).map(({ start, end, text: ion }) => ({ start, end, text: ion }));
+  for (const { start: at } of edits) {
+    if (/\d/.test(t[at]) || sure.has(at) || (t[at] !== '+' && /^(?:[>([]| [a-z])/.test(t.slice(at + 1, at + 3)))) continue;
+    let from = at;
+    while (from > 0 && /\d/.test(t[from - 1])) from--;
+    const element = [2, 1].find((n) => from >= n && elementNumber(t.slice(from - n, from)) !== undefined && !/[A-Za-z0-9)\]]/.test(t[from - n - 1] ?? ''));
+    if (element && at - from > 1) out.push({ start: from, end: at + 1, text: t.slice(from - element, at + 1) });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
 /**
  * The changes Raise Charge Digits makes to `text` between `from` and `to`: each charge's digits and
  * sign raised, where `isUp(i)` says whether character i already sits raised (it is then left as it
  * is), and `isDown(i)` whether someone lowered it by hand (not formula style). Sets chargeNote to the reason when it leaves an ion it can't read.
  */
 export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, from = 0, to = text.length, isDown: (i: number) => boolean = () => false): FixEdit[] {
-  const out: FixEdit[] = [];
-  const unsure: string[] = [];
-  chargeNote.text = '';
+  const { edits, unsure } = readCharges(text, isUp, from, to, isDown);
+  chargeNote.text = leftNote(unsure.map((u) => u.text));
+  return edits;
+}
+
+/** An ion left as typed: its text, where its last digits and sign are, and whether it is of C, H, D and T alone. */
+interface Unsure { start: number; end: number; text: string; organic: boolean }
+
+/** What chargeDigitEdits changes, and the ions it leaves; nothing is said. */
+function readCharges(text: string, isUp: (i: number) => boolean, from = 0, to = text.length, isDown: (i: number) => boolean = () => false): { edits: FixEdit[]; unsure: Unsure[] } {
+  const out: FixEdit[] = [], unsure: Unsure[] = [];
   const raise = (i: number) => { if (!isUp(i)) out.push({ start: i, end: i + 1, pos: 'sup' }); };
   for (const m of text.matchAll(/(\d+)([+\-−–])(?![A-Za-z0-9])/g)) {
     const at = m.index!, digits = m[1];
@@ -190,43 +237,37 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
     let n = 0;
     if (prev === ']') n = digits.length;
     else if (prev === ')' || /[A-Za-z]/.test(prev)) {
-      // the formula before the digits: back to a space or the start of the text
-      let s = at;
-      while (s > 0 && /[A-Za-z0-9()[\]]/.test(text[s - 1])) s--;
-      const formula = text.slice(s, at);
+      const formula = text.slice(formulaStart(text, at), at);
       const symbols = formulaSymbols(formula);
+      const leave = () => unsure.push({ start: at, end: sign + 1, text: formula + digits + m[2], organic: symbols!.length > 1 && symbols!.every((x) => /^[CHDT]$/.test(x)) });
       if (!symbols?.length || symbols.some((x) => elementNumber(x) === undefined && x !== 'Py' && !FORMULA_GROUP_NAMES.includes(x))) continue;
       if (digits.length >= 2) {
         // carbon clusters/fullerenes (C78+, C84+) and C/H/D/T organic ions (C12H25+, C6H13+)
         // commonly have multi-digit counts; only acetylide C22- is raised automatically
         if (symbols.every((x) => x === 'C' || x === 'H' || x === 'D' || x === 'T') && !(formula === 'C' && digits === '22' && m[2] !== '+')) {
-          unsure.push(formula + digits + m[2]);
+          leave();
           continue;
         }
         // (a last digit of 1: by the Red Book part of the count, a charge of 1 not being written, so
         // C12H22O11+ is a count of 11 and a charge of 1; but NO31- may be typed meaning a charge of
         // 1-, so it is left as typed and said, not raised)
-        if (digits.endsWith('1')) { unsure.push(formula + digits + m[2]); continue; }
+        if (digits.endsWith('1')) { leave(); continue; }
         // (12 to 19: the 1 can't be a count on its own, so both digits are the count and the charge is 1)
         n = digits.length === 2 && digits[0] === '1' ? 0 : 1;
       }
       // (a metal and one O with a lone digit and a + sign: an oxo cation, VO²⁺ or VO₂⁺, TiO²⁺ or TiO₂⁺)
-      else if (m[2] === '+' && symbols.length === 2 && formula === symbols.join('') && symbols[1] === 'O' && !NON_METALS.has(symbols[0])) { unsure.push(formula + digits + m[2]); continue; }
+      else if (m[2] === '+' && symbols.length === 2 && formula === symbols.join('') && symbols[1] === 'O' && !NON_METALS.has(symbols[0])) { leave(); continue; }
       // (one group in brackets and nothing else, (SO4)2-: two of it, or its charge)
-      else if (/^\([^()]*\)$/.test(formula) && symbols.length > 1) { unsure.push(formula + digits + m[2]); continue; }
+      else if (/^\([^()]*\)$/.test(formula) && symbols.length > 1) { leave(); continue; }
       else if (prev === ')' || symbols.length > 1 || formula !== symbols[0]) n = 0;
       // (nor a group alone, Boc2+ or Ph2+: no ion of one group has a charge of two, so the digit may count them)
       else if (formula === 'O' && digits === '2' && m[2] !== '+') n = isDown(at) ? 0 : 1;
-      else if (NON_METALS.has(formula) || elementNumber(formula) === undefined) { unsure.push(formula + digits + m[2]); continue; }
+      else if (NON_METALS.has(formula) || elementNumber(formula) === undefined) { leave(); continue; }
       else n = 1;
     } else continue;
     if (n === 0 || /^0+$/.test(digits.slice(digits.length - n)) || digits[digits.length - n] === '0') continue;
     for (let i = sign - n; i < sign; i++) if (i >= from) raise(i);
     raise(sign);
   }
-  // (each ion once, and only the first few by name: a paper's formulas can be hundreds)
-  const kinds = [...new Set(unsure)];
-  const named = kinds.length > MOST_NAMED ? `${kinds.slice(0, MOST_NAMED).join(', ')} and ${kinds.length - MOST_NAMED} more` : kinds.join(', ');
-  if (unsure.length) chargeNote.text = `Left ${named} as typed: the digit could be a count or the charge. Raise it with Superscript if it is the charge.`;
-  return out;
+  return { edits: out, unsure };
 }

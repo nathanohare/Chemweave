@@ -18,7 +18,7 @@ import {
   boundedChartFromRange, INSERT_CHART_CELLS, chartData, labelTexts, readRef, refText, unionParts, isXY, hasLevels, showsLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
   doughnutHole, holeSize, DOUGHNUT_HOLE,
 } from '../sheet/chart';
-import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
+import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, fromAbove, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
 import { chartCanvas, chartItems, chartFits, markupRuns, percentData, percentStacked } from '../render/chart-draw';
 import { itemsToSvg } from '../render/svg';
@@ -677,7 +677,7 @@ export class SheetCharts {
       out.push(fitRow);
       if (f) {
         out.push(row('Show', check(!!f.showEq, (v) => setFit({ showEq: v }), 'Equation'), check(!!f.showR2, (v) => setFit({ showR2: v }), 'R²')));
-        if (f.kind === 'linear' || f.kind.startsWith('poly') || f.kind === 'exp' || f.kind === 'order1' || f.kind === 'hammett') out.push(row(f.kind === 'exp' || f.kind === 'order1' ? 'Value at x = 0' : 'Crosses y at', numberBox(f.intercept, (v) => {
+        if (f.kind === 'linear' || f.kind.startsWith('poly') || fromAbove(f.kind) || f.kind === 'hammett') out.push(row(fromAbove(f.kind) ? 'Value at x = 0' : 'Crosses y at', numberBox(f.intercept, (v) => {
           if (v !== undefined && v <= 0 && fromAbove(f.kind)) { this.host.flash('The value at x = 0 must be more than 0 for this fit, whose curve never reaches 0.', 6000); return false; }
           setFit({ intercept: v });
           return true;
@@ -700,7 +700,9 @@ export class SheetCharts {
           if (fit.kind === 'linear' && f.intercept === undefined && s.x && c.kind === 'scatter' && !this.target) btns.append(button('Insert into Cells…', () => void this.fitToCells(i)));
           box.append(btns);
           out.push(box);
-        } else out.push(note(isChemFit(f.kind)
+        } else out.push(note(fromAbove(f.kind) && f.intercept !== undefined && !(f.intercept > 0)
+          ? 'No line: this fit never reaches 0, so its value at x = 0 must be more than 0.'
+          : isChemFit(f.kind)
           ? 'Not enough valid points to fit (rate fits need y > 0; Arrhenius and Eyring need k > 0 and T above absolute zero).'
           : 'Too few usable points to fit (log and power fits need x > 0; exponential and power fits need y > 0).', 'cp-error'));
       }
@@ -847,8 +849,6 @@ function text(value: string, set: (v: string) => void, placeholder = '', wide = 
   return i;
 }
 
-/** Fits of ln y against x, whose value at x = 0 can only be more than 0. */
-const fromAbove = (k: FitKind): boolean => k === 'exp' || k === 'order1';
 /** A fitted line's settings for another kind: a value at x = 0 that the kind can't have (Through the Origin, on an exponential) is left out. */
 function ofKind<T extends Partial<SeriesFit>>(fit: T, kind: FitKind): T & { kind: FitKind } {
   return { ...fit, kind, ...(fromAbove(kind) && fit.intercept !== undefined && fit.intercept <= 0 ? { intercept: undefined } : {}) };
