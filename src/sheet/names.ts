@@ -5,7 +5,7 @@
 
 import type { Sheet } from './workbook';
 import { formulaRefs, isRelativeRef, tokenize, untokenize } from './formula';
-import { Range, parseRange, quoteSheet, colName } from './refs';
+import { Range, parseRange, typedRange, quoteSheet, colName } from './refs';
 import { boundNameTokens } from './array-formulas';
 
 export interface DefinedName {
@@ -72,6 +72,15 @@ export function nameTarget(formula: string): { sheet: string | null; range: Rang
   if (!m) return null;
   const range = parseRange(m[3].toUpperCase());
   const sheet = m[1] ?? m[2];
+  return range ? { sheet: sheet !== undefined ? sheet.replace(/''/g, "'") : null, range } : null;
+}
+
+/** As nameTarget, for names of whole columns or rows too: =Sheet1!$A:$B, =$3:$5. */
+export function nameBlock(formula: string): ReturnType<typeof nameTarget> {
+  const cells = nameTarget(formula);
+  if (cells) return cells;
+  const m = /^=?(?:(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{M}\p{Nd}_.]*))!)?(\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?\d+:\$?\d+)$/u.exec(formula.trim());
+  const range = m && typedRange(m[3]), sheet = m?.[1] ?? m?.[2];
   return range ? { sheet: sheet !== undefined ? sheet.replace(/''/g, "'") : null, range } : null;
 }
 

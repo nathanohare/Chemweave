@@ -25,7 +25,8 @@ import { fillReagentTable } from '../sheet/reagents';
 import { unitPrefs } from '../sheet/template-units';
 import { smilesCandidate, smilesPrefs, writtenAsSmiles } from '../sheet/smiles-cells';
 import { shiftFormula } from '../sheet/formula';
-import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
+import { calculatedIn, cellHoldsContent, mergedAcross } from '../sheet/cell-holds';
+import { openShownGroups } from '../sheet/outline';
 import { inTheWay } from '../sheet/placement';
 import { MAX_CELLS, cutShort, deleteCount, lastLine, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
@@ -1486,19 +1487,21 @@ export class SheetMode {
     // (as in Excel, where Merge & Center is off in a table: a file with merged cells in one opens there as damaged)
     if (s.tables.some((t) => rangesOverlap(t.range, R))) { this.host.flash('Cells in a table can\'t be merged. Use Table Design ▸ Convert to Range first.'); return; }
     if (R.r2 - R.r1 > 5000 || R.c2 - R.c1 > 500) { this.host.flash('That is too large a block to merge.'); return; }
-    // (a link with no text counts too: it goes unless it is all there is, or in the corner)
-    const filled = s.keysIn(R).filter((k) => { const c = s.cells.get(k); return c?.input || c?.structure || c?.rich || (c?.link && k !== keyOf(R.r1, R.c1)); });
-    // (the corner's link too, where the value or link moved in brings another)
-    const corner = s.cell(R.r1, R.c1);
-    const twoLinks = !!corner?.link && filled.length === 1 && filled[0] !== keyOf(R.r1, R.c1) && !!s.cells.get(filled[0])?.link;
-    const other = twoLinks ? s.cells.get(filled[0]) : undefined, bareLinks = !other?.input && !other?.structure && !other?.rich;
+    // (a lone apostrophe is an empty cell typed as text, as Sheet.merge has it; a link with no text is no value, but only one link stays)
+    const at = s.keysIn(R).sort((a, b) => a - b), corner = keyOf(R.r1, R.c1);
+    const values = at.filter((k) => { const c = s.cells.get(k); return (c?.input && c.input !== "'") || c?.structure || c?.rich; });
+    // (the link that stays: the corner's when the value is there, the value's own, else the corner's, and with no value the first)
+    const linked = at.filter((k) => s.cells.get(k)?.link), has = (k: number) => linked.includes(k);
+    const kept = values.length ? (values[0] !== corner && has(values[0]) ? values[0] : has(corner) ? corner : null) : linked[0] ?? null;
+    const lost = linked.length - (kept === null ? 0 : 1);
     if (!this.edit('Merge and Center', (sh) => {
       // (Sheet.merge keeps the first value when the top-left cell is empty, and clears the rest)
       sh.merge(R);
       sh.patchStyle({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 }, { align: 'center' });
     })) return;
-    if (filled.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
-    else if (twoLinks) this.host.flash(bareLinks ? 'Merging keeps only the upper left link (Undo brings the other back).' : 'Merging keeps only one link, that of the value kept (Undo brings the other back).', 6000);
+    if (values.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
+    else if (lost) this.host.flash(kept === null ? `Merging removes the link${lost > 1 ? 's' : ''} of the other cells (Undo brings ${lost > 1 ? 'them' : 'it'} back).`
+      : kept === values[0] && kept !== corner ? 'Merging keeps only one link, that of the value kept (Undo brings the others back).' : 'Merging keeps only the upper left link (Undo brings the others back).', 6000);
   }
 
   private colourMenu(x: number, y: number, which: 'color' | 'fill'): void {
@@ -1717,6 +1720,7 @@ export class SheetMode {
         if (hide) for (let r = R.r1, end = this.reachOf(R, 'row'); r <= end; r++) sh.setRowHidden(r, true);
         else {
           for (const r of [...sh.hiddenRows.keys()]) if (r >= R.r1 && r <= R.r2) sh.setRowHidden(r, false);
+          openShownGroups(sh, 'row');
           // (a row made 0 pixels high is out of sight too: it has the standard height again)
           for (const [r, px] of [...sh.rowHeights]) if (px === 0 && r >= R.r1 && r <= R.r2) sh.setRowHeight(r, undefined);
         }
@@ -2227,13 +2231,21 @@ export class SheetMode {
     if (!s || !wb || !this.finishTyping()) return;
     const at = this.cellToDrawIn(s, row, col);
     if (!at) return;
-    const { r, c } = at;
-    const cell = s.cell(r, c);
+    let { r, c } = at;
+    const cell = s.cell(r, c), place = s.follow(r, c);
     this.host.editStructure(cell?.structure?.contents ?? null, `Structure in ${cellName(r, c)}${wb.sheets.length > 1 ? ` (${s.name})` : ''}`, (contents) => {
       // (nor on a sheet deleted while the drawing window was open)
+      if (!contents) place.stop();
       if (!contents || this.book !== wb || !wb.sheets.includes(s)) return;
       // (OK with the drawing unchanged changes nothing: a structure read from a file keeps the
       // record it was read from, one that couldn't be drawn included)
+      // (rows or columns put in or taken out while it was open: the drawing goes back to the structure it came from, wherever that is now)
+      // (a copy of it is another cell's, so where its own cell went comes first; an Undo meanwhile puts it back without telling)
+      place.stop();
+      const holds = (k: number) => s.cells.get(k)?.structure === cell?.structure;
+      const now = place.at && (!cell?.structure || holds(keyOf(place.at.row, place.at.col))) ? place.at : null;
+      if (now) { r = now.row; c = now.col; }
+      else if (cell?.structure && !holds(keyOf(r, c))) for (const k of s.cells.keys()) if (holds(k)) { r = rowOf(k); c = colOf(k); break; }
       const was = s.cell(r, c)?.structure;
       // (nor does an empty drawing where there is no structure to take away: what was typed there meanwhile stays)
       if (!was && isBlankDrawing(contents)) { v.selectCell(r, c); v.focus(); return; }
@@ -2265,6 +2277,13 @@ export class SheetMode {
     return false;
   }
 
+  /** Does a merged block over these rows reach over column `col` and the one before? A column put in there would widen it. Says so. */
+  private refusesColumnInMerge(s: Sheet, r1: number, r2: number, col: number): boolean {
+    if (!mergedAcross(s, col, r1, r2)) return false;
+    this.host.flash('A merged cell is in the way of the new column. Unmerge it, then try again.', 8000);
+    return true;
+  }
+
   /** The array that fills both this cell and the one to its left, if one does: a column put in here would cut it. */
   private spillAcross(s: Sheet, r: number, col: number): ReturnType<Sheet['spillAt']> {
     const spill = s.spillAt(r, col);
@@ -2293,7 +2312,7 @@ export class SheetMode {
     if (texts.length) {
       // (the structures go in a column of their own beside the names: not when that pushes cells off the sheet)
       if (R.c1 + 1 >= MAX_COLS || s.insertLosesData('col', R.c1 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-      if (this.refusesColumnInSpill(s, texts, R.c1 + 1)) return;
+      if (this.refusesColumnInSpill(s, texts, R.c1 + 1) || this.refusesColumnInMerge(s, texts[0].r, texts[texts.length - 1].r, R.c1 + 1)) return;
       // a header (a word over names) is left alone when the column has several names
       this.host.flash(`Reading ${texts.length} name${texts.length > 1 ? 's' : ''}…`, 30000);
       const got: { r: number; contents: Contents }[] = [];
@@ -2319,9 +2338,10 @@ export class SheetMode {
       });
       if (moved) { this.host.flash('The names changed while they were being read, so no structures were drawn. Select the names and try again.', 8000); return; }
       // (nor when an array has spilled there meanwhile)
-      if (this.refusesColumnInSpill(s, texts, col)) return;
+      if (this.refusesColumnInSpill(s, texts, col) || this.refusesColumnInMerge(s, texts[0].r, texts[texts.length - 1].r, col)) return;
       // (an array's row over the names is no header, and a word put into it would block the array)
-      const headed = R.r1 > 0 && !this.spillAcross(s, R.r1 - 1, col);
+      // (nor is a title merged over them and the next column)
+      const headed = R.r1 > 0 && !this.spillAcross(s, R.r1 - 1, col) && !mergedAcross(s, col, R.r1 - 1, R.r1 - 1);
       // into the sheet the names were read from, even when another tab or sheet shows by now
       const wrote = this.editSheet(s, 'Structures from Names', (sh) => {
         sh.insertCols(col, 1);
@@ -2686,6 +2706,9 @@ export class SheetMode {
     if (table?.header && first > table.range.r1 + 1) top = table.range.r1 + 1;
     if (top < first && typeof s.values.get(keyOf(top - 1, col)) === 'string') { first = top; header = top - 1; }
     const at = region.c2 + 1;
+    // (a title merged over the block and the next column is no heading of the new one; a table's own must be unmerged first)
+    if (header >= 0 && !table && mergedAcross(s, at, header, header)) header = -1;
+    if (this.refusesColumnInMerge(s, header >= 0 ? header : first, region.r2, at)) return;
     const ref = cellName(first, col);
     const headStyle = header >= 0 ? s.styleAt(header, col) : undefined;
     const hm = hammett?.columns ?? [];
@@ -3505,8 +3528,15 @@ export class SheetMode {
   private async askSize(kind: 'row' | 'col'): Promise<void> {
     const v = this.view;
     const R = v.sel.range, areas = v.areas();
-    const cur = kind === 'row' ? v.rowHeight(R.r1) : v.colWidth(R.c1);
-    const ans = await ask(kind === 'row' ? 'Row Height' : 'Column Width', [{ name: 'px', label: kind === 'row' ? 'Height' : 'Width', value: String(Math.round(cur)), type: 'number', unit: 'pixels' }]);
+    const size = (i: number) => (kind === 'row' ? v.rowHeight(i) : v.colWidth(i));
+    const cur = size(kind === 'row' ? R.r1 : R.c1);
+    // (empty where they differ, as Excel shows it: OK with nothing typed changes none)
+    const differ = areas.some((a) => {
+      const end = lastLine(a, kind, kind === 'row' ? v.sheet!.lastRow : v.sheet!.lastCol);
+      for (let i = kind === 'row' ? a.r1 : a.c1; i <= end; i++) if (Math.round(size(i)) !== Math.round(cur)) return true;
+      return false;
+    });
+    const ans = await ask(kind === 'row' ? 'Row Height' : 'Column Width', [{ name: 'px', label: kind === 'row' ? 'Height' : 'Width', value: differ ? '' : String(Math.round(cur)), type: 'number', unit: 'pixels' }]);
     // (a cleared box is no size, not a size of nothing)
     const n = ans && ans.px.trim() !== '' ? Number(ans.px) : NaN;
     if (!ans || !Number.isFinite(n) || n < 0) return;

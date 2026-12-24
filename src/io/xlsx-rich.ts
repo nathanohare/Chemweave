@@ -63,7 +63,10 @@ export function readRichValues(pkg: PackageReader, wbPath: string, metadataPath:
   const trees: KeptTree[] = [];
   for (const r of pkg.rels(wbPath).values()) {
     if (r.external || !isRichDataRel(r.type, r.target)) continue;
-    const tree = readTree(pkg, r.target);
+    // (they point into each other by number: with a damaged one, none can be kept)
+    let damaged = false, tree: ReturnType<typeof readTree> = null;
+    try { tree = readTree(pkg, r.target, false, () => { damaged = true; }); } catch { damaged = true; }
+    if (damaged) return null;
     if (tree) trees.push({ from: 'main', type: r.type, path: r.target, ...tree });
   }
   const metadata = trees.length ? readRichMetadata(pkg, metadataPath) : null;
