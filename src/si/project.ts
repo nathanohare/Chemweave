@@ -881,6 +881,8 @@ export class SiProject {
   /** What a watched file holds made usable, as when the project is read. */
   private clean(rel: string, data: unknown): void {
     if (!isObj(data)) return;
+    // (a setting the file doesn't have is the default, on both sides)
+    if (rel === PROJECT_FILE) { for (const [k, v] of Object.entries(defaultSettings(nameOf(this.folder.where.replace(/\\/g, '/'))))) if (!Object.hasOwn(data, k)) data[k] = v; return; }
     if (rel.endsWith('/' + COMPOUND_FILE)) cleanCompound(data, rel, []);
     else if (rel.endsWith('/' + SECTION_FILE)) cleanSection(data, rel, []);
   }
@@ -1025,8 +1027,28 @@ export class SiProject {
       replaceContents(this.settings, now);
     });
     this.savedTree = cloneJson(tree);
+    if (this.shownTree) this.arrange(tree);
     this.treeRead = this.treeJson(this.top);
     if (this.shownTree) this.shownTree = this.treeRead;
+  }
+
+  /** Put the sections here where the saved tree has them (another program moved some): the next move starts from there. One that isn't in it stays where it is. */
+  private arrange(tree: readonly Json[]): void {
+    const before = JSON.stringify(this.treeJson(this.top)), all = new Map(this.sections.map((s) => [s.id, s])), placed = new Set<string>();
+    const lists = new Map<SiSection | null, SiSection[]>([[null, this.top], ...[...all.values()].map((s): [SiSection, SiSection[]] => [s, s.children])]);
+    const next = new Map<SiSection | null, SiSection[]>([...lists.keys()].map((k) => [k, []]));
+    const walk = (nodes: unknown, under: SiSection | null): void => {
+      for (const n of Array.isArray(nodes) ? nodes : []) {
+        const s = isObj(n) ? all.get(str(n.id)) : undefined;
+        if (s) { placed.add(s.id); next.get(under)!.push(s); s.parentId = under?.id ?? null; }
+        // (one that isn't shown here: what is in it goes in its place)
+        if (isObj(n)) walk(n.children, s ?? under);
+      }
+    };
+    walk(tree, null);
+    for (const [k, l] of lists) for (const s of l) if (!placed.has(s.id)) next.get(k)!.push(s);
+    for (const [k, l] of lists) { l.length = 0; pushAll(l, next.get(k)!); }
+    if (JSON.stringify(this.treeJson(this.top)) !== before) this.outside = true;
   }
 
   async saveSettings(): Promise<void> {
@@ -1516,19 +1538,23 @@ export class SiProject {
 
   /** A figure's or table's caption changed (the Live Preview's typing) from `was`: one that another program changed since is not replaced. */
   async setObjectCaption(s: SiSection, kind: 'figure' | 'table', id: string, caption: string, was?: string): Promise<void> {
+    const checkCaption = (x: Json): void => {
+      const now = str(x[CAPTION_KEY]);
+      if (was !== undefined && now !== was && now !== caption) throw new SiProjectError('Another program changed this caption meanwhile, so yours was not saved. Make the change again once the new caption is shown.');
+    };
     if (kind === 'table') {
       return this.exclusive(async () => {
         this.checkWritable();
         const t = await this.readTable(s, id);
         if (!t) throw new SiProjectError('This table is no longer in the project.');
-        const now = str(t[CAPTION_KEY]);
-        if (was !== undefined && now !== was && now !== caption) throw new SiProjectError('Another program changed this caption meanwhile, so yours was not saved. The caption is shown as it is now: make the change again.');
+        checkCaption(t);
         t[CAPTION_KEY] = caption;
         await this.writeJson(await tableFile(this.folder, s.folder, id), t);
       });
     }
     await this.setFigureEntry(s, id, (entry) => {
       if (!entry) throw new SiProjectError('This figure is no longer in the project.');
+      checkCaption(entry);
       entry[CAPTION_KEY] = caption;
       return entry;
     });

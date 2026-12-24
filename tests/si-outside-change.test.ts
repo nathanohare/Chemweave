@@ -179,6 +179,26 @@ describe('a save of a file that another program changed meanwhile', () => {
     expect((await read('references.json') as unknown as Json[]).map((r) => r.doi)).toEqual(['10.1000/no-id', '10.1000/c']);
   });
 
+  it('starts the next move of a section from where the other program put them', async () => {
+    const { p, outside, read } = await project(), names = (): string[] => p.top.map((s) => s.name);
+    await p.addSection('text', 'A'); await p.addSection('text', 'B');
+    const id = (n: string): string => p.top.find((s) => s.name === n)!.id, was = names(), other = p.top.map((s) => s.id).reverse();
+    await outside('project.json', (x) => { (x.section_tree as Json[]).reverse(); });
+    p.settings.title = 'Mine'; await p.saveSettings();
+    expect([names(), p.tookOutside()]).toEqual([[...was].reverse(), true]);
+    await p.moveSection(id('A'), 0, null);
+    expect(((await read('project.json')).section_tree as Json[]).map((x) => x.id)).toEqual([id('A'), ...other.filter((x) => x !== id('A'))]);
+  });
+
+  it('takes a setting the file did not have before from the other program', async () => {
+    const { disk, outside, read } = await project();
+    await outside('project.json', (x) => { delete x.title; });
+    const p = await SiProject.open(disk);
+    await outside('project.json', (x) => { x.title = 'Theirs'; });
+    p.settings.authors = [{ name: 'Researcher' }]; await p.saveSettings();
+    expect(await read('project.json')).toMatchObject({ title: 'Theirs', authors: [{ name: 'Researcher' }] });
+  });
+
   it('refuses once to save over a file that can’t be read now', async () => {
     const { p, c, disk } = await project(), file = `${c.folder}/compound.json`, was = await disk.readText(file);
     await disk.writeText(file, was!.slice(0, 20));
@@ -217,6 +237,8 @@ describe('a save of a file that another program changed meanwhile', () => {
     await expect(p.setObjectCaption(text, 'table', 't-1', 'Two', 'Before')).rejects.toThrow('changed this caption');
     await p.setObjectCaption(text, 'table', 't-1', 'Two', 'One');
     expect(await p.objectCaption(text, 'table', 't-1')).toBe('Two');
+    await p.setValue(c, 'mp', { text: 'theirs' });
+    await expect(at(compoundSrc(c.id, 'mp', 'text')).write('mine', 'before')).rejects.toThrow('changed this meanwhile');
   });
 
   it('keeps a page the other program put in the order, and its order', async () => {

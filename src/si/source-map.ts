@@ -19,7 +19,7 @@
 
 import type { Run } from './markup';
 import type { Json, SiCompound, SiProject, SiSection } from './project';
-import { valuesOf } from './project';
+import { SiProjectError, valuesOf } from './project';
 import { partText } from './fields';
 
 /** A stretch of the compiled document (character offsets, end not included) and where it came from. */
@@ -111,6 +111,10 @@ export interface SourceAccess {
   write(text: string, was?: string): Promise<void>;
 }
 
+/** Refuses to write `t`, made from `was`, over a value that is another by now. */
+function checkSame(now: string, t: string, was: string | undefined): void {
+  if (was !== undefined && now !== was && now !== t) throw new SiProjectError('Another program changed this meanwhile, so your change was not saved. Make it again once the new text is shown.');
+}
 const knowing = (was: string | undefined): string[] | undefined => (was === undefined ? undefined : [was]);
 
 /** Reading and writing the stored text a source names (null: it names nothing that can be written, or it is gone). */
@@ -126,7 +130,9 @@ export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
         const v = getAt(valuesOf(c)[s.field], s.path);
         return v === undefined ? null : partText(v as Json[string]);
       },
-      write: async (t) => {
+      write: async (t, was) => {
+        const now = getAt(valuesOf(c)[s.field], s.path);
+        checkSame(now === undefined ? '' : partText(now as Json[string]), t, was);
         const v = setAt(valuesOf(c)[s.field], steps(s.path), t);
         await p.setValue(c, s.field, v);
       },
@@ -149,7 +155,7 @@ export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
       return { read: () => p.readFrontText(which), write: (t, was) => p.writeFrontText(which, t, knowing(was)) };
     }
     if (s.field === 'settings' && s.path === 'title') {
-      return { read: async () => partText(p.settings.title as Json[string]), write: async (t) => { p.settings.title = t; await p.saveSettings(); } };
+      return { read: async () => partText(p.settings.title as Json[string]), write: async (t, was) => { checkSame(partText(p.settings.title as Json[string]), t, was); p.settings.title = t; await p.saveSettings(); } };
     }
     return null;
   }
