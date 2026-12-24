@@ -48,8 +48,8 @@ function says(text: string, what: RegExp, limited = false): boolean {
     return !d || (limited && ONLY_THERE.test(t.slice(m.index, m.index + 100).replace(/^(?:decomp|explodes?)/i, ''))) || (!!d[1] && NOT_WITHOUT.test(before.slice(0, d.index).split(/[;,]|\. /).pop()!));
   });
 }
-/** Does the text say it decomposes or explodes ("does not decompose" does not; "does not decompose at 100 °C" leaves it open, so it counts)? */
-export const saysItBreaksDown = (t: string): boolean => says(t, /decomp|explodes?\b/gi, true);
+/** Does the text say it decomposes or explodes, "dec." too ("does not decompose" does not; "does not decompose at 100 °C" leaves it open, so it counts; "Dec. 1992" and "Dec 5, 1992" are dates)? */
+export const saysItBreaksDown = (t: string): boolean => says(t.replace(/[\u2010\u2011]/g, '-'), /decomp|explodes?\b|\bdec(?![a-z]|\.?,? ?(?:\d{1,2},? ?)?\d{4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b)))/gi, true);
 /** From a denied change to the temperature it is denied at: "decomposition below ", "decompose when heated to about ". */
 const UP_TO = /^[a-z]*\.?(?: [a-z]{1,12}){0,4} (?:at|below|under|up to|to|until|before|above|between)(?: (?:about|approximately|around|ca\.?|temperatures (?:of|below|under|up to)))? ?[<>~≈]? ?-?$/i;
 /**
@@ -58,10 +58,15 @@ const UP_TO = /^[a-z]*\.?(?: [a-z]{1,12}){0,4} (?:at|below|under|up to|to|until|
  * decomposition at 300 °C", nor one of its own after the denial, "does not decompose, 250 °C".
  */
 export function deniedAt(before: string): boolean {
-  const t = before.replace(/\s+/g, ' ').slice(-200), all = [...t.matchAll(/\b(?:dec(?![a-z])|decomp|explo|sublim)/gi)], m = all[all.length - 1];
+  const t = before.replace(/\s+/g, ' ').slice(-200);
+  // ("Stable to 250 °C without decomposition", "thermally stable up to about 200 °C": nothing happens there)
+  if (STABLE_TO.test(t)) return true;
+  const all = [...t.matchAll(/\b(?:dec(?![a-z])|decomp|explo|sublim)/gi)], m = all[all.length - 1];
   const d = m && UP_TO.test(t.slice(m.index)) ? DENIED.exec(t.slice(0, m.index)) : null;
   return !!d && !/melt|boil|distil|sublim|flash|\b[mb]\.? ?p\b/i.test(t.slice(0, d.index).split(/[;,]|\. /).pop()!);
 }
+/** Up to a temperature it is said to be stable to. */
+const STABLE_TO = /\bstable (?:up to|to|until|below|under|at)(?: temperatures)?(?: up to| of| below)?(?: about| approximately| around| ca\.?)? ?[<~≈]? ?$/i;
 /** What stands between a temperature a change is denied at and one that belongs to it: "150 °C (302 °F)", "between 100 °C and 150 °C". */
 export const WITH_DENIED = /^ ?(?:and|or|to|[-–(\[/=]) ?[<>~≈]? ?$/i;
 /** Does the text say it sublimes ("no sublimation" does not)? */
@@ -87,8 +92,8 @@ export function changeAt(before: string, after: string): { how: Change; only: bo
   return a && !ITS_OWN.test(a[2].split('. ')[0]) ? { how: changeOf(a[1]), only: false } : null;
 }
 
-/** What may stand between the start of a clause and its value: "~200 °C", "(> 200 °C)". */
-export const STARTS_VALUE = /^[\s~<>≈≤≥(]*$/;
+/** What may stand between the start of a clause and its value: "~200 °C", "(> 200 °C)", "[200 °C]", "ca. 200 °C". */
+export const STARTS_VALUE = /^[\s~<>≈≤≥([]*(?:(?:about|approximately|approx\.?|around|circa|ca\.?) ?[~<>≈≤≥]? ?)?$/i;
 
 /** A tolerance after a value ("± 2", "+/- 10", "+ or - 4"): part of that value, not a value of its own. */
 // redos-ok: its callers make a run of spaces one space first
@@ -368,6 +373,8 @@ export const hasPowerOfTen = (after: string): boolean => /^\s{0,9}[xX×*·⋅]\s
 
 /** Degrees written in the ways sources have for them ("25 deg. C", "25 degs. C", "25 ºC", "25 ℃", "25 oC", "deg. centigrade") as "deg C" or "°C", so that no point there ends a sentence. */
 export const plainDegrees = (text: string): string => text
+  // (a hyphen of its own kind, as in "1000‑1200", is a hyphen)
+  .replace(/[\u2010\u2011]/g, '-')
   .replace(/º|˚/g, '°').replace(/℃/g, '°C').replace(/℉/g, '°F').replace(/(\d ?)oC(?![\w])/g, '$1°C')
   .replace(/(^|[^a-z])deg(?:rees?|s)?\s?\.\s{0,9}(?=(?:C|F|K|Celsius|centigrade|Fahr(?:enheit)?|Kelvins?)(?![a-z]))/gi, '$1deg ')
   .replace(/((?:°|deg(?:rees?)?)\s?)(?:centigrade|Fahr(?=[^a-z]|$))/gi, (_m, d: string) => (/centigrade$/i.test(_m) ? `${d}C` : `${d}F`));
@@ -380,6 +387,8 @@ export const plainDegrees = (text: string): string => text
  */
 export const densityText = (text: string): string => plainDegrees(text)
   .replace(/[⁄∕]/g, '/')
+  // ("(water (4 °C) = 1)" as "(water, 4 °C = 1)")
+  .replace(/\(([^()]{0,60}?) ?\(([^()]{0,40})\)( ?= ?1(?:\.0{1,3})?)\)/g, '($1, $2$3)')
   .replace(/\([^()]{0,200}\)/g, (m) => m.replaceAll(';', ','))
   .replace(/(\d ?)(k?g)[.·⋅]?(?=(?:L|[cd]?m) ?[-−⁻] ?[13¹³])/gi, '$1$2 ')
   .replace(/\bsat(?:d|urated)?\.\s?(?=vapou?rs?\b|gas\b)/gi, 'saturated ')

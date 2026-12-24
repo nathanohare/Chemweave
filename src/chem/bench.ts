@@ -64,6 +64,8 @@ export function unitAfterNumber(rest: string): 'g/mL' | 'kg/m3' | 'other' | null
 }
 // The name before a relative density.
 const RELATIVE_DENSITY = /relative density|specific gravity/i;
+/** One with no such name, said by what it is compared with: "(H₂O, 4 °C = 1): 1.2", "Density (water = 1): 0.98". */
+const AGAINST_WATER = /^\s*(?:density ?)?(?=\( ?(?:water|h[2₂]o)\b[^()]{0,40}= ?1(?:\.0{1,3})?\))/i;
 // (a decimal comma, "1,25", is not read; a comma after a number with a decimal point is a separator only when a
 // temperature follows it, "1.25,20 °C": "1.5,3.0" and "0.9,5" are no density; outside review of PR #1250)
 const PLAIN_NUMBER = /^(?:\d+\.\d+(?!\d|\.\d)(?:(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))|(?!,\d))|\d+(?!\d|[.,]\d))/;
@@ -177,7 +179,7 @@ function valueAfter(t: string, from: number, first = /^[^:\d([]*:?\s*/): { at: n
  * 15); null where only a temperature follows its name ("3.654 at 21.7 °C, relative density to water at 4 °C").
  */
 function relativeDensity(t: string): { index: number; 0: string; 1: string; 2: string } | null {
-  const name = RELATIVE_DENSITY.exec(t);
+  const name = RELATIVE_DENSITY.exec(t) ?? AGAINST_WATER.exec(t);
   if (!name) return null;
   const from = name.index + name[0].length, m = valueAfter(t, from);
   // (a gas's, "Specific gravity of gas at 20 °C: 1.5")

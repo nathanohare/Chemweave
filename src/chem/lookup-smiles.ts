@@ -10,6 +10,7 @@ import type { FragmentResult } from '../worker/chem-worker';
 import { flagsByAtom } from './chiral-flag';
 import { drawnOutMolfile, type MolfileOptions } from './molfile';
 import { plainMeasure, schemeItems } from './reaction';
+import { cxStereoGroups, stereoAtoms } from './namer';
 import { smilesAtoms } from './reaction-io';
 import { labelsOf } from './scheme-layout';
 
@@ -19,14 +20,23 @@ export type LookedUp = FragmentResult & { lookup?: string };
 /** What a structure is looked up by. */
 export const lookupOf = (r: LookedUp): string => r.lookup ?? r.smiles;
 
-/** A label that starts by saying its structure is racemic, "(±)-3", "rac-BINAP", or has a relative configuration, "rel-4a" (IUPAC Recommendations 2013, P-93). */
-const SAYS_GROUP = /^(?:\(? ?(±|\+ ?\/ ?[-−–]|[-−–] ?\/ ?\+)|\( ?(?:(rac)|rel) ?\)|([Rr]ac[-‐–\s]|[Rr]acemic\b)|rel[-‐–](?!\d{3}))/;
+/** A label that starts by saying its structure is racemic, "(±)-3", "rac-BINAP", "(RS)-3", "DL-3", or has a relative configuration, "rel-4a" (IUPAC Recommendations 2013, P-93). */
+const SAYS_GROUP = /^(?:\(? ?(±|\+ ?\/ ?[-−–]|[-−–] ?\/ ?\+)|\( ?(?:(rac|RS)|rel) ?\)|([Rr]ac[-‐–\s]|[Rr]acemic\b|(?:DL|dl)[-‐–](?!\d{3}))|rel[-‐–](?!\d{3}))/;
+/** A compound number that says so after it: "3-rac", "3a (rac)", "S4-rel". */
+const SAYS_AFTER = /^\(?S?\d{1,3}[a-z]?['′]{0,2}\)?[-‐–\s]?(?:\((?:(rac)|rel)\)|[-‐–\s](?:(rac)|rel))(?![-‐–\w])/;
+/** What a label says of its structure's configuration: racemic (&), relative (o), or nothing of it. */
+function saysOf(label: string): '&' | 'o' | null {
+  const m = SAYS_GROUP.exec(label);
+  if (m) return m[1] || m[2] || m[3] ? '&' : 'o';
+  const after = SAYS_AFTER.exec(label);
+  return after && (after[1] || after[2] ? '&' : 'o');
+}
 
 /** The structures whose own label under them says they are racemic (&) or have a relative configuration (o), by their atoms. */
 function saidByLabel(doc: Doc): Map<number, '&' | 'o'> {
   const out = new Map<number, '&' | 'o'>();
   const says = new Map<number, '&' | 'o'>();
-  for (const c of doc.captions.values()) { const m = isHidden(c) ? null : SAYS_GROUP.exec(plainText(c.runs).trimStart()); if (m) says.set(c.id, m[1] || m[2] || m[3] ? '&' : 'o'); }
+  for (const c of doc.captions.values()) { const g = isHidden(c) ? null : saysOf(plainText(c.runs).trimStart()); if (g) says.set(c.id, g); }
   if (!says.size) return out;
   for (const [item, labels] of labelsOf(schemeItems(doc, plainMeasure(doc)), new Set(), doc, doc.style.bondLength || 14.4, true)) {
     for (const l of labels) { const g = l.caption === undefined ? undefined : says.get(l.caption); if (g) for (const a of item.atoms) out.set(a, g); }
@@ -34,12 +44,28 @@ function saidByLabel(doc: Doc): Map<number, '&' | 'o'> {
   return out;
 }
 
+/** A molfile's structure as its mirror image: every atom across the y axis, the wedges as they are. */
+const mirrored = (molblock: string): string => molblock.split('\n').map((l) => {
+  const v3 = /^(M {2}V30 \d+ [^\s=]+ )(-?[\d.]+)( -?[\d.]+ -?[\d.]+ \d+)/.exec(l);
+  if (v3) return v3[1] + flipped(v3[2]) + l.slice(v3[1].length + v3[2].length);
+  return /^ *-?\d+\.\d{4} *-?\d+\.\d{4} *-?\d+\.\d{4} \S/.test(l) ? flipped(l.slice(0, 10).trim()).padStart(10) + l.slice(10) : l;
+}).join('\n');
+const flipped = (x: string): string => (x.startsWith('-') ? x.slice(1) : `-${x}`);
+
+/** Does the one and/or group of a CXSMILES hold every stereocenter it has? */
+function oneGroupOfAll(lookup: string): boolean {
+  const groups = cxStereoGroups(lookup);
+  return groups.length === 1 && groups[0].kind !== 'a' && stereoAtoms(lookup).every((i) => groups[0].atoms.includes(i));
+}
+
 /** Find what each structure with and/or stereo groups, or a label that says it is racemic, is looked up by; the others keep their SMILES. */
-export async function addLookups(doc: Doc, of: { r: LookedUp; atoms: Iterable<number>; species: MolfileOptions['species'] }[], groups: readonly RepeatGroup[], analyze: (mols: { molblock: string; map: number[] }[]) => Promise<{ results: FragmentResult[] }>): Promise<void> {
+export async function addLookups(doc: Doc, given: { r: LookedUp; atoms: Iterable<number>; species: MolfileOptions['species'] }[], groups: readonly RepeatGroup[], analyze: (mols: { molblock: string; map: number[] }[]) => Promise<{ results: FragmentResult[] }>): Promise<void> {
+  // (read twice, so not an iterator used up by the first)
+  const of = given.map((x) => ({ ...x, atoms: [...x.atoms] }));
   const said = of.some(({ r }) => !!r.smiles?.includes('@')) ? saidByLabel(doc) : new Map<number, '&' | 'o'>();
   const ask = of.flatMap(({ r, atoms, species }) => {
     if (r.error || r.tooDeep || !r.smiles || r.partial || !r.smiles.includes('@')) return [];
-    const ids = [...atoms];
+    const ids = atoms;
     if (!ids.length) return [];
     const m = drawnOutMolfile(doc, ids, { species, enhanced: true }, groups);
     if (/MDLV30\/STE(?:RAC|REL)\d/.test(m.molblock)) return [{ r, mol: { molblock: m.molblock, map: m.map } }];
@@ -51,7 +77,17 @@ export async function addLookups(doc: Doc, of: { r: LookedUp; atoms: Iterable<nu
     }
     return [];
   });
-  if (!ask.length) return;
-  const got = await analyze(ask.map((a) => a.mol)).catch(() => null);
-  ask.forEach(({ r }, i) => { const g = got?.results[i]; r.lookup = g && !g.error ? g.smiles : ''; });
+  if (ask.length) {
+    const got = await analyze(ask.map((a) => a.mol)).catch(() => null);
+    ask.forEach(({ r }, i) => { const g = got?.results[i]; r.lookup = g && !g.error ? g.smiles : ''; });
+  }
+  // (a meso compound is its own mirror image, so a group of all its centers says nothing, and its record is its own)
+  const whole = of.flatMap(({ r, atoms, species }) => {
+    if (!r.lookup || !r.smiles || !oneGroupOfAll(r.lookup)) return [];
+    const m = drawnOutMolfile(doc, atoms, { species }, groups);
+    return [{ r, mol: { molblock: mirrored(m.molblock), map: m.map } }];
+  });
+  if (!whole.length) return;
+  const other = await analyze(whole.map((w) => w.mol)).catch(() => null);
+  whole.forEach(({ r }, i) => { const g = other?.results[i]; if (g && !g.error && g.smiles === r.smiles) r.lookup = r.smiles; });
 }
