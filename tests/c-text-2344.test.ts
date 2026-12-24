@@ -116,6 +116,7 @@ describe('PubChem lookups', () => {
 describe('HRMS tables', () => {
   it('"m/z found Calc. m/z" with single spaces has two columns', () => {
     const masses = (text: string): unknown => { const r = readTableText(text); return [[...r.measured], r.calculated]; };
+    // (no source needed: the masses are made up, and only read out of the table as written)
     for (const t of ['m/z found Calc. m/z\n285.0760 285.0757', 'Calc. m/z m/z found\n285.0757 285.0760', 'm/z found Calc. m/z ppm\n285.0760 285.0757 1.0']) expect(masses(t), t).toEqual([[285.076], [285.0757]]);
   });
 });
