@@ -125,7 +125,7 @@ const badNumber = (a: Attr): boolean => {
   // (a stop's place in a gradient is a share of it, 20.1.8.36 gs; a tab's is a length, 21.1.2.1.13 tab; how far a see-through edge grows may be less than none, 20.1.8.1 alphaOutset)
   if (!a.prefix && a.name === 'pos' && at === 'gs') return !share(a.value);
   if (!a.prefix && a.name === 'pos' && at === 'tab' && a.value.trim().endsWith('%')) return true;
-  if (!a.prefix && a.name === 'rad' && at === 'alphaOutset') return !Number.isFinite(emuOf(a.value || 'none'));
+  if (!a.prefix && a.name === 'rad' && at === 'alphaOutset') return !Number.isFinite(emuOf(a.value.trim() || 'none'));
   return !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && !(a.name === 'w' && /^(head|tail)End$/.test(a.ownerElement?.localName ?? '')) && !(Object.hasOwn(LIMITS, a.name) ? inLimits(a.name, a.value) : LONG.has(a.name) ? positiveLength(a.value) : inRange(a.name, a.value));
 };
 /** Whether a value is a share from none to all, in thousandths of a percent or with its sign (20.1.10.49 ST_PositiveFixedPercentage). */

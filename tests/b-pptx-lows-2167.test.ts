@@ -15,6 +15,8 @@ import { contentsAlt } from '../src/accessibility';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
 import { Deck } from '../src/deck/deck';
+import { newDiagram, putDiagram } from '../src/design/diagrams';
+import { POINTS } from '../src/editor/arrange';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 const opts: PptxOptions = {
@@ -67,7 +69,7 @@ describe('text settings kept from PowerPoint with values they can\'t have', () =
   it('a see-through edge may grow by less than nothing, or by a length with a unit', () => {
     const fx = (rad: string) => `<a:effectDag><a:alphaOutset rad="${rad}"/></a:effectDag>`;
     for (const rad of ['-12700', '3pt', '-0.5in', '12700']) expect(kept({ fx: fx(rad) })?.fx, rad).toBe(fx(rad));
-    expect(kept({ fx: fx('wide') })?.fx).toBeUndefined();
+    for (const rad of ['wide', ' ']) expect(kept({ fx: fx(rad) })?.fx, rad).toBeUndefined();
   });
 });
 
@@ -78,7 +80,7 @@ describe('Word 2010\'s text effects with values they can\'t have', () => {
     for (const a of ['w14:blurRad="50800" w14:dist="38100" w14:dir="2700000" w14:sx="100000" w14:sy="-100000" w14:kx="0" w14:ky="-1200000" w14:algn="tl"', '']) expect(bad(shadow(a)), a).toBe(false);
     for (const a of ['w14:blurRad="-5"', 'w14:blurRad="5pt"', 'w14:dist="99999999999999"', 'w14:dir="21600000"', 'w14:kx="5400000"', 'w14:sx="big"']) expect(bad(shadow(a)), a).toBe(true);
     expect(bad('<w14:scene3d><w14:camera w14:prst="orthographicFront"/><w14:lightRig w14:rig="threePt" w14:dir="t"/></w14:scene3d>')).toBe(false);
-    for (const x of ['<w14:alpha w14:val="500000"/>', '<w14:alpha w14:val="wide"/>', '<w14:lumMod w14:val="x"/>']) expect(bad(`<w14:textFill><w14:solidFill><w14:srgbClr w14:val="000000">${x}</w14:srgbClr></w14:solidFill></w14:textFill>`), x).toBe(true);
+    for (const x of ['<w14:alpha w14:val="500000"/>', '<w14:alpha w14:val="wide"/>', '<w14:lumMod w14:val="x"/>', '<w14:hueMod w14:val="2147483648"/>', '<w14:hueMod w14:val="-1"/>']) expect(bad(`<w14:textFill><w14:solidFill><w14:srgbClr w14:val="000000">${x}</w14:srgbClr></w14:solidFill></w14:textFill>`), x).toBe(true);
     expect(bad('<w14:glow w14:rad="100"><w14:srgbClr w14:val="red"/></w14:glow>')).toBe(true);
     expect(bad('<w14:textOutline w14:w="9525"/>')).toBe(false);
     expect(bad('<w14:textOutline w14:w="20116801"/>')).toBe(true);
@@ -169,6 +171,50 @@ describe('a group with something else stacked among its things', () => {
   });
 });
 
+describe('a structure, ChemDraw object or diagram in a group with something else stacked among its things', () => {
+  // (each beside the shapes A and B, with a box between A and the two others: B and it are the group in PowerPoint)
+  const ethane = (d: Doc) => { const a = d.addAtom(300, 130), b = d.addAtom(330, 130); d.addBond(a.id, b.id); return [a, b]; };
+  const rest = (d: Doc) => {
+    d.addShape(box(100, { ...g, name: 'A', stack: 1 }));
+    d.addShape(box(90, { x2: 700, name: 'Between', stack: 2 }));
+    d.addShape(box(600, { ...g, name: 'B', stack: 3 }));
+  };
+  const structure = (d: Doc) => { rest(d); for (const a of ethane(d)) d.updateAtom(a.id, { ...g, stack: 4 } as never); };
+  const diagram = (d: Doc) => {
+    rest(d);
+    const had = new Set(d.shapes.keys());
+    putDiagram(d, POINTS, newDiagram('cycle', 'X\nY\nZ'), { x: 200, y: 200 });
+    for (const s of [...d.shapes.values()]) if (!had.has(s.id)) d.updateShape(s.id, { ...g, stack: 4 });
+    for (const r of [...d.arrows.values()]) d.updateArrow(r.id, { ...g, stack: 4 } as never);
+  };
+  const cases: [string, (d: Doc) => void, Partial<PptxOptions>, RegExp][] = [
+    ['structure', structure, {}, /<p:pic>.*?<\/p:pic>/s],
+    ['ChemDraw object', structure, { chemdrawObjects: true }, /<p:graphicFrame>.*?<\/p:graphicFrame>/s],
+    ['diagram', diagram, {}, /<p:grpSp><p:nvGrpSpPr><p:cNvPr id="\d+" name="Diagram \d+".*?<\/p:grpSp>/s],
+  ];
+  const all = (d: Doc) => [...d.atoms.values(), ...d.shapes.values(), ...d.arrows.values()].filter((x) => (x as Shape).name !== 'Between');
+  const groups = (d: Doc) => new Set(all(d).map((x) => x.grp));
+  for (const [what, make, o, el] of cases) {
+    it(`${what}: is in none once ungrouped in PowerPoint`, async () => {
+      const b = await saved(make, undefined, 'blank', o), whole = docOf(readPptx(b));
+      expect([...groups(whole)]).toEqual([1]);
+      const got = docOf(readPptx(edited(b, (x) => { const at = x.indexOf('<p:grpSp>'), end = x.lastIndexOf('</p:grpSp>'); return x.slice(0, at) + x.slice(at, end).replace(/<p:grpSp>.*?<\/p:grpSpPr>/s, '') + x.slice(end + 10); })));
+      expect(all(got)).toHaveLength(all(whole).length);
+      expect([...groups(got)]).toEqual([undefined]);
+    });
+    it(`${what}: a copy made inside the group joins it`, async () => {
+      const b = await saved(make, undefined, 'blank', o), whole = docOf(readPptx(b));
+      const first = el.exec(slideOf(b))![0];
+      for (const after of [true, false]) {
+        const got = docOf(readPptx(edited(b, (x) => x.replace(first, () => (after ? first + copyOf(first, 90, 20) : copyOf(first, 90, 20) + first)))));
+        expect(all(got).length, String(after)).toBeGreaterThan(all(whole).length);
+        expect(groups(got).size, String(after)).toBe(1);
+        expect([...groups(got)][0]).toBeDefined();
+      }
+    });
+  }
+});
+
 describe('a curved arrow on a shape', () => {
   const file = () => saved((d) => {
     const a = d.addShape(box(100, { name: 'From' })), b = d.addShape(box(400, { name: 'To' }));
@@ -191,6 +237,15 @@ describe('a curved arrow on a shape', () => {
     expect(arrow(b).r.to).toBeDefined();
     const { r } = arrow(edited(b, (x) => { const pic = /<p:pic>.*?<\/p:pic>/s.exec(x)![0]; return x.replace(pic, copyOf(pic, 90, 200)); }));
     expect([r.to, Math.round(r.head.y)]).toEqual([undefined, 115]);
+  });
+  it('stays where it is when a table is deleted and only a copy of it is left', async () => {
+    const b = await saved((d) => {
+      const a = d.addShape(box(100, { name: 'From' })), t = d.addShape({ kind: 'table', x1: 400, y1: 100, x2: 500, y2: 140, name: 'Tab', table: { rows: [[{ runs: [{ text: 'a' }] }, { runs: [{ text: 'b' }] }]], cols: [50, 50], lines: 'grid' } } as unknown as Omit<Shape, 'id'>);
+      d.addArrow({ tail: { x: 180, y: 130 }, head: { x: 400, y: 120 }, sweep: 60, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', from: { shape: a.id, port: 1 }, to: { shape: t.id, port: 3 }, name: 'Curve' } as unknown as Omit<Arrow, 'id'>);
+    });
+    expect(arrow(b).r.to).toBeDefined();
+    const { r } = arrow(edited(b, (x) => { const t = /<p:graphicFrame>.*?<\/p:graphicFrame>/s.exec(x)![0]; return x.replace(t, () => copyOf(t, 90, 200)); }));
+    expect([r.to, Math.round(r.head.y)]).toEqual([undefined, 120]);
   });
   it('goes with the shape itself, moved, not with a copy behind it', async () => {
     const { r, d } = arrow(edited(await file(), (x) => { const to = spOf(x, 'To'); return x.replace(to, copyOf(to, 90, 200) + copyOf(to, Number(/id="(\d+)"/.exec(to)![1]), 50)); }));

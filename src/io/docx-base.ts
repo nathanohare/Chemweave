@@ -90,7 +90,7 @@ const W14_NUMBERS = new Map<string, [number, number]>([
 ].map(([k, v]) => [k, v] as [string, [number, number]]));
 
 /** The same for the `val` of a change to a color (20.1.2.3): a share of it. */
-const W14_VALUES = new Map<string, [number, number]>([['alpha', SHARE], ['tint', SHARE], ['shade', SHARE], ['lum', PERCENT], ['lumMod', PERCENT], ['lumOff', PERCENT], ['sat', PERCENT], ['satMod', PERCENT], ['satOff', PERCENT], ['hueMod', COORD]]);
+const W14_VALUES = new Map<string, [number, number]>([['alpha', SHARE], ['tint', SHARE], ['shade', SHARE], ['lum', PERCENT], ['lumMod', PERCENT], ['lumOff', PERCENT], ['sat', PERCENT], ['satMod', PERCENT], ['satOff', PERCENT], ['hueMod', [0, PERCENT[1]]]]);
 
 /** Whether a text effect of Word 2010's (a w14 element) holds a number or color it can't have (a length below none, one with a unit), which Word calls damaged. */
 export function badW14(el: Element): boolean {

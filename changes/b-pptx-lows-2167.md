@@ -11,4 +11,4 @@ Fixed: Slides: a curved arrow no longer jumps to a copy of its shape when the sh
 Fixed: Slides: a PowerPoint title or content box that grows with its text still does after it is made narrower or wider here.
 Fixed: Slides: alt text deleted in PowerPoint from a ChemDraw object of one shape stays deleted.
 Fixed: Document: the alt text of a drawing that is a single shape is saved in the Word file.
-Fixed: Slides: something copied in PowerPoint inside such a group joins the group, and the group is no longer split.
+Fixed: Slides: something copied in PowerPoint inside a group that has other things stacked among its own joins the group, and the group is no longer split.
