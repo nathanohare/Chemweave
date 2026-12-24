@@ -2128,7 +2128,9 @@ function compareNicknameSmiles(a: string, b: string): boolean {
 }
 
 /** The groups formulaGroups reads in a label that are no abbreviation of their own: a phenylene and a diazonium's N≡N⁺. */
-const FORMULA_ONLY: Record<string, string> = { C6H4: 'c1ccccc1', 'N2+': '[N+]#N' };
+/** The diazo group's own name (diazoItems): one no label can write. */
+const DIAZO_GROUP = '=N2=';
+const FORMULA_ONLY: Record<string, string> = { C6H4: 'c1ccccc1', 'N2+': '[N+]#N', [DIAZO_GROUP]: '[N+]=[N-]' };
 /** The phenylene's far atom, opposite the one that joins it to what is before it: its other bond, where the label gives no position. */
 const PHENYLENE_FAR = 3;
 const isPhenylene = (it: Item): boolean => 'tok' in it && it.tok.kind === 'nick' && it.tok.text === 'C6H4';
@@ -3596,6 +3598,32 @@ function multipleBondFirst(items: Item[], ext: number): { items: Item[]; full: b
   return null;
 }
 
+/**
+ * A formula with an N2 written on a carbon, as the diazo compound it stands for: CH2N2, EtO2CCHN2, N2CHCO2Et, COCHN2, C(N2)CO2Et.
+ * Read as a chain it would be a hydrazine, with hydrogens the text doesn't write. Its carbon has two hydrogens at most; an N2 with
+ * its own hydrogens, CH2N2H3, is left, and so is one before an oxygen or another element, a molecular formula such as CH2N2O.
+ */
+function diazoItems(items: Item[]): Item[] {
+  const el = (it: Item | undefined, sym: string, count = 1) => !!it && 'tok' in it && it.tok.kind === 'el' && it.tok.text === sym && Math.max(1, it.tok.count) === count && !it.tok.charge && !it.tok.mass;
+  const n2 = (it: Item | undefined) => el(it, 'N', 2) || (!!it && 'group' in it && it.count === 1 && !it.charge && it.group.length === 1 && el(it.group[0], 'N', 2));
+  const double = (it: Item | undefined) => !!it && isBond(it) && it.bond === 2;
+  const hydrogens = (it: Item | undefined) => (it && isH(it) && 'tok' in it ? Math.max(1, it.tok.count) : 0);
+  const group: Item = { group: [{ tok: { kind: 'nick', text: DIAZO_GROUP, count: 1, charge: '' } }], count: 1, charge: '', hang: true, order: 2 };
+  const k = items.findIndex(n2);
+  if (k < 0) return items;
+  const goesOn = (it: Item | undefined) => !it || el(it, 'C') || (!isBond(it) && ('group' in it || it.tok.kind !== 'el'));
+  // (written first: N2CHCO2Et, N2=CHCO2Et, N2C(CO2Me)2)
+  if (k === 0) {
+    // (and from the other end, N2HC)
+    if (hydrogens(items[1]) && hydrogens(items[1]) < 3 && el(items[2], 'C') && !hydrogens(items[3])) return [items[2], items[1], group, ...items.slice(3)];
+    const c = double(items[1]) ? 2 : 1, h = hydrogens(items[c + 1]);
+    return el(items[c], 'C') && h < 3 ? [...items.slice(c, h ? c + 2 : c + 1), group, ...items.slice(h ? c + 2 : c + 1)] : items;
+  }
+  const end = double(items[k - 1]) ? k - 1 : k, c = hydrogens(items[end - 1]) ? end - 2 : end - 1;
+  if (!el(items[c], 'C') || hydrogens(items[end - 1]) > 2 || !goesOn(items[k + 1])) return items;
+  return [...items.slice(0, end), group, ...items.slice(k + 1)];
+}
+
 /** Atoms an oxo or thioxo is written after, C(O), P(S), SO2: the atom such a label joins by. */
 const OXO_CENTRES = ['C', 'P', 'S', 'Se', 'As'];
 
@@ -4306,6 +4334,8 @@ export function elementListOf(label: string): string[] | null {
  */
 const WHOLE_FORMULAS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   'I3-': '[I-](I)I', 'Br3-': '[Br-].BrBr', 'O2+': '[O+]=[O]',
+  // (the 1,4-dioxane complex of germanium dichloride, as its two parts: the Ge(II) has no hydrogen)
+  'GeCl2(dioxane)': '[Ge](Cl)Cl.C1COCCO1', 'GeCl2·dioxane': '[Ge](Cl)Cl.C1COCCO1', 'GeCl2•dioxane': '[Ge](Cl)Cl.C1COCCO1',
   B2pin2: 'B1(OC(C)(C)C(C)(C)O1)B1OC(C)(C)C(C)(C)O1', 'B2(pin)2': 'B1(OC(C)(C)C(C)(C)O1)B1OC(C)(C)C(C)(C)O1',
   B2cat2: 'B1(Oc2ccccc2O1)B1Oc2ccccc2O1', 'B2(cat)2': 'B1(Oc2ccccc2O1)B1Oc2ccccc2O1',
 });
@@ -4534,6 +4564,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     items = null;
   } else if (!nick) {
     items = groupItems(formulaGroups(tokenize(label)));
+    if (items && !mass && !charge) items = diazoItems(items);
     // (a hydrogen phosphate's 2− on its own, written from its oxygens, as OPO3 is read)
     if (items && ext === 0 && charge === -2 && !mass && label === 'O3PO') items = [...items.slice(1).reverse(), items[0]];
     // (a mass number written before it goes with the first element's atoms, wherever they end up)
