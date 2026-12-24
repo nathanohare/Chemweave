@@ -212,12 +212,12 @@ export function withRuleNumbers(cf: CondFormat, fn: (v: number) => number): Cond
 }
 
 /** An element of a font that shows nothing in Excel: an old setting for wide text, or a look said to be off. */
-const SHOWS_NOTHING = /^<(?:(?:condense|extend)\b[^>]*|\w+ val="(?:0|false|none)"\/)>$/;
+const SHOWS_NOTHING = /^<(?:(?:condense|extend)\b[^<>]*|\w+ val="(?:0|false|none)"\/)>$/;
 
 /** Whether a look has something shown in Excel and not here (what it only turns off, or old settings for wide text, doesn't count). */
 export function hidesLook(look: CfLook | undefined): boolean {
   const { font, ...more } = look?.fileLook ?? {};
-  return Object.keys(more).length > 0 || (!!look?.fileFill && look.fileFill.fill === look.fill) || (font?.match(/<[^>]*>/g) ?? []).some((tag) => !SHOWS_NOTHING.test(tag));
+  return Object.keys(more).length > 0 || (!!look?.fileFill && look.fileFill.fill === look.fill) || (font?.match(/<[^<>]*>/g) ?? []).some((tag) => !SHOWS_NOTHING.test(tag));
 }
 
 /** The highlight looks (dxfs) of a styles part. `colour` reads a colour element. */

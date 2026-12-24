@@ -14,6 +14,7 @@
 //   PRIVATE_REPO  e.g. nathanohare/Chemweave-feedback
 //   PAUSED        "1" turns sending off (the app then offers Copy Text and GitHub instead)
 //   PER_HOUR      most reports one computer may send in an hour (default 5)
+//   APP_ORIGINS   other web addresses Chemweave is served from, with commas (default none)
 //   FEEDBACK_KV   KV namespace binding: rate counts and public pictures
 
 const LIMITS = { title: 200, body: 30000, email: 200, picture: 3_000_000 /* bytes after decoding */ };
@@ -40,12 +41,13 @@ const APP_ORIGINS = new Set([
 function cors(request, env) {
   const origin = request.headers.get('Origin');
   const allowed = allowedOrigin(origin, env);
-  return allowed && origin ? { ...CORS_HEADERS, 'Access-Control-Allow-Origin': origin, 'Vary': 'Origin' } : CORS_HEADERS;
+  return { ...CORS_HEADERS, 'Vary': 'Origin', ...(allowed && origin ? { 'Access-Control-Allow-Origin': origin } : {}) };
 }
 
 function allowedOrigin(origin, env) {
   if (!origin) return true;
-  const extra = (env.APP_ORIGINS ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  // (typed by hand: a browser's Origin is in lower case and has no slash at the end)
+  const extra = String(env.APP_ORIGINS ?? '').split(',').map((x) => x.trim().toLowerCase().replace(/\/$/, '')).filter(Boolean);
   return APP_ORIGINS.has(origin) || extra.includes(origin);
 }
 

@@ -1,1 +1,1 @@
-Under the hood: The feedback service takes reports only from Chemweave itself, and four places found by code scanning read text more strictly.
+Under the hood: The feedback service takes reports from web pages only when the page is Chemweave, and three places found by code scanning are clearer or stricter.
