@@ -1021,7 +1021,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
         // (with a kind chosen by hand, as a double shaft set to Reaction, so it stays a reaction step)
         ...(first.kind && !first.sweep && !first.bez?.length ? { kind: first.kind } : {}),
       }
-      : { headLength: lw * 10, headWidth: lw * 2.5 };
+      : { headLength: doc.style.arrowHeadLength ?? lw * 10, headWidth: doc.style.arrowHeadWidth ?? lw * 2.5 };
     for (const [id, a] of plan.arrows) {
       const r = doc.arrows.get(id)!;
       // (a line or an arc as laid out: a Bézier curve the arrow had is left behind, or it would stay curved)

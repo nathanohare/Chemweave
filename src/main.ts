@@ -128,7 +128,7 @@ import { moveStructure } from './chem/move-structure';
 import { BRACKETS_UNSETTLED, relaidWithBrackets, timesUnsettled, type Relaid } from './chem/bracket-refit';
 import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
-import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, copiedDrawing, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, copiedDrawing, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readMenuClipboard, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, nativeText, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused, NO_TEXT_IN_DRAWING } from './io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxmlToCdx } from './io/cdx';
@@ -12367,11 +12367,6 @@ function cdxmlOnClipboard(text: string): Doc | null {
   try { return markIfLastCopy(text, cdxmlDrawing(text)); } catch { return null; }
 }
 
-/** Has the person already let this page read the clipboard? (Firefox and Safari ask each time, and know no such permission.) */
-async function clipboardAllowed(): Promise<boolean> {
-  try { return (await navigator.permissions.query({ name: 'clipboard-read' as PermissionName })).state === 'granted'; } catch { return false; }
-}
-
 /** What's on the clipboard for a paste into a sheet. Drawings (from here or ChemDraw) stay structures. */
 async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<ClipboardCells> {
   const dec = (b: Uint8Array) => trimEndChars(new TextDecoder().decode(b), '\0');
@@ -12399,19 +12394,13 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
     }
     return { picture: !!(await nativeFirst(['PNG', 'CF_ENHMETAFILE', 'CF_DIB'])), foreign: true };
   }
-  const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
+  const menu = e ? null : await readMenuClipboard();
+  const text = menu ? menu.text : e?.clipboardData?.getData('text/plain') ?? '';
   // the mark a copy made here puts in its HTML table (a cut pending asks: the text alone can't tell it from the same text copied elsewhere)
   let mark: Pick<ClipboardCells, 'copyId' | 'foreign'> = {};
   let html: string | null = null;
-  // (the Paste menu asks for the HTML only where the browser gives it without a question of its own, or a cut is pending)
-  if (text && (markNeeded || (mayBeRaised(text) && (e || await clipboardAllowed())))) {
-    try {
-      if (e) html = e.clipboardData?.getData('text/html') ?? '';
-      else {
-        const item = (await navigator.clipboard.read?.())?.find((it) => it.types.includes('text/html'));
-        html = item ? await (await item.getType('text/html')).text() : '';
-      }
-    } catch { html = null; }
+  if (text && (markNeeded || mayBeRaised(text))) {
+    html = menu ? await menu.html() : e?.clipboardData?.getData('text/html') ?? '';
     // (HTML the browser would not show can't vouch for the copy: the cut is not taken back)
     if (markNeeded) mark = copyMarkIn(html);
   }

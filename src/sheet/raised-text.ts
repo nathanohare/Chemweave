@@ -5,7 +5,8 @@ import type { TextRun } from '../model';
 import { htmlToRich } from '../text/html';
 import { lineCell, splitsNumber } from './drawing-text';
 import { raisedOnly } from './rich-text';
-import type { Cell } from './workbook';
+import { parsePasted } from './csv';
+import type { Cell, CellBlock } from './workbook';
 
 /** Could this text be a number with a raised or lowered part, as far as it goes without the HTML (which is only then asked for)? */
 export const mayBeRaised = (text: string): boolean => /\d[eE]?[\d+\-−–]|\d[.,]\d/.test(text);
@@ -60,6 +61,30 @@ export function raisedCells(html: string, rows: readonly (readonly string[])[]):
   }
   // (words left over: the text is not all of what the HTML holds, and what was matched may be other cells')
   return at === words.length ? out : none;
+}
+
+/** The cells of pasted text, split at tabs as Excel's Paste does, with the raised and lowered parts of its numbers from the HTML beside it. */
+export function pastedBlock(text: string, html?: string | null): CellBlock {
+  const rows = parsePasted(text);
+  let cols = 0;
+  for (const x of rows) cols = Math.max(cols, x.length);
+  const raised = html ? raisedCells(html, rows) : null;
+  return { rows: rows.length, cols, cells: rows.map((x, i) => x.map((t, j) => (t === '' ? undefined : raised?.get(`${i},${j}`) ?? { input: t } as Cell))), origin: null };
+}
+
+/** A cell's text with its raised and lowered parts as letters of their own, 10⁵; undefined where a part has no such letters. */
+export function inRaisedLetters(runs: NonNullable<Cell['runs']>): string | undefined {
+  let out = '';
+  for (const r of runs) {
+    if (!r.pos) { out += r.text; continue; }
+    const letters = r.pos === 'sub' ? '₀₁₂₃₄₅₆₇₈₉₊₋₋₋' : '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁻';
+    for (const ch of r.text) {
+      const at = '0123456789+-−–'.indexOf(ch);
+      if (at < 0) return undefined;
+      out += letters[at];
+    }
+  }
+  return out;
 }
 
 /** A cell's text in runs, raised and lowered as `moved` says from its `next` on; `at` is where the text starts among the letters without spaces. */
