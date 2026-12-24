@@ -241,7 +241,7 @@ export function commonStyle(runs: TextRun[], start: number, end: number): RunSty
  * A stretch widened to hold whole any slide citation or field it is partly on: each piece of one
  * would be filled in again as all of it, so its number would show twice.
  */
-function wholeFields(runs: readonly TextRun[], start: number, end: number): [number, number] {
+export function wholeFields(runs: readonly TextRun[], start: number, end: number): [number, number] {
   let at = 0, [a, b] = [start, end];
   for (const r of runs) {
     const to = at + r.text.length;
@@ -323,6 +323,7 @@ export const CLEARED: (keyof RunStyle)[] = [...RUN_LOOK_KEYS, 'wfx', 'wrx', 'pfx
 /** Clear Formatting: the text between two offsets back to plain text in the text's own font and size. */
 export function clearFormatting(runs: TextRun[], start: number, end: number): TextRun[] {
   if (end <= start) return normalizeRuns(runs.map((r) => ({ ...r })));
+  [start, end] = wholeFields(runs, start, end);
   const mid = sliceRuns(runs, start, end).map((r) => ({ ...r, ...clearPatch(r) }));
   return normalizeRuns([...sliceRuns(runs, 0, start), ...mid, ...sliceRuns(runs, end, plainText(runs).length)]);
 }

@@ -872,11 +872,15 @@ const LIST_WPX = ['num', 'nk', 'nl', 'ni', 'nv', 'nr', 'nd'];
  * its own formatting (contextual spacing, an outline level, text direction...), which a style
  * applied or Clear All Formatting replaces.
  */
-function listWpx(wpx: string | undefined): string | undefined {
+const listWpx = (wpx: string | undefined): string | undefined => wpxPart(wpx, true);
+/** The rest of them: for text put in another document, whose lists are its own. */
+export const withoutListWpx = (wpx: string | undefined): string | undefined => wpxPart(wpx, false);
+
+function wpxPart(wpx: string | undefined, list: boolean): string | undefined {
   if (!wpx) return undefined;
   let raw: Record<string, string>;
   try { raw = JSON.parse(wpx) as Record<string, string>; } catch { return undefined; }
-  const kept = Object.fromEntries(Object.entries(raw).filter(([k]) => LIST_WPX.includes(k)));
+  const kept = Object.fromEntries(Object.entries(raw).filter(([k]) => LIST_WPX.includes(k) === list));
   return Object.keys(kept).length ? JSON.stringify(kept) : undefined;
 }
 

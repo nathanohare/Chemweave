@@ -200,6 +200,8 @@ const checked = new Map<string, boolean>();
 function fits(text: unknown, want: { not: ReadonlySet<string> } | { names: ReadonlySet<string> }): boolean {
   if (typeof text !== 'string') return false;
   if (!text) return true;
+  // (a DOCTYPE or an entity's declaration is cut before the text is read below, and would be written: a part with one opens nowhere)
+  if (/<!(?:doctype|entity)/i.test(text)) return false;
   const attrs = 'not' in want;
   const key = `${[...(attrs ? want.not : want.names)].join()}|${attrs}|${text}`;
   const had = checked.get(key);
@@ -614,6 +616,11 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   try { k = JSON.parse(c.pbox) as FrameKept; } catch { return null; }
   // (a damaged tag's frame, that can't be written back as it is: placed afresh)
   if (!k || !fits(k.xf, { names: XFRM }) || !fits(k.bp, { names: BODY_PR }) || !k.xf || !k.bp || !placed(k)) return null;
+  // (a changed tag's settings may be in single quotes, or have spaces round the =: in the form read here first, else a setting put in here would be there twice)
+  if (/'|\s=|=\s/.test(k.bp)) {
+    const bp = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}">${k.bp}</x>`).documentElement.firstElementChild;
+    if (bp) k = { ...k, bp: xmlOf(bp) };
+  }
   // (a placeholder's frame only for the same placeholder: pasted as a text box, or the other way, it is placed afresh)
   if ((c.ph ?? null) !== (k.ph ?? null)) return null;
   if ((c.fit ?? null) !== k.fit || (c.dir ?? null) !== k.dir || !near(c.rot, k.rot)) return null;

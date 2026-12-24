@@ -42,6 +42,8 @@ export const nearHeading = (text: string): { heading: string; nucleus: string } 
   if (!m) return null;
   // (the nucleus Chemweave lists, or the first one of the element; another word before NMR, "by NMR", is no heading)
   const element = m[2].toLowerCase(), digits = m[1] || m[3];
+  // ("2d nmr": two-dimensional, not deuterium)
+  if (element === 'd' && m[1] === '2') return null;
   const known = [ELEMENT_NUCLEI.get(element), ...NUCLEI.filter((n) => n.replace(/^\d+/, '').toLowerCase() === element)];
   const nucleus = known.find((n) => n && (!digits || /^\d+/.exec(n)![0] === digits));
   return nucleus ? { heading: t.slice(0, m[0].length), nucleus } : null;

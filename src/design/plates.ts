@@ -232,12 +232,14 @@ function thousandsJoined(text: string): string {
     const num = number(p);
     if (!num.includes(',') || p === ',') return p;
     if (spaced) return p.replace(num, num.replace(/,/g, ''));
-    let out = '', lead = '';
+    let out = '', lead = '', joined = false;
     for (const g of num.split(',')) {
       // (`lead`: the number a group could still belong to)
-      const join = /^[1-9]\d{0,2}(?:0\d\d)*$/.test(lead) && /^0\d\d(?:\.\d+)?$/.test(g) || /^[1-9]$/.test(lead) && /^\d{3}(?:\.\d+)?$/.test(g);
+      // (once a group is joined, one starting with 0 after it is the same number's: 1,200,000)
+      const join: boolean = (joined || /^[1-9]\d{0,2}(?:0\d\d)*$/.test(lead)) && /^0\d\d(?:\.\d+)?$/.test(g) || /^[1-9]$/.test(lead) && /^\d{3}(?:\.\d+)?$/.test(g);
       out += (out && !join ? ',' : '') + g;
       lead = join ? (g.startsWith('0') ? lead + g : '') : g;
+      joined = join;
     }
     return p.replace(num, out);
   }).join('');
