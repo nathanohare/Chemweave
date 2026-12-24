@@ -112,7 +112,9 @@ const SPACED_LETTER = /^\s+[HC](?![−-]?\d{1,3}[a-z'′″]{0,2}\s{0,3}(?:[:=]|
 const SPACED_COUNTED = /^\s+[HC]([−-]?\d{1,3}\s{0,3}\(([^()]{0,60}))/;
 
 /** A list in the literature's words before the measured one, "lit. δ 7.30, 2.12; found δ 7.26, 2.10", "lit. (ref. 12) δ 7.30, found δ 7.26": what is before "found". */
-const LITERATURE_BEFORE = /(^|[^A-Za-z\d-])(?:[Cc]f\.?\s{0,3})?(?:[Ll]it(?:erature|\.)?:?)\s{0,3}(?:[([]?\s{0,3}(?:[Rr]ef\.?\s{0,3})?[([]?\d{1,3}[)\]]{0,2}:?\s{0,3})?(?:δ|𝛿)[^;\n]{1,600}[;,]\s{0,3}(?=(?:[Ff]ound|[Mm]easured|[Oo]bserved|[Oo]bs\.|[Tt]his\swork):?\s{0,3}(?:δ|𝛿))/gu;
+const LITERATURE_BEFORE = /(^|[^A-Za-z\d-])(?:[Cc]f\.?\s{0,3})?(?:[Ll]it(?:erature|\.)?:?)\s{0,3}(?:[([]?\s{0,3}(?:[Rr]ef\.?\s{0,3})?[([]?\d{1,3}[)\]]{0,2}:?\s{0,3})?(?:δ|𝛿)[^\n]{1,600}[;,]\s{0,3}(?=(?:[Ff]ound|[Mm]easured|[Oo]bserved|[Oo]bs\.|[Tt]his\swork):?\s{0,3}(?:δ|𝛿))/gu;
+/** A reference's number right after a shift, "170.5 ref. 12, 60.5": [1] the shift. */
+const REFERENCE_AFTER = /(\d[.,]\d{1,3}\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?)refs?(?:\.\s{0,3}|\s{1,3})\d{1,3}(?=\s{0,3}(?:[,;]|\.?\s{0,3}$))/gi;
 /** Whether the literature's list and what follows it, LITERATURE_BEFORE, is one stretch: in no bracket that closes, with no sentence's end or other list in it. */
 function staysInList(w: string): boolean {
   let depth = 0;
@@ -137,10 +139,10 @@ const LABELS: [RegExp, string][] = [
   // (a range in words, "H-2 (7.26 to 7.20, 2H, m)")
   [/([([]\s{0,3}\d{1,3}\.\d{1,3})\s{1,3}to\s{1,3}(?=\d{1,3}\.\d{1,3}\s{0,3}(?:ppm\s{0,3})?,)/g, '$1–'],
 ];
-/** A range in words outside brackets, "7.26 to 7.20 (m, 2H)": [1] what is before, [2] and [3] its ends. */
-const RANGE_IN_WORDS = /([,;:]\s{0,3}|δH?\s{0,3})(\d{1,2}[.,]\d{1,3})\s{1,3}to\s{1,3}(\d{1,2}[.,]\d{1,3})(?=\s{0,3}(?:ppm\s{0,3})?\(\s{0,3}(?:\d{1,2}\s?H|br|[sdtqm]{1,4})(?![A-Za-z\d]))/g;
+/** A range in words outside brackets, "7.26 to 7.20 (m, 2H)": [1] what is before, [2] and [3] its ends, [4] a multiplet's details, [5] what follows a range with none. */
+const RANGE_IN_WORDS = /([,;:]\s{0,3}|δH?\s{0,3})(\d{1,2}[.,]\d{1,3})\s{1,3}to\s{1,3}(\d{1,2}[.,]\d{1,3})(?=\s{0,3}(?:ppm\s{0,3})?(?:(\(\s{0,3}(?:(?:\d{1,2}\s?H\s{0,3},\s{0,3})?(?:br\s{0,3})?m(?![A-Za-z\d])|[^()]{0,30}\sm,))|\(\s{0,3}(?:[A-Za-z][^()\d]{0,24}\s)?(?:\d{1,2}\s?H|br|[sdtqm]{1,4})(?![A-Za-z\d])|([,;]|\.?\s{0,3}$)))/g;
 /** A shift or range with its multiplicity before its bracket, "7.26–7.20 m (2H)": [1] what is before, [2] the shift, [3] the multiplicity. */
-const LETTER_BEFORE_BRACKET = /([,;:]\s{0,3}|δH?\s{0,3})(\d{1,2}[.,]\d{1,3}(?:\s?[-‒–—−]\s?\d{1,2}[.,]\d{1,3})?)\s{1,3}(m|(?:br\s)?[sdtq]{1,4}|quint|sext|sept)\s{0,3}\(\s{0,3}(?=\d{1,2}\s?H(?![A-Za-z\d])|J\s?=)/g;
+const LETTER_BEFORE_BRACKET = /([,;:]\s{0,3}|δH?\s{0,3})(\d{1,2}[.,]\d{1,3}(?:\s?[-‒–—−]\s?\d{1,2}[.,]\d{1,3})?)\s{1,3}(m|(?:br\s)?[sdtq]{1,4}|quint|sext|sept)\s{0,3}\(\s{0,3}(?=(?:[A-Za-z][A-Za-z\d-]{0,11}\s{0,3},\s{0,3})?\d{1,2}\s?H(?![A-Za-z\d])|J\s?=)/g;
 /** A range with its multiplicity and no bracket, "7.26–7.20 m, 2.10 (s, 3H)". */
 const BARE_RANGE = /([,;:]\s{0,3}|δH?\s{0,3})(\d{1,2}[.,]\d{1,3}\s?[-‒–—−]\s?\d{1,2}[.,]\d{1,3})\s{1,3}(m|br\ss|s|d|t|q|dd)(?=\s{0,3}(?:[,;]|\.?\s{0,3}$))/g;
 /** A shift alone with its multiplicity and no bracket, "2.10 s", which no reader takes: a list with one is not read in part. */
@@ -153,16 +155,20 @@ const CARBON_LIST = /13\s?C|¹³C|δ\s?C(?![a-z])/;
 const REMARK_AFTER = /^(?:\s{0,3}(?:,|and|&)\s{0,3}(?:and\s{1,3})?C[A-Za-z\d'′-]{0,5}\s{0,3}\(\d{1,3}\)){0,6}\s{1,3}(?:(?:(?:was|were|is|are)\s{1,3}(?:tentatively\s{1,3})?)?(?:assigned|not\s{1,3}(?:assigned|observed|detected|seen|found|visible))|could\s{1,3}not|cannot)(?![a-z])/;
 /** A group of carbons with the shifts of each in one bracket, "ArC (140.2, 128.4)", "aromatic C [140.2; 128.4 ppm]", "ArC (140,2, 128,4, 2C)", straight after
  *  the header too: [1] what is before, [2] the group, [3] the shifts. */
-const SHIFTS_IN_BRACKET = /([,;:=]\s{0,3}|δC?\s{0,3}|MHz(?:[^()]|\([^()]{0,30}\)){0,60}\)\s{0,3}:?\s{0,3})(Ar(?:-?CH?)?|C-?Ar|CHAr|[Aa]rom(?:atic|\.)?(?:\sCH?)?|C(?:q|H[23₂₃]?)?|C=[OCN]|C≡[CN]|CO|Ph|[ON]?Me|OCH[3₃]|Cp)\s{0,3}[([]\s{0,3}((?:\d{1,3}\.\d{1,3}(?:\s{0,3}ppm)?(?:\s{0,3},\s{0,3}\d{1,2}\s?C(?![A-Za-z\d]))?(?:\s{0,3}[,;]\s{0,3}|(?=\s{0,3}[)\]]))){2,30}|(?:\d{1,3},\d{1,2}(?:\s{0,3}ppm)?(?:\s{0,3},\s{1,3}\d{1,2}\s?C(?![A-Za-z\d]))?(?:\s{0,3}(?:,\s|;)\s{0,3}|(?=\s{0,3}[)\]]))){2,30})\s{0,3}[)\]]/g;
-/** The groups whose carbons may be below 10 ppm: "CH3 (14.1, 8.5)", "Cp (95.4, 9.8)". */
-const LOW_GROUP = /^(?:CH[3₃]|[ON]?Me|OCH[3₃]|Cp)$/;
+const SHIFTS_IN_BRACKET = /([,;:=]\s{0,3}|δC?\s{0,3}|MHz(?:[^()]|\([^()]{0,30}\)){0,60}\)\s{0,3}:?\s{0,3})(Ar(?:-?CH?)?|C-?Ar|CHAr|[Aa]rom(?:atic|\.)?(?:\sCH?)?|C(?:q|H[23₂₃]?)?|C=[OCN]|C≡[CN]|CO|Ph|[ONS]?Me|SiMe[23₂₃]?|[ONS]CH[23₂₃]|(?:[nist]-?)?(?:Pr|Bu)|Cp|[Mm]ajor|[Rr]otamer(?:\s[AB12])?)\s{0,3}[([]\s{0,3}((?:\d{1,2}\s?C\s{0,3},\s{0,3})?(?:[−-]?\d{1,3}\.\d{1,3}(?:\s{0,3}ppm)?(?:\s{0,3},\s{0,3}\d{1,2}\s?C(?![A-Za-z\d])|\s{0,3}\(\d{1,2}\s?C\))?(?:\s{0,3}[,;]\s{0,3}|(?=\s{0,3}[)\]]))){1,30}|(?:\d{1,3},\d{1,2}(?:\s{0,3}ppm)?(?:\s{0,3},\s{1,3}\d{1,2}\s?C(?![A-Za-z\d]))?(?:\s{0,3}(?:,\s|;)\s{0,3}|(?=\s{0,3}[)\]]))){2,30})\s{0,3}[)\]]/g;
+/** The groups whose carbons may be below 10 ppm: "CH3 (14.1, 8.5)", "Cp (95.4, 9.8)", "SiMe3 (-4.5, -4.8)". */
+const LOW_GROUP = /^(?:CH[3₃]|[ONS]?Me|OCH[3₃]|SiMe[23₂₃]?|Cp|[Mm]ajor|[Rr]otamer.*)$/;
+/** The compound's own isomer before its shifts, one or more, "Major (169.5)", "Rotamer A (169.5, 60.4)". */
+const OWN_ISOMER = /^(?:major|rotamer)/i;
 /** A methyl's carbon shift with its proton's: [1] what is before, [2] or [3] the carbon's. */
 const CARBON_AND_PROTON = /([,;:=]\s{0,3}|δC?\s{0,3}|MHz(?:[^()]|\([^()]{0,30}\)){0,60}\)\s{0,3}:?\s{0,3})(?:CH[3₃]|[ON]?Me|OCH[3₃]|Cp)\s{0,3}\(\s{0,3}(?:(\d{2,3}[.,]\d{1,2})\s{0,3}(?:,\s|;)\s{0,3}[0-4][.,]\d{1,2}|[0-4][.,]\d{1,2}\s{0,3}(?:,\s|;)\s{0,3}(\d{2,3}[.,]\d{1,2}))\s{0,3}\)/g;
+/** Two shifts or more in a bracket. */
+const SEVERAL = /\d[.,]\d[^]*?[,;)]\s{0,3}[−-]?\d{1,3}[.,]\d/;
 /** A solvent's, standard's or impurity's shifts in its bracket, "DMSO (39.5, 40.1)", "Acetone (206.3)", or numbers that are other
  *  data, "HPLC (12.4, 13.5)", "Minor (169.5)" (NOT_A_GROUP): [1] what is before, [2] the name. */
-const OTHERS_IN_BRACKET = /([,;]\s{0,3})([A-Z][A-Za-z₂₃\d]{0,18}(?:-d\d{1,2})?)\s{0,3}\(\s{0,3}[−-]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}ppm)?(?:\s{0,3},\s{0,3}[−-]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}ppm)?){0,8}\s{0,3}\)/g;
+const OTHERS_IN_BRACKET = /([,;]\s{0,3})([A-Za-z][A-Za-z₂₃\d]{0,18}(?:\s[a-z]{3,12})?(?:-d\d{1,2})?)\s{0,3}\(\s{0,3}[−-]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}ppm)?(?:\s{0,3},\s{0,3}[−-]?\d{1,3}(?:[.,]\d{1,3})?(?:\s{0,3}ppm)?){0,8}\s{0,3}\)/g;
 /** A word before a bracket of numbers that are not the compound's list: another isomer, a 2D or edited spectrum, a chromatogram, a coupling. */
-const NOT_A_GROUP = /^(?:Minor|HPLC|GC|DEPT\d{0,3}|APT|HMBC|HSQC|HMQC|COSY|NOESY|NOE|ROESY|TOCSY|J)$/;
+const NOT_A_GROUP = /^(?:[Mm]inor|HPLC|GC|DEPT\d{0,3}|APT|HMBC|HSQC|HMQC|COSY|NOESY|NOE|ROESY|TOCSY|J)$/;
 /** The heading of a list and its element, the last before a place: "13C NMR", "δH". */
 const HEADINGS = /(?:13|¹³)\s?(C)|(?:1|¹)\s?(H)(?=\s?(?:\{|[-‐-―]?\s?NMR))|δ\s?([CH])(?![a-z])/g;
 /** Words after which numbers are not the list's: a 2D or edited spectrum, a chromatogram, an analysis. */
@@ -188,9 +194,12 @@ function inCarbonList(all: string, at: number): boolean {
  */
 export function plainReport(textIn: string): string {
   // (a label's raised or lowered 3, "CH₃-1", as typed plainly)
-  let text = textIn.replace(/CH([₂₃])(?=-\d)/g, (_w, n: string) => (n === '₂' ? 'CH2' : 'CH3'));
+  // (and full-width digits, "１２８．4", and a raised decimal point, "128·4", not the dot of a hydrate, "2·2H2O")
+  const plain = textIn.replace(/[０-９]/g, (c) => String(c.charCodeAt(0) - 0xff10)).replace(/(\d)．(?=\d)/g, '$1.').replace(/(\d)·(?=\d{1,3}(?:\s{0,3}(?:[,;()–-]|ppm|$)))/g, '$1.');
+  let text = plain.replace(/CH([₂₃])(?=-\d)/g, (_w, n: string) => (n === '₂' ? 'CH2' : 'CH3'));
   if (/lit|ref/i.test(text)) {
     text = text.replace(LITERATURE_BEFORE, (w: string, pre: string, at: number, all: string) => (staysInList(w.slice(pre.length)) && !(/,\s{0,3}$/.test(w) && /δ[^δ]*\d(?:(?!NMR)[^δ]){0,300}$/.test(all.slice(Math.max(0, at - 400), at))) ? pre : w))
+      .replace(REFERENCE_AFTER, '$1')
       // (a reference's number only after a shift with decimals: "δ 170, 128, lit. 171, 129" has shifts; nor "lit. 170,6", a shift with a decimal comma)
       .replace(REFERENCES, (w: string, pre: string, ref: string | undefined, at: number, all: string) => (ref || /[-‒–—−]\s{0,3}\d/.test(w) || /(?:^|[^\d.])\d{1,3}\.\d{1,3}(?![\d.])[^;\n]{0,80}$/.test(all.slice(Math.max(0, at - 90), at)) || (!/\d,\d/.test(w) && /(?:^|[^\d.,])\d{1,3},\d{1,2}(?![\d.,]\d?)[^;\n]{0,80}$/.test(all.slice(Math.max(0, at - 90), at))) ? pre + (all[at + w.length] === ':' ? 'lit.' : '') : w))
       .replace(WHOLE_COMPARED, (w: string, shift: string, details: string, whole: string) => (Math.abs(Number(shift.replace(',', '.')) - Number(whole)) <= 4 ? shift + details : w))
@@ -212,23 +221,29 @@ export function plainReport(textIn: string): string {
       return items.some((m) => !m[2]) && items.every((m, k) => Number(m[1]) === Number(items[0][1]) + k) ? pre + items.map((m) => `C${m[1]} (${m[3]})`).join(', ') : w;
     });
   for (const [re, to] of LABELS) text = text.replace(re, to);
-  text = text.replace(RANGE_IN_WORDS, (w: string, pre: string, a: string, b: string) => (Math.abs(Number(a.replace(',', '.')) - Number(b.replace(',', '.'))) <= 3 ? `${pre}${a}–${b}` : w))
+  text = text.replace(RANGE_IN_WORDS, (w: string, pre: string, a: string, b: string, multiplet?: string, bare?: string) => (Math.abs(Number(a.replace(',', '.')) - Number(b.replace(',', '.'))) <= (multiplet ? 10 : bare !== undefined ? 1 : 3) ? `${pre}${a}–${b}` : w))
     .replace(LETTER_BEFORE_BRACKET, '$1$2 ($3, ')
     .replace(BARE_RANGE, (w: string, pre: string, range: string, letter: string, at: number, all: string) => (besideBarePeak(all, at) ? w : `${pre}${range} (${letter})`))
     // (labels with a comma after them, then one with its bracket, "δ C1, 14, C2 (21.0)")
     .replace(/(δC?\s{1,3}|[,;]\s{0,3})C-?(\d{1,2}),\s{0,3}(\d{1,3}(?:\.\d{1,3})?)(?=\s{0,3}[,;]\s{0,3}C-?(\d{1,2})\s{0,3}\(\s{0,3}\d{1,3}[.,]\d)/g, (w: string, pre: string, n: string, shift: string, next: string) => (Number(next) === Number(n) + 1 ? pre + shift : w));
   // (carbons' labels with whole-number shifts, two or more, "C1 (170), C2 (128)", or one too large for a count, "C1 (170)")
   // (and not in the words after a list whose shifts stand on their own, "170.5 (C1), 21.0; C1 (15), C2 (20) were assigned")
+  // (labels with whole-number shifts and no brackets, two or more from the start of the list, "δ C-1 145, C-2 136", as the shifts; straight after the header the list gets the δ it leaves out)
+  if (CARBON_LIST.test(text)) text = text.replace(/((?:MHz(?:[^()]|\([^()]{0,30}\)){0,60}\)\s{0,3}:?|δC?)\s{0,3})((?:C-?\d{1,2}\s{1,3}\d{2,3}(?![\d.])(?:\s{0,3}[,;]\s{0,3}|(?=\s{0,3}\.?\s{0,3}$))){2,40})/g, (_w, pre: string, list: string) => `${pre}${pre.startsWith('MHz') ? 'δ ' : ''}${list.replace(/C-?\d{1,2}\s{1,3}/g, '')}`);
+  // (a carbon's kind after its bracket, "C1 (170) quaternary, C2 (128)", says nothing of its shift)
+  if (CARBON_LIST.test(text)) text = text.replace(/(C\d{1,2}[a-z'′]{0,2}\s{0,3}\(\s{0,3}\d{2,3}\s{0,3}\))\s{1,3}(?:quat(?:ernary|\.)?|tertiary|secondary|primary|aromatic|aliphatic|olefinic|vinylic|carbonyl)(?=\s{0,3}(?:[,;]|\.?\s{0,3}$))/g, '$1');
   // (first without a remark's, "C1 (15) was assigned", "C=O (165) not observed")
   if (CARBON_LIST.test(text)) text = text.replace(WHOLE_LABELED, (w: string, pre: string, _shift: string, at: number, all: string) => (REMARK_AFTER.test(all.slice(at + w.length, at + w.length + 160)) ? pre : w));
   const wholes = CARBON_LIST.test(text) ? [...text.matchAll(WHOLE_LABELED)] : [];
-  if (wholes.length > 1 || Number(wholes[0]?.[2]) > 30) {
+  // (one alone of 30 or less only where it is the whole list, "δ C1 (17)"; after labels with whole numbers and no brackets, "C-1 145, C=O 101, CH (81)", as one of them)
+  const alone = wholes[0], bare = !!alone && /(?:^|[^A-Za-z])C[A-Za-z\d=-]{0,4}\s\d{2,3}\s{0,3}$/.test(text.slice(Math.max(0, alone.index - 14), alone.index));
+  if (wholes.length > 1 || Number(alone?.[2]) > 30 || (alone?.[1].startsWith('δ') && /^\s{0,3}\.?\s{0,3}$/.test(text.slice(alone.index + alone[0].length)))) {
     // (its own list alone, from its δ or heading: a ¹H list before it has decimals of its own)
     const first = wholes[0].index + wholes[0][1].length, list = text.slice(Math.max(0, first - 3000), first);
     const start = Math.max(0, list.lastIndexOf('δ'), list.lastIndexOf('13C'), list.lastIndexOf('13 C'), list.lastIndexOf('¹³C'));
     if (!/[,;:=δ]\s{0,3}\d{1,3}\.\d{1,3}(?!\d|\s?MHz)/.test(list.slice(start))) {
       // (straight after the header the list gets the δ it leaves out)
-      text = text.replace(WHOLE_LABELED, (w: string, pre: string, shift: string, at: number, all: string) => (inCarbonList(all, at + pre.length) ? `${pre}${pre.startsWith('MHz') ? 'δ ' : ''}${shift}${wholes.length > 1 ? '' : ' (C)'}` : w));
+      text = text.replace(WHOLE_LABELED, (w: string, pre: string, shift: string, at: number, all: string) => (inCarbonList(all, at + pre.length) ? `${pre}${pre.startsWith('MHz') ? 'δ ' : ''}${shift}${wholes.length > 1 || bare ? '' : ' (C)'}` : w));
     }
   }
   // (a name with places and its shift glued to it, "1,2-Dichloroethane(43)", as with a space, "1,2-Dichloroethane 43")
@@ -238,5 +253,5 @@ export function plainReport(textIn: string): string {
   return text.replace(OTHERS_IN_BRACKET, (w: string, pre: string, label: string, at: number, all: string) => (outside(all, at + pre.length) && (NO_ATOM.test(label) || NOT_A_GROUP.test(label) || findSolvent(label) || (isSolventName(label) && /^\s{0,3}(?:$|[.;\n])/.test(all.slice(at + w.length, at + w.length + 4)))) ? pre : w))
     // (of a carbon's shift and its proton's, "OMe (55.3, 3.80)" or "OMe (3.80, 55.3)", the carbon's)
     .replace(CARBON_AND_PROTON, (w: string, pre: string, first: string | undefined, second: string | undefined, at: number, all: string) => (inCarbonList(all, at + pre.length) ? pre + (first ?? second) : w))
-    .replace(SHIFTS_IN_BRACKET, (w: string, pre: string, group: string, shifts: string, at: number, all: string) => (inCarbonList(all, at + pre.length) && (LOW_GROUP.test(group) || !/(?:^|[\s,;])\d[.,]\d/.test(shifts)) ? pre + shifts.replace(/;/g, ',').replace(/\s{0,3},\s{0,3}(\d{1,2}\s?C)(?![A-Za-z\d])/g, ' ($1)') : w));
+    .replace(SHIFTS_IN_BRACKET, (w: string, pre: string, group: string, shifts: string, at: number, all: string) => (inCarbonList(all, at + pre.length) && (OWN_ISOMER.test(group) || SEVERAL.test(shifts)) && (LOW_GROUP.test(group) || !/(?:^|[\s,;])[−-]?\d[.,]\d/.test(shifts) || !/\d\d[.,]\d/.test(shifts)) ? pre + shifts.replace(/^\d{1,2}\s?C\s{0,3},\s{0,3}/, '').replace(/;/g, ',').replace(/\s{0,3},\s{0,3}(\d{1,2}\s?C)(?![A-Za-z\d])/g, ' ($1)') : w));
 }

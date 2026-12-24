@@ -340,8 +340,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // (170.5), δC2 (141.2)": the label's number isn't a shift)
   // ("δC128 (2C)" is a shift with its count, so its δ stays: only a decimal in the brackets is a shift)
   body = body.replace(/δ\s*(?=[HC][-−]?\d+\s*\(\s*[-−]?\d+\.\d)/g, ' ');
-  // (a carbon's partners in square brackets, all of protons, "170.5 [H-2, 3.4]", are none of its list)
-  if (nuc === '13C') body = body.replace(/(\d\.\d{1,3}\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,60}\)\s{0,3})?)\[([^[\]]{1,80})\]/g, (w: string, shift: string, inside: string) => { const n = inside.match(/\d{1,3}\.\d{1,3}/g) ?? []; return n.length && n.every((x) => Number(x) < 15) ? shift : w; });
+  // (a carbon's partners in square brackets, all of protons, "170.5 [H-2, 3.4]", are none of its list; but another isomer's shift is, "12.9 [12.5]")
+  if (nuc === '13C') body = body.replace(/((\d\.\d{1,3}|(?:^|[\s,;])\d{2,3})\s{0,3}(?:ppm\s{0,3})?(?:\([^()]{0,60}\)\s{0,3})?)\[([^[\]]{1,80})\]/g, (w: string, shift: string, last: string, inside: string, at: number, all: string) => { const n = inside.match(/\d{1,3}\.\d{1,3}/g) ?? [], own = Number(/\d{1,3}(?:\.\d{1,3})?$/.exec(all.slice(Math.max(0, at - 3), at + last.length))?.[0]); return n.length && n.every((x) => Number(x) < 15) && !(own < 15 && n.length === 1 && Math.abs(own - Number(n[0])) <= 1) ? shift : w; });
   body = withoutGroupLabels(body, nuc === '1H' ? 'H' : 'C');
   body = withoutListLabels(body).replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
   // (labels before the shifts of a list, "C 1 171, C 2 60", "C2: 128.4", as the SI Project reads past them: withoutShiftLabels)
@@ -428,10 +428,10 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // them; outside review of PR #1282)
       if (temperatureTwice(body, m.index, m.index + m[1].length) || (!m[3] && isCarbonCondition(body, m.index, m.index + m[0].length, started || out.peaks.length > 0))) { run = false; continue; }
       // (any other word that starts with a whole number, "3F", is no shift either, and the run goes on past it; but one with a
-      // multiplicity's letter, its unit or, above 100, a bare C is, "171, 162d, 115", "14ppm", "171C")
+      // multiplicity's letter, its unit or, above the 12 a count goes to, a bare C is, "171, 162d, 115", "14ppm", "171C", "25C")
       if (!m[3] && m[2] === undefined && !m[1].includes('.')) {
         const rest = body.slice(re.lastIndex, re.lastIndex + 14), word = /^[A-Za-z][\w=]{0,12}/.exec(rest);
-        if (word && !MULTIPLET_LETTER.test(rest) && word[0] !== 'ppm' && !(word[0] === 'C' && Number(m[1]) > 100)) { runEnd = re.lastIndex += word[0].length; continue; }
+        if (word && !MULTIPLET_LETTER.test(rest) && word[0] !== 'ppm' && !(word[0] === 'C' && Number(m[1]) > 12 && m[1] !== '13')) { runEnd = re.lastIndex += word[0].length; continue; }
       }
       // (but a range's start is one whose end has decimals close to it, "δC76 – 77.5")
       // (and one with a bare C after it is a shift with its label, "171.4, 60 C")
@@ -457,7 +457,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   return out;
 }
 /** A list whose first shift has a bracket after it and another number next, "14 (C2), 21", "170.5 (C1), 14 (C2), 21", "170.5 (C=O), 128, 60", "197 (q, JCF = 32.1 Hz); 135". */
-const LABELED_START = /^[-−]?\d{1,3}(?:\s{0,3}|\.\d{1,3}\s{0,3}(?=\(C-?\d|\((?:C=[ONSC]|C[qNO]?|(?:[ON]?C)?H[23]?|Ar-?CH?|Ph)\)\s{0,3}[,;]\s{0,3}\d{2,3}\s{0,3}(?:[,;(]|\.?\s{0,3}$)))\((?:[^()]|\([^()]{0,40}\)){1,60}\)\s{0,3}[,;]\s{0,3}[-−]?\d/;
+const LABELED_START = /^[-−]?\d{1,3}(?:\s{0,3}|\.\d{1,3}\s{0,3}(?=\(C-?\d|\((?:C=[ONSC]|C[qNO]?|(?:[ON]?C)?H[23]?|[ONS]?Me|Ar(?:-?CH?)?|Ph|[sdtq]|\d{1,2}\s?C)\)\s{0,3}[,;]\s{0,3}\d{2,3}\s{0,3}(?:[,;(]|\.?\s{0,3}$)))\((?:[^()]|\([^()]{0,40}\)){1,60}\)\s{0,3}[,;]\s{0,3}[-−]?\d/;
 /** What may stand between a count of carbons with no bracket, "2C" (carbonCountAt), and the shift before it: its "ppm", a carbon's label and a comma. */
 const COUNT_GAP = /^(?:\s{0,3}ppm(?![A-Za-z]))?(?:\s{1,3}C(?:q|[HD][23₂₃]?)?)?\s{0,3},?\s{0,3}$/;
 /** What may stand between two shifts of a list's first run: a carbon's label after the shift before ("171 C, 60 CH2";

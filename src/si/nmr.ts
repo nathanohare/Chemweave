@@ -554,7 +554,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
   const data = dataPart(text, long);
   const out: Peak[] = [];
   // (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
-  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!(?![sdtqm]\\s{0,3}(?:[,;]|$))\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
+  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!(?![sdtqm]\\s{0,3}(?:[,;]|$)|ppm(?![A-Za-z])|C(?![\\w{=≡-]))\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
   // (`depth`: how many more "(" than ")" stand between `base` and `counted`, kept as the list is read, so a long one is
   // read in one pass)
   const closes = bracketCloses(data);
@@ -583,6 +583,8 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     for (; counted < m.index; counted++) { if (data[counted] === '(') depth++; else if (data[counted] === ')' && depth) depth--; }
     if (depth > 0) continue;
     for (; next < later.length && later[next].index < m.index; next++) { ofCarbon = isCarbon(later[next][1]); started = begunFor.has(plainNucleus(later[next][1])); before = out.length; }
+    // (a C glued to a number is a carbon's label only on one that is no count or mass number, "25.0C", "171C": not "2C" or "13C")
+    if (data[m.index + m[0].length] === 'C' && !/\s$/.test(m[0]) && (!ofCarbon || (!m[1].includes('.') && Number(m[1]) <= 13))) continue;
     // (nor are the locants of a name in the list, "21.0, 1,2,3-trichlorobenzene", as Check NMR Data reads it)
     const locants = locantsEnd(data, m.index);
     if (locants >= 0) { pos = lastEnd = locants; continue; }

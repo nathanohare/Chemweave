@@ -903,12 +903,15 @@ export function listAfterHeading(text: string): boolean {
   } else if (!text.slice(0, at).trimEnd().endsWith(':')) return false;
   return /^\s{0,3}:?\s{0,3}[-−–]?\d/.test(text.slice(at, at + 12));
 }
+/** What goes on after the first of two temperatures, "25 or 50 C". */
+const SECOND_TEMPERATURE = /^\s{0,3}(?:and|or|to)\s{0,3}[-−]?\d{1,3}(?:\.\d{1,2})?(?=\s{0,3}C)/;
 /** Whether a word before a number or a range, "at 25–50 C", names a temperature, with a bare C after it. */
-const isTemperature = (text: string, start: number, end: number): boolean => BARE_C_ANY.test(text.slice(end, end + 20)) && NAMES_TEMPERATURE.test(text.slice(Math.max(0, start - 60), start));
+const isTemperature = (text: string, start: number, end: number): boolean => BARE_C_ANY.test(text.slice(end, end + 32).replace(SECOND_TEMPERATURE, '')) && NAMES_TEMPERATURE.test(text.slice(Math.max(0, start - 60), start));
 /** Whether a number of a list that has started is a carbon's shift by the bare C after it (isCarbonCondition). */
 export function labeledCarbon(text: string, start: number, end: number): boolean {
   const c = BARE_C_ANY.exec(text.slice(end, end + 20));
-  if (!c || mayBeCount(text.slice(start, end)) || RANGE_AFTER.test(text.slice(end + c[0].length, end + c[0].length + 10))) return false;
+  // (no carbon's shift is under -50: "-78 C")
+  if (!c || mayBeCount(text.slice(start, end)) || Number(text.slice(start, end).replace('−', '-')) < -50 || RANGE_AFTER.test(text.slice(end + c[0].length, end + c[0].length + 10))) return false;
   const before = text.slice(Math.max(0, start - 81), start);
   return !RANGE_BEFORE.test(before.slice(-8)) && !NAMES_TEMPERATURE.test(before.slice(-60)) && !IN_BRACKET.test(before);
 }

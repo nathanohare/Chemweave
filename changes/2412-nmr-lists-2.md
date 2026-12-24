@@ -1,0 +1,2 @@
+Fixed: Check NMR Data and SI Project: Typed peak lists in less common forms are read whole: groups with several shifts in one bracket, such as “CH₂ (8.5, 7.0)”, labels with whole-number shifts, ranges such as “7.26 to 7.20”, “25.0C” and “128.4ppm” with no space, and a raised decimal point.
+Fixed: Check NMR Data and SI Project: A retention time, a reference’s number and the shifts of a solvent or minor isomer written in small letters are no longer read as shifts.
