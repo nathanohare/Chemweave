@@ -757,8 +757,8 @@ describe('Energy Diagram: ‡ typed by hand after a 2-D layout', () => {
     const name = d.querySelector<HTMLElement>('.energy-table tbody [data-l="0"]')!;
     name.focus();
     name.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: '‡', bubbles: true, cancelable: true }));
-    await tick(450);
-    expect(layout).toHaveBeenCalled();
+    // (laid out 300 ms after the last key: waited for, however busy the machine)
+    await vi.waitFor(() => expect(layout).toHaveBeenCalled(), { timeout: 5000 });
     submit(d);
     const out = (await got)!;
     // (where the caret puts it is the field's business: the name now marks a transition state)
