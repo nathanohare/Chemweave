@@ -34,7 +34,7 @@ import { readKeptParts, elementXml, relativeTarget, type KeptParts } from './kep
 import { linkFromTarget, linkOnceSaved, officeTarget, slideOfLink, relinkValues } from '../links';
 import { readCdxml, soundOrbitalTag, type ReadStats } from './cdxml';
 import { soundChart, soundStyle, soundTable, storedContents, storedFields } from './clip-check';
-import { MAX_PLACE } from './far-places';
+import { MAX_PLACE, nearPlace } from './far-places';
 import { ObjectNotes, readChemdrawObject } from './chemdraw-object';
 import { orbitalIdSource } from '../chem/orbitals';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
@@ -255,6 +255,12 @@ const PROGRAM_WARNING = 'Links that run programs or macros were left out.';
 const refusal = (e: unknown): boolean => !(e instanceof Error) || e instanceof PartRefused || e instanceof PackageError;
 /** The same for a part beside the slides (comments, a notes master, a SmartArt drawing): one that is only damaged XML costs just itself. */
 const sideRefusal = (e: unknown): boolean => refusal(e) && !(e instanceof PartRefused && e.message.endsWith(' is not readable XML'));
+/** What is said of parts beside the slides that are damaged, or not in the file at all. */
+const TAGS_WARNING = 'Some of the data Chemweave and other programs keep beside the slides was damaged and was left out; what it belongs to came in as PowerPoint shows it.';
+const NOTES_WARNING = 'The speaker notes of some slides were damaged or missing from this file, and were left out.';
+const NOTES_ART_WARNING = 'Some notes pages were damaged in this file: their text was read, but the pictures and links on them were left out.';
+const SHOW_WARNING = 'The Set Up Show and print settings of this file were damaged, so the usual ones are used.';
+const VIEW_WARNING = 'The view settings of this file (its guides and grid) were damaged, so the usual ones are used.';
 const LAYOUT_WARNING = 'A slide layout could not be read and was left out; its slides use the nearest usual layout.';
 const MASTER_WARNING = 'Some of the slide master could not be read, so the usual title and text settings were used for the rest of it.';
 const THEME_WARNING = 'Some of the presentation\'s theme could not be read, so the usual colors and fonts were used for it.';
@@ -781,7 +787,7 @@ class Reader {
       met.add(rel.target);
       let got = this.tagParts.get(rel.target);
       if (got === undefined) {
-        const doc = this.r.xml(rel.target);
+        const doc = this.sidePart(rel.target, TAGS_WARNING);
         if (doc) {
           const raw: Record<string, string> = {};
           for (const tag of Array.from(doc.getElementsByTagNameNS(NS.p, 'tag'))) raw[tag.getAttribute('name') ?? ''] = tag.getAttribute('val') ?? '';
@@ -854,6 +860,8 @@ class Reader {
     }
     const rels = this.r.rels(main);
     const slidePaths = kids(kid(root, 'sldIdLst'), 'sldId').map((s) => rels.get(rAttr(s, 'id') ?? '')?.target).filter((p): p is string => !!p && this.r.has(p) && this.mayReadAgain(p));
+    const missing = kids(kid(root, 'sldIdLst'), 'sldId').filter((s) => { const p = rels.get(rAttr(s, 'id') ?? '')?.target; return !p || !this.r.has(p); }).length;
+    if (missing) this.warnings.add(missing > 1 ? `${missing} slides are missing from this file and were left out.` : 'A slide is missing from this file and was left out.');
     // the master of the first slide (PowerPoint files can have several; the first one sets the look)
     const firstLayout = slidePaths[0] ? this.r.relOfType(slidePaths[0], REL.slideLayout) : null;
     const masterPath = (firstLayout && this.r.relOfType(firstLayout, REL.slideMaster)) ?? kids(kid(root, 'sldMasterIdLst'), 'sldMasterId').map((m) => rels.get(rAttr(m, 'id') ?? '')?.target)[0] ?? null;
@@ -903,7 +911,7 @@ class Reader {
     if (sections) summaryEnds(slides, sections);
     // Set Up Show, and custom shows
     const props = this.r.relOfType(main, REL.presProps);
-    const propsRoot = props ? this.r.xml(props)?.documentElement ?? null : null;
+    const propsRoot = this.sidePart(props, SHOW_WARNING)?.documentElement ?? null;
     let show = readShowPr(propsRoot);
     const print = readPrintPr(propsRoot);
     // (From/To count the file's slides: a canvas's keyframe slides are one slide here; coordinators #232)
@@ -918,14 +926,14 @@ class Reader {
     const customShows = readCustShows(root, (rid) => { const t = rels.get(rid)?.target; return t ? slidePaths.indexOf(t) : -1; }, (el) => rAttr(el, 'id'))
       .map((c) => ({ ...c, slides: c.slides.filter((x, k, all) => !(k > 0 && x === all[k - 1] + 1 && place(x) === place(all[k - 1]))).map(place) }));
     const vp = this.r.relOfType(main, REL.viewProps);
-    let view = readViewProps(vp ? this.r.xml(vp)?.documentElement : null);
+    let view = readViewProps(this.sidePart(vp, VIEW_WARNING)?.documentElement);
     // PowerPoint 2013 and later keep the guides in presentation.xml (moved there, they are only there)
     const guides = readSlideGuides(root);
     if (guides) view = { ...(view ?? { showGuides: false, snapToGrid: true, grid: 7.2 }), guides };
     // (PowerPoint's co-authoring history, ppt/changesInfos and ppt/revisionInfo.xml, is left out:
     // it is out of date once the deck is changed here, and PowerPoint starts it again)
     const kept = readKeptParts(this.r, { main, damaged: (note) => this.warnings.add(note) });
-    if (!ours && this.tagsLost()) {
+    if (!ours && !this.warnings.has(TAGS_WARNING) && this.tagsLost()) {
       this.warnings.add(this.recovered
         ? 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures were read from their pictures, and some text and shapes may look a little different.'
         : 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures came in as pictures, and some text and shapes may look a little different.');
@@ -979,6 +987,14 @@ class Reader {
       this.warnings.add(note);
       return otherwise();
     }
+  }
+
+  /** The notes parts found damaged. */
+  private readonly badNotes = new Set<string>();
+
+  /** A part beside the slides as XML: a damaged one costs what it holds, said with `note`, not the deck; null when there is none. */
+  private sidePart(path: string | null, note: string): Document | null {
+    return this.orElse(note, () => (path ? this.r.xml(path) : null), () => null, sideRefusal);
   }
 
   /** A master's theme and color map, each part of it (color map, colors, fonts, effects) read on its own: one that can't be is the usual one. */
@@ -2144,7 +2160,9 @@ class Reader {
    */
   private notes(path: string): { notes: string; notesKept?: NotesKept; notesLook?: NotesLook } {
     const np = this.r.relOfType(path, REL.notesSlide);
-    const n = this.part(np);
+    if (np && !this.r.has(np)) this.warnings.add(NOTES_WARNING);
+    // (a damaged one that many slides name is read once)
+    const n = np && this.badNotes.has(np) ? null : this.orElse(NOTES_WARNING, () => this.part(np), () => { this.badNotes.add(np!); return null; }, sideRefusal);
     if (!n || !np || !this.mayReadAgain(np)) return { notes: '' };
     const body = kids(n.tree, 'sp').find((sp) => phOf(sp)?.type === 'body');
     const tx = kid(body, 'txBody');
@@ -2153,7 +2171,8 @@ class Reader {
     // the notes page's other things: pictures, text boxes and shapes added in Notes Page view, kept
     // as they are (not its placeholders: the slide's picture, the notes, and the notes master's
     // header, footer, date and number, which it makes again) (coordinators #712)
-    const shapes = this.notesArtwork(n);
+    // (a notes page whose relationships are damaged keeps its text)
+    const shapes = this.orElse(NOTES_ART_WARNING, () => this.notesArtwork(n), () => [], sideRefusal);
     const more = shapes.length ? { shapes } : {};
     // (a notes page with no notes on it, as PowerPoint makes when its notes pane is clicked, is saved again)
     if (!notes || !tx) return { notes, notesKept: { text: '', xml: '', rels: [], ...more } };
@@ -2162,7 +2181,7 @@ class Reader {
     // (worth keeping when there is more to it than plain paragraphs)
     const plainOnly = kids(tx, 'p').every((p) => kids(p).every((k) => (k.localName === 'r' && kids(kid(k, 'rPr')).length === 0 && ![...(kid(k, 'rPr')?.attributes ?? [])].some((a) => !['lang', 'dirty', 'altLang', 'smtClean'].includes(a.localName))) || k.localName === 'endParaRPr'));
     const rels: KeptRel[] = [];
-    const xml = plainOnly ? null : this.keepXml(np, tx, rels);
+    const xml = plainOnly ? null : this.orElse(NOTES_ART_WARNING, () => this.keepXml(np, tx, rels), () => null, sideRefusal);
     if (xml === null) return { notes, ...withLook, ...(shapes.length ? { notesKept: { text: notes, xml: '', rels: [], ...more } } : {}) };
     return { notes, notesKept: { text: notes, xml, rels, look: notesLookKey(notes, look), ...more }, ...withLook };
   }
@@ -3163,7 +3182,7 @@ class Reader {
       const spid = Number(kid(el, 'nvPicPr', 'cNvPr')?.getAttribute('id'));
       try {
         const h = JSON.parse(tags[TAG.highlight]);
-        if (Number.isFinite(spid) && Number.isFinite(h.x) && Number.isFinite(h.y)) this.highlightPics.push({ spid, x: h.x, y: h.y, bond: !!h.bond, box: String(h.box ?? '') });
+        if (Number.isFinite(spid) && Number.isFinite(h.x) && Number.isFinite(h.y)) this.highlightPics.push({ spid, x: nearPlace(h.x), y: nearPlace(h.y), bond: !!h.bond, box: String(h.box ?? '') });
         return;
       } catch { /* not ours after all: read it as a picture */ }
     }

@@ -178,13 +178,14 @@ const WARN = {
   links: 'Links were kept as plain text.',
   damagedSettings: 'The settings of this file were damaged and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
-  damagedStyles: 'The styles of this file were damaged and were left out; the text was read.',
-  damagedNumbering: 'The list numbering of this file was damaged and was left out; the text was read.',
+  damagedStyles: 'The styles of this file were damaged or missing and were left out; the text was read.',
+  damagedNumbering: 'The list numbering of this file was damaged or missing and was left out; the text was read.',
   damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged and was left out; the text was read.',
-  damagedNotes: 'The footnotes or endnotes of this file were damaged and were left out; the text was read.',
-  damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged and were left out; the text was read.',
+  damagedNotes: 'The footnotes or endnotes of this file were damaged or missing and were left out; the text was read.',
+  damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged or missing and were left out; the text was read.',
   damagedCommentTimes: 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged and were left out; the comments, their replies and Resolved marks were read.',
   damagedHeaders: 'A header or footer of this file was damaged and was left out; the text was read.',
+  missingHeaders: 'A header or footer is missing from this file and was left out; the text was read.',
   damagedKept: DAMAGED_KEPT,
   damagedFonts: 'The font list of this file was damaged and was left out (the fonts it names are used as the system has them); the text was read.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
@@ -248,6 +249,8 @@ const WARN = {
   turnedCells: 'Vertical text in table cells is shown across the cell here. It stays vertical in the Word file when saved.',
   turnedLost: 'Vertical text in the cells of some tables was turned to run across the cell.',
 };
+/** The notes of parts a document can't do without: said too when the file names one it doesn't have. */
+const NEEDED: readonly (keyof typeof WARN)[] = ['damagedStyles', 'damagedNumbering', 'damagedNotes', 'damagedComments'];
 
 type Pos = 'base' | 'sub' | 'sup';
 
@@ -956,8 +959,12 @@ class DocxReader {
    */
   private optionalXml(path: string | null | undefined, note: keyof typeof WARN): Document | null {
     if (!path) return null;
-    try { return this.pkg.xml(path); } catch { this.pkg.drop(path); this.warn(note); return null; }
+    // (one whose text or looks the document needs, named but not in the file, is as lost as a damaged one)
+    if (NEEDED.includes(note) && !this.pkg.has(path)) this.warn(note);
+    try { return this.pkg.xml(path); } catch { this.pkg.drop(path); this.damaged.add(path); this.warn(note); return null; }
   }
+  /** The parts found damaged, which the package has no more. */
+  private readonly damaged = new Set<string>();
 
   private readTheme(): void {
     const th = this.optionalXml(this.pkg.relOfType(this.main, DOCX_REL.theme), 'damagedTheme');
@@ -5560,6 +5567,8 @@ class DocxReader {
       const key = `${kind} ${type}`;
       if (refEl(kind, type)) {
         const path = this.relTarget(rAttr(refEl(kind, type), 'id'));
+        // (a first page's own that the section doesn't use is no loss)
+        if ((type !== 'first' || titlePg) && (!path || (!this.pkg.has(path) && !this.damaged.has(path)))) this.warn('missingHeaders');
         if (path) this.hfFrom.set(key, { path, part: this.hfPart(path) });
         else this.hfFrom.delete(key);
       }

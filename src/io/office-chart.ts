@@ -7,7 +7,7 @@ import { Package, PackageReader, partKey, kids, rAttr, NS, REL, bareFormula } fr
 import { applyColorMods, themeColorHex, themeSlotHex } from './dml-color';
 import { cappedLabels, chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
-import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, MAX_BOX_PADDING, PX_PER_PT, sameBoxData, sizedBox, noteShared, sharedLook, type ChartCache, type SharedChart, type SharedLook } from '../sheet/chart-box';
+import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, cacheCells, MAX_BOX_PADDING, PX_PER_PT, sameBoxData, sizedBox, noteShared, sharedLook, type ChartCache, type SharedChart, type SharedLook } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
 import { MAX_ROWS } from '../sheet/refs';
 import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
@@ -207,8 +207,15 @@ function emptyValues(count: number, sparse: boolean): string[] {
   out.length = count;
   return out;
 }
-/** The empty places before the last point of a sparse cache, which become rows of the chart's cells. */
-const gapsIn = (places: number[], count: number): number => places.reduce((m, i) => (Number.isInteger(i) && i >= m && i < count ? i + 1 : m), 0);
+/**
+ * The empty places a cache makes: those before the last point of a sparse one, which become rows of the chart's cells (none
+ * past the cells of its reference, `ref`), and every one of another, which is kept with all its places.
+ */
+const emptyIn = (places: number[], count: number, sparse: boolean, ref: string): number => {
+  if (!sparse) return Math.max(0, count - places.length);
+  const most = Math.min(count, cacheCells(ref));
+  return Math.max(0, places.reduce((m, i) => (Number.isInteger(i) && i >= m && i < most ? i + 1 : m), 0) - places.length);
+};
 
 /** The most points a cache keeps that are not in the file, only in the count it gives. */
 export const MAX_POINTS = 100_000;
@@ -269,8 +276,8 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
   const room = (n: number, points: number, gaps: number): boolean => {
     state?.sizes.push(n);
     if (n > budget) { budget = 0; if (state) state.over = true; if (cut) cut.values += n; return false; }
-    const empty = (file.empty ?? 0) + Math.max(0, gaps - points);
-    if (file.values + points > FILE_TOTAL || empty > FILE_EMPTY) { if (state) state.over = true; if (cut) cut.values += points; return false; }
+    const empty = (file.empty ?? 0) + gaps;
+    if (file.values + points > FILE_TOTAL || empty > FILE_EMPTY) { if (state) state.over = true; if (cut) cut.values += points || 1; return false; }
     budget -= n;
     file.values += points;
     file.empty = empty;
@@ -287,7 +294,8 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
       if (!f) return;
       const pts = kids(lvl, 'pt');
       const places = placesOf(pts), count = pointCount(lvl.getAttribute('ptCount'), places, cut, pointsOf(places, lvl.getAttribute('ptCount'))), sparse = isSparse(count, pts.length);
-      if (!room(count, pts.length, sparse ? gapsIn(places, count) : 0)) return;
+      const ref = block ? block.ref(li) : f;
+      if (!room(count, pts.length, emptyIn(places, count, sparse, ref))) return;
       const values: string[] = emptyValues(count, sparse);
       for (let k = 0; k < pts.length; k++) {
         const i = places[k];
@@ -295,7 +303,7 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
         // (labels stay labels: one that reads as a number or starts with = is not made one)
         if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = text || !Number.isFinite(Number(v)) ? textInput(v) : v;
       }
-      out.push({ ref: block ? block.ref(li) : f, values, ...(sparse ? { sparse } : {}) });
+      out.push({ ref, values, ...(sparse ? { sparse } : {}) });
     });
   }
   // a name given by reference
@@ -310,7 +318,7 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');
       const places = placesOf(pts), said = kids(cache, 'ptCount')[0]?.getAttribute('val'), count = pointCount(said, places, cut, pointsOf(places, said)), sparse = isSparse(count, pts.length);
-      if (!room(count, pts.length, sparse ? gapsIn(places, count) : 0)) continue;
+      if (!room(count, pts.length, emptyIn(places, count, sparse, f))) continue;
       const values: string[] = emptyValues(count, sparse);
       for (let k = 0; k < pts.length; k++) {
         const i = places[k];
@@ -337,7 +345,7 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
     lvls.forEach((lvl, li) => {
       const pts = kids(lvl, 'pt');
       const sparse = isSparse(n, pts.length);
-      if (li >= block.levels || !room(n, pts.length, sparse ? gapsIn(placesOf(pts), n) : 0)) return;
+      if (li >= block.levels || !room(n, pts.length, emptyIn(placesOf(pts), n, sparse, block.ref(li)))) return;
       const values = emptyValues(n, sparse);
       for (const pt of pts) {
         const i = Number(pt.getAttribute('idx'));
@@ -356,7 +364,7 @@ const CACHE_TOTAL = 1_000_000;
  * to no more than a gigabyte and has each point in its chart, in our own copy and in a workbook.
  */
 export const FILE_TOTAL = 20_000_000;
-/** And the most empty places before the points of its sparse caches: each becomes a row or a cell of its chart, so a small file could ask for a great many. */
+/** And the most empty places in its caches (emptyIn): each becomes a row or a cell of its chart, or takes room as it is read, so a small file could ask for a great many. */
 export const FILE_EMPTY = 5_000_000;
 
 /** What readChart gives. */

@@ -190,9 +190,27 @@ describe('the charts of a file together', () => {
     const read = (d: Document, before: number) => { const file = { values: 0, empty: before }, cut = { values: 0 }; return { places: cachesOf(d, cut, file).map((c) => [c.values.length, Object.keys(c.values).length]), cut: cut.values, empty: file.empty - before }; };
     expect(read(doc(said), 0)).toEqual({ places: [[100000, 2], [1, 1], [100000, 2]], cut: 0, empty: 0 });
     // (the last point of each list moved to its end)
-    const far = doc((x) => said(x).replace(/<c:pt idx="1"/g, '<c:pt idx="99999"'));
+    const last = (x: string) => said(x).replace(/<c:pt idx="1"/g, '<c:pt idx="99999"');
+    const far = doc((x) => last(x).replace(/\$3</g, '$100001<'));
     expect(read(far, 0)).toEqual({ places: [[100000, 2], [1, 1], [100000, 2]], cut: 0, empty: 2 * 99998 });
     expect(read(far, FILE_EMPTY - 99998)).toEqual({ places: [[100000, 2], [1, 1]], cut: 2, empty: 99998 });
+    // (past the cells of their references they make no rows, and take nothing from the file's other charts)
+    expect(read(doc(last), 0)).toMatchObject({ cut: 0, empty: 0 });
+  });
+
+  it('count the empty places of short lists, and of long ones not nearly empty, to the same limit', () => {
+    const b = newChartBox('line', 360, 216, [['', 'A'], ['x', '1'], ['y', '2']]);
+    const doc = (count: number, more = '') => new DOMParser().parseFromString(chartXml(b.chart, boxData(b)).replace(/<c:ptCount val="2"\/>/g, `<c:ptCount val="${count}"/>${more}`), 'application/xml');
+    const read = (d: Document, before: number) => { const file = { values: 0, empty: before }, cut = { values: 0 }; return { places: cachesOf(d, cut, file).map((c) => c.values.length), cut: cut.values, empty: file.empty - before }; };
+    expect(read(doc(1000), 0)).toEqual({ places: [1000, 1, 1000], cut: 0, empty: 2 * 998 });
+    expect(read(doc(1000), FILE_EMPTY - 998)).toEqual({ places: [1000, 1], cut: 2, empty: 998 });
+    expect(read(doc(1000), FILE_EMPTY)).toEqual({ places: [1], cut: 4, empty: 0 });
+    // (500 points in 2,000 places)
+    const points = Array.from({ length: 498 }, (_, i) => `<c:pt idx="${i + 2}"><c:v>1</c:v></c:pt>`).join('');
+    expect(read(doc(2000, points), FILE_EMPTY - 1500)).toEqual({ places: [2000, 1], cut: 500, empty: 1500 });
+    // (one with no points at all left out is said too)
+    const none = new DOMParser().parseFromString(new XMLSerializer().serializeToString(doc(1000)).replace(/<c:pt idx="[01]">.*?<\/c:pt>/gs, ''), 'application/xml');
+    expect(read(none, FILE_EMPTY - 5).cut).toBeGreaterThan(0);
   });
 
   it('put nearly empty lists where the same lists written out would go', () => {

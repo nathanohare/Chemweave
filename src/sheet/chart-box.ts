@@ -319,6 +319,20 @@ function squeeze(spans: [number, number][], base: number): { at: (n: number, sta
 
 /** The values a file keeps beside a reference of a chart. `sparse`: nearly all are empty, and only the others are set (by their places). */
 export interface ChartCache { ref: string; values: string[]; sparse?: boolean }
+/** The sheet and block a cache's reference names (one written bottom to top, or right to left, the right way round); null when it names none. */
+function cacheBlock(ref: string): { sheet: string; r1: number; c1: number; r2: number; c2: number } | null {
+  const col = (t: string) => [...t.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  const m = /^(?:'((?:[^']|'')+)'|([^!]+))!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?$/i.exec(ref.replace(/^=/, ''));
+  if (!m) return null;
+  const ca = col(m[3]), ra = Number(m[4]) - 1;
+  const cb = m[5] ? col(m[5]) : ca, rb = m[6] ? Number(m[6]) - 1 : ra;
+  const r1 = Math.min(ra, rb), r2 = Math.max(ra, rb), c1 = Math.min(ca, cb), c2 = Math.max(ca, cb);
+  // (a reference from a file outside the sheet's size, or at row 0, has no cells to put values in)
+  if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS) return null;
+  return { sheet: (m[1] ?? m[2]).replace(/''/g, "'"), r1, c1, r2, c2 };
+}
+/** How many cells a cache's reference has for its values: those placed past them are left out. */
+export function cacheCells(ref: string): number { const b = cacheBlock(ref); return b ? (b.r2 - b.r1 + 1) * (b.c2 - b.c1 + 1) : 0; }
 /** The most sheets a chart's data is taken from (as many as Excel lets a chart have series). */
 const MAX_BOX_SHEETS = 255;
 
@@ -333,18 +347,11 @@ const MAX_BOX_SHEETS = 255;
  * empty cells kept, where they are to be others than a file's usual.
  */
 export function boxFromCaches(chart: Chart, caches: ChartCache[], cut?: { values: number }, room?: { values: number; padding: number }): ChartBox {
-  const col = (t: string) => [...t.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
-  // each cache's sheet and block (a block written bottom to top, or right to left, the right way round)
+  // each cache's sheet and block
   const blocks: { sheet: string; r1: number; c1: number; r2: number; c2: number; values: string[]; sparse?: boolean }[] = [];
   for (const { ref, values, sparse } of caches) {
-    const m = /^(?:'((?:[^']|'')+)'|([^!]+))!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?$/i.exec(ref.replace(/^=/, ''));
-    if (!m) continue;
-    const ca = col(m[3]), ra = Number(m[4]) - 1;
-    const cb = m[5] ? col(m[5]) : ca, rb = m[6] ? Number(m[6]) - 1 : ra;
-    const r1 = Math.min(ra, rb), r2 = Math.max(ra, rb), c1 = Math.min(ca, cb), c2 = Math.max(ca, cb);
-    // (a reference from a file outside the sheet's size, or at row 0, has no cells to put values in)
-    if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS) continue;
-    blocks.push({ sheet: (m[1] ?? m[2]).replace(/''/g, "'"), r1, c1, r2, c2, values, sparse });
+    const at = cacheBlock(ref);
+    if (at) blocks.push({ ...at, values, sparse });
   }
   const sheetName = blocks[0]?.sheet;
   // (where a block's values go: down a column, across a row, or a block row by row, as far as the

@@ -6,6 +6,7 @@
 // (no ignore-case flag, which would make the lookahead refuse every spelling); other files write the same
 // token in their own literals, since a pattern is never built from text (docs/developers.md).
 
+import { maxOf, minOf } from '../../io/min-max';
 import { trimEndChars } from '../../text/space-runs';
 import { LIST_END } from './decimal-comma';
 import { endsInDeuterated, findSolvent } from './solvents';
@@ -92,13 +93,13 @@ export function withoutDecimalRatios(text: string): string {
   return text.replace(DECIMAL_RATIO, (all: string, a: string, b: string, c: string | undefined, at: number) => {
     const pair = Number(a) + Number(b), sum = pair + Number(c ?? 0);
     const near = (x: number, y: number): boolean => Math.abs(x - y) <= 0.005;
-    // (a third number larger than a pair that makes whole parts by itself, "9.5:0.5:77.0", or after one that makes 100 is the first shift, unless the three make 1, 10 or 100)
-    const shift = c !== undefined && near(pair, Math.round(pair)) && (Number(c) > pair || near(pair, 100)) && ![1, 10, 100].some((n) => near(sum, n));
+    // (a third number larger than a pair that makes whole parts by itself, "9.5:0.5:77.0", or after one that makes 100 is the first shift, unless the three make 1, 10 or 100, or it is 2 or less, "80.0:20.0:0.1")
+    const shift = c !== undefined && near(pair, Math.round(pair)) && (Number(c) > pair || (near(pair, 100) && Number(c) > 2)) && ![1, 10, 100].some((n) => near(sum, n));
     const w = shift ? all.slice(0, all.length - c!.length - 1) : all;
     // (three parts need no whole sum, "9.5:0.5:0.1"; the third has no space before it: "9.5:0.5: 77.0" is a ratio and a shift. With
     // slashes, "9.5/0.5/0.1", the first two or all three make 1, 10 or 100, as slashes stand between shifts too)
     const parts = c === undefined || shift ? near(pair, Math.round(pair)) : !all.includes('/') || [1, 10, 100].some((n) => near(pair, n) || near(sum, n));
-    if (!/\./.test(w) || (shift ? pair : sum) > 100.005 || !parts || /[\w.]/.test(text[at - 1] ?? '')) return all;
+    if (!/\./.test(w) || (shift || near(pair, 100) ? pair : sum) > 100.005 || !parts || /[\w.]/.test(text[at - 1] ?? '')) return all;
     const before = text.slice(Math.max(0, at - 60), at), after = text.slice(at + w.length, at + w.length + 60);
     const mixture = MIXTURE_BEFORE.exec(before)?.[1] ?? MIXTURE_AFTER.exec(after)?.[1];
     return mixture && findSolvent(subscriptsPlain(mixture)) ? ' '.repeat(w.length) + (shift ? ` ${c}` : '') : all;
@@ -142,14 +143,23 @@ const SPACED_LABELS = /((?:^|[,;])\s{0,3})[CH]\s{1,2}\d{1,2}[a-z'′″]{0,2}\s{
 /** The same with whole-number shifts among them, "C1, 171, C2, 60": every shift has a label, and one is too large for a label's number. */
 const WHOLE_COMMA_LABELS = /((?:^|[,;])\s{0,3})[CH]-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}(?=(\d{1,3})(?:\.\d{1,3})?\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?(?:[,;]\s{0,3}[CH]-?\d{1,2}[a-z'′″]{0,2}\s{0,2},|[.;,]?\s{0,3}$))/g;
 const COMMA_LABELS = /((?:^|[,;])\s{0,3})[CH]-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}(?=\d{1,3}\.\d{1,3}\s{0,3}(?:[,;(]|$))/g;
+/** Labels with a comma after them and any shifts, "C1, 14, C2, 21, C3, 60.5", "C1, 340, C2, 128.4": [2] and [3] the first two labels' numbers. */
+const COMMA_LABELED_ANY = /^\s*([CH])-?(\d{1,2})[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}(?:\.\d{1,3})?\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?[,;]\s{0,3}\1-?(\d{1,2})[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}(?![\d:=])/;
+/** Whether a list starts with such labels one after the other from 1, 2 or 3 ("δC14, 22, C15, 128" starts with a shift). */
+export function labelsFromFirst(list: string): boolean {
+  const m = COMMA_LABELED_ANY.exec(list);
+  return !!m && Number(m[2]) <= 3 && Number(m[2]) + 1 === Number(m[3]);
+}
 /** A peak list without such labels (SPACED_LABELS, COMMA_LABELS): their numbers are no shifts. One reader for both. */
 export function withoutListLabels(list: string): string {
-  let out = list;
+  // (whole numbers and decimals together, "C1, 14, C2, 21, C3, 28.5", every shift with its label, in one pass)
+  const all = [...list.matchAll(WHOLE_COMMA_LABELS)];
+  let out = all.length >= 2 && (all.some((m) => Number(m[2]) > 30) || labelsFromFirst(list)) ? list.replace(WHOLE_COMMA_LABELS, '$1') : list;
   for (const re of [SPACED_LABELS, COMMA_LABELS]) {
     if ((out.match(re)?.length ?? 0) >= 2) out = out.replace(re, '$1');
   }
   const whole = [...out.matchAll(WHOLE_COMMA_LABELS)];
-  if (whole.length >= 2 && whole.some((m) => Number(m[2]) > 30)) out = out.replace(WHOLE_COMMA_LABELS, '$1');
+  if (whole.length >= 2 && (whole.some((m) => Number(m[2]) > 30) || labelsFromFirst(out))) out = out.replace(WHOLE_COMMA_LABELS, '$1');
   return out;
 }
 
@@ -165,7 +175,7 @@ export const locantsEnd = (text: string, at: number): number => {
 };
 /** One shift of the literature's from the start of a text, or a range of them, with their details: [1] its first number, [2] what joins the ends,
  *  [3] its last, [4] the details. */
-const LITERATURE_SHIFT = /^\s{0,3}([-−]?\d{1,3}(?:\.\d{1,4})?)(?:\s{0,3}ppm(?![A-Za-z]))?(?:\s{0,3}([-−–—‐‑~]|(?:to|and)\s)\s{0,3}(?:(?:δ|𝛿)\s{0,3})?([-−]?\d{1,3}(?:\.\d{1,4})?)(?![\d.]))?(?:\s{0,3}ppm(?![A-Za-z]))?(?:\s{0,3}\(([^()]{0,80})\))?/u;
+const LITERATURE_SHIFT = /^\s{0,3}([-−]?\d{1,3}(?:\.\d{1,4})?)(?:\s{0,3}ppm(?![A-Za-z]))?(?:\s{0,3}([-−–—‐‑~]|(?:to|and)\s)\s{0,3}(?:(?:δ|𝛿)\s{0,3})?([-−]?\d{1,3}(?:\.\d{1,4})?)(?![\d.]))?(?:\s{0,3}ppm(?![A-Za-z]))?(?:\s{0,3}\(((?:[^()]|\([^()]{0,20}\)){0,80})\))?/u;
 /** How long that shift is. A second number is the list's own next shift, not the range's end, after an "and" but for a multiplet's close one, "5.32 and
  *  5.35 (m, 1H)", and after a dash when it is far and no multiplet, "5.32 – 4.50 (s, 1H)"; "7.80–6.50 (m, 5H)" is a range. */
 function literatureShift(text: string): number {
@@ -195,11 +205,13 @@ function literatureListEnd(text: string, at: number): number {
 /** A literature's word with its first shift after it, "lit. δH 7.30", "lit δ = 7.30", "Lit: 7.30", "cf. lit. in CDCl3: δ 7.30",
  *  or "lit. 7.30" with a decimal only: [1] what is before it. */
 const LITERATURE_FIRST = /(^|[^A-Za-z\d-])(?:[Cc]f\.?\s{0,3})?(?:[Ll]it(?:\.:?|:|(?=\s))|[Ll]iterature(?![A-Za-z.]):?)\s{0,3}(?:values?:?\s{1,3}|data:?\s{1,3})?(?:in\s{1,3}[^\s,;:δ𝛿()]{1,20}\s{0,3}[:,]?\s{0,3})?(?:[:,]\s{0,3})?(?:(?:δ|𝛿)\s{0,3}(?:[HC](?=[\s:=]|\d{1,3}\.\d))?\s{0,3}[:=]?\s{0,3}(?=[-−]?\d{1,3}(?!\d|\.?\d{0,3}\s{0,3}[Mm][Hh][Zz]))|(?=[-−]?\d{1,3}\.\d{1,4}(?!\d|\s{0,3}(?:[Mm][Hh][Zz]|°|%|K\b|m?g\b))))/gu;
-/** The first and the last shift of a stretch of a list, its brackets read past, or null: a decimal, or a number after a δ. */
-function shiftsAround(text: string): [number, number] | null {
-  const bare = withoutFrequencies(text.replace(/\((?:[^()]|\([^()]{0,300}\)){0,300}\)/g, ' '));
+/** A literature's shifts in square brackets, "171.4 [lit. δ 171.5]", "[reported δ 7.30 (d, J = 8.1 Hz)]". */
+export const LITERATURE_SQUARE = /\[\s{0,3}(?:[Cc]f\.?\s{0,3}(?:[Ll]it|δ)|[Ll]it(?:erature)?(?![A-Za-z])|[Rr]eported\s{0,3}δ)(?:[^[\]]|\[[^[\]]{0,20}\]){0,400}\]/g;
+/** The first, the last, the lowest and the highest shift of a stretch of a list, its brackets read past but for a label's own shift, "C1 (170.5)", or null: a decimal, or a number after a δ. */
+function shiftsAround(text: string): { first: number; last: number; low: number; high: number } | null {
+  const bare = withoutFrequencies(text.replace(/(?:C(?:q|H[23]?)?|H)[\s-]{0,2}\d{1,2}[a-z'′″]{0,2}\s{0,3}(?::|\(\s?(\d{1,3}\.\d{1,4})(?:[^()\d.](?:[^()]|\([^()]{0,40}\)){0,120})?\))/g, (_w, shift?: string) => `; ${shift ?? ''} `).replace(/\((?:[^()]|\([^()]{0,300}\)){0,300}\)/g, ' '));
   const n = [...bare.matchAll(/(?:^|[^\w.])(\d{1,3}\.\d{1,4})(?!\.?\d)(?!\s{0,3}(?:°|K\b|M\b|%))|δ\s?[HC]?\s?(\d{1,3})(?![\d.])/g)].map((m) => Number(m[1] ?? m[2]));
-  return n.length ? [n[0], n[n.length - 1]] : null;
+  return n.length ? { first: n[0], last: n[n.length - 1], low: minOf(n), high: maxOf(n) } : null;
 }
 /**
  * A report without the literature's shifts written after its own, "7.26 (s, 1H), lit. δH 7.30, 2.10 (s, 3H)", also where its own list has no δ. A whole list goes
@@ -211,7 +223,7 @@ export function withoutLiteratureShifts(text: string): string {
   if (!/[Ll]it/.test(text)) return text;
   const heads = [...text.matchAll(/NMR|δ\s?[HC](?![a-z])/g)].map((m) => m.index);
   if (!heads.length) heads.push(text.search(/δ/));
-  let out = '', from = 0, depth = 0, counted = 0, head = 0, firstOf = -1, first: number | null = null;
+  let out = '', from = 0, depth = 0, counted = 0, head = 0, firstOf = -1, opening: ReturnType<typeof shiftsAround> = null;
   for (const m of text.matchAll(LITERATURE_FIRST)) {
     const start = m.index + m[1].length;
     if (start < from) continue;
@@ -220,13 +232,14 @@ export function withoutLiteratureShifts(text: string): string {
     const at = heads[head];
     if (depth || at < 0 || at >= start) continue;
     // (the list's first shift is looked for once, so many literature words are read in one pass)
-    if (firstOf !== at || first === null) { firstOf = at; first = shiftsAround(text.slice(Math.max(at, from), Math.min(start, Math.max(at, from) + 600)))?.[0] ?? null; }
-    if (first === null) continue;
-    const before = text.slice(Math.max(at, start - 60), start), last = shiftsAround(text.slice(Math.max(at, from, start - 200), start))?.[1] ?? first;
+    if (firstOf !== at || !opening) { firstOf = at; opening = shiftsAround(text.slice(Math.max(at, from), Math.min(start, Math.max(at, from) + 600))); }
+    if (!opening) continue;
+    const before = text.slice(Math.max(at, start - 60), start), closing = shiftsAround(text.slice(Math.max(at, from, start - 200), start)) ?? opening;
+    const first = opening.first, last = closing.last, low = Math.min(opening.low, closing.low), high = Math.max(opening.high, closing.high);
     const end = m.index + m[0].length, value = Number(/[-−]?\d{1,3}(?:\.\d{1,4})?/.exec(text.slice(end, end + 12))![0].replace('−', '-'));
     // (it starts there again only when its next shift is still one of the list's, not one below its last: "7.30, 7.26, lit. δH 7.29, 3.70, 2.10")
     const next = /^[-−]?\d{1,3}(?:\.\d{1,4})?\s{0,3}(?:\([^()]{0,80}\)\s{0,3})?(?:,|and\s)\s{0,3}(\d{1,3}(?:\.\d{1,4})?)(?!\d|\s?[A-Z])/.exec(text.slice(end, end + 110));
-    const near = Math.max(Math.max(first, last) > 15 ? 0.5 : 0.1, Math.abs(last) * 0.02), inside = !!next && Number(next[1]) >= Math.min(first, last) - near && Number(next[1]) <= Math.max(first, last) + near;
+    const near = Math.max(Math.max(first, last) > 15 ? 0.5 : 0.1, Math.abs(last) * 0.02), inside = !!next && Number(next[1]) >= low - near && Number(next[1]) <= high + near;
     const again = first !== last && inside && Math.abs(value - first) < Math.abs(value - last);
     const whole = /[;.\n]\s{0,3}$/.test(before) || again;
     // (one with a decimal comma waits for withoutLaterLiterature, after the commas are read)
@@ -380,9 +393,9 @@ function ratioColon(text: string, at: number): boolean {
 }
 /** A bracket that holds one decimal only, a shift written as a label's detail, "C1 (170.5)", "C1 (170.5 ppm, C=O)"; with its group and no "ppm", "C1
  *  (170.5, C=O)" ([1]), only after a label (LABEL_JUST_BEFORE). */
-const BRACKETED_DECIMAL = /\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}(?:ppm\s{0,3}(?:,[^()]{1,40})?|(,[^()]{1,40}))?\)/y;
+const BRACKETED_DECIMAL = /\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}(?:\s?[-‒–—−]\s?\d{1,3}[.,]\d{1,3})?\s{0,3}(?:ppm\s{0,3}(?:,(?:[^()]|\([^()]{0,40}\)){1,120})?|(,(?:[^()]|\([^()]{0,40}\)){1,120}))?\)/y;
 /** A carbon's or hydrogen's label at the end of a text, "C1 ", "Cq-4"; not a compound's code, "A1 (25.0, TFA salt)". */
-export const LABEL_JUST_BEFORE = /(?:^|[^A-Za-z\d])(?:Cq?|H)-?\d{1,3}[a-z']{0,3}\s{0,3}$/;
+export const LABEL_JUST_BEFORE = /(?:^|[^A-Za-z\d])(?:C(?:q|H[23]?)?|H)-?\d{1,3}[a-z'′″]{0,3}\s{0,3}$/;
 /** A whole number with a bracket after it that holds no frequency: "170 (C=O)", "7 (ArH)", or a compound's number, "3 (major isomer)". */
 const WEAK_TOKEN = /\d{1,5}\s{0,3}\((?!\s{0,3}\d{2,4}(?:[.,]\d{1,6})?\s{0,3}[Mm][Hh][Zz])/y;
 /** The end of a sentence: a full stop with a capital letter, a bracket or the end of the text after it. */
