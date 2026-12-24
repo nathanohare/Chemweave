@@ -176,8 +176,20 @@ interface Section {
 /** `gen`: the word General inside a longer format (General" mg", [Red]General), the number shown as General shows it. */
 type Part = { k: 'lit'; s: string } | { k: 'code'; s: string } | { k: 'gen'; s: string };
 
-/** Split a format into its sections (positive; negative; zero; text) and each into literal and code parts. */
-function parseSections(code: string): Section[] {
+/** The formats split so far: one format is asked for at each of the cells that have it. */
+const splitFormats = new Map<string, readonly Section[]>();
+
+/** Split a format into its sections (positive; negative; zero; text) and each into literal and code parts (kept: never change them). */
+function parseSections(code: string): readonly Section[] {
+  let known = splitFormats.get(code);
+  if (!known) {
+    if (splitFormats.size >= 500) splitFormats.clear();
+    splitFormats.set(code, known = splitSections(code));
+  }
+  return known;
+}
+
+function splitSections(code: string): Section[] {
   const sections: Section[] = [];
   let cur: Section = { parts: [] };
   const pushLit = (s: string) => {
