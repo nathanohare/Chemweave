@@ -1610,7 +1610,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const cross = (p.x - at.x) * (r.y - at.y) - (p.y - at.y) * (r.x - at.x);
       return Math.abs(cross) < 0.05 * Math.hypot(p.x - at.x, p.y - at.y) * Math.hypot(r.x - at.x, r.y - at.y);
     };
-    const oneOn = drawnOn.length >= 2 && !(drawnOn.length === 2 && inLine()) && drawnOn.every((bid) => doc.bonds.get(bid)!.order === 1) && g.bonds.filter((b) => b.a === 0 || b.b === 0).length === 1;
+    // (with two groups in it, CMe(OH), nothing drawn says which is where)
+    const oneGroup = g.bonds.filter((b) => b.a === 0 || b.b === 0).length === 1;
+    const oneOn = drawnOn.length >= 2 && !(drawnOn.length === 2 && inLine()) && drawnOn.every((bid) => doc.bonds.get(bid)!.order === 1) && oneGroup;
     const three = oneOn && drawnOn.length === 3 && !isMetal(g.atoms[0].z) ? marksAround(doc, id, stand?.moves) : null;
     if (three) { const kept = keptMark(three); for (const l of three) if (l.up && l.bid !== kept) unsaid.add(l.bid); }
     g.atoms.forEach((ga, k) => {
@@ -1625,7 +1627,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
       map.push(k === 0 ? id : -1);
       // (the atom the label is on has its own place, opposite its bonds, where it is laid out for its wedge or double bond: CHMe shows its R or S)
-      if (g!.atoms.length > 1 && !(k === 0 && (oneOn || (laid && shown && bent)))) inLabel.push(base + k);
+      if (g!.atoms.length > 1 && !(k === 0 && (oneOn || (oneGroup && laid && shown && bent)))) inLabel.push(base + k);
     });
     // (a chain double bond inside the label, the CH=CH of CH=CHCH3, is "cis or trans", 3, as a
     // written group's is: its atoms are placed by the layout, not drawn, so their coordinates must
