@@ -704,9 +704,29 @@ export class SheetFormatting {
       if (!free) sh.insertRows(row, 1);
       const range = { ...R, r1: row, r2: free ? R.r2 : R.r2 + 1 };
       const names = tableColumnNames(Array.from({ length: R.c2 - R.c1 + 1 }, (_, i) => was.columns?.[i]?.name ?? ''));
-      names.forEach((n, i) => sh.setInput(row, R.c1 + i, textInput(n)));
+      // (as text, one like "5 g" too, which a column in mg would take for 5000)
+      names.forEach((n, i) => { const t = textInput(n); sh.setInput(row, R.c1 + i, /^\s*[+\-−]?\.?\d/.test(t) ? `'${t}` : t); });
       sh.setTables(sh.tables.map((x) => (x.id === t.id ? { ...x, header: true, range } : x)));
       if (!sh.filter && !was.noFilter) sh.setFilter({ range, conditions: {} });
+    });
+  }
+
+  /**
+   * Header Row turned off, as in Excel: the header row's cells are cleared (nothing moves), and the table begins at its first record. It keeps
+   * its columns' names, for formulas that use them and for Header Row turned on again, and has no filter buttons meanwhile.
+   */
+  removeHeaderRow(t: TableDef): void {
+    const s = this.host.view.sheet, was = s?.tables.find((x) => x.id === t.id);
+    if (!s || !was?.header) return;
+    const R = was.range;
+    if (R.r2 - R.r1 < (was.totals ? 2 : 1)) { this.host.flash('A table without a header row needs at least one row of data.'); return; }
+    const names = tableColumnNames(Array.from({ length: R.c2 - R.c1 + 1 }, (_, i) => s.shownText(R.r1, R.c1 + i)));
+    this.host.edit('Header Row', (sh) => {
+      const F = sh.filter?.range;
+      if (F && F.r1 === R.r1 && rangesOverlap(F, R)) sh.setFilter(null);
+      sh.clear({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c2 }, 'contents');
+      const calc = (n: string) => was.columns?.find((x) => x.name.toLowerCase() === n.toLowerCase());
+      sh.setTables(sh.tables.map((x) => (x.id === t.id ? { ...x, header: false, columns: names.map((name) => ({ ...calc(name), name })), range: { ...R, r1: R.r1 + 1 } } : x)));
     });
   }
 

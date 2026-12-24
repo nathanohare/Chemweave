@@ -266,7 +266,7 @@ describe('Group on rows past the last in use, to the end of the sheet', () => {
   it('groups as many as it can and says how many', () => {
     const wb = new Workbook(), s = wb.sheet, flashes: string[] = [];
     wb.edit('data', () => s.setInput(0, 0, 'a'));
-    const ui = (R0: Range) => new SheetOutline({ view: { sheet: s, sel: { range: R0 } }, edit: (l: string, fn: (s: Sheet) => void) => wb.edit(l, () => fn(s)), flash: (m: string) => { flashes.push(m); } } as never);
+    const ui = (R0: Range) => new SheetOutline({ view: { sheet: s, sel: { range: R0 }, areas: () => [R0] }, edit: (l: string, fn: (s: Sheet) => void) => wb.edit(l, () => fn(s)), flash: (m: string) => { flashes.push(m); } } as never);
     ui(R(50, 0, MAX_ROWS - 1, MAX_COLS - 1)).group();
     expect(s.rowLevels.size).toBe(10000);
     expect(flashes).toEqual(['Only the first 10,000 rows selected are grouped. Select the rest again to group those too.']);
