@@ -18,6 +18,9 @@ import { shapeMathPicture } from '../src/deck/equation';
 import { fromDataUrl } from '../src/render/images';
 import { Renderer } from '../src/render/renderer';
 import { readCdxml } from '../src/io/cdxml';
+import { defaultMaster, WIDE } from '../src/deck/deck';
+import { writePptx } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
 import { writeCdxml } from '../src/io/cdxml-write';
 import './doc-mode-harness';
 
@@ -30,13 +33,17 @@ const ink = (t: string) => shown([...drawn(text(t)).captions.values()][0].runs);
 describe('an ion that can\'t be told, in converted ink', () => {
   it('is drawn as it was written, and noted', () => {
     // nitrate typed with a charge of 1, vanadyl or dioxovanadium, and gold and phosphorus clusters (textbook)
-    for (const t of ['NO31-', '(NO31-)', 'VO2+', 'Au25-', 'Au144-', 'P25-']) {
+    for (const t of ['NO31-', '(NO31-)', 'VO2+', 'Au25-', 'Au144-', 'P25-', '[Au25-]', '[Ag44-]']) {
       expect(ink(t).replace(/[<>]/g, ''), t).toBe(t);
-      expect(draw.unsureCharges(text(t).item), t).toContain(`Left ${t.replace(/[()]/g, '')} as typed`);
+      expect(draw.unsureCharges(text(t).item), t).toContain(`Left ${t.replace(/[()[\]]/g, '')} as typed`);
     }
     expect(draw.unsureCharges(text('VO2+ and Au25-').item)).toContain('Left VO2+, Au25- as typed');
     // (what is sure of it is still a formula: dihydrogenphosphate and triflate typed with a charge of 1)
     expect(['H2PO41-', 'CF3SO31-', '2NO31-', 'VO2+(aq)'].map(ink)).toEqual(['<H2PO>41-', '<CF3SO>31-', '2<NO>31-', '<VO>2+(aq)']);
+    // (a plus is never a bond, whatever comes after it)
+    for (const t of ['Bi95+ in water', 'Bi95+(aq)']) expect(draw.unsureCharges(text(t).item), t).toContain('Left Bi95+ as typed');
+    // the 2 of a metal dimer with a bond after it, in a bracket that goes on, is no charge (Cotton, Murillo and Walton, Multiple Bonds between Metal Atoms)
+    expect(ink('[Rh2-(cod)2]')).not.toContain('^');
     expect(draw.unsureCharges(text('Fe(NO31-)').item)).toContain('Left NO31- as typed');
     expect(draw.unsureCharges(text('((SO4)2-)').item)).toContain('Left (SO4)2- as typed');
   });
@@ -103,6 +110,7 @@ describe('what the AI Assistant proposes and leaves out', () => {
     expect([two.actions.length, two.prose]).toEqual([1, 'Here.\n\n2 proposed structures were left out: their SMILES have a space in them, with other text after it (ethanol; ethane).']);
     expect(says({ type: 'structure', smiles: ' ' }, note).prose).toBe('Here.\n\nA proposed structure was left out: it has no SMILES.');
     expect(says({ type: 'text' }, { type: 'check', findings: [{}] }, note).prose).toBe('Here.\n\n2 other proposed changes were left out: they were not complete.');
+    expect(says({ type: 'structure' }, { type: 'check' }, { type: 'check', findings: [{ text: 'Fine', level: 'ok' }, {}, { text: ' ' }] }).prose).toBe('Here.\n\nA proposed structure was left out: it has no SMILES.\n\nOne other proposed change was left out: it was not complete.\n\n2 findings of the check were left out: they have no text.');
     const many = says(...Array.from({ length: 12 }, () => note));
     expect([many.actions.length, many.prose]).toEqual([10, 'Here.\n\nOnly the first 10 proposed changes are shown; 2 more were left out. Ask for the rest in another question.']);
   });
@@ -112,6 +120,16 @@ describe('what the AI Assistant proposes and leaves out', () => {
 });
 
 describe('ink that was renamed', () => {
+  it('has only a pen there is, from a .pptx file too', async () => {
+    const back = async (pen: string) => {
+      const d = new Doc();
+      d.edit('Draw', () => { d.addShape({ kind: 'geo', geo: 'ink:2:0,0,40,20', name: 'Bond', pen, x1: 100, y1: 100, x2: 140, y2: 120 } as never); });
+      const read = readPptx(await writePptx({ size: WIDE, master: defaultMaster(), slides: [{ layout: 'blank', doc: d, notes: '' }] }, { picture: async () => null, svgToPng: async () => new Uint8Array() }));
+      const got = read.slides[0].contents.shapes.find((x) => x.name === 'Bond')!;
+      return [got.pen, isHandwriting(got)];
+    };
+    expect([await back('pen'), await back('bogus')]).toEqual([['pen', true], [undefined, false]]);
+  });
   const stroke = (tool: Stroke['tool'], transparency: number): Stroke => ({ tool, color: '#e53935', width: 2, pts: [{ x: 10, y: 10 }, { x: 60, y: 30 }], transparency });
   const made = (s: Stroke, name: string | undefined) => { const doc = new Doc(); const { id } = doc.edit('ink', () => doc.addShape(inkShape(s)! as never)); doc.edit('Rename', () => doc.updateShape(id, { name })); return { doc, s: doc.shapes.get(id)! }; };
   it('keeps its pen, through a file too', () => {

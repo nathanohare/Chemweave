@@ -188,7 +188,7 @@ const MOST_ACTIONS = 10;
 /** The whole actions in a list, in order; `left`: what is said of those left out, as they aren't well formed or are too many. */
 function actionsIn(list: unknown[], left: string[]): AssistantAction[] {
   const actions: AssistantAction[] = [], structures: string[] = [];
-  let odd = 0;
+  let odd = 0, blank = 0;
   for (const a of list.slice(0, MOST_ACTIONS)) {
     const r = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;
     if (r.type === 'structure' && typeof r.smiles === 'string') {
@@ -205,21 +205,24 @@ function actionsIn(list: unknown[], left: string[]): AssistantAction[] {
       actions.push({ type: 'structure', smiles, ...(typeof r.name === 'string' && r.name.trim() ? { name: cutAt(r.name.trim(), 300) } : {}), replace: r.replace === true });
     } else if (r.type === 'check' && Array.isArray(r.findings)) {
       const findings: Finding[] = [];
+      let empty = 0;
       for (const f of r.findings.slice(0, 30)) {
         const o = (f && typeof f === 'object' ? f : {}) as Record<string, unknown>;
-        if (typeof o.text !== 'string' || !o.text.trim()) continue;
+        if (typeof o.text !== 'string' || !o.text.trim()) { empty++; continue; }
         const level = o.level === 'ok' || o.level === 'warn' ? o.level : 'note';
         const step = typeof o.step === 'number' && Number.isInteger(o.step) && o.step > 0 ? o.step : undefined;
         findings.push({ level, text: cutAt(o.text.trim(), 600), ...(step ? { step } : {}) });
       }
-      if (findings.length) actions.push({ type: 'check', findings });
-      else if (r.findings.length) odd++;
+      if (findings.length) { actions.push({ type: 'check', findings }); blank += empty; }
+      else if (empty) odd++;
     } else if (r.type === 'text' && typeof r.text === 'string' && r.text.trim()) {
       actions.push({ type: 'text', text: cutAt(r.text.trim(), 20000), replace: r.replace === true });
-    } else if (r.type === 'text') odd++; // (of another kind, it is no proposal this app knows)
+    } else if (r.type === 'structure') structures.push('');
+    else if (r.type === 'text' || r.type === 'check') odd++; // (of another kind, it is no proposal this app knows)
   }
   pushAll(left, structuresLeftOut(structures));
   if (odd) left.push(odd === 1 ? 'One other proposed change was left out: it was not complete.' : `${odd} other proposed changes were left out: they were not complete.`);
+  if (blank) left.push(blank === 1 ? 'One finding of the check was left out: it has no text.' : `${blank} findings of the check were left out: they have no text.`);
   const more = list.length - MOST_ACTIONS;
   if (more > 0) left.push(`Only the first ${MOST_ACTIONS} proposed changes are shown; ${more === 1 ? 'one more was' : `${more} more were`} left out. Ask for the rest in another question.`);
   return actions;

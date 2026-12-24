@@ -91,6 +91,16 @@ function bracketBefore(text: string, end: number): string {
   return text.slice(Math.max(0, i), end);
 }
 
+/** Where the formula that ends at `at` starts: back to a space or the start of the text. A bracket that opens before the ion and closes after it is no part of it: (NO31-), [Fe3+], [Au25-], ((SO4)2-). */
+function formulaStart(text: string, at: number): number {
+  let s = at;
+  for (let depth = 0; s > 0 && /[A-Za-z0-9()[\]]/.test(text[s - 1]); s--) {
+    if (/[)\]]/.test(text[s - 1])) depth++;
+    else if (/[([]/.test(text[s - 1]) && --depth < 0) break;
+  }
+  return s;
+}
+
 /**
  * The places of the digits and signs of the charges in `text` that are raised without being asked for
  * (labels of schemes and diagrams, converted ink): what Raise Charge Digits raises, less what is as
@@ -109,15 +119,17 @@ export function sureCharges(text: string): Set<number> {
     if (/\d/.test(t[i])) continue;
     const ion = run;
     run = [];
-    let from = i, word = i;
+    let from = i;
     while (from > 0 && /\d/.test(t[from - 1])) from--;
-    for (word = from; word > 0 && /[A-Za-z0-9()[\]]/.test(t[word - 1]);) word--;
+    const word = formulaStart(t, from);
     const formula = t.slice(word, from), symbols = formulaSymbols(formula) ?? [], last = symbols[symbols.length - 1], count = t.slice(from, i);
     // (TS23- and INT23-: the number of a transition state or an intermediate, not tritium's)
     if (symbols.includes('T')) continue;
     // (a plus is never a bond)
     const next = t.slice(i + 1, i + 3);
     if (t[i] !== '+' && (/^(?:>|\(?[\u0370-\u03ff\u00b5])/.test(next) || (count.length === 1 && !formula.endsWith(']') && /^(?:\[|\([A-Z[])/.test(next)))) continue;
+    // (nor inside a bracket that goes on after it, [Rh2-(cod)2])
+    if (t[i] !== '+' && t[word - 1] === '[' && /^[([]/.test(next)) continue;
     // (nor is the 2 of a metal dimer with a dash after it, [Rh(cod)Cl]2-(BINAP), as in the text over arrows)
     if (t[i] !== '+' && /^[24]$/.test(count) && t[from - 1] === ']' && dimerUnit(bracketBefore(t, from))) continue;
     if (count.length >= 2 && !formula.endsWith(']')) {
@@ -142,7 +154,7 @@ export function ionsAsTyped(text: string): { start: number; end: number; text: s
   const t = uncounted(text), sure = sureCharges(text), { edits, unsure } = readCharges(t, () => false);
   const out = unsure.filter((u) => !u.organic && !/[A-Za-z)]11.$/.test(u.text)).map(({ start, end, text: ion }) => ({ start, end, text: ion }));
   for (const { start: at } of edits) {
-    if (/\d/.test(t[at]) || sure.has(at) || /^(?:[>([]| [a-z])/.test(t.slice(at + 1, at + 3))) continue;
+    if (/\d/.test(t[at]) || sure.has(at) || (t[at] !== '+' && /^(?:[>([]| [a-z])/.test(t.slice(at + 1, at + 3)))) continue;
     let from = at;
     while (from > 0 && /\d/.test(t[from - 1])) from--;
     const element = [2, 1].find((n) => from >= n && elementNumber(t.slice(from - n, from)) !== undefined && !/[A-Za-z0-9)\]]/.test(t[from - n - 1] ?? ''));
@@ -178,14 +190,7 @@ function readCharges(text: string, isUp: (i: number) => boolean, from = 0, to = 
     let n = 0;
     if (prev === ']') n = digits.length;
     else if (prev === ')' || /[A-Za-z]/.test(prev)) {
-      // the formula before the digits: back to a space or the start of the text
-      let s = at;
-      // (a bracket that opens before the ion and closes after it is no part of it: (NO31-), [Fe3+], ((SO4)2-))
-      for (let depth = 0; s > 0 && /[A-Za-z0-9()[\]]/.test(text[s - 1]); s--) {
-        if (/[)\]]/.test(text[s - 1])) depth++;
-        else if (/[([]/.test(text[s - 1]) && --depth < 0) break;
-      }
-      const formula = text.slice(s, at);
+      const formula = text.slice(formulaStart(text, at), at);
       const symbols = formulaSymbols(formula);
       const leave = () => unsure.push({ start: at, end: sign + 1, text: formula + digits + m[2], organic: symbols!.length > 1 && symbols!.every((x) => /^[CHDT]$/.test(x)) });
       if (!symbols?.length || symbols.some((x) => elementNumber(x) === undefined && x !== 'Py' && !FORMULA_GROUP_NAMES.includes(x))) continue;
