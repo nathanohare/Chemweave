@@ -28,7 +28,7 @@ export function casHtml(state: CasState, i: number): { row: string; button: stri
   };
 }
 
-/** The caption the CAS caption button puts under a structure. */
-export function casRuns(cas: string): TextRun[] {
-  return [{ text: `CAS RN ${cas}` }];
+/** The caption the CAS caption button puts under a structure (`note`: the number is the enantiomer's, under a racemate). */
+export function casRuns(cas: string, note?: string): TextRun[] {
+  return [{ text: `CAS RN ${cas}${note ? ' (enantiomer)' : ''}` }];
 }
