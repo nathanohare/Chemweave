@@ -7,8 +7,11 @@
 import type { KeepStore } from './store';
 import { getText, getChecked, putText, keyPart } from './store';
 
-/** The longest one tab's recovery copy is waited for. */
-export const COPY_MS = 120_000;
+/** A recovery copy begun: what it is a copy of, and whether it is done. */
+interface Making { of: string; copy: ReturnType<Copyable['copy']>; done: boolean }
+
+/** The longest one tab's recovery copy holds up the other tabs'. */
+const COPY_MS = 30_000;
 
 /** When a file on disk last changed, and its size (to notice changes made elsewhere). */
 export interface FileStamp {
@@ -244,7 +247,9 @@ export class Recovery {
         // made records the new name only with the next copy, of what the tab then holds)
         const meta = { name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, ...flagsOf(t) };
         try {
-          const c = await this.made(t);
+          const c = await this.made(t, token);
+          // (saved while its copy was waited for: it needs none)
+          if (!t.dirty) { live.delete(t.id); continue; }
           const ext = /\.([A-Za-z0-9]+)$/.exec(c.name)?.[1] ?? 'bin';
           const file = `tab-${t.id}.${ext.toLowerCase()}`;
           await this.backAgain(file);
@@ -265,16 +270,30 @@ export class Recovery {
     });
   }
 
-  /** Copies being made, by tab: one that never finishes is not begun again. */
-  private making = new Set<number>();
+  /** Copies begun and not kept yet, by tab. */
+  private making = new Map<number, Making>();
 
-  /** The tab's copy, waited for no longer than COPY_MS, so one that never finishes doesn't hold up the other tabs'. */
-  private async made(t: Copyable): Promise<Awaited<ReturnType<Copyable['copy']>>> {
-    if (this.making.has(t.id)) throw new Error('its last recovery copy is still being made');
-    this.making.add(t.id);
+  /**
+   * The tab's copy, waited for no longer than COPY_MS, so that one that never finishes holds up the other tabs' only that long, and
+   * only once: it is not begun again beside itself. One that finishes later is the next round's, unless the tab has changed since.
+   */
+  private async made(t: Copyable, token: number): ReturnType<Copyable['copy']> {
+    const of = JSON.stringify([token, t.name, t.path]);
+    let m = this.making.get(t.id);
+    if (m && !m.done) throw new Error('its last recovery copy is still being made');
+    if (m?.of !== of) {
+      const begun: Making = { of, copy: t.copy(), done: false };
+      m = begun;
+      this.making.set(t.id, begun);
+      const over = () => { begun.done = true; };
+      begun.copy.then(over, over);
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('making its recovery copy took too long')), COPY_MS); });
-    try { return await Promise.race([t.copy().finally(() => this.making.delete(t.id)), late]); } finally { clearTimeout(timer); }
+    try { return await Promise.race([m!.copy, late]); } finally {
+      clearTimeout(timer);
+      if (m!.done) this.making.delete(t.id);
+    }
   }
 
   /**
@@ -346,6 +365,7 @@ export class Recovery {
     this.tabs.delete(id);
     this.tokens.delete(id);
     this.reopened.delete(id);
+    if (this.making.get(id)?.done) this.making.delete(id);
   }
 
   /** The tab is closed: its copy goes now, not with the next round of copies, so a crash before that doesn't bring back what was saved or discarded. */

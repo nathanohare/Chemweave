@@ -852,6 +852,13 @@ export class Workspace {
     next.windowOf = null;
     Object.assign(next, { ref: main.ref, name: main.name, stamp: main.stamp, stampUnknown: main.stampUnknown, autoSave: main.autoSave, savedAt: main.savedAt, savedHow: main.savedHow, savedEdits: main.savedEdits, dirty: main.dirty });
     for (const w of this.tabs) if (w.windowOf === main) w.windowOf = next;
+    // (a save of the file not over yet, on a drive that stopped answering: this window's saves wait for it too, or its older contents could land last)
+    const under = this.writing.get(main);
+    if (under) {
+      this.writing.set(next, under);
+      const over = () => { if (this.writing.get(next) === under) this.writing.delete(next); };
+      under.then(over, over);
+    }
     return next;
   }
 
@@ -2122,7 +2129,7 @@ export class Workspace {
     return this.writing.has(tab) || this.savingAs.has(tab);
   }
 
-  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. `own`: the app made the name up (io/files.ts writeFile); 'new': and only as a new file, a failure for one there already thrown on (fileThereAlready). `end`: lets go of the file this save took (takeHandle), when another place is asked for instead. */
+  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. `own`: the app made the name up (io/files.ts writeFile); 'new': only as a new file too, and the failure for one there already (fileThereAlready) is thrown on, for the caller to choose another name. `end`: lets go of the file this save took (takeHandle), when another place is asked for instead. */
   private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own: boolean | 'new' = false, end?: () => void): Promise<boolean> {
     // one save of a tab at a time, in the order they were asked for: an earlier save (AutoSave)
     // finishing after a later one would put the older contents back in the file
@@ -2296,16 +2303,19 @@ export class Workspace {
       if (!onDisk || (opts.copyIn && outside)) {
         // into the workspace folder, under a name no other file there has
         const ext = t.wordInside ? DOCX.extension : copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && (valuesFileLoses(t.book.sheet, extensionOf(t.name)) || formattedByHand(t.book)));
-        let name = freeName(safeFileName(withExtension(t.name, ext)), taken);
+        const first = safeFileName(withExtension(t.name, ext));
+        let name = freeName(first, taken);
         // (a file that arrives there between the look and the write is not replaced: the next name is tried)
-        for (let written: boolean | null = null; written === null;) {
-          while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(name, taken); }
+        for (let tries = 0, written = false; !written; tries++) {
+          while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(first, taken); }
           taken.add(name);
-          try { written = await this.writeTo(t, { kind: 'path', path: joinPath(folder, name) }, name, 'saved', [], false, 'new'); } catch (e) {
-            if (!fileThereAlready(e)) throw e;
-            name = freeName(name, taken);
+          try {
+            if (!(await this.writeTo(t, { kind: 'path', path: joinPath(folder, name) }, name, 'saved', [], tries > 0, 'new'))) return false;
+            written = true;
+          } catch (e) {
+            if (!fileThereAlready(e) || tries >= 100) { await showError(`Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`); return false; }
+            name = freeName(first, taken);
           }
-          if (written === false) return false;
         }
       } else if (t.dirty && opts.saveChanges) {
         if (!(await this.save(t))) return false;

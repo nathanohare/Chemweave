@@ -53,7 +53,7 @@ const LOCKS_END_MS = 2000;
 /** How long one tab's disk or lock check holds up the others'. It goes on by itself after that, and what it finds still counts. */
 const CHECK_MS = 2000;
 /** The longest one tab's AutoSave holds up the others': one that takes longer (a network drive that stopped answering) goes on by itself. */
-export const AUTO_SAVE_MS = 120_000;
+const AUTO_SAVE_MS = 120_000;
 /** The web version's browser lock for a running session is this plus the session's id. */
 const SESSION_LOCK = 'chemweave-session:';
 
@@ -122,7 +122,7 @@ export class Keeper {
   /** Writes started, by tab: a disk check that began before a write isn't trusted after it. */
   private writes = new Map<number, number>();
   private saving = false;
-  /** Tabs whose AutoSave took longer than AUTO_SAVE_MS and isn't over: not saved again until it is. */
+  /** Tabs whose AutoSave isn't over, one that outlasted AUTO_SAVE_MS too: not saved again until it is. */
   private slow = new Set<number>();
   private pointerDown = false;
   /** When the last key, wheel turn or pointer press came: a big drawing takes a moment to save, so not in the middle of typing or panning. */
@@ -288,7 +288,7 @@ export class Keeper {
 
   private async tick(): Promise<void> {
     if (this.ended) return;
-    const now = Date.now();
+    let now = Date.now();
     const p = this.prefs;
     // AutoSave, one tab at a time
     if (!this.saving && !this.busy()) {
@@ -299,6 +299,7 @@ export class Keeper {
         this.slow.add(tab.id);
         await within(this.ws.save(tab, 'autosaved').finally(() => { this.slow.delete(tab.id); this.auto.done(tab.id); }), AUTO_SAVE_MS);
         this.saving = false;
+        now = Date.now();
       }
     }
     // recovery copies, and saying the app is still running
@@ -384,7 +385,7 @@ export class Keeper {
     // a Save As meanwhile changes them all, never the format alone beside the old name)
     const tabs: Copyable[] = ws.fileTabs.map((t) => ({
       id: t.id, get name() { return t.name; }, mode: t.mode, get path() { return t.ref.kind === 'path' ? t.ref.path : null; }, get stamp() { return t.stamp; },
-      dirty: t.dirty, get token() { return ws.token(t); }, copy: () => ws.copyOf(t), get held() { return !!host.lent?.(t); },
+      get dirty() { return t.dirty; }, get token() { return ws.token(t); }, copy: () => ws.copyOf(t), get held() { return !!host.lent?.(t); },
       get v3000() { return !!t.v3000; }, get ketJson() { return !!t.ketJson; }, get wordInside() { return !!t.wordInside; }, get autoSave() { return flags(t).autoSave; }, get paused() { return flags(t).paused; },
     }));
     return this.recovery.copy(tabs).finally(() => this.tellUncopied());
