@@ -2848,8 +2848,11 @@ export class DocumentMode {
     const plain = tableTsv(shown);
     data.setData('text/plain', plain);
     const id = nextObjectId(f.t);
-    this.keepOwnCopy(f, { runs: [objectRun(id, {})], paras: [{}] }, plain, data, undefined, { [id]: { ...o, table } });
-    this.stampCopy(data, tableHtml(shown, { document: true }));
+    // (what is left out counts only what the markup view shows)
+    const seen = { ...table, rows: table.rows.map((row) => row.map((c) => ({ ...c, runs: shownOnly({ runs: c.runs, paras: [] }, f.review).runs }))) };
+    const block = { [id]: { ...o, table } }, runs = [objectRun(id, {})];
+    this.keepOwnCopy(f, { runs, paras: [{}] }, plain, data, undefined, block);
+    this.stampCopy(data, markLeftOut(tableHtml(shown, { document: true }), leftOutOf({ ...f.t.objects, [id]: { ...o, table: seen } }, runs)));
   }
 
   /** The text each field shows in other programs (a caption number shown as nothing is nothing there, not an invisible character). */

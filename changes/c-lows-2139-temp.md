@@ -1,0 +1,1 @@
+Fixed: Knowledge Base: Physical Constants and the Analysis panel no longer show a temperature at which a compound loses water, as in “loses 2H₂O at 120 °C”, or its glass transition temperature as its melting point.

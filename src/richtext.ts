@@ -241,7 +241,7 @@ export function commonStyle(runs: TextRun[], start: number, end: number): RunSty
  * A stretch widened to hold whole any slide citation or field it is partly on: each piece of one
  * would be filled in again as all of it, so its number would show twice.
  */
-function wholeFields(runs: readonly TextRun[], start: number, end: number): [number, number] {
+export function wholeFields(runs: readonly TextRun[], start: number, end: number): [number, number] {
   let at = 0, [a, b] = [start, end];
   for (const r of runs) {
     const to = at + r.text.length;
@@ -301,7 +301,8 @@ export function togglePatch(current: RunStyle, key: Toggle, base: RunStyle = {})
   if (!on && key === 'strike') return { strike: undefined, dstrike: undefined };
   // turning a subscript or superscript off goes back to formula style if that is the default
   if (!on) return key !== 'formula' && POSITION.includes(key) && base.formula ? { [key]: undefined, formula: true } : { [key]: undefined };
-  const patch: Partial<RunStyle> = { [key]: true };
+  // (put on over text of which a part has a double line: one plain line under all of it, as Word's Underline)
+  const patch: Partial<RunStyle> = { [key]: true, ...(key === 'underline' ? { ukind: undefined } : {}), ...(key === 'strike' ? { dstrike: undefined } : {}) };
   if (POSITION.includes(key)) for (const k of POSITION) if (k !== key) patch[k] = undefined;
   return patch;
 }
@@ -323,6 +324,7 @@ export const CLEARED: (keyof RunStyle)[] = [...RUN_LOOK_KEYS, 'wfx', 'wrx', 'pfx
 /** Clear Formatting: the text between two offsets back to plain text in the text's own font and size. */
 export function clearFormatting(runs: TextRun[], start: number, end: number): TextRun[] {
   if (end <= start) return normalizeRuns(runs.map((r) => ({ ...r })));
+  [start, end] = wholeFields(runs, start, end);
   const mid = sliceRuns(runs, start, end).map((r) => ({ ...r, ...clearPatch(r) }));
   return normalizeRuns([...sliceRuns(runs, 0, start), ...mid, ...sliceRuns(runs, end, plainText(runs).length)]);
 }

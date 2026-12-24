@@ -241,8 +241,8 @@ describe('a metal with two oxo groups and other ligands', () => {
     for (const x of ['Cl', 'Br', 'I']) expect(await smiles(labeled(`MoO2${x}(O2)`)), x).toBe(await smiles(labeled(`MoO2(${x})(O2)`)));
     for (const label of ['CrO(O2)2', 'MoO2(O2)', 'MoO(O2)2']) expect(count(label), label).toMatch(/^6 0 /);
     expect(count('TiO(O2)')).toMatch(/^4 0 /);
-    // (O2 with no oxide beside it is left as it was read, a neutral ligand to set by hand)
-    expect(count('Pt(PPh3)2(O2)')).toMatch(/^0 10 /);
+    // (and one with no oxide beside it, drawn as a peroxide on the metal: Pt(O2)(PPh3)2 is platinum(II), d⁸, 16 electrons; ibid., chapter 27)
+    expect(count('Pt(PPh3)2(O2)')).toMatch(/^2 8 16/);
   });
 });
 
