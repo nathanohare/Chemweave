@@ -4,7 +4,7 @@
 import { pushAll } from '../../io/min-max';
 import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
 import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, newState, NO_ID, replyIds, seqOf, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
-import { parseAnchor } from '../flag-threads';
+import { compoundAnchor, parseAnchor } from '../flag-threads';
 import { isByPlace } from '../ids';
 import { parsePyJson } from '../pyjson';
 import { SNAPSHOTS_DIR } from '../snapshot';
@@ -632,8 +632,8 @@ function saidIn(value: string | null, isResolved: boolean): string | null {
   const x = isResolved ? (parsePyJson(value) as Record<string, unknown> | null)?.flag : jsonValue(value).v;
   return x ? JSON.stringify(isObj(x) ? [x.comment, x.by, x.at] : x) : null;
 }
-/** The field that a comment is on ("c-1/yield"; null: a section's). */
-function commentPlace(thread: string): string | null { const at = parseAnchor(pathOf(thread)[1]); return at && at.kind !== 'section' ? `${at.id}/${at.field}` : null; }
+/** The thread of the field that a comment of its own is on (null: it is that one, or on no field). */
+function mainThread(thread: string): string | null { const at = parseAnchor(pathOf(thread)[1]); return at?.kind === 'note' ? THREADS + enc(compoundAnchor(at.id, at.field)) : null; }
 
 /**
  * A comment is in its field or in its thread (resolved), never in both, and what was answered to
@@ -652,26 +652,31 @@ function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
     for (const x of s.entries) next.add(x);
     next.add(entryAfter(s, view.who!, w.draft));
     const after = next.view(view.who);
+    // (all threads are gone with their file)
+    const isThere = (x: View, t: string): boolean => x.form(FLAGS_FILE) !== null && x.val(t) !== null, resolvedIn = (x: View, t: string): string | null => (isThere(x, t) ? saidIn(x.val(`${t}@resolved`), true) : null);
     const isBad = (t: string): boolean => {
-      const flag = flagOf(t), at = `${t}@resolved`, { owner } = regOf(flag)!, open = [view, after].map((x) => (owner && x.where(owner) === 'gone' ? null : saidIn(x.val(flag), false))), done = [view, after].map((x) => (x.val(t) === null ? null : saidIn(x.val(at), true)));
+      const flag = flagOf(t), at = `${t}@resolved`, { owner } = regOf(flag)!, open = [view, after].map((x) => (owner && x.where(owner) === 'gone' ? null : saidIn(x.val(flag), false))), done = [view, after].map((x) => resolvedIn(x, t));
       if (open[1] !== null && done[1] !== null) return open[0] === null || done[0] === null;
-      if (after.val(t) === null) {
+      // (an older resolved comment of the field, which this moved to a thread of its own, and which doesn't come back to the field's)
+      const main = mainThread(t);
+      if (main && s.version(main, e.id) && s.version(at, e.id)?.value && done[0] !== null && done[1] === null && resolvedIn(after, main) !== done[0]) return true;
+      if (!isThere(after, t)) {
         // (resolved in a thread that isn't there, or in the field again without the thread that was deleted since)
-        if (view.val(t) === null && after.val(at) !== null && w.changes.has(at)) return true;
+        if (!isThere(view, t) && after.form(FLAGS_FILE) !== null && after.val(at) !== null && w.changes.has(at)) return true;
         return open[0] === null && done[0] === null && open[1] !== null && !w.changes.has(t) && s.versions(t).some((v) => v.value !== null && (!v.entry || v.entry === e || hasSeen(e, v.entry)));
       }
       const had = open[0] ?? done[0], has = open[1] ?? done[1], isMoved = (open[1] === null) !== (open[0] === null);
       const replies = (s.file(fileKeyOf(t))?.parts.get(t)?.reply ?? []).filter((k) => after.val(k) !== null);
-      if (view.val(t) === null) return has === null && replies.length > 0;
+      if (!isThere(view, t)) return has === null && replies.length > 0;
       return had !== null && (has === null || (isMoved && has !== had)) && replies.some((k) => view.val(k) !== null);
     };
     const bad = [...about.keys()].filter(isBad);
     if (!bad.length) return;
     for (const t of bad) {
-      // (with an older comment of that field, kept in a thread of its own by whoever wrote this one over it)
-      const place = commentPlace(t);
-      for (const [u, keys] of about) if (u === t || (place && commentPlace(u) === place && s.version(u, e.id))) for (const k of keys) { w.changes.delete(k); stuck.add(k); }
+      for (const [u, keys] of about) if (u === t || (mainThread(u) === t && s.version(`${u}@resolved`, e.id)?.value)) for (const k of keys) { w.changes.delete(k); stuck.add(k); }
     }
+    // (the file stays for what stays in it)
+    if (w.changes.delete(`${FLAGS_FILE}@file`)) stuck.add(`${FLAGS_FILE}@file`);
     w.deletions = w.deletions.flatMap((d) => { const of = d.of.filter((k) => w.changes.has(k)); return of.length ? [{ ...d, of, with: d.with.filter((k) => w.changes.has(k)) }] : []; });
   }
 }
