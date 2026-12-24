@@ -27,7 +27,7 @@ import { notAfter } from '../regex-behind';
 export const NICKNAMES: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   Me: 'C', Et: 'CC', Pr: 'CCC', 'n-Pr': 'CCC', nPr: 'CCC', 'i-Pr': 'C(C)C', iPr: 'C(C)C', Bu: 'CCCC', 'n-Bu': 'CCCC', nBu: 'CCCC',
   'i-Bu': 'CC(C)C', iBu: 'CC(C)C', 's-Bu': 'C(C)CC', sBu: 'C(C)CC', 't-Bu': 'C(C)(C)C', tBu: 'C(C)(C)C',
-  Ph: 'c1ccccc1', C6H5: 'c1ccccc1', C6F5: 'c1c(F)c(F)c(F)c(F)c1F', C6H11: 'C1CCCCC1', Bn: 'Cc1ccccc1', Bz: 'C(=O)c1ccccc1', Ac: 'C(C)=O', Piv: 'C(=O)C(C)(C)C', Pv: 'C(=O)C(C)(C)C',
+  Ph: 'c1ccccc1', C6H5: 'c1ccccc1', C6F5: 'c1c(F)c(F)c(F)c(F)c1F', C6D5: 'c1c([2H])c([2H])c([2H])c([2H])c1[2H]', C6H11: 'C1CCCCC1', Bn: 'Cc1ccccc1', Bz: 'C(=O)c1ccccc1', Ac: 'C(C)=O', Piv: 'C(=O)C(C)(C)C', Pv: 'C(=O)C(C)(C)C',
   Boc: 'C(=O)OC(C)(C)C', Cbz: 'C(=O)OCc1ccccc1', Fmoc: 'C(=O)OCC1c2ccccc2-c2ccccc21', Troc: 'C(=O)OCC(Cl)(Cl)Cl',
   Alloc: 'C(=O)OCC=C', Allyl: 'CC=C', Ts: 'S(=O)(=O)c1ccc(C)cc1', Tos: 'S(=O)(=O)c1ccc(C)cc1', Ms: 'S(=O)(=O)C',
   Tf: 'S(=O)(=O)C(F)(F)F', MTPA: 'C(=O)C(OC)(C(F)(F)F)c1ccccc1', Ns: 'S(=O)(=O)c1ccc(cc1)[N+](=O)[O-]', TMS: '[Si](C)(C)C', TES: '[Si](CC)(CC)CC',
@@ -1498,9 +1498,9 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
     const clear = free(rings) ?? (rings.length ? free([]) : null);
     if (clear) return clear;
   }
-  // (a wedge's wide end needs more room: past 0.92 there is no bond left to cut back, and it would cover the sign)
+  // (a wedge's wide end needs more room: past 0.65 only a narrow stub of the wedge is left)
   // (two lines of a double bond with one cut to about a third read as a single bond)
-  if (first.worst <= 0.8 && first.widest <= 0.92 && first.lost <= 0.55) return home;
+  if (first.worst <= 0.8 && first.widest <= 0.65 && first.lost <= 0.55) return home;
   const raised = home.dy, lowered = baseline + size * 0.22;
   const spots = [
     dir !== 'up' && { x: -w / 2, dy: top - 0.05 * size },
@@ -3236,6 +3236,8 @@ function perhaloFirst(items: Item[], ext: number): Item[] | null {
   if (ext !== 1 || items.length < 3 || items.some(isBond) || !c || !x || !('tok' in c) || !('tok' in x) || c.tok.kind !== 'el' || c.tok.text !== 'C' || c.tok.charge || c.tok.mass
     || x.tok.kind !== 'el' || isH(x) || !oneBond(elementNumber(x.tok.text) ?? 0) || x.tok.charge || x.tok.count !== 2 * Math.max(1, c.tok.count) + 1) return null;
   const rest = items.slice(2), last = rest[rest.length - 1];
+  // (or an ether's or thioether's O or S alone, CF3O, C2F5O and CF3S: as OCF3, OC2F5 and SCF3 are)
+  if (rest.length === 1 && 'tok' in last && last.tok.kind === 'el' && ['O', 'S', 'Se'].includes(last.tok.text) && last.tok.count <= 1 && !last.tok.charge && !last.tok.mass) return [last, c, x];
   // (what is after it starts with a phenylene, or a C written with its own hydrogens or halogens, CH2 or CF2; the rest, C2F5CO, are read well already)
   const own = rest[1], withOwn = 'tok' in rest[0] && rest[0].tok.kind === 'el' && rest[0].tok.text === 'C' && !!own && 'tok' in own && own.tok.kind === 'el' && oneBond(elementNumber(own.tok.text) ?? 0);
   if (!(withOwn || isPhenylene(rest[0])) || !('tok' in last) || !(last.tok.kind === 'el' || isPhenylene(last))) return null;
@@ -3828,7 +3830,7 @@ const DONOR_ATOMS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
  * longer label) whose atoms read one by one would be wrong: unsaturated or charged (CN, N3, NO2,
  * NCO) or a ring (C6H5). Inside a longer label (CH2CN, OC6H5, CH2NO2) they are read as the group.
  */
-const FORMULA_GROUPS = ['C6H11', 'C6H5', 'C6F5', 'C10H7', 'C6H4', 'C5H5', 'C5Me5', 'C2H3', 'C3H5', 'NCO', 'NCS', 'NO2', 'N2+', 'N3', 'CN'];
+const FORMULA_GROUPS = ['C6H11', 'C6H5', 'C6F5', 'C6D5', 'C10H7', 'C6H4', 'C5H5', 'C5Me5', 'C2H3', 'C3H5', 'NCO', 'NCS', 'NO2', 'N2+', 'N3', 'CN'];
 /** Those that can stand before the ring they are on, 4-NO2C6H4 and CNC6H4. */
 const ON_RING: ReadonlySet<string> = new Set(['NO2', 'CN', 'N3']);
 /** Whether the next token starts a label or its brackets, after a ring position at most (4-). */

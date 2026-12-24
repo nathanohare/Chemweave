@@ -5,7 +5,7 @@
 import { isMetalAtom, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
 import { atomLabelGraph, labelOverValent } from './labels';
 import { AROMATIC_CHALCOGENS, aromaticCarbonIon, implicitHydrogens, lowestValence, maxValence, SYMBOLS } from './elements';
-import { atomCharge } from '../label-charge';
+import { atomCharge, chargeBeside } from '../label-charge';
 import { laterJoinValence } from './later-joins';
 import type { Vec } from '../geom';
 import { ringKey as key, ringsThroughBond } from './rings-through-bond';
@@ -23,7 +23,7 @@ export function takesBonds(a: Atom, bonds: number, doc?: Doc): boolean {
   if (a.label) {
     if (a.group || isMetalAtom(a)) return true;
     const later = doc ? laterJoinValence(doc, a.id, a.label, bonds) : 0;
-    return labelOverValent(a.label, bonds - later, a.charge).length === 0;
+    return labelOverValent(a.label, bonds - later, chargeBeside(a)).length === 0;
   }
   const max = maxValence(a.z, a.charge);
   return max === undefined || bonds <= max;
@@ -528,17 +528,17 @@ function kekuleRoles(doc: Doc, todo: Set<number>, atoms: number[], written?: Rea
       if (aromaticCarbonIon(a.z, ringCarbonCharge(a), k)) {
         hasCarbonIon = true;
         // The drawing uses this same donor test to place the charged carbon's H.
-        const room = a.label ? !labelOverValent(a.label, used + 1, a.charge).length : used + 1 <= (maxValence(a.z, a.charge) ?? 4);
+        const room = a.label ? !labelOverValent(a.label, used + 1, chargeBeside(a)).length : used + 1 <= (maxValence(a.z, a.charge) ?? 4);
         role = room && !doc.inOddAromaticRing(id) ? 'must' : 'none';
       } else {
-        const room = used < 4 && (!a.label || !labelOverValent(a.label, used + 1, a.charge).length);
+        const room = used < 4 && (!a.label || !labelOverValent(a.label, used + 1, chargeBeside(a)).length);
         role = !a.charge && room ? 'must' : 'none';
       }
     } else if (a.label && a.label !== SYMBOLS[a.z]) {
       // (an N⁺ or P⁺ labeled NH or NMe, as in pyridinium, still takes a double bond when its label
       // has room, whether the charge is the atom's or typed in the label, "NH+")
       const cation = atomCharge(a) > 0 && (a.z === 7 || a.z === 15);
-      role = cation && other + k < 4 && !labelOverValent(a.label, other + k + 1, a.charge).length ? 'must' : 'none';
+      role = cation && other + k < 4 && !labelOverValent(a.label, other + k + 1, chargeBeside(a)).length ? 'must' : 'none';
     }
     else if (a.radical) role = 'free';
     else if (a.z === 7 || a.z === 15) {
@@ -803,7 +803,7 @@ export function ringAromatic(doc: Doc, o: Bond): boolean {
   return o.order === 1.5 && !outsideValence(o) && !isMetalAtom(doc.atoms.get(o.a1)) && !isMetalAtom(doc.atoms.get(o.a2));
 }
 
-const aromaticRings = new WeakMap<Doc, { version: number; inRing: Map<number, boolean> }>();
+const aromaticRings = new WeakMap<Doc, { version: number; inRing: Map<number, boolean>; /** ringDoubles of each bond asked about, one set for its whole ring system. */ doubles: Map<number, ReadonlySet<number> | null> }>();
 
 /** Forget what aromaticBondInRing worked out for this drawing (Doc.restoreVersion). */
 export function forgetAromaticRings(doc: Doc): void {
@@ -820,11 +820,31 @@ export function aromaticBondInRing(doc: Doc, bondId: number): boolean {
   if (!b || !ringAromatic(doc, b)) return false;
   let memo = aromaticRings.get(doc);
   if (memo?.version !== doc.version) {
-    memo = { version: doc.version, inRing: new Map() };
+    memo = { version: doc.version, inRing: new Map(), doubles: new Map() };
     aromaticRings.set(doc, memo);
   }
   if (!memo.inRing.has(bondId)) for (const [id, ring] of systemRingBonds(doc, b.a1)) memo.inRing.set(id, ring);
   return memo.inRing.get(bondId) ?? false;
+}
+
+/**
+ * The bonds of this 1½ ring bond's whole ring system that are double where its double bonds are written out, or null when
+ * it is in no aromatic ring, or its system has no such pattern but one that gives a ring S, Se or Te a double bond in
+ * place of its lone pair (kekuleDoubles). Worked out once for a system in each version of the drawing.
+ */
+export function ringDoubles(doc: Doc, bondId: number): ReadonlySet<number> | null {
+  if (!aromaticBondInRing(doc, bondId)) return null;
+  const memo = aromaticRings.get(doc)!, known = memo.doubles.get(bondId);
+  if (known !== undefined) return known;
+  const system = new Set([bondId]);
+  for (const id of system) {
+    const b = doc.bonds.get(id)!;
+    for (const a of [b.a1, b.a2]) for (const n of doc.adj.get(a) ?? []) if (!system.has(n) && aromaticBondInRing(doc, n)) system.add(n);
+  }
+  let doubles = kekuleDoubles(doc, system, true);
+  if (doubles && [...doubles].some((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2].some((a) => { const { z, charge } = doc.atoms.get(a)!; return !charge && (z === 16 || z === 34 || z === 52); }); })) doubles = null;
+  for (const id of system) memo.doubles.set(id, doubles);
+  return doubles;
 }
 
 /**

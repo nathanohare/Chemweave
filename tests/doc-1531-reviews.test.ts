@@ -56,6 +56,17 @@ describe('superscripts in the titles of imported references', () => {
     const mml = '<mml:math><mml:msup><mml:mn>10</mml:mn><mml:mrow><mml:mo>-</mml:mo><mml:mn>6</mml:mn></mml:mrow></mml:msup></mml:math> M <math><msubsup><mi>SO</mi><mn>4</mn><mrow><mn>2</mn><mo>-</mo></mrow></msubsup></math>';
     expect(plainTitle(mml)).toBe('10⁻⁶ M SO4²⁻');
   });
+  it('take out a tag cut in two by another, and keep what only looks like one', () => {
+    expect(fromCrossref({ type: 'journal-article', title: ['<<named-content>named-content>Example</<named-content>named-content>'] }).title).toBe('Example');
+    expect(fromCrossref({ title: ['n < 5 and m > 3'] }).title).toBe('n < 5 and m > 3');
+  });
+  it('of any length are read, and a damaged one is read quickly', () => {
+    const long = 'word '.repeat(2000).trim();
+    expect(fromCrossref({ title: [long] }).title).toBe(long);
+    const start = performance.now();
+    fromCrossref({ title: ['<x'.repeat(20_000) + '>'.repeat(20_000)] });
+    expect(performance.now() - start).toBeLessThan(5000);
+  });
 });
 
 describe('a number turned in a cell too short for it', () => {

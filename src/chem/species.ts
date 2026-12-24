@@ -13,7 +13,7 @@ import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
+import { GROUP_LIKE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
@@ -605,7 +605,8 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   if (!split) return null;
   const { body, charge: written } = split;
   if (!body || /\s/.test(body) || !/^[A-Za-z0-9()[\]·•.*'′,\-]+$/.test(body) || /^\d/.test(body.replace(/^\d,\d-|^\d-/, 'x'))) return null;
-  const entry = lookUp(body, written), known = entry && fromEntry(entry, body, written);
+  // (Ac3+ is actinium's ion: the acetyl cation has one charge)
+  const entry = GROUP_LIKE.has(body) && Math.abs(written) > 1 ? null : lookUp(body, written), known = entry && fromEntry(entry, body, written);
   if (known && !known.expected) return known;
   // (chromate, dichromate, manganate, uranyl: the metal's oxo ion with the charge written)
   const metal = oxoMetalate(body, written);
@@ -617,7 +618,8 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   // (PO4 2−: phosphate with another charge than its own)
   if (known || metal === null) return known;
   // Na+, Fe3+, Cl−: one element with its charge
-  const z = elementNumber(body);
+  // (Ac+ and Ts+ are an acyl's and a sulfonyl's cation, not actinium's and tennessine's, whose own ions have a larger charge, Ac3+)
+  const z = GROUP_LIKE.has(body) && Math.abs(written) === 1 && NICKNAMES[body] ? undefined : elementNumber(body);
   if (z !== undefined && body !== 'D' && body !== 'T') {
     if (!written) {
       if (!opts.fragments) return null;
@@ -882,6 +884,20 @@ export function withoutPhase(name: string): string {
   return name.replace(/ ?\((?:g|l|s|aq)\)(?: (?:in|at) .*)?$/, '');
 }
 
+/** One thing a bracket after a reagent says of how it is used, not of what it is: a pressure, a balloon, an excess, how dry or fine it is. */
+const USE = /^(?:\d+(?:\.\d+)? ?(?:atm|bar|mbar|psig?|[kM]Pa|Torr|mm ?Hg)\.?(?: balloon)?|balloon|bubbled|gas(?:eous)?|excess|xs\.?|dry|anhydrous|(?:oven|flame)[- ]dried|(?:finely |freshly )?(?:ground|powdered|distilled|sublimed|recrystallized)|powder|granules?|pellets?|beads|turnings|shavings|dust|foil|wire|solid|neat|slow addition|dropwise|cat\.?|catalytic|activated|degassed)$/i;
+/**
+ * One reagent of a step, its phase or a note in brackets after it left off: H2 of "H2 (1 atm)", K2CO3 of
+ * "K2CO3 (powdered)". Only a note known to say nothing of the compound: "CuSO4 (pentahydrate)", "PdCl2 (dppf)" and
+ * "Et3N (hydrochloride)" are other compounds, and "NaH (60%)" is not all NaH.
+ */
+export function readReagent(name: string): Species | null {
+  const bare = withoutPhase(name), whole = readSpecies(bare);
+  if (whole) return whole;
+  const m = / ?\(([^()]{1,60})\)$/.exec(bare);
+  return m && m[1].split(/[,;]/).every((x) => USE.test(x.trim())) ? readSpecies(withoutPhase(bare.slice(0, m.index))) : null;
+}
+
 /**
  * The species a text box over or under a reaction arrow names when the step's reagents are read
  * (Copy Reaction as SMILES, Stoichiometry Table): such text stays text in the drawing's own formula
@@ -898,7 +914,7 @@ export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | nul
   // (a phase and what follows it are left off one reagent alone: "NH3 (l) at reflux, NaBH4" names two, and
   // an amount, "HCl (g) in dioxane (2 equiv)", is one the Stoichiometry Table reads with its reagent)
   const [piece, next] = reagentPieces(text);
-  return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readSpecies(withoutPhase(piece.name));
+  return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readReagent(piece.name);
 }
 
 /**
@@ -1088,6 +1104,10 @@ export function ionAsLabel(a: Pick<Atom, 'label' | 'charge'>): boolean {
   return !!sp?.written && sp.expected === undefined;
 }
 
+/** Whether a label with no bond is a listed compound, NH4Cl, NaHCO3 or HNO3: drawn and checked as that (aloneGraph), not atom by atom from its text. */
+export const isLoneCompound = (a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>): boolean =>
+  !a.charge && !!a.label && !!aloneGraph(a, 0) && readSpecies(a.label, { fragments: true })?.kind === 'reagent';
+
 /**
  * A label's atoms with their charges, hydrogens and unpaired electrons where it stands on its own (no bond that counts
  * in its valence) and is read as an inorganic molecule or ion: O2 with a −, KO2, Na2O2, ozone, SO4 with a 2−. Expand
@@ -1104,8 +1124,11 @@ export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope
   // (the ions of Fe2(C2O4)3, with a charge or none)
   const salt = splitCharge(a.label);
   if (g && salt && readMetalSalt(salt.body, a.charge || salt.charge)) return g;
+  // (a listed compound with carbon in it, NaHCO3, DMF or NBS, is that compound, not the group its text reads as)
+  // (nor has the acetyl or tosyl cation, Ac+ or Ts+, on its own an open bond)
+  const compound = read?.kind === 'reagent' || (read?.kind === 'cation' && !!read.written);
   // (carbon in a listed ion that its text reads as something else or not at all, C2O42− or C6H5O73−, is drawn as that ion)
   const listed = a.charge ? loneIon(a.label, a.charge) : read?.kind === 'anion' ? read.graph : null;
-  const carbon = !(listed && (netCharge(listed) < -1 || labelOverValent(a.label, 0, a.charge).length));
+  const carbon = !compound && !(listed && (netCharge(listed) < -1 || labelOverValent(a.label, 0, a.charge).length));
   return g && g.atoms.length > 1 && !g.atoms.some((x) => x.dummy || (x.z === 6 && carbon)) && !g.bonds.some((b) => b.order === 9) ? g : null;
 }

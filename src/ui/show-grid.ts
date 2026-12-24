@@ -1,7 +1,7 @@
 // Every slide of a running show as a picture to pick (G, the show's menu, a Slide Picker action
 // button): over the show in the slide show, and over the presenter's own window in presenter view.
 
-import type { Deck } from '../deck/deck';
+import { firstSlideNumber, type Deck } from '../deck/deck';
 import type { Player } from '../deck/playback';
 import { paintSlide } from '../deck/slide-view';
 import { paintFewAtATime, repaintWhenPictures } from '../render/images';
@@ -20,6 +20,8 @@ export class ShowGrid {
     grid.setAttribute('aria-label', 'Slides');
     grid.addEventListener('click', (e) => { e.stopPropagation(); if (e.target === grid) this.close(); });
     const order = p.order ?? d.slides.map((_, i) => i).filter((i) => !d.slides[i].hidden);
+    // (each by its slide's number, as the slide list and the slide itself show it: the number to type)
+    const first = firstSlideNumber(d.settings);
     const W = 220, H = Math.round((W * d.size.h) / d.size.w);
     const todo: [HTMLCanvasElement, number][] = [];
     for (const [n, i] of order.entries()) {
@@ -28,12 +30,12 @@ export class ShowGrid {
       b.className = 'show-grid-slide';
       // (a slide a custom show plays twice is the one showing only at the place it is showing)
       if (p.order ? n === p.position : i === p.i) b.classList.add('now');
-      b.setAttribute('aria-label', `Slide ${n + 1}`);
+      b.setAttribute('aria-label', `Slide ${i + first}`);
       const c = document.createElement('canvas');
       c.style.width = `${W}px`;
       c.style.height = `${H}px`;
       const num = document.createElement('span');
-      num.textContent = String(n + 1);
+      num.textContent = String(i + first);
       b.append(c, num);
       // (at its own place in the show: a slide played twice goes on from the one picked)
       b.addEventListener('click', (e) => { e.stopPropagation(); this.close(); pick(i, p.order ? n : undefined); });

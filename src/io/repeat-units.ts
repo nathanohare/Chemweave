@@ -10,7 +10,7 @@ import { soundLengths } from './far-places';
 import type { FMol, FScene } from './chem-formats';
 
 /** A repeat group as a Ketcher or Marvin file lists it: its atoms (-1 for one the file hasn't got) and its count or label. */
-export interface RepeatUnit { atoms: number[]; label: string; /** A multiple group, whose label is a count. */ multiple?: boolean }
+export interface RepeatUnit { atoms: number[]; label: string; /** A multiple group, whose label is a count. */ multiple?: boolean; /** Joined to the next one head-to-head, or either way round (HH, EU), which a drawing's brackets don't say. */ otherWay?: boolean }
 
 /** The most repeat groups of one file drawn with their brackets; the rest are said, as those that can't be drawn are. */
 export const MAX_REPEAT_UNITS = 200;
@@ -66,7 +66,7 @@ export function unitsFit(m: FMol, format: 'ket' | 'mrv'): boolean[] {
     && (format !== 'ket' || (u.multiple ? Number(u.label) <= KET_MAX_COUNT : KET_LABEL.test(u.label))));
 }
 
-type Placed = { mol: FMol; atoms: Set<number>; label: string; /** How many groups are nested in it, and it in, at the deepest. */ under: number; over: number; within: Placed[]; brackets?: [number, number, number, number][] };
+type Placed = { mol: FMol; atoms: Set<number>; label: string; /** How many groups are nested in it, and it in, at the deepest. */ under: number; over: number; within: Placed[]; otherWay?: boolean; brackets?: [number, number, number, number][] };
 
 /**
  * Gives each molecule of a scene read from a Ketcher or Marvin file the brackets of its repeat
@@ -99,7 +99,7 @@ export function placeRepeatUnits(scene: FScene): FScene {
       for (const k of atoms) for (const g of holds.get(k) ?? []) shared.set(g, (shared.get(g) ?? 0) + 1);
       if ([...shared].some(([g, n]) => n !== g.atoms.size || n === atoms.size)) { left(m); continue; }
       const inner = [...shared.keys()];
-      const it: Placed = { mol: m, atoms, label, under: inner.reduce((t, g) => Math.max(t, g.under + 1), 0), over: 0, within: inner };
+      const it: Placed = { mol: m, atoms, label, under: inner.reduce((t, g) => Math.max(t, g.under + 1), 0), over: 0, within: inner, ...(u.otherWay ? { otherWay: true } : {}) };
       for (const k of atoms) { const l = holds.get(k); if (l) l.push(it); else holds.set(k, [it]); }
       groups.push(it);
     }
@@ -118,7 +118,7 @@ export function placeRepeatUnits(scene: FScene): FScene {
   }
   const drawn = new Set(kept);
   for (const g of groups) {
-    if (drawn.has(g)) (g.mol.repeats ??= []).push({ brackets: g.brackets!, label: g.label });
+    if (drawn.has(g)) (g.mol.repeats ??= []).push({ brackets: g.brackets!, label: g.label, ...(g.otherWay ? { otherWay: true } : {}) });
     else left(g.mol);
   }
   return scene;

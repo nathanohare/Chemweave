@@ -23,21 +23,42 @@ export const PUBMED_SUMMARY = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esu
 /** What marks the PubMed ids after it: a link, "PMID:", "PMIDs", MEDLINE's "PMID- " or "PubMed ID". */
 const PMID_MARK = /(?:pubmed\.ncbi\.nlm\.nih\.gov\/|ncbi\.nlm\.nih\.gov\/pubmed\/|[?&]pmid=|\b(?:PMIDs?|PubMed\s+IDs?)\b(?:\s*[-:#])?)\s*(?=\d|$)/gi;
 
+/**
+ * Text without its list's own numbers where it starts with one, "1) 123 2) 456", and without the next one at its end. They count
+ * up, any other is left ("(2020)"); one alone is a list's when it is 1, or on a line that goes on with a list (`goesOn`).
+ */
+function unnumbered(text: string, goesOn = false): string {
+  const first = /^\s*\(?(\d{1,4})\)/.exec(text);
+  if (!first) return text;
+  let next = Number(first[1]);
+  const start = next;
+  const ids = text.replace(/(^|[\s,;])\(?(\d{1,4})\)/g, (all, before: string, n: string) => { if (Number(n) !== next) return all; next++; return `${before} `; });
+  if (next === start + 1 && start !== 1 && !goesOn) return text;
+  const words = ids.split(/[\s,;]+/).filter(Boolean);
+  return words.length > next - start && Number(words[words.length - 1]) === next ? words.slice(0, -1).join(' ') : ids;
+}
+
+/** A list's number alone before a mark: only spaces, marks or "and" before it. */
+const LONE_NUMBER = /^(?:\s|[,;]|\band\b|&)(?:[\s,;&]|\band\b)*\d+$/i;
+
 /** The ids listed in a line from `at` on, and whether the line has nothing else after `at`. */
-function idsFrom(line: string, at: number): { ids: string[]; whole: boolean } {
+function idsFrom(line: string, at: number, goesOn = false): { ids: string[]; whole: boolean } {
+  const plain = unnumbered(line.slice(at), goesOn);
+  if (plain !== line.slice(at)) return idsFrom(plain, 0);
   const ids: string[] = [];
+  let long = false;
   // (a number short enough to be a list's, with a full stop and more text after it, is the next record's: "2. J Am Chem Soc")
   const next = /(?:[\s,;&]|\band\b)*(?!\d{1,4}\.\s*[\p{L}\p{N}])(\d{1,9})(?![\p{L}\p{N}_])/iuy;
   next.lastIndex = at;
   for (let m = next.exec(line); m; m = next.exec(line)) {
     // (and so is one with a bracket closed after it that none opened, nothing but a space or mark before it: "31234567 2) J Am Chem Soc")
-    if (ids.length && m[1].length <= 4 && line[next.lastIndex] === ')' && /^[\s,;]+\d+$/.test(m[0]) && line.lastIndexOf('(', at - 1) <= line.lastIndexOf(')', at - 1)) break;
+    if (ids.length && m[1].length <= 4 && line[next.lastIndex] === ')' && LONE_NUMBER.test(m[0]) && line.lastIndexOf('(', at - 1) <= line.lastIndexOf(')', at - 1)) break;
     // (a number followed by a colon is one only after ids too long to be a list's: "PMIDs: 123 456: notes")
-    const long = ids.length > 0 && ids.every((x) => x.length > 4);
     // (and one with a colon and more text after it: "31234567 2: Doe J")
-    if (long && m[1].length <= 4 && /^[\s,;]+\d+$/.test(m[0]) && /^:\s*[\p{L}\p{N}]/u.test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
+    if (long && m[1].length <= 4 && LONE_NUMBER.test(m[0]) && (m[1].length < 4 || !/and|&/i.test(m[0])) && /^:\s*[\p{L}\p{N}]/u.test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
     // (and one with a full stop or colon that ends the line, only a space before it: "PMID: 31234567 2.")
     if (ids.length && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && (long ? /^[.:]\s*$/ : /^\.\s*$/).test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
+    long = m[1].length > 4 && (long || !ids.length);
     ids.push(m[1]);
     at = next.lastIndex;
   }
@@ -61,9 +82,9 @@ export function parsePmids(text: string): string[] {
   let open = false;
   for (const line of text.split(/\r\n?|\n/)) {
     if (open) {
-      const { ids, whole } = idsFrom(line, 0);
+      const { ids, whole } = idsFrom(line, 0, true);
       // (a list number alone on its line, its record on the next, ends them)
-      open = whole && !/^\s*\d{1,4}[.:]\s*$/.test(line);
+      open = whole && !/^\s*\d{1,4}[.:)]\s*$/.test(line);
       if (open) { ids.forEach(add); continue; }
     }
     for (const m of line.matchAll(PMID_MARK)) {
@@ -75,7 +96,7 @@ export function parsePmids(text: string): string[] {
   if (out.size) return [...out];
   // no marks: ids alone, separated by commas, semicolons, "and", spaces or new lines
   // (only trailing punctuation goes: a number in brackets, such as a year, means the text is not a list)
-  const parts = text.split(/[\s,;&]+|\band\b/i).filter((p) => trimEndChars(p, '.:'));
+  const parts = unnumbered(text).split(/[\s,;&]+|\band\b/i).filter((p) => trimEndChars(p, '.:'));
   const alone = parts.map((p) => trimEndChars(p, '.:')).filter((p) => /^\d{1,9}$/.test(p));
   // (a list's own numbers, "1. 31234567 and 2. 31234568", are no ids: short, with a full stop, each before a longer number, from the first on)
   const marks = new Set(parts.flatMap((p, i) => (/^\d{1,4}[.:]$/.test(p) && /^\d{5,9}[.:]*$/.test(parts[i + 1] ?? '') ? [i] : [])));
