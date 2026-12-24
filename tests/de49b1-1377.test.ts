@@ -95,9 +95,9 @@ it.each(['VSTACK', 'HSTACK'])('checks %s dimensions before materializing its inp
 });
 
 it('finds only page edges shared by neighboring pages', () => {
-  const pages: Pagination['pages'] = [{ rows: [2, 3], cols: [0, 1], index: 1 }, { rows: [0, 1], cols: [0, 1], index: 2 },
-    { rows: [0, 1], cols: [2, 3], index: 3 }, { rows: [4, 5], cols: [8, 9], index: 4 }];
-  expect(breakLines({ pages } as Pagination)).toMatchObject({ innerRows: new Set([2]), innerCols: new Set([2]) });
+  const blocks: Pagination['blocks'] = [{ rows: [[2, 3]], cols: [[0, 1]], first: 1, over: false }, { rows: [[0, 1]], cols: [[0, 1]], first: 2, over: false },
+    { rows: [[0, 1]], cols: [[2, 3]], first: 3, over: false }, { rows: [[4, 5]], cols: [[8, 9]], first: 4, over: false }];
+  expect(breakLines({ blocks })).toMatchObject({ innerRows: new Set([2]), innerCols: new Set([2]) });
 });
 
 it('still takes away subtotal rows from a file, by their label and SUBTOTAL formula', () => {

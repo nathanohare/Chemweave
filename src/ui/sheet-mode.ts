@@ -1501,7 +1501,7 @@ export class SheetMode {
     })) return;
     if (values.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
     else if (lost) this.host.flash(kept === null ? `Merging removes the link${lost > 1 ? 's' : ''} of the other cells (Undo brings ${lost > 1 ? 'them' : 'it'} back).`
-      : kept === values[0] && kept !== corner ? 'Merging keeps only one link, that of the value kept (Undo brings the others back).' : 'Merging keeps only the upper left link (Undo brings the others back).', 6000);
+      : kept === values[0] && kept !== corner ? `Merging keeps only one link, that of the value kept (Undo brings the other${lost > 1 ? 's' : ''} back).` : `Merging keeps only the upper left link (Undo brings the other${lost > 1 ? 's' : ''} back).`, 6000);
   }
 
   private colourMenu(x: number, y: number, which: 'color' | 'fill'): void {
@@ -2240,12 +2240,22 @@ export class SheetMode {
       // (OK with the drawing unchanged changes nothing: a structure read from a file keeps the
       // record it was read from, one that couldn't be drawn included)
       // (rows or columns put in or taken out while it was open: the drawing goes back to the structure it came from, wherever that is now)
-      // (a copy of it is another cell's, so where its own cell went comes first; an Undo meanwhile puts it back without telling)
+      // (a copy of it is another cell's, so where its own cell went comes first)
       place.stop();
       const holds = (k: number) => s.cells.get(k)?.structure === cell?.structure;
       const now = place.at && (!cell?.structure || holds(keyOf(place.at.row, place.at.col))) ? place.at : null;
       if (now) { r = now.row; c = now.col; }
       else if (cell?.structure && !holds(keyOf(r, c))) for (const k of s.cells.keys()) if (holds(k)) { r = rowOf(k); c = colOf(k); break; }
+      // (its cell was deleted meanwhile: never over what has moved there, but in the first empty cell to the right, and that is said)
+      const gone = !place.at && !(cell?.structure && holds(keyOf(r, c)));
+      if (gone) {
+        if (isBlankDrawing(contents)) { v.focus(); return; }
+        ({ row: r, col: c } = place.last);
+        const under = s.underMerge({ r1: r, c1: c, r2: r, c2: MAX_COLS - 1 });
+        const taken = (col: number) => s.hiddenCols.has(col) || cellHoldsContent(s.cell(r, col)) || s.values.has(keyOf(r, col)) || under(r, col);
+        while (c < MAX_COLS - 1 && taken(c)) c++; // bounded: a sheet has MAX_COLS columns
+        if (taken(c)) { this.host.flash('The cell for this structure was deleted while the drawing window was open, and its row has no empty cell.', 9000); return; }
+      }
       const was = s.cell(r, c)?.structure;
       // (nor does an empty drawing where there is no structure to take away: what was typed there meanwhile stays)
       if (!was && isBlankDrawing(contents)) { v.selectCell(r, c); v.focus(); return; }
@@ -2255,7 +2265,8 @@ export class SheetMode {
         const typed = isBlankDrawing(contents) || cell?.input === s.cell(r, c)?.input ? '' : s.cell(r, c)?.input ?? '';
         const spill = isBlankDrawing(contents) ? null : s.spillAt(r, c), stops = !!spill && !spill.blocked && (spill.row !== r || spill.col !== c);
         wb.edit(cell?.structure ? 'Change Structure' : 'Draw Structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
-        if (stops) this.host.flash(`The structure in ${cellName(r, c)} is in the way of the array from ${cellName(spill.row, spill.col)}, which now shows #SPILL!. Undo, or move the structure to another cell.`, 9000);
+        if (gone) this.host.flash(`The cell for this structure was deleted while the drawing window was open, so the structure is in ${cellName(r, c)}.`, 9000);
+        else if (stops) this.host.flash(`The structure in ${cellName(r, c)} is in the way of the array from ${cellName(spill.row, spill.col)}, which now shows #SPILL!. Undo, or move the structure to another cell.`, 9000);
         else if (typed) this.host.flash(`The structure replaced what was typed in ${cellName(r, c)} while the drawing window was open. Undo brings it back.`, 9000);
       }
       v.selectCell(r, c);
@@ -2936,17 +2947,19 @@ export class SheetMode {
   }
 
   /** One cell for an HTML table: its look as the <td>'s attributes, and what it shows (a structure as a picture, for printing). */
-  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number; limits?: SparkLimitsKept }): { attrs: string; body: string; look?: string } {
+  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number; limits?: SparkLimitsKept; /** Structures as lines and shapes, not pictures. */ lines?: boolean }): { attrs: string; body: string; look?: string } {
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const picture = (): string | null => {
       const st = pictures ? s.cell(r, c)?.structure : undefined;
       if (!st) return null;
-      const b = this.pictures.box(st), bmp = this.pictures.bitmap(st, 4, true);
+      const b = this.pictures.box(st), svg = fit?.lines ? this.pictures.printSvg(st) : null, bmp = svg ? null : this.pictures.bitmap(st, 4, true);
       const url = bmp && canvasPngUrl(bmp);
-      if (!url) return null;
+      if (!svg && !url) return null;
       // printed pages: shrunk to fit the cell, as the grid shows it (points to pixels: 4/3)
       const k = fit ? Math.min(1, (fit.w - 4) / (b.w * 4 / 3), (fit.h - 4) / (b.h * 4 / 3)) : 1;
-      return `<img src="${url}" style="width:${b.w * k}pt;height:${b.h * k}pt" alt="">`;
+      const size = `style="width:${b.w * k}pt;height:${b.h * k}pt"`;
+      // (its labels are the structure's own, whatever the cell's font is)
+      return svg ? svg.replace('<svg ', () => `<svg ${size.slice(0, -1)};font-weight:400;font-style:normal;direction:ltr" `) : `<img src="${url}" ${size} alt="">`;
     };
     // what the cell shows (its table's look and its conditional formatting too), not only what it was given
     const st = s.shownStyleAt(r, c);
@@ -3042,14 +3055,14 @@ export class SheetMode {
 
   /** File > Print and Print Preview: the sheet's pages, as its page setup lays them out. */
   /** (`sheet`, by its place in the workbook: that one in place of the one showing, for the whole workbook) */
-  printedSheet(opts: { sheet?: number; selection: boolean; ignoreArea: boolean; file: string; cut?: CutObjects; numbers?: { from: number; total: number } }): PrintedSheet | null {
+  printedSheet(opts: { sheet?: number; selection: boolean; ignoreArea: boolean; file: string; cut?: CutObjects; numbers?: { from: number; total: number }; /** Structures in cells as lines and shapes, not pictures. */ lines?: boolean }): PrintedSheet | null {
     if (opts.sheet !== undefined) { this.view.commitEdit(); return this.view.asSheet(opts.sheet, () => this.printedSheet({ ...opts, sheet: undefined })); }
     const v = this.view, s = v.sheet, wb = this.book;
     if (!s || !wb) return null;
     v.commitEdit();
     const sel = opts.selection ? chosenCells(s, growToMerges(s, v.sel.range), (r, c) => v.runningWidth(r, c)) : null;
     if (opts.selection && !sel) return null;
-    return printSheet(wb, s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.numbers ? { numbers: opts.numbers } : {}), ...(opts.cut ? { cut: opts.cut } : {}) });
+    return printSheet(wb, s, this.printDeps(opts.lines), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.numbers ? { numbers: opts.numbers } : {}), ...(opts.cut ? { cut: opts.cut } : {}) });
   }
 
   /** How many pages a sheet of the workbook prints on (Print Entire Workbook's page numbers). */
@@ -3060,7 +3073,7 @@ export class SheetMode {
   }
 
   /** The cells printed as the grid shows them. */
-  private printDeps(): SheetPrintDeps {
+  private printDeps(lines = false): SheetPrintDeps {
     // (the sizes of the sheet showing now: its pages are made later, when another may be)
     const at = this.view.sizesNow(), wb = this.book, sheet = this.view.sheet;
     const limits: SparkLimitsKept = new Map();
@@ -3071,7 +3084,7 @@ export class SheetMode {
         const m = sh.mergeAt(r, c);
         const w = m ? Array.from({ length: m.c2 - m.c1 + 1 }, (_, i) => at.col(m.c1 + i)).reduce((a, b) => a + b, 0) : at.col(c);
         const h = m ? Array.from({ length: m.r2 - m.r1 + 1 }, (_, i) => at.row(m.r1 + i)).reduce((a, b) => a + b, 0) : at.row(r);
-        return this.cellHtml(sh, r, c, true, { w, h, limits, ...(part === undefined ? {} : { part }) });
+        return this.cellHtml(sh, r, c, true, { w, h, limits, lines, ...(part === undefined ? {} : { part }) });
       },
     };
   }

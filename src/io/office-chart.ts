@@ -207,14 +207,15 @@ function emptyValues(count: number, sparse: boolean): string[] {
   out.length = count;
   return out;
 }
+/** The place after a cache's last point, of those before `most`. */
+const lastPlace = (places: number[], most: number): number => places.reduce((m, i) => (Number.isInteger(i) && i >= m && i < most ? i + 1 : m), 0);
 /**
  * The empty places a cache makes: those before the last point of a sparse one, which become rows of the chart's cells (none
  * past the cells of its reference, `ref`), and every one of another, which is kept with all its places.
  */
 const emptyIn = (places: number[], count: number, sparse: boolean, ref: string): number => {
   if (!sparse) return Math.max(0, count - places.length);
-  const most = Math.min(count, cacheCells(ref));
-  return Math.max(0, places.reduce((m, i) => (Number.isInteger(i) && i >= m && i < most ? i + 1 : m), 0) - places.length);
+  return Math.max(0, lastPlace(places, Math.min(count, cacheCells(ref))) - places.length);
 };
 
 /** The most points a cache keeps that are not in the file, only in the count it gives. */
@@ -263,7 +264,7 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
   const out: ChartCache[] = [];
   const pointsOf = (places: number[], count: string | null | undefined): number => {
     // (and the empty places after the last point, where most of those the file counts have one)
-    const said = Number(count), last = gapsIn(places, MAX_ROWS), whole = said > last && said <= MAX_ROWS && !isSparse(said, places.length) ? said : last;
+    const said = Number(count), last = lastPlace(places, MAX_ROWS), whole = said > last && said <= MAX_ROWS && !isSparse(said, places.length) ? said : last;
     const n = most.points ?? Math.max(MAX_POINTS, whole);
     if (state && n > MAX_POINTS) state.long = true;
     return n;
