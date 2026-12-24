@@ -87,11 +87,45 @@ function result(status: 'found' | 'no_stereo', prop: Record<string, unknown>, ke
   return { status, name, title, cid, inchikey: key, message };
 }
 
-/** The PubChem name of a structure, by its InChIKey; `pieces` (a salt has several) words the "not found" answer; `grouped`: a racemate or a relative configuration, whose standard InChIKey is its drawn enantiomer's. */
-export async function lookupName(inchikey: string, pieces = 1, fetchFn: Fetch = fetch, grouped = false): Promise<NameResult> {
+/**
+ * A racemate's V3000 molfile with the configuration of its racemic centers left out (its wedges and "and" groups), or null
+ * where that would lose more: a group of several centers, whose configuration to each other is known, or an "or" group
+ * (one enantiomer). Collections as BIOVIA's CTfile Formats has them, MDLV30/STERACn ATOMS=(1 3).
+ */
+export function withoutRacemicCenters(mol: string): string | null {
+  const centers = new Set<string>(), lines = mol.split('\n');
+  for (const l of lines) {
+    if (!/MDLV30\/STE(?:RAC|REL)\d/.test(l)) continue;
+    const m = /MDLV30\/STERAC\d+ ATOMS=\(1 (\d+)\)\s*$/.exec(l);
+    if (!m) return null;
+    centers.add(m[1]);
+  }
+  if (!centers.size) return null;
+  let bonds = false;
+  return lines.flatMap((l) => {
+    if (/^M {2}V30 (?:BEGIN|END) BOND/.test(l)) bonds = l.includes('BEGIN');
+    if (/MDLV30\/STERAC\d/.test(l)) return [];
+    const b = bonds ? /^M {2}V30 \d+ \d+ (\d+) \d+ /.exec(`${l.trimEnd()} `) : null;
+    return [b && centers.has(b[1]) ? l.replace(/ CFG=[123](?=\s|$)/, '') : l];
+  }).join('\n');
+}
+
+/** The PubChem name of a structure, by its InChIKey; `pieces` (a salt has several) words the "not found" answer; `grouped`: a racemate or a relative configuration, whose standard InChIKey is its drawn enantiomer's; `flatKey`: a racemate's with its racemic centers' configuration left out, looked up first (withoutRacemicCenters). */
+export async function lookupName(inchikey: string, pieces = 1, fetchFn: Fetch = fetch, grouped = false, flatKey = ''): Promise<NameResult> {
   const key = inchikey.trim();
   if (!key) return empty('error', '', 'An InChIKey could not be made for this structure, so it can’t be looked up.');
   const url = (k: string): string => `${BASE}${encodeURIComponent(k)}/property/${PROPERTIES}/JSON`;
+  // (a racemate's own record has no configuration: DL-alanine is CID 602, L-alanine CID 5950)
+  if (grouped && flatKey && flatKey !== key) {
+    try {
+      const props = properties(await getJson(url(flatKey), fetchFn));
+      const got = props.length ? result('found', props[0], flatKey) : null;
+      if (got?.status === 'found') return { ...got, message: `${got.message} Its record says nothing of the racemic center’s configuration, as for a racemate.` };
+    } catch (e) {
+      if (e instanceof Failed) return empty('error', key, e.message);
+      if (!(e instanceof NotFound)) throw e;
+    }
+  }
   try {
     const props = properties(await getJson(url(key), fetchFn));
     if (props.length) {
