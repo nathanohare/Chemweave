@@ -22,6 +22,7 @@ import { pushAll } from '../io/min-max';
 import { chemPieces, showsChem, type Piece } from './cell-text';
 import { runsOf } from './rich-text';
 import { stepped } from './chart-stats';
+import { colorChannels } from '../render/css-color';
 
 export type ChartKind =
   | 'scatter' | 'line' | 'column' | 'bar' | 'area' | 'pie' | 'combo' | 'histogram' | 'box' | 'bubble' | 'radar'
@@ -564,6 +565,17 @@ export function labelTexts(data: SeriesData[]): (level: number, label: string) =
 const catAxisOf = (c: Chart): ChartAxis => (c.kind === 'bar' ? c.y : c.x);
 /** Charts with no category axis to take a number format from: their labels are in their cells' own. */
 const noCatAxis = (k: ChartKind): boolean => k === 'pie' || hasLevels(k);
+
+/** What a chart's text is drawn in on a light background. */
+export const CHART_TEXT = '#404040';
+/** The color of a chart's text: dark gray, or white where that shows better on its background (by WCAG 2.2's contrast ratio). A see-through one is taken as light. */
+export function chartInk(chart: Pick<Chart, 'background'>): string {
+  const rgb = colorChannels(chart.background);
+  if (!rgb) return CHART_TEXT;
+  const bright = (c: number[]) => c.reduce((sum, v, i) => sum + [0.2126, 0.7152, 0.0722][i] * (v <= 10.31475 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4), 0) + 0.05;
+  const ground = bright(rgb.slice(0, 3)), dark = bright([64, 64, 64]);
+  return 1.05 / ground > ground / dark ? '#ffffff' : CHART_TEXT;
+}
 
 /** The colours a chart gives series (or pie slices) without their own: its palette, or its file's theme's accents while none is picked here. */
 export function chartPalette(chart: Pick<Chart, 'palette' | 'themePalette'>): string[] {

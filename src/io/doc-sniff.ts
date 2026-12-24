@@ -42,7 +42,7 @@ export function documentSaveNote(name: string, tracked: boolean): string {
   // Tracked changes accepted in the writing, other changes in RTF and all of them in OpenDocument, are said by the
   // writer's own note, RTF_CHANGES_NOTE and ODT_CHANGES_NOTE, only when there are some: not said twice here)
   if (ext === 'rtf') return tracked
-    ? ' (as RTF: any structures are kept as pictures, and live fields and citations as their text, but comments are left out; tracked insertions and deletions of text stay tracked, so deleted text is still in the file, marked as deleted; save as .docx to keep everything)'
+    ? ' (as RTF: any structures are kept as pictures, and live fields and citations as their text, but comments are left out; tracked insertions and deletions of text and tables stay tracked, so deleted text is still in the file, marked as deleted; save as .docx to keep everything)'
     : ' (as RTF: any structures are kept as pictures, and live fields and citations as their text, but comments are left out; save as .docx to keep everything)';
   if (ext === 'odt') return ' (as OpenDocument: any structures are kept as pictures, and live fields and citations as their text, but comments are left out; save as .docx to keep everything)';
   return '';

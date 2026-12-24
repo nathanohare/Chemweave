@@ -2347,8 +2347,8 @@ export class Renderer {
       if (!live) {
         // (a picture whose effects hide part of it and can't be worked in now is left out, and counted, never given whole)
         const fresh = s.chart && s.src ? chartPictureAs(s.chart, Math.abs(w), Math.abs(h), s.src) : null;
-        // (an equation in the shape its box has now, whole: its saved picture would be stretched to it)
-        const whole = s.math && !s.fx ? wholeSize(s) : null;
+        // (an equation in the shape its box has now, whole: its saved picture would be stretched to it; picture effects don't show on one, as on screen)
+        const whole = s.math ? wholeSize(s) : null;
         const src = fresh ? fresh.src : whole ? shapeMathPicture(s.math!, measureText, whole) : fxSrcToShare(s);
         if (!src && s.src) {
           sink.missed = (sink.missed ?? 0) + 1;

@@ -245,10 +245,15 @@ describe('outer category levels (#1147 review)', () => {
   it('counts as cut a cached point placed past the most kept when the count is missing (#1147 outside review)', async () => {
     const { cachesOf } = await import('../src/io/office-chart');
     // (ECMA-376 part 1, 21.2.2.150 pt: idx is the point's place; 21.2.2.120 ptCount left out)
-    const doc = parse(`<c:chartSpace xmlns:c="${C}"><c:numRef><c:f>Sheet1!$B$1:$B$200000</c:f><c:numCache>${pt(0, '1')}${pt(120000, '2')}</c:numCache></c:numRef></c:chartSpace>`);
-    const cut = { values: 0 };
-    cachesOf(doc, cut);
-    expect(cut.values).toBeGreaterThan(0);
+    const read = (at: number) => {
+      const cut = { values: 0 }, doc = parse(`<c:chartSpace xmlns:c="${C}"><c:numRef><c:f>Sheet1!$B$1:$B$1048576</c:f><c:numCache>${pt(0, '1')}${pt(at, '2')}</c:numCache></c:numRef></c:chartSpace>`);
+      return { cut: cut.values, last: cachesOf(doc, cut)[0]?.values[at], lost: cut.values };
+    };
+    // (one past the last row of a sheet, or past the million a chart keeps, is left out; any other is kept)
+    expect(read(1_200_000)).toMatchObject({ last: undefined, lost: expect.any(Number) });
+    expect(read(1_200_000).lost).toBeGreaterThan(0);
+    expect(read(1_040_000).lost).toBeGreaterThan(0);
+    expect(read(120_000)).toMatchObject({ last: '2', lost: 0 });
   });
 
   it('turns away a pasted chart whose outer category levels are not a reference (#1147 outside review)', async () => {

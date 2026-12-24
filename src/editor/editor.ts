@@ -6997,12 +6997,12 @@ export class Editor {
     return null;
   }
 
-  /** The drawing as Flatten left it when it last kept a chair's depth, and which structures it was asked for. */
+  /** The drawing as Flatten left it when it last kept a structure's depth, and which structures it was asked for. */
   private flattenHeld: { version: number; key: string } | null = null;
 
   /**
-   * Flatten: the selected structures become ordinary flat drawings, looking as they do now. A chair that
-   * would show another configuration (its mirror image) keeps its depth; chosen again straight away, it is flattened
+   * Flatten: the selected structures become ordinary flat drawings, looking as they do now. One that
+   * would show another configuration, or none (a chair upside down, a drawing seen edge-on), keeps its depth; chosen again straight away, it is flattened
    * too. False when nothing is selected.
    */
   flattenSelection(): boolean {
@@ -7018,8 +7018,8 @@ export class Editor {
     this.flattenHeld = kept ? { version: this.doc.version, key } : null;
     if (kept) {
       const one = kept === 1;
-      this.onNotice(`${one ? 'A chair keeps its' : `${kept} chairs keep their`} depth, because flat ${one ? 'it' : 'they'} would show another configuration. Rotate ${one ? 'it' : 'them'} back first, or choose Flatten again to flatten ${one ? 'it' : 'them'} anyway.`, 9000);
-    } else if (anyway && n) this.onNotice('Flattened. A chair among the selected structures now shows another configuration. Undo brings its depth back.', 9000);
+      this.onNotice(`${one ? 'A structure keeps its' : `${kept} structures keep their`} depth, because flat ${one ? 'it' : 'they'} may not show the same configuration. Rotate ${one ? 'it' : 'them'} back first, or choose Flatten again to flatten ${one ? 'it' : 'them'} anyway.`, 9000);
+    } else if (anyway && n) this.onNotice('Flattened. The selected structures may no longer show the same configuration. Undo brings their depth back.', 9000);
     else if (!n) this.onNotice('The selected structures are already flat drawings.');
     this.changed();
     return true;

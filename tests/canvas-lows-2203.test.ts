@@ -128,11 +128,11 @@ describe('Text over an arrow', () => {
   const marked = (text: string) => textRuns(text).map((r) => (r.sub ? `_${r.text}` : r.sup ? `^${r.text}` : r.text)).join('|');
   // (an ion's charge goes at the upper right: IUPAC Red Book 2005, IR-4.4.2.2)
   it('raises the sign of an ion with a charge of one', () => {
-    expect(['[PF6]-', '[Ag(NH3)2]+', '[Bu4N]+[PF6]-', 'NH4+ Cl-', 'NO3-(aq)', 'Na+/K+', 'Me3O+BF4-', 'n-Bu4N+ Br-', 'NH4+Cl-/H2O', '[Bu4N]+[PF6]-.'].map(marked)).toEqual(
-      ['[PF|_6|]|^-', '[Ag(NH|_3|)|_2|]|^+', '[Bu|_4|N]|^+|[PF|_6|]|^-', 'NH|_4|^+| Cl|^-', 'NO|_3|^-|(aq)', 'Na|^+|/K|^+', 'Me|_3|O|^+|BF|_4|^-', 'n-Bu|_4|N|^+| Br|^-', 'NH|_4|^+|Cl|^-|/H|_2|O', '[Bu|_4|N]|^+|[PF|_6|]|^-|.']);
+    expect(['[PF6]-', '[Ag(NH3)2]+', '[Bu4N]+[PF6]-', 'NH4+ Cl-', 'NO3-(aq)', 'Na+/K+', 'Me3O+BF4-', 'n-Bu4N+ Br-', 'NH4+Cl-/H2O', '[Bu4N]+[PF6]-.', 'Na+Cl-(s)', 'F- and Cl-', 'BF4- and [PF6]- salts', 'F- source'].map(marked)).toEqual(
+      ['[PF|_6|]|^-', '[Ag(NH|_3|)|_2|]|^+', '[Bu|_4|N]|^+|[PF|_6|]|^-', 'NH|_4|^+| Cl|^-', 'NO|_3|^-|(aq)', 'Na|^+|/K|^+', 'Me|_3|O|^+|BF|_4|^-', 'n-Bu|_4|N|^+| Br|^-', 'NH|_4|^+|Cl|^-|/H|_2|O', '[Bu|_4|N]|^+|[PF|_6|]|^-|.', 'Na|^+|Cl|^-|(s)', 'F|^-| and Cl|^-', 'BF|_4|^-| and [PF|_6|]|^-| salts', 'F|^-| source']);
   });
   it('leaves a hyphen, a dash or a plus between reagents on the line', () => {
-    expect(['Ph- group', 'K2CO3- then', 'NaH + MeI', '(+)-BINAP', 'step 1-', 'Pd/C- H2', 'Red-Al', 'K2CO3+ MeI', 'H2O2+ NaOH', 'Pd(OAc)2+[nBu4N]Br', 'Et3N+\nMsCl', 'Zn+ AcOH', '4-Cl- and 4-Br-aryl', 'DIBAL-H-', 'H- and C-nucleophiles', '[Pd]- and [Cu]-cat.', '[Pd(0)]- and', 'BF3-\nOEt2'].flatMap(textRuns).filter((r) => r.sup)).toEqual([]);
+    expect(['Ph- group', 'K2CO3- then', 'NaH + MeI', '(+)-BINAP', 'step 1-', 'Pd/C- H2', 'Red-Al', 'K2CO3+ MeI', 'H2O2+ NaOH', 'Pd(OAc)2+[nBu4N]Br', 'Et3N+\nMsCl', 'Zn+ AcOH', '4-Cl- and 4-Br-aryl', 'DIBAL-H-', 'H- and C-nucleophiles', '[Pd]- and [Cu]-cat.', '[Pd(0)]- and', '[Pd(0)]+ and', 'F- and Cl-substituted', 'F-, Cl- or Br-aryl', 'OMe- and', '[Pd(PPh3)4]- and [Ni]-catalyzed', '[PPh3]- ligated', 'BF3-\nOEt2'].flatMap(textRuns).filter((r) => r.sup)).toEqual([]);
   });
 });
 

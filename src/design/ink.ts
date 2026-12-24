@@ -70,16 +70,16 @@ export function parseInkLooks(raw: unknown): InkLooks {
 /** Whether a shape is a line of ink. */
 export const isInk = (s: Pick<Shape, 'kind' | 'geo'> | undefined): boolean => !!s && s.kind === 'geo' && isInkId(s.geo);
 
-/** Whether a line of ink was drawn with the Highlighter (by its name, or renamed, by being see-through). */
-export const isHighlighterInk = (s: Shape): boolean => isInk(s) && (s.name === 'Highlighter ink' || (s.name !== 'Ink' && !!s.transparency));
+/** Whether a line of ink was drawn with the Highlighter (by its name; renamed, by the pen kept then, or in an older file by being see-through). */
+export const isHighlighterInk = (s: Shape): boolean => isInk(s) && (s.pen ? s.pen === 'highlighter' : s.name === 'Highlighter ink' || (s.name !== 'Ink' && !!s.transparency));
 
 /** Whether a line of ink was drawn by hand (a crystal structure's or a diagram's own lines are ink too, under other names). */
-export const isPenInk = (s: Shape | undefined): boolean => isInk(s) && (s!.name === 'Ink' || s!.name === 'Highlighter ink');
+export const isPenInk = (s: Shape | undefined): boolean => isInk(s) && (!!s!.pen || s!.name === 'Ink' || s!.name === 'Highlighter ink');
 
 /** The names a crystal structure's own lines have (xray.ts): kept when it is ungrouped. */
 const DRAWN_NAMES: ReadonlySet<string> = new Set(['Bond', 'Bond outline', 'Principal ellipse']);
 /** Whether a shape is handwriting: pen ink drawn here or read from an Office file, whatever it was renamed to since. (The lines a diagram holds are left out where it is known: Editor.handwriting.) */
-export const isHandwriting = (s: Shape): boolean => isInk(s) && !isHighlighterInk(s) && !DRAWN_NAMES.has(s.name ?? '');
+export const isHandwriting = (s: Shape): boolean => isInk(s) && !isHighlighterInk(s) && (!!s.pen || !DRAWN_NAMES.has(s.name ?? ''));
 
 /**
  * Where new ink goes in the drawing order (Shape.stack, editor/stacking.ts, whose addInk places it
@@ -174,6 +174,8 @@ const INK_NOT = ['fill', 'fill2', 'gradAngle', 'gradRadial', 'pattern', 'pattern
 export function inkPatch(s: Shape, patch: Partial<Shape>): Partial<Shape> {
   if (!isInk(s) || ('geo' in patch && patch.geo !== s.geo)) return patch;
   const out = { ...patch };
+  // (its name says its pen until it is renamed: kept beside the new name then)
+  if ('name' in patch && !s.pen && isPenInk(s) && patch.name !== s.name) out.pen = isHighlighterInk(s) ? 'highlighter' : 'pen';
   const color = 'fillColor' in patch && patch.fillColor !== s.fillColor ? patch.fillColor : 'color' in patch ? patch.color ?? '#000000' : undefined;
   if (color) { out.color = color; out.fillColor = color; } else { delete out.color; delete out.fillColor; }
   if (patch.filled === false) delete out.filled;

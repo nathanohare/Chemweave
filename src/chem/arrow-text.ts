@@ -215,7 +215,7 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
     sup.add(m.end);
   }
   // (the sign of an ion with a charge of one, which has no number: [PF6]-, NH4+, Na+)
-  for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;/)]|\.(?:\s|$)))|[+\-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g)) {
+  for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))|[+\-−–](?=$|[\s,;/)]|\.(?:\s|$)|\((?:aq|s|l|g)\)))/g)) {
     const at = m.index! + 1;
     if (!sup.has(at) && singlyCharged(text, at)) sup.add(at);
   }
@@ -224,6 +224,22 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
 
 /** Ions with no count in them that a minus after them makes: a word such as "Ph-" or "TBS-" ends in a hyphen instead. */
 const PLAIN_ANIONS: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I', 'OH', 'HO', 'SH', 'HS', 'CN', 'NC', 'SCN', 'NCS', 'OCN', 'NCO', 'OAc', 'AcO', 'OTf', 'TfO', 'OTs', 'TsO', 'OMs', 'MsO', 'OMe', 'MeO', 'OEt', 'EtO', 'OtBu', 'tBuO', 'OPh', 'PhO', 'ClO', 'BArF']);
+
+/** Whether what follows a formula and a hyphen carries on a list that shares its last part: " and Cl-substituted", ", Cl- or Br-aryl"; not another ion, " and Cl-". */
+function leadsList(rest: string): boolean {
+  let left = rest;
+  for (let k = 0; k < 10; k++) {
+    const sep = /^(?:\s*[,/]\s*(?:and\s|or\s)?|\s+(?:and|or|to)(?:\s|$)|\s*&)\s*/.exec(left);
+    if (!sep) return false;
+    left = left.slice(sep[0].length);
+    const item = /^[^\s,]{1,60}/.exec(left)?.[0] ?? '';
+    if (/[A-Za-z\d)\]][-−–][A-Za-z]/.test(item)) return true;
+    // (the word after "and" is no ion: the hyphen stands for what is left out)
+    if (!/[-−–+]$/.test(item)) return /and|or|to|&/.test(sep[0]);
+    left = left.slice(item.length);
+  }
+  return false;
+}
 
 /** Whether the sign at `at` in an arrow's text is the charge of the ion just before it: one in brackets, or one of the ions known here (any other formula's plus or dash may stand between two reagents). */
 function singlyCharged(text: string, at: number): boolean {
@@ -241,9 +257,14 @@ function singlyCharged(text: string, at: number): boolean {
   if (/[-−–]/.test(text[from - 1] ?? '')) return plus && /(?:^|[^A-Za-z\d])[nst]$/.test(text.slice(Math.max(0, from - 3), from - 1)) && /^(?:Bu|Pr|Pent|Hex|Oct)4[NP]$/.test(ion);
   // (a count after a metal dimer and a dash, [Rh(cod)Cl]2-, is no charge: read above; nor is what follows [Pd] or [1], a short name)
   // (nor is it after an oxidation state, [Pd(0)]- and)
-  if (/^\[[A-Z][a-z]?\((?:0|[IVX]{1,4})\)\]$/.test(ion) && !plus) return false;
-  if (/^\[.*\]$/.test(ion)) return /[A-Z].*[A-Z\d]/.test(ion);
-  return plus ? ONE_PLUS.test(ion) : PLAIN_ANIONS.has(ion) || ONE_MINUS.test(ion);
+  if (/^\[[A-Z][a-z]?\((?:0|[IVX]{1,4})\)\]$/.test(ion) && (!plus || ion.endsWith('(0)]'))) return false;
+  if (plus) return /^\[.*\]$/.test(ion) ? /[A-Z].*[A-Z\d]/.test(ion) : ONE_PLUS.test(ion);
+  if (ONE_MINUS.test(ion) || ion.startsWith('[') && ONE_MINUS.test(ion.slice(1, -1))) return true;
+  // (one that may be a name as well: a hyphen before the rest of a list, F- and Cl-substituted or [Pd(PPh3)4]- and [Ni]-catalyzed,
+  // and after a name in brackets before any word)
+  const bracketed = /^\[.*\]$/.test(ion), rest = text.slice(at + 1, at + 200);
+  if (leadsList(rest) || bracketed && /^\s+[a-z]{2}/.test(rest)) return false;
+  return bracketed ? /[A-Z].*[A-Z\d]/.test(ion) : PLAIN_ANIONS.has(ion);
 }
 
 /**
