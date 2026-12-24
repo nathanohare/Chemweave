@@ -306,6 +306,12 @@ describe('metals, iodine and bonds drawn over', () => {
     expect(toMolfile(doc, doc.atoms.keys(), '', {}).molblock).not.toMatch(/M {2}RAD/);
     expect(saved(doc)).toBe(canonical('Cn1ccn(C)[c+]1[Al-](Cl)(Cl)Cl'));
   });
+  it('an N-heterocyclic carbene on AlCl3 is saved to a file with its charges', () => {
+    const { doc } = drawing([[0, 0, 6], [-0.8, 0.6, 7], [-0.5, 1.5, 6], [0.5, 1.5, 6], [0.8, 0.6, 7], [0, -1, 13], [-1.5, 0.2, 6], [1.5, 0.2, 6], [-1, -1.3, 17], [1, -1.3, 17], [0, -2, 17]],
+      [[0, 1], [1, 2], [2, 3, 2], [3, 4], [4, 0], [0, 5], [1, 6], [4, 7], [5, 8], [5, 9], [5, 10]]);
+    // no source needed: the bonds drawn, with the charges of the pair the carbon gives
+    expect(canonical(toMolfile(doc, doc.atoms.keys(), '', { files: true }).molblock)).toBe(canonical('Cn1ccn(C)[c+]1[Al-](Cl)(Cl)Cl'));
+  });
   // no source needed: the groups the label writes, both on its CH
   it.each([['CH(ICl2)Me', 'CC(C)I(Cl)Cl'], ['CH(I(OAc)2)Me', 'CC(C)I(OC(C)=O)OC(C)=O'], ['CH(IF2)CH3', 'CC(C)I(F)F']])('%s goes on from its C, not its I', (text, smiles) => {
     expect(saved(label(text, 6))).toBe(canonical(smiles));
@@ -338,5 +344,28 @@ describe('long chains and labels', () => {
   it("a contracted group of more atoms than a label can have, from a file, isn't read", () => {
     expect(atomLabelGraph({ label: 'Big', group: 'C'.repeat(100000) }, 1)).toBeNull();
     expect(atomLabelGraph({ label: 'Hex', group: 'CCCCCC' }, 1)?.atoms.length).toBe(6);
+  });
+});
+
+describe('acids, salts and whole molecules read from another end', () => {
+  // PubChem: disodium hydrogen phosphite, sodium dihydrogen phosphite, sodium bisulfite, 1,4-diisocyanobut-2-yne
+  it.each([
+    ['Na2HPO3', '[Na+].[Na+].[O-][PH](=O)[O-]'], ['NaH2PO3', '[Na+].[O-][PH](=O)O'], ['NaPO3H2', '[Na+].[O-][PH](=O)O'], ['PO3H2−', '[O-][PH](=O)O'],
+    ['NaSO3H', '[Na+].OS(=O)[O-]'], ['KSO3H', '[K+].OS(=O)[O-]'], ['CNCH2C≡CCH2NC', '[C-]#[N+]CC#CC[N+]#[C-]'],
+  ])('%s has its charges on the atoms that carry them', (text, smiles) => {
+    expect(saved(label(text))).toBe(canonical(smiles));
+    expect(warned(label(text))).toBe('');
+  });
+  it('a salt that can only be read as pieces or as a peroxide is flagged', () => {
+    for (const text of ['Na(Me3Si)2CH', 'NaO2S(C6H4Me)', 'NaO3S(CH2CH3)']) expect(warned(label(text)), text).not.toBe('');
+  });
+  // no source needed: joined by an oxygen, as a carboxylate, MeCO2, is
+  it.each([['H2PO2', '[PH2]=O'], ['Me2PO2', 'P(C)(C)=O'], ['(EtO)2PO2', 'P(=O)(OCC)OCC']])('%s is joined by one of its oxygens', (text, rest) => {
+    expect(saved(label(text, 6))).toBe(canonical(`CO${rest}`));
+    expect(saved(label(text, 46))).toBe(canonical(`[Pd]O${rest}`));
+  });
+  it.each(['SMe2', 'Me2S', 'SPh2', 'SeMe2', 'Ph3PS', '(Me2N)2CS'])('%s, with no bond left, is flagged on a carbon', (text) => {
+    expect(warned(label(text, 6))).not.toBe('');
+    expect(warned(label(text, 46))).toBe('');
   });
 });

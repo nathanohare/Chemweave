@@ -1057,11 +1057,15 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const onLine = new Set(onLines.flatMap((l) => l.atoms));
   // an N-heterocyclic carbene (a carbon with two N, bonded to the metal) gives it its lone pair
   const carbene = new Set<number>();
-  if (!files) for (const id of ids) {
+  // (in a file only one on an aluminum, gallium or indium with four bonds, IMes–AlCl3: written with the charges of the ate complex
+  // below, as no reader takes a neutral aluminum with four)
+  for (const id of ids) {
     const a = doc.atoms.get(id)!;
     if (a.z !== 6 || a.label || a.charge || a.radical || isMetalAtom(a) || charged.has(id) || onLine.has(id)) continue;
     const mb = metalBonds(id);
     if (mb.length !== 1) continue;
+    const metal = doc.atoms.get(mb[0].a1 === id ? mb[0].a2 : mb[0].a1)!;
+    if (files && (!ATE.has(metalZ(metal)) || !pairsWanted(doc, metal))) continue;
     const rest = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b !== mb[0]);
     if (rest.length !== 2 || rest.some((b) => b.order !== 1 || doc.atoms.get(b.a1 === id ? b.a2 : b.a1)?.z !== 7)) continue;
     carbene.add(id);
