@@ -3163,7 +3163,7 @@ function acyloxyFirst(items: Item[], ext: number): Item[] | 'unread' | null {
   if (!named && !formyl && !r) return null;
   // (one that reads whole as written, CH2OCO2SiMe3, is joined by its first atom)
   whole.seq(items);
-  if (whole.finish() && whole.whole() && !whole.overValent().length) return null;
+  if (!formyl && whole.finish() && whole.whole() && !whole.overValent().length) return null;
   // (MeCO2PO, whose P would have an oxygen and no more; a metal's, MeCO2ZnO, is a link)
   if (oxo) return ACYLOXY_ON.has((items[k] as { tok: Token }).tok.text) ? 'unread' : null;
   const o: Item = { tok: { kind: 'el', text: 'O', count: 1, charge: '' } };
