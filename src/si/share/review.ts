@@ -304,7 +304,8 @@ export class Reviewer {
   private resolution(thread: string, ord: number, isBack = false): Part | null {
     const at = `${thread}@resolved`, on = flagOf(thread), of = (t: string | null, v: string | null): string => (t !== null && v ? flagIn(v) : '');
     const said = (t: string): string => { const x: unknown = t.startsWith('[') ? (JSON.parse(t) as unknown[])[0] : t.startsWith('{') ? jsonValue(t).v : null; return isObj(x) ? partText(x.comment).trim() : ''; };
-    const was = of(this.stood(thread, ord), this.stood(at, ord)), is = of(this.view.val(thread), this.view.val(at)), note = (text: string): Said => ({ text, isNote: true }), flag = this.view.val(on);
+    // (one that is flagged is open, whatever its thread says)
+    const flag = this.view.val(on), was = this.stood(on, ord) === null ? of(this.stood(thread, ord), this.stood(at, ord)) : '', is = flag === null ? of(this.view.val(thread), this.view.val(at)) : '', note = (text: string): Said => ({ text, isNote: true });
     if (is) {
       // (what it said before, resolved or not, when it says something else now)
       const then = was || (this.stood(on, ord) ?? ''), [a, b] = [said(then), said(is)], isEdited = !!then && a !== b;
@@ -496,13 +497,20 @@ export class Reviewer {
       if (r.type === 'cols' || r.type === 'rest' || !this.isTheirs(key, l)) continue;
       const thread = r.item.startsWith(THREADS) && (r.type === 'resolved' || r.type === 'value') ? r.item : '';
       if (thread) {
-        if (!threads.has(thread)) { threads.add(thread); const p = this.resolution(thread, Math.min(...keys.filter(([k]) => k === thread || k === `${thread}@resolved`).map(([k, x]) => this.s.version(k, x[0].id)!.ord))); if (p) out.push(p); }
+if (threads.has(thread)) continue;
+        threads.add(thread);
+        const flag = flagOf(thread), p = this.resolution(thread, Math.min(...keys.filter(([k]) => k === thread || k === `${thread}@resolved` || k === flag).map(([k, x]) => this.s.version(k, x[0].id)!.ord)));
+        // (unless it was this person who did that)
+        const on = this.view.shown(this.view.val(flag) !== null ? flag : this.view.val(thread) === null ? thread : `${thread}@resolved`);
+        if (p && !(on?.entry && !on.undo && this.names.isMine(on.entry))) out.push(p);
         continue;
       }
       // (what is kept of a text or a list that is another kind of file now)
       const form = r.type === 'file' ? null : this.view.form(r.file);
       if (form !== null && form !== 'text' && form !== 'json') continue;
-      const { old, now } = this.before(key, l);
+      const { old, now: on } = this.before(key, l);
+      // (a reply is there only with its thread)
+      const now = r.item.startsWith(THREADS) && this.view.val(r.item) === null ? null : on;
       if (r.type === 'pos') { isMoved ||= old !== null && now !== null && old !== now && (!!r.file || !keys.some(([k]) => k === `${r.owner}@in`)); continue; }
       if (old === now) continue;
       // (a list or a table that is there now, or what kind a file is: its parts say what is in it)
@@ -571,11 +579,13 @@ export class Reviewer {
     if (thread) {
       const got = this.resolution(thread, Math.min(...l.map((e) => this.s.entries.indexOf(e))), true)?.now;
       if (got) return got;
-      // (what it is about, a reply or the comment itself, was put there by what was put back)
-      if (regs.some((r) => r.item.startsWith(THREADS)) ? this.view.val(thread) === null : this.view.val(its[0].key) === null) return { text: 'Deleted', isNote: true };
+      // (it is about the comment itself, or else about a reply)
+      const flag = flagOf(thread), on = its.some((x) => x.key === flag) ? flag : its.find((x) => regOf(x.key)!.type === 'reply')?.key;
+      if (on) return this.view.val(on) === null || (on !== flag && this.view.val(thread) === null) ? { text: 'Deleted', isNote: true } : this.sayNow(on);
     }
-    const { e, key } = its.find((x) => regOf(x.key)!.type === 'resolved') ?? its[0], r = regOf(key)!, v = this.view.val(key);
+    const [{ e, key }] = its, r = regOf(key)!, v = this.view.val(key);
     if (v !== null && r.type === 'value' && isHolder(r, v)) return null;
+    if (v === null && (r.type === 'row' || r.type === 'col')) return { text: 'Deleted', isNote: true };
     // (a column that was there before and after: how it is aligned)
     const col = r.type === 'col' ? this.before(key, [e]).old : null;
     return this.sayNow(key, col === null ? [] : [col, v]);

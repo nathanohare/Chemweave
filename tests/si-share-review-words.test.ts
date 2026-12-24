@@ -209,6 +209,31 @@ describe('what others changed, in words', () => {
     expect(list(w.a, same)).toEqual([]);
   });
 
+  it('says a comment that is open as open, and one’s own resolving as nobody else’s', async () => {
+    const at = compoundAnchor(C, 'yield'), flag: Do = async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', true, 'Weigh again'); };
+    const resolve = (isDone: boolean): Do => async (p) => { await p.project.resolveFlag(at, isDone); }, reply: Do = async (p) => { await p.project.replyToFlag(at, 'Did it'); };
+    // (deleted, and put back)
+    const x = await apart(none, flag), was = seenAll(x.a.live.session.state);
+    await later(x, [x.b, async (p) => { await p.project.setFlag(p.project.compound(C), 'yield', false); }]); await rejectAll(x, was);
+    expect(done(x.a, was)).toEqual(['Comment on Yield: Weigh again']);
+    // (they answered, and this person resolved it)
+    const y = await apart(none, flag), had = seenAll(y.a.live.session.state);
+    await later(y, [y.b, reply]); await later(y, [y.a, resolve(true)]);
+    expect(list(y.a, had)).toEqual(['2c ▸ Comment on Yield (B): Reply: - → Did it']);
+    // (edited in one save and resolved in the next)
+    const z = await apart(none, flag), open = seenAll(z.a.live.session.state);
+    await later(z, [z.b, async (p) => { await p.project.editFlagNote(at, null, 'Dry it'); }]); await later(z, [z.b, resolve(true)]);
+    expect(list(z.a, open).join()).toContain('Resolved: Dry it');
+    // (answered in one save and resolved in the next: put back, neither is there)
+    const w = await apart(none, flag), then = seenAll(w.a.live.session.state);
+    await later(w, [w.b, reply]); await later(w, [w.b, resolve(true)]); await rejectAll(w, then);
+    expect(list(w.a, then)).toEqual([]);
+    expect(done(w.a, then)).toEqual(['Comment on Yield: Reopened']);
+    const v = await apart(none, none), before = seenAll(v.a.live.session.state);
+    await later(v, [v.b, edited((o) => { insertColumn(o, 1); })]); await rejectAll(v, before);
+    expect(done(v.a, before)).toEqual(['Table: Deleted']);
+  });
+
   it('lists a file that is an empty list now, and no column whose alignment says the same', async () => {
     const at = (p: Program): string => `${p.project.compound(C).folder}/extra.json`;
     const t = await apart(none, async (p) => { await p.folder.writeBytes(at(p), Uint8Array.of(0xff, 0xfe, 0, 0x80)); }), was = seenAll(t.a.live.session.state);
