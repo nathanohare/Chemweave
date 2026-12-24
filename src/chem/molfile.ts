@@ -1471,6 +1471,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     let laid: { x: number; y: number }[] | null = null;
     // (whether it is between two bonds at an angle, not in a line or among three: only then does the drawing say which side its group is on)
     let bent = false;
+    // (nor with two groups of its own on that atom, CMe(OH) or CMe(OH)CH2: the text doesn't say which is on which side)
+    const groups = g.bonds.filter((b) => (b.a === 0 || b.b === 0) && (g.atoms[b.a === 0 ? b.b : b.a].z !== 1 || !!g.atoms[b.a === 0 ? b.b : b.a].iso)).length;
+    const twoSides = groups > (bridgeEnd.has(id) ? 2 : 1);
     const marked = !opts.stereo && hasStereoMarks(g);
     if (marked) stereoLabels.push({ base, g });
     // (and where it is between two atoms, so that a wedge from it says the same to the engine as in a file, however the drawing is turned)
@@ -1627,7 +1630,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
       map.push(k === 0 ? id : -1);
       // (the atom the label is on has its own place, opposite its bonds, where it is laid out for its wedge or double bond: CHMe shows its R or S)
-      if (g!.atoms.length > 1 && !(k === 0 && (oneOn || (oneGroup && laid && shown && bent)))) inLabel.push(base + k);
+      if (g!.atoms.length > 1 && !(k === 0 && (oneOn || (laid && shown && bent && !twoSides)))) inLabel.push(base + k);
     });
     // (a chain double bond inside the label, the CH=CH of CH=CHCH3, is "cis or trans", 3, as a
     // written group's is: its atoms are placed by the layout, not drawn, so their coordinates must
