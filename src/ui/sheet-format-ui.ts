@@ -14,9 +14,10 @@ import { readTyped } from '../sheet/values';
 import { pickedCells } from './picked-cells';
 import { tableNames } from '../sheet/query-sheet';
 import { Range, typedRange, rangeName, cellName, rangesOverlap, rangeMinus, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../sheet/refs';
+import { nameFormulaAt } from '../sheet/formula';
 import {
   CondFormat, CfRule, CfLook, CfOp, CfValue, IconSetName, newCondFormat, scaleRule, describeRule,
-  PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour, ruleHome,
+  PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour, ruleHome, betweenFormula,
 } from '../sheet/conditional';
 import { CONDITIONAL, ruleOutside } from '../sheet/rule-moves';
 import { textInput } from '../io/xlsx';
@@ -63,10 +64,7 @@ function compareRule(op: CfOp, typed: string[], look: CfLook, ranges: Range[]): 
   };
   const home = ruleHome(ranges), x = cellName(home.row, home.col);
   const [a, b] = given.map((t) => `(${operand(t)})`);
-  // (between takes its two either way round; plain comparisons, unlike MIN and MAX, take text, and an empty cell as 0)
-  const formula = op === 'between' ? `=OR(AND(${x}>=${a},${x}<=${b}),AND(${x}>=${b},${x}<=${a}))`
-    : op === 'notBetween' ? `=AND(OR(${x}<${a},${x}>${b}),OR(${x}<${b},${x}>${a}))`
-      : `=${x}${OP_SIGNS[op]}${a}`;
+  const formula = op === 'between' || op === 'notBetween' ? betweenFormula(op, x, a, b) : `=${x}${OP_SIGNS[op]}${a}`;
   return { kind: 'formula', formula, look };
 }
 
@@ -439,18 +437,25 @@ export class SheetFormatting {
         const f = r?.kind === 'formula' ? r : null;
         const home = ruleHome(existing?.ranges ?? this.targets()), first = cellName(home.row, home.col);
         fields = [{ name: 'formula', label: `Formula for ${first}`, value: f?.formula ?? `=${first}>0`, placeholder: '=B2>0.5' }, ...lookFields(f?.look)];
-        build = (g) => ({ kind: 'formula', formula: g.formula.startsWith('=') ? g.formula : '=' + g.formula, look: lookOf(g) });
+        build = (g, on) => {
+          const typed = g.formula.startsWith('=') ? g.formula : '=' + g.formula, now = ruleHome(on);
+          // (the rule put on other cells, its formula left as it was: each cell goes on reading what it did)
+          const same = !!existing && !!f && g.formula === f.formula;
+          return { kind: 'formula', formula: same ? nameFormulaAt(typed, now.row - home.row, now.col - home.col) : typed, look: lookOf(g) };
+        };
       }
     }
+    // (a formula left as it was may name what the workbook hasn't got, on other cells too)
+    const problem = (rule: CfRule, g: Record<string, string>) => this.problem(rule, g.formula !== undefined && r?.kind === 'formula' && g.formula === r.formula && existing ? rule : existing?.rule);
     const got = await ask(existing ? 'Change Formatting Rule' : 'New Formatting Rule', [...fields, rangeField, stopField], {
-      note: kind === 'formula' ? 'Write the formula for the top-left cell of the range; it moves to each other cell the way a copied formula does.' : 'The cells show the rule as you set it.',
+      note: kind === 'formula' ? existing ? 'The formula is written for the top-left cell of all the cells in Applies to, and moves to each other cell the way a copied formula does. Change only Applies to, and it is kept right for the new cells.' : 'Write the formula for the top-left cell of all the cells in Applies to; it moves to each other cell the way a copied formula does.' : 'The cells show the rule as you set it.',
       onInput: (g) => {
         const on = parseRanges(g.range);
         let rule: CfRule | null = null;
         try { rule = on && build(g, on); } catch { rule = null; }
-        this.tryOut(rule && this.problem(rule, existing?.rule) ? null : rule, on, existing?.id);
+        this.tryOut(rule && problem(rule, g) ? null : rule, on, existing?.id);
       },
-      check: (g) => { const on = parseRanges(g.range); return on ? this.problem(build(g, on), existing?.rule) : NOT_A_RANGE; },
+      check: (g) => { const on = parseRanges(g.range); return on ? problem(build(g, on), g) : NOT_A_RANGE; },
     });
     this.tryOut(null);
     if (!got) return;
