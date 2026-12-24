@@ -155,7 +155,7 @@ import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SY
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
 import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
-import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
+import { tokenize, addNicknames, isBuiltInNickname, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, type BracketForm, bracketLip, paintedBox, unionRect,
@@ -456,11 +456,13 @@ function isAtomText(text: string): boolean {
 const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
 /**
  * A label pasted with small Unicode digits and signs (BH₄⁻, SO₄²⁻), as it is typed (BH4-, SO42-), where it reads as a formula so; any
- * other as it is, and one with raised digits anywhere but in its charge (C²H₃, O¹³CH₃, PR¹₂, R¹), which are no counts.
+ * other as it is, and one with raised digits anywhere but in its charge (C²H₃, O¹³CH₃, PR¹₂, R¹), which are no counts. A metal
+ * whose symbol is a group's name too (Pr³⁺, Ac³⁺) stays raised: ionOfOne reads it so, and Pr3+ is a propyl.
  */
 function plainFormula(text: string): string {
   const t = text.trim();
   if (!/^[^⁰¹²³⁴-⁹⁺⁻₊₋]+(?:[⁰¹²³⁴-⁹]{0,2}[⁺⁻])?$/.test(t) || !/[₀-₉⁺⁻]/.test(t) || /^R\d?[⁰¹²³⁴-⁹⁺⁻]/.test(t)) return text;
+  if (NICKNAMES[/^[A-Za-z]*/.exec(t)![0]] && /^[A-Za-z]+[⁰¹²³⁴-⁹]+[⁺⁻]$/.test(t)) return text;
   const plain = t.replace(/[₀-₉⁰¹²³⁴-⁹⁺⁻]/g, (c) => '01234567890123456789+-'[SMALL.indexOf(c)]);
   return labelGraph(plain) || labelGraph(plain, 1) ? plain : text;
 }

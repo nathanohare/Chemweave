@@ -33,8 +33,8 @@ describe('a label pasted with small Unicode digits and signs', () => {
     expect(typed('NH₄⁺')).toEqual(['NH4+', true]);
     expect(typed('CO₂Me')[0]).toBe('CO2Me');
     expect(typed('SO₄²⁻')[0]).toBe('SO42-');
-    // (raised digits that are no charge are no counts: isotopes and numbered groups stay as pasted)
-    for (const text of ['C²H₃', 'O²H', 'O¹³CH₃', 'H₂¹⁸O', 'CH₂¹³CH₃', 'PR¹₂', 'NR¹R²', '¹³CH₃', 'R²⁺']) expect(typed(text)[0]).toBe(text);
+    // (raised digits that are no charge are no counts: isotopes and numbered groups stay as pasted, as do metals named like a group)
+    for (const text of ['C²H₃', 'O²H', 'O¹³CH₃', 'H₂¹⁸O', 'CH₂¹³CH₃', 'PR¹₂', 'NR¹R²', '¹³CH₃', 'R²⁺', 'Pr³⁺', 'Ac³⁺', 'Np⁴⁺']) expect(typed(text)[0]).toBe(text);
     // (nor does what is no formula change)
     expect(typed('R¹')[0]).toBe('R¹');
     expect(typed('Q₇z')[0]).toBe('Q₇z');
