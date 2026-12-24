@@ -128,7 +128,8 @@ import { chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
 import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, signsOf, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
-import { cellExtras, putInCells, refitTableFigures, tableCells, tableContents } from './table-figs';
+import { markLoose, settleLoose, type Over } from './loose';
+import { cellExtras, overCells, putInCells, refitTableFigures, tableCells, tableContents } from './table-figs';
 import { energyFrameOf, energyLevelAt, energyPlotGeometry, energySpanAt, insertEnergySpeciesAt, plotFromBox, putEnergy, refitEnergy, withEnergyPoint, xFracAtX, type EnergyData } from '../design/energy';
 import { SMART_LAYOUTS, layoutFits, addBranch, addLoop, arrangeSmart, branchSpots, fanSteps, removeBranch, resizeSmart, reverseStep, readSmart, smartIsFree, smartLayoutOf, cleanUpCycle, formatSmart, removeLoop, setLoopMiddle, setStepNames, setStepReagentArrows, type LoopJoin, stepToHolder, stepHolderToText, fillHolder, fillHoldersDrawn, holderFrameOf, holderToSlotText, insertSlot, makeSmart, moveSlot, refitSmart, removeSlot, setSlotRuns, setSlotStructure, setSlotText, setStepRuns, setStepStructure, setStepText, smartFrameOf, smartHoldsStructures, smartMarks, slotToHolder, ungroupSmart, type SmartData, type StepPart, type TextPart } from '../chem/smart-scheme';
 import type { SmartFormat } from '../chem/smart-format';
@@ -138,7 +139,7 @@ import { followDrawn } from '../design/dsplit';
 import { drawEyeMark, newmanCentre, newmanFrameOf, putMark, putNewman, refitNewman, remarked, type NewmanData } from '../design/newman';
 import { putTorsion, refitTorsion, torsionFrameOf, type TorsionData } from '../design/torsion';
 import {
-  applyDiagramStructures, diagramContents, diagramFrameOf, heldLane, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
+  applyDiagramStructures, diagramContents, diagramFrameOf, overItems, heldLane, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
 } from '../design/diagrams';
 import { attachWhereItIs, placeAttached, refitAttached, withTiedText } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
@@ -536,6 +537,8 @@ interface Drag {
   stay?: ReadonlySet<number>;
   /** A drag that moves the selection: the repeat brackets that go with its structures, as they were round them when it began. */
   brackets?: readonly number[];
+  /** A drag that moves the selection: the atoms its tables and diagrams held when it began. */
+  contents?: ReadonlySet<number>;
   mode: 'none' | 'pan' | 'move' | 'marquee' | 'draw' | 'handle' | 'rotate' | 'text' | 'route' | 'pen' | 'reshape' | 'turn3d' | 'guide' | 'spot' | 'ink' | 'ink-erase';
   last: Vec;
   /** Drawing ink: the pen it is drawn with (its points are in `path`). */
@@ -976,8 +979,13 @@ export class Editor {
       for (const c of this.doc.captions.values()) if (c.attach) { tied = true; break; }
       // ring fills first, then labels beside their structures: a frame round a structure takes in both
       if (rings) refitRingFills(this.doc, before);
+      // a structure that a table or diagram only lies over isn't in its cells or items
+      let marked = tables || diagrams;
+      if (!marked) for (const a of this.doc.atoms.values()) if (a.loose) { marked = true; break; }
+      const over: Over = (s, shapeOf) => (s.kind === 'table' ? overCells(s, (t) => this.r.tableLayout(t)) : overItems(s, shapeOf));
+      const was = marked ? settleLoose(this.doc, before, over) : null, none: ReadonlySet<number> = new Set();
       // structures in table cells: room kept for them, and centred there
-      if (tables) refitTableFigures(this.doc, before, this.measure(), (t) => this.r.tableLayout(t));
+      const inCells = !tables ? none : refitTableFigures(this.doc, before, this.measure(), (t) => this.r.tableLayout(t));
       if (tied) refitAttached(this.doc, before, this.measure());
       // an energy diagram resized by hand is drawn again to fill its frame, before frames refit
       if (energy) refitEnergy(this.doc, before, this.measure());
@@ -985,7 +993,8 @@ export class Editor {
       // a diagram resized by hand is drawn again in its new box; words typed into its shapes go into its text
       if (diagrams) refitDiagrams(this.doc, before, this.measure());
       // then the structures its items hold: space kept for each (growing the diagram if needed), each centered in it
-      if (diagrams) refitDiagramStructures(this.doc, before, this.measure());
+      const inItems = !diagrams ? none : refitDiagramStructures(this.doc, before, this.measure());
+      if (was) markLoose(this.doc, was, { table: inCells, diagram: inItems }, over);
       // a Smart Scheme's species moved by hand: its arrows and their conditions follow
       if (smart) { fillHoldersDrawn(this.doc, before, this.measure()); refitSmart(this.doc, before, this.measure(), this.structuresLocked); }
       // (with the labels measured however many atoms are selected, or a frame just put round them would be cut back)
@@ -7301,25 +7310,36 @@ export class Editor {
     return true;
   }
 
-  private moveSelection(dx: number, dy: number, stay?: ReadonlySet<number>, drag?: { brackets?: readonly number[] }): void {
+  /** The atoms of the structures the selected tables' cells and diagrams' items hold (a diagram's are found by position, as they are after opening a file). */
+  private heldBySelected(): Set<number> {
+    const doc = this.doc, out = new Set<number>();
+    for (const id of this.sel.shapes) {
+      const sh = doc.shapes.get(id);
+      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) out.add(a);
+      if (sh?.diagram) for (const a of diagramContents(doc, sh)) out.add(a);
+    }
+    return out;
+  }
+
+  private moveSelection(dx: number, dy: number, stay?: ReadonlySet<number>, drag?: { brackets?: readonly number[]; contents?: ReadonlySet<number> }): void {
     const doc = this.doc;
+    // (in a drag, the structures its tables and diagrams held where it began: not those they pass over on the way)
+    const contents = drag?.contents ?? this.heldBySelected();
+    if (drag) drag.contents = contents;
     // a frame that follows its contents takes them with it
     const sel: Selection = { atoms: new Set(this.sel.atoms), bonds: this.sel.bonds, captions: new Set(this.sel.captions), arrows: new Set(this.sel.arrows), shapes: new Set(this.sel.shapes) };
     for (const id of this.sel.shapes) {
       // a ring's fill takes its structure along (it sits on the ring's atoms)
       const ring = doc.shapes.get(id)?.ring;
       if (ring?.length && doc.atoms.has(ring[0])) for (const a of doc.fragmentOf(ring[0])) sel.atoms.add(a);
-      // a table takes the structures in its cells along
       const sh = doc.shapes.get(id);
-      // (but not, given `stay`, structures that were there before a copy of the table was put over them)
-      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) if (!stay?.has(a)) sel.atoms.add(a);
-      // a diagram brings the structures its items hold (found by position, as they are after opening a file)
-      // (but not, given `stay`, structures that were there before a new diagram was put over them)
-      if (sh?.diagram) diagramContents(doc, sh).forEach((a) => { if (!stay?.has(a)) sel.atoms.add(a); });
       if (!sh || !carriesContents(sh)) continue;
       const m = frameMembers(doc, sh.frame!);
       for (const k of ['atoms', 'captions', 'arrows', 'shapes'] as const) for (const x of m[k]) sel[k].add(x);
     }
+    // a table or diagram takes the structures it holds along
+    // (but not, given `stay`, structures that were there before a copy of it was put over them)
+    for (const a of contents) if (!stay?.has(a) && doc.atoms.has(a)) sel.atoms.add(a);
     // the structures' repeat brackets go with them, picked or not (in a drag, those round them where it began)
     const brackets = drag?.brackets ?? this.bracketsMoving(sel.atoms);
     if (drag) drag.brackets = brackets;
