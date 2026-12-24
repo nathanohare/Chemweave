@@ -3585,6 +3585,8 @@ const VOLATILE_PASSES = 4;
 const CHAIN_WORK = 10_000;
 /** The most cells arrays fill in a chart's own data, all its formulas together. */
 const MAX_CHART_SPILL = 1_000_000;
+/** The most cells the arrays of a workbook fill together: six whole columns, about 2 GB. A file of a few bytes can ask for every cell of a sheet, and a map holds 2^24 values at most. */
+const MAX_SPILL = 6 * MAX_ROWS;
 const MAX_REFUSED = 8_000_000;
 
 /** Where an array spilled, to compare. */
@@ -3757,7 +3759,7 @@ export class Workbook {
   date1904 = false;
   /** Names defined for cells, values and formulas (Formulas > Name Manager). */
   names: DefinedName[] = [];
-  /** It holds a chart's own data (a chart in a drawing, slide or document), which its formulas may fill with at most MAX_CHART_SPILL cells of arrays; a workbook has no such limit. */
+  /** It holds a chart's own data (a chart in a drawing, slide or document), which its formulas may fill with at most MAX_CHART_SPILL cells of arrays; a workbook's, MAX_SPILL. */
   forChart = false;
   /** The cells filled with arrays since every cell was last worked out. */
   private spilled = 0;
@@ -5680,9 +5682,12 @@ export class Workbook {
       else if (this.refused > MAX_REFUSED) v = ERR.spill("The chart's data would be too large");
       else if (n.def) v = this.withNames(() => evaluate(tree, host));
       else {
-        const a = this.withNames(() => evaluateArg(tree, host));
         const block = s.cells.get(n.key)?.array;
-        if (block && block.rows * block.cols > 1) v = this.spill(s, n.key, fillBlock(a, block.rows, block.cols));
+        // (an array formula's block is known before it is worked out)
+        const full = block && block.rows * block.cols > 1 ? this.noRoom(block.rows * block.cols) : null;
+        const a = full ?? this.withNames(() => evaluateArg(tree, host));
+        if (full) v = full;
+        else if (block && block.rows * block.cols > 1) v = this.spill(s, n.key, fillBlock(a, block.rows, block.cols));
         else {
           if (!block && !isMulti(a) && oneOfArray(a)) s.oneCellArrays.add(n.key);
           v = isMulti(a) && !block ? this.spill(s, n.key, a) : tidyValue(isBlock(a) ? rowsOf(a)[0][0] : a);
@@ -5727,6 +5732,12 @@ export class Workbook {
     s.oneCellArrays.delete(key);
   }
 
+  /** The error of an array of this many cells that there is no room for beside the others, or null. */
+  private noRoom(cells: number): CellError | null {
+    if (this.forChart && this.spilled + cells > MAX_CHART_SPILL) { this.refused += cells; return ERR.spill("The chart's data would be too large"); }
+    return this.spilled + cells > MAX_SPILL ? ERR.spill('The arrays of this workbook would fill too many cells for the memory') : null;
+  }
+
   /**
    * Spill an array from a formula's cell into the cells below and to the right, as Excel does:
    * the formula's cell shows the first value. When anything is in the way (a typed value, a data
@@ -5743,7 +5754,8 @@ export class Workbook {
       s.spillWanted.set(key, R);
       return ERR.spill('The array runs off the edge of the sheet');
     }
-    if (this.forChart && this.spilled + h * w > MAX_CHART_SPILL) { this.refused += h * w; return ERR.spill("The chart's data would be too large"); }
+    const full = this.noRoom(h * w);
+    if (full) return full;
     const inTheWay = (k: number): boolean => {
       if (k === key) return false;
       const c = s.cells.get(k);

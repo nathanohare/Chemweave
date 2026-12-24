@@ -1,0 +1,1 @@
+Fixed: Spreadsheet: array formulas that together would fill more than six whole columns show #SPILL! in the cells past that, so a small Excel file with one can no longer use up the memory or fail to open.
