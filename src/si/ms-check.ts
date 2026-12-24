@@ -21,7 +21,7 @@
 import { avoidDeviceName, newFilename, newId } from './ids';
 import { genericAtoms, type MolFacts } from './chem';
 import { parseSmiles } from '../chem/labels';
-import { eeWithUnit, partText } from './fields';
+import { eeWithUnit, partText, percentText } from './fields';
 import { plainMarkup } from './markup';
 import * as P from './ms-parse';
 import { READER_VERSION, newSource, readFile, type Progress, type Source } from './ms-read';
@@ -502,8 +502,8 @@ export function sameYield(a: string, b: string): boolean {
   return sameTuple(numberOf(a), numberOf(b));
 }
 
-/** A yield as it is shown: "92%", but "quant." without a % sign. */
-const pct = (value: string): string => (/\d/.test(String(value)) ? `${value}%` : String(value));
+/** A yield as it is shown: "92%", also where its % sign was typed with it, but "quant." without one. */
+const pct = (value: string): string => percentText(String(value));
 
 /** (sign, ee, converted) from "94% ee", "94", ">99% ee" or "97:3 er" (converted); "rac" is 0% ee. */
 export function eeValue(textIn: string): [string, number, boolean] | null {

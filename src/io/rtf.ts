@@ -323,7 +323,11 @@ interface Field {
  */
 function captionMarksIn(src: string): Set<string> {
   const out = new Set<string>(), open = new Set<string>();
-  for (const m of src.matchAll(/\\bkmk(start|end) ?(_[^{}\\\r\n]*)|\bSEQ\b/g)) {
+  // (in small letters only in a field's instruction: "RNA-seq" in a heading is a word)
+  let instruction = false;
+  for (const m of src.matchAll(/\\bkmk(start|end) ?(_[^{}\\\r\n]*)|\\fld(inst|rslt)|\b[Ss][Ee][Qq]\b/g)) {
+    if (m[3]) { instruction = m[3] === 'inst'; continue; }
+    if (!m[1] && m[0] !== 'SEQ' && !instruction) continue;
     const name = m[2]?.trim().toLowerCase();
     if (!name) { for (const o of open) out.add(o); open.clear(); } else if (m[1] === 'start') open.add(name); else open.delete(name);
   }
@@ -547,6 +551,8 @@ class RtfReader {
   private gapEnd = -1;
   /** The font of a SYMBOL field's character, over the text's. */
   private signFont: string | undefined;
+  /** The text read now is a SYMBOL field's own character (symbolField), kept though it is only a space. */
+  private ownSign = false;
   /** A \\sect was read in a note or a row's cell, where no section begins: its properties right after it (SECT_WORDS) are not read either. */
   private noSect = false;
   /** A row has been set out (\\trowd) somewhere in the file: \\intbl means a table cell only after one. */
@@ -920,7 +926,7 @@ class RtfReader {
     if (got.size && !within) this.st.size = got.size;
     const { ch, sign } = got;
     // (a sign of a font such as Wingdings has no letter an entry, which has no font, could show)
-    if (!within) this.chars(ch);
+    if (!within) { this.ownSign = true; this.chars(ch); this.ownSign = false; }
     else if (!sign) within.inst += this.unSymbol(ch).replace(/["\\]/g, '\\$&');
     this.signFont = undefined;
   }
@@ -1104,7 +1110,7 @@ class RtfReader {
     if (t) this.nestEnded = false;
     if (t.trim()) this.numberMet = false;
     // (a SYMBOL field whose result is only spaces, as some programs write it, shows its instruction's character: symbolField)
-    if (!t.trim() && this.field && !this.field.shown && symbolSign(this.field.inst, '')) return;
+    if (!t.trim() && !this.ownSign && this.field && !this.field.shown && symbolSign(this.field.inst, '')) return;
     if (t.trim() || (t && this.field)) this.showed();
     // (a drop-down's choice is its own, from its entries, not the text it showed)
     if (this.field?.drop && this.isDropDown(this.field)) return;

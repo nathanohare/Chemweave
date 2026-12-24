@@ -319,8 +319,8 @@ export class Keeper {
       this.lastCopy = 0;
       await this.recovery.dropCopies(new Set(this.ws.fileTabs.filter((t) => t.dirty && this.recovery.reopened.has(t.id)).map((t) => t.id))).catch(() => {});
     } else if (this.recovery.count) {
-      // (a tab reopened from a copy keeps it with copies switched off too, until it is saved or closed)
-      await this.recovery.dropCopies(new Set(this.ws.fileTabs.filter((t) => t.dirty).map((t) => t.id))).catch(() => {});
+      // (a tab reopened from a copy keeps it with copies switched off too, until it is saved or closed: edited after a save, the copy is an old one)
+      await this.recovery.dropCopies(new Set(this.ws.fileTabs.filter((t) => t.dirty && this.recovery.reopened.has(t.id)).map((t) => t.id))).catch(() => {});
       if (this.recovery.count && now - this.lastBeat >= BEAT_MS) { this.lastBeat = now; await this.beat(); }
     }
     // (AutoSave switched, or held off for a file, since the list was written: said now, not at the next beat)

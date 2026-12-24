@@ -2645,7 +2645,7 @@ export class Editor {
       if (d.moved) {
         if (d.pairFor) this.addPairOf(d.pairFor);
         // (an arrow's end now on another atom: a charge there makes way, as for a new arrow)
-        const h = d.hit, end = h && 'which' in h && (h.which === 'tail' || h.which === 'head') ? this.doc.arrows.get(h.id) : undefined;
+        const h = d.handle, end = h?.kind === 'arrow' && (h.which === 'tail' || h.which === 'head') ? this.doc.arrows.get(h.id) : undefined;
         if (end?.pin && isCurved(end) && arrowKind(end) === 'mechanism') this.chargesByArrows([end.id]);
         this.doc.commit(); this.changed(); }
       return;
