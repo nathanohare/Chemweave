@@ -4,7 +4,7 @@
 import type { Sheet, Workbook, CellStyle } from './workbook';
 import { mergeStyle, valueInput } from './workbook';
 import { Range, fitsOnSheet, rangesOverlap, inRange, rangeName, keyOf, rowOf, colOf } from './refs';
-import { isRelativeName, nameTarget, resolveName, refersTo } from './names';
+import { isRelativeName, nameBlock, nameTarget, resolveName, refersTo } from './names';
 import { PivotTable, PivotSource, PivotReport, layoutPivot, sourceOf, pivotChartSeries, filePivot, fieldItems } from './pivot';
 import type { Value } from './values';
 import { formatValue } from './numfmt';
@@ -29,10 +29,11 @@ export function sourceRange(wb: Workbook, source: string, home: Sheet): { sheet:
   const n = resolveName(wb.names, text, home);
   // (it has no cell of its own to count from: the records would be other cells than those a formula reads by the name)
   if (n && isRelativeName(n)) return `The name ${n.name} has references without $, so it isn't one block of cells. Add the $ in Name Manager.`;
-  const nt = n ? nameTarget(n.formula) : null;
+  const nt = n ? nameBlock(n.formula) : null;
   if (nt) {
     const sheet = nt.sheet ? wb.sheetNamed(nt.sheet) : n?.sheet ?? home;
-    if (sheet) return { sheet, range: nt.range };
+    // (whole columns or rows: as far as the cells in use)
+    if (sheet) return { sheet, range: nameTarget(n!.formula) ? nt.range : sheet.clip(nt.range) ?? { ...nt.range, r2: nt.range.r1, c2: nt.range.c1 } };
   }
   return `The source "${source}" isn't a block of cells, a table or a name for one.`;
 }

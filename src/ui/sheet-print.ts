@@ -8,7 +8,7 @@ import type { Sheet, Workbook } from '../sheet/workbook';
 import { colName } from '../sheet/refs';
 import { PageSetup, paginate, HeaderFooter, headerRuns, HfContext, DEFAULT_MARGINS, PrintPage, Pagination } from '../sheet/page-setup';
 import { printedRange, sheetSizes } from '../sheet/print-range';
-import { canRunOn, freeForText, textRun, type TextWidth } from '../sheet/text-run';
+import { canRunOn, freeForText, runsAs, textRun, textSpan, type TextWidth } from '../sheet/text-run';
 import type { SheetSizes } from '../sheet/page-setup';
 import { objectSvg, objectLook, isLine, pictureCrop, pictureClip, cropDrawRect, type SheetObject } from '../sheet/sheet-objects';
 import { shapeDef } from '../render/picture-fx';
@@ -321,14 +321,17 @@ class Positions {
 const withCss = (attrs: string, css: string[]): string =>
   !css.length ? attrs : / style="[^"]*"$/.test(attrs) ? `${attrs.slice(0, -1)};${css.join(';')}"` : `${attrs} style="${css.join(';')}"`;
 
+/** A text that runs on over the cells beside it. `left`, `right`: the room it has past its own cell on each side, for one that is set to the right or centered (`as`). */
+interface Run { from: number; before: number; w: number; left?: number; right?: number; as?: 'right' | 'center' }
+
 /**
  * The text of a row that runs on over the empty cells beside it, by the column it is written in on
  * this page: `from`, the cell it is of (a column of the page before when it comes on from there,
  * `before` pixels into the text), and `w`, the room it has. `joined`: the columns the text crosses the
  * right edge of, where no gridline is printed.
  */
-function textRuns(s: Sheet, r: number, blocks: [number[], boolean][], sizes: SheetSizes, colPos: Positions, textWidth: TextWidth): { at: Map<number, { from: number; before: number; w: number }>; joined: Set<number> } {
-  const at = new Map<number, { from: number; before: number; w: number }>(), joined = new Set<number>();
+function textRuns(s: Sheet, r: number, blocks: [number[], boolean][], sizes: SheetSizes, colPos: Positions, textWidth: TextWidth): { at: Map<number, Run>; joined: Set<number> } {
+  const at = new Map<number, Run>(), joined = new Set<number>();
   for (const [all, more] of blocks) {
     if (!all.length) continue;
     const lo = all[0], hi = all[all.length - 1], shows = all.filter((c) => sizes.colW(c) > 0);
@@ -349,7 +352,20 @@ function textRuns(s: Sheet, r: number, blocks: [number[], boolean][], sizes: She
       while (from > 0 && from > lo - 60 && (sizes.colW(from) === 0 || freeForText(s, r, from))) from--;
       if (sizes.colW(from) > 0 && canRunOn(s, r, from)) add(from, shows[0]);
     }
-    for (const c of shows) if (!at.has(c)) add(c, c);
+    let taken = -1;
+    for (const c of shows) {
+      if (at.has(c)) { taken = textRun(s, r, at.get(c)!.from, sizes.colW, textWidth); continue; }
+      const as = runsAs(s, r, c);
+      if (as !== 'right' && as !== 'center') { add(c, c); const reach = textRun(s, r, c, sizes.colW, textWidth); if (reach > c) taken = reach; continue; }
+      // (set to the right or centered: over the cells of this page beside it)
+      const span = textSpan(s, r, c, sizes.colW, textWidth, taken), first = Math.max(span.c1, lo), end = Math.min(span.c2, hi);
+      if (first === c && end === c) continue;
+      at.set(c, { from: c, before: 0, w: colPos.at(end + 1) - colPos.at(first), left: colPos.at(c) - colPos.at(first), right: colPos.at(end + 1) - colPos.at(c + 1), as });
+      for (let i = 0; i + 1 < shows.length; i++) {
+        if (shows[i] >= first && shows[i + 1] <= end && !s.shownStyleAt(r, shows[i])?.borders?.right && !s.shownStyleAt(r, shows[i + 1])?.borders?.left) joined.add(shows[i]);
+      }
+      taken = Math.max(taken, end);
+    }
   }
   return { at, joined };
 }
@@ -390,7 +406,13 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
       const cell = deps.cellHtml(s, r, c);
       const run = runs?.at.get(c);
       const css: string[] = runs?.joined.has(c) ? ['border-right:hidden'] : [];
-      if (run) {
+      if (run?.as) {
+        css.unshift('overflow:visible');
+        // (a box over the cells it runs over, its text on one line at its place in its own cell, cut at the ends of the box)
+        const l = run.left ?? 0, rt = run.right ?? 0, own = sizes.colW(c), wide = 10_000;
+        const inner = run.as === 'right' ? `margin-left:${l + own - 6 - wide}px;width:${wide}px;text-align:right` : `margin-left:${l + own / 2 - 3 - wide / 2}px;width:${wide}px;text-align:center`;
+        cell.body = `<div class="sp-run" style="position:relative;overflow:hidden;text-align:left;margin-left:${-l}px;width:${l + own + rt - 4}px"><div style="${inner}">${cell.body}</div></div>`;
+      } else if (run) {
         css.unshift('overflow:visible');
         // text from the page before goes on from where that one cut it, in its own look
         const from = run.from === c ? cell : deps.cellHtml(s, r, run.from);

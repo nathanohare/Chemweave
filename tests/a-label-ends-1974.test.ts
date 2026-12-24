@@ -161,7 +161,7 @@ describe('what a label between two bonds is not read as', () => {
   it('reads a label of a hundred thousand characters without failing', () => {
     const { doc, id } = between('CO'.repeat(70000));
     expect(() => { toMolfile(doc, doc.atoms.keys()); atomWarnings(doc, doc.atoms.get(id)!); }).not.toThrow();
-  });
+  }, 30000); // (2 s alone, and past the usual 5 s on a busy machine: what is checked is that it doesn't throw)
 });
 
 describe('a group contracted or copied with such a label in it', () => {

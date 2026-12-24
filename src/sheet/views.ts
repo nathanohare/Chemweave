@@ -5,6 +5,7 @@
 
 import type { Sheet, Workbook, Filter } from './workbook';
 import type { PageSetup } from './page-setup';
+import { openShownGroups } from './outline';
 
 export type SheetLayoutView = 'normal' | 'pageLayout' | 'pageBreakPreview';
 
@@ -82,9 +83,12 @@ export function applyView(wb: Workbook, v: CustomView): { sheet: Sheet | undefin
       if (sv.filter !== undefined) s.restoreFilter(sv.filter ? JSON.parse(JSON.stringify(sv.filter)) as Filter : null);
       const rows = new Set(sv.hiddenRows), cols = new Set(sv.hiddenCols);
       for (const r of [...s.hiddenRows.keys()]) if (!rows.has(r)) s.setRowHidden(r, false);
-      for (const r of rows) s.setRowHidden(r, true);
+      // (a row a filter hid is hidden by the view from now on, unless the view has a filter of its own)
+      for (const r of rows) { if (!s.filter && s.hiddenRows.get(r) === 'filter') s.setRowHidden(r, false); s.setRowHidden(r, true); }
       for (const c of [...s.hiddenCols.keys()]) if (!cols.has(c)) s.setColHidden(c, false);
       for (const c of cols) s.setColHidden(c, true);
+      openShownGroups(s, 'row');
+      openShownGroups(s, 'col');
     }
     if (v.printSettings && sv.pageSetup !== undefined) s.setPageSetup(sv.pageSetup ? JSON.parse(JSON.stringify(sv.pageSetup)) as PageSetup : null);
     if (sv.active) active.set(s, sv.active);

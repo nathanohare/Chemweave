@@ -7,6 +7,7 @@
 // fit its width; a word longer than the width sticks out, as in ChemDraw. Coordinates are in points with
 // the origin at the left end of the first line's baseline, as captions are placed.
 
+import { UNSEEN } from './graphemes';
 import type { Justify, ParaStyle, TabStop, TextFx, TextRun } from '../model';
 import { textFx } from './fx';
 import type { Rect } from '../geom';
@@ -1493,7 +1494,7 @@ export function wordAt(text: string, offset: number): [number, number] {
   // (whole characters: 𝑥, a letter with its accents and an emoji of several parts)
   const [from, to] = lineAround(text, offset), line = text.slice(from, to), starts = charStarts(line);
   const n = starts?.length ?? line.length, at = (k: number): number => (k >= n ? line.length : starts ? starts[k] : k);
-  const isWord = (k: number) => k >= 0 && k < n && /^[\p{L}\p{N}_'’\-]/u.test(line.slice(at(k), at(k + 1)));
+  const isWord = (k: number): boolean => { for (let i = 0; i < 32 && k > 0 && k < n && UNSEEN.test(line[at(k)]); i++) k--; return k >= 0 && k < n && /^[\p{L}\p{N}_'’\-]/u.test(line.slice(at(k), at(k + 1))); };
   const here = charsBefore(line, offset - from + 1) - 1, k = offset >= to ? n : here;
   let a = k;
   if (!isWord(k) && isWord(k - 1)) a = k - 1;

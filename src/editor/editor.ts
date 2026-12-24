@@ -8,6 +8,7 @@ import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutT
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
 import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, otherIsMetal, outsideValence, applyBase, captionBase, isChartFrame, stripBase, type Contents, type StepRoles, type MorphStep, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity, putInBox, type ParaStyle, type Frame } from '../model';
+import { fitParas, paraCount, paraShared } from '../text/paragraphs';
 import type { RichText } from '../text/editing';
 import { doubleBondGap, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
@@ -143,7 +144,7 @@ import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
 import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, holdsNothing, thingsInside } from './frames';
 import { pinnedTo, withCompoundParts } from './compound-parts';
-import { groupsAmong, heldGroups, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
+import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
 import { BRACKETS_UNSETTLED, bracketsUnsettled, heldWith, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds, withFrameMembers } from '../io/extract-drawing';
@@ -4024,7 +4025,7 @@ export class Editor {
     // (only as far as the carbon then: what it swung out to on its way there still counts)
     const there = h2 && toH && this.rested === toH.atom ? originOf(doc, m, toH.atom) : p, path = there === p ? d.path : d.path?.slice(0, this.restedAt);
     const swung = this.swing({ path }, a, there);
-    return pushArrow(on.doc, on.m, from, to, { ...(swung === undefined || !path?.length ? {} : there === p ? { swungPath: [a, ...path, p] } : { side: -swung }), s: !!t.style.s, addPair: true, fishhook });
+    return pushArrow(on.doc, on.m, from, to, { ...(swung === undefined || !path?.length ? {} : there === p ? { swungPath: [a, ...path, p] } : { side: -swung }), s: !!t.style.s, addPair: true, fishhook, lineWidth: this.arrowWidth() });
   }
 
   /** Says why a curved arrow just drawn from `start` to `end` isn't stuck to the atom or bond there. */
@@ -4320,7 +4321,7 @@ export class Editor {
     if (!to || sameEnd(from, to)) return null;
     // keep the side it bends to, and its shape: an arc (a U too, unless shaped by hand) stays an arc, a drawn curve or S keeps its curve
     const keep = !!r.bez?.length && (!!r.bent || !arrowEllipse(r));
-    const push = pushArrow(doc, m, from, to, { side: bendSide(r), ...(keep ? { keep: r.bez } : { arcOnly: true }), self: r.id, fishhook, ...(which === 'tail' && arrowKind(r) === 'mechanism' ? { addPair: true } : {}) });
+    const push = pushArrow(doc, m, from, to, { side: bendSide(r), ...(keep ? { keep: r.bez } : { arcOnly: true }), self: r.id, lineWidth: r.lineWidth, fishhook, ...(which === 'tail' && arrowKind(r) === 'mechanism' ? { addPair: true } : {}) });
     if (!push) return null;
     return { patch: { ...this.pushPatch(r, push), ...(keep ? { ellipse: r.ellipse } : {}), pin: pushPins(doc, push) }, push };
   }
@@ -4371,8 +4372,10 @@ export class Editor {
     const small = { headLength: lw * SMALL_HEAD.length, headWidth: lw * SMALL_HEAD.width };
     const look = this.arrowLook;
     const usual = { headLength: look.headLength ?? lw * 10, headWidth: look.headWidth ?? lw * 2.5 };
+    // (or the one arrows have where no size is set: one drawn before the style's head size was set is no head sized by hand)
+    const plain = { headLength: lw * 10, headWidth: lw * 2.5 };
     const is = (h: typeof small) => Math.abs((r.headLength ?? usual.headLength) - h.headLength) < 0.01 && Math.abs((r.headWidth ?? usual.headWidth) - h.headWidth) < 0.01;
-    if (push.small && is(usual)) Object.assign(patch, small);
+    if (push.small && (is(usual) || is(plain))) Object.assign(patch, small);
     else if (!push.small && is(small)) Object.assign(patch, usual);
     return patch;
   }
@@ -4418,7 +4421,7 @@ export class Editor {
         const to = drawnEnd(doc, m, r, 'head');
         const side = bendSide(r);
         // snapped where it is drawn between things; between free points the same two ends
-        const push = !sameEnd(from, to) && (from.kind !== 'point' || to.kind !== 'point') ? pushArrow(doc, m, from, to, { side, s, arcOnly: !s, self: r.id, ...(halfHead(r) ? { fishhook: true } : {}) }) : null;
+        const push = !sameEnd(from, to) && (from.kind !== 'point' || to.kind !== 'point') ? pushArrow(doc, m, from, to, { side, s, arcOnly: !s, self: r.id, lineWidth: r.lineWidth, ...(halfHead(r) ? { fishhook: true } : {}) }) : null;
         const patch: Partial<Arrow> = push
           ? { ...this.pushPatch(r, push), ...(r.pin ? { pin: pushPins(doc, push) } : {}) }
           : s ? { sweep: 0, bez: [{ x: 0.25, y: 0.8 * side }, { x: 0.75, y: -0.8 * side }] } : { bez: undefined, sweep: -side * 120 * DEG };
@@ -4944,7 +4947,7 @@ export class Editor {
         if (others.length ? pull > 0 : n.y > 0) n = mul(n, -1);
         for (const atom of [b.a1, b.a2]) {
           const toward = norm(sub(doc.atoms.get(atom)!, mid));
-          const push = pushArrow(doc, m, { kind: 'bond', id }, { kind: 'atom', id: atom }, { side: dot(perp(toward), n) >= 0 ? 1 : -1, fishhook: true });
+          const push = pushArrow(doc, m, { kind: 'bond', id }, { kind: 'atom', id: atom }, { side: dot(perp(toward), n) >= 0 ? 1 : -1, fishhook: true, lineWidth: this.arrowWidth() });
           if (push) made.push(this.addPushArrow(push, { sweep: 120 * DEG, headStyle: 'halfLeft' }).id);
         }
       }
@@ -7557,13 +7560,14 @@ export class Editor {
     }
     // (text tied to a structure that keeps atoms Delete keeps, of a bond Shift+clicked out, stays with it)
     const all = withCompoundParts(doc, this.sel), kept = this.keptByNotes(this.sel, all);
-    // (and the hydrogen a stereocentre that goes is read by, which the copy takes: not left behind on its own)
-    const hs = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all)).filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
+    // (and the hydrogen a stereocentre that goes is read by, or a repeat group isn't whole without, which the copy takes: not left behind on its own)
+    const read = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all));
+    const hs = [...read, ...hydrogensOfHeld(doc, new Set([...all.atoms, ...read]))].filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
     // (that hydrogen goes with the structure, so what is tied to all of it does too)
     const stays = new Set([...kept].filter((id) => !hs.includes(id)));
     const took = withTiedText(doc, hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, stays);
     // (and the repeat brackets of groups that go whole, as Delete takes them)
-    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(all, stays)]) }, smart: false, ...(hs.length ? { hydrogens: hs } : {}) };
+    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, stays)]) }, smart: false, ...(hs.length ? { hydrogens: hs } : {}) };
   }
 
   private erase(h: NonNullable<Hit>): void {
@@ -9661,13 +9665,17 @@ export class Editor {
     const GAP = 7.6, LENGTH = 90;
     const v = { right: { x: 1, y: 0 }, left: { x: -1, y: 0 }, down: { x: 0, y: 1 }, up: { x: 0, y: -1 } }[dir];
     const c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
-    const reach = v.x ? (b.x2 - b.x1) / 2 : (b.y2 - b.y1) / 2;
-    const tail = add(c, mul(v, reach + GAP));
-    const head = add(tail, mul(v, LENGTH));
-    const shift = sub(add(head, mul(v, GAP + reach)), c);
     // (a bond Shift+clicked out of the selection is not copied past the arrow, as Copy leaves it)
-    const part = copiedDrawing(this.doc, this.copySelection());
+    // (with the chiral flag and signs stuck to it, as Copy takes them, but not the text tied to it: a compound's number or name is not the next one's)
+    const sel = this.copySelection();
+    const part = copiedDrawing(this.doc, { ...this.copyTargets(sel), captions: sel.captions });
     const pb = part.bounds();
+    // (the arrow starts past the flag and signs too, and the copy's are past its head)
+    const all = pb ? { x1: Math.min(b.x1, pb.x1), y1: Math.min(b.y1, pb.y1), x2: Math.max(b.x2, pb.x2), y2: Math.max(b.y2, pb.y2) } : b;
+    const edge = v.x ? { x: v.x > 0 ? all.x2 : all.x1, y: c.y } : { x: c.x, y: v.y > 0 ? all.y2 : all.y1 };
+    const tail = add(edge, mul(v, GAP));
+    const head = add(tail, mul(v, LENGTH));
+    const shift = mul(v, 2 * GAP + LENGTH + (v.x ? all.x2 - all.x1 : all.y2 - all.y1));
     this.doc.edit('Reaction Step', () => {
       this.addArrow(tail, head);
       if (pb) this.sel = insertDrawing(this.doc, part, add({ x: (pb.x1 + pb.x2) / 2, y: (pb.y1 + pb.y2) / 2 }, shift));
@@ -10819,26 +10827,33 @@ export class Editor {
     return { dir: c.dir ?? 'horz', cols: c.cols ?? 1, ...(c.cols && c.cols > 1 ? { gap: c.colGap ?? 0 } : c.colGap !== undefined ? { gap: c.colGap } : {}), fit: c.fit ?? 'grow', ph: !!c.ph };
   }
 
+  /** The space before and after every paragraph of the text boxes and shapes picked, null where they differ. */
+  private spacingPicked(): { before: number | null; after: number | null } {
+    const texts = [...[...this.sel.captions].map((id) => this.doc.captions.get(id)), ...[...this.sel.shapes].map((id) => this.doc.shapes.get(id)?.text)];
+    const paras = texts.flatMap((t) => (t?.runs.length ? fitParas(t.paras, paraCount(plainText(t.runs))) : []));
+    return { before: paraShared(paras, 'spaceBefore'), after: paraShared(paras, 'spaceAfter') };
+  }
+
   /** How the text the ribbon's Font and Paragraph buttons would change looks now (for showing which are on). */
-  textLook(): { style: rt.RunStyle; align?: Justify; list?: 'bullet' | 'number'; line: number; before?: number; after?: number; wrap?: number; link?: boolean; defaultSize: number; defaultFont?: string; defaultColor?: string } | null {
+  textLook(): { style: rt.RunStyle; align?: Justify; list?: 'bullet' | 'number'; line: number; before?: number | null; after?: number | null; wrap?: number; link?: boolean; defaultSize: number; defaultFont?: string; defaultColor?: string } | null {
     const st = this.doc.style;
     const ed = this.captionEd?.ed;
     if (this.labelTyping) return { style: this.labelTyping.look(), line: 1, defaultSize: st.labelSize, defaultFont: st.labelFont || 'Arial' };
     if (ed) {
       const p = ed.currentPara();
-      return { style: ed.currentStyle(), align: ed.currentAlign(), list: p.list, line: ed.t.lineSpacing ?? 1, before: p.spaceBefore, after: p.spaceAfter, wrap: ed.t.wrap, link: !!ed.linkHere(), defaultSize: ed.defaultSize, defaultFont: ed.defaults.font ?? st.captionFont, ...(ed.defaults.color ? { defaultColor: ed.defaults.color } : {}) };
+      return { style: ed.currentStyle(), align: ed.currentAlign(), list: p.list, line: ed.t.lineSpacing ?? 1, ...ed.spacingLook(), wrap: ed.t.wrap, link: !!ed.linkHere(), defaultSize: ed.defaultSize, defaultFont: ed.defaults.font ?? st.captionFont, ...(ed.defaults.color ? { defaultColor: ed.defaults.color } : {}) };
     }
     const c = [...this.sel.captions].map((id) => this.doc.captions.get(id)).find((x): x is Caption => !!x);
     if (c) {
       const base = c.ph ? this.doc.textStyles?.[c.ph] : undefined;
       const runs = applyBase(c.runs, base);
       const len = plainText(runs).length;
-      return { style: len ? rt.commonStyle(runs, 0, len) : { ...(base ?? {}) }, align: c.justify ?? 'left', list: c.paras?.[0]?.list, line: c.lineSpacing ?? 1, before: c.paras?.[0]?.spaceBefore, after: c.paras?.[0]?.spaceAfter, wrap: c.wrap, defaultSize: base?.size ?? st.captionSize, defaultFont: base?.font ?? st.captionFont, ...(base?.color ? { defaultColor: base.color } : {}) };
+      return { style: len ? rt.commonStyle(runs, 0, len) : { ...(base ?? {}) }, align: c.justify ?? 'left', list: c.paras?.[0]?.list, line: c.lineSpacing ?? 1, ...this.spacingPicked(), wrap: c.wrap, defaultSize: base?.size ?? st.captionSize, defaultFont: base?.font ?? st.captionFont, ...(base?.color ? { defaultColor: base.color } : {}) };
     }
     const sh = [...this.sel.shapes].map((id) => this.doc.shapes.get(id)).find((x): x is Shape => !!x && x.kind === 'geo' && !!x.text?.runs.length);
     if (sh?.text) {
       const len = plainText(sh.text.runs).length;
-      return { style: rt.commonStyle(sh.text.runs, 0, len), align: sh.textAlign ?? 'center', line: 1, defaultSize: this.r.geoTextSize(), defaultFont: st.captionFont };
+      return { style: rt.commonStyle(sh.text.runs, 0, len), align: sh.textAlign ?? 'center', line: 1, ...this.spacingPicked(), defaultSize: this.r.geoTextSize(), defaultFont: st.captionFont };
     }
     // atoms picked: their labels (the font box shows the drawing's font, greyed, where they have none of their own)
     const atoms = labelAtoms(this.doc, this.sel.atoms);

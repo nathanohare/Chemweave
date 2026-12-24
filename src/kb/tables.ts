@@ -162,16 +162,37 @@ const NUMBERS = /([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³�
 // (the same pattern, kept in step with NUMBERS)
 const WHOLE_NUMBER = /^([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+)|\s+[eE]([-−+]\d+))?$/;
 
+/** Words a number follows in its own right, whatever is before them. */
+const LEAD_WORDS = new Set(['to', 'and', 'or', 'at', 'from', 'between', 'below', 'above', 'under', 'over', 'than', 'vs', 'versus', 'about', 'approx', 'ca', 'circa', 'lit']);
+
+/**
+ * Whether an en dash after the word that ends `before` is a minus: "mp –5", "δ–0.5" and "–78 to –70" have one, "7.2 ppm–7.3"
+ * (a unit after a number) and "Table–1" (joined to a word) don't. A nucleus is no unit: "1H –0.5".
+ * A power of ten is a number ("10⁻³ M–2.0"); other raised digits are a label's ("¹¹⁹Sn –20", "Zn²⁺/Zn –0.76").
+ */
+function minusAfterWord(before: string, spaced: boolean): boolean {
+  const [, digit, gap, word] = /(\d|10⁻[⁰¹²³⁴-⁹]+|[×·]\s?10[⁰¹²³⁴-⁹]+)?(\s*)([^\s\d(\[,;:<>~≤≥≈±=–]+)$/u.exec(before) ?? []; // redos-ok: `before` is at most 25 characters (inFull cuts it)
+  if (word === undefined) return true;
+  const bare = word.replace(/\.$/, '');
+  if (LEAD_WORDS.has(bare.toLowerCase())) return true;
+  if (digit) return spaced && !gap && /^(?:H|C|F|N|P|B|Si)$/.test(bare);
+  return spaced || [...bare].length === 1;
+}
+
 /**
  * A cell's text with its numbers written in full: ".5" as "0.5" (a point after a digit, a letter or another point is not
  * a number's first), and an en dash typed as a minus as one: at the start of the cell, or after a sign, a bracket, a comma,
- * a word or a range's own dash ("–78 to –70", "–1.2 – –0.5"). One after a number is a range's. The hyphens that don't
- * break a line, or are as wide as a digit, count as a plain one.
+ * a colon, a word (see minusAfterWord) or a range's own dash ("–78 to –70", "–1.2 – –0.5"). One after a number or its unit is
+ * a range's. The hyphens that don't break a line, or are as wide as a digit, count as a plain one.
  */
 const inFull = (t: string): string => t
   .replace(/[‐‑‒]/g, '-')
   .replace(/(^|[^\d.\p{L}])\.(?=\d)/gu, (_, before: string) => `${before}0.`)
-  .replace(/(^|[(\[,;<>~≤≥≈±=–]|\p{L}\.?)(\s*)–(?=\d)/gu, '$1$2−');
+  .replace(/(^|[(\[,;:<>~≤≥≈±=–]|\p{L}\.?)(\s*)–(?=\d)/gu, (all, before: string, gap: string, at: number, whole: string) =>
+    (/^\p{L}/u.test(before) && !minusAfterWord(whole.slice(Math.max(0, at - 24), at + before.length), gap !== '') ? all : `${before}${gap}−`));
+
+/** What makes a number a limit, or about right: < 7.09, ≤ −0.5, <=3, ~3. */
+const LIMIT = /^(?:[<>]=|[<>~≤≥≈])\s*/;
 
 /** Every number in a cell: "3.76, 1.85" or "7.09 (m), 2.08 (quint)" give each shift. */
 export function cellNumbers(c: Cell): number[] {
@@ -402,7 +423,7 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
     // (a shift column's cell with one shift is a number too; one with several peaks goes as it is shown)
     if (!(c.numeric || c.shift) || typeof v !== 'string') return clean(v);
     const t = inFull(v.trim());
-    const limit = /^[<>~≤≥≈]\s*/.exec(t)?.[0] ?? '';
+    const limit = LIMIT.exec(t)?.[0] ?? '';
     const m = WHOLE_NUMBER.exec(t.slice(limit.length));
     return m ? limit.trim() + plainNumber(m) : clean(v);
   };
@@ -572,8 +593,8 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
     return r;
   });
   // (a column of numbers sorts as numbers, those written with a power of ten, 9.8E-11 or 1.5 × 10⁻⁵, too: kept as
-  // typed, read by cellNumbers when sorted; outside review of #1304)
-  for (const c of columns) if (!c.shift && rows.every((r) => { const v = r[c.key]; return v === null || typeof v === 'number' || WHOLE_NUMBER.test(inFull(v.trim())); })) c.numeric = true;
+  // typed, read by cellNumbers when sorted; outside review of #1304; and limits, <3 or ≤ −0.5)
+  for (const c of columns) if (!c.shift && rows.every((r) => { const v = r[c.key]; return v === null || typeof v === 'number' || WHOLE_NUMBER.test(inFull(v.trim()).replace(LIMIT, '')); })) c.numeric = true;
   return { id, title, about: 'A table you imported, kept on this computer.', columns, rows, sources: [{ label: 'Imported by you' }], personal: true };
 }
 

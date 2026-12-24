@@ -16,7 +16,7 @@
 // records the microphone); at the end the times (and recordings) can be kept on the slides.
 
 import { isTauri } from '@tauri-apps/api/core';
-import type { Deck } from '../deck/deck';
+import { firstSlideNumber, type Deck } from '../deck/deck';
 import { shownDeck, type ShownDeck } from '../deck/shown-deck';
 import { Player } from '../deck/playback';
 import { onImageReady } from '../render/images';
@@ -29,6 +29,7 @@ import { ask } from './ask';
 import { modalWindowOpen } from './window-drop';
 import { clockText } from '../deck/show-link';
 import { Recorder } from '../deck/narration';
+import { wheelFactor } from '../editor/input-prefs';
 
 const NOTES_KEY = 'chem-illustrator.rehearse-notes';
 /** How long the end of a rehearsal waits for the recordings to finish (ms). */
@@ -50,10 +51,10 @@ function rememberNotes(on: boolean): void {
   try { localStorage.setItem(NOTES_KEY, on ? 'on' : 'off'); } catch { /* for this show only */ }
 }
 
-/** Each slide's time in a rehearsal, in slide order, for the window that asks to keep them. */
-export function rehearsalLines(times: Map<number, number>, recordings: Map<number, unknown>, count: number): [string, string][] {
+/** Each slide's time in a rehearsal, in slide order, for the window that asks to keep them; `first`: the number the deck's first slide has. */
+export function rehearsalLines(times: Map<number, number>, recordings: Map<number, unknown>, count: number, first = 1): [string, string][] {
   return [...times.entries()].filter(([i]) => i >= 0 && (count === 0 || i < count)).sort((a, b) => a[0] - b[0])
-    .map(([i, t]) => [`Slide ${i + 1}`, `${clockText(t)}${recordings.has(i) ? '  🎙' : ''}`]);
+    .map(([i, t]) => [`Slide ${i + first}`, `${clockText(t)}${recordings.has(i) ? '  🎙' : ''}`]);
 }
 
 /** How a show runs (from Set Up Show, or Rehearse Timings, Record and Reading View). */
@@ -222,8 +223,7 @@ export class Presenter {
       if (this.player?.canLookRound) {
         e.preventDefault();
         const p = this.point(e);
-        const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-        this.player.zoomAt(Math.exp(-dy * 0.0015), p.x, p.y);
+        this.player.zoomAt(wheelFactor(e), p.x, p.y);
         return;
       }
       this.wheelSlide(e);
@@ -507,7 +507,7 @@ export class Presenter {
     await Promise.race([Promise.all(r.pending), new Promise((done) => setTimeout(done, RECORDING_WAIT_MS))]);
     r.rec?.close();
     if (!r.times.size) return;
-    const lines = rehearsalLines(r.times, r.recordings, shown?.slides.length ?? 0);
+    const lines = rehearsalLines(r.times, r.recordings, shown?.slides.length ?? 0, firstSlideNumber(shown?.deck.settings));
     const recorded = r.recordings.size > 0;
     const got = await ask(r.rec ? 'Keep Recording?' : 'Keep Timings?', recorded ? [
       { name: 'narration', label: 'Keep the narration too', type: 'checkbox', value: 'true', help: 'Clear to keep only the times (the slides keep any narration they had)' },

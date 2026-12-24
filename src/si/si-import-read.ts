@@ -20,6 +20,7 @@ import { passwordKind } from '../io/ooxml';
 import { WORD_MAX_COLS } from '../table';
 import { isAlnum, isLower, median, rx, search, match, strip, rstrip, lstrip, sub } from './py';
 import { pushAll } from '../io/min-max';
+import { withOverlaidText, withoutGuides } from '../io/phonetic';
 
 /** progress(done, total): false stops reading (the result then says it was stopped). */
 export type Progress = ((done: number, total: number) => boolean | void) | null;
@@ -68,6 +69,11 @@ export const newPara = (runs: Run[], extra: Partial<Para> = {}): Para => ({
 export const paraText = (p: Para): string => cleanSpace(matchingText(p.runs));
 const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 /**
+ * A raised charge of two or more, its sign last, with a radical's dots before or after the number or the sign. A range of
+ * citations, 2–3, is none, also with a space after its dash; a plus makes none: 2+ and then citation 3.
+ */
+const CHARGE = /^[•·]{0,2}\s?[2-9]\s?[•·]{0,2}\s?(?:[+⁺][•·]{0,2}|[\-−–⁻][•·]{0,2}(?!\s*\d))/;
+/**
  * The runs' text for matching. A superscript run of up to three digits set right after a letter,
  * digit or bracket and right before a capital letter (inside a formula, "C¹³CH5O2") keeps its
  * look as superscript digits, one character for each digit, so the formula readers can tell a
@@ -77,17 +83,19 @@ const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
  * (paraMarkup) are as they were.
  */
 function matchingText(runs: Run[]): string {
-  let out = '';
+  let out = '', charge = 0;
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i], t = r.text;
     const mass = r.valign === 'super' && t.length <= 3 && /^\d+$/.test(t) && i > 0 && i + 1 < runs.length
       && /[A-Za-z0-9)\]]$/.test(runs[i - 1].text) && /^[A-Z]/.test(runs[i + 1].text);
-    // (its sign may be a run of its own, as when it alone is bold, and a space after it raised too)
-    const next = runs[i + 1], sign = next?.valign === 'super' ? next.text : '';
-    // (a range of citations, 2–3 raised, is no charge; a plus makes none: 2+ and then citation 3)
-    const range = (k: number, dash: string): boolean => /[\-−–⁻]$/.test(dash) && runs[k]?.valign === 'super' && /^\s*\d/.test(runs[k].text);
-    const charge = r.valign === 'super' && ((/^[2-9][•·]?[+\-−–⁺⁻][•·]?\s*$/.test(t) && !range(i + 1, t)) || (/^[2-9]$/.test(t) && /^[•·]?[+\-−–⁺⁻][•·]?\s*$/.test(sign) && !range(i + 2, sign))) && i > 0 && r.valign !== runs[i - 1].valign && /[A-Za-z0-9)\]]$/.test(runs[i - 1].text);
-    out += mass || charge ? t.replace(/\d/g, (d) => SUPER_DIGITS[Number(d)]) : t;
+    // (what is raised from here on, in however many runs: the sign, a radical's dot or a space may be bold, in a run of its own)
+    if (r.valign === 'super' && i > 0 && runs[i - 1].valign !== 'super' && /[A-Za-z0-9)\]]$/.test(runs[i - 1].text)) {
+      let raised = '';
+      for (let k = i; k < runs.length && runs[k].valign === 'super' && raised.length < 40; k++) raised += runs[k].text;
+      charge = CHARGE.exec(raised)?.[0].length ?? 0;
+    } else if (r.valign !== 'super') charge = 0;
+    out += t.replace(/\d/g, (d, at: number) => (mass || at < charge ? SUPER_DIGITS[Number(d)] : d));
+    charge = Math.max(0, charge - t.length);
   }
   return out;
 }
@@ -458,6 +466,8 @@ function openDocx(name: string, bytes: Uint8Array): { res: ReadResult; parts: El
     z = unzipDocx(bytes);
     if (!z['word/document.xml']) { const e = new Error('word/document.xml'); e.name = 'KeyError'; throw e; }
     doc = parseXml(new TextDecoder().decode(z['word/document.xml']));
+    withoutGuides(doc);
+    withOverlaidText(doc);
   } catch (e) {
     res.error = docxProblem(name, e, 'It may be damaged, or still open and locked: save it again from Word.');
     return none;

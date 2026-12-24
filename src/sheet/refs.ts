@@ -69,6 +69,8 @@ export function parseRange(s: string): Range | null {
 
 /** A block typed in a window: "A1:C5", "B2", whole columns "B:D" or whole rows "3:5" ($ signs and lower case too); null when it isn't one. */
 export function typedRange(s: string): Range | null {
+  // (a $ goes before a column's letters or a row's number: "A$:B", "A$B:C" and "1$2:3" are no blocks)
+  if (/\$(?![A-Z\d])|[A-Z]\$[A-Z]|\d\$/i.test(s)) return null;
   const t = s.trim().replace(/\$/g, '').toUpperCase(), m = /^(?:([A-Z]{1,3}):([A-Z]{1,3})|(\d{1,7}):(\d{1,7}))$/.exec(t);
   if (!m) return parseRange(t);
   const r = m[1] ? parseRange(`${m[1]}1:${m[2]}${MAX_ROWS}`) : parseRange(`A${m[3]}:${colName(MAX_COLS - 1)}${m[4]}`);
