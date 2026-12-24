@@ -221,18 +221,23 @@ describe('lobes in perspective', () => {
     addPi(doc, atoms, { equal: true, near: true, scale: [1.2, 1.5], side: true, size: 12 });
     turn(doc, [1, 0, 0], 65);
     const l = sizes(doc);
+    // (one atom farthest, two pairs between, one nearest: each depth a size of its own)
+    for (const i of [1, 3, 5]) expect(l[i] - l[i - 1]).toBeGreaterThan(0.2);
     expect(Math.min(...l) / 12).toBeGreaterThanOrEqual(1.199);
     expect(Math.max(...l) / 12).toBeGreaterThan(1.45);
     expect(readPi(piParts(doc))!.look.size).toBeCloseTo(12, 1);
   });
 
-  it('keep each object’s own other limit when one is changed', () => {
+  it('keep each object’s own other limit when one is changed, unless that would be past it', () => {
     const { doc, atoms } = sixRing();
     addPi(doc, atoms, { near: true, scale: [0.6, 1.3] });
     redraw(doc, { far: 0.9 });
     expect(readPi(piParts(doc))!.look.scale).toEqual([0.9, 1.3]);
     redraw(doc, { nearest: 1.2 });
     expect(readPi(piParts(doc))!.look.scale).toEqual([0.9, 1.2]);
+    // (no more than a file is read with)
+    redraw(doc, { near: undefined, all: 9 });
+    expect(readPi(piParts(doc))!.look.all).toBe(1.5);
     // (one past the other takes it along)
     redraw(doc, { far: 1.4 });
     expect(readPi(piParts(doc))!.look.scale).toEqual([1.4, 1.4]);

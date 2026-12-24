@@ -627,15 +627,15 @@ export class StylePanel {
       this.color('Phase 2 Color', c[1], (v) => set({ colours: [c[0], v ?? '#000000'] }));
     }
     if (look.look !== 'outline') this.check('Swap Phases', !!look.flip, (v) => set({ flip: v }));
-    this.number(blended ? 'Orbital Size' : 'Lobe Length', round(look.size / L, 100), 0.1, 0.2, 5, (v) => set({ size: v * L }), blended ? 'The length of a lobe before they run together, in bond lengths' : 'The length of the largest lobe, in bond lengths');
+    this.number(blended ? 'Orbital Size' : 'Lobe Length', round(look.size / L, 100), 0.1, 0.2, 5, (v) => set({ size: v * L }), blended ? 'The length of a lobe before they run together, in bond lengths' : 'The length of the largest lobe at 100% scale, in bond lengths');
     if (!blended) this.check('Size by Coefficient', !look.equal, (v) => set({ equal: !v }), 'Make each lobe as long as its coefficient is large: more of the orbital is on that atom. It does not show distance. Atoms at a node have no lobe either way.');
     if (!blended) {
       this.check('Perspective', !!look.near, (v) => set({ near: v }), 'Draw the lobes nearer to you larger and the farther ones smaller');
       const pc = (v: number) => Math.round(v * 100), [least, most] = LOBE_SCALES.map(pc);
       if (look.near) {
         const [far, near] = look.scale ?? NEAR_SCALE;
-        this.number('Farthest Lobes (%)', pc(far), 5, least, most, (v) => set({ far: v / 100 }), 'The size of the lobes farthest from you, as a percentage of Lobe Length. In a molecule less than two bonds deep they are nearer to their usual size.');
-        this.number('Nearest Lobes (%)', pc(near), 5, least, most, (v) => set({ nearest: v / 100 }), 'The size of the lobes nearest to you, as a percentage of Lobe Length. In a molecule less than two bonds deep they are nearer to their usual size.');
+        this.number('Farthest Lobes (%)', pc(far), 5, least, most, (v) => set({ far: v / 100 }), 'The size of the lobes farthest from you, as a percentage of Lobe Length. In a molecule less than two bonds deep the difference is smaller.');
+        this.number('Nearest Lobes (%)', pc(near), 5, least, most, (v) => set({ nearest: v / 100 }), 'The size of the lobes nearest to you, as a percentage of Lobe Length. In a molecule less than two bonds deep the difference is smaller.');
       } else this.number('Lobe Scale (%)', pc(look.all ?? 1), 5, least, most, (v) => set({ all: v / 100 }), 'The size of all the lobes, as a percentage of Lobe Length');
     }
     const atoms = objects.flatMap((o) => o.atoms.filter((a): a is number => a !== undefined)), flat = !atoms.some((id) => inPerspective(this.doc, id));

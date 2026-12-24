@@ -193,10 +193,10 @@ const UPRIGHT: V3 = [0, -1, 0];
 export const NEAR_SCALE: [number, number] = [0.8, 1.1];
 /** The least and the most a lobe can be scaled to. */
 export const LOBE_SCALES: [number, number] = [0.5, 1.5];
-/** How large a lobe is drawn: in perspective for how near the reader it is (depths), its usual size in the middle where that is within the limits; else as all are. */
+/** How large a lobe is drawn: in perspective for how near the reader it is (depths), its usual size in the middle, or as near that as leaves a slope on both sides; else as all are. */
 const scaleOf = (o: Pick<PiLook, 'near' | 'scale' | 'all'>, d = 0): number => {
   if (!o.near) return o.all ?? 1;
-  const [far, near] = o.scale ?? NEAR_SCALE, mid = Math.max(far, Math.min(near, 1));
+  const [far, near] = o.scale ?? NEAR_SCALE, quarter = (near - far) / 4, mid = Math.max(far + quarter, Math.min(near - quarter, 1));
   return mid + (d < 0 ? mid - far : near - mid) * d;
 };
 
@@ -415,10 +415,14 @@ export function redrawPi(doc: Doc, parts: Shape[], asked: PiPatch = {}, settings
   const o = readPi(parts);
   if (!o) return null;
   // (one limit of the perspective changed: each object keeps its other one)
-  const { blended, far, nearest, ...rest } = asked, limits = o.look.scale ?? NEAR_SCALE, given: Partial<PiLook> = far === undefined && nearest === undefined ? rest : { ...rest, scale: [far ?? Math.min(limits[0], nearest!), nearest ?? Math.max(limits[1], far!)] }, look: Partial<PiLook> = blended === undefined || blended === (o.look.style === 'mo') ? given : { ...given, ...restyled(o.look, blended) };
+  const { blended, far, nearest, ...rest } = asked, limits = o.look.scale ?? NEAR_SCALE, given: Partial<PiLook> = far === undefined && nearest === undefined ? { ...rest } : { ...rest, scale: [far ?? Math.min(limits[0], nearest!), nearest ?? Math.max(limits[1], far!)] }, look: Partial<PiLook> = blended === undefined || blended === (o.look.style === 'mo') ? given : { ...given, ...restyled(o.look, blended) };
   const sol = solutionOf(doc, settings ? { ...o, settings } : o);
   if (!sol) return null;
   const next = { ...o.look, ...look };
+  // (no more than a file is read with, or it would be another size when it is opened again)
+  const within = (v: number) => Math.max(LOBE_SCALES[0], Math.min(LOBE_SCALES[1], v || 1));
+  if (next.all !== undefined) next.all = within(next.all);
+  if (next.scale) { const [a, b] = next.scale.map(within); next.scale = [Math.min(a, b), Math.max(a, b)]; }
   next.level = Math.max(-1, Math.min(sol.result.orbitals.length - 1, Math.round(next.level)));
   // (on a flat drawing, to face the viewer: upright; no longer to: off the atoms' own planes)
   // (a tilted molecule's lobes keep the side they are on)
