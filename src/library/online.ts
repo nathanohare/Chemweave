@@ -4,7 +4,7 @@
 // brings in what is new or changed there since the last sync, into collections named as
 // Zotero's.
 
-import { cleanRef, groupAuthor, newRefId, plainTitle, type RefType } from '../document/references';
+import { cleanRef, groupAuthor, newRefId, untagged, type RefType } from '../document/references';
 import { cleanLibRef, type LibCollection, type LibraryData, type LibReference } from './library';
 import { trimEndChars } from '../text/space-runs';
 
@@ -129,6 +129,16 @@ export function pubmedAuthor(name: string): string {
   return `${m[1]}${suffix}, ${[...m[2]].map((c) => `${c}.`).join(' ')}`;
 }
 
+/**
+ * An online-only article's number where PubMed gives no pages: its elocationid holds it as the
+ * publisher's item id ("pii: 154078. doi: 10.1016/…"). Only a plain number (with a letter or two before it), and only
+ * with a volume: other publishers put a manuscript's or file's id there, and so do articles not in an issue yet.
+ */
+function articleNumber(d: Json): string {
+  if (!str(d.volume)) return '';
+  return /\bpii:\s*([a-z]{0,2}\d{2,10})(?:\.?\s|\.?$)/i.exec(str(d.elocationid))?.[1] ?? '';
+}
+
 /** A reference from PubMed's summary of an article. */
 export function fromPubmed(uid: string, d: Json): LibReference {
   const ids = arr(d.articleids) as Json[];
@@ -136,8 +146,8 @@ export function fromPubmed(uid: string, d: Json): LibReference {
   const year = /\b(\d{4})\b/.exec(str(d.pubdate) || str(d.epubdate))?.[1] ?? '';
   // (a group's name, PubMed's CollectiveName, stays as it is: "ATLAS Collaboration CERN" is no one's initials)
   const authors = (arr(d.authors) as Json[]).map((a) => (str(a.authtype) === 'CollectiveName' ? groupAuthor(str(a.name)) : pubmedAuthor(str(a.name)))).filter(Boolean);
-  const title = plainTitle(str(d.title)).replace(/\.$/, '');
-  const r = cleanLibRef({ ...cleanRef({ type: 'article', authors, title, journal: plainTitle(str(d.source)), year, volume: str(d.volume), issue: str(d.issue), pages: str(d.pages), doi }), pmid: uid });
+  const title = untagged(str(d.title)).replace(/\.$/, '');
+  const r = cleanLibRef({ ...cleanRef({ type: 'article', authors, title, journal: untagged(str(d.source)), year, volume: str(d.volume), issue: str(d.issue), pages: str(d.pages) || articleNumber(d), doi }), pmid: uid });
   return r;
 }
 
@@ -204,7 +214,7 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
     : str(d.journalAbbreviation) || str(d.publicationTitle) || str(d.proceedingsTitle) || str(d.encyclopediaTitle) || str(d.dictionaryTitle) || str(d.blogTitle) || str(d.websiteTitle)
       || str(d.forumTitle) || str(d.programTitle) || str(d.code) || str(d.reporter);
   const base = cleanRef({
-    id: known?.id, type, authors, title: plainTitle(str(d.title)), journal: plainTitle(journal), year,
+    id: known?.id, type, authors, title: untagged(str(d.title)), journal: untagged(journal), year,
     volume: str(d.volume), issue: str(d.issue), pages: str(d.pages), doi: str(d.DOI) || (/\bDOI:\s*(\S+)/i.exec(str(d.extra))?.[1] ?? ''),
     url: str(d.url), publisher: type === 'thesis' ? str(d.university) : str(d.publisher),
     // (a note is typed here: Zotero's own notes are items of their own, not brought in)

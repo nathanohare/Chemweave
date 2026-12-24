@@ -35,6 +35,11 @@ export type PushEnd =
 /** Heads on a tight loop are smaller (in line widths), so they fit the curl. */
 export const SMALL_HEAD = { length: 7, width: 2 };
 
+/** A tight loop's head for a line `lw` wide, never larger than the drawing's usual one. */
+export function smallHead(lw: number, usual: { headLength?: number | null; headWidth?: number | null }): { headLength: number; headWidth: number } {
+  return { headLength: Math.min(lw * SMALL_HEAD.length, usual.headLength ?? Infinity), headWidth: Math.min(lw * SMALL_HEAD.width, usual.headWidth ?? Infinity) };
+}
+
 export interface PushArrow {
   tail: Vec; head: Vec; sweep: number;
   /** An S-shaped arrow's control points (as Arrow.bez); sweep is 0 then. */
@@ -297,7 +302,7 @@ function endPair(doc: Doc, e: PushEnd): [number, number] | null {
 }
 
 /** A bond drawn with a π bond beside its σ line: a double bond, or an aromatic one drawn with a dashed second line (not one drawn as a plain line, `plain`). */
-const drawnDouble = (b: Bond): boolean => (b.order === 2 || (b.order === 1.5 && !b.circle && !b.plain)) && (b.display ?? 'solid') === 'solid';
+const drawnDouble = (b: Bond): boolean => !b.sigma && (b.order === 2 || (b.order === 1.5 && !b.circle && !b.plain)) && (b.display ?? 'solid') === 'solid';
 
 /** Which side a double bond's second line is on when the renderer isn't there to say: as set, else inside its ring, else centred. */
 function sideOf(doc: Doc, b: Bond): number {
@@ -529,7 +534,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
       const along = angleOf(sub(h.at, t.at));
       const curl = usualSweep(chordLen / L);
       const small = chordLen < 0.8 * L;
-      const headLen = 0.8 * (small ? lw * SMALL_HEAD.length : hl);
+      const headLen = 0.8 * (small ? Math.min(lw * SMALL_HEAD.length, hl) : hl);
       // (a short one is a U, taller than a circle's arc, so that it is nearly straight where its head is)
       const tallest = uShape(chordLen / L);
       // (too low for its line to show beyond its head)
@@ -950,7 +955,8 @@ function shownMiddle(doc: Doc, m: Measure, id: number): Vec {
 function bondHalfWidth(doc: Doc, b: Bond): number {
   const gap = doubleBondGap({ ...doc.style, ...bondWidths(doc.style, b) });
   if (drawnDouble(b)) return gap / 2;
-  return b.order === 3 && (b.display ?? 'solid') === 'solid' ? gap : 0;
+  if (b.order === 3 && (b.display ?? 'solid') === 'solid') return b.sigma ? gap / 2 : gap;
+  return 0;
 }
 
 /** Whether another bond of an atom lies between its bond `bond` and the point `p`, the short way round the atom. */

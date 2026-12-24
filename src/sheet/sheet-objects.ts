@@ -6,7 +6,7 @@ import type { Chart } from './chart';
 import { safeColor } from '../render/css-string';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { fromDataUrl, showableSrc } from '../render/images';
-import { picturePart, pictureTypeOf, dibAsBmp } from '../io/picture-parts';
+import { asPictureFile, brokenBitmap, picturePart, pictureTypeOf, dibAsBmp } from '../io/picture-parts';
 import { isSheetInk, sheetInkLine, sheetInkPath } from './sheet-ink';
 import { xmlChars } from '../io/xml';
 import { shapeDef } from '../render/picture-fx';
@@ -297,8 +297,8 @@ export function dataUrlBytes(src: string): { bytes: Uint8Array; ext: string; mim
   // PowerPoint's writer use, picture-parts.ts, its usual type: image/x-png can't retype every PNG,
   // and an unusual kind is typed by an override of its own, coordinators #701)
   const place = picturePart(mime, got.ext, bytes);
-  if (!place) return null;
-  return { bytes, ext: place.ext, mime: place.type, byDefault: place.byDefault };
+  if (!place || brokenBitmap(mime, bytes)) return null;
+  return { bytes: asPictureFile(mime, bytes), ext: place.ext, mime: place.type, byDefault: place.byDefault };
 }
 
 /**

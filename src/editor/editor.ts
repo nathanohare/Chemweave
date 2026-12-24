@@ -24,7 +24,8 @@ import { linkAtPoint } from '../links';
 import { typingPrefs } from '../text/typing';
 import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, shapeOutline, traceSteps, turnSteps } from '../design/geo';
 import { distinctChoices } from '../chem/template-choices';
-import { angleOfDir, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook } from '../chem/orbitals';
+import { untinted } from '../chem/pi-orbitals';
+import { angleOfDir, labelGap, lobeLine, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook, type OrbitalStyle } from '../chem/orbitals';
 import { OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
@@ -122,7 +123,7 @@ import { RING_VIEW_NAMES, depthCentres, hydrogensReadBy, stepRing, viewNow, view
 import { nextNumber as nextCompound, numberConflicts, planNumbers, ROMAN_MOST, type NumberConflict, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
 import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, originOf, restsOn, undrawnAt, undrawnCount, undrawnWays, type UndrawnH } from '../chem/undrawn-hydrogens';
-import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, PAIR_SIZE, DOT_SIZE, unpairedOn, pairsOn, isLonePair, pairBox, pairOwner, pairWay, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, signReach, symbolShown, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
+import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, PAIR_SIZE, DOT_SIZE, unpairedOn, pairsOn, isLonePair, pairBox, pairOwner, pairWay, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, signReach, symbolShown, smallHead, type PushArrow, type PushEnd } from '../chem/mechanism';
 import { electronsOf } from '../chem/atom-electrons';
 import { arrowFromPair, drawPairs, loosePairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairMoves, pairsClearOf, pairsMissing } from '../chem/lone-pairs';
 import { chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
@@ -149,6 +150,7 @@ import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMember
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
+import { repeatGroups } from '../chem/polymer';
 import { BRACKETS_UNSETTLED, bracketedCopy, bracketsUnsettled, heldWith, keepRepeats, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
@@ -458,10 +460,13 @@ function isAtomText(text: string): boolean {
 
 /** Small Unicode digits and signs as they are on the line. */
 const plainScripts = (t: string): string => t.replace(/[₀-₉⁰¹²³⁴-⁹⁺⁻]/g, (c) => '01234567890123456789+-'[SMALL.indexOf(c)]);
-/** An element with its mass number raised before it, its hydrogens and its charge (¹³CH₃, ¹⁸O⁻): that number and the rest; null for any other text. */
+/** An element with its mass number raised before it, its hydrogens or deuteriums and its charge (¹³CH₃, ¹³CD₃, ¹⁸O⁻, ⁵⁷Fe³⁺): that number and the rest; null for any other text. */
 function massAndLabel(text: string): { mass: number; label: string } | null {
-  const m = /^([⁰¹²³⁴-⁹]{1,3})((?:[A-Z][a-z]?)(?:H[₂-₉2-9]?)?[⁺⁻+\-−]?)$/.exec(text.trim());
-  return m && { mass: Number(plainScripts(m[1])), label: plainScripts(m[2]) };
+  const m = /^([⁰¹²³⁴-⁹]{1,3})((?:[A-Z][a-z]?)(?:H[₂-₉2-9]?(?:D[₂-₉2-9]?)?|D[₂-₉2-9]?(?:H[₂-₉2-9]?)?)?(?:[²³⁴-⁹]?[⁺⁻]|[+\-−])?)$/.exec(text.trim());
+  if (!m) return null;
+  // (a charge of more than one only where it is read on the line: Pr3+ is a propyl, N3- azide)
+  if (/[²³⁴-⁹][⁺⁻]$/.test(m[2]) && plainFormula(m[2]) === m[2]) return null;
+  return { mass: Number(plainScripts(m[1])), label: plainScripts(m[2]) };
 }
 const SMALL = '₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻';
 /**
@@ -800,7 +805,7 @@ export class Editor {
   /** A double-click on an orbital (its parts selected): the Edit Orbital window. */
   onOrbital: () => void = () => {};
   /** The single-lobe button's phases and length (in bond lengths): those last picked in the Orbital window. */
-  lobeLook: () => { look: OrbitalLook; size: number; flip: boolean; colours?: [string, string] } = () => ({ look: 'shaded', size: 1.1, flip: false });
+  lobeLook: () => { look: OrbitalLook; style?: OrbitalStyle; size: number; flip: boolean; colours?: [string, string] } = () => ({ look: 'shaded', size: 1.1, flip: false });
   /** A double-click on a diagram away from its words: open its text and look (the frame's id). */
   onDiagram: (id: number) => void = () => {};
   /** A chart (on a slide or drawing) was double-clicked: open its data and settings. */
@@ -3197,6 +3202,11 @@ export class Editor {
     const b = doc.bonds.get(id)!;
     this.lastEdited = b.a1;
     // (a resonance hybrid's partial bond becomes a bond of the tool's own kind)
+    // (a click changes the bond that is seen, and this one isn't: a third line on it would be drawn as a second)
+    if (b.sigma && t.display === 'solid' && t.order <= 3) {
+      this.say(`This is a ${b.order === 3 ? 'triple' : b.order === 2 ? 'double' : 'partial double'} bond, drawn with Single Bonds under its orbitals. To change it, select the orbitals and set Bonds to All Bonds in the Style panel.`);
+      return;
+    }
     if (b.hybrid) { doc.updateBond(id, { order: t.order, display: t.display, line2: t.line2 }); return; }
     if (t.display === 'solid' && t.order === 1) {
       // single → double → triple → single
@@ -4099,7 +4109,7 @@ export class Editor {
     const { s: _, ...rest } = style;
     const look: ArrowStyle = {
       ...rest, ...(push.bez ? { sweep: 0, bez: push.bez, ...(push.ellipse ? { ellipse: push.ellipse } : {}) } : { sweep: Math.abs(push.sweep) }),
-      ...(push.small ? { headLength: lw * SMALL_HEAD.length, headWidth: lw * SMALL_HEAD.width } : {}),
+      ...(push.small ? smallHead(lw, this.arrowLook) : {}),
     };
     const m = this.measure(), loose = new Set([...this.doc.shapes.values()].filter((s) => isLonePair(s) && Math.min(dist({ x: s.x1, y: s.y1 }, push.tail), dist({ x: s.x1, y: s.y1 }, push.head)) < 3 * this.doc.style.bondLength && pairMoves(this.doc, m, s)).map((s) => s.id));
     this.addPairOf(push);
@@ -4398,7 +4408,8 @@ export class Editor {
 
   /** What redrawing a curved arrow as `push` changes: its ends and bend, keeping a half head's barb outside the curve. */
   private pushPatch(r: Arrow, push: PushArrow): Partial<Arrow> {
-    const lw = r.lineWidth ?? this.arrowWidth();
+    // (an arrow with no width of its own is drawn as wide as the bonds, whatever new arrows get)
+    const lw = r.lineWidth ?? this.doc.style.lineWidth;
     const patch: Partial<Arrow> = { tail: push.tail, head: push.head, sweep: push.sweep, bez: push.bez, ellipse: push.ellipse };
     if (headBend(r) !== headBend({ ...r, ...patch })) {
       const swap = (h: Arrow['headStyle']) => (h === 'halfLeft' ? 'halfRight' : h === 'halfRight' ? 'halfLeft' : h);
@@ -4406,14 +4417,13 @@ export class Editor {
       patch.tailStyle = swap(r.tailStyle);
     }
     // a tight loop's smaller head, or back to the usual one: only a head of either size, never one sized by hand
-    const small = { headLength: lw * SMALL_HEAD.length, headWidth: lw * SMALL_HEAD.width };
-    const look = this.arrowLook;
+    const look = this.arrowLook, small = smallHead(lw, look), free = smallHead(lw, {});
     const usual = { headLength: look.headLength ?? lw * 10, headWidth: look.headWidth ?? lw * 2.5 };
     // (or the one arrows have where no size is set: one drawn before the style's head size was set is no head sized by hand)
     const plain = { headLength: lw * 10, headWidth: lw * 2.5 };
     const is = (h: typeof small) => Math.abs((r.headLength ?? usual.headLength) - h.headLength) < 0.01 && Math.abs((r.headWidth ?? usual.headWidth) - h.headWidth) < 0.01;
-    if (push.small && (is(usual) || is(plain))) Object.assign(patch, small);
-    else if (!push.small && is(small)) Object.assign(patch, usual);
+    if (push.small && (is(usual) || is(plain) || is(free))) Object.assign(patch, small);
+    else if (!push.small && (is(small) || is(free))) Object.assign(patch, usual);
     return patch;
   }
 
@@ -5284,7 +5294,7 @@ export class Editor {
   /** An orbital's single lobe for the lobe button, with the phases and length last picked in the Orbital window. */
   private lobeSpec(dir: Vec) {
     const k = this.lobeLook();
-    return { kind: 'lobe' as const, look: k.look, size: k.size * this.doc.style.bondLength, angle: angleOfDir(dir), ...(k.flip ? { flip: true } : {}), ...(k.colours ? { colours: k.colours } : {}) };
+    return { kind: 'lobe' as const, look: k.look, ...(k.style ? { style: k.style } : {}), size: k.size * this.doc.style.bondLength, angle: angleOfDir(dir), ...(k.flip ? { flip: true } : {}), ...(k.colours ? { colours: k.colours } : {}) };
   }
 
   /**
@@ -6453,6 +6463,13 @@ export class Editor {
     this.changed();
   }
 
+  /** Take back the newest step, which changed the diagram `id` and then changed it back, with the diagram selected still. */
+  forgetStep(id: number, step: object): void {
+    if (!this.doc.dropStep(step)) return;
+    if (this.doc.shapes.has(id)) this.selectOnly({ kind: 'shape', id });
+    this.changed();
+  }
+
   /** The SmartArt-style diagram the selection is in (its frame), if any. */
   selectedDiagram(): number | null {
     for (const id of this.sel.shapes) { const g = diagramFrameOf(this.doc, 'shape', id); if (g !== null) return g; }
@@ -7097,9 +7114,15 @@ export class Editor {
     for (const ar of doc.arrows.values()) if (!oleHidden(ar) && !held.arrows.has(ar.id) && arrowPoints(ar, 24, turnsIn(doc.shapes)).every((q) => inside(q.x, q.y))) this.sel.arrows.add(ar.id);
     // (a line of ink by its points: a loop drawn close round a slanted one leaves its box's corners out)
     const inkWithin = (s: Shape) => { const t = shapeTurn(s), m = shapeMid(s); return inkLine(s)!.pts.every((q) => { const o = t ? turnAbout(q, m, t) : q; return inside(o.x, o.y); }); };
-    // (a turned shape by the corners it shows)
-    const turnedWithin = (s: Shape) => shapeTurn(s) !== 0 && shapeCorners(s).every((q) => inside(q.x, q.y));
-    for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && (isInk(s) ? inkWithin(s) : within(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s)) || turnedWithin(s))) this.sel.shapes.add(s.id);
+    // (a turned shape by the corners it shows, an oval by its edge and a line by its ends: their boxes have empty corners)
+    const edgeOf = (s: Shape): Vec[] => {
+      if (s.kind === 'line') return [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }];
+      if (s.kind !== 'oval') return shapeTurn(s) ? shapeCorners(s) : [];
+      const m = shapeMid(s), t = shapeTurn(s), a = Math.abs(s.x2 - s.x1) / 2, b = Math.abs(s.y2 - s.y1) / 2;
+      return Array.from({ length: 24 }, (_, k) => turnAbout({ x: m.x + a * Math.cos((k * Math.PI) / 12), y: m.y + b * Math.sin((k * Math.PI) / 12) }, m, t));
+    };
+    const edgeWithin = (s: Shape) => { const e = edgeOf(s); return e.length > 0 && e.every((q) => inside(q.x, q.y)); };
+    for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && (isInk(s) ? inkWithin(s) : within(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s)) || edgeWithin(s))) this.sel.shapes.add(s.id);
   }
 
   /**
@@ -9675,6 +9698,14 @@ export class Editor {
     const was = new Map([...s.atoms].flatMap((id) => { const a = doc.atoms.get(id); return a ? [[id, { x: a.x, y: a.y }] as const] : []; }));
     // (repeat brackets made bigger can come to reach round an atom of a structure beside theirs)
     const held = [...shapes].some((id) => doc.shapes.get(id)?.repeat) ? bracketedCopy(doc, s.atoms) : null;
+    // (and a structure made bigger can reach into the brackets of one that isn't)
+    const beside: Doc[] = [], seen = new Set<number>();
+    if (f > 1 && s.atoms.size && doc.shapes.size > shapes.size) for (const g of repeatGroups(doc)) {
+      if (!g.inner.length || shapes.has(g.label.id) || shapes.has(g.other.id) || seen.has(g.inner[0])) continue;
+      const whole = doc.fragmentOf(g.inner[0]), copy = bracketedCopy(doc, whole);
+      for (const id of whole) seen.add(id);
+      if (copy) beside.push(copy);
+    }
     doc.edit('Scale', () => {
       for (const id of s.atoms) {
         const a = doc.atoms.get(id);
@@ -9715,6 +9746,7 @@ export class Editor {
       }
       for (const { id, cells, extras } of inTables) putInCells(doc, doc.shapes.get(id)!, cells, extras, was, at, m, layoutOf);
       if (held) keepRepeats(doc, held);
+      for (const d of beside) keepRepeats(doc, d);
     });
     if (!about) this.changed();
     return true;
@@ -12050,6 +12082,13 @@ export class Editor {
     ctx.restore();
   }
 
+  private marked: { atoms: number[]; sel: Selection } | null = null;
+  /** Ring these atoms on the drawing (never saved or printed) until something else is selected. */
+  markAtoms(ids: number[]): void {
+    this.marked = ids.length ? { atoms: ids, sel: this.sel } : null;
+    this.requestOverlay();
+  }
+
   private drawOverlay(): void {
     this.captionEd?.place();
     const ctx = this.r.clearOverlay();
@@ -12107,15 +12146,25 @@ export class Editor {
       for (const id of s.arrows) { const r = doc.arrows.get(id); if (r) arrowPoints(r, 24, turnsIn(doc.shapes)).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); }
       ctx.stroke();
       ctx.lineJoin = 'miter';
+      const plain = untinted(doc, s.shapes);
       for (const id of s.shapes) {
         const sh = doc.shapes.get(id);
         // a table being typed into shows only a thin frame, so its text stays easy to read
         if (sh && id === this.r.tableEdit?.id) { const b = this.r.tableBox(sh); ctx.save(); ctx.lineWidth = px; ctx.strokeRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1); ctx.restore(); }
         else if (sh?.kind === 'table') { const b = this.r.tableBox(sh); ctx.fillRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1); }
-        else if (sh && !sh.smart) outlineShape(ctx, sh);
+        else if (sh && !sh.smart && !plain.has(id)) outlineShape(ctx, sh);
       }
     }
     this.drawVariableAtoms(ctx, px);
+    if (this.marked) {
+      // (ringed only while what they were ringed for is still selected)
+      if (this.marked.sel !== this.sel) this.marked = null;
+      else {
+        ctx.strokeStyle = mk.hot;
+        ctx.lineWidth = 2 * px;
+        for (const id of this.marked.atoms) { const a = doc.atoms.get(id); if (a) { ctx.beginPath(); ctx.arc(a.x, a.y, doc.style.bondLength * 0.3, 0, Math.PI * 2); ctx.stroke(); } }
+      }
+    }
     this.roleTags = [];
     if (s.arrows.size === 1 && s.atoms.size + s.captions.size + s.shapes.size === 0) this.lastRoleArrow = [...s.arrows][0];
     if (this.linking && this.linkingCurrent()) this.drawLinking(ctx, px);
@@ -12595,7 +12644,8 @@ export class Editor {
 
   /** A single lobe as it will be placed: its point at `at`, pointing along `dir`. */
   private drawLobeGhost(ctx: CanvasRenderingContext2D, at: Vec, dir: Vec): void {
-    const sh = orbitalShapes(this.lobeSpec(dir), at)[0];
+    const on = 'id' in at ? this.doc.atoms.get((at as Atom).id) : undefined;
+    const sh = orbitalShapes({ ...this.lobeSpec(dir), line: lobeLine(this.doc) }, at, undefined, on && labelGap(this.doc, on.id))[0];
     const def = GEO_BY_ID.get(ORBITAL_LOBE);
     if (!def) return;
     const steps = turnSteps(moveSteps(def.draw(sh.x2 - sh.x1, sh.y2 - sh.y1).body, sh.x1, sh.y1), partCentre(sh), sh.rot ?? 0);

@@ -1,0 +1,1 @@
+Fixed: The lobes of a new π molecular orbital start at right angles to the bond in ethylene and other molecules whose atoms are on one line, and level across a chain that runs up the page. They used to lie along an upright bond, like a σ orbital.

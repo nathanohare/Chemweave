@@ -896,7 +896,28 @@ function readDr(textIn: string): { value: Values; left: string } {
   return { value, left };
 }
 
-const COLUMN = rx('\\b(?:chiral(?:pak|cel)|lux|whelk|cyclobond|daicel|regis|phenomenex)[^,;.]*?(?:\\([^()]*\\))?(?=\\s*[,;.]\\s|\\s*$|\\s*,)', 'i');
+const COLUMN = rx('\\b(?:chiral(?:pak|cel)|lux|whelk|cyclobond|daicel|regis|phenomenex)', 'i');
+/** What a bracket after a column's name holds when it is the conditions, "(hexane/i-PrOH = 90/10, 1.0 mL/min)", and not a part of the name or its size, "(S,S)", "(25 cm × 4.6 mm)". */
+const CONDITIONS = /%|\d\s?[:/]\s?\d|mL|\bnm\b|\bmin\b|hexane|heptane|PrOH|EtOH|MeOH|propanol|ethanol|methanol|\bflow\b/i;
+/** The chiral column a text names, with the brackets of its name and size, "Regis (S,S)-Whelk-O1", but not the bracket it stands in, "HPLC (Chiralpak IA)", nor the one of its conditions. */
+function columnIn(text: string): { name: string; end: number } | null {
+  for (const m of finditer(COLUMN, text)) { // bounded: one pass for each column's name in the text
+    let at = m.end;
+    for (; at < text.length; at++) { // bounded: each pass goes on in the text
+      const c = text[at];
+      if (c === ',' || c === ';' || c === ')' || (/[.:]/.test(c) && !/\S/.test(text[at + 1] ?? ''))) break;
+      if (c !== '(') continue;
+      const [inside, end] = paren(text, at);
+      if (text[end - 1] !== ')' || CONDITIONS.test(inside)) break;
+      at = end - 1;
+    }
+    // (a maker in brackets before the column: "(Daicel) Chiralpak IA")
+    if (text[at] === ')' && /^(?:daicel|regis|phenomenex)$/i.test(text.slice(m.index, at)) && COLUMN_NEXT.test(text.slice(at + 1, at + 20))) continue;
+    return { name: text.slice(m.index, at), end: at };
+  }
+  return null;
+}
+const COLUMN_NEXT = /^\s?(?:chiral(?:pak|cel)|lux|whelk|cyclobond)/i;
 const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?[nA-Za-z][\\w-]*)*');
 
 /** An er written after its ratio: "97:3 er", "97:3 e.r.". */
@@ -931,8 +952,8 @@ export function parseEe(textIn: string): Values {
   }
   const method = search(rx('\\b(HPLC|SFC|GC)\\b'), text);
   if (method) value.method = method.group(1);
-  const col = search(COLUMN, text);
-  if (col) value.column = rstrip(cleanSpace(col[0]), ' ,;.');
+  const col = columnIn(text);
+  if (col) value.column = rstrip(cleanSpace(col.name), ' ,;.');
   const elu = search(ELUENT, col ? text.slice(col.end) : text);
   if (elu && !fullmatch(rx('\\d+(?:\\.\\d+)?\\s*%\\s*ee'), elu[0])) value.eluent = strip(elu[0]);
   const flow = search(rx('(\\d+(?:\\.\\d+)?)\\s*mL\\s*/\\s*min'), text);
@@ -1001,7 +1022,7 @@ function withoutAnother(text: string): { text: string; parts: string[] } {
  */
 function unreadSelectivity(textIn: string, values: Values, inYield: boolean): string[] {
   // (what `selectivity` lists itself is left out: of another compound, and two ratios with one label)
-  const listed = inYield ? unclearRatios(textIn) : '';
+  const listed = inYield ? unclearRatios(textIn) : '', listedAt = listed ? textIn.indexOf(listed) : -1;
   const text = ratioPoints(noLongDigits(withoutAnother(textIn).text)), dr = drSpans(text, String(values.dr?.value ?? ''));
   const read = blanked(text, [...eeSpans(text), ...dr.value, ...dr.method]);
   const out: string[] = [];
@@ -1009,7 +1030,7 @@ function unreadSelectivity(textIn: string, values: Values, inYield: boolean): st
   for (const m of text.matchAll(/(?:\([^(),;]{0,60}\)|\d,(?=\d)|[^,;])+/g)) {
     let at = m.index;
     for (const part of m[0].split(/(?=\. [A-Z\d<>])/)) {
-      const left = read.slice(at, at + part.length);
+      const left = read.slice(at, at + part.length), from = at;
       at += part.length;
       if (!search(inYield ? SELECTIVITY : OTHER_SELECTIVITY, left) && !(inYield && /\d\s?:\s?\d/.test(left))) continue;
       // (only what was not read, where that is a value of its own: the "5:1 rr" of "10:1 dr 5:1 rr")
@@ -1017,7 +1038,7 @@ function unreadSelectivity(textIn: string, values: Values, inYield: boolean): st
       let own = strip(part, ' ,;.');
       if (/^[<≤>≥]?\s?\d/.test(rest)) own = strip(part.slice(left.length - left.trimStart().length, left.trimEnd().length), ' ,;.');
       if ((own.match(/\(/g)?.length ?? 0) < (own.match(/\)/g)?.length ?? 0)) own = own.replace(/\)$/, '');
-      if (listed.includes(own)) continue;
+      if (listed.includes(own) && from < listedAt + listed.length && at > listedAt) continue;
       // ("99% de" is in the yield's note already)
       if (!String(values.yield?.note ?? '').includes(own) || !search(OTHER_SELECTIVITY, own)) out.push(own);
     }
@@ -1037,7 +1058,17 @@ function drBeside(textIn: string): Values | null {
 }
 
 /** Words of a sentence about how an ee was measured. */
-const EE_METHOD = rx('\\b(?:HPLC|SFC|GC|chiral\\w*|column|min|nm|flow|detect\\w*|elut\\w*|major|minor|retention|enantiomer\\w*|temp\\w*|pressure|isocratic|ee|er|hexanes?|heptane)\\b|\\b[tT]\\s?_?\\{?[Rr]|λ|e\\.\\s?[er]\\.', 'i');
+const EE_METHOD = rx('\\b(?:HPLC|SFC|GC|chiral\\w*|column|nm|flow|detect\\w*|elut\\w*|major|minor|retention|enantiomer\\w*|isocratic|ee|er|hexanes?|heptane)\\b|\\bt\\s?_?\\{?R(?![aeiou])|\\bRt\\b|λ|e\\.\\s?[er]\\.', 'i');
+/** Words that are about the measurement too, unless the sentence says what was done with the compound: "Stored at room temperature.", "Dried under reduced pressure for 10 min.". */
+const EE_SETTING = /\b(?:min|temp\w*|pressure)\b/i;
+const DONE_WITH_IT = /\b(?:stored?|kept|dried|stirred|heated|cooled|warmed|refluxed|sonicated|concentrated|evaporated|distilled|recrystalli[sz]ed|stable|reaction|room temperature|reduced pressure)\b/i;
+const saysHow = (t: string): boolean => search(EE_METHOD, t) !== null || (EE_SETTING.test(t) && !DONE_WITH_IT.test(t));
+/** Elements (and "medium") whose names end like a cation's: an "iridium complex" or a "selenium derivative" is neutral, a sodium or lithium compound a salt. */
+const ELEMENT_IUM = /\b(?:beryllium|alumini?um|scandium|titanium|vanadium|chromium|gallium|germanium|selenium|yttrium|zirconium|niobium|technetium|ruthenium|rhodium|palladium|cadmium|indium|tellurium|hafnium|rhenium|osmium|iridium|thallium|cerium|praseodymium|neodymium|samarium|europium|gadolinium|terbium|dysprosium|holmium|erbium|thulium|ytterbium|lutetium|thorium|uranium|deuterium|medium)\b/gi;
+/** An anion in a name, "iridium(III) hexafluorophosphate", "ruthenium(II) chloride", "iridium(III) PF6". */
+const NAMED_ANION = /(?:ate|ide|ite)\b|\b(?:PF6|BF4|SbF6|AsF6|BArF\w*|OTf|NTf2|ClO4)\b|\]\s?(?:PF6|BF4|SbF6|OTf|NTf2|ClO4|Cl|Br|I)/;
+/** Whether a compound's name is a salt's: "salt", a cation's name ("triethylammonium"), or a complex's metal with an anion. */
+const namesSalt = (name: string): boolean => search(rx('ium\\b|\\bsalt\\b', 'i'), NAMED_ANION.test(name) ? name : name.replace(ELEMENT_IUM, '')) !== null;
 /** An abbreviation at a sentence's end, whose point ends no sentence. */
 const ABBREVIATED = /(?:^|[\s(])(?:[ed]\.(?:\s?[er])?|ca|approx|temp|conc|no|vs|i\.\s?d|i)$/i;
 /** The sentences of an ee's text. */
@@ -1050,18 +1081,23 @@ function sentencesOf(piece: string): string[] {
   }
   return out;
 }
-/** An ee or er with how it was measured; a purity after it, "97:3 er. Purity 98% by GC.", is not how, unless the text goes on to say. */
+/** Whether a sentence, or a part of one up to a semicolon, gives the compound's purity, "Purity 98% by GC", not the ee by another name ("enantiomeric purity") nor retention times. */
+const isPurity = (t: string): boolean => /\bpurity\b/i.test(t) && !/\b(?:enantio\w*|optical|chiral|peak)\s+purity\b|\b(?:ee|er)\b|\bt\s?_?\{?R(?![aeiou])/i.test(t);
+/** The sentences after an ee's own, each in its parts that give a purity and the rest. */
+const afterEe = (piece: string): { purity: string[]; rest: string }[] => sentencesOf(piece).slice(1).map((t) => {
+  const parts = t.split('; ');
+  return { purity: parts.filter(isPurity), rest: parts.filter((p) => !isPurity(p)).join('; ') };
+});
+/** An ee or er with how it was measured; a purity after it, "97:3 er. Purity 98% by GC.", is not how. */
 function eeOf(piece: string): Values {
-  const all = parseEe(piece), sentences = sentencesOf(piece);
-  if (!sentences.slice(1).some((t) => /\bpurity\b/i.test(t))) return all;
-  const own = parseEe(sentences.filter((t, k) => !k || !/\bpurity\b/i.test(t)).join('. '));
-  return Object.keys(own).every((k) => k === 'value') ? own : all;
+  const after = afterEe(piece);
+  return parseEe(after.some((t) => t.purity.length) ? [sentencesOf(piece)[0], ...after.map((t) => t.rest)].filter(Boolean).join('. ') : piece);
 }
-/** The sentences after an ee that no box took ("Purity 98% by GC.", "Stored at −20 °C."). */
+/** The sentences after an ee that no box took ("Purity 98% by GC.", "Stored at −20 °C."): a purity always, as no box holds it. */
 function eeOthers(piece: string, value: Values): string[] {
   const taken = Object.entries(value).filter(([k]) => k !== 'value').map(([, v]) => String(v));
-  return sentencesOf(piece).slice(1)
-    .filter((t) => (/\bpurity\b/i.test(t) ? !taken.length : !search(EE_METHOD, t) && !taken.some((v) => ratioPoints(oneSpace(t)).includes(v))) && /[\p{L}\d]/u.test(t))
+  return afterEe(piece).flatMap(({ purity, rest }) => [...purity, ...(saysHow(rest) || taken.some((v) => ratioPoints(oneSpace(rest)).includes(v)) ? [] : [rest])])
+    .filter((t) => /[\p{L}\d]/u.test(t))
     .map((t) => (/[.;]$/.test(t) ? t : t + '.'));
 }
 
@@ -1337,7 +1373,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (negative-mode electrospray with no ion printed is [M−H]−, as an HRMS item with no adduct is read: fields.ts defaultAdduct)
     // (a salt's anion is [M]−, as with its charge printed below; and "[M]" printed is not [M−H]−)
     if (!value.adduct && charges === 1 && !'+-−'.includes(signed || 'x') && negativeEsi(ion) && !/\[\s?M\s?\]/.test(piece)) {
-      if (formula && search(rx('ium\\b|\\bsalt\\b', 'i'), into.name)) formula += '−';
+      if (formula && namesSalt(into.name)) formula += '−';
       else value.adduct = '[M−H]−';
     }
     if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {

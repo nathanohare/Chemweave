@@ -364,7 +364,9 @@ export function fillOf(e: Element): 'dark' | 'pale' | null {
 
 /** Whether the first color in a CSS background is dark or pale; null with none, or a see-through one. */
 function fillIn(background: string): 'dark' | 'pale' | null {
-  const css = background.slice(0, 500).replace(/url\([^)]*\)/gi, ' ').replace(/[a-z-]{0,30}gradient\(/gi, ' ');
+  // (a picture written in the style, however long, is no color)
+  const css = background.split(/url\(/i).map((part, i) => { const end = part.indexOf(')'); return i ? (end < 0 ? '' : part.slice(end + 1)) : part; }).join(' ').slice(0, 500)
+    .replace(/[a-z-]{0,30}gradient\(/gi, ' ');
   for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/]+/gi)) {
     const c = colorChannels(word);
     // (one more see-through than not leaves the page behind it to go by)
@@ -373,6 +375,13 @@ function fillIn(background: string): 'dark' | 'pale' | null {
   return null;
 }
 
+/**
+ * A <sup> or <sub> put on the baseline and moved from there by a length, as many web pages' style sheets have it
+ * (normalize.css: vertical-align: baseline; position: relative; top: -0.5em): raised or lowered all the same.
+ */
+const movedByTop = (el: Element, tag: string): boolean => (tag === 'SUP' || tag === 'SUB') && styleDecl(el, 'position')?.toLowerCase() === 'relative'
+  && ['top', 'bottom'].some((side) => /[1-9]/.test(styleDecl(el, side) ?? ''));
+
 /** How many tags deep htmlToRich follows a page's tags. */
 const MAX_DEPTH = 200;
 
@@ -380,6 +389,17 @@ const MAX_DEPTH = 200;
 const KEPT = { ' ': '\ufdd0', '\t': '\ufdd1', '\n': '\ufdd2' } as const;
 const kept = (s: string): string => s.replace(/[\ufdd0-\ufdd2]/g, '').replace(/\r\n?/g, '\n').replace(/[ \t\n]/g, (ch) => KEPT[ch as keyof typeof KEPT]);
 const unkept = (s: string): string => s.replace(/\ufdd0/g, ' ').replace(/\ufdd1/g, '\t');
+
+/** An element its page or Word hides (display: none, or Word's mso-hide: all, in its own style; the hidden attribute): nobody saw its text when it was copied. */
+const notShown = (el: Element): boolean => {
+  const style = el.getAttribute('style') ?? '';
+  const display = /display/i.test(style) ? styleDecl(el, 'display') : null;
+  return display ? /^none$/i.test(display) : el.hasAttribute('hidden') || (/mso-hide/i.test(style) && /^all$/i.test(styleDecl(el, 'mso-hide') ?? ''));
+};
+/** Take what isn't shown out of pasted HTML, before any of it is read. A table's hidden rows and cells stay, as Excel pastes those of the cells copied, so its columns stay in line. */
+export function dropHidden(dom: Document): void {
+  for (const el of dom.querySelectorAll('[style], [hidden]')) if (!/^(?:HTML|BODY|TBODY|THEAD|TFOOT|TR|TD|TH|COL|COLGROUP)$/i.test(el.tagName) && notShown(el)) el.remove();
+}
 
 /**
  * The text under a node, by a walk of its own (no recursion): style and script text, and Word's list markers (the text
@@ -428,8 +448,9 @@ function plainTextOf(root: Node, pre = false): string {
  * Read styled text from HTML. Bold, italic, underline, subscripts, superscripts and colours
  * come with the text; with `keepFonts` its fonts and sizes do too (otherwise the text takes
  * those of the text it is pasted into). Lists come as lists, and alignment with each paragraph.
+ * What isn't shown is left out, unless `hidden` keeps it (HTML a file holds, whose text must not be lost).
  */
-export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): ClipText | null {
+export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: boolean } = {}): ClipText | null {
   const dom = new DOMParser().parseFromString(html, 'text/html');
   const own = dom.querySelector(`[${OWN_ATTR}]`);
   if (own) {
@@ -454,6 +475,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       if (v) return { runs: rt.normalizeRuns(v.runs), paras: fitParas(v.paras, paraCount(rt.plainText(v.runs))) };
     } catch { /* read it as HTML */ }
   }
+  if (!opts.hidden) dropHidden(dom);
   const runs: TextRun[] = [];
   const paras: ParaStyle[] = [{}];
   let started = false;
@@ -557,7 +579,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     const td = styleDecl(el, 'text-decoration') ?? styleDecl(el, 'text-decoration-line') ?? styleDecl(el, 'text-underline');
     if (td) n.underline = /underline|single/.test(td);
     const va = styleDecl(el, 'vertical-align');
-    if (va) n.pos = va === 'sub' ? 'sub' : va === 'super' ? 'sup' : va === 'baseline' ? undefined : n.pos;
+    if (va) n.pos = va === 'sub' ? 'sub' : va === 'super' ? 'sup' : va === 'baseline' && !movedByTop(el, tag) ? undefined : n.pos;
     const col = styleDecl(el, 'color') ?? (tag === 'FONT' ? el.getAttribute('color') : null);
     // (a value CSS can't read, or one that says the text around it, leaves the color it has)
     if (col && isCssColor(col.trim()) && !/^(?:inherit|unset|revert|currentcolor|none)$/i.test(col.trim())) { const v = cssColor(col); if (v) n.color = v; else delete n.color; }
@@ -661,8 +683,9 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     for (let x = todo.pop(); x; x = todo.pop()) {
       if (--left.n < 0) return false;
       const tag = x.nodeName.toUpperCase(), text = x.nodeType === 3 ? x.nodeValue ?? '' : '';
-      if (text.trim() || (text.includes('\t') && !/[\r\n]/.test(text) && keepsSpaces(x.parentElement))) return false;
+      if (text.trim() || (/^[^\r\n]*\t/.test(text) && keepsSpaces(x.parentElement))) return false;
       if (x.nodeType !== 1 || (SKIP.has(tag) && tag !== 'O:P')) continue;
+      if (/mso-tab-count\s*:/i.test((x as Element).getAttribute('style') ?? '')) return false;
       if (BLOCKS.has(tag) || /^(TD|TH|BR|HR|IMG|SVG|INPUT|CANVAS|OBJECT|EMBED|VIDEO|IFRAME)$/.test(tag)) return false;
       for (let c = x.firstChild, m = 0; c && m <= left.n; c = c.nextSibling, m++) todo.push(c);
     }
@@ -830,7 +853,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       walk(el, cc);
     }
   };
-  const page = dom.body ? fillOf(dom.body) : null;
+  const page = dom.body ? fillOf(dom.body) ?? fillOf(dom.documentElement) : null;
   walk(dom.body ?? dom.documentElement, page ? { behind: page } : {});
   // (once every level of a list is met: its items get the scheme that numbers them so)
   let scheme: string | undefined;

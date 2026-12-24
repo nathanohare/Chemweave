@@ -103,18 +103,32 @@ export function marksOnce(t: DocText): DocText {
   if (!twice.size) return t;
   /** The text and the paragraph in it that each keeps its name on. */
   const stays = new Map<string, { of: unknown; para: number }>();
+  const placeOf = (at: InnerPlace) => {
+    const o = t.objects[at.id];
+    return o ? { of: at.cell && o.kind === 'table' ? o.table.rows[at.cell.r][at.cell.c] : o as unknown, para: at.para } : undefined;
+  };
   for (const k of twice) {
     const para = firstMarks(t.paras).get(k), at = para === undefined ? innerMarks(t).find((m) => m.name.toLowerCase() === k)?.at : undefined;
-    const o = at && t.objects[at.id];
+    const own = at && placeOf(at);
     if (para !== undefined) stays.set(k, { of: t, para });
-    else if (at && o) stays.set(k, { of: at.cell && o.kind === 'table' ? o.table.rows[at.cell.r][at.cell.c] : o, para: at.para });
+    else if (own) stays.set(k, own);
+  }
+  // (one in headers and footers only: the first there, a paragraph's own before those in the tables and text boxes of its text, as hfBookmarks has them)
+  const seed = (name: string, at: { of: unknown; para: number } | undefined) => { const k = name.toLowerCase(); if (at && twice.has(k) && !stays.has(k)) stays.set(k, at); };
+  for (const hf of [t.hf, ...t.paras.map((p) => p?.section?.hf)]) {
+    if (stays.size === twice.size) break;
+    for (const b of Object.values(hf?.bodies ?? {})) {
+      if (!b) continue;
+      b.paras?.forEach((p, para) => { for (const name of p?.marks ?? []) seed(name, { of: b, para }); });
+      for (const m of innerMarks({ runs: b.runs, objects: t.objects })) seed(m.name, placeOf(m.at));
+    }
   }
   const once = (of: unknown, paras: ParaStyle[]): ParaStyle[] => {
     const ps = paras.map((p, i) => {
       const drop = new Set<string>();
       for (const k of names(p)) {
         if (!twice.has(k)) continue;
-        // (one in headers and footers only: the first found)
+        // (one in no text a reader comes to: the first found)
         if (!stays.has(k)) stays.set(k, { of, para: i });
         const at = stays.get(k)!;
         if (at.of !== of || at.para !== i) drop.add(k);

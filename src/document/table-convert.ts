@@ -5,9 +5,9 @@
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import * as rt from '../richtext';
 import { cmtIds, cmtString } from './comments';
-import { ListCounter, cleanPara, onceEach, continuesLine, fitParas, listInfo, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
+import { ListCounter, cleanPara, onceEach, fitParas, lineGroups, listInfo, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
 import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table';
-import { nextObjectId, objectOffsets, objectRun, paraFromStyle, PARA_KEYS, styleOf, type DocObject, type DocText, type NamedStyle } from './document';
+import { nextObjectId, objectOffsets, objectRun, ownParagraph, paraFromStyle, PARA_KEYS, styleOf, type DocObject, type DocText, type NamedStyle } from './document';
 import type { CellBlock } from './table-styles';
 import { asLinked, linkedHf, sectionsOf } from './sections';
 import { pushAll } from '../io/min-max';
@@ -60,6 +60,18 @@ export interface TextToTableOptions {
   style?: string;
 }
 
+/** Paragraphs `first` to `last`, each as its lines (Shift+Enter); a table or a list in the text is one of its own. */
+function linesTogether(t: DocText, paras: ParaStyle[], first: number, last: number): number[][] {
+  const own = ownParagraph(t);
+  return lineGroups(paras.slice(first, last + 1), (p) => own(p + first)).map((g) => g.map((p) => p + first));
+}
+
+/** The text of each paragraph from `first` to `last`, its lines together: what textToTable makes a row of. */
+export function rowTexts(t: DocText, first: number, last: number): string[] {
+  const lines = rt.plainText(t.runs).split('\n'), paras = allParas(t);
+  return linesTogether(t, paras, first, Math.min(last, paras.length - 1)).map((g) => g.map((p) => lines[p] ?? '').join('\n'));
+}
+
 /**
  * Paragraphs `first` to `last` as a table: each paragraph a row, cut into cells at the
  * separator (or, with 'para', each paragraph a cell, `cols` to a row). A line after a line break
@@ -76,8 +88,7 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   type Cut = { runs: TextRun[]; ps: ParaStyle; more: ParaStyle[] };
   let rows: Cut[][] = [];
   // the paragraphs, each as its lines, and the number of each one's first line
-  const whole: number[][] = [];
-  for (let p = first; p <= last; p++) if (p > first && continuesLine(paras[p - 1], paras[p])) whole[whole.length - 1].push(p); else whole.push([p]);
+  const whole = linesTogether(t, paras, first, last);
   const line = (p: number): ParaStyle => ({ soft: true, xe: paras[p].xe, ta: paras[p].ta });
   const cut = (r: TextRun[]) => rt.normalizeRuns(r).filter((x) => x.text);
   // (the line breaks kept in a cell keep their tracked change: rejecting one put in takes it out again)

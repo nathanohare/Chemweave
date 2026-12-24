@@ -4,7 +4,7 @@
 // shows (the mass and volume of 0.5 mmol, say).
 
 import { oneSpace } from '../text/space-runs';
-import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherSubstance, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, plainDegrees, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, gasAlone, gasInUnit, type Change } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherSubstance, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, gasAlone, gasInUnit, meltsNot, plainDegrees, type Change } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -237,6 +237,8 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
       // (nor the melting point of what it turns into, "to the oxide, which melts at 2000 °C")
       if (!first && /\bwhich melts/i.test(before)) continue;
       if (!first && !/melt|\bm\.? ?p\b|fusion/i.test(before) && !(cut >= 0 && startsValue(before, t.slice(end, end + 80)))) continue;
+      // (nor one it loses its water at, or a glass transition)
+      if (meltsNot(before, t.slice(end, end + 80))) continue;
       const change = changeAt(before, t.slice(end, end + 80)), c = celsiusOf(m);
       // (nor is "100 °C (sublimes)" taken before one another source gives)
       if (!change?.only && change?.how !== 'sublimes') return change ? { c, how: change.how } : { c };

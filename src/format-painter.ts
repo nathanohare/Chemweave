@@ -62,6 +62,7 @@ export const paraLook = (p: ParaStyle): ParaLook => pick(p, PARA_LOOK_KEYS);
 /** Give a stretch of text a look: each character keeps its words, links and so on. Figures in the text are left as they are. */
 export function paintRuns(runs: TextRun[], start: number, end: number, look: RunLook): TextRun[] {
   if (end <= start) return runs;
+  [start, end] = rt.wholeFields(runs, start, end);
   const mid = rt.sliceRuns(runs, start, end).map((r) => (r.obj !== undefined ? r : relook(r, rt.CLEARED, { ...look, wfx: undefined, wrx: undefined, pfx: undefined, ...rt.relookKept(r, look) })));
   return rt.normalizeRuns(rt.replaceRange(runs, start, end, mid));
 }
@@ -97,7 +98,7 @@ const ATOM_KEYS = ['color', 'highlight', 'hl'] as const;
 const BOND_KEYS = ['color', 'highlight', 'hl'] as const;
 /** An arrow's line and head size, not which heads it has (a fishhook means one electron). */
 const ARROW_KEYS = ['color', 'lineWidth', 'line', 'headType', 'headLength', 'headWidth'] as const;
-const SHAPE_KEYS = ['color', 'fillColor', 'filled', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'pattern', 'patternColor', 'patternSize', 'patternTransparency',
+const SHAPE_KEYS = ['color', 'fillColor', 'filled', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'shadeSteps', 'pattern', 'patternColor', 'patternSize', 'patternTransparency',
   'transparency', 'lineWidth', 'lineTransparency', 'dashed', 'dotted', 'bold', 'shadow', 'shadowSize', 'shadowColor', 'shadowOpacity', 'shadowAngle', 'shadowBlur', 'shadowBetween', 'glow', 'softEdge', 'bevel', 'reflection', 'picFill', 'textAlign', 'textValign'] as const;
 const PICTURE_KEYS = ['look'] as const;
 

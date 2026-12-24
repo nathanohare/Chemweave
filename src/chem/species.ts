@@ -20,7 +20,7 @@ import { drawnComplex, givenPairs } from './given-pairs';
 import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, type MiniAtom, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
-import { metalOxide } from './metal-oxides';
+import { metalCompound } from './metal-oxides';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { reagentPieces } from './stoichiometry';
@@ -81,7 +81,8 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   if (/[⁰¹²³⁴⁵⁶⁷⁸⁹][+-]$/.test(t)) t = t.slice(0, -1) + (t.endsWith('+') ? '⁺' : '⁻');
   // (SO42⁻ and [Fe(CN)6]3⁻, only the sign raised: the digit is the charge's where it is with the sign on the line too. After one
   // element alone it counts its atoms, O2⁻ and Al13⁻)
-  if (/\d[⁺⁻]$/.test(t) && /[A-Z].*[A-Z]/.test(t)) {
+  // (nor a digit set as a subscript before it, (PPh3)2Pd₂⁺)
+  if (/\d[⁺⁻]$/.test(t) && !/[₀-₉][⁺⁻]$/.test(written) && /[A-Z].*[A-Z]/.test(t)) {
     const level = t.slice(0, -1) + SUP[t[t.length - 1]];
     if (/\]\d[+-]$/.test(level) || (!SPECIES_BY_NAME.has(t.slice(0, -1)) && chargeDigitAt(level) !== undefined)) t = level;
   }
@@ -498,6 +499,8 @@ function readFragment(body: string): Species | null {
   // (tBu and t-Bu start with their lower-case prefix)
   const plain = withoutRingPlace(body);
   if (NOT_FORMULAS.test(body) || !(/^[A-Z(\[]/.test(plain) || Object.prototype.hasOwnProperty.call(RADICAL_NAMES, body))) return null;
+  // (a ligand that is a whole molecule by its name, H2salen or TADDOL, is no radical)
+  if (NICKNAMES[body] && (L_LIGAND_NAMES.has(body) || twoAcidH(body))) return null;
   const toks = tokenize(plain);
   if (!toks.some((t) => t.kind !== 'other') || toks.some((t) => t.kind === 'generic' || (t.kind === 'other' && !/^[()]$/.test(t.text)))) return null;
   const g0 = labelGraph(body, 1);
@@ -603,7 +606,7 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
     const metals = readMetalSalt(body);
     if (metals) return metals;
     // (Mn2O7, Fe3O4, CrO2Cl2; not an abbreviation someone defined under that name)
-    const oxide = NICKNAMES[body] ? undefined : metalOxide(body);
+    const oxide = NICKNAMES[body] ? undefined : metalCompound(body);
     if (oxide !== undefined) return oxide && { body, written: 0, charge: 0, graph: oxide, kind: 'formula' };
   }
   return readFormula(body, written) ?? (opts.fragments && !written ? readFragment(body) : null);

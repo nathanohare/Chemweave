@@ -99,6 +99,11 @@ export function typedText(input: string): string {
   return input.startsWith("'") ? input.slice(1) : input;
 }
 
+/** The runs with only what is raised or lowered in them, which is part of what a text says and not of its look; undefined with nothing so. */
+export function raisedOnly(runs: readonly TextRun[] | undefined): TextRun[] | undefined {
+  return runs?.some((r) => r.pos) ? runs.map((r) => ({ text: r.text, ...(r.pos ? { pos: r.pos } : {}) })) : undefined;
+}
+
 /** Can typing like this keep formatting on part of it? Only text does: not a formula, number, date or TRUE. */
 export function canHoldRuns(input: string | undefined): boolean {
   if (!input || input.startsWith('=')) return false;
@@ -180,9 +185,9 @@ export function toggleLooks(looks: RunLook[], start: number, end: number, key: T
   return looks.map((l, i) => (i >= start && i < end ? lookToggled(l, key, on, base) : l));
 }
 
-/** A look with one of them on or off (`base`: the cell's own); an underline taken off takes its kind (double) with it. */
+/** A look with one of them on or off (`base`: the cell's own); an underline taken off takes its kind (double) with it, and one put on is plain. */
 const lookToggled = (l: RunLook, key: ToggleLook, on: boolean, base: boolean): RunLook =>
-  cleanLook({ ...l, [key]: on === base ? undefined : on, ...(key === 'underline' && !on ? { ukind: undefined } : {}) });
+  cleanLook({ ...l, [key]: on === base ? undefined : on, ...(key === 'underline' ? { ukind: undefined } : {}) });
 
 /** The look Bold, Italic… give what is typed next, when pressed with nothing selected. */
 export function toggledLook(look: RunLook, key: ToggleLook, base = false): RunLook {
