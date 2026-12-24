@@ -332,7 +332,12 @@ fn without_comments(text: &[u8]) -> Vec<u8> {
         } else if rest.starts_with(b"//") {
             Some(rest.iter().position(|c| *c == b'\n').unwrap_or(rest.len()))
         } else if rest.starts_with(b"/*") {
-            rest[2..].windows(2).position(|w| w == b"*/").map(|n| n + 4)
+            let Some(n) = rest[2..].windows(2).position(|w| w == b"*/") else {
+                // (nothing after it can close another one either: not looked for again at each)
+                out.extend_from_slice(rest);
+                break;
+            };
+            Some(n + 4)
         } else {
             None
         };
@@ -836,6 +841,18 @@ fn set_aside(project: &Path, p: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comment_never_closed_is_looked_for_once() {
+        let out = |t: &str| String::from_utf8(without_comments(t.as_bytes())).unwrap();
+        assert_eq!(out("{/* a */\"b\": 1 // c\n}"), "{ \"b\": 1  \n}");
+        assert_eq!(out("{\"b\": \"/*\"} /* c // d"), "{\"b\": \"/*\"} /* c // d");
+        // (2 MB of them took minutes when the end of each was looked for)
+        let many = "/* ".repeat(700_000);
+        let start = std::time::Instant::now();
+        assert_eq!(without_comments(many.as_bytes()).len(), many.len());
+        assert!(start.elapsed().as_secs() < 5);
+    }
 
     #[test]
     fn a_folder_is_made_below_one_named_like_a_device_but_never_one_named_so() {

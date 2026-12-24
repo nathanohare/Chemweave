@@ -2649,8 +2649,9 @@ export class Editor {
       if (d.moved) {
         if (d.pairFor) this.addPairOf(d.pairFor);
         // (an arrow's end now on another atom: a charge there makes way, as for a new arrow)
-        const h = d.hit, end = h && 'which' in h && (h.which === 'tail' || h.which === 'head') ? this.doc.arrows.get(h.id) : undefined;
-        if (end?.pin && isCurved(end) && arrowKind(end) === 'mechanism') this.chargesByArrows([end.id]);
+        // (only the charge: the arrow stays as it was drawn, and one put down free, with Alt, is on no atom)
+        const h = d.handle, end = h?.kind === 'arrow' && (h.which === 'tail' || h.which === 'head') ? this.doc.arrows.get(h.id) : undefined;
+        if (end?.pin?.[h!.which as 'tail' | 'head'] && isCurved(end) && arrowKind(end) === 'mechanism') this.chargesByArrows([end.id], false);
         this.doc.commit(); this.changed(); }
       return;
     }
@@ -4120,12 +4121,13 @@ export class Editor {
     return made;
   }
 
-  /** The charges of the structures these arrows join go by their own atoms (the + of R–OH2+ by the O), clear of the arrows; an arrow still close by one is drawn round it. */
-  private chargesByArrows(ids: number[]): void {
+  /** The charges of the structures these arrows join go by their own atoms (the + of R–OH2+ by the O), clear of the arrows; an arrow still close by one is drawn round it (not with `reroute` false). */
+  private chargesByArrows(ids: number[], reroute = true): void {
     const doc = this.doc, joined = new Set<number>();
     for (const r of ids.map((id) => doc.arrows.get(id))) for (const at of [r?.pin?.tail, r?.pin?.head]) for (const id of at?.ref ?? []) if (doc.atoms.has(id) && !joined.has(id)) for (const x of doc.fragmentOf(id)) joined.add(x);
     const m = this.measure(), room = 0.25 * doc.style.bondLength;
     chargesByAtoms(doc, m, joined);
+    if (!reroute) return;
     const signs = [...doc.shapes.values()].filter((s) => signReach(doc, s) > 0 && symbolShown(doc, s)).map((s) => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2, r: signReach(doc, s) }));
     const gap = (r: Arrow) => { const pts = arrowPath(r, 28); return Math.min(room, ...signs.map((s) => Math.min(...pts.map((p) => dist(p, s))) - s.r)); };
     for (const id of ids) {

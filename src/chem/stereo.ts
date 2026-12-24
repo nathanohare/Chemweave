@@ -1033,7 +1033,7 @@ export function bondStereoText(b: Bond, info: StereoInfo | null): string | null 
   return d ? stereoText(d) : null;
 }
 
-/** Each descriptor that a mirror image turns into another one (IUPAC 2013 recommendations, chapter P-9; r, s, E and Z stay). */
+/** Each descriptor that a mirror image turns into another one (IUPAC 2013 recommendations, chapter P-9; r, s, m, p, E and Z stay). */
 const MIRRORED: Readonly<Record<string, string>> = { R: 'S', S: 'R', Ra: 'Sa', Sa: 'Ra', Rp: 'Sp', Sp: 'Rp', M: 'P', P: 'M' };
 
 /**
@@ -1050,10 +1050,10 @@ export function mirrorFileLabels(doc: Doc, ids: ReadonlySet<number>, whole: Iter
     if (![...structure].every((id) => ids.has(id)) || !shows(structure)) continue;
     const turned = (l: Atom['stereoLabel']) => {
       if (!l?.fromFile || l.manual) return null;
-      // (each of a list, (2R,3S), with the parentheses it came with)
+      // (each of a list, (2R,3S), with the parentheses it came with; r, s, m, p, E and Z among them stay: (2R,3s,4E))
       const [, open, list, close] = /^(\(?)([^()]*)(\)?)$/.exec(l.text.trim()) ?? [];
-      const parts = list?.split(',').map((x) => /^(\s*(?:\d+[a-z]?)?)(R|S|Ra|Sa|Rp|Sp|M|P)(\s*)$/.exec(x));
-      return parts?.length && parts.every((x) => x) ? { ...l, text: `${open}${parts.map((x) => `${x![1]}${MIRRORED[x![2]]}${x![3]}`).join()}${close ?? ''}` } : null;
+      const parts = list?.split(',').map((x) => /^(\s*(?:\d+[a-z]?)?)(R|S|Ra|Sa|Rp|Sp|M|P|r|s|m|p|E|Z)(\s*)$/.exec(x));
+      return parts?.length && parts.every((x) => x) && parts.some((x) => x![2] in MIRRORED) ? { ...l, text: `${open}${parts.map((x) => `${x![1]}${MIRRORED[x![2]] ?? x![2]}${x![3]}`).join()}${close ?? ''}` } : null;
     };
     for (const id of structure) {
       const label = turned(doc.atoms.get(id)!.stereoLabel);
