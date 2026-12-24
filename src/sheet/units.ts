@@ -163,7 +163,7 @@ export function unitEntry(input: string, numFmt: string | undefined, heading?: s
   const own = formatUnit(numFmt);
   if (own === undefined) return { input };
   const cell = own ?? (heading ? unitNamed(heading) : null);
-  const pct = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+))\s*%$/.exec(s);
+  const pct = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d{1,2})?)\s*%$/i.exec(s);
   if (pct && cell !== null && (SIZES[cell]?.of === 'percent' || SIZES[cell]?.of === 'loading')) return { input: pct[1].replace('−', '-') };
   const t = typedWithUnit(s) ?? (cell !== null ? typedWithUnit(s, MORE) : null);
   if (!t) return { input };

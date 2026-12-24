@@ -16,7 +16,7 @@ import * as rt from '../src/richtext';
 import { filterValue } from '../src/sheet/filter-value';
 import { parseRange } from '../src/sheet/refs';
 import { newTable } from '../src/sheet/table-styles';
-import { readWithUnit } from '../src/sheet/units';
+import { readWithUnit, unitEntry } from '../src/sheet/units';
 import { Workbook } from '../src/sheet/workbook';
 import { htmlToRich } from '../src/text/html';
 import { askDiagram } from '../src/ui/diagram-dialog';
@@ -85,8 +85,12 @@ describe('an equation field of an old .doc file', () => {
   });
   it('shows a character of Insert > Symbol that has a backslash before it', () => {
     const inst = ' EQ \\o(\\(,c)', at = 2 + inst.indexOf('\\(,') + 1;
-    // ([MS-DOC] 2.6.1: sprmCFSpec 0x0855, and sprmCSymbol 0x6A09 with the font and the character, 0x61, alpha in Symbol)
-    expect(read(inst, [[at, at + 1, [0x55, 0x08, 1, 0x09, 0x6a, 2, 0, 0x61, 0xf0]]])).toBe('xαcy');
+    // ([MS-DOC] 2.6.1: sprmCFSpec 0x0855, and sprmCSymbol 0x6A09 with the font and the character: in Symbol 0x61 is alpha and 0x2B a plus sign)
+    const shown = (font: number, lo: number, hi: number) => read(inst, [[at, at + 1, [0x55, 0x08, 1, 0x09, 0x6a, font, 0, lo, hi]]]);
+    expect(shown(2, 0x61, 0xf0)).toBe('xαcy');
+    expect(shown(2, 0x2b, 0xf0)).toBe('x+cy');
+    expect(shown(1, 0x62, 0)).toBe('xbcy');
+    expect(shown(1, 0x29, 0)).toBe('x)cy');
   });
 });
 
@@ -114,6 +118,8 @@ describe('hidden text of a web page', () => {
     // (no comment in quotes or in an address)
     expect(shows('font-family:\'/*\';display:none')).toBe(false);
     expect(shows('background:url(a/*b.png);display:none')).toBe(false);
+    expect(shows('background:url(a\'b.png);display:none')).toBe(false);
+    expect(shows('background:url( \'a;b)\');display:none')).toBe(false);
   });
 });
 
@@ -137,6 +143,9 @@ describe('a thesis in a citation manager\'s record', () => {
     expect(cslFromRef(ref as never)).toEqual(item);
     expect(cslFromRef({ ...ref, publisher: 'Another University' } as never)).toEqual({ id: 1, type: 'thesis', title: 'A', publisher: 'Another University' });
     expect(back({ publisher: '' }).publisher).toBe('');
+    // (one saved with the tags it came with is not changed)
+    const tagged = { ...item, publisher: '<b></b>' };
+    expect(cslFromRef({ ...ref, publisher: '<b></b>', ...live(tagged) } as never)).toEqual(tagged);
     expect(back({ type: 'book' })).toMatchObject({ type: 'book', publisher: 'Example University' });
   });
 });
@@ -158,6 +167,7 @@ describe('a title with a link that has no address', () => {
     expect(untagged('<a>Press</a>')).toBe('Press');
     expect(untagged('The <a href="https://example.com">Example</a> Press</a>')).toBe('The Example Press');
     expect(untagged('Mean radius <a> of <a href="https://example.com">drops</a>')).toBe('Mean radius <a> of drops');
+    expect(untagged('<a href="https://example.com">radius <a></a>')).toBe('radius <a>');
   });
 });
 
@@ -166,6 +176,7 @@ describe('a power of ten typed with a unit', () => {
     expect(readWithUnit('1.5e-3 mL')).toEqual({ value: 0.0015, format: '0.0000" mL";"−"0.0000" mL"' });
     expect(readWithUnit('−2E3 mg')).toMatchObject({ value: -2000 });
     expect(readWithUnit('1e-3mL')).toMatchObject({ value: 0.001 });
+    expect(unitEntry('9.5e1 %', undefined, '%').input).toBe('9.5e1');
     // (a code, and one no cell shows in full)
     expect(readWithUnit('2E5M')).toBeNull();
     expect(readWithUnit('1e-200 mL')).toBeNull();

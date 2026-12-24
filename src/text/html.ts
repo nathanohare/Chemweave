@@ -324,6 +324,8 @@ function declarations(style: string): string[] {
   for (let i = 0; i < style.length; i++) {
     const c = style[i];
     if (c === '\\') i++;
+    // (a quote mark in it is a sign of the address)
+    else if (address && (c === '"' || c === "'")) continue;
     else if (quote) { if (c === quote || c === '\n') quote = ''; }
     else if (c === '"' || c === "'") quote = c;
     // (an address in url() without quotes can have the two characters of a comment)
@@ -332,7 +334,7 @@ function declarations(style: string): string[] {
       said += `${style.slice(from, i)} `;
       from = end < 0 ? style.length : end + 2;
       i = from - 1;
-    } else if (c === '(') { deep++; if (!address && /url$/i.test(style.slice(Math.max(0, i - 3), i))) address = deep; }
+    } else if (c === '(') { deep++; if (!address && /url$/i.test(style.slice(Math.max(0, i - 3), i)) && !/^\s*["']/.test(style.slice(i + 1, i + 21))) address = deep; }
     else if (c === ')') { if (address === deep) address = 0; deep = Math.max(0, deep - 1); }
     else if (c === ';' && !deep) { out.push(said + style.slice(from, i)); said = ''; from = i + 1; }
   }

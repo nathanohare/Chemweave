@@ -1057,7 +1057,7 @@ class DocReader {
         }
         // (what a field in an outer field's instruction shows is part of that instruction, not text)
         const field = fields.code();
-        if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += this.codeChar(c, ch, field); continue; }
+        if (field) { field.code += ch; if (!c.deleted && !c.hidden) this.readCode(c, ch, field); continue; }
         if (c.deleted || c.hidden) continue;
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
         // (a line break, 0x0B, ends a line of the paragraph: the next is a soft line of it, as in the text)
@@ -1127,17 +1127,25 @@ class DocReader {
     return got.text;
   }
 
+  /** The next character of a field's instruction, onto what is read of it (codeChar). */
+  private readCode(c: Chp, ch: string, field: { seen: string; sw?: CodeAt }): void {
+    // (a character put in with Insert > Symbol, which the text has as a "(": the sign it shows, but for one of a font such as Wingdings)
+    const sign = c.special && ch === '(' && c.symbol ? this.shownChar(c, ch).text : null;
+    if (sign === null || /[\ue000-\uf8ff]/.test(sign)) { field.seen += this.codeChar(c, ch, field); return; }
+    if (field.sw === 'slash') {
+      field.sw = 'text';
+      // (the backslash makes it itself: only a sign that parts or ends what a switch holds needs it still)
+      if (!/[\\(),;]/.test(sign)) field.seen = field.seen.slice(0, -1);
+    }
+    field.seen += sign;
+  }
+
   /**
    * A character of a field's instruction as it shows: a letter in brackets in the Symbol font is the Greek one it shows (as in the text: shownChar), but a
    * switch's own letters (\up) and the backslash are themselves.
    */
   private codeChar(c: Chp, ch: string, field: { sw?: CodeAt }): string {
     const was = field.sw;
-    // (a character put in with Insert > Symbol, which the text has as a "(": the sign it shows, but for one of a font such as Wingdings)
-    if (c.special && ch === '(' && c.symbol) {
-      const sign = this.shownChar(c, ch).text;
-      if (!/[\ue000-\uf8ff]/.test(sign)) { if (was === 'slash') field.sw = 'text'; return sign; }
-    }
     // (a backslash before a letter or a * starts a switch, which goes on to its bracket; before anything else it makes that an ordinary character, itself)
     if (was === 'slash') { field.sw = /[a-z*]/i.test(ch) ? 'switch' : 'text'; return ch; }
     if (was === 'quotes') { if (ch === '"') field.sw = 'switch'; return ch; }
@@ -1337,7 +1345,7 @@ class DocReader {
       }
       // (what a field in an outer field's instruction shows is part of that instruction, not text)
       const field = fields.code();
-      if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += this.codeChar(c, ch, field); continue; }
+      if (field) { field.code += ch; if (!c.deleted && !c.hidden) this.readCode(c, ch, field); continue; }
       if (c.deleted) { this.warnings.add('Tracked deletions were left out (the text is as it will read).'); continue; }
       if (c.hidden && code !== 0x0d && code !== 0x07) continue;
       const link = fields.link();

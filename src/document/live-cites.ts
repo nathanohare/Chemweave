@@ -182,7 +182,7 @@ export function cslFromRef(r: Reference): Json {
   // (a title kept with its tags, by a file saved when they were not taken out, is the manager's own, not a change here)
   const now = { ...r, title: untagged(r.title), journal: untagged(r.journal), publisher: untagged(r.publisher) };
   // (as it was read, or so once its tags are out: one whose own words have the look of a tag or an entity is not changed by reading it twice)
-  const changed = (k: keyof Reference) => !was || ![now, r].some((x) => JSON.stringify(was[k]) === JSON.stringify(x[k]));
+  const changed = (k: keyof Reference) => (k !== 'publisher' || !r.publisher || r.publisher !== str(stored?.publisher)) && (!was || ![now, r].some((x) => JSON.stringify(was[k]) === JSON.stringify(x[k])));
   const set = (k: string, v: string) => { if (v) out[k] = v; else delete out[k]; };
   if (changed('type')) out.type = TO_CSL[r.type];
   // (names kept without their suffixes, or a group's name with a comma but not its braces, by a file saved when those were not read, are the manager's own too)

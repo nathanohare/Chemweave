@@ -512,12 +512,15 @@ function raiseTags(text: string): string {
 
 /** Where a text has <a> with no </a> to close it, as in the mean radius <a>: what someone typed, not a tag. */
 function looseAnchors(text: string): Set<number> {
-  const open: { at: number; bare: boolean }[] = [];
+  const bare: number[] = [];
+  let links = 0;
   for (const m of text.matchAll(/<(\/?)a(\s[^<>]*)?>/gi)) {
-    if (m[1]) open.pop();
-    else open.push({ at: m.index, bare: !m[2]?.trim() });
+    // (a link with an address is closed before a bare one)
+    if (m[1]) { if (links) links--; else bare.pop(); }
+    else if (m[2]?.trim()) links++;
+    else bare.push(m.index);
   }
-  return new Set(open.filter((o) => o.bare).map((o) => o.at));
+  return new Set(bare);
 }
 
 /**

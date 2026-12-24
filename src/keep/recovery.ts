@@ -413,7 +413,7 @@ export class Recovery {
 
   /**
    * While recovery copies are switched off: delete the copies there are, but for those of the tabs
-   * `asked` for, once its turn comes, and those on their way to another tab: a copy may be on its way to another window (reopened from a copy and not saved yet: it is all there is of their changes). The
+   * `asked` says to keep, once its turn comes, and those on their way to another tab: a copy may be on its way to another window (reopened from a copy and not saved yet: it is all there is of their changes). The
    * list stays while it names lock files, which a start after a crash takes away.
    */
   dropCopies(asked: (id: number) => boolean = () => false): Promise<void> {
