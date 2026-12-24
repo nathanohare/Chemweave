@@ -5,7 +5,7 @@
 // clipboard, the drawing tools or a compound), its width, or removes it.
 
 import { EDIT_KEY, isPlain, pictureEditOf, showsCopy, shownEdit } from '../si/picture-edit';
-import type { Json } from '../si/project';
+import { ChangedOutsideError, type Json } from '../si/project';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
 import { SiRichBox } from './si-rich';
@@ -30,6 +30,8 @@ export interface SiFigureHost extends SiPictureHost {
    * first: one step of Undo, in the project's queue with the text's own saves.
    */
   captionStep?(save: () => Promise<void>): Promise<void>;
+  /** Another program changed what a caption's box could not save: the person is asked whose version stays. */
+  whose?(e: ChangedOutsideError, box: SiRichBox): void;
   /** Its caption was typed. */
   captionChanged?(id: string, caption: string): void;
   /** Its label was typed and saved. */
@@ -182,6 +184,7 @@ export class SiFigureEditor {
         return entry;
       });
     } catch (err) {
+      if (typeof caption === 'string' && err instanceof ChangedOutsideError && this.captionBox && this.host.whose) { this.host.whose(err, this.captionBox); return false; }
       this.host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
       if (typeof caption === 'string') this.captionBox?.unsaved();
       return false;

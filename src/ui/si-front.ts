@@ -6,7 +6,7 @@
 // and front/*.txt as SI Assistant keeps them.
 
 import { savingField } from '../editor/field-keys';
-import type { Json, SiProject } from '../si/project';
+import { ChangedOutsideError, type Json, type SiProject } from '../si/project';
 import { COVER_HEADINGS } from '../si/compile-doc';
 import { COVER_GAP_KEYS, COVER_GAP_LABELS, TOC_LIST_LABELS, TOC_TREE, coverGaps, textBlockName, storeCoverGaps, storeTocLists, tocLists, type TocLists } from '../si/front-layout';
 import { SiRichBox } from './si-rich';
@@ -22,6 +22,8 @@ export interface SiFrontHost {
   titleChanged(): void;
   /** Draw the page again (an author or author note added, moved or taken off). */
   redraw(): void;
+  /** Another program changed what `box` could not save: the person is asked whose version stays. */
+  whose?(e: ChangedOutsideError, box: SiRichBox): void;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
@@ -70,6 +72,12 @@ export class SiFrontPage {
     void this.save(true).then(() => { this.listBusy = false; });
   }
   private listBusy = false;
+
+  private notSaved(box: SiRichBox, e: unknown): void {
+    box.unsaved();
+    if (e instanceof ChangedOutsideError && this.host.whose) { this.host.whose(e, box); return; }
+    this.host.flash(`Not saved: ${e instanceof Error ? e.message : String(e)}`);
+  }
 
   private save(redraw = false): Promise<void> {
     return this.track(async () => {
@@ -215,7 +223,7 @@ export class SiFrontPage {
     const extraHead = el('div', 'si-front-head', 'Extra text');
     addInfo(extraHead, 'Printed under the emails on the cover page (a note, a list of contents…).');
     cover.append(extraHead);
-    const extra = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.track(() => p.writeFrontText('cover', v).catch((e: unknown) => { extra.unsaved(); this.host.flash(`Not saved: ${String(e)}`); })) }, true, 'Anything else for the cover page (optional)');
+    const extra = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v, was) => void this.track(() => p.writeFrontText('cover', v, was).catch((e: unknown) => this.notSaved(extra, e))) }, true, 'Anything else for the cover page (optional)');
     this.boxes.push(extra);
     extra.el.dataset.src = frontSrc('cover');
     extra.load(p.readFrontText('cover'));
@@ -302,7 +310,7 @@ export class SiFrontPage {
       void this.save();
     }));
     gi.append(gg);
-    const text = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.track(() => p.writeFrontText('general', v).catch((e: unknown) => { text.unsaved(); this.host.flash(`Not saved: ${String(e)}`); })) }, true, 'Materials, instruments and general methods…');
+    const text = new SiRichBox('', { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v, was) => void this.track(() => p.writeFrontText('general', v, was).catch((e: unknown) => this.notSaved(text, e))) }, true, 'Materials, instruments and general methods…');
     this.boxes.push(text);
     text.el.dataset.src = frontSrc('general');
     text.load(p.readFrontText('general'));

@@ -7,6 +7,7 @@ import * as rt from '../richtext';
 import { OBJECT_CHAR } from './document';
 import { parseRev, revText, trackedReplace, type Revisable } from './revisions';
 import { fitParas, lastStart, paraCount } from '../text/paragraphs';
+import { UNSEEN } from '../text/graphemes';
 import { letterPlace, scriptsRegExp } from '../text/plain-scripts';
 
 export interface FindOptions {
@@ -51,8 +52,6 @@ const charAt = (text: string, i: number): string | undefined => (i < text.length
 
 // (an accent typed as a character of its own is part of its letter; the marks that make an emoji or a keycap are not)
 const wordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}\p{Mn}\p{Mc}_]/u.test(c) && !/[\ufe00-\ufe0f]/.test(c);
-/** Characters that show nothing inside a word: an optional hyphen, joiners and a zero width no-break space. */
-const UNSEEN = /[\u00ad\u200c\u200d\u2060\ufeff]/;
 const wordBefore = (text: string, i: number): boolean => { while (i > 0 && UNSEEN.test(text[i - 1])) i--; return wordChar(charBefore(text, i)); };
 const wordAfter = (text: string, i: number): boolean => { while (i < text.length && UNSEEN.test(text[i])) i++; return wordChar(charAt(text, i)); };
 
