@@ -10821,6 +10821,13 @@ export class Editor {
     return { dir: c.dir ?? 'horz', cols: c.cols ?? 1, ...(c.cols && c.cols > 1 ? { gap: c.colGap ?? 0 } : c.colGap !== undefined ? { gap: c.colGap } : {}), fit: c.fit ?? 'grow', ph: !!c.ph };
   }
 
+  /** The space before and after every paragraph of the text boxes and shapes picked, null where they differ. */
+  private spacingPicked(): { before: number | null; after: number | null } {
+    const texts = [...[...this.sel.captions].map((id) => this.doc.captions.get(id)), ...[...this.sel.shapes].map((id) => this.doc.shapes.get(id)?.text)];
+    const paras = texts.flatMap((t) => (t?.runs.length ? fitParas(t.paras, paraCount(plainText(t.runs))) : []));
+    return { before: paraShared(paras, 'spaceBefore'), after: paraShared(paras, 'spaceAfter') };
+  }
+
   /** How the text the ribbon's Font and Paragraph buttons would change looks now (for showing which are on). */
   textLook(): { style: rt.RunStyle; align?: Justify; list?: 'bullet' | 'number'; line: number; before?: number | null; after?: number | null; wrap?: number; link?: boolean; defaultSize: number; defaultFont?: string; defaultColor?: string } | null {
     const st = this.doc.style;
@@ -10834,13 +10841,13 @@ export class Editor {
     if (c) {
       const base = c.ph ? this.doc.textStyles?.[c.ph] : undefined;
       const runs = applyBase(c.runs, base);
-      const len = plainText(runs).length, shown = fitParas(c.paras, paraCount(plainText(runs)));
-      return { style: len ? rt.commonStyle(runs, 0, len) : { ...(base ?? {}) }, align: c.justify ?? 'left', list: c.paras?.[0]?.list, line: c.lineSpacing ?? 1, before: paraShared(shown, 'spaceBefore'), after: paraShared(shown, 'spaceAfter'), wrap: c.wrap, defaultSize: base?.size ?? st.captionSize, defaultFont: base?.font ?? st.captionFont, ...(base?.color ? { defaultColor: base.color } : {}) };
+      const len = plainText(runs).length;
+      return { style: len ? rt.commonStyle(runs, 0, len) : { ...(base ?? {}) }, align: c.justify ?? 'left', list: c.paras?.[0]?.list, line: c.lineSpacing ?? 1, ...this.spacingPicked(), wrap: c.wrap, defaultSize: base?.size ?? st.captionSize, defaultFont: base?.font ?? st.captionFont, ...(base?.color ? { defaultColor: base.color } : {}) };
     }
     const sh = [...this.sel.shapes].map((id) => this.doc.shapes.get(id)).find((x): x is Shape => !!x && x.kind === 'geo' && !!x.text?.runs.length);
     if (sh?.text) {
       const len = plainText(sh.text.runs).length;
-      return { style: rt.commonStyle(sh.text.runs, 0, len), align: sh.textAlign ?? 'center', line: 1, defaultSize: this.r.geoTextSize(), defaultFont: st.captionFont };
+      return { style: rt.commonStyle(sh.text.runs, 0, len), align: sh.textAlign ?? 'center', line: 1, ...this.spacingPicked(), defaultSize: this.r.geoTextSize(), defaultFont: st.captionFont };
     }
     // atoms picked: their labels (the font box shows the drawing's font, greyed, where they have none of their own)
     const atoms = labelAtoms(this.doc, this.sel.atoms);

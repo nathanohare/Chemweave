@@ -3,6 +3,9 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ownStereoLabel, stereoSize } from '../src/chem/stereo';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { Doc } from '../src/model';
 import { buildTextBar, type TextBarState } from '../src/ui/text-bar';
 import { changeCase } from '../src/richtext';
 import { TextEditing } from '../src/text/editing';
@@ -47,13 +50,21 @@ describe('Change Case, Capitalize Each Word', () => {
 });
 
 describe('a stereo label Chemweave placed on a small scaled bond', () => {
-  it('keeps its place when the file is opened again, its line width rounded to the hundredth', () => {
-    // (a bond's line width is written to 0.01 pt, so its scale is read back up to 0.005 / 0.6 off)
-    for (const s of [0.3, 0.5, 0.7]) for (const off of [-1, 1]) {
-      const label = { text: '(E)', dx: 1, dy: 2, size: Math.round(stereoSize(10) * s * 100) / 100, auto: true };
-      expect(ownStereoLabel({ s: s + off * 0.0083, stereoLabel: label }, 10), `${s} ${off}`).toBeDefined();
-      // (another size in Settings, 5% off, is still noticed)
-      expect(ownStereoLabel({ s, stereoLabel: { ...label, size: label.size * 1.05 } }, 10), `${s}`).toBeUndefined();
+  it('keeps its place when the file is opened again, whatever the drawing’s line width', () => {
+    const lost: string[] = [];
+    for (const lineWidth of [0.25, 0.42, 0.4535, 0.6, 1]) for (let s = 0.2; s < 1.6; s += 0.037) {
+      const doc = new Doc();
+      doc.style = { ...doc.style, lineWidth };
+      doc.edit('Draw', () => {
+        // (but-2-ene; no source needed: only its label's size is looked at)
+        const at = [[0, 0], [10, 6], [20, 0], [30, 6]].map(([x, y]) => doc.addAtom(100 + x, 100 + y).id);
+        doc.addBond(at[0], at[1], 1); doc.addBond(at[2], at[3], 1);
+        const b = doc.addBond(at[1], at[2], 2)!;
+        doc.updateBond(b.id, { s, stereoLabel: { text: '(E)', dx: 1, dy: 2, size: stereoSize(doc.style.labelSize) * s, auto: true } });
+      });
+      const back = readCdxml(writeCdxml(doc)).doc, b = [...back.bonds.values()].find((x) => x.order === 2)!;
+      if (Math.abs((b.s ?? 1) - s) > 0.001 || !ownStereoLabel(b, back.style.labelSize)) lost.push(`${lineWidth} ${s.toFixed(3)}`);
     }
+    expect(lost).toEqual([]);
   });
 });
