@@ -10,7 +10,7 @@
 import type { CellStyle } from './workbook';
 import { ERR, Value, isError, maxOf, minOf } from './values';
 import { stepped } from './chart-stats';
-import { centered, leastSquares, tTail, tInv, normTail, normInv, fTail, fCdf, fInvTail } from './stats';
+import { centered, devSq, leastSquares, tTail, tInv, normTail, normInv, fTail, fCdf, fInvTail } from './stats';
 
 /** A cell of a tool's results: a value, or a formula (moving averages and smoothing). */
 export type OutCell = Value | { f: string };
@@ -90,7 +90,6 @@ export function groupsOf(block: Value[][], byRows: boolean, labels: boolean): Gr
 const nums = (g: Group): number[] => g.values.filter((v): v is number => v !== null);
 const sum = (xs: number[]): number => xs.reduce((s, x) => s + x, 0);
 const mean = (xs: number[]): number => sum(xs) / xs.length;
-const devSq = (xs: number[]): number => { const m = mean(xs); return xs.reduce((s, x) => s + (x - m) ** 2, 0); };
 const sampleVar = (xs: number[]): Value => (xs.length > 1 ? devSq(xs) / (xs.length - 1) : ERR.div0());
 const orNA = (x: number): Value => (Number.isFinite(x) ? x : ERR.na());
 const orDiv0 = (x: number): Value => (Number.isFinite(x) ? x : ERR.div0());
@@ -113,18 +112,18 @@ export function modeOf(xs: number[]): Value {
 export function skewOf(xs: number[]): Value {
   const n = xs.length;
   if (n < 3) return ERR.div0('Needs at least three numbers');
-  const m = mean(xs), s = Math.sqrt(devSq(xs) / (n - 1));
+  const { off } = centered(n, (i) => xs[i]), s = Math.sqrt(devSq(xs) / (n - 1));
   if (s === 0) return ERR.div0('The numbers are all the same');
-  return (n / ((n - 1) * (n - 2))) * xs.reduce((a, x) => a + ((x - m) / s) ** 3, 0);
+  return (n / ((n - 1) * (n - 2))) * off.reduce((a, d) => a + (d / s) ** 3, 0);
 }
 
 /** Sample excess kurtosis, as KURT. */
 export function kurtOf(xs: number[]): Value {
   const n = xs.length;
   if (n < 4) return ERR.div0('Needs at least four numbers');
-  const m = mean(xs), s = Math.sqrt(devSq(xs) / (n - 1));
+  const { off } = centered(n, (i) => xs[i]), s = Math.sqrt(devSq(xs) / (n - 1));
   if (s === 0) return ERR.div0('The numbers are all the same');
-  const q = xs.reduce((a, x) => a + ((x - m) / s) ** 4, 0);
+  const q = off.reduce((a, d) => a + (d / s) ** 4, 0);
   return ((n * (n + 1)) / ((n - 1) * (n - 2) * (n - 3))) * q - (3 * (n - 1) ** 2) / ((n - 2) * (n - 3));
 }
 

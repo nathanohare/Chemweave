@@ -11,7 +11,7 @@
 import type { Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
 import { chemText, ionCharge, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
-import { isCondition, isStepResult, reagentPieces, type StoichRow } from './stoichiometry';
+import { isCondition, isStepResult, reagentPieces, strength, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { hasWildcard } from './formula';
 
@@ -40,10 +40,13 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
       // (the arrow's Results line, "85%, 96% ee", names no reagent: kept as text with the conditions,
       // as stepMembers says)
       if (w.cap?.results) { const text = name.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).join(', '); if (text) conditions.push(text); continue; }
+      // (a strength after the reagent it is of, "H2O2, 30% (aq.)", is no second one)
+      let named = false;
       for (const piece of reagentPieces(name)) {
         // (what follows a phase is about that species: "H2 (g) at 1 atm" is hydrogen, not a pressure)
         const bare = withoutPhase(piece.name);
-        if (isCondition(bare) || isStepResult(piece.name)) { conditions.push(piece.name); continue; }
+        if (isCondition(bare) || isStepResult(piece.name) || (named && strength(piece.name) === 'bare')) { conditions.push(piece.name); continue; }
+        named = true;
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
         const sp = w.cap?.chem === false ? null : readReagent(piece.name);
         if (!sp) { rows.push(row); continue; }

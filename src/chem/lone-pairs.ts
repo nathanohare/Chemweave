@@ -17,7 +17,7 @@ import { isMetalAtom, isOxideBond, outsideValence } from '../model';
 import type { Arrow, Atom, Doc, Shape } from '../model';
 import { plainText } from '../richtext';
 import { angleOf, DEG, dist, fromAngle, normAngle, perp, type Rect, type Vec } from '../geom';
-import { arrowDrawn, atomDrawn } from '../editor/frames';
+import { arrowDrawn, atomDrawn, figureHeld } from '../editor/frames';
 import { circledShift, electronsOf, OCTET, sharedOrders, type Electrons } from './atom-electrons';
 import { groupNumber, hasImplicitH, implicitHydrogens, valenceOfBonds } from './elements';
 import { heldAtoms } from './hydrogens';
@@ -76,7 +76,9 @@ function thingsNear(doc: Doc, m: Measure, id: number, skip: ReadonlySet<number>)
     // (one moved by hand stays, and the pairs go round it)
     if (near(b) && symbolShown(doc, s) && placedSign(doc, m, s) !== id) boxes.push(b);
   }
-  for (const c of doc.captions.values()) if (!c.hidden && dist(c, a) < 6 * L && plainText(c.runs).length <= 40) { const b = m.captionBox(c); if (near(b)) boxes.push(b); }
+  // (nor a hidden figure's text)
+  const away = figureHeld(doc).hidden.captions;
+  for (const c of doc.captions.values()) if (!c.hidden && !c.ole?.hidden && !away.has(c.id) && dist(c, a) < 6 * L && plainText(c.runs).length <= 40) { const b = m.captionBox(c); if (near(b)) boxes.push(b); }
   for (const r of doc.arrows.values()) if ((r.sweep || r.bez?.length) && arrowDrawn(doc, r) && dist(r.tail, a) < 6 * L) for (const p of arrowPath(r, 24)) if (dist(p, a) < 1.2 * L) points.push(p);
   // (far enough from a curved arrow's line for both dots to show clear of it)
   const r = PAIR_SIZE / 2, clear = PAIR_HALF + 0.13 * L;

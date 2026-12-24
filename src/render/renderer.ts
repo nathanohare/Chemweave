@@ -212,8 +212,8 @@ function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial
 const geoLineWidth = (s: Shape, lw: number): number => s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
 
 /** Tell a recording (vector.ts) whether what follows are the pieces of one gradient or soft edge. */
-function markBands(ctx: CanvasRenderingContext2D, on: boolean): void {
-  if ('band' in ctx) (ctx as { band: boolean }).band = on;
+function markBands(ctx: CanvasRenderingContext2D, on: boolean, /** The gradient's two colors. */ shades: string | null = null): void {
+  if ('band' in ctx) Object.assign(ctx, { band: on, shades });
 }
 
 /** Tell a recording (vector.ts) whether what follows is an orbital's own fill, and get how it was. */
@@ -2344,8 +2344,8 @@ export class Renderer {
       if (!live) {
         // (a picture whose effects hide part of it and can't be worked in now is left out, and counted, never given whole)
         const fresh = s.chart && s.src ? chartPictureAs(s.chart, Math.abs(w), Math.abs(h), s.src) : null;
-        // (an equation in the shape its box has now, whole: its saved picture would be stretched to it)
-        const whole = s.math && !s.fx ? wholeSize(s) : null;
+        // (an equation in the shape its box has now, whole: its saved picture would be stretched to it; picture effects don't show on one, as on screen)
+        const whole = s.math ? wholeSize(s) : null;
         const src = fresh ? fresh.src : whole ? shapeMathPicture(s.math!, measureText, whole) : fxSrcToShare(s);
         if (!src && s.src) {
           sink.missed = (sink.missed ?? 0) + 1;
@@ -3164,7 +3164,7 @@ export class Renderer {
           // (a translucent radial fill is drawn as separate rings, so the bands don't pile up at the middle)
           const bands: { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0, radialSpan(box, shaded)) : gradientBands(outline(), angle, from, to, 48, box);
           // (a band's pieces are filled together: an icon's holes run the other way round and stay clear)
-          markBands(ctx, true);
+          markBands(ctx, true, `${from};${to}`);
           for (let i = 0; i < bands.length;) {
             const { step, color } = bands[i], p = this.makePath();
             // (a band's pieces of every outline of the shape in one fill, so a hollow shape's hole stays empty)

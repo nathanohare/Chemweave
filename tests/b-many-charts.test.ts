@@ -145,6 +145,8 @@ describe('a large chart painted again and again', () => {
 
   it('is drawn straight on the page when there is no room to keep more', () => {
     const t = counting(), c = t.page(2), many = Array.from({ length: 12 }, large);
+    // (all in one moment: on a slow machine the first would have been painted long enough ago to give way)
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
     // (each about 2.2 million pixels, and room for 16 million)
     const all = () => many.forEach((b) => paintChartBox(c as unknown as CanvasRenderingContext2D, b, 0, 0, 720, 720));
     all();

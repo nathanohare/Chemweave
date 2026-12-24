@@ -101,6 +101,10 @@ describe('HRMS table headers', () => {
   });
   it('"m/z" on a row of its own over "calcd" and "found"', () => {
     expect(masses(',m/z,,\nCompound,calcd,found,ppm\n1a,285.0757,285.0760,1.0\n')).toEqual(want);
+    // (Compound or Intensity named only above)
+    expect(masses('Compound,m/z,m/z\n,calcd,found\n1a,285.0757,285.0760\n')).toEqual(want);
+    expect(masses('Compound,m/z,m/z,Intensity\n,calcd,found,\n1a,285.0757,285.0760,1200\n')).toEqual(want);
+    expect(masses('Compound,Formula,m/z,\n,,calcd,found\n1a,C17H16O2S,285.0757,285.0760\n')).toEqual(want);
   });
 });
 
