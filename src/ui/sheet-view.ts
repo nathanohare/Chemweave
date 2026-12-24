@@ -37,7 +37,7 @@ import { lineNear } from '../design/ink';
 import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop, pictureClip, cropDrawRect, pictureShown, NO_PICTURE } from '../sheet/sheet-objects';
 import { traceShape } from '../render/picture-fx';
 import { printedCells, sheetPages, sheetSizes } from '../sheet/print-range';
-import { breakLines, pagesWithin, withSetup, toggleBreak, type PageBlock, type PrintPage } from '../sheet/page-setup';
+import { breakLines, pageAt, pagesWithin, withSetup, toggleBreak, type PageBlock, type PrintPage } from '../sheet/page-setup';
 import { defaultPaper } from '../print-layout';
 import { BRUSH } from '../editor/cursors';
 import { OutlineGroup, outlineGroups, maxLevel, setCollapsed, showLevel } from '../sheet/outline';
@@ -2093,7 +2093,9 @@ export class SheetView {
     const usedCols = used ? pg.colStarts.filter((c, k) => k + 1 < pg.colStarts.length && c <= used.c2).length : 0;
     const first = s.pageSetup?.firstPage ?? 1;
     // (the last page's number, as printed: sheet-print.ts printSheet)
-    const pages = first + usedRows * usedCols - 1;
+    // (with a print area, the pages of it: one that doesn't print has no number, so no header)
+    const area = s.pageSetup?.printArea?.length ? this.pageBreaks().blocks : null;
+    const pages = first + (area ? area.reduce((n, b) => n + b.rows.length * b.cols.length, 0) : usedRows * usedCols) - 1;
     const content: { x: number; y: number; w: number; h: number }[] = [];
     for (const [r1] of rowBands) {
       for (const [c1] of colBands) {
@@ -2104,9 +2106,9 @@ export class SheetView {
         ctx.fillRect(px, py, pg.paperW, pg.paperH);
         content.push({ x: X(c1), y: Y(r1), w: pg.paperW - m.left - m.right, h: pg.paperH - m.top - m.bottom });
         const rb = pg.rowStarts.indexOf(r1), cb = pg.colStarts.indexOf(c1);
-        if (rb < usedRows && cb < usedCols) {
-          const index = (s.pageSetup?.order === 'over' ? rb * usedCols + cb : cb * usedRows + rb) + first;
-          this.drawHeaderFooter(s, px, py, pg, index, pages);
+        if (area || (rb < usedRows && cb < usedCols)) {
+          const index = area ? pageAt(area, [r1, pg.rowStarts[rb + 1] - 1], [c1, pg.colStarts[cb + 1] - 1]) : (s.pageSetup?.order === 'over' ? rb * usedCols + cb : cb * usedRows + rb) + 1;
+          if (index) this.drawHeaderFooter(s, px, py, pg, index + first - 1, pages);
         }
       }
     }
