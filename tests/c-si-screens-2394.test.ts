@@ -231,11 +231,23 @@ describe('the ribbon’s commands', () => {
     const { mode } = await onPage((x) => ({ kind: 'compound', id: x.compounds[0].id }));
     const m = inside(mode), find = document.createElement('input'), formatted = vi.fn();
     document.body.append(find);
-    Object.defineProperty(m, 'previewTyped', { value: {} });
-    Object.assign(m, { plainTyped: () => find, formatPreview: formatted });
+    // (the words of the preview were typed in last, then the plain box over it)
+    const changed = vi.fn(), settings = vi.fn();
+    Object.assign(m, { typedIn: 'preview', liveOn: true, preview: { format: formatted, changeCase: changed, startPainting: changed, ready: async () => { changed(); return false; } }, plain: null, projectSettings: settings });
+    (m.pane as unknown as HTMLElement).classList.remove('si-live-off');
+    expect(m.previewTyped).toBeTruthy();
+    Object.assign(m, { plain: find, formatPreview: formatted });
     m.format('bold');
-    expect(formatted).not.toHaveBeenCalled();
     expect(flashes.at(-1)).toContain('plain text');
+    expect(m.previewTyped).toBeNull();
+    m.formatPainter(false);
+    await m.paragraph('center');
+    flashes.length = 0;
+    m.fontLauncher(document.createElement('button'));
+    expect(flashes.at(-1)).toContain('plain text');
+    expect(formatted).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+    expect(settings).not.toHaveBeenCalled();
   });
 
   it('put a found m/z filled in from a report back when it can’t be saved', async () => {
@@ -250,6 +262,29 @@ describe('the ribbon’s commands', () => {
     works();
     await inside(mode).saveFound(c, p);
     expect((valuesOf(c).hrms as Json).found).toContain('100.5');
+  });
+
+  it('list no report, and lose none, when that can’t be saved', async () => {
+    const { p } = await onPage((x) => ({ kind: 'compound', id: x.compounds[0].id }));
+    const c = p.compounds[0], bytes = new Uint8Array([1]), at = (n: string): string => `${c.folder}/hrms/${n}`;
+    valuesOf(c).hrms = { found: '' };
+    // (no source needed: made-up numbers, only filled in and put back)
+    const fill = (found: string) => async (): Promise<void> => { (valuesOf(c).hrms as Json).found = found; };
+    let works = failing(p, 'compound.json');
+    await expect(p.addHrmsReport(c, 'a.csv', bytes, fill('100.5'))).rejects.toThrow('full');
+    expect(valuesOf(c).hrms).toEqual({ found: '' });
+    expect(await p.folder.exists(at('a.csv'))).toBe(false);
+    works();
+    await p.addHrmsReport(c, 'a.csv', bytes, fill('100.5'));
+    const listed = JSON.stringify(valuesOf(c).hrms), trash = (await p.folder.entries('trash', { hidden: true }).catch(() => [])).length;
+    expect(listed).toContain('a.csv');
+    works = failing(p, 'compound.json');
+    await expect(p.removeHrmsReport(c, 'a.csv', fill(''))).rejects.toThrow('full');
+    await expect(p.setHrmsPrint(c, true)).rejects.toThrow('full');
+    works();
+    expect(JSON.stringify(valuesOf(c).hrms)).toBe(listed);
+    expect(await p.folder.exists(at('a.csv'))).toBe(true);
+    expect((await p.folder.entries('trash', { hidden: true }).catch(() => [])).length).toBe(trash);
   });
 
   it('let a found m/z from a report be cleared again', async () => {

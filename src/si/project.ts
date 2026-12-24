@@ -2716,14 +2716,33 @@ export class SiProject {
     return values.hrms as Json;
   }
 
+  /** The HRMS value as it was before a change that could not be saved: it would go in with the next save of something else (one another program changed too has its values from the file already). */
+  private putHrmsBack(c: SiCompound, had: Json | null, e: unknown): void {
+    if (e instanceof ChangedOutsideError) return;
+    if (had === null) delete valuesOf(c).hrms; else valuesOf(c).hrms = had;
+  }
+
+  /** Whether the compound's HRMS lists this report file. */
+  private hrmsListed(c: SiCompound, name: string): boolean {
+    const value = valuesOf(c).hrms;
+    return isObj(value) && Array.isArray(value.reports) && (value.reports as unknown[]).some((i) => isObj(i) && i.file === name);
+  }
+
   /** Copy an instrument's report file into hrms/ and list it (not saved: `then` may fill Found first, in the same save). */
   async addHrmsReport(c: SiCompound, name: string, bytes: Uint8Array, then?: () => Promise<void>): Promise<string> {
-    const pick = await this.addAttachment(c, 'hrms', name, bytes);
+    const pick = await this.addAttachment(c, 'hrms', name, bytes), had = cloneJson(valuesOf(c).hrms ?? null) as Json | null;
     const value = this.hrmsValue(c);
     const items = Array.isArray(value.reports) ? (value.reports as Json[]) : (value.reports = []) as Json[];
     items.push({ file: pick, kind: 'file' });
-    if (then) await then();
-    await this.saveCompound(c);
+    try {
+      if (then) await then();
+      await this.saveCompound(c);
+    } catch (e) {
+      // (not saved: neither listed nor filled in, and no file is left that nothing names)
+      this.putHrmsBack(c, had, e);
+      if (!this.hrmsListed(c, pick)) await this.folder.remove(join(c.folder, 'hrms', pick)).catch(() => {});
+      throw e;
+    }
     return pick;
   }
 
@@ -2731,25 +2750,32 @@ export class SiProject {
   async removeHrmsReport(c: SiCompound, name: string, then?: () => Promise<void>): Promise<void> {
     this.checkWritable();
     this.checkThere(c, compoundName(c) || 'This compound');
-    const value = this.hrmsValue(c);
+    const had = cloneJson(valuesOf(c).hrms ?? null) as Json | null, value = this.hrmsValue(c);
     const items = Array.isArray(value.reports) ? (value.reports as Json[]) : [];
     const item = items.find((i) => isObj(i) && i.file === name && /^[^/\\]+$/.test(name) && !/^\.\.?$/.test(name));
     if (!item) return;
     const path = join(c.folder, 'hrms', name);
-    await this.moveToTrash([path], 'compound_file', name, { compound_id: c.id, field_key: 'hrms_reports', item: name, item_values: cloneJson(item), compound_name: compoundName(c) });
+    const entry = await this.moveToTrash([path], 'compound_file', name, { compound_id: c.id, field_key: 'hrms_reports', item: name, item_values: cloneJson(item), compound_name: compoundName(c) });
     items.splice(items.indexOf(item), 1);
     if (!items.length) delete value.reports;
+    try {
+      if (then) await then();
+      await this.saveCompound(c);
+    } catch (e) {
+      // (not saved: still listed, so its file comes back out of the Trash)
+      this.putHrmsBack(c, had, e);
+      if (entry && this.hrmsListed(c, name)) await this.untrash(entry, path);
+      throw e;
+    }
     this.forgetUndrawnPages(c.id, { field: 'hrms', file: name });
-    if (then) await then();
-    await this.saveCompound(c);
   }
 
   /** Print this compound's HRMS reports (true), not (false), or as the Spectra section says (null). */
   async setHrmsPrint(c: SiCompound, on: boolean | null): Promise<void> {
     this.checkWritable();
-    const value = this.hrmsValue(c);
+    const had = cloneJson(valuesOf(c).hrms ?? null) as Json | null, value = this.hrmsValue(c);
     if (on === null) delete value.print_reports; else value.print_reports = on;
-    await this.saveCompound(c);
+    try { await this.saveCompound(c); } catch (e) { this.putHrmsBack(c, had, e); throw e; }
   }
 
   /** Whether a field counts as filled in. */
