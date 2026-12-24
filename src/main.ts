@@ -10690,7 +10690,9 @@ onImageReady(() => {
 let labelsTimer = 0;
 onStereoWorkedOut(() => {
   // (at once: a document being saved or printed is laid out next, with its figures at their size)
-  if (figures.takeLoadingSeen() && docActive()) docMode?.fontsChanged();
+  const seen = figures.takeLoadingSeen();
+  if (seen && docActive()) docMode?.fontsChanged();
+  if (seen) siMode?.picturesLoaded();
   if (labelsTimer) return;
   labelsTimer = window.setTimeout(() => {
     labelsTimer = 0;
@@ -14460,6 +14462,8 @@ async function siPicture(link: SiLink, key: string): Promise<string | null> {
   if (!p || !c || !p.hasStructure(c)) return null;
   const mol = await p.readStructure(c);
   const d = mol ? keptMolfileDoc(mol, siStyleOf(p)) : null;
+  // (the panel keeps the picture: drawn once its R/S and E/Z labels are known)
+  if (d) await stereoReady([d]);
   return d ? drawingSvg(d, null) : null;
 }
 

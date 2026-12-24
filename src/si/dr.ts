@@ -213,5 +213,7 @@ export function drBeforeLabel(text: string, at: number, end: number, value: stri
   // (a first number set apart from the rest, "product 12 : 10:1 dr", is a label unless the parts add up to 100, "90 : 5:5 dr")
   if (/^[\d.]+\s+:\s+[\d.]+:[\d.]/.test(value) && Math.abs(parts.reduce((t, p) => t + parseFloat(p), 0) - 100) > 1) return false;
   // (a first number smaller than the next is a label where the text says or spaces it so: "product 12:90:10 dr", "3: 10: 1 dr", "12 : 95 : 5 dr")
-  return !(LABELLED.test(before) || (a < b && (PRODUCT.test(before) || /^[\d.]+\s*:\s/.test(value))));
+  // (but parts that add up to 100 only with it are one dr, however they are spaced: "5 : 90:5 dr", not "1 : 90:10 dr")
+  const rest = parts.slice(1).reduce((t, p) => t + parseFloat(p), 0), whole = Math.abs(a + rest - 100) < 0.5 && Math.abs(rest - 100) > 0.5;
+  return !(LABELLED.test(before) || (a < b && (PRODUCT.test(before) || (!whole && /^[\d.]+\s*:\s/.test(value)))));
 }

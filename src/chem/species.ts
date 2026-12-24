@@ -793,6 +793,21 @@ export function withoutPhase(name: string): string {
   return name.replace(/ ?\((?:g|l|s|aq)\)(?: (?:in|at) .*)?$/, '');
 }
 
+/** A bracket after a reagent that says how much or how it is used, after a space: "H2 (1 atm)", "O2 (balloon)". */
+const NOTE = / \(([^()]{1,60})\)$/;
+/**
+ * One reagent of a step, its phase or a note in brackets after it left off: H2 of "H2 (1 atm)", K2CO3 of
+ * "K2CO3 (powdered)". Not where the bracket may say what the compound is: a formula, a charge or an oxidation
+ * number, "CuSO4 (5 H2O)", "Fe (III)".
+ */
+export function readReagent(name: string): Species | null {
+  const bare = withoutPhase(name), whole = readSpecies(bare);
+  if (whole) return whole;
+  const m = NOTE.exec(bare), note = m?.[1].trim();
+  if (!m || !note || /^(?:[IVX0]+|[IVX]+[,/][IVX]+|\d*[+\-−])$/i.test(note) || note.split(/[\s,;]+/).some((w) => /[A-Z]/.test(w) && !!readSpecies(w))) return null;
+  return readSpecies(withoutPhase(bare.slice(0, m.index)));
+}
+
 /**
  * The species a text box over or under a reaction arrow names when the step's reagents are read
  * (Copy Reaction as SMILES, Stoichiometry Table): such text stays text in the drawing's own formula
@@ -807,7 +822,7 @@ export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | nul
   // (a phase and what follows it are left off one reagent alone: "NH3 (l) at reflux, NaBH4" names two, and
   // an amount, "HCl (g) in dioxane (2 equiv)", is one the Stoichiometry Table reads with its reagent)
   const [piece, next] = reagentPieces(text);
-  return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readSpecies(withoutPhase(piece.name));
+  return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readReagent(piece.name);
 }
 
 /**

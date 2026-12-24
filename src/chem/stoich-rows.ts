@@ -10,7 +10,7 @@
 
 import type { Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
-import { chemText, readSpecies, withoutPhase, type StepMember } from './species';
+import { chemText, ionCharge, readReagent, withoutPhase, type StepMember } from './species';
 import { isCondition, isStepResult, reagentPieces, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { hasWildcard } from './formula';
@@ -45,7 +45,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         const bare = withoutPhase(piece.name);
         if (isCondition(bare) || isStepResult(piece.name)) { conditions.push(piece.name); continue; }
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
-        const sp = w.cap?.chem === false ? null : readSpecies(bare);
+        const sp = w.cap?.chem === false ? null : readReagent(piece.name);
         if (!sp) { rows.push(row); continue; }
         if (sp.equivNote) row.equivNote = sp.equivNote;
         read(row, toMolfile(doc, [], piece.name, { species: [{ graph: sp.graph, x: 0, y: 0 }] }));
@@ -63,9 +63,9 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         frags.push(f);
       }
     }
-    // (a fragment with a net charge is an ion; a nitro group's or an azide's N⁺ and O⁻ or N⁻ add up
+    // (a fragment with a net charge, its atoms' or a label's own, NMe3+, is an ion; a nitro group's or an azide's N⁺ and O⁻ or N⁻ add up
     // to none, so a neutral molecule drawn that way is still a molecule of its own)
-    const charged = frags.some((f) => f.reduce((q, a) => q + (doc.atoms.get(a)?.charge ?? 0), 0) !== 0);
+    const charged = frags.some((f) => f.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a) : 0); }, 0) !== 0);
     if (frags.length > 1 && !charged) {
       // (each numbered repeat group drawn out: CH3-[CH2]4-CH3 is hexane, not the propane drawn)
       for (const f of frags) read({ role: w.role, name: '' }, drawnOutMolfile(doc, f), f);
@@ -73,7 +73,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     }
     // (read as the step's members are, a list number left off: "1. Oxone")
     const pieces = reagentPieces(name), one = pieces.length === 1 ? pieces[0].name : name;
-    const equivNote = w.cap && w.cap.chem !== false ? readSpecies(withoutPhase(one))?.equivNote : undefined;
+    const equivNote = w.cap && w.cap.chem !== false ? readReagent(one)?.equivNote : undefined;
     read({ role: w.role, name, ...(equivNote ? { equivNote } : {}) }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
   }
   if (conditions.length) rows.push({ role: 'Conditions', name: conditions.join(', ') });

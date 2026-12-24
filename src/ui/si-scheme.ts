@@ -8,6 +8,7 @@
 // scheme's Layout.
 
 import type { Contents, TextRun } from '../model';
+import { onStereoWorkedOut } from '../chem/off-screen-stereo';
 import { pastedElementLists, type Pasted } from '../io/clipboard';
 import { pastedDrawingRefusal } from '../si/live-si';
 import type { Json, SiCompound, SiProject, SiScheme } from '../si/project';
@@ -89,6 +90,8 @@ export class SiSchemePage {
     for (const [input, run] of [...this.flushers]) { if (input.isConnected) run(); else this.flushers.delete(input); }
   }
   private preview = el('div', 'si-scheme-preview');
+  /** Stops waiting for the R/S and E/Z labels of the scheme drawn last. */
+  private offLabels: (() => void) | null = null;
   private strip = el('div', 'si-scheme-strip');
   private conds = new Map<string, SiRichBox>();
   /** Structures in the conditions as pictures, by id (filled before the strip is drawn). */
@@ -330,6 +333,11 @@ export class SiSchemePage {
       });
     }
     const got = drawScheme(starting, steps, lay, this.textW, siDrawingStyle(this.p.settings));
+    if (into === this.preview) {
+      // (drawn before its R/S and E/Z labels are known: again when they come)
+      this.offLabels?.();
+      const off = this.offLabels = onStereoWorkedOut(() => { off(); if (this.offLabels === off && into.isConnected) void this.drawPreview(); });
+    }
     const svg = got ? this.host.drawingSvg(got.contents) : null;
     into.replaceChildren();
     if (!svg || !got) { into.append(el('p', 'muted si-note', 'Nothing to print yet: draw the structures below.')); return; }
