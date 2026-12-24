@@ -2736,9 +2736,9 @@ class LabelBuilder {
     return this.counted.some((i) => implicitHydrogens(this.g.atoms[i].z, this.used(i), this.g.atoms[i].charge) > (i === 0 && !this.ext && this.g.atoms[0].hCount !== undefined ? 1 : 0));
   }
 
-  /** Would an atom written as an element, with no hydrogens written on it, be given some (the C of PhCOMe joined by its C)? `noMetal`: one that isn't a metal or a ligand's N, O, P or halogen on one. */
+  /** Would an atom written as an element, with no hydrogens written on it, be given some (the C of PhCOMe joined by its C)? `noMetal`: one that isn't a metal or bonded to one in the label (the C of a carbonyl). */
   fillsAny(noMetal = false): boolean {
-    return this.g.atoms.some((a, i) => !a.dummy && !(noMetal && (isMetal(a.z) || (a.z !== 6 && this.g.bonds.some((b) => (b.a === i || b.b === i) && isMetal(this.g.atoms[b.a === i ? b.b : b.a].z))))) && !this.body.has(i) && !this.heads.has(i) && a.hCount === undefined && implicitHydrogens(a.z, this.used(i), a.charge) > 0);
+    return this.g.atoms.some((a, i) => !a.dummy && !(noMetal && (isMetal(a.z) || this.g.bonds.some((b) => (b.a === i || b.b === i) && isMetal(this.g.atoms[b.a === i ? b.b : b.a].z)))) && !this.body.has(i) && !this.heads.has(i) && a.hCount === undefined && implicitHydrogens(a.z, this.used(i), a.charge) > 0);
   }
 
   /** Does it join two O to each other? */
