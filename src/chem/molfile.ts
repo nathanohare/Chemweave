@@ -922,6 +922,17 @@ function takesContacts(a: Atom | undefined): boolean {
   return !at || at.row > 7 || (at.col >= 3 && at.col <= 11);
 }
 
+/** The wedged or hashed 1½ bond at the end of a biaryl's axis (a ring atom single-bonded to another ring's), or none. */
+function axisWedge(doc: Doc, a: Atom): number | undefined {
+  const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!);
+  if (bonds.length !== 3) return undefined;
+  const wedge = bonds.find((b) => b.order === 1.5 && (stereoSense(b) === 'up' || stereoSense(b) === 'down') && stereoAnchor(doc, b) === a.id);
+  if (!wedge) return undefined;
+  const axis = bonds.find((b) => b.order === 1 && !stereoSense(b)), far = axis && (axis.a1 === a.id ? axis.a2 : axis.a1);
+  const ringed = (doc.adj.get(far ?? -1) ?? []).filter((bid) => { const o = doc.bonds.get(bid)!.order; return o === 1.5 || o === 2; });
+  return far !== undefined && doc.degree(far) === 3 && ringed.length ? wedge.id : undefined;
+}
+
 /**
  * The atoms joined to one another that a metal has a partial bond to each of, two or more, and those bonds. Of three or
  * more, none is a hydrogen: an alkene and a C–H beside it are two contacts, and one hapto bond from all three would
@@ -1087,7 +1098,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         // (an atom of a ring fused to an η⁵ ring written out above: the drawing's own NH test sees
         // the shared bond as 1½, so a fused pyrrole's N is written out here from the bonds as written)
         || (doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid));
-    if (charged.has(id) || !needsKekule) continue;
+    // (a wedge on a 1½ bond at a biaryl's axis says which atropisomer it is, and only a single bond can carry it in a molfile)
+    const axis = a.label ? undefined : axisWedge(doc, a);
+    if (charged.has(id) || !needsKekule && axis === undefined) continue;
     const start = (doc.adj.get(id) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5 && !kekule.has(bid) && !seen15.has(bid));
     if (!start.length) continue;
     const part = new Set<number>();
@@ -1103,8 +1116,16 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (strict: only an atom with room for one more bond takes a double bond, so a ring O is never
     // written trivalent and neutral; with no such pattern the ring's bonds stay aromatic, bond type
     // 4, which both V2000 and V3000 have: BIOVIA CTfile Formats 2020, bond block)
+    const set = (doubles: ReadonlySet<number>) => { for (const bid of part) kekule.set(bid, doubles.has(bid) ? 2 : 1); };
+    const held = new Set<number>();
+    for (const x of new Set([...part].flatMap((bid) => [doc.bonds.get(bid)!.a1, doc.bonds.get(bid)!.a2]))) { const w = axisWedge(doc, doc.atoms.get(x)!); if (w !== undefined && part.has(w)) held.add(w); }
+    if (held.size) {
+      const others = kekuleDoubles(doc, new Set([...part].filter((bid) => !held.has(bid))), true, new Map([...kekule, ...[...held].map((bid): [number, number] => [bid, 1])]));
+      if (others) { set(others); continue; }
+    }
+    if (!needsKekule) continue;
     const doubles = kekuleDoubles(doc, part, true, kekule);
-    if (doubles) for (const bid of part) kekule.set(bid, doubles.has(bid) ? 2 : 1);
+    if (doubles) set(doubles);
   }
   // A metal's single line to a later atom of a label that is full with the label's own bonds and
   // hydrogens, the N of CH2NH2 on Pt, is that atom's lone pair given (labelJoinAt): a dative bond,

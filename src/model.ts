@@ -2585,6 +2585,8 @@ export class Doc {
         if (!last.before.has(key)) last.before.set(key, was);
         last.after.set(key, this.snapshot(key));
       }
+      // (it ends as it began, a letter typed and taken back: no step is left, as commit keeps none)
+      if (last && !derived && unchanged(last)) { this.undoStack.pop(); this.onDrop?.(); return; }
       // no new step: a listener counting steps (Slides' undo across slides) must not count one
       this.amends++;
       this.onAmend?.(derived);

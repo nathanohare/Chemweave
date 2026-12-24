@@ -453,6 +453,17 @@ function isAtomText(text: string): boolean {
   return (elementNumber(text) ?? 0) > 0 || labelGraph(text, 1) !== null;
 }
 
+const SMALL = '₀₁₂₃₄₅₆₇₈₉₊₋⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻', SMALL_FOR = '0123456789+-0123456789+-';
+/** A label pasted with small Unicode digits and signs (BH₄⁻), as it is typed (BH4-), where it reads as a formula so; any other as it is. */
+function plainFormula(text: string): string {
+  if (!/[₀-₉₊₋⁰¹²³⁴-⁹⁺⁻]/.test(text)) return text;
+  // (R¹ stays raised as pasted, whatever the setting for R1 is, and the mass number of ¹³CH₃ is read as it stands)
+  const mass = /^[⁰¹²³⁴-⁹]+/.exec(text.trim())?.[0] ?? '';
+  if (/^[A-Z][a-z]?['′]?[⁰¹²³⁴-⁹]+$/.test(text.trim())) return text;
+  const plain = mass + text.trim().slice(mass.length).replace(/[₀-₉₊₋⁰¹²³⁴-⁹⁺⁻]/g, (c) => SMALL_FOR[SMALL.indexOf(c)]);
+  return labelGraph(plain) || labelGraph(plain, 1) ? plain : text;
+}
+
 /** An S arrow drawn freely, its first bend to the side `side` (as addArrow counts it). */
 const freeS = (side: number): Vec[] => [{ x: 0.25, y: -0.8 * side }, { x: 0.75, y: 0.8 * side }];
 
@@ -10322,6 +10333,7 @@ export class Editor {
    */
   applyLabel(id: number, text: string, asElement = false, keepText = false): void {
     const was = this.doc.atoms.get(id);
+    text = plainFormula(text);
     this.labelByRule(id, text, asElement);
     const now = this.doc.atoms.get(id);
     // (an attachment point labeled is that atom or group, a point no more, which would hide the label)
