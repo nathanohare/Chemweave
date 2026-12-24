@@ -37,9 +37,9 @@ const CHANGE = /\b(?:dec(?![a-z]|\.?,? ?\d{4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5}
 /** What stands right before a change that is denied: "does not (readily) decompose", "no (sign of) decomposition", "without decomposition". */
 const DENIED = /\b(?:(?:does|do|did|will|would) not (?:(?:readily|easily|noticeably|appreciably) )?|(no|without) (?:(?:any|sign of|signs of|noticeable|appreciable|significant|apparent|visible|thermal) ){0,2})$/i;
 /** Said of it before in the clause, "without decomposition" says that it does: "cannot be distilled without decomposition". */
-const NOT_WITHOUT = /\b(?:not|fail(?:s|ed)? to|cannot|never|no|hardly|difficult|impossible|unable)\b|n['’]t\b/i;
+const NOT_WITHOUT = /\b(?:not|fail(?:s|ed|ure)? to|cannot|never|no|hardly|difficult|impossible|unable)\b|n['’]t\b/i;
 /** A denial that holds only up to a temperature, or under vacuum or at room temperature: "does not decompose at 100 °C", "no decomposition below 150 °C", "in vacuo". */
-const ONLY_THERE = /^[a-z]{0,10}\.?,? ?(?:(?:when|if|on|upon|being) (?:heated |heating |distilled |distillation )?)?(?:(?:at|below|under|up to|until|to|before) ?(?:about |approximately |temperatures (?:of|below|under|up to) )?[<~≈]? ?-?\d{1,5}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b)|(?:at|under|in|below) (?:a |an )?(?:(?:room|ambient|ordinary|normal) temp|(?:high )?vacu|(?:reduced|lower) press))/i;
+const ONLY_THERE = /^[a-z]{0,10}\.?,? ?(?:(?:when|if|on|upon|being) (?:heated |heating |distilled |distillation )?)?(?:(?:at|below|under|up to|until|to|before) ?(?:about |approximately |temperatures (?:of|below|under|up to) )?[<~≈]? ?-?\d{1,5}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b)|(?:at|under|in|below) (?:a |an )?(?:(?:room|ambient|ordinary|normal) temp|(?:high )?vacu|(?:reduced|lower) press|\d{1,4}(?:\.\d{1,4})? ?(?:mm|torr|kpa|mbar|pa\b)))/i;
 /** Does the text say the change `what` happens, not only deny it (`limited`: a denial for some conditions only is none)? */
 function says(text: string, what: RegExp, limited = false): boolean {
   const t = text.replace(/\s+/g, ' ');
@@ -50,8 +50,20 @@ function says(text: string, what: RegExp, limited = false): boolean {
 }
 /** Does the text say it decomposes or explodes ("does not decompose" does not; "does not decompose at 100 °C" leaves it open, so it counts)? */
 export const saysItBreaksDown = (t: string): boolean => says(t, /decomp|explodes?\b/gi, true);
-/** A temperature up to which a change is said not to happen, by the text before it in its clause: "no decomposition below 150 °C", "does not decompose at 200 °C". Not one it boils or melts at. */
-export const deniedAt = (before: string): boolean => /\b(?:not?|without|never)\b[^\d;:]{0,40}\b(?:decomp|dec\b|explo|sublim)[^\d;:]{0,40}$/i.test(before.slice(-120)) && !/melt|boil|distil|\b[mb]\.? ?p\b/i.test(before.slice(-120));
+/** From a denied change to the temperature it is denied at: "decomposition below ", "decompose when heated to about ". */
+const UP_TO = /^[a-z]*\.?(?: [a-z]{1,12}){0,4} (?:at|below|under|up to|to|until|before|above|between)(?: (?:about|approximately|around|ca\.?|temperatures (?:of|below|under|up to)))? ?[<>~≈]? ?-?$/i;
+/**
+ * Is the temperature after `before` (its clause so far, back to the last temperature) one that a change is said not to happen
+ * at, "no decomposition below 150 °C", "does not decompose at 200 °C"? Not one it melts, boils or sublimes at, "melts without
+ * decomposition at 300 °C", nor one of its own after the denial, "does not decompose, 250 °C".
+ */
+export function deniedAt(before: string): boolean {
+  const t = before.replace(/\s+/g, ' ').slice(-200), all = [...t.matchAll(/\b(?:dec(?![a-z])|decomp|explo|sublim)/gi)], m = all[all.length - 1];
+  const d = m && UP_TO.test(t.slice(m.index)) ? DENIED.exec(t.slice(0, m.index)) : null;
+  return !!d && !/melt|boil|distil|sublim|flash|\b[mb]\.? ?p\b/i.test(t.slice(0, d.index).split(/[;,]|\. /).pop()!);
+}
+/** What stands between a temperature a change is denied at and one that belongs to it: "150 °C (302 °F)", "between 100 °C and 150 °C". */
+export const WITH_DENIED = /^ ?(?:and|or|to|[-–(\[/=]) ?[<>~≈]? ?$/i;
 /** Does the text say it sublimes ("no sublimation" does not)? */
 export const saysItSublimes = (t: string): boolean => says(t, /\bsubl(?:im|\b)/gi);
 const changeOf = (s: string): Change => (/^s/i.test(s) ? 'sublimes' : /^e/i.test(s) ? 'explodes' : 'decomposes');

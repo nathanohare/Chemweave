@@ -3,7 +3,7 @@
 // measured only under vacuum. The Analysis panel's reading; the Physical Constants table
 // (src/kb/compounds.ts) uses the same estimate. No data files here, so the app loads it cheaply.
 
-import { changeAt, deniedAt, joinedMinus, plainDegrees, saysItBreaksDown, type Change } from './source-values';
+import { WITH_DENIED, changeAt, deniedAt, joinedMinus, plainDegrees, saysItBreaksDown, type Change } from './source-values';
 
 /**
  * How a boiling point measured at reduced pressure is carried to 1 atm. Trouton's rule gives the
@@ -114,15 +114,17 @@ function readings(text: string): Reading[] {
     const all = [...clause.matchAll(TEMPERATURE)].filter((m) => !/\d[.,−-]?$|[A-Za-z]$/.test(clause.slice(0, m.index)));
     // each temperature with the text before it, back to the last one, and after it, up to the next
     const found: { m: RegExpExecArray; c: number; before: string; own: string; rest: string }[] = [];
+    let denied = false;
     for (let k = 0; k < all.length; k++) {
       const m = all[k], unit = m[3].toUpperCase(), c = toC(toNum(m[1]), unit);
       const before = clause.slice(k ? all[k - 1].index + all[k - 1][0].length : 0, m.index);
       // ("10 mm Hg at 25 °C", "specific gravity 1.03 at 20 °C/4 °C", "loses water at 100 °C": the
       // temperature something else was measured at or happens at, not a boiling point; "decomposes at 200 °C" is read, as the Physical Constants table reads it)
-      if (/(?:^|[^a-z])(?:at|@) ?$/i.test(before) && !/(?:boils|distill?s|subl[a-z]{0,6}|decomp(?:oses)?|(?:boils|distill?s) with(?:out)? (?:[a-z]{1,12} )?decomposition|explodes|\bb\.?p\.?|boiling point) (?:at|@) ?$/i.test(before)) continue;
+      if (/(?:^|[^a-z])(?:at|@) ?$/i.test(before) && !/(?:boils|distill?s|subl[a-z]{0,6}|decomp(?:oses)?|(?:boils|distill?s|sublimes) with(?:out)? (?:[a-z]{1,12} )?decomposition|explodes|\bb\.?p\.?|boiling point) (?:at|@) ?$/i.test(before)) continue;
       // (nor "triple point (graphite-liquid-gas), 4492 °C")
       // (nor one it is said not to decompose at, "no decomposition below 150 °C")
-      if (/triple point/i.test(before) || deniedAt(before)) continue;
+      denied = deniedAt(before) || (denied && WITH_DENIED.test(before));
+      if (/triple point/i.test(before) || denied) continue;
       if (k && /^ ?\/ ?$/.test(before) && all[k - 1][3].toUpperCase() === unit) continue;
       // (passing over the same value in another unit, "212 °F (100 °C) at 760 mm Hg")
       let n = k + 1;

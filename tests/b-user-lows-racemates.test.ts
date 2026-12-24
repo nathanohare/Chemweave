@@ -34,10 +34,10 @@ async function key(doc: Doc): Promise<string> {
 
 describe('PubChem ▸ a racemate', () => {
   it('said by the label under it is looked up as one', async () => {
-    for (const label of ['(±)-1', 'rac-1', '(rac)-1', '(+/-)-1']) expect(await key(alanine(label)), label).toMatch(/ \|&1:\d+\|$/);
+    for (const label of ['(±)-1', 'rac-1', '(rac)-1', '(+/-)-1', '±-1', '(−/+)-1', '(+/−)-alanine', 'rac-alanine, 92%', '(±)-1\n92%', 'Racemic alanine']) expect(await key(alanine(label)), label).toMatch(/ \|&1:\d+\|$/);
     expect(await key(alanine('rel-1'))).toMatch(/ \|o1:\d+\|$/);
     expect(askedAs(await key(alanine('rac-1')))[0]).toMatchObject({ as: 'without' });
-    for (const label of ['1', 'racephedrine', '(+)-1', 'relay']) expect(await key(alanine(label)), label).not.toContain('|');
+    for (const label of ['1', 'racephedrine', '(+)-1', 'relay', 'Rac1', 'rel. 1.0', 'Rel 100%', 'REL-1017']) expect(await key(alanine(label)), label).not.toContain('|');
     // (not where the drawing says one enantiomer, by its center or its flag)
     expect(await key(alanine('rac-1', { type: 'abs', group: 1 }))).not.toContain('&');
     const abs = alanine('rac-1');

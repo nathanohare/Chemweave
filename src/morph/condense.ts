@@ -343,15 +343,15 @@ export function eachToItsOwn(As: MScene, Bs: MScene, m: NodeMap, forced: NodeMap
     const now = fs.reduce((n, f, i) => { const j = gs.indexOf(goes.get(f)!); return j < 0 ? n : n + cost[i][j]; }, 0) + Math.max(0, Math.min(fs.length, gs.length) - fs.filter((f) => goes.get(f) !== 'none').length) * f0.size;
     const [rows, cols] = linearSumAssignment(fs.map((f, i) => gs.map((g, j) => cost[i][j] * 1e6 + (goes.get(f) === g ? 0 : 1))));
     if (rows.reduce((n, row, i) => n + cost[row][cols[i]], 0) >= now) continue;
+    const ways = rows.map((row, i) => same.ways(A.frags.get(fs[row])!, B.frags.get(gs[cols[i]])!));
+    // (a great many molecules use up the search: they stay as they were)
+    if (ways.some((w) => !w.length)) continue;
     for (const f of fs) for (const k of A.frags.get(f)!) out.delete(k);
     rows.forEach((row, i) => {
-      const f = A.frags.get(fs[row])!;
-      let near: [number, NodeMap] | null = null;
-      for (const way of same.ways(f, B.frags.get(gs[cols[i]])!)) {
-        const c = (otherOrders(A, B, way, f) + turnedOver(A, B, way, f)) * 1e6 + motion(As, Bs, way);
-        if (!near || c < near[0]) near = [c, way];
-      }
-      if (near) for (const [k, v] of near[1]) out.set(k, v);
+      const f = A.frags.get(fs[row])!, cost = (way: NodeMap) => (otherOrders(A, B, way, f) + turnedOver(A, B, way, f)) * 1e6 + motion(As, Bs, way);
+      let near = ways[i][0], least = cost(near);
+      for (const way of ways[i].slice(1)) { const c = cost(way); if (c < least) { near = way; least = c; } }
+      for (const [k, v] of near) out.set(k, v);
     });
   }
   return out;

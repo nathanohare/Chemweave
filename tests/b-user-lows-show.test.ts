@@ -164,6 +164,11 @@ describe('Animate Reaction ▸ molecules alike but for a double bond', () => {
     expect(goes([one, cis, two], [two, one, cis])).toEqual([[1], [2], [0]]);
     expect(goes([one, water, two], [two, water, one])).toEqual([[2], [1], [0]]);
   });
+  it('keep their partners where there are too many to compare', () => {
+    const at = (i: number) => (d: Doc, x: number) => chain(d, x, 6, i);
+    const n = 150, map = goes(Array.from({ length: n }, (_, i) => at(i % 3)), Array.from({ length: n }, (_, i) => at((i + 1) % 3)));
+    expect(map.filter((to) => to.length !== 1 || to[0] < 0)).toEqual([]);
+  }, 60_000);
   it('stay in their places where none is another\'s, and isomerize where they do', () => {
     expect(goes([one, two], [one, two])).toEqual([[0], [1]]);
     expect(goes([two, two], [two, two])).toEqual([[0], [1]]);

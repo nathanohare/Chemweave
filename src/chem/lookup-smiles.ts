@@ -20,15 +20,15 @@ export type LookedUp = FragmentResult & { lookup?: string };
 export const lookupOf = (r: LookedUp): string => r.lookup ?? r.smiles;
 
 /** A label that starts by saying its structure is racemic, "(±)-3", "rac-BINAP", or has a relative configuration, "rel-4a" (IUPAC Recommendations 2013, P-93). */
-const SAYS_GROUP = /^\s*(?:\(\s*(?:(±|\+\s?\/\s?[-−–]|rac)|rel)\s*\)|(rac|racemic)|rel)(?![A-Za-z])/i;
+const SAYS_GROUP = /^(?:\(? ?(±|\+ ?\/ ?[-−–]|[-−–] ?\/ ?\+)|\( ?(?:(rac)|rel) ?\)|([Rr]ac[-‐–\s]|[Rr]acemic\b)|rel[-‐–](?!\d{3}))/;
 
 /** The structures whose own label under them says they are racemic (&) or have a relative configuration (o), by their atoms. */
 function saidByLabel(doc: Doc): Map<number, '&' | 'o'> {
   const out = new Map<number, '&' | 'o'>();
   const says = new Map<number, '&' | 'o'>();
-  for (const c of doc.captions.values()) { const m = isHidden(c) ? null : SAYS_GROUP.exec(plainText(c.runs)); if (m) says.set(c.id, m[1] || m[2] ? '&' : 'o'); }
+  for (const c of doc.captions.values()) { const m = isHidden(c) ? null : SAYS_GROUP.exec(plainText(c.runs).trimStart()); if (m) says.set(c.id, m[1] || m[2] || m[3] ? '&' : 'o'); }
   if (!says.size) return out;
-  for (const [item, labels] of labelsOf(schemeItems(doc, plainMeasure(doc)), new Set(), doc, doc.style.bondLength || 14.4)) {
+  for (const [item, labels] of labelsOf(schemeItems(doc, plainMeasure(doc)), new Set(), doc, doc.style.bondLength || 14.4, true)) {
     for (const l of labels) { const g = l.caption === undefined ? undefined : says.get(l.caption); if (g) for (const a of item.atoms) out.set(a, g); }
   }
   return out;

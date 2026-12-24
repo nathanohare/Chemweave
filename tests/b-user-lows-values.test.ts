@@ -14,6 +14,8 @@ describe('a boiling point measured under vacuum', () => {
     '100 °C at 10 mm Hg; does not decompose at room temperature',
     '100 °C at 10 mm Hg; fails to distill without decomposition at normal pressure',
     '100 °C at 10 mm Hg; failed to boil without decomposition',
+    '100 °C at 10 mm Hg; failure to distill without decomposition',
+    '100 °C at 10 mm Hg; distills without decomposition at 10 mm Hg',
   ])('is not carried to 1 atm where a compound is only said to last under some conditions: %s', (t) => {
     expect(saysItBreaksDown(t)).toBe(true);
     expect(readBoilingPoint([t])).toBeNull();
@@ -32,6 +34,25 @@ describe('a temperature a compound is said not to decompose at', () => {
       expect(readBoilingPoint([t])).toBeNull();
       expect(tempCell(t, 'bp')?.value).toBeNull();
     }
+  });
+  it('is not in two units, or as a range, and is no melting point either', () => {
+    for (const t of ['no decomposition below 150 °C (302 °F)', 'no decomposition below 302 °F (150 °C)', 'does not decompose between 100 °C and 150 °C', 'Does not decompose when heated to 150 °C', 'no sign of decomposition up to about 150 °C']) {
+      expect(readBoilingPoint([t]), t).toBeNull();
+      expect(readMeltingPoint([t]), t).toBeNull();
+      expect([tempCell(t)?.value, tempCell(t, 'bp')?.value], t).toEqual([null, null]);
+      expect(readBoilingPoint([`${t}; 250 °C`])?.c, t).toBe(250);
+      expect(readMeltingPoint([`${t}; 250 °C`])?.c, t).toBe(250);
+      expect(String(tempCell(`${t}; 250 °C`)?.value), t).toBe('250');
+    }
+  });
+  it('takes no other temperature with it', () => {
+    for (const t of ['Not hygroscopic, decomposes at 250 °C', 'Does not sublime, decomposes at 250 °C', 'Does not decompose, sublimes at 250 °C', 'Not flammable. Decomposes at 250 °C', 'No data, dec. 250 °C',
+      'Not determined (decomposes at 250 °C)', 'Does not decompose, 250 °C', 'Sublimes without decomposition, 250 °C', 'Sublimes without decomposition at 250 °C', 'No explosion hazard. 250 °C', 'Not explosive, 250 °C']) {
+      expect(readBoilingPoint([t])?.c, t).toBe(250);
+      expect(readMeltingPoint([t])?.c, t).toBe(250);
+      expect([tempCell(t)?.value, tempCell(t, 'bp')?.value].map((v) => String(v).replace(/^\D+/, '')), t).toEqual(['250', '250']);
+    }
+    expect(tempCell('no explosion, flash 100 °C', 'flash')?.value).toBe(100);
   });
   it('is, where it boils there', () => {
     expect(readBoilingPoint(['Distills without decomposition at 120 °C'])?.c).toBe(120);
@@ -69,4 +90,5 @@ describe('a density after the water it is measured against', () => {
     expect(densityCell(t)?.value).toBe(1.2);
     expect(readDensity([t])).not.toBe(1);
   });
+  it('is none against air', () => { expect(densityCell('(air, 0 °C = 1): 2.5')?.value ?? null).toBeNull(); });
 });
