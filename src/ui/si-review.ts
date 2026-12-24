@@ -96,7 +96,9 @@ export class SiReview {
   private now: Shared | null = null;
   private display: Display = DISPLAYS.find((d) => d === read('si.reviewDisplay')) ?? 'all';
   private isOpen = read('si.reviewPane') !== 'off';
-  private busy = false;
+  /** How many decisions are under way (one can be undone while another is made). */
+  private running = 0;
+  private get busy(): boolean { return this.running > 0; }
   private painted: unknown[] = [];
   /** A character is being put together in the comment box, which stays as it is until it is there. */
   private isComposing = false;
@@ -262,7 +264,7 @@ export class SiReview {
   }
   /** Do it; null when nothing was done, which has been said (`isUndo`: thrown, for Undo to say). */
   private async run(s: Shared, f: () => Promise<Reviewed>, isUndo = false): Promise<Reviewed | null> {
-    this.busy = true;
+    this.running++;
     try {
       let got = await this.host.run(s.p, f);
       // (something was typed, or came, just as it was to go in)
@@ -274,7 +276,7 @@ export class SiReview {
       if (isUndo) throw e;
       this.host.flash(e instanceof Error ? e.message : String(e), 8000);
       return null;
-    } finally { this.busy = false; }
+    } finally { this.running--; }
   }
 
   // ---------------------------------------------------------------- the pane
