@@ -485,18 +485,31 @@ fn portable_info() -> serde_json::Value {
 
 /// The Stable channel's list of installers: a copy of the latest.json of a build that has been
 /// tried on a real computer, put on the "stable" release by the Mark Stable workflow
-/// (.github/workflows/stable.yml). The Latest channel reads the endpoint in tauri.conf.json.
+/// (.github/workflows/stable.yml).
 const STABLE_FEED: &str = "https://github.com/nathanohare/Chemweave/releases/download/stable/stable.json";
+
+/// The Latest channel's: the newest version that has an installer for this system, put on the
+/// "latest-installers" release as soon as that installer is built, however late the other systems'
+/// are (.github/workflows/desktop-publish.yml). When it can't be read, the updater asks the
+/// endpoint in tauri.conf.json, the newest version complete for every system.
+#[cfg(windows)]
+const LATEST_FEED: &str = "https://github.com/nathanohare/Chemweave/releases/download/latest-installers/windows.json";
+#[cfg(target_os = "macos")]
+const LATEST_FEED: &str = "https://github.com/nathanohare/Chemweave/releases/download/latest-installers/macos.json";
+#[cfg(all(desktop, not(windows), not(target_os = "macos")))]
+const LATEST_FEED: &str = "https://github.com/nathanohare/Chemweave/releases/download/latest-installers/linux.json";
+/// The endpoint in tauri.conf.json (tests/release.test.ts checks they are the same).
+#[cfg(desktop)]
+const COMPLETE_FEED: &str = "https://github.com/nathanohare/Chemweave/releases/latest/download/latest.json";
 
 #[cfg(desktop)]
 /// An updater that reads the chosen channel ("stable" or "latest").
 fn updater_for(app: &tauri::AppHandle, channel: &str, target: Option<&str>) -> Result<tauri_plugin_updater::Updater, String> {
     use tauri_plugin_updater::UpdaterExt;
     let mut b = app.updater_builder();
-    if channel == "stable" {
-        let url = tauri::Url::parse(STABLE_FEED).map_err(|e| e.to_string())?;
-        b = b.endpoints(vec![url]).map_err(|e| e.to_string())?;
-    }
+    let feeds: &[&str] = if channel == "stable" { &[STABLE_FEED] } else { &[LATEST_FEED, COMPLETE_FEED] };
+    let urls = feeds.iter().map(|f| tauri::Url::parse(f)).collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+    b = b.endpoints(urls).map_err(|e| e.to_string())?;
     if let Some(t) = target {
         b = b.target(t);
     }

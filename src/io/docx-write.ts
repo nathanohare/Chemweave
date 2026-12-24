@@ -16,7 +16,7 @@ import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-obje
 import { inkGeomXml, inkLnXml } from './ink-xml';
 import { addInkPart, inkAlt, inkXfrmXml, keptInks, type KeptInk } from './inkml';
 import { chartPictureNow } from '../render/chart-box-paint';
-import { bookmarksOf, captionRefName } from '../document/bookmarks';
+import { bookmarksOf, captionRefName, marksOnce } from '../document/bookmarks';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { allHf, hfFieldText, numbersFor, pageTotalOf, plainSize, boxesWithoutPageFields, withoutPageFields, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
@@ -280,7 +280,7 @@ export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise
   // (a table sharing its paragraph with text is split from it: Word has tables only between paragraphs)
   const apart = tablesApart(pruneObjects(t), true);
   const from = apart.from, inner = deps.innerPages?.(t);
-  return new DocxWriter(apart.t, deps, pagesApart(deps.pages?.(t), from), deps.pageCount?.(t), deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner).write(title);
+  return new DocxWriter(marksOnce(apart.t), deps, pagesApart(deps.pages?.(t), from), deps.pageCount?.(t), deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner).write(title);
 }
 
 /**

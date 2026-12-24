@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Bookmarks listed once, the order of an index's pages for text boxes, and pictures in styles made gray for print. No chemistry values.
 import { describe, expect, it } from 'vitest';
 import { newDocument, objectRun, type DocText } from '../src/document/document';
