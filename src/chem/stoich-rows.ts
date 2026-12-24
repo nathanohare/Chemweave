@@ -10,7 +10,7 @@
 
 import type { Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
-import { chemText, readSpecies, withoutPhase, type StepMember } from './species';
+import { chemText, ionWithCount, readSpecies, withoutPhase, type StepMember } from './species';
 import { isCondition, isStepResult, reagentPieces, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { hasWildcard } from './formula';
@@ -45,8 +45,10 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         const bare = withoutPhase(piece.name);
         if (isCondition(bare) || isStepResult(piece.name)) { conditions.push(piece.name); continue; }
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
-        const sp = w.cap?.chem === false ? null : readSpecies(bare);
+        // ("2 Cl−" is two equivalents of chloride)
+        const counted = w.cap?.chem === false ? null : ionWithCount(bare), sp = w.cap?.chem === false ? null : readSpecies(bare) ?? counted?.ion;
         if (!sp) { rows.push(row); continue; }
+        if (counted && row.equiv === undefined) row.equiv = counted.n;
         if (sp.equivNote) row.equivNote = sp.equivNote;
         read(row, toMolfile(doc, [], piece.name, { species: [{ graph: sp.graph, x: 0, y: 0 }] }));
       }
