@@ -601,7 +601,7 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     if (reg.type === 'in' && before(v)?.value && !before(v)!.group) {
       const up = placeOf(before(v)!.value!).up;
       if (view.shown(key) !== v || (up && view.where(up) !== 'live' && !which.some((c) => c.key === `${up}@in`))) { stuck.add(key); continue; }
-      w.write(key, before(v)!.value, { over: loose(s, key).filter((x) => x === v || x.entry?.who === who).map(idOf), weak: true });
+      w.write(key, before(v)!.value, { over: loose(s, key).filter((x) => x === v || x.entry?.who === who || view.isTakenBack(x)).map(idOf), weak: true });
       continue;
     }
     // (written again as it was: what someone else makes of that place meanwhile is asked about)
@@ -617,6 +617,11 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
   for (const k of [...w.changes.keys()]) {
     const r = regOf(k)!, at = r.type === 'resolved' && view.val(r.item) === null && !w.changes.has(r.item) ? flagOf(r.item) : null;
     if (at && w.changes.has(at) && view.val(at) !== null) for (const x of [k, at]) { w.changes.delete(x); stuck.add(x); }
+  }
+  // (nor is one put in its field again for a thread that was deleted since)
+  for (const k of [...w.changes.keys()]) {
+    const on = threadOn(k), r = `${on}@resolved`;
+    if (on && s.version(k, e.id)?.undo && w.changes.has(r) && !w.changes.has(on) && view.val(on) === null) for (const x of [k, r]) { w.changes.delete(x); stuck.add(x); }
   }
   // (a comment that was answered since stays, with the answers, unless it is resolved again by this: then it goes to its thread)
   const isResolvedBy = (thread: string): boolean => { const k = `${thread}@resolved`, v = w.changes.has(k) ? s.version(k, e.id) : undefined, to = v && (v.undo ?? before(v))?.value; return !!to && !!flagIn(to); };

@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { compoundAnchor } from '../src/si/flag-threads';
 import { type DoneCard, Reviewer, seenAll, type Seen, type UpdateCard } from '../src/si/share/review';
 import { C, C2 } from './si-merge-helpers';
+import { addEntry, stateAt } from '../src/si/merge/history';
+import { undoing } from '../src/si/merge/record';
 import { settle } from './si-share-cloud';
 import { type Program, two } from './si-share-program';
 
@@ -40,5 +42,26 @@ describe('rejecting and reopening, again and again', () => {
       for (const p of [t.a, t.b]) expect([n, await resolved(p), await flagged(p)]).toEqual([n, !isResolve, isResolve]);
       expect((await t.a.live.review(rejected(t, was)[0].reopen!)).stuck).toEqual([]); await sync(t);
     }
+  });
+  it('a comment that was deleted since doesn’t come back when a rejection is taken back', async () => {
+    const t = await two(), { b } = t;
+    await b.project.setFlag(b.project.compound(C), 'yield', true, 'Weigh again'); await b.project.replyToFlag(at, 'Did it'); await b.project.resolveFlag(at, true); await sync(t);
+    const was = seenAll(t.a.live.session.state);
+    await b.project.resolveFlag(at, false); await sync(t);
+    await t.a.live.review(updates(t, was)[0].reject); await sync(t);
+    const [card] = rejected(t, was);
+    await b.project.deleteFlag(at); await sync(t);
+    await t.a.live.review(card.reopen!); await sync(t);
+    for (const p of [t.a, t.b]) expect([await flagged(p), await resolved(p)]).toEqual([false, false]);
+  });
+  it('what one person rejected and reopened, a third can reject', async () => {
+    const t = await two(), was = seenAll(t.a.live.session.state);
+    await t.b.project.deleteCompound(C2); await sync(t);
+    await t.a.live.review(updates(t, was)[0].reject); await sync(t);
+    await t.a.live.review(rejected(t, was)[0].reopen!); await sync(t);
+    const { state } = t.a.live.session, s = stateAt(state, state.entries.length), e = state.entries.find((x) => !x.undid && x.changes.some((c) => c.key === `${C2}@in`))!;
+    const { stuck, ...draft } = undoing(s, 'third', e, e.changes.filter((c) => c.key === `${C2}@in`));
+    addEntry(s, { who: 'third', by: 'C', at: '2031-01-01T00:00:00Z' }, { ...draft, undid: e.id });
+    expect([stuck, s.view(null).where(C2), s.view('third').where(C2)]).toEqual([[], 'live', 'live']);
   });
 });
