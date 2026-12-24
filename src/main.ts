@@ -97,8 +97,8 @@ import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analy
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup } from './chem/polymer';
-import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, withGroups, parseRGroupColumns, type RowMass } from './chem/rgroup';
-import { attachmentStart, canDrawGroup, groupGiven } from './chem/rgroup-draw';
+import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, parseRGroupColumns, type RowMass } from './chem/rgroup';
+import { attachmentStart, canDrawGroup, groupGiven, restartGroup } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import { rGroupColumnList } from './ui/rgroup-columns';
@@ -17290,7 +17290,7 @@ function highlightSample(colour: string, style: HighlightStyle): HTMLCanvasEleme
 }
 
 /** Draw `d` fitted (with a margin, never larger than `most`×) into `canvas` on white, for a window's preview. */
-function paintDocFitted(d: Doc, canvas: HTMLCanvasElement, most = 3): void {
+function paintDocFitted(d: Doc, canvas: HTMLCanvasElement, most = 3, pad = 14): void {
   const box = d.bounds();
   const w = canvas.clientWidth || 220, h = canvas.clientHeight || 140, dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(w * dpr);
@@ -17300,7 +17300,7 @@ function paintDocFitted(d: Doc, canvas: HTMLCanvasElement, most = 3): void {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const bw = Math.max(1, box.x2 - box.x1), bh = Math.max(1, box.y2 - box.y1), pad = 14;
+  const bw = Math.max(1, box.x2 - box.x1), bh = Math.max(1, box.y2 - box.y1);
   const k = Math.min((w - 2 * pad) / bw, (h - 2 * pad) / bh, most);
   ctx.setTransform(k * dpr, 0, 0, k * dpr, (w / 2 - (box.x1 + bw / 2) * k) * dpr, (h / 2 - (box.y1 + bh / 2) * k) * dpr);
   drawDrawing(ctx, d);
@@ -20147,20 +20147,27 @@ let rGroupLast: { rows: RGroupRow[]; /** Expand Generic Structure's compound num
 
 /** The drawing tools for a group of the R-Group Table, drawn in the core's own style. */
 const groupDrawing = (style: DocStyle): GroupDrawing => ({
-  start: (c, area, done) => editCellStructure(c, 'Draw Group', done, style, undefined, area),
+  start: (c, area, done) => {
+    // (a bond to draw with where nothing but Select was picked, and the canvas's own tool back afterward)
+    const { drawing } = knowledgeBaseHost, before = drawing.current(), tab = ws.active;
+    editCellStructure(c, 'Draw Group', (got) => { if (ws.active === tab && drawing.current() !== before) drawing.tool(before); done(got); }, style, undefined, area);
+    if (before === 'select') drawing.tool('bond-single');
+  },
   finish: (keep) => knowledgeBaseHost.drawing.finish(keep),
   tool: (t) => knowledgeBaseHost.drawing.tool(t),
   current: () => knowledgeBaseHost.drawing.current(),
   blank: (label) => attachmentStart(style, label),
+  clear: () => { editor.finishUnfinished(); editor.clearSelection(); restartGroup(doc); editor.setKeyHot(null); editor.changed(); overlay.focus(); },
+  escape: () => { overlay.focus(); overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); },
   flash,
 });
 
 /** A small picture of a drawing `w` × `h` for the R-Group Table's window, painted once it is on the page. */
-function smallPicture(d: Doc, w: number, h: number, most: number): HTMLCanvasElement {
+function smallPicture(d: Doc, w: number, h: number, most: number, pad: number): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.style.width = `${w}px`;
   canvas.style.height = `${h}px`;
-  requestAnimationFrame(() => paintDocFitted(d, canvas, most));
+  requestAnimationFrame(() => paintDocFitted(d, canvas, most, pad));
   return canvas;
 }
 
@@ -20191,9 +20198,9 @@ async function rGroupTable(): Promise<void> {
       if (win && got) markDialogChanged(win.el);
       return got;
     },
-    cantDraw: (label) => (canDrawGroup(doc, groups.find((g) => g.label === label)!.atoms) ? null : `${label} can't be drawn here because it is part of a longer label. Label an atom ${label} on its own to draw it.`),
-    picture: (g) => smallPicture(structureDoc(g.drawing, style), 72, 40, 1.4),
-    preview: (values) => (gone() ? null : smallPicture(withGroups(doc, ids, Object.fromEntries(labels.map((l, k) => [l, values[k]]))), 240, 170, 1.8)),
+    cantDraw: (label) => (cellEdit ? 'Groups can only be typed while a structure is open in a box. To draw one, make the table in a Canvas file.' : canDrawGroup(doc, groups.find((g) => g.label === label)!.atoms) ? null : `${label} can't be drawn here because it is part of a longer label. Label an atom ${label} on its own to draw it.`),
+    picture: (g) => smallPicture(structureDoc(g.drawing, style), 72, 40, 1.4, 3),
+    preview: (values) => (gone() ? null : smallPicture(rowStructure(doc, ids, Object.fromEntries(labels.map((l, k) => [l, values[k]]))), 240, 170, 1.8, 10)),
   });
   const columns = rGroupColumnList(rgroupColumns);
   const body = document.createElement('div');

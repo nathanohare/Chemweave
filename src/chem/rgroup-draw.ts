@@ -33,12 +33,25 @@ const bondsOf = (doc: Doc, id: number): Bond[] => (doc.adj.get(id) ?? []).map((b
 /** The start of a drawing: an attachment point on the end of a bond, its other end a CH3 or the group typed so far. */
 export function attachmentStart(style: Doc['style'], label = ''): Contents {
   const d = structureDoc({ atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, style);
-  d.bulk(() => {
-    const point = d.addAtom(0, 0, 0, { attach: 'Wavy' });
-    const first = d.addAtom(d.style.bondLength, 0, label === 'H' ? 1 : 6, label && label !== 'H' ? { label } : {});
-    d.addBond(point.id, first.id);
-  });
+  d.bulk(() => addStart(d, label));
   return d.contents();
+}
+
+function addStart(d: Doc, label = ''): void {
+  const point = d.addAtom(0, 0, 0, { attach: 'Wavy' });
+  const first = d.addAtom(d.style.bondLength, 0, label === 'H' ? 1 : 6, label && label !== 'H' ? { label } : {});
+  d.addBond(point.id, first.id);
+}
+
+/** Take everything out of the drawing of a group and start again from an attachment point: one step to undo. */
+export function restartGroup(d: Doc): void {
+  d.edit('Clear', () => {
+    for (const id of [...d.atoms.keys()]) d.removeAtom(id);
+    for (const id of [...d.captions.keys()]) d.removeCaption(id);
+    for (const id of [...d.arrows.keys()]) d.removeArrow(id);
+    for (const id of [...d.shapes.keys()]) d.removeShape(id);
+    addStart(d);
+  });
 }
 
 /** A drawn group's attachment point, the bond from it and the group's first atom, or what is wrong with the drawing. */

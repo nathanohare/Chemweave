@@ -1,0 +1,155 @@
+// R groups drawn in the R-Group Table (its pencil): the group put on the core in place of its R label, alone or
+// inside a longer label (OR1, CO2R, NR2). Each product is compared with its InChI in the NIST Chemistry WebBook
+// (https://webbook.nist.gov), found there by name.
+
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { Doc, type Atom, type Contents } from '../src/model';
+import { ACS_1996 } from '../src/style';
+import { rGroupCells, rowMolfiles, rowStructure, substituted, withGroups } from '../src/chem/rgroup';
+import { attachmentStart, canDrawGroup, drawnGroupProblem, groupOnly, restartGroup, type DrawnGroup, type GroupValue } from '../src/chem/rgroup-draw';
+import { buildVariant, genericSites } from '../src/chem/markush';
+import { toMolfile } from '../src/chem/molfile';
+import { structureDoc } from '../src/sheet/structure-doc';
+
+const ANISOLE = 'InChI=1S/C7H8O/c1-8-7-5-3-2-4-6-7/h2-6H,1H3';
+const BIPHENYL = 'InChI=1S/C12H10/c1-3-7-11(8-4-1)12-9-5-2-6-10-12/h1-10H';
+const METHOXYBIPHENYL = 'InChI=1S/C13H12O/c1-14-13-9-7-12(8-10-13)11-5-3-2-4-6-11/h2-10H,1H3';
+const DIPHENYL_ETHER = 'InChI=1S/C12H10O/c1-3-7-11(8-4-1)13-12-9-5-2-6-10-12/h1-10H';
+const PHENYL_BENZOATE = 'InChI=1S/C13H10O2/c14-13(11-7-3-1-4-8-11)15-12-9-5-2-6-10-12/h1-10H';
+const TRIPHENYLAMINE = 'InChI=1S/C18H15N/c1-4-10-16(11-5-1)19(17-12-6-2-7-13-17)18-14-8-3-9-15-18/h1-15H';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+const read = <T>(molblock: string, get: (m: { get_inchi(): string; get_stereo_tags(): string }) => T): T => { const m = RDKit.get_mol(molblock); try { return get(m); } finally { m.delete(); } };
+const inchi = (molblock: string) => read(molblock, (m) => m.get_inchi());
+const cip = (molblock: string) => read(molblock, (m) => (JSON.parse(m.get_stereo_tags()) as { CIP_atoms: [number, string][] }).CIP_atoms.map((t) => t[1].replace(/[()]/g, '')));
+
+/** A benzene ring with these labels round it, by ring position. */
+function benzene(at: Record<number, string>, scale = 1): { doc: Doc; ids: number[] } {
+  const doc = new Doc(), L = doc.style.bondLength * scale;
+  doc.edit('core', () => {
+    const ring = Array.from({ length: 6 }, (_, i) => doc.addAtom(Math.cos((i * Math.PI) / 3) * L, Math.sin((i * Math.PI) / 3) * L).id);
+    ring.forEach((a, i) => doc.addBond(a, ring[(i + 1) % 6], i % 2 ? 1 : 2));
+    for (const [i, label] of Object.entries(at)) doc.addBond(ring[+i], doc.addAtom(Math.cos((+i * Math.PI) / 3) * 2 * L, Math.sin((+i * Math.PI) / 3) * 2 * L, 6, { label }).id);
+  });
+  return { doc, ids: [...doc.atoms.keys()] };
+}
+
+/** A group drawn from an attachment point, `draw` adding to its first atom. */
+function group(draw: (d: Doc, first: Atom, point: Atom) => void, text?: string): DrawnGroup {
+  const d = structureDoc(attachmentStart(ACS_1996), ACS_1996);
+  const point = [...d.atoms.values()].find((a) => a.attach)!, first = [...d.atoms.values()].find((a) => !a.attach)!;
+  d.edit('draw', () => draw(d, first, point));
+  return { drawing: groupOnly(d.contents()), ...(text ? { text } : {}) };
+}
+const phenyl = (text?: string) => group((d, c1) => {
+  const L = d.style.bondLength, ring = [c1.id];
+  for (let i = 1; i < 6; i++) ring.push(d.addAtom(c1.x + L + L * Math.cos(Math.PI + (i * Math.PI) / 3), c1.y + L * Math.sin(Math.PI + (i * Math.PI) / 3)).id);
+  ring.forEach((a, i) => d.addBond(a, ring[(i + 1) % 6], i % 2 ? 1 : 2));
+}, text);
+const made = (at: Record<number, string>, values: Record<string, GroupValue>) => { const { doc, ids } = benzene(at); return substituted(doc, ids, values); };
+
+describe('a drawn R group on a core', () => {
+  it('takes the place of its R label, beside groups that were typed', () => {
+    expect(inchi(made({ 0: 'R1' }, { R1: phenyl() }).molblock)).toBe(BIPHENYL);
+    expect(inchi(made({ 0: 'R1', 3: 'R2' }, { R1: phenyl(), R2: 'OMe' }).molblock)).toBe(METHOXYBIPHENYL);
+  });
+
+  it('goes inside a longer label, which is drawn out: OR1, CO2R1, NR2', () => {
+    expect(inchi(made({ 0: 'OR1' }, { R1: phenyl() }).molblock)).toBe(DIPHENYL_ETHER);
+    expect(inchi(made({ 0: 'CO2R1' }, { R1: phenyl() }).molblock)).toBe(PHENYL_BENZOATE);
+    // (N with R twice)
+    expect(inchi(made({ 0: 'NR2' }, { R: phenyl() }).molblock)).toBe(TRIPHENYLAMINE);
+  });
+
+  it('makes the same compound as the group typed', () => {
+    for (const label of ['R1', 'OR1', 'CO2R1', 'NHR1', 'CONHR1', 'OCH2R1', 'SO2R1', 'SR1', 'NHCOR1']) {
+      expect(inchi(made({ 0: label }, { R1: phenyl() }).molblock), label).toBe(inchi(made({ 0: label }, { R1: 'Ph' }).molblock));
+    }
+    // (the start of a drawing: a methyl)
+    expect(inchi(made({ 0: 'OR1' }, { R1: group(() => {}) }).molblock)).toBe(ANISOLE);
+  });
+
+  it('points away from the core at the core\'s own bond length, and leaves the core\'s atoms and the drawing alone', () => {
+    const { doc, ids } = benzene({ 2: 'R1' }, 1.5), g = phenyl(), before = JSON.stringify([doc.contents(), g]);
+    const out = withGroups(doc, ids, { R1: g });
+    for (const id of ids) expect([out.atoms.get(id)!.x, out.atoms.get(id)!.y]).toEqual([doc.atoms.get(id)!.x, doc.atoms.get(id)!.y]);
+    for (const b of out.bonds.values()) { const p = out.atoms.get(b.a1)!, q = out.atoms.get(b.a2)!; expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeCloseTo(doc.style.bondLength * 1.5, 3); }
+    // (no two atoms on one spot)
+    const all = [...out.atoms.values()];
+    for (const p of all) for (const q of all) if (p !== q) expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeGreaterThan(doc.style.bondLength);
+    expect(JSON.stringify([doc.contents(), g])).toBe(before);
+    // an atom of the group is no atom of the drawing
+    expect(substituted(doc, ids, { R1: g }).map.filter((id) => id === -1)).toHaveLength(5);
+  });
+
+  it('keeps its stereocenter whichever way the core turns it', () => {
+    // HO wedged at 4 o'clock, the core at 9, CH3 at 2, H behind: O > C(aryl) > CH3 goes clockwise, so R (CIP, P-92.1.4)
+    const g = group((d, c) => {
+      const L = d.style.bondLength;
+      d.addBond(c.id, d.addAtom(c.x + L / 2, c.y + L * 0.866, 8).id, 1, 'wedge');
+      d.addBond(c.id, d.addAtom(c.x + L / 2, c.y - L * 0.866).id);
+    });
+    for (const at of [0, 1, 2, 3, 4, 5]) expect(cip(made({ [at]: 'R1' }, { R1: g }).molblock), String(at)).toEqual(['R']);
+  });
+
+  it('is left as its R label where both sides wedge the one bond', () => {
+    const { doc, ids } = benzene({ 0: 'R1' });
+    const joint = [...doc.bonds.values()].at(-1)!;
+    doc.edit('Wedge', () => doc.updateBond(joint.id, { display: 'wedge' }));
+    const g = group((d) => d.updateBond([...d.bonds.values()][0].id, { display: 'wedge' }));
+    expect([...withGroups(doc, ids, { R1: g }).atoms.values()].map((a) => a.label).filter(Boolean)).toEqual(['R1']);
+    expect(rowMolfiles(doc, ids, ['R1'], [{ values: [g] }])).toEqual([null]);
+  });
+
+  it('says why a drawing is not one group', () => {
+    const start = attachmentStart(ACS_1996);
+    expect(drawnGroupProblem(start)).toBeNull();
+    const change = (f: (d: Doc) => void): Contents => { const d = structureDoc(structuredClone(start), ACS_1996); d.edit('c', () => f(d)); return d.contents(); };
+    expect(drawnGroupProblem({ ...start, atoms: [], bonds: [] })).toMatch(/attachment point .* is missing/);
+    expect(drawnGroupProblem(change((d) => { d.addAtom(80, 80, 6, { attach: 'Wavy' }); }))).toMatch(/one attachment point/);
+    expect(drawnGroupProblem(change((d) => { d.addAtom(80, 80); }))).toMatch(/bonded together/);
+    expect(drawnGroupProblem(change((d) => { d.removeBond([...d.bonds.keys()][0]); }))).toMatch(/not bonded/);
+  });
+
+  it('is pictured with an R group typed as H left out, as anyone draws it, except on a wedge', () => {
+    const { doc, ids } = benzene({ 0: 'R1', 3: 'R2' });
+    expect(rowStructure(doc, ids, { R1: phenyl(), R2: 'H' }).atoms.size).toBe(12);
+    doc.edit('Wedge', () => doc.updateBond([...doc.bonds.values()].at(-1)!.id, { display: 'wedge' }));
+    expect(rowStructure(doc, ids, { R1: phenyl(), R2: 'H' }).atoms.size).toBe(13);
+  });
+
+  it('starts again from the attachment point as one step to undo', () => {
+    const d = structureDoc(phenyl().drawing, ACS_1996), before = JSON.stringify(d.contents());
+    restartGroup(d);
+    expect([d.atoms.size, d.bonds.size, drawnGroupProblem(d.contents())]).toEqual([2, 1, null]);
+    d.undo();
+    expect(JSON.stringify(d.contents())).toBe(before);
+  });
+
+  it('can be drawn for a label alone or inside one that can be drawn out, not for a word', () => {
+    const { doc } = benzene({ 0: 'R1', 1: 'OR2', 2: 'NR1R2' });
+    const labeled = (l: string) => [...doc.atoms.values()].filter((a) => a.label === l).map((a) => a.id);
+    expect(canDrawGroup(doc, labeled('R1'))).toBe(true);
+    expect(canDrawGroup(doc, labeled('OR2'))).toBe(true);
+    expect(canDrawGroup(doc, labeled('NR1R2'))).toBe(true);
+    const odd = benzene({ 0: 'ZorkR1' });
+    expect(canDrawGroup(odd.doc, [odd.ids.at(-1)!])).toBe(false);
+  });
+
+  it('is drawn in its table cell, or written as the label given for it', () => {
+    const cells = rGroupCells(['R1'], [{ number: '1', values: [phenyl()] }, { number: '2', values: [phenyl('C6H5')] }], [null, null], [], ACS_1996);
+    expect(cells[1][1].runs).toEqual([]);
+    expect(cells[1][1].drawing!.contents.atoms).toHaveLength(7);
+    expect(cells[2][1]).toEqual({ runs: [{ text: 'C6H5', formula: true }] });
+  });
+
+  it('is used by Expand Generic Structure with the table\'s compounds', () => {
+    const { doc, ids } = benzene({ 0: 'R1', 3: 'R2' });
+    const sites = genericSites(doc, ids);
+    const v = buildVariant(doc, ids, sites, sites.map((s) => (s.kind === 'rgroup' && s.label === 'R1' ? phenyl() : 'OMe')));
+    expect(inchi(toMolfile(v, v.atoms.keys()).molblock)).toBe(METHOXYBIPHENYL);
+  });
+});

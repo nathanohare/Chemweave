@@ -15,6 +15,10 @@ export interface GroupDrawing extends DrawToolsHost {
   finish(keep: boolean): void;
   /** A drawing to start from: an attachment point, its bond ending in `label` when one was typed. */
   blank(label?: string): Contents;
+  /** Start the drawing again from an attachment point, as one step to undo. */
+  clear(): void;
+  /** Esc, as pressed on the drawing: ends what a tool is doing, then cancels, asking first when something was drawn. */
+  escape(): void;
   flash(text: string, ms?: number): void;
 }
 
@@ -49,21 +53,18 @@ export function drawGroup(label: string, start: { group?: DrawnGroup; typed?: st
     field.append(words, text);
     const ok = button('Apply', 'Use this group (Ctrl+Enter)', () => dr.finish(true));
     ok.className = 'primary';
-    foot.append(button('Clear', 'Start again from the attachment point', () => restart(dr.blank())), field, make('span', 'kb-draw-gap'), button('Cancel', 'Leave the group as it was (Esc)', () => dr.finish(false)), ok);
+    foot.append(button('Clear', 'Start again from the attachment point', () => dr.clear()), field, make('span', 'kb-draw-gap'), button('Cancel', 'Leave the group as it was (Esc)', () => dr.finish(false)), ok);
     win.append(head, tools.el, box, foot);
     d.append(win);
-    text.addEventListener('keydown', (e) => {
-      if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+    // (keys pressed in the window, not on the drawing, which has its own)
+    d.addEventListener('keydown', (e) => {
+      const apply = e.key === 'Enter' && (e.target === text || e.ctrlKey || e.metaKey);
+      if (e.isComposing || (!apply && e.key !== 'Escape')) return;
       e.preventDefault();
       e.stopPropagation();
-      dr.finish(e.key === 'Enter');
+      if (apply) dr.finish(true); else dr.escape();
     });
-    let token = 0;
-    const begin = (c: Contents) => {
-      const mine = ++token;
-      dr.start(c, () => (box.isConnected ? box.getBoundingClientRect() : null), (got) => { if (mine === token) ended(got); });
-    };
-    const restart = (c: Contents) => { token++; dr.finish(false); begin(c); };
+    const begin = (c: Contents) => dr.start(c, () => (box.isConnected ? box.getBoundingClientRect() : null), ended);
     const ended = (got: Contents | null) => {
       const wrong = got && drawnGroupProblem(got);
       if (got && wrong) { dr.flash(wrong, 6000); begin(got); return; }

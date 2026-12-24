@@ -6812,7 +6812,7 @@ dialog.tabs-dialog { width: min(94vw, 560px); }
 /* G5-10: Chemistry ▸ R-Group Table's compounds, one row each */
 .rg-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 24px; }
 .rg-grid-title { margin: 2px 0 4px; font-size: var(--fs-md); }
-.rg-grid-scroll { max-height: min(60vh, 480px); overflow: auto; }
+.rg-grid-scroll { max-height: 60vh; overflow: auto; }
 .rg-grid { border-collapse: collapse; }
 .rg-grid th { font-weight: 600; font-size: var(--fs-sm); color: var(--muted); text-align: left; padding: 0 4px 2px; }
 .rg-grid td { padding: 1px 2px; }
@@ -6834,10 +6834,11 @@ dialog.tabs-dialog { width: min(94vw, 560px); }
 .rg-col-grip { display: inline-flex; justify-content: center; width: 14px; flex: none; padding: 2px 0; border-color: transparent; background: none; color: var(--muted); cursor: grab; touch-action: none; }
 .rg-col-grip:hover { color: var(--accent); }
 /* Draw R1: the drawing area is placed over the window's box, so the window dims the page itself (it can't be modal) */
-dialog.group-draw { position: fixed; inset: 0; z-index: 59; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: rgb(0 0 0 / 0.3); }
+dialog.group-draw { position: fixed; inset: var(--dlg-top, 0px) 0 0; z-index: 59; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: rgb(0 0 0 / 0.3); }
 dialog.group-draw > .kb-draw { top: max(96px, var(--dlg-top, 0px)); }
 .group-draw .kb-draw-foot { align-items: center; }
-.group-draw-text { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; font-size: var(--fs-sm); }
+.group-draw-text .info-icon { margin-left: 4px; vertical-align: -1px; }
+.group-draw-text { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; font-size: var(--fs-sm); }
 .group-draw-text input { width: 10em; font: inherit; padding: 2px 5px; }
 /* G5-34: the SI tab's status bar ends with the zoom every mode has (it zooms the Live Preview) */
 #si-statusbar[hidden], body:not(.si-mode) #si-statusbar { display: none; }

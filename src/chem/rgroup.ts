@@ -127,6 +127,20 @@ export function withGroups(doc: Doc, atomIds: Iterable<number>, values: Record<s
   return tmp;
 }
 
+/** A compound of the table as it is drawn for a look at it: withGroups, a group typed as H left to the atom it is on (as anyone draws it) unless its bond is a wedge. */
+export function rowStructure(doc: Doc, atomIds: Iterable<number>, values: Record<string, GroupValue>): Doc {
+  const out = withGroups(doc, atomIds, values);
+  out.bulk(() => {
+    for (const a of [...out.atoms.values()]) {
+      const was = doc.atoms.get(a.id)?.label, bonds = out.adj.get(a.id) ?? [];
+      if (a.z !== 1 || a.label || !was || values[was] !== 'H' || bonds.length !== 1) continue;
+      const b = out.bonds.get(bonds[0])!, on = out.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!;
+      if (b.display === 'solid' && b.order === 1 && on.z === 6 && !on.label && !on.multi) out.removeAtom(a.id);
+    }
+  });
+  return out;
+}
+
 /** The usual length of a structure's bonds (a core scaled by hand gets its groups at its own size). */
 function medianBond(doc: Doc): number {
   const lens = [...doc.bonds.values()].flatMap((b) => {
@@ -164,15 +178,15 @@ export function rowNumbers(n: number, prefix: string): string[] {
 
 /**
  * The compound number after this one: 2a gives 2b, 2z gives 2aa, 7 gives 8, S12 gives S13, a gives b. Null for a name
- * that isn't one of a series (SM, ent-A).
+ * that isn't one of a series (SM, ent-A). `long`: a number already in a series, whose letters may be more than two (2zz, 2aaa).
  */
-export function nextNumber(n: string): string | null {
+export function nextNumber(n: string, long = false): string | null {
   const t = n.trim();
   const digits = /^(\D|.*\D)?(\d{1,15})$/.exec(t);
   if (digits) return (digits[1] ?? '') + String(Number(digits[2]) + 1).padStart(digits[2].length, '0');
   // (one or two letters, all small or all capital: 2a, 2AB, not the word in 3ester)
-  const letters = /^(.*\d['′-]?|)([a-z]{1,2}|[A-Z]{1,2})$/.exec(t);
-  if (!letters || (!letters[1] && letters[2].length > 1)) return null;
+  const letters = /^(.*\d['′-]?|)([a-z]+|[A-Z]+)$/.exec(t);
+  if (!letters || (!long && letters[2].length > (letters[1] ? 2 : 1))) return null;
   const low = letters[2].toLowerCase(), at = [...low].reduce((v, ch) => v * 26 + ch.charCodeAt(0) - 96, 0);
   return letters[1] + (low === letters[2] ? seriesLetter(at) : seriesLetter(at).toUpperCase());
 }
@@ -188,8 +202,8 @@ export function seriesNumbers(typed: readonly (string | undefined)[]): string[] 
   return typed.map((t) => {
     const mine = t?.trim();
     if (mine) { if (nextNumber(mine) !== null) last = mine; return mine; }
-    let n: string = last === null ? '1' : nextNumber(last)!;
-    for (let k = 0; k < typed.length && own.has(n); k++) n = nextNumber(n) ?? n;
+    let n: string = last === null ? '1' : nextNumber(last, true) ?? last;
+    for (let k = 0; k < typed.length && own.has(n); k++) n = nextNumber(n, true) ?? n;
     last = n;
     return n;
   });
