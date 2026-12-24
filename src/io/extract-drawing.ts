@@ -23,8 +23,10 @@ export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Se
 
 /** The drawing a structure copied as text is read from: `doc`, or, with bonds Shift+clicked out of the selection (Editor.copySelection), a copy without them (ids kept). */
 export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
-  if (!sel.leftOut?.size) return doc;
-  return extractDrawing(doc, { atoms: new Set(doc.atoms.keys()), bonds: new Set(), captions: new Set(doc.captions.keys()), arrows: new Set(doc.arrows.keys()), shapes: new Set(doc.shapes.keys()), leftOut: sel.leftOut });
+  // (those Copy leaves out: not the bond to a hydrogen a stereocenter is read by, which it copies)
+  const leftOut = sel.leftOut?.size ? copiedIds(doc, sel).leftOut : undefined;
+  if (!leftOut?.size) return doc;
+  return extractDrawing(doc, { atoms: new Set(doc.atoms.keys()), bonds: new Set(), captions: new Set(doc.captions.keys()), arrows: new Set(doc.arrows.keys()), shapes: new Set(doc.shapes.keys()), leftOut });
 }
 
 /** The selected things (everything when `sel` is null) as a drawing of their own; `without`, those of them (a frame's members) left out. */

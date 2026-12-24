@@ -3117,7 +3117,7 @@ export function lowerOwnTags(root: Element): void {
 
 /** A line drawn dotted here (ChemDraw is given dashes): the attribute of older files. */
 export const DOTTED_ATTR = 'ChemIllustratorDotted';
-/** A line drawn dotted here (ChemDraw is given dashes), value "yes". */
+/** A line, box or oval drawn dotted here (ChemDraw is given dashes), value "yes". */
 export const DOTTED_TAG = 'Chem Illustrator dotted';
 /** Whether a graphic has that tag. */
 const taggedDotted = (g: Element): boolean => kids(g).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === DOTTED_TAG && k.getAttribute('Value') === 'yes');

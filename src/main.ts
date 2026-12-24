@@ -5793,8 +5793,8 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   return { atoms, species: placeSpecies(doc, caps, editor.measure()) };
 }
 
-/** The drawing those atoms are written from: without the bonds Shift+clicked out of the selection, as Copy leaves them. */
-const chemistryFrom = (): Doc => withoutLeftOut(doc, editor.copySelection());
+/** The drawing those atoms are written from: without the bonds Shift+clicked out of the selection, as Copy leaves them (all are written with nothing selected, or one atom or bond standing for its structure). */
+const chemistryFrom = (): Doc => (editor.sel.atoms.size && !loneAtomStructure() ? withoutLeftOut(doc, editor.copyTargets(editor.copySelection())) : doc);
 
 /** Each text box read as chemistry, and whether it has a problem (for the marks on screen). */
 let chemMarkKey = '';
