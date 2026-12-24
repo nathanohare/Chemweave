@@ -166,10 +166,10 @@ describe('A document\'s other window, when its first is closed during a save tha
     prepare(keeper, main);
     let go = () => {};
     const wait = new Promise<void>((r) => { go = r; });
-    if (!reading) hold = wait;
+    if (reading) holdStamp = wait; else hold = wait;
     const save = to ? inner.writeTo(main, { kind: 'path', path: to }, 'b.docx', 'saved') : ws.save(main);
     await vi.waitFor(() => expect(disk.get(to ?? '/data/a.docx')?.text).toBe('Yield'));
-    if (reading) { holdStamp = wait; await vi.waitFor(() => expect(main.savedHow).toBe('saved')); }
+    if (reading) await vi.waitFor(() => expect(main.savedHow).toBe('saved'));
     const close = (t: Tab) => { const heir = inner.handOver(t)!; keeper.dropped(t, heir); inner.drop(t, heir); return heir; };
     return { ws, keeper, main, close, end: async () => { go(); expect(await save).toBe(true); } };
   };
