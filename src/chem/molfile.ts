@@ -236,7 +236,7 @@ export interface MSgroup { atoms: number[]; label: string }
  * unit, `label` as drawn. Each with its brackets as drawn (in bond lengths, y up; the labelled one
  * last), square or round.
  */
-export interface MRepeat { kind: 'MUL' | 'SRU'; atoms: number[]; parents: number[]; mult: number; label: string; brackets: [number, number, number, number][]; round?: boolean }
+export interface MRepeat { kind: 'MUL' | 'SRU'; atoms: number[]; parents: number[]; mult: number; label: string; brackets: [number, number, number, number][]; round?: boolean; /** A file's unit joined head-to-head or either way round, not head-to-tail. */ otherWay?: boolean }
 
 /**
  * A repeat group to write with its brackets (with `files`): the drawing's atoms of each unit, in
