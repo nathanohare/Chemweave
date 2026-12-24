@@ -21,6 +21,10 @@ import { modalWindows, openProject } from './review-batch06-helpers';
 beforeAll(modalWindows);
 
 describe('Physical Constants boiling points at other pressures', () => {
+  it('a temperature given again in brackets in another unit is at the same pressure', () => {
+    // no source needed: the two readings of one text are one measurement
+    expect(tempCell('bp10 248 °F (120 °C)', 'bp')).toMatchObject({ value: tempCell('bp10 120 °C', 'bp')!.value, estimate: true });
+  });
   const at = (text: string): [number | undefined, boolean] => { const c = tempCell(text, 'bp'); return [c?.value ?? undefined, !!c?.estimate]; };
   it('cm Hg, inHg and microns are pressures', () => {
     // CRC Handbook of Chemistry and Physics, Vapor Pressure of Water: it boils at 50 °C under 12.35 kPa (9.26 cm Hg) and at 100 °C under 1 atm
@@ -85,6 +89,10 @@ describe('HRMS table headers', () => {
   it('a line break in a header cell in quotes', () => {
     expect(masses('"m/z\ncalcd","m/z\r\nfound",ppm\n285.0757,285.0760,1.0\n')).toEqual(want);
   });
+  it('quote marks and wide spaces inside the names', () => {
+    expect(masses('"m/z ""calcd""","m/z ""found""",ppm\n285.0757,285.0760,1.0\n')).toEqual(want);
+    expect(masses('m/z  calcd  m/z  exp.\n285.0757  285.0760')).toEqual(want);
+  });
   it('two columns named m/z and Calculated, a wide space inside a name, and ditto marks', () => {
     expect(masses('m/z   Calculated\n285.0760   285.0757')).toEqual(want);
     expect(masses('Calculated  m/z    Found  m/z\n285.0757    285.0760')).toEqual(want);
@@ -101,6 +109,10 @@ describe('Manuscript Check: the ee of an er', () => {
     for (const t of ['er [97/3]', 'er of 97/3', 'e.r. of 97/3', 'er 97 to 3', 'er (HPLC) 97/3', 'er (S/R) 97/3', '(97/3) er', 'enantiomeric ratio 97/3', '(97/3)', 'e.r. (S/R = 3/97)']) expect(eeValue(t), t).toEqual(['', 94, true]);
     for (const t of ['er of 97/3', '(97:3) er', 'enantiomeric ratio of 97:3']) expect(parseValues(t).er, t).toBe('97:3');
     expect(eeValue('94% ee')).toEqual(['', 94, false]);
+  });
+  it('the eluent in brackets after the label is not the er, and Er(III) is erbium', () => {
+    for (const t of ['97/3 er (90:10, hexanes/iPrOH)', '97/3 er (90:10 hexanes:iPrOH)', '97 to 3 er (90:10, hexane/EtOH)']) expect(parseValues(t).er, t).toBe('97:3');
+    expect(parseValues('Er(III) 90:10').er).toBeUndefined();
   });
   it('an eluent, a range, a catalyst or another label’s ratio is no er', () => {
     for (const t of ['er (hexanes:iPrOH) 90:10', 'er (hexanes) 90:10', '(hexanes/EtOAc 10:1) er was determined', 'Er(OTf)3 (10:1)', 'er 90 to 95 (3 runs)']) expect(parseValues(t).er, t).toBeUndefined();
@@ -124,6 +136,10 @@ describe('Manuscript Check: tables in two halves', () => {
     expect(fields([['', 'Isolated', 'NMR'], ['Entry', 'Yield', 'Yield'], ['1', '80%', '90%']])).toEqual({ entry: '1', yield: '80', yield_nmr: '90' });
     expect(fields([['', 'Crude', '', 'Isolated', ''], ['Entry', 'Yield', 'dr', 'Yield', 'dr'], ['1', '90%', '5:1', '80%', '10:1']])).toEqual({ entry: '1', yield: '80', dr: '10:1' });
     expect(fields([['', 'Before', 'After'], ['Entry', 'ee', 'ee'], ['1', '80%', '99%']])).toEqual({ entry: '1', ee: '99' });
+    // (columns named for the ee and the er both; a row of group names shorter than the columns)
+    expect(fields([['', 'Before', 'After'], ['Entry', 'ee / er', 'ee / er'], ['1', '90:10', '97:3']])).toEqual({ entry: '1', er: '97:3' });
+    expect(fields([['', 'Ligand L1', 'Ligand L2'], ['Entry', 'ee / er', 'ee / er'], ['1', '90:10', '97:3']])).toEqual({ entry: '1' });
+    expect(fields([['', 'Ligand L1', '', 'Ligand L2'], ['Entry', 'Yield', 'ee', 'Yield', 'ee'], ['1', '90', '95', '80', '70']])).toEqual({ entry: '1' });
   });
 });
 
@@ -136,17 +152,17 @@ describe('Import SI: er and dr', () => {
     }
   });
   it('the dr of the starting material, or before recrystallization, is not the compound’s, and is listed', () => {
-    for (const t of ['Prepared from 2a (10:1 dr).', 'The starting material had 10:1 dr.', 'Yield: 45 mg (90%), starting from 10:1 dr material.', 'Yield: 45 mg (90%) using 2a of 10:1 dr.', '(10:1 dr before recrystallization)', 'Yield: 45 mg (90%), dr of 10:1 before recrystallization.']) {
+    for (const t of ['Prepared from 2a (10:1 dr).', 'The starting material had 10:1 dr.', 'Yield: 45 mg (90%), starting from 10:1 dr material.', 'Yield: 45 mg (90%) using 2a of 10:1 dr.', '(10:1 dr before recrystallization)', '10:1 dr (NMR) before recrystallization.', 'dr (HPLC) 10:1 before recrystallization.', '10:1 dr (by NMR) prior to recrystallization.', 'Yield: 45 mg (90%), dr of 10:1 before recrystallization.']) {
       const [, dr, left] = read(t);
       expect(dr, t).toBeNull();
-      expect(left.join(' '), t).toMatch(/10:1 dr|dr of 10:1/);
+      expect(left.join(' '), t).toMatch(/10:1 dr|dr (?:of|\(HPLC\)) 10:1/);
     }
     expect(read('Yield: 45 mg (90%, 20:1 dr) (10:1 dr before recrystallization).')[1]).toBe('20:1');
     expect(read('Yield: 45 mg (90%), 10:1 dr.')).toEqual([null, '10:1', []]);
     for (const t of ['Yield: 45 mg (90%), 97:3 er (90:10, hexanes/iPrOH).', 'Yield: 45 mg (90%), 97:3 er using a Chiralcel OD-H column.']) expect(read(t)[0], t).toBe('97:3 er');
   });
   it('"10:1 d.r. and 97:3 e.r.", and D.R. and E.R. in capitals', () => {
-    for (const t of ['10:1 d.r. and 97:3 e.r.', 'D.R. 10:1, E.R. 97:3']) expect(read(t), t).toEqual(['97:3 er', '10:1', []]);
+    for (const t of ['10:1 d.r. and 97:3 e.r.', 'D.R. 10:1, E.R. 97:3', 'D.R. of 10:1, E.R. of 97:3']) expect(read(t), t).toEqual(['97:3 er', '10:1', []]);
   });
 });
 

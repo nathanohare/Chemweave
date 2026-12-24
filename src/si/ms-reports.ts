@@ -936,9 +936,12 @@ const WORD_LAST = guarded(/((?:m\/z|mass|m\.z\.) (?:(?:calc(?:ulated|d)?\.?|theo
 /** The mass column names of one header cell: "m/z exp." is one column, as "m/z (exp.)" is, of the kind its second word says. */
 function cellNames(cell: string): [number, number, string][] {
   const names = rawNames(cell);
-  if (names.length !== 2 || names[0][2] !== 'plain' || names[1][2] === 'plain' || !/^[\s,:_-]*$/.test(cell.slice(names[0][1], names[1][0]))) return names;
+  if (names.length !== 2 || names[0][2] !== 'plain' || names[1][2] === 'plain' || !/^[\s,:_"-]*$/.test(cell.slice(names[0][1], names[1][0]))) return names;
   return [[names[0][0], names[1][1], names[1][2] === 'exp' ? 'meas' : names[1][2]]];
 }
+
+/** The words of a calculated and a measured mass, sorted. */
+const WORD_PAIRS: Record<string, true> = { 'calc,exp': true, 'calc,meas': true };
 
 /** The mass column names in a header line or a header cell (rawNames): each cell on its own where tabs or wide spaces set them apart, or where every m/z has its word after it. */
 function massNames(text: string): [number, number, string][] {
@@ -951,7 +954,10 @@ function massNames(text: string): [number, number, string][] {
     add(from, text.length, cellNames);
     // (a wide space inside a name, "Calculated  m/z    Found  m/z", makes more names of it than there are columns)
     const whole = rawNames(text), both = (names: [number, number, string][]): boolean => names.some(([, , k]) => k === 'calc') && names.some(([, , k]) => k === 'meas');
-    return whole.length < out.length && both(whole) ? whole : out;
+    if (whole.length < out.length && both(whole)) return whole;
+    // ("m/z  calcd  m/z  exp.": each m/z and the word after it are one column)
+    if (out.length === 4 && out[0][2] === 'plain' && out[2][2] === 'plain' && [out[1][2], out[3][2]].sort().join() in WORD_PAIRS) return [0, 2].map((i) => [out[i][0], out[i + 1][1], out[i + 1][2] === 'exp' ? 'meas' : out[i + 1][2]]);
+    return out;
   }
   const two = text.matchAll(WORD_LAST).next().value;
   if (!two) return rawNames(text);
