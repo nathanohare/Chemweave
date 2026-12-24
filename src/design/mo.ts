@@ -9,7 +9,7 @@ import type { Caption, Doc, Shape } from '../model';
 import type { Rect, Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
-import { orbitalShapes, type OrbitalLook, type OrbitalSpec } from '../chem/orbitals';
+import { lobeLine, lobeStyle, orbitalShapes, type OrbitalLook, type OrbitalSpec, type OrbitalStyle } from '../chem/orbitals';
 import { readoutLines, type DSplit } from './dsplit';
 
 export type MoColumn = 'left' | 'middle' | 'right';
@@ -89,6 +89,8 @@ export interface MoSpec {
   pictures?: boolean;
   /** The pictures' look, as Chemistry ▸ Orbital draws them. */
   pictureLook?: OrbitalLook;
+  /** Their lobes in flat tones or with a light on them; not set, as in a line drawing. */
+  pictureStyle?: OrbitalStyle;
   /** The pictures' size, as a part of the usual (1 = 100%); either way they grow and shrink with the diagram. */
   pictureSize?: number;
   /**
@@ -778,7 +780,7 @@ export function mixOf(levels: MoLevel[], mo: MoLevel): MoMix | null {
 }
 
 type Piece = Omit<Shape, 'id'>;
-const untag = (s: Piece): Piece => { const { orb: _o, ...rest } = s; return rest; };
+const untag = (s: Piece): Piece => { const { orb: _o, ...rest } = s; return rest.fill === 'shaded' ? { ...rest, gradRadial: true } : rest; };
 
 /** How far an orbital reaches along the bond from its centre: towards the other atom (its big lobe) and away. */
 const reach = (k: MoAo, u: number): { front: number; back: number; half: number } => {
@@ -787,18 +789,20 @@ const reach = (k: MoAo, u: number): { front: number; back: number; half: number 
 };
 
 /** One orbital centred at `c`, its big (shaded) lobe pointing `angle` degrees clockwise from up; `flip` swaps the phases. */
-const orbital = (k: MoAo, c: Vec, u: number, look: OrbitalLook, angle: number, flip = false): Piece[] =>
-  orbitalShapes({ kind: k, look, angle, size: u, ...(flip ? { flip } : {}) } as OrbitalSpec, c).map(untag);
+/** How the pictures are drawn. */
+type PicLook = Pick<OrbitalSpec, 'look' | 'style' | 'line'>;
+const orbital = (k: MoAo, c: Vec, u: number, look: PicLook, angle: number, flip = false): Piece[] =>
+  orbitalShapes({ kind: k, ...look, angle, size: u, ...(flip ? { flip } : {}) } as OrbitalSpec, c).map(untag);
 
 /** An atomic orbital's picture: an s sphere, or a p orbital or hybrid pointing along the bond towards the other atom. */
-function aoPicture(k: MoAo, side: 'left' | 'right', u: number, look: OrbitalLook): { w: number; h: number; draw(at: Vec): Piece[] } {
+function aoPicture(k: MoAo, side: 'left' | 'right', u: number, look: PicLook): { w: number; h: number; draw(at: Vec): Piece[] } {
   const r = reach(k, u), towards = side === 'left' ? 90 : 270;
   const w = (r.front + r.back) / 2, shift = (r.front - r.back) / 2;
   return { w, h: r.half, draw: (at) => orbital(k, { x: at.x + (side === 'left' ? -shift : shift), y: at.y }, u, look, towards) };
 }
 
 /** A molecular orbital's picture: its two atomic orbitals meeting in the middle, in phase or out of phase (or one, for a nonbonding orbital). */
-function moPicture(mix: MoMix, u: number, look: OrbitalLook): { w: number; h: number; draw(at: Vec): Piece[] } {
+function moPicture(mix: MoMix, u: number, look: PicLook): { w: number; h: number; draw(at: Vec): Piece[] } {
   const { left, right } = mix;
   if (!left || !right) {
     const k = (left ?? right)!;
@@ -1296,7 +1300,7 @@ export function drawMo(doc: Doc, m: Measure, spec: MoSpec, at: Vec, w: number, h
    * moved apart up and down where two would overlap.
    */
   function drawPictures(): void {
-    const look = spec.pictureLook ?? 'shaded';
+    const style = lobeStyle(spec.pictureStyle), look: PicLook = { look: spec.pictureLook ?? 'shaded', ...(style ? { style } : {}), line: lobeLine(doc) };
     // the usual size at 14 × 12 bond lengths, growing and shrinking with the diagram
     const u = 0.42 * Math.sqrt(Math.max(1, w * h) / (14 * 12)) * Math.max(0.2, Math.min(4, spec.pictureSize ?? 1));
     const put = (pieces: Piece[]) => { for (const p of pieces) out.shapes.push(doc.addShape(p).id); };

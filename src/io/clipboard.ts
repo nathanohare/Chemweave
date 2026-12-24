@@ -45,7 +45,8 @@ import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canva
 import { turnedSvgImage } from '../render/upright';
 import { lookExtent, SHADOWS, type FigureLook } from '../document/document';
 import { emfToSvg } from '../render/emf-read';
-import type { Item } from '../render/vector';
+import { itemBounds, mitersInside, type Item } from '../render/vector';
+import { turnItems } from '../document/doc-paint';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
 import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
@@ -271,6 +272,8 @@ function ownObjects(doc: Doc, src: Doc, ids: Record<RefKind, Map<number, number>
   const lists = [[doc.atoms, new Set(ids.a.values())], [doc.captions, new Set(ids.c.values())], [doc.arrows, new Set(ids.r.values())], [doc.shapes, new Set(ids.s.values())]] as const;
   const pasted = new Set<number>(), here = new Set<number>();
   for (const [list, news] of lists) for (const x of list.values()) if (x.ole) (news.has(x.id) ? pasted : here).add(x.ole.id);
+  // (and an object deleted here, whose records stay in case of Undo: a pasted one with its number would take them on)
+  for (const k of doc.kept) if (k.ole !== undefined && !Object.keys(k.refs).length) here.add(k.ole);
   // (past any number a file's objects get, so not another slide's object either)
   let next = Math.max(1_000_000, maxOf(here), maxOf(pasted));
   for (const id of pasted) if (here.has(id) && bareOf(doc, id) !== bareOf(src, id)) out.set(id, ++next);
@@ -1077,11 +1080,20 @@ export function drawingSvg(doc: Doc, sel: Selection | null, margin = 2): string 
   return partSvg(copiedDrawing(doc, sel), margin);
 }
 
+/** A drawing's picture turned about its middle (degrees clockwise), as a Document's page shows it. */
+function turnedPicture(pic: Picture | null, turn: number, margin: number): Picture | null {
+  if (!pic || !(turn % 360)) return pic;
+  const { x1, y1, x2, y2 } = pic.box;
+  const items = turnItems(pic.items, { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }, { rot: turn, flipH: false, flipV: false });
+  const b = itemBounds(items);
+  return b ? { ...pic, items, box: mitersInside(items, { x1: b.x1 - margin, y1: b.y1 - margin, x2: b.x2 + margin, y2: b.y2 + margin }) } : pic;
+}
+
 /** drawingSvg of a drawing already taken out of the document. */
-function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out. */ told?: { missed: number }): string | null {
+function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out. */ told?: { missed: number }, turn = 0): string | null {
   if (isEmpty(part)) return null;
   const only = part.shapes.size === 1 && part.atoms.size + part.captions.size + part.arrows.size === 0 ? [...part.shapes.values()][0] : null;
-  if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx && !only.look) {
+  if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !turn && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx && !only.look) {
     try {
       // (without a drawing of ours the picture holds from before: the caller puts in the one it is now,
       // when drawings are kept in pictures, and none is kept otherwise)
@@ -1094,7 +1106,7 @@ function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out
       return text.slice(0, root.start) + size(size(text.slice(root.start, root.end), 'width', w), 'height', h) + text.slice(root.end);
     } catch { /* drawn below instead */ }
   }
-  const pic = recordPicture(part, margin);
+  const pic = turnedPicture(recordPicture(part, margin), turn, margin);
   if (pic && told) told.missed = pic.missed ?? 0;
   return pic ? pictureSvg(pic) : null;
 }
@@ -1107,7 +1119,7 @@ interface SharedSvg { svg: string; cropped: boolean; missed: number; unlabeled?:
  * shown, so the part cut away is not in it (`cropped`: there was one; `missed`: ones that couldn't
  * be read, left out).
  */
-export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Room round it, in points (a Document's picture: none, so it is its placed size). */ margin = 2): Promise<SharedSvg | null> {
+export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Room round it, in points (a Document's picture: none, so it is its placed size). */ margin = 2, /** A Document's figure turned on its page (degrees clockwise): drawn so. */ turn = 0): Promise<SharedSvg | null> {
   const part = copiedDrawing(doc, sel);
   // (a picture with effects (cut to a shape, its background removed, recolored) reaches the SVG through its effects
   // picture, which is the whole original until its image has decoded: wait for it, so a drawing never shown on screen
@@ -1118,7 +1130,7 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Roo
   if (!holdsCroppedPicture(part)) {
     // (a shape's picture fill that couldn't be worked in was left out: said too)
     const told = { missed: 0 };
-    const svg = partSvg(part, margin, told);
+    const svg = partSvg(part, margin, told, turn);
     if (svg) return { svg, cropped: false, missed: told.missed, ...unlabeled };
     const unread = unreadFills(part);
     return unread ? { svg: '', cropped: false, missed: unread } : null;
@@ -1127,7 +1139,7 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Roo
   // would be drawn as the whole original: left out, and counted with the ones that couldn't be read)
   const unmade = dropUnreadFx(part);
   if (isEmpty(part)) return unmade ? { svg: '', cropped: true, missed: unmade } : null;
-  const pic = recordPicture(part, margin);
+  const pic = turnedPicture(recordPicture(part, margin), turn, margin);
   // (nothing left to draw but hidden things: said as pictures that couldn't be read, when there were some)
   if (!pic) return unmade ? { svg: '', cropped: true, missed: unmade } : null;
   const { svg, missed, empty } = await pictureSvgToShare(pic);

@@ -20,7 +20,7 @@ import { after, notAfter } from '../regex-behind';
 import { LIST_END, decimalCommas } from '../chem/nmr/decimal-comma';
 import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
-import { LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
+import { LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
 import { outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
@@ -453,9 +453,9 @@ function shiftsIn(text: string, from: number, to: number, ratios = false): numbe
  *  "170.5 (s)", "7.26 (s, 1H)", "128 (2C)" (PEAK_DETAILS_START); never with a reference's or a solvent's bracket after it,
  *  "77.16 (CDCl3 as reference)", "77.16 (ref. CDCl3)" (rule-6 review of batch 1446). */
 function oneShift(inside: string, after: string): boolean {
-  const first = /\d+(?:\.\d+)?/.exec(inside);
+  const first = /[-−]?\d+(?:\.\d+)?/.exec(inside);
   // (one with decimals and no shifts after the bracket, "(δ 25.6 (299 K))", is the shift)
-  if (first && temperatureTwice(inside, first.index, first.index + first[0].length, true)) return first[0].includes('.') && !/\d/.test(after);
+  if (first && temperatureTwice(inside, first.index, first.index + first[0].length, true)) return first[0].includes('.') && !shiftsAfter(after);
   const m = /^[\s:]*[-−]?\d{1,5}(?:[.,]\d{1,6})?\s*(?:ppm\s*)?(?:\(([^()]{0,80})\)\s*)?$/.exec(inside);
   if (!m) return false;
   const details = m[1];
@@ -571,6 +571,8 @@ export function peaks(text: string): Peak[] {
     // (a number with a unit after it, or a year, is a condition and no shift: "170.5, 128.4; 16 scans", "…, 25 °C"
     // (isCondition, as Check NMR Data reads it; outside review of PR #1282)
     if (temperatureTwice(data, m.index, m.index + m[1].length) || !data.startsWith('(', mEnd) && isCondition(data, m.index, m.index + m[0].trimEnd().length)) continue;
+    // (nor the number of a compound or table the text turns to after the list, "See compound 1.", as in Check NMR Data)
+    if (out.length && isCited(data, m.index)) continue;
     // (nor a ratio's number, "(δ ppm, CDCl3 1:1, 170.5)", as the δ bracket's reader reads it)
     // (nor a label's before a colon, "isomer 1: 7 (s, 1H)", "C-1: 7")
     if (!m[2] && (inRatio(data, m.index, m.index + m[1].length) || isLabelNumber(data, m.index, m.index + m[1].length))) continue;
@@ -663,6 +665,9 @@ export function couplings(text: string): Coupling[] {
     if (m[1] !== undefined && /^(?:19|20)\d\d(?![\d.])(?!\s{0,3}Hz)/i.test(m[4]) && !m[1].trim() && !inDetails(text.slice(Math.max(0, m.index - 200), m.index))) continue;
     // (a number with no Hz after ones that have it is a shift after a bracket never closed, "J = 245.3, 8.1 Hz, 128.9", as in Check NMR Data)
     const lastHz = /^[^()]{0,200}\)/.test(text.slice(m.index + m[0].length, m.index + m[0].length + 201)) ? -1 : m[4].search(/hz(?![^]*hz)/i);
+    // (one in Hz with no J of its own just before it, "(dd, 7.5 Hz, J = 2.0 Hz)", as Check NMR Data reads it)
+    const bareJ = /\(\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?(?:(?:br|app)\.?\s)?(?:[dtqsh]{1,5}|quint|sext|sept),\s{0,3}(?:\d{1,2}\s?H\s{0,3},\s{0,3})?(\d{1,3}(?:[.,]\d{1,2})?)\s{0,3}Hz\s{0,3}[,;]\s{0,3}$/.exec(text.slice(Math.max(0, m.index - 50), m.index));
+    if (bareJ) out.push({ value: Number(bareJ[1].replace(',', '.')), written: bareJ[1], which: '' });
     for (const v of m[4].matchAll(J_VALUE)) if (lastHz < 0 || v.index < lastHz) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
   }
   return out;

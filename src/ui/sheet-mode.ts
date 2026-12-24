@@ -16,7 +16,7 @@ import { soundContents } from '../io/clip-check';
 import { isFromColumn, markFromColumn, Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput, type SortMade } from '../sheet/workbook';
 import { printedCells } from '../sheet/print-range';
 import { pivotAt } from '../sheet/pivot-sheet';
-import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, typedRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, rangeName, typedRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
 import { canHoldRuns, looksOf, runsFrom, runsOf, typedText } from '../sheet/rich-text';
@@ -62,6 +62,7 @@ import { tableNames } from '../sheet/query-sheet';
 import { nameProblem } from '../sheet/names';
 import { cellMarks, type SparkLimitsKept } from '../sheet/print-marks';
 import { blockHasStructure, fillOnSpill, spillText, structureOnSpill, type SpillHit } from '../sheet/spill-guard';
+import { blockExtras, pasteExtras } from '../sheet/paste-extras';
 import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
 import { SheetAnalysis } from './sheet-analysis-ui';
@@ -1399,13 +1400,24 @@ export class SheetMode {
     const s = this.view.sheet;
     if (!s) return null;
     this.view.commitEdit();
-    return s.copy(this.view.sel.range);
+    const R = this.view.sel.range, C = copyRange(s, R);
+    return keepExtras(s.copy(R), s, C.r1 <= C.r2 && C.c1 <= C.c2 ? C : R, R);
   }
 
   /** Format Painter: give the cells just clicked or dragged over the formats picked up. */
   paintFormats(block: CellBlock): void {
-    let target = this.view.sel.range;
-    if (!this.edit('Format Painter', (sh) => { target = paintCells(sh, block, target); }, () => target)) return;
+    let target = this.view.sel.range, whole = true;
+    if (!this.edit('Format Painter', (sh) => {
+      target = paintCells(sh, block, target);
+      // (conditional formatting is painted too, and merged cells, as in Excel, when the block fits a whole number of times)
+      // (whole columns or rows were read only as far as they are used: they go on once, all of them)
+      const F = block.extras?.full, all = { rows: target.r2 >= MAX_ROWS - 1 && F && F.r2 >= MAX_ROWS - 1, cols: target.c2 >= MAX_COLS - 1 && F && F.c2 >= MAX_COLS - 1 };
+      const down = all.rows ? 1 : (target.r2 - target.r1 + 1) / block.rows, across = all.cols ? 1 : (target.c2 - target.c1 + 1) / block.cols;
+      // (whole columns painted from a row down take the same rows of those picked up, as their cells' formats do)
+      const same = block.colStyles && all.rows && target.r1 > 0;
+      if (block.extras && Number.isInteger(down) && Number.isInteger(across)) whole = pasteExtras(sh, block.extras, block, { row: same ? 0 : target.r1, col: target.c1, down, across, ...(same ? { from: target.r1 } : {}) }, { merges: true, conditional: true });
+    }, () => target)) return;
+    if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
     this.view.select(target, { r: target.r1, c: target.c1 });
   }
 
@@ -1993,6 +2005,13 @@ export class SheetMode {
   /** (`start`: the filter is turned on for this table in the same step, unless the workbook changed since `mark`.) */
   private async setCondition(col: number, cond: Condition | null, start?: { range: Range; mark: Workbook['historyMark'] }): Promise<void> {
     const s = this.view.sheet!;
+    // (the column, should columns go in or out before it while its answers come)
+    const place = s.follow(0, col, true);
+    try { await this.conditionAt(place, col, cond, start); } finally { place.stop(); }
+  }
+
+  private async conditionAt(place: ReturnType<Sheet['follow']>, col: number, cond: Condition | null, start?: { range: Range; mark: Workbook['historyMark'] }): Promise<void> {
+    const s = this.view.sheet!;
     // (a value still being typed is filtered as it will be: the rows are read after it goes in)
     if ((!s.filter && !start) || !this.finishTyping()) return;
     if (cond) {
@@ -2006,6 +2025,11 @@ export class SheetMode {
     }
     if (this.view.sheet !== s) return;
     if (start && !sameMark(start.mark, s.wb.historyMark)) { this.host.flash('The workbook changed meanwhile, so the filter was not turned on. Try again.', 8000); return; }
+    if (!start) {
+      const F = s.filter?.range;
+      if (!place.at || !F || place.at.col < F.c1 || place.at.col > F.c2) { this.host.flash('The column was deleted or its filter turned off meanwhile, so nothing was filtered.', 6000); return; }
+      col = place.at.col;
+    }
     if (!this.edit(cond ? 'Filter' : 'Clear Filter', (sh) => {
       if (!start) { sh.setCondition(col, cond); return; }
       sh.setFilter({ range: start.range, conditions: cond ? { [col]: cond } : {} });
@@ -2041,10 +2065,14 @@ export class SheetMode {
     }
     const old = on?.conditions[col];
     const start = on ? undefined : { range, mark: s.wb.historyMark };
+    const place = s.follow(0, col, true);
     this.host.editStructure(old?.kind === 'substructure' ? old.query : null, `Draw the part to look for in column ${colName(col)}`, (c) => {
+      place.stop();
       if (!c || this.view.sheet !== s) return;
-      if (!c.atoms.length) { if (old) void this.setCondition(col, null); return; }
-      void this.setCondition(col, { kind: 'substructure', query: c }, start);
+      const now = place.at?.col;
+      if (now === undefined) { this.host.flash('The column was deleted meanwhile, so nothing was filtered.', 6000); return; }
+      if (!c.atoms.length) { if (old) void this.setCondition(now, null); return; }
+      void this.setCondition(now, { kind: 'substructure', query: c }, start);
     });
   }
 
@@ -2885,6 +2913,7 @@ export class SheetMode {
     const whole = rowList.length === R.r2 - R.r1 + 1 && colList.length === R.c2 - R.c1 + 1;
     // (a cut moves every cell of its range, so its cells are all kept)
     const block = whole || cut ? s.copy(R) : pickBlock(s.copy(R), R, rowList, colList);
+    keepExtras(block, s, R, sel);
     const rows: string[][] = rowList.map((r) => colList.map((c) => this.cellText(s, r, c)));
     const text = toDelimited(rows, '\t').replace(/\r\n$/, '') + '\r\n';
     const own = ownClipText(block, s.wb);
@@ -2908,7 +2937,7 @@ export class SheetMode {
       // only the text went on the clipboard, which can't be told from the same text copied elsewhere: a paste
       // would never move the cells, so this is a copy
       if (cut && took === 'text') {
-        if (this.clip?.id === id) this.clip = { ...this.clip, cut: false, ...(whole ? {} : { block: pickBlock(s.copy(R), R, rowList, colList) }) };
+        if (this.clip?.id === id) this.clip = { ...this.clip, cut: false, ...(whole ? {} : { block: keepExtras(pickBlock(s.copy(R), R, rowList, colList), s, R, sel) }) };
         this.host.flash('The browser put only text on the clipboard, so the cells were copied, not cut: paste them, then delete the originals.', 8000);
         return;
       }
@@ -3237,11 +3266,12 @@ export class SheetMode {
     if (spillInWay()) return;
     if (drawn && (!(await this.blockLabelsFree(block, fromClip, wb, s, over)) || spillInWay())) return;
     const src = fromClip && this.clip ? { sheet: this.clip.sheet, range: this.clip.range } : null;
-    let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col };
+    let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col }, whole = true;
     if (!this.editSheet(s, o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => {
       if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
-      target = pasteSpecial(sh, at, block, o, src);
+      target = pasteSpecial(sh, at, block, o, src, () => { whole = false; });
     }, R, false, () => target)) return;
+    if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
     if (this.book === wb && v.sheet === s) v.select(target, { r: target.r1, c: target.c1 });
   }
 
@@ -3318,13 +3348,18 @@ export class SheetMode {
       if (cutClip && what !== 'all') { this.host.flash(`${what === 'values' ? 'Paste Values' : 'Paste Formatting'} works on copied cells: copy them (Ctrl+C) rather than cut them.`, 6000); return null; }
       const cut = cutClip && cutClip.sheet.wb === wb && wb.sheets.includes(cutClip.sheet) ? cutClip : null;
       // (cut in another workbook: the cells as they are now, a note changed since the cut with them, since they are emptied there)
-      const b = cutClip && !cut && cutClip.sheet.wb.sheets.includes(cutClip.sheet) ? cutClip.sheet.copy(cutClip.range) : block;
+      const b = cutClip && !cut && cutClip.sheet.wb.sheets.includes(cutClip.sheet) ? keepExtras(cutClip.sheet.copy(cutClip.range), cutClip.sheet, cutClip.range) : block;
       // cut cells that would run off the sheet aren't moved (as in Excel), so none are lost (#372);
       // from another workbook too, where they would be emptied there after the paste
       if (cutClip && !moveFits(cutClip.range, { row: top, col: left })) {
         this.host.flash('The cut cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
         return null;
       }
+      // (as in Excel, which won't put a table over part of another)
+      const table = cut && cut.sheet.tablesCut(cut.range, s, top - cut.range.r1, left - cut.range.c1).inTheWay;
+      if (table) { this.host.flash(`The cut table would overlap table ${table.name} (${rangeName(table.range)}). Paste it somewhere else.`, 6000); return null; }
+      const input = cut && cut.sheet.dataTableInputLeft(cut.range, s);
+      if (input) { this.host.flash(`The cut data table tries its values in ${rangeName(input)}, which is not among the cells cut. Cut that cell too, or paste on the same sheet.`, 7000); return null; }
       // copied cells that would run off the sheet aren't pasted at all either (as in Excel), rather than only the part that fits
       if (target.r2 >= MAX_ROWS || target.c2 >= MAX_COLS) {
         this.host.flash('The copied cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
@@ -3362,6 +3397,7 @@ export class SheetMode {
       if (!to) return;
     }
     const { cut, b, timesR, timesC, top, left, target, covered, out, under } = to;
+    let whole = true;
     if (!this.editSheet(s, cut ? 'Move' : 'Paste', (sh) => {
       if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
       if (cut) {
@@ -3376,9 +3412,15 @@ export class SheetMode {
         if (!hidden || (what !== 'values' && !b.foreign)) sh.paste({ row: top + i * b.rows, col: left + j * b.cols }, b, hidden ? 'formats' : what, again);
       }
       sh.takeColumns(again);
+      if (b.extras && what !== 'values') whole = pasteExtras(sh, b.extras, b, { row: top, col: left, down: timesR, across: timesC, skip: b.rows === 1 && timesR > 1 ? out : undefined }, { merges: true, conditional: true, validation: what === 'all' });
     }, R, false, () => target)) return;
+    if (!whole) this.host.flash(TOO_MANY_PIECES, 7000);
     // (two workbooks keep their own lists of changes, so this is one step in each: Undo in a workbook takes back its part)
-    if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => sh.clear(cutClip.range, 'all'))) {
+    if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => {
+      sh.clear(cutClip.range, 'all');
+      // (its merged cells and rules went along too)
+      if (b.extras) pasteExtras(sh, { ...blockExtras(sh, cutClip.range), merges: [], conditional: [], validation: [] }, { rows: cutClip.range.r2 - cutClip.range.r1 + 1, cols: cutClip.range.c2 - cutClip.range.c1 + 1 }, { row: cutClip.range.r1, col: cutClip.range.c1 }, { merges: true, conditional: true, validation: true });
+    })) {
       this.host.flash('Pasted here, and cleared from the other workbook. Undo in each workbook takes back its part.', 6000);
     }
     if (cutClip) { this.clip = null; v.copied = null; }
@@ -3794,8 +3836,8 @@ export class SheetMode {
     const note = s.noteAt(r, c);
     press('show-note', !!note?.shown);
     for (const [name, on] of [['edit-note', note?.kind === 'note'], ['show-note', note?.kind === 'note'], ['delete-note', !!note]] as const) {
-      const b = this.ribbon.querySelector<HTMLButtonElement>(`[data-sh="${cssEscape(name)}"]`);
-      if (b) b.disabled = !on;
+      // (its copies in groups of your own too)
+      for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>(`[data-sh="${cssEscape(name)}"]`)) b.disabled = !on;
     }
     // (Edit ▸ Data Tools ▸ Remove Embedded Objects is greyed, saying why, by the can-run table as its menu opens)
     for (const m of document.querySelectorAll('[role="menuitemcheckbox"][data-cmd="show-all-notes"]')) m.setAttribute('aria-checked', String(this.notes.showAll));
@@ -4162,6 +4204,13 @@ function richPrint(wb: Workbook): string | undefined {
   }
   return print || undefined;
 }
+
+/** A copied block with the merged cells and rules of its cells (not in the text on the clipboard, which another program can write). */
+function keepExtras(block: CellBlock, s: Sheet, R: Range, full?: Range): CellBlock {
+  return Object.defineProperty(block, 'extras', { value: blockExtras(s, R, full), enumerable: false });
+}
+
+const TOO_MANY_PIECES = 'The merged cells or rules were not pasted, because they would be in too many pieces. Those already there stay.';
 
 /** Our own clipboard copy of some cells, as text: the cells, the id of the workbook they came from, (for cells with pictures placed in them) its print, and the places of a property column's cells. */
 export function ownClipText(block: CellBlock, wb: Workbook): string {

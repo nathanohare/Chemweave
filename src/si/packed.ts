@@ -65,6 +65,9 @@ export class ChangeCounter implements SiFolder {
   get beforeChange(): ((rel: string) => Promise<void>) | null | undefined { return this.inner.beforeChange; }
   set beforeChange(f: ((rel: string) => Promise<void>) | null | undefined) { this.inner.beforeChange = f; }
 
+  /** Something to save was done that is in no file here (a decision about others' changes). */
+  touch(): void { this.changes++; this.onChange?.(); }
+
   /** Whether there are changes not in the project file yet. */
   get dirty(): boolean { return this.changes !== this.saved; }
 

@@ -18,6 +18,8 @@ import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
 import { soundEnergyZeros } from '../design/energy';
 import { soundCrystalLook, soundShapeField } from './clip-check';
+import { pinAxes, soundOrbitalTag } from './orbital-tag';
+import { sigmaBonds } from '../chem/orbital-follow';
 import { farPlacesRead, MAX_PLACE, placesOf } from './far-places';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedBy, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
@@ -1531,7 +1533,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       case 'Line': {
         if (bb.length < 4) return;
         const lt = g.getAttribute('LineType') ?? '';
-        add({ ...base, kind: 'line', x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], dashed: lt.includes('Dashed'), bold: lt.includes('Bold'), ...(g.getAttribute(DOTTED_ATTR) === 'yes' || kids(g).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === DOTTED_TAG && k.getAttribute('Value') === 'yes') ? { dotted: true } : {}) });
+        add({ ...base, kind: 'line', x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], dashed: lt.includes('Dashed'), bold: lt.includes('Bold'), ...(g.getAttribute(DOTTED_ATTR) === 'yes' || taggedDotted(g) ? { dotted: true } : {}) });
         return;
       }
       case 'Rectangle': {
@@ -1552,7 +1554,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         }
         const rect: Omit<Shape, 'id'> & { id: number } = {
           ...base, kind: 'rect', x1, y1, x2, y2, ...(rot ? { rot } : {}), rounded: rt.includes('RoundEdge'), shadow: rt.includes('Shadow'),
-          filled: rt.includes('Filled') || rt.includes('Shaded'), dashed: rt.includes('Dashed'), bold: rt.includes('Bold'),
+          filled: rt.includes('Filled') || rt.includes('Shaded'), dashed: rt.includes('Dashed'), bold: rt.includes('Bold'), ...(rt.includes('Dashed') && taggedDotted(g) ? { dotted: true } : {}),
           ...(rt.includes('Shaded') ? { fill: 'shaded' as const } : {}),
         };
         // corner radius and shadow size are stored in hundredths of the line width
@@ -1583,7 +1585,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         const orb = type === 'Orbital' ? g.getAttribute('OrbitalType') : null;
         // shadow size, as a box's, in hundredths of the oval's line width
         const shadowSize = () => { const ss = g.getAttribute('ShadowSize'); return ot.includes('Shadow') && ss !== null && Number.isFinite(Number(ss)) ? { shadowSize: Math.max(0, (Number(ss) / 100) * num(g, 'LineWidth', st.lineWidth)) } : {}; };
-        const oval = () => add({ ...base, ...(orb ? { orbital: orb } : {}), kind: 'oval', x1: cen[0] - rx, y1: cen[1] - ry, x2: cen[0] + rx, y2: cen[1] + ry, ...(rot ? { rot } : {}), filled, ...(ot.includes('Shaded') ? { fill: 'shaded' as const } : {}), dashed: ot.includes('Dashed'), bold: ot.includes('Bold'), shadow: ot.includes('Shadow'), ...shadowSize() });
+        const oval = () => add({ ...base, ...(orb ? { orbital: orb } : {}), kind: 'oval', x1: cen[0] - rx, y1: cen[1] - ry, x2: cen[0] + rx, y2: cen[1] + ry, ...(rot ? { rot } : {}), filled, ...(ot.includes('Shaded') ? { fill: 'shaded' as const } : {}), dashed: ot.includes('Dashed'), ...(ot.includes('Dashed') && taggedDotted(g) ? { dotted: true } : {}), bold: ot.includes('Bold'), shadow: ot.includes('Shadow'), ...shadowSize() });
         // a plain circle kept with a structure may be an aromatic ring's circle (checked once the bonds are in)
         if (g.parentElement?.nodeName === 'fragment' && ot.includes('Circle') && !filled) pendingCircles.push({ x: cen[0], y: cen[1], oval });
         else oval();
@@ -1792,7 +1794,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const cleared = !!fill && !filling && (whole || !curves[fill.at] || !fills(curves[fill.at]));
     if (cleared && !line) return false;
     const drop = (...keys: (keyof Shape)[]) => { for (const k of keys) delete (s as Record<string, unknown>)[k]; };
-    const FILL = ['fill', 'fill2', 'gradAngle', 'gradRadial', 'fade'] as const;
+    const FILL = ['fill', 'fill2', 'gradAngle', 'gradRadial', 'shadeSteps', 'fade'] as const;
     const base = s.fillColor ?? s.color;
     if (line && outline && hexOf(outline) !== line.hex) {
       // (a fill in the outline's color stays the color it is)
@@ -2288,6 +2290,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   for (const [a, b] of groupBrackets) if (a !== b && (a.bracketPair === undefined || b.bracketPair === undefined)) a.bracketPair = b.bracketPair = pairNo++;
   // (a torsional energy chart from a file saved before charts had that name gets it, once, as the file is read)
   renameOldTorsionCharts([...doc.shapes.values()].filter((s) => !namedCharts.has(s.id)));
+  // (which bonds an orbital has drawn as single is worked out from the orbitals that are there)
+  doc.bulk(() => sigmaBonds(doc));
   const orig = new Map<string, Entity>();
   // (an entity holding something that can't be copied whole is kept as a shallow copy, rather than the file not opening)
   const copyOf = (e: Entity): Entity => { try { return structuredClone(e); } catch { return { ...e }; } };
@@ -2405,14 +2409,14 @@ function readPinTags(tags: [number, string][], refOf: Map<Element, string>, doc:
     const r = doc.arrows.get(id);
     if (!r) continue;
     try {
-      const v = JSON.parse(json) as Record<'tail' | 'head', { on: Pin['on']; ref: string[]; at: [number, number]; hand: number; len?: number; dir?: [number, number]; turn?: [number, number] } | undefined>;
+      const v = JSON.parse(json) as Record<'tail' | 'head', { on: Pin['on']; ref: string[]; at: [number, number]; hand: number; len?: number; dir?: [number, number]; turn?: [number, number]; dir3?: unknown; right3?: unknown } | undefined>;
       const pin: Arrow['pin'] = {};
       for (const end of ['tail', 'head'] as const) {
         const p = v[end];
         if (!p || !Array.isArray(p.ref) || !Array.isArray(p.at) || !p.at.slice(0, 2).every((n) => typeof n === 'number' && Number.isFinite(n))) continue;
         const ref = p.ref.map((k) => atomOf.get(String(k)));
         if (ref.some((x) => x === undefined) || !['atom', 'bond', 'gap'].includes(p.on) || ref.length < (p.on === 'atom' ? 1 : 2)) continue;
-        pin[end] = { on: p.on, ref: ref as number[], at: { x: p.at[0], y: p.at[1] }, hand: p.hand < 0 ? -1 : 1, was: { ...r[end] }, ...(p.on === 'atom' && typeof p.len === 'number' && p.len > 0 ? { len: p.len } : {}), ...(Array.isArray(p.dir) && p.dir.length === 2 && p.dir.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { dir: { x: p.dir[0], y: p.dir[1] } } : {}), ...(Array.isArray(p.turn) && p.turn.length === 2 && p.turn.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { turn: { x: p.turn[0], y: p.turn[1] } } : {}) };
+        pin[end] = { on: p.on, ref: ref as number[], at: { x: p.at[0], y: p.at[1] }, hand: p.hand < 0 ? -1 : 1, was: { ...r[end] }, ...(p.on === 'atom' && typeof p.len === 'number' && p.len > 0 ? { len: p.len } : {}), ...(Array.isArray(p.dir) && p.dir.length === 2 && p.dir.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { dir: { x: p.dir[0], y: p.dir[1] } } : {}), ...(Array.isArray(p.turn) && p.turn.length === 2 && p.turn.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { turn: { x: p.turn[0], y: p.turn[1] } } : {}), ...pinAxes(p) };
       }
       if (pin.tail || pin.head) r.pin = pin;
     } catch { /* not a pin */ }
@@ -2769,15 +2773,7 @@ export function orbitalTag(json: string | null | undefined): OrbitalTag | undefi
   try { return soundOrbitalTag(JSON.parse(json ?? '')); } catch { return undefined; }
 }
 
-/** An orbital part's tag made sound (whatever a file or script put in it): undefined when it isn't one. */
-export function soundOrbitalTag(value: unknown): OrbitalTag | undefined {
-  const v = value as Partial<OrbitalTag> | null;
-  if (typeof v?.kind !== 'string' || typeof v.look !== 'string' || typeof v.part !== 'number' || !Number.isInteger(v.part) || v.part < 0) return undefined;
-  const colours = Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => typeof c === 'string') ? { colours: v.colours as [string, string] } : {};
-  // (an orbital's number is held to the size a file's ids have: a larger or non-integer one is left off, the part read by its order)
-  const id = typeof v.id === 'number' && isFileId(v.id) ? { id: v.id } : {};
-  return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id };
-}
+export { soundOrbitalTag };
 /** The most arrows of one step its roles are given to when read, and looked at when written (ChemDraw's steps name one, or two). */
 export const MAX_STEP_ARROWS = 64;
 /** The tag on a reaction step listing the captions written inside a catalytic cycle (its step names). */
@@ -2793,6 +2789,7 @@ export function fillExtras(v: Partial<Shape>): Partial<Shape> {
   if (hex(v.fill2)) out.fill2 = hex(v.fill2);
   if (typeof v.gradAngle === 'number' && isFinite(v.gradAngle)) out.gradAngle = v.gradAngle;
   if (v.gradRadial === true) out.gradRadial = true;
+  if (typeof v.shadeSteps === 'number' && Number.isInteger(v.shadeSteps) && v.shadeSteps >= 2 && v.shadeSteps <= 32) out.shadeSteps = v.shadeSteps;
   const patterns = ['hatch', 'backhatch', 'crosshatch', 'horizontal', 'vertical', 'grid', 'dots', 'dense-dots'];
   if (typeof v.pattern === 'string' && patterns.includes(v.pattern)) out.pattern = v.pattern;
   if (hex(v.patternColor)) out.patternColor = hex(v.patternColor);
@@ -3117,8 +3114,10 @@ export function lowerOwnTags(root: Element): void {
 
 /** A line drawn dotted here (ChemDraw is given dashes): the attribute of older files. */
 export const DOTTED_ATTR = 'ChemIllustratorDotted';
-/** A line drawn dotted here (ChemDraw is given dashes), value "yes". */
+/** A line, box or oval drawn dotted here (ChemDraw is given dashes), value "yes". */
 export const DOTTED_TAG = 'Chem Illustrator dotted';
+/** Whether a graphic has that tag. */
+const taggedDotted = (g: Element): boolean => kids(g).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === DOTTED_TAG && k.getAttribute('Value') === 'yes');
 /** A chart (Insert > Chart on slides): the chart and its data, on the picture standing for it. */
 export const CHART_TAG = 'Chem Illustrator chart';
 /** An equation (Insert > Equation on slides): its LaTeX, size, colour and font, on the picture standing for it. */

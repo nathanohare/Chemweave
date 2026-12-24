@@ -23,6 +23,8 @@ export interface DocArrangeHost {
   unpick(): void;
   /** Keep figures just placed from the margins (the first one picked) on the page they were on, in the step of Undo before. */
   keepOnPage(page: number, ids: number[]): void;
+  /** Where a floating figure hidden in the Selection Pane would be on its page, without its frame and shadow. */
+  hiddenAt(id: number): { page: number; x: number; y: number; w: number; h: number } | null;
   /** Take a figure out of its line (Wrap Text), keeping where it shows. */
   float(id: number): void;
   /** A figure was changed, as a step of Undo (the table cell holding it may be typed into). */
@@ -65,8 +67,16 @@ export class DocArrangeUI {
     return chosen.size === 1 ? [...chosen][0] : this.host.picked();
   }
 
+  /** The figure the ribbon's commands work on: the one picked on the page, else a hidden one picked in the pane (it can't be picked on the page). */
+  private onRibbon(): number | null {
+    const picked = this.host.picked();
+    if (picked !== null) return picked;
+    const id = this.toMove();
+    return id !== null && floatOf(this.host.file()?.t.objects[id])?.hidden ? id : null;
+  }
+
   private target(): number | null {
-    const id = this.host.picked();
+    const id = this.onRibbon();
     const o = id !== null ? this.host.file()?.t.objects[id] : undefined;
     if (id === null || !o || (o.kind !== 'drawing' && o.kind !== 'picture' && o.kind !== 'textbox')) {
       this.host.flash('Click a structure, picture or text box first.');
@@ -100,7 +110,11 @@ export class DocArrangeUI {
     if (!f || !o) return;
     const why = staysInLine(f.t, id);
     if (why) { this.host.flash(why); return; }
-    const placed = f.layout().objects.find((x) => x.id === id);
+    const onPage = (x: number) => f.layout().objects.find((q) => q.id === x);
+    // (one hidden in the Selection Pane, and the others of its group, hidden with it: where they would be)
+    const hidden = !onPage(id);
+    const where = (x: number) => onPage(x) ?? (hidden ? this.host.hiddenAt(x) : null);
+    const placed = where(id);
     const size = f.layout().sizes.get(id) ?? (placed ? { w: placed.w, h: placed.h } : null);
     if (!size) return;
     // the section the figure is in decides the margins (Word's Position is inside them)
@@ -108,7 +122,7 @@ export class DocArrangeUI {
     // a group goes there as one: the box round its figures on this page at the place, each where it was in it
     const others = groupOf(f.t, id).filter((x) => x !== id);
     const boxes = (placed ? [id, ...others] : [id]).flatMap((x) => {
-      const at = f.layout().objects.find((q) => q.id === x);
+      const at = where(x);
       if (!at || at.page !== placed?.page) return [];
       const [l, t, r, b] = lookExtent(lookOf(f.t.objects[x]));
       return [{ id: x, x1: at.x - l, y1: at.y - t, x2: at.x + at.w + r, y2: at.y + at.h + b }];
@@ -140,7 +154,7 @@ export class DocArrangeUI {
 
   /** Rotate: a quarter right or left, flipped, or by any angle (a picture, or a drawing as a whole: an icon, a shape, a structure). */
   rotateMenu(x: number, y: number): void {
-    const id = this.host.picked();
+    const id = this.onRibbon();
     const o = id !== null ? this.host.file()?.t.objects[id] : undefined;
     if (id === null || (o?.kind !== 'picture' && o?.kind !== 'drawing')) { this.host.flash('Click a picture, icon, shape or structure first.'); return; }
     popupMenu(x, y, [
@@ -192,7 +206,7 @@ export class DocArrangeUI {
   groupMenu(x: number, y: number, near?: HTMLElement | null): void {
     const f = this.host.file();
     if (!f) return;
-    const id = this.host.picked();
+    const id = this.onRibbon();
     const inGroup = id !== null && floatOf(f.t.objects[id])?.group !== undefined;
     popupMenu(x, y, [
       ['Group', () => this.group(near), this.chosenNow().size >= 2 || !this.pane?.open],

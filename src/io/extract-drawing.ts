@@ -1,6 +1,7 @@
 // The selected things of a drawing as a drawing of their own (copy, export and the pictures kept inside files).
 // Apart from the clipboard so that src/io/picture-embed.ts can use it without a circular import.
 
+import { sigmaBonds } from '../chem/orbital-follow';
 import { Doc, applyBase, carryStereo } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
@@ -19,6 +20,14 @@ export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Se
   const out = extractDrawing(doc, sel, without);
   if (sel) out.bulk(() => showLostCharges(out, [...out.atoms.keys()]));
   return out;
+}
+
+/** The drawing a structure copied as text is read from: `doc`, or, with bonds Shift+clicked out of the selection (Editor.copySelection), a copy without them (ids kept). */
+export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
+  // (those Copy leaves out: not the bond to a hydrogen a stereocenter is read by, which it copies)
+  const leftOut = sel.leftOut?.size ? copiedIds(doc, sel).leftOut : undefined;
+  if (!leftOut?.size) return doc;
+  return extractDrawing(doc, { atoms: new Set(doc.atoms.keys()), bonds: new Set(), captions: new Set(doc.captions.keys()), arrows: new Set(doc.arrows.keys()), shapes: new Set(doc.shapes.keys()), leftOut });
 }
 
 /** The selected things (everything when `sel` is null) as a drawing of their own; `without`, those of them (a frame's members) left out. */
@@ -108,6 +117,8 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
       out.addShape(copy);
       seen(id);
     }
+    // (copied without the orbitals on it, a molecule has all its bonds drawn)
+    sigmaBonds(out);
   });
   out.reserveIds(maxId);
   // ChemDraw objects kept but not shown (bracketed groups, chemical properties) go with the things

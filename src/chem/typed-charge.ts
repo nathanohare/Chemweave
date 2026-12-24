@@ -5,16 +5,18 @@
 // only changes how text someone selected looks, so it also raises a digit this leaves in the count
 // (ReH92−, Sn94−), whose structure can't be read either way.
 
-import { GROUP_LIKE, elementNumber, isMetal } from './elements';
+import { GROUP_LIKE, elementNumber, isMetal, metalAfterLigands } from './elements';
 
 /**
  * Where the charge starts in a formula that ends in digits and one sign ("SO42-": 3), when its last
  * digit can only be the charge; undefined when the digits count atoms (NH3+, C10H22+, NBu4+).
  * One digit is never split, Fe3+ and N3− being for digitsCountAtoms, but after square brackets round
- * the whole formula it is the charge: [PtCl4]2− (IR-4.4: the brackets enclose the ion).
+ * the whole formula it is the charge: [PtCl4]2− (IR-4.4: the brackets enclose the ion), and after a metal written
+ * after its ligands, (PPh3)2Pd2+ (metalAfterLigands).
  */
 export function chargeDigitAt(formula: string): number | undefined {
   if (/^\[[^[\]]+\][2-8][+\-−]$/.test(formula)) return formula.length - 2;
+  if (/\d[+\-−]$/.test(formula) && metalAfterLigands(formula)) return formula.length - 2;
   const m = /[A-Za-z)\]](\d{2,3})[+\-−]$/.exec(formula);
   if (!m) return undefined;
   const digits = m[1], count = Number(digits.slice(0, -1)), charge = Number(digits.slice(-1));

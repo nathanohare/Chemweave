@@ -5,7 +5,8 @@
 
 import { Doc, copyCrossing, outsideValence, type Atom, type Bond, type Shape } from '../model';
 import { maxOf, minOf } from '../io/min-max';
-import { rGroupsOf } from './rgroup';
+import { fillLabels, rGroupsOf } from './rgroup';
+import { graftGroup, isDrawnGroup, OWN_FIELDS, type DrawnGroup, type GroupValue } from './rgroup-draw';
 import { toMolfile, type MolExport } from './molfile';
 import { anyGroupNames, isElementList } from './labels';
 import { readSpecies } from './species';
@@ -59,10 +60,10 @@ export function genericNamesOf(doc: Doc, atomIds: Iterable<number>): string[] {
   return [...[...groups].sort((p, q) => p.localeCompare(q, undefined, { numeric: true })), ...[...lists.values()].sort()];
 }
 
-/** The variable parts of a structure, in the order a reader meets them (R groups, then lists, then positions). */
-export function genericSites(doc: Doc, atomIds: Iterable<number>): GenericSite[] {
+/** The variable parts of a structure, in the order a reader meets them (R groups, then lists, then positions). With `inLabels`, R groups inside longer labels too (the R of OR). */
+export function genericSites(doc: Doc, atomIds: Iterable<number>, inLabels = false): GenericSite[] {
   const ids = [...atomIds].filter((id) => doc.atoms.has(id));
-  const out: GenericSite[] = rGroupsOf(doc, ids).map((g) => ({ kind: 'rgroup', label: g.label, atoms: g.atoms }));
+  const out: GenericSite[] = rGroupsOf(doc, ids, inLabels).map((g) => ({ kind: 'rgroup', label: g.label, atoms: g.atoms }));
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
     if (a.label && !a.multi && isElementList(a.label)) {
@@ -113,11 +114,8 @@ export function freeHydrogens(doc: Doc, id: number): number {
   return hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id) - toPoints, a.charge) : 0;
 }
 
-/** Fields that tie an atom to one place (its group, alt text, map number…): left off copies. */
-const OWN_FIELDS = ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'cdxInner', 'alt', 'mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'focal', 'stack', 'turnMorph'] as const;
-
-/** One choice for every site, in the order of `genericSites`: a label, an element, or a ring atom's id. */
-export type GenericPick = (string | number)[];
+/** One choice for every site, in the order of `genericSites`: a label, an element, a group drawn in the R-Group Table, or a ring atom's id. */
+export type GenericPick = (string | number | DrawnGroup)[];
 
 /**
  * Every combination of the choices, the first site changing slowest (R1 = Me with each R2, then
@@ -470,12 +468,21 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
     // the points are gone once all their groups are placed (one still holding a group left as drawn,
     // its choice empty, stays with it)
     for (const p of points) if (tmp.atoms.has(p) && !tmp.degree(p)) tmp.removeAtom(p);
+    // R groups inside longer labels (the R of OR): written in, or their label drawn out for a drawn one, its R groups filled in below
+    const values = Object.fromEntries(sites.flatMap((s, i): [string, GroupValue][] => { const v = pick[i]; return s.kind === 'rgroup' && v !== undefined && v !== '' ? [[s.label, isDrawnGroup(v) ? v : String(v)]] : []; }));
+    const own = (s: GenericSite) => (s.kind === 'rgroup' ? s.atoms.filter((id) => tmp.atoms.get(id)?.label === s.label) : []);
+    const whole = sites.map(own), made = fillLabels(tmp, new Set(sites.flatMap((s, i) => (s.kind === 'rgroup' ? s.atoms.filter((id) => !whole[i].includes(id)) : []))), values, L);
+    const rAtoms = sites.map((s, i) => [...whole[i], ...(s.kind === 'rgroup' ? made.filter((id) => tmp.atoms.get(id)?.label === s.label) : [])]);
     sites.forEach((s, i) => {
       const v = pick[i];
       if (v === undefined || v === '' || s.kind === 'position') return;
+      if (isDrawnGroup(v)) {
+        for (const id of rAtoms[i]) graftGroup(tmp, id, v, L);
+        return;
+      }
       if (s.kind === 'rgroup') {
         const t = String(v).trim();
-        for (const id of s.atoms) {
+        for (const id of rAtoms[i]) {
           if (!tmp.atoms.has(id)) continue;
           if (t !== 'H') { relabel(id, t); continue; }
           const a = tmp.atoms.get(id)!;
