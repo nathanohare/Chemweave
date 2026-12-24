@@ -8,6 +8,8 @@ Fixed: Canvas: diisocyanides with branches, such as CNCMe₂NC, are read as isoc
 Fixed: Canvas: Me₂CHO, as in (Me₂CHO)₃P, is isopropoxy, not an aldehyde, and F₂CHO is difluoromethoxy.
 Fixed: Canvas: O₂CH is a formate, as O₂CMe is an acetate.
 Fixed: Canvas: Cu(I), Pd(I) and Cu(I)Cl are flagged instead of being read as the iodide.
-Fixed: Canvas: any label that would be given hydrogens it doesn't show, such as MeC=O or MeCH=CH₂ on a carbon, is flagged.
-Fixed: Canvas: any label read with two oxygens joined that it doesn't write so, such as O₂CPh on its own, is flagged.
-Fixed: Canvas: a label that would join a metal by a carbon with no bond left, such as Me₄Si or MeCH=CH₂, is flagged.
+Fixed: Canvas: labels that would be given hydrogens they don't show, such as CHPh on one bond or MeCH=CH₂ on a carbon, are flagged.
+Fixed: Canvas: labels read with two oxygens joined that they don't write so, such as O₂CCH=CH₂, are flagged.
+Fixed: Canvas: labels that would join a metal by an atom with no bond or lone pair to give, such as Me₄Si, PhN₃ or MeCH=CH₂, are flagged.
+Fixed: Canvas: HO₂CCH₂, MeO₂CCH₂ and similar groups on a metal are bonded by their CH₂, not by the acid's or ester's carbon.
+Fixed: Canvas: CH₂PO₃Na₂, Na₂O₃PO and similar phosphonates and phosphates have one sodium on each oxygen.
