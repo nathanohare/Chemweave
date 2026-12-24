@@ -2,10 +2,19 @@
 // Chinese), as Word's Phonetic Guide makes them. Documents here have none, so a file's text is read without its guides:
 // the characters under them are text like any other.
 
+import { pushAll } from './min-max';
+
 /** Said when phonetic guides are left out of a file opened. */
 export const GUIDES_NOTE = 'Phonetic guides (the small text over characters) were left out. The text under them was kept.';
+/** Said when characters laid over one another are put one after another. */
+export const LAID_OVER_NOTE = 'Characters laid over one another (Word\'s EQ fields) were put side by side.';
+/** Said when an equation field with no result of its own is left out. */
+export const EQUATION_NOTE = 'Equations made with Word\'s EQ fields were left out.';
 /** Said when a circle or another sign drawn round a character is left out. */
 export const ENCLOSED_NOTE = 'Signs drawn round or over characters (Word\'s Enclose Characters) were left out. The characters were kept.';
+
+/** The most elements a run's look (w:rPr) has that is copied to the text taken out of the run: a damaged file's thousands would be copied for each guide. */
+const MAX_LOOK = 200;
 
 /**
  * A Word part with each phonetic guide (w:ruby, ECMA-376 Part 1, 17.3.3.25: the guide in w:rt, the text under it in w:rubyBase) taken
@@ -13,56 +22,172 @@ export const ENCLOSED_NOTE = 'Signs drawn round or over characters (Word\'s Encl
  * part's runs, a field's result or a header's text among them, reads that text and not the guide. Whether it had any.
  */
 export function withoutGuides(doc: Document): boolean {
-  const guides = Array.from(doc.getElementsByTagNameNS('*', 'ruby')).reverse();
-  let any = false;
-  // (from the last, so that one in the text of another is out of it before the other is, and what follows several in one run is moved once)
-  for (const el of guides) {
-    const run = el.parentElement;
-    if (!run?.parentNode) continue;
-    any = true;
-    const inside = Array.from(el.children).filter((c) => c.localName === 'rubyBase').flatMap((c) => Array.from(c.children));
-    // (w:rPr comes first in a run)
-    const look = run.firstElementChild?.localName === 'rPr' ? run.firstElementChild : null;
-    if (run.localName !== 'r') { for (const c of inside) run.insertBefore(c, el); el.remove(); continue; }
-    // what the run has after the guide, in a run like it
-    const rest = run.cloneNode(false) as Element;
-    if (look) rest.appendChild(look.cloneNode(true));
-    while (el.nextSibling) rest.appendChild(el.nextSibling);
-    const at = run.nextSibling;
-    for (const c of inside) {
-      // (text with no look of its own has its run's)
-      if (look && c.localName === 'r' && c.firstElementChild?.localName !== 'rPr') c.insertBefore(look.cloneNode(true), c.firstChild);
-      run.parentNode.insertBefore(c, at);
-    }
-    if (rest.childElementCount > (look ? 1 : 0)) run.parentNode.insertBefore(rest, at);
-    el.remove();
+  // what holds a run with a guide (or the guide itself, outside a run)
+  const holders = new Set<Element>();
+  for (const el of Array.from(doc.getElementsByTagNameNS('*', 'ruby'))) {
+    const up = el.parentElement, holder = up?.localName === 'r' ? up.parentElement : up;
+    if (holder) holders.add(holder);
   }
-  return any;
+  // (from the last, so that a guide in the text of another is out of it before the other is; and each holder is filled again in one
+  // pass, as putting things in among thousands of others takes longer the more there are)
+  for (const holder of Array.from(holders).reverse()) {
+    const now: Node[] = [];
+    for (const n of emptied(holder)) {
+      if (named(n, 'ruby') && holder.localName !== 'r') pushAll(now, underGuide(n as Element));
+      else if (named(n, 'r') && held(n as Element).some((c) => named(c, 'ruby'))) pushAll(now, splitRun(n as Element));
+      else now.push(n);
+    }
+    for (const n of now) holder.appendChild(n);
+  }
+  return holders.size > 0;
 }
 
+const named = (n: Node, name: string): boolean => n.nodeType === 1 && (n as Element).localName === name;
+
+/** What an element has in it, in order (not by its childNodes or children: those lists follow each change, which takes longer the more there are). */
+function held(el: Element): Node[] {
+  const out: Node[] = [];
+  for (let n = el.firstChild; n; n = n.nextSibling) out.push(n);
+  return out;
+}
+
+/** What an element held, taken out of it. */
+function emptied(el: Element): Node[] {
+  const out = held(el);
+  for (const n of out) el.removeChild(n);
+  return out;
+}
+
+/** What the text under a guide is made of. */
+function underGuide(ruby: Element): Node[] {
+  return held(ruby).filter((c) => named(c, 'rubyBase')).flatMap((c) => emptied(c as Element));
+}
+
+/** A run with guides as the runs it stands for: what it has between them in runs like it, and the text under each. */
+function splitRun(run: Element): Node[] {
+  const inside = emptied(run);
+  // (w:rPr comes first in a run)
+  const first = inside.find((n) => n.nodeType === 1), look = first && named(first, 'rPr') ? first as Element : null;
+  const copied = look && look.getElementsByTagName('*').length <= MAX_LOOK ? look : null;
+  const out: Node[] = [];
+  let own: Element | null = null;
+  for (const n of inside) {
+    if (n === look) continue;
+    if (named(n, 'ruby')) {
+      own = null;
+      for (const c of underGuide(n as Element)) {
+        // (text with no look of its own has its run's, in a tracked change or a link too)
+        const runs = !copied || c.nodeType !== 1 ? [] : named(c, 'r') ? [c as Element] : Array.from((c as Element).getElementsByTagNameNS('*', 'r'));
+        for (const r of runs) if (r.firstElementChild?.localName !== 'rPr') r.insertBefore(copied!.cloneNode(true), r.firstChild);
+        out.push(c);
+      }
+      continue;
+    }
+    if (!own) {
+      own = run.cloneNode(false) as Element;
+      if (copied) own.appendChild(copied.cloneNode(true));
+      out.push(own);
+    }
+    own.appendChild(n);
+  }
+  return out;
+}
+
+/** What an EQ field that lays characters over one another shows: the text under a guide, what a sign is drawn round, or all of it. */
+export interface Overlaid { text: string; note: string }
+
+/** The signs Word's Enclose Characters draws round a character: circles, squares, triangles and diamonds. */
+const ENCLOSING = /^[○〇◯□△▲◇]$/u;
+
 /**
- * The text of an EQ field that lays characters over one another (Word's field codes, EQ \o), which has no result of its own: Word's
- * Phonetic Guide in older files, EQ \* jc2 \* hps10 \o\ad(\s\up 9(guide),text), and its Enclose Characters, EQ \o\ac(○,1). The last
- * thing laid down is the text; null for any other field, or where that is not plain text.
+ * The text of an EQ field that lays characters over one another and does nothing more (Word's field codes, EQ \o), which has no result
+ * of its own: of Word's Phonetic Guide in older files, EQ \* jc2 \* hps10 \o\ad(\s\up 9(guide),text), the text; of its Enclose
+ * Characters, EQ \o\ac(○,1), what the sign is drawn round; of any other all the characters, the lowered ones (\s\do) first, as an
+ * index comes before a charge. null for any other field, or where a part is more than text raised or lowered.
  */
-export function overlaidText(inst: string): { text: string; guide: boolean } | null {
-  if (!/^\s*EQ\b/i.test(inst)) return null;
-  const start = /\\o\s*(?:\\a[clrd]\s*)*\(/i.exec(inst);
+export function overlaidText(inst: string): Overlaid | null {
+  const eq = /^\s*EQ\s*/i.exec(inst);
+  if (!eq) return null;
+  let i = pastSwitches(inst, eq[0].length);
+  const start = /^\\o\s*(?:\\a[clrd]\s*)*\(/i.exec(inst.slice(i, i + 200));
   if (!start) return null;
-  // its parts, between commas (or semicolons, where the comma is the decimal sign) outside any other brackets; a backslash before a
-  // bracket, comma or backslash makes it an ordinary character
+  i += start[0].length;
+  // its parts, between commas (or semicolons, where the comma is the decimal sign: the first one says which) outside any other
+  // brackets; a backslash before a bracket, comma or backslash makes it an ordinary character
   const parts = [''];
-  let depth = 0, i = start.index + start[0].length, closed = false;
+  let depth = 0, closed = false, between = '';
   for (; i < inst.length && !closed; i++) {
     const ch = inst[i];
     if (ch === '\\' && /[\\(),;]/.test(inst[i + 1] ?? '')) { parts[parts.length - 1] += ch + inst[++i]; continue; }
     if (ch === ')' && depth === 0) { closed = true; continue; }
     if (ch === '(') depth++;
     else if (ch === ')') depth--;
-    if ((ch === ',' || ch === ';') && depth === 0) parts.push(''); else parts[parts.length - 1] += ch;
+    if (depth === 0 && (between ? ch === between : ch === ',' || ch === ';')) { between = ch; parts.push(''); } else parts[parts.length - 1] += ch;
   }
-  if (!closed || parts.length < 2) return null;
-  const last = parts[parts.length - 1];
-  if (/\\[^\\(),;]/.test(last)) return null;
-  return { text: last.replace(/\\([\\(),;])/g, '$1'), guide: /\\s\s*\\up/i.test(parts[0]) };
+  if (!closed || parts.length < 2 || pastSwitches(inst, i) < inst.length) return null;
+  const read = parts.map(overlaidPart);
+  if (read.some((x) => !x)) {
+    // (a guide that is more than text costs nothing: it is left out)
+    const last = read[read.length - 1];
+    return read.length === 2 && last && !last.at && /^\s*\\s\s*\\up/i.test(parts[0]) ? { text: last.text, note: GUIDES_NOTE } : null;
+  }
+  const all = read as { text: string; at: string }[], last = all[all.length - 1];
+  if (all.length === 2 && all[0].at === 'up' && !last.at) return { text: last.text, note: GUIDES_NOTE };
+  if (all.length === 2 && ENCLOSING.test(all[0].text.trim())) return { text: last.text, note: ENCLOSED_NOTE };
+  return { text: [...all.filter((x) => x.at === 'do'), ...all.filter((x) => x.at !== 'do')].map((x) => x.text).join(''), note: LAID_OVER_NOTE };
+}
+
+/** What a field with this instruction and no result shows instead (overlaidText), or for any other EQ field nothing but a note that it was left out; null for other fields. */
+export function equationText(inst: string): Overlaid | null {
+  return overlaidText(inst) ?? (/^\s*EQ\s/i.test(inst) ? { text: '', note: EQUATION_NOTE } : null);
+}
+
+/** Where a field's instruction goes on after white space and the switches any field can have (\* MERGEFORMAT, \* "Font:MS Mincho"). */
+function pastSwitches(inst: string, from: number): number {
+  const one = /\s*\\\*\s*(?:"[^"]*"|[^\s\\"]+)/y, space = /\s*/y;
+  let i = from;
+  // bounded: each pass goes on past one switch, and it ends at the first thing that is not one
+  for (;;) { one.lastIndex = i; const m = one.exec(inst); if (!m) break; i += m[0].length; }
+  space.lastIndex = i;
+  return i + (space.exec(inst)?.[0].length ?? 0);
+}
+
+/** A part of what EQ \o lays down: its text, and whether \s raises ('up') or lowers ('do') it; null for more than that. */
+function overlaidPart(part: string): { text: string; at: string } | null {
+  const moved = /^\s*\\s\s*\\(up|do)(?:\s*-?[\d.]+)?\s*\(/i.exec(part);
+  const end = part.trimEnd();
+  const text = moved && end.endsWith(')') ? end.slice(moved[0].length, -1) : part;
+  // (any other switch, or brackets that are not in pairs with the one taken off)
+  if (/\\[^\\(),;]/.test(text) || (moved && /(?:^|[^\\])[()]/.test(text))) return null;
+  // (nor does a character that ends a paragraph, a cell or a page in the file it is from)
+  // eslint-disable-next-line no-control-regex
+  return { text: text.replace(/\\([\\(),;])/g, '$1').replace(/[\u0000-\u001f\u007f]/g, ''), at: moved ? moved[1].toLowerCase() : '' };
+}
+
+/**
+ * A Word part whose EQ fields that lay characters over one another, with no result of their own, have as text what overlaidText gives: for the readers
+ * that read a part's text and no fields.
+ */
+export function withOverlaidText(doc: Document): void {
+  if (!doc.getElementsByTagNameNS('*', 'instrText').length) return;
+  const open: { code: Element[]; inCode: boolean; shown: boolean }[] = [];
+  for (const el of Array.from(doc.getElementsByTagName('*'))) {
+    const top = open[open.length - 1];
+    if (el.localName === 'instrText') { if (top?.inCode) top.code.push(el); continue; }
+    if (el.localName === 't' || el.localName === 'sym') { if (top) top.shown = true; continue; }
+    if (el.localName !== 'fldChar') continue;
+    const type = el.getAttributeNS(el.namespaceURI, 'fldCharType') ?? el.getAttribute('w:fldCharType');
+    if (type === 'begin') open.push({ code: [], inCode: true, shown: false });
+    else if (type === 'separate') { if (top) top.inCode = false; } else if (type === 'end' && top) {
+      open.pop();
+      const outer = open[open.length - 1];
+      const got = !top.shown && !outer?.inCode && top.code.length ? overlaidText(top.code.map((c) => c.textContent ?? '').join('')) : null;
+      if (got) {
+        const t = doc.createElementNS(top.code[0].namespaceURI, 'w:t');
+        t.textContent = got.text;
+        top.code[0].replaceWith(t);
+      }
+      if (outer && (got || top.shown)) outer.shown = true;
+    }
+  }
 }

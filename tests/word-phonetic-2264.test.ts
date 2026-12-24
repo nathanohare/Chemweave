@@ -10,12 +10,15 @@ import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readRtf } from '../src/io/rtf';
 import { readOdt } from '../src/io/odt';
 import { readDoc } from '../src/io/doc-binary';
-import { ENCLOSED_NOTE, GUIDES_NOTE, overlaidText, withoutGuides } from '../src/io/phonetic';
+import { ENCLOSED_NOTE, EQUATION_NOTE, GUIDES_NOTE, LAID_OVER_NOTE, overlaidText, withoutGuides } from '../src/io/phonetic';
 import { readSiDocx } from '../src/si/si-import-read';
 import { readFile } from '../src/si/ms-read';
 import { htmlToRich } from '../src/text/html';
 import { cleanPastedHtml, pastedLooks } from '../src/ui/si-paste-html';
 import { makeDoc } from './doc-binary-maker';
+import { htmlTables } from '../src/sheet/query';
+import { xlsxRows } from '../src/si/ms-reports';
+import { readOds } from '../src/io/ods';
 import * as rt from '../src/richtext';
 import type { DocText } from '../src/document/document';
 
@@ -95,6 +98,10 @@ describe('Text with a phonetic guide in a Word file', () => {
     const wide = new DOMParser().parseFromString(`<w:p ${NS}><w:r><w:rPr><w:b/></w:rPr>${`${one('<w:r><w:t>漢</w:t></w:r>')}<w:t>a</w:t>`.repeat(N)}</w:r></w:p>`, 'application/xml');
     expect(withoutGuides(wide)).toBe(true);
     expect(wide.documentElement.textContent).toBe('漢a'.repeat(N));
+    // (the look of the run a guide is in, for text in a tracked change under it too)
+    const kept = new DOMParser().parseFromString(`<w:p ${NS}><w:r><w:rPr><w:b/></w:rPr>${one('<w:ins><w:r><w:t>漢</w:t></w:r></w:ins>')}</w:r></w:p>`, 'application/xml');
+    withoutGuides(kept);
+    expect(kept.documentElement.innerHTML).toContain('<w:r><w:rPr><w:b/></w:rPr><w:t>漢</w:t></w:r>');
     let deep = '<w:r><w:t>字</w:t></w:r>';
     for (let i = 0; i < 100; i++) deep = `<w:r>${one(deep)}</w:r>`;
     const doc = new DOMParser().parseFromString(`<w:p ${NS}>${deep}</w:p>`, 'application/xml');
@@ -106,6 +113,11 @@ describe('Text with a phonetic guide in a Word file', () => {
   it('is read by Import SI and Manuscript Check, apart from its guide', async () => {
     const file = wordFile(p(t('Acid ') + `<w:r>${guide(t('BASE'), 'guide')}</w:r>` + t(' end')));
     expect(readSiDocx('a.docx', file).paras.map((x) => x.runs.map((r) => r.text).join(''))).toEqual(['Acid BASE end']);
+    // (an older file's guide, an EQ field)
+    const run = (x: string) => `<w:r>${x}</w:r>`, eq = 'EQ \\* jc2 \\* hps10 \\o\\ad(\\s\\up 9(guide),BASE)';
+    const old = wordFile(p(t('Acid ') + run('<w:fldChar w:fldCharType="begin"/>') + run(`<w:instrText>${eq.slice(0, 20)}</w:instrText>`) + run(`<w:instrText>${eq.slice(20)}</w:instrText>`) + run('<w:fldChar w:fldCharType="end"/>') + t(' end')));
+    expect(readSiDocx('a.docx', old).paras.map((x) => x.runs.map((r) => r.text).join(''))).toEqual(['Acid BASE end']);
+    expect([...(await readFile('a.docx', old) as unknown as { tokens: Iterable<string> }).tokens]).toEqual(expect.arrayContaining(['base']));
     const { tokens } = await readFile('a.docx', file) as unknown as { tokens: Iterable<string> };
     expect([...tokens]).toEqual(expect.arrayContaining(['base']));
     expect([...tokens].some((x) => x.includes('guide'))).toBe(false);
@@ -114,17 +126,36 @@ describe('Text with a phonetic guide in a Word file', () => {
 
 describe('Text with a phonetic guide in other files and in pasted text', () => {
   // (Word's Phonetic Guide in .doc and .rtf files, and its Enclose Characters: EQ fields that lay characters over one another)
-  const GUIDE = 'EQ \\* jc2 \\* "Font:MS Mincho" \\* hps10 \\o\\ad(\\s\\up 9(guide),BASE)', ROUND = 'eq \\o\\ac(O,7)';
+  const GUIDE = 'EQ \\* jc2 \\* "Font:MS Mincho" \\* hps10 \\o\\ad(\\s\\up 9(guide),BASE)', ROUND = 'eq \\o\\ac(○,7)';
 
   it('is what an EQ field lays down last', () => {
-    expect(overlaidText(GUIDE)).toEqual({ text: 'BASE', guide: true });
-    expect(overlaidText(ROUND)).toEqual({ text: '7', guide: false });
-    expect(overlaidText('EQ \\o(\\s\\up 9(a, b);x\\,y)')).toEqual({ text: 'x,y', guide: true });
+    expect(overlaidText(GUIDE)).toEqual({ text: 'BASE', note: GUIDES_NOTE });
+    expect(overlaidText(ROUND)).toEqual({ text: '7', note: ENCLOSED_NOTE });
+    expect(overlaidText('EQ \\o\\ac(○,\\s\\up 2(10)) \\* MERGEFORMAT')).toEqual({ text: '10', note: ENCLOSED_NOTE });
+    expect(overlaidText('EQ \\o(\\s\\up 9(a, b);x\\,y)')).toEqual({ text: 'x,y', note: GUIDES_NOTE });
+    // (a semicolon between the parts where the comma is the decimal sign)
+    expect(overlaidText('EQ \\o\\ad(\\s\\up 9(g);1,5)')).toEqual({ text: '1,5', note: GUIDES_NOTE });
+  });
+
+  it('is all the characters where neither is a guide or a sign round the other', () => {
+    expect(overlaidText('EQ \\o(x,¯)')).toEqual({ text: 'x¯', note: LAID_OVER_NOTE });
+    // (a sulfate's index and charge, one over the other)
+    expect(overlaidText('EQ \\o(\\s\\up 5(2−),\\s\\do 3(4))')).toEqual({ text: '42−', note: LAID_OVER_NOTE });
+    // (a paragraph's or a cell's end in a damaged instruction ends nothing)
+    expect(overlaidText('EQ \\o(a,b\r\x07c)')?.text).toBe('abc');
+    for (const more of ['EQ \\f(\\o(a,b),2)', 'EQ \\o(a,b) \\f(1,2)', 'EQ \\x(\\o(a,b))', 'EQ \\* "Font:x\\o(1,2)" \\f(1,2)']) expect(overlaidText(more), more).toBeNull();
     for (const no of ['EQ \\f(1,2)', 'EQ \\o(a', 'EQ \\o(a)', 'EQ \\o(a,\\f(1,2))', 'PAGE', '']) expect(overlaidText(no), no).toBeNull();
   });
 
+  it('is said to be left out where the field is another equation', () => {
+    const { doc, warnings } = readRtf(strToU8('{\\rtf1\\ansi x {\\field{\\*\\fldinst EQ \\\\f(1,2)}{\\fldrslt }}y\\par}'));
+    expect(textOf(doc)).toBe('x y');
+    expect(warnings).toEqual([EQUATION_NOTE]);
+    expect(readDoc(makeDoc([{ text: 'x \x13 EQ \\f(1,2)\x14\x15y\r' }])).warnings).toContain(EQUATION_NOTE);
+  });
+
   it('is read from an .rtf file, in the text and in a cell', () => {
-    const esc = (s: string) => s.replace(/\\/g, '\\\\');
+    const esc = (s: string) => s.replace(/\\/g, '\\\\').replace('○', '\\u9675?');
     const field = (inst: string) => `{\\field{\\*\\fldinst {${esc(inst)}}}{\\fldrslt }}`;
     const one = readRtf(strToU8(`{\\rtf1\\ansi x ${field(GUIDE)} y ${field(ROUND)}\\par}`));
     expect(textOf(one.doc)).toBe('x BASE y 7');
@@ -135,13 +166,13 @@ describe('Text with a phonetic guide in other files and in pasted text', () => {
   });
 
   it('is read from an old .doc file, in the text, a link and a note', () => {
-    const body = `x \x13 ${GUIDE} \x15 y \x13 ${ROUND}\x15 \x13 HYPERLINK "https://example.org" \x14\x13 ${GUIDE}\x15\x15 n\x02\r`;
+    const body = `x \x13 ${GUIDE} \x15 y \x13 EQ \\o(7,-)\x14\x15 \x13 HYPERLINK "https://example.org" \x14\x13 ${GUIDE}\x15\x15 n\x02\r`;
     const { doc, warnings } = readDoc(makeDoc([{ text: body, runs: [[body.indexOf('\x02'), body.indexOf('\x02') + 1, [0x55, 0x08, 1]]] }], [{ at: body.indexOf('\x02'), text: `Note \x13 ${GUIDE}\x15 end` }]));
-    expect(textOf(doc).replace('\ufffc', '')).toBe('x BASE y 7 BASE n');
+    expect(textOf(doc).replace('\ufffc', '')).toBe('x BASE y 7- BASE n');
     expect(doc.runs.find((r) => r.link)).toMatchObject({ text: 'BASE', link: 'https://example.org' });
     const note = Object.values(doc.objects).find((o) => o.kind === 'note');
     if (note) expect(note.kind === 'note' && rt.plainText(note.runs)).toBe('Note BASE end');
-    expect(warnings).toEqual(expect.arrayContaining([GUIDES_NOTE, ENCLOSED_NOTE]));
+    expect(warnings).toEqual(expect.arrayContaining([GUIDES_NOTE, LAID_OVER_NOTE]));
   });
 
   it('shows in a .docx file that has it as such a field, which is saved back', async () => {
@@ -164,5 +195,19 @@ describe('Text with a phonetic guide in other files and in pasted text', () => {
     expect(rt.plainText(htmlToRich(html)!.runs)).toBe('x BASE y');
     expect(pastedLooks(html).text.trim()).toBe('x BASE y');
     expect(cleanPastedHtml(html, false)).not.toContain('guide');
+    expect(rt.plainText(htmlToRich('<p>x <ruby><rb>BASE</rb><rtc>guide</rtc></ruby> y</p>')!.runs)).toBe('x BASE y');
+  });
+
+  it('is read without its guide from a web page\'s table, a report in Excel and an .ods file', () => {
+    expect(htmlTables('<table><tr><td>a</td><td><ruby>BASE<rp>(</rp><rt>guide</rt><rp>)</rp></ruby></td></tr></table>')[0].table.rows).toEqual([['a', 'BASE']]);
+    const S = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"', si = '<r><t>BA</t></r><r><t xml:space="preserve">SE</t></r><rPh sb="0" eb="2"><t>guide</t></rPh><phoneticPr fontId="1"/>';
+    const book = zipSync({
+      'xl/sharedStrings.xml': u8(`<sst ${S}><si>${si}</si></sst>`),
+      'xl/worksheets/sheet1.xml': u8(`<worksheet ${S}><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is>${si}</is></c></row></sheetData></worksheet>`),
+    });
+    expect(xlsxRows(book)).toEqual([[['BASE', 'BASE']]]);
+    const X = 'urn:oasis:names:tc:opendocument:xmlns:';
+    const ods = zipSync({ mimetype: u8('application/vnd.oasis.opendocument.spreadsheet'), 'content.xml': u8(`<?xml version="1.0"?><office:document-content xmlns:office="${X}office:1.0" xmlns:text="${X}text:1.0" xmlns:table="${X}table:1.0" office:version="1.3"><office:body><office:spreadsheet><table:table table:name="S"><table:table-row><table:table-cell office:value-type="string"><text:p><text:ruby><text:ruby-base>BASE</text:ruby-base><text:ruby-text>guide</text:ruby-text></text:ruby></text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`) });
+    expect(JSON.stringify([...readOds(ods).book.sheets[0].cells.values()])).toContain('"BASE"');
   });
 });

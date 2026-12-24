@@ -89,7 +89,7 @@ import { pagePenField } from '../design/ink';
 import { wordOutlines, wordShapePaths } from './word-shape-path';
 import { chordLocal } from '../objects';
 import { maxOf, minOf, pushAll } from './min-max';
-import { ENCLOSED_NOTE, GUIDES_NOTE, overlaidText, withoutGuides } from './phonetic';
+import { GUIDES_NOTE, overlaidText, withoutGuides } from './phonetic';
 import { presetColorHex } from '../css-colors';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { trimEndWhere } from '../text/space-runs';
@@ -3735,7 +3735,7 @@ class DocxReader {
       const text = greek ? rt.fromSymbolFont(signed.ch) : signed.ch;
       f.swallow = true;
       // (kept as its field, but for one in a cell, which holds text only)
-      if (over && ctx.cell) this.warnings.add(over.guide ? GUIDES_NOTE : ENCLOSED_NOTE);
+      if (over && ctx.cell) this.warnings.add(over.note);
       if (ctx.cell) this.piece(ctx).runs.push({ ...this.runStyle(look), text });
       else this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text }, look);
       return;

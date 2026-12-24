@@ -26,7 +26,7 @@ import { BORDER_SPACE } from '../document/para-borders';
 import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTableNote, CellRoom, TableFit, NOTE_SCALE } from '../table';
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
 import { bytesHash, sameBytes } from './ooxml';
-import { ENCLOSED_NOTE, GUIDES_NOTE, overlaidText } from './phonetic';
+import { equationText } from './phonetic';
 import { dibInWmf, emfInWmf } from '../render/wmf-read';
 import { uprightPicture } from '../render/upright';
 import { hasFx, hidesPart, knownShape, tidyFx } from '../render/picture-fx';
@@ -974,11 +974,11 @@ class RtfReader {
     this.signFont = undefined;
   }
 
-  /** An EQ field that lays characters over one another, with no result: the text it is on, Word's phonetic guides and enclosed characters (overlaidText). */
+  /** An EQ field that lays characters over one another, with no result: the text it is on, Word's phonetic guides and enclosed characters; any other EQ field is said to be left out (equationText). */
   private overlaidField(inst: string): void {
-    const got = this.st.dest === 'text' ? overlaidText(inst) : null;
+    const got = this.st.dest === 'text' ? equationText(inst) : null;
     if (!got) return;
-    this.warnings.add(got.guide ? GUIDES_NOTE : ENCLOSED_NOTE);
+    this.warnings.add(got.note);
     this.chars(got.text);
   }
 

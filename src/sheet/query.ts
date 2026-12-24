@@ -239,6 +239,8 @@ export function jsonTable(text: string, path = ''): QTable {
 /** A web page's tables: a name for each (its caption, else its id, else Table 1, Table 2…) and its cells. */
 export function htmlTables(html: string): { name: string; table: QTable }[] {
   const doc = new DOMParser().parseFromString(html, 'text/html');
+  // (a phonetic guide's small text is not a cell's)
+  for (const el of doc.querySelectorAll('table rt, table rtc, table rp')) el.remove();
   const out: { name: string; table: QTable }[] = [];
   doc.querySelectorAll('table').forEach((t, i) => {
     // cells spanning rows or columns are copied into each place they cover

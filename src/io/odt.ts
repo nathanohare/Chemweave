@@ -69,7 +69,7 @@ function textMarked(start: Element): string {
   let out = '', n: Node | null = start;
   // bounded: each pass goes on to the next node of the paragraph, and it ends at the paragraph's last one, once the text is too long for an entry, or after more nodes than that has
   for (let nodes = 0; n && out.length <= MAX_ENTRY && nodes < 2 * MAX_ENTRY; nodes++) {
-    let next: Node | null = n === start ? null : n.nodeType === 1 && /^(note|annotation|frame)$/.test((n as Element).localName) ? null : n.firstChild;
+    let next: Node | null = n === start ? null : n.nodeType === 1 && /^(note|annotation|frame|ruby-text)$/.test((n as Element).localName) ? null : n.firstChild;
     for (let up: Node | null = n; !next && up; up = up.parentNode) {
       if (up.nodeType === 1 && isPara(up as Element)) return '';
       next = up.nextSibling;

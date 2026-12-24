@@ -11,7 +11,7 @@ import { COL_GAP, type DocObject, type DocText, type SectionBreak } from '../doc
 import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
-import { ENCLOSED_NOTE, GUIDES_NOTE, overlaidText } from './phonetic';
+import { equationText } from './phonetic';
 import { hyperlinkParts } from './field-link';
 import { linkFromTarget } from '../links';
 import { tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
@@ -274,7 +274,7 @@ const MAX_FIELD_DEPTH = 64;
  * What a field met in an outer field's instruction shows is part of that instruction, not text.
  */
 class FieldStack {
-  private all: { inCode: boolean; code: string; link?: string }[] = [];
+  private all: { inCode: boolean; code: string; link?: string; /** Where its result starts. */ from?: number }[] = [];
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
   private codes: { inCode: boolean; code: string; link?: string }[] = [];
   private links: { inCode: boolean; code: string; link?: string }[] = [];
@@ -297,12 +297,13 @@ class FieldStack {
       if (old.inCode) { this.goneInCode++; this.codes.shift(); }
       if (this.links[0] === old) this.links.shift();
     }
-    const f = { inCode: true, code: '' };
+    const f: FieldStack['all'][number] = { inCode: true, code: '' };
     this.all.push(f);
     this.codes.push(f);
   }
 
-  separate(): void {
+  /** The innermost field's result starts, at character `at` of the text. */
+  separate(at: number): void {
     const f = this.all[this.all.length - 1];
     if (!f) {
       const last = this.goneCode.length - 1;
@@ -311,18 +312,19 @@ class FieldStack {
     }
     if (!f.inCode) return;
     f.inCode = false;
+    f.from = at;
     this.codes.pop();
     f.link = hyperlinkOf(f.code);
     if (f.link) this.links.push(f);
   }
 
-  /** The end of the innermost field; the instruction of one with no result. */
-  end(): string | undefined {
+  /** The end of the innermost field, at character `at`; the instruction of one with no result, or an empty one. */
+  end(at: number): string | undefined {
     const f = this.all.pop();
     if (!f) { if (this.goneCode.pop()) this.goneInCode--; return undefined; }
     if (f.inCode) this.codes.pop();
     if (this.links[this.links.length - 1] === f) this.links.pop();
-    return f.inCode ? f.code : undefined;
+    return f.inCode || f.from === at - 1 ? f.code : undefined;
   }
 
   /** Text read now is part of this field's instruction (the innermost field still in its code), or none. */
@@ -1031,10 +1033,10 @@ class DocReader {
         const { ch, fc } = chars[cp];
         const code = ch.charCodeAt(0);
         if (code === 0x13) { fields.begin(); continue; }
-        if (code === 0x14 && fields.length) { fields.separate(); continue; }
+        if (code === 0x14 && fields.length) { fields.separate(cp); continue; }
         const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
         if (code === 0x15 && fields.length) {
-          const text = this.overlaid(fields, c), link = fields.link();
+          const text = this.overlaid(fields, c, cp), link = fields.link();
           if (text) runs.push({ ...this.look(c), ...(link ? { link } : {}), text });
           continue;
         }
@@ -1076,12 +1078,12 @@ class DocReader {
    * The innermost field ended at a character that looks as `c`: the text it is on where it lays characters over one another and has no result
    * (Word's phonetic guides and enclosed characters: overlaidText), else ''. In another field's instruction it is part of that.
    */
-  private overlaid(fields: FieldStack, c: Chp): string {
-    const code = fields.end(), got = code !== undefined ? overlaidText(code) : null;
+  private overlaid(fields: FieldStack, c: Chp, at: number): string {
+    const code = fields.end(at), got = code !== undefined ? equationText(code) : null;
     if (!got || c.deleted || c.hidden) return '';
     const outer = fields.code();
     if (outer) { outer.code += got.text; return ''; }
-    this.warnings.add(got.guide ? GUIDES_NOTE : ENCLOSED_NOTE);
+    this.warnings.add(got.note);
     return got.text;
   }
 
@@ -1265,9 +1267,9 @@ class DocReader {
       const started = bookmarks.get(cp);
       if (started) pushAll(pendingMarks, started);
       if (code === 0x13) { fields.begin(); continue; }
-      if (code === 0x14 && fields.length) { fields.separate(); continue; }
+      if (code === 0x14 && fields.length) { fields.separate(cp); continue; }
       if (code === 0x15 && fields.length) {
-        const text = this.overlaid(fields, c);
+        const text = this.overlaid(fields, c, cp);
         if (text) putText(text, this.look(c), fields.link(), fc);
         continue;
       }
