@@ -18,6 +18,7 @@ import { nameFormulaAt } from '../sheet/formula';
 import {
   CondFormat, CfRule, CfLook, CfOp, CfValue, IconSetName, newCondFormat, scaleRule, describeRule,
   PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour, ruleHome, betweenFormula,
+  isTrueFalse,
 } from '../sheet/conditional';
 import { CONDITIONAL, ruleOutside } from '../sheet/rule-moves';
 import { textInput } from '../io/xlsx';
@@ -60,7 +61,7 @@ function compareRule(op: CfOp, typed: string[], look: CfLook, ranges: Range[]): 
   const operand = (t: string) => {
     if (t.trim().startsWith('=')) return t.trim().slice(1);
     const v = numOrText(t);
-    return typeof v === 'number' ? String(v) : `"${v.replace(/"/g, '""')}"`;
+    return typeof v === 'number' ? String(v) : isTrueFalse(v) ? v.trim().toUpperCase() : `"${v.replace(/"/g, '""')}"`;
   };
   const home = ruleHome(ranges), x = cellName(home.row, home.col);
   const [a, b] = given.map((t) => `(${operand(t)})`);

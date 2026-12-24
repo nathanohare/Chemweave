@@ -295,6 +295,8 @@ interface Field {
   inst: string; depth: number; link?: string; outer: Field | null;
   /** Its result showed something (text or an object). */
   shown?: boolean;
+  /** Whether it is an EQ field (found once), and the spaces its result starts with, shown once something follows them. */
+  eq?: boolean; lead?: string;
   /** Its result has hidden text. */
   hidden?: boolean;
   /** Its instruction, read so far, is inside a quoted argument. */
@@ -804,9 +806,11 @@ class RtfReader {
         let end = x.length;
         for (let i = sep ? x.lastIndexOf(sep) : 0; i > 0; i = x.lastIndexOf(sep!, i - 1)) { // bounded: each step goes back in the line
           const piece = x.slice(i + sep!.length, end), whole = end < x.length ? piece.replace(/,$/, '') : piece;
-          if ((end < x.length && whole === piece) || !whole.split(',').every((p) => isPageLabel(p.trim()))) break;
+          // (between two spaces a number's comma tells the pages from the entry's own numbers; another separator does by itself: "aspirin; 4; 5")
+          if ((end < x.length && whole === piece && !sep!.trim()) || !whole.split(',').every((p) => isPageLabel(p.trim()))) break;
           // (after a space, a letter or a capital can be the entry's own: "vitamin C", "vitamin B12", "factor VIII")
-          if (sep!.trim() || /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(whole)) places.push(i);
+          // (after another one, a capital that is no page number likely: "vitamin; C")
+          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(whole)) places.push(i);
           end = i;
         }
         // (an entry that ends in numbers of its own has few of them)
@@ -933,10 +937,15 @@ class RtfReader {
 
   /** An EQ field that lays characters over one another, with no result: the text it is on, Word's phonetic guides and enclosed characters; any other EQ field is said to be left out (equationText). */
   private overlaidField(inst: string): void {
-    const got = this.st.dest === 'text' && !this.st.hidden ? equationText(inst) : null;
+    const within = this.st.dest === 'fldinst' && this.field?.outer && MARK_FIELD.test(this.field.outer.inst) ? this.field.outer : null;
+    // (an index entry is most often hidden text itself)
+    const got = within || (this.st.dest === 'text' && !this.st.hidden) ? equationText(inst) : null;
     if (!got) return;
+    if (this.field) this.field.lead = undefined;
     this.warnings.add(got.note);
-    this.chars(got.text);
+    // (nothing at all is no text: it would end the table before it)
+    if (within) within.inst += this.unSymbol(got.text).replace(/["\\]/g, '\\$&');
+    else if (got.text) this.chars(got.text);
   }
 
   /** The font of the text being read, as the font table names it. */
@@ -1111,6 +1120,10 @@ class RtfReader {
     if (t.trim()) this.numberMet = false;
     // (a SYMBOL field whose result is only spaces, as some programs write it, shows its instruction's character: symbolField)
     if (!t.trim() && !this.ownSign && this.field && !this.field.shown && symbolSign(this.field.inst, '')) return;
+    // (an EQ field's too, overlaidField; before other text they are text)
+    if (this.field && !this.field.shown) {
+      if (t.trim()) { if (this.field.lead) { t = this.field.lead + t; this.field.lead = undefined; } } else if ((this.field.eq ??= !!equationText(this.field.inst))) { this.field.lead = (this.field.lead ?? '') + t; return; }
+    }
     if (t.trim() || (t && this.field)) this.showed();
     // (a drop-down's choice is its own, from its entries, not the text it showed)
     if (this.field?.drop && this.isDropDown(this.field)) return;

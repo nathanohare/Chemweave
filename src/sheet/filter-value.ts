@@ -5,25 +5,46 @@ import { keyOf } from './refs';
 import type { Sheet } from './workbook';
 import { dateKind, formatValue } from './numfmt';
 import { readTyped } from './values';
+import { formatUnit } from './units';
 
 type Rows = Pick<Range, 'r1' | 'r2'>;
 
 /**
  * What a filter compares with: the number typed (1,000, 50%, a date's day number), else the text.
+ * One with a unit is in the column's own: 30 min in a column of hours is 0.5, and a unit the column can't be in stays text.
  * In a column that holds only text, what isn't a plain number stays text ("1-2" is a code there, not a date).
  */
 export function filterValue(s: Sheet, rows: Rows, col: number, text: string): number | string {
   const typed = readTyped(text).value;
-  if (typeof typed !== 'number') return text;
-  if (Number.isFinite(Number(text))) return typed;
-  let words = false;
-  for (let r = rows.r1; r <= rows.r2; r++) {
+  if (typeof typed !== 'number' && !/^\s*[+\-−]?\.?\d/.test(text)) return text;
+  if (typeof typed === 'number' && Number.isFinite(Number(text))) return typed;
+  let words = false, other = false, first = -1;
+  for (let r = rows.r1, seen = 0; r <= rows.r2 && seen < UNIT_CELLS; r++) {
     const v = s.values.get(keyOf(r, col));
     if (v === undefined || v === null || v === '') continue;
-    if (typeof v !== 'string') return typed;
-    words = true;
+    if (typeof v === 'string') { words = true; continue; }
+    other = true;
+    if (typeof v !== 'number') continue;
+    seen++;
+    if (formatUnit(s.styleAt(r, col)?.numFmt ?? '')) { first = r; break; }
+    if (first < 0) first = r;
   }
-  return words ? text : typed;
+  if (first >= 0) return inUnit(s, first, col, typed, text);
+  return typeof typed !== 'number' || (words && !other) ? text : typed;
+}
+
+/** How many numbers of a column are looked at for one whose format shows a unit. */
+const UNIT_CELLS = 1000;
+
+/** What was typed, as a number in the unit a cell's format or its heading shows; the text itself where that unit can't say it. */
+function inUnit(s: Sheet, row: number, col: number, typed: unknown, text: string): number | string {
+  const unit = formatUnit(s.styleAt(row, col)?.numFmt ?? '');
+  // (a unit only this column's format knows, "0 kg", typed the same way)
+  const same = unit ? /^\s*([+\-−]?[\d.,]+)\s*(\S.*)$/.exec(text) : null;
+  const { input } = same && same[2].trim() === unit ? { input: same[1] } : s.unitEntryAt(row, col, text);
+  if (input.startsWith("'")) return text;
+  const v = readTyped(input).value;
+  return typeof v === 'number' ? v : typeof typed === 'number' ? typed : text;
 }
 
 /** A filter's value as its box shows it again: a date or percentage as the column shows them, when that reads back as the same number. */

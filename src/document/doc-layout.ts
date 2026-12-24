@@ -1364,7 +1364,8 @@ export class DocLayouter {
         const own = sum(laid[q].lines.map(heightOf)), feet = laid[q].lines.flatMap(lineFeet);
         for (const id of feet) ids.push(id);
         need += own + (q < p ? (paras[q].spaceAfter ?? 0) + (paras[q + 1].spaceBefore ?? 0) : 0);
-        if (need + noteArea(ids) > textH) return q === p && own <= textH;
+        // (one its own footnotes take past a page goes whole without them, but under a heading kept with it, which would be left alone)
+        if (need + noteArea(ids) > textH) return q === p && own <= textH && !(p > 0 && paras[p - 1].keepNext && !startsAnew(p));
       }
       return true;
     };
