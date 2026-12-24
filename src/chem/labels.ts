@@ -4443,7 +4443,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     const onium = r.g && !charge && !nick && ext < 2 ? leadingOnium(label) : null;
     if (r.g && onium && !onium.rest && onium.element !== 'N' && !r.over.length && (onium.hydrogens === 1 || (!ext && !onium.hydrogens))) {
       const p = r.g.atoms.findIndex((a) => a.z === (onium.element === 'P' ? 15 : 33));
-      r.over = [{ atom: p, z: r.g.atoms[p].z, used: 4 + ext, max: 3, h: onium.hydrogens }];
+      if (p >= 0) r.over = [{ atom: p, z: r.g.atoms[p].z, used: 4 + ext, max: 3, h: onium.hydrogens }]; // (Me3PtBu read as platinum has no P)
     }
     const anion = r.g && phosphateDianion(r.g, ext, charge);
     if (anion) { r.dianion = true; r.g = anion.g; r.over = b.overValent().filter((o) => o.atom !== anion.at); }

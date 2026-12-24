@@ -72,6 +72,7 @@ describe('a nitrile, azide, nitro or isothiocyanate written first', () => {
 describe('a metal written after its ligands, or with a phosphine without brackets', () => {
   it.each([
     ['(HPPh2)2PdCl2', 'PdCl2(HPPh2)2'], ['(Ph2PH)2PdCl2', 'PdCl2(HPPh2)2'], ['(HPtBu2)2PdCl2', 'PdCl2(HPtBu2)2'], ['ClPd(Me3P)2', 'PdCl(PMe3)2'], ['ClPd(MePPh2)2', 'PdCl(PPh2Me)2'], ['PdCl2(PhPMe2)2', 'PdCl2(PMe2Ph)2'], ['(tBuPPh2)2PdCl2', 'PdCl2(PPh2tBu)2'], ['PdCl2(tBu2PPh)2', 'PdCl2(PtBu2Ph)2'], ['ClPd(OC)2', 'PdCl(CO)2'], ['(CO)4Fe', 'Fe(CO)4'],
+    // no source needed: the same complex written both ways round
     ['(CO)5MnBr', 'Mn(CO)5Br'], ['Cl2(PPh3)2Pd', 'PdCl2(PPh3)2'], ['ClPdPPh3Cl', 'PdCl2(PPh3)'], ['PdPPh3Cl2', 'PdCl2(PPh3)'], ['PdPPh3(OAc)2', 'Pd(OAc)2(PPh3)'], ['AuPPh3Cl', 'AuCl(PPh3)'], ['(CO)8Co2', 'Co2(CO)8'],
   ])('%s is %s', (label, same) => {
     for (const bonds of [0, 1]) expect(saved(drawn(label, bonds)), String(bonds)).toBe(saved(drawn(same, bonds)));
@@ -104,6 +105,7 @@ describe('a phosphonium or ammonium salt written as one formula', () => {
     expect(warned(drawn(label, 1))).toContain("can't be read");
   });
   it('the cation without its plus is marked, and an amine salt on a chain is not one of these', () => {
+    for (const label of ['Me3PtBu', '[PtBu2Me2]']) for (const bonds of [0, 1]) expect(() => warned(drawn(label, bonds)), label).not.toThrow();
     for (const label of ['HPtBu3', 'HPCy3', 'PPh3H']) for (const bonds of [0, 1]) expect(warned(drawn(label, bonds)), label).toContain(`has ${4 + bonds} bonds`);
     expect(warned(drawn('HPPh2', 1))).toBe('');
     expect(warned(drawn('PPh2', 1))).toBe('');
