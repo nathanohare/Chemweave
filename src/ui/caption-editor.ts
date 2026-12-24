@@ -176,8 +176,8 @@ export class CaptionEditor {
     ta.addEventListener('compositionupdate', (e) => this.ed.compositionUpdate(e.data ?? ''));
     ta.addEventListener('compositionend', (e) => { this.ed.compositionEnd(e.data ?? ''); this.syncInput(); });
     ta.addEventListener('copy', (e) => this.copy(e, false));
-    ta.addEventListener('cut', (e) => this.copy(e, true));
-    ta.addEventListener('paste', (e) => this.paste(e));
+    ta.addEventListener('cut', (e) => { this.closeMenu(); this.copy(e, true); });
+    ta.addEventListener('paste', (e) => { this.closeMenu(); this.paste(e); });
     // touch mode: the field covers the text so Apple Pencil's Scribble can write into it
     for (const t of ['pointerdown', 'pointerup', 'pointercancel'] as const) ta.addEventListener(t, (e) => this.padPointer(e));
     // (and a right-click or the wheel over it goes to the drawing under it: its menu, zoom and scrolling;

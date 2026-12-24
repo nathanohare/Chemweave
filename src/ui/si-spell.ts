@@ -412,14 +412,12 @@ export function spellingMenu(box: HTMLElement, e: MouseEvent, at?: { x: number; 
   checkSpelling(box, { x, y });
   const f = (formatting.get(box) ?? []).find((i) => hit(i.r, x, y));
   const items: Item[] = [];
-  // (a box that can't be typed into: what is wrong is said, and nothing can be changed)
-  const open = box.contentEditable !== 'false';
   if (f) {
     const word = f.r.toString();
     const all = (formatting.get(box) ?? []).length;
     items.push([f.issue.message, () => {}, false]);
-    items.push([`Fix: ${f.issue.fixed}`, () => fix(box, f), open]);
-    if (all > 1) items.push([`Fix All ${all} Formatting Problems in This Text`, () => void fixAll(box), open]);
+    items.push([`Fix: ${f.issue.fixed}`, () => fix(box, f)]);
+    if (all > 1) items.push([`Fix All ${all} Formatting Problems in This Text`, () => void fixAll(box)]);
     items.push(null);
     if (f.issue.kind === 'formula' || f.issue.kind === 'solvent') items.push([`Leave “${word}” as Written in This Project`, () => void addToProject(word), !!project && !project.readOnly]);
     items.push([`Ignore “${word}” Until Chemweave Closes`, () => { ignored.add(word.toLowerCase()); recheckAll(); }]);
@@ -429,7 +427,7 @@ export function spellingMenu(box: HTMLElement, e: MouseEvent, at?: { x: number; 
     if (!r) return false;
     const word = r.toString();
     const sugg = speller.suggestions(word);
-    for (const w of sugg) items.push([w, () => replace(box, r, word, w), open]);
+    for (const w of sugg) items.push([w, () => replace(box, r, word, w)]);
     if (!sugg.length) items.push(['No Suggestions', () => {}, false]);
     items.push(null);
     items.push([`Add “${word}” to This Project’s Dictionary`, () => void addToProject(word), !!project && !project.readOnly]);

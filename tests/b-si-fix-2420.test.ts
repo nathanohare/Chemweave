@@ -111,12 +111,6 @@ describe('a Fix right after the paragraph changed', () => {
       box.remove();
     }
   });
-  it('is not offered in a box that is read-only, whose problem is still named', () => {
-    const box = boxOf('Then H2SO4 was added.');
-    box.contentEditable = 'false';
-    expect(rightClick(box, 'H2SO4')).toBe(true);
-    expect([...document.querySelectorAll<HTMLButtonElement>('.popup-menu button')].find((b) => b.textContent!.startsWith('Fix:'))!.disabled).toBe(true);
-  });
   it('leaves a word underlined that the click put the caret after', async () => {
     const box = boxOf('Then H2SO4 and PdCl2');
     getSelection()!.collapse(box.firstChild, box.textContent!.length);
@@ -150,6 +144,9 @@ describe('the right-click menu of text on the Canvas', () => {
     expect(document.querySelector('.text-menu')).toBeNull();
     const b = caption();
     b.field.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'a', cancelable: true }));
+    expect(document.querySelector('.text-menu')).toBeNull();
+    const c = caption();
+    c.field.dispatchEvent(Object.assign(new Event('paste', { cancelable: true }), { clipboardData: { getData: () => '', files: [], items: [], types: [] } }));
     expect(document.querySelector('.text-menu')).toBeNull();
   });
 });
