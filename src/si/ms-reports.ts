@@ -126,7 +126,7 @@ export function vendorRawKind(name: string): string | null {
 export const rawDataMessage = (name: string, kind: string): string =>
   `${name} is ${kind}: the instrument's own format, which Chemweave can't read. It is kept with the compound. To fill in the found m/z automatically, also add a report exported from the instrument software (PDF or CSV), or convert the data to mzML with ProteoWizard MSConvert (free) and add that.`;
 
-export const pictureMessage = (name: string): string => `${name} is a picture: it is kept (and can be printed), but numbers can't be read from pictures. Type the found m/z yourself.`;
+export const pictureMessage = (name: string): string => `${name} is a picture: it is kept${/\.tiff?$/i.test(name) ? '' : ' (and can be printed)'}, but numbers can't be read from pictures. Type the found m/z yourself.`;
 
 function kindName(name: string): string {
   const ext = extOf(name);

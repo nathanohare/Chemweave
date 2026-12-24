@@ -9698,9 +9698,9 @@ export class Editor {
     const was = new Map([...s.atoms].flatMap((id) => { const a = doc.atoms.get(id); return a ? [[id, { x: a.x, y: a.y }] as const] : []; }));
     // (repeat brackets made bigger can come to reach round an atom of a structure beside theirs)
     const held = [...shapes].some((id) => doc.shapes.get(id)?.repeat) ? bracketedCopy(doc, s.atoms) : null;
-    // (and a structure made bigger can reach into the brackets of one that isn't)
+    // (and a structure made bigger or smaller can come into the brackets of one that isn't)
     const beside: Doc[] = [], seen = new Set<number>();
-    if (f > 1 && s.atoms.size && doc.shapes.size > shapes.size) for (const g of repeatGroups(doc)) {
+    if (s.atoms.size && doc.shapes.size > shapes.size) for (const g of repeatGroups(doc)) {
       if (!g.inner.length || shapes.has(g.label.id) || shapes.has(g.other.id) || seen.has(g.inner[0])) continue;
       const whole = doc.fragmentOf(g.inner[0]), copy = bracketedCopy(doc, whole);
       for (const id of whole) seen.add(id);

@@ -2,7 +2,7 @@
 // molfiles back (for pasted SMILES). Abbreviation labels are expanded into real atoms so
 // formula, mass and stereo come out right; "R"-type labels become dummy atoms.
 
-import { crosses } from '../geom';
+import { crosses, turnAbout } from '../geom';
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
 import { oneCharge } from '../label-charge';
@@ -14,7 +14,7 @@ import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
 import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph } from './labels';
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
-import { onContactsOnly, stereoAnchor, stereoSense } from './stereo';
+import { onContactsOnly, stereoAnchor, stereoSense, wedgeEnd } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { ringsThroughBond } from './rings-through-bond';
 import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
@@ -48,7 +48,7 @@ export interface MolExport {
   typed?: TypedAtoms[];
   /** Labels that could not be interpreted (shown as warnings). */
   unknownLabels: string[];
-  /** Molfile atoms that belong to multi-atom labels (positions made up, so no stereo label for them). */
+  /** Molfile atoms that belong to multi-atom labels (positions made up, so no stereo label for them), but for the atom a wedged or doubly bonded label between two bonds is on. */
   inLabel: number[];
   /**
    * Molfile atoms that stand for undefined groups (R, Ar, labels that can't be read), each with
@@ -1327,7 +1327,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (hydrogens written on an element the engine counts otherwise, PbH4 or SnH4: kept by its valence)
       const stated = missing <= 0 && !ga.dummy ? statedValence(ga, used[k])
         // (an oxide's metal in a low state, Al2O or Mg2O, which the engine fills with hydrogens; metalOxide)
-        ?? (ga.hCount === 0 && !ga.charge && used[k] > 0 && isMetal(ga.z) && !hasImplicitH(ga.z) ? Math.round(used[k]) : undefined) : undefined;
+        ?? (ga.hCount === 0 && !ga.charge && (used[k] > 0 || g.atoms.length > 1) && isMetal(ga.z) && !hasImplicitH(ga.z) ? Math.round(used[k]) : undefined) : undefined;
       const ang = k * 2.4, r = k === 0 ? 0 : 0.35 + 0.05 * k;
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
       atoms.push({
@@ -1453,21 +1453,35 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // marked as a superatom S-group with the label, so other programs (and this one) show the label.
     // (laid out for the engine too where the group has stereo, which the places show)
     let laid: { x: number; y: number }[] | null = null;
+    // (whether it is between two bonds at an angle, not in a line or among three: only then does the drawing say which side its group is on)
+    let bent = false;
+    // (nor with two groups of its own on that atom, CMe(OH) or CMe(OH)CH2: the text doesn't say which is on which side)
+    const groups = g.bonds.filter((b) => (b.a === 0 || b.b === 0) && (g.atoms[b.a === 0 ? b.b : b.a].z !== 1 || !!g.atoms[b.a === 0 ? b.b : b.a].iso)).length;
+    const twoSides = groups > (bridgeEnd.has(id) ? 2 : 1);
     const marked = !opts.stereo && hasStereoMarks(g);
     if (marked) stereoLabels.push({ base, g });
-    if (files || marked) {
+    // (and where it is between two atoms, so that a wedge from it says the same to the engine as in a file, however the drawing is turned)
+    // (with a wedge from it too, CHMe in a chain: its group goes where the drawing leaves room for it, opposite its bonds, which the wedge is read by)
+    // (and with a double bond from it, =CMe–, whose E or Z the group's place shows)
+    const shown = doc.degree(id) > 1 && (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order === 2 || wedgeEnd(doc, b)?.at === id; });
+    if (files || marked || shown || bridgeEnd.has(id)) {
       const near = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => inSet.has(n)).map((n) => stand?.moves.get(n) ?? doc.atoms.get(n)!);
       const mx = near.reduce((t, p) => t + (p.x - first.x) / L, 0) / (near.length || 1), my = near.reduce((t, p) => t - (p.y - first.y) / L, 0) / (near.length || 1);
       const len = Math.hypot(x - mx, y - my);
-      laid = layOutGroup(g, x, y, near.length && len > 1e-6 ? { x: (x - mx) / len, y: (y - my) / len } : { x: 1, y: 0 });
+      if (near.length === 2) {
+        const [p, q] = near.map((n) => { const u = (n.x - first.x) / L - x, v = -(n.y - first.y) / L - y, d = Math.hypot(u, v) || 1; return { x: u / d, y: v / d }; });
+        bent = Math.hypot(p.x + q.x, p.y + q.y) > 0.1;
+      }
       // (one between two atoms: its atoms along the line where the label is, each end towards its own neighbor)
       const link = bridgeEnd.get(id), far = link && doc.bonds.get(link.second);
+      if (!link || !far) laid = layOutGroup(g, x, y, near.length && len > 1e-6 ? { x: (x - mx) / len, y: (y - my) / len } : { x: 1, y: 0 });
+      if (laid && shown && near.length > 1 && len > 1e-6) laid = turnedAway(g, laid, { x: x - mx, y: y - my });
       if (link && far) {
         const q = doc.atoms.get(far.a1 === id ? far.a2 : far.a1)!, to = stand?.moves.get(q.id) ?? q;
         const other = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).find((b) => b !== far)!;
         const p = doc.atoms.get(other.a1 === id ? other.a2 : other.a1)!, from = stand?.moves.get(p.id) ?? p;
         const dx = to.x - from.x, dy = from.y - to.y, d = Math.hypot(dx, dy) || 1;
-        laid = alongLink(g, link.at).map(([s, t]) => ({ x: x + (s * dx - t * dy) / d, y: y + (s * dy + t * dx) / d }));
+        laid = alongLink(g, link.at, bendSide(from, at, to)).map(([s, t]) => ({ x: x + (s * dx - t * dy) / d, y: y + (s * dy + t * dx) / d }));
       }
       if (files && asGroup(g, a.label!, labelZ(g, a.z), doc.degree(id) > 0)) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: a.label! });
     }
@@ -1535,7 +1549,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const fixed = new Map<number, { val: number; rad: number }>();
     const abbreviation = !!(a.group || NICKNAMES[a.label!]);
     // (one atom too, a CH2 radical contracted under a name of its own: [CH2] keeps its two hydrogens)
-    if ((g.atoms.length > 1 || (abbreviation && val === undefined)) && (abbreviation || g.atoms.some((ga) => (ga.hCount && STATED_H(ga.z)) || (ga.hCount === 0 && DIVALENT.has(ga.z) && !ga.charge)))) {
+    if ((g.atoms.length > 1 || (abbreviation && val === undefined)) && (abbreviation || g.atoms.some((ga) => (ga.hCount !== undefined && !ga.dummy && (ga.hCount || isMetal(ga.z)) && STATED_H(ga.z)) || (ga.hCount === 0 && DIVALENT.has(ga.z) && !ga.charge)))) {
       const used = g.atoms.map((_, k) => (k === 0 ? own : 0));
       // (a bond that meets another atom of the label, by its BeginAttach or EndAttach, counts on
       // that atom, not the first: F–CH2SiH2–Cl keeps both of the SiH2's hydrogens)
@@ -1552,7 +1566,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         if (ga.hCount === undefined || ga.dummy) return;
         if (!hasImplicitH(ga.z) || ga.z === 50) {
           // (hydrogens written on an element the engine counts otherwise, the SnH2 or PbH2 of a label: kept by its valence)
-          const v = statedValence(ga, used[k] - coordAt[k], ga.charge + (k === qAt ? q : 0));
+          // (a metal whose label says it has none, (PPh3)2SnCl2 or (THF)2Pb: its bonds only)
+          const v = ga.hCount === 0 && isMetal(ga.z) ? Math.round(used[k] - coordAt[k]) : statedValence(ga, used[k] - coordAt[k], ga.charge + (k === qAt ? q : 0));
           if (v !== undefined) { fixed.set(k, { val: v, rad: 0 }); return; }
           if (!hasImplicitH(ga.z)) return;
         }
@@ -1582,7 +1597,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const fx = fixed.get(k);
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
       map.push(k === 0 ? id : -1);
-      if (g!.atoms.length > 1) inLabel.push(base + k);
+      // (the atom the label is on has its own place, opposite its bonds, where it is laid out for its wedge or double bond: CHMe shows its R or S)
+      if (g!.atoms.length > 1 && !(k === 0 && laid && shown && bent && !twoSides)) inLabel.push(base + k);
     });
     // (a chain double bond inside the label, the CH=CH of CH=CHCH3, is "cis or trans", 3, as a
     // written group's is: its atoms are placed by the layout, not drawn, so their coordinates must
@@ -2001,9 +2017,10 @@ function multipleGroups(groups: RepeatToWrite[], map: number[], sgroups: MSgroup
 
 /**
  * Where the atoms of a group with a bond at each end (labelBridge) go, along the line from one neighbor to the other and
- * across it, in bond lengths: the chain from its first atom to atom `end` within the label's half bond, its other atoms beside it.
+ * across it, in bond lengths: the chain from its first atom to atom `end` within the label's half bond, its other atoms beside it,
+ * the first of them on `side` (bendSide), where the drawing has room for it.
  */
-function alongLink(g: MiniGraph, end: number): [number, number][] {
+export function alongLink(g: MiniGraph, end: number, side = 1): [number, number][] {
   const from = new Map<number, number>([[0, -1]]), queue = [0];
   for (const k of queue) for (const b of g.bonds) if (b.a === k || b.b === k) { const o = b.a === k ? b.b : b.a; if (!from.has(o)) { from.set(o, k); queue.push(o); } }
   const path: number[] = [];
@@ -2016,7 +2033,26 @@ function alongLink(g: MiniGraph, end: number): [number, number][] {
     beside.set(p, n + 1);
     out.set(k, [s + 0.05 * n, t + (t < 0 || (!t && n % 2) ? -0.25 : 0.25)]);
   }
-  return g.atoms.map((_, k) => out.get(k) ?? [0, 0]);
+  return g.atoms.map((_, k) => { const [s, t] = out.get(k) ?? [0, 0]; return [s, t * side]; });
+}
+
+/**
+ * The side of a bend `from`–`at`–`to` on the page its outer edge is on: 1 left of the way from `from` to `to`, as for three in a line, −1 right of it.
+ * What a label there has beside its chain, the OH of CH(OH)CH2, goes on it, so that a drawing and its mirror image are mirror images.
+ */
+export function bendSide(from: { x: number; y: number }, at: { x: number; y: number }, to: { x: number; y: number }): 1 | -1 {
+  const ux = to.x - from.x, uy = to.y - from.y, vx = at.x - from.x, vy = at.y - from.y;
+  return ux * vy - uy * vx > 0.05 * Math.hypot(ux, uy) * Math.hypot(vx, vy) ? -1 : 1;
+}
+
+/** A label's atoms as laid out, turned about the first so that the bonds from it to the others point, taken together, along `away`. */
+function turnedAway(g: MiniGraph, laid: { x: number; y: number }[], away: { x: number; y: number }): { x: number; y: number }[] {
+  const o = laid[0];
+  let x = 0, y = 0;
+  for (const b of g.bonds) if (b.a === 0 || b.b === 0) { const p = laid[b.a === 0 ? b.b : b.a], d = Math.hypot(p.x - o.x, p.y - o.y) || 1; x += (p.x - o.x) / d; y += (p.y - o.y) / d; }
+  if (Math.hypot(x, y) < 1e-6) return laid;
+  const turn = (Math.atan2(away.y, away.x) - Math.atan2(y, x)) * 180 / Math.PI;
+  return laid.map((p) => turnAbout(p, o, turn));
 }
 
 /**
