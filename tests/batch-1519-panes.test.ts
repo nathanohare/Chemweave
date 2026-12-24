@@ -416,7 +416,7 @@ describe('R-Group Table', () => {
     i.dispatchEvent(e);
   };
   const pasted = (at: string, text: string, labels = ['R1', 'R2']) => {
-    const g = rGroupGrid(labels, [], (i) => String(i + 1));
+    const g = rGroupGrid(labels, []);
     document.body.replaceChildren(g.el);
     paste(box(g.el, at), text);
     return g.read();
@@ -425,13 +425,13 @@ describe('R-Group Table', () => {
   it('leaves out a pasted table\'s header with a No. column or further columns', () => {
     const want = [{ number: '1a', values: ['Me', 'Cl'] }, { number: '1b', values: ['Et', 'Br'] }];
     expect(pasted('Compound 1 number', 'No.\tR1\tR2\n1a\tMe\tCl\n1b\tEt\tBr\n')).toEqual(want);
-    expect(pasted('Compound 1 number', 'Compound\tR1\tR2\tYield\n1a\tMe\tCl\t90\n1b\tEt\tBr\t85\n')).toEqual(want);
-    expect(pasted('Compound 1 R1', 'R1\tR2\tYield\nMe\tCl\t90\n')).toEqual([{ values: ['Me', 'Cl'] }]);
-    expect(pasted('Compound 1 R2', 'R2\tYield\nCl\t90\n')).toEqual([{ values: ['', 'Cl'] }]);
+    expect(pasted('Compound 1 number', 'Compound\tR1\tR2\tYield\n1a\tMe\tCl\t90\n1b\tEt\tBr\t85\n')).toEqual([{ ...want[0], own: { '1:Yield': '90' } }, { ...want[1], own: { '1:Yield': '85' } }]);
+    expect(pasted('Compound 1 R1', 'R1\tR2\tYield\nMe\tCl\t90\n')).toEqual([{ values: ['Me', 'Cl'], own: { '1:Yield': '90' } }]);
+    expect(pasted('Compound 1 R2', 'R2\tYield\nCl\t90\n')).toEqual([{ values: ['', 'Cl'], own: { '1:Yield': '90' } }]);
     // a first row that is a compound is kept, whatever its number
     expect(pasted('Compound 1 number', 'No.\tMe\tCl\n1b\tEt\tBr\n')).toEqual([{ number: 'No.', values: ['Me', 'Cl'] }, want[1]]);
     // (only numbers pasted: nothing to compare, nothing left out)
-    const g = rGroupGrid(['R1'], [{ values: ['Me'] }, { values: ['Et'] }], (i) => String(i + 1));
+    const g = rGroupGrid(['R1'], [{ values: ['Me'] }, { values: ['Et'] }]);
     paste(box(g.el, 'Compound 1 number'), '1a\n1b\n');
     expect(g.read().map((r) => r.number)).toEqual(['1a', '1b']);
   });
@@ -439,7 +439,7 @@ describe('R-Group Table', () => {
 
 describe('R-Group Table, a compound whose group reads as the column does', () => {
   const paste = (labels: string[], at: string, text: string) => {
-    const g = rGroupGrid(labels, [], (i) => String(i + 1));
+    const g = rGroupGrid(labels, []);
     document.body.replaceChildren(g.el);
     const e = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: { getData: (t: string) => string } };
     e.clipboardData = { getData: () => text };
@@ -462,9 +462,10 @@ describe('R-Group Table, a compound whose group reads as the column does', () =>
     expect(paste(['Ar', 'X'], 'number', '1a\tAr\tCl\n1b\tPh\tCl\n')).toEqual(['1a Ar Cl', '1b Ph Cl']);
     expect(paste(['Ar', 'X'], 'Ar', 'Ar\tCl\nPh\tCl\n')).toEqual([' Ar Cl', ' Ph Cl']);
   });
-  it('is kept in every table of numbered compounds, and every named header is left out', () => {
-    const names = ['Ar', 'R', 'X', 'R1', "R'"];
-    for (const a of names) for (const b of [undefined, ...names]) {
+  // (a test for each first label: some 300 tables in all are too many for one test's time on a busy computer)
+  const names = ['Ar', 'R', 'X', 'R1', "R'"];
+  it.each(names)('is kept in every table of numbered compounds, and every named header is left out (%s)', (a) => {
+    for (const b of [undefined, ...names]) {
       if (a === b) continue;
       const L = b ? [a, b] : [a];
       for (const more of ['', '\t90', '\tYield']) {
@@ -475,7 +476,9 @@ describe('R-Group Table, a compound whose group reads as the column does', () =>
   });
   it('leaves out a header typed another way, or with other columns', () => {
     const L = ['R1', 'R2'];
-    for (const h of ['No.\tr1\tr2', 'No.\tR₁\tR²', 'No.\tR1\t', 'Kennung\tR1\tR2', '\tR1\tR2', 'Entry\tR1\tYield']) expect(paste(L, 'number', `${h}\n1a\tMe\tCl\n`)).toEqual(['1a Me Cl']);
+    for (const h of ['No.\tr1\tr2', 'No.\tR₁\tR²', 'No.\tR1\t', 'Kennung\tR1\tR2', '\tR1\tR2']) expect(paste(L, 'number', `${h}\n1a\tMe\tCl\n`)).toEqual(['1a Me Cl']);
+    // (what is under Yield is a yield, not an R2)
+    expect(paste(L, 'number', 'Entry\tR1\tYield\n1a\tMe\t85\n')).toEqual(['1a Me ']);
     // a numbered label names a place, never a group
     expect(paste(['R1'], 'R1', 'R1\nMe\nEt\n')).toEqual([' Me', ' Et']);
     expect(paste(L, 'R2', 'R2\nMe\nEt\n')).toEqual(['  Me', '  Et']);
