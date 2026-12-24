@@ -22,7 +22,8 @@ import type { Workbook } from './sheet/workbook';
 import { rowOf, colOf, cellName } from './sheet/refs';
 import { isInk } from './design/ink';
 import { stackItems } from './editor/stacking';
-import { shapeHit } from './objects';
+import { turnAbout } from './geom';
+import { shapeHit, shapeMid, shapeRect, shapeTurn } from './objects';
 import { slideCellLook, styledRuns } from './deck/table-styles';
 import { isCovered, NOTE_SCALE } from './table';
 import { drawnAtomIds } from './editor/frames';
@@ -202,7 +203,6 @@ function shapeName(s: Shape, n: number): string {
   return `Picture ${n}`;
 }
 
-const boxOf = (s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'>) => ({ x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) });
 type Box = { x1: number; y1: number; x2: number; y2: number };
 const overlaps = (a: Box, b: Box) => a.x1 < b.x2 - 0.5 && b.x1 < a.x2 - 0.5 && a.y1 < b.y2 - 0.5 && b.y1 < a.y2 - 0.5;
 const holds = (a: Box, x: number, y: number) => x >= a.x1 && x <= a.x2 && y >= a.y1 && y <= a.y2;
@@ -237,10 +237,10 @@ export function roughCaptionBox(c: Caption, size: number): Box {
 /** The background color `fg` stands out from least. */
 const hardest = (fg: string, bgs: string[]): string => bgs.reduce((a, b) => (contrastRatio(fg, b) < contrastRatio(fg, a) ? b : a));
 
-/** The lightest and darkest of several colors (blends stacked on blends would double them each time). */
+/** The lightest and darkest of several colors and the one halfway down the list between them (blends stacked on blends would double them each time). */
 function ends(list: string[]): string[] {
   const known = list.filter((c) => hexOf(c)).sort((a, b) => luminance(hexOf(a)!) - luminance(hexOf(b)!));
-  return known.length > 2 ? [known[0], known[known.length - 1]] : [...new Set(list)];
+  return known.length > 3 ? [known[0], known[known.length >> 1], known[known.length - 1]] : [...new Set(list)];
 }
 
 /** What makes a drawing (or one slide, or a design) hard to use with a screen reader or to read. */
@@ -281,12 +281,13 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   // (a fill with no color of its own is drawn in its outline's, else black, as the renderer's fillInk; a
   // see-through fill (Transparency) is seen mixed with what is behind it, a faded one as the light tint
   // it is drawn in, and a shaded or gradient one runs from one color to another: text has to stand out
-  // from both ends)
+  // from both ends and from the color halfway, where gray text on black to white would not show)
   const filled = [...doc.shapes.values()].filter((s) => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && s.filled && !s.hidden && (s.transparency ?? 0) < 1 && !isInk(s))
     .sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
   const fillOver = (s: Shape, under: string[]): string[] => {
     const ink = s.fillColor ?? s.color ?? '#000000', light = (k: number) => tint(ink, k);
-    const inks = s.fill === 'faded' ? [light(FADE)] : s.fill === 'shaded' ? [light(SHADE), ink] : s.fill === 'gradient' ? [ink, s.fill2 ?? '#ffffff'] : [ink];
+    const run = (from: string, to: string): string[] => { const a = hexOf(from), b = hexOf(to); return a && b ? [from, mix(a, b, 0.5), to] : [from, to]; };
+    const inks = s.fill === 'faded' ? [light(FADE)] : s.fill === 'shaded' ? run(light(SHADE), ink) : s.fill === 'gradient' ? run(ink, s.fill2 ?? '#ffffff') : [ink];
     const t = Math.max(0, Math.min(1, s.transparency ?? 0));
     if (!t) return inks;
     return ends(inks.flatMap((c) => under.map((u) => {
@@ -305,7 +306,7 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     // (on a canvas slide, what is behind it at each keyframe that shows it: it has to stand out at every one)
     const seen = (opts.screens ?? []).filter((v) => holds(v.view, mx, my));
     let bg = seen.length ? [...new Set(seen.flatMap((v) => over(v.fills, { x: (mx - v.view.x1) / v.k, y: (my - v.view.y1) / v.k })))] : over(opts.behind ?? [], { x: mx, y: my });
-    for (const s of filled) if ((stack.get(s) ?? 0) < top && holds(boxOf(s), mx, my)) bg = fillOver(s, bg);
+    for (const s of filled) if ((stack.get(s) ?? 0) < top && shapeHit(s, { x: mx, y: my }, 0)) bg = fillOver(s, bg);
     return bg;
   };
   // (at most 50 hard-to-read texts listed, as for a document or a workbook's cells)
@@ -327,7 +328,7 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   }
   for (const s of doc.shapes.values()) {
     if (!s.text?.runs.some((r) => r.text.trim()) || s.hidden) continue;
-    const under = bgAt(boxOf(s), s);
+    const under = bgAt(shapeRect(s), s);
     const bgs = (s.filled && (s.transparency ?? 0) < 1 ? fillOver(s, under) : under).map(hexOf).filter((x): x is string => !!x);
     if (!bgs.length) continue;
     const { runs } = s.text;
@@ -348,7 +349,8 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     const size = t.size ?? doc.style.captionSize;
     // (each cell's own place on the table: what is behind the table can change across it)
     const lay = layoutTable(t, doc.style.captionSize, (x, sz, _f, st) => arialWidth(x, sz, st.includes('bold')));
-    const behind = (b: Box) => bgAt({ x1: s.x1 + b.x1, y1: s.y1 + b.y1, x2: s.x1 + b.x2, y2: s.y1 + b.y2 }, s);
+    // (turned with the table)
+    const behind = (b: Box) => { const q = turnAbout({ x: s.x1 + (b.x1 + b.x2) / 2, y: s.y1 + (b.y1 + b.y2) / 2 }, shapeMid(s), shapeTurn(s)); return bgAt({ x1: q.x, y1: q.y, x2: q.x, y2: q.y }, s); };
     const text = (p: PlacedText | null) => behind(p ? { x1: p.x + p.lay.box.x1, y1: p.y + p.lay.box.y1, x2: p.x + p.lay.box.x2, y2: p.y + p.lay.box.y2 } : { x1: 0, y1: 0, x2: lay.width, y2: lay.height });
     /** The first of these runs that is hard to read on `fill`, listed (one for each table: the rest is the same fix). */
     const flag = (runs: TextRun[] | undefined, fill: string[], sz: number): boolean => {
@@ -389,7 +391,7 @@ export function titleOverlaps(doc: Doc, title: Caption, box: Box): boolean {
   order.forEach((it, i) => { for (const id of it.ids) rank.set(`${it.kind} ${id}`, i); });
   const mine = rank.get(`caption ${title.id}`) ?? Infinity;
   const behind = (kind: string, id: number) => (rank.get(`${kind} ${id}`) ?? -1) < mine;
-  for (const s of doc.shapes.values()) if (!s.hidden && !s.ring && !s.pin && overlaps(box, boxOf(s)) && behind('shape', s.id)) return true;
+  for (const s of doc.shapes.values()) if (!s.hidden && !s.ring && !s.pin && overlaps(box, shapeRect(s)) && behind('shape', s.id)) return true;
   for (const a of doc.atoms.values()) if (holds(box, a.x, a.y) && behind('structure', a.id)) return true;
   for (const r of doc.arrows.values()) if (!r.hidden && overlaps(box, { x1: Math.min(r.tail.x, r.head.x), y1: Math.min(r.tail.y, r.head.y), x2: Math.max(r.tail.x, r.head.x), y2: Math.max(r.tail.y, r.head.y) }) && behind('arrow', r.id)) return true;
   return false;

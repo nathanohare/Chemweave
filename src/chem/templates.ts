@@ -181,20 +181,25 @@ const BOND_DISPLAYS = new Set<unknown>(['solid', 'wedge', 'hashWedge', 'hash', '
 /** The bond orders the drawing has (model.ts Bond.order, and PARTIAL), for a variable attachment's order read from the settings file. */
 const BOND_ORDERS = new Set<unknown>([0.5, 1, 1.5, 2, 3, 4]);
 
-/** Own templates read from the settings file, keeping only ones that make sense. */
-export function parseOwnTemplates(raw: unknown): Template[] {
+/**
+ * Own templates read from the settings file, keeping only ones that make sense. `unread` is given the others as they
+ * were, to keep in the file (a later version's template, with a bond this one doesn't know) and to say so.
+ */
+export function parseOwnTemplates(raw: unknown, unread: unknown[] = []): Template[] {
   if (!Array.isArray(raw)) return [];
   const out: Template[] = [];
   // (each template's bonds that meet a later character of a label, by its place in `out`)
   const joinsOf = new Map<number, [number, number, number][]>();
-  for (const t of raw as Partial<Template>[]) {
-    if (!t || typeof t.id !== 'string' || typeof t.name !== 'string' || !Array.isArray(t.atoms) || !Array.isArray(t.bonds)) continue;
+  for (const was of raw as Partial<Template>[]) {
+    // (a bond with no look of its own may be written with a null one)
+    const t = was && Array.isArray(was.bonds) ? { ...was, bonds: was.bonds.map((b) => (Array.isArray(b) && b[3] === null ? b.slice(0, 3) as TemplateBond : b)) } : was;
+    if (!t || typeof t.id !== 'string' || typeof t.name !== 'string' || !Array.isArray(t.atoms) || !Array.isArray(t.bonds)) { if (t) unread.push(was); continue; }
     const n = t.atoms.length;
     // (a bond's order one the drawing has, and its look one it knows, as for a variable attachment's
     // bond below: a template with any other is left out; coordinators #1158)
     const atomsOk = n > 0 && t.atoms.every((a) => Array.isArray(a) && Number.isFinite(a[0]) && Number.isFinite(a[1]) && typeof a[2] === 'string');
     const bondsOk = t.bonds.every((b) => Array.isArray(b) && Number.isInteger(b[0]) && Number.isInteger(b[1]) && b[0] >= 0 && b[1] >= 0 && b[0] < n && b[1] < n && BOND_ORDERS.has(b[2]) && (b[3] === undefined || BOND_DISPLAYS.has(b[3])));
-    if (!atomsOk || !bondsOk) continue;
+    if (!atomsOk || !bondsOk) { unread.push(was); continue; }
     const attach = Number.isInteger(t.attach) && t.attach! >= 0 && t.attach! < n ? t.attach! : 0;
     const fuse = Array.isArray(t.fuse) && t.fuse.length === 2 && t.fuse.every((i) => Number.isInteger(i) && i >= 0 && i < n) ? t.fuse : undefined;
     const idx = (i: unknown) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < n;
@@ -208,7 +213,9 @@ export function parseOwnTemplates(raw: unknown): Template[] {
     const distinct = (l: unknown[]) => new Set(l).size === l.length;
     const variable = Array.isArray(t.variable) ? t.variable.filter((v) => Array.isArray(v) && idx(v[0]) && Array.isArray(v[1]) && Array.isArray(v[2])
       && v[2].length >= 2 && v[2].every(idx) && distinct(v[2]) && v[1].length >= 2 && v[1].every((i) => v[2].includes(i)) && distinct(v[1])
-      && !v[2].includes(v[0]) && (v[3] === undefined || BOND_DISPLAYS.has(v[3])) && (v[4] === undefined || v[4] === null || (Number.isInteger(v[4]) && v[4] >= 0)) && (v[5] === undefined || BOND_ORDERS.has(v[5]))) : [];
+      && !v[2].includes(v[0]) && (v[3] === undefined || v[3] === null || BOND_DISPLAYS.has(v[3])) && (v[4] === undefined || v[4] === null || (Number.isInteger(v[4]) && v[4] >= 0)) && (v[5] === undefined || v[5] === null || BOND_ORDERS.has(v[5])))
+      // (as few slots as it needs: an empty one is written to the file as null)
+      .map((v) => (v[3] !== null && v[5] !== null ? v : [v[0], v[1], v[2], ...(v[5] ? [v[3] ?? 'solid', v[4] ?? null, v[5]] : typeof v[4] === 'number' ? [v[3] ?? 'solid', v[4]] : v[3] ? [v[3]] : [])] as TemplateVariable)) : [];
     // (groups that share a point, by its number, share its atoms and ring too: a later one that
     // doesn't keeps a point of its own)
     const firstOf = new Map<number, TemplateVariable>();

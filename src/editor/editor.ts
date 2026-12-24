@@ -1607,9 +1607,10 @@ export class Editor {
   /** The selection without the members of these groups. */
   private lessGroups(groups: number[]): Selection {
     const doc = this.doc, s = this.sel, out = (g: number | undefined) => g === undefined || !groups.includes(g);
+    const held = new Set(groups.flatMap((g) => [...groupMembers(doc, g).atoms]));
     return {
-      atoms: new Set([...s.atoms].filter((id) => out(doc.atoms.get(id)?.grp))),
-      bonds: new Set([...s.bonds].filter((id) => out(doc.atoms.get(doc.bonds.get(id)?.a1 ?? -1)?.grp))),
+      atoms: new Set([...s.atoms].filter((id) => !held.has(id))),
+      bonds: new Set([...s.bonds].filter((id) => !held.has(doc.bonds.get(id)?.a1 ?? -1))),
       captions: new Set([...s.captions].filter((id) => out(doc.captions.get(id)?.grp))),
       arrows: new Set([...s.arrows].filter((id) => out(doc.arrows.get(id)?.grp))),
       shapes: new Set([...s.shapes].filter((id) => out(doc.shapes.get(id)?.grp))),
