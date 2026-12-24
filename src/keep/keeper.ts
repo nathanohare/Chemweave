@@ -10,7 +10,7 @@ import { readWebStamp } from '../ui/shell-guards';
 import { mayWrite, waitsForPermission } from '../recent-handles';
 import { isModal } from '../ui/popup-host';
 import { browserVersionKey } from './version-handles';
-import { samePath, PathMap } from '../io/same-path';
+import { samePath, sameRef, PathMap } from '../io/same-path';
 import { keepStore, within, type KeepStore } from './store';
 import { Recovery, BEAT_MS, toOffer, type Copyable, type Session } from './recovery';
 import { Versions, contentHash, type Version } from './versions';
@@ -86,12 +86,6 @@ function modalOpen(): boolean {
   return false;
 }
 
-function sameRef(a: FileRef, b: FileRef): boolean {
-  if (a.kind === 'path' && b.kind === 'path') return a.path === b.path;
-  if (a.kind === 'handle' && b.kind === 'handle') return a.handle === b.handle;
-  return false;
-}
-
 export class Keeper {
   readonly recovery: Recovery;
   readonly versions: Versions;
@@ -124,6 +118,8 @@ export class Keeper {
   private saving = false;
   /** Tabs whose AutoSave isn't over, one that outlasted AUTO_SAVE_MS too: not saved again until it is. */
   private slow = new Set<number>();
+  /** The window that took over the file of a tab closed while its AutoSave was still being written: its own waits for that one. */
+  private slowHeir = new Map<number, number>();
   private pointerDown = false;
   /** When the last key, wheel turn or pointer press came: a big drawing takes a moment to save, so not in the middle of typing or panning. */
   private lastInput = 0;
@@ -286,6 +282,16 @@ export class Keeper {
     return this.pointerDown || Date.now() - this.lastInput < 400 || modalOpen();
   }
 
+  /** An AutoSave is over: its tab, and any window that took over its file meanwhile, may be saved again. */
+  private autoSaved(id: number): void {
+    for (let at: number | undefined = id, next: number | undefined; at !== undefined; at = next) {
+      next = this.slowHeir.get(at);
+      this.slowHeir.delete(at);
+      this.slow.delete(at);
+      this.auto.done(at);
+    }
+  }
+
   private async tick(): Promise<void> {
     if (this.ended) return;
     let now = Date.now();
@@ -297,7 +303,7 @@ export class Keeper {
       if (tab) {
         this.saving = true;
         this.slow.add(tab.id);
-        await within(this.ws.save(tab, 'autosaved').finally(() => { this.slow.delete(tab.id); this.auto.done(tab.id); }), AUTO_SAVE_MS);
+        await within(this.ws.save(tab, 'autosaved').finally(() => this.autoSaved(tab.id)), AUTO_SAVE_MS);
         this.saving = false;
         now = Date.now();
       }
@@ -686,6 +692,7 @@ export class Keeper {
   dropped(tab: Tab, heir?: Tab): void {
     if (heir) {
       for (const held of [this.paused, this.untilSaved, this.missingPaused]) if (held.has(tab.id)) held.add(heir.id);
+      if (this.slow.has(tab.id)) { this.slow.add(heir.id); this.slowHeir.set(tab.id, heir.id); }
       if (!this.ended) void this.recovery.move(tab.id, heir.id).catch(() => {});
     } else if (!this.ended) void this.recovery.closed(tab.id).catch(() => {});
     this.copyNotNeeded(tab);
@@ -713,13 +720,13 @@ export class Keeper {
   // ---------------------------------------------------------------- changed on disk
 
   private async checkDisk(t: Tab): Promise<void> {
-    if (t.ref.kind === 'none' || !t.stamp || this.prefs.changedOnDisk === 'ignore' || this.isWriting(t)) return;
+    if (t.ref.kind === 'none' || !t.stamp || this.prefs.changedOnDisk === 'ignore' || this.isSaving(t)) return;
     const writes = this.writes.get(t.id) ?? 0, ref = t.ref;
     const disk = await stampOf(ref);
     // (saved somewhere else meanwhile: an answer that took its time is about another file)
     if (!sameRef(ref, t.ref)) return;
     // this app wrote the file meanwhile (or is writing it): the stamp read may be from half way through
-    if (this.isWriting(t) || (this.writes.get(t.id) ?? 0) !== writes) return;
+    if (this.isSaving(t) || (this.writes.get(t.id) ?? 0) !== writes) return;
     if (!this.ws.tabs.includes(t)) return;
     if (sameStamp(disk, t.stamp)) {
       // back as it was after being missing for a while (a sync putting it back): AutoSave goes on
