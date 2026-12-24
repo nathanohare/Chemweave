@@ -31,7 +31,7 @@ describe('an imported column of energies', () => {
     all(['ΔH (kJ/mol)', 'ΔH°', 'ΔG‡ (kcal/mol)', 'ΔΔG‡', 'ΔS (J/mol K)', 'ΔS (J K−1 mol−1)', 'ΔCp', 'ΔTm (°C)', 'ΔpKa', 'ΔfH°', 'TΔS° (kJ/mol)', '−ΔH (kJ/mol)', 'Calc. ΔG (kcal/mol)', 'Δmp (°C)', 'Δee (%)', 'Δm (mg)', 'Δt (min)', 'Δλmax (nm)', 'Δν (cm−1)', 'Δε', 'Δ (mDa)', 'Δ (%)'], null);
   });
   it('stays one where the heading says shift, ppm or what else belongs to a spectrum', () => {
-    all(['ΔH (ppm)', 'ΔH, mult (J in Hz)', 'ΔH (CDCl3)', 'ΔH (DMSO-d6)', 'ΔH (CD3OD, 25 °C)', 'ΔH (m, J)', 'ΔH, m', 'ΔH1', 'ΔHa', 'Δδ', 'Δδ (ppm)', 'Δ (ppm)'], '1H');
+    all(['ΔH (ppm)', 'ΔH, mult (J in Hz)', 'ΔH (CDCl3)', 'ΔH (DMSO-d6)', 'ΔH (CD3OD, 25 °C)', 'ΔH (m, J)', 'ΔH, m', 'ΔH (s)', 'ΔH (d, J)', 'ΔH1', 'ΔHa', 'Δδ', 'Δδ (ppm)', 'Δ (ppm)'], '1H');
     all(['ΔC (ppm)', 'Δ 13C', 'ΔC (DMSO-d6)', 'ΔCq'], '13C');
   });
 });

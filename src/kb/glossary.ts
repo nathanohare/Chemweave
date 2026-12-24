@@ -155,7 +155,7 @@ for (const { term } of [...GLOSSARY].sort((a, b) => b.term.length - a.term.lengt
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
 /** Solvents with no entry of their own, before the hyphen of a pair ("MeOH-DCM", "n-heptane-EtOAc"), and the reagents sold as solutions, "TBAF-THF". */
-const UNEXPLAINED_SOLVENT = /(?:^|[^\p{L}\p{N}-])(?:MeOH|EtOH|(?:i|n)-?PrOH|t-?BuOH|H2O|water|(?:(?:n|c|i|cyclo|iso|methylcyclo)-?)?(?:hexanes?|heptanes?|pentanes?)|iso-?octane|TBAF|BH3|(?:[nst]-?)?BuLi|MeLi|PhLi|LDA|(?:Li|Na|K)HMDS|DIBAL|(?:Me|Et|Ph)MgBr|toluene|benzene|dioxane|acetone|CH2Cl2|CHCl3|DCE)$/iu;
+const UNEXPLAINED_SOLVENT = /(?:^|[^\p{L}\p{N}-])(?:MeOH|EtOH|(?:i|n)-?PrOH|t-?BuOH|H2O|water|(?:(?:n|c|i|cyclo|iso|methylcyclo)-?)?(?:hexanes?|heptanes?|pentanes?)|iso-?octane|TBAF|BH3|(?:(?:[nst]|sec|tert)-?)?BuLi|MeLi|PhLi|LDA|(?:Li|Na|K)HMDS|DIBAL|(?:Me|Et|Ph)MgBr|toluene|benzene|dioxane|acetone|CH2Cl2|CHCl3|DCE)$/iu;
 
 /** The glossary term written at `at` as a word of its own, or null. */
 function termAt(text: string, at: number, paired = false): string | null {

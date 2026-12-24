@@ -470,9 +470,9 @@ const IN_BRACKETS = /(\d{1,3}[A-Z][a-z]?) ?[[(](?:1H|13C|19F|31P)[\])]/g;
  */
 const DIFFERENCE = /^(?:(?:calc|exp)[a-z]{0,8}\.? )?[-−–]?(?:T ?)?Δ{1,2}[ _]?(?:[ABE-GI-Z]|D(?![2M])|Cp|H(?![-–]?\d|[a-z](?![a-z]))|p[A-Z]|[rf] ?[HGS]|[λνε]|(?:mp|bp|ee|yield|mass|m|t)(?![A-Za-z]))/i;
 /** The same by its unit, whatever the symbol: "Δ (mDa)", "Δ (%)". */
-const DIFFERENCE_UNIT = /Δ.*?(?:\bk?J ?(?:[/·]|mol|K)|\bkJ\b|cal\b|eV\b|°|%|\b(?:K|nm|cm|mg|g|min|m?Da|mV)\b)/;
+const DIFFERENCE_UNIT = /Δ[^Δ]{0,200}?(?:\bk?J ?(?:[/·]|mol|K)|\bkJ\b|cal\b|eV\b|°|%|\b(?:K|nm|cm|mg|g|min|m?Da|mV)\b)/;
 /** What says that a ΔH is a proton's shift: a deuterated solvent, a multiplicity or a coupling. */
-const PROTON_SPECTRUM = /mult|integ|\bHz\b|MHz|CDCl|\bCD[23]|C6D6|\bD2O\b|DMSO|MeOD|-d\d|[(,] ?(?:m|J)(?= ?[,)]|$)/i;
+const PROTON_SPECTRUM = /mult|integ|\bHz\b|MHz|CDCl|\bCD[23]|C6D6|\bD2O\b|DMSO|MeOD|-d\d|[(,] ?(?:br )?(?:[sdtqm]|dd|J)(?= ?[,)]|$)/i;
 /** Whether a heading names a nucleus at all. */
 const NAMES_ANY = /\d[A-Z]|[δΔ][ _]?\(?[A-Z]|proton|carbon|fluorine|phosphorus|nitrogen|boron|silicon/i;
 
