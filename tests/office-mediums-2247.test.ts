@@ -124,7 +124,7 @@ describe('A chemistry formula reading whole columns or a defined name, once a ce
     const named = await saved(await book({ A1: '5', A2: '6', A3: '7', D1: '=SUM(Amounts)*MW("CCO")' }, NAMED));
     const other = { ...moved(named, cut('A2', 'E7')), 'xl/workbook.xml': strToU8(strFromU8(named['xl/workbook.xml']).replace(/name="Data"/, 'name="Run"').replace(/Data!/g, 'Run!')) };
     expect((await opened(other, 0, 3)).said).toBe(true);
-    // (and with the name written with its sheet)
+    // (and with the name written with its sheet; ethanol 46.069 from standard atomic weights: IUPAC 2021, as above)
     const whole = await saved(await book({ A1: '5', A2: '6', A3: '7', D1: '=SUM(Data!Amounts)*MW("CCO")' }, [{ ...NAMED[0], own: true }]));
     const run = { ...moved(whole, cut('A2', 'E7')), 'xl/workbook.xml': strToU8(strFromU8(whole['xl/workbook.xml']).replace(/name="Data"/, 'name="Run"').replace(/Data!/g, 'Run!')) };
     expect(Number((await opened(run, 0, 3)).input)).toBeCloseTo(18 * 46.069, 1);
