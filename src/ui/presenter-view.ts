@@ -21,6 +21,7 @@ import { ShowInk, type Stroke } from './show-ink';
 import { askKeepInk, systemShortcut, type ShowOptions } from './present';
 import { shownDeck, type ShownDeck } from '../deck/shown-deck';
 import { modalWindowOpen } from './window-drop';
+import { wheelFactor } from '../editor/input-prefs';
 
 /** Where the audience's slides went. */
 type Audience = 'other-screen' | 'window' | 'none';
@@ -410,7 +411,7 @@ export class PresenterView {
       if (this.blank || !this.player?.lookingRound) return;
       e.preventDefault();
       const r = this.els.canvas.getBoundingClientRect();
-      this.player.zoomAt(Math.exp(-(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY) * 0.0015), e.clientX - r.left, e.clientY - r.top);
+      this.player.zoomAt(wheelFactor(e), e.clientX - r.left, e.clientY - r.top);
     }, { passive: false });
   }
 

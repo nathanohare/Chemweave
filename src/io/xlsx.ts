@@ -24,9 +24,9 @@ import { placedSrc, srcTurn, turnedBy, turnsBy, uprightPicture } from '../render
 import { isoSerial } from '../sheet/dates';
 import { GRID_NAME, gridOf, gridNameXml, crossRefs, cutAway, heldCells, readGridName, readsKey, restoreCopies, restoreSheet, tidy, rowKey, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Drawn, type Grid, type Mover, type PutBack } from './xlsx-relocate';
 import { officeLink, linkFromTarget } from '../links';
-import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables } from '../sheet/workbook';
+import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables, runsIn } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
-import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
+import { mapNameSheets, nameParts, normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
 import { formulaParts, mapPlain } from '../sheet/formula-parts';
 import { type DefinedName, isBuiltInName, isRelativeName } from '../sheet/names';
@@ -324,7 +324,7 @@ function namesUsed(formula: string): { names: string[]; loose: boolean } {
     const used: string[] = [];
     const bare = (v: unknown) => String(v).toUpperCase().replace(/^_XLPM\./, '');
     const local = (n: string) => open.some((f) => { const at = f.own.get(n); return at != null && f.arg > at + (f.fn === 'LET' ? 1 : 0); });
-    let pendingFn = '';
+    let pendingFn = '', loose = false;
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
       if (t.t === 'ws') continue;
@@ -334,6 +334,9 @@ function namesUsed(formula: string): { names: string[]; loose: boolean } {
       if (t.t === ')' || t.t === '}') { open.pop(); continue; }
       if (t.t === ',') { const top = open[open.length - 1]; if (top) top.arg++; continue; }
       if (t.t !== 'name') continue;
+      // (Data!Loc: any sheet's name of that spelling counts)
+      const own = nameParts(String(t.v));
+      if (own.sheet !== undefined) { used.push(own.name.toUpperCase()); loose = true; continue; }
       const n = bare(t.v);
       const top = open[open.length - 1];
       // (the name alone in its argument: the next token, past spaces, ends the argument)
@@ -346,7 +349,7 @@ function namesUsed(formula: string): { names: string[]; loose: boolean } {
       if (top && alone && ((top.fn === 'LET' && top.arg % 2 === 0) || top.fn === 'LAMBDA')) { top.own.set(n, top.arg); continue; }
       if (!local(n)) used.push(String(t.v).toUpperCase());
     }
-    return { names: used, loose: false };
+    return { names: used, loose };
   } catch {
     // a formula this program can't read (a name with its sheet, Data!Loc): every word outside its
     // text strings, so a chemistry name in it is still found
@@ -776,6 +779,10 @@ export interface ModelSheet {
    * cleared in Excel (filterHid tells that).
    */
   filterMarked?: true;
+  /** Rows a filter left out that is not on the sheet any more (Advanced Filter, in place), as runs: Excel's file says only that they are hidden. */
+  leftOut?: [number, number][];
+  /** The blocks Advanced Filter copied to, so the next copy to one replaces all of it. */
+  extracts?: Range[];
   /** Rows grown to fit (Excel is given them as set heights), with their heights in pixels: they keep fitting here. */
   autoRows?: [number, number][];
   /** Rows Excel had fitted itself (given back to it as set heights), with their heights in pixels: fitted rows again here. */
@@ -1251,6 +1258,11 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const ms: ModelSheet = { name: s.name, id: si + 1, cells: [], defs: [...s.colDefs].map(([col, def]) => ({ col, def })), chemCols: [], filter: s.filter };
     if (s.filter && hidesRows(s, s.filter)) ms.filterHid = true;
     if (s.filter && Object.values(s.filter.conditions).some((c) => c?.kind === 'substructure')) ms.filterMarked = true;
+    // (those of an AutoFilter with a condition are told by the condition)
+    const inFilter = s.filter && Object.keys(s.filter.conditions).length ? s.filterRows() : null;
+    const leftOut = runsIn([...s.hiddenRows].filter(([r, by]) => by === 'filter' && !(inFilter && r >= inFilter.r1 && r <= inFilter.r2)).map(([r]) => r));
+    if (leftOut.length) ms.leftOut = leftOut;
+    if (s.extracts.length) ms.extracts = s.extracts;
     if (book.date1904) ms.limits1904 = true;
     /** A number of a filter or a rule on these cells, as the file holds it (a date counted from 1904). */
     const limitIn = limitShift(s, book.date1904, -1);
@@ -2975,7 +2987,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     const ms = savedSheetOf(el, si);
     if (ms?.id !== undefined && ms.name && ms.name !== book.sheets[si].name) renamed.set(ms.name.toLowerCase(), book.sheets[si].name);
   });
-  const withNames = (text: string) => mapRefs(text, (r) => (r.sheet !== undefined ? { ...r, sheet: renamedSheetPart(r.sheet, (n) => renamed.get(n.toLowerCase())) } : r));
+  const withNames = (text: string) => mapRefs(mapNameSheets(text, (n) => renamed.get(n.toLowerCase())), (r) => (r.sheet !== undefined ? { ...r, sheet: renamedSheetPart(r.sheet, (n) => renamed.get(n.toLowerCase())) } : r));
   const renamedSheet = (ms: ModelSheet): ModelSheet => !renamed.size ? ms : {
     ...ms,
     cells: ms.cells.map((x) => (typeof x.formula === 'string' ? { ...x, formula: withNames(x.formula) } : x)),
@@ -3378,6 +3390,13 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         restored.changed += got.changed;
         for (const k of got.unsure) { unsure.add(k); unsureCells.push(`${quoteSheet(s.name)}!${cellName(rowOf(k), colOf(k))}`); }
         parts.push({ s, ms, m: full, raw, put: got.put });
+        // (a row shown in Excel meanwhile is no longer left out)
+        if (s.hiddenRows.size) for (const [a, b] of ms.leftOut ?? []) for (let r = a; r <= b; r++) { // bounded: the runs are in order and end within MAX_ROWS (soundModel)
+          const to = mover.row(r);
+          if (to !== null && s.hiddenRows.has(to)) s.setRowHidden(to, true, 'filter');
+        }
+        const copied = (ms.extracts ?? []).flatMap((x) => { const to = moveFilter({ range: x, conditions: {} }, mover); return to ? [to.range] : []; });
+        if (copied.length) s.setExtracts(copied);
         const mine = ms.filter ? moveFilter(ms.filter, mover) : null;
         if (mine && afRange && sameRange(mine.range, afRange)) {
           const i = filters.findIndex((x) => x.s === s);
@@ -4048,6 +4067,9 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     grid: (v) => thing(v) && list(whole)(v.cols) && list(whole)(v.rows) && (v.cross === undefined || list(whole)(v.cross)),
     held: list((x) => Array.isArray(x) && x.length === 4 && x.every((n) => typeof n === 'number')),
     chemOffCols: list(whole), chemOffRows: list(whole), autoRows: pairs, fitRows: pairs, standIn: pairs,
+    // (in order and apart, so no row is gone through twice)
+    leftOut: (v) => pairs(v) && (v as [number, number][]).every(([a, b], i, all) => whole(b) && a <= b && b < MAX_ROWS && (!i || a > all[i - 1][1])),
+    extracts: list((x) => thing(x) && whole(x.r1) && whole(x.c1) && whole(x.r2) && whole(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number) && (x.r2 as number) < MAX_ROWS && (x.c2 as number) < MAX_COLS),
     cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: list(thing), validationsLeftOutAt: Array.isArray, pivotEnds: thing,
     condFormats: list(thing), tables: list(thing), dataTables: list(thing), pivots: list(thing),
   };

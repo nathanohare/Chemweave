@@ -7,7 +7,7 @@ import type { Sheet, Cell, CellBlock, CellStyle } from './workbook';
 import { sumRangesFrom, sumRangesIn, valueInput } from './workbook';
 import { openShownGroups } from './outline';
 import { Range, keyOf, rangeName, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
-import { shiftFormula, transposeFormula, formulaRefs, mapRefs, parseFormula, type RefToken } from './formula';
+import { shiftFormula, nameFormulaAt, transposeFormula, formulaRefs, mapRefs, parseFormula, type RefToken } from './formula';
 import { dateKind } from './numfmt';
 import { Value, isError, isPercent, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
@@ -762,9 +762,9 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         let out: string;
         if (turn) {
           const from = { row: src.range.r1 + rowAt(next.col - at.col), col: src.range.c1 + colAt(next.row - at.row) };
-          out = transposeFormula(shiftFormula(f, from.row - orig.row, from.col - orig.col), from, next);
+          out = transposeFormula(nameFormulaAt(f, from.row - orig.row, from.col - orig.col), from, next, true);
         } else {
-          out = shiftFormula(f, next.row - orig.row, next.col - orig.col);
+          out = nameFormulaAt(f, next.row - orig.row, next.col - orig.col);
         }
         return isFormula ? out : out.slice(1);
       };
@@ -875,7 +875,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         case 'no-borders': style = s.pastedStyle(r, c, from?.style && noBorders(from.style), lined); break;
         case 'formulas-numfmt': case 'values-numfmt': {
           // (a cell formatted by its column, row or block keeps that look, with the copied number format)
-          const { numFmt: was, ...look } = s.baseStyle(r, c) ?? {}, numFmt = from?.style?.numFmt;
+          const { numFmt: was, ...look } = s.baseStyle(r, c) ?? {}, numFmt = (from?.style ?? block.rowStyles?.[si] ?? block.colStyles?.[sj])?.numFmt;
           style = numFmt === was ? old?.style : numFmt ? { ...look, numFmt } : look;
           break;
         }
@@ -1482,7 +1482,7 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   // (but never the list or the criteria: they may since have been typed into cells the earlier copy covered)
   const earlier = s.extracts.find((x) => x.r1 === to.row && x.c1 === to.col);
   const kept = (r: number, c: number) => inRange(L, r, c) || (!!f.criteria && inRange(f.criteria, r, c));
-  if (earlier) for (let r = earlier.r1; r <= Math.min(earlier.r2, s.lastRow); r++) for (let c = earlier.c1; c <= earlier.c2; c++) if (s.cell(r, c) && !kept(r, c)) s.setCell(r, c, undefined);
+  if (earlier) for (const k of s.keysIn(earlier)) if (!kept(rowOf(k), colOf(k))) s.setCell(rowOf(k), colOf(k), undefined);
   const block = extractBlock(f, to, pass.length);
   // what is left of another copy that this one covers part of would read as more of its records, and
   // nothing would remember it: it goes too (the question asked names it, extractCovers)

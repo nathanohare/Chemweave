@@ -10,12 +10,12 @@
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
 import { fillOnSpill, spillText } from '../sheet/spill-guard';
-import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, rangeMinus, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
-import { freeForText } from '../sheet/text-run';
+import { freeForText, runsAs, textSpan } from '../sheet/text-run';
 import { RichInput } from './rich-input';
 
 /** Keys that format the selected text while typing in a cell. */
@@ -37,7 +37,7 @@ import { lineNear } from '../design/ink';
 import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop, pictureClip, cropDrawRect, pictureShown, NO_PICTURE } from '../sheet/sheet-objects';
 import { traceShape } from '../render/picture-fx';
 import { printedCells, sheetPages, sheetSizes } from '../sheet/print-range';
-import { breakLines, withSetup, toggleBreak, type PrintPage } from '../sheet/page-setup';
+import { breakLines, pagesWithin, withSetup, toggleBreak, type PageBlock, type PrintPage } from '../sheet/page-setup';
 import { defaultPaper } from '../print-layout';
 import { BRUSH } from '../editor/cursors';
 import { OutlineGroup, outlineGroups, maxLevel, setCollapsed, showLevel } from '../sheet/outline';
@@ -334,7 +334,7 @@ export class SheetView {
   showPageBreaks = false;
   /** Draw the cells and charts only (a template's picture): no selection, pane lines, prompts or drop-down buttons. */
   bare = false;
-  private breakCache: { key: string; rows: Set<number>; cols: Set<number>; manualRows: Set<number>; manualCols: Set<number>; pages: PrintPage[]; innerRows: Set<number>; innerCols: Set<number> } | null = null;
+  private breakCache: { key: string; rows: Set<number>; cols: Set<number>; manualRows: Set<number>; manualCols: Set<number>; blocks: PageBlock[]; innerRows: Set<number>; innerCols: Set<number> } | null = null;
   /** Shows a dashboard sheet in place of the grid. */
   readonly dash: DashboardView;
   private chartCache = new Map<number, { key: string; chart: Chart; canvas: HTMLCanvasElement; hits: ChartHits }>();
@@ -1109,17 +1109,24 @@ export class SheetView {
     return { row, col, dx: Math.max(0, (sheetX - this.cols.pos(col)) / this.zoom), dy: Math.max(0, (sheetY - this.rows.pos(row)) / this.zoom) };
   }
 
-  /** The column of the cell whose text shows at `x` in this cell: its own, or for an empty one that of a text to its left too long for its cell (as drawText runs it on). */
+  /** The column of the cell whose text shows at `x` in this cell: its own, or for an empty one that of a text beside it too long for its cell (as drawText runs it on). */
   private spilledFrom(row: number, col: number, x: number): number {
     const s = this.sheet!, empty = (c: number) => freeForText(s, row, c);
     let c = col;
     // (a hidden column shows none of its text)
     while (c > 0 && col - c < 60 && (empty(c) || (c !== col && s.hiddenCols.has(c)))) c--; // bounded: 60 columns, as far as a text runs on
-    const v = s.values.get(keyOf(row, c)), style = s.shownStyleAt(row, c);
-    if (c === col || typeof v !== 'string' || !v || style?.wrap || style?.rotate || s.mergeAt(row, c)) return col;
-    const shown = formatValue(v, style?.numFmt);
-    if ((style?.align ?? shown.align) !== 'left') return col;
-    return x <= this.cols.pos(c) + 3 * this.zoom + this.textWidth(shown.text.replace(/\n/g, ' '), this.font(style)) ? c : col;
+    // (its own text's, or one set to the right or centered in a cell to its right)
+    const reaches = (at: number): boolean => {
+      const as = at === col ? null : runsAs(s, row, at);
+      if (!as || (at < col ? as === 'right' : as === 'left')) return false;
+      const style = s.shownStyleAt(row, at), over = this.textWidth(s.shownText(row, at).replace(/\n/g, ' '), this.font(style)) + 6 * this.zoom - this.cols.size(at);
+      const side = as === 'center' ? over / 2 : over;
+      return over > 0 && (at < col ? x <= this.cols.pos(at + 1) + side : x >= this.cols.pos(at) - side);
+    };
+    if (reaches(c)) return c;
+    let d = col;
+    while (d < MAX_COLS - 1 && d - col < 60 && (empty(d) || (d !== col && s.hiddenCols.has(d)))) d++; // bounded: 60 columns, as above
+    return reaches(d) ? d : col;
   }
 
   /** The cells with something in them that a line on the sheet is over (its points evenly apart, in the sheet's own pixels), merged ones whole; none where less than half of it is over such cells. */
@@ -1719,7 +1726,7 @@ export class SheetView {
     if (this.breakCache?.key === key) return this.breakCache;
     const p = sheetPages(s, sheetSizes(s, (r) => this.rowHeight(r)), defaultPaper(navigator.language), (r, c) => this.runningWidth(r, c));
     const { rows, cols, innerRows, innerCols } = breakLines(p);
-    this.breakCache = { key, rows, cols, manualRows: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.rowBreaks ?? []), manualCols: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.colBreaks ?? []), pages: p.pages, innerRows, innerCols };
+    this.breakCache = { key, rows, cols, manualRows: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.rowBreaks ?? []), manualCols: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.colBreaks ?? []), blocks: p.blocks, innerRows, innerCols };
     return this.breakCache;
   }
 
@@ -1736,17 +1743,23 @@ export class SheetView {
     ctx.beginPath();
     ctx.rect(g.x, g.y, g.w, g.h);
     ctx.clip();
-    const box = (p: PrintPage) => ({ x: X(p.cols[0]), y: Y(p.rows[0]), w: X(p.cols[1] + 1) - X(p.cols[0]), h: Y(p.rows[1] + 1) - Y(p.rows[0]) });
+    // (only the pages in view: a print area can be millions)
+    const shown = b.blocks.flatMap((x) => [...pagesWithin(x, [g.r1, g.r2], [g.c1, g.c2])]);
+    const box = (p: Pick<PrintPage, 'rows' | 'cols'>) => ({ x: X(p.cols[0]), y: Y(p.rows[0]), w: X(p.cols[1] + 1) - X(p.cols[0]), h: Y(p.rows[1] + 1) - Y(p.rows[0]) });
     ctx.beginPath();
     ctx.rect(g.x, g.y, g.w, g.h);
-    for (const p of b.pages) { const r = box(p); ctx.rect(r.x, r.y, r.w, r.h); }
+    for (const { rows, cols } of b.blocks) {
+      if (!rows.length || !cols.length) continue;
+      const r = box({ rows: [rows[0][0], rows[rows.length - 1][1]], cols: [cols[0][0], cols[cols.length - 1][1]] });
+      ctx.rect(r.x, r.y, r.w, r.h);
+    }
     ctx.fillStyle = 'rgba(110, 116, 128, 0.32)';
     ctx.fill('evenodd');
     ctx.font = `bold ${Math.round(44 * this.zoom)}px ${CELL_FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = 'rgba(120, 130, 150, 0.3)';
-    for (const p of b.pages) {
+    for (const p of shown) {
       const r = box(p);
       if (r.x > g.x + g.w || r.y > g.y + g.h || r.x + r.w < g.x || r.y + r.h < g.y) continue;
       ctx.fillText(`Page ${p.index}`, r.x + r.w / 2, r.y + r.h / 2);
@@ -1755,7 +1768,7 @@ export class SheetView {
     ctx.textBaseline = 'alphabetic';
     ctx.strokeStyle = '#2f5bd3';
     ctx.lineWidth = 2.5;
-    for (const p of b.pages) {
+    for (const p of shown) {
       const r = box(p);
       const edge = (x1: number, y1: number, x2: number, y2: number, dashed: boolean) => {
         ctx.setLineDash(dashed ? [6, 4] : []);
@@ -1946,7 +1959,18 @@ export class SheetView {
         if ((nv === undefined || nv === null || nv === '') && !here?.structure && !s.mergeAt(r, c0)) continue;
         if (typeof nv === 'string' && !here?.structure && !s.mergeAt(r, c0) && !s.condLook(r, c0)?.hideValue) {
           const x0 = X(c0), y0 = Y(r), w0 = this.cols.size(c0), h0 = this.rows.size(r);
-          contents.push(() => this.drawText(r, c0, x0, y0, w0, h0, s.shownStyleAt(r, c0), g, X));
+          contents.push(() => this.drawText(r, c0, x0, y0, w0, h0, s.shownStyleAt(r, c0), X));
+        }
+        break;
+      }
+      // and text set to the right, or centered, that runs on from a cell right of this part (not from the frozen columns' part once the rest is scrolled)
+      const past = g.c2 < this.frozen().fc && this.scroller.scrollLeft !== 0 ? g.c2 : Math.min(MAX_COLS - 1, g.c2 + 60);
+      for (let c0 = g.c2 + 1; c0 <= past; c0++) {
+        if (s.hiddenCols.has(c0) || freeForText(s, r, c0)) continue;
+        const as = runsAs(s, r, c0);
+        if (as === 'right' || as === 'center') {
+          const x0 = X(c0), y0 = Y(r), w0 = this.cols.size(c0), h0 = this.rows.size(r);
+          contents.push(() => this.drawText(r, c0, x0, y0, w0, h0, s.shownStyleAt(r, c0), X, spillUntil));
         }
         break;
       }
@@ -1985,7 +2009,7 @@ export class SheetView {
         else if (v !== undefined && v !== null && v !== '' && c > spillUntil) {
           // a compound (Data > Data Types): its mark before the name, as Excel marks its data types
           const mark = cell?.compound ? this.drawCompoundMark(x, y, h) : 0;
-          const last = this.drawText(rr, cc, x + mark, y, w - mark, h, style, g, X);
+          const last = this.drawText(rr, cc, x + mark, y, w - mark, h, style, X, spillUntil);
           if (last > c) spillUntil = last;
         }
         if (style?.borders) borders.push(() => this.drawBorders(style.borders!, x, y, w, h));
@@ -2067,7 +2091,9 @@ export class SheetView {
     const used = this.printedNow(s);
     const usedRows = used ? pg.rowStarts.filter((r, k) => k + 1 < pg.rowStarts.length && r <= used.r2).length : 0;
     const usedCols = used ? pg.colStarts.filter((c, k) => k + 1 < pg.colStarts.length && c <= used.c2).length : 0;
-    const pages = usedRows * usedCols;
+    const first = s.pageSetup?.firstPage ?? 1;
+    // (the last page's number, as printed: sheet-print.ts printSheet)
+    const pages = first + usedRows * usedCols - 1;
     const content: { x: number; y: number; w: number; h: number }[] = [];
     for (const [r1] of rowBands) {
       for (const [c1] of colBands) {
@@ -2079,7 +2105,7 @@ export class SheetView {
         content.push({ x: X(c1), y: Y(r1), w: pg.paperW - m.left - m.right, h: pg.paperH - m.top - m.bottom });
         const rb = pg.rowStarts.indexOf(r1), cb = pg.colStarts.indexOf(c1);
         if (rb < usedRows && cb < usedCols) {
-          const index = (s.pageSetup?.order === 'over' ? rb * usedCols + cb : cb * usedRows + rb) + (s.pageSetup?.firstPage ?? 1);
+          const index = (s.pageSetup?.order === 'over' ? rb * usedCols + cb : cb * usedRows + rb) + first;
           this.drawHeaderFooter(s, px, py, pg, index, pages);
         }
       }
@@ -2413,7 +2439,7 @@ export class SheetView {
     return 2 * r + 4 * z;
   }
 
-  private drawText(r: number, c: number, x: number, y: number, w: number, h: number, style: CellStyle | undefined, g: Region, X: (c: number) => number): number {
+  private drawText(r: number, c: number, x: number, y: number, w: number, h: number, style: CellStyle | undefined, X: (c: number) => number, taken = -1): number {
     const s = this.sheet!;
     const ctx = this.ctx;
     const v = s.values.get(keyOf(r, c)) ?? null;
@@ -2481,24 +2507,24 @@ export class SheetView {
       looks = wholeLook ? looksOf(text, undefined) : undefined;
       tw = widthOf(text);
     }
-    let clipW = w;
+    let clipX = x, clipW = w;
     // text too long for its cell runs on over empty cells beside it (as in Excel)
-    if (tw > w - 2 * pad && typeof v === 'string' && align === 'left') {
-      let cc = c + 1;
-      while (cc <= Math.min(g.c2 + 20, c + 60) && clipW < tw + 2 * pad) {
-        if (!freeForText(s, r, cc)) break;
-        clipW = X(cc + 1) - x;
-        last = cc;
-        cc++;
-      }
-      if (last > c) {
+    if (tw > w - 2 * pad && typeof v === 'string') {
+      const span = textSpan(s, r, c, (k) => (k === c ? w : this.cols.size(k)), () => tw + 2 * pad, taken);
+      // (a compound's mark is before its name: only what is to its right is the text's)
+      if (s.cell(r, c)?.compound) span.c1 = c;
+      last = span.c2;
+      if (span.c1 < c) clipX = X(span.c1);
+      clipW = (last > c ? X(last + 1) : x + w) - clipX;
+      if (last > c || span.c1 < c) {
         // hide the grid lines under the text (the cells it runs over keep their own fills)
-        for (let k = c + 1; k <= last; k++) {
-          if (s.hiddenCols.has(k) || s.shownStyleAt(r, k)?.fill) continue;
+        for (let k = span.c1; k <= last; k++) {
+          if (k === c || s.hiddenCols.has(k) || s.shownStyleAt(r, k)?.fill) continue;
           // a sparkline, bar or icon in an empty cell was drawn before the text: keep it
           if ((s.sparklines.length && sparklineAt(s.sparklines, r, k)) || s.condLook(r, k)?.bar || s.condLook(r, k)?.icon) continue;
           ctx.fillStyle = '#ffffff';
-          ctx.fillRect(X(k) - 1, y, X(k + 1) - X(k), h - 1);
+          // (the line between it and the next one toward the text's own cell)
+          ctx.fillRect(k < c ? X(k) : X(k) - 1, y, X(k + 1) - X(k), h - 1);
         }
         ctx.fillStyle = shown.color ?? style?.color ?? '#000000';
       }
@@ -2506,14 +2532,14 @@ export class SheetView {
     const baseline = y + this.baselineIn(h, style, this.roomUnder(text, style, looks));
     ctx.save();
     ctx.beginPath();
-    ctx.rect(x, y, clipW - 1, h - 1);
+    ctx.rect(clipX, y, clipW - 1, h - 1);
     ctx.clip();
-    this.drawLine(text, style, x, clipW, pad, baseline, align, looks);
+    this.drawLine(text, style, x, w, pad, baseline, align, looks);
     ctx.restore();
     if (style?.underline && !looks) {
-      const lw = Math.min(tw, clipW - 2 * pad);
-      const lx = align === 'right' ? x + clipW - pad - lw : align === 'center' ? x + (clipW - lw) / 2 : x + pad;
-      ctx.fillRect(lx, baseline + 2, lw, Math.max(1, this.zoom));
+      const from = align === 'right' ? x + w - pad - tw : align === 'center' ? x + (w - tw) / 2 : x + pad;
+      const lx = Math.max(from, clipX + (clipX < x ? 0 : pad)), end = Math.min(from + tw, clipX + clipW - pad);
+      if (end > lx) ctx.fillRect(lx, baseline + 2, end - lx, Math.max(1, this.zoom));
     }
     return last;
   }
@@ -3990,6 +4016,8 @@ export class SheetView {
     if (h.where === 'corner') { this.select({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: MAX_COLS - 1 }, this.sel.active, this.sel.active, false); return; }
     // Ctrl+click: another block (whole columns or rows too), keeping those selected (as in Excel)
     const kept = (e.ctrlKey || e.metaKey) && !e.altKey ? this.areasKept() : undefined;
+    // (on one of several cells selected: that one is taken out of the selection)
+    if (kept && !e.shiftKey && this.takeOut(h)) return;
     if (h.where === 'col') {
       if (e.shiftKey) this.select({ r1: 0, c1: Math.min(this.sel.anchor.c, h.c), r2: MAX_ROWS - 1, c2: Math.max(this.sel.anchor.c, h.c) }, this.sel.active, this.sel.anchor, false, this.sel.more);
       else this.select({ r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c }, { r: this.firstVisibleRow(), c: h.c }, { r: 0, c: h.c }, false, kept);
@@ -4008,6 +4036,22 @@ export class SheetView {
       this.select(m ?? { r1: h.r, c1: h.c, r2: h.r, c2: h.c }, { r: m?.r1 ?? h.r, c: m?.c1 ?? h.c }, undefined, false, kept);
     } else this.selectCell(h.r, h.c);
     this.drag = { kind: 'select', pointer: e.pointerId };
+  }
+
+  /** Ctrl+click on a cell (or a whole row or column) already selected with others: the rest stay selected. False when it isn't, or is all there is. */
+  private takeOut(h: { where: string; r: number; c: number }): boolean {
+    const s = this.sheet!;
+    const R: Range = h.where === 'col' ? { r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c } : h.where === 'row' ? { r1: h.r, c1: 0, r2: h.r, c2: MAX_COLS - 1 }
+      : s.mergeAt(h.r, h.c) ?? { r1: h.r, c1: h.c, r2: h.r, c2: h.c };
+    const areas = this.areasKept();
+    if (!areas.some((a) => inRange(a, R.r1, R.c1) && inRange(a, R.r2, R.c2))) return false;
+    const rest = areas.flatMap((a) => rangeMinus(a, R));
+    if (!rest.length) return false;
+    // (worked in from then on: the block last selected, or what is left of it)
+    const on = rest[rest.length - 1], { active } = this.sel;
+    const at = inRange(on, active.r, active.c) ? active : this.cellOf(Math.max(on.r1, on.r2 >= MAX_ROWS - 1 ? this.firstVisibleRow() : 0), Math.max(on.c1, on.c2 >= MAX_COLS - 1 ? this.firstVisibleCol() : 0));
+    this.select(on, at, inRange(on, at.r, at.c) ? at : { r: on.r1, c: on.c1 }, false, rest.slice(0, -1));
+    return true;
   }
 
   /** The cell that holds what shows at a place: a merged block's is its top left one. */
@@ -4482,9 +4526,7 @@ export class SheetView {
     const inTop = !!SH && y >= this.HH && y < y0, inLeft = !!SW && x >= this.HW && x < x0;
     if (!inTop && !inLeft) return;
     e.preventDefault();
-    const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-    let dx = e.deltaX * k, dy = e.deltaY * k;
-    if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+    const [dx, dy] = wheelBy(e, this.scroller);
     const p = this.panes();
     if (inTop) p.top = Math.max(0, Math.min(this.rows.total, p.top + dy)); else this.scroller.scrollTop += dy;
     if (inLeft) p.left = Math.max(0, Math.min(this.cols.total, p.left + dx)); else this.scroller.scrollLeft += dx;

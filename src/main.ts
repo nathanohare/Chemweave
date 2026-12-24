@@ -145,7 +145,7 @@ import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, 
 import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { isHidden, shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
-import { polymerForm, polymerNote, polymerSmiles, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
+import { hasStereoGroups, joinSmiles, polymerForm, polymerNote, polymerSmiles, smilesOfPolymer, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
 import { drawnAtomIds } from './editor/frames';
 import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
@@ -2497,28 +2497,30 @@ async function plateFigure(kind: PlateKind | null, id: number | null, file?: { n
   const now = id !== null ? doc.shapes.get(id)?.plate ?? null : null;
   const k = now?.kind ?? kind ?? 'tlc';
   const L = doc.style.bondLength;
+  const here = sameDrawing('The figure', now ? 'changed' : 'added');
   const got = k === 'mo'
     ? (now?.mo?.dsplit ? await askDSplit(now, L, paintPlatePreview) : await askMo(now, L, paintPlatePreview, presetArg))
     : k === 'crystal' ? await askCrystal(now, L, crystalOptions(file))
     : await askPlate(k, now, L, paintPlatePreview);
-  if (!got) return;
+  if (!got || here.left()) return;
   if (now) { editor.putPlateAt(got, pasteCentre(), id!, deckNow()?.size); return; }
   const prev = editor.platePreview(got);
   const what = got.mo?.dsplit ? 'd-orbital splitting diagram' : got.kind === 'mo' ? 'MO diagram' : got.kind === 'crystal' ? 'crystal structure' : got.kind === 'tlc' ? 'TLC plate' : 'gel';
   const at = await placeWithPointer(prev, what);
-  if (at) editor.putPlateAt(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
+  if (at && !here.left()) editor.putPlateAt(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
 }
 
 /** Insert ▸ Diagrams ▸ d-Orbital Splitting, or edit an existing splitting diagram (`id`). */
 async function dSplitDiagram(id: number | null): Promise<void> {
   finishTyping();
   const now = id !== null ? doc.shapes.get(id)?.plate ?? null : null;
+  const here = sameDrawing('The figure', now ? 'changed' : 'added');
   const got = await askDSplit(now, doc.style.bondLength, paintPlatePreview);
-  if (!got) return;
+  if (!got || here.left()) return;
   if (now) { editor.putPlateAt(got, pasteCentre(), id!, deckNow()?.size); return; }
   const prev = editor.platePreview(got);
   const at = await placeWithPointer(prev, 'd-orbital splitting diagram');
-  if (at) editor.putPlateAt(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
+  if (at && !here.left()) editor.putPlateAt(got, centerForBox(at, got.w, got.h, prev.box), undefined, deckNow()?.size);
 }
 editor.onPlate = (id) => void plateFigure(null, id);
 
@@ -3699,6 +3701,7 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
   const activePreset = !old && presetId ? (newmanPreset(presetId) ?? NEWMAN_PRESETS[0]).id : undefined;
   const canPick = !old && hasValidNewmanBond(doc);
   const L0 = doc.style.bondLength || 14.4;
+  const here = sameDrawing(old ? 'The projection' : 'The projection or chart', old ? 'redrawn' : 'added');
   const got = await askNewman(start, {
     xtb: !!conformerTools(w.ex.molblock).xtb,
     autoTextSize: newmanTextSize({ ...newmanPrefs.look, text: undefined }, doc.style.captionSize),
@@ -3727,12 +3730,12 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
       copy: (c, scan) => void copyText(torsionCsv(torsionData(scan as ChartScan, c)), `Copied ${(scan as ChartScan).points.length} angles and energies: paste them into a spreadsheet.`),
     },
   });
-  if (!got) return;
+  if (!got || here.left()) return;
   lastNewman = { kind: got.choice.kind, source: got.choice.source, linked: built ? lastNewman.linked : got.choice.linked };
   if ('chart' in got) {
     const chart = torsionData(got.scan as ChartScan, got.chart);
     const at = await placeWithPointer(editor.torsionPreview(chart), 'chart');
-    if (at) editor.putTorsionChart(chart, { ...(built ? {} : { near: front }), page: deckNow()?.size, at });
+    if (at && !here.left()) editor.putTorsionChart(chart, { ...(built ? {} : { near: front }), page: deckNow()?.size, at });
     return;
   }
   if (!built && (!doc.atoms.has(front) || !doc.atoms.has(back))) { flash('The structure was changed while the window was open. Open Newman Projection again.'); return; }
@@ -3743,7 +3746,7 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
   if (old) { editor.putNewmanProjection(data, { id: editId, mark, linked, page: deckNow()?.size }); return; }
   // a new one follows the pointer until a click (or, dragged out of the window, until the button is let go) places it
   const at = await placeWithPointer(editor.newmanPreview(data, undefined, linkRs(data)), data.kind === 'sawhorse' ? 'sawhorse' : 'projection', got.drag);
-  if (!at) return;
+  if (!at || here.left()) return;
   if (!built && (!doc.atoms.has(front) || !doc.atoms.has(back))) { flash('The structure was changed before the projection was placed. Open Newman Projection again.'); return; }
   if (!built && fragmentKey(doc, front) !== openedOn) { flash('The structure was changed before the projection was placed, so it was not made from it. Open Newman Projection again.'); return; }
   editor.putNewmanProjection(data, { mark, linked, page: deckNow()?.size, at });
@@ -4663,7 +4666,7 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     // compound's, so it is not read, and said so)
     if (engine.repeatLeft) { rows.push({ role: w.role, name, atoms: w.atoms, repeatLeft: true }); continue; }
     at.push(rows.length);
-    const polymer = polymers ? polymerForm(doc, [...w.atoms], w.species) : null;
+    const polymer = polymers ? polymerForm(doc, [...w.atoms], w.species, undefined, undefined, { mapped: maps }) : null;
     mols.push({ molblock: engine.molblock, map: engine.map });
     // (for an RXN file only (`v3000`): the species' molfile as Save As MOL writes it, why it needs
     // V3000 as that writer says (and/or stereo groups, a Rac or Rel chiral flag, Abs and unflagged
@@ -5107,7 +5110,9 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   if (!chem.ready) { flash(engineDownText('')); return; }
   const got = pickedStep('copy');
   if (!got) return;
-  const rows = await stepSpecies(got, true, as === 'smiles', as === 'rxn');
+  const rows = await stepSpecies(got, true, as === 'smiles', as === 'rxn', as === 'smiles');
+  // (a polymer's SMILES says which atoms repeat; its and/or groups are its own, so the others' are then numbered species by species)
+  for (const r of rows) if (r.polymer) { r.smiles = (await polymerFrom(r.polymer))?.smiles; delete r.smilesAsDrawn; if (hasStereoGroups(r.smiles ?? '')) r.asDrawnFailed = true; }
   const notDrawnOut = rows.filter((r) => r.repeatLeft);
   if (notDrawnOut.length) { flash(`Not copied: ${notDrawnOut.map((r) => r.name || 'a structure').join(', ')}: ${REPEAT_LEFT_SMILES}`, 8000); return; }
   // (an RXN file needs each species read, not its SMILES: one too deeply branched for a SMILES to
@@ -5439,8 +5444,9 @@ async function arrangeInGrid(): Promise<void> {
     const boxed = us.filter((_, i) => odd[i]), moves = offsets.filter((_, i) => odd[i]);
     return gridBoundsPreview(boxed, moves, pic ? { box: pic.box, svg: (box) => itemsToSvg(pic.items, box) } : undefined);
   };
+  const here = sameDrawing('The grid', 'arranged');
   const got = await askGridLayout(n, start, preview);
-  if (!got) return;
+  if (!got || here.left()) return;
   lastGridGaps = { rowGap: got.rowGap, colGap: got.colGap };
   if (!editor.arrangeGrid({ kind: 'grid', cols: got.cols, gap: got.colGap, rowGap: got.rowGap, colGap: got.colGap })) flash('They are already in that grid.');
 }
@@ -5557,7 +5563,7 @@ async function cleanUpChoices(): Promise<void> {
     return pic ? pictureSvg(pic).replace(/^<\?xml[^>]*>\s*/, '') : '';
   };
   const got = await askCleanUpOption(labels, preview);
-  if (!got) return;
+  if (!got || here.left()) return;
   const did = editor.applyCleanUp(pickOf(got.option, got.turn, got.mirror));
   if (editor.bracketsHeld) flash(did ? SOME_HELD : BRACKETS_HELD, did ? 6000 : 5000);
 }
@@ -5890,9 +5896,11 @@ async function checkLabels(): Promise<void> {
 }
 
 editor.askChainLength = async (last) => {
+  const here = sameDrawing('The chain');
   const got = await ask('Chain', [{ name: 'n', label: 'Number of atoms', value: String(last), type: 'number' }],
     { ok: 'Draw', note: 'Clicking an atom adds a chain of this many atoms. Alt+click draws the same number again without asking.' });
-  const n = got ? Math.round(Number(got.n)) : NaN;
+  if (!got || here.left()) return null;
+  const n = Math.round(Number(got.n));
   return n >= 1 ? n : null;
 };
 
@@ -5915,10 +5923,11 @@ async function saveTemplate(): Promise<void> {
   // a lone atom (one right-clicked) stands for its whole structure
   const ids = editor.sel.atoms.size === 1 && !editor.sel.bonds.size ? chosenStructures().flatMap((f) => [...f]) : [...editor.sel.atoms];
   if (!ids.length) { flash('Select a structure first, then save it as a template.'); return; }
+  const here = sameDrawing('The template', 'saved');
   const got = await ask('Save as Template', [{ name: 'name', label: 'Name', value: '' }],
     { ok: 'Save', note: 'The selected structure goes into My templates on the toolbar (the last template palette). It is kept in your settings file, so it is there every time.' });
   const name = got?.name.trim();
-  if (!name) return;
+  if (!name || here.left()) return;
   const t = templateFromAtoms(doc, ids, name, `own-${Date.now().toString(36)}`);
   if (!t) { flash('Nothing to save: select atoms and bonds.'); return; }
   useOwnTemplates([...ownTemplates(), t]);
@@ -6213,10 +6222,12 @@ function putMapLook(look: MapLook, box?: MapBoxStyle): void {
  */
 async function mapFormatCommand(switchLook = true): Promise<void> {
   finishTyping();
+  const here = sameDrawing('The map number format', 'applied');
   const { askMapFormat } = await import('./ui/map-format');
+  if (here.left()) return;
   const now = docMapLook(doc.style);
   const got = await askMapFormat(now.custom);
-  if (!got) return;
+  if (!got || here.left()) return;
   setMapLook(switchLook ? 'custom' : now.look, got);
 }
 
@@ -6339,9 +6350,10 @@ async function nameToStructure(): Promise<void> {
  * structure, an atom has too many bonds and the person said no to copying it as drawn, another
  * drawing came up while it waited). Canvas and Document mode share it.
  */
-async function smilesForCopy(molblock: string, o: { problem: () => string[] | null; left: () => boolean; whyNot: string; shown: string }): Promise<string | null> {
+async function smilesForCopy(molblock: string, polymer: PolymerForm | null, o: { problem: () => string[] | null; left: () => boolean; whyNot: string; shown: string }): Promise<string | null> {
   const got = await smilesToCopy(molblock, {
-    toSmiles: (mb, loose) => chem.molToSmiles(mb, loose),
+    // (a polymer's says which atoms repeat: one unit with its ends would be another compound)
+    toSmiles: async (mb, loose) => (polymer ? (await polymerSmiles(polymer, (p) => chem.molToSmiles(p, loose)))?.smiles ?? null : chem.molToSmiles(mb, loose)),
     problem: o.problem,
     confirmLoose: (problem) => ask('Copy as SMILES', [], { ok: 'Copy Anyway', note: `The structure can't be read as drawn (${o.shown}). ${problem} Copy the SMILES anyway? Other programs may refuse it.` }).then(Boolean),
     left: o.left,
@@ -6364,7 +6376,7 @@ async function copySmiles(): Promise<void> {
   const { molblock, repeatLeft } = smilesMolfile(doc, atoms, species);
   if (repeatLeft) { flash(REPEAT_LEFT_SMILES, 8000); return; }
   const here = sameDrawing('The SMILES', 'copied');
-  const smiles = await smilesForCopy(molblock, {
+  const smiles = await smilesForCopy(molblock, polymerForm(doc, [...atoms], species, undefined, undefined, { mapped: true }), {
     problem: () => {
       const ids = new Set(atoms);
       const bad = checks.list().find((w) => w.kind === 'atom' && ids.has(w.id) && !onlyPlace(w.text));
@@ -9891,6 +9903,13 @@ async function markOldPolymers(): Promise<void> {
 /** Where the tables the user imported (from their own copies of published tables) are kept: this computer only. */
 const KB_IMPORTED_KEY = 'kb/imported-tables.json';
 
+/** What the Knowledge Base is searched for, given structures: a polymer's repeat unit, *CC*, which is said, as its one unit with its ends would find another compound. */
+function unitToSearch(got: { smiles: string; unit?: string }[]): string {
+  const units = got.flatMap((g) => g.unit ?? []);
+  if (units.length) noteOnTop(units.length > 1 ? `Polymers are searched for by their repeat units: ${units.join(' and ')} (* is where the chain goes on).` : `The structure is a polymer, so its repeat unit is searched for: ${units[0]} (* is where the chain goes on).`);
+  return got.length > 1 ? joinSmiles(got.map((g) => g.unit ?? g.smiles)) : got[0].unit ?? got[0].smiles;
+}
+
 // (loaded when first opened: its tables are big, and most sessions never open it)
 const knowledgeBaseHost = {
   flash,
@@ -9931,7 +9950,7 @@ const knowledgeBaseHost = {
   contains: async (q: string, smiles: string[]) => (chem.ready ? (await chem.substructureIn('knowledge-base', smiles, q)).results : null),
   selected: async () => {
     const got = await selectedForLibrary();
-    return typeof got === 'string' ? got : { smiles: got[0].smiles };
+    return typeof got === 'string' ? got : { smiles: unitToSearch([got[0]]) };
   },
   drawing: {
     start: (c, area, done) => editCellStructure(c, 'Search Structure', done, sheetStyle(), undefined, area),
@@ -9947,9 +9966,10 @@ const knowledgeBaseHost = {
       const got = await structuresFor(d, partsOf(d));
       if (!got.length) return 'The structure couldn\'t be read (check its valences).';
       if (got.some((g) => !g.smiles)) return REPEAT_LEFT_SMILES;
-      // (a polymer is searched for by the unit drawn with its ends, as the Knowledge Base holds no polymers)
-      const smiles = got.map((g) => (g.unit ? cxSmiles(g.smiles)?.smiles ?? g.smiles : g.smiles)).join('.');
-      if (!on || !points) return { smiles };
+      if (!on || !points) return { smiles: unitToSearch(got) };
+      // (one unit with its ends would be another group)
+      if (got.some((g) => g.unit)) return 'The group is a polymer (brackets labeled n), which has no values of its own: draw one unit without the brackets to look that up.';
+      const smiles = got.map((g) => g.smiles).join('.');
       // a group: its attachment point joined to the structure it sits on (a benzene ring)
       const joined = joinAttachment(smiles, on);
       const mb = joined ? await chem.smilesToMol(joined).catch(() => null) : null;
@@ -10285,7 +10305,7 @@ async function referencesSlideOptions(): Promise<void> {
   const got = await ask('References Slide', [{ name: 'which', label: 'List', value: s.refList.which, options: [{ value: 'shown', label: 'The references shown on slides, in the order they appear' }, { value: 'all', label: 'Every reference in the presentation' }, { value: 'none', label: 'Nothing (a normal slide again)' }] }], {
     ok: 'Apply', note: 'This slide lists the presentation\'s references and keeps the list up to date. Its title is ordinary text.',
   });
-  if (!got || deckNow() !== d) return;
+  if (!got || deckNow() !== d || d.current !== s) return;
   d.setRefList(got.which === 'none' ? undefined : { which: got.which === 'all' ? 'all' : 'shown' });
 }
 
@@ -10323,8 +10343,9 @@ async function insertReference(): Promise<void> {
 }
 
 async function insertPicture(): Promise<void> {
+  const here = sameDrawing('The picture', 'inserted');
   const p = await pickPicture();
-  if (p && !(await placeDrawingInside(p.bytes, p.mime, null))) await placePicture(p.bytes, p.mime, null);
+  if (p && !here.left() && !(await placeDrawingInside(p.bytes, p.mime, null))) await placePicture(p.bytes, p.mime, null);
 }
 
 /**
@@ -10948,11 +10969,12 @@ function toggleLayoutTitle(): void {
 
 async function renameLayout(): Promise<void> {
   const d = masterViewNow();
+  finishTyping();
+  // (after what was typed is put in, which makes the layout anew)
   const def = d?.pageLayout();
   if (!d || !def) return;
-  finishTyping();
   const got = await ask('Rename Layout', [{ name: 'name', label: 'Layout name', value: def.name }], { ok: 'Rename' });
-  if (got?.name.trim() && masterViewNow() === d) d.setLayoutMeta({ name: got.name.trim() }, 'Rename Layout');
+  if (got?.name.trim() && masterViewNow() === d && d.pageLayout()?.id === def.id) d.setLayoutMeta({ name: got.name.trim() }, 'Rename Layout');
 }
 
 /**
@@ -11657,6 +11679,8 @@ function printSource(tab: Tab): PrintSource | null {
   };
   if (sheetActive()) {
     const page = sheetMode.page;
+    // (as lines and shapes, for Pure Black and White to change one by one)
+    const linesOf = (o: PrintOptions) => o.color === 'bw' && o.structuresBw;
     return {
       mode: 'sheet', title: tab.name,
       sheet: {
@@ -11674,7 +11698,7 @@ function printSource(tab: Tab): PrintSource | null {
         sheets: sheetMode.view.wb?.sheets.length ?? 1,
       },
       pageSetup: () => page.pageSetupWindow(),
-      makeKey: (o) => `${o.sheetWhat}|${JSON.stringify(page.setup ?? {})}`,
+      makeKey: (o) => `${o.sheetWhat}|${linesOf(o)}|${JSON.stringify(page.setup ?? {})}`,
       make: async (o) => {
         if (o.sheetWhat === 'workbook') {
           // every sheet with something on it, each as its own page setup has it
@@ -11686,7 +11710,7 @@ function printSource(tab: Tab): PrintSource | null {
             const objects = await sheetMode.printedObjects(one, imagePixels, printCutProgress).finally(endPrintCutProgress);
             // (the workbook changed meanwhile: a sheet's cells are never printed with another's pictures)
             if (sheetMode.view.wb !== wb || wb.sheets[i] !== objects.sheet) return { error: 'The workbook changed while its pictures were made ready.' };
-            const got = sheetMode.printedSheet({ ...one, file: tab.name, cut: objects, numbers: numbers[i] });
+            const got = sheetMode.printedSheet({ ...one, file: tab.name, cut: objects, numbers: numbers[i], lines: linesOf(o) });
             if (!got) continue;
             missed += objects.missed;
             for (const p of sheetPages(got)) pages.push(p);
@@ -11697,7 +11721,7 @@ function printSource(tab: Tab): PrintSource | null {
         const objects = await sheetMode.printedObjects(how, imagePixels, printCutProgress).finally(endPrintCutProgress);
         // (another sheet of the workbook gone to meanwhile: its cells are never printed with these pictures)
         if (sheetMode.view.sheet !== objects.sheet) return { error: 'The sheet changed while its pictures were made ready.' };
-        const got = sheetMode.printedSheet({ ...how, file: tab.name, cut: objects });
+        const got = sheetMode.printedSheet({ ...how, file: tab.name, lines: linesOf(o), cut: objects });
         if (!got) return { error: how.selection ? 'There are no cells selected to print.' : 'There is nothing in this sheet to print.' };
         return { pages: sheetPages(got), note: missedNote(objects.missed) };
       },
@@ -12066,6 +12090,7 @@ function loadSheetMode(): Promise<SheetMode> {
       changed: (book) => ws.noteChange(book && ws.tabs.find((t) => t.book === book)),
       isOpen: (book) => ws.tabs.some((t) => t.book === book),
       toStructure: (text, style, smilesOnly) => textToStructure(text, style, smilesOnly),
+      polymerSmiles: async (c, style) => { const d = structureDoc(c, style); return smilesOfPolymer(d, d.atoms.keys(), drawingSpecies(d), (mb) => chem.molToSmiles(mb), true).catch(() => null); },
       writeCells: (own, text, html) => writeCells(own, text, html),
       copyStructure: async (contents, style) => (await copyDrawing(structureDoc(contents, style), null)).replace(/^Copied the whole drawing/, 'Copied the structure'),
       readCells: (e, markNeeded) => readCells(e, markNeeded),
@@ -14636,7 +14661,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     // (the same tab and the same structure picked after every wait: not another one's SMILES)
     const tab = ws.active, picked = docMode?.pickedObject();
     let told = false;
-    const smiles = await smilesForCopy(molblock, {
+    const smiles = await smilesForCopy(molblock, polymerForm(d, [...d.atoms.keys()], drawingSpecies(d), undefined, undefined, { mapped: true }), {
       problem: () => {
         const c = new StructureChecks(d);
         c.update();
@@ -17188,13 +17213,13 @@ function applyHighlightLook(look: HighlightLookPreset): void {
 
 /** Chemistry > Highlight and Fill > Highlight Look…: pick a look for the selection. */
 async function chooseHighlightLook(): Promise<void> {
-  const looks = allLooks();
+  const looks = allLooks(), here = sameDrawing('The highlight style', 'applied');
   const got = await ask('Highlight Style', [
     { name: 'look', label: 'Style', value: '0', options: looks.map((l, i) => ({ value: String(i), label: i >= BUILT_IN_LOOKS.length ? `${l.name} (custom)` : l.name })),
       help: 'The ready-made styles keep the highlight\'s color; custom styles have their color too. Save the style of a highlight you have set up with Chemistry ▸ Highlight and Fill ▸ Save Highlight Style.' },
   ], { ok: 'Apply', preview: { title: 'Preview', draw: (v) => { const l = looks[Number(v.look)] ?? looks[0]; return highlightSample(l.colour ?? highlightColour, l.style); } } });
   const look = got && looks[Number(got.look)];
-  if (look) applyHighlightLook(look);
+  if (look && !here.left()) applyHighlightLook(look);
 }
 
 /** A small structure (a benzene ring and a short chain) with a highlight in `colour` and `style`, for the Highlight Style window's preview. */

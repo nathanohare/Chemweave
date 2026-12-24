@@ -93,6 +93,13 @@ export function tokenize(src: string): Token[] {
       i = ref.end;
       continue;
     }
+    // (a sheet's own name, from any sheet: Data!Loc, 'My data'!Loc)
+    const own = i < marks.sheet ? readOwnName(src, i) : null;
+    if (own) {
+      out.push({ t: 'name', v: own.v, s: src.slice(i, own.end) });
+      i = own.end;
+      continue;
+    }
     if ((isDigit(code) || ch === '.') && (m = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(rest()))) {
       out.push({ t: 'num', v: Number(m[0]), s: m[0] });
       i += m[0].length;
@@ -138,6 +145,35 @@ const isDigit = (code: number): boolean => code >= 48 && code <= 57;
 
 /** Whether a reference can begin with this character: a letter, a digit, $, _ or ' (any past the first 128 is left to readRef). */
 const startsRef = (code: number): boolean => code >= 128 || isDigit(code) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 36 || code === 39 || code === 95;
+
+/** A name with its sheet starting at position i, Data!Loc or 'My data'!Loc, given as sheet!name with the sheet's quotes off (not one called as a function). */
+function readOwnName(src: string, i: number): { v: string; end: number } | null {
+  const m = /^(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{M}\p{Nd}_.]*))!([\p{L}_][\p{L}\p{M}\p{Nd}_.]*)(?!\s*\(|[!:\p{L}\p{M}\p{Nd}_.])/u.exec(src.slice(i));
+  if (!m || (m[1] ?? '').includes('[')) return null;
+  return { v: `${m[1]?.replace(/''/g, "'") ?? m[2]}!${m[3]}`, end: i + m[0].length };
+}
+
+/** A name token's text in two: the sheet written before it (Data!Loc), if any, and the name. No name holds a !, a sheet's may. */
+export function nameParts(v: string): { sheet?: string; name: string } {
+  const at = v.lastIndexOf('!');
+  return at < 0 ? { name: v } : { sheet: v.slice(0, at), name: v.slice(at + 1) };
+}
+
+/** A formula with the sheets written before names changed (`to` gives the new name, null for a sheet that is gone, or undefined for one that stays). */
+export function mapNameSheets(text: string, to: (sheet: string) => string | null | undefined): string {
+  if (!text.startsWith('=') || !text.includes('!')) return text;
+  let toks: Token[];
+  try { toks = tokenize(text.slice(1)); } catch { return text; }
+  let changed = false;
+  const out = toks.map((t) => {
+    if (t.t !== 'name') return t.t === 'ref' ? refText(t.v) : t.s;
+    const { sheet, name } = nameParts(t.v), now = sheet === undefined ? undefined : to(sheet);
+    if (now === undefined) return t.s;
+    changed = true;
+    return now === null ? '#REF!' : `${quoteSheet(now)}!${name}`;
+  });
+  return changed ? '=' + out.join('') : text;
+}
 
 /** A reference starting at position i: [sheet!]A1, A1:B2, A:C, 3:5. `marks`: where the last ! and the last : of the text are. */
 function readRef(src: string, i: number, marks: { sheet: number; colon: number }): { ref: RefToken; end: number } | null {
@@ -431,6 +467,9 @@ export function shiftRef(r: RefToken, dr: number, dc: number): RefToken {
 /** Has a reference a part with no $ (whole columns have no rows)? */
 export const isRelativeRef = (r: RefToken): boolean => !r.broken && [r.a, r.b].some((c) => !!c && (!c.absCol || (r.kind !== 'cols' && !c.absRow)));
 
+/** A row or column number gone round the sheet's edges, as often as it takes (a row is far past the last column). */
+const roundEdge = (n: number, size: number): number => ((n % size) + size) % size;
+
 /**
  * A defined name's reference as the cell at (row, col) reads it. A name's references are kept as an .xlsx file has them, as
  * cell A1 reads them: the parts with no $ count from the cell using the name, and go round the sheet's edges as in Excel
@@ -438,16 +477,15 @@ export const isRelativeRef = (r: RefToken): boolean => !r.broken && [r.a, r.b].s
  */
 export function nameRefAt(r: RefToken, row: number, col: number): RefToken {
   if (r.broken || (!row && !col)) return r;
-  const round = (n: number, size: number) => ((n % size) + size) % size;
   const move = (c: CellRef): CellRef => ({
     ...c,
-    row: c.absRow || r.kind === 'cols' ? c.row : round(c.row + row, MAX_ROWS),
-    col: c.absCol ? c.col : round(c.col + col, MAX_COLS),
+    row: c.absRow || r.kind === 'cols' ? c.row : roundEdge(c.row + row, MAX_ROWS),
+    col: c.absCol ? c.col : roundEdge(c.col + col, MAX_COLS),
   });
   return { ...r, a: move(r.a), ...(r.b ? { b: move(r.b) } : {}) };
 }
 
-/** A defined name's formula as the cell at (row, col) reads it (nameRefAt), as Name Manager shows it. */
+/** A defined name's formula as the cell at (row, col) reads it (nameRefAt), as Name Manager shows it. A rule's formula (data validation, conditional formatting) goes from cell to cell the same way. */
 export const nameFormulaAt = (text: string, row: number, col: number): string => (row || col ? mapRefs(text, (r) => (isRelativeRef(r) ? nameRefAt(r, row, col) : r)) : text);
 
 /**
@@ -455,13 +493,14 @@ export const nameFormulaAt = (text: string, row: number, col: number): string =>
  * relative references turn with the block, so a cell to its left becomes a cell above it.
  * References with $ in them move as an ordinary copy does.
  */
-export function transposeFormula(text: string, from: { row: number; col: number }, to: { row: number; col: number }): string {
+export function transposeFormula(text: string, from: { row: number; col: number }, to: { row: number; col: number }, round = false): string {
   return mapRefs(text, (r) => {
     if (r.broken) return r;
     const turn = (c: CellRef, wholeCol: boolean): CellRef | null => {
       let row: number, col: number;
       if (!c.absRow && !c.absCol && !wholeCol) { row = to.row + (c.col - from.col); col = to.col + (c.row - from.row); }
       else { row = c.absRow || wholeCol ? c.row : c.row + to.row - from.row; col = c.absCol ? c.col : c.col + to.col - from.col; }
+      if (round) { row = roundEdge(row, MAX_ROWS); col = roundEdge(col, MAX_COLS); }
       if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return null;
       return { ...c, row, col };
     };
@@ -473,13 +512,7 @@ export function transposeFormula(text: string, from: { row: number; col: number 
   });
 }
 
-/**
- * A formula's tree as if copied dr rows down and dc columns across: the same as shifting its
- * text and reading it again, without the reading (conditional formatting asks this of every cell).
- */
-export const shiftTree = (n: Node, dr: number, dc: number): Node => (dr || dc ? mapTree(n, (r) => shiftRef(r, dr, dc)) : n);
-
-/** A defined name's formula tree as the cell at (row, col) reads it (nameRefAt). */
+/** A defined name's formula tree as the cell at (row, col) reads it (nameRefAt), as nameFormulaAt gives its text. */
 export const nameTreeAt = (n: Node, row: number, col: number): Node => (row || col ? mapTree(n, (r) => nameRefAt(r, row, col)) : n);
 
 /** A formula's tree with every reference passed through `fn`. */
@@ -625,7 +658,7 @@ export function qualifyRefs(text: string, sheet: string): string {
 /** A formula after a sheet is deleted: what it pointed at on that sheet is #REF! (a new sheet of the same name is not what it meant). `order`: the sheets as they stood before, for 3-D references. */
 export function breakSheetInFormula(text: string, name: string, order: readonly string[] = []): string {
   const gone = name.toLowerCase();
-  return mapRefs(text, (r) => {
+  return mapRefs(mapNameSheets(text, (s) => (s.toLowerCase() === gone ? null : undefined)), (r) => {
     if (r.sheet === undefined || r.broken) return r;
     if (r.sheet.toLowerCase() === gone) return { ...r, broken: true };
     // (a 3-D reference that began or ended at it: at the next sheet inside its span, as in Excel)
@@ -662,5 +695,5 @@ export function renamedSheetPart(sheet: string, to: (name: string) => string | u
 /** Rename a sheet in a formula's references. */
 export function renameSheetInFormula(text: string, from: string, to: string): string {
   const name = (n: string) => (n.toLowerCase() === from.toLowerCase() ? to : undefined);
-  return mapRefs(text, (r) => (r.sheet !== undefined ? { ...r, sheet: renamedSheetPart(r.sheet, name) } : r));
+  return mapRefs(mapNameSheets(text, name), (r) => (r.sheet !== undefined ? { ...r, sheet: renamedSheetPart(r.sheet, name) } : r));
 }
