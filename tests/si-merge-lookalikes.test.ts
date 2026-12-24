@@ -81,8 +81,8 @@ it(`whatever was done to the table (${RUNS} random ones)`, () => {
       let name = '';
       for (let k = r; k >= heads && !name; k--) { name = table[k][nameAt]; if (!once) break; }
       expect(name, tell).toBe(about.name);
-      // and that row still says everything it did, in the columns that are left
-      for (const x of now) if (x !== 'name' && x !== col && about.said[x]) expect(table[r], tell).toContain(about.said[x]);
+      // and that row still says everything it did, in the columns that are left (what is nowhere any more was taken out)
+      for (const x of now) if (x !== 'name' && x !== col && about.said[x] && to.some((l) => l.includes(about.said[x]))) expect(table[r], tell).toContain(about.said[x]);
       // (a column without a heading can have got one, and one whose heading alone was changed is the one it was)
       if (heads && heading && JSON.stringify(base.slice(1)) !== JSON.stringify(to.slice(1))) expect(table[0][c], tell).toBe(heading);
     }
@@ -150,13 +150,13 @@ describe('which row is which', () => {
     ['and that one put right', [HEAD, ['1', 'PhBr', '', ''], ['2', 'PhBr', '40', '']], [HEAD, ['1', 'PhBr', '40', ''], ['2', 'PhBr', '45', '']], [0, null, null]],
     ['a blank filled in, and one like it was put in', [HEAD, ['1', 'PhBr', '', '']], [HEAD, ['1', 'PhBr', '40', ''], ['2', 'PhBr', '', '']], [0, null, null]],
     ['the same, by group', [['Method', 'S', 'Y'], ['A', '1a', ''], ['B', '1a', '']], [['Method', 'S', 'Y'], ['A', '1a', '40'], ['B', '1a', '']], [0, 1, 2]],
-    // rows under headings
+    // rows under headings (a heading itself can be a row that says nothing yet but its name: under another one it is a new one, and its rows stay)
     ['a yield as words above one that is not there yet', [['S', 'Y'], ['Furan', 'trace'], ['Pyrrole', '']], [['S', 'Y'], ['Furan', '5 %'], ['Pyrrole', '']], [0, null, 2]],
-    ['a group moved', [['S', 'Y'], ['Method A', ''], ['1a', '5'], ['Method B', ''], ['1a', '6']], [['S', 'Y'], ['Method B', ''], ['1a', '6'], ['Method A', ''], ['1a', '5']], [0, 3, 4, 1, 2]],
+    ['a group moved', [['S', 'Y'], ['Method A', ''], ['1a', '5'], ['Method B', ''], ['1a', '6']], [['S', 'Y'], ['Method B', ''], ['1a', '6'], ['Method A', ''], ['1a', '5']], [0, null, 4, null, 2]],
     ['the rows of two groups the other way round', [['S', 'Y'], ['Method A', ''], ['1a', '5'], ['Method B', ''], ['1a', '6']], [['S', 'Y'], ['Method A', ''], ['1a', '6'], ['Method B', ''], ['1a', '5']], [0, 1, null, 3, null]],
-    ['the same rows under another heading', [['S', 'Y'], ['Method A', ''], ['1a', '5'], ['Method B', ''], ['1a', '5']], [['S', 'Y'], ['Method B', ''], ['1a', '5']], [0, 3, null]],
+    ['the same rows under another heading', [['S', 'Y'], ['Method A', ''], ['1a', '5'], ['Method B', ''], ['1a', '5']], [['S', 'Y'], ['Method B', ''], ['1a', '5']], [0, null, null]],
     ['numbered rows under numbered headings, one renamed', [['Entry', 'S', 'Y'], ['1', 'Method A', ''], ['2', '1a', '5'], ['3', 'Method B', ''], ['4', '1a', '6']], [['Entry', 'S', 'Y'], ['1', 'Method A', ''], ['2', '1a', '5'], ['3', 'Method C', ''], ['4', '1a', '6']], [0, 1, 2, null, null]],
-    ['a row that says what the heading said', [['S', 'Y'], ['Method A', ''], ['1a', '5'], ['Method B', ''], ['1b', '6']], [['S', 'Y'], ['Method C', ''], ['Method A', '7'], ['1a', '5'], ['Method B', ''], ['1b', '6']], [0, null, 1, null, 3, 4]],
+    ['a row that says what the heading said', [['S', 'Y'], ['Method A', ''], ['1a', '5'], ['Method B', ''], ['1b', '6']], [['S', 'Y'], ['Method C', ''], ['Method A', '7'], ['1a', '5'], ['Method B', ''], ['1b', '6']], [0, null, null, null, null, 4]],
     // names written once
     ['a row put in under a name that was replaced', [['S', 'Solvent', 'Y'], ['Furan', 'THF', '5'], ['', 'DMF', '6']], [['S', 'Solvent', 'Y'], ['Pyrrole', 'THF', '5'], ['', 'DMF', '6']], [0, null, null]],
     ['a yield that was filled in under another', [['S', 'Y'], ['Furan', '5'], ['Pyrrole', '']], [['S', 'Y'], ['Furan', '5'], ['Pyrrole', '7']], [0, 1, 2]],
@@ -227,10 +227,16 @@ it('the row a waiting value is read by stays with it, and a change file that nam
 });
 
 describe('a heading row renamed by a program that saves over the shared file', () => {
-  const under = (table: string[][], c: number): string | undefined => { const r = table.findIndex((x) => x.includes('TYPED')); return table.slice(0, r).map((x) => x[c]).filter((x) => x.startsWith('Method')).at(-1); };
+  const under = (table: string[][], c: number): string | undefined => { const r = table.findIndex((x) => x.includes('TYPED')); return r < 0 ? undefined : table.slice(0, r).map((x) => x[c]).filter((x) => x.startsWith('Method')).at(-1); };
   it('stays over the row someone typed in, also where that has a blank under a name of the group before', () => {
     const rows = [['S', 'Solvent', 'Y', 'ee'], ['Method A', '', '', ''], ['Indole', 'THF', '5', '1'], ['Method B', '', '', ''], ['Furan', '', '6', '2']], now = rows.map((r) => [...r]); now[3][0] = 'Method C';
     expect(under(savedOver(start(1, rows), now, [4, 3]).table, 0)).toBe('Method B');
+  });
+  it('and where the row says nothing but its name', () => {
+    const rows = [['S', 'Solvent', 'Y', 'ee'], ['Method A', '', '', ''], ['Indole', 'THF', '5', '1'], ['Method B', '', '', ''], ['Furan', '', '', '']], now = rows.map((r) => [...r]); now[3][0] = 'Method C';
+    for (const c of [1, 2, 3]) expect([c, under(savedOver(start(1, rows), now, [4, c]).table, 0)]).toEqual([c, 'Method B']);
+    // (changed by two people apart: it waits, or is there with its heading)
+    expect([0, 1].map((first) => under(put(start(1, rows), now, [4, 3], first).table, 0))).toEqual([undefined, 'Method B']);
   });
   it('and where the rows are numbered', () => {
     for (const l of [['1', '2', '3', '4'], ['', '1', '', '2']]) {

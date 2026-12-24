@@ -170,9 +170,9 @@ const wordedIn = (cells: Cells, heads: number, at: readonly number[]): boolean[]
 export function knownBy(cells: Cells, heads: number, isThere: (c: number) => boolean): (i: number) => { about: string[]; rows: number[]; cols: number[] } {
   const n = cells[0]?.length ?? 0, all = Array.from({ length: n }, (_, c) => c), a = readOf(cells, heads, all, wordedIn(cells, heads, all));
   return (i) => {
-    const above = a.sources[i].filter((x) => x.isName), said = all.filter((c) => a.own[i][c] && !isThere(c)), over = a.sole[i] < 0 ? a.over[i] : -1;
+    const above = a.sources[i].filter((x) => x.isName), said = all.filter((c) => a.own[i][c] && !isThere(c)), over = a.over[i], isUnder = over >= 0 && a.sole[i] < 0;
     return {
-      about: [...(over < 0 ? [] : [cells[over][a.sole[over]]]), ...above.map((x) => cells[x.row][x.col]), ...said.map((c) => cells[i][c])],
+      about: [...(!isUnder ? [] : [cells[over][a.sole[over]]]), ...above.map((x) => cells[x.row][x.col]), ...said.map((c) => cells[i][c])],
       rows: [...new Set([...(over < 0 ? [] : [over]), ...above.map((x) => x.row)])],
       cols: [...new Set([...said, ...above.map((x) => x.col).filter((c) => !isThere(c)), ...(over < 0 || isThere(a.sole[over]) ? [] : [a.sole[over]])])],
     };
@@ -192,7 +192,7 @@ export function placeAfter(from: Cells, to: Cells, cols: readonly (number | null
   return (i, j) => {
     let at = i;
     for (let k = i + 1; k < from.length && isOut(k); k++) {
-      const isUnder = a.sole[k] < 0 && a.over[k] >= 0;
+      const isUnder = a.over[k] >= 0;
       if (!isUnder && !a.sources[k].length) break;
       if (a.sources[k].some((x) => b.own[j][x.col] !== '') || (isUnder && b.sole[j] >= 0)) at = k;
     }
@@ -310,7 +310,7 @@ export function rowsOf(from: Cells, to: Cells, cols: readonly (number | null)[],
     j = end;
   }
 
-  // under another heading row than it was: another row (one that says one thing only: only where others say the same)
+  // under another heading row than it was: another row (in a list of names only: where others say the same)
   const says = new Map(all.map((c) => [c, allPlaces(b.own.map((r, j) => (b.sole[j] === c ? r[c] : null)))])), before = (l: readonly number[], x: number): number => { let lo = 0, hi = l.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (l[mid] < x) lo = mid + 1; else hi = mid; } return lo ? l[lo - 1] : -1; };
   /** The row over one, past those that say only the same as it did, in `c`. */
   const overOf = (l: Read, i: number, c: number): number => { let k = l.over[i]; while (k >= 0 && l.sole[k] === c && l.own[k][c] === l.own[i][c]) k = l.over[k]; return k; };
@@ -320,7 +320,7 @@ export function rowsOf(from: Cells, to: Cells, cols: readonly (number | null)[],
     const c = a.sole[k], y = before(says.get(c)?.get(a.own[k][c]) ?? [], j);
     return y >= 0 && y >= x;
   };
-  const isAlone = (i: number): boolean => a.sole[i] >= 0 && (many.get(keyOf(a, i))?.length ?? 1) < 2 && (now.get(keyOf(a, i))?.length ?? 1) < 2;
+  const isList = body.every((i) => !saidWas[i] || a.sole[i] >= 0), isAlone = (i: number): boolean => isList && a.sole[i] >= 0 && (many.get(keyOf(a, i))?.length ?? 1) < 2 && (now.get(keyOf(a, i))?.length ?? 1) < 2;
   for (const i of body) if (at[i] >= 0 && !isAlone(i) && !isUnder(i, at[i])) part(i);
 
   // one that is another now, and may be kept for what someone typed in it: what it is known by stays with it, where another name could come between them
