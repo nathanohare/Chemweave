@@ -77,9 +77,9 @@ import { hyperlinkParts } from './field-link';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
-import { chartLostWarning, ownChart, readChart, themeColorsOf, withFileBook } from './office-chart';
+import { chartLostWarning, ownChart, readChart, sameAsPart, themeColorsOf, withFileBook } from './office-chart';
 import { applyColorMods, dmlFraction, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
-import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
+import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
 import { DAMAGED_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
@@ -178,13 +178,14 @@ const WARN = {
   links: 'Links were kept as plain text.',
   damagedSettings: 'The settings of this file were damaged and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
-  damagedStyles: 'The styles of this file were damaged and were left out; the text was read.',
-  damagedNumbering: 'The list numbering of this file was damaged and was left out; the text was read.',
+  damagedStyles: 'The styles of this file were damaged or missing and were left out; the text was read.',
+  damagedNumbering: 'The list numbering of this file was damaged or missing and was left out; the text was read.',
   damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged and was left out; the text was read.',
-  damagedNotes: 'The footnotes or endnotes of this file were damaged and were left out; the text was read.',
-  damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged and were left out; the text was read.',
+  damagedNotes: 'The footnotes or endnotes of this file were damaged or missing and were left out; the text was read.',
+  damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged or missing and were left out; the text was read.',
   damagedCommentTimes: 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged and were left out; the comments, their replies and Resolved marks were read.',
   damagedHeaders: 'A header or footer of this file was damaged and was left out; the text was read.',
+  missingHeaders: 'A header or footer is missing from this file and was left out; the text was read.',
   damagedKept: DAMAGED_KEPT,
   damagedFonts: 'The font list of this file was damaged and was left out (the fonts it names are used as the system has them); the text was read.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
@@ -248,6 +249,8 @@ const WARN = {
   turnedCells: 'Vertical text in table cells is shown across the cell here. It stays vertical in the Word file when saved.',
   turnedLost: 'Vertical text in the cells of some tables was turned to run across the cell.',
 };
+/** The notes of parts a document can't do without: said too when the file names one it doesn't have. */
+const NEEDED: readonly (keyof typeof WARN)[] = ['damagedStyles', 'damagedNumbering', 'damagedNotes', 'damagedComments'];
 
 type Pos = 'base' | 'sub' | 'sup';
 
@@ -956,8 +959,12 @@ class DocxReader {
    */
   private optionalXml(path: string | null | undefined, note: keyof typeof WARN): Document | null {
     if (!path) return null;
-    try { return this.pkg.xml(path); } catch { this.pkg.drop(path); this.warn(note); return null; }
+    // (one whose text or looks the document needs, named but not in the file, is as lost as a damaged one)
+    if (NEEDED.includes(note) && !this.pkg.has(path)) this.warn(note);
+    try { return this.pkg.xml(path); } catch { this.pkg.drop(path); this.damaged.add(path); this.warn(note); return null; }
   }
+  /** The parts found damaged, which the package has no more. */
+  private readonly damaged = new Set<string>();
 
   private readTheme(): void {
     const th = this.optionalXml(this.pkg.relOfType(this.main, DOCX_REL.theme), 'damagedTheme');
@@ -4038,10 +4045,9 @@ class DocxReader {
       if (stored && !kept) this.warn('drawingTooLarge');
       // (and, in files with its print, still the same type with the same look: not changed in Word)
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
-      // (a chart with points past the most read was edited in Word, which our own save never writes: the points past the cut
-      // were not compared, so a value there changed with the rest the same would read as unchanged and say nothing about the cut)
-      const own = kept && !got.cut ? ownChart(this.pkg, path!, String(Number(mine![1])), () => ({ ...kept, ...(print !== undefined ? { pr: print } : {}) }), this.themeColors(), undefined, shown.w, shown.h, () => {
-        if (!sameBoxData(kept, got.box, true) || (typeof print === 'string' && !chartPrintMatches(print, got))) return null;
+      // (one with more points than are read of a chart is compared with our copy whole: sameAsPart)
+      const own = kept ? ownChart(this.pkg, path!, String(Number(mine![1])), () => ({ ...kept, ...(print !== undefined ? { pr: print } : {}) }), this.themeColors(), undefined, shown.w, shown.h, () => {
+        if (!sameAsPart(this.pkg, path!, kept, got) || (typeof print === 'string' && !chartPrintMatches(print, got))) return null;
         // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
         return withFileBook(freshBox(kept), kept, got);
       }) : null;
@@ -5555,6 +5561,8 @@ class DocxReader {
       const key = `${kind} ${type}`;
       if (refEl(kind, type)) {
         const path = this.relTarget(rAttr(refEl(kind, type), 'id'));
+        // (a first page's own that the section doesn't use is no loss)
+        if ((type !== 'first' || titlePg) && (!path || (!this.pkg.has(path) && !this.damaged.has(path)))) this.warn('missingHeaders');
         if (path) this.hfFrom.set(key, { path, part: this.hfPart(path) });
         else this.hfFrom.delete(key);
       }
