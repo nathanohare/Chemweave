@@ -1,6 +1,6 @@
 Fixed: Physical Constants: a boiling point at a pressure in cm Hg, inHg or microns, 100 °C at 10 cm Hg, is no longer shown as the one at normal pressure.
 Fixed: Physical Constants: a pressure written before the temperature, bp10 118 °C or at 10 mm Hg: 119 °C, is read as its pressure.
-Fixed: Physical Constants and the Analysis panel: a boiling point measured above normal pressure, 200 °C at 50 atm, is no longer estimated at 1 atm.
+Fixed: Physical Constants and the Analysis panel: a boiling point measured above 2 atm, 200 °C at 50 atm, is no longer estimated at 1 atm.
 Fixed: Physical Constants: a temperature a compound decomposes at is no longer its boiling point where another is given under vacuum.
 Fixed: The compound card in spreadsheets shows the boiling point at normal pressure where PubChem has one, not the first one in its list.
 Fixed: HRMS reports: a table with m/z exp. beside m/z calcd, set apart by tabs or spaces, no longer swaps or loses the two masses.

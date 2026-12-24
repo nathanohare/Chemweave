@@ -117,17 +117,20 @@ export function unclearRatios(text: string): string {
 
 /** Words in brackets after a label that say no method: the eluent, whose ratio may come next, "er (hexanes) 90:10". */
 const NOT_HOW = String.raw`[^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent)`;
-/** What may stand between an er's label and its ratio: how it was measured or which way round it is, in brackets; "=", ":", "of", "was" or "is"; and an opened bracket with "S/R =" in it. */
-const HOW = String.raw`\((?:[SR]\s?[\/:]\s?[SR]|(?!${NOT_HOW})[^()\d\/:]{1,24})\)`;
+/** What may stand between an er's label and its ratio: how it was measured or which way round it is, in brackets (not Er(III)'s charge); "=", ":", "of", "was" or "is"; and an opened bracket with "S/R =" in it. */
+const HOW = String.raw`\((?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?\))(?!${NOT_HOW})[^()\d\/:]{1,24})\)`;
 export const ER_GAP = String.raw`\s?(?:${HOW}\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?`;
-const ER_FIRST = /((?:^|[^A-Za-z])(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])\s?(?:\((?:[SR]\s?[\/:]\s?[SR]|(?![^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()\d\/:]{1,24})\)\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(\/|to)(?=\s?\d{1,3}(?:[.,]\d{1,3})?(?!\.?\d|\s?[\/%]|[A-Za-z]))/gi;
+const ER_FIRST = /((?:^|[^A-Za-z])(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])\s?(?:\((?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?\))(?![^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()\d\/:]{1,24})\)\s?)?(?:(?:[=:]|of|is|was)\s?)?[([]?\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(\/|to)(?=\s?\d{1,3}(?:[.,]\d{1,3})?(?!\.?\d|\s?[\/%]|[A-Za-z]))/gi;
 const ER_LAST = /(\d{1,3}(?:[.,]\d{1,3})?\s?)(\/|to)(\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(?=(?:[)\]]\s?)?(?:er|e\.\s?r\.?|enantiomeric\s(?:ratio|ratios))(?![A-Za-z])(?!\())/gi;
 /** Whether two numbers with "to" between them are a ratio, "97 to 3", not a range, "90 to 95". */
 const addsUp = (text: string): boolean => { const n = (text.match(/\d{1,3}(?:[.,]\d{1,3})?/g) ?? []).slice(-2).map((x) => parseFloat(x.replace(',', '.'))); return n.length === 2 && Math.abs(n[0] + n[1] - 100) <= 1; };
 
+/** A label's bracket whose ratio is the eluent's: "er (90:10, hexanes/iPrOH)". */
+const ELUENT_NEXT = /^[^()[\]]{0,60}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent)/i;
 /** Whether the er label that starts at `at` (after a bracket) has a ratio of its own after it: "90/10 er 97:3". */
 export function labelHasOwn(text: string, at: number): boolean {
-  if (/^[)\]]?\s?[A-Za-z][A-Za-z.\s]{0,24}[=:]?\s?[([]\s?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?[:/]\s?\d/.test(text.slice(at, at + 60))) return true;
+  const boxed = /^[)\]]?\s?[A-Za-z][A-Za-z.\s]{0,24}[=:]?\s?[([]\s?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?[:/]\s?\d/.exec(text.slice(at, at + 60));
+  if (boxed && !ELUENT_NEXT.test(text.slice(at + boxed[0].length, at + boxed[0].length + 80))) return true;
   const label = /^[)\]]?\s?[A-Za-z][A-Za-z.\s]*/.exec(text.slice(at, at + 40))?.[0].trimEnd() ?? '';
   return ratioAfterIsOwn(text, at + label.length);
 }
@@ -153,7 +156,7 @@ export function slashErs(text: string, cell = false): string {
   return `${m[1]}:${m[3]}${text.slice(m[0].length)}`;
 }
 /** A label, how the ratio was measured in brackets or the words before it, and the ratio: "er (HPLC) 97:3", "er of 97:3". */
-const HOW_FIRST = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))(?:\s?(\((?:[SR]\s?[\/:]\s?[SR]|(?![^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()\d\/:]{1,24})\))\s?(?:(?:[=:]|of|is|was)\s?)?|\s(?:of|is|was)\s)((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))/gi;
+const HOW_FIRST = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))(?:\s?(\((?:[SR]\s?[\/:]\s?[SR]|(?!\s?[IVX]{1,4}\s?\))(?![^()]{0,20}(?:hex|hept|pentane|PrOH|propanol|EtOAc|EtOH|MeOH|MeCN|CH2Cl2|CO2|water|solvent|eluent))[^()\d\/:]{1,24})\))\s?(?:(?:[=:]|of|is|was)\s?)?|\s(?:of|is|was)\s)((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))/gi;
 /** A label and the ratio in brackets, with what else they say: "er (97:3)", "e.r. (S/R = 3:97)", "er (97:3, HPLC)". */
 const IN_BRACKETS = /((?:^|[^A-Za-z.])(?:[ed]r|[ed]\.\s?r\.|enantiomeric\sratio)(?![A-Za-z]))\s?(?:(?:[=:]|of|is|was)\s?)?[([]\s?(?:[SR]\s?[\/:]\s?[SR]\s?[=:]?\s?)?((?:[<>≥≤]\s?)?\d{1,3}(?:[.,]\d{1,3})?(?:\s?:\s?\d{1,3}(?:[.,]\d{1,3})?){1,6}(?!\.?\d))\s?(?:[,;]\s?([^()[\]]{1,60})|((?:by|via|determined)\s[^()[\]]{1,60}))?[)\]]/gi;
 /** The ratio in brackets before its label: "(97:3) er". */
@@ -170,7 +173,7 @@ export function plainRatios(textIn: string): string {
   const lower = (_m: string, before: string, label: string): string => before + label.toLowerCase();
   const text = slashErs(textIn
     .replace(/(\d\s?[:/]\s?\d{1,3}(?:\.\d{1,3})?\s?[)\]]?\s?)([DE](?:\.\s?R\.|R(?![A-Za-z.\d])))/g, lower)
-    .replace(/((?:^|[^A-Za-z.]))([DE](?:\.\s?R\.|R))(?=\s?[=:]?\s?[([]?\s?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?[:/]\s?\d)/g, lower));
+    .replace(/((?:^|[^A-Za-z.]))([DE](?:\.\s?R\.|R))(?=(?:\s?\([^()\d]{1,24}\))?\s?(?:[=:]|of\s|is\s|was\s)?\s?[([]?\s?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?[:/]\s?\d)/g, lower));
   const put = (m: string, label: string, ratio: string, after: string): string => {
     const pad = m.length - label.length - ratio.length - after.length - 1;
     return pad < 0 ? m : `${label}${' '.repeat(pad)}=${ratio}${after}`;
