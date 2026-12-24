@@ -21101,7 +21101,9 @@ function practiceResonance(r: Resonance): void {
     answers: (now) => previewResonance(now),
     closed: () => { resonanceWatch = null; },
   });
-  resonanceWatch = () => { if (editor.doc !== at) closeResonanceCard(); };
+  // (another tab or slide is another drawing in the same document)
+  const key = at.contentsKey;
+  resonanceWatch = () => { if (at.contentsKey !== key) closeResonanceCard(); };
 }
 
 /** Check Arrows: each problem with the mechanism arrows in turn, selected and said (like Check Structure). */
