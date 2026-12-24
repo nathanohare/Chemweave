@@ -5,7 +5,7 @@
 
 import { PASSWORD_NOTE, odfWithPassword, passwordKind } from '../io/ooxml';
 import { ODF_PASSWORD_NOTE } from '../io/sheet-sniff';
-import { Doc, type Caption, type Contents, type Shape } from '../model';
+import { Doc, isMetalAtom, type Caption, type Contents, type Shape } from '../model';
 import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
@@ -49,6 +49,8 @@ export interface Found {
   atoms: number[];
   label?: string;
   molblock: string;
+  /** For one with a metal: its molfile as the Compound Library keeps it, with the dative bonds that the engine's (`molblock`) leaves out. */
+  kept?: string;
   /** A polymer (brackets labeled n): what its own SMILES is made from, as `molblock` holds one unit only. */
   polymer?: PolymerForm;
   /** The drawing it is in, for one that older versions read otherwise (firstVersions): with a numbered repeat group, or racemic or relative stereo. */
@@ -204,10 +206,14 @@ export function foundIn(doc: Doc, spot: Spot): Found[] {
   return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, s.ions)).map((s) => {
     const counted = groups.some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => s.atoms.includes(id)));
     const marked = s.atoms.some((id) => owners.has(id) || doc.atoms.get(id)?.enhStereo);
+    const metal = s.atoms.some((id) => { const a = doc.atoms.get(id); return !!a && isMetalAtom(a); });
     const polymer = polymerForm(doc, s.atoms, placeSpecies(doc, s.ions), groups, owners);
-    return { spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups), ...(counted || marked ? { older: doc } : {}), ...(counted ? { counted } : {}), ...(polymer ? { polymer } : {}) };
+    return { spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups), ...(metal ? { kept: saltMolfile(doc, s, true, owners, undefined, groups) } : {}), ...(counted || marked ? { older: doc } : {}), ...(counted ? { counted } : {}), ...(polymer ? { polymer } : {}) };
   });
 }
+
+/** What a structure found and a Compound Library entry of its SMILES are compared by: the molfile that says which isomer it is drawn as (sameIsomer, noteMentions). */
+export const isomerMolfile = (f: Pick<Found, 'molblock' | 'kept'>): string => f.kept ?? f.molblock;
 
 /** The structures in a drawing's contents (a slide, a figure, a cell). */
 export function foundInContents(c: Contents, spot: Spot, style = ACS_1996): Found[] {

@@ -3782,14 +3782,14 @@ export class SheetView {
     if (k === 'Home' && !e.altKey) {
       e.preventDefault();
       const { fr, fc } = this.frozen();
-      // (the first cell shown when one is chosen, not added to the selection, past hidden rows and columns, as Enter, Tab and the arrow keys pass over them)
+      // (the first cell shown, chosen or, in its row, the selection taken as far as it: hidden rows and columns are passed over, as by Enter, Tab and the arrow keys)
       const s = this.sheet!, c0 = shownFrom(MAX_COLS, 0, (c) => colShut(s, c));
       if (ctrl) { if (e.shiftKey) this.extendTo(fr, fc); else this.selectCell(shownFrom(MAX_ROWS, fr, (x) => rowShut(s, x)), shownFrom(MAX_COLS, fc, (x) => colShut(s, x))); }
       else if (e.shiftKey) {
         // (the row of the corner that moves, so the rows selected stay; a whole column stays in view where it is)
         const r = this.movingCorner().r;
-        this.extendTo(r, 0, false);
-        this.reveal(r >= MAX_ROWS - 1 ? this.sel.active.r : r, 0);
+        this.extendTo(r, c0, false);
+        this.reveal(r >= MAX_ROWS - 1 ? this.sel.active.r : r, c0);
       } else this.selectCell(this.sel.active.r, c0);
       return;
     }

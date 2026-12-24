@@ -1779,9 +1779,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const whole = curves.length === seen?.curves;
     const at = (w: { at: number }) => curves[w.at] as Element | undefined;
     // (never one of the open lines inside a shape, a hot plate's or a funnel's, where the outline written was closed)
-    // (where it was open too, a funnel's, the one along the fill)
+    // (and where its fill is still there, the one along it: not a small circle of a thought bubble, closed too)
     const filled = !whole && fill && at(fill) && fills(at(fill)!) ? at(fill) : undefined;
-    const mayBe = (c: Element | undefined): c is Element => !!c && !fills(c) && (whole || !line || (line.bits & 1 ? !!(type(c) & 1) : !filled || alike(c, filled)));
+    const mayBe = (c: Element | undefined): c is Element => !!c && !fills(c) && (whole || !line || ((!(line.bits & 1) || !!(type(c) & 1)) && (!filled || alike(c, filled))));
     const outline = !line ? undefined : mayBe(at(line)) ? at(line) : curves.find(mayBe) ?? (whole ? at(line) : undefined);
     // (the outline deleted there and lines inside it left: the curves are read as they are, as a shape has both or neither)
     if (line && !outline && curves.some((c) => !fills(c))) return false;

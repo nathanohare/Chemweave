@@ -171,12 +171,33 @@ export function isCondition(text: string): boolean {
   return /^under\s+\S+/i.test(t) || /\s+atm(?:osphere)?$/i.test(t);
 }
 
+/** What a solution's strength says in brackets with no compound named: "30% (aq.)", "37% (w/w)", "35% (in water)", "30% (w/w, aq.)"; not "(aq. workup)". */
+const STRENGTH_WORDS = /^(?:(?:aq\.?|aqueous|(?:w|wt|v|vol|m)\.?\/(?:w|wt|v|vol|m)\.?|wt\.?%?|by (?:weight|mass|volume)|in (?:water|H2O)|solution|soln\.?)(?:[,;] ?| |$)){1,4}$/i;
+/** Compounds used as solutions of a strength, or that one with "aq." or "conc." before or after it; any other in brackets is what a yield was got with. */
+const SOLD_AS_STRENGTH = /^(?:(?:aq\.?|aqueous|conc\.?|concentrated|dilute|fuming) ?)?(?:HCl|HBr|HI|HF|H2SO4|HNO3|H3PO4|HClO4|HBF4|H2O2|NH3|NH4OH|NaOH|KOH|NaOCl|NaClO|HCHO|CH2O|N2H4|TBHP|(?:t-?|tert-)BuOOH|oleum|(?:sulfuric|hydrochloric|hydrobromic|nitric|phosphoric|perchloric|hydrofluoric) acid|hydrogen peroxide|ammonia|formaldehyde|formalin|bleach|sodium hydroxide|sodium hypochlorite)(?: \(?aq\.?)?$/i;
+
+/**
+ * Whether a piece of reagent text is a strength and no yield, "98% (H2SO4)": with the compound it is of named
+ * ('named'), or without ("30% (aq.)", 'bare'). Ethanol is one at the strengths it is sold at (95 or 96%, and 70%):
+ * at another percentage it is the solvent of a yield, as are methanol and the rest.
+ */
+export function strength(text: string): 'named' | 'bare' | null {
+  // (a formula's digits lowered, as a caption over an arrow gives them: 98% (H₂SO₄))
+  const m = /^(\d+(?:[.,]\d+)?) ?%((?: ?\([^()]*\)){1,3})$/.exec(oneSpace(text).trim().replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)));
+  if (!m) return null;
+  const inside = [...m[2].matchAll(/\(([^()]*)\)/g)].map((x) => x[1].trim());
+  const named = (x: string): boolean => SOLD_AS_STRENGTH.test(x) || (/^(?:EtOH|ethanol)$/i.test(x) && /^(?:9[56]|70)$/.test(m[1]));
+  if (!inside.every((x) => STRENGTH_WORDS.test(x) || named(x))) return null;
+  return inside.some(named) ? 'named' : 'bare';
+}
+
 /**
  * A piece of reagent text that says how the step went, not a species: a yield, conversion, ee, de,
  * er, dr or E/Z ratio ("85%", "96% ee", "dr 10:1", "NMR yield 85%", "68% over 2 steps"). "10% HCl"
- * and "5% Pd/C" are species.
+ * and "5% Pd/C" are species, as is a strength with what it is of in brackets ("30% (aq.)", "98% (H2SO4)").
  */
 export function isStepResult(text: string): boolean {
+  if (strength(text)) return false;
   // (a decimal comma, "85,5%", and "e.e." and "d.e." read as "ee" and "de")
   const whole = oneSpace(text).trim().replace(/(\d),(?=\d)/g, '$1.').replace(/\b([ed])\. ?e\.?(?![A-Za-z])/gi, '$1e');
   // (a ratio with its name in brackets, "95:5 (dr)", "dr (95:5)")
