@@ -78,6 +78,30 @@ describe('Typed NMR reports in less common forms', () => {
     both(`${C}δ 170.5, 21.0, DMSO (39.5 ppm, 40.1 ppm)`, [170.5, 21]);
     both(`13C NMR (101 MHz, CDCl3, assigned by HMBC) δ ArC (140.2, 128.4), 21.0`, [140.2, 128.4, 21]);
   });
+  it('a word after a shift takes nothing away, and a remark adds nothing', () => {
+    expect(si(`${C}170.5, C2 (128) br, C3 (21) br`)).toEqual([170.5, 128, 21]);
+    both(`${C}δ 170, 128, 21, C=O (165) not observed`, [170, 128, 21]);
+    both(`${C}δ 170, 128, 21; C1 (150) was assigned by HMBC.`, [170, 128, 21]);
+    expect(check(`${C}δ 170, 128, 30, 21; CH3 (1), CH2 (2)`)).toEqual([[170, 128, 30, 21]]);
+    both(`${C}δ 170, 128. Purity: CO (95)`, [170, 128]);
+    expect(si(`${C}δ 170.5, 128.4. CHN (calcd, found): C (65.20, 65.41); H (5.10, 5.22)`)).toEqual([170.5, 128.4]);
+  });
+  it('the compound\'s own groups and isomer stay, and a proton\'s shift beside a carbon\'s is none', () => {
+    expect(check(`${C}δ Major (170.5, 60.2)`)).toEqual([[170.5, 60.2]]);
+    expect(check(`${C}δ Pyridine (150.1, 124.0, 136.2), 21.0`)).toEqual([[150.1, 124, 136.2, 21]]);
+    expect(si(`${C}δ 128.4, OMe (55.3, 3.80)`)).toEqual([128.4]);
+    both(`${H}δ 7.26 (s, 1H), 2.10 (s, 3H); 1,2-Dichloroethane(5) was used`, [7.26, 2.1]);
+  });
+  it('longer and other forms of the same', () => {
+    both(`${C}C1170,5, C2 128,4, C3 21,0`, [170.5, 128.4, 21]);
+    both(`${C}δ C1170.5, C2128.4`, [170.5, 128.4]);
+    both(`${C}δ 170.9, 128.8; lit. δ 170.5, 128.4, found δ 170.9, 128.8`, [170.9, 128.8]);
+    both(`${H}δ 7.26 d (J = 8.0 Hz, 1H), 2.10 s (3H)`, [7.26, 2.1]);
+    both(`${H}δ 7.26 to 7.20 (dd, 2H)`, [[7.2, 7.26]]);
+    both(`${H}δ 7,26–7,20 m, 2,10 (s, 3H)`, [[7.2, 7.26], 2.1]);
+    expect(check(`${H}δ 7.26–7.20 m,\n2.10 s, 1.00 s.`)).toEqual([]);
+    expect(couplings(`${H}δ 7.26 (m, 400 Hz, J = 2.0 Hz, 1H)`).map((c) => c.value)).toEqual([2]);
+  });
   it('a coupling with no J before one that has it is read', () => {
     expect(couplings(`${H}δ 7.26 (dd, 7.5 Hz, J = 2.0 Hz, 1H)`).map((c) => c.value)).toEqual([7.5, 2]);
     expect(parsePeakLists(`${H}δ 7.26 (dd, 7.5 Hz, J = 2.0 Hz, 1H)`)[0].peaks[0].j).toEqual([7.5, 2]);
