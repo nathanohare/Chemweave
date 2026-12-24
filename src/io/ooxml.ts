@@ -341,19 +341,20 @@ export function odfWithPassword(bytes: Uint8Array): boolean {
   const first = odfMimetype(bytes);
   if (first !== null && !first.startsWith('application/vnd.oasis.opendocument.')) return false;
   try {
-    // (a manifest is a few kilobytes: one stated as more than 4 MB is not unpacked, nor a `mimetype` of more than 1 KB)
-    const MOST: Record<string, number> = { 'META-INF/manifest.xml': 4 * MB, mimetype: 1024 };
-    let manifests = 0;
-    unzipSync(bytes, { filter: (f) => { if (f.name === 'META-INF/manifest.xml') manifests++; return false; } });
-    /** The text of the `nth` entry listed with this name (a damaged zip can list the same name many times), null when it is not there or too big. */
-    const entry = (name: string, nth: number): string | null => {
-      let at = 0;
-      const got = unzipSync(bytes, { filter: (f) => f.name === name && ++at === nth && zipEntryBytes(f) < MOST[name] })[name];
-      return got ? strFromU8(got) : null;
-    };
-    if (first === null && !entry('mimetype', 1)?.startsWith('application/vnd.oasis.opendocument.')) return false;
-    // (the first manifest, or the last, the one a reader that unpacks them all is left with: never all of a hostile zip's)
-    return [1, manifests].some((nth) => entry('META-INF/manifest.xml', nth)?.includes('encryption-data'));
+    // (a manifest is a few kilobytes: one stated as more than 4 MB is not unpacked, nor a `mimetype` of more than 1 KB;
+    // and only the first one listed of each, as a damaged zip can list the same name many times)
+    let manifests = 0, mimetypes = 0;
+    const files = unzipSync(bytes, { filter: (f) => {
+      if (f.name === 'META-INF/manifest.xml') return ++manifests === 1 && zipEntryBytes(f) < 4 * MB;
+      return f.name === 'mimetype' && first === null && ++mimetypes === 1 && zipEntryBytes(f) < 1024;
+    } });
+    if (first === null && !(files.mimetype && strFromU8(files.mimetype).startsWith('application/vnd.oasis.opendocument.'))) return false;
+    const encrypted = (m: Uint8Array | undefined): boolean => !!m && strFromU8(m).includes('encryption-data');
+    if (encrypted(files['META-INF/manifest.xml'])) return true;
+    if (manifests < 2) return false;
+    // (or the last one, which a reader that unpacks them all is left with: never all of a hostile zip's)
+    let at = 0;
+    return encrypted(unzipSync(bytes, { filter: (f) => f.name === 'META-INF/manifest.xml' && ++at === manifests && zipEntryBytes(f) < 4 * MB })['META-INF/manifest.xml']);
   } catch { return false; /* a damaged zip: its own reader says so */ }
 }
 
