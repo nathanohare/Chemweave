@@ -97,7 +97,7 @@ const ATOM_KEYS = ['color', 'highlight', 'hl'] as const;
 const BOND_KEYS = ['color', 'highlight', 'hl'] as const;
 /** An arrow's line and head size, not which heads it has (a fishhook means one electron). */
 const ARROW_KEYS = ['color', 'lineWidth', 'line', 'headType', 'headLength', 'headWidth'] as const;
-const SHAPE_KEYS = ['color', 'fillColor', 'filled', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'pattern', 'patternColor', 'patternSize', 'patternTransparency',
+const SHAPE_KEYS = ['color', 'fillColor', 'filled', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'shadeSteps', 'pattern', 'patternColor', 'patternSize', 'patternTransparency',
   'transparency', 'lineWidth', 'lineTransparency', 'dashed', 'dotted', 'bold', 'shadow', 'shadowSize', 'shadowColor', 'shadowOpacity', 'shadowAngle', 'shadowBlur', 'shadowBetween', 'glow', 'softEdge', 'bevel', 'reflection', 'picFill', 'textAlign', 'textValign'] as const;
 const PICTURE_KEYS = ['look'] as const;
 

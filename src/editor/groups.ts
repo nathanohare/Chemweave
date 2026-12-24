@@ -206,7 +206,8 @@ export function freshGroups(doc: Doc, added: Selection): void {
   for (const id of added.shapes) {
     const s = doc.shapes.get(id), o = s?.orb;
     if (!s || o?.id === undefined) continue;
-    const key = `${s.grp ?? ''}|${o.id}`;
+    // (a π system's lobes are one object whatever groups they are in)
+    const key = `${o.kind === 'pi' ? 'pi' : s.grp ?? ''}|${o.id}`;
     let n = orbs.get(key);
     if (n === undefined) orbs.set(key, (n = nextOrb()));
     doc.updateShape(id, { orb: { ...o, id: n } });

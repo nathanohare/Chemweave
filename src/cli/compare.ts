@@ -257,7 +257,7 @@ function shapeDetails(s: Shape): Record<string, unknown> {
     ...(s.kind === 'symbol' && s.symbol && !(s.symbol in CHIRAL_FLAGS) ? { symbol: s.symbol } : {}),
     ...(s.kind === 'bracket' ? { bracket: s.bracket ?? 'square', ...(s.pair ? { pair: true } : {}), ...(s.repeat ? { repeat: s.repeat } : {}) } : {}),
     ...(col(s.color) ? { color: col(s.color) } : {}),
-    ...(s.filled ? { fill: s.fill ?? 'solid', ...(col(s.fillColor) ? { fillColor: col(s.fillColor) } : {}), ...(s.fill === 'gradient' ? { gradient: [col(s.fill2) ?? '#ffffff', s.gradRadial ? 'radial' : s.gradAngle ?? 90] } : {}), ...(s.fade !== undefined ? { fade: s.fade } : {}) } : {}),
+    ...(s.filled ? { fill: s.fill ?? 'solid', ...(s.shadeSteps ? { tones: r2(s.shadeSteps) } : {}), ...(col(s.fillColor) ? { fillColor: col(s.fillColor) } : {}), ...(s.fill === 'gradient' ? { gradient: [col(s.fill2) ?? '#ffffff', s.gradRadial ? 'radial' : s.gradAngle ?? 90] } : {}), ...(s.fade !== undefined ? { fade: s.fade } : {}) } : {}),
     ...(s.shadow ? { shadow: true } : {}),
     ...(s.transparency ? { transparency: r2(s.transparency) } : {}),
     ...(s.pattern ? { pattern: s.pattern, ...(col(s.patternColor) ? { patternColor: col(s.patternColor) } : {}), ...(s.patternSize !== undefined ? { patternSpacing: r2(s.patternSize) } : {}), ...(s.patternTransparency ? { patternTransparency: r2(s.patternTransparency) } : {}) } : {}),

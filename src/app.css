@@ -4681,6 +4681,14 @@ dialog.plate-dialog { width: min(96vw, 560px); max-height: 92vh; }
 .mo-fill button { padding: 1px 8px; white-space: nowrap; }
 .mo-warning { display: flex; gap: 5px; margin: 3px 0; padding: 2px 6px; font-size: var(--fs-sm); border: 1px solid var(--warn-line, #d9a400); border-radius: var(--r-control); background: var(--warn-bg, #fff8e1); color: var(--warn-text, #5b4300); }
 .mo-warning sub, .mo-warning sup { font-size: 0.72em; line-height: 0; }
+.pi-levels { position: relative; margin: 4px 0; }
+.pi-levels button { position: absolute; width: 26px; height: 11px; padding: 0; border: 0; border-radius: var(--r-control); background: none; color: var(--text); cursor: pointer; line-height: 0; }
+.pi-levels button svg { fill: none; stroke: currentColor; stroke-width: 1; }
+.pi-levels button .pi-line { stroke-width: 1.6; }
+.pi-levels button:hover { background: var(--accent-soft); }
+.pi-levels button[aria-checked='true'] { background: var(--accent-soft); color: var(--accent); }
+.pi-levels button[aria-checked='true'] .pi-line { stroke-width: 2.6; }
+.pi-levels span { position: absolute; font-size: var(--fs-xs, 10px); line-height: 11px; color: var(--muted); }
 
 /* Insert ▸ Lab Figures ▸ Crystal Structure (CIF)… */
 dialog.crystal-dialog { width: min(96vw, 1060px); max-width: min(96vw, 1060px); max-height: 94vh; }
@@ -4822,7 +4830,7 @@ dialog.crystal-dialog .crystal-canvas:not([tabindex='0']) { cursor: default; }
 .style-row .seg button[aria-checked='true'] { background: var(--accent-soft); color: var(--accent); }
 .style-row .seg button:disabled { color: var(--muted); cursor: default; }
 /* a d-orbital splitting diagram's readout: what the drawn electrons add up to, the value at the right */
-.style-row.ds-read { margin: 1px 0; }
+.style-row.ds-read { margin-block: 1px; }
 .style-row .ds-value { text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* a d-Orbital Splitting Metal Ion that was not read as a d-block ion: a quiet dashed outline (the tooltip says why) */
 .style-row input.unread { border-style: dashed; border-color: var(--muted); }
