@@ -32,7 +32,7 @@ import { graphSmilesOf } from '../chem/group-smiles';
 import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
 import { hLabel, statedHLabel } from '../chem/hydrogen-count';
 import { inCisRing } from '../chem/stereo-ring';
-import { bondsByAtomIndex, eitherDoubles, type MRepeat, molProgramLine, needsV3000, numberedRGroup, repeatsToWrite, savedMolfile, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup, type RepeatToWrite } from '../chem/molfile';
+import { ADDUCT_MOST, bondsByAtomIndex, eitherDoubles, type MRepeat, molProgramLine, needsV3000, numberedRGroup, repeatsToWrite, savedMolfile, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup, type RepeatToWrite } from '../chem/molfile';
 // (first written here: the readers that import it from here still can)
 export { repeatsToWrite };
 import { chargedParts } from '../chem/counterion';
@@ -1232,11 +1232,47 @@ function labelForms(g: MiniGraph, attachment: number | undefined): ReturnType<ty
 }
 
 /**
+ * A group's adduct written with the charges of an ate complex (Et2O⁺–Al⁻Cl3, as AlCl3(OEt2) is
+ * saved: labelAdductsAsAte) with its donors' coordination bonds instead, to compare with the label;
+ * null when it has none. A main-group metal with a charge of −n in the group must have exactly n
+ * donors there: neighbors with a + of their own, or carbon monoxide's carbon (C≡O⁺).
+ */
+function ateAsCoordination(mol: FMol, ids: number[], near: readonly FBond[]): { mol: FMol; near: FBond[] } | null {
+  const inGroup = new Set(ids);
+  const metals = new Set(ids.filter((k) => (mol.atoms[k]?.charge ?? 0) < 0 && ADDUCT_MOST[elementNumber(mol.atoms[k].sym) ?? 0] !== undefined));
+  if (!metals.size) return null;
+  const atoms = mol.atoms.slice(), out = near.slice();
+  const inside = near.map((b, i) => ({ b, i })).filter(({ b }) => inGroup.has(b.a) && inGroup.has(b.b));
+  const oxide = new Set(inside.flatMap(({ b }) => (b.order !== 3 ? [] : (mol.atoms[b.a]?.charge ?? 0) > 0 ? [b.b] : (mol.atoms[b.b]?.charge ?? 0) > 0 ? [b.a] : [])));
+  for (const m of metals) {
+    const given = inside.filter(({ b }) => {
+      if (b.order !== 1 || b.dative || (b.a !== m && b.b !== m)) return false;
+      const d = b.a === m ? b.b : b.a, q = mol.atoms[d]?.charge ?? 0;
+      return !metals.has(d) && (q > 0 || (!q && mol.atoms[d]?.sym === 'C' && oxide.has(d)));
+    });
+    if (given.length !== -mol.atoms[m].charge!) return null;
+    for (const { b, i } of given) {
+      const d = b.a === m ? b.b : b.a;
+      out[i] = { ...b, a: d, b: m, dative: true };
+      atoms[d] = { ...atoms[d], charge: (atoms[d].charge ?? 0) - 1 };
+    }
+    atoms[m] = { ...atoms[m], charge: 0 };
+  }
+  return { mol: { ...mol, atoms }, near: out };
+}
+
+/**
  * Whether a group in a file is the label read as `g`: with an ordinary bond from each neutral
  * ligand to its metal (older files, other programs), or as the molfile writer writes it now, with
  * coordination bonds from the ligands (PdCl2(dppe), PtCl2(en)) and M←C⁻≡O⁺ for Fe(CO)5.
  */
 function sameAsLabel(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[]): boolean {
+  if (sameAsWritten(label, g, mol, ids, ext, head, near)) return true;
+  const ate = ateAsCoordination(mol, ids, near);
+  return !!ate && sameAsWritten(label, g, ate.mol, ids, ext, head, ate.near);
+}
+
+function sameAsWritten(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[]): boolean {
   // (an ion's complex, [Co(NH3)6]3+, comes with its ligands' coordination bonds: a file from before they were written has none)
   const own = g.bonds.filter((b) => b.order === 9), bare: MiniGraph = own.length ? { atoms: g.atoms, bonds: g.bonds.filter((b) => b.order !== 9) } : g;
   if (sameGroupAsLabel(bare, mol, ids, ext, head, near)) return true;

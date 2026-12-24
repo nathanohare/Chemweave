@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+// Adducts of main-group halides written in one label, AlCl3(OEt2) or SnCl4(THF)2: the file they are saved to, and their
+// electron count. Coordination issue 2440, found in the outside review of pull request #1827.
+import { createRequire } from 'node:module';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { countElectrons, selectedComplex } from '../src/chem/electrons';
+import { molfileToSave, readKet, readMolfile, readMrv, writeKetFile, writeMrvFile } from '../src/io/chem-formats';
+import { Doc } from '../src/model';
+
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+
+type Mol = { get_smiles(): string; delete(): void };
+let engine: { get_mol(text: string): Mol | null };
+beforeAll(async () => { engine = await (createRequire(import.meta.url)('@rdkit/rdkit') as () => Promise<typeof engine>)(); });
+
+const labelled = (label: string): Doc => { const doc = new Doc(); doc.edit('Draw', () => { doc.addAtom(0, 0, 6, { label }); }); return doc; };
+const file = (doc: Doc): string => molfileToSave(doc, [...doc.atoms.keys()]).molblock;
+const smilesOf = (text: string): string | null => { const m = engine.get_mol(text); const s = m?.get_smiles() ?? null; m?.delete(); return s; };
+/** The structure as the engine writes it. */
+const same = (smiles: string): string => smilesOf(smiles)!;
+
+describe('an adduct in one label, saved', () => {
+  // no source needed: each is the label's own atoms, a pair given to the metal written with the charges of an ate complex
+  it.each([
+    ['AlCl3(OEt2)', 'CC[O+](CC)[Al-](Cl)(Cl)Cl'],
+    ['SnCl4(THF)2', 'Cl[Sn-2](Cl)(Cl)(Cl)([O+]1CCCC1)[O+]1CCCC1'],
+    ['BeCl2(OEt2)2', 'CC[O+](CC)[Be-2](Cl)(Cl)[O+](CC)CC'],
+    ['AlH3(NMe3)', 'C[N+](C)(C)[AlH3-]'],
+    ['AlMe3(py)', 'C[Al-](C)(C)[n+]1ccccc1'],
+    ['InCl3(THF)3', 'Cl[In-3](Cl)(Cl)([O+]1CCCC1)([O+]1CCCC1)[O+]1CCCC1'],
+    ['AlCl3(CO)', '[O+]#C[Al-](Cl)(Cl)Cl'],
+  ])('%s is a file other programs read, and the label when opened again', (label, smiles) => {
+    const text = file(labelled(label));
+    expect(smilesOf(text)).toBe(same(smiles));
+    expect(readMolfile(text)!.atoms.map((a) => a.sym)).toEqual([label]);
+  });
+
+  it('keeps coordination bonds where the metal has room for them', () => {
+    // no source needed: two bonds and two given pairs, four in all
+    for (const label of ['ZnCl2(THF)2', 'SnCl2(THF)2', 'TiCl4(THF)2', 'MgBr2(OEt2)2']) {
+      const text = file(labelled(label));
+      expect(text.split('\n').filter((l) => /^M {2}V30 \d+ 9 \d+ 1$/.test(l)), label).toHaveLength(2);
+      expect(smilesOf(text), label).toContain('<-');
+      expect(readMolfile(text)!.atoms.map((a) => a.sym), label).toEqual([label]);
+    }
+  });
+
+  it('comes back as the label from the other chemistry formats too', () => {
+    for (const label of ['AlCl3(OEt2)', 'SnCl4(THF)2']) {
+      const doc = labelled(label);
+      const syms = (scene: { mols: { atoms: { sym: string }[] }[] } | null) => scene?.mols.flatMap((m) => m.atoms.map((a) => a.sym));
+      expect(syms(readMrv(writeMrvFile(doc).text)), `${label} MRV`).toEqual([label]);
+      expect(syms(readKet(writeKetFile(doc).text)), `${label} KET`).toEqual([label]);
+    }
+  });
+
+  it('a group whose charges are not its donors\' stays drawn out', () => {
+    // (Al⁻ with one donor's + moved to a chlorine is not the label)
+    const text = file(labelled('AlCl3(OEt2)'));
+    const line = /^M {2}CHG.*$/m.exec(text)![0];
+    const at = (q: string) => Number(new Map([...line.slice(9).matchAll(/(\d+) +(-?\d+)/g)].map((m) => [m[2], m[1]])).get(q));
+    const donor = at('1');
+    const moved = text.replace(line, line.replace(String(donor).padStart(4) + '   1', '   2   1'));
+    expect(moved).not.toBe(text);
+    expect(readMolfile(moved)!.atoms.length).toBeGreaterThan(1);
+  });
+});
+
+describe('the electron count of a main-group metal', () => {
+  const count = (label: string) => { const doc = labelled(label); return countElectrons(doc, [...doc.atoms.keys()][0])[0]; };
+
+  it('starts from its valence electrons, not its group number', () => {
+    // Greenwood & Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 5, 7 and 10: Be 2s², Al 3s²3p¹, Sn 5s²5p²;
+    // two electrons for each bond and each pair given: 8 for AlCl3(OEt2), 10 for SnCl2(THF)2's four with its own pair, 12 for SnCl4(THF)2
+    expect(count('AlCl3(OEt2)')).toMatchObject({ oxidation: 3, dn: 0, electrons: 8, valence: 3, group: 13 });
+    expect(count('SnCl4(THF)2')).toMatchObject({ oxidation: 4, dn: 0, electrons: 12, valence: 4 });
+    expect(count('SnCl2(THF)2')).toMatchObject({ oxidation: 2, dn: 2, electrons: 10 });
+    expect(count('BeCl2(OEt2)2')).toMatchObject({ oxidation: 2, dn: 0, electrons: 8 });
+    expect(count('AlCl3(OEt2)').expected).toMatchObject({ value: 8, reason: 'octet rule' });
+  });
+
+  it('leaves the transition metals as they were, and out of the Side Panel no more metals than before', () => {
+    // Greenwood & Earnshaw, 2nd ed., 1997, ch. 29 (zinc 3d¹⁰4s²: ZnCl2(THF)2 has four pairs besides its ten d electrons)
+    expect(count('ZnCl2(THF)2')).toMatchObject({ oxidation: 2, dn: 10, electrons: 18, valence: 12, group: 12 });
+    for (const [label, shown] of [['ZnCl2(THF)2', true], ['AlCl3(OEt2)', false], ['SnCl4(THF)2', false]] as const) {
+      const doc = labelled(label);
+      expect(!!selectedComplex(doc, doc.atoms.keys()), label).toBe(shown);
+    }
+  });
+});

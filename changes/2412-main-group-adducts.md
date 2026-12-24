@@ -1,0 +1,2 @@
+Fixed: Canvas: an adduct written in one label, such as AlCl₃(OEt₂), SnCl₄(THF)₂ or BeCl₂(OEt₂)₂, is saved to a MOL, SDF or RXN file that other programs can open. Its donors are written with a + charge and its metal with a − charge, and it still opens here as the label.
+Fixed: Electron counts of a main-group metal start from its valence electrons (three for aluminum, four for tin), not from its group number, which gave ten electrons too many.

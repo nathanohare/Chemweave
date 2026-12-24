@@ -66,8 +66,10 @@ export const ligandKey = (r: LigandCount): string => typeKey(r.name, r.setBy ?? 
 export interface MetalCount {
   metal: number;
   symbol: string;
-  /** Group number (electrons of the neutral metal atom). */
+  /** Group number. */
   group: number;
+  /** Valence electrons of the neutral metal atom (valenceElectrons). */
+  valence: number;
   l: number;
   x: number;
   z: number;
@@ -122,6 +124,13 @@ export const typeText = (code: string) => code.replace(/\d/g, (d) => SUB[d]);
 export const LIGAND_TYPES = ['L', 'X', 'Z', 'X2', 'X3', 'LX', 'L2', 'L2X', 'LX2', 'L3', 'L2X2'];
 
 /**
+ * A metal's valence electrons: its group number, less the ten of the filled d shell for a p-block
+ * metal (groups 13 to 18), so three for aluminum and four for tin (IUPAC Red Book 2005, IR-3.5:
+ * the groups numbered 1 to 18; Greenwood & Earnshaw, 2nd ed., 1997, ch. 7 and 10: ns²np¹ and ns²np²).
+ */
+const valenceElectrons = (group: number): number => (group > 12 ? group - 10 : group);
+
+/**
  * The electron count expected for a metal: 18 (the 18-electron rule), or 16 for a d⁸ metal of
  * groups 9 to 11 with four ligand sites, which is square planar: Miessler, Fischer and Tarr,
  * Inorganic Chemistry, 5th ed., section 13.3.3, pp. 485–486 (sixteen-electron square-planar
@@ -132,6 +141,8 @@ export const LIGAND_TYPES = ['L', 'X', 'Z', 'X2', 'X3', 'LX', 'L2', 'L2X', 'LX2'
  * the value can be set by hand.
  */
 export function expectedCount(c: { group: number; dn: number; l: number; x: number; z: number }): { value: number; reason: string } {
+  // (a main-group metal has no d electrons in its valence shell: eight, not eighteen)
+  if (c.group < 3 || c.group > 12) return { value: 8, reason: 'octet rule' };
   if (c.dn === 8 && c.group >= 9 && c.group <= 11 && c.l + c.x + c.z === 4) return { value: 16, reason: 'usual for square planar d⁸' };
   return { value: 18, reason: '18-electron rule' };
 }
@@ -1613,9 +1624,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const group = groups.get(m);
     if (group === undefined) continue;
     const a = doc.atoms.get(m)!;
+    const valence = valenceElectrons(group);
     const settings = sanitizeEcount(a.ecount) ?? {};
-    // an oxidation state above the group number would leave fewer than no d electrons: not used
-    if (settings.ox !== undefined && settings.ox > group) delete settings.ox;
+    // an oxidation state above the valence electrons would leave fewer than none: not used
+    if (settings.ox !== undefined && settings.ox > valence) delete settings.ox;
     // a type set by hand for a ligand (ligandKey) takes the place of the one worked out
     // (one kept by L only where no ligand of its name gives L: a bridging acetate's own type is not a terminal one's)
     const gives = new Set(rows.get(m)!.flatMap((r) => (r.auto === 'L' ? [r.name] : [])));
@@ -1661,23 +1673,23 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       notes.get(m)!.push(`${/^[AEFHILMNORSX]/.test(el) ? 'An' : 'A'} ${el} bonded only to metals is read as ${BARE_ION[z]}, though it is drawn with a smaller charge on a metal drawn with a + charge. If it is meant as a ligand with a charge of its own (a hydroxide drawn without its H, say), draw the rest of the ligand, or set its type by hand.`);
     }
     if (away) notes.get(m)!.push(`A charge of ${signed(away)} on the ligands, away from the metal, isn't counted against it.`);
-    // (never above the group number, which would leave fewer than no d electrons: a drawing that
-    // gives more, such as Zn²⁺ with bare O⁻, is shown at the group number with a note)
+    // (never above the metal's valence electrons, which would leave fewer than none: a drawing that
+    // gives more, such as Zn²⁺ with bare O⁻, is shown at that number with a note)
     let autoOxidation = x + q;
-    if (autoOxidation > group) {
-      notes.get(m)!.push(`The ligands as drawn give an oxidation state of ${signed(autoOxidation)}, more than the metal's ${group} electrons; ${signed(group)} is shown. Set the oxidation state or the ligand types by hand.`);
-      autoOxidation = group;
+    if (autoOxidation > valence) {
+      notes.get(m)!.push(`The ligands as drawn give an oxidation state of ${signed(autoOxidation)}, more than the metal's ${valence} electrons; ${signed(valence)} is shown. Set the oxidation state or the ligand types by hand.`);
+      autoOxidation = valence;
     }
     if (rows.get(m)!.some((r) => r.name === 'NO' && r.l === 1 && r.x === 1)) notes.get(m)!.push('NO is counted as linear, LX, giving three electrons. For a bent one, set its type to X. Counted as NO⁺ instead, each NO makes the metal\'s oxidation state two lower.');
     const oxidation = settings.ox ?? autoOxidation;
-    const dn = group - oxidation;
+    const dn = valence - oxidation;
     const exp = expectedCount({ group, dn, l, x, z });
     const symbol = a.label ? (metalZ.has(m) ? SYMBOLS[metalZ.get(m)!] : a.label) : SYMBOLS[a.z];
     const cls = `M${l ? 'L' + (l > 1 ? sub(l) : '') : ''}${x ? 'X' + (x > 1 ? sub(x) : '') : ''}${z ? 'Z' + (z > 1 ? sub(z) : '') : ''}`;
     out.push({
-      metal: m, symbol, group, l, x, z, mm, charge, metalCharge: q, oxidation, dn,
-      ...(z ? { green: { vn: oxidation + 2 * z, dn: group - oxidation - 2 * z } } : {}),
-      electrons: group + 2 * l + x + mm - q, ligands: merged,
+      metal: m, symbol, group, valence, l, x, z, mm, charge, metalCharge: q, oxidation, dn,
+      ...(z ? { green: { vn: oxidation + 2 * z, dn: valence - oxidation - 2 * z } } : {}),
+      electrons: valence + 2 * l + x + mm - q, ligands: merged,
       classification: charge ? `[${cls}]${sup(Math.abs(charge) > 1 ? Math.abs(charge) : '')}${charge > 0 ? '⁺' : '⁻'}` : cls,
       notes: notes.get(m)!,
       ionicTotal: dn + merged.reduce((s, r) => s + r.ionic * r.count, 0),

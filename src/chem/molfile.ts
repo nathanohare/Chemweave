@@ -1776,6 +1776,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // the same way (review of #795)
   keepDepthDoubles(doc, inSet, atoms, bonds, attach);
   writeLabelStereo(stereoLabels, atoms, bonds);
+  if (files) labelAdductsAsAte(atoms, bonds, inLabel);
   if (files) hydridesAsAtoms(atoms, bonds, map, inLabel, sgroups, (id) => doc.atoms.get(id)?.label ?? undefined);
   else hydridesPastDonors(atoms, bonds);
   if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups, bondAt, typed, contacts);
@@ -2353,6 +2354,39 @@ function keepDepthDoubles(doc: Doc, inSet: Set<number>, atoms: MAtom[], bonds: M
 
 /** The metals the chemistry engine (RDKit) has a highest valence for, coordination bonds to the metal counted, past which it can't read a structure: beryllium, aluminum, gallium, indium, cesium, lead and bismuth. */
 const ENGINE_MOST: Readonly<Record<number, number>> = { 4: 2, 13: 3, 31: 3, 49: 3, 55: 1, 82: 4, 83: 5 };
+
+/** The most bonds, coordination bonds counted, RDKit reads on a neutral atom of each main-group metal a label's donors can take past it (its atomic_data.cpp valence lists): beryllium, aluminum, gallium, indium, tin and lead (not bismuth, which RDKit refuses either way: three charges or six bonds). */
+export const ADDUCT_MOST: Readonly<Record<number, number>> = { 4: 2, 13: 3, 31: 3, 49: 3, 50: 4, 82: 4 };
+
+/**
+ * A file's adduct written in one label, AlCl3(OEt2), SnCl4(THF)2 or BeCl2(OEt2)2, whose metal has
+ * its full number of bonds before its donors are counted: RDKit, and the programs built on it,
+ * count a coordination bond toward the metal's valence and refuse the whole file. The donors' bonds
+ * are written as ordinary ones instead, with the charges of an ate complex (Et2O⁺–Al⁻Cl3), as the
+ * engine gets a donor drawn on aluminum: every reader takes these, and the label still comes back
+ * by its superatom group. A metal with room (SnCl2(THF)2) keeps its coordination bonds, and so does
+ * one with a coordination bond drawn on the page, which the file holds as drawn.
+ */
+function labelAdductsAsAte(atoms: MAtom[], bonds: MBond[], inLabel: readonly number[]): void {
+  const mine = new Set(inLabel), at = new Map<number, { used: number; given: MBond[]; drawn: boolean }>();
+  for (const b of bonds) for (const k of [b.a, b.b]) {
+    if (ADDUCT_MOST[elementNumber(atoms[k].sym) ?? 0] === undefined) continue;
+    const n = at.get(k) ?? { used: 0, given: [], drawn: false };
+    if (b.order !== 9) n.used += b.order === 10 ? 0 : b.order === 4 ? 1.5 : b.order;
+    else if (b.b === k && mine.has(b.a) && !b.endpts) n.given.push(b);
+    else n.drawn = true;
+    at.set(k, n);
+  }
+  for (const [k, { used, given, drawn }] of at) {
+    const m = atoms[k], held = Math.max(used, m.val ?? 0), most = ADDUCT_MOST[elementNumber(m.sym)!]!;
+    if (!given.length || drawn || m.charge || held + given.length <= most) continue;
+    for (const b of given) {
+      b.order = 1;
+      atoms[b.a] = { ...atoms[b.a], charge: atoms[b.a].charge + 1, ...(atoms[b.a].val !== undefined ? { val: atoms[b.a].val! + 1 } : {}) };
+    }
+    atoms[k] = { ...m, charge: -given.length, ...(m.val !== undefined ? { val: m.val + given.length } : {}) };
+  }
+}
 
 /**
  * The same hydrides in the engine's molfile (PtH or RuH2 with drawn PPh3 labels): the engine counts
