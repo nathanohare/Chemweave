@@ -5,6 +5,7 @@ Fixed: Document: Position, Rotate, Bring Forward and Send Backward now work on a
 Fixed: Document: The frame and corner handles of a rotated figure are drawn where its corners show, and dragging one resizes it.
 Fixed: Document: In columns, a paragraph that carries on in the next column goes round a figure already placed there, instead of running under it.
 Fixed: Document: Copy as SVG of a rotated structure copies it rotated, as the page shows it.
+Fixed: Document: In a PDF, a structure flipped both across and up and down keeps its labels on its atoms.
 Fixed: Document: A table from Word whose width is a percentage gets a new percentage when you change its columns, so Word shows it as wide as you made it.
 Fixed: Thai, Lao, Khmer and Burmese text, written with no spaces between words, now wraps at the edge of its box, cell or page.
 Fixed: SI Project: In the Live Preview, Bullets and Numbering work on the whole list item: a line made with Shift+Enter stays a line of its item, with no bullet of its own.
