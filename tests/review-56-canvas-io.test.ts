@@ -371,6 +371,6 @@ describe('Copy Reaction as RXN says what the file could not hold (V01-32)', () =
       doc.addShape(l); doc.addShape({ ...r, repeat: 'n' });
       return [other, at];
     });
-    expect(await copy(doc, g)).toMatch(/Copied the reaction as an RXN file\. One species \(.*\) is a polymer and is written as one repeat unit with its ends\./);
+    expect(await copy(doc, g)).toMatch(/Copied the reaction as an RXN file\. One species is a polymer, with each repeat unit written once\./);
   });
 });

@@ -53,6 +53,8 @@ const MANY: ReadonlySet<string> = new Set(['H', 'D', 'F', 'Cl', 'Br', 'I']);
 const ION_LIGAND = /\((?:CN|NC|NCS|SCN|NCSe|SeCN|NCO|OCN|N3|NO2|ONO|NO3|S(?:H|Me|Et|Ph|tBu)|(C2O4|ox|SO4|SO3|CO3|S2O3|mal|cat|mnt))\)(\d*)/g;
 /** A halide, OH, alkoxide or carboxylate, a group that bridges two metals: [1] its name, [2] how many; not the carbenes IPr, IMes, ICy and IAd. */
 const BRIDGING = /(Cl|Br|I(?!Pr|Mes|Cy|Ad|[a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g;
+/** A carboxylate or sulfonate, however it is written: [1] how many. */
+const ACID = /(?:O(?:Ac|Piv|Tf|Ts|Ms|Bz)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA)(?![a-z])\)?(\d*)/g;
 /**
  * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
  * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
@@ -74,8 +76,8 @@ export function dimerUnit(formula: string): boolean {
     return ions < 2 && !(halides > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));
   }
   if (/B\d+H\d/.test(f) || (halides === 3 && /^\[?[A-Z][a-z]?\]?\d*$/.test(f.replace(BRIDGING, '').replace(/F(?![a-z])\d*/g, '')))) return false;
-  // (acetates beside two halides have charges too, [PdCl2(OAc)2]2-; alone they bridge, [Pd(OAc)2]3)
-  const acids = halides > 1 ? groups.filter((g) => /^O(?:Ac|Piv|Tf|Bz)$/.test(g.name)).reduce((t, g) => t + g.n, 0) : 0;
+  // (carboxylates and sulfonates beside a halide have charges too, [PdCl2(OAc)2]2-, [PdCl(OAc)3]2-; alone they bridge, [Pd(OAc)2]3)
+  const acids = halides ? [...formula.matchAll(ACID)].reduce((t, m) => t + Number(m[1] || 1), 0) : 0;
   return halides + ions + acids + (alkyls === 3 && halides + ions === 1 ? 0 : alkyls) < 4 && groups.some((g) => g.n <= 2);
 }
 

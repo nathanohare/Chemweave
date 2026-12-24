@@ -5147,8 +5147,10 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   // (bonds an RXN file has no type for, said as Save As RXN and Copy as Molfile Text say them; V3000 is said above)
   const lost = as === 'rxn' ? molNoteSentences(rows.flatMap((r) => (r.molNotes ? [r.molNotes] : [])), { v3000: false }).map((s) => ` ${s}`).join('') : '';
   // (an RXN file has a polymer as one unit with its ends, which is said; a reaction SMILES says which atoms repeat)
-  const polymers = as === 'rxn' ? rows.filter((r) => r.polymer).map((r) => r.name || 'a structure') : [];
-  const units = polymers.length ? ` ${polymers.length === 1 ? `One species (${polymers[0]}) is a polymer and is` : `${polymers.length} species are polymers and are`} written as one repeat unit with its ends.` : '';
+  const polymers = as === 'rxn' ? rows.filter((r) => r.polymer) : [];
+  // (by its name in the drawing, never by the formula of one unit with its ends)
+  const named = polymers.map((r) => r.name).filter((n, i) => n && n !== polymers[i].formula);
+  const units = polymers.length ? ` ${polymers.length === 1 ? 'One species' : `${polymers.length} species`}${named.length ? ` (${named.join(', ')})` : ''} ${polymers.length === 1 ? 'is a polymer' : 'are polymers'}, with each repeat unit written once.` : '';
   await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}`
     : why ? `Copied the reaction as an RXN V3000 file, since RXN V2000 can't hold ${why}.${units}${lost}${left}` : `Copied the reaction as an RXN file.${units}${lost}${left}`);
 }

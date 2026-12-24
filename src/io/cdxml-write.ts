@@ -441,17 +441,17 @@ class CdxmlWriter {
     return `${size('HeadSize', 1000)} ${size('ArrowheadWidth', 250)} ${e.getAttribute('ArrowheadType') ?? 'Solid'}`;
   }
 
+  /** The drawing's line width as its file will have it: a file's own to every decimal, until the style is changed (writeDocStyle). */
+  private docLineWidth(): number {
+    const st = this.doc.style.lineWidth;
+    return parseFloat(this.root.getAttribute('LineWidth') ?? '') === st ? st : Number(f2(st));
+  }
+
   /**
    * A file's own document style (bond length, line widths, label and caption fonts and sizes) and
    * background, where they were changed here since it was read: only the settings that changed are
    * written, so ChemDraw's others stay as they were. True when the file changed.
    */
-  /** The drawing's line width as its file will have it: a file's own to every decimal, until the style is changed (writeDocStyle). */
-  private docLineWidth(): number {
-    const st = this.doc.style.lineWidth;
-    return Number(this.root.getAttribute('LineWidth')) === st ? st : Number(f2(st));
-  }
-
   private writeDocStyle(): boolean {
     const src = this.doc.source!, st = this.doc.style, bg = this.doc.background;
     if (src.style === undefined || src.style === JSON.stringify([st, bg])) return false;
@@ -2300,7 +2300,7 @@ class CdxmlWriter {
     // its Drawing Settings match the structure
     const own = (b.s !== undefined && b.s !== 1) || b.boldWidth !== undefined || b.hashSpacing !== undefined || b.marginWidth !== undefined || b.bondLength !== undefined || b.bondSpacing !== undefined;
     const w = bondWidths(this.doc.style, b);
-    if (own && !e.hasAttribute('LineWidth')) e.setAttribute('LineWidth', f2(w.lineWidth));
+    if (own && !e.hasAttribute('LineWidth')) e.setAttribute('LineWidth', fine(w.lineWidth === this.doc.style.lineWidth ? this.docLineWidth() : w.lineWidth));
     this.set(e, 'BoldWidth', own ? f2(w.boldWidth) : null);
     this.set(e, 'HashSpacing', own ? f2(w.hashSpacing) : null);
     this.set(e, 'MarginWidth', own ? f2(w.marginWidth) : null);

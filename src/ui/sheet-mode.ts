@@ -3397,8 +3397,8 @@ export class SheetMode {
       if (st !== whole && !st.contents.atoms.length) { allHidden = true; continue; }
       // (a polymer's SMILES says which atoms repeat: one unit with its ends would be another compound; one with a label that can't
       // be read is refused below as any structure is)
-      const polymer = structureMolfile(st.contents, s.wb.drawingStyle ?? ACS_1996).unknown ? null : await this.host.polymerSmiles?.(st.contents, s.wb.drawingStyle ?? ACS_1996);
-      if (polymer) { out.push(polymer); continue; }
+      const polymer = await this.host.polymerSmiles?.(st.contents, s.wb.drawingStyle ?? ACS_1996);
+      if (polymer && !structureMolfile(st.contents, s.wb.drawingStyle ?? ACS_1996).unknown) { out.push(polymer); continue; }
       const p = this.chem.structure(st, s.wb.drawingStyle);
       if (isError(p)) {
         if (p.code === '#BUSY!') busy = true;
