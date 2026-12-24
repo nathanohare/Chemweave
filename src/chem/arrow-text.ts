@@ -214,8 +214,44 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
     for (let i = m.end - n + 1; i < m.end; i++) { sub.delete(i); sup.add(i); }
     sup.add(m.end);
   }
+  // (the sign of an ion with a charge of one, which has no number: [PF6]-, NH4+, Na+)
+  for (const m of text.matchAll(/([A-Za-z\d)\]])(\+(?=\[|[A-Z][^\s+]{0,60}[-−–](?=$|[\s,;]))|[+\-−–](?=$|[\s,;/)]|\((?:aq|s|l|g)\)))/g)) {
+    const at = m.index! + 1;
+    if (!sup.has(at) && singlyCharged(text, at)) sup.add(at);
+  }
   return { sub, sup };
 }
+
+/** Ions with no count in them that a minus after them makes: a word such as "Ph-" or "TBS-" ends in a hyphen instead. */
+const PLAIN_ANIONS: ReadonlySet<string> = new Set(['F', 'Cl', 'Br', 'I', 'OH', 'HO', 'SH', 'HS', 'CN', 'NC', 'SCN', 'NCS', 'OCN', 'NCO', 'OAc', 'AcO', 'OTf', 'TfO', 'OTs', 'TsO', 'OMs', 'MsO', 'OMe', 'MeO', 'OEt', 'EtO', 'OtBu', 'tBuO', 'OPh', 'PhO', 'ClO', 'BArF']);
+
+/** Whether the sign at `at` in an arrow's text is the charge of the ion just before it: one in brackets, or one of the ions known here (any other formula's plus or dash may stand between two reagents). */
+function singlyCharged(text: string, at: number): boolean {
+  // (back to where the ion starts; far enough for any that is written over an arrow)
+  let from = at, depth = 0;
+  while (from > 0 && at - from < 120) {
+    const c = text[from - 1];
+    if (c === ')' || c === ']') depth++;
+    else if (c === '(' || c === '[') { if (!depth) break; depth--; }
+    else if (!depth && !/[A-Za-z\d]/.test(c)) break;
+    from--;
+  }
+  const ion = text.slice(from, at).replace(/^\d+(?=[A-Z[(])/, ''), plus = text[at] === '+';
+  // (part of a longer word, 4-Cl- and DIBAL-H-: a hyphen)
+  if (/[-−–]/.test(text[from - 1] ?? '')) return false;
+  // (a count after a metal dimer and a dash, [Rh(cod)Cl]2-, is no charge: read above; nor is what follows [Pd] or [1], a short name)
+  if (/^\[.*\]$/.test(ion)) return /[A-Z].*[A-Z\d]/.test(ion);
+  return plus ? ONE_PLUS.test(ion) : PLAIN_ANIONS.has(ion) || ONE_MINUS.test(ion);
+}
+
+/**
+ * The formulas of cations with a charge of one that are often written over an arrow: only these, since a plus after any other formula
+ * is one between two reagents typed without the space before it (K2CO3+ MeI).
+ */
+const ONE_PLUS = /^(?:H|D|Li|Na|K|Rb|Cs|Ag|Cu|Au|Tl|H3O|NO2?|NH4|N(?:H4|Me4|Et4|Pr4|Bu4)|(?:n-?|t)?(?:Me|Et|Pr|Bu|Hex|Oct)4N|(?:Me|Et)3O|\((?:CH3|C2H5|C4H9)\)4N|P(?:Ph4|Bu4)|(?:Ph|Bu)4P|(?:Me|Et)3NH|Ph3C|CPh3|C7H7)$/;
+
+/** The formulas of anions with a charge of one that are written with a count (IUPAC Red Book 2005, Table IX). */
+const ONE_MINUS = /^(?:BF4|PF6|AsF6|SbF6|NbF6|TaF6|AlF4|SiF5|HF2|BH4|AlH4|B(?:Ph|C6F5|\(C6F5\)|\(OH\))4|BH3CN|NO[23]|NH2|ClO[234]|BrO3|IO[34]|HSO[34]|HCO3|H2PO4|MnO4|ReO4|NTf2|N\(SO2CF3\)2|CF3(?:SO3|CO2|COO)|CH3(?:CO2|COO)|HCO2|AlCl4|FeCl4|SO3CF3|O2CCF3)$/;
 
 /** Plain text as caption runs: formulas' digits as subscripts and a complex ion's charge raised, in the look of `like` (its first run). */
 export function textRuns(text: string, like?: Partial<TextRun>[]): TextRun[] {
