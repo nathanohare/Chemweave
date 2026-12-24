@@ -16,7 +16,7 @@ import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
 import { chargedBridge, labelBridge } from './diatomic-bridge';
-import { atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, linkRetyped, noPairWithBond, tokenize, type OverValent } from './labels';
+import { atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelDoubt, labelOverValent, linkRetyped, noPairWithBond, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
 import { oneCharge } from '../label-charge';
@@ -314,7 +314,10 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
         const haptic = hapticReading(doc, a.id);
         const written = haptic ? realBonds.map((b) => haptic.kekule.get(b.id) ?? (b.order === 1.5 && !aromaticBondInRing(doc, b.id) ? 1 : b.order)) : orders;
         const few = tooFewBonds(a, written, haptic?.charged.get(a.id));
+        // (whatever way the label was read: hydrogens it doesn't write, or a peroxide it doesn't name, mean it was likely meant as something else)
+        const doubt = few ? undefined : labelDoubt(a.label, headExt, a.charge);
         if (few) out.push(few);
+        else if (doubt) out.push(`“${a.label}” may be read wrongly: ${doubt === 'hydrogens' ? 'it is given hydrogens that it doesn\'t show' : 'two of its oxygens or halogens are joined to each other'}. Check its structure, or draw it.`);
       }
     }
   } else {

@@ -80,11 +80,11 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
   const metal = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
   if (lines.length === 1) {
     // (never a group, CH3CO2, PhCO or HOCH2C#C, whose own bond the line is)
-    const g = NICKNAMES[label] ? null : wholeLabel(label, 0);
+    const g = NICKNAMES[label] || saltAnionAt(label) !== null ? null : wholeLabel(label, 0);
     if (!g) {
       // (a salt written as one label, CH3COONa or PhCOONa: its anion's O or S, not the carbon or ring written first)
-      const minus = NICKNAMES[label] ? -1 : saltAnionAt(label);
-      if (minus > 0) out.set(lines[0].id, { k: minus, gives: true });
+      const minus = saltAnionAt(label);
+      if (minus !== null && minus >= 0) out.set(lines[0].id, { k: minus, gives: true });
       return out;
     }
     const bondsOf = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ to: b.a === k ? b.b : b.a, order: b.order }));
