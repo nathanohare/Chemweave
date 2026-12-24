@@ -18,7 +18,8 @@ import { Workbook } from '../src/sheet/workbook';
 import { SheetChem } from '../src/sheet/sheet-chem';
 import type { MolProps } from '../src/sheet/properties';
 import { addStructures, type StructureIn } from '../src/ui/compound-library';
-import { emptyLibrary, noteMentions, type LibCompound, type LibraryData } from '../src/library/library';
+import { emptyLibrary, noteMentions, sameIsomer, type LibCompound, type LibraryData } from '../src/library/library';
+import * as structures from '../src/library/structures';
 import { measuredReports } from '../src/library/saved-reports';
 import { smilesMolblock } from '../src/chem/smiles-molfile';
 
@@ -75,6 +76,14 @@ const terphenyl = (left: Bond['display'], right: Bond['display']) => {
     [...benzene(0), ...benzene(6), ...benzene(12), [2, 6], [0, 12], [7, 18, 1, left], [11, 19], [17, 20, 1, right], [13, 21]]);
 };
 
+/** Pt(0) with two phosphorus ligands and two imidazolidin-2-ylidenes, each next to the other or opposite it. */
+const carbenes = (across: boolean) => {
+  const at: P[] = [[0, -20], [20, 0], [0, 20], [-20, 0]], c = across ? [0, 2] : [0, 1], p = [0, 1, 2, 3].filter((i) => !c.includes(i));
+  const ring = ([x, y]: P): At[] => [[x, y], ...([[1.6, 0.6], [2.4, 0.4], [2.4, -0.4], [1.6, -0.6]] as P[]).map(([u, v], i): At => [x * u - y * v, y * u + x * v, i === 0 || i === 3 ? 7 : 6])];
+  return drawn([[0, 0, 78], ...p.map((i): At => [...at[i], 15]), ...ring(at[c[0]]), ...ring(at[c[1]])],
+    [[0, 1], [0, 2], ...[3, 8].flatMap((k): Join[] => [[0, k], [k, k + 1], [k + 1, k + 2], [k + 2, k + 3], [k + 3, k + 4], [k + 4, k]])]);
+};
+
 const pairs: [string, () => [Contents, Contents]][] = [
   ['cisplatin and transplatin', () => [cisplatin(), transplatin()]],
   ['cisplatin and transplatin with dative bonds', () => [cisplatin(X, 'dative'), transplatin(X, 'dative')]],
@@ -95,6 +104,8 @@ const ones: [string, () => [Contents, Contents]][] = [
   ['a Cp* iridium complex with its legs in another order', () => [stool([17, 17, 15]), stool([17, 15, 17])]],
   // platinum(0) with four ligands is a tetrahedron, as Pt(PPh3)4 is (d10: Miessler, Fischer and Tarr, Inorganic Chemistry, §9.3.2)
   ['a tetrahedral platinum(0) complex with its ligands in another order', () => [metal(78, [15, 15, 33, 33]), metal(78, [15, 33, 15, 33])]],
+  // platinum(0) with two N-heterocyclic carbenes, which give a pair each and so leave it d10 (Miessler, Fischer and Tarr, Inorganic Chemistry, §13.6.2)
+  ['a tetrahedral platinum(0) complex of two carbenes drawn with single bonds', () => [carbenes(false), carbenes(true)]],
   ['a terphenyl with two like axes, one of them shown in each drawing', () => [terphenyl('wedge', 'solid'), terphenyl('solid', 'wedge')]],
 ];
 
@@ -159,6 +170,18 @@ describe('what the library keeps of a compound goes with its isomer', () => {
     expect(noted.compounds.map((c) => c.files.map((f) => f.label))).toEqual([[], ['5']]);
     // a file with a structure that doesn't show which it is is noted for both
     expect(noteMentions(lib, '/x/Scheme.cdxml', [{ smiles: s, label: '5' }], 9).compounds.map((c) => c.files.length)).toEqual([1, 1]);
+  });
+  it('and so do the files it is in when its bonds are drawn dative', () => {
+    // (as the app does it: the structures found in a file's drawing, and the entries as Add to Compound Library keeps them)
+    const [cis, trans] = [cisplatin(X, 'dative'), transplatin(X, 'dative')], s = props(molfile(cis)).smiles;
+    const seen = (c: Contents) => structures.foundIn(structureDoc(c, ACS_1996), { kind: 'drawing' })[0], form = (c: Contents): string => (structures.isomerMolfile ?? ((f: structures.Found) => f.molblock))(seen(c));
+    const entry = (c: Contents): StructureIn => { const d = structureDoc(c, ACS_1996); return { molfile: structures.libraryForms(d, { atoms: [...d.atoms.keys()], ions: [] }).molfile, smiles: s, formula: '', mw: 0 }; };
+    const lib = addStructures(emptyLibrary(), [entry(cis), entry(trans)], '', 1).lib;
+    expect(lib.compounds).toHaveLength(2);
+    const noted = noteMentions(lib, '/x/Scheme.cdxml', [{ smiles: s, label: '5', molfile: form(moved(trans, 0.4)) }], 9);
+    expect(noted.compounds.map((c) => c.files.map((f) => f.label))).toEqual([[], ['5']]);
+    // Open goes to the one of the two in the file
+    expect(lib.compounds.map((c) => sameIsomer([form(trans), form(cis)], c.molfile))).toEqual([1, 0]);
   });
   it('an octahedral complex laid out from its SMILES is neither isomer for sure', () => {
     const laid = smilesMolblock(RDKit, 'N[Co](N)(N)(Cl)(Cl)Cl'), s = props(molfile(octahedron(27, [7, 7, 7, 17, 17, 17]))).smiles;

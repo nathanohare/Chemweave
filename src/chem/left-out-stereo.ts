@@ -52,7 +52,8 @@ function squarePlanar(m: Mol, metal: number): boolean {
   const { z, charge } = m.atoms[metal], ion = SQUARE_PLANAR.get(z);
   const takes = m.nbrs[metal].filter(({ to, order }) => {
     const x = m.atoms[to].z;
-    // (no carbonyl, isocyanide or carbene)
+    // (no carbonyl, isocyanide or carbene, also one drawn with a single bond between its two nitrogens: an N-heterocyclic carbene gives a pair)
+    if (x === 6 && m.nbrs[to].filter((n) => n.to !== metal && m.atoms[n.to].z === 7).length === 2) return false;
     return order === 1 && ([1, 8, 9, 16, 17, 34, 35, 53].includes(x) || (x === 6 && m.nbrs[to].every((n) => n.to === metal || n.order !== 3) && !(m.nbrs[to].length === 2 && m.nbrs[to].some((n) => n.order === 2))));
   }).length;
   return ion !== undefined && takes + charge === ion;

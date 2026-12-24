@@ -479,7 +479,7 @@ import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/cl
 import { measuredReports } from './library/saved-reports';
 import { newId, noteMentions, sameIsomer, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, parseZoteroLink } from './library/online';
-import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
+import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, isomerMolfile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { shownFigure } from './document/shown-figure';
 import { FileScans } from './library/file-scan';
 import { onAnotherComputer } from './io/network-place';
@@ -9731,7 +9731,7 @@ async function noteFileCompounds(tab: Tab): Promise<void> {
   const found = foundInTab(t);
   if (!found.length) return;
   const smiles = await foundSmiles(found);
-  lib.change((l) => noteMentions(l, path, found.map((f, i) => ({ smiles: smiles[i], molfile: f.molblock, ...(f.label ? { label: f.label } : {}) }))));
+  lib.change((l) => noteMentions(l, path, found.map((f, i) => ({ smiles: smiles[i], molfile: isomerMolfile(f), ...(f.label ? { label: f.label } : {}) }))));
 }
 
 // (the window is loaded when first opened)
@@ -9794,7 +9794,7 @@ const compoundHost = {
     if (t.ref.kind !== 'path' || !samePath(t.ref.path, path)) return;
     const found = foundInTab(t);
     const smiles = await foundSmiles(found), like = found.flatMap((_, k) => (smiles[k] === c.smiles ? [k] : []));
-    const i = like[sameIsomer(like.map((k) => found[k].molblock), c.molfile)] ?? -1;
+    const i = like[sameIsomer(like.map((k) => isomerMolfile(found[k])), c.molfile)] ?? -1;
     if (i >= 0) await openAt(path, found[i].spot, found[i].atoms);
   },
   findInFiles: desktopFolders ? (c) => void openFindWindow({ smiles: c.smiles, label: c.label, ...(c.unit ? { unit: c.unit } : {}) }) : undefined,
