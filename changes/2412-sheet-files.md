@@ -9,3 +9,4 @@ Fixed: Spreadsheet: a PivotTable made from a name that belongs to one sheet keep
 Fixed: Spreadsheet: a data table whose input cell was deleted in Excel stays that way, instead of using whatever cell is there now.
 Fixed: Spreadsheet: page breaks Excel put in itself are no longer read as breaks added by hand.
 Fixed: Spreadsheet: shapes and text boxes from Excel with no line or no fill no longer get one.
+Fixed: Spreadsheet: a damaged Excel file with an array formula over millions of cells no longer uses up the memory.

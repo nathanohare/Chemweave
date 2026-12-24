@@ -89,6 +89,32 @@ describe('values kept for formulas this program cannot work out', () => {
     book.edit('type', () => book.sheet.setInput(0, 0, '5'));
     expect(await saved(book, 'A8')).not.toBe('70');
   });
+  // (a dynamic array has the number of its metadata, cm: ECMA-376 Part 1, 18.3.1.4)
+  const dynamic = (f: string) => file(`<row r="8"><c r="D8" cm="1"><f t="array" ref="D8:E9">NOSUCHMATRIX(A1:B2)</f><v>1</v></c><c r="E8"><v>2</v></c></row><row r="9"><c r="D9"><v>3</v></c><c r="E9"><v>4</v></c></row><row r="12"><c r="A12"><f>${f}</f><v>40</v></c></row>`);
+  const D8 = 3, E8 = 4;
+  it.each([
+    ['is deleted', (b: Workbook) => b.sheet.setInput(7, D8, '')], ['is replaced', (b: Workbook) => b.sheet.setInput(7, D8, '5')],
+    ['has something typed in its way', (b: Workbook) => b.sheet.setInput(7, E8, 'x')],
+  ] as [string, (b: Workbook) => void][])('go when the dynamic array whose block they read %s', async (_, edit) => {
+    for (const f of ['NOSUCHFUNCTION(E9)', 'NOSUCHFUNCTION(D8:D9)']) {
+      const { book } = await readXlsx(dynamic(f));
+      expect(await saved(book, 'A12')).toBe('40');
+      book.edit('type', () => edit(book));
+      expect(await saved(book, 'A12'), f).not.toBe('40');
+      book.undo();
+      expect(await saved(book, 'A12'), f).toBe('40');
+    }
+  });
+  it('an array formula said to fill millions of cells fills none, and keeps its value', async () => {
+    const { book } = await readXlsx(excelFile('<sheetData><row r="1"><c r="A1"><f t="array" ref="A1:E1048576">1+1</f><v>2</v></c></row></sheetData>'));
+    expect(book.sheet.spillOwner.size).toBe(0);
+    expect(await saved(book, 'A1')).toBe('2');
+  });
+  it('go only when a cell read changes, for a SUMIF of an array constant', async () => {
+    const { book } = await readXlsx(file('<row r="8"><c r="A8"><f>NOSUCHFUNCTION(SUMIF(A1:A2,{1,2}))</f><v>8</v></c></row>'));
+    book.edit('type', () => book.sheet.setInput(20, 5, '50'));
+    expect(await saved(book, 'A8')).toBe('8');
+  });
   it('go when a cell SUMIF adds changes, in a formula that cannot be read', async () => {
     // (the cells added are as many as those tested, B1:B2: Microsoft Support, "SUMIF function")
     const { book } = await readXlsx(file('<row r="8"><c r="A8"><f>SUMIF(A1:A2,"&gt;0",B1)+AREAS((A1,B1))</f><v>8</v></c></row>'));

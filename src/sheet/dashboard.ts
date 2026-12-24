@@ -261,7 +261,7 @@ export function slicerMask(wb: Workbook, d: Dashboard, home = wb.sheet): RowMask
     if (!res || col === null) continue;
     const keep = new Set(t.selected);
     // (a button stands for every value its cells show alike, one typed since it was clicked too)
-    for (const b of slicerButtons(wb, t.source, t.column)) if (b.values.some((v) => keep.has(v))) for (const v of b.values) keep.add(v);
+    for (const b of slicerButtons(wb, t.source, t.column, home)) if (b.values.some((v) => keep.has(v))) for (const v of b.values) keep.add(v);
     leaveOut(out, res.sheet, res.range, new Set(res.rows.filter((r) => !keep.has(slicerText(res.sheet.value(r, col))))));
   }
   return out;

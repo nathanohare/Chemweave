@@ -3105,7 +3105,11 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       // blocks filled by array formulas: their other cells hold only what the array put there
       // (by the 16-row bands they cover, so a cell is checked against the blocks near it only)
       const arrays = new Map<number, { R: Range; r: number; c: number }[]>();
+      // (a damaged file can have thousands of arrays each as tall as the sheet: past MAX_ARRAY_BANDS they aren't looked for)
+      let bands = 0;
       const addArray = (a: { R: Range; r: number; c: number }) => {
+        bands += Math.floor(a.R.r2 / 16) - Math.floor(a.R.r1 / 16) + 1;
+        if (bands > MAX_ARRAY_BANDS) return;
         for (let b = Math.floor(a.R.r1 / 16); b <= Math.floor(a.R.r2 / 16); b++) {
           const list = arrays.get(b);
           if (list) list.push(a); else arrays.set(b, [a]);
@@ -4065,6 +4069,8 @@ const stableText = (v: unknown): string => {
 
 /** The most series a stand-in chart kept in the saved model is looked at with (a chart of more was not written here). */
 const MAX_STAND_IN_SERIES = 1000;
+/** The most bands of 16 rows, all together, in which a sheet's cells are looked for in the blocks its array formulas fill. */
+const MAX_ARRAY_BANDS = 2_000_000;
 
 /** A stand-in chart's reference as Excel has it now: its sheet by the name it has now, its cells where Excel moved them. */
 const standInRef = (ms: ModelSheet, name: string, m: Mover) => (f: string): string => {

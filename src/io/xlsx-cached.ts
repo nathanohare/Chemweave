@@ -31,6 +31,8 @@ interface Kept {
 
 /** Kept values by the cell they belong to: an edited cell is a new one, and has none. */
 const kept = new WeakMap<Cell, Kept>();
+/** The array formulas' cells with values kept for the other cells of their blocks, where they were when the file was read, with those cells. */
+const blocksRead = new WeakMap<Workbook, { sheet: Sheet; key: number; cells: number[] }[]>();
 /** For formulas whose references can't be read here: every cell's input when the file was read. */
 const bookSigs = new WeakMap<Workbook, number>();
 /** The formula cells that gave an error here when their file was opened: what reads one of them counts it as it was. */
@@ -227,8 +229,9 @@ function addsMore(toks: Token[]): boolean {
   const open: { sum: boolean; commas: number }[] = [];
   let sum = false;
   for (const t of toks) {
-    if (t.t === '(') open.push({ sum, commas: 0 });
-    else if (t.t === ')') open.pop();
+    // (an array constant's commas, {1,2}, are its own)
+    if (t.t === '(' || t.t === '{') open.push({ sum: sum && t.t === '(', commas: 0 });
+    else if (t.t === ')' || t.t === '}') open.pop();
     else if (t.t === ',') { const on = open[open.length - 1]; if (on && ++on.commas === 2 && on.sum) return true; }
     if (t.t !== 'ws') sum = t.t === 'fn' && (t.v === 'SUMIF' || t.v === 'AVERAGEIF');
   }
@@ -495,7 +498,7 @@ class Reader {
  * file, with those of the other cells legacy array formulas fill.
  */
 export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, FileValue>>): void {
-  const reader = new Reader(book, MAX_SPANNED), names = new NameReader(book);
+  const reader = new Reader(book, MAX_SPANNED), names = new NameReader(book), withBlocks: { sheet: Sheet; key: number; cells: number[] }[] = [];
   let unreadable = false;
   for (const [s, list] of values) {
     for (const [k, fv] of list) {
@@ -510,8 +513,10 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
       const sig = reads && sum !== null ? (sum + reads.used) >>> 0 : null;
       if (sig === null) unreadable = true;
       kept.set(cell, { value, sig, ...(block ? { block } : {}) });
+      if (block) withBlocks.push({ sheet: s, key: k, cells: keptBlockCells(s, k) });
     }
   }
+  blocksRead.set(book, withBlocks);
   if (unreadable) bookSigs.set(book, inputsSig(book));
   keepOver(values, reader, names);
   for (const s of book.sheets) for (const [k, v] of s.values) {
@@ -623,9 +628,21 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
   let formulaCols: Map<Sheet, FormulaCol[]> | null = null;
   // (and the other cells of the array formulas' blocks with kept values, by the cell of their formula: what reads one of them reads it)
   const anchors = new Map<Sheet, Map<number, number>>();
+  /** Whether an array formula whose block has kept values still fills that block, in Excel: nothing was put in its way. */
+  const fills = (s: Sheet, k: number): boolean => {
+    const c = s.cells.get(k);
+    return !!c && !!kept.get(c)?.block && (s.spills.has(k) || !!blocks(s, k));
+  };
+  /** The cells of the blocks whose array formula was deleted, replaced or put in the way of since the file was read: what read one of them is out of date. */
+  const emptied = new Map<Sheet, Set<number>>();
   const columnsOf = (sheet: Sheet): FormulaCol[] => {
     if (!formulaCols) {
       formulaCols = new Map();
+      for (const { sheet: s, key, cells } of blocksRead.get(book) ?? []) if (!fills(s, key)) {
+        const gone = emptied.get(s) ?? new Set<number>();
+        emptied.set(s, gone);
+        for (const k of [key, ...cells]) gone.add(k);
+      }
       for (const s of book.sheets) {
         const by = new Map<number, number[]>(), of = new Map<number, number>();
         const add = (k: number) => { const rows = by.get(colOf(k)); if (rows) rows.push(rowOf(k)); else by.set(colOf(k), [rowOf(k)]); };
@@ -634,6 +651,7 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
           add(k);
           for (const x of keptBlockCells(s, k)) if (!of.has(x) && !s.cells.get(x)?.input) { of.set(x, k); add(x); }
         }
+        for (const x of emptied.get(s) ?? []) add(x);
         anchors.set(s, of);
         formulaCols.set(s, [...by].sort((a, b) => a[0] - b[0]).map(([col, rows]) => {
           rows.sort((a, b) => a - b);
@@ -678,6 +696,7 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
    */
   const readBy = (s: Sheet, cell: Cell, k: number): Look | null => {
     const entry = kept.get(cell), none: Look = { blocks: [], names: [] };
+    if (entry?.block && !fills(s, k)) return null;
     if (entry?.sig === null) {
       bookSig ??= inputsSig(book);
       return bookSig === bookSigs.get(book) ? none : null;
@@ -738,7 +757,9 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
       if (steps < 0) return changed();
       if (!got.done) {
         const x = got.value, { sheet } = x;
-        const here = 'name' in x ? 0 : keyOf(x.on.rows[x.at], x.on.col), key = anchors.get(sheet)?.get(here) ?? here;
+        const here = 'name' in x ? 0 : keyOf(x.on.rows[x.at], x.on.col);
+        if (!('name' in x) && emptied.get(sheet)?.has(here)) return changed();
+        const key = anchors.get(sheet)?.get(here) ?? here;
         const node = 'name' in x ? readsKey(sheet, x.name) : sheet.cells.get(key)!;
         const was = done.get(node), loop = depth.get(node);
         if (was === false) return changed();

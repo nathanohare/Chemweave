@@ -20,7 +20,7 @@ import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, nameParts, tokenize, type Token } from './formula';
 import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
-import { Arg, isBlock, isMulti, rowsOf } from './args';
+import { Arg, isBlock, isMulti, MAX_ARRAY, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
 import { type DefinedName, isRelativeName } from './names';
@@ -2430,7 +2430,7 @@ export class Sheet {
   dataTableInputLeft(from: Range, dest: Sheet): Range | null {
     if (dest === this) return null;
     for (const t of this.dataTablesIn(from)) for (const f of [t.rowInput, t.colInput]) {
-      const left = f ? formulaRefs(f).find((r) => r.sheet?.toLowerCase() !== dest.name.toLowerCase() && !inRange(from, r.a.row, r.a.col)) : undefined;
+      const left = f ? formulaRefs(f).find((r) => !r.broken && r.sheet?.toLowerCase() !== dest.name.toLowerCase() && !inRange(from, r.a.row, r.a.col)) : undefined;
       if (left) return { r1: left.a.row, c1: left.a.col, r2: left.a.row, c2: left.a.col };
     }
     return null;
@@ -3585,6 +3585,8 @@ const VOLATILE_PASSES = 4;
 const CHAIN_WORK = 10_000;
 /** The most cells arrays fill in a chart's own data, all its formulas together. */
 const MAX_CHART_SPILL = 1_000_000;
+/** A legacy array formula's block of no more cells than this is filled without adding up what the workbook's others fill. */
+const SMALL_FILL = 1000;
 const MAX_REFUSED = 8_000_000;
 
 /** Where an array spilled, to compare. */
@@ -5682,7 +5684,10 @@ export class Workbook {
       else {
         const a = this.withNames(() => evaluateArg(tree, host));
         const block = s.cells.get(n.key)?.array;
-        if (block && block.rows * block.cols > 1) v = this.spill(s, n.key, fillBlock(a, block.rows, block.cols));
+        if (block && block.rows * block.cols > 1) {
+          // (a damaged file can give a block of billions of cells, or thousands of large ones)
+          v = this.roomFor(block.rows * block.cols) ? this.spill(s, n.key, fillBlock(a, block.rows, block.cols)) : ERR.spill('The array formula fills too many cells');
+        }
         else {
           if (!block && !isMulti(a) && oneOfArray(a)) s.oneCellArrays.add(n.key);
           v = isMulti(a) && !block ? this.spill(s, n.key, a) : tidyValue(isBlock(a) ? rowsOf(a)[0][0] : a);
@@ -5707,6 +5712,14 @@ export class Workbook {
       this.spillMoves?.push({ s, ranges: [spilled, now] });
     }
     s.values.set(n.key, v === null ? 0 : v);
+  }
+
+  /** Whether a legacy array formula's block of this many cells can be filled, with those the workbook's arrays fill already (few cells always can). */
+  private roomFor(cells: number): boolean {
+    if (cells <= SMALL_FILL) return true;
+    let filled = cells;
+    for (const s of this.sheets) filled += s.spillOwner.size;
+    return filled <= MAX_ARRAY;
   }
 
   /** Take an array's values out of the cells it spilled into. */

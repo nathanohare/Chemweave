@@ -109,7 +109,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           const scatter = isXY(t.chart.kind);
           const bubble = t.chart.kind === 'bubble';
           // (boxes with no categories are one box a series, not one for each number)
-          const bare = t.chart.kind === 'box' && !t.group && t.chart.series.every((x) => !x.x);
+          const bare = t.chart.kind === 'box' && t.chart.series.every((x) => !x.x);
           const n = Math.max(0, maxOf(shown.map((d) => d.ys.length)));
           const ref = (c: number, r1: number, r2: number) => refText(s.name, { r1, c1: c, r2, c2: c });
           const series: Series[] = [];

@@ -82,7 +82,7 @@ function sourceFor(wb: Workbook, s: Sheet, pt: PivotTable): { src: PivotSource; 
   if (typeof src === 'string') return null;
   const text = pt.source.trim().replace(/^=/, '');
   // a table's or defined name's name stays a name; a block is its cells and sheet
-  const isName = /^[\p{L}_\\][\p{L}\p{M}\p{Nd}_.]*$/u.test(text) && !/^[A-Za-z]{1,3}\d+$/.test(text);
+  const isName = /^[\p{L}_\\][\p{L}\p{M}\p{Nd}_.?\\]*$/u.test(text) && !/^[A-Za-z]{1,3}\d+$/.test(text);
   const R: Range = { ...at.range, r2: at.range.r1 + src.records.length };
   const scoped = sheetName(text);
   const ws = scoped ? `<worksheetSource name="${xmlAttr(scoped.name)}" sheet="${xmlAttr(scoped.sheet)}"/>` : isName ? `<worksheetSource name="${xmlAttr(text)}"/>` : `<worksheetSource ref="${rangeName(R)}" sheet="${xmlAttr(at.sheet.name)}"/>`;
