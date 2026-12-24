@@ -128,7 +128,7 @@ const para = { list: oneOf('bullet', 'number'), level: 0, cont: true, soft: true
 const axis3: Spec = (v) => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
 const pin = { on: oneOf('atom', 'bond', 'gap'), ref: ids, at: pt, hand: 0, was: pt, len: 0, dir: pt, turn: pt, dir3: axis3, right3: axis3 } satisfies Record<keyof Pin, Spec>;
 const frame = { atoms: ids, speciesAtoms: [ids], captions: ids, arrows: ids, shapes: ids, padX: 0, padY: 0, fit: true, empty: true } satisfies Record<keyof Frame, Spec>;
-const stereoLabel = { text: '', dx: 0, dy: 0, size: length, italic: true, manual: true, offset: true, fromFile: true, typedOver: { text: '', fromFile: true } } satisfies Record<keyof StereoLabel, Spec>;
+const stereoLabel = { text: '', dx: 0, dy: 0, size: length, italic: true, manual: true, offset: true, fromFile: true, auto: true, typedOver: { text: '', fromFile: true } } satisfies Record<keyof StereoLabel, Spec>;
 const numberLabel = { dx: 0, dy: 0, size: length, color: '', face: 0 } satisfies Record<keyof NonNullable<Atom['numberLabel']>, Spec>;
 const highlight = { shape: '', ends: '', size: 0, fit: true, shadow: true, soft: true, smooth: true, centre: true, softAmount: 0, softSide: '',
   transparency: 0, fill: '', colour2: '', gradAngle: 0, pattern: '', patternColour: '', patternSize: 0, line: '', lineColour: '', lineWidth: 0,

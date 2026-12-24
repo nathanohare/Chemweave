@@ -38,6 +38,38 @@ interface SharedParts {
   cut: number;
   /** Where each sheet starts, and whether the list calls it a worksheet: one that lacks its EOF ends where the next begins. */
   starts: Map<number, boolean>;
+  /** What goesOnAfter found, by where the chart begins. */
+  goesOn: Map<number, boolean>;
+  /** How many more bytes it may go through, for all the sheets together. */
+  ahead: number;
+}
+
+/**
+ * Whether the records of a sheet go on after the chart that begins at `at`, and any others right after it: then they are in
+ * the sheet, whatever the list of sheets says, and no sheets of their own. A listed worksheet, the end of the file or empty
+ * bytes there end the sheet before.
+ */
+function goesOnAfter(b: Uint8Array, at: number, parts: SharedParts): boolean {
+  const passed: number[] = [];
+  let depth = 0, on = false;
+  // bounded: each step passes a record's 4-byte head or more, and takes it from `ahead`
+  for (; at + 4 <= b.length && parts.ahead > 0; at += 4 + u16(b, at + 2)) {
+    parts.ahead -= 4 + u16(b, at + 2);
+    const id = u16(b, at);
+    if (id === R.BOF) {
+      if (at + 8 <= b.length && u16(b, at + 6) === WORKSHEET && (depth === 0 || parts.starts.get(at))) break;
+      if (depth === 0) {
+        // (found out before, for the sheet or chart before this one)
+        const known = parts.goesOn.get(at);
+        if (known !== undefined) { on = known; break; }
+        passed.push(at);
+      }
+      depth++;
+    } else if (id === R.EOF && depth > 0) depth--;
+    else if (depth === 0) { on = id !== 0; break; }
+  }
+  for (const p of passed) parts.goesOn.set(p, on);
+  return on;
 }
 
 /**
@@ -70,7 +102,10 @@ function records(b: Uint8Array, at: number, parts?: SharedParts): Rec[] {
   while (at + 4 <= b.length) {
     const id = b[at] | (b[at + 1] << 8), len = b[at + 2] | (b[at + 3] << 8);
     // (only where a sheet of that kind does begin: a damaged list can name a place in the middle of a good sheet, or a chart in it)
-    if (at !== from && id === R.BOF && parts?.starts.has(at) && parts.starts.get(at) === (at + 8 <= b.length && u16(b, at + 6) === WORKSHEET)) break;
+    if (at !== from && id === R.BOF && parts?.starts.has(at)) {
+      const sheet = at + 8 <= b.length && u16(b, at + 6) === WORKSHEET;
+      if (parts.starts.get(at) === sheet && (sheet || (depth === 0 && !goesOnAfter(b, at, parts)))) break;
+    }
     const data = b.subarray(at + 4, Math.min(b.length, at + 4 + len));
     if (parts) {
       if (parts.bytes <= 0) { parts.cut++; break; }
@@ -294,11 +329,12 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
     return `${colRel ? '' : '$'}${colName(c)}${rowRel ? '' : '$'}${r + 1}`;
   };
   // (every column of the sheet is whole rows, 5:5, and every row whole columns, A:A, as Excel shows them: written out, they would stop at IV
-  // and 65,536 here. A name keeps its block, which the windows know it by)
+  // and 65,536 here)
   const area = (r1: number, r2: number, c1: number, c2: number, rel: boolean) => {
-    const a = ref(r1, c1, rel), b = ref(r2, c2, rel), p = row === null ? null : /^(\$?[A-Z]+)(\$?\d+):(\$?[A-Z]+)(\$?\d+)$/.exec(`${a}:${b}`);
+    const a = ref(r1, c1, rel), b = ref(r2, c2, rel), p = /^(\$?[A-Z]+)(\$?\d+):(\$?[A-Z]+)(\$?\d+)$/.exec(`${a}:${b}`);
     const bare = (t: string) => t.replace('$', '');
-    const last = (t: string) => t.replace('65536', String(MAX_ROWS));
+    // (only from row 1: 65536:65536 is that one row)
+    const last = (t: string) => (p && bare(p[2]) === '1' ? t.replace('65536', String(MAX_ROWS)) : t);
     if (p && bare(p[1]) === 'A' && bare(p[3]) === colName(XLS_COLS - 1)) return `${p[2]}:${last(p[4])}`;
     if (p && bare(p[2]) === '1' && bare(p[4]) === '65536') return `${p[1]}:${p[3]}`;
     return `${a}:${b}`;
@@ -616,7 +652,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       formulaRoom -= Math.max(0, (end - at) / 4 + length - FORMULA_FREE);
     }
   };
-  const parts: SharedParts = { read: new Uint8Array(stream.length), sheets: MAX_SHARED_SHEETS, bytes: 4 * stream.length, cut: 0, starts };
+  const parts: SharedParts = { read: new Uint8Array(stream.length), sheets: MAX_SHARED_SHEETS, bytes: 4 * stream.length, cut: 0, starts, goesOn: new Map(), ahead: 4 * stream.length };
   /** The shared strings as cells take them, each made once, however many cells have it. */
   const sstInput: (string | undefined)[] = [];
   const fileVals = new Map<Sheet, Map<number, FileValue>>();
