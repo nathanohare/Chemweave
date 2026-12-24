@@ -436,7 +436,7 @@ export class PresenterView {
     if (this.ink?.key(e)) return;
     const k = e.key;
     if (/^[0-9]$/.test(k)) { this.typed += k; return; }
-    if (k === 'Enter' && this.typed) { this.go(Number(this.typed) - firstSlideNumber(this.deck!.settings)); this.typed = ''; return; }
+    if (k === 'Enter' && this.typed) { this.go(Number(this.typed) - firstSlideNumber(this.deck?.settings)); this.typed = ''; return; }
     this.typed = '';
     if (k === 'Escape') {
       // (looking round a canvas slide: back to the show first, as in the slide show; the audience's window glides back with this one)
