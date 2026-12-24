@@ -67,6 +67,8 @@ const HYDRIDE_LAST = /\)\d*H\]/;
 /** The metals of an odd number of electrons whose neutral carbonyls are dimers by a metal–metal bond, Mn2(CO)10 and Co2(CO)8, where Fe(CO)4 and Cr(CO)5 with 2− are ions (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 24 to 26). */
 const CARBONYL_DIMER = /^\[(?:(?:Mn|Tc|Re)\(CO\)5|(?:Co|Rh|Ir)\(CO\)4)\]2$/;
 
+/** A carboxylate or sulfonate written in another way than those of BRIDGING: [1] how many. */
+const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA)(?![a-z])\)?(\d*)/g;
 /**
  * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
  * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
@@ -92,7 +94,9 @@ export function dimerUnit(formula: string): boolean {
   if (/B\d+H\d/.test(f)) return false;
   if (charges > 2 && metals.length && /^\[?[A-Z][a-z]?(?:\(?(?:F|Cl|Br|I)\)?\d*)+\]?$/.test(f.replace(/\]\d*$/, ']'))) return false;
   if (charges + (/acac/.test(f) ? 1 : 0) > 2 && /^(?:Cu|Ag|Zn|Cd|Hg)$/.test(metals[0]?.[1] ?? '')) return false;
-  return charges + (alkyls === 3 && charges === 1 ? 0 : alkyls) < 4 && (groups.some((g) => g.n <= 2) || [...f.matchAll(ONE_THIOLATE)].length === 1 || (!charges && HYDRIDE_LAST.test(f)));
+  // (those beside a halide have charges too, [PdCl2(O2CMe)2]2-; alone they bridge, [Pd(O2CMe)2]2)
+  const acids = halides ? [...formula.matchAll(ACID)].reduce((t, m) => t + Number(m[1] || 1), 0) : 0;
+  return charges + acids + (alkyls === 3 && charges === 1 ? 0 : alkyls) < 4 && (groups.some((g) => g.n <= 2) || [...f.matchAll(ONE_THIOLATE)].length === 1 || (!charges && HYDRIDE_LAST.test(f)));
 }
 
 /** The bracket that closes just before `end` in `text`, whole: the [Cp*Fe] of [Cp*Fe]2- (looked for 200 characters back at most). */
