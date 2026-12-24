@@ -267,16 +267,18 @@ export function readDensity(texts: string[], name = ''): number | null {
         const g = /^kg\s*\/\s*(?:m|cu)/.test(u) ? v / 1000 : v;
         if (g >= 0.05 && g <= 25) return g;
       }
+      const gasUnit = i > 0 && gasInUnit(clauses[i - 1]);
+      gas ||= gasInUnit(t);
       if (gasAlone(clauses[i + 1], clauses[i + 2])) continue;
+      // (nor a relative density after a gas's in another unit, against air unless the text says of what: "1.25 kg/m³; Relative density: 1.5")
       const rel = relativeDensity(t);
       // (nor one whose label has another unit, "Relative density (g/L): 1.25")
-      if (rel && !/gas|vapou?r|air(?!-free)/i.test(rel[1] ?? '') && !otherLabel(rel[1] ?? '')) {
+      if (rel && !(gasUnit && !/\b(?:liq(?:uid)?|solid|water|h[2₂]o)\b/i.test(t)) && !/gas|vapou?r|air(?!-free)/i.test(rel[1] ?? '') && !otherLabel(rel[1] ?? '')) {
         const at = rel.index + rel[0].length - rel[2].length;
         // (a decimal comma, "1,25", is not read, and the same range as a density with its unit)
         const v = toNum(rel[2]);
         if (!solutionDensity(t.slice(0, at)) && !hasPowerOfTen(t.slice(rel.index + rel[0].length)) && !isGasDensity(t.slice(0, at), t.slice(rel.index + rel[0].length)) && !anotherSubstance(t.slice(rel.index + rel[0].length), name) && v >= 0.05 && v <= 23) return v;
       }
-      gas ||= gasInUnit(t);
       // a bare number that can only be a density: one that starts its clause, on its own ("0.98",
       // "0.98 at 20 °C/4 °C", "1.434 @ 20 °C (LIQ)", "0.98 to 0.99"; a range's first number), not a
       // percentage or a number with another unit

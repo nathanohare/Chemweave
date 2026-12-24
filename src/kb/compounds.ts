@@ -256,11 +256,11 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
 }
 
 /** A density's label, or nothing, before what it was measured at: "Specific gravity (", "Density at ". */
-const LABEL_ALONE = /^[\s([]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relative density)[^0-9]{0,24})?$/i;
+const LABEL_ALONE = /^[\s([]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relative density|liquid|solid)[^0-9]{0,24})?$/i;
 const QUALIFIER_ALONE = /^(?:[<>~≈≤≥]|about|approx\w*\.?|ca\.?|circa|greater than|less than)?$/i;
 /** A temperature, a range or a pair of them ("20.5 to 21.5 °C", "15.6-16.6", "20/4 °C", "20.5 ± 0.5 °C"), the bracket that closes round it and the colon, comma or equals sign after it. */
 // redos-ok: looks at 90 characters
-const MEASURED_AT = /^(\d+(?:\.\d+)?)(\s*(?:to|and|[-–±])\s*\d+(?:\.\d+)?|,\s*\d+(?:\.\d+)?(?=\s*(?:°|deg|[CFK]\b)))?\s*(°\s?[CFK]?|deg(?:rees?)?\.?\s?[CFK]?|[CFK]\b)?(\s*\/\s*\d+(?:\.\d+)?\s*(?:°\s?[CFK]?|deg(?:rees?)?\.?\s?[CFK]?|[CFK]\b)?)?(\s*[)\]])?\s*([:=]|,(?=\s))?\s*/;
+const MEASURED_AT = /^(\d+(?:\.\d+)?)(\s*(?:to|and|[-−–±])\s*\d+(?:\.\d+)?|,\s*\d+(?:\.\d+)?(?=\s*(?:°|deg|[CFK]\b)))?\s*(°\s?[CFK]?|deg(?:rees?)?\.?\s?[CFK]?|[CFK]\b)?(\s*\/\s*\d+(?:\.\d+)?\s*(?:°\s?[CFK]?|deg(?:rees?)?\.?\s?[CFK]?|[CFK]\b)?)?(\s*[)\]])?\s*([:=]|,(?=\s))?\s*/;
 /**
  * The length of a temperature at the start of a text that has a number which can be a density straight after it, 0 where
  * there is none: "20/4 °C) 0.98", "20.5 to 21.5 °C = 0.98"; not "0.98: 20 °C", "13.6 at 20 °C" or "13.6, 0.98".
@@ -274,7 +274,10 @@ function measuredAt(text: string): number {
   // (one without degrees starts at 10 at least; over 23 nothing is a density)
   if (!degrees && Number(first) <= 23 && !over?.match(/[°CFK]|deg/) && (Number(first) < 10 || !(range || over || closed || sign === ':'))) return 0;
   const next = /^(?:[<>~≈≤≥]|(?:about|approx\w*\.?|ca\.?|circa|greater than|less than)\s)?\s*(\d+(?:\.\d+)?)(?![\d.]|\s*(?:°|deg|[CFK]\b|%|\/\s*\d))/i.exec(text.slice(all.length));
-  return next && Number(next[1]) >= 0.05 && Number(next[1]) <= 25 ? all.length : 0;
+  if (!next) return 0;
+  // (up to 25 g/mL, or that in kg/m³: "20 °C: 1050 kg/m³")
+  const most = /^\(?kg(?:\/(?!l|dm)|[·.m])/i.test(text.slice(all.length + next[0].length).replace(/\s/g, '')) ? 25000 : 25;
+  return Number(next[1]) >= 0.05 && Number(next[1]) <= most ? all.length : 0;
 }
 
 /**
@@ -326,7 +329,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     if (isGasDensity(t.slice(Math.max(start, at - 200), at), about, !!m[3])) continue;
     if (isBulk(t.slice(start, at), about)) continue;
     // (the part before gives a gas's in another unit: "1.25 g dm-3; 1.5")
-    if (!m[3] && start > 0 && gasInUnit(t.slice(Math.max(0, start - 200), start - 1).split(';').pop()!)) otherUnit = true;
+    if (!m[3] && start > 0 && t.slice(Math.max(0, start - 200), start - 1).split(';').slice(-3).some((x, i, all) => gasInUnit(x) && (i === all.length - 1 || gasAlone(all[i + 1], all[i + 2])))) otherUnit = true;
     // (nor a solution's, "1.26 at 23 °C /TECHNICAL 47% WATER SOLUTION/", or another salt's)
     if (anotherSubstance(about, name) || solutionDensity(t.slice(start, at))) continue;
     // (nor one whose label has another unit than g/mL, "Density (g/L): 1.25", "Density (g/L, 20 °C): 1.25")
