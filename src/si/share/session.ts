@@ -394,7 +394,8 @@ export class Session {
           let e: Entry | null = null;
           if ('decide' in step) {
             const c = s.conflicts.find((x) => x.id === step.decide);
-            if (c) e = addEntry(s, me, { decisions: [decisionOn(s, c, step.choice, step.note)] });
+            // (someone else decided meanwhile: that stands, until it is opened again)
+            if (c?.state === 'open') e = addEntry(s, me, { decisions: [decisionOn(s, c, step.choice, step.note)] });
           } else if ('undo' in step) {
             const was = s.entries.find((x) => x.id === step.undo);
             if (was) {

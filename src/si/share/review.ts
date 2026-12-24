@@ -60,6 +60,8 @@ export interface UpdateCard extends Card {
   /** The entries it came with, and what puts it back (none: a remark alone). */
   entries: string[];
   reject: ReviewStep[];
+  /** What a comment on it is about: registers. */
+  about: string[];
 }
 export interface DoneCard extends Card {
   type: 'done';
@@ -92,7 +94,7 @@ export const isSeen = (seen: Seen, card: string, e: Pick<Entry, 'id' | 'who'>): 
 /** Mark a card's entries as seen. */
 export function markSeen(seen: Seen, card: Pick<UpdateCard, 'id' | 'entries'>): void {
   const was = Object.hasOwn(seen.cards, card.id) ? seen.cards[card.id] : {}, now: Record<string, number> = { ...was };
-  for (const id of card.entries) now[whoOf(id)] = Math.max(own(now, whoOf(id)), seqOf(id));
+  for (const id of card.entries) Object.defineProperty(now, whoOf(id), { value: Math.max(own(now, whoOf(id)), seqOf(id)), enumerable: true, writable: true, configurable: true });
   Object.defineProperty(seen.cards, card.id, { value: now, enumerable: true, writable: true, configurable: true });
 }
 export function readSeen(text: string | null): Seen | null {
@@ -107,6 +109,7 @@ export function readSeen(text: string | null): Seen | null {
 /** "journal_style" → "Journal style" */
 const plainName = (k: string): string => { const t = k.replace(/_/g, ' ').trim(); return t ? t[0].toUpperCase() + t.slice(1) : k; };
 const nameOf = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
+const named = (of: Record<string, string>, k: string): string | undefined => (Object.hasOwn(of, k) ? of[k] : undefined);
 const FILES: Record<string, string> = {
   'front/cover_text.txt': 'Cover page text', 'front/general_information.txt': 'General information', 'dictionary.txt': 'Dictionary', 'references.json': 'References',
   'chemweave-styles.json': 'Styles', 'chemweave-preview-format.json': 'Formatting', 'chemweave-custom-text.json': 'Wording of the printed text', 'content.txt': 'Text',
@@ -147,7 +150,8 @@ export class Reviewer {
     const { owner } = r, at = (what: string, id = what): Place => ({ id: `${owner}|${id}`, owner, field: '', what });
     if (r.type === 'name' || r.type === 'node') return null;
     if (r.type === 'in') return at('', '@in');
-    if (r.type === 'pos' && !r.file) return at('Order', '@pos');
+    // (one order of a section's compounds, or of the sections in one, however many of them moved for it)
+    if (r.type === 'pos' && !r.file) { const v = this.view.val(`${owner}@in`), up = v ? placeOf(v).up : owner, isSection = owner.startsWith('s-'); return { id: `${up}|@pos ${isSection ? 's' : 'c'}`, owner: up, field: '', what: isSection ? 'Order of sections' : SECTION.compound_order }; }
     const file = decPath(r.file.slice(owner.length + 1)), dir = file.slice(0, file.indexOf('/') + 1), json = r.item.includes('#'), path = json ? pathOf(r.item) : [];
     if (!owner && (dir === 'trash/' || dir === 'snapshots/')) return null;
     const on = commentedOn(key);
@@ -162,7 +166,7 @@ export class Reviewer {
       if (file === 'compound.json') {
         if (path[0] === 'values' && path[1]) return this.field(owner, path[1]);
         if (path[0] === 'flags' && path[1]) return { id: `${owner}|comment|c:${owner}/${path[1]}`, owner, field: path[1], what: `Comment on ${this.fieldName(owner, path[1])}` };
-        return path[0] && path[0] !== 'values' && path[0] !== 'flags' ? at(COMPOUND[path[0]] ?? plainName(path[0]), path[0]) : null;
+        return path[0] && path[0] !== 'values' && path[0] !== 'flags' ? at(named(COMPOUND, path[0]) ?? plainName(path[0]), path[0]) : null;
       }
       const stem = file.replace(/\.[^.]*$/, '');
       if (!dir) return this.def(owner, stem) ? this.field(owner, stem) : at(file);
@@ -174,7 +178,7 @@ export class Reviewer {
       if (!a) return null;
       if (a === 'figures') return b ? at('Figure', `figure ${b}`) : null;
       if (a === 'general_procedures') { const id = b ?? ''; return at(id ? this.gpName(owner, id) : SECTION[a], `gp ${id}`); }
-      return at(a === 'children' ? SECTION.compound_order : SECTION[a] ?? plainName(a), a);
+      return at(a === 'children' ? SECTION.compound_order : named(SECTION, a) ?? plainName(a), a);
     }
     if (dir === 'tables/') return at('Table', file);
     if (dir === 'figures/') return at('Figure', `figure ${nameOf(file).replace(/\.[^.]*$/, '')}`);
@@ -183,7 +187,7 @@ export class Reviewer {
     if (!owner && file === 'project.json') return r.item === TREE ? at('Order of sections', 'tree') : path[0] ? at(plainName(path[0]), path[0]) : null;
     if (!owner && file === 'references.json') return at('References', 'references');
     if (!owner && dir === 'manuscript/') return at('Manuscript files', dir);
-    return at(FILES[file] ?? nameOf(file), file);
+    return at(named(FILES, file) ?? nameOf(file), file);
   }
   private sectionOf(id: string): string { let at = id; for (let i = 0; i < 9 && at && !at.startsWith('s-'); i++) { const v = this.view.shown(`${at}@in`)?.value; at = v ? placeOf(v).up : ''; } return at; }
   private gpName(owner: string, id: string): string {
@@ -334,10 +338,10 @@ export class Reviewer {
   // ---------------------------------------------------------------- what others changed
 
   /** What others changed. `isIn`: which entries count, for a card. */
-  updates(isIn: (card: string, e: Entry) => boolean): UpdateCard[] {
+  updates(isIn: (card: string, e: Entry) => boolean, isOld: (e: Entry) => boolean = () => false): UpdateCard[] {
     interface Got { place: Place; keys: Map<string, Entry[]>; notes: Entry[]; whole: 'added' | 'deleted' | 'moved' | null }
     const cards = new Map<string, Got>(), waits = new Set(this.s.conflicts.flatMap((c) => (c.state === 'open' ? [...c.accept, ...c.reject].map(([k]) => k) : [])));
-    const others = this.s.entries.filter((e) => !this.names.isMine(e));
+    const others = this.s.entries.filter((e) => !this.names.isMine(e) && !isOld(e)), nth = new Map(this.s.entries.map((e, i) => [e, i]));
     const got = (p: Place): Got => { let g = cards.get(p.id); if (!g) cards.set(p.id, (g = { place: p, keys: new Map(), notes: [], whole: null })); return g; };
     // what came, went or was moved as a whole first: all else of it is part of that
     const whole = new Map<string, Got>();
@@ -371,12 +375,13 @@ export class Reviewer {
     for (const g of cards.values()) {
       const parts = g.whole ? (g.whole === 'moved' ? this.partsOf([[...g.keys][0]]) : []) : this.partsOf([...g.keys]);
       if (!g.whole && !parts.length && !g.notes.length) continue;
-      const from = [...new Set([...(g.whole || parts.length ? [...g.keys.values()].flat() : []), ...g.notes])].sort((a, b) => this.s.entries.indexOf(a) - this.s.entries.indexOf(b)), last = from.at(-1)!;
+      const from = [...new Set([...(g.whole || parts.length ? [...g.keys.values()].flat() : []), ...g.notes])].sort((a, b) => nth.get(a)! - nth.get(b)!), last = from.at(-1)!;
       const remarks = g.notes.flatMap((e): Remark[] => [...(e.note ? [e.note.text] : []), ...(e.decisions ?? []).flatMap((d) => (d.note && this.placeOfConflict({ ...d.was, state: 'open', decisions: [] }).id === g.place.id ? [d.note] : []))].map((text) => ({ by: e.by, at: e.at, text })));
       const keysOf = (e: Entry): string[] => [...g.keys].flatMap(([k, l]) => (l.includes(e) ? [k] : []));
       out.push({
         ...this.card(g.place, { by: last.by || 'Another program', who: last.who, at: last.at }), remarks, type: 'update', did: g.whole ?? 'changed', parts, entries: from.map((e) => e.id),
-        reject: g.whole || parts.length ? [...from].reverse().flatMap((e): ReviewStep[] => { const keys = keysOf(e); return keys.length ? [{ undo: e.id, keys }] : []; }) : [], ord: this.s.entries.indexOf(last),
+        reject: g.whole || parts.length ? [...from].reverse().flatMap((e): ReviewStep[] => { const keys = keysOf(e); if (!keys.length) return []; const again = g.whole ? this.again(e, keys) : null; return [again ? { undo: again.id } : { undo: e.id, keys }]; }) : [], ord: nth.get(last)!,
+        about: [...new Set([...g.keys.keys(), ...g.notes.flatMap((e) => [...(e.note?.about ?? []), ...(e.decisions ?? []).map((d) => d.was.key)])])].filter((k) => regOf(k) && this.place(k)?.id === g.place.id).slice(0, 50),
       });
     }
     return out.sort((a, b) => b.ord - a.ord).map(({ ord: _, ...c }) => c);
@@ -389,10 +394,23 @@ export class Reviewer {
     const v = this.s.version(key, l[0].id), was: Ver | undefined = v?.undo ?? v?.over[0];
     return { old: was?.value ?? null, now: this.view.val(key) };
   }
+  /** What an entry took back in the end, when it took back something that took back something…; and whether that is there again by it. */
+  private rootOf(e: Entry): { root: string; isBack: boolean } | null {
+    let root = e.undid, n = 1;
+    for (let at = root ? this.entry(root) : undefined; at?.undid && n < 10_000; at = this.entry(root!)) { root = at.undid; n++; }
+    return root ? { root, isBack: n % 2 === 0 } : null;
+  }
+  /** One's own entry that shows what `e` made again (taking it back was taken back), where that wrote it anew. */
+  private again(e: Entry, keys: readonly string[]): Entry | null {
+    for (const k of keys) { const on = this.view.shown(k)?.entry, of = on && this.names.isMine(on) ? this.rootOf(on) : null; if (on && of?.isBack && of.root === e.id) return on; }
+    return null;
+  }
   /** Whether what is on the page is of these entries, and not something this person made of it since (or beside it). */
   private isTheirs(key: string, l: readonly Entry[]): boolean {
     const on = this.view.shown(key)?.entry, last = this.s.version(key, l.at(-1)!.id);
     if (!on || !this.names.isMine(on)) return true;
+    const of = this.rootOf(on);
+    if (of?.isBack && l.some((e) => e.id === of.root)) return true;
     // (theirs took this person's back: then it is an older one of theirs that shows)
     return !!last && this.s.version(key, on.id)!.ord < last.ord && !this.view.heads(key).some((h) => h.entry === on && h.ord > last.ord) && !!last.undo;
   }
@@ -445,7 +463,9 @@ export class Reviewer {
     const gone = new Set(this.s.entries.flatMap((e) => (e.undid ? [e.undid] : []))), back = new Map<string, DoneCard & { ord: number }>();
     for (const e of this.s.entries) {
       // (what one put back of someone else's, unless that was taken back again)
-      if (!e.undid || gone.has(e.id) || !this.names.isMine(e) || !this.isOther(e.undid)) continue;
+      if (!e.undid || gone.has(e.id) || !this.names.isMine(e)) continue;
+      const of = this.rootOf(e);
+      if (!of || of.isBack || !this.isOther(of.root)) continue;
       const p = this.placeOfKeys(e.changes.map((c) => c.key));
       if (!p) continue;
       // (of several saves: one card)
@@ -456,7 +476,7 @@ export class Reviewer {
       back.set(id, { ...this.card(isWhole ? { ...p, what: this.kindOf(p.owner) } : p, e, e.id), type: 'done', of: 'update', choice: 'rejected', isMine: true, remarks: e.note ? [{ by: e.by, at: e.at, text: e.note.text }] : [], now, reopen: [{ undo: e.id }], ord: ordOf(e.id) });
     }
     pushAll(out, back.values());
-    for (const u of this.updates((card, e) => seqOf(e.id) > own(seen.base, e.who) && isSeen(seen, card, e))) {
+    for (const u of this.updates((card, e) => isSeen(seen, card, e), (e) => seqOf(e.id) <= own(seen.base, e.who))) {
       out.push({ id: u.id, owner: u.owner, field: u.field, name: u.name, what: u.what, by: u.by, who: u.who, at: u.at, remarks: u.remarks, type: 'done', of: 'update', choice: 'accepted', isMine: true, now: u.did !== 'changed' ? { text: plainName(u.did), isNote: true } : u.parts.at(-1)?.now ?? null, reopen: null, unsee: u.id, ord: ordOf(u.entries.at(-1)!) });
     }
     return out.sort((a, b) => b.ord - a.ord).map(({ ord: _, ...c }) => c);
@@ -467,6 +487,6 @@ export class Reviewer {
   /** All there is to review, conflicts first, each as the pages come. */
   open(seen: Seen, order: (owner: string) => number = () => 0): (ConflictCard | UpdateCard)[] {
     const by = <T extends Card>(l: T[]): T[] => l.map((c, i) => ({ c, i, at: order(c.owner) })).sort((a, b) => a.at - b.at || a.i - b.i).map((x) => x.c);
-    return pushAll<ConflictCard | UpdateCard>([...by(this.conflicts())], by(this.updates((card, e) => !isSeen(seen, card, e))));
+    return pushAll<ConflictCard | UpdateCard>([...by(this.conflicts())], by(this.updates((card, e) => !isSeen(seen, card, e), (e) => seqOf(e.id) <= own(seen.base, e.who))));
   }
 }

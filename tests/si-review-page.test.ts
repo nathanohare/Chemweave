@@ -130,6 +130,47 @@ describe('the Review tab', () => {
     expect(tabs().slice(0, 2)).toEqual(['Conflicts (1)', 'Updates (0)']);
   });
 
+  it('takes back a comment’s Accept, and goes on to the step before it', async () => {
+    const { a, page: at } = await changed();
+    at.show({ kind: 'compound', id: C2 }); await tick();
+    await press('.si-review-tabs', 'Updates (1)'); await press('.si-review-card', 'Add Comment');
+    const t = $<HTMLTextAreaElement>('.si-review-why')!;
+    t.value = 'Good'; t.dispatchEvent(new Event('input', { bubbles: true }));
+    await press('.si-review-card', 'Accept with Comment');
+    expect(a.live.session.state.entries.at(-1)!.note?.text).toBe('Good');
+    await at.undo();
+    expect([tabs()[1], at.flashes.at(-1)]).toEqual(['Updates (1)', 'Undid Accept.']);
+    // (the yield typed before)
+    await at.undo();
+    expect(a.get(C)).not.toBe('94');
+  });
+
+  it('says once that a decision can’t be undone, and then undoes the change before it', async () => {
+    const { a, b, cloud, page: at } = await changed();
+    await press('.si-review-card', 'Accept');
+    await a.live.save(); settle(cloud); await b.live.save();
+    await b.set(C, '77'); await b.live.save(); settle(cloud); await a.live.save(); await tick(150);
+    expect(a.get(C)).toBe('77');
+    await at.undo();
+    expect([a.get(C), at.flashes.at(-1)]).toEqual(['77', expect.stringContaining('changed again since')]);
+    const n = at.flashes.length;
+    await at.undo();
+    expect(at.flashes.slice(n).join()).not.toContain('What was decided');
+  });
+
+  it('forgets how to undo decisions once the project is saved as another file, and keeps what was seen', async () => {
+    const { a, page: at } = await changed();
+    await press('.si-review-card', 'Accept');
+    const kept = a.live;
+    void at.m.showShared(a.project, null);
+    Object.defineProperty(kept.session, 'historyId', { value: 'another', configurable: true });
+    await at.share();
+    expect(tabs().slice(0, 2)).toEqual(['Conflicts (0)', 'Updates (1)']);
+    const n = a.live.session.state.entries.length;
+    await at.undo();
+    expect([at.flashes.at(-1)?.includes('Undid Accept'), a.live.session.state.entries.length]).toEqual([false, n]);
+  });
+
   it('changes nothing in a project that is read-only', async () => {
     const { a, page: at } = await changed();
     a.project.readOnly = true; at.m.reviewNow(a.project);

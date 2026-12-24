@@ -9,7 +9,7 @@ import type { SiProject } from '../si/project';
 import type { LiveProject } from '../si/share/live';
 import { isSameComputer, type Reviewed, type ReviewStep } from '../si/share/session';
 import { markSeen, readSeen, Reviewer, seenAll, undoSteps, type ConflictCard, type DoneCard, type Remark, type ReviewCard, type Said, type Seen, type UpdateCard } from '../si/share/review';
-import type { Act } from '../si/journal';
+import { ActGone, type Act } from '../si/journal';
 import { authorColour } from './comment-cards';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: string): HTMLElementTagNameMap[K] => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -25,6 +25,8 @@ export interface ReviewHost {
   idOf(p: SiProject, compound: string): string | null;
   /** The pages of the project in their order, by what they are of ('' for the project's own), and whether there is one. */
   orderOf(p: SiProject, owner: string): number;
+  /** What `idOf` and `orderOf` say of all of it: another text once one of them changes. */
+  namesOf(p: SiProject): string;
   /** Show the page a card is on. */
   go(owner: string, what: string): void;
   pictureOf(molfile: string): string | null;
@@ -38,11 +40,11 @@ export interface ReviewHost {
 
 /** What someone has seen, kept on this computer. */
 const seenKey = (history: string): string => `chemweave-si-seen:${history}`;
-function loadSeen(live: LiveProject): Seen {
+function loadSeen(live: LiveProject, before?: Seen): Seen {
   let t: string | null = null;
   try { t = localStorage.getItem(seenKey(live.session.historyId)); } catch { /* (not kept) */ }
   // (opened here for the first time: all of it is new to this person, so none of it is)
-  const seen = readSeen(t) ?? seenAll(live.session.state);
+  const seen = readSeen(t) ?? (before && structuredClone(before)) ?? seenAll(live.session.state);
   return seen;
 }
 
@@ -55,18 +57,22 @@ class Shared {
   asked: { id: string; text: string } | null = null;
   who = '';
   private at = '';
+  private seenAt = 0;
+  /** How many cards of a list are made (Show More makes more). */
+  most = CARDS;
   private known: { open: Open[]; done: DoneCard[] } = { open: [], done: [] };
-  constructor(readonly p: SiProject, readonly live: LiveProject, private readonly host: ReviewHost) {
-    this.seen = loadSeen(live);
+  constructor(readonly p: SiProject, readonly live: LiveProject, private readonly host: ReviewHost, before?: Seen) {
+    this.seen = loadSeen(live, before);
     // (all of it seen: what was noted card by card is one count for each person again)
     if (!this.cards.open.some((c) => c.type === 'update')) this.seen = seenAll(live.session.state);
     this.keep();
   }
 
-  keep(): void { try { localStorage.setItem(seenKey(this.live.session.historyId), JSON.stringify(this.seen)); } catch { /* (shown again the next time) */ } }
+  /** What was seen changed. */
+  keep(): void { this.seenAt++; try { localStorage.setItem(seenKey(this.live.session.historyId), JSON.stringify(this.seen)); } catch { /* (shown again the next time) */ } }
   /** (Worked out again only when something was added to the history, or seen.) */
   get cards(): { open: Open[]; done: DoneCard[] } {
-    const { session } = this.live, at = JSON.stringify([session.historyId, session.state.entries.length, session.state.entries.at(-1)?.id, this.seen, this.p.revision]);
+    const { session } = this.live, at = `${session.historyId} ${session.state.entries.length} ${session.state.entries.at(-1)?.id} ${this.seenAt} ${this.host.namesOf(this.p)}`;
     if (at !== this.at) {
       const r = new Reviewer(session.state, session.who, { compound: (id) => this.host.idOf(this.p, id), isMine: (e) => e.who === session.who || (e.by === session.me.by && isSameComputer(e.who, session.who)) });
       this.known = { open: r.open(this.seen, (o) => this.host.orderOf(this.p, o)), done: r.done(this.seen) };
@@ -92,11 +98,15 @@ export class SiReview {
   private isOpen = read('si.reviewPane') !== 'off';
   private busy = false;
   private painted: unknown[] = [];
+  /** A character is being put together in the comment box, which stays as it is until it is there. */
+  private isComposing = false;
 
   constructor(private readonly host: ReviewHost, private readonly pane: HTMLElement, private readonly ribbon: HTMLElement) {
     this.el.setAttribute('role', 'complementary');
     this.el.setAttribute('aria-label', 'Reviewing Pane');
     this.el.hidden = true;
+    this.el.addEventListener('compositionstart', () => { this.isComposing = true; });
+    this.el.addEventListener('compositionend', () => { this.isComposing = false; setTimeout(() => this.host.changed()); });
     pane.append(this.el);
     ribbon.addEventListener('change', (e) => {
       const s = (e.target as HTMLElement).closest<HTMLSelectElement>('select[data-si-review]');
@@ -107,14 +117,20 @@ export class SiReview {
   }
 
   /** A project is shared from now on (null: not any more). */
-  share(p: SiProject, live: LiveProject | null): void { if (live) { if (this.of.get(p)?.live !== live) this.of.set(p, new Shared(p, live, this.host)); } else this.of.delete(p); }
+  share(p: SiProject, live: LiveProject | null): void { 
+    const was = this.of.get(p);
+    if (was) this.seenOf.set(p, was.seen);
+    // (saved as another file, its history goes on: what was seen of it was seen)
+    if (live) { if (was?.live !== live) this.of.set(p, new Shared(p, live, this.host, this.seenOf.get(p))); } else this.of.delete(p);
+  }
+  private readonly seenOf = new WeakMap<SiProject, Seen>();
 
   /** How many conflicts and how many new updates there are by page, for the tree; and in all. */
   counts(p: SiProject): { of: (owner: string) => [conflicts: number, updates: number]; all: [number, number] } | null {
     const s = this.of.get(p);
     if (!s) return null;
     const by = new Map<string, [number, number]>(), all: [number, number] = [0, 0];
-    if (this.display !== 'none') for (const c of s.cards.open) {
+    for (const c of s.cards.open) {
       const o = this.host.orderOf(p, c.owner) < 0 ? '' : c.owner, n = by.get(o) ?? [0, 0], i = c.type === 'conflict' ? 0 : 1;
       n[i]++; by.set(o, n);
     }
@@ -193,7 +209,7 @@ export class SiReview {
     const list = s.open, at = list.findIndex((c) => c.id === doing[0].id), steps: ReviewStep[] = [], seeing: UpdateCard[] = [];
     for (const c of doing) {
       if (c.type === 'conflict') { for (const x of (isAccept ? c.accept : c.reject)!) steps.push(text && 'decide' in x ? { ...x, note: text } : x); continue; }
-      const about = [...new Set(c.reject.flatMap((x) => ('undo' in x ? [...(x.keys ?? [])] : [])))];
+      const { about } = c;
       if (isAccept) { seeing.push(c); if (text && about.length) steps.push({ note: { text, about } }); } else c.reject.forEach((x, i) => { steps.push(text && i === 0 && 'undo' in x ? { ...x, note: { text, about } } : x); });
     }
     const label = `${isAccept ? 'Accept' : 'Reject'}${doing.length > 1 ? ` ${doing.length} Changes` : ''}`, before = JSON.stringify(s.seen);
@@ -201,7 +217,8 @@ export class SiReview {
     if (steps.length) {
       const got = await this.run(s, () => s.live.review(steps));
       if (!got) return;
-      made = got.made;
+      // (a comment alone changes nothing: there is nothing of it to take back)
+      made = got.made.filter((id) => s.live.session.state.entries.some((e) => e.id === id && (e.changes.length || e.decisions?.length)));
       if (got.left.length || got.stuck.length) this.host.flash(doing.length === 1 ? `${doing[0].name}${doing[0].what ? ` ▸ ${doing[0].what}` : ''}: ${got.isIn ? 'part of it' : 'it'} was changed again since, so ${got.isIn ? 'that part' : 'it'} stays as it is.` : `${count(got.left.length || 1, 'change')} stayed as ${got.left.length > 1 ? 'they are' : 'it is'}: changed again since.`, 7000);
       if (!got.isIn && !seeing.length) { this.host.changed(); return; }
     }
@@ -215,10 +232,11 @@ export class SiReview {
   /** What Undo does about it: the entries taken back, and what was seen as it was. */
   private takeBack(s: Shared, steps: readonly ReviewStep[], seen: string): Act {
     return async () => {
+      if (this.of.get(s.p) !== s) throw new ActGone('That decision was made before the project was saved as another file, so it can’t be undone here. Undo again takes back the change before it.');
       let made: string[] = [];
       if (steps.length) {
         const got = await this.run(s, () => s.live.review(steps, true), true);
-        if (!got?.isIn) throw new Error('It can’t be taken back: something was made of it since. Reviewed in the Reviewing Pane has what was decided.');
+        if (!got?.isIn) throw new ActGone('What was decided was changed again since, so it can’t be undone. Undo again takes back the change before it.');
         made = got.made;
       }
       const was = JSON.stringify(s.seen);
@@ -242,20 +260,19 @@ export class SiReview {
     this.host.did(s.p, 'Reopen', this.takeBack(s, undoSteps(made), before));
     this.goTo(s, s.open.find((x) => x.owner === c.owner && x.what === c.what));
   }
-  /** Do it; null when nothing was done, which has been said. */
+  /** Do it; null when nothing was done, which has been said (`isUndo`: thrown, for Undo to say). */
   private async run(s: Shared, f: () => Promise<Reviewed>, isUndo = false): Promise<Reviewed | null> {
     this.busy = true;
     try {
       let got = await this.host.run(s.p, f);
       // (something was typed, or came, just as it was to go in)
       for (let i = 0; i < 3 && got.problems.some((p) => p.what === 'later'); i++) got = await this.host.run(s.p, f);
-      if (got.missing.length) this.host.flash(`That version needs ${got.missing.slice(0, 3).join(', ')}, which was not kept, so nothing was changed.`, 8000);
-      else if (got.problems.length) this.host.flash(got.problems.some((p) => p.what === 'later') ? 'Something is being changed on the page. Finish that, then try again.' : got.problems.some((p) => p.what === 'names') ? 'A file in that version has a name that differs from one here only in capital letters, which this computer can’t keep side by side. Rename the one here first.' : 'That would have lost something, so nothing was changed.', 8000);
-      else return got;
-      return null;
+      if (got.missing.length) throw new Error(`That version needs ${got.missing.slice(0, 3).join(', ')}, which was not kept, so nothing was changed.`);
+      if (got.problems.length) throw new Error(got.problems.some((p) => p.what === 'later') ? 'Something is being changed on the page. Finish that, then try again.' : got.problems.some((p) => p.what === 'names') ? 'A file in that version has a name that differs from one here only in capital letters, which this computer can’t keep side by side. Rename the one here first.' : 'That would have lost something, so nothing was changed.');
+      return got;
     } catch (e) {
       if (isUndo) throw e;
-      this.host.flash(`Nothing was changed: ${e instanceof Error ? e.message : String(e)}`, 8000);
+      this.host.flash(e instanceof Error ? e.message : String(e), 8000);
       return null;
     } finally { this.busy = false; }
   }
@@ -263,9 +280,9 @@ export class SiReview {
   // ---------------------------------------------------------------- the pane
 
   private paintPane(s: Shared, isFixed: boolean): void {
-    if (this.el.hidden) return;
+    if (this.el.hidden || this.isComposing) return;
     // (made again only when it says something else, so that what is being read or written there stays)
-    const of = [s.cards, s.tab, s.current, s.who, s.asked?.id, isFixed];
+    const of = [s.cards, s.tab, s.current, s.who, s.asked?.id, s.most, isFixed];
     if (of.length === this.painted.length && of.every((x, i) => x === this.painted[i])) return;
     this.painted = of;
     const { open, done } = s, l = { conflicts: open.filter((c) => c.type === 'conflict'), updates: open.filter((c) => c.type === 'update'), reviewed: done };
@@ -280,11 +297,14 @@ export class SiReview {
       const b = el('button', '', `${name} (${l[t].length})`);
       b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(s.tab === t)); b.dataset.key = t;
       b.title = { conflicts: 'What two people changed differently: yours stays on your page until one of them is chosen', updates: 'What others changed since you last looked: it is in the project already', reviewed: 'What was decided, and by whom' }[t];
-      b.addEventListener('click', () => { s.tab = t; this.paintPane(s, isFixed); });
+      b.addEventListener('click', () => { s.tab = t; s.most = CARDS; this.paintPane(s, isFixed); });
       tabs.append(b);
     }
     const list = el('div', 'si-review-list');
-    for (const c of l[s.tab]) list.append(this.card(s, c, isFixed));
+    const shown = l[s.tab], at = shown.findIndex((c) => c.id === s.current);
+    if (at >= s.most) s.most = at + CARDS;
+    for (const c of shown.slice(0, s.most)) list.append(this.card(s, c, isFixed));
+    if (shown.length > s.most) { const b = el('button', 'si-btn', `Show More (${shown.length - s.most})`); b.type = 'button'; b.dataset.key = 'more'; b.addEventListener('click', () => { s.most += CARDS; this.paintPane(s, isFixed); }); list.append(b); }
     if (!l[s.tab].length) list.append(el('p', 'si-review-none muted', { conflicts: 'No conflicts to review.', updates: 'No new updates.', reviewed: 'Nothing reviewed yet.' }[s.tab]));
     this.el.replaceChildren(head, tabs, list);
     list.scrollTop = top;
@@ -365,8 +385,14 @@ export class SiReview {
       const same = ops.reduce((n, o) => n + (o === 'eq' ? 1 : 0), 0);
       if (same * 2 >= Math.max(a.length, b.length) && a.length > 3) {
         const out: Node[] = [];
-        let i = 0, j = 0;
-        for (const o of ops) {
+        // (long stretches that are the same are left out)
+        const near = ops.map(() => false);
+        ops.forEach((o, n) => { if (o !== 'eq') near.fill(true, Math.max(0, n - NEAR), n + NEAR + 1); });
+        const isLong = ops.length > 6 * NEAR;
+        let i = 0, j = 0, isOut = false;
+        for (const [n, o] of ops.entries()) {
+          if (isLong && !near[n]) { if (!isOut) out.push(document.createTextNode(' … ')); isOut = true; i++; j++; continue; }
+          isOut = false;
           if (o === 'eq') { out.push(this.runNode(s, b[j].run)); i++; j++; } else { const x = el(o); x.append(this.runNode(s, o === 'del' ? a[i++].run : b[j++].run)); out.push(x); }
         }
         return out;
@@ -437,6 +463,8 @@ export class SiReview {
 
 /** The most parts of one change that are shown, and the most of one text. */
 const MOST = 8, LONG = 600;
+/** How many words of what stayed the same show around a change in a long text, and how many cards are made at once. */
+const NEAR = 20, CARDS = 60;
 
 function remark(r: Remark): HTMLElement { const e = el('div', 'si-review-note'); e.append(el('b', '', `${r.by || 'Someone'}: `), r.text); return e; }
 

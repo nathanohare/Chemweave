@@ -22,6 +22,8 @@ The **Review** tab shows what others did:
 - **Updates**: what others changed since you last looked. It is in the project already. **Accept** marks it as seen (for you only), **Reject** puts the old version back (for everyone).
 - **Reviewed**: what was decided, and by whom. **Reopen** takes a decision back.
 
+The first time a project is open on a computer, nothing counts as new there: Updates lists what comes from then on.
+
 A red number in the project's tree counts conflicts and a gray one updates, and the changed fields have a bar beside them with the change under it (**Display** makes that less, or nothing; **Show** lists one person's changes). **Add Comment** says why, for the others to read. **Undo** takes back your last decision.
 
 The web version doesn't share a project yet: there, if the file is saved somewhere else meanwhile, Save asks before it replaces those changes.

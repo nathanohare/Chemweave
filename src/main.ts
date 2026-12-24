@@ -13471,9 +13471,9 @@ function showSiShared(p: SiProjectT, st: SiFileState, live: LiveProjectT): void 
     await siSavesDone(st);
     st.asked = (st.asked ?? 0) + 1;
     const run = f();
-    st.saving = run.then(() => true, () => false);
+    const saving = (st.saving = run.then(() => true, () => false));
     // (what was decided goes to the others with the next AutoSave or Save, as what is typed does)
-    try { const got = await run; if (got.isIn) st.counter.touch(); return got; } finally { st.asked--; st.saving = null; }
+    try { const got = await run; if (got.isIn) st.counter.touch(); return got; } finally { st.asked--; if (st.saving === saving) st.saving = null; }
   }).catch((e: unknown) => { console.error('The Review tab could not be shown', e); });
 }
 

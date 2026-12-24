@@ -1,8 +1,8 @@
 // Deciding about others' changes in a shared SI project (Session.review): conflicts, updates put
 // back, Reopen and Undo, with several people's programs on one synchronized folder.
 import { describe, expect, it } from 'vitest';
-import { undoSteps } from '../src/si/share/review';
-import { C, C2 } from './si-merge-helpers';
+import { Reviewer, undoSteps } from '../src/si/share/review';
+import { C, C2, S } from './si-merge-helpers';
 import { settle } from './si-share-cloud';
 import { type Program, two } from './si-share-program';
 
@@ -79,5 +79,44 @@ describe('review of others’ changes', () => {
     expect([t.a.get(C), open(t.a).length]).toEqual(['91', 0]);
     await round(t);
     expect([...yields(t.a, t.b), open(t.b).length]).toEqual(['91', '91', 0]);
+  });
+
+  const cards = (p: Program) => new Reviewer(p.live.session.state, p.live.session.who, { compound: () => null, isMine: (e) => e.who === p.live.session.who });
+  const NEW = { base: {}, cards: {} };
+
+  it('puts back what came in several saves, with Undo, Redo and Reopen', async () => {
+    const { cloud, a, b } = await two(), was = a.get(C2);
+    for (const v of ['50', '51', '52']) { await b.set(C2, v); await b.live.save(); }
+    settle(cloud); await a.live.sync();
+    const got = await a.live.review(cards(a).updates(() => true)[0].reject);
+    expect([got.isIn, a.get(C2)]).toEqual([true, was]);
+    const undo = await a.live.review(undoSteps(got.made), true);
+    expect([undo.isIn, a.get(C2)]).toEqual([true, '52']);
+    const redo = await a.live.review(undoSteps(undo.made), true);
+    expect([redo.isIn, a.get(C2)]).toEqual([true, was]);
+    const [done] = cards(a).done(NEW).filter((c) => c.choice === 'rejected');
+    expect((await a.live.review(done.reopen!, true)).isIn).toBe(true);
+    expect([a.get(C2), cards(a).done(NEW)]).toEqual(['52', []]);
+  });
+
+  it('leaves what someone else decided meanwhile as it is, and says so', async () => {
+    const t = await clash(), [c] = open(t.a), [d] = open(t.b);
+    await t.b.live.review([{ decide: d.id, choice: 'reject' }]); await round(t);
+    const now = yields(t.a, t.b), n = t.a.live.session.state.entries.length;
+    expect(await t.a.live.review([{ decide: c.id, choice: 'accept' }])).toMatchObject({ isIn: false, left: [{ decide: c.id }] });
+    expect([yields(t.a, t.b), t.a.live.session.state.entries.length]).toEqual([now, n]);
+  });
+
+  it('has one card again for a compound that was added, taken out and put back, which takes it out again', async () => {
+    const { cloud, a, b } = await two(), c = await b.project.addCompound(S, undefined, 'Benzamide');
+    await b.live.save(); settle(cloud); await a.live.sync();
+    const has = () => a.project.compounds.some((x) => x.id === c.id), list = () => cards(a).updates(() => true).filter((x) => x.owner === c.id).map((x) => x.did);
+    expect([has(), list()]).toEqual([true, ['added']]);
+    const take = () => a.live.review(cards(a).updates(() => true).find((x) => x.did === 'added')!.reject);
+    const got = await take();
+    expect([got.isIn, has()]).toEqual([true, false]);
+    await a.live.review(undoSteps(got.made), true);
+    expect([has(), list()]).toEqual([true, ['added']]);
+    expect([(await take()).isIn, has()]).toEqual([true, false]);
   });
 });

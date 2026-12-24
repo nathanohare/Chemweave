@@ -21,6 +21,9 @@ type Change =
   | { kind: 'write'; path: string; before: Uint8Array | null; after: string }
   | { kind: 'move'; from: string; to: string };
 
+/** Thrown by a step of `did` that can't be taken back, now or later. */
+export class ActGone extends Error {}
+
 /** Does what a step that is no change of files is taken back by, and gives what takes that back in turn; it throws when it can't. */
 export type Act = () => Promise<Act>;
 export interface UndoStep { label: string; changes: Change[]; act?: Act }
@@ -104,7 +107,9 @@ export class JournalFolder implements SiFolder {
   /** End the step begun last. */
   end(): void {
     if (this.depth === 0) return;
-    if (--this.depth === 0) this.finish();
+    if (--this.depth > 0) return;
+    this.finish();
+    for (const f of this.after.splice(0)) f();
   }
 
   /** `f` as one step (it waits for an Undo or Redo under way). */
@@ -168,9 +173,19 @@ export class JournalFolder implements SiFolder {
     this.onChange?.();
   }
 
-  /** Something was done that is not in the project's files as this folder sees them (a decision in a shared project): one step, taken back by `act`. */
+  private after: (() => void)[] = [];
+  /** The steps of `did` can't be taken back any more (the project is shared as another file now, or not at all). */
+  forgetActs(): void {
+    this.settle();
+    this.after = [];
+    this.undos = this.undos.filter((s) => !s.act);
+    this.redos = this.redos.filter((s) => !s.act);
+    this.onChange?.();
+  }
+
+  /** Something was done that is not in the project's files as this folder sees them (a decision in a shared project): one step, taken back by `act`. After the step that is open, when one is. */
   did(label: string, act: Act): void {
-    if (this.depth > 0) throw new Error('A step is open');
+    if (this.depth > 0) { this.after.push(() => this.did(label, act)); return; }
     this.settle();
     this.open = { label, changes: [], act };
     this.finish();
@@ -183,8 +198,11 @@ export class JournalFolder implements SiFolder {
   async actAgain(redo: boolean): Promise<string | null> {
     const step = (redo ? this.redos : this.undos).at(-1);
     if (!step?.act) return null;
-    const act = await step.act(), list = redo ? this.redos : this.undos, at = list.lastIndexOf(step);
-    if (at >= 0) list.splice(at, 1);
+    const list = redo ? this.redos : this.undos, drop = (): void => { const at = list.lastIndexOf(step); if (at >= 0) list.splice(at, 1); };
+    let act: Act;
+    // (what can never be taken back doesn't stand in the way of the steps before it)
+    try { act = await step.act(); } catch (e) { if (e instanceof ActGone) { drop(); this.onChange?.(); } throw e; }
+    drop();
     (redo ? this.undos : this.redos).push({ label: step.label, changes: [], act });
     this.onChange?.();
     return step.label;

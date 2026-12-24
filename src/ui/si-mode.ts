@@ -2424,11 +2424,14 @@ export class SiMode {
   private review: SiReview | null = null;
   /** A project others change too is open, or (null) isn't shared any more: `run` runs what changes its files, with others' changes let in. */
   async showShared(p: SiProject, live: LiveProject | null, run?: (f: () => Promise<Reviewed>) => Promise<Reviewed>): Promise<void> {
+    if (this.sharedAs.get(p) !== live && this.sharedAs.has(p)) journalOf(p.folder)?.forgetActs();
+    this.sharedAs.set(p, live);
     if (live && !this.review) {
       const { SiReview } = await import('./si-review');
       this.review ??= new SiReview({
         idOf: (at, id) => (at === this.project && this.report ? this.report : at.idReport()).ids.get(id) || null,
         orderOf: (at, owner) => this.placesOf(at).get(owner) ?? -1,
+        namesOf: (at) => { const r = at === this.project && this.report ? this.report : at.idReport(); return [...this.placesOf(at).keys()].map((id) => `${id} ${r.ids.get(id) ?? ''}`).join('\n'); },
         go: (owner, what) => this.goToOwner(owner, what),
         pictureOf: (mol) => this.host.pictureOf(mol),
         flash: (text, ms) => this.host.flash(text, ms),
@@ -2443,10 +2446,13 @@ export class SiMode {
         changed: () => { if (this.project) { this.renderTree(); this.paintReview(); this.status(); this.host.changed(); } },
       }, this.pane, this.ribbon);
     }
+    // (it was shared as something else, or no more, by the time the Review tab was read)
+    if (this.sharedAs.get(p) !== live) return;
     if (live && run) this.runs.set(p, run); else this.runs.delete(p);
     this.review?.share(p, live);
     this.reviewNow(p);
   }
+  private readonly sharedAs = new WeakMap<SiProject, LiveProject | null>();
   private readonly runs = new WeakMap<SiProject, (f: () => Promise<Reviewed>) => Promise<Reviewed>>();
   /** A decision about others' changes is being made: what it changes goes in though an Undo is under way. */
   private isActing = false;

@@ -102,6 +102,8 @@ export const READERS: Reader[] = [
   // (the tags a resonance hybrid's bonds and atoms are kept in)
   { entry: 'src/chem/hybrid.ts', fn: 'readHybridBond', sample: '{"order":2,"drawn":1.5}', args: [1.5] },
   { entry: 'src/chem/hybrid.ts', fn: 'readHybridAtom', sample: '{"charge":-1,"radical":"doublet","file":-1,"z":8}', args: [8, -1] },
+  // (what was seen of a shared SI project)
+  { entry: 'src/si/share/review.ts', fn: 'readSeen', sample: '{"base":{"PC_1.1":4},"cards":{"c-1|yield":{"PC_1.1":6}}}', nest: jsonNest },
   { entry: 'src/chem/cif.ts', fn: 'readCif', sample: CIF, grow: cifOf },
   { entry: 'src/io/cdxml.ts', fn: 'readCdxml', sample: CDXML, nest: (n) => '<CDXML>' + '<group>'.repeat(n) + '</group>'.repeat(n) + '</CDXML>', depth: XML_DEPTH, grow: cdxmlOf },
   { entry: 'src/si/ms-reports.ts', fn: 'readMzml', sample: MZML, nest: (n) => '<mzML>' + '<run>'.repeat(n) + '</run>'.repeat(n) + '</mzML>', depth: XML_DEPTH, grow: mzmlOf, growTo: 5_000 },
@@ -144,7 +146,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/cli/tool-args.ts#readInput', 'src/cli/figure-tools.ts#readOne', 'src/io/files.ts#readOpenedPath', 'src/io/files.ts#readPath', 'src/io/files.ts#readStamped', 'src/fonts.ts#readFontFile',
   ],
   "Chemweave's own JSON file or setting, read with JSON.parse (not registered yet: needs a sample of each)": [
-    'src/settings.ts#parseSettings', 'src/si/share/review.ts#readSeen', 'src/si/pyjson.ts#parsePyJson', 'src/si/custom-text.ts#parseCustomText', 'src/si/preview-format.ts#parsePreviewFormats',
+    'src/settings.ts#parseSettings', 'src/si/pyjson.ts#parsePyJson', 'src/si/custom-text.ts#parseCustomText', 'src/si/preview-format.ts#parsePreviewFormats',
     'src/si/flag-threads.ts#parseFlagFile', 'src/si/si-styles.ts#parseStyleLooks', 'src/library/file-index.ts#parseIndex', 'src/library/library.ts#parseLibrary',
     'src/io/workspace-file.ts#parseWorkspace', 'src/keep/shared.ts#parseLock', 'src/keep/restart.ts#parseRestart', 'src/keep/recovery.ts#parseSession',
   ],
