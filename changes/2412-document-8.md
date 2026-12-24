@@ -1,5 +1,5 @@
 Fixed: Document: A floating figure dragged over another page is outlined there while you drag, where it will go. Before, it stayed at the edge of its old page until it was let go.
-Fixed: Document: A figure with text round it dropped across the bottom margin stays on that page, just above the margin. Before, it could go to the next page.
+Fixed: Document: A figure with text round it, or above and below it, dropped across the bottom margin stays on that page, just above the margin. Before, it could go to the next page.
 Fixed: Document: A hidden figure of a group now moves to the same paragraph as the rest of its group when the group is dragged.
 Fixed: Document: Position, Rotate, Bring Forward and Send Backward now work on a hidden figure selected in the Selection Pane.
 Fixed: Document: The frame and corner handles of a rotated figure are drawn where its corners show, and dragging one resizes it.

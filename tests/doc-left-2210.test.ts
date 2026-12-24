@@ -80,12 +80,23 @@ describe('Dragging a floating figure', () => {
     expect(f.t).toBe(before);
   }, 60000);
 
-  it('with text above and below, dropped there it goes to the next page with no message that says it stayed', async () => {
-    const flash = vi.fn();
-    const { dm, f } = await docMode({ runs: [objectRun(5, {}), { text: lines(90) }], objects: { 5: pic({ wrap: 'topBottom' }) }, paras: Array.from({ length: 90 }, () => ({})) } as never, { flash });
-    const o = at(f, 5), pg = f.layout().pages[0];
-    drag(dm, { x: o.x + 5, y: o.y + 5 }, { x: o.x + 5, y: pg.top + pg.h - pg.setup.bottom - 40 });
-    expect(flash).not.toHaveBeenCalled();
+  it('with text above and below, it stays there too, in one step of Undo', async () => {
+    for (const h of [80, 200]) for (const up of [10, 40, 70]) {
+      const { dm, f } = await start([objectRun(5, {}), { text: lines(90) }], { 5: pic({ wrap: 'topBottom' }, { h }) }, 90);
+      const o = at(f, 5), pg = f.layout().pages[0], foot = pg.top + pg.h - pg.setup.bottom, before = f.t;
+      drag(dm, { x: o.x + 5, y: o.y + 5 }, { x: o.x + 5, y: foot - up });
+      expect(at(f, 5).page, `${h}, ${up}`).toBe(0);
+      expect(at(f, 5).y + h, `${h}, ${up}`).toBeCloseTo(foot, 0);
+      f.ed.undo();
+      expect(f.t).toBe(before);
+    }
+  }, 60000);
+  it('beside its own paragraph, a long one, it goes up from the margin', async () => {
+    const { dm, f } = await start([{ text: 'Start\n' }, objectRun(5, {}), { text: 'heat the flask gently '.repeat(700) }], { 5: pic({}) }, 2);
+    const o = at(f, 5), pg = f.layout().pages[0], foot = pg.top + pg.h - pg.setup.bottom;
+    drag(dm, { x: o.x + 5, y: o.y + 5 }, { x: o.x + 5, y: foot - 40 });
+    expect(at(f, 5).page).toBe(0);
+    expect(at(f, 5).y + 80).toBeCloseTo(foot, 0);
   }, 60000);
 
   it('takes a hidden figure of its group to the same paragraph', async () => {
@@ -127,6 +138,19 @@ describe('A hidden figure picked in the Selection Pane', () => {
     const { page } = f.t;
     expect([fl(f, 6).x, fl(f, 6).y].map(Math.round)).toEqual([page.w - page.left - page.right - 100, page.h - page.top - page.bottom - 80]);
     expect([fl(f, 6).x - fl(f, 5).x, fl(f, 6).y - fl(f, 5).y].map(Math.round)).toEqual([110, 30]);
+    document.querySelectorAll('.float-box').forEach((e) => e.remove());
+  }, 60000);
+});
+
+describe('A hidden group reaching above its page', () => {
+  it('goes to its Position together', async () => {
+    const { dm, f } = await start([{ text: lines(60) + '\n' }, objectRun(5, {}), objectRun(6, {}), { text: lines(30) }], { 5: pic({ name: 'A', wrap: 'front', group: 1, hidden: true, y: -300 }), 6: pic({ name: 'B', wrap: 'front', group: 1, x: 110, hidden: true }) }, 90);
+    const ui = inner(dm).arranging;
+    ui.selectionPane();
+    [...document.querySelectorAll<HTMLElement>('.sel-row .sel-name')].find((e) => e.textContent!.endsWith('B'))!.click();
+    ui.positionMenu(0, 0);
+    choose('Top Left, Square Wrapping');
+    expect([fl(f, 6).x - fl(f, 5).x, fl(f, 6).y - fl(f, 5).y].map(Math.round)).toEqual([110, 300]);
     document.querySelectorAll('.float-box').forEach((e) => e.remove());
   }, 60000);
 });

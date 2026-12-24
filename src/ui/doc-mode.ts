@@ -356,7 +356,7 @@ export const WRAPS: [WrapKind | 'inline', string, string][] = [
 
 const lookExtentOf = (o: DocObject) => lookExtent(lookOf(o));
 /** A floating figure's box (its frame and shadow included) from its top left corner, in the layout's coordinates; `unseen` for one not shown. */
-interface FloatBoxAt { id: number; x: number; y: number; unseen?: boolean }
+interface FloatBoxAt { id: number; x: number; y: number; unseen?: boolean; /** The page it is on (its top may reach above it). */ page?: number }
 
 /** A turned floating figure whose handle is dragged: how it floated, its turn (degrees clockwise) and its size then. */
 interface Turned { float: Float; rot: number; w: number; h: number }
@@ -366,14 +366,14 @@ const boxesOf = (f: DocFile, ids: number[]): FloatBoxAt[] => ids.flatMap((id): F
   const lay = f.layout();
   const o = lay.objects.find((x) => x.id === id);
   const [l, t] = lookExtentOf(f.t.objects[id]);
-  if (o) return [{ id, x: o.x - l, y: o.y - t }];
+  if (o) return [{ id, x: o.x - l, y: o.y - t, page: o.page }];
   const fl = floatOf(f.t.objects[id]), at = objectOffsets(f.t.runs).get(id);
   const top = at !== undefined ? floatTop(lay, paraAt(f.ed.text, at), id) : undefined;
   const pg = top && lay.pages[top.page];
   if (!fl || !pg) return [];
   const y = fl.yFrom === 'page' ? pg.top : fl.yFrom === 'margin' ? pg.top + pg.setup.top : top.y;
   const x = unaligned(fl, boxWidth(f.t.objects[id], lay.sizes.get(id)?.w ?? 0), pg.setup).x;
-  return [{ id, x: pg.x + (fl.xFrom === 'page' ? 0 : pg.setup.left) + x, y: y + fl.y, unseen: true }];
+  return [{ id, x: pg.x + (fl.xFrom === 'page' ? 0 : pg.setup.left) + x, y: y + fl.y, unseen: true, page: top.page }];
 });
 
 /** The page a point is on (the one above, between two pages). */
@@ -809,7 +809,7 @@ export class DocumentMode {
         const f = this.file, b = f && floatOf(f.t.objects[id]) ? boxesOf(f, [id])[0] : undefined, size = f?.layout().sizes.get(id);
         if (!f || !b || !size) return null;
         const [l, t] = lookExtentOf(f.t.objects[id]);
-        return { page: pageAtY(f.layout(), b.y), x: b.x + l, y: b.y + t, w: size.w, h: size.h };
+        return { page: b.page ?? pageAtY(f.layout(), b.y), x: b.x + l, y: b.y + t, w: size.w, h: size.h };
       },
       keepOnPage: (page, ids) => {
         const f = this.file;
@@ -5379,10 +5379,10 @@ export class DocumentMode {
     if (placed && top && placed.page !== top.page && floatOf(f.t.objects[id])) this.floatOnPage(placed.page, [{ id, x: placed.x - el, y: placed.y - et }]);
   }
 
-  /** The paragraph starting on a page that is beside a height (the last one above it, else the page's first), past paragraph `after`; -1 for none. */
-  private paraOnPage(lay: DocLayout, page: number, y: number, after = -1): number {
+  /** The paragraph starting on a page that is beside a height (the last one above it, else the page's first), past paragraph `after` and before `until`; -1 for none. */
+  private paraOnPage(lay: DocLayout, page: number, y: number, after = -1, until = Infinity): number {
     let to = -1;
-    lay.paraTops.forEach((pt, i) => { if (i > after && pt.page === page && (to < 0 || (pt.y <= y + 0.5 && pt.y > lay.paraTops[to].y))) to = i; });
+    lay.paraTops.forEach((pt, i) => { if (i > after && i < until && pt.page === page && (to < 0 || (pt.y <= y + 0.5 && pt.y > lay.paraTops[to].y))) to = i; });
     return to;
   }
 
@@ -5456,14 +5456,14 @@ export class DocumentMode {
     // the whole group is kept on the page (text goes round figures only above the bottom margin)
     const fromPara = (fl: Float) => !fl.yFrom || fl.yFrom === 'para';
     const { all, dx, dy } = this.onPageAt(lay0, page, boxes);
-    let after = -1;
+    let after = -1, until = Infinity;
     // (moving a figure lets the text it was in the way of move up, which can take the paragraph
     // chosen to the page before, or shift it: looked at again until the figure is where it was put)
     for (let k = 0; k < 8; k++) {
       const lay = f.layout();
       const p = lay.pages[page];
       const y = (all[0]?.y ?? 0) + dy;
-      const to = p ? this.paraOnPage(lay, page, y, after) : -1;
+      const to = p ? this.paraOnPage(lay, page, y, after, until) : -1;
       if (!p || to < 0) break;
             const r = (v: number) => Math.round(v * 100) / 100;
       this.anchorTo(to, all.map((b) => {
@@ -5473,7 +5473,10 @@ export class DocumentMode {
       }));
       const now = boxesOf(f, [all[0].id])[0];
       if (!now) return true;
-      if (pageAtY(f.layout(), now.y) !== page) after = to;
+      const on = now.page ?? pageAtY(f.layout(), now.y);
+      // (it took the paragraph to the next page, with no room left for its first line under the figure: one above that)
+      if (on > page) until = to;
+      else if (on !== page) after = to;
       else if (k >= 5 || Math.abs(now.y - y) < 0.5) return true;
     }
     f.ed.update(was, null, ...sel);
@@ -5519,7 +5522,7 @@ export class DocumentMode {
       const placed = boxes.find((b) => b.id === x);
       const at = offsets.get(x);
       if (!fl || (fl.yFrom && fl.yFrom !== 'para') || !placed || at === undefined) return [];
-      return [{ x, fl, from: paraAt(text, at), topY: placed.y, page: pageAtY(lay, placed.y) }];
+      return [{ x, fl, from: paraAt(text, at), topY: placed.y, page: placed.page ?? pageAtY(lay, placed.y) }];
     });
     const lead = members.find((m) => m.x === id);
     if (!lead) return;
@@ -5532,8 +5535,10 @@ export class DocumentMode {
       const first = lay.paraTops.findIndex((pt) => pt.page === lead.page);
       if (first >= 0) to = first;
     }
+    // (one that text goes round, dropped across the bottom margin beside its own paragraph: up from the margin)
+    const across = this.onPageAt(lay, lead.page, boxes), over = across.dy < 0 && !!across.all.find((b) => b.id === id)?.beside;
     // (the group's other members to that paragraph too, in the same step, so the group never comes apart)
-    if (members.every((m) => m.from === to)) return;
+    if (members.every((m) => m.from === to)) { if (over) this.floatOnPage(lead.page, boxes, true); return; }
     // (the dragged figure first: it stays selected)
     this.anchorTo(to, [lead, ...members.filter((m) => m !== lead)].map((m) => ({ id: m.x, fl: { ...m.fl, y: m.topY - floatTop(lay, to, m.x)!.y } })));
     // (one that text goes round, dropped across the bottom margin, takes its new paragraph to the next page with it: kept on
