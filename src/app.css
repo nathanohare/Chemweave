@@ -6035,6 +6035,10 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-part { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); }
 .si-part input, .si-part select { padding: 1px 4px; font-size: var(--fs-sm); max-width: 220px; }
 .si-part input.si-num { width: 6em; }
+/* (a sentence or a spectrum's header and caption: as wide as there is room) */
+.si-field[data-key='purification'] .si-part[data-part='sentence'] { flex: 1 1 100%; min-width: 0; }
+.si-field[data-key='purification'] .si-part[data-part='sentence'] > input { flex: 1; min-width: 0; max-width: none; }
+.si-part.si-att-wide > input { max-width: none; }
 /* (a compound's name: as wide as the page) */
 .si-field[data-key='name'] .si-part { flex: 1 1 100%; min-width: 0; }
 .si-field[data-key='name'] .si-part > input { flex: 1; min-width: 0; max-width: none; }
@@ -6533,7 +6537,8 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .si-part.si-own .si-plabel:first-of-type, .si-part.si-own > span:not(.si-plabel) { font-weight: 700; }
 .si-spectra-reset { border: none; background: none; color: var(--muted, #666); cursor: pointer; padding: 0 2px; font-size: 13px; line-height: 1; }
 .si-spectra-reset:hover { color: var(--accent); }
-.si-spectra-text input { width: 260px; }
+.si-part.si-spectra-text { flex: 1 1 260px; }
+.si-part.si-spectra-text > input { flex: 1; min-width: 0; max-width: none; }
 
 /* SI Project ▸ Trash */
 .si-trash .ask-form { width: min(640px, 86vw); }
