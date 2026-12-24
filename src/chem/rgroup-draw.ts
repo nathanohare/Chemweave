@@ -79,8 +79,8 @@ export function groupOnly(drawing: Contents): Contents {
   return { atoms: drawing.atoms, bonds: drawing.bonds, captions: [], arrows: [], shapes: [] };
 }
 
-/** Fields of an atom that tie it to where it was drawn: not carried onto the core. */
-const OWN = ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'alt', 'mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'focal', 'stack', 'turnMorph'] as const;
+/** Fields that tie an atom to one place (its group, alt text, map number…): left off copies. */
+export const OWN_FIELDS = ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'cdxInner', 'alt', 'mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'focal', 'stack', 'turnMorph'] as const;
 
 const plainBond = (b: Bond): boolean => b.display === 'solid';
 
@@ -125,7 +125,7 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
   // (none of the R label's own reading, charge or marks: the drawing says what the atom is)
   const bare = (x: Atom): Partial<Atom> => {
     const { id: _id, x: _x, y: _y, xyz: _xyz, ...rest } = structuredClone(x);
-    for (const f of OWN) delete (rest as Record<string, unknown>)[f];
+    for (const f of OWN_FIELDS) delete (rest as Record<string, unknown>)[f];
     return rest;
   };
   const { x: ax, y: ay } = a, kept = doc.adj.get(id)?.length ? core : [];

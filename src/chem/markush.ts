@@ -6,7 +6,7 @@
 import { Doc, copyCrossing, outsideValence, type Atom, type Bond, type Shape } from '../model';
 import { maxOf, minOf } from '../io/min-max';
 import { rGroupsOf } from './rgroup';
-import { graftGroup, isDrawnGroup, type DrawnGroup } from './rgroup-draw';
+import { graftGroup, isDrawnGroup, OWN_FIELDS, type DrawnGroup } from './rgroup-draw';
 import { toMolfile, type MolExport } from './molfile';
 import { anyGroupNames, isElementList } from './labels';
 import { readSpecies } from './species';
@@ -113,9 +113,6 @@ export function freeHydrogens(doc: Doc, id: number): number {
   // (valenceSum has the radical's electrons in it already)
   return hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id) - toPoints, a.charge) : 0;
 }
-
-/** Fields that tie an atom to one place (its group, alt text, map number…): left off copies. */
-const OWN_FIELDS = ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'cdxInner', 'alt', 'mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'focal', 'stack', 'turnMorph'] as const;
 
 /** One choice for every site, in the order of `genericSites`: a label, an element, a group drawn in the R-Group Table, or a ring atom's id. */
 export type GenericPick = (string | number | DrawnGroup)[];
