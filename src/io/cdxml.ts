@@ -45,7 +45,7 @@ import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainB
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { rasterSize } from '../render/image-header';
 import { emfToSvg } from '../render/emf-read';
-import { emfInWmf } from '../render/wmf-read';
+import { bmpOfDib, dibInWmf, emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
 import { TABLE_TAG, cellLabelText, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, withTableMarks, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
@@ -743,8 +743,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         // keeps its signs, and a charge drawn beside them would be there twice
         const bare = withoutCharge(txt, atom.charge);
         if (atom.charge && bare === txt) atom.hideCharge = true;
-        // (O₂⁻ with its count lowered as a character of its own: O2 with its charge beside it, which is drawn the same and read as the ion)
-        txt = bare !== txt && /^[A-Z][a-z]?[₀-₉]{1,2}$/.test(bare) ? bare.normalize('NFKC') : bare;
+        // (O₂⁻, NH₄⁺ or H₃O⁺ with its count lowered as a character of its own: O2, NH4 or H3O with its charge beside it, which is drawn the same and read as the ion)
+        txt = bare !== txt && /^(?:[A-Z][a-z]?H?[₀-₉]{1,2}|H[₀-₉]{1,2}[A-Z][a-z]?)$/.test(bare) ? bare.normalize('NFKC') : bare;
         // a group's node gives no element: its mass number is that of the atom the label joins by
         if (atom.isotope && !n.hasAttribute('Element') && type && type !== 'Element') atom.z = fileLabelZ({ label: txt, group: atom.group, isotope: atom.isotope });
         // the label's inner fragment as ChemDraw has it (written back while the label is unchanged)
@@ -1779,9 +1779,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const whole = curves.length === seen?.curves;
     const at = (w: { at: number }) => curves[w.at] as Element | undefined;
     // (never one of the open lines inside a shape, a hot plate's or a funnel's, where the outline written was closed)
-    // (where it was open too, a funnel's, the one along the fill)
+    // (and where its fill is still there, the one along it: not a small circle of a thought bubble, closed too)
     const filled = !whole && fill && at(fill) && fills(at(fill)!) ? at(fill) : undefined;
-    const mayBe = (c: Element | undefined): c is Element => !!c && !fills(c) && (whole || !line || (line.bits & 1 ? !!(type(c) & 1) : !filled || alike(c, filled)));
+    const mayBe = (c: Element | undefined): c is Element => !!c && !fills(c) && (whole || !line || ((!(line.bits & 1) || !!(type(c) & 1)) && (!filled || alike(c, filled))));
     const outline = !line ? undefined : mayBe(at(line)) ? at(line) : curves.find(mayBe) ?? (whole ? at(line) : undefined);
     // (the outline deleted there and lines inside it left: the curves are read as they are, as a shape has both or neither)
     if (line && !outline && curves.some((c) => !fills(c))) return false;
@@ -3252,9 +3252,10 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
   // Try the enhanced metafile first. After a picture exceeds the shared budget, only look for
   // uncompressed copies of that picture.
   const over = budget.over;
+  let wmf: Uint8Array | null = null;
   let emf = hexBytes('EnhancedMetafile') ?? unpack('CompressedEnhancedMetafile');
   if (!emf) {
-    const wmf = hexBytes('WindowsMetafile') ?? (budget.over === over ? unpack('CompressedWindowsMetafile') : null);
+    wmf = hexBytes('WindowsMetafile') ?? (budget.over === over ? unpack('CompressedWindowsMetafile') : null);
     emf = wmf ? emfInWmf(wmf) : null;
   }
   const drawn = emf ? emfToSvg(emf) : null;
@@ -3263,7 +3264,14 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
     const bytes = hexBytes(name);
     if (bytes) return picture(bytes, mime);
   }
-  return emf && drawn ? picture(emf, 'image/x-emf') : null;
+  if (emf && drawn) return picture(emf, 'image/x-emf');
+  // (a Windows metafile that holds a bitmap alone, as RTF's are read, also beside an enhanced one that can't be read, but
+  // not unpacked for that;
+  // those worked out from several count as unpacked, whether or not they come to a picture: 6 bytes a pixel read, about what it
+  // takes while it is worked out, so many such pictures in a file can't hold the window for long)
+  wmf ??= hexBytes('WindowsMetafile');
+  const dib = wmf && dibInWmf(wmf, Math.min(50e6, budget.left / 6), (pixels) => { budget.left -= pixels * 6; }, () => { budget.over++; }), bmp = dib && bmpOfDib(dib);
+  return bmp && picture(bmp.bytes, bmp.type);
 }
 
 /**

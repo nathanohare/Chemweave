@@ -131,7 +131,7 @@ type Bitmap = { kind: 'rgba'; w: number; h: number; rgba: Uint8Array; /** Its ro
 /** A one-bit mask inside a record: where it starts counting from, where its header and bits are, and what is done where it is 0 (a raster operation's index; 0xAA leaves what is there). */
 interface BlitMask { back: number; x: number; y: number; bmiOff: number; bmiSize: number; bitsOff: number; bitsSize: number }
 /** What some bitmap records have beside a plain one: a mask, a color left out (a ColorRef), the parallelogram it fills. */
-interface BlitMore { mask?: BlitMask; clear?: number; to?: M }
+interface BlitMore { mask?: BlitMask; clear?: number; to?: M; whole?: readonly number[] }
 /** `n` counted round and round a side `of` long. */
 const wrap = (n: number, of: number): number => ((n % of) + of) % of;
 
@@ -617,9 +617,9 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     const dib = decodeDib(bmi, bits, !!blend?.perPixel);
     if (!dib) return;
     // (a part of the bitmap counted left or up from its corner is mirrored; with the destination counted that way too, it isn't.
-    // AlphaBlend and TransparentBlt take no such part, and draw nothing)
+    // AlphaBlend and TransparentBlt take no such part (`whole`: the record's own), and draw nothing)
     let [sx, sy, sw, sh] = src;
-    if ((sw < 0 || sh < 0) && (blend || more.clear !== undefined)) return;
+    if (more.whole && (more.whole[2] < 0 || more.whole[3] < 0)) return;
     if (sw < 0) { sx += sw; sw = -sw; place = [-place[0], -place[1], place[2], place[3], place[4] + place[0], place[5] + place[1]]; }
     if (sh < 0) { sy += sh; sh = -sh; place = [place[0], place[1], -place[2], -place[3], place[4] + place[2], place[5] + place[3]]; }
     let href: string;
@@ -1124,7 +1124,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
         const { dest, src } = type === 76 ? sameSize(o) : { dest: [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)] as [number, number, number, number], src: [i32(o + 44), i32(o + 48), i32(o + 100), i32(o + 104)] as [number, number, number, number] };
         // AlphaBlend's BLENDFUNCTION ([MS-EMF] 2.3.1.1): SrcConstantAlpha at byte 42, AlphaFormat (1: AC_SRC_ALPHA) at 43
         const blend = type === 114 ? { constant: bytes[o + 42], perPixel: bytes[o + 43] === 1 } : undefined;
-        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), rop, dest, inSource(o + 52, src), blend, true);
+        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), rop, dest, inSource(o + 52, src), blend, true, blend ? { whole: src } : {});
         break;
       }
       case 78: { // MaskBlt ([MS-EMF] EMR_MASKBLT)
@@ -1148,8 +1148,9 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       }
       case 116: { // TransparentBlt: the pixels of one color left out ([MS-EMF] EMR_TRANSPARENTBLT)
         if (size < 108) break;
+        const src: [number, number, number, number] = [i32(o + 44), i32(o + 48), i32(o + 100), i32(o + 104)];
         bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), SRCCOPY, [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)],
-          inSource(o + 52, [i32(o + 44), i32(o + 48), i32(o + 100), i32(o + 104)]), undefined, true, { clear: u32(o + 40) & 0xffffff });
+          inSource(o + 52, src), undefined, true, { whole: src, clear: u32(o + 40) & 0xffffff });
         break;
       }
       case 80: { // SetDIBitsToDevice
