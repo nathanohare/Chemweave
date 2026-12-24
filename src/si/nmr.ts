@@ -20,7 +20,7 @@ import { after, notAfter } from '../regex-behind';
 import { LIST_END, decimalCommas } from '../chem/nmr/decimal-comma';
 import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
-import { labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
+import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
 import { leftOutAt, longNumberNote, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
 import { outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
@@ -554,7 +554,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
   const data = dataPart(text, long);
   const out: Peak[] = [];
   // (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
-  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!(?![sdtqm]\\s{0,3}(?:[,;]|$))\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
+  const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[‒–—−-]\\s*(${NUMBER}))?(?!(?![sdtqm]\\s{0,3}(?:[,;]|$)|ppm(?![A-Za-z])|C(?![\\w{=≡-]))\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
   // (`depth`: how many more "(" than ")" stand between `base` and `counted`, kept as the list is read, so a long one is
   // read in one pass)
   const closes = bracketCloses(data);
@@ -563,13 +563,16 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
   // (whether the shift at a place is a carbon's, by the last heading before it, the report's own nucleus where it has none: the headings
   // later in the list are passed in step with it)
   // (plainDigits: "¹³C NMR" too; it changes no place)
-  const later = [...plainDigits(data).matchAll(HEADING)], whole = plainHeading(plainDigits(text)), headings = [...whole.matchAll(HEADING)];
+  const later = [...plainDigits(data).matchAll(HEADING)], whole = plainHeading(plainDigits(text.replace(/\[[^\]]{0,1000}\]/g, ' '))), headings = [...whole.matchAll(HEADING)];
   const first = headings[0]?.index < 400 ? headings[0] : undefined;
   let next = 0, ofCarbon = isCarbon(first ? first[1] : plainDigits(nucleus));
   // (a list with a δ, or that stands right after its heading, has started: each nucleus's own, never by the δ of another's)
   const begun = (part: string): boolean => /[δ𝛿]/u.test(part) || listAfterHeading(part);
-  const begunFor = new Set(headings.filter((h, i) => begun(whole.slice(h.index, headings[i + 1]?.index))).map((h) => plainNucleus(h[1])));
-  let started = first ? begunFor.has(plainNucleus(first[1])) || begun(whole.slice(0, first.index)) : begun(whole.slice(0, headings[0]?.index)), before = 0;
+  const begunFor = new Map<string, boolean[]>();
+  headings.forEach((h, i) => { const of = plainNucleus(h[1]), all = begunFor.get(of), is = begun(whole.slice(h.index, headings[i + 1]?.index)); if (all) all.push(is); else begunFor.set(of, [is]); });
+  // (whether the next list of a nucleus has started: two 13C lists each by their own)
+  const nextBegun = (heading: string): boolean => begunFor.get(plainNucleus(heading))?.shift() ?? false;
+  let started = first ? nextBegun(first[1]) || begun(whole.slice(0, first.index)) : begun(whole.slice(0, headings[0]?.index)), before = 0;
   let pos = 0, base = 0, counted = 0, depth = 0, lastEnd = 0;
   for (;;) {
     pattern.lastIndex = pos;
@@ -582,7 +585,12 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     if (counted < base) { counted = base; depth = 0; }
     for (; counted < m.index; counted++) { if (data[counted] === '(') depth++; else if (data[counted] === ')' && depth) depth--; }
     if (depth > 0) continue;
-    for (; next < later.length && later[next].index < m.index; next++) { ofCarbon = isCarbon(later[next][1]); started = begunFor.has(plainNucleus(later[next][1])); before = out.length; }
+    for (; next < later.length && later[next].index < m.index; next++) { ofCarbon = isCarbon(later[next][1]); started = nextBegun(later[next][1]); before = out.length; }
+    // (a C glued to a number is a carbon's label only on a shift, "25.0C", "171C": not "2C", "13C" or "at 25.0C")
+    const glued = /\s$/.test(m[0]) ? '' : data[mEnd];
+    if (glued === 'C' && (!ofCarbon || !gluedCarbon(data, m.index, mEnd, m[1]))) continue;
+    // (and "ppm" glued to one is a shift's only in the list, not in the words after it, "referenced to TMS at 0ppm")
+    if (glued === 'p' && !/(?:^|[,;:)]|\d|(?:^|[^A-Za-z])and|&|(?:^|[,;])\s{0,3}(?:C|H|Ar|OMe|Me|Ph)[A-Za-z\d=]{0,5})\s{0,3}$/.test(data.slice(Math.max(0, m.index - 14), m.index))) continue;
     // (nor are the locants of a name in the list, "21.0, 1,2,3-trichlorobenzene", as Check NMR Data reads it)
     const locants = locantsEnd(data, m.index);
     if (locants >= 0) { pos = lastEnd = locants; continue; }
