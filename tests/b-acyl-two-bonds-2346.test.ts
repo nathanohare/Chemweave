@@ -81,6 +81,31 @@ describe('a metal with a halide or other group written before it and ligands aft
     expect(saved(drawn(label, 1))).toBe(canonical(smiles));
     expect(warned(drawn(label, 1))).toBe('');
   });
+  it.each([
+    // no source needed: cyanide, azide, nitro, thiocyanate, formyl, cyanomethyl, aryl, trifluoroacetate, ester and stannyl groups on methylpalladium or methylgold, written out with the phosphine beside the metal
+    ['N3Pd(PPh3)2', 'C[Pd]N=[N+]=[N-]' + L + L], ['O2NPd(PPh3)2', 'C[Pd][N+](=O)[O-]' + L + L], ['NCSPd(PPh3)2', 'C[Pd]SC#N' + L + L], ['SCNPd(PPh3)2', 'C[Pd]N=C=S' + L + L],
+    ['OCHPd(PPh3)2', 'C[Pd]C=O' + L + L], ['CHOPd(PPh3)2', 'C[Pd]C=O' + L + L], ['NCCH2Pd(PPh3)2', 'C[Pd]CC#N' + L + L], ['4-NCC6H4Pd(PPh3)2Br', 'C[Pd](Br)c1ccc(C#N)cc1' + L + L],
+    ['4-O2NC6H4Pd(PPh3)2I', 'C[Pd](I)c1ccc([N+](=O)[O-])cc1' + L + L], ['F3CCO2Pd(PPh3)2', 'C[Pd]OC(=O)C(F)(F)F' + L + L], ['MeO2CPd(PPh3)2', 'C[Pd]C(=O)OC' + L + L], ['Me3SnPd(PPh3)2', 'C[Pd][Sn](C)(C)C' + L + L],
+    ['ClAuP(OMe)3', 'C[Au]Cl.COP(OC)OC'], ['ClAuPtBu3', 'C[Au]Cl.CC(C)(C)P(C(C)(C)C)C(C)(C)C'],
+  ])('%s keeps the group written first', (label, smiles) => {
+    expect(saved(drawn(label, 1))).toBe(canonical(smiles));
+    expect(warned(drawn(label, 1))).toBe('');
+  });
+  it('alone, the group before the metal is the same one', () => {
+    // no source needed: cyano-, methoxycarbonyl- and formylpalladium and cyanogold, written out with the phosphine beside the metal
+    for (const [label, smiles] of [['NCPd(PPh3)2', '[Pd]C#N' + L + L], ['MeO2CPd(PPh3)2', '[Pd]C(=O)OC' + L + L], ['OCHPd(PPh3)2', '[Pd]C=O' + L + L], ['NCAuPPh3', '[Au]C#N' + L]] as const) {
+      expect(saved(drawn(label, 0)), label).toBe(canonical(smiles));
+      expect(warned(drawn(label, 0)), label).toBe('');
+    }
+  });
+  it('a chloride counted after the metal, or a π ligand in brackets first, keeps every chloride', () => {
+    // no source needed: zirconocene-type and cyclooctadiene platinum dichlorides on a methyl; their chlorides counted
+    for (const [label, n] of [['(COD)PtCl2', 2], ['Cp2TiCl2', 2], ['ClPd(PPh3)2Cl', 2]] as const) expect(saved(drawn(label, 1)).split('Cl').length - 1, label).toBe(n);
+  });
+  it('NCC6H4CO2SiMe2 keeps its nitrile, joined by the silicon', () => {
+    // no source needed: trimethylsilyl 4-cyanobenzoate and 3-cyanopropanoate, written out
+    for (const [label, smiles] of [['NCC6H4CO2SiMe2', 'C[Si](C)(C)OC(=O)c1ccc(C#N)cc1'], ['NC(CH2)2CO2SiMe2', 'C[Si](C)(C)OC(=O)CCC#N']] as const) expect(saved(drawn(label, 1)), label).toBe(canonical(smiles));
+  });
   it('with two bonds, both are to the metal', () => {
     // no source needed: dimethylpalladium with a chloride, written out
     expect(saved(drawn('ClPd(PPh3)2', 2))).toBe(canonical('C[Pd](C)Cl' + L + L));
