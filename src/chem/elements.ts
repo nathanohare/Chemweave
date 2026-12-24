@@ -260,20 +260,30 @@ const LEADING_SYMBOL = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(
 const HALIDE_AT = /^(?:Cl|Br|F|I)(?![a-z])/;
 
 /** A group on phosphorus with its count, as written in a phosphine's formula. */
-const ON_PHOSPHORUS = /(?:O?(?:Ph|Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|t-?Bu|Pr|Bu)|Cy|Bn|Tol|Mes|H)(\d?)/y;
+const ON_PHOSPHORUS = /(O?(?:Ph|Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|t-?Bu|Pr|Bu)|Cy|Bn|Tol|Mes|H)([23]?)/y;
 
-/** Whether a ligand's formula, out of its brackets, is a phosphine's or phosphite's: P first or last, with three groups or hydrogens. */
-function isPhosphine(name: string): boolean {
-  const text = name.startsWith('P') ? name.slice(1) : name.endsWith('P') ? name.slice(0, -1) : /^H\d?P/.test(name) ? name.replace('P', '') : /PH\d?$/.test(name) ? name.replace(/P(?=H\d?$)/, '') : '';
-  let on = 0;
-  ON_PHOSPHORUS.lastIndex = 0;
-  while (ON_PHOSPHORUS.lastIndex < text.length) { // bounded: each match is at least one letter on
-    const m = ON_PHOSPHORUS.exec(text);
-    if (!m) return false;
-    on += Number(m[1] || 1);
+/**
+ * A phosphine's formula out of its brackets, with its P first and one tert-butyl last, where Pt would be platinum: MePPh2 and Ph2PMe as
+ * PMePh2 and PPh2Me, HPtBu2 as PHtBu2. Null for anything but one P with three groups or hydrogens.
+ */
+function phosphine(name: string): string | null {
+  const groups: string[] = [];
+  let on = 0, at = 0, donor = false;
+  while (at < name.length) { // bounded: each turn moves on by the P or a group
+    if (!donor && name[at] === 'P' && !/^P[hr]/.test(name.slice(at, at + 2))) { donor = true; at++; continue; }
+    ON_PHOSPHORUS.lastIndex = at;
+    const m = ON_PHOSPHORUS.exec(name);
+    if (!m) return null;
+    on += Number(m[2] || 1);
+    if (on > 3) return null;
+    groups.push(m[0].replace('-', ''));
+    at += m[0].length;
   }
-  return on === 3;
+  // (PtBu2Ph is read as it is, PtBuPh2 not)
+  const late = (g: string) => (g.startsWith('H') ? -2 : g === 'tBu2' ? -1 : g === 'tBu' ? 1 : 0);
+  return donor && on === 3 ? `P${groups.sort((a, b) => late(a) - late(b)).join('')}` : null;
 }
+const isPhosphine = (name: string): boolean => phosphine(name) !== null;
 
 /** Whole molecules that are ligands and are read as a chain, or as the metal's other atoms, when written before their metal; and those only a halide with them needs. */
 const MOLECULE_LIGAND = /^(?:CO|OC|NH3|H3N|H2O|OH2|THF|Et2O|OEt2)$/;
@@ -405,7 +415,7 @@ export function metalFormula(label: string): string {
     const metal = [...t.matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((m) => !GROUP_LIKE.has(m[0]) && isMetal(elementNumber(m[0]) ?? 0) && !/^(?:Pt-?Bu|N(?:iPr|iBu))/.test(t.slice(m.index)));
     const from = metal ? metal.index + metal[0].length : 0;
     if (!from || t[from] !== '(' && !/^\d*[A-Za-z\d]*\(/.test(t.slice(from))) return t;
-    return t.slice(0, from) + t.slice(from).replace(/\((?:OC|[A-Za-z\d-]{2,9}P)\)(?=\d*(?:$|[A-Z(+\-−]))/g, metalLigand);
+    return t.slice(0, from) + t.slice(from).replace(/\((OC|[A-Za-z\d-]{3,12})\)(?=\d*(?:$|[A-Z(+\-−]))/g, (g, name: string) => (name === 'OC' || isPhosphine(name) ? metalLigand(g) : g));
   }
   return t.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\([A-Za-z\d-]{2,9}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
 }
@@ -441,6 +451,9 @@ const IN_CAPITALS = /^\((?:DPPM|DPPE|DPPP|DPPB|DPPF)\)$/;
 function metalLigand(g: string): string {
   if (IN_CAPITALS.test(g)) return g.toLowerCase();
   if (g === '(OC)') return '(CO)';
+  // (a phosphine with groups before its P and after it, or a hydrogen last: (MePPh2), (PhPMe2), (Ph2PH), (Me2PPh))
+  const mixed = /^\([A-Za-z][A-Za-z\d-]{2,12}\)$/.test(g) && !/^\((?:P(?![hr])|[^P]*OP)/.test(g) && !/O/.test(g) ? phosphine(g.slice(1, -1)) : null;
+  if (mixed && !DONOR_LAST.test(g)) return `(${mixed})`;
   const nitrile = NITRILE.exec(g);
   if (nitrile) return `(NC${(nitrile[1] ?? nitrile[2]).replace('-', '').replace(/^(?:CH2CH3|C2H5)$/, 'Et')})`;
   const last = DONOR_LAST.exec(g);
