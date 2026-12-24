@@ -107,6 +107,9 @@ describe('a metal written after its ligands, or with a phosphine without bracket
     const both = canonical('Cl[Pd]Cl.CC(C)P(C(C)(C)C)C(C)(C)C.CC(C)P(C(C)(C)C)C(C)(C)C');
     for (const label of ['PdCl2(tBu2PiPr)2', 'PdCl2(PtBu2iPr)2', '(tBu2PiPr)2PdCl2']) expect(saved(drawn(label)), label).toBe(both);
   });
+  it('does not split a phosphine before a count', () => {
+    expect(formula('PdPPh2Me2Cl')).not.toBe(formula('Pd(PPh2Me)2Cl'));
+  });
   it('gives tin and lead no hydrogens the label does not write', () => {
     // no source needed: the formulas add up what the labels write
     expect(formula('(PPh3)2Sn')).toBe('C36H30P2Sn');
@@ -244,6 +247,12 @@ describe('a wedge that starts at a label between two bonds', () => {
         if (three) doc.addBond(a, at(doc, deg, 0, -20, 9));
       });
       expect(shown(doc), `${label} ${deg}`).toEqual([]);
+    }
+  });
+  it('shows none on an atom with two groups of the label: the text gives them no sides', () => {
+    for (const label of ['CMe(OH)', 'C(OH)Me', 'P(=O)Me', 'CMe(OH)CH2']) for (const flip of [1, -1]) for (const display of ['wedge', 'hashWedge'] as const) {
+      const { doc, id } = chain(label, 0, false, display, undefined, flip);
+      expect(shown(doc).filter((t) => t.startsWith(`${id} `)), `${label} ${flip}`).toEqual([]);
     }
   });
   it('=CMe– has the E or Z its group drawn out has', () => {
