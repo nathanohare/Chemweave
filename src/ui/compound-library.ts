@@ -13,7 +13,7 @@ import { addCloseX } from './window-x';
 import { splitPath } from '../io/path-name';
 import { sdTitle, sdValue } from '../io/sd-text';
 import {
-  compoundText, compoundTitle, newId, formatTags, parseTags, tagsOf,
+  compoundText, compoundTitle, keptIsomers, sameIsomer, newId, formatTags, parseTags, tagsOf,
   type LibCompound, type LibraryData, type LibSpectrum,
 } from '../library/library';
 import type { Library } from '../library/library-store';
@@ -115,7 +115,7 @@ export function newCompound(s: StructureIn, taken: Iterable<string>, now = Date.
 }
 
 /**
- * Add structures to the library: one already there (the same structure) is left as it is, but
+ * Add structures to the library: one already there (the same structure: the same SMILES, and not surely another isomer) is left as it is, but
  * takes the number or name given when it had none. Gives what was added and what was there.
  */
 export function addStructures(lib: LibraryData, list: StructureIn[], from: string, now = Date.now()): { lib: LibraryData; added: LibCompound[]; known: LibCompound[]; addedFrom: StructureIn[] } {
@@ -125,13 +125,16 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
   const addedFrom: StructureIn[] = [];
   let filled = false;
   // (looked up by SMILES and id once for the whole list: an SD file of thousands of records is not
-  // read once for each record; the first compound with a SMILES, as compoundBySmiles finds it)
-  const at = new Map<string, number>();
-  compounds.forEach((c, i) => { if (c.smiles && !at.has(c.smiles)) at.set(c.smiles, i); });
+  // read once for each record, and as compoundBySmiles finds it)
+  const at = new Map<string, number[]>();
+  compounds.forEach((c, i) => { const l = at.get(c.smiles); if (l) l.push(i); else if (c.smiles) at.set(c.smiles, [i]); });
+  // (what the SMILES leaves out, cis or trans at a metal or which way round an allene is, looked at only for one with the same SMILES)
+  const isomer = keptIsomers();
+  const place = (s: StructureIn): number | undefined => { const l = at.get(s.smiles); return l?.[sameIsomer(l.map((i) => compounds[i].molfile), s.molfile, isomer)]; };
   const taken = new Set(compounds.map((c) => c.id));
   for (const s of list) {
     if (!s.smiles) continue;
-    const i = at.get(s.smiles);
+    const i = place(s);
     if (i !== undefined) {
       const had = compounds[i];
       const fill = (!had.label && s.label) || (!had.name && s.name);
@@ -143,7 +146,8 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
     const c = newCompound(s, taken, now);
     taken.add(c.id);
     if (from) c.files = [{ path: from, seen: now, ...(s.label ? { label: s.label } : {}) }];
-    at.set(s.smiles, compounds.length);
+    const l = at.get(s.smiles);
+    if (l) l.push(compounds.length); else at.set(s.smiles, [compounds.length]);
     compounds.push(c);
     added.push(c);
     addedFrom.push(s);
