@@ -269,7 +269,7 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
   if (/^\((?:OAc|OPiv|OBz|O2C[^()]*|[^()]*(?:CO2|COO))\)4[A-Z][a-z]?2[+\-−]$/.test(formula)) return null;
   const ligands: string[] = [];
   let at = 0, sites = 0;
-  while (at < end.index) {
+  while (at < end.index) { // bounded: each turn moves on by a Cp or a bracket
     const from = at, cp = formula.startsWith('Cp', at);
     if (cp) at += formula[at + 2] === '*' ? 3 : 2;
     else {
