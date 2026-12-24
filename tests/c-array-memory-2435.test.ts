@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
+import { keyOf } from '../src/sheet/refs';
 import { CellError } from '../src/sheet/values';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 
@@ -37,4 +38,33 @@ describe('an array formula that would fill millions of cells', () => {
     wb.edit('smaller', () => s.setCell(0, 0, { input: '=1+2', array: { rows: 2, cols: 2 } }));
     expect([shown(s, 0, 0), shown(s, 1, 1)]).toEqual([3, 3]);
   }, 60_000);
+
+  it('fills its cells once another array gives up its room', () => {
+    const wb = new Workbook(), s = wb.sheet;
+    wb.build(() => {
+      s.setCell(0, 0, { input: '=1+1', array: { rows: 1_048_576, cols: 6 } });
+      s.setCell(0, 8, { input: '=1+2', array: { rows: 2, cols: 2 } });
+    });
+    expect([shown(s, 0, 8), s.spillAt(0, 8)?.blocked]).toEqual(['#SPILL!', true]);
+    // (the same formula over fewer cells)
+    wb.edit('smaller', () => s.setCell(0, 0, { input: '=1+1', array: { rows: 1, cols: 1 } }));
+    expect([shown(s, 0, 8), shown(s, 1, 9), s.value(5, 5)]).toEqual([3, 3, null]);
+  }, 120_000);
+
+  it('counts only the cells filled at once when values are tried many times', () => {
+    const wb = new Workbook(), s = wb.sheet;
+    wb.build(() => { s.setCell(0, 0, { input: '1' }); s.setCell(0, 1, { input: '=SEQUENCE(A1)' }); });
+    const last = Array.from({ length: 8 }, () => wb.whatIf([{ s, key: keyOf(0, 0), value: 900_000 }], () => s.value(899_999, 1)));
+    expect(last).toEqual(Array(8).fill(900_000));
+  }, 120_000);
+});
+
+describe('an array formula given fewer cells', () => {
+  it('clears the cells it no longer fills, its formula unchanged', () => {
+    const wb = new Workbook(), s = wb.sheet;
+    wb.build(() => s.setCell(0, 0, { input: '=1+1', array: { rows: 4, cols: 3 } }));
+    expect(s.value(3, 2)).toBe(2);
+    wb.edit('smaller', () => s.setCell(0, 0, { input: '=1+1', array: { rows: 2, cols: 1 } }));
+    expect([s.value(1, 0), s.value(3, 2)]).toEqual([2, null]);
+  });
 });

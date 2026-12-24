@@ -5090,7 +5090,8 @@ export class Workbook {
     const g = this.graph!;
     let plan = this.trialPlan(g, inputs);
     const sheets = new Set<Sheet>();
-    const undo: (() => void)[] = [];
+    const { spilled, refused } = this;
+    const undo: (() => void)[] = [() => { this.spilled = spilled; this.refused = refused; }];
     const keep = (s: Sheet) => {
       if (sheets.has(s)) return;
       sheets.add(s);
@@ -5686,7 +5687,10 @@ export class Workbook {
         // (an array formula's block is known before it is worked out)
         const full = block && block.rows * block.cols > 1 ? this.noRoom(block.rows * block.cols) : null;
         const a = full ?? this.withNames(() => evaluateArg(tree, host));
-        if (full) v = full;
+        if (full) {
+          s.spillWanted.set(n.key, this.blockRange(n.key, block!.rows, block!.cols));
+          v = full;
+        }
         else if (block && block.rows * block.cols > 1) v = this.spill(s, n.key, fillBlock(a, block.rows, block.cols));
         else {
           if (!block && !isMulti(a) && oneOfArray(a)) s.oneCellArrays.add(n.key);
@@ -5732,6 +5736,12 @@ export class Workbook {
     s.oneCellArrays.delete(key);
   }
 
+  /** The cells an array of this size fills from its formula's cell, up to the sheet's edge. */
+  private blockRange(key: number, rows: number, cols: number): Range {
+    const r1 = rowOf(key), c1 = colOf(key);
+    return { r1, c1, r2: Math.min(r1 + rows - 1, MAX_ROWS - 1), c2: Math.min(c1 + cols - 1, MAX_COLS - 1) };
+  }
+
   /** The error of an array of this many cells that there is no room for beside the others, or null. */
   private noRoom(cells: number): CellError | null {
     if (this.forChart && this.spilled + cells > MAX_CHART_SPILL) { this.refused += cells; return ERR.spill("The chart's data would be too large"); }
@@ -5749,13 +5759,16 @@ export class Workbook {
     const rows = rowsOf(a);
     const h = rows.length, w = rows[0]?.length ?? 0;
     const r0 = rowOf(key), c0 = colOf(key);
-    const R: Range = { r1: r0, c1: c0, r2: Math.min(r0 + h - 1, MAX_ROWS - 1), c2: Math.min(c0 + w - 1, MAX_COLS - 1) };
+    const R = this.blockRange(key, h, w);
     if (r0 + h > MAX_ROWS || c0 + w > MAX_COLS) {
       s.spillWanted.set(key, R);
       return ERR.spill('The array runs off the edge of the sheet');
     }
     const full = this.noRoom(h * w);
-    if (full) return full;
+    if (full) {
+      s.spillWanted.set(key, R);
+      return full;
+    }
     const inTheWay = (k: number): boolean => {
       if (k === key) return false;
       const c = s.cells.get(k);
@@ -6164,7 +6177,7 @@ function caseOrder(a: string, b: string): number {
 }
 
 /** Do a cell before and after a change hold the same thing, its look aside? */
-const sameContent = (a: Cell | undefined, b: Cell | undefined): boolean => a?.input === b?.input && a?.structure === b?.structure && a?.compound === b?.compound && a?.rich === b?.rich;
+const sameContent = (a: Cell | undefined, b: Cell | undefined): boolean => a?.input === b?.input && a?.structure === b?.structure && a?.array?.rows === b?.array?.rows && a?.array?.cols === b?.array?.cols && a?.compound === b?.compound && a?.rich === b?.rich;
 
 /** Whether a recorded change's value before and after are the same (by value; sheets themselves by identity). */
 function sameValue(a: unknown, b: unknown): boolean {
