@@ -92,6 +92,29 @@ const box = (x1: number, y1: number, x2: number, y2: number) => `M${x1} ${y1}L${
 const fill = (d: string, color: string, more = '') => `<path d="${d}" fill="${color}" ${more}/>`;
 const wedge = (x1: number, y1: number, x2: number, y2: number, color = '#ff8800') => fill(box(x1, y1, x2, y2), color, 'data-ink="1"');
 
+describe('light outlines in Pure Black and White', () => {
+  const line = (d: string, color: string, wide = 2) => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${wide}"/>`;
+  it('are white on a dark shape and black beside it', () => {
+    const p = printed(`${fill(box(0, 0, 100, 100), '#203060')}${line(box(20, 20, 150, 60), '#ffcc66')}`);
+    expect(seen(p, 60, 20)).toBe(WHITE);
+    expect(seen(p, 120, 20)).toBe(BLACK);
+    // (a dark one was as lost in color)
+    expect(seen(printed(`${fill(box(0, 0, 100, 100), '#203060')}${line(box(20, 20, 150, 60), '#101010')}`), 60, 20)).toBe(BLACK);
+  });
+  it('round a dark shape of their own are one line, black on paper and white on something dark', () => {
+    const own = `${fill(box(20, 20, 80, 60), '#802020')}${line(box(20, 20, 80, 60), '#ffcc66', 4)}`;
+    const paper = printed(own), dark = printed(`${fill(box(0, 0, 100, 100), '#203060')}${own}`);
+    for (const y of [19, 21]) { expect(seen(paper, 50, y)).toBe(BLACK); expect(seen(dark, 50, y)).toBe(WHITE); }
+    // (also where the fill and the outline are each in a group cut to the same rectangle, or one shape)
+    const cut = (x: string) => `<g clip-path="url(#c)">${x}</g>`, [a, b] = own.split(/(?=<path d="[^"]*" fill="none")/);
+    const clip = '<defs><clipPath id="c"><rect x="0" y="0" width="200" height="100"/></clipPath></defs>';
+    expect(printed(clip + cut(a) + cut(b)).querySelectorAll('[data-again]')).toHaveLength(0);
+    const one = `<path d="${box(20, 20, 80, 60)}" fill="#802020" stroke="#ffcc66" stroke-width="4"/>`, lit = printed(`${fill(box(0, 0, 100, 100), '#203060')}${one}`);
+    expect([seen(lit, 50, 19), seen(lit, 50, 40)]).toEqual([WHITE, BLACK]);
+    expect(printed(one).querySelectorAll('[data-again]')).toHaveLength(0);
+  });
+});
+
 describe('bonds in Pure Black and White', () => {
   it('are white on a dark shape and black beside it, all the way across', () => {
     const p = printed(`${fill(box(0, 0, 100, 100), '#203060')}${wedge(50, 40, 150, 50)}`);
