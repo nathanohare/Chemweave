@@ -3,7 +3,7 @@
 // values, and buttons that put the name, CAS number or hazards under the structure as captions
 // tied to it. The captions are ordinary text afterwards, to edit or replace by hand.
 
-import type { Compound } from '../chem/pubchem';
+import { foundAsText, type Compound, type FoundAs } from '../chem/pubchem';
 import type { TextRun } from '../model';
 
 export type PubChemState =
@@ -11,7 +11,7 @@ export type PubChemState =
   | { kind: 'busy' }
   | { kind: 'none' } // PubChem hasn't got this structure
   | { kind: 'error'; message: string }
-  | { kind: 'found'; c: Compound };
+  | { kind: 'found'; c: Compound; as?: FoundAs };
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -42,7 +42,7 @@ export function pubchemHtml(state: PubChemState, i: number): string {
   const measured = values('Melting point', c.meltingPoint) + values('Boiling point', c.boilingPoint) + values('Density', c.density);
   return `<div class="pubchem">
     <details class="pc" open><summary${measured ? ' data-info="Measured values as each source reports them."' : ''}>PubChem</summary>
-    <table>
+    ${state.as === 'drawn' ? `<p class="warn small">${esc(foundAsText(state.as))}</p>` : ''}<table>
       <tr><th>Name</th><td class="pc-name">${esc(c.title) || '<span class="muted">—</span>'}</td></tr>
       ${iupac}
       <tr><th>CAS</th><td>${c.cas.length ? c.cas.slice(0, 3).map(esc).join(', ') : '<span class="muted">none listed</span>'}</td></tr>

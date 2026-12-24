@@ -273,16 +273,28 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
       if (z && (!had || x.modified > had.modified)) newest.set(z, x);
     }
     const out: T[] = [];
-    // (the item that keeps each id, and once a second comes under it, what those met so far hold: each is
-    // written out once, however many share the id)
-    const kept = new Map<string, { first: T; held: Set<string> | null }>();
+    const counted = (x: T | null): x is T => { const z = x && zoteroKey(x); return !!x && !(z && newest.get(z) !== x); };
+    // (of items that share an id, the one that keeps it: the first added, and of those the first by what they
+    // hold, not by their order, which another computer's copy of the library can have the other way round: both
+    // copies give each the same id, and merged they are two items, not three)
+    const first = new Map<string, T>(), shared = new Set<string>();
+    const addedAt = (x: T): number => (x as { added?: number }).added ?? 0;
     for (const x of xs) {
-      if (!x) continue;
-      const z = zoteroKey(x);
-      if (z && newest.get(z) !== x) continue;
-      const had = kept.get(x.id);
-      if (!had) { kept.set(x.id, { first: x, held: null }); out.push(x); continue; }
-      const held = had.held ??= new Set([holds(had.first)]);
+      if (!counted(x)) continue;
+      const had = first.get(x.id);
+      if (!had) { first.set(x.id, x); continue; }
+      shared.add(x.id);
+      if (addedAt(x) < addedAt(had) || (addedAt(x) === addedAt(had) && holds(x) < holds(had))) first.set(x.id, x);
+    }
+    // (what those met so far under a shared id hold: each is written out once, however many share it)
+    const met = new Map<string, Set<string>>();
+    for (const x of xs) {
+      if (!counted(x)) continue;
+      if (!shared.has(x.id)) { out.push(x); continue; }
+      const keeper = first.get(x.id)!;
+      const held = met.get(x.id) ?? new Set([holds(keeper)]);
+      met.set(x.id, held);
+      if (x === keeper) { out.push(x); continue; }
       const own = holds(x);
       if (held.has(own)) continue;
       held.add(own);

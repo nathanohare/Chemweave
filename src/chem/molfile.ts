@@ -13,9 +13,9 @@ import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
 import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, MiniGraph } from './labels';
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
-import { stereoAnchor, stereoSense } from './stereo';
+import { onContactsOnly, stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
-import { flatStandIn, puckeredSixRing, hydrogensReadBy } from './ring-views';
+import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { loneIon, readSpecies } from './species';
 import { labelBridge, type LabelBridge } from './diatomic-bridge';
@@ -696,10 +696,14 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
   return out;
 }
 
-/** These atoms, with the hydrogens their stereocentres are read by where those were left out (hydrogensReadBy). */
-function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>): number[] {
-  const ids = [...atomIds];
-  return [...ids, ...hydrogensReadBy(doc, new Set(ids))];
+/**
+ * These atoms, with the hydrogens their stereocentres are read by where those were left out (hydrogensReadBy), and
+ * those left out of a repeat group taken otherwise whole (hydrogensOfGroups).
+ */
+function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): number[] {
+  const ids = [...atomIds], mine = new Set(ids);
+  for (const id of hydrogensReadBy(doc, mine)) if (!mine.has(id)) { mine.add(id); ids.push(id); }
+  return [...ids, ...hydrogensOfGroups(doc, mine, groups)];
 }
 
 /**
@@ -715,7 +719,7 @@ function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>): number[] {
 export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<MolfileOptions, 'species' | 'maps' | 'v3000' | 'keepOrder' | 'groupsAcross'> = {}): MolExport {
   const groups = ids.length ? repeatGroups(doc) : [];
   // (before its repeat groups are looked at: one with a hydrogen left out isn't whole)
-  if (groups.length) ids = withHydrogensReadBy(doc, ids);
+  if (groups.length) ids = withHydrogensReadBy(doc, ids, groups);
   const x = groups.length ? expandNumbered(doc, ids, groups, undefined, o.species) : null;
   const dropped: RepeatGroup[] = [];
   const reps = groups.length ? repeatsToWrite(doc, ids, x, dropped, groups) : [];
@@ -753,7 +757,7 @@ export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: Mol
  */
 export function drawnOutMolfile(doc: Doc, atomIds: Iterable<number>, opts: MolfileOptions = {}, groups: readonly RepeatGroup[] = repeatGroups(doc)): MolExport {
   if (!groups.length) return toMolfile(doc, atomIds, '', opts);
-  const ids = withHydrogensReadBy(doc, atomIds);
+  const ids = withHydrogensReadBy(doc, atomIds, groups);
   const x = expandNumbered(doc, ids, groups, undefined, opts.species);
   const mine = new Set(ids);
   const left = (x ? x.left : groups.filter((g) => g.inner.some((id) => mine.has(id)))).some((g) => g.count !== null && g.count !== 1);
@@ -1313,8 +1317,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // as a text box set to Chemical reads it, with no hydrogens the label doesn't show
     // (a label that keeps its own group from a file is written as that group, not as the label reads here)
     // (not a generic label, a lone Ar is the aryl group, not argon)
-    const lone = a.label && !isGenericLabel(a.label) && !a.group && !a.charge && !a.isotope && !a.radical && !doc.adj.get(id)?.length ? readSpecies(a.label, { fragments: true }) : null;
-    if (lone && !lone.expected && !lone.graph.atoms.some((ga) => ga.dummy)) {
+    const lone = a.label && !isGenericLabel(a.label) && !a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, id) ? readSpecies(a.label, { fragments: true }) : null;
+    // (beside a metal ion, on an ionic or hydrogen bond, only an ion with its charge typed, SO42−)
+    if (lone && !lone.expected && (lone.written || !doc.adj.get(id)?.length) && !lone.graph.atoms.some((ga) => ga.dummy)) {
       attach.set(id, atoms.length);
       // (for a file, a metal with neutral ligands, Fe(CO)5, RhCl(COD), keeps them joined by
       // coordination bonds, as a bonded label's are; the engine's reading leaves them out)
@@ -1322,7 +1327,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       continue;
     }
     // (SO4 with a 2− beside it is sulfate, as typed with it)
-    const ion = a.label && a.charge && !isGenericLabel(a.label) && !a.group && !a.isotope && !a.radical && !doc.adj.get(id)?.length ? loneIon(a.label, a.charge) : null;
+    const ion = a.label && a.charge && !isGenericLabel(a.label) && !a.group && !a.isotope && !a.radical && onContactsOnly(doc, id) ? loneIon(a.label, a.charge) : null;
     if (ion) {
       attach.set(id, atoms.length);
       pushWritten(ion, x, y, id, opts.maps ? a.mapNo : undefined, a.label!);

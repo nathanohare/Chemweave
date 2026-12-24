@@ -230,15 +230,17 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
     for (let k = 0; k < r.text.length; k++) { to.places.push(starts[i] + k); to.revs.push(who); }
   });
   // digits beside each other of which one is deleted and the other was there before too: parts of one number (12 with its 2 deleted), as
-  // read without what was put in (in a view without deleted text the number is what it shows)
+  // read without what was put in (also in a view that hides the deleted text: rejecting brings it back)
   const parted = new Set<number>();
   let was: { at: number; digit: boolean; del: boolean } | null = null;
   runs.forEach((r, i) => {
-    if (!r.text || scope.gone?.(r) || parseRev(r.rev)?.kind === 'ins') return;
+    const hidden = !!scope.gone?.(r);
+    if (!r.text || (hidden && !deleted(r)) || parseRev(r.rev)?.kind === 'ins') return;
     const del = deleted(r), reads = !!r.bold && r.obj === undefined && !r.sup && !r.sub;
     const digit = (ch: string) => reads && ch >= '0' && ch <= '9';
-    if (was?.digit && digit(r.text[0]) && was.del !== del) { parted.add(was.at); parted.add(starts[i]); }
-    was = { at: starts[i] + r.text.length - 1, digit: digit(r.text[r.text.length - 1]), del };
+    if (was?.digit && digit(r.text[0]) && was.del !== del) { parted.add(was.at); if (!hidden) parted.add(starts[i]); }
+    // (hidden text has no place in the text read)
+    was = { at: hidden ? -1 : starts[i] + r.text.length - 1, digit: digit(r.text[r.text.length - 1]), del };
   });
   for (const { text, places, revs, del } of bold) {
     for (const m of text.matchAll(ID_TOKEN)) {
