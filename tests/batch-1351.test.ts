@@ -5,7 +5,8 @@ import ts from 'typescript';
 import { expect, it, vi } from 'vitest';
 import { memoryStore, getText } from '../src/keep/store';
 import { combinations, validPick, splitChoices } from '../src/chem/markush';
-import { rowNumbers, rowsForLabels } from '../src/chem/rgroup';
+import { rowNumbers, rowsForLabels, seriesNumbers } from '../src/chem/rgroup';
+import { groupGiven } from '../src/chem/rgroup-draw';
 
 const source = (file: string) => readFileSync(join(__dirname, '..', file), 'utf8').replace(/\r\n/g, '\n');
 const main = source('src/main.ts');
@@ -134,7 +135,7 @@ it('checks positional assignments beyond the first 201 combinations of a table r
     genericSites: () => sites, combinations, validPick, splitChoices, buildVariant, EXPAND_MAX: 200,
     rGroupLast: { rows: [{ values: ['Me'] }], labels: ['R1'], prefix: '' },
     ask: async () => ({ mode: 'table', prefix: '', dedupe: 'false' }), flash: vi.fn(),
-    rowNumbers, rowsForLabels,
+    rowNumbers, seriesNumbers, rowsForLabels, groupGiven,
   });
   await expand();
   // Four distinct positions assigned once each give 4! permutations.

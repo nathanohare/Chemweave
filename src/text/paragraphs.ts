@@ -642,6 +642,13 @@ export function listPatch(selected: readonly ParaStyle[], kind: 'bullet' | 'numb
   return all ? { list: undefined, level: undefined, cont: undefined } : { list: kind, cont: undefined };
 }
 
+/** The paragraphs [a, b] with the whole of the items they are in: the lines made with Shift+Enter above and below that go on in them. */
+export function wholeItems(paras: readonly ParaStyle[], [a, b]: [number, number]): [number, number] {
+  while (a > 0 && paras[a] && goesOn(paras[a])) a--;
+  while (paras[b + 1] && goesOn(paras[b + 1])) b++;
+  return [a, b];
+}
+
 /** `patch` (one that makes list items) for each of these paragraphs: a line that goes on in an item among them stays a line of it. */
 export function itemPatches(selected: readonly ParaStyle[], patch: Partial<ParaStyle>): Partial<ParaStyle>[] {
   return selected.map((p, i) => (patch.list && i > 0 && goesOn(p) ? { ...patch, cont: true } : patch));

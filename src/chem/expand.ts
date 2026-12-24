@@ -863,12 +863,15 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
   if (!a.group && (diatomicOrder(a.label) || labelBridge(doc, a))) return null;
   // (nor one an oxide's arrow leaves from an atom but its first, the N of Me2NCH2: oxideStart)
   if (oxideFromLater(doc, a)) return null;
-  const smi = labelSmiles(a, deg);
+  const own = valenceOfBonds((doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => b.order));
+  // (a double bond to it takes two of its valence: COPh on one and a single bond is C(OPh))
+  const taken = a.group ? deg : Math.max(deg, own);
+  const smi = labelSmiles(a, taken);
   // (nor one drawn as more than one molecule, a side-on ligand left free beside its metal (cod): its
   // free atoms would be placed on the head, review)
   if (smi?.includes('.')) return null;
   // (a contracted label is read by the group it keeps, as labelSmiles reads it, not by its text)
-  const g = smi ? atomLabelGraph(a, deg) : null;
+  const g = smi ? atomLabelGraph(a, taken) : null;
   if (!smi || !g || g.atoms.length < 2 || g.atoms.some((x) => x.dummy)) return null;
   const head = g.atoms[0];
   const sym = SYMBOLS[head.z];
@@ -879,7 +882,6 @@ export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
   // different carbons, whether or not the label keeps a group from its file)
   // (only where the label's group is its text read as written, as the writer asks: a kept group
   // that differs, C(C)C for CH2CH2, has every bond on its first atom)
-  const own = valenceOfBonds((doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => b.order));
   if (!a.group || readAsWritten(labelGraph(a.label, own), g)) for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!;
     const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;

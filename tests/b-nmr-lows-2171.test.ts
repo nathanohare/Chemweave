@@ -85,8 +85,8 @@ describe('Typed NMR reports ▸ lists with labels', () => {
   it('with a comma after each label and small shifts', () => {
     for (const start of ['δ', 'δ ', '']) both(`${C}${start}C1, 14, C2, 21, C3, 28`, [14, 21, 28]);
     both(`${C}δC1, 14, C2, 21`, [14, 21]);
-    // (the first number is a shift where the labels do not start at the first atoms)
-    expect(si(`${C}δC14, 22, C15, 28`)).toEqual([14, 22, 28]);
+    // (labels in order are labels from any atom on)
+    both(`${C}δC14, 22, C15, 28`, [22, 28]);
   });
   it('for a range of atoms or several of them', () => {
     both(`${C}δC1–C3, C4: 128.4`, [128.4]);
@@ -110,7 +110,7 @@ describe('Typed NMR reports ▸ lists with labels', () => {
   it('go on after a name with a digit at its end', () => {
     both(`${C}δ 170, 128, 1,2-Dichloroethane-d4 43, 21`, [170, 128, 43, 21]);
     both(`${C}δ 170, 128, 1,2-Dichloroethane 43, 21`, [170, 128, 43, 21]);
-    expect(check(`${C}δ 170, 128, 1,2-Dichloroethane(43), 21`)[0]).toContain(43);
+    both(`${C}δ 170, 128, 1,2-Dichloroethane(43), 21`, [170, 128, 43, 21]);
   });
 });
 

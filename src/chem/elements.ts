@@ -269,6 +269,40 @@ const NOT_TURNED = /(?:PF6|BF4|SbF6|BPh4)\)?\d?$|C5H4|C\(=?O\)/;
 /** Whether text names a metal among its elements, the Sn of (CO)2SnPh3 or the Na of (CO)2Na. */
 const namesMetal = (text: string): boolean => [...text.matchAll(/([A-Z][a-z]?)(?![a-z])/g)].some((m) => !GROUP_LIKE.has(m[1]) && isMetal(elementNumber(m[1]) ?? 0));
 
+/**
+ * A formula of one metal after its ligands, in brackets or cyclopentadienyls, with a charge typed as 2 to 4 and a sign or as signs:
+ * (PPh3)2Pd2+, (NH3)4Cu2+, Cp2Zr2+, (CO)4Fe2−. The number is the metal's charge, not a count of metals, which a dimer has written
+ * first or with a count of its own before the charge; past six ligands, a cyclopentadienyl counted as two, it can be a cluster's,
+ * (CO)9Co3+, Cp2(CO)4Fe2+, and so are four carboxylates, which bridge two, (OAc)4Rh2+. An alkali metal's one charge is the reader's
+ * own, (THF)4Li+, and L names no ligand.
+ */
+export function metalAfterLigands(formula: string): { metal: string; ligands: string[]; signs: string } | null {
+  const end = /([A-Z][a-z]?)(?:([2-4])([+\-−])|(\+{1,4}|[\-−]{1,4}))$/.exec(formula);
+  if (!end || !end.index || GROUP_LIKE.has(end[1]) || /^(?:Li|Na|K|Rb|Cs|Fr)$/.test(end[1]) || !isMetal(elementNumber(end[1]) ?? 0)) return null;
+  if (/^\((?:OAc|OPiv|OBz|O2C[^()]*|[^()]*(?:CO2|COO))\)4[A-Z][a-z]?2[+\-−]$/.test(formula)) return null;
+  const ligands: string[] = [];
+  let at = 0, sites = 0;
+  while (at < end.index) { // bounded: each turn moves on by a Cp or a bracket
+    const from = at, cp = formula.startsWith('Cp', at);
+    if (cp) at += formula[at + 2] === '*' ? 3 : 2;
+    else {
+      if (formula[at] !== '(' || formula.startsWith('(L)', at)) return null;
+      let depth = 0;
+      do { if (formula[at] === '(') depth++; else if (formula[at] === ')') depth--; at++; } while (depth && at < end.index);
+      if (depth) return null;
+    }
+    const digits = /^\d*/.exec(formula.slice(at, Math.min(at + 4, end.index)))![0];
+    if (digits.startsWith('0')) return null;
+    at += digits.length;
+    sites += (cp ? 2 : 1) * Number(digits || 1);
+    if (sites > 6) return null;
+    ligands.push(formula.slice(from, at));
+  }
+  // (one metal: not one with another in a ligand; the Pt of PtBu3 and the Ni of NiPr2 are no metals)
+  if (ligands.some((l) => (l.replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && s !== 'Cp' && isMetal(elementNumber(s) ?? 0)))) return null;
+  return { metal: end[1], ligands, signs: end[4] ?? end[3].repeat(Number(end[2])) };
+}
+
 /** Equivalent spellings of coordination formulas for the chemistry reader. Keep the drawn text. */
 export function metalFormula(label: string): string {
   const t = label.replace(/^RHCL(?=\(COD\))/, 'RhCl');
@@ -276,9 +310,10 @@ export function metalFormula(label: string): string {
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);
   if (own) return `[${metalFormula(own[1])}]${own[2]}`;
+  const ion = metalAfterLigands(t);
   // (a half-sandwich or chelate complex, its ring or chelate first: CpMn(CO)3, Cp*Ir(CO)2, (cod)PdCl2)
   const ring = RING_FIRST.exec(t), ringColumn = ring && !GROUP_LIKE.has(ring[4]) ? groupNumber(elementNumber(ring[4]) ?? 0) ?? 0 : 0;
-  if (ring && ringColumn >= 3 && ringColumn <= 12 && !NOT_TURNED.test(ring[5]) && !namesMetal(ring[5])) {
+  if (ring && !ion && ringColumn >= 3 && ringColumn <= 12 && !NOT_TURNED.test(ring[5]) && !namesMetal(ring[5])) {
     // (an ethylene is read as a ligand only straight after its metal)
     const alkene = /^(?:\(C2H4\)\d?|(?:\([^()]{1,20}\)\d?){1,3}(?=\(C2H4\)))/.exec(ring[5])?.[0] === undefined ? '' : /\(C2H4\)\d?/.exec(ring[5])![0];
     return metalFormula(`${ring[4]}${alkene}(${ring[1] ?? ring[2]})${ring[3]}${ring[5].replace(alkene, '')}`);
@@ -297,11 +332,16 @@ export function metalFormula(label: string): string {
       return `${metalLigand(`(${ligand})`)}${count ?? ''}`;
     });
     // (the ligands straight after the metal, Pd(PPh3)2Cl2: put after the rest, (PPh3)2NiPr2 would read as an amine)
-    // (a count or charge written on the metal stays on it, (PPh3)2Pd2+ as Pd2(PPh3)2+, not run into
-    // the ligands' count as Pd(PPh3)22+)
+    // (after a count of its own the digit before the sign is the charge, (PPh3)2Pd22+, as chargeDigitAt reads it: its signs written
+    // out; a metal without one is metalAfterLigands')
+    const dimer = /^([2-9])([2-4])([+\-−])$/.exec(lead[3]);
+    if (dimer) return `${lead[2]}${dimer[1]}${ligands}${dimer[3].repeat(Number(dimer[2]))}`;
+    if (ion) return `${lead[2]}${ligands}${ion.signs}`;
+    // (a count written on the metal stays on it, (PPh3)2Pd2Cl2 as Pd2(PPh3)2Cl2, not run into the ligands' count)
     const own = /^\d*/.exec(lead[3])![0];
     return `${lead[2]}${own}${ligands}${lead[3].slice(own.length)}`;
   }
+  if (ion) return `${ion.metal}${ion.ligands.map((l) => l.replace(/^\(.*\)(?=\d*$)/, metalLigand)).join('')}${ion.signs}`;
   const first = /^([A-Z][a-z]?)/.exec(t)?.[1];
   if (!first || !isMetal(elementNumber(first) ?? 0)) return t;
   return t.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\([A-Za-z\d-]{2,9}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
@@ -385,7 +425,7 @@ export function bracketedComplex(label: string): string | null {
  */
 export function startsAsGroup(label: string): boolean {
   const t = label.trim();
-  if (/^(?:PtBu|N(?:iPr|iBu)|MOM|MEM)/.test(t)) return true;
+  if (/^(?:PtBu|N(?:iPr|iBu)|MOM|MEM)/.test(t) || /^H\d?Pt-?Bu\d?(?![a-z])/.test(t)) return true;
   const own = /^[[(]/.test(t) ? BRACKETED_GROUP.exec(t.slice(1)) : null;
   // (the P or N of another such group after it, (NiPr2)2PtBu, is no metal either)
   return !!own && !(t.slice(1 + own[0].length).replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? [])
@@ -395,9 +435,9 @@ export function startsAsGroup(label: string): boolean {
 /**
  * NiPr2, NiBu2, PtBu3 or PtBu2Me alone in its brackets, from after the opening one, with a charge or none:
  * the amino or phosphine group. With more in the brackets, [NiBu2(PPh3)2], it is the metal, and so it is in
- * square ones of its own, [PtBu2Me]+.
+ * square ones of its own, [PtBu2Me]+. With its hydrogen too, (HPtBu3)+ or (HPtBu2); (HPtBu) is a platinum's.
  */
-export const BRACKETED_GROUP = /^(?:(?:N(?:iPr|iBu)2?|Pt-?Bu\d?)[+\-−]*[)\]]|(?:Pt-?Bu2(?:Me|Et|Ph|Cy|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2)\))/;
+export const BRACKETED_GROUP = /^(?:(?:N(?:iPr|iBu)2?|Pt-?Bu\d?|HPt-?Bu[23])[+\-−]*[)\]]|(?:Pt-?Bu2(?:Me|Et|Ph|Cy|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2)\))/;
 
 /**
  * The metal written first in a label (past "[", "L" or "Ln"), as its atomic number, or null: a
@@ -475,6 +515,14 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
   // (only when the charge would break that atom's valence: B of B(OH)3 − takes it with its four bonds)
   // (nor S or Se with an oxo and an OH, a sulfinic acid's: its O takes the charge)
   // (nor one with two single bonds, a disulfide's: the last S of CH3–S2 −, the acid O of SCH2CO2 −)
+  // (a label on its own whose first carbon has room for the charge and whose acid has not lost its proton, CH2CO2 −: the acid's)
+  const own = bonds.reduce((t, b) => t + (b.a === head || b.b === head ? b.order : 0), 0);
+  // (an abbreviation's carbon first, MeCHCO2 −, too, and a halogen, ClCHCO2 −)
+  if (q === -1 && [6, 9, 17, 35, 53].includes(atoms[head].z) && atoms[head].hCount !== 0 && used[head] <= own + 1e-6) {
+    const oh = acidSite(atoms, bonds, atoms.flatMap((x, i) => (i !== head && x.z === 8 && !x.charge && hasH(i) && bonds.some((b) => (b.a === i || b.b === i) && bonds.some((c) => c !== b && c.order === 2
+      && [c.a, c.b].includes(b.a === i ? b.b : b.a) && atoms[[c.a, c.b].find((y) => y !== (b.a === i ? b.b : b.a))!].z === 8)) ? [i] : [])));
+    if (oh >= 0) return oh;
+  }
   const oxoS = (atoms[head].z === 16 || atoms[head].z === 34) && (u === 4 || (u === 2 && q === -1));
   if ((atoms[head].hCount === undefined && implicitHydrogens(atoms[head].z, u, 0) > 0) || most === undefined || (u <= most && !oxoS)) return head;
   // (an O or S before an N: the acid of CH(NH2)CO2H, not its amine)
