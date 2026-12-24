@@ -341,6 +341,8 @@ export class Keeper {
       if (desktop && now - this.lastLocks >= LOCK_MS) {
         this.lastLocks = now;
         for (const t of this.ws.fileTabs) if (t.ref.kind === 'path') await this.check(this.lockChecks, t, () => this.checkLocks(t));
+        // (an SI project's too: written again after a colleague's took its place and went)
+        for (const t of [...this.ws.tabs]) if (t.si && t.ref.kind === 'path') await this.check(this.lockChecks, t, () => this.checkSiLock(t));
       }
     } finally {
       this.checking = false;
@@ -1025,9 +1027,36 @@ export class Keeper {
     await this.whoAmI();
     try {
       if (!(await this.writeLock(path))) return;
+      // (saved under another name while the lock was being written: the tab has the new file's lock, and this one goes again)
+      if (t.ref.kind === 'path' && !samePath(t.ref.path, path)) { if (!this.hasLock(lockPath(path))) await this.removeLock(lockPath(path), this.recovery.session); return; }
       this.locks.set(t.id, lockPath(path));
       this.noteLocks();
     } catch { /* a read-only folder: no lock */ }
+  }
+
+  /** Looks at the lock file of an SI project open to edit, as `checkLocks` does for other files: tells of someone else's, and puts this app's back when it is gone. */
+  private async checkSiLock(t: Tab): Promise<void> {
+    if (t.ref.kind !== 'path') return;
+    // (read-only since: whose it is has been said)
+    if (t.si?.readOnly) { if (this.holders.delete(t.id)) closeNotice(`lock-${t.id}`); return; }
+    const path = t.ref.path, open = () => !this.ended && this.ws.tabs.includes(t) && !t.si?.readOnly && t.ref.kind === 'path' && t.ref.path === path;
+    const h = await this.holder(path);
+    if (!open()) return;
+    const text = h ? holderText(h) : '';
+    if (h) {
+      if (this.prefs.warnOpenElsewhere && this.holders.get(t.id) !== text) {
+        notice(`lock-${t.id}`, `${t.name} is open elsewhere`, `Open by ${text}. If you both save, the last save wins and the other changes are lost. Agree who saves, or use Save As for a copy.`, [
+          { label: 'Dismiss', run: () => {}, main: true },
+        ]);
+      }
+      this.holders.set(t.id, text);
+      return;
+    }
+    if (this.holders.delete(t.id)) closeNotice(`lock-${t.id}`);
+    if (!this.prefs.lockFiles) { await this.unlock(t, t.ref); return; }
+    await this.lockFor(t, path);
+    // closed (or saved somewhere else) while the lock was being written: it goes again
+    if (!open()) await this.unlockFor(t, path);
   }
 
   /** Take tab `t`'s lock off the file at `path` (saved somewhere else, or closed). */

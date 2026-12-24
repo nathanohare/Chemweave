@@ -891,7 +891,7 @@ function readDr(textIn: string): { value: Values; left: string } {
   const value: Values = { value: m.group('v')!.replace(/\s+/g, '') };
   let after = lstrip(text.slice(m.end), ' ,');
   const [inside, end] = paren(after, 0);
-  if (inside && !/\d+\s*:\s*\d+/.test(inside)) { value.method = strip(inside); after = after.slice(end); }
+  if (inside && !/\d+\s*:\s*\d+/.test(inside)) { value.method = strip(inside, ' ,;'); after = after.slice(end); }
   const left = [text.slice(0, m.index), after].map((t) => strip(t, ' ,;')).map((t) => t.replace(/^(?:and|&)(?:\s|$)|(?:^|\s)(?:and|&)$/g, '')).filter((t) => /[\p{L}\p{N}]/u.test(t)).map((t) => lstrip(t, ' .,;')).join(' ');
   return { value, left };
 }
@@ -999,8 +999,8 @@ function drSpans(text: string, dr: string): { value: [number, number][]; method:
 const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|using)\s[^()]{0,200}\)/gi;
 /** The same in a sentence, up to a comma or its end: "prepared from 2a (10:1 dr)", "using 2a of 10:1 dr", "the starting material had 10:1 dr". Not what a ratio was measured from. */
 const OF_ANOTHER_CLAUSE = /\b(?:(?:made|prepared|obtained|derived|starting)\s(?:from|using)|from|using|starting\smaterial|precursor)\s(?!(?:the\s|a\s|its\s)?(?:crude|chiral|integrat|(?:[\d¹³¹⁹]{1,3}[A-Z]\s)?NMR|HPLC|SFC|GC))(?:[ed]\.\s?[er]\.|\d[.,]\d|\([^()]{0,120}\)|[^.,;()]){1,120}/gi;
-/** A ratio or ee of another time: "10:1 dr before recrystallization". */
-const BEFORE_NOW = /\(?(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}\s?(?:[ed]r|[ed]\.\s?r\.)|(?:[ed]r|[ed]\.\s?r\.)\s{0,8}(?:\([^()]{1,40}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?\s?%\s?ee|ee\s?(?:\([^()]{1,40}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?\s?%)\s(?:\([^()]{1,40}\)\s?)?\(?(?:before(?!\sand\safter)|prior\sto)(?![A-Za-z])[^(),;.]{0,80}\)?/gi;
+/** A ratio or ee of another time, "10:1 dr before recrystallization", or of another material, "10:1 dr starting material". */
+const BEFORE_NOW = /\(?(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}\s?(?:[ed]r|[ed]\.\s?r\.)|(?:[ed]r|[ed]\.\s?r\.)\s{0,8}(?:\([^()]{1,40}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?\s?%\s?ee|ee\s?(?:\([^()]{1,40}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?\s?%)\s(?:(?:\([^()]{1,40}\)\s?)?(?:\((?![^()]{0,80}\d\s?[%:]))?(?:before(?!\sand\safter)|prior\sto)(?![A-Za-z])(?:(?!\s(?:and|to|but|then)\s(?:[A-Za-z]{1,12}\s){0,3}[<≤>≥]?\s?\d)[^(),;.]){0,80}\)?|\((?:of\s)?(?:the\s)?(?:starting\smaterial|precursor)\)|of\s(?:the\s)?(?:recovered\s)?(?:starting\smaterial|precursor)(?![A-Za-z])|(?:in\s)?(?:the\s)?(?:starting\smaterial|precursor)(?=\s?(?:[),;.]|$)))/gi;
 /** Whether a part of a text gives a ratio or an ee with its label. */
 const GIVES_SELECTIVITY = /(?:\d\s?:\s?\d|%).*?(?:[^A-Za-z.](?:[ed]r|ee|de)(?![A-Za-z])|[ed]\.\s?[er]\.)|(?:[^A-Za-z.](?:[ed]r|ee|de)|[ed]\.\s?[er]\.)\s?[=:]?\s?[<≤>≥]?\s?\d/;
 /** A clause that names a procedure, a catalyst, a column or an amount before its brackets, or whose brackets start with the yield: they are the compound's own, "using GP2 (90%, 95% ee)", "from 50 mg of 2a (90%, 97:3 er)". */
@@ -1010,7 +1010,11 @@ function withoutAnother(text: string): { text: string; parts: string[] } {
   const parts: string[] = [];
   const blank = (p: string): string => { parts.push(p.trim()); return ' '.repeat(p.length); };
   const out = text.replace(OF_ANOTHER, (p) => (/\d\s?:\s?\d|%/.test(p) ? blank(p) : ' '.repeat(p.length)))
-    .replace(BEFORE_NOW, blank)
+    // (a bracket opened or closed round more than this part stays)
+    .replace(BEFORE_NOW, (p) => {
+      const open = p.startsWith('(') && !p.endsWith(')') ? 1 : 0, close = p.endsWith(')') && p.split('(').length < p.split(')').length ? 1 : 0;
+      return p.slice(0, open) + blank(p.slice(open, p.length - close)) + p.slice(p.length - close);
+    })
     .replace(OF_ANOTHER_CLAUSE, (p) => (GIVES_SELECTIVITY.test(p) && !ITS_OWN_RESULT.test(p) ? blank(p) : p));
   return { text: out, parts };
 }
@@ -1091,7 +1095,12 @@ const afterEe = (piece: string): { purity: string[]; rest: string }[] => sentenc
 /** An ee or er with how it was measured; a purity after it, "97:3 er. Purity 98% by GC.", is not how. */
 function eeOf(piece: string): Values {
   const after = afterEe(piece);
-  return parseEe(after.some((t) => t.purity.length) ? [sentencesOf(piece)[0], ...after.map((t) => t.rest)].filter(Boolean).join('. ') : piece);
+  const text = after.some((t) => t.purity.length) ? [sentencesOf(piece)[0], ...after.map((t) => t.rest)].filter(Boolean).join('. ') : piece, value = parseEe(text);
+  // (an ee before recrystallization, or the starting material's, is not the compound's: "94% ee before recrystallization, 99% ee after")
+  const own = value.value ? withoutAnother(text) : null;
+  if (!own?.parts.length) return value;
+  const { value: ee, ...how } = parseEe(own.text);
+  return ee ? { ...value, value: ee } : how.t_major ? how : {};
 }
 /** The sentences after an ee that no box took ("Purity 98% by GC.", "Stored at −20 °C."): a purity always, as no box holds it. */
 function eeOthers(piece: string, value: Values): string[] {
@@ -1443,7 +1452,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     if (!eeDiffer(piece)) pushAll(into.unrecognised, unreadSelectivity(sentencesOf(piece)[0], values, false));
     if (into.unrecognised[into.unrecognised.length - 1] !== piece) {
       const others = eeOthers(piece, value);
-      for (const other of withoutAnother(sentencesOf(piece)[0]).parts) if (!others.some((t) => t.includes(other))) into.unrecognised.push(other);
+      for (const other of sentencesOf(piece).flatMap((t) => withoutAnother(t).parts)) if (!others.some((t) => t.includes(other))) into.unrecognised.push(other);
       pushAll(into.unrecognised, others);
     }
     return true;

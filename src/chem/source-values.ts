@@ -36,24 +36,28 @@ export type Change = 'decomposes' | 'sublimes' | 'explodes';
 const CHANGE = /\b(?:dec(?![a-z])|decomp|subl(?![a-z])|sublim|explod|explosion)/i;
 /** What stands right before a change that is denied: "does not (readily) decompose", "no (sign of) decomposition", "without decomposition". */
 const DENIED = /\b(?:(?:does|do|did|will|would) not (?:(?:readily|easily|noticeably|appreciably) )?|(no|without) (?:(?:any|sign of|signs of|noticeable|appreciable|significant|apparent|visible|thermal) ){0,2})$/i;
+/** What else a denial names before its last change: the "decomposition or " of "no decomposition or sublimation", the "melt, sublime or " of "does not melt, sublime or decompose"; not "does not melt, decomposes". */
+const LISTED = /(?:(?:melt|boil|decomp|sublim|explo)[a-z]{0,10}, ){0,3}(?:melt|boil|decomp|sublim|explo)[a-z]{0,10},? n?or (?:any )?$/i;
+/** The denial that ends right before a change, past what else it denies. */
+const denialOf = (before: string): RegExpExecArray | null => DENIED.exec(before.replace(LISTED, ''));
 /** Said of it before in the clause, "without decomposition" says that it does: "cannot be distilled without decomposition". */
 const NOT_WITHOUT = /\b(?:not|fail(?:s|ed|ure)? to|cannot|never|no|hardly|difficult|impossible|unable)\b|n['’]t\b/i;
 /** A denial that holds only up to a temperature, or under vacuum or at room temperature: "does not decompose at 100 °C", "no decomposition below 150 °C", "in vacuo". */
-const ONLY_THERE = /^[a-z]{0,10}\.?,? ?(?:(?:when|if|on|upon|being) (?:heated |heating |distilled |distillation )?)?(?:(?:at|below|under|up to|until|to|before) ?(?:about |approximately |temperatures (?:of|below|under|up to) )?[<~≈]? ?-?\d{1,5}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b)|(?:at|under|in|below) (?:a |an )?(?:(?:room|ambient|ordinary|normal) temp|(?:high )?vacu|(?:reduced|lower) press|\d{1,4}(?:\.\d{1,4})? ?(?:mm|torr|kpa|mbar|pa\b)))/i;
+const ONLY_THERE = /^[a-z]{0,10}\.?,? ?(?:(?:when|if|on|upon|being|during) (?:heated |heating |distilled |distillation )?)?(?:(?:at|below|under|up to|until|to|before|from|between) ?(?:about |approximately |temperatures (?:of|below|under|up to) )?[<~≈]? ?[-−–]?\d{1,5}(?:\.\d{1,3})? ?(?:°|deg|[CFK]\b|(?:to|and|[-−–]) ?[-−–]?\d)|(?:at|under|in|below) (?:a |an )?(?:(?:room|ambient|ordinary|normal) temp|(?:high )?vacu|(?:reduced|lower) press|\d{1,4}(?:\.\d{1,4})? ?(?:mm|torr|kpa|mbar|pa\b)))/i;
 /** Does the text say the change `what` happens, not only deny it (`limited`: a denial for some conditions only is none)? */
 function says(text: string, what: RegExp, limited = false): boolean {
   const t = text.replace(/\s+/g, ' ');
   return [...t.matchAll(what)].some((m) => {
-    const before = t.slice(Math.max(0, m.index - 200), m.index), d = DENIED.exec(before);
-    return !d || (limited && ONLY_THERE.test(t.slice(m.index, m.index + 100).replace(/^(?:decomp|explodes?)/i, ''))) || (!!d[1] && NOT_WITHOUT.test(before.slice(0, d.index).split(/[;,]|\. /).pop()!));
+    const before = t.slice(Math.max(0, m.index - 200), m.index), d = denialOf(before);
+    return !d || (limited && ONLY_THERE.test(t.slice(m.index, m.index + 100).replace(/^[a-z]{1,16},? n?or (?=melt|boil|decomp|sublim|explo)/i, '').replace(/^(?:decomp|explodes?)/i, ''))) || (!!d[1] && NOT_WITHOUT.test(before.slice(0, d.index).split(/[;,]|\. /).pop()!));
   });
 }
 /** The text with the "Dec" of a date or of a name as another word: "Dec 5, 1992", "12-Dec-1992", "Dec '92", "dec-1-ene". "dec. 1000 °C" and "dec/250 °C" are left. */
-const undated = (t: string): string => t.replace(/\bdec(?=\.?,? ?(?:\d{1,2},? ?)?\d{4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b))|[-/]\d{1,4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b))|\.? ?['’]\d\d\b)/gi, 'day');
+const undated = (t: string): string => t.replace(/\bdec(?=\.?,? ?(?:\d{1,2},? ?)?\d{4}\b(?!(?:\.\d{1,3})?(?:\s?(?:to|[-–−—])\s?\d{1,5}(?:\.\d{1,3})?)?\s?(?:°|deg|[CFK]\b))|[-/]\d{1,4}\b(?!(?:\.\d{1,3})?(?:\s?(?:to|[-–−—])\s?\d{1,5}(?:\.\d{1,3})?)?\s?(?:°|deg|[CFK]\b))|\.? ?['’]\d\d\b)/gi, 'day');
 /** Does the text say it decomposes or explodes, "dec." too ("does not decompose" does not; "does not decompose at 100 °C" leaves it open, so it counts)? */
-export const saysItBreaksDown = (t: string): boolean => says(undated(plainDegrees(t)), /decomp|explodes?\b|\bdec(?![a-z])/gi, true);
+export const saysItBreaksDown = (t: string): boolean => says(undated(oneSpace(plainDegrees(t))), /decomp|explodes?\b|\bdec(?![a-z])/gi, true);
 /** From a denied change to the temperature it is denied at: "decomposition below ", "decompose when heated to about ". */
-const UP_TO = /^[a-z]*\.?(?: [a-z]{1,12}){0,4} (?:at|below|under|up to|to|until|before|above|between)(?: (?:about|approximately|around|ca\.?|temperatures (?:of|below|under|up to)))? ?[<>~≈]? ?-?$/i;
+const UP_TO = /^[a-z]*\.?(?: [a-z]{1,12}){0,4} (?:at|below|under|up to|to|until|before|above|between|from)(?: (?:about|approximately|around|ca\.?|temperatures (?:of|below|under|up to)))?(?: ?[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:and|to|[-–−]))? ?[<>~≈]? ?-?$/i;
 /**
  * Is the temperature after `before` (its clause so far, back to the last temperature) one that a change is said not to happen
  * at, "no decomposition below 150 °C", "does not decompose at 200 °C"? Not one it melts, boils or sublimes at, "melts without
@@ -63,8 +67,10 @@ export function deniedAt(before: string): boolean {
   const t = before.replace(/\s+/g, ' ').slice(-200);
   // ("Stable to 250 °C without decomposition", "thermally stable up to about 200 °C": nothing happens there)
   if (STABLE_TO.test(t)) return true;
-  const all = [...t.matchAll(/\b(?:dec(?![a-z])|decomp|explo|sublim)/gi)], m = all[all.length - 1];
-  const d = m && UP_TO.test(t.slice(m.index)) ? DENIED.exec(t.slice(0, m.index)) : null;
+  const all = [...t.matchAll(/\b(?:dec(?![a-z])|decomp|explo|sublim|melt|boil)/gi)], m = all[all.length - 1];
+  const d = m && UP_TO.test(t.slice(m.index)) ? denialOf(t.slice(0, m.index)) : null;
+  // ("does not melt below 300 °C"; not "decomposes without melting at 200 °C" or "does not melt but softens at 120 °C")
+  if (m && /^[mb]/i.test(m[0])) return !!d && !d[1] && /^[a-z]{4,7} (?:at|below|under|up to|to|until|before|above|between|from)\b/i.test(t.slice(m.index));
   return !!d && !/melt|boil|distil|sublim|flash|\b[mb]\.? ?p\b/i.test(t.slice(0, d.index).split(/[;,]|\. /).pop()!);
 }
 /** Up to a temperature it is said to be stable to. */
@@ -79,6 +85,9 @@ const CHANGE_AFTER = /^ ?(?:(?:to|-|–) ?\d{1,5}(?:\.\d{1,3})? ?° ?[CFK]\b ?|\
 /** The temperature or vacuum that a change said after another temperature has for itself: "194 °C (sublimes at 135 °C)", "150 °C, decomposes when heated above 200 °C", "(sublimes in vacuo)". */
 const ITS_OWN = /\d ?(?:°|deg|[CFK]\b)|\b(?:room|higher|elevated|vacuum|vacuo)\b/i;
 
+/** The property's name with a colon right before what happens instead, the "bp: " of "bp: decomposes at 250 °C": it says of no boiling. */
+const BARE_LABEL = /(?:\b[mb]\.? ?p\.?|\b(?:melting|boiling) point) ?: ?$/i;
+
 /**
  * The change said to happen at a temperature, from the text before it in its own clause ("Decomposes
  * at") and the text after it ("(sublimes)"), or null; `only`: that is all the text says happens there,
@@ -88,7 +97,7 @@ export function changeAt(textBefore: string, textAfter: string): { how: Change; 
   const before = undated(textBefore), after = undated(textAfter);
   const b = CHANGE.exec(before);
   if (b && !/\b(?:without|no|not|never) (?:[a-z]{1,14} ){0,2}$/i.test(before.slice(0, b.index))) {
-    return { how: changeOf(b[0]), only: !/melt|boil|distil|\b[mb]\.? ?p\b/i.test(before.replace(/\b(?:without|before|not) (?:melt|boil)\w{0,4}/gi, ' ')) };
+    return { how: changeOf(b[0]), only: !/melt|boil|distil|\b[mb]\.? ?p\b/i.test(before.slice(0, b.index).replace(BARE_LABEL, '').concat(before.slice(b.index)).replace(/\b(?:without|before|not) (?:melt|boil)\w{0,4}/gi, ' ')) };
   }
   if (/^ ?; ?dec(?:omp[a-z]{0,8})?\.?(?: ?$| (?:slowly )?at (?:its |the )?melting)/i.test(after)) return { how: 'decomposes', only: false };
   const a = CHANGE_AFTER.exec(after);
@@ -97,9 +106,9 @@ export function changeAt(textBefore: string, textAfter: string): { how: Change; 
 
 /** What may stand between the start of a clause and its value: "~200 °C", "(> 200 °C)". */
 const STARTS_VALUE = /^[\s~<>≈≤≥(]*$/;
-/** Or, before a temperature that is all its clause says: "ca. 200 °C", "[200 °C]", "about -56.6 °C at 5.2 atm", not "about 5 °C lower" or "ca. 100 °C (monohydrate)". */
+/** Or, before a temperature that is all its clause says: "ca. 200 °C", "[200 °C]", "about -56.6 °C at 5.2 atm", not "about 5 °C lower" "ca. 100 °C (monohydrate)" or "ca. 25 °C (density 1.2)". */
 const STARTS_ABOUT = /^[\s~<>≈≤≥([]*(?:(?:about|approximately|approx\.?|around|circa|ca\.?) ?[~<>≈≤≥]? ?)?$/i;
-const ENDS_THERE = /^ ?\]? ?(?:$|[;.]|\((?![^()]{0,40}hydrate)|(?:at|under) \d[\d.,]{0,8} ?(?:atm|mm|torr|[km]?pa|m?bar)\b)/i;
+const ENDS_THERE = /^ ?\]? ?(?:$|[;.]|\((?![^()]{0,40}(?:hydrate|densit|gravity|solub|vapou?r|refract|viscos|flash|rotation|\b[dnD] ?=|g ?\/))|(?:at|under) \d[\d.,]{0,8} ?(?:atm|mm|torr|[km]?pa|m?bar)\b)/i;
 /** Does the clause start with the value, from the text `before` it in its clause and the text `after` it? */
 export const startsValue = (before: string, after: string): boolean => STARTS_VALUE.test(before) || (STARTS_ABOUT.test(before) && ENDS_THERE.test(after));
 

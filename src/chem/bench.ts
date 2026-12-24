@@ -65,7 +65,7 @@ export function unitAfterNumber(rest: string): 'g/mL' | 'kg/m3' | 'other' | null
 // The name before a relative density.
 const RELATIVE_DENSITY = /relative density|specific gravity/i;
 /** One with no such name, said by what it is compared with: "(H₂O, 4 °C = 1): 1.2", "Density (water = 1): 0.98". */
-const AGAINST_WATER = /^\s*(?:(?:liquid )?density ?:? ?)?(?=\( ?(?:water|h[2₂]o)\b[^()]{0,40}= ?1(?:\.0{1,3})?(?: at [^()]{1,12})?\))/i;
+const AGAINST_WATER = /^\s*(?:(?:liquid |solid )?density ?:? ?)?(?=\( ?(?:water|h[2₂]o)\b[^()]{0,40}= ?1(?:\.0{1,3})?(?:(?: at |, ?)[^()]{1,16})?\))/i;
 // (a decimal comma, "1,25", is not read; a comma after a number with a decimal point is a separator only when a
 // temperature follows it, "1.25,20 °C": "1.5,3.0" and "0.9,5" are no density; outside review of PR #1250)
 const PLAIN_NUMBER = /^(?:\d+\.\d+(?!\d|\.\d)(?:(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))|(?!,\d))|\d+(?!\d|[.,]\d))/;
@@ -230,7 +230,7 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
       last = end;
       if (denied) continue;
       // (one it changes at, after those it is said to be stable to, is as good as the first)
-      const first = !k || (!kept && !!changeAt(before, ''));
+      const first = !k || (!kept && !!changeAt(before, t.slice(end, end + 80)));
       kept++;
       // (after the first one, a temperature is a melting point only where the text says so or a clause starts with it,
       // so that the 20 °C of "Decomposes at 200 °C; density 1.2 at 20 °C" is none)
@@ -259,7 +259,8 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
 export function readDensity(texts: string[], name = ''): number | null {
   for (const raw of texts) {
     const text = densityText(withLeadingZero(oneSpace(raw)));
-    const clauses = text.split(/;|\.\s+(?=[A-Z])/);
+    // ("Density (liquid): 0.98", "Density (liquid, 20 °C) 0.98" as "liquid density: 0.98")
+    const clauses = text.split(/;|\.\s+(?=[A-Z])/).map((c) => c.replace(/^\s?density ?\( ?(liquid|solid)(?:, ?[^()]{1,16})?\) ?/i, '$1 density '));
     // (after a value in g/L, a gas's, a number with nothing at all said of it is the gas's too, against air: "1.25 g/L; 1.5")
     let gas = false;
     for (const [i, t] of clauses.entries()) {
@@ -294,7 +295,7 @@ export function readDensity(texts: string[], name = ''): number | null {
       // percentage or a number with another unit
       // (and a number with a decimal point straight before a comma and a temperature, "0.98,20 °C", whose comma is no
       // decimal comma; a comma and another number that is no temperature, "1.5,3.0 g/mL", is none; outside review of PR #1250)
-      const bare = /^\s*(?:density ?(?:[:=] ?)?)?(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/i.exec(t) ?? /^\s*(?:density ?(?:[:=] ?)?)(\d+(?:\.\d+)?)(?= ?°)/i.exec(t) ?? /^\s*(?:density ?(?:[:=] ?)?)?(\d+\.\d+)(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))/i.exec(t);
+      const bare = /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)?(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)(\d+(?:\.\d+)?)(?= ?°)/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)?(\d+\.\d+)(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))/i.exec(t);
       // (nor a number with a unit of mass per volume after it that the reading above doesn't take,
       // "1.2 (g/L)", "1.2/L", "1.2, mg/mL": that is the number's unit, not g/mL; kg/m³ is divided by 1000)
       if (!bare || /mm|(?:^|[^a-z])[kmh]?Pa\b|atm|bar\b/i.test(t) || isGasDensity('', t.slice(bare[0].length))) continue;

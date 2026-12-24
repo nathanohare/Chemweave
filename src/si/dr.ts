@@ -149,7 +149,7 @@ export function slashErs(text: string, cell = false): string {
   const colon = (sep: string): string => (sep.length > 1 ? ': ' : ':');
   // (the label first, "er 97/3", "e.r. = 97/3", "er (97/3)", "er of 97/3", "er (HPLC) 97/3", "e.r. (S/R = 3/97)")
   const first = text.replace(ER_FIRST, (m, before: string, sep: string, at: number) => (sep.length > 1 && !addsUp(before + ' ' + (/^\s?[\d.,]+/.exec(text.slice(at + m.length))?.[0] ?? '')) ? m : before + colon(sep)));
-  const own = first.replace(ER_LAST, (m, a: string, sep: string, b: string, at: number) => (/[\w./]/.test(first[at - 1] ?? '') || labelHasOwn(first, at + m.length) || (sep.length > 1 && !addsUp(m)) || (/^[)\]]/.test(first.slice(at + m.length)) && !aloneInBrackets(first, at, at + m.length)) ? m : `${a}${colon(sep)}${b}`));
+  const own = first.replace(ER_LAST, (m, a: string, sep: string, b: string, at: number) => (/[\w./]/.test(first[at - 1] ?? '') || labelHasOwn(first, at + m.length) || (sep.length > 1 && !addsUp(m)) || (/^[)\]]/.test(first.slice(at + m.length)) && !aloneInBrackets(first, at, at + m.length)) ? m : sep.length > 1 ? `${a.trimEnd()}:${b.trim()}`.padStart(m.trimEnd().length).padEnd(m.length) : `${a}${colon(sep)}${b}`));
   if (!cell || own !== text) return own;
   const m = /^(\s?[([]?\s?[<>≥≤]?\s?(\d{1,3}(?:[.,]\d{1,3})?)\s?)\/(\s?(\d{1,3}(?:[.,]\d{1,3})?))(?=\s?[)\]]?\s?$|\s?[(,;])/.exec(text);
   if (!m || Math.abs(parseFloat(m[2].replace(',', '.')) + parseFloat(m[4].replace(',', '.')) - 100) > 1) return text;
@@ -172,8 +172,8 @@ export function plainRatios(textIn: string): string {
   if (!/\d\s?(?::|\/|to)\s?\d/.test(textIn)) return textIn;
   const lower = (_m: string, before: string, label: string): string => before + label.toLowerCase();
   const text = slashErs(textIn
-    .replace(/(\d\s?[:/]\s?\d{1,3}(?:\.\d{1,3})?\s?[)\]]?\s?)([DE](?:\.\s?R\.|R(?![A-Za-z.\d])))/g, lower)
-    .replace(/((?:^|[^A-Za-z.]))([DE](?:\.\s?R\.|R))(?=(?:\s?\([^()\d]{1,24}\))?\s?(?:[=:]|of\s|is\s|was\s)?\s?[([]?\s?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?[:/]\s?\d)/g, lower));
+    .replace(/(\d\s?(?:[:/]|to)\s?\d{1,3}(?:\.\d{1,3})?\s?[)\]]?\s?)([DE](?:\.\s?R\.|R(?!\.?[A-Za-z\d])))/g, lower)
+    .replace(/((?:^|[^A-Za-z.]))([DE](?:\.\s?R\.|R))(?=(?:\s?\([^()\d]{1,24}\))?\s?(?:[=:]|of\s|is\s|was\s)?\s?[([]?\s?(?:[SR]\s?[/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:[:/]|to)\s?\d)/g, lower));
   const put = (m: string, label: string, ratio: string, after: string): string => {
     const pad = m.length - label.length - ratio.length - after.length - 1;
     return pad < 0 ? m : `${label}${' '.repeat(pad)}=${ratio}${after}`;
