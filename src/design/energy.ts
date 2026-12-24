@@ -1624,6 +1624,13 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // electron dot put on by hand changes its atom), and the signs stuck to its atoms, where they now are (one put
     // on by hand added, one moved kept where it was moved, one deleted gone), so the redraw keeps them.
     const fresh = new Map<EnergyPoint, Contents>();
+    // (a species whose structure the last drawing made, with every atom of it deleted by hand and none found: it goes from
+    // the settings too, not to come back with the next change. One read from a file is drawn from there again)
+    const deleted: Contents = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] };
+    if (old.energy && f.speciesAtoms?.length === drew.length) drew.forEach(({ q }, i) => {
+      const made = f.speciesAtoms![i];
+      if (Array.isArray(made) && made.length === q.drawn!.atoms.length && !made.some((x) => doc.atoms.has(x)) && !matched.some((x) => x.q === q) && !(before.structures && q.geom?.length)) fresh.set(q, deleted);
+    });
     // (any sign stuck to its atoms: one put on by hand may not be one of the frame's)
     const pinned = [...doc.shapes.values()].filter((sh) => sh.pin && !energyDrawn(sh));
     const absorbed: number[] = [];
@@ -1744,7 +1751,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       // (the numbers of orbitals, groups and bracket pairs in the stored structure are its own: a shape the canvas
       // renumbered takes the number of the stored one it replaces, or a new one beside them, so recoloring or moving
       // one lobe neither merges two orbitals nor splits one)
-      let nextGrp = 1 + maxOf([0, ...c.shapes.map((sh) => sh.grp ?? 0), ...atoms.map((a) => a.grp ?? 0)]), nextOrb = 1 + maxOf([0, ...c.shapes.map((sh) => sh.orb?.id ?? 0)]), nextPair = 1 + maxOf([0, ...c.shapes.map((sh) => sh.bracketPair ?? 0)]);
+      let nextGrp = 1 + maxOf([0, ...c.shapes.map((sh) => sh.grp ?? 0), ...c.captions.map((t) => t.grp ?? 0), ...atoms.map((a) => a.grp ?? 0)]), nextOrb = 1 + maxOf([0, ...c.shapes.map((sh) => sh.orb?.id ?? 0)]), nextPair = 1 + maxOf([0, ...c.shapes.map((sh) => sh.bracketPair ?? 0)]);
       const grpMap = new Map<number, number>(atomGrp), orbMap = new Map<number, number>(), pairMap = new Map<number, number>();
       const taken = new Set<number>(atomGrp.values()), takenOrb = new Set<number>(), takenPair = new Set<number>();
       // (a canvas number is mapped first to the stored number of a shape it matches, whichever shape comes first: a
@@ -1765,7 +1772,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         if (!ref.length || !ref.every((x) => toDrawn.has(x))) continue;
         const refs = pin.ref.map((x) => toDrawn.get(x));
         if (refs.some((x) => x === undefined)) continue;
-        const alike = (o: Shape) => o.kind === sh.kind && o.symbol === sh.symbol && o.pin!.on === pin.on && o.pin!.ref[0] === refs[0];
+        const alike = (o: Shape) => o.kind === sh.kind && o.symbol === sh.symbol && o.orb?.kind === sh.orb?.kind && o.orb?.part === sh.orb?.part && o.pin!.on === pin.on && o.pin!.ref[0] === refs[0];
         // (of the stored shapes it could be, the one whose orbital number its canvas number already maps to)
         let i = left.findIndex((o) => alike(o) && sh.orb?.id !== undefined && o.orb?.id !== undefined && o.orb.id === orbMap.get(sh.orb.id));
         if (i < 0) i = left.findIndex(alike);
@@ -1786,7 +1793,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         const moved = !mine || !near(mine.x1, now.x1) || !near(mine.y1, now.y1) || !near(mine.x2, now.x2) || !near(mine.y2, now.y2)
           || JSON.stringify(mine.pin!.at) !== JSON.stringify(now.pin!.at) || mine.pin!.ref.join() !== now.pin!.ref.join();
         // (a look changed by hand, such as a color, counts as a change too, so the redraw keeps it)
-        const restyled = !!mine && lookOf(mine) !== lookOf(now);
+        // (or a Group or Ungroup, or its orbital or bracket pair another)
+        const restyled = !!mine && (lookOf(mine) !== lookOf(now) || mine.grp !== now.grp || mine.orb?.id !== now.orb?.id || mine.bracketPair !== now.bracketPair);
         if (restyled) changed = true;
         if (!mine) absorbed.push(sh.id);
         if (moved) changed = true;
@@ -1872,6 +1880,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       };
       d = { ...d, paths: d.paths.map((p, pi) => ({ ...p, points: p.points.map((q, k) => {
         const up = q.drawn?.atoms.length ? freshFor(pi, k, q) : undefined;
+        if (up?.up === deleted) { const { drawn: _d, ...bare } = q; return bare; }
         return up ? { ...q, drawn: q.drawn === up.was ? up.up : { ...up.up, captions: textsOf(q.drawn!, up.was, up.up) } } : q;
       }) })) };
     }
@@ -2629,7 +2638,7 @@ function atomsAsEdited(doc: Doc, c: Contents, toDrawn: Map<number, number>, off:
     const g = doc.atoms.get(x)?.grp, mine = was.get(id)?.grp;
     if (g !== undefined && mine !== undefined && !grps.has(g) && !used.has(mine)) { grps.set(g, mine); used.add(mine); }
   }
-  let nextGrp = 1 + maxOf([0, ...c.atoms.map((a) => a.grp ?? 0), ...c.shapes.map((sh) => sh.grp ?? 0)]);
+  let nextGrp = 1 + maxOf([0, ...c.atoms.map((a) => a.grp ?? 0), ...c.shapes.map((sh) => sh.grp ?? 0), ...c.captions.map((t) => t.grp ?? 0)]);
   const grpOf = (g: number): number => { let n = grps.get(g); if (n === undefined) grps.set(g, (n = nextGrp++)); return n; };
   return [...toDrawn].flatMap(([x, id]) => {
     const live = doc.atoms.get(x);
