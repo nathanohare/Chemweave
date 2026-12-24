@@ -1,0 +1,216 @@
+name: Desktop app, one system
+
+# Builds, signs and gathers the installers of one system for the Desktop app workflow (desktop.yml),
+# which calls this once for Windows, once for macOS and once for Linux, so that each is published as
+# soon as it is ready (desktop-publish.yml).
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: windows, macos or linux
+        type: string
+        required: true
+      os:
+        description: The machine to build on
+        type: string
+        required: true
+      args:
+        description: More arguments for the build
+        type: string
+        default: ''
+      release:
+        description: Whether what is built will be published ("true" or "false")
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build
+    runs-on: ${{ inputs.os }}
+    # a build takes 10 to 15 minutes; this stops a stuck one long before GitHub's 6 hours
+    timeout-minutes: 60
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+      RELEASE: ${{ inputs.release }}
+      # 0.1.<build number>: each build of main is newer than the one before
+      VERSION: 0.1.${{ github.run_number }}
+      # the Windows signing tool (Azure Artifact Signing), built once per version and kept in the cache
+      SIGNING_TOOL_VERSION: 0.12.0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ inputs.platform == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ inputs.platform }}
+      - name: Install what Linux builds need
+        if: inputs.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Get the Windows signing tool from the cache
+        if: inputs.platform == 'windows' && github.ref == 'refs/heads/main'
+        uses: actions/cache@v6
+        with:
+          path: ~/signing-tool
+          key: artifact-signing-cli-${{ env.SIGNING_TOOL_VERSION }}-windows
+      - name: Sign the Windows app and installers (once the Azure secrets are set)
+        # With an Azure Artifact Signing account in the repository's secrets and variables
+        # (docs/windows-signing.md), Tauri signs the app, the setup .exe and the .msi as it builds
+        # them, before the updater's signatures are made, so SmartScreen knows who they are from.
+        # Without them nothing is signed for Windows, as before. Only on main (see the top).
+        if: inputs.platform == 'windows' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: |
+          if [ -z "$CLIENT_ID" ] || [ -z "$CLIENT_SECRET" ] || [ -z "$TENANT_ID" ] || [ -z "$ENDPOINT" ] || [ -z "$ACCOUNT" ] || [ -z "$PROFILE" ]; then
+            echo "No Azure Artifact Signing account in the secrets and variables: the Windows app is not signed."; exit 0
+          fi
+          # built from source (about 4 minutes) only when the cache doesn't have this version yet
+          # (crates.io is an outside service: scripts/retry.mjs tries again if a download fails)
+          if [ ! -x "$HOME/signing-tool/bin/artifact-signing-cli.exe" ]; then
+            node scripts/retry.mjs -- cargo install artifact-signing-cli --version "$SIGNING_TOOL_VERSION" --locked --root "$HOME/signing-tool"
+          fi
+          cygpath -w "$HOME/signing-tool/bin" >> "$GITHUB_PATH"
+          {
+            echo "AZURE_CLIENT_ID=$CLIENT_ID"
+            echo "AZURE_CLIENT_SECRET=$CLIENT_SECRET"
+            echo "AZURE_TENANT_ID=$TENANT_ID"
+          } >> "$GITHUB_ENV"
+          # Tauri merges tauri.windows.conf.json into tauri.conf.json on Windows builds; %1 is
+          # the file to sign. scripts/sign-windows.mjs runs artifact-signing-cli (description
+          # "Chemweave", the name Windows shows when the .msi asks for permission), tries again
+          # when Azure refuses a request, and logs the tool's own messages.
+          node -e 'const [s, e, a, c] = process.argv.slice(1); require("fs").writeFileSync("src-tauri/tauri.windows.conf.json", JSON.stringify({ bundle: { windows: { signCommand: { cmd: "node", args: [s, e, a, c, "%1"] } } } }, null, 2))' "$(cygpath -w "$PWD/scripts/sign-windows.mjs")" "$ENDPOINT" "$ACCOUNT" "$PROFILE"
+          cat src-tauri/tauri.windows.conf.json
+      - run: npm ci
+      - name: Number this version
+        shell: bash
+        run: node scripts/release.mjs prepare "$VERSION" "$RELEASE"
+      - name: Sign and notarise the Mac app (once the Apple secrets are set)
+        # With a Developer ID certificate and an App Store Connect API key in the repository's
+        # secrets (docs/apple-signing.md), Tauri signs the app and has Apple notarise it, so
+        # Macs open it without a warning. Without them it is signed ad hoc, as before. Only on
+        # main (see the top).
+        if: inputs.platform == 'macos' && github.ref == 'refs/heads/main'
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ -z "$CERT" ] || [ -z "$IDENTITY" ]; then echo "No Developer ID certificate in the secrets: the Mac app is signed ad hoc."; exit 0; fi
+          {
+            echo "APPLE_CERTIFICATE<<EOF_CERT"; echo "$CERT"; echo "EOF_CERT"
+            echo "APPLE_CERTIFICATE_PASSWORD=$CERT_PASSWORD"
+            echo "APPLE_SIGNING_IDENTITY=$IDENTITY"
+          } >> "$GITHUB_ENV"
+          # API_KEY_ID comes from the step's env above; shellcheck can't see that and takes it for a typo
+          # shellcheck disable=SC2153
+          if [ -n "$API_KEY_P8" ] && [ ${#API_KEY_ID} -lt 3 ]; then
+            echo "::error::APPLE_API_KEY_P8 is set but APPLE_API_KEY_ID is missing or too short. Add the key's Key ID (10 characters, from App Store Connect > Users and Access > Integrations) as the secret APPLE_API_KEY_ID."
+            exit 1
+          fi
+          if [ -n "$API_KEY_P8" ]; then
+            printf '%s\n' "$API_KEY_P8" > "$RUNNER_TEMP/AuthKey_$API_KEY_ID.p8"
+            {
+              echo "APPLE_API_ISSUER=$API_ISSUER"
+              echo "APPLE_API_KEY=$API_KEY_ID"
+              echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey_$API_KEY_ID.p8"
+            } >> "$GITHUB_ENV"
+          else
+            echo "No App Store Connect API key in the secrets: the Mac app is signed but not notarised."
+          fi
+      - name: Get ONNX Runtime for the structure reader
+        # The structure reader's picture encoder runs in native ONNX Runtime
+        # (src-tauri/src/recognise_native.rs), loaded from ort/ beside the app; the build bundles
+        # it through tauri.ort.conf.json. Microsoft's CPU build from its NuGet package (MIT),
+        # checked against the SHA-256 in the script. Not on Macs yet (the package has no Intel Mac
+        # build, and the copy would need signing for notarisation): they keep the WebAssembly encoder.
+        if: inputs.platform != 'macos'
+        shell: bash
+        run: |
+          node scripts/fetch-onnxruntime.mjs ${{ inputs.platform }}
+          echo "ORT_CONFIG=--config src-tauri/tauri.ort.conf.json" >> "$GITHUB_ENV"
+      - name: Build the app and its installers
+        run: npm run desktop:build -- ${{ inputs.args }} ${{ env.ORT_CONFIG }}
+      - name: Check ONNX Runtime went in beside the app
+        # without it the reader silently falls back to WebAssembly, so a broken bundling step must fail here
+        if: inputs.platform != 'macos'
+        shell: bash
+        run: |
+          if [ "${{ inputs.platform }}" = windows ]; then files="onnxruntime.dll msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll"; else files="libonnxruntime.so"; fi
+          for f in $files LICENSE.txt ThirdPartyNotices.txt; do test -s "src-tauri/target/release/ort/$f" || { echo "::error::src-tauri/target/release/ort/$f is missing"; exit 1; }; done
+          ls -l src-tauri/target/release/ort
+      - name: Notarise the Mac installer
+        # Tauri notarises the app, but the .dmg it comes in is made afterwards and is not sent to
+        # Apple, so a Mac checks it online when it is first opened (and warns when offline).
+        # Sending the .dmg and stapling the ticket to it makes it open without that check. A
+        # failure here warns and leaves the .dmg as before: the app inside is notarised anyway.
+        # (bounded, and never failing the job: a slow Apple queue must not cost the Mac installer)
+        if: inputs.platform == 'macos' && github.ref == 'refs/heads/main' && env.APPLE_API_KEY != ''
+        continue-on-error: true
+        timeout-minutes: 25
+        shell: bash
+        run: |
+          shopt -s nullglob
+          dmgs=(src-tauri/target/*/release/bundle/dmg/*.dmg src-tauri/target/release/bundle/dmg/*.dmg)
+          if [ ${#dmgs[@]} -eq 0 ]; then echo "::warning::No .dmg was made, so none was notarised."; exit 0; fi
+          for dmg in "${dmgs[@]}"; do
+            # (one more try after a refusal; each waits at most 10 minutes for Apple)
+            if node scripts/retry.mjs --waits 30 -- xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait --timeout 10m \
+              && node scripts/retry.mjs --waits 30 -- xcrun stapler staple "$dmg"; then
+              xcrun stapler validate "$dmg" || echo "::warning::$dmg was stapled but did not validate."
+            else
+              echo "::warning::$dmg was not notarised; the app inside it still is."
+            fi
+          done
+      - name: Show what the Windows signing tool said
+        if: failure() && inputs.platform == 'windows'
+        shell: bash
+        run: cat "$RUNNER_TEMP/signing.log" 2>/dev/null || echo "Nothing was signed."
+      - name: Start the app and run its self-test
+        if: inputs.platform == 'windows'
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'selftest.json'
+          $env:CHEM_ILLUSTRATOR_SELFTEST = $report
+          $p = Start-Process -FilePath 'src-tauri\target\release\chem-illustrator.exe' -PassThru
+          $null = $p.Handle  # needed for ExitCode to be filled in
+          if (-not $p.WaitForExit(150000)) { $p.Kill(); throw 'The app did not finish its self-test within 150 s' }
+          if (Test-Path $report) { Get-Content $report } else { Write-Host 'No report was written' }
+          if ($p.ExitCode -ne 0) { throw "Self-test failed (exit code $($p.ExitCode))" }
+      - name: Sign the portable app for the updater
+        # the installers are signed by the build; the bare app, which portable copies update
+        # from, is signed here with the same key
+        if: inputs.platform == 'windows' && env.RELEASE == 'true'
+        shell: bash
+        run: npx tauri signer sign --app-version "$VERSION" src-tauri/target/release/chem-illustrator.exe
+      - name: Gather the installers
+        shell: bash
+        run: node scripts/release.mjs collect "$VERSION" ${{ inputs.platform }} out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chem-illustrator-${{ inputs.platform }}
+          path: out/*
+          if-no-files-found: error
+          # installers are 10 to 30 MB each; keep them a week so they stay under the free storage
+          retention-days: 7

@@ -5,12 +5,13 @@
 // Offsets count characters of the plain text, with each line break (between paragraphs)
 // counting as one. `anchor` is where a selection started and `focus` where it ends (the caret).
 
+import { UNSEEN } from './graphemes';
 import type { Justify, ParaStyle, TextRun } from '../model';
 import type { Rect } from '../geom';
 import * as rt from '../richtext';
 import { charAfter, charBefore } from './clusters';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
-import { copiedParas, cleanPara, editParas, fitParas, goesOn, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
+import { copiedParas, cleanPara, editParas, fitParas, goesOn, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, paraShared, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
 import { parseRev, revText, trackFormatting, trackFormattingIn, trackedReplace, trackedReplaceAll, trackingFormatting } from '../document/revisions';
 import { LINK_LOOK, linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
@@ -42,13 +43,13 @@ export type Move = 'left' | 'right' | 'wordLeft' | 'wordRight' | 'up' | 'down' |
 /** What changed, for whoever is listening (the screen redraws, the bar updates). */
 export type ChangeKind = 'text' | 'selection';
 
-/** Is the unit at a place part of a word? A half of a letter beyond the basic plane (𝑥) is, and an accent when its letter is (not the mark that makes ❤ an emoji). */
+/** Is the unit at a place part of a word? A half of a letter beyond the basic plane (𝑥) is, and an accent or a character with no width when its letter is (not the mark that makes ❤ an emoji). */
 function isWordChar(text: string, i: number): boolean {
   // (from the first half of a mark beyond the basic plane, a variation selector's, to its second)
   if (isLow(text[i + 1]) && /^\p{M}/u.test(text.slice(i, i + 2))) i++;
   // (a run of marks longer than any letter has is not walked back over)
   for (let k = 0; k < 32 && i > 0; k++) {
-    if (!(/\p{M}/u.test(text[i]) || (isLow(text[i]) && /\p{M}/u.test(text.slice(i - 1, i + 1))))) break;
+    if (!(/\p{M}/u.test(text[i]) || UNSEEN.test(text[i]) || (isLow(text[i]) && /\p{M}/u.test(text.slice(i - 1, i + 1))))) break;
     i -= isLow(text[i]) ? 2 : 1;
   }
   if (i > 0 && isLow(text[i])) i--;
@@ -209,6 +210,12 @@ export class TextEditing {
   /** The style of the paragraph the caret is in (the last one selected, when the selection only reaches the start of the next). */
   currentPara(): ParaStyle {
     return this.t.paras[Math.min(paraAt(this.text, this.focus), this.selectedParas()[1])] ?? {};
+  }
+
+  /** The space before and after the paragraphs selected (the caret's), null where they differ. */
+  spacingLook(): { before: number | null; after: number | null } {
+    const [a, b] = this.selectedParas(), paras = Array.from({ length: b - a + 1 }, (_, i) => this.t.paras[a + i]);
+    return { before: paraShared(paras, 'spaceBefore'), after: paraShared(paras, 'spaceAfter') };
   }
 
   /** How the caret's paragraph is lined up. */

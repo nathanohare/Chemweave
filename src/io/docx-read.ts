@@ -89,6 +89,7 @@ import { pagePenField } from '../design/ink';
 import { wordOutlines, wordShapePaths } from './word-shape-path';
 import { chordLocal } from '../objects';
 import { maxOf, minOf, pushAll } from './min-max';
+import { GUIDES_NOTE, overlaidText, withoutGuides } from './phonetic';
 import { presetColorHex } from '../css-colors';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { trimEndWhere } from '../text/space-runs';
@@ -731,7 +732,7 @@ class DocxReader {
     const pkg = this.pkg;
     this.main = pkg.relOfType('', REL.officeDocument) ?? 'word/document.xml';
     this.part = this.main;
-    const doc = pkg.xml(this.main);
+    const doc = this.textPart(pkg.xml(this.main));
     const root = doc?.documentElement;
     const body = root && kid(root, 'body');
     if (!root || !body) throw new Error('This is not a Word document');
@@ -955,6 +956,12 @@ class DocxReader {
 
   // ---------------------------------------------------------------- theme, styles, lists, our part
 
+  /** A part whose text is read, its phonetic guides left out (and said so): withoutGuides. */
+  private textPart(doc: Document | null): Document | null {
+    if (doc && withoutGuides(doc)) this.warnings.add(GUIDES_NOTE);
+    return doc;
+  }
+
   /**
    * An optional part as XML: a damaged one (an unclosed comment, an entity, nested too deep) costs what it holds, said with
    * `note`, not the document, as the properties and settings are read; null when there is none.
@@ -964,7 +971,7 @@ class DocxReader {
     // (one the file names but doesn't have is as lost as a damaged one; a header's note is given where it is asked for, missingHeaders)
     if (note !== 'damagedHeaders' && !this.pkg.has(path) && !this.damaged.has(path)) this.warn(note);
     // (one nested too deep may be whole all the same)
-    try { return this.pkg.xml(path); } catch (e) { this.pkg.drop(path); this.damaged.add(path); this.warn(e instanceof PartTooDeep ? 'deepPart' : note); return null; }
+    try { return this.textPart(this.pkg.xml(path)); } catch (e) { this.pkg.drop(path); this.damaged.add(path); this.warn(e instanceof PartTooDeep ? 'deepPart' : note); return null; }
   }
   /** The parts found damaged, which the package has no more. */
   private readonly damaged = new Set<string>();
@@ -3722,12 +3729,16 @@ class DocxReader {
     if (/^ADDIN\s+(EN\.CITE|ZOTERO|CSL|Mendeley|RW)/i.test(ins) && !/^ADDIN\s+EN\.CITE\.DATA/i.test(ins)) this.warn('citations');
     if (!ins || /^ADDIN\b/i.test(ins)) return;
     // a SYMBOL field with no result, or a blank one: the character its instruction gives, in its font, as Word shows it
-    const signed = !f.inner && !f.props.hidden && !f.shown?.hidden ? symbolSign(ins, (f.shown ?? f.props).font ?? '') : null;
+    // (and an EQ field that lays characters over one another, a phonetic guide of an older file: the text it is on)
+    const over = !f.inner && !f.props.hidden && !f.shown?.hidden ? overlaidText(ins) : null;
+    const signed = over ? { ch: over.text, font: undefined, size: undefined } : !f.inner && !f.props.hidden && !f.shown?.hidden ? symbolSign(ins, (f.shown ?? f.props).font ?? '') : null;
     if (signed && !this.hasResultText(f, simple) && !this.hasResultText(f, simple, true) && this.plainResult(f, simple)) {
       const at = f.shown ?? f.props, font = signed.font ?? at.font, greek = rt.isSymbolFont(font);
       const look: RProps = { ...at, ...(greek ? { font: ctx.base.font } : signed.font ? { font: signed.font } : {}), ...(signed.size ? { size: signed.size } : {}) };
       const text = greek ? rt.fromSymbolFont(signed.ch) : signed.ch;
       f.swallow = true;
+      // (kept as its field, but for one in a cell, which holds text only)
+      if (over && ctx.cell) this.warnings.add(over.note);
       if (ctx.cell) this.piece(ctx).runs.push({ ...this.runStyle(look), text });
       else this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text }, look);
       return;
