@@ -119,6 +119,8 @@ describe('a nitrile, azide or nitro group written first, joined by what is writt
     for (const [label, smiles] of [['O2NArBr', 'C*(Br)[N+](=O)[O-]'], ['N3ArMe', 'C*(C)N=[N+]=[N-]'], ['SCNArCl', 'C*(Cl)N=C=S'], ['NCArOMe', 'C*(OC)C#N']]) expect(saved(drawn(label, 1)), label).toBe(canonical(smiles));
     // (joined by its other end where that has room, O2NArO as O2NC6H4O, and whole on its own)
     for (const [label, smiles] of [['O2NArO', 'CO*[N+](=O)[O-]'], ['O2NArNH', 'CN*[N+](=O)[O-]'], ['NCArCO', 'CC(=O)*C#N'], ['O2NArSO2', 'CS(=O)(=O)*[N+](=O)[O-]']]) expect(saved(drawn(label, 1)), label).toBe(canonical(smiles));
+    for (const [label, smiles] of [['NCArC6H4Br', 'C*(C#N)c1ccc(Br)cc1'], ['NCArZnCl', 'C*(C#N)[Zn]Cl'], ['O2NArMgBr', 'C*([N+](=O)[O-])[Mg]Br'], ['O2NArCH2CH2', 'CCC*[N+](=O)[O-]'], ['NCArC6H4O', 'COc1ccc(*C#N)cc1'], ['O2NArCHO', 'C*(C=O)[N+](=O)[O-]'], ['NCHetCH2', 'CC*C#N'], ['O2NArI(OAc)2', 'C*(I(OC(C)=O)OC(C)=O)[N+](=O)[O-]']]) expect(saved(drawn(label, 1)), label).toBe(canonical(smiles));
+    for (const [label, smiles] of [['O2NArO', 'O*[N+](=O)[O-]'], ['NCArCO', 'O=C*C#N'], ['NCArZnCl', 'N#C*[Zn]Cl']]) expect(saved(drawn(label)), label).toBe(canonical(smiles));
     for (const [label, smiles] of [['O2NArBr', 'Br*[N+](=O)[O-]'], ['NCArOMe', 'CO*C#N'], ['O2NHetAr', '*[N+](=O)[O-]']]) expect(saved(drawn(label)), label).toBe(canonical(smiles));
   });
 });
@@ -196,10 +198,24 @@ describe('a plain bold or hashed bond drawn towards a label between two bonds', 
     });
     expect(centers > 0).toBe(!/^(?:CH2CH2|CONH)$/.test(label));
   });
+  it('a stereo group on a label is its stereocentre\'s, first or later, before and after Expand Label', () => {
+    for (const label of ['CHMe', 'CH(OH)CH2', 'CH2CH(OH)', 'OCH(Me)', 'COCH(Me)']) {
+      const { doc, id } = chain(label, 0, /^(?:C[OH]|O)2?C/.test(label), 'bold');
+      doc.edit('Stereo Group', () => doc.updateAtom(id, { enhStereo: { type: 'and', group: 1 } }));
+      const grouped = () => {
+        const text = toMolfile(doc, [...doc.atoms.keys()], '', { files: true }).molblock, at = /STERAC1 ATOMS=\(1 (\d+)\)/.exec(text)?.[1], m = RDKit.get_mol(text);
+        try { return [Object.keys(JSON.parse(m.get_stereo_tags()).CIP_atoms).length, JSON.parse(m.get_stereo_tags()).CIP_atoms.map(([k]: [number]) => String(k + 1)).join() === at, m.get_cxsmiles().includes('&1')]; } finally { m.delete(); }
+      };
+      expect(grouped(), label).toEqual([1, true, true]);
+      if (label === 'CHMe') continue;
+      doc.edit('Expand Label', () => { expandBetween(doc, id); });
+      expect(grouped(), `${label} expanded`).toEqual([1, true, true]);
+    }
+  });
   // no source needed: the R or S is compared with the one of the same drawing with its label expanded
   it('a label shows the R or S of the atom it writes, first or later, as after Expand Label', async () => {
     const shown = async (doc: Doc) => { const live = new LiveStereo(doc, async (jobs) => jobs.map((j) => stereoTags(RDKit, j.molblock, j.skip, 'undecided', j.generic))); await live.update(); return live; };
-    for (const label of ['CHMe', 'CH(OH)CH2', 'CH2CH(OH)', 'CH2CH(F)', 'CH2CH(NH2)', 'OCH(Me)', 'CH2CHMe', 'CH2CH2', 'CMe(OH)CH2', 'CH2CMe(OH)']) {
+    for (const label of ['CHMe', 'CH(OH)CH2', 'CH2CH(OH)', 'CH2CH(F)', 'CH2CH(NH2)', 'OCH(Me)', 'CH2CHMe', 'COCH(Me)', 'CH2CH2', 'CMe(OH)CH2', 'CH2CMe(OH)']) {
       let told = 0;
       for (const [deg, second, display, flip] of (() => { const all: [number, boolean, BondDisplay, number][] = []; each((...x) => all.push(x)); return all; })()) {
         const { doc, id } = chain(label, deg, second, display, undefined, flip), before = await shown(doc), own = before.atom(id) ?? null, all = [...before.atomEntries()];

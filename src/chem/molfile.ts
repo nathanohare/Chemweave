@@ -20,7 +20,7 @@ import { ringsThroughBond } from './rings-through-bond';
 import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { isLoneCompound, loneIon, readSpecies, type Species } from './species';
-import { labelBridge, type LabelBridge } from './diatomic-bridge';
+import { labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
 import { bridgingPairs, pairsWanted, givenPairs, labelGivesPair, metalZ } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import type { Vec } from '../geom';
@@ -1456,10 +1456,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (whether it is between two bonds at an angle, not in a line or among three: only then does the drawing say which side its group is on)
     let bent = false;
     // (nor with two groups of its own on that atom, CMe(OH) or CMe(OH)CH2: the text doesn't say which is on which side)
-    const groupsOn = (k: number): number => g!.bonds.filter((b) => (b.a === k || b.b === k) && (g!.atoms[b.a === k ? b.b : b.a].z !== 1 || !!g!.atoms[b.a === k ? b.b : b.a].iso)).length;
-    const twoSides = groupsOn(0) > (bridgeEnd.has(id) ? 2 : 1);
+    const groups = g.bonds.filter((b) => (b.a === 0 || b.b === 0) && (g.atoms[b.a === 0 ? b.b : b.a].z !== 1 || !!g.atoms[b.a === 0 ? b.b : b.a].iso)).length;
+    const twoSides = groups > (bridgeEnd.has(id) ? 2 : 1);
     // (the label's other end, the CH(OH) of CH2CH(OH), where only that one can be a stereocentre: the R or S is the label's)
-    const otherEnd = bridgeEnd.get(id)?.at, otherShown = !!otherEnd && groupsOn(0) < 2 && groupsOn(otherEnd) === 2;
+    const otherEnd = bridgeEnd.has(id) ? laterCentre(bridgeEnd.get(id)!) : undefined;
     const marked = !opts.stereo && hasStereoMarks(g);
     if (marked) stereoLabels.push({ base, g });
     // (and where it is between two atoms, so that a wedge from it says the same to the engine as in a file, however the drawing is turned)
@@ -1595,12 +1595,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
       // (named by the group it stands for, R1 of OR1 or R1, so the same group matches in any label)
       if (sym === generic) genericAt.push([atoms.length, ga.generic ?? (g.atoms.length === 1 ? a.label!.trim() : `${a.label}/${k}`)]);
-      atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + (k === qAt ? q : 0) + (laterPlus.get(k) ?? 0), iso: k === isoAt && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : ga.rad ? { rad: ga.rad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === 0 && (files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}), ...(k > 0 ? { on: id, ...(marked ? { own: id } : {}) } : {}) });
+      atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + (k === qAt ? q : 0) + (laterPlus.get(k) ?? 0), iso: k === isoAt && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : ga.rad ? { rad: ga.rad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === (otherEnd ?? 0) && (files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}), ...(k > 0 ? { on: id, ...(marked ? { own: id } : {}) } : {}) });
       const fx = fixed.get(k);
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
       map.push(k === 0 ? id : -1);
       // (the atom the label is on has its own place, opposite its bonds, where it is laid out for its wedge or double bond: CHMe shows its R or S, and CH2CH(OH) that of its other end)
-      if (g!.atoms.length > 1 && !(laid && shown && bent && (k === 0 ? !twoSides : k === otherEnd && otherShown))) inLabel.push(base + k);
+      if (g!.atoms.length > 1 && !(laid && shown && bent && (k === 0 ? !twoSides : k === otherEnd))) inLabel.push(base + k);
     });
     // (a chain double bond inside the label, the CH=CH of CH=CHCH3, is "cis or trans", 3, as a
     // written group's is: its atoms are placed by the layout, not drawn, so their coordinates must

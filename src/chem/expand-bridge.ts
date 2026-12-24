@@ -4,7 +4,7 @@
 import type { Atom, Bond, Doc } from '../model';
 import { add, angleOf, dist, mul, norm, sub, type Vec } from '../geom';
 import { bondLength, sideOf, sproutDir } from './chemgeom';
-import { labelBridge, type LabelBridge } from './diatomic-bridge';
+import { labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
 import { diatomicOrder } from './labels';
 import { moveRigid } from './join';
 import { hasImplicitH } from './elements';
@@ -51,7 +51,7 @@ export function expandBetween(doc: Doc, id: number): number[] {
   const past = (b: Bond) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!, second = doc.bonds.get(link.second)!;
   const out = bendSide(past(doc.bonds.get((doc.adj.get(id) ?? []).find((b) => b !== link.second)!)!), a, past(second));
   const near = bond.a1 === id ? bond.a2 : bond.a1, was = { ...doc.atoms.get(near)! }, length = dist(was, a);
-  const brackets = bracketedCopy(doc, doc.fragmentOf(id));
+  const group = a.enhStereo, brackets = bracketedCopy(doc, doc.fragmentOf(id));
   const extra = a.s && a.s !== 1 ? { s: a.s } : {}, look = { ...extra, ...(a.color ? { color: a.color } : {}) };
   const said = new Map([bond, ...(doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!)].map((b) => [b.id, { of: stereoAnchor(doc, b), wedge: wedgeEnd(doc, b)?.at === id }]));
   const wedged = (b: Bond) => said.get(b.id)!.wedge;
@@ -102,6 +102,9 @@ export function expandBetween(doc: Doc, id: number): number[] {
     // (a plain bold or hashed bond read for the atom past it, which the atom drawn out here would now take: started at that one)
     else if (said.get(b.id)!.of !== id && now.a1 === ids[k] && stereoAnchor(doc, now) === ids[k]) doc.updateBond(now.id, { a1: now.a2, a2: now.a1, beginAttach: now.endAttach, endAttach: now.beginAttach });
   }
+  // (its stereo group goes to the atom that is the stereocentre)
+  const centre = ids[laterCentre(link) ?? 0];
+  if (group && centre !== id) { doc.updateAtom(id, { enhStereo: undefined }); doc.updateAtom(centre, { enhStereo: group }); }
   tookPlace(doc, a, ids);
   if (brackets) drawIn(doc, brackets, a, ids, bond);
   followBrackets(doc, brackets);

@@ -2131,6 +2131,9 @@ function compareNicknameSmiles(a: string, b: string): boolean {
 /** The diazo group's own name (diazoItems): one no label can write. */
 const DIAZO_GROUP = '=N2=';
 const FORMULA_ONLY: Record<string, string> = { C6H4: 'c1ccccc1', 'N2+': '[N+]#N', [DIAZO_GROUP]: '[N+]=[N-]' };
+/** An aryl group of no kind with this group on it (arylFirst), by a name no label can write. */
+const arylWith = (group: string, ar: string): string => `=${group} ${ar}=`;
+for (const group of ['CN', 'NO2', 'N3', 'NCO', 'NCS']) for (const ar of ['Ar', 'Het', 'HetAr']) FORMULA_ONLY[arylWith(group, ar)] = `*${NICKNAMES[group]}`;
 /** The phenylene's far atom, opposite the one that joins it to what is before it: its other bond, where the label gives no position. */
 const PHENYLENE_FAR = 3;
 const isPhenylene = (it: Item): boolean => 'tok' in it && it.tok.kind === 'nick' && it.tok.text === 'C6H4';
@@ -2141,7 +2144,7 @@ function nickGraph(name: string): MiniGraph {
   if (!g) {
     g = parseSmiles(NICKNAMES[name] ?? FORMULA_ONLY[name]);
     // (its undefined group is the one it names: the R of CO2R, Ar, Het)
-    const generic = /R\d*'*$/.exec(name)?.[0] ?? name;
+    const generic = /R\d*'*$/.exec(name)?.[0] ?? /^=\S+ (\w+)=$/.exec(name)?.[1] ?? name;
     for (const a of g.atoms) if (a.dummy) a.generic = generic;
     nickCache.set(name, g);
   }
@@ -3589,16 +3592,8 @@ function multipleBondFirst(items: Item[], ext: number): { items: Item[]; full: b
   if (cn && !aryl(next) && !(group && /^(?:C(?!l)|c|\[Si\]|S\(|\*$)/.test(group)) && !onCarbon(next) && !('tok' in next && next.tok.kind === 'el' && next.tok.count <= 1 && ['Si', 'Ge', 'Sn', 'N', 'P', 'As', 'F', 'Cl', 'Br', 'I'].includes(next.tok.text))) return null;
   const at = 'tok' in items[0] ? items[0].tok.at : undefined;
   const nick: Item = { tok: { kind: 'nick', text, count: 1, charge: '', ...(at !== undefined ? { at } : {}) } };
-  // (an aryl group of no kind with more after it is read as the phenylene of a nitrile or nitro compound with one, O2NArO as O2NC6H4O:
-  // joined by the end that has room, or by the aryl group where none has, O2NArBr)
-  if (aryl(next) && rest.length > 1 && !items.some((it) => 'tok' in it && it.tok.text === 'C6H4')) {
-    const ring = next as { tok: Token };
-    const put = (its: Item[], from: string, to: string): Item[] => its.map((it) => (isBond(it) ? it : 'group' in it ? { ...it, group: put(it.group, from, to) } : it.tok.kind === 'nick' && it.tok.text === from ? { ...it, tok: { ...it.tok, text: to } } : it));
-    const got = multipleBondFirst(put(items, ring.tok.text, 'C6H4'), ext);
-    if (!got?.full) return got && { ...got, items: put(got.items, 'C6H4', ring.tok.text) };
-    return { items: [next, { group: [nick], count: 1, charge: '', hang: true }, { group: rest.slice(1), count: 1, charge: '', hang: true }], full: false };
-  }
-  const reads = (its: Item[], m: number) => { const b = new LabelBuilder(m); b.seq(its); return !!b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.joinsLike() && b.isSaturated(); };
+  const reads = readsWhole;
+  if (aryl(next)) return arylFirst(nick, next, rest.slice(1), ext);
   const whole = [nick, ...rest];
   // (one with a group of any kind, O2NAr, has room there for the bond)
   const generic = () => { const b = new LabelBuilder(0); b.seq(whole); return b.g.atoms.some((x) => x.dummy); };
@@ -3607,8 +3602,6 @@ function multipleBondFirst(items: Item[], ext: number): { items: Item[]; full: b
   const acid = asAcid(whole);
   if (acid && reads(acid, 0)) return { items: whole, full: true };
   if (!ext) return null;
-  // (an aryl group of no kind has room for the bond, NCAr and N3Ar)
-  if (aryl(next)) return { items: [next, { group: [nick], count: 1, charge: '', hang: true }], full: false };
   for (let k = items.length - 1; k >= n; k--) {
     const it = items[k];
     // (an acetate's end, NO2CH2CO2, is joined by its O)
@@ -3624,6 +3617,20 @@ function multipleBondFirst(items: Item[], ext: number): { items: Item[]; full: b
     return out && reads(out, ext) ? { items: out, full: false } : null;
   }
   return null;
+}
+
+const readsWhole = (its: Item[], m: number): boolean => { const b = new LabelBuilder(m); b.seq(its); return !!b.finish() && b.whole() && !b.overValent().length && !b.shortOfHydrogens() && !b.joinsLike() && b.isSaturated(); };
+
+/**
+ * An aryl group of no kind with a nitrile, azide or nitro group written before it and `tail` after it, read as the aryl group with
+ * that on it: O2NArO as ArO, joined by its O. Where the tail has no room for the bond, NCAr, O2NArBr and NCArZnCl, it is joined by the aryl group.
+ */
+function arylFirst(nick: Item, ar: Item, tail: Item[], ext: number): { items: Item[]; full: boolean } {
+  const ring: Item = { tok: { ...(nick as { tok: Token }).tok, text: arylWith((nick as { tok: Token }).tok.text, (ar as { tok: Token }).tok.text) } }, whole = [ring, ...tail];
+  if (!ext || !tail.length) return { items: whole, full: false };
+  if (tail.some((it) => 'tok' in it && it.tok.kind === 'el' && isMetal(elementNumber(it.tok.text) ?? 0)) || (tail.length > 1 && 'tok' in tail[0] && tail[0].tok.kind === 'el' && tail[0].tok.text === 'I' && hypervalentLigands(tail.slice(1), 1)) || readsWhole(whole, 0)) return { items: [ar, { group: [nick], count: 1, charge: '', hang: true }, { group: tail, count: 1, charge: '', hang: true }], full: false };
+  const back = reversedItems(whole, ext);
+  return { items: back && back !== 'unread' ? back : whole, full: false };
 }
 
 /**

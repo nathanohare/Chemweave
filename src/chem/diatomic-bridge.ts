@@ -78,6 +78,16 @@ export function chargedBridge(doc: Doc, a: Atom): boolean {
 /** How a label between two atoms is joined by a bond at each end: its atoms, the bond that meets a later one of them, and which. The other bond meets the first. `gives`: as DiatomicBridge's. */
 export interface LabelBridge { graph: MiniGraph; second: number; at: number; gives?: number }
 
+/** The later atom of a label between two bonds, the CH(OH) of CH2CH(OH), where only that one can be a stereocentre: the label's R or S, and its stereo group, are that atom's. */
+export function laterCentre({ graph, at }: LabelBridge): number | undefined {
+  const on = (k: number) => graph.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ order: b.order, to: graph.atoms[b.a === k ? b.b : b.a] })).filter((x) => x.to.z !== 1 || !!x.to.iso);
+  const first = on(0);
+  return at && (first.length < 2 || (graph.atoms[0].z === 6 && first.some((x) => x.order !== 1))) && on(at).length === 2 ? at : undefined;
+}
+
+/** Whether an atom's R or S is that of a later atom of its label. */
+export const showsLaterCentre = (doc: Doc, id: number): boolean => { const link = labelBridge(doc, doc.atoms.get(id)); return !!link && laterCentre(link) !== undefined; };
+
 /** The atom of the label the bond meets, by the character it is drawn to (0: none said, or one past its end). */
 const charAt = (b: Bond, a: Atom): number => { const ch = (b.a1 === a.id ? b.beginAttach : b.endAttach) ?? 0; return ch < (a.label ?? '').length ? ch : 0; };
 
