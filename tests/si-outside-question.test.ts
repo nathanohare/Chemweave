@@ -16,7 +16,7 @@ const settled = (): Promise<void> => new Promise((r) => { setTimeout(r, 5); });
 async function press(label: string): Promise<void> {
   // (a "careful" button isn't pressed by the second click of a double-click)
   await new Promise((r) => { setTimeout(r, 600); });
-  [...document.querySelectorAll('dialog button')].find((b) => b.textContent === label)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  [...document.querySelectorAll('dialog button')].find((b) => b.textContent === label)?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   await settled();
 }
 
@@ -63,14 +63,39 @@ describe('a text typed here that another program changed too', () => {
   });
 });
 
+/** The SI page itself. */
+function page(): SiMode {
+  document.body.innerHTML = '<div id="work"></div>';
+  localStorage.setItem('si.livePreview', 'off');
+  const host: Record<string, unknown> = { contentsOf: () => null, pictureOf: () => '', analyze: async () => null, smiles: async () => null, siFacts: async (m: string[]) => m.map(() => null), sizeOf: () => null, siStyle: () => ({}), openDocuments: () => [], drawingFiles: () => null, contentsOfCdxml: () => null };
+  return new SiMode(new Proxy(host, { get: (t, k: string) => (k in t ? t[k] : () => undefined) }) as never);
+}
+
+describe('a figure pasted in a text that another program changed', () => {
+  it('is saved with the text by Keep Mine, also after Cancel', async () => {
+    const disk = new MemoryFolder('Example'), p = await SiProject.create(new JournalFolder(disk), 'Example'), s = await p.addSection('text', 'Notes'), file = `${s.folder}/content.txt`;
+    await disk.writeBytes(`${s.folder}/figures/a.png`, new Uint8Array([1, 2, 3]));
+    await p.setFigureEntry(s, 'f-1', { file: 'figures/a.png' });
+    await p.writeSectionText(s, '!figure{f-1}');
+    const m = page() as unknown as { show(d: unknown): void; pasteCopies(...a: unknown[]): void };
+    m.show({ id: 1, mode: 'si', name: 'x', si: p, sheetState: { pick: { kind: 'project' } } });
+    const box: SiRichBox = new SiRichBox('!figure{f-1}\n!figure{f-2}', { label: (r) => r, changed: () => { throw new Error('the text alone'); } }, true);
+    document.body.append(box.el);
+    await disk.writeText(file, 'Theirs.');
+    m.pasteCopies(s, '!figure{f-1}\n!figure{f-2}', [{ from: 'f-1', id: 'f-2', caption: '' }], new Set(), () => box, ['!figure{f-1}']);
+    await press('Cancel');
+    expect(await disk.readText(file)).toBe('Theirs.');
+    box.commit(); await settled();
+    await press('Keep Mine'); await press('');
+    expect([await disk.readText(file), Object.keys(s.data.figures as object)]).toEqual(['!figure{f-1}\n!figure{f-2}', ['f-1', 'f-2']]);
+  });
+});
+
 describe('a box of the page with the keys in it', () => {
   it('shows a value that changed meanwhile when it was only clicked in, and keeps what was typed', async () => {
-    document.body.innerHTML = '<div id="work"></div>';
-    localStorage.setItem('si.livePreview', 'off');
     const p = await SiProject.create(new JournalFolder(new MemoryFolder('Example')), 'Example');
     p.settings.title = 'Before'; await p.saveSettings();
-    const host: Record<string, unknown> = { contentsOf: () => null, pictureOf: () => '', analyze: async () => null, smiles: async () => null, siFacts: async (m: string[]) => m.map(() => null), sizeOf: () => null, siStyle: () => ({}), openDocuments: () => [], drawingFiles: () => null, contentsOfCdxml: () => null };
-    const m = new SiMode(new Proxy(host, { get: (t, k: string) => (k in t ? t[k] : () => undefined) }) as never);
+    const m = page();
     const draw = async (): Promise<void> => { (m as unknown as { shownKey: string }).shownKey = ''; m.refresh(); await new Promise((r) => { setTimeout(r, 100); }); };
     const box = (): HTMLInputElement => document.querySelector('.si-page input[aria-label="Title"]')!;
     m.show({ id: 1, mode: 'si', name: 'x', si: p, sheetState: { pick: { kind: 'project' } } } as never);

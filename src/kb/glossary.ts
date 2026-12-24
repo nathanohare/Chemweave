@@ -154,12 +154,16 @@ for (const { term } of [...GLOSSARY].sort((a, b) => b.term.length - a.term.lengt
 }
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
+/** Solvents with no entry of their own, before the hyphen of a pair ("MeOH-DCM", "hexanes-EtOAc"). */
+const UNEXPLAINED_SOLVENT = /(?:^|[^\p{L}\p{N}-])(?:MeOH|EtOH|i-?PrOH|H2O|water|hexanes?|heptanes?|pentane|toluene|benzene|dioxane|acetone|CH2Cl2|CHCl3|DCE)$/iu;
+
 /** The glossary term written at `at` as a word of its own, or null. */
-function termAt(text: string, at: number): string | null {
+function termAt(text: string, at: number, paired = false): string | null {
   const terms = TERMS_BY_START.get(text[at].toLowerCase());
   if (!terms || (at > 0 && WORD_CHAR.test(text[at - 1]))) return null;
-  // (after a hyphen, only behind a locant: the THF of "2-THF", not the DMF of "N-DMF")
-  if (at > 1 && text[at - 1] === '-' && /\p{L}[A-Za-z0-9]{0,20}$/u.test(text.slice(Math.max(0, at - 22), at - 1))) return null;
+  // (after a hyphen, only behind a locant or a solvent's own name: the THF of "2-THF" and the DMF of "DCM-DMF", not of "N-DMF")
+  const solvents = paired || (at > 1 && text[at - 1] === '-' && UNEXPLAINED_SOLVENT.test(text.slice(Math.max(0, at - 12), at - 1)));
+  if (at > 1 && !solvents && text[at - 1] === '-' && /\p{L}[A-Za-z0-9]{0,20}$/u.test(text.slice(Math.max(0, at - 22), at - 1))) return null;
   // (σp⁺ is another constant than σp, typed "σp+" or "sigma p-" as well)
   return terms.find((t) => text.slice(at, at + t.length).toLowerCase() === t && !/[\p{L}\p{N}⁺⁻]/u.test(text[at + t.length] ?? '')
     && !(/^(?:σ|sigma)/.test(t) && /^[+−-](?![\p{L}\p{N}])/u.test(text.slice(at + t.length, at + t.length + 2)))) ?? null;
@@ -177,9 +181,11 @@ export function explainPieces(text: string): { text: string; tip?: string }[] {
     return [tip ? { text, tip } : { text }];
   }
   const out: { text: string; tip?: string }[] = [];
-  let last = 0;
+  let last = 0, solvent = '';
   for (let i = 0; i < text.length; i++) {
-    const term = termAt(text, i);
+    // (the solvent a hyphen before this place joins to it; DMF-DMA and DMA-DMA are one reagent, an acetal, and no pair)
+    const pair = solvent && last === i - 1 && text[last] === '-' && !(/^dm[fa]$/.test(solvent) && /^dma(?![a-z])/i.test(text.slice(i, i + 4)));
+    const term = termAt(text, i, !!pair);
     if (term === null) continue;
     // with its deuterium after it the whole word is taken (DMSO-d6), explained by the part before; not with
     // another word, as in a solvent pair (DCM-MeOH, THF-H2O), whose first part alone the tooltip is about
@@ -187,6 +193,7 @@ export function explainPieces(text: string): { text: string; tip?: string }[] {
     if (i > last) out.push({ text: text.slice(last, i) });
     out.push({ text: text.slice(i, end), tip: glossaryTip(term)! });
     last = end;
+    solvent = glossaryEntry(term)!.kind === 'Solvent' ? term : '';
     i = end - 1;
   }
   if (last < text.length) out.push({ text: text.slice(last) });

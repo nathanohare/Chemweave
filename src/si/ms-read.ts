@@ -26,6 +26,7 @@ import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
 import { bracketsFor } from './cdxml-brackets';
 import { trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
+import { placesOf } from '../io/far-places';
 import { withOverlaidText, withoutGuides } from '../io/phonetic';
 import { WORD_MAX_COLS } from '../table';
 
@@ -482,6 +483,9 @@ function tableNoteCells(tbl: Element): string[][] {
   return out;
 }
 
+/** The fields of a table that are a reaction's results. */
+const RESULTS = ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'];
+
 /** A Word table as findTables() would give it: the first row with a results column (Entry / Yield / ee…) is the header; header rows above it are joined to its titles. */
 export function wordTable(rows: string[][]): P.Table | null {
   for (let h = 0; h < Math.min(4, rows.length); h++) {
@@ -489,8 +493,18 @@ export function wordTable(rows: string[][]): P.Table | null {
     const fields = header.map((c) => P.headerField(c));
     if (!(fields.some((f) => ['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(f)) && fields.some((f) => ['product_id', 'entry', 'substrate_id'].includes(f)))) continue;
     const titles = [...header];
-    for (const above of rows.slice(0, h)) {
-      if (new Set(above.filter((c) => c.trim())).size < 2) continue; // a title row across the table
+    // (columns with one title, told apart by the group over them: "Ligand L1" over Yield and ee, "Ligand L2" over Yield and ee)
+    const grouped = new Set<number>();
+    for (const aboveIn of rows.slice(0, h)) {
+      if (new Set(aboveIn.filter((c) => c.trim())).size < 2) continue; // a title row across the table
+      // (a row shorter than the columns has nothing over the last ones)
+      const above = [...aboveIn, ...header.slice(aboveIn.length).map(() => '')];
+      for (let k = 1; k < above.length; k++) {
+        const own = header[k]?.trim();
+        if (above[k].trim() || !own || !above[k - 1].trim() || RESULTS.includes(P.headerField(above[k - 1])) || header.filter((t) => t.trim() === own).length < 2) continue;
+        above[k] = above[k - 1];
+      }
+      for (let k = 0; k < above.length; k++) if (above[k].trim() && header[k]?.trim() && !RESULTS.includes(P.headerField(above[k])) && header.filter((t) => t.trim() === header[k].trim()).length > 1) grouped.add(k);
       for (let k = 0; k < Math.min(above.length, titles.length); k++) {
         const extra = above[k].trim();
         if (extra && !titles[k].includes(extra)) titles[k] = titles[k] ? `${titles[k]} ${extra}`.trim() : extra;
@@ -502,7 +516,26 @@ export function wordTable(rows: string[][]): P.Table | null {
       if (!cols.some((k) => row[k]?.trim())) continue;
       const cells: Record<string, string> = {};
       for (const k of cols) if (k < row.length && row[k].trim() && titles[k].trim()) cells[titles[k]] = row[k];
-      outRows.push({ cells, fields: P.rowFields(cells), bbox: [] as unknown as P.TableRow['bbox'] });
+      const fields = P.rowFields(cells);
+      // (two groups' results that differ: which is the row's isn't known)
+      for (const f of RESULTS) {
+        let own = cols.filter((k) => grouped.has(k) && row[k]?.trim() && P.headerField(titles[k]) === f);
+        const last = own.filter((k) => !/\b(?:crude|before|initial)\b/i.test(titles[k]));
+        if (new Set(own.map((k) => row[k].trim())).size < 2) continue;
+        // ("Crude" beside "Isolated", "Before" beside "After" recrystallization: the product's own is the other one)
+        if (last.length && last.length < own.length) own = last;
+        if (new Set(own.map((k) => row[k].trim())).size > 1) {
+          // ("ee / er" over an er: the er is as unknown)
+          if (f === 'er' || (f === 'ee' && own.some((k) => { const er = P.rowFields({ [titles[k]]: row[k] }).er; return er !== undefined && er === fields.er; }))) { delete fields.er; delete fields.ee_from_er; }
+          delete fields[f];
+          continue;
+        }
+        const one = P.rowFields({ [titles[own[0]]]: row[own[0]] });
+        if (one[f] !== undefined) fields[f] = one[f];
+        if (f === 'ee' && one.er !== undefined) { fields.er = one.er; if (one.ee === undefined) delete fields.ee; }
+        if ((f === 'er' || (f === 'ee' && one.er !== undefined)) && one.ee_from_er !== undefined) fields.ee_from_er = one.ee_from_er;
+      }
+      outRows.push({ cells, fields, bbox: [] as unknown as P.TableRow['bbox'] });
     }
     return { columns: titles, rows: outRows, bbox: [] as unknown as P.Table['bbox'] };
   }
@@ -766,8 +799,8 @@ export async function readCdxml(name: string, bytes: Uint8Array, toSmiles?: (mol
   }
   const all = iter(root);
   const bbox = (el: Element): Box | null => {
-    const v = (el.getAttribute('BoundingBox') ?? '').trim().split(/\s+/).filter(Boolean).map(Number);
-    if (v.length !== 4 || v.some((x) => !Number.isFinite(x))) return null;
+    const v = placesOf(el.getAttribute('BoundingBox'));
+    if (v.length !== 4) return null;
     return [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])];
   };
   const insideNode = (el: Element): boolean => { for (let q = el.parentElement; q; q = q.parentElement) if (q.tagName === 'n') return true; return false; };
@@ -777,7 +810,7 @@ export async function readCdxml(name: string, bytes: Uint8Array, toSmiles?: (mol
     let b = bbox(f);
     const nodes = kids(f).filter((c) => c.tagName === 'n');
     if (!b) {
-      const pts = nodes.map((n) => (n.getAttribute('p') ?? '').trim().split(/\s+/).slice(0, 2).map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
+      const pts = nodes.map((n) => placesOf(n.getAttribute('p')).slice(0, 2)).filter((p) => p.length === 2);
       if (pts.length) b = [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
     }
     if (b && nodes.length) frags.push({ id: String(f.getAttribute('id')), box: b, el: f });
@@ -879,9 +912,8 @@ function cdxmlArrows(all: Element[], bbox: (el: Element) => Box | null): number[
   const out: number[][] = [];
   for (const el of all) {
     if (el.tagName === 'arrow') {
-      const head = (el.getAttribute('Head3D') ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(Number);
-      const tail = (el.getAttribute('Tail3D') ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(Number);
-      if (head.length === 2 && tail.length === 2 && [...head, ...tail].every(Number.isFinite)) { out.push([...tail, ...head]); continue; }
+      const head = placesOf(el.getAttribute('Head3D')).slice(0, 2), tail = placesOf(el.getAttribute('Tail3D')).slice(0, 2);
+      if (head.length === 2 && tail.length === 2) { out.push([...tail, ...head]); continue; }
     } else if (!(el.tagName === 'graphic' && el.getAttribute('GraphicType') === 'Line' && !['', 'NoHead'].includes(el.getAttribute('ArrowType') ?? ''))) continue;
     const b = bbox(el);
     if (b) out.push(b);

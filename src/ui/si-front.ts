@@ -81,7 +81,11 @@ export class SiFrontPage {
 
   private save(redraw = false): Promise<void> {
     return this.track(async () => {
-      try { await this.p.saveSettings(); } catch (e) { this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000); }
+      try { await this.p.saveSettings(); } catch (e) {
+        this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000);
+        // (the page shows what is saved)
+        if (e instanceof ChangedOutsideError) redraw = true;
+      }
       if (redraw) this.host.redraw();
     });
   }

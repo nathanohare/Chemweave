@@ -873,6 +873,9 @@ const ATT_SHORT: Record<string, string> = { title: 'Header', struct_caption: 'Ca
 /** The extensions a pasted picture, or the original kept beside it, can have. */
 const PASTED_EXTS = ['svg', 'png', 'jpg', 'jpeg', 'emf', 'cdxml', 'pdf'];
 
+/** Whether a section keeps a figure's entry. */
+const hasFigure = (x: SiSection, id: string): boolean => !!x.data.figures && typeof x.data.figures === 'object' && !Array.isArray(x.data.figures) && Object.hasOwn(x.data.figures, id);
+
 /** The files offered by Insert ▸ HRMS Report (any file can still be dragged in). */
 const REPORT_EXTS = ['pdf', 'csv', 'tsv', 'txt', 'tab', 'asc', 'xy', 'dat', 'prn', 'xlsx', 'mzml', 'mzxml', 'mzdata', 'xml', 'mgf', 'jdx', 'dx', 'jcamp', 'jcm', 'cdf', 'nc', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'gif', 'svg'];
 
@@ -3693,20 +3696,24 @@ export class SiMode {
     const knew = [...box.knew], text = place(parseMarkup(`!figure{${id}}`)[0]);
     // (the figure gets the focus when the page is drawn again with it)
     this.focusTable = labelKey('figure', id);
-    await this.act(async () => {
+    const save = (t: string, was: readonly string[]): Promise<void> => this.act(async () => {
       // (the box's text shows an older project's captions as moved: they are moved first)
       await p.liftSectionCaptions(s, keepInline);
-      await p.checkSectionText(s, text, knew);
-      const file = await pics.writePending(rel);
-      await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
-      await p.writeSectionText(s, text);
-    });
+      await p.checkSectionText(s, t, was);
+      if (parseMarkup(t).some((x) => x.figure === id) && !hasFigure(s, id)) {
+        const file = await pics.writePending(rel!);
+        await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
+      }
+      await p.writeSectionText(s, t);
+      if (box.withPasted === save) box.withPasted = null;
+    }, true, undefined, () => box);
+    box.withPasted = save;
+    await save(text, knew);
   }
 
   /** The section that keeps a figure of a text (this one first), if one of the project's still does. */
   private figureSection(s: SiSection, id: string): SiSection | null {
-    const has = (x: SiSection): boolean => !!x.data.figures && typeof x.data.figures === 'object' && !Array.isArray(x.data.figures) && Object.hasOwn(x.data.figures, id);
-    return [s, ...(this.project?.sections ?? [])].find(has) ?? null;
+    return [s, ...(this.project?.sections ?? [])].find((x) => hasFigure(x, id)) ?? null;
   }
 
   /**
@@ -3735,17 +3742,23 @@ export class SiMode {
     // (the copy gets the focus when the page is drawn again with it)
     const last = copies[copies.length - 1];
     if (last) this.focusTable = labelKey('figure', last.id);
-    void this.act(async () => {
+    const save = (t: string, was: readonly string[]): void => void this.act(async () => {
       // (the box's text shows an older project's captions as moved: they are moved first)
       await p.liftSectionCaptions(s, keepInline);
-      await p.checkSectionText(s, text, knew);
+      await p.checkSectionText(s, t, was);
+      const placed = new Set(parseMarkup(t).map((x) => x.figure));
       for (const c of copies) {
+        // (taken out of the text again before it was saved, or saved already)
+        if (!placed.has(c.id) || hasFigure(s, c.id)) continue;
         const from = this.figureSection(s, c.from);
         if (!from) throw new SiProjectError('The copied figure is no longer in the project.');
         await p.copyTextFigure(from, c.from, s, c.id, c.caption);
       }
-      await p.writeSectionText(s, text);
+      await p.writeSectionText(s, t);
+      if (box().withPasted === save) box().withPasted = null;
     }, true, undefined, box, 'Paste');
+    box().withPasted = save;
+    save(text, knew);
   }
 
   /**
@@ -5259,14 +5272,14 @@ export class SiMode {
       goToSource: (src) => this.goToSource(src),
       labelOf: (src) => this.sourceLabel(src),
       read: async (src, owner) => sourceAccess(asProject(owner), src)?.read() ?? null,
-      write: async (src, text, owner) => {
+      write: async (src, text, owner, was) => {
         const p = asProject(owner);
         const a = sourceAccess(p, src);
         if (!a) throw new Error('The field is gone (deleted, or taken back by Undo).');
         // (one step of Undo; the SI page drawn again with the field's new value)
         const c = parseSrc(src)?.owner === 'c' ? p.compounds.find((x) => x.id === parseSrc(src)!.id) : undefined;
         let done = false;
-        const save = async (): Promise<void> => { await a.write(text); done = true; };
+        const save = async (): Promise<void> => { await a.write(text, was); done = true; };
         if (p !== this.project) await this.change(p, 'Edit in Live Preview', save);
         else await this.act(save, true, c);
         // (act says what went wrong and goes on: the preview must not take the text for saved)
@@ -5292,7 +5305,7 @@ export class SiMode {
             if (!a) throw new Error('The field is gone (deleted, or taken back by Undo).');
             if ((await a.read()) !== x.from) throw new Error(what === 'Replace' ? 'The text changed in the meantime. Run Find again and retry Replace.' : 'The text changed while it was being formatted. Select it and try again.');
           }
-          for (const { a, x } of access) await a!.write(x.text);
+          for (const { a, x } of access) await a!.write(x.text, x.from);
           if (items) await p.folder.writeText(PREVIEW_FORMAT_FILE, previewFormatsJson(items, file?.version));
           done = true;
         };
@@ -6498,7 +6511,7 @@ export class SiMode {
           k.stale = true;
           if (typed) this.whoseBox(p, e, typed());
           else {
-            this.whose(p, e, () => void this.act(f, redraw, only, typed, label, foldOnto), () => {});
+            this.whose(p, e, () => void this.act(f, redraw, only, typed, label, foldOnto), () => {}, false);
             this.redrawFailed = from;
             this.shownKey = '';
             try { this.refresh(); } finally { this.redrawFailed = null; }
@@ -6567,14 +6580,19 @@ export class SiMode {
 
   /** Whether the person is being asked whose version stays (asked once at a time). */
   private isAsking = false;
-  /** Something typed here was changed by another program too, and not saved: whose version stays is the person's to say (Cancel: what was typed stays in its box, unsaved). */
-  private whose(p: SiProject, e: ChangedOutsideError, mine: () => void, theirs: () => void): void {
-    if (this.isAsking) return;
+  /** Something typed here was changed by another program too, and not saved: whose version stays is the person's to say. Cancel: what was typed in a text stays in its box, unsaved (`isText`); a field shows what is saved. */
+  private whose(p: SiProject, e: ChangedOutsideError, mine: () => void, theirs: () => void, isText = true): void {
+    if (this.isAsking) { this.host.flash(e.message, 8000); return; }
     this.isAsking = true;
     p.asking(e);
-    void askChoice('Changed by Another Program', 'What you changed here was also changed in the project’s folder by another program since it was read. Whose version do you want to keep?', [
-      { value: 'cancel', label: 'Cancel' }, { value: 'theirs', label: 'Use the Other Version' }, { value: 'mine', label: 'Keep Mine', primary: true, careful: true },
-    ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops what you typed. Cancel saves nothing for now; you are asked again at the next save.`).then((pick) => {
+    const cancel = isText ? 'Cancel saves nothing for now; you are asked again at the next save.' : 'Cancel leaves the other version.';
+    void (e.unreadable
+      ? askChoice<'cancel' | 'theirs' | 'mine'>('File Can’t Be Read', 'Another program changed the file this is saved in, and it can’t be read now. It may be partly synced: wait a moment, then try again.', [
+        { value: 'mine', label: 'Replace the File', careful: true }, { value: 'cancel', label: 'Cancel', primary: true },
+      ], 'cancel', `File: ${e.path}. Replace the File saves it as this project has it, with your change; what the other program changed in it is lost (Undo brings the file back). ${isText ? cancel : 'Cancel saves nothing.'}`)
+      : askChoice<'cancel' | 'theirs' | 'mine'>('Changed by Another Program', 'What you changed here was also changed in the project’s folder by another program since it was read. Whose version do you want to keep?', [
+        { value: 'cancel', label: 'Cancel' }, { value: 'theirs', label: 'Use the Other Version' }, { value: 'mine', label: 'Keep Mine', primary: true, careful: true },
+      ], 'cancel', `File: ${e.path}. Keep Mine replaces the other version (Undo brings it back). Use the Other Version drops what you typed. ${cancel}`)).then((pick) => {
       this.isAsking = false;
       if (this.project !== p || pick === 'cancel') return;
       if (pick === 'mine') { p.keepMine(e); mine(); } else theirs();
@@ -8429,7 +8447,7 @@ export class SiMode {
       const got = addStructures(d, ins, p.key);
       added = got.added.length;
       known = got.known.length;
-      return noteMentions(got.lib, p.key, ins.map((x) => ({ smiles: x.smiles, ...(x.label ? { label: x.label } : {}) })));
+      return noteMentions(got.lib, p.key, ins.map((x) => ({ smiles: x.smiles, molfile: x.molfile, ...(x.label ? { label: x.label } : {}) })));
     });
     const { notSavedYet } = await import('./message-wait');
     const unsaved = notSavedYet(lib.unsavedWhy?.() ?? '');
