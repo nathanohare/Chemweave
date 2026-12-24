@@ -6,6 +6,6 @@ Fixed: Files: Such an ion is saved as itself in a Chem4Word drawing, too.
 Fixed: Files: Opening a ChemDraw file with a rectangle, line, symbol or bracket whose place is damaged says that it was left out.
 Fixed: Document: White text on a color gradient that starts pale and ends dark is pasted in the usual text color, so it can be read without the gradient.
 Fixed: Files: The E/Z label of a bond drawn at a quarter of its size keeps following Settings after the drawing is saved to a .cdx file.
-Added: Canvas: Show Structure in the menu of a compound in the R-Group Table shows its whole structure, so it can be seen with the keyboard, too.
+Fixed: Canvas: The whole structure of a compound in the R-Group Table can be shown with the keyboard, too: Show Structure in the menu of its row.
 Fixed: Canvas: A column without a heading that was deleted from the R-Group Table is offered again by + when it has values.
 Fixed: Spreadsheet: A custom view saved by an earlier version no longer leaves rows outside its filter marked as filtered.
