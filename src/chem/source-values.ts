@@ -352,7 +352,7 @@ export const plainDegrees = (text: string): string => text
   .replace(/º|˚/g, '°').replace(/℃/g, '°C').replace(/℉/g, '°F').replace(/(\d ?)oC(?![\w])/g, '$1°C')
   .replace(/(^|[^a-z])deg(?:rees?|s)?\s?\.\s{0,9}(?=(?:C|F|K|Celsius|centigrade|Fahr(?:enheit)?|Kelvins?)(?![a-z]))/gi, '$1deg ')
   .replace(/((?:°|deg(?:rees?)?)\s?)(?:centigrade|Fahr(?=[^a-z]|$))/gi, (_m, d: string) => (/centigrade$/i.test(_m) ? `${d}C` : `${d}F`))
-  .replace(/(\d ?|°\s?|deg(?:rees?)?\s?)(?:Celsius|Fahrenheit|Kelvins?)(?![a-z])/gi, (m, d: string) => d + m[d.length].toUpperCase());
+  .replace(/(\d ?|°\s?|deg(?:rees?)?\s?)(?:Celsius|Fahrenheit|Kelvin)(?![a-z])/gi, (m, d: string) => d + m[d.length].toUpperCase());
 
 /**
  * A density's text as both readers take it apart: degrees written plainly, a

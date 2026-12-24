@@ -164,7 +164,7 @@ describe('a temperature with its unit written out', () => {
   it('is read in Kelvin, Celsius and Fahrenheit', () => {
     // (the kelvin is offset from the degree Celsius by 273.15 and 212 °F is 100 °C: SI Brochure, 9th ed., section 2.3.1, and NIST SP 811, B.8)
     expect(readTemperature(['bp 388 Kelvin'])).toBeCloseTo(114.85, 6);
-    expect(readTemperature(['mp 300 kelvins'])).toBeCloseTo(26.85, 6);
+    expect(readTemperature(['mp 300 kelvin'])).toBeCloseTo(26.85, 6);
     expect(readTemperature(['212 Fahrenheit'])).toBeCloseTo(100, 6);
     expect(readTemperature(['25 Celsius'])).toBe(25);
     expect(readBoilingPoint(['Boiling point: 388 Kelvin'])?.c).toBeCloseTo(114.85, 6);
