@@ -643,23 +643,41 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     return !!up && !BLOCKS.has(up.tagName.toUpperCase()) && textAfter(up);
   };
 
-  /** A comment, spaces, or a tag round nothing (one inside another too), but not a picture or a line break. */
-  const nothing = (n: Node): boolean => {
-    let k = n;
-    // bounded: one step down the tree each time
-    while (k.nodeType === 1 && k.firstChild && !k.firstChild.nextSibling && !BLOCKS.has(k.nodeName.toUpperCase())) k = k.firstChild;
-    if (k.nodeType === 1) return !k.firstChild && !BLOCKS.has(k.nodeName.toUpperCase()) && !/^(TD|TH|BR|HR|IMG|SVG|INPUT|CANVAS|OBJECT|EMBED|VIDEO|IFRAME)$/i.test(k.nodeName);
-    return k.nodeType === 8 || !(k.nodeValue ?? '').trim();
+  /** Whether an element keeps its text's spaces and line breaks (<pre>, or white-space: pre on it or round it). */
+  const keepsSpaces = (el: Element | null): boolean => {
+    for (let e = el; e; e = e.parentElement) {
+      const ws = styleDecl(e, 'white-space');
+      if (ws) return /^pre(-wrap)?$/i.test(ws);
+      if (e.tagName.toUpperCase() === 'PRE') return true;
+    }
+    return false;
+  };
+  /**
+   * A comment, spaces, what isn't shown (a style), or tags with nothing else in them, but not a picture, a line break or a tab that is kept as text.
+   * `left`: how many more nodes are read (a tag round more than that is taken to hold something).
+   */
+  const nothing = (n: Node, left: { n: number }): boolean => {
+    const todo = [n];
+    for (let x = todo.pop(); x; x = todo.pop()) {
+      if (--left.n < 0) return false;
+      const tag = x.nodeName.toUpperCase(), text = x.nodeType === 3 ? x.nodeValue ?? '' : '';
+      if (text.trim() || (text.includes('\t') && !/[\r\n]/.test(text) && keepsSpaces(x.parentElement))) return false;
+      if (x.nodeType !== 1 || (SKIP.has(tag) && tag !== 'O:P')) continue;
+      if (BLOCKS.has(tag) || /^(TD|TH|BR|HR|IMG|SVG|INPUT|CANVAS|OBJECT|EMBED|VIDEO|IFRAME)$/.test(tag)) return false;
+      for (let c = x.firstChild, m = 0; c && m <= left.n; c = c.nextSibling, m++) todo.push(c);
+    }
+    return true;
   };
 
   /** Does the block this node is in end right after it, or another block start there? */
   const blockEnds = (n: Node): boolean => {
     const block = (x: Node | null) => x?.nodeType === 1 && (BLOCKS.has(x.nodeName.toUpperCase()) || /^(TD|TH|BODY)$/i.test(x.nodeName));
+    const left = { n: 200 };
     for (let at: Node | null = n; at; at = at.parentNode) {
       if (at !== n && block(at)) return true;
       let s = at.nextSibling;
       // (past spaces, a comment, as the clipboard's EndFragment, and tags with nothing in them; not past more than a page has, as a made-up one could)
-      for (let k = 0; s && k < 200 && nothing(s); k++) s = s.nextSibling;
+      while (s && nothing(s, left)) s = s.nextSibling; // bounded: `left` runs out
       if (s) return block(s);
     }
     return true;

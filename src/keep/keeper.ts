@@ -7,7 +7,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Workspace, Tab, SaveHow } from '../workspace';
 import { type FileRef, stampOf, readRef, readPath, fileMissing, pathFound, baseName, extensionOf, withExtension, saveQuestionOpen } from '../io/files';
 import { readWebStamp } from '../ui/shell-guards';
-import { waitsForPermission } from '../recent-handles';
+import { mayWrite, waitsForPermission } from '../recent-handles';
 import { isModal } from '../ui/popup-host';
 import { browserVersionKey } from './version-handles';
 import { samePath, PathMap } from '../io/same-path';
@@ -499,6 +499,12 @@ export class Keeper {
     // saving over a file someone or something else has changed since it was opened or saved here
     if (sameRef(tab.ref, ref) && (tab.stamp || tab.stampUnknown) && p.changedOnDisk !== 'ignore' && !this.isWriting(tab)) {
       const writes = this.writes.get(tab.id) ?? 0;
+      // (after a reload the browser asks again before a file can be looked at: asked here, straight after the
+      // click or key, or a change made meanwhile would be written over with nothing said)
+      if (how === 'saved' && ref.kind === 'handle' && 'requestPermission' in ref.handle && await waitsForPermission(ref.handle) && !(await mayWrite(ref.handle, true))) {
+        this.host.flash(`The browser didn’t allow saving to ${name}. File ▸ Save As saves it elsewhere.`, 8000);
+        return 'stop';
+      }
       const web = ref.kind === 'handle' ? await readWebStamp(ref.handle) : null;
       const disk = web ? web.now : await stampOf(ref);
       // (a path the browser can't look at is taken as gone, as before: AutoSave waits rather than writing a new file; a browser that has to ask for permission first says nothing of the file)
