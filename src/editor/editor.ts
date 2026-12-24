@@ -28,6 +28,7 @@ import { OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templat
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, joinHapto, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
+import { expandBetween, expandsBetween } from '../chem/expand-bridge';
 import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlaceSmiles, labelSmiles, ligandTemplateFor, oneBondSmiles } from '../chem/expand';
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
@@ -3562,7 +3563,7 @@ export class Editor {
   /** Is the selection still the structure Tab last picked? */
   private tabPickedNow(): boolean { return this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(','); }
 
-  /** The selected labels Expand Label can draw out: ligands on a metal (by template) and other labels (by SMILES). */
+  /** The selected labels Expand Label can draw out: ligands on a metal and labels with a bond at each end (without the engine: `template`), and other labels (by SMILES). */
   expandableLabels(): { id: number; template: boolean; smiles: string | null }[] {
     const doc = this.doc;
     const out: { id: number; template: boolean; smiles: string | null }[] = [];
@@ -3577,6 +3578,7 @@ export class Editor {
         const smiles = oneBondSmiles(doc, a);
         if (smiles || !labelSmiles(a, deg)) out.push({ id, template: false, smiles });
       }
+      else if (expandsBetween(doc, a)) out.push({ id, template: true, smiles: null });
       else { const smiles = inPlaceSmiles(doc, a); if (smiles) out.push({ id, template: false, smiles }); }
     }
     return out;
@@ -3596,7 +3598,7 @@ export class Editor {
       for (const { id, template } of list) {
         if (!doc.atoms.has(id)) continue;
         const mb = molblocks.get(id);
-        const ids = template ? expandLigand(doc, id, full) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
+        const ids = template ? (expandsBetween(doc, doc.atoms.get(id)) ? expandBetween(doc, id) : expandLigand(doc, id, full)) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
         // (none added: not expanded, a molfile the reader couldn't read)
         if (ids?.length) { added.push(...ids); n++; }
       }
