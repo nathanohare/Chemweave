@@ -120,7 +120,7 @@ const MAX_BORDER_SPACE = 31;
 const usualSpace = (side: string): number => (side === 'left' || side === 'right' ? BORDER_SPACE.x : BORDER_SPACE.y);
 /** A paragraph's lines' distances from its text as docx-read keeps them with it (ParaStyle.wpx), where one isn't the usual. */
 function spaceKept(b: ParaBorders, space: ParaState['space']): string | undefined {
-  const own = Object.entries(space ?? {}).filter(([side]) => b[side as keyof ParaBorders]);
+  const own = Object.entries(space ?? {}).filter(([side, n]) => b[side as keyof ParaBorders] && n !== undefined);
   if (!own.some(([side, n]) => n !== usualSpace(side))) return undefined;
   return JSON.stringify({ bsp: JSON.stringify(Object.fromEntries(own.map(([side, n]) => [side, String(n)]))) });
 }
@@ -829,7 +829,7 @@ class RtfReader {
           if ((end < x.length && whole === piece && !sep!.trim()) || !whole.split(',').every((p) => isPageLabel(p.trim()))) break;
           // (after a space, a letter or a capital can be the entry's own: "vitamin C", "vitamin B12", "factor VIII")
           // (after another one, a capital that is no page number likely: "vitamin; C")
-          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(whole)) places.push(i);
+          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|[IVXL]{1,10}[-\u2013][IVXL]{1,10}\b|passim)/.test(whole)) places.push(i);
           end = i;
         }
         // (an entry that ends in numbers of its own has few of them)
@@ -1039,7 +1039,8 @@ class RtfReader {
     const word = s.slice(this.i, j);
     let k = j;
     if (s[k] === '-' || /\d/.test(s[k] ?? '')) { k++; while (k < s.length && /\d/.test(s[k])) k++; }
-    const num = k > j ? Number(s.slice(j, k)) : null;
+    // (a minus sign with no digits after it is no number)
+    const num = k > j && s.slice(j, k) !== '-' ? Number(s.slice(j, k)) : null;
     if (s[k] === ' ') k++;
     this.i = k;
     this.word(word, num);
@@ -1858,8 +1859,10 @@ class RtfReader {
       case 'brdrt': case 'brdrb': case 'brdrl': case 'brdrr': case 'brdrbtw':
         this.edge = ruleLine(GRID_LINE, '#000000', 'none');
         this.ps.border = { ...this.ps.border, [PARA_SIDES[w]]: this.edge };
+        // (a line given again has only the distance said with it)
+        if (this.ps.space) this.ps.space = { ...this.ps.space, [PARA_SIDES[w]]: undefined };
         return;
-      case 'box': { const e = (this.edge = ruleLine(GRID_LINE, '#000000', 'none')); this.ps.border = { ...this.ps.border, top: e, left: e, bottom: e, right: e }; return; }
+      case 'box': { const e = (this.edge = ruleLine(GRID_LINE, '#000000', 'none')); this.ps.border = { ...this.ps.border, top: e, left: e, bottom: e, right: e }; if (this.ps.space) this.ps.space = { ...this.ps.space, top: undefined, left: undefined, bottom: undefined, right: undefined }; return; }
       case 'cbpat': this.ps.back = n ?? 0; return;
       case 'cfpat': this.ps.fore = n ?? 0; return;
       case 'shading': this.ps.shade = n ?? 0; return;
