@@ -59,7 +59,7 @@ describe('typing after a Fix in an SI Project', () => {
       return true;
     }) as typeof document.execCommand;
   });
-  it.each([['PdCl2', 'PdCl<sub>2</sub>', ['subscript']], ['PdCl2 was added', 'PdCl<sub>2</sub> was added', ['subscript']], ['H2O was added', 'H<sub>2</sub>O was added', []], ['x<sup>a PdCl2</sup>', 'x<sup>a PdCl<sub>2</sub></sup>', ['subscript']], ['x<span style="vertical-align: super;">a PdCl2</span>', 'x<span style="vertical-align: super;">a PdCl<sub>2</sub></span>', ['subscript']]])('%s: goes on beside the line, not in the subscript', (text, html, commands) => {
+  it.each([['PdCl2', 'PdCl<sub>2</sub>', ['subscript']], ['PdCl2 was added', 'PdCl<sub>2</sub> was added', ['subscript']], ['PdCl2 and PdCl2', 'PdCl<sub>2</sub> and PdCl<sub>2</sub>', ['subscript']], ['H2O was added', 'H<sub>2</sub>O was added', []], ['x<sup>a PdCl2</sup>', 'x<sup>a PdCl<sub>2</sub></sup>', ['subscript']], ['x<span style="vertical-align: super;">a PdCl2</span>', 'x<span style="vertical-align: super;">a PdCl<sub>2</sub></span>', ['subscript']]])('%s: goes on beside the line, not in the subscript', (text, html, commands) => {
     said.length = 0;
     const box = document.createElement('div');
     box.className = 'si-rich';
@@ -69,7 +69,7 @@ describe('typing after a Fix in an SI Project', () => {
     document.body.append(box);
     checkSpelling(box);
     spellingMenu(box, new MouseEvent('contextmenu', { clientX: 5, clientY: 5, cancelable: true }));
-    [...document.querySelectorAll<HTMLButtonElement>('.popup-menu button')].find((b) => b.textContent!.startsWith('Fix:'))!.click();
+    [...document.querySelectorAll<HTMLButtonElement>('.popup-menu button')].find((b) => b.textContent!.startsWith(/PdCl2.*PdCl2/.test(text) ? 'Fix All' : 'Fix:'))!.click();
     expect([box.innerHTML, said]).toEqual([`<div>${html}</div>`, commands]);
   });
 });

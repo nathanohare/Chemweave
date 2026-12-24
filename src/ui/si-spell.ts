@@ -353,10 +353,12 @@ function fix(box: HTMLElement, found: Found): void {
   const issue = findIssues(text, lookOf(at, block), leave(), typingPrefs.chemCheckRules)
     .find((i) => i.kind === found.issue.kind && at[i.end - 1][0] === endContainer && at[i.end - 1][1] + 1 === endOffset);
   if (!issue) return;
-  const grow = issue.edits.reduce((n, e) => n + (e.text !== undefined ? e.text.length - (e.end - e.start) : 0), 0);
   applyEdits(box, block, issue.edits);
-  caretAt(block, issue.end + grow);
+  caretAt(block, issue.end + growth(issue.edits));
 }
+
+/** How many characters longer these changes make their text. */
+const growth = (edits: readonly FixEdit[]): number => edits.reduce((n, e) => n + (e.text !== undefined ? e.text.length - (e.end - e.start) : 0), 0);
 
 /** The caret after character `index - 1` of a paragraph. */
 function caretAt(block: Block, index: number): void {
@@ -383,8 +385,11 @@ function fixAll(box: HTMLElement): number {
   for (const block of blocksOf(box)) {
     const { text, at } = textOf(block);
     const issues = findIssues(text, lookOf(at, block), leave(), typingPrefs.chemCheckRules);
+    if (!issues.length) continue;
     n += issues.length;
-    applyEdits(box, block, issues.flatMap((i) => i.edits));
+    const edits = issues.flatMap((i) => i.edits);
+    applyEdits(box, block, edits);
+    caretAt(block, issues.reduce((e, i) => Math.max(e, i.end), 0) + growth(edits));
   }
   checkSpelling(box);
   return n;
