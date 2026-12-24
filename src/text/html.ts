@@ -383,6 +383,17 @@ const KEPT = { ' ': '\ufdd0', '\t': '\ufdd1', '\n': '\ufdd2' } as const;
 const kept = (s: string): string => s.replace(/[\ufdd0-\ufdd2]/g, '').replace(/\r\n?/g, '\n').replace(/[ \t\n]/g, (ch) => KEPT[ch as keyof typeof KEPT]);
 const unkept = (s: string): string => s.replace(/\ufdd0/g, ' ').replace(/\ufdd1/g, '\t');
 
+/** An element its page or Word hides (display: none, or Word's mso-hide: all, in its own style; the hidden attribute): nobody saw its text when it was copied. */
+const notShown = (el: Element): boolean => {
+  const style = el.getAttribute('style') ?? '';
+  const display = /display/i.test(style) ? styleDecl(el, 'display') : null;
+  return display ? /^none$/i.test(display) : el.hasAttribute('hidden') || (/mso-hide/i.test(style) && /^all$/i.test(styleDecl(el, 'mso-hide') ?? ''));
+};
+/** Take what isn't shown out of pasted HTML, before any of it is read. A table's hidden rows and cells stay, as Excel pastes those of the cells copied, so its columns stay in line. */
+export function dropHidden(dom: Document): void {
+  for (const el of dom.querySelectorAll('[style], [hidden]')) if (!/^(?:HTML|BODY|TBODY|THEAD|TFOOT|TR|TD|TH|COL|COLGROUP)$/i.test(el.tagName) && notShown(el)) el.remove();
+}
+
 /**
  * The text under a node, by a walk of its own (no recursion): style and script text, and Word's list markers (the text
  * between [if !supportLists] and [endif] comments, and "mso-list: ignore" spans), are left out. A line break (BR) and the
@@ -430,8 +441,9 @@ function plainTextOf(root: Node, pre = false): string {
  * Read styled text from HTML. Bold, italic, underline, subscripts, superscripts and colours
  * come with the text; with `keepFonts` its fonts and sizes do too (otherwise the text takes
  * those of the text it is pasted into). Lists come as lists, and alignment with each paragraph.
+ * What isn't shown is left out, unless `hidden` keeps it (HTML a file holds, whose text must not be lost).
  */
-export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): ClipText | null {
+export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: boolean } = {}): ClipText | null {
   const dom = new DOMParser().parseFromString(html, 'text/html');
   const own = dom.querySelector(`[${OWN_ATTR}]`);
   if (own) {
@@ -456,6 +468,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       if (v) return { runs: rt.normalizeRuns(v.runs), paras: fitParas(v.paras, paraCount(rt.plainText(v.runs))) };
     } catch { /* read it as HTML */ }
   }
+  if (!opts.hidden) dropHidden(dom);
   const runs: TextRun[] = [];
   const paras: ParaStyle[] = [{}];
   let started = false;
@@ -663,8 +676,9 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     for (let x = todo.pop(); x; x = todo.pop()) {
       if (--left.n < 0) return false;
       const tag = x.nodeName.toUpperCase(), text = x.nodeType === 3 ? x.nodeValue ?? '' : '';
-      if (text.trim() || (text.includes('\t') && !/[\r\n]/.test(text) && keepsSpaces(x.parentElement))) return false;
+      if (text.trim() || (/^[^\r\n]*\t/.test(text) && keepsSpaces(x.parentElement))) return false;
       if (x.nodeType !== 1 || (SKIP.has(tag) && tag !== 'O:P')) continue;
+      if (/mso-tab-count\s*:/i.test((x as Element).getAttribute('style') ?? '')) return false;
       if (BLOCKS.has(tag) || /^(TD|TH|BR|HR|IMG|SVG|INPUT|CANVAS|OBJECT|EMBED|VIDEO|IFRAME)$/.test(tag)) return false;
       for (let c = x.firstChild, m = 0; c && m <= left.n; c = c.nextSibling, m++) todo.push(c);
     }
