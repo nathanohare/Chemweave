@@ -23,7 +23,7 @@ import type { BorderLine, Contents, Justify, ParaBorders, ParaStyle, PictureFx, 
 import type { DocStyle } from '../style';
 import { PAGE_SWITCHES, fieldText, pageSwitchFormat } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, roomyPage, MIN_PAPER, MOST_PAPER, MOST_SIZE, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
+import { BOX_PAD, roomyPage, MIN_PAPER, MOST_PAPER, MOST_SIZE, COMPOUND, SHADOWS, emptyContents, pruneObjects, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
@@ -2890,7 +2890,8 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   let pages = deps.pages;
   if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); pages = pagesApart(pages, parasAfterCuts(t.runs)); t = decideEverywhere(t, true); }
   // (a compound number whose own mention was deleted made real in the first one left, as docx-write and rtf do: the numbers after it stay fields)
-  t = promoteCompoundMentions(t);
+  // (and only the objects the text still uses, as rtf has it: a bookmark in one that was deleted is not where its name stays)
+  t = pruneObjects(t);
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: a text:p can't hold a table)

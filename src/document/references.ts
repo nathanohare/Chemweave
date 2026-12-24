@@ -517,7 +517,10 @@ function raiseTags(text: string): string {
 export function plainTitle(text: string): string {
   // (the entities first, one at a time; the x on each side keeps one that is a space)
   const decoded = text.replace(/&#?\w+;/g, (e) => namedChar(e.slice(1, -1)) ?? stripTags(`x${e}x`).slice(1, -1));
-  return raiseTags(decoded).replace(TITLE_TAG, (t) => (/^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : '')).replace(/\s+/g, ' ').trim();
+  // (again until none is left, so that one cut in two by another (<<i>i>) goes too; 20 times at most, so a damaged record can't hold the app up)
+  let bare = raiseTags(decoded);
+  for (let was = '', n = 0; was !== bare && n < 20; n++) { was = bare; bare = bare.replace(TITLE_TAG, (t) => (/^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : '')); }
+  return bare.replace(/\s+/g, ' ').trim();
 }
 
 /** Text without HTML tags, and with its entities as their characters. */
@@ -536,8 +539,8 @@ function stripTags(text: string): string {
 /** Any tag, by its form (a name, then attributes with values), and comments: publishers send Crossref titles with tags of their own (<inline-formula>, <named-content content-type="…">). */
 const ANY_TAG = /<[!/]?[a-z-][^<>]*>/gi;
 const isTag = (t: string): boolean => t.startsWith('<!--') || t.includes('="') || t.includes("='") || /^<\/?[a-z][\w:.-]*\s?\/?>$/i.test(t);
-/** A text from Crossref without its tags, whatever they are. What only looks like one ("n < 5 and m > 3") stays. */
-const untagged = (text: string): string => {
+/** A title, journal, publisher or name from Crossref, a reference manager or a file without its tags, whatever they are. What only looks like one ("n < 5 and m > 3") stays. */
+export const untagged = (text: string): string => {
   // again until none is left, so a tag cut in two by another (<<b-x>b-x>) goes too; 20 times at most, so a damaged record can't hold the program up
   let bare = plainTitle(text);
   for (let was = '', n = 0; was !== bare && n < 20; n++) { was = bare; bare = bare.replace(ANY_TAG, (t) => (isTag(t) ? '' : t)); }
@@ -554,8 +557,9 @@ export function fromCrossref(m: Json): Reference {
   const type: RefType = ({ 'journal-article': 'article', book: 'book', monograph: 'book', 'edited-book': 'book', 'book-chapter': 'chapter', dissertation: 'thesis', 'posted-content': 'misc' } as Record<string, RefType>)[ctype] ?? 'misc';
   const authors: string[] = [];
   for (const a of arr(m.author) as Json[]) {
-    if (a && str(a.family)) authors.push(`${str(a.family)}, ${str(a.given)}`.trim().replace(/,$/, ''));
-    else if (a && str(a.name)) authors.push(groupAuthor(str(a.name)));
+    const family = untagged(str(a?.family)), group = untagged(str(a?.name));
+    if (family) authors.push(`${family}, ${untagged(str(a.given))}`.trim().replace(/,$/, ''));
+    else if (group) authors.push(groupAuthor(group));
   }
   const dated = [m['published-print'], m['published-online'], m.issued].find((d) => d && typeof d === 'object' && arr((d as Json)['date-parts']).length) as Json | undefined;
   const first = arr(arr(dated?.['date-parts'])[0])[0];
@@ -566,7 +570,7 @@ export function fromCrossref(m: Json): Reference {
     title: untagged(str(arr(m.title)[0])),
     journal: untagged(short[0] ?? full[0] ?? ''),
     year: first ? str(first) : '',
-    volume: str(m.volume), issue: str(m.issue), pages: str(m.page) || str(m['article-number']),
+    volume: untagged(str(m.volume)), issue: untagged(str(m.issue)), pages: untagged(str(m.page) || str(m['article-number'])),
     doi: str(m.DOI),
     publisher: type === 'book' || type === 'chapter' ? untagged(str(m.publisher)) : '',
   });
@@ -754,7 +758,7 @@ function bibtexFields(body: string): Record<string, string> {
 function bibtexNames(field: string): string[] {
   const names: string[] = [];
   const and = /\sand(?=\s)/iy;
-  const plain = (s: string) => plainTitle(delatex(s));
+  const plain = (s: string) => untagged(delatex(s));
   // (`shut`: where the brace group the name starts with ends)
   let depth = 0, from = 0, shut = -1;
   const end = (to: number, last = false) => {
@@ -805,11 +809,11 @@ export function parseBibtex(text: string): Reference[] {
     const type = ({ article: 'article', book: 'book', inbook: 'chapter', incollection: 'chapter', phdthesis: 'thesis', mastersthesis: 'thesis', thesis: 'thesis', online: 'web', misc: 'misc' } as Record<string, RefType>)[kind] ?? 'misc';
     const authors = bibtexNames(e.author ?? '');
     refs.push(cleanRef({
-      type, authors, title: plainTitle(delatex(e.title ?? '')),
-      journal: plainTitle(delatex(e.journal || e.journaltitle || e.booktitle || '')),
+      type, authors, title: untagged(delatex(e.title ?? '')),
+      journal: untagged(delatex(e.journal || e.journaltitle || e.booktitle || '')),
       year: delatex(e.year || (e.date ?? '').slice(0, 4)),
       volume: delatex(e.volume ?? ''), issue: delatex(e.number ?? ''), pages: delatex(e.pages || e.eid || e['article-number'] || e.articleno || ''), doi: delatexAddress(e.doi ?? ''), url: delatexAddress(e.url ?? ''),
-      publisher: plainTitle(delatex(e.publisher || e.school || e.institution || '')), note: plainTitle(delatex(e.note ?? '')),
+      publisher: untagged(delatex(e.publisher || e.school || e.institution || '')), note: plainTitle(delatex(e.note ?? '')),
     }));
   }
   return refs;
@@ -824,10 +828,10 @@ function risRef({ tags: e, AU }: RisEntry): Reference {
   // (C7 is an article's number, where it has no pages)
   const pages = e.SP && e.EP ? `${e.SP}–${e.EP}` : e.SP || e.EP || (type === 'article' ? e.C7 : '') || '';
   return cleanRef({
-    type, authors: AU.map(plainTitle), title: plainTitle(e.TI || e.T1 || ''),
-    journal: plainTitle(e.J2 || e.JO || e.JA || e.T2 || e.JF || ''),
+    type, authors: AU.map(untagged), title: untagged(e.TI || e.T1 || ''),
+    journal: untagged(e.J2 || e.JO || e.JA || e.T2 || e.JF || ''),
     year: (e.PY || e.Y1 || e.DA || '').slice(0, 4), volume: e.VL ?? '', issue: e.IS ?? '', pages,
-    doi: e.DO ?? '', url: e.UR ?? '', publisher: plainTitle(e.PB ?? ''), note: plainTitle(e.N1 ?? ''),
+    doi: e.DO ?? '', url: e.UR ?? '', publisher: untagged(e.PB ?? ''), note: plainTitle(e.N1 ?? ''),
   });
 }
 

@@ -186,28 +186,34 @@ function overlaidPart(part: string): { text: string; at: string } | null {
   return { text: text.replace(/\\([\\(),;])/g, '$1').replace(/[\u0000-\u001f\u007f]/g, ''), at: moved ? moved[1].toLowerCase() : '' };
 }
 
+/** What a field's result can show without text. */
+const SHOWS = ['sym', 'drawing', 'pict', 'object'];
+
 /**
  * A Word part whose EQ fields that lay characters over one another, with no result of their own, have as text what overlaidText gives: for the readers
  * that read a part's text and no fields.
  */
 export function withOverlaidText(doc: Document): void {
   for (const el of elementsNamed(doc, 'fldSimple')) {
-    const got = held(el).every((c) => c.nodeType !== 1) ? overlaidText(el.getAttributeNS(el.namespaceURI, 'instr') ?? '') : null;
-    if (!got) continue;
+    const got = overlaidText(el.getAttributeNS(el.namespaceURI, 'instr') ?? '');
+    // (a result of nothing but spaces is none, as docx-read has it)
+    if (!got || (el.textContent ?? '').trim() || SHOWS.some((n) => el.getElementsByTagNameNS('*', n).length)) continue;
+    for (const blank of Array.from(el.getElementsByTagNameNS('*', 't'))) blank.textContent = '';
     const r = doc.createElementNS(el.namespaceURI, 'w:r'), t = doc.createElementNS(el.namespaceURI, 'w:t');
     t.textContent = got.text;
     r.appendChild(t);
     el.appendChild(r);
   }
   if (!elementsNamed(doc, 'instrText').length) return;
-  const open: { code: Element[]; inCode: boolean; shown: boolean }[] = [];
+  const open: { code: Element[]; blank: Element[]; inCode: boolean; shown: boolean }[] = [];
   for (const el of elementsNamed(doc, '*')) {
     const top = open[open.length - 1];
     if (el.localName === 'instrText') { if (top?.inCode) top.code.push(el); continue; }
-    if (el.localName === 't' || el.localName === 'sym') { if (top) top.shown = true; continue; }
+    if (el.localName === 't' && !(el.textContent ?? '').trim()) { if (top && !top.inCode) top.blank.push(el); continue; }
+    if (el.localName === 't' || SHOWS.includes(el.localName)) { if (top) top.shown = true; continue; }
     if (el.localName !== 'fldChar') continue;
     const type = el.getAttributeNS(el.namespaceURI, 'fldCharType') ?? el.getAttribute('w:fldCharType');
-    if (type === 'begin') open.push({ code: [], inCode: true, shown: false });
+    if (type === 'begin') open.push({ code: [], blank: [], inCode: true, shown: false });
     else if (type === 'separate') { if (top) top.inCode = false; } else if (type === 'end' && top) {
       open.pop();
       const outer = open[open.length - 1];
@@ -216,6 +222,7 @@ export function withOverlaidText(doc: Document): void {
         const t = doc.createElementNS(top.code[0].namespaceURI, 'w:t');
         t.textContent = got.text;
         top.code[0].replaceWith(t);
+        for (const blank of top.blank) blank.textContent = '';
       }
       if (outer && (got || top.shown)) outer.shown = true;
     }

@@ -156,6 +156,8 @@ export interface KeptReadOptions {
   damaged?: (note: string) => void;
 }
 
+/** What is said when such a part is sound but nested past what is read here. */
+export const DEEP_KEPT = 'Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or the file\'s properties, was nested too deeply to be read and was left out.';
 /** What is said when a damaged part kept for other programs was left out. */
 export const DAMAGED_KEPT = 'Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or the file\'s properties, was damaged or missing and was left out.';
 
@@ -177,14 +179,15 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
   const add = (path: string) => { const key = partKey(path); if (!items.has(key)) items.set(key, path); };
   for (const r of pkg.rels(opts.main).values()) if (r.type === KEPT_REL.customXml && !r.external) add(r.target);
   for (const name of pkg.names()) if (/^customXml\/item\d+\.xml$/i.test(name)) add(name);
-  let hurt = false;
-  const damaged = () => { hurt = true; };
+  let hurt = false, deep = false;
+  // (`why`: what was thrown, where a part could not be read)
+  const damaged = (why?: unknown) => { if (why instanceof PartTooDeep) deep = true; else hurt = true; };
   const xmlParts: KeptXml[] = [];
   for (const path of items.values()) {
     const text = pkg.text(path);
     if (text === null) continue;
     let root: Element | null = null;
-    try { root = pkg.xml(path)?.documentElement ?? null; } catch { damaged(); }
+    try { root = pkg.xml(path)?.documentElement ?? null; } catch (e) { damaged(e); }
     // (ink's parts hang by the same relationship as custom XML: kept with it, a line of ink erased here would stay in the file)
     if (!root || root.namespaceURI === NS.inkml || opts.ours?.(root)) continue;
     if (declaresEntities(text)) { damaged(); continue; }
@@ -198,7 +201,7 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
   // custom document properties
   const propsPath = pkg.relOfType('', KEPT_REL.customProps);
   let propsRoot: Element | null = null;
-  try { propsRoot = propsPath ? pkg.xml(propsPath)?.documentElement ?? null : null; } catch { damaged(); }
+  try { propsRoot = propsPath ? pkg.xml(propsPath)?.documentElement ?? null : null; } catch (e) { damaged(e); }
   const props = kids(propsRoot, 'property').filter((p) => !opts.ownProp?.(p.getAttribute('name') ?? '')).map(elementXml);
   if (props.length) out.props = props;
   // add-ins' task panes and settings, from the package and from the main part
@@ -226,12 +229,13 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
     // (a theme with pictures of its own, which would need their parts too, is made afresh)
     const path = pkg.relOfType(opts.main, REL.theme);
     let ok = false;
-    try { ok = !!path && !!pkg.xml(path) && !pkg.rels(path).size; } catch { damaged(); }
+    try { ok = !!path && !!pkg.xml(path) && !pkg.rels(path).size; } catch (e) { damaged(e); }
     const text = ok && path ? pkg.text(path) : null;
     if (text && declaresEntities(text)) damaged();
     else if (text) out.theme = { xml: text };
   }
   if (hurt) opts.damaged?.(DAMAGED_KEPT);
+  if (deep) opts.damaged?.(DEEP_KEPT);
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -250,10 +254,10 @@ const CORE_PROPS: [keyof typeof CORE_NS, string][] = [
 const APP_KEPT = ['Template', 'Manager', 'Company', 'HyperlinkBase'];
 
 /** The file's document properties (null when it has none). `damaged`: called for a part of them that can't be read. */
-function readDocProps(pkg: PackageReader, damaged: () => void): KeptProps | null {
+function readDocProps(pkg: PackageReader, damaged: (why?: unknown) => void): KeptProps | null {
   const root = (type: string): Element | null => {
     const path = pkg.relOfType('', type);
-    try { return path ? pkg.xml(path)?.documentElement ?? null : null; } catch { damaged(); return null; }
+    try { return path ? pkg.xml(path)?.documentElement ?? null : null; } catch (e) { damaged(e); return null; }
   };
   const core: Record<string, string> = {}, app: Record<string, string> = {};
   for (const el of kids(root(REL.coreProps))) {

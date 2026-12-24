@@ -274,7 +274,7 @@ const MAX_FIELD_DEPTH = 64;
  * What a field met in an outer field's instruction shows is part of that instruction, not text.
  */
 class FieldStack {
-  private all: { inCode: boolean; code: string; seen: string; link?: string; /** Where its result starts. */ from?: number }[] = [];
+  private all: { inCode: boolean; code: string; seen: string; link?: string; /** Where its result starts. */ from?: number; /** Whether its result has anything but spaces, and whether it is an EQ field (found once). */ shown?: boolean; eq?: boolean }[] = [];
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
   private codes: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
   private links: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
@@ -324,7 +324,17 @@ class FieldStack {
     if (!f) { if (this.goneCode.pop()) this.goneInCode--; return undefined; }
     if (f.inCode) this.codes.pop();
     if (this.links[this.links.length - 1] === f) this.links.pop();
-    return f.inCode || f.from === at - 1 ? f.seen : undefined;
+    const outer = this.all[this.all.length - 1];
+    if (f.shown && outer) outer.shown = true;
+    return f.inCode || f.from === at - 1 || (f.eq && !f.shown) ? f.seen : undefined;
+  }
+
+  /** Whether this character is a space an EQ field's result starts with: not shown, as one of only spaces is no result (the text its instruction lays down stands there). `gone`: a deleted or hidden character. */
+  leads(ch: string, gone: boolean): boolean {
+    const f = this.all[this.all.length - 1];
+    if (!f || f.inCode || f.shown) return false;
+    if (gone || !/[ \t\u00a0\u3000]/.test(ch) || !(f.eq ??= !!equationText(f.seen))) { f.shown = true; return false; }
+    return true;
   }
 
   /** Text read now is part of this field's instruction (the innermost field still in its code), or none. */
@@ -1037,12 +1047,13 @@ class DocReader {
         const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
         if (code === 0x15 && fields.length) {
           const text = this.overlaid(fields, c, cp), link = fields.link();
-          if (text) runs.push({ ...this.look(c), ...(link ? { link } : {}), text });
+          if (text) runs.push({ ...this.shownChar(c, ' ').look, ...(link ? { link } : {}), text });
           continue;
         }
         // (what a field in an outer field's instruction shows is part of that instruction, not text)
         const field = fields.code();
-        if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += ch; continue; }
+        if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += this.codeChar(c, ch, field.seen); continue; }
+        if (fields.leads(ch, !!(c.deleted || c.hidden))) continue;
         if (c.deleted || c.hidden) continue;
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
         // (a line break, 0x0B, ends a line of the paragraph: the next is a soft line of it, as in the text)
@@ -1085,6 +1096,16 @@ class DocReader {
     if (outer) { outer.code += got.text; outer.seen += got.text; return ''; }
     this.warnings.add(got.note);
     return got.text;
+  }
+
+  /**
+   * A character of a field's instruction as it shows: a letter in brackets in the Symbol font is the Greek one it shows (as in the text: shownChar), but a
+   * switch's own letters (\up) and the backslash are themselves.
+   */
+  private codeChar(c: Chp, ch: string, before: string): string {
+    if (c.special && ch === '(' && c.symbol) { const sign = this.shownChar(c, ch).text; return /[\ue000-\uf8ff]/.test(sign) ? ch : sign; }
+    if (c.font === undefined || ch === '\\' || ch < ' ' || !rt.isSymbolFont(this.fonts[c.font]) || !before.includes('(') || /\\[a-z]*$/i.test(before.slice(-8))) return ch;
+    return this.shownChar(c, ch).text;
   }
 
   /** Pictures and drawn shapes left out (in the text and the notes). */
@@ -1270,12 +1291,13 @@ class DocReader {
       if (code === 0x14 && fields.length) { fields.separate(cp); continue; }
       if (code === 0x15 && fields.length) {
         const text = this.overlaid(fields, c, cp);
-        if (text) putText(text, this.look(c), fields.link(), fc);
+        if (text) putText(text, this.shownChar(c, ' ').look, fields.link(), fc);
         continue;
       }
       // (what a field in an outer field's instruction shows is part of that instruction, not text)
       const field = fields.code();
-      if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += ch; continue; }
+      if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += this.codeChar(c, ch, field.seen); continue; }
+      if (fields.leads(ch, !!(c.deleted || c.hidden))) continue;
       if (c.deleted) { this.warnings.add('Tracked deletions were left out (the text is as it will read).'); continue; }
       if (c.hidden && code !== 0x0d && code !== 0x07) continue;
       const link = fields.link();
