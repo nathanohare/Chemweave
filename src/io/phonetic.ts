@@ -196,8 +196,8 @@ const SHOWS = ['sym', 'drawing', 'pict', 'object'];
 export function withOverlaidText(doc: Document): void {
   for (const el of elementsNamed(doc, 'fldSimple')) {
     const got = overlaidText(el.getAttributeNS(el.namespaceURI, 'instr') ?? '');
-    // (a result of nothing but spaces is none, as docx-read has it)
-    if (!got || (el.textContent ?? '').trim() || SHOWS.some((n) => el.getElementsByTagNameNS('*', n).length)) continue;
+    // (a result of nothing but spaces is none, as docx-read has it; one with a field in it is that field's)
+    if (!got || ['fldSimple', 'tab', 'br', ...SHOWS].some((n) => el.getElementsByTagNameNS('*', n).length) || (el.textContent ?? '').trim()) continue;
     for (const blank of Array.from(el.getElementsByTagNameNS('*', 't'))) blank.textContent = '';
     const r = doc.createElementNS(el.namespaceURI, 'w:r'), t = doc.createElementNS(el.namespaceURI, 'w:t');
     t.textContent = got.text;

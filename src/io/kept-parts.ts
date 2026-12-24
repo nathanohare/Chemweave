@@ -152,7 +152,7 @@ export interface KeptReadOptions {
   theme?: boolean;
   /** Other parts hanging from the main part, by relationship type, kept whole with the parts they lead to (Word's building blocks, its list of people). */
   trees?: string[];
-  /** Told, with the sentence to show, when a damaged one of these parts was left out. */
+  /** Told, with the sentence to show, when one of these parts, damaged or nested too deep, was left out. */
   damaged?: (note: string) => void;
 }
 

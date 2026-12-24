@@ -539,13 +539,28 @@ function stripTags(text: string): string {
 /** Any tag, by its form (a name, then attributes with values), and comments: publishers send Crossref titles with tags of their own (<inline-formula>, <named-content content-type="…">). */
 const ANY_TAG = /<[!/]?[a-z-][^<>]*>/gi;
 const isTag = (t: string): boolean => t.startsWith('<!--') || t.includes('="') || t.includes("='") || /^<\/?[a-z][\w:.-]*\s?\/?>$/i.test(t);
-/** A title, journal, publisher or name from Crossref, a reference manager or a file without its tags, whatever they are. What only looks like one ("n < 5 and m > 3") stays. */
-export const untagged = (text: string): string => {
-  // again until none is left, so a tag cut in two by another (<<b-x>b-x>) goes too; 20 times at most, so a damaged record can't hold the program up
+/** A text from Crossref without its tags, whatever they are. What only looks like one ("n < 5 and m > 3") stays. */
+const untaggedAll = (text: string): string => withoutTags(text, isTag);
+/**
+ * A title, journal, publisher or name from a reference manager or a file without its tags, a publisher's own too (<inline-formula>). A word in such
+ * brackets with no tag to close it, as the mean radius <r>, is what someone typed: it stays.
+ */
+export const untagged = (text: string): string => withoutTags(text, (t, ends) => t.startsWith('<!--') || t.includes('="') || t.includes("='") || (isTag(t) && ends.has(tagName(t))));
+
+const tagName = (t: string): string => /^<\/?([a-z][\w:.-]*)/i.exec(t)?.[1].toLowerCase() ?? '';
+
+function withoutTags(text: string, gone: (tag: string, ends: ReadonlySet<string>) => boolean): string {
+  // again until none is left, so a tag cut in two by another (<<b-x>b-x>) goes too; 20 times at most, so a damaged record can't hold the app up
   let bare = plainTitle(text);
-  for (let was = '', n = 0; was !== bare && n < 20; n++) { was = bare; bare = bare.replace(ANY_TAG, (t) => (isTag(t) ? '' : t)); }
+  for (let was = '', n = 0; was !== bare && n < 20; n++) {
+    was = bare;
+    const starts = new Set<string>(), ends = new Set<string>();
+    for (const [t] of bare.matchAll(ANY_TAG)) (t.startsWith('</') ? ends : starts).add(tagName(t));
+    for (const e of [...ends]) if (!starts.has(e)) ends.delete(e);
+    bare = bare.replace(ANY_TAG, (t) => (gone(t, ends) ? '' : t));
+  }
   return bare.replace(/\s+/g, ' ').trim();
-};
+}
 
 /**
  * A reference from Crossref's record of a DOI (the "message" of /works/<doi>). The journal is
@@ -557,8 +572,8 @@ export function fromCrossref(m: Json): Reference {
   const type: RefType = ({ 'journal-article': 'article', book: 'book', monograph: 'book', 'edited-book': 'book', 'book-chapter': 'chapter', dissertation: 'thesis', 'posted-content': 'misc' } as Record<string, RefType>)[ctype] ?? 'misc';
   const authors: string[] = [];
   for (const a of arr(m.author) as Json[]) {
-    const family = untagged(str(a?.family)), group = untagged(str(a?.name));
-    if (family) authors.push(`${family}, ${untagged(str(a.given))}`.trim().replace(/,$/, ''));
+    const family = untaggedAll(str(a?.family)), group = untaggedAll(str(a?.name));
+    if (family) authors.push(`${family}, ${untaggedAll(str(a.given))}`.trim().replace(/,$/, ''));
     else if (group) authors.push(groupAuthor(group));
   }
   const dated = [m['published-print'], m['published-online'], m.issued].find((d) => d && typeof d === 'object' && arr((d as Json)['date-parts']).length) as Json | undefined;
@@ -567,12 +582,12 @@ export function fromCrossref(m: Json): Reference {
   const full = arr(m['container-title']).map(str).filter(Boolean);
   return cleanRef({
     type, authors,
-    title: untagged(str(arr(m.title)[0])),
-    journal: untagged(short[0] ?? full[0] ?? ''),
+    title: untaggedAll(str(arr(m.title)[0])),
+    journal: untaggedAll(short[0] ?? full[0] ?? ''),
     year: first ? str(first) : '',
-    volume: untagged(str(m.volume)), issue: untagged(str(m.issue)), pages: untagged(str(m.page) || str(m['article-number'])),
+    volume: untaggedAll(str(m.volume)), issue: untaggedAll(str(m.issue)), pages: untaggedAll(str(m.page) || str(m['article-number'])),
     doi: str(m.DOI),
-    publisher: type === 'book' || type === 'chapter' ? untagged(str(m.publisher)) : '',
+    publisher: type === 'book' || type === 'chapter' ? untaggedAll(str(m.publisher)) : '',
   });
 }
 

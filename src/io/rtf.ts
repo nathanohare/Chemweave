@@ -295,8 +295,8 @@ interface Field {
   inst: string; depth: number; link?: string; outer: Field | null;
   /** Its result showed something (text or an object). */
   shown?: boolean;
-  /** Whether it is an EQ field with no result of its own to show (found once). */
-  eq?: boolean;
+  /** Whether it is an EQ field (found once), and the spaces its result starts with, shown once something follows them. */
+  eq?: boolean; lead?: string;
   /** Its result has hidden text. */
   hidden?: boolean;
   /** Its instruction, read so far, is inside a quoted argument. */
@@ -930,8 +930,10 @@ class RtfReader {
   /** An EQ field that lays characters over one another, with no result: the text it is on, Word's phonetic guides and enclosed characters; any other EQ field is said to be left out (equationText). */
   private overlaidField(inst: string): void {
     const within = this.st.dest === 'fldinst' && this.field?.outer && MARK_FIELD.test(this.field.outer.inst) ? this.field.outer : null;
-    const got = (this.st.dest === 'text' || within) && !this.st.hidden ? equationText(inst) : null;
+    // (an index entry is most often hidden text itself)
+    const got = within || (this.st.dest === 'text' && !this.st.hidden) ? equationText(inst) : null;
     if (!got) return;
+    if (this.field) this.field.lead = undefined;
     this.warnings.add(got.note);
     // (nothing at all is no text: it would end the table before it)
     if (within) within.inst += this.unSymbol(got.text).replace(/["\\]/g, '\\$&');
@@ -1109,8 +1111,11 @@ class RtfReader {
     if (t) this.nestEnded = false;
     if (t.trim()) this.numberMet = false;
     // (a SYMBOL field whose result is only spaces, as some programs write it, shows its instruction's character: symbolField)
-    // (an EQ field's too: overlaidField)
-    if (!t.trim() && this.field && !this.field.shown && (symbolSign(this.field.inst, '') || (this.field.eq ??= !!equationText(this.field.inst)))) return;
+    if (!t.trim() && this.field && !this.field.shown && symbolSign(this.field.inst, '')) return;
+    // (an EQ field's too, overlaidField; before other text they are text)
+    if (this.field && !this.field.shown) {
+      if (t.trim()) { if (this.field.lead) { t = this.field.lead + t; this.field.lead = undefined; } } else if ((this.field.eq ??= !!equationText(this.field.inst))) { this.field.lead = (this.field.lead ?? '') + t; return; }
+    }
     if (t.trim() || (t && this.field)) this.showed();
     // (a drop-down's choice is its own, from its entries, not the text it showed)
     if (this.field?.drop && this.isDropDown(this.field)) return;

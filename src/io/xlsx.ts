@@ -17,7 +17,7 @@
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
 import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula, onOff, emuPx } from './ooxml';
-import { DAMAGED_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, treeFits, writeTree, relativeTarget, type KeptTree } from './kept-parts';
+import { DAMAGED_KEPT, DEEP_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, treeFits, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { placedSrc, srcTurn, turnedBy, turnsBy, uprightPicture } from '../render/upright';
@@ -2902,7 +2902,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME && /^\s*\d+\s*$/.test(d.getAttribute('localSheetId') ?? '')).map((d) => Number(d.getAttribute('localSheetId'))));
     let app: Element | null = null;
     // (its note is readKeptParts', or is given here for one no relationship names)
-    try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { if (!warnings.includes(DAMAGED_KEPT)) warnings.push(DAMAGED_KEPT); }
+    try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch (e) { const note = e instanceof PartTooDeep ? DEEP_KEPT : DAMAGED_KEPT; if (!warnings.includes(note)) warnings.push(note); }
     const application = kid(app, 'Application')?.textContent?.trim() ?? '';
     const keepsNames = gridded.size > 0 || /^Microsoft/i.test(application);
     const isNew = (x: ModelSheet, si: number) => (x.name === book.sheets[si].name ? gridded.size > 0 : keepsNames) && !!x.grid && !gridded.has(allSheetEls.indexOf(sheetEls[si]));

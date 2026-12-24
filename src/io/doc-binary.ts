@@ -267,6 +267,9 @@ function schemeOfLevels(levels: ListLevel[], at: number): { scheme?: string } {
 /** The most fields kept open at once; when one more begins, the outermost is let go (what it shows is kept, not its link). */
 const MAX_FIELD_DEPTH = 64;
 
+/** Where the reading of a field's instruction is: after a backslash, in a switch (\up 5) or in what a switch's brackets hold; none before its first switch. */
+type CodeAt = 'slash' | 'switch' | 'text';
+
 /**
  * The fields being read in a stretch of text ([MS-DOC] 2.4.1 fields: begin 0x13, separator 0x14, end 0x15). The
  * innermost field still in its instruction, and the innermost link, are kept as stacks of their own, so each character
@@ -274,9 +277,9 @@ const MAX_FIELD_DEPTH = 64;
  * What a field met in an outer field's instruction shows is part of that instruction, not text.
  */
 class FieldStack {
-  private all: { inCode: boolean; code: string; seen: string; link?: string; /** Where its result starts. */ from?: number; /** Whether its result has anything but spaces, and whether it is an EQ field (found once). */ shown?: boolean; eq?: boolean }[] = [];
+  private all: { inCode: boolean; code: string; seen: string; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt }[] = [];
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
-  private codes: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
+  private codes: FieldStack['all'] = [];
   private links: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
   /**
    * The outermost fields let go past the cap, in the order they began: each is true while still in its instruction. It is the outermost
@@ -286,7 +289,7 @@ class FieldStack {
   /** How many of those are still in their instruction (what is read in one then is that instruction, not text). */
   private goneInCode = 0;
   /** Where the instruction of a field let go is read to and dropped. */
-  private sink = { inCode: true, code: '', seen: '' };
+  private sink: FieldStack['all'][number] = { inCode: true, code: '', seen: '' };
 
   get length(): number { return this.all.length + this.goneCode.length; }
 
@@ -303,19 +306,24 @@ class FieldStack {
   }
 
   /** The innermost field's result starts, at character `at` of the text. */
-  separate(at: number): void {
+  /** The innermost field's result starts, at character `at` of the text: where the reading goes on from (past the spaces that are all an EQ field's result has: that is no result). */
+  separate(at: number, chars: readonly { ch: string }[], marked: ReadonlyMap<number, unknown>): number {
     const f = this.all[this.all.length - 1];
     if (!f) {
       const last = this.goneCode.length - 1;
       if (this.goneCode[last]) { this.goneCode[last] = false; this.goneInCode--; }
-      return;
+      return at;
     }
-    if (!f.inCode) return;
+    if (!f.inCode) return at;
     f.inCode = false;
     f.from = at;
     this.codes.pop();
     f.link = hyperlinkOf(f.code);
     if (f.link) this.links.push(f);
+    let k = at + 1;
+    // (one a bookmark starts at is read)
+    while (/^[ \t\u00a0\u3000]$/.test(chars[k]?.ch ?? '') && !marked.has(k)) k++;
+    return k > at + 1 && chars[k]?.ch === '\x15' && equationText(f.seen) ? (f.from = k - 1) : at;
   }
 
   /** The end of the innermost field, at character `at`; the instruction (what of it is neither deleted nor hidden) of one with no result, or an empty one. */
@@ -324,21 +332,11 @@ class FieldStack {
     if (!f) { if (this.goneCode.pop()) this.goneInCode--; return undefined; }
     if (f.inCode) this.codes.pop();
     if (this.links[this.links.length - 1] === f) this.links.pop();
-    const outer = this.all[this.all.length - 1];
-    if (f.shown && outer) outer.shown = true;
-    return f.inCode || f.from === at - 1 || (f.eq && !f.shown) ? f.seen : undefined;
-  }
-
-  /** Whether this character is a space an EQ field's result starts with: not shown, as one of only spaces is no result (the text its instruction lays down stands there). `gone`: a deleted or hidden character. */
-  leads(ch: string, gone: boolean): boolean {
-    const f = this.all[this.all.length - 1];
-    if (!f || f.inCode || f.shown) return false;
-    if (gone || !/[ \t\u00a0\u3000]/.test(ch) || !(f.eq ??= !!equationText(f.seen))) { f.shown = true; return false; }
-    return true;
+    return f.inCode || f.from === at - 1 ? f.seen : undefined;
   }
 
   /** Text read now is part of this field's instruction (the innermost field still in its code), or none. */
-  code(): { code: string; seen: string } | undefined {
+  code(): FieldStack['all'][number] | undefined {
     const f = this.codes[this.codes.length - 1];
     if (f || !this.goneInCode) return f;
     this.sink.code = this.sink.seen = '';
@@ -1043,7 +1041,7 @@ class DocReader {
         const { ch, fc } = chars[cp];
         const code = ch.charCodeAt(0);
         if (code === 0x13) { fields.begin(); continue; }
-        if (code === 0x14 && fields.length) { fields.separate(cp); continue; }
+        if (code === 0x14 && fields.length) { cp = fields.separate(cp, chars, bookmarks); continue; }
         const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
         if (code === 0x15 && fields.length) {
           const text = this.overlaid(fields, c, cp), link = fields.link();
@@ -1052,8 +1050,7 @@ class DocReader {
         }
         // (what a field in an outer field's instruction shows is part of that instruction, not text)
         const field = fields.code();
-        if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += this.codeChar(c, ch, field.seen); continue; }
-        if (fields.leads(ch, !!(c.deleted || c.hidden))) continue;
+        if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += this.codeChar(c, ch, field); continue; }
         if (c.deleted || c.hidden) continue;
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
         // (a line break, 0x0B, ends a line of the paragraph: the next is a soft line of it, as in the text)
@@ -1102,9 +1099,15 @@ class DocReader {
    * A character of a field's instruction as it shows: a letter in brackets in the Symbol font is the Greek one it shows (as in the text: shownChar), but a
    * switch's own letters (\up) and the backslash are themselves.
    */
-  private codeChar(c: Chp, ch: string, before: string): string {
+  private codeChar(c: Chp, ch: string, field: { sw?: CodeAt }): string {
+    const was = field.sw;
+    // (a backslash before a letter starts a switch, which goes on to its bracket; before anything else it makes that an ordinary character)
+    if (was === 'slash') field.sw = /[a-z]/i.test(ch) ? 'switch' : 'text';
+    else if (ch === '\\') field.sw = 'slash';
+    else if (ch === '(' && was === 'switch') field.sw = 'text';
     if (c.special && ch === '(' && c.symbol) { const sign = this.shownChar(c, ch).text; return /[\ue000-\uf8ff]/.test(sign) ? ch : sign; }
-    if (c.font === undefined || ch === '\\' || ch < ' ' || !rt.isSymbolFont(this.fonts[c.font]) || !before.includes('(') || /\\[a-z]*$/i.test(before.slice(-8))) return ch;
+    // (before its first switch are the field's own words)
+    if (field.sw !== 'text' || was === 'switch' || c.font === undefined || ch < ' ' || !rt.isSymbolFont(this.fonts[c.font])) return ch;
     return this.shownChar(c, ch).text;
   }
 
@@ -1288,7 +1291,7 @@ class DocReader {
       const started = bookmarks.get(cp);
       if (started) pushAll(pendingMarks, started);
       if (code === 0x13) { fields.begin(); continue; }
-      if (code === 0x14 && fields.length) { fields.separate(cp); continue; }
+      if (code === 0x14 && fields.length) { cp = fields.separate(cp, chars, bookmarks); continue; }
       if (code === 0x15 && fields.length) {
         const text = this.overlaid(fields, c, cp);
         if (text) putText(text, this.shownChar(c, ' ').look, fields.link(), fc);
@@ -1296,8 +1299,7 @@ class DocReader {
       }
       // (what a field in an outer field's instruction shows is part of that instruction, not text)
       const field = fields.code();
-      if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += this.codeChar(c, ch, field.seen); continue; }
-      if (fields.leads(ch, !!(c.deleted || c.hidden))) continue;
+      if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += this.codeChar(c, ch, field); continue; }
       if (c.deleted) { this.warnings.add('Tracked deletions were left out (the text is as it will read).'); continue; }
       if (c.hidden && code !== 0x0d && code !== 0x07) continue;
       const link = fields.link();
