@@ -32,7 +32,7 @@ import { asDrawn, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { captionSpecies, loneIon, readSpecies } from '../chem/species';
-import { shapedRingIn } from '../chem/ring-views';
+import { mayHaveShapedRing } from '../chem/ring-views';
 import { onContactsOnly, atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel, wedgeEnd } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
@@ -4282,7 +4282,7 @@ class CdxmlWriter {
       const e = elOf('b', b.id), f = e && fragOf(e);
       if (!f || wedgedShape.has(f)) continue;
       if (!shaped.has(b.a1)) {
-        const atoms = doc.fragmentOf(b.a1), is = atoms.size >= 6 && !!shapedRingIn(doc, atoms);
+        const atoms = doc.fragmentOf(b.a1), is = mayHaveShapedRing(doc, atoms);
         for (const id of atoms) shaped.set(id, is);
       }
       if (shaped.get(b.a1)) { wedgedShape.add(f); frags.add(f); }

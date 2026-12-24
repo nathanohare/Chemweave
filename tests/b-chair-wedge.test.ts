@@ -10,6 +10,7 @@ import { toMolfile } from '../src/chem/molfile';
 import { readCdxml, CHAIR_WEDGE_KEPT_NOTE, CHAIR_WEDGE_NOTE } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
+import { shapedRingIn } from '../src/chem/ring-views';
 import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
 
 let RDKit: any;
@@ -58,6 +59,16 @@ describe('one wedge drawn by hand on a chair, saved and opened again', () => {
       tried++;
     }
     expect(tried).toBeGreaterThan(20);
+  });
+
+  it('is marked on a cage whatever order its bonds were drawn or changed in', () => {
+    for (const id of ['bicyclo222', 'quinuclidine', 'dabco']) for (const turn of [0, 1, 2, 3, 4]) for (const { doc, what } of wedged(id, false)) {
+      // (an edit that changes nothing puts each of these bonds after the others at its atoms)
+      doc.edit('Same', () => { [...doc.bonds.values()].forEach((b, i) => { if ((i * 7 + turn * 3) % 5 < 2) doc.updateBond(b.id, { display: b.display }); }); });
+      const xml = writeCdxml(doc), back = readCdxml(xml).doc;
+      if (shapedRingIn(back, new Set(back.atoms.keys()))) expect(xml, `${what}, order ${turn}`).toContain('asDrawn');
+      expect(looks(back), what).toBe(looks(doc));
+    }
   });
 
   it('keeps a wedge that disagrees with the shape, with a note, for a chair with its depths and one without', () => {
