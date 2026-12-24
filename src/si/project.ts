@@ -578,7 +578,8 @@ export class SiProject {
     this.savedTree = cloneJson(tree as unknown[]);
     if (this.newerFormat) {
       this.readOnly = true;
-      this.warnings.unshift(`This project was saved by a newer version (file format ${this.savedFormat}), so it is open read-only here: saving could lose what that version added.`);
+      // (2: one that several people changed, src/si/share/session.ts, SHARED_FORMAT)
+      this.warnings.unshift(this.savedFormat === 2 ? 'Several people work on this project at the same time. It can’t be saved that way here, so it is open read-only: saving could lose their changes.' : `This project was saved by a newer version (file format ${this.savedFormat}), so it is open read-only here: saving could lose what that version added.`);
     }
   }
   /** Why references.json is not saved over ('' when it is read): as said when the project opened. */

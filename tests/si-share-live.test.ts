@@ -237,6 +237,15 @@ describe('a shared project open in the app', () => {
     expect((await a.live.save()).saved).toBe(true);
   });
 
+  it('doesn’t open over each other two files whose names differ only in capitals, on a disk that can’t tell them apart', async () => {
+    const { cloud, a, b } = await two(), at = `${a.project.compound(C).folder}/spectra`;
+    await a.folder.writeBytes(`${at}/NMR.pdf`, new Uint8Array([1])); await a.live.save();
+    await b.folder.writeBytes(`${at}/nmr.pdf`, new Uint8Array([2])); await b.live.sync(); settle(cloud);
+    const place = b.place(), folder = new MemoryFolder('copy');
+    folder.exists = async (p) => [...folder.files.keys()].some((x) => x.toLowerCase() === p.toLowerCase());
+    await expect(LiveProject.open({ ...place, folder })).rejects.toThrow('only in capital letters');
+  });
+
   it('gives Save As a history of its own, so neither file’s changes go into the other', async () => {
     const { cloud, a } = await two();
     await a.set(C, '82'); await a.live.save(); settle(cloud);
