@@ -581,6 +581,8 @@ export class Renderer {
 
   /** The lines a bond draws, for the gap it leaves in a bond behind it. */
   private frontLines(doc: Doc, o: Bond): FrontLine[] {
+    // (a ligand's lines to each of its atoms are drawn in place of the one to its middle: bondOrSpokes)
+    if (o.spokes && (doc.atoms.get(o.a1)!.multi || doc.atoms.get(o.a2)!.multi)) return [];
     o = asDrawn(o);
     const ds = doc.style, w = bondWidths(ds, o);
     const p = doc.atoms.get(o.a1)!, q = doc.atoms.get(o.a2)!;

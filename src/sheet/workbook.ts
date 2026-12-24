@@ -34,10 +34,11 @@ const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
 import { dateToEdit, formatValue } from './numfmt';
-import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
+import { MAX_COLS, MAX_ROWS, Range, within, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
 import { TableDef, tableColumnNames, tableCellLook, type TableCellLook } from './table-styles';
 import { CellNote, copyNote } from './notes';
+import type { BlockExtras } from './paste-extras';
 import { Validation, ValidationHost, validationAt } from './validation';
 import type { SheetObject } from './sheet-objects';
 import { adjustRule, adjustRuleElsewhere, adjustTemplate, changeOf, followIn, followParts, moveRules, CONDITIONAL, VALIDATION, type BlockMove, type Kind, type LineMoves } from './rule-moves';
@@ -45,7 +46,7 @@ import { PageSetup, shiftSetup } from './page-setup';
 import { DataTable, dataTableCell, dataTableTooBig, movedDataTable } from './what-if';
 import { boundNameTokens } from './array-formulas';
 import { PivotTable } from './pivot';
-import { SparklineGroup, moveSparklines } from './sparklines';
+import { SparklineGroup, moveSparklines, newSparkId } from './sparklines';
 import { foldedSpans, openShownGroups, putFoldedSpans, type OutlineSettings } from './outline';
 import { type SheetViewOpts, type CustomView, renameInViews } from './views';
 import type { WorkbookTheme } from './themes';
@@ -341,6 +342,8 @@ export interface CellBlock {
   rowStyles?: (CellStyle | undefined)[];
   /** The workbook it was copied from: a picture in a cell (Cell.rich) goes only where the workbook holds the picture. */
   from?: Workbook;
+  /** The merged cells, conditional formatting and data validation of the cells copied (a copy that stays in this window). */
+  extras?: BlockExtras;
 }
 
 /**
@@ -486,7 +489,7 @@ interface Entry {
 
 type At = { row: number; col: number } | null;
 /** A cell followed while a window that writes to it is open (Sheet.follow). */
-interface Followed { at: At; /** Where it last was. */ last: { row: number; col: number } }
+interface Followed { /** Only its column is followed, whatever happens to its row. */ column?: boolean; at: At; /** Where it last was. */ last: { row: number; col: number } }
 /** Rows or columns of a sheet put in or taken out: where a cell's key goes, and where each cell followed at the time was before. */
 interface Shift { s: Sheet; axis: 'row' | 'col'; to: (k: number) => number | null; was: Map<Followed, At>; /** Where each was when this was undone, for Redo. */ then: Map<Followed, At> }
 
@@ -533,7 +536,7 @@ export function runsIn(list: number[]): [number, number][] {
   return out;
 }
 
-const within = (a: Range, b: Range): boolean => a.r1 >= b.r1 && a.r2 <= b.r2 && a.c1 >= b.c1 && a.c2 <= b.c2;
+const shifted = (r: Range, dr: number, dc: number): Range => ({ r1: r.r1 + dr, c1: r.c1 + dc, r2: r.r2 + dr, c2: r.c2 + dc });
 
 /** Does a block moved (Cut and Paste) to `at` fit on the sheet? */
 export const moveFits = (from: Range, at: { row: number; col: number }): boolean =>
@@ -2355,6 +2358,7 @@ export class Sheet {
     const far = dest !== this;
     const mv: BlockMove = { sheet: this.name, from, dr, dc, ...(far ? { to: dest.name } : {}) };
     const block = this.copy(from);
+    const unfilter = whole ? this.liftFilter(from, dest, dr, dc) : null;
     this.clear(from, 'all');
     const follow = (f: string, home: string) => moveRefs(f, home, this.name, from, dr, dc, mv.to);
     // (a formula that moves to another sheet names the sheet its other references are on)
@@ -2366,7 +2370,11 @@ export class Sheet {
       relativeName: (f, home) => mapRefs(f, (r) => moveNameRefWith(r, from, (x) => formulaRefs(follow('=' + refText(x), home))[0] ?? x)),
     });
     this.wb.moveTemplates(mv, this, whole ? { sheet: dest, onto: { r1: from.r1 + dr, c1: from.c1 + dc, r2: from.r2 + dr, c2: from.c2 + dc } } : null);
-    if (whole) this.moveMerges(from, dest, dr, dc);
+    if (whole) {
+      this.moveMerges(from, dest, dr, dc);
+      this.moveBlocks(from, dest, dr, dc);
+      unfilter?.();
+    }
     return dest.paste(at, { ...block, origin: null, moved: true, from: block.from }, 'all');
   }
 
@@ -2377,6 +2385,115 @@ export class Sheet {
     if (moved.length) this.setMerges(this.merges.filter((m) => !within(m, from)));
     const kept = dest.merges.filter((m) => !within(m, onto) && !moved.some((x) => rangesOverlap(x, m)));
     if (moved.length || kept.length !== dest.merges.length) dest.setMerges([...kept, ...moved]);
+  }
+
+  /** The tables wholly in a block cut that go with it to `onto` on `dest`: not one that would lie over part of a table staying there. */
+  tablesCut(from: Range, dest: Sheet, dr: number, dc: number): { going: TableDef[]; inTheWay: TableDef | null } {
+    const onto = shifted(from, dr, dc);
+    const own = this.tables.filter((t) => within(t.range, from));
+    const stay = dest.tables.filter((t) => !own.includes(t) && !within(t.range, onto));
+    let inTheWay: TableDef | null = null;
+    const going = own.filter((t) => {
+      const over = stay.find((x) => rangesOverlap(x.range, shifted(t.range, dr, dc)));
+      if (over) inTheWay = over;
+      return !over;
+    });
+    return { going, inTheWay };
+  }
+
+  /** The data tables wholly in a block cut (the values tried and the formulas above and left of the results with them). */
+  private dataTablesIn(from: Range): DataTable[] {
+    return this.dataTables.filter((t) => within({ ...t.ref, r1: t.ref.r1 - 1, c1: t.ref.c1 - 1 }, from));
+  }
+
+  /** The input cell that keeps a data table wholly in a block cut from going to `dest`: another sheet, while the cell stays on this one (a data table's input cells are on its own sheet, as in Excel). */
+  dataTableInputLeft(from: Range, dest: Sheet): Range | null {
+    if (dest === this) return null;
+    for (const t of this.dataTablesIn(from)) for (const f of [t.rowInput, t.colInput]) {
+      const left = f ? formulaRefs(f).find((r) => r.sheet?.toLowerCase() !== dest.name.toLowerCase() && !inRange(from, r.a.row, r.a.col)) : undefined;
+      if (left) return { r1: left.a.row, c1: left.a.col, r2: left.a.row, c2: left.a.col };
+    }
+    return null;
+  }
+
+  /** The tables, sparklines and data tables wholly in a block cut go with it, as in Excel; those wholly in the cells it lands on are gone. */
+  private moveBlocks(from: Range, dest: Sheet, dr: number, dc: number): void {
+    const far = dest !== this, onto = shifted(from, dr, dc);
+    const { going } = this.tablesCut(from, dest, dr, dc);
+    const under = (t: TableDef) => !(dest === this && going.includes(t)) && within(t.range, onto);
+    const place = (t: TableDef): TableDef => ({ ...t, range: shifted(t.range, dr, dc), ...(t.sortState ? { sortState: moveSortKept(t.sortState, (r) => shifted(r, dr, dc)) } : {}) });
+    if (going.length || dest.tables.some(under)) {
+      const stay = dest.tables.filter((t) => !under(t));
+      dest.setTables(far ? [...stay, ...going.map(place)] : stay.map((t) => (going.includes(t) ? place(t) : t)));
+      // (after it is on the other sheet: a query that loads into it goes on loading there)
+      if (far && going.length) this.setTables(this.tables.filter((t) => !going.includes(t)));
+    }
+    /** A sparkline's cells, or a data table's input cell, written without a sheet: on another sheet, with the one they are on. */
+    const named = (ref: string) => (far ? qualifyRefs('=' + ref, this.name).slice(1) : ref);
+    if (this.sparklines.length || dest.sparklines.length) {
+      const goes = (it: { row: number; col: number }) => inRange(from, it.row, it.col);
+      const move = (g: SparklineGroup, on: boolean): SparklineGroup[] => {
+        const items = g.items.flatMap((it) => (on && goes(it) ? (far ? [] : [{ ...it, row: it.row + dr, col: it.col + dc }]) : inRange(onto, it.row, it.col) && (dest === this || !on) ? [] : [it]));
+        return !items.length ? [] : items.length === g.items.length && items.every((it, i) => it === g.items[i]) ? [g] : [{ ...g, items }];
+      };
+      const away = far ? this.sparklines.flatMap((g) => {
+        const items = g.items.filter(goes).map((it) => ({ ...it, row: it.row + dr, col: it.col + dc, data: named(it.data) }));
+        return items.length ? [{ ...g, id: newSparkId(), items, ...(g.dates ? { dates: named(g.dates) } : {}) }] : [];
+      }) : [];
+      const set = (s: Sheet, list: SparklineGroup[]) => { if (list.length !== s.sparklines.length || list.some((g, i) => g !== s.sparklines[i])) s.setSparklines(list); };
+      set(this, this.sparklines.flatMap((g) => move(g, true)));
+      if (far) set(dest, [...dest.sparklines.flatMap((g) => move(g, false)), ...away]);
+    }
+    if (this.dataTables.length || dest.dataTables.length) {
+      // (its values tried and its formulas, above and left of the results, are part of it; its input cells are on its own sheet)
+      const whole = new Set(this.dataTablesIn(from));
+      const home = (f: string | undefined): string | undefined | null => {
+        if (!f || !far) return f;
+        const out = mapRefs(f, (r) => (r.sheet?.toLowerCase() === dest.name.toLowerCase() ? { ...r, sheet: undefined } : { ...r, broken: true }));
+        return out.includes('#REF!') ? null : out;
+      };
+      const going = this.dataTables.flatMap((t) => {
+        const rowInput = home(t.rowInput), colInput = home(t.colInput);
+        if (!whole.has(t) || rowInput === null || colInput === null) return [];
+        const to = movedDataTable(t, shifted(t.ref, dr, dc), (k) => keyOf(rowOf(k) + dr, colOf(k) + dc));
+        return [{ t, to: far ? { ...to, rowInput, colInput } : to }];
+      });
+      const moved = new Map(going.map((x) => [x.t, x.to]));
+      // (nor one whose own cells are partly among those cut)
+      const stay = dest.dataTables.filter((t) => !within(t.ref, onto) || (dest === this && (moved.has(t) || rangesOverlap(t.ref, from))));
+      if (going.length || stay.length !== dest.dataTables.length) {
+        if (far && going.length) this.setDataTables(this.dataTables.filter((t) => !moved.has(t)));
+        dest.setDataTables(far ? [...stay, ...going.map((x) => x.to)] : stay.map((t) => moved.get(t) ?? t));
+      }
+    }
+  }
+
+  /**
+   * The filter of a table or list wholly in a block about to be cut goes with it, with the rows it hides (null: none goes).
+   * Read before the cells are moved; what it gives puts the filter in its new place. A sheet has one filter: one already on
+   * the sheet pasted on stays, and the rows the other hid show, unless this one, or the table it is on, takes its place.
+   */
+  private liftFilter(from: Range, dest: Sheet, dr: number, dc: number): (() => void) | null {
+    const f = this.filter, onto = shifted(from, dr, dc);
+    const goes = !!f && within(f.range, from);
+    const there = goes && dest === this ? null : dest.filter;
+    const theirs = there && within(there.range, onto) && (goes || dest.tables.some((t) => within(t.range, onto) && !(dest === this && within(t.range, from)) && rangesOverlap(t.range, there.range))) ? there : null;
+    if (!f || !goes) return theirs && (() => dest.setFilter(null));
+    const { going } = this.tablesCut(from, dest, dr, dc);
+    // (a table that can't go keeps its filter)
+    if (this.tables.some((t) => within(t.range, from) && !going.includes(t) && rangesOverlap(t.range, f.range))) return null;
+    const rows = this.filterRows()!;
+    const hidden = Object.keys(f.conditions).length ? [...this.hiddenRows].flatMap(([r, by]) => (by === 'filter' && r >= rows.r1 && r <= rows.r2 ? [r] : [])) : [];
+    return () => {
+      for (const r of hidden) this.setRowHidden(r, false);
+      this.assign('filter', null);
+      if (theirs) dest.setFilter(null);
+      if (!dest.filter) {
+        dest.assign('filter', { range: shifted(f.range, dr, dc), conditions: Object.fromEntries(Object.entries(f.conditions).map(([c, cond]) => [Number(c) + dc, cond])) });
+        for (const r of hidden) if (r <= from.r2) dest.setRowHidden(r + dr, true, 'filter');
+      }
+      openShownGroups(this, 'row');
+    };
   }
 
   /**
@@ -2659,9 +2776,9 @@ export class Sheet {
 
   /** Cells followed while rows and columns go in or out (see follow). */
   private followed = new Set<Followed>();
-  /** Follow a cell while a window that writes to it is open: `at` is where it is now (null: deleted, from `last`). Undo and Redo move it too. */
-  follow(row: number, col: number): { readonly at: { row: number; col: number } | null; readonly last: { row: number; col: number }; stop(): void } {
-    const place = { at: { row, col } as At, last: { row, col }, stop: () => { this.followed.delete(place); } };
+  /** Follow a cell while a window that writes to it is open: `at` is where it is now (null: deleted, from `last`). Undo and Redo move it too. `column`: only its column counts, not the row. */
+  follow(row: number, col: number, column = false): { readonly at: { row: number; col: number } | null; readonly last: { row: number; col: number }; stop(): void } {
+    const place = { column, at: { row, col } as At, last: { row, col }, stop: () => { this.followed.delete(place); } };
     this.followed.add(place);
     return place;
   }
@@ -2672,8 +2789,9 @@ export class Sheet {
     this.followOn(shift);
   }
   /** The cells followed go where a shift takes them. */
-  followOn({ to, was, then }: Shift): void {
+  followOn({ axis, to, was, then }: Shift): void {
     for (const p of this.followed) {
+      if (p.column && axis === 'row') continue;
       was.set(p, p.at);
       const k = p.at && to(keyOf(p.at.row, p.at.col));
       if (p.at) p.last = p.at;
@@ -2696,6 +2814,7 @@ export class Sheet {
       return null;
     };
     for (const p of this.followed) {
+      if (p.column && axis === 'row') continue;
       if (p.at) then.set(p, p.at); else then.delete(p);
       p.at = was.has(p) ? was.get(p)! : p.at && back(p.at);
     }

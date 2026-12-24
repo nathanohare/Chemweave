@@ -1532,7 +1532,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       case 'Line': {
         if (bb.length < 4) return;
         const lt = g.getAttribute('LineType') ?? '';
-        add({ ...base, kind: 'line', x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], dashed: lt.includes('Dashed'), bold: lt.includes('Bold'), ...(g.getAttribute(DOTTED_ATTR) === 'yes' || kids(g).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === DOTTED_TAG && k.getAttribute('Value') === 'yes') ? { dotted: true } : {}) });
+        add({ ...base, kind: 'line', x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], dashed: lt.includes('Dashed'), bold: lt.includes('Bold'), ...(g.getAttribute(DOTTED_ATTR) === 'yes' || taggedDotted(g) ? { dotted: true } : {}) });
         return;
       }
       case 'Rectangle': {
@@ -1553,7 +1553,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         }
         const rect: Omit<Shape, 'id'> & { id: number } = {
           ...base, kind: 'rect', x1, y1, x2, y2, ...(rot ? { rot } : {}), rounded: rt.includes('RoundEdge'), shadow: rt.includes('Shadow'),
-          filled: rt.includes('Filled') || rt.includes('Shaded'), dashed: rt.includes('Dashed'), bold: rt.includes('Bold'),
+          filled: rt.includes('Filled') || rt.includes('Shaded'), dashed: rt.includes('Dashed'), bold: rt.includes('Bold'), ...(rt.includes('Dashed') && taggedDotted(g) ? { dotted: true } : {}),
           ...(rt.includes('Shaded') ? { fill: 'shaded' as const } : {}),
         };
         // corner radius and shadow size are stored in hundredths of the line width
@@ -1584,7 +1584,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         const orb = type === 'Orbital' ? g.getAttribute('OrbitalType') : null;
         // shadow size, as a box's, in hundredths of the oval's line width
         const shadowSize = () => { const ss = g.getAttribute('ShadowSize'); return ot.includes('Shadow') && ss !== null && Number.isFinite(Number(ss)) ? { shadowSize: Math.max(0, (Number(ss) / 100) * num(g, 'LineWidth', st.lineWidth)) } : {}; };
-        const oval = () => add({ ...base, ...(orb ? { orbital: orb } : {}), kind: 'oval', x1: cen[0] - rx, y1: cen[1] - ry, x2: cen[0] + rx, y2: cen[1] + ry, ...(rot ? { rot } : {}), filled, ...(ot.includes('Shaded') ? { fill: 'shaded' as const } : {}), dashed: ot.includes('Dashed'), bold: ot.includes('Bold'), shadow: ot.includes('Shadow'), ...shadowSize() });
+        const oval = () => add({ ...base, ...(orb ? { orbital: orb } : {}), kind: 'oval', x1: cen[0] - rx, y1: cen[1] - ry, x2: cen[0] + rx, y2: cen[1] + ry, ...(rot ? { rot } : {}), filled, ...(ot.includes('Shaded') ? { fill: 'shaded' as const } : {}), dashed: ot.includes('Dashed'), ...(ot.includes('Dashed') && taggedDotted(g) ? { dotted: true } : {}), bold: ot.includes('Bold'), shadow: ot.includes('Shadow'), ...shadowSize() });
         // a plain circle kept with a structure may be an aromatic ring's circle (checked once the bonds are in)
         if (g.parentElement?.nodeName === 'fragment' && ot.includes('Circle') && !filled) pendingCircles.push({ x: cen[0], y: cen[1], oval });
         else oval();
@@ -3111,8 +3111,10 @@ export function lowerOwnTags(root: Element): void {
 
 /** A line drawn dotted here (ChemDraw is given dashes): the attribute of older files. */
 export const DOTTED_ATTR = 'ChemIllustratorDotted';
-/** A line drawn dotted here (ChemDraw is given dashes), value "yes". */
+/** A line, box or oval drawn dotted here (ChemDraw is given dashes), value "yes". */
 export const DOTTED_TAG = 'Chem Illustrator dotted';
+/** Whether a graphic has that tag. */
+const taggedDotted = (g: Element): boolean => kids(g).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === DOTTED_TAG && k.getAttribute('Value') === 'yes');
 /** A chart (Insert > Chart on slides): the chart and its data, on the picture standing for it. */
 export const CHART_TAG = 'Chem Illustrator chart';
 /** An equation (Insert > Equation on slides): its LaTeX, size, colour and font, on the picture standing for it. */

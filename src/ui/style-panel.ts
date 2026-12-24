@@ -893,7 +893,7 @@ export class StylePanel {
     if (l) {
       const dashed = this.check('Dashed', !!l.dashed && !l.dotted, (v) => set('Dashed', lined, () => ({ dashed: v, dotted: false })));
       // (whichever shape was selected first: a box before a line doesn't hide the line's setting)
-      const dots = (x: Shape) => x.kind === 'line' || x.kind === 'geo';
+      const dots = (x: Shape) => x.kind === 'line' || x.kind === 'geo' || x.kind === 'rect' || x.kind === 'oval';
       const d = any(dots);
       if (d) {
         const dotted = this.check('Dotted', !!d.dotted, (v) => set('Dotted', dots, () => ({ dotted: v, dashed: v })));

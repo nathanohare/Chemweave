@@ -285,6 +285,7 @@ function arrowSides(doc: Doc, next: DocStyle): Map<number, ArrowSide> {
 /** Change `doc` to style `next` (`own`: your own saved styles, which it may have been in). Call inside an edit; one undo takes it all back. */
 export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: readonly DocStyle[] = []): void {
   const old = doc.style;
+  let refit = () => {};
   if (how === 'restyle') {
     // (found before anything moves)
     const sides = arrowSides(doc, next);
@@ -336,7 +337,7 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
       }
     }
     // (resized with their structure, brackets can come to reach round an atom of one beside it)
-    refitBrackets(doc, held, readings);
+    refit = () => refitBrackets(doc, held, readings);
     // ID labels and linked text that still look as the old style made them take the new look
     const restyled = restyleTied(doc, old, next);
     // caption text written in the old style's font and size takes the new one
@@ -399,6 +400,8 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
   }
   // the drawing's map-number look is its own, not part of a drawing style
   doc.setStyle({ ...keepAnswers(next, old), mapLook: old.mapLook, mapBox: old.mapBox });
+  // (by the new style's bond length)
+  refit();
 }
 
 /** Change a stored drawing (a document's figure, a slide) to a new style, as `applyStyle` does. */

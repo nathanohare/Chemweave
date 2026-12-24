@@ -152,7 +152,7 @@ export interface FMol {
    * atoms are kept): each group's brackets (x1, y1, x2, y2, the labelled one last), its count, and
    * whether they are round.
    */
-  repeats?: { brackets: [number, number, number, number][]; label: string; round?: boolean }[];
+  repeats?: { brackets: [number, number, number, number][]; label: string; round?: boolean; otherWay?: boolean }[];
   /**
    * Repeat groups by their atoms, with no brackets yet: as a Ketcher or Marvin file lists them
    * (placeRepeatUnits gives them their brackets), or, in a scene made from a drawing for writing one,
@@ -206,6 +206,8 @@ export interface FScene {
   queryRepeats?: number;
   /** Copolymer, modification and other bracketed groups of the file, read as their atoms alone (see queryNotes). */
   queryGroups?: number;
+  /** Repeat units joined head-to-head or either way around, read as head-to-tail (see queryNotes). */
+  queryJoins?: number;
   /** Aliases on an element's atom that can't be read as chemistry (see queryNotes). */
   queryAliases?: number;
   /** Places brought closer to the page as the scene was drawn (sceneToDoc; far-places.ts). */
@@ -515,6 +517,10 @@ function molAt(lines: string[], start: number, keepSup = false, allUnits = false
       const n = parseInt(l.slice(6, 9), 10);
       // budget: a number of three digits at most (its columns in the line)
       for (let k = 0; k < n; k++) { const m = mul.get(parseInt(l.slice(10 + k * 8, 13 + k * 8), 10)); if (m && parseInt(l.slice(14 + k * 8, 17 + k * 8), 10) === 1) m.round = true; }
+    } else if (l.startsWith('M  SCN')) {
+      const n = parseInt(l.slice(6, 9), 10);
+      // budget: a number of three digits at most (its columns in the line)
+      for (let k = 0; k < n; k++) { const m = mul.get(parseInt(l.slice(10 + k * 8, 13 + k * 8), 10)); if (m && otherWay(l.slice(14 + k * 8, 17 + k * 8))) m.otherWay = true; }
     } else if (l.startsWith('M  SMT')) {
       const id = parseInt(l.slice(6, 10), 10);
       const g = sup.get(id), m = mul.get(id);
@@ -567,7 +573,8 @@ function bondOf(a: number, b: number, order: number, stereo: number, v3000: bool
  */
 function labelHeadZ(a: FAtom): number | undefined {
   if (!a.label || !(a.iso || a.rad)) return undefined;
-  const z = labelGraph(a.sym)?.atoms[0]?.z;
+  // (a charge inside the label, NH2+CH3, is no part of its first element)
+  const z = (labelGraph(a.sym) ?? labelGraph(a.sym.replace(/[+−-](?=[A-Z(])/g, '')))?.atoms[0]?.z;
   return z && z > 0 ? z : undefined;
 }
 
@@ -743,7 +750,7 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
           .filter((v) => v.length >= 5 && v.every(bracketPlace)).map((v) => [v[0], v[1], v[3], v[4]] as [number, number, number, number]);
         const mult = v3Field(rest, 'MULT') ?? '';
         mul.push({ kind: w[1], atoms: listOf(v3Field(rest, 'ATOMS')), parents: listOf(v3Field(rest, 'PATOMS')), mult: /^\d+$/.test(mult) ? Number(mult) : 0,
-          label: w[1] === 'MUL' ? mult : (v3Field(rest, 'LABEL') ?? '').replace(/^"(.*)"$/, '$1').replace(/""/g, '"'), brackets, ...(v3Field(rest, 'BRKTYP') === 'PAREN' ? { round: true } : {}) });
+          label: w[1] === 'MUL' ? mult : (v3Field(rest, 'LABEL') ?? '').replace(/^"(.*)"$/, '$1').replace(/""/g, '"'), brackets, ...(v3Field(rest, 'BRKTYP') === 'PAREN' ? { round: true } : {}), ...(otherWay(v3Field(rest, 'CONNECT')) ? { otherWay: true } : {}) });
         continue;
       }
       if (w[1] !== 'SUP') continue;
@@ -765,13 +772,16 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
   return { mol: keepSup ? { ...withSup(mol, sup), ...keptUnits(mul) } : !ours && mul.length ? othersUnits(mol, sup, mul) : contract(shown.mol, shown.sup, ours), end: lines[end]?.startsWith('$$$$') ? end : end + 1 };
 }
 
+/** Whether a file's connectivity of a repeat unit is head-to-head (HH) or either (EU), not head-to-tail. */
+const otherWay = (v: unknown): boolean => typeof v === 'string' && /^(?:hh|eu)$/i.test(v.trim());
+
 /**
  * Another program's molfile with its polymer repeat units (SRU S-groups) given brackets here, as a
  * Marvin or Ketcher file's are: read without them, CH3-[CH2CH2]n-CH3 would be butane. Its multiple
  * groups list every unit's atoms, so they stay the whole molecule they are.
  */
 function othersUnits(mol: FMol, sup: SupGroup[], mul: MulGroup[]): FMol {
-  const all = mul.filter((g) => g.kind === 'SRU' && g.atoms.length).map((g): RepeatUnit => ({ atoms: g.atoms, label: g.label }));
+  const all = mul.filter((g) => g.kind === 'SRU' && g.atoms.length).map((g): RepeatUnit => ({ atoms: g.atoms, label: g.label, ...(g.otherWay ? { otherWay: true } : {}) }));
   if (!all.length) return contract(mol, sup);
   const units = all.slice(0, MAX_REPEAT_UNITS), over = all.length - units.length;
   const read = contract({ ...mol, units, ...(over ? { unitsLeft: over } : {}) }, clearOfUnits(sup, units));
@@ -781,7 +791,7 @@ function othersUnits(mol: FMol, sup: SupGroup[], mul: MulGroup[]): FMol {
 
 /** The repeat units a drawing's own molfile holds, not drawn out (repeatsToWrite), for a writer whose file keeps them. */
 function keptUnits(mul: MulGroup[]): Pick<FMol, 'units' | 'groups'> {
-  const units = mul.filter((g) => g.kind === 'SRU' && g.atoms.length).map((g): RepeatUnit => ({ atoms: g.atoms, label: g.label, ...(repeatCount(g.label) !== null ? { multiple: true } : {}) }));
+  const units = mul.filter((g) => g.kind === 'SRU' && g.atoms.length).map((g): RepeatUnit => ({ atoms: g.atoms, label: g.label, ...(g.otherWay ? { otherWay: true } : {}), ...(repeatCount(g.label) !== null ? { multiple: true } : {}) }));
   return { ...(units.length ? { units } : {}), ...(mul.length ? { groups: mul } : {}) };
 }
 
@@ -859,7 +869,7 @@ function shownUnits(mol: FMol, sup: SupGroup[], mul: MulGroup[], allUnits = fals
   for (const g of mul) {
     if (g.kind === 'SRU') {
       if (g.label && g.atoms.length && g.atoms.every((k) => mol.atoms[k]) && g.brackets.length >= 1 && g.brackets.length <= 2) {
-        repeats.push({ brackets: g.brackets, label: g.label, ...(g.round ? { round: true } : {}) });
+        repeats.push({ brackets: g.brackets, label: g.label, ...(g.round ? { round: true } : {}), ...(g.otherWay ? { otherWay: true } : {}) });
         repeatAtoms.push(g.atoms);
       }
       continue;
@@ -1921,7 +1931,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
       const role = s.getAttribute('role');
       if (role === 'MultipleSgroup' || role === 'SruSgroup') {
         if (units.length >= MAX_REPEAT_UNITS) unitsLeft++;
-        else units.push({ atoms: (s.getAttribute('atomRefs') ?? '').trim().split(/\s+/).filter(Boolean).flatMap((id) => { const k = index.get(id); return k === undefined ? [-1] : addedAt.get(k) ?? [k]; }), label: s.getAttribute('title') ?? '', ...(role === 'MultipleSgroup' ? { multiple: true } : {}) });
+        else units.push({ atoms: (s.getAttribute('atomRefs') ?? '').trim().split(/\s+/).filter(Boolean).flatMap((id) => { const k = index.get(id); return k === undefined ? [-1] : addedAt.get(k) ?? [k]; }), label: s.getAttribute('title') ?? '', ...(role === 'MultipleSgroup' ? { multiple: true } : otherWay(s.getAttribute('connect')) ? { otherWay: true } : {}) });
       } else if (role && OTHER_SGROUP.test(role)) otherGroups++;
       addUnits(s);
     }
@@ -2180,7 +2190,7 @@ export function readKet(text: string): FScene | null {
       const unitsLeft = Math.max(0, repeats.length - MAX_REPEAT_UNITS);
       const units = repeats.slice(0, MAX_REPEAT_UNITS).map((s): RepeatUnit => ({
         atoms: Array.isArray(s.atoms) ? (s.atoms as unknown[]).map((k) => (Number.isInteger(k) ? k as number : -1)) : [],
-        ...(s.type === 'MUL' ? { label: String(s.mul ?? ''), multiple: true } : { label: typeof s.subscript === 'string' ? s.subscript : '' }),
+        ...(s.type === 'MUL' ? { label: String(s.mul ?? ''), multiple: true } : { label: typeof s.subscript === 'string' ? s.subscript : '', ...(otherWay(s.connectivity) ? { otherWay: true } : {}) }),
       }));
       const otherGroups = (Array.isArray(m.sgroups) ? m.sgroups : []).filter((s) => OTHER_KET_GROUPS.has(String(s?.type))).length;
       scene.mols.push(contract({ atoms, bonds, ...(units.length ? { units } : {}), ...(unitsLeft ? { unitsLeft } : {}), ...(otherGroups ? { otherGroups } : {}) }, clearOfUnits(sup, units), false, false));
@@ -2270,7 +2280,7 @@ function withLeftOut(s: FScene | null): FScene | null {
 }
 
 /** How many of a file's atoms and bonds a drawing can't hold as they are (see queryNotes). */
-export type QueryCounts = Pick<FScene, 'queryAtoms' | 'queryNotLists' | 'queryEmptyLists' | 'queryProps' | 'queryBonds' | 'queryRings' | 'queryElementLists' | 'queryRepeats' | 'queryGroups' | 'queryAliases' | 'cutLabels' | 'farPlaces'>;
+export type QueryCounts = Pick<FScene, 'queryAtoms' | 'queryNotLists' | 'queryEmptyLists' | 'queryProps' | 'queryBonds' | 'queryRings' | 'queryElementLists' | 'queryRepeats' | 'queryGroups' | 'queryJoins' | 'queryAliases' | 'cutLabels' | 'farPlaces'>;
 
 /** A molecule's atom lists and query bonds added to `into` (every reader's count goes through this one). */
 export function countQueries(m: FMol, into: QueryCounts): QueryCounts {
@@ -2288,13 +2298,15 @@ export function countQueries(m: FMol, into: QueryCounts): QueryCounts {
   }
   if (m.topoLeft) into.queryRings = (into.queryRings ?? 0) + m.topoLeft;
   if (m.unitsLeft) into.queryRepeats = (into.queryRepeats ?? 0) + m.unitsLeft;
+  const ways = m.repeats?.filter((r) => r.otherWay).length;
+  if (ways) into.queryJoins = (into.queryJoins ?? 0) + ways;
   if (m.otherGroups) into.queryGroups = (into.queryGroups ?? 0) + m.otherGroups;
   return into;
 }
 
 /** One set of counts added to another (a batch of files). */
 export function addQueryCounts(into: QueryCounts, from: QueryCounts): QueryCounts {
-  for (const k of ['queryAtoms', 'queryNotLists', 'queryEmptyLists', 'queryProps', 'queryBonds', 'queryRings', 'queryElementLists', 'queryRepeats', 'queryGroups', 'queryAliases', 'cutLabels', 'farPlaces'] as const) if (from[k]) into[k] = (into[k] ?? 0) + from[k]!;
+  for (const k of ['queryAtoms', 'queryNotLists', 'queryEmptyLists', 'queryProps', 'queryBonds', 'queryRings', 'queryElementLists', 'queryRepeats', 'queryGroups', 'queryJoins', 'queryAliases', 'cutLabels', 'farPlaces'] as const) if (from[k]) into[k] = (into[k] ?? 0) + from[k]!;
   return into;
 }
 
@@ -2325,7 +2337,7 @@ export function molfileQueryNotes(molblocks: readonly string[]): string[] {
  * deliberate, so the reading says so); and how many over-long atom labels were cut. Empty when the file has none.
  */
 export function queryNotes(s: QueryCounts): string[] {
-  const a = s.queryAtoms ?? 0, not = s.queryNotLists ?? 0, none = s.queryEmptyLists ?? 0, q = s.queryProps ?? 0, b = s.queryBonds ?? 0, tp = s.queryRings ?? 0, cd = s.queryElementLists ?? 0, rp = s.queryRepeats ?? 0, og = s.queryGroups ?? 0, al = s.queryAliases ?? 0, cut = s.cutLabels ?? 0;
+  const a = s.queryAtoms ?? 0, not = s.queryNotLists ?? 0, none = s.queryEmptyLists ?? 0, q = s.queryProps ?? 0, b = s.queryBonds ?? 0, tp = s.queryRings ?? 0, cd = s.queryElementLists ?? 0, rp = s.queryRepeats ?? 0, og = s.queryGroups ?? 0, way = s.queryJoins ?? 0, al = s.queryAliases ?? 0, cut = s.cutLabels ?? 0;
   return [
     ...(a ? [`${a} atom list${a === 1 ? ' was' : 's were'} read as ${a === 1 ? 'its first element' : 'their first element'} (a drawing has no list of elements for an atom)`] : []),
     ...(not ? [`${not} NOT atom list${not === 1 ? ' was' : 's were'} kept as text`] : []),
@@ -2338,6 +2350,7 @@ export function queryNotes(s: QueryCounts): string[] {
     ...(rp === 1 ? ['1 repeat group was read as one unit, without its brackets and its count or label (its atoms could not be bracketed on their own, it is joined to the rest by other than two bonds, or the file lists it wrongly): check the formula'] : []),
     ...(rp > 1 ? [`${rp} repeat groups were read as one unit each, without their brackets and their counts or labels (their atoms could not be bracketed on their own, they are joined to the rest by other than two bonds, or the file lists them wrongly): check the formula`] : []),
     ...(og ? [`${og} copolymer, modification or other bracketed group${og === 1 ? ' was' : 's were'} read as ${og === 1 ? 'its' : 'their'} atoms alone, without ${og === 1 ? 'its' : 'their'} brackets and type (a drawing has no such group)`] : []),
+    ...(way ? [`${way} repeat unit${way === 1 ? '' : 's'} joined head-to-head, or either way around, ${way === 1 ? 'was' : 'were'} read as head-to-tail (a drawing's brackets don't say which)`] : []),
     ...(al ? [`${al} atom${al === 1 ? '' : 's'} with an alias that can't be read as chemistry ${al === 1 ? 'is' : 'are'} shown as that text, so ${al === 1 ? 'it is' : 'they are'} not in the formula`] : []),
     ...(s.farPlaces ? [`something in the file was ${FAR_NOTE}`] : []),
   ];
