@@ -153,6 +153,8 @@ export function bracketCharge(text: string, sign: number): number {
   let at = sign;
   while (at > 0 && /\d/.test(text[at - 1])) at--;
   if (at === sign || text[at - 1] !== ']') return 0;
+  // (a 1 counts no units: [Mn(CO)5]1-)
+  if (text.slice(at, sign) === '1') return 1;
   const formula = bracketBefore(text, at);
   return (dimerUnit(formula) && !(text[sign] === '+' && CARBONYL_DIMER.test(formula))) || (text[sign] !== '+' && organicUnit(formula)) ? 0 : sign - at;
 }

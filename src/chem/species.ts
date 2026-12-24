@@ -7,7 +7,7 @@
 // A box set to Chemical also reads a group or atom written on its own (OH, CH3, NO2, CO2H, Cl)
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
-import { chargeDigitAt, severalAtoms } from './typed-charge';
+import { chargeDigitAt, plainSigns, severalAtoms } from './typed-charge';
 import { figureHeld, atomDrawn } from '../editor/frames';
 import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
@@ -618,7 +618,9 @@ export function ionOfOne(label: string, bonds: number): MiniAtom | null {
  */
 export function readSpecies(text: string, opts: ReadOptions = {}): Species | null {
   // (a trade name's ® or ™ says nothing about the compound: Oxone®)
-  const raw = text.trim().replace(/[®™]$/, '');
+  const read = text.trim().replace(/[®™]$/, '');
+  // (only its sign raised after the bracket's digit, [S2]2⁻: the same as [S2]2−)
+  const raw = /\][1-8][⁺⁻]$/.test(read) ? plainSigns(read) : read;
   if (!raw || raw.length > 40 || /[\n\r\t]/.test(raw)) return null;
   const split = splitCharge(raw);
   if (!split) return null;

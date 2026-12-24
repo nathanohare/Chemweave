@@ -4900,6 +4900,8 @@ const CHAIN_IONS = /^(?:(S|Se|Te)([2-9]|1\d)|(O)(3))$/;
  * label or charge, read as readingBonds says.
  */
 export function chargedDiatomic(label: string, ext: number, charge: number): MiniGraph | undefined {
+  // (its sign alone raised after the brackets' digit, [C2]2⁻, is [C2]²⁻)
+  if (/^\[[A-Z][a-z]?[2-9₂-₉]\][2-8][⁺⁻]$/.test(label.trim())) label = plainSigns(label.trim()).replace(/[₂-₉]/, (d) => String(d.charCodeAt(0) - 0x2080));
   // (N2+ and O2+ with the + typed: the same ions; and the O2 of [O2], with its charge beside the brackets)
   const name = charge ? label.trim().replace(/^\[([A-Z][a-z]?[2-9])\]$/, '$1') : label.trim();
   const typed = ext === 0 && !charge && !NICKNAMES[name] ? typedCharge(name) : null;

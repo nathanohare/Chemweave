@@ -42,7 +42,8 @@ export function severalAtoms(label: string): boolean {
  * after its ligands, (PPh3)2Pd2+ (metalAfterLigands).
  */
 export function chargeDigitAt(formula: string): number | undefined {
-  if (/^\[[^[\]]+\][2-8][+\-−]$/.test(formula)) return formula.length - 2;
+  // (a 1 there is the charge too, [Mn(CO)5]1−, though it needn't be written)
+  if (/^\[(?:[^[\]]+\][2-8]|[^[\]]*[A-Z][^[\]]*\]1)[+\-−]$/.test(formula)) return formula.length - 2;
   if (/\d[+\-−]$/.test(formula) && metalAfterLigands(formula)) return formula.length - 2;
   const m = /[A-Za-z)\]](\d{2,3})[+\-−]$/.exec(formula);
   if (!m) return undefined;

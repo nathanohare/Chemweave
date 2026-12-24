@@ -1084,8 +1084,8 @@ function ionicHapto(c: Contents): Contents {
     // (a ring atom labelled with its bare symbol, C, is written as the molfile writer took it: as unlabelled, with its hydrogens)
     atoms: c.atoms.map((a) => {
       let out = a;
-      if ((system.has(a.id) || ofLigands.has(a.id)) && charge.has(a.id) && charge.get(a.id)! !== a.charge) out = { ...out, charge: charge.get(a.id)! };
-      // (a charge written in a metal's label, Fe+ or ZrCl+, is part of that one, so no longer in the label too)
+      // (a charge written in a metal's label, Fe+ or ZrCl+, is part of the one written, so no longer in the label too: also where that is 0, CpFe(CO)2-)
+      if ((system.has(a.id) || ofLigands.has(a.id)) && charge.has(a.id) && (charge.get(a.id)! !== a.charge || typed(a))) out = { ...out, charge: charge.get(a.id)! };
       if (out !== a && typed(a)) out = { ...out, label: labelWithoutCharge(a.label!, a.z) };
       if (system.has(a.id) && a.label && a.label === SYMBOLS[a.z] && !isMetalAtom(a)) out = { ...out, label: null };
       return out;

@@ -13,6 +13,8 @@ import { readSpecies } from '../src/chem/species';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCml, writeCml } from '../src/io/cml';
+import { labelCharge } from '../src/label-charge';
+import { typingFormats } from '../src/text/chemtext';
 import { Doc, type Atom } from '../src/model';
 import { bracketCharge } from '../src/text/charge-digits';
 
@@ -87,9 +89,9 @@ describe('Electron Count of a typed ion', () => {
 });
 
 describe('a ferrocene with its rings drawn as lines, in a Chem4Word structure', () => {
-  const sandwich = (d: Doc, x: number, z: number, label: string | null, split: boolean) => d.edit('sandwich', () => {
+  const sandwich = (d: Doc, x: number, z: number, label: string | null, split: boolean, rings = [-50, 50]) => d.edit('sandwich', () => {
     const metal = d.addAtom(x, 0, z, label ? { label } : {}).id;
-    for (const y of [-50, 50]) {
+    for (const y of rings) {
       const ring = Array.from({ length: 5 }, (_, i) => d.addAtom(x + 14 * Math.cos(2 * Math.PI * i / 5), y + 14 * Math.sin(2 * Math.PI * i / 5), 6).id);
       ring.forEach((a, i) => d.addBond(a, ring[(i + 1) % 5], 1.5, 'solid', { circle: true }));
       bondHapto(d, metal, ring);
@@ -110,6 +112,13 @@ describe('a ferrocene with its rings drawn as lines, in a Chem4Word structure', 
       expect(charges(d), label).toEqual([-1, -1, 3]);
       expect((await read(cml(d))).formula, label).toBe((await read(d)).formula);
     }
+    // (iron(0) in [CpFe(CO)2]− and molybdenum(0) in [CpMo(CO)3]−, each whole ion with one minus, which only its ring carries here: Greenwood and
+    // Earnshaw, ch. 25 and 23. The carbonyls' own + and − cancel)
+    for (const [label, z] of [['Fe(CO)2-', 26], ['Mo(CO)3-', 42], ['Fe(CO)2⁻', 26]] as const) {
+      const d = new Doc();
+      sandwich(d, 0, z, label, false, [50]);
+      expect(charges(d).reduce((n, q) => n + q, 0), label).toBe(-1);
+    }
   });
 });
 
@@ -121,5 +130,19 @@ describe('what the first version of these changes got wrong', () => {
   });
   it('keeps the 2 of a carbonyl dimer a count while it is typed', () => {
     expect(['[Mn(CO)5]2-', '[Co(CO)4]2-', '[Fe(CO)4]2-', '[Fe(CN)6]4-'].map((t) => bracketCharge(t, t.length - 1))).toEqual([0, 0, 1, 1]);
+  });
+  it('reads a charge after square brackets the same with only its sign raised', () => {
+    // no source needed: the same ions typed two ways (S2 2−, O2 2−, C2 2− with its triple bond and Hg2 2+: IUPAC Red Book 2005, table IX)
+    for (const [raised, plain, q] of [['[S2]2⁻', '[S2]2-', -2], ['[O2]2⁻', '[O2]2-', -2], ['[C2]2⁻', '[C2]2-', -2], ['[S₂]2⁻', '[S2]2-', -2], ['[Hg2]2⁺', '[Hg2]2+', 2], ['[O2]⁻', '[O2]-', -1]] as const) {
+      expect(labelCharge(raised), raised).toBe(q);
+      const shape = (t: string) => { const g = readSpecies(t)!.graph; return [g.atoms.map((a) => a.charge), g.bonds.map((b) => b.order)]; };
+      expect(shape(raised), raised).toEqual(shape(plain));
+    }
+  });
+  it('leaves a 1 before the sign after square brackets on the line as you type, as the charge it is', () => {
+    const plain = () => ({ pos: 'base' as const, italic: false });
+    const lowered = (t: string) => typingFormats(t, t.length - 1, plain).filter((e) => e.pos === 'sub').map((e) => t.slice(e.start - 1, e.end));
+    expect(lowered('[Mn(CO)5]1-')).toEqual([')5']);
+    expect(lowered('[Cp2Fe]1+')).toEqual(['p2']);
   });
 });
