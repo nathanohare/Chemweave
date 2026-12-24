@@ -86,7 +86,7 @@ export const PROPERTIES: Record<string, PropertyDef> = {
   BP: { label: 'bp (est.)', help: 'Estimated boiling point, °C (Joback–Reid)', format: '0', extra: 0 },
   MP: { label: 'mp (est.)', help: 'Estimated melting point, °C (Joback–Reid)', format: '0', extra: 0 },
   SMILES: { label: 'SMILES', help: 'Canonical SMILES (RDKit)', format: 'General', extra: 0 },
-  INCHIKEY: { label: 'InChIKey', help: 'Standard InChIKey', format: 'General', extra: 0 },
+  INCHIKEY: { label: 'InChIKey', help: 'Standard InChIKey (the same for a racemate as for the enantiomer drawn)', format: 'General', extra: 0 },
   DUPLICATE: { label: 'Duplicate of', help: 'Another row with the same compound (same InChIKey), or blank: DUPLICATE(B2,B:B)', format: 'General', extra: 1 },
 };
 
