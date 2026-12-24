@@ -60,6 +60,7 @@ export const TYPICAL_MS = {
   'document (60,000 words) / open .docx': 116,
   'SI project (300 compounds) / open': 12.1,
   'SI project (300 compounds) / check every compound': 73.2,
+  'SI project (300 compounds) / check every compound, reports not read before': 200,
   'SI project (300 compounds) / compile into a document': 315,
   'chemistry engine (long chains) / formula, masses and 13C count of a 450-atom chain': 172,
   'chemistry engine (long chains) / 13C symmetry classes of a 1,000-atom chain': 245,
@@ -83,21 +84,20 @@ export const ALLOWANCE = 1.4;
  * few machines, the base branch as slow (3 jobs, all from 2026-12-09 to 2026-12-11: it reads 43 MB,
  * so it follows memory more than processor).
  *
- * For now (coordinators #1430), two slowdowns that came into staging after 0.1.351 are allowed for:
- * the SI checks got about 33% slower with the NMR text readers added from 2026-12-15, and saving a
- * .docx about 25% slower from 2026-12-14. Each allowance is 40% over staging's time in #1283's speed
- * job (135.1 and 35.2 ms on a machine of factor 1.21, so 112 and 29 ms on a typical one). Their
- * typical times stay those of 0.1.351, so the machine factor isn't moved. Take these two out when
- * #1430 is fixed.
+ * For now (coordinators #1430), a slowdown that came into staging after 0.1.351 is allowed for: saving a
+ * .docx got about 25% slower from 2026-12-14. The allowance is 40% over staging's time in #1283's speed
+ * job (35.2 ms on a machine of factor 1.21, so 29 ms on a typical one). Its typical time stays that of
+ * 0.1.351, so the machine factor isn't moved. Take it out when #1430 is fixed. (The SI checks' allowance
+ * went on 2026-12-24, when reports not changed since the last check stopped being read again; reading them
+ * the first time is a measure of its own.)
  */
 export const ALLOWANCES = {
   'slides (100 slides) / save .pptx': 2.6,
   'Gaussian log (43 MB) / read a 43 MB Gaussian log': 2.2,
-  'SI project (300 compounds) / check every compound': 2.15, // 1.4 × 112 / 73.2
   'document (60,000 words) / save .docx': 2.3, // 1.4 × 29 / 17.5
 };
 /** The hash of bench/core.bench.ts (sha-256, line ends as \n) that TYPICAL_MS is for: see TYPICAL_MS. */
-export const BENCH_FILE_HASH = 'fd23f766a85c88c1af3caa9b9d41f33e0c90e876cd8a07a87648e9fd55c5d0ff';
+export const BENCH_FILE_HASH = '22a29e05280edb0dbac8018db67149b1336beda6425977a966e8f3420679a2fc';
 /** Under this a measure is instant on any machine: its budget is never lower, and it doesn't count towards the machine factor. */
 export const INSTANT_MS = 20;
 /** Over a budget (above INSTANT_MS) by less than this doesn't fail: measures of a few tens of ms jitter by a few ms. */

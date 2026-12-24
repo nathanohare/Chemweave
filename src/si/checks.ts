@@ -541,12 +541,51 @@ const hetero = (which: string): string => {
   return '';
 };
 
-/** What the checks read from one NMR report's text, each read at most once in a pass over the compound, and only when a check asks. */
-interface NmrReading { peaks: nmr.Peak[]; longNote: string | null; header: ReturnType<typeof nmr.headerSolvent>; frequency: number | null }
-function nmrReading(text: string, nucleus: string): NmrReading {
+/** What the checks read from one NMR report's text, each worked out once, and only when a check asks. Shared by every check of
+ *  the same text (nmrReading), so never changed. */
+interface NmrReading {
+  readonly peaks: nmr.Peak[]; readonly longNote: string | null; readonly header: ReturnType<typeof nmr.headerSolvent>;
+  readonly solvent: ReturnType<typeof nmr.solventOf>; readonly frequency: number | null;
+  /** Its ¹³C signals, its ¹H integration and its coupling constants. */
+  readonly signals: number; readonly protons: number; readonly couplings: nmr.Coupling[];
+}
+function readNmr(text: string, nucleus: string): NmrReading {
   const once = <T>(read: () => T): (() => T) => { let got: { v: T } | null = null; return () => (got ??= { v: read() }).v; };
-  const read = once(() => nmr.readPeaks(text, nucleus)), header = once(() => nmr.headerSolvent(text)), frequency = once(() => nmr.frequency(text));
-  return { get peaks() { return read().peaks; }, get longNote() { return read().note; }, get header() { return header(); }, get frequency() { return frequency(); } };
+  const read = once(() => nmr.readPeaks(text, nucleus)), header = once(() => nmr.headerSolvent(text));
+  const solvent = once(() => nmr.solventOf(text, header())), frequency = once(() => nmr.frequency(text));
+  const signals = once(() => nmr.carbonSignalCount(text, read().peaks)), protons = once(() => nmr.protonCount(text, read().peaks)), couplings = once(() => nmr.couplings(text));
+  return {
+    get peaks() { return read().peaks; }, get longNote() { return read().note; }, get header() { return header(); },
+    get solvent() { return solvent(); }, get frequency() { return frequency(); },
+    get signals() { return signals(); }, get protons() { return protons(); }, get couplings() { return couplings(); },
+  };
+}
+/** The readings of the reports checked last, by nucleus and text. A project is checked as a whole again and again (a changed
+ *  label or setting, a compound added, its structures read), nearly always with its reports as they were, and a reading
+ *  depends on nothing but the two. */
+const readings = new Map<string, NmrReading>();
+/** How much is kept: reports, and characters of their text. A longer text is read each time. */
+export const KEPT_READINGS = { reports: 3000, characters: 4_000_000, one: 100_000 };
+let keptCharacters = 0;
+/** How many reports are kept, and their characters (for the tests). */
+export const keptReadings = (): { reports: number; characters: number } => ({ reports: readings.size, characters: keptCharacters });
+function nmrReading(text: string, nucleus: string): NmrReading {
+  const key = `${nucleus}\n${text}`;
+  let got = readings.get(key);
+  // (the one just used goes to the end, so the one unused for longest is dropped first)
+  if (got) readings.delete(key);
+  else {
+    got = readNmr(text, nucleus);
+    if (key.length > KEPT_READINGS.one) return got;
+    keptCharacters += key.length;
+  }
+  readings.set(key, got);
+  for (const old of readings.keys()) {
+    if (readings.size <= KEPT_READINGS.reports && keptCharacters <= KEPT_READINGS.characters) break;
+    readings.delete(old);
+    keptCharacters -= old.length;
+  }
+  return got;
 }
 
 /** A peak as the integration warning names it: its shift, or its range from high to low. */
@@ -674,8 +713,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   const texts = reports.map((r) => reportText(r, ' '));
   const lines = reports.map((r) => reportText(r, '\n'));
   const textOf = (_r: Json, i: number): string => texts[i] ?? '';
-  const linesOf = (_r: Json, i: number): string => lines[i] ?? '';
-  const readings = lines.map((t, i) => nmrReading(t, String(reports[i].nucleus ?? '')));
+  const nmrRead = lines.map((t, i) => nmrReading(t, String(reports[i].nucleus ?? '')));
 
   // 2. ¹³C signal count, 3. ¹H integration (approximate by design)
   if (facts?.info) {
@@ -685,7 +723,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       const label = r.label ? ` (${r.label})` : '';
       // (the leading isotope of the nucleus field, so 13C{1H} is 13C)
       if (leadingIsotope(String(r.nucleus ?? '')) === '13C') {
-        const n = nmr.carbonSignalCount(linesOf(r, i), readings[i].peaks);
+        const n = nmrRead[i].signals;
         // (from the count without stereochemistry, SI Assistant's, to the count with diastereotopic
         // carbons told apart, which often overlap: any number in between is right)
         const lo = facts.uniqueCarbons, hi = Math.max(lo, facts.uniqueCarbonsMax ?? lo);
@@ -695,9 +733,9 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
         }
       }
       if (leadingIsotope(String(r.nucleus ?? '')) === '1H') {
-        const total = nmr.protonCount(linesOf(r, i), readings[i].peaks);
+        const total = nmrRead[i].protons;
         // (a peak with no integral counts as 0 H, and is said, as Check NMR Data says it; in a list with none at all there is no total)
-        const bare = total ? nmr.noIntegral(readings[i].peaks) : [];
+        const bare = total ? nmr.noIntegral(nmrRead[i].peaks) : [];
         const gap = bare.length ? ` ${noIntegralText(bare.map(shownShift))}` : '';
         if (total && Math.abs(total - facts.hTotal) > 0.05) {
           let note = '';
@@ -715,7 +753,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   const [tolH, tolC] = nmr.impurityTolerances(project.settings);
   reports.forEach((r, i) => {
     const rid = idOf(r, i), text = textOf(r, i);
-    const reading = readings[i], solvent = nmr.solventOf(linesOf(r, i), reading.header);
+    const reading = nmrRead[i], solvent = reading.solvent;
     const nucleus = String(r.nucleus ?? '');
     // (the note about an assumed solvent, for a report of any nucleus; kept under the impurity check, which turns off with the solvent peaks)
     // (not for a nucleus run in a protiated solvent, 2H, where no deuteration is assumed; and with no nucleus, or one that is
@@ -737,7 +775,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
 
   // 4a. shifts typed with too many digits, read rounded or left out
   reports.forEach((r, i) => {
-    const note = readings[i].longNote, nucleus = String(r.nucleus ?? '');
+    const note = nmrRead[i].longNote, nucleus = String(r.nucleus ?? '');
     if (note) out.push(w('nmr_digits', 'nmr', nucleus.trim() ? `${nucleusLabel(nucleus)} NMR: ${note}` : note, `nmr_digits:${idOf(r, i)}`, later(note)));
   });
 
@@ -745,7 +783,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   const fpAtoms = info ? (['F', 'P'] as const).filter((a) => hasNucleus(info, a, a === 'F' ? 19 : 31)) : [];
   reports.forEach((r, i) => {
     if (leadingIsotope(String(r.nucleus ?? '')) !== '1H') return;
-    const large = nmr.couplings(linesOf(r, i)).filter((x) => x.value > LARGE_J_HZ);
+    const large = nmrRead[i].couplings.filter((x) => x.value > LARGE_J_HZ);
     if (large.length) out.push(w('coupling', 'nmr', largeJMessage(r, large, fpAtoms), `coupling:${idOf(r, i)}`, later(large.map((x) => x.written))));
   });
 
@@ -798,11 +836,11 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   }
 
   // 7. NMR frequencies (¹³C ≈ ¹H × 0.2515: 400 → 101 MHz)
-  const hFreqs = reports.flatMap((r, i) => (leadingIsotope(String(r.nucleus ?? '')) === '1H' ? [readings[i].frequency] : [])).filter((x): x is number => !!x);
+  const hFreqs = reports.flatMap((r, i) => (leadingIsotope(String(r.nucleus ?? '')) === '1H' ? [nmrRead[i].frequency] : [])).filter((x): x is number => !!x);
   if (hFreqs.length) {
     reports.forEach((r, i) => {
       const n = String(r.nucleus ?? ''), text = textOf(r, i);
-      const f = readings[i].frequency;
+      const f = nmrRead[i].frequency;
       // (the leading isotope: 13C{1H} is 13C)
       const iso = leadingIsotope(n) in NMR_RATIOS ? leadingIsotope(n) : n;
       if (!(iso in NMR_RATIOS) || !f) return;
