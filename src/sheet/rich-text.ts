@@ -99,6 +99,11 @@ export function typedText(input: string): string {
   return input.startsWith("'") ? input.slice(1) : input;
 }
 
+/** The runs with only what is raised or lowered in them, which is part of what a text says and not of its look; undefined with nothing so. */
+export function raisedOnly(runs: readonly TextRun[] | undefined): TextRun[] | undefined {
+  return runs?.some((r) => r.pos) ? runs.map((r) => ({ text: r.text, ...(r.pos ? { pos: r.pos } : {}) })) : undefined;
+}
+
 /** Can typing like this keep formatting on part of it? Only text does: not a formula, number, date or TRUE. */
 export function canHoldRuns(input: string | undefined): boolean {
   if (!input || input.startsWith('=')) return false;
