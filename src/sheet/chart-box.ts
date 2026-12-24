@@ -317,6 +317,25 @@ function squeeze(spans: [number, number][], base: number): { at: (n: number, sta
   return { at, end: next - 2 };
 }
 
+/** The values a file keeps beside a reference of a chart. `sparse`: nearly all are empty, and only the others are set (by their places). */
+export interface ChartCache { ref: string; values: string[]; sparse?: boolean }
+/** The sheet and block a cache's reference names (one written bottom to top, or right to left, the right way round); null when it names none. */
+function cacheBlock(ref: string): { sheet: string; r1: number; c1: number; r2: number; c2: number } | null {
+  const col = (t: string) => [...t.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  const m = /^(?:'((?:[^']|'')+)'|([^!]+))!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?$/i.exec(ref.replace(/^=/, ''));
+  if (!m) return null;
+  const ca = col(m[3]), ra = Number(m[4]) - 1;
+  const cb = m[5] ? col(m[5]) : ca, rb = m[6] ? Number(m[6]) - 1 : ra;
+  const r1 = Math.min(ra, rb), r2 = Math.max(ra, rb), c1 = Math.min(ca, cb), c2 = Math.max(ca, cb);
+  // (a reference from a file outside the sheet's size, or at row 0, has no cells to put values in)
+  if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS) return null;
+  return { sheet: (m[1] ?? m[2]).replace(/''/g, "'"), r1, c1, r2, c2 };
+}
+/** How many cells a cache's reference has for its values: those placed past them are left out. */
+export function cacheCells(ref: string): number { const b = cacheBlock(ref); return b ? (b.r2 - b.r1 + 1) * (b.c2 - b.c1 + 1) : 0; }
+/** The most sheets a chart's data is taken from (as many as Excel lets a chart have series). */
+const MAX_BOX_SHEETS = 255;
+
 /**
  * A box from a chart and the numbers and labels Word, PowerPoint or Excel cached beside its
  * references: each cached value is put back in its cell, so the chart reads the same data. A
@@ -327,19 +346,12 @@ function squeeze(spans: [number, number][], base: number): { at: (n: number, sta
  * not fit are left out and counted in `cut` (so the reader can say so). `room`: the most values and
  * empty cells kept, where they are to be others than a file's usual.
  */
-export function boxFromCaches(chart: Chart, caches: { ref: string; values: string[] }[], cut?: { values: number }, room?: { values: number; padding: number }): ChartBox {
-  const col = (t: string) => [...t.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
-  // each cache's sheet and block (a block written bottom to top, or right to left, the right way round)
-  const blocks: { sheet: string; r1: number; c1: number; r2: number; c2: number; values: string[] }[] = [];
-  for (const { ref, values } of caches) {
-    const m = /^(?:'((?:[^']|'')+)'|([^!]+))!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?$/i.exec(ref.replace(/^=/, ''));
-    if (!m) continue;
-    const ca = col(m[3]), ra = Number(m[4]) - 1;
-    const cb = m[5] ? col(m[5]) : ca, rb = m[6] ? Number(m[6]) - 1 : ra;
-    const r1 = Math.min(ra, rb), r2 = Math.max(ra, rb), c1 = Math.min(ca, cb), c2 = Math.max(ca, cb);
-    // (a reference from a file outside the sheet's size, or at row 0, has no cells to put values in)
-    if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS) continue;
-    blocks.push({ sheet: (m[1] ?? m[2]).replace(/''/g, "'"), r1, c1, r2, c2, values });
+export function boxFromCaches(chart: Chart, caches: ChartCache[], cut?: { values: number }, room?: { values: number; padding: number }): ChartBox {
+  // each cache's sheet and block
+  const blocks: { sheet: string; r1: number; c1: number; r2: number; c2: number; values: string[]; sparse?: boolean }[] = [];
+  for (const { ref, values, sparse } of caches) {
+    const at = cacheBlock(ref);
+    if (at) blocks.push({ ...at, values, sparse });
   }
   const sheetName = blocks[0]?.sheet;
   // (where a block's values go: down a column, across a row, or a block row by row, as far as the
@@ -395,6 +407,7 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     const taken: [number, number][] = [];
     const clear = (a: number, z: number) => z < MAX_COLS && taken.every(([l, r]) => z < l - 1 || a > r + 1);
     for (const [key, bs] of bySheet) {
+      if (out.size >= MAX_BOX_SHEETS) { out.set(key, null); continue; }
       const [left, right] = reach(key, bs);
       const w = right - left;
       const at = !taken.length || clear(left, right) ? left : [0, ...taken.map(([, r]) => r + 2)].sort((x, y) => x - y).find((a) => clear(a, a + w));
@@ -413,6 +426,7 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     const sheets = [...bySheet];
     for (let i = 0; i < sheets.length; i++) {
       const [key, bs] = sheets[i];
+      if (i >= MAX_BOX_SHEETS) { out.set(key, null); continue; }
       const spans = bs.map(used).filter((u): u is [[number, number], [number, number]] => !!u);
       const cols = squeeze(spans.map((u) => u[1]), base), rows = squeeze(spans.map((u) => u[0]), 0);
       if (spans.length && cols.end >= MAX_COLS) { out.set(key, null); continue; }
@@ -453,11 +467,13 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     for (const b of blocks) {
       const mv = moves.get(b.sheet.toLowerCase());
       // (a sheet with no room: its values are left out, and counted)
-      if (!mv) { lost += b.values.filter((v, k) => { const [r, c] = cellOf(b, k); return v !== '' && r <= b.r2 && c <= b.c2; }).length; continue; }
-      b.values.forEach((v, k) => {
+      const each = (v: string, k: number) => {
         const [r, c] = cellOf(b, k);
-        if (r <= b.r2 && c <= b.c2) put(mv.row(r), mv.col(c), v);
-      });
+        if (!v || r > b.r2 || c > b.c2) return;
+        if (mv) put(mv.row(r), mv.col(c), v); else lost++;
+      };
+      // (only the places set of one that is nearly empty: it can say it has a great many)
+      if (b.sparse) for (const k of Object.keys(b.values)) each(b.values[Number(k)], Number(k)); else b.values.forEach(each);
     }
     for (const row of cells) for (let i = 0; i < row.length; i++) row[i] ??= '';
     return { cells, lost };

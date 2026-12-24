@@ -59,6 +59,7 @@ import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io'
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
 import { captionSpecies, placeSpecies, stepMembers } from '../chem/species';
 import { smilesMolfile } from '../chem/molfile';
+import { hasStereoGroups, smilesOfPolymer } from '../chem/polymer-smiles';
 import { drawingSpecies, molfileToSave, queryNotes, writeMolFile } from './chem-formats';
 import { pictureScale } from '../document/picture-scale';
 import { maxOf } from './min-max';
@@ -673,8 +674,13 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
       if (w.role === 'Conditions') continue;
       const ex = smilesMolfile(part, new Set(w.atoms), w.species);
       if (ex.generic.length || ex.repeatLeft) return null;
+      const polymer = await smilesOfPolymer(part, w.atoms, w.species, smilesMaker!, true).catch(() => null);
+      if (polymer === null) return null;
       // (the and/or groups as the drawing names them, so one spanning two species stays one group; outside review of #1078)
-      let sm = (await smilesMaker!(ex.molblock, true).catch(() => null))?.trim();
+      let sm = polymer?.trim();
+      // (its and/or groups are numbered as its own)
+      if (sm && hasStereoGroups(sm)) shared = false;
+      sm ??= (await smilesMaker!(ex.molblock, true).catch(() => null))?.trim();
       // (its groups couldn't be named so: asked again, and the reaction's groups numbered species by species)
       if (!sm) { sm = (await smilesMaker!(ex.molblock).catch(() => null))?.trim(); if (sm) shared = false; }
       if (!sm) return null;
@@ -701,7 +707,10 @@ export async function structureSmiles(part: Doc, picked = false): Promise<string
     const m = plainMeasure(part);
     const species = picked ? placeSpecies(part, [...part.captions.values()].filter((c) => c.chem === true || !!captionSpecies(part, c, m)?.charge), m) : drawingSpecies(part, m);
     const ex = smilesMolfile(part, part.atoms.keys(), species);
-    return ex.generic.length || ex.repeatLeft ? null : (await smilesMaker(ex.molblock))?.trim() || null;
+    if (ex.generic.length || ex.repeatLeft) return null;
+    // (a polymer's says which atoms repeat: one unit with its ends would be another compound)
+    const polymer = await smilesOfPolymer(part, part.atoms.keys(), species, smilesMaker, true);
+    return (polymer === undefined ? await smilesMaker(ex.molblock) : polymer)?.trim() || null;
   } catch {
     return null;
   }

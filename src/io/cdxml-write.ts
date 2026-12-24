@@ -112,6 +112,8 @@ const WEDGE_WORDS = new Set<unknown>(['WedgeBegin', 'WedgeEnd', 'WedgedHashBegin
 const CAP = 0.716; // Arial cap height / font size
 
 /** ChemDraw writes coordinates with two decimals. */
+/** A number to two decimals, or to four where two aren't it. */
+const fine = (n: number): string => (Math.abs(Number(f2(n)) - n) < 5e-5 ? f2(n) : n.toFixed(4));
 const f2 = (n: number): string => (Math.abs(n) < 0.005 ? 0 : n).toFixed(2);
 const pt = (p: Vec): string => `${f2(p.x)} ${f2(p.y)}`;
 const pt3 = (p: Vec): string => `${f2(p.x)} ${f2(p.y)} 0`;
@@ -2300,7 +2302,9 @@ class CdxmlWriter {
 
   /** A bond's line width, and the spacings of a structure at its own settings. */
   private bondWidthAttrs(e: Element, b: Bond): void {
-    this.set(e, 'LineWidth', b.s && b.s !== 1 ? f2(b.s * this.doc.style.lineWidth) : null);
+    // (its scale is read back from it and the drawing's line width as the file has that: to four decimals where two
+    // would change it, or a label placed for that scale is no longer known as its own, ownStereoLabel)
+    this.set(e, 'LineWidth', b.s && b.s !== 1 ? fine(b.s * Number(f2(this.doc.style.lineWidth))) : null);
     // a structure at its own settings: ChemDraw keeps all of them on each bond, so new bonds and
     // its Drawing Settings match the structure
     const own = (b.s !== undefined && b.s !== 1) || b.boldWidth !== undefined || b.hashSpacing !== undefined || b.marginWidth !== undefined || b.bondLength !== undefined || b.bondSpacing !== undefined;
