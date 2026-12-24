@@ -961,9 +961,17 @@ function mapParagraphRuns(runs: TextRun[], f: (r: TextRun, para: number) => Text
 
 /** The paragraphs from `first` to `last` out to the whole of those with line breaks in them (Shift+Enter): what a style is given to. A table, contents or reference list in the text is one of its own. */
 export function wholeLines(t: DocText, first: number, last: number): [number, number] {
+  return wholeParas(t.paras, first, last, ownParagraph(t));
+}
+
+/** Whether a paragraph is a table, contents or reference list in the text, which no line goes on from or into (one in a text box or a note is not in this paragraph). */
+export function ownParagraph(t: Pick<DocText, 'runs' | 'objects'>): (p: number) => boolean {
   const own = new Set<number>();
-  for (const [id, p] of objectParas(t)) if (['table', 'bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[id]?.kind)) own.add(p);
-  return wholeParas(t.paras, first, last, (p) => own.has(p));
+  let p = 0;
+  for (const r of t.runs) {
+    if (r.obj !== undefined) { if (['table', 'bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[r.obj]?.kind)) own.add(p); } else for (const ch of r.text) if (ch === '\n') p++;
+  }
+  return (k) => own.has(k);
 }
 
 /** Give paragraphs `first` to `last` a named style (Normal, Heading 1…). */
