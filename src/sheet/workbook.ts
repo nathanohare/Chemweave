@@ -18,8 +18,8 @@ import type { DocStyle, PasteAnswers } from '../style';
 import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
-import { type RefToken, Node, parseFormula, shiftFormula, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
-import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, giveRef, givenRef, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
+import { type RefToken, Node, parseFormula, shiftFormula, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, nameParts, tokenize, type Token } from './formula';
+import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
@@ -2898,9 +2898,15 @@ export class Sheet {
         const { c1, c2 } = t.range, list = Array.from({ length: c2 - c1 + 1 }, (_, i) => t.columns![i] ?? { name: '' });
         if (count < 0) return { columns: list.filter((_, i) => c1 + i < at || c1 + i >= at - count) };
         if (at <= c1 || at > c2) return {};
-        const fresh = Array.from({ length: count }, () => ({ name: '' })), all = [...list.slice(0, at - c1), ...fresh, ...list.slice(at - c1)];
-        const names = tableColumnNames(all.map((x) => x.name));
-        return { columns: all.map((x, i) => ({ ...x, name: names[i] })) };
+        // (the columns there keep their names: a new one takes the next that is free)
+        const had = tableColumnNames(list.map((x) => x.name)), taken = new Set(had.map((n) => n.toLowerCase()));
+        let n = at - c1 + 1;
+        const fresh = Array.from({ length: count }, () => {
+          while (taken.has(`column${n}`)) n++; // bounded: each number is passed over once, for a column that has it
+          return { name: `Column${n++}` };
+        });
+        const kept = list.map((x, i) => ({ ...x, name: had[i] }));
+        return { columns: [...kept.slice(0, at - c1), ...fresh, ...kept.slice(at - c1)] };
       };
       const ts = this.tables.map((t) => ({ ...t, ...named(t), ...(totalsGone(t) ? { totals: false } : {}), ...headerGone(t), range: moveRange(t.range)!, ...(t.sortState ? { sortState: moveSortKept(t.sortState, moveRange) } : {}) })).filter((t) => t.range);
       if (JSON.stringify(ts) !== JSON.stringify(this.tables)) this.setTables(ts);
@@ -2968,6 +2974,7 @@ export class Sheet {
         if (oldFilterRows) {
           const movedRows = axis === 'row' ? moveRange({ r1: oldFilterRows.r1, c1: 0, r2: oldFilterRows.r2, c2: 0 }) : oldFilterRows;
           if (movedRows) for (const r of [...this.hiddenRows.keys()]) if (r >= movedRows.r1 && r <= movedRows.r2) this.setRowHidden(r, false);
+          openShownGroups(this, 'row');
         }
       } else {
         const conditions: Record<number, Condition> = {};
@@ -3249,6 +3256,8 @@ export class Sheet {
           }
           if (v === null || isError(v)) return op === '<>' && v === null ? want !== '' : false;
           if (typeof want === 'number' && typeof v !== 'number') return op === '<>';
+          // (nor is text more or less than TRUE or FALSE: only a yes/no value is, as in COUNTIF)
+          if (typeof v === 'string' && typeof typed === 'string' && /^(?:true|false)$/i.test(typed) && op !== '=' && op !== '<>') return false;
           // (and text sorts only among text, as in COUNTIF and Advanced Filter: 500 is not less than "m", nor TRUE greater)
           if (typeof want === 'string' && typeof v !== 'string' && op !== '=' && op !== '<>') return false;
           const c = compareValues(v, want);
@@ -3305,7 +3314,10 @@ function startsIn(n: Node): RefToken[] | null {
 export function sumRangesFrom(criteria: RefToken | Node, sum: Node): RefToken[] | null {
   const from = 't' in criteria ? null : startsIn(sum);
   if (!from || from.some((x) => x.broken || x.spill)) return null;
-  const R = refRange(criteria as RefToken);
+  const tested = criteria as RefToken;
+  // (how many cells # stands for isn't written)
+  if (tested.broken || tested.spill) return null;
+  const R = refRange(tested);
   return from.map((x) => {
     const T = refRange(x), b = { ...x.a, row: Math.min(MAX_ROWS - 1, T.r2 + R.r2 - R.r1), col: Math.min(MAX_COLS - 1, T.c2 + R.c2 - R.c1) };
     return { ...x, kind: 'range', a: { ...x.a, row: T.r1, col: T.c1 }, b };
@@ -3394,7 +3406,7 @@ const WORDS = /[\p{L}\p{M}\p{Nd}_.]+/gu;
 function usesName(text: string, names: ReadonlySet<string>): boolean {
   // (looked for as words first: reading a formula into its parts takes far longer, and most use none)
   if (!names.size || !(text.toLowerCase().match(WORDS) ?? []).some((w) => names.has(w))) return false;
-  for (const n of namesUsed(text)) if (names.has(n)) return true;
+  for (const n of namesUsed(text)) if (names.has(nameParts(n).name)) return true;
   return false;
 }
 
@@ -3974,7 +3986,9 @@ export class Workbook {
         if (!on.has(low)) on.set(low, n);
       }
     }
-    const low = name.toLowerCase();
+    // (Data!Loc: the name Loc of the sheet Data, and no other)
+    const { sheet, name: own } = nameParts(name), low = own.toLowerCase();
+    if (sheet !== undefined) { const on = this.sheetNamed(sheet); return on && at.by.get(on)?.get(low); }
     return (home && at.by.get(home)?.get(low)) ?? at.by.get(undefined)?.get(low);
   }
 
@@ -4241,12 +4255,12 @@ export class Workbook {
     let refs = this.refsByText.get(key);
     if (refs) return refs;
     // names that use each other (Rate =Base*2, Base =Rate+1): a name already being followed adds only its own references
-    if (this.refsBusy.has(text)) return formulaRefs(text);
-    this.refsBusy.add(text);
+    if (this.refsBusy.has(key)) return formulaRefs(text);
+    this.refsBusy.add(key);
     try {
       refs = this.namedRefsIn(text, home);
     } finally {
-      this.refsBusy.delete(text);
+      this.refsBusy.delete(key);
     }
     if (this.refsByText.size > 500000) this.refsByText.clear();
     this.refsByText.set(key, refs);
@@ -4263,7 +4277,7 @@ export class Workbook {
       for (const n of this.names) {
         const low = n.name.toLowerCase();
         if (isRelativeName(n)) todo.push(low);
-        for (const u of this.partsOf(n).used) { const l = users.get(u); if (l) l.push(low); else users.set(u, [low]); }
+        for (const word of this.partsOf(n).used) { const u = nameParts(word).name, l = users.get(u); if (l) l.push(low); else users.set(u, [low]); }
       }
       set = new Set();
       while (todo.length) {
@@ -4277,23 +4291,41 @@ export class Workbook {
     return set;
   }
 
+  /**
+   * The references of a name a formula on `home` uses, as that formula reads them: a sheet's own name, used from another
+   * sheet (Data!Mass), reads its own sheet's cells and names, so a reference of it that names no sheet names that one here.
+   */
+  private refsFrom(refs: RefToken[], n: DefinedName, home: Sheet): RefToken[] {
+    const own = n.sheet;
+    return own && own !== home ? refs.map((r) => (r.sheet === undefined ? { ...r, sheet: own.name } : r)) : refs;
+  }
+
   /** The references of a formula in a cell, those of the names it uses as that cell reads them. */
   refsAt(text: string, home: Sheet, row: number, col: number): RefToken[] {
     const names = this.relativeNames();
     if (!names || !usesName(text, names)) return this.refsIn(text, home);
-    const used: DefinedName[] = [], seen = new Set<DefinedName>();
-    const add = (words: Iterable<string>) => {
-      for (const w of words) { const n = this.nameFor(w, home); if (n && !seen.has(n)) { seen.add(n); used.push(n); } }
+    // (each name with the sheet its own names are looked for on: one name of the workbook's can be used from two)
+    const used: { n: DefinedName; on: Sheet }[] = [], seen = new Map<Sheet, Set<DefinedName>>();
+    const add = (words: Iterable<string>, from: Sheet) => {
+      for (const w of words) {
+        const n = this.nameFor(w, from);
+        if (!n) continue;
+        const on = n.sheet ?? from;
+        let had = seen.get(on);
+        if (!had) seen.set(on, (had = new Set()));
+        if (!had.has(n)) { had.add(n); used.push({ n, on }); }
+      }
     };
-    add(namesUsed(text));
-    for (let i = 0; i < used.length; i++) add(this.partsOf(used[i]).used);
+    add(namesUsed(text), home);
+    for (let i = 0; i < used.length; i++) add(this.partsOf(used[i].n).used, used[i].on);
     const out = formulaRefs(text);
-    const sums = (tree: Node | CellError) => { if (!isError(tree)) pushAll(out, sumRangesIn(tree, (name) => this.nameReference(name, home, { row, col }))); };
-    if (SUMS_IF.test(text)) sums(this.parse(text));
-    for (const n of used) {
+    const sums = (tree: Node | CellError, on: Sheet): RefToken[] => (isError(tree) ? [] : sumRangesIn(tree, (name) => this.nameReference(name, on, { row, col })));
+    if (SUMS_IF.test(text)) pushAll(out, sums(this.parse(text), home));
+    for (const { n, on } of used) {
       const relative = isRelativeName(n);
-      for (const r of this.partsOf(n).refs) out.push(relative ? nameRefAt(r, row, col) : r);
-      if (SUMS_IF.test(n.formula)) sums(this.nameTree(n, { row, col }));
+      const refs = this.partsOf(n).refs.map((r) => (relative ? nameRefAt(r, row, col) : r));
+      if (SUMS_IF.test(n.formula)) pushAll(refs, sums(this.nameTree(n, { row, col }), on));
+      for (const r of refs) out.push(r.sheet === undefined && on !== home ? { ...r, sheet: on.name } : r);
     }
     return out;
   }
@@ -4314,12 +4346,15 @@ export class Workbook {
 
   private nameReference(name: string, home: Sheet, at?: { row: number; col: number }): RefToken | undefined {
     // A chain of aliases can visit at most this many names before repeating one.
+    let on = home;
     for (let depth = 0; depth < this.names.length; depth++) {
-      const d = this.nameFor(name, home);
+      const d = this.nameFor(name, on);
       if (!d) return undefined;
+      // (a sheet's own name uses the names of its sheet)
+      on = d.sheet ?? on;
       const tree = this.nameTree(d, at);
       if (isError(tree)) return undefined;
-      if (tree.t !== 'name') return tree.t === 'ref' ? tree.v : undefined;
+      if (tree.t !== 'name') return tree.t !== 'ref' ? undefined : tree.v.sheet === undefined && on !== home ? { ...tree.v, sheet: on.name } : tree.v;
       name = tree.v;
     }
     return undefined;
@@ -4342,7 +4377,7 @@ export class Workbook {
         if (seen.has(low)) continue;
         seen.add(low);
         const n = this.nameFor(low, home);
-        if (n && n.formula !== text) refs = [...refs, ...this.refsIn(n.formula, home)];
+        if (n && (n.formula !== text || (n.sheet ?? home) !== home)) refs = [...refs, ...this.refsFrom(this.refsIn(n.formula, n.sheet ?? home), n, home)];
       }
     }
     // (each once: names that each use all of the next ones' would otherwise come to a number growing with every level)
@@ -5598,8 +5633,8 @@ export class Workbook {
   private namesBusy = new Set<DefinedName>();
   /** How many times a name was found using itself (a name's answer found inside such a loop isn't kept). */
   private nameLoops = 0;
-  /** The names' answers for the formula being worked out now (withNames); null outside one. */
-  private nameMemo: Map<DefinedName, { v: ReturnType<typeof evaluateArg>; ref: Given }> | null = null;
+  /** The names' answers for the formula being worked out now (withNames), by the sheet whose names they use; null outside one. */
+  private nameMemo: Map<Sheet, Map<DefinedName, { v: ReturnType<typeof evaluateArg>; ref: Given }>> | null = null;
   /**
    * Work out one formula (a cell's, or one of conditional formatting, data validation, a dashboard or a preview),
    * each name it uses once: afresh for each formula, as the cells the names read may have changed since the last one.
@@ -5772,19 +5807,28 @@ export class Workbook {
         // next 40 times over four levels would otherwise be worked out 40⁴ times; not one
         // worked out inside a name loop, whose answer depends on where it began. No function here gives a new answer at
         // each use; one that did, a random number, would have to keep the names that reach it out of this)
-        const memo = this.nameMemo;
+        // (a sheet's own name, used from another sheet, reads its own sheet's cells and names)
+        const on = d.sheet ?? home, memos = this.nameMemo;
+        let memo = memos?.get(on);
+        if (memos && !memo) memos.set(on, (memo = new Map()));
         const kept = memo?.get(d);
-        if (kept) { giveRef(kept.ref); return kept.v; }
+        // (what it is a reference to, as this sheet reads it: no sheet named there is its own)
+        const give = (r: Given) => giveRef(on === home ? r : refOnSheet(r, on.name));
+        if (kept) { give(kept.ref); return kept.v; }
         const tree = this.nameTree(d, h!.home);
         if (tree instanceof CellError) return tree;
         this.namesBusy.add(d);
-        const loops = this.nameLoops;
+        const loops = this.nameLoops, host = on === home ? h! : this.hostFor(on), was = host.home;
+        host.home = h!.home;
         try {
-          const v = evaluateArg(tree, h!);
+          const v = evaluateArg(tree, host);
           // (what the name is a reference to goes with its value, for ROW, ROWS and SUMIF)
-          if (memo && this.nameLoops === loops) memo.set(d, { v, ref: givenRef() });
+          const ref = givenRef();
+          if (memo && this.nameLoops === loops) memo.set(d, { v, ref });
+          give(ref);
           return v;
         } finally {
+          host.home = was;
           this.namesBusy.delete(d);
         }
       },

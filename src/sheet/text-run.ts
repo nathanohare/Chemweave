@@ -1,4 +1,5 @@
-// Text too long for its cell runs on over the empty cells to its right, as in Excel. The grid draws
+// Text too long for its cell runs on over the empty cells beside it, as in Excel: to its right, or to its left or
+// both ways when it is set to the right or centered. The grid draws
 // it that way (ui/sheet-view.ts drawText); here is which cells do and how far, for printing.
 
 import type { Sheet } from './workbook';
@@ -18,23 +19,41 @@ export function freeForText(s: Sheet, r: number, c: number): boolean {
   return (v === undefined || v === null || v === '') && !s.cell(r, c)?.structure && !s.mergeAt(r, c) && !s.effectiveInput(r, c) && !s.spillOwner.has(keyOf(r, c));
 }
 
-/** Is it text that would run on over the next cells if they are empty: not a number, wrapped, turned, merged, centered or set to the right? */
-export function canRunOn(s: Sheet, r: number, c: number): boolean {
+/**
+ * Which way a cell's text runs on where the cells beside it are empty: 'left' (set to the left, so over those to its right),
+ * 'right' (over those to its left) or 'center' (both ways), as in Excel. Null for what stays in its cell: a number, wrapped,
+ * turned or merged text, a structure.
+ */
+export function runsAs(s: Sheet, r: number, c: number): 'left' | 'center' | 'right' | null {
   const v = s.values.get(keyOf(r, c));
-  if (typeof v !== 'string' || !v || s.cell(r, c)?.structure || s.mergeAt(r, c)) return false;
-  const st = s.shownStyleAt(r, c);
-  if (st?.wrap || st?.rotate || (st?.align ?? formatValue(v, st?.numFmt).align) !== 'left') return false;
-  return !s.condLook(r, c)?.hideValue;
+  if (typeof v !== 'string' || !v || s.cell(r, c)?.structure || s.mergeAt(r, c)) return null;
+  const st = s.shownStyleAt(r, c), align = st?.align ?? formatValue(v, st?.numFmt).align;
+  if (st?.wrap || st?.rotate || (align !== 'left' && align !== 'center' && align !== 'right')) return null;
+  return s.condLook(r, c)?.hideValue ? null : align;
+}
+
+/** Is it text set to the left that would run on over the next cells if they are empty? */
+export const canRunOn = (s: Sheet, r: number, c: number): boolean => runsAs(s, r, c) === 'left';
+
+/**
+ * The columns a cell's text reaches over: its own when it fits or stays in its cell. `after`: the last column taken by another
+ * text already, which this one doesn't run over.
+ */
+export function textSpan(s: Sheet, r: number, c: number, colW: (c: number) => number, textWidth: TextWidth, after = -1): { c1: number; c2: number } {
+  const out = { c1: c, c2: c };
+  const right = c + 1 < MAX_COLS && freeForText(s, r, c + 1), left = c - 1 > after && freeForText(s, r, c - 1);
+  if (!right && !left) return out;
+  const as = runsAs(s, r, c);
+  if (!as || (as === 'left' && !right) || (as === 'right' && !left)) return out;
+  // (what doesn't fit: on the one side, or half of it on each)
+  const over = (textWidth(r, c) - colW(c)) / (as === 'center' ? 2 : 1);
+  if (as !== 'right') for (let k = c + 1, have = 0; have < over && k < MAX_COLS && k <= c + MOST && freeForText(s, r, k); k++) { have += colW(k); out.c2 = k; }
+  if (as !== 'left') for (let k = c - 1, have = 0; have < over && k > after && k >= Math.max(0, c - MOST) && freeForText(s, r, k); k--) { have += colW(k); out.c1 = k; }
+  return out;
 }
 
 /** The last column a cell's text reaches (its own when it fits, or can't run on). */
-export function textRun(s: Sheet, r: number, c: number, colW: (c: number) => number, textWidth: TextWidth): number {
-  if (c + 1 >= MAX_COLS || !freeForText(s, r, c + 1) || !canRunOn(s, r, c)) return c;
-  const want = textWidth(r, c);
-  let have = colW(c), last = c;
-  for (let k = c + 1; have < want && k < MAX_COLS && k <= c + MOST && freeForText(s, r, k); k++) { have += colW(k); last = k; }
-  return last;
-}
+export const textRun = (s: Sheet, r: number, c: number, colW: (c: number) => number, textWidth: TextWidth): number => textSpan(s, r, c, colW, textWidth).c2;
 
 /** Each row's last filled cell, where it holds text: row and column. */
 export function lastTexts(s: Sheet): [number, number][] {
