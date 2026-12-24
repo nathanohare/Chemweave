@@ -58,7 +58,7 @@ describe('an Excel file', () => {
   });
 
   it('opens with thousands of array formulas over whole columns', async () => {
-    const cells = Array.from({ length: 400 }, (_, i) => `<c><f t="array" ref="A1:A1048576">${i}</f><v>1</v></c>`).join('');
+    const cells = Array.from({ length: 700 }, (_, i) => `<c><f t="array" ref="A1:A1048576">${i}</f><v>1</v></c>`).join('');
     let book: Workbook | undefined;
     expect(await took(async () => { ({ book } = await readXlsx(excel(`<sheetData><row r="1">${cells}</row></sheetData>`))); })).toBeLessThan(5000);
     expect(book!.sheets).toHaveLength(1);
@@ -86,6 +86,15 @@ describe('an Excel file', () => {
     expect((await open('', '')).sheet.condFormats).toHaveLength(1);
     expect((await open(`${q}r1${q}:0`, `${q}r1${q}:-900000`)).sheet.condFormats).toEqual([]);
     expect((await open(`${q}bold${q}:true`, `${q}bold${q}:true,${q}fileLook${q}:{${q}numFmt${q}:${q}&lt;/dxf&gt;&lt;dxf&gt;${q}}`)).sheet.condFormats).toEqual([]);
+    const rule = `{${q}kind${q}:${q}cells${q},${q}op${q}:${q}gt${q},${q}value${q}:1,`;
+    for (const bad of [`{${q}kind${q}:${q}top${q},${q}n${q}:${q}1/&gt;${q},`, `{${q}kind${q}:${q}average${q},${q}stdDev${q}:${q}1/&gt;${q},`, `{${q}kind${q}:${q}cells${q},${q}op${q}:${q}constructor${q},${q}value${q}:1,`, `{${q}kind${q}:${q}scale${q},${q}stops${q}:[null,null],`,
+      `{${q}kind${q}:${q}bar${q},${q}color${q}:7,`, `{${q}kind${q}:${q}icons${q},${q}set${q}:${q}constructor${q},`, `{${q}kind${q}:${q}made up${q},`]) expect((await open(rule, bad)).sheet.condFormats, bad).toEqual([]);
+    // (a damaged one is left out alone)
+    wb.build(() => s.setCondFormats([...s.condFormats, { id: 2, ranges: [{ r1: 5, c1: 0, r2: 6, c2: 0 }], rule: { kind: 'duplicates', look: { bold: true } } }] as never));
+    const both = await readXlsx(changed(await writeXlsx(wb, {} as never), (p, xml) => (p.startsWith('customXml/') ? xml.replace(`${q}condFormats${q}:[`, `${q}cfLeftOut${q}:[1,2],${q}condFormats${q}:[`).replace(`${q}r1${q}:0`, `${q}r1${q}:-1`)
+      : xml.replace(/<conditionalFormatting.*<\/conditionalFormatting>/s, ''))));
+    expect(both.book.sheet.condFormats.map((x) => x.rule.kind)).toEqual(['duplicates']);
+    expect(both.warnings.join(' ')).toContain('1 conditional formatting or Data Validation rule');
   });
 
   it('keeps no cell for every column of a row whose Formula Style is off', () => {
@@ -126,6 +135,9 @@ describe('an Excel file', () => {
     const bytes = excel(`<sheetData/><oleObjects><oleObject progId="Word.Document.12" shapeId="1025" r:id="o"><objectPr><anchor>${part.repeat(260)}</anchor></objectPr></oleObject></oleObjects>`, { 'xl/embeddings/o.docx': 'made up' }, `<Relationship Id="o" Type="${R}/package" Target="../embeddings/o.docx"/>`);
     let sheet!: Sheet;
     expect(await took(async () => { sheet = (await readXlsx(bytes)).book.sheet; })).toBeLessThan(3000);
+    // (nor when its last cell is there and the ones before it are not finished)
+    const open = excel(`<sheetData/><oleObjects><oleObject progId="Word.Document.12" shapeId="1025" r:id="o"><objectPr><anchor>${'<from/>'.repeat(15_000)}<col>1</col><row>1</row><to/><col>2</col><row>2</row></anchor></objectPr></oleObject></oleObjects>`, { 'xl/embeddings/o.docx': 'made up' }, `<Relationship Id="o" Type="${R}/package" Target="../embeddings/o.docx"/>`);
+    expect(await took(() => readXlsx(open))).toBeLessThan(3000);
     expect(sheet.ole!.map((x) => [x.progId, x.at])).toEqual([['Word.Document.12', undefined]]);
   }, 60_000);
 
@@ -136,6 +148,7 @@ describe('an Excel file', () => {
     {}, '', '<customWorkbookViews><customWorkbookView name="Mine" guid="{00000000-0000-0000-0000-000000000001}" activeSheetId="1"/></customWorkbookViews>'));
     expect(book.sheet.sparklines.flatMap((g) => g.items.map((x) => [x.row, x.col]))).toEqual([[0, 2]]);
     expect(book.customViews.flatMap((v) => v.sheets.map((x) => x.active))).toEqual([[0, 0]]);
+    expect((await readXlsx(await writeXlsx(book, {} as never))).book.sheet.sparklines).toHaveLength(1);
   });
 
   it('reads the notes of a VML drawing whose shapes are never closed', async () => {
@@ -168,6 +181,9 @@ describe('an old Excel file (.xls)', () => {
     expect(book.sheet.value(0, 0)).toBe(14);
     expect(book.names.map((n) => [n.name, n.formula])).toEqual([['__RUN1', '=7'], ['_run1', '=9'], ['Dose', '=__RUN1']]);
     expect(warnings.join(' ')).toContain('RUN1 is __RUN1');
+    // (a name of each sheet: the same new one for both, as they had one)
+    const two = readXls(file([...NAME('RUN1', 1, INT(7)), ...NAME('RUN1', 2, INT(9))], [[...BOF(0x10), ...FORMULA(0, 7, USE(1)), ...EOF], [...BOF(0x10), ...FORMULA(0, 9, USE(2)), ...EOF]])).book;
+    expect(two.sheets.map((s) => [s.cell(0, 0)?.input, s.value(0, 0)])).toEqual([['=_RUN1', 7], ['=_RUN1', 9]]);
   });
 
   it('says which sheet a name of another sheet belongs to', () => {
@@ -186,12 +202,13 @@ describe('an OpenDocument spreadsheet', () => {
   }));
   const num = (v: number, more = '') => `<table:table-cell office:value-type="float" office:value="${v}" ${more}/>`;
 
-  it('with a tall row whose only value is past the last column keeps no height for each of its copies', () => {
-    const style = '<style:style style:name="tall" style:family="table-row"><style:table-row-properties style:row-height="2cm"/></style:style>';
-    const { book } = open(`<table:table-row table:style-name="tall" table:number-rows-repeated="50000"><table:table-cell table:number-columns-repeated="16384"/>${num(9)}</table:table-row><table:table-row>${num(5)}</table:table-row>`, style);
-    expect(book.sheet.rowHeights.size).toBeLessThanOrEqual(1000);
-    expect(book.sheet.value(50000, 0)).toBe(5);
-  });
+  it('keeps no more tall rows than there is room for when their only value is past the last column', () => {
+    const style = '<style:style style:name="tall" style:family="table-row"><style:table-row-properties style:row-height="2cm" style:use-optimal-row-height="false"/></style:style>';
+    const rows = `<table:table-row table:style-name="tall" table:number-rows-repeated="1000000"><table:table-cell table:number-columns-repeated="16384"/>${num(9)}</table:table-row><table:table-row>${num(5)}</table:table-row>`;
+    const { book } = open(`${rows}</table:table><table:table table:name="T">${rows}</table:table><table:table table:name="U">${rows}`, style);
+    expect(book.sheets.map((s) => s.value(1_000_000, 0))).toEqual([5, 5, 5]);
+    expect(book.sheets.reduce((n, s) => n + s.rowHeights.size, 0)).toBeLessThan(2_001_000);
+  }, 60_000);
 
   it('opens with empty text across columns whose looks say nothing', async () => {
     const columns = Array.from({ length: 16384 }, (_, i) => `<table:table-column table:default-cell-style-name="${i % 2 ? 'a' : 'b'}"/>`).join('');

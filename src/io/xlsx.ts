@@ -52,7 +52,7 @@ import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData,
 import { dashboardStandIn, datesAsFiled } from './xlsx-dashboard';
 import { mapDashboardRefs, Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds, withRuleNumbers, hidesLook } from './xlsx-format';
-import type { CondFormat, CfLook } from '../sheet/conditional';
+import type { CondFormat, type CfValue, CfLook } from '../sheet/conditional';
 import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
 import { seenValidationId, newValidationId, typedListItems, typedListText } from '../sheet/validation';
 import type { Validation } from '../sheet/validation';
@@ -2670,7 +2670,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   const shared = sharedDoc ? kids(sharedDoc.documentElement, 'si').map((si) => stringItem(si, theme)) : [];
 
   // our own part, if this file was saved here (found by name: programs that keep it don't all keep its link)
-  let model: Model | null = null, damagedKept = { structures: 0, charts: 0, dashboards: 0 };
+  let model: Model | null = null, damagedKept = { structures: 0, charts: 0, dashboards: 0, rules: 0 };
   const custom = pkg.names().filter((n) => /^customXml\/item\d*\.xml$/i.test(n)).map((n) => {
     try { return pkg.xml(n); } catch { return null; }
   }).find((d) => d?.documentElement.namespaceURI === MODEL_NS);
@@ -3108,13 +3108,25 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       // blocks filled by array formulas: their other cells hold only what the array put there
       // (by the 16-row bands they cover, so a cell is checked against the blocks near it only)
       const arrays = new Map<number, { R: Range; r: number; c: number }[]>();
-      // (blocks of whole columns are in a great many bands: past the room for them, in a list of their own, looked through for every cell)
+      // (blocks of whole columns are in a great many bands: past the room for them, listed by the columns they are in instead)
       let bandRoom = 4_000_000;
-      const tall: { R: Range; r: number; c: number }[] = [];
-      const arraysAt = (r: number, c: number) => [arrays.get(Math.floor(r / 16)) ?? [], tall].some((l) => l.some((a) => inRange(a.R, r, c) && !(a.r === r && a.c === c)));
+      let tallRoom = 1_000_000;
+      const tall = new Map<number, { R: Range; r: number; c: number }[]>();
+      const arraysAt = (r: number, c: number) => [arrays.get(Math.floor(r / 16)) ?? [], tall.get(c) ?? []].some((l) => l.some((a) => inRange(a.R, r, c) && !(a.r === r && a.c === c)));
       const addArray = (a: { R: Range; r: number; c: number }) => {
         const bands = Math.floor(a.R.r2 / 16) - Math.floor(a.R.r1 / 16) + 1;
-        if (bands > bandRoom) { if (tall.length < 1000) tall.push(a); return; }
+        if (bands > bandRoom) {
+          const wide = Math.min(a.R.c2, MAX_COLS - 1) - a.R.c1 + 1;
+          if (wide > tallRoom) { notKept.add('some array formulas'); return; }
+          tallRoom -= wide;
+          for (let c = a.R.c1; c < a.R.c1 + wide; c++) {
+            const list = tall.get(c);
+            if (!list) tall.set(c, [a]);
+            // (two over the same cells say all that more of them would)
+            else if (list.length < 1000 && list.filter((x) => x.R.r1 === a.R.r1 && x.R.r2 === a.R.r2).length < 2) list.push(a);
+          }
+          return;
+        }
         bandRoom -= bands;
         for (let b = Math.floor(a.R.r1 / 16); b <= Math.floor(a.R.r2 / 16); b++) {
           const list = arrays.get(b);
@@ -3171,7 +3183,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           }
           colNo = at ? at.c1 : colNo + 1;
           // (cells with no name of their own run on past XFD in a damaged file only: none of them is one of the next row)
-          if (colNo >= MAX_COLS) { notKept.add('cells past column XFD'); break; }
+          if (colNo >= MAX_COLS) { notKept.add('cells past column XFD'); continue; }
           const col = colNo;
           maxCol = Math.max(maxCol, col);
           // a cell's format is all of it, a plain one too (no s is style 0), where its column's or the Normal style would otherwise show
@@ -4039,6 +4051,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   }
   if (damagedKept.structures) warnings.push(`${damagedKept.structures} structure${damagedKept.structures > 1 ? 's' : ''} saved in this workbook ${damagedKept.structures > 1 ? 'are' : 'is'} damaged: ${damagedKept.structures > 1 ? 'their cells' : 'its cell'} came in as Excel has ${damagedKept.structures > 1 ? 'them' : 'it'}.`);
   if (damagedKept.charts) warnings.push(`${damagedKept.charts} chart${damagedKept.charts > 1 ? 's' : ''} saved in this workbook ${damagedKept.charts > 1 ? 'are' : 'is'} damaged here and came in as Excel has ${damagedKept.charts > 1 ? 'them' : 'it'}.`);
+  if (damagedKept.rules) warnings.push(`${damagedKept.rules} conditional formatting or Data Validation rule${damagedKept.rules > 1 ? 's' : ''} saved in this workbook ${damagedKept.rules > 1 ? 'are' : 'is'} damaged here and came in as Excel has ${damagedKept.rules > 1 ? 'them' : 'it'}.`);
   if (damagedKept.dashboards) warnings.push(`${damagedKept.dashboards} dashboard${damagedKept.dashboards > 1 ? 's' : ''} saved in this workbook ${damagedKept.dashboards > 1 ? 'are' : 'is'} damaged and came in as the charts and cells Excel shows.`);
   if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved.`);
   if (unsureCells.length) {
@@ -4091,6 +4104,7 @@ function shiftShared(text: string, dr: number, dc: number): string {
     const ch = text[i];
     if (ch === '"' || ch === "'") {
       let j = i + 1;
+      // bounded: by the formula's length
       while (j < text.length && (text[j] !== ch || text[j + 1] === ch)) j += text[j] === ch ? 2 : 1;
       out += text.slice(i, j + 1); i = j + 1;
       continue;
@@ -4165,10 +4179,24 @@ function soundValidation(x: unknown): boolean {
 function soundCondFormat(x: unknown): boolean {
   const cf = x as CondFormat | null;
   if (!cf || typeof cf !== 'object' || !soundRanges(cf.ranges) || !cf.rule || typeof cf.rule !== 'object') return false;
-  if (cf.rule.kind === 'formula' && typeof cf.rule.formula !== 'string') return false;
-  if (cf.rule.kind === 'text' && typeof cf.rule.text !== 'string') return false;
-  if (!('look' in cf.rule)) return cf.rule.kind === 'scale' ? Array.isArray(cf.rule.stops) : cf.rule.kind === 'bar' || cf.rule.kind === 'icons';
-  const look = cf.rule.look;
+  const r = cf.rule, number = (v: unknown) => typeof v === 'number' && Number.isFinite(v), of = (v: unknown, ...all: string[]) => all.includes(v as string);
+  const test = (v: unknown) => typeof v === 'string' || number(v);
+  // (a limit whose number wasn't one is saved with none)
+  const limit = (v: CfValue | null | undefined) => !!v && typeof v === 'object' && of(v.type, 'min', 'max', 'num', 'percent', 'percentile', 'auto') && (v.value === undefined || v.value === null || number(v.value));
+  const limitOrNone = (v: CfValue | undefined) => v === undefined || limit(v);
+  switch (r.kind) {
+    case 'scale': return Array.isArray(r.stops) && (r.stops.length === 2 || r.stops.length === 3) && r.stops.every((s) => !!s && typeof s === 'object' && typeof s.color === 'string' && limit(s.at));
+    case 'bar': return typeof r.color === 'string' && limitOrNone(r.min) && limitOrNone(r.max);
+    case 'icons': return of(r.set, 'arrows', 'lights', 'marks', 'flags', 'stars') && (r.limits === undefined || (Array.isArray(r.limits) && r.limits.length === 2 && r.limits.every(limit)));
+    case 'cells': if (!of(r.op, 'gt', 'ge', 'lt', 'le', 'eq', 'ne', 'between', 'notBetween') || !test(r.value) || (r.value2 !== undefined && !test(r.value2))) return false; break;
+    case 'text': if (!of(r.op, 'contains', 'notContains', 'begins', 'ends') || typeof r.text !== 'string') return false; break;
+    case 'top': if (!number(r.n)) return false; break;
+    case 'average': if (r.stdDev !== undefined && !number(r.stdDev)) return false; break;
+    case 'formula': if (typeof r.formula !== 'string') return false; break;
+    case 'duplicates': case 'blank': break;
+    default: return false;
+  }
+  const look = r.look;
   if (!look || typeof look !== 'object' || !noneOrText(look.color, look.fill)) return false;
   if (look.fileLook !== undefined && (!look.fileLook || typeof look.fileLook !== 'object' || !Object.values(look.fileLook).every(soundXml))) return false;
   return look.fileFill === undefined || (!!look.fileFill && typeof look.fileFill === 'object' && look.fileFill.xml !== undefined && soundXml(look.fileFill.xml) && noneOrText(look.fileFill.fill));
@@ -4178,8 +4206,8 @@ function soundCondFormat(x: unknown): boolean {
  * Our own part with only what is sound of its sheets' structures and charts, each checked field by field as a pasted
  * one is (clip-check.ts): a cell whose structure isn't is read as Excel has it, a chart from its own part, and a dashboard as the sheet of charts and cells Excel shows. How many were left out.
  */
-function soundModel(model: Model): { structures: number; charts: number; dashboards: number } {
-  let structures = 0, charts = 0, dashboards = 0;
+function soundModel(model: Model): { structures: number; charts: number; dashboards: number; rules: number } {
+  let structures = 0, charts = 0, dashboards = 0, rules = 0;
   const whole = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
   const list = (ok: (x: unknown) => boolean) => (v: unknown) => Array.isArray(v) && v.every(ok);
   const pairs = list((x) => Array.isArray(x) && whole(x[0]) && x.length === 2);
@@ -4192,8 +4220,8 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     // (in order and apart, so no row is gone through twice)
     leftOut: (v) => pairs(v) && (v as [number, number][]).every(([a, b], i, all) => whole(b) && a <= b && b < MAX_ROWS && (!i || a > all[i - 1][1])),
     extracts: list((x) => thing(x) && whole(x.r1) && whole(x.c1) && whole(x.r2) && whole(x.c2) && (x.r1 as number) <= (x.r2 as number) && (x.c1 as number) <= (x.c2 as number) && (x.r2 as number) < MAX_ROWS && (x.c2 as number) < MAX_COLS),
-    cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: list(soundValidation), validationsLeftOutAt: Array.isArray, pivotEnds: thing,
-    condFormats: list(soundCondFormat), tables: list(thing), dataTables: list(thing), pivots: list(thing),
+    cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: Array.isArray, validationsLeftOutAt: Array.isArray, pivotEnds: thing,
+    condFormats: Array.isArray, tables: list(thing), dataTables: list(thing), pivots: list(thing),
   };
   // (a sheet that is no sheet keeps its place, as sheets may be told by their order)
   model.sheets = (Array.isArray(model.sheets) ? model.sheets : []).map((ms) => (ms && typeof ms === 'object' ? ms : { name: '', cells: [], defs: [], chemCols: [], filter: null }));
@@ -4204,6 +4232,18 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
     ms.chemCols = (Array.isArray(ms.chemCols) ? ms.chemCols : []).filter(whole);
     if (!thing(ms.filter) || !thing(ms.filter.range) || !thing(ms.filter.conditions)) ms.filter = null;
     for (const k of Object.keys(ofSheet) as (keyof ModelSheet)[]) if (ms[k] !== undefined && !ofSheet[k]!(ms[k])) delete ms[k];
+    // (a damaged rule is left out alone: the others may be kept nowhere else)
+    if (ms.condFormats) {
+      const sound = ms.condFormats.filter(soundCondFormat);
+      rules += ms.condFormats.length - sound.length;
+      ms.condFormats = sound;
+    }
+    if (ms.validationsLeftOut) {
+      const sound = ms.validationsLeftOut.map(soundValidation), places = ms.validationsLeftOutAt;
+      rules += sound.filter((ok) => !ok).length;
+      ms.validationsLeftOut = ms.validationsLeftOut.filter((_, i) => sound[i]);
+      if (places) ms.validationsLeftOutAt = places.filter((_, i) => sound[i]);
+    }
     if (ms.dashboard !== undefined && !soundDashboard(ms.dashboard)) { delete ms.dashboard; dashboards++; }
     if (ms.tileCharts !== undefined) ms.tileCharts = Array.isArray(ms.tileCharts) ? ms.tileCharts.filter(soundSheetChart) : [];
     for (const c of ms.cells) {
@@ -4219,7 +4259,7 @@ function soundModel(model: Model): { structures: number; charts: number; dashboa
       ms.charts = sound;
     }
   }
-  return { structures, charts, dashboards };
+  return { structures, charts, dashboards, rules };
 }
 
 /**

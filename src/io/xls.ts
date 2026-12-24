@@ -649,11 +649,16 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const newer = new Map(nameRecs.flatMap((n, i) => { const fn = n.builtin ? undefined : newerFunction(n.name); return fn ? [[i, fn] as const] : []; }));
   // names that are cells in a sheet of today's size (RUN1, TAX2024), which had no such column when the file was made: with a _ before them, as Excel gives them
   const taken = new Set(nameRecs.map((n) => n.name.toLowerCase())), renamed: { i: number; says: string }[] = [];
+  // (one of two sheets, or of a sheet and the workbook, has one new name too: which of them a formula means stays as it was)
+  const given = new Map<string, string>();
   const usable = nameRecs.map((n, i) => {
     if (n.builtin || newer.has(i) || !nameProblem(n.name) || nameProblem(`_${n.name}`)) return n.name;
+    const had = given.get(n.name.toLowerCase());
+    if (had !== undefined) return had;
     let to = `_${n.name}`;
     while (taken.has(to.toLowerCase())) to = `_${to}`; // bounded: by the file's names
     taken.add(to.toLowerCase());
+    given.set(n.name.toLowerCase(), to);
     renamed.push({ i, says: `${n.name} is ${to}` });
     return to;
   });
