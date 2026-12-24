@@ -2,7 +2,7 @@
 //
 // Lows of pictures from Windows, copies, the library, recovery copies and folders (coordinators #2170). Pictures are built here.
 
-import { unzlibSync } from 'fflate';
+import { unzlibSync, zlibSync } from 'fflate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bracketsAround } from '../src/objects';
 import { drawnOutMolfile, savedMolfile } from '../src/chem/molfile';
@@ -154,6 +154,24 @@ describe('a Windows metafile of bitmaps on one place', () => {
     expect(read).toBe(0);
     expect(dibInWmf(wmf(stretch(SRCAND, four), stretch(SRCPAINT, four)), 50e6, count)).not.toBeNull();
     expect(read).toBe(8);
+  });
+  it('of more pixels than are read while the window waits is refused before any is, and said', () => {
+    // (two bitmaps of 4000 by 4000, black and white: 4 MB, which pack to a few kB in a compressed file)
+    const side = 4000, row = side / 8, head = join(ints(40, side, side), new Uint8Array([1, 0, 1, 0]), ints(0, row * side, 0, 0, 2, 0), ints(0, 0xffffff));
+    const big = (rop: number) => {
+      const words = (28 + head.length + row * side) / 2, r = new Uint8Array(words * 2), v = new DataView(r.buffer);
+      v.setUint32(0, words, true); v.setUint16(4, 0x0f43, true); v.setUint32(6, rop, true);
+      [0, side, side, 0, 0, 40, 40, 0, 0].forEach((x, i) => v.setInt16(10 + i * 2, x, true));
+      r.set(head, 28);
+      return r;
+    };
+    const said: string[] = [], file = wmf(big(SRCAND), big(SRCPAINT));
+    expect(dibInWmf(file, 50e6, () => said.push('read'), () => said.push('too large'))).toBeNull();
+    expect(said).toEqual(['too large']);
+    // (one alone needs no working out)
+    expect(dibInWmf(wmf(big(SRCCOPY)))).not.toBeNull();
+    const over = readCdxml(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1"><embeddedobject id="9" BoundingBox="10 10 110 60" CompressedWindowsMetafile="${zlibSync(file).reduce((s, b) => s + b.toString(16).padStart(2, '0'), '')}"/></page></CDXML>`);
+    expect(over.stats.notes?.join(' ')).toContain('not unpacked');
   });
   it('is read without its last record too', () => {
     const whole = wmf(stretch(SRCCOPY, bitmap(RED, GREEN, BLUE, WHITE)));

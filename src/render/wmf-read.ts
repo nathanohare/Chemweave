@@ -52,17 +52,18 @@ const SAVE_DC = 0x001e, RESTORE_DC = 0x0127;
 /**
  * The packed DIB of a WMF that holds a picture: a bitmap copied whole to the page (META_STRETCHDIB, [MS-WMF] 2.3.1.6, or
  * META_DIBSTRETCHBLT, 2.3.1.3) and nothing else drawn, or several of one size put on one place, or one put there with
- * another raster operation, worked out on the white page. Null for any other, so no drawing is shown with a part missing, and for one of more than `most` pixels in all.
- * `spend` is told the pixels about to be read, whether or not they come to a picture.
+ * another raster operation, worked out on the white page. Null for any other, so no drawing is shown with a part missing, and for one of more than `most` pixels in all
+ * (or MOST_MERGED, for one worked out from several). `spend` is told the pixels about to be read, whether or not they come to a picture,
+ * and `tooLarge` of a picture refused for its size.
  */
-export function dibInWmf(wmf: Uint8Array, most = 50e6, spend?: (pixels: number) => void): Uint8Array | null {
+export function dibInWmf(wmf: Uint8Array, most = 50e6, spend?: (pixels: number) => void, tooLarge?: () => void): Uint8Array | null {
   const v = new DataView(wmf.buffer, wmf.byteOffset, wmf.byteLength);
   if (wmf.length < 18) return null;
   let at = v.getUint32(0, true) === PLACEABLE ? 22 : 0;
   if (at + 18 > wmf.length || v.getUint16(at + 2, true) !== 9) return null;
   at += 18;
-  const drawn: Drawn[] = [];
-  const made = () => (drawn.length === 1 && drawn[0].op === SRCCOPY >>> 16 ? (drawn[0].w * drawn[0].h > most ? null : drawn[0].dib) : together(drawn, most, spend));
+  const drawn: Drawn[] = [], refused = () => { tooLarge?.(); return null; };
+  const made = () => (drawn.length === 1 && drawn[0].op === SRCCOPY >>> 16 ? (drawn[0].w * drawn[0].h > most ? refused() : drawn[0].dib) : together(drawn, Math.min(most, MOST_MERGED), spend, refused));
   // (the mapping as it is now, and each one saved: the same numbers under another mapping are another place)
   let mapping: Record<number, string> = {};
   const saved: Record<number, string>[] = [];
@@ -98,13 +99,17 @@ export function dibInWmf(wmf: Uint8Array, most = 50e6, spend?: (pixels: number) 
   return made();
 }
 
+/** The most pixels read in all for a picture worked out from several bitmaps: a mask and a picture of a whole page at 300 dots an inch. Each is worked out one by one while the window waits, so twice as many would hold it for seconds. */
+const MOST_MERGED = 20e6;
+
 /** A bitmap a record draws: its raster operation, its size, and where it goes. */
 interface Drawn { op: number; w: number; h: number; dib: Uint8Array; place: string }
 
 /** Bitmaps of one size drawn on one place of the white page, one after another, as one packed DIB (24 bits a pixel); null when they aren't, or one can't be read. */
-function together(drawn: readonly Drawn[], most: number, spend?: (pixels: number) => void): Uint8Array | null {
+function together(drawn: readonly Drawn[], most: number, spend: ((pixels: number) => void) | undefined, refused: () => null): Uint8Array | null {
   // (all their sizes and places before any is read, which takes a while for a large one)
-  if (drawn.some((d) => d.w !== drawn[0].w || d.h !== drawn[0].h || d.place !== drawn[0].place) || (drawn.length && drawn.length * drawn[0].w * drawn[0].h > most)) return null;
+  if (drawn.some((d) => d.w !== drawn[0].w || d.h !== drawn[0].h || d.place !== drawn[0].place)) return null;
+  if (drawn.length && drawn.length * drawn[0].w * drawn[0].h > most) return refused();
   let on: Ground | null = null, w = 0, h = 0, pixels = 0;
   for (const { op, dib } of drawn) {
     const v = new DataView(dib.buffer, dib.byteOffset, dib.byteLength), head = v.getUint32(0, true), core = head === 12;
@@ -114,7 +119,8 @@ function together(drawn: readonly Drawn[], most: number, spend?: (pixels: number
     const at = head + (head === 40 && v.getUint32(16, true) === 3 ? 12 : 0) + (core ? 3 : 4) * (used || (bpp <= 8 ? 1 << bpp : 0));
     if (at > dib.length) return null;
     const bmi = dib.subarray(0, at), bits = dib.subarray(at), n = dibPixels(bmi, bits);
-    if (n === null || (pixels += n) > most) return null;
+    if (n === null) return null;
+    if ((pixels += n) > most) return refused();
     spend?.(n);
     const got = decodeDib(bmi, bits);
     if (got?.kind !== 'rgba') return null;
