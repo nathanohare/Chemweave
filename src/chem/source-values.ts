@@ -166,7 +166,7 @@ const AT_IN_BRACKETS = /(?:^|;|\b(?:VP|vapou?r pressures?)[,:]?) ?[([] ?(?:at |@
 /** Another temperature in brackets and its own pressure after a reading: "(20 °C) 12 hPa (50 °C) 40 hPa". */
 const NEXT_IN_BRACKETS = /^ ?,? ?[([][^()[\]]{1,20}[)\]] ?[<>~]? ?\d/;
 /** A limit's words between that temperature and the pressure. */
-const LIMIT_WORDS = /(?:[<>~≈≤≥]|less than|greater than|about|approximately) ?$/i;
+const LIMIT_WORDS = /(?:[<>~≈≤≥]|less than|greater than|about|approximately|\b(?:ca|approx)\.?) ?$/i;
 
 /** A temperature in °C from °C, °F or K, when it is one a vapor pressure is measured at (−150 to 500 °C); else null. */
 function saneCelsius(m: RegExpExecArray | null): number | null {

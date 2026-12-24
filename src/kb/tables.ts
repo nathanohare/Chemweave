@@ -449,8 +449,8 @@ const IN_SMALL_LETTERS = new Set([...OTHER_NUCLEI].filter((n) => /[a-z]$|^19F$|^
 /** Whether a heading names one of them: in capitals anywhere, or in any case where it starts or right after δ ("19f shift", "δ 31p"). */
 const namesOther = (h: string): boolean => [...h.matchAll(/(?:^|[^\d.])(\d{1,3}[A-Z][a-z]?)(?![A-Za-z0-9])/g)].some((m) => OTHER_NUCLEI.has(m[1]))
   || IN_SMALL_LETTERS.has(/(?:^|δ[ _]?\(?)(\d{1,3}[a-z]{1,2})(?![a-z0-9])/i.exec(h)?.[1].toLowerCase() ?? '');
-/** Whether the shifts are said to be one of them before anything else is named: "15N shift (1H-15N HMBC)". */
-const startsOther = (h: string): boolean => OTHER_NUCLEI.has(/^(\d{1,3}[A-Z][a-z]?)[- ]{1,3}(?:(?:chemical )?shift|NMR|\(?ppm)/.exec(h)?.[1] ?? '');
+/** Whether the shifts are said to be one of them before anything else is named: "15N shift (1H-15N HMBC)", "δ 31P (1H-31P HMBC)". */
+const startsOther = (h: string): boolean => OTHER_NUCLEI.has((/^(\d{1,3}[A-Z][a-z]?)[- ]{1,3}(?:(?:chemical )?shift|NMR|\(?ppm|\(\d{1,3}[A-Z][a-z]?[-–‐‑,])/.exec(h) ?? /^δ[ _]?\(?(\d{1,3}[A-Z][a-z]?)(?![A-Za-z0-9])/.exec(h))?.[1] ?? '');
 /** Deuterium's; "δ 2H, d" and "δ 2H (m)" are two protons, and "2h shift" compound 2h's. */
 const DEUTERIUM = /^2H[- ]{1,3}(?:NMR|(?:[Cc]hemical )?[Ss]hift)\b|^[δΔ] ?2H(?: ?\(ppm\))?$/;
 /** δ and another element: "δF", "δP1", "δN-1", "δ Si", "δ F1"; not "δ N-H", "δ Si-H" or "δ Si(iPr)3", a proton's, nor "δ P" with a space, whose P can be a product's letter. */
@@ -463,13 +463,15 @@ const DECOUPLED = /(?:^|[^A-Za-z0-9])(?:\d{1,3} ?[A-Z][a-z]?|proton|hydrogen|deu
 const DECOUPLED_FROM = /\b(?:(?:de)?coupl(?:ed|ing) (?:from|to|with|of)|dec\.?) (?:\d{1,3} ?[A-Z][a-z]?|proton|hydrogen|deuterium|carbon|fluorine|phosphorus|nitrogen|boron)(?![A-Za-z0-9])/gi;
 /** The braces of a decoupled spectrum written as other brackets: "31P[1H]", "31P(1H)". */
 const IN_BRACKETS = /(\d{1,3}[A-Z][a-z]?) ?[[(](?:1H|13C|19F|31P)[\])]/g;
+/** A change of something else, not a shift: "ΔH (kJ/mol)", "ΔG‡", "ΔΔG", "ΔTm (°C)", "ΔpKa"; not "ΔH (ppm)", δH with a capital, nor "Δδ". */
+const DIFFERENCE = /^Δ{1,2}[ _]?(?:[ABD-Zpr]|C[a-z]|f[HG])/;
 /** Whether a heading names a nucleus at all. */
 const NAMES_ANY = /\d[A-Z]|[δΔ][ _]?\(?[A-Z]|proton|carbon|fluorine|phosphorus|nitrogen|boron|silicon/i;
 
 /**
  * Whose shifts an imported column holds, by its heading, or null when it holds none. The nucleus is
  * looked for first, anywhere in a heading that names a shift ("δ 13C (ppm)", "¹³C (ppm)"); δC and δH
- * count only with no letter after them (an atom's number may: "δC1", "δC4a"), so "δ CDCl3" is a proton column in CDCl₃, not carbon.
+ * count only with no letter after them (an atom's number may, and what a carbon is: "δC1", "δC4a", "δC3ax", "δCq", "δCO"), so "δ CDCl3" is a proton column in CDCl₃, not carbon.
  * ppm beside another word is not a shift, "TLV (ppm)" being a concentration; a column named just ppm is.
  */
 function headingShift(heading: string): '1H' | '13C' | null {
@@ -480,8 +482,10 @@ function headingShift(heading: string): '1H' | '13C' | null {
   const h = /^[\da-z]/i.test(whole) && whole.search(DECOUPLED) === 0 && !NAMES_ANY.test(rest) ? whole : rest;
   const named = /shift|ppm|δ/i.test(h);
   if (named && startsOther(h)) return null;
+  if (DIFFERENCE.test(h) && !/ppm|shift|NMR|mult|MHz|CDCl|\bHz\b/i.test(h)) return null;
   const lead = /^(1h|13c)/i.exec(h) ?? (named ? /(?:^|[^\d.])(1H|13C)(?![A-Za-z0-9])/.exec(h) : null) ?? /δ[ _]?\(?(1h|13c)(?![a-z0-9])/i.exec(h)
-    ?? /[δΔ][ _]?\(?([CcHh])(?:\d{1,3}[a-z]?)?(?![A-Za-z0-9])/.exec(h) ?? /^([ch]) shift/i.exec(h) ?? /^([ch])\s*\(ppm\)/i.exec(h);
+    ?? /[δΔ][ _]?\(?([CcHh])(?:\d{1,3}[a-z]?)?(?![A-Za-z0-9])/.exec(h)
+    ?? /[δΔ][ _]?\(?(C)(?:q|O|ipso|\d{1,3}(?:ax|eq))(?![A-Za-z0-9])/.exec(h) ?? /^([ch]) shift/i.exec(h) ?? /^([ch])\s*\(ppm\)/i.exec(h);
   if (lead) return /c$/i.test(lead[1]) ? '13C' : '1H';
   // (another nucleus's: "19F shift", "δ 31P", "δF", "Fluorine shift")
   if (named && !/\bproton\b/i.test(h) && (namesOther(h) || DEUTERIUM.test(h) || OTHER_ELEMENT.test(h) || OTHER_NAMED.test(h))) return null;

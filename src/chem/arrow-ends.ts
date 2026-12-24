@@ -35,8 +35,11 @@ function sharedBond(doc: Doc, id: number): boolean {
 /** Whether a label with its plus typed in it (NH4+, MeNH3+, Na+) has no `k` electrons to give at any of its atoms; false where they can't be told. */
 export function typedPlusOnly(doc: Doc, id: number, k: 1 | 2): boolean {
   const a = doc.atoms.get(id);
-  if (!a?.label || a.charge || a.group || labelCharge(a.label) <= 0) return false;
-  const ext = Math.round(doc.valenceSum(id)), g = atomLabelGraph(a, ext);
+  if (!a?.label || a.charge || a.group) return false;
+  // (its plus raised, or set apart by a space: NH4⁺, NH4 +)
+  const label = a.label.trim().replace(/ {0,3}[+⁺]$/, '+');
+  if (labelCharge(label) <= 0) return false;
+  const ext = Math.round(doc.valenceSum(id)), g = atomLabelGraph({ ...a, label }, ext);
   return !!g && g.atoms.every((x, i) => {
     const v = valenceElectrons(x.z);
     // (a cation of groups 1 and 2 has none left, nor has aluminum's; another metal's may)
