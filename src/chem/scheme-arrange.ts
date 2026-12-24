@@ -13,6 +13,7 @@ import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isS
 import { arrowTextRefs, isLockedItem, labelsOf, lockedParts, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
 import { focalPoint } from './focal';
+import { smallHead } from './mechanism';
 import { figureHeld } from '../editor/frames';
 import { arrowMid, arrowPoints, sweepThrough } from '../objects';
 import { isHidden } from '../live/visible';
@@ -1040,7 +1041,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
     for (const id of plan.removed) doc.removeArrow(id);
     const ids: number[] = [];
     for (const a of plan.added) {
-      const small = a.small ? { headLength: lw * 7, headWidth: lw * 2 } : {};
+      const small = a.small ? smallHead(lw, look) : {};
       const owner = a.reagentOf?.arrow ?? (a.reagentOf?.added !== undefined ? ids[a.reagentOf.added] : undefined);
       const r = doc.addArrow({
         ...DEFAULT_ARROW, ...look, ...small, ...(a.small ? { headStyle: (a.noHead ? 'none' : 'full') as Arrow['headStyle'], tailStyle: 'none' as const, line: 'solid' as const } : {}),

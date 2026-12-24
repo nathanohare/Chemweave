@@ -17,7 +17,7 @@
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
 import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula, onOff, emuPx } from './ooxml';
-import { DAMAGED_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, treeFits, writeTree, relativeTarget, type KeptTree } from './kept-parts';
+import { DAMAGED_KEPT, DEEP_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, treeFits, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { placedSrc, srcTurn, turnedBy, turnsBy, uprightPicture } from '../render/upright';
@@ -1203,6 +1203,17 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   // photos encoded into its EMF); each structure's print is worked out once
   const chemdrawFor = new Map<string, { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null>();
   const printOf = new Map<number, string>();
+  const drawingPrint = (st: Structure): string => {
+    let print = printOf.get(st.id);
+    if (print === undefined) printOf.set(st.id, print = structurePrint(st.contents));
+    return print;
+  };
+  // the pictures of structures, by drawing and size: one on several sheets is drawn once and saved once
+  const pictureFor = new Map<string, string>();
+  /** The print of each of those pictures, by its place in the file. */
+  const picturePrints = new Map<string, string>();
+  // (a picture that could not be made, by the same key: asked for once)
+  const pictureFailed = new Set<string>();
   const pivotCaches: string[] = [];
   /** Kept pivot caches written so far, with their numbers: PivotTables that shared one still do. */
   const keptCaches = new Map<KeptPivotCache, number>();
@@ -1376,11 +1387,6 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     // structures saved as ChemDraw objects
     const made: KeptSheetOle[] = [];
     const pictures: { png: Uint8Array; key: string; name: string; type?: string }[] = [];
-    const pictureFor = new Map<string, string>();
-    /** The print of each of those pictures, by its place in the file. */
-    const picturePrints = new Map<string, string>();
-    // (a picture that could not be made, by the same key: asked for once)
-    const pictureFailed = new Set<string>();
     const drawingPath = `xl/drawings/drawing${drawingNo + 1}.xml`;
     const rowXml: string[] = [];
     // the cells a chemistry formula spilled into, each with the formula's entry and its place in that entry's list of their values
@@ -1534,8 +1540,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           })() : null;
         let asObject: { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null = null;
         if (objBox && cell?.structure) {
-          let print = printOf.get(cell.structure.id);
-          if (print === undefined) printOf.set(cell.structure.id, print = structurePrint(cell.structure.contents));
+          const print = drawingPrint(cell.structure);
           const cached = chemdrawFor.get(print);
           if (cached !== undefined) asObject = cached;
           else {
@@ -1568,7 +1573,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           if (w <= 2 || h <= 2) covered = true;
           if (w > 2 && h > 2) {
             const box = { w: w - 2, h: h - 2, fill: style?.fill, align: style?.align, valign: style?.valign };
-            const key = `${cell.structure.id}|${JSON.stringify(box)}`;
+            const key = `${drawingPrint(cell.structure)}|${JSON.stringify(box)}`;
             let target = pictureFor.get(key);
             if (!target && !pictureFailed.has(key)) {
               // (a structure whose picture can't be made is left out, said so, and the rest of the workbook is saved)
@@ -2902,7 +2907,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME && /^\s*\d+\s*$/.test(d.getAttribute('localSheetId') ?? '')).map((d) => Number(d.getAttribute('localSheetId'))));
     let app: Element | null = null;
     // (its note is readKeptParts', or is given here for one no relationship names)
-    try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { if (!warnings.includes(DAMAGED_KEPT)) warnings.push(DAMAGED_KEPT); }
+    try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch (e) { const note = e instanceof PartTooDeep ? DEEP_KEPT : DAMAGED_KEPT; if (!warnings.includes(note)) warnings.push(note); }
     const application = kid(app, 'Application')?.textContent?.trim() ?? '';
     const keepsNames = gridded.size > 0 || /^Microsoft/i.test(application);
     const isNew = (x: ModelSheet, si: number) => (x.name === book.sheets[si].name ? gridded.size > 0 : keepsNames) && !!x.grid && !gridded.has(allSheetEls.indexOf(sheetEls[si]));

@@ -293,8 +293,8 @@ export function listsAll(lines: string[], have: ReadonlySet<string>): boolean {
     if (!line.trim()) return true;
     const parts = line.split(/[\t,]|\. /).map((x) => x.trim()).filter(Boolean);
     // (its last numbers may be pages or its own text: "Results, 2020, 4")
-    const tries = [parts, parts.filter((x, i) => !i || !PAGE_LABEL.test(x))];
-    for (let n = parts.length - 1; n > 0 && n >= parts.length - 3 && PAGE_LABEL.test(parts[n]); n--) tries.push(parts.slice(0, n));
+    const tries = [parts, parts.filter((x, i) => !i || !isPageLabel(x))];
+    for (let n = parts.length - 1; n > 0 && n >= parts.length - 3 && isPageLabel(parts[n]); n--) tries.push(parts.slice(0, n));
     return tries.some((p) => {
       const text = p.join(' ');
       return have.has(lettersOf(text)) || have.has(lettersOf(text.replace(HEAD_NUMBER, '')));
