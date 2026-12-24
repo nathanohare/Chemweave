@@ -5,6 +5,7 @@ import { compoundAnchor, FLAGS_FILE } from '../src/si/flag-threads';
 import { JournalFolder } from '../src/si/journal';
 import { CAPTION_KEY } from '../src/si/object-captions';
 import { ChangedOutsideError, SiProject } from '../src/si/project';
+import { compoundSrc, frontSrc, sectionSrc, sourceAccess } from '../src/si/source-map';
 import { newTable } from '../src/si/tables';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 
@@ -182,8 +183,14 @@ describe('a save of a file that another program changed meanwhile', () => {
     const { p, c, disk } = await project(), file = `${c.folder}/compound.json`, was = await disk.readText(file);
     await disk.writeText(file, was!.slice(0, 20));
     await expect(p.setValue(c, 'yield', { percent: '1' })).rejects.toThrow('can’t be read now');
+    // (nothing of it goes in with a later change)
     await disk.writeText(file, was!);
+    await p.setValue(c, 'mp', { text: '5' });
+    expect([(p.compounds[0].data.values as Json).yield, JSON.parse((await disk.readText(file))!).values.mp]).toEqual([(JSON.parse(was!) as { values: Json }).values.yield, { text: '5' }]);
+    await disk.writeText(file, '{');
+    await expect(p.setValue(c, 'yield', { percent: '1' })).rejects.toThrow('can’t be read now');
     await p.setValue(c, 'yield', { percent: '1' });
+    expect(JSON.parse((await disk.readText(file))!)).toMatchObject({ values: { mp: { text: '5' }, yield: { percent: '1' } } });
   });
 
   it('puts a compound back from the Trash in a section another program changed', async () => {
@@ -193,6 +200,23 @@ describe('a save of a file that another program changed meanwhile', () => {
     await restoreFromTrash(p, (await listTrash(p))[0].id);
     expect(await read(`${data.folder}/section.json`)).toMatchObject({ name: 'Theirs', id_table: ['1a'] });
     expect(p.compounds.map((x) => x.id)).toEqual([c.id]);
+  });
+
+  it('saves nothing typed in the Live Preview over a text or caption changed since it was typed from', async () => {
+    const { p, c, text, disk } = await project(), at = (src: string) => sourceAccess(p, src)!;
+    const files: [string, string][] = [[sectionSrc(text.id), `${text.folder}/content.txt`], [compoundSrc(c.id, 'procedure', '@text'), p.textPath(c, 'procedure')], [frontSrc('general'), 'front/general_information.txt']];
+    for (const [src, file] of files) {
+      await at(src).write('one', (await at(src).read())!);
+      await at(src).write('two', 'one');
+      await disk.writeText(file, 'theirs');
+      // (another access to it each time, as the preview has)
+      await expect(at(src).write('three', 'two')).rejects.toThrow('changed this text');
+      expect([src, await disk.readText(file), await at(src).read()]).toEqual([src, 'theirs', 'theirs']);
+    }
+    await p.writeTable(text, { ...newTable('t-1'), [CAPTION_KEY]: 'One' });
+    await expect(p.setObjectCaption(text, 'table', 't-1', 'Two', 'Before')).rejects.toThrow('changed this caption');
+    await p.setObjectCaption(text, 'table', 't-1', 'Two', 'One');
+    expect(await p.objectCaption(text, 'table', 't-1')).toBe('Two');
   });
 
   it('keeps a page the other program put in the order, and its order', async () => {

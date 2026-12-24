@@ -107,14 +107,11 @@ function setAt(v: unknown, path: string[] | (string | number)[], text: string): 
 /** How a source is read and written in its project. */
 export interface SourceAccess {
   read(): Promise<string | null>;
-  write(text: string): Promise<void>;
+  /** `was`: the stored text that `text` was made from; one that another program saved since is not written over. */
+  write(text: string, was?: string): Promise<void>;
 }
 
-/** A text file's: once read, it is written only over what was read (another program may save it meanwhile). */
-function textAccess(read: () => Promise<string>, write: (t: string, was?: readonly string[]) => Promise<void>): SourceAccess {
-  let was: string[] | undefined;
-  return { read: async () => { const t = await read(); was = [t]; return t; }, write: async (t) => { await write(t, was); was?.push(t); } };
-}
+const knowing = (was: string | undefined): string[] | undefined => (was === undefined ? undefined : [was]);
 
 /** Reading and writing the stored text a source names (null: it names nothing that can be written, or it is gone). */
 export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
@@ -123,7 +120,7 @@ export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
   if (s.owner === 'c') {
     const c: SiCompound | undefined = p.compounds.find((x) => x.id === s.id);
     if (!c) return null;
-    if (s.path === '@text') return { read: async () => p.compoundText(c, s.field), write: (t) => p.writeCompoundText(c, s.field, t) };
+    if (s.path === '@text') return { read: async () => p.compoundText(c, s.field), write: (t, was) => p.writeCompoundText(c, s.field, t, knowing(was)) };
     return {
       read: async () => {
         const v = getAt(valuesOf(c)[s.field], s.path);
@@ -142,14 +139,14 @@ export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
       const m = /^(figure|table):(.+)$/.exec(s.path);
       if (!m) return null;
       const kind = m[1] as 'figure' | 'table', id = m[2];
-      return { read: () => p.objectCaption(sec, kind, id), write: (t) => p.setObjectCaption(sec, kind, id, t) };
+      return { read: () => p.objectCaption(sec, kind, id), write: (t, was) => p.setObjectCaption(sec, kind, id, t, was) };
     }
-    return textAccess(() => p.readSectionText(sec), (t, was) => p.writeSectionText(sec, t, was));
+    return { read: () => p.readSectionText(sec), write: (t, was) => p.writeSectionText(sec, t, knowing(was)) };
   }
   if (s.owner === 'f') {
     if (s.field === 'general' || s.field === 'cover') {
       const which = s.field;
-      return textAccess(() => p.readFrontText(which), (t, was) => p.writeFrontText(which, t, was));
+      return { read: () => p.readFrontText(which), write: (t, was) => p.writeFrontText(which, t, knowing(was)) };
     }
     if (s.field === 'settings' && s.path === 'title') {
       return { read: async () => partText(p.settings.title as Json[string]), write: async (t) => { p.settings.title = t; await p.saveSettings(); } };
@@ -160,7 +157,7 @@ export function sourceAccess(p: SiProject, src: string): SourceAccess | null {
     const [sid, gpId] = s.id.split('/');
     const sec = p.sections.find((x) => x.id === sid);
     if (!sec) return null;
-    return textAccess(() => p.readGpText(sec, gpId), (t, was) => p.writeGpText(gpId, t, was));
+    return { read: () => p.readGpText(sec, gpId), write: (t, was) => p.writeGpText(gpId, t, knowing(was)) };
   }
   return null;
 }

@@ -341,6 +341,8 @@ export class SiRichBox {
   private last: string | null;
   /** The texts the box knows its file by: as it was read, and as saved from here since. */
   knew: string[];
+  /** Saves the box's text with what a paste put in it (figures), until that is saved: the text alone would name figures that aren't there. */
+  withPasted: ((text: string, knew: readonly string[]) => void) | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private menu: HTMLDivElement | null = null;
   /** A one-line box's stored paragraphs after its first (a value another program wrote on several lines): not shown, kept as they are when the first is saved. */
@@ -753,6 +755,7 @@ export class SiRichBox {
     if (this.unread) { this.unread = false; this.el.contentEditable = this.editable(); this.el.removeAttribute('title'); }
     if (text === this.last) { this.know(text); return; }
     this.knew = [text];
+    this.withPasted = null;
     this.show(text);
     this.last = this.text;
     this.empty();
@@ -845,7 +848,7 @@ export class SiRichBox {
   }
 
   /** What was typed is given up (the person chose the other version): nothing of it is saved. */
-  giveUp(): void { if (this.timer) { clearTimeout(this.timer); this.timer = null; } this.last = this.text; }
+  giveUp(): void { this.withPasted = null; if (this.timer) { clearTimeout(this.timer); this.timer = null; } this.last = this.text; }
 
   /** What was typed could not be saved: it is saved again when the box is next left (or the page goes). */
   unsaved(): void { this.last = null; }
@@ -866,7 +869,7 @@ export class SiRichBox {
     this.last = t;
     // (once saved, it is a step of the project's Undo, and the box has nothing of its own to take back)
     savingField(this.el);
-    this.host.changed(t, this.know(t));
+    if (this.withPasted) this.withPasted(t, this.know(t)); else this.host.changed(t, this.know(t));
   }
 
   private key(e: KeyboardEvent): void {
