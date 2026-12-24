@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { rig, stubBrowser, type Rig } from './review-batch12-harness';
-import { MAX_COLS, MAX_ROWS, parseRange } from '../src/sheet/refs';
+import { keyOf, MAX_COLS, MAX_ROWS, parseRange } from '../src/sheet/refs';
 import { makeSparklines, type SparklineGroup } from '../src/sheet/sparklines';
 import type { CellStyle, Sheet } from '../src/sheet/workbook';
 import { ToolWindow } from '../src/ui/tool-window';
@@ -74,8 +74,29 @@ describe('rows fitted to an array that fills many cells', () => {
     expect(heights(r, s).get(24998)).toBeLessThan(tall);
   });
 
+  it('keeps the heights of cells with formatting of their own too, as a sheet read from an Excel file has it', () => {
+    const { r, s } = spill('="some words to be wrapped "&SEQUENCE(30000)', { wrap: true });
+    const h = heights(r, s), style: CellStyle = { wrap: true };
+    r.wb.edit('own formatting', () => { s.setColStyle(0, undefined); for (let row = 1; row < 30000; row++) s.cells.set(keyOf(row, 0), { style } as never); });
+    s.cells.get(keyOf(0, 0))!.style = style;
+    expect(heights(r, s)).toEqual(h);
+    r.wb.edit('elsewhere', () => s.setInput(3, 3, '1'));
+    const measured = vi.spyOn(r.mode.view as unknown as { textWidth: (t: string, f: string) => number }, 'textWidth');
+    expect(heights(r, s)).toEqual(h);
+    expect(measured.mock.calls.length).toBeLessThan(10);
+  });
+
+  it('measures joined-up scripts and widths close to the edge whole', () => {
+    const view = rig().mode.view as unknown as { textWidth: (t: string, f: string) => number; autoHeights: (s: Sheet) => Map<number, number> };
+    // (each letter by itself is 9 wide; in a whole text a Hindi one is 3 and any other 6)
+    vi.spyOn(view, 'textWidth').mockImplementation((t) => ([...t].length === 1 ? 9 : /[\u0900-\u097f]/.test(t) ? 3 * t.length : 6 * t.length));
+    const hindi = spill('="\u0939\u093f\u0928\u094d\u0926\u0940 \u0939\u093f\u0928\u094d\u0926\u0940"&SEQUENCE(21000,1,10000)', { rotate: 90 }).s;
+    const h = view.autoHeights(hindi);
+    expect(h.get(20500)).toBe(3 * 18 + 6);
+  });
+
   it('gives a wrapped number, a large font and turned text the height one filled-in cell has', () => {
-    for (const style of [{ wrap: true }, { size: 24 }, { rotate: 90 }, { wrap: true, numFmt: 'yyyy-mm-dd hh:mm:ss' }, { wrap: true, size: 20, numFmt: '0"\n"' }] as CellStyle[]) {
+    for (const style of [{ wrap: true }, { size: 24 }, { rotate: 90 }, { wrap: true, numFmt: 'yyyy-mm-dd hh:mm:ss' }, { wrap: true, size: 20, numFmt: '0"\n"' }, { wrap: true, numFmt: '0"\r"0' }] as CellStyle[]) {
       const { r, s } = spill('=SEQUENCE(4,1,40000,0)', style);
       const typed = spill('40000', style);
       const one = heights(typed.r, typed.s).get(0);

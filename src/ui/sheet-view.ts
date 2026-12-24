@@ -237,10 +237,17 @@ const HANDLE = 7;
 const MAX_LINE_COUNTS = 100_000;
 /** The most cells of one array whose text is measured whole; a larger array's text is measured letter by letter (SheetView.letterWidths). */
 const MEASURED_WHOLE = 20_000;
+/** How often a font has arrived: texts measured before it did are measured again. */
+let fontsArrived = 0;
+globalThis.document?.fonts?.addEventListener?.('loadingdone', () => { fontsArrived++; });
+/** Text whose letters each have a width of their own: Latin, Greek, Cyrillic, punctuation and symbols, Chinese, Japanese and Korean. Letters of other scripts, accents and emoji join up. */
+const LETTER_BY_LETTER = /^[\t\n\r -\u02ff\u0370-\u0482\u048a-\u052f\u1e00-\u1fff\u2000-\u200b\u2010-\u2029\u2030-\u20cf\u2100-\u2bff\u3000-\u3029\u3030-\u3098\u309b-\u9fff\uac00-\ud7a3\uff00-\uffef]*$/;
 /** The heights found for one column of a spilled array (SheetView.spillHeights), by row, and what they were found for. */
 interface SpillFit { width: number; large: boolean; marks: Map<string, number>; cells: Map<number, { v: Value; style: CellStyle; font: string; h: number }> }
 /** How many lines a text takes in a width; for a long text that takes at least `most`, only that it does. */
-function linesUpTo(most: number, text: string, width: number, widthOf: (t: string) => number): number {
+function linesUpTo(most: number, text: string, width: number, sum: (t: string) => number, whole: (t: string) => number): number {
+  // (letters are set closer together or further apart by pairs: a width close to the edge is measured)
+  const widthOf = (t: string) => { const w = sum(t); return Math.abs(w - width) < 2 + width * 0.03 ? whole(t) : w; };
   const enough = Math.max(1000, (most * width) / 2);
   if (text.length > enough) {
     const lines = wrapWords(text.slice(0, enough), width, widthOf, true).length;
@@ -249,7 +256,7 @@ function linesUpTo(most: number, text: string, width: number, widthOf: (t: strin
   return wrapWords(text, width, widthOf, true).length;
 }
 /** Whether a number in this format stays on one line in a cell with Wrap Text on: all but a date, which wraps between its words, and a format with a line break. */
-const oneLineNumber = (numFmt: string | undefined): boolean => !numFmt || (!/\n/.test(numFmt) && !dateKind(numFmt));
+const oneLineNumber = (numFmt: string | undefined): boolean => !numFmt || (!/[\r\n]/.test(numFmt) && !dateKind(numFmt));
 /** Do two states of a chart look the same (all but where it sits on the sheet)? */
 function samePicture(a: Chart, b: Chart): boolean {
   if (a === b) return true;
@@ -653,19 +660,17 @@ export class SheetView {
     return n;
   }
 
-  /** Every filled-in cell, with what its row is fitted to (one of a spilled array with formatting of its own too). */
+  /** Every filled-in cell, with what its row is fitted to (spillHeights sees to the cells arrays spill into, also those with formatting of their own). */
   private *filledCells(s: Sheet): Iterable<[number, Measured]> {
     const spilled = s.spillOwner;
-    for (const x of s.cells) yield spilled.has(x[0]) && !x[1].input && !x[1].structure ? [x[0], { input: '=' }] : x;
+    for (const x of s.cells) if (x[1].input || x[1].structure || !spilled.has(x[0])) yield x;
   }
 
-  /**
-   * A text's width in a font as the sum of its letters' widths, each measured once: a large array has too many texts to measure
-   * them all. Pairs of letters set closer together make a text a little narrower than this, never wider.
-   */
+  /** A text's width in a font as the sum of its letters' widths, each measured once: a large array has too many texts to measure them all. */
   private letterWidths(font: string): (text: string) => number {
     const known = new Map<string, number>();
     return (text) => {
+      if (!LETTER_BY_LETTER.test(text)) return this.textWidth(text, font);
       let w = 0;
       for (const ch of text) {
         let one = known.get(ch);
@@ -678,6 +683,7 @@ export class SheetView {
 
   /** The heights found for each column of each array, with the value, the look and the width each was found for: an edit elsewhere finds none again. */
   private spillFits = new WeakMap<Sheet, Map<string, SpillFit>>();
+  private fontsSeen = 0;
 
   /**
    * The heights the cells arrays spill into need, in the columns `of` takes. An array can fill a million cells, so only columns, rows and
@@ -688,13 +694,35 @@ export class SheetView {
     const tall = (st: CellStyle | undefined) => !!st && (!!st.wrap || !!st.rotate || (st.size ?? 0) > CELL_SIZE);
     const everywhere = tall(s.wb.normalStyle), tallRows = [...s.rowStyles].filter(([, st]) => tall(st)).map(([r]) => r);
     const tallBlocks = s.rangeStyles.some((b) => tall(b.style));
-    if (!everywhere && !tallRows.length && !tallBlocks && ![...s.colStyles.values()].some(tall) && ![...s.colDefs.values()].some((d) => tall(d.style))) { this.spillFits.delete(s); return; }
+    // cells with formatting of their own, as every cell of a sheet read from an Excel file has it: by column, as runs of rows
+    const own = new Map<number, [number, number][]>();
+    for (const [k, x] of s.cells) {
+      if (!x.style || x.input || x.structure || !s.spillOwner.has(k)) continue;
+      const row = rowOf(k), col = colOf(k);
+      let runs = own.get(col);
+      if (!runs) own.set(col, runs = []);
+      const last = runs[runs.length - 1];
+      if (last && last[1] === row - 1) last[1] = row; else runs.push([row, row]);
+    }
+    if (!everywhere && !own.size && !tallRows.length && !tallBlocks && ![...s.colStyles.values()].some(tall) && ![...s.colDefs.values()].some((d) => tall(d.style))) { this.spillFits.delete(s); return; }
     const was = this.spillFits.get(s), kept = new Map<string, SpillFit>();
     // what each font and look comes to, found once
     const fonts = new Map<string, { mark: number; whole: (t: string) => number; sum: (t: string) => number }>();
     const fontOf = (font: string) => {
       let f = fonts.get(font);
-      if (!f) fonts.set(font, f = { mark: this.textWidth('Hamburg 0123', font), whole: (t) => this.textWidth(t, font), sum: this.letterWidths(font) });
+      if (!f) {
+        // (the same words come again from row to row)
+        const known = new Map<string, number>();
+        const whole = (t: string) => {
+          let w = known.get(t);
+          if (w === undefined) {
+            if (known.size >= 5000) known.clear();
+            known.set(t, w = this.textWidth(t, font));
+          }
+          return w;
+        };
+        fonts.set(font, f = { mark: this.textWidth('Hamburg 0123', font), whole, sum: this.letterWidths(font) });
+      }
       return f;
     };
     const lookOf = (style: CellStyle) => {
@@ -713,20 +741,24 @@ export class SheetView {
         const all = everywhere || tall(s.colStyles.get(c)) || tall(s.colDefs.get(c)?.style);
         const spans: [number, number][] = all ? [[sp.r1, sp.r2]] : [
           ...rows.map((r): [number, number] => [r, r]),
+          ...(own.get(c) ?? []).filter(([a, b]) => b >= sp.r1 && a <= sp.r2).map(([a, b]): [number, number] => [Math.max(a, sp.r1), Math.min(b, sp.r2)]),
           ...blocks.filter((b) => c >= b.c1 && c <= b.c2).map((b): [number, number] => [Math.max(b.r1, sp.r1), Math.min(b.r2, sp.r2)]),
         ].sort((a, b) => a[0] - b[0]);
         if (!spans.length) continue;
         const merges = merged.filter((m) => c >= m.c1 && c <= m.c2);
         // (the column's one look, where nothing else gives any of its cells another)
-        const same = !s.rowStyles.size && !s.colDefs.has(c) && !near.some((b) => c >= b.range.c1 && c <= b.range.c2);
+        const same = !own.has(c) && !s.rowStyles.size && !s.colDefs.has(c) && !near.some((b) => c >= b.range.c1 && c <= b.range.c2);
         const width = s.colWidths.get(c) ?? DEFAULT_COL_W;
         const fit: SpillFit = before?.width === width && before.large === large ? before : { width, large, marks: new Map(), cells: new Map() };
         // (`next`: blocks can lie over each other, and a cell is gone through once)
         let style: CellStyle | undefined, known = false, look: ReturnType<typeof lookOf> | undefined, next = sp.r1;
+        // (an array that became shorter leaves none of its rows behind)
+        if (fit.cells.size > sp.r2 - sp.r1 + 1) fit.cells.clear();
         for (const [r1, r2] of spans) for (let r = Math.max(r1, next); r <= r2; r++) {
           next = r + 1;
           const k = keyOf(r, c);
-          if (k === anchor || s.cells.has(k)) continue;
+          const cell = s.cells.get(k);
+          if (k === anchor || cell?.input || cell?.structure) continue;
           if (!known) {
             const now = s.styleAt(r, c);
             if (now !== style) {
@@ -750,7 +782,7 @@ export class SheetView {
           else {
             const { whole, sum, font } = look;
             h = large
-              ? this.textHeight(v, style, width, sum, (t, w) => linesUpTo(Math.ceil(MAX_AUTO_ROW / this.lineHeight(style)), t, w, sum))
+              ? this.textHeight(v, style, width, sum, (t, w) => linesUpTo(Math.ceil(MAX_AUTO_ROW / this.lineHeight(style)), t, w, sum, whole))
               : this.textHeight(v, style, width, whole, (t, w) => this.linesOf(t, font, w));
             fit.cells.set(r, { v, style, font, h });
           }
@@ -766,6 +798,12 @@ export class SheetView {
   autoHeights(s: Sheet): Map<number, number> {
     const out = new Map<number, number>();
     this.fontMark.clear();
+    if (this.fontsSeen !== fontsArrived) {
+      this.fontsSeen = fontsArrived;
+      this.lineCounts.clear();
+      this.lineCountsKept = 0;
+      this.spillFits = new WeakMap();
+    }
     const add = (row: number, h: number) => { if (h > DEFAULT_ROW_H) out.set(row, Math.min(MAX_AUTO_ROW, Math.max(out.get(row) ?? 0, Math.ceil(h)))); };
     const d = this.autoDrag;
     if (d && d.sheet === s && d.edits === this.wb!.edits) {
