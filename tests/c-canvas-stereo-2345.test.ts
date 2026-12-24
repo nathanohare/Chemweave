@@ -66,15 +66,15 @@ describe('groups that are alike', () => {
   });
 
   it('one label joined by its N and by its C is two groups', () => {
-    // (NH2CH2: the bond meets the N, or the C, its fourth character)
-    expect(differ(label('NH2CH2', 7, 1), label('NH2CH2', 7, 4))).toBe(true);
+    // (NH2CH2: the bond meets the N, or the C, character 3 counted from 0)
+    expect(differ(label('NH2CH2', 7), label('NH2CH2', 7, 3))).toBe(true);
     const doc = new Doc();
     let all: number[] = [];
     doc.edit('Draw', () => {
       all = Array.from({ length: 6 }, (_, k) => doc.addAtom(14.4 * Math.cos((k * Math.PI) / 3), 14.4 * Math.sin((k * Math.PI) / 3), 6).id);
       all.forEach((id, k) => doc.addBond(id, all[(k + 1) % 6], 1));
-      label('NH2CH2', 7, 1)(doc, all[0], 26, -8);
-      label('NH2CH2', 7, 4)(doc, all[0], 26, 8);
+      label('NH2CH2', 7)(doc, all[0], 26, -8);
+      label('NH2CH2', 7, 3)(doc, all[0], 26, 8);
     });
     const found = viewRingOf(doc, all);
     if (!('ring' in found)) throw new Error(found.why);
@@ -160,6 +160,20 @@ describe('isotopes', () => {
     for (const text of ['²²⁵Ac³⁺', '¹⁵N³⁻']) expect(typed(text)).toMatchObject({ mass: 0, label: text });
     expect(typed('¹³CD₃')).toEqual({ z: 6, mass: 13, charge: 0 });
     expect(typed('¹³CH₂D')).toEqual({ z: 6, mass: 13, charge: 0 });
+  });
+});
+
+describe('a charge typed after deuterium', () => {
+  it('is on the atom the deuterium is on', () => {
+    // (deuteroxide, ammonium-d4 and borohydride-d4: their charge is written on O, N and B, as in OH⁻, NH₄⁺ and BH₄⁻)
+    const charged = (text: string, z: number) => {
+      const doc = new Doc();
+      let id = 0;
+      doc.edit('Label', () => { id = doc.addAtom(0, 0, z, { label: text }).id; });
+      const lines = toMolfile(doc, [id]).molblock.split('\n'), m = /^M {2}CHG +1 +(\d+) +(-?\d+)/.exec(lines.find((l) => l.startsWith('M  CHG')) ?? '');
+      return m && `${lines[3 + Number(m[1])].trim().split(/ +/)[3]} ${m[2]}`;
+    };
+    expect([charged('OD-', 8), charged('ND4+', 7), charged('BD4-', 5), charged('CD3+', 6), charged('D3O+', 8), charged('OH-', 8)]).toEqual(['O -1', 'N 1', 'B -1', 'C 1', 'O 1', 'O -1']);
   });
 });
 
