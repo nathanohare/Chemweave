@@ -4,7 +4,7 @@ Fixed: SI Project: a value that could not be saved is no longer saved later alon
 Fixed: SI Project: pasting HTML with a very long run of blank lines no longer freezes the window.
 Fixed: SI Project: text pasted from another web page can no longer add figures, headings or other commands of its own to an SI text.
 Fixed: SI Project: Cut, Copy, Paste, Select All and Symbol on the ribbon act on the plain box being typed in, also in the Live Preview's Find box, not on the text box or preview typed in before it.
-Fixed: SI Project: Formula Style and Raise Charge Digits leave text alone that is already lowered or raised when the selection is inside it.
+Fixed: SI Project: Formula Style and Raise Charge Digits leave text alone that is already lowered or raised when the selection is inside it, and keep the bold, italics and underline round the selection.
 Fixed: SI Project: a found m/z filled in from a report file can be cleared or typed over again with the value the box had before.
 Fixed: SI Project: a drawing pasted into a text is no longer put in the text as it was before when the page is drawn again while the clipboard is read.
 Fixed: SI Project: Add to Dictionary no longer adds a word to the project shown before while the next one's dictionary is still being read.
