@@ -28,7 +28,7 @@ import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTable
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
 import { bytesHash, sameBytes } from './ooxml';
 import { equationText } from './phonetic';
-import { dibInWmf, emfInWmf } from '../render/wmf-read';
+import { bmpOfDib, dibInWmf, emfInWmf } from '../render/wmf-read';
 import { uprightPicture } from '../render/upright';
 import { hasFx, hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
@@ -342,48 +342,6 @@ function captionMarksIn(src: string): Set<string> {
 
 /** One level of a list in the list table (\listlevel): its number format (\levelnfc), start (\levelstartat) and text. */
 interface LevelDef { nfc: number; start: number; text: string; /** The font of its number or bullet (\f). */ font?: number }
-
-/**
- * A BMP file of a packed device-independent bitmap (a BITMAPINFO, its colors and its pixels, as RTF's
- * \dibitmap holds it): the file header ([MS-WMF] 2.2.2.9 DeviceIndependentBitmap; the BMP file's
- * BITMAPFILEHEADER, "BM", its size and where its pixels start) put before it. A DIB whose pixels are a
- * JPEG or PNG file (BI_JPEG, 4, or BI_PNG, 5: [MS-WMF] 2.1.1.7 Compression) is that file. Null when its
- * header isn't one of a DIB's sizes, it gives 0 bits a pixel with other pixels, or its colors run past its end.
- */
-function bmpOfDib(dib: Uint8Array): { bytes: Uint8Array; type: string } | null {
-  if (dib.length < 12) return null;
-  const u32 = (at: number) => (dib[at] | (dib[at + 1] << 8) | (dib[at + 2] << 16) | (dib[at + 3] << 24)) >>> 0;
-  const u16 = (at: number) => dib[at] | (dib[at + 1] << 8);
-  const head = u32(0);
-  let colors: number;
-  if (head === 12) {
-    // BITMAPCOREHEADER: three bytes a color, as many as the bits a pixel allow up to 8
-    const bits = u16(10);
-    if (bits === 0) return null;
-    colors = bits <= 8 ? 3 * (1 << bits) : 0;
-  } else if (head === 40 || head === 52 || head === 56 || head === 64 || head === 108 || head === 124) {
-    if (dib.length < 40) return null;
-    const bits = u16(14), compression = u32(16), used = u32(32);
-    // (the JPEG or PNG file after the header, when it is one; an OS/2 header's 4 is another thing, RLE24)
-    if ((compression === 4 || compression === 5) && head !== 64) {
-      const img = dib.subarray(head);
-      const jpeg = img[0] === 0xff && img[1] === 0xd8, png = img[0] === 0x89 && img[1] === 0x50 && img[2] === 0x4e && img[3] === 0x47;
-      return compression === 4 && jpeg ? { bytes: img, type: 'image/jpeg' } : compression === 5 && png ? { bytes: img, type: 'image/png' } : null;
-    }
-    // (0 bits a pixel is only for a JPEG or PNG's)
-    if (bits === 0) return null;
-    // (BI_BITFIELDS and BI_ALPHABITFIELDS after the 40-byte header: three or four masks)
-    const masks = head === 40 ? (compression === 3 ? 12 : compression === 6 ? 16 : 0) : 0;
-    colors = masks + 4 * (used || (bits <= 8 ? 1 << bits : 0));
-  } else return null;
-  const offset = 14 + head + colors;
-  if (offset - 14 > dib.length) return null;
-  const out = new Uint8Array(14 + dib.length);
-  const size = out.length;
-  out.set([0x42, 0x4d, size & 255, (size >>> 8) & 255, (size >>> 16) & 255, (size >>> 24) & 255, 0, 0, 0, 0, offset & 255, (offset >>> 8) & 255, (offset >>> 16) & 255, (offset >>> 24) & 255]);
-  out.set(dib, 14);
-  return { bytes: out, type: 'image/bmp' };
-}
 
 /** The words a placeable metafile's file starts with ([MS-WMF] 2.3.2.3, META_PLACEABLE), and how many bytes that header takes. */
 const PLACEABLE = [0xd7, 0xcd, 0xc6, 0x9a], PLACEABLE_SIZE = 22;
@@ -2918,6 +2876,9 @@ export async function shownSrc(o: { src: string; fx?: PictureFx; crop?: { l: num
 }
 
 
+/** A smaller copy made of a picture that is in the file too often to go in whole each time. */
+interface SmallerCopy { bytes: Uint8Array; kind: 'png' | 'jpeg' }
+
 export interface RtfDeps {
   /** A picture with its Picture Format effects worked in (Crop to Shape, Remove Background, recolor...), as PNG; null when it can't be made. */
   effectsPicture?(p: { src: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }): Promise<Uint8Array | null>;
@@ -2927,6 +2888,8 @@ export interface RtfDeps {
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
   /** A PNG of an SVG picture (w × h pixels). */
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
+  /** The same as a JPEG, for a picture with no see-through part; null when it can't be made. */
+  svgToJpeg?(svg: string, w: number, h: number): Promise<Uint8Array | null>;
   /** The part of a cropped picture left, as PNG (turned and flipped as shown, with `turn`); without it (or when it fails) a cropped picture is left out, never saved whole. */
   cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }): Promise<Uint8Array | null>;
   /** How each paragraph's page is labelled, and how many pages the text has, as laid out here (what a NUMPAGES field shows in the saved file; 1 when not laid out). */
@@ -3725,10 +3688,10 @@ class RtfWriter {
   private written = new Map<string, { bytes: Uint8Array; hex: string }>();
   private pictureText = 0;
   private againText = 0;
-  private smaller = new Map<string, { of: Uint8Array; small: Uint8Array | null }>();
+  private smaller = new Map<string, { of: Uint8Array; small: SmallerCopy | null }>();
 
   /** A picture's bytes as text, or those of a smaller copy (`px`) when there is no room for it whole; null when there is none for either. */
-  private async pictureHex(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', w: number, h: number): Promise<{ hex: string; px?: { w: number; h: number } } | null> {
+  private async pictureHex(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', w: number, h: number): Promise<{ hex: string; as?: SmallerCopy['kind']; px?: { w: number; h: number } } | null> {
     const size = bytes.length * 2 + Math.ceil(bytes.length / 64), print = bytesHash(bytes), was = this.written.get(print);
     const again = !!was && sameBytes(was.bytes, bytes);
     const room = this.deps.room ?? { again: AGAIN_TEXT, all: PICTURE_TEXT };
@@ -3738,10 +3701,10 @@ class RtfWriter {
       let made = this.smaller.get(key);
       if (!made || !sameBytes(made.of, bytes)) this.smaller.set(key, (made = { of: bytes, small: await this.smallerCopy(bytes, kind, px) }));
       const { small } = made;
-      if (small && small.length < bytes.length && this.pictureText + small.length * 2.1 <= room.all) {
+      if (small && small.bytes.length < bytes.length && this.pictureText + small.bytes.length * 2.1 <= room.all) {
         this.deps.warn?.(RTF_SMALLER_NOTE);
-        this.pictureText += small.length * 2.1;
-        return { hex: hexLines(small), px };
+        this.pictureText += small.bytes.length * 2.1;
+        return { hex: hexLines(small.bytes), as: small.kind, px };
       }
       if (!fits) { this.deps.warn?.(RTF_TOO_LARGE_NOTE); return null; }
     }
@@ -3752,11 +3715,13 @@ class RtfWriter {
     return { hex };
   }
 
-  /** A PNG of a picture at `px` pixels, or null when it can't be made (a metafile, or no page to draw on). */
-  private async smallerCopy(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', px: { w: number; h: number }): Promise<Uint8Array | null> {
+  /** A picture at `px` pixels, a JPEG as a JPEG (as a PNG a photo is often larger than it was), or null when it can't be made (a metafile, which goes in as it is only when it can't be drawn here, or no page to draw on). */
+  private async smallerCopy(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', px: { w: number; h: number }): Promise<SmallerCopy | null> {
     if (!this.deps.svgToPng || (kind !== 'png' && kind !== 'jpeg') || px.w * px.h > 12e6 || Math.max(px.w, px.h) > 8000) return null;
     try {
-      return await this.deps.svgToPng(`<svg xmlns="http://www.w3.org/2000/svg" width="${px.w}" height="${px.h}" viewBox="0 0 ${px.w} ${px.h}"><image width="${px.w}" height="${px.h}" preserveAspectRatio="none" href="${dataUrl(bytes, `image/${kind}`)}"/></svg>`, px.w, px.h);
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${px.w}" height="${px.h}" viewBox="0 0 ${px.w} ${px.h}"><image width="${px.w}" height="${px.h}" preserveAspectRatio="none" href="${dataUrl(bytes, `image/${kind}`)}"/></svg>`;
+      const jpeg = kind === 'jpeg' ? await this.deps.svgToJpeg?.(svg, px.w, px.h) : null;
+      return jpeg ? { bytes: jpeg, kind: 'jpeg' } : { bytes: await this.deps.svgToPng(svg, px.w, px.h), kind: 'png' };
     } catch { return null; }
   }
 
@@ -3764,7 +3729,8 @@ class RtfWriter {
     const got = await this.pictureHex(bytes, kind, w, h);
     if (!got) return '';
     const { hex } = got;
-    if (got.px) { px = got.px; kind = 'png'; }
+    if (got.px) px = got.px;
+    if (got.as) kind = got.as;
     // (a metafile's size is in hundredths of a millimeter; 8 is MM_ANISOTROPIC, stretched to the size given: RTF 1.9.1, Pictures)
     if (kind === 'emf' || kind === 'wmf') return `{\\pict\\${kind === 'emf' ? 'emfblip' : 'wmetafile8'}\\picw${Math.round((w * 2540) / 72)}\\pich${Math.round((h * 2540) / 72)}\\picwgoal${twip(w)}\\pichgoal${twip(h)}\n${hex}}`;
     const pw = px?.w ?? Math.round(w / 0.75), ph = px?.h ?? Math.round(h / 0.75);

@@ -157,7 +157,7 @@ export interface KeptReadOptions {
 }
 
 /** What is said when a damaged part kept for other programs was left out. */
-export const DAMAGED_KEPT = 'Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or the file\'s properties, was damaged and was left out.';
+export const DAMAGED_KEPT = 'Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or the file\'s properties, was damaged or missing and was left out.';
 
 /** How much of the parts of add-ins may be kept again, for relationships that share them. */
 const MOST_KEPT_AGAIN = 100_000;
@@ -212,7 +212,8 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
       if (had.has(key)) continue;
       had.add(key);
       const tree = readTree(pkg, r.target, false, damaged);
-      if (!tree) continue;
+      // (one that is not in the file is as lost as a damaged one; Word's font list is said where it is read)
+      if (!tree) { if (!pkg.has(r.target) && !r.type.endsWith('/fontTable')) damaged(); continue; }
       if (treeFits(again, tree)) trees.push({ from, type: r.type, path: r.target, ...tree });
       // (past the limit nothing more is read)
       else { damaged(); break; }

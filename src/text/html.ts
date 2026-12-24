@@ -290,6 +290,9 @@ const CSS_VALUES: Record<string, RegExp> = {
 const VERTICAL = /^(?:baseline|sub|super|top|text-top|middle|bottom|text-bottom)$/i;
 const SIZE_WORD = /^(?:(?:xx?-|xxx-)?(?:small|large)|medium|larger|smaller)$/i;
 
+/** A background with a picture, a function's color or one of its keywords, or a length. */
+const BACKGROUND = /\(|(?:^|[\s,/])(?:none|(?:no-)?repeat(?:-[xy])?|space|round|scroll|fixed|local|left|right|top|bottom|center|cover|contain|auto|(?:border|padding|content)-box|[-+]?[\d.]+(?:%|[a-z]{1,4})?)(?=$|[\s,/])/i;
+
 /** Whether a property can have a value (true for a property not known here). */
 function cssTakes(prop: string, v: string): boolean {
   if (!v) return false;
@@ -298,6 +301,8 @@ function cssTakes(prop: string, v: string): boolean {
   if (prop === 'vertical-align') return VERTICAL.test(v) || LENGTH.test(v);
   if (prop === 'font-size') return SIZE_WORD.test(v) || (LENGTH.test(v) && !v.startsWith('-'));
   if (prop === 'margin-top' || prop === 'margin-bottom') return v.toLowerCase() === 'auto' || LENGTH.test(v);
+  // (the shorthand: something in it that a background can have)
+  if (prop === 'background') return BACKGROUND.test(v) || v.slice(0, 500).split(/[\s,/]+/).some((w) => isCssColor(w)) || isCssColor(v);
   return CSS_VALUES[prop]?.test(v) ?? true;
 }
 
@@ -321,15 +326,17 @@ function declarations(style: string): string[] {
 /**
  * One property of a tag's own style, without an "!important" at its end (CSS Cascade 4 §8.1: it is
  * no part of the value). Of two, the later one, or the one marked important (§6.1); one the
- * property can't have is passed over, as CSS passes over a declaration it can't read.
+ * property can't have is passed over, as CSS passes over a declaration it can't read. Several `props`: the one of them that
+ * counts, where one sets another's value too (background sets background-color).
  */
-export function styleDecl(el: Element, prop: string): string | null {
+export function styleDecl(el: Element, ...props: string[]): string | null {
   const s = el.getAttribute('style');
   if (!s) return null;
   let got: string | null = null, strong = false;
   for (const part of declarations(s)) {
     const i = part.indexOf(':');
-    if (i > 0 && part.slice(0, i).trim().toLowerCase() === prop) {
+    const prop = i > 0 ? part.slice(0, i).trim().toLowerCase() : '';
+    if (prop && props.includes(prop)) {
       const v = part.slice(i + 1).trim();
       const mark = v.lastIndexOf('!');
       const important = mark >= 0 && v.slice(mark + 1).trim().toLowerCase() === 'important';
@@ -350,7 +357,7 @@ export const paleColor = (c: string): boolean => pale(colorChannels(c) ?? [0, 0,
 export function fillOf(e: Element): 'dark' | 'pale' | null {
   const old = e.getAttribute('bgcolor')?.trim();
   // (bgcolor's color may be written without its #)
-  const css = (styleDecl(e, 'background-color') ?? styleDecl(e, 'background') ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old) ?? '').slice(0, 500).replace(/url\([^)]*\)/gi, ' ');
+  const css = (styleDecl(e, 'background-color', 'background') ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old) ?? '').slice(0, 500).replace(/url\([^)]*\)/gi, ' ');
   for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/]+/gi)) {
     const c = colorChannels(word);
     // (one more see-through than not leaves the page behind it to go by)
