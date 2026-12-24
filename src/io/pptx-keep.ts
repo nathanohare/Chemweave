@@ -235,11 +235,12 @@ function soundEffects(xml: unknown): string | undefined {
   if (typeof xml !== 'string') return undefined;
   const list = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}">${xml}</x>`).documentElement.firstElementChild;
   if (!list || !/^effect(?:Lst|Dag)$/.test(list.localName) || list.namespaceURI !== NS_DML) return undefined;
-  // (a container in a list of effects holds one of its own)
+  // (a container, and an effect that holds one, is cleaned inside, not taken out whole; each is looked through once, however deep they go)
+  const holds = (e: Element) => e.localName === 'cont' || kids(e).some((c) => c.localName === 'cont');
   const todo = [list];
   for (let of = todo.pop(); of; of = todo.pop()) for (const e of Array.from(of.children)) {
+    if (holds(e) && !Array.from(e.attributes).some(badNumber)) { todo.push(e); continue; }
     if (!badValues(e)) continue;
-    if (e.localName === 'cont') { todo.push(e); continue; }
     const shadow = /Shdw$/.test(e.localName);
     if (shadow) for (const a of Array.from(e.attributes)) if (badNumber(a)) e.removeAttributeNode(a);
     if (!shadow) e.remove(); else if (badValues(e)) {
@@ -247,8 +248,8 @@ function soundEffects(xml: unknown): string | undefined {
       e.replaceChildren(e.ownerDocument.importNode(usual, true));
     }
   }
-  const names = new Set(['fill', 'line', 'fillLine', 'children', ...[list, ...Array.from(list.getElementsByTagNameNS(NS_DML, 'cont'))].map((e) => e.getAttribute('name'))]);
-  if (Array.from(list.getElementsByTagNameNS(NS_DML, 'effect')).some((e) => !names.has(e.getAttribute('ref')))) return undefined;
+  const names = new Set(['fill', 'line', 'fillLine', 'children', ...[list, ...Array.from(list.getElementsByTagNameNS(NS_DML, 'cont'))].map((e) => e.getAttribute('name') ?? '')]);
+  if (Array.from(list.getElementsByTagNameNS(NS_DML, 'effect')).some((e) => { const ref = e.getAttribute('ref'); return !ref || !names.has(ref); })) return undefined;
   const got = list.childElementCount ? xmlOf(list) : '';
   return got && fits(got, RUN_XML.fx!) ? got : undefined;
 }

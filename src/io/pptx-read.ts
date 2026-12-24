@@ -2085,18 +2085,20 @@ class Reader {
       }
     }
     try {
+      let noAuthors = false;
       const part = (type: string, authors: string) => {
         const p = this.r.relOfType(path, type);
         if (p && !this.r.has(p)) this.warnings.add(COMMENTS_WARNING);
         if (!p || !this.r.has(p) || !this.mayReadAgain(p)) return null;
         const xml = this.r.xml(p);
         // (a list of authors that is lost is said only where there are comments to miss it)
-        if (this.authorsLost.has(authors)) this.warnings.add(AUTHORS_WARNING);
+        noAuthors ||= this.authorsLost.has(authors);
         return xml;
       };
       const legacy = part(COMMENT_REL.comments, COMMENT_REL.authors), modern = part(COMMENT_REL.modernComments, COMMENT_REL.modernAuthors);
-      const out = readLegacyComments(legacy, this.authors);
-      return [...out, ...readModernComments(modern, this.authors, out.length)];
+      const out = readLegacyComments(legacy, this.authors), all = [...out, ...readModernComments(modern, this.authors, out.length)];
+      if (noAuthors) this.warnings.add(AUTHORS_WARNING);
+      return all;
     } catch (e) {
       if (sideRefusal(e)) throw e;
       this.warnings.add(COMMENTS_WARNING);

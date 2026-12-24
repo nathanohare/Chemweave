@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Deck } from '../src/deck/deck';
 import { badW14, W14_NS } from '../src/io/docx-base';
-import { readDocx } from '../src/io/docx';
+import { newDocument } from '../src/document/document';
+import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { DAMAGED_KEPT } from '../src/io/kept-parts';
 import { runKept } from '../src/io/pptx-keep';
 import { readPptx } from '../src/io/pptx-read';
@@ -33,10 +34,16 @@ describe('a text\'s effects given as a container (a:effectDag, ECMA-376 part 1, 
   it('lose only the one that is damaged', () => {
     expect(kept(`<a:effectDag>${glow}${bad}</a:effectDag>`)).toBe(`<a:effectDag>${glow}</a:effectDag>`);
     expect(kept(`<a:effectDag><a:cont name="one">${glow}${bad}</a:cont><a:effect ref="one"/></a:effectDag>`)).toBe(`<a:effectDag><a:cont name="one">${glow}</a:cont><a:effect ref="one"/></a:effectDag>`);
+    expect(kept(`<a:effectDag><a:blend blend="over"><a:cont>${glow}${bad}</a:cont></a:blend></a:effectDag>`)).toBe(`<a:effectDag><a:blend blend="over"><a:cont>${glow}</a:cont></a:blend></a:effectDag>`);
     expect(kept(`<a:effectDag>${glow}<a:outerShdw blurRad="5pt" dist="100"><a:srgbClr val="000000"/></a:outerShdw></a:effectDag>`)).toContain('<a:outerShdw dist="100">');
   });
+  it('are looked through once, however deep containers go', () => {
+    const deep = (n: number) => `<a:effectDag>${'<a:cont>'.repeat(n)}${glow}${bad}${'</a:cont>'.repeat(n)}</a:effectDag>`;
+    expect(kept(deep(1500))).toBe(deep(1500).replace(bad, ''));
+  });
   it('are left out where an effect names one that went', () => {
-    expect(kept(`<a:effectDag><a:blend blend="over"><a:cont name="one">${bad}</a:cont></a:blend><a:effect ref="one"/>${glow}</a:effectDag>`)).toBeUndefined();
+    expect(kept(`<a:effectDag><a:fillOverlay blend="over"><a:gradFill><a:gsLst><a:gs pos="x"/></a:gsLst><a:cont name="one"/></a:gradFill></a:fillOverlay><a:effect ref="one"/>${glow}</a:effectDag>`)).toBeUndefined();
+    expect(kept(`<a:effectDag><a:effect/>${glow}${bad}</a:effectDag>`)).toBeUndefined();
     expect(kept(`<a:effectDag>${bad}</a:effectDag>`)).toBeUndefined();
     expect(kept(`<a:effectDag><a:effect ref="fillLine"/>${glow}${bad}</a:effectDag>`)).toBe(`<a:effectDag><a:effect ref="fillLine"/>${glow}</a:effectDag>`);
   });
@@ -57,6 +64,14 @@ describe('Word 2010\'s text effects with a word they can\'t have', () => {
     const line = (a: string, dash: string) => `<w14:textOutline w14:w="9525" ${a}><w14:solidFill><w14:schemeClr w14:val="accent1"/></w14:solidFill><w14:prstDash w14:val="${dash}"/><w14:round/></w14:textOutline>`;
     expect([bad(line('w14:cap="flat" w14:cmpd="sng" w14:algn="ctr"', 'solid')), bad(line('w14:cap="flat" w14:algn="tl"', 'solid')), bad(line('w14:cap="flat"', 'dots'))]).toEqual([false, true, true]);
     expect([bad('<w14:shadow w14:algn="tl"/>'), bad('<w14:shadow w14:algn="in"/>'), bad('<w14:glow w14:rad="1"><w14:schemeClr w14:val="accent7"/></w14:glow>')]).toEqual([false, true, true]);
+  });
+});
+
+describe('a text effect kept in a document with a word it can\'t have', () => {
+  it('is not written to a Word file', async () => {
+    const file = async (wfx: string) => { const d = newDocument(); d.runs = [{ text: 'x', wfx }]; d.paras = [{}]; return strFromU8(unzipSync(await writeDocx(d, { async picture() { return null; }, async svgToPng() { return new Uint8Array(); } } as unknown as DocxDeps))['word/document.xml']); };
+    expect(await file('<w14:ligatures w14:val="standard"/>')).toContain('<w14:ligatures w14:val="standard"/>');
+    expect(await file('<w14:ligatures w14:val="some"/>')).not.toContain('w14:ligatures');
   });
 });
 
@@ -85,6 +100,14 @@ describe('whole columns that chemistry formulas read, one inside another', () =>
     heldCells([{ ms, name: 'Data', keys, at: (k) => k + 1 }]);
     expect(ms.held?.filter(([, c]) => c === 1).length).toBe(10);
     expect(ms.held?.length).toBe(70_010);
+  });
+  it('are looked after where one before them doesn\'t fit, and however many there are', () => {
+    // (A:A, 60,000; C:C, 60,005, doesn't fit; A:B adds 10; and A1:A60000, A1:A59999... by name, which add none)
+    const column = (c: number, n: number) => Array.from({ length: n }, (_, r) => keyOf(r, c));
+    const names = Array.from({ length: 1500 }, (_, i) => ({ name: `Part${i}x`, formula: `=Data!$A$1:$A$${60_000 - i}` }));
+    const ms = { cells: ['=SUM(A:A)', '=SUM(C:C)', '=SUM(A:B)', ...names.map((n) => `=SUM(${n.name})`)].map((formula, r) => ({ r, c: 5, formula })) } as unknown as WrittenSheet['ms'];
+    heldCells([{ ms, name: 'Data', keys: [...column(0, 60_000), ...column(1, 10), ...column(2, 60_005)], at: (k) => k + 1 }], names);
+    expect([0, 1, 2].map((c) => ms.held?.filter((x) => x[1] === c).length)).toEqual([60_000, 10, 0]);
   });
 });
 
