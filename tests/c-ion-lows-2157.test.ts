@@ -98,6 +98,11 @@ describe('phosphines and amines whose letters spell platinum and nickel', () => 
     // (chlorodiisopropylamine on palladium)
     expect(labelGraph('Pd(NiPr2Cl)2Cl2', 0)?.atoms.filter((a) => a.z === 7 || a.z === 28).map((a) => a.z)).toEqual([7, 7]);
   });
+  it('give palladium their lone pair, however the groups on the phosphorus are written', () => {
+    // (palladium(II) with two phosphines and two chlorides, 16 electrons, as PdCl2(PPh3)2: Hartwig, Organotransition Metal Chemistry, 2010, chapter 1; the phosphide PtBu2 and the amide NiPr2 share an electron)
+    for (const l of ['PtBu2Me', 'PtBu2(Me)', 'PtBu2Cl', 'PtBu2(Cl)', 'PtBu2(CF3)', 'PtBu2(i-Pr)', 'PtBu2Bn', 'PtBuMe2', 'PtBu(Me)2', 'NiPr2Et', 'NiPr2Cl']) expect(counted(`Pd(${l})2Cl2`).map((c) => [c.oxidation, c.electrons]), l).toEqual([[2, 16]]);
+    for (const l of ['PtBu2', 'NiPr2']) expect(counted(`Pd(${l})2`).map((c) => c.oxidation), l).toEqual([2]);
+  });
 });
 
 describe('tetrabutylammonium written (n-Bu)4N before a complex', () => {
