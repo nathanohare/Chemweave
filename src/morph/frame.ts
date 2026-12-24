@@ -242,7 +242,7 @@ const pairKind = (m: Main) => m.stereo?.display ?? (m.cross ? 'cross' : m.dashed
 const secondOf = (b: MBond): SecondLook | undefined => b.second ?? (b.aromatic ? 'dashed' : undefined);
 
 function lerpLook(a: BondLook, b: BondLook, t: number): BondLook {
-  return { line: lerp(a.line, b.line, t), bold: lerp(a.bold, b.bold, t), hash: lerp(a.hash, b.hash, t), gap: lerp(a.gap, b.gap, t), wedge: lerp(a.wedge, b.wedge, t), len: lerp(a.len, b.len, t) };
+  return { line: lerp(a.line, b.line, t), bold: lerp(a.bold, b.bold, t), hash: lerp(a.hash, b.hash, t), gap: lerp(a.gap, b.gap, t), wedge: lerp(a.wedge, b.wedge, t), len: lerp(a.len, b.len, t), ...(a.ownMargin || b.ownMargin ? { margin: lerp(a.margin ?? b.margin!, b.margin ?? a.margin!, t), ownMargin: lerp(a.ownMargin ?? 0, b.ownMargin ?? 0, t) } : {}) };
 }
 
 /** The side a double bond's second line is on, or a triple bond's dashed one (0: neither). */

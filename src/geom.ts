@@ -183,8 +183,10 @@ export const boxInk = (r: Rect): Ink => [r.x1, r.y1, r.x2, r.y1, r.x2, r.y2, r.x
 export function keepSome(t1: number, t2: number): [number, number] {
   const over = Math.min(1, (t1 + t2 - 0.9) / 0.2);
   if (!(over > 0)) return [t1, t2];
-  const less = (t: number) => t - over * Math.max(0, t - 0.45);
-  return [less(t1), less(t2)];
+  const less = (t: number) => t - over * Math.max(0, t - 0.45), a = less(t1), b = less(t2);
+  // (and never less than a tenth of it)
+  const k = Math.min(1, 0.9 / (a + b));
+  return [a * k, b * k];
 }
 
 /**

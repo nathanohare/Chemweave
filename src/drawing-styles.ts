@@ -10,8 +10,7 @@ import { ACS_1996, bondWidths, clampSchemeDistance, DocStyle, keepAnswers, scale
 import { cleanTiedLook, restyleTied } from './editor/tied-look';
 import { labelSpec } from './chem/labels';
 import { joinedByBrackets, repeatBracketsOf } from './chem/move-structure';
-import { refitBrackets, repeatReadings } from './chem/bracket-refit';
-import { repeatGroups } from './chem/polymer';
+import { bracketedCopy, refitBrackets, repeatReadings } from './chem/bracket-refit';
 import { ARROW_SIDES, arrowTexts, textFont, textSize, type ArrowSide } from './chem/arrow-text';
 import { isStepArrow, itemFinder, plainMeasure, schemeItems } from './chem/reaction';
 import { ringShadowSize } from './render/fills';
@@ -290,13 +289,14 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
     // (found before anything moves)
     const sides = arrowSides(doc, next);
     // (each structure's repeat brackets are resized with it, so they go on enclosing the same atoms)
-    const bracketsOf = repeatBracketsOf(doc), readings = repeatReadings(doc), pairs = readings.size ? repeatGroups(doc) : [];
+    const bracketsOf = repeatBracketsOf(doc), readings = repeatReadings(doc), held: Doc[] = [];
     // (structures in one pair, a salt's two ions, are resized as one)
     const frags = doc.fragments(), to = joinedByBrackets(doc, frags);
     to.forEach((k, i) => { if (k !== i) for (const id of frags[i]) frags[k].add(id); });
     for (const frag of frags.filter((_, i) => to[i] === i)) {
       const ids = [...frag];
-      const brackets = bracketsOf(frag);
+      const brackets = bracketsOf(frag), copy = brackets.length ? bracketedCopy(doc, frag) : null;
+      if (copy) held.push(copy);
       const lengths: number[] = [];
       for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!;
@@ -336,7 +336,7 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
       }
     }
     // (resized with their structure, brackets can come to reach round an atom of one beside it)
-    refitBrackets(doc, pairs, readings);
+    refitBrackets(doc, held, readings);
     // ID labels and linked text that still look as the old style made them take the new look
     const restyled = restyleTied(doc, old, next);
     // caption text written in the old style's font and size takes the new one

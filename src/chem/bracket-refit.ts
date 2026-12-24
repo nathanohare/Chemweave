@@ -164,30 +164,6 @@ export function relaidWithBrackets<T extends Relaid>(doc: Doc, layouts: T[]): { 
   }
 }
 
-/**
- * Puts repeat brackets that no longer hold what they held (`was`: the pairs before, and repeatReadings then) round their
- * own atoms again, where a place can be found: made bigger with their structure, they can come to reach round an atom of
- * one beside it. Those with no such place stay as they are. Call inside an edit.
- */
-export function refitBrackets(doc: Doc, was: readonly RepeatGroup[], readings: ReadonlyMap<number, string>): void {
-  if (!was.length || sameRepeats(doc, readings)) return;
-  const done: { inner: Set<number>; ends: Vec[] }[] = [];
-  for (const g of [...was].sort((a, b) => a.inner.length - b.inner.length)) {
-    const label = doc.shapes.get(g.label.id), other = doc.shapes.get(g.other.id), want = readings.get(g.label.id);
-    if (!label || !other || !g.inner.length || g.inner.some((id) => !doc.atoms.has(id))) continue;
-    const inner = new Set(g.inner), first: [Spine, Spine] = [spineOf(label), spineOf(other)];
-    const holds = () => { const now = repeatGroupOf(doc, doc.shapes.get(label.id)!); return !!now && `${now.other.id}:${reading(doc, now)}` === want; };
-    const put = ([a, b]: [Spine, Spine]) => { doc.updateShape(label.id, endsOf(a)); if (other !== label) doc.updateShape(other.id, endsOf(b)); };
-    if (!holds()) {
-      const nested = done.filter((s) => s.inner.size < inner.size && [...s.inner].every((id) => inner.has(id))).flatMap((s) => s.ends);
-      let ok = false;
-      for (const place of places(doc, doc, { ...g, label, other }, nested)) { put(place); if (holds()) { ok = true; break; } }
-      if (!ok) put(first);
-    }
-    done.push({ inner, ends: [label, other].flatMap((s) => spineOf(doc.shapes.get(s.id)!)) });
-  }
-}
-
 /** Some of a drawing's atoms with the bonds between them, and these shapes, as a drawing of their own (ids kept). */
 function partOf(doc: Doc, atoms: ReadonlySet<number>, shapes: Iterable<Shape> = []): Doc {
   const out = new Doc();
@@ -427,4 +403,15 @@ export function followBrackets(doc: Doc, before: Doc | null, how?: BracketsAt): 
   const into = brackets.some((s) => { const g = repeatGroupOf(doc, s); return !!g && (before.shapes.has(g.other.id) || g.inner.some((id) => own.atoms.has(id))); });
   if (left || unsure || into) unsettled.add(doc);
   return left;
+}
+
+/**
+ * Puts the repeat brackets of structures just resized (`before`: a bracketedCopy of each from before; `was`: repeatReadings then)
+ * round their own atoms again, where they have come to hold others: made bigger, they can reach round an atom of a structure
+ * beside theirs. bracketsUnsettled tells of any no place keeps. Call inside an edit.
+ */
+export function refitBrackets(doc: Doc, before: readonly Doc[], was: ReadonlyMap<number, string>): void {
+  if (!before.length) return;
+  const now = repeatReadings(doc);
+  for (const d of before) if ([...d.shapes.keys()].some((id) => was.has(id) && was.get(id) !== now.get(id))) followBrackets(doc, d);
 }

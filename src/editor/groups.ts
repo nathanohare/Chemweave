@@ -3,7 +3,7 @@
 // a structure is grouped whole. Groups are one level deep: grouping things already in groups
 // makes one new group of everything.
 
-import { Doc } from '../model';
+import { Doc, type Atom } from '../model';
 import { orbitalIdSource } from '../chem/orbitals';
 import { groupNumberSource, groupsInUse, newGroupNumber } from '../group-numbers';
 import type { Selection } from './arrange';
@@ -58,10 +58,21 @@ export function withGroups(doc: Doc, sel: Selection, ok: MemberFilter = () => tr
   return out;
 }
 
+/** An atom, or one bonded to it through atoms with no group (left out by an earlier version), that is in a group; not looked for past `not`. */
+function groupedNear(doc: Doc, id: number, not: number): Atom | undefined {
+  const next = [id], seen = new Set([id, not]);
+  while (next.length) {
+    const a = doc.atoms.get(next.pop()!);
+    if (a?.grp !== undefined) return a;
+    if (a) for (const n of doc.neighbors(a.id)) if (!seen.has(n.id)) { seen.add(n.id); next.push(n.id); }
+  }
+  return undefined;
+}
+
 /**
  * A structure is grouped whole: atoms this change joined to a grouped structure (drawn on, a ring or a template put on, a
  * structure outside the group bonded to it) go in its group, so sizing or moving the group takes them along. A bond
- * drawn between two groups makes them one, the group of the bond's first atom: sizing or moving either alone would
+ * drawn between two groups makes them one, the group of the bond's first atom (or the only one with a name): sizing or moving either alone would
  * stretch the bond. Runs inside the edit, before frames refit.
  */
 export function keepGroupsWhole(doc: Doc, before: ReadonlyMap<string, unknown>): void {
@@ -70,9 +81,11 @@ export function keepGroupsWhole(doc: Doc, before: ReadonlyMap<string, unknown>):
     if (key[0] !== 'b' || was) continue;
     const b = doc.bonds.get(Number(key.slice(1)));
     if (!b) continue;
-    const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
-    if (p?.grp !== undefined && q?.grp !== undefined && p.grp !== q.grp && before.get('a' + p.id) !== null && before.get('a' + q.id) !== null) {
-      const { grp, grpName, grpPath } = p, m = groupMembers(doc, q.grp), to = { grp, grpName, grpPath };
+    const ga = groupedNear(doc, b.a1, b.a2), gb = groupedNear(doc, b.a2, b.a1);
+    if (ga && gb && ga.grp !== gb.grp && before.get('a' + b.a1) !== null && before.get('a' + b.a2) !== null) {
+      // (a name given to one of them only is kept)
+      const [stay, goes] = !ga.grpName && gb.grpName ? [gb, ga] : [ga, gb];
+      const { grp, grpName, grpPath } = stay, m = groupMembers(doc, goes.grp!), to = { grp, grpName, grpPath };
       for (const id of m.atoms) doc.updateAtom(id, to);
       for (const id of m.captions) doc.updateCaption(id, to);
       for (const id of m.arrows) doc.updateArrow(id, to);

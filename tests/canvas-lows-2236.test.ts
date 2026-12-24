@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkDrawing } from '../src/accessibility';
 import { parseOwnTemplates } from '../src/chem/templates';
+import { bracketsUnsettled } from '../src/chem/bracket-refit';
 import { repeatGroups } from '../src/chem/polymer';
 import { plainMeasure } from '../src/chem/reaction';
 import { applySchemePlan, planCleanUp } from '../src/chem/scheme-layout';
@@ -94,6 +95,8 @@ describe('own templates that can\'t be read', () => {
     const mended = parseSettings(settingsText({ ...again, templatesUnread: [{ ...bad, bonds: [[0, 1, 2]] }] }));
     expect(mended.templates.map((t) => t.name)).toEqual(['Ethane', 'Later']);
     expect(mended.templatesUnread).toBeUndefined();
+    const twice = importSettings(JSON.stringify({ app: 'Chem Illustrator', kind: 'settings', templates: [good, bad] }), again)!.settings;
+    expect(twice.templatesUnread).toEqual([bad]);
     expect(importSettings(JSON.stringify({ app: 'Chem Illustrator', kind: 'settings', templates: [bad] }), again)!.cut).toContain('Later');
   });
 });
@@ -117,7 +120,7 @@ describe('bonds at labels', () => {
       let last = NaN;
       for (let sum = 0.7; sum < 1.6; sum += 0.002) {
         const [a, b] = keepSome(sum * share, sum * (1 - share)), shown = 1 - a - b;
-        expect(shown).toBeGreaterThan(0.04);
+        expect(shown).toBeGreaterThan(0.0999);
         if (!Number.isNaN(last)) expect(Math.abs(shown - last)).toBeLessThan(0.02);
         last = shown;
       }
@@ -150,6 +153,26 @@ describe('repeat brackets', () => {
     expect(now).toHaveLength(1);
     expect(now[0].inner).toEqual(was);
     expect(now[0].inner).not.toContain(far[0]);
+  });
+
+  it('say so when no place keeps them round the same atoms, and take no long time over many', () => {
+    const doc = new Doc(), L = doc.style.bondLength;
+    doc.edit('Draw', () => {
+      for (let k = 0; k < 40; k++) {
+        const x = (k % 8) * 8 * L, y = Math.floor(k / 8) * 5 * L;
+        const ids = [0, 1, 2, 3].map((i) => doc.addAtom(x + i * L, y, 6).id);
+        ids.slice(1).forEach((id, i) => doc.addBond(ids[i], id, 1));
+        doc.addShape({ kind: 'bracket', x1: x + 0.5 * L, y1: y + 0.5 * L, x2: x + 0.5 * L, y2: y - 0.5 * L, bracketPair: k + 1 } as never);
+        doc.addShape({ kind: 'bracket', x1: x + 2.5 * L, y1: y - 0.5 * L, x2: x + 2.5 * L, y2: y + 0.5 * L, bracketPair: k + 1, repeat: 'n' } as never);
+        // (an atom so near the middle that brackets three bonds long can't miss it)
+        doc.addAtom(x + 1.5 * L, y - 0.55 * L, 8);
+      }
+    });
+    const t = performance.now();
+    doc.edit('Drawing Style', () => applyStyle(doc, { ...doc.style, bondLength: 6 * L }, 'restyle'));
+    expect(performance.now() - t).toBeLessThan(5000);
+    const wrong = repeatGroups(doc).filter((g) => g.inner.length !== 2).length;
+    expect(bracketsUnsettled(doc)).toBe(wrong > 0);
   });
 
   it('stay round both ions of a salt when one of them is in a locked figure', () => {
@@ -188,6 +211,16 @@ describe('groups and their structures', () => {
     doc.undo();
     expect(b.map((id) => doc.atoms.get(id)!.grp)).toEqual([2, 2]);
     expect(doc.captions.get(text)!.grp).toBe(2);
+  });
+
+  it('keep the only name there is, and count an atom with no group as part of its structure\'s', () => {
+    const doc = new Doc();
+    editorOf(doc);
+    let a: number[] = [], b: number[] = [], loose = 0;
+    doc.edit('Draw', () => { a = ethane(doc, 0, 0, { grp: 1 }); b = ethane(doc, 80, 0, { grp: 2, grpName: 'Product' }); loose = doc.addAtom(65, 0, 6).id; doc.addBond(loose, b[0], 1); });
+    doc.edit('Leave Out', () => doc.updateAtom(loose, { grp: undefined, grpName: undefined }));
+    doc.edit('Bond', () => doc.addBond(a[1], loose, 1));
+    expect([...a, loose, ...b].map((id) => [doc.atoms.get(id)!.grp, doc.atoms.get(id)!.grpName])).toEqual(Array(5).fill([2, 'Product']));
   });
 
   it('take along an atom an earlier version left out of the group', () => {

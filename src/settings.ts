@@ -540,8 +540,11 @@ export function parseSettings(text: string | null | undefined): Settings {
   s.docDesign = parseDesign(r.docDesign);
   // (those that can't be read are tried again each time, and stay in the file)
   const unread: unknown[] = [];
-  s.templates = parseOwnTemplates([...(Array.isArray(r.templates) ? r.templates : []), ...(Array.isArray(r.templatesUnread) ? r.templatesUnread : [])], unread);
-  if (unread.length) s.templatesUnread = unread.slice(0, 200);
+  s.templates = parseOwnTemplates(r.templates, unread);
+  const had = new Set(s.templates.map((t) => t.id));
+  s.templates.push(...parseOwnTemplates(r.templatesUnread, unread).filter((t) => !had.has(t.id)));
+  // (each once: the same settings can be imported again and again)
+  if (unread.length) s.templatesUnread = [...new Map(unread.map((t) => [JSON.stringify(t), t])).values()];
   if (typeof r.splitWidth === 'number' && isFinite(r.splitWidth)) s.splitWidth = Math.min(0.8, Math.max(0.2, r.splitWidth));
   if (typeof r.slidePaneWidth === 'number' && isFinite(r.slidePaneWidth)) s.slidePaneWidth = Math.round(Math.min(SLIDE_PANE_MAX, Math.max(SLIDE_PANE_MIN, r.slidePaneWidth)));
   if (typeof r.notesHeight === 'number' && isFinite(r.notesHeight)) s.notesHeight = Math.round(Math.min(NOTES_MAX, Math.max(NOTES_MIN, r.notesHeight)));
