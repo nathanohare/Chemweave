@@ -88,6 +88,10 @@ function textOf(block: Block): { text: string; at: At[] } {
   return { text, at };
 }
 
+/** Whether an element makes its text a subscript or a superscript: its tag, or the style Chromium writes instead at the end of a paragraph. */
+const raisedBy = (n: HTMLElement): 'sub' | 'sup' | null =>
+  n.tagName === 'SUB' || n.style.verticalAlign === 'sub' ? 'sub' : n.tagName === 'SUP' || n.style.verticalAlign === 'super' ? 'sup' : null;
+
 /** How a character looks now (subscript, superscript, italic), for the formatting check. */
 function lookOf(at: At[], block: Block): (i: number) => CharLook {
   const top = block.top();
@@ -97,9 +101,8 @@ function lookOf(at: At[], block: Block): (i: number) => CharLook {
     let pos: CharLook['pos'] | null = null;
     while (n && n !== top) {
       if (n instanceof HTMLElement) {
-        if (!pos && n.tagName === 'SUB') pos = 'sub';
-        else if (!pos && n.tagName === 'SUP') pos = 'sup';
-        else if (n.tagName === 'I' || n.tagName === 'EM' || n.style.fontStyle === 'italic') look.italic = true;
+        pos ??= raisedBy(n);
+        if (n.tagName === 'I' || n.tagName === 'EM' || n.style.fontStyle === 'italic') look.italic = true;
       }
       n = n.parentNode;
     }
@@ -253,8 +256,7 @@ function fullLookOf(t: Text, top: Node): Look {
   let pos: Look['pos'] | null = null;
   for (let n: Node | null = t.parentNode; n && n !== top; n = n.parentNode) {
     if (!(n instanceof HTMLElement)) continue;
-    if (!pos && n.tagName === 'SUB') pos = 'sub';
-    else if (!pos && n.tagName === 'SUP') pos = 'sup';
+    pos ??= raisedBy(n);
     if (n.tagName === 'I' || n.tagName === 'EM' || n.style.fontStyle === 'italic') look.italic = true;
     if (n.tagName === 'B' || n.tagName === 'STRONG' || n.style.fontWeight === 'bold' || Number(n.style.fontWeight) >= 600) look.bold = true;
     if (n.tagName === 'U' || /underline/.test(n.style.textDecoration)) look.underline = true;
@@ -370,11 +372,9 @@ function caretAt(block: Block, index: number): void {
   sel.removeAllRanges();
   sel.addRange(r);
   // (after the ₄ of H₂SO₄ what is typed next is on the line, not part of the subscript)
-  const within = (n: Node | null | undefined, tag: string): Element | null => (n instanceof Element ? n : n?.parentElement)?.closest(tag) ?? null;
-  for (const [tag, command] of [['sub', 'subscript'], ['sup', 'superscript']] as const) {
-    const on = within(before?.[0], tag);
-    if (on && within(at[index]?.[0], tag) !== on && document.queryCommandState?.(command)) document.execCommand(command);
-  }
+  const look = lookOf(at, block), pos = look(index - 1).pos;
+  const command = pos === 'sub' ? 'subscript' : 'superscript';
+  if (before?.[0] && pos !== 'base' && look(index).pos !== pos && document.queryCommandState?.(command)) document.execCommand(command);
 }
 
 /** Every formatting problem in a box fixed (Fix All in This Text). */

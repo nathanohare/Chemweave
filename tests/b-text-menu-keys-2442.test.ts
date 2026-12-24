@@ -19,32 +19,30 @@ describe('the right-click menu of text on the Canvas', () => {
     return { ed, field: host.querySelector('textarea')!, items: [...document.querySelectorAll<HTMLButtonElement>('.text-menu button')] };
   }
   const key = (k: string): void => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); };
-  it('stays open, with the text, as the arrow keys go through it, and its fix is made', async () => {
+  const at = (): string | null => document.querySelector('.text-menu .at')?.textContent ?? null;
+  it('has its items gone through with the arrow keys while the text is typed in, and Enter makes the fix', async () => {
     const { ed, field, items } = caption();
     key('ArrowDown');
     await wait();
-    expect([document.activeElement, ed.isOpen, document.querySelector('.text-menu') !== null]).toEqual([items[0], true, true]);
+    expect([document.activeElement, ed.isOpen, at(), field.getAttribute('aria-activedescendant')]).toEqual([field, true, items[0].textContent, items[0].id]);
     key('ArrowDown');
-    await wait();
-    expect([document.activeElement, ed.isOpen]).toEqual([items[1], true]);
+    expect(at()).toBe(items[1].textContent);
     key('ArrowUp');
-    items[0].click();
+    key('Enter');
     await wait();
-    expect([document.activeElement, ed.isOpen, document.querySelector('.text-menu')]).toEqual([field, true, null]);
+    expect([document.activeElement, ed.isOpen, document.querySelector('.text-menu'), field.getAttribute('aria-activedescendant')]).toEqual([field, true, null, null]);
     expect(ed.ed.t.runs.map((r) => r.text)).toEqual(['H2O and NH', '3']);
   });
-  it('Escape goes back to the text, and the keys going elsewhere from the menu end the editing', async () => {
+  it('Escape closes it, and any other key closes it and goes to the text', () => {
     const a = caption();
     key('ArrowDown');
     key('Escape');
-    await wait();
-    expect([document.activeElement, a.ed.isOpen, document.querySelector('.text-menu')]).toEqual([a.field, true, null]);
-    const b = caption(), other = document.createElement('input');
-    document.body.append(other);
+    expect([document.activeElement, a.ed.isOpen, at()]).toEqual([a.field, true, null]);
+    a.ed.contextMenu({ x: 47.5, y: -3 }, 0, 0);
+    const now = a.ed.ed.t.runs.length;
     key('ArrowDown');
-    other.focus();
-    await wait();
-    expect([b.ed.isOpen, document.querySelector('.text-menu')]).toEqual([false, null]);
+    key('Home');
+    expect([document.querySelector('.text-menu'), a.ed.isOpen, a.ed.ed.t.runs.length]).toEqual([null, true, now]);
   });
 });
 
@@ -61,17 +59,17 @@ describe('typing after a Fix in an SI Project', () => {
       return true;
     }) as typeof document.execCommand;
   });
-  it.each([['PdCl2', 'PdCl<sub>2</sub>', ['subscript']], ['PdCl2 was added', 'PdCl<sub>2</sub> was added', ['subscript']], ['H2O was added', 'H<sub>2</sub>O was added', []]])('%s: goes on beside the line, not in the subscript', (text, html, commands) => {
+  it.each([['PdCl2', 'PdCl<sub>2</sub>', ['subscript']], ['PdCl2 was added', 'PdCl<sub>2</sub> was added', ['subscript']], ['H2O was added', 'H<sub>2</sub>O was added', []], ['x<sup>a PdCl2</sup>', 'x<sup>a PdCl<sub>2</sub></sup>', ['subscript']], ['x<span style="vertical-align: super;">a PdCl2</span>', 'x<span style="vertical-align: super;">a PdCl<sub>2</sub></span>', ['subscript']]])('%s: goes on beside the line, not in the subscript', (text, html, commands) => {
     said.length = 0;
     const box = document.createElement('div');
     box.className = 'si-rich';
     box.contentEditable = 'true';
     box.tabIndex = 0;
-    box.innerHTML = text;
+    box.innerHTML = `<div>${text}</div>`;
     document.body.append(box);
     checkSpelling(box);
     spellingMenu(box, new MouseEvent('contextmenu', { clientX: 5, clientY: 5, cancelable: true }));
     [...document.querySelectorAll<HTMLButtonElement>('.popup-menu button')].find((b) => b.textContent!.startsWith('Fix:'))!.click();
-    expect([box.innerHTML, said]).toEqual([html, commands]);
+    expect([box.innerHTML, said]).toEqual([`<div>${html}</div>`, commands]);
   });
 });
