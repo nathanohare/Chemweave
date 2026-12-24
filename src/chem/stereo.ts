@@ -921,10 +921,10 @@ export function stereoText(d: string): string {
 /** The size a stereo label with none of its own is drawn at, for an atom label of `labelSize`. */
 export const stereoSize = (labelSize: number): number => (stereoLook.size / 100) * labelSize;
 
-/** An atom's or bond's label that has a place and size of its own: one Chemweave placed (`auto`) has them only while Settings gives the size it was saved at (to 1%: a file has it, and a scaled bond's line width, to the hundredth). A typed one stays as it is. */
+/** An atom's or bond's label that has a place and size of its own: one Chemweave placed (`auto`) has them only while Settings gives the size it was saved at (to 1%, or more for one on a small scaled bond: a file has it, and that bond's line width of about 0.6 points, to the hundredth). A typed one stays as it is. */
 export function ownStereoLabel(x: Pick<Atom | Bond, 'stereoLabel' | 's'>, labelSize: number): StereoLabel | undefined {
   const l = x.stereoLabel;
-  return l?.auto && !l.manual && Math.abs(l.size - stereoSize(labelSize) * (x.s ?? 1)) > Math.max(0.02, l.size * 0.01) ? undefined : l;
+  return l?.auto && !l.manual && Math.abs(l.size - stereoSize(labelSize) * (x.s ?? 1)) > Math.max(0.02, l.size * Math.max(0.01, 0.009 / (x.s ?? 1))) ? undefined : l;
 }
 
 /** The descriptor a label's text gives and nothing more, (R) or R; null for a text that says more, (R*) or rel-(S). */

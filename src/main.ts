@@ -22115,7 +22115,7 @@ const textToolboxHooks: TextToolboxHooks = {
   look: () => {
     if (docActive() || sheetActive()) return null;
     const l = editor.textLook();
-    return l ? { style: l.style, align: l.align, list: l.list, line: l.line, before: l.before ?? 0, after: l.after ?? 0, wrap: l.wrap, link: !!l.link, defaultFont: l.defaultFont } : null;
+    return l ? { style: l.style, align: l.align, list: l.list, line: l.line, before: l.before === undefined ? 0 : l.before, after: l.after === undefined ? 0 : l.after, wrap: l.wrap, link: !!l.link, defaultFont: l.defaultFont } : null;
   },
   back: () => editor.refocusText(),
   say: (t) => flash(t),

@@ -10,7 +10,7 @@ import type { Rect } from '../geom';
 import * as rt from '../richtext';
 import { charAfter, charBefore } from './clusters';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
-import { copiedParas, cleanPara, editParas, fitParas, goesOn, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
+import { copiedParas, cleanPara, editParas, fitParas, goesOn, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, paraShared, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
 import { parseRev, revText, trackFormatting, trackFormattingIn, trackedReplace, trackedReplaceAll, trackingFormatting } from '../document/revisions';
 import { LINK_LOOK, linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
@@ -209,6 +209,12 @@ export class TextEditing {
   /** The style of the paragraph the caret is in (the last one selected, when the selection only reaches the start of the next). */
   currentPara(): ParaStyle {
     return this.t.paras[Math.min(paraAt(this.text, this.focus), this.selectedParas()[1])] ?? {};
+  }
+
+  /** The space before and after the paragraphs selected (the caret's), null where they differ. */
+  spacingLook(): { before: number | null; after: number | null } {
+    const [a, b] = this.selectedParas(), paras = Array.from({ length: b - a + 1 }, (_, i) => this.t.paras[a + i]);
+    return { before: paraShared(paras, 'spaceBefore'), after: paraShared(paras, 'spaceAfter') };
   }
 
   /** How the caret's paragraph is lined up. */
