@@ -156,12 +156,12 @@ function tidy(part: string): string {
   return t.slice(lo, hi + 1);
 }
 /** A lock in a bracket whose words are parted by commas, with a temperature, "25 °C", "298 K", "25.0 C", "rt", or none (withoutLocks). */
-const LOCK_IN_BRACKET = /([([])(?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}\s{0,3}(?:,\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{1,3}|,\s{0,3}(?:(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},\s{0,3})?)(?:external\s{1,3}|ext\.?\s{1,3})?lock(?:ed)?\s{0,3}(?=[)\]])/gi;
+const LOCK_IN_BRACKET = /([([])(?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}\s{0,3}(?:,\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{1,3}|,\s{0,3}(?:(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},\s{0,3})?)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?\s{0,3}(?=[)\]])/gi;
 /** A bracket in a header's part that names the lock's solvent: "(CDCl3 lock)", "[D2O external lock]", "(D2O, lock)", "(CDCl3-lock)", "(CDCl3 locked)",
  *  "(CDCl3 lock, 25 °C)", "(CDCl3, 25 °C, lock)", with some words after it, "at 25 °C", one bracket more, "(298 K)", and a second solvent after that, "/ CD3OD"; [1] what is before it, [2] what is after it. */
 const LOCK_BRACKET = /^(.*?)\s{0,3}[([](?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}?(?:\s{0,3},\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C)))?(?:\s{0,3},\s{0,3}|\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]]((?:\s{0,3}[^\s()[\]][^()[\]]{0,60})?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?(?:\s{0,3}[/+:&][^()[\]]{0,60}|\s{1,3}(?:and|in)\s[^()[\]]{0,60})?)$/i;
-/** The bracket straight after a lock's, "(298 K)" of "(CDCl3 lock) (298 K) / CD3OD". */
-const BRACKET_FIRST = /^\s{0,3}[([][^()[\]]{1,40}[)\]]/;
+/** The temperature or bracket straight after a lock's, "(298 K)" of "(CDCl3 lock) (298 K) / CD3OD", "at 25 °C (298 K)". */
+const BRACKET_FIRST = /^(?:\s{0,3}at\s{1,3}[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C)(?![A-Za-z\d]))?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?/;
 /** The lock's solvent as a part of its own, "acetone, CDCl3 lock". */
 const LOCK_PART = /^\s{0,3}[^\s,;()[\]]{1,20}(?:\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?(?:lock(?:ed)?|\(lock(?:ed)?\))\s{0,3}$/i;
 /** Whether text names a solvent, deuterated or not. */
@@ -192,10 +192,12 @@ export const withoutExchange = (t: string): string => t.replace(EXCHANGE, (w: st
 const sampleOf = (part: string, alone = false): string => withoutReference(withoutLock(part, isSolvent, alone) ?? part);
 /** What is dissolved in a sample's solvent as often as it is the solvent: water and acids. */
 const ADDITIVE = /^(?:H2O|water|TFA|CF3CO2H|CF3COOH|AcOH|CH3CO2H|CH3COOH|H2SO4|(?:trifluoroacetic|acetic|formic)\s{1,3}acid)$/i;
+/** A percentage without its "v/v", "10% v/v CH2Cl2", whose slash parts no two solvents. */
+const perVolume = (part: string): string => part.replace(/(%|\d)\s{0,3}\(?(?:v\/v|w\/w|w\/v|vol\.?|by\s{1,3}volume)\)?(?![A-Za-z])/gi, '$1');
 /** Whether a part of a header is a solvent and no more than how much of it there is or what is in it: "acetone", "0.1 M in CH2Cl2", "neat",
  *  "CH2Cl2 (0.5 mL)", "0.1 M CH2Cl2", "90% H2O / 10% D2O"; not one with other words, "water suppression", "TFA as external standard", nor CFCl3, the 19F reference. */
 function whollySolvent(part: string): boolean {
-  const t = part.trim().replace(/^.{0,40}\sin\s{1,3}/i, '').replace(/\s{0,3}\([^()]{0,30}\)$/, '').replace(/^[\d.]{1,8}\s{0,3}(?:m?M|[mµμ][Ll])\s{1,3}/, '').replace(/\s{1,3}[\d.]{1,8}\s{0,3}(?:m?M|[mµμ][Ll])$/, '').trim();
+  const t = perVolume(part.trim()).replace(/^.{0,40}\sin\s{1,3}/i, '').replace(/\s{0,3}\([^()]{0,30}\)$/, '').replace(/^[\d.]{1,8}\s{0,3}(?:m?M|[mµμu][Ll])\s{1,3}/, '').replace(/\s{1,3}[\d.]{1,8}\s{0,3}(?:m?M|[mµμu][Ll])$/, '').trim();
   if (!t || t.length > 60 || /^CFCl3$/i.test(t) || withoutReference(part) !== part) return false;
   // (an acid or water with an amount, "5% TFA", "0.1 M water", is dissolved in the lock's solvent)
   if ((/^\d/.test(part.trim()) || t !== part.trim()) && ADDITIVE.test(t.replace(/^[\d.]{1,8}\s{0,3}%\s{0,3}/, ''))) return false;
@@ -265,7 +267,7 @@ function holdsChcl3(part: string): boolean {
 }
 /** Whether a part of a header is nothing but solvents, their ratios and the signs between them ("CDCl3 + D2O", "CDCl3/CD3OD 9:1", "CD3OD in CDCl3 (1:1)"); `protiated`: one with no deuterium counts too, "H2O/D2O 9:1". */
 function onlySolvents(part: string, protiated = false): boolean {
-  const pieces = part.replace(/\(\s{0,3}[\d:.]{1,12}\s{0,3}\)/g, ' ').split(/[+/:&,]|\band\b|\bin\b/i).map((x) => x.trim().replace(/^[\d.]{1,8}\s{0,3}(?:%|v\/v|\bparts?\b)?\s{0,3}/i, '').replace(/\s{1,3}[\d:.]{1,8}$/, '').trim()).filter(Boolean);
+  const pieces = perVolume(part).replace(/\(\s{0,3}[\d:.]{1,12}\s{0,3}\)/g, ' ').split(/[+/:&,]|\band\b|\bin\b/i).map((x) => x.trim().replace(/^[\d.]{1,8}\s{0,3}(?:%|v\/v|\bparts?\b)?\s{0,3}/i, '').replace(/\s{1,3}[\d:.]{1,8}$/, '').trim()).filter(Boolean);
   return pieces.length > 0 && pieces.length <= 8 && pieces.every((x) => !!solventKey(x, true, true) || x.toLowerCase().replace(/[^a-z0-9]/g, '') === 'chcl3' || (protiated && PROTIATED_BESIDE.exec(x)?.[0] === x));
 }
 /** The solvent a whole report names, as the header readers of Check NMR Data and the SI Project both

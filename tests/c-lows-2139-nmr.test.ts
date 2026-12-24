@@ -20,10 +20,10 @@ describe('a lock named beside a mixture or an amount', () => {
     for (const h of ['C6D6 lock, 90% H2O / 10% D2O', 'CDCl3 lock, H2O/D2O 9:1', 'H2O + D2O, CDCl3 lock']) expect(solvent(`13C NMR (101 MHz, ${h})`), h).toEqual(both('D2O'));
   });
   it('is not the sample\'s solvent beside an amount', () => {
-    for (const h of ['C6D6 lock, 0.1 M CH2Cl2', 'CDCl3 lock, CH2Cl2 0.5 mL', 'CDCl3 lock, 0.5 mL CH2Cl2', 'C6D6 lock, CH2Cl2 0.1 M', 'C6D6 lock, 0.5 ml CH2Cl2']) expect(solvent(`13C NMR (101 MHz, ${h})`), h).toEqual(both(''));
+    for (const h of ['C6D6 lock, 0.1 M CH2Cl2', 'CDCl3 lock, CH2Cl2 0.5 mL', 'CDCl3 lock, 0.5 mL CH2Cl2', 'C6D6 lock, CH2Cl2 0.1 M', 'C6D6 lock, 0.5 ml CH2Cl2', 'C6D6 lock, 10% v/v CH2Cl2', 'C6D6 lock, 500 uL CH2Cl2']) expect(solvent(`13C NMR (101 MHz, ${h})`), h).toEqual(both(''));
   });
   it('is still the only one named beside other words', () => {
-    for (const h of ['CDCl3 lock, water suppression', 'CDCl3 lock, 0.1 M', 'CDCl3 lock, 5 mM TFA salt', 'CDCl3 lock, 5% TFA', 'CDCl3 lock, 0.1 M water', 'CDCl3 lock, 0.05 mL TFA']) expect(solvent(`13C NMR (101 MHz, ${h})`), h).toEqual(both('CDCl3'));
+    for (const h of ['CDCl3 lock, water suppression', 'CDCl3 lock, 0.1 M', 'CDCl3 lock, 5 mM TFA salt', 'CDCl3 lock, 5% TFA', 'CDCl3 lock, 5% v/v TFA', 'CDCl3 lock, 0.1 M water', 'CDCl3 lock, 0.05 mL TFA']) expect(solvent(`13C NMR (101 MHz, ${h})`), h).toEqual(both('CDCl3'));
   });
 });
 
@@ -38,21 +38,24 @@ describe('a lock in a bracket with a second solvent after it', () => {
 describe('a lock in a bracket with a temperature', () => {
   it('is left out with the temperature in the bracket or in one after it', () => {
     for (const h of ['acetone (CDCl3, 25 °C, lock)', 'acetone (25 °C, CDCl3 lock)', 'acetone (CDCl3 lock) (298 K)', 'acetone (CDCl3, 25 C, lock)', 'acetone (CDCl3, rt, lock)']) expect(solvent(`13C NMR (101 MHz, ${h})`), h).toEqual(both('acetone-d6'));
-    expect(solvent('13C NMR (101 MHz, acetone (CDCl3 lock) (298 K) / CD3OD)')).toEqual(both('CD3OD'));
-    for (const h of ['CDCl3, 25 °C, lock', '25 °C, CDCl3, lock', 'CDCl3, 25 °C lock']) expect(solvent(`13C NMR (101 MHz, CH2Cl2 (${h}))`), h).toEqual(both(''));
+    for (const h of ['(298 K)', 'at 25 °C (298 K)', 'at 298 K']) expect(solvent(`13C NMR (101 MHz, acetone (CDCl3 lock) ${h} / CD3OD)`), h).toEqual(both('CD3OD'));
+    for (const h of ['CDCl3, 25 °C, lock', '25 °C, CDCl3, lock', 'CDCl3, 25 °C lock', 'CDCl3, coaxial lock', 'CDCl3, insert lock', 'CDCl3, lock, 25 °C']) expect(solvent(`13C NMR (101 MHz, CH2Cl2 (${h}))`), h).toEqual(both(''));
   });
 });
 
 describe('shifts with no commas, each with its temperature', () => {
   it('are all read where a temperature has decimals', () => {
-    for (const t of ['25.0 °C', '25,0 °C', '+25.0 °C']) expect(shifts(`13C NMR (101 MHz, CDCl3) δ 253 (-20 °C) 148 (${t})`), t).toEqual(both([253, 148]));
+    for (const t of ['25.0 °C', '25,0 °C', '+25.0 °C', '25.0 C', '25.125 °C']) expect(shifts(`13C NMR (101 MHz, CDCl3) δ 253 (-20 °C) 148 (${t})`), t).toEqual(both([253, 148]));
     expect(shifts('13C NMR (101 MHz, CDCl3) δ 253 (-20 °C) 148 (25 °C)')).toEqual(both([253, 148]));
   });
 });
 
 describe('one shift alone with its temperature', () => {
   it('is kept with other numbers after it', () => {
-    for (const after of ['. See compound 1.', ', 101 MHz', '; see compound 1', '. Yield 85%', ', 16 scans', ', mp 101–103 °C', ', see Table 2', '; see compounds 1 and 2', '. See compound 1.2.']) expect(shifts(`13C NMR (δ 25.6 (299 K))${after}`), after).toEqual(both([25.6]));
+    for (const after of ['. See compound 1.', ', 101 MHz', '; see compound 1', '. Yield 85%', ', 16 scans', ', mp 101–103 °C', ', see Table 2', '; see compounds 1 and 2', '. See compound 1.2.', '. Recorded in 2020.', '. Entries 1–3.']) expect(shifts(`13C NMR (δ 25.6 (299 K))${after}`), after).toEqual(both([25.6]));
+  });
+  it('is kept with seconds after it', () => {
+    for (const got of shifts('13C NMR (δ 25.6 (299 K)), relaxation delay 2 s')) expect(got).toContain(25.6);
   });
   it('is still a temperature where the list follows', () => {
     for (const after of [': 171.4', ':171.4', '. 171.4.', ': 171.4 ppm', ': 171.4s', '. Major isomer: 171.4', ' rel. to TMS: 171.4']) expect(shifts(`13C NMR (δ 20.0 (293.15 K))${after}`), after).toEqual(both([171.4]));
@@ -69,8 +72,10 @@ describe('one negative shift alone with its temperature', () => {
 
 describe('a compound or a table named after a list', () => {
   it('gives no shift', () => {
-    for (const after of ['See compound 1.', 'See also compound 1.', 'See compounds 1 and 2.', 'See compound 1.2.', 'cf. Table 2.', 'Figure 2.']) expect(shifts(`13C NMR (101 MHz, CDCl3) δ 170.5, 60.2. ${after}`), after).toEqual(both([170.5, 60.2]));
-    // (a second isomer's shifts after it are still read)
+    for (const after of ['See compound 1.', 'See also compound 1.', 'See compounds 1 and 2.', 'See compound 1.2.', 'cf. Table 2.', 'Figure 2.', 'Entry 3.', 'Cmpd. 4.', 'Products 1 and 2.', 'Entries 1–3.', 'See compounds 1, 2, 3, 4, 5, 6 and 7.', 'See Table 1, Table 2 and Figure 3.', 'Refs. 12-14.']) expect(shifts(`13C NMR (101 MHz, CDCl3) δ 170.5, 60.2. ${after}`), after).toEqual(both([170.5, 60.2]));
+    for (const after of ['Table 2', 'entries 1–3', 'ref. 12', 'compounds 1 and 2']) expect(shifts(`13C NMR (101 MHz, CDCl3) δ 170.5, 60.2, ${after}`), after).toEqual(both([170.5, 60.2]));
+    // (shifts after the name are still read)
+    for (const name of ['Product', 'Compound 1:', 'Compound 1,', 'See compound 1,']) expect(shifts(`13C NMR (101 MHz, CDCl3) δ 170.5, 60.2. ${name} 171.0, 59.8.`), name).toEqual(both([170.5, 60.2, 171, 59.8]));
     expect(shifts('13C NMR (101 MHz, CDCl3) δ 170.5, 60.2. Isomer 2: 171.0, 59.8.')).toEqual(both([170.5, 60.2, 171, 59.8]));
   });
 });

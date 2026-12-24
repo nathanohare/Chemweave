@@ -382,7 +382,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
         || (delta < 0 && !out.peaks.length && conditionsToColon(body, m.index, m.index + m[1].length))
         || (delta < 0 && !out.peaks.length && /^\s{0,3}(?:\.(?!\d)|\))[^\d]*\d/.test(body.slice(m.index + m[1].length))))) continue;
       // (nor, after the list, the number of a compound or table the text turns to, "See compound 1.2.")
-      if (!m[2] && out.peaks.length && isCited(body, m.index)) { run = false; continue; }
+      if (out.peaks.length && isCited(body, m.index)) { run = false; continue; }
       if (run && !RUN_GAP.test(body.slice(runEnd, m.index))) run = false;
       // (nor are the locants of a name in the list, "21.0, 1,2,3-trichlorobenzene")
       const locants = locantsEnd(body, m.index);

@@ -4,4 +4,4 @@ Fixed: Check NMR Data and SI Project: A lock's solvent in a bracket with a tempe
 Fixed: Check NMR Data and SI Project: In a list with no commas, the first shift is no longer left out where the next one's temperature has decimals, as in "253 (-20 °C) 148 (25.0 °C)".
 Fixed: Check NMR Data and SI Project: A single shift given with its temperature, as in "(δ 25.6 (299 K))", is kept when a sentence, a frequency or a number of scans follows it.
 Fixed: SI Project: A single negative shift given with its temperature, as in "(δ -20.0 (253 K))", is kept.
-Fixed: Check NMR Data and SI Project: The number of a compound, table or figure named after a list, as in "See compound 1.2.", is no longer added as a shift.
+Fixed: Check NMR Data and SI Project: The numbers of compounds, entries, tables and figures named after a list, as in "See compound 1.2." or "Entries 1–3.", are no longer added as shifts.

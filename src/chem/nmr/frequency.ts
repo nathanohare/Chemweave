@@ -793,7 +793,7 @@ function bareCelsius(text: string, start: number, end: number): boolean {
   return !CARBON_LABEL.test(tail);
 }
 /** A shift straight after a heading's temperature, " 171.4, 60.5", with no temperature of its own ("253 (−20 °C) 148 (25 °C)" are two shifts). */
-const FIRST_SHIFT = /^\s{1,3}[-−]?\d{1,4}(?:\.\d{1,4})?(?![\d.]|\s{0,3}[([]\s{0,3}[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:K|[°º˚℃]))/;
+const FIRST_SHIFT = /^\s{1,3}[-−]?\d{1,4}(?:\.\d{1,4})?(?![\d.]|\s{0,3}[([]\s{0,3}[-−+]?\d{1,3}(?:[.,]\d{1,3})?\s{0,3}(?:K|C(?![A-Za-z\d])|[°º˚℃]))/;
 /** A number on its own with no unit after it, as a shift stands in a list: the 7.26 of "7.26 (s, 1H)", not the 101 of "101 MHz", nor the 13 of "13C". */
 const LONE_NUMBER = /(?:^|[^\w.:])\d{1,3}(?:[.,]\d{1,6})?(?![\w.:°º˚℃%]|\s{0,3}(?:-?\s?[Mm][Hh][Zz]|Hz|ppm|K\b|[°º˚℃%]|C\b))/g;
 /** Whether a shift stands before `start`, after the last δ (or the last 400 characters). */
@@ -801,17 +801,31 @@ function shiftBefore(text: string, start: number): boolean {
   const before = text.slice(Math.max(0, start - 400), start);
   return before.slice(before.lastIndexOf('δ') + 1).search(LONE_NUMBER) >= 0;
 }
-/** The words before a number that name a compound, table or figure the text turns to after a list, "See compound 1", "cf. Table 2", "see compounds 1 and 2". */
-const CITED = /(?:(?:^|[^A-Za-z])(?:see|also|cf\.?|as\sfor|same\sas)\s{1,3}(?:compounds?|cmpds?\.?|products?|entry|entries|table|fig(?:ure|\.)|scheme|refs?\.?)|(?:^|[.;]\s{0,3})(?:Compounds?|Table|Figure|Fig\.|Scheme|Refs?\.))\s{1,3}(?:\d{1,3}(?:\.\d{1,2})?[a-z]?(?:,\s{0,3}(?:and\s{1,3})?|\s{1,3}(?:and|to)\s{1,3})){0,4}$/i;
-/** Whether the number at `at` is a compound's, table's or figure's the text turns to (CITED), and no shift. */
-export const isCited = (text: string, at: number): boolean => CITED.test(text.slice(Math.max(0, at - 60), at));
+/** The words before a number that name a compound, table or figure the text turns to after a list, "See compound 1", "cf. Table 2", "Entries 1–3", "see
+ *  compounds 1 and 2", "See Table 1, Table 2"; [1] the numbers already read after them. */
+const CITED = /(?:(?:^|[^A-Za-z])(?:see|also|cf\.?|as\sfor|same\sas)\s{1,3}|(?:^|[.;])\s{0,3}|[,(]\s{0,3}(?=compounds|cmpds|products|entr|table|fig|scheme|ref))(?:compounds?|cmpds?\.?|products?|entry|entries|tables?|fig(?:ures?|s?\.|s)|schemes?|ref(?:erence)?s?\.?)\s{1,3}((?:\d{1,3}(?:\.\d{1,2})?[a-z]?(?:\s{0,3}[,–-]\s{0,3}(?:and\s{1,3})?|\s{1,3}(?:and|to|or|&)\s{1,3})(?:(?:compounds?|cmpds?\.?|products?|entry|entries|tables?|fig(?:ures?|s?\.|s)|schemes?|ref(?:erence)?s?\.?)\s{1,3})?){0,30})$/i;
+/** Names of several, whose numbers may stand in a list with commas. */
+const CITED_LIST = /(?:compounds|cmpds|products|entries|tables|figures|figs|schemes|references|refs)\.?\s{1,3}[^A-Za-z]{0,160}$/i;
+/** Whether the number at `at` is a compound's, table's or figure's the text turns to (CITED), and no shift. A number after a comma is one only after a
+ *  name of several, "compounds 1, 2 and 3"; one with decimals above 10, "Product 171.0, 59.8", is a shift. */
+export function isCited(text: string, at: number): boolean {
+  const before = text.slice(Math.max(0, at - 200), at), m = CITED.exec(before);
+  if (!m || /^\d{2,3}[.,]\d/.test(text.slice(at, at + 5)) || /^\d{4}/.test(text.slice(at, at + 4))) return false;
+  // (a shift of the product's, "Product 171, 60, 21")
+  if (!m[1] && /^\d{3}\s{0,3},\s{0,3}\d/.test(text.slice(at, at + 12)) && !CITED_LIST.test(before)) return false;
+  return !/\d[a-z]?\s{0,3},\s{0,3}$/i.test(m[1]) || CITED_LIST.test(before);
+}
 /** Whether a list of shifts goes on from here, within 400 characters and before another spectrum: a number that is no unit's, "101 MHz",
  *  "mp 101–103 °C", and no compound's, "See compound 1" (isCited, NAMES_COMPOUND). */
 export function shiftsAfter(text: string): boolean {
-  const next = text.slice(0, 400), other = next.search(/\d{1,3}[A-Z][a-z]?(?:\s{0,3}\{[^{}]{0,20}\})?[\s-]{0,3}NMR/), rest = other < 0 ? next : next.slice(0, other);
+  const next = text.slice(0, 400), other = next.search(/\d{1,3}[A-Z][a-z]?(?:\s{0,3}\{[^{}]{0,20}\})?[\s-]{0,3}NMR/), own = other < 0 ? next : next.slice(0, other);
+  // (nor another kind of data, "HRMS (ESI) m/z 299.1")
+  const data = own.search(/(?:^|[^A-Za-z])(?:HRMS|LRMS|MS|IR|Anal\.|m\/z|mp|pH)(?![A-Za-z])/), rest = data < 0 ? own : own.slice(0, data);
   for (const m of rest.matchAll(/(^|[^\w.])[-−]?\d{1,5}(?:[.,]\d{1,6})?/g)) {
     const at = m.index + m[1].length, end = m.index + m[0].length;
     const after = rest.slice(end, end + 40), range = /^\s{0,2}[-–−]\s{0,2}\d{1,4}(?:\.\d{1,2})?/.exec(after), unit = range ? after.slice(range[0].length) : after;
+    // (a year, or seconds, "2 s"; "171.4 s" is a singlet)
+    if (/^[-−]?(?:19|20)\d\d$/.test(m[0].slice(m[1].length)) || /^[-−]?\d{1,2}$/.test(m[0].slice(m[1].length)) && /^\s{1,3}m?s(?![A-Za-z])/.test(unit)) continue;
     if (!UNIT_AFTER.test(unit) && !MHZ_AFTER.test(unit) && !isCited(rest, at) && !NAMES_COMPOUND.test(rest.slice(Math.max(0, at - 12), at))) return true;
   }
   return false;

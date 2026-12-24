@@ -6,6 +6,7 @@
 // apart from the screen, so they can be tested; the painting is in ui/page-grid-view.ts.
 
 import type { Rect, Vec } from './geom';
+import { pushAll } from './io/min-max';
 import { type Doc, type PageSetup, type PageWalls, shiftDrawing } from './model';
 
 /** Top and left fixed at the first page, as ChemDraw's pages grow right and down. */
@@ -209,6 +210,27 @@ function pagesOfBlocks(blocks: readonly Extent[]): number {
   return n;
 }
 
+/** The first pages of some blocks in reading order, at most as many as are printed at once, one covered twice listed once: a row at a time, so many
+ *  large blocks over each other are quick. */
+function firstPagesOf(blocks: readonly Extent[]): { c: number; r: number }[] {
+  const out: { c: number; r: number }[] = [], across = [...blocks].sort((a, b) => a.c0 - b.c0);
+  let r = -Infinity;
+  // bounded: each row with a page adds one at least, and a row with none goes on to the next block's first
+  while (out.length < MAX_PRINT_PAGES) {
+    const here = across.filter((b) => b.r0 <= r && b.r1 >= r);
+    if (!here.length) {
+      const next = Math.min(...across.map((b) => (b.r0 > r ? b.r0 : Infinity)));
+      if (next === Infinity) break;
+      r = next;
+      continue;
+    }
+    let from = -Infinity;
+    for (const b of here) for (let c = Math.max(b.c0, from); c <= b.c1 && out.length < MAX_PRINT_PAGES; c++) { out.push({ c, r }); from = c + 1; }
+    r++;
+  }
+  return out;
+}
+
 /** The pages the boxes reach into (something across a page boundary is on both pages). */
 export function usedPages(p: PageSetup, boxes: Iterable<Rect>): Set<string> {
   const out = new UsedPages();
@@ -239,13 +261,7 @@ export function pagesToPrint(e: Extent, used: Set<string>, skipEmpty: boolean): 
       const [c, r] = k.split(',').map(Number);
       if (inExtent(e, c, r) && !blocks.some((b) => inExtent(b, c, r))) out.push({ c, r });
     }
-    // (the first pages of each block, none twice)
-    blocks.forEach((b, i) => {
-      let left = MAX_PRINT_PAGES;
-      for (let r = b.r0; r <= b.r1 && left > 0; r++) for (let c = b.c0; c <= b.c1 && left > 0; c++, left--) {
-        if (!blocks.slice(0, i).some((x) => inExtent(x, c, r))) out.push({ c, r });
-      }
-    });
+    pushAll(out, firstPagesOf(blocks));
     return out.sort((a, b) => a.r - b.r || a.c - b.c).slice(0, MAX_PRINT_PAGES);
   }
   for (let r = e.r0; r <= e.r1; r++) for (let c = e.c0; c <= e.c1; c++) if (!skipEmpty || used.has(pageKey(c, r))) out.push({ c, r });

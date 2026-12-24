@@ -53,6 +53,10 @@ describe('printing without blank pages', () => {
     expect(grid.printLimitNote({ c0: 0, r0: 0, c1: 149, r1: 99 }, two, true)).toContain('drawing\'s 15,000 pages');
     const over = grid.usedPages(page, [{ x1: 1, y1: 1, x2: 14999, y2: 9999 }, { x1: 1, y1: 1, x2: 14999, y2: 10999 }]);
     expect(grid.printLimitNote({ c0: 0, r0: 0, c1: 200, r1: 200 }, over, true)).toContain('drawing\'s 16,500 pages');
+    // (3,000 of them over each other, each one page further down: a damaged or crafted file)
+    const many = grid.usedPages(page, Array.from({ length: 3000 }, (_, i) => ({ x1: 1, y1: 100 * i + 1, x2: 14999, y2: 100 * i + 9999 })));
+    const first = grid.pagesToPrint({ c0: 0, r0: 0, c1: 200, r1: 4000 }, many, true);
+    expect([first.length, first[150], first[9999]]).toEqual([10000, { c: 0, r: 1 }, { c: 99, r: 66 }]);
     // (a small part of the pages fixed by hand: those of it the shape covers)
     expect(grid.pagesToPrint({ c0: 148, r0: 0, c1: 151, r1: 0 }, used, true)).toEqual([{ c: 148, r: 0 }, { c: 149, r: 0 }]);
   });
