@@ -5,7 +5,7 @@
 
 import { setStereoShown } from '../chem/stereo';
 import { sdTitle } from '../io/sd-text';
-import { Doc, isWedge, type Atom, type Contents, type Shape } from '../model';
+import { Doc, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf, pushAll } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
@@ -39,6 +39,7 @@ import { markupRuns } from '../render/chart-draw';
 import { boxSeriesNames } from '../sheet/chart-box';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
+import { shownFigure } from '../document/shown-figure';
 
 /** One drawing read from an input, with the name it goes by (a file's stem, an SD record's name). */
 export interface Drawing {
@@ -696,8 +697,20 @@ export interface WriteOptions {
 const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'ket', 'smi']);
 
 /**
+ * A drawing read from a Word file turned over as Word shows it, where its figure is flipped one way: that shows the mirror
+ * image, so its wedges stand for the other enantiomer (shownFigure). Flipped up and down, it is turned over left for right
+ * and is half a turn from what Word shows. Any other drawing as it is.
+ */
+export function asWordShows(d: Drawing): Drawing {
+  const { flipH, flipV, rot = 0, ...rest } = d.figureTransform ?? {};
+  if (!!flipH === !!flipV) return d;
+  const doc = shownFigure({ kind: 'drawing', contents: d.doc.contents(), flipH, flipV }, d.doc.style);
+  return { ...d, doc, figureTransform: { ...rest, rot: flipV && d.doc.atoms.size ? (((rot + 180) % 360) + 360) % 360 : rot } };
+}
+
+/**
  * What a drawing read from a Word file loses of how Word shows it, as a note: the drawing is written as it
- * was drawn. (Only a Word file can hold how Word shows a whole figure.)
+ * was drawn, but for a flip (asWordShows). (Only a Word file can hold how Word shows a whole figure.)
  */
 export function figureTransformNote(d: Drawing, format: OutFormat): string[] {
   if (format === 'docx') return [];
@@ -707,13 +720,12 @@ export function figureTransformNote(d: Drawing, format: OutFormat): string[] {
     ...(Math.abs(scale - 1) > 0.005 ? [`scaled to ${Math.round(scale * 100)}%`] : []), ...(rot ? [`rotated by ${Math.round(rot * 10) / 10}°`] : []),
     ...(flipH ? ['flipped horizontally'] : []), ...(flipV ? ['flipped vertically'] : []),
   ];
-  // (flipped once, a drawing shows its mirror image: its wedges stand for the other enantiomer in Word)
-  const mirrored = !!flipH !== !!flipV && [...d.doc.bonds.values()].some((b) => isWedge(b.display));
-  return how.length ? [`Word shows this figure ${how.join(', ')}; it is written here as it was drawn, without that${mirrored ? ', so its stereocenters are those drawn and not the mirror image Word shows' : ''}`] : [];
+  return how.length ? [`Word shows this figure ${how.join(', ')}; it is written here without that`] : [];
 }
 
 /** One drawing in a format. Throws with why when the drawing has nothing that format can hold. */
 export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
+  if (format !== 'docx') d = asWordShows(d);
   // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
   const figs = CHEMISTRY_ONLY.has(format) ? figuresIn(d.doc) : '';
   const out = figs ? withoutFigureAtoms(d) : d;
@@ -817,6 +829,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
 /** Drawings in a format that holds many in one file (sdf, smi), or one drawing in any format. */
 export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   if (format === 'smi' || format === 'sdf') {
+    drawings = drawings.map(asWordShows);
     // (a figure's own atoms are left out, as writeDrawing leaves them out of one drawing's file)
     const figs = new Map<string, number>();
     const records = drawings.flatMap((d) => d.each ?? [d]).map((r) => {
@@ -936,7 +949,7 @@ export function factIndexOfSets(doc: Doc, sets: Set<number>[] = structureSets(do
  * set of atoms, or all of them as one compound for a record (a salt from an SD file or a SMILES).
  */
 export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
-  const drawing: Drawing = d instanceof Doc ? { name: '', doc: d } : d;
+  const drawing: Drawing = d instanceof Doc ? { name: '', doc: d } : asWordShows(d);
   const doc = drawing.doc;
   // (numbered as set_stereo and describe_objects count them: a figure's own atoms are not a structure)
   // (a grouped salt is one entry here but several structures there: each entry says their numbers)
