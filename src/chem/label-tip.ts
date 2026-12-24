@@ -101,7 +101,9 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   if (heavy < 2) return null;
   // (a neutral ligand in it, PdCl2(dppe), keeps its own hydrogens: its bond to the metal is a lone pair given)
   const given = givenPairs(g, text, { ext: Math.round(sum) });
-  const formula = groupFormula(given ?? g, ion ? 0 : sum);
+  // (a CH3O on a metal is bonded by its O: metalEnds)
+  const by = !own && !given && ext.length && joins?.length === ext.length && joins.every((k) => k === joins[0]) && joins[0] < g.atoms.length ? joins[0] : 0;
+  const formula = groupFormula(given ?? g, ion ? 0 : sum, by);
   // (nor has a metal's oxide a place to join)
   if ((ion && !ext.length) || (!own && !charge && taken === 0 && metalCompound(text))) return { smiles: graphSmilesOf(g), formula, name: undefined };
   // (drawn with each such ligand's bond to the metal dative, N->[Pt], so the picture shows the same

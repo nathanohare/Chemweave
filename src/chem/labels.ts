@@ -2979,7 +2979,9 @@ class LabelBuilder {
     const c = own[0].a === 0 ? own[0].b : own[0].a, oxo = at(c).some((b) => b.order === 2 && this.g.atoms[b.a === c ? b.b : b.a].z === 8);
     const charged = this.g.atoms.flatMap((a, i) => (a.charge ? [i] : [])), i = charged[0], x = this.g.atoms[i];
     if (!oxo || (this.g.atoms[c].z !== 6 && this.g.atoms[c].z !== 16) || charged.length !== 1 || x.charge !== -1 || x.dummy || this.body.has(i)) return;
-    if (i !== c && !HALIDES.has(x.z) && !(x.z === 6 && this.used(i) > 3)) return;
+    // (or the N or O of O2CNMe2−, O2COMe− and O2CCH2OH−, which has all its bonds too, unlike the O of O2CCH2O−)
+    const full = (x.z === 7 || x.z === 8) && at(i).reduce((n, b) => n + b.order, x.hCount ?? 0) >= lowestValence(x.z)!;
+    if (i !== c && !HALIDES.has(x.z) && !full && !(x.z === 6 && this.used(i) > 3)) return;
     [o.charge, x.charge] = [-1, 0];
   }
 
@@ -4019,7 +4021,7 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0): LabelRead
     // (a carboxylate or sulfonate ion on its own, O2CMe−, is the one it is when bonded, not a peroxide with a C⁻)
     if (ext === 0 && /^O2[CS]/.test(label) && r.g?.atoms[0]?.z === 8 && !r.g.atoms[0].charge) {
       const ion = readLabel(label, 1, charge, mass);
-      if (ion.g?.atoms[0]?.charge === -1) r = ion;
+      if (ion.g?.atoms[0]?.z === 8 && ion.g.atoms[0].charge === -1 && ion.g.bonds.every((b) => (b.a && b.b) || [6, 16].includes(ion.g!.atoms[b.a || b.b].z))) r = { ...ion, over: ion.over.filter((o) => o.atom !== 0) };
     }
   } catch (e) {
     // (a label of thousands of atoms, (CH2)1000000, is not read)

@@ -78,14 +78,17 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
   if (!lines.length || lines.some((b) => (outsideValence(b) && !given) || b.order !== 1 || isWedge(b.display) || b.display === 'wavy' || !otherIsMetal(doc, b, id))) return out;
   const charAt = (b: Bond) => (b.a1 === id ? b.beginAttach : b.endAttach);
   const metal = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
+  // (CH3O, CH3NMe or CH3CHCH3, one bond to make and that not its first atom's: the first line is that bond, and a second metal has the O's or N's pair)
+  const own = !given && !NICKNAMES[label] && !lines.some(charAt) ? fullFirst(label) : null;
+  if (own) {
+    if (lines.length > 1 && !own.donor) return out;
+    lines.forEach((b, i) => out.set(b.id, { k: own.k, gives: i > 0 }));
+    return out;
+  }
   if (lines.length === 1) {
     // (never a group, CH3CO2, PhCO or HOCH2C#C, whose own bond the line is)
     const g = NICKNAMES[label] ? null : wholeLabel(label, 0);
-    if (!g) {
-      const k = !given && !charAt(lines[0]) && !NICKNAMES[label] ? fullFirst(label) : null;
-      if (k) out.set(lines[0].id, { k, gives: false });
-      return out;
-    }
+    if (!g) return out;
     const bondsOf = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k).map((b) => ({ to: b.a === k ? b.b : b.a, order: b.order }));
     // (an O, N, P or S at its lowest valence has a pair, as has a sulfoxide S; the S of a sulfone or the P of a phosphine oxide has none)
     const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && !g.atoms[k].aromatic && (filled(g, k) === lowestValence(g.atoms[k].z) || (g.atoms[k].z === 16 && filled(g, k) === 4)));
@@ -126,15 +129,17 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
 }
 
 /**
- * The last atom of a label written with its CH3 first, CH3O, CH3NH, CH3CH2O or CH3CH2, when that is the one atom with a
- * bond to make: a methoxide written so is bonded by its O, as H3CO is, not by a methyl that has all its bonds.
+ * The atom a label written with its CH3 first is bonded by, CH3O, CH3NMe, CH3CH2O or CH3CHCH3: the one atom short of a
+ * bond, never the methyl, which has all of its own. `donor`: whether it is an O, N, P or S, with a pair for another metal.
  */
-function fullFirst(label: string): number | null {
+function fullFirst(label: string): { k: number; donor: boolean } | null {
   if (!/^CH3(?!\d)/.test(label)) return null;
-  const g = labelGraph(label, 1), n = (g?.atoms.length ?? 0) - 1;
-  if (!g || n < 1 || g.atoms.some((x) => x.dummy || x.charge || x.aromatic) || g.atoms[0].z !== 6 || filled(g, 0) !== 4) return null;
-  const short = g.atoms.flatMap((x, k) => { const low = lowestValence(x.z); return low === undefined || filled(g, k) === low ? [] : [low - filled(g, k)]; });
-  return short.length === 1 && short[0] === 1 && filled(g, n) === (lowestValence(g.atoms[n].z) ?? 0) - 1 ? n : null;
+  const g = labelGraph(label, 1);
+  if (!g || g.atoms.length < 2 || g.atoms.some((x) => x.dummy || x.charge || x.aromatic) || g.atoms[0].z !== 6 || filled(g, 0) !== 4) return null;
+  const short = g.atoms.flatMap((x, k) => { const low = lowestValence(x.z); return !k || low === undefined || filled(g, k) >= low ? [] : [{ k, by: low - filled(g, k) }]; });
+  // (a methyl typed without its hydrogens, the Me of NMe, is not short of any)
+  const open = short.filter(({ k }) => !(g.atoms[k].z === 6 && g.atoms[k].hCount === undefined && g.bonds.filter((b) => b.a === k || b.b === k).length === 1));
+  return open.length === 1 && open[0].by === 1 ? { k: open[0].k, donor: DONORS.has(g.atoms[open[0].k].z) } : null;
 }
 
 /**

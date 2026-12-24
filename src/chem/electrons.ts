@@ -30,7 +30,7 @@ import { ionCharge, typedIonCharge } from './species';
 import { FIXED_CATIONS } from './metal-charges';
 import { labelWithoutCharge } from './hydrogen-count';
 import { metalEnds } from './later-joins';
-import { drawnAsSingle, kekuleDoubles } from './aromatic';
+import { drawnAsSingle } from './aromatic';
 import { ligandByAbbr } from './ligands';
 import { HIGHEST_STATE } from './metal-oxides';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
@@ -637,10 +637,12 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
   let free = valence - 1 + (LONE_PAIR_HEADS.has(head) ? 1 : 0);
   let pos = head.length, onHead = true, current = head;
   let best: { end: number; free: number } | null = null;
+  // (the bonds a carbon has left for the metal with a silyl on it, TaCHSiMe3's and WCSiMe3's)
+  let more = 0;
   const digits = (at: number) => /^\d*/.exec(text.slice(at))![0];
   for (;;) {
     // (the group may end here: on its first atom, or with a chain carbon filled)
-    if (onHead || free === 0) best = { end: pos, free: onHead ? free : 0 };
+    if (onHead || free === 0) best = { end: pos, free: onHead ? free : more };
     const at = text.slice(pos);
     if (!at || free <= 0) break;
     if (/^[HDT](?![a-z])/.test(at)) {
@@ -668,8 +670,16 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     }
     // (a silicon or germanium filled by its own groups, CH2SiMe3 and OSiMe3; a tin on a carbon, CH2SnMe3)
     const si = (current === 'C' ? /^(?:Si|Ge|Sn)(?![a-z\d])/ : /^(?:Si|Ge)(?![a-z\d])/).exec(at);
-    if (si) {
+    // (not on an N with nothing else on it: WNSiMe3 is an imido, as WNMe is, left to labelClass)
+    if (si && !(onHead && head !== 'C' && free > 2)) {
+      if (onHead && head === 'C') more = free - 1;
       free = 3; pos += si[0].length; onHead = false; current = si[0];
+      continue;
+    }
+    // (its groups in brackets: Si(CH3)3 is SiMe3)
+    const boxed = /^(?:Si|Ge|Sn)$/.test(current) ? /^\(([A-Za-z\d]{1,10})\)([23]?)/.exec(at) : null;
+    if (boxed && Number(boxed[2] || 1) <= free && (/^(?:CH3|C2H5|CH3CH2|F|Cl|Br|I)$/.test(boxed[1]) || nicknameAt(boxed[1]) === boxed[1])) {
+      free -= Number(boxed[2] || 1); pos += boxed[0].length;
       continue;
     }
     const c = /^C(?![a-z])(\d*)/.exec(at);
@@ -943,18 +953,30 @@ function sameHeavyAtoms(p: MiniGraph | null, q: MiniGraph): boolean {
   return !!p && list(p) === list(q);
 }
 
-/** Whether a neutral ring N or P drawn with two aromatic bonds has no double bond in its ring's alternating form, as pyrrolide's and indolide's on a metal: it shares an electron with it, X, not pyridine's lone pair. */
+/**
+ * Whether a neutral ring N or P on a metal, drawn with two aromatic bonds, shares an electron with it, X, as pyrrolide's and
+ * indolide's do, not gives pyridine's lone pair: its aromatic system has an odd number of atoms with room for a double
+ * bond, so one goes without, and that is the first such N or P on a metal (an imidazolide between two is X on one, L on the other).
+ */
 function givesRingPair(doc: Doc, id: number): boolean {
-  const todo = new Set<number>(), queue = [id], seen = new Set(queue);
-  for (const at of queue) for (const bid of doc.adj.get(at) ?? []) {
-    const b = doc.bonds.get(bid)!;
-    if (b.order !== 1.5 || outsideValence(b)) continue;
-    todo.add(bid);
-    const n = b.a1 === at ? b.a2 : b.a1;
-    if (!seen.has(n)) { seen.add(n); queue.push(n); }
+  const queue = [id], seen = new Set(queue);
+  let room = 0, first = Infinity;
+  for (const at of queue) {
+    const a = doc.atoms.get(at)!, isDonor = a.z === 7 || a.z === 15;
+    // (bonds and hydrogens it has besides: N-methylimidazole's NMe and pyrrole's NH have no room, nor has a C=O)
+    let outside = isDonor && a.label ? /H(\d?)/.test(a.label) ? 1 : 0 : 0, onMetal = false;
+    for (const bid of doc.adj.get(at) ?? []) {
+      const b = doc.bonds.get(bid)!, n = b.a1 === at ? b.a2 : b.a1;
+      if (b.order === 1.5 && !outsideValence(b)) { if (!seen.has(n)) { seen.add(n); queue.push(n); } continue; }
+      if (isMetalAtom(doc.atoms.get(n)!)) onMetal = true; else if (!outsideValence(b)) outside += b.order;
+    }
+    // (a charged ring says itself which atoms have a pair)
+    if (a.charge || a.radical) return false;
+    if (a.z === 6 ? outside >= 2 : !isDonor || outside) continue;
+    room++;
+    if (isDonor && onMetal) first = Math.min(first, at);
   }
-  const doubles = kekuleDoubles(doc, todo), here = (doc.adj.get(id) ?? []).filter((bid) => todo.has(bid));
-  return !!doubles && here.length === 2 && !here.some((bid) => doubles.has(bid));
+  return room % 2 === 1 && first === id;
 }
 
 /** The class a ligand's label stands for (acac LX), when its name is that ligand's: undefined for a name over some other group (countElectrons). */
