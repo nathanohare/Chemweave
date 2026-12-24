@@ -5,7 +5,7 @@
  * Make white (and near white, within `tol` of 255 on every channel) see-through, in place.
  * With `edgesOnly`, only the white joined to the picture's edges goes, so white inside the
  * picture (a highlight, the inside of a flask) stays. Pixels a little further from white are
- * faded out partly, over the next `tol` steps. RGBA pixels, top row first. A see-through edge
+ * faded out partly, over the next `tol` steps (one already as faint stays as it is, so doing it again takes no more off). RGBA pixels, top row first. A see-through edge
  * (white taken out before, or a clear margin) counts as white, whatever color its pixels keep.
  * Returns how many pixels changed.
  */
@@ -38,7 +38,7 @@ export function whiteToClear(rgba: Uint8ClampedArray | Uint8Array, w: number, h:
     if (!take[i]) continue;
     const d = dist(i);
     if (d >= tol + soft) continue;
-    const a = d <= tol ? 0 : Math.round(rgba[i * 4 + 3] * ((d - tol) / soft));
+    const a = d <= tol ? 0 : Math.min(rgba[i * 4 + 3], Math.round(255 * ((d - tol) / soft)));
     if (a !== rgba[i * 4 + 3]) { rgba[i * 4 + 3] = a; changed++; }
   }
   return changed;
