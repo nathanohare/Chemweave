@@ -2747,7 +2747,9 @@ class LabelBuilder {
 
   /** Would an atom written as an element, with no hydrogens written on it, be given some (the C of PhCOMe joined by its C)? `noMetal`: one that isn't a metal or bonded to one in the label (the C of a carbonyl). */
   fillsAny(noMetal = false): boolean {
-    return this.g.atoms.some((a, i) => !a.dummy && !(noMetal && (isMetal(a.z) || this.g.bonds.some((b) => (b.a === i || b.b === i) && isMetal(this.g.atoms[b.a === i ? b.b : b.a].z)))) && !this.body.has(i) && !this.heads.has(i) && a.hCount === undefined && implicitHydrogens(a.z, this.used(i), a.charge) > 0);
+    // (nor, with `noMetal`, a P on an R that can stand for any group, the PR3 whose 3 is the R's number)
+    const onR = (i: number) => this.g.atoms[i].z === 15 && this.g.bonds.some((b) => (b.a === i && this.g.atoms[b.b].dummy) || (b.b === i && this.g.atoms[b.a].dummy));
+    return this.g.atoms.some((a, i) => !a.dummy && !(noMetal && onR(i)) && !(noMetal && (isMetal(a.z) || this.g.bonds.some((b) => (b.a === i || b.b === i) && isMetal(this.g.atoms[b.a === i ? b.b : b.a].z)))) && !this.body.has(i) && !this.heads.has(i) && a.hCount === undefined && implicitHydrogens(a.z, this.used(i), a.charge) > 0);
   }
 
   /** Would a carbon or silicon written with some hydrogens be given more (the CH of CHPh on one bond)? */
