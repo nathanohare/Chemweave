@@ -6138,19 +6138,21 @@ async function expandLabel(full = false): Promise<void> {
     }
     const same = list.filter((x) => asItIs(x.id) === was.get(x.id));
     changed += list.length - same.length;
-    madePlain += same.filter((x) => unsaidWedges(doc, doc.atoms.get(x.id)).length).length;
+    const wedges = same.flatMap((x) => unsaidWedges(doc, doc.atoms.get(x.id)));
     const got = same.length ? editor.expandLabels(same, mbs, join, full) : 0;
     if (!got) break;
     n += got;
+    madePlain += wedges.filter((bid) => (doc.bonds.get(bid)?.display ?? 'solid') === 'solid').length;
     join = true;
     for (const id of editor.sel.atoms) all.add(id);
     list = full ? editor.expandableLabels().filter((x) => !failed.includes(doc.atoms.get(x.id)?.label ?? '')) : [];
   }
   if (full && all.size) editor.selectThese({ atoms: new Set([...all].filter((id) => doc.atoms.has(id))), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
-  if (failed.length) flash(notExpanded([...new Set(failed)], down), 6000);
-  else if (changed) flash(CHANGED_MEANWHILE, 6000);
+  const plain = madePlain ? ' Wedges at labels such as CMe(OH) are now plain bonds, since the label does not say which side each group is on. Add a wedge to show R or S.' : '';
+  if (failed.length) flash(notExpanded([...new Set(failed)], down) + plain, 6000);
+  else if (changed) flash(CHANGED_MEANWHILE + plain, 6000);
   else if (!n && !made.length) flash('Nothing to expand.');
-  else if (madePlain) flash('A wedge at a label such as CMe(OH) is now a plain bond: the label did not say which side each group is on. Add a wedge to show R or S.', 8000);
+  else if (plain) flash(plain.trim(), 8000);
 }
 /** What Expand Label says of labels and text changed or deleted while the engine drew them. */
 const CHANGED_MEANWHILE = 'Labels changed in the meantime were left as they are: use Expand Label again to expand them.';

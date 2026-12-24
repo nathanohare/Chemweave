@@ -481,7 +481,7 @@ describe('commands on the chosen structures', () => {
     const doc = new Doc();
     const id = doc.edit('d', () => doc.addAtom(0, 0, 6, { label: 'Boc' }).id);
     const expandLabel = runnable<(full?: boolean) => Promise<void>>(body('async function expandLabel('), 'expandLabel', {
-      doc, sameDrawing: () => ({ left: () => false }), selectedSpecies: () => [], WHY: {}, expandSmiles: () => '', notExpanded: (_l: string[], down: string) => down, flash: (m: string) => said.push(m),
+      doc, unsaidWedges: () => [], sameDrawing: () => ({ left: () => false }), selectedSpecies: () => [], WHY: {}, expandSmiles: () => '', notExpanded: (_l: string[], down: string) => down, flash: (m: string) => said.push(m),
       engineDownText: () => 'engine loading', chem: { ready: false, smilesToMol: async () => null }, editor: { expandableLabels: () => [{ id, smiles: 'C' }], expandLabels: () => 0, sel: { atoms: new Set() } },
     });
     await expandLabel();
@@ -491,7 +491,7 @@ describe('commands on the chosen structures', () => {
     said.length = 0;
     const chem = { ready: false, smilesToMol: async () => { chem.ready = true; return null; } };
     await runnable<(full?: boolean) => Promise<void>>(body('async function expandLabel('), 'expandLabel', {
-      doc, sameDrawing: () => ({ left: () => false }), selectedSpecies: () => [], WHY: {}, expandSmiles: () => '', notExpanded: (_l: string[], down: string) => down, flash: (m: string) => said.push(m),
+      doc, unsaidWedges: () => [], sameDrawing: () => ({ left: () => false }), selectedSpecies: () => [], WHY: {}, expandSmiles: () => '', notExpanded: (_l: string[], down: string) => down, flash: (m: string) => said.push(m),
       engineDownText: () => 'engine loading', chem, editor: { expandableLabels: () => [{ id, smiles: 'C' }], expandLabels: () => 0, sel: { atoms: new Set() } },
     })();
     expect(said).toEqual(['engine loading']);

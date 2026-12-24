@@ -652,6 +652,11 @@ function givesEZ(a: Atom, ext: number): boolean {
   return /[/\\]/.test(a.group ?? (a.label ? NICKNAMES[a.label] : undefined) ?? '') || !!atomLabelGraph(a, ext)?.atoms.some((x) => x.dbl?.length);
 }
 
+/** Makes plain a wedge from a label that doesn't say which side its groups are on, CMe(OH): it showed no R or S, and where the groups are put would make one up. */
+function plainWedges(doc: Doc, id: number): void {
+  for (const bid of unsaidWedges(doc, doc.atoms.get(id))) doc.updateBond(bid, { display: 'solid' });
+}
+
 /**
  * Replace a label by the structure in a molfile (laid out from "*" + its SMILES, the * standing
  * for the atom the label hangs from): the * goes on that atom, the label's first atom where
@@ -664,6 +669,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   // bond: not expanded (no atoms added), and the label left as it is, rather than an error; nor one
   // with nothing but the * read)
   if (!raw.atoms.some((x) => !isDummy(x.sym))) return [];
+  plainWedges(doc, labelId);
   const L = doc.style.bondLength * (a.s ?? 1);
   const bondIds = doc.adj.get(a.id) ?? [];
   const old: Bond | undefined = bondIds.length === 1 ? doc.bonds.get(bondIds[0]) : undefined;
@@ -1036,8 +1042,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   }
   groups.forEach((g, gi) => g.atoms.forEach((i, m) => { pts[i] = where[gi].at[m]; }));
   const best = pts;
-  // (a wedge from a label that doesn't say which side its groups are on, CMe(OH), showed no R or S: made plain, or where the groups are put would make one up)
-  for (const bid of unsaidWedges(doc, a)) doc.updateBond(bid, { display: 'solid' });
+  plainWedges(doc, a.id);
   const extra = a.s && a.s !== 1 ? { s: a.s } : {};
   const colour = a.color ? { color: a.color } : {};
   const head = elementNumber(o.sym) ?? 6;

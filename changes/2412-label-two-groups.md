@@ -1,2 +1,2 @@
-Fixed: Expand Label: A label with two different groups on its atom, such as CMe(OH) between two bonds, no longer changes R to S when it is drawn out. The label does not say which side each group is on, so its wedge becomes a plain bond, and a message says so.
-Fixed: Saving and copying structures: A wedge from such a label is written as a plain bond, with a note, instead of an R or S that the drawing does not show. Check Structure marks the label.
+Fixed: Expand Label: A label with different groups on its atom, such as CMe(OH) between two bonds, no longer changes R to S when it is drawn out. The label does not say which side each group is on, so its wedge becomes a plain bond, and a message says so.
+Fixed: Saving structures: In a molfile and the other structure files, a wedge from such a label is a plain bond, with a note, instead of an R or S that the drawing does not show. Check Structure marks the label.
