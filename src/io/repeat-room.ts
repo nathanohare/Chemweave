@@ -3,6 +3,8 @@
 // place makes things of its own from (a drawing read from its file, a header's paragraphs) is made again for each, so a
 // small file could ask for far more than it holds. The readers count what is made again here, and stop at a limit.
 
+import { MAX_COLS } from '../sheet/refs';
+
 /** How much may be made again, from parts of a file used in more than one place. The first use of each always goes through. */
 export class RepeatRoom {
   private costs = new Map<string, number>();
@@ -32,6 +34,39 @@ export class RepeatRoom {
   /** What one use of a part turned out to make, for the uses after it. */
   made(key: string, cost: number): void {
     this.costs.set(key, 1 + cost);
+  }
+}
+
+/** The most widths, looks, levels... of columns read from a file: 512 whole sheets with one for each column (a workbook with a width and a look for every column of its sheets is common). */
+const MOST_COL_SETTINGS = 512 * MAX_COLS;
+/** Past them, the columns of each sheet whose settings are still read, A to IV (all an old .xls sheet has), and the most of those. */
+const FIRST_COLS = 256, MOST_FIRST_COL_SETTINGS = 128 * MAX_COLS;
+
+/** What is said when some were left out. */
+export const COLUMNS_CUT = 'This file sets the widths, formatting, hiding or grouping of a great many columns. On some sheets they were left out past column IV, or for all columns; the cells were read.';
+
+/** The room for what a file says of its sheets' columns: one short range of columns sets all 16,384 of a sheet, so a small file could ask for far more than it holds. */
+export class ColumnRoom {
+  private left = MOST_COL_SETTINGS;
+  private firstLeft = MOST_FIRST_COL_SETTINGS;
+  /** Whether some were left out. */
+  cut = false;
+  /** How many settings were read. */
+  taken = 0;
+
+  /** The last column from c1 to c2 there is room for, with `n` settings each, which they then take (c1 - 1 for none). */
+  upTo(c1: number, c2: number, n: number): number {
+    if (c2 < c1 || !n) return c2;
+    let last = c1 - 1 + Math.min(c2 - c1 + 1, Math.floor(this.left / n));
+    this.left -= (last - c1 + 1) * n;
+    if (last < c2) {
+      this.cut = true;
+      const more = Math.max(0, Math.min(Math.min(c2, FIRST_COLS - 1) - last, Math.floor(this.firstLeft / n)));
+      this.firstLeft -= more * n;
+      last += more;
+    }
+    this.taken += (last - c1 + 1) * n;
+    return last;
   }
 }
 
