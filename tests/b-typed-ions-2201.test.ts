@@ -51,7 +51,7 @@ describe('an acyloxy group written first', () => {
     expect(warned(drawn(label))).toBe('');
   });
   it('one that has no bond left is marked', () => {
-    for (const label of ['MeCO2SiMe3', 'AcOSiMe3', 'MeCO2PPh2', 'MeCO2PO']) expect(warned(drawn(label)), label).toContain("can't be read");
+    for (const label of ['MeCO2SiMe3', 'AcOSiMe3', 'MeCO2PPh2', 'MeCO2PPh3', 'MeCO2PO']) expect(warned(drawn(label)), label).toContain("can't be read");
     // no source needed: trimethylsilyl acetate alone
     expect(saved(drawn('MeCO2SiMe3', 0, true))).toBe(canonical('CC(=O)O[Si](C)(C)C'));
     expect(canonical(tip(drawn('MeCO2SiMe3', 0, true)) ?? '')).toBe(canonical('CC(=O)O[Si](C)(C)C'));
@@ -88,6 +88,7 @@ describe('a thiol, thioether or phosphine in brackets', () => {
     expect(saved(drawn(label))).toBe(canonical(smiles));
     expect(warned(drawn(label))).toBe('');
   });
+  // no source needed: labels only
   it.each(['PhCH(SMe)2', 'MeCH(SMe)2', 'MeN(PPh2)2', 'MeOC6H4(SMe)', 'PhP(SMe)2', 'HN(PPh2)2', 'PhCH(SeMe)2', 'ClCH(SMe)2', 'PhCH2N(CH2PPh2)2', 'MeC(CH2PPh2)3', 'PhN(CH2SMe)2', 'Me3Si(SMe)'])('%s, a whole molecule with no bond left, is marked as its oxygen twin is', (label) => {
     expect(warned(drawn(label))).toMatch(/^(S|Se|P) in .* bonds \(max [23]\)/);
   });
@@ -107,8 +108,17 @@ describe('a thiol, thioether or phosphine in brackets', () => {
     expect(saved(drawn(label))).toBe(canonical(smiles));
     expect(warned(drawn(label))).toBe('');
   });
-  it('(CH2SH)CH2 typed alone goes on from its carbon', () => {
+  it('(CH2O)3 alone, and CH2O groups on a branching atom, are marked still', () => {
+    for (const label of ['(CH2O)3', '(CH2S)3', 'N(CH2O)2', 'P(CH2O)3']) expect(warned(drawn(label, 0, true)), label).toContain('has 5 bonds');
+    expect(warned(drawn('N(CH2O)2'))).toContain('has 5 bonds');
+  });
+  it('(CH2SH)CH2 typed alone goes on from its carbon, and two such groups are joined by theirs', () => {
     expect(saved(drawn('(CH2SH)CH2', 0, true))).toBe(saved(drawn('CH2CH2SH', 0, true)));
+    // no source needed: ethane-1,2-dithiol and 1,2-bis(diphenylphosphino)ethane, written out
+    for (const [label, smiles] of [['(CH2SH)2', 'SCCS'], ['(CH2PPh2)2', 'c1ccc(P(CCP(c2ccccc2)c2ccccc2)c2ccccc2)cc1']] as const) {
+      expect(saved(drawn(label, 0, true)), label).toBe(canonical(smiles));
+      expect(warned(drawn(label, 0, true)), label).toBe('');
+    }
   });
   it('a sulfur or sulfonyl alone in brackets is still in the chain', () => {
     // no source needed: ethyl methyl sulfide and ethyl methyl sulfone

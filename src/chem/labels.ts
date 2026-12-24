@@ -2492,6 +2492,8 @@ class LabelBuilder {
   private caps = new Map<number, number>();
   /** A repeated CH2O, CH2S or CH2Se in brackets, (CH2S)2: a link of a chain joined at both ends, not formaldehyde or thioformaldehyde. */
   private link = false;
+  /** Built for a group in brackets. */
+  private inner = false;
   /** The hypervalent I a label's ligands go on (PhICl2), or −1. */
   private hyper = -1;
   /** Read in a way that can't hold its text, a double bond written with no atom before it: no label. */
@@ -2509,7 +2511,7 @@ class LabelBuilder {
       const more = k < items.length - 1;
       if (isBond(it)) { this.nextOrder = it.bond; return; }
       const oxo = 'group' in it ? this.countedOxo(it, more) : null;
-      if ('group' in it && !oxo) { this.group(it); run = []; return; }
+      if ('group' in it && !oxo) { this.group(it, more); run = []; return; }
       const t = oxo ?? (it as { tok: Token }).tok;
       if (t.kind === 'el' && t.text === 'H') {
         if (this.backbone < 0) { this.pendingH += t.count; this.pendingCharge += t.charge; this.pendingHAt.push(t.at); return; }
@@ -2766,11 +2768,22 @@ class LabelBuilder {
     return true;
   }
 
-  private group(it: GroupItem): void {
+  /** Does a repeated CH2O or CH2S written next join a chain here: at the start with a bond or more of the label to come, or on an atom with one bond left? Not (CH2O)3 alone (trioxane's formula), nor on a metal or a branching atom, Cu(CH2O)2 or N(CH2O)2. */
+  private linksHere(more: boolean): boolean {
+    const b = this.backbone;
+    if (b < 0) return this.ext > 0 || more || this.inner;
+    const at = this.g.atoms[b];
+    if (at.dummy || isMetal(at.z)) return false;
+    // (the first atom of a label alone has its open end too, CH2(CH2O)2)
+    return (this.heads.has(b) ? this.open(b) : (lowestValence(at.z, at.charge) ?? 0) - this.used(b)) <= (!this.ext && !this.inner && b === 0 ? 2 : 1);
+  }
+
+  private group(it: GroupItem, more = false): void {
     if (this.oxyanion(it)) return;
     // (the bond written first in its brackets takes its first atom's room: the O of C(=NOH) is no oxo)
     const sub = new LabelBuilder(it.order ?? 0);
-    sub.link = it.count > 1 && !it.order && isMethyleneLink(it.group);
+    sub.inner = true;
+    sub.link = it.count > 1 && !it.order && isMethyleneLink(it.group) && this.linksHere(more);
     // (an aryl written with its ring last, the (4-MeC6H4) of P(4-MeC6H4)3: joined by the ring)
     const last = it.group[it.group.length - 1];
     sub.seq((it.group.length > 1 && isPhenylene(last) && !it.group.some(isBond) && terminal(it.group[0]) && acylBefore(it.group)) || it.group);
@@ -2825,8 +2838,8 @@ class LabelBuilder {
     // (a thiol, thioether or phosphine is joined by the one atom with a bond to make, CH2SH or HSCH2 by its C)
     const free1 = sub.freeAtom(), lone = b >= 0 ? free1 : -1;
     if (lone >= 0) [join, end] = [lone, lone];
-    // (one that starts a label on its own goes on from there too, (CH2SH)CH2; with a bond of its own it has none left)
-    else if (free1 >= 0 && !this.ext && it.count === 1) end = free1;
+    // (one that starts a label on its own goes on from there too, (CH2SH)CH2, and two are joined by it, (CH2PPh2)2; with a bond of its own it has none left)
+    else if (free1 >= 0 && !this.ext && it.count <= 2) join = end = free1;
     if (free1 >= 0) sub.g.atoms.forEach((a, i) => { if ([15, 16, 33, 34, 52].includes(a.z) && !sub.body.has(i) && !sub.heads.has(i)) sub.caps.set(i, sub.used(i) + (i === free1 ? 1 : 0)); });
     // (one read backwards that starts what is built, MeO(CH2CH2O)2 read from its far O, is joined
     // by the end written next to what it joins too: that atom made the first, which the bond out
@@ -3286,7 +3299,7 @@ function acyloxyFirst(items: Item[], ext: number): Item[] | 'unread' | null {
   if (!formyl && !nitro && whole.finish() && whole.whole() && !whole.overValent().length) return null;
   // (MeCO2PO, whose P would have an oxygen and no more; a metal's, MeCO2ZnO, is a link)
   const on = (items[k] as { tok: Token }).tok.text;
-  if (oxo) return ACYLOXY_ON.has(on) && !(ext === 2 && (on === 'P' || on === 'As')) ? 'unread' : null;
+  if (oxo) return ACYLOXY_ON.has(on) && !(ext === 2 && named && (on === 'P' || on === 'As')) ? 'unread' : null;
   const o: Item = { tok: { kind: 'el', text: 'O', count: 1, charge: '' } };
   const acyl: Item[] = named ? [items[1], lead] : [o, items[k - n], { group: [{ ...o }], count: 1, charge: '' }, ...(r ?? before)];
   const out: Item[] = [...items.slice(k), { group: acyl, count: 1, charge: '', hang: true }];
@@ -3294,9 +3307,9 @@ function acyloxyFirst(items: Item[], ext: number): Item[] | 'unread' | null {
   b.seq(out);
   const g = b.finish();
   if (!g || !b.whole() || b.overValent().length) return 'unread';
-  // (a P with four bonds or an S with three, MeCO2PPh2 on a carbon, would have a hydrogen the text doesn't write or none for the bond)
+  // (a P with four bonds, or five by one bond of the label's, or an S with three, MeCO2PPh2 on a carbon, would have a hydrogen the text doesn't write or none for the bond)
   const z = g.atoms[0].z, used = ext + g.bonds.reduce((t, x) => t + (x.a === 0 || x.b === 0 ? x.order : 0), 0) + (g.atoms[0].hCount ?? 0);
-  return ([15, 33].includes(z) && used === 4) || ([16, 34, 52].includes(z) && used > 2 && used % 2 === 1) ? 'unread' : out;
+  return ([15, 33].includes(z) && used > 3 && !(ext === 2 && used === 5)) || ([16, 34, 52].includes(z) && used > 2 && used % 2 === 1) ? 'unread' : out;
 }
 
 /**
