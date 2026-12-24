@@ -4,6 +4,7 @@
 // spelling check knows chemistry words. The panel on the right shows the paragraph's formatting,
 // its style, the page and the figure picked, every value of which can be typed in.
 
+import { charBefore } from '../regex-behind';
 import { SCALE_MOST, pictureScale } from '../document/picture-scale';
 import { sameThumb } from '../io/picture-thumb';
 import { samePath } from '../io/same-path';
@@ -646,6 +647,7 @@ export class DocumentMode {
       hfChange: (change) => this.hfChange(change),
       styleChange: (change) => this.styleChange(change),
       editFigure: (id) => this.editFigure(id),
+      pickedParas: () => this.pickedParas(),
       block: () => {
         const b = this.file?.box?.cell ? this.rangeNow() : null, o = b ? this.file!.t.objects[this.cellRange!.id] : undefined;
         return b && o?.kind === 'table' ? { id: this.cellRange!.id, cells: blockCells(o.table, b) } : null;
@@ -1201,6 +1203,14 @@ export class DocumentMode {
     const f = this.file, b = f?.box?.cell ? this.rangeNow() : null;
     const o = b ? f!.t.objects[this.cellRange!.id] : undefined;
     return b && o?.kind === 'table' ? blockCells(o.table, b).flatMap(({ r, c }) => { const p = o.table.rows[r][c].paras; return p?.length ? p.map((x) => x ?? {}) : [{}]; }) : null;
+  }
+
+  /** The settings of every paragraph selected, those of cells dragged across too (none with the caret in one). */
+  private pickedParas(): ParaStyle[] {
+    const ed = this.file?.textEd;
+    if (!ed) return [];
+    const [first, last] = ed.selectedParas();
+    return this.blockParas() ?? (last > first ? ed.t.paras.slice(first, last + 1).map((p) => p ?? {}) : []);
   }
 
   /**
@@ -7982,11 +7992,15 @@ export class DocumentMode {
     const ed = this.ed;
     let a = ed.start, b = ed.end;
     if (a === b) {
-      // (with accents typed after a letter; one after anything else is no word)
-      const w = /[\p{L}\p{N}\p{M}]/u, mark = /\p{M}/u;
-      while (a > 0 && w.test(ed.text[a - 1])) a--;
-      while (b < ed.text.length && w.test(ed.text[b])) b++;
-      while (a < b && mark.test(ed.text[a])) a++;
+      // (with accents typed after a letter, and soft hyphens and joiners within it; one after anything else is no word)
+      const w = /[\p{L}\p{N}\p{M}\u00ad\u200c\u200d\u2060]/u, mark = /[\p{M}\u00ad\u200c\u200d\u2060]/u;
+      // (by whole characters: 𝑥 is two code units)
+      const next = (k: number): string => String.fromCodePoint(ed.text.codePointAt(k) ?? 32);
+      for (let c = charBefore(ed.text, a); w.test(c); c = charBefore(ed.text, a)) a -= c.length;
+      // bounded: each step takes a character of the text
+      while (b < ed.text.length && w.test(next(b))) b += next(b).length;
+      // bounded: each step takes a character of the word
+      while (a < b && mark.test(next(a))) a += next(a).length;
     }
     if (a === b) { this.host.flash('Select the text to apply the character style to first.'); return; }
     ed.update(id ? applyCharStyle(f.t, a, b, id) : clearCharStyle(f.t, a, b), id ? 'Character Style' : 'Clear Character Style');
@@ -8322,13 +8336,13 @@ export class DocumentMode {
     if (active !== font) font.value = s.font ?? '';
     if (active !== size) size.value = s.size !== undefined ? String(Math.round(s.size * 100) / 100) : '';
     if (active !== colour) colour.value = s.color ?? '#000000';
+    // (lists and boxes are empty when the paragraphs picked differ, so that Enter with nothing typed changes none)
+    const picked = this.pickedParas();
     if (active !== lineSel) {
-      const v = para.linePt ? '' : String(para.line ?? 1);
+      const lineOf = (p: ParaStyle) => (p.linePt ? '' : String(p.line ?? 1)), v = picked.some((p) => lineOf(p) !== lineOf(para)) ? '' : lineOf(para);
       lineSel.value = [...lineSel.options].some((o) => o.value === v) ? v : '';
     }
     // Layout > Paragraph: indents and spacing
-    // (empty when the paragraphs picked differ, so that Enter with nothing typed changes none)
-    const [first, last] = ed.selectedParas(), picked = this.blockParas() ?? (last > first ? ed.t.paras.slice(first, last + 1) : []);
     for (const [id, key] of [['#doc-ind-left', 'indent'], ['#doc-ind-right', 'indentRight'], ['#doc-sp-before', 'spaceBefore'], ['#doc-sp-after', 'spaceAfter']] as const) {
       const el = this.ribbon.querySelector<HTMLInputElement>(id), v = para[key] ?? 0;
       if (el && el !== active && picked.some((p) => Math.abs((p[key] ?? 0) - v) >= 0.01)) this.showNoLength(el);
