@@ -1371,6 +1371,16 @@ function xlsxSheetNumbers(content: Uint8Array): number[] {
   return out.sort((a, b) => a - b);
 }
 
+/** The text of a shared or an inline string (its t elements), without its phonetic guide's (rPh, ECMA-376 Part 1, 18.4.6). */
+function cellString(inner: string): string {
+  let out = '', from = -1, guide = false;
+  for (const m of inner.matchAll(/<(\/?)(?:\w+:)?(t|rPh)(?:\s[^>]*)?>/g)) {
+    if (m[0].endsWith('/>')) continue;
+    if (m[2] === 'rPh') { guide = !m[1]; from = -1; } else if (!m[1]) { if (!guide && from < 0) from = m.index + m[0].length; } else if (from >= 0) { out += xmlText(inner.slice(from, m.index)); from = -1; }
+  }
+  return out;
+}
+
 /** Every sheet of an .xlsx workbook as rows of cell texts (shared and inline strings resolved). */
 export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: number[]): string[][][] {
   // (fflate unpacks an entry into a buffer of its stated size, so the stated sizes are checked, each
@@ -1389,7 +1399,7 @@ export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: numb
   const dec = new TextDecoder();
   const shared: string[] = [];
   if (files['xl/sharedStrings.xml']) {
-    for (const si of elements(dec.decode(files['xl/sharedStrings.xml']), 'si')) shared.push([...si.inner.matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/g)].map((m) => xmlText(m[1])).join(''));
+    for (const si of elements(dec.decode(files['xl/sharedStrings.xml']), 'si')) shared.push(cellString(si.inner));
   }
   const sheets = Object.keys(files).filter((n) => n.startsWith('xl/worksheets/')).sort((a, b) => sheetNumber(a) - sheetNumber(b));
   const out: string[][][] = [];
@@ -1413,7 +1423,7 @@ export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: numb
         const vm = /<(?:\w+:)?v(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?v>/.exec(c.inner);
         let text: string;
         if (t === 's' && vm) { const k = Number(vm[1].trim()); text = Number.isInteger(k) && k >= 0 && k < shared.length ? shared[k] : ''; }
-        else if (t === 'inlineStr') text = [...c.inner.matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/g)].map((m) => xmlText(m[1])).join('');
+        else if (t === 'inlineStr') text = cellString(c.inner);
         else { text = vm ? xmlText(vm[1]) : ''; if (!['str', 'b', 'e'].includes(t) && text) text = excelNumber(text); }
         cells.set(col, text);
       }
