@@ -44,6 +44,7 @@ import type { LeftOutPicture } from './left-out';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { StereoLabel, TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
+import { isOrbitalPart } from '../chem/orbitals';
 import { paintChartBox, chartPictureAs } from './chart-box-paint';
 import { paintShapeMath, shapeMathPicture } from '../deck/equation';
 import { wholeSize } from './crop';
@@ -211,8 +212,16 @@ function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial
 const geoLineWidth = (s: Shape, lw: number): number => s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
 
 /** Tell a recording (vector.ts) whether what follows are the pieces of one gradient or soft edge. */
-function markBands(ctx: CanvasRenderingContext2D, on: boolean): void {
-  if ('band' in ctx) (ctx as { band: boolean }).band = on;
+function markBands(ctx: CanvasRenderingContext2D, on: boolean, /** The gradient's two colors. */ shades: string | null = null): void {
+  if ('band' in ctx) Object.assign(ctx, { band: on, shades });
+}
+
+/** Tell a recording (vector.ts) whether what follows is an orbital's own fill, and get how it was. */
+function markEdge(ctx: CanvasRenderingContext2D, on: boolean): boolean {
+  if (!('edge' in ctx)) return false;
+  const c = ctx as { edge: boolean }, was = c.edge;
+  c.edge = on;
+  return was;
 }
 
 /** Tell a recording (vector.ts) whether what follows is ink, not a background, and get how it was; a real canvas has no use for it. */
@@ -1203,7 +1212,9 @@ export class Renderer {
       // (lines and brackets are strokes, but white ones on a colored shape are looked after too)
       const ink = s.kind === 'symbol' || s.kind === 'line' || s.kind === 'bracket';
       if (ink) markInk(ctx, true);
+      markEdge(ctx, isOrbitalPart(s));
       this.drawShape(ctx, s, st.lineWidth, st.labelSize);
+      markEdge(ctx, false);
       if (ink) markInk(ctx, false);
       if (s.kind === 'bracket' && checks?.forShape(s)) warns.push(b);
     }
@@ -2146,10 +2157,12 @@ export class Renderer {
         if (s.shadow) {
           // as a box's: the oval moved down and to the right, showing only where it sticks out
           ctx.save();
+          const edge = markEdge(ctx, false);
           ctx.fillStyle = '#c0c0c0';
           ctx.beginPath();
           ovalShadow(ctx, x + w / 2, y + h / 2, w / 2, h / 2, boxShadow(s, lw));
           ctx.fill();
+          markEdge(ctx, edge);
           ctx.restore();
           ctx.beginPath();
         }
@@ -2331,8 +2344,8 @@ export class Renderer {
       if (!live) {
         // (a picture whose effects hide part of it and can't be worked in now is left out, and counted, never given whole)
         const fresh = s.chart && s.src ? chartPictureAs(s.chart, Math.abs(w), Math.abs(h), s.src) : null;
-        // (an equation in the shape its box has now, whole: its saved picture would be stretched to it)
-        const whole = s.math && !s.fx ? wholeSize(s) : null;
+        // (an equation in the shape its box has now, whole: its saved picture would be stretched to it; picture effects don't show on one, as on screen)
+        const whole = s.math ? wholeSize(s) : null;
         const src = fresh ? fresh.src : whole ? shapeMathPicture(s.math!, measureText, whole) : fxSrcToShare(s);
         if (!src && s.src) {
           sink.missed = (sink.missed ?? 0) + 1;
@@ -3151,7 +3164,7 @@ export class Renderer {
           // (a translucent radial fill is drawn as separate rings, so the bands don't pile up at the middle)
           const bands: { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0, radialSpan(box, shaded)) : gradientBands(outline(), angle, from, to, 48, box);
           // (a band's pieces are filled together: an icon's holes run the other way round and stay clear)
-          markBands(ctx, true);
+          markBands(ctx, true, `${from};${to}`);
           for (let i = 0; i < bands.length;) {
             const { step, color } = bands[i], p = this.makePath();
             // (a band's pieces of every outline of the shape in one fill, so a hollow shape's hole stays empty)
@@ -3316,6 +3329,8 @@ export class Renderer {
     const out = shapeOutline(s, w, h);
     const body = moveSteps(out.body, x, y);
     const width = geoLineWidth(s, lw);
+    // (an orbital's shadow and effects are not its phase)
+    const edge = markEdge(ctx, false);
     if (s.shadow) {
       const d = s.shadowSize ?? Math.max(2, 0.04 * Math.min(w, h));
       const look = shadowLook(s, d);
@@ -3353,6 +3368,7 @@ export class Renderer {
       this.paintRegions(ctx, fx.under);
       ctx.beginPath();
     }
+    if (!fx?.fill) markEdge(ctx, edge);
     traceSteps(ctx, body);
     if (s.picFill) {
       if (fx?.fill && !('picture' in ctx)) {
@@ -3375,6 +3391,7 @@ export class Renderer {
       else { ctx.fillStyle = clear ? withAlpha(c, 1 - clear) : c; ctx.fill(); }
     }
     if (s.pattern) this.paintFill(ctx, { ...s, filled: false }, x, y, w, h, undefined, s);
+    markEdge(ctx, false);
     if (fx?.over.length) {
       this.paintRegions(ctx, fx.over);
       ctx.beginPath();

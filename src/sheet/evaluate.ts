@@ -6,8 +6,8 @@
 import { tokenize, type Node, type RefToken } from './formula';
 import { MAX_COLS, MAX_ROWS, cellName, colOf, keyOf, rowOf, type Range } from './refs';
 import { CellError, ERR, Value, compareValues, isError, sigFigs15, toBool, toNumber, toText } from './values';
-import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, meanOf, pairs, pastHeld, rowsOf, scalar } from './args';
-import { ARRAY_FUNCTIONS } from './fn-array';
+import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, offMean, pairs, pastHeld, rowSize, rowsOf, scalar } from './args';
+import { ARRAY_FUNCTIONS, partOf } from './fn-array';
 import { DATE_FUNCTIONS, DATE_LIFTED } from './fn-date';
 import { CRITERIA_FUNCTIONS, WildcardTooLong } from './fn-criteria';
 import { LOOKUP_FUNCTIONS, chooseIndex, indexPlace, xlookupPlace } from './fn-lookup';
@@ -15,7 +15,8 @@ import { TEXT_FUNCTIONS } from './fn-text';
 import { STATS_FUNCTIONS } from './fn-stats';
 import { ANALYSIS_FUNCTIONS } from './fn-analysis';
 import { CHEM_FUNCTIONS } from './fn-chem';
-import { MolProps, PROPERTIES, molIdentity, propertyValue } from './properties';
+import { differentIsomers } from '../chem/left-out-stereo';
+import { MolProps, PROPERTIES, identityParts, molIdentity, propertyValue } from './properties';
 import { hammettValue, hammettWhat, orthoAsPara } from './hammett-fn';
 import type { HammettResult } from '../chem/hammett-match';
 import { ISOTOPE_FUNCTIONS, isotopeValue, noAtoms, readsAsFormula, type IsotopeSource } from './isotopes';
@@ -132,14 +133,31 @@ let given: Given;
 export const givenRef = (): Given => given;
 /** Say what an answer kept from before is a reference to. */
 export const giveRef = (r: Given): void => { given = r; };
+/** What an answer worked out on another sheet is a reference to, with that sheet named where none was. */
+export function refOnSheet(r: Given, sheet: string): Given {
+  if (r === undefined || r === 'array') return r;
+  const named = (c: Cells): Cells => (c.sheet === undefined ? { ...c, sheet } : c);
+  if (typeof r !== 'function') return named(r);
+  return () => { const c = r(); return c && named(c); };
+}
 
 const known = (g: Given): Cells | undefined => (typeof g === 'function' ? g() : g === 'array' ? undefined : g);
 /** A reference to one cell, or undefined. */
 const oneCell = (g: Given): Cells | undefined => { const r = known(g); return r?.kind === 'cell' && !r.broken && !r.spill ? r : undefined; };
 /** Was the part just worked out (`a`) an array of one value? */
-export const oneOfArray = (a: Arg): boolean => given === 'array' || (isBlock(a) && !!a.array && !isMulti(a));
+export const oneOfArray = (a: Arg): boolean => given === 'array' || (isBlock(a) && (!!a.array || !!a.spilled) && !isMulti(a));
 /** A plain value worked out from others, one of an array when any of them was. */
 function valueFrom<T extends Arg>(a: T, ofArray: boolean): T { given = ofArray && !isMulti(a) ? 'array' : undefined; return a; }
+
+/** The answer IF, IFS, SWITCH or CHOOSE picked: one of an array when what it was picked by was. */
+function picked(a: Arg, ofArray: boolean): Arg {
+  if (!ofArray || isMulti(a)) return a;
+  // (a cell stays one, written B1 or B1:B1, for ROW and SUMIF)
+  const r = known(given), one = r?.kind === 'range' && !r.broken && r.a.row === r.b?.row && r.a.col === r.b.col;
+  if (one) given = { ...r, kind: 'cell', b: undefined };
+  if (oneCell(given)) return { block: [[scalar(a)]], h: 1, w: 1, spilled: true } as Block;
+  return valueFrom(scalar(a), true);
+}
 
 /** What IFERROR and IFNA give. */
 function asValue<T extends Arg>(a: T): T {
@@ -166,7 +184,7 @@ function evalNode(n: Node, host: EvalHost): Arg {
       if (r.spill) {
         const sp = host.spill ? host.spill(r.sheet, r.a.row, r.a.col) : ERR.ref();
         if (isError(sp)) return plain(sp);
-        const cells = blockOf(host, r.sheet, sp);
+        const cells: Block = { ...blockOf(host, r.sheet, sp), spilled: true };
         given = rangeRef(r.sheet, sp);
         return cells;
       }
@@ -392,22 +410,22 @@ const text1 = (f: (s: string) => Value): Fn => (args) => {
 const is = (test: (v: Value) => boolean): Fn => (args) => test(scalar(args[0]));
 
 /** Straight-line statistics of known y's against known x's (SLOPE, INTERCEPT, RSQ, CORREL, STEYX, FORECAST). */
-const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: number; syy: number; sxy: number }) => Value, yArg = 0, xArg = 1): Fn => (args) => {
+const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: number; syy: number; sxy: number; past: (x: number) => number; my: number }) => Value, yArg = 0, xArg = 1): Fn => (args) => {
   const p = pairs(args[yArg], args[xArg]);
   if (isError(p)) return p;
   const { xs: ys, ys: xs, ns, n } = p;
   if (n < 2) return ERR.div0('Needs at least two pairs of numbers');
-  const mx = meanOf(xs, ns), my = meanOf(ys, ns);
+  const { mean: mx, off: X, past } = offMean(xs, ns), { mean: my, off: Y } = offMean(ys, ns);
   let sxx = 0, syy = 0, sxy = 0;
   for (let i = 0; i < ns.length; i++) {
-    const k = ns[i], x = xs[i] - mx, y = ys[i] - my;
+    const k = ns[i], x = X[i], y = Y[i];
     sxx += k * x ** 2; syy += k * y ** 2; sxy += k * x * y;
   }
   if (sxx === 0) return ERR.div0('The x values are all the same');
   // (values near 1E200: their squares are past the largest number, and 0 would pass for a slope)
   if (!Number.isFinite(sxx) || !Number.isFinite(sxy)) return ERR.num();
   const slope = sxy / sxx;
-  return f({ n, slope, intercept: my - slope * mx, sxx, syy, sxy });
+  return f({ n, slope, intercept: my - slope * mx, sxx, syy, sxy, past, my });
 };
 
 /** AND (any = false) or OR (any = true) over the arguments: an error if any value is one, else whether none (AND) or some (OR) of them is as asked. */
@@ -441,7 +459,7 @@ const FUNCTIONS: Record<string, FnDef> = {
     fn: (args, host) => {
       const x = numArg(args, 0);
       if (isError(x)) return x;
-      return lineStat((p) => p.intercept + p.slope * x)([args[1], args[2]], host);
+      return lineStat((p) => p.my + p.slope * p.past(x))([args[1], args[2]], host);
     },
   },
   SUM: { min: 1, max: 255, fn: tally((s, x, n) => s + x * n, 0, (s) => s) },
@@ -726,6 +744,8 @@ function byLine(args: Arg[], byRow: boolean): Arg {
 
 /** Does argument k (from 0) of a function take one value (rather than a block of cells)? */
 export function takesOneValue(name: string, k: number): boolean {
+  // (DUPLICATE's second is the cells to look in)
+  if (name === 'DUPLICATE') return k === 0;
   // (the chemistry functions: a compound, then what to give of it)
   if (Object.hasOwn(PROPERTIES, name) || Object.hasOwn(ISOTOPE_FUNCTIONS, name) || name === 'HAMMETT') return true;
   const which = Object.hasOwn(LIFTED, name) ? LIFTED[name] : 0;
@@ -768,7 +788,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
   FIELDVALUE: (argNodes, host) => fieldValue(argNodes, host),
   IF: (argNodes, host) => {
     if (argNodes.length < 2 || argNodes.length > 3) return plain(ERR.value('IF needs 2 or 3 arguments: IF(test, if true, if false)'));
-    const test = evalNode(argNodes[0], host);
+    const test = evalNode(argNodes[0], host), one = oneOfArray(test);
     // an answer left empty (IF(A1,,1)) is 0, as in Excel, not empty text (which arithmetic turns away)
     const answer = (i: number): Arg => slotValue(argNodes[i], host);
     if (isMulti(test)) {
@@ -778,8 +798,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
     }
     const c = toBool(scalar(test));
     if (isError(c)) return plain(c);
-    if (c) return answer(1);
-    return argNodes.length > 2 ? answer(2) : plain(false);
+    return picked(c ? answer(1) : argNodes.length > 2 ? answer(2) : plain(false), one);
   },
   IFERROR: (argNodes, host) => {
     if (argNodes.length !== 2) return plain(ERR.value('IFERROR needs 2 arguments'));
@@ -841,13 +860,15 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
       }
       return plain(ERR.na('None of the tests is TRUE'));
     };
+    let one = false;
     for (let i = 0; i < argNodes.length; i += 2) {
       const test = evalNode(argNodes[i], host);
+      one ||= oneOfArray(test);
       // a test for each value of an array: every answer from here on may be needed
       if (isMulti(test)) return plain(lift([test, ...argNodes.slice(i + 1).map((a, k) => (k % 2 ? evalNode(a, host) : slotValue(a, host)))], pick));
       const c = toBool(scalar(test));
       if (isError(c)) return plain(c);
-      if (c) return slotValue(argNodes[i + 1], host);
+      if (c) return picked(slotValue(argNodes[i + 1], host), one);
     }
     return plain(ERR.na('None of the tests is TRUE'));
   },
@@ -867,6 +888,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
       return i < rest.length ? rest[i] : plain(none());
     };
     const given = evalNode(argNodes[0], host);
+    let one = oneOfArray(given);
     /** The arguments from i on, for a value or a match that is an array (every one may be needed). */
     const from = (i: number): Arg[] => argNodes.slice(i).map((a, k) => (k % 2 === 0 && i + k + 1 < argNodes.length ? evalNode(a, host) : slotValue(a, host)));
     if (isMulti(given)) return plain(lift([given, ...from(1)], pick));
@@ -875,16 +897,17 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
     let i = 1;
     for (; i + 1 < argNodes.length; i += 2) {
       const match = evalNode(argNodes[i], host);
+      one ||= oneOfArray(match);
       if (isMulti(match)) return plain(lift([v, match, slotValue(argNodes[i + 1], host), ...from(i + 2)], pick));
       const m = scalar(match);
       if (isError(m)) return plain(m);
-      if (hit(m, v)) return slotValue(argNodes[i + 1], host);
+      if (hit(m, v)) return picked(slotValue(argNodes[i + 1], host), one);
     }
-    return i < argNodes.length ? slotValue(argNodes[i], host) : plain(none());
+    return i < argNodes.length ? picked(slotValue(argNodes[i], host), one) : plain(none());
   },
   CHOOSE: (argNodes, host) => {
     if (argNodes.length < 2) return plain(ERR.value('CHOOSE needs a number and the values to choose from'));
-    const index = evalNode(argNodes[0], host);
+    const index = evalNode(argNodes[0], host), one = oneOfArray(index);
     if (isMulti(index)) {
       // a choice for each index of an array: CHOOSE({1,2},B2:B9,A2:A9) puts two columns side by side
       return plain(lift([index, ...argNodes.slice(1).map((a) => slotValue(a, host))], ([x, ...choices]) => {
@@ -893,7 +916,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
       }));
     }
     const i = chooseIndex(scalar(index), argNodes.length - 1);
-    return isError(i) ? plain(i) : slotValue(argNodes[i], host);
+    return isError(i) ? plain(i) : picked(slotValue(argNodes[i], host), one);
   },
   OFFSET: (argNodes, host) => {
     const r = offsetRef(argNodes, host);
@@ -1090,6 +1113,14 @@ function pickedRef(args: Arg[], r: RefToken): RefToken | undefined {
   return rangeRef(r.sheet, { r1: place.r ? row : R.r1, c1: place.c ? col : R.c1, r2: place.r ? row : R.r2, c2: place.c ? col : R.c2 });
 }
 
+/** The cells TAKE or DROP gives of the block `r` with these arguments. */
+function partRef(take: boolean, args: Arg[], r: RefToken): RefToken | undefined {
+  if (r.broken || r.spill || args.some((a, i) => i > 0 && isMulti(a))) return undefined;
+  // (of whole columns, only as far down as the sheet is used, as the values given are)
+  const R = refRange(r), size = rowSize(args[0]), of = partOf(take, args, size.h, size.w);
+  return isError(of) ? undefined : rangeRef(r.sheet, { r1: R.r1 + of.r1, c1: R.c1 + of.c1, r2: R.r1 + of.r2 - 1, c2: R.c1 + of.c2 - 1 });
+}
+
 /** The cells of the range it returns from that XLOOKUP gives with these arguments, or what its "if not found" is a reference to. */
 function lookedUpRef(args: Arg[], refs: Given[]): RefToken | undefined {
   // (looking for several values gives an array)
@@ -1127,10 +1158,12 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     if (named instanceof LambdaValue) return callLambda(named, argNodes, host);
     return plain(ERR.name(`${name} is not a function Chemweave knows`));
   }
-  // INDEX and XLOOKUP give back a reference to the cells they pick (found only if something asks for it)
-  const kept: Kept | undefined = name === 'INDEX' || name === 'XLOOKUP' ? { args: [], refs: [] } : undefined;
+  // INDEX, XLOOKUP, TAKE and DROP give back a reference to the cells they pick (found only if something asks for it)
+  const part = name === 'TAKE' || name === 'DROP';
+  const kept: Kept | undefined = part || name === 'INDEX' || name === 'XLOOKUP' ? { args: [], refs: [] } : undefined;
   const single = { of: false }, v = plain(callEager(name, def, argNodes, host, single, kept));
   if (single.of && !isMulti(v)) given = 'array';
+  else if (part && kept?.args.length) given = () => { const r = known(kept.refs[0]); return r && partRef(name === 'TAKE', kept.args, r); };
   else if (kept?.args.length) given = name === 'INDEX' ? () => { const r = known(kept.refs[0]); return r && pickedRef(kept.args, r); } : () => lookedUpRef(kept.args, kept.refs);
   return v;
 }
@@ -1167,7 +1200,8 @@ function callEager(name: string, def: FnDef, argNodes: Node[], host: EvalHost, s
     if (isBlock(got) && (got.h > 1 || got.w > 1 || got.array || got.at || !oneCell(g))) return got;
     const v = scalar(got);
     // text in a single cell that is pointed at is left out of a sum, as in a range (only typed text is read as a number)
-    if (BY_REFERENCE.has(name) && !isError(v) && oneCell(g) && !known(g)!.asValue) return { block: [[v]], h: 1, w: 1 } as Block;
+    // (and text in an array of one, as in any array)
+    if (BY_REFERENCE.has(name) && !isError(v) && (g === 'array' || (isBlock(got) && got.spilled) || (oneCell(g) && !known(g)!.asValue))) return { block: [[v]], h: 1, w: 1 } as Block;
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added; an error
     // of the reference itself, as of a sheet that isn't there, stays one)
@@ -1235,9 +1269,10 @@ function eachCompound(argNodes: Node[], host: EvalHost, one: (from: CompoundSour
     if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return noSheet(first.v.sheet, host);
     from = { sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col };
   } else {
-    const v = evalNode(first, host);
+    const v = evalNode(first, host), cells = known(given), cell = isMulti(v) ? undefined : oneCell(given);
     if (isError(v)) return v;
-    from = isMulti(v) ? v : { value: scalar(v) };
+    // (a cell INDEX, IF or a name of MAP's hands on is read as the cell it is: it may hold a drawn structure)
+    from = isMulti(v) ? placed(v, cells) : cell ? { sheet: cell.sheet, row: cell.a.row, col: cell.a.col } : { value: scalar(v) };
   }
   const extra = argNodes.slice(1).map((a) => { const v = evalNode(a, host); return isMulti(v) ? v : scalar(v); });
   if (!('block' in from) && !extra.some(isMulti)) return one(from, extra as Value[]);
@@ -1246,6 +1281,13 @@ function eachCompound(argNodes: Node[], host: EvalHost, one: (from: CompoundSour
   const places: Arg = !block ? null : at ? { ...block, block: block.block.map((row, i) => row.map((_, j) => keyOf(at.r + i, at.c + j))) } : block;
   return lift([places, ...extra], ([p, ...xs]) => tidyValue(one(
     !block ? from as CompoundSource : at && typeof p === 'number' ? { sheet: block.sheet, row: rowOf(p), col: colOf(p) } : { value: p }, xs)));
+}
+
+/** A block with the places of its cells, where a function handed on a block of cells as its values (TAKE(B1:B9,3)). */
+function placed(b: Block, r: RefToken | undefined): Block {
+  if (!r || r.broken || r.spill || (b.at && !b.array)) return b;
+  const R = refRange(r);
+  return R.r2 - R.r1 + 1 === b.h && R.c2 - R.c1 + 1 === b.w ? { ...b, array: false, at: { r: R.r1, c: R.c1 }, sheet: r.sheet } : b;
 }
 
 /** Where the engine finds the molecule a chemistry function (`name`) is given; '' for nothing there, or an error. */
@@ -1322,7 +1364,7 @@ function isotopeOf(name: string, from: CompoundSource, extra: Value[], host: Eva
 /**
  * DUPLICATE(B2, B:B): the first other cell of the block holding the same molecule as B2 (the
  * same InChIKey, so the same compound however it was drawn; a racemate and its enantiomer are not
- * the same: molIdentity), or "" when there is none.
+ * the same: molIdentity; nor are cisplatin and transplatin where both are drawn), or "" when there is none.
  */
 function duplicate(argNodes: Node[], host: EvalHost): Value {
   const usage = 'DUPLICATE needs a structure cell and the cells to look in: DUPLICATE(B2,B:B)';
@@ -1339,35 +1381,41 @@ function duplicate(argNodes: Node[], host: EvalHost): Value {
   if (mol === null) return '';
   if (isError(mol)) return mol;
   if (!host.identities) return '';
-  const me = molIdentity(mol);
+  const me = identityParts(molIdentity(mol));
   const range = resolvedRange(b.v, host);
   if (isError(range)) return range;
   const ids = host.identities(b.v.sheet, range);
   // the formula's own sheet named or not (DUPLICATE(B2,Sheet1!B:B) on Sheet1) is the same sheet
   const sameSheet = host.sameSheet ? host.sameSheet(a.v.sheet, b.v.sheet) : (a.v.sheet ?? '').toLowerCase() === (b.v.sheet ?? '').toLowerCase();
   const index = identityIndex(ids);
-  for (const [i, j] of index.first.get(me) ?? []) {
-    const row = range.r1 + i, col = range.c1 + j;
-    if (sameSheet && row === a.v.a.row && col === a.v.a.col) continue;
-    return (b.v.sheet !== undefined && !sameSheet ? `${b.v.sheet}!` : '') + cellName(row, col);
+  // (the first of the cells that aren't surely another isomer: SMILES text, or a drawing that doesn't show it, is any of them)
+  let first: [number, number] | null = null;
+  for (const { isomer, at } of index.first.get(me.id) ?? []) {
+    if (differentIsomers(me.isomer, isomer)) continue;
+    const other = at.find(([i, j]) => !(sameSheet && range.r1 + i === a.v.a.row && range.c1 + j === a.v.a.col));
+    if (other && (!first || other[0] < first[0] || (other[0] === first[0] && other[1] < first[1]))) first = other;
   }
+  if (first) return (b.v.sheet !== undefined && !sameSheet ? `${b.v.sheet}!` : '') + cellName(range.r1 + first[0], range.c1 + first[1]);
   return index.busy ? ERR.busy() : '';
 }
 
-/** Where each molecule of an identities block first appears (its first two cells), worked out once per block. */
-const identityIndexes = new WeakMap<object, { first: Map<string, [number, number][]>; busy: boolean }>();
-function identityIndex(ids: (string | CellError | null)[][]): { first: Map<string, [number, number][]>; busy: boolean } {
+/** Where each molecule of an identities block first appears (its first two cells, for each isomer told apart), worked out once per block. */
+interface IdentityIndex { first: Map<string, { isomer: string; at: [number, number][] }[]>; busy: boolean }
+const identityIndexes = new WeakMap<object, IdentityIndex>();
+function identityIndex(ids: (string | CellError | null)[][]): IdentityIndex {
   let got = identityIndexes.get(ids);
   if (got) return got;
-  const first = new Map<string, [number, number][]>();
+  const first: IdentityIndex['first'] = new Map(), at = new Map<string, [number, number][]>();
   let busy = false;
   for (let i = 0; i < ids.length; i++) {
     for (let j = 0; j < ids[i].length; j++) {
       const id = ids[i][j];
       if (typeof id === 'string') {
-        const at = first.get(id);
-        if (!at) first.set(id, [[i, j]]);
-        else if (at.length < 2) at.push([i, j]);
+        const cells = at.get(id);
+        if (cells) { if (cells.length < 2) cells.push([i, j]); continue; }
+        const one: [number, number][] = [[i, j]], parts = identityParts(id), same = first.get(parts.id);
+        at.set(id, one);
+        if (same) same.push({ isomer: parts.isomer, at: one }); else first.set(parts.id, [{ isomer: parts.isomer, at: one }]);
       } else if (isError(id) && id.code === '#BUSY!') busy = true;
     }
   }

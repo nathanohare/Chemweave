@@ -9,7 +9,7 @@ import { dmlFraction } from './dml-color';
 import { drawingColour } from './xlsx-print';
 import { xml, xmlAttr, hex6, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
-import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
+import { chartInk, MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
 import { percentAxis, percentStacked, textRuns } from '../render/chart-draw';
 
@@ -152,14 +152,18 @@ function trendlineXml(f: SeriesFit, color: string): string {
     `</c:trendline>`;
 }
 
-function errBarsXml(e: ErrorBars, scatter: boolean): string {
+function errBarsXml(e: ErrorBars, scatter: boolean, d: SeriesData | undefined, ink: string): string {
   const type = e.kind === 'fixed' ? 'fixedVal' : e.kind === 'percent' ? 'percentage' : e.kind === 'stdev' ? 'stdDev' : 'cust';
-  const custom = e.kind === 'cells' && e.plus
-    ? `<c:plus><c:numRef><c:f>${xml(ref(e.plus))}</c:f></c:numRef></c:plus><c:minus><c:numRef><c:f>${xml(ref(e.minus ?? e.plus))}</c:f></c:numRef></c:minus>`
-    : '';
+  // (the amounts beside each reference, for programs that draw the bars before the cells are opened; of bars one way only, the
+  // other side's are not worked out, chartData, and that reference goes without)
+  const amounts = (f: string, which: 'plus' | 'minus') => {
+    const on = f === e.plus && (!e.minus || e.minus === e.plus) && e.dir ? e.dir : which, xs = !e.dir || e.dir === on ? d?.[on] : undefined;
+    return xs ? numRef(f, xs) : `<c:numRef><c:f>${xml(ref(f))}</c:f></c:numRef>`;
+  };
+  const custom = e.kind === 'cells' && e.plus ? `<c:plus>${amounts(e.plus, 'plus')}</c:plus><c:minus>${amounts(e.minus ?? e.plus, 'minus')}</c:minus>` : '';
   // the bars' direction: errBarType (c:errBarType: both, plus or minus)
   return `<c:errBars>${scatter ? v('errDir', 'y') : ''}${v('errBarType', e.dir ?? 'both')}${v('errValType', type)}${v('noEndCap', false)}${custom}` +
-    `${e.kind !== 'cells' ? v('val', e.value ?? (e.kind === 'percent' ? 5 : 1)) : ''}<c:spPr><a:ln w="9525">${fill('#404040')}</a:ln></c:spPr></c:errBars>`;
+    `${e.kind !== 'cells' ? v('val', e.value ?? (e.kind === 'percent' ? 5 : 1)) : ''}<c:spPr><a:ln w="9525">${fill(ink)}</a:ln></c:spPr></c:errBars>`;
 }
 
 /**
@@ -211,7 +215,7 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   const below = sticks && (d?.ys ?? []).some((y) => y < 0) && !(d?.ys ?? []).some((y) => y > 0);
   const dLbls = s.labels ? `<c:dLbls>${lblFmt}${showX || sticks ? v('dLblPos', below ? 'b' : 't') : ''}${v('showLegendKey', false)}${v('showVal', pie ? !!s.pieLabels : !showX)}${v('showCatName', showX)}${v('showSerName', false)}${v('showPercent', pie && s.pieLabels !== 'value')}${v('showBubbleSize', false)}${pie && s.pieLabels === 'both' ? '<c:separator>; </c:separator>' : ''}</c:dLbls>` : '';
   const trend = s.fit && !pie && !radar ? trendlineXml(s.fit, color) : '';
-  const errs = sticks ? sticksXml(color, s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble) : '';
+  const errs = sticks ? sticksXml(color, s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble, d, chartInk(c)) : '';
   const xs = d?.xs ?? [], ys = d?.ys ?? [], yFmts = scatter && s.labelX ? undefined : d?.fmts;
   // (numbers only where the cells hold numbers: a label typed as text, 001, has no number to cache;
   // and only where the label is that number: rows of the same label combined (groupSeries) are
@@ -241,7 +245,7 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
  * all (chartData keeps the outer levels to it alone): a label past it is saved empty (the chart keeps its
  * categories, only their text is left out). The same data, untouched, where it is within.
  */
-function cappedLabels(data: SeriesData[]): SeriesData[] {
+export function cappedLabels(data: SeriesData[]): SeriesData[] {
   let total = 0;
   for (const d of data) {
     total += d.name.length;
@@ -329,7 +333,7 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
     `<c:chart>${titleXml(c.title, c.titleSize ? c.titleSize * 0.75 : sizePt * 1.4, false, c.titleRuns)}${autoTitle === 'title' ? '<c:title><c:overlay val="0"/></c:title>' : ''}${v('autoTitleDeleted', !c.title && !autoTitle)}<c:plotArea><c:layout/>${plot}</c:plotArea>${legend}` +
     `${v('plotVisOnly', !c.showHidden)}${v('dispBlanksAs', 'gap')}</c:chart>` +
     `<c:spPr>${bg}${border}</c:spPr>` +
-    `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(sizePt * 100)}"><a:solidFill><a:srgbClr val="404040"/></a:solidFill>${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>` +
+    `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(sizePt * 100)}">${fill(chartInk(c))}${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>` +
     `</c:chartSpace>`;
 }
 
@@ -390,7 +394,7 @@ export function chartExXml(c: Chart, data: SeriesData[]): string {
     `<cx:chartData>${blocks}</cx:chartData>` +
     `<cx:chart>${title(c.title, c.titleSize ? c.titleSize * 0.75 : sizePt * 1.4, c.titleRuns)}<cx:plotArea><cx:plotAreaRegion>${sers}</cx:plotAreaRegion>${axes}</cx:plotArea>${legend}</cx:chart>` +
     `<cx:spPr>${bg}${border}</cx:spPr>` +
-    `<cx:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(sizePt * 100)}"><a:solidFill><a:srgbClr val="404040"/></a:solidFill>${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></cx:txPr>` +
+    `<cx:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(sizePt * 100)}">${fill(chartInk(c))}${c.font ? `<a:latin typeface="${xml(c.font)}"/>` : ''}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></cx:txPr>` +
     `</cx:chartSpace>`;
 }
 
@@ -445,8 +449,8 @@ export function readChartExXml(doc: Document, at: Chart['at'], w: number, h: num
     }
     const sp = kid(e, 'spPr');
     // (the fill's own colour, not a line's beside it)
-    const col = colourIn(kid(sp, 'solidFill'));
-    if (col) s.color = col;
+    const paint = paintIn(sp);
+    if (paint?.color) s.color = paint.color; else if (paint?.scheme) s.scheme = paint.scheme;
     if (onOff(kid(e, 'dataLabels', 'visibility')?.getAttribute('value'))) s.labels = true;
     const lp = kid(e, 'layoutPr');
     if (kind === 'histogram') {
@@ -590,14 +594,11 @@ function putTitle(on: { title?: string; titleRuns?: TitleRun[] }, t: { title?: s
   if (t.title && t.runs) on.titleRuns = t.runs;
 }
 
-const colourIn = (sp: Element | null): string | undefined => {
-  // (as RGB, or by its hue, its parts or its name, with its changes: ECMA-376 Part 1, 20.1.2.3.32 srgbClr, .13 hslClr, .30 scrgbClr, .22 prstClr, .33 sysClr; one of the theme's is kept apart, schemeIn)
-  const plain = !!sp && !kid(sp, 'gradFill') && !kid(sp, 'pattFill');
-  const fill = !sp || !plain ? null : ['solidFill', 'gs', 'fgClr'].includes(sp.localName) ? sp : sp.getElementsByTagNameNS(A_NS, 'solidFill')[0] ?? null;
-  const own = kids(fill)[0], col = own && own.localName !== 'schemeClr' ? drawingColour(own, []) : undefined;
-  if (col) return col.toLowerCase();
-  const c = sp?.getElementsByTagNameNS(A_NS, 'srgbClr')[0]?.getAttribute('val');
-  return c && /^[0-9a-f]{6}$/i.test(c) ? `#${c.toLowerCase()}` : undefined;
+/** The color given in a solid fill, a gradient's stop or a pattern's foreground, but for one of the theme's (schemeOf). */
+const colourIn = (of: Element): string | undefined => {
+  // (as RGB, or by its hue, its parts or its name, with its changes: ECMA-376 Part 1, 20.1.2.3.32 srgbClr, .13 hslClr, .30 scrgbClr, .22 prstClr, .33 sysClr)
+  const own = kids(of)[0];
+  return own && own.localName !== 'schemeClr' ? drawingColour(own, [])?.toLowerCase() : undefined;
 };
 
 /** A fill's colour of the theme (its schemeClr, with what is done to it: lumMod and the like), as DrawingML text. */
@@ -628,6 +629,24 @@ const paintIn = (el: Element | null): { color?: string; scheme?: string } | null
   return color ? { color } : { scheme: schemeOf(kid(of, 'schemeClr')) };
 };
 
+/** The one color that stands for a chart's background, which its text has to show on: a gradient's or a pattern's colors mixed (a pattern's foreground by its share, pct20: 20.1.10.33 ST_PresetPatternVal). */
+const groundIn = (sp: Element | null): string | undefined => {
+  const gradient = kid(sp, 'gradFill'), pattern = kid(sp, 'pattFill');
+  if (!gradient && !pattern) return paintIn(sp)?.color;
+  // (no share is past the whole, whatever a file says)
+  const share = Math.min(100, Number(/^pct(\d+)$/.exec(pattern?.getAttribute('prst') ?? '')?.[1] ?? 30)) / 100;
+  const parts = gradient ? kids(kid(gradient, 'gsLst'), 'gs').map((of) => ({ of, much: 1 })) : [{ of: kid(pattern, 'fgClr'), much: share }, { of: kid(pattern, 'bgClr'), much: 1 - share }];
+  const sum = [0, 0, 0];
+  let all = 0;
+  for (const { of, much } of parts) {
+    const hex = of && colourIn(of);
+    if (!hex) return undefined;
+    sum.forEach((_, i) => { sum[i] += much * parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16); });
+    all += much;
+  }
+  return all ? `#${sum.map((x) => Math.round(x / all).toString(16).padStart(2, '0')).join('')}` : undefined;
+};
+
 function readAxis(ax: Element | null): ChartAxis {
   if (!ax) return {};
   const sc = kid(ax, 'scaling');
@@ -652,9 +671,9 @@ const MARKER_FROM: Record<string, MarkerShape> = { circle: 'circle', square: 'sq
 
 /**
  * One series of a chart. `lost` gathers what of it can't be shown here (standard error bars);
- * `scatterStyle` is its scatter chart's (c:scatterStyle).
+ * `groupStyle` is its scatter or radar chart's (c:scatterStyle, c:radarStyle).
  */
-function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its chart group's own labels, for a series with none. */ labels: Element | null, scatterStyle?: string | null): Series {
+function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its chart group's own labels, for a series with none. */ labels: Element | null, groupStyle?: string | null): Series {
   const s: Series = { y: '' };
   const tx = kid(ser, 'tx');
   const nameRef = kid(tx, 'strRef', 'f')?.textContent;
@@ -684,13 +703,13 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
   const sp = kid(ser, 'spPr');
   const ln = kid(sp, 'ln');
   const line = paintIn(ln);
-  // (the fill's own colour: a theme fill with a line of a set colour is not that line's colour)
-  const fillColour = colourIn(kid(sp, 'solidFill'));
-  if (kind === 'scatter' || kind === 'line' || (kind === 'radar' && !fillColour)) {
+  // (a filled radar chart's series is a shape where its fill has a color)
+  const inside = kind === 'radar' && groupStyle === 'filled' ? paintIn(sp) : null, shape = !!(inside?.color || inside?.scheme);
+  if (kind === 'scatter' || kind === 'line' || (kind === 'radar' && !shape)) {
     const noLine = !!kid(ln, 'noFill');
     // a scatter series with no line of its own has the chart's: lines between the markers but in
     // a markers-only chart (scatterStyle, ECMA-376 Part 1, 21.2.3.40)
-    if (kind === 'scatter') { if (ln ? !noLine : scatterStyle !== 'marker') s.line = true; }
+    if (kind === 'scatter') { if (ln ? !noLine : groupStyle !== 'marker') s.line = true; }
     else if (noLine) s.line = false;
     if (line?.color) s.color = line.color;
     const w = emuOf(ln?.getAttribute('w'));
@@ -735,7 +754,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
       if (icpt !== undefined) f.intercept = icpt;
       if (fw) f.forward = fw;
       if (bw) f.backward = bw;
-      const tc = colourIn(kid(tl, 'spPr'));
+      const tc = (paintIn(kid(tl, 'spPr', 'ln')) ?? paintIn(kid(tl, 'spPr')))?.color;
       if (tc && tc !== s.color) f.color = tc;
       s.fit = f;
     }
@@ -747,7 +766,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     if (kind === 'scatter' && t === 'percentage' && numVal(eb, 'val') === 100 && dir === 'minus' && bool(eb, 'noEndCap')) {
       // sticks to zero: a mass spectrum (a plus bar runs away from zero, to twice the value: an error bar)
       s.sticks = true;
-      const ebc = colourIn(kid(eb, 'spPr'));
+      const ebc = (paintIn(kid(eb, 'spPr', 'ln')) ?? paintIn(kid(eb, 'spPr')))?.color;
       if (ebc) s.color = ebc;
       const w = emuOf(kid(kid(eb, 'spPr'), 'ln')?.getAttribute('w'));
       if (w && Math.abs(w / 9525 - 1.5) > 0.2) s.lineWidth = Math.round((w / 9525) * 10) / 10;
@@ -862,7 +881,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
       if (right !== i > 0) out.secondary = right;
       return out;
     }).filter((s) => s.y)
-    : found.flatMap((g) => { const style = val(g, 'scatterStyle'), labels = kid(g, 'dLbls'); return kids(g, 'ser').map((s) => readSeries(s, kind, lost, labels, style)); }).filter((s) => s.y);
+    : found.flatMap((g) => { const style = val(g, 'scatterStyle') ?? val(g, 'radarStyle'), labels = kid(g, 'dLbls'); return kids(g, 'ser').map((s) => readSeries(s, kind, lost, labels, style)); }).filter((s) => s.y);
   if (!series.length) return null;
   const grouping = val(main, 'grouping');
   let xAx: Element | null, yAx: Element | null, y2Ax: Element | null = null;
@@ -878,7 +897,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const pos = val(legendEl, 'legendPos');
   const chartSp = kid(root, 'spPr');
   const bgNone = !!kid(chartSp, 'noFill');
-  const bg = colourIn(kid(chartSp, 'solidFill'));
+  const bg = groundIn(chartSp);
   // the chart's own text size (chartSpace/txPr), not an axis title's or the legend's
   const sz = Number(kid(root, 'txPr', 'p', 'pPr', 'defRPr')?.getAttribute('sz') ?? 0);
   const chart: Chart = {

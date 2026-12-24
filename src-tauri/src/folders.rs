@@ -36,7 +36,8 @@ struct Walk<'a> {
     seen: usize,
     out: Vec<serde_json::Value>,
     /// Why something was left out, each cause once (empty: the list is whole): "files" and "entries" (too
-    /// many), "depth" (folders below the depth limit), "unreadable", "device" (a Windows device's name).
+    /// many), "depth" (folders below the depth limit), "unreadable", "device" (a Windows device's name), "link"
+    /// (a link, to a wanted file or, with `sub`, to a folder: not followed).
     left_out: Vec<&'static str>,
     skip_devices: bool,
 }
@@ -92,7 +93,9 @@ impl<'a> Walk<'a> {
                 self.leave_out("unreadable");
                 continue;
             };
-            if kind.is_dir() {
+            if kind.is_symlink() && (wanted(&e.path(), self.extensions) || (self.sub && e.path().is_dir())) {
+                self.leave_out("link");
+            } else if kind.is_dir() {
                 dirs.push(e.path());
             } else if kind.is_file() && wanted(&e.path(), self.extensions) {
                 match e.metadata() {
@@ -796,7 +799,8 @@ pub fn si_remove_trash(path: String) -> Result<(), String> {
         return Ok(());
     }
     // (a plain file someone put there is an item of the Trash too)
-    let file = p.symlink_metadata().is_ok_and(|m| m.is_file());
+    // (and so is a pipe or a socket, which is no folder to empty first)
+    let file = p.symlink_metadata().is_ok_and(|m| !m.is_dir() && !m.is_symlink());
     match if file { std::fs::remove_file(&p) } else { std::fs::remove_dir_all(&p) } {
         Ok(()) => {
             // (the list is changed by moves too: one at a time)
@@ -1296,6 +1300,46 @@ mod tests {
         si_remove_trash(s(&root.join("trash").join("t2"))).unwrap();
         assert!(outside.join("keep").join("data.txt").exists());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_makes_the_list_incomplete_and_is_not_followed() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("ci-list-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, outside) = (base.join("root"), base.join("outside"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("a.txt"), "x").unwrap();
+        let exts = vec!["txt".to_string()];
+        let listed = |sub: bool| {
+            let mut w = Walk::new(&exts, sub);
+            w.run(&root, 0);
+            (w.out.len(), w.left_out)
+        };
+        symlink(outside.join("a.txt"), root.join("other.png")).unwrap();
+        assert_eq!(listed(true), (0, vec![]));
+        symlink(&outside, root.join("folder")).unwrap();
+        assert_eq!(listed(true), (0, vec!["link"]));
+        assert_eq!(listed(false), (0, vec![]));
+        symlink(outside.join("a.txt"), root.join("b.txt")).unwrap();
+        assert_eq!(listed(false), (0, vec!["link"]));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_in_the_trash_is_deleted_like_a_file() {
+        let root = std::env::temp_dir().join(format!("ci-trash-sock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("trash")).unwrap();
+        std::fs::write(root.join("project.json"), "{}").unwrap();
+        let sock = root.join("trash").join("s");
+        let _open = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        si_remove_trash(sock.to_string_lossy().into_owned()).unwrap();
+        assert!(sock.symlink_metadata().is_err());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[cfg(unix)]

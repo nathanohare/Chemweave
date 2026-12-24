@@ -3,7 +3,7 @@
 // measured only under vacuum. The Analysis panel's reading; the Physical Constants table
 // (src/kb/compounds.ts) uses the same estimate. No data files here, so the app loads it cheaply.
 
-import { changeAt, joinedMinus, plainDegrees, type Change } from './source-values';
+import { changeAt, joinedMinus, plainDegrees, saysItBreaksDown, type Change } from './source-values';
 
 /**
  * How a boiling point measured at reduced pressure is carried to 1 atm. Trouton's rule gives the
@@ -150,7 +150,7 @@ function readings(text: string): Reading[] {
  * others can't be carried there or are estimated above it; `how` says what happens there.
  */
 export function readBoilingPoint(texts: string[]): BoilingPoint | null {
-  const all = texts.flatMap((t) => readings(t).map((r) => ({ ...r, breaks: /decomp|explodes/i.test(t) })));
+  const all = texts.flatMap((t) => readings(t).map((r) => ({ ...r, breaks: saysItBreaksDown(t) })));
   const boils = all.filter((r) => !r.breaksAt);
   const from = boils.length ? boils : all;
   const as = (r: Reading): BoilingPoint => ({ c: r.c, estimate: false, ...(r.how ? { how: r.how } : {}) });

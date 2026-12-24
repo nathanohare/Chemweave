@@ -4,6 +4,7 @@
 // (no source needed: which things are copied, moved and named, not chemistry values)
 
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { bracketsAround } from '../src/objects';
 import { Doc, type Arrow, type StepRoles } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import type { Selection } from '../src/editor/arrange';
@@ -133,6 +134,38 @@ describe('Ctrl+drag of part of a structure', () => {
     ctrlDrag(ed, ids[1]);
     expect(doc.atoms.size).toBe(5);
     expect(doc.shapes.size).toBe(1);
+  });
+
+  it('and Reaction Step takes the sign with the whole structure, but not its label', () => {
+    const { doc, ed, ids } = charged();
+    doc.edit('Label', () => { doc.addCaption({ x: 114, y: 120, runs: [{ text: '1' }], justify: 'center', attach: { atoms: ids, side: 'below', gap: 5, shift: 0, role: 'label' } }); });
+    ed.sel = { ...NONE(), atoms: new Set(ids), bonds: new Set(doc.bonds.keys()) };
+    expect(ed.reactionStep('right')).toBe(true);
+    expect([doc.atoms.size, doc.shapes.size, doc.captions.size, doc.arrows.size]).toEqual([6, 2, 1, 1]);
+    // (a label selected with it goes along, as before)
+    ed.sel = { ...NONE(), atoms: new Set(ids), bonds: new Set(), captions: new Set(doc.captions.keys()) };
+    ed.reactionStep('down');
+    expect(doc.captions.size).toBe(2);
+  });
+
+  it('and Reaction Step takes lone pairs and the chiral flag, clear of the arrow', () => {
+    for (const [dir, sign] of [['down', 1], ['up', -1]] as const) {
+      const doc = new Doc(), { ed } = makeEditor(doc);
+      let ids: number[] = [];
+      doc.edit('Draw', () => {
+        ids = [100, 114, 128].map((x) => doc.addAtom(x, 100, 6).id);
+        doc.addBond(ids[0], ids[1], 1);
+        doc.addBond(ids[1], ids[2], 1);
+        doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: 96, y1: 86, x2: 104, y2: 94, pin: makePin(doc, 'atom', [ids[0]], { x: 100, y: 90 })! } as never);
+        doc.addShape({ kind: 'symbol', symbol: 'ChiralAbs', x1: 104, y1: 70, x2: 124, y2: 80, pin: makePin(doc, 'atom', [ids[1]], { x: 114, y: 75 })! } as never);
+      });
+      ed.sel = { ...NONE(), atoms: new Set(ids), bonds: new Set(doc.bonds.keys()) };
+      ed.reactionStep(dir);
+      expect(doc.shapes.size).toBe(4);
+      const [arrow] = [...doc.arrows.values()], ends = [arrow.tail.y, arrow.head.y].sort((a, b) => a - b);
+      for (const s of doc.shapes.values()) expect(s.y2 < ends[0] || s.y1 > ends[1], `${dir} ${s.symbol}`).toBe(true);
+      expect(Math.sign(arrow.head.y - arrow.tail.y)).toBe(sign);
+    }
   });
 
   it('still takes it with the whole structure', () => {
@@ -494,5 +527,24 @@ describe('Enter in the empty box of Structure from Name or SMILES', () => {
     enter();
     expect(sent).toHaveBeenCalledTimes(1);
     expect(await got).toEqual({ text: 'benzene' });
+  });
+});
+
+describe('Cut of a repeat group without the hydrogen drawn in it', () => {
+  it('takes that hydrogen and the brackets, as Copy does', () => {
+    // CH3–[CHF]3–CH3
+    const doc = new Doc(), { ed } = makeEditor(doc);
+    let h = 0;
+    doc.edit('Draw', () => {
+      const a = [0, 1, 2].map((i) => doc.addAtom(312 + i * 14, 100, 6)), f = doc.addAtom(326, 86, 9);
+      h = doc.addAtom(326, 114, 1).id;
+      for (const [x, y] of [[a[0].id, a[1].id], [a[1].id, a[2].id], [a[1].id, f.id], [a[1].id, h]]) doc.addBond(x, y, 1);
+      const [l, r] = bracketsAround({ x1: 320, y1: 78, x2: 332, y2: 122 }, 'square');
+      doc.addShape(l); doc.addShape({ ...r, repeat: '3' });
+    });
+    ed.sel = { ...NONE(), atoms: new Set([...doc.atoms.keys()].filter((id) => id !== h)) };
+    const { took } = ed.cutTargets(), copied = ed.copyTargets(ed.copySelection());
+    expect([took.atoms.size, took.shapes.size]).toEqual([5, 2]);
+    expect([copied.atoms.size, copied.shapes.size]).toEqual([5, 2]);
   });
 });

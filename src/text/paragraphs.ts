@@ -120,6 +120,12 @@ export function paraCount(text: string): number {
   return n;
 }
 
+/** A setting's value where all these paragraphs have the same, null where they differ. */
+export function paraShared(paras: readonly (ParaStyle | undefined)[], key: 'spaceBefore' | 'spaceAfter'): number | null {
+  const v = paras[0]?.[key] ?? 0;
+  return paras.every((p) => (p?.[key] ?? 0) === v) ? v : null;
+}
+
 /** One style per paragraph: missing ones filled in as plain, extra ones dropped. */
 export function fitParas(paras: ParaStyle[] | undefined, n: number): ParaStyle[] {
   const out: ParaStyle[] = [];

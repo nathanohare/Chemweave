@@ -562,6 +562,8 @@ export interface StereoLabel {
   offset?: boolean;
   /** From ChemDraw's file: `text` stands until the structure changes, with a warning where the rules work out otherwise. */
   fromFile?: boolean;
+  /** Placed and sized by Chemweave when it was saved, not by a person or another program: it keeps its place while Settings gives the size it was saved at, and is placed anew at another. */
+  auto?: boolean;
   /** A typed label's text before it was typed (a file's, or one saved with the drawing): it comes back when the typed text is cleared. */
   typedOver?: { text: string; fromFile?: boolean };
 }
@@ -1500,6 +1502,8 @@ export type Pattern = 'hatch' | 'backhatch' | 'crosshatch' | 'horizontal' | 'ver
 export interface Shape {
   /** Auto-Animate Steps: things with the same piece number move as one piece in the slide show (and are one picture in PowerPoint). */
   piece?: number;
+  /** Ink that was renamed: the pen it was drawn with, which its name said before (design/ink.ts). */
+  pen?: 'pen' | 'highlighter';
   /** Part of a ChemDraw object from PowerPoint: saved back to PowerPoint as that object, which opens in ChemDraw (OleMark). */
   ole?: OleMark;
   /**

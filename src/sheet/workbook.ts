@@ -18,8 +18,8 @@ import type { DocStyle, PasteAnswers } from '../style';
 import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
-import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
-import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, giveRef, givenRef, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
+import { type RefToken, Node, parseFormula, shiftFormula, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, nameParts, tokenize, type Token } from './formula';
+import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
@@ -46,7 +46,7 @@ import { DataTable, dataTableCell, dataTableTooBig, movedDataTable } from './wha
 import { boundNameTokens } from './array-formulas';
 import { PivotTable } from './pivot';
 import { SparklineGroup, moveSparklines } from './sparklines';
-import type { OutlineSettings } from './outline';
+import { foldedSpans, openShownGroups, putFoldedSpans, type OutlineSettings } from './outline';
 import { type SheetViewOpts, type CustomView, renameInViews } from './views';
 import type { WorkbookTheme } from './themes';
 import { type CompoundCard, fieldValue } from './compound';
@@ -303,6 +303,10 @@ const CATCHES_ERRORS = new Set(['IFERROR', 'IFNA', 'ISERROR', 'ISERR', 'ISNA', '
 
 /** The copied cells whose formula was their property column's, not their own. */
 const fromColumn = new WeakSet<Cell>();
+/** Was a copied cell's formula its property column's? (Kept with a copy that leaves the program: ownClipText.) */
+export const isFromColumn = (c: Cell | undefined): boolean => !!c && fromColumn.has(c);
+/** Marks a copied cell read back from the clipboard as one whose formula was its property column's. */
+export const markFromColumn = (c: Cell | undefined): void => { if (c) fromColumn.add(c); };
 
 /** A block of cells taken by Copy, to paste elsewhere. */
 export interface CellBlock {
@@ -476,7 +480,15 @@ interface Entry {
   changes: Change[];
   before?: Place;
   after?: Place;
+  /** The rows or columns it put in or took out, for the cells followed meanwhile (Sheet.follow). */
+  shifts?: Shift[];
 }
+
+type At = { row: number; col: number } | null;
+/** A cell followed while a window that writes to it is open (Sheet.follow). */
+interface Followed { at: At; /** Where it last was. */ last: { row: number; col: number } }
+/** Rows or columns of a sheet put in or taken out: where a cell's key goes, and where each cell followed at the time was before. */
+interface Shift { s: Sheet; axis: 'row' | 'col'; to: (k: number) => number | null; was: Map<Followed, At>; /** Where each was when this was undone, for Redo. */ then: Map<Followed, At> }
 
 let nextSheetUid = 1;
 
@@ -512,7 +524,7 @@ const FEW_BLOCKS = 32, BAND = 64;
 const span = (from: number, to: number): number[] => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
 
 /** Rows (or columns) as runs side by side: [first, last]. */
-function runsIn(list: number[]): [number, number][] {
+export function runsIn(list: number[]): [number, number][] {
   const out: [number, number][] = [];
   for (const i of [...list].sort((a, b) => a - b)) {
     const last = out[out.length - 1];
@@ -561,7 +573,7 @@ export class Sheet {
   rowStyles = new Map<number, CellStyle>();
   /** Property columns. */
   colDefs = new Map<number, ColumnDef>();
-  hiddenRows = new CountedMap<number, true>();
+  hiddenRows = new CountedMap<number, true | 'filter'>();
   hiddenCols = new Map<number, true>();
   merges: Range[] = [];
   /**
@@ -648,7 +660,13 @@ export class Sheet {
   /** The cells whose formula gives an array of one value (=SEQUENCE(1), a FILTER with one match): nothing spills, and A1# is the cell itself. */
   oneCellArrays = new Set<number>();
 
-  constructor(public wb: Workbook, public name: string) {}
+  constructor(public wb: Workbook, private named: string) {}
+
+  get name(): string { return this.named; }
+  set name(name: string) {
+    this.named = name;
+    this.wb.sheetRenamed();
+  }
 
   // ---------------------------------------------------------------- reading
 
@@ -772,8 +790,22 @@ export class Sheet {
   }
 
   /** What a cell typed into an empty one starts with: its block's formatting, else its row's, else its column's. */
-  private emptyStyle(row: number, col: number): CellStyle | undefined {
+  emptyStyle(row: number, col: number): CellStyle | undefined {
     return this.rangeStyleAt(row, col) ?? this.lineStyle(row, col);
+  }
+
+  /** The style a cell without one of its own needs to look at (row, col) as it did where it was, given what an empty cell there starts with (`look`); undefined where it needs none. */
+  lookMoved(look: CellStyle | undefined, row: number, col: number): CellStyle | undefined {
+    return sameStyle(look, this.emptyStyle(row, col)) ? undefined : look ?? this.plainLook;
+  }
+
+  /**
+   * The style for a cell whose row (or, `across`, column) moved away with its look, or was taken out: that of an empty line in its
+   * place, the look of the column it stays in or none, not that of the row filled whole here. Undefined where it needs none.
+   */
+  lookLeft(row: number, col: number, across = false): CellStyle | undefined {
+    const filled = across ? this.colStyles.has(col) && !this.rowStyles.has(row) : this.rowStyles.has(row);
+    return filled && !this.rangeStyleAt(row, col) ? (across ? undefined : this.colStyles.get(col)) ?? this.plainLook : undefined;
   }
 
   /** Show a temporary conditional-format preview without mutating `condFormats` (null clears it). */
@@ -1763,6 +1795,21 @@ export class Sheet {
     this.put('colWidths', this.colWidths, col, px === undefined ? undefined : Math.max(0, Math.round(px)));
   }
 
+  /**
+   * What a file says of columns c1 to c2, as it is read: with no step to undo, which would take ten times the memory of the
+   * settings themselves (a short range in a file sets every column of a sheet). Only for a workbook being opened.
+   */
+  readColumns(c1: number, c2: number, set: { width?: number; hidden?: boolean; style?: CellStyle; level?: number; folded?: number }): void {
+    const width = set.width === undefined ? undefined : Math.max(0, Math.round(set.width));
+    for (let c = Math.max(0, c1); c <= Math.min(c2, MAX_COLS - 1); c++) {
+      if (width !== undefined) this.colWidths.set(c, width);
+      if (set.hidden) this.hiddenCols.set(c, true);
+      if (set.style) this.colStyles.set(c, set.style);
+      if (set.level && set.level > 0) this.colLevels.set(c, Math.min(7, set.level));
+      if (set.folded) this.colFolded.set(c, set.folded);
+    }
+  }
+
   setRowHeight(row: number, px: number | undefined): void {
     if (row < 0 || row >= MAX_ROWS) return;
     this.put('rowHeights', this.rowHeights, row, px === undefined ? undefined : Math.max(0, Math.round(px)));
@@ -1788,8 +1835,9 @@ export class Sheet {
     this.put('rowStyles', this.rowStyles, row, style);
   }
 
-  setRowHidden(row: number, hidden: boolean): void {
-    this.put('hiddenRows', this.hiddenRows, row, hidden ? true : undefined);
+  /** `by` 'filter': a filter leaves the row out. It stays so marked when a group around it folds, until the row shows again. */
+  setRowHidden(row: number, hidden: boolean, by?: 'filter'): void {
+    this.put('hiddenRows', this.hiddenRows, row, hidden ? by ?? this.hiddenRows.get(row) ?? true : undefined);
   }
 
   setColHidden(col: number, hidden: boolean): void {
@@ -2609,6 +2657,50 @@ export class Sheet {
     return false;
   }
 
+  /** Cells followed while rows and columns go in or out (see follow). */
+  private followed = new Set<Followed>();
+  /** Follow a cell while a window that writes to it is open: `at` is where it is now (null: deleted, from `last`). Undo and Redo move it too. */
+  follow(row: number, col: number): { readonly at: { row: number; col: number } | null; readonly last: { row: number; col: number }; stop(): void } {
+    const place = { at: { row, col } as At, last: { row, col }, stop: () => { this.followed.delete(place); } };
+    this.followed.add(place);
+    return place;
+  }
+  /** Move the cells followed as rows or columns go in or out; noted with the change, so Undo and Redo move them too. */
+  private moveFollowed(axis: 'row' | 'col', to: Shift['to']): void {
+    const shift: Shift = { s: this, axis, to, was: new Map(), then: new Map() };
+    this.wb.noteShift(shift);
+    this.followOn(shift);
+  }
+  /** The cells followed go where a shift takes them. */
+  followOn({ to, was, then }: Shift): void {
+    for (const p of this.followed) {
+      was.set(p, p.at);
+      const k = p.at && to(keyOf(p.at.row, p.at.col));
+      if (p.at) p.last = p.at;
+      p.at = k === null ? null : { row: rowOf(k), col: colOf(k) };
+      // (redone: a cell this put in is where it was before the Undo that took it out)
+      const again = then.get(p);
+      if (!p.at && again) p.at = again;
+    }
+  }
+  /** The cells followed go back to where they were before a shift: one followed only since then, to the cell the shift took there. */
+  followBack({ axis, to, was, then }: Shift): void {
+    const max = axis === 'row' ? MAX_ROWS : MAX_COLS;
+    const back = ({ row, col }: { row: number; col: number }): At => {
+      const want = keyOf(row, col), here = axis === 'row' ? row : col;
+      for (let d = 0; d < max; d++) for (const i of [here - d, here + d]) {
+        if (i < 0 || i >= max) continue;
+        const from = axis === 'row' ? { row: i, col } : { row, col: i };
+        if (to(keyOf(from.row, from.col)) === want) return from;
+      }
+      return null;
+    };
+    for (const p of this.followed) {
+      if (p.at) then.set(p, p.at); else then.delete(p);
+      p.at = was.has(p) ? was.get(p)! : p.at && back(p.at);
+    }
+  }
+
   insertRows(at: number, count = 1): void { this.shiftAxis('row', at, count); }
   deleteRows(at: number, count = 1): void { this.shiftAxis('row', at, -count); }
   insertCols(at: number, count = 1): void { this.shiftAxis('col', at, count); }
@@ -2629,14 +2721,15 @@ export class Sheet {
       for (const [, n, v] of moving) if (n !== null) this.put(field, map, n, v);
     };
     shiftMap('cells', this.cells, place);
+    this.moveFollowed('row', place);
     shiftMap('notes', this.notes, place);
-    const row = (r: number) => m.row(r);
+    const row = (r: number) => m.row(r), folds = foldedSpans(this, 'row');
     shiftMap('rowHeights', this.rowHeights, row);
     shiftMap('fittedRows', this.fittedRows, row);
     shiftMap('hiddenRows', this.hiddenRows, row);
     shiftMap('rowStyles', this.rowStyles, row);
     shiftMap('rowLevels', this.rowLevels, row);
-    shiftMap('rowFolded', this.rowFolded, row);
+    putFoldedSpans(this, 'row', folds, row);
     // a list whose items move: the same list back when none did
     const moveList = <T>(list: T[], fn: (x: T) => T | null): T[] => {
       const next = list.map(fn);
@@ -2740,6 +2833,7 @@ export class Sheet {
     }
     const F0 = this.filter?.range;
     const filteredTable = !!F0 && this.tables.some((t) => headless.has(t.id) && t.range.r1 === F0.r1 && rangesOverlap(t.range, F0));
+    this.moveFollowed(axis, moved);
     // the cells: taken out, then put back in their new places (formulas everywhere are fixed below)
     const old = [...this.cells];
     for (const [k] of old) if (moved(k) !== k) this.put('cells', this.cells, k, undefined);
@@ -2757,7 +2851,7 @@ export class Sheet {
       }
     }
     // (what is pushed past the last row or column is dropped, never kept at an index the sheet doesn't have)
-    const edge = axis === 'row' ? MAX_ROWS : MAX_COLS;
+    const edge = axis === 'row' ? MAX_ROWS : MAX_COLS, folds = foldedSpans(this, axis);
     const shiftMap = <V>(field: MapField, map: Map<number, V>, onAxis: boolean) => {
       if (!onAxis) return;
       const entries = [...map];
@@ -2781,8 +2875,7 @@ export class Sheet {
     shiftMap('colDefs', this.colDefs, axis === 'col');
     shiftMap('rowLevels', this.rowLevels, axis === 'row');
     shiftMap('colLevels', this.colLevels, axis === 'col');
-    shiftMap('rowFolded', this.rowFolded, axis === 'row');
-    shiftMap('colFolded', this.colFolded, axis === 'col');
+    putFoldedSpans(this, axis, folds, (i) => (i < at ? i : count < 0 && i < at - count ? null : i + count < edge ? i + count : null));
     // blocks: merged cells and the filter
     const moveRange = (r: Range): Range | null => rangeAfter(r, ch);
     this.moveFreeze(ch);
@@ -2823,9 +2916,15 @@ export class Sheet {
         const { c1, c2 } = t.range, list = Array.from({ length: c2 - c1 + 1 }, (_, i) => t.columns![i] ?? { name: '' });
         if (count < 0) return { columns: list.filter((_, i) => c1 + i < at || c1 + i >= at - count) };
         if (at <= c1 || at > c2) return {};
-        const fresh = Array.from({ length: count }, () => ({ name: '' })), all = [...list.slice(0, at - c1), ...fresh, ...list.slice(at - c1)];
-        const names = tableColumnNames(all.map((x) => x.name));
-        return { columns: all.map((x, i) => ({ ...x, name: names[i] })) };
+        // (the columns there keep their names: a new one takes the next that is free)
+        const had = tableColumnNames(list.map((x) => x.name)), taken = new Set(had.map((n) => n.toLowerCase()));
+        let n = at - c1 + 1;
+        const fresh = Array.from({ length: count }, () => {
+          while (taken.has(`column${n}`)) n++; // bounded: each number is passed over once, for a column that has it
+          return { name: `Column${n++}` };
+        });
+        const kept = list.map((x, i) => ({ ...x, name: had[i] }));
+        return { columns: [...kept.slice(0, at - c1), ...fresh, ...kept.slice(at - c1)] };
       };
       const ts = this.tables.map((t) => ({ ...t, ...named(t), ...(totalsGone(t) ? { totals: false } : {}), ...headerGone(t), range: moveRange(t.range)!, ...(t.sortState ? { sortState: moveSortKept(t.sortState, moveRange) } : {}) })).filter((t) => t.range);
       if (JSON.stringify(ts) !== JSON.stringify(this.tables)) this.setTables(ts);
@@ -2893,6 +2992,7 @@ export class Sheet {
         if (oldFilterRows) {
           const movedRows = axis === 'row' ? moveRange({ r1: oldFilterRows.r1, c1: 0, r2: oldFilterRows.r2, c2: 0 }) : oldFilterRows;
           if (movedRows) for (const r of [...this.hiddenRows.keys()]) if (r >= movedRows.r1 && r <= movedRows.r2) this.setRowHidden(r, false);
+          openShownGroups(this, 'row');
         }
       } else {
         const conditions: Record<number, Condition> = {};
@@ -2937,6 +3037,7 @@ export class Sheet {
       const rows = oldFilterRows;
       const conds = Object.entries(this.filter!.conditions).map(([c, cond]) => [Number(c), cond] as const);
       if (rows) for (const r of [...this.hiddenRows.keys()]) if (r >= rows.r1 && r <= rows.r2 && conds.every(([col, cond]) => this.passes(r, col, cond) !== false)) this.setRowHidden(r, false);
+      openShownGroups(this, 'row');
     }
   }
 
@@ -3026,26 +3127,32 @@ export class Sheet {
     });
     // rows (or columns) hidden by a filter or by hand stay hidden as they move
     const isHidden = (line: number) => (across ? this.hiddenCols.has(line) : this.hiddenRows.has(line));
-    const hidden = keyed.map(({ line }) => isHidden(line));
+    const hidden = keyed.map(({ line }) => isHidden(line)), by = keyed.map(({ line }) => (!across && this.hiddenRows.get(line) === 'filter' ? 'filter' as const : undefined));
     // (with only the lines holding something, each is emptied first: one whose place no other line takes stays empty)
     // (a line that stays where it is is left alone: rewriting it would drop the row height Excel fitted it to)
     const stays = (i: number) => blocks[i].line === dest[i];
     if (sparse) {
+      const dests = new Set(dest);
       for (const [i, { line }] of blocks.entries()) {
         if (stays(i)) continue;
         if (isHidden(line)) { if (across) this.setColHidden(line, false); else this.setRowHidden(line, false); }
-        for (let j = 0; j < width; j++) { const [row, col] = at(line, j); if (this.cell(row, col)) this.setCell(row, col, undefined); if (this.noteAt(row, col)) this.setNote(row, col, undefined); }
+        for (let j = 0; j < width; j++) {
+          const [row, col] = at(line, j);
+          const look = dests.has(line) ? undefined : this.lookLeft(row, col, across);
+          if (this.cell(row, col) || look) this.setCell(row, col, look ? { style: look } : undefined);
+          if (this.noteAt(row, col)) this.setNote(row, col, undefined);
+        }
       }
     }
     blocks.forEach(({ line: from, cells, looks, notes }, i) => {
       if (stays(i)) return;
       const to = dest[i];
-      if (hidden[i] !== isHidden(to)) { if (across) this.setColHidden(to, hidden[i]); else this.setRowHidden(to, hidden[i]); }
+      if (across) { if (hidden[i] !== isHidden(to)) this.setColHidden(to, hidden[i]); } else if (hidden[i] !== isHidden(to) || (hidden[i] && by[i] !== (this.hiddenRows.get(to) === 'filter' ? 'filter' : undefined))) { this.setRowHidden(to, false); this.setRowHidden(to, hidden[i], by[i]); }
       cells.forEach((c, j) => {
         const [row, col] = at(to, j);
         const input = c?.input?.startsWith('=') ? shiftFormula(c.input, across ? 0 : to - from, across ? to - from : 0) : c?.input;
         // (what a cell shows of its row or column filled whole goes with it, and it takes none of the look of the ones it comes to)
-        const style = c?.style ?? (sameStyle(looks[j], this.emptyStyle(row, col)) ? undefined : looks[j] ?? this.plainLook);
+        const style = c?.style ?? this.lookMoved(looks[j], row, col);
         this.setCell(row, col, c ? { ...c, input, style } : style ? { style } : undefined);
         // notes move with their rows, as in Excel
         this.setNote(row, col, notes[j]);
@@ -3066,6 +3173,7 @@ export class Sheet {
       // with no conditions left (or no filter), every row the old filter could have hidden shows again
       const now = f && Object.keys(f.conditions).length ? this.filterRows() : null;
       for (const r of [...this.hiddenRows.keys()]) if (r >= before.r1 && r <= before.r2 && (!now || r < now.r1 || r > now.r2)) this.setRowHidden(r, false);
+      openShownGroups(this, 'row');
     }
     this.applyFilter();
   }
@@ -3116,11 +3224,13 @@ export class Sheet {
   /**
    * Tells whether a row is hidden in the filtered list: commands that work on what is shown pass over it, as Excel's
    * do. (With a filter on, a row of its list hidden by hand is taken for one the filter hides, as a file says only that a
-   * row is hidden: also for a filter from a file that isn't read here, Top 10 say. Rows of no list are not passed over.)
+   * row is hidden: also for a filter from a file that isn't read here, Top 10 say. A row an Advanced Filter in place hid is
+   * passed over too; other rows of no list are not.)
    */
   filteredOut(): (row: number) => boolean {
-    const rows = this.hiddenRows.size && this.filter ? this.filterRows() : null;
-    return rows ? (row) => row >= rows.r1 && row <= rows.r2 && this.hiddenRows.has(row) : () => false;
+    if (!this.hiddenRows.size) return () => false;
+    const rows = this.filter ? this.filterRows() : null;
+    return (row) => this.hiddenRows.get(row) === 'filter' || (!!rows && row >= rows.r1 && row <= rows.r2 && this.hiddenRows.has(row));
   }
 
   /** Hide the rows that fail the filter's conditions and show the rest (as Excel, once, not as cells change). */
@@ -3135,8 +3245,9 @@ export class Sheet {
     if (!conds.length) return;
     for (let row = rows.r1; row <= rows.r2; row++) {
       const pass = conds.every(([col, cond]) => this.passes(row, col, cond) !== false);
-      this.setRowHidden(row, !pass);
+      this.setRowHidden(row, !pass, 'filter');
     }
+    openShownGroups(this, 'row');
   }
 
   /** Show the hidden rows of the filtered table. */
@@ -3144,6 +3255,7 @@ export class Sheet {
     const rows = this.filterRows();
     if (!rows) return;
     for (const r of [...this.hiddenRows.keys()]) if (r >= rows.r1 && r <= rows.r2) this.setRowHidden(r, false);
+    openShownGroups(this, 'row');
   }
 
   /** Does a cell pass a condition? Null when it can't be told yet (a substructure still being matched). */
@@ -3168,6 +3280,8 @@ export class Sheet {
           }
           if (v === null || isError(v)) return op === '<>' && v === null ? want !== '' : false;
           if (typeof want === 'number' && typeof v !== 'number') return op === '<>';
+          // (nor is text more or less than TRUE or FALSE: only a yes/no value is, as in COUNTIF)
+          if (typeof v === 'string' && typeof typed === 'string' && /^(?:true|false)$/i.test(typed) && op !== '=' && op !== '<>') return false;
           // (and text sorts only among text, as in COUNTIF and Advanced Filter: 500 is not less than "m", nor TRUE greater)
           if (typeof want === 'string' && typeof v !== 'string' && op !== '=' && op !== '<>') return false;
           const c = compareValues(v, want);
@@ -3207,6 +3321,31 @@ function allowedSet(cond: { allowed: string[] }): Set<string> {
   let set = allowedSets.get(cond.allowed);
   if (!set) { set = new Set(cond.allowed); allowedSets.set(cond.allowed, set); }
   return set;
+}
+
+/** The references a sum range given through INDEX, IF and the like can start in; null when they aren't all written. */
+function startsIn(n: Node): RefToken[] | null {
+  if (n.t === 'ref') return [n.v];
+  if (n.t === 'num' || n.t === 'str' || n.t === 'bool') return [];
+  if (n.t === 'at') return startsIn(n.x);
+  if (n.t !== 'fn') return null;
+  const picks = n.name === 'INDEX' ? n.args.slice(0, 1) : n.name === 'IF' || n.name === 'CHOOSE' ? n.args.slice(1) : n.name === 'IFERROR' || n.name === 'IFNA' ? n.args : [];
+  const all = picks.map(startsIn);
+  return all.length && all.every((x) => x) ? all.flatMap((x) => x!) : null;
+}
+
+/** The cells a sum range picked by INDEX(B1:B9,2) or IF(A1,B1,C1) can take in, from any it can start at (for sumRangesIn's `other`); null when they aren't all written. */
+export function sumRangesFrom(criteria: RefToken | Node, sum: Node): RefToken[] | null {
+  const from = 't' in criteria ? null : startsIn(sum);
+  if (!from || from.some((x) => x.broken || x.spill)) return null;
+  const tested = criteria as RefToken;
+  // (how many cells # stands for isn't written)
+  if (tested.broken || tested.spill) return null;
+  const R = refRange(tested);
+  return from.map((x) => {
+    const T = refRange(x), b = { ...x.a, row: Math.min(MAX_ROWS - 1, T.r2 + R.r2 - R.r1), col: Math.min(MAX_COLS - 1, T.c2 + R.c2 - R.c1) };
+    return { ...x, kind: 'range', a: { ...x.a, row: T.r1, col: T.c1 }, b };
+  });
 }
 
 /**
@@ -3291,7 +3430,7 @@ const WORDS = /[\p{L}\p{M}\p{Nd}_.]+/gu;
 function usesName(text: string, names: ReadonlySet<string>): boolean {
   // (looked for as words first: reading a formula into its parts takes far longer, and most use none)
   if (!names.size || !(text.toLowerCase().match(WORDS) ?? []).some((w) => names.has(w))) return false;
-  for (const n of namesUsed(text)) if (names.has(n)) return true;
+  for (const n of namesUsed(text)) if (names.has(nameParts(n).name)) return true;
   return false;
 }
 
@@ -3530,16 +3669,19 @@ export class Workbook {
     return this.sheets[this.active];
   }
 
-  /** The place of each sheet as it was last found, by its name in lower case (not taken without a look at the sheet there). */
-  private sheetPlaces = new Map<string, number>();
+  /** Each sheet by its name in lower case (the first of two alike), and the list they were in; made again when a sheet is renamed or the list changes. */
+  private sheetsByName: { sheets: Sheet[]; count: number; by: Map<string, Sheet> } | null = null;
+
+  /** A sheet has another name (called by Sheet). */
+  sheetRenamed(): void { this.sheetsByName = null; }
 
   sheetNamed(name: string): Sheet | undefined {
-    const low = name.toLowerCase(), at = this.sheetPlaces.get(low), had = at === undefined ? undefined : this.sheets[at];
-    if (had?.name.toLowerCase() === low) return had;
-    const i = this.sheets.findIndex((s) => s.name.toLowerCase() === low);
-    if (i < 0) { this.sheetPlaces.delete(low); return undefined; }
-    this.sheetPlaces.set(low, i);
-    return this.sheets[i];
+    let at = this.sheetsByName;
+    if (!at || at.sheets !== this.sheets || at.count !== this.sheets.length) {
+      at = this.sheetsByName = { sheets: this.sheets, count: this.sheets.length, by: new Map() };
+      for (const s of this.sheets) { const low = s.name.toLowerCase(); if (!at.by.has(low)) at.by.set(low, s); }
+    }
+    return at.by.get(name.toLowerCase());
   }
 
   /** The sheets a 3-D reference's sheet part (Jan:Mar) names, from first to last; none when it names a sheet of its own, or either end is no sheet. */
@@ -3548,6 +3690,14 @@ export class Workbook {
     if (at < 0 || this.sheetNamed(name)) return [];
     const i = this.sheets.indexOf(this.sheetNamed(name.slice(0, at)) as Sheet), j = this.sheets.indexOf(this.sheetNamed(name.slice(at + 1)) as Sheet);
     return i < 0 || j < 0 ? [] : this.sheets.slice(Math.min(i, j), Math.max(i, j) + 1);
+  }
+
+  /** What a reference's sheet part that names no sheet lacks: the end of a span (Jan:Mar) that isn't there, or the whole of it. */
+  private missingSheet(name: string): string {
+    const at = name.indexOf(':');
+    if (at < 0) return name;
+    const [a, b] = [name.slice(0, at), name.slice(at + 1)];
+    return this.sheetNamed(a) ? b : this.sheetNamed(b) ? a : name;
   }
 
   /** "Sheet2", "Sheet3"… not yet used. */
@@ -3611,6 +3761,11 @@ export class Workbook {
     }
   }
 
+  /** Rows or columns put in or taken out by the change being made, for the cells followed when it is undone or redone. */
+  noteShift(shift: Shift): void {
+    if (this.tx) (this.tx.entry.shifts ??= []).push(shift);
+  }
+
   canUndo(): boolean { return this.undoList.length > 0; }
   canRedo(): boolean { return this.redoList.length > 0; }
   get undoLabel(): string { return this.undoList[this.undoList.length - 1]?.label ?? ''; }
@@ -3621,6 +3776,7 @@ export class Workbook {
     const e = this.undoList.pop();
     if (!e) return null;
     for (let i = e.changes.length - 1; i >= 0; i--) this.applyChange(e.changes[i], 'before');
+    for (const sh of (e.shifts ?? []).slice().reverse()) sh.s.followBack(sh);
     this.redoList.push(e);
     this.edits++;
     this.recalcAfter(e.changes, 'before');
@@ -3632,6 +3788,7 @@ export class Workbook {
     const e = this.redoList.pop();
     if (!e) return null;
     for (const c of e.changes) this.applyChange(c, 'after');
+    for (const sh of e.shifts ?? []) sh.s.followOn(sh);
     this.undoList.push(e);
     this.edits++;
     this.recalcAfter(e.changes);
@@ -3861,7 +4018,9 @@ export class Workbook {
         if (!on.has(low)) on.set(low, n);
       }
     }
-    const low = name.toLowerCase();
+    // (Data!Loc: the name Loc of the sheet Data, and no other)
+    const { sheet, name: own } = nameParts(name), low = own.toLowerCase();
+    if (sheet !== undefined) { const on = this.sheetNamed(sheet); return on && at.by.get(on)?.get(low); }
     return (home && at.by.get(home)?.get(low)) ?? at.by.get(undefined)?.get(low);
   }
 
@@ -4069,7 +4228,7 @@ export class Workbook {
       if (own.has(i)) continue;
       if (t.t === 'fn' && !BUILT_IN.has(t.v.toUpperCase()) && !this.nameFor(t.v, home)) return `there is no function called ${t.v}`;
       if (t.t === 'name' && !this.nameFor(t.v, home)) return `there is no name or cell called ${t.v}`;
-      if (t.t === 'ref' && t.v.sheet !== undefined && !this.sheetNamed(t.v.sheet) && !this.sheetsSpanned(t.v.sheet).length) return `there is no sheet called ${t.v.sheet}`;
+      if (t.t === 'ref' && t.v.sheet !== undefined && !this.sheetNamed(t.v.sheet) && !this.sheetsSpanned(t.v.sheet).length) return `there is no sheet called ${this.missingSheet(t.v.sheet)}`;
     }
     return null;
   }
@@ -4128,12 +4287,12 @@ export class Workbook {
     let refs = this.refsByText.get(key);
     if (refs) return refs;
     // names that use each other (Rate =Base*2, Base =Rate+1): a name already being followed adds only its own references
-    if (this.refsBusy.has(text)) return formulaRefs(text);
-    this.refsBusy.add(text);
+    if (this.refsBusy.has(key)) return formulaRefs(text);
+    this.refsBusy.add(key);
     try {
       refs = this.namedRefsIn(text, home);
     } finally {
-      this.refsBusy.delete(text);
+      this.refsBusy.delete(key);
     }
     if (this.refsByText.size > 500000) this.refsByText.clear();
     this.refsByText.set(key, refs);
@@ -4150,7 +4309,7 @@ export class Workbook {
       for (const n of this.names) {
         const low = n.name.toLowerCase();
         if (isRelativeName(n)) todo.push(low);
-        for (const u of this.partsOf(n).used) { const l = users.get(u); if (l) l.push(low); else users.set(u, [low]); }
+        for (const word of this.partsOf(n).used) { const u = nameParts(word).name, l = users.get(u); if (l) l.push(low); else users.set(u, [low]); }
       }
       set = new Set();
       while (todo.length) {
@@ -4164,23 +4323,41 @@ export class Workbook {
     return set;
   }
 
+  /**
+   * The references of a name a formula on `home` uses, as that formula reads them: a sheet's own name, used from another
+   * sheet (Data!Mass), reads its own sheet's cells and names, so a reference of it that names no sheet names that one here.
+   */
+  private refsFrom(refs: RefToken[], n: DefinedName, home: Sheet): RefToken[] {
+    const own = n.sheet;
+    return own && own !== home ? refs.map((r) => (r.sheet === undefined ? { ...r, sheet: own.name } : r)) : refs;
+  }
+
   /** The references of a formula in a cell, those of the names it uses as that cell reads them. */
-  private refsAt(text: string, home: Sheet, row: number, col: number): RefToken[] {
+  refsAt(text: string, home: Sheet, row: number, col: number): RefToken[] {
     const names = this.relativeNames();
     if (!names || !usesName(text, names)) return this.refsIn(text, home);
-    const used: DefinedName[] = [], seen = new Set<DefinedName>();
-    const add = (words: Iterable<string>) => {
-      for (const w of words) { const n = this.nameFor(w, home); if (n && !seen.has(n)) { seen.add(n); used.push(n); } }
+    // (each name with the sheet its own names are looked for on: one name of the workbook's can be used from two)
+    const used: { n: DefinedName; on: Sheet }[] = [], seen = new Map<Sheet, Set<DefinedName>>();
+    const add = (words: Iterable<string>, from: Sheet) => {
+      for (const w of words) {
+        const n = this.nameFor(w, from);
+        if (!n) continue;
+        const on = n.sheet ?? from;
+        let had = seen.get(on);
+        if (!had) seen.set(on, (had = new Set()));
+        if (!had.has(n)) { had.add(n); used.push({ n, on }); }
+      }
     };
-    add(namesUsed(text));
-    for (let i = 0; i < used.length; i++) add(this.partsOf(used[i]).used);
+    add(namesUsed(text), home);
+    for (let i = 0; i < used.length; i++) add(this.partsOf(used[i].n).used, used[i].on);
     const out = formulaRefs(text);
-    const sums = (tree: Node | CellError) => { if (!isError(tree)) pushAll(out, sumRangesIn(tree, (name) => this.nameReference(name, home, { row, col }))); };
-    if (SUMS_IF.test(text)) sums(this.parse(text));
-    for (const n of used) {
+    const sums = (tree: Node | CellError, on: Sheet): RefToken[] => (isError(tree) ? [] : sumRangesIn(tree, (name) => this.nameReference(name, on, { row, col })));
+    if (SUMS_IF.test(text)) pushAll(out, sums(this.parse(text), home));
+    for (const { n, on } of used) {
       const relative = isRelativeName(n);
-      for (const r of this.partsOf(n).refs) out.push(relative ? nameRefAt(r, row, col) : r);
-      if (SUMS_IF.test(n.formula)) sums(this.nameTree(n, { row, col }));
+      const refs = this.partsOf(n).refs.map((r) => (relative ? nameRefAt(r, row, col) : r));
+      if (SUMS_IF.test(n.formula)) pushAll(refs, sums(this.nameTree(n, { row, col }), on));
+      for (const r of refs) out.push(r.sheet === undefined && on !== home ? { ...r, sheet: on.name } : r);
     }
     return out;
   }
@@ -4201,12 +4378,15 @@ export class Workbook {
 
   private nameReference(name: string, home: Sheet, at?: { row: number; col: number }): RefToken | undefined {
     // A chain of aliases can visit at most this many names before repeating one.
+    let on = home;
     for (let depth = 0; depth < this.names.length; depth++) {
-      const d = this.nameFor(name, home);
+      const d = this.nameFor(name, on);
       if (!d) return undefined;
+      // (a sheet's own name uses the names of its sheet)
+      on = d.sheet ?? on;
       const tree = this.nameTree(d, at);
       if (isError(tree)) return undefined;
-      if (tree.t !== 'name') return tree.t === 'ref' ? tree.v : undefined;
+      if (tree.t !== 'name') return tree.t !== 'ref' ? undefined : tree.v.sheet === undefined && on !== home ? { ...tree.v, sheet: on.name } : tree.v;
       name = tree.v;
     }
     return undefined;
@@ -4229,7 +4409,7 @@ export class Workbook {
         if (seen.has(low)) continue;
         seen.add(low);
         const n = this.nameFor(low, home);
-        if (n && n.formula !== text) refs = [...refs, ...this.refsIn(n.formula, home)];
+        if (n && (n.formula !== text || (n.sheet ?? home) !== home)) refs = [...refs, ...this.refsFrom(this.refsIn(n.formula, n.sheet ?? home), n, home)];
       }
     }
     // (each once: names that each use all of the next ones' would otherwise come to a number growing with every level)
@@ -5273,14 +5453,14 @@ export class Workbook {
     for (const i of order) { this.evaluateNode(g.nodes[i]); g.nodes[i].s.valuesGen++; }
   }
 
-  /** A formula written for cell `home`, worked out as if moved to (row, col) of a sheet (conditional formatting's formula rules). */
+  /** A formula written for cell `home`, worked out as the cell at (row, col) of a sheet reads it (conditional formatting's formula rules): references go round the sheet's edges, as in Excel. */
   formulaAt(s: Sheet, formula: string | Node, home: { row: number; col: number }, row: number, col: number): Value {
     // read once, then moved as a tree for each cell
     const tree = typeof formula === 'string' ? this.parse(formula.startsWith('=') ? formula : '=' + formula) : formula;
     try {
       const host = this.hostFor(s);
       host.home = { row, col };
-      return tree instanceof CellError ? tree : this.withNames(() => evaluate(shiftTree(tree, row - home.row, col - home.col), host));
+      return tree instanceof CellError ? tree : this.withNames(() => evaluate(nameTreeAt(tree, row - home.row, col - home.col), host));
     } catch (e) {
       return formulaFailed(e);
     }
@@ -5298,7 +5478,7 @@ export class Workbook {
     try {
       const host = this.hostFor(s);
       host.home = { row, col };
-      return this.withNames(() => evaluateArg(row === home.row && col === home.col ? tree : shiftTree(tree, row - home.row, col - home.col), host));
+      return this.withNames(() => evaluateArg(nameTreeAt(tree, row - home.row, col - home.col), host));
     } catch (e) {
       return formulaFailed(e);
     }
@@ -5485,8 +5665,8 @@ export class Workbook {
   private namesBusy = new Set<DefinedName>();
   /** How many times a name was found using itself (a name's answer found inside such a loop isn't kept). */
   private nameLoops = 0;
-  /** The names' answers for the formula being worked out now (withNames); null outside one. */
-  private nameMemo: Map<DefinedName, { v: ReturnType<typeof evaluateArg>; ref: Given }> | null = null;
+  /** The names' answers for the formula being worked out now (withNames), by the sheet whose names they use; null outside one. */
+  private nameMemo: Map<Sheet, Map<DefinedName, { v: ReturnType<typeof evaluateArg>; ref: Given }>> | null = null;
   /**
    * Work out one formula (a cell's, or one of conditional formatting, data validation, a dashboard or a preview),
    * each name it uses once: afresh for each formula, as the cells the names read may have changed since the last one.
@@ -5643,7 +5823,7 @@ export class Workbook {
         const s = sheetOf(sheet);
         if (!s) return false;
         if (s.hiddenRows.has(row)) {
-          if (hidden) return true;
+          if (hidden || s.hiddenRows.get(row) === 'filter') return true;
           const fr = s.filter && Object.keys(s.filter.conditions).length ? s.filterRows() : null;
           if (fr && row >= fr.r1 && row <= fr.r2) return true;
         }
@@ -5659,19 +5839,28 @@ export class Workbook {
         // next 40 times over four levels would otherwise be worked out 40⁴ times; not one
         // worked out inside a name loop, whose answer depends on where it began. No function here gives a new answer at
         // each use; one that did, a random number, would have to keep the names that reach it out of this)
-        const memo = this.nameMemo;
+        // (a sheet's own name, used from another sheet, reads its own sheet's cells and names)
+        const on = d.sheet ?? home, memos = this.nameMemo;
+        let memo = memos?.get(on);
+        if (memos && !memo) memos.set(on, (memo = new Map()));
         const kept = memo?.get(d);
-        if (kept) { giveRef(kept.ref); return kept.v; }
+        // (what it is a reference to, as this sheet reads it: no sheet named there is its own)
+        const give = (r: Given) => giveRef(on === home ? r : refOnSheet(r, on.name));
+        if (kept) { give(kept.ref); return kept.v; }
         const tree = this.nameTree(d, h!.home);
         if (tree instanceof CellError) return tree;
         this.namesBusy.add(d);
-        const loops = this.nameLoops;
+        const loops = this.nameLoops, host = on === home ? h! : this.hostFor(on), was = host.home;
+        host.home = h!.home;
         try {
-          const v = evaluateArg(tree, h!);
+          const v = evaluateArg(tree, host);
           // (what the name is a reference to goes with its value, for ROW, ROWS and SUMIF)
-          if (memo && this.nameLoops === loops) memo.set(d, { v, ref: givenRef() });
+          const ref = givenRef();
+          if (memo && this.nameLoops === loops) memo.set(d, { v, ref });
+          give(ref);
           return v;
         } finally {
+          host.home = was;
           this.namesBusy.delete(d);
         }
       },

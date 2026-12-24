@@ -800,6 +800,19 @@ function plainH(doc: Doc, id: number): boolean {
 }
 
 /**
+ * The plain hydrogens left out of repeat groups (`inner`: the atoms inside the brackets) that are otherwise whole among
+ * `atoms`: the group is there all the same, and a hydrogen not taken is on its atom either way.
+ */
+export function hydrogensOfGroups(doc: Doc, atoms: ReadonlySet<number>, groups: readonly { inner: readonly number[] }[]): number[] {
+  const out = new Set<number>();
+  for (const g of groups) {
+    const left = g.inner.filter((id) => !atoms.has(id));
+    if (left.length && left.length < g.inner.length && left.every((id) => plainH(doc, id) && doc.neighbors(id).every((n) => atoms.has(n.id)))) for (const id of left) out.add(id);
+  }
+  return [...out];
+}
+
+/**
  * Two substituents on one ring atom are the same group: their bonds to the ring, and the whole of
  * each group (element, isotope, label, charge, radical, the order of each bond), so an ethyl and a
  * vinyl, an H and a D, or an n-nonyl and an n-decyl are different. Compared by refining atom
@@ -1565,7 +1578,9 @@ function puckeredRings(doc: Doc, atoms: Set<number>, lay: RingLayout | null, fla
         const nl = Math.hypot(n[0], n[1], n[2]);
         if (!nl) continue;
         const off = Math.max(...pts.map((p) => Math.abs(((p.x - c[0]) * n[0] + (p.y - c[1]) * n[1] + (p.depth! - c[2]) * n[2]) / nl)));
-        if (off > 0.15 * L) out.push(r);
+        // (0.12: a bicyclo[3.2.0]heptane's rings stand 0.14 to 0.15 off, by the bond length its style or
+        // its drawn bonds give; Chem4Word files know only the second, and lost its configuration)
+        if (off > 0.12 * L) out.push(r);
       }
     }
   }
@@ -1575,6 +1590,18 @@ function puckeredRings(doc: Doc, atoms: Set<number>, lay: RingLayout | null, fla
     for (const x of r) for (const o of byAtom.get(x) ?? []) if (o !== r) { const k = (seen.get(o) ?? 0) + 1; if (k >= 2) return true; seen.set(o, k); }
     return false;
   });
+}
+
+/**
+ * Whether these atoms could hold a ring in perspective (shapedRingIn) once they are read from a file: they have a ring
+ * and aren't on the grid of flat hexagons. In a cage, which of its rings shapedRingIn meets goes by the order of the bonds, which a file read again
+ * has otherwise than the drawing saved: this doesn't.
+ */
+export function mayHaveShapedRing(doc: Doc, atoms: Set<number>): boolean {
+  if (atoms.size < 6) return false;
+  let ends = 0;
+  for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) if (!outsideValence(doc.bonds.get(bid)!)) ends++;
+  return ends / 2 >= atoms.size && !onHexGrid(doc, atoms);
 }
 
 /**
@@ -2223,36 +2250,6 @@ export function dropChairDepths(doc: Doc, chairs: readonly ShapedChairs[]): void
     const same = rings.every(({ ring, depth }) => !ring.every((x) => doc.atoms.has(x)) || shapeRead(doc, ring)?.depth.every((d, i) => d * depth[i] >= 0));
     if (!same) for (const id of ids) doc.updateAtom(id, { depth: depths.get(id)! });
   }
-}
-
-/**
- * The handedness (drawnHand's sign) each stereocentre of these atoms has as the chemistry engine is shown it: by the
- * shape of its chair (flatStandIn's wedges), or by a wedge in the drawing. Centres nothing shows are left out.
- */
-function handsShown(doc: Doc, atoms: Set<number>): Map<number, number> {
-  const st = flatStandIn(doc, atoms), d = st ? laidOut(doc, atoms, st) : doc, out = new Map<number, number>();
-  for (const c of possibleStereocentres(d, atoms)) for (const bid of d.adj.get(c) ?? []) {
-    const b = d.bonds.get(bid)!, s = stereoSense(b);
-    if ((s !== 'up' && s !== 'down') || stereoAnchor(d, b) !== c) continue;
-    const hand = drawnHand(d, c, bid, s === 'up');
-    if (hand) { out.set(c, hand); break; }
-  }
-  return out;
-}
-
-/**
- * Take a structure's depths away (`flat`), unless a stereocentre would read as its mirror image, or as none, without
- * them: a chair rotated by more than about a quarter turn looks as its mirror image does (coordinators #1815). False:
- * it keeps them. Call inside an edit.
- */
-export function flatUnlessMirrored(doc: Doc, atoms: Iterable<number>, flat: () => void): boolean {
-  const ids = new Set(atoms), was = handsShown(doc, ids);
-  const depths = [...ids].map((id) => { const a = doc.atoms.get(id); return { id, depth: a?.depth, xyz: a?.xyz }; });
-  flat();
-  const now = handsShown(doc, ids);
-  if (![...was].some(([c, hand]) => now.get(c) !== hand)) return true;
-  for (const { id, depth, xyz } of depths) if (doc.atoms.has(id)) doc.updateAtom(id, { depth, xyz });
-  return false;
 }
 
 /** Turn atoms on the page (`turn`), their chairs staying the molecules they are read as (coordinators #1763). Call inside an edit. */

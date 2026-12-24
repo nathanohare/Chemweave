@@ -8,6 +8,7 @@ import { withoutBom } from '../text/bom';
 import { cleanRef, findDuplicate, newRefId, type Reference } from '../document/references';
 import type { Contents } from '../model';
 import { formulaCharacters } from '../chem/formula';
+import { differentIsomers, leftOutStereo } from '../chem/left-out-stereo';
 
 /** A reference in the library: a file's reference plus what only the library keeps. */
 export interface LibReference extends Reference {
@@ -272,16 +273,28 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
       if (z && (!had || x.modified > had.modified)) newest.set(z, x);
     }
     const out: T[] = [];
-    // (the item that keeps each id, and once a second comes under it, what those met so far hold: each is
-    // written out once, however many share the id)
-    const kept = new Map<string, { first: T; held: Set<string> | null }>();
+    const counted = (x: T | null): x is T => { const z = x && zoteroKey(x); return !!x && !(z && newest.get(z) !== x); };
+    // (of items that share an id, the one that keeps it: the first added, and of those the first by what they
+    // hold, not by their order, which another computer's copy of the library can have the other way round: both
+    // copies give each the same id, and merged they are two items, not three)
+    const first = new Map<string, T>(), shared = new Set<string>();
+    const addedAt = (x: T): number => (x as { added?: number }).added ?? 0;
     for (const x of xs) {
-      if (!x) continue;
-      const z = zoteroKey(x);
-      if (z && newest.get(z) !== x) continue;
-      const had = kept.get(x.id);
-      if (!had) { kept.set(x.id, { first: x, held: null }); out.push(x); continue; }
-      const held = had.held ??= new Set([holds(had.first)]);
+      if (!counted(x)) continue;
+      const had = first.get(x.id);
+      if (!had) { first.set(x.id, x); continue; }
+      shared.add(x.id);
+      if (addedAt(x) < addedAt(had) || (addedAt(x) === addedAt(had) && holds(x) < holds(had))) first.set(x.id, x);
+    }
+    // (what those met so far under a shared id hold: each is written out once, however many share it)
+    const met = new Map<string, Set<string>>();
+    for (const x of xs) {
+      if (!counted(x)) continue;
+      if (!shared.has(x.id)) { out.push(x); continue; }
+      const keeper = first.get(x.id)!;
+      const held = met.get(x.id) ?? new Set([holds(keeper)]);
+      met.set(x.id, held);
+      if (x === keeper) { out.push(x); continue; }
       const own = holds(x);
       if (held.has(own)) continue;
       held.add(own);
@@ -527,25 +540,43 @@ export function compoundTitle(c: LibCompound): string {
   return [c.label, c.name || c.synonyms[0] || formulaCharacters(c.formula) || (c.unit ? 'Polymer' : '')].filter(Boolean).join(' · ') || 'Unnamed compound';
 }
 
-/** The compound with this structure (the same SMILES), if the library has one. */
-export function compoundBySmiles(lib: LibraryData, smiles: string): LibCompound | null {
+/**
+ * Of structures with one SMILES, the place of the one that a drawing is: one drawn as the same isomer, else the first that isn't
+ * surely another (cisplatin and transplatin, the enantiomers of an allene), or -1. `isomer` gives a molfile's leftOutStereo.
+ */
+export function sameIsomer(molfiles: readonly string[], molfile: string, isomer: (molfile: string) => string = leftOutStereo): number {
+  const mine = isomer(molfile), exact = mine ? molfiles.findIndex((x) => isomer(x) === mine) : -1;
+  return exact >= 0 ? exact : molfiles.findIndex((x) => !differentIsomers(mine, isomer(x)));
+}
+
+/** leftOutStereo, worked out once for each molfile. */
+export function keptIsomers(): (molfile: string) => string {
+  const had = new Map<string, string>();
+  return (molfile) => { let x = had.get(molfile); if (x === undefined) had.set(molfile, x = leftOutStereo(molfile)); return x; };
+}
+
+/** The compound with this structure (the same SMILES, and not surely another isomer by its molfile), if the library has one. */
+export function compoundBySmiles(lib: LibraryData, smiles: string, molfile = ''): LibCompound | null {
   if (!smiles) return null;
-  return lib.compounds.find((c) => c.smiles === smiles) ?? null;
+  const all = lib.compounds.filter((c) => c.smiles === smiles);
+  return (molfile && all.length ? all[sameIsomer(all.map((c) => c.molfile), molfile)] : all[0]) ?? null;
 }
 
 /**
- * Note that compounds were seen in a file: for each structure found there (by SMILES, with the
- * number it had), each library compound with that structure remembers the file. Gives the
+ * Note that compounds were seen in a file: for each structure found there (by SMILES, and its
+ * molfile where given, with the number it had), each library compound with that structure remembers the file. Gives the
  * library unchanged (the same object) when nothing new was learned.
  */
-export function noteMentions(lib: LibraryData, path: string, found: { smiles: string; label?: string }[], now = Date.now()): LibraryData {
+export function noteMentions(lib: LibraryData, path: string, found: { smiles: string; label?: string; molfile?: string }[], now = Date.now()): LibraryData {
   if (!path || !found.length) return lib;
-  const bySmiles = new Map<string, string | undefined>();
-  for (const f of found) if (f.smiles && (!bySmiles.has(f.smiles) || (!bySmiles.get(f.smiles) && f.label))) bySmiles.set(f.smiles, f.label);
+  const bySmiles = new Map<string, typeof found>();
+  for (const f of found) { const l = bySmiles.get(f.smiles); if (l) l.push(f); else if (f.smiles) bySmiles.set(f.smiles, [f]); }
+  const isomer = keptIsomers();
   let changed = false;
   const compounds = lib.compounds.map((c) => {
-    if (!bySmiles.has(c.smiles)) return c;
-    const label = bySmiles.get(c.smiles);
+    const here = bySmiles.get(c.smiles)?.filter((f) => !f.molfile || !differentIsomers(isomer(f.molfile), isomer(c.molfile)));
+    if (!here?.length) return c;
+    const label = here.find((f) => f.label)?.label;
     const had = c.files.find((m) => m.path === path);
     // seen again within the hour with the same number: nothing to keep
     if (had && had.label === label && now - had.seen < 3600_000) return c;

@@ -17,6 +17,8 @@ export interface Block {
   w: number;
   /** Worked out by a function rather than read from cells: where one value is wanted, its first is taken. */
   array?: boolean;
+  /** Read from cells by A1#: an array though it is one cell. */
+  spilled?: true;
   /** Read from cells: the row and column of its top left cell (for @, which picks the cell in the formula's own row or column). */
   at?: { r: number; c: number };
   /** Read from cells on another sheet: its name (unset: the formula's own sheet). */
@@ -248,6 +250,18 @@ export function meanOf(xs: number[], ns: number[]): number {
   let s = 0, n = 0;
   for (let i = 0; i < xs.length; i++) { s += xs[i] * ns[i]; n += ns[i]; }
   return s / n;
+}
+
+/**
+ * How far each number is from the mean of them all (`ns` of each), and that mean, both taken from the first number on: the mean of
+ * numbers near 1E15 can fall between those that can be held, but their differences are exact. `past`: how far any number is from it.
+ */
+export function offMean(xs: number[], ns: number[]): { mean: number; off: number[]; past: (x: number) => number } {
+  if (!xs.length) return { mean: NaN, off: [], past: () => NaN };
+  const first = xs[0], from = xs.map((x) => x - first), m = meanOf(from, ns);
+  // (from -1E308 to 1E308, a difference is past the largest number where the mean isn't)
+  if (!Number.isFinite(m) || !from.every(Number.isFinite)) { const mean = meanOf(xs, ns); return { mean, off: xs.map((x) => x - mean), past: (x) => x - mean }; }
+  return { mean: first + m, off: from.map((d) => d - m), past: (x) => x - first - m };
 }
 
 /** Every value of an argument, row by row (only the cells a block holds). */

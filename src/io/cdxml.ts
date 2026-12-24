@@ -17,7 +17,7 @@ import { hybridsOnPage, readHybridAtom, readHybridBond } from '../chem/hybrid';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
 import { soundEnergyZeros } from '../design/energy';
-import { soundShapeField } from './clip-check';
+import { soundCrystalLook, soundShapeField } from './clip-check';
 import { farPlacesRead, MAX_PLACE, placesOf } from './far-places';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedBy, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
@@ -46,12 +46,12 @@ import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainB
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { rasterSize } from '../render/image-header';
 import { emfToSvg } from '../render/emf-read';
-import { emfInWmf } from '../render/wmf-read';
+import { bmpOfDib, dibInWmf, emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
 import { TABLE_TAG, cellLabelText, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, withTableMarks, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
-import { cleanScheme } from '../drawing-styles';
+import { STYLE_ARROW_LIMITS, cleanScheme } from '../drawing-styles';
 import { cleanTiedLook } from '../editor/tied-look';
 import { freshBox, withoutBook, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
@@ -60,13 +60,15 @@ import { crystalSrc, type PlateData } from '../design/plates';
 import { wholeSize } from '../render/crop';
 import { cdObjectPicture } from './chemdraw-objects';
 import { depthsFromWedges, drawnDepthWedges, drawnHand, keepShapeWedges, shapedRingIn, unreadShapedRing } from '../chem/ring-views';
-import { stereoAnchor, stereoSense } from '../chem/stereo';
+import { wedgeEnd } from '../chem/stereo';
 
 /** Said on opening a file with a chair whose wedge disagrees with its shape (#321 on #1148). */
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
+/** Said on opening a chair saved here with a wedge drawn by hand that disagrees with its shape: neither is changed. */
+export const CHAIR_WEDGE_KEPT_NOTE = 'A wedge or hash on a ring drawn as a chair disagrees with the ring\'s shape. Both are kept as drawn: check it, as the configuration is not clear.';
 /** Said of a file whose fused or bridged rings are drawn in perspective with nothing to tell their stereochemistry (unreadShapedRing). */
 export const UNREAD_SHAPE_NOTE = 'Fused or bridged rings are drawn in perspective with nothing in the file to tell front from back, so their stereochemistry can\'t be read. Add wedges, or draw them again from a template, if you need it.';
-import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
+import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, drawnPrint, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
 import { maxOf, minOf, pushAll } from './min-max';
 import { addCount, CDX_OBJECT, cdxObjectName, skippedText } from './chemdraw-names';
 import { cutTo } from '../text/space-runs';
@@ -399,10 +401,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (typeof v.font === 'string' && v.font.trim()) doc.style.arrowTextFont = v.font.trim().slice(0, 80);
       if (typeof v.resultsSize === 'number' && v.resultsSize > 0 && v.resultsSize < 400) doc.style.resultsTextSize = v.resultsSize;
       if (typeof v.resultsFont === 'string' && v.resultsFont.trim()) doc.style.resultsTextFont = v.resultsFont.trim().slice(0, 80);
-      const pt = (x: unknown) => (typeof x === 'number' && x > 0 && x <= 30 ? x : undefined);
-      if (pt(v.width)) doc.style.arrowWidth = pt(v.width);
-      if (pt(v.head)) doc.style.arrowHeadLength = pt(v.head);
-      if (pt(v.headWidth)) doc.style.arrowHeadWidth = pt(v.headWidth);
+      const pt = (x: unknown, k: keyof typeof STYLE_ARROW_LIMITS) => (typeof x === 'number' && x > 0 && x <= 30 ? Math.max(STYLE_ARROW_LIMITS[k][0], x) : undefined);
+      if (pt(v.width, 'arrowWidth')) doc.style.arrowWidth = pt(v.width, 'arrowWidth');
+      if (pt(v.head, 'arrowHeadLength')) doc.style.arrowHeadLength = pt(v.head, 'arrowHeadLength');
+      if (pt(v.headWidth, 'arrowHeadWidth')) doc.style.arrowHeadWidth = pt(v.headWidth, 'arrowHeadWidth');
       const scheme = cleanScheme(v.scheme);
       if (scheme) doc.style.scheme = scheme;
       const id = cleanTiedLook((v as { id?: unknown }).id), tied = cleanTiedLook((v as { tied?: unknown }).tied);
@@ -1778,9 +1780,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const whole = curves.length === seen?.curves;
     const at = (w: { at: number }) => curves[w.at] as Element | undefined;
     // (never one of the open lines inside a shape, a hot plate's or a funnel's, where the outline written was closed)
-    // (where it was open too, a funnel's, the one along the fill)
+    // (and where its fill is still there, the one along it: not a small circle of a thought bubble, closed too)
     const filled = !whole && fill && at(fill) && fills(at(fill)!) ? at(fill) : undefined;
-    const mayBe = (c: Element | undefined): c is Element => !!c && !fills(c) && (whole || !line || (line.bits & 1 ? !!(type(c) & 1) : !filled || alike(c, filled)));
+    const mayBe = (c: Element | undefined): c is Element => !!c && !fills(c) && (whole || !line || ((!(line.bits & 1) || !!(type(c) & 1)) && (!filled || alike(c, filled))));
     const outline = !line ? undefined : mayBe(at(line)) ? at(line) : curves.find(mayBe) ?? (whole ? at(line) : undefined);
     // (the outline deleted there and lines inside it left: the curves are read as they are, as a shape has both or neither)
     if (line && !outline && curves.some((c) => !fills(c))) return false;
@@ -1928,7 +1930,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
             try {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === PLATE_TAG)?.getAttribute('Value');
               const got = tag ? JSON.parse(tag) as PlateData : undefined;
-              if (got?.kind === 'crystal' && got.crystal && soundShapeField('plate', got)) plate = got;
+              if (got?.kind === 'crystal' && got.crystal && soundShapeField('plate', got)) plate = soundCrystalLook(got);
             } catch { plate = undefined; }
             // (a crop cuts the picture written; one ChemDraw replaced is shown whole)
             if (!trusted) { chart = undefined; math = undefined; plate = undefined; delete extra.crop; }
@@ -2174,6 +2176,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (typeof v.gn === 'string' && v.gn) { const x = (kind === 'a' ? doc.atoms : kind === 'c' ? doc.captions : kind === 'r' ? doc.arrows : kind === 's' ? doc.shapes : null)?.get(id) as { grpName?: string } | undefined; if (x) x.grpName = keptName(v.gn); }
     }
     // a structure's depths and bond places, in one tag on its <fragment> (cdxml-more.ts fragMore)
+    // (and the atoms of each with a wedge drawn by hand on a ring in perspective, drawn as it was saved here)
+    const asDrawn = new Set<number>();
     for (const f of all) {
       if (f.nodeName !== 'fragment') continue;
       const json = kids(f).find((t) => t.nodeName === 'objecttag' && t.getAttribute('Name') === MORE_TAG)?.getAttribute('Value');
@@ -2184,6 +2188,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const atomOf = (n: Element) => { const id = atomOfNode.get(n.getAttribute('id') ?? ''); return id === undefined ? undefined : doc.atoms.get(id); };
       const bondOf = (el: Element) => { const r = byFileId.get(el.getAttribute('id') ?? ''); return r?.kind === 'b' ? doc.bonds.get(r.id) : undefined; };
       fragMoreIn(v, f, atomOf, bondOf, zNow);
+      if (typeof v.asDrawn === 'string' && v.asDrawn === drawnPrint(f)) {
+        // (every atom: one fragment may hold pieces that aren't joined, a salt's ion beside the ring)
+        for (const n of kids(f)) { const a = n.nodeName === 'n' ? atomOf(n) : undefined; if (a) asDrawn.add(a.id); }
+      }
     }
     // a wedge written for other programs is drawn plain only where the drawing, as read (its
     // depths back, or its chair's shape), still shows that configuration: a structure changed in
@@ -2199,16 +2207,18 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     // kept) is drawn plain and noted, as the engine reads the shape (#321 on #1148)
     {
       const done = new Set<number>();
-      const stereoOf = (x: Bond) => { const sense = stereoSense(x); const at = sense === 'up' || sense === 'down' ? stereoAnchor(doc, x) : null; return at === null ? null : { up: sense === 'up', at }; };
-      let disagrees = false;
+      let disagrees = false, disagreesKept = false;
       for (const b of doc.bonds.values()) {
-        if (done.has(b.a1) || !stereoOf(b)) continue;
+        if (done.has(b.a1) || !wedgeEnd(doc, b)) continue;
         const f = doc.fragmentOf(b.a1);
         for (const x of f) done.add(x);
         if (f.size < 6 || !shapedRingIn(doc, f)) continue;
+        // (saved here with its wedge drawn by hand, and not changed since: both are kept, so it reads
+        // as it did before it was saved; the maintainer's choice, coordinators #1629)
+        const kept = [...f].some((id) => asDrawn.has(id));
         const wedges = new Map<number, { display: BondDisplay; up: boolean; at: number }>();
         for (const id of f) for (const bid of doc.adj.get(id) ?? []) {
-          const x = doc.bonds.get(bid)!, st = wedges.has(bid) ? null : stereoOf(x);
+          const x = doc.bonds.get(bid)!, st = wedges.has(bid) ? null : wedgeEnd(doc, x);
           if (st) wedges.set(bid, { display: x.display, ...st });
         }
         const want = new Map([...wedges].map(([id, w]) => [id, { display: (w.up ? 'wedge' : 'hashWedge') as BondDisplay, a1: w.at }]));
@@ -2218,7 +2228,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         // again and the engine all show the shape's configuration; the maintainer's choice)
         const plain = new Set<number>();
         try {
-          depthsFromWedges(doc, f, want);
+          if (!kept) depthsFromWedges(doc, f, want);
           const got = drawnDepthWedges(doc, f);
           const byCentre = new Map([...got].map(([id, g]) => [g.a1, { id, up: g.display === 'wedge' }]));
           for (const [id, w] of want) {
@@ -2226,10 +2236,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
             if (h && drawnHand(doc, w.a1, h.id, h.up) !== drawnHand(doc, w.a1, id, w.display === 'wedge')) plain.add(id);
           }
         } catch { /* read as drawn */ }
-        if (plain.size) disagrees = true;
-        for (const [id, w] of wedges) if (!plain.has(id)) doc.updateBond(id, { display: w.display });
+        if (plain.size) { if (kept) disagreesKept = true; else disagrees = true; }
+        for (const [id, w] of wedges) if (kept || !plain.has(id)) doc.updateBond(id, { display: w.display });
       }
       if (disagrees) other(CHAIR_WEDGE_NOTE);
+      if (disagreesKept) other(CHAIR_WEDGE_KEPT_NOTE);
     }
     // (said rather than guessed: the depths are gone, as when another program left out our settings)
     {
@@ -3242,9 +3253,10 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
   // Try the enhanced metafile first. After a picture exceeds the shared budget, only look for
   // uncompressed copies of that picture.
   const over = budget.over;
+  let wmf: Uint8Array | null = null;
   let emf = hexBytes('EnhancedMetafile') ?? unpack('CompressedEnhancedMetafile');
   if (!emf) {
-    const wmf = hexBytes('WindowsMetafile') ?? (budget.over === over ? unpack('CompressedWindowsMetafile') : null);
+    wmf = hexBytes('WindowsMetafile') ?? (budget.over === over ? unpack('CompressedWindowsMetafile') : null);
     emf = wmf ? emfInWmf(wmf) : null;
   }
   const drawn = emf ? emfToSvg(emf) : null;
@@ -3253,7 +3265,14 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
     const bytes = hexBytes(name);
     if (bytes) return picture(bytes, mime);
   }
-  return emf && drawn ? picture(emf, 'image/x-emf') : null;
+  if (emf && drawn) return picture(emf, 'image/x-emf');
+  // (a Windows metafile that holds a bitmap alone, as RTF's are read, also beside an enhanced one that can't be read, but
+  // not unpacked for that;
+  // those worked out from several count as unpacked, whether or not they come to a picture: 6 bytes a pixel read, about what it
+  // takes while it is worked out, so many such pictures in a file can't hold the window for long)
+  wmf ??= hexBytes('WindowsMetafile');
+  const dib = wmf && dibInWmf(wmf, Math.min(50e6, budget.left / 6), (pixels) => { budget.left -= pixels * 6; }, () => { budget.over++; }), bmp = dib && bmpOfDib(dib);
+  return bmp && picture(bmp.bytes, bmp.type);
 }
 
 /**

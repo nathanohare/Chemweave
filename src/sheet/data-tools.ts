@@ -4,9 +4,10 @@
 // Workbook.edit, so it is one step to undo.
 
 import type { Sheet, Cell, CellBlock, CellStyle } from './workbook';
-import { sumRangesIn, valueInput } from './workbook';
+import { sumRangesFrom, sumRangesIn, valueInput } from './workbook';
+import { openShownGroups } from './outline';
 import { Range, keyOf, rangeName, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
-import { shiftFormula, transposeFormula, formulaRefs, mapRefs, parseFormula, type RefToken } from './formula';
+import { shiftFormula, nameFormulaAt, transposeFormula, formulaRefs, mapRefs, parseFormula, type RefToken } from './formula';
 import { dateKind } from './numfmt';
 import { Value, isError, isPercent, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
@@ -284,14 +285,14 @@ function refRange(ref: RefToken, s: Sheet): Range {
 function sameSheetRefs(s: Sheet, r: number, c: number): Range[] {
   const f = s.formulas.get(keyOf(r, c)) ?? s.effectiveInput(r, c);
   if (!f?.startsWith('=')) return [];
-  const refs = formulaRefs(f);
-  // (SUMIF(A1:A10,">0",B1) adds B1:B10)
-  if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(f)) try { pushAll(refs, sumRangesIn(parseFormula(f.slice(1)), () => undefined)); } catch { /* not a formula that can be read */ }
+  // (with the cells its names stand for, and those SUMIF(A1:A10,">0",B1) adds: B1:B10, or from any that INDEX or IF can pick)
+  const refs = [...s.wb.refsAt(f, s, r, c)];
+  if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(f)) try { sumRangesIn(parseFormula(f.slice(1)), () => undefined, (criteria, sum) => pushAll(refs, sumRangesFrom(criteria, sum) ?? [])); } catch { /* not a formula that can be read */ }
   return refs.filter((x) => !x.broken && (!x.sheet || x.sheet.toLowerCase() === s.name.toLowerCase())).map((x) => refRange(x, s));
 }
 
 /** The runs of rows (or columns) from lo to hi that show, between the hidden ones. */
-function shownRuns(lo: number, hi: number, hidden: Map<number, true>): [number, number][] {
+function shownRuns(lo: number, hi: number, hidden: Map<number, unknown>): [number, number][] {
   const out: [number, number][] = [];
   let from = lo;
   for (const i of [...hidden.keys()].filter((x) => x >= lo && x <= hi).sort((a, b) => a - b)) {
@@ -761,9 +762,9 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         let out: string;
         if (turn) {
           const from = { row: src.range.r1 + rowAt(next.col - at.col), col: src.range.c1 + colAt(next.row - at.row) };
-          out = transposeFormula(shiftFormula(f, from.row - orig.row, from.col - orig.col), from, next);
+          out = transposeFormula(nameFormulaAt(f, from.row - orig.row, from.col - orig.col), from, next, true);
         } else {
-          out = shiftFormula(f, next.row - orig.row, next.col - orig.col);
+          out = nameFormulaAt(f, next.row - orig.row, next.col - orig.col);
         }
         return isFormula ? out : out.slice(1);
       };
@@ -874,7 +875,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         case 'no-borders': style = s.pastedStyle(r, c, from?.style && noBorders(from.style), lined); break;
         case 'formulas-numfmt': case 'values-numfmt': {
           // (a cell formatted by its column, row or block keeps that look, with the copied number format)
-          const { numFmt: was, ...look } = s.baseStyle(r, c) ?? {}, numFmt = from?.style?.numFmt;
+          const { numFmt: was, ...look } = s.baseStyle(r, c) ?? {}, numFmt = (from?.style ?? block.rowStyles?.[si] ?? block.colStyles?.[sj])?.numFmt;
           style = numFmt === was ? old?.style : numFmt ? { ...look, numFmt } : look;
           break;
         }
@@ -1277,6 +1278,7 @@ function moveRowsUp(s: Sheet, R: Range, keep: number[]): void {
   const lines = keep.map((row) => ({
     row,
     cells: Array.from({ length: width }, (_, j) => s.cell(row, R.c1 + j)),
+    looks: Array.from({ length: width }, (_, j) => s.emptyStyle(row, R.c1 + j)),
     notes: Array.from({ length: width }, (_, j) => s.noteAt(row, R.c1 + j)),
   }));
   for (let r = R.r1; r <= R.r2; r++) {
@@ -1286,13 +1288,16 @@ function moveRowsUp(s: Sheet, R: Range, keep: number[]): void {
       const col = R.c1 + j;
       if (!line) {
         // a property column's cells stay worked out; everything else empties
-        s.setCell(r, col, undefined);
+        const look = s.lookLeft(r, col);
+        s.setCell(r, col, look && { style: look });
         s.setNote(r, col, undefined);
         continue;
       }
       const c = line.cells[j];
       const input = c?.input?.startsWith('=') ? shiftFormula(c.input, r - line.row, 0) : c?.input;
-      s.setCell(r, col, c ? { ...c, input } : undefined);
+      // (with the look it had from its row or column filled whole, and none of that of the row it comes to)
+      const style = c?.style ?? s.lookMoved(line.looks[j], r, col);
+      s.setCell(r, col, c ? { ...c, input, style } : style ? { style } : undefined);
       s.setNote(r, col, line.notes[j]);
     }
   }
@@ -1455,7 +1460,8 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   const total = Math.max(0, last - L.r1);
   if (!f.copyTo) {
     const ok = new Set(pass);
-    for (let r = L.r1 + 1; r <= last; r++) s.setRowHidden(r, !ok.has(r));
+    for (let r = L.r1 + 1; r <= last; r++) s.setRowHidden(r, !ok.has(r), 'filter');
+    openShownGroups(s, 'row');
     return { shown: pass.length, total };
   }
   const to = f.copyTo;
@@ -1480,7 +1486,7 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   // (but never the list or the criteria: they may since have been typed into cells the earlier copy covered)
   const earlier = s.extracts.find((x) => x.r1 === to.row && x.c1 === to.col);
   const kept = (r: number, c: number) => inRange(L, r, c) || (!!f.criteria && inRange(f.criteria, r, c));
-  if (earlier) for (let r = earlier.r1; r <= Math.min(earlier.r2, s.lastRow); r++) for (let c = earlier.c1; c <= earlier.c2; c++) if (s.cell(r, c) && !kept(r, c)) s.setCell(r, c, undefined);
+  if (earlier) for (const k of s.keysIn(earlier)) if (!kept(rowOf(k), colOf(k))) s.setCell(rowOf(k), colOf(k), undefined);
   const block = extractBlock(f, to, pass.length);
   // what is left of another copy that this one covers part of would read as more of its records, and
   // nothing would remember it: it goes too (the question asked names it, extractCovers)
@@ -1496,5 +1502,6 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
 export function showAllRows(s: Sheet, R: Range): number {
   let n = 0;
   for (const r of [...s.hiddenRows.keys()]) if (r >= R.r1 && r <= R.r2) { s.setRowHidden(r, false); n++; }
+  openShownGroups(s, 'row');
   return n;
 }

@@ -15,7 +15,7 @@ import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonyl
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
 import { onContactsOnly, stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
-import { flatStandIn, puckeredSixRing, hydrogensReadBy } from './ring-views';
+import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { loneIon, readSpecies } from './species';
 import { labelBridge, type LabelBridge } from './diatomic-bridge';
@@ -701,16 +701,13 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
 }
 
 /**
- * These atoms, with the hydrogens their stereocentres are read by where those were left out (hydrogensReadBy), and those left
- * out of a repeat group whose other atoms are all there: the H of CH3-[CHF]3-CH3, without which the group would go unwritten.
+ * These atoms, with the hydrogens their stereocentres are read by where those were left out (hydrogensReadBy), and
+ * those left out of a repeat group taken otherwise whole (hydrogensOfGroups).
  */
-function withHydrogensLeftOut(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): number[] {
-  const ids = [...atomIds], out = new Set([...ids, ...hydrogensReadBy(doc, new Set(ids))]), given = new Set(ids);
-  for (const g of groups) {
-    const left = g.inner.filter((id) => !out.has(id));
-    if (left.length && left.every((id) => { const a = doc.atoms.get(id)!; return a.z === 1 && !a.label && !a.isotope && !a.charge && !a.multi && doc.degree(id) === 1 && doc.neighbors(id).every((n) => given.has(n.id)); })) for (const id of left) out.add(id);
-  }
-  return [...out];
+function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): number[] {
+  const ids = [...atomIds], mine = new Set(ids);
+  for (const id of hydrogensReadBy(doc, mine)) if (!mine.has(id)) { mine.add(id); ids.push(id); }
+  return [...ids, ...hydrogensOfGroups(doc, mine, groups)];
 }
 
 /**
@@ -726,7 +723,7 @@ function withHydrogensLeftOut(doc: Doc, atomIds: Iterable<number>, groups: reado
 export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<MolfileOptions, 'species' | 'maps' | 'v3000' | 'keepOrder' | 'groupsAcross'> = {}): MolExport {
   const groups = ids.length ? repeatGroups(doc) : [];
   // (before its repeat groups are looked at: one with a hydrogen left out isn't whole)
-  if (groups.length) ids = withHydrogensLeftOut(doc, ids, groups);
+  if (groups.length) ids = withHydrogensReadBy(doc, ids, groups);
   const x = groups.length ? expandNumbered(doc, ids, groups, undefined, o.species) : null;
   const dropped: RepeatGroup[] = [];
   const reps = groups.length ? repeatsToWrite(doc, ids, x, dropped, groups) : [];
@@ -764,7 +761,7 @@ export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: Mol
  */
 export function drawnOutMolfile(doc: Doc, atomIds: Iterable<number>, opts: MolfileOptions = {}, groups: readonly RepeatGroup[] = repeatGroups(doc)): MolExport {
   if (!groups.length) return toMolfile(doc, atomIds, '', opts);
-  const ids = withHydrogensLeftOut(doc, atomIds, groups);
+  const ids = withHydrogensReadBy(doc, atomIds, groups);
   const x = expandNumbered(doc, ids, groups, undefined, opts.species);
   const mine = new Set(ids);
   const left = (x ? x.left : groups.filter((g) => g.inner.some((id) => mine.has(id)))).some((g) => g.count !== null && g.count !== 1);

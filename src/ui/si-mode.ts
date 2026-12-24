@@ -2046,6 +2046,7 @@ export class SiMode {
       const update = buildParaRows(sec, kit, {
         // (its alignment as it shows: the style's when it has none of its own)
         para: () => this.previewTyped?.effectivePara() ?? null,
+        all: () => this.previewTyped?.effectiveParas() ?? [],
         apply: (patch) => {
           const pv = this.previewTyped;
           // (Left is set as left: the SI's own paragraphs are justified)
@@ -3763,7 +3764,7 @@ export class SiMode {
     if (!facts.inchikey && !facts.info && facts.error) { this.host.flash(`${facts.error} It can’t be looked up in PubChem.`, 8000); return; }
     if (!(await SiMode.pubchemOk())) return;
     this.host.flash('Looking the structure up in PubChem…', 10000);
-    const got = await lookupName(facts.inchikey ?? '', facts.pieces.length || 1);
+    const got = await lookupName(facts.inchikey ?? '', facts.pieces.length || 1, undefined, /MDLV30\/STE(?:RAC|REL)\d/.test(mol!));
     // (the lookup takes up to 10 s: the name is for the structure it was asked for, in this project)
     if (!this.sameStructure(p, c, mol!)) { this.host.flash('The structure changed (or another project is showing) while PubChem was asked, so its name was not used. Look it up again.', 8000); return; }
     if (got.status === 'error' || got.status === 'not_found') { await ask('Name from PubChem', [], { ok: 'Close', noCancel: true, note: got.message }); return; }
@@ -8242,7 +8243,7 @@ export class SiMode {
       const got = addStructures(d, ins, p.key);
       added = got.added.length;
       known = got.known.length;
-      return noteMentions(got.lib, p.key, ins.map((x) => ({ smiles: x.smiles, ...(x.label ? { label: x.label } : {}) })));
+      return noteMentions(got.lib, p.key, ins.map((x) => ({ smiles: x.smiles, molfile: x.molfile, ...(x.label ? { label: x.label } : {}) })));
     });
     const { notSavedYet } = await import('./message-wait');
     const unsaved = notSavedYet(lib.unsavedWhy?.() ?? '');

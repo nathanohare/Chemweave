@@ -12,7 +12,7 @@ import { undoing } from '../src/si/merge/record';
 import { filesOf, HISTORY_FILE, type Files } from '../src/si/merge/items';
 import { SiProject } from '../src/si/project';
 import { fixture } from './si-merge-fixture';
-import { C, C2, clone, dec, enc, Person, S, shared, trash } from './si-merge-helpers';
+import { C, C2, clone, dec, enc, inApp, Person, S, shared, trash } from './si-merge-helpers';
 
 // (each puts copies together dozens of times: 2 to 5 seconds, more on a busy machine)
 vi.setConfig({ testTimeout: 30_000 });
@@ -34,7 +34,9 @@ const both = <X>(a: X, b: X): X[][] => [[a, b], [b, a]];
 
 const cells = (...rows: string[][]) => rows.map((r) => r.map((text) => ({ text })));
 const tableOf = (files: Files): string[][] => JSON.parse(dec([...files].find(([k]) => k.endsWith(`/${TABLE}`))![1])).rows.map((r: any[]) => r.map((c) => c?.text ?? ''));
+/** Changed by a program that knows nothing of what its rows and columns are called; `typed`: in cells of the table, in Chemweave. */
 const table = (p: Person, f: (o: any) => void): Person => p.json(p.path(TEXT, TABLE), f);
+const typed = (p: Person, f: (o: any) => void): Person => p.json(p.path(TEXT, TABLE), inApp(f));
 const withTable = (columns: string[], ...rows: string[][]): Files => table(new Person('x', fixture()), (o) => { o.columns = columns; o.header_rows = 1; o.rows = cells(...rows); }).files;
 
 describe('a value stays under its heading', () => {
@@ -92,38 +94,48 @@ describe('a value stays under its heading', () => {
       const [a, b, s] = team(files, 'a', 'b', 's'), n = tableOf(files)[0].length;
       table(a, f).save(); table(b, (o) => { o.rows[row][2].text = 'TYPED'; }).save();
       sync(s, both(a, b)[first]);
-      // (another name in the row: is what was typed of that one?)
-      expect([s.open.map((c) => c.kind), tableOf(shared(s))[0].length, tableOf(shared(s))[row][2]]).toEqual([k === 1 ? ['check'] : [], n, 'TYPED']);
+      // (another name in the row: that is another row, and what was typed waits with the one there was)
+      if (k === 1) expect(s.open.length).toBeGreaterThan(0); else expect([s.open, tableOf(shared(s))[0].length, tableOf(shared(s))[row][2]]).toEqual([[], n, 'TYPED']);
+      kept(s, 'TYPED');
     }
   });
-  for (const was of ['', 'Yield (%)']) it(`an empty column that gets its heading, or whose heading is added to, stays the same column (${was})`, () => {
-    const none = withTable(['left', 'right'], ['Substrate', was], ['Benz', '']);
+  it('an empty column that gets its heading stays the same column', () => {
+    const none = withTable(['left', 'right'], ['Substrate', ''], ['Benz', '']);
     const [a, b, s] = team(none, 'a', 'b', 's');
     table(a, (o) => { o.rows[0][1].text = 'Yield'; }).save(); table(b, (o) => { o.rows[1][1].text = 'TYPED'; }).save();
     sync(s, [a, b]);
     expect([tableOf(shared(s)), s.open.length]).toEqual([[['Substrate', 'Yield'], ['Benz', 'TYPED']], 0]);
   });
-  it('a heading changed in its place stays the same column', () => {
+  it('one whose heading alone was changed is the one it was; with anything else changed too it is another, and what was typed in it waits', () => {
     const full = withTable(['left', 'right', 'right'], ['Substrate', 'Yield', 'Temp'], ['Benz', '', ''], ['Tolu', '65', '']);
-    const [a, b, s] = team(full, 'a', 'b', 's');
-    table(a, (o) => { o.rows[0][1].text = 'Yield (%)'; }).save(); table(b, (o) => { o.rows[1][1].text = 'TYPED'; }).save();
-    sync(s, [a, b]);
-    expect([tableOf(shared(s)), s.open.length]).toEqual([[['Substrate', 'Yield (%)', 'Temp'], ['Benz', 'TYPED', ''], ['Tolu', '65', '']], 0]);
+    for (const is of ['Yield (%)', 'yield', 'Conversion']) for (const more of [false, true]) for (const first of [0, 1]) {
+      const [a, b, s] = team(full, 'a', 'b', 's');
+      table(a, (o) => { o.rows[0][1].text = is; if (more) o.rows[2][2].text = '80'; }).save(); table(b, (o) => { o.rows[1][1].text = 'TYPED'; }).save();
+      sync(s, both(a, b)[first]);
+      kept(s, 'TYPED');
+      // (under a heading that says another thing: whether it belongs there is asked)
+      if (!more) { expect([tableOf(shared(s))[1], s.open.map((c) => c.kind)]).toEqual([['Benz', 'TYPED', ''], is === 'Conversion' ? ['check'] : []]); continue; }
+      expect(s.open.length).toBeGreaterThan(0);
+      expect(tableOf(shared(s)).slice(1).some((r) => r[tableOf(shared(s))[0].indexOf(is)] === 'TYPED')).toBe(false);
+    }
   });
 });
 
 describe('a value stays with its row', () => {
   const HEAD = ['Substrate', 'Time', 'Yield'], NUMBERED = ['Entry', 'Substrate', 'Yield'];
   const start = (head: string[], ...rows: string[][]): Files => withTable(head.map(() => 'left'), head, ...rows);
-  /** Someone puts in `rows` while a colleague types in the last column of one: it is still in the row that says `who`, or waits. */
+  /** Someone puts in `rows` while a colleague types in the last column of one: it is still in the row that says `who`, or waits, which says whose it is. */
   const stays = (files: Files, head: string[], rows: string[][], at: number, who: string, columns = head.length): void => {
     for (const first of [0, 1]) {
       const [a, b, s] = team(files, 'a', 'b', 's');
       table(a, (o) => { o.columns = Array.from({ length: columns }, () => 'left'); o.rows = cells(head, ...rows); }).save();
       table(b, (o) => { o.rows[at].at(-1).text = 'TYPED'; }).save();
       sync(s, both(a, b)[first]);
-      const row = tableOf(shared(s)).find((r) => r.includes('TYPED'));
-      if (row) expect(row).toContain(who); else expect([s.open.length > 0, isKept(s, 'TYPED')]).toEqual([true, true]);
+      const row = tableOf(shared(s)).find((r) => r.includes('TYPED')), asked = s.open.map((c) => `${c.base} ${c.other}`).filter((x) => x.includes('TYPED'));
+      if (row?.includes(who)) continue;
+      expect(asked.length > 0 && asked.every((x) => x.includes(`"${who}"`))).toBe(true);
+      // (never in a row that says another one)
+      if (row) expect([rows.flat().filter((t) => t && row.includes(t))]).toEqual([[]]);
     }
   };
   const three = start(HEAD, ['Toluene', '', ''], ['Benzene', '', ''], ['Xylene', '', '']);
@@ -142,14 +154,15 @@ describe('a value stays with its row', () => {
     NAMES.forEach((who, i) => stays(files, NUMBERED, [['1', 'Benzene', ''], ['2', 'Toluene', ''], ['3', 'Xylene', '']], i + 1, who));
     NAMES.forEach((who, i) => stays(files, NUMBERED, [['1', 'Furan', ''], ['2', 'Pyrrole', ''], ['3', 'Thiophene', '']], i + 1, who));
   });
-  it('and a cell typed over, a row filled in or put in between ask nothing, a name put right only whether what was typed is of it', () => {
+  it('and a row filled in, put in between or put elsewhere asks nothing; one with a cell typed over is another row', () => {
     const files = start(HEAD, ['Tolune', '1', ''], ['Benzene', '1', ''], ['', '', '']);
     for (const [k, f] of [(o: any) => { o.rows[1][0].text = 'Toluene'; }, (o: any) => { o.rows[1][1].text = '2'; }, (o: any) => { o.rows[3] = cells(['Xylene', '3', ''])[0]; }, (o: any) => { o.rows.splice(2, 0, cells(['Xylene', '3', ''])[0]); }, (o: any) => { o.rows.splice(1, 2, o.rows[2], o.rows[1]); }].entries()) for (const first of [0, 1]) {
       const [a, b, s] = team(files, 'a', 'b', 's');
       table(a, f).save(); table(b, (o) => { o.rows[1][2].text = 'TYPED'; }).save();
       sync(s, both(a, b)[first]);
-      expect(s.open.map((c) => c.kind)).toEqual(k ? [] : ['check']);
-      expect(tableOf(shared(s)).find((r) => r.includes('TYPED'))![0]).toMatch(/^Tolu/);
+      expect(s.open.map((c) => c.kind)).toEqual(k > 1 ? [] : ['part']);
+      const at = tableOf(shared(s)).find((r) => r.includes('TYPED'));
+      if (k > 1 || first) expect(at).toEqual(['Tolune', '1', 'TYPED']); else expect([at, isKept(s, 'TYPED')]).toEqual([undefined, true]);
     }
   });
   it('when it is known by numbers, which are no numbering', () => {
@@ -178,13 +191,7 @@ describe('a value stays with its row', () => {
     NAMES.forEach((who, i) => { for (const word of ['Compound', 'Substrate (1)', 'SUBSTRATE']) stays(three, [word, 'Time', 'Yield'], [['Xylene', '', ''], ['Toluene', '', ''], ['Benzene', '', '']], i + 1, who); });
   });
   it('when what only the first column says was put in the second', () => {
-    const files = start(HEAD, ['Toluene', '', ''], ['Benzene', '', '']);
-    for (const first of [0, 1]) {
-      const [a, b, s] = team(files, 'a', 'b', 's');
-      table(a, (o) => { for (const r of o.rows.slice(1)) [r[0], r[1]] = [r[1], r[0]]; }).save(); table(b, (o) => { o.rows[1][2].text = 'TYPED'; }).save();
-      sync(s, both(a, b)[first]);
-      expect([s.open.length, tableOf(shared(s))[1]]).toEqual([0, ['', 'Toluene', 'TYPED']]);
-    }
+    ['Toluene', 'Benzene'].forEach((who, i) => stays(start(HEAD, ['Toluene', '', ''], ['Benzene', '', '']), HEAD, [['', 'Toluene', ''], ['', 'Benzene', '']], i + 1, who));
   });
   it('of two who put other compounds there all are kept, each in a row of its own, and two who sort it alike have it once', () => {
     const files = start(NUMBERED, ['1', 'Toluene', ''], ['2', 'Benzene', '']);
@@ -198,12 +205,25 @@ describe('a value stays with its row', () => {
     }
   });
   it('when two columns’ values were exchanged under their headings, it stays under its heading', () => {
-    const files = start(['Run', 'Yield', 'Conversion'], ['1', '50', '90'], ['2', '55', '95'], ['3', '60', '99'], ['4', '', '']);
-    for (const first of [0, 1]) {
+    // (each cell of the last row is read by itself: one that is blank under others could be read as they are)
+    const files = start(['Run', 'Yield', 'Conversion'], ['1', '50', '90'], ['2', '55', '95'], ['3', '60', '99'], ['4', '70', '80'], ['5', '', '']);
+    for (const at of [4, 5]) for (const first of [0, 1]) {
       const [a, b, s] = team(files, 'a', 'b', 's');
-      table(a, (o) => { for (const r of o.rows.slice(1, 4)) [r[1], r[2]] = [r[2], r[1]]; }).save(); table(b, (o) => { o.rows[4][1].text = 'TYPED'; }).save();
+      table(a, (o) => { for (const r of o.rows.slice(1, 4)) [r[1], r[2]] = [r[2], r[1]]; }).save(); typed(b, (o) => { o.rows[at][1].text = 'TYPED'; }).save();
       sync(s, both(a, b)[first]);
-      expect([tableOf(shared(s))[4], tableOf(shared(s))[1]]).toEqual([['4', 'TYPED', ''], ['1', '90', '50']]);
+      expect([tableOf(shared(s))[at], tableOf(shared(s))[1], s.open]).toEqual([[String(at), 'TYPED', at === 4 ? '80' : ''], ['1', '90', '50'], []]);
+    }
+  });
+  it('when a name written once, above the rows it is of, is another now', () => {
+    const files = start(HEAD, ['Toluene', '1', ''], ['', '2', ''], ['Benzene', '3', '']);
+    for (const first of [0, 1]) for (const joined of [false, true]) {
+      const base = joined ? table(new Person('x', files), (o) => { o.rows[1][0].rowspan = 2; o.rows[2][0] = null; }).files : files;
+      const [a, b, s] = team(base, 'a', 'b', 's');
+      table(a, (o) => { o.rows[1][0].text = 'Xylene'; }).save(); typed(b, (o) => { o.rows[2][2].text = 'TYPED'; }).save();
+      sync(s, both(a, b)[first]);
+      kept(s, 'TYPED');
+      const t = tableOf(shared(s)), at = t.findIndex((r) => r.includes('TYPED'));
+      expect([s.open.some((c) => /Toluene.*TYPED/.test(`${c.base} ${c.other}`)), at < 0 ? '' : t.slice(0, at + 1).findLast((r) => r[0])![0]]).toEqual([true, at < 0 ? '' : 'Toluene']);
     }
   });
 });
@@ -215,7 +235,7 @@ it('a row or column whose deletion was taken back can be kept, with what was typ
     const drop = (o: any): void => { if (what === 'row') o.rows.splice(1, 1); else { o.columns.pop(); for (const r of o.rows) r.pop(); } };
     table(a, drop).save();
     const { stuck: _, ...u } = undoing(a.h.state, 'a', a.h.state.entries.at(-1)!); addEntry(a.h.state, a.me, u); a.show();
-    table(a, (o) => { o.rows[1][1].text = 'TYPED'; }).save();
+    typed(a, (o) => { o.rows[1][1].text = 'TYPED'; }).save();
     table(b, drop).save();
     sync(s, both(a, b)[first]);
     expect(s.open.length).toBeGreaterThan(0);
@@ -367,7 +387,7 @@ it('what someone puts back by taking back their change, inside what a colleague 
   const cut = { row: (o: any) => { o.rows.splice(1, 1); }, column: (o: any) => { o.columns.splice(1, 1); for (const r of o.rows) r.splice(1, 1); } };
   for (const kind of ['row', 'column'] as const) for (const knew of [true, false]) for (const first of [0, 1]) {
     const [a, b, s] = team(files, 'a', 'b', 's');
-    table(a, (o) => { o.rows[1][1].text = 'OTHER'; }).save();
+    typed(a, (o) => { o.rows[1][1].text = 'OTHER'; }).save();
     if (knew) sync(s, [a, b]);
     table(b, cut[kind]).save();
     const { stuck: _, ...u } = undoing(a.h.state, 'a', a.h.state.entries[0]); addEntry(a.h.state, a.me, u); a.show();
@@ -534,7 +554,7 @@ describe('deciding one thing leaves the others open', () => {
     for (const kind of ['row', 'column'] as const) for (const order of [['a', 'b', 'c'], ['c', 'b', 'a']]) for (const who of ['b', 'c']) {
       const [a, b, c, s] = team(files, 'a', 'b', 'c', 's'), all: Record<string, Person> = { a, b, c };
       table(a, cut[kind]).save();
-      table(b, (o) => { o.rows[1][kind === 'row' ? 0 : 1].text = 'BBB'; }).save(); table(c, (o) => { o.rows[kind === 'row' ? 1 : 2][1].text = 'CCC'; }).save();
+      typed(b, (o) => { o.rows[1][kind === 'row' ? 0 : 1].text = 'BBB'; }).save(); typed(c, (o) => { o.rows[kind === 'row' ? 1 : 2][1].text = 'CCC'; }).save();
       s.get(...order.map((w) => all[w]));
       const p = all[who].get(s), mine = p.open.find((x) => x.id.includes(`+${who}|`));
       if (!mine) continue;
@@ -605,7 +625,7 @@ it('two who let go of a deleted row or column apart', () => {
   for (const kind of ['row', 'column'] as const) {
     const [a, b, c, s] = team(files, 'a', 'b', 'c', 's');
     table(a, cut[kind]).save();
-    table(b, (o) => { o.rows[1][kind === 'row' ? 0 : 1].text = 'BBB'; }).save(); table(c, (o) => { o.rows[kind === 'row' ? 1 : 2][1].text = 'CCC'; }).save();
+    typed(b, (o) => { o.rows[1][kind === 'row' ? 0 : 1].text = 'BBB'; }).save(); typed(c, (o) => { o.rows[kind === 'row' ? 1 : 2][1].text = 'CCC'; }).save();
     sync(s, [a, b, c]); sync(s, [a, b, c]);
     for (const p of [b, c]) p.decide(p.open.find((x) => x.id.includes(`+${p.who}|`))!, 'reject');
     sync(s, [b, c, a]); c.compound(C, (o) => { o.values.notes = { text: 'later' }; }).save(); sync(s, [c, b, a]);
@@ -878,7 +898,7 @@ describe('unusual tables', () => {
   it('someone who deleted a table can still decide what waits in it', () => {
     for (const choice of ['accept', 'reject'] as const) {
       const [a, b, c, s] = team(fixture(), 'a', 'b', 'c', 's');
-      table(b, (o) => { o.rows[1][1] = { text: 'BBB' }; }).save(); table(c, (o) => { o.rows[1][1] = { text: 'CCC' }; }).save();
+      typed(b, (o) => { o.rows[1][1] = { text: 'BBB' }; }).save(); typed(c, (o) => { o.rows[1][1] = { text: 'CCC' }; }).save();
       a.files.delete(a.path(TEXT, TABLE)); a.text(a.path(TEXT, 'content.txt'), (t) => t.split('\n').filter((l) => !l.startsWith('!table{')).join('\n')).save();
       sync(s, [b, c, a]);
       a.decide(a.open.find((x) => x.id.endsWith('@x/1/1'))!, choice);

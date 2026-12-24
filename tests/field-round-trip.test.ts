@@ -335,6 +335,8 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     // it holds it, and worked out again when it points a way it does not say, chem/pins.ts pinSymbols)
     pin: { v: (i) => ({ on: 'atom', ref: [i.a1, i.a2], at: { x: 0, y: 0 }, hand: 1, was: { x: 100, y: 100 }, dir: { x: 1, y: 0 } }), with: { kind: 'symbol', symbol: 'LonePair', x1: 100 - 4 * ALONG.x, y1: 100 - 4 * ALONG.y, x2: 100 + 4 * ALONG.x, y2: 100 + 4 * ALONG.y } },
     geo: { v: 'star5', with: { kind: 'geo' } },
+    // (only a line of ink has a pen)
+    pen: { v: 'highlighter', with: { kind: 'geo', geo: 'ink:2:0,0,40,20', name: 'Note' } },
     adjust: { v: { prst: 'star5', gd: '<a:gd name="adj" fmla="val 30000"/>' }, with: { kind: 'geo', geo: 'star5' } },
     orbital: { v: 's', with: { kind: 'oval' } },
     orb: { v: { kind: 'p', look: 'shaded', part: 0 }, with: { kind: 'symbol', orbital: 'p' } },
@@ -458,7 +460,8 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   ElectronCountSettings: { types: { v: { Cl: 'L', PPh3: 'L2X' } } },
   Frame: { atoms: { v: (i) => [i.a1, i.a2, i.a3] }, speciesAtoms: { v: (i) => [[i.a1, i.a2], [i.a3]] }, arrows: { v: (i) => [i.arrow] }, captions: { v: [] }, shapes: { v: (i) => [i.shape] }, empty: { v: true, with: { atoms: [] } } },
   HighlightStyle: { pattern: { v: 'crosshatch' } },
-  StereoLabel: { typedOver: { v: { text: '(S)', fromFile: true } } },
+  // (auto: of a label Chemweave placed, so not one typed by hand)
+  StereoLabel: { typedOver: { v: { text: '(S)', fromFile: true } }, auto: { v: true, with: { manual: undefined } } },
   MadeLabel: { runs: { v: [{ text: 'OMe', bold: true }] } },
   MorphStep: { pairs: { v: (i) => [[i.a1, i.a3]] }, shifts: { v: (i) => [[i.a1, i.a2, i.a3]] }, slides: { v: (i) => [[[i.a1, i.a2], [i.a3, i.a2]]] } },
   OrbitalTag: { colours: { v: ['#ff0000', '#0000ff'] } },

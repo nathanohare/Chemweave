@@ -68,6 +68,8 @@ With an AI model linked in **Edit ▸ Settings ▸ AI and Online**, handwritten 
 5. To change a result, double-click it or click **Edit**. It opens in the drawing area with your ink beside it, and every drawing tool works on it: fix a bond, an atom, an arrow or its text, then click **Apply** (Ctrl+Enter), or **Cancel** to leave it as it was. A result you changed is checked. Where nothing could be read, **Draw** opens an empty drawing area. (Ink converted inside a structure's own drawing area has no Edit: replace it, then change it there.)
 6. Check the ones you want and click **Replace**. Only their ink is replaced, and one Undo brings it back.
 
+An ion whose digit could be a count or the charge (VO2+, Au25−) is noted, and that digit and its sign stay as you wrote them.
+
 In a canvas, a slide or a design you get structures, arrows and text as if you had drawn them, in the file's drawing style. In a document they are one drawing in front of the text, where the ink was. In a spreadsheet each structure or text goes in the cell under its ink, and a number is read as if you had typed it, in the unit of its column's heading; an arrow stays as ink, since a cell can't hold one. With **Local only** on, only a model on this computer is asked.
 
 ### Bonds and chains
@@ -320,7 +322,7 @@ Two tools turn a structure in 3-D as you drag it. Press on a structure (or on th
   - The structure stays live in 3-D: drag it again and it turns on from where it is. Once you change an atom or bond of it, the next turn builds the shape again from the drawing as it is then.
   - If no 3-D shape can be built (R groups, labels that can't be read), or none matches the drawing (the bold bonds and wedges contradict each other), the structure is turned flat instead and a message says why.
 
-**Format ▸ Rotate and Flip ▸ 3-D Rotation…** (and **Perspective** on a structure's right-click menu) turns the selected structures by angles you type: about X (left–right; positive tips the top toward you), then Y (up–down; positive brings the left side toward you), then Z (in the page, clockwise), as the real 3-D shape or as a flat sheet. **Flatten** makes turned structures ordinary flat drawings again: they keep how they look but forget their depth. A chair that would show another configuration without its depth, such as one rotated half round, keeps it and says so: rotate it back first, or choose Flatten again to flatten it anyway.
+**Format ▸ Rotate and Flip ▸ 3-D Rotation…** (and **Perspective** on a structure's right-click menu) turns the selected structures by angles you type: about X (left–right; positive tips the top toward you), then Y (up–down; positive brings the left side toward you), then Z (in the page, clockwise), as the real 3-D shape or as a flat sheet. **Flatten** makes turned structures ordinary flat drawings again: they keep how they look but forget their depth. A structure that may not show the same configuration without its depth, such as a chair rotated half round or a drawing turned almost edge-on, keeps it and says so: rotate it back first, or choose Flatten again to flatten it anyway.
 
 A turned structure keeps its 3-D positions in the CDXML file (ChemDraw's `xyz`), as **Place on Page** in the [3-D model](#3-d-model) window does.
 
@@ -499,7 +501,7 @@ The window's **Energy Chart** tab (or right-click a single bond ▸ **Torsional 
 
 <!-- index: GHS hazards, Hazard pictograms -->
 
-**Chemistry ▸ Look Up ▸ Look Up on PubChem** (also in the Analysis panel and the right-click menu) sends the selected structure to PubChem and shows its names, CAS number, a link to its PubChem page, GHS hazards, and measured melting point, boiling point and density where known. See [The Analysis panel](#the-analysis-panel).
+**Chemistry ▸ Look Up ▸ Look Up on PubChem** (also in the Analysis panel and the right-click menu) sends the selected structure to PubChem and shows its names, CAS number, a link to its PubChem page, GHS hazards, and measured melting point, boiling point and density where known. See [The Analysis panel](#the-analysis-panel). A racemate (one stereocenter in an "and" stereo group) is looked up without that center's configuration, as PubChem files racemates; where PubChem has only the enantiomer drawn, the panel says so.
 
 ### CAS RNs
 
@@ -773,7 +775,7 @@ With an arrow selected, the **Reaction** section of the Style panel also has **A
 
 ## Warnings
 
-A thin red box marks atoms with too many or too few bonds, labels that can't be read, atoms sitting on top of each other, very close to a structure they aren't joined to or loose inside a ring, and repeat brackets with no partner. Point at one to see why. (**Edit ▸ Settings ▸ Structure Drawing** ▸ **Mark atoms very close to another structure or loose in a ring** turns the marks for close and loose atoms off; ions, metals and anything drawn in color are never marked by them.) The **Warnings** box at the right end of the ribbon's tabs counts them; click it for the list, with **Ignore** to hide one. The same box sits at the right end of the tabs in Presentation, Spreadsheet, Document and Design, where it checks every structure in the file and lists each problem with the slide, cell or drawing it is in; it is grayed out while the file has no structures. **Show on Drawing** turns the marks off. They are never printed, saved or copied. **Edit ▸ Settings ▸ Structure Drawing ▸ Mark problems on the drawing with** offers a soft red disc, a circle, a dashed circle or corner marks instead of the box.
+A thin red box marks atoms with too many or too few bonds, labels that can't be read, atoms sitting on top of each other, very close to a structure they aren't joined to or loose inside a ring, and repeat brackets with no partner. Point at one to see why. (**Edit ▸ Settings ▸ Structure Drawing** ▸ **Mark atoms very close to another structure or loose in a ring** turns the marks for close and loose atoms off; ions, radicals, metals and anything drawn in color are never marked by them.) The **Warnings** box at the right end of the ribbon's tabs counts them; click it for the list, with **Ignore** to hide one. The same box sits at the right end of the tabs in Presentation, Spreadsheet, Document and Design, where it checks every structure in the file and lists each problem with the slide, cell or drawing it is in; it is grayed out while the file has no structures. **Show on Drawing** turns the marks off. They are never printed, saved or copied. **Edit ▸ Settings ▸ Structure Drawing ▸ Mark problems on the drawing with** offers a soft red disc, a circle, a dashed circle or corner marks instead of the box.
 
 Rest the mouse on an abbreviation or condensed label (OTBS, NHBoc, CO2Me, CH2OH) to see the group written out, with its name and formula. A label between two bonds that writes out a chain or linking group, (CH2)2, CONH or OCH2, has a bond at each end: the bond on the left meets the left end of the text as it is shown. **View ▸ Chemical Abbreviation Tooltips** turns this off.
 
