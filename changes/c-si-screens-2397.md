@@ -1,4 +1,4 @@
-Fixed: SI Project: Formula Style and Raise Charge Digits work on a selection of several paragraphs, each by itself.
+Fixed: SI Project: Formula Style and Raise Charge Digits work on a selection of several paragraphs, one paragraph at a time.
 Fixed: SI Project: a compound's new ID shows at once in the figures, title page, schemes and X-ray captions open on the page.
 Fixed: SI Project: another compound or section opens at the top of its page, not scrolled as far as the page before it.
 Fixed: SI Project: opening the structure of a compound from the dashboard goes to the structure and lights it up.
