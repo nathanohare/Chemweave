@@ -542,11 +542,11 @@ const hetero = (which: string): string => {
 };
 
 /** What the checks read from one NMR report's text, each read at most once in a pass over the compound, and only when a check asks. */
-interface NmrReading { peaks: nmr.Peak[]; header: ReturnType<typeof nmr.headerSolvent>; frequency: number | null }
+interface NmrReading { peaks: nmr.Peak[]; longNote: string | null; header: ReturnType<typeof nmr.headerSolvent>; frequency: number | null }
 function nmrReading(text: string): NmrReading {
   const once = <T>(read: () => T): (() => T) => { let got: { v: T } | null = null; return () => (got ??= { v: read() }).v; };
-  const peaks = once(() => nmr.peaks(text)), header = once(() => nmr.headerSolvent(text)), frequency = once(() => nmr.frequency(text));
-  return { get peaks() { return peaks(); }, get header() { return header(); }, get frequency() { return frequency(); } };
+  const read = once(() => nmr.readPeaks(text)), header = once(() => nmr.headerSolvent(text)), frequency = once(() => nmr.frequency(text));
+  return { get peaks() { return read().peaks; }, get longNote() { return read().note; }, get header() { return header(); }, get frequency() { return frequency(); } };
 }
 
 /** A peak as the integration warning names it: its shift, or its range from high to low. */
@@ -733,6 +733,12 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       const what = nmr.impurityMatch(solvent, iso, p.shift, singlet, table, tolH, tolC);
       if (what) out.push(w('impurity', 'nmr', `${nucleusLabel(nucleus)} NMR: δ ${pyG(p.shift)}${iso === '1H' ? ' (s)' : ''} is where ${what} appears in ${nmr.prettySolvent(solvent)} — check it isn't a solvent or impurity peak.`, `impurity:${rid}:${pyG(p.shift)}`, later(text)));
     }
+  });
+
+  // 4a. shifts typed with too many digits, read rounded or left out
+  reports.forEach((r, i) => {
+    const note = readings[i].longNote, nucleus = String(r.nucleus ?? '');
+    if (note) out.push(w('nmr_digits', 'nmr', nucleus.trim() ? `${nucleusLabel(nucleus)} NMR: ${note}` : note, `nmr_digits:${idOf(r, i)}`, later(note)));
   });
 
   // 4b. large ¹H coupling constants (H–F and H–P can be that large)

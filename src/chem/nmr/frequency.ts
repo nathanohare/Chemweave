@@ -870,6 +870,21 @@ export const isCondition = (text: string, start: number, end: number): boolean =
   // (a year with the stop or comma after it read, "2019.", is a year too)
   return /^(?:19|20)\d\d$/.test(n) || (/^[-−]?\d+(?:[.,]\d+)?$/.test(n) && bareCelsius(text, start, start + n.length));
 };
+/** Words before a number with a bare C that make it a temperature in a list of carbons too: "at 25 C", "mp 120 C", "T = 25 C", "heated to 80 C". */
+const NAMES_TEMPERATURE = /(?:^|[^A-Za-z])(?:at|T|temp(?:erature)?|(?:heated|cooled|warmed)\s(?:to|at)|[mb]\.?\s?p\.?|probe)\.?\s{0,3}[=:≈~]?\s{0,3}(?:ca\.?\s{0,3})?$/i;
+/** Whether a number may be a count of carbons, "2 C": a whole one up to 12. */
+const mayBeCount = (n: string): boolean => /^\s{0,3}\d{1,2}\s{0,3}$/.test(n) && Number(n) <= 12;
+/** Whether a number of a list of carbon shifts is a condition (isCondition). With a bare C after it, "170.5 C" or "25.0 C", it is
+ *  a shift with its label, never a temperature (the maintainer, 2026-12-24), but where a word says so (NAMES_TEMPERATURE), a colon
+ *  ends the heading it stands in, "δ 25 C: 170.5", or it is one end of a range of temperatures, "25 C–30 C". */
+export const isCarbonCondition = (text: string, start: number, end: number): boolean => {
+  const c = BARE_C.exec(text.slice(end, end + 20));
+  // (a whole number up to 12, "170.5 ppm, 2 C", may be a count of carbons: carbonCountAt)
+  if (!c || mayBeCount(text.slice(start, end)) || NAMES_TEMPERATURE.test(text.slice(Math.max(0, start - 24), start)) || /^\s{0,3}[:‐‑‒–—−-]/.test(text.slice(end + c[0].length, end + c[0].length + 4)) || /C\s{0,3}[‐‑‒–—−-]\s{0,3}$/.test(text.slice(Math.max(0, start - 8), start))) return isCondition(text, start, end);
+  return false;
+};
+/** Whether a number is a carbon's shift by the bare C after it, "25 C" (isCarbonCondition). */
+export const hasCarbonLabel = (text: string, start: number, end: number): boolean => BARE_C.test(text.slice(end, end + 20)) && !mayBeCount(text.slice(start, end)) && !isCarbonCondition(text, start, end);
 /** A count of carbons written with no bracket, "2C", "2CH", "2xC", "2 × CH2": [1] the count; "2 C", with only a space, is one
  *  only where `spaced` says so (it may be a temperature). */
 const CARBON_COUNT = /^(\d{1,3})(\s{0,2}[x×]\s{0,2}|\s{0,2})C(?:q|H[23]?)?(?![A-Za-z\d=≡(-])/;
