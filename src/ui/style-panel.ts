@@ -17,7 +17,7 @@ import { COMMON_ADDUCTS } from '../chem/hrms';
 import { DOT_DENSITY, hasOutline, lineClear, PATTERN_CHOICES, PATTERNS, RING_FILL_COLOUR, patternSwatch, RING_PATTERN_COLOUR, patternSpacing, ringShadowSize, shadowLook } from '../render/fills';
 import { arrowKind, drawnKind, plainMeasure, type Role } from '../chem/reaction';
 import { chargeSpot } from '../chem/charge-signs';
-import { atomStereoText, bondStereoText, setStereoShown, setStereoSize, setStereoText, shownDescriptor, stereoSize, stereoText } from '../chem/stereo';
+import { atomStereoText, bondStereoText, ownStereoLabel, setStereoShown, setStereoSize, setStereoText, shownDescriptor, stereoSize, stereoText } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { applyCharge, type Selection } from '../editor/editor';
 import { freeformPoints } from '../design/geo';
@@ -2115,7 +2115,7 @@ export class StylePanel {
     this.check('Show label on drawing', shown, (v) => this.edit(v ? 'Show Stereo Label' : 'Hide Stereo Label', () => setStereoShown(this.doc, centres.map((a) => a.id), dbls.map((b) => b.id), v)));
     const own = [...centres.map((a) => ({ x: a as Atom | Bond, text: atomStereoText(a, info) })), ...dbls.map((b) => ({ x: b as Atom | Bond, text: bondStereoText(b, info) }))].filter((o) => o.text);
     if (own.length) {
-      const sizeOf = (x: Atom | Bond) => round(x.stereoLabel?.size ?? stereoSize(this.doc.style.labelSize) * (x.s ?? 1), 2);
+      const sizeOf = (x: Atom | Bond) => round(ownStereoLabel(x, this.doc.style.labelSize)?.size ?? stereoSize(this.doc.style.labelSize) * (x.s ?? 1), 2);
       this.number('Label size (pt)', sizeOf(own[0].x), 0.5, 1, 100, (v) => this.edit('Stereo Label Size', () => setStereoSize(this.doc, centres.map((a) => a.id), dbls.map((b) => b.id), v, arialWidth)),
         'The size of the selected labels. New labels start at the size in Settings ▸ Structure Drawing.');
     }
