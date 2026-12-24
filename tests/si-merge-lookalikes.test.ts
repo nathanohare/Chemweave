@@ -155,6 +155,8 @@ describe('which row is which', () => {
     ['a group moved', [['S', 'Y'], ['Method A', ''], ['1a', '5'], ['Method B', ''], ['1a', '6']], [['S', 'Y'], ['Method B', ''], ['1a', '6'], ['Method A', ''], ['1a', '5']], [0, 3, 4, 1, 2]],
     ['the rows of two groups the other way round', [['S', 'Y'], ['Method A', ''], ['1a', '5'], ['Method B', ''], ['1a', '6']], [['S', 'Y'], ['Method A', ''], ['1a', '6'], ['Method B', ''], ['1a', '5']], [0, 1, null, 3, null]],
     ['the same rows under another heading', [['S', 'Y'], ['Method A', ''], ['1a', '5'], ['Method B', ''], ['1a', '5']], [['S', 'Y'], ['Method B', ''], ['1a', '5']], [0, 3, null]],
+    ['numbered rows under numbered headings, one renamed', [['Entry', 'S', 'Y'], ['1', 'Method A', ''], ['2', '1a', '5'], ['3', 'Method B', ''], ['4', '1a', '6']], [['Entry', 'S', 'Y'], ['1', 'Method A', ''], ['2', '1a', '5'], ['3', 'Method C', ''], ['4', '1a', '6']], [0, 1, 2, null, null]],
+    ['a row that says what the heading said', [['S', 'Y'], ['Method A', ''], ['1a', '5'], ['Method B', ''], ['1b', '6']], [['S', 'Y'], ['Method C', ''], ['Method A', '7'], ['1a', '5'], ['Method B', ''], ['1b', '6']], [0, null, 1, null, 3, 4]],
     // names written once
     ['a row put in under a name that was replaced', [['S', 'Solvent', 'Y'], ['Furan', 'THF', '5'], ['', 'DMF', '6']], [['S', 'Solvent', 'Y'], ['Pyrrole', 'THF', '5'], ['', 'DMF', '6']], [0, null, null]],
     ['a yield that was filled in under another', [['S', 'Y'], ['Furan', '5'], ['Pyrrole', '']], [['S', 'Y'], ['Furan', '5'], ['Pyrrole', '7']], [0, 1, 2]],
@@ -222,4 +224,25 @@ it('the row a waiting value is read by stays with it, and a change file that nam
   expect(readEntry(e)).not.toBeNull();
   expect(d.names).toHaveLength(1);
   for (const f of [(x: any) => x.names.push(x.names[0]), (x: any) => { x.names = ['x']; }, (x: any) => { x.names = [3]; }, (x: any) => { x.names = [e.changes.find((c: any) => c.after !== null && c.key.includes('@r/')).key]; }, (x: any) => { x.about = [3]; }, (x: any) => { x.about = ['no cell']; }]) expect(change(f)).toBeNull();
+});
+
+describe('a heading row renamed by a program that saves over the shared file', () => {
+  const under = (table: string[][], c: number): string | undefined => { const r = table.findIndex((x) => x.includes('TYPED')); return table.slice(0, r).map((x) => x[c]).filter((x) => x.startsWith('Method')).at(-1); };
+  it('stays over the row someone typed in, also where that has a blank under a name of the group before', () => {
+    const rows = [['S', 'Solvent', 'Y', 'ee'], ['Method A', '', '', ''], ['Indole', 'THF', '5', '1'], ['Method B', '', '', ''], ['Furan', '', '6', '2']], now = rows.map((r) => [...r]); now[3][0] = 'Method C';
+    expect(under(savedOver(start(1, rows), now, [4, 3]).table, 0)).toBe('Method B');
+  });
+  it('and where the rows are numbered', () => {
+    for (const l of [['1', '2', '3', '4'], ['', '1', '', '2']]) {
+      const rows = [['Entry', 'S', 'Y', 'ee'], [l[0], 'Method A', '', ''], [l[1], 'Indole', '5', '1'], [l[2], 'Method B', '', ''], [l[3], 'Furan', '6', '2']], now = rows.map((r) => [...r]); now[3][1] = 'Method C';
+      expect(under(savedOver(start(1, rows), now, [4, 3]).table, 1)).toBe('Method B');
+    }
+  });
+  it('a waiting row says its name, also where that is right of another column', () => {
+    const files = start(1, [['Solvent', 'S', 'Y'], ['THF', 'Furan', '5'], ['DMF', '', '6']]), [a, b, s] = ['a', 'b', 's'].map((w) => new Person(w, files));
+    a.json(a.path(TEXT, TABLE), (o) => { o.rows.splice(2, 1); }).save();
+    b.json(b.path(TEXT, TABLE), inApp((o) => { o.rows[2][2].text = 'TYPED'; })).save();
+    s.get(a, b);
+    expect(s.open.map((c) => `${c.base} ${c.other}`).join(' ')).toContain('Furan');
+  });
 });

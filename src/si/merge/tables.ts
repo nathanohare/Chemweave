@@ -103,8 +103,13 @@ function coveredIn(row: readonly string[]): boolean[] {
 /** Where each of these is, all of them. */
 function allPlaces(l: readonly (string | null)[]): Map<string, number[]> { const m = new Map<string, number[]>(); l.forEach((t, i) => { if (t === null) return; const x = m.get(t); if (x) x.push(i); else m.set(t, [i]); }); return m; }
 
-/** A cell above that a blank one is read as: a name written once, over the rows it is of. `isName`: it can be what the row is about; `isShown`: and is most likely that. */
-interface Source { row: number; col: number; isName: boolean; isShown: boolean }
+/** A column that only counts the rows, by its heading and what is in it: it says nothing about what is in one. (A compound's number, or a run's, is what it is called.) */
+const isCounter = (heading: string, l: readonly string[]): boolean => /^(entry|row)\W*$/i.test(heading) && l.some((t) => t) && [l.map((t, i) => [t, i] as const), l.filter((t) => t).map((t, i) => [t, i] as const)].some((x) => x.every(([t, i]) => !t || (/^\d{1,6}\W?$/.test(t) && parseInt(t, 10) === i + 1)));
+/** Which columns only count the rows (`at` as for readOf). */
+const countsIn = (cells: Cells, heads: number, at: readonly number[]): boolean[] => at.map((j) => j >= 0 && heads > 0 && isCounter(saysOf(cells[heads - 1]?.[j]), cells.slice(heads).map((r) => saysOf(r[j]))));
+
+/** A cell above that a blank one is read as: a name written once, over the rows it is of. `isName`: it can be what the row is about. */
+interface Source { row: number; col: number; isName: boolean }
 /** What a table's rows say, by its columns in some order. */
 interface Read {
   /** Each cell by itself. */
@@ -122,7 +127,7 @@ interface Read {
  * as the one above it, except where the row says in words what it is about, to its left, and what
  * is above it is a number, with nothing more to its right: a yield that isn't there yet.
  */
-function readOf(cells: Cells, heads: number, at: readonly number[], inWords: readonly boolean[], isCount: readonly boolean[]): Read {
+function readOf(cells: Cells, heads: number, at: readonly number[], inWords: readonly boolean[], isCount = countsIn(cells, heads, at)): Read {
   const own = cells.map((r) => { const x = r.map(exactly); return at.map((j) => (j < 0 ? '' : x[j])); }), out: Read = { own, read: [], sources: [], over: [], sole: [] };
   const last = at.map(() => -1);
   let over = -1;
@@ -136,7 +141,7 @@ function readOf(cells: Cells, heads: number, at: readonly number[], inWords: rea
       if (!isBody || isCount[c] || last[c] < 0 || (isJoined && covered[at[c]])) return '';
       const isLeft = firstWord < 0 || c < firstWord;
       if (!isJoined && !isLeft && !inWords[c] && c > lastSaid) return '';
-      sources.push({ row: last[c], col: c, isName: isJoined || isLeft || inWords[c], isShown: isJoined || isLeft });
+      sources.push({ row: last[c], col: c, isName: isJoined || isLeft || inWords[c] });
       return own[last[c]][c];
     }));
     out.sources.push(sources);
@@ -163,11 +168,11 @@ const wordedIn = (cells: Cells, heads: number, at: readonly number[]): boolean[]
 
 /** What the rows of a table are known by: for one, what it is about besides what it says itself in the columns `isThere` (cells as texts, for the reader), and the rows and columns that say so. */
 export function knownBy(cells: Cells, heads: number, isThere: (c: number) => boolean): (i: number) => { about: string[]; rows: number[]; cols: number[] } {
-  const n = cells[0]?.length ?? 0, all = Array.from({ length: n }, (_, c) => c), a = readOf(cells, heads, all, wordedIn(cells, heads, all), all.map(() => false));
+  const n = cells[0]?.length ?? 0, all = Array.from({ length: n }, (_, c) => c), a = readOf(cells, heads, all, wordedIn(cells, heads, all));
   return (i) => {
-    const above = a.sources[i].filter((x) => x.isName), said = all.filter((c) => a.own[i][c] && !isThere(c)), over = a.sole[i] < 0 && !above.length ? a.over[i] : -1;
+    const above = a.sources[i].filter((x) => x.isName), said = all.filter((c) => a.own[i][c] && !isThere(c)), over = a.sole[i] < 0 ? a.over[i] : -1;
     return {
-      about: [...(over < 0 ? [] : [cells[over][a.sole[over]]]), ...above.filter((x) => x.isShown).map((x) => cells[x.row][x.col]), ...said.map((c) => cells[i][c])],
+      about: [...(over < 0 ? [] : [cells[over][a.sole[over]]]), ...above.map((x) => cells[x.row][x.col]), ...said.map((c) => cells[i][c])],
       rows: [...new Set([...(over < 0 ? [] : [over]), ...above.map((x) => x.row)])],
       cols: [...new Set([...said, ...above.map((x) => x.col).filter((c) => !isThere(c)), ...(over < 0 || isThere(a.sole[over]) ? [] : [a.sole[over]])])],
     };
@@ -183,7 +188,7 @@ export function knownBy(cells: Cells, heads: number, isThere: (c: number) => boo
 export function placeAfter(from: Cells, to: Cells, cols: readonly (number | null)[], heads: readonly [number, number], isOut: (i: number) => boolean): (i: number, j: number) => number {
   const n = from[0]?.length ?? 0, all = Array.from({ length: n }, (_, c) => c), nowAt = all.map(() => -1);
   cols.forEach((c, j) => { if (c !== null) nowAt[c] = j; });
-  const isCount = all.map(() => false), a = readOf(from, heads[0], all, wordedIn(from, heads[0], all), isCount), b = readOf(to, heads[1], nowAt, wordedIn(to, heads[1], nowAt), isCount);
+  const a = readOf(from, heads[0], all, wordedIn(from, heads[0], all)), b = readOf(to, heads[1], nowAt, wordedIn(to, heads[1], nowAt));
   return (i, j) => {
     let at = i;
     for (let k = i + 1; k < from.length && isOut(k); k++) {
@@ -240,8 +245,6 @@ export function columnsOf(from: Cells, to: Cells, n: number, m: number, heads: r
   return out;
 }
 
-/** A column that only counts the rows, by its heading and what is in it: it says nothing about what is in one. (A compound's number, or a run's, is what it is called.) */
-const isCounter = (heading: string, l: readonly string[]): boolean => /^(entry|row)\W*$/i.test(heading) && l.some((t) => t) && l.every((t, i) => !t || (/^\d{1,6}\W?$/.test(t) && parseInt(t, 10) === i + 1));
 
 /**
  * Which of a table's rows each one is now (null: a new one), wherever it was put. `cols`: which
@@ -259,8 +262,7 @@ export function rowsOf(from: Cells, to: Cells, cols: readonly (number | null)[],
   cols.forEach((c, j) => { if (c === null) more.push(j); else nowAt[c] = j; });
   if (heads[0] === heads[1]) for (let i = 0; i < Math.min(heads[0], from.length, to.length); i++) pair(i, i);
   const body = [...from.keys()].slice(heads[0]), bodyNow = [...to.keys()].slice(heads[1]);
-  const saysIn = (l: Cells, h: number, c: number): string[] => l.slice(h).map((r) => saysOf(r[c]));
-  const isCount = nowAt.map((j, c) => j >= 0 && heads[0] > 0 && heads[1] > 0 && isCounter(saysOf(from[heads[0] - 1]?.[c]), saysIn(from, heads[0], c)) && isCounter(saysOf(to[heads[1] - 1]?.[j]), saysIn(to, heads[1], j)));
+  const counts = [countsIn(from, heads[0], all), countsIn(to, heads[1], nowAt)], isCount = all.map((c) => counts[0][c] && counts[1][c]);
   const [w1, w2] = [wordedIn(from, heads[0], all), wordedIn(to, heads[1], nowAt)], inWords = all.map((c) => w1[c] || w2[c]);
   const a = readOf(from, heads[0], all, inWords, isCount), b = readOf(to, heads[1], nowAt, inWords, isCount);
   const there = all.filter((c) => nowAt[c] >= 0), lost = all.filter((c) => nowAt[c] < 0), isNew = (j: number): boolean => more.some((c) => exactly(to[j][c]) !== '');
@@ -309,7 +311,7 @@ export function rowsOf(from: Cells, to: Cells, cols: readonly (number | null)[],
   }
 
   // under another heading row than it was: another row (one that says one thing only: only where others say the same)
-  const says = new Map(all.map((c) => [c, allPlaces(b.own.map((r, j) => (j >= heads[1] && r[c] ? r[c] : null)))])), before = (l: readonly number[], x: number): number => { let lo = 0, hi = l.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (l[mid] < x) lo = mid + 1; else hi = mid; } return lo ? l[lo - 1] : -1; };
+  const says = new Map(all.map((c) => [c, allPlaces(b.own.map((r, j) => (b.sole[j] === c ? r[c] : null)))])), before = (l: readonly number[], x: number): number => { let lo = 0, hi = l.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (l[mid] < x) lo = mid + 1; else hi = mid; } return lo ? l[lo - 1] : -1; };
   /** The row over one, past those that say only the same as it did, in `c`. */
   const overOf = (l: Read, i: number, c: number): number => { let k = l.over[i]; while (k >= 0 && l.sole[k] === c && l.own[k][c] === l.own[i][c]) k = l.over[k]; return k; };
   const isUnder = (i: number, j: number): boolean => {
