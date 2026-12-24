@@ -56,7 +56,7 @@ export class SheetCompounds {
 
   private anyIn(): boolean {
     const s = this.view.sheet;
-    return !!s && s.keysIn(this.view.sel.range).some((k) => !!s.cells.get(k)?.compound);
+    return !!s && this.view.areas().some((R) => s.keysIn(R).some((k) => !!s.cells.get(k)?.compound));
   }
 
   /** The cells picked that can be looked up: text, or a drawn structure (by its SMILES). */
@@ -182,7 +182,7 @@ export class SheetCompounds {
   /** Make compound cells plain text again (their names stay). */
   toText(): void {
     const v = this.view, s = v.sheet!;
-    const keys = s.keysIn(v.sel.range).filter((k) => !!s.cells.get(k)?.compound);
+    const keys = v.areas().flatMap((R) => s.keysIn(R)).filter((k) => !!s.cells.get(k)?.compound);
     if (!keys.length) return;
     this.host.edit('Convert to Text', (sh) => { for (const k of keys) sh.setCompound(rowOf(k), colOf(k), undefined); });
   }
