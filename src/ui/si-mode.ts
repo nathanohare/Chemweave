@@ -1991,12 +1991,12 @@ export class SiMode {
 
   /** Bold, italic, underline, subscript or superscript on the text being typed (the ribbon's Font buttons). */
   private format(cmd: string, value?: string): void {
+    // (never the text box, or the preview, typed in before it)
+    if (this.plainTyped()) { this.host.flash('This box holds plain text. Click in a text box first (a procedure, a report, a section’s text or a table’s cell).'); return; }
     // (where the person last typed in the Live Preview: formatted there, kept across compiles)
     const pv = this.previewTyped;
     if (pv) { void this.formatPreview(pv, cmd, value); return; }
     if (SI_FONT_OFF.includes(cmd)) { this.host.flash(SI_FONT_REASON, 6000); return; }
-    // (never the text box typed in before it)
-    if (this.plainTyped()) { this.host.flash('This box holds plain text. Click in a text box first (a procedure, a report, a section’s text or a table’s cell).'); return; }
     if (!this.restoreTyping()) { this.host.flash('Click in a text box first (a procedure, a report, a section’s text or a table’s cell).'); return; }
     if (cmd === 'clear') { document.execCommand('removeFormat'); return; }
     if (cmd === 'formula') { this.formulaStyle(); return; }
@@ -2265,7 +2265,7 @@ export class SiMode {
   /**
    * A copy of what is selected, inside copies of the bold, italic, raised and lowered elements the
    * whole selection is in (a selection within one has the text alone in it, which would pass for
-   * plain). Gives the innermost: its contents are what goes back over the selection.
+   * plain). Gives the innermost: its contents are what goes back over the selection (putBack).
    */
   private copyInPlace(r: Range): HTMLElement {
     const copy = document.createElement('div');
@@ -2316,7 +2316,10 @@ export class SiMode {
     }
     sel.removeAllRanges();
     sel.addRange(r);
-    document.execCommand('insertHTML', false, copy.innerHTML);
+    // (in the bold, italic and underline round it, which the browser leaves out)
+    let html = copy.innerHTML;
+    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (/^(?:B|STRONG|I|EM|U)$/.test(n.nodeName)) { const tag = n.nodeName.toLowerCase(); html = `<${tag}>${html}</${tag}>`; }
+    document.execCommand('insertHTML', false, html);
     return true;
   }
   private static FIRST_LETTER = 'The selection starts with a number or sign to lower or raise: select that paragraph by itself first.';
@@ -2338,6 +2341,8 @@ export class SiMode {
     const r = this.plainSelection('Select the ions first (Fe³⁺, SO₄²⁻), then Raise Charge Digits.', 'Raise Charge Digits');
     if (!r) return;
     const copy = this.copyInPlace(r);
+    // (text lowered or raised by hand is left as it is)
+    if (copy.closest('sub, sup')) { this.host.flash('Nothing to change: the selected text is lowered or raised already.', 6000); return; }
     // (the paragraphs in one text, with a line break between them that is in no node)
     const at: ([Text, number] | null)[] = [];
     let text = '', line: Node | null = null;
@@ -2393,7 +2398,7 @@ export class SiMode {
 
   /** Text put in a plain field as if typed there (Ctrl+Z takes it back): on one line, unless it holds several. */
   private typeInPlain(field: HTMLInputElement | HTMLTextAreaElement, text: string): void {
-    if (field.readOnly || field.disabled) return;
+    if (field.readOnly || field.disabled) { this.host.flash('This box can’t be changed.'); return; }
     document.execCommand('insertText', false, field instanceof HTMLInputElement && text.includes('\n') ? text.split('\n').map((x) => x.trim()).filter((x) => x).join(' ') : text);
   }
 
@@ -4650,7 +4655,7 @@ export class SiMode {
     mIs.append(el('span', 'si-plabel', 'M is'));
     const sel = el('select');
     sel.setAttribute('aria-label', 'M is');
-    sel.addEventListener('change', () => void this.act(async () => { await p.setPart(c, 'hrms', 'species', sel.value); if (await this.syncFound(c, p)) await p.saveCompound(c); }, false, c));
+    sel.addEventListener('change', () => void this.act(async () => { await p.setPart(c, 'hrms', 'species', sel.value); await this.saveFound(c, p); }, false, c));
     mIs.append(sel);
     const fcell = el('label', 'si-part');
     fcell.append(el('span', 'si-plabel', 'M formula'));
@@ -4658,7 +4663,7 @@ export class SiMode {
     formula.value = partText(value().formula);
     formula.setAttribute('aria-label', 'M formula');
     formula.title = 'Type M’s formula to use instead of the structure’s (the adduct is still applied). Leave empty to use the structure.';
-    this.bind(formula, () => void this.act(async () => { await p.setPart(c, 'hrms', 'formula', formula.value.trim()); if (await this.syncFound(c, p)) await p.saveCompound(c); }, false, c));
+    this.bind(formula, () => void this.act(async () => { await p.setPart(c, 'hrms', 'formula', formula.value.trim()); await this.saveFound(c, p); }, false, c));
     fcell.append(formula);
     // the ion label printed in the SI, when it isn't the adduct (e.g. [M−Br]⁺ for a salt: SI Assistant SPEC §13f.3)
     const pcell = el('label', 'si-part si-ion-label');
@@ -4753,7 +4758,7 @@ export class SiMode {
         await p.setPart(c, 'hrms', 'adduct', salt);
         const box = calc.parentElement?.querySelector<HTMLInputElement>('input[aria-label="HRMS Adduct"]');
         if (box) this.showSaved(box, salt);
-        if (await this.syncFound(c, p)) await p.saveCompound(c);
+        await this.saveFound(c, p);
       }, false, c));
       calc.append(' ', use);
     }
@@ -5770,6 +5775,20 @@ export class SiMode {
     return JSON.stringify(value) !== before;
   }
 
+  /** The Found box filled from the reports or cleared (syncFound), and saved; put back as it was when that can't be saved. */
+  private async saveFound(c: SiCompound, p: SiProject): Promise<void> {
+    const keys = ['found', FOUND_FROM_KEY], value = (): Json => (valuesOf(c).hrms ?? {}) as Json;
+    const was = { ...value() };
+    if (!(await this.syncFound(c, p))) return;
+    const filled = { ...value() };
+    try { await p.saveCompound(c); } catch (e) {
+      const now = value();
+      // (not what the other program saved, when that is why, nor what was typed since)
+      if (!(e instanceof ChangedOutsideError)) for (const k of keys) if (JSON.stringify(now[k]) === JSON.stringify(filled[k])) { if (k in was) now[k] = was[k]; else delete now[k]; }
+      throw e;
+    }
+  }
+
   /** Under the HRMS boxes: the instrument's report files, what was read from each, and whether they print. */
   private reportsBox(c: SiCompound): HTMLElement {
     const p = this.project!;
@@ -5966,7 +5985,7 @@ export class SiMode {
       const undone = !!j && this.kept(p).undone.get(c.id) === j.written;
       if (!p.readOnly && !undone && updateFound(structuredClone(value), m)) {
         // (in place: the page's fields, perhaps being typed in, are not made again)
-        await this.act(async () => { if (await this.syncFound(c, p)) await p.saveCompound(c); }, false, c, undefined, 'Edit', c.folder);
+        await this.act(async () => { await this.saveFound(c, p); }, false, c, undefined, 'Edit', c.folder);
         return;
       }
       if ((before?.file ?? null) !== (m?.file ?? null) || before?.mz !== m?.mz || before === undefined) { this.check(); this.paintWarnings(); return; }
@@ -6535,7 +6554,7 @@ export class SiMode {
       input.setAttribute('aria-label', `${def.label}${part.label ? ' ' + part.label : ''}`);
       const save = (): void => void this.act(async () => {
         await p.setPart(c, def.key, part.key, input.value);
-        if (def.key === 'hrms' && await this.syncFound(c, p)) await p.saveCompound(c);
+        if (def.key === 'hrms') await this.saveFound(c, p);
       }, false, c);
       if (input instanceof HTMLInputElement) this.bind(input, save); else input.addEventListener('change', save);
       cell.append(input);
@@ -6957,7 +6976,7 @@ export class SiMode {
         try {
           await planned.write();
           // (the found m/z kept in step with the instrument's report files, as the page's box keeps it)
-          if (planned.hrms && await this.syncFound(planned.hrms, p)) await p.saveCompound(planned.hrms);
+          if (planned.hrms) await this.saveFound(planned.hrms, p);
         } catch (e) {
           // (what is in memory may now differ from the files until they are read again below: a change
           // already waiting behind this one (a box left, a box ticked) is refused, not saved with it)
@@ -8343,6 +8362,7 @@ export class SiMode {
     const field = this.plainTyped();
     if (field) {
       if (cmd === 'select-all') { field.select(); return; }
+      if (cmd === 'cut' && (field.readOnly || field.disabled)) { this.host.flash('This box can’t be changed.'); return; }
       if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
       const text = await this.clipboardText();
       if (text !== null && this.plain === field && this.plainTyped()) this.typeInPlain(field, text);

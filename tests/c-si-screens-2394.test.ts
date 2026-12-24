@@ -216,6 +216,42 @@ describe('the ribbon’s commands', () => {
     expect(flashes.filter((m) => m.startsWith('Nothing to change'))).toHaveLength(2);
   });
 
+  it('keep the bold and italics that the selection is inside', async () => {
+    const { mode } = await onPage((x) => ({ kind: 'compound', id: x.compounds[0].id }));
+    const b = box('');
+    b.el.innerHTML = '<div>in <b><i>CaSO4 Ca2+</i></b></div>';
+    getSelection()!.selectAllChildren(b.el.querySelector('i')!);
+    inside(mode).formulaStyle();
+    inside(mode).raiseCharges();
+    // (the browser puts what it is given beside the bold text, not in it)
+    expect(ran.map(([, html]) => html.startsWith('<b><i>') && html.endsWith('</i></b>'))).toEqual([true, true]);
+  });
+
+  it('format nothing in the preview behind the plain box being typed in', async () => {
+    const { mode } = await onPage((x) => ({ kind: 'compound', id: x.compounds[0].id }));
+    const m = inside(mode), find = document.createElement('input'), formatted = vi.fn();
+    document.body.append(find);
+    Object.defineProperty(m, 'previewTyped', { value: {} });
+    Object.assign(m, { plainTyped: () => find, formatPreview: formatted });
+    m.format('bold');
+    expect(formatted).not.toHaveBeenCalled();
+    expect(flashes.at(-1)).toContain('plain text');
+  });
+
+  it('put a found m/z filled in from a report back when it can’t be saved', async () => {
+    const { mode, p } = await onPage((x) => ({ kind: 'compound', id: x.compounds[0].id }));
+    const c = p.compounds[0];
+    // (no source needed: made-up numbers, only filled in and put back)
+    valuesOf(c).hrms = { reports: [{ file: 'a.csv' }], found: '' };
+    Object.assign(inside(mode), { reportMatch: async () => ({ mz: 100.5, file: 'a.csv' }) });
+    const works = failing(p, 'compound.json');
+    await expect(inside(mode).saveFound(c, p)).rejects.toThrow('full');
+    expect(valuesOf(c).hrms).toEqual({ reports: [{ file: 'a.csv' }], found: '' });
+    works();
+    await inside(mode).saveFound(c, p);
+    expect((valuesOf(c).hrms as Json).found).toContain('100.5');
+  });
+
   it('let a found m/z from a report be cleared again', async () => {
     const { mode } = await onPage((x) => ({ kind: 'compound', id: x.compounds[0].id }));
     const saved: string[] = [], i = document.createElement('input');
@@ -483,6 +519,57 @@ describe('a scheme’s page', () => {
     await tick(80);
     const saved = decode(f, `${scheme.folder}/scheme.json`);
     for (const t of ['typed cond', 'typed label', '12%']) expect(saved).toContain(t);
+  });
+
+  it('keeps typing that could not be saved, and does no command over it', async () => {
+    const { x, above, scheme, p, f, said } = await page();
+    const works = failing(p, 'scheme.json');
+    const shown = above(), steps = schemeEdit.editorData(scheme).steps.length;
+    shown.textContent = 'typed cond';
+    await x.command('add-step');
+    await tick(40);
+    expect(said).toHaveLength(1);
+    // (drawn again for another reason: the box with the typing stays)
+    await x.paint();
+    expect(above()).toBe(shown);
+    expect(shown.textContent).toBe('typed cond');
+    works();
+    await x.command('add-step');
+    await tick(40);
+    expect(schemeEdit.editorData(scheme).steps).toHaveLength(steps + 1);
+    expect(above().textContent).toBe('typed cond');
+    expect(decode(f, `${scheme.folder}/scheme.json`)).toContain('typed cond');
+  });
+
+  it('does not save typing by itself over what another program saved there meanwhile', async () => {
+    const { x, above, scheme, f, said, step } = await page();
+    const rel = `${scheme.folder}/scheme.json`, theirs = JSON.parse(decode(f, rel)) as Json;
+    // (told of at the first save, whoever asked for it)
+    ((theirs.editor as Json).steps as Json[]).find((s) => s.id === step.id)!.top = 'theirs';
+    f.files.set(rel, new TextEncoder().encode(JSON.stringify(theirs)));
+    above().textContent = 'mine';
+    await x.command('add-step');
+    await tick(40);
+    expect(said).toHaveLength(1);
+    expect(decode(f, rel)).toContain('theirs');
+    await x.command('add-step');
+    await tick(40);
+    expect(decode(f, rel)).toContain('theirs');
+    expect(decode(f, rel)).not.toContain('mine');
+    expect(above().textContent).toBe('theirs');
+    // (refused, then typed again as it was, before anything is drawn again: it replaces theirs)
+    const two = JSON.parse(decode(f, rel)) as Json;
+    ((two.editor as Json).steps as Json[]).find((s) => s.id === step.id)!.top = 'theirs too';
+    f.files.set(rel, new TextEncoder().encode(JSON.stringify(two)));
+    // (typed again, it replaces theirs)
+    above().textContent = 'mine';
+    x.commit();
+    await tick(40);
+    expect(decode(f, rel)).toContain('theirs too');
+    above().dispatchEvent(new Event('input', { bubbles: true }));
+    x.commit();
+    await tick(40);
+    expect(decode(f, rel)).toContain('mine');
   });
 });
 
