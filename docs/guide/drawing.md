@@ -215,7 +215,7 @@ To make a custom template, select a structure and click the first button on the 
 - **Frames**: rectangles (plain, rounded, with a shadow, dashed), ovals, circles drawn from the center, a filled circle, and plain, dashed, dotted and bold lines. Drag to draw; Shift while drawing an oval makes a circle. Drag the corner squares to resize.
 - **Brackets**: square, round and curly, transition-state brackets (square, with ‡ at the upper right), and a single left or right half of each kind. Drag a box to put brackets around it, or click a structure to bracket it.
 
-Select any arrow, shape or bracket to change its line width, color, dashes, fill, corners and shadow in the **Style** panel. When the Style panel floats over the canvas, it hides itself while nothing is selected, rather than sitting there empty, and comes back when you select something or open another of its sections.
+Select any arrow, shape or bracket to change its line width, color, dashes or dots, fill, corners and shadow in the **Style** panel. When the Style panel floats over the canvas, it hides itself while nothing is selected, rather than sitting there empty, and comes back when you select something or open another of its sections.
 
 ### Resonance structures
 
