@@ -2,8 +2,8 @@
 // project file. main.ts opens, saves and closes with it, and the page (si-mode.ts `screenOf`)
 // shows what others changed.
 //
-// Off for everyone until the Review tab is there to show conflicts and who changed what. For
-// trying it: localStorage 'chemweave-si-share' = '1' in the developer tools, then open the file again.
+// The Review tab (si-review.ts) shows conflicts and who changed what. To look into a problem without
+// sharing: localStorage 'chemweave-si-share' = '0' in the developer tools, then open the file again.
 
 import { DiskFolder } from '../si/folder';
 import { ChangeCounter, type SiWorking } from '../si/packed';

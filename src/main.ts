@@ -13272,8 +13272,8 @@ function stopSiAutoSave(st: { autoPack?: string }): void {
   if (packing) void siFiles().then((f) => f.cancelPack(packing)).catch((e: unknown) => console.error('The AutoSave could not be stopped', e));
 }
 
-/** Whether SI project files are opened as shared ones. Off until the Review tab is there; ui/si-share.ts says how to try it. */
-const sharesSi = (): boolean => { try { return isTauri() && localStorage.getItem('chemweave-si-share') === '1'; } catch { return false; } };
+/** Whether SI project files are opened as shared ones (the desktop app; ui/si-share.ts says how to switch it off to look into a problem). */
+const sharesSi = (): boolean => { try { return isTauri() && localStorage.getItem('chemweave-si-share') !== '0'; } catch { return false; } };
 /** An ID of this installation, for the names of its change files. */
 function siDevice(): string {
   const KEY = 'chemweave-si-device';

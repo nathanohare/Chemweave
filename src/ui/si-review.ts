@@ -56,7 +56,12 @@ class Shared {
   who = '';
   private at = '';
   private known: { open: Open[]; done: DoneCard[] } = { open: [], done: [] };
-  constructor(readonly p: SiProject, readonly live: LiveProject, private readonly host: ReviewHost) { this.seen = loadSeen(live); this.keep(); }
+  constructor(readonly p: SiProject, readonly live: LiveProject, private readonly host: ReviewHost) {
+    this.seen = loadSeen(live);
+    // (all of it seen: what was noted card by card is one count for each person again)
+    if (!this.cards.open.some((c) => c.type === 'update')) this.seen = seenAll(live.session.state);
+    this.keep();
+  }
 
   keep(): void { try { localStorage.setItem(seenKey(this.live.session.historyId), JSON.stringify(this.seen)); } catch { /* (shown again the next time) */ } }
   /** (Worked out again only when something was added to the history, or seen.) */

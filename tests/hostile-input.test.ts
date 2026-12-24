@@ -144,7 +144,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/cli/tool-args.ts#readInput', 'src/cli/figure-tools.ts#readOne', 'src/io/files.ts#readOpenedPath', 'src/io/files.ts#readPath', 'src/io/files.ts#readStamped', 'src/fonts.ts#readFontFile',
   ],
   "Chemweave's own JSON file or setting, read with JSON.parse (not registered yet: needs a sample of each)": [
-    'src/settings.ts#parseSettings', 'src/si/pyjson.ts#parsePyJson', 'src/si/custom-text.ts#parseCustomText', 'src/si/preview-format.ts#parsePreviewFormats',
+    'src/settings.ts#parseSettings', 'src/si/share/review.ts#readSeen', 'src/si/pyjson.ts#parsePyJson', 'src/si/custom-text.ts#parseCustomText', 'src/si/preview-format.ts#parsePreviewFormats',
     'src/si/flag-threads.ts#parseFlagFile', 'src/si/si-styles.ts#parseStyleLooks', 'src/library/file-index.ts#parseIndex', 'src/library/library.ts#parseLibrary',
     'src/io/workspace-file.ts#parseWorkspace', 'src/keep/shared.ts#parseLock', 'src/keep/restart.ts#parseRestart', 'src/keep/recovery.ts#parseSession',
   ],
