@@ -25,7 +25,8 @@ export interface SiRichHost {
   /** Whether a structure in the text (@struct{s-…}) pasted here is one this box has (its scheme's own); without this, none is. */
   hasStructure?(ref: string): boolean;
   /** Typing stopped (or the box was left) with this text. */
-  changed(text: string): void;
+  /** `knew`: the texts the box knows its file by (as it was read, and as saved from here since). */
+  changed(text: string, knew: readonly string[]): void;
   /**
    * A paste with no text on the clipboard (a drawing or a picture) or a CDXML drawing as text:
    * the host makes it an object of the text (a figure). `place` puts the object's paragraph where
@@ -54,7 +55,7 @@ export interface SiRichHost {
    * Text pasted with figures in it: the box's text with them, taken as saved, for the host to save
    * with each copy made (a figure of its own, the maintainer's decision of 2026-12-21).
    */
-  pasteFigures?(text: string, copies: FigureCopy[]): void;
+  pasteFigures?(text: string, copies: FigureCopy[], knew: readonly string[]): void;
   /** The menu of a figure's or table's line, right-clicked: `nth` (from 0) of the lines that place it; `copy` copies the line. */
   objectMenu?(at: { x: number; y: number }, kind: 'figure' | 'table', id: string, nth: number, copy: () => void): void;
   /** Text and HTML put on the clipboard when the browser's own Copy can't. */
@@ -338,6 +339,10 @@ export function selectIn(box: HTMLElement, [from, to]: BoxSelection): void {
 export class SiRichBox {
   readonly el: HTMLDivElement;
   private last: string | null;
+  /** The texts the box knows its file by: as it was read, and as saved from here since. */
+  knew: string[];
+  /** Saves the box's text with what a paste put in it (figures), until that is saved: the text alone would name figures that aren't there. */
+  withPasted: ((text: string, knew: readonly string[]) => void) | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private menu: HTMLDivElement | null = null;
   /** A one-line box's stored paragraphs after its first (a value another program wrote on several lines): not shown, kept as they are when the first is saved. */
@@ -353,6 +358,7 @@ export class SiRichBox {
     if (placeholder) el.dataset.placeholder = placeholder;
     el.setAttribute('role', 'textbox');
     if (multiline) el.setAttribute('aria-multiline', 'true');
+    this.knew = [text];
     this.show(text);
     // (as the box reads it back, so a file is only saved again when something is typed: leaving
     // a box untouched never rewrites a file another program wrote its own way)
@@ -406,7 +412,9 @@ export class SiRichBox {
         const sel = getSelection();
         const at = sel && sel.rangeCount && el.contains(sel.getRangeAt(0).startContainer) ? sel.getRangeAt(0).cloneRange() : null;
         void nativeText().catch(() => '').then((s) => {
-          if (!s || !el.contains(document.activeElement)) return;
+          if (!s || !el.isConnected) return;
+          // (into the box it was given for, also when another has the keys by now)
+          if (!el.contains(document.activeElement)) el.focus({ preventScroll: true });
           if (at?.startContainer.isConnected) { const now = getSelection(); now?.removeAllRanges(); now?.addRange(at); }
           document.execCommand('insertText', false, multiline ? s : s.replace(/\s*\n\s*/g, ' '));
         });
@@ -699,7 +707,7 @@ export class SiRichBox {
     // (the host saves it: leaving the box doesn't save it again)
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.last = this.text;
-    host.pasteFigures(this.last, copies);
+    host.pasteFigures(this.last, copies, this.know(this.last));
     return true;
   }
 
@@ -745,7 +753,9 @@ export class SiRichBox {
   set(text: string): void {
     // (text read after all: the box can be typed into again)
     if (this.unread) { this.unread = false; this.el.contentEditable = this.editable(); this.el.removeAttribute('title'); }
-    if (text === this.last) return;
+    if (text === this.last) { this.know(text); return; }
+    this.knew = [text];
+    this.withPasted = null;
     this.show(text);
     this.last = this.text;
     this.empty();
@@ -819,6 +829,7 @@ export class SiRichBox {
     this.empty();
     // (the host saves it: leaving the box doesn't save it again)
     this.last = this.text;
+    this.know(this.last);
     return this.last;
   }
 
@@ -828,6 +839,16 @@ export class SiRichBox {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => this.commit(), 700);
   }
+
+  /** `text` is given to be saved: the box knows its file by it too (the newest few are enough). */
+  private know(text: string): readonly string[] {
+    const was = [...this.knew];
+    this.knew = [was[0], ...was.slice(1).slice(-20), text];
+    return was;
+  }
+
+  /** What was typed is given up (the person chose the other version): nothing of it is saved. */
+  giveUp(): void { this.withPasted = null; if (this.timer) { clearTimeout(this.timer); this.timer = null; } this.last = this.text; }
 
   /** What was typed could not be saved: it is saved again when the box is next left (or the page goes). */
   unsaved(): void { this.last = null; }
@@ -848,7 +869,7 @@ export class SiRichBox {
     this.last = t;
     // (once saved, it is a step of the project's Undo, and the box has nothing of its own to take back)
     savingField(this.el);
-    this.host.changed(t);
+    if (this.withPasted) this.withPasted(t, this.know(t)); else this.host.changed(t, this.know(t));
   }
 
   private key(e: KeyboardEvent): void {
