@@ -54,7 +54,7 @@ import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/liv
 import { TOC_INDENT, captionSwitch, entryRuns, tocEntries, tocMark, tofEntries, type TocEntry } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexSep, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
-import { parseFmt, parseRev, revText } from '../document/revisions';
+import { allTexts, parseFmt, parseRev, revText } from '../document/revisions';
 import { mirrorCxSmiles } from '../chem/namer';
 import { bookmarkName, officeLink } from '../links';
 import { cleanNoteRuns, cmtIds, initials, noteRuns, placedComments, sliceNoteRuns, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
@@ -375,6 +375,8 @@ class DocxWriter {
   private fallbackTypes = new Set<string>();
   /** Form fields' names, in small letters (each is a bookmark in Word, so each must differ). */
   private formNames = new Map<string, number>();
+  /** Those names (lower case) that are on the field's own paragraph as a bookmark too, as they come back from Word: written once, round the field. */
+  private fieldNames = new Set<string>();
   /** The names (lower case) of the text's bookmarks, form fields and captions, which a field with no name of its own isn't given. */
   private markNames: ReadonlySet<string> = new Set();
   private shown: Map<number, string>;
@@ -649,13 +651,10 @@ class DocxWriter {
     const cut = (s: string, n: number) => s.slice(0, n).replace(/[\uD800-\uDBFF]$/, '');
     const lastNo = new Map<string, number>();
     // (nor is a form field's name kept by a paragraph the field isn't in: Word has one bookmark of a name, and the field's is its own)
-    const forms = this.formsIn(objectsInText(t.runs)), beside = new Set<string>();
+    const beside = this.marksBesideForms(t);
     this.markNames = kept;
-    if (forms.size) splitParagraphs(t.runs).forEach((runs, i) => {
-      const marks = (t.paras[i]?.marks ?? []).map((m) => m.toLowerCase()).filter((m) => forms.has(m));
-      if (marks.length) { const own = this.formsIn(objectsInText(runs)); for (const m of marks) if (!own.has(m)) beside.add(m); }
-    });
-    for (const n of names) {
+    const inNames = new Set(names.map((n) => n.toLowerCase()));
+    for (const n of [...names, ...[...beside].filter((b) => !inNames.has(b))]) {
       if ((n.length <= 40 && WORD_MARK.test(n) && !beside.has(n.toLowerCase())) || this.wordNames.has(n.toLowerCase())) continue;
       const base = cut(bookmarkName(n), 40), stem = cut(base, 32);
       let name = base, k = lastNo.get(stem.toLowerCase()) ?? 1;
@@ -930,7 +929,7 @@ class DocxWriter {
             const brk = breakBefore(ps, p === 0);
             if (brk) out.push(brk);
             // (and its bookmarks, just before the list's first line)
-            const marks = this.tableMarkXml(ps, undefined, runs);
+            const marks = this.tableMarkXml(ps);
             if (marks) out.push(marks);
             own = { ...ps, marks: undefined, pageBreak: undefined, colBreak: undefined };
           }
@@ -1355,9 +1354,9 @@ class DocxWriter {
     // (not one a legacy form field in it writes round itself, under the same name, as Word has it: that
     // bookmark comes back on the paragraph when the file is read, and is written once, round the field)
     // (one in a text box or a table in the paragraph too)
-    const formMarks = ps.marks?.length ? this.formsIn(objectsInText(runs)) : new Set<string>();
     // (Word takes names that differ only in capitals as one: the first is written)
-    const marks = (ps.marks ?? []).filter((name) => { const key = name.toLowerCase(), fresh = !formMarks.has(key); formMarks.add(key); return fresh; }).map((name) => ({ name, id: this.bookmarkId++ }));
+    const written = new Set<string>();
+    const marks = (ps.marks ?? []).filter((name) => { const key = name.toLowerCase(), fresh = !this.fieldNames.has(key) && !written.has(key); written.add(key); return fresh; }).map((name) => ({ name, id: this.bookmarkId++ }));
     for (const m of marks) out.push(`<w:bookmarkStart w:id="${m.id}" w:name="${xml(this.wordMark(m.name))}"/>`);
     // index entries and marked citations (Word's XE and TA fields, hidden text with no result)
     for (const m of ps.xe ?? []) out.push(markField(xeInstr(m)));
@@ -2519,31 +2518,55 @@ class DocxWriter {
     return this.tocTargets.has(index) && !ps.marks?.includes(mark) ? { ...ps, marks: [...(ps.marks ?? []), mark] } : ps;
   }
 
-  /** A table's paragraph's bookmarks (moved onto it as the file was read), written just before the table so links to them still find it; also a note's paragraph's. */
-  /** The names (lower case) of the form fields not written yet among these objects and in them: each is a bookmark of its own there. */
+  /**
+   * The bookmarks (lower case) with a form field's name where the field isn't in their paragraph (one Word paragraph: a line
+   * break in it doesn't end it), in the text, its tables, text boxes, headers and footers: each gets a name of its own. The
+   * other form fields' names go in `fieldNames`.
+   */
+  private marksBesideForms(t: DocText): Set<string> {
+    const beside = new Set<string>(), owned = new Set<string>();
+    const forms = this.formsIn([t.runs, ...allHf(t).flatMap((h) => Object.values(h.bodies ?? {}).map((b) => b?.runs ?? []))].flatMap(objectsInText));
+    if (!forms.size) return beside;
+    for (const { runs, paras } of allTexts(t)) {
+      if (!paras?.some((p) => p?.marks?.some((m) => forms.has(m.toLowerCase())))) continue;
+      const lines = splitParagraphs(runs);
+      for (let from = 0, to; from < lines.length; from = to) {
+        to = from + 1;
+        while (to < lines.length && joins(paras[to - 1], paras[to] ?? {})) to++;
+        const marks = paras.slice(from, to).flatMap((p) => p?.marks ?? []).map((m) => m.toLowerCase()).filter((m) => forms.has(m));
+        if (!marks.length) continue;
+        const own = this.formsIn(lines.slice(from, to).flatMap(objectsInText));
+        for (const m of marks) (own.has(m) ? owned : beside).add(m);
+      }
+    }
+    for (const m of owned) beside.delete(m);
+    for (const f of forms) if (!beside.has(f)) this.fieldNames.add(f);
+    return beside;
+  }
+
+  /** The names (lower case) of the form fields among these objects and in them: each is a bookmark of its own there. */
   private formsIn(ids: number[]): Set<string> {
     const forms = new Set<string>(), walked = new Set<number>(), todo = [...ids];
     for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
       if (walked.has(id)) continue;
       walked.add(id);
       const o = this.t.objects[id];
-      if (o?.kind === 'form') { const n = formName(o).toLowerCase(); if (n && !this.formNames.has(n)) forms.add(n); }
+      if (o?.kind === 'form') { const n = formName(o).toLowerCase(); if (n) forms.add(n); }
       // (not those of a note, which is written without them)
       else if (o?.kind !== 'note') for (const inner of innerObjects(o)) todo.push(inner);
     }
     return forms;
   }
 
-  private tableMarkXml(ps: ParaStyle | undefined, table?: TableData, beside: TextRun[] = []): string {
+  /** A table's paragraph's bookmarks (moved onto it as the file was read), written just before the table so links to them still find it; also a note's paragraph's. */
+  private tableMarkXml(ps: ParaStyle | undefined): string {
     let out = '';
-    // (not a name a legacy form field in its cells writes round itself, as for a paragraph's own, those in a table inside a cell too; and each name once)
-    // (`beside`: the paragraph's own text round a list in it, with its form fields)
-    const forms = ps?.marks?.length ? this.formsIn([...(table?.rows.flatMap((row) => row.flatMap((cell) => objectsInText(cell.runs))) ?? []), ...objectsInText(beside)]) : new Set<string>();
+    // (not a name a legacy form field in it writes round itself, as for a paragraph's own; and each name once)
     const seen = new Set<string>();
     for (const name of ps?.marks ?? []) {
       // (Word takes names that differ only in capitals as one)
       const key = name.toLowerCase();
-      if (!name || forms.has(key) || seen.has(key)) continue;
+      if (!name || this.fieldNames.has(key) || seen.has(key)) continue;
       seen.add(key);
       const id = this.bookmarkId++;
       out += `<w:bookmarkStart w:id="${id}" w:name="${xml(this.wordMark(name))}"/><w:bookmarkEnd w:id="${id}"/>`;
@@ -2575,7 +2598,7 @@ class DocxWriter {
     // (a comment on its text is on the whole table: cmtRound)
     const was = this.inside;
     this.inside = true;
-    try { return this.tableMarkXml(ps, tab) + (edge?.before ?? '') + await this.docTable(part, tab, align, { rev: r.rev, page, of: ps }) + (edge?.after ?? ''); } finally { this.inside = was; }
+    try { return this.tableMarkXml(ps) + (edge?.before ?? '') + await this.docTable(part, tab, align, { rev: r.rev, page, of: ps }) + (edge?.after ?? ''); } finally { this.inside = was; }
   }
 
   /**

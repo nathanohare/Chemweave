@@ -381,8 +381,16 @@ const KEPT = { ' ': '\ufdd0', '\t': '\ufdd1', '\n': '\ufdd2' } as const;
 const kept = (s: string): string => s.replace(/[\ufdd0-\ufdd2]/g, '').replace(/\r\n?/g, '\n').replace(/[ \t\n]/g, (ch) => KEPT[ch as keyof typeof KEPT]);
 const unkept = (s: string): string => s.replace(/\ufdd0/g, ' ').replace(/\ufdd1/g, '\t');
 
-/** An element its own style hides (display: none), as pages keep text for screen readers and Word its hidden text: nobody saw it when it was copied. */
-const notShown = (el: Element): boolean => /display/i.test(el.getAttribute('style') ?? '') && /^none$/i.test(styleDecl(el, 'display')?.replace(/\s*!.*$/, '') ?? '');
+/** An element its page or Word hides (display: none, or Word's mso-hide: all, in its own style; the hidden attribute): nobody saw its text when it was copied. */
+const notShown = (el: Element): boolean => {
+  const style = el.getAttribute('style') ?? '';
+  const display = /display/i.test(style) ? styleDecl(el, 'display') : null;
+  return display ? /^none$/i.test(display) : el.hasAttribute('hidden') || (/mso-hide/i.test(style) && /^all$/i.test(styleDecl(el, 'mso-hide') ?? ''));
+};
+/** Take what isn't shown out of pasted HTML, before any of it is read. A table's hidden rows and cells stay, as Excel pastes those of the cells copied, so its columns stay in line. */
+export function dropHidden(dom: Document): void {
+  for (const el of dom.querySelectorAll('[style], [hidden]')) if (!/^(?:HTML|BODY|TBODY|THEAD|TFOOT|TR|TD|TH|COL|COLGROUP)$/i.test(el.tagName) && notShown(el)) el.remove();
+}
 
 /**
  * The text under a node, by a walk of its own (no recursion): style and script text, and Word's list markers (the text
@@ -391,7 +399,7 @@ const notShown = (el: Element): boolean => /display/i.test(el.getAttribute('styl
  * the source of a text is one space). Preformatted text's own spaces, tabs and new lines are put out as KEPT's, to be
  * told from those that are run together.
  */
-function plainTextOf(root: Node, pre = false, skipped: (el: Element) => boolean = notShown): string {
+function plainTextOf(root: Node, pre = false): string {
   let out = '';
   let skipping = false;
   // (what is still to be walked: a node, or the text its closing puts out)
@@ -413,7 +421,7 @@ function plainTextOf(root: Node, pre = false, skipped: (el: Element) => boolean 
     if (n.nodeType === 1 && n !== root) {
       const el = n as Element;
       const tag = el.tagName.toUpperCase();
-      if ((SKIP.has(tag) && tag !== 'O:P') || skipped(el)) continue;
+      if (SKIP.has(tag) && tag !== 'O:P') continue;
       if (/mso-list\s*:\s*ignore/i.test(el.getAttribute('style') ?? '')) continue;
       if (tag === 'BR') { out += '\n'; continue; }
       if (BLOCKS.has(tag)) { out += '\n'; todo.push('\n'); }
@@ -431,10 +439,9 @@ function plainTextOf(root: Node, pre = false, skipped: (el: Element) => boolean 
  * Read styled text from HTML. Bold, italic, underline, subscripts, superscripts and colours
  * come with the text; with `keepFonts` its fonts and sizes do too (otherwise the text takes
  * those of the text it is pasted into). Lists come as lists, and alignment with each paragraph.
+ * What isn't shown is left out, unless `hidden` keeps it (HTML a file holds, whose text must not be lost).
  */
 export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: boolean } = {}): ClipText | null {
-  /** Whether an element isn't pasted for its style: one that shows nothing. */
-  const skipped = (el: Element): boolean => !opts.hidden && notShown(el);
   const dom = new DOMParser().parseFromString(html, 'text/html');
   const own = dom.querySelector(`[${OWN_ATTR}]`);
   if (own) {
@@ -459,6 +466,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
       if (v) return { runs: rt.normalizeRuns(v.runs), paras: fitParas(v.paras, paraCount(rt.plainText(v.runs))) };
     } catch { /* read it as HTML */ }
   }
+  if (!opts.hidden) dropHidden(dom);
   const runs: TextRun[] = [];
   const paras: ParaStyle[] = [{}];
   let started = false;
@@ -667,7 +675,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
       if (--left.n < 0) return false;
       const tag = x.nodeName.toUpperCase(), text = x.nodeType === 3 ? x.nodeValue ?? '' : '';
       if (text.trim() || (/^[^\r\n]*\t/.test(text) && keepsSpaces(x.parentElement))) return false;
-      if (x.nodeType !== 1 || (SKIP.has(tag) && tag !== 'O:P') || skipped(x as Element)) continue;
+      if (x.nodeType !== 1 || (SKIP.has(tag) && tag !== 'O:P')) continue;
       if (/mso-tab-count\s*:/i.test((x as Element).getAttribute('style') ?? '')) return false;
       if (BLOCKS.has(tag) || /^(TD|TH|BR|HR|IMG|SVG|INPUT|CANVAS|OBJECT|EMBED|VIDEO|IFRAME)$/.test(tag)) return false;
       for (let c = x.firstChild, m = 0; c && m <= left.n; c = c.nextSibling, m++) todo.push(c);
@@ -713,7 +721,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
       let first = true, pending = false, emitted = false;
       // (preformatted text's new lines are lines, blank ones too)
       const add = (t: string) => t.split(KEPT['\n']).forEach((x, i) => { if (i > 0) lineBreak(); if (x) addText(unkept(x), c); });
-      const lines = plainTextOf(node, c.pre, skipped).split('\n');
+      const lines = plainTextOf(node, c.pre).split('\n');
       for (const [i, line] of lines.entries()) {
         // (preformatted text's last new line ends its line, and starts none where a block ends or nothing follows)
         const own = line.endsWith(KEPT['\n']) && (i < lines.length - 1 || !textAfter(node)) ? line.slice(0, -1) : line;
@@ -770,7 +778,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
       if (ch.nodeType !== 1) continue;
       const el = ch as Element;
       const tag = el.tagName.toUpperCase();
-      if ((SKIP.has(tag) && tag !== 'O:P') || skipped(el)) continue;
+      if (SKIP.has(tag) && tag !== 'O:P') continue;
       if (/mso-list\s*:\s*ignore/i.test(el.getAttribute('style') ?? '')) continue;
       if (tag === 'BR') {
         if (!textAfter(el)) continue;

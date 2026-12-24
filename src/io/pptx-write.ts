@@ -1093,8 +1093,8 @@ class Writer {
     if (bg.kind === 'picture') {
       try {
         const pic = await uprightPicture(fromDataUrl(bg.src), this.opts.svgToPng);
-        const { mime, bytes } = pic;
-        const ext = mediaExt(pic);
+        const { mime } = pic, bytes = asPictureFile(mime, pic.bytes);
+        const ext = brokenBitmap(mime, bytes) ? null : mediaExt(pic);
         if (ext === 'svg') {
           // PowerPoint shows the SVG; older programs the PNG beside it
           const k = Math.min(4, 3000 / Math.max(1, bg.px.w, bg.px.h));
@@ -1104,7 +1104,7 @@ class Writer {
         } else if (ext) {
           blip = { id: this.addMedia(from, bytes, ext, mime), svg: null };
           this.bgPictures.set(blip.id, bytes);
-        }
+        } else this.pictureLost();
       } catch { this.pictureLost(); /* a picture that can't be read or drawn: a white background, said so */ }
     }
     return bgXml(bg, this.deck.size.w, this.deck.size.h, blip);
@@ -2306,7 +2306,7 @@ class Writer {
     }
     // (any picture PowerPoint shows as a fill: a BMP, TIFF, EMF or WMF too; an SVG as PowerPoint
     // writes one: a PNG of it, with the SVG in the blip's extension list)
-    const ext = mediaExt(pic);
+    const ext = brokenBitmap(pic.mime, pic.bytes) ? null : mediaExt(pic);
     if (!ext) { this.pictureLost(); return null; }
     let id: string, svg = '';
     if (ext === 'svg') {
@@ -2423,8 +2423,8 @@ class Writer {
     } catch {
       return null;
     }
-    // (a photo turned by its Exif orientation goes in upright)
     if (brokenBitmap(mime, bytes)) { this.pictureLost(); return null; }
+    // (a photo turned by its Exif orientation goes in upright)
     ({ mime, bytes } = await uprightPicture({ mime, bytes }, this.opts.svgToPng));
     // (as it is written, so its print in the tags is of the file's own bytes)
     bytes = asPictureFile(mime, bytes);

@@ -200,7 +200,7 @@ const MIN_COL = 36;
 /** The number of columns and the width of each, for a page whose text is `textW` wide. */
 export function columnsOf(page: PageSetup, textW: number): { n: number; gap: number; w: number } {
   const n = Math.max(1, Math.min(4, Math.round(page.cols ?? 1)));
-  // (never so wide that the columns run off the paper, as a damaged file can give)
+  // (never so wide that the columns have no room left, as a damaged file can give)
   const gap = n > 1 ? Math.max(0, Math.min(page.colGap ?? COL_GAP, (textW - MIN_COL * n) / (n - 1))) : 0;
   return { n, gap, w: Math.max(MIN_COL, (textW - gap * (n - 1)) / n) };
 }

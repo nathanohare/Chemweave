@@ -17,6 +17,10 @@ import { readPptx } from '../src/io/pptx-read';
 import { writeOdt } from '../src/io/odt';
 import { columnsOf } from '../src/document/document';
 import { toggleLooks } from '../src/sheet/rich-text';
+import { dataUrlBytes } from '../src/sheet/sheet-objects';
+import { lookPatch } from '../src/document/find';
+import { cleanPastedHtml } from '../src/ui/si-paste-html';
+import { chunkText } from '../src/io/alt-chunk';
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const NSS = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="${REL}"`;
@@ -82,6 +86,35 @@ describe('A bookmark and a form field of one name', () => {
     const names = starts(await docXml(doc([{ text: ONE, obj: 2 }, { text: 'Name ' }, { text: ONE, obj: 1 }], [{ marks: ['Yield', 'Mass'] }], { 1: form('Yield'), 2: { kind: 'index' } as DocObject })));
     expect(names.sort()).toEqual(['mass', 'yield']);
   });
+  it('in a paragraph with text and lists between are one, whichever comes first', async () => {
+    const index = { kind: 'index' } as DocObject;
+    for (const runs of [
+      [{ text: 'A ' }, { text: ONE, obj: 1 }, { text: ONE, obj: 2 }, { text: 'B ' }, { text: ONE, obj: 3 }],
+      [{ text: 'A ' }, { text: ONE, obj: 2 }, { text: ONE, obj: 1 }, { text: ONE, obj: 3 }],
+    ]) expect(starts(await docXml(doc(runs, [{ marks: ['Yield', 'Mass'] }], { 1: form('Yield'), 2: index, 3: form('Mass') }))).sort()).toEqual(['mass', 'yield']);
+  });
+  it('after a line break in its paragraph keep the name and the link, save after save', async () => {
+    let d = doc([{ text: 'Name\n' }, { text: ONE, obj: 1 }, { text: '\n' }, { text: 'see', link: '#Text1' }], [{ marks: ['Text1'] }, { soft: true }, {}], { 1: form('Text1') });
+    for (let i = 0; i < 3; i++) {
+      const file = await writeDocx(d, deps), xml = strFromU8(unzipSync(file)['word/document.xml']);
+      expect(starts(xml)).toEqual(['text1']);
+      expect(xml).toContain('w:anchor="Text1"');
+      d = (await readDocx(new Uint8Array(file))).doc;
+    }
+  });
+  it('in a table, a header or a copy get names of their own', async () => {
+    const all = async (d: DocText) => Object.entries(unzipSync(await writeDocx(d, deps))).filter(([n]) => /^word\/(document|header\d*)\.xml$/.test(n)).flatMap(([, b]) => starts(strFromU8(b)));
+    const cell = { runs: [{ text: 'Cell' }], paras: [{ marks: ['Yield'] }] };
+    const inCell = doc([{ text: ONE, obj: 2 }, { text: '\n' }, { text: ONE, obj: 1 }], [{}, {}], { 1: form('Yield'), 2: { kind: 'table', table: { cols: [100], rows: [[cell]] } as unknown as TableData } as DocObject });
+    const inHeader: DocText = { ...doc([{ text: 'Here' }], [{ marks: ['Yield'] }], { 1: form('Yield') }), hf: { ...newDocument().hf, bodies: { header: { runs: [{ text: ONE, obj: 1 }], paras: [{}] } } } as never };
+    const copied = doc([{ text: ONE, obj: 1 }, { text: '\n' }, { text: ONE, obj: 2 }], [{}, { marks: ['Yield'] }], { 1: form('Yield'), 2: form('Yield') });
+    for (const d of [inCell, inHeader, copied]) {
+      const names = await all(d);
+      expect(names).toHaveLength(2);
+      expect(new Set(names).size).toBe(2);
+      expect(names).toContain('yield');
+    }
+  });
 });
 
 describe('An RTF index with a separator of its own', () => {
@@ -113,6 +146,22 @@ describe('A bitmap that no program can show', () => {
       }
     }
   });
+  it('is left out as a background, a fill and a spreadsheet\'s picture too', async () => {
+    for (const [src, n] of [[bad, 0], [good, 1]] as const) {
+      const fill = deckWith({ kind: 'geo', geo: 'rect', picFill: { src } }), back = deckWith({ kind: 'rect' });
+      (back.slides[0] as { background?: object }).background = { kind: 'picture', src, px: { w: 1, h: 1 }, fit: 'stretch' };
+      for (const deck of [fill, back]) {
+        const notes: string[] = [];
+        expect(media(await writePptx(deck, { ...pptxDeps, notes } as never))).toBe(n);
+        expect(notes.length > 0, `${deck === fill ? 'fill' : 'background'} ${n}`).toBe(!n);
+      }
+      expect(!!dataUrlBytes(src)).toBe(!!n);
+    }
+  });
+  it('but that is another kind of picture is kept', () => {
+    // (the eight bytes every PNG begins with: W3C PNG specification, 5.2)
+    expect(dataUrlBytes(`data:image/bmp;base64,${btoa('\x89PNG\r\n\x1a\n\0\0\0\rIHDR')}`)).not.toBeNull();
+  });
 });
 
 describe('A bitmap without its file header on a slide', () => {
@@ -137,12 +186,17 @@ describe('Text a page hides', () => {
     expect(pasted('<p>Yield<span style="display:none"> secret</span> 92%</p>')).toBe('Yield 92%');
     expect(pasted('<p>a</p><p style="DISPLAY: none !important; mso-hide:all">b</p><p>c</p>')).toBe('a\nc');
     expect(pasted('<p>a<span style="display:inline">b</span></p>')).toBe('ab');
+    expect(pasted('<p hidden>x</p><p>a<span style="mso-hide:all">b</span></p><div style="display:none"><p>y</p></div><p>c</p>')).toBe('a\nc');
+    expect(pasted('<table><tr><td>1</td><td style="display:none">2</td><td>3</td></tr></table>')).toContain('2');
+    expect(cleanPastedHtml('<p>a<span style="display:none">b</span></p>', true)).toBe('a');
     let deep = '<span style="display:none">no</span>yes';
     for (let i = 0; i < 400; i++) deep = `<span>${deep}</span>`;
     expect(pasted(`<p>${deep}</p>`)).toBe('yes');
   });
   it('is read from HTML a file holds', () => {
     expect(rt.plainText(htmlToRich('<p>a<span style="display:none">b</span></p>', { hidden: true } as never)!.runs)).toBe('ab');
+    const chunk = chunkText(u8('<html><body><p>a<span style="display:none">b</span></p></body></html>'), () => newDocument(), () => {})!;
+    expect(rt.plainText(chunk.runs).trim()).toBe('ab');
   });
 });
 
@@ -152,6 +206,7 @@ describe('A line put on over text partly with a double one', () => {
     expect(rt.toggleStyle(runs, 0, 4, 'underline').some((r) => r.ukind)).toBe(false);
     expect(rt.toggleStyle(runs, 0, 4, 'underline').every((r) => r.underline)).toBe(true);
     expect(rt.toggleStyle(runs, 0, 4, 'strike').some((r) => r.dstrike)).toBe(false);
+    expect(lookPatch({ underline: true } as never)).toHaveProperty('ukind', undefined);
     expect(toggleLooks([{}, { underline: true, ukind: 'double' }] as never, 0, 2, 'underline')).toEqual([{ underline: true }, { underline: true }]);
   });
 });
