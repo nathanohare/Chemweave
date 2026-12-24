@@ -147,7 +147,19 @@ export class WorkingCopy implements Copy {
     try { await this.write({ ...this.note, applying: { backup, files: touched } }); } catch { return false; }
     try {
       await this.takeOut(gone, new Set(files.keys()));
-      for (const [p, , to] of touched) if (to !== null) await this.folder.writeBytes(p, files.get(p)!);
+      const names = new Map<string, string>();
+      for (const [p, from, to] of touched) {
+        if (to === null) continue;
+        // (two of them that differ only in capitals, on a disk where those are one file: the second would write over the first)
+        const other = names.get(p.toLowerCase());
+        if (other !== undefined && from === null && await this.folder.exists(p)) {
+          this.isHalf = true;
+          await this.putRight(before);
+          return { clash: `${other} and ${p}` };
+        }
+        names.set(p.toLowerCase(), p);
+        await this.folder.writeBytes(p, files.get(p)!);
+      }
     } catch {
       // (something in the way, or the disk full: as it was, and again at the next save)
       this.isHalf = true;

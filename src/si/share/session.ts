@@ -37,7 +37,7 @@ const TRIES = 5;
 /** The shared folder. Reading gives null for what is not there (yet), and throws for what can't be read now. */
 export interface Store {
   /** The project file as it is now: `stamp` changes when it does. */
-  project(): Promise<{ files: Files; stamp: string } | null>;
+  project(): Promise<{ files: Files; stamp: string; /** It is gone on with (called only once it was found to be this project's, and could be read). */ accept?(): void } | null>;
   /** The project file's stamp alone; null when it isn't there. */
   stamp(): Promise<string | null>;
   /** Put the project file in the place of the one with this stamp (null: there was none). Null when that is not the one there any more. */
@@ -172,6 +172,7 @@ export class Session {
     if (!at) return null;
     const its = lowered(at.files), plain = openHistory(its), from = plain.had ? null : await Session.origin(store, its, plain.history.state.items), { history, blobs } = from ?? plain;
     const s = new Session(store, copy, me, o.who, history, blobs, its, o.now ?? (() => new Date()));
+    at.accept?.();
     s.keepRest(at.files); s.stamp = at.stamp; s.shared = new Set(history.state.entries.map((e) => e.id));
     // (what was in it before and was replaced or taken out is only in the change files)
     if (from) await s.fetch(history.state.entries);
@@ -382,6 +383,7 @@ export class Session {
     const got = await this.openShared(at.files, problems);
     if (got) this.keepRest(at.files);
     if (!got || !(got.history.id === this.history.id ? this.merge(got.history, got.blobs, '', problems) : this.adopt(got, problems))) return;
+    at.accept?.();
     this.stamp = at.stamp;
     this.shared = new Set(got.history.state.entries.map((e) => e.id));
   }

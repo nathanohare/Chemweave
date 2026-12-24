@@ -96,11 +96,14 @@ fn list(project: &Path) -> Result<serde_json::Value, String> {
     let dir = changes_of(project)?;
     let stem = stem_of(project)?;
     let own = project.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
-    let copies: Vec<String> = files_in(folder_of(project))?
+    let mut copies: Vec<String> = files_in(folder_of(project))?
         .into_iter()
         .filter(|(n, _)| *n != own)
         .filter_map(|(n, _)| n.strip_prefix(&stem).and_then(|r| r.len().checked_sub(EXT.len() + 1).filter(|at| r.is_char_boundary(*at) && r[*at..].eq_ignore_ascii_case(".chemsi")).map(|at| &r[..at])).filter(|r| !r.is_empty()).map(str::to_string))
         .collect();
+    // ("X.chemsi" and "X.CHEMSI", where those are two files: the first is read, the other once that one is put away)
+    copies.sort();
+    copies.dedup();
     let changes: Vec<(String, String)> = files_in(&dir)?.into_iter().filter(|(n, _)| is_change(n)).collect();
     let files: Vec<String> = files_in(&dir.join("files"))?.into_iter().map(|(n, _)| n).filter(|n| is_hash(n)).collect();
     Ok(serde_json::json!({ "changes": changes, "files": files, "copies": copies }))
@@ -111,7 +114,14 @@ fn copy_at(project: &Path, rest: &str) -> Result<PathBuf, String> {
     if rest.is_empty() || !is_name(&name) {
         return Err(format!("{name} is not a version of this project."));
     }
-    Ok(folder_of(project).join(name))
+    let path = folder_of(project).join(&name);
+    if std::fs::symlink_metadata(&path).is_ok() {
+        return Ok(path);
+    }
+    // (its extension may be in capitals, which this disk may take for another name)
+    let stem = &name[..name.len() - EXT.len()];
+    let other = files_in(folder_of(project))?.into_iter().map(|(n, _)| n).find(|n| n.strip_prefix(stem).is_some_and(|e| e.eq_ignore_ascii_case(EXT)));
+    Ok(other.map_or(path, |n| folder_of(project).join(n)))
 }
 
 /// A file's bytes, or None when it isn't there (a link is not one of these files).
@@ -335,6 +345,18 @@ mod tests {
         assert_eq!(replace(&p, None, b"four", || std::fs::write(&p, b"came").unwrap()).unwrap(), None);
         assert_eq!(std::fs::read(&p).unwrap(), b"came");
         assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 1, "no temporary file is left");
+    }
+
+    #[test]
+    fn reads_a_copy_whose_extension_is_in_capitals() {
+        let d = Dir::new("capitals");
+        let p = d.project();
+        std::fs::write(d.0.join("My SI-LAPTOP.CHEMSI"), b"one").unwrap();
+        assert_eq!(list(&p).unwrap()["copies"], serde_json::json!(["-LAPTOP"]));
+        assert_eq!(read(&copy_at(&p, "-LAPTOP").unwrap()).unwrap().unwrap(), b"one");
+        put_away(&p, "-LAPTOP").unwrap();
+        assert_eq!(list(&p).unwrap()["copies"], serde_json::json!([]));
+        assert_eq!(std::fs::read(changes_of(&p).unwrap().join("My SI-LAPTOP.chemsi")).unwrap(), b"one");
     }
 
     #[test]

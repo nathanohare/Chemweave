@@ -9,6 +9,7 @@
 import type { SiFolder } from '../folder';
 import { hashOf } from '../merge/items';
 import { withoutHistory } from '../merge/history';
+import { CHANGE_FILE_EXT } from './change-file';
 import type { BackupFolder } from './backups';
 import { newWho, Session, type Copy, type Got, type Me, type Problem, type Saved, type Store } from './session';
 import { WorkingCopy, type Beside } from './working';
@@ -154,7 +155,8 @@ export class LiveProject {
 
 /** What to tell the person about something that could not be taken in; null for what the next look settles by itself. `name`: the project file's. */
 export function problemText(p: Problem, name: string): string | null {
-  const what = p.where ? `“${p.where}”` : name;
+  // (a copy is known by what follows the project's name in its own)
+  const what = !p.where ? name : `“${p.where.endsWith(CHANGE_FILE_EXT) ? p.where : `${name.replace(/\.chemsi$/i, '')}${p.where}.chemsi`}”`;
   switch (p.what) {
     case 'later': return null;
     case 'names': return `Someone added a file whose name differs from one here only in capital letters, which this computer can’t keep side by side: ${p.detail ?? ''}. Rename or remove the one here, and the others’ changes come in.`;

@@ -28,14 +28,14 @@ export class DiskStore implements Store {
   private get name(): string { return this.path.replace(/\\/g, '/').split('/').pop()!; }
   stamp(): Promise<string | null> { return this.invoke<string | null>('si_share_stamp', { project: this.path }); }
 
-  async project(): Promise<{ files: Files; stamp: string } | null> {
+  async project(): Promise<{ files: Files; stamp: string; accept(): void } | null> {
     // (stamped before it is read: one that arrives meanwhile has a newer stamp, and is read again)
     const stamp = await this.stamp();
     const bytes = stamp === null ? null : await get(this.invoke, 'si_share_project', { project: this.path });
     if (stamp === null || !bytes) return null;
     const folder = unpackToMemory(bytes, this.name);
-    this.hidden = folder.keptHidden; this.renamed = folder.renamed; this.renamedRoot = folder.renamedRoot;
-    return { files: folder.files, stamp };
+    // (kept only once it is this project's: one that is refused leaves what the project here has)
+    return { files: folder.files, stamp, accept: () => { this.hidden = folder.keptHidden; this.renamed = folder.renamed; this.renamedRoot = folder.renamedRoot; } };
   }
   async writeProject(files: Files, over: string | null): Promise<string | null> {
     const folder = new MemoryFolder(this.path);

@@ -6799,6 +6799,20 @@ export class SiMode {
   }
 
   /**
+   * Save what was typed in a project once the typing has stopped, so that what is not a change
+   * (typed and taken back, or typed in a search box) doesn't hold up others' changes for ever.
+   * `isAuto`: AutoSave is on; without it, a plain box being typed in waits until it is left.
+   * True when it did: the next look goes on from there.
+   */
+  settleTyping(p: SiProject, isAuto: boolean): boolean {
+    if (this.project !== p || !this.isTyped || this.composing || Date.now() - this.typedAt < TYPING_REST_MS) return false;
+    const at = document.activeElement;
+    if (!isAuto && at instanceof HTMLElement && this.pane.contains(at) && at.matches('input:not([type="search"]), textarea')) return false;
+    void this.commitAll();
+    return true;
+  }
+
+  /**
    * What a shared project needs of the page (src/si/share/live.ts). `isAsked`: the person asked
    * for it (Ctrl+S), so what was typed is saved already and only what is typed since holds it up;
    * by itself, others' changes wait until the typing stops, a table or figure is left and no
@@ -6851,7 +6865,7 @@ export class SiMode {
    * a plain box's own.)
    */
   private holdPlace(): (isDrawn: boolean) => Promise<void> {
-    const top = this.page.scrollTop, typed: (() => void)[] = [];
+    const top = this.page.scrollTop, typed: (() => void)[] = [], p = this.project;
     const rich = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>('.si-rich') : null;
     const boxes = (): [string, HTMLElement][] => {
       const seen = new Map<string, number>();
@@ -6870,7 +6884,8 @@ export class SiMode {
     this.pane.addEventListener('beforeinput', hold, true);
     return async (isDrawn) => {
       try {
-        if (!isDrawn) return;
+        // (another tab shows by now: its page stays as it is)
+        if (!isDrawn || this.project !== p) return;
         this.page.scrollTop = top;
         if (key === undefined) return;
         // (a table's boxes come once its file is read: a moment, not for ever)
@@ -6879,6 +6894,7 @@ export class SiMode {
         if (!back) return;
         // (its text may still be being read: a moment, not for ever)
         for (let i = 0; i < 40 && back.isConnected && back.getAttribute('aria-busy'); i++) await new Promise((r) => setTimeout(r, 25));
+        if (this.project !== p) return;
         this.page.scrollTop = top;
         // (the person went on to something else meanwhile)
         const now = document.activeElement;
@@ -6888,7 +6904,7 @@ export class SiMode {
       } finally {
         this.pane.removeEventListener('beforeinput', hold, true);
         const at = document.activeElement, isBox = at instanceof HTMLElement && this.pane.contains(at) && (at.isContentEditable || at.matches('input, textarea'));
-        if (isBox) for (const f of typed) f();
+        if (isBox && this.project === p) for (const f of typed) f();
         else if (typed.length) this.host.flash('Someone else’s changes came in just as you typed, and the box is gone, so the last keys were not put in. Type them again.', 7000);
       }
     };

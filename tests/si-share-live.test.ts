@@ -6,7 +6,7 @@ import { JournalFolder } from '../src/si/journal';
 import { ChangeCounter } from '../src/si/packed';
 import { SiProject, SPECTRA_ID } from '../src/si/project';
 import type { BackupFolder } from '../src/si/share/backups';
-import { backupKey, LiveProject, WHOLE_EVERY, type Place } from '../src/si/share/live';
+import { backupKey, LiveProject, problemText, WHOLE_EVERY, type Place } from '../src/si/share/live';
 import { SHARED_FORMAT } from '../src/si/share/session';
 import type { Beside } from '../src/si/share/working';
 import { fixture } from './si-merge-fixture';
@@ -108,6 +108,28 @@ describe('a shared project open in the app', () => {
     await a.folder.move(`${at}/NMR.pdf`, `${at}/NMR 2.pdf`);
     expect((await a.live.save()).problems).toEqual([]);
     expect([...a.disk.files.keys()].filter((p) => p.startsWith(at)).map((p) => p.slice(at.length + 1)).filter((n) => /nmr/i.test(n)).sort()).toEqual(['NMR 2.pdf', 'nmr.pdf']);
+  });
+
+  it('doesn’t write one of two new files over the other when their names differ only in capitals, and puts back what was', async () => {
+    const { cloud, a, b } = await two(), at = `${a.project.compound(C).folder}/spectra`;
+    const { exists } = a.disk; a.disk.exists = async (p) => (await exists.call(a.disk, p)) || [...a.disk.files.keys()].some((x) => x.toLowerCase() === p.toLowerCase());
+    await b.folder.writeBytes(`${at}/NMR.pdf`, enc('one')); await b.folder.writeBytes(`${at}/nmr.pdf`, enc('two')); await b.set(C, '82');
+    await b.live.save(); settle(cloud);
+    const before = new Map(a.disk.files), names = [`${at}/NMR.pdf`, `${at}/nmr.pdf`], got = (await a.live.sync())!;
+    expect(got).toMatchObject({ isChanged: false, problems: [{ what: 'names' }] });
+    expect(names.every((n) => got.problems[0].detail!.includes(n))).toBe(true);
+    const ours = (m: Map<string, Uint8Array>): [string, Uint8Array][] => [...m].filter(([p]) => !p.startsWith('build/')).sort(([x], [y]) => (x < y ? -1 : 1));
+    expect(ours(a.disk.files)).toEqual(ours(before));
+    // (once there is one of them, the rest comes in)
+    await b.folder.move(`${at}/nmr.pdf`, `${at}/NMR 2.pdf`); await b.live.save(); settle(cloud);
+    expect((await a.live.sync())!.problems).toEqual([]);
+    expect([a.get(C), a.disk.files.has(`${at}/NMR.pdf`), a.disk.files.has(`${at}/NMR 2.pdf`)]).toEqual(['82', true, true]);
+  });
+
+  it('names a second version of the project by its file name', () => {
+    expect(problemText({ what: 'other', where: '-LAPTOP' }, 'My SI.chemsi')).toContain('“My SI-LAPTOP.chemsi” belongs');
+    expect(problemText({ what: 'newer', where: 'A 1 (LAPTOP).chemchanges' }, 'My SI.chemsi')).toContain('“A 1 (LAPTOP).chemchanges” was');
+    expect(problemText({ what: 'other', where: '' }, 'My SI.chemsi')).toContain('My SI.chemsi is');
   });
 
   it('gives an old project one Spectra section when two people open it', async () => {

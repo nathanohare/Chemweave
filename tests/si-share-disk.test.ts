@@ -63,11 +63,23 @@ describe('a shared project on disk', () => {
     const pc = new Desktop(), store = new DiskStore(FILE, pc.invoke);
     expect([await store.project(), await store.readChange('x.chemchanges')]).toEqual([null, null]);
     pc.put(FILE, zipSync({ 'project.json': enc('{}'), '.notes/a.txt': enc('mine'), 'empty.txt': new Uint8Array() }));
-    const at = (await store.project())!;
+    const at = (await store.project())!; at.accept();
     expect(at.files.get('empty.txt')).toEqual(new Uint8Array());
     const stamp = await store.writeProject(at.files, at.stamp);
     expect(stamp).toBe(await store.stamp());
     expect([...(await store.project())!.files.keys()].sort()).toEqual(['.notes/a.txt', 'empty.txt', 'project.json']);
     expect(await store.writeProject(at.files, at.stamp)).toBe(null);
+  });
+
+  it('keeps this project’s hidden files when the file there is another project now', async () => {
+    const pc = new Desktop(), store = new DiskStore(FILE, pc.invoke), copy = { files: new Map() as Files };
+    pc.put(FILE, zipSync(Object.fromEntries([...fixture(), ['.notes/a.txt', enc('mine')]])));
+    const hidden = (): string[] => [...store.hidden], got = (await Session.open(store, { read: async () => copy.files, backUp: async () => null, apply: async (f) => { copy.files = f; return true; } }, { by: 'ANN', computer: 'ANN', device: 'ANN' }, { who: newWho('ANN', 'ANN') }))!;
+    copy.files = got.files;
+    const was = hidden();
+    expect(was.length).toBeGreaterThan(0);
+    pc.put(FILE, zipSync({ 'project.json': enc('{"title":"Other","section_tree":[]}') }));
+    expect((await got.session.save()).saved).toBe(false);
+    expect(hidden()).toEqual(was);
   });
 });

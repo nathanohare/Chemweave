@@ -13543,7 +13543,7 @@ function lookForSiChanges(): void {
     const isSaving = siAutoSaveOn(t) && !st.autoPaused;
     if (st.counter.dirty && !isSaving) continue;
     // (what is being typed is finished first)
-    if (live.isBusy) continue;
+    if (siMode?.settleTyping(p, isSaving) || live.isBusy) continue;
     st.looking = true;
     st.lookedAt = Date.now();
     // (the folder can't be reached: looked at again later)
