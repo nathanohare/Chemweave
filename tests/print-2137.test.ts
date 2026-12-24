@@ -138,6 +138,9 @@ describe('Page Layout view', () => {
 describe('a huge print area', () => {
   const sizes = { colW: () => 64, rowH: () => 20 } as never;
   it('is cut into pages without listing each of them', () => {
+    // (first a small one, as listing the pages of the huge one takes all the memory there is)
+    const small = { r1: 0, c1: 0, r2: 100, c2: 5 };
+    expect(paginate({ printArea: [small] } as never, sizes, small).blocks).toHaveLength(1);
     const area = { r1: 0, c1: 0, r2: 1_000_000, c2: 16_000 };
     const t0 = performance.now(), p = paginate({ printArea: [area] } as never, sizes, area), lines = breakLines(p);
     const b = p.blocks[0], [perRow, perCol] = [b.cols.length, b.rows.length];
