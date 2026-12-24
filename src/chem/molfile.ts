@@ -5,6 +5,7 @@
 import { crosses } from '../geom';
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
+import { chargeBeside } from '../label-charge';
 import { Doc, isOxideBond, oxideStart, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, usedStereoGroups, type Atom, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { haptoKekule, lineLigands } from './hapto-kekule';
@@ -1439,7 +1440,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // its first atom, unless the charge is negative and that atom can't take it with its bonds:
     // then on the group's first O, S or N that would carry one (CO2 − is the carboxylate's O⁻, not C⁻;
     // SO3 − the sulfonate's; review F1d-R02)
-    const q = inGraph ? 0 : a.charge + (charged.get(id) ?? 0);
+    // (one the label's text says too, NH3+ with +1, is on the label's atoms already: chargeBeside)
+    const q = inGraph ? 0 : chargeBeside(a) + (charged.get(id) ?? 0);
     let qAt = 0;
     // (a label written ligand first and bonded by a later atom, ClPtCH2: the metal's charge, not the Cl's)
     const metalAt = q && labelAt.has(id) ? chargedMetal(a.label!, g, new Set((doc.adj.get(id) ?? []).map((bid) => endOf(id, doc.bonds.get(bid)!) - base))) : undefined;
@@ -1483,7 +1485,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const nOnMiddle = files && [7, 15, 33].includes(a.z) && !a.charge && !!doc.centresOf.get(id)?.length && (labelHydrogens(a.label!, a.z) ?? 0) > 0;
     const inHapto = hv === undefined && g.atoms.length === 1 && (a.label !== SYMBOLS[a.z] || bareEnds.has(id)) && ((doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid)) || nOnMiddle);
     const haptoH = inHapto ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
-    const val = hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule, kekule, oxides) : undefined;
+    const val = hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, chargeBeside(a) + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule, kekule, oxides) : undefined;
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
     // first atom when that is the atom's element: the label's text doesn't say them (M  ISO, M  RAD)
     // (not an H-first label's, HN on a hydrogen atom: the drawn hydrogen's mass isn't the N's)

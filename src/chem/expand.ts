@@ -4,7 +4,7 @@
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
 import { labelIsotopeAtom, labelMarksGoTo, typedAnion, withLabelCharge } from './label-own-marks';
-import { labelCharge } from '../label-charge';
+import { chargeBeside, labelCharge } from '../label-charge';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
@@ -714,7 +714,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   const written = !nb && !!a.label && !a.group && !a.charge && !NICKNAMES[a.label] && !!labelGraph(a.label, 0)?.atoms.some((x) => x.hCount === 0);
   // (its unpaired electron is one of the drawn atoms' already)
   const from = alone && a.radical ? { ...a, radical: undefined } : a;
-  const q = alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || writtenIn(a, raw) ? 0 : a.charge ?? 0;
+  const q = alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || writtenIn(a, raw) ? 0 : chargeBeside(a);
   const site = labelChargeSite(raw, f, q, dummy);
   raw.atoms.forEach((p, i) => {
     if (i === dummy || i === site.dropH) { ids.push(-1); return; }
@@ -1036,7 +1036,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   // where the molfile writer puts it (review F398)
   const outside = valenceOfBonds((doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => b.order));
   // (none to add where the molfile has it already)
-  const q = writtenIn(a, raw) ? 0 : a.charge ?? 0;
+  const q = writtenIn(a, raw) ? 0 : chargeBeside(a);
   const site = labelChargeOnRing(doc, a) ? { at: 0, dropH: -1 } : labelChargeSite(raw, 0, q, -1, outside);
   // (the label's own isotope and radical, its first atom's, stay when the molfile gives that atom
   // none and it is the drawn atom's element, as the molfile writer puts them; otherwise they go: HN

@@ -13,7 +13,7 @@ import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
+import { GROUP_LIKE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
@@ -523,7 +523,8 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   if (!split) return null;
   const { body, charge: written } = split;
   if (!body || /\s/.test(body) || !/^[A-Za-z0-9()[\]·•.*'′,\-]+$/.test(body) || /^\d/.test(body.replace(/^\d,\d-|^\d-/, 'x'))) return null;
-  const entry = lookUp(body, written), known = entry && fromEntry(entry, body, written);
+  // (Ac3+ is actinium's ion: the acetyl cation has one charge)
+  const entry = GROUP_LIKE.has(body) && Math.abs(written) > 1 ? null : lookUp(body, written), known = entry && fromEntry(entry, body, written);
   if (known && !known.expected) return known;
   // (chromate, dichromate, manganate, uranyl: the metal's oxo ion with the charge written)
   const metal = oxoMetalate(body, written);
@@ -535,7 +536,8 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   // (PO4 2−: phosphate with another charge than its own)
   if (known || metal === null) return known;
   // Na+, Fe3+, Cl−: one element with its charge
-  const z = elementNumber(body);
+  // (Ac+ and Ts+ are an acyl's and a sulfonyl's cation, not actinium's and tennessine's, whose own ions have a larger charge, Ac3+)
+  const z = GROUP_LIKE.has(body) && Math.abs(written) === 1 ? undefined : elementNumber(body);
   if (z !== undefined && body !== 'D' && body !== 'T') {
     if (!written) {
       if (!opts.fragments) return null;
@@ -997,6 +999,19 @@ export function ionAsLabel(a: Pick<Atom, 'label' | 'charge'>): boolean {
   return !!sp?.written && sp.expected === undefined;
 }
 
+/** Whether a graph is a salt's: two ions or more, their charges adding up to none. */
+function isSalt(g: MiniGraph): boolean {
+  if (netCharge(g) || !g.atoms.some((x) => x.charge)) return false;
+  const seen = new Set([0]);
+  for (const i of seen) for (const b of g.bonds) if (b.a === i || b.b === i) seen.add(b.a === i ? b.b : b.a);
+  return seen.size < g.atoms.length;
+}
+
+/** Whether a label with no bond is a listed compound, NH4Cl, NaHCO3 or HNO3: drawn and checked as that (aloneGraph), not atom by atom from its text. */
+export const isLoneCompound = (a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>): boolean =>
+  !a.charge && !!a.label && !!aloneGraph(a, 0) && readSpecies(a.label, { fragments: true })?.kind === 'reagent';
+
+
 /**
  * A label's atoms with their charges, hydrogens and unpaired electrons where it stands on its own (no bond that counts
  * in its valence) and is read as an inorganic molecule or ion: O2 with a −, KO2, Na2O2, ozone, SO4 with a 2−. Expand
@@ -1013,8 +1028,10 @@ export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope
   // (the ions of Fe2(C2O4)3, with a charge or none)
   const salt = splitCharge(a.label);
   if (g && salt && readMetalSalt(salt.body, a.charge || salt.charge)) return g;
+  // (a salt of a listed cation and anion with carbon in it, NaHCO3, NaOAc or KOtBu, is those ions)
+  const ions = read?.kind === 'reagent' && isSalt(read.graph);
   // (carbon in a listed ion that its text reads as something else or not at all, C2O42− or C6H5O73−, is drawn as that ion)
   const listed = a.charge ? loneIon(a.label, a.charge) : read?.kind === 'anion' ? read.graph : null;
-  const carbon = !(listed && (netCharge(listed) < -1 || labelOverValent(a.label, 0, a.charge).length));
+  const carbon = !ions && !(listed && (netCharge(listed) < -1 || labelOverValent(a.label, 0, a.charge).length));
   return g && g.atoms.length > 1 && !g.atoms.some((x) => x.dummy || (x.z === 6 && carbon)) && !g.bonds.some((b) => b.order === 9) ? g : null;
 }

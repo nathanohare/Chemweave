@@ -16,6 +16,11 @@ export function labelCharge(label: string | null | undefined): number {
   return n <= MAX_CHARGE ? sign * n : 0;
 }
 
+/** The charge beside an atom's label that its text doesn't say: none for NH3+ with a charge of +1, which is one charge given twice, as a file may have it. */
+export function chargeBeside(a: { charge: number; label?: string | null; group?: string }): number {
+  return a.charge && !a.group && labelCharge(a.label) === a.charge ? 0 : a.charge;
+}
+
 /** An atom's charge as drawn: its own, or else the one its label writes. */
 export function atomCharge(a: { charge: number; label?: string | null }): number {
   return a.charge || labelCharge(a.label);

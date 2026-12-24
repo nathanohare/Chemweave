@@ -9,7 +9,7 @@ import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
 import { isAcylFirst, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { withLabelCharge } from './label-own-marks';
 import { onContactsOnly } from './stereo';
-import { aloneGraph, ionCharge } from './species';
+import { aloneGraph, ionCharge, isLoneCompound } from './species';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
 import { hapticReading } from './molfile';
@@ -201,6 +201,8 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   if (a.label && !a.group && (chargedDiatomic(a.label, 0, a.charge) || unreadIon(a.label, 0, a.charge))) return [];
   // (and one with a name and several atoms, PO4 3− or SO4 2−: the ion itself, as the file has it)
   if (!bonds.length && a.label && (ionCharge(a) || /[–⁺⁻]$/.test(a.label)) && aloneGraph(a, onContactsOnly(doc, a.id) ? 0 : 1)) return [];
+  // (nor has a listed compound on its own, NaHCO3, NH4Cl or HNO3, a bond to give)
+  if (!bonds.length && isLoneCompound(a)) return [];
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
   if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
   // (a metal's sulfate or carbonate with no bond, CuSO4 or Fe2(CO3)3, is the whole compound; SnBu3 or MgBr is a group still)
