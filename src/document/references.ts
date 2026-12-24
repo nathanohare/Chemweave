@@ -183,8 +183,11 @@ const GROUP_WORD = /(?:^|\s)(?:Society|Collaboration|Consortium|Working Group|Co
  */
 const ACRONYM = /^(?:[A-Z][A-Z&]+|(?:[A-Z]\.){3,}|(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|U\. ?N\.)(?: [A-Z][A-Z&]+)?|(?=(?:.*-)?[B-DF-HJ-NP-TV-XZ&]+(?:-|$))[A-Z][A-Z&]+(?:-[A-Z][A-Z&]+)+)$/;
 
+/** A country's or union's initials before the name of one of its offices: U.K. Met Office, US Geological Survey (U.S. Example Roe is a person). */
+const OF_COUNTRY = /^(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|U\. ?N\.|US|UK|EU|UN) (?:.* )?(?:Office|Service|Survey|Bureau|Cent(?:er|re)|Pharmacopeia|Dept\.?|Board|Authority|Program(?:me)?)(?= |$)/;
+
 /** Whether a name reads as a group's: with a word only a group's name has, or an acronym (IUPAC, NIOSH-CDC, U.S. EPA). */
-export const groupLike = (name: string): boolean => GROUP_WORD.test(name) || ACRONYM.test(name.trim());
+export const groupLike = (name: string): boolean => GROUP_WORD.test(name) || ACRONYM.test(name.trim()) || OF_COUNTRY.test(name.trim());
 
 /** A person's family name ("Fulmer" from "Fulmer, Gregory R."), or a group's whole name (one in braces, with a word that says it is a group, or an acronym: U.S. EPA). */
 export function surname(author: string): string {
@@ -192,10 +195,20 @@ export function surname(author: string): string {
   if (group !== null) return group;
   if (a.includes(',')) return a.split(',')[0].trim();
   // (U. S. LEE, with a space between, is a person's)
-  if (groupLike(a) && (GROUP_WORD.test(a) || !/^[A-Z]\. [A-Z]\. /.test(a))) return a;
+  if (groupLike(a) && (GROUP_WORD.test(a) || OF_COUNTRY.test(a) || !/^[A-Z]\. [A-Z]\. /.test(a))) return a;
   const parts = a.split(/\s+/);
-  return parts[parts.length - 1] ?? '';
+  // (initials after the family name, as PubMed writes them, "Smith JA" or "van der Berg J.": not a family name in capitals, LEE or XU)
+  // (and a suffix or degree after the name)
+  while (parts.length > 2 && /^(?:Jr|Sr|II|III|IV|MD|M\.D|Ph\.?D|PHD)\.?$/.test(parts[parts.length - 1])) parts.pop();
+  let end = parts.length;
+  while (end > 1 && areInitials(parts[end - 1]) && !(end === 2 && areInitials(parts[0]))) end--;
+  return end < parts.length ? parts.slice(0, end).join(' ') : parts[parts.length - 1] ?? '';
 }
+
+/** Family names of two letters, which in capitals look like initials (XU, NG). */
+const TWO_LETTERS = new Set('AI AN AO AU BA BI BO CU DE DO DU ED EK FU GE GO GU HA HE HO HU IM IP JI JO JU KE KO KU LE LI LO LU LV LY MA MO MU MY NA NG NI OH OU PI PU QI QU RA RO SI SO SU SY TA TO TU TY UM VO VU WU XI XU YE YI YU ZU'.split(' '));
+/** Whether a word is a person's initials: J, J., J.A., JA, or three capitals that can't be said as a word (JTB). */
+const areInitials = (w: string): boolean => /^(?:\p{Lu}\.?|(?:\p{Lu}\.-?){2,4}|\p{Lu}{2}|[B-DF-HJ-NP-TV-XZ]{3})$/u.test(w) && !TWO_LETTERS.has(w);
 
 /** "Fulmer 2010", "Fulmer & Miller 2010" or "Smith et al. 2020": how a reference is named in lists. */
 export function shortLabel(r: Reference): string {
@@ -524,7 +537,12 @@ function stripTags(text: string): string {
 const ANY_TAG = /<[!/]?[a-z-][^<>]*>/gi;
 const isTag = (t: string): boolean => t.startsWith('<!--') || t.includes('="') || t.includes("='") || /^<\/?[a-z][\w:.-]*\s?\/?>$/i.test(t);
 /** A text from Crossref without its tags, whatever they are. What only looks like one ("n < 5 and m > 3") stays. */
-const untagged = (text: string): string => plainTitle(text).replace(ANY_TAG, (t) => (isTag(t) ? '' : t)).replace(/\s+/g, ' ').trim();
+const untagged = (text: string): string => {
+  // again until none is left, so a tag cut in two by another (<<b-x>b-x>) goes too; 20 times at most, so a damaged record can't hold the program up
+  let bare = plainTitle(text);
+  for (let was = '', n = 0; was !== bare && n < 20; n++) { was = bare; bare = bare.replace(ANY_TAG, (t) => (isTag(t) ? '' : t)); }
+  return bare.replace(/\s+/g, ' ').trim();
+};
 
 /**
  * A reference from Crossref's record of a DOI (the "message" of /works/<doi>). The journal is
@@ -608,8 +626,8 @@ function latexChar(name: string): string | undefined {
 const LATEX_ESCAPED = '%_#$&{}';
 const LATEX_LETTERS: Record<string, string> = { o: 'ø', O: 'Ø', ss: 'ß', ae: 'æ', AE: 'Æ', l: 'ł', L: 'Ł', aa: 'å', AA: 'Å', i: 'ı' };
 
-/** A superscript in LaTeX math: ^ with a group in braces (one more pair may be in it), a font's command and its group (\mathrm{2+}), a command or one character. */
-const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\(?:math(?:rm|it|bf|sf|tt|cal|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|operatorname|boldsymbol)\s*\{[^{}]*\}|\\[A-Za-z]+|[^\s\\{}]))/g;
+/** A superscript in LaTeX math: ^ with a group in braces (one more pair may be in it), a font's or box's command and its group (\mathrm{2+}, \mbox{2+}), a command or one character. */
+const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\(?:math(?:rm|it|bf|sf|tt|cal|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|[mh]box|operatorname|boldsymbol)\s*\{[^{}]*\}|\\[A-Za-z]+|[^\s\\{}]))/g;
 
 /** What is raised in LaTeX: the characters its commands stand for (and the dot of a radical, .- or (2.)-), without its other commands, braces, signs of math and signs of more scripts. */
 const raisedText = (s: string): string => superText(s.replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$]/g, '').replace(/^(\d*|\(\d*)\.(?=\)?[-+]$)/, '$1•').replace(/^\.$/, '•'), '\ue007');
@@ -672,8 +690,10 @@ export function delatex(text: string): string {
   t = t.replace(/\{?\\(ss|ae|AE|aa|AA|o|O|l|L)\}?(?![A-Za-z])/g, (_m, k: string) => LATEX_LETTERS[k]);
   // math, between two $ signs: they and the signs of its scripts go, and a space only ends a command's name (a lone $ is a dollar sign)
   // (two prices, $5 and $10, are no math: the second sign has a space before it and a digit after)
+  /** A group in two pairs of braces, {{2+}}, in one. */
+  const onePair = (m: string) => { for (let k = 0; k < 3 && m.includes('{{'); k++) m = m.replace(/\{\{([^{}]*)\}\}/g, '{$1}'); return m; };
   const raised = (_m: string, group?: string, one?: string) => raisedGroup(group ?? one ?? '');
-  const math = (all: string, m: string, at: number, whole: string) => (/\s$/.test(m) && /^\d/.test(whole.slice(at + all.length, at + all.length + 1)) ? all : m.replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
+  const math = (all: string, m: string, at: number, whole: string) => (/\s$/.test(m) && /^\d/.test(whole.slice(at + all.length, at + all.length + 1)) ? all : onePair(m).replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
     .replace(/\\([A-Za-z]+)\s*/g, (cmd, k: string) => latexChar(k) ?? cmd));
   t = t.replace(/\$\$?([^$]*)\$\$?/g, math).replace(/\\textsuperscript\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, raised);
   t = t.replace(/\\([A-Za-z]+)(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });

@@ -264,6 +264,8 @@ export interface Atom {
    * dot for an H toward the viewer, a hashed one for an H away.
    */
   hDot?: 'dot' | 'dash';
+  /** Tables, diagrams or both lie over its structure without holding it: it was there first (editor/loose.ts). */
+  loose?: 'table' | 'diagram' | 'both';
   /** A stacked label with ChemDraw's LineHeight auto: its lines 1.15 of the size apart, not the tighter usual. */
   stackedLoose?: boolean;
   /** The file's node said which way the label runs (ChemDraw's LabelDisplay), so a save says so too. */
@@ -402,7 +404,10 @@ function ringCarbonLabel(g: MiniGraph | null, drawn: number): boolean {
 export function ringCarbonCharge(a: Atom): number {
   if (a.z !== 6) return 0;
   if (!a.label) return a.charge;
-  const g = a.group ? null : atomLabelGraph(a, 3), head = g?.atoms[0];
+  let g = a.group ? null : atomLabelGraph(a, 3);
+  // (a − typed after a full group, CCH3−, is the ring's only where the carbon has room for it: read as on two single bonds)
+  if (g && !g.atoms[0]?.charge && labelCharge(a.label) < 0) g = atomLabelGraph(a, 2) ?? g;
+  const head = g?.atoms[0];
   if (!g || !head || head.dummy || head.z !== 6) return 0;
   if (g.bonds.reduce((n, b) => n + (b.a === 0 || b.b === 0 ? b.order : 0), head.hCount ?? 0) > 1) return 0;
   if (!a.charge || labelCharge(a.label)) return head.charge;

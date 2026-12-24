@@ -121,7 +121,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { moveStructure } from './chem/move-structure';
-import { relaidWithBrackets, type Relaid } from './chem/bracket-refit';
+import { BRACKETS_UNSETTLED, relaidWithBrackets, timesUnsettled, type Relaid } from './chem/bracket-refit';
 import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
 import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, copiedDrawing, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
@@ -323,6 +323,7 @@ import { ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColours
 import { typingPrefs, setTypingPrefs, onTypingPrefs } from './text/typing';
 import { NicknameChooser } from './ui/nickname-chooser';
 import { ask, askChoice, type Field } from './ui/ask';
+import { heldNotice } from './ui/held-notice';
 import { pageSizeFields, pageSizeOf } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { isInk } from './design/ink';
@@ -349,7 +350,7 @@ import { canScaleUi, setUiScale, stepUiScale, uiScale, UI_SCALES } from './ui/ui
 import { installTouchUi, keypadShowing, setTouchMode, showKeypad, touchMode, touchOn } from './ui/touch-ui';
 import { FeedbackDialog } from './ui/feedback-dialog';
 import { addRecent, removeRecent, recentLabel } from './recent';
-import { canKeepHandles, forgetHandles, handleFor, isHandleEntry, keepHandle } from './recent-handles';
+import { canKeepHandles, forgetHandles, handleFor, isHandleEntry, keepHandle, mayWrite } from './recent-handles';
 import { groupWarnings, type WarningItem } from './ui/warning-groups';
 import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names';
 import { Model3dBuilder } from './chem/model3d';
@@ -1477,7 +1478,7 @@ function setHint(text: string): void {
 /** A hint for the step in hand is showing (it stays until the editor takes it back). */
 let stepHintOn = false;
 editor.onHint = (text) => { stepHintOn = !!text; if (text) setHint(text); else editor.onToolChange(editor.toolName); };
-editor.onNotice = (text, ms) => flash(text, ms);
+editor.onNotice = (text, ms) => { flash(text, ms); if (text === BRACKETS_UNSETTLED) bracketNotice.hold(text); };
 // a drag under way, or the keyboard highlight coming or going: the status bar's hints follow
 editor.onStatus = () => { if (statusReady) showToolStatus(); };
 // Canvas mode starts on Select (the marquee, Space), as new and opened drawings do too
@@ -5928,6 +5929,9 @@ editor.askChainLength = async (last) => {
 /** Nicknames the person defined (kept in the settings file). */
 let ownNicknames: Record<string, string> = {};
 
+/** Saved templates that couldn't be read, kept in the settings file. */
+let templatesUnread: Settings['templatesUnread'];
+
 /** Put these templates in the My templates palette. */
 function useOwnTemplates(list: Template[]): void {
   setOwnTemplates(list);
@@ -6766,9 +6770,12 @@ function sameSelection(what = 'The clean-up'): { changed: () => boolean } {
 }
 
 let flashTimer = 0, flashes = 0;
+/** What a command's repeat brackets need looked at, said along with its own message. */
+const bracketNotice = heldNotice();
 /** Say something at the foot of the window for a while. The function given back puts this message away early (never one said since). */
 function flash(msg: string, ms = 3500, action?: { label: string; run: () => void }): () => void {
-  const el = $('#flash'), mine = ++flashes;
+  const el = $('#flash'), mine = ++flashes, said = bracketNotice.join(msg);
+  if (said !== msg) { msg = said; ms = Math.max(ms, 7000); }
   el.textContent = macKeys(msg);
   el.classList.toggle('has-action', !!action);
   if (action) {
@@ -9720,7 +9727,7 @@ async function openAt(path: string, spot: Spot | null, atoms: number[] = []): Pr
 
 /** The structures in an open tab, as they are now (not as saved). */
 function foundInTab(t: Tab): Found[] {
-  if (t.deck) { const deck = t.deck; return foundInSlides(deck.slides.length, (i) => deck.docOf(i)); }
+  if (t.deck) { const deck = t.deck; return foundInSlides(deck.slides.length, (i) => deck.docOf(i), firstSlideNumber(deck.settings)); }
   if (t.document) return foundInDocument(t.document.t);
   if (t.book) return foundInWorkbook(t.book);
   // (a charged structure with its counterions, as the other kinds of file and the library's saved structures have it)
@@ -10729,13 +10736,17 @@ onImageReady(() => {
 });
 
 // and what was painted before its R/S and E/Z labels were known
-let labelsTimer = 0;
+let labelsTimer = 0, labelsSeen = false;
 onStereoWorkedOut(() => {
   // (at once: a document being saved or printed is laid out next, with its figures at their size)
-  if (figures.takeLoadingSeen() && docActive()) docMode?.fontsChanged();
+  const seen = figures.takeLoadingSeen();
+  if (seen && docActive()) docMode?.fontsChanged();
+  labelsSeen ||= seen;
   if (labelsTimer) return;
   labelsTimer = window.setTimeout(() => {
     labelsTimer = 0;
+    siMode?.labelsCame(labelsSeen);
+    labelsSeen = false;
     slideList.labelsCame();
     if (sorterOn) sorterList.labelsCame();
     if (ws.active.mode === 'sheet') sheetMode?.view.refresh();
@@ -10786,7 +10797,7 @@ async function drawingStyleDialog(): Promise<void> {
   ownStyles = kept.own;
   modeStyles = kept.modeStyles;
   storeSettings();
-  const next = keepAnswers(kept.style, current);
+  const next = keepAnswers(kept.style, current), unsettled = timesUnsettled();
   if (deck) deck.setDrawingStyle(next, got.how);
   else if (book) {
     book.setDrawingStyle(next, (c, old) => restyleContents(c, old, next, got.how));
@@ -10802,6 +10813,7 @@ async function drawingStyleDialog(): Promise<void> {
     doc.edit(`Drawing Style: ${next.name}`, () => applyStyle(doc, next, got.how, ownStyles));
     editor.changed();
   }
+  if (timesUnsettled() > unsettled) editor.onNotice(BRACKETS_UNSETTLED);
   flash(`Structures are now drawn in ${next.name}${got.forNew ? `, and new ${STYLE_KINDS[mode].plural} will start in it` : ''}.`, 4000);
 }
 
@@ -13827,14 +13839,6 @@ async function siWebTabOf(handle: FileHandle, but?: Tab): Promise<Tab | undefine
 }
 const SI_WEB_NO_SNAPSHOT = 'Snapshots are saved beside the project file, which the web version can’t do: File ▸ Save As saves a copy, and Compile to Document makes the Word file.';
 
-/** Whether the browser lets this page write to the file (asked for when `ask`: only straight after a click or key). */
-async function mayWrite(handle: FileHandle, ask: boolean): Promise<boolean> {
-  const h = handle as FileHandle & { queryPermission?(o: { mode: 'readwrite' }): Promise<string>; requestPermission?(o: { mode: 'readwrite' }): Promise<string> };
-  if (!h.queryPermission) return true;
-  if ((await h.queryPermission({ mode: 'readwrite' }).catch(() => 'prompt')) === 'granted') return true;
-  return ask && (await h.requestPermission?.({ mode: 'readwrite' }).catch(() => 'denied')) === 'granted';
-}
-
 /**
  * The web version: an SI project opened from a file's bytes (null with `create`: a new project
  * of that title), unpacked into memory. `ref` is the file's handle where the browser gave one.
@@ -14503,6 +14507,8 @@ async function siPicture(link: SiLink, key: string): Promise<string | null> {
   if (!p || !c || !p.hasStructure(c)) return null;
   const mol = await p.readStructure(c);
   const d = mol ? keptMolfileDoc(mol, siStyleOf(p)) : null;
+  // (the panel keeps the picture: drawn once its R/S and E/Z labels are known)
+  if (d) await stereoReady([d]);
   return d ? drawingSvg(d, null) : null;
 }
 
@@ -14973,9 +14979,10 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       const next = presetNamed(name)?.style;
       if (!next) return;
       finishTyping();
-      const deck = deckNow();
+      const deck = deckNow(), unsettled = timesUnsettled();
       if (deck) deck.setDrawingStyle({ ...next }, 'restyle');
       else { doc.edit(`Drawing Style: ${next.name}`, () => applyStyle(doc, { ...next }, 'restyle', ownStyles)); editor.changed(); }
+      if (timesUnsettled() > unsettled) editor.onNotice(BRACKETS_UNSETTLED);
       flash(`Structures are now drawn in ${next.name}.`, 4000);
     },
     exportFor: (r) => {
@@ -18658,6 +18665,7 @@ function currentSettings(): Settings {
     modeColours,
     nicknames: ownNicknames,
     templates: ownTemplates(),
+    ...(templatesUnread ? { templatesUnread } : {}),
     splitWidth,
     slidePaneWidth: slidePanes.width,
     notesHeight: slidePanes.notesH,
@@ -18979,6 +18987,7 @@ function applySettings(s: Settings): void {
   ownNicknames = s.nicknames;
   addNicknames(ownNicknames);
   useOwnTemplates(s.templates);
+  templatesUnread = s.templatesUnread;
   splitWidth = s.splitWidth;
   slidePanes.width = s.slidePaneWidth;
   slidePanes.notesH = s.notesHeight;
@@ -19661,10 +19670,10 @@ $('#analysis-body').addEventListener('click', (e) => {
   if (kind === 'cas') {
     const st = r?.smiles ? casStateOf(lookupOf(r)) : null;
     if (st?.kind !== 'found') return;
-    if (texts.length) { underText('CAS Caption', casRuns(st.cas[0])); return; }
+    if (texts.length) { underText('CAS Caption', casRuns(st.cas[0], st.note)); return; }
     const m = editor.measure();
     doc.edit('CAS Caption', () => {
-      const c = doc.addCaption(lookCaption(doc, 'caption', frag, casRuns(st.cas[0]), {}, true));
+      const c = doc.addCaption(lookCaption(doc, 'caption', frag, casRuns(st.cas[0], st.note), {}, true));
       placeAttached(doc, c, m);
     });
     editor.changed();
@@ -19673,7 +19682,7 @@ $('#analysis-body').addEventListener('click', (e) => {
   }
   if (kind === 'pcname' || kind === 'pccas' || kind === 'pchaz') {
     const st = r && pubchemStates.get(lookupOf(r));
-    const runs = st?.kind === 'found' ? pubchemRuns(kind, st.c) : null;
+    const runs = st?.kind === 'found' ? pubchemRuns(kind, st.c, st.as) : null;
     if (!runs) return;
     const step = kind === 'pcname' ? 'Name Caption' : kind === 'pccas' ? 'CAS Caption' : 'Hazards Caption';
     if (texts.length) { underText(step, runs); return; }

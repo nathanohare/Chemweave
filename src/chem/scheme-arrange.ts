@@ -10,7 +10,7 @@ import { add, cross, dot, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { ROLE_LISTS } from './gone-atoms';
 import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, itemFinder, schemeItems, type Item, isShownStep } from './reaction';
-import { arrowTextRefs, isLockedItem, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
+import { arrowTextRefs, isLockedItem, labelsOf, lockedParts, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
 import { focalPoint } from './focal';
 import { figureHeld } from '../editor/frames';
@@ -151,7 +151,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
 
   // (a locked picture or figure stays where it is, as Clean Up Reaction leaves it, and so do the steps that lead
   // to it: a structure moved without it would pull their arrows off; everything those steps name is left out)
-  const held = scope.unlocked ? figureHeld(doc).locked : null;
+  const held = scope.unlocked ? lockedParts(doc) : null;
   const isHeld = (it: Item) => !!held && isLockedItem(doc, held, it);
   const out = new Set(items.filter(isHeld));
   if (held && (out.size || held.arrows.size)) {

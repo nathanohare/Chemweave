@@ -4,7 +4,7 @@
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
 import { labelIsotopeAtom, labelMarksGoTo, typedAnion, withLabelCharge } from './label-own-marks';
-import { labelCharge } from '../label-charge';
+import { labelCharge, oneCharge } from '../label-charge';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
@@ -21,7 +21,7 @@ import { laterJoinValence, metalEnds } from './later-joins';
 import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { shownValence } from './molfile';
 import { onContactsOnly } from './stereo';
-import { aloneGraph, ionAsLabel } from './species';
+import { aloneGraph, ionAsLabel, isLoneCompound } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
 
@@ -140,7 +140,7 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null
 /** The atoms Expand Label draws a label with no bond, or one that takes none of its valence, as: aloneGraph, its charge in it. */
 const aloneOf = (doc: Doc, a: Atom): MiniGraph | null => {
   const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
-  return bonds.length < 2 && bonds.every(outsideValence) ? aloneGraph(a, onContactsOnly(doc, a.id) && ionAsLabel(a) ? 0 : bonds.length) : null;
+  return bonds.length < 2 && bonds.every(outsideValence) ? aloneGraph(a, onContactsOnly(doc, a.id) && (ionAsLabel(a) || isLoneCompound(a)) ? 0 : bonds.length) : null;
 };
 
 /**
@@ -151,7 +151,9 @@ const aloneOf = (doc: Doc, a: Atom): MiniGraph | null => {
  * left as it is rather than drawn joined at the wrong atom. Null too for one atom that shows fewer
  * hydrogens than an unlabeled one would have.
  */
-export function oneBondSmiles(doc: Doc, a: Atom): string | null {
+export function oneBondSmiles(doc: Doc, drawn: Atom): string | null {
+  // (a charge the label's text says too is one charge)
+  const a = oneCharge(drawn);
   const deg = doc.degree(a.id);
   const alone = aloneOf(doc, a);
   if (alone) return miniSmiles(alone);
@@ -221,7 +223,8 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
  * valence and a first atom with a pair left (an O⁻, the P of PEt2Ph, the N of NH3). A charged CO2⁻, COO⁻
  * or SO3⁻ read so would be C(=O)=[O⁻], so it keeps its own bond to the metal (Pt–C(=O)O⁻), as before.
  */
-function givesAlongLine(doc: Doc, a: Atom, b: Bond): boolean {
+function givesAlongLine(doc: Doc, drawn: Atom, b: Bond): boolean {
+  const a = oneCharge(drawn);
   // (a double or triple line is a bond of the label's own, never one lone pair)
   if (!a.label || b.order !== 1 || !labelGivesPair(doc, a, b)) return false;
   if (!labelGivesPair(doc, a, b, { files: true }) && !labelOverValent(a.label, joinValence(b), a.charge ?? 0).length) return false;
@@ -654,7 +657,7 @@ function givesEZ(a: Atom, ext: number): boolean {
  * the label was, the rest turned whichever way is least crowded. Call inside an edit.
  */
 export function expandWithMolblock(doc: Doc, labelId: number, molblock: string): number[] {
-  const a = doc.atoms.get(labelId)!;
+  const a = oneCharge(doc.atoms.get(labelId)!);
   const raw = readMolblock(molblock);
   // (a molfile with no atom lines read, as the engine writes V3000 for *[CH3][Na] with its dative
   // bond: not expanded (no atoms added), and the label left as it is, rather than an error; nor one
@@ -859,7 +862,8 @@ const oxideFromLater = (doc: Doc, a: Atom): boolean => (doc.adj.get(a.id) ?? [])
  * stay on that atom. Null for
  * anything else (a chain such as CH2CH2, whose bonds belong to different atoms).
  */
-export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
+export function inPlaceSmiles(doc: Doc, drawn: Atom): string | null {
+  const a = oneCharge(drawn);
   const deg = doc.degree(a.id);
   if (!a.label || deg < 2) return null;
   // (nor one whose lines to metals meet two atoms of it, a bridging CN)
@@ -912,7 +916,7 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
  * molfile is laid out from the label's SMILES, its first atom the head. Call inside an edit.
  */
 export function expandInPlace(doc: Doc, labelId: number, molblock: string): number[] {
-  const a = doc.atoms.get(labelId)!;
+  const a = oneCharge(doc.atoms.get(labelId)!);
   const raw = readMolblock(molblock);
   if (!raw.atoms.some((x) => !isDummy(x.sym))) return [];
   const crossed = givesEZ(a, doc.degree(a.id));
