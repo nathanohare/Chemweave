@@ -544,10 +544,10 @@ const hetero = (which: string): string => {
 /** What the checks read from one NMR report's text, each worked out once, and only when a check asks. Shared by every check of
  *  the same text (nmrReading), so never changed. */
 interface NmrReading {
-  readonly peaks: nmr.Peak[]; readonly longNote: string | null; readonly header: ReturnType<typeof nmr.headerSolvent>;
+  readonly peaks: readonly nmr.Peak[]; readonly longNote: string | null; readonly header: ReturnType<typeof nmr.headerSolvent>;
   readonly solvent: ReturnType<typeof nmr.solventOf>; readonly frequency: number | null;
   /** Its ¹³C signals, its ¹H integration and its coupling constants. */
-  readonly signals: number; readonly protons: number; readonly couplings: nmr.Coupling[];
+  readonly signals: number; readonly protons: number; readonly couplings: readonly nmr.Coupling[];
 }
 function readNmr(text: string, nucleus: string): NmrReading {
   const once = <T>(read: () => T): (() => T) => { let got: { v: T } | null = null; return () => (got ??= { v: read() }).v; };
@@ -565,12 +565,13 @@ function readNmr(text: string, nucleus: string): NmrReading {
  *  depends on nothing but the two. */
 const readings = new Map<string, NmrReading>();
 /** How much is kept: reports, and characters of their text. A longer text is read each time. */
-export const KEPT_READINGS = { reports: 3000, characters: 4_000_000, one: 100_000 };
+export const KEPT_READINGS = { reports: 10_000, characters: 4_000_000, one: 100_000 };
 let keptCharacters = 0;
 /** How many reports are kept, and their characters (for the tests). */
 export const keptReadings = (): { reports: number; characters: number } => ({ reports: readings.size, characters: keptCharacters });
 function nmrReading(text: string, nucleus: string): NmrReading {
-  const key = `${nucleus}\n${text}`;
+  // (the nucleus with its length before it: one with a line break in it, in a file changed by hand, is never read as the text's start)
+  const key = `${nucleus.length}:${nucleus}${text}`;
   let got = readings.get(key);
   // (the one just used goes to the end, so the one unused for longest is dropped first)
   if (got) readings.delete(key);

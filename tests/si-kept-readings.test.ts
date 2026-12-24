@@ -43,9 +43,27 @@ it('reads a report again only when its text or its nucleus changed, and says the
   expect(less.some((x) => x.includes('add up to 7 H; the structure has 8 H'))).toBe(true);
   expect(check(H), 'typed back').toEqual(first);
   expect(runs.peaks).toHaveLength(3);
-  check(H, C, '19F');
-  expect(runs.peaks.length, 'another nucleus is read as its own').toBeGreaterThanOrEqual(3);
+  expect(check(H, C, '19F').some((x) => x.includes('add up to')), 'the same text as another nucleus').toBe(false);
   expect(check(H)).toEqual(first);
+});
+
+it('never takes one report for another whose nucleus has a line break in it', async () => {
+  const { check } = await compound();
+  // (as in a project file changed by hand: the nucleus holds the first report's text up to its line break)
+  const own = check('none', C, `1H\n${H}`);
+  check(`${H}\nnone`);
+  expect(check('none', C, `1H\n${H}`)).toEqual(own);
+  // (never "add up to": that text lists no peaks)
+  expect(own.some((x) => x.startsWith('h1:'))).toBe(false);
+});
+
+it('reads the same text again for another nucleus', async () => {
+  const { check } = await compound();
+  const text = H.replace('4.12', '4.13');
+  check(text);
+  const before = runs.peaks.length;
+  check(text, C, '13C');
+  expect(runs.peaks).toHaveLength(before + 1);
 });
 
 it('keeps no more than its limit of reports and characters, and no very long text', async () => {

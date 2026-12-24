@@ -88,7 +88,7 @@ export const ALLOWANCE = 1.4;
  * .docx got about 25% slower from 2026-12-14. The allowance is 40% over staging's time in #1283's speed
  * job (35.2 ms on a machine of factor 1.21, so 29 ms on a typical one). Its typical time stays that of
  * 0.1.351, so the machine factor isn't moved. Take it out when #1430 is fixed. (The SI checks' allowance
- * went on 2026-12-24, when reports not changed since the last check stopped being read again; reading them
+ * was taken out on 2026-12-24, when reports not changed since the last check stopped being read again; reading them
  * the first time is a measure of its own.)
  */
 export const ALLOWANCES = {
@@ -136,7 +136,7 @@ export const FASTER_LIMIT = 0.85;
  * to put in TYPICAL_MS for each, or [] (nearly always).
  *
  * The factor tells a fast machine from fast code only while a quarter of the measures or fewer got faster,
- * and one change can speed up more: six of the 19 save or open CDXML. Merged with their typical times
+ * and one change can speed up more: six of the 20 save or open CDXML. Merged with their typical times
  * left as they were, every later pull request's machine would read as faster than it is, and measures
  * nobody touched would fail the shorter budgets. The base branch alone can't tell that from the other
  * measures having got slower, which must fail, so the factor isn't changed for it. Here it can be told:
