@@ -30,7 +30,7 @@ import { chemFormatOf, FOREIGN_EXTENSIONS, queryNotes, readScene, sceneToDoc, wr
 // the PowerPoint writer loads the first time slides are saved
 import type { PptxOptions } from './io/pptx-write';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipHas } from './io/ooxml';
-import { pathKey, samePath } from './io/same-path';
+import { pathKey, samePath, sameRef } from './io/same-path';
 import { askOpen, shownPath } from './ui/confirm';
 import { onOtherComputerThan } from './io/network-place';
 import { isOwnWorkspace, rememberOwnWorkspace } from './io/own-workspaces';
@@ -843,6 +843,15 @@ export class Workspace {
       w.ref = main.ref;
       w.name = main.name;
     }
+  }
+
+  /** A save of `tab` that ended after another window took over its file (handOver): the file is that window's, saved as this save left it. */
+  private savedForHeir(tab: Tab, was: FileRef): void {
+    let heir = this.heirs.get(tab);
+    for (let next = heir; next; next = this.heirs.get(next)) heir = next;
+    if (!heir || !sameRef(tab.ref, was) || !sameRef(heir.ref, was)) return;
+    Object.assign(heir, { stamp: tab.stamp, stampUnknown: tab.stampUnknown, savedAt: tab.savedAt, savedHow: tab.savedHow, savedEdits: tab.savedEdits, dirty: tab.dirty });
+    this.syncWindows(heir);
   }
 
   /** The tab owning a file is closing while other windows of its document are open: the next window takes over the file. */
@@ -2259,6 +2268,7 @@ export class Workspace {
     // (one that couldn't be taken leaves the file unchecked: the next save asks, as an SI project's does)
     tab.stampUnknown = !tab.stamp && (ref.kind === 'path' || ref.kind === 'handle');
     this.syncWindows(tab);
+    this.savedForHeir(tab, was);
     this.hooks.saved?.(tab, typeof enc.data === 'string' ? new TextEncoder().encode(enc.data) : enc.data, how, was);
     if (ref.kind === 'path' && !this.quiet) this.hooks.remember?.(ref.path);
     else if (ref.kind === 'handle' && !this.quiet) this.hooks.rememberHandle?.(ref.handle);
