@@ -2,9 +2,8 @@
 // leaves out the drawn and/or stereo groups, so a racemate's is the one of the enantiomer drawn;
 // this one keeps them (|&1:1|), for pubchem.ts askedAs to ask for the racemate.
 
-import type { Doc } from '../model';
+import type { Doc, TextRun } from '../model';
 import { isHidden } from '../live/visible';
-import { plainText } from '../richtext';
 import type { RepeatGroup } from './polymer';
 import type { FragmentResult } from '../worker/chem-worker';
 import { flagsByAtom } from './chiral-flag';
@@ -21,9 +20,11 @@ export type LookedUp = FragmentResult & { lookup?: string };
 export const lookupOf = (r: LookedUp): string => r.lookup ?? r.smiles;
 
 /** A label that starts by saying its structure is racemic, "(±)-3", "rac-BINAP", "(RS)-3", "DL-3", or has a relative configuration, "rel-4a" (IUPAC Recommendations 2013, P-93). */
-const SAYS_GROUP = /^(?:\(? ?(±|\+ ?\/ ?[-−–]|[-−–] ?\/ ?\+)|\( ?(?:(rac|RS)|rel) ?\)|([Rr]ac[-‐–\s]|[Rr]acemic\b|(?:DL|dl)[-‐–](?!\d{3}))|rel[-‐–](?!\d{3}))/;
-/** A compound number that says so after it: "3-rac", "3a (rac)", "S4-rel". */
-const SAYS_AFTER = /^\(?S?\d{1,3}[a-z]?['′]{0,2}\)?[-‐–\s]?(?:\((?:(rac)|rel)\)|[-‐–\s](?:(rac)|rel))(?![-‐–\w])/;
+const SAYS_GROUP = /^(?:\(? ?(±|\+ ?\/ ?[-−–]|[-−–] ?\/ ?\+)|\( ?(?:(rac|RS|DL|D,L|dl|d,l)|rel) ?\)|([Rr]ac[-‐‑–\s]|[Rr]acemic\b|(?:DL|dl|D,L|d,l)[-‐‑–](?!\d{3}))|rel[-‐‑–](?!\d{3}))/;
+/** A compound number that says so after it: "3-rac", "3a (rac)", "3 (±)", "S4-rel"; not "3 rel. to 4" or "3 (rac) or (R)". */
+const SAYS_AFTER = /^\(?S?\d{1,3}[a-z]?['′]{0,2}\)?(?:[-‐‑–\s]?\((?:(rac|RS|±)|rel)\)|[-‐‑–](?:(rac)|rel))(?=$|[,;:]|\s(?!\s?(?:→|->|or\b)))/;
+/** A label's text, a subscript marked as one: "(R" with a subscript S, a sulfoxide's own R, is not "(RS)". */
+const labelText = (runs: readonly TextRun[]): string => runs.map((r) => (r.sub ? `_${r.text}` : r.text)).join('').trimStart();
 /** What a label says of its structure's configuration: racemic (&), relative (o), or nothing of it. */
 function saysOf(label: string): '&' | 'o' | null {
   const m = SAYS_GROUP.exec(label);
@@ -36,7 +37,7 @@ function saysOf(label: string): '&' | 'o' | null {
 function saidByLabel(doc: Doc): Map<number, '&' | 'o'> {
   const out = new Map<number, '&' | 'o'>();
   const says = new Map<number, '&' | 'o'>();
-  for (const c of doc.captions.values()) { const g = isHidden(c) ? null : saysOf(plainText(c.runs).trimStart()); if (g) says.set(c.id, g); }
+  for (const c of doc.captions.values()) { const g = isHidden(c) ? null : saysOf(labelText(c.runs)); if (g) says.set(c.id, g); }
   if (!says.size) return out;
   for (const [item, labels] of labelsOf(schemeItems(doc, plainMeasure(doc)), new Set(), doc, doc.style.bondLength || 14.4, true)) {
     for (const l of labels) { const g = l.caption === undefined ? undefined : says.get(l.caption); if (g) for (const a of item.atoms) out.set(a, g); }
@@ -52,10 +53,11 @@ const mirrored = (molblock: string): string => molblock.split('\n').map((l) => {
 }).join('\n');
 const flipped = (x: string): string => (x.startsWith('-') ? x.slice(1) : `-${x}`);
 
-/** Does the one and/or group of a CXSMILES hold every stereocenter it has? */
+/** Does the one and/or group of a CXSMILES hold every stereocenter it has, of two or more (one alone makes no meso compound)? */
 function oneGroupOfAll(lookup: string): boolean {
   const groups = cxStereoGroups(lookup);
-  return groups.length === 1 && groups[0].kind !== 'a' && stereoAtoms(lookup).every((i) => groups[0].atoms.includes(i));
+  const centers = stereoAtoms(lookup);
+  return centers.length > 1 && groups.length === 1 && groups[0].kind !== 'a' && centers.every((i) => groups[0].atoms.includes(i));
 }
 
 /** Find what each structure with and/or stereo groups, or a label that says it is racemic, is looked up by; the others keep their SMILES. */

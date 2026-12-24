@@ -32,8 +32,8 @@ export const joinedMinus = (s: string): string => s.replace(/(^|[,;:(=<>~≈])(\
 
 /** What a compound does at a temperature its source gives, other than melt or boil. */
 export type Change = 'decomposes' | 'sublimes' | 'explodes';
-// (a compound that is explosive explodes at no temperature given; "Dec. 1992" is a month)
-const CHANGE = /\b(?:dec(?![a-z]|\.?,? ?\d{4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b)))|decomp|subl(?![a-z])|sublim|explod|explosion)/i;
+// (a compound that is explosive explodes at no temperature given)
+const CHANGE = /\b(?:dec(?![a-z])|decomp|subl(?![a-z])|sublim|explod|explosion)/i;
 /** What stands right before a change that is denied: "does not (readily) decompose", "no (sign of) decomposition", "without decomposition". */
 const DENIED = /\b(?:(?:does|do|did|will|would) not (?:(?:readily|easily|noticeably|appreciably) )?|(no|without) (?:(?:any|sign of|signs of|noticeable|appreciable|significant|apparent|visible|thermal) ){0,2})$/i;
 /** Said of it before in the clause, "without decomposition" says that it does: "cannot be distilled without decomposition". */
@@ -48,8 +48,10 @@ function says(text: string, what: RegExp, limited = false): boolean {
     return !d || (limited && ONLY_THERE.test(t.slice(m.index, m.index + 100).replace(/^(?:decomp|explodes?)/i, ''))) || (!!d[1] && NOT_WITHOUT.test(before.slice(0, d.index).split(/[;,]|\. /).pop()!));
   });
 }
-/** Does the text say it decomposes or explodes, "dec." too ("does not decompose" does not; "does not decompose at 100 °C" leaves it open, so it counts; "Dec. 1992" and "Dec 5, 1992" are dates)? */
-export const saysItBreaksDown = (t: string): boolean => says(t.replace(/[\u2010\u2011]/g, '-'), /decomp|explodes?\b|\bdec(?![a-z]|\.?,? ?(?:\d{1,2},? ?)?\d{4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b)))/gi, true);
+/** The text with the "Dec" of a date or of a name as another word: "Dec 5, 1992", "12-Dec-1992", "Dec '92", "dec-1-ene". "dec. 1000 °C" and "dec/250 °C" are left. */
+const undated = (t: string): string => t.replace(/\bdec(?=\.?,? ?(?:\d{1,2},? ?)?\d{4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b))|[-/]\d{1,4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b))|\.? ?['’]\d\d\b)/gi, 'day');
+/** Does the text say it decomposes or explodes, "dec." too ("does not decompose" does not; "does not decompose at 100 °C" leaves it open, so it counts)? */
+export const saysItBreaksDown = (t: string): boolean => says(undated(plainDegrees(t)), /decomp|explodes?\b|\bdec(?![a-z])/gi, true);
 /** From a denied change to the temperature it is denied at: "decomposition below ", "decompose when heated to about ". */
 const UP_TO = /^[a-z]*\.?(?: [a-z]{1,12}){0,4} (?:at|below|under|up to|to|until|before|above|between)(?: (?:about|approximately|around|ca\.?|temperatures (?:of|below|under|up to)))? ?[<>~≈]? ?-?$/i;
 /**
@@ -66,23 +68,24 @@ export function deniedAt(before: string): boolean {
   return !!d && !/melt|boil|distil|sublim|flash|\b[mb]\.? ?p\b/i.test(t.slice(0, d.index).split(/[;,]|\. /).pop()!);
 }
 /** Up to a temperature it is said to be stable to. */
-const STABLE_TO = /\bstable (?:up to|to|until|below|under|at)(?: temperatures)?(?: up to| of| below)?(?: about| approximately| around| ca\.?)? ?[<~≈]? ?$/i;
+const STABLE_TO = /\b(?:thermo)?stable (?:in air |when heated |on heating )?(?:up to|to|until|below|under|at)(?: a)?(?: temperatures?)?(?: of)?(?: up to| below)?(?: at least| over| about| approximately| approx\.?| around| ca\.?)? ?[<>~≈≤≥]? ?$/i;
 /** What stands between a temperature a change is denied at and one that belongs to it: "150 °C (302 °F)", "between 100 °C and 150 °C". */
 export const WITH_DENIED = /^ ?(?:and|or|to|[-–(\[/=]) ?[<>~≈]? ?$/i;
 /** Does the text say it sublimes ("no sublimation" does not)? */
 export const saysItSublimes = (t: string): boolean => says(t, /\bsubl(?:im|\b)/gi);
 const changeOf = (s: string): Change => (/^s/i.test(s) ? 'sublimes' : /^e/i.test(s) ? 'explodes' : 'decomposes');
 /** Said right after a temperature, past the same value in another unit: "(392 °F) (decomposes)", ", dec.", " with slight decomposition", " /Sublimation temperature/". */
-const CHANGE_AFTER = /^ ?(?:(?:to|-|–) ?\d{1,5}(?:\.\d{1,3})? ?° ?[CFK]\b ?|\([^()]{1,20}\) ?|approximately ?)?[,(/]? ?(?:with |and |under )?(?:slight |some |partial |rapid |gradual )?(dec(?![a-z]|\.?,? ?\d{4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b)))|decomp|subl(?![a-z])|sublim|explod|explosion)([^();,]{0,60})/i;
+const CHANGE_AFTER = /^ ?(?:(?:to|-|–) ?\d{1,5}(?:\.\d{1,3})? ?° ?[CFK]\b ?|\([^()]{1,20}\) ?|approximately ?)?[,(/]? ?(?:with |and |under )?(?:slight |some |partial |rapid |gradual )?(dec(?![a-z])|decomp|subl(?![a-z])|sublim|explod|explosion)([^();,]{0,60})/i;
 /** The temperature or vacuum that a change said after another temperature has for itself: "194 °C (sublimes at 135 °C)", "150 °C, decomposes when heated above 200 °C", "(sublimes in vacuo)". */
 const ITS_OWN = /\d ?(?:°|deg|[CFK]\b)|\b(?:room|higher|elevated|vacuum|vacuo)\b/i;
 
 /**
- * The change said to happen at a temperature, from the text `before` it in its own clause ("Decomposes
- * at") and the text `after` it ("(sublimes)"), or null; `only`: that is all the text says happens there,
+ * The change said to happen at a temperature, from the text before it in its own clause ("Decomposes
+ * at") and the text after it ("(sublimes)"), or null; `only`: that is all the text says happens there,
  * where "BP: 89 °C (decomposes)" and "Decomposes as it melts at" also boil or melt.
  */
-export function changeAt(before: string, after: string): { how: Change; only: boolean } | null {
+export function changeAt(textBefore: string, textAfter: string): { how: Change; only: boolean } | null {
+  const before = undated(textBefore), after = undated(textAfter);
   const b = CHANGE.exec(before);
   if (b && !/\b(?:without|no|not|never) (?:[a-z]{1,14} ){0,2}$/i.test(before.slice(0, b.index))) {
     return { how: changeOf(b[0]), only: !/melt|boil|distil|\b[mb]\.? ?p\b/i.test(before.replace(/\b(?:without|before|not) (?:melt|boil)\w{0,4}/gi, ' ')) };
@@ -92,8 +95,13 @@ export function changeAt(before: string, after: string): { how: Change; only: bo
   return a && !ITS_OWN.test(a[2].split('. ')[0]) ? { how: changeOf(a[1]), only: false } : null;
 }
 
-/** What may stand between the start of a clause and its value: "~200 °C", "(> 200 °C)", "[200 °C]", "ca. 200 °C". */
-export const STARTS_VALUE = /^[\s~<>≈≤≥([]*(?:(?:about|approximately|approx\.?|around|circa|ca\.?) ?[~<>≈≤≥]? ?)?$/i;
+/** What may stand between the start of a clause and its value: "~200 °C", "(> 200 °C)". */
+const STARTS_VALUE = /^[\s~<>≈≤≥(]*$/;
+/** Or, before a temperature that is all its clause says: "ca. 200 °C", "[200 °C]", "about -56.6 °C at 5.2 atm", not "about 5 °C lower" or "ca. 100 °C (monohydrate)". */
+const STARTS_ABOUT = /^[\s~<>≈≤≥([]*(?:(?:about|approximately|approx\.?|around|circa|ca\.?) ?[~<>≈≤≥]? ?)?$/i;
+const ENDS_THERE = /^ ?\]? ?(?:$|[;.]|\((?![^()]{0,40}hydrate)|(?:at|under) \d[\d.,]{0,8} ?(?:atm|mm|torr|[km]?pa|m?bar)\b)/i;
+/** Does the clause start with the value, from the text `before` it in its clause and the text `after` it? */
+export const startsValue = (before: string, after: string): boolean => STARTS_VALUE.test(before) || (STARTS_ABOUT.test(before) && ENDS_THERE.test(after));
 
 /** A tolerance after a value ("± 2", "+/- 10", "+ or - 4"): part of that value, not a value of its own. */
 // redos-ok: its callers make a run of spaces one space first
@@ -388,7 +396,7 @@ export const plainDegrees = (text: string): string => text
 export const densityText = (text: string): string => plainDegrees(text)
   .replace(/[⁄∕]/g, '/')
   // ("(water (4 °C) = 1)" as "(water, 4 °C = 1)")
-  .replace(/\(([^()]{0,60}?) ?\(([^()]{0,40})\)( ?= ?1(?:\.0{1,3})?)\)/g, '($1, $2$3)')
+  .replace(/\(([^()]{0,60}?) ?\((?!g\)|steam|gas|vap)([^()]{0,40})\)( ?= ?1(?:\.0{1,3})?)\)/g, '($1, $2$3)')
   .replace(/\([^()]{0,200}\)/g, (m) => m.replaceAll(';', ','))
   .replace(/(\d ?)(k?g)[.·⋅]?(?=(?:L|[cd]?m) ?[-−⁻] ?[13¹³])/gi, '$1$2 ')
   .replace(/\bsat(?:d|urated)?\.\s?(?=vapou?rs?\b|gas\b)/gi, 'saturated ')
@@ -544,4 +552,4 @@ const METAL_SALT = /\[(?:Li|Na|K|Rb|Cs|Mg|Ca|Sr|Ba|Al)\+/;
 /** Whether a vapor pressure (mm Hg) can't be the compound's own: over 1 mm Hg for a salt of sodium, potassium or the like is its solution's or hydrate's water (sodium silicate's 18). */
 export const waterVapor = (mmHg: number, smiles: string | null | undefined): boolean => mmHg > 1 && METAL_SALT.test(smiles ?? '');
 /** Whether a boiling point (°C) can't be the compound's own: one from 90 to 130 °C for such a salt is its solution's (aluminum sulfate's 101), unless the source says it decomposes or sublimes there. */
-export const waterBoils = (c: number, text: string, smiles: string | null | undefined): boolean => c >= 90 && c <= 130 && METAL_SALT.test(smiles ?? '') && !says(text, /\bdec(?![a-z]|\.?,? ?\d{4}\b(?!(?: ?(?:to|[-–−]) ?\d{1,5})? ?(?:°|deg|[CFK]\b)))|decomp|sublim/gi);
+export const waterBoils = (c: number, text: string, smiles: string | null | undefined): boolean => c >= 90 && c <= 130 && METAL_SALT.test(smiles ?? '') && !says(undated(plainDegrees(text)), /\bdec(?![a-z])|decomp|sublim/gi);
