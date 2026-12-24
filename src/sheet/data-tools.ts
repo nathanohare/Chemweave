@@ -3,6 +3,7 @@
 // Flash Fill has a file of its own (flash-fill.ts). Each change here is made inside the caller's
 // Workbook.edit, so it is one step to undo.
 
+import { raisedOnly } from './rich-text';
 import type { Sheet, Cell, CellBlock, CellStyle } from './workbook';
 import { sumRangesFrom, sumRangesIn, valueInput } from './workbook';
 import { openShownGroups } from './outline';
@@ -831,9 +832,12 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       // (and a picture placed in the cell, as a plain paste keeps it: with All, and with Values as it is the cell's value,
       // within the workbook that holds the picture; not a formula's, whose value is pasted in its place)
       const asIs = !op && !block.foreign && input === from?.input && (everything || (valuesOnly && !input?.startsWith('=')));
+      const raised = !op && valuesOnly && !block.origin && !block.moved && input === from?.input ? raisedOnly(from?.runs) : undefined;
       const kept = {
         ...(asIs && from?.rich && block.from === s.wb ? { rich: { ...from.rich } } : {}),
         ...(same && from?.runs ? { runs: from.runs } : {}),
+        // (what is raised or lowered in text from a text box or another program is part of its value: 10⁵ is not 105)
+        ...(raised ? { runs: raised } : {}),
         ...(same && from?.compound ? { compound: from.compound } : {}),
         ...(everything && !o.transpose && from?.array && input?.startsWith('=') ? { array: { ...from.array } } : {}),
       };

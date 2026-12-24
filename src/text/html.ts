@@ -373,6 +373,13 @@ function fillIn(background: string): 'dark' | 'pale' | null {
   return null;
 }
 
+/**
+ * A <sup> or <sub> put on the baseline and moved from there by a length, as many web pages' style sheets have it
+ * (normalize.css: vertical-align: baseline; position: relative; top: -0.5em): raised or lowered all the same.
+ */
+const movedByTop = (el: Element, tag: string): boolean => (tag === 'SUP' || tag === 'SUB') && styleDecl(el, 'position')?.toLowerCase() === 'relative'
+  && ['top', 'bottom'].some((side) => /[1-9]/.test(styleDecl(el, side) ?? ''));
+
 /** How many tags deep htmlToRich follows a page's tags. */
 const MAX_DEPTH = 200;
 
@@ -557,7 +564,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     const td = styleDecl(el, 'text-decoration') ?? styleDecl(el, 'text-decoration-line') ?? styleDecl(el, 'text-underline');
     if (td) n.underline = /underline|single/.test(td);
     const va = styleDecl(el, 'vertical-align');
-    if (va) n.pos = va === 'sub' ? 'sub' : va === 'super' ? 'sup' : va === 'baseline' ? undefined : n.pos;
+    if (va) n.pos = va === 'sub' ? 'sub' : va === 'super' ? 'sup' : va === 'baseline' && !movedByTop(el, tag) ? undefined : n.pos;
     const col = styleDecl(el, 'color') ?? (tag === 'FONT' ? el.getAttribute('color') : null);
     // (a value CSS can't read, or one that says the text around it, leaves the color it has)
     if (col && isCssColor(col.trim()) && !/^(?:inherit|unset|revert|currentcolor|none)$/i.test(col.trim())) { const v = cssColor(col); if (v) n.color = v; else delete n.color; }

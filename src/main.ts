@@ -12295,6 +12295,11 @@ function cdxmlOnClipboard(text: string): Doc | null {
   try { return markIfLastCopy(text, cdxmlDrawing(text)); } catch { return null; }
 }
 
+/** Has the person already let this page read the clipboard? (Firefox and Safari ask each time, and know no such permission.) */
+async function clipboardAllowed(): Promise<boolean> {
+  try { return (await navigator.permissions.query({ name: 'clipboard-read' as PermissionName })).state === 'granted'; } catch { return false; }
+}
+
 /** What's on the clipboard for a paste into a sheet. Drawings (from here or ChemDraw) stay structures. */
 async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<ClipboardCells> {
   const dec = (b: Uint8Array) => trimEndChars(new TextDecoder().decode(b), '\0');
@@ -12326,7 +12331,8 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
   // the mark a copy made here puts in its HTML table (a cut pending asks: the text alone can't tell it from the same text copied elsewhere)
   let mark: Pick<ClipboardCells, 'copyId' | 'foreign'> = {};
   let html: string | null = null;
-  if (text && (markNeeded || mayBeRaised(text))) {
+  // (the Paste menu asks for the HTML only where the browser gives it without a question of its own, or a cut is pending)
+  if (text && (markNeeded || (mayBeRaised(text) && (e || await clipboardAllowed())))) {
     try {
       if (e) html = e.clipboardData?.getData('text/html') ?? '';
       else {

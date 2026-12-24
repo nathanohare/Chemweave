@@ -31,7 +31,7 @@ import { headingUnit } from './template-units';
 
 /** Typing that starts as a number (the only kind that can carry a unit). */
 const UNIT_START = /^\s*[+\-−]?\.?\d/;
-import { type TextRun, runsOf, sameRuns } from './rich-text';
+import { type TextRun, raisedOnly, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
 import { dateToEdit, formatValue } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, within, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
@@ -2276,7 +2276,8 @@ export class Sheet {
         if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
       }
       const same = what === 'all' && input === src?.input;
-      const runs = same ? runsOf(src) : undefined;
+      // (what is raised or lowered in text from a text box or another program is part of its value: 10⁵ is not 105)
+      const runs = same ? runsOf(src) : what === 'values' && !block.origin && !block.moved && input === src?.input ? raisedOnly(runsOf(src)) : undefined;
       // a Compound card goes with its name, and a legacy array formula stays one
       const compound = same && src?.compound ? { compound: src.compound } : {};
       const array = what === 'all' && src?.array && input?.startsWith('=') ? { array: { ...src.array } } : {};

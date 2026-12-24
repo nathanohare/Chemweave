@@ -2,40 +2,80 @@
 // 105 in the clipboard's text). Its HTML says so.
 
 import type { TextRun } from '../model';
-import { parseHtmlTable } from '../io/table-clip';
 import { htmlToRich } from '../text/html';
-import { lineCell } from './drawing-text';
-import { canHoldRuns } from './rich-text';
+import { lineCell, splitsNumber } from './drawing-text';
+import { raisedOnly } from './rich-text';
 import type { Cell } from './workbook';
 
 /** Could this text be a number with a raised or lowered part, as far as it goes without the HTML (which is only then asked for)? */
-export const mayBeRaised = (text: string): boolean => /\d[\d+\-−]/.test(text);
+export const mayBeRaised = (text: string): boolean => /\d[\d+\-−–]/.test(text);
 
-/** A cell's text as both the clipboard's forms give it: with any spaces and line breaks alike. */
-const plain = (t: string) => t.replace(/\s+/g, ' ').trim();
+/** Is anything in the HTML raised or lowered? (Excel's names a vertical-align for every cell: only one that moves text counts.) */
+const RAISES = /<su[bp][\s>]|vertical-align\s*:\s*su/i;
+/** A list item's own number or bullet, which the text has and the HTML's words don't. */
+const MARKER = /^(?:[(]?(?:\d{1,4}|[a-z]|[ivxl]{1,8})[.)]|[•·◦▪o§-])$/i;
 
-/** The lines of runs with no table round them. */
-function linesOf(runs: readonly TextRun[]): TextRun[][] {
-  const out: TextRun[][] = [[]];
-  for (const r of runs) r.text.split('\n').forEach((t, i) => { if (i) out.push([]); if (t) out[out.length - 1].push({ ...r, text: t }); });
-  return out;
-}
+const squeeze = (s: string): string => s.replace(/\s+/g, '');
 
 /**
- * The cells of pasted text (`rows`, as parsePasted gives them) that typing would make a number, a date or an amount and whose HTML has a part
- * raised or lowered, as text with that part so: 10⁵, not 105. By row and column ("0,2"); a cell the HTML has other words for is left out.
+ * The cells of pasted text (`rows`, as parsePasted gives them) that hold a number whose HTML has a part of it raised or lowered,
+ * as text with that part so: 10⁵, not 105. By row and column ("0,2"). The words of the text and of the HTML are followed side by side,
+ * spaces and line breaks aside, as the two part their lines differently; none where they are not the same words, which leaves the text as it is.
  */
 export function raisedCells(html: string, rows: readonly (readonly string[])[]): Map<string, Cell> {
+  const none = new Map<string, Cell>();
+  if (!RAISES.test(html)) return none;
+  let runs: TextRun[];
+  // (HTML too tangled to read never loses the paste of the text)
+  try { runs = htmlToRich(html)?.runs ?? []; } catch { return none; }
+  // the HTML's letters without its spaces, and where each part that is raised or lowered is in them
+  let words = '';
+  const moved: { from: number; to: number; pos: 'sub' | 'sup' }[] = [];
+  for (const r of runs) {
+    const from = words.length;
+    words += squeeze(r.text);
+    if ((r.sub || r.sup) && words.length > from) moved.push({ from, to: words.length, pos: r.sub ? 'sub' : 'sup' });
+  }
+  if (!moved.length) return none;
   const out = new Map<string, Cell>();
-  if (!/<su[bp][\s>]|vertical-align/i.test(html)) return out;
-  const table = parseHtmlTable(html);
-  const cells: TextRun[][][] = table ? table.map((row) => row.map((x) => x.runs)) : linesOf(htmlToRich(html)?.runs ?? []).map((line) => [line]);
-  rows.forEach((row, r) => row.forEach((text, c) => {
-    const runs = cells[r]?.[c];
-    if (!runs?.some((x) => x.sub || x.sup) || plain(runs.map((x) => x.text).join('')) !== plain(text)) return;
-    const cell = lineCell(runs);
-    // (text already, H₂O, comes as the text it always was)
-    if (cell?.input?.startsWith("'") && (!canHoldRuns(text) || /^\s*[+\-−]?[\d.,]/.test(text))) out.set(`${r},${c}`, cell);
-  }));
+  let at = 0, next = 0;
+  for (let r = 0; r < rows.length; r++) {
+    for (let c = 0; c < rows[r].length; c++) {
+      const text = rows[r][c], bare = squeeze(text);
+      if (!bare) continue;
+      if (!words.startsWith(bare, at)) {
+        if (MARKER.test(bare)) continue;
+        return none;
+      }
+      const end = at + bare.length;
+      while (next < moved.length && moved[next].to <= at) next++;
+      if (next < moved.length && moved[next].from < end) {
+        const line = partsOf(text, at, moved, next);
+        const cell = splitsNumber(line) ? lineCell(line) : undefined;
+        if (cell) { const only = raisedOnly(cell.runs); out.set(`${r},${c}`, { input: cell.input, ...(only ? { runs: only } : {}) }); }
+      }
+      at = end;
+    }
+  }
+  // (words left over: the text is not all of what the HTML holds, and what was matched may be other cells')
+  return at === words.length ? out : none;
+}
+
+/** A cell's text in runs, raised and lowered as `moved` says from its `next` on; `at` is where the text starts among the letters without spaces. */
+function partsOf(text: string, at: number, moved: readonly { from: number; to: number; pos: 'sub' | 'sup' }[], next: number): TextRun[] {
+  const out: TextRun[] = [];
+  let was: 'sub' | 'sup' | undefined;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    let pos = was;
+    if (!/\s/.test(ch)) {
+      while (next < moved.length && moved[next].to <= at) next++;
+      pos = next < moved.length && moved[next].from <= at ? moved[next].pos : undefined;
+      at++;
+    }
+    if (out.length && pos === was) out[out.length - 1].text += ch;
+    else out.push({ text: ch, ...(pos ? { [pos]: true } : {}) });
+    was = pos;
+  }
   return out;
 }
