@@ -159,6 +159,31 @@ describe('a shared project open in the app', () => {
     expect([b.get(C), b.get(C2)]).not.toContain('71');
   });
 
+  it('undoes only what was changed here, and nothing over what someone else changed since', async () => {
+    const { cloud, a, b } = await two(), j = a.folder as JournalFolder;
+    await j.step('Yield', () => a.set(C, '71')); await a.live.sync(); settle(cloud); await b.live.sync();
+    await b.set(C2, '83'); await b.live.sync(); settle(cloud); await a.live.sync();
+    // (another compound's: nothing in the way)
+    expect(await j.undo()).toBe('Yield'); await a.project.reload();
+    expect([a.get(C) === '71', a.get(C2)]).toEqual([false, '83']);
+    await j.step('Yield again', () => a.set(C, '72')); await a.live.sync(); settle(cloud); await b.live.sync();
+    await b.set(C, '90'); await b.live.sync(); settle(cloud); await a.live.sync();
+    expect(a.get(C)).toBe('90');
+    await expect(j.undo()).rejects.toThrow('someone else');
+    expect(a.get(C)).toBe('90');
+  });
+
+  it('puts others’ changes in with nothing else of the project changing between, and reads it again once', async () => {
+    const p = await SiProject.create(new MemoryFolder('new'), 'New'), order: string[] = [];
+    let go = (): void => {};
+    const put = p.takeIn(async () => { order.push('in'); await new Promise<void>((r) => { go = r; }); order.push('done'); return true; });
+    const add = p.addSection('text', 'Mine').then(() => order.push('added'));
+    await new Promise((r) => setTimeout(r, 5)); go();
+    expect(await put).toBe(true); await add;
+    expect([order, p.sections.map((x) => x.name)]).toEqual([['in', 'done', 'added'], ['Mine']]);
+    expect(await p.takeIn(async () => false)).toBe(false);
+  });
+
   it('gives the Spectra section one ID wherever it is added', async () => {
     const p = await SiProject.create(new MemoryFolder('new'), 'New');
     expect((await p.ensureSpectraSection())!.id).toBe(SPECTRA_ID);
