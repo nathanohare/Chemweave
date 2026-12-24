@@ -54,6 +54,11 @@ describe('typed NMR lists: ranges, digits and a glued C or ppm', () => {
 });
 
 describe('typed NMR lists: other data and the literature', () => {
+  it('tells each carbon list\'s heading from its shifts, also after another carbon list', () => {
+    const first = `${C}170.5, 60.5. `;
+    expect(siNmr.peaks(`${first}13C NMR, 101 MHz, CDCl3, 25 C, 171.36, 14.1`).map((p) => p.shift)).toEqual([170.5, 60.5, 171.36, 14.1]);
+    for (const heading of ['Carbon-13 NMR (101 MHz, CDCl3)', 'NMR 13C (101 MHz, CDCl3)']) expect([heading, siNmr.peaks(`${H}7.26 (s, 1H). ${heading} δ 170.5, 25.0 C`).map((p) => p.shift)]).toEqual([heading, [7.26, 170.5, 25]]);
+  });
   it('ends the list at a retention time', () => { reads(H, [['7.26 (s, 1H). Retention 2.5 s', [7.26]], ['7.26 (s, 1H), retention isomer; 2.10 (s, 3H)', [7.26, 2.1]], ['7.26 (s, 1H). Referenced to TMS at 0ppm.', [7.26]]]); });
   it('leaves out a literature list with semicolons before the found one, and a reference\'s number', () => {
     reads(C, [['170.5 ref. 12, 60.5', [170.5, 60.5]]]);

@@ -568,8 +568,11 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
   let next = 0, ofCarbon = isCarbon(first ? first[1] : plainDigits(nucleus));
   // (a list with a δ, or that stands right after its heading, has started: each nucleus's own, never by the δ of another's)
   const begun = (part: string): boolean => /[δ𝛿]/u.test(part) || listAfterHeading(part);
-  const begunFor = new Set(headings.filter((h, i) => begun(whole.slice(h.index, headings[i + 1]?.index))).map((h) => plainNucleus(h[1])));
-  let started = first ? begunFor.has(plainNucleus(first[1])) || begun(whole.slice(0, first.index)) : begun(whole.slice(0, headings[0]?.index)), before = 0;
+  const begunFor = new Map<string, boolean[]>();
+  headings.forEach((h, i) => { const of = plainNucleus(h[1]), all = begunFor.get(of), is = begun(whole.slice(h.index, headings[i + 1]?.index)); if (all) all.push(is); else begunFor.set(of, [is]); });
+  // (whether the next list of a nucleus has started: two 13C lists each by their own)
+  const nextBegun = (heading: string): boolean => begunFor.get(plainNucleus(heading))?.shift() ?? false;
+  let started = first ? nextBegun(first[1]) || begun(whole.slice(0, first.index)) : begun(whole.slice(0, headings[0]?.index)), before = 0;
   let pos = 0, base = 0, counted = 0, depth = 0, lastEnd = 0;
   for (;;) {
     pattern.lastIndex = pos;
@@ -582,7 +585,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     if (counted < base) { counted = base; depth = 0; }
     for (; counted < m.index; counted++) { if (data[counted] === '(') depth++; else if (data[counted] === ')' && depth) depth--; }
     if (depth > 0) continue;
-    for (; next < later.length && later[next].index < m.index; next++) { ofCarbon = isCarbon(later[next][1]); started = begunFor.has(plainNucleus(later[next][1])); before = out.length; }
+    for (; next < later.length && later[next].index < m.index; next++) { ofCarbon = isCarbon(later[next][1]); started = nextBegun(later[next][1]); before = out.length; }
     // (a C glued to a number is a carbon's label only on a shift, "25.0C", "171C": not "2C", "13C" or "at 25.0C")
     const glued = /\s$/.test(m[0]) ? '' : data[mEnd];
     if (glued === 'C' && (!ofCarbon || !gluedCarbon(data, m.index, m[1]))) continue;
