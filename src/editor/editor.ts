@@ -110,6 +110,7 @@ import { labelHydrogens, labelWithoutCharge } from '../chem/hydrogen-count';
 import { moveBelow, placeNumber } from './number-place';
 import type { TextsUnder } from '../chem/scheme-layout';
 import { ionCharge } from '../chem/species';
+import { chargeBeside } from '../label-charge';
 import { canMarkH, dropStaleHMarks, removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
@@ -9576,7 +9577,7 @@ export class Editor {
       .reduce((sum, b) => sum + (b.order >= 2 ? b.order : 1), 0);
     // (an atom at the end of a double bond, a C=O's oxygen, too: as the point it would leave the double bond going to it)
     const full = !a.radical && (doc.degree(id) > 1 || bonds > 1) && ((element && !less && (a.z === 6 || a.z === 7 || a.z === 8) && implicitHydrogens(a.z, doc.valenceSum(id), ionCharge(a)) <= 0)
-      || (!!a.label && (!element || !!less) && labelOverValent(less?.label ?? a.label, bonds + 1, a.charge).length > 0));
+      || (!!a.label && (!element || !!less) && labelOverValent(less?.label ?? a.label, bonds + 1, chargeBeside(less ? { ...a, label: less.label } : a)).length > 0));
     // (nor the S of a C=S, nor an oxygen double-bonded to a metal)
     const ends = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
     const noH = full || (!a.radical && element && !less && ends.length === 1 && ends[0].order >= 2 && implicitHydrogens(a.z, ends[0].order, ionCharge(a)) <= 0);

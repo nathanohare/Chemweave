@@ -51,6 +51,16 @@ const ION_CHARGE: Record<string, number> = {
   BF4: -1, PF6: -1, SbF6: -1, AsF6: -1, ClO4: -1, NO3: -1,
 };
 
+/** The charge a part of an adduct brings when it is added: its formula as written (an isotope's mass number, plain in brackets or raised, left out). */
+export const partCharge = (formula: string): number => { const bare = formula.replace(/\[\d+([A-Z][a-z]?)\]/g, '$1').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, ''); return Object.hasOwn(ION_CHARGE, bare) ? ION_CHARGE[bare] : 0; };
+
+/**
+ * Whether the TFA an adduct takes away is the acid, not a salt's anion: where the charge comes out only so. [M−TFA+H]⁺ of
+ * an amine's trifluoroacetate is the amine's [M+H]⁺, and [M−TFA]⁺ the salt's cation. `count`: how many TFA; `others`: the
+ * charge the other parts bring; `z`: the charge written, null for none.
+ */
+export const lostTfaIsAcid = (count: number, others: number, z: number | null): boolean => (z === null ? others !== 0 : others === z && others + count !== z);
+
 /** Mass of a formula such as H2O, NH4 or C2H3N. Null when it holds an element not in the table. */
 export function formulaMass(formula: string): number | null {
   const f = unalias(formula);
@@ -94,7 +104,7 @@ export function parseAdduct(text: string): Adduct {
   // number, as in [M+⁷Li]+, written [7Li]; the rest is raised only after the closing bracket, or at
   // the end without one, where it is the charge, never a count)
   // (a radical's mark at the end, M+•, M+H+•, is left off first)
-  let t = trimEndChars(text.replace(/\s+/g, ''), '·•.').replace(/^(\[?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=M)/, (_, b: string, d: string) => b + plain(d));
+  let t = trimEndChars(text.replace(/[A-Za-z)][₀-₉]+/g, (x) => x[0] + x.slice(1).replace(/./g, (c) => String(c.charCodeAt(0) - 0x2080))).replace(/\s+/g, ''), '·•.').replace(/^(\[?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=M)/, (_, b: string, d: string) => b + plain(d));
   // (a charge written half raised is read whole: M²+ and M2⁺ are M²⁺, and so is [M+2H]²+; a plain
   // number before a raised sign is the charge only straight after M or the closing bracket)
   t = t.replace(/^(\[?\d*M\]?|.*\])([⁰¹²³⁴⁵⁶⁷⁸⁹]+)([+\-−])$/, (_, a: string, d: string, sg: string) => a + plain(d) + sg).replace(/^(\[?\d*M\]?|.*\])(\d+)([⁺⁻])$/, (_, a: string, d: string, sg: string) => a + d + plain(sg));
@@ -118,20 +128,25 @@ export function parseAdduct(text: string): Adduct {
   if (n === 0) throw new Error(`In “${text}”, the number of M can't be 0. Write it like “[M+H]+” or “[2M+Na]+”.`);
   const parts: Adduct['parts'] = [];
   let ionCharge = 0;
-  for (const p of m[2].matchAll(/([+-])(\d*)((?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)/g)) {
+  const written = m[4] ? (m[3] ? Number(m[3]) : 1) * (m[4] === '+' ? 1 : -1) : null, lost = { count: 0, others: 0 };
+  const pieces = [...m[2].matchAll(/([+-])(\d*)((?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)/g)];
+  for (const p of pieces) {
+    const n = p[2] ? Number(p[2]) : 1;
+    if (p[1] === '-' && p[3] === 'TFA') lost.count += n; else lost.others += (p[1] === '+' ? n : -n) * partCharge(p[3]);
+  }
+  for (const p of pieces) {
     const sign = p[1] === '+' ? 1 : -1;
     const count = p[2] ? Number(p[2]) : 1;
     if (count === 0) throw new Error(`In “${text}”, “${p[1]}${p[2]}${p[3]}” adds or takes away none: leave it out, or write how many.`);
-    // (TFA added, as in [M+TFA−H]−, is the acid; taken away from a TFA salt, its anion CF3CO2⁻)
-    const formula = p[3] === 'TFA' && sign < 0 ? 'CF3CO2' : p[3];
+    // (TFA added, as in [M+TFA−H]−, is the acid; taken away from a TFA salt, its anion CF3CO2⁻, unless a proton is added too)
+    const formula = p[3] === 'TFA' && sign < 0 && !lostTfaIsAcid(lost.count, lost.others, written) ? 'CF3CO2' : p[3];
     const mass = formulaMass(formula);
     if (mass === null) throw new Error(`"${p[3]}" in ${text} is not a formula Chemweave can weigh.`);
     parts.push({ sign, count, formula, mass });
-    const bare = formula.replace(/\[\d+([A-Z][a-z]?)\]/g, '$1');
-    ionCharge += sign * count * (Object.hasOwn(ION_CHARGE, bare) ? ION_CHARGE[bare] : 0);
+    ionCharge += sign * count * partCharge(formula);
   }
   let z: number;
-  if (m[4]) z = (m[3] ? Number(m[3]) : 1) * (m[4] === '+' ? 1 : -1);
+  if (written !== null) z = written;
   else if (m[3]) throw new Error(`Add + or − after the charge in ${text}.`);
   else z = ionCharge;
   if (z === 0) throw new Error(`“${text}” has no charge. Write the charge after it, like “[M+H]+”.`);
