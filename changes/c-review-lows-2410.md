@@ -6,7 +6,7 @@ Fixed: Document: A character put in with Insert ▸ Symbol after a backslash in 
 Fixed: Document: An equation field that lays characters over one another is read when its text has a backslash of its own.
 Fixed: Document: Text a web page hides is no longer pasted when a later display setting in its style is one browsers ignore, such as "inline block".
 Fixed: Document: Hidden text of a web page is known as hidden when its style has a comment in it.
-Fixed: Document: The buttons of an e-mail made for Outlook are pasted with the rest of the e-mail again.
+Fixed: Document: The buttons of an email made for Outlook are pasted with the rest of the email again.
 Fixed: Document: A thesis from a citation manager shows its university when its publisher field holds nothing but tags.
 Fixed: Document: Changing or deleting the publisher of a thesis no longer leaves its old university in the citation manager's record.
 Fixed: Document: A reference whose title or publisher has a character code written twice over is no longer taken for changed in the citation manager's record.

@@ -1137,6 +1137,8 @@ class DocReader {
       // (the backslash makes it itself: only a sign that parts or ends what a switch holds needs it still)
       if (!/[\\(),;]/.test(sign)) field.seen = field.seen.slice(0, -1);
     }
+    // (one that is a bracket itself opens what the switch holds)
+    else if (field.sw === 'switch' && sign === '(') field.sw = 'text';
     field.seen += sign;
   }
 
