@@ -32,8 +32,12 @@ function idsFrom(line: string, at: number): { ids: string[]; whole: boolean } {
   for (let m = next.exec(line); m; m = next.exec(line)) {
     // (and so is one with a bracket closed after it that none opened, nothing but a space or mark before it: "31234567 2) J Am Chem Soc")
     if (ids.length && m[1].length <= 4 && line[next.lastIndex] === ')' && /^[\s,;]+\d+$/.test(m[0]) && line.lastIndexOf('(', at - 1) <= line.lastIndexOf(')', at - 1)) break;
-    // (and one with a full stop that ends the line, only a space before it: "PMID: 31234567 2.")
-    if (ids.length && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && /^\.\s*$/.test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
+    // (a number followed by a colon is one only after ids too long to be a list's: "PMIDs: 123 456: notes")
+    const long = ids.length > 0 && ids.every((x) => x.length > 4);
+    // (and one with a colon and more text after it: "31234567 2: Doe J")
+    if (long && m[1].length <= 4 && /^[\s,;]+\d+$/.test(m[0]) && /^:\s*[\p{L}\p{N}]/u.test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
+    // (and one with a full stop or colon that ends the line, only a space before it: "PMID: 31234567 2.")
+    if (ids.length && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && (long ? /^[.:]\s*$/ : /^\.\s*$/).test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
     ids.push(m[1]);
     at = next.lastIndex;
   }
@@ -59,7 +63,7 @@ export function parsePmids(text: string): string[] {
     if (open) {
       const { ids, whole } = idsFrom(line, 0);
       // (a list number alone on its line, its record on the next, ends them)
-      open = whole && !/^\s*\d{1,4}\.\s*$/.test(line);
+      open = whole && !/^\s*\d{1,4}[.:]\s*$/.test(line);
       if (open) { ids.forEach(add); continue; }
     }
     for (const m of line.matchAll(PMID_MARK)) {
@@ -80,6 +84,12 @@ export function parsePmids(text: string): string[] {
     const n = marks.size, first = parseInt(parts[0], 10);
     for (let i = 2 * n; i < parts.length && /^\d{1,4}[.:]$/.test(parts[i]) && parseInt(parts[i], 10) === first + i - n; i++) marks.add(i);
   }
+  // (numbers that count up, one before each id, are a list's own too when its ids are short, "1. 123 2. 456")
+  const counted = parts.length > 2 && /^\d{1,4}[.:]$/.test(parts[0]) && parts.every((p, i) => (i % 2 ? /^\d+[.:]*$/.test(p) : (i === parts.length - 1 ? /^\d{1,4}[.:]?$/ : /^\d{1,4}[.:]$/).test(p) && parseInt(p, 10) === parseInt(parts[0], 10) + i / 2)) && parseInt(parts[1], 10) !== parseInt(parts[0], 10) + 1;
+  if (counted) parts.forEach((_p, i) => { if (i % 2 === 0) marks.add(i); });
+  // (and the next one at the very end, copied without its full stop: "1. 31234567 2")
+  const last = parts.length - 1;
+  if (marks.has(0) && !marks.has(last) && last === 2 * marks.size && /^\d{1,4}$/.test(parts[last]) && parseInt(parts[last], 10) === parseInt(parts[0], 10) + marks.size) marks.add(last);
   if (alone.length === parts.length) alone.forEach((p, i) => { if (!marks.has(0) || !marks.has(i)) add(p); });
   else for (const p of parts) { const bare = trimEndChars(p.replace(/^[([]+/, ''), ')].:'); if (/^\d{7,9}$/.test(bare)) add(bare); }
   return [...out];
