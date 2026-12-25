@@ -263,7 +263,7 @@ export function readDensity(texts: string[], name = ''): number | null {
   for (const raw of texts) {
     const text = densityText(withLeadingZero(oneSpace(raw)));
     // ("Density (liquid): 0.98", "Density (liquid, 20 °C) 0.98" as "liquid density: 0.98")
-    const clauses = text.split(/;|\.\s+(?=[A-Z])/).map((c) => c.replace(/^\s?density ?\( ?(liquid|solid)(?:, ?(?:(?:at |@ ?)?[-−]?\d{1,3}(?:\.\d{1,2})?(?: ?\/ ?\d{1,2})? ?(?:°|deg(?:rees)?\.?)? ?[CFK]|(?:at )?(?:RT|room temp[a-z]{0,8}\.?)))?\) ?/i, '$1 density '));
+    const clauses = text.split(/;|\.\s+(?=[A-Z])/).map((c) => c.replace(/^\s?density ?\( ?(liquid|solid)(?:, ?(?:(?:at |@ ?)?[-−]?\d{1,3}(?:\.\d{1,2})?(?: ?(?:°|deg(?:rees?)?\.?)? ?[CFK]?)? ?(?:\/ ?\d{1,2} ?)?(?:°|deg(?:rees?)?\.?)? ?[CFK]|\d{1,3}(?:\.\d{1,2})? ?(?:° ?[CF]|K)? ?\/ ?\d{1,2}(?:\.\d)?|(?:at )?(?:RT|room temp[a-z]{0,8}\.?)))?\) ?/i, '$1 density '));
     // (after a value in g/L, a gas's, a number with nothing at all said of it is the gas's too, against air: "1.25 g/L; 1.5")
     let gas = false;
     for (const [i, t] of clauses.entries()) {

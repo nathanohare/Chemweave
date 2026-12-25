@@ -7,10 +7,10 @@ import { charBefore, guarded } from '../../regex-behind';
 import { LIST_END, decimalCommas } from './decimal-comma';
 import { bracketCloses, bracketStop, multParts, plainDelta, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
 import { J_ASSIGNED, J_READ, J_VALUE, withoutUncertainties } from './j-label';
-import { reportSolvent, samplesOf } from './known-peaks';
+import { reportSolvent, samplesOf, withoutEarlyReference } from './known-peaks';
 import { preferredSolvent, plainChars } from './solvents';
 import { leftOutAt, longNumberNote, shortenLongNumbers, type LongNumber } from './long-numbers';
-import { LITERATURE_SQUARE, lastNumberEnd, gluedCarbon, listAfterHeading, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios, isAcidity, shiftsAfter } from './frequency';
+import { LITERATURE_SQUARE, lastNumberEnd, gluedCarbon, listAfterHeading, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios, isAcidity, shiftsAfter, withoutDelays } from './frequency';
 import { outsideBrackets, plainReport, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, withRoundBrackets } from './shift-labels';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)", "170 (C=O)"; not a
@@ -285,7 +285,9 @@ function guessNucleus(t: string): CheckNucleus {
   return v.some((x) => x > 20) ? '13C' : '1H';
 }
 
-function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
+function parseBlock(given: string, nuc: CheckNucleus): MeasuredList {
+  // (as the SI Project reads it: no reference's shift in a bracket before the frequency, and no delay's time)
+  const text = withoutEarlyReference(withoutDelays(given));
   const out: MeasuredList = { nuc, peaks: [] };
   // header: (400 MHz, CDCl3)
   // (one level of brackets inside it: (400 MHz, (CD3)2SO))
