@@ -3,6 +3,7 @@
 // Coordinators #2482: labels whose reading made a structure nobody wrote. Each label is checked by the chemistry engine's
 // own reading of it (no source needed: the atoms counted are the ones the label itself writes).
 import { describe, expect, it } from 'vitest';
+import { structures } from '../src/cli/ops';
 import { Doc } from '../src/model';
 import { atomWarnings } from '../src/chem/warnings';
 import { labelGraph } from '../src/chem/labels';
@@ -55,9 +56,19 @@ describe('a ring written with fewer hydrogens than the groups beside it', () => 
 
 describe('a hydrocarbon ligand in brackets on a transition metal', () => {
   it('leaves Zeise\'s salt unread and flagged, rather than an ethyl on the platinum', () => {
-    for (const text of ['KPtCl3(C2H4)', 'KPtCl3C2H4', 'NaPtCl3(C2H4)', 'KPtCl3(C2H2)', 'PtCl3(C2H4)K', '(C2H4)PtCl3K', 'Pt(C2H4)Cl2', 'Pt(C2H4)Cl3K', 'PtCl2(C2H4)(py)', 'KPtCl3(C2H4)(H2O)']) {
+    for (const text of ['KPtCl3(C2H4)', 'KPtCl3C2H4', 'NaPtCl3(C2H4)', 'KPtCl3(C2H2)', 'PtCl3(C2H4)K', '(C2H4)PtCl3K', 'Pt(C2H4)Cl3K', 'KPtCl3(C2H4)(H2O)']) {
       expect(atoms(text), text).toBeNull();
       expect(warnings(text).join(' '), text).toContain("can't be read as chemistry");
+    }
+  });
+  it('is an ethylene of its own beside the platinum, not an ethyl on it, where the label is no salt', async () => {
+    // no source needed: PtCl2 with an ethylene, and with a pyridine too
+    for (const [text, formula] of [['Pt(C2H4)Cl2', 'C2H4Cl2Pt'], ['PtCl2(C2H4)(py)', 'C7H9Cl2NPt']]) {
+      const doc = new Doc();
+      doc.edit('Draw', () => doc.addAtom(0, 0, 6, { label: text }));
+      const [read] = await structures(doc) as unknown as { formula: string; smiles: string }[];
+      expect([read.formula, read.smiles.split('.').includes('C=C')], text).toEqual([formula, true]);
+      expect(warnings(text), text).toEqual([]);
     }
   });
   it('still reads a ligand joined by one atom, and the salt without it', () => {

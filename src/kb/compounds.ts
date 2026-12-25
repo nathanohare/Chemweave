@@ -195,7 +195,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; closed: boolean; unread: boolean; breaks: boolean; melts: boolean; changes: boolean };
   const hits: Hit[] = [];
   // (the end of the last temperature that is no melting point: water lost, a glass transition)
-  let notMelting = 0;
+  let notMelting = 0, notMeltingAt = NaN, notMeltingUnit = '';
   let deniedTo = 0;
   for (const m of p.matchAll(TEMP)) {
     const at = m.index ?? 0, end = at + m[0].length;
@@ -217,7 +217,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     if (kind === 'mp') {
       const lead = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, notMelting, p.lastIndexOf(';', at) + 1, p.lastIndexOf('. ', at) + 1), at);
       // (nor the same in its other unit, "120 °C (248 °F)")
-      if (meltsNot(lead, p.slice(end, end + 80)) || (notMelting && lead.trim() === '(' && /^\)/.test(p.slice(end)))) { notMelting = end; continue; }
+      if (meltsNot(lead, p.slice(end, end + 80)) || (notMelting && lead.trim() === '(' && /^\)/.test(p.slice(end)) && unit !== notMeltingUnit && (p.slice(notMelting, at).trim() === '(' || Math.abs(toCelsius(m[1], unit) - notMeltingAt) <= 1.5))) { notMelting = end; notMeltingAt = toCelsius(m[1], unit); notMeltingUnit = unit; continue; }
     }
     // a boiling point's pressure is part of the value read ("at 760 mm Hg" needs no note)
     // ("243.5 °C, decomp (760 mm Hg)")

@@ -12,7 +12,7 @@ import { hasKana, type FallbackFile, type PdfFallbackSource } from './pdf-fallba
 import { visualText } from '../text/bidi';
 import { fontKind } from '../text/font-measure';
 import { cropFraction } from '../render/crop';
-import { jpegTurn, TURNED } from '../render/image-header';
+import { pictureTurn, TURNED } from '../render/image-header';
 
 export interface PdfPage {
   /** Page size in points. */
@@ -228,7 +228,7 @@ export function jpegInfo(b: Uint8Array): { w: number; h: number; components: 1 |
     // APP14 "Adobe" (Adobe Technical Note 5116, the DCT filter's Adobe marker)
     if (m === 0xee && b[i + 4] === 0x41 && b[i + 5] === 0x64 && b[i + 6] === 0x6f && b[i + 7] === 0x62 && b[i + 8] === 0x65) adobe = true;
     if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
-      const n = b[i + 9], turn = jpegTurn(b);
+      const n = b[i + 9], turn = pictureTurn(b);
       return n === 1 || n === 3 || n === 4 ? { h: v.getUint16(i + 5), w: v.getUint16(i + 7), components: n, ...(adobe ? { adobe: true as const } : {}), ...(turn > 1 ? { turn } : {}) } : null;
     }
     if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }

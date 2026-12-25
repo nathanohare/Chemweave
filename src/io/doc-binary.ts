@@ -725,7 +725,8 @@ class DocReader {
     let text = '';
     for (let k = 0; k < Math.min(cch, 64); k++) {
       const c = this.u16(t, at + body + 2 + 2 * k);
-      text += c < 9 ? `%${c + 1}` : String.fromCharCode(c);
+      // (a non-breaking hyphen and an optional one, as the body text reads them: a label is one line of text)
+      text += c < 9 ? `%${c + 1}` : c === 0x1e ? '\u2011' : c === 0x1f ? '' : String.fromCharCode(c);
     }
     return { lvl: { start, nfc, text }, size: body + 2 + 2 * cch };
   }

@@ -121,7 +121,7 @@ export class LiveProject {
     const at = this.at.changes(), got = await this.session.keep(isOver);
     if (!got) return null;
     this.after(got, at);
-    return { ...got, saved: this.isWhole };
+    return { ...got, saved: this.isWhole, sawCopies: false };
   }
 
   /** Only the others' changes into this copy, while it has nothing that is not saved (`isUnsaved`: then nothing is done, and null). */

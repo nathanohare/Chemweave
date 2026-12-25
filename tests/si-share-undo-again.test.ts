@@ -1,5 +1,5 @@
 // Rejecting others' changes in a shared SI project, and taking that back, over and over (src/si/merge/record.ts).
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { compoundAnchor } from '../src/si/flag-threads';
 import { type ConflictCard, type DoneCard, Reviewer, seenAll, type Seen, type UpdateCard } from '../src/si/share/review';
 import { C, C2, enc, S } from './si-merge-helpers';
@@ -256,20 +256,26 @@ describe('three people', () => {
     const all = await Promise.all(pcs.map((p, i) => new Program(p, 'ABC'[i]).open()));
     return { all, sync: async () => { for (let i = 0; i < 3; i++) for (const p of all) { await p.live.save(); settle(cloud); } } };
   };
-  for (const what of ['added', 'deleted', 'changed'] as const) it(`each can reject and reopen the same change: ${what}`, async () => {
-    const { all, sync } = await three(), [a, b, c] = all; await a.set(C, '11'); await sync();
-    const was = seenAll(a.live.session.state), before = b.get(C2);
-    const id = what === 'added' ? (await b.project.addCompound(S)).id : C2; if (what === 'deleted') await b.project.deleteCompound(C2); else if (what === 'changed') await b.set(C2, '99');
-    await sync();
-    const now = (p: Program): unknown => { try { return what === 'changed' ? p.get(id) : !!p.project.compound(id); } catch { return false; } }, is = what === 'changed' ? '99' : what === 'added', not = what === 'changed' ? before : what !== 'added';
-    for (const p of [a, c, a, c, c]) {
-      const [card, ...more] = reviewer(p).open(was).filter((x): x is UpdateCard => x.type === 'update');
-      expect([all.map(now), more.length, reviewer(p).done(was).filter((x) => x.choice === 'rejected').length]).toEqual([[is, is, is], 0, 0]);
-      expect(await p.live.review(card.reject)).toMatchObject({ isIn: true, stuck: [], left: [] }); await sync();
-      const [back, ...others] = reviewer(p).done(was).filter((x) => x.choice === 'rejected');
-      expect([all.map(now), others.length]).toEqual([[not, not, not], 0]);
-      expect(await p.live.review(back.reopen!)).toMatchObject({ isIn: true, stuck: [], left: [] }); await sync();
-    }
+  for (const what of ['added', 'deleted', 'changed'] as const) describe(`each can reject and reopen the same change: ${what}`, () => {
+    let round: (n: number) => Promise<void>;
+    beforeAll(async () => {
+      const { all, sync } = await three(), [a, b, c] = all; await a.set(C, '11'); await sync();
+      const was = seenAll(a.live.session.state), before = b.get(C2);
+      const id = what === 'added' ? (await b.project.addCompound(S)).id : C2; if (what === 'deleted') await b.project.deleteCompound(C2); else if (what === 'changed') await b.set(C2, '99');
+      await sync();
+      const now = (p: Program): unknown => { try { return what === 'changed' ? p.get(id) : !!p.project.compound(id); } catch { return false; } }, is = what === 'changed' ? '99' : what === 'added', not = what === 'changed' ? before : what !== 'added';
+      round = async (n) => {
+        const p = [a, c, a, c, c][n];
+        const [card, ...more] = reviewer(p).open(was).filter((x): x is UpdateCard => x.type === 'update');
+        expect([all.map(now), more.length, reviewer(p).done(was).filter((x) => x.choice === 'rejected').length]).toEqual([[is, is, is], 0, 0]);
+        expect(await p.live.review(card.reject)).toMatchObject({ isIn: true, stuck: [], left: [] }); await sync();
+        const [back, ...others] = reviewer(p).done(was).filter((x) => x.choice === 'rejected');
+        expect([all.map(now), others.length]).toEqual([[not, not, not], 0]);
+        expect(await p.live.review(back.reopen!)).toMatchObject({ isIn: true, stuck: [], left: [] }); await sync();
+      };
+    });
+    // (a test each, going on from the one before: all five in one came close to the time limit)
+    for (const [n, who] of ['the first person', 'the third', 'the first again', 'the third again', 'the third once more'].entries()) it(who, () => round(n));
   });
   for (const nth of [0, 1]) for (const first of ['accept', 'reject'] as const) it(`a file that one edited and two replaced: the other one waits still (${first} ${nth + 1})`, async () => {
     const { all, sync } = await three(), [a] = all, at = (p: Program): string => `${p.project.compound(C).folder}/notes.txt`, bytes = [enc('One, more.'), Uint8Array.of(0xff, 0xfe, 0, 0x81), Uint8Array.of(0xff, 0xfe, 0, 0x82)];

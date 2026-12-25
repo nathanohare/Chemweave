@@ -89,7 +89,7 @@ import { cachedResult, problemsOf, type Finding as MsFinding } from '../si/ms-ch
 import { SiFrontPage } from './si-front';
 import { SiSchemePage } from './si-scheme';
 import { SiSpectraPage } from './si-spectra';
-import { changeSelected, nextMisspelled, setSiDictionary, siSpellingProblem, spellerReady } from './si-spell';
+import { caretPast, changeSelected, nextMisspelled, setSiDictionary, siSpellingProblem, spellerReady } from './si-spell';
 import { addDictionaryWord, dictionaryWords } from '../si/dictionary';
 import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
@@ -2370,9 +2370,10 @@ export class SiMode {
     const html = round.reduce((x, tag) => `<${tag}>${x}</${tag}>`, copy.innerHTML);
     const box = getSelection()?.anchorNode?.parentElement?.closest<HTMLElement>('.si-rich');
     const put = (): boolean => document.execCommand('insertHTML', false, html);
-    if (box) changeSelected(box, put); else put();
+    const done = box ? changeSelected(box, put) : put();
     // (a heading's text put back in it is given its size again by the browser, on top of the heading's)
     box?.querySelectorAll<HTMLElement>('span[style]').forEach((x) => { x.style.fontSize = ''; });
+    if (box && done) caretPast(box);
     return true;
   }
   private static FIRST_LETTER = 'The selection starts with a number or sign to lower or raise: select that paragraph alone first.';
@@ -2419,13 +2420,22 @@ export class SiMode {
       rest.splitText(1);
       const sup = document.createElement('sup');
       // (not the one the whole selection is in, which stays round what is put back: a raised part in it is raised)
-      const sub = rest.parentElement && rest.parentElement !== copy && raisedBy(rest.parentElement) === 'sub' ? rest.parentElement : null;
+      let sub: HTMLElement | null = null;
+      for (let n = rest.parentElement; n && n !== copy; n = n.parentElement) if (raisedBy(n) === 'sub') sub = n; // bounded: up to the copy
       if (sub) {
-        // (out of a lowered run: the <sub> split round it)
-        const after = sub.cloneNode(false) as HTMLElement;
-        while (rest.nextSibling) after.append(rest.nextSibling);
+        // (out of a lowered run: the <sub> split round it, the bold or italics between them kept on both sides and on it)
+        const cut = document.createRange();
+        cut.setStartAfter(rest);
+        cut.setEndAfter(sub);
+        const after = cut.extractContents();
+        cut.setStartBefore(rest);
+        cut.setEndAfter(sub);
+        sup.append(...cut.extractContents().firstChild!.childNodes);
+        // (nor in a lowered run within that one)
+        for (const x of sup.querySelectorAll<HTMLElement>('*')) if (raisedBy(x) === 'sub') x.replaceWith(...x.childNodes);
         sub.after(sup, after);
-        sup.append(rest);
+        // (and nothing left empty by the cut)
+        for (const half of [sub, sup.nextElementSibling]) for (const x of half ? [half, ...half.querySelectorAll('b, i, u, em, strong, sub, sup, span')] : []) if (!x.textContent && !x.querySelector('br')) x.remove();
       } else { rest.replaceWith(sup); sup.append(rest); }
     }
     if (!this.putBack(r, copy)) this.host.flash(SiMode.FIRST_LETTER);
@@ -2636,6 +2646,18 @@ export class SiMode {
   private acting = 0;
   /** Something may have come that changed no file here (a conflict, someone's decision): the tree, the Review tab and the status bar. */
   reviewNow(p: SiProject): void { if (this.review && this.project === p) { this.renderTree(); this.paintReview(); this.status(); } }
+  /** A warning about sharing was taken off the project (what it told of is over): the page says it no more. */
+  /** What is said about sharing changed: shown on the Project page as it is, without drawing the page again (it may be being typed in). */
+  warningsNow(p: SiProject): void {
+    if (this.project !== p || this.pick.kind !== 'project') return;
+    const sheet = this.page.querySelector('.si-sheet');
+    if (!sheet) return;
+    const had = sheet.querySelector('.si-warnings');
+    if (!p.warnings.length) { had?.remove(); return; }
+    const w = had ?? el('div', 'si-warnings');
+    w.replaceChildren(...p.warnings.map((m) => el('p', '', m)));
+    if (!had) sheet.prepend(w);
+  }
   private paintReview(): void {
     const { pick } = this;
     this.review?.paint(this.project, this.page, pick.kind === 'project' || pick.kind === 'references' ? '' : 'id' in pick ? pick.id : '-');
