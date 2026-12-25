@@ -756,10 +756,10 @@ export class SheetView {
   private typedFits = new WeakMap<Sheet, Map<number, ColumnFit>>();
 
   /** Each sheet's long columns (longColumns), counted again only after an edit: not at every step of dragging a column's border. */
-  private longCols = new WeakMap<Sheet, { edits: number; cols: Set<number> }>();
+  private longCols = new WeakMap<Sheet, { edits: number; cells: number; cols: Set<number> }>();
   private longColumnsOf(s: Sheet): Set<number> {
     let got = this.longCols.get(s);
-    if (got?.edits !== s.wb.edits) this.longCols.set(s, got = { edits: s.wb.edits, cols: longColumns(s) });
+    if (got?.edits !== s.wb.edits || got.cells !== s.cells.size) this.longCols.set(s, got = { edits: s.wb.edits, cells: s.cells.size, cols: longColumns(s) });
     return got.cols;
   }
 

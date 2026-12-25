@@ -189,6 +189,7 @@ function plainLook(text: string, { looks, of, tail = '' }: TextOpts): Piece[] | 
   const whole = labelLook(of, looks);
   if (!whole) return null;
   const end: Piece = { text: tail, pos: 'base' };
+  if (text === tail) return [end];
   if (!after) return cutLook(tail ? [...whole, end] : whole, text.length - 1);
   return [...(text === of + tail ? whole : cutLook(whole, text.length - tail.length - 1)!), end];
 }
@@ -889,8 +890,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const side = onRight(i) ? 'r' : 'l';
     for (const x of [a, ...turns(i, a, b), b]) grow(lift(i, x, fitAt(f, x)), side);
     // (a polynomial can turn between two points, or where it is carried on past them: the axis reaches its peak, unless it runs far away from the rest there)
-    const [low, high] = lim[side], span = high - low || Math.abs(high) || 1;
-    if (!logSide[side]) for (const x of polyTurns(f, a, b)) { const v = lift(i, x, fitAt(f, x)); if (v >= low - span && v <= high + span) grow(v, side); }
+    // (on a log axis as far away as that on it; on a stacked chart what is under the curve moves its peak: found among points along it)
+    const scale = (v: number) => (logSide[side] ? Math.log10(v) : v), low = scale(lim[side][0]), high = scale(lim[side][1]), span = high - low || Math.abs(high) || 1;
+    if (f.kind.startsWith('poly')) for (const x of [...polyTurns(f, a, b), ...(bases ? Array.from({ length: 79 }, (_, k) => a + ((b - a) * (k + 1)) / 80) : [])]) { const v = lift(i, x, fitAt(f, x)), at = scale(v); if (at >= low - span && at <= high + span) grow(v, side); }
   });
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
   if (xlo === Infinity) { xlo = 0; xhi = 1; }

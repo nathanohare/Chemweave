@@ -61,6 +61,17 @@ describe('the peak of a fitted polynomial', () => {
   });
 });
 
+describe('the peak of a fitted polynomial on other axes', () => {
+  it('is inside the value axis of stacked lines and of a log scale', () => {
+    // no source needed: y = 180(x − 1) − 90(x − 1)² through 0, 90 and 0 is 67.5 at 2.5, over the 55 of the line under it there: 122.5
+    const lines = base({ kind: 'line', stacked: true, series: [{ x: 'A1:A3', y: 'B1:B3' }, { x: 'A1:A3', y: 'C1:C3', fit: { kind: 'poly2' } as never }] });
+    expect(top(lines, [one({ cats: ['1', '2', '3'], xs: [1, 2, 3], ys: [0, 10, 100] }), one({ cats: ['1', '2', '3'], xs: [1, 2, 3], ys: [0, 90, 0], index: 1 })])).toBeGreaterThanOrEqual(122);
+    // no source needed: 103 − 1.03(x − 6)² at 1 to 4, and 103 at 6: past the 100 that a log axis of those points ends at
+    const curve = base({ kind: 'scatter', y: { log: true }, series: [{ x: 'A1:A4', y: 'B1:B4', fit: { kind: 'poly2', forward: 5 } as never }] });
+    expect(top(curve, [one({ xs: [1, 2, 3, 4], cats: ['1', '2', '3', '4'], ys: [77.25, 86.52, 93.73, 98.88] })])).toBeGreaterThan(100);
+  });
+});
+
 describe('a value axis format with a space as wide as a percent sign', () => {
   it('stays when 100% is turned off', () => {
     const c = base({ stacked: true, percent: true, y: { numFmt: '0.0_%' } });
@@ -75,6 +86,12 @@ describe('Label Number Format of a pie with optional decimals', () => {
     expect(texts(c('0.##'), d).map((x) => x.t)).toEqual(expect.arrayContaining(['33.33%', '66.67%']));
     expect(chartXml(c('0.0#'), d)).toContain('formatCode="0.0#%"');
     expect(chartXml(c('0.0" mg"'), d)).not.toContain(' mg');
+    // (formats that hide small slices or all of them, and one with another part for negative numbers, are used and written as they are)
+    const e = [one({ cats: ['a', 'b', 'c'], xs: [1, 2, 3], ys: [1, 49, 50] })], drawn = (f: string) => texts(c(f), e).map((x) => x.t).filter((t) => t.includes('%'));
+    expect(drawn('[<0.05]"";0%')).toEqual(['49%', '50%']);
+    expect(drawn('0.0%;-0.0;0.0')).toEqual(['1.0%', '49.0%', '50.0%']);
+    expect(drawn(';;;')).toEqual([]);
+    for (const f of ['[&lt;0.05]&quot;&quot;;0%', '0.0%;-0.0;0.0', ';;;']) expect(chartXml(c(f.replace('&lt;', '<').replace(/&quot;/g, '"')), e)).toContain(`formatCode="${f}"`);
     expect(chartXml({ ...c('0.0" mg"'), series: [{ ...c('0.0" mg"').series[0], pieLabels: 'value' }] }, d)).toContain(' mg');
   });
 });
