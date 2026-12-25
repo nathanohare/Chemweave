@@ -569,8 +569,9 @@ function spellMetal(label: string): string {
     if (!from || !/^[A-Za-z\d]*\(/.test(t.slice(from))) return t;
     return t.slice(0, from) + nestedLigands(t.slice(from)).replace(/\((OC|(?:3,5-)?[A-Za-z\d-]{3,16})\)(?=\d*(?:$|[A-Z(+\-−]))/g, (g, name: string) => (name === 'OC' || name === 'OSMe2' || name === 'Me2O' || SULFOXIDE.test(name) || isPhosphinite(g) || THIOETHER.test(name) || isPhosphine(name) || smallMolecule(name) ? metalLigand(g) : g));
   }
-  // (a nitrate or perchlorate after a ligand in brackets, Ag(PPh3)NO3: on the metal by an O; a borohydride by its B)
-  const spelt = nestedLigands(t).replace(/(\)\d?)(NO3|ClO4|BH4)(?=$|[A-Z(+\-−])/g, '$1($2)');
+  // (a nitrate or perchlorate after the metal, a halide, an alkyl or a ligand in brackets, Ag(PPh3)NO3, PdMeNO3, AgNO3(PPh3): on
+  // the metal by an O; a borohydride by its B)
+  const spelt = nestedLigands(t).replace(/(\)\d?|(?:Cl|Br|I|Me|Et|Ph|Cp)\d?|^(?!Li|Na|K|Rb|Cs)[A-Z][a-z]?)(NO3|ClO4|BH4)(?=$|[A-Z(+\-−])/g, '$1($2)');
   return spelt.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\((?:3,5-)?[A-Za-z\d-]{2,16}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
 }
 
