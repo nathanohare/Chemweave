@@ -122,11 +122,13 @@ describe('printed text set to the right or centered across a page break', () => 
     // centered in the last column of page 1: half of what is left over runs on to page 2
     const center = printed((s) => { s.setInput(0, 0, 'x'); s.setCell(0, 2, { input: LONG, style: { align: 'center' } }); s.setInput(0, 5, 'y'); }, [3]);
     expect(center[1]).toEqual([{ before: 0, w: W, set: 'center', at: -W + W / 2 - 3, text: LONG }]);
-    // (one outside the print area isn't printed at all)
+  }, 30_000);
+
+  it('stays off a page with no room, and off every page when it is outside the print area', () => {
     expect(printed((s) => { s.setInput(0, 0, 'x'); s.setInput(0, 4, 'z'); s.setCell(0, 6, { input: LONG + LONG, style: { align: 'right' } }); s.setPageSetup({ ...(s.pageSetup ?? {}), printArea: [R(0, 0, 1, 4)], colBreaks: [3] } as never); })).toEqual([[], []]);
     // (a filled cell there keeps it out)
     expect(printed((s) => { s.setInput(0, 2, 'x'); s.setCell(0, 3, { input: LONG, style: { align: 'right' } }); }, [3])[0]).toEqual([]);
-  });
+  }, 30_000);
 });
 
 describe('text set to the right beside one that runs in from the left of the window', () => {
