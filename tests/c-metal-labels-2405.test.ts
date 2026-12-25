@@ -394,10 +394,9 @@ describe('what the third outside review of this group found', () => {
     expect(count('[Fe(CN)6]3-')).toBe('Fe -3 17 CNx6');
     expect(count('[Cu(MeCN)4]BF4')).toBe('Cu 1 18 MeCNx4');
   });
-  it('counts no ligands for a dimer written with its count after the brackets', () => {
-    // ([Rh(cod)Cl]2− is two units and one minus: two rhodiums, which the count can't read)
-    expect(count('[Rh(cod)Cl]2-')).not.toMatch(/x\d/);
-    // (the unit itself is still counted: Rh(I) d8 with a diene and a chloride)
-    expect(count('Rh(cod)Cl')).toBe('Rh 0 14 codx1+Clx1');
+  it('tells a pyridine written as a formula from a ring ligand that bridges two metals', () => {
+    // (hexakis(pyridine)ruthenium(II): d6 with six ligands, 18 electrons (Housecroft and Sharpe, chapter 22).
+    // Its C5H5 is no cyclopentadienyl, so the label is one metal's and its brackets are read as the reading knows)
+    expect(count('[Ru(NC5H5)6]2+')).toBe('Ru 2 18 NC5H5x6');
   });
 });

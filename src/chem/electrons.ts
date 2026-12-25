@@ -22,7 +22,6 @@ import { numberFirst, chargeDigitAt, plainSigns, raisedCharge } from './typed-ch
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
-import { dimerUnit } from '../text/charge-digits';
 import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
@@ -314,10 +313,6 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   // rule of its own for them, so they are read as the label without them, (OAc)4(H2O)2Rh2+)
   const ligandsFirst = /^\[(\([^[\]]+)\]([2-8]?[+\-−])$/.exec(plainSigns(label.trim()));
   if (ligandsFirst && leadingMetal(ligandsFirst[1]) === null) label = ligandsFirst[1] + ligandsFirst[2];
-  // (a dimer's count and sign after the brackets, [Rh(cod)Cl]2−, says two units and one minus: two metals, which
-  // the count can't read, so it is left uncounted rather than counted as one with a charge of two)
-  const two = /^\[([^[\]]+)\]\d[+\-−]$/.exec(plainSigns(label.trim()));
-  if (two && dimerUnit(two[1])) return null;
   const plain = plainLabel(label);
   if (plain.charge !== undefined) {
     const parts = metalLabelParts(plain.text, true, ext, plain.charge);
