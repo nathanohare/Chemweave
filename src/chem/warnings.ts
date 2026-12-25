@@ -26,6 +26,7 @@ import { givenPairs } from './given-pairs';
 import { metalEnds } from './later-joins';
 import { unpairedRepeats, unpairedRepeatText } from './polymer';
 import { atomDrawn, figureHeld } from '../editor/frames';
+import { chargeAsUsual } from './typed-charge';
 
 /** Whether two atoms are in one ligand: joined by bonds that pass through no metal. */
 function sameLigand(doc: Doc, from: number, to: number): boolean {
@@ -404,7 +405,7 @@ function pairToTwoMetals(doc: Doc, a: Atom): boolean {
  */
 function tooFewBonds(a: Atom, orders: number[], extraCharge = 0): string | null {
   const label = a.label!, charge = a.charge + extraCharge;
-  const toks = tokenize(label);
+  const toks = tokenize(chargeAsUsual(label));
   if (!toks.length || toks[0].kind !== 'el' || toks[0].count > 1) return null;
   if (toks.slice(1).some((t) => t.kind !== 'el' || t.text !== 'H')) return null;
   const z = elementNumber(toks[0].text);

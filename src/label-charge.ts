@@ -10,7 +10,8 @@ export function labelCharge(label: string | null | undefined): number {
   if (!label) return 0;
   label = numberFirst(chargeAsUsual(label.trim()));
   // (a metal alone whose symbol is a group's name too, Pr3⁺ and Ac3⁺: its ion, as the label is read)
-  const lone = oneAtomsCharge(label);
+  // (and with all of it on the line, Ac3+)
+  const lone = oneAtomsCharge(/^(?:Ac|Pr|Np|Am|Cm|Pm|Es|Bk)[2-4]\+$/.test(label) ? `${label.slice(0, -1)}⁺` : label);
   if (lone) return lone.charge;
   // (set apart by a space, Fe(CN)6 3-: the digit is the charge's)
   const apart = /\S\s{1,3}([1-8])([+\-−])\s*$/.exec(label);

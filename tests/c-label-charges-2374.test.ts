@@ -5,10 +5,12 @@
 
 import { describe, expect, it } from 'vitest';
 import { structures } from '../src/cli/ops';
+import { countElectrons } from '../src/chem/electrons';
 import { labelTip, labelTipBonds } from '../src/chem/label-tip';
 import { atomWarnings } from '../src/chem/warnings';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
+import { labelCharge } from '../src/label-charge';
 import { Doc } from '../src/model';
 
 /** A label alone, or on a CH3. */
@@ -44,14 +46,31 @@ describe('a charge typed in brackets, after a caret or with an en dash', () => {
     }
   });
   it('is kept in a ChemDraw file', async () => {
-    for (const label of ['NH3(+)', 'CO2–', 'CO2^-']) {
-      const { doc } = typed(label, 0, true);
-      expect(await read(readCdxml(writeCdxml(doc)).doc), label).toEqual(await read(doc));
+    const again = async (doc: Doc) => (await read(readCdxml(writeCdxml(doc)).doc)).smiles;
+    // no source needed: methylammonium, acetate and the ions typed
+    for (const [label, smiles] of [['NH3(+)', 'C[NH3+]'], ['CO2–', 'CC(=O)[O-]'], ['CO2^-', 'CC(=O)[O-]']]) expect(await again(typed(label, 0, true).doc), label).toBe(smiles);
+    for (const [label, smiles] of [['CF3(-)', 'F[C-](F)F'], ['O2(-)', '[O][O-]'], ['Ac3+', '[Ac+3]'], ['Pr3+', '[Pr+3]'], ['Np4+', '[Np+4]']]) expect(await again(typed(label).doc), label).toBe(smiles);
+  });
+  it('is counted once by Electron Count', () => {
+    const count = (label: string) => { const { doc, id } = typed(label); return countElectrons(doc, id); };
+    // no source needed: the same complexes, by the usual spelling of the charge
+    for (const [label, same] of [['Cp2Fe(+)', 'Cp2Fe+'], ['[Fe(CN)6](3-)', '[Fe(CN)6]3−'], ['Fe(CN)6^3-', 'Fe(CN)6³⁻'], ['PdCl4^2-', 'PdCl4²⁻'], ['PdCl3–', 'PdCl3−'], ['Fe(2+)', 'Fe²⁺']]) {
+      const of = count(label), usual = count(same);
+      expect(of.length, label).toBeGreaterThan(0);
+      expect(of.map((c) => [c.oxidation, c.d, c.total]), label).toEqual(usual.map((c) => [c.oxidation, c.d, c.total]));
+    }
+  });
+  it('gives the warnings its usual spelling gives', () => {
+    for (const [label, same] of [['O(-)', 'O−'], ['N^+', 'N+'], ['NH3(+)', 'NH3+']]) {
+      expect(flagged(same), same).not.toEqual([]);
+      expect(flagged(label).map((w) => w.replace(label, same)), label).toEqual(flagged(same));
     }
   });
   it('is not read from a bracket or dash inside a label', async () => {
     expect((await onMethyl('CH(OH)')).formula).not.toMatch(/[+−]/);
     expect(flagged('CO(+)2', 0, true)).not.toEqual([]);
+    // (how sugars and amino acids are described, and a digit that could be a count or the charge)
+    for (const label of ['D(+)', 'L(+)', 'Fe2(+)']) expect(labelCharge(label), label).toBe(0);
   });
 });
 
@@ -64,8 +83,12 @@ describe('a ring with deuterium', () => {
     expect((await alone('CD3C6D4SO3H')).formula).toBe('C7HD7O3S');
     expect((await onMethyl('C6D11')).formula).toBe('C7H3D11');
   });
-  it('is not read where the ring can\'t be told, and is flagged', () => {
-    for (const label of ['C6D4Ph', 'C6D4C6D4Me']) expect(flagged(label, 0, true), label).not.toEqual([]);
+  it('is told from the other rings of the label', async () => {
+    expect((await onMethyl('C6D4Ph')).formula).toBe('C13H8D4');
+    expect((await alone('P(C6D4Me)3')).formula).toBe('C21H9D12P');
+  });
+  it('is not read beside another phenylene, and is flagged', () => {
+    for (const label of ['C6D4C6H4Me', 'TsOC6D4']) expect(flagged(label, 0, true), label).not.toEqual([]);
   });
 });
 
@@ -77,6 +100,8 @@ describe('the ions Ac3+ and Pr3+, and carbonic acid', () => {
       expect(flagged(label), label).toEqual([]);
       expect(tip(label).ext, label).toEqual([]);
     }
+    // (one charge with the same one beside it)
+    expect((await alone('Ac3+', 3)).smiles).toBe('[Ac+3]');
     expect(tip('Ac3+').formula).toBeUndefined();
     expect(tip('H2CO3').formula).toBe('CH2O3');
   });

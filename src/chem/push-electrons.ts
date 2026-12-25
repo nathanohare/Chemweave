@@ -28,6 +28,7 @@ import { aromaticBondInRing } from './aromatic';
 import { atomLabelGraph, labelGraph, labelOverValent } from './labels';
 import { oneBondSmiles } from './expand';
 import { labelCharge } from '../label-charge';
+import { chargeAsUsual } from './typed-charge';
 import { typedPlusOnly } from './arrow-ends';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { undrawnCount } from './undrawn-hydrogens';
@@ -113,7 +114,7 @@ const OXOANION = /^(?:H\d?)?(?:C|N|S|P|Cl|Br|I)O\d$/;
  * charge of the atom the label is read from, the one an arrow is at, so it goes from the label once the arrow has changed it.
  */
 function typedIon(doc: Doc, id: number): { typed: number; bare: string; own: boolean; spaced: boolean } | null {
-  const a = doc.atoms.get(id)!, t = a.label?.trim() ?? '', spaced = SPACED_ION.exec(t);
+  const a = doc.atoms.get(id)!, t = chargeAsUsual(a.label?.trim() ?? ''), spaced = SPACED_ION.exec(t);
   const typed = !t || a.group ? 0 : spaced ? (/[+⁺]/.test(spaced[3]) ? 1 : -1) * (Number(spaced[2]) || spaced[3].length) : labelCharge(t);
   if (!typed) return null;
   // (the 2 of N2+ and the 3 of N3− count atoms: only the sign comes off)

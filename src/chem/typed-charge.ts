@@ -20,8 +20,12 @@ export function plainSigns(text: string): string {
 export function chargeAsUsual(text: string): string {
   const m = /[A-Za-z0-9)\]](?:\(([2-8]?)([+\-−–])\)|\^([2-8]?)([+\-−–])|(–))\s{0,3}$/.exec(text);
   if (!m) return text;
+  // (D(+), L(+), R(+) and S(+) are how sugars, amino acids and sulfoxides are described, and the digit of Fe2(+) could be either)
+  if (m[2] && !m[1] && /^(?:[DLRS]|[A-Z][a-z]?\d)$/.test(text.slice(0, m.index + 1).trim()) && m[2] === '+') return text;
   // (a dash alone is a minus on the line, whose digit before it is told as usual: CO2–, SO42–)
   if (m[5]) return `${text.slice(0, m.index + 1)}−`;
+  // (one with no number is on the line, NH3+, but after one element's count, O2(-), whose digit would be the charge's there)
+  if (!m[1] && !m[3] && !/^[A-Z][a-z]?\d$/.test(text.slice(0, m.index + 1).trim())) return `${text.slice(0, m.index + 1)}${(m[2] ?? m[4]) === '+' ? '+' : '−'}`;
   return `${text.slice(0, m.index + 1)}${'⁰¹²³⁴⁵⁶⁷⁸'[Number(m[1] || m[3] || 1)].replace('¹', '')}${(m[2] ?? m[4]) === '+' ? '⁺' : '⁻'}`;
 }
 

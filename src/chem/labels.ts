@@ -5443,18 +5443,39 @@ function aldehydeGroup(label: string, ext: number): string | null {
   return short ? '' : null;
 }
 
+/** The rings of six aromatic carbons in a graph that have four of them free, with a hydrogen: phenylenes. `joined`: the first atom has a bond to the rest. */
+function phenylenes(g: MiniGraph, joined: boolean): number[][] {
+  const near: number[][] = g.atoms.map(() => []), degree: number[] = g.atoms.map((_, i) => (i === 0 && joined ? 1 : 0)), seen = new Set<number>(), out: number[][] = [];
+  for (const b of g.bonds) {
+    degree[b.a]++; degree[b.b]++;
+    if (b.order === 1.5) { near[b.a].push(b.b); near[b.b].push(b.a); }
+  }
+  for (let i = 0; i < g.atoms.length; i++) {
+    if (seen.has(i) || !near[i].length) continue;
+    const ring = [i];
+    seen.add(i);
+    for (const at of ring) for (const to of near[at]) if (!seen.has(to)) { seen.add(to); ring.push(to); }
+    const free = ring.filter((k) => degree[k] === 2 && g.atoms[k].hCount !== 0);
+    // (a group typed alone has the carbon that would join it free as well)
+    const open = free.length === 5 && !joined ? free.filter((k) => k !== 0) : free;
+    if (ring.length === 6 && open.length === 4 && ring.every((k) => g.atoms[k].z === 6)) out.push(open);
+  }
+  return out;
+}
+
 /**
- * A label with one phenylene whose hydrogens are deuterium, C6D4Me, MeOC6D4 or OC6D4NO2: read as the C6H4 one is, with deuterium on
- * the four carbons of the ring that have a hydrogen. Not read with a second ring, whose carbons can't be told from those.
+ * A label with phenylenes whose hydrogens are deuterium, C6D4Me, OC6D4NO2 or P(C6D4Me)3: read as the C6H4 one is, with deuterium
+ * on the carbons of those rings that have a hydrogen. Not read with another phenylene in it, C6D4C6H4Me or C6D4OTs, as which
+ * is which can't be told.
  */
 function deuterated(label: string, ext: number, charge: number, mass: number, link: boolean): LabelRead {
-  const own = readLabel(label.replace('C6D4', 'C6H4'), ext, charge, mass, link), g = own.g;
+  const plain = label.replace(/C6D4(?!\d)/g, 'C6H4'), own = readLabel(plain, ext, charge, mass, link), g = own.g;
   if (!g) return own;
-  const ring = g.atoms.flatMap((a, i) => (a.aromatic ? [i] : [])), degree = (i: number) => g.bonds.filter((b) => b.a === i || b.b === i).length + (i === 0 && ext > 0 ? 1 : 0);
-  const free = ring.filter((i) => degree(i) === 2 && g.atoms[i].hCount !== 0);
-  if (ring.length !== 6 || free.length !== 4 || ring.some((i) => g.atoms[i].z !== 6)) return { g: null, over: [] };
+  const other = /C6H4/.test(label) || tokenize(label.replace(/C6D4(?!\d)/g, 'C6F4')).some((t) => t.kind === 'nick' && (t.text === 'C6H4' || (!!NICKNAMES[t.text] && phenylenes(parseSmiles(NICKNAMES[t.text]), true).length > 0)));
+  const rings = other ? [] : phenylenes(g, ext > 0);
+  if (!rings.length) return { g: null, over: [] };
   const atoms = g.atoms.map((a) => ({ ...a })), bonds = [...g.bonds];
-  for (const i of free) {
+  for (const i of rings.flat()) {
     bonds.push({ a: i, b: atoms.length, order: 1 });
     atoms.push({ z: 1, charge: 0, aromatic: false, dummy: false, iso: 2 });
   }
@@ -6373,6 +6394,10 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
   if (a.charge === 1 && ext === 1 && a.label?.trim() === 'N2') return labelGraph(a.label, 0);
   // (SO2 with a − beside it, from the charge tool or a file, is a sulfinate, S(=O)O−, not an S− with two oxo)
   if (a.charge === -1 && ext === 1 && /^S(?:O2|\(O\)2|\(O2\))$/.test(a.label?.trim() ?? '')) return SULFINIC;
+  // (Ac, Pr or Np alone with a charge of 2 or more beside it, as a file has Ac3+, is the metal: no acetyl or propyl has two)
+  if (ext === 0 && (a.charge ?? 0) > 1 && GROUP_LIKE.has(a.label?.trim() ?? '') && isMetal(elementNumber(a.label!.trim()) ?? 0)) {
+    return { atoms: [{ z: elementNumber(a.label!.trim())!, charge: 0, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
+  }
   // (I3 or Br3 alone with a − beside it is the ion I3− and Br3− are, its atoms joined as they are there: the − is the caller's to add)
   const ion = ext === 0 && a.charge === -1 ? BARE_IONS[a.label?.trim() ?? ''] : undefined;
   if (ion) return ion;
