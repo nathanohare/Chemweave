@@ -149,7 +149,7 @@ import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, 
 import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { isHidden, shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
-import { hasStereoGroups, joinSmiles, polymerForm, polymerNote, polymerSmiles, smilesOfPolymer, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
+import { hasStereoGroups, joinSmiles, polymerForm, polymerNote, polymersInOneUnit, polymerSmiles, smilesOfPolymer, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
 import { drawnAtomIds } from './editor/frames';
 import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
@@ -5235,8 +5235,7 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   // (an RXN file has a polymer as one unit with its ends, which is said; a reaction SMILES says which atoms repeat)
   const polymers = as === 'rxn' ? rows.filter((r) => r.polymer) : [];
   // (by its name in the drawing, never by the formula of one unit with its ends)
-  const named = polymers.map((r) => r.name).filter((n, i) => n && n !== polymers[i].formula);
-  const units = polymers.length ? ` ${polymers.length === 1 ? 'One species' : `${polymers.length} species`}${named.length ? ` (${named.join(', ')})` : ''} ${polymers.length === 1 ? 'is a polymer' : 'are polymers'}, with each repeat unit written once.` : '';
+  const units = polymersInOneUnit(polymers.map((r) => (r.name === r.formula ? '' : r.name)));
   await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}`
     : why ? `Copied the reaction as an RXN V3000 file, since RXN V2000 can't hold ${why}.${units}${lost}${left}` : `Copied the reaction as an RXN file.${units}${lost}${left}`);
 }

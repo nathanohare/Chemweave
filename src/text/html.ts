@@ -384,21 +384,26 @@ export function fillOf(e: Element): 'dark' | 'pale' | null {
   const old = e.getAttribute('bgcolor')?.trim();
   // (bgcolor's color may be written without its #)
   const image = styleDecl(e, 'background-image'), color = styleDecl(e, 'background-color', 'background') ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old);
-  // (a gradient lies over the color, and goes by the first of its own)
+  // (a gradient lies over the color)
   return (image && /gradient\(/i.test(image) ? fillIn(image) : null) ?? fillIn(color ?? '');
 }
 
-/** Whether the first color in a CSS background is dark or pale; null with none, or a see-through one. */
+/** Whether the first color in a CSS background is dark or pale, and a gradient dark where any of its colors is; null with none, or a see-through one. */
 function fillIn(background: string): 'dark' | 'pale' | null {
   // (a picture written in the style, however long, is no color)
+  const isBlend = /gradient\(/i.test(background);
+  let first: 'pale' | null | undefined;
   const css = background.split(/url\(/i).map((part, i) => { const end = part.indexOf(')'); return i ? (end < 0 ? '' : part.slice(end + 1)) : part; }).join(' ').slice(0, 500)
     .replace(/[a-z-]{0,30}gradient\(/gi, ' ');
-  for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/]+/gi)) {
+  for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/)]+/gi)) {
     const c = colorChannels(word);
     // (one more see-through than not leaves the page behind it to go by)
-    if (c) return c[3] < 0.5 ? null : pale(c) ? 'pale' : 'dark';
+    if (!c) continue;
+    const got = c[3] < 0.5 ? null : pale(c) ? 'pale' : 'dark';
+    if (got === 'dark' || !isBlend) return got;
+    if (first === undefined) first = got;
   }
-  return null;
+  return first ?? null;
 }
 
 /**
