@@ -6,6 +6,9 @@ import { unzipSync } from 'fflate';
 import { Doc } from '../src/model';
 import { defaultMaster } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
+import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocObject } from '../src/document/document';
+import { writeOdt } from '../src/io/odt';
+import { writeRtf } from '../src/io/rtf';
 import { placed } from '../src/render/emf';
 import { rasterSize, withoutTurn } from '../src/render/image-header';
 import { imageSize } from '../src/render/images';
@@ -65,6 +68,27 @@ describe('A PNG that says how it is turned', () => {
       expect(withoutTurn(b)).toEqual(b);
     }
     for (const turn of [0, 1, 9]) expect(srcTurn(url(png(turn), 'image/png'))).toBe(1);
+  });
+});
+
+describe('OpenDocument and RTF ▸ a PNG that says how it is turned', () => {
+  // (what the picture is drawn as upright: a PNG 30 across and 40 down)
+  const UPRIGHT = new Uint8Array([...START.slice(0, 16), ...chunk('IHDR', [...word(30), ...word(40), 8, 2, 0, 0, 0]).slice(8), ...pixels]);
+  const d = newDocument();
+  const doc = (b: Uint8Array) => ({ ...d, runs: [objectRun(1, runStyleOf(d.styles.Normal))], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'picture', src: url(b, 'image/png'), w: 30, h: 40 } as DocObject } });
+  const deps = { svgToPng: async () => UPRIGHT };
+  it('goes into an OpenDocument text upright, and one not turned as it is', async () => {
+    const saved = async (b: Uint8Array) => { const files = unzipSync(await writeOdt(doc(b), deps)); return Object.keys(files).filter((n) => /^Pictures\//.test(n)).map((n) => [n.split('.').pop(), files[n]]); };
+    expect(await saved(png(6))).toEqual([['png', UPRIGHT]]);
+    expect(await saved(png(1))).toEqual([['png', png(1)]]);
+  });
+  it('goes into an RTF file upright, and one not turned as it is', async () => {
+    const hex = (b: Uint8Array) => [...b].map((v) => v.toString(16).padStart(2, '0')).join('');
+    const saved = async (b: Uint8Array) => String.fromCharCode(...await writeRtf(doc(b), deps)).replace(/\s/g, '').toLowerCase();
+    const turned = await saved(png(6));
+    expect(turned).toContain(hex(UPRIGHT));
+    expect(turned).not.toContain(hex(png(6)));
+    expect(await saved(png(1))).toContain(hex(png(1)));
   });
 });
 
