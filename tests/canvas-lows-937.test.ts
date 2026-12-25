@@ -987,6 +987,16 @@ describe('The Live Preview grip', () => {
     expect(pane.style.getPropertyValue('--si-live-w')).toBe('');
   });
 
+  it('The Live Preview grip ▸ moves by the arrow keys from the width the preview has, not the whole pane’s', async () => {
+    const { pane, grip } = await gripOf();
+    const wrap = pane.querySelector<HTMLElement>('.si-live')!;
+    wrap.getBoundingClientRect = () => ({ left: 600, top: 0, right: 1000, bottom: 700, width: 400, height: 700, x: 600, y: 0, toJSON: () => ({}) });
+    grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    expect([pane.style.getPropertyValue('--si-live-w'), localStorage.getItem('si.livePreviewWidth')]).toEqual(['416px', '416px']);
+    grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+    expect(pane.style.getPropertyValue('--si-live-w')).toBe('');
+  });
+
   it('The Live Preview grip ▸ keeps its width, and saves none, when the browser calls the drag off', async () => {
     const { pane, grip } = await gripOf();
     grip.dispatchEvent(pointer('pointerdown', 700, { buttons: 1 }));

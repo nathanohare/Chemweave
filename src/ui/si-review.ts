@@ -193,8 +193,9 @@ export class SiReview {
     paneEdge({
       grip: this.grip, pane: this.el, name: 'Reviewing Pane',
       width: () => this.width,
+      shown: () => this.el.getBoundingClientRect().width || paneWidth(0, this.room()),
       held: (px) => paneWidth(px, this.room()),
-      set: (px, keep) => { this.width = px; this.setWidth(); if (keep) write('si.reviewWidth', String(px ?? '')); },
+      set: (px, how) => { this.width = px; this.setWidth(); if (how === 'ended') write('si.reviewWidth', String(px ?? '')); },
     });
   }
 

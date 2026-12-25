@@ -1,11 +1,11 @@
 // The edge between a pane and the page beside it: dragged with the pointer, moved with the arrow
 // keys, and double-clicked for the usual width. The Reviewing Pane, the chart pane and the Live
 // Preview all have one (si-review.ts, chart-editor.ts, si-mode.ts): they differ in what they do
-// with the width and where they keep it, so each gives this its own `width` and `set`.
+// with the width and where they keep it, so each gives this its own `width`, `shown` and `set`.
 
 import { dragPress } from './drag-press';
 
-/** How much an arrow key moves the edge, and how much Page Up and Page Down do. */
+/** How far an arrow key moves the edge, and how far Page Up and Page Down do: a line and a card of text. */
 export const EDGE_STEP = 16;
 export const EDGE_PAGE = 64;
 
@@ -14,21 +14,26 @@ export interface PaneEdge {
   grip: HTMLElement;
   /** The pane, for the right-hand side a drag measures from. */
   pane: HTMLElement;
-  /** What the pane is called, for what the edge says it does ("Width of the Reviewing Pane"). */
+  /** What the pane is called, as the rest of the app calls it ("Reviewing Pane"). */
   name: string;
-  /** The width now, in points on the screen (null: the usual one, which the style sheet says). */
+  /** The width it was given, in pixels (null: the usual one, which the style sheet says). */
   width(): number | null;
+  /** How wide the pane is on the screen now, for the first key press after the usual width. */
+  shown(): number;
   /** The width this one would be: held to what there is room for. */
   held(px: number): number;
-  /** Show it. `keep`: also keep it on this computer (a drag that is still going does not). */
-  set(px: number | null, keep: boolean): void;
+  /**
+   * Show it. `moving`: a drag or a held key that is still going; `ended`: it is settled, so it is kept on this
+   * computer as well; `cancelled`: the browser called the drag off, so the width is as it was and nothing is kept.
+   */
+  set(px: number | null, how: 'moving' | 'ended' | 'cancelled'): void;
   /** Whether the edge can be moved at all now (the pane is folded, or has all the width). */
   isFixed?(): boolean;
 }
 
 /**
- * Set up such an edge. The keyboard moves it as well as the pointer, since a pane whose width can
- * only be dragged can't be sized by someone who doesn't use a mouse (docs/ui-style.md, S41).
+ * Set up such an edge. The keyboard moves it as well as the pointer: a pane whose width can only be
+ * dragged can't be sized without a mouse (the keyboard walk of R10, docs/developers.md).
  */
 export function paneEdge(it: PaneEdge): void {
   const { grip, pane } = it;
@@ -36,29 +41,45 @@ export function paneEdge(it: PaneEdge): void {
   grip.setAttribute('aria-orientation', 'vertical');
   grip.setAttribute('aria-label', `Width of the ${it.name}`);
   grip.tabIndex = 0;
-  grip.title = `Drag or use the arrow keys to change the ${it.name.toLowerCase()}’s width (double-click: the usual width)`;
+  grip.dataset.key = 'grip';
+  // (kept, so that a pane that puts its own words there while the edge can't be moved can put these back)
+  grip.dataset.tip = `Drag, or use the arrow keys, Home and End, to change the width of the ${it.name} (double-click: the usual width)`;
+  grip.title = grip.dataset.tip;
   const isFixed = (): boolean => !!it.isFixed?.();
-  grip.addEventListener('dblclick', () => { if (!isFixed()) it.set(null, true); });
+  const told = (px: number | null, how: 'moving' | 'ended' | 'cancelled'): void => {
+    it.set(px, how);
+    grip.setAttribute('aria-valuenow', String(Math.round(it.width() ?? it.shown())));
+    grip.setAttribute('aria-valuemin', String(Math.round(it.held(0))));
+    grip.setAttribute('aria-valuemax', String(Math.round(it.held(Number.MAX_SAFE_INTEGER))));
+  };
+  const fixedNow = (): boolean => { if (!isFixed()) { grip.removeAttribute('aria-disabled'); return false; } grip.setAttribute('aria-disabled', 'true'); return true; };
+  grip.addEventListener('dblclick', () => { if (!fixedNow()) told(null, 'ended'); });
+  grip.addEventListener('keyup', () => { if (!isFixed()) told(it.width(), 'ended'); });
   grip.addEventListener('keydown', (e) => {
-    if (isFixed() || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (fixedNow() || e.altKey || e.ctrlKey || e.metaKey) return;
     const by = e.key === 'ArrowLeft' ? -EDGE_STEP : e.key === 'ArrowRight' ? EDGE_STEP : e.key === 'PageUp' ? -EDGE_PAGE : e.key === 'PageDown' ? EDGE_PAGE : 0;
-    // (the pane is to the right of its edge, so the left arrow makes it wider)
-    if (by) { e.preventDefault(); it.set(it.held((it.width() ?? pane.getBoundingClientRect().width) - by), true); return; }
-    if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); it.set(e.key === 'Home' ? null : it.held(Number.MAX_SAFE_INTEGER), true); }
+    // (the pane is to the right of its edge, so the left arrow makes it wider; a key held down is kept on this
+    // computer when it is let go, as the end of a drag is, instead of at every repeat)
+    if (by) { e.preventDefault(); told(it.held((it.width() ?? it.shown()) - by), e.repeat ? 'moving' : 'ended'); return; }
+    if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); told(e.key === 'Home' ? null : it.held(Number.MAX_SAFE_INTEGER), 'ended'); }
   });
   grip.addEventListener('pointerdown', (e) => {
-    if (isFixed() || !dragPress(e)) return;
+    if (!dragPress(e)) return;
     e.preventDefault();
+    if (fixedNow()) return;
+    // (a drag leaves the edge ready for the arrow keys)
+    grip.focus();
     grip.setPointerCapture(e.pointerId);
     const right = pane.getBoundingClientRect().right, was = it.width();
-    const move = (ev: PointerEvent): void => it.set(it.held(right - ev.clientX), false);
+    const move = (ev: PointerEvent): void => told(it.held(right - ev.clientX), 'moving');
     const up = (ev: PointerEvent): void => {
       grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
-      // (a drag the browser called off leaves the width as it was: nothing is kept)
-      if (ev.type === 'pointercancel') it.set(was, false); else it.set(it.width(), true);
+      // (a drag the browser called off leaves the width as it was)
+      if (ev.type === 'pointercancel') told(was, 'cancelled'); else told(it.width(), 'ended');
     };
     grip.addEventListener('pointermove', move);
     grip.addEventListener('pointerup', up);
     grip.addEventListener('pointercancel', up);
   });
+  told(it.width(), 'moving');
 }

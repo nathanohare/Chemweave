@@ -4721,17 +4721,17 @@ export class SiMode {
     // (on a page with nothing to preview the strip opens it anyway, to say so)
     strip.addEventListener('click', () => this.setLive(true));
     const grip = el('div', 'si-live-grip');
-    grip.title = 'Drag to change the preview’s width';
-    grip.setAttribute('role', 'separator');
     const liveWidth = (px: number): number => Math.round(Math.max(240, Math.min(900, px)));
     paneEdge({
       grip, pane: this.pane, name: 'Live Preview',
       width: () => { const w = parseFloat(this.pane.style.getPropertyValue('--si-live-w')); return Number.isFinite(w) && w > 0 ? w : null; },
+      // (the preview itself, not the whole pane the tree and the page are in as well)
+      shown: () => wrap.getBoundingClientRect().width || 400,
       held: liveWidth,
-      set: (px, keep) => {
+      set: (px, how) => {
         if (px === null) this.pane.style.removeProperty('--si-live-w'); else this.pane.style.setProperty('--si-live-w', `${px}px`);
-        if (!keep) return;
-        try { localStorage.setItem('si.livePreviewWidth', this.pane.style.getPropertyValue('--si-live-w')); } catch { /* (not kept) */ }
+        if (how === 'moving') return;
+        if (how === 'ended') { try { localStorage.setItem('si.livePreviewWidth', this.pane.style.getPropertyValue('--si-live-w')); } catch { /* (not kept) */ } }
         this.live.view?.resize();
       },
       // (the SI page hidden: the preview has all the width, nothing to drag)
@@ -4790,9 +4790,9 @@ export class SiMode {
     if (persist) try { localStorage.setItem('si.pageCollapsed', on ? 'on' : 'off'); } catch { /* (not kept) */ }
     this.pane.classList.toggle('si-page-off', on);
     if (this.ribbon) this.viewState();
-    // (nothing to drag with the page hidden)
+    // (nothing to move with the page hidden: the edge says why, and takes no key press, paneEdge)
     const grip = this.live.el.querySelector<HTMLElement>('.si-live-grip');
-    if (grip) grip.title = on ? '' : 'Drag to change the preview’s width';
+    if (grip) grip.title = on ? 'The Live Preview has the whole width while the SI page is hidden' : grip.dataset.tip ?? '';
     const b = this.live.el.querySelector<HTMLButtonElement>('.si-page-fold');
     if (b) {
       const tip = on ? 'Show the SI page' : 'Hide the SI page so the Live Preview fills the width';

@@ -223,7 +223,7 @@ class ChartPane {
     el.setAttribute('aria-label', 'Chart Data');
     el.innerHTML = `
       <button type="button" class="cpane-strip" title="Show the chart's data and settings">Chart Data</button>
-      <div class="cpane-grip" role="separator" aria-orientation="vertical" aria-label="Width of the chart pane" title="Drag to change the pane's width (double-click: the usual width)"></div>
+      <div class="cpane-grip"></div>
       <div class="cpane-body">
         <div class="cpane-head">
           <b class="cpane-title">Chart Data</b>
@@ -310,10 +310,11 @@ class ChartPane {
     // (a toolbox at a corner of the drawing follows the pane's edge as it is dragged, and where it ends)
     const tell = movedPerFrame();
     paneEdge({
-      grip, pane: el, name: 'chart pane',
+      grip, pane: el, name: 'Chart Data pane',
       width: () => this.wanted,
+      shown: () => el.getBoundingClientRect().width || paneWidth(0),
       held: (px) => paneWidth(px),
-      set: (px, keep) => { this.wanted = px; set(); if (keep) { store.set('chart.paneWidth', el.style.getPropertyValue('--cpane-w')); this.view?.refresh(); } tell(); },
+      set: (px, how) => { this.wanted = px; set(); if (how === 'ended') store.set('chart.paneWidth', el.style.getPropertyValue('--cpane-w')); if (how !== 'moving') this.view?.refresh(); tell(); },
       isFixed: () => this.folded,
     });
 
