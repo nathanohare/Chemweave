@@ -11,7 +11,7 @@ import type { Value } from './values';
 import { isError } from './values';
 import {
   Chart, CategoryPick, SeriesData, RowMask, RowsOut, rowsLeftOut, readRef, refText, mapChartRefs, levelChart, cellLabel, labelTexts, unionParts, isXY, hasLevels, isChartEx,
-  chartData,
+  chartData, headingTitle, plainTitle,
 } from './chart';
 import { adjustFormula, renameSheetInFormula, SheetChange } from './formula';
 
@@ -488,12 +488,17 @@ export function chartOfColumns(res: Resolved, kind: Chart['kind'], x: string | u
     ...(xc !== null ? { x: ref(xc, first, last) } : {}),
     y: ref(c, first, last),
   }));
+  // (a heading with something lowered or raised reads as its cell shows it, as in a sheet's own charts)
+  const heading = (name: string): string => {
+    const c = res.header === null ? null : columnOf(res, name), said = c === null ? name : headingTitle(res.sheet, res.header!, c);
+    return plainTitle(said).toLowerCase() === name.trim().toLowerCase() ? said : name;
+  };
   return {
     id, kind, series,
-    x: { ...(kind === 'scatter' && x ? { title: x } : {}), grid: kind === 'bar' },
-    y: { ...(series.length === 1 && kind === 'scatter' ? { title: ys[0] } : {}), grid: kind !== 'pie' && kind !== 'bar' },
+    x: { ...(kind === 'scatter' && x ? { title: heading(x) } : {}), grid: kind === 'bar' },
+    y: { ...(series.length === 1 && kind === 'scatter' ? { title: heading(ys[0]) } : {}), grid: kind !== 'pie' && kind !== 'bar' },
     legend: series.length > 1 || kind === 'pie' ? 'right' : 'none',
-    ...(series.length === 1 && kind !== 'scatter' ? { title: ys[0] } : {}),
+    ...(series.length === 1 && kind !== 'scatter' ? { title: heading(ys[0]) } : {}),
     at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 480, h: 290,
   };
 }

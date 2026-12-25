@@ -934,6 +934,14 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
   });
 }
 
+/** A title typed from a column's heading: as its cell shows it, k_{obs} for a lowered obs (titles are markup). */
+export function headingTitle(sheet: Sheet, row: number, col: number): string {
+  const said = String(sheet.value(row, col) ?? ''), look = new Map<string, Piece[]>();
+  labelLooks(sheet.wb, refText(sheet.name, { r1: row, c1: col, r2: row, c2: col }), sheet, look, 1);
+  const drawn = look.get(said);
+  return drawn ? titleMarkup(drawn.map((p) => ({ text: p.text, ...(p.pos === 'sub' ? { sub: true } : p.pos === 'sup' ? { sup: true } : {}) }))) : said;
+}
+
 /**
  * A new chart of a block of cells, laid out as Excel lays one out: a header row names the series;
  * for a scatter chart the first column is x and each other column a series; for other charts a
@@ -965,13 +973,7 @@ export function chartFromRange(sheet: Sheet, r: Range, kind: ChartKind, keep?: (
   }
   // a pie and a histogram chart one column of numbers
   if (kind === 'pie' || kind === 'histogram') series.splice(1);
-  // (a title typed from a heading reads as its cell shows it, k_{obs} for a lowered obs: titles are markup)
-  const heading = (col: number): string => {
-    const said = String(sheet.value(r.r1, col) ?? ''), look = new Map<string, Piece[]>();
-    labelLooks(sheet.wb, ref(col, r.r1, r.r1), sheet, look, 1);
-    const drawn = look.get(said);
-    return drawn ? titleMarkup(drawn.map((p) => ({ text: p.text, ...(p.pos === 'sub' ? { sub: true } : p.pos === 'sup' ? { sup: true } : {}) }))) : said;
-  };
+  const heading = (col: number) => headingTitle(sheet, r.r1, col);
   const xTitle = isXY(kind) && header && firstIsX ? heading(r.c1) : undefined;
   const yCol = cols[0] ?? (firstIsX || (kind === 'histogram' && textCats) ? r.c1 + 1 : r.c1);
   const yTitle = isXY(kind) && header && series.length === 1 ? heading(yCol) : undefined;
