@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parsePeakReport } from '../src/chem/nmr/check';
+import { holdsAnotherShift } from '../src/chem/nmr/shift-labels';
 import { readPeaks } from '../src/si/nmr';
 
 // The numbers only try how a list is typed: they are round values inside the usual ranges of each group (carbons 0 to 220 ppm, protons 0 to 12 ppm:
@@ -214,6 +215,25 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
     ] as [string, number[]][]) read(`${C}170.0, ${item}, 14.1.`, [170, ...shifts, 14.1]);
     for (const item of ['C-1 (140.2, 2C, 128.4)', 'C-1 (140.2/128.4)', 'Cq (140.2 (2C)), C2 (128.4)']) read(`${C}170.0, ${item}, 14.1.`, [170, 140.2, 128.4, 14.1]);
     expect(both(`${C}170.0, C-1 (140.2, d, 128.4), 14.1.`).si.note).toContain('was not read');
+  });
+  it('couplings typed without Hz are as many as the multiplicity says, and a number after them is a shift', () => {
+    for (const more of ['d, J = 8.0, 2H', 'dd, J = 8.0, 1.5, 2H', '2H, dd, J = 8.0, 1.5', 'd, J = 8.0, 1.5, 0.5 Hz', 'dd, J1 = 8.0, J2 = 1.5, 2H', 'J = 8.0, 2H']) expect(holdsAnotherShift(more), more).toBe(false);
+    for (const more of ['d, J = 8.0, 7.30, 2H', 'd, J = 8.0, 7.30', 'd, J = 8.0 Hz, 7.30', 'dd, J1 = 8.0, J2 = 1.5, 7.30', 'J = 8.0, 7.30, d', 'd, J = 245.1, 128.4']) expect(holdsAnotherShift(more), more).toBe(true);
+    read(`${H}H-2 (7.26, d, J = 8.0, 2H), 2.10 (s, 3H)`, [7.26, 2.1]);
+    read(`${H}H-2 (7.26, 2H, dd, J = 8.0, 1.5), 2.10 (s, 3H)`, [7.26, 2.1]);
+    const lost = both(`${H}H-2 (7.26, d, J = 8.0, 7.30, 2H), 2.10 (s, 3H)`);
+    for (const r of [lost.check, lost.si]) expect(r.note ?? r.shifts).toEqual(r.note ? expect.stringContaining('was not read') : [7.26, 7.3, 2.1]);
+  });
+  it('how many of a group of more words there are makes up no shift', () => {
+    for (const item of ['2×aryl carbons (128.4)', '2 x aromatic CH (128.4)', '2×aryl C (128.4)', '2 × quaternary carbons (128.4)']) read(`${C}170.0, ${item}, 14.1.`, [170, 128.4, 14.1]);
+    read(`${C}2×aryl carbons (140.2, 128.4), 14.1.`, [140.2, 128.4, 14.1]);
+    read('13C NMR (101 MHz, CDCl3): 2×Boc (28.3, 80.1), 14.1.', [28.3, 80.1, 14.1]);
+  });
+  it('a dotted number that is no shift of the list, after a “;” or before Hz, leaves its decimal commas', () => {
+    for (const end of ['; J = 8.0 Hz, 7.5 Hz, 1.5 Hz', '; 1JCF = 245.1 Hz, 3JCF = 8.0 Hz', '; tR = 3.45 min, 2.5 mg/mL']) {
+      const r = both(`${C}170,0, Boc (28,3, 80,1), 14,1${end}`);
+      expect([r.check.shifts.slice(0, 4), r.si.shifts.slice(0, 4)], end).toEqual([[170, 28.3, 80.1, 14.1], [170, 28.3, 80.1, 14.1]]);
+    }
   });
   it('spaces between the numbers of a bracket that never closes take no time', () => {
     const t = performance.now();
