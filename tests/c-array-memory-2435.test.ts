@@ -61,6 +61,26 @@ describe('an array formula that would fill millions of cells', () => {
     expect([4, 8].map((c) => shown(s, 999_999, c + 2))).toEqual([3_000_000, 3_000_000]);
   }, 120_000);
 
+  it('fills its cells while values are tried, once another array gives up its room', () => {
+    const wb = new Workbook(), s = wb.sheet;
+    // (A1 rows of three columns, and three million cells beside them)
+    wb.build(() => { s.setCell(0, 0, { input: '1000000' }); s.setCell(0, 1, { input: '=SEQUENCE(A1,3)' }); s.setCell(0, 5, { input: '=SEQUENCE(1000000,3)' }); s.setCell(0, 9, { input: '=SEQUENCE(1000000,1)' }); s.setCell(0, 11, { input: '=J1' }); });
+    const waiting = [1, 5, 9].filter((c) => shown(s, 0, c) === '#SPILL!');
+    expect(waiting).toEqual([9]);
+    expect(wb.whatIf([{ s, key: keyOf(0, 0), value: 5 }], () => [shown(s, 0, 9), s.value(999_999, 9), shown(s, 0, 11)])).toEqual([1, 1_000_000, 1]);
+    // (and as it was after it)
+    expect([shown(s, 0, 9), s.value(5, 9), s.value(999_999, 3), shown(s, 0, 11)]).toEqual(['#SPILL!', null, 3_000_000, '#SPILL!']);
+  }, 120_000);
+
+  it('leaves room for the others where a file has many that are too large', () => {
+    const wb = new Workbook(), s = wb.sheet;
+    wb.build(() => {
+      for (let r = 0; r < 4000; r++) { s.setCell(r, 0, { input: '1' }); s.setCell(r, 2, { input: '=1+1', array: { rows: 1_000_000, cols: 16_000 } }); }
+      s.setCell(5000, 0, { input: '=1+2', array: { rows: 2, cols: 2 } });
+    });
+    expect([shown(s, 0, 2), shown(s, 5001, 1), s.spillWanted.size]).toEqual(['#SPILL!', 3, 0]);
+  }, 60_000);
+
   it('counts only the cells filled at once when values are tried many times', () => {
     const wb = new Workbook(), s = wb.sheet;
     wb.build(() => { s.setCell(0, 0, { input: '1' }); s.setCell(0, 1, { input: '=SEQUENCE(A1)' }); });

@@ -5023,6 +5023,7 @@ export class Workbook {
     const typed: { s: Sheet; si: number; key: number; cell: Cell | undefined }[] = [];
     this.spillsMoved = false;
     this.searched = 0;
+    this.refused = 0;
     // worked out once (a filter changes thousands of hidden rows at a time)
     let subtotals: boolean | undefined;
     for (const c of changes) {
@@ -5120,15 +5121,18 @@ export class Workbook {
     const g = this.graph!;
     let plan = this.trialPlan(g, inputs);
     const sheets = new Set<Sheet>();
-    const { spilled, refused } = this;
-    const undo: (() => void)[] = [() => { this.spilled = spilled; this.refused = refused; }];
+    // (each trial has the whole of what may be searched and refused, and leaves none of it used)
+    const { spilled, refused, searched } = this;
+    const undo: (() => void)[] = [() => { this.spilled = spilled; this.refused = refused; this.searched = searched; }];
+    this.refused = this.searched = 0;
     const keep = (s: Sheet) => {
       if (sheets.has(s)) return;
       sheets.add(s);
       undo.push(journal(s.values));
       undo.push(journal(s.chemistryFailures));
-      const spills = new Map(s.spills), owner = new Map(s.spillOwner), wanted = new Map(s.spillWanted), single = new Set(s.oneCellArrays), { lastRow, lastCol } = s;
-      undo.push(() => { s.spills = spills; s.spillOwner = owner; s.spillWanted = wanted; s.oneCellArrays = single; s.lastRow = lastRow; s.lastCol = lastCol; });
+      undo.push(journal(s.spillOwner));
+      const spills = new Map(s.spills), wanted = new Map(s.spillWanted), single = new Set(s.oneCellArrays), { lastRow, lastCol } = s;
+      undo.push(() => { s.spills = spills; s.spillWanted = wanted; s.oneCellArrays = single; s.lastRow = lastRow; s.lastCol = lastCol; });
     };
     for (const i of inputs) keep(i.s);
     for (const i of plan) keep(g.nodes[i].s);
@@ -5225,7 +5229,7 @@ export class Workbook {
 
   private plans = new WeakMap<Graph, Map<string, number[]>>();
 
-  /** A trial's plan with the formulas that read the cells arrays spilled into or out of, and those that read those. */
+  /** A trial's plan with the formulas that read the cells arrays spilled into or out of, the arrays waiting for room, which one may have given up, and those that read those. */
   private widenTrialPlan(g: Graph, plan: number[], moves: { s: Sheet; ranges: (Range | undefined)[] }[], inputs: { s: Sheet; key: number }[]): number[] {
     const todo = new Set<number>(plan);
     const start: number[] = [];
@@ -5243,6 +5247,7 @@ export class Workbook {
       if (all) break;
     }
     if (all) pushAll(start, g.order);
+    else if (this.sheets.some((s) => s.spillWanted.size)) g.nodes.forEach((n, i) => { if (n.s.spillWanted.has(n.key)) start.push(i); });
     const stack = start.filter((i) => !todo.has(i));
     // (the readers already in the plan are worked out again in the next pass anyway)
     while (stack.length) {
@@ -5722,16 +5727,11 @@ export class Workbook {
           // (a damaged file can give a block of billions of cells, or thousands of large ones)
           // (and one with something in its way is found out before its cells are made)
           const search = Math.min(size, s.cells.size + s.spillOwner.size + s.formulas.size) + s.merges.length + s.dataTables.length;
-          this.searched += search;
-          const blocked = this.searched > MAX_SEARCHED ? TOO_MANY_FILLED() : this.blockedSpill(s, n.key, block.rows, block.cols);
-          if (blocked || full) {
-            // (it is worked out again once there is room)
-            s.spillWanted.set(n.key, this.blockRange(n.key, block.rows, block.cols));
-            v = blocked ?? full;
-          } else {
-            this.searched -= search;
-            v = this.spill(s, n.key, fillBlock(a, block.rows, block.cols), true);
-          }
+          const searches = !full && this.searched + search <= MAX_SEARCHED, blocked = searches ? this.blockedSpill(s, n.key, block.rows, block.cols) : null;
+          if (blocked) this.searched += search;
+          v = full ?? (searches ? blocked ?? this.spill(s, n.key, fillBlock(a, block.rows, block.cols), true) : TOO_MANY_FILLED());
+          // (worked out again once there is room: not one too large ever to fill, or past what is searched)
+          if (blocked || (full && size <= MAX_ARRAY)) s.spillWanted.set(n.key, this.blockRange(n.key, block.rows, block.cols));
         }
         else {
           if (!block && !isMulti(a) && oneOfArray(a)) s.oneCellArrays.add(n.key);
@@ -5943,7 +5943,7 @@ export class Workbook {
       m = new Set();
       for (const k of s.formulas.keys()) m.add(colOf(k));
       for (const R of s.spills.values()) for (let c = R.c1; c <= R.c2; c++) m.add(c);
-      for (const R of s.spillWanted.values()) for (let c = R.c1; c <= R.c2; c++) m.add(c);
+      for (const R of s.spillWanted.values()) { if (m.size >= MAX_COLS) break; for (let c = R.c1; c <= R.c2; c++) m.add(c); }
       this.formulaCols.set(s, m);
     }
     return m.has(col);
