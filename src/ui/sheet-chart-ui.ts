@@ -8,7 +8,8 @@ import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { pickedCells } from './picked-cells';
 import { ask, Field } from './ask';
-import type { Sheet } from '../sheet/workbook';
+import type { Sheet, Workbook } from '../sheet/workbook';
+import { whyAway } from './sheet-away';
 import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, keyOf, parseCellRef, rangeName, type Range } from '../sheet/refs';
 import { cellHoldsContent, contentOf } from '../sheet/cell-holds';
 import { positivesShown } from '../sheet/numfmt';
@@ -35,6 +36,8 @@ export interface ChartHost {
   /** One undoable change to the sheet showing. */
   edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
   /** Open the side panel when it is folded away (SheetModeHost.openPanel). */
   openPanel?(): void;
 }
@@ -88,7 +91,7 @@ export class SheetCharts {
   private still(c: Chart | null, on: Sheet | null, label: string, of: (c: Chart) => unknown = () => null): boolean {
     const now = this.chart, same = !!c && now?.id === c.id && this.view.sheet === on;
     if (same && JSON.stringify(of(now!)) === JSON.stringify(of(c))) return true;
-    this.host.flash(`${label} was not done: ${same ? 'the chart was changed meanwhile' : 'the chart is no longer selected'}.`, 6000);
+    this.host.flash(`${label} was not done: ${same ? 'the chart was changed meanwhile' : (on && whyAway(this.host, on)) ?? 'the chart is no longer selected'}.`, 6000);
     return false;
   }
 

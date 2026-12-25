@@ -8,6 +8,9 @@ import type { Chart } from '../src/sheet/chart';
 import type { PivotTable } from '../src/sheet/pivot';
 import { writePivot } from '../src/sheet/pivot-sheet';
 import type { SheetObject } from '../src/sheet/sheet-objects';
+import type { Query } from '../src/sheet/query';
+import type { SparklineGroup } from '../src/sheet/sparklines';
+import { rememberFile, runQuery } from '../src/ui/sheet-query-ui';
 import type { Cell, Sheet } from '../src/sheet/workbook';
 
 const asked = vi.hoisted(() => ({ answer: {} as Record<string, string>, during: [] as (() => void)[], titles: [] as string[] }));
@@ -187,5 +190,91 @@ describe('Format Text Box', () => {
     await objects.format();
     expect(asked.titles).toEqual(['Format Text Box']);
     expect(said).toEqual(['Format Text Box was not done: its workbook was closed.']);
+  });
+});
+
+describe('a question about cells to write over', () => {
+  /** Two cells typed in, and what is typed in one while the question is open (once). */
+  const inTheWay = () => {
+    const s = setup();
+    s.wb.edit('fill', () => { s.sheet.setInput(1, 1, 'old'); });
+    asked.answer = { yes: '1' };
+    asked.during = [() => s.wb.edit('typed meanwhile', () => s.sheet.setInput(2, 1, 'mine')), () => { expect(s.sheet.cell(2, 1)?.input).toBe('mine'); }];
+    return s;
+  };
+  it('What-If results ask again when the cells were changed while it was open', async () => {
+    const s = inTheWay(), done = vi.fn();
+    expect(await s.part('analysis').overwrite(s.sheet, { r1: 0, c1: 1, r2: 3, c2: 1 }, 'The results', 'Kept.', () => null, done)).toBeNull();
+    expect(asked.titles).toEqual(['Overwrite?', 'Overwrite?']);
+    expect(done).toHaveBeenCalledTimes(1);
+    // (unchanged: one question)
+    asked.titles = [];
+    await s.part('analysis').overwrite(s.sheet, { r1: 0, c1: 1, r2: 3, c2: 1 }, 'The results', 'Kept.', () => null, done);
+    expect(asked.titles).toEqual(['Overwrite?']);
+  });
+  it('Get Data asks again when the cells were changed while it was open, loading and refreshing', async () => {
+    for (const how of ['load', 'refresh']) {
+      const s = setup(), q = s.part('queries');
+      const csv = (n: number) => new TextEncoder().encode(['Entry,Yield', ...Array.from({ length: n }, (_, i) => `${i + 1},${10 * i}`)].join('\n'));
+      const query: Query = { id: 1, name: 'Data', source: { kind: 'text', file: 'a.csv', delimiter: ',' }, steps: [], table: null };
+      rememberFile(s.wb, 1, 'a.csv', csv(1));
+      await q.load(query, await runQuery(query, s.wb), true, 'default');
+      const at = s.wb.sheets.find((x) => x.tables.length)!, below = at.tables[0].range.r2 + 1;
+      s.wb.edit('below', () => at.setInput(below, 0, 'old'));
+      rememberFile(s.wb, 1, 'a.csv', csv(4));
+      asked.titles = [];
+      asked.answer = { yes: '1' };
+      asked.during = [() => s.wb.edit('typed meanwhile', () => at.setInput(below + 1, 0, 'mine'))];
+      const kept = s.wb.queries[0];
+      if (how === 'load') await q.load(kept, await runQuery(kept, s.wb), false, 'default'); else await q.refresh(kept);
+      expect(asked.titles, how).toEqual(['Replace the cells?', 'Replace the cells?']);
+    }
+  });
+  it('Advanced Filter asks again when the cells were changed while it was open', async () => {
+    const { wb, sheet, part, mode } = setup();
+    wb.edit('fill', () => { [['Base', 'Yield'], ['KOtBu', '80'], ['K2CO3', '60']].forEach((row, r) => row.forEach((v, c) => sheet.setInput(r, c, v))); sheet.setInput(1, 5, 'old'); });
+    mode.view.select({ r1: 0, c1: 0, r2: 2, c2: 1 }, { r: 0, c: 0 });
+    asked.answer = { yes: '1' };
+    asked.during = [() => wb.edit('typed meanwhile', () => sheet.setInput(2, 5, 'mine'))];
+    part('data').advancedFilter();
+    const d = last(), copy = d.querySelector<HTMLInputElement>('input[value="copy"]')!;
+    copy.checked = true;
+    copy.dispatchEvent(new Event('change', { bubbles: true }));
+    const box = (label: string) => [...d.querySelectorAll('label.ask-row')].find((x) => x.querySelector('span')?.textContent === label)!.querySelector('input')!;
+    box('Copy to').value = '$F$1';
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(asked.titles).toHaveLength(2));
+    await vi.waitFor(() => expect(sheet.cell(2, 5)?.input).toBe('K2CO3'));
+  });
+});
+
+describe('the Custom Value of a sparkline axis', () => {
+  it('makes no step of Undo when the sparklines were deleted while its window was open', async () => {
+    const { wb, sheet, mode, said, part } = setup();
+    wb.edit('sparklines', () => sheet.setSparklines([{ id: 1, kind: 'line', items: [{ row: 0, col: 0, data: 'A2:C2' }] } as unknown as SparklineGroup]));
+    mode.view.select({ r1: 0, c1: 0, r2: 0, c2: 0 }, { r: 0, c: 0 });
+    asked.answer = { v: '5' };
+    asked.during = [() => wb.edit('Clear Sparklines', () => sheet.setSparklines([]))];
+    await part('sparks').customLimit('minAxis', 'Minimum');
+    expect(wb.undoLabel).toBe('Clear Sparklines');
+    expect(said).toEqual(['Sparkline Axis was not done: the sparklines were deleted meanwhile.']);
+  });
+});
+
+describe('a chart or a query whose workbook was closed', () => {
+  it('is told of as that, not as another workbook or chart', async () => {
+    const s = setup(), charts = s.part('charts');
+    s.wb.edit('chart', () => s.sheet.setCharts([{ id: 7, kind: 'column', x: {}, y: {}, series: [], w: 200, h: 100, at: { r: 0, c: 0, dx: 0, dy: 0 } } as unknown as Chart]));
+    s.mode.view.pickChart(7);
+    asked.answer = { title: 'Yields', titleBold: 'false', titleItalic: 'false', x: '', y: '' };
+    asked.during = [() => s.close({ book: rig().wb })];
+    await charts.titles();
+    expect(s.said).toEqual(['Chart Titles was not done: its workbook was closed.']);
+    const t = setup(), query: Query = { id: 1, name: 'Data', source: { kind: 'text', file: 'a.csv', delimiter: ',' }, steps: [], table: null };
+    t.wb.edit('query', () => t.wb.setQueries([query]));
+    rememberFile(t.wb, 1, 'a.csv', new TextEncoder().encode('Entry\n1'));
+    const got = t.part('queries').refresh(query);
+    t.close({ book: rig().wb });
+    expect(await got).toBe('Data was not refreshed: its workbook was closed.');
   });
 });

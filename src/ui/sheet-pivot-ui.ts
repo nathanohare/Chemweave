@@ -12,7 +12,7 @@ import { ToolWindow, absText } from './tool-window';
 import { ask } from './ask';
 import { addInfo } from './info-tip';
 import type { Sheet, Workbook } from '../sheet/workbook';
-import { contentOf } from '../sheet/cell-holds';
+import { contentsIn } from '../sheet/cell-holds';
 import { MAX_ROWS, MAX_COLS, rangeName, inRange, sameRange } from '../sheet/refs';
 import { readRef, newChartId, type Chart } from '../sheet/chart';
 import {
@@ -119,11 +119,7 @@ export class SheetPivots {
     if (problem) { this.host.flash(problem, 6000); return false; }
     const wb = this.wb, was = s.pivots.find((p) => p.id === pt.id);
     // (what the cells it takes hold: agreed to for these, not for what is typed into them while the question is open)
-    const held = (): string => {
-      const out: string[] = [];
-      for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) { const x = contentOf(s.cell(r, c)); if (x) out.push(`${r},${c} ${x}`); }
-      return out.join(' ');
-    };
+    const held = (): string => contentsIn(s, R);
     if (wouldCover(s, pt, R) && !quiet) {
       const before = held();
       const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `The PivotTable report would overwrite existing cell data (${rangeName(R)}). Replace it?` });

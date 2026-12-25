@@ -8,3 +8,6 @@ Fixed: Spreadsheet: New Rule and the Custom Format of a highlight go on with the
 Fixed: Spreadsheet: a highlight whose sheet was deleted meanwhile is named in the message: Highlight Cells, Top Values or Above Average, not New Rule.
 Fixed: Spreadsheet: Format Text Box is named so in its messages, and says when its workbook was closed.
 Fixed: Spreadsheet: Manage Rules never deletes, moves or lists the rules of another sheet or workbook that came up while it was open: it closes and says why.
+Fixed: Spreadsheet: the questions of What-If Analysis, Data Analysis, Get Data and Advanced Filter on writing over cells are asked again when those cells were changed while the question was open.
+Fixed: Spreadsheet: Custom Value of a sparkline's axis makes no empty step of Undo when the sparklines were deleted while its window was open, and says so.
+Fixed: Spreadsheet: messages of charts, queries and Refresh All say that the workbook was closed when it was, not that another one is showing or the chart is no longer selected.
