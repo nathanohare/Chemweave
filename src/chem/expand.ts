@@ -20,7 +20,7 @@ import { labelBridge } from './diatomic-bridge';
 import { laterJoinValence, metalEnds } from './later-joins';
 import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { shownValence } from './molfile';
-import { onContactsOnly } from './stereo';
+import { onContactsOnly, wedgeEnd } from './stereo';
 import { unsaidWedges } from './label-sides';
 import { aloneGraph, ionAsLabel, isLoneCompound } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
@@ -656,8 +656,10 @@ function givesEZ(a: Atom, ext: number): boolean {
 export function plainWedges(doc: Doc, id: number): void {
   const wedges = unsaidWedges(doc, doc.atoms.get(id));
   for (const bid of wedges) doc.updateBond(bid, { display: 'solid' });
-  // (nor an and/or mark, which says how sure an R or S is)
-  if (wedges.length && doc.atoms.get(id)!.enhStereo) doc.updateAtom(id, { enhStereo: undefined });
+  // (nor an and/or mark, which says how sure an R or S is, unless a wedge stays on the label's first atom: the CHMe of CHMeCMe(OH))
+  const far = labelBridge(doc, doc.atoms.get(id))?.second;
+  const stays = (doc.adj.get(id) ?? []).some((bid) => bid !== far && wedgeEnd(doc, doc.bonds.get(bid)!)?.at === id);
+  if (wedges.length && !stays && doc.atoms.get(id)!.enhStereo) doc.updateAtom(id, { enhStereo: undefined });
 }
 
 /**

@@ -1489,8 +1489,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const far = endOf(id, doc.bonds.get(bid)!) !== base;
       if (far && !bridgeEnd.has(id)) continue;
       noSides.add(bid);
-      if (!far) sidesUnsaid = true;
+      sidesUnsaid = true;
     }
+    // (a wedge that stays on its first atom, the CHMe of CHMeCMe(OH), keeps the and/or mark there)
+    if (sidesUnsaid && (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return !noSides.has(bid) && wedgeEnd(doc, b)?.at === id && endOf(id, b) === base; })) sidesUnsaid = false;
     const marked = !opts.stereo && hasStereoMarks(g);
     if (marked) stereoLabels.push({ base, g });
     // (and where it is between two atoms, so that a wedge from it says the same to the engine as in a file, however the drawing is turned)

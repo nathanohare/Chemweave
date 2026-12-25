@@ -150,6 +150,16 @@ describe('a label with two groups on its atom, between two bonds', () => {
       expect(marked, label).toBe(10);
     }
   });
+  it('an and/or mark on its first atom stays where a wedge stays there, in a file and after Expand Label', () => {
+    // (the first atom, CHMe, meets the bond on the left)
+    for (const [label, first, stays] of [['CHMeCMe(OH)', true, true], ['CHMeCMe(OH)', false, false], ['CH2CMe(OH)', false, false], ['CMe(OH)CHMe', true, false]] as const) {
+      const x = chain(label, 0, !first), other = [...x.doc.bonds.values()].find((b) => b.a1 === x.id && b.display === 'solid')!;
+      x.doc.edit('Flag', () => { x.doc.updateAtom(x.id, { enhStereo: { type: 'or', group: 1 } }); if (label.startsWith('CHMe') && first) x.doc.updateBond(other.id, { display: 'wedge' }); });
+      expect(/STEREL/.test(toMolfile(x.doc, x.doc.atoms.keys(), '', { files: true }).molblock), `${label} ${first}`).toBe(stays);
+      x.doc.edit('Expand Label', () => { expandBetween(x.doc, x.id); });
+      expect([...x.doc.atoms.values()].some((a) => a.enhStereo), `${label} ${first}`).toBe(stays);
+    }
+  });
   it('an acid\'s two oxygens, alike in the anion, make no R or S', () => {
     for (const label of ['P(O)(O)', 'PO2', 'P(O)(OH)', 'SO2'] as const) {
       const x = label === 'SO2' ? one(label, { charge: -1 }) : chain(label);

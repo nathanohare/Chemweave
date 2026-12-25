@@ -356,3 +356,25 @@ describe('Number Compounds', () => {
     expect(readsAsId('cmpd 7 b', 'cmpd ', ' b')).toBe(true);
   });
 });
+
+describe('Expand Label at a label with two different groups', () => {
+  it('counts the wedges it made plain, on one bond, between two and at one end of a chain, and none at a label it says nothing of', () => {
+    const counted = (label: string, bonds: 1 | 2, display: 'wedge' | 'solid' = 'wedge'): (number | undefined)[] => {
+      const doc = new Doc(), L = doc.style.bondLength;
+      const id = doc.edit('d', () => {
+        const a = doc.addAtom(0, 0, 6, { label }).id, l = doc.addAtom(-L * 0.87, L / 2, 6).id;
+        doc.addBond(l, doc.addAtom(-L * 1.73, 0, 8).id);
+        doc.addBond(a, l, 1, display);
+        if (bonds === 2) { const r = doc.addAtom(L * 0.87, L / 2, 6).id; doc.addBond(a, r); doc.addBond(r, doc.addAtom(L * 1.73, 0, 7).id); }
+        return a;
+      });
+      const ed = editorOf(doc);
+      ed.sel.atoms = new Set([id]);
+      const list = ed.expandableLabels(), mols = new Map<number, string>();
+      for (const x of list) if (x.smiles) mols.set(x.id, layout(expandSmiles(doc, x.id, x.smiles)));
+      return [ed.expandLabels(list, mols), ed.wedgesMadePlain];
+    };
+    expect([counted('CHMeEt', 1), counted('CMe(OH)', 2), counted('CMe(OH)CH2', 2)]).toEqual([[1, 1], [1, 1], [1, 1]]);
+    expect([counted('CMe(OH)CH2', 2, 'solid'), counted('CHMe', 2), counted('CHMeCH2', 2)]).toEqual([[1, 0], [1, 0], [1, 0]]);
+  });
+});

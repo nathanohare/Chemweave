@@ -126,7 +126,7 @@ export function unsaidWedges(doc: Doc, a: Atom | undefined, given?: MiniGraph | 
   if (!read) return [];
   const g = a.charge ? withLabelCharge(read, label, a.charge, ext) : read;
   const radical = !!a.radical && labelMarksGoTo(a.z, g.atoms[0].z, a.group ? null : label, 'radical');
-  return hasTwoSides(g, bonds.length, { radical, gives: near.some((b) => b.display === 'dative' && b.a1 === id) }) ? out : [];
+  return hasTwoSides(g, bonds.length, { radical, gives: near.some((b) => b.display === 'dative' && b.a1 === id && !b.beginAttach) }) ? out : [];
 }
 
 /** What Check Structure says of such a wedge. */
