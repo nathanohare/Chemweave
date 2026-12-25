@@ -32,7 +32,15 @@ describe('labels saved as another structure', () => {
   });
   it('an NC in brackets after its atom is an isocyanide too', () => {
     // no source needed: the label written out
-    for (const [label, smiles] of [['CH(NC)Me', 'CC(C)[N+]#[C-]'], ['CH2CH(NC)CO2Me', 'CCC([N+]#[C-])C(=O)OC'], ['CH(NC)2', 'CC([N+]#[C-])[N+]#[C-]'], ['C6H4(NC)', 'Cc1ccc([N+]#[C-])cc1'], ['(NC)2CH', 'CC(C#N)C#N'], ['CH2CN', 'CCC#N']]) expectRead(label, smiles, 6);
+    for (const [label, smiles] of [['CH(NC)Me', 'CC(C)[N+]#[C-]'], ['CH2CH(NC)CO2Me', 'CCC([N+]#[C-])C(=O)OC'], ['CH(NC)2', 'CC([N+]#[C-])[N+]#[C-]'], ['C6H4(NC)', 'Cc1ccc([N+]#[C-])cc1'], ['(NC)2CH', 'CC(C#N)C#N'], ['CH2CN', 'CCC#N'],
+      // (each of the two by itself, however the cyano group is written; and one on the atom after it)
+      ['CH(NC)CN', 'CC(C#N)[N+]#[C-]'], ['CH(NC)C#N', 'CC(C#N)[N+]#[C-]'], ['CH(CN)(NC)', 'CC(C#N)[N+]#[C-]'], ['CH(C#N)NC', 'CC(C#N)[N+]#[C-]'], ['(NC)CH(NC)', 'CC(C#N)[N+]#[C-]'], ['MeCH(NC)', 'CC(C)[N+]#[C-]'], ['CMe2(NC)', 'CC(C)(C)[N+]#[C-]'],
+      ['CH2CH(NC)CO2Na', 'CCC([N+]#[C-])C(=O)O[Na]'], ['Me(NC)CH', 'CC(C)C#N'], ['Ph(NC)CH', 'CC(C#N)c1ccccc1']]) expectRead(label, smiles, 6);
+    for (const [label, smiles] of [['Ph(NC)', 'c1ccccc1[N+]#[C-]'], ['CNC(CH2C#N)(NC)NC', 'C(CC#N)([N+]#[C-])([N+]#[C-])[N+]#[C-]'], ['Pd(NC)2', 'N#C[Pd]C#N']]) expectRead(label, smiles);
+    // (nor saved as a nitrile where the C before the NC is short of a bond)
+    for (const label of ['CH2=CNC', 'PhCH=CNC']) expect([label, read(label, 6).smiles.includes('C#N'), read(label, 6).flags !== '']).toEqual([label, false, true]);
+    // (a hydrogen written before the N makes it an amine)
+    expect(read('CH2HNC', 6).flags).not.toBe('');
     // (a formula of an R says no double bond)
     for (const label of ['CNC2H4', 'C4H6NC']) expect([label, read(label).flags]).not.toEqual([label, '']);
   });
@@ -47,6 +55,9 @@ describe('labels saved as another structure', () => {
     const N = 'N([Si](C)(C)C)[Si](C)(C)C', C = 'C([Si](C)(C)C)[Si](C)(C)C';
     // no source needed: the label written out
     for (const [label, smiles] of [['((Me3Si)2N)2Mg', `[Mg](${N})${N}`], ['Zn((Me3Si)2N)2', `[Zn](${N})${N}`], ['((Me3Si)2N)3P', `P(${N})(${N})${N}`], ['((Me3Si)2CH)2Sn', `[Sn](${C})${C}`], ['((Me3Si)2N)Li', `[Li]${N}`], ['((iPr2N)2P)2O', 'O(P(N(C(C)C)C(C)C)N(C(C)C)C(C)C)P(N(C(C)C)C(C)C)N(C(C)C)C(C)C']]) expectRead(label, smiles);
+    // (a nitrile in brackets is no amide)
+    expect(read('(CH3CH2CN)Li').flags).not.toBe('');
+    expect(read('(CN)Li').smiles).toBe(canonical('[Li]C#N'));
   });
   it('brackets nested deep are read without a long wait', () => {
     for (const label of [`${'('.repeat(14)}Me3Si)2N${')C'.repeat(12)})2Mg`, `${'('.repeat(16)}H2${')C'.repeat(16)}H`]) {
@@ -62,6 +73,7 @@ describe('labels saved as another structure', () => {
       expectRead(label, smiles, 0, -1);
     }
     expectRead('NaSO2H', '[Na+].O=[SH][O-]');
+    expectRead('O2SH-', 'O=[SH][O-]');
     expect(read('HSO3-', 6).flags).not.toBe('');
   });
   it('hydrogens a label doesn\'t show are said with no bond to it, and on a metal, too', () => {
