@@ -222,6 +222,34 @@ describe('a new comment over a resolved one, and what the same save or a later o
   });
 });
 
+describe('a comment that two people wrote on one field at once', () => {
+  const start = async () => {
+    const t = await two(), { a, b } = t, was = seenAll(a.live.session.state);
+    await a.project.setFlag(a.project.compound(C), 'yield', true, 'MA'); later(); await b.project.setFlag(b.project.compound(C), 'yield', true, 'MB'); await a.live.save(); await b.live.save(); const mine = last(a); await sync(t);
+    return { ...t, t, was, mine, open: () => a.live.session.state.conflicts.filter((c) => c.state === 'open'), said: async (): Promise<(string | null)[]> => [(await comments(a))[0], (await comments(b))[0]] };
+  };
+  it('one of them is there still when a rejection of the other is rejected', async () => {
+    const { t, a, b, was, mine, said } = await start();
+    expect((await b.live.review([{ undo: mine }])).isIn).toBe(true); await sync(t);
+    const card = updates(t, was).find((c) => c.what.startsWith('Comment'))!;
+    await a.live.review(card.reject); await sync(t);
+    const now = await said(); expect(now).not.toContain(null); expect((await a.live.save()).problems.concat((await b.live.save()).problems)).toEqual([]);
+  });
+  it('the decision of one can be rejected by the other', async () => {
+    let cards = 0;
+    for (const choice of ['accept', 'reject'] as const) for (const n of [0, 1]) {
+      const { t, a, b, open, said } = await start(), was = seenAll(a.live.session.state), [by, other] = n ? [b, a] : [a, b], before = await said();
+      expect(open()).toHaveLength(1);
+      await by.live.review([{ decide: open()[0].id, choice }]); await sync(t); expect(open()).toEqual([]);
+      // (none when it is as the other one has it)
+      const card = reviewer(other).open(was).filter((c): c is UpdateCard => c.type === 'update').find((c) => c.what.startsWith('Comment')); if (!card) continue;
+      expect([choice, n, await other.live.review(card.reject)]).toMatchObject([choice, n, { isIn: true, stuck: [] }]); await sync(t);
+      expect([choice, n, open().length, await said()]).toEqual([choice, n, 1, before]); cards++;
+    }
+    expect(cards).toBeGreaterThan(1);
+  });
+});
+
 describe('three people', () => {
   const three = async () => {
     const cloud = new Cloud(), pcs = ['LAPTOP', 'DESKTOP-2', 'OFFICE'].map((n) => new Computer(cloud, n)); pcs[0].put('P.chemsi', fixture()); settle(cloud);

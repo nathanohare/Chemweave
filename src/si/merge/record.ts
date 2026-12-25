@@ -683,7 +683,7 @@ function mainThread(thread: string): string | null { const at = parseAnchor(path
  */
 function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
   const { s, view } = w, fieldOf = (t: string): string => mainThread(t) ?? t;
-  /** What was on each field just before and just after that save, for who made it. */
+  /** What was on each field just before and just after that save, for this person: what waits is before them as it is now. */
   let around: Map<string, Map<string, number>[]> | null = null;
   const threads = new Map<string, Set<string>>();
   const threadsOn = (field: string): string[] => {
@@ -717,7 +717,7 @@ function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
     const isMiscounted = (field: string): boolean => {
       if (!around) {
         // (one pass over the history for both)
-        const t = newState(s.start), fields = [...new Set([...about.keys()].map(fieldOf))], count = (): Map<string, number>[] => { const x = t.view(e.who); return fields.map((f) => saidOnField(x, threadsOn(f))); };
+        const t = newState(s.start), fields = [...new Set([...about.keys()].map(fieldOf))], count = (): Map<string, number>[] => { const x = t.view(view.who); return fields.map((f) => saidOnField(x, threadsOn(f))); };
         for (const x of s.entries.slice(0, s.entries.indexOf(e))) t.add(x);
         const was = count(); t.add(e); const then = count();
         around = new Map(fields.map((f, k) => [f, [was[k], then[k]]]));
