@@ -11,6 +11,7 @@ import { ask, Field } from './ask';
 import type { Sheet } from '../sheet/workbook';
 import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, keyOf, parseCellRef, rangeName, type Range } from '../sheet/refs';
 import { cellHoldsContent } from '../sheet/cell-holds';
+import { isPercent } from '../sheet/values';
 import { inTheWay, inTheWayText } from '../sheet/placement';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
@@ -381,7 +382,7 @@ export class SheetCharts {
     if (!got) return;
     const svg = got.format === 'svg';
     const type = svg ? SVG : PICTURE;
-    const name = `${(plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|_^{}]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
+    const name = `${(plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
     await saveCopy(name, type, async (where) => {
       const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)));
       const data = svg ? itemsToSvg(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer());
@@ -734,9 +735,6 @@ export function withPalette(c: Chart, palette: string): Chart {
 
 /** Can a chart of this kind be stacked (columns, bars, areas and lines)? */
 export const canStack = (k: ChartKind): boolean => k === 'column' || k === 'bar' || k === 'area' || k === 'line';
-
-/** Does a number format show a share as percent (0%, 0.0%; not a percent sign typed as text, 0"%")? */
-const isPercent = (fmt: string | undefined): boolean => !!fmt && fmt.replace(/"[^"]*"|\\./g, '').includes('%');
 
 /**
  * A chart stacked or not, and to 100% or not (100% only when stacked). Turning 100% on or off

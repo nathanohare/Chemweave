@@ -308,8 +308,10 @@ describe('what the outside review of this group found', () => {
   it('leaves a metal dimer, a salt with a metal in its cation and a phosphine in their brackets', () => {
     // ([Rh(cod)Cl]2− is two units and one minus, not a charge of two (bracketCharge))
     expect(labelGraph('[Rh(cod)Cl]2-', 0)).toBeNull();
-    // ([Cu(NH3)4]2SO4 in round brackets would be two coppers bonded to the sulfur)
-    expect(warnings('[Cu(NH3)4]2SO4', 0).join(' ')).toContain("can't be read as chemistry");
+    // ([Cu(NH3)4]2SO4 in round brackets would be two coppers bonded to the sulfur, a sulfur with eight bonds:
+    // it is left unread. Alone it is read as the formula of a compound, which says nothing of its own)
+    expect(labelGraph('[Cu(NH3)4]2SO4', 0)).toBeNull();
+    expect(warnings('[Cu(NH3)4]2SO4', 1).join(' ')).toContain("can't be read as chemistry");
     // (a phosphine's name read whole, as it is without the brackets: never platinum with butyls)
     expect(formula('[PtBu2Me]+')).toBe('C9H21Pt+');
     // (one symbol or one abbreviation in brackets is that element's ion or that group's)

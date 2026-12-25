@@ -7,6 +7,7 @@ import type { Attachment, AttachSide, Caption, Doc, Justify, TextRun } from '../
 import type { DocStyle, TiedLook } from '../style';
 import { defaultGap } from './attached';
 import { plainText } from '../richtext';
+import { SMALL_FORMULAS } from '../chem/small-formulas';
 
 export type LookRole = 'label' | 'caption';
 
@@ -108,9 +109,6 @@ export function lookPatch(doc: Doc, c: Caption, atoms: Iterable<number>): Partia
   const fresh = lookCaption(doc, role, atoms, c.runs, rest);
   return { runs: fresh.runs, justify: fresh.justify, attach: fresh.attach };
 }
-
-/** Small molecules whose formulas are written as an ID can be (S4, TS2). Those that are as often an ID (S8, I2, P4) are left out. */
-const SMALL_FORMULAS = new Set(['H2', 'N2', 'O2', 'O3', 'CO2', 'CS2', 'CH4', 'NH3', 'ND3', 'PH3', 'NO2', 'SO2', 'SO3', 'SF4', 'SF6', 'BH3', 'BF3', 'PF3', 'PF5', 'NF3', 'CF4', 'CD4', 'CI4', 'UF6']);
 
 /**
  * Does this text read as a compound ID (12, 3a, S4, 12′, iv, B, (±)-7)? Linked text that does is

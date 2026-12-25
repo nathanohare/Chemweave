@@ -2068,6 +2068,9 @@ class DocxReader {
     });
   }
 
+  /** The embedded parts kept last, one after another: their places in the text read (`out`). */
+  private keptRun: { out: object | null; from: number; to: number } = { out: null, from: 0, to: 0 };
+
   /** An embedded part that isn't shown: a line saying so in its place, and the part kept to write back there. */
   private keepChunk(el: Element, path: string): void {
     let key = this.chunkKeys.get(path);
@@ -2085,7 +2088,9 @@ class DocxReader {
     this.objects[id] = { kind: 'field', code: 'word', instr: ` ${CHUNK_FIELD} ${key} `, text: CHUNK_TEXT };
     const base = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
     const ps = cleanPara({ ...this.takePage(), section: this.takeBreak(), ...(this.ccBlock ? { cc: this.ccBlock } : {}) });
+    if (this.keptRun.out !== this.out || this.keptRun.to !== this.out.length) this.keptRun = { out: this.out, from: this.out.length, to: 0 };
     this.out.push({ ps, runs: [{ ...this.runStyle(base), obj: id, text: OBJECT_CHAR }], mark: this.runStyle(base), style: 'Normal', contextual: false });
+    this.keptRun.to = this.out.length;
   }
 
   /** Mendeley Cite's bibliography (a content control of paragraphs): ours, worked out here, in a paragraph of its own. */
@@ -2562,9 +2567,9 @@ class DocxReader {
     // a paragraph that carries on the list item above (Shift+Enter), as written here: our hidden
     // bookmark (CONT_MARK) beside Word's "no numbering" (list 0, which is all it means for any
     // other paragraph: ECMA-376 Part 1, 17.9.18) and the indent it was written with, straight
-    // after a list item. Its indent or numbering changed in Word since: a paragraph as Word has it.
+    // after a list item (or after the embedded parts kept between the two). Its indent or numbering changed in Word since: a paragraph as Word has it.
     let cont = false;
-    const dn = kid(pPr, 'numPr'), prev = this.out[this.out.length - 1], ind = kid(pPr, 'ind');
+    const dn = kid(pPr, 'numPr'), prev = this.out[(this.keptRun.out === this.out && this.keptRun.to === this.out.length ? this.keptRun.from : this.out.length) - 1], ind = kid(pPr, 'ind');
     const contAt = ownMark(this.a.bind(this), kids(el, 'bookmarkStart'), 'Cont');
     if (!list && contAt !== null && dn && this.a(kid(dn, 'numId')) === '0' && kid(dn, 'ilvl') && (this.a(ind, 'left') ?? this.a(ind, 'start')) === contAt
       && (this.a(ind, 'firstLine') ?? '0') === '0' && !this.a(ind, 'hanging') && prev && !prev.table && prev.ps.list) {

@@ -435,7 +435,8 @@ export function ownSchemeId(given: (SchemeLevel | undefined)[]): string | null {
   const levels = given.slice(0, 9).map((l, i): SchemeLevel => l
     ?? (given.slice(i + 1, 9).some((d) => d?.text.includes(`%${i + 1}`)) ? { fmt: 'decimal', text: `%${i + 1}.` } : LIST_SCHEMES[0].levels[i]));
   if (levels.some((l) => /[\t|]/.test(l.text))) return null;
-  return OWN + levels.map((l) => FMT_CODE[l.fmt] + l.text).join('\t');
+  // (a line break in a label, from a damaged file, is a space: a file's label is one line)
+  return OWN + levels.map((l) => FMT_CODE[l.fmt] + l.text.replace(/[\r\n\v]/g, ' ')).join('\t');
 }
 
 function ownScheme(id: string): ListScheme | null {

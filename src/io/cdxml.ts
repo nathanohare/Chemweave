@@ -3308,8 +3308,11 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
  */
 export function chargelessSpan(text: string, charge: number | undefined): { from: number; to: number } {
   const span = writtenCharge(text, charge);
-  // (the space or the ^ before a charge at the end goes with it: Fe(CN)6 4-, Fe(CN)6^4-)
-  if (span.to < text.length) while (span.to > span.from + 1 && /[ ^]/.test(text[span.to - 1])) span.to--;
+  // (the space or the ^ before a charge at the end goes with it, Fe(CN)6 4-, Fe(CN)6^4-, and the 1 of [Fe(CN)6]1−)
+  if (span.to < text.length) {
+    if (Math.abs(charge!) === 1 && /(?:\]|\s)1$/.test(text.slice(0, span.to))) span.to--;
+    while (span.to > span.from + 1 && /[\s^]/.test(text[span.to - 1])) span.to--;
+  }
   return span;
 }
 

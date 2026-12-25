@@ -7,7 +7,7 @@
 // hydrogens (OH for a hydroxyl radical, CH for a methine), the way ChemDraw does, and writes the
 // count back out from that label. A label can always be typed over by hand.
 
-import { chargeDigitAt } from './typed-charge';
+import { chargeDigitAt, plainSigns, raisedCharge, severalAtoms } from './typed-charge';
 import { hasImplicitH, implicitHydrogens, maxValence, statedH, SYMBOLS } from './elements';
 
 /** Electrons a radical keeps from bonding: 1 for a doublet, 2 for a singlet or a triplet. */
@@ -31,8 +31,14 @@ export function labelHydrogens(label: string, z: number): number | null {
  * NHMe2+ two methyls); of two digits the last can be the charge (SO42−, Hg22+: chargeDigitAt).
  */
 export function labelWithoutCharge(label: string, z: number): string {
-  const t = label.trim(), sign = t.replace(/[+\-−]+\d*$/, '');
+  // (the 2 of O2⁻ counts its atoms: a label of its own, not one oxygen's)
+  if (severalAtoms(label)) return label.trim();
+  const raised = raisedCharge(label.trim());
+  if (raised) return label.trim().slice(0, raised.at);
+  const t = plainSigns(label.trim()), sign = t.replace(/[+\-−]+\d*$/, '');
   if (labelHydrogens(sign, z) !== null || sign === t) return sign;
+  // (a digit set apart is the charge's, ZrCl 1+)
+  if (/\s\d[+\-−]$/.test(t)) return t.slice(0, -2).trimEnd();
   const at = chargeDigitAt(t);
   if (at !== undefined) return t.slice(0, at);
   return sign.replace(/^([A-Z][a-z]?)\d$/, '$1');

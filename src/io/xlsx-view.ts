@@ -10,7 +10,7 @@ import type { Sheet, Workbook } from '../sheet/workbook';
 import type { SheetViewOpts, CustomView, CustomSheetView } from '../sheet/views';
 import { SparklineGroup, SparkKind, SparkAxisLimit, SPARK_DEFAULTS, newSparkId } from '../sheet/sparklines';
 import { WorkbookTheme, SCHEME_ELEMENTS, readThemeParts, DEFAULT_THEME, sameTheme } from '../sheet/themes';
-import { cellName, quoteSheet, parseRange } from '../sheet/refs';
+import { cellName, quoteSheet, parseCellRef, parseRange } from '../sheet/refs';
 import type { RichValues } from './xlsx-rich';
 import { themeSlotHex } from './dml-color';
 
@@ -146,11 +146,10 @@ export function readSparklines(ws: Element, sheet: string, theme: (el: Element |
     const items = Array.from(el.getElementsByTagNameNS(X14_NS, 'sparkline')).flatMap((sp) => {
       const f = bareFormula(sp.getElementsByTagNameNS(XM_NS, 'f')[0]?.textContent).trim();
       const ref = sp.getElementsByTagNameNS(XM_NS, 'sqref')[0]?.textContent?.trim() ?? '';
-      const m = /^([A-Z]+)(\d+)$/.exec(ref.replace(/\$/g, ''));
+      // (a cell past the sheet's edge, in a damaged file, is none)
+      const m = parseCellRef(ref);
       if (!f || !m) return [];
-      let c = 0;
-      for (const ch of m[1]) c = c * 26 + ch.charCodeAt(0) - 64;
-      return [{ row: Number(m[2]) - 1, col: c - 1, data: refHere(f) }];
+      return [{ row: m.row, col: m.col, data: refHere(f) }];
     });
     if (!items.length) continue;
     // the group's own xm:f, beside its sparklines: the dates its points stand at (MS-XLSX CT_SparklineGroup, dateAxis)
@@ -229,10 +228,8 @@ export function readCustomViews(root: Element, sheets: { name: string; ws: Eleme
         ...(zoom !== 100 && zoom >= 10 && zoom <= 400 ? { zoom } : {}),
       };
       const cell = kid(sv, 'selection')?.getAttribute('activeCell') ?? 'A1';
-      const m = /^([A-Z]+)(\d+)$/.exec(cell);
-      let c = 0;
-      for (const ch of m?.[1] ?? 'A') c = c * 26 + ch.charCodeAt(0) - 64;
-      parts.push({ sheet, hiddenRows: [], hiddenCols: [], view: Object.keys(o).length ? o : null, active: [Number(m?.[2] ?? 1) - 1, c - 1] });
+      const m = parseCellRef(cell);
+      parts.push({ sheet, hiddenRows: [], hiddenCols: [], view: Object.keys(o).length ? o : null, active: [m?.row ?? 0, m?.col ?? 0] });
     }
     // (activeSheetId is the sheet's sheetId, 18.2.4, which needn't be its place once sheets were taken out or moved)
     const active = sheets.find((x) => x.sheetId === activeId) ?? (sheets.some((x) => x.sheetId !== undefined) ? undefined : sheets[activeId - 1]);
