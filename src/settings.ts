@@ -814,7 +814,7 @@ export function settingsSet(keys: readonly string[]): void {
 }
 
 /** Settings of separate choices by name, and lists of things with a name each: what two tabs changed in one of them is put together. (Any other is one choice: the last one made.) */
-const BY_FIELD: ReadonlySet<string> = new Set(['hotkeys', 'nicknames', 'guides', 'autoChemRules', 'chemCheckRules', 'cursorAids', 'templatesOnNew', 'pasteLabels', 'modeColours', 'slidePanes']);
+const BY_FIELD: ReadonlySet<string> = new Set(['hotkeys', 'nicknames', 'guides', 'autoChemRules', 'chemCheckRules', 'cursorAids', 'templatesOnNew', 'pasteLabels', 'modeColours', 'slidePanes', 'ai', 'focal', 'depthShade', 'siPreview']);
 const BY_NAME: ReadonlySet<string> = new Set(['templates', 'slideThemes', 'palettes', 'myStyles', 'darkPalettes', 'highlightLooks', 'formatFavorites', 'quickParts', 'dictionary', 'replacements']);
 /** Settings that say something only together: a style, and what is changed in it. */
 const TOGETHER: readonly (readonly string[])[] = [['citeStyle', 'citeOptions']];
@@ -822,21 +822,33 @@ const TOGETHER: readonly (readonly string[])[] = [['citeStyle', 'citeOptions']];
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 /** `theirs` with what was changed from `was` to `now`, field by field. */
 function withFields(theirs: unknown, was: unknown, now: unknown): unknown {
-  if (!isMap(theirs) || !isMap(was) || !isMap(now)) return now;
-  const out = new Map(Object.entries(theirs));
-  for (const f of new Set([...Object.keys(was), ...Object.keys(now)])) {
-    const a = Object.hasOwn(was, f) ? was[f] : undefined, b = Object.hasOwn(now, f) ? now[f] : undefined;
+  // (a group of choices this window or the other has none of yet, a shortcut context nobody has
+  // changed here, stands for an empty one: what the other tab put in it is kept)
+  if (!isMap(now) && !isMap(was)) return now;
+  if (!isMap(theirs) && !isMap(now)) return now;
+  const they = isMap(theirs) ? theirs : {}, had = isMap(was) ? was : {}, has = isMap(now) ? now : {};
+  const out = new Map(Object.entries(they));
+  for (const f of new Set([...Object.keys(had), ...Object.keys(has)])) {
+    const a = Object.hasOwn(had, f) ? had[f] : undefined, b = Object.hasOwn(has, f) ? has[f] : undefined;
     if (JSON.stringify(a) === JSON.stringify(b)) continue;
-    if (b === undefined) out.delete(f); else out.set(f, withFields(out.get(f), a, b));
+    // (emptied here: the fields this window had go, and what the other tab put there stays; the group goes only when nothing is left)
+    if (b === undefined && isMap(a) && isMap(out.get(f))) {
+      const left = withFields(out.get(f), a, {});
+      if (isMap(left) && Object.keys(left).length) out.set(f, left); else out.delete(f);
+    } else if (b === undefined) out.delete(f);
+    else out.set(f, withFields(out.get(f), a, b));
   }
+  if (!isMap(now) && !out.size) return now;
   return Object.fromEntries(out);
 }
-/** A list's things by their names (a word is its own, a replacement's the text typed); null when two have one name, or one has none. */
+/** A list's things by what names each (its id where it has one, else its name: a word is its own, a replacement's the text typed); null when one has neither, or two have the same. */
 function byName(list: unknown): Map<string, unknown> | null {
   if (!Array.isArray(list)) return null;
   const out = new Map<string, unknown>();
   for (const x of list) {
-    const name: unknown = typeof x === 'string' ? x : Array.isArray(x) ? x[0] : isMap(x) ? x.name : null;
+    // (a template or a slide theme is told by its id, which stays as its name is typed over)
+    const id: unknown = isMap(x) && (typeof x.id === 'string' || typeof x.id === 'number') ? `id:${String(x.id)}` : null;
+    const name: unknown = id ?? (typeof x === 'string' ? x : Array.isArray(x) ? x[0] : isMap(x) ? x.name : null);
     if (typeof name !== 'string' || out.has(name)) return null;
     out.set(name, x);
   }

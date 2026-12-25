@@ -462,4 +462,19 @@ describe('a card darker than light gray', () => {
     for (let i = 0; i < 300 * 300; i++) for (let c = 0; c < 3; c++) tint.data[i * 4 + c] += (i * 7 + c) % 5 - 2;
     expect(cardPixels(tint, 20).reduce((n, x) => n + x, 0)).toBe(300 * 300);
   });
+
+  it('keeps colored ink where a solid patch of it is too small for a card', () => {
+    const p = carded();
+    const orange = [255, 178, 81];
+    // (a solid block of that orange, under the 2% of the picture a card covers: 60 by 60 of 700 by 300)
+    for (let y = 60; y < 110; y++) for (let x = 500; x < 550; x++) p.data.set([...orange, 255], (y * 700 + x) * 4);
+    // (and a line of the same orange over the card, well away from the block)
+    for (let y = 200; y < 206; y++) for (let x = 60; x < 180; x++) p.data.set([...orange, 255], (y * 700 + x) * 4);
+    expect(50 * 50 + 6 * 120).toBeLessThan(0.02 * 700 * 300);
+    const card = cardPixels(p, 20);
+    expect(card[202 * 700 + 100]).toBe(0);
+    expect(card[80 * 700 + 520]).toBe(0);
+    expect(card[250 * 700 + 100]).toBe(1);
+    expect(card[250 * 700 + 200]).toBe(1);
+  });
 });

@@ -278,9 +278,19 @@ export function cardPixels(p: Pixels, side: number): Uint8Array {
   // (a square of one gray can hold two colors, ink as light as its card: the middle has to be the color of its edges)
   const r = (squareOf(side) >> 1) - 1, W = p.width, even = (k: number) => [-1, 0, 1].every((y) => [-1, 0, 1].every((x) => near(k, k + r * (y * W + x))));
   // (one pixel for each color the cards have; more than 20 are a photo's, told by the gray alone)
-  const cards: number[] = [];
-  for (const k of squares) if (tones[gray[k]] && !cards.some((c) => near(c, k)) && even(k) && cards.push(k) > 20) break;
-  for (let i = 0; i < n; i++) if (tones[gray[i]] && (cards.length > 20 || d[i * 4 + 3] < 255 || cards.some((c) => near(c, i)))) on[i] = 1;
+  const found: number[] = [];
+  for (const k of squares) if (tones[gray[k]] && !found.some((c) => near(c, k)) && even(k) && found.push(k) > 20) break;
+  // (a card covers at least the 2% of the picture paperTones asks of its gray: a small patch of
+  // one color that happens to be as light as a card is ink, and its color is no card's)
+  const over = new Uint32Array(found.length);
+  for (let i = 0; i < n; i++) {
+    if (!tones[gray[i]]) continue;
+    const c = found.findIndex((k) => near(k, i));
+    if (c >= 0) over[c]++;
+  }
+  const least = 0.02 * n;
+  const cards = found.length > 20 ? found : found.filter((_, c) => over[c] >= least);
+  for (let i = 0; i < n; i++) if (tones[gray[i]] && (found.length > 20 || d[i * 4 + 3] < 255 || cards.some((c) => near(c, i)))) on[i] = 1;
   return on;
 }
 

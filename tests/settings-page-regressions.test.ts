@@ -324,6 +324,16 @@ it('Reset Page on Structure Drawing keeps the depth shading colors and the Distr
   expect(s.focal).toEqual({ ...before.focal, look: DEFAULT_SETTINGS.focal.look });
 });
 
+it('Reset Page writes the keys it resets in part over another tab\'s', () => {
+  const set: string[][] = [];
+  shell<() => void>(shellFunction('resetSettingsKeys'), pageReset('drawingPreferences'), {
+    DEFAULT_SETTINGS, currentSettings: () => DEFAULT_SETTINGS, applySettings: () => {}, settingsSet: (keys: string[]) => set.push(keys), storeSettings: () => {},
+  })();
+  // (the Structure Drawing page resets only some fields of these two, and they must still be saved over another tab's)
+  expect(set[0]).toContain('depthShade');
+  expect(set[0]).toContain('focal');
+});
+
 /** Run a main.ts function with `vars` as its globals and a harmless stand-in for every other name it uses. */
 function scoped<T>(name: string, vars: Record<string, unknown>, also: string[] = []): T {
   const any: unknown = new Proxy(function () {}, {

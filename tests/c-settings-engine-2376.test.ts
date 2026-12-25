@@ -84,6 +84,43 @@ describe('settings changed in two browser tabs', () => {
     expect(got.keys).toContain('snapAngleStep');
     for (const k of ['ai', 'recentFiles', 'fixedLength']) expect(got.keys).not.toContain(k);
   });
+
+  it('keep the shortcuts of a context the other tab started, and one emptied here', async () => {
+    await (await tab()).save({ hotkeys: { canvas: { 'Ctrl+1': 'bondSingle' } } } as never);
+    const [a, b] = await both();
+    // (a context neither tab had: the other tab's shortcut in it stays)
+    await a.save({ hotkeys: { canvas: { 'Ctrl+1': 'bondSingle' }, sheet: { 'Ctrl+2': 'fillDown' } } } as never);
+    await b.save({ hotkeys: { canvas: { 'Ctrl+1': 'bondSingle' }, document: { 'Ctrl+3': 'insertCitation' } } } as never);
+    expect(stored().hotkeys).toEqual({ canvas: { 'Ctrl+1': 'bondSingle' }, sheet: { 'Ctrl+2': 'fillDown' }, document: { 'Ctrl+3': 'insertCitation' } });
+    // (a context emptied here goes only where the other tab put nothing in it)
+    const [c, d] = await both();
+    await d.save({ hotkeys: { canvas: { 'Ctrl+1': 'bondSingle' }, sheet: { 'Ctrl+2': 'fillDown', 'Ctrl+4': 'fillRight' }, document: { 'Ctrl+3': 'insertCitation' } } } as never);
+    await c.save({ hotkeys: { canvas: { 'Ctrl+1': 'bondSingle' }, document: { 'Ctrl+3': 'insertCitation' } } } as never);
+    expect(stored().hotkeys).toEqual({ canvas: { 'Ctrl+1': 'bondSingle' }, sheet: { 'Ctrl+4': 'fillRight' }, document: { 'Ctrl+3': 'insertCitation' } });
+  });
+
+  it('keep the other tab\'s AI settings when a file changes only how the Assistant looks', async () => {
+    await (await tab()).save({ ai: { service: 'local', assistantLook: 'panel' } } as never);
+    const [a, b] = await both();
+    await b.save({ ai: { service: 'local', assistantLook: 'panel', model: 'theirs' } } as never);
+    const got = a.m.importSettings(JSON.stringify({ app: 'Chem Illustrator', kind: 'settings', version: 1, ai: { assistantLook: 'window' } }), a.s)!;
+    a.m.settingsSet(got.keys);
+    a.s = got.settings;
+    a.m.saveSettings(a.s);
+    await a.m.flushSettings();
+    expect(stored().ai).toMatchObject({ assistantLook: 'window', model: 'theirs' });
+  });
+
+  it('keep both tabs\' templates where two have one name', async () => {
+    const t = (id: string, name: string) => ({ id, name, atoms: [[0, 0, 'C']], bonds: [] });
+    await (await tab()).save({ templates: [t('1', 'Ring'), t('2', 'Ring')] } as never);
+    const [a, b] = await both();
+    // (the same two, one of them renamed here)
+    await a.save({ templates: a.s.templates.map((x) => (x.id === '1' ? { ...x, name: 'Ring A' } : x)) });
+    await b.save({ templates: [...b.s.templates, t('3', 'New') as never] });
+    expect(stored().templates.map((x: { id: string; name: string }) => `${x.id}:${x.name}`)).toEqual(['1:Ring A', '2:Ring', '3:New']);
+  });
+
   it('are written whole where the stored ones are damaged or gone, and again after a full storage', async () => {
     await (await tab()).save({ snapAngleStep: 15 });
     const a = await tab();
