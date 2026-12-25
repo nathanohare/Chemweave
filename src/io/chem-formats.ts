@@ -3271,9 +3271,10 @@ const multicentreNote = (n: number) => (n ? ['hapto (η) and variable attachment
  * The drawing's structures, straight arrows, + signs and text, in bond-length units with y upwards.
  * Hapto and variable attachment bonds are kept (as molfile multicentre bonds) only with
  * `multicentres`; otherwise left out (a hapto complex then in the engine's ionic form) and counted in `multicentreLeft`.
+ * With `partials` (a CML file, which has them), partial bonds are kept, as order 0.5.
  * With `repeatUnits` (a Ketcher, Marvin, SD or RXN file, which keep them), the repeat groups not drawn out come as FMol.units.
  */
-export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: boolean; repeatUnits?: 'ket' | 'mrv' | 'mol' } = {}): { scene: FScene; unknown: string[]; unknownInStep: string[]; step: boolean; stepArrow?: number; multicentreLeft: number; quadrupleLeft: number; ionicLeft: number; partialLeft: number; wedgesUnsaid: number; wedgesUnsaidInStep: number; partialAsHapto: number; ionicLeftInStep: number; partialLeftInStep: number; partialAsHaptoInStep: number; quadrupleLeftInStep: number; numberedLeft: number; numberedLeftInStep: number; repeatsDrawnOut: number; repeatsDrawnOutInStep: number; unitLabelsLeft: number; unitLabelsLeftInStep: number; unitLabelsUnclear: number; hiddenText: number; textLeft?: string[] } {
+export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: boolean; repeatUnits?: 'ket' | 'mrv' | 'mol'; partials?: boolean } = {}): { scene: FScene; unknown: string[]; unknownInStep: string[]; step: boolean; stepArrow?: number; multicentreLeft: number; quadrupleLeft: number; ionicLeft: number; partialLeft: number; wedgesUnsaid: number; wedgesUnsaidInStep: number; partialAsHapto: number; ionicLeftInStep: number; partialLeftInStep: number; partialAsHaptoInStep: number; quadrupleLeftInStep: number; numberedLeft: number; numberedLeftInStep: number; repeatsDrawnOut: number; repeatsDrawnOutInStep: number; unitLabelsLeft: number; unitLabelsLeftInStep: number; unitLabelsUnclear: number; hiddenText: number; textLeft?: string[] } {
   let multicentreLeft = 0, quadrupleLeft = 0, ionicLeft = 0, partialLeft = 0, wedgesUnsaid = 0, wedgesUnsaidInStep = 0, partialAsHapto = 0;
   // (those of the first step's structures apart, for an RXN file, which holds only them)
   let ionicLeftInStep = 0, partialLeftInStep = 0, partialAsHaptoInStep = 0, quadrupleLeftInStep = 0;
@@ -3367,11 +3368,12 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
     multicentreLeft += ex.multicentreLeft ?? 0;
     quadrupleLeft += ex.quadrupleAsSingle ?? 0;
     ionicLeft += ex.ionicLeft ?? 0;
-    partialLeft += ex.partialLeft ?? 0;
+    if (!o.partials) partialLeft += ex.partialLeft ?? 0;
     wedgesUnsaid += ex.wedgesUnsaid ?? 0;
     partialAsHapto += ex.partialAsHapto ?? 0;
     if (roleOf.has(it.ref)) { wedgesUnsaidInStep += ex.wedgesUnsaid ?? 0; ionicLeftInStep += ex.ionicLeft ?? 0; partialLeftInStep += ex.partialLeft ?? 0; partialAsHaptoInStep += ex.partialAsHapto ?? 0; quadrupleLeftInStep += ex.quadrupleAsSingle ?? 0; }
     const mol = readMolfile(ex.molblock, { keepSup: true });
+    if (mol && o.partials) for (const [a, b] of ex.partials ?? []) mol.bonds.push({ a, b, order: PARTIAL });
     // (the numbered ones the file won't keep: one whose units can't be told apart in the molfile isn't in it)
     // (nor one the format has no place for: unitsFit)
     const kept = new Set<number>(), found = new Set<number>();
@@ -3805,7 +3807,7 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
     return `${ind}<atom id="${aid(i)}" elementType="${el}"${more} x2="${fx(a.x)}" y2="${fx(a.y)}"${label ? `>${label}</atom>` : '/>'}`;
   };
   const bondXml = (b: FBond, i: number, ind: string, from: string, to: string) => {
-    const order = b.order === 1.5 ? 'A' : b.order === 2 ? '2' : b.order === 3 ? '3' : '1';
+    const order = b.order === 1.5 ? 'A' : b.order === 2 ? '2' : b.order === 3 ? '3' : b.order === PARTIAL ? 'partial01' : '1';
     const conv = b.dative && mrv ? ' convention="cxn:coord"' : '';
     const st = b.stereo === 'wedge' ? 'W' : b.stereo === 'hash' ? 'H' : '';
     const open = `${ind}<bond id="b${first + i}" atomRefs2="${from} ${to}"${conv ? conv : ` order="${order}"`}`;
@@ -3891,7 +3893,7 @@ export function writeMrvFile(doc: Doc): WrittenChem {
     out.push(`  <MTextBox id="o${oid++}" fontScale="10.0" halign="CENTER" valign="TOP" autoSize="true"><Field name="text"><![CDATA[${xmlChars(t.text).replace(/]]>/g, ']]]]><![CDATA[>')}]]></Field><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y - h / 2)}"/><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y - h / 2)}"/></MTextBox>`);
   }
   out.push('</MDocument>', '</cml>');
-  const notes = [...hiddenTextNote(got.hiddenText), ...bondNotes(scene.mols, true), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got), ...unsaidNote(got.wedgesUnsaid), ...numberedLeftNote(got.numberedLeft, 'a Marvin file holds a count only on a group joined by two bonds or none'), ...nestedNote(got.repeatsDrawnOut), ...unitLabelsNote(got.unitLabelsLeft - got.unitLabelsUnclear, 'a Marvin file holds one only with a label of up to 40 characters, on a unit joined by two bonds or none'), ...unitLabelsNote(got.unitLabelsUnclear, UNIT_UNCLEAR),
+  const notes = [...hiddenTextNote(got.hiddenText), ...bondNotes(scene.mols, true), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got), ...unsaidNote(got.wedgesUnsaid), ...numberedLeftNote(got.numberedLeft, 'a Marvin file holds a count only on a group joined by two bonds or none'), ...nestedNote(got.repeatsDrawnOut), ...unitLabelsNote(got.unitLabelsLeft - got.unitLabelsUnclear, 'a Marvin file holds one only with a label of up to 40 characters'), ...unitLabelsNote(got.unitLabelsUnclear, UNIT_UNCLEAR),
     ...(plainKinds ? [`${plainKinds} retrosynthetic, equilibrium or resonance arrow${plainKinds === 1 ? ' is' : 's are'} saved as ${plainKinds === 1 ? 'a plain arrow' : 'plain arrows'}: a Marvin document keeps the kind only for the reaction's own arrow`] : [])];
   return { text: out.join('\n') + '\n', unknown: got.unknown, ...(notes.length ? { notes } : {}) };
 }
@@ -3902,7 +3904,7 @@ export function writeMrvFile(doc: Doc): WrittenChem {
  * map numbers outside the reaction, or with no partner, have no place in CML and are said.
  */
 export function writeCmlFile(doc: Doc): WrittenChem {
-  const got = docToScene(doc);
+  const got = docToScene(doc, { partials: true });
   const scene = scaled(got.scene, 1.54);
   let next = 1, mid = 1;
   const firsts = new Map<FMol, number>();

@@ -9,7 +9,7 @@ import { oneCharge } from '../label-charge';
 import { Doc, isOxideBond, oxideStart, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, usedStereoGroups, type Atom, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { haptoKekule, lineLigands } from './hapto-kekule';
-import { GROUP_13, SYMBOLS, elementNumber, hasImplicitH, hypervalentAnionMax, implicitHydrogens, statedH, isMetal, maxValence, negativeChargeSite, tablePosition, valenceOfBonds } from './elements';
+import { GROUP_13, SYMBOLS, elementNumber, hasImplicitH, hypervalentAnionMax, implicitHydrogens, statedH, isMetal, maxValence, negativeChargeSite, negativeChargeSites, tablePosition, valenceOfBonds } from './elements';
 import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
 import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph } from './labels';
@@ -67,6 +67,8 @@ export interface MolExport {
   /** Ionic and partial bonds left out, by kind: a molfile has no bond type for them. */
   ionicLeft?: number;
   partialLeft?: number;
+  /** Those partial bonds, by their atoms in the molfile (0-based), for a format that has them (CML's partial01). */
+  partials?: [number, number][];
   /** Wedges written as plain bonds: from a label that doesn't say which side its groups are on, CMe(OH) between two bonds (unsaidWedges). */
   wedgesUnsaid?: number;
   /** A metal's partial bonds to atoms bonded to one another, written as one hapto bond from them (partialContacts). */
@@ -1511,8 +1513,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (and with a double bond from it, =CMe–, whose E or Z the group's place shows)
     const shown = doc.degree(id) > 1 && (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order === 2 || wedgeEnd(doc, b)?.at === id; });
     if (files || marked || shown || bridgeEnd.has(id)) {
-      // (not by a hydrogen or an ionic bond, which is no side of the label's own)
-      const joins = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b.display !== 'hydrogen' && b.display !== 'ionic');
+      // (not by a hydrogen or an ionic bond, which is no side of the label's own, but for the ionic one of a diazoalkane's N2 to its metal)
+      const joins = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b.display !== 'hydrogen' && (b.display !== 'ionic' || b.id === bridgeEnd.get(id)?.gives));
       const near = joins.map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => inSet.has(n)).map((n) => stand?.moves.get(n) ?? doc.atoms.get(n)!);
       const mx = near.reduce((t, p) => t + (p.x - first.x) / L, 0) / (near.length || 1), my = near.reduce((t, p) => t - (p.y - first.y) / L, 0) / (near.length || 1);
       const len = Math.hypot(x - mx, y - my);
@@ -1541,6 +1543,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // SO3 − the sulfonate's; review F1d-R02)
     const q = inGraph ? 0 : a.charge + (charged.get(id) ?? 0);
     let qAt = 0;
+    // (a ligand's charge of two or more, salen's 2−: one on each of its donors, negativeChargeSites)
+    let shared: number[] | null = null;
     // (a label written ligand first and bonded by a later atom, ClPtCH2: the metal's charge, not the Cl's)
     const metalAt = q && labelAt.has(id) ? chargedMetal(a.label!, g, new Set((doc.adj.get(id) ?? []).map((bid) => endOf(id, doc.bonds.get(bid)!) - base))) : undefined;
     if (metalAt !== undefined) qAt = metalAt;
@@ -1558,7 +1562,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       for (const [k, orders] of met) used[k] += valenceOfBonds(orders);
       // (B of B(OH)3 − takes it with its four bonds, as a borate is drawn; review F1e-R02)
       qAt = labelChargeOnRing(doc, a) ? 0 : negativeChargeSite(g.atoms, used, 0, q, undefined, g.bonds);
+      if (q < -1 && qAt >= 0 && NICKNAMES[a.label!] && !g.atoms.some((x) => isMetal(x.z))) shared = negativeChargeSites(g.atoms, g.bonds, -q, (k) => !g.atoms[k].dummy);
     }
+    const given = (k: number): number => (shared ? (shared.includes(k) ? -1 : 0) : k === qAt ? q : 0);
     // A bonded label that is its element with the hydrogens it shows (N, NH on a methyl) means that
     // atom with those hydrogens, whatever the valence rule gives (maintainer, 2026-11-23): its valence is
     // written (V2000 vvv, V3000 VAL=; BIOVIA CTfile Formats), so the engine and every reader take
@@ -1618,13 +1624,13 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         if (!hasImplicitH(ga.z) || [15, 33, 50].includes(ga.z)) {
           // (hydrogens written on an element the engine counts otherwise, the SnH2 or PbH2 of a label: kept by its valence)
           // (a metal whose label says it has none, (PPh3)2SnCl2 or (THF)2Pb: its bonds only)
-          const v = ga.hCount === 0 && isMetal(ga.z) ? Math.round(used[k] - coordAt[k]) : statedValence(ga, used[k] - coordAt[k], ga.charge + (k === qAt ? q : 0), pairs.some((b) => b.order === 2 && (b.a === k || b.b === k)), isocyanides[k]);
+          const v = ga.hCount === 0 && isMetal(ga.z) ? Math.round(used[k] - coordAt[k]) : statedValence(ga, used[k] - coordAt[k], ga.charge + given(k), pairs.some((b) => b.order === 2 && (b.a === k || b.b === k)), isocyanides[k]);
           if (v !== undefined) { fixed.set(k, { val: v, rad: 0 }); return; }
           if (!hasImplicitH(ga.z)) return;
         }
         // (and the Ge of GeCl2, the C of a carbene written in a metal's label, Pd(IMes)Cl2, its pair given to the metal)
         if (!abbreviation && !(DIVALENT.has(ga.z) && ga.hCount === 0 && !ga.charge && used[k] - coordAt[k] === 2)) return;
-        const v = used[k] - coordAt[k], missing = implicitHydrogens(ga.z, v, ga.charge + (k === qAt ? q : 0)) - ga.hCount;
+        const v = used[k] - coordAt[k], missing = implicitHydrogens(ga.z, v, ga.charge + given(k)) - ga.hCount;
         if (missing > 0) fixed.set(k, { val: Math.round(v) + ga.hCount, rad: files ? 0 : missing === 1 ? 2 : missing === 2 ? 1 : 0 });
       });
     }
@@ -1657,7 +1663,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
       // (named by the group it stands for, R1 of OR1 or R1, so the same group matches in any label)
       if (sym === generic) genericAt.push([atoms.length, ga.generic ?? (g.atoms.length === 1 ? a.label!.trim() : `${a.label}/${k}`)]);
-      atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + (k === qAt ? q : 0) + (laterPlus.get(k) ?? 0), iso: k === isoAt && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : ga.rad ? { rad: ga.rad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === (otherEnd ?? 0) && (files || opts.enhanced) && a.enhStereo && !sidesUnsaid ? { enh: a.enhStereo } : {}), ...(k > 0 ? { on: id, ...(marked || k === otherEnd ? { own: id } : {}) } : {}) });
+      atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + given(k) + (laterPlus.get(k) ?? 0), iso: k === isoAt && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : ga.rad ? { rad: ga.rad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === (otherEnd ?? 0) && (files || opts.enhanced) && a.enhStereo && !sidesUnsaid ? { enh: a.enhStereo } : {}), ...(k > 0 ? { on: id, ...(marked || k === otherEnd ? { own: id } : {}) } : {}) });
       const fx = fixed.get(k);
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
       map.push(k === 0 ? id : -1);
@@ -1684,6 +1690,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // one structure in the file. The chemistry engine leaves them out, as before.
   const star = new Map<number, number>();
   let multicentreLeft = 0, quadruple = 0, ionicLeft = 0, partialLeft = 0, partialAsHapto = 0;
+  const partials: [number, number][] = [];
   if (files) for (const cid of [...centres].sort((p, r) => p - r)) {
     const c = doc.atoms.get(cid);
     if (!c?.multi || c.multi.length < 2 || !c.multi.every((m) => attach.has(m))) continue;
@@ -1761,7 +1768,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         // (an ionic or partial bond has no molfile bond type: left out, and counted so a save can say
         // so, the engine's molfile too, which NMR ▸ Save to Library keeps)
         else if (b.display === 'ionic') ionicLeft++;
-        else if (b.display !== 'dative' && b.display !== 'hydrogen') partialLeft++;
+        else if (b.display !== 'dative' && b.display !== 'hydrogen') { partialLeft++; partials.push([endOf(b.a1, b), endOf(b.a2, b)]); }
         continue;
       }
       if (spokeLeft) continue;
@@ -1844,7 +1851,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   labelAdductsAsAte(atoms, bonds, bondAt.values(), files);
   if (files) hydridesAsAtoms(atoms, bonds, map, inLabel, sgroups, (id) => doc.atoms.get(id)?.label ?? undefined);
   else hydridesPastDonors(atoms, bonds);
-  if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups, bondAt, typed, contacts);
+  if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups, bondAt, typed, contacts, partials);
   if (opts.genericKeys) {
     const keys = opts.genericKeys;
     for (const [i, label] of genericAt) {
@@ -2002,7 +2009,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const chiral = hasAbs && (v3 || !racRel) && !(v3 && mixedAbs);
   const repeats = files && opts.repeats?.length ? multipleGroups(opts.repeats, map, sgroups, atoms.length, L, first, typed, contacts) : [];
   const extra = files ? { sgroups, chiral, ...(repeats.length ? { repeats } : {}) } : {};
-  const out = { map, owners: map.map((id, k) => (id >= 0 ? id : atoms[k].on ?? -1)), bondAt, ...(typed.length ? { typed } : {}), unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft } : {}), ...(wedgesUnsaid ? { wedgesUnsaid } : {}), ...(partialAsHapto ? { partialAsHapto } : {}) };
+  const out = { map, owners: map.map((id, k) => (id >= 0 ? id : atoms[k].on ?? -1)), bondAt, ...(typed.length ? { typed } : {}), unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft, partials } : {}), ...(wedgesUnsaid ? { wedgesUnsaid } : {}), ...(partialAsHapto ? { partialAsHapto } : {}) };
   if (opts.v3000 || because) return { molblock: v3000Molfile(head, atoms, bonds, extra), ...out };
   return { molblock: v2000Molfile(head, atoms, bonds, extra), ...out };
 }
@@ -2649,7 +2656,7 @@ function hydridesAsAtoms(atoms: MAtom[], bonds: MBond[], map: number[], inLabel:
  * molfile's. A simple hydrogen is OpenChemLib's: plain H (no charge or isotope) with at most one
  * single bond, not to a metal other than aluminum; any other H keeps its place.
  */
-function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: number[], generic: [number, string][], sgroups: MSgroup[], bondAt: Map<number, [number, number]>, typed: TypedAtoms[], contacts: { star: number }[]): void {
+function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: number[], generic: [number, string][], sgroups: MSgroup[], bondAt: Map<number, [number, number]>, typed: TypedAtoms[], contacts: { star: number }[], partials: [number, number][]): void {
   const n = atoms.length;
   const simple = atoms.map((a) => a.sym === 'H' && !a.charge && !a.iso && !a.alias);
   const degree = atoms.map(() => 0);
@@ -2674,6 +2681,7 @@ function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: n
   for (let k = 0; k < inLabel.length; k++) inLabel[k] = to[inLabel[k]];
   for (const g of generic) g[0] = to[g[0]];
   for (const [id, [p, q]] of bondAt) bondAt.set(id, [to[p], to[q]]);
+  partials.forEach(([p, q], i) => { partials[i] = [to[p], to[q]]; });
   for (const t of typed) t.atoms = t.atoms.map((i) => to[i]);
   for (const c of contacts) c.star = to[c.star];
   for (const g of sgroups) g.atoms = g.atoms.map((k) => to[k]);

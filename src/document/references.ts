@@ -516,7 +516,8 @@ function looseAnchors(text: string): Set<number> {
   let links = 0;
   for (const m of text.matchAll(/<(\/?)a(\s[^<>]*)?>/gi)) {
     // (a link with an address is closed before a bare one)
-    if (m[1]) { if (links) links--; else bare.pop(); }
+    // (</a + b> is text; one with a property is taken out as a tag, so it closes)
+    if (m[1]) { if (m[2]?.trim() && !/^\s+[\w:-]+\s*=/.test(m[2])) continue; if (links) links--; else bare.pop(); }
     else if (!m[2]?.trim()) bare.push(m.index);
     // (only one with a property is a link, <a + b> is text; and one that ends itself needs no </a>)
     else if (/^\s+[\w:-]+\s*=/.test(m[2]) && !/["'\s]\/$/.test(m[2])) links++;
@@ -573,7 +574,8 @@ function withoutTags(text: string, gone: (tag: string, ends: ReadonlySet<string>
   for (let was = '', n = 0; was !== bare && n < 20; n++) {
     was = bare;
     const starts = new Set<string>(), ends = new Set<string>();
-    for (const [t] of bare.matchAll(ANY_TAG)) (t.startsWith('</') ? ends : starts).add(tagName(t));
+    // (</a + b> ends nothing)
+    for (const [t] of bare.matchAll(ANY_TAG)) if (!t.startsWith('</')) starts.add(tagName(t)); else if (isTag(t)) ends.add(tagName(t));
     for (const e of [...ends]) if (!starts.has(e)) ends.delete(e);
     bare = bare.replace(ANY_TAG, (t) => (gone(t, ends) ? '' : t));
   }
