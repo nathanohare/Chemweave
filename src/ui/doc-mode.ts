@@ -810,6 +810,8 @@ export class DocumentMode {
       },
       unpick: () => {
         const f = this.file;
+        // (typing in a text box or cell ends: the ribbon's commands are for the figure chosen now)
+        this.stopBox();
         if (f && this.pickedObject() !== null) { f.textEd.select(f.textEd.end, f.textEd.end); this.changed('selection'); }
       },
       float: (id) => this.setWrap(id, 'square'),
@@ -1381,7 +1383,7 @@ export class DocumentMode {
   }
 
   /** Alt Text… for the structure, picture or chart picked (or `id`). True when it was changed. */
-  async altText(id = this.pickedObject()): Promise<boolean> {
+  async altText(id = this.arranging.onRibbon()): Promise<boolean> {
     const f = this.file;
     const o = id !== null ? f?.t.objects[id] : undefined;
     if (!f || id === null || !o || (o.kind !== 'drawing' && o.kind !== 'picture')) {
@@ -1995,7 +1997,7 @@ export class DocumentMode {
   /** The picture selected that Picture Format works on (not a chart or an embedded object), or null with the reason said. */
   private formatTarget(): number | null {
     const f = this.file;
-    const id = this.pickedObject();
+    const id = this.arranging.onRibbon();
     const o = id !== null && f ? f.t.objects[id] : undefined;
     if (id === null || o?.kind !== 'picture' || o.chart || o.embed) {
       this.host.flash(o?.kind === 'picture' && o.embed ? 'An embedded object shows its program\'s picture: change it by opening the object.' : 'Click a picture first.');
@@ -4429,6 +4431,37 @@ export class DocumentMode {
     return (p) => turnAbout(p, mid, -rot);
   }
 
+  /**
+   * A turned figure in line with the text, as a handle is pressed (`left` and `top`: which corner): where a point is
+   * with its turn taken off, so the corner stays under the mouse as it is sized. The text keeps its top where it is, and its left edge,
+   * middle or right edge as its paragraph is aligned, while it turns about its middle. `flat` for one that floats, or
+   * whose corner hardly moves as it is sized (one upside down). `free`: its width and height are sized apart.
+   */
+  private inlineFlat(id: number, o: { x: number; y: number; w: number; h: number }, flat: ((p: Vec) => Vec) | undefined, { left = false, top = false, free = false } = {}): ((p: Vec) => Vec) | undefined {
+    const obj = this.file!.t.objects[id], rot = turnOf(obj)?.rot;
+    if (!flat || !rot || floatOf(obj)) return flat;
+    const align = this.tableAlign(this.file!, id), side = align === 'center' ? 0 : align === 'right' ? -1 : 1;
+    // (from the point that stays: the middle is at half the width, or at none, or at half to the left, and half the height)
+    const from = { x: o.x + (side === 1 ? 0 : side === 0 ? o.w / 2 : o.w), y: o.y };
+    const a = (rot * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+    if (free) {
+      // half the width and height, from the corner: (side + cos) w - sin h, sin w + (1 + cos) h
+      const det = (side + cos) * (1 + cos) + sin * sin;
+      if (Math.abs(det) < 0.15) return flat;
+      return (p) => {
+        const x = p.x - from.x, y = p.y - from.y;
+        return { x: o.x + (2 * ((1 + cos) * x + sin * y)) / det, y: o.y + (2 * ((side + cos) * y - sin * x)) / det };
+      };
+    }
+    const w = left ? -o.w / 2 : o.w / 2, h = top ? -o.h / 2 : o.h / 2;
+    const v = { x: (side * o.w) / 2 + cos * w - sin * h, y: o.h / 2 + sin * w + cos * h }, long = v.x * v.x + v.y * v.y;
+    if (long < 0.04 * (o.w * o.w + o.h * o.h)) return flat;
+    return (p) => {
+      const k = ((p.x - from.x) * v.x + (p.y - from.y) * v.y) / long;
+      return { x: left ? o.x + o.w - k * o.w : o.x + k * o.w, y: top ? o.y + o.h - k * o.h : o.y + k * o.h };
+    };
+  }
+
   /** A turned floating figure as its handle is pressed (one lined up in the margins stays so, but from a left corner). */
   private turnedAt(id: number, o: { w: number; h: number }, left: boolean): { turned?: Turned } {
     const obj = this.file!.t.objects[id], fl = floatOf(obj), rot = turnOf(obj)?.rot;
@@ -4556,7 +4589,7 @@ export class DocumentMode {
         if (obj.kind === 'drawing') {
           // (from a left corner the figure's left edge moves: one lined up in the margins moves from where that put it, no longer lined up)
           const fl = obj.float && other.left ? unaligned(obj.float, boxWidth(obj, o.w), this.objectPage(picked)) : obj.float;
-          this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, ...this.scaleShown(picked, o.w), x0: other.left ? o.x + o.w : o.x, ...other, ...(fl ? { float: fl } : {}), ...(flat ? { flat, ...this.turnedAt(picked, o, other.left) } : {}) };
+          this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, ...this.scaleShown(picked, o.w), x0: other.left ? o.x + o.w : o.x, ...other, ...(fl ? { float: fl } : {}), ...(flat ? { flat: this.inlineFlat(picked, o, flat, other), ...this.turnedAt(picked, o, other.left) } : {}) };
           s.setPointerCapture(e.pointerId);
           return;
         }
@@ -4576,12 +4609,13 @@ export class DocumentMode {
           const fr = obj.frame, k = o.w / Math.max(1e-6, fr.w);
           const b = emptyContents(obj.contents) ? null : figures.record(obj.contents, f.t.drawingStyle).pic?.box;
           const min = { w: Math.max(18 / k, b ? b.x2 - fr.x : 0), h: Math.max(18 / k, b ? b.y2 - fr.y : 0) };
-          this.dragging = { kind: 'frame', id: picked, frame: fr, k, min, from: q, ...(flat ? { flat, ...this.turnedAt(picked, o, false) } : {}) };
+          const sized = this.inlineFlat(picked, o, flat, { free: true });
+          this.dragging = { kind: 'frame', id: picked, frame: fr, k, min, from: sized ? sized(p) : q, ...(sized ? { flat: sized, ...this.turnedAt(picked, o, false) } : {}) };
           s.setPointerCapture(e.pointerId);
           return;
         }
         const scale = obj.kind === 'drawing' || obj.kind === 'picture' ? this.scaleShown(picked, o.w) : { scale0: obj.kind === 'textbox' ? obj.w : 1 };
-        this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, ...scale, x0: o.x, ...(flat ? { flat, ...this.turnedAt(picked, o, false) } : {}) };
+        this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, ...scale, x0: o.x, ...(flat ? { flat: this.inlineFlat(picked, o, flat), ...this.turnedAt(picked, o, false) } : {}) };
         s.setPointerCapture(e.pointerId);
         return;
       }
@@ -6007,7 +6041,7 @@ export class DocumentMode {
       case 'open-object': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || !o.embed) { this.host.flash('Click an embedded object first (or double-click it).'); this.goBack(true); break; } void this.openEmbedded(id); break; }
       case 'insert-text-box': this.insertTextBox(); break;
       case 'wrap-inline': case 'wrap-square': case 'wrap-topBottom': case 'wrap-behind': case 'wrap-front': {
-        const id = this.pickedObject() ?? (f.box && !f.box.hf ? f.box.id : null);
+        const id = this.pickedObject() ?? (f.box && !f.box.hf ? f.box.id : null) ?? this.arranging.onRibbon();
         if (id === null) { this.host.flash('Click a structure, picture or text box first, then choose how text wraps around it.'); this.goBack(true); break; }
         this.setWrap(id, cmd.slice(5) as WrapKind | 'inline');
         break;
@@ -6019,7 +6053,7 @@ export class DocumentMode {
       // (as Word's Reset Picture: the looks go, the crop and size stay; taking the crop off and
       // leaving the height would stretch a picture cropped to proportions)
       case 'pic-reset': { const id = this.formatTarget(); if (id !== null) this.setPictureFx(id, { bright: undefined, contrast: undefined, sharpen: undefined, recolor: undefined, alpha: undefined, clear: undefined, bg: undefined, shape: undefined }, undefined, 'Reset Picture'); break; }
-      case 'picture-format': { const id = this.pickedObject(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || o.chart || o.embed) { this.host.flash(o?.kind === 'picture' && o.embed ? 'An embedded object shows its program\'s picture: change it by opening the object.' : 'Click a picture first.'); this.goBack(true); break; } void this.formatPicture(id); break; }
+      case 'picture-format': { const id = this.arranging.onRibbon(); const o = id !== null ? f.t.objects[id] : undefined; if (id === null || o?.kind !== 'picture' || o.chart || o.embed) { this.host.flash(o?.kind === 'picture' && o.embed ? 'An embedded object shows its program\'s picture: change it by opening the object.' : 'Click a picture first.'); this.goBack(true); break; } void this.formatPicture(id); break; }
       case 'alt-text': this.thenBack(this.altText()); break;
       case 'make-editable': void this.makeEditable(lastEditStyle()); break;
       case 'make-editable-match': void this.makeEditable('match'); break;

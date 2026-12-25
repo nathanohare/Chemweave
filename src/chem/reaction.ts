@@ -612,7 +612,7 @@ export function neighborsOf(r: Arrow, items: Item[], bond: number): { before: st
  * Placeholder text takes its sizes from `styles` when given (a slide being read, whose drawing has
  * no text styles yet), else from the drawing's own.
  */
-export function plainMeasure(doc: Doc, styles?: Doc['textStyles']): Measure {
+export function plainMeasure(doc: Doc, styles?: Doc['textStyles'], /** How wide text is (Arial's widths, whatever its font, if none is given). */ wide: (t: string, s: number, font: string, style: string) => number = (t, s, _f, style) => arialWidth(t, s, style.includes('bold'))): Measure {
   const layoutOf = (a: Atom) => {
     const spec = a.attach || a.multi || (a.bare && !a.label && doc.degree(a.id) === 0) ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
     if (!spec) return null;
@@ -634,7 +634,7 @@ export function plainMeasure(doc: Doc, styles?: Doc['textStyles']): Measure {
     },
     captionBox(c: Caption): Rect {
       const base = c.ph ? (styles !== undefined ? styles : doc.textStyles)?.[c.ph] : undefined;
-      const b = layoutText(base ? { ...c, runs: applyBase(c.runs, base) } : c, base?.size ?? doc.style.captionSize, (t, s, _f, style) => arialWidth(t, s, style.includes('bold'))).box;
+      const b = layoutText(base ? { ...c, runs: applyBase(c.runs, base) } : c, base?.size ?? doc.style.captionSize, wide).box;
       const r = { x1: c.x + b.x1, y1: c.y + b.y1, x2: c.x + b.x2, y2: c.y + b.y2 };
       return c.rot ? boxOf(turnedCorners(r, c, c.rot)) : r;
     },
