@@ -570,6 +570,8 @@ function readFilters(sheet: Element, book: Workbook, names: string[], renamed: R
     const s = book.sheets[names.indexOf(ref?.sheet ?? '')], hid = s && filtered.get(s);
     if (!ref?.b || !s || !hid || kept.some(([x]) => x === s)) continue;
     const range = { r1: ref.a.row, c1: ref.a.col, r2: Math.min(ref.b.row, Math.max(s.lastRow, maxOf([...hid]))), c2: ref.b.col };
+    // (one that starts past the last row has no rows to filter)
+    if (range.r2 <= range.r1) continue;
     const tests = Array.from(test.getElementsByTagNameNS(TABLE, 'filter-condition'));
     const uses = new Map<string | null, number>();
     for (const x of tests) uses.set(tAttr(x, 'field-number'), (uses.get(tAttr(x, 'field-number')) ?? 0) + 1);

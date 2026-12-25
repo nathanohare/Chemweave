@@ -42,13 +42,23 @@ describe('an array formula that would fill millions of cells', () => {
   it('fills its cells once another array gives up its room', () => {
     const wb = new Workbook(), s = wb.sheet;
     wb.build(() => {
-      s.setCell(0, 0, { input: '=1+1', array: { rows: 1_048_576, cols: 6 } });
-      s.setCell(0, 8, { input: '=1+2', array: { rows: 2, cols: 2 } });
+      s.setCell(0, 0, { input: '=1+1', array: { rows: 1_048_576, cols: 3 } });
+      s.setCell(0, 8, { input: '=1+2', array: { rows: 900_000, cols: 1 } });
     });
     expect([shown(s, 0, 8), s.spillAt(0, 8)?.blocked]).toEqual(['#SPILL!', true]);
     // (the same formula over fewer cells)
     wb.edit('smaller', () => s.setCell(0, 0, { input: '=1+1', array: { rows: 1, cols: 1 } }));
-    expect([shown(s, 0, 8), shown(s, 1, 9), s.value(5, 5)]).toEqual([3, 3, null]);
+    expect([shown(s, 0, 8), shown(s, 899_999, 8), s.value(5, 2)]).toEqual([3, 3, null]);
+  }, 120_000);
+
+  it('is #SPILL! where arrays that spill fill too many cells together, until one is gone', () => {
+    const wb = new Workbook(), s = wb.sheet;
+    // (each of three million cells: two have room)
+    wb.build(() => { for (const c of [0, 4, 8]) s.setCell(0, c, { input: '=SEQUENCE(1000000,3)' }); });
+    expect([0, 4, 8].map((c) => shown(s, 0, c)).sort()).toEqual(['#SPILL!', 1, 1].sort());
+    expect(s.value(999_999, 2)).toBe(3_000_000);
+    wb.edit('clear', () => s.setCell(0, 0, { input: '' }));
+    expect([4, 8].map((c) => shown(s, 999_999, c + 2))).toEqual([3_000_000, 3_000_000]);
   }, 120_000);
 
   it('counts only the cells filled at once when values are tried many times', () => {
