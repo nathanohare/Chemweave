@@ -282,9 +282,10 @@ function itemBeforeOf(ps: readonly (ParaStyle | undefined)[]): (i: number) => Pa
 export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise<Uint8Array> {
   // (both asked about the document as given: what they know it by is not the copy the writer works on)
   // (a table sharing its paragraph with text is split from it: Word has tables only between paragraphs)
-  const apart = tablesApart(pruneObjects(t), true);
-  const from = apart.from, inner = deps.innerPages?.(t);
-  return new DocxWriter(marksOnce(apart.t), deps, pagesApart(deps.pages?.(t), from), deps.pageCount?.(t), deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner, apart.refs).write(title);
+  const pruned = pruneObjects(t), pages = deps.pages?.(t), pageCount = deps.pageCount?.(t), inner = deps.innerPages?.(t);
+  const apart = tablesApart(pruned, true, () => savedFieldTexts(pruned, pages ? pageOfPlace(pages, inner) : undefined, pageTotalOf(pages, pageCount), deps.gone?.(t)));
+  const from = apart.from;
+  return new DocxWriter(marksOnce(apart.t), deps, pagesApart(pages, from), pageCount, deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner, apart.refs).write(title);
 }
 
 /**
@@ -1372,7 +1373,7 @@ class DocxWriter {
     // (not a list item's: Word draws its number or bullet in the mark's look, which isn't drawn here)
     const mk = index >= 0 && !ps.list ? this.markRuns[index] : undefined;
     const markOwn = mk ? this.markProps(mk, st) : '';
-    if (mr || markLook || markOwn) pPr.push(`<w:rPr>${mr ? this.revMark(this.markRev[index]) : ''}${markLook}${markOwn}</w:rPr>`);
+    if (mr || markLook || markOwn) pPr.push(`<w:rPr>${mr ? this.revMark(this.markRev[index], true) : ''}${markLook}${markOwn}</w:rPr>`);
     // the section ending with this paragraph
     if (sectXml) pPr.push(sectXml);
 
@@ -2628,10 +2629,10 @@ class DocxWriter {
     return !!cell && !cell.paras?.[0]?.cc && !(obj !== undefined && this.t.objects[obj]?.kind === 'table');
   }
 
-  /** A tracked change as a mark in a row's or a paragraph mark's properties ('' for none). */
-  private revMark(rev: string | undefined): string {
-    const v = parseRev(rev);
-    return v ? `${v.over ? `<w:ins ${this.revAttrs(revText({ kind: 'ins', ...v.over }))}/>` : ''}<w:${v.kind} ${this.revAttrs(rev!)}/>` : '';
+  /** A tracked change as a mark in a row's or a paragraph mark's properties ('' for none); `para`: a paragraph mark's, which can be moved too (17.13.5.21, 17.13.5.26). */
+  private revMark(rev: string | undefined, para = false): string {
+    const v = parseRev(rev), tag = v && (para && v.move ? (v.kind === 'del' ? 'moveFrom' : 'moveTo') : v.kind);
+    return v ? `${v.over ? `<w:ins ${this.revAttrs(revText({ kind: 'ins', ...v.over }))}/>` : ''}<w:${tag} ${this.revAttrs(rev!)}/>` : '';
   }
 
   /**

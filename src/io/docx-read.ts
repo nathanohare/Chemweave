@@ -505,14 +505,16 @@ function mergeR(...xs: (RProps | undefined)[]): RProps {
   }
   return out;
 }
-/** The code pages of the font character sets with letters of their own (w:charset, as Windows numbers them): Turkish, Baltic, Greek, Cyrillic, Central European. */
-const CHARSET_PAGES: Readonly<Record<number, string | undefined>> = { 0xa1: 'windows-1253', 0xa2: 'windows-1254', 0xba: 'windows-1257', 0xcc: 'windows-1251', 0xee: 'windows-1250' };
+/** The code pages of the font character sets with letters of their own (w:charset, as Windows numbers them): Turkish, Baltic, Greek, Vietnamese, Hebrew, Arabic, Cyrillic, Thai, Central European. */
+const CHARSET_PAGES: Readonly<Record<number, string | undefined>> = { 0xa1: 'windows-1253', 0xa2: 'windows-1254', 0xa3: 'windows-1258', 0xb1: 'windows-1255', 0xb2: 'windows-1256', 0xba: 'windows-1257', 0xcc: 'windows-1251', 0xde: 'windows-874', 0xee: 'windows-1250' };
 /** The character at a code of a font's character set. */
 function inCharset(code: number, charset: number): string {
   const page = CHARSET_PAGES[charset];
   return page ? new TextDecoder(page).decode(new Uint8Array([code])) : fromCp1252(code);
 }
 const round = (v: number, k = 100) => Math.round(v * k) / k;
+/** The widest a table or a column of one is in Word, in points: 22 inches. */
+const WORD_WIDEST = 1584;
 /** A table's gridSpan or gridBefore: Word allows 63 columns (`most`: a table made here, as wide as it was made), so a damaged count is held to that. */
 const gridCount = (v: string | null, least: number, most = WORD_MAX_COLS): number => Math.min(most, Math.max(least, Math.trunc(Number(v ?? least)) || least));
 
@@ -1139,7 +1141,8 @@ class DocxReader {
     }
     // (one set on the run itself is as it says)
     if (out.tog) {
-      const own = new Set(kids(el).map((c) => RUN_TOGGLES[c.localName]));
+      // (a double strikethrough set off says nothing of a single one)
+      const own = new Set(kids(el).filter((c) => c.localName !== 'dstrike' || this.on(c)).map((c) => RUN_TOGGLES[c.localName]));
       out.tog = out.tog.filter((k) => !own.has(k));
       if (!out.tog.length) delete out.tog;
     }
@@ -1581,8 +1584,8 @@ class DocxReader {
       if (!name) continue;
       const val = (tag: string) => f.getElementsByTagNameNS(W_NS, tag)[0]?.getAttributeNS(W_NS, 'val');
       // (its character set, 17.8.3.2: 02 is a symbol font's)
-      const set = val('charset');
-      if (set && parseInt(set, 16) !== 2) this.plainFonts.set(name.toLowerCase(), parseInt(set, 16) || 0); else if (set) this.plainFonts.delete(name.toLowerCase());
+      const set = parseInt(val('charset') ?? '', 16);
+      if (set === 2) this.plainFonts.delete(name.toLowerCase()); else if (set >= 0) this.plainFonts.set(name.toLowerCase(), set);
       const alt = val('altName');
       const cls = wordFontClass(val('family')) ?? (alt ? fontClass(alt) : null);
       if (cls) hintFontClass(name, cls);
@@ -2679,6 +2682,8 @@ class DocxReader {
     }
     const markStyle = this.runStyle({ ...mark, cstyle: undefined });
     const markRevOf = this.markChange(kid(pPr, 'rPr'), ctx.pieces);
+    // (starting a page already, by its own setting or the break before it, a page break first in it leaves that page empty)
+    if (ctx.pieces[0]?.pageBreak && (p.pageBreak || carried === 'pageBreak')) ctx.pieces.unshift({ runs: [], pageBreak: false, soft: false });
     ctx.pieces.forEach((pc, i) => {
       let q: ParaStyle = { ...ps };
       if (i > 0) {
@@ -2740,17 +2745,20 @@ class DocxReader {
       // (a row both inserted and deleted is a deleted one that was put in: Revision.over)
       return el ? revText({ kind: gone ? 'del' : 'ins', ...who(el), ...(gone && put ? { over: who(put) } : {}) }) : undefined;
     });
-    const v = parseRev(revs[0]);
+    // (with a row put in before it was deleted among them, the table's is a row's that was there: rejected, those come back, and the row
+    // put in keeps its own change on its text, so that goes)
+    const v = parseRev(revs.find((r) => r && !parseRev(r)?.over) ?? revs[0]);
     if (!v || !revs.every((r) => parseRev(r)?.kind === v.kind)) return { rows: revs };
     const move = v.kind === 'del' ? this.moving.from : this.moving.to;
-    return { rows: revs, table: move ? revText({ ...v, move }) : revs[0] };
+    return { rows: revs, table: revText(move ? { ...v, move } : v) };
   }
 
   /** A cell of a table deleted or inserted whole: the text marked with the row's change (`rev`) is so with the table, and has no mark of its own. */
-  private cellInRev(cell: TableCell, rev: string | undefined): TableCell {
+  private cellInRev(cell: TableCell, rev: string | undefined, table: string): TableCell {
     const v = parseRev(rev);
     if (!v) return cell;
-    const same = (r: TextRun) => { const x = parseRev(r.rev); return !!x && x.kind === v.kind && x.author === v.author && x.date === v.date; };
+    if (v.over && !parseRev(table)?.over) return { ...cell, runs: cell.runs.map((r) => { const x = parseRev(r.rev); return x?.over || (x && x.kind !== v.kind) ? r : { ...r, rev: rev! }; }) };
+    const same = (r: TextRun) => { const x = parseRev(r.rev); return !!x && x.kind === v.kind && x.author === v.author && x.date === v.date && !x.over === !v.over; };
     return cell.runs.some(same) ? { ...cell, runs: rt.normalizeRuns(cell.runs.map((r) => { if (!same(r)) return r; const { rev: _r, ...rest } = r; return rest; })) } : cell;
   }
 
@@ -3116,13 +3124,19 @@ class DocxReader {
 
   /** What a run of a comment says: its text, and the symbols put in it (Insert > Symbol) that are letters or signs in any font (a comment has no font of its own here). */
   private commentWords(r: Element): string {
-    return kids(r).map((e): string => {
+    let out = '';
+    const stack: Element[] = [];
+    pushReversed(stack, kids(r));
+    // bounded: each element once
+    while (stack.length) {
+      const e = stack.pop()!;
       // (an emoji, which Word writes in two ways, one for older versions)
-      if (e.localName === 'AlternateContent') return this.commentWords(this.alternate(e) ?? e);
-      if (e.localName !== 'sym') return runChar(e);
+      if (e.localName === 'AlternateContent') { pushReversed(stack, kids(this.alternate(e))); continue; }
+      if (e.localName !== 'sym') { out += runChar(e); continue; }
       const s = this.symbol(e);
-      return s && !/[\ue000-\uf8ff]/.test(s.text) ? s.text : '';
-    }).join('');
+      if (s && !/[\ue000-\uf8ff]/.test(s.text)) out += s.text;
+    }
+    return out;
   }
 
   /**
@@ -5090,7 +5104,7 @@ class DocxReader {
     const rows = this.rowsOf(tbl);
     const page = { ...this.takePage(), ...(this.startsPage(tbl) ? { pageBreak: true } : {}) };
     const revs = this.rowRevs(rows);
-    let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => this.tw(g, 'w') ?? 0);
+    let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => Math.min(WORD_WIDEST, this.tw(g, 'w') ?? 0));
     const gridW = cols;
     // (made here: as wide as it was made, past Word's 63 columns too, but no wider than the grid
     // the file sets out, nor than OWN_MAX_COLS whatever the part says)
@@ -5117,7 +5131,7 @@ class DocxReader {
         const vm = kid(tcPr, 'vMerge');
         const vmerge = !!vm && this.a(vm) !== 'restart';
         const shd = this.shadeFill(kid(tcPr, 'shd'));
-        row.push({ cell: vmerge ? { runs: [] } : revs.table ? this.cellInRev(this.cellText(tc), revs.rows[ri]) : this.cellText(tc), span, vmerge, restart: !!vm && !vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd ? { fill: `#${shd}` } : {}) });
+        row.push({ cell: vmerge ? { runs: [] } : revs.table ? this.cellInRev(this.cellText(tc), revs.rows[ri], revs.table) : this.cellText(tc), span, vmerge, restart: !!vm && !vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd ? { fill: `#${shd}` } : {}) });
       }
       if (!fit.add(Math.min(most, row.reduce((n, c) => n + c.span, 0)), row.length - before)) continue;
       grid.push(fit.tight ? row.slice(before).map((c) => ({ ...c, span: 1 })) : row);
@@ -5377,7 +5391,7 @@ class DocxReader {
     // (taken before its cells are read: the break is the table's)
     const page = { ...this.takePage(), ...(this.startsPage(tbl) ? { pageBreak: true } : {}) };
     const revs = this.rowRevs(rows);
-    let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => this.tw(g, 'w') ?? 0);
+    let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => Math.min(WORD_WIDEST, this.tw(g, 'w') ?? 0));
     // (Word's tables have at most 63 columns; one saved here, whose file has this program's own part,
     // as wide as its grid, which sets out each of its columns)
     const most = tableColumnLimit(!!this.model, cols.length);
@@ -5439,7 +5453,7 @@ class DocxReader {
           const outerShaded = this.cellShaded;
           this.cellShaded = outerShaded || styleShades || (!!fill && fill !== 'ffffff');
           try { cell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook); } finally { this.cellRoom = outerRoom; this.cellShaded = outerShaded; }
-          if (revs.table) cell = this.cellInRev(cell, revs.rows[ri]);
+          if (revs.table) cell = this.cellInRev(cell, revs.rows[ri], revs.table);
           if (own && (own !== 'ffffff' || styleShades || outerShaded)) cell.fill = `#${own}`;
           const va = this.a(kid(tcPr, 'vAlign'));
           if (va === 'center' || va === 'bottom') cell.valign = va;

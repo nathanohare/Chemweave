@@ -2895,7 +2895,7 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: a text:p can't hold a table)
-  const apart = tablesApart(t, false);
+  const before = t, apart = tablesApart(t, false, () => fieldTexts(before, pages ? pageOfPlace(pages, deps.innerPages) : undefined, pageTotalOf(deps.pages, deps.pageCount) ?? 1));
   t = marksOnce(apart.t);
   const w = new OdtWriter(t, { ...deps, pages: pagesApart(pages, apart.from) }, apart.refs);
   const body = await w.body();

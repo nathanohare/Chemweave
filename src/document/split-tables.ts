@@ -62,7 +62,7 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
         out.runs.push({ text: '\n', ...(a.rev && a.rev === b.rev ? { rev: a.rev } : {}), ...(a.cc && a.cc === b.cc ? { cc: a.cc } : {}) });
       }
       const rest = head?.outline && i > firstText ? head : undefined;
-      for (const r of part.runs) out.runs.push(rest && r.obj === undefined ? { ...r, font: r.font ?? rest.font, size: r.size ?? rest.size, color: r.color ?? rest.color, bold: r.bold ?? rest.bold, italic: r.italic ?? rest.italic } : r);
+      for (const r of part.runs) out.runs.push(rest && !isTable(r) ? { ...r, font: r.font ?? rest.font, size: r.size ?? rest.size, color: r.color ?? rest.color, bold: r.bold ?? rest.bold, italic: r.italic ?? rest.italic } : r);
       let style = parts.length === 1 ? ps : i === 0 ? (broken ? without(ps, ['pageBreak', 'colBreak', 'section']) : { ...ps }) : without(ps, AT_START);
       if (parts.length > 1) {
         // (in a list the rest carries on the item, a table too, so the items after it count on)
@@ -83,9 +83,9 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
  * The document with every table in a paragraph of its own: in the text, headers and footers, and
  * (`inner`) table cells and text boxes, for a format whose writer puts tables in those. The document itself when there is nothing to split. `from` gives each
  * paragraph's number in the document given, for what is known by those (its page); `refs`: what each Reference field to a bookmark on
- * a paragraph split says, the whole paragraph's words, which are in several now.
+ * a paragraph split says, the whole paragraph's words, which are in several now, from `texts` (what the fields say in the document given, by the writer's pages and hidden text).
  */
-export function tablesApart(t: DocText, inner: boolean): { t: DocText; from?: number[]; refs?: Map<number, string> } {
+export function tablesApart(t: DocText, inner: boolean, texts: () => Map<number, string> = () => fieldTexts(t)): { t: DocText; from?: number[]; refs?: Map<number, string> } {
   let changed = false;
   const body = <B extends { runs: TextRun[]; paras?: ParaStyle[] }>(b: B): B => {
     const s = splitText(b.runs, b.paras, t.objects);
@@ -114,17 +114,17 @@ export function tablesApart(t: DocText, inner: boolean): { t: DocText; from?: nu
     return own && own !== p.section!.hf ? { ...p, section: { ...p.section!, hf: own } } : p;
   });
   if (!s && !changed) return { t };
-  return { t: { ...t, runs: s?.runs ?? t.runs, paras, objects, hf }, ...(s ? { from: s.from, refs: refsToSplit(t, s.from) } : {}) };
+  return { t: { ...t, runs: s?.runs ?? t.runs, paras, objects, hf }, ...(s ? { from: s.from, refs: refsToSplit(t, s.from, texts) } : {}) };
 }
 
 /** What each Reference field to a bookmark on a paragraph now in several (`from`) says in the document given. */
-function refsToSplit(t: DocText, from: number[]): Map<number, string> {
+function refsToSplit(t: DocText, from: number[], texts: () => Map<number, string>): Map<number, string> {
   const marks = new Set<string>(), out = new Map<number, string>();
   from.forEach((p, i) => { if (i && p === from[i - 1]) for (const m of t.paras[p]?.marks ?? []) marks.add(m.toLowerCase()); });
   if (!marks.size) return out;
   const ids = Object.entries(t.objects).filter(([, o]) => o?.kind === 'field' && o.code === 'ref' && marks.has((o.target ?? '').toLowerCase())).map(([k]) => Number(k));
   if (!ids.length) return out;
-  const shown = fieldTexts(t);
+  const shown = texts();
   for (const id of ids) { const s = shown.get(id); if (s !== undefined) out.set(id, s); }
   return out;
 }

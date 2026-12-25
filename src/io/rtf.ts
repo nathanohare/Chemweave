@@ -2633,7 +2633,8 @@ class RtfReader {
     // (the mark on a row's end can be one left on from text before the table: the cells' text is marked too where the table is)
     if (this.rows.some((row) => row.cells.some((c) => c.runs.some((r) => !r.rev && r.obj === undefined && r.text.trim())))) return undefined;
     // (a row another person put in or deleted keeps that person's mark on its text)
-    const whole = this.rows[0].rev;
+    // (a row put in and then deleted keeps its own mark too, for it goes when the deletion is rejected: the table's is then a row's that was there)
+    const whole = this.rows.find((r) => !parseRev(r.rev)?.over)?.rev ?? this.rows[0].rev;
     for (const row of this.rows) {
       if (row.cells.some((c) => c.runs.some((r) => r.rev === whole))) row.cells = row.cells.map((c) => ({ ...c, runs: rt.normalizeRuns(c.runs.map((r) => { if (r.rev !== whole) return r; const { rev: _rev, ...rest } = r; return rest; })) }));
     }
@@ -3093,7 +3094,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: RTF has tables only between paragraphs)
-  const apart = tablesApart(t, false);
+  const before = t, apart = tablesApart(t, false, () => savedFieldTexts(before, pages ? pageOfPlace(pages, deps.innerPages) : undefined, pageTotalOf(deps.pages, deps.pageCount) ?? 1, deps.gone));
   t = marksOnce(apart.t);
   const w = new RtfWriter(t, { ...deps, pages: pagesApart(pages, apart.from) }, listed, apart.refs);
   const body = await w.body();

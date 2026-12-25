@@ -93,6 +93,12 @@ describe('a character style in a paragraph style that is italic too', () => {
     }
   });
 
+  it('is not struck where both styles strike it and the text sets a double strikethrough off', async () => {
+    const st2 = styles('<w:style w:type="paragraph" w:customStyle="1" w:styleId="Old1"><w:name w:val="Old1"/><w:rPr><w:strike/></w:rPr></w:style><w:style w:type="character" w:customStyle="1" w:styleId="Gone"><w:name w:val="Gone"/><w:rPr><w:strike/></w:rPr></w:style>');
+    const t = await read(wordFile(p('x', '<w:pStyle w:val="Old1"/>', '<w:rStyle w:val="Gone"/><w:dstrike w:val="0"/>'), st2));
+    expect(!!runWith(t, 'x').strike).toBe(false);
+  });
+
   it('stays bold where the whole document is bold by default', async () => {
     const t = await read(wordFile(p('x', '', '<w:rStyle w:val="B1"/>'), { styles: `<w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:b/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="character" w:customStyle="1" w:styleId="B1"><w:name w:val="B1"/><w:rPr><w:b/></w:rPr></w:style></w:styles>` }));
     expect(!!runWith(t, 'x').bold).toBe(true);
@@ -167,6 +173,10 @@ describe('a paragraph moved whole in Word', () => {
     expect(textOf(decideEverywhere(t, false))).toBe('Moved text.\nStays.\nEnd.');
     const back = await again(t);
     expect(textOf(decideEverywhere(back, true))).toBe('Stays.\nMoved text.\nEnd.');
+    // (its paragraph marks are written as moved too: 17.13.5.21, 17.13.5.26)
+    const xml = await part(t, 'word/document.xml');
+    expect(xml).toMatch(/<w:rPr><w:moveFrom /);
+    expect(xml).toMatch(/<w:rPr><w:moveTo /);
   });
 });
 
@@ -181,6 +191,12 @@ describe('two page breaks at the start of a paragraph', () => {
     expect(back.paras.filter((x) => x.pageBreak)).toHaveLength(2);
     const one = await read(wordFile(p('First') + `<w:p>${br}<w:r><w:t>Second page</w:t></w:r></w:p>`));
     expect(one.paras.filter((x) => x.pageBreak)).toHaveLength(1);
+    // (nor is it lost where the paragraph starts a page itself, or the one before it ended with a break)
+    const own = await read(wordFile(p('First') + `<w:p><w:pPr><w:pageBreakBefore/></w:pPr>${br}<w:r><w:t>Third page</w:t></w:r></w:p>`));
+    expect(textOf(own)).toBe('First\n\nThird page');
+    expect(own.paras.map((x) => !!x.pageBreak)).toEqual([false, true, true]);
+    const after = await read(wordFile(`<w:p><w:r><w:t>First</w:t></w:r>${br}</w:p><w:p>${br}<w:r><w:t>Third page</w:t></w:r></w:p>`));
+    expect(after.paras.map((x) => !!x.pageBreak)).toEqual([false, true, true]);
   });
 });
 
@@ -274,6 +290,23 @@ describe('text one person inserted and another deleted', () => {
       }
     }
   });
+  it('stays away in a deleted table with rows that were there, which come back', async () => {
+    const DEL = 'w:author="Reviewer" w:date="2026-01-03T00:00:00Z"';
+    const put = (x: string) => `<w:tr><w:trPr><w:ins w:id="3" ${WHO}/><w:del w:id="4" ${DEL}/></w:trPr><w:tc><w:p><w:ins w:id="5" ${WHO}><w:del w:id="6" ${DEL}><w:r><w:delText>${x}</w:delText></w:r></w:del></w:ins></w:p></w:tc></w:tr>`;
+    const was = (x: string) => `<w:tr><w:trPr><w:del w:id="7" ${DEL}/></w:trPr><w:tc><w:p><w:del w:id="8" ${DEL}><w:r><w:delText>${x}</w:delText></w:r></w:del></w:p></w:tc></w:tr>`;
+    for (const rows of [put('Added') + was('Original'), was('Original') + put('Added')]) {
+      let t = await read(wordFile(`<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>${rows}</w:tbl>${p('Kept.')}`));
+      const words = (d: DocText) => Object.values(d.objects).flatMap((o) => (o?.kind === 'table' ? o.table.rows.flat().map(textOf) : [])).join('|');
+      for (const turn of ['read', 'saved', '.rtf']) {
+        const back = decideEverywhere(t, false);
+        expect(textOf(back), turn).toContain(OBJECT_CHAR);
+        expect(words(back), turn).toContain('Original');
+        expect(words(back), turn).not.toContain('Added');
+        expect(textOf(decideEverywhere(t, true)), turn).not.toContain(OBJECT_CHAR);
+        t = turn === 'read' ? await again(t) : (await readRtf(await writeRtf(t))).doc;
+      }
+    }
+  });
   it('is not in the Original view', () => {
     const rev = 'del|Reviewer|2026-01-03T00:00:00Z||Researcher|2026-01-02T03:04:05Z';
     expect(goneInView({ text: 'x', rev }, { mode: 'original' })).toBe(true);
@@ -331,6 +364,12 @@ describe('a heading with a table in its line', () => {
     const more = apart.runs.find((r) => r.text === 'and more')!, h = t.styles.Heading1;
     expect(more).toMatchObject({ font: h.font, size: h.size, bold: h.bold });
     expect(h.bold).toBe(true);
+    // (a field there too)
+    const f = tableInHeading();
+    f.objects = { ...f.objects, 98: { kind: 'field', code: 'date' } as never };
+    f.runs = [...f.runs, { text: OBJECT_CHAR, obj: 98 }];
+    f.runs = f.runs.map((r) => ({ ...r, text: r.text.replace('\n', ' ') }));
+    expect(tablesApart(f, true).t.runs.find((r) => r.obj === 98)).toMatchObject({ font: h.font, size: h.size, bold: h.bold });
   });
 });
 describe('a Reference to a bookmark on text with a table in its line', () => {
@@ -340,6 +379,11 @@ describe('a Reference to a bookmark on text with a table in its line', () => {
     expect(await part(t, 'word/document.xml')).toMatch(/REF Mark1(?:(?!<w:t[ >]).)*<w:t[^>]*>Results and more</);
     expect(new TextDecoder('latin1').decode(await writeRtf(t))).toContain('Results and more');
     expect(strFromU8(unzipSync(await writeOdt(t))['content.xml'])).toContain('Results and more');
+    // (and none of the text hidden in the view it is saved from)
+    const rev = 'del|Reviewer|2026-01-03T00:00:00Z', d = { ...t, runs: t.runs.flatMap((r) => (r.text.includes('and more') ? [{ ...r, text: 'and ' }, { ...r, text: 'much ', rev }, { ...r, text: 'more' }] : [r])) };
+    const gone = (r: TextRun) => goneInView(r, { mode: 'simple' });
+    const xml = strFromU8(unzipSync(await writeDocx(d, { ...deps, gone: () => gone }))['word/document.xml']);
+    expect(xml).toMatch(/REF Mark1(?:(?!<w:t[ >]).)*<w:t[^>]*>Results and more</);
   });
 });
 
@@ -353,6 +397,18 @@ describe('a symbol from an ordinary font', () => {
     expect(runWith(t, '°').font).toBe('Arial');
     // (E4 in Windows-1251, a Cyrillic font's code page, is д: Unicode, CP1251.TXT)
     expect(textOf(await read(wordFile(sym('Lab Cyr', 'F0E4'), { fontTable })))).toBe('д');
+    // (E0 is alef in Windows-1255 and A1 is ko kai in Windows-874: Unicode, CP1255.TXT and CP874.TXT)
+    const more = `<w:fonts ${W}><w:font w:name="Lab He"><w:charset w:val="B1"/></w:font><w:font w:name="Lab Th"><w:charset w:val="DE"/></w:font><w:font w:name="Lab Odd"><w:charset w:val="zz"/></w:font></w:fonts>`;
+    expect(textOf(await read(wordFile(sym('Lab He', 'F0E0') + sym('Lab Th', 'F0A1') + sym('Lab Odd', 'F041'), { fontTable: more })))).toBe('\u05d0\n\u0e01\n\uf041');
+  });
+});
+
+// (no source needed: Word's own limit for a table's width, 22 inches)
+describe('a damaged column width in a Word table', () => {
+  it('is held to 22 inches', async () => {
+    const t = await read(wordFile(`<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="20000000"/></w:tblGrid><w:tr><w:tc>${p('a')}</w:tc></w:tr></w:tbl>`));
+    const o = Object.values(t.objects).find((x) => x?.kind === 'table');
+    expect(o?.kind === 'table' && o.table.cols[0]).toBeLessThanOrEqual(1584);
   });
 });
 
