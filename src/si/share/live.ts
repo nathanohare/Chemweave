@@ -97,12 +97,6 @@ export class LiveProject {
     return (it.live = new LiveProject(session, at, got));
   }
 
-  /**
-   * What opening the project changed in its files, counted as part of what the project file holds: an older
-   * project gets its Spectra section as it opens, and nobody typed that, so closing it writes nothing.
-   */
-  keepOpening(): void { this.keptAt = this.at.changes(); }
-
   /** The project's page, once there is one: until then others' changes go into the files only. */
   show(screen: Screen | null): void { this.screen = screen; }
 

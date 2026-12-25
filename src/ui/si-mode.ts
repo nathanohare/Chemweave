@@ -2522,6 +2522,8 @@ export class SiMode {
   private acting = 0;
   /** Something may have come that changed no file here (a conflict, someone's decision): the tree, the Review tab and the status bar. */
   reviewNow(p: SiProject): void { if (this.review && this.project === p) { this.renderTree(); this.paintReview(); this.status(); } }
+  /** A warning about sharing was taken off the project (what it told of is over): the page says it no more. */
+  warningsNow(p: SiProject): void { if (this.project === p && this.pick.kind === 'project') this.renderPage(); }
   private paintReview(): void {
     const { pick } = this;
     this.review?.paint(this.project, this.page, pick.kind === 'project' || pick.kind === 'references' ? '' : 'id' in pick ? pick.id : '-');

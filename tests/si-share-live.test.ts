@@ -207,18 +207,6 @@ describe('a shared project open in the app', () => {
     expect([a.live.isDue, a.live.isOwnWhole, await a.pc.stamp()]).toEqual([false, true, file]);
   });
 
-  it('counts what opening it changed in the files as part of the project file, so closing writes nothing', async () => {
-    const { a } = await two(), file = await a.pc.stamp();
-    // (as an older project gets its Spectra section when it opens, with nobody typing anything)
-    await a.project.addSection('text', 'Spectra');
-    expect(a.live.isOwnWhole).toBe(false);
-    a.live.keepOpening();
-    expect([a.live.isOwnWhole, await a.pc.stamp()]).toEqual([true, file]);
-    // (what someone types after that is this person's own again)
-    await a.set(C, '82');
-    expect(a.live.isOwnWhole).toBe(false);
-  });
-
   it('reads the project file only when it changed, and goes on when it can’t be read', async () => {
     const { cloud, a, b } = await two();
     let reads = 0;

@@ -9,7 +9,8 @@ import { DiskFolder } from '../si/folder';
 import { ChangeCounter, type SiWorking } from '../si/packed';
 import { DiskBackups, DiskStore } from '../si/share/disk';
 import { backupKey, LiveProject, problemText, type Place } from '../si/share/live';
-import type { Got, Me } from '../si/share/session';
+import { CHANGE_FILE_EXT } from '../si/share/change-file';
+import type { Got, Me, Problem } from '../si/share/session';
 import type { Beside } from '../si/share/working';
 
 type Call = <T>(cmd: string, args?: Record<string, unknown>, opts?: { headers: Record<string, string> }) => Promise<T>;
@@ -54,15 +55,39 @@ export function saveSharedTo(live: LiveProject, path: string, call: Call): Promi
   return live.saveTo(to);
 }
 
-/** What there is to tell about what came from others, or couldn't. `lasting`: what stays so until someone does something about it. */
-export function wordsOf(got: Got, name: string): { came: string; lasting: string[]; ofCopies: string[] } {
+/**
+ * What there is to tell about what came from others, or couldn't. `lasting`: what stays so until someone does
+ * something about it; `kind` says when it may be taken off the page again (sharedWords).
+ */
+export function wordsOf(got: Got, name: string): { came: string; lasting: Said[] } {
   const by = [...new Set(got.brought.map((e) => e.by || 'Someone'))], last = by.pop();
-  const said = got.problems.map((p) => ({ p, text: problemText(p, name) }));
+  const said = got.problems.flatMap((p): Said[] => { const text = problemText(p, name); return text ? [{ text, kind: kindOf(p) }] : []; });
   return {
     came: last && got.isChanged ? `${by.length ? `${by.join(', ')} and ${last}` : last} changed ${name}. The changes are in the project now, and listed in Review ▸ Reviewing Pane.` : '',
-    lasting: [...said.flatMap((x) => x.text ?? []), ...(got.missing.length ? [`The new version of ${got.missing.slice(0, 3).join(', ')}${got.missing.length > 3 ? ` and ${got.missing.length - 3} more` : ''} has not arrived, so the one from before is kept.`] : [])],
-    // (what a copy beside the project said: those are only looked at when the project file is written, so what
-    // they say stays on the page until it is written again, however often the folder is looked at meanwhile)
-    ofCopies: said.flatMap((x) => (x.p.where && x.text ? [x.text] : [])),
+    lasting: [...said, ...(got.missing.length ? [{ text: `The new version of ${got.missing.slice(0, 3).join(', ')}${got.missing.length > 3 ? ` and ${got.missing.length - 3} more` : ''} has not arrived, so the one from before is kept.`, kind: 'once' as const }] : [])],
   };
+}
+
+/**
+ * One thing told about sharing, and when it may be taken off the page again: `round` at the next look that
+ * doesn't say it again (the project file and the change files are read at every look), `copy` only when the
+ * project file is written (the copies beside it are read only then), `once` never by itself (it is said as it
+ * happens, and nothing looks for it again).
+ */
+export interface Said { text: string; kind: 'round' | 'copy' | 'once' }
+const kindOf = (p: Problem): Said['kind'] =>
+  p.what === 'older' ? 'once' : !p.where || p.where.endsWith(CHANGE_FILE_EXT) ? 'round' : 'copy';
+
+/**
+ * What the page says about sharing after this look or save: `was` is what it said before, `sawCopies` whether
+ * the copies beside the project were read this time (only a save reads them). `news` is to be said aloud,
+ * `gone` to be taken off the page.
+ */
+export function sharedWords(got: Got, name: string, was: readonly Said[], sawCopies: boolean): { came: string; shown: Said[]; news: string[]; gone: string[] } {
+  const { came, lasting } = wordsOf(got, name), now = new Set(lasting.map((x) => x.text));
+  const mayGo = (x: Said): boolean => (x.kind === 'copy' ? sawCopies : x.kind === 'round');
+  const kept = was.filter((x) => !now.has(x.text) && !mayGo(x));
+  const gone = was.filter((x) => !now.has(x.text) && mayGo(x)).map((x) => x.text);
+  const news = lasting.filter((x) => !was.some((y) => y.text === x.text)).map((x) => x.text);
+  return { came, shown: [...kept, ...lasting], news, gone };
 }
