@@ -590,7 +590,7 @@ function readTitle(t: Element | null): { title?: string; runs?: TitleRun[]; size
   }
   // (one linked to a cell: the words it had, kept in the file; those of several cells with a space between, as Excel shows them)
   const linked = kid(t, 'tx', 'strRef', 'strCache');
-  const plain = kid(t, 'tx', 'txData', 'v')?.textContent ?? (linked ? kids(linked, 'pt').map((p) => kid(p, 'v')?.textContent ?? '').join(' ').trim() : undefined);
+  const plain = kid(t, 'tx', 'txData', 'v')?.textContent ?? (linked ? kids(linked, 'pt').map((p, i) => ({ p, at: Number(p.getAttribute('idx') ?? i) || 0 })).sort((a, b) => a.at - b.at).map(({ p }) => kid(p, 'v')?.textContent ?? '').join(' ').trim() : undefined);
   return plain ? { title: plain.replace(/([\\_^])/g, '\\$1'), ...(size ? { size } : {}) } : {};
 }
 
@@ -870,6 +870,8 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const isRight = (g: Element) => { const a = groupAxis(g); return !!a && (axPos(a) === 'r' || val(a, 'crosses') === 'max'); };
   const comboable = (g: Element) => g.localName === 'lineChart' || (g.localName === 'barChart' && val(g, 'barDir') !== 'bar');
   if (found.length > 1 && found.every(comboable) && (new Set(found.map((g) => g.localName)).size > 1 || found.some(isRight))) kind = 'combo';
+  // (one group on the second pair of axes, as a combo chart saved here has it when all its series are on that one)
+  if (found.length === 1 && comboable(main) && val(groupAxis(main), 'axId') === '104' && isRight(main)) kind = 'combo';
   const lost = new Set<string>();
   // (a combo chart's columns and lines are drawn side by side and saved unstacked: a stacked group of Excel's
   // is said on opening, not lost without a word)

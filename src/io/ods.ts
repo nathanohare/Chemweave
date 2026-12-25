@@ -207,7 +207,7 @@ function refFromOpen(ref: string, renamed: ReadonlyMap<string, string> | undefin
     return fixed ? cell.replace(/^(\d+)$/, '$$$1').replace(/^\$?([A-Z]+)(?:\$?(\d+))?$/i, (_, c: string, row?: string) => `$${c}${row ? `$${row}` : ''}`) : cell;
   });
   // (a second part on another sheet, the first with none: from the formula's own sheet to it)
-  if (home !== undefined && inFile === null && parts.length === 2 && sheets.length === 1 && sheets[0] !== home && lastDot(parts[0]) <= 0) sheets.unshift(home);
+  if (home !== undefined && inFile === null && parts.length === 2 && sheets.length === 1 && sheets[0].toLowerCase() !== home.toLowerCase() && lastDot(parts[0]) <= 0) sheets.unshift(home);
   for (const s of sheets) check?.sheets.add(s);
   if (!sheets.length) return cells.join(':');
   // a range across sheets ("$Sheet1.A1:$Sheet3.A1") is a 3-D reference ("Sheet1:Sheet3!A1")

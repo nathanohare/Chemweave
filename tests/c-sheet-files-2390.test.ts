@@ -54,6 +54,14 @@ describe('Formula Style in an .xlsx file', () => {
     // (a part made bold by hand is still bold, and nothing else is kept)
     expect(s.cell(1, 0)?.runs?.filter((r) => r.pos || r.bold)).toEqual([expect.objectContaining({ text: '(dry)', bold: true })]);
   });
+  it('lowers what was lowered in a cell with Subscript of its own', async () => {
+    const wb = new Workbook(['Data']);
+    wb.build(() => wb.sheet.setCell(0, 0, { input: 'H2O', style: { pos: 'sub' } }));
+    const file = changed(await writeXlsx(wb, pictures), (xml, name) => (name === 'xl/sharedStrings.xml' ? xml.replace(/<si>.*H2O.*<\/si>/s, '<si><r><t>H</t></r><r><rPr><vertAlign val="subscript"/><sz val="11"/></rPr><t>2</t></r><r><t>O</t></r></si>')
+      : name.startsWith('customXml/') ? '<x/>' : xml));
+    const cell = (await readXlsx(file)).book.sheet.cell(0, 0);
+    expect([cell?.style?.pos, (cell?.runs ?? []).filter((r) => r.pos)]).toEqual(['sub', []]);
+  });
   it('is saved the same again', async () => {
     const wb = new Workbook(['Data']);
     wb.build(() => wb.sheet.setCell(0, 0, { input: 'H2SO4', style: { chem: true } }));
@@ -92,6 +100,12 @@ describe('a filter whose rows changed in Excel', () => {
     const { book } = await readXlsx(longer(await writeXlsx(wb, pictures)));
     expect(book.sheet.filter?.range.r2).toBe(5);
     expect(book.sheet.filter?.conditions[0]).toMatchObject({ allowed: ['PPh3'] });
+  });
+  it('but in a file saved before Chemweave kept the rows Excel was given, keeps its own', async () => {
+    const wb = filled({ ...LIST, C9: 'a note' });
+    wb.build(() => { wb.sheet.setFilter({ range: { r1: 0, c1: 0, r2: 3, c2: 0 }, conditions: { 0: allowed } }); });
+    const older = changed(await writeXlsx(wb, pictures), (xml, name) => (name.startsWith('customXml/') ? xml.replace(/&quot;filterTo&quot;:\d+,?/, '') : xml));
+    expect((await readXlsx(older)).book.sheet.filter?.range.r2).toBe(3);
   });
   it('and in a table', async () => {
     const wb = filled(LIST), range = { r1: 0, c1: 0, r2: 3, c2: 0 };
@@ -204,6 +218,9 @@ describe('charts of an .xlsx file', () => {
     expect(chart.title).toBe('Yield\\_a (%)');
     expect(chart.autoTitle).toBeUndefined();
     expect(chart.x.title).toBe('Run no.');
+    // (its cells in their order, whatever order a program wrote them in: 21.2.2.138 pt, idx)
+    const turned = xmlOf(`<c:chartSpace ${C}><c:chart>${linked('A', 'B').replace(/(<c:pt idx="0">.*?<\/c:pt>)(<c:pt idx="1">.*?<\/c:pt>)/, '$2$1')}<c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numRef><c:f>Data!$B$1:$B$2</c:f></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>`);
+    expect(readChartXml(turned, at, 400, 300, 1)!.chart.title).toBe('A B');
   });
   it('have no first axes, and show the categories, when every series of a combo chart is on the second one', () => {
     const data: SeriesData[] = [0, 1].map((i) => ({ name: `s${i}`, xs: [1, 2], ys: [3, 4], cats: ['a', 'b'] }) as SeriesData);
@@ -218,9 +235,9 @@ describe('charts of an .xlsx file', () => {
 });
 
 describe('a combo chart all on its second axis', () => {
-  it('keeps the first axis it was given for when it is opened again', async () => {
+  it.each(['line', 'column'])('keeps the first axis it was given for when it is opened again, its first series a %s', async (as2) => {
     const wb = filled({ A1: '1', A2: '2', B1: '3', B2: '4' });
-    const series = [0, 1].map((i) => ({ name: `s${i}`, x: '=Data!$A$1:$A$2', y: '=Data!$B$1:$B$2', as: i ? 'line' : 'column', secondary: true }));
+    const series = [0, 1].map((i) => ({ name: `s${i}`, x: '=Data!$A$1:$A$2', y: '=Data!$B$1:$B$2', as: i ? 'line' : as2, secondary: true }));
     wb.build(() => wb.sheet.setCharts([{ id: 1, kind: 'combo', at: { row: 3, col: 3, dx: 0, dy: 0 }, w: 400, h: 300, legend: 'none', x: {}, y: { title: 'First', max: 50 }, y2: { title: 'Yield' }, series } as unknown as Chart]));
     const [c] = (await readXlsx(await writeXlsx(wb, pictures))).book.sheet.charts;
     expect(c.y).toMatchObject({ title: 'First', max: 50 });
@@ -267,7 +284,7 @@ describe('an OpenDocument spreadsheet', () => {
   });
   it('has a range from a formula\'s own sheet to another as one across both', () => {
     const f = (t: string) => cell(`table:formula="of:=SUM(${t})"`);
-    const s = ods(table('Data', `<table:table-row>${f('[.A5:$Last.B6]')}${f('[.A5:$Data.B6]')}${f('[$Last.A5:.B6]')}${f('[.A5:.B6]')}</table:table-row>`) + table('Last', `<table:table-row>${cell('')}</table:table-row>`)).sheets[0];
-    expect([0, 1, 2, 3].map((c) => s.cells.get(keyOf(0, c))?.input)).toEqual(['=SUM(Data:Last!A5:B6)', '=SUM(Data!A5:B6)', '=SUM(Last!A5:B6)', '=SUM(A5:B6)']);
+    const s = ods(table('Data', `<table:table-row>${f('[.A5:$Last.B6]')}${f('[.A5:$Data.B6]')}${f('[$Last.A5:.B6]')}${f('[.A5:.B6]')}${f('[.A5:$data.B6]')}</table:table-row>`) + table('Last', `<table:table-row>${cell('')}</table:table-row>`)).sheets[0];
+    expect([0, 1, 2, 3, 4].map((c) => s.cells.get(keyOf(0, c))?.input?.toLowerCase())).toEqual(['=sum(data:last!a5:b6)', '=sum(data!a5:b6)', '=sum(last!a5:b6)', '=sum(a5:b6)', '=sum(data!a5:b6)']);
   });
 });
