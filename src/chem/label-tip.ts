@@ -10,6 +10,7 @@ import { isAcylFirst, atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel
 import { oneCharge } from '../label-charge';
 import { withLabelCharge } from './label-own-marks';
 import { onContactsOnly } from './stereo';
+import { wholeByText } from './label-respell';
 import { aloneGraph, ionCharge, isLoneCompound } from './species';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
@@ -212,6 +213,8 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   if (!bonds.length && onContactsOnly(doc, a.id) && isLoneCompound(a) && metalCompound(a.label!) === undefined) return [];
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
   if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
+  // (nor a salt or molecule read by another spelling, CaC2 or PPh2OMe)
+  if (!bonds.length && a.label && !a.group && !a.charge && wholeByText(a.label.trim())) return [];
   // (a metal's sulfate or carbonate with no bond, CuSO4 or Fe2(CO3)3, is the whole compound; SnBu3 or MgBr is a group still)
   if (!bonds.length && a.label && !a.group && /^[A-Z][a-z]?[23]?(?:SO[34]|CO3|PO4|\((?:SO[34]|CO3|PO4)\)[2-4])$/.test(a.label.trim()) && isMetalLabel(a.label)) return [];
   // (a metal's oxide on its own, Mn2O7, is a whole compound, with no bond to give; one that isn't read, V6O13, has no tooltip)
