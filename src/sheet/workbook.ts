@@ -23,7 +23,7 @@ import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, giveRef, givenRef
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
-import { type DefinedName, isRelativeName } from './names';
+import { type DefinedName, isRelativeName, qualifyNames, resolveName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry, percentToEdit } from './values';
 import { unitEntry, formatUnit, numberWithUnit } from './units';
@@ -2382,7 +2382,9 @@ export class Sheet {
     this.clear(from, 'all');
     const follow = (f: string, home: string) => moveRefs(f, home, this.name, from, dr, dc, mv.to);
     // (a formula that moves to another sheet names the sheet its other references are on)
-    const own = (f: string) => (far ? qualifyRefs(follow(f, this.name), this.name) : follow(f, this.name));
+    // (and so do the names that mean another one there: a sheet's own, or the workbook's where the other sheet has its own)
+    const names = this.wb.names, other = (n: string) => { const was = resolveName(names, n, this); return !!was && was !== resolveName(names, n, dest); };
+    const own = (f: string) => (far ? qualifyNames(qualifyRefs(follow(f, this.name), this.name), this.name, other) : follow(f, this.name));
     block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: own(c.input) } : c)));
     this.wb.rewriteAllFormulas(follow, {
       colDefs: () => true, rules: true,
@@ -4157,9 +4159,12 @@ export class Workbook {
         if (!on.has(low)) on.set(low, n);
       }
     }
-    // (Data!Loc: the name Loc of the sheet Data, and no other)
+    // (Data!Loc: the name Loc of the sheet Data, or the workbook's where Data has none of its own, as in Excel)
     const { sheet, name: own } = nameParts(name), low = own.toLowerCase();
-    if (sheet !== undefined) { const on = this.sheetNamed(sheet); return on && at.by.get(on)?.get(low); }
+    if (sheet !== undefined) {
+      const on = this.sheetNamed(sheet);
+      return on && (at.by.get(on)?.get(low) ?? at.by.get(undefined)?.get(low));
+    }
     return (home && at.by.get(home)?.get(low)) ?? at.by.get(undefined)?.get(low);
   }
 

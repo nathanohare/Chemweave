@@ -109,6 +109,16 @@ export function renameInFormula(formula: string, from: string, to: string, calls
   return changed ? (formula.startsWith('=') ? '=' : '') + out.join('') : formula;
 }
 
+/** A formula with this sheet written before the names that need it (`needs`), but for LET's and LAMBDA's own and those with a sheet already: Loc as Data!Loc. */
+export function qualifyNames(formula: string, sheet: string, needs: (name: string) => boolean): string {
+  let toks;
+  try { toks = tokenize(formula.slice(1)); } catch { return formula; }
+  if (!formula.startsWith('=') || !toks.some((t) => t.t === 'name' && !t.v.includes('!') && needs(t.v))) return formula;
+  let bound: Set<number>;
+  try { bound = boundNameTokens(toks); } catch { bound = new Set(); }
+  return '=' + toks.map((t, i) => (t.t === 'name' && !bound.has(i) && !t.v.includes('!') && needs(t.v) ? `${quoteSheet(sheet)}!${t.v}` : t.t === 'ref' ? untokenize([t]) : t.s)).join('');
+}
+
 /** A label from a cell made into a name, as Create from Selection does: "Yield (%)" → Yield__. */
 export function nameFromLabel(label: string): string | null {
   let n = label.trim().replace(/[^\p{L}\p{M}\p{Nd}_.]/gu, '_');

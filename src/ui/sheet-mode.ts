@@ -1774,48 +1774,49 @@ export class SheetMode {
     return end;
   }
 
-  /** Not too many cells to fill in one step? Says so when there are. */
-  private fillable(R: Range): boolean {
-    if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) <= MAX_CELLS) return true;
-    this.host.flash('That is too many cells to fill at once: select fewer.', 6000);
-    return false;
-  }
-
-  /** Ctrl+D: the top row of the selection copied down it (or the cell above, with one row selected). */
+  /** Ctrl+D: the top row of each block selected copied down it (or the cell above, for a block of one row). */
   private fillDown(): void {
     const v = this.view;
     const s = v.sheet!;
     // (only a selection that runs to the end of the sheet is cut down to the cells in use: cells selected below the data are filled)
-    const R = usedPart(v.sel.range, Math.max(s.lastRow, s.lastDataRow), s.lastCol);
-    if (!this.fillable(R)) return;
+    const areas = v.areas().map((a) => usedPart(a, Math.max(s.lastRow, s.lastDataRow), s.lastCol));
     // (rows a filter hides are neither filled nor copied from: the top row is the first one showing)
     const out = s.filteredOut();
-    let top = R.r1;
-    if (R.r1 === R.r2) {
-      top--;
-      while (top >= 0 && out(top)) top--;
-      if (top < 0) return;
-    } else {
-      while (top < R.r2 && out(top)) top++;
-      if (top === R.r2) return;
-    }
-    const src = { ...R, r1: top, r2: top }, dst = { ...R, r1: top };
-    if (this.refusesSpill(fillOnSpill(s, src, dst))) return;
-    this.edit('Fill Down', (sh) => sh.fill(src, dst));
+    const fills = areas.flatMap((R) => {
+      let top = R.r1;
+      if (R.r1 === R.r2) {
+        top--;
+        while (top >= 0 && out(top)) top--;
+        if (top < 0) return [];
+      } else {
+        while (top < R.r2 && out(top)) top++;
+        if (top === R.r2) return [];
+      }
+      return [{ src: { ...R, r1: top, r2: top }, dst: { ...R, r1: top } }];
+    });
+    this.fillEach('Fill Down', areas, fills);
   }
 
   private fillRight(): void {
     const v = this.view;
     const s = v.sheet!;
-    const R = { ...usedPart(v.sel.range, Math.max(s.lastRow, s.lastDataRow), s.lastCol) };
-    if (!this.fillable(R)) return;
-    if (R.c1 === R.c2) {
-      if (R.c1 === 0) return;
-      R.c1--;
+    const areas = v.areas().map((a) => usedPart(a, Math.max(s.lastRow, s.lastDataRow), s.lastCol));
+    this.fillEach('Fill Right', areas, areas.flatMap((R) => {
+      if (R.c1 === R.c2 && R.c1 === 0) return [];
+      const dst = R.c1 === R.c2 ? { ...R, c1: R.c1 - 1 } : R;
+      return [{ src: { ...dst, c2: dst.c1 }, dst }];
+    }));
+  }
+
+  /** Each block selected filled from its own first cells, in one step; none of them when one can't be, which is said. */
+  private fillEach(label: string, areas: Range[], fills: { src: Range; dst: Range }[]): void {
+    const s = this.view.sheet!;
+    if (areas.reduce((n, R) => n + (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1), 0) > MAX_CELLS) {
+      this.host.flash('That is too many cells to fill at once: select fewer.', 6000);
+      return;
     }
-    const src = { ...R, c2: R.c1 };
-    if (this.refusesSpill(fillOnSpill(s, src, R))) return;
-    this.edit('Fill Right', (sh) => sh.fill(src, R));
+    if (!fills.length || fills.some(({ src, dst }) => this.refusesSpill(fillOnSpill(s, src, dst)))) return;
+    this.edit(label, (sh) => { for (const { src, dst } of fills) sh.fill(src, dst); });
   }
 
   /** Alt+=: SUM of the numbers above the cell (or to its left), ready to check and press Enter. */
