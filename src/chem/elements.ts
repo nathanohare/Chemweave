@@ -261,6 +261,12 @@ const FIRST_LIGAND = /\((PPh3|(?:Me|Et|Ph|Bn|Cy|Mes|(?:t|n)-?Bu|i-?Pr)NC|CN(?:Me
 /** A metal's label with such ligands first, one to four of them, at least one in brackets. */
 const LIGANDS_FIRST = /^((?:\((?:PPh3|(?:Me|Et|Ph|Bn|Cy|Mes|(?:t|n)-?Bu|i-?Pr)NC|CN(?:Me|Et|Ph|Bn|Cy|Mes|(?:t|n)-?Bu|i-?Pr)|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|salen|salophen|TPP|OEP|Pc|TADDOL|VANOL|BINOL|cat|ox|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|O[int]-?Bu|OBn|OCy)\)3|\((?:MeO|EtO|PhO|BnO|CyO|i-?PrO|[int]-?BuO)\)3P|CO|OC)\)\d*|(?:F|Cl|Br|I)(?![a-z])\d?){1,4})([A-Z][a-z]?)(.*)$/;
 
+/**
+ * What a carboxylate written from its O2 holds after its C, the Me of O2CMe or the H of a formate, where the group ends: at the
+ * label's end or before a ligand in brackets, a halide, another carboxylate or an anion joined by its O, PdO2CMeOAc.
+ */
+export const CARBOXYLATE = /^(?:H|(?:CH2){1,16}CH3|\(CH2\)[1-9]\d?CH3|C2H5|C3H7|CH3|CHMe2|CMe3|CH2Ph|C6H5|[it]?(?:Pr|Bu)|Me|Et|Ph|CF3)(?=$|[(]|O2C|O(?:Ac|Piv|Bz|Tf|Ts|Ms|H|Me|Et|Ph|[in]?-?Pr|[int]?-?Bu)(?![a-z])|(?:F|Cl|Br|I)\d?(?![a-z]))/;
+
 /** A halide where a ligand can stand: Cl, not the C of CO nor the I of Ir. */
 const HALIDE_AT = /^(?:Cl|Br|F|I)(?![a-z])/;
 
@@ -269,6 +275,8 @@ const ON_PHOSPHORUS = /(3,5-Xyl|[omp]-Tol|Ph|Mes|Ar|HetAr|Het|Me|Et|n-?Pr|i-?Pr|
 
 /** A label with a ring ligand ([1]) or a chelate or ring in brackets ([2]), its count ([3]), a transition metal ([4]; not the P of a PtBu2 or N of an NiPr2) and the metal's other ligands ([5]). */
 const RING_FIRST = /^(?:(Cp\*?|C5H5|C5Me5|Ind)|\((Cp\*?|C5H5|C5Me5|Ind|cod|COD|nbd|NBD|bpy|bipy|dtbbpy|dtbpy|phen|tpy|terpy|en|dppm|dppe|DPPE|dppp|dppb|dppf|dcpe|dmpe|dme|BINAP|Xantphos|TMEDA|tmeda|acac|NO)\))(\d?)(?!Pt-?Bu|Ni-?(?:Pr|Bu))([A-Z][a-z]?)(?=[A-Z([])(.{1,80})$/;
+/** One with neutral ligands in brackets ([3]) between its cyclopentadienyls ([1], their count [2]) and the metal ([4]). */
+const RING_THEN = /^(Cp\*?|C5H5|C5Me5|Ind)([23]?)((?:\((?:CO|C2H4|NO|PPh3|PMe3|PEt3|PCy3|MeCN|NCMe|cod|COD|nbd|NBD|bpy|bipy|phen|dppe|dppm|dppp|dmpe)\)[1-4]?){1,3})(?!Pt-?Bu|Ni-?(?:Pr|Bu))([A-Z][a-z]?)(?![a-z\d])(.{0,80})$/;
 /**
  * Other ligands that say such a label is left as written: a counterion with no brackets, a chain of sulfur, selenium or tellurium atoms (the
  * titanocene pentasulfide Cp2TiS5, whose label the reader keeps as one chain), a ferrocenyl's C5H4, an acyl's C(O).
@@ -565,7 +573,7 @@ function pseudohalidesBracketed(label: string): string {
 }
 
 /** An anion with no brackets at the end of a complex's label: one that metals hardly hold ([1]), or one they often do ([2]). */
-const ENDS_IN_ANION = /(?:(ClO4|PF6|BF4|SbF6|AsF6|BPh4|BArF(?:4|24)?)|(NO3|OTf|NTf2|I3))$/;
+const ENDS_IN_ANION = /(?:(ClO4|PF6|BF4|SbF6|AsF6|BPh4|BArF(?:4|20|24)?)|(NO3|OTf|NTf2|I3))$/;
 /** A neutral ligand in brackets or a cyclopentadienyl, with its count, or a halide or hydride, as they follow or precede the metal of a cation. */
 const OF_A_CATION = /(Cp\*?|C5H5|C5Me5|Ind)(\d?)(?![a-z])|\((?:MeCN|NCMe|CH3CN|NCCH3|PhCN|CO|THF|py|NH3|H2O|OH2|PPh3|PMe3|PEt3|PCy3|C2H4|cod|COD|nbd|NBD|bpy|bipy|phen|en|dppe|dppm|dppp|dppf|C6H6|p-cymene|I(?:Pr|Mes))\)(\d?)|(Cl|Br|H)(\d?)(?![a-z])/y;
 
@@ -591,6 +599,12 @@ export function bracketedSalt(t: string): string | null {
   const held = metal > 7 && (rings > 1 || (ion[2] !== 'I3' && others > (rings ? 2 : 3)));
   return metal && (ion[1] ? rings + others : held) ? `[${cation}]${ion[0]}` : null;
 }
+
+/** Whether text names a metal of groups 3 to 12 among its elements. */
+const namesTransition = (text: string): boolean => [...text.matchAll(/[A-Z][a-z]?(?![a-z])/g)].some((m) => { const column = GROUP_LIKE.has(m[0]) ? 0 : groupNumber(elementNumber(m[0]) ?? 0) ?? 0; return column >= 3 && column <= 12; });
+
+/** A metal's label with each ketone, sulfoxide or phosphine oxide written from its O with its groups in brackets, (OC(CH3)2), as (O=C(CH3)2). */
+const oxoDonors = (t: string): string => t.replace(/\(O(?:([CS])(\((?:CH3|C2H5|CH2CH3|C6H5|Me|Et|Ph)\)2)|P(\((?:CH3|C2H5|CH2CH3|C6H5|Me|Et|Ph)\)3))\)/g, (_, x: string | undefined, two: string, three: string) => `(O=${x ? x + two : `P${three}`})`);
 
 function spellMetal(label: string): string {
   let t = phosphineBracketed(pseudohalidesBracketed(label.replace(/^RHCL(?=\(COD\))/, 'RhCl')));
@@ -629,11 +643,21 @@ function spellMetal(label: string): string {
   if (/P(?:t-?Bu|[omp]-Tol)/.test(bare) && isPhosphine(bare)) return phosphine(bare)!;
   if (/^\(.*S\)$/.test(t) && THIOETHER.test(t.slice(1, -1))) return t.slice(1, -1);
   if (own) return `[${metalFormula(own[1])}]${own[2]}`;
+  // (and a ketone, sulfoxide or phosphine oxide of a transition metal that isn't written first, Cl2Pd(OC(CH3)2): as below)
+  if (!/^[A-Z][a-z]?(?![a-z])/.test(t) || !namesTransition(/^[A-Z][a-z]?/.exec(t)![0])) {
+    const donors = namesTransition(t) ? oxoDonors(t) : t;
+    if (donors !== t) return spellMetal(donors);
+  }
   const ion = metalAfterLigands(t);
   // (a half-sandwich or chelate complex, its ring or chelate first: CpMn(CO)3, Cp*Ir(CO)2, (cod)PdCl2)
   const ring = RING_FIRST.exec(t), ringColumn = ring && !GROUP_LIKE.has(ring[4]) ? groupNumber(elementNumber(ring[4]) ?? 0) ?? 0 : 0;
   if (ring && !ion && ringColumn >= 3 && ringColumn <= 12 && !NOT_TURNED.test(ring[5]) && !COUNTED_BARE.test(ring[5].replace(/\([^()]*\)/g, '()')) && !namesMetal(ring[5])) {
     return metalFormula(`${ring[4]}(${ring[1] ?? ring[2]})${ring[3]}${ring[5]}`);
+  }
+  // (and with neutral ligands between the ring and the metal, Cp(CO)2FeI and Cp(C2H4)2Rh)
+  const between = ion ? null : RING_THEN.exec(t), betweenColumn = between && !GROUP_LIKE.has(between[4]) ? groupNumber(elementNumber(between[4]) ?? 0) ?? 0 : 0;
+  if (between && betweenColumn >= 3 && betweenColumn <= 12 && !NOT_TURNED.test(between[5]) && !COUNTED_BARE.test(between[5].replace(/\([^()]*\)/g, '()')) && !namesMetal(between[5])) {
+    return metalFormula(`${between[4]}(${between[1]})${between[2]}${between[3]}${between[5]}`);
   }
   // (its ligands before the metal, one after another, a halide or two among them: (PPh3)2PdCl2, (CO)5W, (Ph3P)2ClRh, Cl(CO)Rh(PPh3)2)
   const lead = LIGANDS_FIRST.exec(t);
@@ -680,8 +704,7 @@ function spellMetal(label: string): string {
     const spelt = t.slice(0, from) + nestedLigands(t.slice(from));
     return spelt.slice(0, from) + spelt.slice(from).replace(/\((OC|(?:3,5-)?[A-Za-z\d-]{3,12})\)/g, (g, name: string, at: number) => ((/^\d*(?:$|[A-Z(+\-−])/.test(spelt.slice(from + at + g.length)) || ligandOfItsOwn(spelt, from + at, from + at + g.length)) && (name === 'OC' || name === 'Me2SO' || name === 'OSMe2' || isPhosphinite(g) || THIOETHER.test(name) || isPhosphine(name) || /^(?:O2C|OOC|OCO)(?:Me|CH3|CF3)$|^(?:Me|CH3|CF3)(?:CO2|COO)$/.test(name) || ISOCYANIDE_N_LAST.test(g) || ISOCYANIDE_DASHED.test(g)) ? metalLigand(g) : g));
   }
-  // (a ketone, sulfoxide or phosphine oxide from its O with its groups in brackets, (OC(CH3)2): (O=C(CH3)2))
-  const spelt = nestedLigands(t).replace(/\(O(?:([CS])(\((?:CH3|C2H5|CH2CH3|C6H5|Me|Et|Ph)\)2)|P(\((?:CH3|C2H5|CH2CH3|C6H5|Me|Et|Ph)\)3))\)/g, (_, x: string | undefined, two: string, three: string) => `(O=${x ? x + two : `P${three}`})`);
+  const spelt = oxoDonors(nestedLigands(t));
   return spelt.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\((?:3,5-)?[A-Za-z\d-]{2,12}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
 }
 
@@ -867,6 +890,9 @@ export const BRACKETED_GROUP = /^(?:(?:N(?:iPr|iBu)(?:2?|2(?:Me|Et|Ph|Bn|Cy|H)|2
 
 /** Whether a label is such an amine or phosphine with three groups on its N or P, PtBu2(Me), PtBuMe2 or NiPr2Et: neutral, with a lone pair. */
 export const tertiaryGroup = (label: string): boolean => /^(?:Pt-?Bu|N(?:iPr|iBu))(?:2[A-Z(]|[A-Z(])/.test(label) && BRACKETED_GROUP.exec(label + ')')?.[0].length === label.length + 1;
+
+/** Which of a label's atoms, by their elements, is the one metal after its cyclopentadienyl, the tin of CpSn: a + beside the label is its, as in CpSn+, not a ring carbon's. -1 for any other label. */
+export const metalAfterRing = (label: string, zs: number[]): number => (/^Cp/.test(label) && leadingMetal(label) === null && zs.filter(isMetal).length === 1 ? zs.findIndex(isMetal) : -1);
 
 /**
  * The metal written first in a label (past "[", "L" or "Ln"), as its atomic number, or null: a

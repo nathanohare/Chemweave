@@ -19,7 +19,7 @@ const types = (label: string) => { const { doc, id } = typed(label); return coun
 describe('whole ligands written as formulas in a complex\'s label', () => {
   it('are beside the metal', async () => {
     // no source needed: each is the compound its label with the usual names is: acetone, trimethylphosphine oxide, piperidine, ethylene, hydrogen cyanide
-    for (const [label, ligand, metal] of [['PdCl2(OC(CH3)2)', 'CC(C)=O', '[Cl][Pd][Cl]'], ['PdCl2(OP(CH3)3)', 'CP(C)(C)=O', '[Cl][Pd][Cl]'], ['PdCl2(C5H10NH)', 'C1CCNCC1', '[Cl][Pd][Cl]'], ['PdCl2(HCN)', 'C#N', '[Cl][Pd][Cl]'], ['Me2Pt(C2H4)', 'C=C', '[CH3][Pt][CH3]']]) expect((await read(label)).smiles.split('.').sort(), label).toEqual([ligand, metal].sort());
+    for (const [label, ligand, metal] of [['PdCl2(OC(CH3)2)', 'CC(C)=O', '[Cl][Pd][Cl]'], ['PdCl2(OP(CH3)3)', 'CP(C)(C)=O', '[Cl][Pd][Cl]'], ['Cl2Pd(OC(CH3)2)', 'CC(C)=O', '[Cl][Pd][Cl]'], ['PdCl2(NHC4H8)', 'C1CCNC1', '[Cl][Pd][Cl]'], ['PdCl2(C5H10NH)', 'C1CCNCC1', '[Cl][Pd][Cl]'], ['PdCl2(HCN)', 'C#N', '[Cl][Pd][Cl]'], ['Me2Pt(C2H4)', 'C=C', '[CH3][Pt][CH3]']]) expect((await read(label)).smiles.split('.').sort(), label).toEqual([ligand, metal].sort());
     // (a CH2CH2 between two groups is no ethylene: a phosphine's, a phenethyl's, a hydroxyethyl's)
     for (const label of ['Cl2PdPPh2(C2H4)PPh2', 'Ph(C2H4)PdBr', 'ClHg(C2H4)OH']) expect((await read(label)).smiles, label).not.toContain('C=C');
     // (an isopropoxide and a tert-butoxide are not)
@@ -105,5 +105,40 @@ describe('a cyclopentadienyl drawn on tin or on an aluminum with a charge', () =
     };
     // no source needed: one C5H5 and the metal
     for (const [z, charge, formula] of [[13, 1, 'C5H5Al+'], [50, 0, 'C5H5Sn'], [50, 1, 'C5H5Sn+']] as const) expect((await all(on(z, charge)))[0].formula.replace(/\s/g, ''), formula).toBe(formula);
+  });
+});
+
+describe('ligands between a cyclopentadienyl and its metal', () => {
+  it('are on the metal, as the ring is', async () => {
+    // no source needed: each is the same compound with its metal written first
+    for (const [label, same] of [['Cp(CO)2FeI', 'FeI(Cp)(CO)2'], ['Cp(CO)2FePF6', '[Fe(Cp)(CO)2]PF6'], ['Cp(CO)2Fe(MeCN)OTf', '[Fe(Cp)(CO)2(MeCN)]OTf'], ['Cp(C2H4)2Rh', 'Rh(Cp)(C2H4)2'], ['Cp*(CO)2FeCH2Ph', 'Fe(CH2Ph)(Cp*)(CO)2']]) {
+      const [a, b] = [(await all(typed(label).doc)), (await all(typed(same).doc))].map((list) => list.flatMap((x) => x.smiles.split('.')).sort().join('.'));
+      expect(a, label).toBe(b);
+      expect(a, label).toMatch(/\[Fe|\[Rh/);
+    }
+    expect(types('Cp(CO)2FeI').split(' ').sort()).toEqual(types('CpFe(CO)2I').split(' ').sort());
+    // (a second metal's count is not the carbonyls')
+    expect((await read('Cp2(CO)4Fe2')).formula).toContain('Fe2');
+  });
+});
+
+describe('(C2H4) and longer between two groups', () => {
+  it('are a chain of CH2', async () => {
+    // no source needed: ethylene glycol, ethylenediamine, dppe, propane-1,3-diol and a glycolate's CH2CH2
+    for (const [label, same] of [['HO(C2H4)OH', 'HOCH2CH2OH'], ['H2N(C2H4)NH2', 'H2NCH2CH2NH2'], ['Ph2P(C2H4)PPh2', 'Ph2PCH2CH2PPh2'], ['HO(C3H6)OH', 'HO(CH2)3OH'], ['Ti(C2H4)OH', 'TiCH2CH2OH'], ['Ph(C2H4)PdBr', 'PhCH2CH2PdBr']]) expect((await read(label)).smiles, label).toBe((await read(same)).smiles);
+    // (an ethylene on its metal, beside a halide)
+    for (const label of ['Cl(C2H4)PtCl2', 'Pt(C2H4)Cl2', 'Me2Pt(C2H4)Cl(PPh3)']) expect((await all(typed(label).doc)).map((x) => x.smiles).join('.'), label).toContain('C=C');
+  });
+});
+
+describe('alkyls and aryls before the metal, a halide last', () => {
+  it('are one X each', () => {
+    // no source needed: the groups and the halide are X, the phosphines and ethylene L, as their formulas say
+    const counted = (label: string) => { const { doc, id } = typed(label); return countElectrons(doc, id).flatMap((c) => c.ligands.map((l) => `${l.count}${l.name}`)).sort().join(' '); };
+    expect(counted('PhPd(PPh3)2Br')).toBe('1Br 1Ph 2PPh3');
+    expect(counted('Me3Pt(C2H4)I')).toBe('1C2H4 1I 3Me');
+    // (typed with lowered digits too)
+    expect(types('Cp₂FePF₆')).toBe(types('Cp2FePF6'));
+    expect(types('Cp₂FePF₆')).not.toBe('');
   });
 });
