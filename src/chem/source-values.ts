@@ -460,7 +460,7 @@ const NO_SALT = /^(?:(?:under|over)?estimate|(?:in)?adequate|approximate|interme
  */
 export function anotherSubstance(after: string, name = ''): boolean {
   const own = name.toLowerCase();
-  if (IN_SOLUTION.test(after) || PART_OF_IT.test(after) || LOOSE_SOLUTION.test(after) || (after.split(';')[0].match(IN_BRACKETS) ?? []).some(ofSolution) || DISSOLVED.test(STRENGTH.exec(after)?.[0] ?? '')) return true;
+  if (IN_SOLUTION.test(after) || DISSOLVED.test(STRENGTH.exec(after)?.[0] ?? '')) return true;
   for (const [remark] of after.matchAll(SLASH_REMARK)) {
     if (DISSOLVED.test(remark)) return true;
     if (own && (remark.toLowerCase().replace(/\([^()]*\)/g, ' ').match(/[a-z]{3,}(?:ate|ite|ide)\b/g) ?? []).some((w) => !w.endsWith('hydrate') && !NO_SALT.test(w) && !own.includes(w))) return true;
@@ -468,10 +468,13 @@ export function anotherSubstance(after: string, name = ''): boolean {
   return false;
 }
 
+/** The same for a density, which may only name a solution's strength: "1.07 (10% aq.)", "1.07 (1 M)". After a melting point such a remark is what it was recrystallized from, "120 °C (from 50% aq. EtOH)". */
+export const anotherDensity = (after: string, name = ''): boolean => anotherSubstance(after, name) || PART_OF_IT.test(after) || LOOSE_SOLUTION.test(after) || (after.split(';')[0].match(IN_BRACKETS) ?? []).some(ofSolution);
+
 /** What makes a percentage in the brackets of a density's label a solution's: "(10% solution, 20 °C)", "(30% aq.)", "(10% w/v)", "(50% in ethanol)"; "(100% solution)" and "(99% purity)" are the compound itself. */
 const SOLUTION_WORDS = /\b(?:solutions?|solns?|aq|aqueous|w\/v|wt\/vol|v\/v|in water)\b|% ?(?:w\/w |by (?:weight|volume) )?in [a-z]/i;
-/** The same said without a percentage: "(1 M solution)", "(1M aq. NaOH)", "(1.5 M)", "(1 mol/L)", "(saturated solution)", "(saturated aqueous)". */
-const OF_STRENGTH = /\d ?[MN](?![\w/])/;
+/** The same said without a percentage: "(1 M solution)", "(1M aq. NaOH)", "(1.5 M)", "(1 mol/L)", "(saturated solution)", "(saturated aqueous)"; not "(Et3N)" or the company, "(3M, 1995)". */
+const OF_STRENGTH = /(?:^|[^A-Za-z\d.])\d{1,3}(?:\.\d{1,3})? ?[MN](?![\w/]|, ?(?:19|20)\d\d)/;
 const STRENGTH_WORDS = /\d ?(?:mol ?\/ ?l|molar|normal(?! (?:atm|press|cond|temp))|molal)(?![\w/])|\bsaturated\b[^()[\]]{0,30}\b(?:solutions?|solns?|aq|aqueous)\b/i;
 /** Only that it is one: "(aq.)", "[solution]", "(aqueous solution)". */
 const ONLY_SOLUTION = /^[([] ?(?:aq(?:ueous)?\.?|(?:aq(?:ueous|\.)? )?(?:solution|soln\.?)) ?[)\]]$/i;

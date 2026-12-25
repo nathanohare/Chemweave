@@ -6,7 +6,7 @@ import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber, otherQuantity } from '../chem/bench';
 import { ESTIMATE_NOTE, boilingAtOneAtm, carriedToOneAtm, nearNormal, pressureAtStart, pressureBefore } from '../chem/boiling-point';
-import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, changeAt, closedCup, WITH_DENIED, deniedAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees } from '../chem/source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -364,7 +364,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     // (the part before gives a gas's in another unit: "1.25 g dm-3; 1.5")
     if (!m[3] && start > 0 && t.slice(Math.max(0, start - 200), start - 1).split(';').slice(-3).some((x, i, all) => gasInUnit(x) && (i === all.length - 1 || gasAlone(all[i + 1], all[i + 2])))) otherUnit = true;
     // (nor a solution's, "1.26 at 23 °C /TECHNICAL 47% WATER SOLUTION/", or another salt's)
-    if (anotherSubstance(about, name) || solutionDensity(t.slice(start, at))) continue;
+    if (anotherDensity(about, name) || solutionDensity(t.slice(start, at))) continue;
     // (nor one whose label has another unit than g/mL, "Density (g/L): 1.25", "Density (g/L, 20 °C): 1.25")
     const labelUnit = m[3] ? null : /(?:^|[\s(,])((?:[km]?g|lbs?) ?\/ ?[a-z]{1,3}\^?[3³]?)(?![a-z\d])(?:(?!densit|gravity)[^:=;]){0,30}[:=] ?$/i.exec(before);
     if (labelUnit && unitAfterNumber(` ${labelUnit[1]}`) !== 'g/mL') continue;

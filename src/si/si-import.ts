@@ -1207,7 +1207,7 @@ export function isData(text: string): boolean {
 }
 
 /** What a piece is compared by with the text as printed: "er (97 to 3)" and "er =97:3" are one, whatever the order. */
-const sameRatio = (t: string): string => [...t.toLowerCase().replace(/(\d),(?=\d)/g, '$1.').replace(/(\d\s*)(?:to|\/)(?=\s*\d)/g, '$1:').replace(/\b(?:of|is|was)\b|\b[sr]\s?[/:]\s?[sr]\b|[\s()[\]=,]/g, '')].sort().join('');
+const sameRatio = (t: string): string => [...t.toLowerCase().replace(/(\d),(?=\d)/g, '$1.').replace(/(\d\s*)(?:to|\/)(?=\s*\d)/g, '$1').replace(/\b(?:of|is|was)\b|\b[sr]\s?[/:]\s?[sr]\b|[\s()[\]=,:;]/g, '')].sort().join('');
 /**
  * The piece `own`, read at `at`, as it stands in the text as printed, `raw`. The two are as long as each other, but a ratio
  * read as "97:3" stands a few characters from its "97 to 3": the shortest run of words and marks near it that says the same.
