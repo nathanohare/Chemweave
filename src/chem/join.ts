@@ -356,7 +356,7 @@ function fitDoubles(doc: Doc, bid: number, { order, circle }: { order: number; c
     const a = doc.atoms.get(id)!;
     const sum = Math.ceil(valenceOfBonds([shared, ...at(id, changed)], a.z, a.charge) + radicalElectrons(a) - 1e-6);
     // (a nitrogen's five bonds are for a nitro group written N(=O)=O, not for a ring)
-    return takesBonds(a, sum) && (a.z !== 7 || !!a.label || sum <= (lowestValence(7, a.charge) ?? sum));
+    return takesBonds(a, sum, doc) && (a.z !== 7 || !!a.label || sum <= (lowestValence(7, a.charge) ?? sum));
   });
   const none = new Map<number, number>();
   const ways = (keep: boolean) => (moved.size ? [false, true] : [false]).map((turn) => ({ turn, keep, changed: new Map([...(turn ? moved : none), ...(keep ? stayed : none)]) }));

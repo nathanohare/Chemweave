@@ -10,13 +10,13 @@
 import type { Arrow, Atom, Bond, Doc, Shape } from '../model';
 import { Doc as Drawing, isWedge, outsideValence, turnedOverWedge } from '../model';
 import type { Rect, Vec } from '../geom';
-import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
+import { add, angleOf, DEG, dist, distToSegment, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved, turnsIn } from '../objects';
 import { hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
 import { electronsOf, OCTET } from './atom-electrons';
 import { chargesByAtoms, chargeSpot } from './charge-signs';
-import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, symbolAt, symbolAtom, symbolPin, symbolSpot, unpairedOn, type PushEnd } from './mechanism';
+import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, placedSign, symbolAt, symbolAtom, symbolPin, symbolSpot, unpairedOn, withoutCharge, type PushEnd } from './mechanism';
 import { pairCount, pairDirs, shellOf } from './lone-pairs';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
@@ -370,6 +370,9 @@ const PLAIN_SIGNS = new Set(['Plus', 'Minus', 'RadicalCation', 'RadicalAnion']);
 const CIRCLED = new Set(['CirclePlus', 'CircleMinus']);
 const showsCharge = (s: Shape): boolean => PLAIN_SIGNS.has(s.symbol ?? '') || CIRCLED.has(s.symbol ?? '');
 
+/** The charge a plain or circled sign shows, else 0. */
+const signOf = (s: Shape): number => (s.symbol === 'Plus' || s.symbol === 'CirclePlus' ? 1 : s.symbol === 'Minus' || s.symbol === 'CircleMinus' ? -1 : 0);
+
 /** The drawn lone pairs, radical dots and charge signs on each atom. */
 function symbolsByAtom(doc: Doc, atoms: Set<number>): Map<number, Shape[]> {
   const out = new Map<number, Shape[]>();
@@ -384,7 +387,31 @@ function symbolsByAtom(doc: Doc, atoms: Set<number>): Map<number, Shape[]> {
     if (sign && !doc.atoms.get(o)!.hideCharge) continue;
     out.set(o, [...(out.get(o) ?? []), s]);
   }
+  // (a charge shown by no sign on or near its atom: a loose one farther off, moved out there by hand or by another program)
+  const used = new Set<number>();
+  for (const id of atoms) {
+    const a = doc.atoms.get(id)!;
+    if (!a.hideCharge || Math.abs(a.charge) !== 1 || out.get(id)?.some(showsCharge)) continue;
+    let best: Shape | undefined, bestD = 1.5 * doc.style.bondLength;
+    for (const s of doc.shapes.values()) {
+      const d = dist(centre(s), a);
+      if (d < bestD && s.kind === 'symbol' && !s.pin && !s.hidden && !s.ole?.hidden && !used.has(s.id) && signOf(s) === a.charge && symbolAtom(doc, s).id === null && !symbolAtom(doc, s).unseen) { best = s; bestD = d; }
+    }
+    if (best) { used.add(best.id); out.set(id, [...(out.get(id) ?? []), best]); }
+  }
   return out;
+}
+
+/** Is there room for a sign reaching `r` from its middle at this place, for atom `id`: off every label and bond, and nearest that atom? */
+function clearFor(doc: Doc, m: Measure, id: number, at: Vec, r: number): boolean {
+  const L = doc.style.bondLength, own = dist(doc.atoms.get(id)!, at), reach = Math.max(own, 2 * L);
+  if (own < r) return false;
+  for (const a of doc.atomsNear(at, reach)) {
+    if (a.id !== id && dist(a, at) < own) return false;
+    if (withoutCharge(m).atomBoxes(a).some((b) => at.x + r > b.x1 && at.x - r < b.x2 && at.y + r > b.y1 && at.y - r < b.y2)) return false;
+    for (const n of doc.neighbors(a.id)) if (distToSegment(at, a, n) < r + 0.05 * L) return false;
+  }
+  return true;
 }
 
 const centre = (s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'>): Vec => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
@@ -555,7 +582,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     // measured on the product itself, not the starting drawing: an atom's label can have moved (a
     // measure that remembers labels by atom gives the old place, and a dot would land on the label)
     // or changed (a charge sign, an H more or fewer), and a symbol goes just clear of the label it now has
-    const pm = plainMeasure(out);
+    const pm = plainMeasure(out), before = plainMeasure(doc);
     for (const id of atoms) {
       const list = symbols.get(id) ?? [];
       const was = doc.atoms.get(id)!, now = out.atoms.get(id)!;
@@ -610,11 +637,26 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const drawn = 2 * pairLooks.length + (was.radical === 'doublet' ? 1 : 0) + dnA - nDots;
       // (a pair an arrow brings is shown only where the whole structure's are: a leaving group gets its charge alone)
       const nPairs = Math.max(0, Math.min(Math.floor(drawn / 2), showsAll(id) ? Infinity : pairLooks.length - used.size));
+      const taken: Vec[] = [];
+      // (a sign moved by hand stays where it is round the atom, showing the new charge, where nothing of the product is there)
+      const sign = Math.abs(now.charge) === 1 && was.hideCharge ? list.find((s) => signOf(s) === was.charge && placedSign(doc, before, s) === null) : undefined;
+      if (sign) {
+        const at = add(now, apply(turned.get(id) ?? turnLin(0), sub(centre(sign), was))), hw = Math.abs(sign.x2 - sign.x1) / 2, hh = Math.abs(sign.y2 - sign.y1) / 2;
+        const { id: _id, pin: _pin, ...rest } = structuredClone(sign);
+        if (clearFor(out, pm, id, at, Math.max(hw, hh))) {
+          out.updateAtom(id, { hideCharge: true });
+          const circled = CIRCLED.has(sign.symbol!), sh = out.addShape({ ...rest, symbol: now.charge > 0 ? (circled ? 'CirclePlus' : 'Plus') : circled ? 'CircleMinus' : 'Minus', x1: at.x - hw, y1: at.y - hh, x2: at.x + hw, y2: at.y + hh });
+          const pin = makePin(out, 'atom', [id], at, shapeAxis(sh));
+          if (pin) out.updateShape(sh.id, { pin });
+          taken.push(at);
+        }
+      }
+      const kept = taken.length > 0;
       // (a plain sign moved off its label stays plain: the label's own, put by its atom below)
-      const plain = now.hideCharge && list.some((s) => s.symbol === 'Plus' || s.symbol === 'Minus');
+      const plain = !kept && now.hideCharge && list.some((s) => s.symbol === 'Plus' || s.symbol === 'Minus');
       if (plain) out.updateAtom(id, { hideCharge: false });
-      const circle = !plain && now.hideCharge && Math.abs(now.charge) === 1 ? (now.charge > 0 ? 'CirclePlus' : 'CircleMinus') : null;
-      const taken: Vec[] = [], circled = (k: string) => k === 'CirclePlus' || k === 'CircleMinus';
+      const circle = !kept && !plain && now.hideCharge && Math.abs(now.charge) === 1 ? (now.charge > 0 ? 'CirclePlus' : 'CircleMinus') : null;
+      const circled = (k: string) => k === 'CirclePlus' || k === 'CircleMinus';
       const put = (kind: 'LonePair' | 'LonePairBar' | 'Electron' | 'CirclePlus' | 'CircleMinus', size: number, way?: Vec) => {
         const spot = way ? { dir: way, at: symbolAt(out, pm, id, way, size) } : circled(kind) ? { dir: { x: 0, y: -1 }, at: chargeSpot(out, pm, id, size) } : symbolSpot(out, pm, id, taken, size), { dir, at } = spot;
         taken.push(at);
