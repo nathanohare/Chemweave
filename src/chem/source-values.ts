@@ -131,7 +131,7 @@ export function qualifier(before: string): string {
   const b = before.slice(-32).toLowerCase();
   const hit = MORE.exec(b) ?? LESS.exec(b);
   if (hit) return MORE.test(b) !== /\b(?:not?|never)\s*$/.test(b.slice(0, hit.index)) ? '>' : '<';
-  return /(?:~|≈|\b(?:approx\.?|approximately|about|ca\.?|circa|around))\s*$/.test(b) ? '~' : '';
+  return /(?:~|≈|\b(?:approx\.?|approximately|about|ca\.?|circa|around|roughly))\s*$/.test(b) ? '~' : '';
 }
 
 // ---------------------------------------------------------------- vapor pressure

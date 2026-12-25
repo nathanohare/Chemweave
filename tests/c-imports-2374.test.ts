@@ -30,6 +30,10 @@ describe('an imported column of energies', () => {
   it('is no shift column', () => {
     all(['ΔH (kJ/mol)', 'ΔH°', 'ΔG‡ (kcal/mol)', 'ΔΔG‡', 'ΔS (J/mol K)', 'ΔS (J K−1 mol−1)', 'ΔCp', 'ΔTm (°C)', 'ΔpKa', 'ΔfH°', 'TΔS° (kJ/mol)', '−ΔH (kJ/mol)', 'Calc. ΔG (kcal/mol)', 'Δmp (°C)', 'Δee (%)', 'Δm (mg)', 'Δt (min)', 'Δλmax (nm)', 'Δν (cm−1)', 'Δε', 'Δ (mDa)', 'Δ (%)'], null);
   });
+  it('is none beside a solvent or a letter for the solid state, where the unit is one of energy', () => {
+    all(['ΔH° (s, kJ/mol)', 'ΔH (kJ/mol, DMSO)', 'ΔH (kcal mol−1, CDCl3)', 'ΔH (J/mol, m)', 'ΔH (J)', 'ΔH (M)', 'ΔH (T)', 'ΔcH° (kJ/mol)', 'ΔvapH', 'ΔH298 (kJ/mol)'], null);
+    all(['ΔH (dt, 2H)', 'ΔH (br s)', 'ΔH (d6-acetone)', 'ΔH (TFA-d)', 'ΔH (CDCl3, J/Hz)', 'ΔH (d, J / Hz)', 'ΔH (ddd)'], '1H');
+  });
   it('stays one where the heading says shift, ppm or what else belongs to a spectrum', () => {
     all(['ΔH (ppm)', 'ΔH, mult (J in Hz)', 'ΔH (CDCl3)', 'ΔH (DMSO-d6)', 'ΔH (CD3OD, 25 °C)', 'ΔH (m, J)', 'ΔH, m', 'ΔH (s)', 'ΔH (d, J)', 'ΔH1', 'ΔHa', 'Δδ', 'Δδ (ppm)', 'Δ (ppm)'], '1H');
     all(['ΔC (ppm)', 'Δ 13C', 'ΔC (DMSO-d6)', 'ΔCq'], '13C');
@@ -46,7 +50,7 @@ describe('an imported shift column of another nucleus with its two-dimensional e
 
 describe('a vapor pressure with its temperature before "ca."', () => {
   it('keeps the temperature', () => {
-    for (const t of ['Vapor pressure, (20 °C) ca. 12 hPa', 'Vapor pressure (20 °C) ca 12 hPa', 'Vapor pressure: (20 °C) approx. 12 hPa', '(20 °C) circa 12 hPa', '(20 °C) ca. 12 hPa (50 °C) ca. 40 hPa']) {
+    for (const t of ['Vapor pressure, (20 °C) ca. 12 hPa', 'Vapor pressure (20 °C) ca 12 hPa', 'Vapor pressure: (20 °C) approx. 12 hPa', '(20 °C) circa 12 hPa', '(20 °C) roughly 12 hPa', '(20 °C) ca. 12 hPa (50 °C) ca. 40 hPa']) {
       expect(readVaporPressure(t), t).toMatchObject({ v: 12, unit: 'hPa', q: '~', atC: 20 });
       expect(readPressureAt([t]), t).toMatchObject({ at: 20, q: '~' });
     }
