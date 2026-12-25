@@ -32,7 +32,7 @@ import { graphSmilesOf } from '../chem/group-smiles';
 import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
 import { hLabel, statedHLabel } from '../chem/hydrogen-count';
 import { inCisRing } from '../chem/stereo-ring';
-import { bondsByAtomIndex, eitherDoubles, type MRepeat, molProgramLine, needsV3000, numberedRGroup, repeatsToWrite, savedMolfile, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup, type RepeatToWrite } from '../chem/molfile';
+import { ADDUCT_MOST, bondsByAtomIndex, eitherDoubles, type MRepeat, molProgramLine, needsV3000, numberedRGroup, repeatsToWrite, savedMolfile, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup, type RepeatToWrite } from '../chem/molfile';
 // (first written here: the readers that import it from here still can)
 export { repeatsToWrite };
 import { chargedParts } from '../chem/counterion';
@@ -1232,6 +1232,42 @@ function labelForms(g: MiniGraph, attachment: number | undefined): ReturnType<ty
 }
 
 /**
+ * A group's adduct written with the charges of an ate complex (Et2O⁺–Al⁻Cl3, as AlCl3(OEt2) is
+ * saved: labelAdductsAsAte) with its donors' coordination bonds instead, to compare with the label;
+ * null when it has none. A donor is a neighbor of a main-group metal with a + of its own, or the carbon of carbon
+ * monoxide (C≡O⁺) or an isocyanide (C≡N⁺, whose bond stays a plain one, as in the label); each gives its + back to the
+ * metal, so an ion's charge is what is left there.
+ */
+function ateAsCoordination(mol: FMol, ids: number[], near: readonly FBond[]): { mol: FMol; near: FBond[] } | null {
+  const inGroup = new Set(ids);
+  const metals = new Set(ids.filter((k) => ADDUCT_MOST[elementNumber(mol.atoms[k]?.sym ?? '') ?? 0] !== undefined));
+  if (!metals.size) return null;
+  // (only the atoms that are asked about, not the whole file's for each group)
+  const atoms: FAtom[] = [], out = near.slice();
+  for (const k of ids) atoms[k] = mol.atoms[k];
+  for (const b of near) for (const k of [b.a, b.b]) atoms[k] = mol.atoms[k];
+  const inside = near.map((b, i) => ({ b, i })).filter(({ b }) => inGroup.has(b.a) && inGroup.has(b.b));
+  // (carbons with a triple bond to an atom with a +, and that atom)
+  const triple = new Map(inside.flatMap(({ b }): [number, string][] => (b.order !== 3 ? [] : mol.atoms[b.a]?.charge === 1 ? [[b.b, mol.atoms[b.a].sym]] : mol.atoms[b.b]?.charge === 1 ? [[b.a, mol.atoms[b.b].sym]] : [])));
+  let changed = false;
+  for (const { b, i } of inside) {
+    const m = metals.has(b.a) ? b.a : b.b, d = m === b.a ? b.b : b.a;
+    if (b.order !== 1 || b.dative || !metals.has(m) || metals.has(d)) continue;
+    const q = atoms[d]?.charge ?? 0, by = mol.atoms[d]?.sym === 'C' ? triple.get(d) : undefined;
+    // (one + each: a donor between two metals gives it to one of them)
+    if ((q !== 1 && (q || !by)) || atoms[d]?.rad) continue;
+    if (by !== 'N') out[i] = { ...b, a: d, b: m, dative: true };
+    // (a carbene's carbon has its pair again)
+    const carbene = q === 1 && atoms[d].sym === 'C';
+    atoms[d] = { ...atoms[d], charge: q - 1, ...(carbene ? { rad: 1 as const } : {}) };
+    atoms[m] = { ...atoms[m], charge: (atoms[m].charge ?? 0) + 1 };
+    changed = true;
+  }
+  if (!changed) return null;
+  return { mol: { ...mol, atoms }, near: out };
+}
+
+/**
  * Whether a group in a file is the label read as `g`: with an ordinary bond from each neutral
  * ligand to its metal (older files, other programs), or as the molfile writer writes it now, with
  * coordination bonds from the ligands (PdCl2(dppe), PtCl2(en)) and M←C⁻≡O⁺ for Fe(CO)5.
@@ -1243,6 +1279,12 @@ function sameAsLabel(label: string, g: MiniGraph, mol: FMol, ids: number[], ext:
     const read = labelGraph(spelled, ext);
     return !!read && sameAsLabel(spelled, read, mol, ids, ext, head, near);
   }
+  if (sameAsWritten(label, g, mol, ids, ext, head, near)) return true;
+  const ate = ateAsCoordination(mol, ids, near);
+  return !!ate && sameAsWritten(label, g, ate.mol, ids, ext, head, ate.near);
+}
+
+function sameAsWritten(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[]): boolean {
   // (an ion's complex, [Co(NH3)6]3+, comes with its ligands' coordination bonds: a file from before they were written has none)
   const own = g.bonds.filter((b) => b.order === 9), bare: MiniGraph = own.length ? { atoms: g.atoms, bonds: g.bonds.filter((b) => b.order !== 9) } : g;
   if (sameGroupAsLabel(bare, mol, ids, ext, head, near)) return true;
