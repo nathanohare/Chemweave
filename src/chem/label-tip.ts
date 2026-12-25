@@ -103,7 +103,9 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   if (heavy < 2) return null;
   // (a neutral ligand in it, PdCl2(dppe), keeps its own hydrogens: its bond to the metal is a lone pair given)
   const given = givenPairs(g, text, { ext: Math.round(sum) });
-  const formula = groupFormula(given ?? g, ion ? 0 : sum);
+  // (a CH3O on a metal is bonded by its O: metalEnds)
+  const by = !own && !given && ext.length && joins?.length === ext.length && joins.every((k) => k === joins[0]) && joins[0] < g.atoms.length ? joins[0] : 0;
+  const formula = groupFormula(given ?? g, ion ? 0 : sum, by);
   // (nor has a metal's oxide a place to join)
   if ((ion && !ext.length) || (!own && !charge && taken === 0 && metalCompound(text))) return { smiles: graphSmilesOf(g), formula, name: undefined };
   // (drawn with each such ligand's bond to the metal dative, N->[Pt], so the picture shows the same
@@ -222,6 +224,11 @@ export function labelTipBonds(doc: Doc, drawn: Atom): number[] {
   if (a.label && !a.group && metalCompound(a.label) !== undefined) return [0];
   // (nor has a molecule typed with its acid or aldehyde first, HO2CPh, OHCPh or AgO2CCF3)
   if (!bonds.length && a.label && !a.group && isAcylFirst(a.label.trim())) return [];
+  // (nor has a ketone, sulfoxide or phosphine oxide typed from its O, OCMe2, whose O has a double bond on its own)
+  if (!bonds.length && !(doc.adj.get(a.id) ?? []).length && a.label && !a.group && /^O[A-Z]/.test(a.label.trim())) {
+    const oxo = (ext: number) => labelGraph(a.label!.trim(), ext)?.bonds.find((b) => !b.a || !b.b)?.order === 2;
+    if (oxo(0) && !oxo(1)) return [];
+  }
   // (nor has one that can only be read whole, MeCO2SiMe3 or (CH2PPh2)2)
   if (!bonds.length && !(doc.adj.get(a.id) ?? []).length && a.label && !a.group && readWholeOnly(a.label.trim())) return [];
   // (nor a metal's label whose ligands are counted by its state, PdOMe2: the whole Pd(OMe)2, not a group with an ether on it)
