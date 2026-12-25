@@ -3977,11 +3977,18 @@ export class DocumentMode {
   /**
    * Outline showing a level no heading has: nothing of the text shows, so what was just typed or
    * pasted (at the empty line, into the last paragraph) would go unseen. Every level is shown then.
+   * So are all lines, with Show First Line Only on and the text typed past a paragraph's first line.
    */
   private showTyped(): void {
     const f = this.file;
     if (!f || f.box || f.view.kind !== 'outline') return;
-    const o = this.outline();
+    const o = this.outline(), at = f.ed.focus;
+    // (typed past the one line of its paragraph that shows, or on a new line of it after Shift+Enter: all lines are shown then)
+    if (o.firstLine && f.ed.composing === null && !hiddenParas(f.t, o).has(paraAt(f.ed.text, at)) && !f.layout().text.lines.some((l) => at >= l.start && at <= l.end)) {
+      f.view = { ...f.view, outline: { ...o, firstLine: false } };
+      this.host.flash('What you typed is past the first line, so all lines are shown now.');
+      return;
+    }
     if (!o.level || hiddenParas(f.t, o).size < paraCount(f.ed.text)) return;
     f.view = { ...f.view, outline: { ...o, level: 0, collapsed: [], firstLine: false } };
     this.host.flash(`No heading has the level shown, so every level is shown now${o.firstLine ? ', with all its lines' : ''}.`);

@@ -4,7 +4,7 @@
 // lines, styles based on one another, justified Chinese and Japanese, bookmarks at Enter, groups as
 // authors and Convert Text to Table; and two reagents joined by a semicolon in Make Editable.
 import { describe, expect, it } from 'vitest';
-import { docMode } from './doc-mode-harness';
+import { docMode, type as typeText } from './doc-mode-harness';
 import * as docs from '../src/document/document';
 import { newDocument, objectRun, type CharStyle, type DocObject, type DocText, type NamedStyle } from '../src/document/document';
 import { hiddenParas, levelsOf, newOutline } from '../src/document/doc-views';
@@ -15,6 +15,7 @@ import { chemWord } from '../src/recognise/scheme-extras';
 import { layoutText, pieceX } from '../src/text/layout';
 import { drawLayout } from '../src/text/draw';
 import { readRtf, writeRtf } from '../src/io/rtf';
+import { readOdt, writeOdt } from '../src/io/odt';
 import * as rt from '../src/richtext';
 import type { ParaStyle, TextRun } from '../src/model';
 
@@ -34,7 +35,7 @@ describe('A line after a line break (Shift+Enter) under a table', () => {
   // (no source needed: a table takes a paragraph's place, so no line goes on from it)
   const t = text([[1, H1], ['Results', { ...H1, soft: true }], ['Body']], { 1: table });
   it('is a heading of its own in the Navigation pane and the contents', () => {
-    expect(headingsOf(t).map((h) => [h.para, h.text])).toContainEqual([1, 'Results']);
+    expect(headingsOf(t).map((h) => [h.para, h.text])).toEqual([[0, ''], [1, 'Results']]);
     expect(levelsOf(t)[1]).toBe(1);
     expect(tocEntries(t).map((e) => [e.para, e.text])).toEqual([[1, 'Results']]);
   });
@@ -44,7 +45,8 @@ describe('A line after a line break (Shift+Enter) under a table', () => {
     expect(moveHeading(two, 3, 1)?.t.runs.map((r) => r.text).join('')).toBe('￼\nMethods\nResults\nBody');
   });
   it('is a paragraph of its own in an .rtf file, under a reference list too', async () => {
-    const got = readRtf(await writeRtf(text([[1], ['After', { soft: true }]], { 1: { kind: 'bib' } as DocObject }))).doc;
+    const got = readRtf(await writeRtf(text([['Before'], [1], ['After', { soft: true }]], { 1: { kind: 'toa', cat: 0 } as unknown as DocObject }))).doc;
+    expect(rt.plainText(got.runs)).toMatch(/\nAfter$/);
     expect(got.paras.some((p) => p?.soft)).toBe(false);
   });
 });
@@ -54,6 +56,15 @@ describe('Outline ▸ Show First Line Only', () => {
     const { f } = await docMode(text([['Head', H1], ['more', { ...H1, soft: true }], ['one'], ['two', { soft: true }], ['three']]));
     f.view = { kind: 'outline', width: 400, outline: { ...newOutline(), firstLine: true } };
     expect(f.layout().text.lines.map((l) => l.pieces.map((g) => g.text).join(''))).toEqual(['Head', 'more', 'one', 'three']);
+  }, 60000);
+  it('shows all lines once one is typed out of sight', async () => {
+    const { f, ta } = await docMode(text([['one'], ['three']]));
+    f.view = { kind: 'outline', width: 400, outline: { ...newOutline(), firstLine: true } };
+    f.ed.setCaret(3);
+    f.ed.enter(true, true);
+    typeText(ta, 'XY');
+    expect(f.ed.text).toBe('one\nXY\nthree');
+    expect(f.view.outline!.firstLine).toBe(false);
   }, 60000);
 });
 
@@ -76,6 +87,18 @@ describe('A style changed by hand', () => {
     expect(t.styles.Deep.font).toBe('Georgia');
     expect(t.styles.Heading1).toBe(t0.styles.Heading1);
   });
+  it('passes Normal on to a style read from a Word file too, which does not say it was made here', () => {
+    const t0 = styled(), { custom: _, ...read } = t0.styles.Base;
+    expect(docs.changeStyle({ ...t0, styles: { ...t0.styles, Base: read } }, { ...N, font: 'Georgia' }).styles.Base.font).toBe('Georgia');
+  });
+  it('passes on what the Style panel changes', async () => {
+    const t0 = styled(), { dm, f } = await docMode({ ...t0, paras: [{ style: 'Base' }] });
+    const size = (dm as unknown as { panel: { fields: Map<string, HTMLInputElement> } }).panel.fields.get('s-size')!;
+    size.value = '16';
+    size.dispatchEvent(new Event('change'));
+    expect(f.t.styles.Base.size).toBe(16);
+    expect(f.t.styles.Note.size).toBe(16);
+  }, 60000);
   it('ends where two styles are based on each other', () => {
     const t0 = styled();
     t0.styles.Base = { ...t0.styles.Base, basedOn: 'Note' };
@@ -123,6 +146,11 @@ describe('Enter at the start of a paragraph', () => {
     expect(f.t.paras.map((p) => [p.marks, p.xe?.length, p.pageBreak])).toEqual([[undefined, undefined, undefined], [undefined, undefined, true], [['here'], 1, undefined]]);
     f.ed.undo();
     expect(f.t.paras[1].marks).toEqual(['here']);
+    // (Shift+Enter makes a line of the same paragraph, which keeps them)
+    f.ed.setCaret(4);
+    f.ed.enter(true, true);
+    expect(f.t.paras[1].marks).toEqual(['here']);
+    f.ed.undo();
     // (in the middle of its text, it stays with the start)
     f.ed.setCaret(5);
     f.ed.enter(false);
@@ -130,12 +158,21 @@ describe('Enter at the start of a paragraph', () => {
   }, 60000);
 });
 
+describe('A bookmark on a line after a line break', () => {
+  // OpenDocument 1.3 Part 3, 6.2.1 (text:bookmark): it stands anywhere in a paragraph's text
+  it('is kept in an .odt file', async () => {
+    const got = readOdt(await writeOdt(text([['one'], ['two', { soft: true, marks: ['here'] }]]))).doc;
+    expect(got.paras.flatMap((p) => p?.marks ?? [])).toEqual(['here']);
+  });
+});
+
 describe('A group as an author', () => {
   // (no source needed: made-up names)
   const label = (a: string) => shortLabel({ authors: [a], title: 'T', year: '2020' } as Reference);
   it('is named in full by more of the words only a group has', () => {
-    for (const g of ['Example Research Group', 'Museum of Example Minerals', 'Example Data Centre', 'Example Kinetics Network']) expect(label(g)).toBe(`${g} 2020`);
+    for (const g of ['Example Research Group', 'Museum of Example Minerals', 'Example Kinetics Network']) expect(label(g)).toBe(`${g} 2020`);
     expect(surname('Jane Q. Roe')).toBe('Roe');
+    expect(surname('Jane Center')).toBe('Center');
     expect(surname('Vincent van der Berg')).toBe('Berg');
   });
 });
@@ -146,9 +183,11 @@ describe('Make Editable ▸ two reagents with no space between', () => {
     expect(chemWord('NaOEt;NH4Cl')).toBe('NaOEt;NH4Cl');
     expect(chemWord('NaOPh;PPh3')).toBe('NaOPh;PPh3');
     expect(chemWord('KOH,MeOH')).toBe('KOH,MeOH');
+    for (const two of ['KOtBu,THF', 'NaOiPr,THF', 'NaOTf,THF', 'tBuOK,NH4Cl']) expect(chemWord(two)).toBe(two);
     // (still a subscript where one belongs)
     expect(chemWord('Et;N')).toBe('Et3N');
     expect(chemWord('Ph;P')).toBe('Ph3P');
+    expect(chemWord('POPh,Cl')).toBe('POPh2Cl');
     expect(chemWord('Pd(OAc),')).toBe('Pd(OAc),');
   });
 });

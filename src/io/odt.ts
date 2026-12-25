@@ -2732,7 +2732,7 @@ class OdtWriter {
       const p = g[0], tb = tableAt(p);
       if (tb) { out += lists.close(); out += await this.table(tb.table, 1000 + ++this.hfTables, paras[p].marks); continue; }
       const ps = g.length > 1 ? { ...paras[p], spaceAfter: paras[g[g.length - 1]].spaceAfter } : paras[p];
-      out += `${lists.enter(ps, p)}<text:p text:style-name="${this.paraStyle(ps, 'Standard')}">${this.bookmarksXml(ps)}${await this.inStyle('Standard', () => this.lines(g, runsOf))}</text:p>`;
+      out += `${lists.enter(ps, p)}<text:p text:style-name="${this.paraStyle(ps, 'Standard')}">${this.bookmarksXml(ps)}${await this.inStyle('Standard', () => this.lines(g, runsOf, paras))}</text:p>`;
     }
     out += lists.close();
     return out || '<text:p/>';
@@ -2784,17 +2784,17 @@ class OdtWriter {
       const h = /^Heading(\d)$/.exec(ps.style ?? '');
       const parent = h ? `Heading_20_${h[1]}` : ps.style === 'Title' ? 'Title' : ps.style === 'Caption' ? 'Caption' : 'Standard';
       const name = this.paraStyle(ps, parent);
-      const inner = this.bookmarksXml(ps) + await this.inStyle(parent, () => this.lines(g, runsOf));
+      const inner = this.bookmarksXml(ps) + await this.inStyle(parent, () => this.lines(g, runsOf, paras));
       const el = h ? `<text:h text:style-name="${name}" text:outline-level="${h[1]}">${inner}</text:h>` : `<text:p text:style-name="${name}">${inner}</text:p>`;
       out += el;
     }
     return this.sequenceDecls + this.settledRefs(out + lists.close());
   }
 
-  /** A paragraph's text with its lines (a group of lineGroups), each after a line break (text:line-break, ODF 1.3 Part 3, 6.1.5). */
-  private async lines(g: number[], runsOf: TextRun[][]): Promise<string> {
+  /** A paragraph's text with its lines (a group of lineGroups), each after a line break (text:line-break, ODF 1.3 Part 3, 6.1.5) and with its own bookmarks and index entries (the first line's are written before it). */
+  private async lines(g: number[], runsOf: TextRun[][], paras: ParaStyle[]): Promise<string> {
     let out = '';
-    for (let k = 0; k < g.length; k++) out += (k ? '<text:line-break/>' : '') + await this.runs(runsOf[g[k]] ?? []);
+    for (let k = 0; k < g.length; k++) out += (k ? `<text:line-break/>${this.bookmarksXml(paras[g[k]])}` : '') + await this.runs(runsOf[g[k]] ?? []);
     return out;
   }
 
@@ -2803,7 +2803,7 @@ class OdtWriter {
     const ps = linesBetween(given);
     const lists = new ListState(listInfo(ps), this.listStyle);
     let out = '';
-    for (const g of lineGroups(ps)) out += `${lists.enter(ps[g[0]], g[0])}<text:p text:style-name="${this.paraStyle(ps[g[0]], parent)}">${this.bookmarksXml(ps[g[0]])}${await this.inStyle(parent, () => this.lines(g, paras))}</text:p>`;
+    for (const g of lineGroups(ps)) out += `${lists.enter(ps[g[0]], g[0])}<text:p text:style-name="${this.paraStyle(ps[g[0]], parent)}">${this.bookmarksXml(ps[g[0]])}${await this.inStyle(parent, () => this.lines(g, paras, ps))}</text:p>`;
     return out + lists.close();
   }
 

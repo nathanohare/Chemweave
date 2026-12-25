@@ -440,7 +440,10 @@ export function stretchesAt(text: string, i: number): boolean {
   if (i <= 0 || i >= text.length) return false;
   const low = (k: number): boolean => { const c = text.charCodeAt(k); return c >= 0xdc00 && c <= 0xdfff; };
   if (low(i)) return false;
-  const prev = low(i - 1) ? text.slice(Math.max(0, i - 2), i) : text[i - 1], ch = low(i + 1) ? text.slice(i, i + 2) : text[i];
+  // (a character with a mark on it counts as itself)
+  let b = i - 1;
+  while (b > 0 && JOINED.test(text[b])) b--;
+  const prev = low(b) ? text.slice(Math.max(0, b - 1), b + 1) : text[b], ch = low(i + 1) ? text.slice(i, i + 2) : text[i];
   return WIDE.test(prev) && WIDE.test(ch) && !JOINED.test(ch);
 }
 

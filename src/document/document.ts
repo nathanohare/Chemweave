@@ -1051,8 +1051,8 @@ const PASSED_KEYS = ['font', 'size', 'bold', 'italic', 'color', ...PARA_KEYS, 'b
 
 /**
  * Change a named style by hand, and with it the styles based on it: what they had as it did follows,
- * as in Word (a setting of their own stays). One made by the person that names no other is based on
- * Normal; the standard ones each keep what they set.
+ * as in Word (a setting of their own stays). A style that names no other is based on Normal, as it is
+ * saved; the standard ones each keep what they set.
  */
 export function changeStyle(t: DocText, s: NamedStyle): DocText {
   const old = t.styles[s.id];
@@ -1063,8 +1063,21 @@ export function changeStyle(t: DocText, s: NamedStyle): DocText {
     if (k === 'shade' || k === 'color') return x[k]?.toLowerCase();
     return k === 'keepLines' || k === 'noWidow' || k === 'rtl' ? !!x[k] : x[k];
   };
-  const baseOf = (x: NamedStyle) => (x.id === 'Normal' ? undefined : x.basedOn && t.styles[x.basedOn] ? x.basedOn : x.custom ? 'Normal' : undefined);
-  for (const x of passedOn(t.styles, s, old, baseOf, (y, from, to) => inherited(y, from, to, PASSED_KEYS, value))) out = modifyStyle(out, x);
+  const baseOf = (x: NamedStyle) => (x.id === 'Normal' ? undefined : x.basedOn && t.styles[x.basedOn] ? x.basedOn : STANDARD_STYLES.has(x.id) ? undefined : 'Normal');
+  let has: Set<string> | undefined;
+  const used = (): Set<string> => {
+    if (has) return has;
+    // (notes with no style of their own have the footnotes' style)
+    const all = has = new Set(['FootnoteText']);
+    const add = (ps: ParaStyle[] | undefined) => { for (const p of ps ?? []) if (p?.style) all.add(p.style); };
+    add(t.paras);
+    mapInnerTexts(t, (x) => { add(x.paras); return x; });
+    return all;
+  };
+  for (const x of passedOn(t.styles, s, old, baseOf, (y, from, to) => inherited(y, from, to, PASSED_KEYS, value))) {
+    // (one no text has: only the style itself)
+    out = used().has(x.id) ? modifyStyle(out, x) : { ...out, styles: { ...out.styles, [x.id]: x } };
+  }
   return out;
 }
 

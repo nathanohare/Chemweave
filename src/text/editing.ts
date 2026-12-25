@@ -399,8 +399,8 @@ export class TextEditing {
     }
     const style = this.typingStyle();
     const before = this.t;
-    // (at the start of a paragraph's text the paragraph moves down whole: its bookmarks, index entries and marked citations go with it)
-    const down = this.collapsed && this.start === range.start && range.end > range.start && !!(ps.marks || ps.xe || ps.ta);
+    // (Enter at the start of a paragraph's text, or after what is anchored there, moves the paragraph down whole: its bookmarks, index entries and marked citations go with it)
+    const down = !soft && this.collapsed && this.start <= this.pastAnchors(range.start, 1) && range.end > range.start && !!(ps.marks || ps.xe || ps.ta);
     this.replace(this.start, this.end, [{ ...style, text: '\n' }], undefined, 'line');
     if (this.t === before) return;
     if (down) {
