@@ -2467,7 +2467,6 @@ export class Player {
     return true;
   }
 
-  /** How far each trigger's sequence has played at a time (for drawing). */
   /** The animations played on the slide showing, one still playing counted: what coming back to it from a zoom gives zoom(). */
   get played(): Played {
     const fired = new Map([...this.fired].map(([k, f]) => [k, f.done])), m = this.moving;
@@ -2480,6 +2479,7 @@ export class Player {
     return this.fired.size ? new Map([...this.fired].map(([k, f]) => [k, { done: f.done, t: -1 }])) : undefined;
   }
 
+  /** How far each trigger's sequence has played at a time (for drawing). */
   private firedAt(now: number): Map<string, { done: number; t: number }> {
     const out = new Map<string, { done: number; t: number }>();
     for (const [k, f] of this.fired) out.set(k, { done: f.done, t: -1 });
