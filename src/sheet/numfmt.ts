@@ -398,10 +398,12 @@ export function formatValue(v: Value, code?: string): Shown {
   if (!fmt) return { text: generalNumber(v), align: 'right' };
   if (fmt === '@') return { text: generalNumber(v), align: 'left' };
   const { sec, abs } = sectionFor(parseSections(fmt), v);
+  // (a number too large to be shown a hundred times larger, 1E307 as 0%)
+  if (!Number.isFinite(percentOf(v, percentSigns(sec))) && sec.parts.some((p) => p.k === 'gen' || (p.k === 'code' && /[0#?]/.test(p.s)))) return { text: '#NUM!', align: 'center' };
   if (sec.parts.some((p) => p.k === 'gen')) {
     // (General% is a percentage as 0% is: each % shows the number a hundred times larger, without the rounding of that, 7 for 0.07)
-    const pct = sec.parts.reduce((k, p) => k + (p.k === 'code' ? p.s.split('%').length - 1 : 0), 0), size = abs ? Math.abs(v) : v;
-    const n = generalNumber(pct ? Number((size * Math.pow(100, pct)).toPrecision(15)) : size);
+    const pct = percentSigns(sec), size = abs ? Math.abs(v) : v;
+    const n = generalNumber(pct ? Number(percentOf(size, pct).toPrecision(15)) : size);
     const text = sec.parts.map((p) => (p.k === 'lit' ? p.s : p.k === 'gen' ? n : p.s.replace(/[0#?.,]/g, ''))).join('');
     return { text, color: sec.color, align: 'right' };
   }
@@ -411,6 +413,12 @@ export function formatValue(v: Value, code?: string): Shown {
   const text = formatNumber(abs ? Math.abs(v) : v, sec);
   return { text, color: sec.color, align: 'right' };
 }
+
+/** How many % signs a section has, each of which shows the number a hundred times larger. */
+const percentSigns = (sec: Section): number => sec.parts.reduce((k, p) => k + (p.k === 'code' ? p.s.split('%').length - 1 : 0), 0);
+
+/** A number a hundred times larger for each % sign: 0 stays 0 however many there are. */
+const percentOf = (v: number, signs: number): number => (v && signs ? v * Math.pow(100, signs) : v);
 
 /** The section of a format that shows a number, and whether it shows it without its sign. A section left empty shows nothing ("0;;" hides negative numbers and zeros, ";;;" everything). */
 function sectionFor(secs: readonly Section[], v: number): { sec: Section; abs: boolean } {
@@ -466,7 +474,7 @@ function formatNumber(v: number, sec: Section): string {
     return (v < 0 ? '-' : '') + sec.parts.map((p) => (p.k === 'lit' ? p.s : p.s.replace(/[^@]/g, ''))).join('');
   }
   const pct = (code.match(/%/g) ?? []).length;
-  let x = Math.abs(v) * Math.pow(100, pct);
+  let x = percentOf(Math.abs(v), pct);
   const sci = /E([+-])([0#]+)/i.exec(code);
   const mant = sci ? code.slice(0, sci.index) : code;
   const dot = mant.indexOf('.');

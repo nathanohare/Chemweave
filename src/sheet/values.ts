@@ -116,11 +116,12 @@ export function readTyped(input: string): Typed {
 /**
  * Whether a number format shows numbers as percentages: a % that is not in quotes, a space as wide as one
  * (_%) or a fill (*%), in the parts for positive and for negative numbers. `n`: whether it shows this number so (0.0%;General
- * shows one below 0 as it is).
+ * shows one below 0 as it is, and 0.0%;0.0%;General a 0).
  */
 export function isPercent(numFmt: string | undefined, n = 1): boolean {
   if (!numFmt?.includes('%')) return false;
-  const parts = numFmt.replace(/"[^"]*"|[\\_*].|\[[^\]]*\]/g, '').split(';').slice(0, 2);
+  const all = numFmt.replace(/"[^"]*"|[\\_*].|\[[^\]]*\]/g, '').split(';'), parts = all.slice(0, 2);
+  if (n === 0 && all.length > 2 && !all[2].includes('%') && /[0#?]|general/i.test(all[2]) && !/\[[<>=]/.test(numFmt)) return false;
   return parts[0].includes('%') && (parts.length < 2 || parts[1].includes('%') || (!/[0#?]/.test(parts[1]) && !(n < 0 && /general/i.test(parts[1]))));
 }
 

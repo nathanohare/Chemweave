@@ -3018,12 +3018,14 @@ export class SheetMode {
     // (the room inside the borders: where two cells meet, each has half of the wider line)
     const edge = fit && (num || st?.rotate) ? this.printedEdges(s, r, c) : { x: 0, y: 0 };
     const inW = fit ? Math.min(fit.w, fit.part ?? fit.w) - edge.x : 0, inH = fit ? fit.h - edge.y : 0;
-    const text = oneBreaks(fit && num && full ? this.view.numberShown(v, full, st, inW, inH) : full);
+    // (printed with no Wrap Text, a text's lines are one, as in the grid)
+    const breaks = fit && !num && !st?.wrap ? turnedLine : oneBreaks;
+    const text = breaks(fit && num && full ? this.view.numberShown(v, full, st, inW, inH) : full);
     // typed text: formatting on part of it, and formulas with their numbers lowered and charges
     // raised, as the grid shows them (for copying and printing alike)
     const typed = typeof v === 'string' && !s.cell(r, c)?.structure;
     // (a line break from Windows can have its two characters in two runs)
-    const runs = (typed ? runsOf(s.cell(r, c)) : undefined)?.map((x, i, all) => ({ ...x, text: oneBreaks(x.text.endsWith('\r') && all[i + 1]?.text.startsWith('\n') ? x.text.slice(0, -1) : x.text) }));
+    const runs = (typed ? runsOf(s.cell(r, c)) : undefined)?.map((x, i, all) => ({ ...x, text: breaks(x.text.endsWith('\r') && all[i + 1]?.text.startsWith('\n') ? x.text.slice(0, -1) : x.text) }));
     const rich = typed ? cellTextHtml(text, st, runs && runs.map((x) => x.text).join('') === text ? runs : undefined, showsChem(st?.chem, v, s.wb.autoChem, runs)) : null;
     const css: string[] = [];
     if (st?.bold) css.push('font-weight:700');

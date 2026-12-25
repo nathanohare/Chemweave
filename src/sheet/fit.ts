@@ -275,7 +275,12 @@ export function polyTurns(f: Fit, a: number, b: number): number[] {
       const up = at(p, h) > 0;
       if (at(p, h) === 0 && h < hi) { out.push(h); continue; }
       if (at(p, l) === 0 || at(p, l) > 0 === up) continue;
-      for (let n = 0; n < 60; n++) { const mid = (l + h) / 2; if (at(p, mid) > 0 === up) h = mid; else l = mid; }
+      // (until no number lies between the two, at most about 1,100 halvings from the largest number there is: a line carried on very far)
+      for (let n = 0; n < 2200; n++) {
+        const mid = l + (h - l) / 2;
+        if (mid <= l || mid >= h || !Number.isFinite(mid)) break;
+        if (at(p, mid) > 0 === up) h = mid; else l = mid;
+      }
       out.push((l + h) / 2);
     }
     return out;
