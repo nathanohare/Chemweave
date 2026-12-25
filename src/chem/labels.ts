@@ -99,6 +99,7 @@ const ISOCYANIDES: Record<string, string> = {
   MeNC: '[C-]#[N+]C', EtNC: '[C-]#[N+]CC', PrNC: '[C-]#[N+]CCC', nPrNC: '[C-]#[N+]CCC', iPrNC: '[C-]#[N+]C(C)C', BuNC: '[C-]#[N+]CCCC', nBuNC: '[C-]#[N+]CCCC', iBuNC: '[C-]#[N+]CC(C)C',
   sBuNC: '[C-]#[N+]C(C)CC', PhNC: '[C-]#[N+]c1ccccc1', BnNC: '[C-]#[N+]Cc1ccccc1', TolNC: '[C-]#[N+]c1ccc(C)cc1', XylNC: '[C-]#[N+]c1c(C)cccc1C', MesNC: '[C-]#[N+]c1c(C)cc(C)cc1C', AdNC: '[C-]#[N+]C12CC3CC(CC(C3)C1)C2',
 };
+const ISOCYANIDE_NAMES: ReadonlySet<string> = new Set(Object.keys(ISOCYANIDES));
 
 /**
  * Does this label, bonded to a metal, give it a lone pair or π-bond rather than share an
@@ -5213,7 +5214,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   // (an oxidation number, Co(III), Pt(IV)Cl4 or [Fe(III)(CN)6], is not iodine or vanadium: not read, so it is flagged)
   if (/\((?:I{2,3}|IV|VI{0,3})\)/.test(label) && !NICKNAMES[label]) return r;
   let items: Item[] | null = null;
-  let nick: string | null = NICKNAMES[label] ? label : null;
+  // (MeNC as the whole label is isocyanideGraph's: on a double bond it is the enamine CH–NH–CH3)
+  let nick: string | null = NICKNAMES[label] && !ISOCYANIDE_NAMES.has(label) ? label : null;
   // (a salt of an ammonium or phosphonium has no atom for a bond: not a chain through its halide, HPCy3Cl as Cl–P)
   if (ext > 0 && !nick && !mass && isOniumSalt(label)) return r;
   let ion: MiniGraph | undefined, acid: Part | null = null, salt: ReturnType<typeof alkaliSalt> = null, anionFirst: Item[] | null = null;
@@ -5272,7 +5274,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     else if (rev) {
       const t = rev.map(itemText).join('');
       // (not with a mass number or a ring's position written in it, which the abbreviation's atoms wouldn't keep)
-      if (NICKNAMES[t] && !farOf(rev) && !rev.some((x) => 'tok' in x && !!x.tok.mass)) nick = t;
+      if (NICKNAMES[t] && !ISOCYANIDE_NAMES.has(t) && !farOf(rev) && !rev.some((x) => 'tok' in x && !!x.tok.mass)) nick = t;
       else items = rev;
     // (a group 13 metal written after its ligands taking a dative bond, ClAlEt2 or EtAlCl2, read from the
     // metal too, the acceptor, as for an ordinary bond; outside review of PR #1318)
