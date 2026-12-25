@@ -103,9 +103,10 @@ function reference(): number {
 /**
  * How many times slower than that machine this one is now, 1 to MOST_SLOWER. Asked only once a
  * reader is over its budget: on a test machine three times slower, or busy with other work, a
- * reader well within its budget would go over it. It never makes a budget smaller.
+ * reader well within its budget would go over it. It never makes a budget smaller, and less than half
+ * slower counts as no slower, so an ordinary machine keeps the budget as it is.
  */
-export const machineSlowness = (took = reference()): number => Math.min(MOST_SLOWER, Math.max(1, took / REFERENCE_MS));
+export const machineSlowness = (took = reference()): number => (took < 1.5 * REFERENCE_MS ? 1 : Math.min(MOST_SLOWER, took / REFERENCE_MS));
 
 /**
  * Runs `fn` exported by `entry` (a path in the repository) on each variant, with `args` after the
@@ -166,14 +167,16 @@ else (async () => { for (const [i, t] of workerData.texts.entries()) {
       resolve(results);
     };
     // loading jsdom and the bundle gets its own, longer limit, so a slow machine isn't taken for a hang
-    const arm = (ms = budgetMs + 1000) => {
+    // how much slower the machine was while the variant was running, once it was over its budget
+    let slower = 1;
+    const arm = (ms = budgetMs) => {
       if (timer) clearTimeout(timer);
-      const since = performance.now();
+      slower = 1;
       timer = setTimeout(() => {
+        if (current < 0) { stop(); return; }
         // (a slow machine's reader gets the rest of its longer budget)
-        const rest = current >= 0 ? budgetMs * slowness() + 1000 - (performance.now() - since) : 0;
-        if (rest > 0) { timer = setTimeout(stop, rest); return; }
-        stop();
+        slower = slowness();
+        timer = setTimeout(stop, budgetMs * (slower - 1) + 1000);
       }, ms);
       const stop = (): void => {
         if (current >= 0) { results[current] = { name: variants[current].name, ms: budgetMs, result: 'still running' }; why = `stopped: ${variants[current].name} was still running`; }
@@ -183,10 +186,12 @@ else (async () => { for (const [i, t] of workerData.texts.entries()) {
     };
     arm(30_000);
     w.on('message', (m: { i: number; ms?: number; result?: string; out?: string; start?: boolean }) => {
+      // (what came while the run was being stopped changes nothing any more)
+      if (done) return;
       if (m.i === -2) return finish();
       if (m.i === -1) { results.forEach((r) => { r.result = m.result!; }); return finish(); }
       if (m.start) { current = m.i; arm(); return; }
-      results[m.i] = { name: variants[m.i].name, ms: m.ms ?? 0, result: m.ms! > budgetMs && m.ms! > budgetMs * slowness() ? `too slow (${m.ms} ms)` : m.result!, ...(m.out ? { out: m.out } : {}) };
+      results[m.i] = { name: variants[m.i].name, ms: m.ms ?? 0, result: m.ms! > budgetMs && m.ms! > budgetMs * Math.max(slower, slowness()) ? `too slow (${m.ms} ms)` : m.result!, ...(m.out ? { out: m.out } : {}) };
     });
     w.on('error', (e) => {
       const msg = String((e as Error)?.message ?? e).slice(0, 160);
