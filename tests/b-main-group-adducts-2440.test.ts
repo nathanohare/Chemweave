@@ -142,6 +142,17 @@ describe('an adduct in one label, saved', () => {
     }
   });
 
+  it('an alkene or arene on an adduct with a bond, or an ion, comes back as the label', () => {
+    // no source needed: the label typed, with its charge, which stands beside its metal in the file
+    for (const [label, bond, charge] of [['AlCl2(cod)', 1, 0], ['AlCl2(nbd)', 1, 0], ['AlCl2(p-cymene)', 1, 0], ['SnCl3(cod)', 1, 0], ['AlCl4(cod)', 0, -1], ['SnCl3(cod)', 0, 1], ['[Al(cod)(THF)3]3+', 0, 0], ['AlCl3(cod)', 0, 0]] as const) {
+      const doc = new Doc();
+      doc.edit('Draw', () => { const m = doc.addAtom(0, 0, 6, { label, charge }).id; if (bond) doc.addBond(doc.addAtom(-20, 0, 6).id, m); });
+      const back = readMolfile(molfileToSave(doc, [...doc.atoms.keys()]).molblock)!;
+      expect(back.atoms.map((a) => a.sym).filter((x) => x !== 'C'), `${label} ${charge}`).toEqual([label]);
+      expect(back.atoms.length, `${label} ${charge}`).toBe(1 + bond);
+    }
+  });
+
   it('leaves an adduct drawn on the page as drawn: no charges, its dative bond kept', () => {
     const reopened = (doc: Doc) => { const m = readMolfile(file(doc))!; return { atoms: m.atoms.map((a) => `${a.sym}${a.charge ?? ''}`).sort(), dative: m.bonds.filter((b) => b.dative).length }; };
     const pair = (metal: string, donors: string[], display: 'solid' | 'dative') => {
