@@ -17,12 +17,13 @@ export { ringsThroughBond };
  * being made): by its element and charge, or, for a labeled atom, by its label ("O", NH and NMe
  * are what they say, not an atom open to any number of bonds; a metal's label takes any number). An
  * atom whose element has no top valence listed takes any number. With the drawing, a bond that meets
- * a later atom of the label (the CH2 of CCH2) takes that atom's room, not the first one's.
+ * a later atom of the label (the CH2 of CCH2) takes that atom's room, not the first one's. `takesOf`: the
+ * valence a drawn bond takes, when it is about to be another.
  */
-export function takesBonds(a: Atom, bonds: number, doc?: Doc): boolean {
+export function takesBonds(a: Atom, bonds: number, doc?: Doc, takesOf?: (b: Bond) => number): boolean {
   if (a.label) {
     if (a.group || isMetalAtom(a)) return true;
-    const later = doc ? laterJoinValence(doc, a.id, a.label, bonds) : 0;
+    const later = doc ? laterJoinValence(doc, a.id, a.label, bonds, undefined, undefined, takesOf) : 0;
     return labelOverValent(a.label, bonds - later, chargeBeside(a)).length === 0;
   }
   const max = maxValence(a.z, a.charge);

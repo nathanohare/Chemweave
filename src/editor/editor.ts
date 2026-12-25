@@ -9179,8 +9179,9 @@ export class Editor {
       const bare = gone.map((s) => pairOwner(doc, s)!);
       for (const s of gone) doc.removeShape(s.id);
       const m = this.measure();
-      // (and the charges that made way for the pairs go back in their labels)
-      chargesBack(doc, m, bare);
+      // (and the charges that made way for the pairs go back in their labels, told by where a sign is put beside its label,
+      // which measure() leaves out for a big selection)
+      chargesBack(doc, this.fullMeasure(), bare);
       for (const id of missing) added += drawPairs(doc, m, id, pairsMissing(doc, id)).length;
       if (missing.length) chargesByAtoms(doc, m, missing);
     });

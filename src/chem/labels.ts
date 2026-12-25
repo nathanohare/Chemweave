@@ -279,16 +279,19 @@ function shortLater(g: MiniGraph, written: Set<number> | undefined): boolean {
  * with one, a group joined by its first atom alone (CN, H2NCH2CH2). Null for any other, so the O of
  * CH3CO2, the C of PhCO, the last C of HOCH2C#C and the S of CH3SO2 say the label is no whole molecule,
  * and for an ion or a label with a group that could be anything. An abbreviation's atoms aren't looked at.
+ * `nitro`: a nitro compound, MeNO2 or PhCH2NO2, is a molecule too, the + of its N and the − of its O within it.
  */
-export function wholeLabel(label: string, ext: 0 | 1): MiniGraph | null {
+export function wholeLabel(label: string, ext: 0 | 1, nitro = false): MiniGraph | null {
   const { g, written, over } = buildLabel(label, ext);
   if (!g || !written || over.length || g.atoms.length < 2) return null;
+  const to = (k: number, z: number, charge: number, order: number) => g.bonds.some((b) => { const o = b.a === k ? b.b : b.b === k ? b.a : -1; return o >= 0 && b.order === order && g.atoms[o].z === z && (g.atoms[o].charge ?? 0) === charge; });
+  const inNitro = (a: MiniGraph['atoms'][number], k: number) => nitro && (a.z === 7 ? a.charge === 1 && to(k, 8, -1, 1) && to(k, 8, 0, 2) : a.z === 8 && a.charge === -1 && to(k, 7, 1, 1));
   const whole = g.atoms.every((a, k) => {
-    if (a.dummy || a.charge || a.rad) return false;
+    if (a.dummy || (a.charge && !inNitro(a, k)) || a.rad) return false;
     if (!written.has(k) || a.aromatic) return true;
-    const low = lowestValence(a.z);
+    const low = lowestValence(a.z, a.charge);
     const used = valenceOfBonds([...g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), ...(k === 0 && ext ? [1] : [])], a.z) + (a.hCount ?? 0);
-    return low === undefined || (used >= low && metalBondRoom(a.z, used) === 0);
+    return low === undefined || (used >= low && metalBondRoom(a.z, used, a.charge) === 0);
   });
   return whole ? g : null;
 }

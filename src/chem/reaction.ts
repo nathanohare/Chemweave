@@ -19,7 +19,7 @@ import { labelLetters, placeInk, roundInk } from './label-ink';
 import { attachStarSize } from '../render/atom-marks';
 import { layoutText } from '../text/layout';
 import { plainText } from '../richtext';
-import { SCHEME_LIMITS } from '../style';
+import { SCHEME_LIMITS, atomMargin } from '../style';
 import { shiftPin } from './pins';
 
 export type Role = 'reactants' | 'products' | 'above' | 'below';
@@ -626,10 +626,10 @@ export function plainMeasure(doc: Doc, styles?: Doc['textStyles']): Measure {
   return {
     atomInk: (a: Atom) => (a.attach === 'Star' ? [placeInk(roundInk(star(a)), a)] : labelLetters({ layout: layoutOf(a), allInk: [] }, a)),
     atomBoxes(a: Atom): Rect[] {
-      if (a.attach === 'Star') { const h = star(a) + doc.style.marginWidth * (a.s ?? 1); return [{ x1: a.x - h, y1: a.y - h, x2: a.x + h, y2: a.y + h }]; }
+      if (a.attach === 'Star') { const h = star(a) + atomMargin(doc.style, a); return [{ x1: a.x - h, y1: a.y - h, x2: a.x + h, y2: a.y + h }]; }
       const lay = layoutOf(a);
       if (!lay) return [];
-      const m = doc.style.marginWidth * (a.s ?? 1);
+      const m = atomMargin(doc.style, a);
       return lay.boxes.map((b) => ({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m }));
     },
     captionBox(c: Caption): Rect {
