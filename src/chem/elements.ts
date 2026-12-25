@@ -524,7 +524,7 @@ function pseudohalidesBracketed(label: string): string {
 }
 
 function spellMetal(label: string): string {
-  const t = phosphineBracketed(pseudohalidesBracketed(label.replace(/^RHCL(?=\(COD\))/, 'RhCl')));
+  const t = phosphineBracketed(pseudohalidesBracketed(bracketsInside(label).replace(/^RHCL(?=\(COD\))/, 'RhCl')));
   if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);
@@ -548,7 +548,7 @@ function spellMetal(label: string): string {
     if (dimer) return `${lead[3]}${dimer[1]}${metalLigand(`(${ligand})`)}${lead[2]}${dimer[3].repeat(Number(dimer[2]))}`;
     if (ion) return `${lead[3]}${metalLigand(`(${ligand})`)}${lead[2]}${ion.signs}`;
     const own = /^\d*/.exec(lead[4])![0];
-    return `${lead[3]}${own}${metalLigand(`(${ligand})`)}${lead[2]}${lead[4].slice(own.length)}`;
+    return `${lead[3]}${own}${metalLigand(`(${ligand})`)}${lead[2]}${lead[4].slice(own.length).replace(/\(([A-Za-z\d-]{2,16})\)/g, (g, name: string) => { const small = smallMolecule(name); return small ? `(${small})` : g; })}`;
   }
   if (ion) return `${ion.metal}${ion.ligands.map((l) => l.replace(/^\(.*\)(?=\d*$)/, metalLigand)).join('')}${ion.signs}`;
   const moved = metalFirst(t);
@@ -562,10 +562,10 @@ function spellMetal(label: string): string {
     const metal = [...t.matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((m) => !GROUP_LIKE.has(m[0]) && isMetal(elementNumber(m[0]) ?? 0) && !/^(?:Pt-?Bu|N(?:iPr|iBu))/.test(t.slice(m.index)));
     const from = metal ? metal.index + metal[0].length : 0;
     if (!from || !/^[A-Za-z\d]*\(/.test(t.slice(from))) return t;
-    return t.slice(0, from) + nestedLigands(t.slice(from)).replace(/\((OC|(?:3,5-)?[A-Za-z\d-]{3,12})\)(?=\d*(?:$|[A-Z(+\-−]))/g, (g, name: string) => (name === 'OC' || name === 'Me2SO' || name === 'OSMe2' || isPhosphinite(g) || THIOETHER.test(name) || isPhosphine(name) || smallMolecule(name) ? metalLigand(g) : g));
+    return t.slice(0, from) + nestedLigands(t.slice(from)).replace(/\((OC|(?:3,5-)?[A-Za-z\d-]{3,16})\)(?=\d*(?:$|[A-Z(+\-−]))/g, (g, name: string) => (name === 'OC' || name === 'Me2SO' || name === 'OSMe2' || isPhosphinite(g) || THIOETHER.test(name) || isPhosphine(name) || smallMolecule(name) ? metalLigand(g) : g));
   }
   const spelt = nestedLigands(t);
-  return spelt.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\((?:3,5-)?[A-Za-z\d-]{2,12}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
+  return spelt.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\((?:3,5-)?[A-Za-z\d-]{2,16}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
 }
 
 /**
@@ -586,13 +586,26 @@ const DONOR_LAST = /^\((?:((?:Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|t-?Bu|Ph|Cy|Bn|Ac|Bz
 /** The same written donor first, where S or N and the i or n of the group would be read as silicon, tin or nickel: (SiPr), (NiPr3). */
 const DONOR_FIRST = /^\((?:(S)([in](?:Pr|Bu))|(N)([in](?:Pr|Bu))3)\)$/;
 /** A group as written at the start of a small molecule's name, and at its end (smallMolecule). */
-const GROUP_FIRST = /^(CH3CH2|C2H5|CH3|H3C|C6H5|Me(?!s)|Et|(?:[in]-?)?Pr|(?:[inst]-?)?Bu|Ph|Cy|Bn|Ac|Bz|Piv|Mes|Xyl|Tol|Ad)(2?)/;
-const GROUP_ALONE = /^(?:CH2CH3|CH3CH2|C2H5|CH3|C6H5|Me|Et|(?:[in]-?)?Pr|(?:[inst]-?)?Bu|Ph|Cy|Bn|Ac|Mes|Xyl|Tol|Ad)$/;
+const GROUP_FIRST = /^(CH3CH2CH2|CH3CH2|MeCH2|C2H5|CH3|H3C|PhCH2|C6H5CH2|C6H5|Me2CH|Me3C|Me(?!s)|Et|(?:[in]-?)?Pr|(?:[inst]-?)?Bu|Ph|Cy|Bn|Ac|Bz|Piv|Mes|Xyl|Tol|Ad)(2?)/;
+const GROUP_ALONE = /^(?:CH2CH2CH3|CH2CH3|CH3CH2|C2H5|CH3|CH2Ph|CH2C6H5|C6H5|CHMe2|CMe3|Me|Et|(?:[in]-?)?Pr|(?:[inst]-?)?Bu|Ph|Cy|Bn|Ac|Mes|Xyl|Tol|Ad)$/;
 /** Those groups by the names the label reader knows. */
-const GROUP_NAMES: Record<string, string | undefined> = Object.assign(Object.create(null) as Record<string, string>, { CH3: 'Me', H3C: 'Me', C2H5: 'Et', CH3CH2: 'Et', CH2CH3: 'Et', C6H5: 'Ph' });
+const GROUP_NAMES: Record<string, string | undefined> = Object.assign(Object.create(null) as Record<string, string>, {
+  CH3: 'Me', H3C: 'Me', C2H5: 'Et', CH3CH2: 'Et', CH2CH3: 'Et', MeCH2: 'Et', CH3CH2CH2: 'Pr', CH2CH2CH3: 'Pr', C6H5: 'Ph',
+  PhCH2: 'Bn', C6H5CH2: 'Bn', CH2Ph: 'Bn', CH2C6H5: 'Bn', Me2CH: 'iPr', CHMe2: 'iPr', Me3C: 'tBu', CMe3: 'tBu',
+});
 const groupName = (g: string): string => GROUP_NAMES[g] ?? g.replace('-', '');
 /** The group on an acyl's C=O: Ac, Bz and Piv. */
 const ACYL_GROUPS: Record<string, string | undefined> = Object.assign(Object.create(null) as Record<string, string>, { Ac: 'Me', Bz: 'Ph', Piv: 'tBu' });
+
+/** Those written as no group and a function: urea and thiourea, formic acid and formamides, and two by name. */
+const SMALL_MOLECULES: Record<string, string | undefined> = Object.assign(Object.create(null) as Record<string, string>, {
+  acetone: 'O=C(Me)2', pyridine: 'py', urea: 'O=C(NH2)2', thiourea: 'S=C(NH2)2', H2NCONH2: 'O=C(NH2)2', H2NCSNH2: 'S=C(NH2)2',
+  HCO2H: 'O=CH(OH)', HCOOH: 'O=CH(OH)', HCO2Me: 'O=CH(OMe)', HCO2Et: 'O=CH(OEt)', HCONH2: 'O=CH(NH2)', HCONMe2: 'DMF',
+});
+/** The same small molecules with a group in brackets of its own, ((CH3)2CO) and ((H2N)2CO), without them. */
+const bracketsInside = (label: string): string => (label.includes('((') ? label
+  .replace(/\(\((?:CH3|Me)\)2(CO|NH|O|S|CHOH)\)/g, '(Me2$1)').replace(/\(\((?:CH3|Me)\)3COH\)/g, '(tBuOH)').replace(/\(\((?:C2H5|CH3CH2|Et)\)2(CO|NH|O|S)\)/g, '(Et2$1)')
+  .replace(/\(\((?:H2N|NH2)\)2CO\)/g, '(urea)').replace(/\(\((?:H2N|NH2)\)2CS\)/g, '(thiourea)') : label);
 
 /**
  * A small neutral molecule in brackets on a metal written as it is on its own, with its donor atom first as the label reader
@@ -601,8 +614,8 @@ const ACYL_GROUPS: Record<string, string | undefined> = Object.assign(Object.cre
  * the CH2OH of a hydroxymethyl. Null for anything else, a charged ligand (OMe, MeO, O2CMe) among them.
  */
 function smallMolecule(name: string): string | null {
-  if (name === 'acetone') return 'O=C(Me)2';
-  if (name === 'pyridine') return 'py';
+  const known = SMALL_MOLECULES[name];
+  if (known) return known;
   // (written donor first, or its other end first: CNMe, OCMe2, PPh2OH)
   if (name.startsWith('CN')) return GROUP_ALONE.test(name.slice(2)) && name !== 'CNAc' ? `${groupName(name.slice(2))}NC` : null;
   if (name.startsWith('OC') && name.endsWith('2')) return GROUP_ALONE.test(name.slice(2, -1)) ? `O=C(${groupName(name.slice(2, -1))})2` : null;
@@ -612,12 +625,15 @@ function smallMolecule(name: string): string | null {
   const acyl = ACYL_GROUPS[m[1]], r = groupName(m[1]), rest = name.slice(m[0].length);
   if (m[2]) {
     if (acyl) return null;
-    return rest === 'NH' ? `NH(${r})2` : rest === 'CO' ? `O=C(${r})2` : rest === 'POH' ? `P(OH)(${r})2` : null;
+    // (an amine with another group, Me2NPh)
+    const third = rest.startsWith('N') && GROUP_ALONE.test(rest.slice(1)) && !rest.endsWith('Ac') ? groupName(rest.slice(1)) : null;
+    if (third) return `N(${r})2(${third})`;
+    return rest === 'O' ? `O(${r})2` : rest === 'S' ? `S(${r})2` : rest === 'NH' ? `NH(${r})2` : rest === 'CO' ? `O=C(${r})2` : rest === 'POH' ? `P(OH)(${r})2` : null;
   }
   const last = (from: string): string | null => (rest.startsWith(from) && GROUP_ALONE.test(rest.slice(from.length)) ? groupName(rest.slice(from.length)) : null);
   if (acyl) {
     const ester = last('O');
-    return rest === 'OH' ? `O=C(OH)${acyl}` : rest === 'Cl' ? `O=C(Cl)${acyl}` : ester && ester !== 'Ac' ? `O=C(O(${ester}))${acyl}` : null;
+    return rest === 'OH' ? `O=C(OH)${acyl}` : rest === 'Cl' ? `O=C(Cl)${acyl}` : rest === 'NH2' ? `O=C(NH2)${acyl}` : rest && GROUP_ALONE.test(rest) && rest !== 'Ac' ? `O=C(${groupName(rest)})${acyl}` : ester && ester !== 'Ac' ? `O=C(O(${ester}))${acyl}` : null;
   }
   switch (rest) {
     case 'OH': return `HO(${r})`;
@@ -628,11 +644,18 @@ function smallMolecule(name: string): string | null {
     case 'COCl': return `O=C(Cl)${r}`;
     case 'NO2': return `O=N(=O)${r}`;
     case 'CO2H': case 'COOH': return `O=C(OH)${r}`;
+    case 'CONH2': return `O=C(NH2)${r}`;
+    case 'CONMe2': return `O=C(N(Me)2)${r}`;
+    case 'NMe2': case 'NEt2': return `N(${rest.slice(1, 3)})2(${r})`;
+    // (an acetate written methyl first: the anion)
+    case 'CO2': case 'COO': return r === 'Me' ? 'OAc' : null;
   }
   const ester = last('CO2') ?? last('COO');
   if (ester) return ester === 'Ac' ? null : `O=C(O(${ester}))${r}`;
   const ketone = last('CO');
   if (ketone) return ketone === 'Ac' ? null : `O=C(${r})${ketone}`;
+  const sulfide = last('S'), amine = last('NH');
+  if (sulfide || amine) return (sulfide ?? amine) === 'Ac' ? null : sulfide ? `S(${r})${sulfide}` : `NH(${r})${amine}`;
   const other = last('O');
   return other === 'Ac' ? `O=C(O(${r}))Me` : other ? `O(${r})${other}` : null;
 }

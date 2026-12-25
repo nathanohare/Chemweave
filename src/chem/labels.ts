@@ -92,6 +92,8 @@ for (const lig of LIGANDS) if (lig.x === 2 && !lig.hapto) for (const a of lig.ab
 /** The L-type ligand labels (whole molecules when written on their own). */
 export const L_LIGAND_NAMES = L_LIGANDS;
 
+/** An isocyanide's name as the Ligand Library and ISOCYANIDES write it. */
+const ISOCYANIDE_NAME = /^[A-Za-z]+NC$/;
 /** The common isocyanides beside the Ligand Library's tBuNC and CyNC, a ligand's name in a metal's label: PdCl2(MeNC)2. */
 const ISOCYANIDES: Record<string, string> = {
   MeNC: '[C-]#[N+]C', EtNC: '[C-]#[N+]CC', PrNC: '[C-]#[N+]CCC', nPrNC: '[C-]#[N+]CCC', iPrNC: '[C-]#[N+]C(C)C', BuNC: '[C-]#[N+]CCCC', nBuNC: '[C-]#[N+]CCCC', iBuNC: '[C-]#[N+]CC(C)C',
@@ -642,7 +644,8 @@ export function tokenize(label: string): Token[] {
     // (a name alone in brackets that is one abbreviation as a whole label, Ti(BINOL)2, is one there too)
     const alone = /^[([]$/.test(out[out.length - 1]?.text ?? '') ? /^(?:H2)?[A-Za-z]+(?=[)\]])/.exec(rest)?.[0] : undefined;
     const whole = alone && WHOLE_ONLY.has(alone) ? tokenize(alone) : [];
-    if (alone && whole.length && (whole.length > 1 || whole[0].kind !== 'nick') && LIGAND_NAMES.has(alone) && alone !== 'NCN' && isMetal(elementNumber(/^\[?([A-Z][a-z]?)/.exec(label)?.[1] ?? '') ?? 0)) {
+    if (alone && whole.length && (whole.length > 1 || whole[0].kind !== 'nick') && LIGAND_NAMES.has(alone) && alone !== 'NCN' && (isMetal(elementNumber(/^\[?([A-Z][a-z]?)/.exec(label)?.[1] ?? '') ?? 0) || (ISOCYANIDE_NAME.test(alone) && hasMetal()))) {
+      // (an isocyanide wherever the metal is, CpFe(CO)2(MeNC)+)
       // (nor is one that spells elements, Pd(PNP)Cl2 or Fe(TPP), those elements on a metal; NCN is cyanamide as often as the pincer)
       tok = { kind: 'nick', text: alone, count: 1, charge: '' };
       i += alone.length;
@@ -2865,7 +2868,8 @@ class LabelBuilder {
       const typed = i === 0 && !charge0 && this.ext > 0 && a.charge === -1 && !!a.hCount && (a.z === 7 || a.z === 8);
       let used = this.used(i) - (typed || (i === site && a.hCount && (i > 0 || (this.ext > 0 && charge0 === -1 && (a.z === 7 || a.z === 8))) && a.z !== 5 && a.z !== 13) ? 1 : 0);
       // (the lone pair of a neutral ligand in brackets on the label's metal takes none of its valence: the N of PdCl2(NCMe)2, the O of PdCl2(THF)2)
-      if (this.ligands.has(i) && !q && (a.z === 7 || a.z === 8) && used - 1 === max) used--;
+      // (and an isocyanide's or a carbon monoxide's C⁻, CpCo(CNMe)2)
+      if (this.ligands.has(i) && ((!q && (a.z === 7 || a.z === 8)) || (q === -1 && a.z === 6 && i > 0)) && used - 1 === max) used--;
       // (a chlorine or bromine has an odd number of bonds, not the four of ClOCl's first Cl on a carbon; nor does an S or Se
       // with two bonds take a 2− no atom of the label can hold, SCH2CH2NH2 2−)
       const past = i === 0 && this.ext === 1 && ((!q && (a.z === 17 || a.z === 35) && used % 2 === 0) || (used === 2 && q === -2 && charge0 === -2 && (a.z === 16 || a.z === 34)));
