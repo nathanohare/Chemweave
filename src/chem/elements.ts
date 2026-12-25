@@ -556,6 +556,11 @@ function spellMetal(label: string): string {
   // (small molecules in brackets are a metal's ligands: ((CH3)2CO) alone is left as it is typed)
   // (ethylene as a ligand by its formula: a C2H4 of a structure is a chain)
   if (/\((?:C2H4|H2C=CH2|CH2=CH2)\)/.test(label) && metalAt(label) >= 0) label = label.replace(/\((?:C2H4|H2C=CH2|CH2=CH2)\)/g, '(ethylene)');
+  if (/P|SH/.test(label) && metalAt(label) >= 0) {
+    // (a phosphinite with its last group in brackets, Ph2PO(tBu); a phosphine oxide, Ph2P(O)Me, joined by its O; and a hydrosulfide, PPh3AuSH)
+    label = label.replace(/\(((?:Ph|Cy|Me|Et)2PO)\((Me|Et|iPr|tBu|nBu|Ph|Bn)\)\)/g, '($1$2)').replace(/\((Ph|Cy|Me|Et)2P\(=?O\)(Me|Et|iPr|tBu|nBu|Ph|Bn)\)/g, '(OP$2$12)')
+      .replace(/(Au|Ag|Cu)SH$/, '$1(SH)');
+  }
   // (a thioether after a halide, PdCl2Me2S or CuBrMe2S, is one ligand, no two alkyls and a sulfide)
   if (/(?:Cl|Br|I)\d?(?:Me|Et)2S$/.test(label) && metalAt(label) >= 0) label = label.replace(/((?:Me|Et)2S)$/, '($1)');
   const t = oxyanionsBracketed(phosphineBracketed(pseudohalidesBracketed((metalAt(label) < 0 ? label : bracketsInside(label)).replace(/^RHCL(?=\(COD\))/, 'RhCl'))));

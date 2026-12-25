@@ -207,7 +207,8 @@ function doubtful(a: Atom, ext: number, toMetal: number, alone: boolean): LabelD
   const doubt = labelDoubt(a.label!, ext, a.charge, alone);
   if (doubt !== 'hydrogens') return doubt;
   // (a reagent by its name, DCM or PCC, is that compound)
-  if (alone && isLoneCompound(a)) return undefined;
+  // (nor is a complex ion's cyanide or thiocyanate, FeSCN2+, read as the text alone is: its charge digit is told apart)
+  if (alone && (isLoneCompound(a) || /CN[2-6]?\d?[+\-−]$/.test(a.label!))) return undefined;
   if (a.charge || a.radical) return undefined;
   for (let k = 1; k < Math.min(toMetal, 6) && ext - k > 0; k++) if (!labelDoubt(a.label!, ext - k)) return undefined;
   return doubt;

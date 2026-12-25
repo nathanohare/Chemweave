@@ -5224,6 +5224,8 @@ const BARE_IONS: Record<string, MiniGraph | undefined> = Object.assign(Object.cr
 const ALKALI = new Set(['Li', 'Na', 'K', 'Rb', 'Cs', 'Fr']);
 
 /** `link`: read to find a bond at each end of it (linkRead), as Me2CO is –CMe2–O– between two atoms, not acetone. */
+/** A di-tert-butylphosphide after another metal, Pd(o-Tol)PtBu2, which no platinum is meant by, and SF6 on a metal, no ligand. */
+const UNTOLD = /^(?:Pd|Ni|Rh|Ir|Ru|Au|Cu|Co|Fe)\S{0,40}(?:PtBu2$|SF6)/;
 function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = false): LabelRead {
   const key = (link ? 'link|' : '') + ext + '|' + charge + '|' + mass + '|' + label;
   let r = graphCache.get(key);
@@ -5231,7 +5233,7 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = fal
   try {
     r = readLabel(label, ext, charge, mass, link);
     // (a substituted ring's C6H3 is no chain of six carbons, NaOC6H3Me2; nor is PtBu2NMe2 on a bond a platinum with two butyls)
-    if (r.g && !NICKNAMES[label] && ((/C6H[1-4](?!\d)/.test(label) && !r.g.atoms.some((a) => a.aromatic)) || (ext && /^PtBu2N(?:Me2|Et2|H2)$/.test(label)))) r = { g: null, over: [] };
+    if (r.g && !NICKNAMES[label] && ((/C6H[1-4](?!\d)/.test(label) && !r.g.atoms.some((a) => a.aromatic)) || (ext && /^PtBu2N(?:Me2|Et2|H2)$/.test(label)) || UNTOLD.test(label))) r = { g: null, over: [] };
   } catch (e) {
     // (a label of thousands of atoms, (CH2)1000000, is not read)
     if (!(e instanceof TooBig)) throw e;

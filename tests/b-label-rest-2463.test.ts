@@ -68,7 +68,7 @@ describe('a salt typed by its formula', () => {
   });
 
   it('CaCN2, which some write for the cyanide, and KCN2 stay marked', () => {
-    for (const label of ['CaCN2', 'KCN2', 'K4Mo2Cl8', 'Cs3W2Cl9', 'NaOC6H3Me2', 'NaOC6H2Me3']) expect(warned(drawn(label)), label).toContain('can\'t be read');
+    for (const label of ['CaCN2', 'KCN2', 'K4Mo2Cl8', 'Cs3W2Cl9', 'NaOC6H3Me2', 'NaOC6H2Me3', 'Pd(o-Tol)PtBu2', 'PdPPh3SF6']) expect(warned(drawn(label)), label).toContain('can\'t be read');
   });
 });
 
@@ -78,6 +78,7 @@ describe('a compound typed in another order', () => {
     ['(ClOC)2', 'ClC(=O)C(=O)Cl'], ['(MeOCO)2', 'COC(=O)C(=O)OC'], ['(EtOOC)2', 'CCOC(=O)C(=O)OCC'], ['(Me2NCO)2', 'CN(C)C(=O)C(=O)N(C)C'], ['(H2NCO)2', 'NC(=O)C(N)=O'], ['(HO3S)2CH2', 'OS(=O)(=O)CS(=O)(=O)O'],
     ['NCSMe', 'CSC#N'], ['NCSCH3', 'CSC#N'], ['PPh2OMe', 'COP(c1ccccc1)c1ccccc1'], ['PPhOMe2', 'COP(OC)c1ccccc1'], ['PtBu2OMe', 'COP(C(C)(C)C)C(C)(C)C'], ['PtBu2NMe2', 'CN(C)P(C(C)(C)C)C(C)(C)C'],
     ['PdCl2Me2S', 'Cl[Pd]Cl.CSC'], ['CuBrMe2S', '[Cu]Br.CSC'],
+    ['PdCl2(Ph2PO(tBu))2', 'Cl[Pd]Cl.CC(C)(C)OP(c1ccccc1)c1ccccc1.CC(C)(C)OP(c1ccccc1)c1ccccc1'], ['PPh3AuSH', 'S[Au].c1ccc(P(c2ccccc2)c2ccccc2)cc1'],
   ])('%s', reads);
 });
 
@@ -87,6 +88,6 @@ describe('a label on its own that would gain hydrogens', () => {
   });
 
   it('a group with one, two or three free bonds, a reagent and a complex have none', () => {
-    for (const label of ['Ph', 'CO2Me', 'OMe', 'NHBoc', 'CH2CH2', '(CH2)3', 'CH2CH2O', 'CONH', 'OCMe2CH2', 'CHPh', 'DCM', 'PCC', 'DCC', 'AIBN', 'TMEDA', 'Pd(PPh3)4', 'Fe(CO)5', '(CO)5MnBr', 'Cp2Fe', 'Pd(OAc)2', 'Br2', 'NBS', 'BuLi', 'LiAlH4', 'Pd=CHPh', 'Ru(CO)3(PPh3)2']) expect(warned(drawn(label)), label).toBe('');
+    for (const label of ['Ph', 'CO2Me', 'OMe', 'NHBoc', 'CH2CH2', '(CH2)3', 'CH2CH2O', 'CONH', 'OCMe2CH2', 'CHPh', 'DCM', 'PCC', 'DCC', 'AIBN', 'TMEDA', 'Pd(PPh3)4', 'Fe(CO)5', '(CO)5MnBr', 'Cp2Fe', 'Pd(OAc)2', 'Br2', 'NBS', 'BuLi', 'LiAlH4', 'Pd=CHPh', 'Ru(CO)3(PPh3)2', 'FeSCN2+']) expect(warned(drawn(label)), label).toBe('');
   });
 });
