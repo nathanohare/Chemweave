@@ -1215,7 +1215,7 @@ class RtfReader {
       bold: s.bold, italic: s.italic, underline: s.underline, ukind: s.underline ? s.ukind : undefined, ucolor: s.underline && s.ucolor ? this.colors[s.ucolor] : undefined, strike: s.strike || s.dstrike, dstrike: s.dstrike, sub: s.sub, sup: s.sup, smallCaps: s.smallCaps, allCaps: s.allCaps,
       font: font || 'Times New Roman', size: s.size ?? 12, color: s.color ? this.colors[s.color] : undefined, highlight: s.highlight ? this.colors[s.highlight] : undefined, link: this.fieldLink(),
       // text deleted or inserted while changes were tracked: kept as the tracked change it is, as Word's own files are read (docx-read.ts, w:del and w:ins)
-      rev: s.deleted ? revText({ kind: 'del', author: this.authors[s.authDel ?? 0] ?? '', date: dttmDate(s.dttmDel) })
+      rev: s.deleted ? revText({ kind: 'del', author: this.authors[s.authDel ?? 0] ?? '', date: dttmDate(s.dttmDel), ...(s.revised ? { over: { author: this.authors[s.auth ?? 0] ?? '', date: dttmDate(s.dttm) } } : {}) })
         : s.revised ? revText({ kind: 'ins', author: this.authors[s.auth ?? 0] ?? '', date: dttmDate(s.dttm) }) : undefined,
     });
   }
@@ -2442,6 +2442,10 @@ class RtfReader {
         const mirrored = !!p && ((!p.page && !page) || (!!p.page && !!page && p.page.zone === 2 - page.zone && p.page.prefix === page.prefix));
         if (p && mirrored) even[kind] = p.zones;
         else bodies[`even${Kind}`] = eb;
+      } else if (evens && b && !bodyEmpty(b)) {
+        // (none in the file, nor in the sections before: even pages are blank there, as docx-read reads Word's)
+        evenUsed = true;
+        if (page) bodies[`even${Kind}`] = { runs: [{ text: '' }] };
       }
     }
     if (sec.titlePg && hf.numbers !== 'none' && !numberedFirst) hf.onFirst = false;
@@ -2632,7 +2636,8 @@ class RtfReader {
     // (the mark on a row's end can be one left on from text before the table: the cells' text is marked too where the table is)
     if (this.rows.some((row) => row.cells.some((c) => c.runs.some((r) => !r.rev && r.obj === undefined && r.text.trim())))) return undefined;
     // (a row another person put in or deleted keeps that person's mark on its text)
-    const whole = this.rows[0].rev;
+    // (a row put in and then deleted keeps its own mark too, for it goes when the deletion is rejected: the table's is then a row's that was there)
+    const whole = this.rows.find((r) => !parseRev(r.rev)?.over)?.rev ?? this.rows[0].rev;
     for (const row of this.rows) {
       if (row.cells.some((c) => c.runs.some((r) => r.rev === whole))) row.cells = row.cells.map((c) => ({ ...c, runs: rt.normalizeRuns(c.runs.map((r) => { if (r.rev !== whole) return r; const { rev: _rev, ...rest } = r; return rest; })) }));
     }
@@ -3096,9 +3101,9 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: RTF has tables only between paragraphs)
-  const apart = tablesApart(t, false);
+  const before = t, apart = tablesApart(t, false, () => savedFieldTexts(before, pages ? pageOfPlace(pages, deps.innerPages) : undefined, pageTotalOf(deps.pages, deps.pageCount) ?? 1, deps.gone));
   t = marksOnce(apart.t);
-  const w = new RtfWriter(t, { ...deps, pages: pagesApart(pages, apart.from) }, listed);
+  const w = new RtfWriter(t, { ...deps, pages: pagesApart(pages, apart.from) }, listed, apart.refs);
   const body = await w.body();
   const hf = await w.headersFooters();
   const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n${w.listTable()}${w.revTable()}{\\*\\generator Chemweave;}\n` +
@@ -3209,7 +3214,7 @@ class RtfWriter {
   /** What the text leaves out, for an index or a table of authorities made of `listed`. */
   private notListed: (r: TextRun) => boolean;
   /** `listed`: the document before its changed paragraph marks are accepted, whose index and citation entries are listed (a deleted paragraph hidden in the view has none). */
-  constructor(private t: DocText, private deps: RtfDeps, private listed: DocText = t) {
+  constructor(private t: DocText, private deps: RtfDeps, private listed: DocText = t, refs?: Map<number, string>) {
     // (nothing in a deleted table, box or note is listed, whether deletions are shown or not: a box or note isn't in the file, and a table goes when its deletion is accepted)
     this.notListed = (r) => !!deps.gone?.(r) || (r.obj !== undefined && parseRev(r.rev)?.kind === 'del');
     this.movedMarks = movedBetween(t);
@@ -3217,6 +3222,7 @@ class RtfWriter {
     t.paras.forEach((p, i) => { for (const m of heads.length ? p?.marks ?? [] : []) { const k = m.toLowerCase(); if (met.has(k) && (heads[i] === 'ins' || put.has(k))) this.movedMarks.add(k); met.add(k); if (heads[i] === 'ins') put.add(k); } });
     this.pageTotal = pageTotalOf(deps.pages, deps.pageCount) ?? 1;
     this.fields = savedFieldTexts(t, this.pageOf, this.pageTotal, deps.gone, this.seqCounts);
+    for (const [id, s] of refs ?? []) this.fields.set(id, s);
     for (const o of Object.values(t.objects)) if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.refTargets.add(o.target);
     this.font(styleOf(t, {}).font);
     for (const o of Object.values(t.objects)) {
@@ -3504,6 +3510,8 @@ class RtfWriter {
   private revWords(v: string | undefined): string {
     const rev = parseRev(v);
     if (!rev) return '';
+    // (deleted text that was itself put in has both)
+    if (rev.over) return this.revWords(revText({ kind: 'ins', ...rev.over })) + this.revWords(revText({ ...rev, over: undefined }));
     const del = rev.kind === 'del', a = this.author(rev.author), when = dttmOf(rev.date);
     return (del ? '\\deleted' : '\\revised') + (a ? `\\revauth${del ? 'del' : ''}${a}` : '') + (when !== null ? `\\revdttm${del ? 'del' : ''}${when}` : '');
   }

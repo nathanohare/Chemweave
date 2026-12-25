@@ -2248,9 +2248,10 @@ class OdtWriter {
   /** How many pages the text has as laid out: what a header's or footer's page count shows (1 when not laid out). */
   private pageTotal = 1;
 
-  constructor(private t: DocText, private deps: OdtDeps) {
+  constructor(private t: DocText, private deps: OdtDeps, refs?: Map<number, string>) {
     this.pageTotal = pageTotalOf(deps.pages, deps.pageCount) ?? 1;
     this.fields = fieldTexts(t, this.pageOf, this.pageTotal);
+    for (const [id, s] of refs ?? []) this.fields.set(id, s);
     const count = Object.keys(t.objects).length;
     this.zOf = new Map(stackOrder(t).map((id, i) => [id, count + 1 + i]));
   }
@@ -2897,9 +2898,9 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: a text:p can't hold a table)
-  const apart = tablesApart(t, false);
+  const before = t, apart = tablesApart(t, false, () => fieldTexts(before, pages ? pageOfPlace(pages, deps.innerPages) : undefined, pageTotalOf(deps.pages, deps.pageCount) ?? 1));
   t = marksOnce(apart.t);
-  const w = new OdtWriter(t, { ...deps, pages: pagesApart(pages, apart.from) });
+  const w = new OdtWriter(t, { ...deps, pages: pagesApart(pages, apart.from) }, apart.refs);
   const body = await w.body();
   // the headers and footers, on the master page (a later section's own are not written here: said so)
   const master = await w.masterParts();
