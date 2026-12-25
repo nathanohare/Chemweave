@@ -35,6 +35,7 @@ import { ligandByAbbr } from './ligands';
 import { HIGHEST_STATE } from './metal-oxides';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
 import { after } from '../regex-behind';
+import { trimEndChars } from '../text/space-runs';
 
 export type LigandKind = 'L' | 'X' | 'Z' | 'M–M';
 
@@ -363,7 +364,13 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   // Cp2(CO)4Fe²⁺: the brackets hold no metal of their own, so they are read as the label without them is)
   if (/^[([]/.test(label) || /^[A-Z][a-z]?\*?\d\(/.test(label)) {
     const box = /^\[(\(.+)\]([2-8]?[+\-−])$/.exec(plainSigns(label.trim()));
-    if ((box ? !metalAfterLigands(box[1] + box[2]) : !ion) && leadingMetal(label) === null && (charged || box || /[+\-−]$/.test(plainSigns(label)))) return null;
+    // (only where the metal ends the complex are the groups before it all its ligands: with something after it,
+    // [(PPh3)2PdCl]+ or [(NH3)4PtCl2]2+, the label says which metal holds what, and the count reads it below)
+    const last = /([A-Z][a-z]?)\*?\d*$/.exec(trimEndChars(box ? box[1] : plainSigns(label), ')]0123456789+-\u2212 \t'));
+    const metalLast = !!last && isMetal(elementNumber(last[1]) ?? 0);
+    // (the charge may sit on the atom instead of in the text, so the ligands are weighed as tooManyForOne weighs them)
+    const inner = box ? box[1] + box[2] : bracketedComplex(label)?.ion ?? plainSigns(label);
+    if (metalLast && tooManyForOne(inner) && leadingMetal(label) === null && (charged || box || /[+\-−]$/.test(plainSigns(label)))) return null;
   }
   // (the same complex in square brackets, [(OAc)4(H2O)2Rh]2+, or written without the brackets round its first
   // ligand, Cp2(CO)4Fe²⁺: the ligands before the metal are the same, so they are not one metal's either)
@@ -468,7 +475,10 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
 function tooManyForOne(label: string): boolean {
   // (the first ligand written without brackets of its own, Cp2(CO)4Fe²⁺: the same ligands as (Cp)2(CO)4Fe²⁺)
   const t = label.trim().replace(/^([A-Z][a-z]?\*?)(\d)(?=\()/, '($1)$2');
-  return /^[([]/.test(t) && leadingMetal(t) === null && !metalAfterLigands(t) && !bracketedComplex(t);
+  // (the charge may be set on the atom with the Charge tool instead of typed, [(PPh3)2Pd] with a 2+ on it:
+  // a complex written this way round is read only with a sign, so one is put on where the text carries none)
+  const signed = /[+\-−]$/.test(t) ? t : t + '2+';
+  return /^[([]/.test(t) && leadingMetal(t) === null && !metalAfterLigands(signed) && !bracketedComplex(t);
 }
 
 /** What a metal's label is read as (metalLabelParts). */

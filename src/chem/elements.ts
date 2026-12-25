@@ -411,7 +411,8 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
   if (!end || !end.index || GROUP_LIKE.has(end[1]) || ALKALI_METAL.test(end[1]) || !isMetal(elementNumber(end[1]) ?? 0)) return null;
   // (four bridging carboxylates, however they are spelled, hold two metals whatever else stands with them:
   // (OAc)4Rh2+ and (OAc)4(H2O)2Rh2+ alike are the dimer's, not one metal with a 2+ charge)
-  if (/^\((?:OAc|AcO|OPiv|PivO|OBz|BzO|TFA|O2C[^()]*|[^()]*(?:CO2|COO))\)4(?:\([^()]*\)\d*|(?:F|Cl|Br|I)\d?)*[A-Z][a-z]?2[+\-−]$/.test(formula)) return null;
+  // (the axial ligands may be written before the four as well as after them, (H2O)2(OAc)4Rh2+)
+  if (/^(?:\([^()]*\)\d*|(?:F|Cl|Br|I)\d?)*\((?:OAc|AcO|OPiv|PivO|OBz|BzO|TFA|O2C[^()]*|[^()]*(?:CO2|COO))\)4(?:\([^()]*\)\d*|(?:F|Cl|Br|I)\d?)*[A-Z][a-z]?2[+\-−]$/.test(formula)) return null;
   const ligands: string[] = [];
   let at = 0, sites = 0, groups = 0;
   const most = /^(?:(?:F|Cl|Br|I)\d?|\((?:H2O|OH2|NH3)\)\d*)+[A-Z][a-z]?[\d+\-−]+$/.test(formula) ? 10 : 6;
@@ -708,9 +709,13 @@ function metalLigand(g: string): string {
   return cn ? `(${cn[1].replace('-', '')}NC)` : g;
 }
 
-/** Whether any element a label names is a metal, wherever it is written: the Pt of cis-(PPh3)2Pt2+, where leadingMetal has none. */
+/**
+ * Whether any element a label names is a metal, wherever it is written: the Pt of cis-(PPh3)2Pt2+, where
+ * leadingMetal has none. The P of a PtBu and the N of an NiPr or an NiBu spell a metal and are none, as the
+ * label reader reads them, so they are left out: cis-PtBu3 is a phosphine.
+ */
 export const holdsMetal = (label: string): boolean =>
-  (label.match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && isMetal(elementNumber(s) ?? 0));
+  ((label.replace(/Pt-?Bu|Os-?Bu|N(?:i-?Pr|i-?Bu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && isMetal(elementNumber(s) ?? 0)));
 
 /**
  * Does label text stand for a metal (with or without its ligands): Pd, PdCl2, Pd(PPh3)4, LnPd,
@@ -760,7 +765,8 @@ export function boxedLabel(label: string): string | null {
   // (only of a cation with no metal in it: [Cu(NH3)4]2SO4 would be read as two coppers bonded to the sulfur,
   // which is no reading of the salt. [Me2NiPr]2+ is the amine, and keeps its brackets too)
   const salt = /^\[([^[\]]+)\]\d+(?=[A-Za-z(])/.exec(t);
-  if (!salt || holdsMetal(salt[1]) || groupsFirst(salt[1])) return null;
+  // (nor of a salt whose anion holds the metal, [NH4]2PtCl6: round brackets there would bond the ammoniums to it)
+  if (!salt || holdsMetal(salt[1]) || holdsMetal(t.slice(salt[0].length)) || groupsFirst(salt[1])) return null;
   return t.replace(/\[/g, '(').replace(/\]/g, ')');
 }
 

@@ -400,3 +400,68 @@ describe('what the third outside review of this group found', () => {
     expect(count('[Ru(NC5H5)6]2+')).toBe('Ru 2 18 NC5H5x6');
   });
 });
+
+describe('what the fourth outside review of this group found', () => {
+  /** The metal, charge, electron count and ligands the Analysis panel counts for a label, with a charge set on the atom where `charge` says so. */
+  function count(text: string, charge = 0): string {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('d', () => { id = doc.addAtom(0, 0, 6, { label: text, charge }).id; });
+    const c = countElectrons(doc, id)[0];
+    return c ? `${c.symbol} ${c.charge} ${c.electrons} ${c.ligands.map((l) => `${l.name}x${l.count}`).join('+')}` : 'null';
+  }
+  it('leaves a raised charge raised after an abbreviation or a count, where the digits would count groups', () => {
+    // (hexaamminecobalt(III) and pentaamminemethylcobalt(III), Co(III) d6 with six ligands each: 18 electrons
+    // (Crabtree, The Organometallic Chemistry of the Transition Metals, 6th ed., ch. 2). Written on the line the
+    // 3 of NH3³⁺ would count ammines and the 2 of Me²⁺ methyls)
+    expect(count('Co(NH3)5NH3³⁺')).toBe('Co 3 18 NH3x6');
+    expect(count('Co(NH3)5Me²⁺')).toBe('Co 2 18 NH3x5+Mex1');
+    // (and the charge of a metal's own symbol still comes down to the line, where no count follows it:
+    // tetracarbonylferrate(−II), Fe(−II) d10 with four carbonyls, 18 electrons (Crabtree, ch. 2))
+    expect(count('(CO)4Fe²⁻')).toBe('Fe -2 18 COx4');
+  });
+  it('reads a sign typed twice over as that charge', () => {
+    // (the same tetracarbonylferrate, its 2− typed as two raised minus signs)
+    expect(count('(CO)4Fe⁻⁻')).toBe('Fe -2 18 COx4');
+    expect(labelCharge('(CO)4Fe⁻⁻')).toBe(-2);
+  });
+  it('reads a raised charge digit before a sign written on the line, and an en dash typed twice', () => {
+    // (the same tetracarbonylferrate, 2−, however its digit and its sign are typed)
+    for (const text of ['(CO)4Fe²-', '(CO)4Fe²−', '(CO)4Fe²–', '(CO)4Fe⁻⁻', '(CO)4Fe2-'])
+      expect(labelCharge(text), text).toBe(-2);
+    expect(labelCharge('SO4––')).toBe(-2);
+    // (and raised digits that write no charge still count atoms)
+    expect(labelCharge('Co(NH3)5Cl²⁺')).toBe(2);
+  });
+  it('counts a complex whose metal is neither first nor last in its brackets', () => {
+    // (chlorobis(triphenylphosphine)palladium(II): Pd(II) d8 with two phosphines and a chloride, 14 electrons
+    // (Crabtree, ch. 2); and the cisplatin-like Pt(IV) ammine chloride, d6 with six ligands, 18 electrons)
+    expect(count('[(PPh3)2PdCl]+')).toBe('Pd 1 14 PPh3x2+Clx1');
+    expect(count('[(NH3)4PtCl2]2+')).toBe(count('[Pt(NH3)4Cl2]2+'));
+  });
+  it('counts a bracketed complex whose charge is set with the Charge tool', () => {
+    // (bis(triphenylphosphine)palladium(II), d8 with two phosphines: 12 electrons (Crabtree, ch. 2))
+    expect(count('[(PPh3)2Pd]', 2)).toBe('Pd 2 12 PPh3x2');
+    expect(count('[(PPh3)2Pd]', 2)).toBe(count('(PPh3)2Pd', 2));
+    // (and the paddlewheel's four bridging carboxylates are two metals' however the axial ligands are written)
+    expect(count('[(OAc)4(H2O)2Rh]', 2)).toBe('null');
+    expect(count('(H2O)2(OAc)4Rh2+')).not.toMatch(/x\d/);
+  });
+  it('leaves an ion of a few atoms in square brackets unread, as it is without them', () => {
+    // (a carbon dioxide radical anion and a dichloride: no reading draws them, so neither spelling is read)
+    for (const text of ['[CO2]-', '[Cl2]-', 'Cl2⁻'])
+      expect(warnings(text).join(' '), text).toContain('can\'t be read as chemistry');
+  });
+  it('takes a geometry off a complex only, not off a phosphine or an amine whose letters spell a metal', () => {
+    // (tri-tert-butylphosphine, P(C4H9)3 = C12H27P: the Pt of its PtBu is the P of the phosphine, so a cis- before
+    // it names no complex's geometry and is not dropped; the label is left unread instead of read without it)
+    expect(formula('PtBu3')).toBe('C12H27P');
+    for (const text of ['cis-PtBu3', 'cis-CH=CHPtBu2'])
+      expect(warnings(text).join(' '), text).toContain('can\'t be read as chemistry');
+    // (and a complex still has its geometry taken off: trans-dichlorobis(triphenylphosphine)palladium(II))
+    expect(formula('trans-PdCl2(PPh3)2')).toBe('C36H30Cl2P2Pd');
+    // (ammonium hexachloroplatinate, (NH4)2PtCl6: the brackets round the ammonium are the salt's, so the
+    // nitrogen keeps its four bonds and no bond is drawn to the platinum)
+    expect(warnings('[NH4]2PtCl6').join(' ')).not.toMatch(/5 bonds/);
+  });
+});
