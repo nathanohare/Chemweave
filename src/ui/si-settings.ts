@@ -417,6 +417,7 @@ async function dictionary(p: SiProject, host: SiSettingsHost): Promise<void> {
   await host.save(async () => {
     // (words added or taken out by another program, or a co-author, while the window was open stay so)
     const now = await p.folder.readText(DICTIONARY_FILE);
+    if (now === null && text) p.writtenAgain(DICTIONARY_FILE);
     const all = now === null || now === text ? next : trimEndNewlines(mergedDictionary(text, next, now));
     await p.folder.writeText(DICTIONARY_FILE, all ? all + '\n' : '');
   });
@@ -455,6 +456,8 @@ async function styles(p: SiProject, host: SiSettingsHost): Promise<void> {
   body.append(table);
   type Row = { id: string; read: () => StyleLook; fill: (look: StyleLook) => void; follow: () => void };
   const rows: Row[] = [];
+  /** The styles filled in whole by Reset or a Use button: saved as they are here. */
+  const whole = new Set<string>();
   const input = (type: string, label: string, cls = ''): HTMLInputElement => {
     const x = document.createElement('input');
     x.type = type;
@@ -544,7 +547,7 @@ async function styles(p: SiProject, host: SiSettingsHost): Promise<void> {
       });
     }
     if (id === 'Normal') for (const x of [font, size, bold, italic, color, align, before, after, line]) for (const ev of ['input', 'change']) x.addEventListener(ev, () => { for (const r of rows) if (r.id !== 'Normal') r.follow(); });
-    reset.addEventListener('click', () => fill({}));
+    reset.addEventListener('click', () => { fill({}); whole.add(id); });
     fill(now[id] ?? {});
     rows.push({ id, read, fill, follow });
   }
@@ -558,8 +561,8 @@ async function styles(p: SiProject, host: SiSettingsHost): Promise<void> {
       help: 'Use for New SI Projects: new projects created on this computer will start with these styles. Use Defaults: reset all styles to Chemweave defaults (applied when you click Save).',
       buttons: [
         { text: 'Use for New SI Projects', run: (say) => say(setNewProjectStyleLooks(collect()) ? 'New SI projects will start with these styles.' : 'Could not keep them on this computer.') },
-        { text: 'Use Saved', run: (say) => { const keep = newProjectStyleLooks(); for (const r of rows) r.fill(keep[r.id] ?? {}); say(Object.keys(keep).length ? 'The styles kept for new projects are filled in.' : 'No styles are kept for new projects yet: Chemweave’s are filled in.'); } },
-        { text: 'Use Defaults', run: (say) => { for (const r of rows) r.fill({}); say('Every style is back as Chemweave makes it.'); } },
+        { text: 'Use Saved', run: (say) => { const keep = newProjectStyleLooks(); for (const r of rows) { r.fill(keep[r.id] ?? {}); whole.add(r.id); } say(Object.keys(keep).length ? 'The styles kept for new projects are filled in.' : 'No styles are kept for new projects yet: Chemweave’s are filled in.'); } },
+        { text: 'Use Defaults', run: (say) => { for (const r of rows) { r.fill({}); whole.add(r.id); } say('Every style is back as Chemweave makes it.'); } },
       ],
     },
   });
@@ -567,12 +570,15 @@ async function styles(p: SiProject, host: SiSettingsHost): Promise<void> {
   const looks = collect();
   await host.save(async () => {
     // (styles this page doesn't list, set by hand in the file, are kept)
-    const was = await readStyleLooksToChange(p.folder);
+    // (a file deleted meanwhile is written again with the styles it had when this opened)
+    const isGone = Object.keys(now).length > 0 && !(await p.folder.exists(SI_STYLES_FILE));
+    if (isGone) p.writtenAgain(SI_STYLES_FILE);
+    const was = isGone ? now : await readStyleLooksToChange(p.folder);
     const next: StyleLooks = { ...was };
-    // (changed by another program while the window was open: only what was changed in the window goes over that)
+    // (changed by another program while the window was open: only what was changed in the window goes over that, and a style filled in whole by a button)
     const isOther = JSON.stringify(was) !== JSON.stringify(now);
     for (const { id } of SI_STYLE_LIST) {
-      const look = isOther ? changedLook(was[id], opened[id], looks[id]) : looks[id];
+      const look = isOther && !whole.has(id) ? changedLook(was[id], opened[id], looks[id]) : looks[id];
       if (look && Object.keys(look).length) next[id] = look; else delete next[id];
     }
     await p.folder.writeText(SI_STYLES_FILE, styleLooksJson(next));

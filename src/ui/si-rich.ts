@@ -307,6 +307,18 @@ export function selectionIn(box: HTMLElement): BoxSelection | null {
   };
   return [place(r.startContainer, r.startOffset), place(r.endContainer, r.endOffset)];
 }
+/** The box or button that has the keys now, with what is selected in it: call it to give them back there, if it is still on the page. */
+export function keysNow(): () => void {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement) || el === document.body) return () => {};
+  const at = selectionIn(el);
+  return () => {
+    if (!el.isConnected) return;
+    el.focus({ preventScroll: true });
+    if (at) selectIn(el, at);
+  };
+}
+
 /** The selection put back in a box that was drawn again with the same text. */
 export function selectIn(box: HTMLElement, [from, to]: BoxSelection): void {
   const sel = getSelection(), r = document.createRange();

@@ -10,7 +10,7 @@ import type { ChangedOutsideError, Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
 import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, tableIds, type Align, type Span } from '../si/tables';
 import { mergeWhole, type Told } from '../si/table-merge';
-import { SiRichBox, refKeeper, selectIn, selectionIn, type BoxSelection } from './si-rich';
+import { SiRichBox, keysNow, refKeeper, selectIn, selectionIn, type BoxSelection } from './si-rich';
 import { SiPictures, pictureStep, type SiPictureHost } from './si-picture';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { putHtml } from './si-insert';
@@ -834,8 +834,10 @@ export class SiTableEditor {
       if (rel) await this.put(at, seen, rel, 'Paste');
       else if (text && !refused) {
         // (into the cell it was given for, also when another box has the keys by now)
+        let back = (): void => {};
         if (box && document.activeElement !== box) {
           if (!box.isConnected) { this.host.flash('The table was drawn again while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
+          back = keysNow();
           this.focusIn(box);
           if (chosen) selectIn(box, chosen);
         }
@@ -843,6 +845,8 @@ export class SiTableEditor {
         const left = { out: false }, clean = html ? cleanPastedHtml(html, false, refKeeper({}), left) : '';
         if (clean && (hasFormatting(clean) || left.out)) { if (box) putHtml(box, clean); else document.execCommand('insertHTML', false, clean); }
         else if (!left.out) document.execCommand('insertText', false, text.replace(/\s+/g, (run) => (run.includes('\n') ? ' ' : run)));
+        // (the person went on typing elsewhere meanwhile: the keys go back there)
+        back();
       }
     });
   }

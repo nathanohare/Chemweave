@@ -140,6 +140,13 @@ const sameText = (a: string, b: string): boolean => a === b || a.replace(ONE_LIN
 
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+/** A structure's ChemDraw picture no longer used; whether it had one. */
+function offChemDraw(s: Json): boolean {
+  if (!s.image_override || s.image_source !== 'chemdraw') return false;
+  s.image_override = '';
+  s.image_source = '';
+  return true;
+}
 /** Whether a line of a Custom section's text places figure or table `id`, read as the text prints it (its id trimmed, after an !align{…}). */
 const placesObject = (line: string, kind: 'figure' | 'table', id: string): boolean => parseMarkup(line)[0][kind] === id;
 
@@ -901,7 +908,7 @@ export class SiProject {
   }
 
   /** A file of the project that another program deleted or moved is written again by a save: the person is told, as that program's change is undone by it. */
-  private writtenAgain(path: string): void {
+  writtenAgain(path: string): void {
     this.leftUndone.push(`${path} was no longer in the project’s folder (another program deleted or moved it), so it was written again as it is here.`);
   }
 
@@ -2756,6 +2763,9 @@ export class SiProject {
     await this.changeFlagFile((f) => { delete f.threads[anchor]; delete f.notes[anchor]; });
   }
 
+  /** Whether what is shown of chemweave-flags.json came from a file. */
+  private get hasFlagFile(): boolean { return [this.flagFile.threads, this.flagFile.notes].some((x) => Object.keys(x).length > 0); }
+
   private flagFileToChange(): FlagFile {
     if (this.flagFileUnread) throw new SiProjectError(`${FLAGS_FILE} in the project folder cannot be read (partially synced or manually edited), so it was not overwritten. Repair or remove it, then try again.`);
     return this.flagFile;
@@ -2767,6 +2777,7 @@ export class SiProject {
     this.flagFileToChange();
     const text = await this.folder.readText(FLAGS_FILE), now = parseFlagFile(text);
     if (!now) throw new SiProjectError(`${FLAGS_FILE} in the project folder cannot be read (partially synced or manually edited), so it was not overwritten. Repair or remove it, then try again.`);
+    if (text === null && this.hasFlagFile) this.writtenAgain(FLAGS_FILE);
     const next = JSON.parse(JSON.stringify(now)) as FlagFile;
     f(next);
     await this.folder.writeText(FLAGS_FILE, flagFileJson(next));
@@ -2824,9 +2835,15 @@ export class SiProject {
 
   /** Refuse to save over a structure file that isn't `was`, the structure the person had before them (another program changed it since), unless that was agreed to (keepMine). */
   checkStructure(path: string, now: string | null, molblock: string, was: string): void {
-    if (now === null || sameText(now.trimEnd(), molblock.trimEnd()) || sameText(now, was) || this.agreed.get(path) === now) return;
+    if (now === null) { if (was) this.writtenAgain(path); return; }
+    if ([molblock, was].some((x) => sameText(now.trimEnd(), x.trimEnd())) || this.agreed.get(path) === now) return;
+    // (a page that had none has one now)
+    this.present.add(path);
     throw new ChangedOutsideError(path, `Another program changed this structure in the project’s folder since it was read here (${path}), so yours was not saved over it.`, now);
   }
+
+  /** Such a structure is saved: another version of it is asked about again. */
+  structureSaved(path: string): void { this.agreed.delete(path); }
 
   /** Store a structure drawn here (a molfile, V2000 or, for what V2000 can't hold, V3000: the one written for files, molfileToKeep). A ChemDraw picture pasted with an earlier structure no longer matches it, so it stops being used. With `was`, only over that structure (checkStructure). */
   async setStructure(c: SiCompound, molblock: string, was?: string): Promise<void> {
@@ -2835,24 +2852,28 @@ export class SiProject {
     const values = valuesOf(c);
     const path = join(c.folder, STRUCTURE_FILE), drawn = await this.folder.readText(path);
     if (was !== undefined) this.checkStructure(path, drawn, molblock, was);
-    if (was && drawn === null) this.writtenAgain(path);
     await this.folder.writeText(path, molblock.endsWith('\n') ? molblock : molblock + '\n');
     this.present.add(path);
     try {
       await this.savedOr([[values, ['structure']]], () => {
         // (the same object, so the numbers in it are written as they were read)
         const old = isObj(values.structure) ? (values.structure as Json) : {};
-        if (old.image_override && old.image_source === 'chemdraw') { old.image_override = ''; old.image_source = ''; }
+        offChemDraw(old);
         old.from_scheme = false;
         values.structure = old;
-      }, () => this.saveCompound(c));
+      }, async () => {
+        await this.saveCompound(c);
+        // (a ChemDraw picture another program saved for its own structure meanwhile came in with that save: it isn't this one's)
+        const now = valuesOf(c).structure;
+        if (isObj(now) && offChemDraw(now)) await this.saveCompound(c);
+      });
     } catch (e) {
       // (said not to be saved, so the drawing is the earlier one too)
       if (drawn !== null) await this.folder.writeText(path, drawn).catch(() => {});
       else await this.folder.remove(path).then(() => { this.present.delete(path); }, () => {});
       throw e;
     }
-    this.agreed.delete(path);
+    this.structureSaved(path);
   }
 
   /** Copy a file into the compound's folder (spectra/ or files/), under a name no file there has; gives the name used. */

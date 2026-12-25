@@ -2,7 +2,7 @@
 // An SI project saved while another program works in its folder: what is written over, what is written again and
 // what is kept of the files (issue #2376). (no source needed: made-up texts, and a methane and an ethane)
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mergedDictionary } from '../src/si/dictionary';
+import { DICTIONARY_FILE, mergedDictionary } from '../src/si/dictionary';
 import { FLAGS_FILE } from '../src/si/flag-threads';
 import { MemoryFolder } from '../src/si/folder';
 import { ChangedOutsideError, type SiProject } from '../src/si/project';
@@ -10,6 +10,7 @@ import { allBoxes, boxMol, markAsCompound, setBoxStructure } from '../src/si/sch
 import { SI_STYLES_FILE } from '../src/si/si-styles';
 import type { SiMode } from '../src/ui/si-mode';
 import { SiRichBox } from '../src/ui/si-rich';
+import { SiSchemePage } from '../src/ui/si-scheme';
 import { siSettingsWindow } from '../src/ui/si-settings';
 import { browserParts, button, inside, set, type Any } from './c-si-helpers';
 import { decode, flashes, makeMode, openProject, show, tabOf, tick } from './review-batch06-helpers';
@@ -60,19 +61,54 @@ describe('a structure another program changed', () => {
   });
 
   it('since its page was shown is not replaced by a paste, and one not changed is', async () => {
-    const { mode, p, f, file } = await onCompound();
-    const c = p.compounds[0], put = (mol: string): unknown => inside(mode).putStructure(p, c, mol, (inside(mode).shownMols as unknown as Map<unknown, string>).get(c), []);
-    await put(MINE);
-    expect(decode(f, file)).toBe(MINE);
+    const { mode, p, f, file } = await onCompound({ readClipboard: async () => ({ kind: 'drawing', doc: { contents: () => ({ atoms: [{}] }), atoms: [], elementLists: [] } }) });
+    const c = p.compounds[0];
+    const paste = async (): Promise<void> => { const done = inside(mode).pasteStructure(c); await answer('Replace'); await done; };
     // (saved again with other line ends only, as a sync program may: not a change)
-    await p.folder.writeText(file, MINE.replace(/\n/g, '\r\n'));
-    await put(WAS);
-    expect(decode(f, file)).toBe(WAS);
+    await p.folder.writeText(file, WAS.replace(/\n/g, '\r\n'));
+    await paste();
+    expect(decode(f, file)).toBe(MINE);
     await p.folder.writeText(file, THEIRS);
-    await put(MINE);
+    await paste();
     expect(decode(f, file)).toBe(THEIRS);
     await answer('Cancel');
     expect(decode(f, file)).toBe(THEIRS);
+  });
+
+  it('on a page that had none is asked about, and shown when it stays', async () => {
+    const { mode, p, f } = await onCompound({ readClipboard: async () => ({ kind: 'drawing', doc: { contents: () => ({ atoms: [{}] }), atoms: [], elementLists: [] } }) });
+    const c = p.compounds.find((x) => !p.hasStructure(x)) ?? await p.addCompound(p.dataSections[0].id, undefined, 'New'), file = `${c.folder}/structure.mol`;
+    inside(mode).go({ kind: 'compound', id: c.id });
+    await tick(40);
+    await p.folder.writeText(file, THEIRS);
+    (inside(mode).kept(p) as { mols: Map<string, string> }).mols.set(c.id, 'as it was');
+    await inside(mode).pasteStructure(c);
+    await answer('Use the Other Version');
+    expect(decode(f, file)).toBe(THEIRS);
+    expect(p.hasStructure(c)).toBe(true);
+    // (the formula and the warnings are worked out for the one that stays)
+    expect((inside(mode).kept(p) as { mols: Map<string, string> }).mols.get(c.id)).not.toBe('as it was');
+  });
+
+  it('is replaced with Keep Mine, with the ChemDraw picture that came with it', async () => {
+    const { p, f, file } = await onCompound(), c = p.compounds[0], data = `${c.folder}/compound.json`;
+    const theirs = JSON.parse(decode(f, data));
+    theirs.values.structure = { ...theirs.values.structure, image_override: 'files/theirs.png', image_source: 'chemdraw' };
+    await p.folder.writeText(data, JSON.stringify(theirs));
+    await p.folder.writeText(file, THEIRS);
+    const refused = await p.setStructure(c, MINE, WAS).then(() => null, (e: unknown) => e as ChangedOutsideError);
+    expect(refused).toBeInstanceOf(ChangedOutsideError);
+    p.keepMine(refused!);
+    await p.setStructure(c, MINE, WAS);
+    expect([decode(f, file), JSON.parse(decode(f, data)).values.structure.image_override]).toEqual([MINE, '']);
+  });
+
+  it('is not replaced by one put on its page from a Canvas', async () => {
+    const { mode, p, f, file } = await onCompound(), tab = tabOf(p);
+    await p.folder.writeText(file, THEIRS);
+    expect(await mode.replaceFromCanvas(tab as never, p.compounds[0].id, MINE, WAS)).toBe(false);
+    expect(decode(f, file)).toBe(THEIRS);
+    expect(await mode.replaceFromCanvas(tab as never, p.compounds[0].id, MINE, THEIRS)).toBe(true);
   });
 
   it('in a scheme’s box is not replaced by a drawing begun before that', async () => {
@@ -89,6 +125,34 @@ describe('a structure another program changed', () => {
     await p.setStructure((await markAsCompound(p, k, id))!, THEIRS);
     await expect(setBoxStructure(p, k, id, MINE, WAS)).rejects.toBeInstanceOf(ChangedOutsideError);
   });
+
+  it('is asked about on a scheme’s page too, for a drawing and for a paste', async () => {
+    const { p } = await openProject(), k = await p.addScheme(p.dataSections[0].id), said: string[] = [], asked: (() => void)[] = [];
+    const own = (): Any => allBoxes(k)[0][0], id = String(own().id);
+    await setBoxStructure(p, k, id, WAS);
+    let drawn: (c: unknown) => void = () => {};
+    const page = new SiSchemePage({
+      project: p, scheme: k, flash: (m: string) => { said.push(m); }, label: (r: string) => r, mentionable: () => [], contentsOf: () => null,
+      molfileOf: () => ({ molblock: MINE }), pictureOf: () => null, drawingSvg: () => null, editStructure: (_c: unknown, _t: string, done: typeof drawn) => { drawn = done; },
+      readClipboard: async () => ({ kind: 'drawing', doc: { contents: () => ({ atoms: [{}] }), atoms: [], elementLists: [] } }),
+      idOf: () => '1', chosen: () => {}, redraw: () => {}, openCompound: () => {}, whose: (e: ChangedOutsideError, mine: () => void) => { asked.push(() => { p.keepMine(e); mine(); }); },
+    } as never);
+    document.body.append(page.el);
+    const file = `${k.folder}/${String(own().structure)}`, now = (): Promise<string> => boxMol(p, k, own() as never);
+    for (const command of ['draw', 'paste']) {
+      await p.folder.writeText(file, WAS);
+      await page.paint();
+      page.picked = { kind: 'box', id };
+      if (command === 'paste') await p.folder.writeText(file, THEIRS);
+      await page.command(command);
+      if (command === 'draw') { await p.folder.writeText(file, THEIRS); drawn({ atoms: [{}] }); }
+      await vi.waitFor(() => expect(asked).toHaveLength(1));
+      await tick(20);
+      expect([await now(), said]).toEqual([THEIRS, []]);
+      asked.pop()!();
+      await vi.waitFor(async () => expect(await now()).toBe(MINE));
+    }
+  });
 });
 
 describe('settings another program changed while the window was open', () => {
@@ -99,20 +163,54 @@ describe('settings another program changed while the window was open', () => {
     expect(mergedDictionary('', 'mine', 'theirs\r\nmore\r\n')).toBe('theirs\nmore\nmine');
   });
 
-  it('keeps the styles it changed, with the one changed here', async () => {
+  /** A page of the settings, open on a folder of its own. */
+  const settings = async (file: string, text: string, page: string, shows: string) => {
     vi.spyOn(globalThis as unknown as { requestAnimationFrame: (f: () => void) => number }, 'requestAnimationFrame').mockImplementation((f) => { setTimeout(f); return 1; });
-    const folder = new MemoryFolder('Example');
-    const write = (styles: Any): Promise<void> => folder.writeText(SI_STYLES_FILE, JSON.stringify({ version: 1, styles }));
-    await write({ Normal: { italic: true }, SICompound: { line: 1.7 } });
-    siSettingsWindow({ settings: {}, readOnly: false, folder } as unknown as SiProject, { save: async (f) => { await f(); }, chooseDrawingStyle: async () => null, dictionaryChanged: () => {} }, 'styles');
-    await vi.waitFor(() => expect(document.querySelector('[aria-label="Normal line spacing"]')).toBeTruthy(), { timeout: 4000 });
+    const folder = new MemoryFolder('Example'), again: string[] = [];
+    await folder.writeText(file, text);
+    siSettingsWindow({ settings: {}, readOnly: false, folder, writtenAgain: (x: string) => { again.push(x); } } as unknown as SiProject, { save: async (f) => { await f(); }, chooseDrawingStyle: async () => null, dictionaryChanged: () => {} }, page);
+    await vi.waitFor(() => expect(document.querySelector(shows)).toBeTruthy(), { timeout: 4000 });
     await tick(50);
-    await write({ Normal: { italic: true, spaceAfter: 9 }, SICompound: { line: 2 } });
-    set(document.querySelector<HTMLInputElement>('[aria-label="Normal line spacing"]')!, '1.3');
-    await vi.waitFor(() => expect(button('Apply').disabled).toBe(false), { timeout: 4000 });
-    button('Apply').click();
-    await vi.waitFor(() => expect(JSON.parse(decode(folder, SI_STYLES_FILE)).styles.Normal.line).toBe(1.3));
-    expect(JSON.parse(decode(folder, SI_STYLES_FILE)).styles).toEqual({ Normal: { italic: true, spaceAfter: 9, line: 1.3 }, SICompound: { line: 2 } });
+    const apply = async (): Promise<void> => {
+      await vi.waitFor(() => expect(button('Apply').disabled).toBe(false), { timeout: 4000 });
+      button('Apply').click();
+      await tick(60);
+    };
+    return { folder, again, apply };
+  };
+
+  it('keeps the words in the Dictionary page', async () => {
+    const { folder, again, apply } = await settings(DICTIONARY_FILE, 'alpha\n', 'dictionary', 'dialog textarea');
+    const words = document.querySelector<HTMLTextAreaElement>('dialog textarea')!;
+    await folder.writeText(DICTIONARY_FILE, 'alpha\ntheirs\n');
+    set(words as never, 'alpha\nmine');
+    await apply();
+    expect([decode(folder, DICTIONARY_FILE), again]).toEqual(['alpha\ntheirs\nmine\n', []]);
+  });
+
+  const LINE = '[aria-label="Normal line spacing"]';
+  const styles = (x: Any): string => JSON.stringify({ version: 1, styles: x });
+  const stylesIn = (folder: MemoryFolder): unknown => JSON.parse(decode(folder, SI_STYLES_FILE)).styles;
+  it('keeps the styles it changed, with the one changed here', async () => {
+    const { folder, apply } = await settings(SI_STYLES_FILE, styles({ Normal: { italic: true }, SICompound: { line: 1.7 } }), 'styles', LINE);
+    await folder.writeText(SI_STYLES_FILE, styles({ Normal: { italic: true, spaceAfter: 9 }, SICompound: { line: 2 } }));
+    set(document.querySelector<HTMLInputElement>(LINE)!, '1.3');
+    await apply();
+    expect(stylesIn(folder)).toEqual({ Normal: { italic: true, spaceAfter: 9, line: 1.3 }, SICompound: { line: 2 } });
+  });
+
+  it('sets every style with Use Defaults, and loses none when the file was deleted', async () => {
+    const one = await settings(SI_STYLES_FILE, styles({ Normal: { italic: true } }), 'styles', LINE);
+    await one.folder.writeText(SI_STYLES_FILE, styles({ Normal: { italic: true, spaceAfter: 9 }, SICompound: { line: 2 } }));
+    button('Use Defaults').click();
+    await one.apply();
+    expect(stylesIn(one.folder)).toEqual({});
+    document.body.replaceChildren();
+    const two = await settings(SI_STYLES_FILE, styles({ Normal: { italic: true }, SICompound: { line: 2 } }), 'styles', LINE);
+    two.folder.files.delete(SI_STYLES_FILE);
+    set(document.querySelector<HTMLInputElement>(LINE)!, '1.3');
+    await two.apply();
+    expect([stylesIn(two.folder), two.again]).toEqual([{ Normal: { italic: true, line: 1.3 }, SICompound: { line: 2 } }, [SI_STYLES_FILE]]);
   });
 });
 
@@ -130,6 +228,15 @@ it('a file another program deleted is written again, and that is said', async ()
   expect(p.leftUndone).toEqual([]);
   await p.folder.remove(p.textPath(c, 'procedure'));
   await p.writeCompoundText(c, 'procedure', 'Stirred well.', ['Stirred.']);
+  expect(p.leftUndone.splice(0)).toHaveLength(1);
+  // (a structure and the flag file)
+  await p.folder.remove(`${c.folder}/structure.mol`);
+  await p.setStructure(c, MINE, WAS);
+  expect(p.leftUndone.splice(0)).toHaveLength(1);
+  await p.addFlagNote({ section: p.sections[0].id }, 'Check this', true);
+  p.leftUndone.length = 0;
+  await p.folder.remove(FLAGS_FILE);
+  await p.addFlagNote({ section: p.sections[0].id }, 'And this', true);
   expect(p.leftUndone.splice(0)).toHaveLength(1);
 });
 

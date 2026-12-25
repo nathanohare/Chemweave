@@ -24,6 +24,8 @@ export interface SiFrontHost {
   redraw(): void;
   /** Another program changed what `box` could not save: the person is asked whose version stays. */
   whose?(e: ChangedOutsideError, box: SiRichBox): void;
+  /** A save of the page went in: what it has to say is said. */
+  saved?(): void;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
@@ -72,7 +74,7 @@ export class SiFrontPage {
   private flushers: (() => void)[] = [];
   private track(f: () => Promise<unknown>): Promise<void> {
     const q = this.saves;
-    return q.pending = q.pending.then(f).then(() => {}, () => {});
+    return q.pending = q.pending.then(f).then(() => this.host.saved?.(), () => {});
   }
 
   /** Done when every save of this page so far has been written (what is still being typed in a box is left there). */

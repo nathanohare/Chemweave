@@ -80,7 +80,7 @@ import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedM
 import { capitalizeName } from '../si/chem-names';
 import { putHtml } from './si-insert';
 import { lookAround } from './si-look';
-import { KEEP_TAGS, SiRichBox, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
+import { KEEP_TAGS, SiRichBox, keysNow, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
 import { SiPictures, PICTURE_MIME, toPng as pngOf } from './si-picture';
@@ -2850,8 +2850,8 @@ export class SiMode {
     }
   }
 
-  /** Put a Canvas structure on an existing compound page (its structure before is replaced). */
-  async replaceFromCanvas(tab: Tab, compoundId: string, molfile: string): Promise<boolean> {
+  /** Put a Canvas structure on an existing compound page (its structure before, `was`, is replaced; one another program saved since is not). */
+  async replaceFromCanvas(tab: Tab, compoundId: string, molfile: string, was?: string): Promise<boolean> {
     const p = tab.si;
     if (!p || !p.compounds.some((x) => x.id === compoundId)) return false;
     try {
@@ -2861,7 +2861,7 @@ export class SiMode {
       const c = await this.change(p, 'Replace Structure', async (): Promise<SiCompound> => {
         const now = p.compounds.find((x) => x.id === compoundId);
         if (!now) throw new SiProjectError('The compound is no longer in the SI project, so its structure was not replaced.');
-        await p.setStructure(now, molfile);
+        await p.setStructure(now, molfile, was);
         return now;
       });
       this.forgetStructure(c, p);
@@ -3433,6 +3433,7 @@ export class SiMode {
       },
       redraw: () => { this.shownKey = ''; this.refresh(); },
       whose: (e, box) => this.whoseBox(p, e, box),
+      saved: () => this.sayLeftUndone(p),
     });
     this.front = front;
     out.append(front.el);
@@ -3943,12 +3944,11 @@ export class SiMode {
       if (got.kind === 'text') {
         // (into the box it was given for, also when another has the keys by now)
         if (!box.el.isConnected) { this.host.flash('The page was drawn again while the clipboard was read, so nothing was pasted. Paste it again.'); return; }
-        const other = box.el.contains(document.activeElement) ? null : document.activeElement;
-        const at = other instanceof HTMLElement ? selectionIn(other) : null;
-        if (other) { box.el.focus({ preventScroll: true }); if (chosen) selectIn(box.el, chosen); }
+        // (the person may type elsewhere by now: the keys go back there after it)
+        let back = (): void => {};
+        if (!box.el.contains(document.activeElement)) { back = keysNow(); box.el.focus({ preventScroll: true }); if (chosen) selectIn(box.el, chosen); }
         typeInto(box.el, got.text, (m) => this.host.flash(m));
-        // (the person went on typing elsewhere meanwhile: the keys go back there)
-        if (other instanceof HTMLElement && other !== document.body && other.isConnected) { other.focus({ preventScroll: true }); if (at) selectIn(other, at); }
+        back();
         return;
       }
       rel = await pics.fromPasted(got);
@@ -4383,7 +4383,7 @@ export class SiMode {
     head.append(pic, info, chips, headWarn);
     out.append(head);
     if (p.hasStructure(c)) void this.fillStructure(c, pic, facts);
-    else pic.innerHTML = '<span class="muted">Draw<br>structure</span>';
+    else { this.shownMols.set(c, ''); pic.innerHTML = '<span class="muted">Draw<br>structure</span>'; }
 
     const card = el('div', 'si-card si-fields');
     // (a Spectra field its section requires that the page lacks, as a compound written by an import can: its paste
@@ -6847,6 +6847,8 @@ export class SiMode {
         // (typed in a box, and changed by another program too: the person says whose stays, the page showing what is saved)
         if (e instanceof ChangedOutsideError && this.project === p && p.revision === rev && !p.readOnly && (typed || from || isStructureFile(e.path))) {
           k.stale = true;
+          // (the page shows the other structure now, and its formula and warnings go by it)
+          if (isStructureFile(e.path)) this.forgetStructure(p.compounds.find((c) => e.path.startsWith(`${c.folder}/`)), p);
           if (typed) this.whoseBox(p, e, typed());
           else {
             this.whose(p, e, () => void this.act(f, redraw, only, typed, label, foldOnto), () => {}, false);

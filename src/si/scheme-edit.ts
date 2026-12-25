@@ -275,7 +275,8 @@ export async function setBoxStructure(p: SiProject, k: SiScheme, id: string, mol
   const own = await ownFiles(p, k, f.box);
   // (the structure is written first: when it can't be, the box keeps its picture, on disk and here)
   const rel = own.structure.length ? text(f.box.structure) : await freePath(p, k, text(f.box.id), '.mol');
-  if (was !== undefined && own.structure.length) p.checkStructure(join(k.folder, rel), await p.folder.readText(join(k.folder, rel)), molblock, was);
+  const shownAt = text(f.box.structure);
+  if (was !== undefined && shownAt) p.checkStructure(join(k.folder, shownAt), own.structure.length ? await p.folder.readText(join(k.folder, shownAt)) : null, molblock, was);
   const had = { ...f.box }, earlier = await earlierFile(p, join(k.folder, rel));
   let entry: string | null = null;
   await p.folder.writeText(join(k.folder, rel), molblock.endsWith('\n') ? molblock : molblock + '\n');
@@ -295,6 +296,7 @@ export async function setBoxStructure(p: SiProject, k: SiScheme, id: string, mol
     if (entry) for (const x of own.picture) await p.untrash(entry, x);
     await earlier();
   });
+  p.structureSaved(join(k.folder, rel));
 }
 
 /** What puts a file about to be written over back as it was, or removes it when it was not there. */
