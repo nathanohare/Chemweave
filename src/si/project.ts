@@ -2314,7 +2314,7 @@ export class SiProject {
       const was = this.flagFile.threads[anchor];
       await this.changeFlagFile((f) => { if (was.resolved) f.threads[noteAnchor(c.id, key, newFlagId())] = was; delete f.threads[anchor]; });
     }
-    if (!flagged) await this.keepOlder(anchor);
+    await this.keepOlder(anchor);
     if (flagged) {
       const old = isObj(flags[key]) ? flags[key] : {};
       flags[key] = stamp ? { comment, by: stamp.by, at: stamp.at } : { comment, by: str(old.by) || this.byName, at: str(old.at) || localIso(new Date()) };
@@ -2492,6 +2492,8 @@ export class SiProject {
       } else await this.changeFlagFile((f) => { threadOf(f, anchor).resolved = { ...stamp(), flag: open }; delete f.notes[anchor]; });
       return;
     }
+    // (another one is open there now: it stays)
+    await this.keepOlder(anchor);
     const was = this.flagFile.threads[anchor]?.resolved;
     if (!was) return;
     if (at.kind === 'compound') {
@@ -2523,14 +2525,14 @@ export class SiProject {
 
   /** The older, resolved comments of fields that have another one open: each in a thread of its own (`f` is changed). Whether there were any. */
   private olderApart(f: FlagFile): boolean {
-    let any = false;
-    for (const a of Object.keys(f.threads)) {
-      const at = f.threads[a].resolved ? parseAnchor(a) : null, open = at?.kind === 'compound' ? this.openFlag(a) : null;
-      if (at?.kind === 'compound' && open && setOlderApart(f, at.id, at.field, open)) any = true;
-    }
-    return any;
+    let byId: Map<string, SiCompound> | null = null;
+    return setOlderApart(f, (id, field) => {
+      byId ??= new Map(this.compounds.map((c) => [c.id, c]));
+      const flags = byId.get(id)?.data.flags;
+      return isObj(flags) && Object.hasOwn(flags, field) ? flagRecord(flags[field]) : null;
+    });
   }
-  /** (before the open comment of a field goes: an older one in its thread would go with it) */
+  /** (before the open comment of a field goes, or another takes its place: an older one in its thread would go with it, or take its answers) */
   private async keepOlder(anchor: string): Promise<void> {
     if (this.flagFileUnread || !this.openFlag(anchor)) return;
     const now = parseFlagFile(await this.folder.readText(FLAGS_FILE));

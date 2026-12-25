@@ -50,10 +50,10 @@ it('both set the same older comment apart at once: it is there once', async () =
   await answer(a, 'from A'); await answer(b, 'from B'); await sync();
   for (const p of [a, b]) expect([open(), list(p)]).toEqual([0, ['open A1 from A from B', 'resolved B1']]);
 });
-for (const first of ['change', 'resolve'] as const) for (const choice of ['accept', 'reject'] as const) it(`a comment that one changed and one resolved: ${choice}, Reopen and decide again (${first} first)`, async () => {
+for (const how of ['text', 'assistant'] as const) for (const first of ['change', 'resolve'] as const) for (const choice of ['accept', 'reject'] as const) it(`a comment that one changed and one resolved: ${choice}, Reopen and decide again (${first} first, ${how})`, async () => {
   const { a, b, sync, open } = await pair(), [p, q] = first === 'change' ? [a, b] : [b, a], { session } = a.live;
   await flag(a, 'OLD'); await sync(); const was = seenAll(session.state);
-  later(); await p.project.editFlagNote(at, null, 'NEW'); later(); await q.project.resolveFlag(at, true); await sync(); expect(open()).toBe(1);
+  later(); await (how === 'text' ? p.project.editFlagNote(at, null, 'NEW') : p.project.setFlag(p.project.compound(C), 'yield', true, 'NEW', { by: 'Assistant', at: '2027-01-01T00:00:00' })); later(); await q.project.resolveFlag(at, true); await sync(); expect(open()).toBe(1);
   const id = session.state.conflicts.find((c) => c.state === 'open')!.id, asked = list(a);
   await a.live.review([{ decide: id, choice }]); await sync(); const decided = list(a); expect(open()).toBe(0);
   const card = new Reviewer(session.state, session.who, { compound: () => null, isMine: (e) => e.who === session.who }).done(was).find((x): x is DoneCard => x.of === 'conflict')!;
@@ -64,5 +64,59 @@ for (const first of ['change', 'resolve'] as const) for (const choice of ['accep
 it('the same comment, changed by one and resolved by the other, is still one', () => {
   const f = emptyFlagFile(), was = { comment: 'Old', by: 'A', at: '2026-01-01T10:00:00' };
   f.threads[at] = { replies: [], resolved: { by: 'B', at: '2026-01-01T11:00:00', flag: was } };
-  expect([setOlderApart(f, C, 'yield', { ...was, comment: 'New' }), Object.keys(f.threads)]).toEqual([false, [at]]);
+  expect([setOlderApart(f, () => ({ ...was, comment: 'New' })), Object.keys(f.threads)]).toEqual([false, [at]]);
+});
+it('an answer is with the comment it was written for, or with both when that can’t be told', () => {
+  const run = (open: string, resolved: string, written = '2026-01-01T09:00:00'): string[] => {
+    const f = emptyFlagFile(), r = (text: string, h: string) => ({ text, by: 'A', at: `2026-01-01T${h}:00` });
+    f.threads[at] = { replies: [r('early', '09:30'), r('between', '10:30'), r('late', '12:00')], resolved: { by: 'B', at: resolved, flag: { comment: 'Old', by: 'B', at: written } } };
+    setOlderApart(f, () => ({ comment: 'New', by: 'A', at: open }));
+    return Object.entries(f.threads).map(([a, t]) => `${a === at ? 'open' : 'older'} ${t.replies.map((x) => x.text).join()}`).sort();
+  };
+  expect(run('2026-01-01T10:00:00', '2026-01-01T11:00:00')).toEqual(['older early,between', 'open between,late']);
+  expect(run('2026-01-01T11:30:00', '2026-01-01T11:00:00')).toEqual(['older early,between', 'open late']);
+  // (the resolved one can be the newer of the two)
+  expect(run('2026-01-01T09:00:00', '2026-01-01T11:00:00', '2026-01-01T10:00:00')).toEqual(['older between', 'open early,between,late']);
+  // (by a clock that is wrong: before either was written)
+  expect(run('2026-01-01T10:00:00', '2026-01-01T11:00:00', '2026-01-01T10:00:00')).toEqual(['older early,between', 'open early,between,late']);
+  // (an answer to one that was resolved already, before the new one was written)
+  expect(run('2026-01-01T13:00:00', '2026-01-01T10:00:00')).toEqual(['older early,between,late']);
+  expect(run('', '')).toEqual(['older early,between,late', 'open early,between,late']);
+});
+it('two older comments with the same name and no time are both kept', () => {
+  const f = emptyFlagFile(), old = (comment: string) => ({ replies: [], resolved: { by: 'B', at: '', flag: { comment, by: 'A', at: '' } } });
+  f.threads[at] = old('Y'); f.threads[at.replace('c:', 'n:') + '/f-1'] = old('X');
+  setOlderApart(f, () => ({ comment: 'Z', by: 'A', at: '' }));
+  expect(Object.values(f.threads).map((t) => t.resolved?.flag.comment).sort()).toEqual(['X', 'Y']);
+});
+it('answers written while two comments were open are not lost with either of them', async () => {
+  const { a, b, sync } = await pair();
+  await flag(a, 'A1'); await flag(b, 'B1'); await answer(b, 'to B1'); later(); await b.project.resolveFlag(at, true); await sync();
+  later(); await a.project.deleteFlag(at); await sync();
+  for (const p of [a, b]) expect(list(p)).toEqual(['resolved B1 to B1']);
+});
+it('an open comment that the assistant replaces keeps its answers', async () => {
+  const { a, b, sync } = await pair();
+  await flag(a, 'A1'); await answer(a, 'to A1'); await flag(b, 'B1'); later(); await b.project.resolveFlag(at, true); await sync(); later();
+  await a.project.setFlag(a.project.compound(C), 'yield', true, 'A2', { by: 'Assistant', at: '2027-01-01T00:00:00' }); await sync();
+  for (const p of [a, b]) expect(list(p)).toContain('open A2 to A1');
+});
+it('reopening by the field’s own thread never writes over the comment that is open there', async () => {
+  const { a, b, sync } = await pair();
+  await flag(a, 'A1'); await flag(b, 'B1'); await b.project.resolveFlag(at, true); await sync();
+  await a.project.resolveFlag(at, false); await sync();
+  for (const p of [a, b]) expect(list(p)).toEqual(['open A1', 'resolved B1']);
+});
+for (const what of ['answer', 'delete', 'resolve'] as const) it(`a save that also set an older comment apart can be rejected: ${what}`, async () => {
+  const { a, b, sync, open } = await pair();
+  await flag(a, 'A1'); await flag(b, 'B1'); await b.project.resolveFlag(at, true); await sync(); const was = list(a);
+  if (what === 'answer') await answer(b, 'more'); else { later(); if (what === 'delete') await b.project.deleteFlag(at); else await b.project.resolveFlag(at, true); }
+  await sync(); expect(list(a)).not.toEqual(was); await undoLast(a); await sync();
+  for (const p of [a, b]) expect([open(), list(p)]).toEqual([0, was]);
+});
+it('thousands of comments are listed fast', () => {
+  const f = emptyFlagFile(), t = performance.now();
+  for (let i = 0; i < 4000; i++) f.threads[compoundAnchor(`c${i}`, 'yield')] = { replies: [], resolved: { by: 'B', at: '2026-01-01T11:00:00', flag: { comment: 'Old', by: 'B', at: '2026-01-01T09:00:00' } } };
+  expect(setOlderApart(f, () => ({ comment: 'New', by: 'A', at: '2026-01-01T10:00:00' }))).toBe(true);
+  expect(performance.now() - t).toBeLessThan(1500);
 });

@@ -710,8 +710,8 @@ function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
     const isThere = (x: View, t: string): boolean => x.form(FLAGS_FILE) !== null && x.val(t) !== null, resolvedIn = (x: View, t: string): string | null => (isThere(x, t) ? saidIn(x.val(`${t}@resolved`), true) : null);
     const isBad = (t: string): boolean => {
       const flag = flagOf(t), at = `${t}@resolved`, { owner } = regOf(flag)!, open = [view, after].map((x) => (owner && x.where(owner) === 'gone' ? null : saidIn(x.val(flag), false))), done = [view, after].map((x) => resolvedIn(x, t));
-      // (a decision between changing a comment and resolving it, taken back: the question is there again, about that one comment)
-      if (open[1] !== null && done[1] !== null) return (open[0] === null || done[0] === null) && !(e.decisions?.some((d) => d.was.key === flag) && isOneComment(open[1], done[1]));
+      // (two comments, one of them resolved: the program lists both. One comment is only both while that is a question, which is there again when its decision is taken back)
+      if (open[1] !== null && done[1] !== null) return (open[0] === null || done[0] === null) && !e.decisions?.some((d) => d.was.key === flag) && isOneComment(open[1], done[1]);
       if (!isThere(after, t)) {
         // (resolved in a thread that isn't there, or in the field again without the thread that was deleted since)
         if (!isThere(view, t) && after.form(FLAGS_FILE) !== null && after.val(at) !== null && w.changes.has(at)) return true;
