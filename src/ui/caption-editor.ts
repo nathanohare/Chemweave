@@ -592,9 +592,15 @@ export class CaptionEditor {
     }
     if (CaptionEditor.barPlace === 'docked' && !this.bar.hidden) {
       // along the top, clear of the floating toolboxes over it (they would hide its font box)
-      const free = this.clearOfToolboxes(0, 34);
-      this.bar.style.left = free ? `${free.x1}px` : '';
-      this.bar.style.maxWidth = free ? `${free.x2 - free.x1}px` : '';
+      // (all its rows: in a narrow window, or beside a toolbox, its buttons wrap onto a second)
+      for (let h = 0, next = 34; next > h; h = next, next = Math.min(this.bar.offsetHeight, 200)) {
+        // bounded: each turn's bar is taller than the one before, up to 200 px
+        const free = this.clearOfToolboxes(0, next);
+        // (no room clear of both rows: clear of the first)
+        if (h && !free) break;
+        this.bar.style.left = free ? `${free.x1}px` : '';
+        this.bar.style.maxWidth = free ? `${free.x2 - free.x1}px` : '';
+      }
     }
     if (CaptionEditor.barPlace !== 'floating') return;
     // the bar sits above the text, or below it near the top of the window

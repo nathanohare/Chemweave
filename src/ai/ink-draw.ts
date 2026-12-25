@@ -12,7 +12,7 @@ import { addMolfile } from '../io/chem-formats';
 import { insertDrawing } from '../io/clipboard';
 import { dimerUnit, ionsAsTyped, leftNote, sureCharges } from '../text/charge-digits';
 import { drawnFormulas } from '../text/chemtext';
-import type { DocStyle } from '../style';
+import { newArrowSizes, type DocStyle } from '../style';
 import type { InkItem } from './ink-read';
 
 /** Something read from ink, ready to draw: where its ink was, a structure's molfile, an arrow's line; or, once changed by hand, the drawing it was made into. */
@@ -113,7 +113,7 @@ const middle = (r: Rect): Vec => ({ x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 }
  */
 export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> = {}): Selection {
   const sel: Selection = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() },
-     m = plainMeasure(doc), { bondLength: L, lineWidth: lw } = doc.style;
+     m = plainMeasure(doc), { bondLength: L } = doc.style, aw = doc.style.arrowWidth ?? doc.style.lineWidth;
   const all = things.map((t) => t.box);
   const from = middle({ x1: Math.min(...all.map((b) => b.x1)), y1: Math.min(...all.map((b) => b.y1)), x2: Math.max(...all.map((b) => b.x2)), y2: Math.max(...all.map((b) => b.y2)) });
   const box = (id: number) => m.captionBox(doc.captions.get(id)!);
@@ -182,19 +182,18 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
       const arc = item.arrow === 'curved' || item.arrow === 'fishhook', d = { x: line.head.x - line.tail.x, y: line.head.y - line.tail.y }, long = Math.hypot(d.x, d.y) || 1;
       const level = !arc && Math.abs(d.x) >= Math.abs(d.y);
       // (as long as its text needs, and never so short that it is only a head)
-      const half = Math.max(long, arc ? 0 : lw * 25, level ? wide + L * 0.6 : 0) / 2, way = { x: (d.x / long) * half, y: (d.y / long) * half };
+      const half = Math.max(long, arc ? 0 : aw * 25, level ? wide + L * 0.6 : 0) / 2, way = { x: (d.x / long) * half, y: (d.y / long) * half };
       const retro = item.arrow === 'retro', both = item.arrow === 'resonance';
       const { id } = doc.addArrow({
         tail: { x: -way.x, y: -way.y }, head: way, headStyle: item.arrow === 'equilibrium' || (item.arrow === 'fishhook' && line.sweep > 0) ? 'halfLeft' : item.arrow === 'fishhook' ? 'halfRight' : 'full',
         tailStyle: item.arrow === 'equilibrium' ? 'halfLeft' : both ? 'full' : 'none',
-        headType: retro ? 'angle' : 'solid', line: 'solid', noGo: false, equilibrium: item.arrow === 'equilibrium', sweep: line.sweep,
-        ...(retro ? { shaftSpacing: lw * 6, headLength: lw * 6, headWidth: lw * 1.5 } : { headLength: doc.style.arrowHeadLength ?? lw * 10, headWidth: doc.style.arrowHeadWidth ?? lw * 2.5 }),
-        ...(doc.style.arrowWidth !== undefined ? { lineWidth: doc.style.arrowWidth } : {}),
+        ...newArrowSizes(doc.style), headType: retro ? 'angle' : 'solid', line: 'solid', noGo: false, equilibrium: item.arrow === 'equilibrium', sweep: line.sweep,
+        ...(retro ? { shaftSpacing: aw * 6, headLength: aw * 6, headWidth: aw * 1.5 } : {}),
       });
       sel.arrows.add(id);
       // (further off at a sloping arrow, so that no corner of the text is on it)
       const high = Math.max(0, ...[above, below].map(tall));
-      const off = 0.3 * look.size + (retro || item.arrow === 'equilibrium' ? lw * 3 : 0) + (arc ? 0 : level ? (Math.abs(d.y / d.x) * wide) / 2 : (Math.abs(d.x / d.y) * high) / 2);
+      const off = 0.3 * look.size + (retro || item.arrow === 'equilibrium' ? aw * 3 : 0) + (arc ? 0 : level ? (Math.abs(d.y / d.x) * wide) / 2 : (Math.abs(d.x / d.y) * high) / 2);
       // (text at an upright arrow goes beside it: what is "over" it at its left)
       const side = (arc ? Math.abs(way.x) : 0) + off + wide / 2;
       const span = level ? { x: half, up: Math.max(Math.abs(way.y) + 2, above === null ? 0 : off + tall(above)), down: Math.max(Math.abs(way.y) + 2, below === null ? 0 : off + tall(below)) } : { x: Math.max(Math.abs(way.x) + 2, wide ? side + wide / 2 : 0), up: Math.abs(way.y), down: Math.abs(way.y) };

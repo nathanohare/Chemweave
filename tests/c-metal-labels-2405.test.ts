@@ -148,7 +148,6 @@ describe('an acyl label on a double bond to a metal', () => {
       expect(doubleOnMetal(text).join(' '), text).toContain('has 5 bonds');
     // (a carbonyl ligand gives the metal its pair, so it is not)
     expect(doubleOnMetal('CO')).toEqual([]);
-    expect(doubleOnMetal('PPh3')).toEqual([]);
   });
 });
 

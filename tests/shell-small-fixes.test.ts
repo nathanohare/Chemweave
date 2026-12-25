@@ -58,7 +58,7 @@ describe('Reuse Slides, Drawing Style, the Lab Calculator and the Problems box',
   it('Skip blank pages counts what curved arrows and tall text boxes reach', () => {
     const b = fn('function pagesInUse(');
     // (each object's painted box: tests/painted-things.test.ts)
-    expect(b).toContain('paintedObjects(doc)');
+    expect(b).toContain('paintedObjects(doc, true)');
   });
 });
 
