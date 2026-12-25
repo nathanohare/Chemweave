@@ -53,11 +53,17 @@ describe('moved text with empty lines in it', () => {
 });
 
 describe('a tracked line break beside an embedded part', () => {
-  it.each(['a table cell', 'a text box', 'a header'])('in %s is kept', async (where) => {
+  it.each(['the text', 'a table cell', 'a text box', 'a header'])('in %s is kept', async (where) => {
     const { first, part } = await withPart(), id = 7;
     const held = inside(where, { runs: [{ text: 'One' }, { ...part, obj: id }, { text: '\n', rev: rev('ins') }, { text: 'Two' }, { text: '\n', rev: rev('del') }, { text: 'Three' }], paras: [{}, { soft: true }, {}] });
     const back = await reopened({ ...held, objects: { ...held.objects, [id]: first.objects[part.obj!] }, kept: first.kept });
     expect(own(back).runs.filter((r) => r.rev && r.text.includes('\n')).map((r) => parseRev(r.rev)?.kind)).toEqual(['ins', 'del']);
+    // (the lines beside one that ends the paragraph, or stands before it, stay lines)
+    for (const line of [[{ text: 'One' }, { text: '\n', rev: rev('ins') }, { text: 'Two' }, { ...part, obj: id }], [{ ...part, obj: id }, { text: 'One' }, { text: '\n', rev: rev('ins') }, { text: 'Two' }]]) {
+      const one = inside(where, { runs: line, paras: [{}, { soft: true }] }), again = own(await reopened({ ...one, objects: { ...one.objects, [id]: first.objects[part.obj!] }, kept: first.kept }));
+      const breaks = again.runs.map((r) => r.text).join('').split('\n'), p = breaks.findIndex((x) => x.includes('Two'));
+      expect([breaks[p - 1], again.paras?.[p]?.soft, again.runs.some((r) => r.text === '\n' && parseRev(r.rev)?.kind === 'ins')]).toEqual(['One', true, true]);
+    }
   }, SLOW);
 });
 

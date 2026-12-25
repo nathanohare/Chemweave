@@ -865,7 +865,7 @@ class DocxWriter {
     let inSec = -1;
     // (a line on its own in the file: a list such as the contents, a table drawn as one, the last of a section; and one that starts a paragraph: below the figures beside it, empty after a page break, or beside an embedded part)
     const objs = (p: number) => (runsOf[p] ?? []).flatMap((r) => (r.obj !== undefined && t.objects[r.obj] ? [t.objects[r.obj]] : []));
-    // (with changes tracked, a line with an embedded part is not joined either: the part ends the paragraph, and its change would be lost)
+    // (with changes tracked, a line with an embedded part between it and the one before is not joined either: the part ends the paragraph, and its change would be lost)
     const parted = this.parted(runsOf, markRev);
     this.markRev = this.endRevs(markRev, runsOf, paras, (p) => endsSection.has(p) || objs(p).some((o) => LISTS.has(o.kind) || (o.kind === 'drawing' && runsOf[p].length === 1 && runsOf[p][0].text === OBJECT_CHAR && !!soleTable(o.contents))),
       (p) => !!paras[p]?.clear || emptyBreak(paras[p] ?? {}, runsOf[p] ?? []) || parted(p));
@@ -1034,24 +1034,33 @@ class DocxWriter {
     return out;
   }
 
-  /** Whether line `p` of a text stands beside an embedded part while changes are tracked (`revs`): the part ends the paragraph, so the line begins one. */
+  /**
+   * Whether line `p` of a text, with changes tracked (`revs`), has an embedded part between it and the line before: at the end of that one
+   * or before the text of this one. The part ends the paragraph, so the line begins another and the break between them keeps its change.
+   */
   private parted(lines: TextRun[][], revs: (string | undefined)[]): (p: number) => boolean {
     const { chunks } = this.t.kept ?? {};
     if (!chunks || !revs.some((x) => x)) return () => false;
-    const holds = lines.map((line) => line.some((r) => { const o = r.obj !== undefined ? this.t.objects[r.obj] : undefined, key = o && chunkKey(o); return !!key && !!chunks[key]; }));
-    return (p) => !!holds[p - 1] || !!holds[p];
+    const isPart = (r: TextRun): boolean => { const o = r.obj !== undefined ? this.t.objects[r.obj] : undefined, key = o && chunkKey(o); return !!key && !!chunks[key]; };
+    const at = lines.map((line) => {
+      const text = line.findIndex((r) => r.text && !isPart(r));
+      return { before: line.some((r, i) => (text < 0 || i < text) && isPart(r)), after: line.some((r, i) => i > text && isPart(r)) };
+    });
+    return (p) => !!at[p - 1]?.after || !!at[p]?.before;
   }
 
   /** The break before line `p` of a text (`lines`), in its tracked change (`revs`): moved, between two runs of the same moved text. */
   private breakAt(revs: (string | undefined)[], lines: TextRun[][], p: number, ps: ParaStyle): string {
+    const rev = revs[p - 1], v = parseRev(rev);
+    if (!v?.move) return this.tracked(rev, lineBreakXml(ps));
     // (an empty line has no run to say so: the text before or after it does)
     const has = (r: TextRun) => r.obj !== undefined || !!r.text;
     let from = p - 1, to = p;
     // bounded: up to the start of the text, and down to its end
     while (from > 0 && !lines[from]?.some(has)) from--;
     while (to < lines.length - 1 && !lines[to]?.some(has)) to++;
-    const rev = revs[p - 1], before = (lines[from] ?? []).filter(has), sides = [before[before.length - 1], lines[to]?.find(has)];
-    const v = parseRev(rev), same = !!v?.move && sides.every((r) => { const x = parseRev(r?.rev); return x?.move === v.move && x?.kind === v.kind; });
+    const before = (lines[from] ?? []).filter(has), sides = [before[before.length - 1], lines[to]?.find(has)];
+    const same = sides.every((r) => { const x = parseRev(r?.rev); return x?.move === v.move && x?.kind === v.kind; });
     return this.tracked(rev, lineBreakXml(ps), same ? sides[0] : undefined);
   }
 

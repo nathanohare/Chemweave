@@ -58,4 +58,11 @@ describe('the source of a PivotTable saved here', () => {
     const got = await pivotOf(files);
     expect([got.source, got.id === id]).toEqual(['=Data!Runs', false]);
   });
+  it('is the table still once its sheet has another name there, and can be found', async () => {
+    const wb = book('=Data!Runs'), id = wb.sheets[0].pivots![0].id, files = unzipSync(await writeXlsx(wb, none));
+    // (the sheet it is on has another name)
+    changed(files, /xl\/workbook\.xml$/, 'name="Data"', 'name="Other"');
+    const got = await pivotOf(files);
+    expect([got.id, got.source]).toEqual([id, '=Runs']);
+  });
 });
