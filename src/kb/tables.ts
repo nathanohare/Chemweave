@@ -449,8 +449,9 @@ const IN_SMALL_LETTERS = new Set([...OTHER_NUCLEI].filter((n) => /[a-z]$|^19F$|^
 /** Whether a heading names one of them: in capitals anywhere, or in any case where it starts or right after δ ("19f shift", "δ 31p"). */
 const namesOther = (h: string): boolean => [...h.matchAll(/(?:^|[^\d.])(\d{1,3}[A-Z][a-z]?)(?![A-Za-z0-9])/g)].some((m) => OTHER_NUCLEI.has(m[1]))
   || IN_SMALL_LETTERS.has(/(?:^|δ[ _]?\(?)(\d{1,3}[a-z]{1,2})(?![a-z0-9])/i.exec(h)?.[1].toLowerCase() ?? '');
-/** Whether the shifts are said to be one of them before anything else is named: "15N shift (1H-15N HMBC)". */
-const startsOther = (h: string): boolean => OTHER_NUCLEI.has(/^(\d{1,3}[A-Z][a-z]?)[- ]{1,3}(?:(?:chemical )?shift|NMR|\(?ppm)/.exec(h)?.[1] ?? '');
+/** Whether the shifts are said to be one of them before anything else is named: "15N shift (1H-15N HMBC)", "δ 31P (1H-31P HMBC)". */
+const startsOther = (h: string): boolean => OTHER_NUCLEI.has((/^(\d{1,3}[A-Z][a-z]?)[- ]{1,3}(?:(?:chemical )?shift|δ|NMR|\(?ppm|\(\d{1,3}[A-Z][a-z]?[-–‐‑,])/.exec(h) ?? /^(?:δ[ _]?\(?|[Cc]hemical shift )(\d{1,3}[A-Z][a-z]?)(?![A-Za-z0-9])/.exec(h))?.[1] ?? '')
+  || /^δ_?(?:F|P|N|B|Si|Se|Sn) ?\(\d{1,3}[A-Z]/.test(h);
 /** Deuterium's; "δ 2H, d" and "δ 2H (m)" are two protons, and "2h shift" compound 2h's. */
 const DEUTERIUM = /^2H[- ]{1,3}(?:NMR|(?:[Cc]hemical )?[Ss]hift)\b|^[δΔ] ?2H(?: ?\(ppm\))?$/;
 /** δ and another element: "δF", "δP1", "δN-1", "δ Si", "δ F1"; not "δ N-H", "δ Si-H" or "δ Si(iPr)3", a proton's, nor "δ P" with a space, whose P can be a product's letter. */
@@ -463,13 +464,32 @@ const DECOUPLED = /(?:^|[^A-Za-z0-9])(?:\d{1,3} ?[A-Z][a-z]?|proton|hydrogen|deu
 const DECOUPLED_FROM = /\b(?:(?:de)?coupl(?:ed|ing) (?:from|to|with|of)|dec\.?) (?:\d{1,3} ?[A-Z][a-z]?|proton|hydrogen|deuterium|carbon|fluorine|phosphorus|nitrogen|boron)(?![A-Za-z0-9])/gi;
 /** The braces of a decoupled spectrum written as other brackets: "31P[1H]", "31P(1H)". */
 const IN_BRACKETS = /(\d{1,3}[A-Z][a-z]?) ?[[(](?:1H|13C|19F|31P)[\])]/g;
+/**
+ * A change of something else, not a shift, by its symbol: "ΔH°", "TΔS", "−ΔG‡", "ΔΔG", "ΔTm", "ΔpKa", "Δλmax", "Δee"; not "ΔH1" or "ΔHa", an
+ * atom's δH with a capital, nor "Δδ".
+ */
+const DIFFERENCE = /^(?:(?:calc|exp)[a-z]{0,8}\.? )?[-−–]?(?:T ?)?Δ{1,2}[ _]?(?:[ABE-GI-Z]|D(?![2M])|Cp|H(?![-–]?\d|[a-z](?![a-z]))|p[A-Z]|(?:[rfc]|vap|sub|fus) ?[HGS]|H ?298|[λνε]|(?:mp|bp|ee|yield|mass|m|t)(?![A-Za-z]))/i;
+/** The same by its unit, whatever the symbol: "Δ (mDa)", "Δ (%)". */
+const DIFFERENCE_UNIT = /Δ[^Δ]{0,200}?(?:\bk?J ?(?:[/·]|mol|K)|\bkJ\b|\bk?cal\b|\bm?eV\b|°|%|\b(?:K|nm|cm|mg|g|min|m?Da|mV)\b)/;
+/** A plain ΔH or ΔC, which can be a shift's column; one with more to its symbol (ΔHf°, ΔH298, ΔCp) is a change of something else. */
+const PLAIN_SHIFT = /^Δ ?(?:H|Cq?)(?= ?[(,]|$)/;
+/** What says that a ΔH is a proton's shift: a multiplicity's name, an integration, a coupling or a deuterated solvent. */
+const PROTON_SPECTRUM = /mult|integ|\bHz\b|MHz|CDCl|\bCD[23]|C6D6|\bD2O\b|MeOD|\b(?:DMSO|DMF|THF|TFA|acetone|benzene|toluene|pyridine|dioxane|chloroform|CHCl3|methanol|ethanol|MeOH|EtOH|MeCN|acetonitrile)-d(?:\d{1,2})?\b/i;
+/** A solvent with its deuterium atoms counted, "d6-acetone", "nitrobenzene-d5", in small letters: a capital D is a dispersion correction's (B3LYP-D3, D3-BJ). */
+const DEUTERATED = /[a-z]-d\d{1,2}\b|\bd\d{1,2}-[A-Za-z]/;
+/** A method of calculation, whose ΔH is an enthalpy: "B3LYP-D3", "ωB97X-D", "DFT-D". */
+const COMPUTED = /\bDFT|LYP|B97|PBE|TPSS|\bM0[56]|\bBP86|\bMP2|CCSD|def2|\bD[34]-?(?:BJ|0)|\b6-31/i;
+/** The same by a multiplicity's letters or a count of protons, in the case they are written in: "(br s)", "(dt, 2H)", but no "(M)" or "(T)"; nor "(J)", joules as often. */
+const PROTON_LETTERS = /[(,] ?(?:br )?(?:[sm]|[dtq]{1,4}|\d{1,2}H)(?= ?[,)]|$)/;
+/** What says that it is an enthalpy after all: its standard-state or activation sign, or a unit of energy, "ΔH° (s, kJ/mol)", "ΔH (kJ/mol, DMSO)". */
+const ENTHALPY = /Δ ?H ?[°⁰⊖‡]|\bk?J ?(?:[/·] ?)?\(?(?:mol|k?g\b|K)|\bkJ\b|\bk?cal\b|\bm?eV\b/;
 /** Whether a heading names a nucleus at all. */
 const NAMES_ANY = /\d[A-Z]|[δΔ][ _]?\(?[A-Z]|proton|carbon|fluorine|phosphorus|nitrogen|boron|silicon/i;
 
 /**
  * Whose shifts an imported column holds, by its heading, or null when it holds none. The nucleus is
  * looked for first, anywhere in a heading that names a shift ("δ 13C (ppm)", "¹³C (ppm)"); δC and δH
- * count only with no letter after them (an atom's number may: "δC1", "δC4a"), so "δ CDCl3" is a proton column in CDCl₃, not carbon.
+ * count only with no letter after them (an atom's number may, and what a carbon is: "δC1", "δC4a", "δC3ax", "δCq", "δCO"), so "δ CDCl3" is a proton column in CDCl₃, not carbon.
  * ppm beside another word is not a shift, "TLV (ppm)" being a concentration; a column named just ppm is.
  */
 function headingShift(heading: string): '1H' | '13C' | null {
@@ -480,8 +500,13 @@ function headingShift(heading: string): '1H' | '13C' | null {
   const h = /^[\da-z]/i.test(whole) && whole.search(DECOUPLED) === 0 && !NAMES_ANY.test(rest) ? whole : rest;
   const named = /shift|ppm|δ/i.test(h);
   if (named && startsOther(h)) return null;
+  if (/Δ/.test(h) && !/ppm|shift|NMR|δ/i.test(h.replace(/Δ/g, '')) && !(PLAIN_SHIFT.test(h) && !ENTHALPY.test(h) && !COMPUTED.test(h) && (PROTON_SPECTRUM.test(h) || DEUTERATED.test(h) || PROTON_LETTERS.test(h))) && (DIFFERENCE.test(h) || DIFFERENCE_UNIT.test(h))) return null;
+  // (δC and δH before the experiment they were measured by, "δC (1H-13C HMBC)")
+  const measured = /^δ[ _]?([CH])(?:q|O|ipso|quat|ar|\d{1,3}(?:[a-z]|ax|eq)?)? ?\(\d/.exec(h);
+  if (measured) return measured[1] === 'C' ? '13C' : '1H';
   const lead = /^(1h|13c)/i.exec(h) ?? (named ? /(?:^|[^\d.])(1H|13C)(?![A-Za-z0-9])/.exec(h) : null) ?? /δ[ _]?\(?(1h|13c)(?![a-z0-9])/i.exec(h)
-    ?? /[δΔ][ _]?\(?([CcHh])(?:\d{1,3}[a-z]?)?(?![A-Za-z0-9])/.exec(h) ?? /^([ch]) shift/i.exec(h) ?? /^([ch])\s*\(ppm\)/i.exec(h);
+    ?? /[δΔ][ _]?\(?([CcHh])(?:\d{1,3}[a-z]?)?(?![A-Za-z0-9])/.exec(h)
+    ?? /[δΔ][ _]?\(?(C)(?:q|O|ipso|quat|ar|\d{1,3}(?:ax|eq))(?![A-Za-z0-9])/.exec(h) ?? /^([ch]) shift/i.exec(h) ?? /^([ch])\s*\(ppm\)/i.exec(h);
   if (lead) return /c$/i.test(lead[1]) ? '13C' : '1H';
   // (another nucleus's: "19F shift", "δ 31P", "δF", "Fluorine shift")
   if (named && !/\bproton\b/i.test(h) && (namesOther(h) || DEUTERIUM.test(h) || OTHER_ELEMENT.test(h) || OTHER_NAMED.test(h))) return null;

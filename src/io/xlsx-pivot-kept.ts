@@ -10,7 +10,7 @@ import { PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { parseRange, rangeName, type Range } from '../sheet/refs';
 import { nameTarget } from '../sheet/names';
-import { sourceRange, blockValues } from '../sheet/pivot-sheet';
+import { isTableOnSheet, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
 import { pivotPrint, sourceOf, type KeptPivot, type KeptPivotCache, type PivotTable } from '../sheet/pivot';
 
 const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -248,8 +248,10 @@ function followSource(wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot, w
     ws.setAttribute('ref', rangeName(at.range));
     ws.setAttribute('sheet', at.sheet.name);
   } else {
+    const own = sheetName(text);
     ws.removeAttribute('ref');
-    ws.setAttribute('name', text);
+    ws.setAttribute('name', own?.name ?? text);
+    if (own && !isTableOnSheet(wb, own)) ws.setAttribute('sheet', own.sheet); else ws.removeAttribute('sheet');
   }
 }
 

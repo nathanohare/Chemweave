@@ -372,7 +372,7 @@ export class SiRichBox {
     el.addEventListener('input', (e) => {
       // (a word just finished: its chemistry formatted, H2SO4 → H₂SO₄)
       const ie = e as InputEvent;
-      if ((ie.inputType === 'insertText' && ie.data && WORD_ENDS.includes(ie.data))) formatTyped(el);
+      if ((ie.inputType === 'insertText' && ie.data && WORD_ENDS.includes(ie.data))) formatTyped(el, ie.data);
       if (ie.inputType === 'insertParagraph') splitObjectLine(el);
       this.empty(); this.later(); this.offerMentions(); this.spellLater();
     });

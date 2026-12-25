@@ -89,7 +89,7 @@ import { cachedResult, problemsOf, type Finding as MsFinding } from '../si/ms-ch
 import { SiFrontPage } from './si-front';
 import { SiSchemePage } from './si-scheme';
 import { SiSpectraPage } from './si-spectra';
-import { nextMisspelled, setSiDictionary } from './si-spell';
+import { changeSelected, nextMisspelled, setSiDictionary } from './si-spell';
 import { addDictionaryWord, dictionaryWords } from '../si/dictionary';
 import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
@@ -129,7 +129,7 @@ import { FIGURE_WRAPS, figureKey, POSITIONS, POSITION_NAMES, WRAPS, WRAP_NAMES, 
 import { DIALOG_LAUNCHER_ICON, fontGroupHtml, siFontBoxes, SI_FONT_OFF, SI_FONT_REASON } from './font-group';
 import { RIBBON_ICONS } from './ribbon-icons';
 import { paintCanRun } from './can-run';
-import { formulaStyleRange } from './si-formula';
+import { formulaStyleRange, italicBy, raisedAt, raisedBy } from './si-formula';
 import { allBoxes } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
 import { dragPress } from './drag-press';
@@ -2245,8 +2245,8 @@ export class SiMode {
     const copy = document.createElement('div');
     let inner: HTMLElement = copy;
     const round: HTMLElement[] = [];
-    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (n instanceof HTMLElement && /^(?:SUB|SUP|I|EM)$/.test(n.nodeName)) round.unshift(n);
-    for (const x of round) { const c = document.createElement(x.nodeName); inner.append(c); inner = c; }
+    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (n instanceof HTMLElement && (raisedBy(n) || italicBy(n))) round.unshift(n);
+    for (const x of round) { const c = x.cloneNode(false) as HTMLElement; inner.append(c); inner = c; }
     inner.append(r.cloneContents());
     return inner;
   }
@@ -2255,7 +2255,9 @@ export class SiMode {
   private putBack(r: Range, copy: HTMLElement): void {
     let html = copy.innerHTML;
     for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (/^(?:B|STRONG|I|EM|U)$/.test(n.nodeName)) { const tag = n.nodeName.toLowerCase(); html = `<${tag}>${html}</${tag}>`; }
-    document.execCommand('insertHTML', false, html);
+    const box = getSelection()?.anchorNode?.parentElement?.closest<HTMLElement>('.si-rich');
+    const put = (): boolean => document.execCommand('insertHTML', false, html);
+    if (box) changeSelected(box, put); else put();
   }
 
   /** Formula style on the selected text: numbers lowered (CH₂Cl₂), charges raised (PF₆⁻), as the other modes do. */
@@ -2293,8 +2295,8 @@ export class SiMode {
     const at: [Text, number][] = [];
     for (const n of nodes) for (let i = 0; i < n.data.length; i++) at.push([n, i]);
     const text = nodes.map((n) => n.data).join('');
-    const up = (i: number) => !!at[i]?.[0].parentElement?.closest('sup');
-    const edits = chargeDigitEdits(text, up, 0, text.length, (i) => !!at[i]?.[0].parentElement?.closest('sub'));
+    const up = (i: number) => !!at[i] && raisedAt(at[i][0]) === 'sup';
+    const edits = chargeDigitEdits(text, up, 0, text.length, (i) => !!at[i] && raisedAt(at[i][0]) === 'sub');
     if (!edits.length) { this.host.flash(chargeNote.text || 'Nothing to change: the selection has no charges to raise (Fe³⁺, SO₄²⁻).', 6000); return; }
     // each raised character in a <sup> of its own, from the end so earlier places stay put; any <sub> round it is left
     for (const e of [...edits].sort((x, y) => y.start - x.start)) {
@@ -2303,7 +2305,7 @@ export class SiMode {
       rest.splitText(1);
       const sup = document.createElement('sup');
       // (not the one the whole selection is in, which stays round what is put back: a raised part in it is raised)
-      const sub = rest.parentElement?.nodeName === 'SUB' && rest.parentElement !== copy ? rest.parentElement : null;
+      const sub = rest.parentElement && rest.parentElement !== copy && raisedBy(rest.parentElement) === 'sub' ? rest.parentElement : null;
       if (sub) {
         // (out of a lowered run: the <sub> split round it)
         const after = sub.cloneNode(false) as HTMLElement;

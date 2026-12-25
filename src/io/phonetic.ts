@@ -137,16 +137,17 @@ export function overlaidText(inst: string): Overlaid | null {
   // its parts, between commas (or semicolons, where the comma is the decimal sign: the first one says which) outside any other
   // brackets; a backslash before a bracket, comma or backslash makes it an ordinary character
   const parts = [''];
-  let depth = 0, closed = false, between = '';
+  let depth = 0, closed = false, between = '', comma = false;
   for (; i < inst.length && !closed; i++) {
     const ch = inst[i];
-    if (ch === '\\' && /[\\(),;]/.test(inst[i + 1] ?? '')) { parts[parts.length - 1] += ch + inst[++i]; continue; }
+    if (ch === '\\' && /[\\(),;]/.test(inst[i + 1] ?? '')) { parts[parts.length - 1] += ch + inst[++i]; comma ||= /[,;]/.test(inst[i]); continue; }
     if (ch === ')' && depth === 0) { closed = true; continue; }
     if (ch === '(') depth++;
     else if (ch === ')') depth--;
     if (depth === 0 && (between ? ch === between : ch === ',' || ch === ';')) { between = ch; parts.push(''); } else parts[parts.length - 1] += ch;
   }
-  if (!closed || parts.length < 2 || pastSwitches(inst, i) < inst.length) return null;
+  // (one part alone is laid over nothing; but with a comma as text it is what shows)
+  if (!closed || (parts.length < 2 && !comma) || pastSwitches(inst, i) < inst.length) return null;
   const read = parts.map(overlaidPart);
   if (read.some((x) => !x)) {
     // (a guide that is more than text costs nothing: it is left out)
@@ -166,7 +167,7 @@ export function equationText(inst: string): Overlaid | null {
 
 /** Where a field's instruction goes on after white space and the switches any field can have (\* MERGEFORMAT, \* "Font:MS Mincho"). */
 function pastSwitches(inst: string, from: number): number {
-  const one = /\s*\\\*\s*(?:"[^"]*"|[^\s\\"]+)/y, space = /\s*/y;
+  const one = /\s*\\\*\s*(?:"(?:[^"\\]|\\[\s\S])*"|[^\s\\"]+)/y, space = /\s*/y;
   let i = from;
   // bounded: each pass goes on past one switch, and it ends at the first thing that is not one
   for (;;) { one.lastIndex = i; const m = one.exec(inst); if (!m) break; i += m[0].length; }
@@ -174,16 +175,21 @@ function pastSwitches(inst: string, from: number): number {
   return i + (space.exec(inst)?.[0].length ?? 0);
 }
 
+/** A character with a backslash before it that makes it an ordinary one: not a letter or sign of ASCII but the five that part or end what a switch holds. */
+// eslint-disable-next-line no-control-regex
+const ESCAPED = /\\([\\(),;]|[^\u0000-\u007f])/gu;
+
 /** A part of what EQ \o lays down: its text, and whether \s raises ('up') or lowers ('do') it; null for more than that. */
 function overlaidPart(part: string): { text: string; at: string } | null {
   const moved = /^\s*\\s\s*\\(up|do)(?:\s*-?[\d.]+)?\s*\(/i.exec(part);
   const end = part.trimEnd();
   const text = moved && end.endsWith(')') ? end.slice(moved[0].length, -1) : part;
-  // (any other switch, or brackets that are not in pairs with the one taken off)
-  if (/\\[^\\(),;]/.test(text) || (moved && /(?:^|[^\\])[()]/.test(text))) return null;
+  // (any other switch, or brackets that are not in pairs with the one taken off; a backslash before one of these signs, or before a character of no switch, makes it that character)
+  const bare = text.replace(ESCAPED, '');
+  if (bare.includes('\\') || (moved && /[()]/.test(bare))) return null;
   // (nor does a character that ends a paragraph, a cell or a page in the file it is from)
   // eslint-disable-next-line no-control-regex
-  return { text: text.replace(/\\([\\(),;])/g, '$1').replace(/[\u0000-\u001f\u007f]/g, ''), at: moved ? moved[1].toLowerCase() : '' };
+  return { text: text.replace(ESCAPED, '$1').replace(/[\u0000-\u001f\u007f]/g, ''), at: moved ? moved[1].toLowerCase() : '' };
 }
 
 /** What a field's result can show without text. */

@@ -173,8 +173,8 @@ export class CaptionEditor {
     ta.addEventListener('input', () => this.onInput());
     // (an input method starting closes the right-click menu, as a key does: its fixes are for the text as it was)
     ta.addEventListener('compositionstart', () => { this.closeMenu(); this.ed.compositionStart(); });
-    ta.addEventListener('compositionupdate', (e) => this.ed.compositionUpdate(e.data ?? ''));
-    ta.addEventListener('compositionend', (e) => { this.ed.compositionEnd(e.data ?? ''); this.syncInput(); });
+    ta.addEventListener('compositionupdate', (e) => { this.closeMenu(); this.ed.compositionUpdate(e.data ?? ''); });
+    ta.addEventListener('compositionend', (e) => { this.closeMenu(); this.ed.compositionEnd(e.data ?? ''); this.syncInput(); });
     ta.addEventListener('copy', (e) => this.copy(e, false));
     ta.addEventListener('cut', (e) => { this.closeMenu(); this.copy(e, true); });
     ta.addEventListener('paste', (e) => { this.closeMenu(); this.paste(e); });
@@ -498,6 +498,8 @@ export class CaptionEditor {
   /** Right-click on the text: suggestions for a misspelled word, or the fix for a formatting slip. */
   contextMenu(p: Vec, clientX: number, clientY: number): void {
     this.closeMenu();
+    // (while an input method writes, the words' places are those of the text without it)
+    if (this.ed.composing !== null) return;
     // (the point turned back, for text typed turned)
     const q = this.local(p);
     const hit = this.ed.placeAt(q.x - this.at.x, q.y - this.at.y), o = hit.offset;
@@ -548,6 +550,8 @@ export class CaptionEditor {
       const into = () => { if (under) this.ed.goIntoLink(under, hit); };
       for (const l of linkMenuLines(link, () => { into(); void this.editLink(); }, () => { into(); this.ed.removeLink(); })) item(l.label, l.run, l.title);
     }
+    // (a box of the text bar, its font size say, may have the keys: they are the text's again)
+    if (d.activeElement !== this.ta) this.ta.focus({ preventScroll: true });
     this.menuDone = placeTextMenu(menu, clientX, clientY, this.ta, d, () => { this.closeMenu(); this.ta.focus({ preventScroll: true }); });
     this.menu = menu;
     d.addEventListener('pointerdown', this.closeMenuOutside, true);
@@ -592,9 +596,15 @@ export class CaptionEditor {
     }
     if (CaptionEditor.barPlace === 'docked' && !this.bar.hidden) {
       // along the top, clear of the floating toolboxes over it (they would hide its font box)
-      const free = this.clearOfToolboxes(0, 34);
-      this.bar.style.left = free ? `${free.x1}px` : '';
-      this.bar.style.maxWidth = free ? `${free.x2 - free.x1}px` : '';
+      // (all its rows: in a narrow window, or beside a toolbox, its buttons wrap onto a second)
+      for (let h = 0, next = 34; next > h; h = next, next = Math.min(this.bar.offsetHeight, 200)) {
+        // bounded: each turn's bar is taller than the one before, up to 200 px
+        const free = this.clearOfToolboxes(0, next);
+        // (no room clear of both rows: clear of the first)
+        if (h && !free) break;
+        this.bar.style.left = free ? `${free.x1}px` : '';
+        this.bar.style.maxWidth = free ? `${free.x2 - free.x1}px` : '';
+      }
     }
     if (CaptionEditor.barPlace !== 'floating') return;
     // the bar sits above the text, or below it near the top of the window
@@ -808,7 +818,7 @@ export class CaptionEditor {
     const text = data.getData('text/plain');
     if (text) { this.ed.pastePlain(text); return; }
     // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES": that, read from the clipboard)
-    if (pasteLacksText(data)) void nativeText().catch(() => '').then((t) => { if (t && !this.closed) this.ed.pastePlain(t); });
+    if (pasteLacksText(data)) void nativeText().catch(() => '').then((t) => { if (t && !this.closed) { this.closeMenu(); this.ed.pastePlain(t); } });
   }
 
   // ------------------------------------------------------------------ the bar

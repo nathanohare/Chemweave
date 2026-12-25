@@ -268,7 +268,7 @@ export function cssColor(v: string): string | null {
 
 /** Text size from CSS, in points. */
 function cssSize(v: string): number | null {
-  const m = /^([\d.]+)\s*(pt|px|em|%)?$/.exec(v.trim());
+  const m = /^([\d.]+)\s*(pt|px|em|%)?$/.exec(v.trim().toLowerCase());
   if (!m) return null;
   const n = Number(m[1]);
   if (!(n > 0)) return null;
@@ -284,10 +284,19 @@ const CSS_VALUES: Record<string, RegExp> = {
   'font-style': /^(?:normal|italic|oblique(?:\s.*)?)$/i,
   'text-decoration': /(?:^|\s)(?:none|underline|overline|line-through|blink)(?:\s|$)/i,
   'text-decoration-line': /^(?:none|(?:(?:underline|overline|line-through|blink)\s*)+)$/i,
-  display: /^(?:none|contents|inline-(?:block|table|flex|grid|grid-lanes)|(?:table|ruby)-[a-z-]+|-(?:webkit|moz|ms)-[a-z-]+|(?:block|inline|run-in|flow|flow-root|table|flex|grid|grid-lanes|ruby|math|list-item)(?:\s+[a-z-]+){0,2})$/i,
   'white-space': /^(?:normal|nowrap|pre|pre-wrap|pre-line|break-spaces|collapse|preserve)(?:\s.*)?$/i,
   'text-align': /^(?:left|right|center|justify|start|end|match-parent|justify-all|-webkit-[a-z]+|-moz-[a-z]+)$/i,
 };
+/** The values display has in one word (CSS Display 3 §2), and the older ones browsers still take. */
+const DISPLAY = /^(?:none|contents|block|inline|run-in|flow|flow-root|table|flex|grid|grid-lanes|ruby|math|list-item|inline-(?:block|table|flex|grid|grid-lanes)|table-(?:row|header|footer|column)-group|table-(?:row|cell|column|caption)|ruby-(?:base|text)(?:-container)?|-webkit-(?:inline-)?(?:box|flex))$/i;
+/** Whether display can have a value: one of its words, or one for the outside and one for the inside, and list-item beside them. */
+function displayTakes(v: string): boolean {
+  if (DISPLAY.test(v)) return true;
+  const words = v.toLowerCase().split(/\s+/), rest = words.filter((w) => w !== 'list-item'), listed = words.length - rest.length;
+  const inside = rest.filter((w) => !/^(?:block|inline|run-in)$/.test(w));
+  return listed < 2 && words.length > 1 && rest.length - inside.length < 2 && inside.length < 2
+    && inside.every((w) => (listed ? /^flow(?:-root)?$/ : /^(?:flow|flow-root|table|flex|grid|grid-lanes|ruby|math)$/).test(w));
+}
 const VERTICAL = /^(?:baseline|sub|super|top|text-top|middle|bottom|text-bottom)$/i;
 const SIZE_WORD = /^(?:(?:xx?-|xxx-)?(?:small|large)|medium|larger|smaller)$/i;
 
@@ -299,6 +308,7 @@ function cssTakes(prop: string, v: string): boolean {
   if (!v) return false;
   if (CSS_WIDE.test(v) || /^var\(/i.test(v)) return true;
   if (prop === 'color' || prop === 'background-color') return isCssColor(v);
+  if (prop === 'display') return displayTakes(v);
   if (prop === 'vertical-align') return VERTICAL.test(v) || LENGTH.test(v);
   if (prop === 'font-size') return SIZE_WORD.test(v) || (LENGTH.test(v) && !v.startsWith('-'));
   if (prop === 'margin-top' || prop === 'margin-bottom') return v.toLowerCase() === 'auto' || LENGTH.test(v);
@@ -307,20 +317,35 @@ function cssTakes(prop: string, v: string): boolean {
   return CSS_VALUES[prop]?.test(v) ?? true;
 }
 
-/** A style's declarations: parted at each ";" that is in no quotes and no brackets (CSS Syntax 3 §5). */
+/** Whether the next sign from `at` on, past white space, is a quote mark. */
+function quoteNext(style: string, at: number): boolean {
+  const next = /\s*["']/y;
+  next.lastIndex = at;
+  return next.test(style);
+}
+
+/** A style's declarations: parted at each ";" that is in no quotes and no brackets, a comment read as a space (CSS Syntax 3 §4 and §5). */
 function declarations(style: string): string[] {
   const out: string[] = [];
-  let from = 0, quote = '', deep = 0;
+  let said = '', from = 0, quote = '', deep = 0, address = 0;
   for (let i = 0; i < style.length; i++) {
     const c = style[i];
     if (c === '\\') i++;
+    // (a quote mark in it is a sign of the address)
+    else if (address && (c === '"' || c === "'")) continue;
     else if (quote) { if (c === quote || c === '\n') quote = ''; }
     else if (c === '"' || c === "'") quote = c;
-    else if (c === '(') deep++;
-    else if (c === ')') deep = Math.max(0, deep - 1);
-    else if (c === ';' && !deep) { out.push(style.slice(from, i)); from = i + 1; }
+    // (an address in url() without quotes can have the two characters of a comment)
+    else if (c === '/' && style[i + 1] === '*' && !address) {
+      const end = style.indexOf('*/', i + 2);
+      said += `${style.slice(from, i)} `;
+      from = end < 0 ? style.length : end + 2;
+      i = from - 1;
+    } else if (c === '(') { deep++; if (!address && /(?:^|[^\w\-\u0080-\uffff])url$/i.test(style.slice(Math.max(0, i - 4), i)) && !quoteNext(style, i + 1)) address = deep; }
+    else if (c === ')') { if (address === deep) address = 0; deep = Math.max(0, deep - 1); }
+    else if (c === ';' && !deep) { out.push(said + style.slice(from, i)); said = ''; from = i + 1; }
   }
-  out.push(style.slice(from));
+  out.push(said + style.slice(from));
   return out;
 }
 
@@ -359,21 +384,26 @@ export function fillOf(e: Element): 'dark' | 'pale' | null {
   const old = e.getAttribute('bgcolor')?.trim();
   // (bgcolor's color may be written without its #)
   const image = styleDecl(e, 'background-image'), color = styleDecl(e, 'background-color', 'background') ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old);
-  // (a gradient lies over the color, and goes by the first of its own)
+  // (a gradient lies over the color)
   return (image && /gradient\(/i.test(image) ? fillIn(image) : null) ?? fillIn(color ?? '');
 }
 
-/** Whether the first color in a CSS background is dark or pale; null with none, or a see-through one. */
+/** Whether the first color in a CSS background is dark or pale, and a gradient dark where any of its colors is; null with none, or a see-through one. */
 function fillIn(background: string): 'dark' | 'pale' | null {
   // (a picture written in the style, however long, is no color)
+  const isBlend = /gradient\(/i.test(background);
+  let first: 'pale' | null | undefined;
   const css = background.split(/url\(/i).map((part, i) => { const end = part.indexOf(')'); return i ? (end < 0 ? '' : part.slice(end + 1)) : part; }).join(' ').slice(0, 500)
     .replace(/[a-z-]{0,30}gradient\(/gi, ' ');
-  for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/]+/gi)) {
+  for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/)]+/gi)) {
     const c = colorChannels(word);
     // (one more see-through than not leaves the page behind it to go by)
-    if (c) return c[3] < 0.5 ? null : pale(c) ? 'pale' : 'dark';
+    if (!c) continue;
+    const got = c[3] < 0.5 ? null : pale(c) ? 'pale' : 'dark';
+    if (got === 'dark' || !isBlend) return got;
+    if (first === undefined) first = got;
   }
-  return null;
+  return first ?? null;
 }
 
 /**
@@ -401,7 +431,9 @@ const notShown = (el: Element, word: boolean): boolean => {
 };
 /** Take what isn't shown out of pasted HTML, before any of it is read. A table's hidden rows and cells stay, as Excel pastes those of the cells copied, so its columns stay in line. */
 export function dropHidden(dom: Document): void {
-  const word = [...dom.documentElement.attributes].some((a) => a.value === 'urn:schemas-microsoft-com:office:word');
+  // (Word says so itself: an e-mail made for Outlook has Word's namespace too, for its buttons, and one sent on from Outlook has Word's name with "(filtered medium)")
+  const made = [...dom.querySelectorAll('meta[name]')].filter((m) => /^(?:progid|generator)$/i.test(m.getAttribute('name')!)).map((m) => m.getAttribute('content') ?? '').filter((s) => /^\s*(?:Word\.Document|Microsoft Word)\b/i.test(s));
+  const word = made.length > 0 && !made.some((s) => /\(filtered\s+medium\)/i.test(s));
   for (const el of dom.querySelectorAll('[style], [hidden]')) if (!/^(?:HTML|BODY|TBODY|THEAD|TFOOT|TR|TD|TH|COL|COLGROUP)$/i.test(el.tagName) && notShown(el, word)) el.remove();
 }
 
@@ -576,13 +608,14 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     const href = tag === 'A' ? el.getAttribute('href')?.trim() : null;
     if (href && /^(https?|ftp|mailto|file):/i.test(href)) n.link = href;
     if (/^H[1-6]$/.test(tag)) n.bold = true;
-    const fw = styleDecl(el, 'font-weight');
+    // (CSS's words are the same in capitals)
+    const fw = styleDecl(el, 'font-weight')?.toLowerCase();
     if (fw) n.bold = fw === 'bold' || fw === 'bolder' || Number(fw) >= 600;
-    const fs = styleDecl(el, 'font-style');
+    const fs = styleDecl(el, 'font-style')?.toLowerCase();
     if (fs) n.italic = fs === 'italic' || fs === 'oblique';
     const td = styleDecl(el, 'text-decoration') ?? styleDecl(el, 'text-decoration-line') ?? styleDecl(el, 'text-underline');
-    if (td) n.underline = /underline|single/.test(td);
-    const va = styleDecl(el, 'vertical-align');
+    if (td) n.underline = /underline|single/i.test(td);
+    const va = styleDecl(el, 'vertical-align')?.toLowerCase();
     if (va) n.pos = va === 'sub' ? 'sub' : va === 'super' ? 'sup' : va === 'baseline' && !movedByTop(el, tag) ? undefined : n.pos;
     const col = styleDecl(el, 'color') ?? (tag === 'FONT' ? el.getAttribute('color') : null);
     // (a value CSS can't read, or one that says the text around it, leaves the color it has)
@@ -635,7 +668,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
     } else if (msoList) {
       // a Word list item: its level is in the style, its kind in the number or bullet in front
       const marker = wordMarker(el);
-      p.list = marker !== null && /^\(?[0-9a-zA-Z]{1,15}[.)]/.test(marker) ? 'number' : 'bullet';
+      p.list = marker !== null && /^(?:\(?[0-9a-zA-Z]{1,15}[.)]|\[(?:\d{1,5}|[a-zA-Z]|[ivxlc]{1,15}|[IVXLC]{1,15})\]$)/.test(marker) ? 'number' : 'bullet';
       // (a level is 0 to 8, as a list has nine: a long run of digits is no length to size the counts by)
       const level = Math.min(8, Number(msoList[1]) - 1);
       if (level > 0) p.level = level;
@@ -643,6 +676,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean; hidden?: b
       const before = wordNums[at];
       const key = (styleDecl(el, 'mso-list') ?? '').toLowerCase().replace(/\blevel\d+/, '').replace(/\s+/g, ' ');
       const got = p.list === 'number' ? wordNumber(marker ?? '', at, wordLists.get(key)?.[at]) : null;
+      // (letters in square brackets that are no Roman number, [lvx]: a mark, not a number)
+      if (!got && marker?.startsWith('[')) p.list = 'bullet';
       if (got) {
         // (its look, A. or c) say, is its list's at that level; a list is one until a level of it is numbered another way)
         let of = wordLists.get(key);
@@ -886,10 +921,10 @@ const sameLook = (a: SchemeLevel, b: SchemeLevel): boolean => a.fmt === b.fmt &&
  * usual 1. a. i. has at that level; else a letter, but for those of two letters or more. `look` is null for a number with more after it (1.1.), which is counted by its first number only.
  */
 function wordNumber(marker: string, level: number, was: SchemeLevel | undefined): { n: number; look: SchemeLevel | null } | null {
-  const m = /^(\(?)(\d{1,5}|[a-z]{1,15}|[A-Z]{1,15})([.)])(.*)$/s.exec(marker);
-  if (!m) return null;
+  const m = /^([([]?)(\d{1,5}|[a-z]{1,15}|[A-Z]{1,15})([.)\]])(.*)$/s.exec(marker);
+  if (!m || (m[1] === '[') !== (m[3] === ']')) return null;
   const [, open, s, close, rest] = m;
-  const look = (fmt: NumFormat): SchemeLevel | null => (rest.trim() || (open && close !== ')') ? null : { fmt, text: `${open}%${level + 1}${close}` });
+  const look = (fmt: NumFormat): SchemeLevel | null => (rest.trim() || (open === '(' && close !== ')') ? null : { fmt, text: `${open}%${level + 1}${close}` });
   if (/^\d/.test(s)) return { n: Number(s), look: look('decimal') };
   const low = s.toLowerCase(), upper = s !== low;
   const kinds: { n: number; fmt: NumFormat }[] = [];

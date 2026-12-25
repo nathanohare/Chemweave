@@ -10,7 +10,7 @@ import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { pictureScale, placeholderPicture } from './picture-placeholder';
 import type { PictureWant } from './docx-write';
 import * as rt from '../richtext';
-import { acceptUnkept, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
+import { acceptUnkept, goneWith, hasChanges, movedBetween, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
@@ -103,7 +103,7 @@ interface ParaState {
   /** \\lsN and \\ilvlN: the list (by its override's number) and the level the paragraph is in. */
   ls?: number; ilvl?: number;
   /** Its lines (\\brdrt...), and its shading as a cell's: the background (\\cbpatN) and pattern (\\cfpatN) colors by number, and the pattern's hundredths of a percent (\\shadingN). */
-  border?: ParaBorders; back?: number; fore?: number; shade?: number;
+  border?: ParaBorders; /** How far from the text each of them is, in points (\\brspN), where it says so. */ space?: Partial<Record<keyof ParaBorders, number>>; back?: number; fore?: number; shade?: number;
 }
 /** Which side of a paragraph a border word starts (RTF 1.9.1, Paragraph Borders); \\box is all four. */
 const PARA_SIDES: Record<string, keyof ParaBorders> = { brdrt: 'top', brdrb: 'bottom', brdrl: 'left', brdrr: 'right', brdrbtw: 'between' };
@@ -114,6 +114,28 @@ const UNDERLINES: Record<string, string> = {
 };
 /** RTF's word for each kind, Excel's double accounting underline a plain double one. */
 const UNDERLINE_WORDS = new Map([...Object.entries(UNDERLINES).map(([w, k]): [string, string] => [k, w]), ['doubleAccounting', 'uldb']]);
+/** The most Word lets a paragraph's line stand from its text, in points (ECMA-376 Part 1, 17.3.1.24: w:space). */
+const MAX_BORDER_SPACE = 31;
+/** The usual distance of a side's line from the text, in points. */
+const usualSpace = (side: string): number => (side === 'left' || side === 'right' ? BORDER_SPACE.x : BORDER_SPACE.y);
+/** A paragraph's lines' distances from its text as docx-read keeps them with it (ParaStyle.wpx), where one isn't the usual. */
+function spaceKept(b: ParaBorders, space: ParaState['space']): string | undefined {
+  const own = Object.entries(space ?? {}).filter(([side, n]) => b[side as keyof ParaBorders] && n !== undefined);
+  if (!own.some(([side, n]) => n !== usualSpace(side))) return undefined;
+  return JSON.stringify({ bsp: JSON.stringify(Object.fromEntries(own.map(([side, n]) => [side, String(n)]))) });
+}
+/** The distances kept so with a paragraph, by its side; none for one that is no distance. */
+function borderSpace(ps: ParaStyle): Partial<Record<string, number>> {
+  const out: Partial<Record<string, number>> = {};
+  try {
+    const kept = JSON.parse((JSON.parse(ps.wpx ?? '{}') as Record<string, string>).bsp ?? '{}') as Record<string, unknown>;
+    for (const side of Object.values(PARA_SIDES)) {
+      const n = Object.hasOwn(kept, side) ? Number(kept[side]) : NaN;
+      if (Number.isFinite(n)) out[side] = Math.min(MAX_BORDER_SPACE, Math.max(0, n));
+    }
+  } catch { return {}; }
+  return out;
+}
 /** The lines of a paragraph read, each its own object, as the row's are used (withLines): those that are drawn, or none. */
 function paraLines(b: ParaBorders | undefined): ParaBorders | undefined {
   const out: ParaBorders = {};
@@ -800,14 +822,16 @@ class RtfReader {
         // (a comma can be left after the last number)
         const x = line.trimEnd().replace(/,$/, ''), places: number[] = [];
         // (from the end, each piece between two separators read once)
-        let end = x.length;
+        let end = x.length, range = false;
         for (let i = sep ? x.lastIndexOf(sep) : 0; i > 0; i = x.lastIndexOf(sep!, i - 1)) { // bounded: each step goes back in the line
           const piece = x.slice(i + sep!.length, end), whole = end < x.length ? piece.replace(/,$/, '') : piece;
           // (between two spaces a number's comma tells the pages from the entry's own numbers; another separator does by itself: "aspirin; 4; 5")
           if ((end < x.length && whole === piece && !sep!.trim()) || !whole.split(',').every((p) => isPageLabel(p.trim()))) break;
           // (after a space, a letter or a capital can be the entry's own: "vitamin C", "vitamin B12", "factor VIII")
           // (after another one, a capital that is no page number likely: "vitamin; C")
-          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(whole)) places.push(i);
+          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|[IVXL]{1,10}[-\u2013][IVXL]{1,10}\b|passim)/.test(whole) || (range && /^[IVXL]{1,10}$/.test(whole))) places.push(i);
+          // (a capital number before a range of them is a page too: "aspirin II, IV-VI")
+          range = /^[IVXL]{1,10}[-\u2013]/.test(whole);
           end = i;
         }
         // (an entry that ends in numbers of its own has few of them)
@@ -1017,7 +1041,8 @@ class RtfReader {
     const word = s.slice(this.i, j);
     let k = j;
     if (s[k] === '-' || /\d/.test(s[k] ?? '')) { k++; while (k < s.length && /\d/.test(s[k])) k++; }
-    const num = k > j ? Number(s.slice(j, k)) : null;
+    // (a minus sign with no digits after it is no number)
+    const num = k > j && s.slice(j, k) !== '-' ? Number(s.slice(j, k)) : null;
     if (s[k] === ' ') k++;
     this.i = k;
     this.word(word, num);
@@ -1227,7 +1252,7 @@ class RtfReader {
     const bullet = shown !== defaultBullet(p.ilvl ?? 0) ? shown : undefined;
     // the paragraph's own alignment, else its style's in the file's stylesheet, else RTF 1.9.1's \ql default (where no style of ours says more)
     const own = p.align ?? this.styleAlign.get(p.style ?? 0) ?? (style ? undefined : 'left');
-    const border = paraLines(p.border), shade = this.shading(p);
+    const border = paraLines(p.border), shade = this.shading(p), space = border && spaceKept(border, p.space);
     const out: ParaStyle = {
       ...(style ? { style } : {}), align: own === 'left' && st.align === 'left' ? undefined : own, spaceBefore: p.spaceBefore, spaceAfter: p.spaceAfter,
       indent: p.indent === 0 && !st.indent ? undefined : p.indent, firstLine: p.firstLine === 0 && !st.firstLine ? undefined : p.firstLine, indentRight: p.indentRight === 0 ? undefined : p.indentRight,
@@ -1236,7 +1261,7 @@ class RtfReader {
       ...(lv && list ? { level: Math.min(8, Math.max(0, p.ilvl ?? 0)) } : {}),
       ...(scheme ? { scheme } : {}),
       ...(bullet ? { bullet } : {}),
-      ...(border ? { border } : {}), ...(shade ? { shade } : {}),
+      ...(border ? { border } : {}), ...(shade ? { shade } : {}), ...(space ? { wpx: space } : {}),
       // a soft line (after \\line) goes on the paragraph's page and, in a list, in its item (no number of its own)
       ...(this.soft ? { soft: true, ...(list ? { cont: true } : {}) } : p.pageBreak ? { pageBreak: true } : {}),
     };
@@ -1836,8 +1861,10 @@ class RtfReader {
       case 'brdrt': case 'brdrb': case 'brdrl': case 'brdrr': case 'brdrbtw':
         this.edge = ruleLine(GRID_LINE, '#000000', 'none');
         this.ps.border = { ...this.ps.border, [PARA_SIDES[w]]: this.edge };
+        // (a line given again has only the distance said with it)
+        if (this.ps.space) this.ps.space = { ...this.ps.space, [PARA_SIDES[w]]: undefined };
         return;
-      case 'box': { const e = (this.edge = ruleLine(GRID_LINE, '#000000', 'none')); this.ps.border = { ...this.ps.border, top: e, left: e, bottom: e, right: e }; return; }
+      case 'box': { const e = (this.edge = ruleLine(GRID_LINE, '#000000', 'none')); this.ps.border = { ...this.ps.border, top: e, left: e, bottom: e, right: e }; if (this.ps.space) this.ps.space = { ...this.ps.space, top: undefined, left: undefined, bottom: undefined, right: undefined }; return; }
       case 'cbpat': this.ps.back = n ?? 0; return;
       case 'cfpat': this.ps.fore = n ?? 0; return;
       case 'shading': this.ps.shade = n ?? 0; return;
@@ -2020,7 +2047,13 @@ class RtfReader {
     const e = this.edge!;
     if (w === 'brdrw') { e.w = Math.min(12, Math.max(0.25, (n ?? 0) / TWIP)) * (this.thickEdges.has(e) ? 2 : 1); return true; }
     if (w === 'brdrcf') { e.color = (n ? this.colors[n] : undefined) ?? '#000000'; return true; }
-    if (w === 'brsp') return true;
+    if (w === 'brsp') {
+      // (none given, in a damaged file: the usual one)
+      if (n === null) return true;
+      const sides = Object.entries(this.ps.border ?? {}).filter(([, l]) => l === e).map(([side]) => [side, Math.min(MAX_BORDER_SPACE, Math.max(0, (n ?? 0) / TWIP))]);
+      if (sides.length) this.ps.space = { ...this.ps.space, ...Object.fromEntries(sides) as ParaState['space'] };
+      return true;
+    }
     const kind = borderKind(w);
     if (!kind) { this.edge = null; return false; }
     // (\\brdrsh, a shadow, goes with a line's kind and is not one in its place)
@@ -3429,10 +3462,11 @@ class RtfWriter {
     for (const tb of ps.tabs ?? []) out.push(`${tb.kind === 'center' ? '\\tqc' : tb.kind === 'right' ? '\\tqr' : tb.kind === 'decimal' ? '\\tqdec' : ''}${tb.leader === 'dot' ? '\\tldot' : tb.leader === 'hyphen' ? '\\tlhyph' : tb.leader === 'underscore' ? '\\tlul' : ''}\\tx${twip(tb.pos)}`);
     if (ps.keepNext ?? st.keepNext) out.push('\\keepn');
     if (ps.pageBreak) out.push('\\pagebb');
-    // its lines, each as far from the text as here (\\brspN), and its shading
+    // its lines, each as far from the text as the file it came from had it, else as here (\\brspN), and its shading
+    const space = ps.border ? borderSpace(ps) : {};
     for (const [word, side] of Object.entries(PARA_SIDES)) {
       const line = this.cellLine(word, ps.border?.[side]);
-      if (line) out.push(`${line}\\brsp${twip(side === 'left' || side === 'right' ? BORDER_SPACE.x : BORDER_SPACE.y)}`);
+      if (line) out.push(`${line}\\brsp${twip(space[side] ?? usualSpace(side))}`);
     }
     const back = ps.shade ? this.color(ps.shade) : 0;
     if (back) out.push(`\\cbpat${back}`);
@@ -3809,14 +3843,14 @@ class RtfWriter {
    * bullet (in its list, with the typed marker and the old-style marking for programs that read
    * neither), then its runs.
    */
-  private async paragraph(ps: ParaStyle, rs: TextRun[], li: { no: number; marker: string | null }, inTable = false, own?: string, start = ''): Promise<string> {
+  private async paragraph(ps: ParaStyle, rs: TextRun[], li: { no: number; marker: string | null }, inTable = false, own?: string, start = '', end?: string): Promise<string> {
     const named = this.namedMarks(ps, own);
     const lead = li.no ? `{\\*\\pn${ps.list === 'bullet' ? '\\pnlvlblt' : '\\pnlvlbody\\pndec'}}{\\listtext ${rtfText(li.marker!)}\\tab}` : '';
     const props = this.paraProps(ps.list ? { ...ps, indent: ps.indent ?? 18 * ((ps.level ?? 0) + 1), firstLine: ps.firstLine ?? -18 } : ps, inTable, li.no);
     // a caption a cross-reference points at: its bookmark starts here, before the label, and ends after the number (as docx-write.ts does), so
     // the REF field shows the label and the number, as it does here; a compound's number alone is bookmarked where it is (object)
     const open = this.refStarts(rs);
-    return props + start + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+    return props + start + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps, goneWith(rs, end)) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 
   /**
@@ -3842,8 +3876,10 @@ class RtfWriter {
   }
 
   /** A paragraph's (or a line's) index entries and marked citations: Word's XE and TA fields, with no result, as docx-write writes them (so Update Field finds them for an INDEX or a TOA). */
-  private markFields(ps: ParaStyle): string {
-    return [...(ps.xe ?? []).map((m) => this.field(xeInstr(m), '')), ...(ps.ta ?? []).map((m) => this.field(taInstr(m), ''))].join('');
+  private markFields(ps: ParaStyle, cut?: string): string {
+    // (those of a paragraph deleted whole are part of the deletion: Word would list them again)
+    const fields = [...(ps.xe ?? []).map((m) => this.field(xeInstr(m), '')), ...(ps.ta ?? []).map((m) => this.field(taInstr(m), ''))].join('');
+    return cut && fields ? `{${this.revWords(cut)}${fields}}` : fields;
   }
 
   /** A paragraph's bookmarks to write: each name once in the file (but movedMarks); an old contents' _Toc mark no link goes to, or one now another heading's (not `own`), left out. */
@@ -4087,7 +4123,7 @@ class RtfWriter {
         const tb = only.length === 1 && only[0].obj !== undefined ? this.t.objects[only[0].obj] : undefined;
         if (tb?.kind === 'table') { out += (after ? tableGap(after, tb.table) : '') + this.tableMarks(paras[p]) + await this.table(tb.table, false, paras[p], only[0].rev); after = tb.table; continue; }
         after = null;
-        out += `${await this.paragraph(paras[p], rs, li)}${this.end(ends[p])}`;
+        out += `${await this.paragraph(paras[p], rs, li, false, undefined, '', ends[p])}${this.end(ends[p])}`;
       }
       return out;
     } finally { this.nested--; }
@@ -4149,13 +4185,13 @@ class RtfWriter {
     const [first, own] = withOwn(g[0]);
     const last = paras[g[g.length - 1]];
     const ps = g.length > 1 ? { ...first, spaceAfter: last.spaceAfter } : first;
-    let out = await this.paragraph(ps, runsOf[g[0]] ?? [], li, inTable, own, start);
+    let out = await this.paragraph(ps, runsOf[g[0]] ?? [], li, inTable, own, start, ends[g[0]]);
     for (const q of g.slice(1)) {
       at(q);
       const [qs, qOwn] = withOwn(q);
       const named = this.namedMarks(qs, qOwn);
       // (each line's own index entries and marked citations too, as paragraph() writes the first's)
-      out += this.end(ends[q - 1], 'line') + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + this.markFields(qs) + this.refStarts(runsOf[q] ?? []) + await this.runs(runsOf[q] ?? []) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+      out += this.end(ends[q - 1], 'line') + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + this.markFields(qs, goneWith(runsOf[q] ?? [], ends[q])) + this.refStarts(runsOf[q] ?? []) + await this.runs(runsOf[q] ?? []) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
     }
     return out;
   }

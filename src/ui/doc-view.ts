@@ -23,7 +23,7 @@ import { selectionRects, selectionRectsNear, wavyLines, type TextLayout } from '
 import { imageFor, onImageReady } from '../render/images';
 import { fxCanvas, fxSideFor, hasFx, showsFx, traceShape } from '../render/picture-fx';
 import { paintChartBox } from '../render/chart-box-paint';
-import { drawParaBorders, drawParaShading } from '../document/para-borders';
+import { drawBoxShading, drawParaBorders, drawParaShading } from '../document/para-borders';
 import { meet } from './print-ink';
 import { pageWheel, wheelBy, wheelFactor } from '../editor/input-prefs';
 
@@ -119,6 +119,8 @@ export class DocView {
   zoom = ACTUAL;
   /** Room kept to the right of the pages, in pixels (for the comments beside them). */
   gutter = 0;
+  /** How wide that is at a zoom, when it changes with it (an original picture beside its figure), or null. */
+  gutterAt: () => ((zoom: number) => number) | null = () => null;
   private dpr = 1;
   private w = 0;
   private h = 0;
@@ -493,6 +495,8 @@ export class DocView {
     const page = lay && this.nearestPage(lay, before.x, before.y);
     const was = lay && page ? this.place(page, lay).x : 0;
     this.zoom = z;
+    // (the column beside the page as wide as it is at this zoom, before where the pages are is read from it)
+    this.gutter = this.gutterAt()?.(z) ?? this.gutter;
     this.onResize();
     this.sizeSpace();
     if (lay && page) before.x += this.place(page, lay).x - was;
@@ -502,6 +506,19 @@ export class DocView {
     this.onMove();
   }
 
+  /** The zoom at which pages `w` points wide and `n` columns beside them fill `room` pixels: the columns as wide as they are at that zoom. */
+  private zoomAcross(room: number, w: number, n: number): number {
+    const at = this.gutterAt();
+    if (!at) return (room - n * this.gutter) / w;
+    let lo = 0.1, hi = 6;
+    // bounded: 40 halvings
+    for (let i = 0; i < 40; i++) {
+      const mid = (lo + hi) / 2;
+      if (mid * w + n * at(mid) <= room) lo = mid; else hi = mid;
+    }
+    return lo;
+  }
+
   /** Zoom so a page's width (or the row of pages') fills the window. */
   fitWidth(): void {
     const lay = this.layout;
@@ -509,7 +526,7 @@ export class DocView {
     const n = !this.across ? 1 : Math.min(this.sideways ? 2 : this.perRow, lay.pages.length);
     const w = this.across ? n * lay.pageW + (n - 1) * PAGE_GAP : this.extent(lay).w;
     // a column of comments beside each page across
-    const fit = (): number => (this.scroller.clientWidth - 2 * this.padX - this.fitSlack - this.gutters(n) * this.gutter) / w;
+    const fit = (): number => this.zoomAcross(this.scroller.clientWidth - 2 * this.padX - this.fitSlack, w, this.gutters(n));
     this.setZoom(fit());
     // (no room kept for a scrollbar: one that came or went with the new zoom changed the width, so fit again)
     if (!this.fitSlack && Math.abs(fit() - this.zoom) > 1e-4) this.setZoom(fit());
@@ -527,7 +544,7 @@ export class DocView {
     if (!lay) return;
     const n = this.sideways ? Math.min(2, lay.pages.length) : Math.min(this.perRow, lay.pages.length);
     const w = n * lay.pageW + (n - 1) * PAGE_GAP;
-    const kx = (this.scroller.clientWidth - 2 * this.padX - this.gutters(n) * this.gutter - (this.sideways ? 0 : 16)) / w;
+    const kx = this.zoomAcross(this.scroller.clientWidth - 2 * this.padX - (this.sideways ? 0 : 16), w, this.gutters(n));
     const ky = (this.scroller.clientHeight - 2 * PAD_Y - (this.sideways ? 16 : 0)) / lay.pageH;
     this.setZoom(Math.min(kx, ky));
   }
@@ -1160,6 +1177,7 @@ export class DocView {
     if (obj.kind === 'note') {
       const n = lay.notes.get(o.id);
       if (n) {
+        drawBoxShading(ctx, n.lay, 0, 0);
         drawLayout(ctx, n.lay, 0, 0);
         for (const q of mathsIn(n.lay, lay.maths)) drawMath(ctx, q.m, q.x, q.y, q.m.family, q.m.color);
         for (const q of boxObjects(t, lay, o)) this.object(ctx, t, q, lay);
@@ -1179,6 +1197,7 @@ export class DocView {
         ctx.beginPath();
         ctx.rect(o.x, o.y, o.w, o.h);
         ctx.clip();
+        drawBoxShading(ctx, bl, bx, by);
         drawLayout(ctx, bl, bx, by);
         for (const q of mathsIn(bl, lay.maths)) drawMath(ctx, q.m, bx + q.x, by + q.y, q.m.family, q.m.color);
         for (const q of boxObjects(t, lay, o)) this.object(ctx, t, q, lay);

@@ -9,7 +9,7 @@ import { dmlFraction } from './dml-color';
 import { drawingColour } from './xlsx-print';
 import { xml, xmlAttr, hex6, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
-import { chartInk, MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
+import { chartInk, MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, pieShareFormat, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
 import { percentAxis, percentStacked, textRuns } from '../render/chart-draw';
 
@@ -210,7 +210,9 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   const markerShape = s.markerSize !== undefined && !(s.markerSize > 0) ? 'none' : s.marker ?? (scatter && !sticks ? 'circle' : 'none');
   const marker = lineLike ? `<c:marker>${v('symbol', MARKER_NAME[markerShape])}${markerShape !== 'none' ? `${v('size', Math.max(2, Math.min(72, Math.round((s.markerSize ?? 7) * 0.75))))}<c:spPr>${paint(color)}<a:ln w="9525">${paint(color)}</a:ln></c:spPr>` : ''}</c:marker>` : '';
   const showX = scatter && !!s.labelX;
-  const lblFmt = s.labelFmt ? `<c:numFmt formatCode="${xml(s.labelFmt)}" sourceLinked="0"/>` : '';
+  // (a pie's percentages alone: with the percent sign they are drawn with, and none where they aren't drawn in that format, 0.0" mg")
+  const labelFmt = pie && !s.pieLabels ? pieShareFormat(s.labelFmt) : s.labelFmt;
+  const lblFmt = labelFmt ? `<c:numFmt formatCode="${xml(labelFmt)}" sourceLinked="0"/>` : '';
   // labels of peaks drawn downwards go under them
   const below = sticks && (d?.ys ?? []).some((y) => y < 0) && !(d?.ys ?? []).some((y) => y > 0);
   const dLbls = s.labels ? `<c:dLbls>${lblFmt}${showX || sticks ? v('dLblPos', below ? 'b' : 't') : ''}${v('showLegendKey', false)}${v('showVal', pie ? !!s.pieLabels : !showX)}${v('showCatName', showX)}${v('showSerName', false)}${v('showPercent', pie && s.pieLabels !== 'value')}${v('showBubbleSize', false)}${pie && s.pieLabels === 'both' ? '<c:separator>; </c:separator>' : ''}</c:dLbls>` : '';
@@ -747,7 +749,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     const t = val(tl, 'trendlineType') ?? 'linear';
     // (Excel's order is 2 to 6, ECMA-376 part 1, 21.2.2.119 order; anything else read as 2)
     const order = numVal(tl, 'order');
-    const fk: FitKind | undefined = t === 'poly' ? (typeof order === 'number' && Number.isInteger(order) && order >= 2 && order <= 6 ? `poly${order}` as FitKind : 'poly2') : FIT_FROM[t];
+    const fk: FitKind | undefined = t === 'poly' ? (typeof order === 'number' && Number.isInteger(order) && order >= 2 && order <= 6 ? `poly${order}` as FitKind : 'poly2') : Object.hasOwn(FIT_FROM, t) ? FIT_FROM[t] : undefined;
     if (fk) {
       const f: SeriesFit = { kind: fk, showEq: bool(tl, 'dispEq'), showR2: bool(tl, 'dispRSqr') };
       const icpt = numVal(tl, 'intercept'), fw = numVal(tl, 'forward'), bw = numVal(tl, 'backward');

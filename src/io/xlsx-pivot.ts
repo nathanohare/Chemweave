@@ -18,7 +18,7 @@ import {
   type PivotTable, type PivotFn, type ShowAs, type PivotValueField, type PivotSource,
   fieldItems, hiddenList, hidesItem, itemKey, newPivotId, valueCaption, valueNames,
 } from '../sheet/pivot';
-import { reportOf, sourceRange, blockValues } from '../sheet/pivot-sheet';
+import { isTableOnSheet, reportOf, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
 import { sourceOf, hiddenItems } from '../sheet/pivot';
 
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -40,13 +40,15 @@ export const PIVOT_REL = {
 
 /** A cell reference without its sheet or dollar signs ("=$B$1" is B1), as the dataTable formula has it. */
 const plainRef = (ref: string | undefined): string => (ref ?? '').replace(/^=/, '').replace(/^.*!/, '').replace(/\$/g, '');
+/** An input cell's attribute, or that it was deleted (del1, del2) where the reference is to no cell any more. */
+const inputXml = (n: 1 | 2, ref: string | undefined): string => { const text = plainRef(ref); return parseRange(text) ? `r${n}="${text}"` : `del${n}="1"`; };
 
 /** The formula on a data table's first result cell (18.3.1.40: t="dataTable"). */
 export function dataTableXml(t: DataTable): string {
   const ref = rangeName(t.ref);
-  if (t.rowInput && t.colInput) return `<f t="dataTable" ref="${ref}" dt2D="1" dtr="1" r1="${plainRef(t.rowInput)}" r2="${plainRef(t.colInput)}"/>`;
-  if (t.rowInput) return `<f t="dataTable" ref="${ref}" dt2D="0" dtr="1" r1="${plainRef(t.rowInput)}"/>`;
-  return `<f t="dataTable" ref="${ref}" dt2D="0" dtr="0" r1="${plainRef(t.colInput)}"/>`;
+  if (t.rowInput && t.colInput) return `<f t="dataTable" ref="${ref}" dt2D="1" dtr="1" ${inputXml(1, t.rowInput)} ${inputXml(2, t.colInput)}/>`;
+  if (t.rowInput) return `<f t="dataTable" ref="${ref}" dt2D="0" dtr="1" ${inputXml(1, t.rowInput)}/>`;
+  return `<f t="dataTable" ref="${ref}" dt2D="0" dtr="0" ${inputXml(1, t.colInput)}/>`;
 }
 
 /** A data table from its formula element (null when it isn't one). */
@@ -59,10 +61,12 @@ export function readDataTable(f: Element): DataTable | null {
     return R ? `=$${cellName(R.r1, R.c1).replace(/(\d)/, '$$$1')}` : undefined;
   };
   const on = (a: string | null) => a === '1' || a === 'true';
-  const r1 = abs(f.getAttribute('r1')), r2 = abs(f.getAttribute('r2'));
+  // (an input cell deleted in Excel is no cell any more, whatever cell r1 or r2 still names)
+  const GONE = '=#REF!';
+  const r1 = on(f.getAttribute('del1')) ? GONE : abs(f.getAttribute('r1')), r2 = on(f.getAttribute('del2')) ? GONE : abs(f.getAttribute('r2'));
   if (!r1) return null;
   const t: DataTable = { id: newDataTableId(), ref };
-  if (on(f.getAttribute('dt2D'))) { t.rowInput = r1; if (r2) t.colInput = r2; }
+  if (on(f.getAttribute('dt2D'))) { t.rowInput = r1; t.colInput = r2 ?? GONE; }
   else if (on(f.getAttribute('dtr'))) t.rowInput = r1;
   else t.colInput = r1;
   return t;
@@ -78,10 +82,12 @@ function sourceFor(wb: Workbook, s: Sheet, pt: PivotTable): { src: PivotSource; 
   if (typeof src === 'string') return null;
   const text = pt.source.trim().replace(/^=/, '');
   // a table's or defined name's name stays a name; a block is its cells and sheet
-  const isName = /^[\p{L}_\\][\p{L}\p{M}\p{Nd}_.]*$/u.test(text) && !/^[A-Za-z]{1,3}\d+$/.test(text);
+  const isName = /^[\p{L}_\\][\p{L}\p{M}\p{Nd}_.?\\]*$/u.test(text) && !/^[A-Za-z]{1,3}\d+$/.test(text);
   const R: Range = { ...at.range, r2: at.range.r1 + src.records.length };
-  const ws = isName ? `<worksheetSource name="${xmlAttr(text)}"/>` : `<worksheetSource ref="${rangeName(R)}" sheet="${xmlAttr(at.sheet.name)}"/>`;
-  return { src, xml: `<cacheSource type="worksheet">${ws}</cacheSource>`, ...(isName ? {} : { end: R.r2 }) };
+  // (a table's name has no sheet in Excel's files)
+  const scoped = sheetName(text), own = !!scoped && !isTableOnSheet(wb, scoped);
+  const ws = scoped ? `<worksheetSource name="${xmlAttr(scoped.name)}"${own ? ` sheet="${xmlAttr(scoped.sheet)}"` : ''}/>` : isName ? `<worksheetSource name="${xmlAttr(text)}"/>` : `<worksheetSource ref="${rangeName(R)}" sheet="${xmlAttr(at.sheet.name)}"/>`;
+  return { src, xml: `<cacheSource type="worksheet">${ws}</cacheSource>`, ...(isName || scoped ? {} : { end: R.r2 }) };
 }
 
 /** One shared item, as the cache lists it. */
@@ -113,7 +119,7 @@ function sharedItemsXml(items: { value: Value }[]): string {
 }
 
 /** The parts of one PivotTable: its cache definition, its records, and the pivot table. */
-export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: number): { cache: (recordsRid: string) => string; records: string; table: string; sourceEnd?: number } | null {
+export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: number, formatId: (code: string) => number): { cache: (recordsRid: string) => string; records: string; table: string; sourceEnd?: number } | null {
   const got = sourceFor(wb, s, pt);
   if (!got) return null;
   const { src } = got;
@@ -173,7 +179,7 @@ export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: numb
   const dataNames = valueNames(pt.values, src.fields);
   const dataXml = pt.values.length ? `<dataFields count="${pt.values.length}">${pt.values.map((v, i) => {
     const show = v.showAs && v.showAs !== 'normal' ? ` showDataAs="${v.showAs}"` : '';
-    return `<dataField name="${xmlAttr(dataNames[i])}" fld="${fx(v.field)}"${v.fn !== 'sum' ? ` subtotal="${v.fn}"` : ''}${show} baseField="0" baseItem="0"/>`;
+    return `<dataField name="${xmlAttr(dataNames[i])}" fld="${fx(v.field)}"${v.fn !== 'sum' ? ` subtotal="${v.fn}"` : ''}${show} baseField="0" baseItem="0"${v.numFmt ? ` numFmtId="${formatId(v.numFmt)}"` : ''}/>`;
   }).join('')}</dataFields>` : '';
   const headRows = rep.headRows;
   const table = `<pivotTableDefinition xmlns="${MAIN}" name="${xmlAttr(pt.name)}" cacheId="${cacheId}" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="Values"` +
@@ -230,7 +236,7 @@ const itemsRead = new WeakMap<Element, readonly string[]>();
  * A PivotTable from Excel's parts (its pivot table and cache definition), placed on its sheet.
  * Its report's cells are as Excel saved them. Null when the parts can't be read.
  */
-export function readPivot(table: Document, cache: Document | null, sheetName: string, links?: ReadonlyMap<string, { target: string }>): PivotTable | null {
+export function readPivot(table: Document, cache: Document | null, sheetName: string, links?: ReadonlyMap<string, { target: string }>, formatOf?: (id: number) => string | undefined): PivotTable | null {
   const t = table.documentElement;
   if (t.localName !== 'pivotTableDefinition') return null;
   const loc = kid(t, 'location');
@@ -244,7 +250,7 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
   // (records in another workbook, 18.10.1.95 r:id: named as Excel names them, never taken for a sheet here)
   const link = ws.getAttributeNS(RNS, 'id');
   const other = link ? `[${linkedName(links?.get(link)?.target ?? '')}]` : '';
-  const source = sourceName !== null ? (other ? `${quoteSheet(other)}!${sourceName}` : sourceName) : ref ? refersTo(other + (ws.getAttribute('sheet') ?? sheetName), ref) : null;
+  const source = sourceName !== null ? (other ? `${quoteSheet(other)}!${sourceName}` : ws.getAttribute('sheet') ? `=${quoteSheet(ws.getAttribute('sheet')!)}!${sourceName}` : sourceName) : ref ? refersTo(other + (ws.getAttribute('sheet') ?? sheetName), ref) : null;
   if (!source) return null;
   const cacheFields = kids(kid(c, 'cacheFields'), 'cacheField');
   const names = cacheFields.map((f) => f.getAttribute('name') ?? '');
@@ -293,7 +299,8 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
     const field = names[Number(d.getAttribute('fld'))] ?? '';
     const fn = (FNS as string[]).includes(d.getAttribute('subtotal') ?? '') ? (d.getAttribute('subtotal') as PivotFn) : 'sum';
     const showAs = (SHOWS as string[]).includes(d.getAttribute('showDataAs') ?? '') ? (d.getAttribute('showDataAs') as ShowAs) : undefined;
-    const v: PivotValueField = { field, fn, ...(showAs && showAs !== 'normal' ? { showAs } : {}) };
+    const id = d.getAttribute('numFmtId'), numFmt = id ? formatOf?.(Number(id)) : undefined;
+    const v: PivotValueField = { field, fn, ...(showAs && showAs !== 'normal' ? { showAs } : {}), ...(numFmt && !/^general$/i.test(numFmt) ? { numFmt } : {}) };
     return v;
   });
   // a name of its own only where it isn't the one written for it here ("Sum of Yield2" for the
@@ -339,9 +346,10 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
  * Excel's block may end above ours; a name stays a name. Hidden items count only on fields placed
  * on an axis, and only items the file's cache still lists (`items`: each field's shared items, by
  * key): the writer leaves the others out. Anything else Excel changed makes them differ.
- * `wroteEnd`: the last row of the block as written (the model keeps it), when known.
+ * `wroteEnd`: the last row of the block as written (the model keeps it), when known. `isTable`: whether a name
+ * with a sheet before it is a table's, which means the same without the sheet, as another program may write it.
  */
-export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, readonly string[]>, wroteEnd?: number): boolean {
+export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, readonly string[]>, wroteEnd?: number, isTable?: (own: { sheet: string; name: string }) => boolean): boolean {
   // (with what Excel can change and its file says: the layout, subtotals, grand totals, where the
   // values go, the sort, the text for empty cells and the value fields' names)
   const axisOf = (p: PivotTable) => new Set([...p.rows, ...p.cols, ...p.filters]);
@@ -351,6 +359,8 @@ export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Recor
     axisOf(p).size ? [p.layout, p.subtotals] : null, p.grandRows, p.grandCols, !!p.valuesOnRows && p.values.length > 1, [...new Set(p.descending ?? [])].filter((f) => axisOf(p).has(f)).sort(), p.emptyText ?? null,
   ]);
   if (key(a) !== key(b)) return false;
+  // (a number format the file's says: a file saved before formats were written there says none)
+  if (b.values.some((v, i) => v.numFmt !== undefined && v.numFmt !== a.values[i].numFmt)) return false;
   // the source
   const block = (p: PivotTable) => {
     const t = nameTarget(p.source.trim().replace(/^=/, ''));
@@ -362,7 +372,10 @@ export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Recor
     // (and, where the file says where ours was written to end, Excel's ending anywhere else was
     // Excel's change: a source shortened over rows that hold records is Excel's, coordinators #773)
     if (wroteEnd !== undefined && y.range.r2 !== Math.min(wroteEnd, x.range.r2)) return false;
-  } else if (x || y || a.source.trim().replace(/^=/, '').toLowerCase() !== b.source.trim().replace(/^=/, '').toLowerCase()) return false;
+  } else {
+    const named = (p: PivotTable) => { const text = p.source.trim().replace(/^=/, ''), own = sheetName(text); return (own && isTable?.(own) ? own.name : text).toLowerCase(); };
+    if (x || y || named(a) !== named(b)) return false;
+  }
   // the hidden items, in any order
   const axis = new Set([...a.rows, ...a.cols, ...a.filters]);
   const hidden = (p: PivotTable) => Object.keys(p.hidden).filter((f) => axis.has(f)).sort()

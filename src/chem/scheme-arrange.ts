@@ -106,6 +106,8 @@ export interface ArrangePlan {
   added: NewArrow[];
   /** Reagent arrows of an earlier arrangement, to take away. */
   removed: number[];
+  /** The arrow that added ones look like: the scheme's first. */
+  like?: number;
 }
 
 const union = (a: Rect | null, b: Rect): Rect => (a ? { x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) } : { ...b });
@@ -305,7 +307,10 @@ function arrangeIn(doc: Doc, m: Measure, scope: Scope, opts: ArrangeOptions): Ar
     n.over = Math.max(0, ...tags.map((l) => n.box.y1 - l.box.y1));
     n.under = Math.max(0, ...tags.map((l) => l.box.y2 - n.box.y2));
   }
-  const L = new Layout(sh, bond);
+  // (arrows it adds look like the scheme's first one, in the order of its steps, not the order they were drawn in: applyArrange)
+  const place = new Map(sh.path?.map((n, k) => [n, k]));
+  const like = sh.links.reduce<Link | undefined>((a, l) => (l.arrow && (!a || (place.get(l.from) ?? 0) < (place.get(a.from) ?? 0)) ? l : a), undefined)?.arrow;
+  const L = new Layout(sh, bond, like?.headLength ?? newArrowSizes(doc.style).headLength);
   if (found) L.net(found.net, found.links, !!opts.anticlockwise, !!opts.reagentArrows, opts.startAngle);
   else if (branching) {
     // each branch keeps the side of its route it is on now (one just made goes where it is told, or where there is room)
@@ -332,6 +337,7 @@ function arrangeIn(doc: Doc, m: Measure, scope: Scope, opts: ArrangeOptions): Ar
   // reagent arrows from an earlier arrangement of these steps go (a new cycle draws its own)
   const mine = new Set(sh.links.map((l) => l.arrow?.id).filter((x) => x !== undefined));
   for (const r of doc.arrows.values()) if (r.reagentFor !== undefined && mine.has(r.reagentFor)) L.plan.removed.push(r.id);
+  if (like) L.plan.like = like.id;
   return L.plan;
 }
 
@@ -367,7 +373,8 @@ class Layout {
   /** ... with the numbers over and under its structures. */
   private whole = new Map<number, Rect>();
 
-  constructor(private sh: SchemeShape, private bond: number) {
+  /** `newHead`: how long the heads of arrows it adds are. */
+  constructor(private sh: SchemeShape, private bond: number, private newHead: number) {
     this.g = spacing(bond).gap;
     let b: Rect | null = null;
     // (from what is laid out: a structure left out of a closed loop doesn't move where it starts, or it would be laid over)
@@ -404,7 +411,12 @@ class Layout {
   /** Length of a straight arrow along `u` that fits its conditions. */
   private arrowLength(l: Link, u: Vec): number {
     // (a cycle's step names too: in a line they go under the arrow, as `straight` puts them)
-    return fittedLength(this.textWidth(l, u), l.arrow?.headLength ?? DEFAULT_ARROW.headLength, this.bond);
+    return fittedLength(this.textWidth(l, u), l.arrow?.headLength ?? this.newHead, this.bond);
+  }
+
+  /** The least length of a link's arrow, straight or along a circle, that its head fits on. */
+  private headRoom(l: Link): number {
+    return (l.arrow?.headLength ?? this.newHead) + spacing(this.bond).headGap;
   }
 
   /** How far a link's conditions reach out on each side of a straight arrow along `u`. */
@@ -524,7 +536,7 @@ class Layout {
       let low = axis + dn;
       for (const bx of this.whole.values()) low = Math.max(low, bx.y2);
       const dl = link(kDown);
-      const len = Math.max(this.arrowLength(dl, down) * 0.8, 2.2 * bond);
+      const len = Math.max(this.arrowLength(dl, down) * 0.8, 2.2 * bond, this.headRoom(dl));
       const tail = { x: (from.x1 + from.x2) / 2, y: from.y2 + g };
       let head = { x: tail.x, y: tail.y + len };
       const want = Math.max(low + 1.6 * bond + e.up, head.y + g + upOf(to));
@@ -633,7 +645,7 @@ class Layout {
         // each arc needs room for its arrowhead, and for its conditions alongside it
         const l = link(k);
         if (!l) continue;
-        const need = Math.max(2.8 * bond, ...[...l.above, ...l.below, ...l.inside].map((it) => 0.9 * Math.max(width(it.box), height(it.box))));
+        const need = Math.max(2.8 * bond, this.headRoom(l), ...[...l.above, ...l.below, ...l.inside].map((it) => 0.9 * Math.max(width(it.box), height(it.box))));
         if (sign * (e - s) * R < need) { ok = false; break; }
         // and the step names inside need room clear of the middle (and of the catalyst's name there)
         const stepRA = l.arrow?.step?.reagentArrows ?? reagentArrows;
@@ -707,7 +719,7 @@ class Layout {
   net(net: Net, links: NetLink[], anticlockwise: boolean, reagentArrows: boolean, startAngle?: number): void {
     const nodes = this.sh.nodes, L = this.sh.links, bond = this.bond, sp = spacing(bond);
     const big = (it: Item) => Math.max(width(it.box), height(it.box)), mean = (it: Item) => (width(it.box) + height(it.box)) / 2;
-    const need = L.map((l) => Math.max(2.8 * bond, ...[...l.above, ...l.below, ...l.inside].map((it) => 0.9 * big(it))));
+    const need = L.map((l) => Math.max(2.8 * bond, this.headRoom(l), ...[...l.above, ...l.below, ...l.inside].map((it) => 0.9 * big(it))));
     // (a step with another loop on its far side has everything written inside it)
     const crowd = crowdedLinks(net.loops, net.joins);
     const block = (l: Link, k: number): { w: number; h: number } | null => {
@@ -1011,7 +1023,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));
     }
     const lw = doc.style.lineWidth;
-    const first = plan.arrows.size ? doc.arrows.get([...plan.arrows.keys()][0]) : undefined;
+    const first = plan.like !== undefined ? doc.arrows.get(plan.like) : undefined;
     // (an equilibrium's two shafts too, and pointing forward even when the first arrow was drawn
     // backwards, its head at its tail end, as new arrows are drawn from tail to head; #796, from #424)
     const look = first
