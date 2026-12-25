@@ -113,7 +113,7 @@ export const RULES: EntryRule[] = [
     raw: 'atomCharge',
     scope: ['src/'],
     owners: ['src/label-charge.ts', 'src/chem/species.ts'],
-    known: { 'src/chem/aromatic.ts': 1 },
+    known: {},
     why: "an atom's charge is read in many places, and a contracted label's group (BF4−) or a label's written charge (NMe3+) was missed by each new one: salts split or merged wrongly (#1153, #1165)",
   },
   {
