@@ -25,8 +25,6 @@ export interface FormulasUiHost {
   flash(msg: string, ms?: number): void;
 }
 
-/** Why names aren't changed when another workbook came up under their window. */
-const NOT_SHOWING = 'Another workbook is showing now, so the names were not changed.';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -434,6 +432,11 @@ export class SheetFormulas {
     return true;
   }
 
+  /** Why names aren't changed when their workbook was closed, or another came up, under their window. */
+  private notShowing(): string {
+    return `${this.view.wb ? 'Another workbook is showing now' : 'The workbook is no longer open'}, so the names were not changed.`;
+  }
+
   /** Change a workbook's names in one undoable step (renames carried into every formula); false when another workbook came up under the window. */
   private saveNames(wb: Workbook, label: string, next: DefinedName[], renames: { from: string; to: string; was: DefinedName }[] = []): boolean {
     const v = this.view;
@@ -518,7 +521,7 @@ export class SheetFormulas {
         const next: DefinedName = { name: nm, formula: f, ...(sheet ? { sheet } : {}), ...(comment.value.trim() ? { comment: comment.value.trim() } : {}), ...(was?.hidden ? { hidden: true } : {}) };
         const list = was ? wb.names.map((n) => (n === was ? next : n)) : [...wb.names, next];
         const renames = was && was.name !== nm ? [{ from: was.name, to: nm, was }] : [];
-        if (!this.saveNames(wb, was ? `Edit name ${nm}` : `Define name ${nm}`, list, renames)) return fail(NOT_SHOWING);
+        if (!this.saveNames(wb, was ? `Edit name ${nm}` : `Define name ${nm}`, list, renames)) return fail(this.notShowing());
         finish(true);
       });
       document.body.append(d);
@@ -579,7 +582,15 @@ export class SheetFormulas {
     d.append(form);
 
     let picked: DefinedName | null = null;
+    /** Whether the names listed are still those of the workbook showing; the window closes, and says why, when they aren't. */
+    const showing = (): boolean => {
+      if (v.wb === wb) return true;
+      this.host.flash(this.notShowing(), 6000);
+      if (d.isConnected) d.close();
+      return false;
+    };
     const render = () => {
+      if (!showing()) return;
       body.replaceChildren();
       const q = filter.value.trim().toLowerCase();
       const list = this.shownNames().filter((n) => !q || n.name.toLowerCase().includes(q) || this.shownFormula(n).toLowerCase().includes(q));
@@ -616,13 +627,13 @@ export class SheetFormulas {
       }
       change.disabled = del.disabled = !picked;
     };
-    const edit = async () => { if (picked && await this.editName(picked)) render(); };
-    add.addEventListener('click', async () => { if (await this.editName(null)) render(); });
+    const edit = async () => { if (picked && showing() && await this.editName(picked)) render(); };
+    add.addEventListener('click', async () => { if (showing() && await this.editName(null)) render(); });
     change.addEventListener('click', () => void edit());
     del.addEventListener('click', () => {
       if (!picked) return;
       const gone = picked;
-      if (!this.saveNames(wb, `Delete name ${gone.name}`, wb.names.filter((n) => n !== gone))) { this.host.flash(NOT_SHOWING, 6000); return; }
+      if (!this.saveNames(wb, `Delete name ${gone.name}`, wb.names.filter((n) => n !== gone))) { this.host.flash(this.notShowing(), 6000); d.close(); return; }
       this.host.flash(`${gone.name} deleted: formulas using it show #NAME? (Undo brings it back).`);
       picked = null;
       render();

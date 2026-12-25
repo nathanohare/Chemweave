@@ -7,7 +7,7 @@ import { addInfo } from './info-tip';
 import { popupMenu } from './sheet-view';
 import type { SheetPlace, SheetView } from './sheet-view';
 import { ask, Field } from './ask';
-import type { Cell, CellStyle, Sheet } from '../sheet/workbook';
+import type { Cell, CellStyle, Sheet, Workbook } from '../sheet/workbook';
 import { calculatedAt, cellHoldsContent } from '../sheet/cell-holds';
 import { criteriaNumber } from '../sheet/fn-criteria';
 import { readTyped } from '../sheet/values';
@@ -30,6 +30,8 @@ export interface FormatHost {
   /** One undoable change to the sheet showing, or to the one a window was opened on (`on`: SheetView.place then), which may no longer be the one showing. */
   edit(label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean | void;
   flash(msg: string, ms?: number): void;
+  /** Whether a workbook is still open, showing or not. */
+  isOpen?(book: Workbook): boolean;
 }
 
 const LOOK_OPTIONS = [...PRESET_LOOKS.map((p, i) => ({ value: String(i), label: p.name })), { value: 'custom', label: 'Custom Format…' }];
@@ -202,15 +204,17 @@ export class SheetFormatting {
   }
 
   /** Whether the sheet a rule is for was deleted or closed since its first window (which says so), so no second one is asked. */
-  private gone(s: Sheet): boolean {
-    if (this.host.view.wb?.sheets.includes(s)) return false;
-    this.host.flash('New Rule was not done: its sheet was deleted or closed meanwhile.', 6000);
+  private gone(s: Sheet, label: string): boolean {
+    // (as SheetMode's editOn, which puts the rule there also while another workbook is showing)
+    const open = this.host.isOpen?.(s.wb) ?? this.host.view.wb === s.wb;
+    if (open && s.wb.sheets.includes(s)) return false;
+    this.host.flash(`${label} was not done: ${open ? 'its sheet was deleted' : 'its workbook was closed'}.`, 6000);
     return true;
   }
 
-  private async pickLook(values: Record<string, string>, s?: Sheet): Promise<CfLook | null> {
+  private async pickLook(values: Record<string, string>, s: Sheet, label: string): Promise<CfLook | null> {
     if (values.look !== 'custom') return { ...PRESET_LOOKS[Number(values.look)].look };
-    if (s && this.gone(s)) return null;
+    if (this.gone(s, label)) return null;
     const got = await ask('Custom Format', [
       { name: 'fill', label: 'Fill', type: 'color', value: '#ffeb9c' },
       { name: 'nofill', label: 'No fill', type: 'checkbox', value: 'false' },
@@ -250,7 +254,7 @@ export class SheetFormatting {
     if (!got) return;
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
-    const l = await this.pickLook(got, sheet);
+    const l = await this.pickLook(got, sheet, 'Highlight Cells');
     if (!l) return;
     this.add(ruleOf(got, l, ranges), 'Highlight Cells', ranges, home);
   }
@@ -274,7 +278,7 @@ export class SheetFormatting {
     if (!got) return;
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
-    const l = await this.pickLook(got, sheet);
+    const l = await this.pickLook(got, sheet, `${bottom ? 'Bottom' : 'Top'} Values`);
     if (!l) return;
     this.add({ kind: 'top', n: Math.max(1, Number(got.n) || 10), percent, bottom, look: l }, `${bottom ? 'Bottom' : 'Top'} Values`, ranges, home);
   }
@@ -288,7 +292,7 @@ export class SheetFormatting {
     if (!got) return;
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
-    const l = await this.pickLook(got, sheet);
+    const l = await this.pickLook(got, sheet, `${below ? 'Below' : 'Above'} Average`);
     if (!l) return;
     this.add({ kind: 'average', below, look: l }, `${below ? 'Below' : 'Above'} Average`, ranges, home);
   }
@@ -324,7 +328,7 @@ export class SheetFormatting {
     if (!kind) {
       const k = await ask('New Formatting Rule', [{ name: 'kind', label: 'Format', value: 'cells', options: kinds }]);
       if (!k) return;
-      if (this.gone(sheet)) return;
+      if (this.gone(sheet, 'New Rule')) return;
       kind = k.kind as CfRule['kind'];
     }
     const r = start;

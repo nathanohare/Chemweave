@@ -220,8 +220,9 @@ export class SheetObjects {
       ] },
       { name: 'descr', label: 'Alt text', value: o.descr ?? '', type: 'textarea' as const, placeholder: 'What it shows, for screen readers' },
     ];
-    const got = await ask(pic ? 'Format Picture' : ink ? 'Format Ink' : o.kind === 'text' ? 'Format Text Box' : 'Format Shape', fields, { ok: 'Apply' });
-    const cur = got && this.still(o, on, pic ? 'Format Picture' : ink ? 'Format Ink' : 'Format Shape');
+    const name = pic ? 'Format Picture' : ink ? 'Format Ink' : o.kind === 'text' ? 'Format Text Box' : 'Format Shape';
+    const got = await ask(name, fields, { ok: 'Apply' });
+    const cur = got && this.still(o, on, name);
     if (!got || !cur) return;
     const n = (v: string | undefined, d: number, lo: number, hi: number) => { const x = Number(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
     let next: SheetObject = { ...cur };
@@ -247,13 +248,13 @@ export class SheetObjects {
     if ('rot' in got) put('rot', ((n(got.rot, 0, -3600, 3600) % 360) + 360) % 360 || undefined);
     put('placement', got.placement as SheetObject['placement'], pic ? 'oneCell' : 'twoCell');
     put('descr', got.descr.trim() || undefined);
-    this.view.replaceObject(next, pic ? 'Format Picture' : ink ? 'Format Ink' : 'Format Shape');
+    this.view.replaceObject(next, name);
   }
 
   /** The object a window was opened for, as it is now on its sheet; says so when it is gone or another sheet is showing. */
   private still(o: SheetObject, on: Sheet | null, label: string): SheetObject | null {
     const cur = this.view.sheet === on ? on?.objects.find((x) => x.id === o.id) : undefined;
-    if (!cur) this.host.flash(`${label} was not done: ${this.view.sheet === on ? 'the object is no longer there' : 'another sheet is showing now'}.`, 6000);
+    if (!cur) this.host.flash(`${label} was not done: ${this.view.sheet === on ? 'the object is no longer there' : this.view.sheet ? 'another sheet is showing now' : 'its workbook is no longer open'}.`, 6000);
     return cur ?? null;
   }
 

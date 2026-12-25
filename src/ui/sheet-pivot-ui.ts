@@ -11,6 +11,7 @@ import { ToolWindow, absText } from './tool-window';
 import { ask } from './ask';
 import { addInfo } from './info-tip';
 import type { Sheet, Workbook } from '../sheet/workbook';
+import { contentOf } from '../sheet/cell-holds';
 import { MAX_ROWS, MAX_COLS, rangeName, inRange, sameRange } from '../sheet/refs';
 import { readRef, newChartId, type Chart } from '../sheet/chart';
 import {
@@ -117,7 +118,7 @@ export class SheetPivots {
     // (what the cells it takes hold: agreed to for these, not for what is typed into them while the question is open)
     const held = (): string => {
       const out: string[] = [];
-      for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) { const x = s.cell(r, c); if (x) out.push(JSON.stringify([r, c, x.input, x.structure?.id, x.link])); }
+      for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) { const x = contentOf(s.cell(r, c)); if (x) out.push(`${r},${c} ${x}`); }
       return out.join(' ');
     };
     if (wouldCover(s, pt, R) && !quiet) {

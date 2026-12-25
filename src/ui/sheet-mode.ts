@@ -326,6 +326,7 @@ export class SheetMode {
       view: this.view,
       edit: (label, fn, on) => this.editOn(label, fn, on),
       flash: (m, ms) => this.host.flash(m, ms),
+      isOpen: (book) => this.host.isOpen(book),
     });
     this.charts = new SheetCharts({
       view: this.view,

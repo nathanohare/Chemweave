@@ -7,6 +7,9 @@ import { type Range, rangesOverlap } from './refs';
 export const cellHoldsContent = (c: Cell | undefined): boolean =>
   !!c && (!!c.input || !!c.structure || !!c.link || !!c.compound || !!c.array || !!c.rich);
 
+/** What of its own a cell holds, as text, to tell whether it was changed meanwhile ('' for nothing: formatting alone is none). */
+export const contentOf = (c: Cell | undefined): string => (c && cellHoldsContent(c) ? JSON.stringify([c.input, c.structure?.id, c.link, c.compound, c.array, c.rich]) : '');
+
 /** Whether a merged block over these rows reaches over both column `col` and the one before: a column put in there would widen it, and what goes in the column would be under it. */
 export const mergedAcross = (s: Sheet, col: number, r1: number, r2: number): boolean => s.merges.some((m) => m.c1 < col && m.c2 >= col && m.r1 <= r2 && m.r2 >= r1);
 
