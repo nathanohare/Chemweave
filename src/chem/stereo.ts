@@ -68,7 +68,7 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
 function labelledCentre(doc: Doc, id: number, b: Bond): { g: MiniGraph; at: number; end: (bid: number) => number } | null {
   const a = doc.atoms.get(id)!, adj = (doc.adj.get(id) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
   if (!a.label || adj.length !== 2) return null;
-  const link = labelBridge(doc, a), g = link?.graph ?? atomLabelGraph(a, adj.reduce((t, bid) => t + doc.bonds.get(bid)!.order, 0));
+  const link = labelBridge(doc, a, undefined, false), g = link?.graph ?? atomLabelGraph(a, adj.reduce((t, bid) => t + doc.bonds.get(bid)!.order, 0));
   if (!g || g.atoms.length < 2) return null;
   const end = (bid: number) => (link && bid === link.second ? link.at ?? 0 : 0), at = end(b.id), atom = g.atoms[at];
   const outside = adj.filter((bid) => end(bid) === at), inside = g.bonds.filter((x) => x.a === at || x.b === at).map((x) => ({ to: x.a === at ? x.b : x.a, order: x.order })).filter((x) => g.atoms[x.to].z !== 1 || !!g.atoms[x.to].iso);

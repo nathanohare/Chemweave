@@ -381,7 +381,7 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
 function phosphineBracketed(label: string): string {
   for (const m of label.matchAll(/[A-Z][a-z]?(?![a-z])/g)) {
     if (GROUP_LIKE.has(m[0]) || !isMetal(elementNumber(m[0]) ?? 0)) continue;
-    const from = m.index + m[0].length, name = /^P(?:(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu)|Pr|Bu)[23]?){1,3}(?=(?:Cl|Br|I|F|Me|O(?:Ac|Tf|Ts|Ms|Bz|Piv|H|Me)|OCOCF3|NTf2|CN|BF4|PF6|SbF6)\d?(?:$|[A-Z(])|\((?!P))/.exec(label.slice(from, from + 24))?.[0];
+    const from = m.index + m[0].length, name = /^P(?:(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu)|Pr|Bu)[23]?){1,3}(?=(?:Cl|Br|I|F|Me|O(?:Ac|Tf|Ts|Ms|Bz|Piv|H|Me)|OCOCF3|NTf2|CN|BF4|PF6|SbF6)\d?(?:$|[A-Z(+−-])|\((?!P))/.exec(label.slice(from, from + 24))?.[0];
     if (!name) continue;
     // (the longest that is a whole phosphine: the Me of PdPPh3Me is the metal's, that of PdPPh2MeCl2 the phosphine's; never one that a count follows, PdPPh2Me2Cl)
     for (let end = name.length; end > 3; end--) if (isPhosphine(name.slice(0, end)) && !/^\d/.test(label.slice(from + end))) return `${label.slice(0, from)}(${name.slice(0, end)})${label.slice(from + end)}`;
@@ -399,7 +399,7 @@ const ONE_BOND_GROUP = /^(?:Me|Et|Ph|Bn|Cy|(?:[nist]-?)?(?:Pr|Bu)|Cl|Br|[HDFI](?
  * Counted from the bonds each atom has (two free on a chain, two more for each C, Si, Ge or Sn, one less for each group on it).
  */
 function chainGoesOn(text: string): boolean {
-  if (!/^\((?:C(?:\(|(?:[nist]-?)?(?:Pr|Bu)|Me|Et|Ph|Bn|F(?![a-z]))|(?:Si|Ge|Sn)(?!-?(?:Pr|Bu)))/.test(text) || text.length > 200) return false;
+  if (!/^\(O?(?:C(?:\(|(?:[nist]-?)?(?:Pr|Bu)|Me|Et|Ph|Bn|Cy|Cl|Br|[FDI](?![a-z]))|(?:Si|Ge|Sn)(?!-?(?:Pr|Bu)))/.test(text) || text.length > 200) return false;
   let left = 2, i = 0;
   const open: number[] = [];
   // bounded: i grows by at least one character each time

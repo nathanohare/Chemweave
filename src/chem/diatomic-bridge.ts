@@ -3,6 +3,7 @@
 import { isMetalAtom, isWedge, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { lowestValence } from './elements';
 import { atomLabelGraph, diatomicOrder, labelBonds, labelDir, labelJoinAt, labelLook, labelSpec, layoutLabel, linkRead, NICKNAMES, type MiniGraph } from './labels';
+import { stereoAnchor } from './stereo';
 
 /**
  * How an N2 or O2 label between two atoms is joined: its two atoms, and the bond that meets the second of
@@ -118,8 +119,9 @@ function shownTurned(doc: Doc, a: Atom): boolean {
 }
 
 /** Whether `b` is drawn up or down at the label, a wedge from it or a plain bold, hashed or dashed bond, and `other` is not. */
-function onlyWedge(a: Atom, b: Bond, other: Bond): boolean {
-  const said = (x: Bond) => (isWedge(x.display) ? x.a1 === a.id : x.display === 'bold' || x.display === 'hash' || x.display === 'dash');
+function onlyWedge(doc: Doc, a: Atom, b: Bond, other: Bond): boolean {
+  // (a plain one can describe the atom at its other end instead)
+  const said = (x: Bond) => (isWedge(x.display) ? x.a1 === a.id : (x.display === 'bold' || x.display === 'hash' || x.display === 'dash') && stereoAnchor(doc, x) === a.id);
   return said(b) && !said(other);
 }
 
@@ -129,7 +131,7 @@ function onlyWedge(a: Atom, b: Bond, other: Bond): boolean {
  * page (CONH shown turned round, HNOC, by its shown ends); where the bonds say which character each meets, that decides. Null for any other label, joined as before by its
  * first atom, and where a bond is drawn to a later atom that can be told (labelJoinAt).
  */
-function linkBridge(doc: Doc, a: Atom): LabelBridge | null {
+function linkBridge(doc: Doc, a: Atom, wedges: boolean): LabelBridge | null {
   if (!a.label || a.group || a.charge || a.radical || isMetalAtom(a)) return null;
   const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
   if (bonds.length !== 2 || bonds.some((b) => outsideValence(b) || ![1, 2, 3].includes(b.order))) return null;
@@ -154,22 +156,23 @@ function linkBridge(doc: Doc, a: Atom): LabelBridge | null {
   if (!link) return null;
   const [left, right] = read ? [l, r] : [r, l];
   const [near, far] = link.left ? [right, left] : [left, right];
-  return { graph: link.graph, second: far.id, at: link.left || link.right, ...(onlyWedge(a, far, near) ? { later: true } : {}) };
+  return { graph: link.graph, second: far.id, at: link.left || link.right, ...(wedges && onlyWedge(doc, a, far, near) ? { later: true } : {}) };
 }
 
 /**
  * How a label between two atoms has a bond at each end: N2 and O2 (diatomicBridge) and any group such as CH2CH2 or CONH.
  * Every reader of a drawing asks this. `second`: the bond wanted on the later atom, where the label starts a group.
+ * `wedges`: false leaves out `later`, for stereoAnchor, which that is worked out with.
  */
-export function labelBridge(doc: Doc, a: Atom | undefined, second?: (b: Bond) => boolean): LabelBridge | null {
+export function labelBridge(doc: Doc, a: Atom | undefined, second?: (b: Bond) => boolean, wedges = true): LabelBridge | null {
   const two = diatomicBridge(doc, a, second);
   if (two) return { ...two, at: 1 };
   if (!a || (doc.adj.get(a.id) ?? []).length !== 2 || !a.label || diatomicOrder(a.label)) return null;
-  const link = linkBridge(doc, a);
+  const link = linkBridge(doc, a, wedges);
   if (!link || !second || second(doc.bonds.get(link.second)!)) return link;
   const other = (doc.adj.get(a.id) ?? []).find((id) => id !== link.second)!;
   if (!second(doc.bonds.get(other)!)) return link;
   // (the group told from its other end)
   const swap = (k: number) => (k === 0 ? link.at : k === link.at ? 0 : k);
-  return { graph: { atoms: link.graph.atoms.map((_, k) => link.graph.atoms[swap(k)]), bonds: link.graph.bonds.map((b) => ({ ...b, a: swap(b.a), b: swap(b.b) })) }, second: other, at: link.at, ...(onlyWedge(a, doc.bonds.get(other)!, doc.bonds.get(link.second)!) ? { later: true } : {}) };
+  return { graph: { atoms: link.graph.atoms.map((_, k) => link.graph.atoms[swap(k)]), bonds: link.graph.bonds.map((b) => ({ ...b, a: swap(b.a), b: swap(b.b) })) }, second: other, at: link.at, ...(wedges && onlyWedge(doc, a, doc.bonds.get(other)!, doc.bonds.get(link.second)!) ? { later: true } : {}) };
 }

@@ -2302,8 +2302,8 @@ function metalAnions(items: Item[], ext: number): Item[] | null {
     const acid = hydroxide ? null : acidAnion(run), sulfonate = acid || !(starts(i) || carbonNick(it) || plainItem(it, 'C')) ? null : sulfonateAnion(run);
     // (OMs, OTs and OPh, one ligand each, not an oxo with a sulfonyl or aryl on the metal; but VOPc is an oxo's)
     // (two of them without brackets, PdPPh3OAc2 or PdOAc2: each an acetate, no oxo with two acetyls)
-    if (starts(i) && plainItem(it, 'O', 1) && next && 'tok' in next && /^(?:Ac|Piv|Bz|Tf|Ts|Ms)$/.test(next.tok.text) && next.tok.count > 1 && next.tok.count < 5 && !next.tok.charge) {
-      out.push({ group: [it, { tok: { ...next.tok, count: 1 } }], count: next.tok.count, charge: '' });
+    if (starts(i) && plainItem(it, 'O', 1) && next && 'tok' in next && /^(?:Ac|Piv|Bz|Tf|Ts|Ms)$/.test(next.tok.text) && next.tok.count > 1 && next.tok.count < 5) {
+      out.push({ group: [it, { tok: { ...next.tok, count: 1, charge: '' } }], count: next.tok.count, charge: next.tok.charge });
       i++;
       continue;
     }
@@ -3189,6 +3189,14 @@ const bareChalcogen = (it: Item | undefined): it is { tok: Token } => !!it && 't
  * they hang from moved to the front, where that atom has the one bond left; null for any other.
  */
 function leadingBranch(items: Item[]): Item[] | null {
+  // (kept: brackets in brackets are asked about again at each level, twice as often with each one more)
+  let turned = branches.get(items);
+  if (turned === undefined) branches.set(items, turned = readBranch(items));
+  return turned;
+}
+const branches = new WeakMap<Item[], Item[] | null>();
+
+function readBranch(items: Item[]): Item[] | null {
   if (items.length < 2 || !(terminal(items[0]) || plainItem(items[0], 'H', 1))) return null;
   // (an ester written from its alkyl, the (EtO2C) of (EtO2C)2CN2: CO2Et)
   const [first, o, c, d] = items;
@@ -3201,18 +3209,25 @@ function leadingBranch(items: Item[]): Item[] | null {
   return turned && LabelBuilder.isBranch(turned) ? turned : null;
 }
 
+/** (HO)2B, (MeO)3Si: whether a group in brackets hangs off the atom after it. */
+function groupHangs(group: Item[]): boolean {
+  if (leadingBranch(group)) return true;
+  const b = new LabelBuilder(0);
+  b.seq(group);
+  if (b.g.atoms.length === 1 && oneBond(b.g.atoms[0].z)) return true;
+  let open = 0;
+  for (let i = 0; i < b.g.atoms.length; i++) open += b.open(i);
+  return open <= 1 || b.oneFree();
+}
+const terminals = new WeakMap<Item[], boolean>();
+
 /** A terminal piece of a label: an abbreviation, R group or one-bond element (F, Cl). */
 function terminal(it: Item): boolean {
   if (isBond(it)) return false;
   if (!('tok' in it)) {
-    // (HO)2B, (MeO)3Si: groups that hang off the atom after them
-    if (leadingBranch(it.group)) return true;
-    const b = new LabelBuilder(0);
-    b.seq(it.group);
-    if (b.g.atoms.length === 1 && oneBond(b.g.atoms[0].z)) return true;
-    let open = 0;
-    for (let i = 0; i < b.g.atoms.length; i++) open += b.open(i);
-    return open <= 1 || b.oneFree();
+    let hangs = terminals.get(it.group);
+    if (hangs === undefined) terminals.set(it.group, hangs = groupHangs(it.group));
+    return hangs;
   }
   const t = it.tok;
   // (a phenylene has a bond at each end: MeOC6H4 is joined by its ring)
@@ -3737,11 +3752,13 @@ function diazoItems(items: Item[], ext = 0, inside = false): Item[] {
     // (a run of CH2 in brackets with more after it too, (CH2)3CH3)
     return before && (carbon(next, k + 1) || one(next) || (!!next && 'group' in next && !next.charge && !!items[k + 2] && carbon(next.group[0]))) ? [...items.slice(0, k), n1(), { bond: 2 }, n1(), ...more(items.slice(k + 1))] : items;
   };
+  // (after an N2 that can only be the carbon's, in brackets, by a double bond, written first or on a carbon with no hydrogens, a silyl, phosphoryl, sulfonyl or halogen too: PhC(N2)SiMe3)
+  const hetero = (it: Item | undefined) => !!it && 'tok' in it && it.tok.kind === 'el' && !it.tok.charge && ['Si', 'Ge', 'Sn', 'B', 'P', 'S', 'Se', 'F', 'Cl', 'Br', 'I'].includes(it.tok.text);
   const goesOn = (it: Item | undefined) => !it || el(it, 'C') || (!isBond(it) && ('group' in it || it.tok.kind !== 'el'));
   // (written first: N2CHCO2Et, N2=CHCO2Et, N2C(CO2Me)2)
   if (k === 0) {
     // (and from the other end, N2HC)
-    if (hydrogens(items[1]) && hydrogens(items[1]) < 3 && el(items[2], 'C') && goesOn(items[3]) && !oxygen(items[3])) return [items[2], items[1], group, ...more(items.slice(3))];
+    if (hydrogens(items[1]) && hydrogens(items[1]) < 3 && el(items[2], 'C') && (goesOn(items[3]) || hetero(items[3])) && !oxygen(items[3])) return [items[2], items[1], group, ...more(items.slice(3))];
     const c = double(items[1]) ? 2 : 1, h = hydrogens(items[c + 1]);
     if (!el(items[c], 'C') || h > 2 || (!h && c === 1 && oxygen(items[2]))) return c === 1 ? azo() : items;
     return [...items.slice(c, h ? c + 2 : c + 1), group, ...more(items.slice(h ? c + 2 : c + 1))];
@@ -3749,15 +3766,20 @@ function diazoItems(items: Item[], ext = 0, inside = false): Item[] {
   const end = double(items[k - 1]) ? k - 1 : k, c = hydrogens(items[end - 1]) ? end - 2 : end - 1;
   // (with the groups before and after it and its hydrogens the carbon has two bonds left for the N2: not CH2N2CH3, a chain)
   // (groups written before their carbon each take a bond of it, the Me3 of Me3CN2CMe3; joined to an N2 before, it has that bond too)
+  // (a nitrile's carbon has none left: NCN2CN)
+  if (k === 2 && c === 1 && el(items[0], 'N') && items[3] && !('group' in items[k])) {
+    const out = azo();
+    return out === items ? items : [{ tok: { kind: 'nick', text: 'CN', count: 1, charge: '' } }, ...out.slice(2)];
+  }
   const lead = items.slice(0, Math.max(0, c)), counted = lead.length && lead.every((it) => terminal(it)) ? lead.reduce((t, it) => t + (isBond(it) ? 0 : 'tok' in it ? Math.max(1, it.tok.count) : it.count), 0) : c > 0 ? 1 : inside && k + 1 < items.length && !('group' in items[k]) ? ext : 0;
-  if (!el(items[c], 'C') || counted + hydrogens(items[end - 1]) + (k + 1 < items.length ? 1 : 0) > 2 || !goesOn(items[k + 1])) {
+  if (!el(items[c], 'C') || counted + hydrogens(items[end - 1]) + (k + 1 < items.length ? 1 : 0) > 2 || !(goesOn(items[k + 1]) || ((end !== k || 'group' in items[k] || (!hydrogens(items[end - 1]) && (c > 0 || ext > 0))) && hetero(items[k + 1])))) {
     // (three groups on it and nothing after the N2, Me3CN2: flagged as one with a bond too many)
     const read = end === k ? azo() : items;
     if (read !== items || counted < 3 || items[k + 1] || !el(items[c], 'C')) return read;
   }
   const two = c === 1 && k === items.length - 1 && end - 1 === c ? items[0] : undefined;
   if (two && 'group' in two && two.count === 2) return [items[c], group, { ...two, rev: true }];
-  if (end === k && c === k - 1 && !('group' in items[k]) && el(items[c - 1], 'O', 2)) return azo();
+  if (end === k && c === k - 1 && !('group' in items[k]) && el(items[c - 1], 'O', 2) && !el(items[c - 2], 'S')) return azo();
   return [...items.slice(0, end), group, ...more(items.slice(k + 1))];
 }
 
@@ -4605,7 +4627,9 @@ function acylFirst(label: string): Part | null {
   // (HO2CH, formic acid: the C's hydrogen, which no charge takes the place of)
   if (rest === 'H') r.g.atoms[0].hCount = 1;
   else {
-    const body = groupWritten(rest);
+    // (an N2 on the ester's C, which has no bond left for a diazo group, is an azo group: EtO2CN2CH2N2CO2Et)
+    const n2 = /^(?:N2|\(N2\))(?=C)/.exec(rest)?.[0].length, body = groupWritten(n2 ? `N=N${rest.slice(n2)}` : rest);
+    if (n2 && body?.pos) body.pos = new Map([...body.pos].filter(([at]) => at !== 1).map(([at, i]) => [at < 1 ? n2 - 2 : at < 3 ? n2 - 1 : at + n2 - 3, i]));
     if (!body || body.g.atoms[0].dummy !== isGenericLabel(rest) || isMetal(body.g.atoms[0].z)) return null;
     r = joinedParts(r, 0, body, start);
     for (const [c, i] of r.pos!) pos.set(c, i);
