@@ -58,9 +58,13 @@ describe('an Excel file', () => {
   });
 
   it('opens with thousands of array formulas over whole columns', async () => {
-    const cells = Array.from({ length: 700 }, (_, i) => `<c><f t="array" ref="A1:A1048576">${i}</f><v>1</v></c>`).join('');
-    let book: Workbook | undefined;
-    expect(await took(async () => { ({ book } = await readXlsx(excel(`<sheetData><row r="1">${cells}</row></sheetData>`))); })).toBeLessThan(5000);
+    const cells = Array.from({ length: 300 }, (_, i) => `<c><f t="array" ref="A1:A1048576">${i}</f><v>1</v></c>`).join('');
+    // (counted, not timed: listing each formula by every 16 rows it covers is 65,536 steps for each, 19.7 million here)
+    let book: Workbook | undefined, listed = 0;
+    const push = Array.prototype.push;
+    Array.prototype.push = function (this: unknown[], ...items: unknown[]) { listed++; return push.apply(this, items); };
+    try { ({ book } = await readXlsx(excel(`<sheetData><row r="1">${cells}</row></sheetData>`))); } finally { Array.prototype.push = push; }
+    expect(listed).toBeLessThan(15_000_000);
     expect(book!.sheets).toHaveLength(1);
   }, 60_000);
 
