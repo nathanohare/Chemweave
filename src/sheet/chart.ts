@@ -131,6 +131,9 @@ export function titleMarkup(runs: readonly TitleRun[]): string {
   return runs.map((r) => (r.text === '\n' ? ' ' : r.sub ? `_{${r.text}}` : r.sup ? `^{${r.text}}` : r.text.replace(/([\\_^])/g, '\\$1'))).join('');
 }
 
+/** A title without its markup (H2O for H_{2}O), for names and messages of plain text. */
+export const plainTitle = (title: string | undefined): string => (title ?? '').replace(/[_^]\{([^{}]*)\}/g, '$1').replace(/\\([\\_^])/g, '$1').trim();
+
 /**
  * The runs a title is drawn and saved with: its own (`runs`, read from a file) while the title is
  * still what they say; null once the title was changed here (it is then plain text with k_{obs}
@@ -556,7 +559,7 @@ export const catTexts = (d: Pick<SeriesData, 'cats' | 'texts'>): string[] => d.t
 export function pieShareFormat(fmt: string | undefined): string | undefined {
   if (!fmt) return undefined;
   if (fmt.replace(/"[^"]*"|\\./g, '').includes('%')) return fmt;
-  return /^[#0]{1,20}(?:\.0{1,20})?$/.test(fmt) ? `${fmt}%` : undefined;
+  return /^(?:#,#{0,2})?[#0]{1,20}(?:\.0{1,20})?$/.test(fmt) ? `${fmt}%` : undefined;
 }
 
 /** How a category at a level (a series) is drawn, by its label: the texts of the first cell with that label. */

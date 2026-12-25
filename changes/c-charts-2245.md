@@ -1,5 +1,5 @@
 Fixed: Charts: a 100% stacked chart with a percent format of its own on its value axis goes back to plain numbers when 100% Stacked is turned off.
-Fixed: Charts: the value axis reaches as far as a fitted curve that peaks between two points.
+Fixed: Charts: the value axis reaches as far as a fitted polynomial that peaks between two points.
 Fixed: Charts: groups of a box and whisker chart in two levels are one box each, also where their labels read the same together.
 Fixed: Charts: the inner labels of a box and whisker chart in two levels show as their cells do, such as 5% and not 0.05.
 Fixed: PowerPoint and Word files: a box and whisker chart with numbers as labels in two levels keeps the outer level.

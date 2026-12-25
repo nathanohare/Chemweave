@@ -156,10 +156,12 @@ interface TextOpts {
   plain?: boolean;
   /** Plain text that a cell shows with something lowered or raised, as the cell shows it (labelLook). */
   looks?: LabelLooks;
+  /** The whole label a text cut short is of: it is drawn as that one is, not as another that starts the same. */
+  of?: string;
 }
 
-/** How the cells show a drawing's labels, and what labels cut short or in brackets were found to be (kept apart: `cells` is searched). */
-interface LabelLooks { cells: Map<string, Piece[]>; cut: Map<string, Piece[] | null> }
+/** How the cells show a drawing's labels, and what labels in brackets were found to be. */
+interface LabelLooks { cells: Map<string, Piece[]>; inBrackets: Map<string, Piece[] | null> }
 
 /** A title typed as markup (k_{obs}) as title runs. */
 export function markupRuns(markup: string): TitleRun[] {
@@ -184,7 +186,7 @@ export function titleLines(runs: readonly TitleRun[] | null): TitleRun[][] | nul
 const fontOf = (size: number, bold: boolean | undefined, family: string, italic?: boolean) => `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${size}px ${family}`;
 
 /** How a label's first letters are drawn, with the ellipsis they are cut short with; null for one drawn as it is. */
-function cutLook(whole: Piece[] | undefined, letters: number): Piece[] | null {
+function cutLook(whole: Piece[] | null, letters: number): Piece[] | null {
   if (!whole) return null;
   let left = letters;
   const got = whole.flatMap((p) => { const t = p.text.slice(0, left); left -= t.length; return t ? [{ ...p, text: t }] : []; });
@@ -192,30 +194,24 @@ function cutLook(whole: Piece[] | undefined, letters: number): Piece[] | null {
 }
 
 /**
- * How a label is drawn, as its cell shows it (KMnO₄): the label itself, one cut short to fit (KMn…),
- * or one in brackets after other words (a fitted line's in the legend); null for text as it is.
+ * How a label is drawn, as its cell shows it (KMnO₄): the label itself, or one in brackets after other words (a fitted line's in the legend); null for text as it is.
  */
-function labelLook(s: string, { cells, cut }: LabelLooks): Piece[] | null {
+function labelLook(s: string, { cells, inBrackets }: LabelLooks): Piece[] | null {
   const own = cells.get(s);
-  if (own || !/[…)]$/.test(s)) return own ?? null;
-  const known = cut.get(s);
+  if (own || !s.endsWith(')')) return own ?? null;
+  const known = inBrackets.get(s);
   if (known !== undefined) return known;
-  let got: Piece[] | null = null;
-  if (s.endsWith('…')) {
-    const start = s.slice(0, -1);
-    got = cutLook(start ? [...cells].find(([t]) => t.startsWith(start))?.[1] : undefined, start.length);
-  } else {
-    const at = s.indexOf(' ('), inner = at > 0 ? cells.get(s.slice(at + 2, -1)) : null;
-    if (inner) got = [{ text: s.slice(0, at + 2), pos: 'base' }, ...inner, { text: ')', pos: 'base' }];
-  }
-  cut.set(s, got);
+  const at = s.indexOf(' ('), inner = at > 0 ? cells.get(s.slice(at + 2, -1)) : null;
+  const got: Piece[] | null = inner ? [{ text: s.slice(0, at + 2), pos: 'base' }, ...inner, { text: ')', pos: 'base' }] : null;
+  inBrackets.set(s, got);
   return got;
 }
 
 /** The pieces text is drawn in: its markup's, or a title's own runs with their looks. */
 function pieces(text: string, o: TextOpts): (Run & { b?: boolean; i?: boolean; u?: boolean })[] {
   if (o.plain) {
-    const look = o.looks?.cells.size ? labelLook(text, o.looks) : null;
+    const whole = o.of !== undefined && o.of !== text && text.endsWith('…') ? o.of : null;
+    const look = !o.looks?.cells.size ? null : whole === null ? labelLook(text, o.looks) : cutLook(labelLook(whole, o.looks), text.length - 1);
     return look ? look.map((p) => ({ t: p.text, pos: p.pos, ...(p.italic ? { i: true } : {}) })) : [{ t: text, pos: 'base' }];
   }
   if (!o.rich) return textRuns(text);
@@ -261,12 +257,9 @@ function fitText(ctx: Ctx, s: string, room: number, o: TextOpts): string {
   let fits = 0, over = s.length;
   while (over - fits > 1) {
     const n = (fits + over) >> 1;
-    if (measure(ctx, s.slice(0, n) + '…', o) <= room) fits = n; else over = n;
+    if (measure(ctx, s.slice(0, n) + '…', { ...o, of: s }) <= room) fits = n; else over = n;
   }
-  const cut = fits ? s.slice(0, fits) + '…' : '';
-  // (drawn as this label is, not as another that starts the same)
-  if (cut && o.looks) o.looks.cut.set(cut, cutLook(o.looks.cells.get(s), fits));
-  return cut;
+  return fits ? s.slice(0, fits) + '…' : '';
 }
 
 /** Draw text with its baseline at y (for upward text, x is the baseline). Returns its width. */
@@ -726,7 +719,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const turns = (i: number, a: number, b: number): number[] => (bases?.[i] ? bases[i].pts.map((p) => p[0]).filter((x) => x > a && x < b) : []);
   const family = chart.font ? `${cssFamily(chart.font)}, ${CHART_FONT}` : CHART_FONT;
   const fs = chart.fontSize ?? 12;
-  const looks: LabelLooks = { cells: new Map(data0.flatMap((d) => [...(d.looks ?? [])])), cut: new Map() };
+  const looks: LabelLooks = { cells: new Map(data0.flatMap((d) => [...(d.looks ?? [])])), inBrackets: new Map() };
   const ink = chartInk(chart);
   const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, looks, color: ink, ...more });
   const kind = chart.kind;
@@ -779,14 +772,14 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     // (an entry takes no more than the room the legend has, its name cut short to fit: a long one ran off the chart)
     const entryRoom = chart.legend === 'right' ? w * 0.4 : Math.max(sw + 6, right - left);
     const names = legend.map((l) => fitText(ctx, l.name, entryRoom - sw - 6, opt(fs, { plain: true })));
-    const widths = names.map((n) => measure(ctx, n, opt(fs, { plain: true })) + sw + 6);
+    const widths = names.map((n, i) => measure(ctx, n, opt(fs, { plain: true, of: legend[i].name })) + sw + 6);
     const rowH = fs * 1.5;
     if (chart.legend === 'right') {
       const lw = most(widths);
       const lh = rowH * legend.length;
       const lx = right - lw;
       let ly = Math.max(top, top + (bottom - top - lh) / 2);
-      legend.forEach((l, i) => { legendKey(ctx, l, lx, ly + rowH / 2, sw); text(ctx, names[i], lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true })); ly += rowH; });
+      legend.forEach((l, i) => { legendKey(ctx, l, lx, ly + rowH / 2, sw); text(ctx, names[i], lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true, of: l.name })); ly += rowH; });
       right = lx - 10;
     } else {
       // rows of entries, centred
@@ -800,7 +793,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       let ly = chart.legend === 'top' ? top : bottom - lh;
       for (const r of rows) {
         let lx = (left + right) / 2 - r.w / 2;
-        for (const i of r.items) { legendKey(ctx, legend[i], lx, ly + rowH / 2, sw); text(ctx, names[i], lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true })); lx += widths[i] + 12; }
+        for (const i of r.items) { legendKey(ctx, legend[i], lx, ly + rowH / 2, sw); text(ctx, names[i], lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true, of: legend[i].name })); lx += widths[i] + 12; }
         ly += rowH;
       }
       if (chart.legend === 'top') top += lh + 4; else bottom -= lh + 4;
@@ -908,9 +901,11 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
     const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (xy) { growX(a); growX(b); }
-    // (a curve can turn between its ends and the points, as a parabola does: the axis reaches as far as it is drawn)
-    const steps = f.kind === 'linear' ? [] : Array.from({ length: 79 }, (_, k) => a + ((b - a) * (k + 1)) / 80);
-    for (const x of [a, ...steps, ...turns(i, a, b), b]) growY(lift(i, x, fitAt(f, x)));
+    // (a polynomial can turn between two points: the axis reaches its peak, unless it runs far away from the data there)
+    const side = onRight(i) ? 'r' : 'l', [low, high] = lim[side], from = least(xs), to = most(xs);
+    const peaks = !f.kind.startsWith('poly') || logSide[side] ? [] : Array.from({ length: 79 }, (_, k) => lift(i, from + ((to - from) * (k + 1)) / 80, fitAt(f, from + ((to - from) * (k + 1)) / 80))).filter((v) => Number.isFinite(v));
+    for (const v of [least(peaks), most(peaks)]) if (v >= low - (high - low) && v <= high + (high - low)) grow(v, side);
+    for (const x of [a, ...turns(i, a, b), b]) growY(lift(i, x, fitAt(f, x)));
   });
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
   if (xlo === Infinity) { xlo = 0; xhi = 1; }
@@ -1389,10 +1384,10 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const tick = opt(tickFs, { plain: true });
   if (horizontal) {
     for (const t of vAxis.ticks) text(ctx, vAxis.label(t), valAt(t), plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' });
-    labelCats(ctx, cats.slice(0, ncat), (j) => catAt(j), plot.h / Math.max(1, ncat), tickFs * 1.3, (l, p) => text(ctx, fitText(ctx, l, leftRoom, tick), plot.x - 6, p + tickFs * 0.35, { ...tick, align: 'right' }));
+    labelCats(ctx, cats.slice(0, ncat), (j) => catAt(j), plot.h / Math.max(1, ncat), tickFs * 1.3, (l, p) => text(ctx, fitText(ctx, l, leftRoom, tick), plot.x - 6, p + tickFs * 0.35, { ...tick, align: 'right', of: l }));
     let at = plot.x - 6 - leftRoom;
     // (each in its own column, cut short to its width: a long label would run off the chart's left edge)
-    outer.forEach((l, k) => { at -= 8; labelGroups(l, catAt, () => tickFs * 1.3, (t, p) => text(ctx, fitText(ctx, t, outerW[k], tick), at, p + tickFs * 0.35, { ...tick, align: 'right' })); at -= outerW[k]; });
+    outer.forEach((l, k) => { at -= 8; labelGroups(l, catAt, () => tickFs * 1.3, (t, p) => text(ctx, fitText(ctx, t, outerW[k], tick), at, p + tickFs * 0.35, { ...tick, align: 'right', of: t })); at -= outerW[k]; });
   } else {
     for (const t of vAxis.ticks) text(ctx, vAxis.label(t), plot.x - 6, valAt(t) + tickFs * 0.35, { ...tick, align: 'right' });
     if (v2Axis) for (const t of v2Axis.ticks) text(ctx, v2Axis.label(t), plot.x + plot.w + 6, Y(v2Axis.frac(t)) + tickFs * 0.35, tick);
@@ -1400,13 +1395,13 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     else {
       // (a label is centered on its category and cut short where it would run off the chart's side)
       const widest = widestOf(ctx, cats.slice(0, ncat), tick, 1);
-      labelCats(ctx, cats.slice(0, ncat), catAt, band, widest + 8, (l, p) => text(ctx, fitText(ctx, l, Math.max(10, 2 * Math.min(p, w - p) - 4), tick), p, plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' }));
+      labelCats(ctx, cats.slice(0, ncat), catAt, band, widest + 8, (l, p) => text(ctx, fitText(ctx, l, Math.max(10, 2 * Math.min(p, w - p) - 4), tick), p, plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center', of: l }));
       // (each cut to the chart's width and kept inside its edges: a long group label centered over a category near the
       // side ran off it; the next label is thinned from the place this one is drawn at, not the one it was centered on)
       const fits = (t: string) => fitText(ctx, t, Math.max(10, w - 2 * pad), tick);
-      const inside = (t: string, p: number) => { const half = measure(ctx, fits(t), tick) / 2; return Math.min(Math.max(p, pad + half), w - pad - half); };
-      outer.forEach((l, k) => labelGroups(l, catAt, (t) => measure(ctx, fits(t), tick) + 8,
-        (t, p) => text(ctx, fits(t), p, plot.y + plot.h + tickFs * 1.2 + (k + 1) * (tickFs * 1.4 + 2), { ...tick, align: 'center' }), inside));
+      const inside = (t: string, p: number) => { const half = measure(ctx, fits(t), { ...tick, of: t }) / 2; return Math.min(Math.max(p, pad + half), w - pad - half); };
+      outer.forEach((l, k) => labelGroups(l, catAt, (t) => measure(ctx, fits(t), { ...tick, of: t }) + 8,
+        (t, p) => text(ctx, fits(t), p, plot.y + plot.h + tickFs * 1.2 + (k + 1) * (tickFs * 1.4 + 2), { ...tick, align: 'center', of: t }), inside));
     }
   }
 
@@ -1600,12 +1595,12 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
     // (cut short where it would run off its side of the chart)
     const align = Math.abs(cos) < 0.2 ? 'center' : cos > 0 ? 'left' : 'right', toRight = area.x + area.w - x, toLeft = x - area.x;
     const room = align === 'center' ? 2 * Math.min(toRight, toLeft) : align === 'left' ? toRight : toLeft;
-    const name = fitText(ctx, c, room, opt(tickFs, { plain: true })), wide = measure(ctx, name, opt(tickFs, { plain: true }));
+    const name = fitText(ctx, c, room, opt(tickFs, { plain: true })), wide = measure(ctx, name, opt(tickFs, { plain: true, of: c }));
     if (!wide) return;
     const box = { x: align === 'center' ? x - wide / 2 : align === 'left' ? x : x - wide, y, w: wide, h: tickFs };
     if (placed.length && (over(box, placed[placed.length - 1]) || over(box, placed[0]))) return;
     placed.push(box);
-    text(ctx, name, x, y, opt(tickFs, { plain: true, align }));
+    text(ctx, name, x, y, opt(tickFs, { plain: true, align, of: c }));
   });
   return { plot, fitLabels: [], fits: [] };
 }

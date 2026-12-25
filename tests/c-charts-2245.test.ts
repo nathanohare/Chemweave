@@ -6,9 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { cachesOf } from '../src/io/office-chart';
 import { chartXml } from '../src/io/xlsx-chart';
 import { chartItems } from '../src/render/chart-draw';
-import { chartData, chartFromRange, type Chart, type SeriesData } from '../src/sheet/chart';
+import { chartData, chartFromRange, plainTitle, type Chart, type SeriesData } from '../src/sheet/chart';
 import { Workbook } from '../src/sheet/workbook';
-import { withStacking } from '../src/ui/sheet-chart-ui';
+import { withKind, withStacking } from '../src/ui/sheet-chart-ui';
 
 const base = (more: Partial<Chart>): Chart => ({ id: 1, kind: 'column', series: [{ y: 'A1:A2' }], x: {}, y: {}, legend: 'none', at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 480, h: 290, ...more });
 const one = (more: Partial<SeriesData>): SeriesData => ({ name: 's', cats: [], xs: [], ys: [], color: '#4472c4', index: 0, ...more }) as SeriesData;
@@ -23,6 +23,8 @@ describe('a 100% stacked chart with a percent format of its own', () => {
     expect(withStacking(c, true, false).y.numFmt).toBeUndefined();
     expect(withStacking({ ...c, y: { numFmt: '0.0"%"' } }, true, false).y.numFmt).toBe('0.0"%"');
     expect(withStacking(base({ stacked: true, y: { numFmt: '0.0%' } }), true, true).y.numFmt).toBe('0.0%');
+    // (still 100% stacked as bars: its format stays)
+    expect(withKind(c, 'bar').x.numFmt).toBe('0.0%');
   });
 });
 
@@ -32,6 +34,9 @@ describe('a fitted curve that peaks between two points', () => {
     const xs = [1, 2, 3, 4], ys = [64, 96, 96, 64];
     const top = (color: string) => Math.max(...texts(base({ kind: 'scatter', series: [{ x: 'A1:A4', y: 'B1:B4', fit: { kind: 'poly2', color } }] }), [one({ xs, cats: xs.map(String), ys: ys.map((y) => y * 1.03) })]).map((x) => Number(x.t)).filter(Number.isFinite));
     expect(top('#000000')).toBeGreaterThanOrEqual(103);
+    // (a curve that runs far away between the points doesn't flatten them)
+    const wild = [1, 2, 3, 4, 5, 6, 30];
+    expect(Math.max(...texts(base({ kind: 'scatter', series: [{ x: 'A1:A7', y: 'B1:B7', fit: { kind: 'poly6' } }] }), [one({ xs: wild, cats: wild.map(String), ys: [5, 6, 5, 6, 5, 6, 5] })]).map((x) => Number(x.t)).filter(Number.isFinite))).toBeLessThanOrEqual(35);
   });
 });
 
@@ -64,6 +69,7 @@ describe('Label Number Format of a pie that shows percentages', () => {
     const c = base({ kind: 'pie', series: [{ x: 'A1:A2', y: 'B1:B2', labels: true, labelFmt: '0.00' }] }), d = [one({ cats: ['a', 'b'], xs: [1, 2], ys: [1, 2] })];
     expect(texts(c, d).map((x) => x.t)).toEqual(expect.arrayContaining(['33.33%', '66.67%']));
     expect(chartXml(c, d)).toContain('formatCode="0.00%"');
+    expect(chartXml({ ...c, series: [{ ...c.series[0], labelFmt: '#,##0.0' }] }, d)).toContain('formatCode="#,##0.0%"');
     expect(chartXml({ ...c, series: [{ ...c.series[0], pieLabels: 'value' }] }, d)).toContain('formatCode="0.00"');
   });
 });
@@ -76,6 +82,8 @@ describe('a chart title taken from a column heading', () => {
     const c = chartFromRange(s, { r1: 0, c1: 0, r2: 2, c2: 1 }, 'column');
     expect(c.title).toBe('H_{2}O (mL)');
     expect(lowered(c, chartData(wb, s, c), 'H', '2')).toBe(true);
+    expect(chartFromRange(s, { r1: 0, c1: 0, r2: 2, c2: 1 }, 'scatter').y.title).toBe('H_{2}O (mL)');
+    expect([plainTitle(c.title), plainTitle('a\\_b'), plainTitle(undefined)]).toEqual(['H2O (mL)', 'a_b', '']);
     wb.edit('plain', () => s.setCell(0, 1, { input: 'k_obs' }));
     expect(chartFromRange(s, { r1: 0, c1: 0, r2: 2, c2: 1 }, 'column').title).toBe('k_obs');
   });
@@ -88,10 +96,14 @@ describe('category names of a chart', () => {
     expect(lowered(base({ oneLevel: true }), d, 'Run A H', '2') || lowered(base({ oneLevel: true }), d, 'H', '2')).toBe(true);
   });
   it('are not drawn as another that starts the same when cut short', () => {
-    const long = 'H2O2 by weight of the whole mixture after a day', other = 'H2O and nothing else at all in this very long name';
-    const d = [one({ cats: [long, other], xs: [1, 2], ys: [5, 9], looks: new Map([[other, [{ text: 'H', pos: 'base' as const }, { text: '2', pos: 'sub' as const }, { text: other.slice(2), pos: 'base' as const }]]]) })];
-    const c = base({ kind: 'bar', w: 120, h: 120, series: [{ x: 'A1:A2', y: 'B1:B2' }] });
-    const cut = texts(c, d).filter((x) => x.t.startsWith('H'));
-    expect(cut.some((x) => /^H2.*…$/.test(x.t)), JSON.stringify(cut)).toBe(true);
+    const plain = 'H2O and nothing but salt in it', other = 'H2O and nothing else at all in this very long name';
+    const look = new Map([[other, [{ text: 'H', pos: 'base' as const }, { text: '2', pos: 'sub' as const }, { text: other.slice(2), pos: 'base' as const }]]]);
+    const d = [one({ cats: [plain, other], xs: [1, 2], ys: [5, 9], looks: look })];
+    const flat = (c: Chart, data: SeriesData[]) => { const all = texts(c, data); return [all.filter((x) => /^H2O.*…$/.test(x.t)).length, all.filter((x, k) => x.t === '2' && all[k - 1]?.t === 'H').length]; };
+    expect(flat(base({ kind: 'bar', w: 200, h: 120, series: [{ x: 'A1:A2', y: 'B1:B2' }] }), d)).toEqual([1, 1]);
+    expect(flat(base({ kind: 'treemap', w: 200, h: 160, series: [{ x: 'A1:A2', y: 'B1:B2' }] }), d)).toEqual([1, 1]);
+    // (and in a legend, where both are cut to the same letters)
+    const names = [other, plain].map((name) => one({ name, cats: ['a', 'b'], xs: [1, 2], ys: [5, 9], looks: look }));
+    expect(flat(base({ kind: 'line', w: 300, h: 200, legend: 'right', series: [{ y: 'A1:A2' }, { y: 'B1:B2' }] }), names)).toEqual([1, 1]);
   });
 });
