@@ -1,6 +1,6 @@
 // A figure of a document as its structures are shown on the page.
 
-import type { Doc } from '../model';
+import type { Contents, Doc } from '../model';
 import type { DocStyle } from '../style';
 import type { DocObject } from './document';
 import { plainMeasure } from '../chem/reaction';
@@ -15,11 +15,35 @@ import { structureDoc } from '../sheet/structure-doc';
  * with its compound number still under it (one with no structure, an arrow or a shape, the way it is flipped). Ids are the figure's own.
  */
 export function shownFigure(o: Extract<DocObject, { kind: 'drawing' }>, style: DocStyle): Doc {
+  return !!o.flipH === !!o.flipV ? structureDoc(o.contents, style) : flipped(o, style, !!o.flipV && !o.contents.atoms.length);
+}
+
+/** The drawing a figure keeps turned over: up and down (`down`), or left for right. */
+function flipped(o: Extract<DocObject, { kind: 'drawing' }>, style: DocStyle, down: boolean): Doc {
   const d = structureDoc(o.contents, style);
-  if (!!o.flipH === !!o.flipV) return d;
   const all = { atoms: new Set(d.atoms.keys()), bonds: new Set(d.bonds.keys()), captions: new Set(d.captions.keys()), arrows: new Set(d.arrows.keys()), shapes: new Set(d.shapes.keys()) };
-  const over = !!o.flipV && !d.atoms.size;
   const snap = snapshot(d, all, plainMeasure(d));
-  d.bulk(() => transform(d, snap, (p) => (over ? { x: p.x, y: -p.y } : { x: -p.x, y: p.y }), true));
+  d.bulk(() => transform(d, snap, (p) => (down ? { x: p.x, y: -p.y } : { x: -p.x, y: p.y }), true));
   return d;
+}
+
+type Area = { x: number; y: number; w: number; h: number };
+/** What each figure flipped one way draws, made once for each figure and style. */
+const drawn = new WeakMap<object, { style: DocStyle; at: { contents: Contents; frame: Area } }>();
+
+/**
+ * A figure flipped one way as its page draws it: the drawing turned over just where the flip puts it, so its
+ * atom labels and words are written the right way round, NH2 never as 2HN. `frame`: the part of it that fills the
+ * figure's place, `area` (its own frame, or the box of its picture) turned over. Null for a figure not flipped one way,
+ * and for one without a label or words, which is only mirrored.
+ */
+export function flippedAsDrawn(o: Extract<DocObject, { kind: 'drawing' }>, style: DocStyle, area: () => Area | null): { contents: Contents; frame: Area } | null {
+  if (!!o.flipH === !!o.flipV || !(o.contents.atoms.length || o.contents.captions.length)) return null;
+  const had = drawn.get(o);
+  if (had?.style === style) return had.at;
+  const a = o.frame ?? area();
+  if (!a) return null;
+  const at = { contents: flipped(o, style, !!o.flipV).contents(), frame: { x: o.flipV ? a.x : -a.x - a.w, y: o.flipV ? -a.y - a.h : a.y, w: a.w, h: a.h } };
+  drawn.set(o, { style, at });
+  return at;
 }

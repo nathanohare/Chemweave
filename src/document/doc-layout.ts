@@ -1584,6 +1584,13 @@ export class DocLayouter {
       // this column already (from a paragraph above, in the column before), go round it
       const carry = () => {
         if (fr || !rects.some((r) => r.ahead || (r.y2 > cursor && r.x2 > colX[col] && r.x1 < colX[col] + textW))) return;
+        // a table's rows don't go round it: they go on under it, where the first of them fits there
+        if (pl[i].block !== undefined) {
+          let y = cursor;
+          for (const r of rects.slice().sort((q, z) => q.y1 - z.y1)) if ((r.wrap === 'square' || r.wrap === 'topBottom') && r.x2 > colX[col] && r.x1 < colX[col] + textW && r.y1 < y + hs[i] && r.y2 > y) y = r.y2;
+          if (y + hs[i] <= room() + 0.01) cursor = y;
+          return;
+        }
         const next = [...parts.filter((q) => q.line < i), partAt(i, cursor, rects, colX[col])];
         const wl = wrapped(p, next).lines;
         // (no room above or below it for a line: under it)
