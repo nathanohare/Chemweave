@@ -2528,7 +2528,7 @@ class Writer {
       h: grown, w: lay.boxWidth, top,
       // (for a box the file says doesn't wrap, the text on one line per paragraph, as PowerPoint lays it out)
       free: () => {
-        const one = layoutText({ ...c, wrap: undefined, single: PPT_SINGLE }, doc.style.captionSize, this.measure);
+        const one = layoutText({ ...c, ...(c.ph ? { runs: applyBase(c.runs, base) } : {}), wrap: undefined, single: PPT_SINGLE }, base?.size ?? doc.style.captionSize, this.measure);
         return { h: (one.box.y2 - (one.lines[0]?.y ?? 0)) + PPT_ASCENT * firstSize + 0.1 * firstSize, w: one.boxWidth };
       },
     });

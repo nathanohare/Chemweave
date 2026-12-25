@@ -76,8 +76,22 @@ function slidePictures(deck: Deck, i: number): string[] {
   return srcs.filter((x): x is string => !!x);
 }
 
-/** Wait (a few seconds at most) for the pictures on the slides that zooms show, so refreshZooms can draw them again. */
-export function zoomsReady(deck: Deck): Promise<void> {
+/** Whether a zoom shows a slide with a zoom of its own, whose picture is in that zoom's. */
+const zoomInZoom = (deck: Deck): boolean => deck.slides.some((s, i) => zoomsOn(deck.docOf(i)).length > 0
+  && deck.slides.some((_s, j) => j !== i && zoomsOn(deck.docOf(j)).some((z) => slideOfLink(z.link!) === s.id)));
+
+/**
+ * Wait (a few seconds at most) for the pictures on the slides that zooms show, so refreshZooms can draw them again. Where
+ * those are zooms too, they are drawn first, and waited for: a zoom of a zoom shows its slide as it is now.
+ */
+export async function zoomsReady(deck: Deck): Promise<void> {
+  await picturesShown(deck);
+  // bounded: a zoom in a zoom in a zoom at most (slides that zoom to each other would never end)
+  for (let k = 0; k < 2 && deck.asSaved(() => zoomInZoom(deck) && refreshZooms(deck)); k++) await picturesShown(deck);
+}
+
+/** Wait (a few seconds at most) for the pictures on the slides that zooms show. */
+function picturesShown(deck: Deck): Promise<void> {
   const srcs = deck.asSaved(() => {
     const shown = new Set(deck.slides.flatMap((_s, i) => zoomsOn(deck.docOf(i)).map((z) => slideOfLink(z.link!))));
     return deck.slides.flatMap((s, i) => (shown.has(s.id) ? slidePictures(deck, i) : []));
@@ -89,10 +103,11 @@ export function zoomsReady(deck: Deck): Promise<void> {
  * Bring every zoom's picture up to date with the slide it shows (before a show, a save, a PDF, a
  * picture or a printout, and on going to a slide with zooms). Not a change to undo: the zoom is the
  * same, only its picture is fresh. One of a slide whose own pictures are still loading stays as it
- * is, rather than losing them; Slide Master view's pages have none.
+ * is, rather than losing them; Slide Master view's pages have none. True when a picture changed.
  */
-export function refreshZooms(deck: Deck, only?: number): void {
-  if (deck.inMasterView) return;
+export function refreshZooms(deck: Deck, only?: number): boolean {
+  if (deck.inMasterView) return false;
+  let changed = false;
   const pics = new Map<number, ReturnType<typeof zoomPicture>>();
   for (let i = 0; i < deck.slides.length; i++) {
     if (only !== undefined && i !== only) continue;
@@ -106,8 +121,9 @@ export function refreshZooms(deck: Deck, only?: number): void {
         if (j < 0 || j === i) continue;
         if (!pics.has(j)) pics.set(j, slidePictures(deck, j).map(imageLoading).some(Boolean) ? null : zoomPicture(deck, j));
         const p = pics.get(j);
-        if (p && p.src !== z.src) doc.updateShape(z.id, { src: p.src, px: p.px });
+        if (p && p.src !== z.src) { doc.updateShape(z.id, { src: p.src, px: p.px }); changed = true; }
       }
     });
   }
+  return changed;
 }

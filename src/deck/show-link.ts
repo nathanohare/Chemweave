@@ -81,7 +81,7 @@ export type ShowMessage =
   | { kind: 'prev' }
   | { kind: 'go'; i: number; atEnd?: boolean; done?: number; transition?: boolean; pos?: number } // `done`: the animation steps played; `transition`: the slide comes in as a click would bring it; `pos`: its place in a custom show's order
   | { kind: 'blank'; how: 'black' | 'white' | 'end' | null }
-  | { kind: 'zoom'; i: number; rect: { x1: number; y1: number; x2: number; y2: number }; out: boolean; id?: number } // a zoom, its box in the slide's points
+  | { kind: 'zoom'; i: number; rect: { x1: number; y1: number; x2: number; y2: number }; out: boolean; id?: number; done?: number } // a zoom, its box in the slide's points; back out of one, the steps its slide had played
   | { kind: 'tap'; x: number; y: number } // a click on a video, sound or trigger, in the slide's points (each window has its own margins round the slide)
   | { kind: 'fly'; key: number; go: boolean } // a canvas slide's view flown to a keyframe: to look (back on the next click), or to go on from there
   | { kind: 'look'; view: { x1: number; y1: number; x2: number; y2: number } | null } // a canvas slide looked round by hand: the part in view (canvas points), or null: back to the show

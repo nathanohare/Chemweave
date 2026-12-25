@@ -1556,10 +1556,10 @@ export class Player {
   /**
    * Zoom into slide i from a box on the canvas (CSS pixels), or (`out`) back out of the slide
    * showing to slide i, shrinking into its box there: where the zoom (shape `id`) is on the slide as it
-   * comes back, at its keyframe and with its animations played, not where it was when clicked (a canvas
-   * looked around in, a zoom moved since).
+   * comes back, at its keyframe and with the animations it had played (`done`; all, where not given), as PowerPoint
+   * comes back, not where it was when clicked (a canvas looked around in, a zoom moved since).
    */
-  zoom(i: number, rect: Rect, out = false, id?: number): void {
+  zoom(i: number, rect: Rect, out = false, id?: number, done = Infinity): void {
     this.halt(true);
     const from = document.createElement('canvas');
     from.width = this.canvas.width;
@@ -1573,7 +1573,7 @@ export class Player {
     this.keyNow = 0;
     this.away = null;
     this.fired = new Map();
-    this.done = out ? this.current.stepCount : 0;
+    this.done = out ? Math.min(done, this.current.stepCount) : 0;
     this.timeUp = false;
     const back = out && id !== undefined ? this.deck.docOf(i).shapes.get(id) : undefined;
     if (back) rect = this.current.boxShown(back, this.done);
