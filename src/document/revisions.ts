@@ -48,7 +48,7 @@ export const revisionDate = (d = new Date()): string => d.toISOString().replace(
 /** A revision as stored on a run. */
 export function revText(r: Revision): string {
   const safe = (s: string) => s.replace(/\|/g, '/');
-  return `${r.kind}|${safe(r.author)}|${r.date}${r.move || r.over ? `|${safe(r.move ?? '')}` : ''}${r.over ? `|${safe(r.over.author)}|${safe(r.over.date)}` : ''}`;
+  return `${r.kind}|${safe(r.author)}|${safe(r.date)}${r.move || r.over ? `|${safe(r.move ?? '')}` : ''}${r.over ? `|${safe(r.over.author)}|${safe(r.over.date)}` : ''}`;
 }
 
 /** A run's revision, or null. */

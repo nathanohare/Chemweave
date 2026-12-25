@@ -95,7 +95,7 @@ import { cropFraction, cropKeeps } from '../render/crop';
 import { trimEndWhere } from '../text/space-runs';
 import { hashOf } from '../text/hash';
 import { linePoints } from '../text/line-spacing';
-import { fromCp1252, LONG_MARK_NOTE, MAX_NOTE_MARK, shortMark, symbolSign } from './doc-build';
+import { fromCp1252, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, shortMark, symbolSign } from './doc-build';
 import { chunkCopy, chunkPieces, chunkSays, chunkText, type ChunkText } from './alt-chunk';
 
 export interface DocxReadDeps {
@@ -505,12 +505,16 @@ function mergeR(...xs: (RProps | undefined)[]): RProps {
   }
   return out;
 }
-/** The code pages of the font character sets with letters of their own (w:charset, as Windows numbers them): Turkish, Baltic, Greek, Vietnamese, Hebrew, Arabic, Cyrillic, Thai, Central European. */
-const CHARSET_PAGES: Readonly<Record<number, string | undefined>> = { 0xa1: 'windows-1253', 0xa2: 'windows-1254', 0xa3: 'windows-1258', 0xb1: 'windows-1255', 0xb2: 'windows-1256', 0xba: 'windows-1257', 0xcc: 'windows-1251', 0xde: 'windows-874', 0xee: 'windows-1250' };
+/** The code pages of the font character sets with letters of their own (w:charset, as Windows numbers them): Turkish, Baltic, Greek, Vietnamese, Hebrew, Arabic, Cyrillic, Thai, Central European; and Japanese (its half-width kana are single bytes), Korean and Chinese. */
+const CHARSET_PAGES: Readonly<Record<number, string | undefined>> = { 0x80: 'shift_jis', 0x81: 'euc-kr', 0x86: 'gbk', 0x88: 'big5', 0xa1: 'windows-1253', 0xa2: 'windows-1254', 0xa3: 'windows-1258', 0xb1: 'windows-1255', 0xb2: 'windows-1256', 0xba: 'windows-1257', 0xcc: 'windows-1251', 0xde: 'windows-874', 0xee: 'windows-1250' };
+const EAST_ASIAN: ReadonlySet<number> = new Set([0x80, 0x81, 0x86, 0x88]);
 /** The character at a code of a font's character set. */
 function inCharset(code: number, charset: number): string {
   const page = CHARSET_PAGES[charset];
-  return page ? new TextDecoder(page).decode(new Uint8Array([code])) : fromCp1252(code);
+  const ch = page ? new TextDecoder(page).decode(new Uint8Array([code])) : '\ufffd';
+  // (half of a two-byte character there, so no letter by itself: the font's own sign)
+  if (ch === '\ufffd' && EAST_ASIAN.has(charset)) return String.fromCharCode(0xf000 + code);
+  return ch === '\ufffd' ? fromCp1252(code) : ch;
 }
 const round = (v: number, k = 100) => Math.round(v * k) / k;
 /** The widest a table or a column of one is in Word, in points: 22 inches. */
@@ -1110,7 +1114,7 @@ class DocxReader {
         // (turned off, it takes off only a double strikethrough: a single one beside it stays; one
         // it is over, from a style, is taken off when the two are put together: mergeR)
         case 'dstrike':
-          if (this.on(c)) { out.strike = true; out.dstrike = true; } else if (out.dstrike) { out.strike = false; out.dstrike = undefined; } else if (out.strike === undefined) out.dstrike = false;
+          if (this.on(c)) { out.strike = true; out.dstrike = true; } else if (out.dstrike) { delete out.strike; out.dstrike = false; } else if (out.strike === undefined) out.dstrike = false;
           break;
         case 'smallCaps': out.smallCaps = this.on(c); break;
         case 'caps': out.allCaps = this.on(c); break;
@@ -1585,7 +1589,8 @@ class DocxReader {
       const val = (tag: string) => f.getElementsByTagNameNS(W_NS, tag)[0]?.getAttributeNS(W_NS, 'val');
       // (its character set, 17.8.3.2: 02 is a symbol font's)
       const set = parseInt(val('charset') ?? '', 16);
-      if (set === 2) this.plainFonts.delete(name.toLowerCase()); else if (set >= 0) this.plainFonts.set(name.toLowerCase(), set);
+      // (a font of signs is one whatever the file says: other programs write 00 for Wingdings)
+      if (set === 2 || SIGN_FONT.test(name)) this.plainFonts.delete(name.toLowerCase()); else if (set >= 0) this.plainFonts.set(name.toLowerCase(), set);
       const alt = val('altName');
       const cls = wordFontClass(val('family')) ?? (alt ? fontClass(alt) : null);
       if (cls) hintFontClass(name, cls);
@@ -3069,7 +3074,7 @@ class DocxReader {
       const id = Number(this.a(c, 'id'));
       if (!Number.isInteger(id) || id < 0) continue;
       const paras = [...c.getElementsByTagNameNS(this.W, 'p')];
-      const texts = paras.map((p) => [...p.getElementsByTagNameNS(this.W, 'r')].map((r) => this.commentWords(r)).join(''));
+      const texts = paras.map((p) => this.commentPieces(p).map((r) => this.commentWords(r)).join(''));
       const text = texts.join('\n');
       const last = paras[paras.length - 1];
       const kept = this.commentParas(c, path!);
@@ -3122,6 +3127,19 @@ class DocxReader {
     return { comments, replies };
   }
 
+  /** The runs of a comment's paragraph: of what is written in two ways the one shown, and none deleted or moved away with Track Changes on. */
+  private commentPieces(p: Element): Element[] {
+    const out: Element[] = [], stack: Element[] = [];
+    pushReversed(stack, kids(p));
+    // bounded: each element once
+    while (stack.length) {
+      const e = stack.pop()!;
+      if (e.localName === 'r' && e.namespaceURI === this.W) out.push(e);
+      else if (e.localName !== 'del' && e.localName !== 'moveFrom') pushReversed(stack, kids(e.localName === 'AlternateContent' ? this.alternate(e) : e));
+    }
+    return out;
+  }
+
   /** What a run of a comment says: its text, and the symbols put in it (Insert > Symbol) that are letters or signs in any font (a comment has no font of its own here). */
   private commentWords(r: Element): string {
     let out = '';
@@ -3150,7 +3168,7 @@ class DocxReader {
     const out: NoteRun[] = [];
     paras.forEach((p, i) => {
       if (i) out.push({ text: '\n' });
-      for (const r of Array.from(p.getElementsByTagNameNS(W, 'r'))) {
+      for (const r of this.commentPieces(p)) {
         const pr = kid(r, 'rPr');
         const pos = kid(pr, 'vertAlign')?.getAttributeNS(W, 'val');
         const look: Omit<NoteRun, 'text'> = { bold: on(kid(pr, 'b')), italic: on(kid(pr, 'i')), underline: on(kid(pr, 'u')), strike: on(kid(pr, 'strike')), sub: pos === 'subscript', sup: pos === 'superscript' };
@@ -3231,7 +3249,7 @@ class DocxReader {
     this.endSeq = null;
     if (ctx.cell) return;
     const pc = this.piece(ctx);
-    if (!pc.runs.length && !pc.soft && !(column ? pc.colBreak : pc.pageBreak)) { if (column) pc.colBreak = true; else pc.pageBreak = true; }
+    if (!pc.runs.length && !pc.soft && !pc.colBreak && !pc.pageBreak) { if (column) pc.colBreak = true; else pc.pageBreak = true; }
     // (after text: the rest of the paragraph carries on after the break, on the next page, as
     // after a line break, and is saved back in the same Word paragraph; a second break straight
     // after the first: the page or column between them is empty)

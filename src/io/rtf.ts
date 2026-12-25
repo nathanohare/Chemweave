@@ -3101,7 +3101,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: RTF has tables only between paragraphs)
-  const before = t, apart = tablesApart(t, false, () => savedFieldTexts(before, pages ? pageOfPlace(pages, deps.innerPages) : undefined, pageTotalOf(deps.pages, deps.pageCount) ?? 1, deps.gone));
+  const before = t, apart = tablesApart(t, false, () => savedFieldTexts(before, pages ? pageOfPlace(pages, deps.innerPages) : undefined, pageTotalOf(pages, deps.pageCount) ?? 1, deps.gone));
   t = marksOnce(apart.t);
   const w = new RtfWriter(t, { ...deps, pages: pagesApart(pages, apart.from) }, listed, apart.refs);
   const body = await w.body();
