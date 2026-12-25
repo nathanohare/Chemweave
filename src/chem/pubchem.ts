@@ -10,7 +10,7 @@ const VIEW = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound';
 export const PUBCHEM_HOST = 'pubchem.ncbi.nlm.nih.gov';
 
 import { readMeltingPoint } from './bench';
-import { meltsNot } from './source-values';
+import { meltsNot, plainDegrees } from './source-values';
 import { normalBoilingText } from './boiling-point';
 import { trimEndChars } from '../text/space-runs';
 import type { CompoundCard } from '../sheet/compound';
@@ -254,8 +254,9 @@ function boilingTexts(view: unknown): string[] {
 
 /** Whether a source's text gives only the temperature the compound loses its water at, or a glass transition. */
 function noMelting(t: string): boolean {
-  const m = /\d(?:\s?[-–]\s?\d{1,4})?\s?°\s?[CFK]/.exec(t);
-  return !!m && meltsNot(trimEndChars(t.slice(0, m.index), '0123456789.'), t.slice(m.index + m[0].length)) && readMeltingPoint([t]) === null;
+  // ("deg C" and "393 K" too)
+  const p = plainDegrees(t), all = [...p.matchAll(/\d(?:\s?[-–]\s?\d{1,4})?\s?(?:°\s?[CFK]|K)(?![A-Za-z])/g)];
+  return all.some((m) => meltsNot(trimEndChars(p.slice(0, m.index), '0123456789.'), p.slice(m.index + m[0].length))) && readMeltingPoint([t]) === null;
 }
 
 /** The first melting points as written, those that are none last: not "loses 2H2O at 120 °C" first while another source gives one. */
