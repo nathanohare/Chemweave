@@ -10,7 +10,7 @@
 // as that isotope (isotope-masses.ts, from the same evaluation).
 
 import { FIXED_CATIONS } from './metal-charges';
-import { isotopeMassOf } from '../si/isotope-masses';
+import { isotopeMassOf, mostCommonIsotope } from '../si/isotope-masses';
 import { trimEndChars } from '../text/space-runs';
 
 /** Mass of the electron, u (CODATA 2018). */
@@ -21,11 +21,11 @@ export const MAX_ADDUCT_LENGTH = 100;
 
 /** Monoisotopic masses (u) of the elements that make up adducts and losses. */
 export const MONOISOTOPIC: Record<string, number> = {
-  H: 1.00782503223, D: 2.01410177812, Li: 7.0160034366, B: 11.00930536, C: 12, N: 14.00307400443, O: 15.99491461957,
+  H: 1.00782503223, D: 2.01410177812, Li: 7.0160034366, Be: 9.012183065, B: 11.00930536, C: 12, N: 14.00307400443, O: 15.99491461957,
   F: 18.99840316273, Na: 22.989769282, Mg: 23.985041697, Si: 27.97692653465, P: 30.97376199842, S: 31.9720711744,
   Cl: 34.968852682, K: 38.9637064864, Ca: 39.962590863, Fe: 55.93493633, Cu: 62.92959772, Zn: 63.92914201,
-  As: 74.92159457, Se: 79.9165218, Br: 78.9183376, Rb: 84.9117897379, Ag: 106.9050916, Pd: 105.9034804, Sn: 119.90220163, Sb: 120.903812,
-  I: 126.9044719, Cs: 132.905451961, Pt: 194.9647917, Au: 196.96656879,
+  As: 74.92159457, Se: 79.9165218, Br: 78.9183376, Rb: 84.9117897379, Sr: 87.9056125, Ag: 106.9050916, Pd: 105.9034804, Sn: 119.90220163, Sb: 120.903812,
+  I: 126.9044719, Cs: 132.905451961, Ba: 137.905247, Pt: 194.9647917, Au: 196.96656879, Tl: 204.9744278,
 };
 
 /** Common groups written in adducts, as formulas. */
@@ -64,11 +64,13 @@ export const lostTfaIsAcid = (count: number, others: number, z: number | null): 
 
 /**
  * An adduct with a mass number typed below the line raised, [M+₇Li]+ → [M+⁷Li]+: only where the element has that isotope,
- * and not for a number under 6, which is as well how many (₂H, ₃Li).
+ * and not for a number that is as well how many: under 6 (₂H, ₃Li), before H (₆H₂O), or, for the lighter elements, more than one
+ * below the usual mass (₁₀NH₄).
  */
-export const raisedMassNumbers = (text: string): string => text.replace(/([+\-−–‐‑‒]\s?)([₀-₉]{1,3})(?=([A-Z][a-z]?))/g, (all, sign: string, d: string, sym: string) => {
+export const raisedMassNumbers = (text: string): string => text.replace(/([+\-−–‐‑‒]\s{0,20})([₀-₉]{1,3})(?=([A-Z][a-z]?))/g, (all, sign: string, d: string, sym: string) => {
   const digits = Array.from(d, (c) => c.charCodeAt(0) - 0x2080);
-  return Number(digits.join('')) < 6 || isotopeMassOf(sym, Number(digits.join(''))) === null ? all : sign + digits.map((n) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[n]).join('');
+  const mass = Number(digits.join('')), usual = mostCommonIsotope(sym)?.[0] ?? 0;
+  return mass < 6 || usual < 2 || (usual <= 20 && mass < usual - 1) || isotopeMassOf(sym, mass) === null ? all : sign + digits.map((n) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[n]).join('');
 });
 
 /** Mass of a formula such as H2O, NH4 or C2H3N. Null when it holds an element not in the table. */

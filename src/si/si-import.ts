@@ -430,6 +430,8 @@ function balanced(t: string): boolean {
 }
 /** An ion printed in square brackets or braces with groups in round ones, [Fe(CN)6]4−, {Ru(bpy)3}2+. */
 const COMPLEX_ION = /\bcalc[^[{]{0,40}(?:\[\{?|\{)(?!\d?M(?![a-z]))(?:[A-Z][A-Za-z0-9]{0,30})?\([^\]}]{1,80}(?:\}?\]|\})\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹\d+\-−–⁺⁻]/i;
+/** The same with no brackets round the whole, Fe(η5-C5H5)2+: a formula with a group in round ones, and its charge. */
+const COMPLEX_FORMULA = /\bcalc[^[{(]{0,60}[A-Za-z0-9]\((?!\d?M(?![a-z]))[A-Zημκ][^()]{0,40}\)(?:[A-Za-z0-9]|\([A-Zημκ][^()]{0,40}\)){0,40}\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹\d]{0,3}[+\-−–⁺⁻](?![A-Za-z0-9])/i;
 /** Whether a formula has an element that is no nonmetal, nor one an adduct adds (Na, K, Li). */
 const hasMetal = (f: string): boolean => (f.replace(/\[\d+/g, '').match(/[A-Z][a-z]?/g) ?? []).some((e) => !/^(?:H|D|C|N|O|F|P|S|Cl|Br|I|Si|B|Se|Te|As|Na|K|Li)$/.test(e));
 /**
@@ -464,9 +466,9 @@ function ionCharges(textIn: string, adduct: string): string {
   return plainGroups(text)
     // (braces round an ion are its brackets, {Ru(bpy)3}2+ and [{Ru(bpy)3}]2+)
     .replace(/(?:\[\{|\{)(?!\d?M(?![a-z]))([A-Z(][A-Za-z0-9*()-]{1,120})(?:\}\]|\})(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹]|\d{0,2}[+\-−–⁺⁻](?![A-Za-z0-9({[])|\d[•·]))/g, '[$1]')
-    // (a full stop for a radical's dot, C10H8.+, and an en dash for the minus after one, C10H8•–)
-    .replace(/([A-Z][a-z]?\d{0,3}[\])]?)\.(?=[+⁺−⁻](?![A-Za-z0-9+]))/g, '$1•')
-    .replace(/([A-Za-z0-9\])][•·])–(?![A-Za-z0-9])/g, '$1−')
+    // (a period for a radical's dot, C10H8.+, and an en dash or hyphen for the minus after one, C10H8•–)
+    .replace(/([A-Z][a-z]?\d{0,3}[\])]?)\.(?=[+⁺−⁻–-](?![A-Za-z0-9+]))/g, '$1•')
+    .replace(/([A-Za-z0-9\])][•·])[–-](?![A-Za-z0-9])/g, '$1−')
     // (a raised range of citations, C10H16N2²–³, is no charge)
     .replace(/([A-Za-z0-9\])])[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[-–]\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?![+\-−–⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹])/g, '$1')
     // (the groups of an ion in square brackets, [Fe(CN)6]4−, [Ru(bpy)3]2+, when all can be counted: any other is left as it is)
@@ -491,7 +493,8 @@ function ionCharges(textIn: string, adduct: string): string {
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed, a charge of two or more as "²+" at its end] from an HRMS sentence. */
 export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
-  const read = noLongDigits(oneSpace(subToDigits(textIn)));
+  // (a dimer in braces alone, {Rh(COD)Cl}₂⁺, as one in brackets too: its lowered 2 is how many, not the charge)
+  const read = noLongDigits(oneSpace(subToDigits(textIn.replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻])/g, '$1[{$2}$3]'))));
   const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + ionCharges(read.slice(from), search(ADDUCT, read)?.[0] ?? '');
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
@@ -1403,7 +1406,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     if (/²−$/.test(printed) && calcd && /[A-Za-z0-9\])]--(?!-)/.test(piece) && !mFormula(printed.slice(0, -2), '[M]2−', calcd)) [value, calcd, printed] = parseHrms(piece.replace(/--/g, '-'));
     let formula = printed;
     // (a metal's complex printed as an ion with its groups in brackets, [Fe(CN)6]4−, is M itself, with no H added or lost)
-    const ofSalt = COMPLEX_ION.test(subToDigits(piece)) && hasMetal(printed) ? /^/ : /ium\b|\bsalt\b|\bate\b/i;
+    const line = subToDigits(piece), ofSalt = (COMPLEX_ION.test(line) || COMPLEX_FORMULA.test(line)) && hasMetal(printed) ? /^/ : /ium\b|\bsalt\b|\bate\b/i;
     const charges = Number(superToPlain(/([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(printed)?.[1] ?? '')) || 1;
     if (!value.found && !calcd) return false;
     // (isotope labels that only name a natural peak, unless the name or line says it is labeled)

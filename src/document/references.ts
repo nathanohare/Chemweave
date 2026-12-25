@@ -208,7 +208,7 @@ export function surname(author: string): string {
 /** Family names of two letters, which in capitals look like initials (XU, NG). */
 const TWO_LETTERS = new Set('AI AN AO AU BA BI BO CU DE DO DU ED EK FU GE GO GU HA HE HO HU IM IP JI JO JU KE KO KU LE LI LO LU LV LY MA MO MU MY NA NG NI OH OU PI PU QI QU RA RO SI SO SU SY TA TO TU TY UM VO VU WU XI XU YE YI YU ZU'.split(' '));
 /** Whether a word is a person's initials: J, J., J.A., JA, J-P, or three capitals that can't be said as a word (JTB). */
-const areInitials = (w: string): boolean => /^(?:\p{Lu}\.?|(?:\p{Lu}\.-?){2,4}|\p{Lu}\.?[-‐‑]\p{Lu}\.?|\p{Lu}{2}|[B-DF-HJ-NP-TV-XZ]{3})$/u.test(w) && !TWO_LETTERS.has(w);
+const areInitials = (w: string): boolean => /^(?:\p{Lu}\.?|(?:\p{Lu}\.-?){2,4}|\p{Lu}\.?(?:[-‐‑–]\p{Lu}\.?){1,3}|\p{Lu}{2}|[B-DF-HJ-NP-TV-XZ]{3})$/u.test(w) && !TWO_LETTERS.has(w);
 
 /** "Fulmer 2010", "Fulmer & Miller 2010" or "Smith et al. 2020": how a reference is named in lists. */
 export function shortLabel(r: Reference): string {

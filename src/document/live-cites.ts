@@ -335,7 +335,7 @@ function endNoteName(a: string): string {
 }
 
 /** Words of a group's name that say nothing of which group it is. */
-const SMALL_WORDS = new Set(['the', 'and', 'for', 'von', 'van', 'der', 'des', 'del', 'los', 'las', 'les', 'die']);
+const SMALL_WORDS = new Set(['the', 'and', 'for', 'von', 'van', 'der', 'des', 'del', 'los', 'las', 'les', 'die', 'den', 'das', 'dei', 'dal', 'dos', 'degli', 'della']);
 
 /** The small words of a family name (van, de la): a person's name may have them among its capitals. */
 const PARTICLES = new Set(['van', 'von', 'der', 'den', 'de', 'del', 'della', 'di', 'da', 'dos', 'du', 'la', 'le', 'ten', 'ter', 'zu', 'zur', 'al', 'el', 'bin', 'ibn', 'das', 'do', 'dei', 'degli', 'dal', 'des', 'y', "'t", '’t', 'af', 'av']);

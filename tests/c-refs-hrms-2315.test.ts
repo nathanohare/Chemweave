@@ -10,6 +10,7 @@ import { cdxmlToCdx } from '../src/io/cdx';
 import * as cites from '../src/document/live-cites';
 import { delatex, surname } from '../src/document/references';
 import { parsePmids } from '../src/library/online';
+import { ReferencesDialog, type RefHolder } from '../src/ui/references-dialog';
 
 /** The ion's formula and the adduct read from an HRMS line. */
 const ion = (after: string): [string, string | undefined] => { const [v, , f] = I.parseHrms(`HRMS (ESI) m/z: calcd ${after}, found 100.0000`); return [f, v.adduct as string | undefined]; };
@@ -27,6 +28,10 @@ describe('Adducts', () => {
     expect(() => parseAdduct('[M+₃Li-2H]+')).toThrow(/adduct/);
     expect(readSiAdduct('[M+₂H]2+').delta).toEqual(readSiAdduct('[M+2H]2+').delta);
     expect(readSiAdduct('[M+NH₄]+').delta).toEqual(readSiAdduct('[M+NH4]+').delta);
+    for (const [low, line] of [['[M+₆H]6+', '[M+6H]6+'], ['[M+₆H₂O+H]+', '[M+6H2O+H]+'], ['[M+₁₀NH₄]10+', '[M+10NH4]10+']]) expect(readSiAdduct(low).delta, low).toEqual(readSiAdduct(line).delta);
+    // (with more than one space after the sign too)
+    expect(readSiAdduct('[M+  ₇Li]+').delta).toEqual(readSiAdduct('[M+⁷Li]+').delta);
+    expect(parseAdduct('[M+  ₇Li]+').label).toBe('[M+⁷Li]+');
   });
   it('calcium, zinc, magnesium and H3O bring their charge', () => {
     // (Ca, Zn and Mg are 2+ and hydronium 1+: IUPAC Red Book 2005, tables III and IX)
@@ -34,6 +39,8 @@ describe('Adducts', () => {
     // (so a trifluoroacetate that takes one up has lost the acid, C2HF3O2, not its anion)
     expect(readSiAdduct('[M-TFA+Ca]2+').delta).toEqual(readSiAdduct('[M-C2HF3O2+Ca]2+').delta);
     expect(ionMz(M, '[M-TFA+Ca]2+')).toBeCloseTo((M - (2 * 12 + 1.007825 + 3 * 18.9984032 + 2 * 15.9949146) + 39.9625909 - 2 * ELECTRON) / 2, 4);
+    // (Be-9 9.0121831 u, Sr-88 87.9056125 u, Ba-138 137.9052470 u, Tl-205 204.9744278 u: NIST, as above)
+    for (const [a, mass, z] of [['M+Be', 9.0121831, 2], ['M+Sr', 87.9056125, 2], ['M+Ba', 137.905247, 2], ['M+Tl', 204.9744278, 1]] as const) expect(ionMz(M, a), a).toBeCloseTo((M + mass - z * ELECTRON) / z, 4);
   });
 });
 
@@ -56,6 +63,11 @@ describe('HRMS lines in Import SI', () => {
     expect(ion('for C10H12(p-Tol)+ 223.1481')[0]).toBe('C10H12C7H7+');
     expect(ion('for C22H28(t-Bu)+ 349.2895')[0]).toBe('C22H28C4H9+');
     expect([ion('for {Ru(bpy)3}2+ 285.0547')[0], ion('for [{Ru(bpy)3}]2+ 285.0547')[0]]).toEqual(['RuC30H24N6²+', 'RuC30H24N6²+']);
+    // (and such a complex with no brackets round the whole is M itself, not a compound that took up H+)
+    expect(stored('HRMS (ESI) m/z: calcd for Fe(η5-C5H5)2+ 186.0126; found 186.0129.')).toMatchObject({ adduct: '[M]+', formula: 'C10H10Fe+' });
+    expect(stored('HRMS (ESI) m/z: calcd for C16H33N(CH3)3+ 284.3312; found 284.3315.')?.adduct).toBe('[M+H]+');
+    // (a dimer's lowered 2 is how many, not the charge)
+    expect(ion('for {Rh(COD)Cl}₂⁺ 491.9')[0]).toBe(ion('for [{Rh(COD)Cl}₂]⁺ 491.9')[0]);
     // (with a group that isn't known no formula is read, not only the part before it)
     expect([ion('for C10H12(Unknown)+ 200.1000')[0], ion('for C6H5(13CH3)+ 93.0654')[0]]).toEqual(['', '']);
     expect(ion('for C10H13NO2(M+H)+ 180.1019')[0]).toMatch(/^C10H13NO2/);
@@ -64,10 +76,11 @@ describe('HRMS lines in Import SI', () => {
     expect(ion('for C20H16ClN4Ru(II)+ 449.0')[0]).toMatch(/^C20H16ClN4Ru/);
     expect(ion('for C12H16NO2(ESI)+ 206.1176')[0]).toMatch(/^C12H16NO2/);
   });
-  it('a radical ion written with a full stop or an en dash is M itself', () => {
+  it('a radical ion written with a period or an en dash is M itself', () => {
     // (naphthalene, C10H8: NIST Chemistry WebBook)
     expect([ion('for C10H8.+ 128.0621'), ion('for C10H8.− 128.0631'), ion('for C10H8•– 128.0631')]).toEqual([['C10H8+', '[M]+•'], ['C10H8−', '[M]−•'], ['C10H8−', '[M]−•']]);
-    // (a full stop that ends a sentence is none)
+    expect([ion('for C10H8.– 128.0631'), ion('for C10H8.- 128.0631')]).toEqual([['C10H8−', '[M]−•'], ['C10H8−', '[M]−•']]);
+    // (a period that ends a sentence is none)
     expect(ion('for C10H8. Found')[1]).toBeUndefined();
   });
   it('the formula is read after "exact mass" and after the adduct', () => {
@@ -109,11 +122,15 @@ describe('Manuscript Check', () => {
 describe('Names in references', () => {
   it('initials with a hyphen after a family name are not taken for it', () => {
     expect(['Smith J-P', 'Xu J-P', 'Smith-Jones J-P', 'J-P Smith', 'Smith J-P.', 'Smith J.-P'].map(surname)).toEqual(['Smith', 'Xu', 'Smith-Jones', 'Smith', 'Smith', 'Smith']);
+    expect(['Smith J–P', 'Smith J-P-A'].map(surname)).toEqual(['Smith', 'Smith']);
   });
   it('a person with d’, das or van ’t in the name goes to EndNote as a person', () => {
     const { ref } = cites.fromEndNote('<EndNote><Cite><record><contributors><authors><author>Example Chemicals,</author></authors></contributors><titles><title>T</title></titles></record></Cite></EndNote>')!.items[0];
     for (const name of ['Jane d’Example', 'Jane das Example', 'Jane van ’t Example', 'Jane dei Example', 'Jane Van Der Example']) expect(cites.endNoteRecord({ ...ref, authors: [name] }), name).toContain(`<author>${name}</author>`);
     for (const name of ['Institut de Example', 'Grupo do Example', 'Example Society']) expect(cites.endNoteRecord({ ...ref, authors: [name] }), name).toContain(`<author>${name},</author>`);
+    // (a particle the group's name had as well)
+    const { ref: das } = cites.fromEndNote('<EndNote><Cite><record><contributors><authors><author>Rede das Amostras,</author></authors></contributors><titles><title>T</title></titles></record></Cite></EndNote>')!.items[0];
+    expect(cites.endNoteRecord({ ...das, authors: ['Jane das Example'] })).toContain('<author>Jane das Example</author>');
   });
 });
 
@@ -134,5 +151,21 @@ describe('PubMed IDs in a list', () => {
     // (a number before a year and pages is no list)
     for (const s of ['[12] 2019 141 1234', '#12 2019', '[1] 2019, 141, 1234', '[10] 19', '[5] 1234\n[9] 4567']) expect(parsePmids(s), s).toEqual([]);
     expect(parsePmids('#1 J Am Chem Soc 2020')).toEqual([]);
+  });
+  it('can be pasted on lines of their own in Add by PubMed ID, which says when it finds none', async () => {
+    HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
+    const said: string[] = [], asked: string[][] = [];
+    const holder = { key: '1', name: 'Document 1', refs: () => [], setRefs: () => undefined } as unknown as RefHolder;
+    const w = new ReferencesDialog({ holders: () => [holder], current: () => '1', flash: (m: string) => { said.push(m); }, pickFile: async () => null, pubmed: async (ids: string[]) => { asked.push(ids); throw new Error('offline'); } });
+    for (const text of ['[1] 123\n[2] 456', 'no number here']) {
+      const done = Object.assign(w as unknown as { group: string; addByPubmed(): Promise<void> }, { group: '1' }).addByPubmed();
+      const box = [...document.querySelectorAll<HTMLTextAreaElement>('dialog textarea')].pop()!;
+      box.value = text;
+      box.form!.requestSubmit();
+      await done;
+    }
+    expect(asked).toEqual([['123', '456']]);
+    expect(said.pop()).toContain('No PubMed ID was found');
   });
 });
