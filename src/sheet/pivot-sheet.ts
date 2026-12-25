@@ -48,6 +48,12 @@ export function sheetName(text: string): { sheet: string; name: string } | null 
   return { sheet: m[1]?.replace(/''/g, "'") ?? m[2], name: m[3] };
 }
 
+/** Whether a source is a table's name with the sheet the table is on before it (Data!Runs), which means the table; not one of that sheet's own names. */
+export function isTableOnSheet(wb: Workbook, own: { sheet: string; name: string }): boolean {
+  const at = wb.sheetNamed(own.sheet), name = own.name.toLowerCase();
+  return !!at && at.tables.some((t) => t.name.toLowerCase() === name) && !wb.names.some((n) => n.sheet === at && n.name.toLowerCase() === name);
+}
+
 /** A PivotTable's records, read from its source. */
 export function readSource(wb: Workbook, pt: PivotTable, home: Sheet): PivotSource | string {
   const at = sourceRange(wb, pt.source, home);
