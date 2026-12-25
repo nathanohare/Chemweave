@@ -28,13 +28,44 @@ const copied = async (refused = false): Promise<void> => {
   const doc = new Doc();
   doc.edit('Draw', () => { doc.addAtom(0, 0, 8); });
   vi.stubGlobal('ClipboardItem', class { });
-  vi.stubGlobal('navigator', { clipboard: { write: refused ? no : async () => undefined } });
+  vi.stubGlobal('navigator', { clipboard: { write: refused ? no : async () => undefined, writeText: async () => undefined } });
   await clipboard.copyDrawing(doc, false);
   expect(clipboard.copyWasRefused()).toBe(refused);
 };
 afterEach(() => { clipboard.forgetCopy(); vi.unstubAllGlobals(); });
 
 describe('Paste from a menu', () => {
+  it('does not bring back the last drawing for the browser’s refusal when text was copied here after it', async () => {
+    const ta = document.createElement('textarea');
+    ta.value = 'words';
+    document.body.append(ta);
+    ta.select();
+    const text = [() => ta.dispatchEvent(new Event('copy', { bubbles: true })), async () => { await navigator.clipboard.writeText('words'); }];
+    for (const copy of text) {
+      await copied();
+      expect((await clipboard.readWebMenu()).kind).toBe('drawing');
+      await copy();
+      vi.stubGlobal('navigator', { clipboard: { read: no } });
+      expect((await clipboard.readWebMenu()).kind).toBe('nothing');
+    }
+    ta.remove();
+  });
+  it('does not take a click on the browser’s own question for another window', async () => {
+    const blurs = async () => { window.dispatchEvent(new Event('blur')); await no(); };
+    for (const asking of [{ read: blurs }, { readText: blurs }]) {
+      await copied();
+      vi.stubGlobal('navigator', { clipboard: asking });
+      for (let i = 0; i < 2; i++) expect((await clipboard.readWebMenu()).kind).toBe('drawing');
+    }
+  });
+  it('gives the last drawing when a picture is there that can not be read and nothing else was copied', async () => {
+    await copied();
+    board({ 'image/png': new Error('DataError') });
+    expect((await clipboard.readWebMenu()).kind).toBe('drawing');
+    window.dispatchEvent(new Event('blur'));
+    board({ 'image/png': new Error('DataError') });
+    expect((await clipboard.readWebMenu()).kind).toBe('nothing');
+  });
   it('does not bring back the last drawing when the browser refuses and the person has been in another window', async () => {
     for (const refusing of [{ read: no, readText: no }, { readText: no }]) {
       await copied();
@@ -62,6 +93,12 @@ describe('Paste from a menu', () => {
     board({ 'text/html': new Error('DataError') });
     expect((await clipboard.readWebMenu()).kind).toBe('nothing');
   });
+  it('takes HTML with no text beside it from a paste event too', async () => {
+    await copied();
+    const e = new Event('paste');
+    Object.defineProperty(e, 'clipboardData', { value: { getData: (t: string) => (t === 'text/html' ? '<hr>' : ''), types: ['text/html'], files: [], items: [] } });
+    expect(await clipboard.readPasteEvent(e as ClipboardEvent)).toEqual({ kind: 'nothing', html: '<hr>' });
+  });
   it('takes the next kind of picture when the first can not be read', async () => {
     board({ 'image/webp': new Error('DataError'), 'image/svg+xml': '<svg/>' });
     expect(await clipboard.readWebMenu()).toMatchObject({ kind: 'picture', mime: 'image/svg+xml' });
@@ -70,12 +107,14 @@ describe('Paste from a menu', () => {
 
 describe('Arrange, with long arrowheads', () => {
   /** How long each arrow is, along its curve. */
-  const lengths = (n: number, how: object): number[] => {
+  const lengths = (n: number, how: object, steps: [number, number][] = []): number[] => {
     const doc = new Doc();
     doc.style = { ...ACS_1996, arrowHeadLength: 60 };
     const m = plainMeasure(doc), atoms = new Set<number>();
     doc.edit('Draw', () => { for (let i = 0; i < n; i++) { const a = doc.addAtom(100 * i, 0, 6), b = doc.addAtom(100 * i + 14, 0, 8); doc.addBond(a.id, b.id, 1); atoms.add(a.id).add(b.id); } });
-    applyArrange(doc, m, planArrange(doc, m, { atoms, captions: new Set(), arrows: new Set(), shapes: new Set() } as never, how as never)!);
+    const first = [...doc.atoms.keys()].filter((_, i) => !(i % 2)), arrows = new Set<number>();
+    doc.edit('Draw', () => { for (const [a, b] of steps) arrows.add(doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 60, headWidth: 2, tail: { x: 100 * a + 20, y: 0 }, head: { x: 100 * b, y: 0 }, step: { reactants: [`a${first[a]}`], products: [`a${first[b]}`], above: [], below: [], manual: true } }).id); });
+    applyArrange(doc, m, planArrange(doc, m, { atoms, captions: new Set(), arrows, shapes: new Set() } as never, how as never)!);
     return [...doc.arrows.values()].map((r) => {
       const chord = Math.hypot(r.head.x - r.tail.x, r.head.y - r.tail.y), t = Math.abs(r.sweep ?? 0) * (Math.abs(r.sweep ?? 0) > 7 ? Math.PI / 180 : 1);
       return t > 1e-3 ? chord * (t / 2) / Math.sin(t / 2) : chord;
@@ -90,6 +129,10 @@ describe('Arrange, with long arrowheads', () => {
     const all = lengths(3, { kind: 'cycle' });
     expect(all).toHaveLength(3);
     for (const l of all) expect(l).toBeGreaterThan(60);
+    // (and round two that share a species)
+    const two = lengths(5, { kind: 'cycle' }, [[0, 1], [1, 2], [2, 0], [0, 3], [3, 4], [4, 0]]);
+    expect(two).toHaveLength(6);
+    for (const l of two) expect(l).toBeGreaterThan(60);
   });
 });
 
@@ -98,6 +141,9 @@ describe('The drawing style of an SI project', () => {
     const style = (drawing_style: object) => siDrawingStyle({ drawing_style } as never), usual = siDrawingStyle({});
     const bad = style({ chainAngle: 0, captionSizeRatio: 0, arrowTextSizeRatio: 40 });
     expect([bad.chainAngle, bad.captionSizeRatio, bad.arrowTextSizeRatio]).toEqual([usual.chainAngle, usual.captionSizeRatio, usual.arrowTextSizeRatio]);
+    // (and settings of Clean Up that are none)
+    expect(style({ scheme: { stepDistance: -50, textAlign: 'sideways', fit: 'yes' } }).scheme).toBeUndefined();
+    expect(style({ scheme: { textAlign: 'left' } }).scheme).toEqual({ textAlign: 'left' });
     expect(style({ chainAngle: 109, captionSizeRatio: 0.8, arrowTextSizeRatio: 1.2 })).toMatchObject({ chainAngle: 109, captionSizeRatio: 0.8, arrowTextSizeRatio: 1.2 });
   });
 });
@@ -128,38 +174,63 @@ describe('Text with a citation in it, copied from the document', () => {
   }, 60000);
 });
 
-describe('A compound number under a text box that floats over it', () => {
-  interface Inside { siUi: { follow(id: number): void }; view: { scroller: HTMLElement; toDoc(x: number, y: number): { x: number; y: number }; toScreen(x: number, y: number): { x: number; y: number } } }
-  const middle = (lay: TextLayout, obj: number) => {
-    for (const l of lay.lines) for (const g of l.pieces) if (g.obj === obj) return { x: g.x + g.w / 2, y: l.y - 2 };
+describe('A compound number or link under a text box that floats over it', () => {
+  interface Inside { siUi: { follow(id: number): void }; view: { scroller: HTMLElement; toDoc(x: number, y: number): { x: number; y: number } }; reading: boolean }
+  const LINK = 'https://example.org/';
+  const middle = (lay: TextLayout, what: (g: { text: string; obj?: number }) => boolean) => {
+    for (const l of lay.lines) for (const g of l.pieces) if (what(g)) return { x: g.x + g.w / 2, y: l.y - 2 };
     throw new Error('not laid out');
   };
-  /** What a Ctrl+click at the number follows, and what the pointer says there; `dx`: how far left of the number the box starts. */
-  const at = async (box: object, dx = 30): Promise<[number | null, boolean]> => {
-    const t = { runs: [{ text: 'See ' }, objectRun(5, {}), objectRun(3, {})], paras: [{}], siLink: { path: '/si/project.json', title: 'Project SI' }, objects: { 5: { kind: 'seq', name: 'Compound', si: { '': 'c-1' } } } };
-    const float = (x: number, y: number) => ({ wrap: 'front', x, y, xFrom: 'page', yFrom: 'page' });
-    const plain = await docMode({ ...t, objects: { ...t.objects, 3: { kind: 'textbox', runs: [], w: 60, h: 60, float: float(400, 400) } } } as never);
-    const p = middle(plain.f.layout().text, 5);
-    const { dm, f } = await docMode({ ...t, objects: { ...t.objects, 3: { kind: 'textbox', runs: [], w: 60, h: 60, float: float(p.x - dx, p.y - dx), ...box } } } as never);
+  const float = (x: number, y: number) => ({ wrap: 'front', x, y, xFrom: 'page', yFrom: 'page' });
+  const page = (boxes: object[]) => docMode({ runs: [{ text: 'See ' }, objectRun(5, {}), { text: ' ' }, { text: 'here', link: LINK }, ...boxes.map((_, i) => objectRun(10 + i, {}))], paras: [{}], siLink: { path: '/si/project.json', title: 'Project SI' },
+    objects: { 5: { kind: 'seq', name: 'Compound', si: { '': 'c-1' } }, ...Object.fromEntries(boxes.map((b, i) => [10 + i, b])) } } as never);
+  /** The page with these boxes over the number (or the link), the first lowest, each `dx` (30) left of it and above it, and the pointer's place there. */
+  const under = async (boxes: ({ dx?: number } & object)[], link = false) => {
+    const what = (g: { text: string; obj?: number }) => (link ? g.text.includes('here') : g.obj === 5);
+    const apart = await page(boxes.map(() => ({ kind: 'textbox', runs: [], w: 60, h: 60, float: float(400, 400) })));
+    const p = middle(apart.f.layout().text, what);
+    const { dm, f } = await page(boxes.map(({ dx = 30, ...b }) => ({ kind: 'textbox', runs: [], w: 60, h: 60, float: float(p.x - dx, p.y - dx), ...b })));
     const inside = dm as unknown as Inside, s = inside.view.scroller;
-    expect(middle((f as DocFile).layout().text, 5)).toEqual(p);
+    expect(middle(f.layout().text, what)).toEqual(p);
     for (const k of ['clientWidth', 'clientHeight']) Object.defineProperty(s, k, { value: 5000, configurable: true });
     s.setPointerCapture = () => undefined;
+    const zero = inside.view.toDoc(0, 0), one = inside.view.toDoc(1, 1);
+    return { inside, s, where: { clientX: (p.x - zero.x) / (one.x - zero.x), clientY: (p.y - zero.y) / (one.y - zero.y), bubbles: true, cancelable: true } };
+  };
+  /** What a Ctrl+click at the number follows, and whether the pointer tells of it there. */
+  const at = async (...boxes: object[]): Promise<[number | null, boolean]> => {
+    const { inside, s, where } = await under(boxes);
     let followed: number | null = null;
     vi.spyOn(inside.siUi, 'follow').mockImplementation((id) => { followed = id; });
-    const zero = inside.view.toDoc(0, 0), one = inside.view.toDoc(1, 1), where = { clientX: (p.x - zero.x) / (one.x - zero.x), clientY: (p.y - zero.y) / (one.y - zero.y), bubbles: true, cancelable: true, button: 0, ctrlKey: true };
-    s.dispatchEvent(new PointerEvent('pointermove', { ...where, buttons: 0 }));
+    s.dispatchEvent(new PointerEvent('pointermove', { ...where, ctrlKey: true }));
     const told = !!s.title;
-    s.dispatchEvent(new PointerEvent('pointerdown', { ...where, buttons: 1 }));
+    s.dispatchEvent(new PointerEvent('pointerdown', { ...where, button: 0, buttons: 1, ctrlKey: true }));
     return [followed, told];
   };
+  const filled = { fill: '#ffffff' };
   it('is not followed or told of where the box or shape is filled', async () => {
-    expect(await at({ fill: '#ffffff' })).toEqual([null, false]);
-    expect(await at({ fill: '#ffffff', geo: 'ellipse' })).toEqual([null, false]);
+    for (const box of [filled, { ...filled, geo: 'ellipse' }, { look: { shadow: 'soft' } }]) expect(await at(box), JSON.stringify(box)).toEqual([null, false]);
+    // (a box with no fill on top of the filled one)
+    expect(await at(filled, {})).toEqual([null, false]);
   }, 60000);
   it('is where the box has no fill, and beside the edge of a circle', async () => {
     expect(await at({})).toEqual([5, true]);
-    expect(await at({ fill: '#ffffff', geo: 'ellipse' }, 3)).toEqual([5, true]);
+    expect(await at({ ...filled, geo: 'ellipse', dx: 3 })).toEqual([5, true]);
+  }, 60000);
+  it('is not followed as a link by a click in Read Mode, or offered by a right-click', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    for (const [box, seen] of [[{ ...filled, geo: 'rect' }, false], [{ geo: 'rect' }, true]] as const) {
+      const { inside, s, where } = await under([box], true);
+      s.dispatchEvent(new PointerEvent('pointermove', { ...where, ctrlKey: true }));
+      expect(s.title.includes(LINK), JSON.stringify(box)).toBe(seen);
+      s.dispatchEvent(new MouseEvent('contextmenu', { ...where, button: 2 }));
+      expect(document.body.textContent!.includes('Open Link'), JSON.stringify(box)).toBe(seen);
+      open.mockClear();
+      inside.reading = true;
+      s.dispatchEvent(new PointerEvent('pointerdown', { ...where, button: 0, buttons: 1 }));
+      await vi.waitFor(() => { expect(open.mock.calls.length > 0 || !!document.querySelector('dialog[open]')).toBe(seen); });
+    }
+    open.mockRestore();
   }, 60000);
 });
 
