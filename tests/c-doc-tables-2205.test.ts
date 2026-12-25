@@ -12,7 +12,7 @@ import { headingsOf, moveHeading } from '../src/document/navigation';
 import { tocEntries } from '../src/document/toc';
 import { shortLabel, surname, type Reference } from '../src/document/references';
 import { chemWord } from '../src/recognise/scheme-extras';
-import { layoutText, pieceX } from '../src/text/layout';
+import { layoutText, pieceX, stretchesAt } from '../src/text/layout';
 import { drawLayout } from '../src/text/draw';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import { readOdt, writeOdt } from '../src/io/odt';
@@ -134,6 +134,27 @@ describe('A justified line of Chinese or Japanese', () => {
     const ctx = { fillText: (s: string, x: number) => { drawn.push([s, +x.toFixed(2)]); }, fillRect() {}, save() {}, restore() {}, measureText: () => ({ width: 0 }) };
     drawLayout(ctx as never, l, 0, 0);
     expect(drawn.slice(0, 4)).toEqual([['化', 0], ['学', 11.67], ['反', 23.33], ['応', 35]]);
+  });
+  it('is not opened up just inside a bracket, nor before a comma or full stop', () => {
+    // W3C Requirements for Japanese Text Layout: no space is added after an opening bracket, or before a closing one, a comma or a full stop
+    expect(['化（学', '化「学'].map((s) => [stretchesAt(s, 1), stretchesAt(s, 2)])).toEqual([[true, false], [true, false]]);
+    expect(['化）', '化」', '化、', '化。'].map((s) => stretchesAt(s, 1))).toEqual([false, false, false, false]);
+    const l = lay([{ text: '化（学反）応化学化学' }], 75), drawn: [string, number][] = [], dots: number[] = [];
+    expect(l.lines[0].width).toBeCloseTo(75, 5);
+    const ctx = { fillText: (s: string, x: number) => { drawn.push([s, +x.toFixed(2)]); }, arc: (x: number) => { dots.push(+x.toFixed(2)); }, beginPath() {}, fill() {}, stroke() {}, fillRect() {}, save() {}, restore() {}, measureText: () => ({ width: 0 }) };
+    drawLayout(ctx as never, l, 0, 0);
+    expect(drawn.slice(0, 5)).toEqual([['化', 0], ['（学', 11.25], ['反）', 32.5], ['応', 53.75], ['化', 65]]);
+    // (emphasis marks: over the middle of each character, not of it and the room after it)
+    l.lines[0].pieces[0].look = { em: 'dot' };
+    drawLayout(ctx as never, l, 0, 0);
+    delete l.lines[0].pieces[0].look;
+    expect(dots.slice(0, 3)).toEqual([5, 16.25, 26.25]);
+    // (a piece in a right-to-left line: from its right end)
+    drawn.length = 0;
+    l.lines[0].pieces[0].rtl = true;
+    drawLayout(ctx as never, l, 0, 0);
+    expect(drawn[0]).toEqual(['化', 65]);
+    expect(drawn[4]).toEqual(['化', 0]);
   });
 });
 

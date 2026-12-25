@@ -357,7 +357,7 @@ export class DocPanel {
     const s = this.sections.style;
     const note = document.createElement('p');
     note.className = 'muted small dp-note';
-    note.textContent = 'Changes here update every paragraph using this style, except manually formatted text, and the styles based on it.';
+    note.textContent = 'Changes here update every paragraph using this style and the styles based on it, except manually formatted text.';
     addInfo(s.querySelector(':scope > h3 > span'), note.textContent);
     const set = (patch: Partial<NamedStyle>) => {
       const f = this.host.file();

@@ -435,7 +435,15 @@ const JOINED = /[\p{M}ﾞﾟ゛゜]/u;
 /** A quick look for such text, a code unit at a time, so other text is not gone through for it (Hangul, which has spaces between words, is caught too and left as it is). */
 const MAYBE_WIDE = /[\u2e80-\ufaff\uff00-\uffef\ud840-\ud8bf]/;
 
-/** Whether a justified line may be stretched before the character at `i`: between two Chinese or Japanese ones (punctuation too), as Word does. */
+/** Brackets that open, and what stays close to the character before it (closing brackets, commas, full stops, question marks and the like). */
+const OPENS = /[〈《「『【〔〖〘〚〝（［｛｟｢]/;
+const STAYS_CLOSE = /[、。〉》」』】〕〗〙〛〞〟，．！？：；）］｝｠｡｣､]/;
+
+/**
+ * Whether a justified line may be stretched before the character at `i`: between two Chinese or Japanese
+ * ones, but not just inside a bracket, nor before a comma or full stop
+ * (the W3C's Requirements for Japanese Text Layout, on where a line may be spaced out).
+ */
 export function stretchesAt(text: string, i: number): boolean {
   if (i <= 0 || i >= text.length) return false;
   const low = (k: number): boolean => { const c = text.charCodeAt(k); return c >= 0xdc00 && c <= 0xdfff; };
@@ -444,7 +452,7 @@ export function stretchesAt(text: string, i: number): boolean {
   let b = i - 1;
   while (b > 0 && JOINED.test(text[b])) b--;
   const prev = low(b) ? text.slice(Math.max(0, b - 1), b + 1) : text[b], ch = low(i + 1) ? text.slice(i, i + 2) : text[i];
-  return WIDE.test(prev) && WIDE.test(ch) && !JOINED.test(ch);
+  return WIDE.test(prev) && WIDE.test(ch) && !JOINED.test(ch) && !OPENS.test(prev) && !STAYS_CLOSE.test(ch);
 }
 
 /** Whether a line may break before the character at `i` for the Chinese or Japanese either side of it. */

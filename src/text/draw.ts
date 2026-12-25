@@ -64,7 +64,9 @@ function drawGlyphs(ctx: CanvasRenderingContext2D, lay: TextLayout, l: LaidLine,
         // justified Chinese or Japanese: each stretch of text between the places the line is stretched at, the spaces left out
         for (let a = 0, b = 1; b <= g.text.length; b++) {
           if (b < g.text.length && g.text[b] !== ' ' && g.text[b - 1] !== ' ' && !stretchesAt(g.text, b)) continue;
-          if (g.text[a] !== ' ') p(g.text.slice(a, b), ox + g.x + pieceX(lay, g, a) + dx, y + dy);
+          // (punctuation in a right-to-left line: from the piece's right end)
+          const part = g.text.slice(a, b), left = g.rtl ? g.w - pieceX(lay, g, a) - lay.measure(part, g.size, g.family, g.style) : pieceX(lay, g, a);
+          if (g.text[a] !== ' ') p(part, ox + g.x + left + dx, y + dy);
           a = b;
         }
       } else if (g.spread) {
@@ -158,7 +160,7 @@ function drawOver(ctx: CanvasRenderingContext2D, lay: TextLayout, g: Glyphs, x: 
       // (none at spaces and soft hyphens; one for a letter with its accents or an emoji)
       if (/^[\s\u00ad]/.test(ch)) return;
       // (at the middle of the letter, not of the letter and the spacing after it)
-      const mid = (pieceX(lay, g, k) + pieceX(lay, g, end) + (g.rtl ? 1 : -1) * (g.spacing ?? 0)) / 2;
+      const mid = g.wide ? pieceX(lay, g, k) + lay.measure(ch, g.size, g.family, g.style) / 2 : (pieceX(lay, g, k) + pieceX(lay, g, end) + (g.rtl ? 1 : -1) * (g.spacing ?? 0)) / 2;
       // (in right-to-left text, from the piece's right end)
       const cx = x + (g.rtl ? g.w - mid : mid);
       ctx.beginPath();
