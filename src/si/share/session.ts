@@ -33,6 +33,14 @@ import { arrived, CHANGE_FILE_EXT, filesIn, madeFrom, openFrom, readChangeFile, 
 export const KEEP_DAYS = 14;
 /** How often a save starts again because someone else's got in between. */
 const TRIES = 5;
+/**
+ * How coarse a disk's own times can be: FAT keeps them in steps of 2 seconds. A file saved again
+ * within the step of the one that was read, and of the same length, has the stamp it had, so a stamp
+ * that has not changed is believed only once that step is over (`isSure`).
+ */
+const CLOCK_STEP_MS = 2000;
+/** How long the look that follows a check for news may use what that check listed of the Changes folder. */
+const LIST_AGAIN_MS = 1000;
 /** How long a file beside the project that is no second version of it is left unread (it may be written anew). */
 const COPY_AGAIN_MS = 60_000;
 
@@ -178,7 +186,7 @@ export class Session {
   private shared = new Set<string>();
   private stamp: string | null = null;
   /** The change files as last read. */
-  private read = new Map<string, { stamp: string; file: ChangeFile }>();
+  private read = new Map<string, { stamp: string; file: ChangeFile; at: number }>();
   /** Since when each entry is in the project file. */
   private done = new Map<string, string>();
   /** Entries that were not in the project file when it was last looked at. */
@@ -274,8 +282,13 @@ export class Session {
   /** Whether the project file and the others' change files are as they were at the last look. */
   async isCurrent(): Promise<boolean> {
     const now = await this.store.changeFiles(), at = await this.store.stamp(), theirs = now.filter((f) => f.name.endsWith(CHANGE_FILE_EXT) && f.name !== this.ownFile);
-    if (at !== this.stamp && (!this.looked.has('') || this.looked.get('') !== at)) return false;
-    return theirs.length === [...this.looked.keys()].filter((n) => n && n !== this.ownFile).length && theirs.every((f) => this.looked.get(f.name) === f.stamp);
+    const is = (at === this.stamp || (this.looked.has('') && this.looked.get('') === at))
+      // (a stamp the disk's own step could be hiding a save in: looked at again, which is what settles it)
+      && this.isSure(at)
+      && theirs.length === [...this.looked.keys()].filter((n) => n && n !== this.ownFile).length && theirs.every((f) => this.looked.get(f.name) === f.stamp);
+    // (what it listed is for the look this answer brings on, so that one look lists the folder once)
+    this.listed = is ? null : { at: Date.now(), files: now };
+    return is;
   }
 
   /** Note what this person changed in the working copy. False, and nothing noted: `isOff` says it is not to be any more. */
@@ -441,9 +454,19 @@ export class Session {
     return true;
   }
 
+  /** When the project file was last read: a stamp from the disk's own step around it says nothing (CLOCK_STEP_MS). */
+  private readAt = 0;
+  /** Whether a stamp that has not changed means that the file has not: not while it could be saved again within the step it was read in. */
+  private isSure(stamp: string | null, readAt = this.readAt): boolean {
+    const at = Number(/^(\d+):/.exec(stamp ?? '')?.[1]);
+    // (a folder whose stamps say no time: they are what it has, and they are believed)
+    return !Number.isFinite(at) || at / 1e6 + CLOCK_STEP_MS <= readAt;
+  }
+
   private async takeProject(problems: Problem[]): Promise<void> {
     // (its stamp first: reading a large project takes a while, and mostly nothing is new in it)
-    if (this.stamp !== null && await this.store.stamp() === this.stamp) { this.looked.set('', this.stamp); return; }
+    const now = await this.store.stamp();
+    if (this.stamp !== null && now === this.stamp && this.isSure(now)) { this.looked.set('', this.stamp); return; }
     let at: Awaited<ReturnType<Store['project']>>;
     try { at = await this.store.project(); } catch (e) {
       // (half arrived, or broken: this person's work goes on, and it is read again once it changes)
@@ -452,6 +475,7 @@ export class Session {
       return;
     }
     this.looked.set('', at?.stamp ?? null);
+    this.readAt = this.now().getTime();
     // (gone: saved again whole, as it is here)
     if (!at) { this.stamp = null; this.shared = new Set(); return; }
     if (at.stamp === this.stamp) return;
@@ -531,17 +555,30 @@ export class Session {
     return false;
   }
 
+  /**
+   * The Changes folder as it is. The look that follows the check for news uses what that check listed,
+   * so that one look lists the folder once: on a network folder each listing costs a turn of its own.
+   */
+  private listed: { at: number; files: { name: string; stamp: string }[] } | null = null;
+  private async listChanges(): Promise<{ name: string; stamp: string }[]> {
+    const was = this.listed;
+    this.listed = null;
+    // (older than that: the check it comes from was not for this look, so the folder is listed again)
+    return was && Date.now() - was.at <= LIST_AGAIN_MS ? was.files : this.store.changeFiles();
+  }
+
   /** The change files as they are now; `problems` says which can't be read. */
   private async readAll(problems: Problem[]): Promise<Map<string, ChangeFile>> {
-    const out = new Map<string, ChangeFile>(), all = await this.store.changeFiles(), names = new Set(all.map((f) => f.name));
+    const out = new Map<string, ChangeFile>(), all = await this.listChanges(), names = new Set(all.map((f) => f.name));
     for (const n of [...this.read.keys()]) if (!names.has(n)) this.read.delete(n);
     this.looked = new Map([['', this.looked.get('') ?? null], ...all.filter((f) => f.name.endsWith(CHANGE_FILE_EXT)).map((f): [string, string] => [f.name, f.stamp])]);
     for (const { name, stamp } of all.filter((f) => f.name.endsWith(CHANGE_FILE_EXT)).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const was = this.read.get(name);
-      if (was?.stamp === stamp) { out.set(name, was.file); continue; }
+      // (a stamp from the disk's own step around the last read says nothing: the file is read again until the step is over)
+      if (was?.stamp === stamp && this.isSure(stamp, was.at)) { out.set(name, was.file); continue; }
       const bytes = await this.store.readChange(name).catch(() => null), f = bytes ? readChangeFile(bytes) : 'partly';
       if (typeof f === 'string') { problems.push({ what: f === 'partly' ? 'later' : f, where: name }); continue; }
-      this.read.set(name, { stamp, file: f });
+      this.read.set(name, { stamp, file: f, at: this.now().getTime() });
       out.set(name, f);
     }
     return out;

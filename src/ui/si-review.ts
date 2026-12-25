@@ -87,6 +87,8 @@ class Shared {
 }
 
 const DISPLAYS: readonly Display[] = ['all', 'simple', 'none'];
+/** How often, and how long at most, a review step waits for what is being typed or coming in (it doubles each time). */
+const LATER_TRIES = 5, LATER_WAIT_MS = 100;
 const read = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* (not kept) */ } };
 
@@ -98,6 +100,8 @@ export class SiReview {
   private isOpen = read('si.reviewPane') !== 'off';
   /** How many decisions are under way (one can be undone while another is made). */
   private running = 0;
+  /** How a wait between tries is made; the tests give their own. */
+  rest: (ms: number) => Promise<void> = (ms) => new Promise((r) => { setTimeout(r, ms); });
   private get busy(): boolean { return this.running > 0; }
   private painted: unknown[] = [];
   /** A character is being put together in the comment box, which stays as it is until it is there. */
@@ -267,8 +271,13 @@ export class SiReview {
     this.running++;
     try {
       let got = await this.host.run(s.p, f);
-      // (something was typed, or came, just as it was to go in)
-      for (let i = 0; i < 3 && got.problems.some((p) => p.what === 'later'); i++) got = await this.host.run(s.p, f);
+      // (something was typed, or others' changes were going in, just as this was to: waited for, a
+      // little longer each time, since it is over in a moment and the person would otherwise be told
+      // to click again for something they can do nothing about)
+      for (let i = 0; i < LATER_TRIES && got.problems.some((p) => p.what === 'later'); i++) {
+        await this.rest(LATER_WAIT_MS * 2 ** i);
+        got = await this.host.run(s.p, f);
+      }
       if (got.missing.length) throw new Error(`That version needs ${got.missing.slice(0, 3).join(', ')}, which was not kept, so nothing was changed.`);
       if (got.problems.length) throw new Error(got.problems.some((p) => p.what === 'later') ? 'Something is being changed on the page. Finish that, then try again.' : got.problems.some((p) => p.what === 'names') ? 'A file in that version has a name that differs from one here only in capital letters, which this computer can’t keep side by side. Rename the one here first.' : 'That would have lost something, so nothing was changed.');
       return got;

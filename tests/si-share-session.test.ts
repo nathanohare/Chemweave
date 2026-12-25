@@ -411,6 +411,42 @@ describe('a shared SI project', () => {
     expect(reads).toBe(2);
   });
 
+  it('reads the project file again while a disk that keeps times in steps could be hiding a save', async () => {
+    const { cloud, a, b } = await two();
+    // (stamps as the desktop app gives them: the file's time in nanoseconds, then its length)
+    const was = a.pc.stamp.bind(a.pc), at = a.now().getTime() * 1e6, step = (s: string | null) => (s === null ? null : `${at}:${s}`);
+    a.pc.stamp = async () => step(await was());
+    let reads = 0;
+    const read = a.pc.project.bind(a.pc);
+    a.pc.project = async () => { reads++; const got = await read(); return got && { ...got, stamp: step(got.stamp)! }; };
+    await a.keep();
+    await a.keep();
+    // (the file was read in the step its own time is in: another save could fall in that step, so it is read again)
+    expect(reads).toBe(2);
+    await b.yield(C2, '82').save(); settle(cloud);
+    await a.keep();
+    expect([reads, a.percent(C2)]).toEqual([3, '82']);
+    // (once the step is over, the next look reads it a last time, and a stamp that has not changed is believed from then on)
+    a.days += 1;
+    await a.keep();
+    await a.keep();
+    expect(reads).toBe(4);
+  });
+
+  it('lists the Changes folder once for the look that the check for news brought on', async () => {
+    const { cloud, a, b } = await two();
+    await b.yield(C2, '82').keep(); settle(cloud);
+    let lists = 0;
+    const was = a.pc.changeFiles.bind(a.pc);
+    a.pc.changeFiles = async () => { lists++; return was(); };
+    expect(await a.session.isCurrent()).toBe(false);
+    await a.keep();
+    expect([lists, a.percent(C2)]).toEqual([1, '82']);
+    // (a look that no check brought on lists it itself)
+    await a.keep();
+    expect(lists).toBe(2);
+  });
+
   it('reads a file named like the project that is no project file at all once a minute at most too', async () => {
     const { cloud, a } = await two();
     a.pc.put('P-notes.chemsi', new Map([['notes.txt', new Uint8Array([1])]])); settle(cloud);
