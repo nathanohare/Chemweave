@@ -22,7 +22,7 @@ import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, pl
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
 import { gluedCarbon, labeledCarbon, listAfterHeading, LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, isCarbonCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, isCited, shiftsAfter, temperatureTwice, withoutDecimalRatios, withoutRatios, isAcidity } from '../chem/nmr/frequency';
 import { leftOutAt, longNumberNote, standsAsShift, shortenLongNumbers, tooManyDigits, type LongNumber } from '../chem/nmr/long-numbers';
-import { unreadGroups, outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
+import { holdsAnotherShift, unreadGroups, outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, plainReport, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -529,7 +529,7 @@ function unlabelled(data: string, afterDelta: boolean, element = ''): string {
     // does the other end of a multiplet's range, "H-2 (7.26–7.20, 2H, m)"; and an atom of the list's own nucleus, "Si1
     // (−5.2)" of 29Si, gives its shift too)
     // (not a group's formula, whose 2 or 3 is no label's: "NH2 (5.20)", "CH2 (2.45, -0.10)")
-    .replace(/(^\s*|[,;]\s*)(?![CN]H[23]\s*\(\s*[−-]?\d+[.,]\d)(C(?:H[23]?)|NH2?|OH|[A-Z][a-z]?)-?\d+[a-z'′″]*\s*\(\s*([−-]?\d+(?:\.\d{1,3})?(?:\s?[‒–—−-]\s?[−-]?\d+\.\d{1,3})?)\s*(?:ppm\s*)?(?:\)|(,\s*(?:\d{1,2}(?:\.\d{1,2})?\s?(?:[x×]\s?)?(?!Hz)[A-Z]|[^()\s\d])(?:[^()]|\([^()]{0,40}\)){0,120})\))/g, (w, pre: string, label: string, v: string, more: string | undefined, at: number, all: string) => (!outside(all, at) ? w : /^(?:[CH][a-z]?|CH[23]?|Ar|Ph)$/.test(label) || label === element || (more && /\d\s?H(?![A-Za-z])/.test(more)) ? pre + v + (more ? ` (${more.slice(1).trim()})` : '') : pre))
+    .replace(/(^\s*|[,;]\s*)(?![CN]H[23]\s*\(\s*[−-]?\d+[.,]\d)(C(?:H[23]?)|NH2?|OH|[A-Z][a-z]?)-?\d+[a-z'′″]*\s*\(\s*([−-]?\d+(?:\.\d{1,3})?(?:\s?[‒–—−-]\s?[−-]?\d+\.\d{1,3})?)\s*(?:ppm\s*)?(?:\)|(,\s*(?:\d{1,2}(?:\.\d{1,2})?\s?(?:[x×]\s?)?(?!Hz)[A-Z]|[^()\s\d])(?:[^()]|\([^()]{0,40}\)){0,120})\))/g, (w, pre: string, label: string, v: string, more: string | undefined, at: number, all: string) => (!outside(all, at) || (more && holdsAnotherShift(more.slice(1))) ? w : /^(?:[CH][a-z]?|CH[23]?|Ar|Ph)$/.test(label) || label === element || (more && /\d\s?H(?![A-Za-z])/.test(more)) ? pre + v + (more ? ` (${more.slice(1).trim()})` : '') : pre))
     .replace(/(^\s*|[,;]\s*)[A-Z][a-z]?-\d+[a-z']*(?=\s+[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
     .replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
 }

@@ -358,7 +358,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // (and a carbon's with a multiplicity, "C-2 (128.4, d, J = 8.0 Hz)")
   else {
     const outside = outsideBrackets();
-    body = body.replace(/(^\s*|[,;]\s*)C(?:q|H[23]?)?-?\d{1,2}[a-z'′″]{0,2}\s{0,3}\(\s{0,3}(-?\d{1,3}\.\d{1,3})\s{0,3}(?:ppm\s{0,3})?,\s{0,3}((?:[sdtqm]|dd|dt|td|br\s?[sd])\s{0,3}(?:,(?:[^()]|\([^()]{0,40}\)){1,120})?)\)/g, (w: string, pre: string, v: string, more: string, at: number, all: string) => (outside(all, at) ? `${pre}${v} (${more})` : w));
+    body = body.replace(/(^\s*|[,;]\s*)C(?:q|H[23]?)?-?\d{1,2}[a-z'′″]{0,2}\s{0,3}\(\s{0,3}(-?\d{1,3}\.\d{1,3})\s{0,3}(?:ppm\s{0,3})?,\s{0,3}((?:[sdtqm]|dd|dt|td|br\s?[sd])\s{0,3}(?:,(?:[^()]|\([^()]{0,40}\)){1,120})?)\)/g, (w: string, pre: string, v: string, more: string, at: number, all: string) => (outside(all, at) && !holdsAnotherShift(more) ? `${pre}${v} (${more})` : w));
   }
   // (two signals of one carbon in rotamers, "δC 170/169")
   if (nuc === '13C' && delta >= 0) body = (/^\d{2,3}\/\d/.test(body) ? body.replace(/(^|[,;]\s{0,3})(\d{2,3})\/(\d{2,3})(?=\s{0,3}(?:ppm|[,;(]|$))/g, '$1$2, $3') : body).replace(/^(\d{2,3}, \d{2,3})\s{0,3}ppm/, '$1');

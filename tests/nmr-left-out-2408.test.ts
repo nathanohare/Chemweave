@@ -198,6 +198,23 @@ describe('Typed NMR shifts are read or named, never lost in silence', () => {
     read(`${H}7.80 (s, 1H), ArH (7.40, ddd, J = 8.0, 1.5, 0.5 Hz, 1H), 2.10 (s, 3H)`, [7.8, 7.4, 2.1]);
     for (const glued of ['128.4Cq', '128.4CH', '128.4CH2']) read(`${C}170.0, ${glued}, 310.2, 14.1.`, [170, 128.4, 310.2, 14.1]);
   });
+  it('the list’s decimal sign is that of its shifts outside brackets', () => {
+    read(`${C}CO2Et (137,3); 2×CH2 (139,0; 66,4); 81,0.`, [137.3, 139, 66.4, 81]);
+    read(`${C}C(CH3)3 (106,1, 2×C, 27,1 (d, J = 8.0 Hz)), 28,0; mp 121.5 °C.`, [106.1, 27.1, 28]);
+    read('13C NMR (101 MHz, CDCl3): C-1 (119.9), 134.0.', [119.9, 134]);
+    for (const text of [`${C}170,0, Boc (28,3, 80,1), 14,1, HRMS 123.4567`, `${C}170,0, Boc (28,3, 80,1), 14,1, mp 121.5 °C.`, `${C}170,0, Boc (28,3, 80,1), ArC (140.2, 128.4), 14,1.`]) {
+      const r = both(text), more = text.includes('ArC') ? [140.2, 128.4] : [];
+      expect([r.check.shifts, r.si.shifts], text).toEqual([[170, 28.3, 80.1, ...more, 14.1], [170, 28.3, 80.1, ...more, 14.1]]);
+    }
+  });
+  it('a shift’s own bracket inside its group’s, and how many of a group there are, lose no shift and make up none', () => {
+    for (const [item, shifts] of [
+      ['ArC (140.2 (2×C), 128.4)', [140.2, 128.4]], ['ArC (140.2 (CH), 128.4)', [140.2, 128.4]], ['ArC (140.2 (d, J = 8.0 Hz), 128.4)', [140.2, 128.4]],
+      ['2×Boc (28.3, 80.1)', [28.3, 80.1]], ['2 x SiMe3 (-1.1)', [-1.1]], ['2×Boc (28.3)', [28.3]], ['SiMe3 (-4)', [-4]], ['Major (170)', [170]],
+    ] as [string, number[]][]) read(`${C}170.0, ${item}, 14.1.`, [170, ...shifts, 14.1]);
+    for (const item of ['C-1 (140.2, 2C, 128.4)', 'C-1 (140.2/128.4)', 'Cq (140.2 (2C)), C2 (128.4)']) read(`${C}170.0, ${item}, 14.1.`, [170, 140.2, 128.4, 14.1]);
+    expect(both(`${C}170.0, C-1 (140.2, d, 128.4), 14.1.`).si.note).toContain('was not read');
+  });
   it('spaces between the numbers of a bracket that never closes take no time', () => {
     const t = performance.now();
     for (const gap of [' ', '  ', '   ']) for (const sep of [',', ' and', '/', ' ppm,']) for (const n of ['7.40', '128', '7,4', '80, 2C']) for (const name of ['ArH', 'Rotamer 1', 'C(CH3)3']) {
