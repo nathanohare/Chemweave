@@ -88,8 +88,8 @@ describe('a dashboard chart\'s title', () => {
     });
     const res = resolveSource(wb, { range: 'Data!A1:C3' })!;
     expect(chartOfColumns(res, 'column', 'Run', ['H2O (mL)'], 1).title).toBe('H_{2}O (mL)');
-    expect(chartOfColumns(res, 'column', 'Run', ['k_obs'], 1).title).toBe('k\\_obs');
+    expect(chartOfColumns(res, 'column', 'Run', ['k_obs'], 1).title).toBe('k_obs');
     const xy = chartOfColumns(res, 'scatter', 'H2O (mL)', ['k_obs'], 1);
-    expect([xy.x.title, xy.y.title]).toEqual(['H_{2}O (mL)', 'k\\_obs']);
+    expect([xy.x.title, xy.y.title]).toEqual(['H_{2}O (mL)', 'k_obs']);
   });
 });
