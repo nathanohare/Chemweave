@@ -1002,10 +1002,14 @@ class DocxWriter {
   /** Moved text inside its ranges (written as Word's moveFrom and moveTo; elsewhere as a deletion or insertion). */
   private moved = new WeakSet<TextRun>();
 
-  /** The tracked change of each paragraph's end in a text (a line break typed or deleted while tracking), by paragraph. */
-  private endRevs(runs: TextRun[]): (string | undefined)[] {
+  /**
+   * The tracked change of each paragraph's end in a cell, text box, note or header (Enter typed or deleted while tracking), by paragraph. Lines
+   * after a line break are in the paragraph before them, so all of its lines have its last one's (Word marks no change on the line break).
+   */
+  private endRevs(runs: TextRun[], paras: ParaStyle[]): (string | undefined)[] {
     const out: (string | undefined)[] = [];
     for (const r of runs) if (r.obj === undefined) for (const ch of r.text) if (ch === '\n') out.push(r.rev);
+    if (out.some((x) => x)) for (let p = out.length - 1; p >= 0; p--) if (joins(paras[p], paras[p + 1])) out[p] = out[p + 1];
     return out;
   }
 
@@ -1664,7 +1668,7 @@ class DocxWriter {
         // its paragraphs as the text's (indents, spacing, tab stops, lists), in the notes' style; a line
         // after a line break (Shift+Enter) goes in the paragraph before it, and content controls round
         // whole paragraphs round theirs (#758)
-        const xmls: string[] = [], ends = this.endRevs(o.runs);
+        const xmls: string[] = [], ends = this.endRevs(o.runs, paras);
         const blockTo = this.blockControls(xmls);
         for (let i = 0; i < paras.length; i++) {
           // its text, and its citations (note styles put them in footnotes)
@@ -1677,7 +1681,7 @@ class DocxWriter {
           const before = xmls.length;
           blockTo(paras[i].cc, (runsOf[i] ?? []).map((r) => r.obj));
           this.shownN = lists[i].n;
-          if (i > 0 && xmls.length === before && !ends[i - 1] && !ends[i] && joins(paras[i - 1], paras[i])) {
+          if (i > 0 && xmls.length === before && joins(paras[i - 1], paras[i])) {
             xmls[xmls.length - 1] = this.joined(xmls[xmls.length - 1], await this.paragraph(part, paras[i], runs, lists[i].num, -1, '', true, undefined, { st: nst, lead: '' }), paras[i]);
             continue;
           }
@@ -1972,7 +1976,7 @@ class DocxWriter {
     }
     const n = paraCount(rt.plainText(o.runs));
     const paras = fitParas(o.paras, n);
-    const runsOf = this.splitParas(o.runs), ends = this.endRevs(o.runs);
+    const runsOf = this.splitParas(o.runs), ends = this.endRevs(o.runs, paras);
     const ps: string[] = [];
     const lists = this.ownLists(paras);
     const outer = this.shownN;
@@ -1991,7 +1995,7 @@ class DocxWriter {
         lastTable = true;
         continue;
       }
-      if (p > 0 && !lastTable && ps.length === before && !ends[p - 1] && !ends[p] && joins(paras[p - 1], paras[p])) ps[ps.length - 1] = this.joined(ps[ps.length - 1], await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num, -1, '', true), paras[p]);
+      if (p > 0 && !lastTable && ps.length === before && joins(paras[p - 1], paras[p])) ps[ps.length - 1] = this.joined(ps[ps.length - 1], await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num, -1, '', true), paras[p]);
       else ps.push(await this.paragraph(main, paras[p], runs, lists[p].num, -1, '', false, undefined, undefined, ends[p]));
       lastTable = false;
     }
@@ -2673,7 +2677,8 @@ class DocxWriter {
         // (the index entries and marked citations of the table's own paragraph, `of`, in its first cell: a table has no paragraph in Word)
         const ps = withTableMarks(fitParas(cell.paras, n), r || cells.length ? undefined : of);
         const ca = docCellAlign(tab, r, c);
-        const parts = this.splitParas(cell.runs), ends = this.endRevs(cell.runs);
+        const parts = this.splitParas(cell.runs);
+        const ends = this.endRevs(cell.runs, ps.map((p) => ({ ...p, align: p?.align ?? ca })));
         const paras: string[] = [];
         let lastTable = false;
         // the numbers shown in the cell, which its items of a list kept from the file get from Word
@@ -2700,7 +2705,7 @@ class DocxWriter {
           const cps: ParaStyle = { ...ps[i], align: ps[i]?.align ?? ca, ...(as.page && !tab.title?.length && r === 0 && c === 0 && i === 0 ? { pageBreak: true } : {}) };
           cellList = this.numberedList(cps, shownHere[i], itemBeforeCell(i), cellList);
           this.shownN = cps.list === 'number' && !cps.cont ? shownHere[i]?.n : undefined;
-          if (i > 0 && !lastTable && paras.length === before && paras.length && !ends[i - 1] && !ends[i] && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = this.joined(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true), cps);
+          if (i > 0 && !lastTable && paras.length === before && paras.length && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = this.joined(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true), cps);
           else paras.push(await this.paragraph(main, cps, pr, cellList, -1, '', false, undefined, undefined, ends[i]));
           lastTable = false;
         }
@@ -2889,8 +2894,8 @@ class DocxWriter {
   /** A header or footer with pictures, tables or formatted text: its paragraphs as Word's (its pictures related from its own part), with the watermark. */
   private async hfBodyXml(part: string, kind: 'header' | 'footer', body: HfBody, pg: PageSetup): Promise<string> {
     const t = this.t;
-    const runsOf = this.splitParas(body.runs), ends = this.endRevs(body.runs);
-    const ps = fitParas(body.paras, runsOf.length);
+    const runsOf = this.splitParas(body.runs);
+    const ps = fitParas(body.paras, runsOf.length), ends = this.endRevs(body.runs, ps);
     const out: string[] = [];
     const lists = this.ownLists(ps);
     const outer = this.shownN;
@@ -2928,7 +2933,7 @@ class DocxWriter {
         continue;
       }
       lastTable = false;
-      const joined = p > 0 && out.length && !ends[p - 1] && !ends[p] && joins(ps[p - 1], ps[p]) && out[out.length - 1].endsWith('</w:p>');
+      const joined = p > 0 && out.length && joins(ps[p - 1], ps[p]) && out[out.length - 1].endsWith('</w:p>');
       if (joined) out[out.length - 1] = this.joined(out[out.length - 1], await this.paragraph(part, ps[p], runs, lists[p].num, -1, '', true), ps[p]);
       else out.push(await this.paragraph(part, ps[p], runs, lists[p].num, -1, '', false, undefined, undefined, ends[p]));
     }

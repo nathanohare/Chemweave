@@ -70,7 +70,7 @@ import { soundChart, soundStyle, soundTable, storedContents } from './clip-check
 import { storedFromPicture } from '../document/own-clip';
 import { MAX_PLACE } from './far-places';
 import { retypedDiagram } from '../design/diagrams';
-import { fmtText, parseRev, revText } from '../document/revisions';
+import { allTexts, fmtText, parseRev, revText } from '../document/revisions';
 import { parseDesign } from '../document/themes';
 import { linkFromTarget, linkOnceSaved, officeTarget } from '../links';
 import { hyperlinkParts } from './field-link';
@@ -3933,11 +3933,17 @@ class DocxReader {
     const plain = new Map<number, string>();
     // the text of the paragraph each bookmark is on (a REF field here shows a whole paragraph's)
     const markText = new Map<string, string>();
-    for (const p of this.out) for (const m of p.ps.marks ?? []) if (!markText.has(m.toLowerCase())) markText.set(m.toLowerCase(), p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim());
+    // (then those in cells, text boxes and notes, and in headers and footers, as a REF field here looks for them)
+    const held: { marks: string[]; runs: TextRun[] }[] = this.out.flatMap((p) => (p.ps.marks?.length ? [{ marks: p.ps.marks, runs: p.runs }] : []));
+    if (this.refs.length) for (const x of allTexts({ runs: [], paras: this.out.map((p) => p.ps), objects: this.objects, hf: this.firstHf ?? undefined }).slice(1)) {
+      if (!x.paras?.some((p) => p?.marks?.length)) continue;
+      splitParagraphs(x.runs).forEach((runs, i) => { const marks = x.paras![i]?.marks; if (marks?.length) held.push({ marks, runs }); });
+    }
+    for (const p of held) for (const m of p.marks) if (!markText.has(m.toLowerCase())) markText.set(m.toLowerCase(), p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim());
     // (one with fields in it, which the reference shows too: the words between them, as what a date or a page number showed is not kept)
     const between = new Map<string, string[]>();
-    for (const p of this.out) {
-      const marks = (p.ps.marks ?? []).filter((m) => !between.has(m.toLowerCase()));
+    for (const p of held) {
+      const marks = p.marks.filter((m) => !between.has(m.toLowerCase()));
       if (!marks.length) continue;
       const pieces = [''];
       let whole = true;

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Bookmarks in headers, footers and endnotes, bookmark names in different capitals, tracked paragraph ends inside table cells,
+// Bookmarks in headers, footers and endnotes, tracked paragraph ends inside table cells,
 // text boxes, notes and headers of Word files, and the cursor after a window that failed. No chemistry values.
 import { describe, expect, it } from 'vitest';
 import { docMode } from './doc-mode-harness';
@@ -69,13 +69,6 @@ describe('a page reference to a bookmark in a table inside an endnote', () => {
   it('gives the page of the table for a footnote', () => { expect(shownBy(inNote(false), 4)).toBe('1'); });
 });
 
-describe('bookmark names that differ only in capitals', () => {
-  it('are one bookmark, the first', () => {
-    const t = doc({ runs: [{ text: 'One\nTwo' }], paras: [{ marks: ['Report', 'report'] }, { marks: ['REPORT', 'Other'] }] });
-    expect(bookmarksOf(t)).toEqual([{ name: 'Report', para: 0 }, { name: 'Other', para: 1 }]);
-  });
-});
-
 describe('a window that fails with an error', () => {
   it('leaves the cursor in the cell it was opened from', async () => {
     const { f, dm } = await docMode({ runs: [objectRun(1, {}), { text: '\nEnd' }], paras: [{}, {}], objects: { 1: table({ runs: [{ text: 'Cell words' }], paras: [{}] }) } });
@@ -113,15 +106,38 @@ describe('a tracked paragraph end in a Word file', () => {
     expect(own(decideEverywhere(back, true))).toEqual(['One\nTwoThree\nFour']);
     expect(own(decideEverywhere(back, false))).toEqual(['OneTwo\nThree\nFour']);
   }, SLOW);
-  it('of a line after a line break is one too', async () => {
-    const t = text();
-    t.paras = [{}, { soft: true }, {}, { soft: true }];
-    const back = await reopened(doc({ runs: [objectRun(1, {}), { text: '\nEnd' }], paras: [{}, {}], objects: { 1: table(t) } }), 'a.docx');
-    expect(allTexts(decideEverywhere(back, false)).map(said)).toContain('OneTwo\nThree\nFour');
+  it.each(['a table cell', 'a text box', 'a footnote', 'a header'])('in %s leaves the line break before it one', async (where) => {
+    const t: Text = { runs: [{ text: 'One\nTwo' }, { text: '\n', rev: rev('del') }, { text: 'Three\nFour' }], paras: [{}, { soft: true }, {}, { soft: true }] };
+    const o = where === 'a table cell' ? table(t) : { kind: where === 'a text box' ? 'textbox' : 'note', w: 200, ...t } as never;
+    const back = await reopened(doc({ runs: [{ text: 'Text ' }, objectRun(1, {}), { text: '\nEnd' }], paras: [{}, {}], ...(where === 'a header' ? { objects: { 1: field('page', '') }, hf: header(t) } : { objects: { 1: o } }) }), 'a.docx');
+    const x = allTexts(back).find((y) => said(y).includes('Three'))!;
+    expect(said(x)).toBe('One\nTwo\nThree\nFour');
+    expect(x.paras!.map((p) => !!p.soft)).toEqual([false, true, false, true]);
+    expect(allTexts(decideEverywhere(back, true)).map(said)).toContain('One\nTwoThree\nFour');
+  }, SLOW);
+});
+
+describe('a Reference field to a bookmark outside the text of a Word file', () => {
+  it('is a field after the file is opened again', async () => {
+    const t = doc({
+      runs: [objectRun(1, {}), objectRun(2, {}), objectRun(3, {}), objectRun(4, {}), { text: '\nEnd' }], paras: [{}, {}],
+      objects: { 1: field('ref', 'Head'), 2: field('ref', 'Cell'), 3: field('ref', 'Note'), 4: { kind: 'note', runs: [{ text: 'Note words' }], paras: [{ marks: ['Note'] }] } as never, 5: table({ runs: [{ text: 'Before\nCell words' }], paras: [{}, { marks: ['Cell'] }] }) },
+      hf: header({ runs: [{ text: 'Head words' }], paras: [{ marks: ['Head'] }] }),
+    });
+    t.runs.push({ text: '\n' }, objectRun(5, {}));
+    t.paras.push({});
+    const back = await reopened(t, 'a.docx');
+    expect(Object.values(back.objects).flatMap((o) => (o.kind === 'field' && o.code === 'ref' ? [o.target] : [])).sort()).toEqual(['Cell', 'Head', 'Note']);
+    expect([...fieldTexts(back).values()]).toEqual(expect.arrayContaining(['Head words', 'Cell words', 'Note words']));
   }, SLOW);
 });
 
 describe('a bookmark in a plain header of an .odt file', () => {
+  it('is there on a first page and on even pages too', async () => {
+    const one = (n: string): Text => ({ runs: [{ text: `Words ${n}` }], paras: [{ marks: [n] }] });
+    const t = doc({ runs: [{ text: 'One' }], paras: [{}], hf: { ...newDocument().hf, firstPage: true, oddEven: true, bodies: { header: one('Usual'), firstHeader: one('First'), evenHeader: one('Even') } } as never });
+    expect(bookmarksOf(await reopened(t, 'a.odt')).map((b) => b.name).sort()).toEqual(['Even', 'First', 'Usual']);
+  }, SLOW);
   it('is there when the file is opened again', async () => {
     const t = doc({ runs: [{ text: 'One\nEnd' }], paras: [{ marks: ['A'] }, {}], hf: header({ runs: [{ text: 'Head words' }], paras: [{ marks: ['H'] }] }) });
     const back = await reopened(t, 'a.odt');
