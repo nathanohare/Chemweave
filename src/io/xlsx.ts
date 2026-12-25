@@ -4253,7 +4253,7 @@ const soundRanges = (v: unknown): v is Range[] => Array.isArray(v) && v.length >
 const noneOr = (v: unknown, ...of: string[]) => v === undefined || of.includes(v as string);
 const noneOrText = (...all: unknown[]) => all.every((v) => v === undefined || typeof v === 'string');
 /** What a font of a conditional format can hold (CT_Font, ECMA-376 part 1, 18.8.22). */
-const RULE_FONT = ['b', 'i', 'strike', 'condense', 'extend', 'outline', 'shadow', 'u', 'vertAlign', 'sz', 'color', 'name', 'rFont', 'family', 'charset', 'scheme'];
+const RULE_FONT = ['name', ...RPR_PARTS];
 /** Is a piece of a file's formatting, kept as its XML, the whole elements it should be (`names`)? It goes into a saved file as it is. */
 const soundXml = (v: unknown, names: readonly string[]): boolean => {
   if (v === undefined) return true;
