@@ -33,7 +33,7 @@ import { headingUnit } from './template-units';
 const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, raisedOnly, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
-import { dateToEdit, formatValue } from './numfmt';
+import { dateToEdit, formatValue, showsPlainZero } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, within, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
 import { TableDef, tableColumnNames, tableCellLook, type TableCellLook } from './table-styles';
@@ -725,7 +725,8 @@ export class Sheet {
     if (!input) return input;
     const fmt = this.styleAt(row, col)?.numFmt;
     const date = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input.trim()) ? dateToEdit(Number(input), fmt) : null;
-    return date ?? percentToEdit(input, fmt) ?? input;
+    // (a 0 is edited as 0% only where it isn't shown as a plain 0)
+    return date ?? (Number(input) === 0 && showsPlainZero(fmt) ? null : percentToEdit(input, fmt)) ?? input;
   }
 
   /** True when a value has been typed over a property column's own formula. */

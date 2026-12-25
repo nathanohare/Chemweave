@@ -9,7 +9,6 @@ import { chartItems } from '../src/render/chart-draw';
 import type { Chart, SeriesData } from '../src/sheet/chart';
 import { fitPoints, polyTurns } from '../src/sheet/fit';
 import { formatValue } from '../src/sheet/numfmt';
-import { percentEntry, percentToEdit } from '../src/sheet/values';
 
 vi.setConfig({ testTimeout: 60_000 });
 beforeEach(() => stubBrowser());
@@ -24,19 +23,26 @@ describe('a number too large for its percent format', () => {
     expect(formatValue(0, `General${many}`).text).toBe(`0${many}`);
     // (a part that shows no number, and a large number that does fit)
     expect(formatValue(1e307, '"high %"').text).toBe('high %');
+    // (nor one whose commas make it small enough: 1E307 in millions is 1E303%)
+    expect(formatValue(1e307, '0,,%').text).toMatch(/^\d{304}%$/);
     expect(formatValue(1e300, '0%').text).toMatch(/^10{302}%$/);
+  });
+  it('is that error in a formula, and in the middle of its cell when printed', () => {
+    const r = rig(), s = r.wb.sheet;
+    r.wb.edit('fill', () => { s.setCell(0, 0, { input: '=ISERROR(TEXT(1E307,"0%"))' }); s.setCell(1, 0, { input: '1E307' }); s.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 0 }, { numFmt: '0%' }); });
+    expect(s.values.get('0,0') ?? s.shownText(0, 0)).toSatisfy((v: unknown) => v === true || v === 'TRUE');
+    expect(JSON.stringify((r.mode as unknown as { cellHtml(...a: unknown[]): unknown }).cellHtml(s, 1, 0, false, { w: 100, h: 20 }))).toContain('text-align:center');
   });
 });
 
 describe('0 in a format that shows it without a percent sign', () => {
   it('is edited as 0', () => {
-    expect(percentToEdit('0', '0.0%;0.0%;General')).toBeNull();
-    expect(percentToEdit('0', '0.0%;-0.0%;0.0')).toBeNull();
-    expect(percentEntry('0', '0.0%;0.0%;General')).toBe('0');
-    // (one that hides it, or has a percent sign for it, and the other numbers)
-    for (const f of ['0%', '0.0%;-0.0%;0%', '0%;-0%;"none"']) expect(percentToEdit('0', f), f).toBe('0%');
-    expect(percentToEdit('0.5', '0.0%;0.0%;General')).toBe('50%');
-    expect(percentEntry('95', '0.0%;0.0%;General')).toBe('95%');
+    const { wb } = rig(), s = wb.sheet;
+    const edited = (input: string, numFmt: string) => { wb.edit('fill', () => { s.setCell(0, 0, { input }); s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { numFmt }); }); return s.editInput(0, 0); };
+    for (const f of ['0.0%;0.0%;General', '0.0%;-0.0%;0.0', '[>0]0.0%;[<0]-0.0%;General', '0%;-0%;"0"']) expect(edited('0', f), f).toBe('0');
+    // (one that hides it, shows a dash or has a percent sign for it, and the other numbers)
+    for (const f of ['0%', '0.0%;-0.0%;0%', '0%;-0%;"none"', '_(0%_);_((0%);_("-"??_);_(@_)', '0%;-0%;0\\%']) expect(edited('0', f), f).toBe('0%');
+    expect(edited('0.5', '0.0%;0.0%;General')).toBe('50%');
   });
 });
 

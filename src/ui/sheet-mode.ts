@@ -3054,7 +3054,7 @@ export class SheetMode {
       if (b) css.push(`border-${side}:${b.style === 'thick' ? '2.25pt' : b.style === 'medium' ? '1.5pt' : '.5pt'} ${b.style === 'double' ? 'double' : b.style === 'dashed' ? 'dashed' : b.style === 'dotted' ? 'dotted' : 'solid'} ${safeColor(b.color) ?? '#000'}`);
     }
     // numbers sit on the right unless set otherwise, as on screen
-    if (num && !st?.align) css.push('text-align:right');
+    if (num && !st?.align) css.push(`text-align:${formatValue(v, st?.numFmt).align === 'center' ? 'center' : 'right'}`);
     if (fit) {
       if (st?.valign === 'top' || st?.valign === 'middle') css.push(`vertical-align:${st.valign}`);
       // (a number's lines are given: broken anywhere else it would read as two)

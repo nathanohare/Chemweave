@@ -318,7 +318,7 @@ function formatFraction(v: number, sec: Section, f: Fraction, signed: boolean): 
     const fill = code.includes('0') ? '0' : code.includes('?') ? ' ' : '';
     return end === 'start' ? t.padStart(code.length, fill) : t.padEnd(code.length, fill);
   };
-  const wholeNumber = hasWhole ? formatNumber(whole, { parts: [{ k: 'code', s: (sec.parts[f.whole] as { s: string }).s }] }) : '';
+  const wholeNumber = hasWhole ? formatNumber(whole, { parts: [{ k: 'code', s: (sec.parts[f.whole] as { s: string }).s }] }) ?? '' : '';
   const wholeText = hasWhole ? (zero ? wholeNumber || '0' : wholeNumber) : '';
   const fracText = hasWhole && n === 0
     ? (f.num.includes('0') ? `${pad('0', f.num, 'start')}/${fixed ? f.den : pad('1', f.den, f.den.includes('0') ? 'start' : 'end')}` : f.num.includes('?') ? ' '.repeat(f.num.length + 1 + f.den.length) : '')
@@ -398,11 +398,10 @@ export function formatValue(v: Value, code?: string): Shown {
   if (!fmt) return { text: generalNumber(v), align: 'right' };
   if (fmt === '@') return { text: generalNumber(v), align: 'left' };
   const { sec, abs } = sectionFor(parseSections(fmt), v);
-  // (a number too large to be shown a hundred times larger, 1E307 as 0%)
-  if (!Number.isFinite(percentOf(v, percentSigns(sec))) && sec.parts.some((p) => p.k === 'gen' || (p.k === 'code' && /[0#?]/.test(p.s)))) return { text: '#NUM!', align: 'center' };
   if (sec.parts.some((p) => p.k === 'gen')) {
     // (General% is a percentage as 0% is: each % shows the number a hundred times larger, without the rounding of that, 7 for 0.07)
     const pct = percentSigns(sec), size = abs ? Math.abs(v) : v;
+    if (!Number.isFinite(percentOf(size, pct))) return TOO_LARGE;
     const n = generalNumber(pct ? Number(percentOf(size, pct).toPrecision(15)) : size);
     const text = sec.parts.map((p) => (p.k === 'lit' ? p.s : p.k === 'gen' ? n : p.s.replace(/[0#?.,]/g, ''))).join('');
     return { text, color: sec.color, align: 'right' };
@@ -411,8 +410,18 @@ export function formatValue(v: Value, code?: string): Shown {
   const frac = fractionAt(sec);
   if (frac) return { text: formatFraction(abs ? Math.abs(v) : v, sec, frac, abs), color: sec.color, align: 'right' };
   const text = formatNumber(abs ? Math.abs(v) : v, sec);
+  if (text === null) return TOO_LARGE;
   return { text, color: sec.color, align: 'right' };
 }
+
+/** Whether a format shows 0 as a number with no percent sign, as 0.0%;0.0%;General does: not one that hides it or shows a dash. */
+export function showsPlainZero(code: string | undefined): boolean {
+  const { text } = formatValue(0, code);
+  return /\d/.test(text) && !text.includes('%');
+}
+
+/** What a cell shows for a number too large to be shown a hundred times larger, 1E307 as 0%. */
+const TOO_LARGE = { text: '#NUM!', align: 'center' } as const;
 
 /** How many % signs a section has, each of which shows the number a hundred times larger. */
 const percentSigns = (sec: Section): number => sec.parts.reduce((k, p) => k + (p.k === 'code' ? p.s.split('%').length - 1 : 0), 0);
@@ -466,8 +475,8 @@ function fixedParts(r: number, decimals: number): [string, string] {
   return [ip, '0'.repeat(d)];
 }
 
-/** A number in one section of a format: placeholders 0 # ?, decimal point, thousands commas, % and E+00. */
-function formatNumber(v: number, sec: Section): string {
+/** A number in one section of a format: placeholders 0 # ?, decimal point, thousands commas, % and E+00. Null for one too large to be shown a hundred times larger. */
+function formatNumber(v: number, sec: Section): string | null {
   const code = sec.parts.filter((p) => p.k === 'code').map((p) => p.s).join('');
   if (!/[0#?]/.test(code)) {
     // only text: the number isn't shown (as in a "-" for zero)
@@ -487,7 +496,8 @@ function formatNumber(v: number, sec: Section): string {
   // point: 0,  0.0,,  #,##0.0,  0,.0 (ECMA-376 Part 1, 18.8.31: "a comma that follows a digit placeholder
   // scales the number by 1,000")
   const scale = (/(,+)$/.exec(intCode)?.[1].length ?? 0) + (/(,+)$/.exec(fracRaw)?.[1].length ?? 0);
-  if (scale) x /= Math.pow(1000, scale);
+  if (scale) x = Number.isFinite(x) ? x / Math.pow(1000, scale) : percentOf(Math.abs(v) / Math.pow(1000, scale), pct);
+  if (!Number.isFinite(x)) return null;
   let exp = 0;
   if (sci) {
     if (x !== 0) {
