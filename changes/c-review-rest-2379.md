@@ -1,0 +1,2 @@
+Fixed: SI Project ▸ Review: An update that is someone else's decision about a conflict shows the version that was on your page as the old one, instead of what both versions were made from.
+Added: SI Project: The edge of the Reviewing Pane, the chart pane and the Live Preview can be moved with the arrow keys, Page Up and Page Down as well as by dragging, with Home for the usual width and End for as wide as there is room for.

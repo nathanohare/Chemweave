@@ -133,6 +133,7 @@ import { formulaStyleRange, italicBy, raisedAt, raisedBy } from './si-formula';
 import { allBoxes } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
 import { dragPress } from './drag-press';
+import { paneEdge } from './pane-edge';
 import { trimEndWhere } from '../text/space-runs';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
@@ -4722,32 +4723,19 @@ export class SiMode {
     const grip = el('div', 'si-live-grip');
     grip.title = 'Drag to change the preview’s width';
     grip.setAttribute('role', 'separator');
-    grip.setAttribute('aria-orientation', 'vertical');
-    grip.setAttribute('aria-label', 'Width of the Live Preview');
-    grip.addEventListener('pointerdown', (e) => {
-      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
-      if (!dragPress(e)) return;
-      e.preventDefault();
-      // (the SI page hidden: the preview has all the width, nothing to drag)
-      if (this.pageCollapsed) return;
-      grip.setPointerCapture(e.pointerId);
-      const right = this.pane.getBoundingClientRect().right;
-      const was = this.pane.style.getPropertyValue('--si-live-w');
-      const move = (ev: PointerEvent): void => { const w = Math.round(Math.max(240, Math.min(900, right - ev.clientX))); this.pane.style.setProperty('--si-live-w', `${w}px`); };
-      const up = (ev: PointerEvent): void => {
-        grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
-        // (a drag the browser called off keeps the width it had: nothing is saved)
-        if (ev.type === 'pointercancel') {
-          if (was) this.pane.style.setProperty('--si-live-w', was); else this.pane.style.removeProperty('--si-live-w');
-          this.live.view?.resize();
-          return;
-        }
+    const liveWidth = (px: number): number => Math.round(Math.max(240, Math.min(900, px)));
+    paneEdge({
+      grip, pane: this.pane, name: 'Live Preview',
+      width: () => { const w = parseFloat(this.pane.style.getPropertyValue('--si-live-w')); return Number.isFinite(w) && w > 0 ? w : null; },
+      held: liveWidth,
+      set: (px, keep) => {
+        if (px === null) this.pane.style.removeProperty('--si-live-w'); else this.pane.style.setProperty('--si-live-w', `${px}px`);
+        if (!keep) return;
         try { localStorage.setItem('si.livePreviewWidth', this.pane.style.getPropertyValue('--si-live-w')); } catch { /* (not kept) */ }
         this.live.view?.resize();
-      };
-      grip.addEventListener('pointermove', move);
-      grip.addEventListener('pointerup', up);
-      grip.addEventListener('pointercancel', up);
+      },
+      // (the SI page hidden: the preview has all the width, nothing to drag)
+      isFixed: () => this.pageCollapsed,
     });
     try { const w = localStorage.getItem('si.livePreviewWidth'); if (w) this.pane.style.setProperty('--si-live-w', w); } catch { /* (default) */ }
     const head = el('div', 'si-live-head');

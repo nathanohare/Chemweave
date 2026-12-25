@@ -256,6 +256,25 @@ describe('comments, marks and the width of the Reviewing Pane', () => {
     expect(kept).toContain(key);
   });
 
+  it('moves the pane’s edge with the arrow keys as well, for someone who uses no mouse', async () => {
+    await changed();
+    const g = $('.si-review-grip')!, pane = $('.si-review')!;
+    expect([g.tabIndex, g.getAttribute('role')]).toEqual([0, 'separator']);
+    const press = (key: string): void => { g.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); };
+    Object.defineProperty(pane, 'getBoundingClientRect', { value: () => ({ right: 1000, left: 680, top: 0, bottom: 500, width: 320, height: 500 }), configurable: true });
+    press('ArrowLeft');
+    expect([pane.style.getPropertyValue('--si-review-w'), localStorage.getItem('si.reviewWidth')]).toEqual(['336px', '336']);
+    press('ArrowRight'); press('ArrowRight');
+    expect(pane.style.getPropertyValue('--si-review-w')).toBe('304px');
+    press('PageUp');
+    expect(pane.style.getPropertyValue('--si-review-w')).toBe('368px');
+    // (Home gives it the usual width again, End as much as there is room for)
+    press('Home');
+    expect([pane.style.getPropertyValue('--si-review-w'), localStorage.getItem('si.reviewWidth')]).toEqual(['', '']);
+    press('End');
+    expect(parseFloat(pane.style.getPropertyValue('--si-review-w'))).toBe(Math.round(window.innerWidth * 0.4));
+  });
+
   it('has an edge that drags the pane wider, and a double-click for the usual width', async () => {
     await changed();
     const g = $('.si-review-grip')!;

@@ -11,7 +11,7 @@ import { isSameComputer, type Reviewed, type ReviewStep } from '../si/share/sess
 import { markSeen, mergeSeen, readSeen, Reviewer, seenAll, takenOff, undoSteps, type ConflictCard, type DoneCard, type Remark, type ReviewCard, type Said, type Seen, type UpdateCard } from '../si/share/review';
 import { ActGone, type Act } from '../si/journal';
 import { authorColour } from './comment-cards';
-import { dragPress } from './drag-press';
+import { paneEdge } from './pane-edge';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: string): HTMLElementTagNameMap[K] => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const count = (n: number, one: string, more = `${one}s`): string => `${n} ${n === 1 ? one : more}`;
@@ -182,36 +182,19 @@ export class SiReview {
   }
 
   /**
-   * The pane's width: dragged on its edge and kept on this computer, held to what the window has room for (a
-   * width saved on a wide screen would leave no page on a narrow one). Double-click: the usual width again.
+   * The pane's width: dragged or moved by key on its edge and kept on this computer, held to what the window
+   * has room for (a width saved on a wide screen would leave no page on a narrow one).
    */
   private setUpGrip(): void {
-    const g = this.grip;
-    g.setAttribute('role', 'separator');
-    g.setAttribute('aria-orientation', 'vertical');
-    g.setAttribute('aria-label', 'Width of the Reviewing Pane');
-    g.title = 'Drag to change the pane’s width (double-click: the usual width)';
-    g.dataset.key = 'grip';
     const saved = parseFloat(read('si.reviewWidth') ?? '');
     this.width = Number.isFinite(saved) && saved > 0 ? saved : null;
     this.setWidth();
     window.addEventListener('resize', () => this.setWidth());
-    g.addEventListener('dblclick', () => { this.width = null; write('si.reviewWidth', ''); this.setWidth(); });
-    g.addEventListener('pointerdown', (e) => {
-      if (!dragPress(e)) return;
-      e.preventDefault();
-      g.setPointerCapture(e.pointerId);
-      const right = this.el.getBoundingClientRect().right, was = this.width;
-      const move = (ev: PointerEvent): void => { this.width = paneWidth(right - ev.clientX, this.room()); this.setWidth(); };
-      const up = (ev: PointerEvent): void => {
-        g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up);
-        // (a drag the browser called off leaves the width as it was: nothing is kept)
-        if (ev.type === 'pointercancel') { this.width = was; this.setWidth(); }
-        else write('si.reviewWidth', String(this.width ?? ''));
-      };
-      g.addEventListener('pointermove', move);
-      g.addEventListener('pointerup', up);
-      g.addEventListener('pointercancel', up);
+    paneEdge({
+      grip: this.grip, pane: this.el, name: 'Reviewing Pane',
+      width: () => this.width,
+      held: (px) => paneWidth(px, this.room()),
+      set: (px, keep) => { this.width = px; this.setWidth(); if (keep) write('si.reviewWidth', String(px ?? '')); },
     });
   }
 

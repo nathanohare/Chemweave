@@ -37,6 +37,16 @@ describe('review of others’ changes', () => {
     expect([...yields(t.a, t.b), open(t.a).length, open(t.b).length]).toEqual(['94', '91', 1, 1]);
   });
 
+  it('shows what was on this person’s page as the old version of someone else’s decision', async () => {
+    const t = await clash(), { cloud, a, b } = t;
+    const [c] = open(b);
+    await b.live.review([{ decide: c.id, choice: 'accept' }]);
+    await b.live.save(); settle(cloud); await a.live.sync();
+    const s = a.live.session, r = new Reviewer(s.state, s.who, { compound: () => null, isMine: (e) => e.who === s.who });
+    // (A had 94 on the page and B's decision put 91 there: the card says 94 was there, not what both were made from)
+    expect(r.updates(() => true).flatMap((u) => u.parts.map((p) => [p.old?.text, p.now?.text]))).toEqual([['94%', '91%']]);
+  });
+
   it('puts back what someone changed, and Undo has it again', async () => {
     const t = await two(), { cloud, a, b } = t, was = a.get(C);
     await b.set(C, '82'); await b.set(C2, '83'); await b.live.save(); settle(cloud); await a.live.sync();

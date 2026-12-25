@@ -18,7 +18,7 @@ import { ChartBox, boxSheetName, sheetCells, trimmedCells, PX_PER_PT, CHART_PRES
 import { inRaisedLetters, pastedBlock } from '../sheet/raised-text';
 import { parseRange, type Range } from '../sheet/refs';
 import { adjustFormula } from '../sheet/formula';
-import { dragPress } from './drag-press';
+import { paneEdge } from './pane-edge';
 import { copyWasRefused, nativeText, NO_TEXT_IN_DRAWING, pasteLacksText } from '../io/clipboard';
 
 const KINDS = Object.keys(CHART_NAMES) as ChartKind[];
@@ -307,29 +307,15 @@ class ChartPane {
       set();
       if (el.style.getPropertyValue('--cpane-w') !== before) { this.view?.refresh(); moved(); }
     });
-    grip.addEventListener('pointerdown', (e) => {
-      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
-      if (this.folded || !dragPress(e)) return;
-      e.preventDefault();
-      grip.setPointerCapture(e.pointerId);
-      const right = el.getBoundingClientRect().right;
-      const was = this.wanted;
-      // (a toolbox at a corner of the drawing follows the pane's edge as it is dragged, and where it ends)
-      const tell = movedPerFrame();
-      const move = (ev: PointerEvent) => { this.wanted = paneWidth(right - ev.clientX); set(); tell(); };
-      const up = (ev: PointerEvent) => {
-        grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
-        // (a drag the browser called off keeps the width it had: nothing is saved)
-        if (ev.type === 'pointercancel') { this.wanted = was; set(); }
-        else store.set('chart.paneWidth', el.style.getPropertyValue('--cpane-w'));
-        this.view?.refresh();
-        tell();
-      };
-      grip.addEventListener('pointermove', move);
-      grip.addEventListener('pointerup', up);
-      grip.addEventListener('pointercancel', up);
+    // (a toolbox at a corner of the drawing follows the pane's edge as it is dragged, and where it ends)
+    const tell = movedPerFrame();
+    paneEdge({
+      grip, pane: el, name: 'chart pane',
+      width: () => this.wanted,
+      held: (px) => paneWidth(px),
+      set: (px, keep) => { this.wanted = px; set(); if (keep) { store.set('chart.paneWidth', el.style.getPropertyValue('--cpane-w')); this.view?.refresh(); } tell(); },
+      isFixed: () => this.folded,
     });
-    grip.addEventListener('dblclick', () => { this.wanted = null; set(); store.set('chart.paneWidth', ''); this.view?.refresh(); moved(); });
 
     // a change made on the page (Undo there, or the chart deleted) is picked up on coming back to the pane
     el.addEventListener('pointerenter', () => this.checkPage());
