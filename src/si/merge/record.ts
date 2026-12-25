@@ -510,7 +510,7 @@ export function decisionOn(s: State, c: Conflict, choice: 'accept' | 'reject', n
     // (a file that someone else put there waits still, whichever of these it is)
     if (goes || state === 'open' || !there) {
       for (const p of puts) {
-        const [key, entry] = p, l = loose(s, key).filter((v) => (goes && !isBlobbed(v)) || (isContainer(key) && !isBlobbed(v)) || v.value === null || named.has(v) || (decided(v) && (state !== 'open' || (all.isTakenBack(v) && !isOverOthers(v)))));
+        const [key, entry] = p, l = loose(s, key).filter((v) => !(all.isTakenBack(v) && isOverOthers(v)) && ((goes && !isBlobbed(v)) || (isContainer(key) && !isBlobbed(v)) || v.value === null || named.has(v) || (decided(v) && (state !== 'open' || all.isTakenBack(v)))));
         // (also what a decision about another of these was made over, which was taken back)
         if (isContainer(key)) for (const v of named) if (v.key === key && !l.includes(v) && !all.isTakenBack(v) && !s.versions(key).some((x) => !x.undo && !all.isTakenBack(x) && replaces(x, v))) l.push(v);
         if (state !== 'open' && !isContainer(key) && !l.some(decided)) continue;
