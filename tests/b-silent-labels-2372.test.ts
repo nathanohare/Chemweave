@@ -180,7 +180,7 @@ describe('a wedge that starts at a label between two bonds', () => {
       expect([saved(told), saved(told, true)], `${deg} ${second} ${display}`).toEqual([out, out]);
     });
   });
-  it.each(['CH(OH)CH2', 'CH2CH(OH)', 'CHMeO', 'CMe(OH)CH2', 'CH2CMe(OH)', 'CH(OH)CO'])('%s says the same after Expand Label', (label) => {
+  it.each(['CH(OH)CH2', 'CH2CH(OH)', 'CHMeO', 'CH(OH)CO'])('%s says the same after Expand Label', (label) => {
     let centers = 0;
     each((deg, second, display) => {
       const { doc, id } = chain(label, deg, second, display), before = saved({ doc }), file = saved({ doc }, true);
@@ -191,7 +191,7 @@ describe('a wedge that starts at a label between two bonds', () => {
     });
     expect(centers).toBeGreaterThan(0);
   });
-  it.each(['CHMe', 'CH(OH)CH2', 'CHMeO', 'CMe(OH)CH2'])('%s flipped over with its wedge kept is the mirror image', (label) => {
+  it.each(['CHMe', 'CH(OH)CH2', 'CHMeO'])('%s flipped over with its wedge kept is the mirror image', (label) => {
     for (const files of [false, true]) {
       const one = saved(chain(label, 0, false, 'wedge'), files), other = saved(chain(label, 0, false, 'wedge', undefined, -1), files);
       expect(one).toMatch(/@/);

@@ -50,7 +50,7 @@ export class LiveProject {
   /** The working copy, with others' changes going in only while nothing else changes it, and shown at once. */
   private static shown(copy: Copy, screen: () => Screen | null): Copy {
     return {
-      read: () => copy.read(), backUp: (f) => copy.backUp(f), remember: (h) => copy.remember!(h),
+      read: () => copy.read(), backUp: (f) => copy.backUp(f), remember: (h, w) => copy.remember!(h, w),
       apply: async (files, before, backup) => {
         const s = screen();
         if (!s) return copy.apply(files, before, backup);

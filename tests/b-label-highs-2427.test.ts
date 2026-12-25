@@ -58,6 +58,11 @@ describe('labels saved as another structure', () => {
       expect(read(label, 46)).toEqual({ smiles: expect.stringMatching(/\[C-\]->\[Pd\]|\[Pd\]<-\[C-\]/), flags: '' });
     }
   });
+  it('an amine with two groups, or a hydrogen, before its N is no isocyanide', () => {
+    for (const label of ['PhMeNC', 'MeEtNC', 'Ph(Me)NC', 'Me3SiHNC', 'Ph3SiHNC']) for (const z of [0, 46]) expect([label, z, read(label, z).flags]).not.toEqual([label, z, '']);
+    // no source needed: 1-phenylethyl isocyanide and 1,2-diisocyanoethane, written out
+    for (const [label, smiles] of [['PhMeCHNC', 'CC(c1ccccc1)[N+]#[C-]'], ['CN(CH2)2(NC)', '[C-]#[N+]CC[N+]#[C-]']]) expectRead(label, smiles);
+  });
   it('an iodide after a metal with its aryl or alkyl group first is no oxidation number', () => {
     for (const label of ['PhPd(I)(PPh3)2', 'MePd(I)(PMe3)2', 'ArPd(I)(PPh3)2']) expect([label, read(label).flags]).toEqual([label, '']);
     for (const label of ['(PPh3)2Pd(I)Cl', 'LPd(I)', 'Pd(I)(PPh3)2']) expect([label, read(label).flags]).not.toEqual([label, '']);
@@ -86,7 +91,7 @@ describe('labels saved as another structure', () => {
       expectRead(`${label}-`, smiles);
       expectRead(label, smiles, 0, -1);
     }
-    expectRead('NaSO2H', '[Na+].O=[SH][O-]');
+    for (const label of ['NaSO2H', 'Na(HSO2)']) expectRead(label, '[Na+].O=[SH][O-]');
     expectRead('O2SH-', 'O=[SH][O-]');
     // (on a metal by its O)
     expect(read('H2PO3-', 46).smiles).toBe(canonical('O[PH](=O)[O-]->[Pd]'));
@@ -103,11 +108,14 @@ describe('labels saved as another structure', () => {
     for (const [label, smiles] of [['((Me2N)2PO2)2Ca', '[Ca](OP(=O)(N(C)C)N(C)C)OP(=O)(N(C)C)N(C)C'], ['((EtO)2PO2)Na', 'CCOP(=O)([O-])OCC.[Na+]'], ['(Ph2PO2)2Ca', '[Ca](OP(=O)(c1ccccc1)c1ccccc1)OP(=O)(c1ccccc1)c1ccccc1'],
       ['Zn(O2PMe2)2', 'CP(C)(=O)O[Zn]OP(C)(C)=O'], ['((MeO)(EtO)PO2)2Ca', 'CCOP(=O)(OC)O[Ca]OP(=O)(OC)OCC'], ['(H2PO3)2Ca', 'O[PH](=O)O[Ca]O[PH](=O)O'],
       ['(H2PO4)2Ca', 'OP(O)(=O)O[Ca]OP(O)(O)=O'], ['((EtO)2PO2)MgBr', 'CCOP(=O)(OCC)O[Mg]Br'], ...['((EtO)2PS2)2Zn', 'Zn((EtO)2PS2)2', 'Zn(S2P(OEt)2)2'].map((x) => [x, 'CCOP(=S)(OCC)S[Zn]SP(=S)(OCC)OCC'])]) expectRead(label, smiles);
+    // (and to an alkali metal as its ions)
+    for (const label of ['K(S2P(OEt)2)', '(S2P(OEt)2)K', 'KS2P(OEt)2']) expectRead(label, 'CCOP(=S)([S-])OCC.[K+]');
+    expectRead('K(S2PPh2)', 'S=P([S-])(c1ccccc1)c1ccccc1.[K+]');
   });
   it('phosphine oxides with their groups first are joined by the phosphorus', () => {
     // no source needed: dppm dioxide, its imide, tetramethyl methylenebisphosphonate and pyrophosphoryl chloride, written out
     for (const [label, smiles] of [['(Ph2PO)2CH2', 'O=P(CP(=O)(c1ccccc1)c1ccccc1)(c1ccccc1)c1ccccc1'], ['(Ph2PO)2NH', 'O=P(NP(=O)(c1ccccc1)c1ccccc1)(c1ccccc1)c1ccccc1'],
-      ['((MeO)2PO)2CH2', 'COP(=O)(OC)CP(=O)(OC)OC'], ['(Cl2PO)2O', 'ClP(Cl)(=O)OP(Cl)(Cl)=O'], ['(Ph2PS)2NH', 'S=P(NP(=S)(c1ccccc1)c1ccccc1)(c1ccccc1)c1ccccc1']]) expectRead(label, smiles);
+      ['((MeO)2PO)2CH2', 'COP(=O)(OC)CP(=O)(OC)OC'], ['(Cl2PO)2O', 'ClP(Cl)(=O)OP(Cl)(Cl)=O'], ['(Ph2PS)2NH', 'S=P(NP(=S)(c1ccccc1)c1ccccc1)(c1ccccc1)c1ccccc1'], ['(Ph2PO)2S', 'O=P(SP(=O)(c1ccccc1)c1ccccc1)(c1ccccc1)c1ccccc1']]) expectRead(label, smiles);
   });
   it('a salt written as NaO2Me is flagged on a bond', () => {
     for (const label of ['NaO2Me', 'KO2Et', 'LiO2Me']) for (const z of [6, 46]) expect([label, z, read(label, z).flags]).not.toEqual([label, z, '']);

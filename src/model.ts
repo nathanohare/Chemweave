@@ -365,7 +365,7 @@ export interface ElectronCountSettings {
    * typeKey. Keys that match no ligand are not used.
    */
   types?: Record<string, string>;
-  /** The metal's oxidation state (a whole number, −4 to +9, no more than the metal's group number). */
+  /** The metal's oxidation state (a whole number, −4 to +9, no more than the metal's valence electrons). */
   ox?: number;
   /** The complex's overall charge (otherwise the sum of the charges drawn on it; a whole number, −8 to +8). */
   charge?: number;
