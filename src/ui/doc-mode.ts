@@ -4438,7 +4438,7 @@ export class DocumentMode {
     if (free) {
       // half the width and height, from the corner: (side + cos) w - sin h, sin w + (1 + cos) h
       const det = (side + cos) * (1 + cos) + sin * sin;
-      if (Math.abs(det) < 0.3) return flat;
+      if (Math.abs(det) < 0.15) return flat;
       return (p) => {
         const x = p.x - from.x, y = p.y - from.y;
         return { x: o.x + (2 * ((1 + cos) * x + sin * y)) / det, y: o.y + (2 * ((side + cos) * y - sin * x)) / det };
@@ -4446,7 +4446,7 @@ export class DocumentMode {
     }
     const w = left ? -o.w / 2 : o.w / 2, h = top ? -o.h / 2 : o.h / 2;
     const v = { x: (side * o.w) / 2 + cos * w - sin * h, y: o.h / 2 + sin * w + cos * h }, long = v.x * v.x + v.y * v.y;
-    if (long < 0.1 * (o.w * o.w + o.h * o.h)) return flat;
+    if (long < 0.04 * (o.w * o.w + o.h * o.h)) return flat;
     return (p) => {
       const k = ((p.x - from.x) * v.x + (p.y - from.y) * v.y) / long;
       return { x: left ? o.x + o.w - k * o.w : o.x + k * o.w, y: top ? o.y + o.h - k * o.h : o.y + k * o.h };

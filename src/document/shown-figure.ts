@@ -5,6 +5,7 @@ import type { DocStyle } from '../style';
 import type { DocObject } from './document';
 import { plainMeasure } from '../chem/reaction';
 import { snapshot, transform } from '../editor/arrange';
+import { pictureMeasure } from '../render/renderer';
 import { structureDoc } from '../sheet/structure-doc';
 
 /**
@@ -22,14 +23,15 @@ export function shownFigure(o: Extract<DocObject, { kind: 'drawing' }>, style: D
 function flipped(o: Extract<DocObject, { kind: 'drawing' }>, style: DocStyle, down: boolean): Doc {
   const d = structureDoc(o.contents, style);
   const all = { atoms: new Set(d.atoms.keys()), bonds: new Set(d.bonds.keys()), captions: new Set(d.captions.keys()), arrows: new Set(d.arrows.keys()), shapes: new Set(d.shapes.keys()) };
-  const snap = snapshot(d, all, plainMeasure(d));
+  // (text in its own font's widths, as it is drawn: its box is what is turned over)
+  const snap = snapshot(d, all, plainMeasure(d, undefined, pictureMeasure));
   d.bulk(() => transform(d, snap, (p) => (down ? { x: p.x, y: -p.y } : { x: -p.x, y: p.y }), true));
   return d;
 }
 
 type Area = { x: number; y: number; w: number; h: number };
-/** What each figure flipped one way draws, made once for each figure and style. */
-const drawn = new WeakMap<object, { style: DocStyle; at: { contents: Contents; frame: Area } }>();
+/** The drawing of each figure flipped one way, turned over once for each figure and style. */
+const drawn = new WeakMap<object, { style: DocStyle; contents: Contents }>();
 
 /**
  * A figure flipped one way as its page draws it: the drawing turned over just where the flip puts it, so its
@@ -38,12 +40,16 @@ const drawn = new WeakMap<object, { style: DocStyle; at: { contents: Contents; f
  * and for one without a label or words, which is only mirrored.
  */
 export function flippedAsDrawn(o: Extract<DocObject, { kind: 'drawing' }>, style: DocStyle, area: () => Area | null): { contents: Contents; frame: Area } | null {
-  if (!!o.flipH === !!o.flipV || !(o.contents.atoms.length || o.contents.captions.length)) return null;
-  const had = drawn.get(o);
-  if (had?.style === style) return had.at;
-  const a = o.frame ?? area();
-  if (!a) return null;
-  const at = { contents: flipped(o, style, !!o.flipV).contents(), frame: { x: o.flipV ? a.x : -a.x - a.w, y: o.flipV ? -a.y - a.h : a.y, w: a.w, h: a.h } };
-  drawn.set(o, { style, at });
-  return at;
+  const contents = flippedContents(o, style), a = contents && (o.frame ?? area());
+  // (its area each time: its picture grows when its R/S labels or its icons come in)
+  return a ? { contents, frame: { x: o.flipV ? a.x : -a.x - a.w, y: o.flipV ? -a.y - a.h : a.y, w: a.w, h: a.h } } : null;
+}
+
+/** The drawing flippedAsDrawn draws (also what its R/S and E/Z labels are waited for with), or null where it draws the figure's own. */
+export function flippedContents(o: Extract<DocObject, { kind: 'drawing' }>, style: DocStyle): Contents | null {
+  const { atoms, captions, shapes } = o.contents;
+  if (!!o.flipH === !!o.flipV || !(atoms.length || captions.length || shapes.some((s) => s.text))) return null;
+  let had = drawn.get(o);
+  if (had?.style !== style) drawn.set(o, (had = { style, contents: flipped(o, style, !!o.flipV).contents() }));
+  return had.contents;
 }

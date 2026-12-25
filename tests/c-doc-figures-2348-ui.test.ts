@@ -30,16 +30,32 @@ function drag(dm: unknown, from: Vec, to: Vec): void {
 }
 
 describe('A table carried over to a column with a figure in it', () => {
-  it('goes on under the figure', async () => {
-    const page = { ...newDocument().page, cols: 2 };
-    const table = emptyTable(60, 2, 10);
-    // (the figure floats from the first paragraph, at the top of the second column)
-    const { f } = await start([objectRun(5, {}), { text: 'Start\n' }, objectRun(6, {})], { 5: pic({ xFrom: 'margin', yFrom: 'margin', x: 260, y: 0 }), 6: { kind: 'table', table } }, [{}, {}], { page });
+  /** The rows of a table of `n` rows, in two columns, that are over the figure in the second; and how many are in that column. */
+  const over = async (fig: object, float: object, n = 60, change: (t: ReturnType<typeof emptyTable>) => void = () => {}) => {
+    const table = emptyTable(n, 2, 10);
+    change(table);
+    const { f } = await start([objectRun(5, {}), { text: 'Start\n' }, objectRun(6, {})], { 5: pic({ xFrom: 'margin', yFrom: 'margin', x: 260, y: 0, ...float }, fig), 6: { kind: 'table', table } }, [{}, {}], { page: { ...newDocument().page, cols: 2 } });
     const o = at(f, 5), lay = f.layout();
-    const rows = lay.text.lines.slice(0, lay.pages[0].end).filter((l) => l.x > o.x - 20 || (l.left ?? 0) > o.x - 20);
     expect(o.page).toBe(0);
-    expect(rows.length).toBeGreaterThan(5);
-    expect(Math.min(...rows.map((l) => l.y - (l.above ?? l.ascent)))).toBeGreaterThanOrEqual(o.y + o.h - 1);
+    const beside = lay.text.lines.slice(0, lay.pages[0].end).filter((l) => l.block !== undefined && l.x > o.x - 20);
+    const top = (l: { y: number; above?: number; ascent: number }) => l.y - (l.above ?? l.ascent);
+    return { rows: beside.length, under: beside.filter((l) => top(l) < o.y + o.h - 1 && top(l) + 8 > o.y + 1).length, all: lay.text.lines.filter((l) => l.block !== undefined).length };
+  };
+  it('goes on under the figure', async () => {
+    const r = await over({}, {});
+    expect(r.rows).toBeGreaterThan(5);
+    expect(r).toMatchObject({ under: 0, all: 60 });
+  }, 60000);
+  it('goes under one further down the column, and past one with no room under it', async () => {
+    const low = await over({}, { y: 200 });
+    expect(low.rows).toBeGreaterThan(5);
+    expect(low).toMatchObject({ under: 0, all: 60 });
+    expect(await over({ h: 640 }, {}, 80)).toMatchObject({ under: 0, all: 80 });
+  }, 60000);
+  it('takes the rows of a merged cell with it', async () => {
+    const r = await over({}, {}, 60, (t) => { for (let k = 0; k + 3 <= 60; k += 3) { t.rows[k][0].rowSpan = 3; } });
+    expect(r.rows).toBeGreaterThan(5);
+    expect(r).toMatchObject({ under: 0, all: 60 });
   }, 60000);
 });
 
