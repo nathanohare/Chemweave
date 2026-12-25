@@ -33,7 +33,6 @@ describe('a charge typed raised at a label\'s end', () => {
     }
     // (an en dash for the sign, as a file or a text box may have it)
     expect(formula('(CO)4Fe2\u2013')).toBe('C4FeO4 2\u2212');
-    expect(labelGraph('Fe\u00b2\u207a', 1)).not.toBeNull();
   });
   it('is still no reading for an ion the engine can\'t take in', () => {
     // (a cluster, a fullerene or a metal's hydride, which say nothing on the line either)

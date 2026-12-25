@@ -5142,6 +5142,9 @@ const ALKALI = new Set(['Li', 'Na', 'K', 'Rb', 'Cs']);
  * the label's characters stay as they were (labelAtomAt). A raised mass before a symbol, ¹⁸O⁻, keeps its own place.
  */
 export function chargeOnTheLine(label: string): string {
+  // (an element on its own with its charge typed raised, Na⁺ or Fe²⁺, is that element with that charge, which the
+  // readers and the writers take from the text as it is typed (raisedIon): it is left as it is)
+  if (/^[A-Z][a-z]?[⁰¹²³⁴-⁹]{0,2}[⁺⁻]\s*$/.test(label) && elementNumber(/^[A-Z][a-z]?/.exec(label)![0]) !== undefined) return label;
   const end = /([⁰¹²³⁴-⁹]{0,3})([⁺⁻])(\s*)$/.exec(label);
   // (an abbreviation with a raised charge, Pr³⁺, Ar⁺ or Ts⁺, is the element's ion or the group's, which the
   // writers and the formula read as it is typed: written on the line its digit would count groups)
