@@ -108,8 +108,8 @@ export interface Resolved {
   first: number;
 }
 
-/** The cells a source names; null when its table or sheet has gone. */
-export function resolveSource(wb: Workbook, src: Source | undefined): Resolved | null {
+/** The cells a source names; null when its table or sheet has gone. `home`, here and below: the sheet cells named without one are on, the dashboard's own (the sheet showing, while it shows). */
+export function resolveSource(wb: Workbook, src: Source | undefined, home = wb.sheet): Resolved | null {
   if (!src) return null;
   let sheet: Sheet | undefined, range: Range | undefined, totals = false;
   // a table without a header row: its names are its own (from its file, or Column1, Column2…)
@@ -121,7 +121,7 @@ export function resolveSource(wb: Workbook, src: Source | undefined): Resolved |
     }
   }
   if (!sheet && src.range) {
-    const got = readRef(wb, src.range, wb.sheet);
+    const got = readRef(wb, src.range, home);
     if (got) {
       sheet = got.sheet;
       // a whole-column or overlong block stops at the last row in use
@@ -183,8 +183,8 @@ function slicerCaption(s: Sheet, r: number, col: number): string {
 export interface SlicerButton { text: string; values: string[] }
 
 /** The buttons of a slicer on a column of a source: one for each thing its cells show, in sheet order (numbers sorted when all are numbers). */
-export function slicerButtons(wb: Workbook, src: Source, column: string): SlicerButton[] {
-  const res = resolveSource(wb, src);
+export function slicerButtons(wb: Workbook, src: Source, column: string, home = wb.sheet): SlicerButton[] {
+  const res = resolveSource(wb, src, home);
   const col = res ? columnOf(res, column) : null;
   if (!res || col === null) return [];
   const seen = new Set<string>();
@@ -209,8 +209,8 @@ export function slicerButtons(wb: Workbook, src: Source, column: string): Slicer
 export const distinctValues = (wb: Workbook, src: Source, column: string): string[] => slicerButtons(wb, src, column).flatMap((b) => b.values);
 
 /** What a slicer has selected, as its buttons say it (a value no longer in the column, as it is kept). */
-export function slicerWords(wb: Workbook, t: SlicerTile): string[] {
-  const buttons = slicerButtons(wb, t.source, t.column);
+export function slicerWords(wb: Workbook, t: SlicerTile, home = wb.sheet): string[] {
+  const buttons = slicerButtons(wb, t.source, t.column, home);
   return [...new Set((t.selected ?? []).map((v) => buttons.find((b) => b.values.includes(v))?.text ?? v))];
 }
 
@@ -252,16 +252,16 @@ function dataAround(s: Sheet, { r1, r2, c1: from, c2: to }: Range): Range {
  * The rows each slicer leaves out: by sheet, then the source's columns. Slicers on one source combine (a
  * row must pass them all), and the rows they leave out are left out of every tile reading those cells.
  */
-export function slicerMask(wb: Workbook, d: Dashboard): RowMask {
+export function slicerMask(wb: Workbook, d: Dashboard, home = wb.sheet): RowMask {
   const out: RowMask = new Map();
   for (const t of d.tiles) {
     if (t.kind !== 'slicer' || !t.selected?.length) continue;
-    const res = resolveSource(wb, t.source);
+    const res = resolveSource(wb, t.source, home);
     const col = res ? columnOf(res, t.column) : null;
     if (!res || col === null) continue;
     const keep = new Set(t.selected);
     // (a button stands for every value its cells show alike, one typed since it was clicked too)
-    for (const b of slicerButtons(wb, t.source, t.column)) if (b.values.some((v) => keep.has(v))) for (const v of b.values) keep.add(v);
+    for (const b of slicerButtons(wb, t.source, t.column, home)) if (b.values.some((v) => keep.has(v))) for (const v of b.values) keep.add(v);
     leaveOut(out, res.sheet, res.range, new Set(res.rows.filter((r) => !keep.has(slicerText(res.sheet.value(r, col))))));
   }
   return out;
@@ -273,7 +273,7 @@ export function slicerMask(wb: Workbook, d: Dashboard): RowMask {
  * `except` is skipped (it draws its own pick as a highlight instead); `only`, when given, is the
  * one chart whose pick counts.
  */
-export function chartPickMask(wb: Workbook, d: Dashboard, except?: number, only?: number): RowMask {
+export function chartPickMask(wb: Workbook, d: Dashboard, except?: number, only?: number, home = wb.sheet): RowMask {
   const out: RowMask = new Map();
   const counts = (t: Tile): t is ChartTile => t.kind === 'chart' && !!t.pick?.length && t.id !== except && (only === undefined || t.id === only);
   for (const t of d.tiles.filter(counts)) {
@@ -281,12 +281,12 @@ export function chartPickMask(wb: Workbook, d: Dashboard, except?: number, only?
       const labels = pickLabels(t, level);
       // (a union of blocks, a PivotChart's labels over a Tabular report, block by block)
       for (const part of labels ? unionParts(labels) ?? [labels] : []) {
-        const at = readRef(wb, part, wb.sheet);
+        const at = readRef(wb, part, home);
         if (!at) continue;
         const rows = new Set<number>();
         const end = Math.min(at.range.r2, Math.max(at.range.r1, at.sheet.lastRow));
         for (let r = at.range.r1; r <= end; r++) if (cellLabel(at.sheet.value(r, at.range.c1)) !== value) rows.add(r);
-        if (rows.size) leaveOut(out, at.sheet, pickedData(wb, d, t, at.sheet, { ...at.range, r2: end }), rows);
+        if (rows.size) leaveOut(out, at.sheet, pickedData(wb, d, t, at.sheet, { ...at.range, r2: end }, home), rows);
       }
     }
   }
@@ -297,18 +297,18 @@ export function chartPickMask(wb: Workbook, d: Dashboard, except?: number, only?
  * The columns a pick's rows are rows of: the label column's, with the chart's other cells beside those rows, and
  * the source of any tile that takes both in (a block with a blank column in it is one source).
  */
-function pickedData(wb: Workbook, d: Dashboard, t: ChartTile, s: Sheet, labels: Range): Range {
+function pickedData(wb: Workbook, d: Dashboard, t: ChartTile, s: Sheet, labels: Range, home: Sheet): Range {
   let { c1, c2 } = labels;
   const add = (r: Range) => { c1 = Math.min(c1, r.c1); c2 = Math.max(c2, r.c2); };
   for (const text of new Set(t.chart.series.flatMap((x) => [x.x, x.y, x.size]))) {
     for (const part of unionParts(text) ?? [text]) {
-      const at = readRef(wb, part, wb.sheet);
+      const at = readRef(wb, part, home);
       if (at?.sheet === s && at.range.r1 <= labels.r2 && at.range.r2 >= labels.r1) add(at.range);
     }
   }
   for (const tile of d.tiles) {
     const source = 'source' in tile ? tile.source : undefined;
-    const res = source ? resolveSource(wb, source) : null;
+    const res = source ? resolveSource(wb, source, home) : null;
     if (res?.sheet === s && res.range.r1 <= labels.r2 && res.range.r2 >= labels.r1 && res.range.c1 <= labels.c1 && res.range.c2 >= labels.c1) add(res.range);
   }
   return { ...labels, c1, c2 };
@@ -350,8 +350,8 @@ export function unionMasks(...masks: RowMask[]): RowMask {
 }
 
 /** The rows a tile leaves out (or, with no tile, the whole dashboard): the slicers', and every other chart's pick. */
-export function tileMask(wb: Workbook, d: Dashboard, tile?: number): RowMask {
-  return unionMasks(slicerMask(wb, d), chartPickMask(wb, d, tile));
+export function tileMask(wb: Workbook, d: Dashboard, tile?: number, home = wb.sheet): RowMask {
+  return unionMasks(slicerMask(wb, d, home), chartPickMask(wb, d, tile, undefined, home));
 }
 
 /** Is anything filtering the dashboard: a slicer with buttons on, or a chart with a pick? */
@@ -385,9 +385,9 @@ export function shownRows(res: Resolved, mask: RowMask): number[] {
 export const kpiName = (t: KpiTile): string => `${Object.hasOwn(AGGREGATE_NAMES, t.agg) ? AGGREGATE_NAMES[t.agg] : 'Unknown statistic'}${t.column && t.agg !== 'count' ? ` of ${t.column}` : ''}`;
 
 /** A headline number: an aggregate of a column over the rows the slicers leave, or a formula. */
-export function kpiValue(wb: Workbook, t: KpiTile, mask: RowMask): Value {
-  if (t.formula?.trim()) return wb.formulaAt(wb.sheet, t.formula, { row: 0, col: 0 }, 0, 0);
-  const res = resolveSource(wb, t.source);
+export function kpiValue(wb: Workbook, t: KpiTile, mask: RowMask, home = wb.sheet): Value {
+  if (t.formula?.trim()) return wb.formulaAt(home, t.formula, { row: 0, col: 0 }, 0, 0);
+  const res = resolveSource(wb, t.source, home);
   if (!res) return null;
   const rows = shownRows(res, mask);
   if (t.agg === 'count') return rows.length;

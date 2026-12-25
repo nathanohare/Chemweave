@@ -199,8 +199,8 @@ export class DashboardUi {
         const chart = chartOfColumns(res, got.kind as ChartKind, got.x || undefined, ys, newTileId());
         const xc = columnOf(res, got.x);
         const repeats = xc !== null && new Set(res.rows.map((r) => res.sheet.shownText(r, xc))).size < res.rows.length;
-        // (a scatter chart shows every row, so it combines none: no aggregation, and no axis title for one)
-        const group = isXY(chart.kind) ? undefined : got.group === 'auto' ? (repeats ? 'average' : undefined) : (got.group as Aggregate) || undefined;
+        // (a scatter or box chart shows every row, so it combines none: no aggregation, and no axis title for one)
+        const group = !combinesRows(chart.kind) ? undefined : got.group === 'auto' ? (repeats ? 'average' : undefined) : (got.group as Aggregate) || undefined;
         if (group && chart.kind !== 'pie') { const a = valueAxis(chart.kind); chart[a] = { ...chart[a], title: groupTitle(group, ys) }; }
         this.add({ ...base, kind: 'chart', chart, ...(group ? { group } : {}) });
         return;
