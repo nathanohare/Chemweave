@@ -178,7 +178,7 @@ describe('the Review tab', () => {
   });
 });
 
-describe('the Reviewing Pane of a shared project (coordinators #2407)', () => {
+describe('comments, marks and the width of the Reviewing Pane', () => {
   it('keeps a comment being written when someone else decides that card, on the card under Reviewed', async () => {
     const { a, b, cloud, page: at } = await changed();
     await press('.si-review-card', 'Add Comment');
@@ -193,6 +193,35 @@ describe('the Reviewing Pane of a shared project (coordinators #2407)', () => {
     expect(tabs()[0]).toBe('Conflicts (0)');
     expect($<HTMLTextAreaElement>('.si-review-why')?.value).toBe('Weighed again');
     expect([...document.querySelectorAll('.si-review-tabs button')].find((x) => x.getAttribute('aria-selected') === 'true')?.textContent).toContain('Reviewed');
+    // (and it can be sent from there, and the other person sees it on that card)
+    await press('.si-review-card', 'Comment');
+    expect(texts('.si-review-card')).toEqual([expect.stringContaining('Weighed again')]);
+    // (nor is the pane held on Reviewed: the other tabs can be opened again)
+    await press('.si-review-tabs', tabs()[1]);
+    expect([...document.querySelectorAll('.si-review-tabs button')].find((x) => x.getAttribute('aria-selected') === 'true')?.textContent).toContain('Updates');
+  });
+
+  it('puts a comment on a card whose old version was put back, and leaves what another window saw', async () => {
+    const { a, page: at } = await changed();
+    at.show({ kind: 'compound', id: C2 }); await tick();
+    await press('.si-review-mark', 'Reject');
+    await press('.si-review-tabs', 'Reviewed (1)');
+    await press('.si-review-card', 'Add Comment');
+    const t = $<HTMLTextAreaElement>('.si-review-why')!;
+    t.value = 'Put back on purpose'; t.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    await press('.si-review-card', 'Comment');
+    expect(texts('.si-review-card')).toEqual([expect.stringContaining('Put back on purpose')]);
+    // (Undo takes the decision back and leaves what another window of the same project marked as seen)
+    const key = `chemweave-si-seen:${a.live.session.historyId}`;
+    const mine = JSON.parse(localStorage.getItem(key)!) as { base: Record<string, number> };
+    localStorage.setItem(key, JSON.stringify({ base: { ...mine.base, 'other.1': 7 }, cards: {} }));
+    await press('.si-review-tabs', tabs()[0]);
+    at.show({ kind: 'compound', id: C }); await tick();
+    await press('.si-review-card', 'Accept');
+    await at.undo();
+    expect(tabs()[0]).toBe('Conflicts (1)');
+    expect((JSON.parse(localStorage.getItem(key)!) as { base: Record<string, number> }).base['other.1']).toBe(7);
   });
 
   it('puts a comment on a card that was decided, for everyone, without changing the project', async () => {
@@ -228,7 +257,7 @@ describe('the Reviewing Pane of a shared project (coordinators #2407)', () => {
   });
 
   it('has an edge that drags the pane wider, and a double-click for the usual width', async () => {
-    const { page: at } = await changed();
+    await changed();
     const g = $('.si-review-grip')!;
     expect([g.getAttribute('role'), g.getAttribute('aria-orientation')]).toEqual(['separator', 'vertical']);
     const pane = $('.si-review')!;
@@ -241,6 +270,5 @@ describe('the Reviewing Pane of a shared project (coordinators #2407)', () => {
     expect(localStorage.getItem('si.reviewWidth')).toBe('400');
     g.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     expect([pane.style.getPropertyValue('--si-review-w'), localStorage.getItem('si.reviewWidth')]).toEqual(['', '']);
-    void at;
   });
 });

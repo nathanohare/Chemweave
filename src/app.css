@@ -6677,7 +6677,7 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 #si-pane.si-reviewing { padding-right: min(var(--si-review-w, 320px), 40%); }
 .si-review { position: absolute; top: 0; right: 0; bottom: 0; width: min(var(--si-review-w, 320px), 40%); z-index: 4; display: flex; flex-direction: column; min-width: 0; background: var(--panel); border-left: 1px solid var(--line); font-size: var(--fs-sm); }
 .si-review[hidden] { display: none; }
-.si-review-grip { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; }
+.si-review-grip { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; touch-action: none; z-index: 5; }
 .si-review-grip:hover { background: linear-gradient(to right, transparent 2px, var(--accent) 2px, var(--accent) 4px, transparent 4px); }
 .si-review-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 10px; }
 .si-review-title { font-weight: 600; }
