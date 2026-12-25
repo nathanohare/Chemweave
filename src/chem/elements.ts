@@ -545,17 +545,42 @@ function ligandsOnly(text: string): boolean {
   return true;
 }
 /** Metals whose cyanides often keep an oxo, VO(CN)2 and MoO2(CN)2. */
+/** One ligand of a metal's label and how many: in brackets, by name or by formula. */
+const ONE_LIGAND = /(?:C6[HF]5|C6H4[A-Z][a-z]?\d?|C[HF]3|C2[HF]5|SO4|CO3|C2O4|ClO4|BF4|PF6|NO3|NO2|NH3|SCN|NCS|CN|CO(?![a-z])|H2O|[ONS](?:Ac|H|Tf|Ts|Ms|Me|Et|Ph|Bn|Bz|[nit]?-?(?:Pr|Bu))|P(?:Ph|Me|Et|Cy|[int]-?(?:Pr|Bu))3|acac|hfac|bpy|bipy|phen|dpp[a-z]|en|py|[A-Z][a-z]*\*?)(\d?)/y;
+/** Ligands that take two places on a metal, or both charges of one with no room for a porphyrin besides. */
+const TWO_PLACES = /^\(?(?:SO4|CO3|C2O4|acac|hfac|bpy|bipy|phen|dpp[a-z]|en|COD|cod|NBD|nbd)\)?$/;
+/** How many places the ligands in this part of a metal's label take, 4 for (py)2Cl2 or (SO4)2. A text that can't be read takes many. */
+function placesTaken(text: string): number {
+  let at = 0, n = 0;
+  while (at < text.length) { // bounded: each turn moves on by a ligand or a bracket
+    let end = text[at] === '(' ? closing(text, at) + 1 : 0, count = '';
+    if (end) count = /^\d?/.exec(text.slice(end, end + 1))![0];
+    else {
+      ONE_LIGAND.lastIndex = at;
+      const m = ONE_LIGAND.exec(text);
+      if (!m) return 24;
+      count = m[1];
+      end = at + m[0].length - count.length;
+    }
+    n += Number(count || 1) * (TWO_PLACES.test(text.slice(at, end)) ? 2 : 1);
+    at = end + count.length;
+  }
+  return n;
+}
 /**
- * Whether triphenylphosphine oxides counted without brackets come after this start of a label, PdCl2 of PdCl2TPPO2 or
- * UO2(NO3)2 of UO2(NO3)2TPPO2: a metal with two or more halides, nitrates or acetates of its own has no room for a porphyrin.
- * Not after a group's halogens, FeC6F5TPPO2, a porphyrin with a dioxygen as FeTPPO2 is.
+ * Whether triphenylphosphine oxides counted without brackets stand between this start of a label and this end, PdCl2 of PdCl2TPPO2,
+ * Co(ClO4)2 of Co(ClO4)2TPPO2 or Pd and Cl2 of PdTPPO2Cl2: a porphyrin leaves two places on its metal, one of them for the dioxygen
+ * that O2 would be, so with two or more other ligands there is none. Not with one, FeC6F5TPPO2 or FeTPPO2(py).
  */
-export function phosphineOxidesAfter(start: string): boolean {
-  const s = start.replace(/^[[(]+/, ''), metal = (symbol: string) => isMetal(elementNumber(symbol) ?? 0);
-  const after = /^([A-Z][a-z]?)O?2?((?:(?:F|Cl|Br|I|OAc|\((?:F|Cl|Br|I|OAc|NO3|OTf|NCS|SCN)\))[2-4]?){1,3})(?:\([A-Za-z\d]{1,20}\)[2-4]?){0,2}$/.exec(s);
-  if (after) return metal(after[1]) && [...after[2].matchAll(/(?:[A-Z][A-Za-z]*?|\([A-Za-z\d]+\))([2-4]?)(?=[A-Z(]|$)/g)].reduce((n, m) => n + Number(m[1] || 1), 0) > 1;
-  const before = /^(?:F|Cl|Br|I)[2-4]([A-Z][a-z]?)$/.exec(s);
-  return !!before && metal(before[1]);
+export function phosphineOxidesAfter(start: string, end = ''): boolean {
+  const s = start.slice(start.lastIndexOf('[') + 1).replace(/^(?:Li|Na|K|Rb|Cs)\d?(?=[A-Z(])/, '');
+  for (const m of s.matchAll(/[A-Z][a-z]?/g)) {
+    // (the metal, not one in a ligand's brackets)
+    if (!isMetal(elementNumber(m[0]) ?? 0) || s.slice(0, m.index).split('(').length !== s.slice(0, m.index).split(')').length) continue;
+    const after = s.slice(m.index + m[0].length);
+    return /^\d/.test(after) || placesTaken(s.slice(0, m.index)) + placesTaken(after) + placesTaken(end.replace(/[\].·•\s+\-−⁺⁻].*$|\d[+\-−]$/, '')) > 1;
+  }
+  return false;
 }
 /**
  * The ligand that TPP, OEP or TPPO without brackets is after this start of a metal's label, and before this rest: "TPPO" for the
@@ -565,9 +590,9 @@ export function phosphineOxidesAfter(start: string): boolean {
 export function porphyrinAt(start: string, rest: string): string | null {
   if (!/^(?:TPP|OEP)/.test(rest)) return null;
   if (/^TPPTS(?![A-Za-z])/.test(rest)) return 'TPPTS';
-  if (!/[a-z\d)\]OVWUYFIS]$/.test(start) || /^(?:TPP|OEP)(?:M?S(?![a-z])|F(?:[4-9]|\d\d))/.test(rest)) return '';
+  if (!/[a-z\d)\]OVWUYFIS]$/.test(start) || /^(?:TPP|OEP)(?:M?S(?![a-z])|(?:F|Cl|Br)(?:[4-9]|\d\d))/.test(rest)) return '';
   if (rest.startsWith('TPPO') && (!/[A-Za-z\d]/.test(rest[4] ?? '') || /^TPPO(?:Cl|Br|I|F)[2-4]/.test(rest)
-    || (phosphineOxidesAfter(start) && !/^TPPO(?:Ac|H|Me|Et|Tf|Ts|Ms|Ph|Bz|Bn|Piv|[nit]?-?(?:Pr|Bu))/.test(rest)))) return 'TPPO';
+    || (/^TPPO[2-6]/.test(rest) && phosphineOxidesAfter(start, rest.slice(5))) || (phosphineOxidesAfter(start) && !/^TPPO(?:Ac|H|Me|Et|Tf|Ts|Ms|Ph|Bz|Bn|Piv|[nit]?-?(?:Pr|Bu))/.test(rest)))) return 'TPPO';
   return /^...(?=[a-z])(?!py(?![a-z]))/.test(rest) ? null : rest.slice(0, 3);
 }
 

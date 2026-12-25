@@ -244,10 +244,10 @@ const MAX_LABEL_LIGANDS = 24;
 
 /** The metal and the ligands before a sulfonate, carboxylate or aryloxide of its label: PdCl2, Pd(PPh3)2Cl, CuOH. */
 const BEFORE_ANION = /^[A-Z][a-z]?(?:(?:\([A-Za-z\d*-]{1,12}\)|OH|Cl|Br|I|F|COD|cod|NBD|nbd|COE|Cp\*?|bpy|bipy|phen|py|PPh3|PMe3|PCy3|dpp[mepbf]|TMEDA|tmeda|BINAP)\d?){0,6}/;
-/** A substituted sulfamate, SO3NHMe, SO3NiPr2 or SO3N(Me)2, to the end of its label or the next brackets. */
-const SULFAMATE = /^SO3N(?:H(?:(?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))|\((?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))\))|(?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))(?:2|CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))|\((?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))\)2)(?=$|[([])/;
+/** A substituted sulfamate, SO3NHMe, SO3NiPr2 or SO3N(Me)2, to the end of its label or the next brackets, or with its groups in brackets before any ligand. */
+const SULFAMATE = /^SO3N(?:(?:H(?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))|(?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))(?:2|(?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))))(?=$|[([])|(?:H\((?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))\)|\((?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))\)(?:2|\((?:CF3|CH3|C2H5|C3H7|C6H5|Me|Et|Ph|Tol|Bn|Cy|Mes|(?:[nist]-?)?(?:Pr|Bu))\)))(?!\d))/;
 /** An organic group, bare or in brackets, to the end of its label, the next brackets or the SO3 it is on. */
-const ORGANIC = /(?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|(?:[234omp]-)?(?:Me|CH3|MeO|NO2|Cl|Br|F)?C6H4(?:Me|CH3|OMe|NO2|Cl|Br|F)?|C6[HF]5|C4F9|(?:[nist]-?)?(?:Pr|Bu)|Bn|Cy|Mes)(?=$|[([)]|SO3)/y;
+const ORGANIC = /(?:CF3|CCl3|C2F5|CH3|C2H5|C3H7|C4H9|Me|Et|Ph|(?:[omp]-?)?Tol|cHx|(?:[234omp]-)?(?:Me|CH3|MeO|NO2|Cl|Br|F)?C6H4(?:Me|CH3|OMe|NO2|Cl|Br|F)?|C6[HF]5|C4F9|(?:[nist]-?)?(?:Pr|Bu)|Bn|Cy|Mes)(?=$|[([)]|SO3)/y;
 /**
  * A metal's label with a sulfonate, carboxylate or aryloxide written out, AgMeSO3, PdCl2SO3Ph, CuOCOCF3 or PdOC6H4Me, as
  * one −1 ligand, (OMs), (OAc) or (OPh), as the label reader joins it (labels.ts, metalAnions); and a sulfite before
@@ -255,7 +255,7 @@ const ORGANIC = /(?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|(?:[234omp]-)?(?:Me|CH3|MeO|N
  */
 function organicAnions(label: string, ext: number): string {
   // (an alkyl sulfate or carbonate in brackets, Cu(SO4Me)2 or Cu(CO3Me)2, is one X each too)
-  label = label.replace(/\((SO4|CO3)([A-Z\d][A-Za-z\d-]{1,12}|[nist]-?(?:Pr|Bu))\)/g, (all, acid: string, group: string) => {
+  label = label.replace(/\((SO4|CO3)\(?([A-Za-z\d][A-Za-z\d-]{1,12})\)?\)/g, (all, acid: string, group: string) => {
     ORGANIC.lastIndex = 0;
     return ORGANIC.exec(group)?.[0] !== group ? all : acid === 'SO4' ? '(OMs)' : '(OAc)';
   });
@@ -279,11 +279,12 @@ function organicAnions(label: string, ext: number): string {
   // (an oxide and a sulfonate or sulfamate, VOSO3Me)
   const oxo = /^([A-Z][a-z]?)O(?=SO3)/.exec(label);
   if (oxo && OXO_METALS.has(oxo[1])) {
-    const at = oxo[0].length, end = label[at + 3] === '(' ? -1 : organic(at + 3), amideAfter = SULFAMATE.exec(label.slice(at));
+    const at = oxo[0].length, end = organic(at + 3), amideAfter = SULFAMATE.exec(label.slice(at));
     if (ends(end) || amideAfter) return `${oxo[0]}(OMs)${label.slice(amideAfter ? at + amideAfter[0].length : end)}`;
   }
   // (and after a bare oxo, VOSO4Me)
-  if (/^[A-Z][a-z]?O(?:SO4|CO3)/.test(label) && start < label.indexOf('O') + 1) { const o = label.indexOf('O') + 1, end = organic(o + 3); if (ends(end)) return `${label.slice(0, o)}(${label.startsWith('SO4', o) ? 'OMs' : 'OAc'})${label.slice(end)}`; }
+  const bare = /^[A-Z][a-z]?O(?=SO4|CO3)/.exec(label)?.[0].length ?? 0;
+  if (bare && start <= bare && ends(organic(bare + 3))) return `${label.slice(0, bare)}(${label.startsWith('SO4', bare) ? 'OMs' : 'OAc'})${label.slice(organic(bare + 3))}`;
   // (an alkyl sulfate or carbonate, CuSO4Me or CuCO3Et, and a substituted sulfamate, PdSO3NMe2: one X each too)
   if (/^(?:SO4|CO3)/.test(label.slice(start)) && ends(organic(start + 3))) return as(label.startsWith('SO4', start) ? 'OMs' : 'OAc', organic(start + 3));
   const amide = SULFAMATE.exec(label.slice(start));

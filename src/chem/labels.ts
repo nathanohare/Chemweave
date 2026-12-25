@@ -2445,9 +2445,11 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
     // (a sulfonate, alkyl sulfate or carbonate with its group in brackets, CuSO3(CF3), CuSO4(Me); an SO3 before a ligand, PdSO3(PPh3)2, is a sulfite)
     const on = items[i + 2], split = opens && !isLinker(before) && run.length === 2 && on && !isBond(on) && 'group' in on && on.count <= 1 && !on.charge && organyl(on.group, 0) === on.group.length ? (plainItem(it, 'S', 1) && plainItem(items[i + 1], 'O', 3) ? sulfonateAnion : acidAnionBack)([...run, ...on.group]) : null;
     if (split) { out.push({ group: split, count: 1, charge: '' }); i += 2; continue; }
-    // (a sulfamate with its groups in brackets, PdSO3N(Me)2)
-    const amide = opens && !isLinker(before) && run.length === 3 && plainItem(items[i + 2], 'N', 1) && items[i + 3] ? sulfonateAnion([...run, items[i + 3]]) : null;
-    if (amide) { out.push({ group: amide, count: 1, charge: '' }); i += 3; continue; }
+    // (a sulfamate with its groups in brackets, PdSO3N(Me)2, PdSO3NH(Me) or PdSO3N(Me)(Et))
+    const nh = run.length === 4 && plainItem(items[i + 3], 'H', 1), inBrackets = items[i + run.length], second = items[i + 4];
+    const both = run.length === 3 && inBrackets && !isBond(inBrackets) && 'group' in inBrackets && inBrackets.count <= 1 && second && !isBond(second) && 'group' in second && second.count <= 1 ? [inBrackets, second] : [inBrackets];
+    const amide = opens && !isLinker(before) && (run.length === 3 || nh) && plainItem(items[i + 2], 'N', 1) && inBrackets ? sulfonateAnion([...run, ...both]) : null;
+    if (amide) { out.push({ group: amide, count: 1, charge: '' }); i += run.length - 1 + both.length; continue; }
     // (the anion and what is written to the end or the next brackets: SO4, HSO4, SO3Me, MeSO3)
     // (methyltrioxorhenium, ReO3Me or ReO3CH3: the methyl on the metal, not on an oxo; but VO3Me is a methoxide)
     if (!ext && i === 1 && ORGANYL_TRIOXO.has(metal.text) && plainItem(it, 'O', 3) && (carbonNick(next) || (next && !isBond(next) && 'group' in next && next.count <= 1 && !next.charge && organyl(next.group, 0) === next.group.length) ? items.length === 3 : plainItem(next, 'C', 1) && plainItem(items[3], 'H', 3) && items.length === 4)) {
