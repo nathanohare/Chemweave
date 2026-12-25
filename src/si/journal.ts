@@ -52,6 +52,34 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
+/**
+ * Whether a step left everything as it was: each file it wrote holds what it held before, or was made by it and taken out again, and
+ * each thing it moved is back in its place (a change that failed and was put right). Undo would do nothing to see.
+ */
+function leftNothing(changes: readonly Change[]): boolean {
+  // (each thing the step made, `was` null, wrote over or moved: where it is now, and of one written over what it held and holds)
+  const places: { was: string | null; now: string; held?: string; holds?: string }[] = [];
+  for (const c of changes) {
+    if (c.kind === 'write') {
+      if (c.before === null) { places.push({ was: null, now: c.path }); continue; }
+      let at = places.find((x) => x.now === c.path);
+      if (!at) places.push(at = { was: c.path, now: c.path });
+      at.held ??= fingerprint(c.before);
+      at.holds = c.after;
+      continue;
+    }
+    // (a Trash entry the step made, with its description, goes as a whole)
+    const made = places.some((x) => x.was === null && (x.now === c.from || x.now === `${c.from}/entry.json`));
+    let known = made;
+    for (const x of places) {
+      if (x.now === c.from) known = true;
+      if (under(x.now, c.from)) x.now = c.to + x.now.slice(c.from.length);
+    }
+    if (!known) places.push({ was: c.from, now: c.to });
+  }
+  return places.every((x) => (x.was === null ? under(x.now, UNDO_HOLDING) : x.now === x.was && x.held === x.holds));
+}
+
 /** Undo can't go ahead (a file changed outside Chemweave since, or something failed). */
 export class UndoError extends Error {}
 
@@ -161,6 +189,13 @@ export class JournalFolder implements SiFolder {
     const s = this.open;
     this.open = null;
     if (!s?.changes.length && !s?.act) return;
+    // (no step of Undo for it, and what was to be redone stays)
+    if (!s.act && leftNothing(s.changes)) {
+      this.empty.add(s);
+      this.forget([s]);
+      this.onChange?.();
+      return;
+    }
     this.undos.push(s);
     const gone = this.redos;
     this.redos = [];
@@ -210,6 +245,8 @@ export class JournalFolder implements SiFolder {
 
   /** The Redo steps the last step ended, kept so takeBack can give them back with it. */
   private dropped: { step: UndoStep; redos: UndoStep[] } | null = null;
+  /** Steps that ended with everything as it was (leftNothing), so not in the history. */
+  private empty = new WeakSet<UndoStep>();
   /** Steps that may be taken back (mayTakeBack). */
   private takeable = new WeakSet<UndoStep>();
 
@@ -282,6 +319,7 @@ export class JournalFolder implements SiFolder {
   async takeBack(step: UndoStep): Promise<boolean> {
     while (this.busy) await this.busy;
     this.settle();
+    if (this.empty.has(step)) return true;
     if (this.undos[this.undos.length - 1] !== step) return false;
     const redos = this.redos.length;
     if (await this.undo() !== step.label || this.undos.includes(step)) return false;

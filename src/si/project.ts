@@ -1496,7 +1496,7 @@ export class SiProject {
       if (!entry || await this.untrash(entry, s.folder, all.slice(1).map((x) => x.folder))) {
         if (index >= 0) list.splice(index, 0, s);
         if (anchoredTo) this.anchored.set(anchoredTo, list);
-        await this.backFromTrash(pages);
+        await this.backFromTrash(pages, e);
       }
       throw e;
     }
@@ -1526,9 +1526,15 @@ export class SiProject {
     await this.saveSettings().catch(() => {});
   }
 
-  /** Pages that came back out of the Trash can be saved again; one whose folder is still there (a file in it is open) can't, or it would be made anew without its files. */
-  private async backFromTrash(pages: readonly (SiSection | SiScheme | SiCompound)[]): Promise<void> {
-    for (const x of pages) if (await this.folder.exists(x.folder)) this.gone.delete(x);
+  /** Pages that came back out of the Trash can be saved again; one whose folder is still there (a file in it is open) can't, or it would be made anew without its files. The error `e` then says that it is still in the Trash. */
+  private async backFromTrash(pages: readonly (SiSection | SiScheme | SiCompound)[], e: unknown): Promise<void> {
+    const left: string[] = [];
+    for (const x of pages) {
+      if (await this.folder.exists(x.folder)) this.gone.delete(x);
+      // (one with a folder of its own beside the main one's: a compound inside a section's stayed with it)
+      else if (!pages.some((y) => y !== x && x.folder.startsWith(`${y.folder}/`))) left.push(`“${'type' in x ? x.name : x.kind === 'compound' ? compoundName(x) || 'unnamed compound' : str(x.data.name) || 'Scheme'}”`);
+    }
+    if (left.length && e instanceof Error) e.message += ` ${left.join(', ')} could not be put back and ${left.length === 1 ? 'is' : 'are'} still in the Trash: restore ${left.length === 1 ? 'it' : 'them'} from there.`;
   }
 
   /** A section's pages as they were (`was`, and the order it was read or saved with), after a save of others failed; another program's order, taken in meanwhile, is followed. */
@@ -1561,7 +1567,7 @@ export class SiProject {
       // (the saved section still has it: it comes back out of the Trash)
       if (!entry || await this.untrash(entry, k.folder, folders)) {
         this.pagesBack(s, had, order, e);
-        await this.backFromTrash([k, ...k.children]);
+        await this.backFromTrash([k, ...k.children], e);
       }
       throw e;
     }
@@ -1764,13 +1770,19 @@ export class SiProject {
   /**
    * Put a picture in a section's images/ folder under a name no picture there has, whatever its
    * extension (as SI Assistant names them), with its originals beside it under the same name
-   * (`others`: extension → bytes, e.g. a drawing's CDXML); gives its path from the section's folder.
+   * (`others`: extension → bytes, e.g. a drawing's CDXML); gives its path from the section's folder. The files
+   * made are added to `made`, for removeMade when what names the picture can't be saved.
    */
-  async addSectionPicture(s: SiSection, name: string, bytes: Uint8Array, others: Record<string, Uint8Array> = {}): Promise<string> {
-    return this.addPictureIn(s.folder, name, bytes, others);
+  async addSectionPicture(s: SiSection, name: string, bytes: Uint8Array, others: Record<string, Uint8Array> = {}, made: string[] = []): Promise<string> {
+    return this.addPictureIn(s.folder, name, bytes, others, made);
   }
 
-  private async addPictureIn(folder: string, name: string, bytes: Uint8Array, others: Record<string, Uint8Array> = {}): Promise<string> {
+  /** Files made for a change that could not be saved go again: nothing would name them. */
+  async removeMade(made: readonly string[]): Promise<void> {
+    for (const path of made) await this.folder.remove(path).catch(() => {});
+  }
+
+  private async addPictureIn(folder: string, name: string, bytes: Uint8Array, others: Record<string, Uint8Array> = {}, made: string[] = []): Promise<string> {
     this.checkWritable();
     const s = { folder };
     const clean = safeFilename(name);
@@ -1783,8 +1795,16 @@ export class SiProject {
     const { stem, ext } = newFilename(clean, 1, beside);
     let pick = stem;
     for (let n = 2; taken.has(pick.toLowerCase()); n++) pick = newFilename(clean, n, beside).stem;
-    await this.folder.writeBytes(join(s.folder, 'images', pick + ext), bytes);
-    for (const [e, b] of Object.entries(others)) await this.folder.writeBytes(join(s.folder, 'images', `${pick}.${e}`), b);
+    const files: [string, Uint8Array][] = [[pick + ext, bytes], ...Object.entries(others).map(([e, b]): [string, Uint8Array] => [`${pick}.${e}`, b])];
+    const here: string[] = [];
+    try {
+      for (const [file, b] of files) { const path = join(s.folder, 'images', file); await this.folder.writeBytes(path, b); here.push(path); }
+    } catch (e) {
+      // (a picture without its originals is not kept)
+      await this.removeMade(here);
+      throw e;
+    }
+    pushAll(made, here);
     return `images/${pick}${ext}`;
   }
 
@@ -1891,17 +1911,23 @@ export class SiProject {
     const others: Record<string, Uint8Array> = {};
     const vext = (opts.vectorExt ?? '').toLowerCase().replace(/^\./, '');
     if (opts.vector && (TEXT_FIGURE_VECTORS as readonly string[]).includes(vext)) others[vext] = opts.vector;
-    const rel = await this.addPictureIn(folder, (opts.stem || 'figure') + (ext.startsWith('.') ? ext : `.${ext}`), bytes, others);
+    const made: string[] = [];
+    const rel = await this.addPictureIn(folder, (opts.stem || 'figure') + (ext.startsWith('.') ? ext : `.${ext}`), bytes, others, made);
     const id = newId('f');
     const entry: Json = { file: rel, label: (opts.label ?? '').trim() };
     if (opts.width) { entry.width = Math.round(opts.width * 100) / 100; markFloat(entry, 'width'); }
-    if (front) {
-      const figs = isObj(front.figures) ? front.figures : (front.figures = {});
-      figs[id] = entry;
-      await this.writeJson('front/front.json', front);
-    } else if (owner !== 'general') {
-      // (in the project's queue, as every other change to the section's figures)
-      await this.setFigureEntry(owner, id, entry);
+    try {
+      if (front) {
+        const figs = isObj(front.figures) ? front.figures : (front.figures = {});
+        figs[id] = entry;
+        await this.writeJson('front/front.json', front);
+      } else if (owner !== 'general') {
+        // (in the project's queue, as every other change to the section's figures)
+        await this.setFigureEntry(owner, id, entry);
+      }
+    } catch (e) {
+      await this.removeMade(made);
+      throw e;
     }
     return id;
   }
@@ -1910,7 +1936,7 @@ export class SiProject {
    * A copy of a section's picture in `to`'s images/ under a name no picture there has, with the
    * drawing or metafile it was made from beside it; gives its path there (null: the picture is gone).
    */
-  private async copyPicture(from: SiSection, file: string, to: SiSection): Promise<string | null> {
+  private async copyPicture(from: SiSection, file: string, to: SiSection, made: string[] = []): Promise<string | null> {
     const bytes = isSectionAttachment(file) ? await this.folder.readBytes(join(from.folder, file)) : null;
     if (!bytes) return null;
     const dot = nameOf(file).lastIndexOf('.');
@@ -1921,7 +1947,7 @@ export class SiProject {
       const b = x !== ext ? await this.folder.readBytes(join(from.folder, `${stem}.${x}`)) : null;
       if (b) others[x] = b;
     }
-    return this.addPictureIn(to.folder, nameOf(file), bytes, others);
+    return this.addPictureIn(to.folder, nameOf(file), bytes, others, made);
   }
 
   /**
@@ -1938,22 +1964,27 @@ export class SiProject {
     if (!was) throw new SiProjectError('The copied figure is no longer in the project.');
     const entry = cloneJson(was);
     // (each file once: the picture shown is most often the original of its crop too)
-    const copies = new Map<string, string | null>();
-    for (const file of new Set(picturesOf(was))) copies.set(file, await this.copyPicture(from, file, to));
-    const put = (o: Json, k: string): void => {
-      if (typeof o[k] !== 'string' || !o[k]) return;
-      const now = copies.get(o[k] as string);
-      if (now) o[k] = now; else delete o[k];
-    };
-    put(entry, 'file');
-    if (isObj(entry[EDIT_KEY])) { put(entry[EDIT_KEY] as Json, 'original'); put(entry[EDIT_KEY] as Json, 'copy'); }
-    delete entry.label;
-    // (its caption still in its line of the text, as an older project has it)
-    if (storedCaption(was) === null) {
-      const line = caption ? undefined : (await this.readSectionText(from)).split('\n').find((l) => l.includes(`{${id}}`) && parseMarkup(l)[0]?.figure === id);
-      entry[CAPTION_KEY] = leadMarkerKept(line === undefined ? caption : writeMarkup([{ runs: parseMarkup(line)[0].runs }]));
+    const copies = new Map<string, string | null>(), made: string[] = [];
+    try {
+      for (const file of new Set(picturesOf(was))) copies.set(file, await this.copyPicture(from, file, to, made));
+      const put = (o: Json, k: string): void => {
+        if (typeof o[k] !== 'string' || !o[k]) return;
+        const now = copies.get(o[k] as string);
+        if (now) o[k] = now; else delete o[k];
+      };
+      put(entry, 'file');
+      if (isObj(entry[EDIT_KEY])) { put(entry[EDIT_KEY] as Json, 'original'); put(entry[EDIT_KEY] as Json, 'copy'); }
+      delete entry.label;
+      // (its caption still in its line of the text, as an older project has it)
+      if (storedCaption(was) === null) {
+        const line = caption ? undefined : (await this.readSectionText(from)).split('\n').find((l) => l.includes(`{${id}}`) && parseMarkup(l)[0]?.figure === id);
+        entry[CAPTION_KEY] = leadMarkerKept(line === undefined ? caption : writeMarkup([{ runs: parseMarkup(line)[0].runs }]));
+      }
+      await this.setFigureEntry(to, newFig, entry);
+    } catch (e) {
+      await this.removeMade(made);
+      throw e;
     }
-    await this.setFigureEntry(to, newFig, entry);
     const place = ownPlacement(this.settings, figureKey(id));
     if (Object.keys(place).length) await this.changeSettings([PLACEMENT_KEY], () => storeOwnPlacement(this.settings, figureKey(newFig), place));
   }
@@ -2140,48 +2171,59 @@ export class SiProject {
     // (never a folder or the section's own file, which a hand-edited or damaged record can name)
     let file = kind === 'figure' ? await this.ownFile(s, str(fig.file)) : (await tableFile(this.folder, s.folder, id)).slice(s.folder.length + 1);
     // (a picture another figure of the section shows too, or the text names, stays for it: a copy goes to the Trash)
-    let ownOriginal: string | null = null;
-    if (kind === 'figure' && file && (Object.entries(figs).some(([k, v]) => k !== id && picturesOf(v).includes(file)) || lines.some((l) => parseMarkup(l)[0].image === file))) {
-      const was = file;
-      file = (await this.copyPicture(s, was, s)) ?? '';
-      if (pictureEditOf(fig)?.original === was) ownOriginal = file;
-    }
-    const main = join(s.folder, file);
-    if (file && (await this.folder.exists(main))) {
-      const stem = main.replace(/\.[^./]+$/, '');
-      // (every vector copy addTextFigure keeps beside the picture: TEXT_FIGURE_VECTORS)
-      // (one another figure of the section shows as its own file, in a project made elsewhere, stays)
-      const others = new Set(Object.entries(figs).filter(([k]) => k !== id).flatMap(([, v]) => picturesOf(v).map((x) => join(s.folder, x))));
-      const companions = kind === 'figure' && stem !== main ? TEXT_FIGURE_VECTORS.map((x) => `${stem}.${x}`).filter((x) => x !== main && !others.has(x)) : [];
-      const plain = parseMarkup(caption).map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim();
-      // (an older project's edited copy: its original goes too, with how it was edited, so Restore
-      // brings back both, unless another figure of the section shows that original; its vector copies, as
-      // the picture's own, stay when another figure shows one of them: outside review of #1295)
-      const edited = kind === 'figure' ? pictureEditOf(fig) : null;
-      const edit = edited && ownOriginal !== null ? { ...edited, original: ownOriginal } : edited;
-      const origPaths: string[] = [];
-      if (edit && file !== edit.original && (await this.ownFile(s, edit.original))) {
-        const shared = Object.entries(figs).some(([k, v]) => k !== id && isObj(v) && (str(v.file) === edit.original || (isObj(v[EDIT_KEY]) && str((v[EDIT_KEY] as Json).original) === edit.original)));
-        const om = join(s.folder, edit.original);
-        const os = om.replace(/\.[^./]+$/, '');
-        if (!shared && nameOf(om) !== nameOf(main) && (await this.folder.exists(om))) origPaths.push(om, ...(os !== om ? TEXT_FIGURE_VECTORS.map((x) => `${os}.${x}`).filter((x) => x !== om && !others.has(x)) : []));
+    let ownOriginal: string | null = null, trashed: string | null = null, gone: string[] = [];
+    const made: string[] = [];
+    // (when the text or the figures can't be saved after the files went, all of it is as it was)
+    try {
+      if (kind === 'figure' && file && (Object.entries(figs).some(([k, v]) => k !== id && picturesOf(v).includes(file)) || lines.some((l) => parseMarkup(l)[0].image === file))) {
+        const was = file;
+        file = (await this.copyPicture(s, was, s, made)) ?? '';
+        if (pictureEditOf(fig)?.original === was) ownOriginal = file;
       }
-      const origHere: string[] = [];
-      for (const x of origPaths) if (await this.folder.exists(x)) origHere.push(x);
-      await this.moveToTrash([main, ...companions, ...origHere], kind, `${kind === 'figure' ? 'Figure' : 'Table'}: ${plain.slice(0, 40) || nameOf(file)} (${s.name})`, {
-        owner: s.id, owner_name: s.name, object_id: id, caption, label: str(fig.label),
-        ...(align ? { align } : {}), ...(fig.width ? { width: fig.width } : {}),
-        ...(origHere.length ? { edited_original: nameOf(origHere[0]), edited_files: origHere.map(nameOf), edited: { rotate: edit!.rotate, flip: edit!.flip, crop: edit!.crop } }
-          // (cropped or turned as it shows: how, to be shown so again when restored)
-          : edit && file === edit.original && !isPlain(edit) ? { edited: { rotate: edit.rotate, flip: edit.flip, crop: edit.crop } } : {}),
-      });
-    }
-    // (every placement of it: one left behind would name a figure or table that is gone)
-    if (at >= 0) await this.writeSectionText(s, lines.filter((l) => !placesObject(l, kind, id)).join('\n'));
-    if (kind === 'figure' && Object.hasOwn(figs, id)) {
-      const next = cloneJson(figs);
-      delete next[id];
-      await this.saveSectionFigures(s, next);
+      const main = join(s.folder, file);
+      if (file && (await this.folder.exists(main))) {
+        const stem = main.replace(/\.[^./]+$/, '');
+        // (every vector copy addTextFigure keeps beside the picture: TEXT_FIGURE_VECTORS)
+        // (one another figure of the section shows as its own file, in a project made elsewhere, stays)
+        const others = new Set(Object.entries(figs).filter(([k]) => k !== id).flatMap(([, v]) => picturesOf(v).map((x) => join(s.folder, x))));
+        const companions = kind === 'figure' && stem !== main ? TEXT_FIGURE_VECTORS.map((x) => `${stem}.${x}`).filter((x) => x !== main && !others.has(x)) : [];
+        const plain = parseMarkup(caption).map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim();
+        // (an older project's edited copy: its original goes too, with how it was edited, so Restore
+        // brings back both, unless another figure of the section shows that original; its vector copies, as
+        // the picture's own, stay when another figure shows one of them: outside review of #1295)
+        const edited = kind === 'figure' ? pictureEditOf(fig) : null;
+        const edit = edited && ownOriginal !== null ? { ...edited, original: ownOriginal } : edited;
+        const origPaths: string[] = [];
+        if (edit && file !== edit.original && (await this.ownFile(s, edit.original))) {
+          const shared = Object.entries(figs).some(([k, v]) => k !== id && isObj(v) && (str(v.file) === edit.original || (isObj(v[EDIT_KEY]) && str((v[EDIT_KEY] as Json).original) === edit.original)));
+          const om = join(s.folder, edit.original);
+          const os = om.replace(/\.[^./]+$/, '');
+          if (!shared && nameOf(om) !== nameOf(main) && (await this.folder.exists(om))) origPaths.push(om, ...(os !== om ? TEXT_FIGURE_VECTORS.map((x) => `${os}.${x}`).filter((x) => x !== om && !others.has(x)) : []));
+        }
+        const origHere: string[] = [];
+        for (const x of origPaths) if (await this.folder.exists(x)) origHere.push(x);
+        gone = [main, ...companions, ...origHere];
+        trashed = await this.moveToTrash(gone, kind, `${kind === 'figure' ? 'Figure' : 'Table'}: ${plain.slice(0, 40) || nameOf(file)} (${s.name})`, {
+          owner: s.id, owner_name: s.name, object_id: id, caption, label: str(fig.label),
+          ...(align ? { align } : {}), ...(fig.width ? { width: fig.width } : {}),
+          ...(origHere.length ? { edited_original: nameOf(origHere[0]), edited_files: origHere.map(nameOf), edited: { rotate: edit!.rotate, flip: edit!.flip, crop: edit!.crop } }
+            // (cropped or turned as it shows: how, to be shown so again when restored)
+            : edit && file === edit.original && !isPlain(edit) ? { edited: { rotate: edit.rotate, flip: edit.flip, crop: edit.crop } } : {}),
+        });
+      }
+      // (every placement of it: one left behind would name a figure or table that is gone)
+      if (at >= 0) await this.writeSectionText(s, lines.filter((l) => !placesObject(l, kind, id)).join('\n'));
+      if (kind === 'figure' && Object.hasOwn(figs, id)) {
+        const next = cloneJson(figs);
+        delete next[id];
+        await this.saveSectionFigures(s, next);
+      }
+    } catch (e) {
+      const left = lines.filter((l) => !placesObject(l, kind, id)).join('\n');
+      if (left !== text && (await this.readSectionText(s).catch(() => null)) === left) await this.writeSectionText(s, text).catch(() => {});
+      if (trashed) await this.untrash(trashed, gone[0], gone.slice(1));
+      await this.removeMade(made);
+      throw e;
     }
   }
 
@@ -2872,7 +2914,7 @@ export class SiProject {
     try {
       for (const f of files) {
         const file = await put(f.name, f.bytes), item = f.item(file);
-        if (f.original) item.original = await put(file.replace(/\.[^.]+$/, `.${f.original.ext}`), f.original.bytes);
+        if (f.original) item.original = await put(file.replace(/(?:\.[^.]+)?$/, `.${f.original.ext}`), f.original.bytes);
         items.push(item);
       }
       await this.changeCompound(c, [key], () => {

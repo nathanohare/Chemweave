@@ -438,42 +438,54 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   const hasFile = kind === 'figure' ? isObj(s.data.figures) && Object.hasOwn(s.data.figures, id) : !!id && (await p.folder.exists(await tableFile(p.folder, s.folder, id)));
   const refill = inText && !hasFile;
   if (!refill && (!id || used.has(id))) id = newId(kind === 'figure' ? 'f' : 't');
-  const restored = [item];
-  if (kind === 'figure') {
-    const ext = item.slice(item.lastIndexOf('.'));
-    const stem = item.slice(0, item.length - ext.length);
-    const others: Record<string, Uint8Array> = {};
-    // (a cropped or rotated picture: shown so again; an older project's edited copy has its original put back beside it)
-    const edited = new Set(names(e.info, 'edited_files'));
-    for (const o of names(e.info, 'companions')) { if (edited.has(o)) continue; const b = await p.folder.readBytes(join(folder, o)); if (b) { others[o.slice(o.lastIndexOf('.') + 1)] = b; restored.push(o); } }
-    const path = await p.addSectionPicture(s, stem + ext, (await p.folder.readBytes(join(folder, item)))!, others);
-    let editRec: Record<string, unknown> | null = null;
-    const orig = str(e.info.edited_original);
-    if (orig && edited.has(orig) && isObj(e.info.edited)) {
-      const bytes = await p.folder.readBytes(join(folder, orig));
-      if (bytes) {
-        restored.push(orig);
-        const ost = orig.replace(/\.[^.]+$/, '');
-        const oothers: Record<string, Uint8Array> = {};
-        for (const o of edited) if (o !== orig && o.startsWith(ost + '.')) { const b = await p.folder.readBytes(join(folder, o)); if (b) { oothers[o.slice(o.lastIndexOf('.') + 1)] = b; restored.push(o); } }
-        const opath = await p.addSectionPicture(s, orig, bytes, oothers);
-        editRec = { ...e.info.edited, original: opath, copy: path };
-      }
-    } else if (!orig && isObj(e.info.edited)) editRec = { ...e.info.edited, original: path };
-    await p.setFigureEntry(s, id, { file: path, ...(str(e.info.label) ? { label: str(e.info.label) } : {}), ...(e.info.width ? { width: e.info.width } : {}), ...(editRec ? { chemweave_picture: editRec } : {}), ...(str(e.info.caption) ? { [CAPTION_KEY]: leadMarkerKept(str(e.info.caption)) } : {}) });
-  } else {
-    const table = withOwnIds(await readTrashedJson(p, join(folder, item)));
-    table.id = id;
-    // (an older project's caption, on its line in the text when it was deleted: kept with the table now)
-    if (storedCaption(table) === null && str(e.info.caption)) table[CAPTION_KEY] = leadMarkerKept(str(e.info.caption));
-    await p.writeTable(s, table);
+  const restored = [item], made: string[] = [];
+  const align = str(e.info.align);
+  const body = trimEndNewlines(text);
+  const withIt = `${body ? body + '\n' : ''}${align === 'left' || align === 'right' ? `!align{${align}} ` : ''}${mark(id)}`;
+  let entry: Json | null = null;
+  // (nothing of it stays in the section when it can't all be saved: the next try would add it again. The Trash keeps its files until then)
+  try {
+    if (kind === 'figure') {
+      const ext = item.slice(item.lastIndexOf('.'));
+      const stem = item.slice(0, item.length - ext.length);
+      const others: Record<string, Uint8Array> = {};
+      // (a cropped or rotated picture: shown so again; an older project's edited copy has its original put back beside it)
+      const edited = new Set(names(e.info, 'edited_files'));
+      for (const o of names(e.info, 'companions')) { if (edited.has(o)) continue; const b = await p.folder.readBytes(join(folder, o)); if (b) { others[o.slice(o.lastIndexOf('.') + 1)] = b; restored.push(o); } }
+      const path = await p.addSectionPicture(s, stem + ext, (await p.folder.readBytes(join(folder, item)))!, others, made);
+      let editRec: Record<string, unknown> | null = null;
+      const orig = str(e.info.edited_original);
+      if (orig && edited.has(orig) && isObj(e.info.edited)) {
+        const bytes = await p.folder.readBytes(join(folder, orig));
+        if (bytes) {
+          restored.push(orig);
+          const ost = orig.replace(/\.[^.]+$/, '');
+          const oothers: Record<string, Uint8Array> = {};
+          for (const o of edited) if (o !== orig && o.startsWith(ost + '.')) { const b = await p.folder.readBytes(join(folder, o)); if (b) { oothers[o.slice(o.lastIndexOf('.') + 1)] = b; restored.push(o); } }
+          const opath = await p.addSectionPicture(s, orig, bytes, oothers, made);
+          editRec = { ...e.info.edited, original: opath, copy: path };
+        }
+      } else if (!orig && isObj(e.info.edited)) editRec = { ...e.info.edited, original: path };
+      entry = { file: path, ...(str(e.info.label) ? { label: str(e.info.label) } : {}), ...(e.info.width ? { width: e.info.width } : {}), ...(editRec ? { chemweave_picture: editRec } : {}), ...(str(e.info.caption) ? { [CAPTION_KEY]: leadMarkerKept(str(e.info.caption)) } : {}) };
+    } else {
+      const table = withOwnIds(await readTrashedJson(p, join(folder, item)));
+      table.id = id;
+      // (an older project's caption, on its line in the text when it was deleted: kept with the table now)
+      if (storedCaption(table) === null && str(e.info.caption)) table[CAPTION_KEY] = leadMarkerKept(str(e.info.caption));
+      // (a file there already, damaged or not listed, is not this one's to take away)
+      const file = await tableFile(p.folder, s.folder, id), there = await p.folder.exists(file);
+      await p.writeTable(s, table);
+      if (!there) made.push(file);
+    }
+    if (!refill) await p.writeSectionText(s, withIt);
+    if (entry) await p.setFigureEntry(s, id, entry);
+  } catch (err) {
+    if (!refill && (await p.readSectionText(s).catch(() => null)) === withIt) await p.writeSectionText(s, text).catch(() => {});
+    await p.removeMade(made);
+    throw err;
   }
   await dropRestoredTrash(p, folder, restored);
   if (refill) return `Restored the ${kind} in “${s.name}”.`;
-  const align = str(e.info.align);
-  const line = `${align === 'left' || align === 'right' ? `!align{${align}} ` : ''}${mark(id)}`;
-  const body = trimEndNewlines(text);
-  await p.writeSectionText(s, (body ? body + '\n' : '') + line);
   return `Restored the ${kind} at the end of “${s.name}”.`;
 }
 
