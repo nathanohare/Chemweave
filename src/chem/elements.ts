@@ -599,11 +599,11 @@ function spellMetal(label: string): string {
   // (a silyloxide or CH3O with no brackets straight after titanium, zirconium or a metal that has no oxo: PdOSiMe3 as Pd(OSiMe3))
   const bareOxide = /^([A-Z][a-z]?(?![a-z])(?:(?:Cl|Br|F|I)\d?(?![a-z])){0,3})(O(?:Si(?:Me|Et|Ph|i-?Pr|\((?:Me|CH3|Et|Ph|i-?Pr|OMe|OEt|OiPr|O-?t-?Bu|OSiMe3)\))3|Si(?:(?:Me|Ph)2(?:t-?Bu|\(t-?Bu\))|(?:t-?Bu|\(t-?Bu\))(?:Me|Ph)2)|CH3|C2H5|CH2CH3))(?=$|[A-Z(])/.exec(t), onto = bareOxide ? /^[A-Z][a-z]?(?=[A-Z]|$)/.exec(bareOxide[1])?.[0] ?? '' : '', ontoZ = elementNumber(onto) ?? 0;
   // (an oxide with a silyl on the metal is no usual compound: a silyloxide on any of them)
-  const oxideOn = bareOxide && (!OXO_METALS.has(onto) || /^(?:Ti|Zr)$/.test(onto) || bareOxide[2].startsWith('OSi')) && !GROUP_LIKE.has(onto) ? (ontoZ >= 57 && ontoZ <= 71 ? 3 : groupNumber(ontoZ) ?? 0) : 0;
+  const oxideOn = bareOxide && (!OXO_METALS.has(onto) || /^(?:Ti|Zr)$/.test(onto) || bareOxide[2].startsWith('OSi')) && !GROUP_LIKE.has(onto) ? ((ontoZ >= 57 && ontoZ <= 71) || (ontoZ >= 89 && ontoZ <= 103) ? 3 : groupNumber(ontoZ) ?? 0) : 0;
   if (bareOxide && oxideOn >= 3 && oxideOn <= 12) return spellMetal(`${bareOxide[1]}(${bareOxide[2].replace(/-/g, '')})${t.slice(bareOxide[0].length)}`);
   // (the oxo of a cyclopentadienyl complex straight after its metal, where it is read as one: Cp2MoOCl2 as MoOCl2(Cp)2, CpMoO2Cl as MoO2Cl(Cp))
-  const oxoCp = /^(Cp\*?)(2?)(V|Nb|Ta|Cr|Mo|W|Re)(O2?|\(O\)2?)((?:(?:Cl|Br|F|I)\d?)?)$/.exec(t);
-  if (oxoCp) return `${oxoCp[3]}${oxoCp[4].replace(/[()]/g, '')}${oxoCp[5]}(${oxoCp[1]})${oxoCp[2]}`;
+  const oxoCp = /^(Cp\*?|C5H5|C5Me5)(2?)(?:(V|Cr|Mo|W|Re)(O2?|\(O\)2?)|(Nb|Ta)(O|\(O\))(?!\d))((?:(?:Cl|Br|F|I)\d?)?)$/.exec(t);
+  if (oxoCp) return `${oxoCp[3] ?? oxoCp[5]}${(oxoCp[4] ?? oxoCp[6]).replace(/[()]/g, '')}${oxoCp[7]}(${oxoCp[1].replace('C5H5', 'Cp').replace('C5Me5', 'Cp*')})${oxoCp[2]}`;
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);
   // (a phosphine with tert-butyls that is a label of its own, TolPtBu2, and a thioether in brackets of its own, (Me2S): not platinum, not a chain)
@@ -713,6 +713,7 @@ function metalLigand(g: string): string {
   if (g === '(OC)') return '(CO)';
   if (g === '(Me2SO)' || g === '(OSMe2)') return '(DMSO)';
   if (g === '(C5H5N)' || g === '(NC5H5)') return '(py)';
+  if (g === '(NCH)') return '(HCN)';
   if (g === '(OC4H8)' || g === '(C4H8O)') return '(THF)';
   // (a ketone, aldehyde, amide or phosphine oxide written from its O, no alkoxide: (OCMe2), (OPMe3))
   const oxo = /^\(O(CMe2|CHPh|CHMe|CHNMe2|P(?:Me|Et|Bu|Cy)3)\)$/.exec(g);

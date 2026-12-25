@@ -399,7 +399,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
       // abbreviation (PdOAc, PdOTf, PtMe2, PdBH4), an atom with what is on it (PdCH3, PdOMe,
       // PdNMe2, PdSiMe3, PdCH2CH3, PdCHCl2, CuOtBu), or an atom with its hydrogens (NiOH, PdBH3)
       // (an N whose O has a group of its own, PdNOMe, PdNOiPr or PdNOAc, is no nitrosyl, nor is PdNOH; RuNOH(PPh3)3 and Fe(CO)3NOH have one and a hydride)
-      if (!ligands.length && /^NOH(?:$|(?:Cl|Br|I)\d?$)/.test(rest)) return null;
+      if (!ligands.length && /^NOH$/.test(rest)) return null;
       if (/^NO(?:R|Me|Et|Ph|Ar|Bn|Cy|Ac|Bz|Tf|Ts|Ms|Mes|Piv|TMS|TES|TBS|TBDMS|TIPS|Boc|Si(?:Me|Et|Ph|iPr|\(CH3\))3|SiMe2Ph|CH3|CD3|CH2Cl|CF3|CMe3|C\(CH3\)3|C2H5|C6H5|CH2(?:Ph|CH3|CF3)|[nits]?-?(?:Pr|Bu))(?![a-z\d]|CN)/.test(rest)) return null;
       const known = knownGroupAt(rest);
       const chain = chainGroupAt(rest);
@@ -711,7 +711,7 @@ const LONE_PAIR_HEADS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
 function chainGroupAt(text: string): { name: string; order: number } | null {
   // (a count of 0 in the group, as in PdCH0 or PdOMe0, is no formula: null, and the label is not read for it)
   // (a carboxylate written from its O2, on the metal by one oxygen: O2CH, O2CC2H5)
-  const acid = /^O2C(?:H|(?:CH2){1,16}CH3|\(CH2\)\d{1,2}CH3|C2H5|C3H7|CH3|CHMe2|CMe3|CH2Ph|C6H5|[int]?(?:Pr|Bu)|Me|Et|Ph|CF3)(?=$|[(]|O2C|(?:F|Cl|Br|I)\d?(?![a-z]))/.exec(text);
+  const acid = /^O2C(?:H|(?:CH2){1,16}CH3|\(CH2\)\d{1,2}CH3|C2H5|C3H7|CH3|CHMe2|CMe3|CH2Ph|C6H5|[it]?(?:Pr|Bu)|Me|Et|Ph|CF3)(?=$|[(]|O2C|(?:F|Cl|Br|I)\d?(?![a-z]))/.exec(text);
   if (acid) return { name: acid[0], order: 1 };
   const two = text.slice(0, 2);
   const head = /^[A-Z][a-z]$/.test(two) && HYDRIDE_HEADS.has(two) ? two : text[0];

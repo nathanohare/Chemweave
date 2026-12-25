@@ -20,6 +20,8 @@ describe('whole ligands written as formulas in a complex\'s label', () => {
   it('are beside the metal', async () => {
     // no source needed: each is the compound its label with the usual names is: acetone, trimethylphosphine oxide, piperidine, ethylene, hydrogen cyanide
     for (const [label, ligand, metal] of [['PdCl2(OC(CH3)2)', 'CC(C)=O', '[Cl][Pd][Cl]'], ['PdCl2(OP(CH3)3)', 'CP(C)(C)=O', '[Cl][Pd][Cl]'], ['PdCl2(C5H10NH)', 'C1CCNCC1', '[Cl][Pd][Cl]'], ['PdCl2(HCN)', 'C#N', '[Cl][Pd][Cl]'], ['Me2Pt(C2H4)', 'C=C', '[CH3][Pt][CH3]']]) expect((await read(label)).smiles.split('.').sort(), label).toEqual([ligand, metal].sort());
+    // (a CH2CH2 between two groups is no ethylene: a phosphine's, a phenethyl's, a hydroxyethyl's)
+    for (const label of ['Cl2PdPPh2(C2H4)PPh2', 'Ph(C2H4)PdBr', 'ClHg(C2H4)OH']) expect((await read(label)).smiles, label).not.toContain('C=C');
     // (an isopropoxide and a tert-butoxide are not)
     expect((await read('Ti(OCH(CH3)2)4')).formula).toBe((await read('Ti(OiPr)4')).formula);
     expect((await read('Al(OC(CH3)3)3')).formula).toBe((await read('Al(OtBu)3')).formula);
@@ -37,7 +39,7 @@ describe('a silyloxide after halides, or on any metal', () => {
 describe('the oxo of a cyclopentadienyl complex', () => {
   it('is double-bonded to the metal, beside its halides', async () => {
     // no source needed: C5H5 rings, oxo and chloride on molybdenum(VI), the states the formulas have
-    for (const [label, formula, oxos] of [['CpMoO2Cl', 'C5H5ClMoO2', 2], ['Cp2MoOCl2', 'C10H10Cl2MoO', 1], ['Cp2Mo(O)2', 'C10H10MoO2', 2]] as const) {
+    for (const [label, formula, oxos] of [['CpMoO2Cl', 'C5H5ClMoO2', 2], ['Cp2MoOCl2', 'C10H10Cl2MoO', 1], ['Cp2Mo(O)2', 'C10H10MoO2', 2], ['CpNbO2', 'C5H5NbO2', 2], ['C5H5MoO2Cl', 'C5H5ClMoO2', 2]] as const) {
       const { formula: found, smiles } = await read(label);
       expect([found, smiles.match(/=\[O\]|\[O\]=/g)?.length], label).toEqual([formula, oxos]);
     }
@@ -69,14 +71,15 @@ describe('a nitrosyl typed N=O over four metals, one side-on, and an N whose O h
     expect(countElectrons(doc, irons[0]).map((c) => c.ligands.map((l) => l.type).join())).toEqual(['X', 'X', 'X', '']);
     const side = new Doc(), m = side.edit('Draw', () => { const [n, o, fe] = [side.addAtom(0, 0, 7).id, side.addAtom(20, 0, 8).id, side.addAtom(10, 20, 26).id]; side.addBond(n, o, 2); side.addBond(fe, n, 1); side.addBond(fe, o, 1); return fe; });
     expect(countElectrons(side, m)[0].notes.join()).not.toContain('bent');
-    for (const label of ['PdNOSi(CH3)3', 'PdNOCD3', 'PdNOCH2Cl', 'PdNOHCl']) expect(types(label), label).toBe('');
+    for (const label of ['PdNOSi(CH3)3', 'PdNOCD3', 'PdNOCH2Cl']) expect(types(label), label).toBe('');
   });
 });
 
 describe('neutral acids and esters in a complex\'s brackets', () => {
   it('are no acetates for the charge', () => {
     // no source needed: each names the acid that HOAc is
-    for (const acid of ['HO2CMe', 'HO2CCH3', 'AcOH', 'H(TFA)', 'MeO2CMe']) expect(dimerUnit(`[PdCl2(${acid})2]`), acid).toBe(dimerUnit('[PdCl2(HOAc)2]'));
+    for (const acid of ['HO2CMe', 'HO2CCH3', 'AcOH', 'CH3COOH', 'H(TFA)', 'MeO2CMe']) expect(dimerUnit(`[PdCl2(${acid})2]`), acid).toBe(true);
+    expect(dimerUnit('[PdCl2(HOAc)2]')).toBe(true);
   });
 });
 

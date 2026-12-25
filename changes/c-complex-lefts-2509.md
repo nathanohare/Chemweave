@@ -3,6 +3,6 @@ Fixed: Canvas: Electron Count takes a silyl, germyl or stannyl group with alkoxi
 Fixed: Canvas: PdOSi(i-Pr)3, PdOSiMe2(t-Bu), ZrOSiMe3, TiOCH3Cl3 and TiOCH2CH3 are silyloxides and alkoxides of the metal, not a metal oxide with a silyl or alkyl group.
 Fixed: Canvas: CpAl, CpAl+, CpSn and like labels are saved with no hydrogens on the metal, which the label doesn't show.
 Fixed: Canvas: Piperidine and pyrrolidine written C5H10NH and C4H8NH on one atom stay rings, not an open chain.
-Fixed: Canvas: Formates, propionates and acetates written O2CH, O2CC2H5 and O2CMe in a metal's label, as in Sn(O2CH)4, PdO2CC2H5 and Bu2SnO2CMeCl, are carboxylates, not peroxides or oxides, and one X each in Electron Count. A nitrate after other ligands, Ag(NH3)2NO3, has no hydrogens.
+Fixed: Canvas: Formates, acetates, propionates, pivalates and longer chains written O2CH, O2CMe, O2CC2H5 and O2CtBu in a metal's label, as in Sn(O2CH)4, PdO2CC2H5 and Bu2SnO2CMeCl, are carboxylates, not peroxides or oxides, and one X each in Electron Count. A nitrate after other ligands, Ag(NH3)2NO3, has no hydrogens.
 Fixed: Canvas: H2OPtCH2 and CH2PtOH2 are a platinum with a water on it, not an oxide with two hydrides.
 Fixed: Canvas: A pyridine or an amine bonded to two metals has a warning that it gives its one lone pair to both.

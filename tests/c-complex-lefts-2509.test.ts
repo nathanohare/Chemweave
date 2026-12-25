@@ -100,7 +100,7 @@ describe('C5H10NH and C4H8NH on one atom', () => {
 describe('carboxylates in a metal\'s label', () => {
   it('are joined by one oxygen', async () => {
     // no source needed: tin with four formates HCO2, tributyltin with propionate, dibutyltin with acetate and chloride, boron with three formates
-    for (const [label, formula] of [['Sn(O2CH)4', 'C4H4O8Sn'], ['Bu3SnO2CC2H5', 'C15H32O2Sn'], ['Bu3SnO2CH', 'C13H28O2Sn'], ['Bu2SnO2CMeCl', 'C10H21ClO2Sn'], ['B(O2CH)3', 'C3H3BO6'], ['PdO2CH', 'CHO2Pd'], ['PdO2CC2H5', 'C3H5O2Pd'], ['Cp2ZrO2CH', 'C11H11O2Zr'], ['Bu2SnO2CMeO2CMe', 'C12H24O4Sn']]) {
+    for (const [label, formula] of [['Sn(O2CH)4', 'C4H4O8Sn'], ['Bu3SnO2CC2H5', 'C15H32O2Sn'], ['Bu3SnO2CH', 'C13H28O2Sn'], ['Bu2SnO2CMeCl', 'C10H21ClO2Sn'], ['B(O2CH)3', 'C3H3BO6'], ['PdO2CH', 'CHO2Pd'], ['PdO2CC2H5', 'C3H5O2Pd'], ['PdO2CCH2CH2CH3', 'C4H7O2Pd'], ['PdO2CtBu', 'C5H9O2Pd'], ['PdClO2CMe', 'C2H3ClO2Pd'], ['Cp2ZrO2CH', 'C11H11O2Zr'], ['Bu2SnO2CMeO2CMe', 'C12H24O4Sn']]) {
       const { formula: found, smiles } = await read(label);
       expect(found, label).toBe(formula);
       expect(smiles, label).not.toMatch(/OO|O\]O|O\[O|\]=\[O/);

@@ -5001,7 +5001,10 @@ const WHOLE_ON_METAL: Record<string, string | undefined> = Object.assign(Object.
 export function formulaGroups(written: Token[]): Token[] {
   const toks = plainOxo(written);
   const out: Token[] = [];
-  const onMetal = toks.some((t) => { const n = t.kind === 'el' && !GROUP_LIKE.has(t.text) ? groupNumber(elementNumber(t.text) ?? 0) ?? 0 : 0; return n >= 3 && n <= 12; });
+  const column = (t: Token | undefined) => (t?.kind === 'el' && !GROUP_LIKE.has(t.text) ? /^(?:La|Ce|Nd|Sm|Eu|Gd|Tb|Dy|Ho|Er|Tm|Yb|Lu)$/.test(t.text) ? 3 : groupNumber(elementNumber(t.text) ?? 0) ?? 0 : 0);
+  const onMetal = toks.some((t) => column(t) >= 3 && column(t) <= 12), first = column(toks.find((t) => t.kind !== 'other'));
+  // (after a metal that has other ligands before it, Me2Pt(C2H4), only where no chain goes on from it: Ph(C2H4)PdBr and ClHg(C2H4)OH have a CH2CH2)
+  const ethyleneAt = (i: number) => (first >= 3 && first <= 12) || (column(toks[i - 1]) >= 3 && column(toks[i - 1]) <= 11 && (!toks[i + 4] || toks[i + 4].text === '(' || (/^(?:F|Cl|Br|I)$/.test(toks[i + 4].text) && !toks.slice(i + 5).some((t) => t.kind !== 'other' && column(t)))));
   let depth = 0;
   for (let i = 0; i < toks.length; i++) {
     let done = false;
@@ -5076,7 +5079,7 @@ export function formulaGroups(written: Token[]): Token[] {
       }
     }
     // ((C2H4) on a transition metal: an ethylene, a ligand of its own, not a chain's CH2CH2: Rh(C2H4)2Cl)
-    if (!done && onMetal && depth === 1 && o1.kind === 'other' && o1.text === '(' && plainEl(n1, 'C', 2) && n1!.count === 2 && c1?.kind === 'el' && c1.text === 'H' && c1.count === 4 && !c1.charge && !c1.mass && o2?.kind === 'other' && o2.text === ')') {
+    if (!done && depth === 1 && ethyleneAt(i) && o1.kind === 'other' && o1.text === '(' && plainEl(n1, 'C', 2) && n1!.count === 2 && c1?.kind === 'el' && c1.text === 'H' && c1.count === 4 && !c1.charge && !c1.mass && o2?.kind === 'other' && o2.text === ')') {
       out.push(o1, { kind: 'nick', text: 'η2-C2H4', count: 1, charge: '', ...(n1!.at !== undefined ? { at: n1!.at } : {}) });
       i += 2;
       done = true;
@@ -5674,14 +5677,14 @@ function carboxylatesInside(items: Item[], inside = false): Item[] {
   const el = (it: Item | undefined): Token | null => (it && 'tok' in it && it.tok.kind === 'el' ? it.tok : null);
   for (let i = 0; i < items.length; i++) {
     const it = items[i], o = el(it), c = el(items[i + 1]), next = items[i + 2];
-    // (on the metal itself, or after its ligands in brackets, Cp2ZrO2CH)
+    // (on the metal itself, or after its halides and ligands in brackets, PdClO2CMe and Cp2ZrO2CH)
     let k = out.length - 1;
-    while (k >= 0 && !isBond(out[k]) && 'group' in out[k]) k--; // bounded: down to the first
+    while (k >= 0 && !isBond(out[k]) && ('group' in out[k] || /^(?:F|Cl|Br|I)$/.test(el(out[k])?.text ?? ''))) k--; // bounded: down to the first
     const prev = el(out[k]), start = i ? !!prev && isMetal(elementNumber(prev.text) ?? 0) : inside;
     if (start && o?.text === 'O' && o.count === 2 && !o.charge && !o.mass && c?.text === 'C' && c.count <= 1 && !c.charge && next && !isBond(next)) {
       const one: Item = { tok: { ...o, count: 1, explicit: false } };
       // (a formate, O2CH, an alkyl chain written out, O2CC2H5 or O2C(CH2)3CH3, and one before a halide, a ligand in brackets or another, SnO2CMeCl)
-      const rest = items.slice(i + 2), text = rest.map(plainText), m = /^(?:H|(?:CH2){1,16}CH3|\(CH2\)\d{1,2}CH3|C2H5|C3H7|CH3|CHMe2|CMe3|CH2Ph|C6H5|[int]?(?:Pr|Bu)|Me|Et|Ph|CF3)(?=$|[(]|O2C|(?:F|Cl|Br|I)\d?(?![a-z]))/.exec(text.join(''));
+      const rest = items.slice(i + 2), text = rest.map(plainText), m = /^(?:H|(?:CH2){1,16}CH3|\(CH2\)\d{1,2}CH3|C2H5|C3H7|CH3|CHMe2|CMe3|CH2Ph|C6H5|[it]?(?:Pr|Bu)|Me|Et|Ph|CF3)(?=$|[(]|O2C|(?:F|Cl|Br|I)\d?(?![a-z]))/.exec(text.join(''));
       if (m) {
         let n = 0;
         for (let len = 0; len < m[0].length; n++) len += text[n].length; // bounded: the group's few letters
