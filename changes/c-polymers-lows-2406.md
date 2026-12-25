@@ -5,7 +5,7 @@ Fixed: Files: An ion typed alone in raised characters with its mass, such as D‚Å
 Fixed: Files: Such an ion is saved as itself in a Chem4Word drawing, too.
 Fixed: Files: Opening a ChemDraw file with a rectangle, line, symbol or bracket whose place is damaged or missing says that it was left out.
 Fixed: Document: White text on a color gradient that starts pale and ends dark is pasted in the usual text color, so it can be read without the gradient.
-Fixed: Files: The E/Z label of a bond drawn at a quarter of its size stays where it was placed after the drawing is saved to a .cdx file.
+Fixed: Files: The E/Z label of a bond drawn at a quarter of its size keeps following Settings after the drawing is saved to a .cdx file.
 Fixed: Canvas: The whole structure of a compound in the R-Group Table can be shown with the keyboard, too: Show Structure in the menu of its row (Esc puts it away).
 Fixed: Canvas: A column without a heading that was deleted from the R-Group Table is offered again by + when it has values.
 Fixed: Spreadsheet: A custom view saved by an earlier version no longer leaves rows outside its filter marked as filtered.

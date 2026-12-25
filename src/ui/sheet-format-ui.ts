@@ -715,8 +715,8 @@ export class SheetFormatting {
       // (as text, one like "5 g" too, which a column in mg would take for 5000)
       names.forEach((n, i) => { const t = textInput(n); sh.setInput(row, R.c1 + i, /^\s*[+\-−]?\.?\d/.test(t) ? `'${t}` : t); });
       sh.setTables(sh.tables.map((x) => (x.id === t.id ? { ...x, header: true, range } : x)));
-      // (the rows moved down first: the conditions are tried on their values where they are now)
-      if (own && sh.filter && !free) this.host.view.wb?.recalc();
+      // (the rows moved down, or a formula reading the new header, first: the conditions are tried on the values as they are now)
+      if (own && sh.filter) this.host.view.wb?.recalc();
       if (own && sh.filter) sh.setFilter({ ...sh.filter, range: { ...sh.filter.range, r1: row } });
       else if (!sh.filter && !was.noFilter) sh.setFilter({ range, conditions: {} });
     });
