@@ -2828,7 +2828,9 @@ export class SheetView {
     const style = this.chemLook(s.shownStyleAt(r, c), v, runs);
     const text = s.shownText(r, c);
     const looks = (runs && runs.map((x) => x.text).join('') === text) || style?.strike || style?.pos ? looksOf(text, runs && runs.map((x) => x.text).join('') === text ? runs : undefined) : undefined;
-    const w = looks ? this.richWidth(text, style, looks) : style?.chem ? this.piecesWidth(text, style) : this.textWidth(text, this.font(style));
+    // (on one line as it is drawn: Windows's two characters for a line break are one space)
+    const line = turnedLine(text), kept = line.length < text.length ? looks?.filter((_, i) => text[i] !== '\r' || text[i + 1] !== '\n') : looks;
+    const w = kept ? this.richWidth(line, style, kept) : style?.chem ? this.piecesWidth(line, style) : this.textWidth(line, this.font(style));
     return w / this.zoom + 2 * textPad(style, style?.align ?? formatValue(v, style?.numFmt).align);
   }
 

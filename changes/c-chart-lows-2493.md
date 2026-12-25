@@ -5,3 +5,4 @@ Fixed: Spreadsheet: A logarithmic value axis reaches the top of a fitted curve w
 Fixed: Spreadsheet: A pie's labels of number and percentage no longer start with a semicolon when the number is hidden by its format.
 Fixed: Spreadsheet: A negative number in a cell with a format such as 0.0%;General is edited as it is, not as a percentage.
 Fixed: Spreadsheet: Text with line breaks from Windows has one space for each on a single line in the grid, and no extra empty line when copied or printed.
+Fixed: Spreadsheet: The number format General% shows a number as a percentage, 0.5 as 50%, instead of putting a percent sign after it.

@@ -890,14 +890,15 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (xy) { growX(a); growX(b); }
     const side = onRight(i) ? 'r' : 'l';
-    for (const x of [a, ...turns(i, a, b), b]) grow(lift(i, x, fitAt(f, x)), side);
+    // (a curve that only touches 0 is no more than rounding above it: no power of ten for a log axis to reach; an exponential or a power only comes near 0)
+    const least0 = logSide[side] && (f.kind === 'linear' || f.kind === 'log' || f.kind.startsWith('poly')) ? 1e-9 * data[i].ys.reduce((m, y) => (Number.isFinite(y) ? Math.max(m, Math.abs(y)) : m), 0) : 0;
+    for (const x of [a, ...turns(i, a, b), b]) { const v = lift(i, x, fitAt(f, x)); if (!(v > 0 && v <= least0)) grow(v, side); }
     // (a polynomial can turn between two points, or where it is carried on past them: the axis reaches its peak, unless it runs far away from the rest there)
     // (on a log axis as far away as that on it; on a stacked chart what is under the curve moves its peak: found among points along it)
     const scale = (v: number) => (logSide[side] ? Math.log10(v) : v), low = scale(lim[side][0]), high = scale(lim[side][1]), span = high - low || Math.abs(high) || 1;
     let peak = 0;
     if (f.kind.startsWith('poly')) for (const x of [...polyTurns(f, a, b), ...(bases ? Array.from({ length: 79 }, (_, k) => a + ((b - a) * (k + 1)) / 80) : [])]) { const v = lift(i, x, fitAt(f, x)), at = scale(v); if (!none[side] && at >= low - span && at <= high + span) grow(v, side); else if (none[side] && v > peak) peak = v; }
-    // (one that only touches 0 is no more than rounding above it)
-    if (peak > 1e-9 * Math.max(0, ...data[i].ys.filter(Number.isFinite).map(Math.abs))) grow(peak, side);
+    if (peak > least0) grow(peak, side);
   });
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
   if (xlo === Infinity) { xlo = 0; xhi = 1; }

@@ -399,7 +399,9 @@ export function formatValue(v: Value, code?: string): Shown {
   if (fmt === '@') return { text: generalNumber(v), align: 'left' };
   const { sec, abs } = sectionFor(parseSections(fmt), v);
   if (sec.parts.some((p) => p.k === 'gen')) {
-    const n = generalNumber(abs ? Math.abs(v) : v);
+    // (General% is a percentage as 0% is: each % shows the number a hundred times larger, without the rounding of that, 7 for 0.07)
+    const pct = sec.parts.reduce((k, p) => k + (p.k === 'code' ? p.s.split('%').length - 1 : 0), 0), size = abs ? Math.abs(v) : v;
+    const n = generalNumber(pct ? Number((size * Math.pow(100, pct)).toPrecision(15)) : size);
     const text = sec.parts.map((p) => (p.k === 'lit' ? p.s : p.k === 'gen' ? n : p.s.replace(/[0#?.,]/g, ''))).join('');
     return { text, color: sec.color, align: 'right' };
   }
@@ -424,7 +426,7 @@ function sectionFor(secs: readonly Section[], v: number): { sec: Section; abs: b
 export function positivesShown(code: string, most = Infinity): Set<'percent' | 'number' | 'none'> {
   const secs = parseSections(code), at = secs.flatMap((s) => (s.condition && s.condition.value > 0 && s.condition.value <= most ? [s.condition.value] : [])).sort((a, b) => a - b);
   // (each number a condition names, and one between it and the next, before the first and after the last)
-  const tried = [...at, ...[0, ...at].map((v, i) => (i < at.length ? (v + at[i]) / 2 : Number.isFinite(most) ? (v + most) / 2 : v + 1)), ...(Number.isFinite(most) ? [most] : [])];
+  const tried = [...at, ...[0, ...at].map((v, i) => (i < at.length ? (v + at[i]) / 2 : Number.isFinite(most) ? (v + most) / 2 : v + Math.max(1, v))), ...(Number.isFinite(most) ? [most] : [])];
   return new Set(tried.map((v) => {
     const { parts } = sectionFor(secs, v).sec;
     return parts.some((p) => p.k === 'code' && p.s.includes('%')) ? 'percent' : parts.some((p) => p.k !== 'lit') ? 'number' : 'none';
