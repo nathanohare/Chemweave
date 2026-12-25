@@ -20,6 +20,7 @@
 // views) its own spelling check is left on.
 
 import { putHtml } from './si-insert';
+import { lookAround } from './si-look';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, typingFormats, type CharLook, type FixEdit, type Issue } from '../text/chemtext';
@@ -266,17 +267,9 @@ interface Look { pos: 'base' | 'sub' | 'sup'; italic: boolean; bold: boolean; un
 
 /** How a character of the paragraph looks now (as the box reads it back). */
 function fullLookOf(t: Text, top: Node): Look {
-  const look: Look = { pos: 'base', italic: false, bold: false, underline: false };
   let pos: Look['pos'] | null = null;
-  for (let n: Node | null = t.parentNode; n && n !== top; n = n.parentNode) {
-    if (!(n instanceof HTMLElement)) continue;
-    pos ??= raisedBy(n);
-    if (n.tagName === 'I' || n.tagName === 'EM' || n.style.fontStyle === 'italic') look.italic = true;
-    if (n.tagName === 'B' || n.tagName === 'STRONG' || n.style.fontWeight === 'bold' || Number(n.style.fontWeight) >= 600) look.bold = true;
-    if (n.tagName === 'U' || /underline/.test(n.style.textDecoration)) look.underline = true;
-  }
-  look.pos = pos ?? 'base';
-  return look;
+  for (let n: Node | null = t.parentNode; n && n !== top; n = n.parentNode) if (n instanceof HTMLElement) pos ??= raisedBy(n);
+  return { ...lookAround(t.parentNode, (n) => n === top), pos: pos ?? 'base' };
 }
 
 const escapeHtml = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

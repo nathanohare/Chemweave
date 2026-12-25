@@ -21,6 +21,7 @@ import { sectionLandscape } from '../si/compile-doc';
 import { drawScheme, SCHEME_DEFAULTS, type DrawBox, type DrawStep, type SchemeLayout } from '../si/scheme-draw';
 import * as E from '../si/scheme-edit';
 import { journalOf } from '../si/journal';
+import { pictureStep } from './si-picture';
 import { SiRichBox } from './si-rich';
 import { addInfo } from './info-tip';
 import { ask, askChoice, type Field } from './ask';
@@ -569,18 +570,18 @@ export class SiSchemePage {
           void (async () => {
             let stale = false;
             // (the stored structure and the conditions that show it are one step of Undo)
-            await this.step('Insert Structure', async () => {
+            await pictureStep(p.folder, (f) => this.step('Insert Structure', f), async () => {
               // (the strip can have been drawn again, or the step removed, while the structure was drawn)
               const into = this.conds.get(`${where.step}:${where.which}`);
               const st = E.findStep(k, where.step);
               if (!into || !st) throw new Error('its arrow is no longer in the scheme.');
-              const sid = await E.addInlineStructure(p, k, m.molblock!);
+              const sid = await E.addInlineStructure(p, k, m.molblock!), file = E.inlineFile(k, sid);
               const svg = this.picture(m.molblock!);
               if (svg) this.inlinePics.set(sid, sized(svg, this.layout.cond_structure_pct / 100 * 0.75));
               const box = this.conds.get(`${where.step}:${where.which}`) ?? into;
               // (this page itself drawn anew meanwhile: its box is no longer the one shown, so the structure goes after the conditions saved)
               // (conditions that can't be saved with it: it is taken out again, with its file)
-              const out = async (e: unknown): Promise<never> => { if (!(e instanceof ChangedOutsideError)) await E.dropInlineStructure(p, k, sid); throw e; };
+              const out = async (e: unknown): Promise<never> => { await E.dropInlineStructure(p, k, sid, file); throw e; };
               if (!box.el.isConnected) { stale = true; await E.setConditions(p, k, where.step, where.which, `${st[where.which]}@struct{${sid}}`).catch(out); return; }
               const was = box.text;
               const text = box.insertRef(STRUCT + sid, false);

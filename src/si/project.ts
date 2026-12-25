@@ -1213,9 +1213,12 @@ export class SiProject {
    * Put a file just sent to the Trash (`entry`, from trashFiles) back at `path`, and drop the entry
    * when that leaves it empty: for a change that could not finish after the file went. Whether it went back.
    */
-  async untrash(entry: string, path: string): Promise<boolean> {
+  async untrash(entry: string, path: string, beside: readonly string[] = []): Promise<boolean> {
     const back = await this.folder.move(join(entry, nameOf(path)), path).then(() => true, () => false);
-    if (back) await this.dropEntry(entry);
+    let whole = back;
+    // (what went with it, a pasted picture's original; the entry stays while it still holds one)
+    for (const x of back ? beside : []) if (await this.folder.exists(join(entry, nameOf(x)))) whole = await this.folder.move(join(entry, nameOf(x)), x).then(() => whole, () => false);
+    if (whole) await this.dropEntry(entry);
     return back;
   }
 
@@ -2627,6 +2630,21 @@ export class SiProject {
     return pick;
   }
 
+  /**
+   * Save the compound after a change to its list of files `key`; when that fails the list is put back as it was (`had`),
+   * or it would go in with the next save of something else. (One another program changed too has its list from the file already.)
+   * `after`: what to do with the file `file` then, told whether the list names it.
+   */
+  private async saveFiles(c: SiCompound, key: string, had: unknown, file = '', after?: (listed: boolean) => Promise<unknown>): Promise<void> {
+    try { await this.saveCompound(c); } catch (e) {
+      const values = valuesOf(c);
+      if (!(e instanceof ChangedOutsideError)) { if (had === undefined) delete values[key]; else values[key] = had as Json[]; }
+      const now = values[key];
+      await after?.(Array.isArray(now) && (now as unknown[]).some((i) => isObj(i) && i.file === file));
+      throw e;
+    }
+  }
+
   /** The path of a compound's attached file (a spectrum, an additional file). */
   attachmentPath(c: SiCompound, def: FieldDef, file: string): string { return join(c.folder, def.subdir || 'files', file); }
 
@@ -2642,11 +2660,11 @@ export class SiProject {
     if (!Array.isArray(items)) return;
     const item = (items as Json[]).find((i) => isObj(i) && i.file === file);
     if (!item) return;
-    const path = this.attachmentPath(c, def, file);
+    const path = this.attachmentPath(c, def, file), had = cloneJson(items);
     // (an entry of a hand-edited or damaged file that names no file, or a folder: only the entry goes, never the folder)
     if (!isFileName(file)) {
       (items as Json[]).splice((items as Json[]).indexOf(item), 1);
-      await this.saveCompound(c);
+      await this.saveFiles(c, def.key, had);
       return;
     }
     // The original kept for this file is the one its entry names. An entry that names none (an older
@@ -2664,10 +2682,11 @@ export class SiProject {
       const stem = file.replace(/\.[^./]+$/, '');
       originals = stem !== file ? [`${stem}.cdxml`, `${stem}.emf`].filter((x) => x !== file && !used.has(x.toLowerCase())).map((x) => this.attachmentPath(c, def, x)) : [];
     }
-    await this.moveToTrash([path, ...originals], 'compound_file', file, { compound_id: c.id, field_key: def.key, item: nameOf(path), item_values: cloneJson(item), compound_name: compoundName(c) });
+    const entry = await this.moveToTrash([path, ...originals], 'compound_file', file, { compound_id: c.id, field_key: def.key, item: nameOf(path), item_values: cloneJson(item), compound_name: compoundName(c) });
     (items as Json[]).splice((items as Json[]).indexOf(item), 1);
+    // (not saved: still listed, so its file comes back out of the Trash)
+    await this.saveFiles(c, def.key, had, file, async (listed) => { if (listed && entry) await this.untrash(entry, path, originals); });
     this.forgetUndrawnPages(c.id, { field: def.key, file });
-    await this.saveCompound(c);
   }
 
   // ---- Store additional files and folders: in the compound's private/ folder, listed in private_files (never printed)
@@ -2675,10 +2694,10 @@ export class SiProject {
   /** Copy a file into the compound's private/ folder and list it (as SI Assistant does: file, kind, note); gives the name used. */
   async addPrivateFile(c: SiCompound, name: string, bytes: Uint8Array): Promise<string> {
     const pick = await this.addAttachment(c, PRIVATE_DIR, name, bytes);
-    const values = valuesOf(c);
+    const values = valuesOf(c), had = cloneJson(values.private_files);
     const items = Array.isArray(values.private_files) ? (values.private_files as Json[]) : (values.private_files = []) as Json[];
     items.push({ file: pick, kind: 'file', note: '' });
-    await this.saveCompound(c);
+    await this.saveFiles(c, 'private_files', had, pick, async (listed) => { if (!listed) await this.folder.remove(join(c.folder, PRIVATE_DIR, pick)).catch(() => {}); });
     return pick;
   }
 
@@ -2688,8 +2707,9 @@ export class SiProject {
     const items = valuesOf(c).private_files;
     const item = Array.isArray(items) ? (items as Json[]).find((i) => isObj(i) && i.file === name) : undefined;
     if (!item || str(item.note) === note) return;
+    const had = cloneJson(items);
     item.note = note;
-    await this.saveCompound(c);
+    await this.saveFiles(c, 'private_files', had);
   }
 
   /** Move a stored file or folder to the Trash and take it off the list. */
@@ -2701,10 +2721,10 @@ export class SiProject {
     // (a plain name only: a hand-edited "../structure.mol" never leaves private/)
     const item = (items as Json[]).find((i) => isObj(i) && i.file === name && /^[^/\\]+$/.test(name) && !/^\.\.?$/.test(name));
     if (!item) return;
-    const path = join(c.folder, PRIVATE_DIR, name);
-    if (await this.folder.exists(path)) await this.moveToTrash([path], 'compound_file', name, { compound_id: c.id, field_key: 'private_files', item: name, item_values: cloneJson(item), compound_name: compoundName(c) });
+    const path = join(c.folder, PRIVATE_DIR, name), had = cloneJson(items);
+    const entry = !(await this.folder.exists(path)) ? null : await this.moveToTrash([path], 'compound_file', name, { compound_id: c.id, field_key: 'private_files', item: name, item_values: cloneJson(item), compound_name: compoundName(c) });
     (items as Json[]).splice((items as Json[]).indexOf(item), 1);
-    await this.saveCompound(c);
+    await this.saveFiles(c, 'private_files', had, name, async (listed) => { if (listed && entry) await this.untrash(entry, path); });
   }
 
   // ---- HRMS report files (§13n.3): in the compound's hrms/ folder, listed in hrms.reports

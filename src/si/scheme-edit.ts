@@ -370,9 +370,16 @@ export async function addInlineStructure(p: SiProject, k: SiScheme, molblock: st
   return sid;
 }
 
-/** A structure put in for conditions that then could not be saved with it: taken out again, with its file. */
-export async function dropInlineStructure(p: SiProject, k: SiScheme, sid: string): Promise<void> {
-  const inl = editorData(k).inline, rel = isObj(inl[sid]) ? text((inl[sid] as Json).structure) : '';
+/** The file of a structure in the conditions, or ''. */
+export const inlineFile = (k: SiScheme, sid: string): string => { const e = editorData(k).inline[sid]; return isObj(e) ? text(e.structure) : ''; };
+
+/**
+ * A structure put in for conditions that then could not be saved with it: taken out again, with its file `rel`. (After
+ * another program's change the scheme is that program's, which names no such structure.)
+ */
+export async function dropInlineStructure(p: SiProject, k: SiScheme, sid: string, rel = inlineFile(k, sid)): Promise<void> {
+  const inl = editorData(k).inline;
+  if (!(sid in inl)) { if (rel) await p.folder.remove(join(k.folder, rel)).catch(() => {}); return; }
   delete inl[sid];
   // (what can't be saved or removed now is only unused: the reason was said already)
   await p.saveScheme(k).catch(() => {});

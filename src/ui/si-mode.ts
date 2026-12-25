@@ -79,6 +79,7 @@ import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
 import { putHtml } from './si-insert';
+import { lookAround } from './si-look';
 import { KEEP_TAGS, SiRichBox, selectIn, selectionHasTag, selectionIn, typeInto, type FigureCopy } from './si-rich';
 import { SiTableEditor } from './si-table';
 import { SiFigureEditor } from './si-figure';
@@ -2197,10 +2198,17 @@ export class SiMode {
     popupMenu(r.left, r.bottom + 2, wordPasteChoices('si').map((c) => (c ? [c.label, run[c.cmd], c.enabled] : null)));
   }
 
+  /** Whether a plain box takes no changes (said). */
+  private isLocked(field: HTMLInputElement | HTMLTextAreaElement): boolean {
+    if (field.readOnly || field.disabled) this.host.flash('This box can’t be changed.');
+    return field.readOnly || field.disabled;
+  }
+
   /** Paste ▸ Keep Text Only (Ctrl+Shift+V): the copied words without their formatting. */
   private async pasteTextOnly(): Promise<void> {
     if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
     const field = this.plainTyped(), pv = this.previewTyped;
+    if (field && this.isLocked(field)) return;
     const t = await this.clipboardText();
     if (t === null) return;
     if (field) { if (this.plain === field && this.plainTyped()) this.typeInPlain(field, t); return; }
@@ -2287,6 +2295,8 @@ export class SiMode {
     const sel = getSelection();
     if (!sel?.rangeCount || sel.isCollapsed) { this.host.flash(none); return null; }
     const r = sel.getRangeAt(0);
+    // (from one box into another: neither is changed)
+    if (r.commonAncestorContainer instanceof Element && !r.commonAncestorContainer.closest('.si-rich') && r.commonAncestorContainer.querySelector('.si-rich')) { this.host.flash(`Select text in one box only: ${name} changes one box at a time.`); return null; }
     if (r.cloneContents().querySelector(NOT_PLAIN)) { this.host.flash(`Select plain text only: ${name} leaves compound mentions and citations as they are.`); return null; }
     // (over several paragraphs, from the first word to the last: a triple-click ends at the start of the
     // paragraph after it, and the browser drops a space put back at the edge of a paragraph)
@@ -2323,7 +2333,8 @@ export class SiMode {
     sel.addRange(r);
     // (in the bold, italic and underline round it, which the browser leaves out)
     let html = copy.innerHTML;
-    for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (/^(?:B|STRONG|I|EM|U)$/.test(n.nodeName)) { const tag = n.nodeName.toLowerCase(); html = `<${tag}>${html}</${tag}>`; }
+    const look = lookAround(r.commonAncestorContainer, (n) => n instanceof HTMLElement && n.classList.contains('si-rich'));
+    for (const [tag, on] of [['u', look.underline], ['i', look.italic], ['b', look.bold]] as const) if (on) html = `<${tag}>${html}</${tag}>`;
     const box = (r.commonAncestorContainer instanceof Element ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement)?.closest<HTMLElement>('.si-rich');
     if (box) putHtml(box, html);
     return true;
@@ -8386,7 +8397,8 @@ export class SiMode {
     const field = this.plainTyped();
     if (field) {
       if (cmd === 'select-all') { field.select(); return; }
-      if (cmd === 'cut' && (field.readOnly || field.disabled)) { this.host.flash('This box can’t be changed.'); return; }
+      // (before the clipboard is read, which some browsers ask about)
+      if (cmd !== 'copy' && this.isLocked(field)) return;
       if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
       const text = await this.clipboardText();
       if (text !== null && this.plain === field && this.plainTyped()) this.typeInPlain(field, text);

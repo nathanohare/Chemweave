@@ -2,6 +2,19 @@
 
 export interface CssLook { bold?: boolean; italic?: boolean; underline?: boolean; valign?: 'sub' | 'super' | 'normal' }
 
+/** What the element nearest to `from`, itself or one it is in up to `top`, says of bold, italic and underline, by its tag or its style. */
+export function lookAround(from: Node | null, isTop: (n: Node) => boolean): Required<Pick<CssLook, 'bold' | 'italic' | 'underline'>> {
+  const out: CssLook = {};
+  for (let n = from; n && !isTop(n); n = n.parentNode) {
+    if (!(n instanceof HTMLElement)) continue;
+    const css = cssLook(n), tag = n.tagName;
+    out.bold ??= css.bold ?? (tag === 'B' || tag === 'STRONG' ? true : undefined);
+    out.italic ??= css.italic ?? (tag === 'I' || tag === 'EM' ? true : undefined);
+    out.underline ??= css.underline ?? (tag === 'U' ? true : undefined);
+  }
+  return { bold: !!out.bold, italic: !!out.italic, underline: !!out.underline };
+}
+
 /** What the style says of each: true or false (a position, or 'normal'), and nothing where it says nothing. */
 export function cssLook(el: HTMLElement): CssLook {
   const st = el.style as CSSStyleDeclaration | undefined, out: CssLook = {};
