@@ -54,7 +54,7 @@ import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/liv
 import { TOC_INDENT, captionSwitch, entryRuns, tocEntries, tocMark, tofEntries, type TocEntry } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexSep, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
-import { allTexts, parseFmt, parseRev, revText } from '../document/revisions';
+import { allTexts, goneWith, parseFmt, parseRev, revText } from '../document/revisions';
 import { mirrorCxSmiles } from '../chem/namer';
 import { bookmarkName, officeLink } from '../links';
 import { cleanNoteRuns, cmtIds, initials, noteRuns, placedComments, sliceNoteRuns, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
@@ -1208,16 +1208,18 @@ class DocxWriter {
 
   /** The embedded parts of a line joined to the paragraph before it, to go after that paragraph. */
   private afterJoined = '';
+  /** Those that begin such a line, to go before its text. */
+  private beforeJoined = '';
   /** The paragraph settings of the line last written as runs alone (paragraphXml, bodyOnly), without its page break. */
   private joinedProps = '';
   /** joinTo, with the embedded parts of the line joined after the paragraph. */
   private joined(para: string, body: string, ps?: ParaStyle): string {
-    const after = this.afterJoined;
-    this.afterJoined = '';
+    const before = this.beforeJoined, after = this.afterJoined;
+    this.beforeJoined = this.afterJoined = '';
     // (nothing but the parts in the line: no line break for it, but a page or column break it starts with is written before them, as before a table)
-    if (after && !body) return para + (ps ? breakBefore(ps, false) : '') + after;
+    if (after && !body) return para + (ps ? breakBefore(ps, false) : '') + before + after;
     // (text joined after a part is a paragraph of its own, not put back before the part, in the line's own style and settings)
-    if (para.endsWith('</w:altChunk>')) return `${para}${ps ? breakBefore(ps, false) : ''}<w:p>${this.joinedProps ? `<w:pPr>${this.joinedProps}</w:pPr>` : ''}${body}</w:p>${after}`;
+    if (before || para.endsWith('</w:altChunk>')) return `${para}${ps ? breakBefore(ps, false) : ''}${before}<w:p>${this.joinedProps ? `<w:pPr>${this.joinedProps}</w:pPr>` : ''}${body}</w:p>${after}`;
     return joinTo(para, body, ps) + after;
   }
 
@@ -1230,13 +1232,14 @@ class DocxWriter {
     }
     if (!xmls.size) return this.paragraphXml(main, ps, runs, listNum, index, sectXml, bodyOnly, ...rest);
     const left = runs.filter((r) => !xmls.has(r)), chunks = [...xmls.values()].join('');
-    // (in a line joined to the paragraph before it: after that paragraph, where joined() puts them)
+    // (the parts before any of the text, and those after its start)
+    const from = runs.findIndex((r) => r.text && !xmls.has(r));
+    const lead = runs.slice(0, Math.max(0, from)).map((r) => xmls.get(r) ?? '').join(''), after = runs.slice(Math.max(0, from)).map((r) => xmls.get(r) ?? '').join('');
+    // (in a line joined to the paragraph before it: after that paragraph, before or after the line's text, where joined() puts them)
     // (its text first: a text box in it has lines of its own to join)
-    if (bodyOnly) { const line = await this.paragraphXml(main, ps, left, listNum, index, sectXml, bodyOnly, ...rest); this.afterJoined += chunks; return line; }
+    if (bodyOnly) { const line = await this.paragraphXml(main, ps, left, listNum, index, sectXml, bodyOnly, ...rest); this.beforeJoined = lead; this.afterJoined += after; return line; }
     if (left.some((r) => r.text)) {
       // (the parts before any of the paragraph's text, as after the line that stands for one is joined to the next paragraph: before it, on the page it begins)
-      const from = runs.findIndex((r) => r.text && !xmls.has(r));
-      const lead = runs.slice(0, from).map((r) => xmls.get(r) ?? '').join(''), after = runs.slice(from).map((r) => xmls.get(r) ?? '').join('');
       const brk = lead ? breakBefore(ps, index === 0) : '';
       return brk + lead + await this.paragraphXml(main, brk ? { ...ps, pageBreak: undefined, colBreak: undefined } : ps, left, listNum, index, sectXml, bodyOnly, ...rest) + after;
     }
@@ -1359,8 +1362,10 @@ class DocxWriter {
     const marks = (ps.marks ?? []).filter((name) => { const key = name.toLowerCase(), fresh = !this.fieldNames.has(key) && !written.has(key); written.add(key); return fresh; }).map((name) => ({ name, id: this.bookmarkId++ }));
     for (const m of marks) out.push(`<w:bookmarkStart w:id="${m.id}" w:name="${xml(this.wordMark(m.name))}"/>`);
     // index entries and marked citations (Word's XE and TA fields, hidden text with no result)
-    for (const m of ps.xe ?? []) out.push(markField(xeInstr(m)));
-    for (const m of ps.ta ?? []) out.push(markField(taInstr(m)));
+    // (those of a paragraph deleted whole, its mark too, are part of the deletion: Word would list them again)
+    const cut = goneWith(runs, index >= 0 ? this.markRev[index] : undefined);
+    for (const m of ps.xe ?? []) out.push(this.tracked(cut, markField(xeInstr(m))));
+    for (const m of ps.ta ?? []) out.push(this.tracked(cut, markField(taInstr(m))));
     // links: each stretch of text with one link is a Word link round its runs
     let linked: string | undefined;
     const linkTo = (l: string | undefined) => {

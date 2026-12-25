@@ -55,6 +55,10 @@ export function parseRev(s: string | undefined): Revision | null {
   return kind === 'ins' || kind === 'del' ? { kind, author, date, ...(move ? { move } : {}) } : null;
 }
 
+/** The deletion a paragraph went with as a whole, its text (`runs`) and its mark (`end`: its tracked change); undefined for any other paragraph. */
+export const goneWith = (runs: readonly TextRun[], end: string | undefined): string | undefined =>
+  (parseRev(end)?.kind === 'del' && runs.every((r) => !r.text || parseRev(r.rev)?.kind === 'del') ? end : undefined);
+
 /** Something with text in runs and a style for each paragraph (a document, or a part of one). */
 export interface Revisable { runs: TextRun[]; paras: ParaStyle[] }
 
