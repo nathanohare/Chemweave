@@ -79,7 +79,7 @@ describe('the Paste menu asks the browser for the other formats only when a draw
       const b = fn(head);
       const web = b.slice(b.indexOf('const text = e ?'));
       expect(web, head).toContain('readPasteEvent(e, true)');
-      expect(web, head).toMatch(/mayHoldOwnDrawing\(text\) \? await readWebClipboard\(true\)/);
+      expect(web, head).toMatch(/mayHoldOwnDrawing\(text\) \? await readWebClipboard\(true, undefined, menu!?\)/);
     }
   });
 });

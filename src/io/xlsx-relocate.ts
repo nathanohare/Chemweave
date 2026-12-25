@@ -835,11 +835,36 @@ export function heldCells(sheets: WrittenSheet[], names: readonly BookName[] = [
   if (!held) return;
   if (blocks.size) {
     const cells = new Map(sheets.map((s) => { const on = s.name.toLowerCase(); return [on, cellsByCol(s.keys, s.at, [...blocks.values()].filter((b) => b.on === on))]; }));
-    let n = [...held.values()].reduce((t, l) => t + l.length, 0);
-    const sized = [...blocks.values()].filter((b) => (wide += b.c2 - b.c1 + 1) <= 10 * MAX_HELD).map((b) => ({ b, n: cellsIn(cells.get(b.on), b, () => {}) })).sort((a, b) => a.n - b.n);
-    for (const x of sized) {
-      if ((n += x.n) > MAX_HELD) break;
-      noteRows(read, x.b.on, x.b.r1, x.b.r2, x.b.c1, x.b.c2);
+    // (a cell in several blocks counts once: those read already are marked, and stepped over)
+    const met = new Map<Filled, Int32Array>();
+    const spans = (on: string, b: Range) => {
+      const out: [Filled, number, number][] = [], cols = cells.get(on);
+      const add = (l: Filled | undefined) => { if (l) out.push([l, firstFrom(l, b.r1), firstFrom(l, b.r2 + 1)]); };
+      // (the block's columns or those with cells, whichever are fewer)
+      if (cols && b.c2 - b.c1 < cols.size) for (let c = b.c1; c <= b.c2; c++) add(cols.get(c)); // bounded: fewer than the filled columns
+      else for (const [c, l] of cols ?? []) if (c >= b.c1 && c <= b.c2) add(l);
+      return out;
+    };
+    const mark = (l: Filled, lo: number, hi: number) => {
+      let next = met.get(l);
+      if (!next) { next = new Int32Array(l.length + 1); for (let k = 0; k < next.length; k++) next[k] = k; met.set(l, next); }
+      for (let k = unmet(next, lo); k < hi; k = unmet(next, k)) next[k] = k + 1;
+    };
+    for (const [on, cols] of read) for (const [c, l] of cells.get(on) ?? []) for (const [r1, r2] of cols.get(c) ?? []) mark(l, firstFrom(l, r1), firstFrom(l, r2 + 1));
+    let n = [...held.values()].reduce((t, l) => t + l.length, 0), steps = 10 * MAX_HELD;
+    const sized = [...blocks.values()].filter((b) => (wide += b.c2 - b.c1 + 1) <= 10 * MAX_HELD).map((b) => { const at = spans(b.on, b); return { b, at, n: at.reduce((t, [, lo, hi]) => t + hi - lo, 0) }; }).sort((a, b) => a.n - b.n);
+    for (const { b, at } of sized) {
+      let more = 0;
+      for (const [l, lo, hi] of at) {
+        const next = met.get(l);
+        if (!next) more += hi - lo; else for (let k = unmet(next, lo); k < hi && n + more <= MAX_HELD && steps > 0; k = unmet(next, k + 1)) { more++; steps--; }
+      }
+      if (steps <= 0) break;
+      // (one that doesn't fit: a later one may, all but a few of its cells read already)
+      if (n + more > MAX_HELD) continue;
+      n += more;
+      for (const [l, lo, hi] of at) mark(l, lo, hi);
+      noteRows(read, b.on, b.r1, b.r2, b.c1, b.c2);
     }
     held = heldIn(sheets, read) ?? held;
   }
@@ -850,8 +875,25 @@ export function heldCells(sheets: WrittenSheet[], names: readonly BookName[] = [
 /** The most blocks read by a formula with a name in it that are kept with it. */
 const MOST_BLOCKS = 50;
 
-/** The cells of a sheet that hold something, by column: their rows, in order, and what each holds (spillHash). */
-type ByCol = Map<number, { r: number; h: number }[]>;
+/** A column's cells that hold something: their rows, in order, and what each holds (spillHash). */
+type Filled = { r: number; h: number }[];
+/** The cells of a sheet that hold something, by column. */
+type ByCol = Map<number, Filled>;
+
+/** The place in a column's list of the first cell at `row` or below. */
+function firstFrom(l: Filled, row: number): number {
+  let lo = 0, hi = l.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (l[mid].r < row) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
+/** The first place from `k` on that is not marked: `next` leads from a marked one toward it (its own number for one that isn't), by shorter ways once gone. */
+function unmet(next: Int32Array, k: number): number {
+  let to = k;
+  while (next[to] !== to) to = next[to];
+  while (next[k] !== to && next[k] !== k) { const on = next[k]; next[k] = to; k = on; }
+  return to;
+}
 
 /** `blocks`: only the columns these read. */
 function cellsByCol(keys: Iterable<number>, at: (k: number) => Wrote, blocks: Iterable<Range>): ByCol {
@@ -873,9 +915,7 @@ function cellsIn(cells: ByCol | undefined, b: Range, each: (h: number, r: number
   let n = 0;
   if (cells) for (const [c, l] of cells) {
     if (c < b.c1 || c > b.c2) continue;
-    let lo = 0, hi = l.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (l[mid].r < b.r1) lo = mid + 1; else hi = mid; }
-    for (; lo < l.length && l[lo].r <= b.r2; lo++) { each(l[lo].h, l[lo].r, c); n++; }
+    for (let lo = firstFrom(l, b.r1); lo < l.length && l[lo].r <= b.r2; lo++) { each(l[lo].h, l[lo].r, c); n++; }
   }
   return n;
 }

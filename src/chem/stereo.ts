@@ -9,6 +9,7 @@
 import { Doc, Bond, Atom, StereoInfo, PARTIAL, isOxideBond, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { drawnAsSingle } from './aromatic';
+import { groupText, labelBridge } from './diatomic-bridge';
 import { axialTags } from './axial';
 import { haworthEdges } from './haworth';
 import { drawnAxes } from './axis-keep';
@@ -50,12 +51,32 @@ export function stereoSense(b: Bond): StereoSense | null {
  * unless only the other end has three or more bonds. An end that has them only by the hydrogens drawn
  * on it gives way to one that has them without, so the bond says the same with them shown or hidden. An end with an
  * H-Dot has its configuration from the dot, so a bond that starts at another with three bonds is never taken for it.
+ * A label between two bonds, CHMe or CH(OH)CH2, counts the groups its text writes, as it has them after Expand Label.
  */
 export function stereoAnchor(doc: Doc, b: Bond): number | null {
   if (!stereoSense(b)) return null;
   if (isWedge(b.display) || b.display === 'wavy') return b.a1;
-  const start = centreRank(doc, b.a1);
-  return centreRank(doc, b.a2) > start && !(start && doc.atoms.get(b.a2)?.hDot) ? b.a2 : b.a1;
+  const rank = (id: number) => centreRank(doc, id) || (labelledCentre(doc, id, b) ? 2 : 0);
+  const start = rank(b.a1);
+  return rank(b.a2) > start && !(start && doc.atoms.get(b.a2)?.hDot) ? b.a2 : b.a1;
+}
+
+/**
+ * Whether the atom of a label between two bonds that `b` is joined to can be a stereocentre by the groups the text writes: the C of
+ * CHMe or CH(OH)CH2 (its element, and the order of its bond there), not of CH2, CO or CMe2, nor the N of NMe. Two more groups on one atom, CMe(OH), have no sides in a label.
+ */
+function labelledCentre(doc: Doc, id: number, b: Bond): { g: MiniGraph; at: number; end: (bid: number) => number } | null {
+  const a = doc.atoms.get(id)!, adj = (doc.adj.get(id) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
+  if (!a.label || adj.length !== 2) return null;
+  const link = labelBridge(doc, a, undefined, false), g = link?.graph ?? atomLabelGraph(a, adj.reduce((t, bid) => t + doc.bonds.get(bid)!.order, 0));
+  if (!g || g.atoms.length < 2) return null;
+  const end = (bid: number) => (link && bid === link.second ? link.at ?? 0 : 0), at = end(b.id), atom = g.atoms[at];
+  const outside = adj.filter((bid) => end(bid) === at), inside = g.bonds.filter((x) => x.a === at || x.b === at).map((x) => ({ to: x.a === at ? x.b : x.a, order: x.order })).filter((x) => g.atoms[x.to].z !== 1 || !!g.atoms[x.to].iso);
+  if (outside.length + inside.length < 3 || (outside.length > 1 && inside.length > 1) || !hasImplicitH(atom.z)) return null;
+  if ((atom.z === 7 || atom.z === 8) && !atom.charge && !a.charge) return null;
+  if (!PYRAMIDAL.has(atom.z) && (inside.some((x) => x.order !== 1) || outside.some((bid) => doc.bonds.get(bid)!.order !== 1))) return null;
+  const said = inside.map((x) => groupText(g, at, x.to, x.order));
+  return new Set(said).size === said.length ? { g, at, end } : null;
 }
 
 /** Which way a wedge, hash or bold bond goes at its stereocentre, and which atom that is; null for one that says neither up nor down. */
@@ -97,6 +118,45 @@ const endsAllene = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).so
   const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1;
   return b.order === 2 && (doc.adj.get(o) ?? []).some((x) => x !== bid && doc.bonds.get(x)!.order === 2);
 });
+
+/**
+ * possibleStereocentres with the atoms of labels between two bonds that hold a third group, CHMe, CHOH or CH(OH)CH2 in a ring: asked
+ * of a copy with those labels' atoms drawn out.
+ */
+export function stereocentresWithLabels(doc: Doc, atoms: Iterable<number>, axial = false): Set<number> {
+  const ids = [...atoms], labelled = new Map<number, { g: MiniGraph; ats: Set<number>; end: (bid: number) => number }>();
+  for (const id of ids) if (doc.atoms.get(id)?.label) for (const bid of doc.adj.get(id) ?? []) { const c = labelledCentre(doc, id, doc.bonds.get(bid)!); if (c) { const own = labelled.get(id); if (own) own.ats.add(c.at); else labelled.set(id, { g: c.g, ats: new Set([c.at]), end: c.end }); } }
+  if (!labelled.size) return possibleStereocentres(doc, ids, axial);
+  const copy = new Doc(), at = new Map<number, number>(), back = new Map<number, number>(), parts = new Map<number, number[]>();
+  copy.edit('Copy', () => {
+    for (const id of ids) {
+      const { id: _id, x, y, z, ...rest } = doc.atoms.get(id)!, own = labelled.get(id);
+      if (own) {
+        const made = own.g.atoms.map((g, k) => copy.addAtom(x + k, y, g.dummy ? 6 : g.z, { charge: g.charge + (k ? 0 : rest.charge ?? 0), ...(g.iso ? { isotope: g.iso } : {}), ...(g.dummy ? { label: `${rest.label}/${k}` } : {}) }).id);
+        for (const x of own.g.bonds) copy.addBond(made[x.a], made[x.b], x.order);
+        parts.set(id, made);
+        at.set(id, made[0]);
+        for (const k of own.ats) back.set(made[k], id);
+        continue;
+      }
+      const made = copy.addAtom(x, y, z, structuredClone(rest)).id;
+      at.set(id, made);
+      back.set(made, id);
+    }
+    for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
+      const { id: _id, a1, a2, order, display, ...rest } = doc.bonds.get(bid)!;
+      const place = (a: number): number => parts.get(a)?.[labelled.get(a)!.end(bid)] ?? at.get(a)!;
+      if (a1 === id && at.has(a2)) copy.addBond(place(a1), place(a2), order, display, { ...rest, beginAttach: undefined, endAttach: undefined });
+    }
+  });
+  return new Set([...possibleStereocentres(copy, copy.atoms.keys(), axial)].flatMap((id) => back.get(id) ?? []));
+}
+
+/** Whether a bond meets a stereocentre of stereocentresWithLabels at `at`: for a label between two bonds, that the atom of it this bond is on is one, the CH of CH(OH)CH2 and not its CH2. */
+export function meetsCentre(doc: Doc, b: Bond, at: number): boolean {
+  const joined = (doc.adj.get(at) ?? []).filter((bid) => !contactBond(doc.bonds.get(bid)!));
+  return !doc.atoms.get(at)!.label || joined.length !== 2 || !!labelledCentre(doc, at, b);
+}
 
 /**
  * The atoms the chemistry engine can read a configuration for, from the structure's graph alone:
@@ -512,7 +572,7 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     let got = centres.get(id);
     if (!got) {
       const f = doc.fragmentOf(id);
-      got = possibleStereocentres(doc, f, true);
+      got = stereocentresWithLabels(doc, f, true);
       for (const x of f) centres.set(x, got);
     }
     return got.has(id);
@@ -539,7 +599,7 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     // transition state's chair, is: see contactBond)
     rings ??= ringBondIds(doc, contactBond);
     if (!rings.has(b.id)) return turnedDisplay(b.display);
-    return stereoSense(b) !== 'either' && (isCentre(at) || showsAxis(b)) ? turnedDisplay(b.display) : b.display;
+    return stereoSense(b) !== 'either' && ((isCentre(at) && meetsCentre(doc, b, at)) || showsAxis(b)) ? turnedDisplay(b.display) : b.display;
   };
 }
 
@@ -1006,10 +1066,10 @@ export function stereoText(d: string): string {
 /** The size a stereo label with none of its own is drawn at, for an atom label of `labelSize`. */
 export const stereoSize = (labelSize: number): number => (stereoLook.size / 100) * labelSize;
 
-/** An atom's or bond's label that has a place and size of its own: one Chemweave placed (`auto`) has them only while Settings gives the size it was saved at (to 1%: a file has it, and older ones a scaled bond's line width too, to the hundredth). A typed one stays as it is. */
+/** An atom's or bond's label that has a place and size of its own: one Chemweave placed (`auto`) has them only while Settings gives the size it was saved at (to 1%, or half the 1/20 pt a .cdx file has sizes in: a file has it, and older ones a scaled bond's line width too, to the hundredth). A typed one stays as it is. */
 export function ownStereoLabel(x: Pick<Atom | Bond, 'stereoLabel' | 's'>, labelSize: number): StereoLabel | undefined {
   const l = x.stereoLabel;
-  return l?.auto && !l.manual && Math.abs(l.size - stereoSize(labelSize) * (x.s ?? 1)) > Math.max(0.02, l.size * 0.01) ? undefined : l;
+  return l?.auto && !l.manual && Math.abs(l.size - stereoSize(labelSize) * (x.s ?? 1)) > Math.max(0.0251, l.size * 0.01) ? undefined : l;
 }
 
 /** The descriptor a label's text gives and nothing more, (R) or R; null for a text that says more, (R*) or rel-(S). */

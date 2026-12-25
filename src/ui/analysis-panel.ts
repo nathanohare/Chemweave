@@ -18,7 +18,7 @@ import { after, guardedAt } from '../regex-behind';
 import { isElementList } from '../chem/labels';
 import type { RowExport, RowMass } from '../chem/rgroup';
 import type { Doc } from '../model';
-import { weighLeftUnits, leftUnitsProblem, unitMissText, type RepeatGroup, type UnitMiss } from '../chem/polymer';
+import { weighLeftUnits, withoutStates, leftUnitsProblem, unitMissText, type RepeatGroup, type UnitMiss } from '../chem/polymer';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -827,6 +827,9 @@ export async function withLeftUnits(
   // * in one makes that unit partial), so they keep their masses; its end groups have none.
   if (r.error) return { r };
   const wild = hasWildcard(r);
+  // (brackets marked ‡ or • hold a transition state or a radical, which repeats nothing)
+  ex = { ...ex, left: withoutStates(ex.left) };
+  groups = withoutStates(groups);
   if (!ex.left.length) return { r: wild ? { ...r, partial: true } : r };
   const problem = leftUnitsProblem(groups, ex.left, new Set(ex.map.filter((id) => id >= 0)), !!r.props);
   if (problem) return { r: { ...r, formula: '', smiles: '', error: problem } };

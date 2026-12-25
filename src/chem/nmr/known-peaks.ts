@@ -311,12 +311,19 @@ function solventRead(text: string): HeaderSolvent | null {
   // of PR #1282); a frequency in a part of its own is no solvent)
   // (a part whose reference is cut out of its bracket, "sample (CDCl3, TMS ref.)" → "sample (CDCl3)", is split again, so
   // the solvent left in the bracket is a part of its own; outside review of PR #1315)
-  const parts = withoutLockParts(preambleParts(pre.slice(start)).map((p) => p.replace(/^\s*(?:in|using|with)\s+/i, ''))).map((p) => {
+  const all = preambleParts(pre.slice(start)).map((p) => p.replace(/^\s*(?:in|using|with)\s+/i, ''));
+  const parts = withoutLockParts(all).map((p) => {
     const kept = sampleOf(p, true);
     return kept === p ? p : preambleParts(kept).join(',');
   }).join(',');
   const fromParts = headerSolventOf(parts, '', false, protiated);
   if (fromParts) return fromParts;
+  // (beside a lock, a part that is nothing but solvents is the sample's with no frequency too, "(C6D6 lock, 90% H2O / 10% D2O)")
+  if (all.some((p) => LOCK_PART.test(p))) for (const part of samplesOf(headerParts(parts))) {
+    if (LOCK_PART.test(part)) continue;
+    const written = tidy(part), mixed = onlySolvents(written, true) ? preferredSolvent(written) : null;
+    if (mixed && looksDeuterated(mixed.written)) return { solvent: mixed.name, written, plain: false, note: null };
+  }
   // (CHCl3 in a bracket of its own that holds no frequency, "2H NMR (CHCl3) δ …": a bracketed header too; not one before the label)
   if (!protiated) {
     let n = 0;

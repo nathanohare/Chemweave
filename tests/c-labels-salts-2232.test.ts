@@ -44,7 +44,8 @@ describe('a label with a double bond written first in brackets', () => {
       ['S(=O)(=O)NiPr2', 'CS(=O)(=O)N(C(C)C)C(C)C'], ['S(=O)2NiPr2', 'CS(=O)(=O)N(C(C)C)C(C)C'], ['S(=O)(=NH)NiPr2', 'CS(=O)(=N)N(C(C)C)C(C)C'], ['CH2P(=O)PtBu2', 'CC[PH](=O)P(C(C)(C)C)C(C)(C)C'],
     ] as const) for (const side of [-1, 1]) {
       const { doc } = label(text, 0, side);
-      expect({ smiles: engine(doc), warnings: warnings(doc) }, `${text} ${side}`).toEqual({ smiles: canon(smiles), warnings: [] });
+      // (the P of P(=O)PtBu2 gets a hydrogen that the text doesn't show, and says so)
+      expect({ smiles: engine(doc), warnings: warnings(doc) }, `${text} ${side}`).toEqual({ smiles: canon(smiles), warnings: text === 'CH2P(=O)PtBu2' ? [expect.stringContaining('given hydrogens that it doesn\'t show')] : [] });
     }
   });
   it('has no warning for the ligands of a metal inside it', () => {

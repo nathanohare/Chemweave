@@ -523,6 +523,15 @@ const FEW_CROSSINGS = 256;
 
 /** Up to this many formatted blocks are looked through one by one; more are found by their rows, in bands of BAND rows. */
 const FEW_BLOCKS = 32, BAND = 64;
+/** The places in a list of blocks by the rows they are in: of those at most BAND rows high under each band of rows they touch, and of the taller ones in one list. */
+function byRowBands(blocks: readonly Range[]): { low: Map<number, number[]>; tall: number[] } {
+  const low = new Map<number, number[]>(), tall: number[] = [];
+  blocks.forEach(({ r1, r2 }, i) => {
+    if (r2 - r1 >= BAND) { tall.push(i); return; }
+    for (let b = Math.floor(r1 / BAND); b <= Math.floor(r2 / BAND); b++) { const at = low.get(b); if (at) at.push(i); else low.set(b, [i]); }
+  });
+  return { low, tall };
+}
 
 const span = (from: number, to: number): number[] => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
 
@@ -735,8 +744,16 @@ export class Sheet {
   styleAt(row: number, col: number): CellStyle | undefined {
     const def = this.colDefs.get(col);
     const defStyle = def && row >= def.firstRow ? def.style : undefined;
-    return mergeStyle(defStyle, this.baseStyle(row, col));
+    const own = this.baseStyle(row, col);
+    if (!defStyle || !own) return own ?? defStyle;
+    // (one style object for each two, so that what is kept by a cell's look is found again)
+    let by = this.propertyLooks.get(defStyle);
+    if (!by) this.propertyLooks.set(defStyle, by = new WeakMap());
+    let both = by.get(own);
+    if (!both) by.set(own, both = mergeStyle(defStyle, own)!);
+    return both;
   }
+  private propertyLooks = new WeakMap<CellStyle, WeakMap<CellStyle, CellStyle>>();
 
   /** A cell's own formatting, or what it takes when it has none (its block's, its column's, or the Normal style). */
   baseStyle(row: number, col: number): CellStyle | undefined {
@@ -772,12 +789,7 @@ export class Sheet {
   private blocksByRow(): { of: RangeStyle[]; low: Map<number, number[]>; tall: number[] } {
     const of = this.rangeStyles;
     if (this.blockRows?.of === of) return this.blockRows;
-    const low = new Map<number, number[]>(), tall: number[] = [];
-    of.forEach(({ range: { r1, r2 } }, i) => {
-      if (r2 - r1 >= BAND) { tall.push(i); return; }
-      for (let b = Math.floor(r1 / BAND); b <= Math.floor(r2 / BAND); b++) { const at = low.get(b); if (at) at.push(i); else low.set(b, [i]); }
-    });
-    return (this.blockRows = { of, low, tall });
+    return (this.blockRows = { of, ...byRowBands(of.map((b) => b.range)) });
   }
   private blockRows: { of: RangeStyle[]; low: Map<number, number[]>; tall: number[] } | null = null;
 
@@ -923,9 +935,19 @@ export class Sheet {
 
   /** The merged block a cell belongs to, if any. */
   mergeAt(row: number, col: number): Range | null {
-    for (const m of this.merges) if (inRange(m, row, col)) return m;
-    return null;
+    const list = this.merges;
+    if (list.length <= FEW_BLOCKS) {
+      for (const m of list) if (inRange(m, row, col)) return m;
+      return null;
+    }
+    if (this.mergeRows?.of !== list || this.mergeRows.count !== list.length) this.mergeRows = { of: list, count: list.length, ...byRowBands(list) };
+    const { low, tall } = this.mergeRows;
+    let first = Infinity;
+    for (const at of [low.get(Math.floor(row / BAND)), tall]) if (at) for (const i of at) { if (i >= first) break; if (inRange(list[i], row, col)) { first = i; break; } }
+    return list[first] ?? null;
   }
+  /** The merged blocks by the rows they are in (byRowBands), for a sheet with many of them. */
+  private mergeRows: { of: Range[]; count: number; low: Map<number, number[]>; tall: number[] } | null = null;
 
   /** Every cell in use within a range (keys), without visiting empty space. */
   keysIn(r: Range): number[] {

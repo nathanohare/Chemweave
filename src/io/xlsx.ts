@@ -2709,7 +2709,9 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   // (while it is still hidden: one shown in Excel, or a sheet of that name made there after it was deleted, is the workbook's own)
   const listEl = model?.listSheet ? allSheetEls.find((el) => el.getAttribute('name') === model.listSheet && /^(hidden|veryHidden)$/.test(el.getAttribute('state') ?? '')
     && (model.listSheetId === undefined || Number(el.getAttribute('sheetId')) === model.listSheetId)) : undefined;
-  const listPath = listEl ? rels.get(rAttr(listEl, 'id') ?? '')?.target : undefined;
+  // (nor one outside the file, whose place may be the name of a part in it)
+  const inFile = (el: Element) => { const rel = rels.get(rAttr(el, 'id') ?? ''); return rel?.external ? undefined : rel?.target; };
+  const listPath = listEl ? inFile(listEl) : undefined;
   for (const row of kids(kid(listPath ? pkg.xml(listPath)?.documentElement ?? null : null, 'sheetData'), 'row')) {
     for (const c of kids(row, 'c')) {
       const at = parseCellRef(c.getAttribute('r') ?? '');
@@ -2974,7 +2976,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         return movers.get(si)!.col(c);
       };
       sheetEls.forEach((el, si) => {
-        const path = rels.get(rAttr(el, 'id') ?? '')?.target, drawing = path ? [...pkg.rels(path).values()].find((r) => r.type === RELS.drawing)?.target : undefined;
+        const path = inFile(el), drawing = path ? [...pkg.rels(path).values()].find((r) => r.type === RELS.drawing && !r.external)?.target : undefined;
         const doc = besideAt(drawing, si);
         if (!doc) return;
         for (const p of structureAnchors(doc)) {
@@ -3052,7 +3054,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   book.build(() => {
     sheetEls.forEach((el, si) => {
       const s = book.sheets[si];
-      const path = rels.get(rAttr(el, 'id') ?? '')?.target;
+      // (one that leads out of the file names none of its parts)
+      const rel = rels.get(rAttr(el, 'id') ?? ''), path = rel?.external ? undefined : rel?.target;
       const doc = xmlAt(path, si);
       if (!path) say(SHEET_LOST); else if (!pkg.has(path)) say(SHEET_MISSING);
       const fileSheetId = Number(el.getAttribute('sheetId'));

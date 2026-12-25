@@ -384,8 +384,10 @@ describe('acids, salts and whole molecules read from another end', () => {
     expect(saved(label(text))).toBe(canonical(smiles));
     expect(warned(label(text))).toBe('');
   });
-  it('a salt that can only be read as pieces or as a peroxide is flagged', () => {
-    for (const text of ['Na(Me3Si)2CH', 'NaO2S(C6H4Me)', 'NaO3S(CH2CH3)']) expect(warned(label(text)), text).not.toBe('');
+  it('a salt that can only be read as a peroxide is flagged, and a carbanion after its groups is read as NaCH(SiMe3)2 is', () => {
+    // no source needed: the ions the label spells
+    for (const text of ['Na(Me3Si)2CH', 'NaCH(SiMe3)2']) expect(saved(label(text)), text).toBe(canonical('[Na+].C[Si](C)(C)[CH-][Si](C)(C)C'));
+    for (const text of ['NaO2S(C6H4Me)', 'NaO3S(CH2CH3)']) expect(warned(label(text)), text).not.toBe('');
   });
   // no source needed: joined by an oxygen, as a carboxylate, MeCO2, is
   it.each([['H2PO2', '[PH2]=O'], ['Me2PO2', 'P(C)(C)=O'], ['(EtO)2PO2', 'P(=O)(OCC)OCC']])('%s is joined by one of its oxygens', (text, rest) => {

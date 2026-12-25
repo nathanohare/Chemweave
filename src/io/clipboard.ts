@@ -1693,18 +1693,26 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
  * Whether this text, read from the clipboard, could have a drawing of ours beside it: the SMILES of
  * the last drawing copied here, structure text (another window's copy puts its SMILES there), or
  * SVG markup (a drawing copied here as SVG text has its drawing inside). Plain text and a
- * table's cells do not, so a paste of those need not ask the browser for the clipboard's other
- * formats (Firefox and Safari ask the person each time).
+ * table's cells do not, so a paste of those need not look through the clipboard's other formats.
  */
 export function mayHoldOwnDrawing(text: string): boolean {
   return ownSmiles(text, true) || looksLikeChemistry(text) || looksLikeSvgText(text);
+}
+
+/** What one reading of the clipboard gave: its text, its HTML when asked for, and all it holds, where the browser shows that. */
+export interface MenuClipboard {
+  text: string;
+  html: () => Promise<string | null>;
+  items: ClipboardItems;
+  /** It holds a text that the browser named and then did not give, so what was copied here last is not what it holds. */
+  unread?: boolean;
 }
 
 /**
  * The clipboard's text, and its HTML when asked for, for a Paste from a menu, in one reading: Firefox and Safari put
  * their own question to the person at each. No HTML there is '', and HTML the browser would not show is null.
  */
-export async function readMenuClipboard(): Promise<{ text: string; html: () => Promise<string | null> }> {
+export async function readMenuClipboard(): Promise<MenuClipboard> {
   const board = navigator.clipboard;
   if (typeof board?.read === 'function') {
     try {
@@ -1713,31 +1721,34 @@ export async function readMenuClipboard(): Promise<{ text: string; html: () => P
         const item = items.find((it) => it.types.includes(type));
         return item ? (await item.getType(type)).text() : '';
       };
-      return { text: await get('text/plain'), html: () => get('text/html').catch(() => null) };
+      // (text it names and then doesn't give is no reason to ask the person again)
+      const text = await get('text/plain').catch(() => null);
+      return { text: text ?? '', html: () => get('text/html').catch(() => null), items, ...(text === null ? { unread: true } : {}) };
     } catch (err) {
       // (the person said no: not asked again)
-      if ((err as Error | null)?.name === 'NotAllowedError') return { text: '', html: async () => null };
+      if ((err as Error | null)?.name === 'NotAllowedError') return { text: '', html: async () => null, items: [] };
     }
   }
-  return { text: (await board?.readText?.().catch(() => '')) ?? '', html: async () => null };
+  return { text: (await board?.readText?.().catch(() => '')) ?? '', html: async () => null, items: [] };
 }
 
 /**
  * For the Paste menu item in a browser, which gets no paste event. `cells`: a sheet or document
  * is pasting, which takes a table copied here as its cells rather than as a drawing. `seen` is
  * given the clipboard's HTML whatever is pasted ('' where there is none, left unset where the
- * browser doesn't say), to know this window's own copy by the mark in it.
+ * browser doesn't say), to know this window's own copy by the mark in it. `menu`: the clipboard
+ * as it was just read (readMenuClipboard), so the person is not asked about it a second time.
  */
-export async function readWebClipboard(cells = false, seen?: { html?: string }): Promise<Pasted> {
+export async function readWebClipboard(cells = false, seen?: { html?: string }, menu?: MenuClipboard): Promise<Pasted> {
   const refused = refusedCopy();
   if (refused) return refused;
-  const text = await navigator.clipboard.readText().catch(() => '');
+  const text = menu ? menu.text : await navigator.clipboard.readText().catch(() => '');
   // (a picture, and our own formats, when the browser lets the page see them). Not for a
   // structure's text that can't be a copy of ours: the SMILES of the drawing last copied here, or,
   // where the browser keeps formats of the page's own (Chrome, Edge), a copy in another window.
   // Safari and Firefox ask the person each time the rest of the clipboard is read.
   const mayBeOurs = (!!lastCopy && !!lastText && text.trim() === lastText) || webFormatOk() || !!seen;
-  const items = (looksLikeCdxml(text) || looksLikeChemistry(text)) && !mayBeOurs ? [] : await navigator.clipboard.read?.().catch(() => []) ?? [];
+  const items = menu ? menu.items : (looksLikeCdxml(text) || looksLikeChemistry(text)) && !mayBeOurs ? [] : await navigator.clipboard.read?.().catch(() => []) ?? [];
   // (where the browser won't show the page what else is there, the text is taken as ours as before;
   // a drawing in our own formats is read first: another window's copy of another drawing can have the same SMILES)
   if (ownSmiles(text, !items.length || items.some((it) => it.types.some((t) => t.startsWith('image/'))))) {
@@ -1759,21 +1770,26 @@ export async function readWebClipboard(cells = false, seen?: { html?: string }):
   const svgDrawing = svgTextPasted(text);
   if (svgDrawing) return svgDrawing;
   const htmlItem = items.find((it) => it.types.includes('text/html'));
-  const html = htmlItem ? await (await htmlItem.getType('text/html')).text() : null;
-  if (seen && items.length) seen.html = html ?? '';
+  // (HTML or a picture that the browser names and then doesn't give is passed over, and the rest pasted)
+  const html = htmlItem ? await htmlItem.getType('text/html').then((b) => b.text()).catch(() => null) : null;
+  if (seen && items.length && !(htmlItem && html === null)) seen.html = html ?? '';
   const table = structureNotCells(text, html) ? null : pastedTable(html, text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) return fromText(text);
   if (text.trim() && listOnly(html)) return fromText(text, html);
   for (const it of items) {
     const type = it.types.find((t) => t.startsWith('image/'));
-    if (type) return picturePasted(new Uint8Array(await (await it.getType(type)).arrayBuffer()), type);
+    const bytes = type ? await it.getType(type).then((b) => b.arrayBuffer()).catch(() => null) : null;
+    if (type && bytes) return picturePasted(new Uint8Array(bytes), type);
   }
   if (text.trim()) return fromText(text, html);
   // (our own CDXML that can't be read, with nothing else beside it: pasted as the text it is, as fromText pastes damaged CDXML)
   if (damaged.text.trim()) return fromText(damaged.text);
-  return lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing', ...(html ? { html } : {}) };
+  return lastCopy && !menu?.unread ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing', ...(html ? { html } : {}) };
 }
+
+/** What Paste from a menu on a drawing takes in a browser, read in one go, so the person is asked about it once. */
+export const readWebMenu = async (): Promise<Pasted> => readWebClipboard(false, undefined, await readMenuClipboard());
 
 /**
  * Our drawing in the browser's clipboard formats of our own (`items`, else read now): whole
