@@ -269,7 +269,7 @@ describe('text one person inserted and another deleted', () => {
         const gone = t.runs.map((r) => parseRev(r.rev)).filter((v) => v?.kind === 'del');
         expect(gone.length, `${name} ${turn}`).toBeGreaterThan(0);
         expect(gone.every((v) => v!.over?.author === over.author && v!.over.date === over.date), `${name} ${turn}`).toBe(true);
-        expect(textOf(decideEverywhere(t, false)), `${name} ${turn}`).not.toMatch(name === 'moved' ? /Extra/ : new RegExp(OBJECT_CHAR));
+        expect(textOf(decideEverywhere(t, false)), `${name} ${turn}`).not.toContain(name === 'moved' ? 'Extra' : OBJECT_CHAR);
         t = await again(t);
       }
     }
