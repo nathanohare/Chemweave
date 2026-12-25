@@ -245,7 +245,8 @@ describe('a plain bold or hashed bond drawn towards a label between two bonds', 
       expect([before, file], `${deg} ${second} ${display} ${flip}`).toEqual([saved({ doc }), saved({ doc })]);
       if (before.includes('@')) centers++;
     });
-    expect(centers > 0).toBe(!/^(?:CH2CH2|CONH)$/.test(label));
+    // (nor CMe(OH)CH2, which doesn't say which side its Me and OH are on: tests/label-two-groups-2415.test.ts)
+    expect(centers > 0).toBe(!/^(?:CH2CH2|CONH|CMe\(OH\)CH2)$/.test(label));
   });
   it('a stereo group on a label is its stereocentre\'s, first or later, before and after Expand Label', () => {
     for (const label of ['CHMe', 'CH(OH)CH2', 'CH2CH(OH)', 'OCH(Me)', 'COCH(Me)', 'CMe2CH(OH)', 'CF2CH(OH)', 'SO2CH(OH)']) {
