@@ -19,7 +19,7 @@ import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, nameParts, tokenize, type Token } from './formula';
-import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
+import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, blockOnSheet, giveRef, givenRef, refOnSheet, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, MAX_ARRAY, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
@@ -5872,7 +5872,7 @@ export class Workbook {
     for (const n of this.names) {
       const low = n.name.toLowerCase();
       if (functions.test(n.formula)) todo.push(low);
-      for (const used of namesUsed(n.formula)) { const list = users.get(used); if (list) list.push(low); else users.set(used, [low]); }
+      for (const word of namesUsed(n.formula)) { const used = nameParts(word).name, list = users.get(used); if (list) list.push(low); else users.set(used, [low]); }
     }
     while (todo.length) {
       const low = todo.pop()!;
@@ -5986,6 +5986,7 @@ export class Workbook {
     if (h) return h;
     const sheetOf = (name: string | undefined) => (name === undefined ? home : this.sheetNamed(name));
     h = {
+      get sheetName() { return home.name; },
       value: (sheet, row, col) => this.formulaValue(sheetOf(sheet), keyOf(row, col)),
       block: (sheet, r) => {
         const s = sheetOf(sheet);
@@ -6072,8 +6073,8 @@ export class Workbook {
         if (memos && !memo) memos.set(on, (memo = new Map()));
         const kept = memo?.get(d);
         // (what it is a reference to, as this sheet reads it: no sheet named there is its own)
-        const give = (r: Given) => giveRef(on === home ? r : refOnSheet(r, on.name));
-        if (kept) { give(kept.ref); return kept.v; }
+        const give = (r: Given) => giveRef(on === home ? r : refOnSheet(r, on.name)), mine = (v: Arg) => (on === home ? v : blockOnSheet(v, on.name));
+        if (kept) { give(kept.ref); return mine(kept.v); }
         const tree = this.nameTree(d, h!.home);
         if (tree instanceof CellError) return tree;
         this.namesBusy.add(d);
@@ -6085,7 +6086,7 @@ export class Workbook {
           const ref = givenRef();
           if (memo && this.nameLoops === loops) memo.set(d, { v, ref });
           give(ref);
-          return v;
+          return mine(v);
         } finally {
           host.home = was;
           this.namesBusy.delete(d);

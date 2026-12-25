@@ -62,7 +62,7 @@ import { pickBlock } from '../sheet/block-pick';
 import { tableNames } from '../sheet/query-sheet';
 import { nameProblem } from '../sheet/names';
 import { cellMarks, type SparkLimitsKept } from '../sheet/print-marks';
-import { blockHasStructure, fillOnSpill, spillText, structureOnSpill, type SpillHit } from '../sheet/spill-guard';
+import { blockHasStructure, fillsOnSpill, spillText, structureOnSpill, type SpillHit } from '../sheet/spill-guard';
 import { blockExtras, pasteExtras } from '../sheet/paste-extras';
 import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
@@ -1823,9 +1823,9 @@ export class SheetMode {
       this.host.flash('That is too many cells to fill at once: select fewer.', 6000);
       return;
     }
-    if (!fills.length || fills.some(({ src, dst }) => this.refusesSpill(fillOnSpill(s, src, dst)))) return;
-    // (from the top and the left, whichever was selected first: a block that touches another goes on from it)
-    const order = [...fills].sort((a, b) => a.dst.r1 - b.dst.r1 || a.dst.c1 - b.dst.c1);
+    // (from the top, or the left for Fill Right, whichever was selected first: a block that touches another goes on from it)
+    const down = label === 'Fill Down', order = [...fills].sort((a, b) => (down ? a.dst.r1 - b.dst.r1 || a.dst.c1 - b.dst.c1 : a.dst.c1 - b.dst.c1 || a.dst.r1 - b.dst.r1));
+    if (!fills.length || fillsOnSpill(s, order, down).some((hit) => this.refusesSpill(hit))) return;
     this.edit(label, (sh) => { for (const { src, dst } of order) sh.fill(src, dst); });
   }
 

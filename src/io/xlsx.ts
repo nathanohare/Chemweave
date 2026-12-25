@@ -1953,7 +1953,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   // the columns and rows each part points at, in a hidden name Excel moves when rows and columns are
   // put in or taken out (with the cells other sheets' parts point at: coordinators #771)
   const cross = crossRefs(gridSheets);
-  heldCells(gridSheets, book.names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })));
+  heldCells(gridSheets, book.names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })), book.sheets.map((s) => s.name));
   for (const { ms, name, si } of gridSheets) {
     // (a dashboard's stand-in always has one, which says whose sheet it is when Excel gives the id of a deleted sheet to a new one)
     const grid = gridOf(ms, name, cross.get(name.toLowerCase())) ?? (ms.dashboard ? { cols: [0], rows: [0] } : null);
@@ -3958,7 +3958,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         ...(isOn(d.getAttribute('hidden')) ? { hidden: true } : {}),
       });
     }
-    restored.changed += cutAway(parts, raws, names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })));
+    restored.changed += cutAway(parts, raws, names.map((n) => ({ name: n.name, formula: n.formula, on: n.sheet?.name })), book.sheets.map((s) => s.name));
     if (names.length) book.setNames(names);
     if (Array.isArray(model?.queries)) {
       const qs = model.queries.filter((q) => q && typeof q.id === 'number' && typeof q.name === 'string' && q.source && Array.isArray(q.steps));

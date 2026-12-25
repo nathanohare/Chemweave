@@ -171,11 +171,20 @@ export function mapNameSheets(text: string, to: (sheet: string) => string | null
   let toks: Token[];
   try { toks = tokenize(text.slice(1)); } catch { return text; }
   let changed = false;
+  // (a call of a LAMBDA that went with its sheet goes with what it was given: #REF! takes nothing)
+  let call = false, open = 0;
   const out = toks.map((t) => {
+    if (call || open) {
+      if (t.t === '(') open++;
+      else if (t.t === ')') open--;
+      if (t.t === '(' || open || t.t === ')') { call = false; return ''; }
+      call = false;
+    }
     if (t.t !== 'name' && t.t !== 'fn') return t.t === 'ref' ? refText(t.v) : t.s;
     const { sheet, name } = nameParts(t.v), now = sheet === undefined ? undefined : to(sheet);
     if (now === undefined) return t.s;
     changed = true;
+    call = now === null && t.t === 'fn';
     return now === null ? '#REF!' : `${quoteSheet(now)}!${name}`;
   });
   return changed ? '=' + out.join('') : text;

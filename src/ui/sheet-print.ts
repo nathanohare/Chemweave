@@ -326,18 +326,18 @@ const withCss = (attrs: string, css: string[]): string =>
  * begins before the cell it is written in, and `own`, where the text's own cell begins in the box (left of it, or right of its end,
  * when that cell is on another page).
  */
-interface Run { from: number; before: number; w: number; left?: number; own?: number; as?: 'right' | 'center' }
+interface Run { from: number; before: number; w: number; left?: number; own?: number; as?: 'right' | 'center'; /** Its text goes on, on the page before or after this one. */ cut?: { left: boolean; right: boolean } }
 
 /**
  * The text of a row that runs on over the empty cells beside it, by the column it is written in on
  * this page: `from`, the cell it is of (a column of the page before when it comes on from there,
  * `before` pixels into the text), and `w`, the room it has. `joined`: the columns the text crosses the
- * right edge of, where no gridline is printed. A block of columns goes with whether the page before
- * it holds the columns beside it, and the last column of the pages that go on after it (-1: none).
+ * right edge of, where no gridline is printed. A block of columns goes with the first column of
+ * the pages that lead up to it, and the last column of those that go on after it (-1: none).
  */
-function textRuns(s: Sheet, r: number, blocks: [number[], boolean, number][], sizes: SheetSizes, colPos: Positions, textWidth: TextWidth): { at: Map<number, Run>; joined: Set<number> } {
+function textRuns(s: Sheet, r: number, blocks: [number[], number, number][], sizes: SheetSizes, colPos: Positions, textWidth: TextWidth): { at: Map<number, Run>; joined: Set<number> } {
   const at = new Map<number, Run>(), joined = new Set<number>();
-  for (const [all, more, next] of blocks) {
+  for (const [all, least, next] of blocks) {
     if (!all.length) continue;
     const lo = all[0], hi = all[all.length - 1], shows = all.filter((c) => sizes.colW(c) > 0);
     const add = (from: number, first: number) => {
@@ -353,19 +353,19 @@ function textRuns(s: Sheet, r: number, blocks: [number[], boolean, number][], si
       }
     };
     /** The text of `from`, set to the right or centered, over the cells `first` to `end`, written in the cell `host`. */
-    const aligned = (from: number, host: number, first: number, end: number, as: 'right' | 'center') => {
-      at.set(host, { from, before: 0, w: colPos.at(end + 1) - colPos.at(first), left: colPos.at(host) - colPos.at(first), own: colPos.at(from) - colPos.at(first), as });
+    const aligned = (from: number, host: number, first: number, end: number, as: 'right' | 'center', span: { c1: number; c2: number }) => {
+      at.set(host, { from, before: 0, w: colPos.at(end + 1) - colPos.at(first), left: colPos.at(host) - colPos.at(first), own: colPos.at(from) - colPos.at(first), as, cut: { left: least >= 0 && first === lo && Math.min(span.c1, from) < lo, right: next >= 0 && end === hi && Math.max(span.c2, from) > hi } });
       for (let i = 0; i + 1 < shows.length; i++) {
         if (shows[i] >= first && shows[i + 1] <= end && !s.shownStyleAt(r, shows[i])?.borders?.right && !s.shownStyleAt(r, shows[i + 1])?.borders?.left) joined.add(shows[i]);
       }
     };
-    if (more && shows.length && freeForText(s, r, lo)) {
+    if (least >= 0 && shows.length && freeForText(s, r, lo)) {
       let from = lo - 1;
-      while (from > 0 && from > lo - 60 && (sizes.colW(from) === 0 || freeForText(s, r, from))) from--;
+      while (from > least && from > lo - 60 && (sizes.colW(from) === 0 || freeForText(s, r, from))) from--;
       if (sizes.colW(from) > 0 && canRunOn(s, r, from)) add(from, shows[0]);
       else if (sizes.colW(from) > 0 && runsAs(s, r, from) === 'center') {
-        const end = Math.min(textSpan(s, r, from, sizes.colW, textWidth).c2, hi);
-        if (end >= shows[0]) aligned(from, shows[0], lo, end, 'center');
+        const span = textSpan(s, r, from, sizes.colW, textWidth), end = Math.min(span.c2, hi);
+        if (end >= shows[0]) aligned(from, shows[0], lo, end, 'center', span);
       }
     }
     let taken = -1;
@@ -377,7 +377,7 @@ function textRuns(s: Sheet, r: number, blocks: [number[], boolean, number][], si
       const span = textSpan(s, r, c, sizes.colW, textWidth, taken), first = Math.max(span.c1, lo), end = Math.min(span.c2, hi);
       // (with no room beside it, cut off in its cell on the side it isn't set to, as on the sheet)
       if (first === c && end === c && textWidth(r, c) <= sizes.colW(c)) continue;
-      aligned(c, c, first, end, as);
+      aligned(c, c, first, end, as, span);
       taken = Math.max(taken, end);
     }
     // (one set to the right, or centered, that begins on the page after: its first part, at the end of this one)
@@ -387,8 +387,8 @@ function textRuns(s: Sheet, r: number, blocks: [number[], boolean, number][], si
       while (from < next && from < hi + 60 && (sizes.colW(from) === 0 || freeForText(s, r, from))) from++;
       const as = sizes.colW(from) > 0 ? runsAs(s, r, from) : null;
       if (as === 'right' || as === 'center') {
-        const first = Math.max(textSpan(s, r, from, sizes.colW, textWidth, taken).c1, lo);
-        if (first <= host) aligned(from, host, first, hi, as);
+        const span = textSpan(s, r, from, sizes.colW, textWidth, taken), first = Math.max(span.c1, lo);
+        if (first <= host) aligned(from, host, first, hi, as, span);
       }
     }
   }
@@ -409,16 +409,10 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
   for (const c of cols) out.push(`<col style="width:${sizes.colW(c)}px">`);
   out.push('</colgroup>');
   if (headings) out.push(`<tr style="height:${headH}px"><td class="sp-head"></td>${cols.map((c) => `<td class="sp-head">${colName(c)}</td>`).join('')}</tr>`);
-  // (text comes on from the columns before these only when they are printed too)
-  const beside = (to: number) => !!deps.textWidth && pag.pages.some((x) => x.cols[1] === to && x.rows[0] === p.rows[0]);
-  // (and from the columns after, as far as the pages beside this one go on without a gap)
-  let last = -1;
-  if (deps.textWidth) {
-    const ends = new Map(pag.pages.filter((x) => x.rows[0] === p.rows[0]).map((x) => [x.cols[0], x.cols[1]]));
-    // bounded: each page's last column is past the one before
-    for (let e = ends.get(p.cols[1] + 1); e !== undefined && e > last; e = ends.get(e + 1)) last = e;
-  }
-  const blocks: [number[], boolean, number][] = [[titleCols, false, -1], [range(p.cols[0], p.cols[1]), beside(p.cols[0] - 1), last]];
+  // (text comes on from the columns before and after these only as far as the same printed area goes, and not from under the repeated columns)
+  const area = pag.blocks.find((b) => p.index >= b.first && p.index < b.first + b.rows.length * b.cols.length)?.cols ?? [p.cols];
+  const from = Math.max(area[0][0], tc ? tc[1] + 1 : 0), last = area[area.length - 1][1];
+  const blocks: [number[], number, number][] = [[titleCols, -1, -1], [range(p.cols[0], p.cols[1]), from < p.cols[0] ? from : -1, last > p.cols[1] ? last : -1]];
   for (const r of rows) {
     const tds: string[] = [];
     if (headings) tds.push(`<td class="sp-head">${r + 1}</td>`);
@@ -442,12 +436,14 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
       if (run?.as) {
         css.unshift('overflow:visible');
         // (a box over the cells it runs over, its text on one line at its place in its own cell, cut at the ends of the box)
-        const l = run.left ?? 0, at = run.own ?? l, own = sizes.colW(run.from), wide = 10_000;
+        // (up to the edge of the page on a side where its text goes on, so the two parts meet: a cell's own 3 pixels there are not left)
+        const shift = run.cut?.left ? 3 : 0, more = shift + (run.cut?.right ? 1 : 0);
+        const l = run.left ?? 0, at = (run.own ?? l) + shift, own = sizes.colW(run.from), wide = Math.max(10_000, Math.ceil(deps.textWidth!(r, run.from)) + 16);
         const inner = run.as === 'right' ? `margin-left:${at + own - 6 - wide}px;width:${wide}px;text-align:right` : `margin-left:${at + own / 2 - 3 - wide / 2}px;width:${wide}px;text-align:center`;
         // (one whose own cell is on the page before or after, in its own look)
         const from = run.from === c ? cell : deps.cellHtml(s, r, run.from);
         if (run.from !== c && from.look) css.unshift(from.look);
-        cell.body = `<div class="sp-run" style="position:relative;overflow:hidden;text-align:left;margin-left:${-l}px;width:${run.w - 4}px"><div style="${inner}">${from.body}</div></div>`;
+        cell.body = `<div class="sp-run" style="position:relative;overflow:hidden;text-align:left;margin-left:${-l - shift}px;width:${run.w - 4 + more}px"><div style="${inner}">${from.body}</div></div>`;
       } else if (run) {
         css.unshift('overflow:visible');
         // text from the page before goes on from where that one cut it, in its own look
