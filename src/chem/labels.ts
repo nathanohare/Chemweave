@@ -5143,6 +5143,9 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (/Ge/.test(label) && /[A-Za-z\d]\((?:Me|Et|Ph)2S\)/.test(label)) return r;
   // (nor a diazo compound's alkali metal salt on a structure, whose carbon has no bond left)
   if (ext && /\(=?N2\)(?:Li|Na|K)$/.test(label)) return r;
+  // (a trialkylborohydride with its boron after the groups, LiEt3BH or Li(sBu)3BH, as LiBHEt3 is read)
+  const hydride = ext || NICKNAMES[label] ? null : /^(Li|Na|K|Rb|Cs)((?:Me|Et|Ph|(?:[inst]-?)?(?:Pr|Bu)|\((?:Me|Et|Ph|(?:[inst]-?)?(?:Pr|Bu))\))3)(B|Al)([HD])$/.exec(label);
+  if (hydride) return { ...readLabel(hydride[1] + hydride[3] + `${hydride[4]}(${hydride[2].replace(/[()3-]/g, '')})3`, ext, charge, mass, link), pos: undefined };
   // (a complex in round brackets, (FeOHSO4), by what is in them)
   const inner = NICKNAMES[label] ? null : roundComplex(label);
   if (inner) {

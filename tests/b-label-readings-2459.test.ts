@@ -95,6 +95,11 @@ describe('more ligands counted or joined without brackets', () => {
   });
 });
 
+describe('a borohydride with its boron after the groups', () => {
+  // no source needed: each is compared with the same salt written boron first
+  it.each([['LiEt3BH', 'LiBHEt3'], ['K(sBu)3BH', 'KBH(sBu)3'], ['LisBu3BH', 'LiBH(sBu)3'], ['Na(AcO)3BH', 'NaBH(OAc)3'], ['Li(OtBu)3AlH', 'LiAlH(OtBu)3']])('%s is %s', (label, other) => same(label, other, [0]));
+});
+
 describe('diazo compounds with their hydrogen or metal after the N2', () => {
   // Structures by name in PubChem: ethyl diazoacetate, phenyldiazomethane; no source needed for the others: the same group with tin or a chain
   it.each([

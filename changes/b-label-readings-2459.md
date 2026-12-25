@@ -7,3 +7,4 @@ Fixed: Canvas: O₂NArC(O), O₂NAr(O) and NCArC(O) keep their nitro or nitrile 
 Fixed: Canvas: a hydrogen or ionic bond on a label between two bonds, such as CH₂CH(OH) in a ring, no longer takes away the second bond's place on its other end.
 Fixed: Canvas: OsBu in a label, such as Al(OsBu)₃, is a *sec*-butoxide, not osmium with a butyl group.
 Fixed: Canvas: PhC(N₂)H, EtO₂CC(=N₂)H, PhC(N₂)SnBu₃ and PhN₂(CH₂)₂N₂Ph read as the diazo and azo compounds. They were saved as hydrazines with no warning.
+Fixed: Canvas: LiEt₃BH, K(sBu)₃BH, Na(OAc)₃BH and Li(OtBu)₃AlH read as the hydride salts they name.
