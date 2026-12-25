@@ -546,6 +546,40 @@ function pseudohalidesBracketed(label: string): string {
   return `${label.slice(0, from + m.index)}(${m[1]})${m[2] ?? ''}${rest.slice(m.index + m[0].length)}`;
 }
 
+/** An anion with no brackets at the end of a complex's label: one that metals hardly hold ([1]), or one they often do ([2]). */
+const ENDS_IN_ANION = /(?:(ClO4|PF6|BF4|SbF6|BPh4)|(NO3|OTf|NTf2|I3))$/;
+/** A neutral ligand in brackets or a cyclopentadienyl, with its count, as they follow or precede the metal of a cation. */
+const OF_A_CATION = /(Cp\*?|C5H5|C5Me5|Ind)(\d?)(?![a-z])|\((?:MeCN|NCMe|CH3CN|NCCH3|PhCN|CO|THF|py|NH3|H2O|OH2|PPh3|PMe3|PEt3|PCy3|C2H4|cod|COD|nbd|NBD|bpy|bipy|phen|en|dppe|dppm|dppp|dppf|C6H6)\)(\d?)/y;
+
+/**
+ * A complex of neutral ligands and cyclopentadienyls with an anion after it, neither in brackets, as the salt it is: CpRu(MeCN)3PF6
+ * as [CpRu(MeCN)3]PF6. An anion that metals often hold, nitrate or triflate, only on a metal of groups 8 to 12 beside two Cp or three
+ * other ligands, CpRu(MeCN)3OTf, not Pd(PPh3)2OTf or Cp2ZrOTf; a triiodide only beside two Cp. Null for any other label.
+ */
+export const bracketedSalt = (t: string): string | null => bareSalt(t)?.text ?? null;
+
+/** The metal of such a salt, or 0 for any other label. */
+export const saltMetal = (label: string): number => bareSalt(label.trim())?.z ?? 0;
+
+function bareSalt(t: string): { text: string; z: number } | null {
+  const ion = t.length < 80 ? ENDS_IN_ANION.exec(t) : null;
+  if (!ion) return null;
+  const cation = t.slice(0, ion.index);
+  let at = 0, metal = 0, z = 0, rings = 0, others = 0;
+  while (at < cation.length) { // bounded: each turn moves on by the metal or a ligand
+    OF_A_CATION.lastIndex = at;
+    const m = OF_A_CATION.exec(cation);
+    if (m) { if (m[1]) rings += Number(m[2] || 1); else others += Number(m[3] || 1); at += m[0].length; continue; }
+    const el = metal ? null : /^[A-Z][a-z]?(?![a-z\d])/.exec(cation.slice(at, at + 3)), column = el && !GROUP_LIKE.has(el[0]) ? groupNumber(elementNumber(el[0]) ?? 0) ?? 0 : 0;
+    if (!el || column < 3 || column > 12) return null;
+    metal = column;
+    z = elementNumber(el[0])!;
+    at += el[0].length;
+  }
+  const held = ion[2] === 'I3' ? rings > 1 : metal > 7 && (rings > 1 || others > 2);
+  return metal && (ion[1] ? rings + others : held) ? { text: `[${cation}]${ion[0]}`, z } : null;
+}
+
 function spellMetal(label: string): string {
   let t = phosphineBracketed(pseudohalidesBracketed(label.replace(/^RHCL(?=\(COD\))/, 'RhCl')));
   // (only its sign raised, (PPh3)2ClRh2⁺, (PPh3)2Pd22⁺ or Cl2Pd(O2CCF3)2⁻: as with the sign on the line)
@@ -568,9 +602,9 @@ function spellMetal(label: string): string {
   // (a cyclopentadienyl on a phosphine's or an amine's own atom, with no metal: CpPtBu2 is Cp–P(tBu)2, CpNiPr2 Cp–N(iPr)2)
   const onRing = /^(Cp\*?|C5H5|C5Me5|Ind)(P(?=t)|N(?=i))([ti])-?(Bu|Pr)2$/.exec(t);
   if (onRing) return `${onRing[1]}${onRing[2]}(${onRing[3]}${onRing[4]})2`;
-  // (a silyloxide or CH3O with no brackets straight after a metal that has no oxo: PdOSiMe3 as Pd(OSiMe3))
-  const bareOxide = /^([A-Z][a-z]?)(O(?:Si(?:Me|Et|Ph|iPr)3|Si(?:Me2tBu|tBuMe2|Ph2tBu|tBuPh2)|CH3))(?=$|[A-Z(])/.exec(t), oxideOn = bareOxide && !OXO_METALS.has(bareOxide[1]) && !GROUP_LIKE.has(bareOxide[1]) ? groupNumber(elementNumber(bareOxide[1]) ?? 0) ?? 0 : 0;
-  if (bareOxide && oxideOn >= 3 && oxideOn <= 12) return spellMetal(`${bareOxide[1]}(${bareOxide[2]})${t.slice(bareOxide[0].length)}`);
+  // (a silyloxide or CH3O with no brackets straight after titanium, zirconium or a metal that has no oxo: PdOSiMe3 as Pd(OSiMe3))
+  const bareOxide = /^([A-Z][a-z]?)(O(?:Si(?:Me|Et|Ph|i-?Pr|\((?:Me|CH3|Et|Ph|i-?Pr|OMe|OEt|OiPr|O-?t-?Bu|OSiMe3)\))3|Si(?:Me2tBu|tBuMe2|Ph2tBu|tBuPh2)|CH3))(?=$|[A-Z(])/.exec(t), oxideOn = bareOxide && (!OXO_METALS.has(bareOxide[1]) || /^(?:Ti|Zr)$/.test(bareOxide[1])) && !GROUP_LIKE.has(bareOxide[1]) ? groupNumber(elementNumber(bareOxide[1]) ?? 0) ?? 0 : 0;
+  if (bareOxide && oxideOn >= 3 && oxideOn <= 12) return spellMetal(`${bareOxide[1]}(${bareOxide[2].replace(/-/g, '')})${t.slice(bareOxide[0].length)}`);
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);
   // (a phosphine with tert-butyls that is a label of its own, TolPtBu2, and a thioether in brackets of its own, (Me2S): not platinum, not a chain)
@@ -581,7 +615,7 @@ function spellMetal(label: string): string {
   const ion = metalAfterLigands(t);
   // (a half-sandwich or chelate complex, its ring or chelate first: CpMn(CO)3, Cp*Ir(CO)2, (cod)PdCl2)
   const ring = RING_FIRST.exec(t), ringColumn = ring && !GROUP_LIKE.has(ring[4]) ? groupNumber(elementNumber(ring[4]) ?? 0) ?? 0 : 0;
-  if (ring && !ion && ringColumn >= 3 && ringColumn <= 12 && !NOT_TURNED.test(ring[5]) && !COUNTED_BARE.test(ring[5].replace(/\([^()]*\)/g, '()')) && !namesMetal(ring[5])) {
+  if (ring && !ion && ringColumn >= 3 && ringColumn <= 12 && !NOT_TURNED.test(ring[5]) && !COUNTED_BARE.test(ring[5].replace(/\([^()]*\)/g, '()')) && !namesMetal(ring[5].replace(/Sn(?:Cl|Me|Et|Ph|Bu|n-?Bu)3$/, ''))) {
     return metalFormula(`${ring[4]}(${ring[1] ?? ring[2]})${ring[3]}${ring[5]}`);
   }
   // (its ligands before the metal, one after another, a halide or two among them: (PPh3)2PdCl2, (CO)5W, (Ph3P)2ClRh, Cl(CO)Rh(PPh3)2)
@@ -714,6 +748,7 @@ function metalLigand(g: string): string {
  * on past a symbol make a word, not that element (Ala, Alloc are not aluminum).
  */
 export function isMetalLabel(label: string): boolean {
+  if (saltMetal(label)) return true;
   const t = metalFormula(label.trim()).replace(/^\(RhCl\(COD\)\)2$/, 'RhCl(COD)');
   if (startsAsGroup(t)) return false;
   const m = LEADING_SYMBOL.exec(t);
@@ -764,6 +799,8 @@ export const tertiaryGroup = (label: string): boolean => /^(?:Pt-?Bu|N(?:iPr|iBu
  * group-like symbol (Am, Pr, Ac) or a non-metal first, or a group that only starts like a metal.
  */
 export function leadingMetal(label: string): number | null {
+  const ofSalt = saltMetal(label);
+  if (ofSalt) return ofSalt;
   const t = metalFormula(label.trim()).replace(/^\(RhCl\(COD\)\)2$/, 'RhCl(COD)');
   if (startsAsGroup(t)) return null;
   const sym = LEADING_SYMBOL.exec(t)?.[1];

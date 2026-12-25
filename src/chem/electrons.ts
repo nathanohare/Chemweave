@@ -20,7 +20,7 @@
 
 import { numberFirst, chargeDigitAt, plainSigns, raisedCharge } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
+import { GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -312,7 +312,8 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     const parts = metalLabelParts(plain.text, true, ext, plain.charge);
     return parts && { ...parts, charge: plain.charge };
   }
-  label = plain.text;
+  // (a cation's counterion with no brackets, CpRu(MeCN)3PF6: as [CpRu(MeCN)3]PF6)
+  label = !charged && !ext && !q && !NICKNAMES[plain.text] && bracketedSalt(plain.text) || plain.text;
   // (solvent after a raised dot: read only where the label says what is on the metal, as [Cu(NH3)4]SO4·H2O does
   // and CuSO4·5H2O, with four of its waters on the copper, doesn't)
   const { main, beside } = splitBeside(label);
@@ -693,8 +694,8 @@ const WHOLE_LIGANDS: ReadonlySet<string> = new Set(['H', 'F', 'Cl', 'Br', 'I']);
  */
 const unclearCharge = (a: Atom) => !a.charge && !a.group && !!a.label && /(?:^|[^\]])\d[+\-−]\s*$/.test(a.label) && !metalLabelParts(a.label);
 
-/** Atoms that, written with their hydrogens after a metal (CH3, C2H5, NH3, OH, SiH3), make one group. */
-const HYDRIDE_HEADS = new Set(['B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Ge', 'As', 'Se']);
+/** Atoms that, written with their hydrogens after a metal (CH3, C2H5, NH3, OH, SiH3, SnCl3), make one group. */
+const HYDRIDE_HEADS = new Set(['B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Ge', 'As', 'Se', 'Sn']);
 /** Of those, the ones with a lone pair, which may hold one group more as a neutral donor (NH₃, OH₂, SMe₂). */
 const LONE_PAIR_HEADS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
 
@@ -734,7 +735,7 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
       continue;
     }
     const hal = /^(?:F|Cl|Br|I)(?![a-z])/.exec(at);
-    if (hal && (current === 'C' || current === 'Si' || current === 'Ge')) {
+    if (hal && (current === 'C' || current === 'Si' || current === 'Ge' || current === 'Sn')) {
       const d = digits(pos + hal[0].length), n = Number(d || 1);
       if (n > free) break;
       if (n < 1) return null;
@@ -758,8 +759,8 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
       continue;
     }
     // (its groups in brackets: Si(CH3)3 is SiMe3)
-    const boxed = /^(?:Si|Ge|Sn)$/.test(current) ? /^\(([A-Za-z\d]{1,10})\)([23]?)/.exec(at) : null;
-    if (boxed && Number(boxed[2] || 1) <= free && (/^(?:CH3|C2H5|CH3CH2|F|Cl|Br|I)$/.test(boxed[1]) || nicknameAt(boxed[1]) === boxed[1])) {
+    const boxed = /^(?:Si|Ge|Sn)$/.test(current) ? /^\(([A-Za-z\d-]{1,10})\)([23]?)/.exec(at) : null, name = boxed?.[1].replace(/-/g, '');
+    if (boxed && Number(boxed[2] || 1) <= free && name && (/^(?:O?(?:CH3|C2H5|CH3CH2|CH2CH3)|O(?:Me|Et|Ph|[in]?Pr|[int]?Bu|SiMe3)|F|Cl|Br|I)$/.test(name) || nicknameAt(name) === name)) {
       free -= Number(boxed[2] || 1); pos += boxed[0].length;
       continue;
     }
@@ -773,7 +774,8 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     }
     break;
   }
-  if (!best || best.end <= head.length) return null;
+  // (a stannyl only with its three groups, PdSnCl3; else the tin is a metal of its own)
+  if (!best || best.end <= head.length || (head === 'Sn' && best.free)) return null;
   // (only a carbon is read as joined by more than one bond: NMe is left to labelClass)
   const order = head === 'C' && best.free > 0 ? 1 + best.free : 1;
   return { name: text.slice(0, best.end), order };

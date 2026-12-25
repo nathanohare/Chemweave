@@ -20,7 +20,7 @@ import type { CdObject } from './io/chemdraw-objects';
 import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
-import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, metalBondRoom, negativeChargeSite, saturatedOnium, startsAsGroup } from './chem/elements';
+import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, metalBondRoom, negativeChargeSite, saltMetal, saturatedOnium, startsAsGroup } from './chem/elements';
 import { atomLabelGraph, labelGraph, labelJoinAt, NICKNAMES, type MiniGraph } from './chem/labels';
 import { aromaticBondInRing, forgetAromaticRings, ringAromatic, systemKekule } from './chem/aromatic';
 import { labelCharge } from './label-charge';
@@ -462,6 +462,8 @@ function ringNH(doc: Doc, start: number): Map<number, boolean> {
 function metalLabel(label: string): boolean {
   // a symbol that also names a group (Am, Pm, Bk, No) is the group; NiPr2 and PtBu2 are N and P
   if (GROUP_LIKE.has(label.trim()) || startsAsGroup(label)) return false;
+  // (a cation's label with its counterion after it, CpRu(MeCN)3PF6)
+  if (saltMetal(label)) return true;
   const g = labelGraph(label, 1), head = g?.atoms[0];
   if (!g || !head || head.dummy || head.z <= 0) return isMetalLabel(label);
   if (isMetal(head.z)) return true;
