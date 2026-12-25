@@ -7,7 +7,7 @@ import { charBefore, guarded } from '../../regex-behind';
 import { LIST_END, decimalCommas } from './decimal-comma';
 import { bracketCloses, bracketStop, multParts, plainDelta, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
 import { J_ASSIGNED, J_READ, J_VALUE, withoutUncertainties } from './j-label';
-import { reportSolvent, samplesOf } from './known-peaks';
+import { reportSolvent, residualPeaks, samplesOf } from './known-peaks';
 import { preferredSolvent, plainChars } from './solvents';
 import { leftOutAt, longNumberNote, shortenLongNumbers, type LongNumber } from './long-numbers';
 import { LITERATURE_SQUARE, lastNumberEnd, gluedCarbon, listAfterHeading, ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCarbonCondition, labeledCarbon, isCited, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios, isAcidity, shiftsAfter } from './frequency';
@@ -285,6 +285,15 @@ function guessNucleus(t: string): CheckNucleus {
   return v.some((x) => x > 20) ? '13C' : '1H';
 }
 
+/** Whether the list in an early bracket is only its solvent's own peak, which the spectrum was referenced to: "(CDCl3, δ 77.16)". */
+function solventsOwn(early: string, at: number): boolean {
+  const named = preferredSolvent(early.slice(early.lastIndexOf('(', at) + 1, at)), shifts = early.slice(at).match(/\d{1,3}(?:\.\d{1,4})?/g) ?? [];
+  if (!named || shifts.length !== 1) return false;
+  const nuc = /13C/.test(early) ? '13C' : '1H';
+  // (77.0, 77.16 and 77.23 are all printed for CDCl3)
+  return residualPeaks(named.name, nuc).some((x) => Math.abs(x - Number(shifts[0])) <= (nuc === '13C' ? 0.3 : 0.05));
+}
+
 function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   const out: MeasuredList = { nuc, peaks: [] };
   // header: (400 MHz, CDCl3)
@@ -316,7 +325,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // (the list may stand in a bracket before the header's, with nothing after them, "13C NMR (δ 25.6) (101 MHz, CDCl3)")
   const early = head && !head.late ? own.slice(0, head.index) : '', at = early.search(/δ[\s:=,]{0,4}(?:ppm|[HC])?[\s:=,]{0,4}[-−]?\d/);
   // (not a literature's or a reference's there, "(lit. δ 14.0)", "(referenced to CDCl3, δ 77.16)")
-  if (at >= 0 && !shiftsAfter(body) && !/(?:^|[^A-Za-z])(?:lit|cf|ref|reported|literature|reference|referenced|relative|TMS)(?![A-Za-z])/i.test(early.slice(0, at))) body = early;
+  if (at >= 0 && !shiftsAfter(body) && !/(?:^|[^A-Za-z])(?:lit|cf|ref|reported|literature|reference|referenced|relative|calibrated|std|standards?|TMS|DSS|TSP)(?![A-Za-z])/i.test(early.slice(0, at)) && !/\d\s{0,3}(?:ppm\s{0,3})?,?\s{0,3}(?:lit|ref|reference|std|standard|TMS|DSS|TSP)\.?\s{0,3}[)\]]/i.test(early.slice(at)) && !solventsOwn(early, at)) body = early.replace(/[,;]\s{0,3}(?:cf\.?\s{0,3})?lit(?:\.|erature)[^()[\]]{0,40}(?=[)\]])/i, '');
   // (a frequency outside the header, "13C NMR, 100.6 MHz, δ 170.5" or a later "(cf. lit. 100.6 MHz, CDCl3)", is no shift)
   // (every one, and only a whole number: "128.45,100 MHz" is a shift and a 100 MHz)
   body = withoutFrequencies(body);

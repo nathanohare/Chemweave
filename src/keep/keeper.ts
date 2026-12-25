@@ -1026,9 +1026,9 @@ export class Keeper {
     if (!desktop || this.ended || !this.prefs.lockFiles || this.locks.get(t.id) === lockPath(path)) return;
     await this.whoAmI();
     try {
-      if (!(await this.writeLock(path))) return;
-      // (saved under another name while the lock was being written: the tab has the new file's lock, and this one goes again)
-      if (t.ref.kind === 'path' && !samePath(t.ref.path, path)) { if (!this.hasLock(lockPath(path))) await this.removeLock(lockPath(path), this.recovery.session); return; }
+      if (!(await this.writeLock(path)) || this.ended) return;
+      // (saved under another name while the lock was being written: the tab has the new file's lock, and this one goes again; so it does when the tab was closed, the project turned read-only or shared, or locks were turned off)
+      if (!this.prefs.lockFiles || !this.ws.tabs.includes(t) || t.si?.readOnly || t.si?.isShared || t.ref.kind !== 'path' || !samePath(t.ref.path, path)) { if (!this.hasLock(lockPath(path))) await this.removeLock(lockPath(path), this.recovery.session); return; }
       this.locks.set(t.id, lockPath(path));
       this.noteLocks();
     } catch { /* a read-only folder: no lock */ }
@@ -1039,10 +1039,10 @@ export class Keeper {
     if (t.ref.kind !== 'path') return;
     // (read-only since: whose it is has been said)
     // (nor has one that several work on at once a lock file: anyone may have it open)
-    if (t.si?.readOnly || t.si?.isShared) { if (this.holders.delete(t.id)) closeNotice(`lock-${t.id}`); return; }
+    if (t.si?.readOnly || t.si?.isShared) { if (this.holders.delete(t.id)) closeNotice(`lock-${t.id}`); await this.unlock(t, t.ref); return; }
     const path = t.ref.path, open = () => !this.ended && this.ws.tabs.includes(t) && !t.si?.readOnly && !t.si?.isShared && t.ref.kind === 'path' && t.ref.path === path;
     const h = await this.holder(path);
-    if (!open()) return;
+    if (!open()) { if ((t.si?.readOnly || t.si?.isShared) && this.holders.delete(t.id)) closeNotice(`lock-${t.id}`); return; }
     const text = h ? holderText(h) : '';
     if (h) {
       if (this.prefs.warnOpenElsewhere && this.holders.get(t.id) !== text) {

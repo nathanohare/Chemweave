@@ -488,8 +488,8 @@ const RESULTS = ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'];
 
 /** A group over a table's columns whose results are not the product's own. */
 const EARLIER = /\b(?:crude|before|initial)\b/i;
-/** A cell that gives a result, or says there is none: "80%", "trace", "n.d.", "–". */
-const RESULT_CELL = /^\W*(?:\d+(?:[.,]\d+)?(?:\s?[%:/±([]|\s?(?:er|ee|dr)\b|[a-h]?(?:,[a-h])*$)|quant|trace|rac(?:\.|emic)?$|n\.? ?[dradi]\.?$|none?\b|not |complex mix|decomp|mess)|^\W*$/i;
+/** A cell that gives a result, or says there is none: "80%", "80 a" with a footnote's letter (not "24 h", "5 g" or "2 d"), "trace", "n.d.", "–". */
+const RESULT_CELL = /^\W*(?:\d+(?:[.,]\d+)?(?:\s?[%:/±([]|\s?(?:er|ee|dr)\b|(?:[a-h]|\s[abcef])?(?:,\s?[a-h])*$)|quant|trace|rac(?:\.|emic)?$|n\.? ?\/? ?[dradi]\.?$|none?\b|no (?:reaction|product|conversion)|s\.?m\.?$|failed|not |complex mix|decomp|mess)|^\W*$/i;
 /** The row under a header that names the groups of its columns ("Isolated" and "NMR" under two Yields), with nothing for an entry or product; null when it is a row of results. */
 function groupsUnder(header: string[], row: string[] | undefined): string[] | null {
   if (!row) return null;
@@ -499,7 +499,9 @@ function groupsUnder(header: string[], row: string[] | undefined): string[] | nu
   const twice = (k: number): boolean => RESULTS.includes(P.headerField(header[k])) && header.filter((t) => t.trim() === header[k].trim()).length > 1;
   // (another column can have a note of its own there: "(HPLC)" under ee)
   const names = named.filter(twice);
-  return row.length <= header.length && new Set(names.map((k) => own[k])).size > 1 && named.every((k) => !['entry', 'product_id', 'substrate_id'].includes(P.headerField(header[k])) && !RESULT_CELL.test(own[k])) ? own : null;
+  // (a title merged down is the one with no group beside one that has: "Yield" over nothing beside Yield over "NMR")
+  const merged = names.length > 0 && header.some((t, k) => twice(k) && !!t.trim() && row[k]?.trim() === t.trim()) ? 1 : 0;
+  return row.length <= header.length && new Set(names.map((k) => own[k])).size + merged > 1 && named.every((k) => !['entry', 'product_id', 'substrate_id'].includes(P.headerField(header[k])) && !RESULT_CELL.test(own[k])) ? own : null;
 }
 
 /** A header with the title of a cell across several columns over each of them, where the row under it names them: Yield over "Isolated" and "NMR". */
@@ -520,7 +522,7 @@ export function wordTable(rows: string[][]): P.Table | null {
     const grouped = new Set<number>();
     const under = groupsUnder(header, rows[h + 1]);
     for (const aboveIn of under ? [...rows.slice(0, h), under] : rows.slice(0, h)) {
-      if (new Set(aboveIn.filter((c) => c.trim())).size < 2) continue; // a title row across the table
+      if (aboveIn !== under && new Set(aboveIn.filter((c) => c.trim())).size < 2) continue; // a title row across the table
       // (a row shorter than the columns has nothing over the last ones)
       const above = [...aboveIn, ...header.slice(aboveIn.length).map(() => '')];
       for (let k = 1; k < above.length; k++) {
@@ -548,14 +550,15 @@ export function wordTable(rows: string[][]): P.Table | null {
         let own = cols.filter((k) => grouped.has(k) && row[k]?.trim() && P.headerField(titles[k]) === f);
         const last = own.filter((k) => !EARLIER.test(titles[k]));
         // (as they are read: "80%" and "80" are one yield, but "94% (R)" and "94% (S)" two ees)
-        const said = (k: number): string => { const one = P.rowFields({ [titles[k]]: row[k] }); return String(one[f] ?? one.er ?? row[k].trim()) + (/\(([RS])\)/.exec(row[k])?.[1] ?? ''); };
+        const said = (k: number): string => { const one = P.rowFields({ [titles[k]]: row[k] }); return String(one[f] ?? one.er ?? row[k].trim()) + (/\(([RS+\-−–])\)/.exec(row[k])?.[1].replace(/[−–]/, '-') ?? ''); };
+        // ("Crude" beside "Isolated", "Before" beside "After" recrystallization: the product's own is the other one)
+        const narrowed = last.length > 0 && last.length < own.length;
+        if (narrowed) own = last;
         if (new Set(own.map(said)).size < 2) {
           // (one ee, "94 (97:3 er)" and "94 (99:1 er)", but two ers: which is the row's isn't known)
-          if (f === 'ee' && new Set(own.map((k) => P.rowFields({ [titles[k]]: row[k] }).er).filter(Boolean)).size > 1) { delete fields.er; delete fields.ee_from_er; }
-          continue;
+          if (f === 'ee' && new Set(own.map((k) => P.rowFields({ [titles[k]]: row[k] }).er).filter(Boolean)).size > 1) { delete fields.er; delete fields.ee_from_er; continue; }
+          if (!narrowed) continue;
         }
-        // ("Crude" beside "Isolated", "Before" beside "After" recrystallization: the product's own is the other one)
-        if (last.length && last.length < own.length) own = last;
         if (new Set(own.map(said)).size > 1) {
           // ("ee / er" over an er: the er is as unknown)
           if (f === 'er' || (f === 'ee' && own.some((k) => { const er = P.rowFields({ [titles[k]]: row[k] }).er; return er !== undefined && er === fields.er; }))) { delete fields.er; delete fields.ee_from_er; }

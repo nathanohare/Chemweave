@@ -20,7 +20,7 @@ export type LookedUp = FragmentResult & { lookup?: string };
 export const lookupOf = (r: LookedUp): string => r.lookup ?? r.smiles;
 
 /** A label that starts by saying its structure is racemic, "(±)-3", "rac-BINAP", "(RS)-3", "DL-3", or has a relative configuration, "rel-4a" (IUPAC Recommendations 2013, P-93). */
-const SAYS_GROUP = /^(?:\(? ?(±|\+ ?\/ ?[-−–]|[-−–] ?\/ ?\+)(?! ?(?:\d{0,4}\.\d|\d{1,4} ?(?:%|°|ppm\b|m?g\/|mg\b|mL\b|min\b|mol ?%|mmol\b|equiv|[mnµμ]M\b|kcal\b|kJ\b)))|\( ?(?:(rac|RS|DL|D,L|dl|d,l)|rel) ?\)|([Rr]ac[-‐‑–\s]|[Rr]acemic\b|(?:DL|dl|D,L|d,l)[-‐‑–](?!\d{3}))|rel[-‐‑–](?!\d{3}))/;
+const SAYS_GROUP = /^(?:\(? ?(±|\+ ?\/ ?[-−–]|[-−–] ?\/ ?\+)(?! ?(?:\d{0,4}\.\d|\d{1,4} ?(?:%|°|ppm\b|m?g\/|mg\b|mL\b|min\b|mol ?%|mmol\b|equiv|[mnµμ]M\b|kcal\b|kJ\b|kg\b|[µμ][gL]\b|[nµμ]mol\b|[kM]?Hz\b|nm\b|k?Pa\b|m?bar\b|atm\b|torr\b)|\d{1,4} (?:g|h|s|M|K|eq)(?![\w-])))|\( ?(?:(rac|RS|DL|D,L|dl|d,l)|rel) ?\)|([Rr]ac[-‐‑–\s]|[Rr]acemic\b|(?:DL|dl|D,L|d,l)[-‐‑–](?!\d{3}))|rel[-‐‑–](?!\d{3}))/;
 /** A compound number that says so after it: "3-rac", "3a (rac)", "3 (±)", "S4-rel"; not "3 rel. to 4" or "3 (rac) or (R)". */
 const SAYS_AFTER = /^\(?S?\d{1,3}[a-z]?['′]{0,2}\)?(?:[-‐‑–\s]?\((?:(rac|RS|±)|rel)\)|[-‐‑–](?:(rac)|rel))(?=$|[,;:]|\s(?!\s?(?:→|->|or\b)))/;
 /** A label's text, a subscript marked as one: "(R" with a subscript S, a sulfoxide's own R, is not "(RS)". */

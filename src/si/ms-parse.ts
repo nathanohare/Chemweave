@@ -576,7 +576,8 @@ export function columnBlocks(titles: readonly string[]): number[][] {
   const sharesMore = (a: Set<string>, b: Set<string>): boolean => [...a].filter((x) => b.has(x)).length > 1;
   const results = (x: Set<string>): number => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].filter((f) => x.has(f)).length;
   // (or each half starts with its product and has two results or more, which are that one's: "Product, Yield, ee, Product, Conversion, dr")
-  const ownResults = starts[0] === 0 && sets.every((x) => results(x) > 1);
+  // (what only names the row may stand before the first: "Entry, Product, Yield, ee, Product, Conversion, dr")
+  const ownResults = fields.slice(0, starts[0]).every((f) => ['entry', 'substrate_id'].includes(f)) && sets.every((x) => results(x) > 1);
   return sets.every((x) => results(x) > 0 && (ownResults || within(x, sets[0]) || within(sets[0], x) || sharesMore(x, sets[0]))) ? blocks : [all];
 }
 
