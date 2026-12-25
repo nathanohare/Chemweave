@@ -16,12 +16,12 @@ let RDKit: any;
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
 
 const canonical = (text: string): string => { const m = RDKit.get_mol(text); if (!m) return 'refused'; try { return m.get_smiles(); } finally { m.delete(); } };
-/** A label alone, or with a methyl on it. */
+/** A label alone, or with a methyl or two on it. */
 function drawn(label: string, bonds = 0, charge = 0): { doc: Doc; id: number } {
   const doc = new Doc();
   const id = doc.edit('Draw', () => {
     const l = doc.addAtom(0, 0, 6, { label, charge }).id;
-    if (bonds) doc.addBond(doc.addAtom(-20, 0, 6).id, l);
+    for (let k = 0; k < bonds; k++) doc.addBond(doc.addAtom(k ? 20 : -20, 0, 6).id, l);
     return l;
   });
   return { doc, id };
@@ -68,7 +68,7 @@ describe('an alkali metal with whole molecules on it', () => {
   it.each([
     ['Na(H2O)6+', 'O.O.O.O.O.O.[Na+]'], ['[Li(THF)4]+', '[Li+].C1CCOC1.C1CCOC1.C1CCOC1.C1CCOC1'], ['Li(NH3)4+', '[Li+].N.N.N.N'], ['LiCl(THF)3', '[Li+].[Cl-].C1CCOC1.C1CCOC1.C1CCOC1'], ['Li(THF)3Cl', '[Li+].[Cl-].C1CCOC1.C1CCOC1.C1CCOC1'],
     ['LiPh(OEt2)2', '[Li+].[c-]1ccccc1.CCOCC.CCOCC'], ['LiN(SiMe3)2(THF)', '[Li+].C[Si](C)(C)[N-][Si](C)(C)C.C1CCOC1'], ['LiCH2SiMe3(THF)', '[Li+].[CH2-][Si](C)(C)C.C1CCOC1'], ['Li(THF)4BF4', '[Li+].F[B-](F)(F)F.C1CCOC1.C1CCOC1.C1CCOC1.C1CCOC1'],
-    ['K(18-crown-6)+', '[K+].C1COCCOCCOCCOCCOCCO1',
+    ['K(18-crown-6)+', '[K+].C1COCCOCCOCCOCCOCCO1'],
   ])('%s', reads);
 
   it('the + set beside the label is the metal\'s too', () => {
