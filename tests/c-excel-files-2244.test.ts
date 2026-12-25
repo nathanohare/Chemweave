@@ -115,6 +115,13 @@ describe('a PivotTable kept from an Excel file', () => {
     const array = excelFile('<c r="B2"><f t="array" ref="B2:B3">D1:D2*2</f><v>10</v></c>');
     expect(await refreshes((wb) => wb.edit('Type', () => wb.sheet.setInput(1, 3, '9')), array)).toBe(true);
     expect(await refreshes(() => undefined, array)).toBe(false);
+    // (a formula Chemweave has no function for, which keeps Excel's value until a cell it reads changes or it is another one)
+    const unknown = excelFile('<c r="B2"><f>CUBESETCOUNT(D1)</f><v>10</v></c>'), after = excelFile('<c r="B2"><f>D2*2</f><v>10</v></c><c r="D2"><f>CUBESETCOUNT(D1)</f><v>5</v></c>');
+    for (const file of [unknown, after]) {
+      expect(await refreshes(() => undefined, file)).toBe(false);
+      expect(await refreshes((wb) => wb.edit('Type', () => wb.sheet.setInput(0, 3, '9')), file)).toBe(true);
+    }
+    expect(await refreshes((wb) => wb.edit('Type', () => wb.sheet.setInput(1, 1, '=CUBESETCOUNT(D3)')), unknown)).toBe(true);
   });
 });
 

@@ -425,6 +425,10 @@ describe('a copy whose picture Excel gave a name of its own', () => {
       return (await open(h)).objects;
     };
     expect(await placed((x) => x.replace(/<xdr:to>.*?<\/xdr:to>/s, '<xdr:to><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>'))).toEqual([0]);
+    // (a hair past the edge, as another program's rounding leaves it; further is over the next cell)
+    const past = (emu: number) => (x: string) => x.replace(/<xdr:to>.*?<\/xdr:to>/s, `<xdr:to><xdr:col>1</xdr:col><xdr:colOff>${emu}</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>${emu}</xdr:rowOff></xdr:to>`);
+    expect(await placed(past(3175))).toEqual([0]);
+    expect(await placed(past(38100))).toEqual([1]);
     const sized = (cx: number, cy: number) => (x: string) => x.replace(/<xdr:to>.*?<\/xdr:to>/s, `<xdr:ext cx="${cx}" cy="${cy}"/>`).replace(/<xdr:twoCellAnchor[^>]*>/, '<xdr:oneCellAnchor>').replace('</xdr:twoCellAnchor>', '</xdr:oneCellAnchor>');
     expect(await placed(sized(95250, 47625))).toEqual([0]);
     expect(await placed(sized(9525000, 47625))).toEqual([1]);

@@ -9,6 +9,7 @@ import { pivotLostText } from './picture-note';
 import { hashLong } from '../long-hash';
 import { PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import type { Sheet, Workbook } from '../sheet/workbook';
+import { isError, type Value } from '../sheet/values';
 import { colOf, inRange, keyOf, parseRange, rangeName, rowOf, type Range } from '../sheet/refs';
 import { nameTarget } from '../sheet/names';
 import { isTableOnSheet, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
@@ -115,9 +116,10 @@ export function keepFile(pkg: PackageReader, pt: PivotTable, file: KeptPivot, ca
 
 /**
  * A number for what the cells of a PivotTable's source hold, to tell whether that changed since (null where it isn't a block of this
- * workbook). `known`: those made in this reading or saving, by block, as many PivotTables may have one source.
+ * workbook). `known`: those made in this reading or saving, by block, as many PivotTables may have one source. `excel`: Excel's own
+ * value for a formula this program can't work out, while that still holds (fileValues).
  */
-export function sourcePrint(wb: Workbook, s: Sheet, pt: PivotTable, known: Map<string, number>): number | null {
+export function sourcePrint(wb: Workbook, s: Sheet, pt: PivotTable, known: Map<string, number>, excel: (s: Sheet, k: number) => Value | undefined): number | null {
   const at = sourceRange(wb, pt.source, s);
   if (typeof at === 'string') return null;
   const { r1, c1, r2, c2 } = at.range, { cells, values } = at.sheet, block = `${rangeName(at.range)} ${at.sheet.name}`, had = known.get(block);
@@ -125,9 +127,9 @@ export function sourcePrint(wb: Workbook, s: Sheet, pt: PivotTable, known: Map<s
   let sum = Math.imul(r2 - r1, 31) + (c2 - c1);
   // (its rows and columns counted from its corner, as moved whole it is the same; added up, whatever order the cells were typed in)
   const put = (r: number, c: number) => {
-    const cell = cells.get(keyOf(r, c)), value = at.sheet.value(r, c);
+    const cell = cells.get(keyOf(r, c)), value = excel(at.sheet, keyOf(r, c)) ?? at.sheet.value(r, c);
     // (what was typed by its text; a structure by its drawing; a formula, an array's cell or a property column's by its value, which cells elsewhere can change)
-    const holds = cell?.structure ? `structure ${cell.structure.id}` : cell?.input && !cell.input.startsWith('=') ? `typed ${cell.input}` : value === null ? undefined : `${typeof value} ${String(value)}`;
+    const holds = cell?.structure ? `structure ${cell.structure.id}` : cell?.input && !cell.input.startsWith('=') ? `typed ${cell.input}` : value === null ? undefined : isError(value) ? `error ${value.code} ${cell?.input ?? ''}` : `${typeof value} ${String(value)}`;
     if (holds) sum = (sum + parseInt(hashLong(`${r - r1},${c - c1}:${holds}`).split(':')[1], 36)) | 0;
   };
   if ((r2 - r1 + 1) * (c2 - c1 + 1) > cells.size + values.size) {
@@ -181,6 +183,7 @@ function renumber(el: Element, attr: string, known: Record<string, string>, numb
 export function writeKeptPivot(
   pkg: Package, wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot, sheetPath: string, no: number,
   written: Map<KeptPivotCache, number>, prints: Map<string, number>, formats: { numFmt: (code: string) => number; dxf: (el: string) => number },
+  excel: (s: Sheet, k: number) => Value | undefined,
 ): { cache?: string } | null {
   const parse = (text: string) => new DOMParser().parseFromString(text, 'application/xml');
   const table = parse(file.table), t = table.documentElement;
@@ -206,7 +209,7 @@ export function writeKeptPivot(
     const path = `xl/pivotCache/pivotCacheDefinition${cacheNo}.xml`;
     for (const l of file.cache.links) pkg.relate(path, l.type, l.target, true, l.id);
     // (records changed here: Excel calculates its report again when it opens the file)
-    const was = file.cache.typed ?? null, now = was === null ? null : sourcePrint(wb, s, pt, prints);
+    const was = file.cache.typed ?? null, now = was === null ? null : sourcePrint(wb, s, pt, prints, excel);
     if (now !== null && now !== was) c.setAttribute('refreshOnLoad', '1');
     c.removeAttributeNS(RNS, 'id');
     if (file.cache.records) {

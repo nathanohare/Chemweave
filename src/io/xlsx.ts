@@ -1778,7 +1778,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       const file = filePivot(pt);
       const noteEnd = (name: string, end: number) => { (ms.pivotEnds ??= Object.create(null) as Record<string, number>)[name] = end; };
       const asKept = () => {
-        const written = file && pt.last ? writeKeptPivot(pkg, book, s, pt, file, path, pivotNo + 1, keptCaches, sourcePrints, { numFmt: (code) => styles.numberFormat(code), dxf: (el) => styles.keptDxf(el) }) : null;
+        const written = file && pt.last ? writeKeptPivot(pkg, book, s, pt, file, path, pivotNo + 1, keptCaches, sourcePrints, { numFmt: (code) => styles.numberFormat(code), dxf: (el) => styles.keptDxf(el) }, saved) : null;
         if (!written) return false;
         pivotNo++;
         if (written.cache) pivotCaches.push(written.cache);
@@ -3720,11 +3720,10 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
             const box = anchorPlace(el.parentElement!, colPx, rowPx, cells), on = box?.from;
             if (!box || !on) return false;
             const own = s.merges.find((R) => R.r1 === on.row && R.c1 === on.col) ?? { r2: on.row, c2: on.col };
-            // (one that ends on the cell's own edge ends before the next cell; one with its size said, not its end, is measured)
-            if (a && b ? b.row - (b.rowOff > 0 ? 0 : 1) > own.r2 || b.col - (b.colOff > 0 ? 0 : 1) > own.c2 : (() => {
-              const at = cells.place(on), end = cells.place({ row: own.r2 + 1, rowOff: 0, col: own.c2 + 1, colOff: 0 });
-              return at.x + box.w > end.x + 1 || at.y + box.h > end.y + 1;
-            })()) return false;
+            // (measured from the cell's far edges, to a pixel; one with its size said, not its end, ends that far from its start; no end is past the cell it is in)
+            const at = cells.place(on), last = a && b ? cells.place({ ...b, rowOff: Math.min(b.rowOff, rowPx(b.row)), colOff: Math.min(b.colOff, colPx(b.col)) }) : { x: at.x + box.w, y: at.y + box.h };
+            const edge = cells.place({ row: own.r2, rowOff: rowPx(own.r2), col: own.c2, colOff: colPx(own.c2) });
+            if (last.x > edge.x + 1 || last.y > edge.y + 1) return false;
             const blip = el.getElementsByTagNameNS(DML, 'blip')[0], image = blip && drawRels.get(rAttr(blip, 'embed') ?? '')?.target;
             const k = keyOf(on.row, on.col), wrote = raw.get(k), holds = s.cell(on.row, on.col)?.structure;
             if (over.has(k) || copiesOver.has(k) || unsure.has(k) || !image || typeof wrote !== 'string' || !holds) return false;
@@ -4124,12 +4123,13 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
 
   // (once every sheet, table and name a PivotTable's source can be in is read)
   const prints = new Map<string, number>();
+  let excelValues: ReturnType<typeof fileValues> | undefined;
   for (const s of book.sheets) for (const pt of s.pivots) {
     const file = pivotFiles.get(pt);
     // (a table written with its sheet is that table, whose name is the workbook's own)
     const own = file && sheetName(pt.source.trim().replace(/^=/, '')), on = own && book.sheetNamed(own.sheet);
     if (file && on && on.tables.some((t) => t.name.toLowerCase() === own.name.toLowerCase()) && !book.names.some((n) => n.sheet === on && n.name.toLowerCase() === own.name.toLowerCase())) pt.source = file.source = own.name;
-    if (file && needsFile(book, s, pt, file)) keepFile(pkg, pt, file, keptPivotCaches, () => sourcePrint(book, s, pt, prints));
+    if (file && needsFile(book, s, pt, file)) keepFile(pkg, pt, file, keptPivotCaches, () => sourcePrint(book, s, pt, prints, excelValues ??= fileValues(book)));
   }
 
   // (only pictures, unless some are data types or the like)
