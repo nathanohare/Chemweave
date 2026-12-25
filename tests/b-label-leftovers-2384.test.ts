@@ -63,6 +63,11 @@ describe('a diazo group written in a label', () => {
     ['PhC(N2)SiMe3', 'C[Si](C)(C)C(=[N+]=[N-])c1ccccc1'], ['MeO2CC(N2)P(O)(OMe)2', 'COC(=O)C(=[N+]=[N-])P(=O)(OC)OC'], ['EtO2CC(=N2)SO2Ph', 'CCOC(=O)C(=[N+]=[N-])S(=O)(=O)c1ccccc1'],
     ['PhSO2CN2SO2Ph', 'O=S(=O)(c1ccccc1)C(=[N+]=[N-])S(=O)(=O)c1ccccc1'], ['PhC(N2)Br', 'BrC(=[N+]=[N-])c1ccccc1'], ['PhC(N2)OMe', 'COC(=[N+]=[N-])c1ccccc1'],
   ])('%s has its diazo group beside a silicon, phosphorus, sulfur, oxygen or halogen', (label, smiles) => { expect(saved(drawn(label))).toBe(canonical(smiles)); expect(warned(drawn(label))).toBe(''); });
+  // no source needed: the text's own atoms, each NO2 as one group (nitrodiazomethane and dinitrodiazomethane by name in PubChem)
+  it.each([['O2NCHN2', 'C(=[N+]=[N-])[N+](=O)[O-]'], ['O2NCN2NO2', 'C(=[N+]=[N-])([N+](=O)[O-])[N+](=O)[O-]'], ['EtO2CN2NO2', 'CCOC(=O)N=N[N+](=O)[O-]'], ['O2NCN2CO2Et', 'CCOC(=O)C(=[N+]=[N-])[N+](=O)[O-]']])('%s keeps its nitro groups', (label, smiles) => {
+    expect(saved(drawn(label))).toBe(canonical(smiles));
+    if (label !== 'EtO2CN2NO2') expect(warned(drawn(label, 1))).not.toBe('');
+  });
   // no source needed: the text's own atoms, whose ester or nitrile carbon has no bond left for a diazo group
   it.each([
     ['EtO2CN2CH2N2CO2Et', 'CCOC(=O)N=NCN=NC(=O)OCC'], ['EtO2C(N2)CO2Et', 'CCOC(=O)N=NC(=O)OCC'], ['EtO2CN2CH2Ph', 'CCOC(=O)N=NCc1ccccc1'], ['EtO2CN2NMe2', 'CCOC(=O)N=NN(C)C'], ['NCN2CN', 'N#CN=NC#N'], ['NCN2C6H4N2CN', 'N#CN=Nc1ccc(N=NC#N)cc1'],

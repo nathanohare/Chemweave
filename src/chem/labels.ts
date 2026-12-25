@@ -2547,13 +2547,16 @@ function alkaliSalt(cation: Item, own: Item[], last: boolean, text = ''): { g: M
   if (last && !read && !/^(?:SO3H|SeO3H|PO3H2|HSO3|HSeO3|H2PO3)$/.test(text)) return null;
   // (a metal's or nonmetal's oxygens, ReO4 and VO3: the ion, its charge on an O)
   const known = read || last ? null : halogenOxide(inside) ?? oxoMetalate(inside.map(itemText).join(''), -1), ion = known?.atoms.some((x) => x.z === 8 && x.charge) ? known : null;
-  const anion = new LabelBuilder(0);
+  let anion = new LabelBuilder(0);
   if (!ion) anion.seq(read ?? own);
-  const built = ion ? null : anion.finish(), group = ion || read || (built && anion.whole() && !anion.overValent().length && !carbonFirst(built) && !(!isBond(own[0]) && 'group' in own[0] && own[0].hang)) ? null : anionGroup(text);
+  let built = ion ? null : anion.finish(), group = ion || read || (built && anion.whole() && !anion.overValent().length && !carbonFirst(built) && !(!isBond(own[0]) && 'group' in own[0] && own[0].hang)) ? null : anionGroup(text);
   if (group) { group.atoms[0].charge -= 1; }
+  // (a carbanion written after its groups, Na(Me3Si)2CH as NaCH(SiMe3)2)
+  const turned = !ion && !read && !group && built && (anion.overValent().length || inPieces(built) || built.atoms[0].z === 14) && !isBond(own[0]) && 'group' in own[0] && own[0].count > 1 ? leadingGroupsFirst(own) : null;
+  if (turned) { anion = new LabelBuilder(0); anion.seq(turned); built = anion.finish(); if (anion.isFull()) return { g: null, over: [] }; }
   let ga = group ?? (ion ? { atoms: ion.atoms.map((x) => ({ ...x })), bonds: ion.bonds } : built);
   if (!ga) return null;
-  // (not one in pieces, Na(Me3Si)2CH, nor a chain through oxygens or sulfurs the text writes on one atom, NaO2S(C6H4Me): not read, so it is flagged)
+  // (not one in pieces, nor a chain through oxygens or sulfurs the text writes on one atom, NaO2S(C6H4Me): not read, so it is flagged)
   if (built && ga === built && (inPieces(built) || chainedPair(built, text))) return { g: null, over: [] };
   // (NaSO3H and NaPO3H2: the − on an oxygen, as for SO3H− and PO3H2−)
   const acid: LabelRead = { g: group ? { ...ga, atoms: ga.atoms.map((x, i) => (i ? x : { ...x, charge: x.charge + 1 })) } : ga, over: [] };
@@ -4052,6 +4055,13 @@ function diazoItems(items: Item[], ext = 0, inside = false): Item[] {
   // (nor in a metal's label, whose N2 is a ligand, and calcium cyanamide, CaCN2)
   // (but for the alkali metal of a salt, N2CHCO2Na)
   if (k < 0 || items.some((it, i) => 'tok' in it && it.tok.kind === 'el' && isMetal(elementNumber(it.tok.text) ?? 0) && !(ALKALI.has(it.tok.text) && i > k + 1))) return items;
+  // (its nitro groups are each one group, O2NCN2NO2 and O2NCN2CNO2, not an N with a peroxide)
+  const nitro = items.findIndex((it, i) => (!ext && el(it, 'O', 2) && el(items[i + 1], 'N') && i === 0 && el(items[2], 'C')) || (el(it, 'N') && el(items[i + 1], 'O', 2) && i === items.length - 2 && i > 0));
+  if (nitro >= 0) {
+    const [first] = items.slice(nitro), group: Item = { tok: { kind: 'nick', text: 'NO2', count: 1, charge: '', at: 'tok' in first ? first.tok.at : undefined } };
+    const read = diazoItems([...items.slice(0, nitro), group, ...items.slice(nitro + 2)], ext, inside);
+    if (read.some((it) => 'group' in it && it.order === 2)) return read;
+  }
   // (what is after it may have one of its own, N2CHCOCHN2; a label has at most a few)
   if (!inside && items.length > 100 && items.filter(n2).length > 20) return items;
   const more = (its: Item[]): Item[] => (its.some(n2) && its.length < items.length ? diazoItems(its, 1, true) : its);
