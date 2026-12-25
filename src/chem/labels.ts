@@ -93,9 +93,10 @@ for (const lig of LIGANDS) if (lig.x === 2 && !lig.hapto) for (const a of lig.ab
 export const L_LIGAND_NAMES = L_LIGANDS;
 
 /** An isocyanide's name as the Ligand Library and ISOCYANIDES write it. */
-const ISOCYANIDE_NAME = /^[A-Za-z]+NC$/;
+const ISOCYANIDE_NAME = /^(?:[omp]-)?[A-Za-z]+NC$/;
 /** The common isocyanides beside the Ligand Library's tBuNC and CyNC, a ligand's name in a metal's label: PdCl2(MeNC)2. */
 const ISOCYANIDES: Record<string, string> = {
+  'o-TolNC': '[C-]#[N+]c1ccccc1C', 'm-TolNC': '[C-]#[N+]c1cccc(C)c1', 'p-TolNC': '[C-]#[N+]c1ccc(C)cc1',
   MeNC: '[C-]#[N+]C', EtNC: '[C-]#[N+]CC', PrNC: '[C-]#[N+]CCC', nPrNC: '[C-]#[N+]CCC', iPrNC: '[C-]#[N+]C(C)C', BuNC: '[C-]#[N+]CCCC', nBuNC: '[C-]#[N+]CCCC', iBuNC: '[C-]#[N+]CC(C)C',
   sBuNC: '[C-]#[N+]C(C)CC', PhNC: '[C-]#[N+]c1ccccc1', BnNC: '[C-]#[N+]Cc1ccccc1', TolNC: '[C-]#[N+]c1ccc(C)cc1', XylNC: '[C-]#[N+]c1c(C)cccc1C', MesNC: '[C-]#[N+]c1c(C)cc(C)cc1C', AdNC: '[C-]#[N+]C12CC3CC(CC(C3)C1)C2',
 };
@@ -671,7 +672,7 @@ const COUNTED_IONS = new Set(['N2+', 'N3-', 'O2+', 'I3-', 'Br3-']);
 
 /** Whether what follows Et2O in a label is on its O, so that the ethyls are two groups of their own: AlEt2OMe, AlEt2OH, AlEt2OAc. `at`: where the Et2O starts (Et2OH+ is a protonated ether; before water or HCl, ZnCl2Et2OHCl, it is an ether). */
 export const oxygenIsNext = (after: string, at: number): boolean =>
-  /^(?:Me|Et|Ph|Bn|(?:[inst]-?)?(?:Pr|Bu)|Ac|Bz|Piv|Tf|Ts|Ms|TFA|THP|Cy|TMS|TES|TBS|TIPS|TBDMS|TBDPS|Si(?:Me|Et|Ph)3)/.test(after) || (at > 0 && /^H(?!2O|OH|Cl|Br|[a-z])/.test(after));
+  /^(?:Me|Et|Ph|Bn|(?:[inst]-?)?(?:Pr|Bu)|Ac|Bz|Piv|Tf|Ts|Ms|TFA|THP|Cy|TMS|TES|TBS|TIPS|TBDMS|TBDPS|CF3|R(?![a-z])|Si(?:Me|Et|Ph|i-?Pr|Pr)3|SiMe2t-?Bu)/.test(after) || (at > 0 && /^H(?!2O|OH|Cl|Br|I|F|[a-z+)])/.test(after));
 
 /** Do the digits before the sign of a lone element (`tail`: "3+", "2-") count atoms, as in N2+ and Br3−, not its charge, as in Fe3+? */
 export function digitsCountAtoms(el: string, tail: string): boolean {
@@ -704,13 +705,15 @@ export function tokenize(label: string): Token[] {
     const start = i;
     let tok: Token | null = null;
     let g = GENERIC_NAMES.get(label[i])?.find((x) => rest.startsWith(x) && !/[a-z]/.test(rest[x.length] ?? ''));
-    const num = NUMBERED_GENERIC.exec(rest)?.[0];
+    // (the last digit of TiOR52− is its charge, as in PdOR42−)
+    const numbered = NUMBERED_GENERIC.exec(rest)?.[0], digitAt = numbered && i + numbered.length === label.length - 1 ? chargeDigitAt(label) : undefined;
+    const num = numbered && digitAt !== undefined ? numbered.slice(0, digitAt - i) : numbered;
     if (num && !/[a-z]/.test(rest[num.length] ?? '') && (!g || num.length > g.length)) g = num;
     const nick = NICK_NAMES.get(label[i])?.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? '')
       && !(n === 'Et2O' && oxygenIsNext(rest.slice(4), i))
       && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, hasMetal, n)));
     // (a name alone in brackets that is one abbreviation as a whole label, Ti(BINOL)2, is one there too)
-    const alone = /^[([]$/.test(out[out.length - 1]?.text ?? '') ? /^(?:H2)?[A-Za-z]+(?=[)\]])/.exec(rest)?.[0] : undefined;
+    const alone = /^[([]$/.test(out[out.length - 1]?.text ?? '') ? /^(?:H2|[omp]-(?=TolNC))?[A-Za-z]+(?=[)\]])/.exec(rest)?.[0] : undefined;
     const whole = alone && WHOLE_ONLY.has(alone) ? tokenize(alone) : [];
     if (alone && whole.length && (whole.length > 1 || whole[0].kind !== 'nick') && LIGAND_NAMES.has(alone) && alone !== 'NCN' && (isMetal(elementNumber(/^\[?([A-Z][a-z]?)/.exec(label)?.[1] ?? '') ?? 0) || (ISOCYANIDE_NAME.test(alone) && hasMetal()))) {
       // (an isocyanide wherever the metal is, CpFe(CO)2(MeNC)+)
@@ -2425,12 +2428,19 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
     }
     // (alkoxides, thiolates and hydroxides counted without brackets, Ti(OiPr)4 written TiOiPr4, or the ether, sulfide or water they spell: PdCl2SMe2)
     // (and with an R or Ar group, whose count is no number of its own there: TiOR4, Al(OAr)3 written AlOAr3)
-    const generic = starts(i) && plainItem(it, 'O', 1) && next && 'tok' in next && next.tok.kind === 'generic' ? /^(R|Ar)([2-6])?$/.exec(next.tok.text) : null;
+    const generic = starts(i) && plainItem(it, 'O', 1) && next && 'tok' in next && next.tok.kind === 'generic' ? /^(R|Ar)(\d{1,2})?$/.exec(next.tok.text) : null;
     const n = generic ? Number(generic[2] ?? (next as { tok: Token }).tok.count) : 0;
     // (as many as the metal holds: PdOR3 has one group with a number)
-    const typed = generic ? (next as { tok: Token }).tok.charge : '', most = generic ? (USUAL_STATE[metal.text] ?? 6) - Math.min(0, typed ? signedCharge(typed) : charge) : 0;
+    const typed = generic ? (next as { tok: Token }).tok.charge : '', most = generic ? (USUAL_STATE[metal.text] ?? 3) - Math.min(0, typed ? signedCharge(typed) : charge) : 0;
     if (generic && (n !== 2 || typed ? n > 0 && n <= most : n <= (USUAL_STATE[metal.text] ?? 3) - items.reduce((t, _x, k) => t + (k === 0 || k === i || k === i + 1 ? 0 : ligandCharge(items, k)), ext + charge))) {
       out.push({ group: [it, { tok: { ...(next as { tok: Token }).tok, text: generic[1], count: 1, charge: '' } }], count: n, charge: typed });
+      i++;
+      counted = i + 1;
+      continue;
+    }
+    // (more than the metal holds, PdOR3, or its number 1, TiOR1: one alkoxide whose group has a number)
+    if (generic && n > 0) {
+      out.push({ group: [it, { tok: { ...(next as { tok: Token }).tok, charge: '' } }], count: 1, charge: typed });
       i++;
       counted = i + 1;
       continue;
@@ -2439,9 +2449,18 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
     if (several) { out.push(several); i++; counted = i + 1; continue; }
     // (a silyloxide spelled out, PdPPh3OSiMe3)
     const on3 = items[i + 2];
-    if (starts(i) && plainItem(it, 'O', 1) && plainItem(next, 'Si', 1) && on3 && 'tok' in on3 && on3.tok.kind === 'nick' && on3.tok.count === 3 && !on3.tok.charge) {
-      out.push({ group: [it, next, on3], count: 1, charge: '' });
+    if (starts(i) && plainItem(it, 'O', 1) && plainItem(next, 'Si', 1) && on3 && 'tok' in on3 && on3.tok.kind === 'nick' && on3.tok.count === 3) {
+      out.push({ group: [it, next, { tok: { ...on3.tok, charge: '' } }], count: 1, charge: on3.tok.charge });
       i += 2;
+      counted = i + 1;
+      continue;
+    }
+    // (and with two kinds of group, OSiMe2tBu)
+    const on4 = items[i + 3];
+    if (starts(i) && plainItem(it, 'O', 1) && plainItem(next, 'Si', 1) && on3 && on4 && 'tok' in on3 && 'tok' in on4 && !on3.tok.charge && [on3, on4].every((x) => x.tok.kind === 'nick' && nickGraph(x.tok.text).atoms[0]?.z === 6) && Math.max(1, on3.tok.count) + Math.max(1, on4.tok.count) === 3) {
+      out.push({ group: [it, next, on3, { tok: { ...on4.tok, charge: '' } }], count: 1, charge: on4.tok.charge });
+      i += 3;
+      counted = i + 1;
       continue;
     }
     if (starts(i) && plainItem(it, 'O', 1) && (carbonNick(next) || sulfurNick(next))) {
@@ -2558,7 +2577,7 @@ function countedLigand(items: Item[], i: number, metal: string, given: number): 
  * complex's charge where the text doesn't have it: the ligands are the same wherever the charge is written.
  */
 export function countedInBrackets(label: string, ext = 0, charge = 0): string {
-  if (!/[OS][^()]*\d/.test(label)) return label;
+  if (!/[OS][^()]*\d|O(?:R|Ar)/.test(label)) return label;
   const items = groupItems(formulaGroups(tokenize(label))), read = items && metalAnions(items, ext, charge);
   if (!items || !read) return label;
   const given = new Set(items);
@@ -2566,6 +2585,13 @@ export function countedInBrackets(label: string, ext = 0, charge = 0): string {
   for (const it of read) {
     if (given.has(it) || isBond(it) || !('group' in it) || it.group.length !== 2) continue;
     const [a, b] = it.group;
+    // (an alkoxide with an open R, its count or number in the group's name: TiOR4 as Ti(OR)4, PdOR3 as Pd(OR3))
+    if (!isBond(a) && !isBond(b) && 'tok' in a && 'tok' in b && b.tok.kind === 'generic' && a.tok.at !== undefined && b.tok.at !== undefined && a.tok.at >= from) {
+      const end = b.tok.at + b.tok.text.length, digit = it.count > 1 ? String(it.count).length : 0;
+      out += `${label.slice(from, a.tok.at)}(${label.slice(a.tok.at, end)})${it.count > 1 ? it.count : ''}`;
+      from = end + digit;
+      continue;
+    }
     if (isBond(a) || isBond(b) || !('tok' in a) || !('tok' in b) || !(plainItem(a, 'O') || plainItem(a, 'S')) || a.tok.at === undefined || b.tok.countAt === undefined || a.tok.at < from) continue;
     const digits = /^\d*/.exec(label.slice(b.tok.countAt))![0];
     if (!(Number(digits) > 1)) continue;
@@ -3551,6 +3577,7 @@ class LabelBuilder {
       if (n === 2) this.bond(h, this.add(1));
       this.setCharge(h, q);
     }
+    this.anionsBeside();
     this.halidesCharge();
     this.sharedCharge();
     this.adductCharges();
@@ -3585,6 +3612,24 @@ class LabelBuilder {
   }
 
   /**
+   * The BF4, BH4, PF6, AsF6 or SbF6 of a metal's label, Cu(PPh3)2BF4 or Pd(dppe)(SbF6)2, stands beside the metal as its ion: its
+   * center has no bond left for one to the metal. Each leaves a + on the metal.
+   */
+  private anionsBeside(): void {
+    this.g.atoms.forEach((c, i) => {
+      const full = ({ 5: 4, 15: 6, 33: 6, 51: 6 } as Record<number, number | undefined>)[c.z];
+      if (!full || c.charge || c.dummy) return;
+      const own = this.g.bonds.filter((b) => b.a === i || b.b === i), to = (b: MiniBond) => this.g.atoms[b.a === i ? b.b : b.a];
+      const on = own.filter((b) => isMetal(to(b).z) && !to(b).dummy), rest = own.filter((b) => !on.includes(b));
+      if (on.length !== 1 || on[0].order !== 1 || !rest.every((b) => b.order === 1 && to(b).z === 9) || rest.length + (c.hCount ?? 0) !== full || (c.z !== 5 && c.hCount)) return;
+      this.g.bonds = this.g.bonds.filter((b) => b !== on[0]);
+      c.charge = -1;
+      c.hCount ??= 0;
+      to(on[0]).charge++;
+    });
+  }
+
+  /**
    * The − typed after a halogen of a boron, aluminum, silicon, phosphorus, arsenic or antimony with a bond
    * more than it has uncharged is that atom's: BF3− on a carbon is a trifluoroborate, [B⁻]F3. Not where
    * it has a double bond (PO2F2−, whose O takes it), nor a CH2Cl− or BF3− alone, no such ion. A boron's or
@@ -3595,11 +3640,12 @@ class LabelBuilder {
       if (a.charge !== -1 || a.dummy || !HALIDES.has(a.z)) return;
       const own = this.g.bonds.filter((b) => b.a === i || b.b === i);
       const to = own.length === 1 && own[0].order === 1 ? (own[0].a === i ? own[0].b : own[0].a) : -1, c = this.g.atoms[to];
-      if (!c || c.dummy || c.charge || (c.hCount && c.z !== 5 && c.z !== 13) || this.body.has(to)) return;
+      if (!c || c.dummy || c.charge || this.body.has(to)) return;
       // (and one typed after the last halogen on a transition metal is the metal's, Pd(OMe)2Cl−: no halogen joined to one has it)
       const transition = isMetal(c.z) && !ALKALI.has(SYMBOLS[c.z]) && ![4, 12, 13, 20, 31, 38, 49, 50, 56, 81, 82, 83].includes(c.z);
+      if (c.hCount && !transition && c.z !== 5 && c.z !== 13) return;
       if (!transition && (!ATE.has(c.z) || this.used(to) <= (maxValence(c.z, 0) ?? 0))) return;
-      if (this.g.bonds.some((b) => (b.a === to || b.b === to) && b.order !== 1)) return;
+      if (!transition && this.g.bonds.some((b) => (b.a === to || b.b === to) && b.order !== 1)) return;
       a.charge = 0;
       c.charge = -1;
     });
@@ -5162,7 +5208,7 @@ const BARE_IONS: Record<string, MiniGraph | undefined> = Object.assign(Object.cr
   I3: parseSmiles('I(I)I'), Br3: parseSmiles('Br.BrBr'),
 });
 
-const ALKALI = new Set(['Li', 'Na', 'K', 'Rb', 'Cs']);
+const ALKALI = new Set(['Li', 'Na', 'K', 'Rb', 'Cs', 'Fr']);
 
 /** `link`: read to find a bond at each end of it (linkRead), as Me2CO is –CMe2–O– between two atoms, not acetone. */
 function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = false): LabelRead {
@@ -5969,7 +6015,8 @@ export const unreadIon = (label: string, ext: number, charge: number): boolean =
   if (strangeMetalSalt(body, q)) return true;
   // (fluorides with one charge only, PF6 −: PF62− is no ion)
   if (q < -1 && /^(?:BF4|PF6|AsF6|SbF6)$/.test(body)) return true;
-  const ion = oxoMetalate(body, q);
+  // (a perchlorate on the metal is no oxo of its, AuClO4−)
+  const ion = oxoMetalate(/ClO4/.test(body) && !NICKNAMES[body] ? metalFormula(body) : body, q);
   // (a metal's halide whose charge gives it a state it doesn't have, InCl62−)
   const halide = typed?.digit && ion === undefined ? /^([A-Z][a-z]?)(?:(?:F|Cl|Br|I)\d*)+$/.exec(body) : null;
   return ion === null || (!!halide && Object.prototype.hasOwnProperty.call(HIGHEST_STATE, halide[1]));
