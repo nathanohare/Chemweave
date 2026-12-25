@@ -1,0 +1,57 @@
+// @vitest-environment jsdom
+//
+// Labels that were saved as another structure with no warning: rings with three groups, ethylene on a metal, a − typed after an acid's OH.
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { createRequire } from 'node:module';
+import { toMolfile } from '../src/chem/molfile';
+import { atomWarnings } from '../src/chem/warnings';
+import { Doc } from '../src/model';
+
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
+const canonical = (smiles: string): string => RDKit.get_mol(smiles).get_smiles();
+/** A label alone, on a carbon (z 6) or on a metal: the structure it is saved as, and what it is flagged with. */
+function read(label: string, z = 0, order = 1): { smiles: string; flags: string } {
+  const doc = new Doc();
+  doc.edit('x', () => { const a = doc.addAtom(0, 0, 6, { label }).id; if (z) doc.addBond(a, doc.addAtom(20, 3, z).id, order); });
+  const mol = RDKit.get_mol(toMolfile(doc, doc.atoms.keys(), '', {}).molblock);
+  return { smiles: mol ? mol.get_smiles() : 'refused', flags: [...doc.atoms.values()].flatMap((a) => atomWarnings(doc, a)).join() };
+}
+const expectRead = (label: string, smiles: string, z = 0) => expect([label, read(label, z)]).toEqual([label, { smiles: canonical(smiles), flags: '' }]);
+
+// no source needed: each SMILES in this file is what the label's text writes out
+describe('labels saved as another structure', () => {
+  it('a ring with three groups is never a chain of six carbons', () => {
+    for (const label of ['NaOC6H3(Me)', 'NaOC6H3Me2', 'NaO2CC6H3(Me)', 'KO2CC6H3Cl2', 'C6H3Me2', 'C6H2Me3']) for (const z of [0, 6, 46]) {
+      const { smiles, flags } = read(label, z);
+      expect([label, z, smiles.includes('CCCC'), flags !== '']).toEqual([label, z, false, true]);
+    }
+    // (other chains and rings of six as before)
+    expectRead('C6H13', 'CCCCCCC', 6);
+    expectRead('C6H4OMe', 'COc1ccc(C)cc1', 6);
+  });
+  it('ethylene in brackets on a metal is a ligand of its own', () => {
+    // no source needed: Zeise's salt and other complexes, with their ethylene written out beside them
+    for (const [label, smiles] of [['KPtCl3(C2H4)', '[K+].Cl[Pt-](Cl)Cl.C=C'], ['Pt(C2H4)Cl2', 'Cl[Pt]Cl.C=C'], ['Pt(CH2=CH2)Cl2', 'Cl[Pt]Cl.C=C'], ['RhCl(C2H4)2', 'Cl[Rh].C=C.C=C'], ['Ni(C2H4)3', '[Ni].C=C.C=C.C=C'],
+      ['(PPh3)2Pt(C2H4)', '[Pt].C=C.c1ccccc1P(c1ccccc1)c1ccccc1.c1ccccc1P(c1ccccc1)c1ccccc1']]) expectRead(label, smiles);
+  });
+  it('a − typed after an acid\'s OH is on that oxygen', () => {
+    // no source needed: the label written out, one OH of the acid without its hydrogen
+    for (const [label, smiles] of [['PO(OH)2-', 'CP(=O)([O-])O'], ['OPO(OH)2-', 'COP(=O)([O-])O'], ['PhP(=O)(OH)-', 'CP(=O)([O-])c1ccccc1'], ['C(O)(OH)-', 'CC(=O)[O-]'], ['S(O)(OH)-', 'CS(=O)[O-]'], ['SO2(OH)-', 'CS(=O)(=O)[O-]']]) expectRead(label, smiles, 6);
+    // (a borate's stays on its B)
+    expectRead('B(OH)3-', 'C[B-](O)(O)O', 6);
+    expect(read('PO(OH)2-', 6, 2).flags).not.toBe('');
+  });
+  it('a cyanide or sulfinate with its alkali metal written last', () => {
+    // no source needed: lithium cyanide and sodium hydrogensulfinate, their ions written out
+    for (const [label, smiles] of [['CNLi', '[Li+].[C-]#N'], ['CNNa', '[Na+].[C-]#N'], ['HSO2Na', '[Na+].O=[SH][O-]'], ['SO2HNa', '[Na+].O=[SH][O-]']]) expectRead(label, smiles);
+    expect(read('CNLi', 6).flags).not.toBe('');
+  });
+  it('two methoxy groups read as one chain are said', () => {
+    for (const label of ['((MeO)2S)2O', '((MeO)2CO)2Mg']) expect([label, read(label).flags]).not.toEqual([label, '']);
+    for (const label of ['MeOMe', 'CMe2O', 'P(OMe)3', '(MeO)2SO', 'Me2SO']) expect([label, read(label).flags]).toEqual([label, '']);
+  });
+});
