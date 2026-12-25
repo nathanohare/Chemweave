@@ -2255,7 +2255,7 @@ export class SiMode {
   private putBack(r: Range, copy: HTMLElement): void {
     let html = copy.innerHTML;
     for (let n: Node | null = r.commonAncestorContainer; n && !(n instanceof HTMLElement && n.classList.contains('si-rich')); n = n.parentNode) if (/^(?:B|STRONG|I|EM|U)$/.test(n.nodeName)) { const tag = n.nodeName.toLowerCase(); html = `<${tag}>${html}</${tag}>`; }
-    const box = getSelection()?.anchorNode?.parentElement?.closest<HTMLElement>('.si-rich');
+    const at = r.commonAncestorContainer, box = (at instanceof HTMLElement ? at : at.parentElement)?.closest<HTMLElement>('.si-rich');
     const put = (): boolean => document.execCommand('insertHTML', false, html);
     if (box) changeSelected(box, put); else put();
   }
@@ -2305,13 +2305,20 @@ export class SiMode {
       rest.splitText(1);
       const sup = document.createElement('sup');
       // (not the one the whole selection is in, which stays round what is put back: a raised part in it is raised)
-      const sub = rest.parentElement && rest.parentElement !== copy && raisedBy(rest.parentElement) === 'sub' ? rest.parentElement : null;
+      let sub: HTMLElement | null = null;
+      for (let n = rest.parentElement; n && n !== copy && !sub; n = n.parentElement) if (raisedBy(n) === 'sub') sub = n; // bounded: up to the copy
       if (sub) {
-        // (out of a lowered run: the <sub> split round it)
-        const after = sub.cloneNode(false) as HTMLElement;
-        while (rest.nextSibling) after.append(rest.nextSibling);
+        // (out of a lowered run: the <sub> split round it, the bold or italics between them kept on both sides and on it)
+        const cut = document.createRange();
+        cut.setStartAfter(rest);
+        cut.setEndAfter(sub);
+        const after = cut.extractContents();
+        cut.setStartBefore(rest);
+        cut.setEndAfter(sub);
+        sup.append(...cut.extractContents().firstChild!.childNodes);
         sub.after(sup, after);
-        sup.append(rest);
+        // (and nothing left empty by the cut)
+        for (const half of [sub, sup.nextElementSibling]) for (const x of half ? [half, ...half.querySelectorAll('b, i, u, em, strong, sub, sup, span')] : []) if (!x.textContent) x.remove();
       } else { rest.replaceWith(sup); sup.append(rest); }
     }
     this.putBack(sel.getRangeAt(0), copy);

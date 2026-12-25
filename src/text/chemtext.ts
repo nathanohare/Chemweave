@@ -443,13 +443,14 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
     for (const m of upto.matchAll(DEUTERATED)) {
       if (m.index! + m[0].length !== end) continue;
       const s2 = m.index! + m[1].length + 2;
-      if (!look(s2 - 1).italic) out.push({ start: s2 - 1, end: s2, italic: true });
+      // (not in a raised or lowered note, whose digits stay as they are too)
+      if (!look(s2 - 1).italic && look(s2 - 1).pos === 'base') out.push({ start: s2 - 1, end: s2, italic: true });
       for (let i = s2; i < s2 + m[2].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
     }
     for (const m of upto.matchAll(DEUTERATED_PREFIX)) {
       const nameEnd = /^(?:acetic acid|[A-Za-z]+)/i.exec(upto.slice(m.index! + m[0].length));
       if (!nameEnd || m.index! + m[0].length + nameEnd[0].length !== end) continue;
-      if (!look(m.index!).italic) out.push({ start: m.index!, end: m.index! + 1, italic: true });
+      if (!look(m.index!).italic && look(m.index!).pos === 'base') out.push({ start: m.index!, end: m.index! + 1, italic: true });
       for (let i = m.index! + 1; i <= m.index! + m[1].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
     }
   }
