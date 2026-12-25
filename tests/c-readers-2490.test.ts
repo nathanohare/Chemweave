@@ -37,6 +37,10 @@ describe('a 1H shift with its temperature in square brackets', () => {
       expect(shifts(`1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 6.85 ${t}, 3.10 (s, 3H)`), t).toEqual(both([7.26, 6.85, 3.1]));
       expect(shifts(`1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 6.85 ${t}`), t).toEqual(both([7.26, 6.85]));
     }
+    for (const t of ['[rt]', '[25 C]', '[+25 °C]', '[ca. 298 K]', '[298 K, CDCl3]', '[−20.0 °C]']) expect(shifts(`1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 6.85 ${t}, 3.10 (s, 3H)`), t).toEqual(both([7.26, 6.85, 3.1]));
+    expect(shifts('1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 6.85 ppm [298 K], 3.10 (s, 3H)')).toEqual(both([7.26, 6.85, 3.1]));
+    // (a coupling constant or a retention time with its temperature is no shift)
+    for (const t of ['; J 7.2 [298 K] Hz', ', 3J = 7.25 [298 K] Hz', '. tR = 5.25 [25 °C] min']) expect(shifts(`1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 3.10 (s, 3H)${t}`), t).toEqual(both([7.26, 3.1]));
     // (a temperature that ends the heading, given both ways: 25 °C is 298 K, 0 °C being 273.15 K, BIPM SI Brochure, 9th edition, section 2.3.1)
     expect(shifts('1H NMR (400 MHz, CDCl3) δ 25 [298 K]: 7.26 (s, 1H)')).toEqual(both([7.26]));
     // (nor is a number with another note in the brackets)
@@ -45,15 +49,22 @@ describe('a 1H shift with its temperature in square brackets', () => {
 });
 
 describe('a lock written before its solvent', () => {
+  // no source needed: each name expected here is the one the header gives as the sample's solvent, or, with none, the lock's
   it('leaves the solvent of the sample to be read', () => {
     for (const h of ['(lock: C6D6, 90% H2O / 10% D2O)', '(400 MHz) (lock: C6D6, 90% H2O / 10% D2O)', '(400 MHz, 90% H2O / 10% D2O, lock solvent = C6D6)', '(90% H2O / 10% D2O, locked on C6D6)', '(90% H2O / 10% D2O, locked to the CDCl3 signal)']) expect(solvent(h), h).toEqual(both('D2O'));
     expect(solvent('(400 MHz, CD3OD, lock: C6D6)')).toEqual(both('CD3OD'));
     expect(solvent('(400 MHz, acetone (lock: CDCl3))')).toEqual(both('acetone-d6'));
-    // (a sample in a protiated solvent has none of those listed)
-    expect(solvent('(400 MHz, CH2Cl2, lock: C6D6)')).toEqual(both(''));
+    for (const h of ['(400 MHz, lock: CDCl3, solvent: CD3OD)', '(400 MHz, solvent: CD3OD, lock: CDCl3)', '(400 MHz, lock = CDCl3, solvent = CD3OD)', '(lock: chloroform-d, CD3OD)', '(400 MHz, lock: C6D6 insert, CD3OD)']) expect(solvent(h), h).toEqual(both('CD3OD'));
+    for (const where of ['capillary', 'in capillary', 'in a capillary', 'insert', 'external tube']) for (const h of [`(400 MHz, 90% H2O / 10% D2O, lock: C6D6 ${where})`, `(400 MHz, lock: C6D6 ${where}, 90% H2O / 10% D2O)`]) expect(solvent(h), h).toEqual(both('D2O'));
+    expect(solventOf('The 1H NMR spectrum (lock: C6D6, 90% H2O / 10% D2O) showed δ 7.26 (s, 1H)')).toBe('D2O');
   });
+  // no source needed: CH2Cl2 has no deuterium in it, so none of the deuterated solvents the readers list is the sample's
+  it('gives none for a sample in a solvent with no deuterium', () => {
+    for (const h of ['(400 MHz, CH2Cl2, lock: C6D6)', '(400 MHz, CH2Cl2, locked to C6D6 at 298 K)', '(400 MHz, CH2Cl2, lock: C6D6 298 K)']) expect(solvent(h), h).toEqual(both(''));
+  });
+  // no source needed: the one solvent each header names
   it('is the solvent where no other is named, and a temperature after it is none', () => {
-    for (const h of ['(400 MHz, lock: CDCl3)', '(400 MHz, CDCl3 lock)', '(400 MHz, CDCl3, lock: 25 °C)', '(400 MHz, CDCl3, lock on)']) expect(solvent(h), h).toEqual(both('CDCl3'));
+    for (const h of ['(400 MHz, lock: CDCl3)', '(400 MHz, CDCl3 lock)', '(400 MHz, lock: chloroform-d)', '(lock: CDCl3)', '(400 MHz, CDCl3, lock: 25 °C)', '(400 MHz, CDCl3, lock on)']) expect(solvent(h), h).toEqual(both('CDCl3'));
   });
 });
 
@@ -78,7 +89,13 @@ describe('a group on the left of a sawhorse', () => {
       expect(sawhorseLabel(label, false).label, label).toBe(label);
     }
   });
-  it('that the canvas turns round itself, or that has no other way to be written, stays as typed', () => {
+  it('is read with the bond it has', () => {
+    // no source needed: the same group, written from its other end
+    const s = sawhorseLabel('CHCH=CH2', true, 2);
+    expect(drawn(s.label)).toBe('H2C=CHCH');
+    expect(read(s.label, s.el, 2)).toBe(read('CHCH=CH2', 'C', 2));
+  });
+  it('that the canvas turns round itself, or draws in no other way, stays as typed', () => {
     for (const label of ['CO2CH3', 'CH2CH3', 'CH(CH3)2', 'B(OH)2', 'NO2', 'N3', 'CF3', 'Ph', 'iPr', '(CH2)3OH', 'H', 'OH']) expect(sawhorseLabel(label, true).label, label).toBe(label);
   });
   it('is drawn so in the projection', () => {

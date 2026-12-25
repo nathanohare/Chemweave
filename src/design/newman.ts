@@ -195,7 +195,7 @@ function storedForLeft(label: string): string {
 
 /**
  * A label turned round group by group, each atom with its hydrogens after it but the one now written first: CH=CH2 → H2C=CH,
- * (CH2)3OH → HO(CH2)3, CH=CHCO2H → HO2CCH=CH. Null for one group, or where a piece can't be turned.
+ * CH=CHCO2H → HO2CCH=CH. Null for one group, or where a piece can't be turned.
  */
 function turnedByGroups(label: string): string | null {
   const groups: Token[][] = [];
@@ -223,7 +223,7 @@ function withHydrogens(g: MiniGraph, order: number): MiniGraph {
 
 /**
  * A label the layout draws as typed on the left, such as C≡CH, with its bond at the wrong end, written so that the bond meets the
- * joining atom: HC≡C, H2C=CH, HO(CH2)3. Only a way of writing it that is read as the same group, joined by the same atom, and drawn as it is written.
+ * joining atom: HC≡C, H2C=CH. Only a way of writing it that is read as the same group, joined by the same atom, and drawn as it is written.
  */
 function typedForLeft(label: string, order: number): string {
   if (drawnOnLeft(label) !== label) return label;
