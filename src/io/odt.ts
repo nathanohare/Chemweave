@@ -1305,9 +1305,9 @@ class OdtReader {
       number();
       // (counting here starts again after a paragraph outside the list or a table, and the numbers of the levels above would show as 1:
       // where they are others, as the 2 of a heading 2.1 under some text, they are kept as words of the label)
-      const { levels } = schemeOf(ps.scheme);
-      if (counter.clone().step(ps).marker !== schemeLabel(schemeOf(ps.scheme), level, run.n)) {
-        const text = levels[level].text.replace(/%(\d)/g, (m, d: string) => (Number(d) === level + 1 ? m : schemeLabel({ id: '', name: '', levels: levels.map((l, i) => (i === level ? { ...l, text: m } : l)) }, level, run.n)));
+      const { levels } = schemeOf(ps.scheme), above = Array.from(run.n, (x) => x ?? 1);
+      if (counter.clone().step(ps).marker !== schemeLabel(schemeOf(ps.scheme), level, above)) {
+        const text = levels[level].text.replace(/%(\d)/g, (m, d: string) => (Number(d) === level + 1 ? m : schemeLabel({ id: '', name: '', levels: levels.map((l, i) => (i === level ? { ...l, text: m } : l)) }, level, above)));
         const kept = ownSchemeId(levels.map((l, i) => (i === level ? { ...l, text } : l)));
         if (kept) { ps.scheme = kept; delete ps.startAt; delete ps.restart; number(); }
       }
