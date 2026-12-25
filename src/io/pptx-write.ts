@@ -1958,6 +1958,8 @@ class Writer {
       try { png = await this.opts.svgToPng(new TextDecoder().decode(pic.bytes), Math.max(1, Math.round((box.x2 - box.x1) * k)), Math.max(1, Math.round((box.y2 - box.y1) * k))); } catch { png = null; }
       if (png?.length) { pic = { mime: 'image/png', bytes: png }; ext = 'png'; } else pic = null;
     }
+    // (a photo turned by its Exif orientation: upright)
+    if (pic && ext) { const up = await uprightPicture(pic, this.opts.svgToPng); if (up !== pic) { pic = up; ext = mediaExt(up); } }
     if (!pic || !ext) { this.pictureLost(PICTURE_STANDIN_OBJECT_NOTE); pic = { mime: 'image/png', bytes: placeholderPng() }; ext = 'png'; }
     let part = it.share ?? '';
     if (!part) {
@@ -2215,7 +2217,11 @@ class Writer {
     // (and one whose address holds no picture at all, data:text/plain: a plain gray in its place too, not a file
     // PowerPoint would refuse)
     if (brokenBitmap(still.mime, still.bytes) || !mediaExt(still)) return { poster: dataUrl(placeholderPng(), 'image/png'), flat: true };
-    if (mediaExt(still) !== 'svg') return { poster };
+    if (mediaExt(still) !== 'svg') {
+      // (a photo turned by its Exif orientation goes in upright, as a picture's does)
+      const up = await uprightPicture(still, this.opts.svgToPng);
+      return { poster: up === still ? poster : dataUrl(up.bytes, up.mime) };
+    }
     // (a box with no width or height of its own is drawn at one pixel, as a picture's is: a Summary Zoom whose
     // part has none would otherwise keep its drawing, which PowerPoint can't show, and come apart)
     const w = Math.max(box.x2 - box.x1, 1), h = Math.max(box.y2 - box.y1, 1);
