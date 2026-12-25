@@ -62,6 +62,18 @@ describe('array formulas in a file', () => {
     expect(kept).toBeGreaterThan(0);
     expect(kept).toBeLessThan(3_000_000);
   }, 60000);
+  it('large arrays on many sheets are counted together', async () => {
+    // (80 sheets whose 1 array covers the whole column: 65,536 bands of 16 rows each, 5.2 million in all; the last ones aren't looked for)
+    const sheet = '<sheetData><row r="1"><c r="A1"><f t="array" ref="A1:A1048576">NOTHERE(1)</f><v>1</v></c></row><row r="2"><c r="A2"><v>7</v></c></row></sheetData>';
+    const { book } = await readXlsx(excelFile(sheet, (pkg) => {
+      const more = Array.from({ length: 79 }, (_, i) => i + 2);
+      for (const n of more) { pkg.relate('xl/workbook.xml', `${RNS}/worksheet`, `worksheets/sheet${n}.xml`); pkg.add(`xl/worksheets/sheet${n}.xml`, `<worksheet xmlns="${MAIN}" xmlns:r="${RNS}">${sheet}</worksheet>`); }
+      pkg.add('xl/workbook.xml', `<workbook xmlns="${MAIN}" xmlns:r="${RNS}"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/>${more.map((n) => `<sheet name="S${n}" sheetId="${n}" r:id="rId${n}"/>`).join('')}</sheets></workbook>`);
+    }));
+    // (a cell in a block looked for holds what the formula put there, not a typed 7)
+    const typed = book.sheets.map((s) => !!s.cells.get(keyOf(1, 0))?.input);
+    expect([typed[0], typed[79]]).toEqual([false, true]);
+  }, 60000);
   it('an array formula that can\'t be worked out here still goes back over its block with its values', async () => {
     const file = excelFile('<sheetData><row r="1"><c r="A1"><f t="array" ref="A1:A2">NOTHERE(1)</f><v>3</v></c></row><row r="2"><c r="A2"><v>4</v></c></row></sheetData>');
     const saved = await writeXlsx((await readXlsx(file)).book, { box: () => ({ w: 60, h: 40 }), picture: async () => null });

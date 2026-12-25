@@ -2542,6 +2542,10 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   /** What the ChemDraw objects made structures had to say when they were read, added up over the workbook. */
   let oleNotes: ObjectNotes | null = null;
   const notKept = new Set<string>();
+  // (the bands of rows its array formulas cover, all sheets together: MAX_ARRAY_BANDS)
+  let arrayBands = 0;
+  // (and the times a cell was held against one of them: MAX_ARRAY_LOOKS)
+  let arrayLooks = 0;
   /** What stays in the file on saving but isn't shown here. */
   const keptUnshown = new Set<string>();
   // dates counted from 1904 (the old Mac default) are held here counting from 1900, and saved back as they were
@@ -3108,14 +3112,19 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       // (by the 16-row bands they cover, so a cell is checked against the blocks near it only)
       const arrays = new Map<number, { R: Range; r: number; c: number }[]>();
       // (a damaged file can have thousands of arrays each as tall as the sheet: past MAX_ARRAY_BANDS they aren't looked for)
-      let bands = 0;
       const addArray = (a: { R: Range; r: number; c: number }) => {
-        bands += Math.floor(a.R.r2 / 16) - Math.floor(a.R.r1 / 16) + 1;
-        if (bands > MAX_ARRAY_BANDS) return;
+        arrayBands += Math.floor(a.R.r2 / 16) - Math.floor(a.R.r1 / 16) + 1;
+        if (arrayBands > MAX_ARRAY_BANDS) return;
         for (let b = Math.floor(a.R.r1 / 16); b <= Math.floor(a.R.r2 / 16); b++) {
           const list = arrays.get(b);
           if (list) list.push(a); else arrays.set(b, [a]);
         }
+      };
+      // (a cell an array formula fills, other than the formula's own)
+      const inArray = (r: number, c: number): boolean => {
+        const near = arrays.get(Math.floor(r / 16));
+        if (!near || (arrayLooks += near.length) > MAX_ARRAY_LOOKS) return false;
+        return near.some((a) => inRange(a.R, r, c) && !(a.r === r && a.c === c));
       };
       const dataTables: DataTable[] = [];
       const bigTables: { R: Range; values: Map<number, Value> }[] = [];
@@ -3257,7 +3266,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
                 list.set(keyOf(r, col), { v: cachedValue(), ...(t === 'e' ? { error: true } : {}) });
               } else unvalued++;
             }
-          } else if (arrays.get(Math.floor(r / 16))?.some((a) => inRange(a.R, r, col) && !(a.r === r && a.c === col))) {
+          } else if (inArray(r, col)) {
             // spilled there: the formula fills it again (the file's value is kept for one this program can't work out)
             if (v !== null && value !== null) {
               let list = formulaValues.get(s);
@@ -3383,8 +3392,6 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       let movedRef: ((f: string) => string) | null = null;
       const sizeCol = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
       const sizeRow = (r: number) => (s.hiddenRows.has(r) ? 0 : s.rowHeights.get(r) ?? s.fittedRows.get(r) ?? DEFAULT_ROW_H);
-      // (a cell an array formula fills, other than the formula's own)
-      const inArray = (r: number, c: number) => (arrays.get(Math.floor(r / 16)) ?? []).some((a) => inRange(a.R, r, c) && !(a.r === r && a.c === c));
       // the structures' pictures by the cell each is over now (the top one), and the text cells in the format that hides a SMILES
       const over = new Map<number, OverCell>(), wasHidden = new Set<number>(), unsure = new Set<number>();
       if (dr && savedStructures.size) {
@@ -4077,8 +4084,10 @@ const stableText = (v: unknown): string => {
 
 /** The most series a stand-in chart kept in the saved model is looked at with (a chart of more was not written here). */
 const MAX_STAND_IN_SERIES = 1000;
-/** The most bands of 16 rows, all together, in which a sheet's cells are looked for in the blocks its array formulas fill. */
+/** The most bands of 16 rows, all together, in which the cells of a workbook's sheets are looked for in the blocks their array formulas fill. */
 const MAX_ARRAY_BANDS = 2_000_000;
+/** The most times, in a workbook, that a cell is held against the block of an array formula near it. */
+const MAX_ARRAY_LOOKS = 200_000_000;
 
 /** A stand-in chart's reference as Excel has it now: its sheet by the name it has now, its cells where Excel moved them. */
 const standInRef = (ms: ModelSheet, name: string, m: Mover) => (f: string): string => {
