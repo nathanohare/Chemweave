@@ -4409,7 +4409,7 @@ function readBackwards(items: Item[], ext: number): Item[] | null {
   }
   const rev = flip(order.reverse().flat());
   const text = rev.map(itemText).join('');
-  if (NICKNAMES[text] || terminal(first)) return rev;
+  if ((NICKNAMES[text] && !ISOCYANIDE_NAMES.has(text)) || terminal(first)) return rev;
   if (isH(items[0])) {
     // (HSCH2, H2PCH2, HSiCH2: an S, Se, P, As, Si or Ge with its hydrogens written first, then a C with its own: the
     // C joins, as HOCH2 and H2NCH2 do, though S and P have room for the bond forwards. Not HCO, a
