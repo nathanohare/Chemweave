@@ -6254,7 +6254,7 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
  * by its element, charge, isotope, hydrogens (as written, [CH2], or as its bonds leave them, a plain
  * C), bonds and their sum. The atom that joins the structure (the first) has one more bond, to it.
  */
-function groupForm(g: MiniGraph): { kind: string[]; nb: { to: number; order: number; ring: boolean }[][] } {
+export function groupForm(g: MiniGraph): { kind: string[]; nb: { to: number; order: number; ring: boolean }[][] } {
   const n = g.atoms.length;
   // (made alternating with the joining atom's bond to the structure in place, as kekuleForms does,
   // so a ring atom that joins the structure never takes a double bond it has no room for: the N of
