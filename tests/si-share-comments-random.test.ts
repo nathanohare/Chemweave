@@ -1,0 +1,60 @@
+// Random histories of comments on one field of a shared SI project: two people write, answer, resolve,
+// change and delete them, and reject and reopen each other's saves (src/si/merge/record.ts, `wholeComments`).
+// SI_COMMENTS_RUNS and SI_COMMENTS_FROM run others.
+import { afterEach, expect, it, vi } from 'vitest';
+import { compoundAnchor } from '../src/si/flag-threads';
+import { stateAt } from '../src/si/merge/history';
+import { type DoneCard, Reviewer, seenAll, type UpdateCard } from '../src/si/share/review';
+import { C } from './si-merge-helpers';
+import { settle } from './si-share-cloud';
+import { type Program, two } from './si-share-program';
+
+const FROM = Number(process.env.SI_COMMENTS_FROM ?? 1), RUNS = Number(process.env.SI_COMMENTS_RUNS ?? 20), at = compoundAnchor(C, 'yield');
+const random = (seed: number) => (): number => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+const reviewer = (p: Program): Reviewer => new Reviewer(p.live.session.state, p.live.session.who, { compound: () => null, isMine: (e) => e.who === p.live.session.who });
+/** Two answers of one person within a second count as one: a second goes by. */
+const later = (): void => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.now() + 2000); };
+afterEach(() => { vi.useRealTimers(); });
+/** Every comment and answer that the program shows. */
+const said = (p: Program): string[] => p.project.allFlags().flatMap((f) => [f.flag.comment ?? '', ...f.thread.replies.map((r) => r.text)]).filter(Boolean);
+/** What is in the files that no comment should be: open and resolved at once, or answers without their comment. */
+async function broken(p: Program): Promise<string[]> {
+  const o = JSON.parse((await p.folder.readText('chemweave-flags.json')) ?? '{}') as { threads?: Record<string, { resolved?: unknown; replies?: unknown[] }>; notes?: Record<string, unknown> };
+  const c = JSON.parse((await p.folder.readText(`${p.project.compound(C).folder}/compound.json`))!) as { flags?: Record<string, unknown> };
+  return Object.entries(o.threads ?? {}).flatMap(([k, t]) => { const isOpen = k === at ? !!c.flags?.yield : !!o.notes?.[k]; return isOpen === !!t.resolved && (isOpen || t.replies?.length) ? [k] : []; });
+}
+
+for (let seed = FROM; seed < FROM + RUNS; seed++) it(`comments, answers and rejections, one after another: ${seed}`, async () => {
+  const next = random(seed * 7919), t = await two(), { a, b } = t, pick = <T,>(l: readonly T[]): T => l[Math.floor(next() * l.length)];
+  const sync = async (): Promise<void> => { for (let i = 0; i < 2; i++) for (const p of [b, a]) { await p.live.save(); settle(t.cloud); } };
+  let n = 0;
+  const change = async ({ project }: Program): Promise<void> => {
+    later();
+    const l = project.allFlags(), x = l.length ? pick(l) : null, w = next(), text = `N${++n}`;
+    if (!x || w < 0.25) { if (l.some((f) => f.anchor === at && !f.thread.resolved)) await project.addFlagNote({ compound: C, field: 'yield' }, text, next() < 0.5); else await project.setFlag(project.compound(C), 'yield', true, text); }
+    else if (w < 0.5) await project.replyToFlag(x.anchor, text);
+    else if (w < 0.78) await project.resolveFlag(x.anchor, !x.thread.resolved);
+    else if (w < 0.9) await project.editFlagNote(x.anchor, null, text);
+    else await project.deleteFlag(x.anchor);
+  };
+  for (let round = 0; round < 6; round++) {
+    const p = pick([a, b]), seen = seenAll(a.live.session.state);
+    for (let k = 1 + Math.floor(next() * 3); k > 0; k--) await change(p);
+    await sync();
+    for (let k = Math.floor(next() * 3); k > 0; k--) {
+      const q = pick([a, b]), { state } = q.live.session, es = [...state.entries], before = said(q), way = next();
+      if (!es.length) break;
+      const cards = reviewer(q).open(seen).filter((c): c is UpdateCard => c.type === 'update' && c.reject.length > 0), done = reviewer(q).done(seen).filter((c): c is DoneCard => !!c.reopen);
+      const steps = way < 0.4 && cards.length ? pick(cards).reject : way < 0.6 && done.length ? pick(done).reopen! : [{ undo: es[Math.max(0, es.length - 1 - Math.floor(next() * 3))].id }];
+      await q.live.review(steps);
+      const now = said(q); await sync();
+      // everything is there once, and only what one of these saves made go or come did the opposite
+      const around = steps.map((x) => { const i = es.findIndex((e) => 'undo' in x && e.id === x.undo); return [i, i + 1].map((count) => [...stateAt(state, count).view(es[i].who).items.values()].map((it) => String(it.value)).join(' ')); });
+      const did = (text: string, isGone: boolean): boolean => around.some((l) => { const [was, then] = l.map((x) => x.includes(`"${text}"`)); return isGone ? !was && then : was && !then; });
+      expect({ twice: now.filter((x, i) => now.indexOf(x) !== i), lost: before.filter((x) => !now.includes(x) && !did(x, true)), back: now.filter((x) => !before.includes(x) && !did(x, false)), other: said(a).sort().join() === said(b).sort().join() }).toEqual({ twice: [], lost: [], back: [], other: true });
+    }
+    for (const q of [a, b]) expect([await broken(q), (await q.live.save()).problems]).toEqual([[], []]);
+    // (nobody did anything at the same time)
+    expect(a.live.session.state.conflicts.filter((c) => c.state === 'open')).toEqual([]);
+  }
+}, 30_000);

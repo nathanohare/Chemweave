@@ -185,6 +185,43 @@ it('rejecting a comment by its own card leaves what the same save did to the old
   }
 });
 
+describe('a new comment over a resolved one, and what the same save or a later one does to the older', () => {
+  const fieldText = async (p: Program): Promise<string> => JSON.stringify(await comments(p));
+  const start = async () => {
+    const t = await two(), { b } = t, flag = (text: string): Promise<void> => b.project.setFlag(b.project.compound(C), 'yield', true, text);
+    later(); await flag('OLD'); later(); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await sync(t); later();
+    return { t, flag };
+  };
+  const count = (text: string, x: string): number => text.split(`"${x}"`).length - 1;
+  for (const by of ['the whole save', 'its cards'] as const) for (const hasReply of [true, false]) it(`rejected, and that rejected, and again: ${by}${hasReply ? ', with an answer' : ''}`, async () => {
+    const { t, flag } = await start(), { a, b } = t; let was = seenAll(a.live.session.state);
+    await flag('NEW'); if (hasReply) await b.project.replyToFlag(at, 'r1'); await sync(t);
+    const [withNew, answers] = [await comments(a), hasReply ? 1 : 0];
+    for (const p of [a, b, a, b]) {
+      const before = await fieldText(p);
+      const e = p.live.session.state.entries.at(-1)!, steps = by === 'the whole save' ? [{ undo: e.id }] : reviewer(p).open(was).filter((c): c is UpdateCard => c.type === 'update').find((c) => c.what.startsWith('Comment') && c.reject.length)!.reject;
+      was = seenAll(p.live.session.state); const got = await p.live.review(steps); await sync(t);
+      const text = await fieldText(p); expect(await fieldText(p === a ? b : a)).toBe(text);
+      expect([count(text, 'OLD'), count(text, 'OLD-A')]).toEqual([1, 1]);
+      if (got.isIn) { expect([count(text, 'NEW'), count(text, 'r1')]).toEqual(count(before, 'NEW') || before.startsWith('["NEW"') ? [0, 0] : [1, answers]); if (text.startsWith('["NEW"')) expect(await comments(p)).toEqual(withNew); } else { expect(got.stuck.length).toBeGreaterThan(0); expect(text).toBe(before); }
+      if (by === 'the whole save') expect(got.isIn).toBe(true);
+    }
+  });
+  for (const what of ['edited', 'opened', 'answered', 'deleted'] as const) it(`the older one ${what} in the same save: nothing is lost or there twice`, async () => {
+    const { t, flag } = await start(), { a, b } = t, was = seenAll(a.live.session.state);
+    await flag('NEW'); const it2 = old(b);
+    if (what === 'edited') await b.project.editFlagNote(it2, null, 'OLD2'); else if (what === 'deleted') await b.project.deleteFlag(it2); else await b.project.resolveFlag(it2, false);
+    if (what === 'answered') { await b.project.replyToFlag(it2, 'MORE'); await b.project.resolveFlag(it2, true); }
+    await sync(t);
+    for (const card of updates(t, was).filter((c) => c.what.startsWith('Comment'))) {
+      const before = await fieldText(a), got = await a.live.review(card.reject); await sync(t);
+      const text = await fieldText(a); expect(await fieldText(b)).toBe(text); expect(count(text, 'OLD') + count(text, 'OLD2')).toBeLessThanOrEqual(1); expect(count(text, 'OLD-A')).toBeLessThanOrEqual(1);
+      if (what !== 'deleted') expect(count(await a.folder.readText('chemweave-flags.json') ?? '', 'OLD-A')).toBe(1);
+      if (!got.isIn) { expect(got.stuck.length).toBeGreaterThan(0); expect(text).toBe(before); }
+    }
+  });
+});
+
 describe('three people', () => {
   const three = async () => {
     const cloud = new Cloud(), pcs = ['LAPTOP', 'DESKTOP-2', 'OFFICE'].map((n) => new Computer(cloud, n)); pcs[0].put('P.chemsi', fixture()); settle(cloud);
@@ -222,19 +259,19 @@ describe('three people', () => {
     expect(open()).toEqual([]);
     for (const p of all) expect([...(await p.folder.readBytes(at(p)))!]).toEqual([...bytes[2 - nth]]);
   });
-  for (const order of ['01', '10']) for (const last of ['accept', 'reject'] as const) it(`a file that one edited and two replaced: both decided, both reopened and decided again (${order}, ${last})`, async () => {
+  for (const order of ['01', '10', '01 the other way', '10 the other way']) for (const last of ['accept', 'reject'] as const) it(`a file that one edited and two replaced: both decided, both reopened and decided again (${order}, ${last})`, async () => {
     const { all, sync } = await three(), [a] = all, at = (p: Program): string => `${p.project.compound(C).folder}/notes.txt`, bytes = [enc('One, more.'), Uint8Array.of(0xff, 0xfe, 0, 0x81), Uint8Array.of(0xff, 0xfe, 0, 0x82)];
     await a.folder.writeBytes(at(a), enc('One.')); await sync();
     for (const [i, p] of all.entries()) await p.folder.writeBytes(at(p), bytes[i]);
     await sync();
-    const open = (): string[] => a.live.session.state.conflicts.filter((c) => c.state === 'open').map((c) => c.id), ids = open(), made: string[] = [], [x, y] = [...order].map((n) => ids[+n]);
+    const open = (): string[] => a.live.session.state.conflicts.filter((c) => c.state === 'open').map((c) => c.id), ids = open(), made: string[] = [], [x, y] = [...order.slice(0, 2)].map((n) => ids[+n]), [then, last2] = order.length > 2 ? [y, x] : [x, y];
     for (const id of [x, y]) { const { made: m } = await a.live.review([{ decide: id, choice: 'accept' }]); made.push(...m); await sync(); }
     expect(open()).toEqual([]);
     for (const id of made.reverse()) { expect(await a.live.review([{ undo: id }])).toMatchObject({ isIn: true, stuck: [] }); await sync(); }
     expect(open().sort()).toEqual([...ids].sort());
-    await a.live.review([{ decide: x, choice: last }]); await sync(); expect(open()).toEqual([y]);
-    await a.live.review([{ decide: y, choice: last }]); await sync(); expect(open()).toEqual([]);
-    for (const p of all) expect([...(await p.folder.readBytes(at(p)))!]).toEqual([...bytes[last === 'accept' ? 1 + +order[1] : 0]]);
+    await a.live.review([{ decide: then, choice: last }]); await sync(); expect(open()).toEqual([last2]);
+    await a.live.review([{ decide: last2, choice: last }]); await sync(); expect(open()).toEqual([]);
+    for (const p of all) expect([...(await p.folder.readBytes(at(p)))!]).toEqual([...bytes[last === 'accept' ? 1 + ids.indexOf(last2) : 0]]);
   });
   // (the contents of a file that a person put there, by the first letter: one that can't be read as text, a text, or none)
   for (const by of ['bbd', 'btd', 'tbd', 'dbb', 'dbt']) for (const first of ['accept', 'reject'] as const) it(`a file that two replaced and one deleted: what was put there waits when the deletion is decided first (${by}, ${first})`, async () => {
