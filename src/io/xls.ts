@@ -10,10 +10,11 @@ import { colName, fixSheetNames, quoteSheets, keyOf, Range, MAX_COLS, MAX_ROWS }
 import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { normalizeFormula } from '../sheet/formula';
 import type { DefinedName } from '../sheet/names';
-import { BUILTIN_FORMATS, pxFromWidth, textInput } from './xlsx';
+import { BUILTIN_FORMATS, MONEY_FORMATS, pxFromWidth, textInput } from './xlsx';
 import { keepFileValues, type FileValue } from './xlsx-cached';
 import { BlankBlocks } from './xlsx-blocks';
 import { DAYS_1900_TO_1904, holdsDate } from '../sheet/numfmt';
+import { nameProblem } from '../sheet/names';
 
 export { isXls } from './sheet-sniff';
 
@@ -289,6 +290,9 @@ interface FormulaWorld {
   /** EXTERNSHEET's entries: the first and last sheet of each (-1 for another workbook). */
   xti: { first: number; last: number }[];
   names: string[];
+  /** The sheet each name belongs to (undefined: the whole workbook), and the one whose formula is being read. */
+  scopes?: (number | undefined)[];
+  here?: number;
   /** Functions newer than the format, by the number of the name that stands for each (_xlfn.STDEV.S). */
   newer?: ReadonlyMap<number, string>;
   /** Filled in with the numbers of the names a formula uses, when given. */
@@ -427,10 +431,11 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
       case 0x23: {
         const fn = world.newer?.get(u16(d, i) - 1);
         if (fn) { st.push(NEWER + fn); i += 4; break; }
-        const name = world.names[u16(d, i) - 1];
-        world.used?.add(u16(d, i) - 1);
+        const at = u16(d, i) - 1, name = world.names[at], home = world.scopes?.[at];
+        world.used?.add(at);
         if (!name) throw new Unreadable('name');
-        st.push(name);
+        // (another sheet's own name, said with its sheet: by itself it would be this sheet's or the workbook's)
+        st.push(home === undefined || home === world.here ? name : `${quoteSheets(world.sheetNames[home], world.sheetNames[home])}!${name}`);
         i += 4;
         break;
       }
@@ -549,7 +554,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   let date1904 = false;
   let ansi = WIN1252;
   const sst: string[] = [];
-  const formats = new Map<number, string>(Object.entries(BUILTIN_FORMATS).map(([k, v]) => [Number(k), v]));
+  const formats = new Map<number, string>(Object.entries({ ...BUILTIN_FORMATS, ...MONEY_FORMATS }).map(([k, v]) => [Number(k), v]));
   const fonts: { bold: boolean; italic: boolean; underline: boolean }[] = [];
   const xfs: (CellStyle | undefined)[] = [];
   const sheets: { name: string; at: number; hidden: boolean }[] = [];
@@ -642,7 +647,22 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     return a === undefined || b === undefined ? { first: -1, last: -1 } : { first: a, last: b };
   });
   const newer = new Map(nameRecs.flatMap((n, i) => { const fn = n.builtin ? undefined : newerFunction(n.name); return fn ? [[i, fn] as const] : []; }));
-  const world: FormulaWorld = { sheetNames: names, xti, names: nameRecs.map((n) => n.name), newer };
+  // names that are cells in a sheet of today's size (RUN1, TAX2024), which had no such column when the file was made: with a _ before them, as Excel gives them
+  const taken = new Set(nameRecs.map((n) => n.name.toLowerCase())), renamed: { i: number; says: string }[] = [];
+  // (one of two sheets, or of a sheet and the workbook, has one new name too: which of them a formula means stays as it was)
+  const given = new Map<string, string>();
+  const usable = nameRecs.map((n, i) => {
+    if (n.builtin || newer.has(i) || !nameProblem(n.name) || nameProblem(`_${n.name}`)) return n.name;
+    const had = given.get(n.name.toLowerCase());
+    if (had !== undefined) return had;
+    let to = `_${n.name}`;
+    while (taken.has(to.toLowerCase())) to = `_${to}`; // bounded: by the file's names
+    taken.add(to.toLowerCase());
+    given.set(n.name.toLowerCase(), to);
+    renamed.push({ i, says: `${n.name} is ${to}` });
+    return to;
+  });
+  const world: FormulaWorld = { sheetNames: names, xti, names: usable, scopes: nameRecs.map((n) => (n.itab ? tabs[n.itab - 1] : undefined)), newer };
   const relativeNames = biff8 ? blankUnreadNames(nameRecs, world, tabs) : 0;
   const book = new Workbook(names);
   // another program's text is shown as it wrote it (Q1 stays Q1, not Q₁)
@@ -684,6 +704,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const defined: DefinedName[] = [];
   book.build(() => {
     sheets.forEach((sh, si) => {
+      world.here = si;
       const s = book.sheets[si];
       const recs = records(stream, sh.at, parts);
       const merges: Range[] = [];
@@ -901,13 +922,16 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       if (!world.names[i]) continue;
       try {
         const local = n.itab ? tabs[n.itab - 1] : undefined;
-        defined.push({ name: n.name, formula: formulaOf(n.d, n.at, n.at + n.cce, null, 0, n.breaks), ...(local !== undefined ? { sheet: book.sheets[local] } : {}) });
+        world.here = local;
+        defined.push({ name: world.names[i], formula: formulaOf(n.d, n.at, n.at + n.cce, null, 0, n.breaks), ...(local !== undefined ? { sheet: book.sheets[local] } : {}) });
       } catch (e) {
         // a name this program can't read is left out
         if (e instanceof Unreadable && e.message === NO_ROOM) longNames++;
       }
     }
     if (defined.length) book.setNames(defined);
+    const kept = renamed.filter((x) => world.names[x.i]);
+    if (kept.length) warnings.push(`Some names in this file are the names of cells in a sheet of today's size, so they have an underscore before them: ${kept.slice(0, 5).map((x) => x.says).join(', ')}${kept.length > 5 ? `, and ${kept.length - 5} more` : ''}.`);
   });
   keepFileValues(book, fileVals);
   const unread = unreadFormulas - longCells;

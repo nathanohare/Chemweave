@@ -33,9 +33,13 @@ describe('MOL export of ionic and partial bonds', () => {
     expect(writeMolFile(salt()).notes?.join(' ')).toMatch(/^ionic bonds left out/);
     expect(writeMolFile(partial()).notes?.join(' ')).toMatch(/^partial bonds left out/);
   });
-  it('SD and CML files say so too', () => {
+  it('SD files say so too, and a CML file keeps the partial ones', () => {
     expect(writeSdfFile(salt()).notes?.join(' ')).toMatch(/ionic bonds left out/);
-    expect(writeCmlFile(partial()).notes?.join(' ')).toMatch(/partial bonds left out/);
+    expect(writeSdfFile(partial()).notes?.join(' ')).toMatch(/partial bonds left out/);
+    // (CML's own order for one is partial01; coordinators #1849)
+    const cml = writeCmlFile(partial());
+    expect(cml.text).toMatch(/order="partial01"/);
+    expect((cml.notes ?? []).join(' ')).not.toMatch(/partial/);
   });
   it('a dative bond, which a molfile keeps, gives no such note', () => {
     const d = new Doc();

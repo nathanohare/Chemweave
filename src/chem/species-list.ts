@@ -360,7 +360,7 @@ const LIGAND_NAMES: Record<string, string> = {
   PPh3: 'triphenylphosphine', PCy3: 'tricyclohexylphosphine', PMe3: 'trimethylphosphine', PEt3: 'triethylphosphine',
   PtBu3: 'tri-tert-butylphosphine', PnBu3: 'tri-n-butylphosphine', dppm: '1,1-bis(diphenylphosphino)methane',
   dppe: '1,2-bis(diphenylphosphino)ethane', dppp: '1,3-bis(diphenylphosphino)propane', dppb: '1,4-bis(diphenylphosphino)butane',
-  BINAP: '2,2′-bis(diphenylphosphino)-1,1′-binaphthyl', Xantphos: 'Xantphos', XPhos: 'XPhos', SPhos: 'SPhos', RuPhos: 'RuPhos',
+  BINAP: '2,2′-bis(diphenylphosphino)-1,1′-binaphthyl', binap: '2,2′-bis(diphenylphosphino)-1,1′-binaphthyl', Xantphos: 'Xantphos', XPhos: 'XPhos', SPhos: 'SPhos', RuPhos: 'RuPhos',
   JohnPhos: 'JohnPhos', DavePhos: 'DavePhos', bpy: '2,2′-bipyridine', bipy: '2,2′-bipyridine', phen: '1,10-phenanthroline',
   tmeda: 'N,N,N′,N′-tetramethylethylenediamine', TMEDA: 'N,N,N′,N′-tetramethylethylenediamine', en: 'ethylenediamine',
   IMes: 'IMes (N-heterocyclic carbene)', SIMes: 'SIMes (N-heterocyclic carbene)', IPr: 'IPr (N-heterocyclic carbene)',

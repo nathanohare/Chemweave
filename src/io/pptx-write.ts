@@ -720,12 +720,12 @@ export function swapBox(b: Rect): Rect {
  */
 const WINGDINGS_BULLETS: Record<string, string> = { '➢': 'Ø', '✓': 'ü', '☑': 'þ', '➔': 'è', '❑': 'q', '❖': 'v', '◆': 'u' };
 
-/** A Summary Zoom part's still picture as it goes in the zoom frame (null when it can't: unreadable, or an SVG that couldn't be drawn). */
-function summaryStill(src: string): { mime: string; bytes: Uint8Array; ext: string } | null {
+/** A Summary Zoom part's still picture as it goes in the zoom frame (null when it can't: unreadable or damaged, or an SVG that couldn't be drawn, unless `svgToo`: one still to draw). */
+function summaryStill(src: string, svgToo = false): { mime: string; bytes: Uint8Array; ext: string } | null {
   let still: { mime: string; bytes: Uint8Array; ext?: string };
   try { still = fromDataUrl(src); } catch { return null; }
   const ext = mediaExt(still);
-  return ext && ext !== 'svg' ? { ...still, ext } : null;
+  return ext && (svgToo || ext !== 'svg') && !brokenBitmap(still.mime, still.bytes) ? { ...still, ext } : null;
 }
 
 /** A bullet's PowerPoint markup: in Arial, or in Wingdings for those Arial lacks. */
@@ -1535,15 +1535,17 @@ class Writer {
     const site = (g: Glue | undefined) => { const sp = g ? spOf.get(g.shape) : undefined; const sh = g ? doc.shapes.get(g.shape) : undefined; return sp && sh ? connectionSite(sh, g!.port, sp) : null; };
     // a Summary Zoom's parts go in one frame, PowerPoint's, where the first of them is
     // (each part as a Slide Zoom of its own when one of their pictures can't go in the frame, so none is lost)
-    const parts0 = this.summaryParts(parts.pictures);
+    const found = this.summaryParts(parts.pictures), parts0 = found?.every((z) => summaryStill(z.p.src!, true)) ? found : null;
     const zoomed = parts0 ? await Promise.all(parts0.map((z) => this.drawnStill(z.p))) : [];
-    const summary = parts0 && zoomed.every((s) => summaryStill(s.poster)) ? parts0 : null;
+    let summary = parts0 && zoomed.every((s) => summaryStill(s.poster)) ? parts0 : null;
     // pictures and shapes in their order front to back (the Selection Pane's), back first
     shapeOrder([...parts.pictures, ...parts.shapes]).forEach((p, k) => job(rank ? rank.of('shape', p.id) : 1e6 + k, async () => {
       if (summary?.some((x) => x.p === p)) {
         if (p !== summary[0].p) return;
         const z = await this.summaryZoomXml(path, summary, zoomed, id);
         if (z) { mark({ shapes: new Set(summary.map((x) => x.p.id)) }, id); out.push(z); id++; return; }
+        // (it couldn't be written: each part is written by itself, the others in their turn)
+        summary = null;
       }
       mark({ shapes: new Set([p.id]) }, id);
       if (p.kind !== 'picture') {
@@ -1557,7 +1559,7 @@ class Writer {
       if (p.zoom && p.link) { const z = await this.zoomXml(path, p, await this.drawnStill(p), box, id); if (z) { out.push(z); id++; return; } }
       const still = p.video ? await this.rasterPoster(p.src!, box) : null;
       const v = p.video && still ? this.video(path, p.video, still.poster, box, id, p, still.svg) : '';
-      if (v) { videos.push({ spid: id, media: p.video! }); out.push(v); id++; return; }
+      if (v) { if (still!.flat) this.pictureLost(PICTURE_STANDIN_FLAT_NOTE); videos.push({ spid: id, media: p.video! }); out.push(v); id++; return; }
       // (an object whose own data can't be read goes in as the picture it shows, said so once that is written;
       // one whose picture can't be written either is left out, said so)
       let objectLost = false;
@@ -2062,7 +2064,8 @@ class Writer {
    */
   private async zoomPicture(from: string, p: Shape, shown: { poster: string; svg?: Uint8Array }, box: Rect): Promise<ZoomPicture | null> {
     const still = summaryStill(shown.poster);
-    if (!still || !p.src) return null;
+    // (a damaged one is written as any picture is, which says that it is left out)
+    if (!still || !p.src || !summaryStill(p.src, true)) return null;
     const got = await this.pictureParts(from, p.src, box, p.crop ?? null, p.look, { ...p, link: undefined }, p.alt, { tag: JSON.stringify({ v: 1, zoom: p.zoom, link: p.link }), ...(shown.svg ? { drawn: still.bytes } : {}) });
     if (!got) return null;
     const descr = got.descr ? ` descr="${xmlAttr(got.descr)}"` : '';
@@ -2171,14 +2174,11 @@ class Writer {
    * picture's does (svgBlip), so it comes back as the SVG; any other is as it is (and an SVG that
    * can't be drawn is left as it is: the video is then saved as the picture, as before).
    */
-  private async rasterPoster(poster: string, box: Rect): Promise<{ poster: string; svg?: Uint8Array }> {
+  private async rasterPoster(poster: string, box: Rect): Promise<{ poster: string; svg?: Uint8Array; flat?: boolean }> {
     let still: { mime: string; bytes: Uint8Array; ext?: string };
     try { still = fromDataUrl(poster); } catch { return { poster }; }
-    // (a damaged one: a plain gray in its place, so the video stays, and PowerPoint has no picture it can't open)
-    if (brokenBitmap(still.mime, still.bytes)) {
-      this.pictureLost(PICTURE_STANDIN_FLAT_NOTE);
-      return { poster: dataUrl(placeholderPng(), 'image/png') };
-    }
+    // (a damaged one: a plain gray in its place (`flat`, said once the video is written), so the video stays, and PowerPoint has no picture it can't open)
+    if (brokenBitmap(still.mime, still.bytes)) return { poster: dataUrl(placeholderPng(), 'image/png'), flat: true };
     if (mediaExt(still) !== 'svg') return { poster };
     const w = box.x2 - box.x1, h = box.y2 - box.y1;
     if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) return { poster };
@@ -2426,6 +2426,7 @@ class Writer {
     try {
       ({ mime, bytes, ext: came } = fromDataUrl(src));
     } catch {
+      this.pictureLost();
       return null;
     }
     if (brokenBitmap(mime, bytes)) { this.pictureLost(); return null; }
