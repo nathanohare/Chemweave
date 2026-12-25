@@ -2468,7 +2468,7 @@ class Writer {
     // saves the file): PowerPoint shows the worked-in picture and this program gets the original back
     let baked: Uint8Array | null = null;
     if (pic && bakedPart(fx) && this.opts.bakePicture) { try { baked = await this.opts.bakePicture(pic); } catch { baked = null; } if (!baked) this.pictureLost(PICTURE_EFFECTS_NOTE); }
-    const tagFor = (orig?: { bytes: Uint8Array; mime: string }, shown?: Uint8Array) => {
+    const tagFor = (orig?: { bytes: Uint8Array; mime: string }, shown?: Uint8Array, svg?: Uint8Array) => {
       const t: Record<string, unknown> = {};
       if (fx?.bg?.tol !== undefined) t.tol = fx.bg.tol;
       if (orig) {
@@ -2486,7 +2486,7 @@ class Writer {
       const plate = pic?.plate ? { [TAG.plate]: JSON.stringify(pic.plate) } : {};
       // (and a cropped equation its LaTeX, with a print of the picture it goes with)
       const seen = shown ?? baked;
-      const math = pic?.math && seen ? { [TAG.math]: JSON.stringify(pic.math), [TAG.picPrint]: bytesHash(seen) } : {};
+      const math = pic?.math && seen ? { [TAG.math]: JSON.stringify(pic.math), [TAG.picPrint]: `${svg ? `${bytesHash(svg)} ` : ''}${bytesHash(seen)}` } : {};
       const thing = this.thingTag(pic, el);
       return Object.keys(t).length || pic?.plate || Object.keys(math).length || zoom || Object.keys(thing).length ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, canonicalPicture(orig.mime)) } : {}), ...plate, ...math, ...thing, ...(zoom ? { [TAG.zoom]: zoom.tag } : {}) }) : null;
     };
@@ -2498,16 +2498,18 @@ class Writer {
     }
     if (ext === 'svg') {
       // PowerPoint shows the SVG; older programs the PNG beside it (300 dots per inch)
-      const k = 300 / 72;
+      // (a cropped one whole, as the SVG is: the crop is the same for both)
+      const { w, h } = crop ? wholeSize({ ...box, crop }) : { w: box.x2 - box.x1, h: box.y2 - box.y1 };
+      const k = Math.min(300 / 72, crop ? Math.max(1, MOST_PIXELS / Math.max(w, h, 1)) : Infinity);
       let png: Uint8Array;
       try {
-        png = zoom?.drawn ?? await this.opts.svgToPng(new TextDecoder().decode(bytes), Math.max(1, Math.round((box.x2 - box.x1) * k)), Math.max(1, Math.round((box.y2 - box.y1) * k)));
+        png = zoom?.drawn ?? await this.opts.svgToPng(new TextDecoder().decode(bytes), Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
       } catch {
         // (a picture that can't be drawn is left out, said so once, and the rest of the deck is saved)
         this.pictureLost();
         return null;
       }
-      return { blip: this.addMedia(from, png, 'png'), svg: this.addMedia(from, bytes, 'svg'), crop, tags: tagFor(undefined, png), look, descr, fx, more: more() };
+      return { blip: this.addMedia(from, png, 'png'), svg: this.addMedia(from, bytes, 'svg'), crop, tags: tagFor(undefined, png, bytes), look, descr, fx, more: more() };
     }
     const own = this.addMedia(from, bytes, ext, mime);
     return { blip: own, svg: null, crop, tags: tagFor(undefined, bytes), look, descr, fx, more: more() };
@@ -3299,6 +3301,9 @@ function titleLevel(m: Master): string {
     `<a:defRPr sz="${Math.round(m.titleSize * 100)}" b="${m.titleBold ? 1 : 0}"${f.italic ? ' i="1"' : ''} kern="1200"><a:solidFill><a:srgbClr val="${hex6(m.titleColor)}"/></a:solidFill><a:latin typeface="+mj-lt"/><a:ea typeface="+mj-ea"/><a:cs typeface="+mj-cs"/></a:defRPr></a:lvl1pPr>`;
 }
 
+/** The longest side of the PNG beside a cropped SVG, whose whole can be far larger than what shows of it (pixels; never under 72 dots per inch). */
+const MOST_PIXELS = 6000;
+
 /** How large a level of the body text is beside the first (Master.bodyScale). */
 const levelScale = (m: Master, level: number): number => (level > 0 ? m.bodyScale?.[level - 1] ?? 1 : 1);
 
@@ -3319,6 +3324,8 @@ function sizedLevels(c: Caption, m: Master, size: number): Caption {
       if (piece === '\n') at++;
     }
   }
+  // (an empty first line has its size from what its text starts with)
+  if (runs[0]?.text === '\n' && runs[0].size === undefined && levelScale(m, c.paras[0]?.level ?? 0) !== 1) runs.unshift({ text: '', size });
   return { ...c, runs };
 }
 

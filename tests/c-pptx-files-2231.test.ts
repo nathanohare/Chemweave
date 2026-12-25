@@ -111,6 +111,45 @@ describe('theme colors in a table', () => {
     const other = edited(saved, 'ppt/theme/theme1.xml', (x) => x.replace(/(<a:accent1><a:srgbClr val=")[0-9A-Fa-f]{6}/, '$1123456'));
     expect(readPptx(other).slides[0].contents.captions[0].runs[0].color?.toLowerCase()).toBe('#123456');
   });
+
+  // (the colors of two words, each an accent of the theme)
+  const two = async () => again(readPptx(edited(foreign(await made((d) => {
+    d.addCaption({ x: 60, y: 300, runs: [{ text: 'One ', color: '#ff0000' }, { text: 'two', color: '#00ff00' }], justify: 'left', wrap: 200 });
+    const t = table();
+    d.addShape({ ...t, table: { ...t.table!, rows: [[{ runs: [{ text: 'One ', color: '#ff0000' }, { text: 'two', color: '#00ff00' }] }, { runs: [{ text: 'Yield' }] }]] } as TableData });
+  })), S1, (x) => x.replaceAll('<a:srgbClr val="FF0000"/>', '<a:schemeClr val="accent1"/>').replaceAll('<a:srgbClr val="00FF00"/>', '<a:schemeClr val="accent2"/>'))));
+  const accents = (b: Uint8Array, one: string, other: string) => edited(b, 'ppt/theme/theme1.xml', (x) => x.replace(/(<a:accent1><a:srgbClr val=")[0-9A-Fa-f]{6}/, `$1${one}`).replace(/(<a:accent2><a:srgbClr val=")[0-9A-Fa-f]{6}/, `$1${other}`));
+  const colors = (b: Uint8Array) => { const c = readPptx(b).slides[0].contents; return [c.captions[0].runs, c.shapes.find((s) => s.table)!.table!.rows[0][0].runs].map((runs) => ['One', 'two'].map((w) => runs.find((r) => r.text.includes(w))?.color?.toLowerCase())); };
+  it('follow two that changed places, one like another, and black', async () => {
+    const saved = await two(), was = colors(saved)[0].map((c) => c!.slice(1));
+    expect(colors(accents(saved, was[1], was[0]))).toEqual(Array(2).fill([`#${was[1]}`, `#${was[0]}`]));
+    expect(colors(accents(saved, was[1], was[1])).map((c) => new Set(c))).toEqual(Array(2).fill(new Set([`#${was[1]}`])));
+    // (black, which words in a plain text box or table have with no color of their own)
+    expect(colors(accents(saved, '000000', was[1]))).toEqual(Array(2).fill([undefined, `#${was[1]}`]));
+  });
+
+  it('stay black in a heading row whose own words are white', async () => {
+    const t = table();
+    const file = edited(foreign(await made((d) => { d.addShape({ ...t, table: { ...t.table!, lines: 'acs', style: 'pp-medium2-1', rows: t.table!.rows.map((r) => r.map((c) => ({ runs: c.runs }))) } as TableData }); })), S1, (x) => x.replace('<a:srgbClr val="FF0000"/>', '<a:schemeClr val="accent2"/>'));
+    const saved = await again(readPptx(file));
+    const head = (b: Uint8Array) => tableIn(readPptx(b)).rows[0].map((c) => c.runs[0].color?.toLowerCase());
+    expect(head(saved)[0]).toBeUndefined();
+    const black = edited(saved, 'ppt/theme/theme1.xml', (x) => x.replace(/(<a:accent2><a:srgbClr val=")[0-9A-Fa-f]{6}/, '$1000000'));
+    expect(head(black)).toEqual([undefined, '#000000']);
+  });
+
+  it('take Bold from a table style picked in PowerPoint', async () => {
+    const saved = await again(readPptx(foreign(await made((d) => { d.addShape(table()); }))), (d) => {
+      const s = [...d.shapes.values()][0];
+      d.updateShape(s.id, { table: { ...s.table!, rows: s.table!.rows.map((row, r) => row.map((x, k) => (r === 0 && k === 1 ? { ...x, runs: [...x.runs, { text: ' H2O', formula: true }] } : x))) } });
+    });
+    const id = '{11111111-2222-4333-8444-555555555555}';
+    const styled = edited(edited(saved, S1, (x) => x.replace(/<a:tableStyleId>[^<]*/, `<a:tableStyleId>${id}`)), 'ppt/tableStyles.xml', (x) => x.replace(/(<a:tblStyleLst[^>]*?)\/?>(<\/a:tblStyleLst>)?/, `$1><a:tblStyle styleId="${id}" styleName="Bold heading"><a:firstRow><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr/></a:tcStyle></a:firstRow></a:tblStyle></a:tblStyleLst>`));
+    const runs = tableIn(readPptx(styled)).rows[0][1].runs;
+    expect(runs.some((r) => r.formula)).toBe(true);
+    expect(runs.filter((r) => r.text.trim()).every((r) => r.bold)).toBe(true);
+    expect(tableIn(readPptx(styled)).rows[1][1].runs[0].bold).toBeUndefined();
+  });
 });
 
 // 20.1.8.21 (custDash) and 20.1.8.22 (ds: d and sp in shares of the line's width)
@@ -147,6 +186,9 @@ describe('a cropped equation on a slide', () => {
     const svg = Object.entries(unzipSync(wide)).filter(([p]) => p.includes('/media/')).map(([, b]) => strFromU8(b)).join('');
     const [, w, h] = /viewBox="\S+ \S+ ([\d.]+) ([\d.]+)"/.exec(svg)!;
     expect(Number(w) / Number(h)).toBeCloseTo(400 / 40, 1);
+    // (the print it goes with is of the SVG and of the PNG, as a structure's)
+    const tags = Object.entries(unzipSync(wide)).filter(([p]) => p.includes('/tags/')).map(([, b]) => strFromU8(b)).join('');
+    expect(tags).toMatch(/PRINT" val="[^" ]+ [^" ]+"/i);
     // (one that isn't cropped is PowerPoint's own equation)
     expect(part(await made((d) => { d.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 160, y2: 140, src, px: { w: 120, h: 40 }, math }); }))).toContain('oMathPara');
   });
@@ -166,6 +208,19 @@ describe('what is drawn on the Notes Master and Handout Master', () => {
       expect(part(now, 'ppt/theme/theme3.xml')).toContain('<a:accent1><a:srgbClr val="FEDCBA"/>');
       expect(part(now, 'ppt/theme/theme1.xml')).not.toContain('ABCDEF');
     }
+  });
+});
+
+describe('what is drawn on a notes page', () => {
+  it('keeps the theme its colors are from, also with nothing drawn on the Notes Master', async () => {
+    const d = new Doc();
+    let file = foreign(await writePptx({ size: Deck.blank(new Doc()).size, master: Deck.blank(new Doc()).master, slides: [{ id: 1, layout: 'blank', doc: d, notes: 'Example' }] } as DeckData, opts));
+    const bar = '<p:sp><p:nvSpPr><p:cNvPr id="90" name="Bar"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="91440"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></p:spPr></p:sp>';
+    file = edited(file, 'ppt/notesSlides/notesSlide1.xml', (x) => x.replace('</p:spTree>', `${bar}</p:spTree>`));
+    file = edited(file, 'ppt/theme/theme2.xml', (x) => x.replace(/(<a:accent1><a:srgbClr val=")[0-9A-Fa-f]{6}/, '$1ABCDEF'));
+    const got = readPptx(file);
+    expect(got.slides[0].notesKept?.shapes).toHaveLength(1);
+    expect(got.master.notesTheme?.xml).toContain('ABCDEF');
   });
 });
 
@@ -191,6 +246,12 @@ describe('the sizes of the levels of a slide master\'s text', () => {
     // (an empty line has its level's size as shown here)
     const gap = await again(got, (d) => { const c = [...d.captions.values()][0]; d.updateCaption(c.id, { runs: [{ text: 'First\n\nThird' }], paras: [{ list: 'bullet' }, { list: 'bullet', level: 1 }, { list: 'bullet', level: 1 }] }); });
     expect(part(gap)).toMatch(/<a:endParaRPr[^>]* sz="2800"/);
+    // (and so has an empty first line, on a level of its own)
+    const top = await again(got, (d) => { const c = [...d.captions.values()][0]; d.updateCaption(c.id, { runs: [{ text: '\nSecond' }], paras: [{ list: 'bullet', level: 1 }, { list: 'bullet' }] }); });
+    expect(part(top)).toMatch(/<a:endParaRPr[^>]* sz="2800"/);
+    // (a first level with no size of its own leaves the others theirs)
+    const none = edited(file, 'ppt/slideMasters/slideMaster1.xml', (x) => x.replace(/<a:defRPr sz="2800"/, '<a:defRPr'));
+    expect(sizes(await again(readPptx(none))).slice(1, 4)).toEqual([2400, 2000, 1800]);
     // (a master made here has one size)
     expect(new Set(sizes(own)).size).toBe(1);
   });

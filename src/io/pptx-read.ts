@@ -519,6 +519,12 @@ function columnAligns(rows: TableCell[][], m: number): Justify[] | null {
   return out.every((j, c) => j === (c === 0 ? 'left' : 'center')) ? null : out;
 }
 
+/** The color of a background, for see-through colors over it (white where it is none that can be told). */
+function paperColor(b: Background): string {
+  const c = backgroundColour(b).toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(c) ? c : '#ffffff';
+}
+
 /**
  * A table read from PowerPoint with only what its style doesn't give: fills, colors and bold that repeat it are left to
  * it. Text with no color of its own (see Reader.text, inCell) has the style's, else `plain`, the color plain text has in
@@ -884,6 +890,13 @@ class Reader {
       const hf = this.orElse('The notes page\'s header and footer could not be read and were left out.', () => readMasterHF(nm ? this.r.xml(nm)?.documentElement : null), () => null, sideRefusal);
       if (hf && (hf.header || hf.footer || hf.date || !hf.pageNumbers)) this.masterOut.notesHF = hf;
     }
+    // (the theme of either, which the colors of what is drawn on it are from)
+    const keepTheme = (type: string, key: 'notesTheme' | 'handoutTheme') => {
+      const path = this.r.relOfType(this.r.relOfType(main, type) ?? '', REL.theme);
+      const own = path ? this.orElse(THEME_WARNING, () => this.keepPart(path), () => null) : null;
+      if (own) this.masterOut[key] = own;
+      else if (path) this.warnings.add(THEME_WARNING);
+    };
     // (and what else is drawn on them, a logo or a line, kept as it is)
     for (const [type, key, themeKey] of [[REL.notesMaster, 'notesMasterShapes', 'notesTheme'], [REL.handoutMaster, 'handoutMasterShapes', 'handoutTheme']] as const) {
       let shapes: KeptXmlPart[] = [];
@@ -891,16 +904,14 @@ class Reader {
       try { const part = this.part(this.r.relOfType(main, type)); if (part) shapes = this.notesArtwork(part); } catch (e) { if (sideRefusal(e)) throw e; this.warnings.add('The Notes Master or Handout Master could not be read; it is written afresh when the file is saved.'); }
       if (shapes.length) {
         this.masterOut[key] = shapes;
-        // (and its theme, which their colors are from)
-        const path = this.r.relOfType(this.r.relOfType(main, type) ?? '', REL.theme);
-        const own = path ? this.orElse(THEME_WARNING, () => this.keepPart(path), () => null) : null;
-        if (own) this.masterOut[themeKey] = own;
-        else if (path) this.warnings.add(THEME_WARNING);
+        keepTheme(type, themeKey);
       }
     }
     this.slidePaths = slidePaths;
     let slides = slidePaths.map((p, i) => { this.slideAt = i; return this.withSlidesTheme(p, () => this.slideOrWhatWasRead(p)); });
     this.slideAt = -1;
+    // (things drawn on a slide's notes page have their colors from it too)
+    if (!this.masterOut.notesTheme && slides.some((s) => s.notesKept?.shapes?.length)) keepTheme(REL.notesMaster, 'notesTheme');
     this.unusedLayouts();
     this.finishArt();
     this.missingLayouts();
@@ -1180,8 +1191,9 @@ class Reader {
 
   /** How large the levels under the first are beside it, put on `m` where any is another size. */
   private levelScales(m: Master): void {
-    const sizes = this.levelSizes();
-    const scale = sizes.slice(1).map((v) => (v && sizes[0] ? Math.min(10, Math.round((v / sizes[0]) * 10000) / 10000) : 1));
+    // (a first level that says none has the size text has there)
+    const sizes = this.levelSizes(), first = sizes[0] || m.bodySize;
+    const scale = sizes.slice(1).map((v) => (v && first ? Math.min(10, Math.round((v / first) * 10000) / 10000) : 1));
     if (scale.some((k) => k !== 1)) m.bodyScale = scale; else delete m.bodyScale;
   }
 
@@ -1656,11 +1668,14 @@ class Reader {
   private artContents(shapes: { part: Part; el: Element }[], clrMap?: Record<string, string>): Contents {
     const doc = new Doc();
     doc.style = { ...this.masterOut.drawing };
-    const saved = { warnings: this.warnings, clrMap: this.clrMap, curPath: this.curPath, tables: this.tables, placed: this.placed, drawn: this.drawn, highlightPics: this.highlightPics, spidTargets: this.spidTargets, ownGroups: this.ownGroups };
+    const saved = { warnings: this.warnings, paper: this.paper, clrMap: this.clrMap, curPath: this.curPath, tables: this.tables, placed: this.placed, drawn: this.drawn, highlightPics: this.highlightPics, spidTargets: this.spidTargets, ownGroups: this.ownGroups };
     this.warnings = new Set();
     // (through the master's color map and the layout's own, never the slide's being read when the
     // artwork is first met: the layout's artwork is kept once, for every slide on it)
     this.clrMap = { ...this.masterClrMap, ...(clrMap ?? {}) };
+    // (see-through colors on it are over its own background: its layout's, else the master's)
+    const under = this.orElse(ART_WARNING, () => this.background(shapes[shapes.length - 1].part), () => null) ?? slideBackground(this.masterOut, 'title-content');
+    this.paper = paperColor(under);
     this.tables = [];
     this.tableParts.clear();
     this.tableSeq.clear();
@@ -1960,8 +1975,7 @@ class Reader {
     // files saved here say which layout each slide has; a title slide can have its own colours
     // (a PowerPoint file's, by its layout: its text is read over that layout's look)
     this.curLayout = (tags[TAG.layout] as LayoutId | undefined) ?? this.layoutBefore(layout);
-    const paper = backgroundColour(this.behind(s, layout, this.curLayout && hasLayout(this.masterOut, this.curLayout) ? this.curLayout : 'title-content')).toLowerCase();
-    this.paper = /^#[0-9a-f]{6}$/.test(paper) ? paper : '#ffffff';
+    this.paper = paperColor(this.behind(s, layout, this.curLayout && hasLayout(this.masterOut, this.curLayout) ? this.curLayout : 'title-content'));
     apartThings.set(doc, { ...noneApart(), on: Number(tags[TAG.slideId] ?? 0) });
     this.tables = [];
     this.tableParts.clear();
@@ -4493,7 +4507,7 @@ class Reader {
     // are its style's, or, changed cell by cell in PowerPoint, no color of the whole table)
     // (its color a theme color, and all its lines that one: with other theme colors it is still the table's own)
     const lineFills = trs.flatMap((tr) => kids(tr, 'tc').flatMap((tc) => kids(kid(tc, 'tcPr')).filter((k) => /^ln[LRTB]$/.test(k.localName)).map((k) => kid(k, 'solidFill')).filter((k) => k !== null)));
-    const lineTheme = new Set(lineFills.map((k) => kid(k, 'schemeClr')?.getAttribute('val') ?? ''));
+    const lineTheme = new Set(lineFills.map((k) => { const s = kid(k, 'schemeClr'); return s ? `${s.getAttribute('val')} ${this.color(k)}` : ''; }));
     const lineOwn = typeof saved?.lc === 'string' && color && (color.toLowerCase() === saved.lc.toLowerCase() || (lineTheme.size === 1 && !lineTheme.has(''))) ? { own: color } : {};
     // what was saved here, when the table still has its rows and columns (and its text, for its formatting):
     // prints of the table as written (files from before them have none): its cells' text and how
@@ -4555,10 +4569,20 @@ class Reader {
     };
     // the words of a cell as saved (its citations and formulas), in the colors they have now
     const cellTcs = trs.map((tr) => kids(tr, 'tc'));
-    const recolored = (r: number, c: number): TextRun[] | null => this.recoloredRuns(saved?.table.rows[r]?.[c]?.runs, read.rows[r]?.[c]?.runs);
+    const plainAt = (r: number, c: number): string => slideCellLook(read, r, c)?.color?.toLowerCase() ?? '#000000';
+    // (and Bold, where a table style picked in PowerPoint since has it)
+    const recolored = (r: number, c: number, theme?: Set<string>): TextRun[] | null => this.recoloredRuns(saved?.table.rows[r]?.[c]?.runs, read.rows[r]?.[c]?.runs, plainAt(r, c), theme);
+    const emboldened = (runs: TextRun[], r: number, c: number): TextRun[] => {
+      let pos = 0;
+      return runs.map((x) => {
+        const at = pos + Math.max(0, x.text.search(/\S/));
+        pos += x.text.length;
+        return x.bold === undefined && x.text.trim() && sliceRuns(read.rows[r][c].runs, at, at + 1)[0]?.bold ? finishRunKept({ ...x, bold: true }) : x;
+      });
+    };
     const asKept = (tb: TableData): TableData => (saved?.pt !== printNow.text ? tb : { ...tb, rows: tb.rows.map((row, r) => row.map((cell, c) => {
       const tc = cellTcs[r]?.[c], runs = tc && recolored(r, c);
-      return runs ? { ...cell, runs: this.relink(runs, tc, this.plain(tc)) } : cell;
+      return runs ? { ...cell, runs: this.relink(emboldened(runs, r, c), tc, this.plain(tc)) } : cell;
     })) });
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m && (lookNow !== savedTableLook(saved.table) || (typeof saved.pf === 'string' && saved.pf !== printNow.frame))) {
       this.tables.push({ key: String(saved.key), table: withFigs(withRows({ ...alignSaved(asKept(read)), ...(saved.table.rowH ? { rowH: saved.table.rowH } : {}) })), frame, color, ...lineOwn, ...shown });
@@ -4587,7 +4611,7 @@ class Reader {
       const own = same ? saved.table.rows.map((row, r) => row.map((c, k) => {
         const tc = cellTcs[r]?.[k];
         if (!tc || !Array.isArray(c?.runs)) return c;
-        const was = (this.recolored(kid(tc, 'txBody'), c.runs) && recolored(r, k)) || c.runs;
+        const theme = this.themeColorsNow(kid(tc, 'txBody'), c.runs, plainAt(r, k)), was = (theme && recolored(r, k, theme)) || c.runs;
         const runs = this.relink(was, tc, this.plain(tc));
         return runs === c.runs ? c : { ...c, runs };
       })) : rows.map((row) => row.map((c) => ({ ...c, runs: c.runs.map((r) => { if (r.size !== (saved!.table.size ?? undefined)) return r; const { size: _, ...rest } = r; return rest; }) })));
@@ -4988,35 +5012,40 @@ class Reader {
    * PowerPoint has no place for. Null: read the text as PowerPoint's own.
    */
   /**
-   * Whether text saved here has other colors now though its XML is as written: its theme colors are other ones, picked in
-   * PowerPoint since (Design ▸ Variants ▸ Colors). A color it was saved with is on none of its words, and one of its theme colors is new.
-   * (A text with no color of its own is black here, and is written so where the slide's own text color is another.)
+   * The theme colors on the words of a text saved here, where they may be other ones than it was saved with: other theme colors were
+   * picked in PowerPoint since (Design ▸ Variants ▸ Colors), which leaves its XML as written. Null where the words' colors, one after
+   * the other, are those it was saved with. `plain`: the color of words with none of their own (undefined: the placeholder's).
    */
-  private recolored(body: Element | null, runs: TextRun[]): boolean {
-    const now = new Set<string>(), theme = new Set<string>();
+  private themeColorsNow(body: Element | null, runs: TextRun[], plain: string | undefined): Set<string> | null {
+    const theme = new Set<string>(), now: string[] = [], had: string[] = [];
+    const next = (list: string[], c: string) => { if (list[list.length - 1] !== c) list.push(c); };
     for (const rPr of Array.from(body?.getElementsByTagNameNS(NS.a, 'rPr') ?? [])) {
+      if (rPr.parentElement?.localName === 'br' || !kid(rPr.parentElement, 't')?.textContent?.trim() || kid(rPr, 'hlinkClick') || kid(rPr, 'noFill')) continue;
       const fill = kid(rPr, 'solidFill'), hex = fill && this.color(fill)?.toLowerCase();
-      if (!hex) continue;
-      now.add(hex);
-      if (kid(fill, 'schemeClr')) theme.add(hex);
+      next(now, hex || plain || '');
+      if (hex && kid(fill, 'schemeClr')) theme.add(hex);
     }
-    if (!theme.size) return false;
-    const had = new Set(runs.filter((r) => !r.link && !r.noFill && r.text.trim()).map((r) => (r.color ?? '#000000').toLowerCase()));
-    return [...had].some((c) => !now.has(c)) && [...theme].some((c) => !had.has(c));
+    for (const r of runs) if (!r.link && !r.noFill && r.text.trim()) next(had, (r.color ?? plain ?? '').toLowerCase());
+    return theme.size && now.join() !== had.join() ? theme : null;
   }
 
-  /** Text saved here in the colors its words have now (`now`, the same words as read from PowerPoint's): what PowerPoint has no place for, as a citation or a formula, stays. Null where the words differ. */
-  private recoloredRuns(saved: TextRun[] | undefined, now: TextRun[] | undefined): TextRun[] | null {
+  /**
+   * Text saved here in the colors its words have now (`now`, the same words as read from PowerPoint's): what PowerPoint has no place
+   * for, as a citation or a formula, stays. Null where the words differ. `plain`: the color of words with none of their own, where it
+   * is known (black in a text box; in a table, its style's). `theme`: only words that have one of these colors take it.
+   */
+  private recoloredRuns(saved: TextRun[] | undefined, now: TextRun[] | undefined, plain: string | undefined, theme?: Set<string>): TextRun[] | null {
     if (!Array.isArray(saved) || !now || saved.map((r) => r.text).join('') !== now.map((r) => r.text).join('')) return null;
     let pos = 0;
     return saved.map((r) => {
       const at = pos + r.text.search(/\S/);
       pos += r.text.length;
       if (r.link || r.noFill || !r.text.trim()) return r;
-      const c = sliceRuns(now, at, at + 1)[0]?.color?.toLowerCase() ?? '#000000';
-      if (c === (r.color ?? '#000000').toLowerCase()) return r;
+      const own = sliceRuns(now, at, at + 1)[0]?.color?.toLowerCase(), c = own ?? plain;
+      if (c === (r.color?.toLowerCase() ?? plain) || (theme && c !== undefined && !theme.has(c))) return r;
       const { color: _, ...rest } = r;
-      return finishRunKept(c === '#000000' ? rest : { ...rest, color: c });
+      // (black is written out where words with no color have another, as in the white heading row of a table)
+      return finishRunKept(own === undefined ? rest : { ...rest, color: own });
     });
   }
 
@@ -5054,7 +5083,8 @@ class Reader {
     paneNow(c, sp);
     this.savedCaptions.add(c);
     if (Array.isArray(c.runs)) {
-      const moved = this.recolored(kid(sp, 'txBody'), c.runs) ? this.recoloredRuns(c.runs, this.text(sp, box, ph, from)?.runs) : null;
+      const plain = c.ph ? undefined : '#000000', theme = this.themeColorsNow(kid(sp, 'txBody'), c.runs, plain);
+      const moved = theme && this.recoloredRuns(c.runs, this.text(sp, box, ph, from)?.runs, plain, theme);
       c.runs = this.relink(moved ?? c.runs, sp, now);
     }
     if (saved.at?.length === 4 && saved.o?.length === 2) {
