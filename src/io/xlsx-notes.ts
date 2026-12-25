@@ -223,16 +223,41 @@ function richText(el: Element | null): string {
   return kids(el, 'r').map((r) => kid(r, 't')?.textContent ?? '').join('');
 }
 
+/**
+ * The elements of a VML drawing with this name (v:shape), each with its opening tag and what is in it (undefined for a
+ * self-closing one). Read as text, as Excel's VML isn't always well-formed XML, and once through: one that is never closed ends the reading.
+ */
+export function vmlElements(vml: string, name: string): { all: string; open: string; inside: string | undefined }[] {
+  const out: { all: string; open: string; inside: string | undefined }[] = [], close = `</${name}>`;
+  for (let at = vml.indexOf(`<${name}`); at >= 0;) {
+    const after = at + name.length + 1;
+    if (/[\w:.-]/.test(vml[after] ?? '')) { at = vml.indexOf(`<${name}`, after); continue; }
+    const tag = vml.indexOf('>', after);
+    if (tag < 0) break;
+    const open = vml.slice(at, tag + 1);
+    let end = tag + 1;
+    if (open.endsWith('/>')) out.push({ all: open, open, inside: undefined });
+    else {
+      const to = vml.indexOf(close, end);
+      if (to < 0) break;
+      out.push({ all: vml.slice(at, to + close.length), open, inside: vml.slice(end, to) });
+      end = to + close.length;
+    }
+    at = vml.indexOf(`<${name}`, end);
+  }
+  return out;
+}
+
 /** Cells whose note Excel shows all the time, from the VML drawing (read as text: Excel's VML isn't always well-formed XML). */
 export function shownNotes(vml: string | null): Set<number> {
   const out = new Set<number>();
   if (!vml) return out;
   // (a self-closing shape is one on its own, not the start of the next shape's text, as xlsx-ole.ts reads them)
-  for (const m of vml.matchAll(/<v:shape\b[^>]*?\/>|<v:shape\b([^>]*)>([\s\S]*?)<\/v:shape>/g)) {
-    if (m[2] === undefined) continue;
-    const row = /<x:Row>\s*(\d+)\s*<\/x:Row>/.exec(m[2]), col = /<x:Column>\s*(\d+)\s*<\/x:Column>/.exec(m[2]);
+  for (const { open, inside } of vmlElements(vml, 'v:shape')) {
+    if (inside === undefined) continue;
+    const row = /<x:Row>\s*(\d+)\s*<\/x:Row>/.exec(inside), col = /<x:Column>\s*(\d+)\s*<\/x:Column>/.exec(inside);
     if (!row || !col) continue;
-    if (/<x:Visible\s*\/?>/.test(m[2]) || /visibility:\s*visible/.test(m[1])) out.add(keyOf(Number(row[1]), Number(col[1])));
+    if (/<x:Visible\s*\/?>/.test(inside) || /visibility:\s*visible/.test(open)) out.add(keyOf(Number(row[1]), Number(col[1])));
   }
   return out;
 }

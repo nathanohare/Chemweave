@@ -8,8 +8,8 @@ import { turnOf } from './arrange';
 import { boxTextTop, type DocLayout } from './doc-layout';
 import { BOX_PAD, type DocText } from './document';
 
-/** Laid-out text, its runs, and the point in its own places. */
-export interface TextUnder { lay: TextLayout; runs: TextRun[]; x: number; y: number }
+/** Laid-out text, its runs, the point in its own places, and the note, text box or table (of the document's objects) it is in. */
+export interface TextUnder { id: number; lay: TextLayout; runs: TextRun[]; x: number; y: number }
 
 /** The texts under a point, the topmost first: of notes, text boxes (not turned ones) and table cells, an inner one before the one it is in. */
 export function textsUnder(t: DocText, lay: DocLayout, p: { x: number; y: number }): TextUnder[] {
@@ -20,10 +20,10 @@ export function textsUnder(t: DocText, lay: DocLayout, p: { x: number; y: number
     if (p.x < o.x || p.x > o.x + o.w || p.y < o.y || p.y > o.y + o.h) continue;
     if (obj?.kind === 'note') {
       const n = lay.notes.get(o.id);
-      if (n) boxes.unshift({ lay: n.lay, runs: obj.runs, x: p.x, y: p.y });
+      if (n) boxes.unshift({ id: o.id, lay: n.lay, runs: obj.runs, x: p.x, y: p.y });
     } else if (obj?.kind === 'textbox' && !turnOf(obj)) {
       const bl = lay.boxes.get(o.id);
-      if (bl) (o.wrap === 'behind' ? behind : boxes).unshift({ lay: bl, runs: obj.runs, x: p.x - o.x - BOX_PAD.x, y: p.y - boxTextTop(obj, o, bl) });
+      if (bl) (o.wrap === 'behind' ? behind : boxes).unshift({ id: o.id, lay: bl, runs: obj.runs, x: p.x - o.x - BOX_PAD.x, y: p.y - boxTextTop(obj, o, bl) });
     }
   }
   for (const [id, tb] of lay.tables) {
@@ -37,7 +37,7 @@ export function textsUnder(t: DocText, lay: DocLayout, p: { x: number; y: number
         if (!cl || !cell || !pad) return;
         const x = p.x - at.x - tb.xs[c], y = p.y - at.y;
         if (x < 0 || y < 0 || x > tb.xs[c + spanOf(obj.table, r, c)] - tb.xs[c] || y > tb.hs.slice(r, r + rowSpanOf(obj.table, r, c)).reduce((a, b) => a + b, 0)) return;
-        cells.push({ lay: cl, runs: cell.runs, x: x - pad.left, y: y - pad.top - tb.drop[r][c] + cl.box.y1, depth: tb.depth });
+        cells.push({ id, lay: cl, runs: cell.runs, x: x - pad.left, y: y - pad.top - tb.drop[r][c] + cl.box.y1, depth: tb.depth });
       });
     });
   }

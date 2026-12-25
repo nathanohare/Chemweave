@@ -60,6 +60,17 @@ async function two() {
 }
 
 describe('the working copy of a shared project', () => {
+  it('goes on after a crash as who it was in the history it had gone on with', async () => {
+    const { a } = await two(), far = new Computer(new Cloud(), 'OFFICE'), files = fixture(), key = [...files.keys()].find((k) => k.includes(`/${C}_`) && k.endsWith('/compound.json'))!, o = JSON.parse(dec(files.get(key)!));
+    o.values.name = { text: 'New' }; files.set(key, enc(JSON.stringify(o, null, 2) + '\n')); far.put('P.chemsi', files);
+    const c = await new User(far, 'C').open(); c.set(C2, 'name', 'Other'); await c.session.save();
+    a.set(C, 'yield', '71'); await a.session.save(); a.pc.put('P.chemsi', far.here.get('P.chemsi')!.value as Files);
+    await a.session.save(); const who = a.session.who; await a.again();
+    expect(a.session.who).toBe(who);
+    a.set(C2, 'yield', '82');
+    expect(await a.session.save()).toMatchObject({ saved: true, problems: [] });
+    expect([a.get(C, 'yield'), a.get(C2, 'yield'), a.get(C2, 'name'), a.session.state.conflicts.length]).toEqual(['71', '82', 'Other', 0]);
+  });
   it('gets what others changed, added and deleted, and keeps what is not part of the project', async () => {
     const { cloud, a, b } = await two(), hidden = a.path(C2).replace('compound.json', '.mine'), folder = b.path(C).replace('/compound.json', '');
     a.disk.folder.files.set(hidden, enc('x')); a.disk.folder.files.set('build/out.pdf', enc('pdf'));

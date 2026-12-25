@@ -3,7 +3,7 @@
 // (J. Organomet. Chem. 1995, 500, 127), and from that the metal's oxidation state, its dⁿ count
 // and the complex's electron count (18 for a closed shell):
 //   oxidation state = x + q,  dⁿ = m − oxidation state,  electrons = m + 2l + x − q
-// where m is the metal's group number and q the complex's charge. The neutral (covalent) and
+// where m is the metal's valence electrons (its group number, less ten for a p-block metal) and q the complex's charge. The neutral (covalent) and
 // ionic ways of counting give the same totals; they only split them differently (an X ligand is
 // one electron from a neutral radical, or two from an anion on an oxidised metal), so both are
 // shown for each ligand.
@@ -18,9 +18,9 @@
 // Anything worked out here can be set by hand on the metal (Atom.ecount, from the Side Panel's
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
-import { chargeDigitAt } from './typed-charge';
+import { numberFirst, chargeDigitAt, plainSigns, raisedCharge } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, roundComplex, groupNumber, valenceOfBonds } from './elements';
+import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -66,8 +66,10 @@ export const ligandKey = (r: LigandCount): string => typeKey(r.name, r.setBy ?? 
 export interface MetalCount {
   metal: number;
   symbol: string;
-  /** Group number (electrons of the neutral metal atom). */
+  /** Group number. */
   group: number;
+  /** Valence electrons of the neutral metal atom (metalElectrons). */
+  valence: number;
   l: number;
   x: number;
   z: number;
@@ -80,7 +82,7 @@ export interface MetalCount {
    * anion given by an arrow, which takes none of the metal's electrons.
    */
   metalCharge: number;
-  /** The oxidation state (IUPAC 2016: a Z ligand takes none of the metal's electrons), and dⁿ from it. */
+  /** The oxidation state (IUPAC 2016: a Z ligand takes none of the metal's electrons), and dⁿ from it (of a main-group metal, the s and p electrons it keeps: 2 for Sn(II)). */
   oxidation: number;
   dn: number;
   /**
@@ -122,16 +124,25 @@ export const typeText = (code: string) => code.replace(/\d/g, (d) => SUB[d]);
 export const LIGAND_TYPES = ['L', 'X', 'Z', 'X2', 'X3', 'LX', 'L2', 'L2X', 'LX2', 'L3', 'L2X2'];
 
 /**
+ * A metal's valence electrons: its group number, less the ten of the filled d shell for a p-block
+ * metal (groups 13 to 18), so three for aluminum and four for tin (IUPAC Red Book 2005, IR-3.5:
+ * the groups numbered 1 to 18; Greenwood & Earnshaw, 2nd ed., 1997, ch. 7 and 10: ns²np¹ and ns²np²).
+ */
+const metalElectrons = (group: number): number => (group > 12 ? group - 10 : group);
+
+/**
  * The electron count expected for a metal: 18 (the 18-electron rule), or 16 for a d⁸ metal of
  * groups 9 to 11 with four ligand sites, which is square planar: Miessler, Fischer and Tarr,
  * Inorganic Chemistry, 5th ed., section 13.3.3, pp. 485–486 (sixteen-electron square-planar
  * complexes are most common for d⁸ Ni²⁺, Pd²⁺, Pt²⁺, Rh⁺ and Ir⁺), and section 10.6, p. 396
  * ("The d⁸ ions Au(III), Pt(II), Pd(II), Rh(I), and Ir(I) often form square-planar" complexes),
- * which adds gold(III) of group 11. The sites are the ligand bond
+ * which adds gold(III) of group 11. Eight for a main-group metal, which many adducts go past. The sites are the ligand bond
  * number l + x + z (section 13.7, p. 522: often the coordination number). A rule of thumb only:
  * the value can be set by hand.
  */
 export function expectedCount(c: { group: number; dn: number; l: number; x: number; z: number }): { value: number; reason: string } {
+  // (a main-group metal has no d electrons in its valence shell: eight, not eighteen)
+  if (c.group < 3 || c.group > 12) return { value: 8, reason: 'octet rule' };
   if (c.dn === 8 && c.group >= 9 && c.group <= 11 && c.l + c.x + c.z === 4) return { value: 16, reason: 'usual for square planar d⁸' };
   return { value: 18, reason: '18-electron rule' };
 }
@@ -144,7 +155,7 @@ const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = Ob
   COD: { l: 2, x: 0 }, cod: { l: 2, x: 0 }, NBD: { l: 2, x: 0 }, nbd: { l: 2, x: 0 },
   C6H6: { l: 3, x: 0, hapto: 6 }, 'p-cymene': { l: 3, x: 0, hapto: 6 }, C6Me6: { l: 3, x: 0, hapto: 6 },
   dppm: { l: 2, x: 0 }, dppe: { l: 2, x: 0 }, dppp: { l: 2, x: 0 }, dppb: { l: 2, x: 0 }, dppf: { l: 2, x: 0 },
-  BINAP: { l: 2, x: 0 }, Xantphos: { l: 2, x: 0 }, bpy: { l: 2, x: 0 }, bipy: { l: 2, x: 0 }, phen: { l: 2, x: 0 },
+  BINAP: { l: 2, x: 0 }, binap: { l: 2, x: 0 }, Xantphos: { l: 2, x: 0 }, bpy: { l: 2, x: 0 }, bipy: { l: 2, x: 0 }, phen: { l: 2, x: 0 },
   tmeda: { l: 2, x: 0 }, TMEDA: { l: 2, x: 0 }, en: { l: 2, x: 0 }, DME: { l: 2, x: 0 }, dme: { l: 2, x: 0 },
   acac: { l: 1, x: 1 }, hfac: { l: 1, x: 1 },
   // ethylenediamine written out: both its nitrogens, as en
@@ -270,7 +281,9 @@ function organicAnions(label: string): string {
  * −2), as plain digits would run the count and the charge together. Other raised digits (¹³CO, η⁵) stay.
  */
 function plainLabel(label: string): { text: string; charge?: number } {
-  const t = label.trim();
+  let t = numberFirst(label.trim());
+  // (only the sign raised, after a charge digit on the line, Fe3⁺ and PdCl42⁻: as Fe3+ and PdCl42− are read)
+  if (/\d[⁺⁻]$/.test(t) && (!raisedCharge(t) || /[₀-₉\s]\d[⁺⁻]$/.test(t))) t = plainSigns(t);
   if (!/[₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/.test(t)) return { text: t };
   const digits = (s: string) => s.replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))).replace(/⁺/g, '+').replace(/⁻/g, '−');
   const lowered = (s: string) => s.replace(/[₀-₉]/g, digits);
@@ -279,6 +292,12 @@ function plainLabel(label: string): { text: string; charge?: number } {
   if (!typed || body.includes(']')) return { text: body.replace(/\][⁰¹²³⁴⁵⁶⁷⁸⁹]?[⁺⁻]{1,8}/g, digits) + typed };
   const size = /^\d/.test(typed) ? Number(typed[0]) : typed.length;
   return { text: body, charge: typed.endsWith('+') ? size : -size };
+}
+
+/** Halides, a hydride or a methyl written before a metal, ClFe(TPP), ClBrPd(PPh3)2 or HRh(CO)(PPh3)3, and the rest, which is the same complex with them after it. */
+function groupsFirst(label: string): [string, string] | null {
+  const m = /^((?:(?:Cl|Br|I|F|H|Me)\d?|\((?:Cl|Br|I|F|H|Me)\)\d?){1,6})([A-Z][a-z]?\(.+)$/.exec(label);
+  return m && leadingMetal(m[2]) !== null ? [m[1], m[2]] : null;
 }
 
 /**
@@ -312,26 +331,40 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   const inBrackets = label.slice(ONIUM_BEFORE.exec(label)?.[0].length ?? 0);
   if (inBrackets.startsWith('[') && (startsAsGroup(inBrackets) || /^\[Pt-?Bu(?:\d?|2(?:Me|Et|Ph|Cy|H)|(?:Me|Et|Ph|Cy|H)2|Bu3)\]/.test(inBrackets) || !charged && GROUP_IN_BRACKETS.test(inBrackets))) return null;
   // (a complex in its square brackets, with what stands beside it: [Cu(MeCN)4]BF4, K2[PtCl4], [Fe(CO)5])
-  const boxed = bracketedComplex(label);
+  const raised = raisedCharge(label), boxed = bracketedComplex(raised && label[raised.at - 1] === ']' ? label.slice(0, raised.at) + raised.charge : label);
   if (!boxed) {
     const salt = alkaliSaltParts(label);
     if (salt) return salt;
   }
+  // (a metal after its ligands with its charge set apart, (bpy)3Ru 2+: as (bpy)3Ru2+)
+  if (!boxed && !raised && /\s[2-4][+\-−]$/.test(label)) {
+    const together = label.replace(/\s{1,3}(?=\d[+\-−]$)/, '');
+    if (metalAfterLigands(together)) label = together;
+  }
+  // (a charge set apart by a space, MoO2(O2)2 2-)
+  const apart = boxed ? null : /\s{1,3}([1-8]?)([+\-−])$/.exec(label);
   // (a metal after its ligands with its charge, (bpy)3Ru2+: the metal first, before the charge is taken off)
-  const ion = boxed ? null : metalAfterLigands(label);
+  const ion = boxed || apart || raised ? null : metalAfterLigands(plainSigns(label));
+  const chargeOf = (signs: string) => (Number(/^\d/.exec(signs)?.[0]) || signs.length) * (signs.endsWith('+') ? 1 : -1);
   if (boxed) { label = boxed.ion; q = boxed.charge ?? q; }
-  else if (ion) {
-    label = metalFormula(label).slice(0, -ion.signs.length);
+  else if (apart) {
+    q = chargeOf(apart[1] + apart[2]);
+    label = label.slice(0, apart.index);
     charged = true;
-  } else if (/[+\-−]$/.test(label)) {
+  } else if (ion) {
+    label = metalFormula(plainSigns(label)).slice(0, -ion.signs.length);
+    charged = true;
+  } else if (raised || /[+\-−]$/.test(label = plainSigns(label))) {
     // (Pd(PPh3)22+ is two phosphines and 2+; of two digits that can't be told apart, Fe(CO)12−, neither is read)
-    if (/\D\d{2,}[+\-−]$/.test(label) && chargeDigitAt(label) === undefined) return null;
-    const at = tokenize(label).at(-1)?.chargeAt, signs = label.slice(at);
-    q = (Number(/^\d/.exec(signs)?.[0]) || signs.length) * (signs.endsWith('+') ? 1 : -1);
+    if (!raised && /\D\d{2,}[+\-−]$/.test(label) && chargeDigitAt(label) === undefined) return null;
+    const at = raised?.at ?? tokenize(label).at(-1)?.chargeAt;
+    q = chargeOf(raised?.charge ?? label.slice(at));
     label = label.slice(0, at);
     charged = true;
   }
-  if (!NICKNAMES[label]) label = metalFormula(roundComplex(label) ?? label);
+  if (!NICKNAMES[label]) label = metalFormula(wholeComplex(label) ?? label);
+  const first = groupsFirst(label);
+  if (first) label = first[1] + first[0];
   // (alkoxides, thiolates and hydroxides counted without brackets, PdOMe2, or the ether they spell, as the label itself is read)
   label = countedInBrackets(organicAnions(label), ext, q);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
@@ -346,6 +379,9 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   let rest = m[2];
   while (rest.length) {
     re.lastIndex = 0;
+    // (a ligand named in small letters after one in brackets, the py of Pd(OMe)2py)
+    const small = ligands.length && /^[a-z]/.test(rest) ? knownGroupAt(rest) : null;
+    if (small) rest = `(${small})${rest.slice(small.length)}`;
     const t = re.exec(rest);
     if (!t) return null;
     let name = t[1] ?? t[3];
@@ -398,6 +434,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   return {
     z, ligands: ligands.filter((_l, k) => inner[k]), orders: orders.filter((_o, k) => inner[k]),
     counter: ligands.filter((_l, k) => !inner[k]).map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 })), beside: [], sealed: full,
+    ...(apart ? { charge: (apart[2] === '+' ? 1 : -1) * Number(apart[1] || 1) } : {}),
   };
 }
 
@@ -453,6 +490,9 @@ function boxedParts(boxed: BoxedComplex, read: { z: number; ligands: string[]; o
   if (sum % boxed.count) return null;
   return { ...read, counter, beside: [], sealed: true, charge: boxed.charge ?? (counter.length ? sum / boxed.count : undefined) };
 }
+
+/** Whether a complex in square brackets with I3 after it, [Cu(bpy)2]I3, is read with one triiodide, not three iodides. */
+export const takesTriiodide = (label: string): boolean => !!metalLabelParts(label)?.counter?.some((c) => c.name === 'I3');
 
 /** The ligands of the classical ammine, aqua and halide complexes, whose metals are commonly 3+ (Housecroft and Sharpe, 5th ed., 2018, chapter 21). */
 const HARD_LIGANDS: ReadonlySet<string> = new Set(['NH3', 'H2O', 'OH2', 'en', 'py', 'bpy', 'bipy', 'phen', 'MeCN', 'NCMe', 'F', 'Cl', 'Br', 'I', 'OH']);
@@ -630,7 +670,7 @@ function metalLastParts(label: string): ReturnType<typeof metalLabelParts> {
   }
   label = plain.text;
   // (a charge after the metal, Cl2Pd− or Cl4Pt−−, is the metal's, as in PdCl2−)
-  const text = metalFormula(label.trim().replace(/([A-Za-z])(?:\+{1,4}|[\-−]{1,4})$/, '$1'));
+  const text = metalFormula(label.trim().slice(0, raisedCharge(label.trim())?.at).replace(/([A-Za-z])(?:\+{1,4}|[\-−]{1,4})$/, '$1'));
   if (NICKNAMES[label] || leadingMetal(text) !== null) return null;
   const last = /^(.+?)([A-Z][a-z]?)$/.exec(text);
   if (!last || !isMetal(elementNumber(last[2]) ?? 0) || GROUP_LIKE.has(last[2])) return null;
@@ -1014,16 +1054,17 @@ function keptAnion(a: Atom): number {
 
 /**
  * Whether an atom is a metal to count: one isMetalAtom takes for it, or a label on its own of a complex whose metal is not
- * its first element, after a cation or its ligands in square brackets ((NH4)2[PtCl6], H[AuCl4], [Cp2Fe]PF6).
+ * its first element, after a cation or its ligands in square brackets ((NH4)2[PtCl6], H[AuCl4], [Cp2Fe]PF6) or after its halides (Cl2Pt(NH3)2).
  */
 function countedMetal(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);
   if (a?.label && !a.charge && sanitizeEcount(a.ecount)?.charge === undefined && GROUP_IN_BRACKETS.test(splitBeside(a.label.trim()).main)) return false;
   // (nor a contracted group's: its name need not say what is on the metal)
   if (isMetalAtom(a)) return !(a?.label && (a.group || NICKNAMES[a.label]));
-  if (!a?.label?.includes('[') || a.group || a.multi || (doc.adj.get(id) ?? []).some((bid) => !outsideValence(doc.bonds.get(bid)!))) return false;
+  const first = !!a?.label && !!groupsFirst(a.label.trim());
+  if (!a?.label || !(first || a.label.includes('[')) || a.group || a.multi || (doc.adj.get(id) ?? []).some((bid) => !outsideValence(doc.bonds.get(bid)!))) return false;
   const parts = metalLabelParts(a.label);
-  return !!parts && parts.sealed && isMetal(parts.z) && parts.ligands.length > 0;
+  return !!parts && (parts.sealed || first) && isMetal(parts.z) && parts.ligands.length > 0;
 }
 
 /**
@@ -1148,6 +1189,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         const c = (oxo || (trisulfide && !k)) && lz !== undefined && BARE_ION[lz] ? { l: 0, x: lowestValence(lz)!, hapto: undefined }
           // (an O2 beside an oxide is a peroxide, X₂: CrO(O2)2 is Cr(VI) (Greenwood & Earnshaw, 2nd ed., 1997, ch. 23))
           // (and so is one in a neutral complex, Ti(O2) or Pt(O2)(PPh3)2, as the label is drawn)
+          // (NCN alone on a metal is cyanamide, NCN²⁻, as its formula is read, not a pincer ligand: Zn(NCN))
+          : lig === 'NCN' && parts!.ligands.length === 1 && !chargeAt(m) && !(doc.adj.get(m) ?? []).length ? { l: 0, x: 2, hapto: undefined }
           : lig === 'O2' && (peroxo || !chargeAt(m)) ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
         add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
         xSoFar.set(m, xSoFar.get(m)! + c.x);
@@ -1621,9 +1664,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const group = groups.get(m);
     if (group === undefined) continue;
     const a = doc.atoms.get(m)!;
+    const valence = metalElectrons(group);
     const settings = sanitizeEcount(a.ecount) ?? {};
-    // an oxidation state above the group number would leave fewer than no d electrons: not used
-    if (settings.ox !== undefined && settings.ox > group) delete settings.ox;
+    // an oxidation state above the valence electrons would leave fewer than none: not used
+    if (settings.ox !== undefined && settings.ox > valence) delete settings.ox;
     // a type set by hand for a ligand (ligandKey) takes the place of the one worked out
     // (one kept by L only where no ligand of its name gives L: a bridging acetate's own type is not a terminal one's)
     const gives = new Set(rows.get(m)!.flatMap((r) => (r.auto === 'L' ? [r.name] : [])));
@@ -1669,23 +1713,23 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       notes.get(m)!.push(`${/^[AEFHILMNORSX]/.test(el) ? 'An' : 'A'} ${el} bonded only to metals is read as ${BARE_ION[z]}, though it is drawn with a smaller charge on a metal drawn with a + charge. If it is meant as a ligand with a charge of its own (a hydroxide drawn without its H, say), draw the rest of the ligand, or set its type by hand.`);
     }
     if (away) notes.get(m)!.push(`A charge of ${signed(away)} on the ligands, away from the metal, isn't counted against it.`);
-    // (never above the group number, which would leave fewer than no d electrons: a drawing that
-    // gives more, such as Zn²⁺ with bare O⁻, is shown at the group number with a note)
+    // (never above the metal's valence electrons, which would leave fewer than none: a drawing that
+    // gives more, such as Zn²⁺ with bare O⁻, is shown at that number with a note)
     let autoOxidation = x + q;
-    if (autoOxidation > group) {
-      notes.get(m)!.push(`The ligands as drawn give an oxidation state of ${signed(autoOxidation)}, more than the metal's ${group} electrons; ${signed(group)} is shown. Set the oxidation state or the ligand types by hand.`);
-      autoOxidation = group;
+    if (autoOxidation > valence) {
+      notes.get(m)!.push(`The ligands as drawn give an oxidation state of ${signed(autoOxidation)}, more than the metal's ${valence} electrons; ${signed(valence)} is shown. Set the oxidation state or the ligand types by hand.`);
+      autoOxidation = valence;
     }
     if (rows.get(m)!.some((r) => r.name === 'NO' && r.l === 1 && r.x === 1)) notes.get(m)!.push('NO is counted as linear, LX, giving three electrons. For a bent one, set its type to X. Counted as NO⁺ instead, each NO makes the metal\'s oxidation state two lower.');
     const oxidation = settings.ox ?? autoOxidation;
-    const dn = group - oxidation;
+    const dn = valence - oxidation;
     const exp = expectedCount({ group, dn, l, x, z });
     const symbol = a.label ? (metalZ.has(m) ? SYMBOLS[metalZ.get(m)!] : a.label) : SYMBOLS[a.z];
     const cls = `M${l ? 'L' + (l > 1 ? sub(l) : '') : ''}${x ? 'X' + (x > 1 ? sub(x) : '') : ''}${z ? 'Z' + (z > 1 ? sub(z) : '') : ''}`;
     out.push({
-      metal: m, symbol, group, l, x, z, mm, charge, metalCharge: q, oxidation, dn,
-      ...(z ? { green: { vn: oxidation + 2 * z, dn: group - oxidation - 2 * z } } : {}),
-      electrons: group + 2 * l + x + mm - q, ligands: merged,
+      metal: m, symbol, group, valence, l, x, z, mm, charge, metalCharge: q, oxidation, dn,
+      ...(z ? { green: { vn: oxidation + 2 * z, dn: valence - oxidation - 2 * z } } : {}),
+      electrons: valence + 2 * l + x + mm - q, ligands: merged,
       classification: charge ? `[${cls}]${sup(Math.abs(charge) > 1 ? Math.abs(charge) : '')}${charge > 0 ? '⁺' : '⁻'}` : cls,
       notes: notes.get(m)!,
       ionicTotal: dn + merged.reduce((s, r) => s + r.ionic * r.count, 0),
@@ -1726,9 +1770,9 @@ export function ligandText(r: LigandCount): string {
   return r.name.replace(after(/(\d+)/g, /[A-Za-z)\]]/), (d) => sub(Number(d))) + (r.count > 1 ? ` ×${r.count}` : '');
 }
 
-/** The one-line summary: Rh(I), d⁸, 16 electrons · ML₃X. */
+/** The one-line summary: Rh(I), d⁸, 16 electrons · ML₃X (a main-group metal has no dⁿ: Sn(II), 10 electrons · ML₂X₂). */
 export function countSummary(c: MetalCount): string {
-  return `${c.symbol}(${roman(c.oxidation)}), d${sup(c.dn)}, ${c.electrons} electrons · ${c.classification}`;
+  return `${c.symbol}(${roman(c.oxidation)}), ${isTransitionCount(c) ? `d${sup(c.dn)}, ` : ''}${c.electrons} electrons · ${c.classification}`;
 }
 
 /**
@@ -1737,7 +1781,7 @@ export function countSummary(c: MetalCount): string {
  */
 export function countsDiffer(c: MetalCount): string | null {
   if (c.electrons === c.ionicTotal) return null;
-  return c.settings.ox === undefined ? 'The counts differ: the ligand types give an oxidation state above the group number.' : 'The counts differ: the oxidation state set does not fit the ligand types.';
+  return c.settings.ox === undefined ? 'The counts differ: the ligand types give an oxidation state above the metal\'s valence electrons.' : 'The counts differ: the oxidation state set does not fit the ligand types.';
 }
 
 /** A signed whole number with a real minus sign (+1, 0, −2). */
@@ -1754,10 +1798,10 @@ export function countTable(c: MetalCount, method: ElectronMethod = electronPrefs
   const neutral = method !== 'ionic', ionic = method !== 'neutral';
   const pick = (n: string, i: string): string[] => [...(neutral ? [n] : []), ...(ionic ? [i] : [])];
   const rows: string[][] = [['Ligand', 'Type', ...pick('Neutral', 'Ionic')]];
-  rows.push([c.symbol, 'metal', ...pick(String(c.group), `d${sup(c.dn)}: ${c.dn}`)]);
+  rows.push([c.symbol, 'metal', ...pick(String(c.valence), isTransitionCount(c) ? `d${sup(c.dn)}: ${c.dn}` : String(c.dn))]);
   for (const r of c.ligands) rows.push([ligandText(r), typeText(r.type), ...pick(String(r.neutral * r.count), String(r.ionic * r.count))]);
   // (the charge counted against the metal: the one the total adds up with)
-  if (c.metalCharge) rows.push([`Charge ${signed(c.metalCharge)}`, '', ...pick(signed(-c.metalCharge), `in d${sup(c.dn)}`)]);
+  if (c.metalCharge) rows.push([`Charge ${signed(c.metalCharge)}`, '', ...pick(signed(-c.metalCharge), isTransitionCount(c) ? `in d${sup(c.dn)}` : 'in the metal')]);
   rows.push(['Total', '', ...pick(String(c.electrons), String(c.ionicTotal))]);
   return rows;
 }

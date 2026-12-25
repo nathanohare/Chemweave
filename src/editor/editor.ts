@@ -31,6 +31,7 @@ import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, joinHapto, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
 import { expandBetween, expandsBetween } from '../chem/expand-bridge';
+import { unsaidWedges } from '../chem/label-sides';
 import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlaceSmiles, labelSmiles, ligandTemplateFor, oneBondSmiles } from '../chem/expand';
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
@@ -3631,6 +3632,9 @@ export class Editor {
     return out;
   }
 
+  /** How many wedges the last expandLabels made plain bonds, from labels that don't say which side their groups are on (unsaidWedges). */
+  wedgesMadePlain = 0;
+
   /**
    * Chemistry > Expand Label: draw out labels as their atoms, given the molfiles the chemistry
    * engine laid out for those without a template (by atom id). Returns how many were expanded.
@@ -3639,15 +3643,18 @@ export class Editor {
     const doc = this.doc;
     const added: number[] = [];
     let n = 0;
+    this.wedgesMadePlain = 0;
     // (full: ligands drawn in full; join: a further round of Expand Label Fully, taken back by the same undo)
     const step = (fn: () => void) => (join ? doc.amend('Expand Label', fn) : doc.edit('Expand Label', fn));
     step(() => {
       for (const { id, template } of list) {
         if (!doc.atoms.has(id)) continue;
-        const mb = molblocks.get(id);
-        const ids = template ? (expandsBetween(doc, doc.atoms.get(id)) ? expandBetween(doc, id) : expandLigand(doc, id, full)) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
+        const mb = molblocks.get(id), between = template && expandsBetween(doc, doc.atoms.get(id));
+        // (a ligand's drawing keeps its bond as it was)
+        const wedges = template && !between ? 0 : unsaidWedges(doc, doc.atoms.get(id)).length;
+        const ids = template ? (between ? expandBetween(doc, id) : expandLigand(doc, id, full)) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
         // (none added: not expanded, a molfile the reader couldn't read)
-        if (ids?.length) { added.push(...ids); n++; }
+        if (ids?.length) { added.push(...ids); n++; this.wedgesMadePlain += wedges; }
       }
     });
     if (!n) return 0;

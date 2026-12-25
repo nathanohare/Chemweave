@@ -213,7 +213,7 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
     const n = /\]\d{1,2}$/.exec(m.text)?.[0].length;
     if (!n || !/^[+\-−](?![A-Za-z0-9[(])/.test(text.slice(m.end, m.end + 2))) continue;
     // (a dash after a metal dimer, [Rh(cod)Cl]2- (R)-BINAP, is no charge)
-    if (text[m.end] !== '+' && dimerUnit(m.text.slice(m.text.lastIndexOf('[')))) continue;
+    if (text[m.end] !== '+' && !m.text.endsWith(']1') && dimerUnit(m.text.slice(m.text.lastIndexOf('[')))) continue;
     for (let i = m.end - n + 1; i < m.end; i++) { sub.delete(i); sup.add(i); }
     sup.add(m.end);
   }
