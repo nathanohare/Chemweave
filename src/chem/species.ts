@@ -170,7 +170,7 @@ function fromEntry(e: SpeciesEntry, body: string, written: number): Species {
 }
 
 const HALIDES = new Set(['F', 'Cl', 'Br', 'I']);
-const CATION_ENTRIES = ['NH4', 'NBu4', 'Bu4N', 'NEt4', 'Et4N', 'NMe4', 'Me4N', 'PPh4', 'Ph4P', 'HNEt3', 'Et3NH', 'pyH', 'PyH', 'BMIM', 'EMIM', 'PPN', 'HPtBu3', 'tBu3PH'];
+const CATION_ENTRIES = ['NH4', 'NBu4', 'Bu4N', 'NEt4', 'Et4N', 'NMe4', 'Me4N', 'PPh4', 'Ph4P', 'HNEt3', 'Et3NH', 'pyH', 'PyH', 'BMIM', 'EMIM', 'PPN', 'HPtBu3', 'tBu3PH', 'PtBu3H', 'DBUH', 'DMAPH'];
 
 /** The most of one ion a salt written as one formula is read with. */
 export const MAX_SALT_COUNT = 24;

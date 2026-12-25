@@ -1,0 +1,163 @@
+// @vitest-environment jsdom
+//
+// Coordinators #2338: labels typed as formulas that were read as another structure with no warning. The chemistry engine
+// (RDKit) compares each with a SMILES written out by hand from what the formula says (no source needed: a group has the
+// atoms its formula writes).
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { Doc } from '../src/model';
+import { toMolfile } from '../src/chem/molfile';
+import { atomWarnings } from '../src/chem/warnings';
+import { labelTip, labelTipBonds } from '../src/chem/label-tip';
+import { readSpecies, speciesFormula } from '../src/chem/species';
+import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+const canon = (s: string): string | null => {
+  const m = RDKit.get_mol(s);
+  if (!m) return null;
+  const out = m.get_smiles();
+  m.delete();
+  return out;
+};
+/** A label with its charge beside it, with `bonds` methyls on it. */
+function label(text: string, charge = 0, bonds = 1) {
+  const doc = new Doc();
+  let id = 0;
+  doc.edit('d', () => {
+    id = doc.addAtom(0, 0, 6, { label: text, ...(charge ? { charge } : {}) }).id;
+    for (let k = 0; k < bonds; k++) doc.addBond(doc.addAtom(k ? 20 : -20, 0, 6).id, id, 1);
+  });
+  return { doc, id, atom: doc.atoms.get(id)! };
+}
+const engine = (doc: Doc) => canon(toMolfile(doc, [...doc.atoms.keys()]).molblock);
+const read = (text: string, charge = 0, bonds = 1) => { const d = label(text, charge, bonds); return { smiles: engine(d.doc), warnings: atomWarnings(d.doc, d.atom) }; };
+/** The label, with its charge if one is given, on a methyl, or on its own, is this structure, with no warning. */
+const joined = (text: string, smiles: string, charge = 0) => expect(read(text, charge), text).toEqual({ smiles: canon(smiles), warnings: [] });
+const alone = (text: string, smiles: string, charge = 0) => expect(read(text, charge, 0), text).toEqual({ smiles: canon(smiles), warnings: [] });
+const formula = (text: string) => { const s = readSpecies(text); return s ? speciesFormula(s) : null; };
+const tip = (text: string, charge = 0) => { const { doc, atom } = label(text, charge, 0); return labelTip(text, labelTipBonds(doc, atom), undefined, undefined, charge)?.formula ?? null; };
+/** Expand Label, as the editor does it. */
+function expanded(text: string): string | null {
+  const d = label(text, 0, 0), mb = RDKit.get_mol(expandSmiles(d.doc, d.id, oneBondSmiles(d.doc, d.atom)!)).get_molblock();
+  d.doc.edit('Expand Label', () => { expandWithMolblock(d.doc, d.id, mb); });
+  return engine(d.doc);
+}
+
+describe('A phosphine oxide or sulfoxide typed with its O or S first', () => {
+  it('has a double bond to it, not a hydroxide', () => {
+    alone('OPCl3', 'O=P(Cl)(Cl)Cl');
+    alone('OP(OMe)3', 'O=P(OC)(OC)OC');
+    alone('OP(NMe2)3', 'O=P(N(C)C)(N(C)C)N(C)C');
+    alone('OPMe3', 'O=P(C)(C)C');
+    alone('SPPh3', 'S=P(c1ccccc1)(c1ccccc1)c1ccccc1');
+    alone('OSMe2', 'O=S(C)C');
+    alone('OSCl2', 'O=S(Cl)Cl');
+    alone('OAsPh3', 'O=[As](c1ccccc1)(c1ccccc1)c1ccccc1');
+  });
+  it('has the formula of its text in the tooltip and is drawn out so', () => {
+    expect(['OPCl3', 'SP(OMe)3', 'OSMe2'].map((x) => tip(x))).toEqual(['Cl3OP', 'C3H9O3PS', 'C2H6OS']);
+    expect(expanded('OPCl3')).toBe(canon('O=P(Cl)(Cl)Cl'));
+  });
+  it('is still a group with a bond to make where the P has room for one', () => {
+    joined('OPPh2', 'COP(c1ccccc1)c1ccccc1');
+    joined('OPCl2', 'COP(Cl)Cl');
+  });
+});
+
+describe('An alkyne typed as HCC', () => {
+  it('has its triple bond', () => {
+    alone('HCCPh', 'C#Cc1ccccc1');
+    alone('HCCSiMe3', 'C#C[Si](C)(C)C');
+    alone('HCCCO2Me', 'C#CC(=O)OC');
+    alone('HCCCH2OH', 'C#CCO');
+    joined('HCCCH2', 'CCC#C');
+    joined('HCCCH2O', 'COCC#C');
+    joined('HCC', 'CC#C');
+  });
+  it('is not taken for a ketene or a fluoride', () => {
+    for (const x of ['HCCO', 'HCCF3', 'HCCH2']) expect(read(x, 0, 0).smiles ?? '', x).not.toContain('C#C');
+  });
+});
+
+describe('An alkynyl or vinyl group written before a metal and its phosphines', () => {
+  const pph3 = 'c1ccc(P(c2ccccc2)c2ccccc2)cc1';
+  it('is on the metal, with each phosphine on the metal too', () => {
+    alone('HC≡CPd(PPh3)2', `C#C[Pd].${pph3}.${pph3}`);
+    alone('HCCPd(PPh3)2', `C#C[Pd].${pph3}.${pph3}`);
+    joined('MeC≡CPd(PPh3)2', `CC#C[Pd]C.${pph3}.${pph3}`);
+    joined('PhC≡CPt(PPh3)2', `C[Pt]C#Cc1ccccc1.${pph3}.${pph3}`);
+    joined('PhC≡CAuPPh3', `C[Au]C#Cc1ccccc1.${pph3}`);
+    alone('CH2=CHPd(PPh3)2', `C=C[Pd].${pph3}.${pph3}`);
+  });
+  it('is joined by the metal beside a halide on zinc or mercury', () => {
+    joined('ClHgPPh3', `C[Hg]Cl.${pph3}`);
+    joined('ClZnPMe3', 'C[Zn]Cl.CP(C)C');
+  });
+});
+
+describe('A branched thiolate or acyl written from its far end', () => {
+  it('is joined by its last atom', () => {
+    joined('PhCH(Me)S', 'CSC(C)c1ccccc1');
+    joined('PhCH(SMe)S', 'CSC(SC)c1ccccc1');
+    joined('PhCMe2S', 'CSC(C)(C)c1ccccc1');
+    joined('PhC(Me)2CO', 'CC(=O)C(C)(C)c1ccccc1');
+    joined('PhCH(Me)CO', 'CC(=O)C(C)c1ccccc1');
+    joined('PhCH(NH2)CO', 'CC(=O)C(N)c1ccccc1');
+    joined('PhCH(Me)CS', 'CC(=S)C(C)c1ccccc1');
+    joined('PhCH(OMe)Se', 'C[Se]C(OC)c1ccccc1');
+  });
+  it('has the formula of the group in the tooltip', () => {
+    expect(['PhCH(Me)CO', 'PhCH(Me)S'].map((x) => tip(x))).toEqual(['C9H9O', 'C8H9S']);
+  });
+});
+
+describe('A sulfinate written before its S(O)', () => {
+  it('is an ester or mixed anhydride joined by the S, not a sulfone', () => {
+    joined('MeOS(O)', 'COS(C)=O');
+    joined('PhOS(O)', 'CS(=O)Oc1ccccc1');
+    joined('AcOS(O)', 'CC(=O)OS(C)=O');
+    joined('MeCO2S(O)', 'CC(=O)OS(C)=O');
+    joined('MeOSe(O)', 'CO[Se](C)=O');
+    // (a sulfonate's S, with two)
+    joined('MeOS(O)2', 'COS(C)(=O)=O');
+    joined('MeNHS(O)', 'CNS(C)=O');
+  });
+});
+
+describe('A protonated base with a + beside it', () => {
+  it('is its cation: DBU, DMAP and tri-tert-butylphosphine', () => {
+    alone('DBUH', 'C1CCC2=[NH+]CCCN2CC1', 1);
+    alone('DMAPH', 'CN(C)c1cc[nH+]cc1', 1);
+    alone('PtBu3H', 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', 1);
+    expect(['[DBUH]Cl', 'DBUHBF4', '[PtBu3H]BF4'].map(formula)).toEqual(['C9H17ClN2', 'C9H17BF4N2', 'C12H28BF4P']);
+  });
+  it('is still platinum with no charge', () => {
+    expect(read('PtBu3H', 0, 0).smiles).toContain('Pt');
+  });
+});
+
+describe('A minus beside a hydroxide complex or an acid', () => {
+  it('goes on the metal of a hydroxide complex, whose hydrogens stay', () => {
+    alone('Zn(OH)4', 'O[Zn-2](O)(O)O', -2);
+    alone('Sn(OH)6', 'O[Sn-2](O)(O)(O)(O)O', -2);
+    alone('Pb(OH)4', 'O[Pb-2](O)(O)O', -2);
+    expect([tip('Zn(OH)4', -2), tip('Ga(OH)4', -1), tip('Sn(OH)6', -2)]).toEqual(['H4O4Zn 2−', 'GaH4O4−', 'H6O6Sn 2−']);
+  });
+  it('goes on the oxygen or sulfur of the acid, not on carbon or a metal', () => {
+    alone('CH2CS2H', 'CC(=S)[S-]', -1);
+    alone('CH2COSH', 'CC(=O)[S-]', -1);
+    alone('CH2SO2H', 'C[S-](=O)=O', -1);
+    alone('Cu(CH2)3SO3', '[Cu]CCCS(=O)(=O)[O-]', -1);
+    joined('Cu(CH2)3SO3', 'C[Cu]CCCS(=O)(=O)[O-]', -1);
+  });
+});
+
+describe('A thiol between two atoms', () => {
+  it('is flagged: its S has four bonds with its hydrogen', () => {
+    for (const x of ['HSCH2CH2NH2', 'HSPh', 'HSCH2CH2SMe']) expect(read(x, 0, 2).warnings, x).toEqual([`S in “${x}” has 4 bonds (max 3)`]);
+    joined('HSCH2CH2NH2', 'CSCCN');
+  });
+});

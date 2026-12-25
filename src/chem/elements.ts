@@ -874,6 +874,15 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
   if (q === -2 && signed(-1) - signed(1) === 2) return -1;
   const ate = q === -1 ? ateAtom(atoms, used) : -1;
   if (ate >= 0) return ate;
+  // (a hydroxide complex, Zn(OH)4 2− or Sn(OH)6 2−: on its metal, as Al(OH)4 − has it, not on one of its oxygens)
+  const near = (i: number, order?: number): number[] => bonds.flatMap((b) => ((b.a === i || b.b === i) && (order === undefined || b.order === order) ? [b.a === i ? b.b : b.a] : []));
+  const metal = isMetal(atoms[head].z), on = near(head), chalcogen = (i: number) => [8, 16, 34].includes(atoms[i].z);
+  if (metal && on.length > 2 && on.length === atoms.length - 1 && on.every((i) => atoms[i].z === 8 && !atoms[i].charge && hasH(i))) return head;
+  // (a metal's alkylsulfonate or carboxylate, Cu(CH2)3SO3 −: on the acid's oxygen, not on the metal)
+  if (metal && q === -1 && on.length === 1) {
+    const acid = atoms.findIndex((x, i) => x.z === 8 && !x.charge && hasH(i) && near(i).some((k) => k !== head && !on.includes(k) && near(k, 2).some((o) => atoms[o].z === 8)));
+    if (acid >= 0) return acid;
+  }
   const u = Math.ceil(used[head] - 1e-6) + (atoms[head].hCount ?? 0);
   const most = maxValence(atoms[head].z, q);
   // (only when the charge would break that atom's valence: B of B(OH)3 − takes it with its four bonds)
@@ -883,8 +892,9 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
   const own = bonds.reduce((t, b) => t + (b.a === head || b.b === head ? b.order : 0), 0);
   // (an abbreviation's carbon first, MeCHCO2 −, too, and a halogen, ClCHCO2 −)
   if (q === -1 && [6, 9, 17, 35, 53].includes(atoms[head].z) && atoms[head].hCount !== 0 && used[head] <= own + 1e-6) {
-    const oh = acidSite(atoms, bonds, atoms.flatMap((x, i) => (i !== head && x.z === 8 && !x.charge && hasH(i) && bonds.some((b) => (b.a === i || b.b === i) && bonds.some((c) => c !== b && c.order === 2
-      && [c.a, c.b].includes(b.a === i ? b.b : b.a) && atoms[[c.a, c.b].find((y) => y !== (b.a === i ? b.b : b.a))!].z === 8)) ? [i] : [])));
+    // (a dithio or thio acid's S as well, CH2CS2 − and CH2COS −, and a sulfinic acid's, CH2SO2H −)
+    const oh = acidSite(atoms, bonds, atoms.flatMap((x, i) => (i !== head && chalcogen(i) && !x.charge && hasH(i)
+      && (near(i).some((k) => near(k, 2).some((o) => o !== i && chalcogen(o))) || (x.z !== 8 && near(i, 2).filter((o) => atoms[o].z === 8).length === 2)) ? [i] : [])));
     if (oh >= 0) return oh;
   }
   const oxoS = (atoms[head].z === 16 || atoms[head].z === 34) && (u === 4 || (u === 2 && q === -1));

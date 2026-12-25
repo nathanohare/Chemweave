@@ -177,8 +177,14 @@ export function labelTipJoins(doc: Doc, a: Atom): number[] {
   });
 }
 
-/** Whether a label reads only on its own, with no bond to give: MeCO2SiMe3, or (CH2PPh2)2, whose atoms have no room for one. */
-const readWholeOnly = (label: string): boolean =>
+/** Whether a label on its own is a molecule joined to nothing by an =O or =S written first: OPCl3, SPPh3, OSMe2. */
+const oxoFirst = (label: string): boolean => {
+  const g = /^[OS](?:P|S|As)/.test(label) ? labelGraph(label, 0) : null, on = g?.bonds.filter((b) => b.a === 0 || b.b === 0);
+  return on?.length === 1 && on[0].order === 2;
+};
+
+/** Whether a label reads only on its own, with no bond to give: MeCO2SiMe3, or (CH2PPh2)2, whose atoms have no room for one, or OPCl3. */
+const readWholeOnly = (label: string): boolean => oxoFirst(label) ||
   (!labelGraph(label, 1) || labelOverValent(label, 1).length > 0) && !!labelGraph(label, 0) && !labelOverValent(label, 0).length;
 
 /**

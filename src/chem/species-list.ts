@@ -138,9 +138,12 @@ const IONS: SpeciesEntry[] = [
   { names: ['NBu4', 'Bu4N', 'nBu4N', 'n-Bu4N', 'N(nBu)4', 'TBA'], smiles: 'CCCC[N+](CCCC)(CCCC)CCCC', name: 'tetrabutylammonium', kind: 'cation' },
   { names: ['HNEt3', 'Et3NH', 'NHEt3'], smiles: 'CC[NH+](CC)CC', name: 'triethylammonium', kind: 'cation' },
   { names: ['PPh4', 'Ph4P'], smiles: `[P+](${PH})(${PH})(${PH})${PH}`, name: 'tetraphenylphosphonium', kind: 'cation' },
-  { names: ['HPtBu3', 'tBu3PH', 'HP(tBu)3'], smiles: 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', name: 'tri-tert-butylphosphonium', kind: 'cation' },
+  { names: ['HPtBu3', 'tBu3PH', 'HP(tBu)3', 'PtBu3H', 'P(tBu)3H'], smiles: 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', name: 'tri-tert-butylphosphonium', kind: 'cation' },
   { names: ['PPN', '(Ph3P)2N', 'N(PPh3)2'], smiles: `${PH}P(${PH})(${PH})=[N+]=P(${PH})(${PH})${PH}`, name: 'bis(triphenylphosphine)iminium', kind: 'cation' },
   { names: ['pyH', 'PyH', 'HPy'], smiles: 'c1cc[nH+]cc1', name: 'pyridinium', kind: 'cation' },
+  // (each with its H on the nitrogen that holds no groups: the amidine's N=C, and the ring's)
+  { names: ['DBUH', 'HDBU'], smiles: 'C1CCC2=[NH+]CCCN2CC1', name: '1,8-diazabicyclo[5.4.0]undec-7-enium', kind: 'cation' },
+  { names: ['DMAPH', 'HDMAP'], smiles: 'CN(C)c1cc[nH+]cc1', name: '4-(dimethylamino)pyridinium', kind: 'cation' },
   { names: ['BMIM', 'bmim', '[bmim]', 'C4mim'], smiles: 'CCCCn1cc[n+](C)c1', name: '1-butyl-3-methylimidazolium', kind: 'cation' },
   { names: ['EMIM', 'emim', '[emim]', 'C2mim'], smiles: 'CCn1cc[n+](C)c1', name: '1-ethyl-3-methylimidazolium', kind: 'cation' },
   { names: ['Ph3C', 'Tr', 'Trt', 'CPh3'], smiles: `[C+](${PH})(${PH})${PH}`, name: 'trityl cation', kind: 'cation', needsSign: true },
