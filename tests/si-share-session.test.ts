@@ -433,6 +433,36 @@ describe('a shared SI project', () => {
     expect(reads).toBe(4);
   });
 
+  it('takes in a save to the project file that a disk whose times go in steps could have hidden', async () => {
+    const { cloud, a, b } = await two();
+    // (a disk that gives both saves one stamp: the same step, and the same length)
+    const at = a.now().getTime() * 1e6, same = (s: string | null): string | null => (s === null ? null : `${at}:1`);
+    const stamp = a.pc.stamp.bind(a.pc), project = a.pc.project.bind(a.pc);
+    a.pc.stamp = async () => same(await stamp());
+    a.pc.project = async () => { const got = await project(); return got && { ...got, stamp: same(got.stamp)! }; };
+    const only = async (): Promise<void> => { for (const { name } of await b.pc.changeFiles()) await b.pc.removeChange(name); settle(cloud); };
+    await b.yield(C2, '82').save(); await only();
+    await a.keep();
+    expect(a.percent(C2)).toBe('82');
+    await b.yield(C2, '83').save(); await only();
+    await a.keep();
+    expect(a.percent(C2)).toBe('83');
+  });
+
+  it('looks at a change file again while the step its stamp was read in is on', async () => {
+    const { cloud, a, b } = await two();
+    const at = a.now().getTime() * 1e6, was = a.pc.changeFiles.bind(a.pc);
+    a.pc.changeFiles = async () => (await was()).map((f) => ({ ...f, stamp: `${at}:1` }));
+    await b.yield(C2, '82').keep(); settle(cloud);
+    await a.keep();
+    expect(a.percent(C2)).toBe('82');
+    // (the same change file, saved again in the step it was read in: its stamp says nothing, so there is news)
+    await b.yield(C2, '83').keep(); settle(cloud);
+    expect(await a.session.isCurrent()).toBe(false);
+    await a.keep();
+    expect(a.percent(C2)).toBe('83');
+  });
+
   it('lists the Changes folder once for the look that the check for news brought on', async () => {
     const { cloud, a, b } = await two();
     await b.yield(C2, '82').keep(); settle(cloud);

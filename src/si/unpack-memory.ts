@@ -139,7 +139,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   }
   if (badName) throw new SiUnpackError(`${name} could not be opened in the web version: it holds a file named "${badName}". Open it in the desktop app.`);
   if (count > maxEntries) throw new SiUnpackError(`${name} holds too many files (${count}) to be an SI project.`);
-  if (tooBig) throw new SiUnpackError(`${name} unpacks to more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much for the web version to hold. Open it in the desktop app, which has no such limit.`);
+  if (tooBig) throw new SiUnpackError(`${name} unpacks to more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much for the web version to hold. Open it in the desktop app, which holds much more.`);
   let files: Record<string, Uint8Array>;
   try {
     files = unzipSync(bytes, { filter: (f) => entryPath(f.name) !== null });
@@ -345,7 +345,7 @@ function packable(folder: MemoryFolder, skip: readonly string[]): [string, Uint8
 export function reopenWarning(folder: MemoryFolder, skip: readonly string[] = []): string | null {
   const total = packable(folder, skip).reduce((a, [, b]) => a + b.length, 0);
   return total > MAX_UNPACKED
-    ? `${folder.where} holds more than ${Math.round(MAX_UNPACKED / 1024 ** 3 * 10) / 10} GB: the file was saved, but this web version can't open it again (the desktop app can). To open it here as well, keep the largest raw data files outside the project folder, and save it again.`
+    ? `${folder.where} holds more than ${Math.round(MAX_UNPACKED / 1024 ** 3 * 10) / 10} GB: the file was saved, but this web version can't open it again (the desktop app can). To open it here as well, move the largest raw data files out of the project folder, then save again.`
     : null;
 }
 
@@ -426,7 +426,7 @@ function packPlan(folder: MemoryFolder, skip: readonly string[], limits: PackLim
     count += 1;
     total += bytes.length;
     if (count > maxEntries) throw new SiUnpackError(`${folder.where} holds too many files (more than ${maxEntries}) to be saved as a project file.`);
-    if (total > maxBytes) throw new SiUnpackError(`${folder.where} holds more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much to be saved as a project file that can be opened again. Keep the largest raw data files outside the project folder, and save it again; the project folder itself is kept as it is.`);
+    if (total > maxBytes) throw new SiUnpackError(`${folder.where} holds more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much to be saved as a project file that can be opened again. Move the largest raw data files out of the project folder, then save again. Nothing in the folder was deleted.`);
     // (and the depth and folder paths the reader above refuses: a file saved over them could not be opened again)
     // (parts as the reader counts them: a backslash is a separator there too, and empty and "." parts are dropped)
     const parts = path.replace(/\\/g, '/').split('/').filter((p) => p !== '' && p !== '.');

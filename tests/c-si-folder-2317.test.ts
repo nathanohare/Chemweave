@@ -15,10 +15,10 @@ const folder = (): MemoryFolder => {
 describe('what the size limit of a project file says', () => {
   it('says what to do about a project this web version could not open again', () => {
     const said = reopenWarning(folder())!;
-    expect(said).toMatch(/keep the largest raw data files outside the project folder, and save it again/i);
+    expect(said).toMatch(/move the largest raw data files out of the project folder, then save again/i);
   });
 
   it('says what to do when the project is too large to be saved as a project file at all', () => {
-    expect(() => packMemory(folder(), [], { bytes: 100 })).toThrow(/Keep the largest raw data files outside the project folder, and save it again/);
+    expect(() => packMemory(folder(), [], { bytes: 100 })).toThrow(/Move the largest raw data files out of the project folder, then save again/);
   });
 });

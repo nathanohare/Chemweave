@@ -87,7 +87,7 @@ class Shared {
 }
 
 const DISPLAYS: readonly Display[] = ['all', 'simple', 'none'];
-/** How often, and how long at most, a review step waits for what is being typed or coming in (it doubles each time). */
+/** How often a review step tries again while something is being typed or coming in, and the first wait between tries, which doubles each time (3.1 seconds in all). */
 const LATER_TRIES = 5, LATER_WAIT_MS = 100;
 const read = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* (not kept) */ } };
@@ -276,6 +276,8 @@ export class SiReview {
       // to click again for something they can do nothing about)
       for (let i = 0; i < LATER_TRIES && got.problems.some((p) => p.what === 'later'); i++) {
         await this.rest(LATER_WAIT_MS * 2 ** i);
+        // (the project was saved as another file, or closed, while it waited: what it would do is of the project it was shown for)
+        if (this.of.get(s.p) !== s) throw new Error('The project was saved as another file, so nothing was changed. Try again on the project as it is now.');
         got = await this.host.run(s.p, f);
       }
       if (got.missing.length) throw new Error(`That version needs ${got.missing.slice(0, 3).join(', ')}, which was not kept, so nothing was changed.`);
