@@ -414,6 +414,8 @@ function settle(spectra: ImportedSpectrum[]): void {
 // STEREO (si-import.ts) without its "?", ending the text before the ID, itself not inside a word
 const STEREO_BEFORE = /(?:^|[^\w-])(?:\((?:[RSEZ](?:,\s*[RSEZ])*|rac|RS|DL|D,L|rel|ent|±|[+−-])\)-|(?:rac|rel|ent|DL|D,L)-|\(±\)-)$/;
 const WORDLIKE = /[\w-]/;
+// What says the ID's structure is racemic, written after it (STEREO_AFTER in si-import.ts)
+const STEREO_AFTER_ID = /^(?:[-\s]?\((?:rac|rel|RS|±)\)|-(?:rac|rel))(?![\w-])/;
 const ID_THEN_NUCLEUS = /^\d{1,3}[A-Z]/;
 // a figure's, scheme's, table's or page's number written before the place ("Figure S1", "Fig. 2", "page S5"): not an ID
 const NUMBERED_BEFORE = /(?:^|[^\w])(?:Figures?|Figs?\.?|Schemes?|Tables?|Charts?|Pages?|pp?\.)\s*$/i;
@@ -430,7 +432,7 @@ function idPlaces(text: string, cid: string): number[] {
   const out: number[] = [];
   for (let at = text.indexOf(cid); at >= 0; at = text.indexOf(cid, at + 1)) {
     const end = at + cid.length;
-    const after = end >= text.length || !WORDLIKE.test(text[end]) || ID_THEN_NUCLEUS.test(text.slice(end));
+    const after = end >= text.length || !WORDLIKE.test(text[end]) || ID_THEN_NUCLEUS.test(text.slice(end)) || STEREO_AFTER_ID.test(text.slice(end));
     const before = at === 0 || !WORDLIKE.test(text[at - 1]) || STEREO_BEFORE.test(text.slice(Math.max(0, at - 40), at));
     if (after && before && !NUMBERED_BEFORE.test(text.slice(Math.max(0, at - 12), at))) out.push(at);
   }

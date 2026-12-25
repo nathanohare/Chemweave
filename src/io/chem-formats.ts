@@ -42,7 +42,7 @@ import { allSpecies, captionReading, captionSpecies, loneIonAsFiled, placeSpecie
 import { newBracketPair } from '../editor/groups';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
-import { expandNumbered, numberedLeft, repeatCount, repeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
+import { expandNumbered, numberedLeft, repeatCount, repeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, withoutStates } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { parseNoDoctype, xmlChars } from './xml';
 import { labelJoinAt, atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, linkRead, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
@@ -3277,7 +3277,8 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
   }
   // (each structure's chiral flag, worked out once for the whole file; review F1c-R12)
   const owners = flagOwners(doc);
-  const repeats = repeatGroups(doc);
+  // (brackets that only mark a transition state or a radical repeat nothing: no file has a place for them)
+  const repeats = withoutStates(repeatGroups(doc));
   // (one budget of atoms drawn out for the whole file, over every structure; outside review of #1285)
   const budget = { left: REPEAT_FILE_CAP };
   const grown: { was: { x1: number; y1: number; x2: number; y2: number }; by: { right: number; left: number; up: number; down: number }; mol: FMol }[] = [];

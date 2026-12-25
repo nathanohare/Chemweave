@@ -9,9 +9,11 @@ import { toMolfile } from '../src/chem/molfile';
 import { ionOfOneMass } from '../src/chem/species';
 import { saysItBreaksDown } from '../src/chem/source-values';
 import { bareId, isIdLabel } from '../src/si/si-import';
+import { writeSdfFile } from '../src/io/chem-formats';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { Doc } from '../src/model';
+import { bracketsAround } from '../src/objects';
 import { applyView, type CustomView } from '../src/sheet/views';
 import { parseRange } from '../src/sheet/refs';
 import { Workbook } from '../src/sheet/workbook';
@@ -123,5 +125,26 @@ describe('a compound ID in an SI project', () => {
     expect(bareId('3-rac')).toBe('3');
     expect(bareId('3a (rac)')).toBe('3a');
     expect(isIdLabel('3 rel to 4')).toBe(false);
+  });
+});
+
+describe('a file another program wrote', () => {
+  it('keeps the mass of an atom whose charge only its label shows', () => {
+    const node = '<?xml version="1.0"?><CDXML CreationProgram="ChemDraw 25.0.2.14"><page id="1"><fragment id="2"><n id="3" p="0 0" Element="8" NumHydrogens="0" Isotope="18"><t><s>¹⁸O⁻</s></t></n></fragment></page></CDXML>';
+    const atom = [...readCdxml(node).doc.atoms.values()][0];
+    expect(atom.isotope).toBe(18);
+  });
+});
+
+describe('a bracket that only marks a transition state', () => {
+  it('is no repeat unit in an SD file either', () => {
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const at = [0, 14, 28, 42].map((x) => doc.addAtom(100 + x, 100).id);
+      for (let i = 1; i < 4; i++) doc.addBond(at[i - 1], at[i], 1);
+      const [l, r] = bracketsAround({ x1: 108, y1: 90, x2: 134, y2: 110 }, 'square');
+      doc.addShape(l); doc.addShape({ ...r, repeat: '‡' });
+    });
+    expect(writeSdfFile(doc).text).not.toContain('SRU');
   });
 });

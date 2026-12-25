@@ -360,11 +360,25 @@ export function fillOf(e: Element): 'dark' | 'pale' | null {
   // (bgcolor's color may be written without its #)
   const image = styleDecl(e, 'background-image'), color = styleDecl(e, 'background-color', 'background') ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old);
   // (a gradient lies over the color)
-  return fillIn(`${image ?? ''} ${color ?? ''}`);
+  // (each cut on its own, so a long gradient can't cut off the color under it)
+  const short = (s: string) => s.replace(ADDRESS, ' ').slice(0, 500);
+  return fillIn(`${short(image ?? '')} ${short(color ?? '')}`);
+}
+
+/** A color mixed in the style (color-mix(), light-dark()) as the color most of the mixture is; null where none of it can be read. */
+function mixedColor(word: string): [number, number, number, number] | null {
+  const inside = word.slice(word.indexOf('(') + 1).replace(/\)$/, '').replace(/^\s*in\s+[^,]{1,40},?/i, '');
+  const parts: { c: [number, number, number, number]; share: number }[] = [];
+  for (const part of inside.split(/,(?![^()]*\))/)) {
+    const share = /(\d{1,3}(?:\.\d+)?)%/.exec(part);
+    const c = colorChannels(part.replace(/\s*\d{1,3}(?:\.\d+)?%\s*/, ' ').trim());
+    if (c) parts.push({ c, share: share ? Number(share[1]) : 50 });
+  }
+  return parts.length ? parts.reduce((m, p) => (p.share > m.share ? p : m)).c : null;
 }
 
 /** An address in a CSS value, in quotes or not. */
-const ADDRESS = /url\(\s*(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|[^)"']*)[^)]*\)?/gi;
+const ADDRESS = /url\(\s*(?:"[^"\\]*(?:\\[\s\S][^"\\]*)*"|'[^'\\]*(?:\\[\s\S][^'\\]*)*'|[^)"']*)[^)]*\)?/gi;
 
 /**
  * Whether a CSS background is dark or pale; null with no color, or a see-through one. A gradient lies over the color: it is
@@ -387,7 +401,8 @@ function fillIn(background: string): 'dark' | 'pale' | null {
       word = css.slice(m.index, end);
       words.lastIndex = end;
     }
-    const c = colorChannels(word);
+    // (a color mixed in the style, which colorChannels can't read: the one most of the mixture is)
+    const c = colorChannels(word) ?? (/^(?:color-mix|light-dark)\(/i.test(word) ? mixedColor(word) : null);
     if (!c) continue;
     // (one more see-through than not leaves what is behind it to go by)
     const got = c[3] < 0.5 ? null : pale(c) ? 'pale' : 'dark';

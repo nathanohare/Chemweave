@@ -766,8 +766,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         bare = bare.slice(ownMass);
         // (O₂⁻, NH₄⁺ or H₃O⁺ with its count lowered as a character of its own: O2, NH4 or H3O with its charge beside it, which is drawn the same and read as the ion)
         txt = bare !== txt && /^(?:[A-Z][a-z]?H?[₀-₉]{1,2}|H[₀-₉]{1,2}[A-Z][a-z]?)$/.test(bare) ? bare.normalize('NFKC') : bare;
-        // (an ion saved without its charge, as O⁻, which would be hydroxide with it: its mass typed before it, ¹⁸O⁻, is this one)
-        if (atom.isotope && !atom.charge && (!type || type === 'Element')) {
+        // (an ion this program saved without its charge, as O⁻, which would be hydroxide with it: its mass typed before it, ¹⁸O⁻, is this one)
+        if (ownFile && atom.isotope && !atom.charge && (!type || type === 'Element')) {
           const ion = ionOfOneMass(shown, 0);
           if (ion?.iso === atom.isotope && ion.z === atom.z) atom.isotope = 0;
         }
