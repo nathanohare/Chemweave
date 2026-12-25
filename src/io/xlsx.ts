@@ -1175,9 +1175,18 @@ export async function writeXlsx(book: Workbook, deps: XlsxPictures, opts: { macr
   // (the notes are said from this first pass: the copy keeps the ChemDraw objects it wrote, so the
   // second doesn't write them again; each note is said once)
   const copy = (await readXlsx(await writeBook(book, deps, opts))).book;
-  // (with what works out chemistry, or the structures' values and the formulas of them would be emptied by the renaming)
+  // (with what works out chemistry, and the very structures it has answers for: read again they have new ids, whose answers
+  // aren't there yet, and the renaming would leave #BUSY! or #VALUE! where the structures' values and the formulas of them were)
   copy.chem = book.chem;
-  copy.build(() => { for (const [i, name] of fixes) copy.sheets[i].rename(name); });
+  copy.build(() => {
+    copy.sheets.forEach((sh, i) => {
+      for (const [k, c] of [...sh.cells]) {
+        const own = c.structure && book.sheets[i].cells.get(k)?.structure;
+        if (own) sh.setCell(rowOf(k), colOf(k), { ...c, structure: own });
+      }
+    });
+    for (const [i, name] of fixes) copy.sheets[i].rename(name);
+  });
   return writeBook(copy, deps, opts);
 }
 

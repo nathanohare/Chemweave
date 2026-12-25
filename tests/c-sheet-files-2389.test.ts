@@ -17,6 +17,7 @@ import { restoreSheet, STILL } from '../src/io/xlsx-relocate';
 import type { Chart } from '../src/sheet/chart';
 import { newChartBox } from '../src/sheet/chart-box';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from '../src/sheet/layout';
+import { ERR } from '../src/sheet/values';
 import { makeStructure, Sheet, Workbook } from '../src/sheet/workbook';
 
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -78,6 +79,11 @@ describe('an Excel file', () => {
     const { book: back } = await readXlsx(await writeXlsx(book, PICTURES as never));
     expect(was).toBe('CCO');
     expect([back.sheet.name, strFromU8(unzipSync(await writeXlsx(book, PICTURES as never))['xl/worksheets/sheet1.xml']).includes('CCO')]).toEqual(['a_b', true]);
+    // (as the app's engine is: it has the answers of the structures it was asked about, and says busy of any other)
+    const known = s.cell(0, 0)!.structure!.id;
+    book.chem = { structure: (x: { id: number }) => (x.id === known ? { smiles: 'CCO', props: {} } : ERR.busy()), smiles: () => null, version: 0 } as never;
+    const xml = strFromU8(unzipSync(await writeXlsx(book, PICTURES as never))['xl/worksheets/sheet1.xml']);
+    expect([xml.includes('CCO'), /#(?:VALUE|BUSY)!/.test(xml)]).toEqual([true, false]);
   });
 
   it('leaves out a rule of its own part whose cells or looks are no cells or looks there are', async () => {
@@ -143,6 +149,12 @@ describe('an Excel file', () => {
     const open = excel(`<sheetData/><oleObjects><oleObject progId="Word.Document.12" shapeId="1025" r:id="o"><objectPr><anchor>${'<from/>'.repeat(2000)}${'x'.repeat(400_000)}<col>1</col><row>1</row><to/><col>2</col><row>2</row></anchor></objectPr></oleObject></oleObjects>`, { 'xl/embeddings/o.docx': 'made up' }, `<Relationship Id="o" Type="${R}/package" Target="../embeddings/o.docx"/>`);
     expect(await took(() => readXlsx(open))).toBeLessThan(3000);
     expect(sheet.ole!.map((x) => [x.progId, x.at])).toEqual([['Word.Document.12', undefined]]);
+    // (nor when the shape of its old drawing has thousands of tags that aren't finished)
+    const shape = `<v:shape id="_x0000_s1025">${'<from '.repeat(60_000)}<x:ClientData><x:Anchor>1, 0, 1, 0, 3, 0, 4, 0</x:Anchor></x:ClientData></v:shape>`;
+    const old = excel(`<sheetData/><oleObjects><oleObject progId="Word.Document.12" shapeId="1025" r:id="o"/></oleObjects><legacyDrawing r:id="v"/>`, { 'xl/embeddings/o.docx': 'made up', 'xl/drawings/v.vml': `<xml>${shape}</xml>` },
+      `<Relationship Id="o" Type="${R}/package" Target="../embeddings/o.docx"/><Relationship Id="v" Type="${R}/vmlDrawing" Target="../drawings/v.vml"/>`);
+    expect(await took(async () => { sheet = (await readXlsx(old)).book.sheet; })).toBeLessThan(3000);
+    expect(sheet.ole!.map((x) => x.at)).toEqual([[1, 1, 3, 4]]);
   }, 60_000);
 
   it('opens with sparklines and custom views on cells past the sheet, and is saved again', async () => {
@@ -242,4 +254,10 @@ describe('an OpenDocument spreadsheet', () => {
     expect(looked).toBeGreaterThan(200_000);
     expect(looked).toBeLessThanOrEqual(8_000_000); // (each cell read twice: for the values shown, then to see that the same rows hide)
   }, 60_000);
+
+  it('has no filter from a range that starts past its last row', () => {
+    const filter = '<table:database-range table:name="f" table:target-range-address="S.A10:S.A20"><table:filter><table:filter-condition table:field-number="0" table:value="z" table:operator="="/></table:filter></table:database-range>';
+    const { book } = open(`<table:table-row>${num(1)}</table:table-row><table:table-row table:visibility="filter">${num(1)}</table:table-row></table:table><table:database-ranges>${filter}</table:database-ranges><table:table table:name="T">`);
+    expect(book.sheets[0].filter).toBeNull();
+  });
 });
