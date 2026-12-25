@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+//
+// Coordinators #2200: labels typed as formulas, on a metal or with their groups written from the far end. The chemistry
+// engine (RDKit) compares each with a SMILES written out by hand from what the formula says (no source needed: a group
+// has the atoms its formula writes, and the oxidation states follow from the charges of the anions named).
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { Doc } from '../src/model';
+import { toMolfile } from '../src/chem/molfile';
+import { atomWarnings } from '../src/chem/warnings';
+import { countElectrons } from '../src/chem/electrons';
+import { readSpecies, speciesFormula } from '../src/chem/species';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+const canon = (s: string): string | null => {
+  const m = RDKit.get_mol(s);
+  if (!m) return null;
+  const out = m.get_smiles();
+  m.delete();
+  return out;
+};
+/** A label with its charge beside it, joined to a methyl (`joined`) or on its own. */
+function label(text: string, charge = 0, joined = true) {
+  const doc = new Doc();
+  let id = 0;
+  doc.edit('d', () => {
+    id = doc.addAtom(0, 0, 6, { label: text, ...(charge ? { charge } : {}) }).id;
+    if (joined) doc.addBond(doc.addAtom(-20, 0, 6).id, id, 1);
+  });
+  return { doc, id, atom: doc.atoms.get(id)! };
+}
+const engine = (doc: Doc) => canon(toMolfile(doc, [...doc.atoms.keys()]).molblock);
+const read = (text: string, charge = 0, joined = true) => { const d = label(text, charge, joined); return { smiles: engine(d.doc), warnings: atomWarnings(d.doc, d.atom) }; };
+const good = (s: string) => ({ smiles: canon(s), warnings: [] });
+const same = (text: string, smiles: string, joined = false) => expect(read(text, 0, joined), text).toEqual(good(smiles));
+const formula = (text: string) => { const s = readSpecies(text); return s ? speciesFormula(s) : null; };
+const state = (text: string) => { const d = label(text, 0, false); return countElectrons(d.doc, d.id).map((c) => [c.oxidation, c.notes]); };
+const doubt = 'may be read wrongly';
+
+describe('An acid anion on a metal', () => {
+  it('is one ligand with its hydrogen at the end or a group after it', () => {
+    same('CuSO4H', '[Cu]OS(=O)(=O)O');
+    same('CuCO3H', '[Cu]OC(=O)O');
+    same('CuSO4Me', '[Cu]OS(=O)(=O)OC');
+    same('CuCO3Me', '[Cu]OC(=O)OC');
+    same('PdSO3NH2', '[Pd]OS(=O)(=O)N');
+    same('CuSO4H', 'C[Cu]OS(=O)(=O)O', true);
+    // (as with the H first)
+    for (const [a, b] of [['CuSO4H', 'CuHSO4'], ['CuCO3H', 'CuHCO3'], ['CuSO3H', 'CuHSO3']]) expect(read(a, 0, false), a).toEqual(read(b, 0, false));
+  });
+  it('is not taken from the end of a chain or a ring on the metal', () => {
+    same('Cu(CH2)3SO3H', '[Cu]CCCS(=O)(=O)O');
+    same('PdC6H4SO3H', '[Pd]c1ccc(S(=O)(=O)O)cc1');
+  });
+  it('is a sulfite after COD or Cp, not a sulfur and three oxygens', () => {
+    expect(formula('PdCODSO3')).toBe('C8H12O3PdS');
+    expect(formula('RuCpSO3')).toBe('C5H5O3RuS');
+    same('RuCpSO3', '[Ru]1(C2C=CC=C2)OS(=O)O1');
+  });
+});
+
+describe('A peroxide before its metal', () => {
+  it('is on it by both oxygens', () => {
+    expect(read('(O2)Pt(PPh3)2', 0, false)).toEqual(read('Pt(O2)(PPh3)2', 0, false));
+    expect(state('(O2)Pt(PPh3)2')).toEqual([[2, []]]);
+  });
+});
+
+describe('An oxygen on a metal that is given a hydrogen', () => {
+  it('is said', () => {
+    for (const text of ['TiO3', 'AlO2', 'CuSO3Na']) expect(read(text, 0, false).warnings.join(' '), text).toContain(doubt);
+    for (const text of ['TiO3', 'NiO3', 'TiS3', 'ZnO']) expect(read(text, 0, true).warnings.join(' '), text).toContain(doubt);
+  });
+  it('but not where none is', () => {
+    for (const text of ['TiO2', 'CrO3', 'OsO4', 'ZnO', 'CuO', 'Al2O3', 'Fe2O3', 'PdOMe', 'Pd(OH)2', 'PdOH', 'TiS3', 'AlO2-']) expect(read(text, 0, false).warnings, text).toEqual([]);
+  });
+});
+
+describe('Groups in brackets written from their far end', () => {
+  it('are joined by the end next to the bracket', () => {
+    same('N(CF3CH2)3', 'N(CC(F)(F)F)(CC(F)(F)F)CC(F)(F)F');
+    same('P(CF3CH2)3', 'P(CC(F)(F)F)(CC(F)(F)F)CC(F)(F)F');
+    same('P(CF3CH2O)3', 'P(OCC(F)(F)F)(OCC(F)(F)F)OCC(F)(F)F');
+    same('N(PhCO)2', 'CN(C(=O)c1ccccc1)C(=O)c1ccccc1', true);
+    same('N(CF3CO)2', 'CN(C(=O)C(F)(F)F)C(=O)C(F)(F)F', true);
+    same('N(ClCH2CH2)2', 'CN(CCCl)CCCl', true);
+    same('Zr(PhCH2)4', '[Zr](Cc1ccccc1)(Cc1ccccc1)(Cc1ccccc1)Cc1ccccc1');
+  });
+  it('and ones written from the atom out are as they were', () => {
+    same('N(CH2CF3)3', 'N(CC(F)(F)F)(CC(F)(F)F)CC(F)(F)F');
+    same('N(CH2CH2Cl)2', 'CN(CCCl)CCCl', true);
+    same('N(COPh)2', 'CN(C(=O)c1ccccc1)C(=O)c1ccccc1', true);
+  });
+});
+
+describe('A porphyrin on a metal without brackets', () => {
+  it('is the porphyrin, not tritium and phosphorus', () => {
+    for (const [a, b] of [['ZnTPP', 'Zn(TPP)'], ['CuTPP', 'Cu(TPP)'], ['FeTPPCl', 'Fe(TPP)Cl'], ['ZnOEP', 'Zn(OEP)']]) {
+      expect(read(a, 0, false), a).toEqual(read(b, 0, false));
+      expect(formula(a), a).toBe(formula(b));
+    }
+    // (tetraphenylporphyrin is C44H30N4 and octaethylporphyrin C36H46N4; each gives up two H)
+    expect(formula('ZnTPP')).toBe('C44H28N4Zn');
+    expect(formula('ZnOEP')).toBe('C36H44N4Zn');
+  });
+});
+
+describe('Electron Count', () => {
+  it('reads an alkoxide of vanadium(V), a sulfamate and an alkyl sulfate as what they are', () => {
+    expect(state('VO3Me')).toEqual([[5, []]]);
+    expect(state('PdSO3NH2')).toEqual([[1, []]]);
+    expect(state('CuSO4Me')).toEqual([[1, []]]);
+    // (methyltrioxorhenium has its methyl on the metal)
+    expect(state('ReO3Me')).toEqual([[7, []]]);
+  });
+});

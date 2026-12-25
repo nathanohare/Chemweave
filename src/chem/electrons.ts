@@ -273,7 +273,8 @@ function organicAnions(label: string): string {
   // (with a sulfonate on the ring, PdOC6H4SO3Me)
   if (aryl > 0 && label.startsWith('SO3', aryl)) aryl = organic(aryl + 3);
   if (ends(aryl)) return as('OPh', aryl);
-  return label.replace(/^([A-Z][a-z]?)SO3(?=\()/, '$1(SO3)');
+  // (an alkoxide of a dioxovanadium(V), VO3Me, as the label reader reads it: not a methyl on a trioxide, as in ReO3Me)
+  return label.replace(/^([A-Z][a-z]?)SO3(?=\()/, '$1(SO3)').replace(/^VO3(?=(?:Me|Et|[in]?Pr|[nt]?Bu)$)/, 'VO2O');
 }
 
 /**
@@ -320,6 +321,9 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     return parts && { ...parts, charge: plain.charge };
   }
   label = plain.text;
+  // (a peroxide before its metal, (O2)Pt(PPh3)2, as Pt(O2)(PPh3)2: labels.ts metalAnions)
+  const peroxo = /^\(O2\)([A-Z][a-z]?)(?=[([A-Z])/.exec(label);
+  if (peroxo && isMetal(elementNumber(peroxo[1]) ?? 0)) label = `${peroxo[1]}(O2)${label.slice(peroxo[0].length)}`;
   // (solvent after a raised dot: read only where the label says what is on the metal, as [Cu(NH3)4]SO4·H2O does
   // and CuSO4·5H2O, with four of its waters on the copper, doesn't)
   const { main, beside } = splitBeside(label);
@@ -602,6 +606,8 @@ const SPELLED_ANIONS: Record<string, number> = Object.assign(Object.create(null)
   // HCO3⁻ one X, hydrogen phosphate HPO4²⁻ two, dihydrogen phosphate H2PO4⁻ one, not a hydride
   // beside the anion; and triflate written out, OSO2CF3, CF3SO3⁻, one)
   HSO4: 1, SO4H: 1, HSO3: 1, HCO3: 1, CO3H: 1, HPO4: 2, PO4H: 2, H2PO4: 1, PO4H2: 1, OSO2CF3: 1,
+  // (sulfamate and methyl sulfate, H2NSO3⁻ and MeOSO3⁻, one X)
+  SO3NH2: 1, SO3H: 1, SO4Me: 1, CO3Me: 1,
   // (a nitrite bonded by its O, nitrito: one X (Red Book, IR-9.2.3.3), not an oxide beside a nitrosyl)
   ONO: 1,
 });

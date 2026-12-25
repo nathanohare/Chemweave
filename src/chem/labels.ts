@@ -746,6 +746,10 @@ export function tokenize(label: string): Token[] {
       // (nor is one that spells elements, Pd(PNP)Cl2 or Fe(TPP), those elements on a metal; NCN is cyanamide as often as the pincer)
       tok = { kind: 'nick', text: alone, count: 1, charge: '' };
       i += alone.length;
+    } else if (/^(?:TPP|OEP)(?![a-z])/.test(rest) && isMetal(elementNumber(out[out.length - 1]?.text ?? '') ?? 0)) {
+      // (the porphyrin on its metal without brackets, ZnTPP as Zn(TPP), not a tritium and two phosphorus)
+      tok = { kind: 'nick', text: rest.slice(0, 3), count: 1, charge: '' };
+      i += 3;
     } else if (whole.length === 1 && whole[0].kind === 'nick') {
       tok = whole[0];
       i += tok.text.length;
@@ -2404,6 +2408,9 @@ const OXYANION_LIGANDS: Record<string, { smiles: string; ends: number[] } | unde
  * label's bond: Cu2SO4 on a structure.
  */
 function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
+  // (a peroxide written before its metal, (O2)Pt(PPh3)2, is on it by both its O, as in Pt(O2)(PPh3)2)
+  const [o2, after] = items;
+  if (after && !isBond(o2) && 'group' in o2 && o2.count === 1 && !o2.charge && o2.group.length === 1 && plainItem(o2.group[0], 'O', 2) && plainItem(after, undefined, 1) && isMetal(elementNumber(after.tok.text) ?? 0)) return metalAnions([after, o2, ...items.slice(2)], ext, charge);
   const [m] = items;
   const metal = !!m && 'tok' in m && m.tok.kind === 'el' && isMetal(elementNumber(m.tok.text) ?? 0) && !ALKALI.has(m.tok.text) ? m.tok : null;
   if (!metal || items.length < 2) return items;
@@ -2457,7 +2464,7 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
       i++;
       continue;
     }
-    const acid = hydroxide ? null : acidAnion(run), sulfonate = acid || !(starts(i) || carbonNick(it) || plainItem(it, 'C')) ? null : sulfonateAnion(run);
+    const acid = hydroxide ? null : acidAnion(run) ?? (starts(i) && !isLinker(before) ? acidAnionBack(run) : null), sulfonate = acid || !(starts(i) || carbonNick(it) || plainItem(it, 'C')) ? null : sulfonateAnion(run);
     // (OMs, OTs and OPh, one ligand each, not an oxo with a sulfonyl or aryl on the metal; but VOPc is an oxo's)
     // (two of them without brackets, PdPPh3OAc2 or PdOAc2, or one with the complex's charge, PdOAc-: each an acetate, no oxo with two acetyls)
     if (starts(i) && plainItem(it, 'O', 1) && next && 'tok' in next && (/^(?:Ac|Piv|Bz|Tf|Ts|Ms)$/.test(next.tok.text) || (next.tok.text === 'Ph' && next.tok.count <= 1)) && (next.tok.count > 1 || next.tok.charge) && next.tok.count < 5) {
@@ -2479,7 +2486,7 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
     // (nor an SO3 at the end of a chain on the metal, the CH2 of Cu(CH2)3SO3: a sulfonic acid)
     if (run.length === 2 && run.every((x) => plainItem(x)) && OXYANION_BONDS[name] && OXYANION_LIGANDS[name] && !(name === 'SO3' && isLinker(before))
       && (i === 1 || !isH(before) || isHydroxide(items[i - 2], before))
-      && (name !== 'SO3' || i === 1 || isH(before) || (!isBond(before) && 'group' in before) || /^(?:O|F|Cl|Br|I)\d?$/.test(itemText(before)) && items.slice(1, i).every((x) => itemText(x) !== 'C'))) {
+      && (name !== 'SO3' || i === 1 || isH(before) || ligandNick(before) || (!isBond(before) && 'group' in before) || /^(?:O|F|Cl|Br|I)\d?$/.test(itemText(before)) && items.slice(1, i).every((x) => itemText(x) !== 'C'))) {
       out.push({ group: run, count: 1, charge: '' });
       i++;
       continue;
@@ -2627,6 +2634,31 @@ function acidAnion(items: Item[]): Item[] | null {
   // (hydrogen sulfite is O–S(=O)–OH, not a sulfonic acid's S–H)
   if (c.tok.text === 'S' && o.tok.count === 3) return [one, c, { group: [one], count: 1, charge: '' }, { group: [one, h], count: 1, charge: '' }];
   return [one, c, { tok: { ...o.tok, count: o.tok.count - 1 } }, h];
+}
+
+/**
+ * A group in brackets written from its far end after the atom it is on, N(PhCH2)3, P(CF3CH2)3 or N(PhCO)2, joined by its last
+ * CH2, CO or CH2O: its first group, which makes one bond, has none for that atom. `items` itself for any other label.
+ */
+function groupsBack(items: Item[]): Item[] {
+  const back = (it: Item, i: number): boolean => {
+    if (!i || isBond(it) || !('group' in it) || it.rev || it.hang || it.charge) return false;
+    const first = it.group[0], on = sulfurNick(first) || ['F', 'Cl', 'Br', 'I'].some((x) => plainItem(first, x, 1)) ? 1 : organyl(it.group, 0);
+    return on > 0 && /^(?:(?:CH2)+O?|CO)$/.test(it.group.slice(on).map((x) => (plainItem(x) ? itemText(x) : '?')).join(''));
+  };
+  return items.some(back) ? items.map((it, i) => (back(it, i) ? { ...it, rev: true } as Item : it)) : items;
+}
+
+/** An abbreviation of a neutral ligand or a Cp, after which a new ligand of the metal starts: the COD of PdCODSO3. */
+const ligandNick = (it: Item | undefined): boolean => !!it && 'tok' in it && it.tok.kind === 'nick' && !it.tok.charge && (/^Cp/.test(it.tok.text) || L_LIGANDS.has(it.tok.text) || L_LIGAND_NAMES.has(it.tok.text));
+
+/** The same anions with the H at the end, CuSO4H, CuSO3H and CuCO3H, and an alkyl sulfate or carbonate, CuSO4Me: on the metal by an O, not S and O atoms each on it. */
+function acidAnionBack(items: Item[]): Item[] | null {
+  const [c, o, h] = items;
+  if (items.length === 3 && plainItem(h, 'H', 1)) return acidAnion([h, c, o]);
+  if (!(plainItem(c, 'S', 1) && plainItem(o, 'O', 4)) && !(plainItem(c, 'C', 1) && plainItem(o, 'O', 3))) return null;
+  const n = organyl(items, 2), one: Item = { tok: { ...o.tok, count: 1, explicit: false } };
+  return n && items.length === 2 + n ? [one, c, { tok: { ...o.tok, count: o.tok.count - 2 } }, one, ...items.slice(2)] : null;
 }
 
 /**
@@ -2805,7 +2837,8 @@ function sulfonateAnion(items: Item[]): Item[] | null {
   // (not the sulfonic acid of a phenylene on the metal, PdC6H4SO3)
   if (n < 3 || itemText(items[0]) === 'C6H4') return null;
   const [a, b] = items, [y, z] = items.slice(-2);
-  if (plainItem(a, 'S', 1) && plainItem(b, 'O', 3) && carbon(items[2])) return made(b, a, items.slice(2));
+  // (a sulfamate too, SO3NH2)
+  if (plainItem(a, 'S', 1) && plainItem(b, 'O', 3) && (carbon(items[2]) || plainItem(items[2], 'N', 1))) return made(b, a, items.slice(2));
   if (plainItem(a, 'O', 3) && plainItem(b, 'S', 1) && carbon(items[2])) return made(a, b, items.slice(2));
   if (plainItem(y, 'S', 1) && plainItem(z, 'O', 3) && (carbon(a) || (n > 3 && terminal(a) && isPhenylene(items[n - 3])))) {
     const on = acylBefore(items.slice(0, -2));
@@ -2973,6 +3006,12 @@ class LabelBuilder {
   fillsWritten(): boolean {
     return this.g.atoms.some((a, i) => (a.z === 6 || a.z === 14) && !a.dummy && !a.aromatic && !!a.hCount && !this.body.has(i) && !this.heads.has(i) && implicitHydrogens(a.z, this.used(i), a.charge) > 0
       && !this.g.bonds.some((b) => (b.a === i || b.b === i) && isMetal(this.g.atoms[b.a === i ? b.b : b.a].z)));
+  }
+
+  /** Would an O or S written on a metal in the label with no hydrogen be given one (TiO3, AlO2)? */
+  fillsOnMetal(): boolean {
+    return this.g.atoms.some((a, i) => (a.z === 8 || a.z === 16) && !a.dummy && !a.charge && a.hCount === undefined && !this.body.has(i) && !this.heads.has(i) && this.open(i) > 0
+      && this.g.bonds.some((b) => (b.a === i || b.b === i) && isMetal(this.g.atoms[b.a === i ? b.b : b.a].z)));
   }
 
   /** Does it join two O to each other? */
@@ -5736,6 +5775,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   // an abbreviation is read as one token, so a second bond to it shows up as too many bonds
   if (nick) items = [{ tok: { kind: 'nick', text: nick, count: 1, charge: '' } }];
   if (items) items = metalAnions(items, ext, charge);
+  if (items) items = groupsBack(items);
   if (items) {
     const b = new LabelBuilder(ext);
     if (!b.metalOxyanion(items)) b.seq(items);
@@ -6622,7 +6662,7 @@ function doubtOf(label: string, b: LabelBuilder, g: MiniGraph, ext: number): Lab
   if (g.atoms.length < 2) return undefined;
   if (b.joinsOxygens() && !PEROXIDE.test(label) && (ext || !/SO5$/.test(label))) return 'oxygens';
   // (dinitrogen on a double bond is a diazo group, C=N⁺=N⁻)
-  return ext > 0 && label !== 'N2' && (b.fillsAny(true) || b.fillsWritten()) ? 'hydrogens' : undefined;
+  return ext > 0 && label !== 'N2' && (b.fillsAny(true) || b.fillsWritten()) || b.fillsOnMetal() ? 'hydrogens' : undefined;
 }
 
 /** Whether a label written out gives a metal its pair from an atom that has none: a carbon or silicon with all four of its bonds single or to an O (EtO2CCH=CH2, Me4Si), a nitro's N or a sulfone's S. */
