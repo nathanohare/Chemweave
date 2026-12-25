@@ -107,9 +107,9 @@ function hasElementList(frag: Element): boolean {
   return Array.from(frag.getElementsByTagName('n')).some((n) => ['ElementList', 'ElementListNickname'].includes(n.getAttribute('NodeType') ?? '') || n.hasAttribute('ElementList'));
 }
 
-/** How many bonds of a fragment have this order or a higher one: a quadruple one (metal to metal) or above, 4, is one a compound's structure, a molfile, holds as a single one. */
-const bondsFrom = (frag: Element, order: number): number => Array.from(frag.getElementsByTagName('b')).filter((b) => Number(b.getAttribute('Order')) >= order).length;
-export const QUADRUPLE_AS_SINGLE = 'Quadruple bonds (and any of a higher order) came in as single bonds: a compound’s structure can’t hold one.';
+/** Whether a fragment has a quadruple bond (metal to metal), which a compound's structure, a molfile, holds as a single one. (One of 4.5 or above is told of with those of an order from 2.5 to 6.) */
+const hasQuadruple = (frag: Element): boolean => Array.from(frag.getElementsByTagName('b')).some((b) => { const n = Number(b.getAttribute('Order')); return n >= 4 && n < 4.5; });
+export const QUADRUPLE_AS_SINGLE = 'Quadruple bonds came in as single bonds: a compound’s structure can’t hold one.';
 
 /** The structures of a drawing with their places, each with the ID label nearest below or beside it. */
 export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'molfileOf'>): Structure[] {
@@ -191,9 +191,7 @@ async function drawnStructures(objects: DocObject[], tools: StructureTools, note
     const cdxml = read.text;
     const structures = drawingStructures(cdxml, tools);
     // (its element lists are said with the compound; what isn't shown yet is no part of a structure)
-    // (a bond said to come in as a single one is not said again among those of an order from 2.5 to 6)
-    const frags = structures.flatMap((s) => s.frags), said = frags.reduce((n, f) => n + bondsFrom(f, 4.5), 0);
-    if (structures.length) notes.add({ told: { ...read.stats.told, ...(said ? { highOrders: Math.max(0, (read.stats.told?.highOrders ?? 0) - said) } : {}), elementLists: 0, unlabelledLists: 0 }, otherNotes: [...(read.stats.otherNotes ?? []), ...(frags.some((f) => bondsFrom(f, 4) > 0) ? [QUADRUPLE_AS_SINGLE] : [])], skipped: {} });
+    if (structures.length) notes.add({ told: { ...read.stats.told, elementLists: 0, unlabelledLists: 0 }, otherNotes: [...(read.stats.otherNotes ?? []), ...(structures.some((s) => s.frags.some(hasQuadruple)) ? [QUADRUPLE_AS_SINGLE] : [])], skipped: {} });
     // (a charged structure without a label is a counter-ion, or a reagent salt's ion ("AgOTf" drawn beside
     // the compound), when the drawing has a labeled or neutral structure; in a drawing of only unlabeled
     // ions it is a counter-ion when a larger ion of the opposite charge takes it: that one is the compound)

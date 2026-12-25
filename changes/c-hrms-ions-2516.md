@@ -5,4 +5,4 @@ Fixed: Import SI: an HRMS formula with a group that isn’t known, such as C10H1
 Fixed: Import SI and the HRMS window: a mass number typed as a subscript in an adduct, such as [M+₇Li]+ or [M+₉Be]2+, is read as that isotope, no longer as how many atoms.
 Fixed: Import SI and Manuscript Check: a diastereomeric ratio after “D. R.” in capitals or “dr.” with a period is read.
 Fixed: References: an institution’s name with d’ or l’, such as Institut d’Example, goes to EndNote as a group, no longer as a person.
-Fixed: Import SI: a bond of order 4.5 or higher from ChemDraw is said once to come in as a single bond, no longer in two notes.
+Fixed: Import SI: a bond of order 4.5 or higher from ChemDraw, which comes in as a single bond, is said once, no longer in two notes.
