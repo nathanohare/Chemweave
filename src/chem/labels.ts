@@ -11,7 +11,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { AMINE_FIRST, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, OXO_METALS, phosphineOxidesAfter } from './elements';
+import { AMINE_FIRST, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition, OXO_METALS, porphyrinAt } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -741,19 +741,18 @@ export function tokenize(label: string): Token[] {
     // (a name alone in brackets that is one abbreviation as a whole label, Ti(BINOL)2, is one there too)
     const alone = /^[([]$/.test(out[out.length - 1]?.text ?? '') ? /^(?:H2)?[A-Za-z]+(?=[)\]])/.exec(rest)?.[0] : undefined;
     const whole = alone && WHOLE_ONLY.has(alone) ? tokenize(alone) : [];
+    const porphyrin = /^(?:TPP|OEP)/.test(rest) && out.some((t) => t.kind === 'el' && isMetal(elementNumber(t.text) ?? 0)) && !(alone && whole.length) ? porphyrinAt(label.slice(0, label.length - rest.length), rest) : null;
     if (alone && whole.length && (whole.length > 1 || whole[0].kind !== 'nick') && LIGAND_NAMES.has(alone) && alone !== 'NCN' && isMetal(elementNumber(/^\[?(?:\(O2\)|(?:Cl|Br|I|F)\d?)?([A-Z][a-z]?)/.exec(label)?.[1] ?? '') ?? 0)) {
       // (a halide or a peroxide may be before the metal, ClFe(TPP), (O2)Ti(TPP))
       // (nor is one that spells elements, Pd(PNP)Cl2 or Fe(TPP), those elements on a metal; NCN is cyanamide as often as the pincer)
       tok = { kind: 'nick', text: alone, count: 1, charge: '' };
       i += alone.length;
-    } else if ((/^TPPO(?![A-Za-z\d])/.test(rest) || /^TPPO[2-4](?=$|[\])(])/.test(rest) && phosphineOxidesAfter(label.slice(0, label.length - rest.length))) && out.some((t) => t.kind === 'el' && isMetal(elementNumber(t.text) ?? 0))) {
-      // (triphenylphosphine oxide on a metal without brackets, RuCl2(PPh3)2TPPO, or two of them beside two halides, PdCl2TPPO2: not the porphyrin and oxides; MnTPPOAc is the porphyrin's acetate)
-      tok = { kind: 'nick', text: 'TPPO', count: 1, charge: '' };
-      i += 4;
-    } else if (/^(?:TPP|OEP)(?![a-z]|[TM]?S(?![a-z]))/.test(rest) && out.some((t) => t.kind === 'el' && isMetal(elementNumber(t.text) ?? 0))) {
-      // (the porphyrin on its metal without brackets, ZnTPP as Zn(TPP) and VOTPP as VO(TPP), not a tritium and two phosphorus; but not in TPPTS, TPPMS or TPPS)
-      tok = { kind: 'nick', text: rest.slice(0, 3), count: 1, charge: '' };
-      i += 3;
+    } else if (porphyrin !== null) {
+      // (a porphyrin or a phosphine oxide on its metal without brackets, ZnTPP as Zn(TPP) and VOTPP as VO(TPP), not a tritium and two phosphorus)
+      // (another one's name, ZnTTPP or ZnTPPF20, can't be read)
+      if (!porphyrin) return [];
+      tok = { kind: 'nick', text: porphyrin, count: 1, charge: '' };
+      i += porphyrin.length;
     } else if (whole.length === 1 && whole[0].kind === 'nick') {
       tok = whole[0];
       i += tok.text.length;
@@ -2440,14 +2439,16 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
       continue;
     }
     const rest = items.slice(i), last = rest.findIndex((x) => !isBond(x) && 'group' in x), run = last < 0 ? rest : rest.slice(0, last);
+    const before = items[i - 1], hydroxide = isHydroxide(before, it), next = items[i + 1];
+    // (and after a bare oxo, VOSO4H, VOCO3Me or VOSO3Me, no alkoxide's O)
+    const opens = starts(i) || ligandNick(before) || (i === 2 && plainItem(before, 'O', 1) && (plainItem(next, 'O', 4) || plainItem(it, 'C', 1) && plainItem(next, 'O', 3) || ext < 2 && OXO_METALS.has(metal.text) && plainItem(it, 'S', 1) && plainItem(next, 'O', 3)));
     // (a sulfonate, alkyl sulfate or carbonate with its group in brackets, CuSO3(CF3), CuSO4(Me); an SO3 before a ligand, PdSO3(PPh3)2, is a sulfite)
-    const on = items[i + 2], split = starts(i) && !isLinker(items[i - 1]) && run.length === 2 && on && !isBond(on) && 'group' in on && on.count <= 1 && !on.charge && organyl(on.group, 0) === on.group.length ? (plainItem(it, 'S', 1) && plainItem(items[i + 1], 'O', 3) ? sulfonateAnion : acidAnionBack)([...run, ...on.group]) : null;
+    const on = items[i + 2], split = opens && !isLinker(before) && run.length === 2 && on && !isBond(on) && 'group' in on && on.count <= 1 && !on.charge && organyl(on.group, 0) === on.group.length ? (plainItem(it, 'S', 1) && plainItem(items[i + 1], 'O', 3) ? sulfonateAnion : acidAnionBack)([...run, ...on.group]) : null;
     if (split) { out.push({ group: split, count: 1, charge: '' }); i += 2; continue; }
     // (a sulfamate with its groups in brackets, PdSO3N(Me)2)
-    const amide = starts(i) && !isLinker(items[i - 1]) && run.length === 3 && plainItem(items[i + 2], 'N', 1) && items[i + 3] ? sulfonateAnion([...run, items[i + 3]]) : null;
+    const amide = opens && !isLinker(before) && run.length === 3 && plainItem(items[i + 2], 'N', 1) && items[i + 3] ? sulfonateAnion([...run, items[i + 3]]) : null;
     if (amide) { out.push({ group: amide, count: 1, charge: '' }); i += 3; continue; }
     // (the anion and what is written to the end or the next brackets: SO4, HSO4, SO3Me, MeSO3)
-    const before = items[i - 1], hydroxide = isHydroxide(before, it), next = items[i + 1];
     // (an alkoxide of a dioxovanadium(V) with other ligands, VO3Me(py): VO2(OMe)(py))
     const alkoxide = !ext && i === 1 && metal.text === 'V' && plainItem(it, 'O', 3) ? organyl(items, 2) : 0;
     if (alkoxide && !isBond(it) && 'tok' in it && items.length > 2 + alkoxide && items.slice(2 + alkoxide).every((x) => !isBond(x) && 'group' in x && !/^(?:F|Cl|Br|I|N3|CN|NCS|acac|O(?!P))/.test(x.group.map(itemText).join('')))) {
@@ -2480,8 +2481,6 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
       i++;
       continue;
     }
-    // (and after a bare oxo, VOSO4H or VOCO3Me, no alkoxide's O)
-    const opens = starts(i) || ligandNick(before) || (i === 2 && plainItem(before, 'O', 1) && (plainItem(next, 'O', 4) || plainItem(it, 'C', 1) && plainItem(next, 'O', 3) || ext < 2 && OXO_METALS.has(metal.text) && plainItem(it, 'S', 1) && plainItem(next, 'O', 3)));
     const acid = hydroxide ? null : acidAnion(run) ?? (opens && !isLinker(before) ? acidAnionBack(run) : null), sulfonate = acid || !(opens || carbonNick(it) || plainItem(it, 'C')) || isLinker(before) ? null : sulfonateAnion(run);
     // (OMs, OTs and OPh, one ligand each, not an oxo with a sulfonyl or aryl on the metal; but VOPc is an oxo's)
     // (two of them without brackets, PdPPh3OAc2 or PdOAc2, or one with the complex's charge, PdOAc-: each an acetate, no oxo with two acetyls)

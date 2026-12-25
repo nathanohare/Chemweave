@@ -543,6 +543,19 @@ export function phosphineOxidesAfter(start: string): boolean {
   const before = /^(?:F|Cl|Br|I)[2-4]([A-Z][a-z]?)$/.exec(s);
   return !!before && metal(before[1]);
 }
+/**
+ * The ligand that TPP, OEP or TPPO without brackets is after this start of a metal's label, and before this rest: "TPPO" for the
+ * phosphine oxide of RuCl2(PPh3)2TPPO and PdCl2TPPO2, the porphyrin of ZnTPP, VOTPP and MnTPPOAc, and "TPPTS" for that
+ * phosphine. "" where the letters are a part of another ligand's name, TTPP, TPPS4, TPPMS or TPPF20, which no list has, and null for none of them.
+ */
+export function porphyrinAt(start: string, rest: string): string | null {
+  if (!/^(?:TPP|OEP)/.test(rest)) return null;
+  if (/^TPPTS(?![A-Za-z])/.test(rest)) return 'TPPTS';
+  if (!/[a-z\d)\]OVWUYFIS]$/.test(start) || /^(?:TPP|OEP)(?:M?S(?![a-z])|F(?:[4-9]|\d\d))/.test(rest)) return '';
+  if (rest.startsWith('TPPO') && (!/[A-Za-z\d]/.test(rest[4] ?? '') || /^TPPO(?:Cl|Br|I|F)[2-4]/.test(rest)
+    || (phosphineOxidesAfter(start) && !/^TPPO(?:Ac|H|Me|Et|Tf|Ts|Ms|Ph|Bz|Bn|Piv|[nit]?-?(?:Pr|Bu))/.test(rest)))) return 'TPPO';
+  return /^...(?=[a-z])(?!py(?![a-z]))/.test(rest) ? null : rest.slice(0, 3);
+}
 
 export const OXO_METALS: ReadonlySet<string> = new Set(['Ti', 'Zr', 'V', 'Nb', 'Ta', 'Cr', 'Mo', 'W', 'Re', 'Os', 'U']);
 /** Metals whose MCN2 is the cyanamide's formula, M(NCN) (Greenwood and Earnshaw, 2nd ed., 1997, section 8.3): no cyanide where it stands alone. */
