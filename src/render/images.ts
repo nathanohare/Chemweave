@@ -6,7 +6,7 @@
 import { canvasPngUrl } from './canvas-url';
 import { emfToSvg, emfSize } from './emf-read';
 import { startsAsSvg } from '../io/cdxml-sniff';
-import { dibAsBmp, shownSize } from './image-header';
+import { dibAsBmp, pngTurns, shownPictureSize } from './image-header';
 
 interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
 
@@ -354,6 +354,19 @@ export function pictureMime(name: string, b: Uint8Array): string | null {
   return BY_EXTENSION[name.toLowerCase().split('.').pop() ?? ''] ?? null;
 }
 
+/** A PNG one pixel across and two down, black, whose Exif orientation (6) shows it lying down: PNG, third edition, 11.3.4.5. */
+const LYING = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAAAAAC86un7AAAAGmVYSWZNTQAqAAAACAABARIAAwAAAAEABgAAAAAAANZnS2kAAAAMSURBVHicY2BgYAAAAAQAAfYXOFUAAAAASUVORK5CYII=';
+
+/** Sees whether this browser turns a PNG as its Exif orientation says (Chrome does), so what is saved looks as it does on the page. */
+export async function askPngTurns(): Promise<void> {
+  try {
+    const img = new Image();
+    img.src = LYING;
+    await img.decode();
+    pngTurns.on = img.naturalWidth > img.naturalHeight;
+  } catch { /* as Chrome does */ }
+}
+
 /** The resolutions a picture's file is believed at, in dots per inch: from a coarse banner's to well above a film or drum scan's (6400, 9600, 12,000). */
 const DPI_LEAST = 10, DPI_MOST = 30_000;
 /**
@@ -369,7 +382,7 @@ export function believableDpi(dpi: number): number | null {
 export function imageSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   try {
-    const raster = shownSize(b, mime);
+    const raster = shownPictureSize(b, mime);
     if (raster) return raster;
     if (mime === 'image/x-emf' && b.length > 40) {
       // its intended size (the frame, in hundredths of a millimetre), as pixels at 96 per inch

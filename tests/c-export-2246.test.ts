@@ -10,7 +10,7 @@ import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocObject } fro
 import { writeOdt } from '../src/io/odt';
 import { writeRtf } from '../src/io/rtf';
 import { placed } from '../src/render/emf';
-import { rasterSize, withoutTurn } from '../src/render/image-header';
+import { pngChunk, pngTurns, rasterSize, withoutTurn } from '../src/render/image-header';
 import { imageSize } from '../src/render/images';
 import { srcTurn, turnedSvgImage, uprightPicture } from '../src/render/upright';
 
@@ -57,6 +57,7 @@ describe('A PNG that says how it is turned', () => {
   it('keeps a right checksum when its tag is taken off', () => {
     const out = withoutTurn(png(6)), at = START.length + 16;
     expect([...out.subarray(at + 4, at + 8)]).toEqual([0x65, 0x58, 0x49, 0x66]);
+    expect(srcTurn(url(out, 'image/png'))).toBe(1);
     expect(new DataView(out.buffer).getUint32(at + 8 + 26)).toBe(zlibCrc(out.subarray(at + 4, at + 8 + 26)));
   });
   it('is shown as stored where the tag comes after the pixels, is cut off or is no orientation, as browsers do', () => {
@@ -68,6 +69,35 @@ describe('A PNG that says how it is turned', () => {
       expect(withoutTurn(b)).toEqual(b);
     }
     for (const turn of [0, 1, 9]) expect(srcTurn(url(png(turn), 'image/png'))).toBe(1);
+  });
+});
+
+describe('A PNG with more before its turn, or a turn that is not to be trusted', () => {
+  it('is turned however much is written before that', () => {
+    const b = new Uint8Array([...START, ...chunk('tEXt', Array.from({ length: 200000 }, () => 65)), ...chunk('eXIf', exif(6)), ...pixels]);
+    const src = `data:image/png;base64,${Buffer.from(b).toString('base64')}`;
+    expect(imageSize(b, 'image/png')).toEqual({ w: 30, h: 40 });
+    expect(srcTurn(src)).toBe(6);
+  });
+  it('is shown as stored where the checksum is wrong, as browsers do', () => {
+    const b = png(6);
+    b[START.length + 16 + 8 + 26] ^= 1;
+    expect(imageSize(b, 'image/png')).toEqual({ w: 40, h: 30 });
+  });
+  it('is shown as stored everywhere where the browser does not turn it', () => {
+    pngTurns.on = false;
+    try {
+      expect(imageSize(png(6), 'image/png')).toEqual({ w: 40, h: 30 });
+      expect(srcTurn(url(png(6), 'image/png'))).toBe(1);
+      expect(imageSize(jpeg(6), 'image/jpeg')).toEqual({ w: 30, h: 40 });
+    } finally { pngTurns.on = true; }
+  });
+  it('keeps its resolution when it is made upright', async () => {
+    const phys = (b: Uint8Array) => { const c = pngChunk(b, 'pHYs'); return c ? new DataView(b.buffer).getUint32(c.at + 8) : null; };
+    const b = new Uint8Array([...START, ...chunk('pHYs', [...word(23622), ...word(23622), 1]), ...chunk('eXIf', exif(6)), ...pixels]);
+    // (600 dots per inch are 23,622 a meter: 600 / 0.0254)
+    expect(phys((await uprightPicture({ mime: 'image/png', bytes: b }, async () => png(1))).bytes)).toBe(23622);
+    expect(phys((await uprightPicture({ mime: 'image/png', bytes: png(5) }, async () => png(1))).bytes)).toBeNull();
   });
 });
 
@@ -129,5 +159,14 @@ describe('EMF ▸ a fine pattern made a few times smaller', () => {
     for (const more of [{ flipH: true }, { rot: 180 }, { rot: 90 }, { rot: -90 }, { rot: 270, flipV: true }]) expect(stripes(480, more), JSON.stringify(more)).toBeLessThan(20);
     expect(stripes(480, {}, true)).toBeLessThan(20);
     expect(stripes(480, { rot: 90 }, true)).toBeLessThan(20);
+  });
+  it('stays sharp where it is only cropped, not made smaller', () => {
+    const w = 1000, rgba = new Uint8ClampedArray(w * 4 * 4);
+    for (let i = 0; i < w * 4; i++) rgba.set(i % 2 ? [255, 255, 255, 255] : [0, 0, 0, 255], i * 4);
+    for (const crop of [{ l: 0.1237, r: 0 }, { l: 0.023, r: 0.0101 }, { l: 0, r: 0.18 }, { l: 0.0537, r: 0.1 }]) {
+      const got = placed({ kind: 'image', x: 0, y: 0, w: 1000 * (1 - crop.l - crop.r), h: 4, src: '', crop: { ...crop, t: 0, b: 0 } } as never, { w, h: 4, rgba } as never, Infinity)!.pixels;
+      const reds = new Set(Array.from({ length: got.w * got.h }, (_, i) => got.rgba[i * 4]));
+      expect([JSON.stringify(crop), ...[...reds].sort()]).toEqual([JSON.stringify(crop), 0, 255]);
+    }
   });
 });

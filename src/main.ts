@@ -267,7 +267,7 @@ import { defaultOptions, type LogicalPage, type PrintOptions } from './print-job
 import { deckPrintOf, printOptionsOf } from './deck/print-settings';
 import { printedOutline } from './deck/outline';
 import { SHEETS } from './io/cdxml-print';
-import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, placedSize, pictureMime, showableSrc, webpToPng } from './render/images';
+import { askPngTurns, bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, placedSize, pictureMime, showableSrc, webpToPng } from './render/images';
 import { freeRing, matchStructure, straightenLinear, fusedRing, placeRing, sprout, ringOnAtom, ringDir, straightenAt } from './chem/chemgeom';
 import { dropSecondLine } from './editor/bond-styles';
 import { Toolbar, ToolbarItem, PaletteDef, type ToolDef } from './ui/toolbar';
@@ -9132,6 +9132,7 @@ const tabsWatch = new MutationObserver(() => fitSoon());
 watchFit(tabsEl);
 watchFit(document.querySelector('header'));
 void document.fonts?.ready.then(() => fitSoon());
+void askPngTurns();
 
 /** The file tabs sit in the menu bar beside the menus (to start with), or on a row of their own (View > Window and Colours). */
 let tabsInMenu = true;

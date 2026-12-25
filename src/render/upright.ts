@@ -2,7 +2,8 @@
 // browser shows them upright; PDF, EPS, SVG and Office files hold the picture's own pixels, so what
 // those files get is turned here to look as it does on the screen.
 
-import { pictureTurn, shownSize, TURN_WITHIN, TURNED, withoutTurn } from './image-header';
+import { pictureTurn, pngChunk, shownPictureSize, TURN_WITHIN, TURNED, withoutTurn } from './image-header';
+import { pngWithDpi } from './emf-read';
 import { dataUrl, fromDataUrl } from './images';
 
 // (image/pjpeg: an older name for the same)
@@ -16,10 +17,10 @@ export function srcTurn(src: string): number {
   const at = /^data:image\/(?:p?jpe?g|png)[;,]/i.test(src) ? src.indexOf(';base64,') : -1;
   if (at < 0) return 1;
   try {
-    const bin = atob(src.slice(at + 8, at + 8 + TURN_WITHIN / 3 * 4));
-    const b = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
-    return pictureTurn(b);
+    const start = (code: string) => { const bin = atob(code), b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b; };
+    const end = at + 8 + TURN_WITHIN / 3 * 4, b = start(src.slice(at + 8, end));
+    // (a PNG with a lot written before its pixels: all of it)
+    return pictureTurn(end < src.length && /^data:image\/png/i.test(src) && pngChunk(b, 'eXIf') === undefined ? start(src.slice(at + 8)) : b);
   } catch { return 1; }
 }
 
@@ -57,6 +58,14 @@ function keepMade(from: Uint8Array, to: { mime: string; bytes: Uint8Array }): { 
   return to;
 }
 
+/** A PNG made of another, marked with the resolution that one gives (pHYs, 11.3.4.3: pixels a meter), `k` times as many pixels. */
+function sameDpi(made: Uint8Array, from: { mime: string; bytes: Uint8Array }, k = 1): Uint8Array {
+  const b = from.bytes, c = from.mime === 'image/png' ? pngChunk(b, 'pHYs') : null;
+  if (!c || c.end - c.at !== 17 || b[c.at + 16] !== 1) return made;
+  const perMeter = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(c.at + 8);
+  return perMeter ? pngWithDpi(made, perMeter * 0.0254 * k) : made;
+}
+
 /**
  * A picture as an Office file gets it: a turned photo made upright (of its own kind in the app; a PNG
  * through `svgToPng` on the command line), any other as it is, and so one that can't be read.
@@ -75,16 +84,16 @@ export async function uprightPicture<P extends { mime: string; bytes: Uint8Array
       const kind = JPEG.test(p.mime) ? 'image/jpeg' : 'image/png';
       const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, kind, 0.95));
       c.width = c.height = 0;   // (its memory freed now)
-      if (blob?.type === kind) return keepMade(p.bytes, { mime: kind, bytes: new Uint8Array(await blob.arrayBuffer()) });
+      if (blob?.type === kind) return keepMade(p.bytes, { mime: kind, bytes: sameDpi(new Uint8Array(await blob.arrayBuffer()), p) });
     }
   } catch { /* the other way */ }
   try {
-    const size = shownSize(p.bytes, JPEG.test(p.mime) ? 'image/jpeg' : p.mime);
+    const size = shownPictureSize(p.bytes, JPEG.test(p.mime) ? 'image/jpeg' : p.mime);
     if (!svgToPng || !size) return p;
     const k = Math.min(1, Math.sqrt(16e6 / (size.w * size.h)));
     const w = Math.max(1, Math.round(size.w * k)), h = Math.max(1, Math.round(size.h * k));
     const png = await svgToPng(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${turnedSvgImage(dataUrl(p.bytes, p.mime), 0, 0, w, h)}</svg>`, w, h);
-    return png?.length ? keepMade(p.bytes, { mime: 'image/png', bytes: png }) : p;
+    return png?.length ? keepMade(p.bytes, { mime: 'image/png', bytes: sameDpi(png, p, k) }) : p;
   } catch { return p; }
 }
 

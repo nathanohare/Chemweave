@@ -475,7 +475,8 @@ export function placed(it: ImageItem, px: EmfPixels, dpi = PICTURE_DPI): PlacedP
   const quarter = ((it.rot ?? 0) / 90) % 2, straight = Number.isInteger(quarter);
   const cells = (lead: number, f: number, size: number, own1: number, n: number): Cells => {
     const from = lead * size, all = f * size, lo = Math.max(0, from), hi = Math.min(size, from + all);
-    if (straight && all > n && hi > lo) return { from, step: all / n, n, lo, hi, soft: true };
+    // (one drawn with as many pixels as it has is left sharp: a crop leaves part of a pixel, half at most)
+    if (straight && all > n + 0.5 + 1e-6 && hi > lo) return { from, step: all / n, n, lo, hi, soft: true };
     const times = !straight && own1 / k > 3 + 1e-9 ? Math.floor(own1 / k + 1e-9) : 1;
     if (times === 1) return { from: 0, step: 1, n: size, lo: 0, hi: size, soft: false };
     const x0 = Math.min(size - 1, Math.floor(lo + 1e-6)), x1 = Math.min(size, Math.max(x0 + 1, Math.ceil(hi - 1e-6)));

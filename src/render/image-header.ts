@@ -114,7 +114,7 @@ export function crc32(b: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-/** How much of a picture's start is looked at for its orientation (the tag is in its first segments), so every reader finds the same one. */
+/** How much of a JPEG's start is looked at for its orientation (the tag is in its first segments), so every reader finds the same one. */
 export const TURN_WITHIN = 180000;
 
 /**
@@ -123,12 +123,12 @@ export const TURN_WITHIN = 180000;
  * byte order; null where there is none. Damaged data has none: nothing outside the segment is read.
  */
 function orientationAt(file: Uint8Array): { at: number; little: boolean } | null {
+  if (isPng(file)) {
+    const c = pngTurns.on ? pngExif(file) : null;
+    return c && orientationIn(file, c.at + 8, c.end);
+  }
   const b = file.subarray(0, TURN_WITHIN);
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  if (isPng(b)) {
-    const c = pngExif(b);
-    return c && orientationIn(b, c.at + 8, c.end);
-  }
   if (b[0] !== 0xff || b[1] !== 0xd8) return null;
   let i = 2;
   // bounded: every pass moves at least one byte on (a segment's length under 2 ends it), to the end of the file
@@ -162,21 +162,33 @@ function orientationIn(b: Uint8Array, tiff: number, end: number): { at: number; 
 
 const isPng = (b: Uint8Array): boolean => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
 
+/** Whether the browser shows a PNG turned as it says (images.ts askPngTurns looks at the start): one it shows as stored is as stored everywhere else too. */
+export const pngTurns = { on: true };
+
 /**
- * A PNG's Exif chunk (PNG, third edition, 11.3.4.5 eXIf: a TIFF header and what follows it): where the
- * chunk starts, and just past its data. Only one before the picture's own data, as browsers read it.
+ * A chunk of a PNG that comes before the picture's own data: where it starts, and just past its data. Undefined when
+ * these bytes end before that is known (the start of a longer file); null when there is none.
+ */
+export function pngChunk(b: Uint8Array, wanted: string): { at: number; end: number } | null | undefined {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  // bounded: every pass moves on by a chunk, at least its 12 bytes of length, name and checksum
+  for (let i = 8; i + 8 <= b.length;) {
+    const len = dv.getUint32(i), name = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
+    if (name === 'IDAT') return null;
+    if (name === wanted) return i + 12 + len <= b.length ? { at: i, end: i + 8 + len } : undefined;
+    i += 12 + len;
+  }
+  return undefined;
+}
+
+/**
+ * A PNG's Exif chunk (PNG, third edition, 11.3.4.5 eXIf: a TIFF header and what follows it), as browsers read it: only
+ * one before the picture's data, and only with a right checksum.
  * (Browsers don't look at a WebP picture's orientation, so nor does anything here.)
  */
 function pngExif(b: Uint8Array): { at: number; end: number } | null {
-  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  // bounded: every pass moves on by a chunk, at least its 12 bytes of length, name and checksum
-  for (let i = 8; i + 12 <= b.length;) {
-    const len = dv.getUint32(i), name = dv.getUint32(i + 4);
-    if (name === 0x49444154 /* IDAT */) return null;
-    if (name === 0x65584966 /* eXIf */) return i + 12 + len <= b.length ? { at: i, end: i + 8 + len } : null;
-    i += 12 + len;
-  }
-  return null;
+  const c = pngChunk(b, 'eXIf');
+  return c && new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(c.end) === crc32(b.subarray(c.at + 4, c.end)) ? c : null;
 }
 
 /** How a JPEG's or PNG's pixels are turned or mirrored to be shown, as its Exif Orientation tag says (2 to 8); 1 when they are shown as stored, or it says nothing that can be read. */
@@ -193,7 +205,7 @@ export function withoutTurn(b: Uint8Array): Uint8Array {
   if (!got) return b;
   const out = b.slice();
   new DataView(out.buffer).setUint16(got.at, 1, got.little);
-  const chunk = isPng(out) ? pngExif(out) : null;
+  const chunk = isPng(out) ? pngChunk(out, 'eXIf') : null;
   // (the chunk's checksum is of its name and data)
   if (chunk) new DataView(out.buffer).setUint32(chunk.end, crc32(out.subarray(chunk.at + 4, chunk.end)));
   return out;
@@ -212,7 +224,7 @@ export const TURNED: ([number, number, number, number, number, number] | undefin
 ];
 
 /** A JPEG's or PNG's size as it is shown: its width and height swapped when it is turned a quarter. */
-export function shownSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
+export function shownPictureSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const s = rasterSize(b, mime);
   return s && pictureTurn(b) >= 5 ? { w: s.h, h: s.w } : s;
 }
