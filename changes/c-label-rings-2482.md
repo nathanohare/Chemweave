@@ -1,0 +1,2 @@
+Fixed: Canvas: a label that writes a benzene ring without saying where its groups sit, such as NaOC₆H₃Me₂, NaOC₆Cl₃Me₂ or NaOC₆Ph₅, now says it can't be read as chemistry, instead of being saved as a chain of six carbons; C₆H₅, C₆H₄Me, C₆F₅ and C₆Me₆ read as the rings they are, as before.
+Fixed: Canvas: Zeise's salt, KPtCl₃(C₂H₄), and other labels that write a hydrocarbon a transition metal holds side on now say they can't be read as chemistry, instead of being saved with an ethyl on the metal; a ligand joined by one atom, (C₂H₅) or (CO), reads as before.

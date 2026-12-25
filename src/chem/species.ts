@@ -13,12 +13,13 @@ import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { GROUP_LIKE, bracketedSalt, elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
+import { GROUP_LIKE, boxedLabel, bracketedSalt, elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, leadingMetal, maxValence, metalFormula } from './elements';
+import { chargeText } from './formula';
 import { takesTriiodide } from './electrons';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, isocyanideLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, writesOxidation, type MiniAtom, type MiniGraph } from './labels';
+import { atomLabelGraph, chargeOnTheLine, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, isocyanideLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, writesOxidation, type MiniAtom, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
@@ -630,7 +631,9 @@ export function ionOfOneMass(label: string, bonds: number): MiniAtom | null {
   if (!mass) return ionOfOne(label, bonds);
   const at = ionOfOne(label.slice(mass[0].length), bonds), iso = Number(mass[1].normalize('NFKC'));
   // (a nucleus has at least as many nucleons as protons, and four times as many at most in all but a few seen for an instant: ⁸He)
-  return at && iso >= at.z && iso <= 4 * at.z ? { ...at, iso } : null;
+  if (!at || iso < at.z || iso > 4 * at.z) return null;
+  // (the mass is of the element it is written before: ¹⁸H₃O⁺ says nothing of its oxygen)
+  return elementNumber(/^[A-Z][a-z]?/.exec(label.slice(mass[0].length))![0]) === at.z ? { ...at, iso } : null;
 }
 
 /**
@@ -647,6 +650,27 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   if (!split) return null;
   const { body, charge: written } = split;
   if (!body || /\s/.test(body) || !/^[A-Za-z0-9()[\]·•.*'′,\-]+$/.test(body) || /^\d/.test(body.replace(/^\d,\d-|^\d-/, 'x'))) return null;
+  // (read again from `body` itself, with its charge written as splitCharge reads it back: `body` is not always
+  // part of `raw` (subscripts typed, brackets round it), so patching `raw` could leave it as it was and read on
+  // and on. A reading that doesn't change the text is no reading)
+  const reread = (now: string): Species | null => {
+    const text = now + (written ? chargeText(written) : '');
+    return text === raw || text === body ? null : readSpecies(text, opts);
+  };
+  // (a geometry written before a complex, cis-(PPh3)2Pt2+ or trans-PdCl2(PPh3)2: the complex it names)
+  // (only before a complex, as readLabel reads it: cis-CH=CH names a double bond's sides)
+  const geo = holdsMetal(body) ? /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(body) : null;
+  if (geo) {
+    const own = reread(body.slice(geo[0].length));
+    return own ? { ...own, body } : null;
+  }
+  // (an ion in square brackets with its charge after them, [Fe(CN)6]3−: as readLabel reads it, without them)
+  const box = /^\[([^[\]]{1,80})\]([2-8]?[+\-−])$/.exec(plainSigns(body));
+  const boxed = box ? box[1] + box[2] : boxedLabel(body) ?? body;
+  if (boxed !== body) {
+    const own = reread(boxed);
+    return own ? { ...own, body } : null;
+  }
   // (Ac3+ is actinium's ion: the acetyl cation has one charge)
   // (a listed cation in brackets, (HPtBu3)+)
   const inside = written > 0 ? /^\(([A-Za-z0-9]+)\)$/.exec(body)?.[1] : undefined;
@@ -1141,8 +1165,8 @@ export function loneIonAsFiled(label: string, charge: number): MiniGraph | null 
 
 /** The ion loneIon reads, with a complex's `drawn` atoms and bonds too, its neutral ligands joined to the metal. */
 function loneIonSpecies(label: string, charge: number): Pick<Species, 'graph' | 'drawn'> | null {
-  // (an en dash for the sign, SO42– or SO4––)
-  if (!charge) label = label.trim().replace(/–/g, '-');
+  // (a charge typed raised, NO3⁻ or SO4²⁻, written as the label is read; and an en dash for the sign, SO42– or SO4––)
+  if (!charge) label = chargeOnTheLine(label).trim().replace(/–/g, '-');
   const q = charge || labelCharge(label);
   if (!q || Math.abs(q) > 6 || (charge && labelCharge(label))) return null;
   const ion = readSpecies(charge ? label.trim() + (q > 0 ? '+' : '-').repeat(Math.abs(q)) : label, { fragments: true });

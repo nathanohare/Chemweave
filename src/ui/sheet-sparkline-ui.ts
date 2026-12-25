@@ -3,7 +3,7 @@
 // empty cells show, its data, or clear it.
 
 import { popupMenu } from './sheet-view';
-import type { SheetView } from './sheet-view';
+import type { SheetPlace, SheetView } from './sheet-view';
 import { ToolWindow, absText } from './tool-window';
 import { ask } from './ask';
 import { galleryMenu, themeColourGrid } from './sheet-look-ui';
@@ -16,7 +16,8 @@ import { maxOf, minOf } from '../sheet/values';
 
 export interface SparkHost {
   readonly view: SheetView;
-  edit(label: string, fn: (s: Sheet) => void): boolean | void;
+  /** `on`: where a window was opened (SheetView.place), for its answer: that sheet may no longer be the one showing. */
+  edit(label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean | void;
   flash(msg: string, ms?: number): void;
 }
 
@@ -65,10 +66,9 @@ export class SheetSparklines {
   }
 
   /** Change the group at the active cell. */
-  private setGroup(label: string, patch: Partial<SparklineGroup>): void {
-    const h = this.here();
+  private setGroup(label: string, patch: Partial<SparklineGroup>, h = this.here(), on?: SheetPlace): void {
     if (!h) return;
-    this.host.edit(label, (s) => s.setSparklines(s.sparklines.map((g) => (g.id === h.group.id ? { ...g, ...patch } : g))));
+    this.host.edit(label, (s) => s.setSparklines(s.sparklines.map((g) => (g.id === h.group.id ? { ...g, ...patch } : g))), on);
   }
 
   /** Insert > Sparklines: the Create Sparklines window. */
@@ -191,13 +191,13 @@ export class SheetSparklines {
   }
 
   private async customLimit(which: 'minAxis' | 'maxAxis', label: string): Promise<void> {
-    const cur = this.here()?.group[which];
+    const h = this.here(), on = this.view.place(), cur = h?.group[which];
     const got = await ask(`Sparkline Vertical Axis Setting`, [{ name: 'v', label: `${label} value`, value: typeof cur === 'number' ? String(cur) : which === 'minAxis' ? '0' : '', type: 'number' }]);
     this.view.focus();
     if (!got) return;
     const n = Number(got.v);
     if (!got.v.trim() || !Number.isFinite(n)) { this.host.flash('Give a number.'); return; }
-    this.setGroup('Sparkline Axis', { [which]: n });
+    this.setGroup('Sparkline Axis', { [which]: n }, h, on);
   }
 
   emptyMenu(x: number, y: number): void {
@@ -299,7 +299,7 @@ export class SheetSparklines {
   }
 
   private async editOne(): Promise<void> {
-    const h = this.here(), s = this.view.sheet, wb = this.view.wb;
+    const h = this.here(), s = this.view.sheet, wb = this.view.wb, on = this.view.place();
     if (!h || !s || !wb) return;
     const it = h.group.items.find((x) => x.row === h.row && x.col === h.col)!;
     const got = await ask('Edit Sparkline Data', [{ name: 'd', label: 'Data range', value: it.data, type: 'text' }]);
@@ -308,6 +308,6 @@ export class SheetSparklines {
     const d = readRef(wb, got.d, s);
     if (!d) { this.host.flash('That isn\'t a block of cells.'); return; }
     const text = (d.sheet !== s ? `${quoteSheet(d.sheet.name)}!` : '') + absText(d.range, null).replace(/\$/g, '');
-    this.host.edit('Edit Sparkline Data', (sh) => sh.setSparklines(sh.sparklines.map((g) => (g.id === h.group.id ? { ...g, items: g.items.map((x) => (x === it ? { ...x, data: text } : x)) } : g))));
+    this.host.edit('Edit Sparkline Data', (sh) => sh.setSparklines(sh.sparklines.map((g) => (g.id === h.group.id ? { ...g, items: g.items.map((x) => (x === it ? { ...x, data: text } : x)) } : g))), on);
   }
 }

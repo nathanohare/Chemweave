@@ -42,7 +42,7 @@ import { allSpecies, captionReading, captionSpecies, loneIonAsFiled, placeSpecie
 import { newBracketPair } from '../editor/groups';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
-import { expandNumbered, numberedLeft, repeatCount, repeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
+import { expandNumbered, numberedLeft, repeatCount, repeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, withoutIons } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { parseNoDoctype, xmlChars } from './xml';
 import { labelJoinAt, atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, countedInBrackets, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, linkRead, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
@@ -2825,7 +2825,8 @@ export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['
 
 /** The atoms `ids` with each numbered repeat group drawn out, as the kept molfile writes them (drawingMolfileToKeep). */
 function drawnOut(doc: Doc, ids: number[], ions?: readonly PlacedSpecies[]): { md: Doc; mids: number[]; owners: MolfileOptions['flagOwners']; reps: RepeatToWrite[] | undefined; x: RepeatExpansion | null } {
-  const groups = repeatGroups(doc);
+  // (without the brackets that repeat nothing: an ion's charge, a radical's dot, a transition state's dagger)
+  const groups = withoutIons(repeatGroups(doc));
   const x = groups.length ? expandNumbered(doc, ids, groups, undefined, ions) : null;
   return { md: x?.doc ?? doc, mids: x?.ids ?? ids, owners: x ? flagOwners(doc) : undefined, reps: groups.length ? repeatsToWrite(doc, ids, x) : undefined, x };
 }
@@ -3328,7 +3329,8 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
   }
   // (each structure's chiral flag, worked out once for the whole file; review F1c-R12)
   const owners = flagOwners(doc);
-  const repeats = repeatGroups(doc);
+  // (brackets that only mark a transition state, a radical or a charge repeat nothing: no file has a place for them)
+  const repeats = withoutIons(repeatGroups(doc));
   // (one budget of atoms drawn out for the whole file, over every structure; outside review of #1285)
   const budget = { left: REPEAT_FILE_CAP };
   const grown: { was: { x1: number; y1: number; x2: number; y2: number }; by: { right: number; left: number; up: number; down: number }; mol: FMol }[] = [];

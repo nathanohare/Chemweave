@@ -166,11 +166,11 @@ export function pageTotalOf(pages: string[] | undefined, pageCount: number | und
   return Math.max(1, pages.filter((x, i) => i === 0 || x !== pages[i - 1]).length, pages.length ? maxOf(pages.map((x) => Number(x) || 0)) : 0);
 }
 
-export function hfFieldText(o: FieldObj, t: Pick<DocText, 'runs' | 'paras' | 'props'> & Partial<Pick<DocText, 'objects'>>, num: string, pages: number, pageOf?: PageOf, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> }, para = 0, shown?: Map<number, string>, gone?: (r: TextRun) => boolean): string {
+export function hfFieldText(o: FieldObj, t: Pick<DocText, 'runs' | 'paras' | 'props'> & Partial<Pick<DocText, 'objects' | 'hf'>>, num: string, pages: number, pageOf?: PageOf, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> }, para = 0, shown?: Map<number, string>, gone?: (r: TextRun) => boolean): string {
   if (o.code === 'page') return pageNumberAs(o, num);
   if (o.code === 'numpages') return pageNumberAs(o, String(Number.isFinite(pages) ? Math.max(1, pages) : 1));
   // (`para`: the first paragraph on the page, which the header stands above, for "above" or "below")
-  return fieldText(o, { runs: t.runs, paras: t.paras, objects: t.objects, props: t.props, shown, gone }, para, pageOf ?? (() => num), pages, cache);
+  return fieldText(o, { runs: t.runs, paras: t.paras, objects: t.objects, hf: t.hf, props: t.props, shown, gone }, para, pageOf ?? (() => num), pages, cache);
 }
 
 /**
@@ -192,8 +192,8 @@ export function bodyFromZones(zones: [string, string, string], numberAt: number,
   return { runs: rt.normalizeRuns(runs.length ? runs : [{ ...look, text: '' }]), paras: [ps] };
 }
 
-/** Is there anything in a body (text, a picture, a table)? */
-export const bodyEmpty = (b: HfBody | undefined): boolean => !b || !b.runs.some((r) => r.obj !== undefined || r.text.trim());
+/** Is there nothing in a body: no text, picture or table, nor a bookmark (one that starts with _ is a program's own, which nothing shows)? */
+export const bodyEmpty = (b: HfBody | undefined): boolean => !b || !(b.runs.some((r) => r.obj !== undefined || r.text.trim()) || b.paras?.some((p) => p?.marks?.some((m) => !m.startsWith('_'))));
 
 /**
  * A body with a run (a picture) put in at the start of its first line's left, centre or right

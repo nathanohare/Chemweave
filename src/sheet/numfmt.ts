@@ -133,7 +133,7 @@ export function numberFitting(n: number, text: string, numFmt: string | undefine
  * is when each line of it fits; any other number is never broken (12 345 678 would read as two).
  */
 export function numberWrapping(n: number, text: string, numFmt: string | undefined, room: number, widthOf: (t: string) => number): string {
-  const lines = dateKind(numFmt) ? wrapWords(text, room, widthOf) : text.split('\n');
+  const lines = dateKind(numFmt) ? wrapWords(text, room, widthOf) : text.split(/\r\n?|\n/);
   return lines.every((l) => widthOf(l) <= room) ? text : numberFitting(n, text, numFmt, room, widthOf);
 }
 
@@ -397,17 +397,11 @@ export function formatValue(v: Value, code?: string): Shown {
   }
   if (!fmt) return { text: generalNumber(v), align: 'right' };
   if (fmt === '@') return { text: generalNumber(v), align: 'left' };
-  const secs = parseSections(fmt);
-  let sec: Section;
-  let abs = false;
-  // a section left empty shows nothing ("0;;" hides negative numbers and zeros, ";;;" everything)
-  if (secs.some((s) => s.condition)) {
-    sec = secs.find((s) => s.condition && test(v, s.condition)) ?? secs.find((s) => !s.condition) ?? secs[0];
-  } else if (v < 0 && secs.length >= 2) { sec = secs[1]; abs = true; }
-  else if (v === 0 && secs.length >= 3) sec = secs[2];
-  else sec = secs[0];
+  const { sec, abs } = sectionFor(parseSections(fmt), v);
   if (sec.parts.some((p) => p.k === 'gen')) {
-    const n = generalNumber(abs ? Math.abs(v) : v);
+    // (General% is a percentage as 0% is: each % shows the number a hundred times larger, without the rounding of that, 7 for 0.07)
+    const pct = sec.parts.reduce((k, p) => k + (p.k === 'code' ? p.s.split('%').length - 1 : 0), 0), size = abs ? Math.abs(v) : v;
+    const n = generalNumber(pct ? Number((size * Math.pow(100, pct)).toPrecision(15)) : size);
     const text = sec.parts.map((p) => (p.k === 'lit' ? p.s : p.k === 'gen' ? n : p.s.replace(/[0#?.,]/g, ''))).join('');
     return { text, color: sec.color, align: 'right' };
   }
@@ -416,6 +410,27 @@ export function formatValue(v: Value, code?: string): Shown {
   if (frac) return { text: formatFraction(abs ? Math.abs(v) : v, sec, frac, abs), color: sec.color, align: 'right' };
   const text = formatNumber(abs ? Math.abs(v) : v, sec);
   return { text, color: sec.color, align: 'right' };
+}
+
+/** The section of a format that shows a number, and whether it shows it without its sign. A section left empty shows nothing ("0;;" hides negative numbers and zeros, ";;;" everything). */
+function sectionFor(secs: readonly Section[], v: number): { sec: Section; abs: boolean } {
+  if (secs.some((s) => s.condition)) return { sec: secs.find((s) => s.condition && test(v, s.condition)) ?? secs.find((s) => !s.condition) ?? secs[0], abs: false };
+  if (v < 0 && secs.length >= 2) return { sec: secs[1], abs: true };
+  return { sec: v === 0 && secs.length >= 3 ? secs[2] : secs[0], abs: false };
+}
+
+/**
+ * How a format shows the numbers above 0, up to `most`: as percentages, as other numbers (or dates), or by no digits at all, hidden or
+ * as a text. More than one of these where it has conditions, [<0.05]"";0%.
+ */
+export function positivesShown(code: string, most = Infinity): Set<'percent' | 'number' | 'none'> {
+  const secs = parseSections(code), at = secs.flatMap((s) => (s.condition && s.condition.value > 0 && s.condition.value <= most ? [s.condition.value] : [])).sort((a, b) => a - b);
+  // (each number a condition names, and one between it and the next, before the first and after the last)
+  const tried = [...at, ...[0, ...at].map((v, i) => (i < at.length ? (v + at[i]) / 2 : Number.isFinite(most) ? (v + most) / 2 : v + Math.max(1, v))), ...(Number.isFinite(most) ? [most] : [])];
+  return new Set(tried.map((v) => {
+    const { parts } = sectionFor(secs, v).sec;
+    return parts.some((p) => p.k === 'code' && p.s.includes('%')) ? 'percent' : parts.some((p) => p.k !== 'lit') ? 'number' : 'none';
+  }));
 }
 
 function test(v: number, c: { op: string; value: number }): boolean {

@@ -458,7 +458,7 @@ describe('Settings that change how labels are drawn', () => {
     const answer: Record<string, string> = {};
     const run = runWithStandIns<() => Promise<void>>(mainBody('async function drawingPreferences('), 'drawingPreferences', {
       doc, haptoLook, mapLookPrefs, MAP_LOOKS: looks, ask: async () => ({ ...answer }),
-      renderer: { invalidate: () => { invalidated++; } }, editor: new Proxy({ requestScene: () => { scenes++; }, options: {}, focalLook: '', aids: {} } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
+      renderer: { invalidate: () => { invalidated++; } }, editor: new Proxy({ requestScene: () => { scenes++; }, options: {}, focalLook: '', aids: {}, sel: { atoms: new Set() } } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
       parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, chargePrefs: { clear: false, outside: false }, depthShadePrefs: { on: false }, chemText: {},
     }, PREF_STAND_INS);
     // nothing changed: the tiles are left alone
@@ -486,6 +486,20 @@ describe('Settings that change how labels are drawn', () => {
     await run();
     expect(mapLookPrefs.look).toBe('boxed');
     expect(doc.allDirty).toBe(false);
+  });
+
+  it.each([[false], [true]])('Settings that change how labels are drawn ▸ the methyls of a drawing that came up under the Settings window are left as they are (another drawing: %s)', async (another) => {
+    let doc = new Doc();
+    const first = doc, second = new Doc(), chosen: unknown[] = [];
+    const run = runWithStandIns<() => Promise<void>>(mainBody('async function drawingPreferences('), 'drawingPreferences', {
+      doc: new Proxy({}, { get: (_t, k) => Reflect.get(doc, k, doc) as unknown, set: (_t, k, v) => Reflect.set(doc, k, v) }), haptoLook: { delocalized: false }, mapLookPrefs: { look: 'plain' }, MAP_LOOKS: looks,
+      ask: async () => { if (another) doc = second; return { methyl: 'CH3', haptoDeloc: 'false', mapLook: 'plain' }; }, chooseMethylStyle: (...a: unknown[]) => { chosen.push(a); },
+      renderer: { invalidate: () => {} }, editor: new Proxy({ options: { methylStyle: 'Me' }, focalLook: '', aids: {}, sel: { atoms: new Set() } } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
+      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, chargePrefs: { clear: false, outside: false }, depthShadePrefs: { on: false }, chemText: {},
+    }, PREF_STAND_INS);
+    await run();
+    expect(chosen).toEqual([['CH3', another ? [] : undefined]]);
+    doc = first;
   });
 
   it('Settings that change how labels are drawn ▸ the stand-ins refuse a name of the app that is not listed', () => {
