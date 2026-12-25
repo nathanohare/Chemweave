@@ -2407,7 +2407,7 @@ export const excelEscape = (s: string) => s.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_
 /** A run of a shared string as the file has it: its whole look, or none (the cell's). */
 interface FileRun {
   text: string;
-  look?: { raw?: string; bold: boolean; italic: boolean; underline: boolean; ukind?: string; strike: boolean; color?: string; pos?: 'sub' | 'sup'; size?: number; font?: string; minor: boolean; /** Italic as Formula Style has it (n-BuLi), not by hand. */ styled?: boolean };
+  look?: { raw?: string; bold: boolean; italic: boolean; underline: boolean; ukind?: string; strike: boolean; color?: string; pos?: 'sub' | 'sup'; size?: number; font?: string; minor: boolean; /** Italic as Formula Style has it (n-BuLi), not by hand. */ styled?: boolean; /** Lowered and raised only as Formula Style has it. */ placed?: boolean };
 }
 
 /** A shared string's text, whether some of it is lowered or raised (chemistry), and its runs. */
@@ -2457,8 +2457,7 @@ function stringItem(si: Element, theme: string[] = []): { text: string; chem: bo
       let at = 0;
       for (const { text: part, look } of runs) {
         if (look) {
-          look.pos = undefined;
-          if (look.raw) look.raw = look.raw.replace(/<vertAlign[^>]*>/, '');
+          look.placed = true;
           if (look.italic && slanted.slice(at, at + part.length).every((x) => x)) look.styled = true;
         }
         at += part.length;
@@ -2478,7 +2477,9 @@ function cellRuns(runs: FileRun[] | undefined, style: CellStyle | undefined, min
   const out: TextRun[] = runs.map((r) => {
     if (!r.look) return { text: r.text };
     // (in a cell that is italic itself nothing says which of its text is by the style)
-    const l = r.look.styled && !style?.italic ? { ...r.look, italic: false, raw: r.look.raw?.replace(/<i(?: [^>]*)?\/>/, '') } : r.look;
+    let l = r.look.styled && !style?.italic ? { ...r.look, italic: false, raw: r.look.raw?.replace(/<i(?: [^>]*)?\/>/, '') } : r.look;
+    // (nor, in one lowered or raised itself, which is by the style)
+    if (l.placed && !style?.pos) l = { ...l, pos: undefined, raw: l.raw?.replace(/<vertAlign[^>]*>/, '') };
     // (the body font by the theme, which is the workbook's own: a font of its own where the cell has another)
     const face = l.minor ? minorFont : l.font;
     const font = face && face !== (style?.font ?? minorFont) ? face : undefined;
@@ -2760,7 +2761,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const shown = formatValue(date1904 && holdsDate(code, n + DAYS_1900_TO_1904) ? n + DAYS_1900_TO_1904 : n, code).text;
         return shown.includes(',') ? v : shown;
       };
-      const text = t === 's' ? (v.trim() === '' ? '' : shared[Number(v)]?.text ?? '') : t === 'inlineStr' ? stringItem(kid(c, 'is')!, theme).text : t === 'str' ? excelUnescape(v) : t === 'b' ? (isOn(v) ? 'TRUE' : 'FALSE') : !t || t === 'n' ? shownNumber() : v;
+      const text = t === 's' ? (v.trim() === '' ? '' : shared[Number(v)]?.text ?? '') : t === 'inlineStr' ? stringItem(kid(c, 'is')!, theme).text : t === 'str' ? excelUnescape(v) : t === 'b' ? (v.trim() === '' ? '' : isOn(v) ? 'TRUE' : 'FALSE') : !t || t === 'n' ? shownNumber() : v;
       let col = listCells.get(at.col);
       if (!col) listCells.set(at.col, (col = new Map()));
       col.set(at.row, text);
@@ -4635,7 +4636,8 @@ function markFiltered(s: Sheet, R: Range): void {
 
 /** Our filter over the rows Excel's has now, where they aren't those it was given (ModelSheet.filterTo): some were added at its end there, or taken off. */
 function overRows(ours: Filter, excel: Range, ms: ModelSheet, m: Mover): Filter {
-  return ms.filterTo !== undefined && (m.row(ms.filterTo) ?? ms.filterTo) === excel.r2 ? ours : { ...ours, range: excel };
+  // (a file saved before that was kept says nothing of them: ours as it is)
+  return ms.filterTo === undefined || (m.row(ms.filterTo) ?? ms.filterTo) === excel.r2 ? ours : { ...ours, range: excel };
 }
 
 /** Rows under a filter's header row hidden now. */
