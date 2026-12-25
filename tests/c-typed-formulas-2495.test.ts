@@ -107,6 +107,29 @@ describe('the space after a formula formatted as it was typed', () => {
   });
 });
 
+describe('the caret beside the space after a formatted formula', () => {
+  it('stays after it when bold text is put after it, and a selection stays too', () => {
+    const { box, line, space } = typed();
+    line.append(document.createRange().createContextualFragment('<b>it</b>'));
+    caret(space, 1);
+    input(box, 'insertHTML');
+    expect([space.data, at()]).toEqual([' ', [' ', 1]]);
+    space.data = '\u00a0';
+    const bold = line.querySelector('b')!.firstChild!;
+    getSelection()!.setBaseAndExtent(bold, 2, space, 1);
+    input(box, 'insertHTML');
+    const s = getSelection()!;
+    expect([space.data, s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset]).toEqual([' ', bold, 2, space, 1]);
+  });
+  it('and the space is an ordinary one at once before bold text that is there already', () => {
+    const box = boxOf('<div>see PdCl2\u00a0<b>it</b></div>');
+    caret(box.firstChild!.firstChild!, 10);
+    formatTyped(box, ' ');
+    expect(box.innerHTML).toBe('<div>see PdCl<sub>2</sub> <b>it</b></div>');
+    expect(at()).toEqual([' ', 1]);
+  });
+});
+
 describe('Undo and Redo in SI text', () => {
   it('Redo of a formatted formula puts the caret after it, not in its subscript', () => {
     const { box, line } = typed(), done = box.innerHTML;
@@ -178,6 +201,8 @@ describe('Formula Style and Raise Charge Digits in SI text', () => {
   it.each([
     ['SO<sub>4<b>2-</b></sub>', 'SO<sub>4</sub><sup><b>2</b></sup><sup><b>-</b></sup>'],
     ['SO<sub>4<b><i>2-</i></b></sub>', 'SO<sub>4</sub><sup><b><i>2</i></b></sup><sup><b><i>-</i></b></sup>'],
+    // (a lowered run in a lowered one, as pasted text can have)
+    ['SO<sub>4<span style="vertical-align: sub;">2-</span></sub>', 'SO<sub>4</sub><sup>2</sup><sup>-</sup>'],
     ['SO<sub>42-</sub>', 'SO<sub>4</sub><sup>2</sup><sup>-</sup>'],
   ])('Raise Charge Digits takes the charge out of the subscript, bold or not: %s', (html, want) => {
     const box = boxOf(`<div>${html}</div>`);

@@ -274,6 +274,8 @@ function caretIn(box: HTMLElement): Place | null {
   const r = sel.getRangeAt(0), blocks = blocksOf(box);
   const block = blocks.findIndex((b) => b.nodes().some((n) => n.contains(r.startContainer)));
   if (block < 0) return null;
+  // (a selection that ends in another paragraph is no place in this one's text)
+  if (blocks.some((b, i) => i !== block && b.nodes().some((n) => n.contains(r.endContainer)) && !blocks[block].nodes().some((n) => n.contains(r.endContainer)))) return null;
   const { at } = textOf(blocks[block]);
   const from = indexOf(at, r.startContainer, r.startOffset), to = r.collapsed ? from : indexOf(at, r.endContainer, r.endOffset);
   return from === null || to === null ? null : { block, from, to };
@@ -354,19 +356,26 @@ function settleSpaces(box: HTMLElement, k: Kept, how: string): void {
       const next = at[i + 1];
       const last = !next || next[2]?.tagName === 'BR';
       if (last && text[i] === ' ') {
-        t.replaceData(0, 1, '\u00a0');
+        putChar(t, 0, '\u00a0');
         if (/^(?:history|delete)/.test(how) && getSelection()?.isCollapsed) getSelection()!.collapse(t, 1);
-      } else if (!last && text[i] === '\u00a0' && !(next[0] && /\s/.test(text[i + 1]))) t.replaceData(0, 1, ' ');
+      } else if (!last && text[i] === '\u00a0' && !(next[0] && /\s/.test(text[i + 1]))) putChar(t, 0, ' ');
     }
   }
 }
 
 const whole = (box: HTMLElement): { text: string; at: At[] } => textOf({ nodes: () => [box], top: () => box });
 
+/** One character of a text put in place of another, with the caret or selection where it was (replaceData moves one after it to before it). */
+function putChar(t: Text, i: number, c: string): void {
+  const sel = getSelection(), { anchorNode, anchorOffset, focusNode, focusOffset } = sel ?? { anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 };
+  t.replaceData(i, 1, c);
+  if (sel && anchorNode && focusNode && (anchorNode === t || focusNode === t)) sel.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+}
+
 /** The characters at these places of a box's text ordinary spaces, where the browser made them non-breaking ones. */
 function ordinary(box: HTMLElement, places: readonly number[]): void {
   const { text, at } = whole(box);
-  for (const i of places) if (text[i] === '\u00a0') at[i][0]?.replaceData(at[i][1], 1, ' ');
+  for (const i of places) { const t = at[i]?.[0]; if (t && text[i] === '\u00a0') putChar(t, at[i][1], ' '); }
 }
 
 /**
@@ -643,6 +652,9 @@ export function formatTyped(box: HTMLElement, key: string): void {
     const k = keptOf(box);
     if (k.typed.size > 500) k.typed.clear();
     k.typed.add(spaced(after.text.slice(0, index)));
+    // (with bold text or a mention after it already, it is an ordinary one from the start: the box is saved now)
+    settleSpaces(box, k, 'insertText');
+    k.now = box.innerHTML;
   }
 }
 

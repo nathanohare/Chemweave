@@ -2306,7 +2306,7 @@ export class SiMode {
       const sup = document.createElement('sup');
       // (not the one the whole selection is in, which stays round what is put back: a raised part in it is raised)
       let sub: HTMLElement | null = null;
-      for (let n = rest.parentElement; n && n !== copy && !sub; n = n.parentElement) if (raisedBy(n) === 'sub') sub = n; // bounded: up to the copy
+      for (let n = rest.parentElement; n && n !== copy; n = n.parentElement) if (raisedBy(n) === 'sub') sub = n; // bounded: up to the copy
       if (sub) {
         // (out of a lowered run: the <sub> split round it, the bold or italics between them kept on both sides and on it)
         const cut = document.createRange();
@@ -2316,6 +2316,8 @@ export class SiMode {
         cut.setStartBefore(rest);
         cut.setEndAfter(sub);
         sup.append(...cut.extractContents().firstChild!.childNodes);
+        // (nor in a lowered run within that one)
+        for (const x of sup.querySelectorAll<HTMLElement>('*')) if (raisedBy(x) === 'sub') x.replaceWith(...x.childNodes);
         sub.after(sup, after);
         // (and nothing left empty by the cut)
         for (const half of [sub, sup.nextElementSibling]) for (const x of half ? [half, ...half.querySelectorAll('b, i, u, em, strong, sub, sup, span')] : []) if (!x.textContent && !x.querySelector('br')) x.remove();
