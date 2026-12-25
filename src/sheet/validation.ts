@@ -11,7 +11,7 @@ import { Range, MAX_COLS, MAX_ROWS, colIndex, inRange, normRange, parseCellRef, 
 import { Value, isError, readTyped, sigFigs15, toText } from './values';
 import { extent, type Arg } from './args';
 import { formatValue } from './numfmt';
-import { shiftFormula } from './formula';
+import { nameParts, shiftFormula, tokenize } from './formula';
 import { dateSerial, daysInMonth, monthOf } from './dates';
 
 export type ValidationKind = 'any' | 'whole' | 'decimal' | 'list' | 'date' | 'time' | 'length' | 'custom';
@@ -359,24 +359,26 @@ const FIXED_SOURCES = new Map<string, boolean>();
 function withNameFormulas(src: string, host: ValidationHost): string | null {
   if (!host.nameFormula) return src;
   const seen = new Set<string>();
-  const parts = [src];
+  const parts = [{ text: src, on: undefined as string | undefined }];
   for (let i = 0; i < parts.length; i++) {
-    // (text in quotes, and a word followed by ( or ! (a function or a sheet), are not names)
-    const bare = parts[i].replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'!/g, ' ');
-    for (const m of bare.matchAll(/[\p{L}\p{M}\p{Nd}_.$\\]+/gu)) {
-      let next = m.index + m[0].length;
-      while (/\s/.test(bare[next] ?? '')) next++;
-      if (!/^[\p{L}_\\]/u.test(m[0]) || bare[next] === '(' || bare[next] === '!') continue;
-      const key = m[0].toUpperCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const f = host.nameFormula(m[0]);
-      if (f === undefined) continue;
-      if (parts.length > 64) return null;
-      parts.push(f.trim().startsWith('=') ? f.trim() : '=' + f.trim());
+    let tokens;
+    try { tokens = tokenize(parts[i].text.replace(/^\s*=/, '')); } catch { return null; }
+    for (const t of tokens) {
+      if (t.t !== 'name' && t.t !== 'fn') continue;
+      // (a name in the formula of Data!Choices is one of Data's own first, or the workbook's as this sheet reads it: both are looked at)
+      const { sheet, name } = nameParts(t.v), on = parts[i].on;
+      for (const [as, from] of sheet !== undefined ? [[t.v, sheet]] : on !== undefined ? [[`${on}!${name}`, on], [name, undefined]] : [[name, undefined]]) {
+        const key = as!.toUpperCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const f = host.nameFormula(as!);
+        if (f === undefined) continue;
+        if (parts.length > 64) return null;
+        parts.push({ text: f.trim().startsWith('=') ? f.trim() : '=' + f.trim(), on: from });
+      }
     }
   }
-  return parts.join('\u0000');
+  return parts.map((p) => p.text).join('\u0000');
 }
 
 /**

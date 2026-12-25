@@ -46,3 +46,20 @@ export function fillOnSpill(s: Sheet, src: Range, dst: Range): SpillHit | null {
   const filled: Has = (r, c) => inRange(dst, r, c) && !inRange(src, r, c);
   return structureOnSpill(s, dst, (r, c) => filled(r, c) && lineHas(down ? c : r), filled);
 }
+
+/** As fillOnSpill, for fills done one after another in one step (Fill Down with several blocks selected, or Fill Right): one whose first cells an earlier one fills hands on what that one put there. */
+export function fillsOnSpill(s: Sheet, fills: readonly { src: Range; dst: Range }[], down: boolean): (SpillHit | null)[] {
+  if (!s.spills.size) return [];
+  const part = (r: Range, by: Range): Range | null => {
+    const a = down ? Math.max(r.c1, by.c1) : Math.max(r.r1, by.r1), b = down ? Math.min(r.c2, by.c2) : Math.min(r.r2, by.r2);
+    return a > b ? null : down ? { ...r, c1: a, c2: b } : { ...r, r1: a, r2: b };
+  };
+  const meet = (a: Range, b: Range) => a.r1 <= b.r2 && b.r1 <= a.r2 && a.c1 <= b.c2 && b.c1 <= a.c2;
+  const from: Range[][] = [], hits: (SpillHit | null)[] = [];
+  fills.forEach(({ src, dst }, i) => {
+    from.push([src]);
+    for (let j = 0; j < i; j++) if (meet(fills[j].dst, src)) for (const r of from[j]) { const p = part(r, src); if (p && !from[i].some((q) => q.r1 === p.r1 && q.c1 === p.c1 && q.r2 === p.r2 && q.c2 === p.c2)) from[i].push(p); }
+    for (const r of from[i]) hits.push(fillOnSpill(s, r, part(dst, r)!));
+  });
+  return hits;
+}
