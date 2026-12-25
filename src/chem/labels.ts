@@ -5469,12 +5469,14 @@ function aldehydeGroup(label: string, ext: number): string | null {
 function runAfterRing(rest: string): { groups: { name: string; count: number }[]; text: string } {
   const groups: { name: string; count: number }[] = [];
   let taken = 0;
-  for (;;) {
+  // bounded: every turn takes at least one letter of the text, so it runs no more times than the label is long
+  while (taken < rest.length) {
     const m = /^(\([^()]+\)|[A-Z][a-z]?|[nistc]-?[A-Z][a-z]*)(\d*)/.exec(rest.slice(taken));
-    if (!m) return { groups, text: rest.slice(0, taken) };
+    if (!m) break;
     groups.push({ name: m[1], count: m[2] ? Number(m[2]) : 1 });
     taken += m[0].length;
   }
+  return { groups, text: rest.slice(0, taken) };
 }
 
 /**
