@@ -11,7 +11,7 @@
 // its two too, with nothing to see, and so has one whose lobes were deleted by hand, so the object always
 // knows its atoms, in any file and any copy.
 
-import type { Doc, OrbitalTag, PiTag, Shape } from '../model';
+import type { Atom, Doc, OrbitalTag, PiTag, Shape } from '../model';
 import type { Vec } from '../geom';
 import { compoundPathId, ORBITAL_LOBE, stepsBox, type GeoStep } from '../design/geo';
 import { mix } from '../render/fills';
@@ -205,12 +205,13 @@ function upright(doc: Doc, atoms: readonly number[]): V3 {
   return !ring && across < 0.4 * long && yy > xx ? [1, 0, 0] : [0, -1, 0];
 }
 
-/** An atom and those joined to it by double or triple bonds, one after the other. */
+/** An atom and those joined to it by double or triple bonds, one after the other; only the atom where they are part of a larger conjugated system, whose p orbitals would not be parallel. */
 function doublyBonded(doc: Doc, atom: number): number[] {
   const out = new Set([atom]);
   // bounded: each atom is added once
   for (const id of out) for (const n of doc.neighbors(id)) if (doc.bondBetween(id, n.id)!.order >= 2) out.add(n.id);
-  return [...out];
+  const conjugated = (n: Atom) => !!n.charge || !!n.radical || doc.neighbors(n.id).some((o) => doc.bondBetween(n.id, o.id)!.order > 1);
+  return [...out].some((id) => doc.neighbors(id).some((n) => !out.has(n.id) && conjugated(n))) ? [atom] : [...out];
 }
 
 /**
@@ -220,7 +221,7 @@ function doublyBonded(doc: Doc, atom: number): number[] {
 export function pageAngle(doc: Doc, atom: number): number {
   if (!doc.atoms.has(atom)) return 0;
   const got = piSystems(doc, [atom]);
-  // (double bonds side by side, C=C=O, and other systems with no orbitals of their own to draw: the double bonds it is on)
+  // (double bonds side by side, C=C=O, and others Hückel theory doesn't cover: the double bonds it is on)
   const u = upright(doc, typeof got === 'string' ? doublyBonded(doc, atom) : got[0].atoms.map((a) => a.id));
   return Math.abs(u[0]) > Math.abs(u[1]) ? angleOfDir({ x: u[0], y: u[1] }) : 0;
 }
@@ -453,7 +454,7 @@ export function redrawPi(doc: Doc, parts: Shape[], asked: PiPatch = {}, settings
   // (a tilted molecule's lobes keep the side they are on)
   const from = !('side' in look) || !!look.side === !!o.look.side || o.atoms.some((id) => inPerspective(doc, id!)) ? o : { ...o, look: next, parts: o.parts.map((s) => ({ ...s, orb: { ...s.orb!, up: undefined }, ...(s.pin ? { pin: { ...s.pin, dir3: undefined } } : {}) })) };
   const atoms = o.atoms as number[];
-  return put(doc, { atoms, c: coefficients(sol, next.level), look: next, up: upNow(doc, from, atoms), settings: settings ?? o.settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts, { paint: next.look !== o.look.look || next.style !== o.look.style || 'colours' in look || 'flip' in look, clear: 'clear' in look });
+  return put(doc, { atoms, c: coefficients(sol, next.level), look: next, up: upNow(doc, from, atoms), settings: settings ?? o.settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts, { paint: 'look' in look || 'colours' in look || 'flip' in look, clear: 'clear' in look });
 }
 
 /**

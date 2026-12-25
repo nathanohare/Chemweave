@@ -23,7 +23,7 @@ import { applyCharge, type Selection } from '../editor/editor';
 import { freeformPoints } from '../design/geo';
 import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromValue, MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS, moCounts, moMolecule, moParts, moPeriod, moPlain, parseMarkup, moSides, pickMolecule, setElectrons, setSides, sources, toRelative, withLevel, type MoLevel, type MoSpec } from '../design/mo';
 import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, resetDSplitLevels, setDSplit, spinMatters, splitLevels, type DGeometry, type DSplit } from '../design/dsplit';
-import { lobeStyle, ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, ORBITAL_STYLES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec, type OrbitalStyle } from '../chem/orbitals';
+import { lobeLine, lobeStyle, ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, ORBITAL_STYLES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec, type OrbitalStyle } from '../chem/orbitals';
 import { borrowedWords, NO_PI, piAtomName, piSystems, piValuesOf, type PiSettings, type PiSolution } from '../chem/pi-system';
 import { SHEET_EDGES } from '../chem/pi-surface';
 import { isSheet, isPiPart, LOBE_SCALES, NEAR_SCALE, piColours, readPi, shows, solutionOf, twistOf, type PiObject, type PiPatch } from '../chem/pi-orbitals';
@@ -931,7 +931,7 @@ export class StylePanel {
         row.append(dashed, dotted);
         this.body.append(row);
       }
-      if (!geo) this.check('Bold', !!l.bold, (v) => set('Bold', lined, () => ({ bold: v, lineWidth: undefined })));
+      if (!geo) this.check('Bold', !!l.bold, (v) => set('Bold', lined, (x) => ({ bold: v, lineWidth: !x.orb ? undefined : v ? round(2.5 * lw) : lobeLine(this.doc) })));
     }
     if (box) {
       const isBox = (x: Shape) => x.kind === 'rect';

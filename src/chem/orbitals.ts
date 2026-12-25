@@ -537,9 +537,9 @@ export function redrawOrbital(doc: Doc, parts: Shape[], want: OrbitalSpec): numb
   const atom = orbitalAtom(doc, parts);
   const at = atom !== undefined ? doc.atoms.get(atom)! : now.at;
   // what was changed by hand on a lobe stays on it (new phases, colors or shading paint its fill anew); a lobe that wasn't there gets what all the others have
-  const given = orbitalShapes({ ...now.spec, line: lobeLine(doc) }, now.at), hand = new Map(parts.map((s) => [s.orb!.part, s.lineWidth === undefined && !s.bold ? {} : lobeByHand(s, given[s.orb!.part] ?? s)]));
+  const given = orbitalShapes({ ...now.spec, line: lobeLine(doc) }, now.at), hand = new Map(parts.map((s) => [s.orb!.part, s.lineWidth === undefined ? (s.bold ? { bold: true, lineWidth: undefined } : {}) : lobeByHand(s, given[s.orb!.part] ?? s)]));
   if (spec.look !== now.spec.look || spec.style !== now.spec.style || !!spec.flip !== !!now.spec.flip || spec.colours?.join() !== now.spec.colours?.join()) for (const h of hand.values()) for (const k of LOBE_PAINT) delete h[k];
-  // (its outline only: the fill tells the phases apart. An orbital with no line width of its own is from before lobes had one, and was drawn in other colors; a bold line has none either.)
+  // (its outline only: the fill tells the phases apart. An orbital with no line width of its own is from before lobes had one, and was drawn in other colors: only Bold is kept.)
   const common = sharedLook([...hand.values()]);
   for (const k of LOBE_PAINT) delete common[k];
   const keep = parts[0];
