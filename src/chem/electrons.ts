@@ -770,7 +770,7 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
   // (a count of 0 in the group, as in PdCH0 or PdOMe0, is no formula: null, and the label is not read for it)
   // (a carboxylate written from its O2, on the metal by one oxygen: O2CH, O2CC2H5)
   const acid = text.startsWith('O2C') ? CARBOXYLATE.exec(text.slice(3)) : null;
-  if (acid) return { name: `O2C${acid[0]}`, order: 1 };
+  if (acid) return { name: text.slice(0, 3) + acid[0], order: 1 };
   const two = text.slice(0, 2);
   const head = /^[A-Z][a-z]$/.test(two) && HYDRIDE_HEADS.has(two) ? two : text[0];
   if (!HYDRIDE_HEADS.has(head)) return null;
