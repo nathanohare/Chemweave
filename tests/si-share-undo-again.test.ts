@@ -1,5 +1,5 @@
 // Rejecting others' changes in a shared SI project, and taking that back, over and over (src/si/merge/record.ts).
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { compoundAnchor } from '../src/si/flag-threads';
 import { type ConflictCard, type DoneCard, Reviewer, seenAll, type Seen, type UpdateCard } from '../src/si/share/review';
 import { C, C2, enc, S } from './si-merge-helpers';
@@ -121,6 +121,9 @@ const comments = async (p: Program): Promise<[string | null, Record<string, (str
   const f = JSON.parse((await p.folder.readText('chemweave-flags.json')) ?? '{}') as { threads?: Record<string, { resolved?: { flag: { comment: string } }; replies?: { text: string }[] }> }, o = JSON.parse((await p.folder.readText(`${p.project.compound(C).folder}/compound.json`))!) as { flags?: Record<string, { comment: string }> };
   return [o.flags?.yield?.comment ?? null, Object.fromEntries(Object.entries(f.threads ?? {}).map(([k, x]) => [k.startsWith('n:') ? 'note' : 'main', [x.resolved?.flag.comment ?? null, ...(x.replies ?? []).map((r) => r.text)]]))];
 };
+/** Two answers of one person within a second count as one: a second goes by. */
+const later = (): void => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.now() + 2000); };
+afterEach(() => { vi.useRealTimers(); });
 /** The older comment of the field, which has a thread of its own since a new one was written. */
 const old = (p: Program): string => p.project.allFlags().find((f) => f.anchor.startsWith('n:'))!.anchor;
 describe('a comment is in its field or resolved, and has its answers, whatever is rejected', () => {
@@ -142,8 +145,8 @@ describe('a comment is in its field or resolved, and has its answers, whatever i
     ['resolved, in a project that had no comments', async ({ b, undo, all, flag }) => { await flag('M'); await all(); await b.project.resolveFlag(at, true); await b.live.save(); const id = last(b); await all(); await undo(id); }, 'M', {}],
     ['resolved, in a project that had no comments, and its text changed since', async ({ b, undo, all, flag }) => { await flag('M'); await all(); await b.project.resolveFlag(at, true); await b.live.save(); const id = last(b); await b.project.editFlagNote(at, null, 'M2'); await all(); await undo(id); }, null, { 'main': ['M2'] }],
     ['a new one over a resolved one with an answer, deleted since', async ({ b, undo, all, flag }) => { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await all(); await flag('NEW'); await b.live.save(); const id = last(b); await b.project.deleteFlag(at); await all(); await undo(id); }, null, { 'note': ['OLD', 'OLD-A'] }],
-    ['a new one with a reply, in one save, over a resolved one with an answer', async ({ b, undo, all, flag }) => { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await all(); await flag('NEW'); await b.project.replyToFlag(at, 'r1'); await b.live.save(); const id = last(b); await all(); await undo(id); }, null, { 'main': ['OLD', 'OLD-A'] }],
-    ['a new one with a reply, in one save, over a resolved one', async ({ b, undo, all, flag }) => { await flag('OLD'); await b.project.resolveFlag(at, true); await all(); await flag('NEW'); await b.project.replyToFlag(at, 'r1'); await b.live.save(); const id = last(b); await all(); await undo(id); }, null, { 'main': ['OLD'] }],
+    ['a new one with a reply, in one save, over a resolved one with an answer', async ({ b, undo, all, flag }) => { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await all(); later(); await flag('NEW'); await b.project.replyToFlag(at, 'r1'); await b.live.save(); const id = last(b); await all(); await undo(id); }, null, { 'main': ['OLD', 'OLD-A'] }],
+    ['a new one with a reply, in one save, over a resolved one', async ({ b, undo, all, flag }) => { await flag('OLD'); await b.project.resolveFlag(at, true); await all(); later(); await flag('NEW'); await b.project.replyToFlag(at, 'r1'); await b.live.save(); const id = last(b); await all(); await undo(id); }, null, { 'main': ['OLD'] }],
     ['a new one over a resolved one that was answered since', async ({ b, undo, all, flag }) => { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await all(); await flag('NEW'); await b.live.save(); const id = last(b); await all(); await b.project.resolveFlag(old(b), false); await b.project.replyToFlag(old(b), 'MORE'); await b.project.resolveFlag(old(b), true); await all(); await undo(id); }, 'NEW', { 'note': ['OLD', 'OLD-A', 'MORE'] }],
     ['a new one over a resolved one whose text was changed since', async ({ b, undo, all, flag }) => { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await all(); await flag('NEW'); await b.live.save(); const id = last(b); await all(); await b.project.editFlagNote(old(b), null, 'OLD2'); await all(); await undo(id); }, 'NEW', { 'note': ['OLD2', 'OLD-A'] }],
     ['a new one over a resolved one that was deleted since', async ({ b, undo, all, flag }) => { await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await all(); await flag('NEW'); await b.live.save(); const id = last(b); await all(); await b.project.deleteFlag(old(b)); await all(); await undo(id); }, 'NEW', {}],
@@ -162,11 +165,24 @@ describe('a comment is in its field or resolved, and has its answers, whatever i
 it('a new comment over a resolved one is rejected by its own card, and the older one comes back to its place', async () => {
   const t = await two(), { a, b } = t, flag = (text: string): Promise<void> => b.project.setFlag(b.project.compound(C), 'yield', true, text);
   await flag('OLD'); await b.project.replyToFlag(at, 'OLD-A'); await b.project.resolveFlag(at, true); await sync(t);
-  const was = seenAll(a.live.session.state); await flag('NEW'); await b.project.replyToFlag(at, 'r1'); await sync(t);
+  const was = seenAll(a.live.session.state); later(); await flag('NEW'); await b.project.replyToFlag(at, 'r1'); await sync(t);
   const card = updates(t, was).find((c) => JSON.stringify(c.parts).includes('NEW'))!;
   expect(await a.live.review(card.reject)).toMatchObject({ isIn: true, stuck: [] }); await sync(t);
   for (const p of [a, b]) expect(await comments(p)).toEqual([null, { main: ['OLD', 'OLD-A'] }]);
   expect(updates(t, was)).toEqual([]);
+});
+
+it('rejecting a comment by its own card leaves what the same save did to the older one of that field', async () => {
+  for (const what of ['answered', 'opened', 'another resolved'] as const) {
+    const t = await two(), { a, b } = t, flag = (text: string): Promise<void> => b.project.setFlag(b.project.compound(C), 'yield', true, text);
+    await flag('OLD'); await b.project.resolveFlag(at, true); await flag('NEW'); const it2 = what === 'another resolved' ? await b.project.addFlagNote({ compound: C, field: 'yield' }, 'SECOND', true) : old(b); await sync(t);
+    const was = seenAll(a.live.session.state);
+    await b.project.replyToFlag(at, 'on new'); if (what === 'answered') { await b.project.resolveFlag(it2, false); await b.project.replyToFlag(it2, 'on older'); await b.project.resolveFlag(it2, true); } else await b.project.resolveFlag(it2, what === 'another resolved');
+    await sync(t);
+    const text = async (): Promise<string> => `${await a.folder.readText('chemweave-flags.json')}`, card = updates(t, was).find((c) => JSON.stringify(c.parts).includes('on new'))!, before = JSON.parse(await text()).threads[it2] as unknown;
+    expect([what, await a.live.review(card.reject)]).toMatchObject([what, { isIn: true, stuck: [] }]); await sync(t);
+    expect([(await text()).includes('on new'), JSON.parse(await text()).threads[it2]]).toEqual([false, before]);
+  }
 });
 
 describe('three people', () => {

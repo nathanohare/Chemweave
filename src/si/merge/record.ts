@@ -544,7 +544,7 @@ function isMadeOf(s: State, key: string, v: Ver): boolean {
  */
 export function undoing(s: State, who: string, e: Entry, only: readonly Change[] = e.changes): Draft & { stuck: string[] } {
   // (a new comment's card is taken back with what it moved: the older comment of the field comes back to it)
-  const fields = new Set(only.flatMap((c) => commentThread(c.key) ?? [])), which = only === e.changes ? only : e.changes.filter((c) => only.includes(c) || (c.key.startsWith(THREADS) && fields.has(mainThread(commentThread(c.key)!) ?? '')));
+  const moved = new Set(only === e.changes ? [] : [...new Set(only.flatMap((c) => commentThread(c.key) ?? []))].flatMap((t) => movedFrom(s, e, t))), which = moved.size ? e.changes.filter((c) => only.includes(c) || (c.key.startsWith(THREADS) && moved.has(commentThread(c.key)!))) : only;
   const view = s.view(who), w = new Writer(s, view), stuck = new Set<string>();
   // (the project's comments file stays, empty, with the save that first made it taken back: others may have written in it since, and nobody would know that their comments go with it)
   const all = which.flatMap((c) => { const v = s.version(c.key, e.id); return v && !(COMMENTS.has(c.key) && v.value !== null && !v.undo && !v.over.some((x) => x.value !== null)) ? [v] : []; });
@@ -643,6 +643,15 @@ function saidIn(value: string | null, isResolved: boolean): string | null {
 }
 /** The thread that a register is about: of the comment it is, or that it is in (null: about no comment). */
 function commentThread(k: string): string | null { return threadOn(k) ?? (k.startsWith(THREADS) ? THREADS + k.slice(THREADS.length).split(/[/@]/)[0] : null); }
+/** The threads of their own that a save moved the older, resolved comment of a field to, when someone wrote a new one there (or that a save took this back for). */
+function movedFrom(s: State, e: Entry, main: string): string[] {
+  const said = new Set(s.versions(`${main}@resolved`).flatMap((x) => (x.value !== null && x.entry !== e ? [saidIn(x.value, true)] : [])));
+  return !said.size ? [] : e.changes.flatMap(({ key }) => {
+    if (!key.startsWith(THREADS) || commentThread(key) !== key || mainThread(key) !== main) return [];
+    const [made, done] = [key, `${key}@resolved`].map((k) => { const v = s.version(k, e.id); return v?.undo ?? v; });
+    return made?.value && !made.over.some((x) => x.value !== null) && done?.value && said.has(saidIn(done.value, true)) ? [key] : [];
+  });
+}
 /** The thread of the field that a comment of its own is on (null: it is that one, or on no field). */
 function mainThread(thread: string): string | null { const at = parseAnchor(pathOf(thread)[1]); return at?.kind === 'note' ? THREADS + enc(compoundAnchor(at.id, at.field)) : null; }
 
@@ -653,8 +662,6 @@ function mainThread(thread: string): string | null { const at = parseAnchor(path
  */
 function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
   const { s, view } = w;
-  /** The threads of their own that this moved an older comment of a field to. */
-  const movedBy = (main: string): string[] => e.changes.flatMap((c) => (c.key.startsWith(THREADS) && c.key.endsWith('@resolved') && mainThread(commentThread(c.key)!) === main && s.version(c.key, e.id)?.value ? [commentThread(c.key)!] : []));
   // bounded: each round holds back a comment that is in the changes, or ends
   for (;;) {
     const about = new Map<string, string[]>();
@@ -673,15 +680,14 @@ function wholeComments(w: Writer, e: Entry, stuck: Set<string>): void {
       const main = mainThread(t);
       if (main && (s.version(main, e.id) ?? s.version(`${main}@resolved`, e.id)) && s.version(at, e.id)?.value && done[0] !== null && done[1] === null && resolvedIn(after, main) !== done[0]) return true;
       // (and one that was answered, changed or deleted there since doesn't come back as it was)
-      if (movedBy(t).some((u) => !isThere(view, u) || isThere(after, u))) return true;
+      if (movedFrom(s, e, t).some((u) => !isThere(view, u) || isThere(after, u))) return true;
       if (!isThere(after, t)) {
         // (resolved in a thread that isn't there, or in the field again without the thread that was deleted since)
         if (!isThere(view, t) && after.form(FLAGS_FILE) !== null && after.val(at) !== null && w.changes.has(at)) return true;
         return open[0] === null && done[0] === null && open[1] !== null && !w.changes.has(t) && s.versions(t).some((v) => v.value !== null && (!v.entry || v.entry === e || hasSeen(e, v.entry)));
       }
       const had = open[0] ?? done[0], has = open[1] ?? done[1], isMoved = (open[1] === null) !== (open[0] === null);
-      // (an answer that is again what it was before this save goes with the comment there was then)
-      const replies = (s.file(fileKeyOf(t))?.parts.get(t)?.reply ?? []).filter((k) => after.val(k) !== null && !(w.changes.has(k) && s.version(k, e.id)?.over.length));
+      const replies = (s.file(fileKeyOf(t))?.parts.get(t)?.reply ?? []).filter((k) => after.val(k) !== null);
       if (!isThere(view, t)) return has === null && replies.length > 0;
       return had !== null && (has === null || (isMoved && has !== had)) && replies.some((k) => view.val(k) !== null);
     };
