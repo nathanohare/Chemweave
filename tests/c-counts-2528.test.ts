@@ -47,6 +47,8 @@ describe('O2 on a complex with a charge', () => {
     expect(count('[Ir(O2)(dppe)2]+')).toEqual([3, 18, '1 O2 X2, 2 dppe L2']);
     expect(count('[Cr(O2)4]3-')).toEqual([5, 17, '4 O2 X2']);
     expect(count('[Mo(O2)4]2-')).toEqual([6, 16, '4 O2 X2']);
+    // (a charged label that can't be read for its ligands is still counted)
+    expect(count('[Pd]+')![0]).toBe(1);
     // (a neutral one as before)
     expect(count('(O2)Pt(PPh3)2')).toEqual([2, 16, '1 O2 X2, 2 PPh3 L']);
   });

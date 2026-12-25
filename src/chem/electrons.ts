@@ -1299,7 +1299,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const oxo = parts ? labelOxo(z, parts.ligands, chargeAt(m)) : false;
       const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || elementNumber(l) === 8 ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
       const peroxo = oxo && !!parts?.ligands.includes('O') && beside + chargeAt(m) <= (groupNumber(z) ?? 0) && (groupNumber(z) ?? 0) <= 7;
-      const peroxide = parts ? sideOnOxygen(z, parts.ligands, parts.orders, chargeAt(m)) : 2;
+      const peroxide = parts ? sideOnOxygen(z, parts.ligands, parts.orders, chargeAt(m)) : 0;
       if (peroxide === 2 && chargeAt(m) && !peroxo && parts!.ligands.filter((l) => l === 'O2').length === 1) notes.get(m)!.push('O₂ is counted as a peroxide, O₂²⁻. For a superoxide, O₂⁻, set its type by hand.');
       if (peroxide === 1) notes.get(m)!.push('O₂ is counted as a superoxide, O₂⁻: as a peroxide it would give the metal more than 18 electrons.');
       const trisulfide = !!parts && !chargeAt(m) && disulfideBeside(z, parts.ligands);
