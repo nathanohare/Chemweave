@@ -2,7 +2,7 @@
 // (OH vs HO, CH3 vs H3C), and turning it into atoms for the chemistry engine.
 
 import { trimEndChars } from '../text/space-runs';
-import { chargeDigitAt, numberFirst, plainSigns, raisedCharge, severalAtoms } from './typed-charge';
+import { chargeDigitAt, numberFirst, oneAtomsCharge, plainSigns, raisedCharge, severalAtoms } from './typed-charge';
 import { strangeMetalSalt } from './metal-charges';
 import { hLabel, labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { boxInk, inkCut, inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
@@ -5197,6 +5197,9 @@ export function chargeOnTheLine(label: string): string {
   // (an element on its own with its charge typed raised, Na⁺ or Fe²⁺, is that element with that charge, which the
   // readers and the writers take from the text as it is typed (raisedIon): it is left as it is)
   if (/^[A-Z][a-z]?[⁰¹²³⁴-⁹]{0,2}[⁺⁻]\s*$/.test(label) && elementNumber(/^[A-Z][a-z]?/.exec(label)![0]) !== undefined) return label;
+  // (an element with its digit on the line and only its sign raised, Fe3⁺ or Pr3⁺, is that element's ion too
+  // (oneAtomsCharge): the digit counts no atoms there, so the label is left as it is typed)
+  if (oneAtomsCharge(label.trim())) return label;
   // (the sign typed on the line after raised digits, (CO)4Fe²– or SO4²−, as a file or a text box may have it)
   // (a sign typed several times over, (CO)4Fe⁻⁻ or SO4⁻⁻, is that charge: every one of them comes down together)
   const end = /([⁰¹²³⁴-⁹]{0,3})([⁺⁻]{1,9})(\s*)$/.exec(label) ?? /([⁰¹²³⁴-⁹]{1,3})([+\-−–])(\s*)$/.exec(label);
@@ -6024,7 +6027,8 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
   if (counted && elementNumber(counted[1]) !== undefined && (!counted[2] || isMetal(elementNumber(counted[1])!)) && chargeDigitAt(piled) === undefined) return true;
   // (several atoms of one element in square brackets, or with only the sign raised, as those atoms: [S2]2− and O2⁻ are read, [Cl2]− and Cl2⁻ are not)
   // (on a bond only N2⁺, a diazonium group, is an ion)
-  if (ext > 0 && severalAtoms(label) && !/^\[?N[2₂]\]?[+⁺]$/.test(label.trim())) return true;
+  // (as it is typed, O2⁻ or [S2]−: the sign raised on its own is what says the digit counts atoms (severalAtoms))
+  if (ext > 0 && (severalAtoms(raw.trim()) || severalAtoms(label)) && !/^\[?N[2₂]\]?[+⁺]$/.test(raw.trim())) return true;
   if (ext === 0 && !charge && severalAtoms(label)) {
     const m = /^\[?([A-Z][a-z]?)(\d)\]?([2-8]?)([+−-])$/.exec(plainSigns(label.trim()).replace(/[₂-₉]/, (d) => String('₀₁₂₃₄₅₆₇₈₉'.indexOf(d))).replace(/([+−-])\1$/, '2$1'));
     return !m || (chargedDiatomic(m[1] + m[2], 0, (m[4] === '+' ? 1 : -1) * Number(m[3] || 1)) === undefined && (!!m[3] || !digitsCountAtoms(m[1], m[2] + m[4])));
