@@ -387,9 +387,8 @@ describe('Knowledge Base: a structure drawn to search for', () => {
     const press = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.kb-window button')].find((b) => b.textContent === label)!.click();
     press('Draw…');
     press('Search');
-    await tick(300);
+    await vi.waitFor(() => expect(calls).toContain('CCO'), { timeout: 10000 });
     expect(document.querySelector<HTMLInputElement>('.kb-window input[type=search]')!.value).toBe('CCO');
-    expect(calls).toContain('CCO');
     closeKb();
   }, 60000);
 });
@@ -693,9 +692,10 @@ describe('Knowledge Base: a structure drawn to search for, typed over', () => {
     const press = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.kb-window button')].find((b) => b.textContent === label)!.click();
     press('Draw…');
     press('Search');
+    await vi.waitFor(() => expect(calls).toContain('CCO'), { timeout: 10000 });
+    // (and any second search of it, which would follow the first)
     await tick(300);
     const searched = calls.filter((c) => c === 'CCO').length;
-    expect(searched).toBeGreaterThan(0);
     const box = document.querySelector<HTMLInputElement>('.kb-window input[type=search]')!;
     for (const v of ['CCOx', 'CCO']) { box.value = v; box.dispatchEvent(new Event('input')); }
     await tick(300);

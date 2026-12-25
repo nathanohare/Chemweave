@@ -91,7 +91,7 @@ describe('a drawing window answered when another drawing shows', () => {
   const WHY = { rotate: '', scale: '' };
   const run = async (name: string, deps: (did: () => void) => Record<string, unknown>, args: unknown[], answer: Record<string, string>, go: boolean) => {
     const d = drawing(), did = vi.fn();
-    const fn = fromMain<(...a: unknown[]) => Promise<void>>(`async function ${name}(`, '\n}\n', name, { ask, WHY, sameDrawing: d.sameDrawing, flash: d.flash, finishTyping: () => {}, ...deps(did) });
+    const fn = fromMain<(...a: unknown[]) => Promise<void>>(`async function ${name}(`, '\n}\n', name, { ask, WHY, sameDrawing: d.sameDrawing, sameSelection: () => ({ changed: () => false }), flash: d.flash, finishTyping: () => {}, ...deps(did) });
     void fn(...args);
     await tick();
     if (go) d.leave();

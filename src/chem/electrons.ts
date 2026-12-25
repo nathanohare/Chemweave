@@ -22,7 +22,7 @@ import { numberFirst, chargeDigitAt, plainSigns, raisedCharge } from './typed-ch
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { GROUP_LIKE, bracketedSalt, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalAfterLigands, metalFormula, bracketedComplex as wholeComplex, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
-import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
+import { countedInBrackets, DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelAsRead, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
@@ -35,6 +35,7 @@ import { ligandByAbbr } from './ligands';
 import { HIGHEST_STATE } from './metal-oxides';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
 import { after } from '../regex-behind';
+import { trimEndChars } from '../text/space-runs';
 
 export type LigandKind = 'L' | 'X' | 'Z' | 'M–M';
 
@@ -307,6 +308,12 @@ function groupsFirst(label: string): [string, string] | null {
  * `q` the charge beside it.
  */
 function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelParts | null {
+  // (a charge typed raised, or a geometry before the complex, as the label reader reads them)
+  label = labelAsRead(label, false);
+  // (square brackets that hold ligands before a metal, [(OAc)4(H2O)2Rh]2+ or [(Cp)2(CO)4Fe]2+: the count has no
+  // rule of its own for them, so they are read as the label without them, (OAc)4(H2O)2Rh2+)
+  const ligandsFirst = /^\[(\([^[\]]+)\]([2-8]?[+\-−])$/.exec(plainSigns(label.trim()));
+  if (ligandsFirst && leadingMetal(ligandsFirst[1]) === null) label = ligandsFirst[1] + ligandsFirst[2];
   const plain = plainLabel(label);
   if (plain.charge !== undefined) {
     const parts = metalLabelParts(plain.text, true, ext, plain.charge);
@@ -325,7 +332,12 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   // (only of ligands known by name: a (η5-C5H5) or an NHC would be one X; and not the H2Y of an EDTA's [H2Y]2−)
   const turned = bracketedComplex(label);
   if (turned && leadingMetal(turned.ion) === null) {
-    const last = metalLastParts(turned.ion);
+    // (a charge after the brackets, [(OAc)4(H2O)2Rh]2+, is the complex's: the ligands in them are read as they are
+    // without them, so a charged one whose ligands fill more places than one metal takes is left unread here too)
+    const withCharge = charged || turned.charge !== undefined;
+    const last = metalLastParts(turned.ion, withCharge);
+    // (and it says the same as the label without its brackets: a metal alone, with no ligands and no charge)
+    if (!last && withCharge && tooManyForOne(turned.ion)) return null;
     if (last?.ligands.every((l) => namedLigand(l) || l === 'CO') && last.ligands.some((l) => l !== 'H')) return boxedParts(turned, last);
   }
   // (a phosphine or an amide whose letters spell a metal, [PtBu2Me], [NiPr2], is no complex)
@@ -346,6 +358,24 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
   const apart = boxed ? null : /\s{1,3}([1-8]?)([+\-−])$/.exec(label);
   // (a metal after its ligands with its charge, (bpy)3Ru2+: the metal first, before the charge is taken off)
   const ion = boxed || apart || raised ? null : metalAfterLigands(plainSigns(label));
+  // (ligands that hold more places than one metal takes, (OAc)4(H2O)2Rh2+ or (Cp)2(CO)4Fe2+: two metals, which the
+  // count can't read. Without this it would drop the ligands and count the metal alone, which is no reading of the label)
+  // (the charge may have been taken off the label already (plainLabel) or given beside it: `charged` says so)
+  // (the same ligands in square brackets, [(OAc)4(H2O)2Rh]2+, or with the first one's brackets left out,
+  // Cp2(CO)4Fe²⁺: the brackets hold no metal of their own, so they are read as the label without them is)
+  if (/^[([]/.test(label) || /^[A-Z][a-z]?\*?\d\(/.test(label)) {
+    const box = /^\[(\(.+)\]([2-8]?[+\-−])$/.exec(plainSigns(label.trim()));
+    // (only where the metal ends the complex are the groups before it all its ligands: with something after it,
+    // [(PPh3)2PdCl]+ or [(NH3)4PtCl2]2+, the label says which metal holds what, and the count reads it below)
+    const last = /([A-Z][a-z]?)\*?\d*$/.exec(trimEndChars(box ? box[1] : plainSigns(label), ')]0123456789+-\u2212 \t'));
+    const metalLast = !!last && isMetal(elementNumber(last[1]) ?? 0);
+    // (the charge may sit on the atom instead of in the text, so the ligands are weighed as tooManyForOne weighs them)
+    const inner = box ? box[1] + box[2] : bracketedComplex(label)?.ion ?? plainSigns(label);
+    if (metalLast && tooManyForOne(inner) && leadingMetal(label) === null && (charged || box || /[+\-−]$/.test(plainSigns(label)))) return null;
+  }
+  // (the same complex in square brackets, [(OAc)4(H2O)2Rh]2+, or written without the brackets round its first
+  // ligand, Cp2(CO)4Fe²⁺: the ligands before the metal are the same, so they are not one metal's either)
+
   const chargeOf = (signs: string) => (Number(/^\d/.exec(signs)?.[0]) || signs.length) * (signs.endsWith('+') ? 1 : -1);
   if (boxed) { label = boxed.ion; q = boxed.charge ?? q; }
   else if (apart) {
@@ -363,7 +393,10 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     label = label.slice(0, at);
     charged = true;
   }
+  // (a pyridine is named as the label has it, NC5H5, though the reading writes it (py))
+  const pyridine = /\((NC5H5|C5H5N)\)/.exec(label);
   if (!NICKNAMES[label]) label = metalFormula(wholeComplex(label) ?? label);
+  if (pyridine && !NICKNAMES[label]) label = label.replace(/\(py\)/g, pyridine[0]);
   const first = groupsFirst(label);
   if (first) label = first[1] + first[0];
   // (alkoxides, thiolates and hydroxides counted without brackets, PdOMe2, or the ether they spell, as the label itself is read)
@@ -440,6 +473,19 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     counter: ligands.filter((_l, k) => !inner[k]).map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 })), beside: [], sealed: full,
     ...(apart ? { charge: (apart[2] === '+' ? 1 : -1) * Number(apart[1] || 1) } : {}),
   };
+}
+
+/**
+ * Whether the ligands written before the metal hold more places than one such metal takes, (OAc)4(H2O)2Rh or
+ * (Cp)2(CO)4Fe: two metals, which the count can't read, so the label is left unread rather than counted as one.
+ */
+function tooManyForOne(label: string): boolean {
+  // (the first ligand written without brackets of its own, Cp2(CO)4Fe²⁺: the same ligands as (Cp)2(CO)4Fe²⁺)
+  const t = label.trim().replace(/^([A-Z][a-z]?\*?)(\d)(?=\()/, '($1)$2');
+  // (the charge may be set on the atom with the Charge tool instead of typed, [(PPh3)2Pd] with a 2+ on it:
+  // a complex written this way round is read only with a sign, so one is put on where the text carries none)
+  const signed = /[+\-−]$/.test(t) ? t : t + '2+';
+  return /^[([]/.test(t) && leadingMetal(t) === null && !metalAfterLigands(signed) && !bracketedComplex(t);
 }
 
 /** What a metal's label is read as (metalLabelParts). */
@@ -666,13 +712,20 @@ function spelledAnionAt(text: string): string | null {
  * another abbreviation can be one ligand (PhINi iodobenzene's I, ClPhPd a chlorophenyl), so they
  * aren't read.
  */
-function metalLastParts(label: string): ReturnType<typeof metalLabelParts> {
+function metalLastParts(label: string, charged = false): ReturnType<typeof metalLabelParts> {
+  // (square brackets round ligands written before the metal, [(OAc)4(H2O)2Rh]2+: read as the label without them)
+  const ligandsFirst = /^\[(\([^[\]]+)\]([2-8]?[+\-−])$/.exec(plainSigns(label.trim()));
+  if (ligandsFirst && leadingMetal(ligandsFirst[1]) === null) return metalLastParts(ligandsFirst[1] + ligandsFirst[2], charged);
   const plain = plainLabel(label);
   if (plain.charge !== undefined) {
-    const parts = metalLastParts(plain.text);
+    const parts = metalLastParts(plain.text, true);
     return parts && { ...parts, charge: plain.charge };
   }
   label = plain.text;
+  // (ligands before a charged metal that hold more places than one takes, (OAc)4(H2O)2Rh2+ with its charge typed
+  // raised or on the line: left unread here too, so that both spellings say the same. A neutral complex written
+  // this way round, (PPh3)2Pd or (CO)5Cr, is one metal's and is read with its ligands as it always was)
+  if (charged && tooManyForOne(label)) return null;
   // (a charge after the metal, Cl2Pd− or Cl4Pt−−, is the metal's, as in PdCl2−)
   const text = metalFormula(label.trim().slice(0, raisedCharge(label.trim())?.at).replace(/([A-Za-z])(?:\+{1,4}|[\-−]{1,4})$/, '$1'));
   if (NICKNAMES[label] || leadingMetal(text) !== null) return null;
@@ -692,7 +745,7 @@ const WHOLE_LIGANDS: ReadonlySet<string> = new Set(['H', 'F', 'Cl', 'Br', 'I']);
  * charge of one ((PPh3)2Pd2+, Hg22+, Fe(CO)12−): a label not read for its ligands that ends in a digit and
  * a sign. Fe3+ and PdCl3− are read, and a charge after a closing square bracket, [Fe(CN)5NO]2−, is clear.
  */
-const unclearCharge = (a: Atom) => !a.charge && !a.group && !!a.label && /(?:^|[^\]])\d[+\-−]\s*$/.test(a.label) && !metalLabelParts(a.label);
+const unclearCharge = (a: Atom) => !a.charge && !a.group && !!a.label && /(?:^|[^\]])\d[+\-−]\s*$/.test(labelAsRead(a.label, false)) && !metalLabelParts(a.label);
 
 /** Atoms that, written with their hydrogens after a metal (CH3, C2H5, NH3, OH, SiH3, SnCl3), make one group. */
 const HYDRIDE_HEADS = new Set(['B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Ge', 'As', 'Se', 'Sn']);
@@ -1021,7 +1074,7 @@ export function genericMetalNotes(doc: Doc, atoms: Iterable<number>): string[] {
     if (!label || NICKNAMES[label] !== undefined) continue;
     // (not a group that starts with M, MOM, MEM, MMTr, MPM, MTBE, MIDA, MVK (isMetalLabel), one
     // whose name starts the label (MOMO, MOMCl), molecular sieves (MS) or the like)
-    if (!isMetalLabel(label) || nicknameAt(label) || NOT_GENERIC_M.has(label)) continue;
+    if (!isMetalLabel(labelAsRead(label, false)) || nicknameAt(label) || NOT_GENERIC_M.has(label)) continue;
     const m = /^(?:\[M\]|(\[?)M)(?![a-z\]])(.+)$/.exec(label);
     // (read for its ligands as if a real metal stood there: only a label that is M and ligands,
     // each an abbreviation or non-metal atoms, so MCPBA, with an "A", and MW, M and W, are none)
@@ -1157,7 +1210,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   // (a metal's own, or else the one typed in its label, PdCl3−, when it is clear)
   const metalCharge = new Map(metals.map((m) => {
     const a = doc.atoms.get(m)!;
-    const plain = a.label && !a.group ? plainLabel(a.label) : undefined;
+    // (a charge typed raised, square brackets or a geometry before the complex, as the label reader reads them)
+    const plain = a.label && !a.group ? plainLabel(labelAsRead(a.label, false)) : undefined;
     return [m, unclearCharge(a) ? 0 : !a.charge && plain?.charge !== undefined ? plain.charge : ionCharge(a.label ? { ...a, label: plain?.text ?? a.label.trim() } : a)];
   }));
   const keptAnions = new Map([...frag].flatMap((id) => { const a = doc.atoms.get(id)!; return a.group && !isMetalId.has(id) ? [[id, keptAnion(a)] as const] : []; }));
@@ -1225,7 +1279,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         // the molfile writer read it)
         const head = NICKNAMES[a.label] ? undefined : labelGraph(a.label, 1)?.atoms[0];
         // (nor the potassium of an unread complex anion's salt, K2Cr2O7 or K2[Pd2Cl6])
-        const text = plainLabel(a.label).text, { end } = leadingCations(text);
+        const text = plainLabel(labelAsRead(a.label, false)).text, { end } = leadingCations(text);
         if (end && leadingMetal(text.slice(end)) !== null) continue;
         const lead = leadingMetal(text) ?? (head && !head.dummy && isMetal(head.z) ? head.z : null);
         if (lead === null) continue;

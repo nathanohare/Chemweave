@@ -19,8 +19,8 @@ import { allowedEdit } from './protect';
 import { pageOfPlace, placeInside, withParas, type InnerPages, type PageOf } from './inner-objects';
 import { needsPages } from './fields';
 import type { ParaStyle, TextRun } from '../model';
-import { fitParas, paraCount, storedParas } from '../text/paragraphs';
-import { PRINT_VIEW, continuous, hiddenParas, outlineLevel, screenText, type ScreenView } from './doc-views';
+import { storedParas } from '../text/paragraphs';
+import { PRINT_VIEW, continuous, firstLinesOnly, hiddenParas, screenText, type ScreenView } from './doc-views';
 import * as rt from '../richtext';
 
 let screenMeasure: Measure = (t, s) => t.length * s * 0.5;
@@ -652,8 +652,9 @@ export class DocFile {
         const hidden = hiddenParas(t, v.outline);
         let firstLine: Set<number> | undefined;
         if (v.outline.firstLine) {
-          firstLine = new Set();
-          fitParas(t.paras, paraCount(rt.plainText(t.runs))).forEach((ps, p) => { if (!outlineLevel(t, ps)) firstLine!.add(p); });
+          const { cut, left } = firstLinesOnly(t);
+          firstLine = cut;
+          for (const p of left) hidden.add(p);
         }
         lay = this.layouter.layout(screenText(t, v), { hidden, firstLine, notesAtEnd: true, ...printed() });
       } else lay = this.layouter.layout(screenText(t, v), { notesAtEnd: true, ...printed() });

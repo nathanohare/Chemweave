@@ -284,7 +284,7 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
   /** What is filled in first under a column. */
   const firstIn = (c: Col) => rows.map((r) => r.own.get(c.id)?.trim()).find(Boolean) ?? '';
   /** A column taken off the table as + names it: one without a heading by what is in it. */
-  const offered = (c: Col) => (c.is.kind === 'custom' && !c.is.name.trim() ? `Column with ${firstIn(c).slice(0, 20)}` : nameOf(c));
+  const offered = (c: Col) => (c.is.kind === 'custom' && !c.is.name.trim() ? `Column with ${[...firstIn(c)].slice(0, 20).join('')}` : nameOf(c));
   /** The calculated columns not on the table (each one's own, or a new one). */
   const unused = (): Col[] => (Object.keys(CALCULATED_COLUMNS) as (keyof typeof CALCULATED_COLUMNS)[]).flatMap((kind) => { const c = cols.find((x) => x.is.kind === kind); return c?.is.on ? [] : [c ?? { id: nextId++, is: { kind, on: false } }]; });
   const hidden = () => {
@@ -451,7 +451,14 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
 
   // the whole structure of the compound the pointer rests on, beside the window where there is room
   let timer = 0, tip: HTMLElement | null = null, over: HTMLTableRowElement | null = null;
-  function hidePreview(): void { clearTimeout(timer); tip?.remove(); tip = null; }
+  /** A key or a press anywhere puts the structure away; Escape does only that, and leaves the window. */
+  const putAway = (e: Event) => { if (e instanceof KeyboardEvent && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); } hidePreview(); };
+  function hidePreview(): void {
+    clearTimeout(timer);
+    tip?.remove();
+    tip = null;
+    for (const t of ['keydown', 'pointerdown'] as const) document.removeEventListener(t, putAway, true);
+  }
   const showPreview = (tr: HTMLTableRowElement) => {
     hidePreview();
     const r = tr.isConnected ? rows[tr.sectionRowIndex] : undefined;
@@ -463,6 +470,7 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     paper.append(pic);
     tip.append(paper, make('div', 'calc-mol-tip-cap', no.value.trim() || no.placeholder));
     popupHost(table).append(tip);
+    for (const t of ['keydown', 'pointerdown'] as const) document.addEventListener(t, putAway, true);
     const at = tr.getBoundingClientRect(), w = table.closest('dialog')?.getBoundingClientRect() ?? at, t = tip.getBoundingClientRect();
     // (beside the window, or under or over the row in a small one, never over the row)
     const beside = w.right + 8 + t.width <= innerWidth - 8 ? w.right + 8 : w.left - 8 - t.width >= 8 ? w.left - 8 - t.width : null;
@@ -482,11 +490,7 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
       if (tr) timer = window.setTimeout(() => showPreview(tr), PREVIEW_AFTER);
     });
     for (const t of ['pointerdown', 'input'] as const) table.addEventListener(t, hidePreview, true);
-    table.addEventListener('keydown', (e) => {
-      // (Escape puts the structure away, not the window)
-      if (tip && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); }
-      hidePreview();
-    }, true);
+    table.addEventListener('keydown', hidePreview, true);
     // (touch has no pointer to rest: a press held on the row)
     table.addEventListener('pointerdown', (e) => {
       const tr = rowAt(e);

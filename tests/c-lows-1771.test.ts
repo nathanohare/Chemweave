@@ -83,11 +83,11 @@ describe('SI Project', () => {
     const written: unknown[] = [], said: string[] = [];
     let stored = text;
     const src = 'c:1|procedure|0';
-    const self = {
-      file: { ed: { text } }, editable: true, why: '', dirty: new Map(), fresh: new Map(), written: new Map(), shownGen: 1, editGen: 1, owner: null, ownCaptions: undefined,
+    const self = Object.assign(Object.create(SiPreview.prototype) as object, {
+      replaced: new Map(), file: { ed: { text } }, editable: true, why: '', dirty: new Map(), fresh: new Map(), written: new Map(), shownGen: 1, editGen: 1, owner: null, ownCaptions: undefined,
       spans: [{ start: 0, end: text.length, src }], bumpWritten: () => {},
       api: { read: async () => stored, writeFormat: async (f: unknown) => { written.push(f); }, flash: (t: string) => { said.push(t); } },
-    };
+    });
     const replace = (from: string, to: string): Promise<number> => {
       const at = text.indexOf(from), all: [number, number][] = [[at, at + from.length], [text.lastIndexOf(from), text.lastIndexOf(from) + from.length]];
       return (SiPreview.prototype as unknown as { replaceEach: (i: unknown, w: string) => Promise<number> }).replaceEach.call(self, all.map(([a, b]) => ({ a, b, with: to })), 'Replace');
