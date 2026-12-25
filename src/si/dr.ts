@@ -39,6 +39,8 @@ export const drPattern = (num: string, cell = false): string => String.raw`(?:${
 
 const RATIO_NEXT = /^\s?([=:]?)\s?[<>≥≤]?\s?\d+(?:\.\d+)?(?:\s?:\s?\d+(?:\.\d+)?)+(?!\.?\d|\s?:\s?\d)/;
 const LABEL_NEXT = /^\s?(?:[der]\.?\s?r(?![A-Za-z])\.?|r\.?s(?![A-Za-z])\.?|[EZ]\s?\/\s?[EZ](?![A-Za-z]))/i;
+/** A text that ends with a ratio and its label, "90:10 dr.": what is before it, its sign and its two parts. */
+const RATIO_BEFORE = /^(.*?)(?:([<>≥≤])\s?)?(\d{1,3}(?:\.\d{1,3})?)\s?:\s?(\d{1,3}(?:\.\d{1,3})?)\s?d\.?\s?r\.$/is;
 /** How much of a text after a label is looked at for its ratio. */
 const NEXT_REACH = 160;
 
@@ -53,6 +55,11 @@ export function ratioAfterIsOwn(text: string, end: number): boolean {
   // (a pattern can end before the last point of "d.r.", "d. r." and "dr.")
   const from = text[end] === '.' && (text[end - 2] === '.' || /(?:^|[^A-Za-z])(?:d\.\s?r|dr)$/i.test(text.slice(Math.max(0, end - 5), end))) ? end + 1 : end;
   let rest = oneSpace(text.slice(from, from + NEXT_REACH));
+  // ("90:10 dr. 5:1 mixture of rotamers": the point ends the sentence of the ratio before the label, when that is no other label's)
+  if (text[from - 1] === '.' && /^\s/.test(rest)) {
+    const own = RATIO_BEFORE.exec(text.slice(Math.max(0, from - 48), from));
+    if (own && (own[2] || /\d\s?:\s?$/.test(own[1]) || own[4] === '1' || Number(own[3]) + Number(own[4]) === 100) && !LABEL_LAST.test(own[1])) return false;
+  }
   for (let k = 0; k < 6; k++) {
     const ratio = RATIO_NEXT.exec(rest);
     if (!ratio) return false;
@@ -180,7 +187,7 @@ export function plainRatios(textIn: string): string {
   const lower = (_m: string, before: string, label: string): string => before + label.toLowerCase();
   const text = slashErs(textIn
     .replace(/(\d\s?(?:[:/]|to)\s?\d{1,3}(?:\.\d{1,3})?\s?[)\]]?\s?)([DE](?:\.\s?R\.|R(?!\.?[A-Za-z\d])))/g, lower)
-    .replace(/((?:^|[^A-Za-z.]))([DE](?:\.\s?R\.|R))(?=(?:\s?\([^()\d]{1,24}\))?\s?(?:[=:]|of\s|is\s|was\s)?\s?[([]?\s?(?:[SR]\s?[/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:[:/]|to)\s?\d)/g, lower));
+    .replace(/((?:^|[^A-Za-z.]))([DE](?:\.\s?R\.|R\.?))(?=(?:\s?\([^()\d]{1,24}\))?\s?(?:[=:]|of\s|is\s|was\s)?\s?[([]?\s?(?:[SR]\s?[/:]\s?[SR]\s?[=:]?\s?)?[<>≥≤]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:[:/]|to)\s?\d)/g, lower));
   const put = (m: string, label: string, ratio: string, after: string): string => {
     const pad = m.length - label.length - ratio.length - after.length - 1;
     return pad < 0 ? m : `${label}${' '.repeat(pad)}=${ratio}${after}`;

@@ -7,6 +7,7 @@ import * as cites from '../src/document/live-cites';
 import { ELECTRON, ionMz, parseAdduct } from '../src/chem/hrms';
 import { assignStructures } from '../src/si/si-import-structures';
 import { cdxmlMolfile, loadCdxmlReader } from '../src/si/ms-read';
+import { surname } from '../src/document/references';
 import { parseValues } from '../src/si/ms-parse';
 import { cdxmlToCdx } from '../src/io/cdx';
 
@@ -20,6 +21,10 @@ describe('a metal complex printed as an ion', () => {
     expect(stored('(Fe(CN)6)4− 52.9875')).toMatchObject({ adduct: '[M]4−', formula: 'C6FeN6⁴⁻' });
     expect(stored('(Fe(η5-C5H5)2)+ 186.0126')).toMatchObject({ adduct: '[M]+', formula: 'C10H10Fe+' });
     expect(stored('(Pd(P(CH3)3)2)+ 257.9918')).toMatchObject({ adduct: '[M]+', formula: 'C6H18P2Pd+' });
+    // (after another word that begins with "calc")
+    const into = I.newCompound('1', 'Example');
+    I.parseData('HRMS (ESI) exact mass calculation, calcd for (C5H5)2Fe+ 186.0126, found 186.0128.', into);
+    expect(into.values.hrms).toMatchObject({ adduct: '[M]+', formula: 'C10H10Fe+' });
     // (an organic ion in brackets is as before)
     expect(stored('(C10H12N)+ 146.0964')?.adduct).toBe('[M+H]+');
     expect(stored('C16H33N(CH3)3+ 284.3312')?.adduct).toBe('[M+H]+');
@@ -55,6 +60,11 @@ describe('a mass number typed below the line in an adduct', () => {
     expect(stored('[M+2H₂O+H]+ 100.0000')?.adduct).toBe('[M+2H2O+H]+');
     expect(stored('[M+NH₄]+ 100.0000')?.adduct).toBe('[M+NH4]+');
   });
+  it('leaves the formula of an ion printed without it', () => {
+    // (benzyl acrylate, C10H10O2, plus lithium-7, 7.0160 (NIST), less an electron: 162.0681 + 7.0160 − 0.0005)
+    expect(stored('[M+₇Li]+ C10H10LiO2+ 169.0835')).toMatchObject({ formula: 'C10H10O2' });
+    expect(stored('[M+⁷Li]+ C10H10LiO2+ 169.0835')).toMatchObject({ formula: 'C10H10O2' });
+  });
   it('is raised for beryllium', () => {
     // (beryllium-9, 9.0121831 u: IUPAC, Atomic masses 2020)
     expect(parseAdduct('[M+₉Be]2+').label).toBe('[M+⁹Be]2+');
@@ -69,9 +79,22 @@ describe('a diastereomeric ratio', () => {
     expect(parseValues('12:30 DR. 90:10')).toMatchObject({ dr: '90:10' });
     expect(JSON.stringify([dr('dr. 90:10'), dr('dr. = 90:10'), dr('dr 90:10')])).toBe(JSON.stringify([dr('dr 90:10'), dr('dr 90:10'), dr('dr 90:10')]));
     expect(JSON.stringify(dr('dr 90:10'))).toContain('90:10');
+    expect(dr('DR. 90:10')).toEqual(dr('dr 90:10'));
+  });
+  it('is the one before a point that ends the sentence, not a ratio of the next', () => {
+    for (const next of ['5:1 mixture of rotamers.', '3:1 hexanes/EtOAc.']) {
+      expect(JSON.stringify(dr(`97:3 er, 90:10 dr. ${next}`)), next).toContain('90:10');
+      expect(parseValues(`90:10 dr. ${next}`), next).toMatchObject({ dr: '90:10' });
+      expect(parseValues(`>20:1 D. R. ${next}`), next).toMatchObject({ dr: '>20:1' });
+    }
+    expect(parseValues('er 97:3 dr. 90:10')).toMatchObject({ dr: '90:10' });
   });
 });
 
+it('an institution’s name in another language is a group’s, cited whole', () => {
+  for (const name of ['Institut d’Example', 'Laboratoire d’Example', 'L’Institut Example', 'Università di Example']) expect(surname(name)).toBe(name);
+  expect([surname('Jane d’Example'), surname('Jane L’Example')]).toEqual(['d’Example', 'L’Example']);
+});
 it('an institution’s name with d’ in it goes to EndNote as a group', () => {
   const { ref } = cites.fromEndNote('<EndNote><Cite><record><contributors><authors><author>Example Chemicals,</author></authors></contributors><titles><title>T</title></titles></record></Cite></EndNote>')!.items[0];
   for (const name of ['Laboratoire d’Example', "Institut d'Example"]) expect(cites.endNoteRecord({ ...ref, authors: [name] }), name).toContain(`<author>${name},</author>`);

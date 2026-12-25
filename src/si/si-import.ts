@@ -455,9 +455,14 @@ const CALCD_HEAD = rx(CALCD_FOR, 'i');
  * they go, and also with round brackets round the whole, (Fe(CN)6)4−.
  */
 function complexFormula(line: string): boolean {
-  const head = match(CALCD_HEAD, line.slice(Math.max(0, line.search(/\bcalc/i))));
-  if (!head) return false;
-  const text = line.slice(Math.max(0, line.search(/\bcalc/i)) + head.end).slice(0, 200);
+  // (each "calc" in the line: a "calculation" or "calcium" can stand before the one with the formula)
+  return [...line.matchAll(/\bcalc/gi)].some(({ index }) => {
+    const head = match(CALCD_HEAD, line.slice(index, index + 400));
+    return !!head && complexAt(line.slice(index + head.end, index + head.end + 200));
+  });
+}
+/** Whether a text begins with such an ion (complexFormula). */
+function complexAt(text: string): boolean {
   let open = 0, end = 0;
   for (; end < text.length; end++) {
     const c = text[end];
@@ -628,6 +633,9 @@ export function mFormula(ionFormula: string, adduct: string, calcd: string, o: {
     if (stripped.has(el)) return el;
     const other = ({ D: '2H', '2H': 'D', T: '3H', '3H': 'T' } as Record<string, string>)[el];
     if (other && stripped.has(other)) return other;
+    // (the adduct's atom labeled, [M+⁷Li]+, and the ion's formula not: the m/z tells if it is so)
+    const plain = el.replace(/^\d+/, '');
+    if (plain !== el && stripped.has(plain)) return plain;
     try { const top = `${chem.naturalIsotopes(el)[0][0]}${el}`; if (stripped.has(top)) return top; } catch { /* no such element */ }
     return el;
   };

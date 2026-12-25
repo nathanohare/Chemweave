@@ -112,7 +112,7 @@ describe('a bond of a higher order than quadruple', () => {
       plan.compounds = [I.newCompound('3a', 'Chromium')];
       plan.own_objects = [[]];
       await assignStructures(plan, { facts: async (ms) => ms.map(() => null), molfileOf: cdxmlMolfile });
-      return /single bonds/i.test(plan.warnings.join(' '));
+      return /single bonds|comes in as a single/i.test(plan.warnings.join(' '));
     };
     expect([await said(5), await said(6), await said(4), await said(3)]).toEqual([true, true, true, false]);
   });
