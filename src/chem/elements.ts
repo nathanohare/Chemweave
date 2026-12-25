@@ -270,10 +270,10 @@ const ON_PHOSPHORUS = /(3,5-Xyl|[omp]-Tol|Ph|Mes|Ar|HetAr|Het|Me|Et|n-?Pr|i-?Pr|
 /** A label with a ring ligand ([1]) or a chelate or ring in brackets ([2]), its count ([3]), a transition metal ([4]; not the P of a PtBu2 or N of an NiPr2) and the metal's other ligands ([5]). */
 const RING_FIRST = /^(?:(Cp\*?|C5H5|C5Me5|Ind)|\((Cp\*?|C5H5|C5Me5|Ind|cod|COD|nbd|NBD|bpy|bipy|dtbbpy|dtbpy|phen|tpy|terpy|en|dppm|dppe|DPPE|dppp|dppb|dppf|dcpe|dmpe|dme|BINAP|Xantphos|TMEDA|tmeda|acac|NO)\))(\d?)(?!Pt-?Bu|Ni-?(?:Pr|Bu))([A-Z][a-z]?)(?=[A-Z([])(.{1,80})$/;
 /**
- * Other ligands that say such a label is left as written: a counterion with no brackets, a chain of sulfur or selenium atoms (the
+ * Other ligands that say such a label is left as written: a counterion with no brackets, a chain of sulfur, selenium or tellurium atoms (the
  * titanocene pentasulfide Cp2TiS5, whose label the reader keeps as one chain), a ferrocenyl's C5H4, an acyl's C(O).
  */
-const NOT_TURNED = /(?:PF6|BF4|SbF6|BPh4)\)?\d?$|(?:ClO4|NO3|OTf|TfO|NTf2|Tf2N|I3|S[2-9]|Se[2-9])$|C5H4|C\(=?O\)/;
+const NOT_TURNED = /(?:PF6|BF4|SbF6|BPh4)\)?\d?$|(?:ClO4|NO3|OTf|TfO|NTf2|Tf2N|I3|(?:S|Se|Te)[2-9])$|C5H4|C\(=?O\)/;
 
 /** Nor one with alkoxides or thiolates counted with no brackets, Cp2MoSPh2 and CpTiOiPr3, which the label's reader sets by the metal's state. */
 const COUNTED_BARE = /[OS](?!Cl|Br|F|I(?!nd)|i(?:Me|Et|Ph))[a-z]?-?[A-Z][a-z]{0,3}[2-6]/;
@@ -569,7 +569,7 @@ function spellMetal(label: string): string {
   const onRing = /^(Cp\*?|C5H5|C5Me5|Ind)(P(?=t)|N(?=i))([ti])-?(Bu|Pr)2$/.exec(t);
   if (onRing) return `${onRing[1]}${onRing[2]}(${onRing[3]}${onRing[4]})2`;
   // (a silyloxide or CH3O with no brackets straight after a metal that has no oxo: PdOSiMe3 as Pd(OSiMe3))
-  const bareOxide = /^([A-Z][a-z]?)(O(?:Si(?:Me|Et|Ph|iPr)3|SiMe2tBu|CH3))(?=$|[A-Z(])/.exec(t), oxideOn = bareOxide && !OXO_METALS.has(bareOxide[1]) && !GROUP_LIKE.has(bareOxide[1]) ? groupNumber(elementNumber(bareOxide[1]) ?? 0) ?? 0 : 0;
+  const bareOxide = /^([A-Z][a-z]?)(O(?:Si(?:Me|Et|Ph|iPr)3|Si(?:Me2tBu|tBuMe2|Ph2tBu|tBuPh2)|CH3))(?=$|[A-Z(])/.exec(t), oxideOn = bareOxide && !OXO_METALS.has(bareOxide[1]) && !GROUP_LIKE.has(bareOxide[1]) ? groupNumber(elementNumber(bareOxide[1]) ?? 0) ?? 0 : 0;
   if (bareOxide && oxideOn >= 3 && oxideOn <= 12) return spellMetal(`${bareOxide[1]}(${bareOxide[2]})${t.slice(bareOxide[0].length)}`);
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);
@@ -582,9 +582,7 @@ function spellMetal(label: string): string {
   // (a half-sandwich or chelate complex, its ring or chelate first: CpMn(CO)3, Cp*Ir(CO)2, (cod)PdCl2)
   const ring = RING_FIRST.exec(t), ringColumn = ring && !GROUP_LIKE.has(ring[4]) ? groupNumber(elementNumber(ring[4]) ?? 0) ?? 0 : 0;
   if (ring && !ion && ringColumn >= 3 && ringColumn <= 12 && !NOT_TURNED.test(ring[5]) && !COUNTED_BARE.test(ring[5].replace(/\([^()]*\)/g, '()')) && !namesMetal(ring[5])) {
-    // (an ethylene is read as a ligand only straight after its metal)
-    const alkene = /^(?:\(C2H4\)\d?|(?:\([^()]{1,20}\)\d?){1,3}(?=\(C2H4\)))/.exec(ring[5])?.[0] === undefined ? '' : /\(C2H4\)\d?/.exec(ring[5])![0];
-    return metalFormula(`${ring[4]}${alkene}(${ring[1] ?? ring[2]})${ring[3]}${ring[5].replace(alkene, '')}`);
+    return metalFormula(`${ring[4]}(${ring[1] ?? ring[2]})${ring[3]}${ring[5]}`);
   }
   // (its ligands before the metal, one after another, a halide or two among them: (PPh3)2PdCl2, (CO)5W, (Ph3P)2ClRh, Cl(CO)Rh(PPh3)2)
   const lead = LIGANDS_FIRST.exec(t);

@@ -11,7 +11,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { BRACKETED_GROUP, CYANAMIDES, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition } from './elements';
+import { BRACKETED_GROUP, CYANAMIDES, SYMBOLS, elementNumber, groupNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -46,7 +46,7 @@ export const NICKNAMES: Record<string, string> = Object.assign(Object.create(nul
   CO2R: 'C(=O)O*', CHO: 'C=O', COMe: 'C(C)=O', OAc: 'OC(C)=O', OTf: 'OS(=O)(=O)C(F)(F)F', SO2Ph: 'S(=O)(=O)c1ccccc1',
   SO2Me: 'S(=O)(=O)C', Bpin: 'B1OC(C)(C)C(C)(C)O1', BPin: 'B1OC(C)(C)C(C)(C)O1', Cp: 'C1C=CC=C1',
   // solvents and ligands, bonded through the atom a metal would hold
-  THF: 'O1CCCC1', DMF: 'O=CN(C)C', DMSO: 'O=S(C)C', Et2O: 'O(CC)CC', DME: 'O(C)CCOC', MeCN: 'N#CC', NCMe: 'N#CC', NCEt: 'N#CCC', MeNC: '[C-]#[N+]C', EtNC: '[C-]#[N+]CC', iPrNC: '[C-]#[N+]C(C)C', nBuNC: '[C-]#[N+]CCCC', PhNC: '[C-]#[N+]c1ccccc1', BnNC: '[C-]#[N+]Cc1ccccc1', MesNC: '[C-]#[N+]c1c(C)cc(C)cc1C', NCiPr: 'N#CC(C)C', NCtBu: 'N#CC(C)(C)C', NCCD3: 'N#CC([2H])([2H])[2H]', PhCN: 'N#Cc1ccccc1',
+  'η2-C2H4': 'C=C', THF: 'O1CCCC1', DMF: 'O=CN(C)C', DMSO: 'O=S(C)C', Et2O: 'O(CC)CC', DME: 'O(C)CCOC', MeCN: 'N#CC', NCMe: 'N#CC', NCEt: 'N#CCC', MeNC: '[C-]#[N+]C', EtNC: '[C-]#[N+]CC', iPrNC: '[C-]#[N+]C(C)C', nBuNC: '[C-]#[N+]CCCC', PhNC: '[C-]#[N+]c1ccccc1', BnNC: '[C-]#[N+]Cc1ccccc1', MesNC: '[C-]#[N+]c1c(C)cc(C)cc1C', NCiPr: 'N#CC(C)C', NCtBu: 'N#CC(C)(C)C', NCCD3: 'N#CC([2H])([2H])[2H]', PhCN: 'N#Cc1ccccc1',
   HMPA: 'O=P(N(C)C)(N(C)C)N(C)C',
   'o-Tol': 'c1ccccc1C', 'm-Tol': 'c1cccc(C)c1', oTol: 'c1ccccc1C', mTol: 'c1cccc(C)c1',
   // phosphines (P first; the second P of a chelating one is left free)
@@ -85,7 +85,7 @@ export const NICKNAMES: Record<string, string> = Object.assign(Object.create(nul
  */
 const L_LIGANDS: Set<string> = new Set(['CO', 'OC', 'THF', 'DMF', 'DMSO', 'Et2O', 'DME', 'MeCN', 'NCMe', 'NCEt', 'NCiPr', 'NCtBu', 'NCCD3', 'HMPA', 'PhCN', 'PPh3', 'PCy3', 'PMe3', 'PEt3', 'PtBu3', 'PnBu3',
   'dppm', 'dppe', 'dppp', 'dppb', 'BINAP', 'binap', 'Xantphos', 'XPhos', 'SPhos', 'RuPhos', 'JohnPhos', 'DavePhos', 'py', 'bpy', 'bipy',
-  'phen', 'tmeda', 'TMEDA', 'en', 'IMes', 'SIMes', 'IPr', 'SIPr', 'COD', 'NBD', 'dba', 'p-cymene', 'C6Me6']);
+  'phen', 'tmeda', 'TMEDA', 'en', 'IMes', 'SIMes', 'IPr', 'SIPr', 'COD', 'NBD', 'η2-C2H4', 'dba', 'p-cymene', 'C6Me6']);
 // and the Ligand Library's neutral ligands (dppf, dtbbpy, IPr*, 18-crown-6)
 for (const lig of LIGANDS) if (!lig.x) for (const a of lig.abbr) L_LIGANDS.add(a);
 // and those written with the two acid hydrogens they would give up (H2salen, H2TPP)
@@ -4987,8 +4987,11 @@ function plainOxo(toks: Token[]): Token[] {
 export function formulaGroups(written: Token[]): Token[] {
   const toks = plainOxo(written);
   const out: Token[] = [];
+  const first = toks.find((t) => t.kind !== 'other'), column = first?.kind === 'el' ? groupNumber(elementNumber(first.text) ?? 0) ?? 0 : 0;
+  let depth = 0;
   for (let i = 0; i < toks.length; i++) {
     let done = false;
+    if (toks[i].kind === 'other') depth += toks[i].text === '(' ? 1 : toks[i].text === ')' ? -1 : 0;
     for (const name of FORMULA_GROUPS) {
       let text = '', j = i;
       while (j < toks.length && text.length < name.length) {
@@ -5045,6 +5048,12 @@ export function formulaGroups(written: Token[]): Token[] {
       && toks[i + 5]?.kind === 'other' && toks[i + 5].text === ')') {
       out.push(o1, { kind: 'nick', text: 'MeCN', count: 1, charge: '' });
       i += 4;
+      done = true;
+    }
+    // ((C2H4) on a transition metal: an ethylene, a ligand of its own, not a chain's CH2CH2: Rh(C2H4)2Cl)
+    if (!done && column >= 3 && column <= 12 && depth === 1 && o1.kind === 'other' && o1.text === '(' && plainEl(n1, 'C', 2) && n1!.count === 2 && c1?.kind === 'el' && c1.text === 'H' && c1.count === 4 && !c1.charge && !c1.mass && o2?.kind === 'other' && o2.text === ')') {
+      out.push(o1, { kind: 'nick', text: 'η2-C2H4', count: 1, charge: '', ...(n1!.at !== undefined ? { at: n1!.at } : {}) });
+      i += 2;
       done = true;
     }
     // (NC) in brackets: a cyano group written from the other end, (NC)2CH

@@ -68,10 +68,25 @@ describe('a tritium in a label\'s formula', () => {
   });
 });
 
+describe('an ethylene written (C2H4) in a complex\'s label', () => {
+  it('is a ligand of its own', async () => {
+    // no source needed: each C2H4 is H2C=CH2 beside the metal, whose other ligands stay on it (Zeise's anion is [PtCl3(C2H4)]−)
+    for (const [label, count, formula] of [['CpRh(C2H4)2', 2, 'C9H13Rh'], ['CpCo(C2H4)2', 2, 'C9H13Co'], ['CpRh(CO)(C2H4)', 1, 'C8H9ORh'], ['Rh(C2H4)2Cl', 2, 'C4H8ClRh'], ['CpCo(P(OMe)3)(C2H4)', 1, 'C10H18CoO3P'], ['CpFe(CO)2(C2H4)+', 1, 'C9H9FeO2+'], ['[PtCl3(C2H4)]-', 1, 'C2H4Cl3Pt−']] as const) {
+      const { smiles, formula: got } = await read(label);
+      expect([smiles.split('.').filter((x) => x === 'C=C').length, got], label).toEqual([count, formula]);
+    }
+    expect((await read('CpRh(C2H4)2')).smiles).toMatch(/\[Rh\]\[CH\]1C=CC=C1|C1=C\[CH\]\(\[Rh\]\)C=C1/);
+    expect(ligands('Rh(C2H4)2Cl').sort()).toEqual(['L', 'X']);
+    // (a chain's CH2CH2 still)
+    expect((await read('HO(C2H4)3OH')).formula).toBe('C6H14O2');
+    expect((await read('Pd(C2H4OMe)Cl')).formula).toBe('C3H7ClOPd');
+  });
+});
+
 describe('what the change had made worse', () => {
-  it('keeps the chain of sulfur or selenium atoms on a titanocene', async () => {
+  it('keeps the chain of sulfur, selenium or tellurium atoms on a titanocene', async () => {
     // no source needed: Cp2TiS5 is two C5H5, Ti and five S, with no hydrogen on the chain
-    for (const [label, formula] of [['Cp2TiS5', 'C10H10S5Ti'], ['Cp2MoS4', 'C10H10MoS4'], ['Cp2TiSe5', 'C10H10Se5Ti']]) expect((await read(label)).formula, label).toBe(formula);
+    for (const [label, formula] of [['Cp2TiS5', 'C10H10S5Ti'], ['Cp2MoS4', 'C10H10MoS4'], ['Cp2TiSe5', 'C10H10Se5Ti'], ['Cp2TiTe5', 'C10H10Te5Ti']]) expect((await read(label)).formula, label).toBe(formula);
   });
   it('counts a ring nitrogen whose ring has another with a group, or one shared by two rings, as L', () => {
     // no source needed: N-methylimidazole and imidazo[1,2-a]pyridine are neutral donors, pyrrolide an anion

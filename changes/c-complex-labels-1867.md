@@ -3,3 +3,4 @@ Fixed: Canvas: PdOSiMe3 and PdOCH3 with no brackets are a silyloxide and a metho
 Fixed: Canvas: CpPtBu2 and CpNiPr2 are a phosphine and an amine, not complexes of platinum and nickel.
 Fixed: Canvas: Electron Count takes the phosphorus of a phosphole with a hydrogen, drawn with a circle, as a lone pair donor, L.
 Fixed: Canvas: A label's formula in its tooltip shows tritium as T.
+Fixed: Canvas: An ethylene written (C2H4) in a complex's label, such as CpRh(C2H4)2 or [PtCl3(C2H4)]−, is a ligand of its own beside the metal, not a chain that takes the other ligands off it.
