@@ -118,7 +118,9 @@ export const STEREO = '(?:\\((?:[RSEZ](?:,\\s*[RSEZ])*|rac|RS|DL|D,L|rel|ent|±|
 // What says the same after the ID: "3-rac", "3a (rac)", "3 (±)" (IUPAC Recommendations 2013, P-93).
 const STEREO_AFTER = '(?:[-\\s]?\\((?:rac|rel|RS|±)\\)|-(?:rac|rel))?';
 const HEAD = rx(`^(?P<name>.*?\\S)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ID})${STEREO_AFTER}\\s*\\)\\s*[.:]?\\s*$`);
-const COMPOUND_WORD = rx(`^(?:Compound|Product)\\s+(?P<stereo>${STEREO})(?P<id>${ID})${STEREO_AFTER}\\s*[.:]?\\s*$`, 'i');
+// (only the word itself is read in either case: with the whole line read so, an ID's own letters would take
+// "-rac" and "-rel" after it for a part of the ID, as "Compound 3-rac" shows, instead of leaving them to STEREO_AFTER)
+const COMPOUND_WORD = rx(`^(?:[Cc]ompound|[Pp]roduct|COMPOUND|PRODUCT)\\s+(?P<stereo>${STEREO})(?P<id>${ID})${STEREO_AFTER}\\s*[.:]?\\s*$`);
 const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ID})${STEREO_AFTER}\\s*\\)\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');
 // Words that make a heading a sentence rather than a compound's name.
 const NOT_NAME = rx('\\b(?:was|were|is|are|the|to|from|with|by|using|according|following|prepared|obtained|afforded|gave|yield|synthesis|general|procedure|see|table|scheme|figure)\\b', 'i');

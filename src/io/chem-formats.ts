@@ -2783,7 +2783,8 @@ export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['
 
 /** The atoms `ids` with each numbered repeat group drawn out, as the kept molfile writes them (drawingMolfileToKeep). */
 function drawnOut(doc: Doc, ids: number[], ions?: readonly PlacedSpecies[]): { md: Doc; mids: number[]; owners: MolfileOptions['flagOwners']; reps: RepeatToWrite[] | undefined; x: RepeatExpansion | null } {
-  const groups = repeatGroups(doc);
+  // (without the brackets that repeat nothing: an ion's charge, a radical's dot, a transition state's dagger)
+  const groups = withoutIons(repeatGroups(doc));
   const x = groups.length ? expandNumbered(doc, ids, groups, undefined, ions) : null;
   return { md: x?.doc ?? doc, mids: x?.ids ?? ids, owners: x ? flagOwners(doc) : undefined, reps: groups.length ? repeatsToWrite(doc, ids, x) : undefined, x };
 }

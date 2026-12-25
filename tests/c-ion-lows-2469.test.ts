@@ -15,7 +15,7 @@ import type { PdfPages } from '../src/si/si-import-pdf';
 import type { Span } from '../src/si/ms-parse';
 import { saltMolfile } from '../src/library/structures';
 import { drawnOutMolfile } from '../src/chem/molfile';
-import { writeSdfFile } from '../src/io/chem-formats';
+import { drawingMolfileToKeep, writeSdfFile } from '../src/io/chem-formats';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { Doc } from '../src/model';
@@ -185,6 +185,31 @@ describe('a compound\u2019s heading written with the word "compound"', () => {
   it('is read whatever its case, and with what says its structure is racemic', () => {
     for (const t of ['Compound 3b', 'compound 3b', 'PRODUCT 3b', 'Compound 3b.']) expect(compoundHeading(t), t).toEqual(['', '3b']);
     for (const t of ['Compound (RS)-3a', 'Compound ent-3a', 'compound rel-3a:', 'Product 3a (rac)']) expect(compoundHeading(t), t).toEqual(['', '3a']);
+  });
+});
+
+describe('what the second outside review of this group found', () => {
+  it('leaves "-rac" and "-rel" out of a compound number, whatever the case of the word before it', () => {
+    // (the word is read in either case on its own: reading the whole heading so made the ID's own letters
+    // take the racemate's word after it, since an ID may end in one, as "3a-DA" does)
+    for (const t of ['Compound 3-rac', 'compound 3-rac', 'Product 3-rel', 'PRODUCT 3-rel']) expect(compoundHeading(t), t).toEqual(['', '3']);
+    for (const t of ['Compound 3a-rac', 'product 3a-rel']) expect(compoundHeading(t), t).toEqual(['', '3a']);
+    // (a letter group after the number that is not a racemate's word is still part of the ID)
+    expect(compoundHeading('Compound 3a-DA')).toEqual(['', '3a-DA']);
+  });
+
+  it('writes no repeat unit for an ion, a radical or a transition state in a whole drawing\u2019s molfile', () => {
+    for (const mark of ['\u2021', '\u2021+', '\u20212\u2212', '\u2022+', '2+']) {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const at = [0, 14, 28, 42].map((x) => doc.addAtom(100 + x, 100).id);
+        for (let i = 1; i < 4; i++) doc.addBond(at[i - 1], at[i], 1);
+        const [l, r] = bracketsAround({ x1: 108, y1: 90, x2: 134, y2: 110 }, 'square');
+        doc.addShape(l); doc.addShape({ ...r, repeat: mark });
+      });
+      // (the file an SI project keeps for a compound, structure.mol)
+      expect(drawingMolfileToKeep(doc), mark).not.toContain('SRU');
+    }
   });
 });
 
