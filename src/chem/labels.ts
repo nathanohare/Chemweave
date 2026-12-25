@@ -4943,7 +4943,7 @@ function sulfiteAnion(r: LabelRead): void {
 }
 
 /** A − typed after an acid's OH, PO(OH)2−, PhP(=O)(OH)− or C(O)(OH)−: on that O, which gives up its hydrogen, not on the P, S or C it is on. */
-function acidMinus(r: LabelRead, ext: number): void {
+function acidMinus(r: LabelRead, label: string, ext: number): void {
   const g = r.g!, at = g.atoms.findIndex((a) => a.charge === -1 && [6, 15, 16, 33, 34].includes(a.z));
   if (at < 0) return;
   const own = g.bonds.filter((b) => b.a === at || b.b === at), far = (b: MiniBond) => (b.a === at ? b.b : b.a);
@@ -4954,7 +4954,10 @@ function acidMinus(r: LabelRead, ext: number): void {
   const z = g.atoms[at].z, used = valenceOfBonds(own.map((b) => b.order), z) + (g.atoms[at].hCount ?? 0) + (at ? 0 : ext), max = maxValence(z);
   r.over = r.over.filter((o) => o.atom !== at);
   if (max !== undefined && used > max) r.over = [...r.over, { atom: at, z, used, max, h: 0 }];
-  if (r.doubt !== 'oxygens' && ext === 1) r.doubt = fullAsWritten(g, r.written, 0) ? undefined : 'hydrogens';
+  // (what is doubtful is what the acid itself leaves open on its one bond, CHPO(OH)2)
+  // (alone too, but not a whole acid, MeP(O)(OH)2, which has no bond to give)
+  const acid = r.doubt !== 'oxygens' && ext <= 1 ? buildLabel(label.slice(0, -1), 1) : undefined;
+  if (acid && (ext || !acid.over.length)) r.doubt = acid.doubt;
 }
 
 /** Whether a graph has the atoms' bonds full where the text wrote them as elements: no atom short of a hydrogen it doesn't write. `joined`: the atom with one more bond. */
@@ -5118,8 +5121,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     // (whole salts, with no atom for a bond)
     if (ext && (last || /^(?:Li|Na|K|Rb|Cs)HSO2$/.test(label))) return r;
     if (last) return { ...readLabel(last[2] + (last[1].length === 2 ? 'CN' : 'HSO2'), ext, charge, mass, link), pos: undefined };
-    // (a ring with three groups or more and no positions for them, C6H3Me2: not read, never as a chain of six carbons)
-    if (/C6H[23](?!\d)/.test(label)) return r;
+    // (a ring with three groups or more and no positions for them, C6H3Me2, C6HMe4 or C6(Me)5: not read, never as a chain of six carbons)
+    if (/C6(?:H[23]?(?![\da-z])|\(|Me[45]|Cl[45]|Br[45])/.test(label) && !/C6(?:H[23]?)?\($/.test(label)) return r;
   }
   // (a formate, as O2CMe is an acetate; HO2C, with its hydrogen first, is a carboxyl)
   if (label === 'O2CH' && !NICKNAMES[label]) return { ...readLabel('OCHO', ext, charge, mass, link), pos: undefined };
@@ -5258,7 +5261,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
       isocyanoEnd(label, r.g, b, ext);
     }
     if (r.g) { joinStereoRefs(r.g); r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); r.doubt = doubtOf(label, b, r.g, ext); }
-    if (r.g && !charge && !nick && !mass && label.includes('(OH)') && /[-−]$/.test(label)) acidMinus(r, ext);
+    if (r.g && !charge && !nick && !mass && label.includes('(OH)') && /[-−]$/.test(label)) acidMinus(r, label, ext);
     if (r.g && ext === 2 && !nick) ringAnion(r);
     // (a phosphine's abbreviation on one bond, Ph3P or PPh3 on a carbon, is a phosphonium short of its +: four bonds, not a P that takes a hydrogen)
     const p = nick && ext === 1 && !charge && !r.over.length ? r.g?.atoms[0] : undefined;
