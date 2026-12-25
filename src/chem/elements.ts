@@ -511,6 +511,10 @@ function metalLigand(g: string): string {
   return cn ? `(${cn[1].replace('-', '')}NC)` : g;
 }
 
+/** Whether any element a label names is a metal, wherever it is written: the Pt of cis-(PPh3)2Pt2+, where leadingMetal has none. */
+export const holdsMetal = (label: string): boolean =>
+  (label.match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && isMetal(elementNumber(s) ?? 0));
+
 /**
  * Does label text stand for a metal (with or without its ligands): Pd, PdCl2, Pd(PPh3)4, LnPd,
  * [M], M, MLn? The first element written decides, after any L or Ln before it (Lₙ, L_n and L₂ too); letters that run
@@ -547,10 +551,11 @@ export function boxedLabel(label: string): string | null {
   const whole = /^\[([^[\]]+)\](\d{0,2}[+\-−])$/.exec(t);
   if (whole) return whole[1] + whole[2];
   if (/^\[[^[\]]+\]$/.test(t)) return null;
-  // (a count after the brackets, [NH4]2SO4: they stand for round ones, as in (NH4)2SO4. Brackets with
-  // anything else after them, H[AuCl4]Cl or [Ph3P]Br, are a salt's own and are read as before)
+  // (a count after the brackets and more of the formula after it, [NH4]2SO4: they stand for round ones, as in
+  // (NH4)2SO4. Brackets with anything else after them, H[AuCl4]Cl or [Ph3P]Br, are a salt's own and are read as
+  // before; and a count with nothing after it, [NO]2, is a concentration's brackets or a count of drawn atoms)
   // bounded: one pass over the label's characters
-  return /\[[^[\]]+\]\d/.test(t) ? t.replace(/\[/g, '(').replace(/\]/g, ')') : null;
+  return /\[[^[\]]+\]\d+(?=[A-Za-z(])/.test(t) ? t.replace(/\[/g, '(').replace(/\]/g, ')') : null;
 }
 
 /** The complex a whole label in round brackets is, the PdCl2 of (PdCl2); null for any other label ((PtBu3) is a phosphine). */

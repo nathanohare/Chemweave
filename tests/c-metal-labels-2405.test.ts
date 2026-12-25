@@ -34,6 +34,21 @@ describe('a charge typed raised at a label\'s end', () => {
     expect(formula('(CO)4Fe2\u2013')).toBe('C4FeO4 2\u2212');
     expect(labelGraph('Fe\u00b2\u207a', 1)).not.toBeNull();
   });
+  it('is still no reading for an ion the engine can\'t take in', () => {
+    // (a cluster, a fullerene or a metal's hydride, which say nothing on the line either)
+    for (const text of ['Sn9\u2074\u207b', 'C60\u00b2\u207b', 'ReH9\u00b2\u207b', 'CrO4\u207b', 'Cl2\u207b'])
+      expect(warnings(text, 0).join(' '), text).toContain("can't be read as chemistry");
+    // (and an ion that reads as it is says no more raised than on the line)
+    for (const text of ['NO3', 'HCO3', 'HSO4'])
+      expect(warnings(`${text}\u207b`, 0), text).toEqual(warnings(`${text}-`, 0));
+  });
+  it('is no reading for an en dash that is not a charge\'s', () => {
+    // (a bond's line or a hyphen the writing turned into a dash, after a group)
+    for (const text of ['Me\u2013', 'MeO\u2013', 'TsO\u2013'])
+      expect(labelGraph(text, 0), text).toBeNull();
+    // (one after a digit is the minus the same label reads with on the line)
+    expect(labelGraph('CH2\u2013', 0)).toEqual(labelGraph('CH2-', 0));
+  });
 });
 
 describe('a complex in square brackets', () => {
@@ -46,6 +61,9 @@ describe('a complex in square brackets', () => {
   it('is no isotope and no group of its own', () => {
     expect(labelGraph('[13C]H3', 1)).toBeNull();
     expect(labelGraph('[Fe(III)(CN)6]', 1)).toBeNull();
+    // (nor a count of what is in the brackets with nothing after it, a concentration's [NO]2)
+    for (const text of ['[NO]2', '[M]2', '[O]2'])
+      expect(labelGraph(text, 0), text).toBeNull();
   });
 });
 
@@ -56,6 +74,9 @@ describe('a geometry written before a complex', () => {
     expect(labelGraph('fac-Mn(CO)3Cl', 1)).not.toBeNull();
     // (a name that only starts the same way is still no formula)
     expect(formula('cis-2-butene')).toBeNull();
+    // (and the sides of a double bond, where no metal is named, are the label's own)
+    expect(labelGraph('cis-CH=CH', 1)).toBeNull();
+    expect(formula('trans-(CH2)2')).toBeNull();
   });
 });
 

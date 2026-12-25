@@ -11,7 +11,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { AMINE_FIRST, BRACKETED_GROUP, SYMBOLS, boxedLabel, elementNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds, tertiaryGroup } from './elements';
+import { AMINE_FIRST, BRACKETED_GROUP, SYMBOLS, holdsMetal, boxedLabel, elementNumber, hasImplicitH, implicitHydrogens, isMetal, isPhosphine, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds, tertiaryGroup } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -688,7 +688,8 @@ export function tokenize(label: string): Token[] {
       const acid = i === 0 ? /^(.+)H(?:F|Cl|Br|I)$/.exec(label.slice(0, signTail)) : null;
       // (a phosphine or an amine spelled with its groups before the donor, Ph2PtBu or Me2NiPr, where the label or the
       // brackets it is in hold that name and nothing else: the P or the N it names, never platinum or nickel)
-      const spelled = around(label.slice(0, signTail), i);
+      // (only for the two spellings that would read as a metal, so no other label is scanned for its brackets)
+      const spelled = /^(?:Pt-?Bu|N(?:iPr|iBu))/.test(rest) ? around(label.slice(0, signTail), i) : '';
       const phosphineP = onMetal || (/^Pt-?Bu/.test(rest) && isPhosphine(spelled)) || (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (!!acid && PHOSPHINE.test(acid[1])) || (/^H\d?Pt-?Bu\d?(?![a-z])/.test(label.trim()) && /^Pt-?Bu/.test(rest) && out.length === 1) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (bracketed && rest[0] === 'P');
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
@@ -4697,8 +4698,10 @@ export function chargeOnTheLine(label: string): string {
   // (an abbreviation with a raised charge, Pr³⁺, Ar⁺ or Ts⁺, is the element's ion or the group's, which the
   // writers and the formula read as it is typed: written on the line its digit would count groups)
   if (end && NICKNAMES[label.slice(0, end.index).trim()]) return label;
-  if (end) return label.slice(0, end.index) + [...end[1]].map((d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))).join('') + (end[2] === '⁺' ? '+' : '−') + end[3];
-  return label.replace(/–(\s*)$/, '−$1');
+  if (end) return label.slice(0, end.index) + [...end[1]].map((d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))).join('') + (end[2] === '⁺' ? '+' : '-') + end[3];
+  // (an en dash after the digit of a charge, (CO)4Fe2–: a minus. One after a group, Me– or MeO–, is a bond's line or a
+  // hyphen the writing turned into a dash, and is left as it is)
+  return label.replace(/(\d)–(\s*)$/, '$1-$2');
 }
 
 function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = false): LabelRead {
@@ -4914,7 +4917,8 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   const r: LabelRead = { g: null, over: [] };
   if (!NICKNAMES[label]) label = metalFormula(label);
   // (a geometry written before a complex, cis-(PPh3)2Pt2+, trans-PdCl2(PPh3)2 or fac-Mn(CO)3: the label behind it)
-  const geo = NICKNAMES[label] ? null : /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(label.trim());
+  // (only before a complex, cis-(PPh3)2Pt2+: cis-CH=CH or trans-(CH2)2 names a double bond's sides, which the label keeps)
+  const geo = NICKNAMES[label] || !holdsMetal(label) ? null : /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(label.trim());
   if (geo) {
     const own = readLabel(label.trim().slice(geo[0].length), ext, charge, mass, link);
     return { ...own, ...(own.pos ? { pos: new Map([...own.pos].map(([at, k]) => [at + geo[0].length, k])) } : {}) };
@@ -5267,8 +5271,8 @@ const CHAIN_IONS = /^(?:(S|Se|Te)([2-9]|1\d)|(O)(3))$/;
  * label or charge, read as readingBonds says.
  */
 export function chargedDiatomic(label: string, ext: number, charge: number): MiniGraph | undefined {
-  // (N2+ and O2+ with the + typed: the same ions)
-  const name = label.trim();
+  // (N2+ and O2+ with the + typed: the same ions; and with it typed raised, N2⁺)
+  const name = chargeOnTheLine(label).trim();
   const typed = ext === 0 && !charge && !NICKNAMES[name] ? typedCharge(name) : null;
   if (typed && (typed.digit || /^[NO]2$/.test(typed.body) && typed.charge === 1 || oxoMetalate(typed.body, typed.charge))) return chargedDiatomic(typed.body, ext, typed.charge);
   if (ext !== 0 || !charge) return undefined;
@@ -5345,8 +5349,8 @@ function overOxidized(name: string, ext: number, charge: number): boolean {
  * hydrogens it doesn't write (typedIonShort).
  */
 export const unreadIon = (label: string, ext: number, charge: number): boolean => {
-  // (an en dash for the sign, ReH92–)
-  label = label.replace(/–/g, '−');
+  // (a charge typed raised, Sn9⁴⁻, is the charge written on the line, as the label is read; and an en dash is the sign)
+  label = chargeOnTheLine(label).replace(/–/g, '−');
   if (/^B\d+H\d+2[-−]$/.test(label.trim()) && chargeDigitAt(label.trim()) !== undefined) return true;
   if (typedIonShort(label.trim(), ext)) return true;
   // (however its sign is set: ReH92⁻, ReH92^− or, as no metal has 92 hydrogens, ReH92 −. Of a metal's atoms alone only the
