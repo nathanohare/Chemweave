@@ -873,7 +873,7 @@ const revertFmt = (r: TextRun, old: rt.RunStyle): TextRun => {
 };
 
 export function fmtText(f: FormatChange): string {
-  return `${f.author.replace(/\|/g, '/')}|${f.date}|${JSON.stringify(lookOf(f.old))}`;
+  return `${f.author.replace(/\|/g, '/')}|${f.date.replace(/\|/g, '/')}|${JSON.stringify(lookOf(f.old))}`;
 }
 
 export function parseFmt(s: string | undefined): FormatChange | null {

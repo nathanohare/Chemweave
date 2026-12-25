@@ -335,17 +335,31 @@ function partsOf(t: TableData, def: TableStyleDef, r: number, c: number): { part
   return out;
 }
 
+/** Whether a part of the style (its heading row, say) takes the line off one side of a cell, as Word's "nil" does: no part over it draws one there. */
+export function partTakesOff(t: TableData, def: TableStyleDef, r: number, c: number, side: BorderSide): boolean {
+  let off = false;
+  for (const p of partsOf(t, def, r, c)) {
+    const x = p.part === def.parts.whole ? undefined : p.part.borders?.[edgeOf(t, p, r, c, side)];
+    if (x) off = x.style === 'none';
+  }
+  return off;
+}
+
+/** The line of a style's part that one side of a cell is on: an outer one of the part, or one between its cells. */
+function edgeOf(t: TableData, p: { r0: number; r1: number; c0: number; c1: number }, r: number, c: number, side: BorderSide): StyleEdge {
+  if (side === 'top') return r === p.r0 ? 'top' : 'insideH';
+  if (side === 'bottom') return r + rowSpanOf(t, r, c) - 1 === p.r1 ? 'bottom' : 'insideH';
+  if (side === 'left') return c === p.c0 ? 'left' : 'insideV';
+  return c + spanOf(t, r, c) - 1 === p.c1 ? 'right' : 'insideV';
+}
+
 /** The style's line on one side of a cell (null for none). */
 function styleSide(t: TableData, def: TableStyleDef, r: number, c: number, side: BorderSide): BorderLine | null {
-  const lastR = r + rowSpanOf(t, r, c) - 1, lastC = c + spanOf(t, r, c) - 1;
   let got: BorderLine | null = null;
   for (const p of partsOf(t, def, r, c)) {
     const b = p.part.borders;
     if (!b) continue;
-    const edge: StyleEdge = side === 'top' ? (r === p.r0 ? 'top' : 'insideH')
-      : side === 'bottom' ? (lastR === p.r1 ? 'bottom' : 'insideH')
-        : side === 'left' ? (c === p.c0 ? 'left' : 'insideV') : (lastC === p.c1 ? 'right' : 'insideV');
-    const x = b[edge];
+    const x = b[edgeOf(t, p, r, c, side)];
     if (x) got = x.style === 'none' ? null : x;
   }
   return got;

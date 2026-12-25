@@ -507,7 +507,7 @@ function mergeR(...xs: (RProps | undefined)[]): RProps {
 }
 /** The code pages of the font character sets with letters of their own (w:charset, as Windows numbers them): Turkish, Baltic, Greek, Vietnamese, Hebrew, Arabic, Cyrillic, Thai, Central European; and Japanese (its half-width kana are single bytes), Korean and Chinese. */
 const CHARSET_PAGES: Readonly<Record<number, string | undefined>> = { 0x80: 'shift_jis', 0x81: 'euc-kr', 0x86: 'gbk', 0x88: 'big5', 0xa1: 'windows-1253', 0xa2: 'windows-1254', 0xa3: 'windows-1258', 0xb1: 'windows-1255', 0xb2: 'windows-1256', 0xba: 'windows-1257', 0xcc: 'windows-1251', 0xde: 'windows-874', 0xee: 'windows-1250' };
-const EAST_ASIAN: ReadonlySet<number> = new Set([0x80, 0x81, 0x86, 0x88]);
+const EAST_ASIAN: ReadonlySet<number> = new Set([0x80, 0x81, 0x82, 0x86, 0x88]);
 /** The character at a code of a font's character set. */
 function inCharset(code: number, charset: number): string {
   const page = CHARSET_PAGES[charset];
@@ -2689,8 +2689,11 @@ class DocxReader {
     const markRevOf = this.markChange(kid(pPr, 'rPr'), ctx.pieces);
     // (starting a page already, by its own setting or the break before it, a page break first in it leaves that page empty)
     if (ctx.pieces[0]?.pageBreak && (p.pageBreak || carried === 'pageBreak')) ctx.pieces.unshift({ runs: [], pageBreak: false, soft: false });
+    // (the breaks it starts with leave empty pages or columns, not empty items or headings: its number, bookmarks and look are on its text)
+    let lead = 0;
+    for (let next = ctx.pieces[1]; next && !ctx.pieces[lead].runs.length && !next.soft; next = ctx.pieces[lead + 1]) lead++; // bounded: lead grows to the last piece
     ctx.pieces.forEach((pc, i) => {
-      let q: ParaStyle = { ...ps };
+      let q: ParaStyle = i < lead ? { section: ps.section, clear: ps.clear, pageBreak: ps.pageBreak } : { ...ps };
       if (i > 0) {
         q.pageBreak = pc.pageBreak || undefined;
         q.colBreak = pc.colBreak || undefined;
@@ -2706,6 +2709,8 @@ class DocxReader {
       } else {
         if (pc.pageBreak || carried === 'pageBreak') q.pageBreak = true;
         if (pc.colBreak || carried === 'colBreak') q.colBreak = true;
+      }
+      if (i === lead) {
         if (cont) q.cont = true;
         if (this.pendingMarks.size) { q.marks = [...this.pendingMarks]; this.pendingMarks = new Set(); }
       }
@@ -2715,9 +2720,9 @@ class DocxReader {
       q = cleanPara(q);
       // the paragraph mark inserted or deleted while Word tracked changes (on the last piece: the real mark)
       const mr = i === ctx.pieces.length - 1 ? markRevOf : undefined;
-      const num = i === 0 && list && !cont && numId ? { id: numId, abs: this.nums.get(numId) ?? '', ilvl } : undefined;
+      const num = i === lead && list && !cont && numId ? { id: numId, abs: this.nums.get(numId) ?? '', ilvl } : undefined;
       const indEl = num ? kid(pPr, 'ind') : null;
-      this.out.push({ ps: q, runs: ownFormulaPos(pc.runs), mark: markStyle, style: ours, contextual: !!p.contextual, bib, ...(mr ? { markRev: mr } : {}), ...(num ? { num, ind: styled ? indXml(p) : indEl ? elementXml(indEl).replaceAll(` xmlns:w="${W_NS}"`, '') : '' } : {}) });
+      this.out.push({ ps: q, runs: ownFormulaPos(pc.runs), mark: markStyle, style: i < lead ? 'Normal' : ours, contextual: !!p.contextual, bib, ...(mr ? { markRev: mr } : {}), ...(num ? { num, ind: styled ? indXml(p) : indEl ? elementXml(indEl).replaceAll(` xmlns:w="${W_NS}"`, '') : '' } : {}) });
     });
     this.pageNext = popped && 'pageBreak';
     sectionBreak();
@@ -3073,7 +3078,7 @@ class DocxReader {
     for (const c of kids(root, 'comment')) {
       const id = Number(this.a(c, 'id'));
       if (!Number.isInteger(id) || id < 0) continue;
-      const paras = [...c.getElementsByTagNameNS(this.W, 'p')];
+      const paras = this.commentPieces(c, 'p');
       const texts = paras.map((p) => this.commentPieces(p).map((r) => this.commentWords(r)).join(''));
       const text = texts.join('\n');
       const last = paras[paras.length - 1];
@@ -3127,15 +3132,17 @@ class DocxReader {
     return { comments, replies };
   }
 
-  /** The runs of a comment's paragraph: of what is written in two ways the one shown, and none deleted or moved away with Track Changes on. */
-  private commentPieces(p: Element): Element[] {
+  /** The runs of a comment's paragraph (or a comment's paragraphs, those of a text box in one after it): of what is written in two ways the one shown, and none deleted or moved away with Track Changes on. */
+  private commentPieces(p: Element, name: 'r' | 'p' = 'r'): Element[] {
     const out: Element[] = [], stack: Element[] = [];
     pushReversed(stack, kids(p));
     // bounded: each element once
     while (stack.length) {
       const e = stack.pop()!;
-      if (e.localName === 'r' && e.namespaceURI === this.W) out.push(e);
-      else if (e.localName !== 'del' && e.localName !== 'moveFrom') pushReversed(stack, kids(e.localName === 'AlternateContent' ? this.alternate(e) : e));
+      const found = e.localName === name && e.namespaceURI === this.W;
+      if (found) out.push(e);
+      if (found && name === 'r') continue;
+      if (e.localName !== 'del' && e.localName !== 'moveFrom') pushReversed(stack, kids(e.localName === 'AlternateContent' ? this.alternate(e) : e));
     }
     return out;
   }

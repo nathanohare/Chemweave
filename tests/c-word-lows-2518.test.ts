@@ -9,7 +9,7 @@ import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { writeOdt } from '../src/io/odt';
 import { C4W_MULTICENTER_NOTE } from '../src/io/cml';
 import { newDocument, OBJECT_CHAR, type DocText } from '../src/document/document';
-import { parseRev, revText } from '../src/document/revisions';
+import { fmtText, parseFmt, parseRev, revText } from '../src/document/revisions';
 import { tablesApart } from '../src/document/split-tables';
 import { resolveTable } from '../src/document/table-styles';
 import type { TableData, TextRun } from '../src/model';
@@ -57,13 +57,19 @@ describe('a heading with a table in its line and text after it', () => {
 // 17.4.38 (tblBorders), 17.7.6 (tblStylePr), 17.18.2 (nil: no line)
 describe('lines set on a table whose style takes off a line of its heading row', () => {
   const st = (whole: string) => styles(`<w:style w:type="table" w:customStyle="1" w:styleId="Open"><w:name w:val="Open"/><w:tblPr>${whole}</w:tblPr>`
-    + '<w:tblStylePr w:type="firstRow"><w:tcPr><w:tcBorders><w:top w:val="nil"/><w:left w:val="nil"/></w:tcBorders></w:tcPr></w:tblStylePr></w:style>');
+    + '<w:tblStylePr w:type="firstRow"><w:tcPr><w:tcBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/></w:tcBorders></w:tcPr></w:tblStylePr></w:style>');
   const edge = (n: string) => `<w:${n} w:val="single" w:sz="8" w:space="0" w:color="FF0000"/>`;
   const cell = (s: string) => `<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${p(s)}</w:tc>`;
   const tbl = `<w:tbl><w:tblPr><w:tblStyle w:val="Open"/><w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(edge).join('')}</w:tblBorders><w:tblLook w:val="0020" w:firstRow="1"/></w:tblPr>`
     + `<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>${[['a', 'b'], ['c', 'd']].map((r) => `<w:tr>${r.map(cell).join('')}</w:tr>`).join('')}</w:tbl>`;
   it('leaves that line off, whether the style gives the whole table a line there or none', async () => {
     for (const whole of ['', '<w:tblBorders><w:top w:val="single" w:sz="4" w:color="000000"/></w:tblBorders>']) await check(whole);
+  });
+  it('has the table\'s line where a part has a thinner one than the whole style', async () => {
+    const t = await read(wordFile(tbl + p(''), styles(`<w:style w:type="table" w:customStyle="1" w:styleId="Open"><w:name w:val="Open"/><w:tblPr><w:tblBorders>${['top', 'bottom', 'insideH'].map((n) => `<w:${n} w:val="single" w:sz="12" w:color="000000"/>`).join('')}</w:tblBorders></w:tblPr>`
+      + '<w:tblStylePr w:type="firstRow"><w:tcPr><w:tcBorders><w:bottom w:val="single" w:sz="4" w:color="00FF00"/></w:tcBorders></w:tcPr></w:tblStylePr></w:style>')));
+    const o = Object.values(t.objects).find((x) => x.kind === 'table') as { table: TableData };
+    expect(resolveTable(o.table, t.tableStyles).h[1][0]).toMatchObject({ color: '#ff0000', w: 1 });
   });
   const check = async (whole: string) => {
     const t = await read(wordFile(tbl + p(''), st(whole)));
@@ -75,7 +81,7 @@ describe('lines set on a table whose style takes off a line of its heading row',
       expect(none(l.v[0][0]), at).toBe(true);
       expect(l.v[1][0], at).toMatchObject({ color: '#ff0000', w: 1 });
       expect(l.h[2][0], at).toMatchObject({ color: '#ff0000', w: 1 });
-      expect(l.h[1][0], at).toMatchObject({ color: '#ff0000', w: 1 });
+      expect(none(l.h[1][0]), at).toBe(true);
     }
   };
 });
@@ -92,6 +98,9 @@ describe('a Word comment with text written in two ways', () => {
     const [c] = await commentsOf('<w:r><w:t xml:space="preserve">See </w:t></w:r><mc:AlternateContent><mc:Choice Requires="w14"><w:r><w:rPr><w:b/></w:rPr><w:t>Table 1</w:t></w:r></mc:Choice><mc:Fallback><w:r><w:rPr><w:b/></w:rPr><w:t>Table 1</w:t></w:r></mc:Fallback></mc:AlternateContent>');
     expect(c.text).toBe('See Table 1');
     expect((c.runs ?? []).map((r) => r.text).join('')).toBe('See Table 1');
+    const para = '<w:p><w:r><w:t>one</w:t></w:r></w:p>';
+    const [whole] = await commentsOf(`<w:r><w:t>two</w:t></w:r></w:p><mc:AlternateContent><mc:Choice Requires="w14">${para}</mc:Choice><mc:Fallback>${para}</mc:Fallback></mc:AlternateContent><w:p>`);
+    expect(whole.text.trim()).toBe('two\none');
   });
 });
 // 17.13.5.14 (del), 17.13.5.22 (moveFrom)
@@ -112,6 +121,7 @@ describe('a Wingdings check mark in a file that calls the font an ordinary one',
     const plain = textOf(await read(wordFile(sym('Wingdings', 'F0FC') + sym('Webdings', 'F061'), fonts(['Wingdings', '02'], ['Webdings', '02']))));
     expect(textOf(await read(wordFile(sym('Wingdings', 'F0FC') + sym('Webdings', 'F061'), fonts(['Wingdings', '00'], ['Webdings', '00']))))).toBe(plain);
     expect(plain).not.toContain('ü');
+    expect(textOf(await read(wordFile(sym('MT Extra', 'F0E5'), fonts(['MT Extra', '00']))))).toBe('\uf0e5');
   });
 });
 describe('a symbol from a Japanese, Korean or Chinese font', () => {
@@ -133,6 +143,25 @@ describe('a page break and a column break at the start of a paragraph', () => {
   });
 });
 
+describe('a numbered heading that starts with two breaks', () => {
+  // (no source needed: the headings, items and bookmarks counted are the ones in the file)
+  it('is one item and one heading, with its bookmark on its text', async () => {
+    const br = (type: string) => `<w:r><w:br w:type="${type}"/></w:r>`;
+    const numbering = `<w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`;
+    for (const [a, b] of [['page', 'column'], ['page', 'page']]) {
+      const body = p('First') + `<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:bookmarkStart w:id="3" w:name="Sec"/>${br(a)}${br(b)}<w:r><w:t>Results</w:t></w:r><w:bookmarkEnd w:id="3"/></w:p>`
+        + '<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> REF Sec \\h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Results</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>';
+      const t = await read(wordFile(body, { numbering, ...styles('<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>') }));
+      for (const file of [t, await again(t)]) {
+        expect(file.paras.filter((x) => x.list && !x.cont), `${a} ${b}`).toHaveLength(1);
+        expect(file.paras.filter((x) => x.style === 'Heading1'), `${a} ${b}`).toHaveLength(1);
+        expect(file.paras[2], `${a} ${b}`).toMatchObject({ list: 'number', style: 'Heading1', marks: ['Sec'] });
+        expect(Object.values(file.objects), `${a} ${b}`).toContainEqual(expect.objectContaining({ kind: 'field', code: 'ref', target: 'Sec' }));
+      }
+    }
+  });
+});
+
 describe('a Reference beside a table in a file saved with deleted pages', () => {
   // (no source needed: the pages counted are the ones given)
   it('counts the pages that are left', async () => {
@@ -141,9 +170,13 @@ describe('a Reference beside a table in a file saved with deleted pages', () => 
     t.objects = { 5: { kind: 'table', table: { cols: [60], rows: [[{ runs: [{ text: 'a' }] }]] } } as never, 6: { kind: 'field', code: 'numpages' } as never, 7: { kind: 'field', code: 'ref', target: 'Mark1' } as never };
     t.runs = [{ text: 'All ' }, { text: OBJECT_CHAR, obj: 6 }, { text: OBJECT_CHAR, obj: 5 }, { text: ' pages\n' }, { text: 'Gone\n', rev }, { text: 'Gone too\n', rev }, { text: 'See ' }, { text: OBJECT_CHAR, obj: 7 }];
     t.paras = [{ marks: ['Mark1'] }, {}, {}, {}];
-    const odt = strFromU8(unzipSync(await writeOdt(t, { pages: ['i', 'ii', 'iii', 'iii'] }))['content.xml']);
-    const last = odt.slice(odt.indexOf('See ')).replace(/<[^>]*>/g, '');
-    expect(last).toContain('All 2 pages');
+    // (with the count of the pages as laid out, which the program gives, and without)
+    for (const pageCount of [3, undefined]) {
+      const odt = strFromU8(unzipSync(await writeOdt(t, { pages: ['i', 'ii', 'iii', 'iii'], pageCount }))['content.xml']);
+      const words = odt.replace(/<[^>]*>/g, '');
+      expect(words.slice(words.indexOf('See '))).toContain('All 2 pages');
+      expect(words.slice(0, words.indexOf('See '))).toMatch(/All 2/);
+    }
   });
 });
 
@@ -164,6 +197,7 @@ describe('a tracked change with a damaged date', () => {
   it('has no move or other person made out of the date', () => {
     const back = parseRev(revText({ kind: 'del', author: 'Researcher', date: '2026-01-02|Mark|Reviewer|x' }))!;
     expect(back).toEqual({ kind: 'del', author: 'Researcher', date: '2026-01-02/Mark/Reviewer/x' });
+    expect(parseFmt(fmtText({ author: 'Researcher', date: '2026|01', old: { bold: true } }))!.old).toEqual({ bold: true });
   });
 });
 
