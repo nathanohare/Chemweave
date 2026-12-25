@@ -118,7 +118,7 @@ export function dimerUnit(formula: string): boolean {
   // (an alkyl or aryl on the metal has a charge as a halide has, [PtMe2Cl2]2-; not the methyls of a PMe2Ph, a C6Me6 or an Me2NH, nor the three of the tetramer [PtMe3I]4)
   const alkyls = metalAlkyls(f);
   // (a pyridine written as a formula, NC5H5 or C5H5N, is no ring ligand of this kind: [Ru(NC5H5)6]2+ is one metal's)
-  const ring = f.replace(/NC5H5|C5H5N/g, '');
+  const ring = f.replace(/NC5H5|C5H5N(?![a-z])/g, '');
   if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(ring)) return !!metals.length && ions < 2 && !(charges > 2 && (groupNumber(SYMBOLS.indexOf(metals[0][1])) ?? 0) > 7) && !(charges > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));
   if (/B\d+H\d/.test(f)) return false;
   if (charges > 2 && metals.length && /^\[?[A-Z][a-z]?(?:\(?(?:F|Cl|Br|I)\)?\d*)+\]?$/.test(f.replace(/\]\d*$/, ']'))) return false;

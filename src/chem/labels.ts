@@ -11,7 +11,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { AMINE_FIRST, BRACKETED_GROUP, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition } from './elements';
+import { AMINE_FIRST, BRACKETED_GROUP, GROUP_LIKE, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds, tertiaryGroup, tablePosition } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -5198,18 +5198,21 @@ export function chargeOnTheLine(label: string): string {
   // readers and the writers take from the text as it is typed (raisedIon): it is left as it is)
   if (/^[A-Z][a-z]?[⁰¹²³⁴-⁹]{0,2}[⁺⁻]\s*$/.test(label) && elementNumber(/^[A-Z][a-z]?/.exec(label)![0]) !== undefined) return label;
   // (the sign typed on the line after raised digits, (CO)4Fe²– or SO4²−, as a file or a text box may have it)
-  const end = /([⁰¹²³⁴-⁹]{0,3})([⁺⁻])(\s*)$/.exec(label) ?? /([⁰¹²³⁴-⁹]{1,3})([+\-−–])(\s*)$/.exec(label);
+  // (a sign typed several times over, (CO)4Fe⁻⁻ or SO4⁻⁻, is that charge: every one of them comes down together)
+  const end = /([⁰¹²³⁴-⁹]{0,3})([⁺⁻]{1,9})(\s*)$/.exec(label) ?? /([⁰¹²³⁴-⁹]{1,3})([+\-−–])(\s*)$/.exec(label);
   // (digits after a closing bracket, Pd(PPh3)²⁺ or [Fe(CN)5(H2O)]²⁻, would count the ligands in it or the
   // brackets' own groups once they are on the line: the charge stays raised and is read where it is typed)
   if (end && end[1] && /[)\]]\s*$/.test(label.slice(0, end.index))) return label;
   // (an abbreviation with a raised charge, Pr³⁺, Ar⁺ or Ts⁺, is the element's ion or the group's, which the
   // writers and the formula read as it is typed: written on the line its digit would count groups)
   if (end && NICKNAMES[label.slice(0, end.index).trim()]) return label;
-  // (a ligand's own symbol before the digits, the Cl of Co(NH3)5Cl²⁺: on the line the digit would count chlorides.
-  // A metal's symbol takes no count there, (CO)4Fe²⁻, so its charge is written on the line as the readers take it)
-  const ligand = end && end[1] ? /([A-Z][a-z]?)\s*$/.exec(label.slice(0, end.index)) : null;
-  if (ligand && elementNumber(ligand[1]) !== undefined && !isMetal(elementNumber(ligand[1])!)) return label;
-  if (end) return label.slice(0, end.index) + [...end[1]].map((d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))).join('') + (end[2] === '⁺' || end[2] === '+' ? '+' : '-') + end[3];
+  // (raised digits count whatever stands before them once they are on the line: the chlorides of Co(NH3)5Cl²⁺, the
+  // ammines of Co(NH3)5NH3³⁺, the methyls of Co(NH3)5Me²⁺, the hydrogens of C8H8²⁻. Only a metal's own symbol at the
+  // end takes no count after it, (CO)4Fe²⁻, so that charge alone is written on the line as the readers take it)
+  const metalEnd = end && end[1] ? /([A-Z][a-z]?)\s*$/.exec(label.slice(0, end.index)) : null;
+  const metalSymbol = metalEnd && !GROUP_LIKE.has(metalEnd[1]) && isMetal(elementNumber(metalEnd[1]) ?? 0);
+  if (end && end[1] && !metalSymbol) return label;
+  if (end) return label.slice(0, end.index) + [...end[1]].map((d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))).join('') + [...end[2]].map((c) => (c === '⁺' || c === '+' ? '+' : '-')).join('') + end[3];
   // (an en dash after the digit of a charge, (CO)4Fe2–: a minus. One after a group, Me– or MeO–, is a bond's line or a
   // hyphen the writing turned into a dash, and is left as it is)
   return label.replace(/(\d)–(\s*)$/, '$1-$2');
@@ -5999,8 +6002,11 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
     const t = label.trim();
     const geo = NICKNAMES[t] || !holdsMetal(t) ? null : /^(?:cis|trans|fac|mer)-(?=[A-Z[(])/.exec(t);
     const body = geo ? t.slice(geo[0].length) : t;
-    const box = /^\[([^[\]]{1,80})\]([2-8]?[+\-−])$/.exec(plainSigns(body));
-    const boxed = NICKNAMES[body] ? null : box ? box[1] + box[2] : boxedLabel(chargeOnTheLine(body));
+    // (brackets round a few atoms of one element, or round a carbon dioxide, [Cl2]− or [CO2]−, are part of how
+    // that ion is written: taking them off here would hide it from the rules below, which read it as typed)
+    const few = /^\[(?:CO2|[A-Z][a-z]?[2-9])\][2-8]?[+\-−]$/.test(plainSigns(body));
+    const box = few ? null : /^\[([^[\]]{1,80})\]([2-8]?[+\-−])$/.exec(plainSigns(body));
+    const boxed = NICKNAMES[body] || few ? null : box ? box[1] + box[2] : boxedLabel(chargeOnTheLine(body));
     if (boxed || geo) return unreadIon(boxed ?? body, ext, charge, true);
   }
   // (an en dash for the sign, ReH92–)
@@ -6014,7 +6020,7 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
   // (an element that takes hydrogens, C60⁻, would be a chain of 60 of them carrying hydrogens the label never
   // writes, so a sign raised on its own is its charge there; Al13⁻ and Au25⁻ are clusters of that many atoms)
   const sym = /^([A-Z][a-z]?)\d/.exec(raw.trim()), withH = !!sym && hasImplicitH(elementNumber(sym[1]) ?? 0);
-  const piled = (digits || withH ? label : raw).trim(), counted = /^([A-Z][a-z]?)(\d?H)?\d\d+[-−+]$/.exec(piled);
+  const piled = (digits || withH ? plainSigns(raw) : raw).trim(), counted = /^([A-Z][a-z]?)(\d?H)?\d\d+[-−+]$/.exec(piled);
   if (counted && elementNumber(counted[1]) !== undefined && (!counted[2] || isMetal(elementNumber(counted[1])!)) && chargeDigitAt(piled) === undefined) return true;
   // (several atoms of one element in square brackets, or with only the sign raised, as those atoms: [S2]2− and O2⁻ are read, [Cl2]− and Cl2⁻ are not)
   // (on a bond only N2⁺, a diazonium group, is an ion)
