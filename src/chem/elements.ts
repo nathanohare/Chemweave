@@ -703,7 +703,6 @@ function metalLigand(g: string): string {
   if (IN_CAPITALS.test(g)) return g.toLowerCase();
   if (g === '(OC)') return '(CO)';
   if (g === '(Me2SO)' || g === '(OSMe2)') return '(DMSO)';
-  if (g === '(C5H5N)' || g === '(NC5H5)') return '(py)';
   if (g === '(OC4H8)' || g === '(C4H8O)') return '(THF)';
   // (a ketone, aldehyde, amide or phosphine oxide written from its O, no alkoxide: (OCMe2), (OPMe3))
   const oxo = /^\(O(CMe2|CHPh|CHMe|CHNMe2|P(?:Me|Et|Bu|Cy)3)\)$/.exec(g);

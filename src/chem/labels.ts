@@ -5605,6 +5605,8 @@ function sideOnLigand(label: string): boolean {
   if (!/C\d/.test(label) || ![...label.matchAll(/[A-Z][a-z]?/g)].some((m) => transition(m[0]))) return false;
   return [...label.matchAll(/\(C(\d+)H(\d+)\)|C(\d+)H(\d+)(?![A-Za-z(])/g)].some((m) => {
     const n = Number(m[1] ?? m[3]), h = Number(m[2] ?? m[4]);
+    // (an ethylene in brackets is read as a ligand of its own beside the metal, Pt(C2H4)Cl2 or CpCo(C2H4)2, except in an alkali metal's salt)
+    if (m[1] === '2' && m[2] === '4' && ![...label.matchAll(/[A-Z][a-z]?/g)].some((x) => ALKALI.has(x[0]))) return false;
     if (!(n > 1 && h % 2 === 0) || FORMULA_GROUPS.includes(`C${n}H${h}`)) return false;
     // (a bridge between two atoms is no ligand on the metal: the (C2H4) of TiO(C2H4)OH is a glycolate's,
     // and what follows it is written plainly. The metal itself before it, Pt(C2H4)Cl2, another ligand of
