@@ -7,7 +7,7 @@ import { oneCharge } from '../label-charge';
 import { GROUP_13, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
+import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
 import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
@@ -32,6 +32,7 @@ export function labelGivesPair(doc: Doc, drawn: Atom, b: Bond, opts: { files?: b
   // (nor one with its other atom bonded on, a diazenido M–N=N–R or an alkylperoxo M–O–O–R, nor a chain with a bond at each end, M–CH2CH2–R: labelBridge)
   const bridge = labelBridge(doc, a);
   if (bridge) return bridge.gives === b.id;
+  if (!a.group && noPairWithBond(a.label, b.order)) return false;
   if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
     .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + (opts.kekule?.get(o.id) ?? o.order), 0);
