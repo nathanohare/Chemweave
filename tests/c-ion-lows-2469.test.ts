@@ -9,7 +9,12 @@ import { ionLabel, isStateLabel } from '../src/chem/polymer';
 import { toMolfile } from '../src/chem/molfile';
 import { ionOfOneMass } from '../src/chem/species';
 import { saysItBreaksDown } from '../src/chem/source-values';
-import { bareId, isIdLabel } from '../src/si/si-import';
+import { bareId, compoundHeading, isIdLabel, newCompound, newPlan } from '../src/si/si-import';
+import { pdfSpectra } from '../src/si/si-import-spectra';
+import type { PdfPages } from '../src/si/si-import-pdf';
+import type { Span } from '../src/si/ms-parse';
+import { saltMolfile } from '../src/library/structures';
+import { drawnOutMolfile } from '../src/chem/molfile';
 import { writeSdfFile } from '../src/io/chem-formats';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -152,10 +157,74 @@ describe('a bracket that only marks a transition state', () => {
     expect(writeSdfFile(doc).text).not.toContain('SRU');
   });
 
+  it('is no repeat unit in a drawn-out or a library molfile either, with a charge or a dot beside it', () => {
+    for (const mark of ['\u2021', '\u2021+', '\u20212\u2212', '\u2022+']) {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const at = [0, 14, 28, 42].map((x) => doc.addAtom(100 + x, 100).id);
+        for (let i = 1; i < 4; i++) doc.addBond(at[i - 1], at[i], 1);
+        const [l, r] = bracketsAround({ x1: 108, y1: 90, x2: 134, y2: 110 }, 'square');
+        doc.addShape(l); doc.addShape({ ...r, repeat: mark });
+      });
+      const ids = [...doc.atoms.keys()];
+      expect(drawnOutMolfile(doc, ids).molblock, mark).not.toContain('SRU');
+      expect(saltMolfile(doc, { atoms: ids, ions: [] }, true), mark).not.toContain('SRU');
+      expect(writeSdfFile(doc).text, mark).not.toContain('SRU');
+    }
+  });
+
   it('strips the same stereo after an ID in a PDF as elsewhere', () => {
     // (si-import-pdf.ts writes it out as a regular expression of its own: the two must say the same)
     const after = /const STEREO_AFTER = '(.*)';/.exec(readFileSync('src/si/si-import.ts', 'utf8'))![1].replace(/\\\\/g, '\\');
     const end = /const STEREO_END = \/(\S+)\$\/;/.exec(readFileSync('src/si/si-import-pdf.ts', 'utf8'))![1];
     expect(end).toBe(after);
+  });
+});
+
+describe('a compound\u2019s heading written with the word "compound"', () => {
+  it('is read whatever its case, and with what says its structure is racemic', () => {
+    for (const t of ['Compound 3b', 'compound 3b', 'PRODUCT 3b', 'Compound 3b.']) expect(compoundHeading(t), t).toEqual(['', '3b']);
+    for (const t of ['Compound (RS)-3a', 'Compound ent-3a', 'compound rel-3a:', 'Product 3a (rac)']) expect(compoundHeading(t), t).toEqual(['', '3a']);
+  });
+});
+
+describe('a spectrum page in a PDF labeled with a number', () => {
+  const SIZE = 10;
+  const row = (text: string, y: number, wide = false): Span[] => (wide ? text.split('  ') : [text]).map((t, i) => ({ text: t, x0: 60 + i * 60, x1: 60 + i * 60 + t.length * 4, y0: y - 0.8 * SIZE, y1: y + 0.2 * SIZE, size: SIZE }));
+  const pdf = (lines: [string, number, boolean?][]): PdfPages => ({
+    spans: async () => lines.flatMap(([t, y, wide]) => row(t, y, wide)),
+    size: async () => [600, 800],
+    cut: async () => ({ data: new Uint8Array([1]), ext: '.png' }),
+  } as unknown as PdfPages);
+  const cids = async (label: string, ...ids: string[]): Promise<string[]> => (await pdfSpectra(
+    pdf([['1H NMR (500 MHz, CDCl3)', 40], [label, 200], ['8  7  6  5  4  3  2  1  0', 770, true]]),
+    { ...newPlan(), compounds: ids.map((id) => newCompound(id, '')) }, [1])).map((x) => x.cid);
+  it('keeps the compound where what stands beside the number only says it is racemic', async () => {
+    for (const label of ['(RS)-3', 'rel-3', 'DL-3', '(D,L)-3', 'rac-3', '3 (rac)']) expect(await cids(label, '1', '3'), label).toEqual(['3']);
+    // (a word of the spectrum's own beside a number still names no compound)
+    expect(await cids('3.02 H', '3')).toEqual(['']);
+  });
+});
+
+describe('text pasted over a color the style mixes', () => {
+  const color = (style: string) => htmlToRich(`<p style="${style}"><span style="color:#ffffff">Yield</span></p>`).runs.find((r) => r.text.includes('Yield'))!.color;
+  it('is read against the color, however long the gradient over it', () => {
+    const long = Array.from({ length: 60 }, (_, i) => `rgba(0, 0, 0, 0) ${i}%`).join(', ');
+    // (see-through all the way: the color under it says, and pale text over a dark one is dropped, since the fill itself is not pasted)
+    expect(color(`background:linear-gradient(${long}), #000000`)).toBeUndefined();
+    expect(color(`background:linear-gradient(${long}), #ffffff`)).toBe('#ffffff');
+  });
+  it('is read against a mixture whose colors are given in hsl() or rgb()', () => {
+    // (the 50% and 20% inside hsl() belong to the color, not to the share of the mixture)
+    expect(color('background:color-mix(in srgb, hsl(0, 50%, 20%) 90%, white)')).toBeUndefined();
+    expect(color('background:color-mix(in srgb, hsl(0, 100%, 95%) 90%, black)')).toBe('#ffffff');
+  });
+  it('is dropped where the mixture is half of a pale color and half of a dark one', () => {
+    expect(color('background:color-mix(in srgb, white, black)')).toBeUndefined();
+    expect(color('background:color-mix(in srgb, white 50%, black 50%)')).toBeUndefined();
+    // (mostly white: the fill is pale, and white text on it is left as it was pasted)
+    expect(color('background:color-mix(in srgb, white 90%, black)')).toBe('#ffffff');
+    // (mostly black: pale text over it is dropped, as the fill is not pasted with it)
+    expect(color('background:color-mix(in srgb, white 10%, black)')).toBeUndefined();
   });
 });

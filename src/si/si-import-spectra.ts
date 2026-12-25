@@ -463,7 +463,7 @@ function idOfLine(L: Line, ids: string[]): string {
   if (!/^[\w′'\-\s()±+−,]{1,40}$/.test(text) || isAxisLine(text)) return '';
   const cid = findId(text, ids);
   // (a number with anything but a stereo prefix or a solvent beside it is an integral, a coupling constant or an atom's number)
-  const beside = /^\d+$/.test(cid) ? text.replace(cid, '').replace(/\b(?:rac|ent|compound|product|in|CDCl3|CD2Cl2|CD3OD|CD3CN|D2O|C6D6|THF|DMSO|acetone|d\d{1,2}|[RSEZ])\b/gi, '') : '';
+  const beside = /^\d+$/.test(cid) ? text.replace(cid, '').replace(/\b(?:rac|rel|ent|RS|DL|D,L|compound|product|in|CDCl3|CD2Cl2|CD3OD|CD3CN|D2O|C6D6|THF|DMSO|acetone|d\d{1,2}|[RSEZ])\b/gi, '') : '';
   return /[\p{L}\p{N}]/u.test(beside) ? '' : cid;
 }
 
