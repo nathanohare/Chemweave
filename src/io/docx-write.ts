@@ -1251,11 +1251,14 @@ class DocxWriter {
     // (its hidden marks at the end of the text before the parts, with no line break: an empty line would be shown there)
     // (after the page or column break it starts with, in the break's paragraph, so they stay on the parts' page)
     if (bare && body) {
-      para += ps ? breakBefore(ps, false) : '';
+      const broke = ps ? breakBefore(ps, false) : '';
+      para += broke;
       ps = undefined;
       // (into the paragraph before them only where one ends the text: after an embedded file of a line before, which
       // ends in an altChunk of its own, they would go before that file instead, and so before the text they mark)
-      const at = para.endsWith('</w:p>') ? para.lastIndexOf('</w:p>') : -1;
+      // (and never into the paragraph a break was just written as, which carries no numbering and no continuation
+      // mark of its own: reading the file back would then lose both the marks and the item they carry on)
+      const at = !broke && para.endsWith('</w:p>') ? para.lastIndexOf('</w:p>') : -1;
       if (at >= 0) { para = para.slice(0, at) + body + para.slice(at); body = ''; }
       else { para += `<w:p>${this.joinedProps ? `<w:pPr>${this.joinedProps}</w:pPr>` : ''}${cont === null ? '' : this.contMark(cont)}${body}</w:p>`; body = ''; }
     }

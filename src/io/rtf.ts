@@ -818,6 +818,9 @@ class RtfReader {
       const have = items;
       // (an index's own separator before its page numbers, as the comma listsAll knows: a space can stand in the entry and between the numbers too, so each
       // place it stands at with only page numbers after it, commas between them, can be the one)
+      // (a page written among capital numbers: another capital one, or one of the kinds that are a page on their
+      // own, the 1 of "aspirin II,1, IV-VI")
+      const amongCapitals = (t: string): boolean => /^[IVXL]{1,10}$/.test(t) || /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(t);
       const listed = (line: string): boolean => {
         // (a comma can be left after the last number)
         const x = line.trimEnd().replace(/,$/, ''), places: number[] = [];
@@ -831,10 +834,11 @@ class RtfReader {
           // (after another one, a capital that is no page number likely: "vitamin; C")
           // (a range of capital numbers is a page wherever it stands among the commas: "aspirin II,IV-VI" too)
           const parts = whole.split(',').map((t) => t.trim());
-          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(whole) || parts.some((t) => /^[IVXL]{1,10}[-\u2013][IVXL]{1,10}$/.test(t)) || (range && parts.every((t) => /^[IVXL]{1,10}$/.test(t)))) places.push(i);
+          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(whole) || parts.some((t) => /^[IVXL]{1,10}[-\u2013][IVXL]{1,10}$/.test(t)) || (range && parts.every(amongCapitals))) places.push(i);
           // (a capital number before a range of them is a page too: "aspirin II, IV-VI", and so is one further
           // back with pages between, "aspirin II, IV, VI-VIII" or "aspirin II, 1, IV-VI": each ends in a comma)
-          range = parts.some((t) => /^[IVXL]{1,10}[-\u2013]/.test(t)) || (range && piece.trimEnd().endsWith(','));
+          // (a range of capital numbers at both its ends, IV-VI: a mixed one, IV-2, is an entry's own numbering)
+          range = parts.some((t) => /^[IVXL]{1,10}[-\u2013][IVXL]{1,10}$/.test(t)) || (range && piece.trimEnd().endsWith(','));
           end = i;
         }
         // (an entry that ends in numbers of its own has few of them)
@@ -3029,10 +3033,10 @@ export function rtfText(t: string): string {
     if (ch === '\\' || ch === '{' || ch === '}') out += `\\${ch}`;
     else if (ch === '\t') out += '\\tab ';
     else if (ch === '\u00a0') out += '\\~';
-    // (a control character from a damaged file, a form feed among them, is a space: written as it is it would be a
-    // control byte in the file, which no reader takes for text. A line break of its own is left as it is, as the
-    // writers put their own ends of paragraph round it)
-    else if (ch < ' ' && ch !== '\n' && ch !== '\r') out += ' ';
+    // (a control character from a damaged file, a form feed and the delete character among them, is a space: written
+    // as it is it would be a control byte in the file, which no reader takes for text. A line break of its own is
+    // left as it is, as the writers put their own ends of paragraph round it)
+    else if ((ch < ' ' || ch === '\u007f') && ch !== '\n' && ch !== '\r') out += ' ';
     else {
       const c = ch.codePointAt(0)!;
       if (c < 0x80) out += ch;
