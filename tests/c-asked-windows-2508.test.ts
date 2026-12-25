@@ -125,7 +125,7 @@ describe('a window on a chart or an object of a sheet', () => {
     mode.view.goSheet(0);
     await priv(mode).objects.format(first.objects[0]);
     expect(second.objects[0]).toEqual(box);
-    expect(said).toEqual([expect.stringMatching(/^Alt Text was not done/), 'Alt Text was not done: another sheet is showing now.', 'Format Shape was not done: another sheet is showing now.']);
+    expect(said).toEqual([expect.stringMatching(/^Alt Text was not done/), 'Alt Text was not done: another sheet is showing now.', 'Format Text Box was not done: another sheet is showing now.']);
   });
 });
 
@@ -194,7 +194,7 @@ describe('the other windows of the Spreadsheet', () => {
     asked.answer = { a: '1', n: '10', look: 'custom', range: 'A1:A3' };
     await f[which](which === 'highlight' ? 'gt' : false, false);
     expect(asked.titles).toHaveLength(1);
-    expect(said).toEqual([expect.stringMatching(/New Rule was not done/)]);
+    expect(said).toEqual([expect.stringMatching(/^(?:Highlight Cells|Top Values|Above Average) was not done/)]);
   });
 
   it("New Name, Name Manager's Delete and Create from Selection change no names of another workbook that came up", async () => {
