@@ -66,6 +66,9 @@ export function zoomsOn(doc: Doc): Shape[] {
   return [...doc.shapes.values()].filter((s) => s.kind === 'picture' && s.zoom && s.link && slideOfLink(s.link) !== null);
 }
 
+/** Whether any slide of a deck, as it is saved, has a zoom. */
+export const hasZooms = (deck: Deck): boolean => deck.asSaved(() => deck.slides.some((_s, i) => zoomsOn(deck.docOf(i)).length > 0));
+
 /** The pictures a slide is drawn with: its own, its background's, its master's and layout's. */
 function slidePictures(deck: Deck, i: number): string[] {
   const m = deck.master, s = deck.slides[i];
@@ -83,10 +86,12 @@ function slidePictures(deck: Deck, i: number): string[] {
 export async function zoomsReady(deck: Deck, ms = 3000): Promise<void> {
   const until = performance.now() + ms, left = () => Math.max(0, until - performance.now());
   await picturesShown(deck, left());
-  let changed = new Set(deck.slides.map((s) => s.id));
+  let changed = new Set(deck.asSaved(() => deck.slides.map((s) => s.id)));
   // bounded: a zoom in a zoom in a zoom at most (slides that zoom to each other would never end)
   for (let k = 0; k < 2 && changed.size; k++) {
-    changed = deck.asSaved(() => refreshInner(deck, changed));
+    // (in Slide Master view the slides are put back as they were: with the new pictures, for the save or PDF after this)
+    const drawn: (() => void)[] = [];
+    changed = deck.asSaved(() => refreshInner(deck, changed, drawn), () => drawn.forEach((put) => put()));
     if (changed.size) await picturesShown(deck, left());
   }
 }
@@ -103,10 +108,11 @@ function picturesShown(deck: Deck, ms: number): Promise<void> {
 /**
  * The zooms on the slides that zooms show, brought up to date where the slide they show is one of
  * `changed`; those whose slide zooms back are left, as they would never be done. The slides that got new pictures.
+ * `drawn` is given what puts each new picture on its zoom again.
  */
-function refreshInner(deck: Deck, changed: Set<number>): Set<number> {
+function refreshInner(deck: Deck, changed: Set<number>, drawn: (() => void)[]): Set<number> {
   const zooms = deck.slides.map((_s, i) => new Set(zoomsOn(deck.docOf(i)).map((z) => slideOfLink(z.link!)!)));
-  return redrawZooms(deck, (i, j) => changed.has(deck.slides[j].id) && !zooms[j].has(deck.slides[i].id) && zooms.some((z, k) => k !== i && z.has(deck.slides[i].id)));
+  return redrawZooms(deck, (i, j) => changed.has(deck.slides[j].id) && !zooms[j].has(deck.slides[i].id) && zooms.some((z, k) => k !== i && z.has(deck.slides[i].id)), drawn);
 }
 
 /**
@@ -119,8 +125,8 @@ export function refreshZooms(deck: Deck, only?: number): void {
   redrawZooms(deck, (i) => only === undefined || i === only);
 }
 
-/** Draw the zooms on slide i that show slide j again, where `wanted(i, j)`. The slides that got new pictures, by id. */
-function redrawZooms(deck: Deck, wanted: (i: number, j: number) => boolean): Set<number> {
+/** Draw the zooms on slide i that show slide j again, where `wanted(i, j)`. The slides that got new pictures, by id; `drawn` gets what puts each picture on again. */
+function redrawZooms(deck: Deck, wanted: (i: number, j: number) => boolean, drawn: (() => void)[] = []): Set<number> {
   const changed = new Set<number>();
   if (deck.inMasterView) return changed;
   const pics = new Map<number, ReturnType<typeof zoomPicture>>();
@@ -132,7 +138,14 @@ function redrawZooms(deck: Deck, wanted: (i: number, j: number) => boolean): Set
       for (const { z, j } of zs) {
         if (!pics.has(j)) pics.set(j, slidePictures(deck, j).map(imageLoading).some(Boolean) ? null : zoomPicture(deck, j));
         const p = pics.get(j);
-        if (p && p.src !== z.src) { doc.updateShape(z.id, { src: p.src, px: p.px }); changed.add(deck.slides[i].id); }
+        if (!p || p.src === z.src) continue;
+        doc.updateShape(z.id, { src: p.src, px: p.px });
+        changed.add(deck.slides[i].id);
+        const slide = deck.slides[i].id;
+        drawn.push(() => {
+          const now = deck.slides.findIndex((s) => s.id === slide), own = now < 0 ? null : deck.docOf(now);
+          own?.bulk(() => { if (own.shapes.has(z.id)) own.updateShape(z.id, { src: p.src, px: p.px }); });
+        });
       }
     });
   }

@@ -251,7 +251,7 @@ import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
 import { implicitHydrogens, valenceOfBonds } from './chem/elements';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
-import { refreshZooms, summaryParts, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
+import { hasZooms, refreshZooms, summaryParts, zoomGrid, zoomShape, zoomsReady } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
 import { mayBeRaised } from './sheet/raised-text';
 import { newChartBox, sizedBox } from './sheet/chart-box';
@@ -11700,6 +11700,14 @@ const PICTURE_NOT_READ = 'Not exported: the picture could not be read. Try again
 const drawnLabelsReady = (tab: Tab, slides?: number[], atMost?: number): Promise<boolean> =>
   (tab.deck ? masterLabelsReady(tab.deck, stereoReady((slides ?? tab.deck.slides.map((_s, i) => i)).flatMap((i) => slidePages(tab.deck!, i).map((p) => p.doc)), atMost), atMost) : ws.labelsReady(tab));
 
+/** Wait for what a deck's zooms show, the slides' pictures with effects and stereo labels first, so each zoom's picture is drawn with them. */
+async function zoomPicturesReady(tab: Tab): Promise<void> {
+  if (!tab.deck || !hasZooms(tab.deck)) return;
+  await fxPicturesReady(tabPictures(tab));
+  await drawnLabelsReady(tab);
+  await zoomsReady(tab.deck);
+}
+
 async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> {
   // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
   if (ws.active.mode === 'document') await loadDocMode();
@@ -11708,7 +11716,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (the name now: the Save As window below can be open while another tab comes to the front)
   const name = tab.name;
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
-  if (deck) await zoomsReady(deck);
+  await zoomPicturesReady(tab);
   await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
   const labels = await drawnLabelsReady(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined);
   // (another tab chosen meanwhile: what is exported would no longer be this tab's)
@@ -11799,7 +11807,7 @@ async function printNow(): Promise<void> {
   const tab = focusTab();
   if (!sheetActive()) {
     await fxPicturesReady(tabPictures(tab));
-    if (tab.deck) await zoomsReady(tab.deck);
+    await zoomPicturesReady(tab);
   }
   const labels = await drawnLabelsReady(tab);
   if (focusTab() !== tab) return;
@@ -12067,7 +12075,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     ...(deck ? [] : [{ name: 'keep', label: 'Keep the drawing inside (PNG, SVG, EMF)', type: 'checkbox' as const, value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP }]),
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
-  if (deck) await zoomsReady(deck);
+  await zoomPicturesReady(tab);
   await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
   const labels = await drawnLabelsReady(tab, deck ? [deck.index] : undefined);
   if (focusTab() !== tab) return;

@@ -3809,8 +3809,9 @@ export class Deck {
    * master and layouts as the view's pages now have them (as Close Master View would make them),
    * put back as they were afterwards. Nothing is recorded and the view stays open. (Saving the
    * master from before the view opened would lose its changes once the file counts as saved.)
+   * `after`: run on the deck's own slides once they are put back, for what `fn` changed that is to stay.
    */
-  asSaved<T>(fn: () => T): T {
+  asSaved<T>(fn: () => T, after?: () => void): T {
     if (!this.view) return fn();
     const next = this.master, styles = this.view.styles;
     return this.outOfView(() => {
@@ -3827,6 +3828,7 @@ export class Deck {
           return fn();
         } finally {
           if (step?.kind === 'deck') step.undo();
+          after?.();
         }
       } finally {
         this.edits = keep.edits;

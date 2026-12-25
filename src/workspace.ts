@@ -2001,9 +2001,9 @@ export class Workspace {
     if (tab.deck) {
       const deck = tab.deck;
       const { writePptx } = await import('./io/pptx-write');
-      // (a Slide Zoom's picture is saved as the slide it shows is now: that slide's own pictures loaded first)
-      await zoomsReady(deck);
+      // (a Slide Zoom's picture is saved as the slide it shows is now: that slide's own pictures and stereo labels loaded first)
       const labels = await this.labelsReady(tab);
+      await zoomsReady(deck);
       if (saving) this.notLent(tab);
       // (each slide's drawing copied as it is now: writing takes a while, and meanwhile the person may go to
       // another slide or tab, which swaps drawings in and out of the app's document)
