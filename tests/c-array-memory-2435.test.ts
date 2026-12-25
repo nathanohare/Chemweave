@@ -81,6 +81,16 @@ describe('an array formula that would fill millions of cells', () => {
     expect([shown(s, 0, 2), shown(s, 5001, 1), s.spillWanted.size]).toEqual(['#SPILL!', 3, 0]);
   }, 60_000);
 
+  it('goes over the columns once, not once for each of the arrays that wait', () => {
+    const wb = new Workbook(), s = wb.sheet, inner = wb as unknown as { formulaCols: Map<Sheet, Set<number>>; colHasFormulas(s: Sheet, col: number): boolean };
+    let looked = 0;
+    // (each as wide as the sheet but for its first column, so they never cover it all; one that leaves a gap comes first)
+    for (let i = 0; i < 500; i++) s.spillWanted.set(-i - 1, { r1: i, r2: i + 1, c1: i ? 9 : 2, get c2() { looked++; return i ? 16_383 : 4; } });
+    inner.formulaCols.clear();
+    expect([1, 2, 4, 5, 8, 9, 16_383].map((c) => inner.colHasFormulas(s, c))).toEqual([false, true, true, false, false, true, true]);
+    expect(looked).toBeLessThan(50_000);
+  });
+
   it('counts only the cells filled at once when values are tried many times', () => {
     const wb = new Workbook(), s = wb.sheet;
     wb.build(() => { s.setCell(0, 0, { input: '1' }); s.setCell(0, 1, { input: '=SEQUENCE(A1)' }); });

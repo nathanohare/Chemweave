@@ -5942,8 +5942,12 @@ export class Workbook {
     if (!m) {
       m = new Set();
       for (const k of s.formulas.keys()) m.add(colOf(k));
-      for (const R of s.spills.values()) for (let c = R.c1; c <= R.c2; c++) m.add(c);
-      for (const R of s.spillWanted.values()) { if (m.size >= MAX_COLS) break; for (let c = R.c1; c <= R.c2; c++) m.add(c); }
+      // (the arrays from left to right, each column once however many arrays lie over it: a file can have thousands as wide as the sheet)
+      let next = 0;
+      for (const R of [...s.spills.values(), ...s.spillWanted.values()].sort((p, q) => p.c1 - q.c1)) {
+        for (let c = Math.max(next, R.c1); c <= R.c2; c++) m.add(c);
+        next = Math.max(next, R.c2 + 1);
+      }
       this.formulaCols.set(s, m);
     }
     return m.has(col);
