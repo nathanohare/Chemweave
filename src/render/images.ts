@@ -6,7 +6,7 @@
 import { canvasPngUrl } from './canvas-url';
 import { emfToSvg, emfSize } from './emf-read';
 import { startsAsSvg } from '../io/cdxml-sniff';
-import { dibAsBmp, rasterSize, shownJpegSize } from './image-header';
+import { dibAsBmp, shownSize } from './image-header';
 
 interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
 
@@ -369,7 +369,7 @@ export function believableDpi(dpi: number): number | null {
 export function imageSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   try {
-    const raster = mime === 'image/jpeg' ? shownJpegSize(b) : rasterSize(b, mime);
+    const raster = shownSize(b, mime);
     if (raster) return raster;
     if (mime === 'image/x-emf' && b.length > 40) {
       // its intended size (the frame, in hundredths of a millimetre), as pixels at 96 per inch

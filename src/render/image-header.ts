@@ -97,7 +97,24 @@ function headerSize(b: Uint8Array, mime: string): { w: number; h: number } | nul
   return null;
 }
 
-/** How much of a JPEG's start is looked at for its orientation (the tag is in its first segments), so every reader finds the same one. */
+const CRC = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+/** The checksum a PNG's chunks end with (PNG, 5.5; ISO 3309's CRC-32). */
+export function crc32(b: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** How much of a picture's start is looked at for its orientation (the tag is in its first segments), so every reader finds the same one. */
 export const TURN_WITHIN = 180000;
 
 /**
@@ -108,6 +125,10 @@ export const TURN_WITHIN = 180000;
 function orientationAt(file: Uint8Array): { at: number; little: boolean } | null {
   const b = file.subarray(0, TURN_WITHIN);
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (isPng(b)) {
+    const c = pngExif(b);
+    return c && orientationIn(b, c.at + 8, c.end);
+  }
   if (b[0] !== 0xff || b[1] !== 0xd8) return null;
   let i = 2;
   // bounded: every pass moves at least one byte on (a segment's length under 2 ends it), to the end of the file
@@ -119,36 +140,62 @@ function orientationAt(file: Uint8Array): { at: number; little: boolean } | null
     if (m === 0xda || (m >= 0xc0 && m <= 0xc3)) return null;
     const len = dv.getUint16(i + 2), end = Math.min(b.length, i + 2 + len);
     if (len < 2) return null;
-    if (m === 0xe1 && end - i >= 24 && b[i + 4] === 0x45 && b[i + 5] === 0x78 && b[i + 6] === 0x69 && b[i + 7] === 0x66 && !b[i + 8]) {
-      const tiff = i + 10, little = b[tiff] === 0x49 && b[tiff + 1] === 0x49;
-      if ((!little && !(b[tiff] === 0x4d && b[tiff + 1] === 0x4d)) || dv.getUint16(tiff + 2, little) !== 42) return null;
-      const dir = tiff + dv.getUint32(tiff + 4, little);
-      if (dir < tiff + 8 || dir + 2 > end) return null;
-      for (let at = dir + 2, left = dv.getUint16(dir, little); left > 0 && at + 12 <= end; at += 12, left--) {
-        // (one SHORT, in the entry itself)
-        if (dv.getUint16(at, little) === 0x112) return dv.getUint16(at + 2, little) === 3 && dv.getUint32(at + 4, little) === 1 ? { at: at + 8, little } : null;
-      }
-      return null;
-    }
+    if (m === 0xe1 && end - i >= 24 && b[i + 4] === 0x45 && b[i + 5] === 0x78 && b[i + 6] === 0x69 && b[i + 7] === 0x66 && !b[i + 8]) return orientationIn(b, i + 10, end);
     i += 2 + len;
   }
   return null;
 }
 
-/** How a JPEG's pixels are turned or mirrored to be shown, as its Exif Orientation tag says (2 to 8); 1 when they are shown as stored, or it says nothing that can be read. */
-export function jpegTurn(b: Uint8Array): number {
+/** The Orientation value in Exif data's first directory, `tiff` where its TIFF header starts and `end` just past it. */
+function orientationIn(b: Uint8Array, tiff: number, end: number): { at: number; little: boolean } | null {
+  if (end - tiff < 14) return null;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength), little = b[tiff] === 0x49 && b[tiff + 1] === 0x49;
+  if ((!little && !(b[tiff] === 0x4d && b[tiff + 1] === 0x4d)) || dv.getUint16(tiff + 2, little) !== 42) return null;
+  const dir = tiff + dv.getUint32(tiff + 4, little);
+  if (dir < tiff + 8 || dir + 2 > end) return null;
+  for (let at = dir + 2, left = dv.getUint16(dir, little); left > 0 && at + 12 <= end; at += 12, left--) {
+    // (one SHORT, in the entry itself)
+    if (dv.getUint16(at, little) === 0x112) return dv.getUint16(at + 2, little) === 3 && dv.getUint32(at + 4, little) === 1 ? { at: at + 8, little } : null;
+  }
+  return null;
+}
+
+const isPng = (b: Uint8Array): boolean => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+
+/**
+ * A PNG's Exif chunk (PNG, third edition, 11.3.4.5 eXIf: a TIFF header and what follows it): where the
+ * chunk starts, and just past its data. Only one before the picture's own data, as browsers read it.
+ * (Browsers don't look at a WebP picture's orientation, so nor does anything here.)
+ */
+function pngExif(b: Uint8Array): { at: number; end: number } | null {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  // bounded: every pass moves on by a chunk, at least its 12 bytes of length, name and checksum
+  for (let i = 8; i + 12 <= b.length;) {
+    const len = dv.getUint32(i), name = dv.getUint32(i + 4);
+    if (name === 0x49444154 /* IDAT */) return null;
+    if (name === 0x65584966 /* eXIf */) return i + 12 + len <= b.length ? { at: i, end: i + 8 + len } : null;
+    i += 12 + len;
+  }
+  return null;
+}
+
+/** How a JPEG's or PNG's pixels are turned or mirrored to be shown, as its Exif Orientation tag says (2 to 8); 1 when they are shown as stored, or it says nothing that can be read. */
+export function pictureTurn(b: Uint8Array): number {
   const got = orientationAt(b);
   if (!got) return 1;
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint16(got.at, got.little);
   return v >= 1 && v <= 8 ? v : 1;
 }
 
-/** The JPEG with its Orientation tag saying its pixels are shown as stored: for a file that turns them itself. */
+/** The JPEG or PNG with its Orientation tag saying its pixels are shown as stored: for a file that turns them itself. */
 export function withoutTurn(b: Uint8Array): Uint8Array {
   const got = orientationAt(b);
   if (!got) return b;
   const out = b.slice();
   new DataView(out.buffer).setUint16(got.at, 1, got.little);
+  const chunk = isPng(out) ? pngExif(out) : null;
+  // (the chunk's checksum is of its name and data)
+  if (chunk) new DataView(out.buffer).setUint32(chunk.end, crc32(out.subarray(chunk.at + 4, chunk.end)));
   return out;
 }
 
@@ -164,8 +211,8 @@ export const TURNED: ([number, number, number, number, number, number] | undefin
   [0, 1, 1, 0, 0, 0], [0, 1, -1, 0, 1, 0], [0, -1, -1, 0, 1, 1], [0, -1, 1, 0, 0, 1],
 ];
 
-/** A JPEG's size as it is shown: its width and height swapped when it is turned a quarter. */
-export function shownJpegSize(b: Uint8Array): { w: number; h: number } | null {
-  const s = rasterSize(b, 'image/jpeg');
-  return s && jpegTurn(b) >= 5 ? { w: s.h, h: s.w } : s;
+/** A JPEG's or PNG's size as it is shown: its width and height swapped when it is turned a quarter. */
+export function shownSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
+  const s = rasterSize(b, mime);
+  return s && pictureTurn(b) >= 5 ? { w: s.h, h: s.w } : s;
 }

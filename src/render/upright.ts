@@ -1,23 +1,25 @@
-// Photos that say how they are turned (a JPEG's Exif Orientation tag, as phones write it). The
+// Photos that say how they are turned (a JPEG's Exif Orientation tag, as phones write it, or a PNG's). The
 // browser shows them upright; PDF, EPS, SVG and Office files hold the picture's own pixels, so what
 // those files get is turned here to look as it does on the screen.
 
-import { jpegTurn, shownJpegSize, TURN_WITHIN, TURNED, withoutTurn } from './image-header';
+import { pictureTurn, shownSize, TURN_WITHIN, TURNED, withoutTurn } from './image-header';
 import { dataUrl, fromDataUrl } from './images';
 
 // (image/pjpeg: an older name for the same)
 const JPEG = /^image\/p?jpe?g$/;
+/** The kinds of picture that can say how they are turned. */
+const TURNS = /^image\/(?:p?jpe?g|png)$/;
 
 /** The Exif orientation (2 to 8) of a picture given as a data URL; 1 for one shown as it is stored, or anything else. */
 export function srcTurn(src: string): number {
-  // (only the start is decoded, as much as jpegTurn looks at: base64 has 4 characters for 3 bytes)
-  const at = /^data:image\/p?jpe?g[;,]/i.test(src) ? src.indexOf(';base64,') : -1;
+  // (only the start is decoded, as much as pictureTurn looks at: base64 has 4 characters for 3 bytes)
+  const at = /^data:image\/(?:p?jpe?g|png)[;,]/i.test(src) ? src.indexOf(';base64,') : -1;
   if (at < 0) return 1;
   try {
     const bin = atob(src.slice(at + 8, at + 8 + TURN_WITHIN / 3 * 4));
     const b = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
-    return jpegTurn(b);
+    return pictureTurn(b);
   } catch { return 1; }
 }
 
@@ -56,11 +58,11 @@ function keepMade(from: Uint8Array, to: { mime: string; bytes: Uint8Array }): { 
 }
 
 /**
- * A picture as an Office file gets it: a turned photo made upright (a JPEG again in the app; a PNG
+ * A picture as an Office file gets it: a turned photo made upright (of its own kind in the app; a PNG
  * through `svgToPng` on the command line), any other as it is, and so one that can't be read.
  */
 export async function uprightPicture<P extends { mime: string; bytes: Uint8Array }>(p: P, svgToPng?: (svg: string, w: number, h: number) => Promise<Uint8Array | null>): Promise<{ mime: string; bytes: Uint8Array } | P> {
-  if (!JPEG.test(p.mime) || jpegTurn(p.bytes) === 1) return p;
+  if (!TURNS.test(p.mime) || pictureTurn(p.bytes) === 1) return p;
   const i = made.findIndex((x) => sameBytes(x.from, p.bytes));
   if (i >= 0) { const [got] = made.splice(i, 1); made.push(got); return got.to; }
   try {
@@ -69,13 +71,15 @@ export async function uprightPicture<P extends { mime: string; bytes: Uint8Array
       const c = Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
       c.getContext('2d')!.drawImage(bmp, 0, 0);
       bmp.close();
-      const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/jpeg', 0.95));
+      // (a PNG stays one, for what is see-through in it)
+      const kind = JPEG.test(p.mime) ? 'image/jpeg' : 'image/png';
+      const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, kind, 0.95));
       c.width = c.height = 0;   // (its memory freed now)
-      if (blob?.type === 'image/jpeg') return keepMade(p.bytes, { mime: 'image/jpeg', bytes: new Uint8Array(await blob.arrayBuffer()) });
+      if (blob?.type === kind) return keepMade(p.bytes, { mime: kind, bytes: new Uint8Array(await blob.arrayBuffer()) });
     }
   } catch { /* the other way */ }
   try {
-    const size = shownJpegSize(p.bytes);
+    const size = shownSize(p.bytes, JPEG.test(p.mime) ? 'image/jpeg' : p.mime);
     if (!svgToPng || !size) return p;
     const k = Math.min(1, Math.sqrt(16e6 / (size.w * size.h)));
     const w = Math.max(1, Math.round(size.w * k)), h = Math.max(1, Math.round(size.h * k));
