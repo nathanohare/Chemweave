@@ -109,6 +109,30 @@ describe('an adduct in one label, saved', () => {
     }
   });
 
+  // no source needed: an alkene or arene keeps all its own hydrogens beside the metal, whose halides are as typed
+  it.each([
+    ['AlCl3(cod)', 'C1=CCCC=CCC1.Cl[Al](Cl)Cl'],
+    ['SnCl4(nbd)', 'C1=CC2C=CC1C2.Cl[Sn](Cl)(Cl)Cl'],
+    ['AlCl3(p-cymene)', 'Cc1ccc(C(C)C)cc1.Cl[Al](Cl)Cl'],
+    ['AlCl3(cod)(THF)', 'C1=CCCC=CCC1.Cl[Al-](Cl)(Cl)[O+]1CCCC1'],
+  ])('writes %s with its alkene or arene beside the metal, no hydrogen lost', (label, smiles) => {
+    const text = file(labelled(label));
+    expect(smilesOf(text)).toBe(same(smiles));
+    expect(readMolfile(text)!.atoms.map((a) => a.sym)).toEqual([label]);
+  });
+
+  // no source needed: the hydrogens and the charge are the ones typed
+  it.each([
+    ['BeH3(THF)-', '[BeH3-2][O+]1CCCC1'],
+    ['SnH5(THF)-', '[SnH5-2][O+]1CCCC1'],
+    ['PbH5(THF)-', '[PbH5-2][O+]1CCCC1'],
+    ['SnHCl4(THF)-', 'Cl[SnH-2](Cl)(Cl)(Cl)[O+]1CCCC1'],
+  ])('keeps the hydrogens of the anion %s', (label, smiles) => {
+    const text = file(labelled(label));
+    expect(smilesOf(text)).toBe(same(smiles));
+    expect(readMolfile(text)!.atoms.map((a) => a.sym)).toEqual([label]);
+  });
+
   it('comes back as the label from the other chemistry formats too', () => {
     for (const label of ['AlCl3(OEt2)', 'SnCl4(THF)2']) {
       const doc = labelled(label);

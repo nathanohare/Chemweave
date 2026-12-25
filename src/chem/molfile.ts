@@ -9,7 +9,7 @@ import { oneCharge } from '../label-charge';
 import { Doc, isOxideBond, oxideStart, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, usedStereoGroups, type Atom, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { haptoKekule, lineLigands } from './hapto-kekule';
-import { GROUP_13, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, maxValence, negativeChargeSite, tablePosition, valenceOfBonds } from './elements';
+import { GROUP_13, SYMBOLS, elementNumber, hasImplicitH, hypervalentAnionMax, implicitHydrogens, statedH, isMetal, maxValence, negativeChargeSite, tablePosition, valenceOfBonds } from './elements';
 import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
 import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, joinedFromFarEnd, MiniGraph } from './labels';
@@ -545,7 +545,8 @@ function statedValence(ga: { z: number; hCount?: number; charge: number }, used:
   // (a hypophosphite's or phosphite's P–H too, H2PO2−: with a P=O (`oxo`) and three bonds or more the engine adds no hydrogen of its own)
   if (!ga.hCount || !(STATED_H(ga.z) || (oxo && !charge && [15, 33].includes(ga.z) && used + ga.hCount === 5))) return undefined;
   const val = Math.round(used) + ga.hCount;
-  const max = maxValence(ga.z, charge);
+  // (an anion holds one more bond for each −: SnH5−, and beryllium up to four, BeH3−)
+  const max = ga.z === 4 && charge < 0 ? Math.min(4, 2 - charge) : hypervalentAnionMax(ga.z, charge) ?? maxValence(ga.z, charge);
   return max !== undefined && val - given > max ? undefined : val;
 }
 
@@ -2502,9 +2503,17 @@ function labelAdductsAsAte(atoms: MAtom[], bonds: MBond[], drawnBonds: Iterable<
     else n.drawn = true;
     at.set(k, n);
   }
-  for (const [k, { used, given, isocyanides, drawn }] of at) {
+  for (const [k, { used, given: donors, isocyanides, drawn }] of at) {
+    let given = donors;
     const m = atoms[k], held = Math.max(used, m.val ?? 0);
     if (!(given.length + isocyanides.length) || drawn || held + given.length <= adductMost(elementNumber(m.sym)!, m.charge)) continue;
+    // (an alkene or arene, AlCl3(cod), gives the pair of a C=C, not of the one carbon a file joins it by:
+    // no plain bond says that, and a + there would take a hydrogen off it. It stands beside the metal, as dba does)
+    const sideOn = new Set(given.filter((b) => atoms[b.a].sym === 'C' && !atoms[b.a].charge && atoms[b.a].rad !== 1));
+    if (sideOn.size) {
+      for (let i = bonds.length - 1; i >= 0; i--) if (sideOn.has(bonds[i])) bonds.splice(i, 1);
+      given = given.filter((b) => !sideOn.has(b));
+    }
     for (const b of given) {
       b.order = 1;
       const d = atoms[b.a];
