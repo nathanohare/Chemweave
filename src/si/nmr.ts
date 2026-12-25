@@ -549,6 +549,8 @@ const isCarbon = (nucleus: string): boolean => /^\s{0,3}(?:13\s?C(?![a-z])|carbo
 /** Every peak in a report, with the bracketed details after it (which may hold brackets of their own). */
 export const peaks = (text: string): Peak[] => readPeaks(text).peaks;
 
+/** An atom's label up to its number, "H-2", "C-1", as an item of a list. */
+const LABEL_BEFORE_NUMBER = /(?:^|[,;:=δ𝛿]|(?:^|\s)and)\s{0,3}[CHN](?:q|H[23]?)?-?$/u;
 /** Every peak, and what to say of numbers typed with too many digits, read rounded or left out (longNumberNote), or null. */
 export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}", for a text with no heading. */ nucleus = ''): { peaks: Peak[]; note: string | null } {
   const long: LongNumber[] = [], leftOut: string[] = [], range: string[] = [];
@@ -598,6 +600,8 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     // (the number of a label after a shift, "113.8 C-3", "171.36 Cq-4", is no shift, as Check NMR Data reads it; but
     // "δF-63 (s, 3F)", with no shift before the F, is; nor is a count of carbons, "130.1, 2×C")
     if (/^\d{1,3}$/.test(m[1]) && (labelNumberAt(data, m.index) || carbonCountAt(data, m.index, /ppm\s{0,3},\s{0,3}$/.test(data.slice(Math.max(0, m.index - 9), m.index))))) { lastEnd = m.index + m[1].length; continue; }
+    // (nor a label's before a bracket that wasn't read, "H-2 (7.26, d, 7.30, d)", which the note names)
+    if (/^[−-]?\d{1,2}$/.test(m[1]) && LABEL_BEFORE_NUMBER.test(data.slice(Math.max(0, m.index - 12), m.index)) && /^\(\s{0,3}[−-]?\d{1,3}[.,]\d/.test(data.slice(mEnd, mEnd + 12))) { lastEnd = m.index + m[1].length; continue; }
     // (a number with a unit after it, or a year, is a condition and no shift: "170.5, 128.4; 16 scans", "…, 25 °C"
     // (isCondition, as Check NMR Data reads it; outside review of PR #1282)
     // (and a later list's heading with no brackets may end in its temperature, "…. 13C NMR, 101 MHz, CDCl3, 25 C, 171.4", as the first one's does: dataPart)
