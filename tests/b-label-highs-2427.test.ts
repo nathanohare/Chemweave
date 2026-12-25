@@ -35,7 +35,8 @@ describe('labels saved as another structure', () => {
     for (const [label, smiles] of [['CH(NC)Me', 'CC(C)[N+]#[C-]'], ['CH2CH(NC)CO2Me', 'CCC([N+]#[C-])C(=O)OC'], ['CH(NC)2', 'CC([N+]#[C-])[N+]#[C-]'], ['C6H4(NC)', 'Cc1ccc([N+]#[C-])cc1'], ['(NC)2CH', 'CC(C#N)C#N'], ['CH2CN', 'CCC#N'],
       // (each of the two by itself, however the cyano group is written; and one on the atom after it)
       ['CH(NC)CN', 'CC(C#N)[N+]#[C-]'], ['CH(NC)C#N', 'CC(C#N)[N+]#[C-]'], ['CH(CN)(NC)', 'CC(C#N)[N+]#[C-]'], ['CH(C#N)NC', 'CC(C#N)[N+]#[C-]'], ['(NC)CH(NC)', 'CC(C#N)[N+]#[C-]'], ['MeCH(NC)', 'CC(C)[N+]#[C-]'], ['CMe2(NC)', 'CC(C)(C)[N+]#[C-]'],
-      ['CH2CH(NC)CO2Na', 'CCC([N+]#[C-])C(=O)O[Na]'], ['Me(NC)CH', 'CC(C)C#N'], ['Ph(NC)CH', 'CC(C#N)c1ccccc1']]) expectRead(label, smiles, 6);
+      ['CH2CH(NC)CO2Na', 'CCC([N+]#[C-])C(=O)O[Na]'], ['Me(NC)CH', 'CC(C)C#N'], ['Ph(NC)CH', 'CC(C#N)c1ccccc1'],
+      ['CHF(NC)', 'CC(F)[N+]#[C-]'], ['CF2(NC)', 'CC(F)(F)[N+]#[C-]'], ['CCl2(NC)', 'CC(Cl)(Cl)[N+]#[C-]'], ['CH2CF2(NC)', 'CCC(F)(F)[N+]#[C-]'], ['(CH2)2(NC)', 'CCC[N+]#[C-]'], ['CO(NC)', 'CC(=O)[N+]#[C-]']]) expectRead(label, smiles, 6);
     for (const [label, smiles] of [['Ph(NC)', 'c1ccccc1[N+]#[C-]'], ['CNC(CH2C#N)(NC)NC', 'C(CC#N)([N+]#[C-])([N+]#[C-])[N+]#[C-]'], ['Pd(NC)2', 'N#C[Pd]C#N']]) expectRead(label, smiles);
     // (nor saved as a nitrile where the C before the NC is short of a bond)
     for (const label of ['CH2=CNC', 'PhCH=CNC']) expect([label, read(label, 6).smiles.includes('C#N'), read(label, 6).flags !== '']).toEqual([label, false, true]);
@@ -51,6 +52,10 @@ describe('labels saved as another structure', () => {
       expect(read(label, 46)).toEqual({ smiles: expect.stringMatching(/\[C-\]->\[Pd\]|\[Pd\]<-\[C-\]/), flags: '' });
     }
   });
+  it('an iodide after a metal with its aryl or alkyl group first is no oxidation number', () => {
+    for (const label of ['PhPd(I)(PPh3)2', 'MePd(I)(PMe3)2', 'ArPd(I)(PPh3)2']) expect([label, read(label).flags]).toEqual([label, '']);
+    for (const label of ['(PPh3)2Pd(I)Cl', 'LPd(I)', 'Pd(I)(PPh3)2']) expect([label, read(label).flags]).not.toEqual([label, '']);
+  });
   it('a silylamide on a metal with its groups first', () => {
     const N = 'N([Si](C)(C)C)[Si](C)(C)C', C = 'C([Si](C)(C)C)[Si](C)(C)C';
     // no source needed: the label written out
@@ -60,7 +65,7 @@ describe('labels saved as another structure', () => {
     expect(read('(CN)Li').smiles).toBe(canonical('[Li]C#N'));
   });
   it('brackets nested deep are read without a long wait', () => {
-    for (const label of [`${'('.repeat(14)}Me3Si)2N${')C'.repeat(12)})2Mg`, `${'('.repeat(16)}H2${')C'.repeat(16)}H`]) {
+    for (const label of [`C${'(NC)'.repeat(400)}`, `CH2CH${'(NC)'.repeat(1200)}`, `${'('.repeat(14)}Me3Si)2N${')C'.repeat(12)})2Mg`, `${'('.repeat(16)}H2${')C'.repeat(16)}H`]) {
       const start = performance.now();
       labelGraph(label, 1);
       expect(performance.now() - start).toBeLessThan(1000);
