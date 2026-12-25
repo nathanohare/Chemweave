@@ -10921,8 +10921,8 @@ export class Editor {
         if (c.inBox?.anchor === anchor) continue;
         const { anchor: _was, ...room } = c.inBox ?? { l: 0, t: 0, r: 0, b: 0, dy: this.topOfText(c) };
         doc.dirtyRects.push(this.r.captionBox(c));
-        // (back at the top of a box with no margins: as a box never aligned has it, so it is where it was)
-        if (!anchor && !c.pbox && !room.l && !room.t && !room.r && !room.b) {
+        // (back at the top of a box with no margins: as a box never aligned has it, so it is where it was; a title made smaller to stay on its template's band keeps its place in its box)
+        if (!anchor && !c.pbox && !(c.ph === 'title' && c.fit === 'shrink') && !room.l && !room.t && !room.r && !room.b) {
           const a = ((c.rot ?? 0) * Math.PI) / 180, by = this.topOfText({ ...c, inBox: undefined }) - room.dy;
           doc.updateCaption(c.id, { x: c.x - by * Math.sin(a), y: c.y + by * Math.cos(a), inBox: undefined });
           continue;

@@ -267,7 +267,7 @@ import { defaultOptions, type LogicalPage, type PrintOptions } from './print-job
 import { deckPrintOf, printOptionsOf } from './deck/print-settings';
 import { printedOutline } from './deck/outline';
 import { SHEETS } from './io/cdxml-print';
-import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, placedSize, pictureMime, showableSrc, webpToPng } from './render/images';
+import { askPngTurns, bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, placedSize, pictureMime, showableSrc, webpToPng } from './render/images';
 import { freeRing, matchStructure, straightenLinear, fusedRing, placeRing, sprout, ringOnAtom, ringDir, straightenAt } from './chem/chemgeom';
 import { dropSecondLine } from './editor/bond-styles';
 import { Toolbar, ToolbarItem, PaletteDef, type ToolDef } from './ui/toolbar';
@@ -3009,6 +3009,7 @@ async function insertZoom(summary: boolean): Promise<void> {
   const here = sameDrawing(summary ? 'The Summary Zoom' : 'The zoom');
   // (a zoom keeps the picture it is given: painted with its slide's R/S and E/Z labels)
   await drawnLabelsReady(ws.active, undefined, 1500);
+  await zoomsReady(d, 1500);
   if (here.left()) return;
   refreshZooms(d);
   const pick = await pickReuseSlides('', d, false, summary
@@ -9132,6 +9133,7 @@ const tabsWatch = new MutationObserver(() => fitSoon());
 watchFit(tabsEl);
 watchFit(document.querySelector('header'));
 void document.fonts?.ready.then(() => fitSoon());
+void askPngTurns();
 
 /** The file tabs sit in the menu bar beside the menus (to start with), or on a row of their own (View > Window and Colours). */
 let tabsInMenu = true;
@@ -11345,7 +11347,7 @@ function present(fromHere: boolean, notes = false, how: { custom?: number; windo
   // from the start: the first slide that isn't hidden; from here: this slide even when hidden, as in PowerPoint
   const from = fromHere ? d.index : order ? order[0] : d.firstShown();
   // (briefly for the R/S and E/Z labels too, which the zooms' pictures are painted with)
-  void Promise.all([loadShows(), drawnLabelsReady(ws.active, undefined, 1500)]).then(([s]) => {
+  void Promise.all([loadShows(), drawnLabelsReady(ws.active, undefined, 1500).then(() => zoomsReady(d, 1500))]).then(([s]) => {
     refreshZooms(d);
     return notes ? s.presenterView.start(d, from, opts) : s.presenter.start(d, from, opts);
   }, (err: unknown) => {

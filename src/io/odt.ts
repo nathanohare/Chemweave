@@ -2668,8 +2668,8 @@ class OdtWriter {
         try { png = await this.deps.pictureToPng(bytes, 'image/webp'); } catch { png = null; }
         if (png) { bytes = png; ext = 'png'; }
       }
-      if (ext === 'jpg') {
-        const up = await uprightPicture({ mime: 'image/jpeg', bytes }, this.deps.svgToPng);
+      if (ext === 'jpg' || ext === 'png') {
+        const up = await uprightPicture({ mime: ext === 'jpg' ? 'image/jpeg' : 'image/png', bytes }, this.deps.svgToPng);
         bytes = up.bytes;
         if (up.mime === 'image/png') ext = 'png';
       }

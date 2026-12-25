@@ -3187,7 +3187,7 @@ export function pictureSeen(el: Element): { hash: string; px?: { w: number; h: n
     const bytes = new Uint8Array(hex.length >> 1);
     for (let i = 0, j = 0; i < bytes.length; i++, j += 2) bytes[i] = (HEX[hex.charCodeAt(j)] << 4) | HEX[hex.charCodeAt(j + 1)];
     // (as stored, not turned by a photo's Exif orientation: as earlier versions wrote it, and as another program that drops the tag gives it back)
-    const px = mime === 'image/jpeg' ? rasterSize(bytes, mime) : imageSize(bytes, mime);
+    const px = rasterSize(bytes, mime);
     return px ? { hash, px } : { hash };
   }
   return null;
