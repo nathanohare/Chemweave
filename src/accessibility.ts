@@ -29,6 +29,7 @@ import { isCovered, NOTE_SCALE } from './table';
 import { drawnAtomIds } from './editor/frames';
 import { colorChannels } from './render/css-color';
 import { formulaRunParts } from './richtext';
+import { plainTitle } from './sheet/chart';
 
 /** What is read of a page as laid out (PageBox): which header and footer it shows. */
 type LaidPage = Parameters<typeof hfOnPage>[1];
@@ -552,7 +553,7 @@ export function checkWorkbook(book: Workbook): Issue[] {
       if (!o.descr?.trim()) out.push(issue('alt-missing', `Picture ${pics}${on}`, { kind: 'sheet-object', sheet: si, id: o.id }));
     }
     s.charts.forEach((c, i) => {
-      if (!c.alt?.trim()) out.push(issue('alt-missing', `${c.title?.trim() ? `Chart "${c.title.trim()}"` : `Chart ${i + 1}`}${on}`, { kind: 'sheet-chart', sheet: si, id: c.id }));
+      if (!c.alt?.trim()) out.push(issue('alt-missing', `${plainTitle(c.title) ? `Chart "${plainTitle(c.title)}"` : `Chart ${i + 1}`}${on}`, { kind: 'sheet-chart', sheet: si, id: c.id }));
     });
     for (const m of s.merges) out.push(issue('merged-cells', `${cellName(m.r1, m.c1)}:${cellName(m.r2, m.c2)}${on}`, { kind: 'cell', sheet: si, row: m.r1, col: m.c1 }));
     for (const tb of s.tables) if (!tb.header) out.push(issue('table-header', `Table ${tb.name ?? ''}${on}`.replace('  ', ' '), { kind: 'cell', sheet: si, row: tb.range.r1, col: tb.range.c1 }));
