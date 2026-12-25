@@ -866,7 +866,7 @@ class DocxWriter {
     // (a line on its own in the file: a list such as the contents, a table drawn as one, the last of a section; and one that starts a paragraph: below the figures beside it, empty after a page break, or beside an embedded part)
     const objs = (p: number) => (runsOf[p] ?? []).flatMap((r) => (r.obj !== undefined && t.objects[r.obj] ? [t.objects[r.obj]] : []));
     // (with changes tracked, a line with an embedded part is not joined either: the part ends the paragraph, and its change would be lost)
-    const parted = (p: number): boolean => !!t.kept?.chunks && markRev.some((x) => x) && [p - 1, p].some((k) => objs(k).some((o) => { const key = chunkKey(o); return !!key && !!t.kept?.chunks?.[key]; }));
+    const parted = this.parted(runsOf, markRev);
     this.markRev = this.endRevs(markRev, runsOf, paras, (p) => endsSection.has(p) || objs(p).some((o) => LISTS.has(o.kind) || (o.kind === 'drawing' && runsOf[p].length === 1 && runsOf[p][0].text === OBJECT_CHAR && !!soleTable(o.contents))),
       (p) => !!paras[p]?.clear || emptyBreak(paras[p] ?? {}, runsOf[p] ?? []) || parted(p));
     for (let p = 0; p < n; p++) {
@@ -1034,9 +1034,23 @@ class DocxWriter {
     return out;
   }
 
+  /** Whether line `p` of a text stands beside an embedded part while changes are tracked (`revs`): the part ends the paragraph, so the line begins one. */
+  private parted(lines: TextRun[][], revs: (string | undefined)[]): (p: number) => boolean {
+    const { chunks } = this.t.kept ?? {};
+    if (!chunks || !revs.some((x) => x)) return () => false;
+    const holds = lines.map((line) => line.some((r) => { const o = r.obj !== undefined ? this.t.objects[r.obj] : undefined, key = o && chunkKey(o); return !!key && !!chunks[key]; }));
+    return (p) => !!holds[p - 1] || !!holds[p];
+  }
+
   /** The break before line `p` of a text (`lines`), in its tracked change (`revs`): moved, between two runs of the same moved text. */
   private breakAt(revs: (string | undefined)[], lines: TextRun[][], p: number, ps: ParaStyle): string {
-    const rev = revs[p - 1], prev = lines[p - 1] ?? [], sides = [prev[prev.length - 1], lines[p]?.[0]];
+    // (an empty line has no run to say so: the text before or after it does)
+    const has = (r: TextRun) => r.obj !== undefined || !!r.text;
+    let from = p - 1, to = p;
+    // bounded: up to the start of the text, and down to its end
+    while (from > 0 && !lines[from]?.some(has)) from--;
+    while (to < lines.length - 1 && !lines[to]?.some(has)) to++;
+    const rev = revs[p - 1], before = (lines[from] ?? []).filter(has), sides = [before[before.length - 1], lines[to]?.find(has)];
     const v = parseRev(rev), same = !!v?.move && sides.every((r) => { const x = parseRev(r?.rev); return x?.move === v.move && x?.kind === v.kind; });
     return this.tracked(rev, lineBreakXml(ps), same ? sides[0] : undefined);
   }
@@ -2040,7 +2054,7 @@ class DocxWriter {
     }
     const n = paraCount(rt.plainText(o.runs));
     const paras = fitParas(o.paras, n);
-    const runsOf = this.splitParas(o.runs), revs = this.lineRevs(o.runs), ends = this.endRevs(revs, runsOf, paras);
+    const runsOf = this.splitParas(o.runs), revs = this.lineRevs(o.runs), parted = this.parted(runsOf, revs), ends = this.endRevs(revs, runsOf, paras, undefined, parted);
     const ps: string[] = [];
     const lists = this.ownLists(paras);
     const outer = this.shownN;
@@ -2059,7 +2073,7 @@ class DocxWriter {
         lastTable = true;
         continue;
       }
-      if (p > 0 && !lastTable && ps.length === before && joins(paras[p - 1], paras[p])) ps[ps.length - 1] = this.joined(ps[ps.length - 1], await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num, -1, '', true, this.lineAt(runs, revs[p])), paras[p], this.breakAt(revs, runsOf, p, paras[p]));
+      if (p > 0 && !lastTable && ps.length === before && !parted(p) && joins(paras[p - 1], paras[p])) ps[ps.length - 1] = this.joined(ps[ps.length - 1], await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num, -1, '', true, this.lineAt(runs, revs[p])), paras[p], this.breakAt(revs, runsOf, p, paras[p]));
       else ps.push(await this.paragraph(main, paras[p], runs, lists[p].num, -1, '', false, this.lineAt(runs, revs[p]), undefined, ends[p]));
       lastTable = false;
     }
@@ -2742,7 +2756,7 @@ class DocxWriter {
         const ps = withTableMarks(fitParas(cell.paras, n), r || cells.length ? undefined : of);
         const ca = docCellAlign(tab, r, c);
         const parts = this.splitParas(cell.runs);
-        const revs = this.lineRevs(cell.runs), ends = this.endRevs(revs, parts, ps.map((p) => ({ ...p, align: p?.align ?? ca })));
+        const revs = this.lineRevs(cell.runs), parted = this.parted(parts, revs), ends = this.endRevs(revs, parts, ps.map((p) => ({ ...p, align: p?.align ?? ca })), undefined, parted);
         const paras: string[] = [];
         let lastTable = false;
         // the numbers shown in the cell, which its items of a list kept from the file get from Word
@@ -2769,7 +2783,7 @@ class DocxWriter {
           const cps: ParaStyle = { ...ps[i], align: ps[i]?.align ?? ca, ...(as.page && !tab.title?.length && r === 0 && c === 0 && i === 0 ? { pageBreak: true } : {}) };
           cellList = this.numberedList(cps, shownHere[i], itemBeforeCell(i), cellList);
           this.shownN = cps.list === 'number' && !cps.cont ? shownHere[i]?.n : undefined;
-          if (i > 0 && !lastTable && paras.length === before && paras.length && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = this.joined(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true, this.lineAt(pr, revs[i])), cps, this.breakAt(revs, parts, i, cps));
+          if (i > 0 && !lastTable && paras.length === before && paras.length && !parted(i) && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = this.joined(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true, this.lineAt(pr, revs[i])), cps, this.breakAt(revs, parts, i, cps));
           else paras.push(await this.paragraph(main, cps, pr, cellList, -1, '', false, this.lineAt(pr, revs[i]), undefined, ends[i]));
           lastTable = false;
         }
@@ -2959,7 +2973,7 @@ class DocxWriter {
   private async hfBodyXml(part: string, kind: 'header' | 'footer', body: HfBody, pg: PageSetup): Promise<string> {
     const t = this.t;
     const runsOf = this.splitParas(body.runs);
-    const ps = fitParas(body.paras, runsOf.length), revs = this.lineRevs(body.runs), ends = this.endRevs(revs, runsOf, ps);
+    const ps = fitParas(body.paras, runsOf.length), revs = this.lineRevs(body.runs), parted = this.parted(runsOf, revs), ends = this.endRevs(revs, runsOf, ps, undefined, parted);
     const out: string[] = [];
     const lists = this.ownLists(ps);
     const outer = this.shownN;
@@ -2978,7 +2992,7 @@ class DocxWriter {
           if (walked.has(id)) continue;
           walked.add(id);
           const o = t.objects[id];
-          if (o?.kind === 'field' && !this.shown.has(id)) this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, this.pages ? pageOfPlace(this.pages, this.innerPages) : undefined, this.fieldCache, 0, this.shown));
+          if (o?.kind === 'field' && !this.shown.has(id)) this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, this.pages ? pageOfPlace(this.pages, this.innerPages) : undefined, this.fieldCache, 0, this.shown, this.gone));
           else for (const inner of innerObjects(o)) todo.push(inner);
         }
       };
@@ -2997,7 +3011,7 @@ class DocxWriter {
         continue;
       }
       lastTable = false;
-      const joined = p > 0 && out.length && joins(ps[p - 1], ps[p]) && out[out.length - 1].endsWith('</w:p>');
+      const joined = p > 0 && out.length && !parted(p) && joins(ps[p - 1], ps[p]) && out[out.length - 1].endsWith('</w:p>');
       if (joined) out[out.length - 1] = this.joined(out[out.length - 1], await this.paragraph(part, ps[p], runs, lists[p].num, -1, '', true, this.lineAt(runs, revs[p])), ps[p], this.breakAt(revs, runsOf, p, ps[p]));
       else out.push(await this.paragraph(part, ps[p], runs, lists[p].num, -1, '', false, this.lineAt(runs, revs[p]), undefined, ends[p]));
     }
