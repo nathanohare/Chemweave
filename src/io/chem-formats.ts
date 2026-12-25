@@ -1255,10 +1255,10 @@ function ateAsCoordination(mol: FMol, ids: number[], near: readonly FBond[]): { 
     if (b.order !== 1 || b.dative || !metals.has(m) || metals.has(d)) continue;
     const q = atoms[d]?.charge ?? 0, by = mol.atoms[d]?.sym === 'C' ? triple.get(d) : undefined;
     // (one + each: a donor between two metals gives it to one of them)
-    if (q !== 1 && (q || !by)) continue;
+    if ((q !== 1 && (q || !by)) || atoms[d]?.rad) continue;
     if (by !== 'N') out[i] = { ...b, a: d, b: m, dative: true };
     // (a carbene's carbon has its pair again)
-    const carbene = q === 1 && atoms[d].sym === 'C' && !atoms[d].rad;
+    const carbene = q === 1 && atoms[d].sym === 'C';
     atoms[d] = { ...atoms[d], charge: q - 1, ...(carbene ? { rad: 1 as const } : {}) };
     atoms[m] = { ...atoms[m], charge: (atoms[m].charge ?? 0) + 1 };
     changed = true;

@@ -4,6 +4,7 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { countElectrons, countSummary, countTable, selectedComplex } from '../src/chem/electrons';
+import { toMolfile } from '../src/chem/molfile';
 import { molfileToSave, readKet, readMolfile, readMrv, writeKetFile, writeMrvFile } from '../src/io/chem-formats';
 import { Doc } from '../src/model';
 
@@ -76,6 +77,25 @@ describe('an adduct in one label, saved', () => {
       const text = file(labelled(label));
       expect(smilesOf(text), label).toBe(same(smiles));
       expect(readMolfile(text)!.atoms.map((a) => a.sym), label).toEqual([label]);
+    }
+  });
+
+  // no source needed: each is the label's own atoms and hydrogens
+  it.each([
+    ['AlH3(CNtBu)', 'CC(C)(C)[N+]#C[AlH3-]'], ['SnH3(CNtBu)+', 'CC(C)(C)[N+]#C[SnH3]'], ['BeH2(CNtBu)2', 'CC(C)(C)[N+]#C[BeH2-2]C#[N+]C(C)(C)C'], ['AlHMe2(CNtBu)', 'CC(C)(C)[N+]#C[AlH-](C)C'],
+    ['[AlH2(THF)2]+', '[H][Al+]([H])(<-O1CCCC1)<-O1CCCC1'], ['BeH(OEt2)2+', '[H][Be+](<-O(CC)CC)<-O(CC)CC'], ['GaH2(THF)2+', '[H][Ga+]([H])(<-O1CCCC1)<-O1CCCC1'], ['AlHCl(THF)2+', '[H][Al+](Cl)(<-O1CCCC1)<-O1CCCC1'],
+    ['SnH2(THF)', '[H][Sn]([H])<-O1CCCC1'], ['SnHCl(THF)2', '[H][Sn](Cl)(<-O1CCCC1)<-O1CCCC1'],
+  ])('the hydride %s keeps its hydrogens', (label, smiles) => {
+    const text = file(labelled(label));
+    // (read once more, so hydrogens written as atoms are counted on their metal)
+    expect(same(smilesOf(text)!)).toBe(same(smiles));
+    expect(readMolfile(text)!.atoms.map((a) => a.sym)).toEqual([label]);
+  });
+
+  it('gives the engine an isocyanide adduct it can read, for the name and the formula', () => {
+    for (const [label, smiles] of [['AlCl3(CNtBu)', 'CC(C)(C)[N+]#C[Al-](Cl)(Cl)Cl'], ['AlH3(CNtBu)', 'CC(C)(C)[N+]#C[AlH3-]']]) {
+      const doc = labelled(label);
+      expect(smilesOf(toMolfile(doc, doc.atoms.keys()).molblock), label).toBe(same(smiles));
     }
   });
 
