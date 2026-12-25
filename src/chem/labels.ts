@@ -2385,7 +2385,13 @@ function ligandCharge(items: Item[], i: number): number {
     if (plainItem(a, 'P') || plainItem(a, 'As') || plainItem(a, 'N') || name === 'CO' || name === 'OC' || (isH(a) && !isBond(b))) return 0;
     return plainItem(a, 'O') || plainItem(a, 'S') ? (it.group.length === 2 && !isBond(b) && 'tok' in b && b.tok.count > 1 ? 0 : n) : n;
   }
-  if (it.tok.kind === 'nick') return n * (before && plainItem(before, 'O', 1) ? 1 : nickCharge(it.tok.text));
+  if (it.tok.kind === 'nick') {
+    // (on a phosphorus, a nitrogen or a carbon of the ligand's, the Ph3 of PPh3, it is not the metal's)
+    let k = i - 1;
+    while (k > 0 && !isBond(items[k]) && 'tok' in items[k] && ((items[k] as { tok: Token }).tok.kind === 'nick' || isH(items[k]))) k--; // bounded: k goes down to 0
+    if (k > 0 && ['P', 'As', 'N', 'C', 'Si'].some((x) => plainItem(items[k], x))) return 0;
+    return n * (before && plainItem(before, 'O', 1) ? 1 : nickCharge(it.tok.text));
+  }
   if (it.tok.kind !== 'el') return 0;
   const next = items[i + 1];
   // (an O or S with a group or a hydrogen after it is counted by that)
