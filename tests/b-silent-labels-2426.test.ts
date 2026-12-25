@@ -89,6 +89,12 @@ describe('a salt of an alkali metal', () => {
   it('is flagged on a carbon, and on a metal when its anion cannot be joined to it', () => {
     for (const text of ['K2CO3', 'Na2SO3', 'K3Fe(CN)6', 'Na2HPO3', 'PhONa', 'MeOLi', 'NaOAc', 'KO2CCH3', 'NaCl', 'NaBF4', 'HOOCCH2COONa', 'NaOCH2CH2ONa', '(Me3Si)2NLi', 'nBuLi', 'HPO3Na2']) expect(warned(label(text, 6)), text).not.toBe('');
     for (const text of ['NaOAc', 'KO2CCH3', 'K2S', 'K2SnCl6', 'LiN(SiMe3)2', 'NaOOCCOONa']) expect(warned(label(text, 46)), text).not.toBe('');
+    // (between two metals, whose bonds the text doesn't place)
+    for (const text of ['PhONa', 'CH3COONa', 'PhCOONa', 'PhSNa', 'PPh2C6H4SO3Na']) {
+      const doc = label(text, 46);
+      doc.edit('Bond', () => { doc.addBond([...doc.atoms.values()].find((a) => a.label)!.id, doc.addAtom(-20, 3, 46).id, 1); });
+      expect(warned(doc), text).not.toBe('');
+    }
     // (a group with a bond of its own is no salt)
     for (const text of ['ONa', 'OLi', 'CO2Na', 'NaO2C', 'NaO3SCH2CH2CH2', 'C6H4CO2Na', 'CH2ONa', 'Li']) expect(warned(label(text, 6)), text).toBe('');
   });
@@ -143,6 +149,10 @@ describe('other labels read as what they name', () => {
     expect(saved(label('(Me2CHO)4Ti'))).toBe(canonical('CC(C)O[Ti](OC(C)C)(OC(C)C)OC(C)C'));
     expect(saved(label('Me2CHO', 6))).toBe(canonical('COC(C)C'));
     expect(saved(label('F2CHO', 6))).toBe(canonical('COC(F)F'));
+    // no source needed: difluoromethoxy and dimethoxymethoxy groups drawn out on each element
+    expect(saved(label('(F2CHO)3P'))).toBe(canonical('FC(F)OP(OC(F)F)OC(F)F'));
+    expect(saved(label('(F2CHO)3B'))).toBe(canonical('FC(F)OB(OC(F)F)OC(F)F'));
+    expect(saved(label('((MeO)2CHO)3P'))).toBe(canonical('COC(OC)OP(OC(OC)OC)OC(OC)OC'));
     // (an aldehyde, with one group on its carbon, has no bond to give)
     expect(warned(label('PhCHO', 6))).not.toBe('');
   });
@@ -168,6 +178,25 @@ describe('other labels read as what they name', () => {
     for (const text of ['Cu(I)', 'Au(I)', 'Rh(I)', 'Cu(I)Cl', 'LCu(I)', 'Ni(I)', 'Pd(I)', 'Cu(I)(MeCN)4']) expect(warned(label(text)), text).not.toBe('');
     // (the iodide, and an iodide in brackets beside other ligands)
     for (const text of ['CuI', 'PdI2', 'Pd(I)(Ph)', 'Pd(I)2', 'Pd(I)Ph']) expect(warned(label(text)), text).toBe('');
+    // (with a count of the metal, on ligands written before it, with neutral ligands only, or on an alkali metal)
+    for (const text of ['Cu(I)2O', 'Ag(I)2O', 'Cu(I)2S', 'Hg(I)2Cl2', 'Tl(I)2O', 'Fe(I)2O3', 'LPd(I)', 'L2Pd(I)Cl', '(PPh3)2Pd(I)Cl', '(Ph3P)2Pd(I)', 'Ni(I)(MeCN)4', 'Ni(I)(PPh3)3', 'Mn(I)(CO)5Br', 'Pd(I)(OAc)', 'Na(I)', 'K(I)']) expect(warned(label(text)), text).not.toBe('');
+    for (const text of ['Pd(I)2(PPh3)2', 'Cu(I)2-', 'Pd(I)(Ph)(PPh3)2', '(PPh3)2Pd(I)Ph', 'Pd(I)(PPh3)2Ph', '(PPh3)2PdI', 'IPd(PPh3)2', 'Fe(I)(Cp)(CO)2', 'Pt(I)Me3']) expect(warned(label(text)), text).toBe('');
+    // (an aryl halide's palladium, on the ring's bond)
+    expect(warned(label('Pd(I)(PPh3)2', 6))).toBe('');
+  });
+});
+
+describe('an aldehyde written OHC', () => {
+  it('with a bond still to make is joined by its last atom', () => {
+    // no source needed: the text's own atoms, the bond on the one written last
+    for (const [text, group] of [['OHCCH2', 'CC=O'], ['OHCCH2CH2', 'CCC=O'], ['OHCCMe2', 'C(C)(C)C=O'], ['OHCCH2O', 'OCC=O'], ['OHCNH', 'NC=O']]) {
+      expect(saved(label(text, 46)), text).toBe(canonical(`[Pd]${group}`));
+      expect(saved(label(text, 6)), text).toBe(canonical(`C${group}`));
+      expect(warned(label(text, 46)), text).toBe('');
+    }
+    // (a whole one gives a metal the pair of its O, and has no bond for a carbon)
+    expect(saved(label('OHCPh'))).toBe(canonical('O=Cc1ccccc1'));
+    expect(warned(label('OHCPh', 6))).not.toBe('');
   });
 });
 
@@ -177,6 +206,12 @@ describe('a label that may be read wrongly, however it was taken apart', () => {
   });
   it('is flagged when two oxygens are joined that it does not write so', () => {
     for (const text of ['O4P', 'O4Os', 'O2CCH=CH2', 'Cu(O2CH)2']) expect(warned(label(text)), text).toMatch(/oxygens are joined/);
+    // (on a bond to each of two metals too, where its first atom has a bond too many)
+    for (const text of ['O4P', 'O2CCH=CH2', 'NaH2PO4']) {
+      const doc = label(text, 46);
+      doc.edit('Bond', () => { doc.addBond([...doc.atoms.values()].find((a) => a.label)!.id, doc.addAtom(-20, 3, 46).id, 1); });
+      expect(warned(doc), text).not.toBe('');
+    }
     for (const text of ['tBuOOH', 'OOH', 'H2O2', 'O2', 'O3', 'Bz2O2', 'Pt(O2)(PPh3)2', 'tBuO2H', 'AcO2H', 'tBuO2tBu', 'O2H', 'HO2', 'Ti(O2tBu)', 'O=O', 'KO2', 'KHSO5', 'MeO2C', 'HO2C', 'O2CPh', 'O2SPh', 'HO3S', 'O2N']) expect(warned(label(text)), text).not.toMatch(/oxygens are joined/);
   });
   it('is flagged on a metal it would join by a carbon with no bond or pair to give', () => {
