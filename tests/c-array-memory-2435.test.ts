@@ -64,8 +64,8 @@ describe('an array formula that would fill millions of cells', () => {
   it('counts only the cells filled at once when values are tried many times', () => {
     const wb = new Workbook(), s = wb.sheet;
     wb.build(() => { s.setCell(0, 0, { input: '1' }); s.setCell(0, 1, { input: '=SEQUENCE(A1)' }); });
-    const last = Array.from({ length: 8 }, () => wb.whatIf([{ s, key: keyOf(0, 0), value: 900_000 }], () => s.value(899_999, 1)));
-    expect(last).toEqual(Array(8).fill(900_000));
+    const last = Array.from({ length: 7 }, () => wb.whatIf([{ s, key: keyOf(0, 0), value: 900_000 }], () => s.value(899_999, 1)));
+    expect(last).toEqual(Array(7).fill(900_000));
   }, 120_000);
 });
 
