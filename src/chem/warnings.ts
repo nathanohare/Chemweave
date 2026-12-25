@@ -27,6 +27,19 @@ import { metalEnds } from './later-joins';
 import { unpairedRepeats, unpairedRepeatText } from './polymer';
 import { atomDrawn, figureHeld } from '../editor/frames';
 
+/** Whether two atoms are in one ligand: joined by bonds that pass through no metal. */
+function sameLigand(doc: Doc, from: number, to: number): boolean {
+  const queue = [from], seen = new Set(queue);
+  for (const id of queue) {
+    if (id === to) return true;
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!, n = b.a1 === id ? b.a2 : b.a1;
+      if (!seen.has(n) && !isMetalAtom(doc.atoms.get(n))) { seen.add(n); queue.push(n); }
+    }
+  }
+  return false;
+}
+
 /** Whether a text box with a label's text is a species, as the molfile writer reads a label on its own: a complex in brackets, [Fe(CN)6]3−, or an ion with an en dash for its sign, SO42–, too. */
 function readAsText(label: string, bonded: boolean): boolean {
   const sp = readSpecies(label, { fragments: true });
@@ -849,7 +862,7 @@ export class StructureChecks {
       // a bond to a ring's middle runs over the ring as it is meant to
       if (p.multi || q.multi) continue;
       // (and so do the lines from the metal to each of its atoms, over the ligand's other atoms)
-      if (spokes?.has(b.id) && ownSpokes.some((o) => [b.a1, b.a2].some((m) => (m === o.a1 || m === o.a2) && isMetalAtom(doc.atoms.get(m))))) continue;
+      if (spokes?.has(b.id) && ownSpokes.some((o) => [b.a1, b.a2].some((m) => (m === o.a1 || m === o.a2) && isMetalAtom(doc.atoms.get(m)) && sameLigand(doc, a.id, b.a1 === m ? b.a2 : b.a1)))) continue;
       if (!atomDrawn(doc, p.id) || !atomDrawn(doc, q.id)) continue;
       const { d, t } = segDist(a, p, q);
       if (t <= 0 || t >= 1 || d >= r) continue;

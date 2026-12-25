@@ -397,13 +397,14 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
       // a group written without brackets is one ligand, not its atoms one by one: a known
       // abbreviation (PdOAc, PdOTf, PtMe2, PdBH4), an atom with what is on it (PdCH3, PdOMe,
       // PdNMe2, PdSiMe3, PdCH2CH3, PdCHCl2, CuOtBu), or an atom with its hydrogens (NiOH, PdBH3)
+      // (an N whose O has a group of its own, PdNOMe, PdNOiPr or PdNOAc, is no nitrosyl, nor is PdNOH; RuNOH(PPh3)3 and Fe(CO)3NOH have one and a hydride)
+      if (!ligands.length && /^NOH$/.test(rest)) return null;
+      if (/^NO(?:R|Me|Et|Ph|Ar|Bn|Cy|Ac|Bz|Tf|Ts|Ms|Mes|Piv|TMS|TES|TBS|TBDMS|TIPS|Boc|Si(?:Me|Et|Ph|iPr)3|CH3|CF3|CMe3|C\(CH3\)3|C2H5|C6H5|CH2(?:Ph|CH3|CF3)|[nits]?-?(?:Pr|Bu))(?![a-z\d]|CN)/.test(rest)) return null;
       const known = knownGroupAt(rest);
       const chain = chainGroupAt(rest);
       if (chain && chain.name.length > (known?.length ?? 0) && chain.name.length > t[3].length) {
         [name, n, used, order] = [chain.name, 1, chain.name.length, chain.order];
       } else if (known && known.length > t[3].length) {
-        // (an N whose O has a group of its own, PdNOMe or PdNOH, is no nitrosyl; RuNOH(PPh3)3 has one and a hydride)
-        if (known === 'NO' && /^(?:H$|(?:R|Me|Et|Ph|Ar|Bn|Cy|Ac|Bz|Tf|Ts|Ms|Mes|Piv|TMS|TBS|TIPS|Boc|SiMe3|CH3|CH2(?:Ph|CH3)|[nits]?-?(?:Pr|Bu))(?![a-z\d]|CN))/.test(rest.slice(2))) return null;
         const d = /^\d*/.exec(rest.slice(known.length))![0];
         [name, n, used] = [known, Number(d || 1), known.length + d.length];
       } else if (HYDRIDE_HEADS.has(t[3])) {
@@ -967,10 +968,13 @@ export function countSaltElectrons(doc: Doc, atoms: Iterable<number>, typedIons 
     // (only a d-block metal: no d0 line for the Na+ of a sodium salt, nor 18 electrons for the aluminum of [AlCl4]-, and one with
     // ligands, as the selected-complex count reads, or a bare ion that has counterions, Fe2+ with two Cl-, which is the complex-like
     // part of its salt; outside review of PR #1269)
-    if ([...frag].some((x) => countedMetal(doc, x))) out.push(...countElectrons(doc, id).filter((c) => isTransitionCount(c) && (c.ligands.length > 0 || structures > 1 || (ionCharge(doc.atoms.get(c.metal)!) > 0 && (ionic || typedIons > 0)))));
+    if ([...frag].some((x) => countedMetal(doc, x))) out.push(...countElectrons(doc, id).filter((c) => isTransitionCount(c) && (c.ligands.length > 0 || c.notes.includes(NO_ELECTRON_HERE) || structures > 1 || (ionCharge(doc.atoms.get(c.metal)!) > 0 && (ionic || typedIons > 0)))));
   }
   return out;
 }
+
+/** Said of a metal that a nitrosyl over four or more gives no electron. */
+const NO_ELECTRON_HERE = 'A nitrosyl over more than three metals gives its three electrons to three of them, and none here.';
 
 /** Labels that read as M and a ligand but stand for something else: molecular sieves (MS). */
 const NOT_GENERIC_M: ReadonlySet<string> = new Set(['MS']);
@@ -1039,24 +1043,31 @@ function sameHeavyAtoms(p: MiniGraph | null, q: MiniGraph): boolean {
  * bond, so one goes without, and that is the first such N or P on a metal (an imidazolide between two is X on one, L on the other).
  */
 function givesRingPair(doc: Doc, id: number): boolean {
-  const queue = [id], seen = new Set(queue);
-  let room = 0, first = Infinity;
-  for (const at of queue) {
-    const a = doc.atoms.get(at)!, isDonor = a.z === 7 || a.z === 15;
-    // (bonds and hydrogens it has besides: N-methylimidazole's NMe and pyrrole's NH have no room, nor has a C=O)
-    let outside = isDonor && a.label ? /H(\d?)/.test(a.label) ? 1 : 0 : 0, onMetal = false;
-    for (const bid of doc.adj.get(at) ?? []) {
-      const b = doc.bonds.get(bid)!, n = b.a1 === at ? b.a2 : b.a1;
-      if (b.order === 1.5 && !outsideValence(b)) { if (!seen.has(n)) { seen.add(n); queue.push(n); } continue; }
-      if (isMetalAtom(doc.atoms.get(n)!)) onMetal = true; else if (!outsideValence(b)) outside += b.order;
-    }
-    // (a charged ring says itself which atoms have a pair)
-    if (a.charge || a.radical) return false;
-    if (a.z === 6 ? outside >= 2 : !isDonor || outside) continue;
-    room++;
-    if (isDonor && onMetal) first = Math.min(first, at);
-  }
+  const { room, first } = ringRoom(doc, id);
   return room % 2 === 1 && first === id;
+}
+
+/** The atoms of the aromatic system `id` is in, drawn with aromatic bonds, that have room for a double bond, and the first N or P among them on a metal, by where it is drawn. */
+function ringRoom(doc: Doc, id: number): { room: number; first?: number } {
+  const queue = [id], seen = new Set(queue), at = (k: number) => doc.atoms.get(k)!;
+  let room = 0, first: number | undefined;
+  for (const k of queue) {
+    const a = at(k), isDonor = a.z === 7 || a.z === 15;
+    // (a charged ring says itself which atoms have a pair)
+    if (a.charge || a.radical || (a.label && ionCharge(a))) return { room: 0 };
+    // (bonds and groups it has besides: N-methylimidazole's NMe and pyrrole's NH have no room, nor has a C=O, nor the N two rings share)
+    let outside = isDonor && a.label && !/^[NP]$/.test(a.label.trim()) ? 1 : 0, onMetal = false, inRing = 0;
+    for (const bid of doc.adj.get(k) ?? []) {
+      const b = doc.bonds.get(bid)!, n = b.a1 === k ? b.a2 : b.a1;
+      if (b.order === 1.5 && !outsideValence(b)) { inRing++; if (!seen.has(n)) { seen.add(n); queue.push(n); } continue; }
+      if (outsideValence(b)) continue;
+      if (isMetalAtom(at(n))) onMetal = true; else outside += b.order;
+    }
+    if (a.z === 6 ? outside >= 2 : !isDonor || outside || inRing > 2) continue;
+    room++;
+    if (isDonor && onMetal && (first === undefined || a.x < at(first).x || (a.x === at(first).x && (a.y < at(first).y || (a.y === at(first).y && k < first))))) first = k;
+  }
+  return { room, first };
 }
 
 /** Whether a kept group is a cyclopentadienide, one of its five ring carbons with the charge and two C=C or an aromatic ring, whatever is on the ring. */
@@ -1182,10 +1193,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   /** Atoms whose own charge is counted against the metal: those giving X by their own bonds, and an η ring's atoms. */
   const ownCounted = new Set<number>();
   /** Labels of ligands with an X that bridge metals, which each count the whole ligand (below), by atom: its charge is counted against each. */
-  const wholeOn = new Map<number, number[]>();
+  const wholeOn = new Map<number, { metals: number[]; x: number }>();
   const xSoFar = new Map<number, number>(metals.map((m) => [m, 0]));
   /** The metals with a nitrosyl drawn N=O on one single bond. */
-  const bentOn = new Set<number>();
+  const bentRows = new Set<LigandCount>();
   const notes = new Map<number, string[]>(metals.map((m) => [m, []]));
 
   // ligands written into a metal's own label (PdCl2, Pd(PPh3)4)
@@ -1370,8 +1381,11 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const capsMetals = (name: string): boolean => {
       const caps = [...new Map(plain.map((b) => [metalOf(b), b])).values()];
       if (caps.length < 3 || plain.some((b) => b.order !== 1)) return false;
+      // (those with the fewest X so far, then by where they are drawn, not by which line was drawn first)
+      const place = (b: Bond) => doc.atoms.get(metalOf(b))!;
+      caps.sort((p, q) => xSoFar.get(metalOf(p))! - xSoFar.get(metalOf(q))! || place(p).x - place(q).x || place(p).y - place(q).y);
       share1(name, 3, caps.slice(0, 3));
-      for (const m of caps.slice(3).map(metalOf)) notes.get(m)!.push('A nitrosyl over more than three metals gives its three electrons to three of them, and none here.');
+      for (const m of caps.slice(3).map(metalOf)) notes.get(m)!.push(NO_ELECTRON_HERE);
       return true;
     };
 
@@ -1416,7 +1430,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         if (a.label === 'NO' && capsMetals('NO')) continue;
         if (!known.hapto && (!known.l || a.label === 'NO') && known.x === 1 && toMetal.length >= 2 && plain.every((b) => b.order === 1)) { share1(a.label, 1, plain); continue; }
         for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0, ...(known.x === 1 && !known.l && keptAnions.get(id) && (!nameStandsForGroup(a) || !(namedClass(a.label!) ?? ligandByAbbr(a.label!))) ? { setBy: 'L' } : {}) }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); credit(id, known.x); if (known.x) ownCounted.add(id); }
-        if (known.x && metals.length > 1) wholeOn.set(id, metals);
+        if (known.x && metals.length > 1) wholeOn.set(id, { metals, x: known.x });
         continue;
       }
       // (a contracted label is read by the group it keeps, not its text; a label written with its
@@ -1463,7 +1477,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (past its lowest valence, up to its next one: a sulfonyl's S(=O)2R shares an electron, as labelDonates has it)
       const room = low === undefined ? plain.reduce((s, b) => s + b.order, 0) : low > inner + others ? low - inner - others : metalBondRoom(head!.z, inner + others, (head!.charge ?? 0) + a.charge) ?? 0;
       share1(a.label, room, plain);
-      if (a.label === 'N=O' && plain.length === 1 && plain[0].order === 1) bentOn.add(metalOf(plain[0]));
+      if (a.label === 'N=O' && !a.charge && !a.radical && plain.length === 1 && plain[0].order === 1) for (const r of xRows.get(id) ?? []) bentRows.add(r);
       continue;
     }
     // a carbonyl carbon or an N-heterocyclic carbene gives a lone pair
@@ -1474,13 +1488,17 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     }
     const off = all.filter((b) => !toMetal.includes(b)), end = off.length === 1 ? doc.atoms.get(off[0].a1 === id ? off[0].a2 : off[0].a1)! : null;
     if (a.z === 7 && !a.charge && off[0]?.order === 2 && end?.z === 8 && !end.label && capsMetals('N')) continue;
-    if (a.z === 7 && !a.charge && !a.radical && off[0]?.order === 2 && end?.z === 8 && !end.label && plain.length === 1 && plain[0].order === 1) bentOn.add(metalOf(plain[0]));
+    const bent = a.z === 7 && !a.charge && !a.radical && off[0]?.order === 2 && end?.z === 8 && !end.label && plain.length === 1 && plain[0].order === 1;
     // as many bonds as the atom has room for are X (shared), the rest L (a lone pair given)
     let own = 0;
     for (const b of all) if (!outsideValence(b) && !toMetal.includes(b)) own += b.order; else if (oxide && b.a2 === id && isOxideBond(doc, b)) own += 2; // (a phosphine oxide's O gives a lone pair)
     if (plain.length === 1 && own === 3 && !a.charge && !a.radical && (a.z === 7 || a.z === 15) && givesRingPair(doc, id)) own = 2;
+    // (the P of a phosphole that has a hydrogen or group too gives its pair: the ring's other atoms share double bonds among them)
+    const aromatic = all.filter((b) => b.order === 1.5 && !outsideValence(b)).length;
+    if (plain.length === 1 && own === 4 && a.z === 15 && aromatic === 2 && !a.charge && !a.radical) { const { room: r } = ringRoom(doc, id); if (r && r % 2 === 0) own = doc.valenceSum(id); }
     const room = Math.max(0, doc.valenceSum(id) - own - radicalElectrons(a));
     share1(SYMBOLS[a.z] ?? '?', room, plain);
+    if (bent) for (const r of xRows.get(id) ?? []) bentRows.add(r);
   }
 
   // An atom bonded only to metals, with no hydrogens (a bare O, S or N), is an oxide, sulfide or
@@ -1647,15 +1665,18 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   // the + was drawn for, as in a nitro N⁺ on Co(III), H₃N⁺–Pt²⁻ or [Re⁻]≡[O⁺], so it is the
   // atom's lone pair given, and counting the + would raise the metal one oxidation state.)
   for (const m of metals) count(counted, m, chargeAt(m));
-  /** The part of it that is on another metal's side of the drawing already. */
-  const again = new Map<number, number>(metals.map((m) => [m, 0]));
   // (a negative charge goes with the X it gives, one for each, and what is left of it to the first of
   // those metals: two OAc⁻ bridging two Pd²⁺, each X to one and L to the other, leave both Pd(II). The
   // complex's charge as drawn is split the same way.)
   for (const id of ownCounted) {
     const q = chargeAt(id), to = xMetals.get(id);
     // (acac⁻ or salen²⁻ over two Cu²⁺ gives each the X that takes its charge: both stay Cu(II), as neutral copper with the plain label)
-    if (q < 0 && wholeOn.has(id)) { for (const m of wholeOn.get(id)!) { count(counted, m, q); if (m !== near.get(id)) count(again, m, q); } continue; }
+    if (q < 0 && wholeOn.has(id)) {
+      // (what it has beyond its X is on the one its charge is drawn against; the complex's charge as drawn is split the same way)
+      const { metals: on, x } = wholeOn.get(id)!;
+      for (const m of on) { const part = m === near.get(id) ? q : Math.max(q, -x); count(counted, m, part); if (m !== near.get(id)) count(drawn, m, part); }
+      continue;
+    }
     if (q >= 0 || !to) { if (q < 0 || !xRows.has(id)) count(counted, near.get(id), q); continue; }
     const give = new Map<number, number>();
     const each = Math.min(-q, to.length);
@@ -1771,8 +1792,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const el = SYMBOLS[z]!;
       notes.get(m)!.push(`${/^[AEFHILMNORSX]/.test(el) ? 'An' : 'A'} ${el} bonded only to metals is read as ${BARE_ION[z]}, though it is drawn with a smaller charge on a metal drawn with a + charge. If it is meant as a ligand with a charge of its own (a hydroxide drawn without its H, say), draw the rest of the ligand, or set its type by hand.`);
     }
-    const apart = away + again.get(m)!;
-    if (apart) notes.get(m)!.push(`A charge of ${signed(apart)} on the ligands, away from the metal, isn't counted against it.`);
+    if (away) notes.get(m)!.push(`A charge of ${signed(away)} on the ligands, away from the metal, isn't counted against it.`);
     // (never above the metal's valence electrons, which would leave fewer than none: a drawing that
     // gives more, such as Zn²⁺ with bare O⁻, is shown at that number with a note)
     let autoOxidation = x + q;
@@ -1781,7 +1801,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       autoOxidation = valence;
     }
     if (rows.get(m)!.some((r) => r.name === 'NO' && r.l === 1 && r.x === 1)) notes.get(m)!.push('NO is counted as linear, LX, giving three electrons. For a bent one, set its type to X. Counted as NO⁺ instead, each NO makes the metal\'s oxidation state two lower.');
-    if (bentOn.has(m) && rows.get(m)!.some((r) => (r.name === 'N' || r.name === 'N=O') && !r.l && r.x === 1)) notes.get(m)!.push('N=O on a single bond is counted as bent, X, giving one electron. For a linear one, set its type to LX.');
+    if (rows.get(m)!.some((r) => bentRows.has(r) && !r.l && r.x === 1)) notes.get(m)!.push('N=O on a single bond is counted as bent, X, giving one electron. For a linear one, set its type to LX.');
     const oxidation = settings.ox ?? autoOxidation;
     const dn = valence - oxidation;
     const exp = expectedCount({ group, dn, l, x, z });

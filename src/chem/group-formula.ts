@@ -14,7 +14,7 @@ export function groupFormula(g: MiniGraph, ext = 1, at = 0): string {
   let charge = 0;
   g.atoms.forEach((a, i) => {
     if (a.dummy) return;
-    const sym = a.iso === 2 && a.z === 1 ? 'D' : SYMBOLS[a.z];
+    const sym = a.z === 1 && a.iso === 2 ? 'D' : a.z === 1 && a.iso === 3 ? 'T' : SYMBOLS[a.z];
     if (!sym) return;
     counts[sym] = (counts[sym] ?? 0) + 1;
     charge += a.charge;

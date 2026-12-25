@@ -269,8 +269,11 @@ const ON_PHOSPHORUS = /(3,5-Xyl|[omp]-Tol|Ph|Mes|Ar|HetAr|Het|Me|Et|n-?Pr|i-?Pr|
 
 /** A label with a ring ligand ([1]) or a chelate or ring in brackets ([2]), its count ([3]), a transition metal ([4]; not the P of a PtBu2 or N of an NiPr2) and the metal's other ligands ([5]). */
 const RING_FIRST = /^(?:(Cp\*?|C5H5|C5Me5|Ind)|\((Cp\*?|C5H5|C5Me5|Ind|cod|COD|nbd|NBD|bpy|bipy|dtbbpy|dtbpy|phen|tpy|terpy|en|dppm|dppe|DPPE|dppp|dppb|dppf|dcpe|dmpe|dme|BINAP|Xantphos|TMEDA|tmeda|acac|NO)\))(\d?)(?!Pt-?Bu|Ni-?(?:Pr|Bu))([A-Z][a-z]?)(?=[A-Z([])(.{1,80})$/;
-/** Other ligands that say such a label is left as written: a counterion with no brackets, a ferrocenyl's C5H4, an acyl's C(O). */
-const NOT_TURNED = /(?:PF6|BF4|SbF6|BPh4)\)?\d?$|C5H4|C\(=?O\)/;
+/**
+ * Other ligands that say such a label is left as written: a counterion with no brackets, a chain of sulfur or selenium atoms (the
+ * titanocene pentasulfide Cp2TiS5, whose label the reader keeps as one chain), a ferrocenyl's C5H4, an acyl's C(O).
+ */
+const NOT_TURNED = /(?:PF6|BF4|SbF6|BPh4)\)?\d?$|(?:ClO4|NO3|OTf|TfO|NTf2|Tf2N|I3|S[2-9]|Se[2-9])$|C5H4|C\(=?O\)/;
 
 /** Nor one with alkoxides or thiolates counted with no brackets, Cp2MoSPh2 and CpTiOiPr3, which the label's reader sets by the metal's state. */
 const COUNTED_BARE = /[OS](?!Cl|Br|F|I(?!nd)|i(?:Me|Et|Ph))[a-z]?-?[A-Z][a-z]{0,3}[2-6]/;
@@ -562,6 +565,12 @@ function spellMetal(label: string): string {
     if (read !== apart[1]) return `${read}${(sign === '⁺' ? '+' : sign === '⁻' ? '−' : sign).repeat(n)}`;
   }
   if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
+  // (a cyclopentadienyl on a phosphine's or an amine's own atom, with no metal: CpPtBu2 is Cp–P(tBu)2, CpNiPr2 Cp–N(iPr)2)
+  const onRing = /^(Cp\*?|C5H5|C5Me5|Ind)(P(?=t)|N(?=i))([ti])-?(Bu|Pr)2$/.exec(t);
+  if (onRing) return `${onRing[1]}${onRing[2]}(${onRing[3]}${onRing[4]})2`;
+  // (a silyloxide or CH3O with no brackets straight after a metal that has no oxo: PdOSiMe3 as Pd(OSiMe3))
+  const bareOxide = /^([A-Z][a-z]?)(O(?:Si(?:Me|Et|Ph|iPr)3|SiMe2tBu|CH3))(?=$|[A-Z(])/.exec(t), oxideOn = bareOxide && !OXO_METALS.has(bareOxide[1]) && !GROUP_LIKE.has(bareOxide[1]) ? groupNumber(elementNumber(bareOxide[1]) ?? 0) ?? 0 : 0;
+  if (bareOxide && oxideOn >= 3 && oxideOn <= 12) return spellMetal(`${bareOxide[1]}(${bareOxide[2]})${t.slice(bareOxide[0].length)}`);
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);
   // (a phosphine with tert-butyls that is a label of its own, TolPtBu2, and a thioether in brackets of its own, (Me2S): not platinum, not a chain)
@@ -671,6 +680,11 @@ function metalLigand(g: string): string {
   if (IN_CAPITALS.test(g)) return g.toLowerCase();
   if (g === '(OC)') return '(CO)';
   if (g === '(Me2SO)' || g === '(OSMe2)') return '(DMSO)';
+  if (g === '(C5H5N)' || g === '(NC5H5)') return '(py)';
+  if (g === '(OC4H8)' || g === '(C4H8O)') return '(THF)';
+  // (a ketone, aldehyde, amide or phosphine oxide written from its O, no alkoxide: (OCMe2), (OPMe3))
+  const oxo = /^\(O(CMe2|CHPh|CHMe|CHNMe2|P(?:Me|Et|Bu|Cy)3)\)$/.exec(g);
+  if (oxo) return `(O=${oxo[1]})`;
   const sulfoxide = /^\((?:(Ph|Et|Bn|(?:[in]-?)?Pr|(?:[int]-?)?Bu)2SO|OS(Ph|Et|Bn)2)\)$/.exec(g);
   if (sulfoxide) return `(O=S(${(sulfoxide[1] ?? sulfoxide[2]).replace('-', '')})2)`;
   // (a phosphinite, (MeOPPh2) or (Ph2POMe): P(OMe)Ph2)

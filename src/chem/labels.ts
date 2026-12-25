@@ -3578,8 +3578,8 @@ class LabelBuilder {
     const c = own[0].a === 0 ? own[0].b : own[0].a, oxo = at(c).some((b) => b.order === 2 && this.g.atoms[b.a === c ? b.b : b.a].z === 8);
     const charged = this.g.atoms.flatMap((a, i) => (a.charge ? [i] : [])), i = charged[0], x = this.g.atoms[i];
     if (!oxo || (this.g.atoms[c].z !== 6 && this.g.atoms[c].z !== 16) || charged.length !== 1 || x.charge !== -1 || x.dummy || this.body.has(i)) return;
-    // (or the N or O of O2CNMe2−, O2COMe− and O2CCH2OH−, which has all its bonds too, unlike the O of O2CCH2O−)
-    const full = (x.z === 7 || x.z === 8) && at(i).reduce((n, b) => n + b.order, x.hCount ?? 0) >= lowestValence(x.z)!;
+    // (or the N or O of O2CNMe2−, O2COMe− and O2CCH2OH−, which has all its bonds too, unlike the O of O2CCH2O−, also where it was read with a double bond)
+    const full = (x.z === 7 || x.z === 8) && at(i).every((b) => b.order < 2) && at(i).reduce((n, b) => n + b.order, x.hCount ?? 0) >= lowestValence(x.z)!;
     if (i !== c && !HALIDES.has(x.z) && !full && !(x.z === 6 && this.used(i) > 3)) return;
     [o.charge, x.charge] = [-1, 0];
   }
@@ -5270,14 +5270,14 @@ function acylFirst(label: string): Part | null {
   const m = label.length <= 80 ? /^(?:(OH)|(.{1,40}?)(O2|OO|O))C(?:(?![a-z0-9])|(?=(?:[tnsic]|sec|tert|iso)-?(?:Bu|Pr|Pent|Hex|Hept|Oct|Am)|c-?Hx|[omp]-))(?!O(?![A-Za-z(])|\(=?O\)|H.)(.{1,60})$/.exec(label) : null;
   if (!m) return null;
   const [, aldehyde, lead = '', oxygens] = m, rest = m[4].replace(/^[-–]/, '');
+  const acidH = lead === 'H' || lead === 'D' || lead === 'T';
   // (HOCOMe and tBuOOCOPh: the C is a carbonyl's already)
   // (an acid's or ester's dash only, HO2C-Ph)
   if (!rest || /^[-–]/.test(rest) || (rest !== m[4] && (aldehyde || oxygens === 'O'))) return null;
-  if (/^O/.test(rest) && (aldehyde || oxygens === 'OO' || lead === 'H')) return null;
+  if (/^O/.test(rest) && (aldehyde || oxygens === 'OO' || acidH)) return null;
   // (a salt written so, NaO2CPh: the cation and the carboxylate)
   const salt = oxygens !== 'O' && !aldehyde && FIRST_CATIONS.has(lead), one = oxygens === 'O' || !!aldehyde, start = label.length - rest.length;
   let r: Part = { g: parseSmiles(one ? 'C=O' : salt ? 'C(=O)[O-]' : 'C(=O)O') };
-  const acidH = lead === 'H' || lead === 'D' || lead === 'T';
   if (acidH && lead !== 'H' && !one) r = joinedParts(r, 2, { g: parseSmiles(lead === 'D' ? '[2H]' : '[3H]') }, 0);
   else if (!salt && !aldehyde && (one || !acidH)) {
     const heads = one ? [7, 9, 17, 35, 53] : [6, 14];
