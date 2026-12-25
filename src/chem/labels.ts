@@ -5465,12 +5465,12 @@ function aldehydeGroup(label: string, ext: number): string | null {
   return short ? '' : null;
 }
 
-/** The groups written one after another right after a ring's C6, as names with counts, and the text they take up: the H3Me2 of C6H3Me2. */
+/** The groups written one after another right after a ring's C6, as names with counts, and the text they take up: the H3Me2 of C6H3Me2, the (Me)5 of C6(Me)5. */
 function runAfterRing(rest: string): { groups: { name: string; count: number }[]; text: string } {
   const groups: { name: string; count: number }[] = [];
   let taken = 0;
   for (;;) {
-    const m = /^([A-Z][a-z]?|[nistc]-?[A-Z][a-z]*)(\d*)/.exec(rest.slice(taken));
+    const m = /^(\([^()]+\)|[A-Z][a-z]?|[nistc]-?[A-Z][a-z]*)(\d*)/.exec(rest.slice(taken));
     if (!m) return { groups, text: rest.slice(0, taken) };
     groups.push({ name: m[1], count: m[2] ? Number(m[2]) : 1 });
     taken += m[0].length;
@@ -5481,15 +5481,16 @@ function runAfterRing(rest: string): { groups: { name: string; count: number }[]
  * A benzene ring whose groups the label writes without saying where they sit, NaOC6H3Me2, NaOC6H2tBu3,
  * NaOC6Cl3Me2 or NaOC6Ph5: C6H3 and its like are no group the reading knows, so the six carbons come
  * out as a chain, which is not what anyone wrote. The label is left unread and flagged instead. A ring
- * group with a name of its own, C6H5, C6H4, C6F5, C6D5, C6H11 or the Ligand Library's C6Me6 and
- * C6H3Me3, is read as the ring it is, and so is one kind of atom all round the ring, C6Cl6 or C6D6,
- * or a ring whose groups are written before it, F5C6CO2.
+ * group with a name of its own, C6H5, C6H4, C6F5, C6D5, C6H11 or the Ligand Library's C6Me6, is read
+ * as the ring it is. One kind of atom all round the ring, C6Cl6 or C6D6, and a ring whose groups are
+ * written before it, F5C6CO2, keep the reading they had, whatever it is: this leaves them alone.
  */
 function ringWithoutPlaces(label: string): boolean {
   const named = (text: string): boolean => FORMULA_GROUPS.includes(text) || !!NICKNAMES[text];
   for (const m of label.matchAll(/C6(?![0-9])/g)) {
-    // (groups written before the ring, F5C6 or H5C6, say where the rest of its places have gone)
-    if (/\d$/.test(label.slice(0, m.index))) continue;
+    // (groups written before the ring, F5C6, H5C6 or Me3C6, say where the rest of its places have gone;
+    // a count of two is no ring's, as the CH2 of NaOCH2C6H3Me2 and the O2 of NaOSO2C6H3Me2 are not)
+    if (/(?:[3-9]|\d\d)$/.test(label.slice(0, m.index))) continue;
     const { groups, text } = runAfterRing(label.slice(m.index + 2));
     const first = groups[0];
     if (!first || named(`C6${text}`) || named(`C6${first.name}${first.count > 1 ? first.count : ''}`)) continue;
@@ -5507,19 +5508,22 @@ function ringWithoutPlaces(label: string): boolean {
  * salt: a formula with an even number of hydrogens is a molecule of its own, which a metal holds across
  * its double bond or its ring, not by one of its atoms. Read atom by atom it comes out as an ethyl on
  * the platinum, so the label is left unread and flagged. The complex on its own, PtCl3(C2H4), is unread
- * already; this is the alkali salt of it, which alkaliSalt read. A group that can be joined by one
- * atom, with an odd number of hydrogens, is read as it always was: (C2H5), (C5H9), (C6H13).
+ * already; this is the alkali salt of it, which alkaliSalt read, and the same label with the metal
+ * written last. A group that can be joined by one atom, with an odd number of hydrogens, is read as it
+ * always was: (C2H5), (C5H9), (C6H13).
  */
 function sideOnLigand(label: string): boolean {
   const transition = (sym: string): boolean => { const n = groupNumber(elementNumber(sym) ?? 0); return n !== null && n >= 3 && n <= 12; };
   if (!/C\d/.test(label) || ![...label.matchAll(/[A-Z][a-z]?/g)].some((m) => transition(m[0]))) return false;
-  return [...label.matchAll(/\(C(\d+)H(\d+)\)|C(\d+)H(\d+)\s*$/g)].some((m) => {
+  return [...label.matchAll(/\(C(\d+)H(\d+)\)|C(\d+)H(\d+)(?![A-Za-z(])/g)].some((m) => {
     const n = Number(m[1] ?? m[3]), h = Number(m[2] ?? m[4]);
-    // (on the metal itself or at the label's end, not a bridge between two atoms: TiO(C2H4)OH is a glycolate)
-    const after = label.slice(m.index + m[0].length).trim();
-    const metalBefore = /([A-Z][a-z]?)\d*[([]?$/.exec(label.slice(0, m.index));
-    if (!(after === '' || /^[)\]\d+−⁺⁻-]*$/.test(after)) && !(metalBefore && transition(metalBefore[1]))) return false;
-    return n > 1 && h % 2 === 0 && !FORMULA_GROUPS.includes(`C${n}H${h}`);
+    if (!(n > 1 && h % 2 === 0) || FORMULA_GROUPS.includes(`C${n}H${h}`)) return false;
+    // (a bridge between two atoms is no ligand on the metal: the (C2H4) of TiO(C2H4)OH is a glycolate's,
+    // and what follows it is written plainly. A ligand of its own in brackets, a metal, or nothing but
+    // the label's end, brackets and a charge, leaves it on the metal)
+    const after = label.slice(m.index + m[0].length).replace(/^[)\]\d+\u2212\u207a\u207b-]*/, '').trim();
+    const metal = /^([A-Z][a-z]?)/.exec(after)?.[1] ?? '';
+    return after === '' || /^[([]/.test(after) || transition(metal) || ALKALI.has(metal);
   });
 }
 
