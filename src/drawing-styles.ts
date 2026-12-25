@@ -364,8 +364,8 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
     const styles = keptStyles(old, own);
     for (const r of [...doc.arrows.values()]) { const patch = withoutKeptArrowLook(r, styles); if (Object.keys(patch).length) doc.updateArrow(r.id, patch); }
     // (an orbital's lobes have a line that goes by the style's too, and so have those of an MO diagram's pictures)
-    const lobes = [old, ...styles].flatMap((style) => [lobeLine({ style }), style.lineWidth]), lobe = lobeLine({ style: next }), mo = [...doc.shapes.values()].filter((s) => s.plate?.kind === 'mo');
-    const inMo = (s: Shape) => (s.kind === 'oval' || (s.kind === 'geo' && s.geo === ORBITAL_LOBE)) && mo.some((f) => s.x1 >= f.x1 && s.x2 <= f.x2 && s.y1 >= f.y1 && s.y2 <= f.y2);
+    const lobes = [old, ...styles].flatMap((style) => [lobeLine({ style }), style.lineWidth]), lobe = lobeLine({ style: next }), mo = new Set([...doc.shapes.values()].flatMap((s) => (s.plate?.kind === 'mo' ? s.frame?.shapes ?? [] : [])));
+    const inMo = (s: Shape) => (s.kind === 'oval' || (s.kind === 'geo' && s.geo === ORBITAL_LOBE)) && mo.has(s.id);
     for (const s of [...doc.shapes.values()]) if ((s.orb || inMo(s)) && s.lineWidth && lobes.some((w) => same(w, s.lineWidth))) doc.updateShape(s.id, { lineWidth: lobe });
     for (const s of [...doc.shapes.values()]) { if (s.orb || inMo(s)) continue; const patch = withoutKeptShapeLook(s, styles); if (Object.keys(patch).length) doc.updateShape(s.id, patch); }
   } else {

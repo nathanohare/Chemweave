@@ -663,7 +663,7 @@ export class StylePanel {
     if (!drawn.length) return;
     // the fills of all of them together are the phases above; of some of them, picked out in the group, their own
     const all = drawn.length === objects.reduce((t, o) => t + o.parts.filter(shows).length, 0);
-    if (all && blended) {
+    if (all && !lobes) {
       // (the light on a surface is parts of it, each with its own: one amount for them all would leave none)
       this.subheading('Transparency');
       // (the side toward the reader, where the two start out different: it is the one over the structure)
