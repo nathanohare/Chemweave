@@ -66,7 +66,7 @@ export const NICKNAMES: Record<string, string> = Object.assign(Object.create(nul
   IMes: '[C]1N(c2c(C)cc(C)cc2C)C=CN1c1c(C)cc(C)cc1C', SIMes: '[C]1N(c2c(C)cc(C)cc2C)CCN1c1c(C)cc(C)cc1C',
   IPr: '[C]1N(c2c(C(C)C)cccc2C(C)C)C=CN1c1c(C(C)C)cccc1C(C)C', SIPr: '[C]1N(c2c(C(C)C)cccc2C(C)C)CCN1c1c(C(C)C)cccc1C(C)C',
   // π ligands and anionic ones
-  'Cp*': 'C1(C)C(C)=C(C)C(C)=C1C', C5Me5: 'C1(C)C(C)=C(C)C(C)=C1C', Ind: 'C1C=Cc2ccccc12', COD: 'C1=CCCC=CCC1', ethylene: 'C=C', NBD: 'C1=CC2C=CC1C2',
+  'Cp*': 'C1(C)C(C)=C(C)C(C)=C1C', C5Me5: 'C1(C)C(C)=C(C)C(C)=C1C', Ind: 'C1C=Cc2ccccc12', COD: 'C1=CCCC=CCC1', 'η-C2H4': 'C=C', 'η-C2D4': '[2H]C([2H])=C([2H])[2H]', 'η-C2F4': 'FC(F)=C(F)F', NBD: 'C1=CC2C=CC1C2',
   dba: 'O=C(C=Cc1ccccc1)C=Cc1ccccc1', 'p-cymene': 'c1cc(C(C)C)ccc1C', C6Me6: 'c1(C)c(C)c(C)c(C)c(C)c1C',
   acac: 'OC(C)=CC(C)=O', hfac: 'OC(C(F)(F)F)=CC(C(F)(F)F)=O', OPiv: 'OC(=O)C(C)(C)C', TFA: 'OC(=O)C(F)(F)F', OTFA: 'OC(=O)C(F)(F)F',
   // groups on phosphorus in the Ligand Library's drawings (P(3,5-Xyl)2 on Xyl-BINAP, PAd2, P(DTBM)2)
@@ -85,7 +85,7 @@ export const NICKNAMES: Record<string, string> = Object.assign(Object.create(nul
  */
 const L_LIGANDS: Set<string> = new Set(['CO', 'OC', 'THF', 'DMF', 'DMSO', 'Et2O', 'DME', 'MeCN', 'NCMe', 'NCEt', 'NCiPr', 'NCtBu', 'NCCD3', 'HMPA', 'PhCN', 'PPh3', 'PCy3', 'PMe3', 'PEt3', 'PtBu3', 'PnBu3',
   'dppm', 'dppe', 'dppp', 'dppb', 'BINAP', 'Xantphos', 'XPhos', 'SPhos', 'RuPhos', 'JohnPhos', 'DavePhos', 'py', 'bpy', 'bipy',
-  'phen', 'tmeda', 'TMEDA', 'en', 'IMes', 'SIMes', 'IPr', 'SIPr', 'COD', 'NBD', 'ethylene', 'dba', 'p-cymene', 'C6Me6']);
+  'phen', 'tmeda', 'TMEDA', 'en', 'IMes', 'SIMes', 'IPr', 'SIPr', 'COD', 'NBD', 'η-C2H4', 'η-C2D4', 'η-C2F4', 'dba', 'p-cymene', 'C6Me6']);
 // and the Ligand Library's neutral ligands (dppf, dtbbpy, IPr*, 18-crown-6)
 for (const lig of LIGANDS) if (!lig.x) for (const a of lig.abbr) L_LIGANDS.add(a);
 // and those written with the two acid hydrogens they would give up (H2salen, H2TPP)
@@ -2979,6 +2979,14 @@ class LabelBuilder {
     return free.every((n) => n <= 1) && free.filter((n) => n).length <= 2 && !this.g.bonds.some((b) => free[b.a] && free[b.b] && this.g.atoms[b.a].z === 7 && this.g.atoms[b.b].z === 7);
   }
 
+  /** Are its free valences those of double and triple bonds between carbons written with their hydrogens, HCCH, CH2CHCHCH2 or CH2CHMgBr? */
+  pairsUp(): boolean {
+    const free = this.g.atoms.map((a, i) => (a.dummy || a.aromatic || isMetal(a.z) || this.body.has(i) || this.heads.has(i) ? 0 : implicitHydrogens(a.z, this.used(i), a.charge)));
+    if (free.some((n, i) => n > 0 && !(this.g.atoms[i].z === 6 && this.g.atoms[i].hCount))) return false;
+    for (const b of this.g.bonds) { const n = Math.min(free[b.a], free[b.b], 2); free[b.a] -= n; free[b.b] -= n; }
+    return free.every((n) => !n);
+  }
+
   /** Would a carbon or silicon written with some hydrogens be given more (the CH of CHPh on one bond)? */
   fillsWritten(): boolean {
     return this.g.atoms.some((a, i) => (a.z === 6 || a.z === 14) && !a.dummy && !a.aromatic && !!a.hCount && !this.body.has(i) && !this.heads.has(i) && implicitHydrogens(a.z, this.used(i), a.charge) > 0
@@ -5223,6 +5231,12 @@ const BARE_IONS: Record<string, MiniGraph | undefined> = Object.assign(Object.cr
 
 const ALKALI = new Set(['Li', 'Na', 'K', 'Rb', 'Cs', 'Fr']);
 
+/** Whether a borate's boron has one carbon and no other atom but F and O. */
+const organoborate = (g: MiniGraph): boolean => {
+  const at = g.atoms.findIndex((a) => a.z === 5), on = g.bonds.filter((b) => b.a === at || b.b === at).map((b) => g.atoms[b.a === at ? b.b : b.a]);
+  return on.filter((a) => a.dummy || a.z === 6).length === 1 && on.every((a) => a.dummy || [6, 8, 9].includes(a.z));
+};
+
 /** `link`: read to find a bond at each end of it (linkRead), as Me2CO is –CMe2–O– between two atoms, not acetone. */
 /** A di-tert-butylphosphide after another metal, Pd(o-Tol)PtBu2, which no platinum is meant by, and SF6 on a metal, no ligand. */
 const UNTOLD = /^(?:Pd|Ni|Rh|Ir|Ru|Au|Cu|Co|Fe)\S{0,40}(?:PtBu2$|SF6)/;
@@ -5233,7 +5247,7 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0, link = fal
   try {
     r = readLabel(label, ext, charge, mass, link);
     // (a substituted ring's C6H3 is no chain of six carbons, NaOC6H3Me2; nor is PtBu2NMe2 on a bond a platinum with two butyls)
-    if (r.g && !NICKNAMES[label] && ((/C6H[1-4](?!\d)/.test(label) && !r.g.atoms.some((a) => a.aromatic)) || (ext && /^PtBu2N(?:Me2|Et2|H2)$/.test(label)) || UNTOLD.test(label))) r = { g: null, over: [] };
+    if (r.g && !NICKNAMES[label] && ((/C6H[1-4](?!\d)|C10H[1-6](?!\d)/.test(label) && !r.g.atoms.some((a) => a.aromatic)) || (ext && /^PtBu2N(?:Me2|Et2|H2)$/.test(label)) || UNTOLD.test(label))) r = { g: null, over: [] };
   } catch (e) {
     // (a label of thousands of atoms, (CH2)1000000, is not read)
     if (!(e instanceof TooBig)) throw e;
@@ -5561,15 +5575,17 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   // (an oxidation number, Co(III), Pt(IV)Cl4 or [Fe(III)(CN)6], is not iodine or vanadium: not read, so it is flagged; by the text as typed)
   if (!NICKNAMES[label] && writesOxidation(label, ext)) return r;
   if (!NICKNAMES[label]) label = (ext ? null : loosePhosphinite(label)) ?? lewisAdduct(metalFormula(label));
-  if (!ext && !charge && !mass && !NICKNAMES[label]) {
+  if (!ext && !mass && !NICKNAMES[label]) {
     const other = respelled(label), salt = plainSalt(label), borate = borateSalt(label);
-    if (other) return { ...readLabel(other, 0, 0, 0, link), pos: undefined };
+    if (other) return { ...readLabel(other, 0, charge, 0, link), pos: undefined };
+    // (a salt with a charge of its own beside it, CaC2 with 2+, or two ureas' worth of N and CO, is no compound its text tells)
+    if ((charge && (salt || borate)) || label === '(MeNCO)2') return r;
     if (salt) return { ...r, g: parseSmiles(salt) };
     const anion = borate && buildLabel(borate.borate, 0);
-    if (borate && anion?.g && !anion.over.length && !anion.doubt) return { ...r, g: { atoms: [...anion.g.atoms, { z: elementNumber(borate.metal)!, charge: 1, aromatic: false, dummy: false }], bonds: anion.g.bonds } };
+    if (borate && anion?.g && !anion.over.length && !anion.doubt && organoborate(anion.g)) return { ...r, g: { atoms: [...anion.g.atoms, { z: elementNumber(borate.metal)!, charge: 1, aromatic: false, dummy: false }], bonds: anion.g.bonds } };
   }
   // (two metals of a cluster typed as one formula, K4Mo2Cl8 or Re2Cl82−: which metal holds which halide isn't told by its text)
-  if (/^(?:(?:Li|Na|K|Rb|Cs)\d?|\(NH4\)\d?)?(?:Mo|W|Re|Tc|Cr|Ru)2(?:Cl|Br|I|F)[789]/.test(label) && !NICKNAMES[label]) return r;
+  if (/^(?:(?:Li|Na|K|Rb|Cs|Tl)\d?|\(NH4\)\d?)?(?:Mo|W|Re|Tc|Cr|Ru|Rh|Fe|Os|Ir|Ti|V|Nb|Ta)2(?:Cl|Br|I|F)(?:[789]|1\d)/.test(label) && !NICKNAMES[label]) return r;
   const special = NICKNAMES[label] || mass ? undefined : chargedWhole(label, ext, charge);
   if (special !== undefined) { r.g = special; r.oxyanion = charge ? true : undefined; return r; }
   // (a formate, as O2CMe is an acetate; HO2C, with its hydrogen first, is a carboxyl)
@@ -6550,7 +6566,7 @@ function doubtOf(label: string, b: LabelBuilder, g: MiniGraph, ext: number): Lab
   if (g.atoms.length < 2) return undefined;
   if (b.joinsOxygens() && !PEROXIDE.test(label) && (ext || !/SO5$/.test(label))) return 'oxygens';
   // (dinitrogen on a double bond is a diazo group, C=N⁺=N⁻)
-  return label !== 'N2' && (b.fillsAny(true) || (!ext && b.fillsOnMetal()) || b.fillsWritten()) && (ext || (!NICKNAMES[label] && (b.fillsOnMetal() || !b.linker()))) ? 'hydrogens' : undefined;
+  return label !== 'N2' && (b.fillsAny(true) || (!ext && b.fillsOnMetal()) || b.fillsWritten()) && (ext || (!NICKNAMES[label] && !b.pairsUp() && (b.fillsOnMetal() || !b.linker()))) ? 'hydrogens' : undefined;
 }
 
 /** Whether a label written out gives a metal its pair from an atom that has none: a carbon or silicon with all four of its bonds single or to an O (EtO2CCH=CH2, Me4Si), a nitro's N or a sulfone's S. */

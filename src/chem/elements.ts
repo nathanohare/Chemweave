@@ -552,17 +552,48 @@ function oxyanionsBracketed(label: string): string {
   return label.slice(0, from) + oxo + rest;
 }
 
+/** metalAt for a transition metal; −1 where the label's metal is a main-group one, zinc, cadmium or mercury. */
+function transitionAt(label: string): number {
+  const at = metalAt(label);
+  return at >= 0 && !/(?:Mg|Be|Ca|Sr|Ba|Al|Ga|In|Tl|Sn|Pb|Bi|Zn|Cd|Hg)$/.test(label.slice(0, at)) ? at : -1;
+}
+
+/** Ethylene, its deuterated form and tetrafluoroethylene by their formulas, as the ligands NICKNAMES has. */
+const ETHYLENES: Record<string, string> = { C2H4: '(η-C2H4)', 'H2C=CH2': '(η-C2H4)', 'CH2=CH2': '(η-C2H4)', C2D4: '(η-C2D4)', C2F4: '(η-C2F4)' };
+/**
+ * Ethylene written by its formula as a ligand of its own on a transition metal, Pt(C2H4)Cl3−, PdCl2(C2H4) or KPtCl3C2H4, spelled as the
+ * ligand. Only straight after the metal, a halide or another ligand and before one, a count or the label's end: the C2H4 of
+ * Cu(H2N(C2H4)NH2)2 or Pt(C2H4)OMe links two groups.
+ */
+function ethyleneLigands(label: string): string {
+  if (!/C2[HDF]4|CH2=CH2|H2C=CH2/.test(label) || transitionAt(label) < 0) return label;
+  const metal = transitionAt(label);
+  return label.replace(/\((C2[HDF]4|CH2=CH2|H2C=CH2)\)/g, (t, name: string, at: number) => {
+    let depth = 0;
+    for (let i = 0; i < at; i++) depth += label[i] === '(' ? 1 : label[i] === ')' ? -1 : 0;
+    const before = label.slice(0, at), after = label.slice(at + t.length), count = /^\d*/.exec(after)![0], next = after.slice(count.length);
+    // (straight before the metal, (C2H4)2RhCl, or after the metal, a halide or another ligand)
+    const first = at < metal && /^\[?$/.test(before) && /^\[?[A-Z][a-z]?$/.test(label.slice(at + t.length + count.length, metal));
+    const later = at >= metal && (/^\d?$/.test(label.slice(metal, at)) || /(?:Cl|Br|I|F|Cp\*?|\)|[a-z]{2})\d?$/.test(before));
+    const ends = +count > 1 || /^(?:$|[+\-−\](]|(?:Cl|Br|I|F|Cp)(?![a-z])|py|acac|cod|bpy|phen|en)/.test(next);
+    return !depth && (first || (later && ends)) ? ETHYLENES[name] : t;
+  })
+    // (the ligand after its metal, as the electron count reads it)
+    .replace(/^(\[?)(\(η-C2[HDF]4\)\d?)([A-Z][a-z]?)(?![a-z])/, '$1$3$2').replace(/((?:Cl|Br|I)\d?)C2([HDF])4(?=\]?\d?[+\-−]?$)/, '$1(η-C2$24)');
+}
+
 function spellMetal(label: string): string {
   // (small molecules in brackets are a metal's ligands: ((CH3)2CO) alone is left as it is typed)
-  // (ethylene as a ligand by its formula: a C2H4 of a structure is a chain)
-  if (/\((?:C2H4|H2C=CH2|CH2=CH2)\)/.test(label) && metalAt(label) >= 0) label = label.replace(/\((?:C2H4|H2C=CH2|CH2=CH2)\)/g, '(ethylene)');
+  label = ethyleneLigands(label);
   if (/P|SH/.test(label) && metalAt(label) >= 0) {
     // (a phosphinite with its last group in brackets, Ph2PO(tBu); a phosphine oxide, Ph2P(O)Me, joined by its O; and a hydrosulfide, PPh3AuSH)
-    label = label.replace(/\(((?:Ph|Cy|Me|Et)2PO)\((Me|Et|iPr|tBu|nBu|Ph|Bn)\)\)/g, '($1$2)').replace(/\((Ph|Cy|Me|Et)2P\(=?O\)(Me|Et|iPr|tBu|nBu|Ph|Bn)\)/g, '(OP$2$12)')
+    label = label.replace(/\(((?:Ph|Cy|Me|Et)2PO)\((Me|Et|iPr|tBu|nBu|Ph|Bn)\)\)/g, '($1$2)').replace(/\((Ph|Cy|Me|Et)2P\(=?O\)(Me|Et|iPr|tBu|nBu|Ph|Bn)\)/g, '(O=P$2$12)').replace(/\(OP((?:(?:Ph|Cy|Me|Et|iPr|tBu|nBu|Bu|Oct)[23]?){1,3})\)/g, (t, groups: string) => (t === '(OPPh3)' ? t : `(O=P${groups})`))
       .replace(/(Au|Ag|Cu)SH$/, '$1(SH)');
   }
+  // (a tert-butylphosphorus amide in brackets of its own, PdCl2(PtBu2NMe2)2, is no platinum)
+  label = label.replace(/\(PtBu2(N(?:Me|Et)2)\)/g, '(tBu2P$1)');
   // (a thioether after a halide, PdCl2Me2S or CuBrMe2S, is one ligand, no two alkyls and a sulfide)
-  if (/(?:Cl|Br|I)\d?(?:Me|Et)2S$/.test(label) && metalAt(label) >= 0) label = label.replace(/((?:Me|Et)2S)$/, '($1)');
+  if (/(?:Cl|Br|I|OTf|OAc|CN|\))\d?(?:(?:Me|Et)2S|Me2SO)$/.test(label) && transitionAt(label) >= 0) label = label.replace(/((?:Me|Et)2SO?)$/, '($1)');
   const t = oxyanionsBracketed(phosphineBracketed(pseudohalidesBracketed((metalAt(label) < 0 ? label : bracketsInside(label)).replace(/^RHCL(?=\(COD\))/, 'RhCl'))));
   if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
