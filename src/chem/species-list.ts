@@ -299,6 +299,7 @@ const REAGENTS: SpeciesEntry[] = [
   // inorganic acids, oxides and salts whose formulas the formula reader can't put together
   { names: ['H2SO4'], smiles: 'OS(=O)(=O)O', name: 'sulfuric acid', kind: 'reagent' },
   { names: ['H2SO3'], smiles: 'OS(=O)O', name: 'sulfurous acid', kind: 'reagent' },
+  { names: ['H2CO3'], smiles: 'OC(=O)O', name: 'carbonic acid', kind: 'reagent' },
   { names: ['HNO3'], smiles: 'O[N+](=O)[O-]', name: 'nitric acid', kind: 'reagent' },
   { names: ['HNO2'], smiles: 'ON=O', name: 'nitrous acid', kind: 'reagent' },
   { names: ['HCN'], smiles: 'C#N', name: 'hydrogen cyanide', kind: 'reagent' },

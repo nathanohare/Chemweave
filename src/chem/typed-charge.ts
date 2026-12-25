@@ -13,6 +13,18 @@ export function plainSigns(text: string): string {
   return /[⁺⁻]$/.test(text) ? text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[⁺⁻]{1,9}$/, (s) => [...s].map((c) => '0123456789+−'['⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'.indexOf(c)]).join('')) : text;
 }
 
+/**
+ * A label whose charge is typed another way at its end, in superscript characters, as splitCharge reads it in a text box: in
+ * brackets, NH3(+) or SO4(2-), after a caret, Fe^2+ or NH4^+, or with an en dash for the minus, CO2–. Any other label as it is.
+ */
+export function chargeAsUsual(text: string): string {
+  const m = /[A-Za-z0-9)\]](?:\(([2-8]?)([+\-−–])\)|\^([2-8]?)([+\-−–])|(–))\s{0,3}$/.exec(text);
+  if (!m) return text;
+  // (a dash alone is a minus on the line, whose digit before it is told as usual: CO2–, SO42–)
+  if (m[5]) return `${text.slice(0, m.index + 1)}−`;
+  return `${text.slice(0, m.index + 1)}${'⁰¹²³⁴⁵⁶⁷⁸'[Number(m[1] || m[3] || 1)].replace('¹', '')}${(m[2] ?? m[4]) === '+' ? '⁺' : '⁻'}`;
+}
+
 /** A label or formula whose raised charge has its sign first, Fe⁺² or SO₄⁻², with its number first, as the others are written: Fe²⁺, SO₄²⁻. */
 export function numberFirst(text: string): string {
   return /[⁺⁻][²³⁴-⁸]$/.test(text) ? text.slice(0, -2) + text.slice(-1) + text.slice(-2, -1) : text;
