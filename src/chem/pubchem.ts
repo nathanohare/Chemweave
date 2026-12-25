@@ -254,8 +254,8 @@ function boilingTexts(view: unknown): string[] {
 
 /** Whether a source's text gives only the temperature the compound loses its water at, or a glass transition. */
 function noMelting(t: string): boolean {
-  // ("deg C" and "393 K" too)
-  const p = plainDegrees(t), all = [...p.matchAll(/\d(?:\s?[-–]\s?\d{1,4})?\s?(?:°\s?[CFK]|K)(?![A-Za-z])/g)];
+  // ("deg C", "degrees Celsius", "120 C" and "393 K" too)
+  const p = plainDegrees(t), all = [...p.matchAll(/\d(?:\s?[-–]\s?\d{1,4})?\s?(?:°|deg(?:rees?)?\.?)?\s?(?:Celsius|Fahrenheit|kelvin|[CFK])(?![A-Za-z])/gi)];
   return all.some((m) => meltsNot(trimEndChars(p.slice(0, m.index), '0123456789.'), p.slice(m.index + m[0].length))) && readMeltingPoint([t]) === null;
 }
 

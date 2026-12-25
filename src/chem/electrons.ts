@@ -277,7 +277,7 @@ function plainLabel(label: string): { text: string; charge?: number } {
   // (after a lowered count, a plain digit is the charge's: PtCl₄2− and PtCl₄2⁻)
   const end = /(?<count>[₀-₉])\d?[+\-−⁺⁻]{1,8}$/.exec(t) ?? /[⁰¹²³⁴⁵⁶⁷⁸⁹]?[⁺⁻]{1,8}$|[⁰¹²³⁴⁵⁶⁷⁸⁹][+\-−]$/.exec(t);
   // (a raised sign after plain digits is that of plain text, Fe(CO)12⁻ and (PPh3)2Pd2⁺ as Fe(CO)12− and (PPh3)2Pd2+: which digit is the charge's is told there)
-  if (/\d[⁺⁻]$/.test(t) && !end?.groups?.count) return { text: digits(t) };
+  if (/\d[⁺⁻]$/.test(t) && !end?.groups?.count) return { text: lowered(t.slice(0, -1)) + digits(t.slice(-1)) };
   const at = end ? end.index + (end.groups?.count ? 1 : 0) : t.length, body = lowered(t.slice(0, at)), typed = digits(t.slice(at));
   if (!typed || body.includes(']')) return { text: body.replace(/\][⁰¹²³⁴⁵⁶⁷⁸⁹]?[⁺⁻]{1,8}/g, digits) + typed };
   const size = /^\d/.test(typed) ? Number(typed[0]) : typed.length;

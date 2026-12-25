@@ -220,11 +220,11 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
   let other: { c: number; how: Change } | null = null;
   for (const raw of texts) {
     const t = joinedMinus(plainDegrees(withLeadingZero(oneSpace(raw))));
-    let last = 0, denied = false, kept = 0;
+    let last = 0, denied = false, kept = 0, skipped: { c: number; f: boolean } | null = null;
     for (const [k, m] of temperatures(t).entries()) {
       const end = m.index + m[0].length, at = end - m[0].length + m[0].indexOf(m[1]);
       // (its clause so far, back to the last temperature: never more than 200 characters)
-      const since = t.slice(Math.max(last, at - 200), at), cut = Math.max(since.lastIndexOf(';'), since.search(/\.\s(?=[A-Z][^.]*$)/)), before = since.slice(cut + 1);
+      const since = t.slice(Math.max(last, at - 200), at), cut = Math.max(since.lastIndexOf(';'), since.replace(/\bequiv\./g, 'equiv ').search(/\.\s(?=[A-Z][^.]*$)/)), before = since.slice(cut + 1);
       // (nor one it is said not to decompose at, "no decomposition below 150 °C")
       denied = deniedAt(before) || (denied && WITH_DENIED.test(since));
       last = end;
@@ -237,9 +237,12 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
       if (k && /\bwhich melts/i.test(before)) continue;
       if (!first && !/melt|\bm\.? ?p\b|fusion/i.test(before) && !(cut >= 0 && startsValue(before, t.slice(end, end + 80)))) continue;
       // (nor one it loses its water at, or a glass transition)
-      if (meltsNot(before, t.slice(end, end + 80))) continue;
+      const here = { c: celsiusOf(m), f: /F|fahr/i.test(m[0]) };
+      if (meltsNot(before, t.slice(end, end + 80))) { skipped = here; continue; }
+      // (nor that temperature again in another unit, "Tg 105 °C; (221 °F)")
+      if (skipped && skipped.f !== here.f && /^\s*\($/.test(before) && Math.abs(skipped.c - here.c) <= 1.5) continue;
       kept++;
-      const change = changeAt(before, t.slice(end, end + 80)), c = celsiusOf(m);
+      const change = changeAt(before, t.slice(end, end + 80)), { c } = here;
       // (nor is "100 °C (sublimes)" taken before one another source gives)
       if (!change?.only && change?.how !== 'sublimes') return change ? { c, how: change.how } : { c };
       other ??= { c, how: change.how };
