@@ -66,14 +66,15 @@ export function hasTwoSides(g: MiniGraph, drawn = 2, own: { radical?: boolean; g
   let settled = true;
   const settle = (from: number[]): number[] => {
     let kind = from;
-    for (let round = 0, kinds = new Set(kind).size; ; round++) {
-      if (round === MOST_ROUNDS) { settled = false; break; }
+    let kinds = new Set(kind).size;
+    for (let round = 0; round < MOST_ROUNDS; round++) {
       const was = kind;
       kind = numbered(g.atoms.map((_, k) => `${was[k]}|${next[k].map((n) => `${order(n)}:${was[n.to]}`).sort().join()}`));
       const now = new Set(kind).size;
-      if (now === kinds) break;
+      if (now === kinds) return kind;
       kinds = now;
     }
+    settled = false;
     return kind;
   };
   let kind = settle(numbered(g.atoms.map((a, k) => (k === at ? 'label' : `${form[k]}:${a.dummy ? a.generic ?? '*' : ''}:${a.rad ?? 0}`))));

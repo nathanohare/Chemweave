@@ -5,7 +5,6 @@ import { expandBetween } from '../src/chem/expand-bridge';
 import { expandInPlace, expandWithMolblock, inPlaceSmiles } from '../src/chem/expand';
 import { toMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
-import { unsaidWedges } from '../src/chem/label-sides';
 import { molExportNotes, molNoteSentences, writeMolFile } from '../src/io/chem-formats';
 import { Doc, type BondDisplay } from '../src/model';
 
@@ -163,9 +162,9 @@ describe('a label with two groups on its atom, between two bonds', () => {
     const { doc, id } = chain('CX2');
     for (const n of [200, 20000]) {
       doc.edit('Group', () => doc.updateAtom(id, { group: big(n) }));
-      unsaidWedges(doc, doc.atoms.get(id));
+      flagged({ doc, id });
       const t = performance.now();
-      expect(unsaidWedges(doc, doc.atoms.get(id))).toHaveLength(1);
+      expect(flagged({ doc, id })).toBe(true);
       expect(performance.now() - t, String(n)).toBeLessThan(1000);
     }
   });
