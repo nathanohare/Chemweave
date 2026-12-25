@@ -3590,6 +3590,14 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           return { ...t, id: mine.id };
         }));
       }
+      // (a table's name with its sheet before it, in our copy: not one the file gives that sheet for its own, which the name with the sheet then means)
+      const tableSaved = ({ sheet, name }: { sheet: string; name: string }): boolean => {
+        const low = name.toLowerCase(), on = sheet.toLowerCase(), has = (x: { tables?: { name: string }[] } | undefined) => !!x?.tables?.some((t) => t.name.toLowerCase() === low);
+        if (definedNames.some((d) => d.getAttribute('name')?.toLowerCase() === low && allSheetEls[Number(d.getAttribute('localSheetId') ?? NaN)]?.getAttribute('name')?.toLowerCase() === on)) return false;
+        // (a sheet given another name in Excel is not in our copy under it)
+        const at = model?.sheets.find((x) => x.name.toLowerCase() === on);
+        return at ? has(at) : !!model?.sheets.some(has);
+      };
       const pivots: PivotTable[] = [];
       for (const [rid, r] of pkg.rels(path!)) {
         if (r.type !== PIVOT_REL.table) continue;
@@ -3600,7 +3608,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const file = keepPivot(pkg, td!, cacheDoc!, cacheTarget!, got, pivotFormats, keptPivotCaches);
         const mine = ms?.pivots?.find((p) => p.name === got.name);
-        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ownNumber(ms?.pivotEnds, mine.name), (n) => !!model?.sheets.some((x) => x.tables?.some((t) => t.name.toLowerCase() === n.toLowerCase())))) {
+        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ownNumber(ms?.pivotEnds, mine.name), tableSaved)) {
           // (where its report is now, as Excel's file says: Excel may have laid it out again, smaller or
           // bigger, so a refresh or Clear All here takes away only the cells that are the report's now,
           // not those it had when saved here, which can hold what was typed in Excel since). Only the

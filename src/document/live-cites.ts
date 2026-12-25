@@ -144,8 +144,9 @@ const cslMarked = (item: Json): Marked => ({
  * keeps them. Where the manager's have none, tags in a text were typed here, and are a change.
  */
 function withoutKeptTags(r: Reference, had: Marked): Reference {
-  // (spaces at its ends or two together are no tags)
-  const bare = (k: keyof Marked) => (untagged(had[k]) === had[k].replace(/\s+/g, ' ').trim() ? r[k] : untagged(r[k]));
+  // (spaces at its ends or two together are no tags, nor is a character's code, as &amp;, in a text that was changed here)
+  const plain = (s: string) => untagged(s) === s.replace(/\s+/g, ' ').trim();
+  const bare = (k: keyof Marked) => (plain(had[k]) || (r[k] !== had[k] && plain(had[k].replace(/&(?:amp|quot|apos|nbsp);/g, ' '))) ? r[k] : untagged(r[k]));
   return { ...r, title: bare('title'), journal: bare('journal'), publisher: bare('publisher') };
 }
 

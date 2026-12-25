@@ -346,10 +346,10 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
  * Excel's block may end above ours; a name stays a name. Hidden items count only on fields placed
  * on an axis, and only items the file's cache still lists (`items`: each field's shared items, by
  * key): the writer leaves the others out. Anything else Excel changed makes them differ.
- * `wroteEnd`: the last row of the block as written (the model keeps it), when known. `isTable`: whether a name is a
- * table's, which means the same with a sheet before it, as another program may write it, and without.
+ * `wroteEnd`: the last row of the block as written (the model keeps it), when known. `isTable`: whether a name
+ * with a sheet before it is a table's, which means the same without the sheet, as another program may write it.
  */
-export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, readonly string[]>, wroteEnd?: number, isTable?: (name: string) => boolean): boolean {
+export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, readonly string[]>, wroteEnd?: number, isTable?: (own: { sheet: string; name: string }) => boolean): boolean {
   // (with what Excel can change and its file says: the layout, subtotals, grand totals, where the
   // values go, the sort, the text for empty cells and the value fields' names)
   const axisOf = (p: PivotTable) => new Set([...p.rows, ...p.cols, ...p.filters]);
@@ -373,7 +373,7 @@ export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Recor
     // Excel's change: a source shortened over rows that hold records is Excel's, coordinators #773)
     if (wroteEnd !== undefined && y.range.r2 !== Math.min(wroteEnd, x.range.r2)) return false;
   } else {
-    const named = (p: PivotTable) => { const text = p.source.trim().replace(/^=/, ''), own = sheetName(text); return (own && isTable?.(own.name) ? own.name : text).toLowerCase(); };
+    const named = (p: PivotTable) => { const text = p.source.trim().replace(/^=/, ''), own = sheetName(text); return (own && isTable?.(own) ? own.name : text).toLowerCase(); };
     if (x || y || named(a) !== named(b)) return false;
   }
   // the hidden items, in any order

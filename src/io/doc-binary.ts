@@ -279,7 +279,7 @@ type CodeAt = 'slash' | 'switch' | 'quotes' | 'escaped' | 'text';
  * What a field met in an outer field's instruction shows is part of that instruction, not text.
  */
 class FieldStack {
-  private all: { inCode: boolean; code: string; seen: string; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt; /** Whether a bracket put in with Insert > Symbol opened what its switch holds. */ signed?: boolean }[] = [];
+  private all: { inCode: boolean; code: string; seen: string; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt; /** The brackets open in what its switches hold: whether each was put in with Insert > Symbol. */ open?: boolean[] }[] = [];
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
   private codes: FieldStack['all'] = [];
   private links: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
@@ -1133,10 +1133,15 @@ class DocReader {
   }
 
   /** The next character of a field's instruction, onto what is read of it (codeChar). */
-  private readCode(c: Chp, ch: string, field: { seen: string; sw?: CodeAt; signed?: boolean }): void {
+  private readCode(c: Chp, ch: string, field: { seen: string; sw?: CodeAt; open?: boolean[] }): void {
     // (a character put in with Insert > Symbol, which the text has as a "(": the sign it shows, but for one of a font such as Wingdings)
     const sign = c.special && ch === '(' && c.symbol ? this.shownChar(c, ch).text : null;
-    if (sign === null) { field.seen += this.codeChar(c, ch, field); return; }
+    if (sign === null) {
+      const at = field.sw;
+      field.seen += this.codeChar(c, ch, field);
+      if (at === 'switch' || at === 'text') { if (ch === '(') (field.open ??= []).push(false); else if (ch === ')') field.open?.pop(); }
+      return;
+    }
     // (which has no character of its own to show here: it is left out, with a backslash before it)
     if (!sign || /[\ue000-\uf8ff]/.test(sign)) {
       if (field.sw === 'slash' || field.sw === 'escaped') { field.sw = field.sw === 'slash' ? 'text' : 'quotes'; field.seen = field.seen.slice(0, -1); }
@@ -1148,13 +1153,13 @@ class DocReader {
       if (!/[\\(),;]/.test(sign)) field.seen = field.seen.slice(0, -1);
     }
     // (one that is a bracket itself opens what the switch holds)
-    else if (field.sw === 'switch' && sign === '(') { field.sw = 'text'; field.signed = true; }
+    else if (field.sw === 'switch' && sign === '(') { field.sw = 'text'; (field.open ??= []).push(true); }
     // (a quote mark opens and closes as a typed one does)
     else if (field.sw === 'escaped') field.sw = 'quotes';
     else if (sign === '"' && field.sw === 'quotes') field.sw = 'switch';
     else if (sign === '"' && field.sw === 'switch') field.sw = 'quotes';
     // (a backslash, comma or bracket in what a switch holds is text, not the start of another, nor what parts or ends it; but one put in this way ends what one opened)
-    else if (field.sw === 'text' && /[\\(),;]/.test(sign) && !(sign === ')' && field.signed)) field.seen += '\\';
+    else if (field.sw === 'text' && /[\\(),;]/.test(sign)) { if (sign === ')' && field.open?.at(-1)) field.open.pop(); else field.seen += '\\'; }
     else if (sign === '\\' && field.sw === 'quotes') field.sw = 'escaped';
     field.seen += sign;
   }

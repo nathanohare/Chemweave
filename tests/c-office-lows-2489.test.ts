@@ -8,10 +8,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { newDocument } from '../src/document/document';
 import { cslFromRef, refFromCsl } from '../src/document/live-cites';
-import { untagged } from '../src/document/references';
+import { plainTitle, untagged } from '../src/document/references';
 import { readDoc } from '../src/io/doc-binary';
 import { writeDocx } from '../src/io/docx-write';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { overlaidText } from '../src/io/phonetic';
 import { samePivot } from '../src/io/xlsx-pivot';
 import * as rt from '../src/richtext';
 import { filterValue } from '../src/sheet/filter-value';
@@ -36,6 +37,10 @@ describe('a citation manager\'s record with spaces at its ends or two together',
     const made = (change: object) => cslFromRef({ ...refFromCsl(item), ...change, ...zotero(item) } as never);
     expect(made({ title: 'A <i>B</i>' })).toMatchObject({ title: 'A <i>B</i>' });
     expect(made({ publisher: 'Example &amp; Press' })).toMatchObject({ publisher: 'Example &amp; Press' });
+    // (also where the manager's own has a character's code)
+    const coded = { id: 1, type: 'book', title: 'A &amp; B' };
+    expect(cslFromRef({ ...refFromCsl(coded), title: 'A & <i>B</i>', ...zotero(coded) } as never)).toMatchObject({ title: 'A & <i>B</i>' });
+    expect(cslFromRef({ ...refFromCsl(coded), title: 'A &amp; B', ...zotero(coded) } as never)).toEqual(coded);
     // (and one not changed stays as the manager wrote it)
     expect(made({})).toEqual(item);
   });
@@ -72,6 +77,12 @@ describe('a comma or bracket of Insert ▸ Symbol in an equation field', () => {
     const inst = ' EQ \\o@a,b@', look = (c: string) => [0x55, 0x08, 1, 0x09, 0x6a, 1, 0, c.charCodeAt(0), 0], at = (n: number) => [n + 2, n + 3] as const;
     const both = makeDoc([{ text: `x\x13${inst.replace(/@/g, '(')}\x15y\r`, runs: [[...at(inst.indexOf('@')), look('(')], [...at(inst.lastIndexOf('@')), look(')')]] }], [], undefined, {}, [], [], [], ['Times New Roman', 'Arial']);
     expect(rt.plainText(readDoc(both).doc.runs)).toBe('xaby');
+    // (and only that one: a bracket put in so in what a typed bracket opened is text)
+    const put = (n: number, c: string) => [...at(n), look(c)] as const;
+    const inside = ' EQ \\o@a(b%),c@', nested = makeDoc([{ text: `x\x13${inside.replace(/[@%]/g, '(')}\x15y\r`, runs: [put(inside.indexOf('@'), '('), put(inside.indexOf('%'), ')'), put(inside.lastIndexOf('@'), ')')] as never }], [], undefined, {}, [], [], [], ['Times New Roman', 'Arial']);
+    expect(rt.plainText(readDoc(nested).doc.runs)).toBe('xa(b))cy');
+    // (a backslash that is text, before a comma in brackets, makes no comma of one)
+    expect(overlaidText('EQ \\o(f(a\\\\,b))')).toBeNull();
   });
 });
 
@@ -79,6 +90,7 @@ describe('a title with an unclosed <a> and </a + b> in its text', () => {
   it('keeps both', () => {
     expect(untagged('radius <a> and </a + b> in water')).toBe('radius <a> and </a + b> in water');
     expect(untagged('<a>radius</a >')).toBe('radius');
+    for (const end of ['</a href="q">', '</a href = "q">', '</a href=q>']) expect(plainTitle(`<a>radius${end}`), end).toBe('radius');
     expect(untagged('<a>radius</a href="q">')).toBe('radius');
   });
 });
@@ -99,6 +111,7 @@ describe('an e-mail sent on from Outlook whose generator is on two lines', () =>
     expect(mail('Microsoft Word 15\n(filtered medium)')).toBe('abc');
     expect(mail('Microsoft Word 15 (filtered\n medium)')).toBe('abc');
     expect(mail('Microsoft Word 15\n(filtered)')).toBe('ac');
+    expect(mail('Microsoft Word 15 (filtered medium)"><meta name=ProgId content="Word.Document')).toBe('abc');
   });
 });
 
@@ -136,7 +149,7 @@ function book(source: string): Workbook {
 describe('a PivotTable of a table, whose source another program gave a sheet', () => {
   it('is still the one saved here', async () => {
     const pt = (source: string) => book(source).sheet.pivots![0];
-    const table = (n: string) => n.toLowerCase() === 'runs';
+    const table = (own: { sheet: string; name: string }) => own.name.toLowerCase() === 'runs';
     expect(samePivot(pt('=Runs'), pt('=Sheet1!Runs'), '', undefined, undefined, table)).toBe(true);
     expect(samePivot(pt('=Runs'), pt('=Sheet1!Runs'), '', undefined, undefined, () => false)).toBe(false);
     // through a file: what only Chemweave's own copy says (its id) is still there
@@ -147,6 +160,11 @@ describe('a PivotTable of a table, whose source another program gave a sheet', (
     files[part] = strToU8(now);
     const back = (await readXlsx(zipSync(files))).book.sheets[0].pivots!;
     expect(back.map((p) => [p.id, p.source])).toEqual([[wb.sheet.pivots![0].id, '=Runs']]);
+    // (but not where the other program gave the sheet a name of its own that is the table's here)
+    const names = strFromU8(files['xl/workbook.xml']), own = '<definedName name="Runs" localSheetId="0">Sheet1!$A$1:$B$3</definedName>';
+    files['xl/workbook.xml'] = strToU8(names.includes('<definedNames>') ? names.replace('<definedNames>', `<definedNames>${own}`) : names.replace('</sheets>', `</sheets><definedNames>${own}</definedNames>`));
+    const theirs = (await readXlsx(zipSync(files))).book.sheets[0].pivots!;
+    expect(theirs.map((p) => p.source)).toEqual(['=Sheet1!Runs']);
   });
 });
 
@@ -216,7 +234,7 @@ describe('a text effect kept in a document that is no sound XML', () => {
     const good = '<w14:ligatures w14:val="standard"/>';
     expect(await file(good)).toContain(good);
     // another namespace, a DOCTYPE inside, and what Chromium puts in XML it could not read to its end
-    for (const bad of ['<w14:ligatures xmlns:w14="urn:example" w14:val="standard"/>', '<w14:ligatures w14:val="standard"><!DOCTYPE x></w14:ligatures>', '<w14:ligatures w14:val="standard"><parsererror/></w14:ligatures>']) {
+    for (const bad of ['<w14:ligatures xmlns:w14="urn:example" w14:val="standard"/>', '<w14:ligatures w14:val="standard"><!DOCTYPE x></w14:ligatures>', '<w14:ligatures w14:val="standard"><parsererror/></w14:ligatures>', '<w14:ligatures w14:val="standard"><y:other xmlns:y="urn:example"/></w14:ligatures>']) {
       const got = await file(bad);
       expect(got, bad).not.toMatch(/ligatures|DOCTYPE/);
       expect(xml(got).getElementsByTagName('parsererror')).toHaveLength(0);
