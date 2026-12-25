@@ -9,7 +9,7 @@ import { buttonFor, under } from './command-button';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { paletteRows } from './palette-ui';
-import { SheetView, colShut, rowShut, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS, textPad } from './sheet-view';
+import { SheetView, type SheetPlace, colShut, rowShut, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS, textPad } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { soundContents } from '../io/clip-check';
@@ -325,7 +325,7 @@ export class SheetMode {
     };
     this.formatting = new SheetFormatting({
       view: this.view,
-      edit: (label, fn) => this.edit(label, fn),
+      edit: (label, fn, on) => this.editOn(label, fn, on),
       flash: (m, ms) => this.host.flash(m, ms),
     });
     this.charts = new SheetCharts({
@@ -368,7 +368,7 @@ export class SheetMode {
     });
     this.page = new SheetPage({
       view: this.view,
-      edit: (label, fn, on) => (on ? this.editSheet(on, label, fn) : this.edit(label, fn)),
+      edit: (label, fn, on) => this.editOn(label, fn, on),
       flash: (m, ms) => this.host.flash(m, ms),
     });
     this.formulas = new SheetFormulas({
@@ -385,7 +385,7 @@ export class SheetMode {
     this.pivots = new SheetPivots({ view: this.view, flash: (m, ms) => this.host.flash(m, ms) });
     this.queries = new SheetQueries({ view: this.view, flash: (m, ms) => this.host.flash(m, ms) });
     this.compounds = new SheetCompounds({ view: this.view, flash: (m, ms) => this.host.flash(m, ms), edit: (label, fn) => this.edit(label, fn), editSheet: (s, label, fn) => this.editSheet(s, label, fn) });
-    const basic = { view: this.view, edit: (label: string, fn: (s: Sheet) => void): boolean => this.edit(label, fn), flash: (m: string, ms?: number) => this.host.flash(m, ms) };
+    const basic = { view: this.view, edit: (label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean => this.editOn(label, fn, on), flash: (m: string, ms?: number) => this.host.flash(m, ms) };
     this.look = new SheetLook(basic);
     this.outline = new SheetOutline({ ...basic, edit: (label, fn, after) => this.edit(label, fn, after), editSheet: (s, label, fn, sel) => this.editSheet(s, label, fn, sel), table: (at) => (this.view.sheet ? this.tableAt(at) : null) });
     this.sparks = new SheetSparklines(basic);
@@ -1396,6 +1396,14 @@ export class SheetMode {
     wb.edit(label, () => fn(s), sel ? { sheet: s, sel } : undefined, after ? () => ({ sheet: s, sel: after() }) : undefined);
     if (wb === this.book) { this.view.refresh(); this.schedulePanel(); } else this.host.changed(wb);
     return true;
+  }
+
+  /** A window's answer: one undoable change where it was opened (`on`), said when that is gone; with no `on`, to the sheet showing. */
+  private editOn(label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean {
+    if (!on) return this.edit(label, fn);
+    const wb = on.sheet.wb, gone = !this.host.isOpen(wb) ? 'its workbook was closed' : !wb.sheets.includes(on.sheet) ? 'its sheet was deleted' : '';
+    if (gone) this.host.flash(`${label} was not done: ${gone}.`, 6000);
+    return !gone && this.editSheet(on.sheet, label, fn, on.sel);
   }
 
   /** Format Painter: the formats of the cells selected (null with no sheet). */
@@ -3629,7 +3637,7 @@ export class SheetMode {
 
   private async askSize(kind: 'row' | 'col'): Promise<void> {
     const v = this.view, s = v.sheet!;
-    const R = v.sel.range, areas = v.areas();
+    const on = v.place(), R = v.sel.range, areas = v.areas();
     const size = (i: number) => (kind === 'row' ? v.rowHeight(i) : v.colWidth(i));
     const cur = size(kind === 'row' ? R.r1 : R.c1);
     // (empty where they differ, as Excel shows it: OK with nothing typed changes none)
@@ -3644,7 +3652,7 @@ export class SheetMode {
     if (!ans || !Number.isFinite(n) || n < 0) return;
     const shut = Math.round(n) === 0 && (kind === 'row' ? 'Hide Rows' : 'Hide Columns');
     // (on the sheet it was asked for, whichever is showing now)
-    this.editSheet(s, shut || (kind === 'row' ? 'Row Height' : 'Column Width'), (sh) => sizeLines(sh, kind, areas.map((a) => [kind === 'row' ? a.r1 : a.c1, this.reachOf(a, kind, sh)]), Math.min(2000, n)), R);
+    this.editOn(shut || (kind === 'row' ? 'Row Height' : 'Column Width'), (sh) => sizeLines(sh, kind, areas.map((a) => [kind === 'row' ? a.r1 : a.c1, this.reachOf(a, kind, sh)]), Math.min(2000, n)), on);
     v.focus();
   }
 

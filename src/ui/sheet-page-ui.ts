@@ -3,7 +3,7 @@
 // Setup window and the Header and Footer window.
 
 import { popupMenu } from './sheet-view';
-import type { SheetView } from './sheet-view';
+import type { SheetPlace, SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import { inchesRead, inchesShown, inchesText, lengthUnit } from './length-unit';
 import type { Sheet } from '../sheet/workbook';
@@ -17,8 +17,8 @@ import { defaultPaper } from '../print-layout';
 
 export interface PageHost {
   readonly view: SheetView;
-  /** `on`: the sheet a window was opened on, which may no longer be the one showing. */
-  edit(label: string, fn: (s: Sheet) => void, on?: Sheet): boolean | void;
+  /** `on`: where a window was opened (SheetView.place), for its answer: that sheet may no longer be the one showing. */
+  edit(label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean | void;
   flash(msg: string, ms?: number): void;
 }
 
@@ -48,10 +48,9 @@ export class SheetPage {
   private get sheet(): Sheet { return this.view.sheet!; }
   get setup(): PageSetup | null { return this.sheet.pageSetup; }
 
-  /** Change part of the page setup (one undo step). `on`: the sheet a window was opened on, whichever is showing now. */
-  set(label: string, patch: Partial<PageSetup>, on?: Sheet): void {
-    const done = this.host.edit(label, (s) => s.setPageSetup(withSetup(s.pageSetup, patch)), on);
-    if (done === false && on && !on.wb.sheets.includes(on)) this.host.flash(`${label} was not changed: its sheet was deleted.`, 6000);
+  /** Change part of the page setup (one undo step). `on`: where a window was opened, whichever sheet is showing now. */
+  set(label: string, patch: Partial<PageSetup>, on?: SheetPlace): void {
+    this.host.edit(label, (s) => s.setPageSetup(withSetup(s.pageSetup, patch)), on);
   }
 
   marginsMenu(x: number, y: number): void {
@@ -181,7 +180,7 @@ export class SheetPage {
   }
 
   async scaleWindow(): Promise<void> {
-    const on = this.sheet, got = await ask('Scale', [{ name: 'scale', label: 'Print at', value: String(this.setup?.scale ?? 100), type: 'number', unit: '% of its size' }], { ok: 'Set', note: 'From 10% to 400%. This turns off Fit to pages.' });
+    const on = this.view.place(), got = await ask('Scale', [{ name: 'scale', label: 'Print at', value: String(this.setup?.scale ?? 100), type: 'number', unit: '% of its size' }], { ok: 'Set', note: 'From 10% to 400%. This turns off Fit to pages.' });
     if (!got) return;
     const n = Math.round(Number(got.scale));
     if (!Number.isFinite(n) || n < 10 || n > 400) { this.host.flash('The scale is a percentage from 10 to 400.'); return; }
@@ -197,7 +196,7 @@ export class SheetPage {
   }
 
   async printTitles(): Promise<void> {
-    const on = this.sheet, ps = on.pageSetup;
+    const on = this.view.place(), ps = this.setup;
     const got = await ask('Print Titles', [
       { name: 'rows', label: 'Rows to repeat at top', value: rowsText(ps?.titleRows), placeholder: '$1:$1', help: 'Rows printed at the top of every page, such as a table\'s header row.' },
       { name: 'cols', label: 'Columns to repeat at left', value: colsText(ps?.titleCols), placeholder: '$A:$A', help: 'Columns printed at the left of every page, such as compound numbers.' },
@@ -214,7 +213,7 @@ export class SheetPage {
 
   /** The Page Setup window, with everything on it. */
   async pageSetupWindow(focus?: 'margins'): Promise<void> {
-    const on = this.sheet, ps = on.pageSetup ?? {};
+    const on = this.view.place(), ps = this.setup ?? {};
     const m = ps.margins ?? DEFAULT_MARGINS;
     const unit = lengthUnit();
     const fields: Field[] = [
@@ -282,7 +281,7 @@ export class SheetPage {
 
   /** The Header and Footer window: three parts each, codes typed as &[Page], &[Pages], &[Date]… */
   async headerFooter(): Promise<void> {
-    const on = this.sheet, ps = on.pageSetup ?? {};
+    const on = this.view.place(), ps = this.setup ?? {};
     const words = (h: HeaderFooter | undefined, k: keyof HeaderFooter) => codesToWords(h?.[k] ?? '');
     const SUGGEST = ['&[Page]', 'Page &[Page]', 'Page &[Page] of &[Pages]', '&[Tab]', '&[File]', '&[Date]', '&[Time]', '&[Date] &[Time]', 'Confidential', 'Prepared by '];
     const part = (prefix: string, label: string, h: HeaderFooter | undefined, first = false): Field[] => (['left', 'center', 'right'] as const).map((k) => ({

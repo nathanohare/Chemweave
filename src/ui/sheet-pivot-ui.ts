@@ -115,7 +115,9 @@ export class SheetPivots {
       const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `The PivotTable report would overwrite existing cell data (${rangeName(R)}). Replace it?` });
       if (!ok) return false;
       if (this.view.wb !== wb || !wb.sheets.includes(s) || s.pivots.find((p) => p.id === pt.id) !== was) { this.host.flash(`${label} was not done: ${this.view.wb !== wb ? 'another workbook is showing now' : 'the PivotTable was changed meanwhile'}.`, 6000); return false; }
-      // (looked at again after the question: the sheet may change while it is open)
+      // (looked at again after the question: the sheet may change while it is open, and data added may make the report larger)
+      const again = reportOf(wb, s, pt);
+      if (typeof again === 'string' || rangeName(reportRange(pt, again)) !== rangeName(R)) { this.host.flash(typeof again === 'string' ? again : `${label} was not done: the data changed meanwhile, and the report now takes other cells. Try again.`, 6000); return false; }
       const now = placeProblem(s, pt, R);
       if (now) { this.host.flash(now, 6000); return false; }
     }
@@ -503,6 +505,13 @@ export class SheetPivots {
     popupMenu(x, y, items);
   }
 
+  /** Whether a window's PivotTable is still as it was when the window opened; says so when not. */
+  private same(of: SheetPivots['fieldsOf'], pt: PivotTable, label: string): boolean {
+    if (this.current(of)?.pt === pt) return true;
+    this.host.flash(`${label} was not done: the PivotTable was changed or closed meanwhile.`, 6000);
+    return false;
+  }
+
   /** Tick the items of a field that the report counts (Excel's filter drop-down). */
   private async filterItems(field: string, src: PivotSource): Promise<void> {
     const of = this.fieldsOf, c = this.current(of);
@@ -512,7 +521,7 @@ export class SheetPivots {
     if (items.length > 200) { this.host.flash(`${field} has ${items.length} different items: too many to list. Filter the source instead.`); return; }
     const names = itemNames(items);
     const got = await ask(`Filter: ${field}`, items.map((it, k) => ({ name: `i${k}`, label: names[k], value: String(!hidesItem(hid, it.key)), type: 'checkbox' as const })), { ok: 'Apply Filter', note: 'Clear the items to exclude from the report.' });
-    if (!got) return;
+    if (!got || !this.same(of, c.pt, `Filter ${field}`)) return;
     const off = new Set(items.filter((_, k) => got[`i${k}`] !== 'true').map((it) => it.key));
     const hidden = hiddenList(items.map((it) => it.key), (k) => off.has(k));
     if (off.size === items.length) { this.host.flash('Keep at least one item checked.'); return; }
@@ -539,7 +548,7 @@ export class SheetPivots {
       { name: 'show', label: 'Show values as', value: vf.showAs ?? 'normal', options: (Object.keys(SHOW_AS_LABELS) as ShowAs[]).map((k) => ({ value: k, label: SHOW_AS_LABELS[k] })) },
       { name: 'fmt', label: 'Number Format', value: vf.numFmt ?? '', placeholder: 'General', suggestions: ['0', '0.0', '0.00', '#,##0', '0%', '0.0%', '0.00E+00'] },
     ], { note: `Source Name: ${vf.field}` });
-    if (!got) return;
+    if (!got || !this.same(of, c.pt, 'Value Field Settings')) return;
     const fn = got.fn as PivotFn;
     const next: PivotValueField = { field: vf.field, fn, ...(got.show !== 'normal' ? { showAs: got.show as ShowAs } : {}), ...(got.fmt.trim() ? { numFmt: got.fmt.trim() } : {}) };
     // a caption left as it was follows the new summary ("Sum of" becomes "Average of")

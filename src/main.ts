@@ -6609,12 +6609,12 @@ async function copySvgOfSelection(): Promise<void> {
 let lastTurn = { angle: '90', dir: 'cw' };
 async function rotateDialog(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.rotate); return; }
-  const here = sameDrawing('The rotation', 'applied');
+  const here = sameDrawing('The rotation', 'applied'), picked = sameSelection('The rotation');
   const r = await ask('Rotate', [
     { name: 'angle', label: 'Angle', value: lastTurn.angle, unit: 'degrees', type: 'number' },
     { name: 'dir', label: 'Direction', value: lastTurn.dir, options: [{ value: 'cw', label: 'Clockwise' }, { value: 'ccw', label: 'Counterclockwise' }] },
   ], { ok: 'Rotate' });
-  if (!r || here.left()) return;
+  if (!r || here.left() || picked.changed()) return;
   const a = parseFloat(r.angle);
   if (!Number.isFinite(a)) { flash('Type the angle in degrees.'); return; }
   lastTurn = { angle: r.angle, dir: r.dir };
@@ -6625,7 +6625,7 @@ async function scaleDialog(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.scale); return; }
   const L = editor.selectionBondLength();
   const shown = L ? L.toFixed(1) : '';
-  const here = sameDrawing('The scaling', 'applied');
+  const here = sameDrawing('The scaling', 'applied'), picked = sameSelection('The scaling');
   const r = await ask('Scale', [
     { name: 'pct', label: 'Size', value: '100', unit: '%', type: 'number' },
     ...(L ? [{ name: 'len', label: 'or bond length', value: shown, unit: 'pt', type: 'number' as const }] : []),
@@ -6633,7 +6633,7 @@ async function scaleDialog(): Promise<void> {
     ok: 'Scale',
     note: L ? `The selected bonds are ${shown} pt long; the drawing's standard is ${doc.style.bondLength.toFixed(1)} pt. Change either box.` : undefined,
   });
-  if (!r || here.left()) return;
+  if (!r || here.left() || picked.changed()) return;
   const f = scaleFactor(r.pct, r.len, shown, L);
   if (!Number.isFinite(f) || f <= 0) { flash('Type a size above zero.'); return; }
   editor.scaleSelection(f);
@@ -11489,11 +11489,11 @@ function customShowMenu(anchor: HTMLElement): void {
 
 /** File > Export > Batch Convert: many structure files to one format, in a zip or a folder. */
 async function batchConvert(): Promise<void> {
+  // (the drawing it was asked in, whichever is showing once it is answered)
+  const style = { ...doc.style };
   const files = await openManyBytesDialog('Drawings and structure files', BATCH_INPUTS).catch(async (e) => { await showError(String(e)); return []; });
   if (!files.length) return;
   const desktopApp = isTauri() && !iPadApp;
-  // (the drawing it was asked in, whichever is showing once it is answered)
-  const style = { ...doc.style };
   const v = await ask(`Batch Convert ${files.length} File${files.length > 1 ? 's' : ''}`, [
     { name: 'format', label: 'Convert to', value: batchChoices.format, options: BATCH_FORMATS },
     { name: 'dpi', label: 'Resolution (PNG)', value: batchChoices.dpi, type: 'number', unit: 'dpi' },
@@ -17711,8 +17711,8 @@ function tickMethylStyle(): void {
 }
 
 /** Write terminal methyls as CH3 or Me from now on; the ones already shown in the selection (or the drawing) change too. */
-function chooseMethylStyle(style: MethylStyle, /** Only for methyls shown from now on, none of the drawing's. */ later = false): void {
-  const n = editor.setMethylStyle(style, later ? [] : undefined);
+function chooseMethylStyle(style: MethylStyle, /** The atoms to change, in place of what is selected (or the whole drawing): none for methyls shown from now on only. */ on?: number[]): void {
+  const n = editor.setMethylStyle(style, on);
   tickMethylStyle();
   storeSettings();
   const how = style === 'Me' ? 'Me' : 'CH₃';
@@ -18248,8 +18248,8 @@ const PASTE_MODES: [StyleMode, string][] = [['drawing', 'Canvas'], ['slides', 'P
 /** Settings ▸ Structure Drawing: bond constraints, pointer aids, groups, chemical notation, stereochemistry, warnings and mechanism arrows. */
 async function drawingPreferences(): Promise<void> {
   const stereoSample = (v: Record<string, string>) => stereoSwatch({ parens: v.stereoParens === 'true', size: Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, Number(v.stereoSize) || stereoLook.size)) }, doc.style);
-  // (the drawing showing now: what is changed in a drawing is changed in this one only)
-  const asked = doc.contentsKey;
+  // (the drawing showing and what is selected now: what is changed in a drawing is changed there only)
+  const asked = doc.contentsKey, chosen = editor.sel.atoms.size ? [...editor.sel.atoms] : undefined;
   // (the file showing: its own answers are here too)
   const fileStyle = answersStyle(), fileOwn = fileStyle && (cleanAnswers(fileStyle.pasteAnswers) ?? {});
   const r = await ask('Structure Drawing', [
@@ -18430,7 +18430,7 @@ async function drawingPreferences(): Promise<void> {
   const look = parseAlkylLook(r.alkylLook);
   const alkylChanged = look !== alkylPrefs.look;
   alkylPrefs.look = look;
-  if (r.methyl !== editor.options.methylStyle) chooseMethylStyle(r.methyl as MethylStyle, doc.contentsKey !== asked);
+  if (r.methyl !== editor.options.methylStyle) chooseMethylStyle(r.methyl as MethylStyle, doc.contentsKey !== asked ? [] : chosen);
   else storeSettings();
   if (alkylChanged && look !== 'typed') await offerAlkylRestyle(look);
 }

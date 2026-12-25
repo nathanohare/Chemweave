@@ -13,7 +13,9 @@ import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import type { Sheet } from '../src/sheet/workbook';
 import type { PivotTable } from '../src/sheet/pivot';
-import { writePivot } from '../src/sheet/pivot-sheet';
+import { readSource, writePivot } from '../src/sheet/pivot-sheet';
+import type { SparklineGroup } from '../src/sheet/sparklines';
+import type { Chart } from '../src/sheet/chart';
 
 const asked = vi.hoisted(() => ({ answer: {} as Record<string, string>, during: (): void => {} }));
 vi.mock('../src/ui/ask', async (orig) => ({ ...(await orig<typeof import('../src/ui/ask')>()), ask: async () => { asked.during(); return asked.answer; } }));
@@ -53,21 +55,25 @@ describe('a window of the Spreadsheet answered with another sheet showing', () =
     ['Header and Footer', { 'h-center': 'Runs' }, 'headerFooter', { header: { center: 'Runs' } }],
     ['Page Setup', { orientation: 'landscape', area: '', rows: '', cols: '', firstPage: '', scale: '100', scaling: 'scale', paper: 'letter' }, 'pageSetupWindow', { orientation: 'landscape' }],
   ])('%s changes the page setup of the sheet it was asked for', async (_name, answer, method, want) => {
-    const { mode, first, second } = two();
+    const { mode, wb, first, second } = two();
     asked.answer = new Proxy(answer as Record<string, string>, { get: (t, k) => t[k as string] ?? '' });
+    mode.view.select({ r1: 3, c1: 1, r2: 3, c2: 2 }, { r: 3, c: 1 });
     await priv(mode).page[method]();
     expect(first.pageSetup).toMatchObject(want);
     expect(second.pageSetup).toBeFalsy();
+    // Undo goes to the sheet that was changed
+    priv(mode).undo();
+    expect([first.pageSetup ?? null, wb.active, mode.view.sel.range]).toEqual([null, 0, { r1: 3, c1: 1, r2: 3, c2: 2 }]);
   });
 
   it('says so when that sheet was deleted meanwhile, and changes no other', async () => {
     const { mode, wb, first, second } = two(), said: string[] = [];
-    priv(mode).page.host.flash = (m: string) => said.push(m);
+    priv(mode).host.flash = (m: string) => said.push(m);
     asked.during = () => { wb.edit('Delete Sheet', () => wb.removeSheet(first)); mode.view.goSheet(0); };
     asked.answer = { scale: '70' };
     await priv(mode).page.scaleWindow();
     expect(second.pageSetup).toBeFalsy();
-    expect(said.at(-1)).toMatch(/Scale was not changed: its sheet was deleted/);
+    expect(said.at(-1)).toMatch(/Scale was not done: its sheet was deleted/);
   });
 });
 
@@ -77,6 +83,58 @@ const put = (s: Sheet, pt: PivotTable): void => {
   if (typeof kept === 'string') throw new Error(kept);
   s.pivots = [...s.pivots.filter((p) => p.id !== pt.id), kept];
 };
+
+describe('the other windows of the Spreadsheet answered with another sheet showing', () => {
+  it.each([['true', 'x'], ['false', 'Column1']])('Format as Table makes the table where it was asked for (headers: %s)', async (header, a1) => {
+    const { mode, wb, first, second } = two();
+    wb.edit('fill', () => { first.setInput(1, 0, '1'); second.setInput(0, 0, 'stays'); });
+    mode.view.select({ r1: 0, c1: 0, r2: 1, c2: 0 }, { r: 0, c: 0 });
+    asked.answer = { range: 'A1:A2', header };
+    await priv(mode).formatting.formatAsTable('TableStyleMedium2');
+    expect([first.tables.length, second.tables.length, first.cell(0, 0)?.input, second.cell(0, 0)?.input]).toEqual([1, 0, a1, 'stays']);
+  });
+
+  it.each([
+    ['Greater Than', 'highlight', ['gt'], { a: '5', look: '0', range: 'A1:A3' }],
+    ['Top 10 Items', 'topBottom', [false, false], { n: '10', look: '0', range: 'A1:A3' }],
+    ['Above Average', 'average', [false], { look: '0', range: 'A1:A3' }],
+    ['New Rule', 'ruleDialog', [{ kind: 'duplicates', look: {} }], { which: 'dup', fill: '#ffc7ce', color: '#9c0006', range: 'A1:A3' }],
+  ])('%s puts its rule on the sheet it was asked for', async (_name, method, args, answer) => {
+    const { mode, first, second } = two();
+    asked.answer = answer as Record<string, string>;
+    await priv(mode).formatting[method](...args);
+    expect([first.condFormats.length, second.condFormats.length]).toEqual([1, 0]);
+  });
+
+  it('Text Orientation turns the cells that were selected', async () => {
+    const { mode, first, second } = two();
+    mode.view.select({ r1: 0, c1: 0, r2: 0, c2: 0 }, { r: 0, c: 0 });
+    asked.answer = { deg: '30', stack: 'false' };
+    await priv(mode).look.angleWindow(undefined);
+    expect([first.styleAt(0, 0)?.rotate, second.styleAt(0, 0)?.rotate]).toEqual([30, undefined]);
+  });
+
+  it('a custom limit goes on the sparklines it was asked for', async () => {
+    const { mode, wb, first, second } = two();
+    wb.edit('sparklines', () => { for (const [k, s] of [first, second].entries()) s.setSparklines([{ id: k + 1, kind: 'line', items: [{ row: 0, col: 0, data: 'A2:C2' }] } as unknown as SparklineGroup]); });
+    mode.view.select({ r1: 0, c1: 0, r2: 0, c2: 0 }, { r: 0, c: 0 });
+    asked.answer = { v: '5' };
+    await priv(mode).sparks.customLimit('minAxis', 'Minimum');
+    expect([first.sparklines[0].minAxis, second.sparklines[0].minAxis]).toEqual([5, undefined]);
+  });
+
+  it('Chart Titles changes nothing, and says so, when its chart is no longer selected', async () => {
+    const { mode, wb, first } = two(), said: string[] = [];
+    wb.edit('chart', () => first.setCharts([{ id: 7, kind: 'column', x: {}, y: {}, series: [], w: 200, h: 100, at: { r: 0, c: 0, dx: 0, dy: 0 } } as unknown as Chart]));
+    mode.view.pickChart(7);
+    const charts = priv(mode).charts;
+    charts.host.flash = (m: string) => said.push(m);
+    asked.answer = { title: 'Yields', titleBold: 'false', titleItalic: 'false', x: '', y: '' };
+    await charts.titles();
+    expect(first.charts[0].title).toBeUndefined();
+    expect(said).toEqual(['Chart Titles was not done: the chart is no longer selected.']);
+  });
+});
 
 describe('a PivotTable question answered with something else showing', () => {
   /** A report of Yield by Catalyst on the first sheet, and one of its rows about to grow over a filled cell. */
@@ -100,6 +158,30 @@ describe('a PivotTable question answered with something else showing', () => {
     await Promise.resolve();
     expect(first.pivots[0].values[0].fn).toBe('average');
     expect(second.pivots[0].values[0].fn).toBe('sum');
+  });
+
+  it.each([['Value Field Settings', 'valueSettings'], ['Filter Items', 'filterItems']])('%s changes nothing, and says so, when the PivotTable was changed under it', async (_name, method) => {
+    const { ui, wb, first, pt, said } = pivoted();
+    ui.fieldsOf = { sheet: first, id: 1 };
+    // (its one value field gives way to another, which is not the one the window is about)
+    asked.during = () => wb.edit('changed', () => put(first, { ...first.pivots[0], values: [{ field: 'Base', fn: 'count' }] }));
+    asked.answer = { name: 'Mean', fn: 'average', show: 'normal', fmt: '', i0: 'true', i1: 'false' };
+    await (method === 'valueSettings' ? ui.valueSettings(0) : ui.filterItems('Catalyst', readSource(wb, pt, first)));
+    await Promise.resolve();
+    expect([first.pivots[0].values, first.pivots[0].hidden]).toEqual([[{ field: 'Base', fn: 'count' }], {}]);
+    expect(said.at(-1)).toMatch(/was not done: the PivotTable was changed or closed meanwhile/);
+  });
+
+  it('Replace the cells? covers no more cells than it asked about', async () => {
+    const { ui, wb, first, pt, said } = pivoted();
+    wb.edit('in the way', () => { first.setInput(4, 5, 'asked'); first.setInput(6, 5, 'not asked'); });
+    wb.edit('longer source', () => { first.setInput(3, 0, 'Pd'); first.setInput(3, 1, 'KOtBu'); first.setInput(3, 2, '10'); });
+    const longer = { ...pt, rows: ['Catalyst', 'Base'], source: pt.source.replace('$C$3', '$C$4') };
+    // (one more base in the source while the question is open: the report is a row longer)
+    asked.during = () => wb.edit('source', () => first.setInput(3, 1, 'Cs2CO3'));
+    expect(await ui.apply(first, longer, 'Add Field')).toBe(false);
+    expect([first.cell(4, 5)?.input, first.cell(6, 5)?.input]).toEqual(['asked', 'not asked']);
+    expect(said.at(-1)).toMatch(/the report now takes other cells/);
   });
 
   it('Replace the cells? writes nothing over a PivotTable changed in the meantime', async () => {
@@ -139,6 +221,30 @@ describe('a window of the Canvas answered with something else selected or showin
     })();
     expect(doc.atoms.get(a)!.highlight).toBe('#ffee00');
     expect(doc.atoms.get(b)!.highlight).toBeUndefined();
+  });
+
+  it.each([[true], [false]])('the methyl style chosen in Settings leaves the methyls alone when told no atoms (%s)', (none) => {
+    const doc = new Doc(), ends = doc.edit('chain', () => { const [a, b, c] = [100, 120, 140].map((x, i) => doc.addAtom(x, 100 + 8 * (i % 2)).id); doc.addBond(a, b); doc.addBond(b, c); return [a, c]; });
+    doc.edit('Me', () => ends.forEach((id) => { doc.atoms.get(id)!.label = 'Me'; }));
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+    document.body.append(host); host.append(scene, overlay);
+    const editor = new Editor(doc, new Renderer(scene, overlay), host);
+    editor.paused = true;
+    body<(s: string, on?: number[]) => void>('function chooseMethylStyle(', { editor, tickMethylStyle: () => {}, storeSettings: () => {}, flash: () => {} })('CH3', none ? [] : undefined);
+    expect(ends.map((id) => doc.atoms.get(id)!.label === 'Me')).toEqual([none, none]);
+    expect(editor.options.methylStyle).toBe('CH3');
+  });
+
+  it.each([['rotateDialog', { angle: '30', dir: 'cw' }], ['scaleDialog', { pct: '200' }]])('%s does nothing to what was selected meanwhile, and says so', async (name, answer) => {
+    const sel = { atoms: new Set([1]), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }, did = vi.fn(), said: string[] = [], flash = (m: string) => said.push(m);
+    const editor = { sel, hasSelection: () => true, selectionBondLength: () => 0, rotateBy: did, scaleSelection: did };
+    const sameSelection = body<(what?: string) => object>('function sameSelection(', { editor, flash });
+    const run = (change: () => void) => body<() => Promise<void>>(`async function ${name}(`, { editor, flash, sameSelection, sameDrawing: () => ({ left: () => false }), lastTurn: {}, scaleFactor: () => 2, WHY: {}, ask: async () => { change(); return answer; } })();
+    await run(() => {});
+    expect([did.mock.calls.length, said]).toEqual([1, []]);
+    await run(() => { sel.atoms = new Set([2]); });
+    expect(did).toHaveBeenCalledTimes(1);
+    expect(said).toEqual([expect.stringMatching(/was not done: the selection changed in the meantime/)]);
   });
 
   it('Batch Convert draws in the style of the drawing it was asked in', async () => {
