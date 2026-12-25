@@ -33,7 +33,7 @@ export function diatomicBridge(doc: Doc, a: Atom | undefined, second?: (b: Bond)
   const diazo = diazoalkane(doc, a);
   if (diazo) return second && !second(doc.bonds.get(diazo.second)!) ? null : diazo;
   if (!a?.label || a.group || a.charge || a.radical || !diatomicOrder(a.label)) return null;
-  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
+  const bonds = ownBonds(doc, a);
   if (bonds.length !== 2 || bonds.some(outsideValence) || bonds[0].order !== bonds[1].order) return null;
   const order = bridgeOrder(a.label, bonds[0].order);
   const metals = bonds.map((b) => otherIsMetal(doc, b, a.id));
@@ -55,7 +55,7 @@ export const DIAZOALKANE: MiniGraph = { atoms: [{ z: 7, charge: -1, aromatic: fa
  */
 function diazoalkane(doc: Doc, a: Atom | undefined): DiatomicBridge | null {
   if (!a?.label || a.group || a.charge || a.radical || a.label.trim() !== 'N2' || NICKNAMES.N2) return null;
-  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
+  const bonds = ownBonds(doc, a);
   if (bonds.length !== 2) return null;
   const metal = bonds.find((b) => b.order === 1 && otherIsMetal(doc, b, a.id) && (!outsideValence(b) || (b.display === 'dative' && b.a1 === a.id)));
   const carbon = bonds.find((b) => b.order === 2 && !outsideValence(b) && !otherIsMetal(doc, b, a.id));
@@ -71,7 +71,7 @@ export function chargedBridge(doc: Doc, a: Atom): boolean {
   if (!a.label || a.group) return false;
   const text = a.label.trim(), typed = /^(?:N2|O2)2?[+−-]$/.test(text);
   if (!typed && !(a.charge && diatomicOrder(text)) || NICKNAMES[text]) return false;
-  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
+  const bonds = ownBonds(doc, a);
   // (a dative bond to a metal is one of the two: drawn plain, the bond says no more of where the charge is)
   return bonds.length === 2 && !bonds.some((b) => outsideValence(b) && !(b.display === 'dative' && otherIsMetal(doc, b, a.id)));
 }

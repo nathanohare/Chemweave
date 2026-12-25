@@ -51,8 +51,8 @@ describe('ligands counted after a metal without brackets', () => {
   // no source needed: as above; with no bond, where the metal's state has room for both
   it.each([
     ['PdOMe2', 'Pd(OMe)2'], ['PdOEt2', 'Pd(OEt)2'], ['PdOiPr2', 'Pd(OiPr)2'], ['PdOPh2', 'Pd(OPh)2'], ['CuOMe2', 'Cu(OMe)2'], ['NiOEt2', 'Ni(OEt)2'], ['PdSPh2', 'Pd(SPh)2'], ['HgSPh2', 'Hg(SPh)2'],
-    ['PdOH2', 'Pd(OH)2'], ['CuOH2', 'Cu(OH)2'], ['AlOMe3', 'Al(OMe)3'], ['TiCl2OiPr2', 'TiCl2(OiPr)2'], ['Cp2TiOMe2', 'Cp2Ti(OMe)2'], ['Cp2ZrSPh2', 'Cp2Zr(SPh)2'], ['Me2SnOMe2', 'Me2Sn(OMe)2'],
-    ['PdPPh3OMe2', 'Pd(PPh3)(OMe)2'], ['PdPPh3OH2', 'Pd(PPh3)(OH)2'], ['PdOMe2PPh3', 'Pd(OMe)2(PPh3)'], ['NiCN42-', 'Ni(CN)42-'], ['FeCN64-', 'Fe(CN)64-'],
+    ['NiOH2', 'Ni(OH)2'], ['CuOH2', 'Cu(OH)2'], ['AlOMe3', 'Al(OMe)3'], ['TiCl2OiPr2', 'TiCl2(OiPr)2'], ['Cp2TiOMe2', 'Cp2Ti(OMe)2'], ['Cp2ZrSPh2', 'Cp2Zr(SPh)2'], ['Me2SnOMe2', 'Me2Sn(OMe)2'],
+    ['PdPPh3OMe2', 'Pd(PPh3)(OMe)2'], ['PdPPh3OH2', 'Pd(PPh3)(OH2)'], ['PdOH2', 'Pd(OH2)'], ['PdOMe2PPh3', 'Pd(OMe)2(PPh3)'], ['NiCN42-', 'Ni(CN)42-'], ['FeCN64-', 'Fe(CN)64-'],
   ])('%s on its own is %s', (label, bracketed) => same(label, bracketed, [0]));
   // no source needed: as above; the metal has its charges already, so the last ligand is a whole ether, sulfide or water
   it.each([
@@ -71,6 +71,48 @@ describe('ligands counted after a metal without brackets', () => {
   });
 });
 
+describe('more ligands counted or joined without brackets', () => {
+  // no source needed: each is compared with the same formula with its brackets
+  it.each([
+    ['PdCN2dppe', 'Pd(CN)2(dppe)'], ['PtCN2cod', 'Pt(CN)2(cod)'], ['PdCN2PPh3', 'Pd(CN)2(PPh3)'], ['Cp2TiCN2', 'Cp2Ti(CN)2'], ['PtMe2CN2', 'PtMe2(CN)2'], ['K4FeCN6', 'K4Fe(CN)6'], ['KAuCN2', 'KAu(CN)2'], ['PdCNCl', 'Pd(CN)Cl'], ['PdPPh3CNCl', 'Pd(PPh3)(CN)Cl'], ['HgSCN2', 'Hg(SCN)2'],
+    ['MoO2OtBu2', 'MoO2(OtBu)2'], ['CrO2OtBu2', 'CrO2(OtBu)2'], ['TiOMe2OEt2', 'Ti(OMe)2(OEt)2'], ['TiOTMS4', 'Ti(OTMS)4'], ['Cp2MoSPh2', 'Cp2Mo(SPh)2'], ['CpNiSPh', 'CpNi(SPh)'], ['Rh2OAc4', 'Rh2(OAc)4'], ['AuPPh3SH', 'Au(PPh3)(SH)'], ['Rh2OAc4(H2O)2', 'Rh2(OAc)4(H2O)2'], ['VOCN2', 'VO(CN)2'], ['PdCl2(Ph2POCH2CH3)2', 'PdCl2(P(OEt)Ph2)2'],
+  ])('%s is %s', (label, bracketed) => same(label, bracketed, [0]));
+  // no source needed: as above; the halides of a metal's lower state take an ether or water (Greenwood and Earnshaw, chapters 10, 22 and 23)
+  it.each([['SnCl2OH2', 'SnCl2(OH2)'], ['SnCl2OEt2', 'SnCl2(OEt2)'], ['VCl3OEt2', 'VCl3(OEt2)'], ['MoCl4OEt2', 'MoCl4(OEt2)'], ['UCl4OEt2', 'UCl4(OEt2)']])('%s is the adduct %s', (label, bracketed) => same(label, bracketed));
+  // no source needed: sec-butoxides and trifluoroacetates written out
+  it.each([['Al(OsBu)3', 'CCC(C)[O][Al]([O]C(C)CC)[O]C(C)CC'], ['AlOsBu3', 'CCC(C)[O][Al]([O]C(C)CC)[O]C(C)CC'], ['AlEt2OEt', 'CC[O][Al]([CH2]C)[CH2]C'], ['PhHgOTFA', 'O=C([O][Hg][c]1ccccc1)C(F)(F)F']])('%s is what it spells', (label, smiles) => {
+    expect(saved(drawn(label))).toBe(canonical(smiles));
+    expect(warned(drawn(label))).toBe('');
+  });
+  it('CH2OTFA has one oxygen between its carbon and the acyl', () => {
+    // no source needed: ethyl trifluoroacetate written out
+    expect(saved(drawn('CH2OTFA', 1))).toBe(canonical('CCOC(=O)C(F)(F)F'));
+  });
+  it('osmium is still osmium', () => {
+    // no source needed: osmium tetroxide and the chloride, written out
+    expect(saved(drawn('OsO4'))).toBe(canonical('O=[Os](=O)(=O)=O'));
+    expect(saved(drawn('OsCl3'))).toBe(canonical('Cl[Os](Cl)Cl'));
+  });
+});
+
+describe('a borohydride with its boron after the groups', () => {
+  // no source needed: each is compared with the same salt written boron first
+  it.each([['LiEt3BH', 'LiBHEt3'], ['K(sBu)3BH', 'KBH(sBu)3'], ['LisBu3BH', 'LiBH(sBu)3'], ['Na(AcO)3BH', 'NaBH(OAc)3'], ['Li(OtBu)3AlH', 'LiAlH(OtBu)3']])('%s is %s', (label, other) => same(label, other, [0]));
+});
+
+describe('diazo compounds with their hydrogen or metal after the N2', () => {
+  // Structures by name in PubChem: ethyl diazoacetate, phenyldiazomethane; no source needed for the others: the same group with tin or a chain
+  it.each([
+    ['EtO2CC(=N2)H', 'CCOC(=O)C=[N+]=[N-]'], ['PhC(N2)H', '[N-]=[N+]=Cc1ccccc1'], ['PhC(N2)SnBu3', 'CCCC[Sn](CCCC)(CCCC)C(=[N+]=[N-])c1ccccc1'], ['Bu3SnCHN2', 'CCCC[Sn](CCCC)(CCCC)C=[N+]=[N-]'], ['PhN2(CH2)2N2Ph', 'c1ccccc1N=NCCN=Nc1ccccc1'],
+  ])('%s alone is that compound', (label, smiles) => {
+    expect(saved(drawn(label))).toBe(canonical(smiles));
+    expect(warned(drawn(label))).toBe('');
+  });
+  it('on a structure, where the carbon has no bond left, they are flagged', () => {
+    for (const label of ['EtO2CC(=N2)H', 'PhC(N2)H', 'EtO2CC(N2)Li']) expect(warned(drawn(label, 1)), label).not.toBe('');
+  });
+});
+
 describe('the tooltip of a metal with counted ligands', () => {
   // no source needed: the formula of the same label with its brackets, whole
   it.each([['PdOMe2', 'C2H6O2Pd'], ['Cp2TiOMe2', 'C12H16O2Ti'], ['PdPPh3OMe2', 'C20H21O2PPd'], ['PdCl2OEt2', 'C4H10Cl2OPd']])('%s alone has the formula %s', (label, formula) => {
@@ -82,6 +124,7 @@ describe('the tooltip of a metal with counted ligands', () => {
 describe('phosphorus and sulfur ligands spelled another way', () => {
   // no source needed: each is compared with the same ligand written P or S first
   it.each([
+    ['(Me2SO)2PdCl2', 'PdCl2(DMSO)2'], ['(MeOPPh2)2PdCl2', 'PdCl2(P(OMe)Ph2)2'], ['PdCl2(Ph2POEt)2', 'PdCl2(P(OEt)Ph2)2'], ['PdCl2(MeOPtBu2)2', 'PdCl2(P(OMe)(tBu)2)2'], ['PdCl2((MeO)2PPh)2', 'PdCl2(P(OMe)2Ph)2'], ['PdCl2((o-Tol)3P)2', 'PdCl2(P(o-Tol)3)2'], ['PdCl2((o-Tol)PtBu2)2', 'PdCl2(P(tBu)2(o-Tol))2'], ['PdCl2((3,5-Xyl)2PtBu)2', 'PdCl2(P(tBu)(3,5-Xyl)2)2'],
     ['PdCl2((t-BuO)3P)2', 'PdCl2(P(OtBu)3)2'], ['PdCl2(t-BuOPPh2)2', 'PdCl2(P(OtBu)Ph2)2'], ['PdCl2(BnOPPh2)2', 'PdCl2(P(OBn)Ph2)2'], ['PdCl2(3,5-XylP(tBu)2)2', 'PdCl2(P(tBu)2(3,5-Xyl))2'], ['PdCl2((t-Bu)2PPh)2', 'PdCl2(P(tBu)2Ph)2'],
     ['MePd(Me2SO)2Cl', 'PdMe(DMSO)2Cl'], ['MePd(MeOPPh2)2Cl', 'PdMe(P(OMe)Ph2)2Cl'], ['MePd((MeO)3P)2Cl', 'PdMe(P(OMe)3)2Cl'], ['Cl2Pd(PhP(tBu)2)2', 'PdCl2(P(tBu)2Ph)2'],
   ])('%s is %s', (label, other) => same(label, other));
