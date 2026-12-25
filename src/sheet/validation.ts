@@ -55,7 +55,8 @@ export function newValidation(ranges: Range[], rule: Omit<Validation, 'id' | 'ra
 }
 /** Ids read from a file are kept, so new rules don't reuse them. */
 export function seenValidationId(id: number): void {
-  if (id >= nextId) nextId = id + 1;
+  // (a damaged file's 1e308 would leave every new rule with the same id)
+  if (id >= nextId && Number.isSafeInteger(id + 1)) nextId = id + 1;
 }
 
 /**

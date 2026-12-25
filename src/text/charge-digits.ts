@@ -33,7 +33,7 @@
 // (Red-Al and the ranges of C8-12 are left alone).
 
 import type { FixEdit } from './chemtext';
-import { SYMBOLS, elementNumber, isMetal } from '../chem/elements';
+import { SYMBOLS, elementNumber, groupNumber, isMetal } from '../chem/elements';
 import { FORMULA_GROUP_NAMES, formulaSymbols } from '../chem/r-numbers';
 
 /** The non-metals (and metalloids that form anions), whose lone-digit ions are ambiguous. */
@@ -60,6 +60,13 @@ const MANY: ReadonlySet<string> = new Set(['H', 'D', 'F', 'Cl', 'Br', 'I']);
 const ION_LIGAND = /\((?:CN|NC|NCS|SCN|NCSe|SeCN|NCO|OCN|N3|NO2|ONO|NO3|S(?:H|Me|Et|Ph|tBu)|(C2O4|ox|SO4|SO3|CO3|S2O3|mal|cat|mnt))\)(\d*)/g;
 /** A halide, OH, alkoxide or carboxylate, a group that bridges two metals: [1] its name, [2] how many; not the carbenes IPr, IMes, ICy and IAd. */
 const BRIDGING = /(Cl|Br|I(?!Pr|Mes|Cy|Ad|[a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g;
+/** One phenoxide or thiolate, the OPh of [Rh(cod)(OPh)]2: with two or more a complex is as often an ion, [Fe(SEt)2(SPh)2]2-. Not SMe2, a sulfide. */
+const ONE_THIOLATE = /\((?:OPh|SMe|SEt|SPh|StBu)\)(?!\d)/g;
+/** A hydride written last, after a ligand's brackets: the H of [Rh(cod)H], not of water, [Ni(cat)2H2O]. */
+const HYDRIDE_LAST = /\)\d*H\]/;
+/** The metals of an odd number of electrons whose neutral carbonyls are dimers by a metal–metal bond, Mn2(CO)10 and Co2(CO)8, where Fe(CO)4 and Cr(CO)5 with 2− are ions (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 24 to 26). */
+const CARBONYL_DIMER = /^\[(?:(?:Mn|Tc|Re)\(CO\)5|(?:Co|Rh|Ir)\(CO\)4)\]2?$/;
+
 /** `f` with each ligand in round brackets of its own, however deep (P(O)Ph3), S(O)Me2 in another pair), as one ·; an alkyl or aryl alone in them, (Me), stays. */
 function ligandsAsDots(f: string): string {
   let out = '', depth = 0, from = 0;
@@ -87,32 +94,36 @@ function metalAlkyls(formula: string): number {
   return count;
 }
 
-/** A carboxylate or sulfonate, however it is written: [1] how many. */
-const ACID = /(?:O(?:Ac|Piv|Tf|Ts|Ms|Bz)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA)(?![a-z])\)?(\d*)/g;
+/** A carboxylate or sulfonate written in another way than those of BRIDGING: [1] how many. */
+const ACID = /(?:O(?:Ts|Ms)|(?:O2C|OCO)(?:CH3|CF3|Me|Ph|tBu)|TFA)(?![a-z])\)?(\d*)/g;
 /**
  * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
  * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
  * [Ir(cod)(OMe)]2, or a ring ligand such as Cp. [PtCl4]2- and [Si(cat)3]2- are dianions, and so is a complex whose
- * halides, OH and ligands such as cyanide or oxalate have four charges or more ([Fe(CN)5Cl]3-, [PtCl2(C2O4)]2-,
- * [PtCl2Br2]2-, [PtMe2Cl2]2-), one with Cp and two of them ([CpFe(CN)2]2-, [Cp2TiCl2]2-), a ring with no metal ([C5H5]2-),
- * a metal with three halides and nothing else ([CuCl2I]2-) and a boron cluster ([B12H11OH]2-).
+ * halides, OH, carboxylates and ligands such as cyanide or oxalate have four charges or more ([Fe(CN)5Cl]3-, [PtCl2(C2O4)]2-,
+ * [PtCl2Br2]2-, [PtMe2Cl2]2-), one with Cp and two of the latter ([CpFe(CN)2]2-), with Cp2 and two of any ([Cp2TiCl2]2-) or with Cp on a metal of group 8 or later and three halides, one with nothing but three halides
+ * ([CuCl2Br]2-), one of a metal of groups 11 and 12 but gold with three, acac counted ([Cu(acac)Cl2]2-), one with a count on its metal, a dimer already ([Rh2(OAc)4Cl2]2-),
+ * a ring with no metal ([C5H5]2-) and a boron cluster ([B12H11OH]2-).
  */
 export function dimerUnit(formula: string): boolean {
-  // (water is no OH, and a fluorine of C6F5, CF3 or PF3 is no fluoride)
-  const f = formula.replace(/\(OH2\)|[CPB]\d{0,2}F\d{0,2}/g, '');
+  if (CARBONYL_DIMER.test(formula)) return true;
+  const metals = [...formula.matchAll(/([A-Z][a-z]?)(\d*)/g)].filter((m) => isMetal(SYMBOLS.indexOf(m[1])) && !/^(?:Ac|Pr|Np|Am|Cm|Pm|Es|No)$/.test(m[1]));
+  if (metals.length === 1 && Number(metals[0][2]) > 1) return false;
+  // (water is no OH, and a fluorine of C6F5, CF3 or PF3 is no fluoride, but on a P or B that is the ion's own: PF4Cl2, BF2Cl2)
+  const f = formula.replace(/\(OH2\)/g, '').replace(metals.length ? /[CPB]\d{0,2}F\d{0,2}/g : /C\d{0,2}F\d{0,2}/g, '');
   const groups = [...f.matchAll(BRIDGING)].map((m) => ({ name: m[1], n: Number(m[2] || 1) }));
   const ions = [...f.matchAll(ION_LIGAND)].reduce((t, m) => t + Number(m[2] || 1) * (m[1] ? 2 : 1), 0);
-  const halides = groups.filter((g) => !/^O[^H]/.test(g.name)).reduce((t, g) => t + g.n, 0) + [...f.matchAll(/F(?![a-z])\)?(\d*)/g)].reduce((t, m) => t + Number(m[1] || 1), 0);
+  const halides = groups.filter((g) => !/^O(?:Me|Et|iPr|tBu)/.test(g.name)).reduce((t, g) => t + g.n, 0) + [...f.matchAll(/F(?![a-z])\)?(\d*)/g)].reduce((t, m) => t + Number(m[1] || 1), 0);
+  const charges = halides + ions;
   // (an alkyl or aryl on the metal has a charge as a halide has, [PtMe2Cl2]2-; not the methyls of a PMe2Ph, a C6Me6 or an Me2NH, nor the three of the tetramer [PtMe3I]4)
   const alkyls = metalAlkyls(f);
-  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(f)) {
-    if (![...f.matchAll(/[A-Z][a-z]?/g)].some((m) => isMetal(SYMBOLS.indexOf(m[0])))) return false;
-    return ions < 2 && !(halides > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));
-  }
-  if (/B\d+H\d/.test(f) || (halides === 3 && /^\[?[A-Z][a-z]?\]?\d*$/.test(f.replace(BRIDGING, '').replace(/F(?![a-z])\d*/g, '')))) return false;
-  // (carboxylates and sulfonates beside a halide have charges too, [PdCl2(OAc)2]2-, [PdCl(OAc)3]2-; alone they bridge, [Pd(OAc)2]3)
+  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(f)) return !!metals.length && ions < 2 && !(charges > 2 && (groupNumber(SYMBOLS.indexOf(metals[0][1])) ?? 0) > 7) && !(charges > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));
+  if (/B\d+H\d/.test(f)) return false;
+  if (charges > 2 && metals.length && /^\[?[A-Z][a-z]?(?:\(?(?:F|Cl|Br|I)\)?\d*)+\]?$/.test(f.replace(/\]\d*$/, ']'))) return false;
+  if (charges + (/acac/.test(f) ? 1 : 0) > 2 && /^(?:Cu|Ag|Zn|Cd|Hg)$/.test(metals[0]?.[1] ?? '')) return false;
+  // (those beside a halide have charges too, [PdCl2(O2CMe)2]2-; alone they bridge, [Pd(O2CMe)2]2)
   const acids = halides ? [...formula.matchAll(ACID)].reduce((t, m) => t + Number(m[1] || 1), 0) : 0;
-  return halides + ions + acids + (alkyls === 3 && halides + ions === 1 ? 0 : alkyls) < 4 && groups.some((g) => g.n <= 2);
+  return charges + acids + (alkyls === 3 && charges === 1 ? 0 : alkyls) < 4 && (groups.some((g) => g.n <= 2) || [...f.matchAll(ONE_THIOLATE)].length === 1 || (!charges && HYDRIDE_LAST.test(f)));
 }
 
 /** The bracket that closes just before `end` in `text`, whole: the [Cp*Fe] of [Cp*Fe]2- (looked for 200 characters back at most). */
@@ -142,8 +153,12 @@ export function bracketCharge(text: string, sign: number): number {
   let at = sign;
   while (at > 0 && /\d/.test(text[at - 1])) at--;
   if (at === sign || text[at - 1] !== ']') return 0;
+  // (a 1 counts no units: [Mn(CO)5]1-)
+  if (text.slice(at, sign) === '1') return 1;
   const formula = bracketBefore(text, at);
-  return dimerUnit(formula) || (text[sign] !== '+' && organicUnit(formula)) ? 0 : sign - at;
+  // (a carbonyl counts as a dimer only with a 2: [Mn(CO)5]3-)
+  if (CARBONYL_DIMER.test(formula) && text.slice(at, sign) !== '2') return sign - at;
+  return (dimerUnit(formula) && !(text[sign] === '+' && CARBONYL_DIMER.test(formula))) || (text[sign] !== '+' && organicUnit(formula)) ? 0 : sign - at;
 }
 
 /** Whether a bracket's formula is an organic group, which repeats, not an ion: a carbon with hydrogens or a group such as Me, and no metal ([CH2], [CH2CH2O], [SiMe2O]; not [SO4], [Fe(CN)6] or [PtMe4]). */

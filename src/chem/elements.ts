@@ -256,6 +256,11 @@ export const GROUP_LIKE: ReadonlySet<string> = new Set(['Ac', 'Pr', 'Np', 'Am', 
  */
 const LEADING_SYMBOL = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/;
 
+/** A ligand in brackets that may stand before its metal, with its count, or a halide. */
+const FIRST_LIGAND = /\((PPh3|(?:Me|Et|Ph|Bn|Cy|Mes|(?:t|n)-?Bu|i-?Pr)NC|CN(?:Me|Et|Ph|Bn|Cy|Mes|(?:t|n)-?Bu|i-?Pr)|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|salen|salophen|TPP|OEP|Pc|TADDOL|VANOL|BINOL|cat|ox|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|O[int]-?Bu|OBn|OCy)\)3|\((?:MeO|EtO|PhO|BnO|CyO|i-?PrO|[int]-?BuO)\)3P|CO|OC)\)(\d*)|(?:F|Cl|Br|I)(?![a-z])\d?/g;
+/** A metal's label with such ligands first, one to four of them, at least one in brackets. */
+const LIGANDS_FIRST = /^((?:\((?:PPh3|(?:Me|Et|Ph|Bn|Cy|Mes|(?:t|n)-?Bu|i-?Pr)NC|CN(?:Me|Et|Ph|Bn|Cy|Mes|(?:t|n)-?Bu|i-?Pr)|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|salen|salophen|TPP|OEP|Pc|TADDOL|VANOL|BINOL|cat|ox|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|O[int]-?Bu|OBn|OCy)\)3|\((?:MeO|EtO|PhO|BnO|CyO|i-?PrO|[int]-?BuO)\)3P|CO|OC)\)\d*|(?:F|Cl|Br|I)(?![a-z])\d?){1,4})([A-Z][a-z]?)(.*)$/;
+
 /** A halide where a ligand can stand: Cl, not the C of CO nor the I of Ir. */
 const HALIDE_AT = /^(?:Cl|Br|F|I)(?![a-z])/;
 
@@ -391,15 +396,15 @@ function closing(label: string, at: number): number {
 const ALKALI_METAL = /^(?:Li|Na|K|Rb|Cs|Fr)$/;
 
 /**
- * A formula of one metal after its ligands, in brackets or cyclopentadienyls, with a charge typed as 2 to 4 and a sign or as signs:
+ * A formula of one metal after its ligands, in brackets or cyclopentadienyls, with a charge typed as 1 to 4 and a sign or as signs:
  * (PPh3)2Pd2+, (NH3)4Cu2+, Cp2Zr2+, (CO)4Fe2−. The number is the metal's charge, not a count of metals, which a dimer has written
- * first or with a count of its own before the charge. Halides may stand with the ligands, Cl2(PPh3)2Pd2+. Past six ligands (ten of water
+ * first or with a count of its own before the charge. Halides may stand with the ligands, Cl2(PPh3)2Pd2+, or alone, Cl4Pt2−. Past six ligands (ten of water
  * or ammonia, (H2O)9Nd3+, halides among them), a cyclopentadienyl counted as two, it can be a cluster's,
  * (CO)9Co3+, Cp2(CO)4Fe2+, and so are four carboxylates, which bridge two, (OAc)4Rh2+. An alkali metal's one charge is the reader's
  * own, (THF)4Li+, and L names no ligand.
  */
 export function metalAfterLigands(formula: string): { metal: string; ligands: string[]; signs: string } | null {
-  const end = /([A-Z][a-z]?)(?:([2-4])([+\-−])|(\+{1,4}|[\-−]{1,4}))$/.exec(formula);
+  const end = /([A-Z][a-z]?)(?:([1-4])([+\-−])|(\+{1,4}|[\-−]{1,4}))$/.exec(formula);
   if (!end || !end.index || GROUP_LIKE.has(end[1]) || ALKALI_METAL.test(end[1]) || !isMetal(elementNumber(end[1]) ?? 0)) return null;
   if (/^\((?:OAc|OPiv|OBz|O2C[^()]*|[^()]*(?:CO2|COO))\)4[A-Z][a-z]?2[+\-−]$/.test(formula)) return null;
   const ligands: string[] = [];
@@ -423,7 +428,8 @@ export function metalAfterLigands(formula: string): { metal: string; ligands: st
     if (sites > most) return null;
     ligands.push(formula.slice(from, at));
   }
-  if (!groups) return null;
+  // (of halides alone only a 2− to 4−: Cl4Au− is read as it is, and ClPd2+ can be two metals)
+  if (!groups && !(end[2] && end[3] !== '+')) return null;
   // (one metal: not one with another in a ligand; the Pt of PtBu3 and the Ni of NiPr2 are no metals)
   if (ligands.some((l) => (l.replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && s !== 'Cp' && isMetal(elementNumber(s) ?? 0)))) return null;
   return { metal: end[1], ligands, signs: end[4] ?? end[3].repeat(Number(end[2])) };
@@ -443,6 +449,9 @@ function phosphineBracketed(label: string): string {
   }
   return label;
 }
+
+/** A label that ends in one raised sign, with it on the line: (CO)4Fe2⁻ as (CO)4Fe2−. */
+const plainSign = (label: string): string => label.replace(/[⁺⁻]$/, (s) => (s === '⁺' ? '+' : '−'));
 
 const spelled = new Map<string, string>();
 /** The groups of one bond an alkyl or silyl chain in brackets is written with, for chainGoesOn. */
@@ -524,7 +533,23 @@ function pseudohalidesBracketed(label: string): string {
 }
 
 function spellMetal(label: string): string {
-  const t = phosphineBracketed(pseudohalidesBracketed(label.replace(/^RHCL(?=\(COD\))/, 'RhCl')));
+  let t = phosphineBracketed(pseudohalidesBracketed(label.replace(/^RHCL(?=\(COD\))/, 'RhCl')));
+  // (only its sign raised, (PPh3)2ClRh2⁺, (PPh3)2Pd22⁺ or Cl2Pd(O2CCF3)2⁻: as with the sign on the line)
+  if (/[\d)][⁺⁻]$/.test(t)) {
+    const level = plainSign(t), read = spellMetal(level);
+    if (read !== level) return read;
+  }
+  // (a metal after its ligands with its charge set apart, (bpy)3Ru 2+: as (bpy)3Ru2+)
+  if (/\s[2-4][+\-−]$/.test(t)) {
+    const together = t.replace(/\s{1,3}(?=\d[+\-−]$)/, '');
+    if (metalAfterLigands(together)) t = together;
+  }
+  // (any other charge that is no count, Cl2Pd(O2CCF3)2²⁻, (PPh3)2Pd⁺² or Cl2Pd(O2CMe)2 2−: the formula without it, its signs written out after it)
+  const apart = /^(.*[A-Za-z\d)])(?:([¹²³⁴-⁸])([⁺⁻])|([⁺⁻])([¹²³⁴-⁸])|\s{1,3}([1-8]?)([+\-−⁺⁻])|(⁺{2,4}|⁻{2,4}))$/.exec(t);
+  if (apart) {
+    const read = spellMetal(apart[1]), sign = apart[3] ?? apart[4] ?? apart[7] ?? apart[8][0], n = apart[8] ? apart[8].length : Number((apart[2] ?? apart[5] ?? (apart[6] || '1')).normalize('NFKC'));
+    if (read !== apart[1]) return `${read}${(sign === '⁺' ? '+' : sign === '⁻' ? '−' : sign).repeat(n)}`;
+  }
   if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);
@@ -534,21 +559,28 @@ function spellMetal(label: string): string {
   if (/^\(.*S\)$/.test(t) && THIOETHER.test(t.slice(1, -1))) return t.slice(1, -1);
   if (own) return `[${metalFormula(own[1])}]${own[2]}`;
   const ion = metalAfterLigands(t);
-  const lead = /^\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|Bn|(?:[in]-?)?(?:Pr|Bu)|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|salen|salophen|TPP|OEP|Pc|TADDOL|VANOL|BINOL|cat|ox|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|O[int]-?Bu|OBn|OCy)\)3|\((?:MeO|EtO|PhO|BnO|CyO|i-?PrO|[int]-?BuO)\)3P)\)(\d*)([A-Z][a-z]?)(.*)$/.exec(t);
-  if (lead && isMetal(elementNumber(lead[3]) ?? 0) && !GROUP_LIKE.has(lead[3])) {
-    // (written without the dash of n-Bu, i-Pr or t-Bu: the same ligand, and Pt-Bu3 would read as platinum)
-    // (a phosphite written P last, ((MeO)3P)2PdCl2, too: P(OMe)3)
-    const phosphite = /^\((.+)O\)3P$/.exec(lead[1]);
-    const ligand = (phosphite ? `P(O${phosphite[1]})3` : lead[1].endsWith('3P') ? `P${lead[1].slice(0, -2)}3` : lead[1]).replace('-', '');
+  // (its ligands before the metal, one after another, a halide or two among them: (PPh3)2PdCl2, (CO)5W, (Ph3P)2ClRh, Cl(CO)Rh(PPh3)2)
+  const lead = LIGANDS_FIRST.exec(t);
+  // (one CO with no count is an acyl group's as often, the (CO)ZrCp2Cl of an acylzirconocene, and a carbonyl's metal is one of groups 3 to 12: never (CO)2Na)
+  const metal = elementNumber(lead?.[2] ?? '') ?? 0, column = groupNumber(metal) ?? 0;
+  if (lead?.[1].includes('(') && !/^Pt-?Bu3/.test(t.slice(lead[1].length)) && isMetal(metal) && !GROUP_LIKE.has(lead[2]) && !/^\((?:CO|OC)\)$/.test(lead[1]) && (!/\((?:CO|OC)\)/.test(lead[1]) || (column >= 3 && column <= 12))) {
+    const ligands = lead[1].replace(FIRST_LIGAND, (whole, name: string | undefined, count: string | undefined) => {
+      if (!name) return whole;
+      // (written without the dash of n-Bu, i-Pr or t-Bu: the same ligand, and Pt-Bu3 would read as platinum)
+      // (a phosphite written P last, ((MeO)3P)2PdCl2, too: P(OMe)3)
+      const phosphite = /^\((.+)O\)3P$/.exec(name);
+      const ligand = (phosphite ? `P(O${phosphite[1]})3` : name.endsWith('3P') ? `P${name.slice(0, -2)}3` : name === 'OC' ? 'CO' : name).replace('-', '');
+      return `${metalLigand(`(${ligand})`)}${count ?? ''}`;
+    });
     // (the ligands straight after the metal, Pd(PPh3)2Cl2: put after the rest, (PPh3)2NiPr2 would read as an amine)
-    // (a count written on the metal stays on it, (PPh3)2Pd2Cl2 as Pd2(PPh3)2Cl2, not run into the ligands' count)
     // (after a count of its own the digit before the sign is the charge, (PPh3)2Pd22+, as chargeDigitAt reads it: its signs written
     // out; a metal without one is metalAfterLigands')
-    const dimer = /^([2-9])([2-4])([+\-−])$/.exec(lead[4]);
-    if (dimer) return `${lead[3]}${dimer[1]}${metalLigand(`(${ligand})`)}${lead[2]}${dimer[3].repeat(Number(dimer[2]))}`;
-    if (ion) return `${lead[3]}${metalLigand(`(${ligand})`)}${lead[2]}${ion.signs}`;
-    const own = /^\d*/.exec(lead[4])![0];
-    return `${lead[3]}${own}${metalLigand(`(${ligand})`)}${lead[2]}${lead[4].slice(own.length)}`;
+    const dimer = /^([2-9])([2-4])([+\-−])$/.exec(lead[3]);
+    if (dimer) return `${lead[2]}${dimer[1]}${ligands}${dimer[3].repeat(Number(dimer[2]))}`;
+    if (ion) return `${lead[2]}${ligands}${ion.signs}`;
+    // (a count written on the metal stays on it, (PPh3)2Pd2Cl2 as Pd2(PPh3)2Cl2, not run into the ligands' count)
+    const own = /^\d*/.exec(lead[3])![0];
+    return `${lead[2]}${own}${ligands}${lead[3].slice(own.length)}`;
   }
   if (ion) return `${ion.metal}${ion.ligands.map((l) => l.replace(/^\(.*\)(?=\d*$)/, metalLigand)).join('')}${ion.signs}`;
   const moved = metalFirst(t);
@@ -562,7 +594,8 @@ function spellMetal(label: string): string {
     const metal = [...t.matchAll(/[A-Z][a-z]?(?![a-z])/g)].find((m) => !GROUP_LIKE.has(m[0]) && isMetal(elementNumber(m[0]) ?? 0) && !/^(?:Pt-?Bu|N(?:iPr|iBu))/.test(t.slice(m.index)));
     const from = metal ? metal.index + metal[0].length : 0;
     if (!from || !/^[A-Za-z\d]*\(/.test(t.slice(from))) return t;
-    return t.slice(0, from) + nestedLigands(t.slice(from)).replace(/\((OC|(?:3,5-)?[A-Za-z\d-]{3,12})\)(?=\d*(?:$|[A-Z(+\-−]))/g, (g, name: string) => (name === 'OC' || name === 'Me2SO' || name === 'OSMe2' || isPhosphinite(g) || THIOETHER.test(name) || isPhosphine(name) ? metalLigand(g) : g));
+    const spelt = t.slice(0, from) + nestedLigands(t.slice(from));
+    return spelt.slice(0, from) + spelt.slice(from).replace(/\((OC|(?:3,5-)?[A-Za-z\d-]{3,12})\)/g, (g, name: string, at: number) => ((/^\d*(?:$|[A-Z(+\-−])/.test(spelt.slice(from + at + g.length)) || ligandOfItsOwn(spelt, from + at, from + at + g.length)) && (name === 'OC' || name === 'Me2SO' || name === 'OSMe2' || isPhosphinite(g) || THIOETHER.test(name) || isPhosphine(name) || /^(?:O2C|OOC|OCO)(?:Me|CH3|CF3)$|^(?:Me|CH3|CF3)(?:CO2|COO)$/.test(name) || ISOCYANIDE_N_LAST.test(g) || ISOCYANIDE_DASHED.test(g)) ? metalLigand(g) : g));
   }
   const spelt = nestedLigands(t);
   return spelt.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\((?:3,5-)?[A-Za-z\d-]{2,12}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
@@ -586,7 +619,9 @@ const DONOR_LAST = /^\((?:((?:Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|t-?Bu|Ph|Cy|Bn|Ac|Bz
 /** The same written donor first, where S or N and the i or n of the group would be read as silicon, tin or nickel: (SiPr), (NiPr3). */
 const DONOR_FIRST = /^\((?:(S)([in](?:Pr|Bu))|(N)([in](?:Pr|Bu))3)\)$/;
 /** Isocyanides written so whose name the other way round, tBuNC and CyNC, the label reader knows. */
-const ISOCYANIDE_N_LAST = /^\(CN(t-?Bu|Cy)\)$/;
+const ISOCYANIDE_N_LAST = /^\(CN(t-?Bu|Cy|Me|Et|i-?Pr|n-?Bu|Ph|Bn|Mes)\)$/;
+/** Isocyanides written with the dash of their group, (t-BuNC), which the label reader knows without it. */
+const ISOCYANIDE_DASHED = /^\((?:[tn]-Bu|i-Pr)NC\)$/;
 /** Nitriles written carbon first, with a dash, or as a chain: (EtCN), (NCt-Bu), (NCCH2CH3). */
 const NITRILE = /^\((?:(Et|t-?Bu|i-?Pr|CD3)CN|NC(t-Bu|i-Pr|CH2CH3|C2H5))\)$/;
 /**
@@ -634,9 +669,11 @@ function metalLigand(g: string): string {
   const first = last ? null : DONOR_FIRST.exec(g);
   const donor = last?.[2] ?? last?.[4] ?? first?.[1] ?? first?.[3], group = (last?.[1] ?? last?.[3] ?? first?.[2] ?? first?.[4])?.replace('-', '');
   if (donor && group) return `(${donor}${/^[SN]$/.test(donor) && /^[in]/.test(group) ? `(${group})` : group}${last?.[3] || first?.[3] ? 3 : ''})`;
-  // (an acetate written out carbon last, whose O2 would read as a chain O–O)
-  if (/^\((?:O2C|OOC|OCO)(?:Me|CH3)\)$/.test(g)) return '(OAc)';
+  // (an acetate or trifluoroacetate written out carbon last, whose O2 would read as a chain O–O)
+  if (/^\((?:(?:O2C|OOC|OCO)(?:Me|CH3)|(?:Me|CH3)(?:CO2|COO))\)$/.test(g)) return '(OAc)';
+  if (/^\((?:(?:O2C|OOC|OCO)CF3|CF3(?:CO2|COO))\)$/.test(g)) return '(TFA)';
   if (g === '(OPPh3)' || g === '(Ph3PO)') return '(TPPO)';
+  if (ISOCYANIDE_DASHED.test(g)) return g.replace('-', '');
   const cn = ISOCYANIDE_N_LAST.exec(g);
   return cn ? `(${cn[1].replace('-', '')}NC)` : g;
 }
@@ -659,10 +696,11 @@ export function isMetalLabel(label: string): boolean {
   return leadingMetal(t) !== null;
 }
 
-/** The complex a whole label in round brackets is, the PdCl2 of (PdCl2); null for any other label ((PtBu3) is a phosphine). */
-export function roundComplex(label: string): string | null {
-  const m = /^\((([A-Z][a-z]?)(?![a-z])[^()]*(?:\([^()]*\)[^()]*)*)\)$/.exec(label.trim());
-  return m && isMetal(elementNumber(m[2]) ?? 0) && !GROUP_LIKE.has(m[2]) && !startsAsGroup(label) && m[1] !== m[2] ? m[1] : null;
+/** The complex a whole label in brackets is, the PdCl2 of (PdCl2) or the Cu(NH3)4 of [Cu(NH3)4]; null for any other label ((PtBu3) is a phosphine). */
+export function bracketedComplex(label: string): string | null {
+  // redos-ok: each character has one branch, and a label is short
+  const t = label.trim(), m = /^(?:\(.*\)|\[.*\])$/.test(t) ? /^([A-Z][a-z]?)(?![a-z])(?:[^()[\]]|\((?:[^()[\]]|\([^()[\]]*\))*\))+$/.exec(t.slice(1, -1)) : null;
+  return m && isMetal(elementNumber(m[1]) ?? 0) && !GROUP_LIKE.has(m[1]) && !startsAsGroup(label) ? m[0] : null;
 }
 
 /**
@@ -808,6 +846,25 @@ export function acidSite(atoms: readonly { z: number; charge?: number }[], bonds
   };
   const ranks = from.map(rank);
   return from[ranks.indexOf(Math.min(...ranks))];
+}
+
+/**
+ * The atoms of a ligand that take a negative charge of `n` (two or more), one each, or null when there are too few: those
+ * a hydrogen, or a bond to the metal in its place, can leave by their bonds in the ligand alone (`bonds`), the most acidic
+ * O, S or Se first (acidSite), then N: salen's, BINOL's and oxalate's O, a porphyrin's N. `free`: whether the atom may take one.
+ * Shared by the molfile writer and Expand Label.
+ */
+export function negativeChargeSites(atoms: readonly { z: number; charge?: number }[], bonds: readonly GroupBond[], n: number, free: (i: number) => boolean = () => true): number[] | null {
+  const out: number[] = [], now = atoms.map((x) => ({ z: x.z, charge: x.charge }));
+  const open = atoms.flatMap((x, i) => (!x.charge && free(i) && (lowestValence(x.z) ?? 0) - Math.ceil(bonds.reduce((t, b) => t + (b.a === i || b.b === i ? b.order : 0), 0) - 1e-6) >= 1 ? [i] : []));
+  while (out.length < n) {
+    const left = open.filter((i) => !out.includes(i)), acids = left.filter((i) => [8, 16, 34].includes(atoms[i].z));
+    const k = acidSite(now, bonds, acids.length ? acids : left.filter((i) => atoms[i].z === 7));
+    if (k < 0) return null;
+    now[k].charge = -1;
+    out.push(k);
+  }
+  return out;
 }
 
 /**

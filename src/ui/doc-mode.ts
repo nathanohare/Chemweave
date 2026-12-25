@@ -18,7 +18,7 @@ import { showContextMenu, type MenuItem } from './context-menu';
 import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { Doc, type Contents, type ParaStyle, type Shape, type TabStop, type TextRun } from '../model';
 
-import { geoDef, geoShapeStyle } from '../design/geo';
+import { flatten, geoDef, geoShapeStyle, insideOutline, shapeOutline } from '../design/geo';
 import type { DocStyle } from '../style';
 import type { Tab } from '../workspace';
 import type { Measure } from '../text/layout';
@@ -92,7 +92,7 @@ import { traceImage } from './trace';
 import { OriginalNotes } from './doc-original-notes';
 import { openMakeEditableWindow } from './make-editable-dialog';
 import type { StyleChoice } from '../recognise/editable';
-import { docCellAlign, floatTop, shownSize, type DocLayout } from '../document/doc-layout';
+import { docCellAlign, floatTop, shownSize, type DocLayout, type PlacedObject } from '../document/doc-layout';
 import { openChartPane, chartPoints } from './chart-editor';
 import { checkChartPaneNow, flushChartPaneNow, reloadChartPaneNow } from './chart-pane-hub';
 import { aspectCrop, pictureFormat } from './picture-dialog';
@@ -3162,8 +3162,8 @@ export class DocumentMode {
         const kinds = seen.runs.flatMap((x) => (x.obj === undefined ? [] : [own!.objects[x.obj]?.kind]));
         if (kinds.some(takesFromText(kind)) && !kinds.some((k) => k !== 'note' && LISTS_AND_BOXES.includes(k))) {
           const paras = marksBrought(seen.paras.map((_, i) => offThePage(r.paras[i] ?? {})), seen.paras, kind);
-          const runs = seen.runs.map(({ size: _s, font: _f, ...x }) => x);
-          this.pasteOwnInBox({ ...own, runs, paras }, kind, takesFromText(kind));
+          // (a size or font given by hand stays, as it does in a copy with no field in it)
+          this.pasteOwnInBox({ ...own, runs: seen.runs, paras }, kind, takesFromText(kind));
           return;
         }
       }
@@ -4013,30 +4013,34 @@ export class DocumentMode {
 
   // ---------------------------------------------------------------- links and bookmarks
 
-  /** The link under a point of the page: in the text box or cell being typed into, else in the body. */
-  private linkAtPoint(p: { x: number; y: number }): string | null {
+  /** The link under a point of the page: in the text box or cell being typed into, else in the body. `over`: only in the texts of these boxes and shapes, as they cover what is under them (coveredBy). */
+  private linkAtPoint(p: { x: number; y: number }, over: number[] | null = null): string | null {
     const f = this.file;
     if (!f) return null;
-    if (f.box) {
+    if (f.box && (!over || over.includes(f.box.id))) {
       const s = linkAtPoint(f.box.ed.layout(), f.box.ed.t.runs, p.x, p.y);
       if (s) return s.link;
     }
     // (in a table cell, text box or note not typed in too)
     for (const u of textsUnder(f.t, f.layout(), p)) {
+      if (over && !over.includes(u.id)) continue;
       const s = linkAtPoint(u.lay, u.runs, u.x, u.y);
       if (s) return s.link;
     }
+    if (over) return null;
     const lay = f.layout().text;
     return linkAtPoint(lay, f.t.runs, p.x, p.y)?.link ?? shownLinkAt(lay, p.x, p.y);
   }
 
-  /** The SI field or linked compound number under a point of the page: in the text, or in a table cell, text box or note. */
-  private siFieldAt(f: DocFile, p: { x: number; y: number }): number | null {
+  /** The SI field or linked compound number under a point of the page: in the text, or in a table cell, text box or note (`over`: as for linkAtPoint). */
+  private siFieldAt(f: DocFile, p: { x: number; y: number }, over: number[] | null = null): number | null {
     if (!f.t.siLink || f.box?.hf) return null;
     for (const u of textsUnder(f.t, f.layout(), p)) {
+      if (over && !over.includes(u.id)) continue;
       const id = DocSiUI.fieldAt(u.lay, f.t, u.x, u.y, f.gone);
       if (id !== null) return id;
     }
+    if (over) return null;
     return DocSiUI.fieldAt(f.layout().text, f.t, p.x, p.y, f.gone);
   }
 
@@ -4286,7 +4290,9 @@ export class DocumentMode {
       const o = offsetAt(into, p.x, p.y);
       // (the Menu key's event is the typing field's: that menu is about the selection as it is)
       if (e.target !== this.ta) this.stayPut(() => this.pointMenuAt(this.file?.box?.hf ? this.figureInHf(e) : this.figureInBox(e.clientX, e.clientY) ?? hit, p)); // (a picture in a text box or note too)
-      if (this.contextMenu(o, e.clientX, e.clientY)) e.preventDefault();
+      // (under a picture or filled shape the text can't be seen: the menu is not about a word or link there)
+      const hidden = e.target !== this.ta && !this.file?.box && !!this.coveredBy(e.clientX, e.clientY);
+      if (this.contextMenu(hidden ? -1 : o, e.clientX, e.clientY)) e.preventDefault();
     });
   }
 
@@ -4316,15 +4322,38 @@ export class DocumentMode {
     return !!fl && fl.wrap !== 'behind' && objectOffsets(f.t.runs).has(id);
   }
 
-  /** The figure or picture under a point (client coordinates). */
-  private objectAt(clientX: number, clientY: number): number | null {
-    if (!this.file) return null;
+  /**
+   * When something floating over the text covers it under a point (client coordinates), so what is under it can't be
+   * seen: the text boxes and shapes there down to the one that covers, whose own text shows (a picture or figure
+   * covers too). Null where the text shows.
+   */
+  private coveredBy(clientX: number, clientY: number): number[] | null {
+    const f = this.file;
+    if (!f) return null;
+    const p = this.view.toDoc(clientX, clientY), over: number[] = [];
+    for (const at of this.objectsAt(clientX, clientY).reverse()) {
+      if (!this.floatsOver(at.id)) continue;
+      const o = f.t.objects[at.id];
+      if (o?.kind !== 'textbox') return over;
+      over.push(at.id);
+      // (a box with a shadow is drawn on white)
+      if (isInkObject(o) || !((o.fill && o.fill !== 'none') || o.look?.shadow)) continue;
+      if (!o.geo) return over;
+      // (a shape, with a shadow too, only inside its outline: the text shows beside a circle's edge)
+      const q = this.flatOf(at.id, at)?.(p) ?? p;
+      if (insideOutline(flatten(shapeOutline(o, at.w, at.h).body), { x: q.x - at.x, y: q.y - at.y })) return over;
+    }
+    return null;
+  }
+
+  /** All the figures, pictures and boxes under a point (client coordinates), but for those in a text box (figureInBox): the one drawn last at the end. */
+  private objectsAt(clientX: number, clientY: number): PlacedObject[] {
+    if (!this.file) return [];
     const p = this.view.toDoc(clientX, clientY);
     const lay = this.file.layout();
     // (ink is clicked on its line, so what is under its box can still be clicked)
     const t = this.file.t, near = 4 / this.view.zoom;
-    // (those in a text box: figureInBox)
-    const hit = lay.objects.filter((o) => {
+    return lay.objects.filter((o) => {
       if (o.box !== undefined) return false;
       // (nor does a shape a point or two thin have to be hit to the pixel)
       const ink = t.objects[o.id], m = isInkObject(ink) || (ink?.kind === 'textbox' && ink.geo && Math.min(o.w, o.h) < 2 * near) ? near : 0;
@@ -4333,6 +4362,13 @@ export class DocumentMode {
       const l = inkObjectLine(ink, o);
       return lineNear(l.pts, l.width, p, near);
     });
+  }
+
+  /** The figure or picture under a point (client coordinates). */
+  private objectAt(clientX: number, clientY: number): number | null {
+    if (!this.file) return null;
+    const p = this.view.toDoc(clientX, clientY), lay = this.file.layout();
+    const hit = this.objectsAt(clientX, clientY);
     // floating ones are on top of the text; one behind the text is picked only away from any text
     const top = hit.filter((o) => o.wrap && o.wrap !== 'behind').pop() ?? hit.find((o) => !o.wrap);
     if (top) return top.id;
@@ -4423,12 +4459,12 @@ export class DocumentMode {
     const p = this.view.toDoc(e.clientX, e.clientY);
     // a link: Ctrl+click follows it, as in Word (a plain click in Read Mode)
     if (((isMac ? e.metaKey : e.ctrlKey) || this.reading) && !e.shiftKey && !e.altKey) {
-      // (not one hidden under a picture or figure floating over the text)
-      const top = this.objectAt(e.clientX, e.clientY), hidden = top !== null && f.t.objects[top]?.kind !== 'textbox' && this.floatsOver(top);
-      const link = hidden ? null : this.linkAtPoint(p);
+      // (not one hidden under a picture, figure or filled box floating over the text)
+      const over = this.coveredBy(e.clientX, e.clientY);
+      const link = this.linkAtPoint(p, over);
       if (link) { void followLink(link); return; }
       // a compound number or label of the linked SI: open it in the SI
-      const si = hidden ? null : this.siFieldAt(f, p);
+      const si = this.siFieldAt(f, p, over);
       if (si !== null) { this.siUi.follow(si); return; }
     }
     const now0 = performance.now();
@@ -4672,8 +4708,9 @@ export class DocumentMode {
       // (a figure turned about a quarter has its corners' arrows the other way)
       const onSide = picked !== null && Math.abs(Math.sin(((turnOf(f.t.objects[picked])?.rot ?? 0) * Math.PI) / 180)) > Math.SQRT1_2;
       // a structure: a hand, since a double-click opens it for drawing (and a click picks it)
-      const link = id === null || o?.kind === 'table' || o?.kind === 'textbox' || o?.kind === 'note' ? this.linkAtPoint(p) : null;
-      const siField = !link && (id === null || o?.kind === 'table' || o?.kind === 'textbox' || o?.kind === 'note') ? this.siFieldAt(f, p) : null;
+      const over = this.coveredBy(e.clientX, e.clientY);
+      const link = id === null || o?.kind === 'table' || o?.kind === 'textbox' || o?.kind === 'note' ? this.linkAtPoint(p, over) : null;
+      const siField = !link && (id === null || o?.kind === 'table' || o?.kind === 'textbox' || o?.kind === 'note') ? this.siFieldAt(f, p, over) : null;
       const tip = link ? linkTip(link, !this.reading) : siField !== null ? this.siUi.tip(siField) : '';
       if (this.view.scroller.title !== tip) this.view.scroller.title = tip;
       if ((link || siField !== null) && (this.reading || (isMac ? e.metaKey : e.ctrlKey))) { this.view.scroller.style.cursor = 'pointer'; return; }

@@ -43,7 +43,7 @@ function inUnit(s: Sheet, row: number, col: number, typed: unknown, text: string
   const as = text.replace(/^\s*−/, '-').replace(/^(\s*[+-]?[\d.,]+e)−(?=\d)/i, '$1-');
   if (as !== text) typed = readTyped(as).value;
   // (a unit only this column's format knows, "0 kg", typed the same way)
-  const same = unit ? /^\s*([+-]?[\d.,]+(?:e([+-]?\d+))?)(\s*)(\S.*)$/i.exec(as) : null;
+  const same = unit ? /^\s*([+-]?[\d.,]+(?:e([+-]?\d{1,3}))?)(\s*)(\S.*)$/i.exec(as) : null;
   const { input } = same && same[4].trim() === unit && powerTyped(same[2], !same[3]) !== null ? { input: same[1] } : s.unitEntryAt(row, col, as);
   if (input.startsWith("'")) return text;
   const v = readTyped(input).value;
