@@ -92,7 +92,7 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
   else if (m.kind === 'blank') { blank = m.how; paint(); }
   else if (m.kind === 'zoom' && player) {
     const at = player.slidePlace;
-    player.zoom(m.i, { x1: at.x + m.rect.x1 * at.k, y1: at.y + m.rect.y1 * at.k, x2: at.x + m.rect.x2 * at.k, y2: at.y + m.rect.y2 * at.k }, m.out, m.id, m.done);
+    player.zoom(m.i, { x1: at.x + m.rect.x1 * at.k, y1: at.y + m.rect.y1 * at.k, x2: at.x + m.rect.x2 * at.k, y2: at.y + m.rect.y2 * at.k }, m.out, m.id, m.played);
   } else if (m.kind === 'tap' && player) {
     // (the slide's point placed where this window shows the slide)
     const at = player.slidePlace;

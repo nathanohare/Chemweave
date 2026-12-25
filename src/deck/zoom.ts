@@ -76,52 +76,63 @@ function slidePictures(deck: Deck, i: number): string[] {
   return srcs.filter((x): x is string => !!x);
 }
 
-/** Whether a zoom shows a slide with a zoom of its own, whose picture is in that zoom's. */
-const zoomInZoom = (deck: Deck): boolean => deck.slides.some((s, i) => zoomsOn(deck.docOf(i)).length > 0
-  && deck.slides.some((_s, j) => j !== i && zoomsOn(deck.docOf(j)).some((z) => slideOfLink(z.link!) === s.id)));
-
 /**
  * Wait (a few seconds at most) for the pictures on the slides that zooms show, so refreshZooms can draw them again. Where
  * those are zooms too, they are drawn first, and waited for: a zoom of a zoom shows its slide as it is now.
  */
-export async function zoomsReady(deck: Deck): Promise<void> {
-  await picturesShown(deck);
+export async function zoomsReady(deck: Deck, ms = 3000): Promise<void> {
+  const until = performance.now() + ms, left = () => Math.max(0, until - performance.now());
+  await picturesShown(deck, left());
+  let changed = new Set(deck.slides.map((s) => s.id));
   // bounded: a zoom in a zoom in a zoom at most (slides that zoom to each other would never end)
-  for (let k = 0; k < 2 && deck.asSaved(() => zoomInZoom(deck) && refreshZooms(deck)); k++) await picturesShown(deck);
+  for (let k = 0; k < 2 && changed.size; k++) {
+    changed = deck.asSaved(() => refreshInner(deck, changed));
+    if (changed.size) await picturesShown(deck, left());
+  }
 }
 
 /** Wait (a few seconds at most) for the pictures on the slides that zooms show. */
-function picturesShown(deck: Deck): Promise<void> {
+function picturesShown(deck: Deck, ms: number): Promise<void> {
   const srcs = deck.asSaved(() => {
     const shown = new Set(deck.slides.flatMap((_s, i) => zoomsOn(deck.docOf(i)).map((z) => slideOfLink(z.link!))));
     return deck.slides.flatMap((s, i) => (shown.has(s.id) ? slidePictures(deck, i) : []));
   });
-  return srcs.length ? picturesDecoded(srcs, 3000) : Promise.resolve();
+  return srcs.length ? picturesDecoded(srcs, ms) : Promise.resolve();
+}
+
+/**
+ * The zooms on the slides that zooms show, brought up to date where the slide they show is one of
+ * `changed`; those whose slide zooms back are left, as they would never be done. The slides that got new pictures.
+ */
+function refreshInner(deck: Deck, changed: Set<number>): Set<number> {
+  const zooms = deck.slides.map((_s, i) => new Set(zoomsOn(deck.docOf(i)).map((z) => slideOfLink(z.link!)!)));
+  return redrawZooms(deck, (i, j) => changed.has(deck.slides[j].id) && !zooms[j].has(deck.slides[i].id) && zooms.some((z, k) => k !== i && z.has(deck.slides[i].id)));
 }
 
 /**
  * Bring every zoom's picture up to date with the slide it shows (before a show, a save, a PDF, a
  * picture or a printout, and on going to a slide with zooms). Not a change to undo: the zoom is the
  * same, only its picture is fresh. One of a slide whose own pictures are still loading stays as it
- * is, rather than losing them; Slide Master view's pages have none. True when a picture changed.
+ * is, rather than losing them; Slide Master view's pages have none.
  */
-export function refreshZooms(deck: Deck, only?: number): boolean {
-  if (deck.inMasterView) return false;
-  let changed = false;
+export function refreshZooms(deck: Deck, only?: number): void {
+  redrawZooms(deck, (i) => only === undefined || i === only);
+}
+
+/** Draw the zooms on slide i that show slide j again, where `wanted(i, j)`. The slides that got new pictures, by id. */
+function redrawZooms(deck: Deck, wanted: (i: number, j: number) => boolean): Set<number> {
+  const changed = new Set<number>();
+  if (deck.inMasterView) return changed;
   const pics = new Map<number, ReturnType<typeof zoomPicture>>();
   for (let i = 0; i < deck.slides.length; i++) {
-    if (only !== undefined && i !== only) continue;
     const doc = deck.docOf(i);
-    const zs = zoomsOn(doc);
+    const zs = zoomsOn(doc).map((z) => ({ z, j: deck.slides.findIndex((s) => s.id === slideOfLink(z.link!)) })).filter(({ j }) => j >= 0 && j !== i && wanted(i, j));
     if (!zs.length) continue;
     doc.bulk(() => {
-      for (const z of zs) {
-        const id = slideOfLink(z.link!)!;
-        const j = deck.slides.findIndex((s) => s.id === id);
-        if (j < 0 || j === i) continue;
+      for (const { z, j } of zs) {
         if (!pics.has(j)) pics.set(j, slidePictures(deck, j).map(imageLoading).some(Boolean) ? null : zoomPicture(deck, j));
         const p = pics.get(j);
-        if (p && p.src !== z.src) { doc.updateShape(z.id, { src: p.src, px: p.px }); changed = true; }
+        if (p && p.src !== z.src) { doc.updateShape(z.id, { src: p.src, px: p.px }); changed.add(deck.slides[i].id); }
       }
     });
   }

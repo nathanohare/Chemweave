@@ -29,7 +29,7 @@ const rect = { x1: 0, y1: 0, x2: 10, y2: 10 };
 
 describe('A zoom that comes back', () => {
   const show = () => {
-    const player = { i: 1, done: 2, zoom: vi.fn(), slidePlace: { x: 0, y: 0, k: 1 }, beforeNextSlide: undefined as undefined | (() => boolean), first: 0, last: 5, after: (i: number) => i + 1 };
+    const player = { i: 1, played: { done: 2, fired: [['t', 1]] }, zoom: vi.fn(), slidePlace: { x: 0, y: 0, k: 1 }, beforeNextSlide: undefined as undefined | (() => boolean), first: 0, last: 5, after: (i: number) => i + 1 };
     const zoomed = vi.fn();
     const a = new ShowActions({ slides: Array.from({ length: 6 }, (_, i) => ({ id: i + 1 })) } as never, player as never, document.createElement('canvas'), { go: noop, next: noop, prev: noop, end: noop, open: noop, zoomed } as never);
     return { a, player, zoomed };
@@ -37,11 +37,11 @@ describe('A zoom that comes back', () => {
   it('comes back to the steps its slide had played, in the audience\'s window too', () => {
     const { a, player, zoomed } = show();
     a.follow('#slide=5', { back: true, rect, id: 9 });
-    Object.assign(player, { i: 4, done: 7 });
+    Object.assign(player, { i: 4, played: { done: 7 } });
     expect(player.beforeNextSlide!()).toBe(true);
-    expect(player.zoom.mock.lastCall).toEqual([1, rect, true, 9, 2]);
+    expect(player.zoom.mock.lastCall).toEqual([1, rect, true, 9, { done: 2, fired: [['t', 1]] }]);
     expect(zoomed.mock.lastCall!.slice(0, 3)).toEqual([1, rect, true]);
-    expect(zoomed.mock.lastCall!.slice(4)).toEqual([9, 2]);
+    expect(zoomed.mock.lastCall!.slice(4)).toEqual([9, { done: 2, fired: [['t', 1]] }]);
   });
   it('plays on from there, and is never past the last step', () => {
     const d = Deck.blank(new Doc());
@@ -57,10 +57,15 @@ describe('A zoom that comes back', () => {
     p.show(0);
     expect(p.stepCount).toBe(2);
     p.zoom(1, rect);
-    p.zoom(0, rect, true, id, 1);
+    p.zoom(0, rect, true, id, { done: 1 });
     expect(p.done).toBe(1);
-    p.zoom(0, rect, true, id, 5);
+    p.zoom(0, rect, true, id, { done: 5 });
     expect(p.done).toBe(2);
+    // (what its triggers brought in too)
+    p.zoom(0, rect, true, id, { done: 1, fired: [['shape:1', 1]] });
+    expect(p.played).toEqual({ done: 1, fired: [['shape:1', 1]] });
+    p.zoom(1, rect);
+    expect(p.played).toEqual({ done: 0 });
     p.stop();
   });
 });
@@ -153,6 +158,8 @@ describe('Align Text ▸ another layout', () => {
     const now = d.host.captions.get(sub.id)!;
     expect(now.ph).toBe('body');
     expect(now.inBox?.anchor).toBe('b');
+    d.setLayout('title');
+    expect([d.host.captions.get(sub.id)!.ph, d.host.captions.get(sub.id)!.inBox?.anchor]).toEqual(['subtitle', 'b']);
   });
 });
 
