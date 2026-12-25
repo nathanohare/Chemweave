@@ -77,6 +77,8 @@ describe('labels saved as another structure', () => {
     }
     // (one not read so is said)
     expect(read('Na2(PO3F)', 0).flags).not.toBe('');
+    // (an abbreviation in brackets as before)
+    expect(read('Li2(BINOL)', 0).flags).toBe('');
   });
   it('a vinylidene written from its far end is joined to a metal by its last carbon', () => {
     // no source needed: palladium vinylidenes, written out

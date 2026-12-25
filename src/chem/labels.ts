@@ -5576,7 +5576,9 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (salt2 && closes(salt2[2])) {
     const bare = readLabel(salt2[1] + salt2[2], ext, charge, mass, link);
     // (one not read so is not read at all, rather than as a metal with one alkali metal on it and a hydride)
-    return bare.g && !bare.over.length && !bare.doubt ? { ...bare, pos: undefined } : r;
+    // (but an abbreviation is read in its brackets, Li2(BINOL))
+    if (bare.g && !bare.over.length && !bare.doubt) return { ...bare, pos: undefined };
+    if (!NICKNAMES[salt2[2]]) return r;
   }
   if (!NICKNAMES[label]) label = (ext ? null : loosePhosphinite(label)) ?? metalFormula(label);
   if (!NICKNAMES[label]) {
