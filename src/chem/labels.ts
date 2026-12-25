@@ -4643,6 +4643,8 @@ function plainOxo(toks: Token[]): Token[] {
   return out;
 }
 
+/** The abbreviation read as ethylene, C=C. */
+const ETHYLENE = 'C2H4';
 /** Whether two tokens are the C2 and H4 of C2H4, with no charge. */
 const plainC2H4 = (c: Token | undefined, h: Token | undefined): boolean => c?.kind === 'el' && c.text === 'C' && c.count === 2 && !c.charge && h?.kind === 'el' && h.text === 'H' && h.count === 4 && !h.charge;
 
@@ -4744,7 +4746,7 @@ export function formulaGroups(written: Token[]): Token[] {
         : plainEl(n1, 'C') && h(c1, 2) && o2?.kind === 'other' && o2.text === '=' && plainEl(toks[i + 4], 'C') && h(toks[i + 5], 2) && end(toks[i + 6]) ? 5
           : h(n1, 2) && plainEl(c1, 'C') && o2?.kind === 'other' && o2.text === '=' && plainEl(toks[i + 4], 'C') && h(toks[i + 5], 2) && end(toks[i + 6]) ? 5 : 0;
       if (long && plainMetal(out)) {
-        out.push(o1, { kind: 'nick', text: 'C2H4', count: 1, charge: '' });
+        out.push(o1, { kind: 'nick', text: ETHYLENE, count: 1, charge: '' });
         i += long;
         done = true;
       }
@@ -4752,8 +4754,9 @@ export function formulaGroups(written: Token[]): Token[] {
     // (else a link of two CH2, ethane-1,2-diyl, as C2H4 is without brackets: O(C2H4)OMe, and the end of a unit, (OC2H4)2OH)
     const unit = plainC2H4(n1, c1) && o1.kind === 'other' && o1.text === '(' ? 1 : plainC2H4(o1, n1) && c1?.kind === 'other' && c1.text === ')' && out.length > 0 ? 0 : -1;
     if (!done && unit >= 0 && toks[i + unit + 2]?.kind === 'other' && toks[i + unit + 2].text === ')') {
-      const at = toks[i + unit].at !== undefined ? { at: toks[i + unit].at } : {}, ch2 = (): Token[] => [{ kind: 'el', text: 'C', count: 1, charge: '', ...at }, { kind: 'el', text: 'H', count: 2, charge: '', ...at }];
-      out.push(...(unit ? [o1] : []), ...ch2(), ...ch2());
+      const at = toks[i + unit].at !== undefined ? { at: toks[i + unit].at } : {};
+      if (unit) out.push(o1);
+      for (let k = 0; k < 2; k++) out.push({ kind: 'el', text: 'C', count: 1, charge: '', ...at }, { kind: 'el', text: 'H', count: 2, charge: '', ...at });
       i += unit + 1;
       done = true;
     }
