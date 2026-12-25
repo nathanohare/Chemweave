@@ -1099,10 +1099,19 @@ export class SiProject {
       else note = ' Its parent section no longer exists, so it was put at the top level.';
     }
     const at = note || index === null ? list.length : Math.max(0, Math.min(index, list.length));
-    // (it may be there already, when only some of its sub-sections stayed in the Trash: they go back in it)
+    // (it, or some of its sub-sections, may be there already, when only a part stayed in the Trash: each goes back under the one it was in)
+    const kids = (n: Json): Json[] => (Array.isArray(n.children) ? (n.children as Json[]) : []);
+    const takeOut = (ns: Json[], id: string): Json | null => {
+      for (const [i, n] of ns.entries()) { if (n.id === id) return ns.splice(i, 1)[0]; const hit = takeOut(kids(n), id); if (hit) return hit; }
+      return null;
+    };
+    const withKids = (n: Json): Json => ({ ...n, children: kids(n).map((k) => { const got = takeOut(tree, str(k.id)); return got ? joined(got, k) : withKids(k); }) });
+    const joined = (now: Json, was: Json): Json => {
+      for (const k of kids(was)) { const here = find(tree, str(k.id)) ?? find(kids(now), str(k.id)); if (here) joined(here, k); else { const whole = withKids(k); now.children = [...kids(now), whole]; } }
+      return now;
+    };
     const there = find(tree, str(node.id));
-    if (there) there.children = [...((there.children as Json[] | undefined) ?? []), ...((node.children as Json[] | undefined) ?? []).filter((n) => !find(tree, str(n.id)))];
-    else list.splice(at, 0, node);
+    if (there) joined(there, node); else list.splice(at, 0, kids(node).length ? withKids(node) : node);
     await this.writeSettings(tree);
     await this.reloadNow();
     return note;
@@ -2251,6 +2260,10 @@ export class SiProject {
       // (as it was to the byte; one that can't be written back doesn't show it any more, and it stays in the Trash)
       const shown = left === text || !raw || (await this.readSectionText(s).catch(() => null)) !== left || await this.folder.writeBytes(content, raw).then(() => true, () => false);
       const back = !trashed || (shown && await this.untrash(trashed, gone[0], gone.slice(1)));
+      // (a drawing or an original beside the picture that is open in another program: Restore puts it back beside it)
+      const beside: string[] = [];
+      if (back && trashed) for (const x of gone.slice(1)) if (await this.folder.exists(join(trashed, nameOf(x)))) beside.push(nameOf(x));
+      this.stillInTrash(beside, e);
       if (!back && e instanceof Error) e.message += shown ? ` The ${kind}’s file could not be put back and is still in the Trash.` : ` The ${kind} is in the Trash: restore it from there.`;
       await this.removeMade(made);
       throw e;

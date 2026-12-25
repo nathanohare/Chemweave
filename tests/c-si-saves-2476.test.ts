@@ -94,6 +94,25 @@ describe('a figure or table', () => {
     expect(said).toBe(`${FULL} The table’s file could not be put back and is still in the Trash.`);
     expect(decode(f, `${s.folder}/content.txt`)).toBe(had);
   });
+  /** Deleting the figure fails, and so do moves back out of the Trash of what ends so. */
+  const stuckDelete = async (p: SiProject, s: SiSection, figure: string, end: string): Promise<string> => {
+    const full = failing(p, 'content.txt'), folder = p.folder, real = folder.move.bind(folder);
+    const open = vi.spyOn(folder, 'move').mockImplementation((from, to) => (from.startsWith('trash/') && from.endsWith(end) ? Promise.reject(new Error('It is open.')) : real(from, to)));
+    const said = await p.deleteTextObject(s, 'figure', figure).then(() => '', (e: Error) => e.message);
+    full(); open.mockRestore();
+    return said;
+  };
+  it('whose drawing or picture stayed in the Trash gets it back with Restore', async () => {
+    for (const [end, words] of [['.cdxml', '“figure.cdxml” could not be put back and is still in the Trash'], ['.svg', 'The figure’s file could not be put back']]) {
+      const { p, f, s, figure } = await withObjects(), had = files(f);
+      expect(await stuckDelete(p, s, figure, end)).toContain(words);
+      expect(files(f)).not.toEqual(had);
+      await restoreFromTrash(p, (await listTrash(p))[0].id);
+      expect(files(f).map((x) => x.split(':')[0])).toEqual(had.map((x) => x.split(':')[0]));
+      expect((await p.readSectionText(s)).match(/!figure/g)).toHaveLength(1);
+      expect(await listTrash(p)).toEqual([]);
+    }
+  });
   it('not deleted leaves a text with Windows line ends as it was', async () => {
     const { p, f, s, figure } = await withObjects(), path = `${s.folder}/content.txt`;
     f.files.set(path, bytes(decode(f, path).split('\n').join('\r\n')));
@@ -193,6 +212,44 @@ it('what stayed in the Trash can be restored into the section or scheme page tha
   expect(p.top.filter((x) => x.name === 'Outer').map((x) => x.children.map((c) => c.name))).toEqual([['Inner']]);
   expect(JSON.stringify(JSON.parse(await folder.readText('project.json') ?? '')).split(outer.id)).toHaveLength(2);
   expect(p.dataSections.map((s) => s.items.map((i) => i.id))).toEqual(order);
+});
+
+describe('a part that stayed in the Trash, restored after the project was read and saved again', () => {
+  const stuckAt = async (p: SiProject, end: string, stuck: string, run: () => Promise<unknown>): Promise<void> => {
+    const full = failing(p, end), folder = p.folder, real = folder.move.bind(folder);
+    const open = vi.spyOn(folder, 'move').mockImplementation((from, to) => (from.startsWith('trash/') && to === stuck ? Promise.reject(new Error('It is open.')) : real(from, to)));
+    await expect(run()).rejects.toThrow('still in the Trash');
+    full(); open.mockRestore();
+  };
+  it.each(['Mid', 'Inner'])('section %s', async (name) => {
+    const { p } = await openProject(), outer = await p.addSection('text', 'Outer'), mid = await p.addSection('text', 'Mid', 0, outer.id), inner = await p.addSection('text', 'Inner', 0, mid.id);
+    await stuckAt(p, 'project.json', (name === 'Mid' ? mid : inner).folder, () => p.deleteSection(outer.id));
+    await p.reload();
+    await p.saveSettings();
+    await restoreFromTrash(p, (await listTrash(p))[0].id);
+    await p.reload();
+    const names = (l: readonly SiSection[]): unknown[] => l.map((x) => [x.name, ...names(x.children)]);
+    expect(names(p.top.filter((x) => ['Outer', 'Mid', 'Inner'].includes(x.name)))).toEqual([['Outer', ['Mid', ['Inner']]]]);
+  });
+  it('a compound of a scheme page', async () => {
+    const { p } = await openProject(), page = p.schemes.find((k) => k.children.length)!, had = page.children.map((c) => c.id);
+    await stuckAt(p, 'section.json', page.children[0].folder, () => p.deleteScheme(page.id));
+    await p.reload();
+    await p.saveScheme(p.scheme(page.id));
+    await restoreFromTrash(p, (await listTrash(p))[0].id);
+    expect(p.scheme(page.id).children.map((c) => c.id).sort()).toEqual([...had].sort());
+  });
+  it('a scheme page whose compound can’t be moved yet can be restored later', async () => {
+    const { p, f } = await openProject(), page = p.schemes.find((k) => k.children.length)!, child = page.children[0].folder;
+    await p.deleteScheme(page.id);
+    const had = files(f), [entry] = await listTrash(p), folder = p.folder, real = folder.move.bind(folder);
+    const open = vi.spyOn(folder, 'move').mockImplementation((from, to) => (to === child ? Promise.reject(new Error('It is open.')) : real(from, to)));
+    await expect(restoreFromTrash(p, entry.id)).rejects.toThrow('It is open.');
+    open.mockRestore();
+    expect(files(f)).toEqual(had);
+    await restoreFromTrash(p, entry.id);
+    expect(await folder.exists(child)).toBe(true);
+  });
 });
 
 describe('Undo', () => {

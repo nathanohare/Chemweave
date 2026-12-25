@@ -16,7 +16,7 @@ import { parsePyJson, dumpPyJson } from './pyjson';
 import { newFilename, newId, safeFilename } from './ids';
 import { withOwnIds } from './table-ids';
 import { tableFile } from './tables';
-import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiCompound, type SiProject } from './project';
+import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiScheme } from './project';
 import { isAppFile } from './folder';
 import { editorData, findStep, savedOr, START, syncChildren } from './scheme-edit';
 import { fieldDef } from './fields';
@@ -185,7 +185,8 @@ const RESTORE: Record<string, Restore> = {
     if (!present.length) throw new SiProjectError('This Trash item is empty: there is nothing to restore.');
     for (const n of present) if (await p.folder.exists(join(SECTIONS_DIR, n))) throw new SiProjectError(`Can't restore: ${n} is already in the project.`);
     for (const n of present) await readTrashedJson(p, join(folder, n, SECTION_FILE));
-    for (const n of present) await p.folder.move(join(folder, n), join(SECTIONS_DIR, n));
+    const moves: [string, string][] = [];
+    await orBack(p, moves, async () => { for (const n of present) { const move: [string, string] = [join(folder, n), join(SECTIONS_DIR, n)]; await p.folder.move(...move); moves.push(move); } });
     const sid = str(e.info.section_id) || item.split('_')[0];
     const tree = isObj(e.info.tree) ? e.info.tree : { id: sid };
     const anchored = str(e.info.anchored_to);
@@ -200,7 +201,7 @@ const RESTORE: Record<string, Restore> = {
       data.anchored = false;
       await p.folder.writeText(path, dumpPyJson(data));
     }
-    const note = await orBack(p, present.map((n) => [join(folder, n), join(SECTIONS_DIR, n)] as const), () => p.restoreTreeNode(tree, str(e.info.parent_id) || null, indexOf(e.info)));
+    const note = await orBack(p, moves, () => p.restoreTreeNode(tree, str(e.info.parent_id) || null, indexOf(e.info)));
     const subs = present.length - 1;
     return `Restored section “${e.name}”${subs ? ` with ${subs} sub-section${subs > 1 ? 's' : ''}` : ''}.${note}`;
   },
@@ -243,17 +244,23 @@ const RESTORE: Record<string, Restore> = {
     if (!s) throw new SiProjectError(`The Data section “${str(e.info.section_name) || '?'}” this scheme belonged to no longer exists. Restore that section first.`);
     const base = join(s.folder, COMPOUNDS_DIR);
     // (the page itself may be back already, when only some of its compounds stayed in the Trash)
-    const back = !(await p.folder.exists(join(folder, item))) && s.items.some((x) => x.kind === 'scheme' && x.folder === join(base, item));
+    const page = s.items.find((x): x is SiScheme => x.kind === 'scheme' && x.folder === join(base, item));
+    const back = !!page && !(await p.folder.exists(join(folder, item)));
     const moving = back ? [] : [item];
     for (const n of names(e.info, 'children')) if (await p.folder.exists(join(folder, n))) moving.push(n);
     for (const n of moving) if (await p.folder.exists(join(base, n))) throw new SiProjectError(`Can't restore: ${n} is already there.`);
     const data = await readTrashedJson(p, join(back ? base : folder, item, SCHEME_FILE));
     const kid = str(data.id) || str(e.info.scheme_id) || item.split('_')[0];
-    for (const n of moving) await p.folder.move(join(folder, n), join(base, n));
     const order = s.items.map((x) => x.id).filter((x) => back || x !== kid);
     const at = indexOf(e.info);
     if (!back) order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, kid);
-    await orBack(p, moving.map((n) => [join(folder, n), join(base, n)] as const), () => p.saveOrder(s, order));
+    const moves: [string, string][] = [];
+    await orBack(p, moves, async () => {
+      for (const n of moving) { const move: [string, string] = [join(folder, n), join(base, n)]; await p.folder.move(...move); moves.push(move); }
+      if (!back) { await p.saveOrder(s, order); return; }
+      const had = Array.isArray(page.data.children) ? (page.data.children as unknown[]).filter((x): x is string => typeof x === 'string') : [];
+      await p.saveOrder(page, [...new Set([...had, ...moving.map((n) => n.split('_')[0])])]);
+    });
     await p.reload();
     return `Restored scheme “${e.name}” to “${s.name}”.`;
   },
@@ -426,7 +433,20 @@ function listed(c: SiCompound, key: string, entry: Json): void {
 async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: string, kind: 'figure' | 'table'): Promise<string> {
   const s = p.sections.find((x) => x.id === str(e.info.owner));
   if (!s) throw new SiProjectError(`Cannot restore this ${kind} to “${str(e.info.owner_name) || '?'}” (it may have been deleted or belong to the General Information text block). The file remains in the Trash folder (${folder}) and can be moved back manually.`);
-  if (!(await p.folder.exists(join(folder, item)))) throw new SiProjectError('This Trash item is empty: there is nothing to restore.');
+  const kept = kind === 'figure' && isObj(s.data.figures) && Object.hasOwn(s.data.figures, str(e.info.object_id)) ? s.data.figures[str(e.info.object_id)] : null;
+  const shown = isObj(kept) ? str(kept.file) : '', there = !!shown && (await p.folder.exists(join(s.folder, shown)));
+  const here = await p.folder.exists(join(folder, item)), images = shown.slice(0, shown.lastIndexOf('/') + 1);
+  // (the figure came back when it could not be deleted, and only its picture, its drawing or its original stayed here: put back under its own name)
+  const own = here && !there && shown === images + item && parseMarkup(await p.readSectionText(s)).some((q) => q.figure === e.info.object_id);
+  if (!here || own) {
+    const beside = new Set([...(own ? [item] : []), ...names(e.info, 'companions'), ...names(e.info, 'edited_files')]), moves: [string, string][] = [];
+    if (there || own) for (const n of beside) if (await p.folder.exists(join(folder, n))) moves.push([join(folder, n), join(s.folder, images, n)]);
+    if (!moves.length) throw new SiProjectError('This Trash item is empty: there is nothing to restore.');
+    for (const [, to] of moves) if (await p.folder.exists(to)) throw new SiProjectError(`Can't restore: ${to} is already there.`);
+    const done: [string, string][] = [];
+    await orBack(p, done, async () => { for (const move of moves) { await p.folder.move(...move); done.push(move); } });
+    return `Restored the files of the figure in “${s.name}”.`;
+  }
   const used = new Set<string>();
   for (const x of p.sections) {
     if (isObj(x.data.figures)) for (const k of Object.keys(x.data.figures)) used.add(k);
@@ -437,7 +457,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   const lines = text.split('\n');
   const mark = (x: string): string => `!${kind}{${x}}`;
   const inText = !!id && lines.some((l) => { const [q] = parseMarkup(l); return (kind === 'table' ? q?.table : q?.figure) === id; });
-  const hasFile = kind === 'figure' ? isObj(s.data.figures) && Object.hasOwn(s.data.figures, id) : !!id && (await p.folder.exists(await tableFile(p.folder, s.folder, id)));
+  const hasFile = kind === 'figure' ? there : !!id && (await p.folder.exists(await tableFile(p.folder, s.folder, id)));
   const refill = inText && !hasFile;
   // (nor one whose table's file is there, though no text shows it: it would be written over)
   if (!refill && (!id || used.has(id) || hasFile)) id = newId(kind === 'figure' ? 'f' : 't');
