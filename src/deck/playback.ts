@@ -1579,7 +1579,8 @@ export class Player {
     this.done = out ? Math.min(played.done, this.current.stepCount) : 0;
     this.timeUp = false;
     const back = out && id !== undefined ? this.deck.docOf(i).shapes.get(id) : undefined;
-    if (back) rect = this.current.boxShown(back, this.done);
+    // (one a trigger had moved: where the trigger left it, as the slide is drawn)
+    if (back) rect = this.current.boxShown(back, this.done, this.idleFired());
     const d = this.dpr;
     this.moving = { kind: 'transition', from, t: { kind: 'fade', dur: 1 }, t0: performance.now(), zoom: { rect: { x1: rect.x1 * d, y1: rect.y1 * d, x2: rect.x2 * d, y2: rect.y2 * d }, out } };
     this.paint();
