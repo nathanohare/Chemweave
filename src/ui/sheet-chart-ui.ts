@@ -769,7 +769,7 @@ export function withKind(was: Chart, k: ChartKind): Chart {
     const turned = turnedAxes(pct ? withStacking(c, true, false) : c, k);
     if (!stacks) return withStacking(turned, false, false);
     const out = withStacking(turned, !!c.stacked, pct);
-    return pct && numFmt ? { ...out, [k2]: { ...out[k2], numFmt } } : out;
+    return pct && numFmt && numFmt !== '0%' ? { ...out, [k2]: { ...out[k2], numFmt } } : out;
   }
   return stacks ? { ...c, kind: k } : { ...withStacking(c, false, false), kind: k };
 }
