@@ -153,6 +153,10 @@ describe('A protonated base with a + beside it', () => {
     alone('PtBu3H', 'CC(C)(C)[PH+](C(C)(C)C)C(C)(C)C', 1);
     expect(['[DBUH]Cl', 'DBUHBF4', '[HDMAP]Cl', '[PtBu3H]BF4'].map(formula)).toEqual(['C9H17ClN2', 'C9H17BF4N2', 'C7H11ClN2', 'C12H28BF4P']);
   });
+  it('is its cation on its own with no charge typed too', () => {
+    alone('DBUH', 'C1CCC2=[NH+]CCCN2CC1', 0);
+    alone('HDMAP', 'CN(C)c1cc[nH+]cc1', 0);
+  });
   it('is still platinum with no charge', () => {
     expect(read('PtBu3H', 0, 0).smiles).toContain('Pt');
   });
