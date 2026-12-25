@@ -15,7 +15,8 @@ import { figureHeld } from '../editor/frames';
 import { isHidden, shownFragments } from '../live/visible';
 import { labelBonds, labelLook, labelSpec, layoutLabel } from './labels';
 import { arialWidth } from '../text-metrics';
-import { labelLetters } from './label-ink';
+import { labelLetters, placeInk, roundInk } from './label-ink';
+import { attachStarSize } from '../render/atom-marks';
 import { layoutText } from '../text/layout';
 import { plainText } from '../richtext';
 import { SCHEME_LIMITS } from '../style';
@@ -613,16 +614,19 @@ export function neighborsOf(r: Arrow, items: Item[], bond: number): { before: st
  */
 export function plainMeasure(doc: Doc, styles?: Doc['textStyles']): Measure {
   const layoutOf = (a: Atom) => {
-    const spec = a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
+    const spec = a.attach || a.multi || (a.bare && !a.label && doc.degree(a.id) === 0) ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
     if (!spec) return null;
     // (R numbers, marks, a centred or stacked label as the renderer lays it out: outside review)
     Object.assign(spec, labelLook(a));
     const k = a.s ?? 1;
     return layoutLabel(spec, labelBonds(doc, a), doc.style.labelSize * k, (t, s) => arialWidth(t, s), a.just);
   };
+  // (a star point of attachment's asterisk, as the renderer has it)
+  const star = (a: Atom) => attachStarSize(doc.style.labelSize * (a.s ?? 1));
   return {
-    atomInk: (a: Atom) => labelLetters({ layout: layoutOf(a), allInk: [] }, a),
+    atomInk: (a: Atom) => (a.attach === 'Star' ? [placeInk(roundInk(star(a)), a)] : labelLetters({ layout: layoutOf(a), allInk: [] }, a)),
     atomBoxes(a: Atom): Rect[] {
+      if (a.attach === 'Star') { const h = star(a) + doc.style.marginWidth * (a.s ?? 1); return [{ x1: a.x - h, y1: a.y - h, x2: a.x + h, y2: a.y + h }]; }
       const lay = layoutOf(a);
       if (!lay) return [];
       const m = doc.style.marginWidth * (a.s ?? 1);
