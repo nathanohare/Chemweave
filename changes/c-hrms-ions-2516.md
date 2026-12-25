@@ -7,7 +7,6 @@ Fixed: Import SI and Manuscript Check: a diastereomeric ratio after “D. R.” 
 Fixed: Import SI and Manuscript Check: a ratio that begins the sentence after “90:10 dr.”, such as “5:1 mixture of rotamers”, is no longer taken for the diastereomeric ratio.
 Fixed: References: an institution’s name in another language, such as Institut d’Example, is cited whole, no longer by its last word.
 Fixed: References: an institution’s name with d’ or l’, such as Institut d’Example, goes to EndNote as a group, no longer as a person.
-Fixed: Import SI: a bond of order 4.5 or higher from ChemDraw, which comes in as a single bond, is said once, no longer in two notes.
 Fixed: Import SI: a neutral metal complex printed with a proton, such as Ir(ppy)3H+, is read as its [M+H]+, no longer as M itself with one hydrogen too many.
 Fixed: Import SI: a person named after a diastereomeric ratio, such as (Dr. Lee), is no longer taken for how it was measured.
 Fixed: Manuscript Check: a bond of order 5 or 6 in a ChemDraw file is no longer called a quadruple bond in the note that it was read as a single one.
