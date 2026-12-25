@@ -96,7 +96,7 @@ export function tokenize(src: string): Token[] {
     // (a sheet's own name, from any sheet: Data!Loc, 'My data'!Loc)
     const own = i < marks.sheet ? readOwnName(src, i) : null;
     if (own) {
-      out.push({ t: 'name', v: own.v, s: src.slice(i, own.end) });
+      out.push({ t: own.called ? 'fn' : 'name', v: own.v, s: src.slice(i, own.end) });
       i = own.end;
       continue;
     }
@@ -146,11 +146,11 @@ const isDigit = (code: number): boolean => code >= 48 && code <= 57;
 /** Whether a reference can begin with this character: a letter, a digit, $, _ or ' (any past the first 128 is left to readRef). */
 const startsRef = (code: number): boolean => code >= 128 || isDigit(code) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 36 || code === 39 || code === 95;
 
-/** A name with its sheet starting at position i, Data!Loc or 'My data'!Loc, given as sheet!name with the sheet's quotes off (not one called as a function). */
-function readOwnName(src: string, i: number): { v: string; end: number } | null {
-  const m = /^(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{M}\p{Nd}_.]*))!([\p{L}_][\p{L}\p{M}\p{Nd}_.]*)(?!\s*\(|[!:\p{L}\p{M}\p{Nd}_.])/u.exec(src.slice(i));
+/** A name with its sheet starting at position i, Data!Loc or 'My data'!Loc, given as sheet!name with the sheet's quotes off (`called`: as a function, Data!Dbl(3), which a LAMBDA one can be). */
+function readOwnName(src: string, i: number): { v: string; end: number; called: boolean } | null {
+  const m = /^(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{M}\p{Nd}_.]*))!([\p{L}_][\p{L}\p{M}\p{Nd}_.]*)(?![!:\p{L}\p{M}\p{Nd}_.])/u.exec(src.slice(i));
   if (!m || (m[1] ?? '').includes('[')) return null;
-  return { v: `${m[1]?.replace(/''/g, "'") ?? m[2]}!${m[3]}`, end: i + m[0].length };
+  return { v: `${m[1]?.replace(/''/g, "'") ?? m[2]}!${m[3]}`, end: i + m[0].length, called: /^\s*\(/.test(src.slice(i + m[0].length)) };
 }
 
 /** A name token's text in two: the sheet written before it (Data!Loc), if any, and the name. No name holds a !, a sheet's may. */
@@ -166,7 +166,7 @@ export function mapNameSheets(text: string, to: (sheet: string) => string | null
   try { toks = tokenize(text.slice(1)); } catch { return text; }
   let changed = false;
   const out = toks.map((t) => {
-    if (t.t !== 'name') return t.t === 'ref' ? refText(t.v) : t.s;
+    if (t.t !== 'name' && t.t !== 'fn') return t.t === 'ref' ? refText(t.v) : t.s;
     const { sheet, name } = nameParts(t.v), now = sheet === undefined ? undefined : to(sheet);
     if (now === undefined) return t.s;
     changed = true;
@@ -417,7 +417,7 @@ export function normalizeFormula(text: string, names?: ReadonlyMap<string, strin
   if (!text.startsWith('=')) return text;
   try {
     const toks = tokenize(text.slice(1));
-    return '=' + toks.map((t) => (t.t === 'ref' ? refText(t.v) : t.t === 'fn' ? names?.get(t.v) ?? names?.get(t.v.toUpperCase()) ?? t.v : t.t === 'bool' ? t.s.toUpperCase() : t.s)).join('');
+    return '=' + toks.map((t) => (t.t === 'ref' ? refText(t.v) : t.t === 'fn' && !t.v.includes('!') ? names?.get(t.v) ?? names?.get(t.v.toUpperCase()) ?? t.v : t.t === 'bool' ? t.s.toUpperCase() : t.s)).join('');
   } catch {
     return text;
   }

@@ -2376,14 +2376,14 @@ export class Sheet {
     // here and placing only what fits would lose the rest (#372)
     if (!moveFits(from, at)) return { r1: from.r1, c1: from.c1, r2: from.r1 - 1, c2: from.c1 - 1 };
     const far = dest !== this;
-    const mv: BlockMove = { sheet: this.name, from, dr, dc, ...(far ? { to: dest.name } : {}) };
+    // (names that mean another one on the other sheet take their sheet with them: a sheet's own, or the workbook's where the other sheet has its own)
+    const names = this.wb.names, other = (n: string) => { const was = resolveName(names, n, this); return !!was && was !== resolveName(names, n, dest); };
+    const mv: BlockMove = { sheet: this.name, from, dr, dc, ...(far ? { to: dest.name, names: other } : {}) };
     const block = this.copy(from);
     const unfilter = whole ? this.liftFilter(from, dest, dr, dc) : null;
     this.clear(from, 'all');
     const follow = (f: string, home: string) => moveRefs(f, home, this.name, from, dr, dc, mv.to);
     // (a formula that moves to another sheet names the sheet its other references are on)
-    // (and so do the names that mean another one there: a sheet's own, or the workbook's where the other sheet has its own)
-    const names = this.wb.names, other = (n: string) => { const was = resolveName(names, n, this); return !!was && was !== resolveName(names, n, dest); };
     const own = (f: string) => (far ? qualifyNames(qualifyRefs(follow(f, this.name), this.name), this.name, other) : follow(f, this.name));
     block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: own(c.input) } : c)));
     this.wb.rewriteAllFormulas(follow, {

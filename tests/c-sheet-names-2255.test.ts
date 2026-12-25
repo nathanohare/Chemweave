@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_COL_W } from '../src/sheet/layout';
+import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import { type Range } from '../src/sheet/refs';
 import { isError } from '../src/sheet/values';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
@@ -48,6 +49,23 @@ describe('a formula cut to another sheet', () => {
     wb.undo();
     expect(a.effectiveInput(3, 0)).toBe('=Loc+G');
   });
+
+  it('goes on calling its LAMBDA names, in rules and in a file too', async () => {
+    const { wb, a, b } = two();
+    wb.edit('t', () => {
+      wb.setNames([{ name: 'Dbl', formula: '=LAMBDA(x,x*2)', sheet: a }, { name: 'Dbl', formula: '=LAMBDA(x,x*100)', sheet: b }, { name: 'Choices', formula: '=Data!$A$1:$A$2', sheet: a }]);
+      a.setInput(3, 0, '=Dbl(3)+SUM(1,LET(Dbl,LAMBDA(x,x),Dbl(1)))');
+      a.setValidations([{ id: 1, ranges: [R(3, 0)], kind: 'list', value1: '=Choices' }]);
+    });
+    expect(shown(a, 3, 0)).toBe(8);
+    wb.edit('cut', () => a.moveTo(R(3, 0), b, { row: 0, col: 0 }));
+    expect([b.effectiveInput(0, 0), shown(b, 0, 0)]).toEqual(['=Data!Dbl(3)+SUM(1,LET(Dbl,LAMBDA(x,x),Dbl(1)))', 8]);
+    expect(JSON.stringify(b.validations)).toContain('=Data!Choices');
+    const back = (await readXlsx(await writeXlsx(wb, { structurePng: async () => null } as never))).book.sheets[1];
+    expect([back.effectiveInput(0, 0), shown(back, 0, 0)]).toEqual(['=Data!Dbl(3)+SUM(1,LET(Dbl,LAMBDA(x,x),Dbl(1)))', 8]);
+    wb.edit('t', () => { a.rename('My data'); });
+    expect([b.effectiveInput(0, 0).slice(0, 17), shown(b, 0, 0)]).toEqual(["='My data'!Dbl(3)", 8]);
+  });
 });
 
 describe('Fill Down and Fill Right with several blocks selected', () => {
@@ -57,6 +75,15 @@ describe('Fill Down and Fill Right with several blocks selected', () => {
     r.priv.view.select(R(0, 0, 2, 0), { r: 0, c: 0 }, undefined, false, [R(0, 2, 1, 2), R(6, 4)]);
     (r.priv as never as { fillDown(): void }).fillDown();
     expect([[1, 0], [2, 0], [1, 2], [2, 2], [6, 4]].map(([row, c]) => s.shownText(row, c))).toEqual(['a', 'a', 'b', '', 'c']);
+    // (blocks that touch go on from each other, whichever was selected first)
+    r.wb.undo();
+    r.wb.edit('t', () => { s.setInput(1, 0, 'x'); s.setInput(2, 0, 'y'); });
+    r.priv.view.select(R(1, 0), { r: 1, c: 0 }, undefined, false, [R(2, 0)]);
+    (r.priv as never as { fillDown(): void }).fillDown();
+    expect([1, 2].map((row) => s.shownText(row, 0))).toEqual(['a', 'a']);
+    r.wb.undo(); r.wb.undo();
+    r.priv.view.select(R(0, 0, 2, 0), { r: 0, c: 0 }, undefined, false, [R(0, 2, 1, 2), R(6, 4)]);
+    (r.priv as never as { fillDown(): void }).fillDown();
     r.wb.undo();
     expect([[1, 0], [1, 2], [6, 4]].map(([row, c]) => s.shownText(row, c))).toEqual(['', '', '']);
     r.priv.view.select(R(0, 0, 0, 1), { r: 0, c: 0 }, undefined, false, [R(0, 2, 0, 3)]);
@@ -95,6 +122,8 @@ describe('printed text set to the right or centered across a page break', () => 
     // centered in the last column of page 1: half of what is left over runs on to page 2
     const center = printed((s) => { s.setInput(0, 0, 'x'); s.setCell(0, 2, { input: LONG, style: { align: 'center' } }); s.setInput(0, 5, 'y'); }, [3]);
     expect(center[1]).toEqual([{ before: 0, w: W, set: 'center', at: -W + W / 2 - 3, text: LONG }]);
+    // (one outside the print area isn't printed at all)
+    expect(printed((s) => { s.setInput(0, 0, 'x'); s.setInput(0, 4, 'z'); s.setCell(0, 6, { input: LONG + LONG, style: { align: 'right' } }); s.setPageSetup({ ...(s.pageSetup ?? {}), printArea: [R(0, 0, 1, 4)], colBreaks: [3] } as never); })).toEqual([[], []]);
     // (a filled cell there keeps it out)
     expect(printed((s) => { s.setInput(0, 2, 'x'); s.setCell(0, 3, { input: LONG, style: { align: 'right' } }); }, [3])[0]).toEqual([]);
   });

@@ -328,6 +328,7 @@ function namesUsed(formula: string): { names: string[]; loose: boolean } {
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
       if (t.t === 'ws') continue;
+      if (t.t === 'fn' && t.v.includes('!')) { pendingFn = ''; used.push(nameParts(t.v).name.toUpperCase()); loose = true; continue; }
       if (t.t === 'fn') { pendingFn = String(t.v).toUpperCase().replace(/^_XLFN\./, ''); used.push(String(t.v).toUpperCase()); continue; }
       if (t.t === '(' || t.t === '{') { open.push({ fn: t.t === '(' ? pendingFn : '{', arg: 0, own: new Map() }); pendingFn = ''; continue; }
       pendingFn = '';

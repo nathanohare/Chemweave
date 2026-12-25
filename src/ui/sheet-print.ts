@@ -5,7 +5,7 @@
 // printer (print-screen.ts).
 
 import type { Sheet, Workbook } from '../sheet/workbook';
-import { MAX_COLS, colName } from '../sheet/refs';
+import { colName } from '../sheet/refs';
 import { PageSetup, paginate, HeaderFooter, headerRuns, HfContext, DEFAULT_MARGINS, PrintPage, Pagination } from '../sheet/page-setup';
 import { printedRange, sheetSizes } from '../sheet/print-range';
 import { canRunOn, freeForText, runsAs, textRun, textSpan, type TextWidth } from '../sheet/text-run';
@@ -332,10 +332,10 @@ interface Run { from: number; before: number; w: number; left?: number; own?: nu
  * The text of a row that runs on over the empty cells beside it, by the column it is written in on
  * this page: `from`, the cell it is of (a column of the page before when it comes on from there,
  * `before` pixels into the text), and `w`, the room it has. `joined`: the columns the text crosses the
- * right edge of, where no gridline is printed. A block of columns goes with whether the pages before
- * and after it hold the columns beside it.
+ * right edge of, where no gridline is printed. A block of columns goes with whether the page before
+ * it holds the columns beside it, and the last column of the pages that go on after it (-1: none).
  */
-function textRuns(s: Sheet, r: number, blocks: [number[], boolean, boolean][], sizes: SheetSizes, colPos: Positions, textWidth: TextWidth): { at: Map<number, Run>; joined: Set<number> } {
+function textRuns(s: Sheet, r: number, blocks: [number[], boolean, number][], sizes: SheetSizes, colPos: Positions, textWidth: TextWidth): { at: Map<number, Run>; joined: Set<number> } {
   const at = new Map<number, Run>(), joined = new Set<number>();
   for (const [all, more, next] of blocks) {
     if (!all.length) continue;
@@ -382,9 +382,9 @@ function textRuns(s: Sheet, r: number, blocks: [number[], boolean, boolean][], s
     }
     // (one set to the right, or centered, that begins on the page after: its first part, at the end of this one)
     const host = shows[shows.length - 1];
-    if (next && host !== undefined && !at.has(host) && freeForText(s, r, hi)) {
+    if (next >= 0 && host !== undefined && !at.has(host) && freeForText(s, r, hi)) {
       let from = hi + 1;
-      while (from < MAX_COLS - 1 && from < hi + 60 && (sizes.colW(from) === 0 || freeForText(s, r, from))) from++;
+      while (from < next && from < hi + 60 && (sizes.colW(from) === 0 || freeForText(s, r, from))) from++;
       const as = sizes.colW(from) > 0 ? runsAs(s, r, from) : null;
       if (as === 'right' || as === 'center') {
         const first = Math.max(textSpan(s, r, from, sizes.colW, textWidth, taken).c1, lo);
@@ -410,8 +410,15 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
   out.push('</colgroup>');
   if (headings) out.push(`<tr style="height:${headH}px"><td class="sp-head"></td>${cols.map((c) => `<td class="sp-head">${colName(c)}</td>`).join('')}</tr>`);
   // (text comes on from the columns before these only when they are printed too)
-  const beside = (col: 0 | 1, to: number) => !!deps.textWidth && pag.pages.some((x) => x.cols[col] === to && x.rows[0] === p.rows[0]);
-  const blocks: [number[], boolean, boolean][] = [[titleCols, false, false], [range(p.cols[0], p.cols[1]), beside(1, p.cols[0] - 1), beside(0, p.cols[1] + 1)]];
+  const beside = (to: number) => !!deps.textWidth && pag.pages.some((x) => x.cols[1] === to && x.rows[0] === p.rows[0]);
+  // (and from the columns after, as far as the pages beside this one go on without a gap)
+  let last = -1;
+  if (deps.textWidth) {
+    const ends = new Map(pag.pages.filter((x) => x.rows[0] === p.rows[0]).map((x) => [x.cols[0], x.cols[1]]));
+    // bounded: each page's last column is past the one before
+    for (let e = ends.get(p.cols[1] + 1); e !== undefined && e > last; e = ends.get(e + 1)) last = e;
+  }
+  const blocks: [number[], boolean, number][] = [[titleCols, false, -1], [range(p.cols[0], p.cols[1]), beside(p.cols[0] - 1), last]];
   for (const r of rows) {
     const tds: string[] = [];
     if (headings) tds.push(`<td class="sp-head">${r + 1}</td>`);

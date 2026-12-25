@@ -1816,7 +1816,9 @@ export class SheetMode {
       return;
     }
     if (!fills.length || fills.some(({ src, dst }) => this.refusesSpill(fillOnSpill(s, src, dst)))) return;
-    this.edit(label, (sh) => { for (const { src, dst } of fills) sh.fill(src, dst); });
+    // (from the top and the left, whichever was selected first: a block that touches another goes on from it)
+    const order = [...fills].sort((a, b) => a.dst.r1 - b.dst.r1 || a.dst.c1 - b.dst.c1);
+    this.edit(label, (sh) => { for (const { src, dst } of order) sh.fill(src, dst); });
   }
 
   /** Alt+=: SUM of the numbers above the cell (or to its left), ready to check and press Enter. */

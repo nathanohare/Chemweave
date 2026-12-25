@@ -789,8 +789,8 @@ function wideReader(names: readonly BookName[]): (formula: string, sheet: string
     const met = new Set<string>(), todo = own.words.map((word) => ({ word, home: sheet }));
     for (let next = todo.pop(); next !== undefined; next = todo.pop()) {
       const { sheet: on, name } = nameParts(next.word);
-      // (Data!Amounts: the name of that sheet's own, and no other)
-      const n = on !== undefined ? by.get(keyFor(on, name)) : by.get(keyFor(next.home, name)) ?? by.get(keyFor(undefined, name));
+      // (Data!Amounts: that sheet's own, or the workbook's where it has none)
+      const n = on !== undefined ? by.get(keyFor(on, name)) ?? by.get(keyFor(undefined, name)) : by.get(keyFor(next.home, name)) ?? by.get(keyFor(undefined, name));
       if (!n) continue;
       // (a sheet's own name reads its own sheet's cells and names, wherever it is used)
       const home = n.on ?? next.home, key = `${keyFor(n.on, n.name)} ${home.toLowerCase()}`;
