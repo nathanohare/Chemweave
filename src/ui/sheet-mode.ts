@@ -30,7 +30,7 @@ import { openShownGroups } from '../sheet/outline';
 import { inTheWay } from '../sheet/placement';
 import { MAX_CELLS, cutShort, deleteCount, lastLine, selectedLines, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
-import { FORMATS, changeDecimals, describeFormat, formatValue } from '../sheet/numfmt';
+import { FORMATS, changeDecimals, describeFormat, formatValue, TOO_LARGE } from '../sheet/numfmt';
 import { filterText, filterValue } from '../sheet/filter-value';
 import { UNITS, unitFormat } from '../sheet/units';
 import { isError, CellError, ChemistryEngineError, Value, readTyped } from '../sheet/values';
@@ -3028,7 +3028,7 @@ export class SheetMode {
     const inW = fit ? Math.min(fit.w, fit.part ?? fit.w) - edge.x : 0, inH = fit ? fit.h - edge.y : 0;
     // (printed with no Wrap Text, a text's lines are one, as in the grid)
     const breaks = fit && !num && !st?.wrap ? turnedLine : oneBreaks;
-    const text = breaks(fit && num && full ? this.view.numberShown(v, full, st, inW, inH) : full);
+    const text = breaks(fit && num && full && full !== TOO_LARGE.text ? this.view.numberShown(v, full, st, inW, inH) : full);
     // typed text: formatting on part of it, and formulas with their numbers lowered and charges
     // raised, as the grid shows them (for copying and printing alike)
     const typed = typeof v === 'string' && !s.cell(r, c)?.structure;

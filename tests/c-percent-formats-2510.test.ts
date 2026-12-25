@@ -8,7 +8,9 @@ import { rig, stubBrowser } from './review-batch12-harness';
 import { chartItems } from '../src/render/chart-draw';
 import type { Chart, SeriesData } from '../src/sheet/chart';
 import { fitPoints, polyTurns } from '../src/sheet/fit';
+import { replaceCell } from '../src/sheet/data-tools';
 import { formatValue } from '../src/sheet/numfmt';
+import { percentEntry } from '../src/sheet/values';
 
 vi.setConfig({ testTimeout: 60_000 });
 beforeEach(() => stubBrowser());
@@ -26,12 +28,20 @@ describe('a number too large for its percent format', () => {
     // (nor one whose commas make it small enough: 1E307 in millions is 1E303%)
     expect(formatValue(1e307, '0,,%').text).toMatch(/^\d{304}%$/);
     expect(formatValue(1e300, '0%').text).toMatch(/^10{302}%$/);
+    // (one that only its rounding makes too large; and many signs or commas over a number that they leave in range)
+    expect(formatValue(Number.MAX_VALUE / 100, 'General%').text).toBe('#NUM!');
+    expect(formatValue(1e-300, `0${'%'.repeat(155)}`).text).toMatch(/^1\d{10}%+$/);
+    expect(formatValue(1e307, `0${','.repeat(102)}%`).text).toMatch(/^(?:1000|999)%$/);
+    expect(formatValue(1234567, '0.0,,').text).toBe('1.2');
   });
   it('is that error in a formula, and in the middle of its cell when printed', () => {
     const r = rig(), s = r.wb.sheet;
     r.wb.edit('fill', () => { s.setCell(0, 0, { input: '=ISERROR(TEXT(1E307,"0%"))' }); s.setCell(1, 0, { input: '1E307' }); s.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 0 }, { numFmt: '0%' }); });
     expect(s.values.get('0,0') ?? s.shownText(0, 0)).toSatisfy((v: unknown) => v === true || v === 'TRUE');
-    expect(JSON.stringify((r.mode as unknown as { cellHtml(...a: unknown[]): unknown }).cellHtml(s, 1, 0, false, { w: 100, h: 20 }))).toContain('text-align:center');
+    const cell = (w: number) => JSON.stringify((r.mode as unknown as { cellHtml(...a: unknown[]): unknown }).cellHtml(s, 1, 0, false, { w, h: 20 }));
+    expect(cell(100)).toContain('text-align:center');
+    // (in a narrow column too, not ###)
+    expect(cell(12)).toContain('#NUM!');
   });
 });
 
@@ -43,6 +53,16 @@ describe('0 in a format that shows it without a percent sign', () => {
     // (one that hides it, shows a dash or has a percent sign for it, and the other numbers)
     for (const f of ['0%', '0.0%;-0.0%;0%', '0%;-0%;"none"', '_(0%_);_((0%);_("-"??_);_(@_)', '0%;-0%;0\\%']) expect(edited('0', f), f).toBe('0%');
     expect(edited('0.5', '0.0%;0.0%;General')).toBe('50%');
+    // (Replace puts in what typing it there would: 5 is 5%)
+    edited('0', '0.0%;0.0%;General');
+    wb.edit('replace', () => replaceCell(s, 0, 0, { text: '0' } as never, '5'));
+    expect(s.shownText(0, 0)).toBe('5.0%');
+  });
+});
+
+describe('a percent format with conditions', () => {
+  it('takes a number typed as percent where the part that shows it does', () => {
+    for (const [typed, format, want] of [['5', '[=0]0;0.0%', '5%'], ['0', '[=0]0;0.0%', '0'], ['5', '[>0]0%;0', '5%'], ['-5', '[>0]0%;0', '-5'], ['5', '[Red]0;0', '5'], ['5', '[<0]0;[Blue]0%', '5%']]) expect(percentEntry(typed, format), `${typed} ${format}`).toBe(want);
   });
 });
 
@@ -66,6 +86,23 @@ describe('a fitted line or curve on a log axis', () => {
     expect(Math.max(...ticks(c, [], ys))).toBeGreaterThanOrEqual(500);
     const f = fitPoints('poly2', [1, 2, 3, 4], [1, 2, 3, 4].map((x) => 5 - (x - 2.5) ** 2))!;
     expect(polyTurns(f, 1, 1e160)[0]).toBeCloseTo(2.5, 6);
+    // (and between the two largest numbers there are, and with coefficients as large)
+    expect(polyTurns(f, -Number.MAX_VALUE, Number.MAX_VALUE)[0]).toBeCloseTo(2.5, 6);
+    // no source needed: x³/3 − x turns at −1 and 1, whatever it is multiplied by
+    const large = polyTurns({ kind: 'poly3', coef: [0, -1e308, 0, 1e308 / 3] } as never, -5, 5);
+    expect(large).toHaveLength(2);
+    expect(large[0]).toBeCloseTo(-1, 6);
+    expect(large[1]).toBeCloseTo(1, 6);
+  });
+});
+
+describe('a point a log axis has no place for', () => {
+  it('stretches neither axis', () => {
+    const at = { row: 0, col: 0, dx: 0, dy: 0 };
+    const numbers = (x: object, xs: number[], ys: number[]) => chartItems({ id: 1, kind: 'scatter', series: [{ x: 'A1:A4', y: 'B1:B4' }], x, y: {}, legend: 'none', at, w: 480, h: 290 } as unknown as Chart, [{ name: 's', cats: [], xs, ys, color: '#4472c4', index: 0 } as unknown as SeriesData]).flatMap((i) => (i.kind === 'text' ? [Number(i.text.replace(/,/g, ''))] : [])).filter(Number.isFinite);
+    // no source needed: 0 has no logarithm, so the point at x = 0 is not drawn
+    expect(Math.max(...numbers({ log: true }, [1, 10, 100, 0], [1, 2, 3, 90000]))).toBeLessThan(1000);
+    expect(Math.max(...numbers({}, [1, 10, 100, 0], [1, 2, 3, 90000]))).toBeGreaterThan(10000);
   });
 });
 

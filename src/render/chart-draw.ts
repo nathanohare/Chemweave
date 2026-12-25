@@ -826,6 +826,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (logSide[side] && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) grow(lowest / 10, side);
   };
   const stackable = chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area');
+  // (an XY point with no x or y of its own, or one a log axis has no place for, isn't drawn, so it stretches neither axis)
+  const placed = (d: SeriesData, j: number): boolean => !xy || (Number.isFinite(d.xs[j]) && Number.isFinite(d.ys[j]) && (!chart.x.log || d.xs[j] > 0) && (!logSide.l || d.ys[j] > 0));
   if (stackable) {
     for (let j = 0; j < ncat; j++) {
       let pos = 0, neg = 0;
@@ -851,15 +853,14 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   } else {
     data.forEach((d, i) => {
       const side = onRight(i) ? 'r' : 'l';
-      // (an XY point with no x of its own isn't drawn, so it doesn't stretch the value axis either)
-      d.ys.forEach((v, j) => { if (xy && !Number.isFinite(d.xs[j])) return; grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
+      d.ys.forEach((v, j) => { if (!placed(d, j)) return; grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
     });
     // (columns and bars side by side stand on the axis's lowest tick as well: the same rule, and so do a histogram's
     // bins and a combo chart's columns, on whichever value axis they are measured)
     if (kind === 'column' || kind === 'bar' || kind === 'histogram') startBelowPower();
     else if (combo) for (const side of ['l', 'r'] as const) if (data.some((_, i) => isBar(i) && (onRight(i) ? 'r' : 'l') === side)) startBelowPower(side);
   }
-  if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (Number.isFinite(d.ys[j])) growX(x); }));
+  if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (placed(d, j)) growX(x); }));
   // sticks stand on zero, and keep clear of the plot's sides
   const anySticks = kind === 'scatter' && chart.series.some((s) => s.sticks);
   if (anySticks) {
@@ -891,7 +892,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (xy) { growX(a); growX(b); }
     const side = onRight(i) ? 'r' : 'l';
     // (a curve that only touches 0 is no more than rounding above it: no power of ten for a log axis to reach; an exponential or a power only comes near 0)
-    const least0 = logSide[side] && (f.kind === 'linear' || f.kind === 'log' || f.kind.startsWith('poly')) ? 1e-9 * data[i].ys.reduce((m, y, j) => (Number.isFinite(y) && (!xy || Number.isFinite(data[i].xs[j])) ? Math.max(m, Math.abs(y)) : m), 0) : 0;
+    const least0 = logSide[side] && (f.kind === 'linear' || f.kind === 'log' || f.kind.startsWith('poly')) ? 1e-9 * data[i].ys.reduce((m, y, j) => (Number.isFinite(y) && placed(data[i], j) ? Math.max(m, Math.abs(y)) : m), 0) : 0;
     for (const x of [a, ...turns(i, a, b), b]) { const v = lift(i, x, fitAt(f, x)); if (!(v > 0 && v <= least0)) grow(v, side); }
     // (a polynomial can turn between two points, or where it is carried on past them: the axis reaches its peak, unless it runs far away from the rest there)
     // (on a log axis as far away as that on it; on a stacked chart what is under the curve moves its peak: found among points along it)

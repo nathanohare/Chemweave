@@ -401,8 +401,9 @@ export function formatValue(v: Value, code?: string): Shown {
   if (sec.parts.some((p) => p.k === 'gen')) {
     // (General% is a percentage as 0% is: each % shows the number a hundred times larger, without the rounding of that, 7 for 0.07)
     const pct = percentSigns(sec), size = abs ? Math.abs(v) : v;
-    if (!Number.isFinite(percentOf(size, pct))) return TOO_LARGE;
-    const n = generalNumber(pct ? Number(percentOf(size, pct).toPrecision(15)) : size);
+    const larger = pct ? Number(scaled(size, 2 * pct).toPrecision(15)) : size;
+    if (!Number.isFinite(larger)) return TOO_LARGE;
+    const n = generalNumber(larger);
     const text = sec.parts.map((p) => (p.k === 'lit' ? p.s : p.k === 'gen' ? n : p.s.replace(/[0#?.,]/g, ''))).join('');
     return { text, color: sec.color, align: 'right' };
   }
@@ -421,13 +422,17 @@ export function showsPlainZero(code: string | undefined): boolean {
 }
 
 /** What a cell shows for a number too large to be shown a hundred times larger, 1E307 as 0%. */
-const TOO_LARGE = { text: '#NUM!', align: 'center' } as const;
+export const TOO_LARGE = { text: '#NUM!', align: 'center' } as const;
 
 /** How many % signs a section has, each of which shows the number a hundred times larger. */
 const percentSigns = (sec: Section): number => sec.parts.reduce((k, p) => k + (p.k === 'code' ? p.s.split('%').length - 1 : 0), 0);
 
-/** A number a hundred times larger for each % sign: 0 stays 0 however many there are. */
-const percentOf = (v: number, signs: number): number => (v && signs ? v * Math.pow(100, signs) : v);
+/** A number times 10 to a whole power (2 for each % sign, −3 for each comma after the digits), in steps that each fit: 0 stays 0 whatever the power. */
+function scaled(v: number, power: number): number {
+  // bounded: each step takes 300 off the power, and a number is 0 or infinite after three of them
+  for (; Math.abs(power) > 300 && v && Number.isFinite(v); power -= 300 * Math.sign(power)) v = power > 0 ? v * 1e300 : v / 1e300;
+  return !v || !power ? v : power > 0 ? v * Math.pow(10, Math.min(power, 300)) : v / Math.pow(10, Math.min(-power, 300));
+}
 
 /** The section of a format that shows a number, and whether it shows it without its sign. A section left empty shows nothing ("0;;" hides negative numbers and zeros, ";;;" everything). */
 function sectionFor(secs: readonly Section[], v: number): { sec: Section; abs: boolean } {
@@ -483,7 +488,6 @@ function formatNumber(v: number, sec: Section): string | null {
     return (v < 0 ? '-' : '') + sec.parts.map((p) => (p.k === 'lit' ? p.s : p.s.replace(/[^@]/g, ''))).join('');
   }
   const pct = (code.match(/%/g) ?? []).length;
-  let x = percentOf(Math.abs(v), pct);
   const sci = /E([+-])([0#]+)/i.exec(code);
   const mant = sci ? code.slice(0, sci.index) : code;
   const dot = mant.indexOf('.');
@@ -496,7 +500,7 @@ function formatNumber(v: number, sec: Section): string | null {
   // point: 0,  0.0,,  #,##0.0,  0,.0 (ECMA-376 Part 1, 18.8.31: "a comma that follows a digit placeholder
   // scales the number by 1,000")
   const scale = (/(,+)$/.exec(intCode)?.[1].length ?? 0) + (/(,+)$/.exec(fracRaw)?.[1].length ?? 0);
-  if (scale) x = Number.isFinite(x) ? x / Math.pow(1000, scale) : percentOf(Math.abs(v) / Math.pow(1000, scale), pct);
+  let x = scaled(Math.abs(v), 2 * pct - 3 * scale);
   if (!Number.isFinite(x)) return null;
   let exp = 0;
   if (sci) {
