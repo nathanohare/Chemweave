@@ -1554,6 +1554,9 @@ class Writer {
         return;
       }
       const box = { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) };
+      // (a box whose width or height is no number, from a damaged file: no length PowerPoint reads can be written
+      // for it, so the picture, video or object is left out and said so, as one whose bytes can't be read is)
+      if (!p.chart && !p.math && (p.src || p.video || p.embed) && (!Number.isFinite(box.x2 - box.x1) || !Number.isFinite(box.y2 - box.y1))) { this.pictureLost(); return; }
       if (p.chart) { out.push(await this.chart(path, p.chart, box, id++, p.src, p.alt, p.name, p.hidden, p)); return; }
       if (p.math) { out.push(await this.equation(path, p, box, id++)); return; }
       if (p.zoom && p.link) { const z = await this.zoomXml(path, p, await this.drawnStill(p), box, id); if (z) { out.push(z); id++; return; } }
@@ -2176,7 +2179,8 @@ class Writer {
    */
   private async rasterPoster(poster: string, box: Rect): Promise<{ poster: string; svg?: Uint8Array; flat?: boolean }> {
     let still: { mime: string; bytes: Uint8Array; ext?: string };
-    try { still = fromDataUrl(poster); } catch { return { poster }; }
+    // (an address that is no data URL at all: a plain gray in its place too, so the video is still saved)
+    try { still = fromDataUrl(poster); } catch { return { poster: dataUrl(placeholderPng(), 'image/png'), flat: true }; }
     // (a damaged one: a plain gray in its place (`flat`, said once the video is written), so the video stays, and PowerPoint has no picture it can't open)
     // (and one whose address holds no picture at all, data:text/plain: a plain gray in its place too, not a file
     // PowerPoint would refuse)
@@ -2434,6 +2438,9 @@ class Writer {
       return null;
     }
     if (brokenBitmap(mime, bytes)) { this.pictureLost(); return null; }
+    // (a box whose width or height is no number, from a damaged file: the picture is left out and said so, rather
+    // than written at a size PowerPoint takes for no length, as a video's poster with such a box is)
+    if (!Number.isFinite(box.x2 - box.x1) || !Number.isFinite(box.y2 - box.y1)) { this.pictureLost(); return null; }
     // (a photo turned by its Exif orientation goes in upright)
     ({ mime, bytes } = await uprightPicture({ mime, bytes }, this.opts.svgToPng));
     // (as it is written, so its print in the tags is of the file's own bytes)
