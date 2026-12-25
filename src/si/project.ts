@@ -1408,7 +1408,7 @@ export class SiProject {
     if (!under) {
       if (!list) {
         // (one kept for the next compound chosen, while it shows none: it stays where it is)
-        if (s.data.anchored) { s.data.anchored = false; await this.saveSection(s); }
+        if (s.data.anchored) await this.changeSection(s, ['anchored'], () => { s.data.anchored = false; });
         return;
       }
       let top: SiSection | null = c ? this.section(c.sectionId) : null;
@@ -1427,7 +1427,8 @@ export class SiProject {
       for (const k of ['anchored', 'anchor_order']) if (Object.hasOwn(was, k)) s.data[k] = was[k]; else delete s.data[k];
       throw e;
     }
-    await this.saveSettings();
+    // (it is saved under its compound: a tree that still lists it is put right when the project is opened, or by the next save)
+    await this.saveSettings().catch(() => {});
   }
 
   /** Move an X-ray structure printed under its compound up (-1) or down (+1) among those there; false at the end of the list. */
@@ -1492,10 +1493,10 @@ export class SiProject {
     if (anchoredTo && !list.length) this.anchored.delete(anchoredTo);
     try { await this.saveSettings(); } catch (e) {
       // (the saved tree still has it: it comes back out of the Trash)
-      if (entry && await this.untrash(entry, s.folder, all.slice(1).map((x) => x.folder))) {
+      if (!entry || await this.untrash(entry, s.folder, all.slice(1).map((x) => x.folder))) {
         if (index >= 0) list.splice(index, 0, s);
         if (anchoredTo) this.anchored.set(anchoredTo, list);
-        for (const x of pages) this.gone.delete(x);
+        await this.backFromTrash(pages);
       }
       throw e;
     }
@@ -1521,7 +1522,21 @@ export class SiProject {
       // (one that can't be saved now comes back into the tree at the next opening anyway)
       await this.saveSection(x).catch(() => {});
     }
-    await this.saveSettings();
+    // (nor is what was deleted reported as not deleted over it)
+    await this.saveSettings().catch(() => {});
+  }
+
+  /** Pages that came back out of the Trash can be saved again; one whose folder is still there (a file in it is open) can't, or it would be made anew without its files. */
+  private async backFromTrash(pages: readonly (SiSection | SiScheme | SiCompound)[]): Promise<void> {
+    for (const x of pages) if (await this.folder.exists(x.folder)) this.gone.delete(x);
+  }
+
+  /** A section's pages as they were (`was`, and the order it was read or saved with), after a save of others failed; another program's order, taken in meanwhile, is followed. */
+  private pagesBack(s: SiSection, was: readonly (SiCompound | SiScheme)[], order: Json[string], e: unknown): void {
+    s.items.splice(0, s.items.length);
+    pushAll(s.items, was);
+    for (const x of was) if (this.skipped.get(x.id) === '') this.skipped.delete(x.id);
+    if (e instanceof ChangedOutsideError) this.takeOrder(s.items, s.data.compound_order); else s.data.compound_order = order;
   }
 
   /** A section and the sections under it, the section first. */
@@ -1534,7 +1549,7 @@ export class SiProject {
     this.checkWritable();
     const k = this.scheme(id);
     const s = this.section(k.sectionId);
-    const index = s.items.indexOf(k);
+    const index = s.items.indexOf(k), had = [...s.items], order = s.data.compound_order;
     const folders = k.children.map((c) => c.folder);
     const entry = await this.moveToTrash([k.folder, ...folders], 'scheme', str(k.data.name) || 'Scheme', {
       scheme_id: k.id, section_id: s.id, section_name: s.name, original_index: index, children: folders.map(nameOf),
@@ -1544,9 +1559,9 @@ export class SiProject {
     for (const c of k.children) this.gone.add(c);
     try { await this.saveSection(s); } catch (e) {
       // (the saved section still has it: it comes back out of the Trash)
-      if (entry && await this.untrash(entry, k.folder, folders)) {
-        if (index >= 0 && !s.items.includes(k)) s.items.splice(index, 0, k);
-        for (const x of [k, ...k.children]) this.gone.delete(x);
+      if (!entry || await this.untrash(entry, k.folder, folders)) {
+        this.pagesBack(s, had, order, e);
+        await this.backFromTrash([k, ...k.children]);
       }
       throw e;
     }
@@ -2560,7 +2575,7 @@ export class SiProject {
     if (at.kind === 'compound') {
       const c = this.compoundById(at.id);
       const open = c && isObj(c.data.flags) && isObj(c.data.flags[at.field]) ? (c.data.flags[at.field] as Json) : null;
-      if (c && open) { open.comment = text; await this.saveCompound(c); return; }
+      if (c && open) { await this.savedOr([[open, ['comment']]], () => { open.comment = text; }, () => this.saveCompound(c)); return; }
     }
     await this.changeFlagFile((f) => { const r = f.notes[anchor] ?? f.threads[anchor]?.resolved?.flag; if (r) r.comment = text; });
   }
@@ -3087,9 +3102,18 @@ export class SiProject {
     const [sectionId, , index] = this.position(c);
     const name = compoundName(c);
     const k = await this.addSchemeNow(sectionId, index, name ? `Scheme: ${name}` : '');
-    await this.moveCompoundNow(c.id, sectionId, 0, k.id);
-    (await import('./scheme-edit')).startWithCompound(k, c);
-    await this.saveScheme(k);
+    try { await this.moveCompoundNow(c.id, sectionId, 0, k.id); } catch (e) {
+      // (the compound is a page of its own still: no empty scheme page is left beside it)
+      const s = this.section(sectionId);
+      if (!k.children.length && s.items.includes(k)) {
+        s.items.splice(s.items.indexOf(k), 1);
+        await this.folder.remove(join(k.folder, SCHEME_FILE)).catch(() => {});
+        await this.saveSection(s).catch(() => {});
+      }
+      throw e;
+    }
+    const { startWithCompound } = await import('./scheme-edit');
+    await this.savedOr([[k.data, ['editor']]], () => startWithCompound(k, c), () => this.saveScheme(k));
     return k;
   }
 
@@ -3103,12 +3127,13 @@ export class SiProject {
     const to = this.dataSection(sectionId);
     const at = from.items.indexOf(k);
     if (at < 0) throw new SiProjectError('That scheme page is no longer where it was: nothing was moved.');
+    const had = [...from.items], order = from.data.compound_order, hadTo = [...to.items], orderTo = to.data.compound_order;
     if (to === from) {
       from.items.splice(at, 1);
       if (index > at) index--;
       to.items.splice(Math.max(0, Math.min(index, to.items.length)), 0, k);
       try { await this.saveSection(to); } catch (e) {
-        if (!(e instanceof ChangedOutsideError)) { to.items.splice(to.items.indexOf(k), 1); to.items.splice(at, 0, k); }
+        this.pagesBack(from, had, order, e);
         throw e;
       }
       return;
@@ -3133,8 +3158,24 @@ export class SiProject {
     k.children.forEach((c, i) => { this.renameKnown(c.folder, rest[i][1]); c.folder = rest[i][1]; c.sectionId = to.id; });
     from.items.splice(at, 1);
     to.items.splice(Math.max(0, Math.min(index, to.items.length)), 0, k);
-    await this.saveSection(from);
-    await this.saveSection(to);
+    let left = false;
+    try {
+      await this.saveSection(from);
+      left = true;
+      await this.saveSection(to);
+    } catch (e) {
+      // (neither section says it moved: it goes back whole, or stays whole where its folders are)
+      const back: [string, string][] = [];
+      try { for (const [a, b] of [...moves].reverse()) { await this.folder.move(b, a); back.push([a, b]); } } catch {
+        for (const [a, b] of back) await this.folder.move(a, b).catch(() => {});
+        throw e;
+      }
+      for (const [x, [a, b]] of [k, ...k.children].map((x, i): [SiScheme | SiCompound, [string, string]] => [x, moves[i]])) { this.renameKnown(b, a); x.folder = a; x.sectionId = from.id; }
+      this.pagesBack(to, hadTo, orderTo, left ? e : null);
+      this.pagesBack(from, had, order, left ? null : e);
+      if (left) await this.saveSection(from).catch(() => {});
+      throw e;
+    }
   }
 
   private async freeFolder(parent: string, name: string): Promise<string> {

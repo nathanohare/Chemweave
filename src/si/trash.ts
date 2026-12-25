@@ -200,7 +200,7 @@ const RESTORE: Record<string, Restore> = {
       data.anchored = false;
       await p.folder.writeText(path, dumpPyJson(data));
     }
-    const note = await p.restoreTreeNode(tree, str(e.info.parent_id) || null, indexOf(e.info));
+    const note = await orBack(p, present.map((n) => [join(folder, n), join(SECTIONS_DIR, n)] as const), () => p.restoreTreeNode(tree, str(e.info.parent_id) || null, indexOf(e.info)));
     const subs = present.length - 1;
     return `Restored section “${e.name}”${subs ? ` with ${subs} sub-section${subs > 1 ? 's' : ''}` : ''}.${note}`;
   },
@@ -229,7 +229,11 @@ const RESTORE: Record<string, Restore> = {
     await p.reload();
     if (k && k.kind === 'scheme') {
       const now = p.schemes.find((x) => x.id === k.id);
-      if (now && editorData(now).steps.length) { syncChildren(now); await p.saveScheme(now); }
+      if (now && editorData(now).steps.length) {
+        syncChildren(now);
+        // (the compound is back already: it is not reported as still in the Trash over this)
+        await p.saveScheme(now).catch(() => {});
+      }
     }
     return `Restored compound “${e.name}” to “${s.name}”.${pageGone ? ` Its scheme page is ${p.schemes.some((x) => x.id === str(e.info.scheme_id)) ? 'in another section now' : 'gone'}, so it is at the end of the section.` : ''}`;
   },
@@ -375,18 +379,19 @@ const RESTORE: Record<string, Restore> = {
     const box: Json = isObj(e.info.box) ? structuredClone(e.info.box) : {};
     box.id = newId('b');
     delete box.picture; delete box.structure;
-    const files = isObj(e.info.files) ? e.info.files : {};
+    const files = isObj(e.info.files) ? e.info.files : {}, moves: [string, string][] = [];
+    const move = async (from: string, to: string): Promise<void> => { await p.folder.move(from, to); moves.push([from, to]); };
     for (const key of ['picture', 'structure'] as const) {
       const name = files[key];
       if (!safeName(name) || !(await p.folder.exists(join(folder, name)))) continue;
       const ext = name.slice(name.lastIndexOf('.')).toLowerCase();
       let pick = `${box.id}${ext}`;
       for (let n = 2; await p.folder.exists(join(k.folder, 'editor', pick)); n++) pick = `${box.id} (${n})${ext}`;
-      await p.folder.move(join(folder, name), join(k.folder, 'editor', pick));
+      await move(join(folder, name), join(k.folder, 'editor', pick));
       box[key] = `editor/${pick}`;
       if (key === 'picture') {
         const stem = name.slice(0, name.lastIndexOf('.'));
-        for (const o of ['.emf', '.pdf', '.cdxml']) if (o !== ext && (await p.folder.exists(join(folder, stem + o)))) await p.folder.move(join(folder, stem + o), join(k.folder, 'editor', pick.slice(0, -ext.length) + o)).catch(() => {});
+        for (const o of ['.emf', '.pdf', '.cdxml']) if (o !== ext && (await p.folder.exists(join(folder, stem + o)))) await move(join(folder, stem + o), join(k.folder, 'editor', pick.slice(0, -ext.length) + o)).catch(() => {});
       }
     }
     const ed = editorData(k);
@@ -401,10 +406,10 @@ const RESTORE: Record<string, Restore> = {
       }
     }
     // (not saved: not in the scheme shown either, to go in with its next change)
-    await savedOr(p, k, () => {
+    await orBack(p, moves, () => savedOr(p, k, () => {
       for (const l of [ed.starting, ...ed.steps.map((st) => st.products)]) if (l.includes(box)) l.splice(l.indexOf(box), 1);
       if (ed.steps.length > steps.length && !steps.length && !ed.steps[0].products.length) ed.steps.pop();
-    });
+    }));
     return `Restored a structure of the scheme “${str(k.data.name)}”.`;
   },
 };

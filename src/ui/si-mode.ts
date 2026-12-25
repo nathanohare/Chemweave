@@ -4561,12 +4561,10 @@ export class SiMode {
         input.setAttribute('aria-label', `${file} ${short}`);
         const save = (): void => void this.act(async () => {
           if (p.readOnly) throw new SiProjectError('This SI project is open read-only.');
-          const all = list();
-          const target = all.find((x) => x.file === file);
+          const target = list().find((x) => x.file === file);
           if (!target) return;
           const v = input.value.trim();
-          if (v) target[part.key] = v; else delete target[part.key];
-          await p.setValue(c, def.key, all);
+          await p.changeCompound(c, [def.key], () => { if (v) target[part.key] = v; else delete target[part.key]; });
           // (spectra are listed in the order they print, by type: drawn again, with the header each gets now)
         }, def.key === 'spectra' && part.key === 'type', c);
         if (input instanceof HTMLInputElement) this.bind(input, save); else input.addEventListener('change', save);
