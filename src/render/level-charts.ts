@@ -14,7 +14,7 @@ import type { Box, ClickPart } from './chart-draw';
 
 type Ctx = CanvasRenderingContext2D | VectorContext;
 
-export interface PenStyle { bold?: boolean; color?: string; align?: 'left' | 'center' | 'right' }
+export interface PenStyle { bold?: boolean; color?: string; align?: 'left' | 'center' | 'right'; /** The whole label a text cut short is of (TextOpts.of). */ of?: string }
 
 /** Writing the chart's text in its font. */
 export interface Pen {
@@ -65,7 +65,7 @@ function shorten(pen: Pen, s: string, room: number, size: number, style?: PenSty
   let fits = 0, over = s.length;
   while (over - fits > 1) {
     const n = (fits + over) >> 1;
-    if (pen.width(s.slice(0, n) + '…', size, style) <= room) fits = n; else over = n;
+    if (pen.width(s.slice(0, n) + '…', size, { ...style, of: s }) <= room) fits = n; else over = n;
   }
   return fits ? s.slice(0, fits) + '…' : '';
 }
@@ -210,7 +210,7 @@ export function drawSankey(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
       const room = roomBeside(level), space = room - pen.width(amount, size);
       // (the number goes only where there is no room for it beside the first letters of the name)
       const words = pen.width(name + amount, size) <= room ? name + amount : space > size * 2 ? shorten(pen, name, space, size) + amount : shorten(pen, name, room, size);
-      pen.write(words, onLeft ? s.x - 4 : s.x + nodeW + 4, s.y + s.h / 2 + size * 0.35, size, { align: onLeft ? 'right' : 'left' });
+      pen.write(words, onLeft ? s.x - 4 : s.x + nodeW + 4, s.y + s.h / 2 + size * 0.35, size, { align: onLeft ? 'right' : 'left', of: name });
     }
   });
   return parts;
@@ -264,7 +264,7 @@ export function drawTreemap(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[]
     if (r.w < size * 1.5 || r.h < size * 1.3) return;
     const label = shorten(pen, nameOf(n), r.w - 8, size, { color: '#ffffff' });
     if (!label) return;
-    pen.write(label, r.x + 4, r.y + size + 2, size, { color: '#ffffff' });
+    pen.write(label, r.x + 4, r.y + size + 2, size, { color: '#ffffff', of: nameOf(n) });
     // (a number is never cut short, which would make it another number: it is left out where it doesn't fit)
     const total = generalNumber(n.total);
     if (r.h >= size * 2.7 && pen.width(total, size * 0.9) <= r.w - 8) pen.write(total, r.x + 4, r.y + size * 2.2 + 2, size * 0.9, { color: '#ffffff' });
@@ -289,7 +289,7 @@ export function drawTreemap(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[]
     }
     const style = { color: '#ffffff', bold: true };
     const head = shorten(pen, `${nameOf(n)} (${generalNumber(n.total)})`, r.w - 8, size, style) || shorten(pen, nameOf(n), r.w - 8, size, style);
-    if (head) pen.write(head, r.x + 4, r.y + size * 1.15, size, style);
+    if (head) pen.write(head, r.x + 4, r.y + size * 1.15, size, { ...style, of: nameOf(n) });
     const inner = { x: r.x + 2, y: r.y + band, w: r.w - 4, h: r.h - band - 2 };
     const small = squarify(n.kids.map((c) => c.total), inner);
     n.kids.forEach((c, m) => {
@@ -335,7 +335,7 @@ export function drawDecomp(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
   columns.forEach((_, i) => {
     const title = i === 0 ? 'Total' : named ? data[i - 1].name : `Level ${i}`;
     const style = { bold: true, color: inks.heading };
-    pen.write(shorten(pen, title, colW - 6, size, style), area.x + i * colW, area.y + size, size, style);
+    pen.write(shorten(pen, title, colW - 6, size, style), area.x + i * colW, area.y + size, size, { ...style, of: title });
   });
   const top = area.y + size * 1.8;
   const height = Math.max(rowH, area.y + area.h - top);
@@ -379,7 +379,8 @@ export function drawDecomp(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
       const ink = on ? inks.ink : MUTED;
       const amountW = pen.write(amountIn(pen, n.total, barW, size), x + barW, y + size * 1.05, size, { align: 'right', color: ink });
       const labelStyle = { bold: i === 0 || expanded, color: ink };
-      pen.write(shorten(pen, i === 0 ? 'Total' : textOf(i - 1, n.label), barW - amountW - 6, size, labelStyle), x, y + size * 1.05, size, labelStyle);
+      const named = i === 0 ? 'Total' : textOf(i - 1, n.label);
+      pen.write(shorten(pen, named, barW - amountW - 6, size, labelStyle), x, y + size * 1.05, size, { ...labelStyle, of: named });
       if (i === 0 || expanded) nextFrom = { x: x + barW, y: barMid };
       // (a node with nothing under it has nothing to expand to)
       const drill = i === 0 ? [] : expanded ? path.slice(0, i - 1) : i < levels && n.kids.length ? n.path : undefined;

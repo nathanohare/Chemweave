@@ -339,6 +339,8 @@ export class SiProject {
   savedFormat = FORMAT_VERSION;
   savedBy = '';
   readOnly = false;
+  /** Several people can have it open at once (working on it with others is on): it has no lock file. */
+  isShared = false;
   lock: SiLock | null = null;
   /** The texts of compounds' rich-text fields, as last read or written: file → text. */
   private texts = new Map<string, string>();

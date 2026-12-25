@@ -8,7 +8,7 @@ import { cardWidth, shownSize, textSize, tileGap, tileRow } from '../sheet/tile-
 import { ask, Field } from './ask';
 import { addInfo, withInfo } from './info-tip';
 import { refText, readRef, nameIsRef, CHART_NAMES, ChartKind, hasLevels, isXY, mapChartRefs, type Chart } from '../sheet/chart';
-import { chartData, labelTexts } from '../sheet/chart';
+import { chartData, labelTexts, plainTitle } from '../sheet/chart';
 import { combinesRows, slicerWords } from '../sheet/dashboard';
 import type { Workbook } from '../sheet/workbook';
 import { qualifyRefs } from '../sheet/formula';
@@ -156,7 +156,7 @@ export class DashboardUi {
       if (existing.length) {
         const got = await ask('Add Chart', [{ name: 'from', label: 'Chart', value: 'new', options: [
           { value: 'new', label: 'A new chart of a table…' },
-          ...existing.map((x, i) => ({ value: String(i), label: `Copy of ${x.c.title || CHART_NAMES[x.c.kind]} (${x.s.name})` })),
+          ...existing.map((x, i) => ({ value: String(i), label: `Copy of ${plainTitle(x.c.title) || CHART_NAMES[x.c.kind]} (${x.s.name})` })),
         ] }], { ok: 'Next' });
         if (!got) return;
         if (got.from !== 'new') {
@@ -199,8 +199,8 @@ export class DashboardUi {
         const chart = chartOfColumns(res, got.kind as ChartKind, got.x || undefined, ys, newTileId());
         const xc = columnOf(res, got.x);
         const repeats = xc !== null && new Set(res.rows.map((r) => res.sheet.shownText(r, xc))).size < res.rows.length;
-        // (a scatter chart shows every row, so it combines none: no aggregation, and no axis title for one)
-        const group = isXY(chart.kind) ? undefined : got.group === 'auto' ? (repeats ? 'average' : undefined) : (got.group as Aggregate) || undefined;
+        // (a scatter or box chart shows every row, so it combines none: no aggregation, and no axis title for one)
+        const group = !combinesRows(chart.kind) ? undefined : got.group === 'auto' ? (repeats ? 'average' : undefined) : (got.group as Aggregate) || undefined;
         if (group && chart.kind !== 'pie') { const a = valueAxis(chart.kind); chart[a] = { ...chart[a], title: groupTitle(group, ys) }; }
         this.add({ ...base, kind: 'chart', chart, ...(group ? { group } : {}) });
         return;
