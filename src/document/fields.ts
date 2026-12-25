@@ -10,6 +10,7 @@ import type { DocObject, HeaderFooter, PageNumFormat } from './document';
 import { innerMarks, MOST_WORDS, shownInText, type InnerPlace, type PageOf } from './inner-objects';
 import { formatNumber, splitParagraphs } from '../text/paragraphs';
 import { isCutCell } from './revisions';
+import { pushAll } from '../io/min-max';
 
 /**
  * The fields offered, by Word's names; and two kept from Word files that aren't offered: 'word',
@@ -212,17 +213,17 @@ export function markedInside(t: FieldDoc): { mark: string; runs: TextRun[] }[] {
     return { mark: name, runs: x ? line(x.runs, at.para) : [], cut: o?.kind === 'table' && isCutCell(x?.paras?.[at.para] ?? {}) };
   });
   const body = inside(t.runs);
-  out.push(...body.filter((m) => !m.cut));
+  pushAll(out, body.filter((m) => !m.cut));
   const take = (hf: HeaderFooter | undefined) => {
     for (const b of Object.values(hf?.bodies ?? {})) {
       if (!b) continue;
       b.paras?.forEach((p, i) => { for (const mark of p?.marks ?? []) out.push({ mark, runs: line(b.runs, i) }); });
-      out.push(...inside(b.runs));
+      pushAll(out, inside(b.runs));
     }
   };
   take(t.hf);
   for (const p of t.paras) take(p?.section?.hf);
-  out.push(...body.filter((m) => m.cut));
+  pushAll(out, body.filter((m) => m.cut));
   return out;
 }
 
