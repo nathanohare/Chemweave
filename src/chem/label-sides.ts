@@ -124,7 +124,7 @@ export function unsaidWedges(doc: Doc, a: Atom | undefined, given?: MiniGraph | 
   const bonds = text ? all.filter((b) => !joinsLater(doc, id, label, own, b)) : all;
   // (a lone pair given to its boron or metal is a side the drawing shows too: H3N→BMeEt, H3N→AlMeEt)
   // (one drawn to any letter of its first atom, the l of AlMeEt; not to a later atom)
-  const atFirst = (ch: number | undefined): boolean => !ch || !text || !labelJoinAt(label, own, ch, 1, false).k;
+  const atFirst = (ch: number | undefined): boolean => !ch || !text || !labelJoinAt(label, own, ch, 0, false).k;
   const taken = near.filter((b) => b.display === 'dative' && b.a2 === id && atFirst(b.endAttach)).length;
   const out = wedges.filter((b) => bonds.includes(b)).map((b) => b.id);
   if (!out.length || bonds.length > 2) return [];
