@@ -124,6 +124,8 @@ describe('an Excel file', () => {
     expect(['=SUM(ROW(INDIRECT("1:5")))', '=SUM(ROW(OFFSET(A1,0,0,5,1)))', '=INDEX(A:A,ROW(OFFSET(A1,2,0)))'].map(needsDynamic)).toEqual([true, true, false]);
     // (and with something done to the numbers first)
     expect(['=SUM(ROW(INDIRECT("1:5"))*1)', '=SUM(-TRANSPOSE(INDIRECT("A1:B2")))', '=SUM(ABS(COLUMN(OFFSET(A1,0,0,1,3))))', '=INDEX(A:A,ROW(OFFSET(A1,2,0))+1)', '=INDEX(A:A,SUM(ROW(INDIRECT("1:3"))*1))'].map(needsDynamic)).toEqual([true, true, true, false, true]);
+    // (the cells a sum goes over, where INDEX is asked for more than one; where one cell is asked for, it is one number)
+    expect(['=SUM(INDEX(A1:A10,ROW(INDIRECT("1:5"))))', '=SUM(INDEX(A1:C3,1,COLUMN(OFFSET(A1,0,0,1,3)))*2)', '=SUM(IF(TRUE,INDEX(A1:A10,ROW(INDIRECT("1:5"))+1)))', '=IF(TRUE,INDEX(A:A,ROW(OFFSET(A1,2,0))))', '=ABS(INDEX(A:A,ROW(INDIRECT("A5"))))'].map(needsDynamic)).toEqual([true, true, true, false, false]);
     expect(['=SUM(ROW(A1))', '=ROW()', '=SUM(ROWS(A1:A5))'].map(needsDynamic)).toEqual([false, false, false]);
     expect(part(await saved(sheet({ B1: '=SUM(ROW(A1:A5))' }).wb), 'xl/worksheets/sheet1.xml')).toMatch(/<c r="B1"[^>]* cm="1"/);
   });

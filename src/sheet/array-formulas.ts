@@ -35,29 +35,31 @@ function takesArray(name: string, k: number): boolean {
  * Where blocks of cells stand in for one value (as token numbers, spaces not counted). In an
  * old-style formula (`old`) not those inside an argument Excel works out as an array.
  */
-function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArray = false, /** Is it a place in a table or sheet that is asked for, one number? */ place = false): void {
+function valueBlocks(n: Node, value: boolean, out: number[], old = false, inArray = false, /** Is it a place in a table or sheet that is asked for, one number? */ place = false, /** Is it in an argument that takes a block, as SUM's do? */ among = false): void {
   switch (n.t) {
     case 'ref':
       if (value && !inArray && (n.v.kind !== 'cell' || n.v.spill) && n.i !== undefined) out.push(n.i);
       return;
-    case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place); return;
-    case 'bin': valueBlocks(n.l, true, out, old, inArray, place); valueBlocks(n.r, true, out, old, inArray, place); return;
+    case 'neg': case 'pct': valueBlocks(n.x, true, out, old, inArray, place, among); return;
+    case 'bin': valueBlocks(n.l, true, out, old, inArray, place, among); valueBlocks(n.r, true, out, old, inArray, place, among); return;
     case 'call': valueBlocks(n.f, false, out, old); n.args.forEach((a) => valueBlocks(a, false, out, old)); return;
     case 'fn': {
       const name = n.name;
       n.args.forEach((a, k) => {
         // a test takes one value; IF's answers are the formula's own
         let v: boolean;
+        const passes = name === 'IFERROR' || name === 'IFNA' || ((name === 'IF' || name === 'CHOOSE') && k > 0) || (name === 'IFS' && k % 2 === 1) || (name === 'SWITCH' && k > 0);
         if (name === 'IF' || name === 'CHOOSE' || name === 'SWITCH') v = k === 0 || value;
         else if (name === 'IFERROR' || name === 'IFNA') v = value;
         else if (name === 'IFS') v = k % 2 === 0 || value;
         else v = takesOneValue(name, k);
         // (the old way gave one row number for ROW(A1:A5) and an error for TRANSPOSE inside another function: =SUM(ROW(A1:A5)))
         if (!old && !inArray && k === 0 && a.t === 'ref' && a.i !== undefined && (name === 'TRANSPOSE' || ((name === 'ROW' || name === 'COLUMN') && a.v.kind !== 'cell'))) out.push(a.i);
-        // (=SUM(ROW(INDIRECT("1:5"))*1) as well; where the one row number is what is asked for, as in INDEX(A:A,ROW(OFFSET(…))), it is as good)
+        // (=SUM(ROW(INDIRECT("1:5"))*1) as well; where the one row number is what is asked for, as in INDEX(A:A,ROW(OFFSET(…))), it is as good, but not for
+        // the cells that a sum of them goes over: =SUM(INDEX(A1:A10,ROW(INDIRECT("1:5")))))
         if (!old && !place && k === 0 && a.t === 'fn' && (a.name === 'INDIRECT' || a.name === 'OFFSET') && ['ROW', 'COLUMN', 'TRANSPOSE'].includes(name)) out.push(0);
         // (IF took one value for its test even there: =SUMPRODUCT(IF(…)) did need Ctrl+Shift+Enter)
-        valueBlocks(a, v, out, old, old && name !== 'IF' && (inArray || takesArray(name, k)), v && (place || PLACES.has(name)));
+        valueBlocks(a, v, out, old, old && name !== 'IF' && (inArray || takesArray(name, k)), v && (place || (PLACES.has(name) && !(among && name === 'INDEX'))), among || (!v && !passes));
       });
       return;
     }
