@@ -11,7 +11,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { AMINE_FIRST, BRACKETED_GROUP, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds, tertiaryGroup } from './elements';
+import { AMINE_FIRST, BRACKETED_GROUP, CYANAMIDES, SYMBOLS, boxedLabel, elementNumber, groupNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetal, isPhosphine, leadingMetal, loosePhosphinite, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds, tertiaryGroup } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalCompound } from './metal-oxides';
 import { isOniumSalt, leadingOnium } from './onium';
@@ -765,7 +765,9 @@ export function tokenize(label: string): Token[] {
       // (and after its own hydrogen, HPtBu3+ or HPtBu2, a phosphonium or a phosphine)
       // (and after a metal, ClAuPtBu3 or ClAuPtBuMe2, its phosphine: a P with its tert-butyls and the
       // groups a phosphine's name writes beside them, never platinum with a butyl)
-      const onMetal = before?.kind === 'el' && isMetal(elementNumber(before.text) ?? 0) && /^Pt-?Bu(?:[23](?:Me|Et|Ph|Cy|H)?|(?:Me|Et|Ph|Cy|H)[23]?)(?![a-z\d])/.test(rest);
+      // (three groups on the P and no more, as a phosphine has: PtBu3, PtBu2Me or PtBuMe2, never PtBuMe or PtBu3Me,
+      // which name no phosphine and are platinum with a butyl)
+      const onMetal = before?.kind === 'el' && isMetal(elementNumber(before.text) ?? 0) && /^Pt-?Bu(?:3|2(?:Me|Et|Ph|Cy|H)|(?:Me|Et|Ph|Cy|H)2)(?![a-z\d]|Me|Et|Ph|Cy|Bn|H)/.test(rest);
       // (a phosphine with its acid written after it, PtBu3HCl or PtBu3HBr: the phosphine, never platinum)
       const acid = i === 0 ? /^(.+)H(?:F|Cl|Br|I)$/.exec(body()) : null;
       // (a phosphine or an amine spelled with its groups before the donor, Ph2PtBu or Me2NiPr, where the label or the
@@ -3487,8 +3489,11 @@ class LabelBuilder {
     };
     const co = n === 2 && sub.g.bonds.length === 1 && sub.g.bonds[0].order === 2
       && sub.g.atoms[0].z === 6 && sub.g.atoms[1].z === 8 && sub.g.atoms[0].hCount === undefined && !sub.g.atoms[0].charge;
-    // (and an isocyanide, Ni(CNtBu)4 or (CNiPr)4Ni: each copy on the metal by its own carbon, R–N≡C→M, never an N–C chain)
-    const isoCN = isocyanideSub(sub.g);
+    // (and an isocyanide on a transition metal, Ni(CNtBu)4 or (CNiPr)4Ni: each copy on the metal by its own carbon,
+    // R–N≡C→M, never an N–C chain. On a main-group metal, AlCl3(CNtBu), the adduct is written as an ate complex,
+    // with the charge on the metal, which metalAdduct has its own reading for)
+    const bGroup = b >= 0 ? groupNumber(this.g.atoms[b].z) : null;
+    const isoCN = bGroup !== null && bGroup >= 3 && bGroup <= 12 && isocyanideSub(sub.g);
     const onMetal = b >= 0 && isMetal(this.g.atoms[b].z) && !this.g.atoms[b].dummy && (co || isoCN || whole());
     // (on the metal its carbon and nitrogen share a double bond and have no hydrogens, as a carbonyl's do:
     // the pair the carbon gives the metal makes it R–N⁺≡C⁻, which givenPairs writes)
@@ -5953,7 +5958,10 @@ export const unreadIon = (label: string, ext: number, charge: number, read = fal
   // clusters named so, Sn9 4−, Pb9 4−, Bi5 3+ and Bi9 5+: Al13⁻ and Au25 − have that many atoms)
   const set = /^(?:([A-Z][a-z]?)\d?H\d\d+|(?:Sn|Pb|Bi)\d[2-5])(?: ?[⁻⁺]| ?\^[-−+]| [-−+])$/.exec(raw.trim());
   if (set && (!set[1] || isMetal(elementNumber(set[1]) ?? 0))) return true;
-  const many = (digits ? label : raw).trim(), count = /^([A-Z][a-z]?)(\d?H)?\d\d+[-−+]$/.exec(many);
+  // (an element that takes hydrogens, C60⁻, would be a chain of 60 of them carrying hydrogens the label never
+  // writes, so a sign raised on its own is its charge there; Al13⁻ and Au25⁻ are clusters of that many atoms)
+  const sym = /^([A-Z][a-z]?)\d/.exec(raw.trim()), withH = !!sym && hasImplicitH(elementNumber(sym[1]) ?? 0);
+  const many = (digits || withH ? label : raw).trim(), count = /^([A-Z][a-z]?)(\d?H)?\d\d+[-−+]$/.exec(many);
   if (count && elementNumber(count[1]) !== undefined && (!count[2] || isMetal(elementNumber(count[1])!)) && chargeDigitAt(many) === undefined) return true;
   const m = ext === 0 ? /^((?:F|Cl|Br|I)2)([-−+]?)$/.exec(label.trim()) : null;
   if (m) return !NICKNAMES[m[1]] && (!!charge || !!m[2]);

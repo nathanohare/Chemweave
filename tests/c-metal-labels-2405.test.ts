@@ -322,3 +322,49 @@ describe('what the outside review of this group found', () => {
     expect(Date.now() - started).toBeLessThan(2000);
   });
 });
+
+describe('what the second outside review of this group found', () => {
+  function count(text: string): string {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('d', () => { id = doc.addAtom(0, 0, 6, { label: text }).id; });
+    const c = countElectrons(doc, id)[0];
+    return c ? `${c.symbol} ${c.charge} ${c.electrons} ${c.ligands.map((l) => `${l.name}x${l.count}`).join('+')}` : 'null';
+  }
+  it('counts a neutral complex written with its metal last with its ligands', () => {
+    // (no source needed: each count is the ligands' own, two phosphines of two electrons and five carbonyls of two)
+    expect(count('(PPh3)2Pd')).toBe('Pd 0 14 PPh3x2');
+    expect(count('(CO)5Cr')).toBe('Cr 0 16 COx5');
+    // (only a charged one whose ligands fill more places than one metal takes is left uncounted, as before)
+    expect(count('(OAc)4(H2O)2Rh2+')).toBe('Rh 0 9 ');
+    expect(count('(OAc)4(H2O)2Rh\u00b2\u207a')).toBe('Rh 0 9 ');
+  });
+
+  it('leaves a cluster of an element that takes hydrogens unread, C60\u207b', () => {
+    // (a chain of sixty carbons would carry 121 hydrogens the label never writes)
+    expect(warnings('C60\u207b').join(' ')).toContain("can't be read as chemistry");
+    // (a cluster of metal atoms with its sign raised on its own is still read as those atoms: it takes none)
+    expect(warnings('Al13\u207b').join(' ')).not.toContain("can't be read as chemistry");
+    expect(warnings('Au25\u207b').join(' ')).not.toContain("can't be read as chemistry");
+  });
+
+  it('reads PtBu after a metal as a phosphine only where three groups stand on the P', () => {
+    const toks = (text: string) => tokenize(text).map((t) => t.text).join(',');
+    // (PtBu3, PtBu2Me and PtBuMe2 are phosphines; PtBuMe, PtBuMe3 and PtBu3Me name none, so they are platinum)
+    expect(toks('ClAuPtBu3')).toBe('Cl,Au,P,tBu');
+    expect(toks('ClAuPtBu2Me')).toBe('Cl,Au,P,tBu,Me');
+    expect(toks('ClAuPtBuMe2')).toBe('Cl,Au,P,tBu,Me');
+    expect(toks('ClAuPtBuMe')).toBe('Cl,Au,Pt,Bu,Me');
+    expect(toks('ClAuPtBuMe3')).toBe('Cl,Au,Pt,Bu,Me');
+    expect(toks('ClAuPtBu3Me')).toBe('Cl,Au,Pt,Bu,Me');
+  });
+
+  it('writes an isocyanide on a main-group metal as the adduct it is', () => {
+    // (the ate complex AlCl3(CNtBu) keeps its label: the charge is the metal's, not the isocyanide carbon's,
+    // which is the convention main-group adducts are saved by. Only a transition metal's is M←C⁻≡N⁺–R)
+    // (ten atoms: the aluminium, its three chlorines, and the isocyanide's carbon, nitrogen and four carbons)
+    expect(labelGraph('AlCl3(CNtBu)', 0)?.atoms.length).toBe(10);
+    expect(warnings('AlCl3(CNtBu)')).toEqual([]);
+    expect(count('Ni(CNtBu)4')).toBe('Ni 0 18 tBuNCx4');
+  });
+});

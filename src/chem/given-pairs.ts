@@ -4,7 +4,7 @@
 
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { oneCharge } from '../label-charge';
-import { GROUP_13, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
+import { GROUP_13, groupNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
 import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, noPairWithBond, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
@@ -190,9 +190,13 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     given.add(i);
     changed = true;
   });
-  // an isocyanide ligand, Ni(CNtBu)4 or (CNiPr)4Ni: M←C⁻≡N⁺–R, as a carbonyl's carbon gives its pair
+  // an isocyanide ligand on a transition metal, Ni(CNtBu)4 or (CNiPr)4Ni: M←C⁻≡N⁺–R, as a carbonyl's carbon
+  // gives its pair. (On a main-group metal, AlCl3(CNtBu), the adduct is written as an ate complex instead,
+  // with the charge on the metal and none on the carbon: that is metalAdduct's, not a pair given here)
+  const transition = (i: number) => { const n = groupNumber(g.atoms[i].z); return n !== null && n >= 3 && n <= 12; };
   g.atoms.forEach((a, i) => {
     if (a.z !== 6 || a.dummy || a.charge || a.hCount || carbonyl.has(i)) return;
+    if (!bonds.some((b) => (b.a === i || b.b === i) && transition(other(b, i)))) return;
     const mine = bonds.filter((b) => b.a === i || b.b === i);
     const off = mine.filter((b) => !metal(other(b, i)));
     if (outward(i) || off.length !== 1 || off[0].order !== 2 || off.length === mine.length) return;

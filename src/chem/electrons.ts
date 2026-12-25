@@ -648,16 +648,17 @@ function spelledAnionAt(text: string): string | null {
  * another abbreviation can be one ligand (PhINi iodobenzene's I, ClPhPd a chlorophenyl), so they
  * aren't read.
  */
-function metalLastParts(label: string): ReturnType<typeof metalLabelParts> {
+function metalLastParts(label: string, charged = false): ReturnType<typeof metalLabelParts> {
   const plain = plainLabel(label);
   if (plain.charge !== undefined) {
-    const parts = metalLastParts(plain.text);
+    const parts = metalLastParts(plain.text, true);
     return parts && { ...parts, charge: plain.charge };
   }
   label = plain.text;
-  // (ligands before the metal that hold more places than one takes, (OAc)4(H2O)2Rh with its charge typed raised or
-  // on the line: left unread here too, so that both spellings say the same)
-  if (tooManyForOne(label)) return null;
+  // (ligands before a charged metal that hold more places than one takes, (OAc)4(H2O)2Rh2+ with its charge typed
+  // raised or on the line: left unread here too, so that both spellings say the same. A neutral complex written
+  // this way round, (PPh3)2Pd or (CO)5Cr, is one metal's and is read with its ligands as it always was)
+  if (charged && tooManyForOne(label)) return null;
   // (a charge after the metal, Cl2Pd− or Cl4Pt−−, is the metal's, as in PdCl2−)
   const text = metalFormula(label.trim().replace(/([A-Za-z])(?:\+{1,4}|[\-−]{1,4})$/, '$1'));
   if (NICKNAMES[label] || leadingMetal(text) !== null) return null;
