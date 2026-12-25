@@ -65,7 +65,7 @@ describe('labels saved as another structure', () => {
     // no source needed: the label written out
     for (const [label, smiles] of [['((Me3Si)2N)2Mg', `[Mg](${N})${N}`], ['Zn((Me3Si)2N)2', `[Zn](${N})${N}`], ['((Me3Si)2N)3P', `P(${N})(${N})${N}`], ['((Me3Si)2CH)2Sn', `[Sn](${C})${C}`], ['((Me3Si)2N)Li', `[Li]${N}`], ['((iPr2N)2P)2O', 'O(P(N(C(C)C)C(C)C)N(C(C)C)C(C)C)P(N(C(C)C)C(C)C)N(C(C)C)C(C)C']]) expectRead(label, smiles);
     // no source needed: magnesium and zinc silanolates and a calcium phosphate, written out
-    for (const [label, smiles] of [['((Me3Si)O)2Mg', '[Mg](O[Si](C)(C)C)O[Si](C)(C)C'], ['((Me3Si)O)2Zn', '[Zn](O[Si](C)(C)C)O[Si](C)(C)C'], ['((EtO)2PO2)2Ca', '[Ca](OP(=O)(OCC)OCC)OP(=O)(OCC)OCC'], ['(iPr2N)Li', '[Li]N(C(C)C)C(C)C'], ['(PhMeN)Li', '[Li]N(C)c1ccccc1'], ['(iPr2N)MgCl', 'CC(C)N(C(C)C)[Mg]Cl'], ['(H2N)Li', '[Li]N'], ['((Me3Si)O)Li', 'C[Si](C)(C)[O-].[Li+]'], ['(SCN)K', 'N#C[S-].[K+]']]) expectRead(label, smiles);
+    for (const [label, smiles] of [['((Me3Si)O)2Mg', '[Mg](O[Si](C)(C)C)O[Si](C)(C)C'], ['((Me3Si)O)2Zn', '[Zn](O[Si](C)(C)C)O[Si](C)(C)C'], ['((EtO)2PO2)2Ca', '[Ca](OP(=O)(OCC)OCC)OP(=O)(OCC)OCC'], ['(iPr2N)Li', '[Li]N(C(C)C)C(C)C'], ['(PhMeN)Li', '[Li]N(C)c1ccccc1'], ['(iPr2N)MgCl', 'CC(C)N(C(C)C)[Mg]Cl'], ['(H2N)Li', '[Li]N'], ['(MeCO2)MgCl', 'CC(=O)O[Mg]Cl'], ['(ONO2)K', 'O=[N+]([O-])[O-].[K+]'], ['((Me3Si)O)Li', 'C[Si](C)(C)[O-].[Li+]'], ['(SCN)K', 'N#C[S-].[K+]']]) expectRead(label, smiles);
     // (a nitrile in brackets, or an N with one group, is no amide)
     for (const label of ['(PhN)Li', '(MeN)Li']) expect([label, read(label).flags]).not.toEqual([label, '']);
     expect(read('(CH3CH2CN)Li').flags).not.toBe('');

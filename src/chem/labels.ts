@@ -5199,8 +5199,9 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   if (ext > 0 && /^(?:Li|Na|K|Rb|Cs)[2-9](?!N$)/.test(label) && !NICKNAMES[label]) return r;
   // (nor a whole salt of one, PhONa or NaOAc, whose anion is no group on a carbon)
   if (ext > 0 && !link && saltAnionAt(label) !== null) return r;
+  // (only the amides, silanolates and phosphorus acids: a carboxylate, (MeCO2)MgCl, or a nitrate, (ONO2)K, reads right in its brackets)
   // (an alkali metal's salt with its anion in brackets, ((Me3Si)2N)Li or ((EtO)2PO2)Na, as it reads without them; a magnesium halide's, (iPr2N)MgCl, from its metal)
-  const salt1 = !ext && !charge && !NICKNAMES[label] ? /^\((.{1,60}(?:N|O|P|[OS]2|O3))\)(?:(Li|Na|K|Rb|Cs)|(Mg|Zn|Cd|Hg)(Cl|Br|I))$/.exec(label) : null;
+  const salt1 = !ext && !charge && !NICKNAMES[label] ? /^\((.{1,60}(?:N|P|Si\)?O|(?:P|As)O2|PS2|[NOS]CS2))\)(?:(Li|Na|K|Rb|Cs)|(Mg|Zn|Cd|Hg)(Cl|Br|I))$/.exec(label) : null;
   if (salt1 && !/[CNO]N$/.test(salt1[1]) && closes(salt1[1])) {
     // (an amide with its two groups, not an imide's N, (PhN)Li)
     const own = salt1[1].endsWith('N') ? groupWritten(salt1[1])?.g : null;
