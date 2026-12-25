@@ -449,9 +449,9 @@ export class SheetFormulas {
         wb.rewriteAllFormulas((f, home) => {
           let mine = means.get(home);
           if (mine === undefined) means.set(home, (mine = resolveName(before, from, wb.sheetNamed(home)) === was));
-          // (Data!Loc is the sheet Data's name, whatever sheet the formula is on)
+          // (Data!Loc is the name formulas on Data mean by Loc, whatever sheet the formula is on)
           const own = mine;
-          return own || f.includes('!') ? renameInFormula(f, from, to, calls, (sheet) => (sheet === undefined ? own : !!was.sheet && wb.sheetNamed(sheet) === was.sheet)) : f;
+          return own || f.includes('!') ? renameInFormula(f, from, to, calls, (sheet) => { const on = sheet === undefined ? undefined : wb.sheetNamed(sheet); return sheet === undefined ? own : !!on && resolveName(before, from, on) === was; }) : f;
         });
       }
     }, v.place());
