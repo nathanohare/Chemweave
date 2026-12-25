@@ -829,9 +829,12 @@ class RtfReader {
           if ((end < x.length && whole === piece && !sep!.trim()) || !whole.split(',').every((p) => isPageLabel(p.trim()))) break;
           // (after a space, a letter or a capital can be the entry's own: "vitamin C", "vitamin B12", "factor VIII")
           // (after another one, a capital that is no page number likely: "vitamin; C")
-          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|[IVXL]{1,10}[-\u2013][IVXL]{1,10}\b|passim)/.test(whole) || (range && /^[IVXL]{1,10}$/.test(whole))) places.push(i);
-          // (a capital number before a range of them is a page too: "aspirin II, IV-VI")
-          range = /^[IVXL]{1,10}[-\u2013]/.test(whole);
+          // (a range of capital numbers is a page wherever it stands among the commas: "aspirin II,IV-VI" too)
+          const parts = whole.split(',').map((t) => t.trim());
+          if (sep!.trim() ? !/^\s*[CDLM]\s*$/.test(whole) : /^(?:\d|S\d|[ivxl]{2,}\b|[ivx]\b|passim)/.test(whole) || parts.some((t) => /^[IVXL]{1,10}[-\u2013][IVXL]{1,10}$/.test(t)) || (range && parts.every((t) => /^[IVXL]{1,10}$/.test(t)))) places.push(i);
+          // (a capital number before a range of them is a page too: "aspirin II, IV-VI", and so is one further
+          // back with pages between, "aspirin II, IV, VI-VIII" or "aspirin II, 1, IV-VI": each ends in a comma)
+          range = parts.some((t) => /^[IVXL]{1,10}[-\u2013]/.test(t)) || (range && piece.trimEnd().endsWith(','));
           end = i;
         }
         // (an entry that ends in numbers of its own has few of them)
@@ -3021,6 +3024,10 @@ export function rtfText(t: string): string {
     if (ch === '\\' || ch === '{' || ch === '}') out += `\\${ch}`;
     else if (ch === '\t') out += '\\tab ';
     else if (ch === '\u00a0') out += '\\~';
+    // (a control character from a damaged file, a form feed among them, is a space: written as it is it would be a
+    // control byte in the file, which no reader takes for text. A line break of its own is left as it is, as the
+    // writers put their own ends of paragraph round it)
+    else if (ch < ' ' && ch !== '\n' && ch !== '\r') out += ' ';
     else {
       const c = ch.codePointAt(0)!;
       if (c < 0x80) out += ch;
