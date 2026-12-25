@@ -172,6 +172,8 @@ function isocyanideR(label: string): string | null {
   const last = /^(.+)NC$/.exec(label) ?? /^(.+)\(NC\)$/.exec(label);
   const m = last ?? /^CN(.+)$/.exec(label);
   const r = m?.[1];
+  // (several in brackets on one atom, C(NC)(NC)(NC), are no isocyanide of one R; each would be read again for the next)
+  if (r?.endsWith('(NC)')) return null;
   // (no charge: a + or −, or a - that isn't a prefix's, the p- of p-Tol or the t- of t-Bu)
   if (!r || /[+−]|-(?![A-Za-z])|^H\d*$/.test(r)) return null;
   // (one R: the token next to the N not counted, as the Me2 of Me2NC or the Et3 of Et3NC are; the
@@ -4656,9 +4658,13 @@ function holdsIsocyano(before: Token[], more: boolean): boolean {
   for (let k = before.length - 1; k >= 0; k--) {
     const t = before[k];
     if (t.kind === 'other' && t.text === ')') { depth++; continue; }
-    if (t.kind === 'other' && t.text === '(') { if (!depth) return false; depth--; continue; }
+    // (a link of a chain, the (CH2)2 of (CH2)2(NC), holds it too where nothing comes after)
+    if (t.kind === 'other' && t.text === '(') { if (!depth) return false; if (!--depth && before[k + 1]?.text === 'C') group = true; continue; }
     if (depth) continue;
-    if (t.kind === 'el' && t.text === 'H') { h += Math.max(1, t.count); continue; }
+    // (hydrogens and halogens are on the C before them, CHF(NC))
+    if (t.kind === 'el' && oneBond(elementNumber(t.text) ?? 0)) { h += Math.max(1, t.count); continue; }
+    // (as is the O of CO(NC))
+    if (t.kind === 'el' && t.text === 'O' && t.count <= 1 && k > 0 && before[k - 1].kind === 'el' && before[k - 1].text === 'C' && before[k - 1].count <= 1) continue;
     if (t.kind === 'nick' && t.text === 'C6H4') return true;
     // (on the C before it, CMe2(NC))
     if (t.kind === 'nick') { group = true; continue; }
@@ -5052,8 +5058,8 @@ function acylOver(g: MiniGraph, charge: number): OverValent[] {
   return used(0) + h > 3 ? [{ atom: 0, z: 6, used: used(0) + h, max: 3, h }] : [];
 }
 
-/** An alkyl, aryl, hydride or π-group beside a metal, in brackets or last: (Ph), (C6H4Me), (H) or Ph at the end. */
-const ORGANYL = /\((?:[omp]-)?(?:Ph(?!\d?[PN])|Ar|Mes|Tol|[Aa]llyl|C3H5|Vinyl|Bn|Np|Cp\*?|H|R|(?:[tnsic]-?)?(?:Bu|Pr)|(?:Me|Et)(?![A-Z\d])|C6[HF][2-5]|C5H5|CH[23]|SiMe3)|(?:Ph|Ar|Mes|Tol|Bn|Np|Cp|Me|Et|Bu|Pr)$/;
+/** An alkyl, aryl, hydride or π-group beside a metal, in brackets, last or right before it: (Ph), (C6H4Me), (H), Ph at the end or the Ph of PhPd(I). */
+const ORGANYL = /\((?:[omp]-)?(?:Ph(?!\d?[PN])|Ar|Mes|Tol|[Aa]llyl|C3H5|Vinyl|Bn|Np|Cp\*?|H|R|(?:[tnsic]-?)?(?:Bu|Pr)|(?:Me|Et)(?![A-Z\d])|C6[HF][2-5]|C5H5|CH[23]|SiMe3)|(?:Ph|Ar|Mes|Tol|Bn|Np|Cp|Me|Et|Bu|Pr)(?:$|\)?\d?(?:Co|Ni|Fe|Mn|Ru|Os|Hg|Re|Mo|W|Tc|Pd|Pt)\(I\))/;
 
 /**
  * Whether a metal in a label has its oxidation number written after it. (II) to (VIII) always are one. (I) is one too, for the
