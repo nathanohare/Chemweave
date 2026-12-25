@@ -590,8 +590,9 @@ export const catTexts = (d: Pick<SeriesData, 'cats' | 'texts'>): string[] => d.t
  */
 export function pieShareFormat(fmt: string | undefined): string | undefined {
   if (!fmt) return undefined;
-  // (only what it does with a share counts, above 0 and up to 1: it may hide some, [<0.05]"";0%, or all, ;;;)
-  if (!positivesShown(fmt, 1).has('number')) return fmt;
+  // (only what it does with a share counts, above 0 and up to 1: it may hide some, [<0.05]"";0%, or all, ;;;, or show some another way, [<1]0.0%;0)
+  const shown = positivesShown(fmt, 1);
+  if (shown.has('percent') || !shown.has('number')) return fmt;
   return /^(?:#,#{0,2})?[#0]{1,20}(?:\.[#0]{1,20})?$/.test(fmt) ? `${fmt}%` : undefined;
 }
 

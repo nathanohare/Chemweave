@@ -33,6 +33,9 @@ describe('a pie\'s Label Number Format that has a percent sign only where no sli
     expect(labels(pie('[<0]0.0;0.0%'))).toEqual(['1.0%', '49.0%', '50.0%']);
     expect(labels(pie('[<0.05]"";[<0.495]0%;0.0%'))).toEqual(['49%', '50.0%']);
     expect(texts(pie('[<0.05]"small";0%'), slices).map((x) => x.t)).toContain('small');
+    // (nor is one that shows some shares as other numbers taken away: a condition at the whole pie, or on small slices)
+    expect(labels(pie('[<1]0.0%;0'))).toEqual(['1.0%', '49.0%', '50.0%']);
+    expect(labels(pie('[<0.05]0.00;0%'))).toEqual(['0.01', '49%', '50%']);
   });
 });
 
@@ -55,6 +58,21 @@ describe('a value axis format that shows only some numbers as percentages', () =
 });
 
 describe('a log axis whose numbers are all 0 or less, with a fitted curve above it', () => {
+  /** The numbers on the value axis of lines or points at 1, 2, 4 and 5 with fitted parabolas. */
+  const ticks = (more: Partial<Chart>, ...all: number[][]) => {
+    const c = base({ y: { log: true }, series: all.map(() => ({ x: 'A1:A4', y: 'B1:B4', fit: { kind: 'poly2' } as never })), ...more });
+    const got = texts(c, all.map((ys, index) => one({ xs: [1, 2, 4, 5], cats: ['1', '2', '4', '5'], ys, index }))), under = Math.max(...got.map((x) => x.y));
+    return got.filter((x) => x.y < under).map((x) => Number(x.t)).filter(Number.isFinite);
+  };
+  it('reaches the top of each curve, whichever comes first', () => {
+    // no source needed: min(0, P − (P + 2)(x − 3)²) is −2 at 2 and 4 and has its top P at 3
+    const curve = (P: number) => [P - 4 * (P + 2), -2, -2, P - 4 * (P + 2)];
+    for (const two of [[5, 500000], [500000, 5]]) expect(Math.max(...ticks({ kind: 'scatter' }, ...two.map(curve))), `${two}`).toBeGreaterThanOrEqual(500000);
+  });
+  it('does not run down to nothing where a curve crosses 0 or only touches it', () => {
+    // no source needed: 1 to 4 across, 10 − 64(x − 2.5)² is −134 and −6, and −4(x − 2.5)² is −9 and −1 with its top at 0
+    for (const ys of [[-134, -6, -6, -134], [-9, -1, -1, -9]]) for (const stacked of [undefined, true]) expect(Math.min(...ticks({ kind: 'line', stacked }, ys)), `${ys}`).toBeGreaterThanOrEqual(1);
+  });
   it('reaches the top of the curve', () => {
     // no source needed: y = 500 − 502(x − 3)² is −2 at 2 and at 4, −1508 at 1 and 5, and 500 at 3
     const c = base({ kind: 'scatter', y: { log: true }, series: [{ x: 'A1:A4', y: 'B1:B4', fit: { kind: 'poly2' } as never }] });
@@ -67,6 +85,7 @@ describe('a pie\'s labels of number and percentage whose number is hidden', () =
   it('have no semicolon before the percentage', () => {
     expect(labels(pie(';;;', { pieLabels: 'both' }))).toEqual(['1%', '49%', '50%']);
     expect(labels(pie('0', { pieLabels: 'both' }))).toEqual(['1; 1%', '49; 49%', '50; 50%']);
+    expect(labels(pie('0_)', { pieLabels: 'both' }))).toEqual(['1 ; 1%', '49 ; 49%', '50 ; 50%']);
   });
 });
 
@@ -74,7 +93,8 @@ describe('a cell format with percentages above 0 and General below', () => {
   it('edits a number as it is', () => {
     expect(percentToEdit('-0.5', '0.0%;General')).toBeNull();
     expect(percentEntry('-5', '0.0%;general')).toBe('-5');
-    expect(percentToEdit('0.95', '0.0%')).toBe('95%');
+    // (one above 0 is a percentage still)
+    for (const f of ['0.0%', '0.0%;General', '0.0%;[Red]-General']) { expect(percentToEdit('0.95', f), f).toBe('95%'); expect(percentEntry('95', f), f).toBe('95%'); }
     expect(percentToEdit('0.95', '0.0%;"none"')).toBe('95%');
   });
 });
@@ -99,5 +119,7 @@ describe('text with the line breaks of Windows in a cell that does not wrap', ()
     expect(html('two\rlines')).toBe('two<br>lines');
     const bold = (at: string) => html(`two${at}lines`, [{ text: `two${at}` }, { text: 'lines', bold: true }]);
     expect(bold('\r\n')).toBe(bold('\n'));
+    expect(html('two\r\nlines', [{ text: 'two\r' }, { text: '\nlines', bold: true }])).toBe(html('two\nlines', [{ text: 'two' }, { text: '\nlines', bold: true }]));
+    expect(html('H2O\r\nCO2')).toBe(html('H2O\nCO2'));
   });
 });

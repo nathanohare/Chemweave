@@ -13,7 +13,7 @@ import { fillOnSpill, spillText } from '../sheet/spill-guard';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, parseRange, normRange, inRange, rangeMinus, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { dateKind, formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords, type TurnedCell } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry, isPercent, type Value } from '../sheet/values';
-import { chemPieces, showsChem, turnedLine } from '../sheet/cell-text';
+import { chemPieces, oneBreaks, showsChem, turnedLine } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
 import { freeForText, runsAs, textSpan } from '../sheet/text-run';
 import { RichInput } from './rich-input';
@@ -2671,6 +2671,12 @@ export class SheetView {
     // take those from the cell's look
     const wholeLook = !!(style?.strike || style?.pos);
     if (!looks && wholeLook) looks = looksOf(text, undefined);
+    if (text.includes('\r')) {
+      // (each character's look stays with it where Windows's two for a line break become one)
+      const was = text;
+      looks = looks?.filter((_, i) => was[i] !== '\r' || was[i + 1] !== '\n');
+      text = oneBreaks(was);
+    }
     const align = style?.align ?? shown.align;
     const font = this.font(style);
     ctx.font = font;
@@ -2716,8 +2722,6 @@ export class SheetView {
       ctx.restore();
       return c;
     }
-    // (each character's look stays with it where Windows's two for a line break become one)
-    if (looks && text.includes('\r\n')) looks = looks.filter((_, i) => text[i] !== '\r' || text[i + 1] !== '\n');
     text = turnedLine(text);
     const widthOf = (t: string) => (looks && t.length === looks.length ? this.richWidth(t, style, looks) : style?.chem ? this.piecesWidth(t, style) : this.textWidth(t, font));
     let tw = widthOf(text);
@@ -4666,7 +4670,7 @@ export class SheetView {
     const widest = (r: number, style: CellStyle | undefined, widthOf: (line: string) => number) => {
       const shown = formatValue(s.value(r, index), style?.numFmt);
       let most = 0;
-      for (const line of style?.wrap ? shown.text.split('\n') : [shown.text]) most = Math.max(most, widthOf(line));
+      for (const line of style?.wrap ? shown.text.split(/\r\n?|\n/) : [turnedLine(shown.text)]) most = Math.max(most, widthOf(line));
       // (and the room drawText leaves at its sides, more with an indent)
       return most + 4 + 2 * textPad(style, style?.align ?? shown.align);
     };

@@ -17,7 +17,7 @@ import { isFromColumn, markFromColumn, Workbook, Sheet, Structure, CellStyle, Ce
 import { printedCells } from '../sheet/print-range';
 import { pivotAt } from '../sheet/pivot-sheet';
 import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, rangeName, typedRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
-import { showsChem, turnedLine } from '../sheet/cell-text';
+import { oneBreaks, showsChem, turnedLine } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
 import { canHoldRuns, looksOf, runsFrom, runsOf, typedText } from '../sheet/rich-text';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
@@ -3018,11 +3018,12 @@ export class SheetMode {
     // (the room inside the borders: where two cells meet, each has half of the wider line)
     const edge = fit && (num || st?.rotate) ? this.printedEdges(s, r, c) : { x: 0, y: 0 };
     const inW = fit ? Math.min(fit.w, fit.part ?? fit.w) - edge.x : 0, inH = fit ? fit.h - edge.y : 0;
-    const text = fit && num && full ? this.view.numberShown(v, full, st, inW, inH) : full;
+    const text = oneBreaks(fit && num && full ? this.view.numberShown(v, full, st, inW, inH) : full);
     // typed text: formatting on part of it, and formulas with their numbers lowered and charges
     // raised, as the grid shows them (for copying and printing alike)
     const typed = typeof v === 'string' && !s.cell(r, c)?.structure;
-    const runs = typed ? runsOf(s.cell(r, c)) : undefined;
+    // (a line break from Windows can have its two characters in two runs)
+    const runs = (typed ? runsOf(s.cell(r, c)) : undefined)?.map((x, i, all) => ({ ...x, text: oneBreaks(x.text.endsWith('\r') && all[i + 1]?.text.startsWith('\n') ? x.text.slice(0, -1) : x.text) }));
     const rich = typed ? cellTextHtml(text, st, runs && runs.map((x) => x.text).join('') === text ? runs : undefined, showsChem(st?.chem, v, s.wb.autoChem, runs)) : null;
     const css: string[] = [];
     if (st?.bold) css.push('font-weight:700');
@@ -3068,7 +3069,7 @@ export class SheetMode {
     }
     const quoted = (list: string[]) => esc(list.join(';')).replace(/"/g, '&quot;');
     const drawn = picture();
-    let shown = (rich ?? esc(text).replace(/\n/g, '<br>')).replace(/\r(?:<br>)?/g, '<br>');
+    let shown = rich ?? esc(text).replace(/\n/g, '<br>');
     if (fit && num && st?.indent && !st.rotate && st.align !== 'center') css.push(`padding-${st.align === 'left' ? 'left' : 'right'}:${textPad(st, st.align)}px`);
     if (fit && st?.rotate && drawn === null && text) {
       // turned text, where the grid has it: its middle placed in the cell, then turned about it

@@ -133,7 +133,7 @@ export function numberFitting(n: number, text: string, numFmt: string | undefine
  * is when each line of it fits; any other number is never broken (12 345 678 would read as two).
  */
 export function numberWrapping(n: number, text: string, numFmt: string | undefined, room: number, widthOf: (t: string) => number): string {
-  const lines = dateKind(numFmt) ? wrapWords(text, room, widthOf) : text.split('\n');
+  const lines = dateKind(numFmt) ? wrapWords(text, room, widthOf) : text.split(/\r\n?|\n/);
   return lines.every((l) => widthOf(l) <= room) ? text : numberFitting(n, text, numFmt, room, widthOf);
 }
 
