@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+//
+// HRMS lines, ratios and bond orders in Import SI (coordinators #2516). The formulas are the lines' own, counted by hand.
+import { describe, expect, it } from 'vitest';
+import * as I from '../src/si/si-import';
+import * as cites from '../src/document/live-cites';
+import { ELECTRON, ionMz, parseAdduct } from '../src/chem/hrms';
+import { assignStructures } from '../src/si/si-import-structures';
+import { cdxmlMolfile, loadCdxmlReader } from '../src/si/ms-read';
+import { parseValues } from '../src/si/ms-parse';
+import { cdxmlToCdx } from '../src/io/cdx';
+
+/** What Import SI stores of an HRMS line. */
+const stored = (ion: string) => { const into = I.newCompound('1', 'Example'); I.parseData(`HRMS (ESI) m/z: calcd for ${ion}; found 100.0000.`, into); return into.values.hrms as { adduct?: string; formula?: string } | undefined; };
+const formula = (line: string) => I.parseHrms(`HRMS (ESI) m/z: calcd ${line}`)[2];
+
+describe('a metal complex printed as an ion', () => {
+  // (ferrocene C10H10Fe, ferrocyanide C6FeN6 and trimethylphosphine C3H9P: NIST Chemistry WebBook)
+  it('is M itself in round brackets too', () => {
+    expect(stored('(Fe(CN)6)4− 52.9875')).toMatchObject({ adduct: '[M]4−', formula: 'C6FeN6⁴⁻' });
+    expect(stored('(Fe(η5-C5H5)2)+ 186.0126')).toMatchObject({ adduct: '[M]+', formula: 'C10H10Fe+' });
+    expect(stored('(Pd(P(CH3)3)2)+ 257.9918')).toMatchObject({ adduct: '[M]+', formula: 'C6H18P2Pd+' });
+    // (an organic ion in brackets is as before)
+    expect(stored('(C10H12N)+ 146.0964')?.adduct).toBe('[M+H]+');
+    expect(stored('C16H33N(CH3)3+ 284.3312')?.adduct).toBe('[M+H]+');
+  });
+  it('is M itself with groups in groups of any depth', () => {
+    // (tris(ethyl) phosphite C6H15O3P written out; 1,1′-di-tert-butylferrocene, C18H26Fe)
+    expect(stored('Pd(P(OCH2(CH3))3)2+ 438.0547')).toMatchObject({ adduct: '[M]+', formula: 'C12H30O6P2Pd+' });
+    expect(stored('Fe(C5H4(C(CH3)3))2+ 298.1378')).toMatchObject({ adduct: '[M]+', formula: 'C18H26Fe+' });
+  });
+  it('is read with a hapticity before a ligand that has brackets of its own', () => {
+    expect(stored('(η5-C5H4(C(CH3)3))2Fe+ 298.1378')).toMatchObject({ adduct: '[M]+', formula: 'C18H26Fe+' });
+    expect(stored('(η5-C5H5)Fe(η5-C5H4(C(CH3)3))+ 242.0752')).toMatchObject({ adduct: '[M]+', formula: 'C14H18Fe+' });
+  });
+});
+
+describe('an HRMS formula', () => {
+  it('that starts with a group in brackets is read after the adduct', () => {
+    // (triphenylphosphine C18H15P: NIST Chemistry WebBook)
+    expect(formula('for [M+H]+ (Ph)3PH+ 263.0984')).toBe('C18H15PH+');
+    expect(formula('for [M+H]+ (p-Tol)2OH+ 199.1117')).toBe('C14H14OH+');
+    // (the method after the adduct is none)
+    expect(I.parseHrms('HRMS m/z: calcd for [M+H]+ (ESI) 178.0863')[2]).toBe('');
+  });
+  it('is not read in part where a group in it is not known', () => {
+    for (const s of ['C10H12(Unknown)N+', 'C10H12(Unknown) 2+', 'C10H12(Unknown)•+', 'C10H12(t-bu)•+']) expect(formula(`for ${s} 200.1000`), s).toBe('');
+    expect(formula('for C10H12NO2(ESI)+ 178.0863')).toMatch(/^C10H12NO2/);
+  });
+});
+
+describe('a mass number typed below the line in an adduct', () => {
+  it('is raised by Import SI', () => {
+    expect(stored('[M+₇Li]+ 100.0000')?.adduct).toBe('[M+⁷Li]+');
+    expect(stored('[M+2H₂O+H]+ 100.0000')?.adduct).toBe('[M+2H2O+H]+');
+    expect(stored('[M+NH₄]+ 100.0000')?.adduct).toBe('[M+NH4]+');
+  });
+  it('is raised for beryllium', () => {
+    // (beryllium-9, 9.0121831 u: IUPAC, Atomic masses 2020)
+    expect(parseAdduct('[M+₉Be]2+').label).toBe('[M+⁹Be]2+');
+    expect(ionMz(100, '[M+₉Be]2+')).toBeCloseTo((100 + 9.0121831 - 2 * ELECTRON) / 2, 4);
+  });
+});
+
+describe('a diastereomeric ratio', () => {
+  const dr = (line: string) => { const into = I.newCompound('1', 'Example'); I.parseData(line, into); return into.values.dr; };
+  it('is read after D. R. and dr. in capitals or with a point', () => {
+    expect(parseValues('12:30 D. R. 90:10')).toMatchObject({ dr: '90:10' });
+    expect(parseValues('12:30 DR. 90:10')).toMatchObject({ dr: '90:10' });
+    expect(JSON.stringify([dr('dr. 90:10'), dr('dr. = 90:10'), dr('dr 90:10')])).toBe(JSON.stringify([dr('dr 90:10'), dr('dr 90:10'), dr('dr 90:10')]));
+    expect(JSON.stringify(dr('dr 90:10'))).toContain('90:10');
+  });
+});
+
+it('an institution’s name with d’ in it goes to EndNote as a group', () => {
+  const { ref } = cites.fromEndNote('<EndNote><Cite><record><contributors><authors><author>Example Chemicals,</author></authors></contributors><titles><title>T</title></titles></record></Cite></EndNote>')!.items[0];
+  for (const name of ['Laboratoire d’Example', "Institut d'Example"]) expect(cites.endNoteRecord({ ...ref, authors: [name] }), name).toContain(`<author>${name},</author>`);
+  expect(cites.endNoteRecord({ ...ref, authors: ['Jane d’Example'] })).toContain('<author>Jane d’Example</author>');
+});
+
+it('a quintuple bond is said to come in as a single one once', async () => {
+  // (ChemDraw CDXML, bond Order 5)
+  const cdxml = (order: number) => '<?xml version="1.0"?><CDXML><page id="1">'
+    + `<fragment id="2" BoundingBox="10 10 38 10"><n id="3" p="10 10" Element="24"/><n id="4" p="24 10" Element="24"/><b id="5" B="3" E="4" Order="${order}"/></fragment>`
+    + '<t id="9" p="20 40" BoundingBox="18 32 30 42"><s font="3" size="10">3a</s></t></page></CDXML>';
+  await loadCdxmlReader();
+  const said = async (order: number) => {
+    const plan = I.analyse([]);
+    plan.objects = [{ kind: 'chemdraw', prog: 'ChemDraw.Document.6.0', name: '', picture: null, picture_name: '', group: 0, width_in: null, cdx: cdxmlToCdx(cdxml(order)) }];
+    plan.compounds = [I.newCompound('3a', 'Chromium')];
+    plan.own_objects = [[]];
+    await assignStructures(plan, { facts: async (ms) => ms.map(() => null), molfileOf: cdxmlMolfile });
+    return plan.warnings.filter((w) => /single/.test(w)).length;
+  };
+  expect([await said(5), await said(4), await said(2.5), await said(2)]).toEqual([1, 1, 1, 0]);
+});

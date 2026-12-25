@@ -51,7 +51,7 @@ export const ratioNext = (text: string, end: number): boolean => RATIO_NEXT.test
  */
 export function ratioAfterIsOwn(text: string, end: number): boolean {
   // (a pattern can end before the last point of "d.r.", "d. r." and "dr.")
-  const from = text[end] === '.' && (text[end - 2] === '.' || /(?:^|[^A-Za-z])(?:d\.\s?r|dr)$/.test(text.slice(Math.max(0, end - 5), end))) ? end + 1 : end;
+  const from = text[end] === '.' && (text[end - 2] === '.' || /(?:^|[^A-Za-z])(?:d\.\s?r|dr)$/i.test(text.slice(Math.max(0, end - 5), end))) ? end + 1 : end;
   let rest = oneSpace(text.slice(from, from + NEXT_REACH));
   for (let k = 0; k < 6; k++) {
     const ratio = RATIO_NEXT.exec(rest);

@@ -63,7 +63,7 @@ export const partCharge = (formula: string): number => { const bare = formula.re
 export const lostTfaIsAcid = (count: number, others: number, z: number | null): boolean => (z === null ? others !== 0 : others === z && others + count !== z);
 
 /** The isotopes of the light elements that are found in nature or used as labels (IUPAC, Isotopic compositions of the elements 2013; carbon-14, fluorine-18 and sodium-22 besides). */
-const LIGHT_ISOTOPES: Record<string, number[]> = { Li: [6, 7], B: [10, 11], C: [12, 13, 14], N: [14, 15], O: [16, 17, 18], F: [18, 19], Na: [22, 23] };
+const LIGHT_ISOTOPES: Record<string, number[]> = { Li: [6, 7], Be: [7, 9, 10], B: [10, 11], C: [12, 13, 14], N: [14, 15], O: [16, 17, 18], F: [18, 19], Na: [22, 23] };
 
 /**
  * An adduct with a mass number typed below the line raised, [M+₇Li]+ → [M+⁷Li]+: only where the element has that isotope,
