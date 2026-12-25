@@ -49,7 +49,7 @@ describe('a molecule typed with its acid or aldehyde first', () => {
     [['H2NOCH'], 'NC=O', 'CH3NO'], // formamide, CID 713
     [['CH2=CHO2CCH3'], 'C=COC(C)=O', 'C4H6O2'], // vinyl acetate, CID 7904
     [['MeO2COMe'], 'COC(=O)OC', 'C3H6O3'], // dimethyl carbonate, CID 12021
-    [['HO2CCH2CO2Na'], 'O=C(O)CC(=O)[O][Na]', 'C3H3NaO4'], // no source needed: malonic acid with one H replaced by Na
+    [['HO2CCH2CO2Na'], 'O=C([O-])CC(=O)O.[Na+]', 'C3H3NaO4'], // no source needed: malonic acid with one H replaced by Na, as its ions
   ])('%j is %s, %s', (labels, smiles, formula) => {
     for (const label of labels) expect(typed(label), label).toEqual([smiles, formula]);
   });
