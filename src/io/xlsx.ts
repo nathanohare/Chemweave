@@ -2718,6 +2718,28 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     && (model.listSheetId === undefined || Number(el.getAttribute('sheetId')) === model.listSheetId)) : undefined;
   // (nor one outside the file, whose place may be the name of a part in it)
   const inFile = (el: Element) => { const rel = rels.get(rAttr(el, 'id') ?? ''); return rel?.external ? undefined : rel?.target; };
+  /** The names of the tables each sheet has in the file now, by its name, both in lower case (a later sheet's too, before it is read; our own copy's are those it had when saved here). */
+  let fileTables: Map<string, Set<string>> | undefined;
+  const tablesOfFile = (): Map<string, Set<string>> => {
+    if (fileTables) return fileTables;
+    fileTables = new Map();
+    sheetEls.forEach((el, si) => {
+      const path = inFile(el), names = new Set<string>();
+      if (path) for (const [rid, r] of pkg.rels(path)) {
+        const t = r.type === RELS.table && !r.external ? besideAt(r.target, `${si} ${rid}`)?.documentElement : undefined, name = t?.getAttribute('displayName') ?? t?.getAttribute('name');
+        if (name) names.add(name.toLowerCase());
+      }
+      fileTables!.set((el.getAttribute('name') ?? '').toLowerCase(), names);
+    });
+    return fileTables;
+  };
+  /** Whether a name with its sheet before it is a table's: not one the file gives that sheet for its own, which the name with the sheet then means. */
+  const isTableOfFile = ({ sheet, name }: { sheet: string; name: string }): boolean => {
+    const low = name.toLowerCase(), on = sheet.toLowerCase(), tables = tablesOfFile();
+    if (definedNames.some((d) => d.getAttribute('name')?.toLowerCase() === low && allSheetEls[Number(d.getAttribute('localSheetId') ?? NaN)]?.getAttribute('name')?.toLowerCase() === on)) return false;
+    // (a sheet given another name in Excel is not in the file under the one our copy has)
+    return tables.get(on)?.has(low) ?? [...tables.values()].some((x) => x.has(low));
+  };
   const listPath = listEl ? inFile(listEl) : undefined;
   for (const row of kids(kid(listPath ? pkg.xml(listPath)?.documentElement ?? null : null, 'sheetData'), 'row')) {
     for (const c of kids(row, 'c')) {
@@ -3618,14 +3640,6 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           return { ...t, id: mine.id };
         }));
       }
-      // (a table's name with its sheet before it, in our copy: not one the file gives that sheet for its own, which the name with the sheet then means)
-      const tableSaved = ({ sheet, name }: { sheet: string; name: string }): boolean => {
-        const low = name.toLowerCase(), on = sheet.toLowerCase(), has = (x: { tables?: { name: string }[] } | undefined) => !!x?.tables?.some((t) => t.name.toLowerCase() === low);
-        if (definedNames.some((d) => d.getAttribute('name')?.toLowerCase() === low && allSheetEls[Number(d.getAttribute('localSheetId') ?? NaN)]?.getAttribute('name')?.toLowerCase() === on)) return false;
-        // (a sheet given another name in Excel is not in our copy under it)
-        const at = model?.sheets.find((x) => x.name.toLowerCase() === on);
-        return at ? has(at) : !!model?.sheets.some(has);
-      };
       const pivots: PivotTable[] = [];
       for (const [rid, r] of pkg.rels(path!)) {
         if (r.type !== PIVOT_REL.table) continue;
@@ -3636,7 +3650,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const file = keepPivot(pkg, td!, cacheDoc!, cacheTarget!, got, pivotFormats, keptPivotCaches);
         const mine = ms?.pivots?.find((p) => p.name === got.name);
-        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ownNumber(ms?.pivotEnds, mine.name), tableSaved)) {
+        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ownNumber(ms?.pivotEnds, mine.name), isTableOfFile)) {
           // (where its report is now, as Excel's file says: Excel may have laid it out again, smaller or
           // bigger, so a refresh or Clear All here takes away only the cells that are the report's now,
           // not those it had when saved here, which can hold what was typed in Excel since). Only the
