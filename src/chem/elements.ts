@@ -624,6 +624,7 @@ function metalLigand(g: string): string {
   if (isPhosphinite(g)) return `(${phosphorusLigand(g.slice(1, -1))!})`;
   const thioether = THIOETHER.exec(g.slice(1, -1));
   if (thioether) return `(S(${thioether[1].replace('-', '')})2)`;
+  if (g === '(Me2O)') return '(OMe2)';
   // (a phosphine with groups before its P and after it, or a hydrogen last: (MePPh2), (PhPMe2), (Ph2PH), (Me2PPh))
   const mixed = /^\((?:3,5-)?[A-Za-z][A-Za-z\d-]{2,12}\)$/.test(g) && (!/^\(P(?![hr])/.test(g) || /^\(Pt-?Bu/.test(g)) ? phosphine(g.slice(1, -1)) : null;
   if (mixed && !DONOR_LAST.test(g)) return `(${mixed})`;

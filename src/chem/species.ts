@@ -17,7 +17,7 @@ import { GROUP_LIKE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, le
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, type MiniAtom, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, countedInBrackets, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, type MiniAtom, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
@@ -312,6 +312,7 @@ function writtenH(body: string, freeL = false): number | null {
 function readFormula(body: string, written: number): Species | null {
   const original = body;
   if (!NICKNAMES[body]) body = metalFormula(body);
+  if (written && !NICKNAMES[body] && leadingMetal(body) !== null) body = countedInBrackets(body, 0, written);
   // (4-MeC6H4SO3H, its parts counted without the ring position written in it)
   const plain = withoutRingPlace(body);
   if (NOT_FORMULAS.test(body) || !/^[A-Z(\[]/.test(plain)) return null;

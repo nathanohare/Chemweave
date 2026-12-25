@@ -10,6 +10,7 @@ import { labelBridge } from '../src/chem/diatomic-bridge';
 import { toMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
 import { countElectrons } from '../src/chem/electrons';
+import { molfileToSave, readMolfile } from '../src/io/chem-formats';
 import { Doc } from '../src/model';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -180,5 +181,69 @@ describe('a group between two bonds with a hydrogen or ionic bond as well', () =
       // (which of its atoms the third bond is on isn't said, so it isn't drawn out)
       expect(r.doc.edit('Expand Label', () => expandBetween(r.doc, r.id))).toEqual([]);
     }
+  });
+  /** A label between a carbon and a nitrogen, a wedge from it to one of them, with a hydrogen or ionic bond drawn before or after them. */
+  function chain(label: string, wedgeOn: 0 | 1, extra?: { display: 'hydrogen' | 'ionic'; x: number; y: number; first: boolean }): { doc: Doc; id: number } {
+    const doc = new Doc();
+    const id = doc.edit('Draw', () => {
+      const l = doc.addAtom(0, 0, 6, { label }).id, ends = [doc.addAtom(-17, 10, 6, { label: 'Et' }).id, doc.addAtom(17, 10, 7).id];
+      const other = () => { if (extra) doc.addBond(l, doc.addAtom(extra.x, extra.y, extra.display === 'ionic' ? 11 : 8).id, 1, extra.display); };
+      if (extra?.first) other();
+      ends.forEach((e, k) => doc.addBond(l, e, 1, k === wedgeOn ? 'wedge' : undefined));
+      if (extra && !extra.first) other();
+      return l;
+    });
+    return { doc, id };
+  }
+  // no source needed: the same drawing without the third bond
+  it.each(['CHMe', 'CH(OH)', 'CHMeCH2', 'CH2CHMe', 'CH(OH)CH2'])('%s keeps the R or S its wedge shows', (label) => {
+    let marked = 0;
+    for (const wedgeOn of [0, 1] as const) for (const files of [false, true]) {
+      // (a file's hydrogen bond, V3000 type 10, left out: RDKit gives an atom with one no R or S)
+      const save = (doc: Doc) => {
+        const text = toMolfile(doc, doc.atoms.keys(), '', { files }).molblock, bare = text.replace(/^M {2}V30 \d+ 10 .*\n/m, '');
+        return canonical(bare === text ? text : bare.replace(/(COUNTS \d+ )(\d+)/, (_m, a: string, n: string) => a + (Number(n) - 1)));
+      };
+      const plain = save(chain(label, wedgeOn).doc);
+      marked += +plain.includes('@');
+      for (const display of ['hydrogen', 'ionic'] as const) for (const first of [true, false]) for (const [x, y] of [[0, -20], [0, 20], [-17, -10]]) {
+        const out = save(chain(label, wedgeOn, { display, x, y, first }).doc);
+        expect(out.split('.'), `${label} ${wedgeOn} ${files} ${display} ${first} ${x},${y}`).toContain(plain);
+      }
+    }
+    expect(marked).toBeGreaterThan(0);
+  });
+});
+
+describe('a complex with its places taken', () => {
+  it.each([
+    ['Cr(CO)5OEt2', 'Cr(CO)5(OEt2)'], ['Mo(CO)5SMe2', 'Mo(CO)5(SMe2)'], ['W(CO)5OH2', 'W(CO)5(OH2)'], ['Fe(CO)4OMe2', 'Fe(CO)4(OMe2)'], ['Mn(CO)5OH2+', 'Mn(CO)5(OH2)+'], ['CpMn(CO)2SMe2', 'CpMn(CO)2(SMe2)'],
+    ['PdCl2(Me2O)2', 'PdCl2(OMe2)2'], ['Co(NH3)5OH23+', '[Co(NH3)5(OH2)]3+'],
+  ])('%s has one ether, sulfide or water', (label, bracketed) => same(label, bracketed, [0]));
+
+  it('reads the same ligands wherever the charge is written', () => {
+    // no source needed: aluminum(III), zirconium(IV) and palladium(II) with the ligands and the charge given
+    const typed: [string, number, string][] = [['AlCl2OMe2', -1, 'AlCl2(OMe)2'], ['AlCl2OEt2', 1, 'AlCl2(OEt2)'], ['ZrCl3OMe2', -1, 'ZrCl3(OMe)2'], ['PdOMe2', 2, 'Pd(OMe2)'], ['PdClOH2', 1, 'PdCl(OH2)']];
+    for (const [label, charge, bracketed] of typed) {
+      const beside = (text: string) => { const r = drawn(text); r.doc.edit('Charge', () => { r.doc.atoms.get(r.id)!.charge = charge; }); return r; };
+      const signs = (charge < 0 ? '-' : '+').repeat(Math.abs(charge));
+      const count = ({ doc, id }: { doc: Doc; id: number }) => countElectrons(doc, id)[0].ligands.map((x) => `${x.name} ${x.count}`);
+      const want = beside(bracketed);
+      expect(saved(want), label).not.toMatch(/refused|^\*$/);
+      for (const r of [beside(label), drawn(label + signs)]) {
+        expect(saved(r), label).toBe(saved(want));
+        expect(count(r), label).toEqual(count(want));
+      }
+      // and the label with its charge is back when its file is opened
+      const { doc, id } = beside(label);
+      expect(readMolfile(molfileToSave(doc, [id]).molblock)!.atoms.map((a) => [a.sym, a.charge])).toEqual([[label, charge]]);
+    }
+  });
+
+  it('a second azo group and a stannyl after a diazo carbon are read, and germanium\'s sulfides flagged', () => {
+    // no source needed: each group as its formula writes it
+    expect(saved(drawn('EtO2CN2(CH2)2N2CO2Et'))).toBe(canonical('CCOC(=O)N=NCCN=NC(=O)OCC'));
+    expect(saved(drawn('N2CHSnMe3'))).toBe(canonical('C[Sn](C)(C)C=[N+]=[N-]'));
+    for (const label of ['(Me2S)2GeCl2', 'GeCl2(SMe2)2', 'Cl2Ge(iPr2S)2']) expect(warned(drawn(label)), label).not.toBe('');
   });
 });

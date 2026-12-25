@@ -284,12 +284,13 @@ function plainLabel(label: string): { text: string; charge?: number } {
 /**
  * Formula-style metal labels with their ligands written in (PdCl2, Pd(PPh3)4, RhCl(PPh3)3): the
  * metal and its ligands, or null when the label isn't one metal followed by ligands. (A charge typed at
- * its end, PdCl3−, is the metal's charge, not a ligand: countElectrons.) `ext` is what its bonds in the drawing come to.
+ * its end, PdCl3−, is the metal's charge, not a ligand: countElectrons.) `ext` is what its bonds in the drawing come to,
+ * `q` the charge beside it.
  */
-function metalLabelParts(label: string, charged = false, ext = 0): LabelParts | null {
+function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelParts | null {
   const plain = plainLabel(label);
   if (plain.charge !== undefined) {
-    const parts = metalLabelParts(plain.text, true, ext);
+    const parts = metalLabelParts(plain.text, true, ext, plain.charge);
     return parts && { ...parts, charge: plain.charge };
   }
   label = plain.text;
@@ -297,7 +298,7 @@ function metalLabelParts(label: string, charged = false, ext = 0): LabelParts | 
   // and CuSO4·5H2O, with four of its waters on the copper, doesn't)
   const { main, beside } = splitBeside(label);
   if (beside.length) {
-    const parts = metalLabelParts(main, charged, ext);
+    const parts = metalLabelParts(main, charged, ext, q);
     return parts?.sealed ? { ...parts, beside } : null;
   }
   // (the metal last in the brackets, [Cp2Fe]PF6: as Cp2Fe is read, with what stands beside them)
@@ -318,19 +319,21 @@ function metalLabelParts(label: string, charged = false, ext = 0): LabelParts | 
   }
   // (a metal after its ligands with its charge, (bpy)3Ru2+: the metal first, before the charge is taken off)
   const ion = boxed ? null : metalAfterLigands(label);
-  if (boxed) label = boxed.ion;
+  if (boxed) { label = boxed.ion; q = boxed.charge ?? q; }
   else if (ion) {
     label = metalFormula(label).slice(0, -ion.signs.length);
     charged = true;
   } else if (/[+\-−]$/.test(label)) {
     // (Pd(PPh3)22+ is two phosphines and 2+; of two digits that can't be told apart, Fe(CO)12−, neither is read)
     if (/\D\d{2,}[+\-−]$/.test(label) && chargeDigitAt(label) === undefined) return null;
-    label = label.slice(0, tokenize(label).at(-1)?.chargeAt);
+    const at = tokenize(label).at(-1)?.chargeAt, signs = label.slice(at);
+    q = (Number(/^\d/.exec(signs)?.[0]) || signs.length) * (signs.endsWith('+') ? 1 : -1);
+    label = label.slice(0, at);
     charged = true;
   }
   if (!NICKNAMES[label]) label = metalFormula(roundComplex(label) ?? label);
   // (alkoxides, thiolates and hydroxides counted without brackets, PdOMe2, or the ether they spell, as the label itself is read)
-  label = countedInBrackets(organicAnions(label), ext);
+  label = countedInBrackets(organicAnions(label), ext, q);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
   if (!m) return null;
@@ -1105,7 +1108,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (only a label that starts with a metal: ClPd or ClAlEt2 is the metal written last, below, not a
       // chlorine with a Pd or Al ligand; outside review of PR #1318)
       const read = metalLabelParts(a.label, !!a.charge || sanitizeEcount(a.ecount)?.charge !== undefined,
-        (doc.adj.get(m) ?? []).reduce((t, id) => { const b = doc.bonds.get(id); return b && !outsideValence(b) ? t + joinValence(b) : t; }, 0));
+        (doc.adj.get(m) ?? []).reduce((t, id) => { const b = doc.bonds.get(id); return b && !outsideValence(b) ? t + joinValence(b) : t; }, 0), a.charge);
       const parts = read && isMetal(read.z) ? read : metalLastParts(a.label);
       if (parts) z = parts.z;
       else {
