@@ -479,8 +479,8 @@ function namedChar(name: string): string | null {
   return m ? (m[1] + ENTITY_ACCENTS[m[2]]).normalize('NFC') : null;
 }
 
-/** The tags a title is marked up with (HTML's looks and links, MathML's, and any with a prefix, as MathML's mml:mi), and no other text between < and >. */
-const TITLE_TAG = /<\/?(?:i|b|u|a(?=\s)|p|em|strong|italic|bold|sub|sup|inf|sc|scp|span|small|big|font|tt|strike|del|ins|br|div|math|m(?:row|i|n|o|text|space|style|sub|sup|subsup|over|under|underover|frac|sqrt|root)|[a-z]+:[a-z]+)(?:\s+[\w:-]+\s*=[^<>]*|\s*)\/?>|<\/a>/gi;
+/** The tags a title is marked up with (HTML's looks and links, MathML's, and any with a prefix, as MathML's mml:mi), and no other text between < and >. A bare <a> only where it is closed: see looseAnchors. */
+const TITLE_TAG = /<\/?(?:i|b|u|a|p|em|strong|italic|bold|sub|sup|inf|sc|scp|span|small|big|font|tt|strike|del|ins|br|div|math|m(?:row|i|n|o|text|space|style|sub|sup|subsup|over|under|underover|frac|sqrt|root)|[a-z]+:[a-z]+)(?:\s+[\w:-]+\s*=[^<>]*|\s*)\/?>/gi;
 
 const SUPER: Record<string, string> = { ...Object.fromEntries([...'0123456789'].map((d, i) => [d, '⁰¹²³⁴⁵⁶⁷⁸⁹'[i]])), '+': '⁺', '-': '⁻', '−': '⁻', '–': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', n: 'ⁿ', i: 'ⁱ' };
 
@@ -510,6 +510,20 @@ function raiseTags(text: string): string {
     });
 }
 
+/** Where a text has <a> with no </a> to close it, as in the mean radius <a>: what someone typed, not a tag. */
+function looseAnchors(text: string): Set<number> {
+  const bare: number[] = [];
+  let links = 0;
+  for (const m of text.matchAll(/<(\/?)a(\s[^<>]*)?>/gi)) {
+    // (a link with an address is closed before a bare one)
+    if (m[1]) { if (links) links--; else bare.pop(); }
+    else if (!m[2]?.trim()) bare.push(m.index);
+    // (only one with a property is a link, <a + b> is text; and one that ends itself needs no </a>)
+    else if (/^\s+[\w:-]+\s*=/.test(m[2]) && !/["'\s]\/$/.test(m[2])) links++;
+  }
+  return new Set(bare);
+}
+
 /**
  * A title as Zotero, PubMed, EndNote or a RIS or BibTeX file has it, as plain text: "CO<sub>2</sub>" → "CO2", "10<sup>6</sup>" → "10⁶", also with its
  * tags written as entities (&lt;sub&gt;). What only looks like a tag stays: "rings with n<5 and m>3".
@@ -517,7 +531,14 @@ function raiseTags(text: string): string {
 export function plainTitle(text: string): string {
   // (the entities first, one at a time; the x on each side keeps one that is a space)
   const decoded = text.replace(/&#?\w+;/g, (e) => namedChar(e.slice(1, -1)) ?? stripTags(`x${e}x`).slice(1, -1));
-  return raiseTags(decoded).replace(TITLE_TAG, (t) => (/^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : '')).replace(/\s+/g, ' ').trim();
+  // (again until none is left, so that one cut in two by another (<<i>i>) goes too; 20 times at most, so a damaged record can't hold the app up)
+  let bare = raiseTags(decoded);
+  for (let was = '', n = 0; was !== bare && n < 20; n++) {
+    was = bare;
+    const typed = looseAnchors(bare);
+    bare = bare.replace(TITLE_TAG, (t, at: number) => (typed.has(at) ? t : /^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : ''));
+  }
+  return bare.replace(/\s+/g, ' ').trim();
 }
 
 /** Text without HTML tags, and with its entities as their characters. */
@@ -537,12 +558,27 @@ function stripTags(text: string): string {
 const ANY_TAG = /<[!/]?[a-z-][^<>]*>/gi;
 const isTag = (t: string): boolean => t.startsWith('<!--') || t.includes('="') || t.includes("='") || /^<\/?[a-z][\w:.-]*\s?\/?>$/i.test(t);
 /** A text from Crossref without its tags, whatever they are. What only looks like one ("n < 5 and m > 3") stays. */
-const untagged = (text: string): string => {
-  // again until none is left, so a tag cut in two by another (<<b-x>b-x>) goes too; 20 times at most, so a damaged record can't hold the program up
+const untaggedAll = (text: string): string => withoutTags(text, isTag);
+/**
+ * A title, journal, publisher or name from a reference manager or a file without its tags, a publisher's own too (<inline-formula>). A word in such
+ * brackets with no tag to close it, as the mean radius <r>, is what someone typed: it stays.
+ */
+export const untagged = (text: string): string => withoutTags(text, (t, ends) => t.startsWith('<!--') || t.includes('="') || t.includes("='") || (isTag(t) && ends.has(tagName(t))));
+
+const tagName = (t: string): string => /^<\/?([a-z][\w:.-]*)/i.exec(t)?.[1].toLowerCase() ?? '';
+
+function withoutTags(text: string, gone: (tag: string, ends: ReadonlySet<string>) => boolean): string {
+  // again until none is left, so a tag cut in two by another (<<b-x>b-x>) goes too; 20 times at most, so a damaged record can't hold the app up
   let bare = plainTitle(text);
-  for (let was = '', n = 0; was !== bare && n < 20; n++) { was = bare; bare = bare.replace(ANY_TAG, (t) => (isTag(t) ? '' : t)); }
+  for (let was = '', n = 0; was !== bare && n < 20; n++) {
+    was = bare;
+    const starts = new Set<string>(), ends = new Set<string>();
+    for (const [t] of bare.matchAll(ANY_TAG)) (t.startsWith('</') ? ends : starts).add(tagName(t));
+    for (const e of [...ends]) if (!starts.has(e)) ends.delete(e);
+    bare = bare.replace(ANY_TAG, (t) => (gone(t, ends) ? '' : t));
+  }
   return bare.replace(/\s+/g, ' ').trim();
-};
+}
 
 /**
  * A reference from Crossref's record of a DOI (the "message" of /works/<doi>). The journal is
@@ -554,8 +590,9 @@ export function fromCrossref(m: Json): Reference {
   const type: RefType = ({ 'journal-article': 'article', book: 'book', monograph: 'book', 'edited-book': 'book', 'book-chapter': 'chapter', dissertation: 'thesis', 'posted-content': 'misc' } as Record<string, RefType>)[ctype] ?? 'misc';
   const authors: string[] = [];
   for (const a of arr(m.author) as Json[]) {
-    if (a && str(a.family)) authors.push(`${str(a.family)}, ${str(a.given)}`.trim().replace(/,$/, ''));
-    else if (a && str(a.name)) authors.push(groupAuthor(str(a.name)));
+    const family = untaggedAll(str(a?.family)), group = untaggedAll(str(a?.name));
+    if (family) authors.push(`${family}, ${untaggedAll(str(a.given))}`.trim().replace(/,$/, ''));
+    else if (group) authors.push(groupAuthor(group));
   }
   const dated = [m['published-print'], m['published-online'], m.issued].find((d) => d && typeof d === 'object' && arr((d as Json)['date-parts']).length) as Json | undefined;
   const first = arr(arr(dated?.['date-parts'])[0])[0];
@@ -563,12 +600,12 @@ export function fromCrossref(m: Json): Reference {
   const full = arr(m['container-title']).map(str).filter(Boolean);
   return cleanRef({
     type, authors,
-    title: untagged(str(arr(m.title)[0])),
-    journal: untagged(short[0] ?? full[0] ?? ''),
+    title: untaggedAll(str(arr(m.title)[0])),
+    journal: untaggedAll(short[0] ?? full[0] ?? ''),
     year: first ? str(first) : '',
-    volume: str(m.volume), issue: str(m.issue), pages: str(m.page) || str(m['article-number']),
+    volume: untaggedAll(str(m.volume)), issue: untaggedAll(str(m.issue)), pages: untaggedAll(str(m.page) || str(m['article-number'])),
     doi: str(m.DOI),
-    publisher: type === 'book' || type === 'chapter' ? untagged(str(m.publisher)) : '',
+    publisher: type === 'book' || type === 'chapter' ? untaggedAll(str(m.publisher)) : '',
   });
 }
 
@@ -754,7 +791,7 @@ function bibtexFields(body: string): Record<string, string> {
 function bibtexNames(field: string): string[] {
   const names: string[] = [];
   const and = /\sand(?=\s)/iy;
-  const plain = (s: string) => plainTitle(delatex(s));
+  const plain = (s: string) => untagged(delatex(s));
   // (`shut`: where the brace group the name starts with ends)
   let depth = 0, from = 0, shut = -1;
   const end = (to: number, last = false) => {
@@ -805,11 +842,11 @@ export function parseBibtex(text: string): Reference[] {
     const type = ({ article: 'article', book: 'book', inbook: 'chapter', incollection: 'chapter', phdthesis: 'thesis', mastersthesis: 'thesis', thesis: 'thesis', online: 'web', misc: 'misc' } as Record<string, RefType>)[kind] ?? 'misc';
     const authors = bibtexNames(e.author ?? '');
     refs.push(cleanRef({
-      type, authors, title: plainTitle(delatex(e.title ?? '')),
-      journal: plainTitle(delatex(e.journal || e.journaltitle || e.booktitle || '')),
+      type, authors, title: untagged(delatex(e.title ?? '')),
+      journal: untagged(delatex(e.journal || e.journaltitle || e.booktitle || '')),
       year: delatex(e.year || (e.date ?? '').slice(0, 4)),
       volume: delatex(e.volume ?? ''), issue: delatex(e.number ?? ''), pages: delatex(e.pages || e.eid || e['article-number'] || e.articleno || ''), doi: delatexAddress(e.doi ?? ''), url: delatexAddress(e.url ?? ''),
-      publisher: plainTitle(delatex(e.publisher || e.school || e.institution || '')), note: plainTitle(delatex(e.note ?? '')),
+      publisher: untagged(delatex(e.publisher || e.school || e.institution || '')), note: plainTitle(delatex(e.note ?? '')),
     }));
   }
   return refs;
@@ -824,10 +861,10 @@ function risRef({ tags: e, AU }: RisEntry): Reference {
   // (C7 is an article's number, where it has no pages)
   const pages = e.SP && e.EP ? `${e.SP}–${e.EP}` : e.SP || e.EP || (type === 'article' ? e.C7 : '') || '';
   return cleanRef({
-    type, authors: AU.map(plainTitle), title: plainTitle(e.TI || e.T1 || ''),
-    journal: plainTitle(e.J2 || e.JO || e.JA || e.T2 || e.JF || ''),
+    type, authors: AU.map(untagged), title: untagged(e.TI || e.T1 || ''),
+    journal: untagged(e.J2 || e.JO || e.JA || e.T2 || e.JF || ''),
     year: (e.PY || e.Y1 || e.DA || '').slice(0, 4), volume: e.VL ?? '', issue: e.IS ?? '', pages,
-    doi: e.DO ?? '', url: e.UR ?? '', publisher: plainTitle(e.PB ?? ''), note: plainTitle(e.N1 ?? ''),
+    doi: e.DO ?? '', url: e.UR ?? '', publisher: untagged(e.PB ?? ''), note: plainTitle(e.N1 ?? ''),
   });
 }
 

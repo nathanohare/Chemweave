@@ -42,8 +42,8 @@ const CELL_DR = String.raw`(?:[<>≥≤]\s*)?${drPattern(NUM, true)}`;
 // with compound labels (3h, 8g, 1d) need a space before the unit: "24 h" is a time, "3h" a compound.
 const PATTERNS: [string, string, true?][] = [
   ['ee', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*ee\b`],
-  ['ee', String.raw`\bee\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*${NUM})\s*%`],
-  ['ee', String.raw`enantiomeric\s+excess(?:\s+of)?\s*(?<v>[<>≥≤]?\s*${NUM})\s*%`],
+  ['ee', String.raw`\bee\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
+  ['ee', String.raw`enantiomeric\s+excess(?:\s+of)?\s*(?<v>[<>≥≤]?\s*-?${NUM})\s*%`],
   ['de', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*de\b`],
   ['er', String.raw`(?<v>${RATIO})\s*(?:e\.?r\.?|er)\b`],
   // ("(97:3) er": all its brackets hold, compile)
@@ -87,6 +87,16 @@ const compile = ([k, p, own]: (typeof PATTERNS)[number]): [string, RegExp] => {
   return [k, own ? notAfter(re, /[\w.-]/) : re];
 };
 const COMPILED = PATTERNS.map(compile);
+/**
+ * An ee as matched, with its minus as a table's is written ("−94", the other enantiomer). One before "94% ee" is a minus at the
+ * start or after a bracket, a comma, "=" or "of", not where it can be a dash between two values ("10:1 dr –94% ee", "92 –94% ee").
+ */
+function signedEe(t: string, m: RegExpExecArray): string {
+  const v = m.groups!.v.replace(/\s+/g, '');
+  if (v.includes('-')) return v.replace('-', '−');
+  const before = /(?:^|[([=:,;/\n]\s?|(?:^|\s)(?:of|in|with|and|gave)\s)([<>≥≤]?)\s?-$/i.exec(t.slice(Math.max(0, m.index - 12), m.index));
+  return before && /^\d/.test(m[0]) ? `${before[1]}−${v}` : v;
+}
 const PCT = () => new RegExp(String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%`, 'g');
 
 // Footnote markers: "90%a", "8k[c]", "8k^c", "[a]" (a ring-fusion letter is not one: "benzo[b]thiophene")
@@ -221,6 +231,7 @@ function valuesWithPlaces(text: string): { found: Values; t: string; spans: [num
     for (const m of all(rx, t)) {
       if (taken(m.index, m.index + m[0].length)) continue;
       let v = m.groups!.v.replace(/\s+/g, '');
+      if (key === 'ee') v = signedEe(t, m);
       if (key === 'yield_nmr') {
         const is = methodYield(t, m, labelish);
         if (is === 'isolated') continue;
@@ -561,7 +572,10 @@ export function columnBlocks(titles: readonly string[]): number[][] {
   const within = (a: Set<string>, b: Set<string>): boolean => [...a].every((x) => b.has(x));
   // (each half has a result of its own beside what both have: "Product, Yield, ee, Product, Yield, dr")
   const sharesMore = (a: Set<string>, b: Set<string>): boolean => [...a].filter((x) => b.has(x)).length > 1;
-  return sets.every((x) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].some((f) => x.has(f)) && (within(x, sets[0]) || within(sets[0], x) || sharesMore(x, sets[0]))) ? blocks : [all];
+  const results = (x: Set<string>): number => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].filter((f) => x.has(f)).length;
+  // (or each half starts with its product and has two results or more, which are that one's: "Product, Yield, ee, Product, Conversion, dr")
+  const ownResults = starts[0] === 0 && sets.every((x) => results(x) > 1);
+  return sets.every((x) => results(x) > 0 && (ownResults || within(x, sets[0]) || within(sets[0], x) || sharesMore(x, sets[0]))) ? blocks : [all];
 }
 
 export interface TableRow { cells: Record<string, string>; fields: Values; bbox: [number, number, number, number] }

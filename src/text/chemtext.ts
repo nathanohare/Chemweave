@@ -218,7 +218,7 @@ function chargeAfter(text: string, m: Found, look: (i: number) => CharLook): Set
     return raised;
   }
   // (the 2 of a metal dimer before a dash, [Rh(cod)Cl]2- (R)-BINAP, is a count: as over an arrow, arrow-text.ts)
-  if (sign !== '+' && /\]\d{1,2}$/.test(m.text) && own(m.end) !== 'sup' && dimerUnit(m.text.slice(m.text.lastIndexOf('[')))) return new Set();
+  if (sign !== '+' && /\]\d{1,2}$/.test(m.text) && own(m.end) !== 'sup' && !m.text.endsWith(']1') && dimerUnit(m.text.slice(m.text.lastIndexOf('[')))) return new Set();
   return new Set(edits.map((e) => e.start + m.start));
 }
 

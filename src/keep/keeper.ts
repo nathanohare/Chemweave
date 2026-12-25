@@ -10,7 +10,7 @@ import { readWebStamp } from '../ui/shell-guards';
 import { mayWrite, waitsForPermission } from '../recent-handles';
 import { isModal } from '../ui/popup-host';
 import { browserVersionKey } from './version-handles';
-import { samePath, PathMap } from '../io/same-path';
+import { samePath, sameRef, PathMap } from '../io/same-path';
 import { keepStore, within, type KeepStore } from './store';
 import { Recovery, BEAT_MS, toOffer, type Copyable, type Session } from './recovery';
 import { Versions, contentHash, type Version } from './versions';
@@ -86,12 +86,6 @@ function modalOpen(): boolean {
   return false;
 }
 
-function sameRef(a: FileRef, b: FileRef): boolean {
-  if (a.kind === 'path' && b.kind === 'path') return a.path === b.path;
-  if (a.kind === 'handle' && b.kind === 'handle') return a.handle === b.handle;
-  return false;
-}
-
 export class Keeper {
   readonly recovery: Recovery;
   readonly versions: Versions;
@@ -124,6 +118,8 @@ export class Keeper {
   private saving = false;
   /** Tabs whose AutoSave isn't over, one that outlasted AUTO_SAVE_MS too: not saved again until it is. */
   private slow = new Set<number>();
+  /** The window that took over the file of a tab closed while its AutoSave was still being written: its own waits for that one. */
+  private slowHeir = new Map<number, number>();
   private pointerDown = false;
   /** When the last key, wheel turn or pointer press came: a big drawing takes a moment to save, so not in the middle of typing or panning. */
   private lastInput = 0;
@@ -286,6 +282,16 @@ export class Keeper {
     return this.pointerDown || Date.now() - this.lastInput < 400 || modalOpen();
   }
 
+  /** An AutoSave is over: its tab, and any window that took over its file meanwhile, may be saved again. */
+  private autoSaved(id: number): void {
+    for (let at: number | undefined = id, next: number | undefined; at !== undefined; at = next) {
+      next = this.slowHeir.get(at);
+      this.slowHeir.delete(at);
+      this.slow.delete(at);
+      this.auto.done(at);
+    }
+  }
+
   private async tick(): Promise<void> {
     if (this.ended) return;
     let now = Date.now();
@@ -297,7 +303,7 @@ export class Keeper {
       if (tab) {
         this.saving = true;
         this.slow.add(tab.id);
-        await within(this.ws.save(tab, 'autosaved').finally(() => { this.slow.delete(tab.id); this.auto.done(tab.id); }), AUTO_SAVE_MS);
+        await within(this.ws.save(tab, 'autosaved').finally(() => this.autoSaved(tab.id)), AUTO_SAVE_MS);
         this.saving = false;
         now = Date.now();
       }
@@ -317,10 +323,10 @@ export class Keeper {
       // (the list of lock files stays: the files are still open)
       // (but for those of tabs reopened from one and not saved since)
       this.lastCopy = 0;
-      await this.recovery.dropCopies(new Set(this.ws.fileTabs.filter((t) => t.dirty && this.recovery.reopened.has(t.id)).map((t) => t.id))).catch(() => {});
+      await this.recovery.dropCopies((id) => this.recovery.reopened.has(id) && this.ws.fileTabs.some((t) => t.id === id && t.dirty)).catch(() => {});
     } else if (this.recovery.count) {
-      // (a tab reopened from a copy keeps it with copies switched off too, until it is saved or closed)
-      await this.recovery.dropCopies(new Set(this.ws.fileTabs.filter((t) => t.dirty).map((t) => t.id))).catch(() => {});
+      // (a tab reopened from a copy keeps it with copies switched off too, until it is saved or closed: edited after a save, the copy is an old one)
+      await this.recovery.dropCopies((id) => this.recovery.reopened.has(id) && this.ws.fileTabs.some((t) => t.id === id && t.dirty)).catch(() => {});
       if (this.recovery.count && now - this.lastBeat >= BEAT_MS) { this.lastBeat = now; await this.beat(); }
     }
     // (AutoSave switched, or held off for a file, since the list was written: said now, not at the next beat)
@@ -335,6 +341,8 @@ export class Keeper {
       if (desktop && now - this.lastLocks >= LOCK_MS) {
         this.lastLocks = now;
         for (const t of this.ws.fileTabs) if (t.ref.kind === 'path') await this.check(this.lockChecks, t, () => this.checkLocks(t));
+        // (an SI project's too: written again after a colleague's took its place and went)
+        for (const t of [...this.ws.tabs]) if (t.si && t.ref.kind === 'path') await this.check(this.lockChecks, t, () => this.checkSiLock(t));
       }
     } finally {
       this.checking = false;
@@ -686,6 +694,7 @@ export class Keeper {
   dropped(tab: Tab, heir?: Tab): void {
     if (heir) {
       for (const held of [this.paused, this.untilSaved, this.missingPaused]) if (held.has(tab.id)) held.add(heir.id);
+      if (this.slow.has(tab.id)) { this.slow.add(heir.id); this.slowHeir.set(tab.id, heir.id); }
       if (!this.ended) void this.recovery.move(tab.id, heir.id).catch(() => {});
     } else if (!this.ended) void this.recovery.closed(tab.id).catch(() => {});
     this.copyNotNeeded(tab);
@@ -713,13 +722,13 @@ export class Keeper {
   // ---------------------------------------------------------------- changed on disk
 
   private async checkDisk(t: Tab): Promise<void> {
-    if (t.ref.kind === 'none' || !t.stamp || this.prefs.changedOnDisk === 'ignore' || this.isWriting(t)) return;
+    if (t.ref.kind === 'none' || !t.stamp || this.prefs.changedOnDisk === 'ignore' || this.isSaving(t)) return;
     const writes = this.writes.get(t.id) ?? 0, ref = t.ref;
     const disk = await stampOf(ref);
     // (saved somewhere else meanwhile: an answer that took its time is about another file)
     if (!sameRef(ref, t.ref)) return;
     // this app wrote the file meanwhile (or is writing it): the stamp read may be from half way through
-    if (this.isWriting(t) || (this.writes.get(t.id) ?? 0) !== writes) return;
+    if (this.isSaving(t) || (this.writes.get(t.id) ?? 0) !== writes) return;
     if (!this.ws.tabs.includes(t)) return;
     if (sameStamp(disk, t.stamp)) {
       // back as it was after being missing for a while (a sync putting it back): AutoSave goes on
@@ -1018,9 +1027,37 @@ export class Keeper {
     await this.whoAmI();
     try {
       if (!(await this.writeLock(path))) return;
+      // (saved under another name while the lock was being written: the tab has the new file's lock, and this one goes again)
+      if (t.ref.kind === 'path' && !samePath(t.ref.path, path)) { if (!this.hasLock(lockPath(path))) await this.removeLock(lockPath(path), this.recovery.session); return; }
       this.locks.set(t.id, lockPath(path));
       this.noteLocks();
     } catch { /* a read-only folder: no lock */ }
+  }
+
+  /** Looks at the lock file of an SI project open to edit, as `checkLocks` does for other files: tells of someone else's, and puts this app's back when it is gone. */
+  private async checkSiLock(t: Tab): Promise<void> {
+    if (t.ref.kind !== 'path') return;
+    // (read-only since: whose it is has been said)
+    // (nor has one that several work on at once a lock file: anyone may have it open)
+    if (t.si?.readOnly || t.si?.isShared) { if (this.holders.delete(t.id)) closeNotice(`lock-${t.id}`); return; }
+    const path = t.ref.path, open = () => !this.ended && this.ws.tabs.includes(t) && !t.si?.readOnly && !t.si?.isShared && t.ref.kind === 'path' && t.ref.path === path;
+    const h = await this.holder(path);
+    if (!open()) return;
+    const text = h ? holderText(h) : '';
+    if (h) {
+      if (this.prefs.warnOpenElsewhere && this.holders.get(t.id) !== text) {
+        notice(`lock-${t.id}`, `${t.name} is open elsewhere`, `Open by ${text}. If you both save, the last save wins and the other changes are lost. Agree who saves, or use Save As for a copy.`, [
+          { label: 'Dismiss', run: () => {}, main: true },
+        ]);
+      }
+      this.holders.set(t.id, text);
+      return;
+    }
+    if (this.holders.delete(t.id)) closeNotice(`lock-${t.id}`);
+    if (!this.prefs.lockFiles) { await this.unlock(t, t.ref); return; }
+    await this.lockFor(t, path);
+    // closed (or saved somewhere else) while the lock was being written: it goes again
+    if (!open()) await this.unlockFor(t, path);
   }
 
   /** Take tab `t`'s lock off the file at `path` (saved somewhere else, or closed). */

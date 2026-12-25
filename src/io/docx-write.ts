@@ -36,15 +36,15 @@ import { contentsAlt } from '../accessibility';
 import { THEMES, THEME_COLORS, THEME_FONTS, type DocDesign } from '../document/themes';
 import { DEFAULT_THEME, type WorkbookTheme } from '../sheet/themes';
 import { themeXml } from './xlsx-view';
-import { withoutDoctype } from './xml';
+import { parseNoDoctype, withoutDoctype } from './xml';
 import { facesToEmbed, newGuid, obfuscate, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
-import { asPictureFile, picturePart, sniffPicture } from './picture-parts';
+import { asPictureFile, brokenBitmap, picturePart, sniffPicture } from './picture-parts';
 import { uprightPicture } from '../render/upright';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, OLE_REL, OLE_TYPE, WrittenObjects } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
-import { BOX_PAD, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
+import { BOX_PAD, FORM_ITEMS_NOTE, formItems, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
 import { symbolSign } from './doc-build';
 import { hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/sections';
@@ -54,7 +54,7 @@ import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/liv
 import { TOC_INDENT, captionSwitch, entryRuns, tocEntries, tocMark, tofEntries, type TocEntry } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexSep, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
-import { parseFmt, parseRev, revText } from '../document/revisions';
+import { allTexts, goneWith, parseFmt, parseRev, revText } from '../document/revisions';
 import { mirrorCxSmiles } from '../chem/namer';
 import { bookmarkName, officeLink } from '../links';
 import { cleanNoteRuns, cmtIds, initials, noteRuns, placedComments, sliceNoteRuns, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
@@ -75,7 +75,7 @@ import { appPropsXml, controlTag, corePropsXml, relativeTarget, writeKeptParts, 
 import { defaultTabTwips, settingsChildren } from './docx-settings';
 import { cmlGuid, contentsSig, writeCml } from './cml';
 import {
-  BIB_MARK, CHART_NAME, CHUNK_GONE_NOTE, chunkKey, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, textDirection, twips, toWordDate, type DocxModel,
+  BIB_MARK, CHART_NAME, CHUNK_GONE_NOTE, chunkKey, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, textDirection, twips, toWordDate, type DocxModel, badW14,
 } from './docx-base';
 import { minOf, maxOf, pushAll } from './min-max';
 import { OBJECT_LOST_NOTE, PICTURE_EFFECTS_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE, PICTURE_WORKED_IN_NOTE } from './picture-note';
@@ -375,6 +375,10 @@ class DocxWriter {
   private fallbackTypes = new Set<string>();
   /** Form fields' names, in small letters (each is a bookmark in Word, so each must differ). */
   private formNames = new Map<string, number>();
+  /** Those names (lower case) that are on the field's own paragraph as a bookmark too, as they come back from Word: written once, round the field. */
+  private fieldNames = new Set<string>();
+  /** The names (lower case) of the text's bookmarks, form fields and captions, which a field with no name of its own isn't given. */
+  private markNames: ReadonlySet<string> = new Set();
   private shown: Map<number, string>;
   /** The headings and captions a contents or table of figures lists: each gets the hidden bookmark its line links to (tocMark). */
   private tocTargets = new Set<number>();
@@ -646,8 +650,12 @@ class DocxWriter {
     // (a letter cut in half at the 40th character is left out whole; `lastNo`: each start's last number, so very many like names are not counted through again)
     const cut = (s: string, n: number) => s.slice(0, n).replace(/[\uD800-\uDBFF]$/, '');
     const lastNo = new Map<string, number>();
-    for (const n of names) {
-      if ((n.length <= 40 && WORD_MARK.test(n)) || this.wordNames.has(n.toLowerCase())) continue;
+    // (nor is a form field's name kept by a paragraph the field isn't in: Word has one bookmark of a name, and the field's is its own)
+    const beside = this.marksBesideForms(t);
+    this.markNames = kept;
+    const inNames = new Set(names.map((n) => n.toLowerCase()));
+    for (const n of [...names, ...[...beside].filter((b) => !inNames.has(b))]) {
+      if ((n.length <= 40 && WORD_MARK.test(n) && !beside.has(n.toLowerCase())) || this.wordNames.has(n.toLowerCase())) continue;
       const base = cut(bookmarkName(n), 40), stem = cut(base, 32);
       let name = base, k = lastNo.get(stem.toLowerCase()) ?? 1;
       while (kept.has(name.toLowerCase())) name = `${stem}_${++k}`;
@@ -1200,16 +1208,18 @@ class DocxWriter {
 
   /** The embedded parts of a line joined to the paragraph before it, to go after that paragraph. */
   private afterJoined = '';
+  /** Those that begin such a line, to go before its text. */
+  private beforeJoined = '';
   /** The paragraph settings of the line last written as runs alone (paragraphXml, bodyOnly), without its page break. */
   private joinedProps = '';
   /** joinTo, with the embedded parts of the line joined after the paragraph. */
   private joined(para: string, body: string, ps?: ParaStyle): string {
-    const after = this.afterJoined;
-    this.afterJoined = '';
+    const before = this.beforeJoined, after = this.afterJoined;
+    this.beforeJoined = this.afterJoined = '';
     // (nothing but the parts in the line: no line break for it, but a page or column break it starts with is written before them, as before a table)
-    if (after && !body) return para + (ps ? breakBefore(ps, false) : '') + after;
+    if (after && !body) return para + (ps ? breakBefore(ps, false) : '') + before + after;
     // (text joined after a part is a paragraph of its own, not put back before the part, in the line's own style and settings)
-    if (para.endsWith('</w:altChunk>')) return `${para}${ps ? breakBefore(ps, false) : ''}<w:p>${this.joinedProps ? `<w:pPr>${this.joinedProps}</w:pPr>` : ''}${body}</w:p>${after}`;
+    if (before || para.endsWith('</w:altChunk>')) return `${para}${ps ? breakBefore(ps, false) : ''}${before}<w:p>${this.joinedProps ? `<w:pPr>${this.joinedProps}</w:pPr>` : ''}${body}</w:p>${after}`;
     return joinTo(para, body, ps) + after;
   }
 
@@ -1222,13 +1232,14 @@ class DocxWriter {
     }
     if (!xmls.size) return this.paragraphXml(main, ps, runs, listNum, index, sectXml, bodyOnly, ...rest);
     const left = runs.filter((r) => !xmls.has(r)), chunks = [...xmls.values()].join('');
-    // (in a line joined to the paragraph before it: after that paragraph, where joined() puts them)
+    // (the parts before any of the text, and those after its start)
+    const from = runs.findIndex((r) => r.text && !xmls.has(r));
+    const lead = runs.slice(0, Math.max(0, from)).map((r) => xmls.get(r) ?? '').join(''), after = runs.slice(Math.max(0, from)).map((r) => xmls.get(r) ?? '').join('');
+    // (in a line joined to the paragraph before it: after that paragraph, before or after the line's text, where joined() puts them)
     // (its text first: a text box in it has lines of its own to join)
-    if (bodyOnly) { const line = await this.paragraphXml(main, ps, left, listNum, index, sectXml, bodyOnly, ...rest); this.afterJoined += chunks; return line; }
+    if (bodyOnly) { const line = await this.paragraphXml(main, ps, left, listNum, index, sectXml, bodyOnly, ...rest); this.beforeJoined = lead; this.afterJoined += after; return line; }
     if (left.some((r) => r.text)) {
       // (the parts before any of the paragraph's text, as after the line that stands for one is joined to the next paragraph: before it, on the page it begins)
-      const from = runs.findIndex((r) => r.text && !xmls.has(r));
-      const lead = runs.slice(0, from).map((r) => xmls.get(r) ?? '').join(''), after = runs.slice(from).map((r) => xmls.get(r) ?? '').join('');
       const brk = lead ? breakBefore(ps, index === 0) : '';
       return brk + lead + await this.paragraphXml(main, brk ? { ...ps, pageBreak: undefined, colBreak: undefined } : ps, left, listNum, index, sectXml, bodyOnly, ...rest) + after;
     }
@@ -1346,13 +1357,15 @@ class DocxWriter {
     // (not one a legacy form field in it writes round itself, under the same name, as Word has it: that
     // bookmark comes back on the paragraph when the file is read, and is written once, round the field)
     // (one in a text box or a table in the paragraph too)
-    const formMarks = ps.marks?.length ? this.formsIn(objectsInText(runs)) : new Set<string>();
     // (Word takes names that differ only in capitals as one: the first is written)
-    const marks = (ps.marks ?? []).filter((name) => { const key = name.toLowerCase(), fresh = !formMarks.has(key); formMarks.add(key); return fresh; }).map((name) => ({ name, id: this.bookmarkId++ }));
+    const written = new Set<string>();
+    const marks = (ps.marks ?? []).filter((name) => { const key = name.toLowerCase(), fresh = !this.fieldNames.has(key) && !written.has(key); written.add(key); return fresh; }).map((name) => ({ name, id: this.bookmarkId++ }));
     for (const m of marks) out.push(`<w:bookmarkStart w:id="${m.id}" w:name="${xml(this.wordMark(m.name))}"/>`);
     // index entries and marked citations (Word's XE and TA fields, hidden text with no result)
-    for (const m of ps.xe ?? []) out.push(markField(xeInstr(m)));
-    for (const m of ps.ta ?? []) out.push(markField(taInstr(m)));
+    // (those of a paragraph deleted whole, its mark too, are part of the deletion: Word would list them again)
+    const cut = goneWith(runs, index >= 0 ? this.markRev[index] : undefined);
+    for (const m of ps.xe ?? []) out.push(this.tracked(cut, markField(xeInstr(m))));
+    for (const m of ps.ta ?? []) out.push(this.tracked(cut, markField(taInstr(m))));
     // links: each stretch of text with one link is a Word link round its runs
     let linked: string | undefined;
     const linkTo = (l: string | undefined) => {
@@ -1751,7 +1764,7 @@ class DocxWriter {
       const tag = o.end ? 'endnote' : 'footnote';
       return n === undefined ? '' : `<w:r><w:rPr><w:rStyle w:val="${o.end ? 'EndnoteReference' : 'FootnoteReference'}"/>${this.runProps({ ...r, sup: undefined }, st, {})}</w:rPr><w:${tag}Reference${o.mark ? ' w:customMarkFollows="1"' : ''} w:id="${n}"/>${o.mark ? `<w:t xml:space="preserve">${xml(o.mark)}</w:t>` : ''}</w:r>`;
     }
-    if (o.kind === 'form') return formField(o, rPr, this.formNames, this.bookmarkId++);
+    if (o.kind === 'form') return formField(o, rPr, this.formNames, this.markNames, this.bookmarkId++, this.deps.warn);
     if (o.kind === 'bib' || o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa' || o.kind === 'math') return '';
     if (o.kind === 'textbox') return this.textBox(main, id, o, rPr);
     // a group of pictures: written once, as Word's group, by its first picture
@@ -2261,6 +2274,7 @@ class DocxWriter {
   private async wordPicture(p: { mime: string; bytes: Uint8Array; ext?: string }): Promise<{ place: PicturePlace | null; bytes: Uint8Array }> {
     // (a type that is given but is no picture's: left out, whatever its bytes start as)
     if (!p.ext && p.mime && !/^(?:image\/|application\/octet-stream$)/i.test(p.mime)) return { place: null, bytes: p.bytes };
+    if (brokenBitmap(p.mime, p.bytes)) return { place: null, bytes: p.bytes };
     p = { ...p, bytes: asPictureFile(p.mime, p.bytes) };
     const place = picturePart(p.mime, p.ext, p.bytes);
     if (!place || place.type === 'application/octet-stream' || (!place.byDefault && !p.ext && !sniffPicture(p.bytes))) return { place: null, bytes: p.bytes };
@@ -2509,30 +2523,55 @@ class DocxWriter {
     return this.tocTargets.has(index) && !ps.marks?.includes(mark) ? { ...ps, marks: [...(ps.marks ?? []), mark] } : ps;
   }
 
-  /** A table's paragraph's bookmarks (moved onto it as the file was read), written just before the table so links to them still find it; also a note's paragraph's. */
-  /** The names (lower case) of the form fields not written yet among these objects and in them: each is a bookmark of its own there. */
+  /**
+   * The bookmarks (lower case) with a form field's name where the field isn't in their paragraph (one Word paragraph: a line
+   * break in it doesn't end it), in the text, its tables, text boxes, headers and footers: each gets a name of its own. The
+   * other form fields' names go in `fieldNames`.
+   */
+  private marksBesideForms(t: DocText): Set<string> {
+    const beside = new Set<string>(), owned = new Set<string>();
+    const forms = this.formsIn([t.runs, ...allHf(t).flatMap((h) => Object.values(h.bodies ?? {}).map((b) => b?.runs ?? []))].flatMap(objectsInText));
+    if (!forms.size) return beside;
+    for (const { runs, paras } of allTexts(t)) {
+      if (!paras?.some((p) => p?.marks?.some((m) => forms.has(m.toLowerCase())))) continue;
+      const lines = splitParagraphs(runs);
+      for (let from = 0, to; from < lines.length; from = to) {
+        to = from + 1;
+        while (to < lines.length && joins(paras[to - 1], paras[to] ?? {})) to++;
+        const marks = paras.slice(from, to).flatMap((p) => p?.marks ?? []).map((m) => m.toLowerCase()).filter((m) => forms.has(m));
+        if (!marks.length) continue;
+        const own = this.formsIn(lines.slice(from, to).flatMap(objectsInText));
+        for (const m of marks) (own.has(m) ? owned : beside).add(m);
+      }
+    }
+    for (const m of owned) beside.delete(m);
+    for (const f of forms) if (!beside.has(f)) this.fieldNames.add(f);
+    return beside;
+  }
+
+  /** The names (lower case) of the form fields among these objects and in them: each is a bookmark of its own there. */
   private formsIn(ids: number[]): Set<string> {
     const forms = new Set<string>(), walked = new Set<number>(), todo = [...ids];
     for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
       if (walked.has(id)) continue;
       walked.add(id);
       const o = this.t.objects[id];
-      if (o?.kind === 'form') { const n = formName(o).toLowerCase(); if (n && !this.formNames.has(n)) forms.add(n); }
+      if (o?.kind === 'form') { const n = formName(o).toLowerCase(); if (n) forms.add(n); }
       // (not those of a note, which is written without them)
       else if (o?.kind !== 'note') for (const inner of innerObjects(o)) todo.push(inner);
     }
     return forms;
   }
 
-  private tableMarkXml(ps: ParaStyle | undefined, table?: TableData): string {
+  /** A table's paragraph's bookmarks (moved onto it as the file was read), written just before the table so links to them still find it; also a note's paragraph's. */
+  private tableMarkXml(ps: ParaStyle | undefined): string {
     let out = '';
-    // (not a name a legacy form field in its cells writes round itself, as for a paragraph's own, those in a table inside a cell too; and each name once)
-    const forms = table && ps?.marks?.length ? this.formsIn(table.rows.flatMap((row) => row.flatMap((cell) => objectsInText(cell.runs)))) : new Set<string>();
+    // (not a name a legacy form field in it writes round itself, as for a paragraph's own; and each name once)
     const seen = new Set<string>();
     for (const name of ps?.marks ?? []) {
       // (Word takes names that differ only in capitals as one)
       const key = name.toLowerCase();
-      if (!name || forms.has(key) || seen.has(key)) continue;
+      if (!name || this.fieldNames.has(key) || seen.has(key)) continue;
       seen.add(key);
       const id = this.bookmarkId++;
       out += `<w:bookmarkStart w:id="${id}" w:name="${xml(this.wordMark(name))}"/><w:bookmarkEnd w:id="${id}"/>`;
@@ -2564,7 +2603,7 @@ class DocxWriter {
     // (a comment on its text is on the whole table: cmtRound)
     const was = this.inside;
     this.inside = true;
-    try { return this.tableMarkXml(ps, tab) + (edge?.before ?? '') + await this.docTable(part, tab, align, { rev: r.rev, page, of: ps }) + (edge?.after ?? ''); } finally { this.inside = was; }
+    try { return this.tableMarkXml(ps) + (edge?.before ?? '') + await this.docTable(part, tab, align, { rev: r.rev, page, of: ps }) + (edge?.after ?? ''); } finally { this.inside = was; }
   }
 
   /**
@@ -3314,8 +3353,20 @@ function textEffects(r: TextRun, color: string | undefined): string {
     textOutline: (r.outline ?? '').toLowerCase() === (was.outline ?? '') && r.outlineW === was.outlineW,
     textFill: !!r.noFill === !!was.noFill && (r.transparency || 0) === (was.transparency || 0) && fillStill(r, kept.get('textFill')),
   };
-  return W14_FX.map((k) => (kept.has(k) && same[k] !== false ? kept.get(k)! : made[k] ?? '')).join('');
+  return W14_FX.map((k) => (kept.has(k) && same[k] !== false && soundW14(kept.get(k)!) ? kept.get(k)! : made[k] ?? '')).join('');
 }
+
+/** Whether a kept text effect can be written back: it can be read, and holds nothing Word calls damaged (a document saved before that was looked at on reading may). */
+function soundW14(xml: string): boolean {
+  let ok = w14Checked.get(xml);
+  if (ok === undefined) {
+    try { const el = parseNoDoctype(`<x xmlns:w14="${W14_NS}">${xml}</x>`).documentElement.firstElementChild; ok = !!el && !badW14(el); } catch { ok = false; }
+    if (w14Checked.size > 500) w14Checked.clear();
+    w14Checked.set(xml, ok);
+  }
+  return ok;
+}
+const w14Checked = new Map<string, boolean>();
 
 /** Whether a run still has the color it was read with beside its kept text fill (docx-read.ts withFillColor): one given to it since wins over the fill, as Word shows the fill, not w:color. */
 function fillStill(r: TextRun, fill: string | undefined): boolean {
@@ -3531,11 +3582,11 @@ function formName(o: Extract<DocObject, { kind: 'form' }>): string {
  * A form field as Word's legacy form field: its settings (w:ffData) on the field's start, its
  * name, and a text field's entry or a drop-down's choice as the result.
  */
-function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: Map<string, number>, mark: number): string {
+function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: Map<string, number>, taken: ReadonlySet<string>, mark: number, warn?: (note: string) => void): string {
   const base = o.type === 'check' ? 'Check' : o.type === 'drop' ? 'Dropdown' : 'Text';
   let name = formName(o);
   // (capitals and small letters are one in a bookmark's name)
-  if (!name || names.has(name.toLowerCase())) { let n = names.size + 1; while (names.has(`${base}${n}`.toLowerCase())) n++; name = `${base}${n}`; }
+  if (!name || names.has(name.toLowerCase())) { let n = names.size + 1; while (names.has(`${base}${n}`.toLowerCase()) || taken.has(`${base}${n}`.toLowerCase())) n++; name = `${base}${n}`; }
   names.set(name.toLowerCase(), 1);
   const help = o.help ? `<w:helpText w:type="text" w:val="${xml(o.help.slice(0, 255))}"/><w:statusText w:type="text" w:val="${xml(o.help.slice(0, 138))}"/>` : '';
   let kindXml: string, instr: string, result = '';
@@ -3543,7 +3594,8 @@ function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: 
     kindXml = `<w:checkBox><w:sizeAuto/><w:default w:val="0"/>${o.checked ? '<w:checked/>' : ''}</w:checkBox>`;
     instr = ' FORMCHECKBOX ';
   } else if (o.type === 'drop') {
-    const items = (o.items ?? []).slice(0, 25);
+    const items = formItems(o);
+    if ((o.items?.length ?? 0) > items.length) warn?.(FORM_ITEMS_NOTE);
     // (no choice is the first entry, as formShown shows it; a blank choice is the blank entry)
     const at = o.value === undefined ? 0 : Math.max(0, items.indexOf(o.value));
     kindXml = `<w:ddList>${at ? `<w:result w:val="${at}"/>` : ''}${items.map((x) => `<w:listEntry w:val="${xml(x)}"/>`).join('')}</w:ddList>`;

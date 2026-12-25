@@ -49,7 +49,7 @@ import { oleIds, olePrint, picturePrint, svgWithDrawing, type KeptOle, type Kept
 import { facesToEmbed, toEot, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { srcTurn, uprightPicture } from '../render/upright';
-import { asPictureFile, picturePart, PICTURE_EXT } from './picture-parts';
+import { asPictureFile, brokenBitmap, canonicalPicture, picturePart, PICTURE_EXT } from './picture-parts';
 import { fillShade, patternClear, patternInk, radialSpan, shadeStops, shadowLook, lineClear } from '../render/fills';
 import { FADE, SHADE, tint } from '../colours';
 import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type LinesOf, type MediaTiming } from '../deck/animation';
@@ -615,7 +615,7 @@ import { splitSlide, arialMeasure, roughBox, type SlideParts } from '../deck/spl
 import { runKept, keptNow, paraKept, frameNow, pptUnderline } from './pptx-keep';
 import { stackItems, usesStacking, type StackItem } from '../editor/stacking';
 import { stepsTag } from './step-tag';
-import { OBJECT_LOST_NOTE, PICTURE_EFFECTS_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
+import { OBJECT_LOST_NOTE, PICTURE_EFFECTS_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_FLAT_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
 import { isPlaceholderPng, placeholderBox, placeholderPng, placeholderSvg } from './picture-placeholder';
 import { RepeatCache, textKey } from './repeat-cache';
 export { splitSlide, slideDiagrams, arialMeasure, type SlideParts, type SlideDiagram } from '../deck/split-slide';
@@ -687,7 +687,7 @@ function runXml(r: TextRun, explicit: ExplicitLook | null, hlink?: LinkXml, clr:
     const cs = kept?.cs !== undefined ? kept.cs : font ? `<a:cs typeface="${xml(font)}"/>` : '';
     const latin = `${now.latin ?? (font ? `<a:latin typeface="${xml(font)}"/>` : '')}${kept?.ea ?? ''}${cs}${kept?.sym ?? ''}`;
     const highlight = r.highlight ? `<a:highlight><a:srgbClr val="${hex6(r.highlight)}"/></a:highlight>` : '';
-    const rPr = `<a:rPr ${attrs.join(' ')}${kept?.a ?? ''}>${ln}${fill}${shadow}${highlight}${now.ul}${latin}${click && now.plainLink ? click : ownColour(click, color)}${kept?.end ?? ''}</a:rPr>`;
+    const rPr = `<a:rPr ${attrs.join(' ')}${kept?.a ? ` ${kept.a.trim()}` : ''}>${ln}${fill}${shadow}${highlight}${now.ul}${latin}${click && now.plainLink ? click : ownColour(click, color)}${kept?.end ?? ''}</a:rPr>`;
     // a slide number or date: PowerPoint's field, which it fills in
     if (r.field && /^(slidenum|datetime\d*)$/.test(r.field)) return `<a:fld id="${fieldId()}" type="${r.field}">${rPr}<a:t>${runTextXml(p.text)}</a:t></a:fld>`;
     return `<a:r>${rPr}<a:t>${runTextXml(p.text)}</a:t></a:r>`;
@@ -1093,8 +1093,8 @@ class Writer {
     if (bg.kind === 'picture') {
       try {
         const pic = await uprightPicture(fromDataUrl(bg.src), this.opts.svgToPng);
-        const { mime, bytes } = pic;
-        const ext = mediaExt(pic);
+        const { mime } = pic, bytes = asPictureFile(mime, pic.bytes);
+        const ext = brokenBitmap(mime, bytes) ? null : mediaExt(pic);
         if (ext === 'svg') {
           // PowerPoint shows the SVG; older programs the PNG beside it
           const k = Math.min(4, 3000 / Math.max(1, bg.px.w, bg.px.h));
@@ -1104,7 +1104,7 @@ class Writer {
         } else if (ext) {
           blip = { id: this.addMedia(from, bytes, ext, mime), svg: null };
           this.bgPictures.set(blip.id, bytes);
-        }
+        } else this.pictureLost();
       } catch { this.pictureLost(); /* a picture that can't be read or drawn: a white background, said so */ }
     }
     return bgXml(bg, this.deck.size.w, this.deck.size.h, blip);
@@ -2174,6 +2174,11 @@ class Writer {
   private async rasterPoster(poster: string, box: Rect): Promise<{ poster: string; svg?: Uint8Array }> {
     let still: { mime: string; bytes: Uint8Array; ext?: string };
     try { still = fromDataUrl(poster); } catch { return { poster }; }
+    // (a damaged one: a plain gray in its place, so the video stays, and PowerPoint has no picture it can't open)
+    if (brokenBitmap(still.mime, still.bytes)) {
+      this.pictureLost(PICTURE_STANDIN_FLAT_NOTE);
+      return { poster: dataUrl(placeholderPng(), 'image/png') };
+    }
     if (mediaExt(still) !== 'svg') return { poster };
     const w = box.x2 - box.x1, h = box.y2 - box.y1;
     if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) return { poster };
@@ -2306,7 +2311,7 @@ class Writer {
     }
     // (any picture PowerPoint shows as a fill: a BMP, TIFF, EMF or WMF too; an SVG as PowerPoint
     // writes one: a PNG of it, with the SVG in the blip's extension list)
-    const ext = mediaExt(pic);
+    const ext = brokenBitmap(pic.mime, pic.bytes) ? null : mediaExt(pic);
     if (!ext) { this.pictureLost(); return null; }
     let id: string, svg = '';
     if (ext === 'svg') {
@@ -2423,8 +2428,11 @@ class Writer {
     } catch {
       return null;
     }
+    if (brokenBitmap(mime, bytes)) { this.pictureLost(); return null; }
     // (a photo turned by its Exif orientation goes in upright)
     ({ mime, bytes } = await uprightPicture({ mime, bytes }, this.opts.svgToPng));
+    // (as it is written, so its print in the tags is of the file's own bytes)
+    bytes = asPictureFile(mime, bytes);
     const ext = mediaExt({ mime, bytes, ext: came });
     if (!ext) return null;
     const fx = tidyFx(pic?.fx);
@@ -2459,7 +2467,7 @@ class Writer {
       // a crystal structure keeps its data, so it opens in its window again
       const plate = pic?.plate ? { [TAG.plate]: JSON.stringify(pic.plate) } : {};
       const thing = this.thingTag(pic, el);
-      return Object.keys(t).length || pic?.plate || zoom || Object.keys(thing).length ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, orig.mime) } : {}), ...plate, ...thing, ...(zoom ? { [TAG.zoom]: zoom.tag } : {}) }) : null;
+      return Object.keys(t).length || pic?.plate || zoom || Object.keys(thing).length ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, canonicalPicture(orig.mime)) } : {}), ...plate, ...thing, ...(zoom ? { [TAG.zoom]: zoom.tag } : {}) }) : null;
     };
     if (baked) {
       // (the original kept is the file's own, an SVG as the SVG itself, not a drawing of it at one size: it comes back as

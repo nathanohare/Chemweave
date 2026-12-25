@@ -35,6 +35,11 @@ export type PushEnd =
 /** Heads on a tight loop are smaller (in line widths), so they fit the curl. */
 export const SMALL_HEAD = { length: 7, width: 2 };
 
+/** A tight loop's head for a line `lw` wide, never larger than the drawing's usual one. */
+export function smallHead(lw: number, usual: { headLength?: number | null; headWidth?: number | null }): { headLength: number; headWidth: number } {
+  return { headLength: Math.min(lw * SMALL_HEAD.length, usual.headLength ?? Infinity), headWidth: Math.min(lw * SMALL_HEAD.width, usual.headWidth ?? Infinity) };
+}
+
 export interface PushArrow {
   tail: Vec; head: Vec; sweep: number;
   /** An S-shaped arrow's control points (as Arrow.bez); sweep is 0 then. */
@@ -492,7 +497,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
   const usual = bend ?? 1;
   const sides = side !== undefined ? [side] : [usual, -usual];
   const skip = endAtoms(doc, from, to);
-  const lw = o.lineWidth ?? doc.style.lineWidth, hl = doc.style.arrowHeadLength ?? lw * 10;
+  const lw = o.lineWidth ?? doc.style.arrowWidth ?? doc.style.lineWidth, hl = doc.style.arrowHeadLength ?? lw * 10;
   const starts = toDraw.length ? toDraw : arrowStarts(doc, m, from, c1, tail, lean, facing);
   // (from one of the atom's own bonds onto it: there is little room between them)
   const target = to.kind === 'atom' ? to.id : -1, by = from.kind === 'bond' ? from.id : -1, close = by >= 0 && !!p0?.includes(target);
@@ -529,7 +534,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
       const along = angleOf(sub(h.at, t.at));
       const curl = usualSweep(chordLen / L);
       const small = chordLen < 0.8 * L;
-      const headLen = 0.8 * (small ? lw * SMALL_HEAD.length : hl);
+      const headLen = 0.8 * (small ? Math.min(lw * SMALL_HEAD.length, hl) : hl);
       // (a short one is a U, taller than a circle's arc, so that it is nearly straight where its head is)
       const tallest = uShape(chordLen / L);
       // (too low for its line to show beyond its head)
@@ -1501,7 +1506,7 @@ export function cleanUpArrow(doc: Doc, m: Measure, r: Pick<Arrow, 'tail' | 'head
   let to = drawnEnd(doc, m, r, 'head');
   if (sameEnd(from, to)) to = { kind: 'point', p: r.head };
   if (from.kind === 'point' && to.kind === 'point') return freeArc(doc, m, r);
-  return pushArrow(doc, m, from, to, { s: isSBez(r.bez), self: r.id, ...(r.lineWidth ? { lineWidth: r.lineWidth } : {}), ...(addPair ? { addPair, fishhook: halfHead(r) } : halfHead(r) ? { fishhook: true } : {}) });
+  return pushArrow(doc, m, from, to, { s: isSBez(r.bez), self: r.id, lineWidth: r.lineWidth || doc.style.lineWidth, ...(addPair ? { addPair, fishhook: halfHead(r) } : halfHead(r) ? { fishhook: true } : {}) });
 }
 
 /**

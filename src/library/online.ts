@@ -4,8 +4,8 @@
 // brings in what is new or changed there since the last sync, into collections named as
 // Zotero's.
 
-import { cleanRef, groupAuthor, newRefId, plainTitle, type RefType } from '../document/references';
-import { cleanLibRef, type LibCollection, type LibraryData, type LibReference } from './library';
+import { cleanRef, groupAuthor, newRefId, untagged, type RefType } from '../document/references';
+import { UNKNOWN_LIBRARY, cleanLibRef, zoteroLongId, type LibCollection, type LibraryData, type LibReference } from './library';
 import { trimEndChars } from '../text/space-runs';
 
 /** Read a web address's text (the desktop app reads it itself; a browser where the site allows it). */
@@ -146,8 +146,8 @@ export function fromPubmed(uid: string, d: Json): LibReference {
   const year = /\b(\d{4})\b/.exec(str(d.pubdate) || str(d.epubdate))?.[1] ?? '';
   // (a group's name, PubMed's CollectiveName, stays as it is: "ATLAS Collaboration CERN" is no one's initials)
   const authors = (arr(d.authors) as Json[]).map((a) => (str(a.authtype) === 'CollectiveName' ? groupAuthor(str(a.name)) : pubmedAuthor(str(a.name)))).filter(Boolean);
-  const title = plainTitle(str(d.title)).replace(/\.$/, '');
-  const r = cleanLibRef({ ...cleanRef({ type: 'article', authors, title, journal: plainTitle(str(d.source)), year, volume: str(d.volume), issue: str(d.issue), pages: str(d.pages) || articleNumber(d), doi }), pmid: uid });
+  const title = untagged(str(d.title)).replace(/\.$/, '');
+  const r = cleanLibRef({ ...cleanRef({ type: 'article', authors, title, journal: untagged(str(d.source)), year, volume: str(d.volume), issue: str(d.issue), pages: str(d.pages) || articleNumber(d), doi }), pmid: uid });
   return r;
 }
 
@@ -214,9 +214,9 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
     : str(d.journalAbbreviation) || str(d.publicationTitle) || str(d.proceedingsTitle) || str(d.encyclopediaTitle) || str(d.dictionaryTitle) || str(d.blogTitle) || str(d.websiteTitle)
       || str(d.forumTitle) || str(d.programTitle) || str(d.code) || str(d.reporter);
   const base = cleanRef({
-    id: known?.id, type, authors, title: plainTitle(str(d.title)), journal: plainTitle(journal), year,
+    id: known?.id, type, authors, title: untagged(str(d.title)), journal: untagged(journal), year,
     volume: str(d.volume), issue: str(d.issue), pages: str(d.pages), doi: str(d.DOI) || (/\bDOI:\s*(\S+)/i.exec(str(d.extra))?.[1] ?? ''),
-    url: str(d.url), publisher: type === 'thesis' ? str(d.university) : str(d.publisher),
+    url: str(d.url), publisher: untagged(str(type === 'thesis' ? d.university : d.publisher)),
     // (a note is typed here: Zotero's own notes are items of their own, not brought in)
     note: known?.note,
   });
@@ -245,7 +245,7 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
 function collectionIds(list: Json[], had: LibCollection[], library?: string): Map<string, string> {
   const byId = new Map(had.map((c) => [c.id, c]));
   return new Map(list.map((c) => {
-    const key = str(c.key), short = `z-${key}`, long = `z-${library}-${key}`;
+    const key = str(c.key), short = `z-${key}`, long = zoteroLongId(library ?? '', short);
     const owner = byId.get(short)?.zotero;
     const taken = !!library && (byId.has(long) || (!!owner && owner !== library && owner !== UNKNOWN_LIBRARY));
     return [key, taken ? long : short];
@@ -302,6 +302,8 @@ export async function fetchZotero(link: ZoteroLink, get: WebGet): Promise<Zotero
   return { collections, items };
 }
 
+export { UNKNOWN_LIBRARY };
+
 /** The Zotero link kept on this computer can be opened but not read as one: trying again won't help, connecting again does. */
 export class DamagedZoteroLinkError extends Error {}
 
@@ -315,9 +317,6 @@ export function parseZoteroLink(text: string | null): ZoteroLink | null {
   if (typeof library !== 'string' || typeof key !== 'string') throw new DamagedZoteroLinkError('damaged');
   return { library, key, version: typeof version === 'number' && Number.isFinite(version) ? version : 0 };
 }
-
-/** The owner recorded for a collection brought in from Zotero before libraries were recorded, when its library can't be known. */
-export const UNKNOWN_LIBRARY = 'unknown';
 
 /**
  * Bring what was read from Zotero into the library as it is now (call it at the moment of the
@@ -392,7 +391,11 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
   for (const c of cols) if (!known.has(c.id)) collections.push(c);
   // collections Zotero no longer has are marked deleted, so the next save's merge doesn't bring them back
   const deleted = { ...lib.deleted };
-  for (const c of gone) deleted[c.id] = Math.max(now, c.modified);
+  // (under both its ids: the short one may be another library's collection on another computer, which this mark is not of)
+  for (const c of gone) {
+    deleted[c.id] = Math.max(now, c.modified);
+    if (!c.id.startsWith(`z-${link.library}-`)) deleted[zoteroLongId(link.library, c.id)] = deleted[c.id];
+  }
   return { lib: { ...lib, references: refs, collections, deleted }, added, updated, version };
 }
 

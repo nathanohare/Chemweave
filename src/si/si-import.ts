@@ -891,12 +891,33 @@ function readDr(textIn: string): { value: Values; left: string } {
   const value: Values = { value: m.group('v')!.replace(/\s+/g, '') };
   let after = lstrip(text.slice(m.end), ' ,');
   const [inside, end] = paren(after, 0);
-  if (inside && !/\d+\s*:\s*\d+/.test(inside)) { value.method = strip(inside); after = after.slice(end); }
+  if (inside && !/\d+\s*:\s*\d+/.test(inside)) { value.method = strip(inside, ' ,;'); after = after.slice(end); }
   const left = [text.slice(0, m.index), after].map((t) => strip(t, ' ,;')).map((t) => t.replace(/^(?:and|&)(?:\s|$)|(?:^|\s)(?:and|&)$/g, '')).filter((t) => /[\p{L}\p{N}]/u.test(t)).map((t) => lstrip(t, ' .,;')).join(' ');
   return { value, left };
 }
 
-const COLUMN = rx('\\b(?:chiral(?:pak|cel)|lux|whelk|cyclobond|daicel|regis|phenomenex)[^,;.]*?(?:\\([^()]*\\))?(?=\\s*[,;.]\\s|\\s*$|\\s*,)', 'i');
+const COLUMN = rx('\\b(?:chiral(?:pak|cel)|lux|whelk|cyclobond|daicel|regis|phenomenex)', 'i');
+/** What a bracket after a column's name holds when it is the conditions, "(hexane/i-PrOH = 90/10, 1.0 mL/min)", and not a part of the name or its size, "(S,S)", "(25 cm × 4.6 mm)". */
+const CONDITIONS = /%|\d\s?[:/]\s?\d|mL|\bnm\b|\bmin\b|hexane|heptane|PrOH|EtOH|MeOH|propanol|ethanol|methanol|\bflow\b/i;
+/** The chiral column a text names, with the brackets of its name and size, "Regis (S,S)-Whelk-O1", but not the bracket it stands in, "HPLC (Chiralpak IA)", nor the one of its conditions. */
+function columnIn(text: string): { name: string; end: number } | null {
+  for (const m of finditer(COLUMN, text)) { // bounded: one pass for each column's name in the text
+    let at = m.end;
+    for (; at < text.length; at++) { // bounded: each pass goes on in the text
+      const c = text[at];
+      if (c === ',' || c === ';' || c === ')' || (/[.:]/.test(c) && !/\S/.test(text[at + 1] ?? ''))) break;
+      if (c !== '(') continue;
+      const [inside, end] = paren(text, at);
+      if (text[end - 1] !== ')' || CONDITIONS.test(inside)) break;
+      at = end - 1;
+    }
+    // (a maker in brackets before the column: "(Daicel) Chiralpak IA")
+    if (text[at] === ')' && /^(?:daicel|regis|phenomenex)$/i.test(text.slice(m.index, at)) && COLUMN_NEXT.test(text.slice(at + 1, at + 20))) continue;
+    return { name: text.slice(m.index, at), end: at };
+  }
+  return null;
+}
+const COLUMN_NEXT = /^\s?(?:chiral(?:pak|cel)|lux|whelk|cyclobond)/i;
 const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?[nA-Za-z][\\w-]*)*');
 
 /** An er written after its ratio: "97:3 er", "97:3 e.r.". */
@@ -931,10 +952,11 @@ export function parseEe(textIn: string): Values {
   }
   const method = search(rx('\\b(HPLC|SFC|GC)\\b'), text);
   if (method) value.method = method.group(1);
-  const col = search(COLUMN, text);
-  if (col) value.column = rstrip(cleanSpace(col[0]), ' ,;.');
-  const elu = search(ELUENT, col ? text.slice(col.end) : text);
-  if (elu && !fullmatch(rx('\\d+(?:\\.\\d+)?\\s*%\\s*ee'), elu[0])) value.eluent = strip(elu[0]);
+  const col = columnIn(text);
+  if (col) value.column = rstrip(cleanSpace(col.name), ' ,;.');
+  // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)")
+  const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|purity|pure|conversion)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
+  if (elu) value.eluent = strip(elu[0]);
   const flow = search(rx('(\\d+(?:\\.\\d+)?)\\s*mL\\s*/\\s*min'), text);
   if (flow) value.flow = flow.group(1);
   const nm = search(rx('(?:λ\\s*=?\\s*)?(\\d{3})\\s*nm\\b'), text);
@@ -978,8 +1000,8 @@ function drSpans(text: string, dr: string): { value: [number, number][]; method:
 const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|using)\s[^()]{0,200}\)/gi;
 /** The same in a sentence, up to a comma or its end: "prepared from 2a (10:1 dr)", "using 2a of 10:1 dr", "the starting material had 10:1 dr". Not what a ratio was measured from. */
 const OF_ANOTHER_CLAUSE = /\b(?:(?:made|prepared|obtained|derived|starting)\s(?:from|using)|from|using|starting\smaterial|precursor)\s(?!(?:the\s|a\s|its\s)?(?:crude|chiral|integrat|(?:[\d¹³¹⁹]{1,3}[A-Z]\s)?NMR|HPLC|SFC|GC))(?:[ed]\.\s?[er]\.|\d[.,]\d|\([^()]{0,120}\)|[^.,;()]){1,120}/gi;
-/** A ratio or ee of another time: "10:1 dr before recrystallization". */
-const BEFORE_NOW = /\(?(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}\s?(?:[ed]r|[ed]\.\s?r\.)|(?:[ed]r|[ed]\.\s?r\.)\s{0,8}(?:\([^()]{1,40}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?\s?%\s?ee|ee\s?(?:\([^()]{1,40}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?\s?%)\s(?:\([^()]{1,40}\)\s?)?\(?(?:before(?!\sand\safter)|prior\sto)(?![A-Za-z])[^(),;.]{0,80}\)?/gi;
+/** A ratio or ee of another time, "10:1 dr before recrystallization", or of another material, "10:1 dr starting material". */
+const BEFORE_NOW = /\(?(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}\s?(?:[ed]r|[ed]\.\s?r\.)|(?:[ed]r|[ed]\.\s?r\.)\s{0,8}(?:\([^()]{1,40}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?\s?%\s?ee|ee\s?(?:\([^()]{1,40}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?\s?%)(?:\s|(?=\())(?:(?:\([^()]{1,40}\)\s?)?(?:\((?![^()]{0,80}\d\s?[%:]))?(?:before(?!\sand\safter)|prior\sto)(?![A-Za-z])(?:(?!\s(?:and|to|but|then)\s(?:[A-Za-z]{1,12}\s){0,3}[<≤>≥]?\s?\d)[^(),;.]){0,80}\)?|\((?:of\s)?(?:the\s)?(?:starting\smaterial|precursor)\)|of\s(?:the\s)?(?:recovered\s)?(?:starting\smaterial|precursor)(?![A-Za-z])|(?:in\s)?(?:the\s)?(?:starting\smaterial|precursor)(?=\s?(?:[),;.]|$)))/gi;
 /** Whether a part of a text gives a ratio or an ee with its label. */
 const GIVES_SELECTIVITY = /(?:\d\s?:\s?\d|%).*?(?:[^A-Za-z.](?:[ed]r|ee|de)(?![A-Za-z])|[ed]\.\s?[er]\.)|(?:[^A-Za-z.](?:[ed]r|ee|de)|[ed]\.\s?[er]\.)\s?[=:]?\s?[<≤>≥]?\s?\d/;
 /** A clause that names a procedure, a catalyst, a column or an amount before its brackets, or whose brackets start with the yield: they are the compound's own, "using GP2 (90%, 95% ee)", "from 50 mg of 2a (90%, 97:3 er)". */
@@ -989,7 +1011,11 @@ function withoutAnother(text: string): { text: string; parts: string[] } {
   const parts: string[] = [];
   const blank = (p: string): string => { parts.push(p.trim()); return ' '.repeat(p.length); };
   const out = text.replace(OF_ANOTHER, (p) => (/\d\s?:\s?\d|%/.test(p) ? blank(p) : ' '.repeat(p.length)))
-    .replace(BEFORE_NOW, blank)
+    // (a bracket opened or closed round more than this part stays)
+    .replace(BEFORE_NOW, (p) => {
+      const open = p.startsWith('(') && !p.endsWith(')') ? 1 : 0, close = p.endsWith(')') && p.split('(').length < p.split(')').length ? 1 : 0;
+      return p.slice(0, open) + blank(p.slice(open, p.length - close)) + p.slice(p.length - close);
+    })
     .replace(OF_ANOTHER_CLAUSE, (p) => (GIVES_SELECTIVITY.test(p) && !ITS_OWN_RESULT.test(p) ? blank(p) : p));
   return { text: out, parts };
 }
@@ -1001,7 +1027,7 @@ function withoutAnother(text: string): { text: string; parts: string[] } {
  */
 function unreadSelectivity(textIn: string, values: Values, inYield: boolean): string[] {
   // (what `selectivity` lists itself is left out: of another compound, and two ratios with one label)
-  const listed = inYield ? unclearRatios(textIn) : '';
+  const listed = inYield ? unclearRatios(textIn) : '', listedAt = listed ? textIn.indexOf(listed) : -1;
   const text = ratioPoints(noLongDigits(withoutAnother(textIn).text)), dr = drSpans(text, String(values.dr?.value ?? ''));
   const read = blanked(text, [...eeSpans(text), ...dr.value, ...dr.method]);
   const out: string[] = [];
@@ -1009,7 +1035,7 @@ function unreadSelectivity(textIn: string, values: Values, inYield: boolean): st
   for (const m of text.matchAll(/(?:\([^(),;]{0,60}\)|\d,(?=\d)|[^,;])+/g)) {
     let at = m.index;
     for (const part of m[0].split(/(?=\. [A-Z\d<>])/)) {
-      const left = read.slice(at, at + part.length);
+      const left = read.slice(at, at + part.length), from = at;
       at += part.length;
       if (!search(inYield ? SELECTIVITY : OTHER_SELECTIVITY, left) && !(inYield && /\d\s?:\s?\d/.test(left))) continue;
       // (only what was not read, where that is a value of its own: the "5:1 rr" of "10:1 dr 5:1 rr")
@@ -1017,7 +1043,7 @@ function unreadSelectivity(textIn: string, values: Values, inYield: boolean): st
       let own = strip(part, ' ,;.');
       if (/^[<≤>≥]?\s?\d/.test(rest)) own = strip(part.slice(left.length - left.trimStart().length, left.trimEnd().length), ' ,;.');
       if ((own.match(/\(/g)?.length ?? 0) < (own.match(/\)/g)?.length ?? 0)) own = own.replace(/\)$/, '');
-      if (listed.includes(own)) continue;
+      if (listed.includes(own) && from < listedAt + listed.length && at > listedAt) continue;
       // ("99% de" is in the yield's note already)
       if (!String(values.yield?.note ?? '').includes(own) || !search(OTHER_SELECTIVITY, own)) out.push(own);
     }
@@ -1037,7 +1063,17 @@ function drBeside(textIn: string): Values | null {
 }
 
 /** Words of a sentence about how an ee was measured. */
-const EE_METHOD = rx('\\b(?:HPLC|SFC|GC|chiral\\w*|column|min|nm|flow|detect\\w*|elut\\w*|major|minor|retention|enantiomer\\w*|temp\\w*|pressure|isocratic|ee|er|hexanes?|heptane)\\b|\\b[tT]\\s?_?\\{?[Rr]|λ|e\\.\\s?[er]\\.', 'i');
+const EE_METHOD = rx('\\b(?:HPLC|SFC|GC|chiral\\w*|column|nm|flow|detect\\w*|elut\\w*|major|minor|retention|enantiomer\\w*|isocratic|ee|er|hexanes?|heptane)\\b|\\bt\\s?_?\\{?R(?![aeiou])|\\bRt\\b|λ|e\\.\\s?[er]\\.', 'i');
+/** Words that are about the measurement too, unless the sentence says what was done with the compound: "Stored at room temperature.", "Dried under reduced pressure for 10 min.". */
+const EE_SETTING = /\b(?:min|temp\w*|pressure)\b/i;
+const DONE_WITH_IT = /\b(?:stored?|kept|dried|stirred|heated|cooled|warmed|refluxed|sonicated|concentrated|evaporated|distilled|recrystalli[sz]ed|stable|reaction|room temperature|reduced pressure)\b/i;
+const saysHow = (t: string): boolean => search(EE_METHOD, t) !== null || (EE_SETTING.test(t) && !DONE_WITH_IT.test(t));
+/** Elements (and "medium") whose names end like a cation's: an "iridium complex" or a "selenium derivative" is neutral, a sodium or lithium compound a salt. */
+const ELEMENT_IUM = /\b(?:beryllium|alumini?um|scandium|titanium|vanadium|chromium|gallium|germanium|selenium|yttrium|zirconium|niobium|technetium|ruthenium|rhodium|palladium|cadmium|indium|tellurium|hafnium|rhenium|osmium|iridium|thallium|cerium|praseodymium|neodymium|samarium|europium|gadolinium|terbium|dysprosium|holmium|erbium|thulium|ytterbium|lutetium|thorium|uranium|deuterium|medium)\b/gi;
+/** An anion in a name, "iridium(III) hexafluorophosphate", "ruthenium(II) chloride", "iridium(III) PF6". */
+const NAMED_ANION = /(?:ate|ide|ite)\b|\b(?:PF6|BF4|SbF6|AsF6|BArF\w*|OTf|NTf2|ClO4)\b|\]\s?(?:PF6|BF4|SbF6|OTf|NTf2|ClO4|Cl|Br|I)/;
+/** Whether a compound's name is a salt's: "salt", a cation's name ("triethylammonium"), or a complex's metal with an anion. */
+const namesSalt = (name: string): boolean => search(rx('ium\\b|\\bsalt\\b', 'i'), NAMED_ANION.test(name) ? name : name.replace(ELEMENT_IUM, '')) !== null;
 /** An abbreviation at a sentence's end, whose point ends no sentence. */
 const ABBREVIATED = /(?:^|[\s(])(?:[ed]\.(?:\s?[er])?|ca|approx|temp|conc|no|vs|i\.\s?d|i)$/i;
 /** The sentences of an ee's text. */
@@ -1050,18 +1086,28 @@ function sentencesOf(piece: string): string[] {
   }
   return out;
 }
-/** An ee or er with how it was measured; a purity after it, "97:3 er. Purity 98% by GC.", is not how, unless the text goes on to say. */
+/** Whether a sentence, or a part of one up to a semicolon, gives the compound's purity, "Purity 98% by GC", not the ee by another name ("enantiomeric purity") nor retention times. */
+const isPurity = (t: string): boolean => /\bpurity\b/i.test(t) && !/\b(?:enantio\w*|optical|chiral|peak)\s+purity\b|\b(?:ee|er)\b|\bt\s?_?\{?R(?![aeiou])/i.test(t);
+/** The sentences after an ee's own, each in its parts that give a purity and the rest. */
+const afterEe = (piece: string): { purity: string[]; rest: string }[] => sentencesOf(piece).slice(1).map((t) => {
+  const parts = t.split('; ');
+  return { purity: parts.filter(isPurity), rest: parts.filter((p) => !isPurity(p)).join('; ') };
+});
+/** An ee or er with how it was measured; a purity after it, "97:3 er. Purity 98% by GC.", is not how. */
 function eeOf(piece: string): Values {
-  const all = parseEe(piece), sentences = sentencesOf(piece);
-  if (!sentences.slice(1).some((t) => /\bpurity\b/i.test(t))) return all;
-  const own = parseEe(sentences.filter((t, k) => !k || !/\bpurity\b/i.test(t)).join('. '));
-  return Object.keys(own).every((k) => k === 'value') ? own : all;
+  const after = afterEe(piece);
+  const text = after.some((t) => t.purity.length) ? [sentencesOf(piece)[0], ...after.map((t) => t.rest)].filter(Boolean).join('. ') : piece, value = parseEe(text);
+  // (an ee before recrystallization, or the starting material's, is not the compound's: "94% ee before recrystallization, 99% ee after")
+  const own = value.value ? withoutAnother(text) : null;
+  if (!own?.parts.length) return value;
+  const { value: ee, ...how } = parseEe(own.text);
+  return ee ? { ...value, value: ee } : how.t_major ? how : {};
 }
-/** The sentences after an ee that no box took ("Purity 98% by GC.", "Stored at −20 °C."). */
+/** The sentences after an ee that no box took ("Purity 98% by GC.", "Stored at −20 °C."): a purity always, as no box holds it. */
 function eeOthers(piece: string, value: Values): string[] {
   const taken = Object.entries(value).filter(([k]) => k !== 'value').map(([, v]) => String(v));
-  return sentencesOf(piece).slice(1)
-    .filter((t) => (/\bpurity\b/i.test(t) ? !taken.length : !search(EE_METHOD, t) && !taken.some((v) => ratioPoints(oneSpace(t)).includes(v))) && /[\p{L}\d]/u.test(t))
+  return afterEe(piece).flatMap(({ purity, rest }) => [...purity, ...(saysHow(rest) || taken.some((v) => ratioPoints(oneSpace(rest)).includes(v)) ? [] : [rest])])
+    .filter((t) => /[\p{L}\d]/u.test(t))
     .map((t) => (/[.;]$/.test(t) ? t : t + '.'));
 }
 
@@ -1160,6 +1206,33 @@ export function isData(text: string): boolean {
   return covered > 0.6 * body.length;
 }
 
+/** What a piece is compared by with the text as printed: "er (97 to 3)" and "er =97:3" are one, whatever the order. */
+const sameRatio = (t: string): string => [...t.toLowerCase().replace(/(\d),(?=\d)/g, '$1.').replace(/(\d\s*)(?:to|\/)(?=\s*\d)/g, '$1').replace(/\b(?:of|is|was)\b|\b[sr]\s?[/:]\s?[sr]\b|[\s()[\]=,:;]/g, '')].sort().join('');
+/**
+ * The piece `own`, read at `at`, as it stands in the text as printed, `raw`. The two are as long as each other, but a ratio
+ * read as "97:3" stands a few characters from its "97 to 3": the shortest run of words and marks near it that says the same.
+ */
+function asPrinted(raw: string, at: number, own: string): string {
+  if (raw.startsWith(own, at)) return own;
+  const from = Math.max(0, at - 12), near = raw.slice(from, at + own.length + 12), want = sameRatio(own);
+  const starts = [...near.matchAll(/[^\s]/g)].map((m) => m.index).filter((k) => k <= 24 && (k === 0 || !/[\w.,]/.test(near[k - 1]) || !/\w/.test(near[k])));
+  let best = '';
+  // bounded: at most 24 starts, each over ends within 24 characters of the piece's length
+  // (a longer piece is a paragraph nothing was read of: its ends are at spaces)
+  if (own.length <= 400) for (const a of starts) for (let b = Math.max(a + 1, a + own.length - 12); b <= Math.min(near.length, a + own.length + 12); b++) {
+    if ((best && b - a >= best.length) || (/^(?:\d|\.\d)/.test(near.slice(b, b + 2)) && /\d/.test(near[b - 1])) || sameRatio(near.slice(a, b)) !== want) continue;
+    best = near.slice(a, b);
+    // (its brackets whole)
+    if (/^[^([]*[)\]]/.test(best) && /[([]/.test(near[a - 1] ?? '')) best = near[a - 1] + best;
+    if (/[([][^)\]]*$/.test(best) && /[)\]]/.test(near[b] ?? '')) best += near[b];
+  }
+  if (best) return best.trim();
+  let a = at, b = at + own.length;
+  while (a > 0 && raw[a - 1] !== ' ' && raw[a] !== ' ') a--;
+  while (b < raw.length && raw[b] !== ' ' && raw[b - 1] !== ' ') b++;
+  return raw.slice(a, b).trim();
+}
+
 /** Sort one data paragraph's values into the compound's fields (as printed); what is not recognized goes into `into.unrecognised`. */
 export function parseData(textIn: string, into: ImportedCompound): void {
   const values = into.values;
@@ -1214,9 +1287,11 @@ export function parseData(textIn: string, into: ImportedCompound): void {
   if (text !== raw) {
     let from = 0;
     into.unrecognised = into.unrecognised.map((t, k) => {
-      const own = t.replace(/\.$/, ''), at = k < kept ? -1 : text.indexOf(own, from);
-      if (at >= 0) from = at;
-      return at < 0 ? t : raw.slice(at, at + own.length) + t.slice(own.length);
+      const own = t.replace(/\.$/, ''), after = k < kept ? -1 : text.indexOf(own, from), at = k < kept || after >= 0 ? after : text.indexOf(own);
+      if (at < 0) return t;
+      from = at;
+      const printed = asPrinted(raw, at, own);
+      return printed + (printed.endsWith('.') ? '' : t.slice(own.length));
     });
   }
 }
@@ -1337,7 +1412,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (negative-mode electrospray with no ion printed is [M−H]−, as an HRMS item with no adduct is read: fields.ts defaultAdduct)
     // (a salt's anion is [M]−, as with its charge printed below; and "[M]" printed is not [M−H]−)
     if (!value.adduct && charges === 1 && !'+-−'.includes(signed || 'x') && negativeEsi(ion) && !/\[\s?M\s?\]/.test(piece)) {
-      if (formula && search(rx('ium\\b|\\bsalt\\b', 'i'), into.name)) formula += '−';
+      if (formula && namesSalt(into.name)) formula += '−';
       else value.adduct = '[M−H]−';
     }
     if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {
@@ -1407,13 +1482,15 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     if (!eeDiffer(piece)) pushAll(into.unrecognised, unreadSelectivity(sentencesOf(piece)[0], values, false));
     if (into.unrecognised[into.unrecognised.length - 1] !== piece) {
       const others = eeOthers(piece, value);
-      for (const other of withoutAnother(sentencesOf(piece)[0]).parts) if (!others.some((t) => t.includes(other))) into.unrecognised.push(other);
+      for (const other of sentencesOf(piece).flatMap((t) => withoutAnother(t).parts)) if (!others.some((t) => t.includes(other))) into.unrecognised.push(other);
       pushAll(into.unrecognised, others);
     }
     return true;
   }
   if (kind in PARSERS) {
-    const value = PARSERS[kind](piece);
+    // ("10:1 dr before recrystallization" is not what the compound has: the ratio beside it is)
+    const own = kind === 'dr' ? withoutAnother(piece) : { text: piece, parts: [] };
+    const value = PARSERS[kind](own.text);
     if (kind === 'rotation' && value.value && values.rotation?.wavelength && !value.wavelength && rotationText.has(values.rotation)) {
       // (measured at several lines: the field holds the one at the D line, as before the wavelength box, and the other is kept as text)
       into.unrecognised.push(rotationText.get(values.rotation)!);
@@ -1422,11 +1499,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     }
     if (!Object.keys(value).length) return false;
     if (kind in values) return false;
-    // ("10:1 dr before recrystallization" is not what the compound has)
-    if (kind === 'dr' && !parseDr(withoutAnother(piece).text).value) return false;
     values[kind] = value;
     // (what was read of it is kept; what no box holds is shown with the unrecognized text)
-    if (kind === 'dr') { const { left } = readDr(piece); if (left) into.unrecognised.push(left); }
+    if (kind === 'dr') { const { left } = readDr(own.text); pushAll(into.unrecognised, left ? [...own.parts, left] : own.parts); }
     if (kind === 'mp') { const { left } = readMp(piece); if (left) into.unrecognised.push(left); }
     if (kind === 'rotation') {
       rotationText.set(value, piece);

@@ -1364,7 +1364,8 @@ export class DocLayouter {
         const own = sum(laid[q].lines.map(heightOf)), feet = laid[q].lines.flatMap(lineFeet);
         for (const id of feet) ids.push(id);
         need += own + (q < p ? (paras[q].spaceAfter ?? 0) + (paras[q + 1].spaceBefore ?? 0) : 0);
-        if (need + noteArea(ids) > textH) return q === p && own <= textH;
+        // (one its own footnotes take past a page goes whole without them, but under a heading kept with it, which would be left alone)
+        if (need + noteArea(ids) > textH) return q === p && own <= textH && !(p > 0 && paras[p - 1].keepNext && !startsAnew(p));
       }
       return true;
     };
@@ -1569,7 +1570,8 @@ export class DocLayouter {
         const [h, notesOf] = need + noteArea(ids) <= textH ? [need, ids] : [hs[0], lineFeet(pl[0])];
         if (cursor + h <= textH - footArea(notesOf) + 0.01) break;
         objects.length = objectsAt;
-        rects = rectsBefore;
+        // (a copy each time: the paragraph's own figures are added to it, and it may go on to one more column)
+        rects = rectsBefore.slice();
         found.length = foundAt;
         nextColumn();
         cursor += bRoom?.above[p] ?? 0;
@@ -2335,6 +2337,7 @@ function shiftLine(l: LaidLine, dx: number, dy: number, offset: number, para: nu
     x: l.x + dx,
     pieces: l.pieces.map((g) => ({ ...g, start: g.start + offset, x: g.x + dx })),
     marker: l.marker ? { ...l.marker, start: l.marker.start + offset, x: l.marker.x + dx } : undefined,
+    ...(l.shade ? { shade: { ...l.shade, x1: l.shade.x1 + dx, x2: l.shade.x2 + dx } } : {}),
   };
 }
 

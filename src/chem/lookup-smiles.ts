@@ -20,7 +20,7 @@ export type LookedUp = FragmentResult & { lookup?: string };
 export const lookupOf = (r: LookedUp): string => r.lookup ?? r.smiles;
 
 /** A label that starts by saying its structure is racemic, "(±)-3", "rac-BINAP", "(RS)-3", "DL-3", or has a relative configuration, "rel-4a" (IUPAC Recommendations 2013, P-93). */
-const SAYS_GROUP = /^(?:\(? ?(±|\+ ?\/ ?[-−–]|[-−–] ?\/ ?\+)|\( ?(?:(rac|RS|DL|D,L|dl|d,l)|rel) ?\)|([Rr]ac[-‐‑–\s]|[Rr]acemic\b|(?:DL|dl|D,L|d,l)[-‐‑–](?!\d{3}))|rel[-‐‑–](?!\d{3}))/;
+const SAYS_GROUP = /^(?:\(? ?(±|\+ ?\/ ?[-−–]|[-−–] ?\/ ?\+)(?! ?(?:\d{0,4}\.\d|\d{1,4} ?(?:%|°|ppm\b|m?g\/|mg\b|mL\b|min\b|mol ?%|mmol\b|equiv|[mnµμ]M\b|kcal\b|kJ\b)))|\( ?(?:(rac|RS|DL|D,L|dl|d,l)|rel) ?\)|([Rr]ac[-‐‑–\s]|[Rr]acemic\b|(?:DL|dl|D,L|d,l)[-‐‑–](?!\d{3}))|rel[-‐‑–](?!\d{3}))/;
 /** A compound number that says so after it: "3-rac", "3a (rac)", "3 (±)", "S4-rel"; not "3 rel. to 4" or "3 (rac) or (R)". */
 const SAYS_AFTER = /^\(?S?\d{1,3}[a-z]?['′]{0,2}\)?(?:[-‐‑–\s]?\((?:(rac|RS|±)|rel)\)|[-‐‑–](?:(rac)|rel))(?=$|[,;:]|\s(?!\s?(?:→|->|or\b)))/;
 /** A label's text, a subscript marked as one: "(R" with a subscript S, a sulfoxide's own R, is not "(RS)". */
@@ -45,12 +45,18 @@ function saidByLabel(doc: Doc): Map<number, '&' | 'o'> {
   return out;
 }
 
-/** A molfile's structure as its mirror image: every atom across the y axis, the wedges as they are. */
-const mirrored = (molblock: string): string => molblock.split('\n').map((l) => {
-  const v3 = /^(M {2}V30 \d+ [^\s=]+ )(-?[\d.]+)( -?[\d.]+ -?[\d.]+ \d+)/.exec(l);
-  if (v3) return v3[1] + flipped(v3[2]) + l.slice(v3[1].length + v3[2].length);
-  return /^ *-?\d+\.\d{4} *-?\d+\.\d{4} *-?\d+\.\d{4} \S/.test(l) ? flipped(l.slice(0, 10).trim()).padStart(10) + l.slice(10) : l;
-}).join('\n');
+const V2_ATOM = /^ *-?\d+\.\d{4} *-?\d+\.\d{4} *-?\d+\.\d{4} \S/;
+/** A molfile's structure as its mirror image: every atom across a vertical line, the wedges as they are. A V2000 file's line is the middle of the structure, so no x grows past its ten columns ("10416.6667" has no room for a minus). */
+const mirrored = (molblock: string): string => {
+  const lines = molblock.split('\n');
+  let lo = Infinity, hi = -Infinity;
+  for (const l of lines) if (V2_ATOM.test(l)) { const x = Number(l.slice(0, 10)); lo = Math.min(lo, x); hi = Math.max(hi, x); }
+  return lines.map((l) => {
+    const v3 = /^(M {2}V30 \d+ [^\s=]+ )(-?[\d.]+)( -?[\d.]+ -?[\d.]+ \d+)/.exec(l);
+    if (v3) return v3[1] + flipped(v3[2]) + l.slice(v3[1].length + v3[2].length);
+    return V2_ATOM.test(l) ? (lo + hi - Number(l.slice(0, 10))).toFixed(4).padStart(10) + l.slice(10) : l;
+  }).join('\n');
+};
 const flipped = (x: string): string => (x.startsWith('-') ? x.slice(1) : `-${x}`);
 
 /** Does the one and/or group of a CXSMILES hold every stereocenter it has, of two or more (one alone makes no meso compound)? */

@@ -82,7 +82,7 @@ import { applyColorMods, dmlFraction, partsColorHex, systemColorHex, themeColorH
 import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
-import { DAMAGED_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
+import { DAMAGED_KEPT, DEEP_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
 import { cmlGuid, contentsSig } from './cml';
 import { GEOS, GEO_BY_ID, compoundPathId, freeformId } from '../design/geo';
 import { pagePenField } from '../design/ink';
@@ -190,6 +190,7 @@ const WARN = {
   damagedHeaders: 'A header or footer of this file was damaged and was left out; the text was read.',
   missingHeaders: 'A header or footer is missing from this file and was left out; the text was read.',
   damagedKept: DAMAGED_KEPT,
+  deepKept: DEEP_KEPT,
   damagedFonts: 'The font list of this file was damaged or missing and was left out (the fonts it names are used as the system has them); the text was read.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
   cmtWhole: 'Comments on text in a table, a text box, a footnote or an endnote were kept on the whole table or text box, or on the note\'s number.',
@@ -213,6 +214,7 @@ const WARN = {
   cellObjects: 'Pictures and structures inside table cells were left out.',
   siLinks: 'Compound numbers were added or removed since this file was saved, so their links to the SI were dropped. References ▸ Linked SI links them again.',
   cellBoxes: 'Text boxes inside table cells were left out.',
+  cellBib: 'Reference lists inside table cells were left out.',
   wmf: 'Some pictures are in the older Windows Metafile (WMF) format, which can\'t be shown here yet. They are kept, and saved back to Word unchanged.',
   pictureFx: 'Some picture effects (artistic effects, saturation, color temperature) were left off.',
   pictureShape: 'Some pictures are cut to a shape (Crop to Shape) that Chemweave doesn\'t draw, so they show as rectangles.',
@@ -231,7 +233,7 @@ const WARN = {
   drawingCrop: 'Cropping and color changes made in Word to some structures aren\'t shown here (the structures stay editable). They are saved back to Word while those structures are unchanged.',
   macros: 'This document has macros (VBA). They are never run here, and they are left out when it is saved.',
   fields: 'Some fields were kept as the text they showed.',
-  contentsLines: 'A table of contents that lists more than headings 1 to 3 was kept as the lines it showed. It no longer updates.',
+  contentsLines: 'A table of contents or figures with other lines than one made here has (its levels, styles, captions, marked entries or page numbers) was kept as the lines it showed. It no longer updates.',
   hidden: 'Hidden text is kept and saved back to Word, but isn\'t shown here.',
   hiddenCells: 'Hidden text in table cells and notes was left out.',
   drawingsAgain: 'Some large structures are shown many times in this file. Past a limit, they came in as pictures, or were left out where they had none.',
@@ -446,6 +448,19 @@ export async function readDocx(bytes: Uint8Array, deps: DocxReadDeps = {}): Prom
 function readContents(reader: DocxReader, again: (asLines: ReadonlySet<number>) => DocxReader): { doc: DocText; warnings: string[] } {
   const got = reader.read(), kept = reader.contentsKept(got.doc);
   return kept.size ? again(kept).read() : got;
+}
+
+/**
+ * Whether a text is these pieces in order, with anything between them: from its start to its end. Pieces of only spaces say
+ * nothing (one beside a field that shows nothing isn't saved), and with no others any text would do: false.
+ */
+function hasPieces(text: string, pieces: string[]): boolean {
+  if (!pieces.some((x) => x.trim())) return false;
+  const first = pieces[0].trimStart(), last = pieces[pieces.length - 1].trimEnd();
+  if (!text.startsWith(first) || !text.endsWith(last)) return false;
+  let at = first.length;
+  for (const x of pieces.slice(1, -1)) { if (!x.trim()) continue; const i = text.indexOf(x, at); if (i < 0) return false; at = i + x.length; }
+  return at <= text.length - last.length;
 }
 
 /**
@@ -1564,7 +1579,7 @@ class DocxReader {
     // (first, so a damaged font table, dropped as it is read, is not kept and written back)
     this.readFontTable();
     // (with Word's building blocks stored in the file, and its list of the people who commented)
-    this.kept = readKeptParts(this.pkg, { main: this.main, ours: (root) => root.namespaceURI === MODEL_NS, ownProp: (name) => /^ZOTERO_PREF_\d+$/.test(name), theme: true, trees: [GLOSSARY_REL, PEOPLE_REL, DOCX_REL.fontTable], damaged: () => this.warn('damagedKept') });
+    this.kept = readKeptParts(this.pkg, { main: this.main, ours: (root) => root.namespaceURI === MODEL_NS, ownProp: (name) => /^ZOTERO_PREF_\d+$/.test(name), theme: true, trees: [GLOSSARY_REL, PEOPLE_REL, DOCX_REL.fontTable], damaged: (note) => this.warn(note === DEEP_KEPT ? 'deepKept' : 'damagedKept') });
     for (const x of this.kept?.xml ?? []) {
       const guid = cmlGuid(x.xml);
       if (guid) this.cml.set(guid, x.xml);
@@ -2045,6 +2060,8 @@ class DocxReader {
         if (this.pageNext) ps[this.pageNext] = true;
         this.pageNext = false;
         ps.section = this.takeBreak();
+        // (its list right below a list of this file is a list of its own, not the next items of that one)
+        if (ps.list === 'number' && !ps.cont && ps.startAt === undefined && this.out[this.out.length - 1]?.ps.list) ps.restart = true;
       }
       const table = runs.some((q) => q.obj !== undefined && this.objects[q.obj]?.kind === 'table');
       this.out.push({ ps: cleanPara(ps), runs, mark: { font, size }, style: ps.style ?? 'Normal', contextual: false, ...(table ? { table } : {}) });
@@ -3917,6 +3934,21 @@ class DocxReader {
     // the text of the paragraph each bookmark is on (a REF field here shows a whole paragraph's)
     const markText = new Map<string, string>();
     for (const p of this.out) for (const m of p.ps.marks ?? []) if (!markText.has(m.toLowerCase())) markText.set(m.toLowerCase(), p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim());
+    // (one with fields in it, which the reference shows too: the words between them, as what a date or a page number showed is not kept)
+    const between = new Map<string, string[]>();
+    for (const p of this.out) {
+      const marks = (p.ps.marks ?? []).filter((m) => !between.has(m.toLowerCase()));
+      if (!marks.length) continue;
+      const pieces = [''];
+      let whole = true;
+      for (const r of p.runs) {
+        const kind = r.obj === undefined ? undefined : this.objects[r.obj]?.kind;
+        if (r.obj === undefined) pieces[pieces.length - 1] += r.text;
+        else if (kind === 'field' || kind === 'si' || kind === 'form' || kind === 'cite') pieces.push('');
+        else if (kind === 'seq' || kind === 'ref') whole = false;
+      }
+      for (const m of marks) between.set(m.toLowerCase(), whole && pieces.length > 1 ? pieces : []);
+    }
     const labels = this.refLabels();
     for (const ref of this.refs) {
       const seq = this.markSeq.get(ref.mark.toLowerCase());
@@ -3927,7 +3959,7 @@ class DocxReader {
       // a bookmark's page, or "above" or "below" it: a field showing it
       else if (marked && (ref.page || ref.above)) this.objects[ref.id] = { kind: 'field', code: ref.page ? 'pageref' : 'abovebelow', target: ref.mark };
       // a bookmark's text, when it is its whole paragraph (else Word's text, as a bookmark here is a paragraph)
-      else if (marked && ref.text.trim() && [markText, labels.paras].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim())) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
+      else if (marked && ref.text.trim() && ([markText, labels.paras].some((m) => m.get(ref.mark.toLowerCase()) === ref.text.trim()) || hasPieces(ref.text.trim(), between.get(ref.mark.toLowerCase()) ?? []))) this.objects[ref.id] = { kind: 'field', code: 'ref', target: ref.mark };
       else { plain.set(ref.id, ref.text); delete this.objects[ref.id]; }
     }
     // (one showing a paragraph's number, a heading's say: Word's field, showing the number Word last gave it, so Word still updates it)
@@ -4610,6 +4642,75 @@ class DocxReader {
   }
 
   private pictureLooks = new Map<string, string | null>();
+  /** The drawings of our part already given to a ChemDraw object, the parts whose objects have theirs, and which each got. */
+  private drawingsTaken = new Set<OurDrawing>();
+  private drawingsGiven = new Set<Document>();
+  private drawingOf = new Map<Element, OurDrawing>();
+
+  private partsGiven = new Set<string>();
+
+  /** The ChemDraw objects of a part (each w:object's first, as `vml` reads it), with their CDX's print and alt text. */
+  private chemdrawsIn(doc: Document, part: string): OurOle[] {
+    const out: OurOle[] = [];
+    for (const object of Array.from(doc.getElementsByTagNameNS('*', 'object'))) {
+      const ole = object.getElementsByTagNameNS('*', 'OLEObject')[0], id = ole && rAttr(ole, 'id');
+      if (!id || !isChemDraw(ole.getAttribute('ProgID') ?? '') || object.closest('Fallback')) continue;
+      const rel = this.pkg.rels(part).get(id), print = rel && !rel.external ? this.chemdrawIn(rel.target)?.print : undefined;
+      if (print) out.push({ ole, print, alt: writtenAlt(object.getElementsByTagNameNS('*', 'shape')[0]?.getAttribute('alt')?.trim() ?? '') });
+    }
+    return out;
+  }
+
+  /** Those of the parts whose objects have no drawings yet. */
+  private laterChemdraws(): OurOle[] {
+    const types: string[] = [DOCX_REL.header, DOCX_REL.footer, DOCX_REL.footnotes, DOCX_REL.endnotes], out: OurOle[] = [];
+    const parts = new Set([this.main, ...[...this.pkg.rels(this.main).values()].filter((r) => !r.external && types.includes(r.type)).map((r) => r.target)]);
+    for (const part of parts) {
+      if (this.partsGiven.has(part)) continue;
+      // (a part that can't be read is told of when its turn comes)
+      try { const doc = this.pkg.xml(part); if (doc) pushAll(out, this.chemdrawsIn(doc, part)); } catch { /* none of it */ }
+    }
+    return out;
+  }
+
+  /**
+   * Which of our drawings each ChemDraw object of a part is. The same structure saved twice has one CDX, so those are told apart by
+   * their alt text where it says which (as many objects as drawings have it); the rest are, in order, the drawings left. Only with
+   * more objects than drawings is one taken for a copy (of the drawing whose alt text it has), not for one whose alt text was changed.
+   * The drawings that objects of parts not read yet (the text, read after its headers) say they are stay theirs.
+   */
+  private giveDrawings(of: Element): void {
+    const doc = of.ownerDocument;
+    if (this.drawingsGiven.has(doc)) return;
+    this.drawingsGiven.add(doc);
+    const group = <T>(list: T[], key: (x: T) => string): Map<string, T[]> => { const m = new Map<string, T[]>(); for (const x of list) { const k = key(x), at = m.get(k); if (at) at.push(x); else m.set(k, [x]); } return m; };
+    const drawings = group(Object.values(this.model?.drawings ?? {}).filter((d): d is OurDrawing => !!d?.cdx && !!d.contents && !this.drawingsTaken.has(d)), (d) => d.cdx!);
+    this.partsGiven.add(this.part);
+    const oles = this.chemdrawsIn(doc, this.part), later = new Map<string, number>(), key = (o: OurOle): string => `${o.print} ${o.alt}`;
+    if ([...drawings.values()].some((ds) => ds.length > 1)) for (const o of this.laterChemdraws()) later.set(key(o), (later.get(key(o)) ?? 0) + 1);
+    for (const [print, objects] of group(oles, (o) => o.print)) {
+      // (without those that objects of other parts say they are)
+      const mine = (drawings.get(print) ?? []).filter((d) => { const k = `${print} ${writtenAlt(d.alt ?? '')}`, n = later.get(k) ?? 0; if (n) later.set(k, n - 1); return !n; });
+      const byAlt = group(mine, (d) => writtenAlt(d.alt ?? ''));
+      const give = (o: OurOle, d: OurDrawing) => { this.drawingOf.set(o.ole, d); this.drawingsTaken.add(d); };
+      for (const [alt, same] of group(objects, (o) => o.alt)) { const ds = byAlt.get(alt); if (ds?.length === same.length) same.forEach((o, i) => give(o, ds[i])); }
+      let rest = objects.filter((o) => !this.drawingOf.has(o.ole));
+      const left = mine.filter((d) => !this.drawingsTaken.has(d));
+      if (rest.length > left.length) {
+        let more = rest.length - left.length;
+        const met = new Map<string, number>();
+        for (const o of rest) {
+          const ds = byAlt.get(o.alt), n = met.get(o.alt) ?? 0;
+          if (!ds) continue;
+          met.set(o.alt, n + 1);
+          if (n < ds.length) give(o, ds[n]); else if (more-- > 0) this.drawingOf.set(o.ole, ds[0]);
+        }
+        rest = rest.filter((o) => !this.drawingOf.has(o.ole));
+      }
+      const free = left.filter((d) => !this.drawingsTaken.has(d));
+      rest.slice(0, free.length).forEach((o, i) => give(o, free[i]));
+    }
+  }
 
   private relTarget(id: string | null): string | null {
     if (!id) return null;
@@ -4733,9 +4834,14 @@ class DocxReader {
     if (!drawings) return false;
     const inside = this.chemdrawIn(this.relTarget(rAttr(ole, 'id')));
     if (!inside) return false;
-    // (the same structure saved twice has one CDX: the one whose alt text this has, where one does)
-    const descr = shape?.getAttribute('alt')?.trim() ?? '', same = Object.values(drawings).filter((d) => d?.cdx === inside.print && d.contents);
-    const m = same.find((d) => d.alt !== undefined && plainAlt(d.alt) === plainAlt(descr)) ?? same[0];
+    // (one that got none, as one more copy of a drawing also in another part: the one whose alt text it has, where one does)
+    this.giveDrawings(ole);
+    const descr = shape?.getAttribute('alt')?.trim() ?? '';
+    let m = this.drawingOf.get(ole);
+    if (!m) {
+      const same = Object.values(drawings).filter((d) => d?.cdx === inside.print && d.contents);
+      m = same.find((d) => d.alt !== undefined && plainAlt(d.alt) === plainAlt(descr)) ?? same[0];
+    }
     if (!m) return false;
     if (!this.mayUseDrawing(m)) { this.warn('drawingTooLarge'); return false; }
     const natural = shownSize({ w: m.w, h: m.h }, 1, this.textW);
@@ -5410,7 +5516,7 @@ class DocxReader {
     const kept = runs.filter((r) => {
       const o = r.obj !== undefined ? this.objects[r.obj] : undefined;
       if (!o) return true;
-      if (o.kind === 'textbox' || o.kind === 'bib') { this.warn('cellBoxes'); return false; }
+      if (o.kind === 'textbox' || o.kind === 'bib') { this.warn(o.kind === 'bib' ? 'cellBib' : 'cellBoxes'); return false; }
       if ((o.kind === 'drawing' || o.kind === 'picture') && o.float) this.objects[r.obj!] = withFloat(o, undefined);
       return true;
     });
@@ -6252,9 +6358,14 @@ export function turnInGroup(inner: Turn, outer: Turn): Turn {
 }
 
 /** Alt text as it is compared: its spaces one space each, without the characters no XML file can hold. */
+/** A ChemDraw object in a Word file, with its CDX's print and its alt text. */
+type OurOle = { ole: Element; print: string; alt: string };
+type OurDrawing = NonNullable<DocxModel['drawings'][number]>;
 const plainAlt = (t: string): string => t.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim();
 /** The alt text written for a structure with none of its own (structureAltText). */
 const MADE_ALT = /^Chemical structure( \(SMILES\): | or scheme$)/;
+/** An alt text to compare, none for one made so. */
+const writtenAlt = (t: string): string => (MADE_ALT.test(t) ? '' : plainAlt(t));
 /**
  * The alt text one of our drawings has now, given what Word has for it (`descr`) and what was written (`written`, not in older
  * files). Its structures' own stays while Word has what was written; one changed or taken off in Word takes its place, so

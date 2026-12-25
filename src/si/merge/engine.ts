@@ -113,12 +113,12 @@ export interface Ver { key: string; reg: Reg; value: string | null; entry: Entry
 interface Group { d: Deletion; entry: Entry; ord: number; since: number; of: Ver[]; with: Ver[]; contested: boolean; first: number; wins: boolean; touches: Ver[]; letGo: ReadonlySet<string>; kind: 'folder' | 'file' | 'row' }
 
 const idOf = (v: Ver): string => v.entry?.id ?? '';
-const seqOf = (e: Entry): number => Number(e.id.slice(e.id.lastIndexOf('.') + 1));
+export const seqOf = (e: Entry): number => Number(e.id.slice(e.id.lastIndexOf('.') + 1));
 /** Whether `e` was made by someone who had `was` already. */
 export const hasSeen = (e: Entry, was: Entry): boolean => e.who === was.who || (e.saw[was.who] ?? 0) >= seqOf(was);
 const apart = (a: Entry | null, b: Entry | null): boolean => !!a && !!b && !hasSeen(a, b) && !hasSeen(b, a);
 /** Whether `b` is one of the versions `a` replaced, directly or by way of others. */
-function replaces(a: Ver, b: Ver): boolean {
+export function replaces(a: Ver, b: Ver): boolean {
   if (a.over.includes(b)) return true;
   const seen = new Set<Ver>(), left = [...a.over];
   for (let v = left.pop(); v; v = left.pop()) {
@@ -431,7 +431,8 @@ export class State {
     const { undo } = v;
     if (undo?.reg.type !== 'resolved' || undo.value === null || !flagIn(undo.value)) return false;
     const at = flagOf(undo.reg.item), was = this.version(at, idOf(undo));
-    return !!was && this.versions(at).some((x) => !!x.entry && !x.undo && replaces(x, was) && !hasSeen(x.entry, v.entry!));
+    // (that it was flagged again counts no more once it was taken back)
+    return !!was && this.versions(at).some((x) => !!x.entry && !x.undo && replaces(x, was) && !hasSeen(x.entry, v.entry!) && !this.versions(at).some((y) => y.undo === x && y.entry && hasSeen(v.entry!, y.entry)));
   }
   /** The versions of a register that waited for a decision when someone deleted what it is in, and that they did not have before them: nobody decided about those. */
   #waitingFor(e: Entry, key: string): Ver[] {
@@ -486,7 +487,15 @@ export class State {
       } else {
         look(v.key, (x) => x.value !== null);
         // (a thread that goes as its comment is put back in the field, which was flagged again)
-        if (reg.item.startsWith(':chemweave-flags.json#/threads/')) { const at = flagOf(reg.item); if (g.entry.changes.some((c) => c.key === at && c.undo !== undefined)) look(at, (x) => x.value !== null); }
+        if (reg.item.startsWith(':chemweave-flags.json#/threads/')) {
+          const at = flagOf(reg.item);
+          // (both put the same comment there again: nothing to decide)
+          const put = (x: Ver | undefined): string | null => (x?.undo ? (x.undo.over.find((o) => o.value !== null)?.value ?? null) : (x?.value ?? null)), own = put(this.version(at, g.entry.id));
+          const isSame = (x: Ver): boolean => own !== null && put(x) === own;
+          if (g.entry.changes.some((c) => c.key === at && c.undo !== undefined)) { const had = new Set(out); look(at, (x) => x.value !== null); for (const x of out) if (!had.has(x) && isSame(x)) out.delete(x); }
+          // (or that it was resolved was taken back, which puts its comment in the field again)
+          for (const x of this.versions(at)) if (x.entry && x.undo?.value === null && x.undo.entry && unseen(x.entry) && hasSeen(g.entry, x.undo.entry) && puts(x) && !isSame(x) && x.undo.over.some((o) => o.value !== null)) out.add(x);
+        }
         const inside = (k: string): boolean => reg.type === 'file' || k.startsWith(`${reg.item}/`) || k.startsWith(`${reg.item}@`);
         for (const l of [f.paras, f.values, ...[...f.parts.values()].flatMap((x) => Object.values(x))]) for (const k of l) if (k !== v.key && inside(k)) { const t = regOf(k)!.type; look(k, t === 'row' || t === 'col' ? (x) => x.value !== null : undefined); }
       }
@@ -627,8 +636,8 @@ export class View {
   isHidden(v: Ver): boolean { return this.#out.has(v); }
   /** Whether someone went back on it. */
   isTakenBack(v: Ver): boolean { return this.#back.has(v); }
-  /** A deletion that waits, of something that isn't there anyway: nothing to decide. */
-  isQuiet(g: Group): boolean { return !g.of.some((v) => this.has(v.reg)); }
+  /** A deletion that waits, of something that isn't there anyway: nothing to decide (but whether what someone put in a file's place is there still is). */
+  isQuiet(g: Group): boolean { return !g.of.some((v) => this.has(v.reg) || (v.reg.type === 'file' && v.value !== null && (!v.reg.owner || this.where(v.reg.owner) === 'live'))); }
   /** Whether what a deletion was of is there: its folder in the project, or its file. */
   has(r: Reg): boolean {
     if (r.owner && this.where(r.owner) !== 'live') return false;

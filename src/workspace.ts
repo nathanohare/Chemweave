@@ -30,7 +30,7 @@ import { chemFormatOf, FOREIGN_EXTENSIONS, queryNotes, readScene, sceneToDoc, wr
 // the PowerPoint writer loads the first time slides are saved
 import type { PptxOptions } from './io/pptx-write';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipHas } from './io/ooxml';
-import { pathKey, samePath } from './io/same-path';
+import { pathKey, samePath, sameRef } from './io/same-path';
 import { askOpen, shownPath } from './ui/confirm';
 import { onOtherComputerThan } from './io/network-place';
 import { isOwnWorkspace, rememberOwnWorkspace } from './io/own-workspaces';
@@ -39,8 +39,8 @@ import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff
 import { hasChangesAnywhere } from './document/revisions';
 import { adoptSaved } from './io/document-file';
 import {
-  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, savesAsDownload, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion, saveQuestionOpen,
-  showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf, sameFile, fileThereAlready,
+  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion, saveQuestionOpen,
+  showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf, sameFile, fileThereAlready, savesInBrowser,
 } from './io/files';
 import type { OpenFiles } from './io/save-copy';
 import type { FileStamp } from './keep/recovery';
@@ -845,12 +845,28 @@ export class Workspace {
     }
   }
 
+  /** The tab, or once it is closed, the window that has taken over what it held (that window's own, and so on). */
+  private heirOf(tab: Tab): Tab {
+    for (let h = this.heirs.get(tab); h && !this.tabs.includes(tab); h = this.heirs.get(tab)) tab = h;
+    return tab;
+  }
+
+  /** The tab a save of `tab` was for: the window that took over its file while it was written (handOver), which then has the file as this save left it. */
+  private savedFor(tab: Tab, was: FileRef): Tab {
+    const heir = this.heirOf(tab);
+    if (heir === tab || !(heir.ref === was || sameRef(heir.ref, was) || sameRef(heir.ref, tab.ref))) return tab;
+    Object.assign(heir, { ref: tab.ref, name: tab.name, stamp: tab.stamp, stampUnknown: tab.stampUnknown, savedAt: tab.savedAt, savedHow: tab.savedHow, savedEdits: tab.savedEdits, dirty: tab.dirty });
+    delete heir.wordInside;
+    return heir;
+  }
+
   /** The tab owning a file is closing while other windows of its document are open: the next window takes over the file. */
   private handOver(main: Tab): Tab | null {
     const next = this.tabs.find((w) => w.windowOf === main);
     if (!next) return null;
     next.windowOf = null;
     Object.assign(next, { ref: main.ref, name: main.name, stamp: main.stamp, stampUnknown: main.stampUnknown, autoSave: main.autoSave, savedAt: main.savedAt, savedHow: main.savedHow, savedEdits: main.savedEdits, dirty: main.dirty });
+    if (main.wordInside) next.wordInside = true;
     for (const w of this.tabs) if (w.windowOf === main) w.windowOf = next;
     // (a save of the file not over yet, on a drive that stopped answering: this window's saves wait for it too, or its older contents could land last)
     const under = this.writing.get(main);
@@ -1244,7 +1260,7 @@ export class Workspace {
     const was = this.active;
     for (let t of tabs) {
       // (closed meanwhile, another window of the document has what it held)
-      for (let h = this.heirs.get(t); h && !this.tabs.includes(t); h = this.heirs.get(t)) t = h;
+      t = this.heirOf(t);
       while (this.tabs.includes(t) && t.dirty && t.ref.kind === 'none') {
         // (typing held in a cell by a data validation alert would be lost: asked about from where it is then)
         if (t !== this.active && !this.hooks.typingHeld?.(this.active)) this.activate(t);
@@ -2078,13 +2094,14 @@ export class Workspace {
     // (a CSV or SD file that would leave something out is offered as a workbook first, as its copy in a workspace is)
     const lost = tab.book && VALUES_FILES.has(ext) ? valuesFileLeavesOut(tab.book, ext) : '';
     let workbook = lost !== '', asked = false;
-    // (a browser with no Save window downloads the name offered: the question about keeping the
-    // format comes first there, and is not asked again as the file is written)
-    if (workbook && !asWorkbook && this.hooks.valuesFile && savesAsDownload()) {
+    // (in a browser the question about keeping the format comes first, and is not asked again as the file is
+    // written: one with no Save window downloads the name offered, and one with it empties the file chosen there
+    // at once, so Cancel after it would leave that file with nothing in it)
+    if (workbook && !asWorkbook && this.hooks.valuesFile && savesInBrowser()) {
       const answer = await this.hooks.valuesFile(tab.name, ext === 'csv' ? 'csv' : 'sd', lost);
       if (answer === 'cancel' || !this.tabs.includes(tab)) return this.tellUnsaved(said);
       workbook = answer === 'save-as';
-      asked = true;
+      asked = !workbook;
     }
     const first = (tab.wordInside ? DOCX : workbook ? (tab.book!.macros ? XLSM : XLSX) : types.find((t) => t.extension === (ext === 'sd' ? SDF.extension : ext))) ?? (tab.book?.macros ? XLSM : types[0]);
     const target = await saveFileDialog(withExtension(suggest, first.extension), [first, ...types.filter((t) => t !== first)]).catch(async (e) => { await showError(String(e)); return null; });
@@ -2111,7 +2128,9 @@ export class Workspace {
       }
     }
     const more = (await this.hooks.beforeSaveAs?.(tab, target.name)) ?? [];
-    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked, false, end);
+    // (another format chosen in the Save window than the one asked about is asked about on its own)
+    const kind = (e: string) => (e === 'sd' ? 'sdf' : e);
+    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked && kind(extensionOf(target.name)) === kind(ext), false, end);
   }
 
   /** The picture note AutoSave last said for each tab (said once for each note, again when a different one comes). */
@@ -2194,7 +2213,11 @@ export class Workspace {
         const lost = VALUES_FILES.has(ext) ? valuesFileLeavesOut(tab.book, ext) : '';
         if (lost && !asked && this.hooks.valuesFile) {
           const answer = await this.hooks.valuesFile(name, ext === 'csv' ? 'csv' : 'sd', lost);
-          if (answer === 'cancel') return false;
+          if (answer === 'cancel') {
+            // (the format was chosen in the browser's Save window, which had emptied the file by then)
+            if (ref.kind === 'handle' && ref !== tab.ref) this.hooks.flash(`${name} was not saved. It is empty now: the browser empties a file as it is chosen in its Save window.`, 9000);
+            return false;
+          }
           if (answer === 'save-as') { this.workbookChosen.add(tab); return 'save-as'; }
         }
         if ((ext === 'xlsx' || ext === 'xlsm') && VALUES_FILES.has(extensionOf(tab.name)) && excelLimitNote(tab.book) && this.hooks.excelLimit && !(await this.hooks.excelLimit(name))) return false;
@@ -2237,7 +2260,7 @@ export class Workspace {
       }
       if (own === 'new' && fileThereAlready(e)) throw e;
       const msg = `Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`;
-      if (auto) this.hooks.autoSaveFailed?.(tab, msg);
+      if (auto) this.hooks.autoSaveFailed?.(this.heirOf(tab), msg);
       else await showError(msg);
       return false;
     }
@@ -2258,8 +2281,11 @@ export class Workspace {
     tab.stamp = await stampOf(ref);
     // (one that couldn't be taken leaves the file unchecked: the next save asks, as an SI project's does)
     tab.stampUnknown = !tab.stamp && (ref.kind === 'path' || ref.kind === 'handle');
-    this.syncWindows(tab);
-    this.hooks.saved?.(tab, typeof enc.data === 'string' ? new TextEncoder().encode(enc.data) : enc.data, how, was);
+    // (typed in while its stamp was read, in another window too: that is unsaved)
+    if (!drawing) tab.dirty = (tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits) !== edits;
+    const of = this.savedFor(tab, was);
+    this.syncWindows(of);
+    this.hooks.saved?.(of, typeof enc.data === 'string' ? new TextEncoder().encode(enc.data) : enc.data, how, was);
     if (ref.kind === 'path' && !this.quiet) this.hooks.remember?.(ref.path);
     else if (ref.kind === 'handle' && !this.quiet) this.hooks.rememberHandle?.(ref.handle);
     this.hooks.changed();

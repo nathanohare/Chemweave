@@ -9,7 +9,7 @@ import * as rt from '../richtext';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import { COL_GAP, type DocObject, type DocText, type SectionBreak } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
-import { DocBuilder, fromCp1252, headingId } from './doc-build';
+import { DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, shortMark, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
 import { equationText } from './phonetic';
 import { hyperlinkParts } from './field-link';
@@ -21,6 +21,8 @@ import { trimEndNewlines } from '../text/space-runs';
 export { isDoc } from './doc-sniff';
 
 /** Word's 16 standard colours (ico), by index. */
+/** The longest text a note's typed mark is looked for in. */
+const MAX_TYPED_MARK = 40;
 const ICO = [undefined, '#000000', '#0000ff', '#00ffff', '#00ff00', '#ff00ff', '#ff0000', '#ffff00', '#ffffff', '#000080', '#008080', '#008000', '#800080', '#800000', '#808000', '#808080', '#c0c0c0'];
 
 /** Automatic text color ([MS-DOC] Ico 0, and cvAuto of COLORREF). */
@@ -250,15 +252,15 @@ const NFC_FORMAT: Record<number, NumFormat> = { 0: 'decimal', 1: 'upperRoman', 2
  * (kept in its id) with the levels' formats; none when it is the usual 1. a. i.
  */
 function schemeOfLevels(levels: ListLevel[], at: number): { scheme?: string } {
-  // (a level with no number placeholder in its text isn't one that can be worked out: the usual 1. a. i.)
-  if (!levels[at]?.text.includes('%')) return {};
+  // (a level with no text at all isn't one that can be worked out: the usual 1. a. i.; one with only words, Part, shows them)
+  if (!levels[at]?.text) return {};
   const fmtOf = (l: ListLevel): NumFormat | null => (l.nfc === NFC_BULLET || l.nfc === NFC_NONE ? null : NFC_FORMAT[l.nfc] ?? 'decimal');
   const same = (l: ListLevel | undefined, i: number, sc: (typeof LIST_SCHEMES)[number]) => !!l && fmtOf(l) === sc.levels[i].fmt && l.text === sc.levels[i].text;
   const fits = LIST_SCHEMES.filter((sc) => same(levels[at], at, sc));
   const whole = fits.find((sc) => levels.every((l, i) => !fmtOf(l) || i > 8 || same(l, i, sc)));
   let id: string | null | undefined = whole?.id;
   if (id === undefined && levels[at] && fmtOf(levels[at])) {
-    id = ownSchemeId(LIST_SCHEMES[0].levels.map((d, i) => { const l = levels[i], f = l && fmtOf(l); return l && f ? { fmt: f, text: l.text.includes('%') ? l.text : d.text } : undefined; }));
+    id = ownSchemeId(LIST_SCHEMES[0].levels.map((d, i) => { const l = levels[i], f = l && fmtOf(l); return l && f ? { fmt: f, text: i === at || (l.text && !/[\t|]/.test(l.text)) ? l.text : d.text } : undefined; }));
   }
   id ??= fits[0]?.id;
   return id ? { scheme: id } : {};
@@ -267,6 +269,9 @@ function schemeOfLevels(levels: ListLevel[], at: number): { scheme?: string } {
 /** The most fields kept open at once; when one more begins, the outermost is let go (what it shows is kept, not its link). */
 const MAX_FIELD_DEPTH = 64;
 
+/** Where the reading of a field's instruction is: after a backslash, in a switch (\up 5), in quotes in one (\* "Font:Arial (a)"), after a backslash there, or in what a switch's brackets hold; none before its first switch. */
+type CodeAt = 'slash' | 'switch' | 'quotes' | 'escaped' | 'text';
+
 /**
  * The fields being read in a stretch of text ([MS-DOC] 2.4.1 fields: begin 0x13, separator 0x14, end 0x15). The
  * innermost field still in its instruction, and the innermost link, are kept as stacks of their own, so each character
@@ -274,9 +279,9 @@ const MAX_FIELD_DEPTH = 64;
  * What a field met in an outer field's instruction shows is part of that instruction, not text.
  */
 class FieldStack {
-  private all: { inCode: boolean; code: string; seen: string; link?: string; /** Where its result starts. */ from?: number }[] = [];
+  private all: { inCode: boolean; code: string; seen: string; link?: string; /** Where its result starts. */ from?: number; /** How what is read of its instruction stands to a switch: see codeChar. */ sw?: CodeAt }[] = [];
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
-  private codes: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
+  private codes: FieldStack['all'] = [];
   private links: { inCode: boolean; code: string; seen: string; link?: string }[] = [];
   /**
    * The outermost fields let go past the cap, in the order they began: each is true while still in its instruction. It is the outermost
@@ -286,7 +291,7 @@ class FieldStack {
   /** How many of those are still in their instruction (what is read in one then is that instruction, not text). */
   private goneInCode = 0;
   /** Where the instruction of a field let go is read to and dropped. */
-  private sink = { inCode: true, code: '', seen: '' };
+  private sink: FieldStack['all'][number] = { inCode: true, code: '', seen: '' };
 
   get length(): number { return this.all.length + this.goneCode.length; }
 
@@ -303,19 +308,24 @@ class FieldStack {
   }
 
   /** The innermost field's result starts, at character `at` of the text. */
-  separate(at: number): void {
+  /** The innermost field's result starts, at character `at` of the text: where the reading goes on from (past the spaces that are all an EQ field's result has: that is no result). */
+  separate(at: number, chars: readonly { ch: string }[], marked: ReadonlyMap<number, unknown>): number {
     const f = this.all[this.all.length - 1];
     if (!f) {
       const last = this.goneCode.length - 1;
       if (this.goneCode[last]) { this.goneCode[last] = false; this.goneInCode--; }
-      return;
+      return at;
     }
-    if (!f.inCode) return;
+    if (!f.inCode) return at;
     f.inCode = false;
     f.from = at;
     this.codes.pop();
     f.link = hyperlinkOf(f.code);
     if (f.link) this.links.push(f);
+    let k = at + 1;
+    // (one a bookmark starts at is read)
+    while (/^[ \t\u00a0\u3000]$/.test(chars[k]?.ch ?? '') && !marked.has(k)) k++;
+    return k > at + 1 && chars[k]?.ch === '\x15' && equationText(f.seen) ? (f.from = k - 1) : at;
   }
 
   /** The end of the innermost field, at character `at`; the instruction (what of it is neither deleted nor hidden) of one with no result, or an empty one. */
@@ -328,7 +338,7 @@ class FieldStack {
   }
 
   /** Text read now is part of this field's instruction (the innermost field still in its code), or none. */
-  code(): { code: string; seen: string } | undefined {
+  code(): FieldStack['all'][number] | undefined {
     const f = this.codes[this.codes.length - 1];
     if (f || !this.goneInCode) return f;
     this.sink.code = this.sink.seen = '';
@@ -1001,6 +1011,9 @@ class DocReader {
     return out.sort((a, b) => a.from - b.from);
   }
 
+  /** How many characters of the text each mark typed by hand takes, by its place (0 for a picture, which stays). */
+  private typedMarks = new Map<number, number>();
+
   /** The footnotes' text (each a note object), by the place of its mark in the text. */
   private footnotes(ref: { fc: number; lcb: number }, txt: { fc: number; lcb: number }, ccpText: number, ccpFtn: number, chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[], bookmarks: Map<number, string[]>): Map<number, DocObject> {
     const out = new Map<number, DocObject>();
@@ -1015,6 +1028,8 @@ class DocReader {
     let again = read.length;
     for (let i = 0; i < n; i++) {
       const at = this.u32(t, ref.fc + 4 * i);
+      // (its FRD, after the places, [MS-DOC] 2.9.72: 0 for a mark typed by hand, which stands in the text itself)
+      const typed = this.u16(t, ref.fc + 4 * (n + 1) + 2 * i) === 0 && at < ccpText && (chars[at]?.ch ?? '') > ' ';
       const a = ccpText + this.u32(t, txt.fc + 4 * i), b = ccpText + this.u32(t, txt.fc + 4 * (i + 1));
       const runs: TextRun[] = [];
       /** Each paragraph's end and line break in the note, in order: whether it is a line break. */
@@ -1033,16 +1048,16 @@ class DocReader {
         const { ch, fc } = chars[cp];
         const code = ch.charCodeAt(0);
         if (code === 0x13) { fields.begin(); continue; }
-        if (code === 0x14 && fields.length) { fields.separate(cp); continue; }
+        if (code === 0x14 && fields.length) { cp = fields.separate(cp, chars, bookmarks); continue; }
         const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
         if (code === 0x15 && fields.length) {
           const text = this.overlaid(fields, c, cp), link = fields.link();
-          if (text) runs.push({ ...this.look(c), ...(link ? { link } : {}), text });
+          if (text) runs.push({ ...this.shownChar(c, ' ').look, ...(link ? { link } : {}), text });
           continue;
         }
         // (what a field in an outer field's instruction shows is part of that instruction, not text)
         const field = fields.code();
-        if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += ch; continue; }
+        if (field) { field.code += ch; if (!c.deleted && !c.hidden) this.readCode(c, ch, field); continue; }
         if (c.deleted || c.hidden) continue;
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
         // (a line break, 0x0B, ends a line of the paragraph: the next is a soft line of it, as in the text)
@@ -1056,9 +1071,34 @@ class DocReader {
         runs.push({ ...shown.look, ...(link ? { link } : {}), text: shown.text });
       }
       let r = rt.normalizeRuns(runs);
+      let mark = '', cut = 0;
+      if (typed) {
+        // (nothing says how long it is: as much of the text there as the note starts with too, where Word types it again; else what looks the same there)
+        const said = rt.plainText(r).trimStart(), end = Math.min(ccpText, chars.length, i + 1 < n ? this.u32(t, ref.fc + 4 * (i + 1)) : ccpText, at + MAX_TYPED_MARK);
+        const lookAt = (k: number) => lookup(chp, chars[k].fc), one = lookAt(at);
+        let there = '', alike = 0;
+        // budget: at most MAX_TYPED_MARK characters
+        for (let k = at; k < end && chars[k].ch > ' '; k++) {
+          there += this.shownChar(this.chpAt(lookAt(k) ?? NO_CHP, lookup(pap, chars[k].fc)), chars[k].ch).text || ' ';
+          if (lookAt(k) === one && alike === k - at) alike++;
+        }
+        let same = 0;
+        while (same < there.length && there[same] === said[same]) same++;
+        // (as long as the text goes on in that look, it is no mark of its own: its first character)
+        const long = same || (alike <= MAX_NOTE_MARK ? alike : /[\ud800-\udbff]/.test(there[0] ?? '') ? 2 : 1);
+        // (a picture of a font such as Wingdings is no character to number the note by: it stays, and the note has its number before it)
+        const whole = there.slice(0, long).trim();
+        if (whole && !/[\ue000-\uf8ff]/.test(whole)) {
+          mark = shortMark(whole);
+          if (mark !== whole) this.warnings.add(LONG_MARK_NOTE);
+          this.typedMarks.set(at, long);
+        } else this.typedMarks.set(at, 0);
+        cut = same;
+      }
       const text = rt.plainText(r);
-      const trimmed = trimEndNewlines(text.trimStart());
-      const lead = text.length - text.replace(/^\s+/, '').length;
+      const start = text.length - text.trimStart().length + cut;
+      const trimmed = trimEndNewlines(text.slice(start).trimStart());
+      const lead = text.length - text.slice(start).trimStart().length;
       r = rt.sliceRuns(r, lead, lead + trimmed.length);
       // (each paragraph after the first follows a break: those cut from its start are passed over)
       const skipped = text.slice(0, lead).split('\n').length - 1;
@@ -1066,7 +1106,7 @@ class DocReader {
       const paras: ParaStyle[] = [{}, ...after.map((soft): ParaStyle => (soft ? { soft: true } : {}))];
       // (one on a line cut from the note's start or end is on the first or last line kept)
       for (const m of marks) (paras[Math.max(0, Math.min(paras.length - 1, m.line - skipped))].marks ??= []).push(m.name);
-      out.set(at, { kind: 'note', runs: r.length ? r : [{ text: '' }], ...(marks.length || after.some(Boolean) ? { paras } : {}) });
+      out.set(at, { kind: 'note', runs: r.length ? r : [{ text: '' }], ...(marks.length || after.some(Boolean) ? { paras } : {}), ...(mark ? { mark } : {}) });
     }
     return out;
   }
@@ -1082,9 +1122,59 @@ class DocReader {
     const code = fields.end(at), got = code !== undefined ? equationText(code) : null;
     if (!got || c.deleted || c.hidden) return '';
     const outer = fields.code();
-    if (outer) { outer.code += got.text; outer.seen += got.text; return ''; }
+    if (outer) {
+      outer.code += got.text;
+      // (in another equation, its brackets, commas and backslashes are text)
+      outer.seen += /^\s*EQ\s/i.test(outer.seen) ? got.text.replace(/[\\(),;]/g, '\\$&') : got.text;
+      return '';
+    }
     this.warnings.add(got.note);
     return got.text;
+  }
+
+  /** The next character of a field's instruction, onto what is read of it (codeChar). */
+  private readCode(c: Chp, ch: string, field: { seen: string; sw?: CodeAt }): void {
+    // (a character put in with Insert > Symbol, which the text has as a "(": the sign it shows, but for one of a font such as Wingdings)
+    const sign = c.special && ch === '(' && c.symbol ? this.shownChar(c, ch).text : null;
+    if (sign === null) { field.seen += this.codeChar(c, ch, field); return; }
+    // (which has no character of its own to show here: it is left out, with a backslash before it)
+    if (/[\ue000-\uf8ff]/.test(sign)) {
+      if (field.sw === 'slash') { field.sw = 'text'; field.seen = field.seen.slice(0, -1); }
+      return;
+    }
+    if (field.sw === 'slash') {
+      field.sw = 'text';
+      // (the backslash makes it itself: only a sign that parts or ends what a switch holds needs it still)
+      if (!/[\\(),;]/.test(sign)) field.seen = field.seen.slice(0, -1);
+    }
+    // (one that is a bracket itself opens what the switch holds)
+    else if (field.sw === 'switch' && sign === '(') field.sw = 'text';
+    // (a quote mark opens and closes as a typed one does)
+    else if (field.sw === 'escaped') field.sw = 'quotes';
+    else if (sign === '"' && field.sw === 'quotes') field.sw = 'switch';
+    else if (sign === '"' && field.sw === 'switch') field.sw = 'quotes';
+    // (a backslash in what a switch holds is text, not the start of another)
+    else if (sign === '\\' && field.sw === 'text') field.seen += sign;
+    else if (sign === '\\' && field.sw === 'quotes') field.sw = 'escaped';
+    field.seen += sign;
+  }
+
+  /**
+   * A character of a field's instruction as it shows: a letter in brackets in the Symbol font is the Greek one it shows (as in the text: shownChar), but a
+   * switch's own letters (\up) and the backslash are themselves.
+   */
+  private codeChar(c: Chp, ch: string, field: { sw?: CodeAt }): string {
+    const was = field.sw;
+    // (a backslash before a letter or a * starts a switch, which goes on to its bracket; before anything else it makes that an ordinary character, itself)
+    if (was === 'slash') { field.sw = /[a-z*]/i.test(ch) ? 'switch' : 'text'; return ch; }
+    if (was === 'escaped') { field.sw = 'quotes'; return ch; }
+    if (was === 'quotes') { if (ch === '"') field.sw = 'switch'; else if (ch === '\\') field.sw = 'escaped'; return ch; }
+    if (ch === '\\') field.sw = 'slash';
+    else if (was === 'switch' && ch === '"') field.sw = 'quotes';
+    else if (ch === '(' && was === 'switch') field.sw = 'text';
+    // (before its first switch are the field's own words)
+    if (field.sw !== 'text' || was === 'switch' || c.font === undefined || ch < ' ' || !rt.isSymbolFont(this.fonts[c.font])) return ch;
+    return this.shownChar(c, ch).text;
   }
 
   /** Pictures and drawn shapes left out (in the text and the notes). */
@@ -1267,15 +1357,15 @@ class DocReader {
       const started = bookmarks.get(cp);
       if (started) pushAll(pendingMarks, started);
       if (code === 0x13) { fields.begin(); continue; }
-      if (code === 0x14 && fields.length) { fields.separate(cp); continue; }
+      if (code === 0x14 && fields.length) { cp = fields.separate(cp, chars, bookmarks); continue; }
       if (code === 0x15 && fields.length) {
         const text = this.overlaid(fields, c, cp);
-        if (text) putText(text, this.look(c), fields.link(), fc);
+        if (text) putText(text, this.shownChar(c, ' ').look, fields.link(), fc);
         continue;
       }
       // (what a field in an outer field's instruction shows is part of that instruction, not text)
       const field = fields.code();
-      if (field) { field.code += ch; if (!c.deleted && !c.hidden) field.seen += ch; continue; }
+      if (field) { field.code += ch; if (!c.deleted && !c.hidden) this.readCode(c, ch, field); continue; }
       if (c.deleted) { this.warnings.add('Tracked deletions were left out (the text is as it will read).'); continue; }
       if (c.hidden && code !== 0x0d && code !== 0x07) continue;
       const link = fields.link();
@@ -1308,6 +1398,16 @@ class DocReader {
         continue;
       }
       let text = ch;
+      const marked = notes.get(cp);
+      // (one with a mark typed by hand, which its place in the text starts with)
+      const typedMark = this.typedMarks.get(cp);
+      if (marked && typedMark !== undefined) {
+        if (cell.length || row.length || lookup(pap, fc)?.inTable) { flushText(); cell.push({ ...look, sub: undefined, sup: true, obj: this.b.reserve(marked), text: '\ufffc' }); }
+        else { flushTable(); this.b.object(marked, { ...look, sub: undefined, sup: true }); }
+        // (a bookmark that starts inside the mark is kept too)
+        for (let k = 1; k < typedMark; k++) pushAll(pendingMarks, bookmarks.get(cp + k) ?? []);
+        if (typedMark) { cp += typedMark - 1; continue; }
+      }
       if (c.special || code < 0x20) {
         if (code === 0x02 && notes.has(cp)) {
           const note = notes.get(cp)!;

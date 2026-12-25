@@ -21,7 +21,7 @@
 import { avoidDeviceName, newFilename, newId } from './ids';
 import { genericAtoms, type MolFacts } from './chem';
 import { parseSmiles } from '../chem/labels';
-import { eeWithUnit, partText } from './fields';
+import { eeWithUnit, partText, percentText } from './fields';
 import { plainMarkup } from './markup';
 import * as P from './ms-parse';
 import { READER_VERSION, newSource, readFile, type Progress, type Source } from './ms-read';
@@ -502,8 +502,8 @@ export function sameYield(a: string, b: string): boolean {
   return sameTuple(numberOf(a), numberOf(b));
 }
 
-/** A yield as it is shown: "92%", but "quant." without a % sign. */
-const pct = (value: string): string => (/\d/.test(String(value)) ? `${value}%` : String(value));
+/** A yield as it is shown: "92%", also where its % sign was typed with it, but "quant." without one. */
+const pct = (value: string): string => percentText(String(value));
 
 /** (sign, ee, converted) from "94% ee", "94", ">99% ee" or "97:3 er" (converted); "rac" is 0% ee. */
 export function eeValue(textIn: string): [string, number, boolean] | null {
@@ -519,9 +519,10 @@ export function eeValue(textIn: string): [string, number, boolean] | null {
     if (a + b <= 0) return null;
     return [sign, Math.round((Math.abs(a - b) / (a + b)) * 1000) / 10, true];
   }
-  const n = numberOf(str(beside.ee ?? text));
+  // (the number that is the ee's, with its sign: "ee = −94%")
+  const ee = str(beside.ee ?? (/(?:^|[^A-Za-z])ee(?![A-Za-z])|excess/i.test(text) ? P.parseValues(text).ee : undefined) ?? text), n = numberOf(ee);
   // (an ee below 0, "−95", is of the other enantiomer: never the same as 95)
-  return n ? [n[0] || (/^\s?([<>≥≤])/.exec(text)?.[1] ?? ''), /^\s?[<>≥≤]?\s?[-−–]\s?\d/.test(text) ? -n[1] : n[1], false] : null;
+  return n ? [n[0] || (/^\s?([<>≥≤])/.exec(ee)?.[1] ?? ''), /^\s?[<>≥≤]?\s?[-−–]\s?\d/.test(ee) ? -n[1] : n[1], false] : null;
 }
 
 export function sameEe(a: [string, number, boolean], b: [string, number, boolean]): boolean {

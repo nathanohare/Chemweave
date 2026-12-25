@@ -166,7 +166,7 @@ export function equationText(inst: string): Overlaid | null {
 
 /** Where a field's instruction goes on after white space and the switches any field can have (\* MERGEFORMAT, \* "Font:MS Mincho"). */
 function pastSwitches(inst: string, from: number): number {
-  const one = /\s*\\\*\s*(?:"[^"]*"|[^\s\\"]+)/y, space = /\s*/y;
+  const one = /\s*\\\*\s*(?:"(?:[^"\\]|\\[\s\S])*"|[^\s\\"]+)/y, space = /\s*/y;
   let i = from;
   // bounded: each pass goes on past one switch, and it ends at the first thing that is not one
   for (;;) { one.lastIndex = i; const m = one.exec(inst); if (!m) break; i += m[0].length; }
@@ -174,17 +174,25 @@ function pastSwitches(inst: string, from: number): number {
   return i + (space.exec(inst)?.[0].length ?? 0);
 }
 
+/** A character with a backslash before it that makes it an ordinary one: not a letter or sign of ASCII but the five that part or end what a switch holds. */
+// eslint-disable-next-line no-control-regex
+const ESCAPED = /\\([\\(),;]|[^\u0000-\u007f])/gu;
+
 /** A part of what EQ \o lays down: its text, and whether \s raises ('up') or lowers ('do') it; null for more than that. */
 function overlaidPart(part: string): { text: string; at: string } | null {
   const moved = /^\s*\\s\s*\\(up|do)(?:\s*-?[\d.]+)?\s*\(/i.exec(part);
   const end = part.trimEnd();
   const text = moved && end.endsWith(')') ? end.slice(moved[0].length, -1) : part;
-  // (any other switch, or brackets that are not in pairs with the one taken off)
-  if (/\\[^\\(),;]/.test(text) || (moved && /(?:^|[^\\])[()]/.test(text))) return null;
+  // (any other switch, or brackets that are not in pairs with the one taken off; a backslash before one of these signs, or before a character of no switch, makes it that character)
+  const bare = text.replace(ESCAPED, '');
+  if (bare.includes('\\') || (moved && /[()]/.test(bare))) return null;
   // (nor does a character that ends a paragraph, a cell or a page in the file it is from)
   // eslint-disable-next-line no-control-regex
-  return { text: text.replace(/\\([\\(),;])/g, '$1').replace(/[\u0000-\u001f\u007f]/g, ''), at: moved ? moved[1].toLowerCase() : '' };
+  return { text: text.replace(ESCAPED, '$1').replace(/[\u0000-\u001f\u007f]/g, ''), at: moved ? moved[1].toLowerCase() : '' };
 }
+
+/** What a field's result can show without text. */
+const SHOWS = ['sym', 'drawing', 'pict', 'object'];
 
 /**
  * A Word part whose EQ fields that lay characters over one another, with no result of their own, have as text what overlaidText gives: for the readers
@@ -192,22 +200,25 @@ function overlaidPart(part: string): { text: string; at: string } | null {
  */
 export function withOverlaidText(doc: Document): void {
   for (const el of elementsNamed(doc, 'fldSimple')) {
-    const got = held(el).every((c) => c.nodeType !== 1) ? overlaidText(el.getAttributeNS(el.namespaceURI, 'instr') ?? '') : null;
-    if (!got) continue;
+    const got = overlaidText(el.getAttributeNS(el.namespaceURI, 'instr') ?? '');
+    // (a result of nothing but spaces is none, as docx-read has it; one with a field in it is that field's)
+    if (!got || ['fldSimple', 'tab', 'br', ...SHOWS].some((n) => el.getElementsByTagNameNS('*', n).length) || (el.textContent ?? '').trim()) continue;
+    for (const blank of Array.from(el.getElementsByTagNameNS('*', 't'))) blank.textContent = '';
     const r = doc.createElementNS(el.namespaceURI, 'w:r'), t = doc.createElementNS(el.namespaceURI, 'w:t');
     t.textContent = got.text;
     r.appendChild(t);
     el.appendChild(r);
   }
   if (!elementsNamed(doc, 'instrText').length) return;
-  const open: { code: Element[]; inCode: boolean; shown: boolean }[] = [];
+  const open: { code: Element[]; blank: Element[]; inCode: boolean; shown: boolean }[] = [];
   for (const el of elementsNamed(doc, '*')) {
     const top = open[open.length - 1];
     if (el.localName === 'instrText') { if (top?.inCode) top.code.push(el); continue; }
-    if (el.localName === 't' || el.localName === 'sym') { if (top) top.shown = true; continue; }
+    if (el.localName === 't' && !(el.textContent ?? '').trim()) { if (top && !top.inCode) top.blank.push(el); continue; }
+    if (el.localName === 't' || SHOWS.includes(el.localName)) { if (top) top.shown = true; continue; }
     if (el.localName !== 'fldChar') continue;
     const type = el.getAttributeNS(el.namespaceURI, 'fldCharType') ?? el.getAttribute('w:fldCharType');
-    if (type === 'begin') open.push({ code: [], inCode: true, shown: false });
+    if (type === 'begin') open.push({ code: [], blank: [], inCode: true, shown: false });
     else if (type === 'separate') { if (top) top.inCode = false; } else if (type === 'end' && top) {
       open.pop();
       const outer = open[open.length - 1];
@@ -216,6 +227,7 @@ export function withOverlaidText(doc: Document): void {
         const t = doc.createElementNS(top.code[0].namespaceURI, 'w:t');
         t.textContent = got.text;
         top.code[0].replaceWith(t);
+        for (const blank of top.blank) blank.textContent = '';
       }
       if (outer && (got || top.shown)) outer.shown = true;
     }

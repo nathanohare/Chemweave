@@ -7,8 +7,8 @@
 import type { KeepStore } from './store';
 import { getText, getChecked, putText, keyPart } from './store';
 
-/** A recovery copy begun: what it is a copy of, and whether it is done. */
-interface Making { of: string; copy: ReturnType<Copyable['copy']>; done: boolean }
+/** A recovery copy begun: what it is a copy of, whether it is done, and whether its tab needs none any more. */
+interface Making { of: string; copy: ReturnType<Copyable['copy']>; done: boolean; dropped?: boolean }
 
 /** The longest one tab's recovery copy holds up the other tabs'. */
 const COPY_MS = 30_000;
@@ -252,8 +252,7 @@ export class Recovery {
           if (!t.dirty) { live.delete(t.id); continue; }
           const ext = /\.([A-Za-z0-9]+)$/.exec(c.name)?.[1] ?? 'bin';
           const file = `tab-${t.id}.${ext.toLowerCase()}`;
-          await this.backAgain(file);
-          await this.store.put(this.key(file), c.data);
+          await this.putCopy(file, c.data);
           if (had && had.file !== file) await this.store.remove(this.key(had.file)).catch(() => {});
           this.tabs.set(t.id, { id: t.id, ...meta, file, copied: this.now() });
           this.tokens.set(t.id, token);
@@ -263,6 +262,7 @@ export class Recovery {
         }
       }
       this.failed = new Map([...held, ...failed]);
+      for (const id of this.making.keys()) if (!live.has(id)) this.dropMaking(id);
       await this.dropTabs([...this.tabs.keys()].filter((id) => !live.has(id)));
       // (said after the others are copied and the list is written)
       if (failed.size) throw failed.values().next().value;
@@ -285,8 +285,9 @@ export class Recovery {
       const begun: Making = { of, copy: t.copy(), done: false };
       m = begun;
       this.making.set(t.id, begun);
-      const over = () => { begun.done = true; };
-      begun.copy.then(over, over);
+      // (a copy that failed, or whose tab was closed or saved since, is no round's: it isn't kept)
+      const over = (failed: boolean) => { begun.done = true; if ((failed || begun.dropped) && this.making.get(t.id) === begun) this.making.delete(t.id); };
+      begun.copy.then(() => over(false), () => over(true));
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('making its recovery copy took too long')), COPY_MS); });
@@ -302,12 +303,13 @@ export class Recovery {
    * tab. `file` names the copy's kind by its extension.
    */
   adopt(t: Omit<Copyable, 'copy' | 'dirty'>, file: string, data: Uint8Array): Promise<void> {
+    // (marked now, not once it is written: with copies switched off, the ones of no reopened tab go meanwhile)
+    this.reopened.add(t.id);
     return this.serial(async () => {
       const ext = /\.([A-Za-z0-9]+)$/.exec(file)?.[1] ?? 'bin';
       const name = `tab-${t.id}.${ext.toLowerCase()}`;
       const had = this.tabs.get(t.id);
-      await this.backAgain(name);
-      await this.store.put(this.key(name), data);
+      await this.putCopy(name, data);
       if (had && had.file !== name) await this.store.remove(this.key(had.file)).catch(() => {});
       this.tabs.set(t.id, { id: t.id, name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, file: name, copied: this.now(), ...flagsOf(t) });
       this.tokens.set(t.id, t.token);
@@ -356,28 +358,49 @@ export class Recovery {
     if (failed) throw failed;
   }
 
-  /** A copy is about to be written under this name again: the list stops calling it one being deleted first. */
-  private async backAgain(file: string): Promise<void> {
-    if (this.gone.delete(file) || this.goneListed.has(file)) await this.writeManifest();
+  /**
+   * Write a copy, also under the name of one being deleted. That one goes first, then the list stops saying it is being
+   * deleted, so whatever stops the app or the write, neither the old copy is offered again nor the new one held back. One
+   * that still can't be deleted is called so until it is written over.
+   */
+  private async putCopy(file: string, data: Uint8Array): Promise<void> {
+    if (this.gone.has(file)) await this.store.remove(this.key(file)).then(() => this.gone.delete(file), () => {});
+    if (this.goneListed.has(file) && !this.gone.has(file)) await this.writeManifest();
+    await this.store.put(this.key(file), data);
+    // (a list that can't be written still calls it so)
+    if (this.gone.delete(file)) try { await this.writeManifest(); } catch (e) { this.gone.add(file); throw e; }
   }
 
   private forgetTab(id: number): void {
     this.tabs.delete(id);
     this.tokens.delete(id);
     this.reopened.delete(id);
-    if (this.making.get(id)?.done) this.making.delete(id);
+    this.dropMaking(id);
+  }
+
+  /** The tab needs no copy now: one being made goes as soon as it is done. */
+  private dropMaking(id: number): void {
+    const m = this.making.get(id);
+    if (m?.done) this.making.delete(id);
+    else if (m) m.dropped = true;
   }
 
   /** The tab is closed: its copy goes now, not with the next round of copies, so a crash before that doesn't bring back what was saved or discarded. */
   closed(id: number): Promise<void> {
     return this.serial(async () => {
+      this.making.delete(id);
       if (this.tabs.has(id)) await this.dropTabs([id]);
     });
   }
 
+  /** The closed tabs whose copy is to become another's (move) once its turn comes. */
+  private moving = new Set<number>();
+
   /** Another tab holds what tab `from` held (a window that takes over a document as its first window closes): the copy is that tab's now. */
   move(from: number, to: number): Promise<void> {
+    this.moving.add(from);
     return this.serial(async () => {
+      this.moving.delete(from);
       const had = this.tabs.get(from), token = this.tokens.get(from);
       if (!had || this.tabs.has(to)) return;
       if (this.reopened.has(from)) this.reopened.add(to);
@@ -390,12 +413,14 @@ export class Recovery {
 
   /**
    * While recovery copies are switched off: delete the copies there are, but for those of the tabs
-   * in `keep` (reopened from a copy and not saved yet: it is all there is of their changes). The
+   * `asked` says to keep, once its turn comes, and those on their way to another tab: a copy may be on its way to another window (reopened from a copy and not saved yet: it is all there is of their changes). The
    * list stays while it names lock files, which a start after a crash takes away.
    */
-  dropCopies(keep: ReadonlySet<number> = new Set()): Promise<void> {
+  dropCopies(asked: (id: number) => boolean = () => false): Promise<void> {
+    const keep = (id: number) => this.moving.has(id) || asked(id);
     return this.serial(async () => {
-      const gone = [...this.tabs].filter(([id]) => !keep.has(id));
+      const gone = [...this.tabs].filter(([id]) => !keep(id));
+      for (const id of [...this.making.keys()]) if (!keep(id)) this.making.delete(id);
       if (this.tabs.size === gone.length && !this.locks.length) {
         this.tabs.clear();
         this.tokens.clear();
@@ -443,6 +468,7 @@ export class Recovery {
     return this.serial(async () => {
       this.tabs.clear();
       this.tokens.clear();
+      this.making.clear();
       this.gone.clear();
       this.locks = [...new Set(locks)].sort();
       await this.store.remove(`${FOLDER}/${keyPart(this.session)}`);

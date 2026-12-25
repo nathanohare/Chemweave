@@ -12,9 +12,9 @@
 // is its heaviest natural isotope: IUPAC Red Book 2005, IR-3.3.2), nor is an unpaired electron on an
 // atom with a label of its own.
 
-import { elementNumber, implicitHydrogens, negativeChargeSite } from './elements';
+import { elementNumber, implicitHydrogens, isMetal, negativeChargeSite, negativeChargeSites } from './elements';
 import { labelCharge } from '../label-charge';
-import { atomLabelGraph, kekulize, labelGraph, type MiniGraph } from './labels';
+import { NICKNAMES, atomLabelGraph, kekulize, labelGraph, type MiniGraph } from './labels';
 
 /** The masses set on the atoms of a label with several heavy atoms, by element: the natural isotopes (IUPAC, Isotopic
  *  compositions of the elements 2009, Pure Appl. Chem. 2011, 83, 397) and the usual tracers ¹¹C, ¹⁴C, ¹⁸F, ³²P, ³³P, ³⁵S, ¹²³I to ¹²⁵I and ¹³¹I. */
@@ -70,13 +70,18 @@ export function massOwner(label: string, mass: number, possible: (z: number, mas
  * first, or for a negative one the atom the molfile writer gives it (CO2 − is the carboxylate's O⁻), in the place of
  * one of that atom's hydrogens. None when the label writes its charge too (NMe3+): its atoms carry it already.
  * `used` is each atom's bond total, the first's with the label's bond to the rest. `to`: the atom, where the caller knows it.
- * Returns that atom, or -1.
+ * A ligand's charge of two or more, salen's 2−, goes on its donors, one each (negativeChargeSites), as in a molfile. Returns that atom, the first of them, or -1.
  */
 export function placeLabelCharge(label: string, atoms: { z: number; charge: number; hCount?: number }[], used: readonly number[], charge: number, to: number | undefined, bonds: readonly { a: number; b: number; order: number }[]): number {
   if (!charge || labelCharge(label)) return -1;
   const hs = (i: number) => atoms[i].hCount ?? implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), atoms[i].charge);
   const at = to ?? negativeChargeSite(atoms, used, 0, charge, (i) => hs(i) > 0, bonds);
   if (at < 0) return -1;
+  const shared = to === undefined && charge < -1 && NICKNAMES[label] && !atoms.some((x) => isMetal(x.z)) ? negativeChargeSites(atoms, bonds, -charge) : null;
+  if (shared) {
+    for (const k of shared) { atoms[k].charge = -1; if (atoms[k].hCount) atoms[k].hCount! -= 1; }
+    return shared[0];
+  }
   const m = atoms[at];
   // (a borate keeps its hydrogens, the BH3 of CH2BH3 −)
   // (on the first atom, an N or O joined to the rest with no room for them all, the NHMe of N-methylacetamide's anion)
@@ -115,11 +120,13 @@ export function withLabelCharge(g: MiniGraph, label: string, charge: number, ext
 /**
  * Which atom of a label (elements `zs`, in the label's own order) has the drawn atom's isotope (`iso`): the
  * first when it is that element (labelMarksGoTo), else, in a label typed hydrogen first and read
- * from its other end (the Sn of H3SnCH2, whose first atom is the CH2), the only one of that element. -1 for none.
+ * from its other end (the Sn of H3SnCH2, whose first atom is the CH2), the only one of that element. So is it in any
+ * label for an element other than carbon, as a file gives it (the ¹⁸O of CH2OH; a carbon is any relabeled atom's), but
+ * not in one just typed over the atom (`typed`), whose new first atom takes its place. -1 for none.
  */
-export function labelIsotopeAtom(label: string, z: number, zs: readonly number[], iso?: number): number {
+export function labelIsotopeAtom(label: string, z: number, zs: readonly number[], iso?: number, typed = false): number {
   if (labelMarksGoTo(z, zs[0], label, iso)) return 0;
-  if (z === 1 || !/^[HDT]\d*[A-Z(]/.test(label.trim())) return -1;
+  if (z === 1 || ((typed || z === 6) && !/^[HDT]\d*[A-Z(]/.test(label.trim()))) return -1;
   const k = zs.indexOf(z);
   return k >= 0 && zs.indexOf(z, k + 1) < 0 ? k : -1;
 }

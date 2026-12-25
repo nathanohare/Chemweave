@@ -412,7 +412,7 @@ describe('the ribbon\'s Paste in a box in a browser (Claude review of the outsid
     const web = body.slice(body.indexOf('const text = e ?'));
     // (read from the browser when the HTML is asked for, and given back with the text, to know the copy by)
     expect(web).toMatch(/const seen: \{ html\?: string \} \| undefined = !e && text && wantHtml \? \{\} : undefined;/);
-    expect(web).toMatch(/await readWebClipboard\(true, seen\)/);
+    expect(web).toMatch(/await readWebClipboard\(true, seen, menu\)/);
     expect(web).toMatch(/if \(text\) return \{ text, \.\.\.\(seen\?\.html !== undefined \? \{ mark: seen\.html \}/);
     // and the document window's Paste asks for it
     expect(main).toContain('readPaste: (e, html) => readDocPaste(e, html)');

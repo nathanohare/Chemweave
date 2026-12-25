@@ -18,9 +18,13 @@ export function innerObjects(o: DocObject | undefined): number[] {
   return [];
 }
 
-/** What an object adds to the words of a paragraph it is in: the text a caption number, cross-reference, form field or citation shows; nothing for any other. */
+/** The longest a paragraph's words get before what its objects show is left out of them: thousands of fields that each show a long text would make more than fits in memory. */
+export const MOST_WORDS = 100_000;
+/** The objects whose shown text is part of the words of the paragraph they are in. */
+const IN_WORDS: ReadonlySet<string | undefined> = new Set<DocObject['kind']>(['seq', 'ref', 'form', 'cite', 'si', 'field']);
+/** What an object adds to the words of a paragraph it is in: the text a caption number, cross-reference, form field, citation, SI number or other field shows; nothing for any other. */
 export function shownInText(o: DocObject | undefined, shown: string | undefined): string {
-  if (!shown || (o?.kind !== 'seq' && o?.kind !== 'ref' && o?.kind !== 'form' && o?.kind !== 'cite')) return '';
+  if (!shown || !IN_WORDS.has(o?.kind)) return '';
   // (a caption number shown as nothing is one invisible character, which is no word)
   return shown.split('\u200b').join('');
 }
@@ -86,7 +90,7 @@ export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObje
       if (texts) return texts;
       texts = [''];
       for (const r of runs) {
-        if (r.obj !== undefined) { if (!gone?.(r)) texts[texts.length - 1] += shownInText(t.objects[r.obj], shown?.get(r.obj)); continue; }
+        if (r.obj !== undefined) { if (!gone?.(r) && texts[texts.length - 1].length < MOST_WORDS) texts[texts.length - 1] += shownInText(t.objects[r.obj], shown?.get(r.obj)); continue; }
         const parts = r.text.split('\n');
         // (text a markup view leaves out, as deleted text in No Markup, is not part of the words; its paragraph breaks still count)
         texts[texts.length - 1] += gone?.(r) ? '' : parts[0];

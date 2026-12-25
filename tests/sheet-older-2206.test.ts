@@ -161,16 +161,20 @@ describe('Blocks selected with Ctrl', () => {
     r.priv.view.select(on, { r: on.r1, c: on.c1 }, undefined, false, more);
     return { ...r, s };
   };
-  it('are all deleted, or have rows and columns inserted before each, in one step', () => {
+  // (a test each: most of their time is the building of the spreadsheet's screen)
+  it('are all deleted in one step', () => {
     const a = made([row(1), R(3, 0, 4, MAX_COLS - 1)], row(6));
     a.priv.deleteCells();
     expect(column(a.s, 0, 5)).toEqual(['1', '3', '6', '8', '']);
     a.wb.undo();
     expect(column(a.s, 0, 8)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8']);
+  });
+  it('have rows inserted before each', () => {
     const b = made([row(1)], R(3, 0, 4, MAX_COLS - 1));
     b.priv.insertCells();
     expect(column(b.s, 0, 11)).toEqual(['1', '', '2', '3', '', '', '4', '5', '6', '7', '8']);
-    b.wb.undo();
+  });
+  it('are all deleted, whole columns too', () => {
     const c = made([col(1)], col(3));
     c.priv.deleteCells();
     expect([0, 1, 2, 3].map((x) => c.s.shownText(0, x))).toEqual(['1', 'C1', 'E1', 'F1']);

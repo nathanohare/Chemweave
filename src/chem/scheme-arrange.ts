@@ -4,6 +4,7 @@
 // with their arrows and compound numbers with their structures, so a scheme can be switched
 // from one arrangement to another and back.
 
+import { newArrowSizes } from '../style';
 import type { Arrow, Doc, StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, cross, dot, mul, sub, fromAngle, dist } from '../geom';
@@ -13,6 +14,7 @@ import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isS
 import { arrowTextRefs, isLockedItem, labelsOf, lockedParts, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
 import { focalPoint } from './focal';
+import { smallHead } from './mechanism';
 import { figureHeld } from '../editor/frames';
 import { arrowMid, arrowPoints, sweepThrough } from '../objects';
 import { isHidden } from '../live/visible';
@@ -104,6 +106,8 @@ export interface ArrangePlan {
   added: NewArrow[];
   /** Reagent arrows of an earlier arrangement, to take away. */
   removed: number[];
+  /** The arrow that added ones look like: the scheme's first. */
+  like?: number;
 }
 
 const union = (a: Rect | null, b: Rect): Rect => (a ? { x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) } : { ...b });
@@ -303,7 +307,10 @@ function arrangeIn(doc: Doc, m: Measure, scope: Scope, opts: ArrangeOptions): Ar
     n.over = Math.max(0, ...tags.map((l) => n.box.y1 - l.box.y1));
     n.under = Math.max(0, ...tags.map((l) => l.box.y2 - n.box.y2));
   }
-  const L = new Layout(sh, bond);
+  // (arrows it adds look like the scheme's first one, in the order of its steps, not the order they were drawn in: applyArrange)
+  const place = new Map(sh.path?.map((n, k) => [n, k]));
+  const like = sh.links.reduce<Link | undefined>((a, l) => (l.arrow && (!a || (place.get(l.from) ?? 0) < (place.get(a.from) ?? 0)) ? l : a), undefined)?.arrow;
+  const L = new Layout(sh, bond, like?.headLength ?? newArrowSizes(doc.style).headLength);
   if (found) L.net(found.net, found.links, !!opts.anticlockwise, !!opts.reagentArrows, opts.startAngle);
   else if (branching) {
     // each branch keeps the side of its route it is on now (one just made goes where it is told, or where there is room)
@@ -330,6 +337,7 @@ function arrangeIn(doc: Doc, m: Measure, scope: Scope, opts: ArrangeOptions): Ar
   // reagent arrows from an earlier arrangement of these steps go (a new cycle draws its own)
   const mine = new Set(sh.links.map((l) => l.arrow?.id).filter((x) => x !== undefined));
   for (const r of doc.arrows.values()) if (r.reagentFor !== undefined && mine.has(r.reagentFor)) L.plan.removed.push(r.id);
+  if (like) L.plan.like = like.id;
   return L.plan;
 }
 
@@ -365,7 +373,8 @@ class Layout {
   /** ... with the numbers over and under its structures. */
   private whole = new Map<number, Rect>();
 
-  constructor(private sh: SchemeShape, private bond: number) {
+  /** `newHead`: how long the heads of arrows it adds are. */
+  constructor(private sh: SchemeShape, private bond: number, private newHead: number) {
     this.g = spacing(bond).gap;
     let b: Rect | null = null;
     // (from what is laid out: a structure left out of a closed loop doesn't move where it starts, or it would be laid over)
@@ -402,7 +411,7 @@ class Layout {
   /** Length of a straight arrow along `u` that fits its conditions. */
   private arrowLength(l: Link, u: Vec): number {
     // (a cycle's step names too: in a line they go under the arrow, as `straight` puts them)
-    return fittedLength(this.textWidth(l, u), l.arrow?.headLength ?? DEFAULT_ARROW.headLength, this.bond);
+    return fittedLength(this.textWidth(l, u), l.arrow?.headLength ?? this.newHead, this.bond);
   }
 
   /** How far a link's conditions reach out on each side of a straight arrow along `u`. */
@@ -1009,7 +1018,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));
     }
     const lw = doc.style.lineWidth;
-    const first = plan.arrows.size ? doc.arrows.get([...plan.arrows.keys()][0]) : undefined;
+    const first = plan.like !== undefined ? doc.arrows.get(plan.like) : undefined;
     // (an equilibrium's two shafts too, and pointing forward even when the first arrow was drawn
     // backwards, its head at its tail end, as new arrows are drawn from tail to head; #796, from #424)
     const look = first
@@ -1020,7 +1029,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
         // (with a kind chosen by hand, as a double shaft set to Reaction, so it stays a reaction step)
         ...(first.kind && !first.sweep && !first.bez?.length ? { kind: first.kind } : {}),
       }
-      : { headLength: lw * 10, headWidth: lw * 2.5 };
+      : newArrowSizes(doc.style);
     for (const [id, a] of plan.arrows) {
       const r = doc.arrows.get(id)!;
       // (a line or an arc as laid out: a Bézier curve the arrow had is left behind, or it would stay curved)
@@ -1040,7 +1049,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
     for (const id of plan.removed) doc.removeArrow(id);
     const ids: number[] = [];
     for (const a of plan.added) {
-      const small = a.small ? { headLength: lw * 7, headWidth: lw * 2 } : {};
+      const small = a.small ? smallHead(look.lineWidth ?? lw, look) : {};
       const owner = a.reagentOf?.arrow ?? (a.reagentOf?.added !== undefined ? ids[a.reagentOf.added] : undefined);
       const r = doc.addArrow({
         ...DEFAULT_ARROW, ...look, ...small, ...(a.small ? { headStyle: (a.noHead ? 'none' : 'full') as Arrow['headStyle'], tailStyle: 'none' as const, line: 'solid' as const } : {}),

@@ -31,7 +31,8 @@ import { layoutText, SINGLE } from '../text/layout';
 import { asHybrid, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem/hybrid';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
-import { captionSpecies, ionOfOne, loneIon, readSpecies } from '../chem/species';
+import { severalAtoms } from '../chem/typed-charge';
+import { captionSpecies, ionOfOneMass, loneIonAsFiled, readSpecies } from '../chem/species';
 import { mayHaveShapedRing } from '../chem/ring-views';
 import { onContactsOnly, atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel, wedgeEnd } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
@@ -1628,7 +1629,7 @@ class CdxmlWriter {
     const bridge = labelBridge(this.doc, a);
     if (bridge) { joins.clear(); joins.set(bridge.second, { k: bridge.at, dative: false }); if (bridge.gives !== undefined) joins.set(bridge.gives, { k: 0, dative: true }); }
     // (a charged N2 or O2 ligand with its charge, as the molfile writer has it)
-    const ion = !a.group && onContactsOnly(this.doc, a.id) ? loneIon(label, a.charge) : null;
+    const ion = !a.group && onContactsOnly(this.doc, a.id) ? loneIonAsFiled(label, a.charge) : null;
     if (ion) {
       n.removeAttribute('Element');
       n.setAttribute('NodeType', 'Fragment');
@@ -1640,9 +1641,12 @@ class CdxmlWriter {
     // (read with the charge beside it, as the molfile writer reads it: an SO2 − is S(=O)O−, an N2 + on a bond N≡N)
     const g = a.group ? atomLabelGraph(a, ext, this.doc.degree(a.id)) : unreadIon(label, ext - later, a.charge) ? undefined : bridge?.graph ?? diatomic ?? (bonds !== ext - later ? labelGraph(label, bonds, this.doc.degree(a.id)) : atomLabelGraph(a, bonds, this.doc.degree(a.id)));
     // (O₂⁻ or O₃⁻ with its count lowered as a character of its own, which no label reading takes: the ion too)
-    if (!g && this.typedChain(n, a, label, donations)) return;
+    // (and O2⁻ and [O2]−, whose label reading alone has one atom or a hydrogen on the ion)
+    if ((!g || severalAtoms(label)) && this.typedChain(n, a, label, donations)) return;
     // (one typed with a raised charge that the label reader reads too, NH4⁺ and Pr³⁺: one atom, not a fragment or a propyl's nickname)
-    if ((!g || (g.atoms.length === 1 && /[⁺⁻]/.test(label))) && this.raisedIon(n, a, label)) return;
+    if ((!g || (g.atoms.length === 1 && /[⁺⁻]/.test(label))) && !severalAtoms(label) && this.raisedIon(n, a, label)) return;
+    // (a complex in square brackets with its counterions, K2[PtCl4] or [Co(NH3)6]Cl3, which reads only as a whole compound: with every atom, not as text)
+    if (!g && label.includes('[') && this.typedChain(n, a, label, donations, true)) return;
     if (!g) { if (!this.keptInner(n, a, true)) n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
@@ -1687,27 +1691,28 @@ class CdxmlWriter {
     n.insertBefore(this.innerFragment(a, inner, donations, joins, !!bridge), n.firstChild);
   }
 
-  /** A lone label that is an ion of several atoms with its charge typed on it (O3-, N2-, O₂⁻), written with every atom of the ion; false for any other. */
-  private typedChain(n: Element, a: Atom, label: string, donations: Parameters<CdxmlWriter['innerFragment']>[2]): boolean {
+  /** A lone label that is an ion of several atoms with its charge typed on it (O3-, N2-, O₂⁻), written with every atom of the ion, or with `neutral` a whole compound; false for any other. */
+  private typedChain(n: Element, a: Atom, label: string, donations: Parameters<CdxmlWriter['innerFragment']>[2], neutral = false): boolean {
     if (a.group || a.charge || !onContactsOnly(this.doc, a.id)) return false;
     const chain = readSpecies(label, { fragments: true });
-    if (!chain?.charge || chain.expected !== undefined || chain.graph.atoms.length < 2) return false;
+    if (!chain || !!chain.charge === neutral || chain.expected !== undefined || chain.graph.atoms.length < 2) return false;
     n.removeAttribute('Element');
     n.setAttribute('NodeType', 'Fragment');
-    n.insertBefore(this.innerFragment(a, chain.graph, donations), n.firstChild);
+    n.insertBefore(this.innerFragment(a, chain.drawn ?? chain.graph, donations), n.firstChild);
     return true;
   }
 
   /**
    * An ion of one element alone whose charge or count is typed in raised or lowered characters of their own (Cl⁻, Ca²⁺,
-   * NH₄⁺), which no label reading takes, written as that element with its hydrogens and charge.
+   * NH₄⁺, ¹⁸O²⁻, D⁺), which no label reading takes, written as that element with its hydrogens, charge and mass.
    */
   private raisedIon(n: Element, a: Atom, label: string): boolean {
     if (a.group || a.charge || !onContactsOnly(this.doc, a.id)) return false;
-    const only = ionOfOne(label, 0);
+    const only = ionOfOneMass(label, 0);
     if (!only) return false;
     n.setAttribute('Element', String(only.z));
     n.setAttribute('NumHydrogens', String(only.hCount ?? 0));
+    if (only.iso) n.setAttribute('Isotope', String(only.iso));
     if (!gainsHydrogens(only)) n.setAttribute('Charge', String(only.charge));
     return true;
   }
@@ -3706,7 +3711,9 @@ class CdxmlWriter {
     const idsOf = (st: Element) => (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean);
     const steps = descendants(this.root).filter((e) => e.nodeName === 'step');
     const named = steps.flatMap((st) => [...new Set(idsOf(st))]);
-    if (new Set(named).size === named.length) return;
+    // (an arrow that left its step can be named by another it overlapped with, which it leaves too)
+    const none = [...want.values()].includes(null);
+    if (!none && new Set(named).size === named.length) return;
     const at = new Map<string, Element>();
     for (const e of arrowEls().keys()) for (const x of [e, ...this.legacyOf(e)]) { const id = x.getAttribute('id'); if (id) at.set(id, e); }
     for (let left = named.length; left > 0; left--) { // bounded: each pass but the last takes a name off a step

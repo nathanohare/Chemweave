@@ -249,7 +249,8 @@ export function parseToc(instr: string): { kind: 'toc'; levels: number; noLinks?
   if (toc === undefined) return null;
   const plain = tocSwitches(toc), fig = captionLabelOf(plain);
   // (the Caption style on its own, as this program and Word write it: "Caption Title,1" is another style's)
-  if (fig !== null || /\\t\s+"?caption(?:\s*[,;]\s*1)?\s*(?:"|\\|$)/i.test(tocSwitches(toc, true))) return { kind: 'tof', name: fig ?? '' };
+  // (with headings too, \o or \u, it is a table of contents)
+  if (fig !== null || (!/\\[ou]\b/i.test(outsideQuotes(toc)) && /\\t\s+"?caption(?:\s*[,;]\s*1)?\s*(?:"|\\|$)/i.test(tocSwitches(toc, true)))) return { kind: 'tof', name: fig ?? '' };
   const depth = /\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(plain);
   return { kind: 'toc', levels: Math.max(1, Math.min(3, depth ? Number(depth[1]) : 3)), ...(/\\h\b/i.test(outsideQuotes(toc)) ? {} : { noLinks: true }) };
 }
@@ -269,8 +270,8 @@ export function tocIsPart(instr: string): boolean {
 
 /** A page number as a list's line ends with one (12, iv, S3, 4-2, passim). */
 const PAGE_LABEL = /^(?:(?:[a-z]{0,3}\d{1,6}|[ivxlcdm]{1,10})(?:[-\u2013][a-z]{0,3}\d{1,6})?|passim)$/i;
-/** One, or a range of small Roman ones (iv-vi). */
-export const isPageLabel = (s: string): boolean => PAGE_LABEL.test(s) || /^[ivxl]{1,10}[-\u2013][ivxl]{1,10}$/.test(s);
+/** One, or a range of Roman ones (iv-vi, IV-VI). */
+export const isPageLabel = (s: string): boolean => PAGE_LABEL.test(s) || /^(?:[ivxl]{1,10}[-\u2013][ivxl]{1,10}|[IVXL]{1,10}[-\u2013][IVXL]{1,10})$/.test(s);
 /** A heading's number typed before it (2, 2.1). */
 const HEAD_NUMBER = /^\d[\d.]{0,20}[.)]?(?=\s|$)/;
 /** A line's letters and digits, as lines are compared; a sign on its own in brackets, as (+)- and (−)-menthol have, tells two apart. */
@@ -293,8 +294,8 @@ export function listsAll(lines: string[], have: ReadonlySet<string>): boolean {
     if (!line.trim()) return true;
     const parts = line.split(/[\t,]|\. /).map((x) => x.trim()).filter(Boolean);
     // (its last numbers may be pages or its own text: "Results, 2020, 4")
-    const tries = [parts, parts.filter((x, i) => !i || !PAGE_LABEL.test(x))];
-    for (let n = parts.length - 1; n > 0 && n >= parts.length - 3 && PAGE_LABEL.test(parts[n]); n--) tries.push(parts.slice(0, n));
+    const tries = [parts, parts.filter((x, i) => !i || !isPageLabel(x))];
+    for (let n = parts.length - 1; n > 0 && n >= parts.length - 3 && isPageLabel(parts[n]); n--) tries.push(parts.slice(0, n));
     return tries.some((p) => {
       const text = p.join(' ');
       return have.has(lettersOf(text)) || have.has(lettersOf(text.replace(HEAD_NUMBER, '')));

@@ -200,6 +200,8 @@ const checked = new Map<string, boolean>();
 function fits(text: unknown, want: { not: ReadonlySet<string> } | { names: ReadonlySet<string> }): boolean {
   if (typeof text !== 'string') return false;
   if (!text) return true;
+  // (a DOCTYPE or an entity's declaration is cut before the text is read below, and would be written: a part with one opens nowhere)
+  if (/<!(?:doctype|entity)/i.test(text)) return false;
   const attrs = 'not' in want;
   const key = `${[...(attrs ? want.not : want.names)].join()}|${attrs}|${text}`;
   const had = checked.get(key);
@@ -207,7 +209,9 @@ function fits(text: unknown, want: { not: ReadonlySet<string> } | { names: Reado
   const root = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}"${attrs ? ` ${text}/>` : `>${text}</x>`}`).documentElement;
   const ok = root.localName === 'x' && (attrs
     ? !root.childNodes.length && Array.from(root.attributes).every((a) => a.name === 'xmlns:a' || a.name === 'xmlns:r' || (!a.prefix && !want.not.has(a.name) && !badNumber(a)))
-    : Array.from(root.childNodes).every((n) => (n.nodeType === 1 ? (n as Element).namespaceURI === NS_DML && want.names.has((n as Element).localName) && !usesRels(n as Element) && !badValues(n as Element) : !n.textContent?.trim())));
+    : Array.from(root.childNodes).every((n) => (n.nodeType === 1 ? (n as Element).namespaceURI === NS_DML && want.names.has((n as Element).localName) && !usesRels(n as Element) && !badValues(n as Element) : !n.textContent?.trim()))
+    // (each once, as the schema has them)
+    && new Set(kids(root).map((n) => n.localName)).size === kids(root).length);
   // (long ones, a picture's worth of gradient stops, are checked each time rather than all held on to)
   if (key.length > 4000) return ok;
   if (checked.size > 2000) checked.clear();
@@ -223,22 +227,30 @@ function onlyFitting<T extends object>(k: T, want: { [K in keyof T]?: Parameters
 }
 
 /**
- * A text's effects (a:effectLst, 20.1.8.25) with a value they can't have, without what holds it: a shadow without that setting,
- * which is then the usual one (its color the usual one too, for a color that is none), any other effect whole. Undefined when nothing is left.
+ * A text's effects (a:effectLst, 20.1.8.25, or a:effectDag, 20.1.8.24) with a value they can't have, without what holds it: a shadow
+ * without that setting, which is then the usual one (its color the usual one too, for a color that is none), any other effect whole.
+ * Undefined when nothing is left, or when an effect that is left names one that went (20.1.8.23 effect).
  */
 function soundEffects(xml: unknown): string | undefined {
   if (typeof xml !== 'string') return undefined;
   const list = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}">${xml}</x>`).documentElement.firstElementChild;
-  if (list?.localName !== 'effectLst' || list.namespaceURI !== NS_DML) return undefined;
-  for (const e of Array.from(list.children)) {
+  if (!list || !/^effect(?:Lst|Dag)$/.test(list.localName) || list.namespaceURI !== NS_DML) return undefined;
+  // (a container, and an effect that holds one, is cleaned inside, not taken out whole; each is looked through once, however deep they go)
+  const holds = (e: Element) => list.localName === 'effectDag' && (e.localName === 'cont' || kids(e).some((c) => c.localName === 'cont'));
+  const todo = [list];
+  for (let of = todo.pop(); of; of = todo.pop()) for (const e of Array.from(of.children)) {
+    if (holds(e) && !Array.from(e.attributes).some(badNumber)) { todo.push(e); continue; }
     if (!badValues(e)) continue;
     const shadow = /Shdw$/.test(e.localName);
     if (shadow) for (const a of Array.from(e.attributes)) if (badNumber(a)) e.removeAttributeNode(a);
-    if (!shadow) e.remove(); else if (badValues(e)) {
+    // (an effect made of a container goes with it)
+    if (!shadow) (e.localName === 'cont' && of !== list && of.localName !== 'cont' ? of : e).remove(); else if (badValues(e)) {
       const usual = parseNoDoctype(`<x xmlns:a="${NS_DML}"><a:prstClr val="black"><a:alpha val="40000"/></a:prstClr></x>`).documentElement.firstElementChild!;
       e.replaceChildren(e.ownerDocument.importNode(usual, true));
     }
   }
+  const names = new Set(['fill', 'line', 'fillLine', 'children', ...[list, ...Array.from(list.getElementsByTagNameNS(NS_DML, 'cont'))].map((e) => e.getAttribute('name') ?? '')]);
+  if (Array.from(list.getElementsByTagNameNS(NS_DML, 'effect')).some((e) => { const ref = e.getAttribute('ref'); return !ref || !names.has(ref); })) return undefined;
   const got = list.childElementCount ? xmlOf(list) : '';
   return got && fits(got, RUN_XML.fx!) ? got : undefined;
 }
@@ -592,6 +604,13 @@ function alignedHere(c: Caption, k: FrameKept): { c: Caption; k: FrameKept } | n
   return { c: { ...c, x: c.x + now.dy * Math.sin(a), y: c.y - now.dy * Math.cos(a) }, k: { ...k, bp, x: was.x, y: was.y } };
 }
 
+/** A kept element that isn't written the way this program writes them, written so. */
+function plainForm(x: string): string {
+  if (!/'|\s=|=\s|^\s/.test(x)) return x;
+  const el = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}">${x}</x>`).documentElement.firstElementChild;
+  return el ? xmlOf(el) : x;
+}
+
 /**
  * The frame kept for a text box, moved as far as its text was moved here (in EMU, `emu` turning
  * points into them), while its fit, direction and turn are as read; else null. A box made wider
@@ -614,6 +633,8 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   try { k = JSON.parse(c.pbox) as FrameKept; } catch { return null; }
   // (a damaged tag's frame, that can't be written back as it is: placed afresh)
   if (!k || !fits(k.xf, { names: XFRM }) || !fits(k.bp, { names: BODY_PR }) || !k.xf || !k.bp || !placed(k)) return null;
+  // (a changed tag's may be in single quotes, or have spaces round the =: in the form read here first, else a setting put in here would be there twice)
+  k = { ...k, xf: plainForm(k.xf), bp: plainForm(k.bp) };
   // (a placeholder's frame only for the same placeholder: pasted as a text box, or the other way, it is placed afresh)
   if ((c.ph ?? null) !== (k.ph ?? null)) return null;
   if ((c.fit ?? null) !== k.fit || (c.dir ?? null) !== k.dir || !near(c.rot, k.rot)) return null;

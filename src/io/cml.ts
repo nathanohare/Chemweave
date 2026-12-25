@@ -34,7 +34,7 @@ import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, imp
 import { hLabel, labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
 import { descendants, parseNoDoctype } from './xml';
-import { ionCharge, ionOfOne } from '../chem/species';
+import { ionCharge, ionOfOneMass } from '../chem/species';
 import { cutTo } from '../text/space-runs';
 import { bringNear, MAX_PLACE, soundLengths, soundNumbers, type PlaceIn } from './far-places';
 
@@ -513,12 +513,12 @@ function cmlElementType(a: Atom): string {
  */
 function chargeBeside(a: Atom, bonds: number): Atom {
   if (!a.label || a.charge || a.group || !/[+\-−–⁺⁻]/.test(a.label)) return a;
-  const only = ionOfOne(a.label, bonds);
+  const only = ionOfOneMass(a.label, bonds);
   if (!only) return a;
   const typed = only.hCount ?? 0;
   // (an OH, NH2 or SH joined to the rest with a −: one hydrogen fewer, as the molfile and ChemDraw writers have it)
   const h = only.charge === -1 && bonds && [7, 8, 15, 16, 33, 34].includes(only.z) ? Math.min(typed, ruleHydrogens(only.z, bonds, -1)) : typed;
-  return { ...a, z: only.z, label: hLabel(only.z, h), charge: only.charge };
+  return { ...a, z: only.z, label: hLabel(only.z, h), charge: only.charge, ...(only.iso ? { isotope: only.iso } : {}) };
 }
 
 /**
@@ -1043,11 +1043,12 @@ function ionicHapto(c: Contents): Contents {
   // the atoms of each ring or chain, and the 1½ bonds joined to them (a fused benzo ring), whose bonds are written as the molfile has them
   // (and those of an odd ligand on the same metal with a line to each of its atoms, the other ring of a ferrocene after
   // Split Hapto Bond, whose charge the metal's counts too)
-  const metals = new Set(hapto.length ? hapto.flatMap((h) => c.bonds.filter((b) => b.a1 === h.id || b.a2 === h.id).map((b) => (b.a1 === h.id ? b.a2 : b.a1))) : c.atoms.filter((a) => isMetalAtom(a)).map((a) => a.id));
+  // (and a ferrocene drawn so beside another hapto complex)
+  const metals = new Set(c.atoms.filter((a) => isMetalAtom(a)).map((a) => a.id));
   const onLines = lineLigands(d, metals, { has: (id) => !byId.get(id)?.multi }).filter((l) => l.atoms.length % 2 === 1);
   if (!hapto.length && !onLines.length) return c;
-  // (only the metals of those ligands, and less the charge a metal's label has written in it, ZrCl+, which the label keeps)
-  const ofLines = new Set(onLines.map((l) => l.metal));
+  // (only the metals of those ligands and of the hapto bonds)
+  const ofLigands = new Set([...onLines.map((l) => l.metal), ...hapto.flatMap((h) => c.bonds.filter((b) => b.a1 === h.id || b.a2 === h.id).map((b) => (b.a1 === h.id ? b.a2 : b.a1)))]);
   const typed = (a: Atom) => (a.label && metals.has(a.id) ? ionCharge({ ...a, charge: 0 }) : 0);
   const system = new Set<number>([...hapto.flatMap((a) => a.multi!), ...onLines.flatMap((l) => l.atoms)]);
   const adj = new Map<number, Bond[]>();
@@ -1061,6 +1062,10 @@ function ionicHapto(c: Contents): Contents {
     }
   }
   const charge = new Map<number, number>();
+  // (the charge of every atom its label stands for together, the Fe and the Cl of FeCl-)
+  const whole = new Map<number, number>();
+  // (atoms whose label isn't read, Fe(EDTA)-: the charge there is without the one typed)
+  const unread = new Set<number>();
   const order = new Map<string, number>();
   const key = (p: number, q: number) => (p < q ? `${p},${q}` : `${q},${p}`);
   let part = '';
@@ -1071,19 +1076,25 @@ function ionicHapto(c: Contents): Contents {
     const f = line.startsWith('M  V30 ') ? line.slice(7).trim().split(/\s+/) : [];
     if (part === 'ATOM' && f.length >= 6) {
       const id = ex.map[+f[0] - 1];
-      const chg = f.slice(6).find((x) => x.startsWith('CHG='));
-      if (id !== undefined && id >= 0) charge.set(id, chg ? +chg.slice(4) : 0);
+      const chg = f.slice(6).find((x) => x.startsWith('CHG=')), q = chg ? +chg.slice(4) : 0;
+      if (id !== undefined && id >= 0) charge.set(id, q);
+      const of = ex.owners[+f[0] - 1];
+      if (f[1] === '*' && id !== undefined) unread.add(id);
+      if (of >= 0) whole.set(of, (whole.get(of) ?? 0) + q);
     } else if (part === 'BOND' && f.length >= 4) {
       const p = ex.map[+f[2] - 1], q = ex.map[+f[3] - 1];
       if (p !== undefined && q !== undefined && p >= 0 && q >= 0 && +f[1] >= 1 && +f[1] <= 3) order.set(key(p, q), +f[1]);
     }
   }
+  const atomQ = (a: Atom): number => (a.label && metals.has(a.id) ? whole : charge).get(a.id)! + (unread.has(a.id) && !a.charge ? typed(a) : 0);
   return {
     ...c,
     // (a ring atom labelled with its bare symbol, C, is written as the molfile writer took it: as unlabelled, with its hydrogens)
     atoms: c.atoms.map((a) => {
       let out = a;
-      if ((system.has(a.id) || (hapto.length ? metals : ofLines).has(a.id)) && charge.has(a.id) && charge.get(a.id)! - typed(a) !== a.charge) out = { ...out, charge: charge.get(a.id)! - typed(a) };
+      // (a charge written in a metal's label, Fe+ or ZrCl+, is part of the one written, so no longer in the label too: also where that is 0, CpFe(CO)2-)
+      if ((system.has(a.id) || ofLigands.has(a.id)) && charge.has(a.id) && (atomQ(a) !== a.charge || typed(a))) out = { ...out, charge: atomQ(a) };
+      if (out !== a && typed(a)) out = { ...out, label: labelWithoutCharge(a.label!, a.z) };
       if (system.has(a.id) && a.label && a.label === SYMBOLS[a.z] && !isMetalAtom(a)) out = { ...out, label: null };
       return out;
     }),

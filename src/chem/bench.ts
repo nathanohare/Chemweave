@@ -4,7 +4,7 @@
 // shows (the mass and volume of 0.5 mmol, say).
 
 import { oneSpace } from '../text/space-runs';
-import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherSubstance, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, plainDegrees, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, gasAlone, gasInUnit, type Change } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterVapor, withLeadingZero, gasAlone, gasInUnit, meltsNot, plainDegrees, type Change } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -65,7 +65,7 @@ export function unitAfterNumber(rest: string): 'g/mL' | 'kg/m3' | 'other' | null
 // The name before a relative density.
 const RELATIVE_DENSITY = /relative density|specific gravity/i;
 /** One with no such name, said by what it is compared with: "(H₂O, 4 °C = 1): 1.2", "Density (water = 1): 0.98". */
-const AGAINST_WATER = /^\s*(?:(?:liquid )?density ?:? ?)?(?=\( ?(?:water|h[2₂]o)\b[^()]{0,40}= ?1(?:\.0{1,3})?(?: at [^()]{1,12})?\))/i;
+const AGAINST_WATER = /^\s*(?:(?:liquid |solid )?density ?:? ?)?(?=\( ?(?:water|h[2₂]o)\b[^()]{0,40}= ?1(?:\.0{1,3})?(?:(?: at |, ?)[^()]{1,16})?\))/i;
 // (a decimal comma, "1,25", is not read; a comma after a number with a decimal point is a separator only when a
 // temperature follows it, "1.25,20 °C": "1.5,3.0" and "0.9,5" are no density; outside review of PR #1250)
 const PLAIN_NUMBER = /^(?:\d+\.\d+(?!\d|\.\d)(?:(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))|(?!,\d))|\d+(?!\d|[.,]\d))/;
@@ -230,13 +230,15 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
       last = end;
       if (denied) continue;
       // (one it changes at, after those it is said to be stable to, is as good as the first)
-      const first = !k || (!kept && !!changeAt(before, ''));
+      const first = !k || (!kept && !!changeAt(before, t.slice(end, end + 80)));
       kept++;
       // (after the first one, a temperature is a melting point only where the text says so or a clause starts with it,
       // so that the 20 °C of "Decomposes at 200 °C; density 1.2 at 20 °C" is none)
       // (nor the melting point of what it turns into, "to the oxide, which melts at 2000 °C")
       if (!first && /\bwhich melts/i.test(before)) continue;
       if (!first && !/melt|\bm\.? ?p\b|fusion/i.test(before) && !(cut >= 0 && startsValue(before, t.slice(end, end + 80)))) continue;
+      // (nor one it loses its water at, or a glass transition)
+      if (meltsNot(before, t.slice(end, end + 80))) continue;
       const change = changeAt(before, t.slice(end, end + 80)), c = celsiusOf(m);
       // (nor is "100 °C (sublimes)" taken before one another source gives)
       if (!change?.only && change?.how !== 'sublimes') return change ? { c, how: change.how } : { c };
@@ -257,7 +259,8 @@ export function readMeltingPoint(texts: string[]): { c: number; how?: Change } |
 export function readDensity(texts: string[], name = ''): number | null {
   for (const raw of texts) {
     const text = densityText(withLeadingZero(oneSpace(raw)));
-    const clauses = text.split(/;|\.\s+(?=[A-Z])/);
+    // ("Density (liquid): 0.98", "Density (liquid, 20 °C) 0.98" as "liquid density: 0.98")
+    const clauses = text.split(/;|\.\s+(?=[A-Z])/).map((c) => c.replace(/^\s?density ?\( ?(liquid|solid)(?:, ?(?:(?:at |@ ?)?[-−]?\d{1,3}(?:\.\d{1,2})?(?: ?\/ ?\d{1,2})? ?(?:°|deg(?:rees)?\.?)? ?[CFK]|(?:at )?(?:RT|room temp[a-z]{0,8}\.?)))?\) ?/i, '$1 density '));
     // (after a value in g/L, a gas's, a number with nothing at all said of it is the gas's too, against air: "1.25 g/L; 1.5")
     let gas = false;
     for (const [i, t] of clauses.entries()) {
@@ -267,7 +270,7 @@ export function readDensity(texts: string[], name = ''): number | null {
         const at = end - m[0].length + m[0].indexOf(m[1]);
         // (only the text near the number is looked at, so a long text stays quick)
         const lead = t.slice(Math.max(0, at - 300), at), tail = t.slice(end, end + 600);
-        if (inPowerOfTen(lead) || isGasDensity(lead, tail, true) || /critical/i.test(lead) || solutionDensity(lead) || isBulk(lead, tail) || anotherSubstance(tail, name)) continue;
+        if (inPowerOfTen(lead) || isGasDensity(lead, tail, true) || /critical/i.test(lead) || solutionDensity(lead) || isBulk(lead, tail) || anotherDensity(tail, name)) continue;
         const v = toNum(m[1]);
         const u = m[2].toLowerCase();
         // g/L is how a gas's density is written; kg/m³ under 10 (0.01 g/mL) is a gas's too
@@ -285,25 +288,25 @@ export function readDensity(texts: string[], name = ''): number | null {
         const at = rel.index + rel[0].length - rel[2].length;
         // (a decimal comma, "1,25", is not read, and the same range as a density with its unit)
         const v = toNum(rel[2]);
-        if (!solutionDensity(t.slice(0, at)) && !hasPowerOfTen(t.slice(rel.index + rel[0].length)) && !isGasDensity(t.slice(0, at), t.slice(rel.index + rel[0].length)) && !anotherSubstance(t.slice(rel.index + rel[0].length), name) && v >= 0.05 && v <= 23) return v;
+        if (!solutionDensity(t.slice(0, at)) && !hasPowerOfTen(t.slice(rel.index + rel[0].length)) && !isGasDensity(t.slice(0, at), t.slice(rel.index + rel[0].length)) && !anotherDensity(t.slice(rel.index + rel[0].length), name) && v >= 0.05 && v <= 23) return v;
       }
       // a bare number that can only be a density: one that starts its clause, on its own ("0.98",
       // "0.98 at 20 °C/4 °C", "1.434 @ 20 °C (LIQ)", "0.98 to 0.99"; a range's first number), not a
       // percentage or a number with another unit
       // (and a number with a decimal point straight before a comma and a temperature, "0.98,20 °C", whose comma is no
       // decimal comma; a comma and another number that is no temperature, "1.5,3.0 g/mL", is none; outside review of PR #1250)
-      const bare = /^\s*(?:density ?(?:[:=] ?)?)?(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/i.exec(t) ?? /^\s*(?:density ?(?:[:=] ?)?)(\d+(?:\.\d+)?)(?= ?°)/i.exec(t) ?? /^\s*(?:density ?(?:[:=] ?)?)?(\d+\.\d+)(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))/i.exec(t);
+      const bare = /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)?(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)(\d+(?:\.\d+)?)(?= ?°)/i.exec(t) ?? /^\s*(?:(?:liquid |solid )?density ?(?:[:=] ?)?)?(\d+\.\d+)(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))/i.exec(t);
       // (nor a number with a unit of mass per volume after it that the reading above doesn't take,
       // "1.2 (g/L)", "1.2/L", "1.2, mg/mL": that is the number's unit, not g/mL; kg/m³ is divided by 1000)
       if (!bare || /mm|(?:^|[^a-z])[kmh]?Pa\b|atm|bar\b/i.test(t) || isGasDensity('', t.slice(bare[0].length))) continue;
-      if (isBulk('', t.slice(bare[0].length)) || anotherSubstance(t.slice(bare[0].length), name)) continue;
+      if (isBulk('', t.slice(bare[0].length)) || anotherDensity(t.slice(bare[0].length), name)) continue;
       // (nor the temperature a density was measured at, "Density: 20 deg C: 0.98", "20/4 0.98": the density is after it)
       const start = bare[0].length - bare[1].length;
       if (temperatureEnd(t, start) !== null) {
         const m = valueAfter(t, start), w = m ? toNum(t.slice(m.at, m.end)) : 0;
         // (nor one whose label says another unit, a powder, a solution or a critical density after the temperature: "Density: 20 °C (g/L): 1.25")
         const label = m ? t.slice(0, m.at) : '';
-        if (m && w > 0.3 && w < 25 && !otherLabel(m.remarks) && !/critical/i.test(label) && !solutionDensity(label) && !isGasDensity(label, t.slice(m.end)) && !isBulk(label, t.slice(m.end)) && !anotherSubstance(t.slice(m.end), name)) return w;
+        if (m && w > 0.3 && w < 25 && !otherLabel(m.remarks) && !/critical/i.test(label) && !solutionDensity(label) && !isGasDensity(label, t.slice(m.end)) && !isBulk(label, t.slice(m.end)) && !anotherDensity(t.slice(m.end), name)) return w;
         continue;
       }
       const unit = unitAfterNumber(t.slice(bare[0].length).replace(SLASH_REMARK, ' '));

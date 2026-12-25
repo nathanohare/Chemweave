@@ -73,7 +73,7 @@ const FLOW_BADGES: Record<FlowNodeKind, string> = {
   terminal: '◯ Start/End',
 };
 
-const OUTLINE_HELP = 'One item per card: Enter starts the next; Tab moves an item a level down (under the one above it) and Shift+Tab moves it up. Formulas are subscripted automatically (CO₂); the bar (or Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+=, Ctrl+Shift+=) sets bold, italic, underline, subscript and superscript.';
+const OUTLINE_HELP = 'One item per card: Enter starts the next. Tab moves an item a level down (under the one above it) and Shift+Tab moves it up. Formulas are subscripted automatically (CO₂); the bar (or Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+=, Ctrl+Shift+=) sets bold, italic, underline, subscript and superscript.';
 const STRUCT_HELP = 'Attach a structure directly on any item row, or drag a structure on the Canvas onto any diagram shape to hold and center it automatically.';
 
 export interface DiagramDialogOptions {

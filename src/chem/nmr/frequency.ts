@@ -752,6 +752,8 @@ const UNIT_AFTER = /^(?:\s{0,3}-?\s{0,3}(?:[°º˚℃]|deg(?:rees?)?\s{0,3}C(?![
  *  with a letter or digit after it: "13C", "170 C=O", "128 C-2" and "159.8 C–O" are none; but the C of a range of
  *  temperatures, "25 C–30 C", is one). */
 const BARE_C = /^\s{1,3}C(?![A-Za-z\d{=≡(-]|[‐‑‒–—−](?!\d{1,3}(?:[.,]\d)?\s{0,3}°?\s?C(?![A-Za-z\d]))[A-Za-z\d])/;
+/** The same, with a note after a spaced dash too, "170.5 C - ester", "170.5 C — quaternary". */
+const BARE_C_ANY = /^\s{1,3}C(?:(?=\s{1,3}[‐‑‒–—−-])|(?![A-Za-z\d{=≡(-]|[‐‑‒–—−](?!\d{1,3}(?:[.,]\d)?\s{0,3}°?\s?C(?![A-Za-z\d]))[A-Za-z\d]))/;
 /** A carbon's label after its shift: "C", "Cq", "CH", "CH2", "CH3", "CD3". */
 const CARBON_LABEL = /^\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=≡(‐‑‒–—−-])/;
 /** A shift with a carbon's label just before, and the separator after it: "128 CH, ", "170.5 C;", "60 CH2\n". */
@@ -829,6 +831,9 @@ export function isCited(text: string, at: number): boolean {
   if (!m || /^\d{2,3}[.,]\d/.test(text.slice(at, at + 5)) || /^\d{4}/.test(text.slice(at, at + 4))) return false;
   // (a shift of the product's, "Product 171, 60, 21")
   if (!m[1] && /^\d{3}\s{0,3},\s{0,3}\d/.test(text.slice(at, at + 12)) && !CITED_LIST.test(before)) return false;
+  // (nor the first of three falling ones with no decimals after one compound's name, "Product 28, 21, 14"; not "See compound 28, 21, 14")
+  const falling = /^(\d{2})\s{0,3},\s{0,3}(\d{1,2})\s{0,3},\s{0,3}(\d{1,2})(?!\.\d|[\w-])/.exec(text.slice(at, at + 24));
+  if (!m[1] && falling && Number(falling[1]) > Number(falling[2]) && Number(falling[2]) > Number(falling[3]) && /(?:^|[^A-Za-z\s]\s{0,3})(?:compound|cmpd\.?|product)\s{1,3}$/i.test(before)) return false;
   return !/\d[a-z]?\s{0,3},\s{0,3}$/i.test(m[1]) || CITED_LIST.test(before);
 }
 /** Whether a list of shifts goes on from here, within 400 characters and before another spectrum: a number that is no unit's, "101 MHz",
@@ -845,6 +850,18 @@ export function shiftsAfter(text: string): boolean {
     if (!UNIT_AFTER.test(unit) && !MHZ_AFTER.test(unit) && !isCited(rest, at) && !NAMES_COMPOUND.test(rest.slice(Math.max(0, at - 12), at))) return true;
   }
   return false;
+}
+/** Whether the number at `at` is a pH, a pD or a pKa and no shift, "δ 2.1, pH 7.4", "pH of ca. 7.4 (phosphate buffer)", also the second of two, "pH 7.4 ± 0.1",
+ *  "pH 7.4 and 9.0"; not a proton's label with its peak, "pH 7.20 (t, J = 7.4 Hz, 1H)", or beside another's, "oH 7.45, mH 7.20, pH 7.05", "pH 7.05, mH 7.20". */
+export function isAcidity(text: string, at: number): boolean {
+  const before = text.slice(Math.max(0, at - 240), at);
+  // (labels in the same sentence only: "δ oH 7.45, mH 7.20. The buffer had pH 7.4"; "br. s" and "ca. 7" end none)
+  const ends = [...before.matchAll(/\.\s/g)].filter((m) => !/\b(?:br|ca|approx|app|c)$/i.test(before.slice(Math.max(0, m.index - 7), m.index))), here = before.slice(ends.length ? ends[ends.length - 1].index + 1 : 0);
+  const next = text.slice(at, at + 60).split(/\.\s/)[0];
+  // (only a bare "pH 7.05" can be a proton's: not a pKa, "pH of 7.4" or "pH 7.4 buffer")
+  const labels = /(?:^|[^A-Za-z])[om]H\s{0,3}[=:(]?\s{0,3}\d/, peak = /^\d{1,2}[.,]\d{1,3}(?:\s?[-–−]\s?\d{1,2}[.,]\d{1,3})?\s{0,3}\((?:br\.?\s?)?(?:\d{1,2}H\b|[^()]{0,60}[,;]\s?\d{1,2}H\b|(?:[sdtqm]|[dtq]{2,3}|quint?|sept?|hept?),\s?(?:3|4)?J)/, proton = /(?:^|[^A-Za-z])pH\s{0,3}[=:]?\s{0,3}$/.test(before)
+    && !/^[\d.,]{1,6}\s{0,3}\(?(?:[A-Za-z0-9]{1,12}\s{1,3})?(?:buffer|phosphate|D2O|D₂O|H2O|H₂O)/.test(text.slice(at, at + 40)) && (labels.test(here) || labels.test(next) || peak.test(text.slice(at, at + 100)));
+  return !proton && /(?:^|[^A-Za-z])p(?:[HD]\*?|K[aₐ])\s{0,3}(?:(?:of|was|is|at|adjusted\s{1,3}to)\s{1,3})?(?:ca\.?|about|[=:≈~∼<>≤≥])?\s{0,3}(?:\d{1,2}(?:[.,]\d{1,2})?\s{0,3}(?:\/|±|and|to|[-–−])\s{0,3}|\d{1,2},(?=$)){0,3}$/.test(before);
 }
 /** Whether the number from `start` to `end` is a temperature with the same one in its bracket, at the end of a heading,
  *  "(δ 25 (298 K)): 171.4", "(δ 20.0 (293.15 K)): 7.26", "δ 298 [25 °C]: 171.4": never a shift with the temperature it was measured at, "25.4 (298 K), 14.1",
@@ -872,6 +889,52 @@ export const isCondition = (text: string, start: number, end: number): boolean =
   // (a year with the stop or comma after it read, "2019.", is a year too)
   return /^(?:19|20)\d\d$/.test(n) || (/^[-−]?\d+(?:[.,]\d+)?$/.test(n) && bareCelsius(text, start, start + n.length));
 };
+/** Words before a number with a bare C that make it a temperature in a list of carbons too, with what may stand between: "at 25 C", "at about
+ *  50 C", "mp > 250 C", "melting point (dec.) 120 C", "T = +25 C", "heated to 80 C", and the second of two, "at 25 C and 50 C". */
+const NAMES_TEMPERATURE = /(?:^|[^A-Za-z\d-])(?:at|T(?:m|g|c|d|emp(?:erature)?s?)?|VT|(?:melting|boiling)\s{1,3}(?:point|range)|[mb]\.?\s?p(?:ts?)?|decomp(?:os(?:es|ed|ition))?|dec|reflux(?:ed|ing)?|(?:heated|cooled|warmed)\s{1,3}(?:to|at)|probe)\.?(?:\s{0,3}(?:[=:≈~<>≤≥+,]|\(?dec(?:omp)?\.?\)?|of|about|approx(?:imately|\.)?|around|ca\.?|above|below)){0,3}\s{0,3}(?:[-−]?\d{1,3}(?:\.\d{1,2})?(?:\s{0,3}C)?\s{0,3}(?:and|or|to|[-‒–—−])\s{0,3})?$/i;
+/** One end of a range of temperatures, "25 C–30 C", "25 C to 50 C", and a colon or bracket that ends the heading a temperature stands in, "25 C: 170.5", "CDCl3, 25 C) 170.5". */
+const RANGE_AFTER = /^\s{0,3}(?:(?:[-‐‑‒–—−]|to\s)\s{0,3}\d|\)?\s{0,3}:\s{0,3}[-−]?\d|\)\s{0,3}[-−]?\d)/, RANGE_BEFORE = /C\s{0,3}(?:[-‐‑‒–—−]|to\s)\s{0,3}$/;
+/** A bracket opened and not closed before a number, "(CDCl3, " or "[": what stands in it is a note or a header, no item of the list. */
+const IN_BRACKET = /[([][^()[\]]{0,80}$/;
+/** Whether a number may be a count of carbons, "2 C": a whole one up to 12. */
+const mayBeCount = (n: string): boolean => /^\s{0,3}\d{1,2}\s{0,3}$/.test(n) && Number(n) <= 12;
+/** Whether a number of a list of carbon shifts is a condition (isCondition). With a bare C after it, "170.5 C" or "25.0 C", it is a shift
+ *  with its label, never a temperature (the maintainer, 2026-12-24), but where a word (NAMES_TEMPERATURE), a bracket, a range or a
+ *  heading's colon says so. `started`: whether the list has started, by a δ or an earlier shift; before it, a heading with no
+ *  brackets may still give its temperature, "13C NMR, 101 MHz, CDCl3, 25 C, 171.4". */
+export const isCarbonCondition = (text: string, start: number, end: number, started: boolean): boolean =>
+  isTemperature(text, start, end) || ((!started || !labeledCarbon(text, start, end)) && isCondition(text, start, end));
+/** Whether a list's first number stands right after its heading, whose bracket or colon ended it: "13C NMR (101 MHz, CDCl3) 25.0 C", "13C NMR: 25.0 C".
+ *  Not after a comma, "13C NMR (101 MHz, CDCl3), 25 C, 171.4", where the conditions may go on. */
+export function listAfterHeading(text: string): boolean {
+  let at = text.indexOf('NMR');
+  if (at < 0) return false;
+  at += 3;
+  while (text[at] === ' ' || text[at] === ':') at++;
+  if (text[at] === '(') {
+    let depth = 0;
+    for (const stop = Math.min(text.length, at + 400); at < stop; at++) { if (text[at] === '(') depth++; else if (text[at] === ')' && !--depth) break; }
+    if (text[at++] !== ')') return false;
+  } else if (!text.slice(0, at).trimEnd().endsWith(':')) return false;
+  return /^\s{0,3}:?\s{0,3}[-−–]?\d/.test(text.slice(at, at + 12));
+}
+/** What goes on after the first of two temperatures, "25 or 50 C". */
+const SECOND_TEMPERATURE = /^\s{0,3}(?:and|or|to)\s{0,3}[-−]?\d{1,3}(?:\.\d{1,2})?(?=\s{0,3}C)/;
+/** Whether a word before a number or a range, "at 25–50 C", names a temperature, with a bare C after it. */
+const isTemperature = (text: string, start: number, end: number): boolean => BARE_C_ANY.test(text.slice(end, end + 32).replace(SECOND_TEMPERATURE, ' ')) && NAMES_TEMPERATURE.test(text.slice(Math.max(0, start - 60), start));
+/** Whether a number of a list that has started is a carbon's shift by the bare C after it (isCarbonCondition). */
+export function labeledCarbon(text: string, start: number, end: number): boolean {
+  const c = BARE_C_ANY.exec(text.slice(end, end + 20));
+  // (no carbon's shift is under -50: "-78 C")
+  if (!c || mayBeCount(text.slice(start, end)) || Number(text.slice(start, end).replace('−', '-')) < -50 || RANGE_AFTER.test(text.slice(end + c[0].length, end + c[0].length + 10))) return false;
+  const before = text.slice(Math.max(0, start - 81), start);
+  return !RANGE_BEFORE.test(before.slice(-8)) && !NAMES_TEMPERATURE.test(before.slice(-60)) && !IN_BRACKET.test(before);
+}
+/** Whether a number with a C glued to it, "25.0C", "171C", is a carbon's shift: one with decimals or over 100, as "2C" and "25C" may be a count, a
+ *  temperature or a mass number; and none under -50, after a word that names a temperature, in a range of them or before a heading's colon, as
+ *  labeledCarbon has it. `end`: where the C stands. */
+export const gluedCarbon = (text: string, start: number, end: number, n: string): boolean => (n.includes('.') || Number(n) > 100) && !(Number(n.replace('−', '-')) < -50)
+  && !RANGE_AFTER.test(text.slice(end + 1, end + 11)) && !RANGE_BEFORE.test(text.slice(Math.max(0, start - 8), start)) && !NAMES_TEMPERATURE.test(text.slice(Math.max(0, start - 60), start));
 /** A count of carbons written with no bracket, "2C", "2CH", "2xC", "2 × CH2": [1] the count; "2 C", with only a space, is one
  *  only where `spaced` says so (it may be a temperature). */
 const CARBON_COUNT = /^(\d{1,3})(\s{0,2}[x×]\s{0,2}|\s{0,2})C(?:q|H[23]?)?(?![A-Za-z\d=≡(-])/;
