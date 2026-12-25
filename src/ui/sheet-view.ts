@@ -240,7 +240,8 @@ const MEASURED_WHOLE = 20_000;
 /** The columns of a sheet with more cells than are measured whole, past its shortest ones, which are: a short column beside a very long one is measured exactly. */
 function longColumns(s: Sheet): Set<number> {
   const counts = new Map<number, number>();
-  for (const k of s.cells.keys()) { const c = colOf(k); counts.set(c, (counts.get(c) ?? 0) + 1); }
+  // (cells with formatting only have no text to measure)
+  if (s.cells.size > MEASURED_WHOLE) for (const [k, x] of s.cells) if (x.input && !x.structure) { const c = colOf(k); counts.set(c, (counts.get(c) ?? 0) + 1); }
   let sum = 0;
   return new Set([...counts].sort((a, b) => a[1] - b[1]).filter(([, n]) => (sum += n) > MEASURED_WHOLE).map(([c]) => c));
 }
@@ -753,7 +754,7 @@ export class SheetView {
   /** The heights the filled-in cells `cells` need, in the columns `of` takes. */
   private typedHeights(s: Sheet, cells: Iterable<[number, Measured]>, lookOf: (style: CellStyle) => FitLook, of: (col: number) => boolean, add: (row: number, h: number) => void): void {
     const was = this.typedFits.get(s), kept = new Map<number, ColumnFit>(), seen = new Map<number, number>();
-    const large = s.cells.size > MEASURED_WHOLE ? longColumns(s) : null;
+    let large: Set<number> | undefined;
     for (const [k, c] of cells) {
       const row = rowOf(k), col = colOf(k);
       if (!of(col)) continue;
@@ -763,7 +764,7 @@ export class SheetView {
       if (s.mergeAt(row, col)) continue;
       let fit = kept.get(col);
       if (!fit) {
-        const width = s.colWidths.get(col) ?? DEFAULT_COL_W, before = was?.get(col), long = !!large?.has(col);
+        const width = s.colWidths.get(col) ?? DEFAULT_COL_W, before = was?.get(col), long = (large ??= longColumns(s)).has(col);
         kept.set(col, fit = before?.width === width && before.large === long ? before : { width, large: long, marks: new Map(), cells: new Map() });
       }
       seen.set(col, (seen.get(col) ?? 0) + 1);

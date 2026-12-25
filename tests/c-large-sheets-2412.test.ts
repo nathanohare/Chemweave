@@ -61,6 +61,8 @@ describe('a short column beside a very long one', () => {
       for (const c of [0, 1]) s.setColStyle(c, { rotate: 90 });
       for (let i = 0; i < 21000; i++) s.setInput(i, 0, 'ab');
       s.setInput(3, 1, 'AVAVAVAVAV');
+      // (cells with borders only hold no text to measure)
+      for (let i = 10; i < 21000; i++) s.setCell(i, 1, { style: { bold: true } });
     });
     // (a letter by itself is 9 wide, in a whole text 6)
     measuring(r).mockImplementation((t) => (t.length === 1 ? 9 : 6 * t.length));
