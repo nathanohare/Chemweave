@@ -280,21 +280,23 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
   // where they are shares, as a maximum of 100 would run Excel's axis to 10000%)
   const pctAxis = (a: ChartAxis): ChartAxis => (percentStacked(c) ? percentAxis(a) : a);
   const ax = `${v('axId', 101)}${v('axId', 102)}`;
-  // (an axis crosses the other one at its start, which Reverse puts at the far side: its labels go to the other end of it,
-  // left and below, where they are drawn here. The line itself stays, as columns are drawn from where it is: ECMA-376 Part 1, 21.2.3.47 ST_TickLblPos)
+  // (an axis crosses the other one at its start, which Reverse puts at the far side. A value axis crosses at the other end then, c:crosses
+  // max, so it is at the left or below, where it is drawn here. For categories only the labels go there: columns are drawn from where
+  // their axis crosses. ECMA-376 Part 1, 21.2.3.47 ST_TickLblPos and 21.2.3.13 ST_Crosses)
   const beside = (other: ChartAxis) => (other.reverse ? 'high' : 'nextTo');
+  const across = (other: ChartAxis) => (other.reverse ? 'max' : 'autoZero');
   let plot = '';
   switch (c.kind) {
     case 'scatter': case 'bubble': {
       const group = c.kind === 'scatter'
         ? `<c:scatterChart>${v('scatterStyle', 'lineMarker')}${v('varyColors', false)}${all('scatter')}${ax}</c:scatterChart>`
         : `<c:bubbleChart>${v('varyColors', false)}${all('bubble')}${v('bubbleScale', 100)}${v('showNegBubbles', false)}${ax}</c:bubbleChart>`;
-      plot = group + axisXml('val', 101, 102, 'b', c.x, false, !!c.x.grid, 'midCat', c.y.reverse ? 'high' : 'low') + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'midCat', beside(c.x));
+      plot = group + axisXml('val', 101, 102, 'b', c.x, false, !!c.x.grid, 'midCat', c.y.reverse ? 'high' : 'low', across(c.y)) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'midCat', 'nextTo', across(c.x));
       break;
     }
     case 'line': case 'area':
       plot = `<c:${c.kind}Chart>${v('grouping', grouping)}${v('varyColors', false)}${all(c.kind)}${c.kind === 'line' ? v('marker', true) : ''}${ax}</c:${c.kind}Chart>` +
-        axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, beside(c.y), 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.kind === 'area' || c.kind === 'line' ? pctAxis(c.y) : c.y, false, c.y.grid !== false, c.kind === 'area' ? 'midCat' : 'between', beside(c.x));
+        axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, beside(c.y), 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.kind === 'area' || c.kind === 'line' ? pctAxis(c.y) : c.y, false, c.y.grid !== false, c.kind === 'area' ? 'midCat' : 'between', 'nextTo', across(c.x));
       break;
     case 'radar':
       plot = `<c:radarChart>${v('radarStyle', c.filled ? 'filled' : 'marker')}${v('varyColors', false)}${all('radar')}${ax}</c:radarChart>` +
@@ -305,7 +307,7 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
       // a bar chart's categories run down its left side: they are its "y" axis here
       plot = `<c:barChart>${v('barDir', bar ? 'bar' : 'col')}${v('grouping', grouping)}${v('varyColors', false)}${all(c.kind)}${v('gapWidth', 80)}${c.stacked ? v('overlap', 100) : ''}${ax}</c:barChart>` +
         axisXml('cat', 101, 102, bar ? 'l' : 'b', bar ? c.y : c.x, false, bar ? !!c.y.grid : !!c.x.grid, undefined, beside(bar ? c.x : c.y), 'autoZero', !!c.oneLevel) +
-        axisXml('val', 102, 101, bar ? 'b' : 'l', pctAxis(bar ? c.x : c.y), false, bar ? c.x.grid !== false : c.y.grid !== false, 'between', beside(bar ? c.y : c.x));
+        axisXml('val', 102, 101, bar ? 'b' : 'l', pctAxis(bar ? c.x : c.y), false, bar ? c.x.grid !== false : c.y.grid !== false, 'between', 'nextTo', across(bar ? c.y : c.x));
       break;
     }
     case 'combo': {
@@ -321,7 +323,7 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
       const second = c.series.some((s, i) => onSecondAxis(s, i));
       // (with everything on the second axis there is no first one, and the categories shown are the second's)
       const first = !second || c.series.some((s, i) => !onSecondAxis(s, i));
-      plot = groups.join('') + (first ? axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, beside(c.y), 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'between', beside(c.x)) : '') +
+      plot = groups.join('') + (first ? axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, beside(c.y), 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'between', 'nextTo', across(c.x)) : '') +
         // (the second axis's hidden categories run the way the first's do, and its values stay at the right: the start of reversed categories)
         (second ? (first ? axisXml('cat', 103, 104, 'b', c.x.reverse ? { reverse: true } : {}, true, false) : axisXml('cat', 103, 104, 'b', c.x, false, !!c.x.grid, undefined, beside(c.y2 ?? {}), 'autoZero', !!c.oneLevel)) + axisXml('val', 104, 103, 'r', c.y2 ?? {}, false, !!c.y2?.grid, 'between', 'nextTo', c.x.reverse ? 'autoZero' : 'max') : '');
       break;
@@ -753,7 +755,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
   if (s.labels && !/^(1|true)$/.test(lf?.getAttribute('sourceLinked') ?? '') && lf?.getAttribute('formatCode')) s.labelFmt = lf.getAttribute('formatCode')!;
   if (s.labels && kind === 'pie' && bool(dl, 'showVal')) s.pieLabels = bool(dl, 'showPercent') ? 'both' : 'value';
   const tls = kids(ser, 'trendline'), tl = tls[0];
-  if (tls.length > 1 && kind !== 'pie') lost.add('trendlines after the first one of a series on charts');
+  if (tls.length > 1 && kind !== 'pie') lost.add('trendlines after the first one of a series, on charts you change');
   if (tl && kind !== 'pie') {
     const t = val(tl, 'trendlineType') ?? 'linear';
     // (Excel's order is 2 to 6, ECMA-376 part 1, 21.2.2.119 order; anything else read as 2)
@@ -768,7 +770,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
       const tc = (paintIn(kid(tl, 'spPr', 'ln')) ?? paintIn(kid(tl, 'spPr')))?.color;
       if (tc && tc !== s.color) f.color = tc;
       s.fit = f;
-    } else lost.add(t === 'movingAvg' ? 'moving average trendlines on charts' : 'trendlines of an unknown kind on charts');
+    } else lost.add(t === 'movingAvg' ? 'moving average trendlines on charts you change' : 'trendlines of an unknown kind on charts you change');
   }
   const eb = kids(ser, 'errBars').find((e) => val(e, 'errDir') !== 'x');
   if (eb && kind !== 'pie') {
@@ -872,10 +874,15 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const axPos = (a: Element) => val(a, 'axPos');
   // columns and lines together, or on two value axes: a combo chart
   const groupAxis = (g: Element) => valAxes.find((a) => kids(g, 'axId').some((x) => x.getAttribute('val') === val(a, 'axId'))) ?? null;
-  // (reversed categories put the first value axis at the right, where they start, in a file of Excel's own: there the later of two axes is the second one)
-  const firstAxis = found.map(groupAxis).filter((a) => a).sort((a, b) => valAxes.indexOf(a!) - valAxes.indexOf(b!))[0] ?? null;
+  // (an axis crosses the other one at that one's start, or its far end with c:crosses max: with reversed categories the start is at the right)
   const turned = (g: Element) => catAxes.some((a) => kids(g, 'axId').some((x) => x.getAttribute('val') === val(a, 'axId')) && val(kid(a, 'scaling'), 'orientation') === 'maxMin');
-  const isRight = (g: Element) => { const a = groupAxis(g); return !!a && (axPos(a) === 'r' || val(a, 'crosses') === 'max') && (a !== firstAxis || !turned(g) || val(a, 'axId') === '104'); };
+  const atRight = new Map<Element, boolean>();
+  for (const g of found) { const a = groupAxis(g); if (a && !atRight.has(a)) atRight.set(a, turned(g) ? val(a, 'crosses') !== 'max' : axPos(a) === 'r' || val(a, 'crosses') === 'max'); }
+  // (the second axis is the one at the right; of two there, not the one at the start of its categories. An only one is the first, wherever
+  // it is, but for a combo chart saved here with all its series on the second)
+  const used = [...atRight.keys()], firstAxis = used.length === 1 ? (val(used[0], 'axId') === '104' ? null : used[0])
+    : used.every((a) => atRight.get(a)) ? used.find((a) => val(a, 'crosses') !== 'max') ?? used[0] ?? null : null;
+  const isRight = (g: Element) => { const a = groupAxis(g); return !!a && a !== firstAxis && !!atRight.get(a); };
   const comboable = (g: Element) => g.localName === 'lineChart' || (g.localName === 'barChart' && val(g, 'barDir') !== 'bar');
   if (found.length > 1 && found.every(comboable) && (new Set(found.map((g) => g.localName)).size > 1 || found.some(isRight))) kind = 'combo';
   // (one group on the second pair of axes, as a combo chart saved here has it when all its series are on that one)

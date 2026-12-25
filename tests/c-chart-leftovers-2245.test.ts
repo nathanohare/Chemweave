@@ -24,18 +24,18 @@ const axes = (c: Chart) => [...xmlOf(chartXml(c, data)).querySelectorAll('catAx,
 describe('the axes of a chart with Reverse on, in a file', () => {
   it.each(['column', 'line', 'area'] as const)('keep their labels at the left and below in a %s chart', (kind) => {
     expect(axes(chartOf(kind, {}, {}))).toEqual(['101 minMax nextTo autoZero', '102 minMax nextTo autoZero']);
-    expect(axes(chartOf(kind, { reverse: true }, {}))).toEqual(['101 maxMin nextTo autoZero', '102 minMax high autoZero']);
+    expect(axes(chartOf(kind, { reverse: true }, {}))).toEqual(['101 maxMin nextTo autoZero', '102 minMax nextTo max']);
     expect(axes(chartOf(kind, {}, { reverse: true }))).toEqual(['101 minMax high autoZero', '102 maxMin nextTo autoZero']);
   });
   it('and in a bar chart, whose categories are at its left, and a scatter chart', () => {
-    expect(axes(chartOf('bar', {}, { reverse: true }))).toEqual(['101 maxMin nextTo autoZero', '102 minMax high autoZero']);
+    expect(axes(chartOf('bar', {}, { reverse: true }))).toEqual(['101 maxMin nextTo autoZero', '102 minMax nextTo max']);
     expect(axes(chartOf('bar', { reverse: true }, {}))).toEqual(['101 minMax high autoZero', '102 maxMin nextTo autoZero']);
     expect(axes(chartOf('scatter', {}, {}))).toEqual(['101 minMax low autoZero', '102 minMax nextTo autoZero']);
-    expect(axes(chartOf('scatter', { reverse: true }, { reverse: true }))).toEqual(['101 maxMin high autoZero', '102 maxMin high autoZero']);
+    expect(axes(chartOf('scatter', { reverse: true }, { reverse: true }))).toEqual(['101 maxMin high max', '102 maxMin nextTo max']);
   });
   it('and both sets of categories of a combo chart run the same way, the second values at the right', () => {
     const c = chartOf('combo', { reverse: true }, { title: 'First' }, { y2: { title: 'Second' } });
-    expect(axes(c)).toEqual(['101 maxMin nextTo autoZero', '102 minMax high autoZero', '103 maxMin nextTo autoZero', '104 minMax nextTo autoZero']);
+    expect(axes(c)).toEqual(['101 maxMin nextTo autoZero', '102 minMax nextTo max', '103 maxMin nextTo autoZero', '104 minMax nextTo autoZero']);
     expect(axes(chartOf('combo', {}, {}))).toEqual(['101 minMax nextTo autoZero', '102 minMax nextTo autoZero', '103 minMax nextTo autoZero', '104 minMax nextTo max']);
     for (const second of [false, true]) {
       const back = readChartXml(xmlOf(chartXml({ ...c, ...chartOf('combo', c.x, c.y, { y2: c.y2 }, second) }, data)), at, 400, 300, 1)!.chart;
@@ -59,13 +59,23 @@ describe('a chart of a file made in Excel', () => {
     expect([chart.y.title, chart.y2?.title]).toEqual(['Yield', 'ee']);
     expect(chart.series.map((s, i) => s.secondary ?? i > 0)).toEqual([false, true]);
   });
+  it('and in any order in the file, or with an only axis moved to the right', () => {
+    const first = axis('catAx', 1, 2, 'b', true, 'autoZero') + axis('valAx', 2, 1, 'r', false, 'autoZero', 'Yield'), second = axis('valAx', 4, 3, 'r', false, 'max', 'ee') + axis('catAx', 3, 4, 'b', false, 'autoZero');
+    const groups = group('barChart', 0, [1, 2]) + group('lineChart', 1, [3, 4]);
+    expect(read(groups + second + first).chart.series.map((s, i) => s.secondary ?? i > 0)).toEqual([false, true]);
+    // (a second axis at the start of its own categories, at the left, as the file has them)
+    const left = axis('catAx', 3, 4, 'b', false, 'autoZero') + axis('valAx', 4, 3, 'l', false, 'autoZero', 'ee');
+    expect([read(groups + first + left).chart.y.title, read(groups + first + left).chart.y2?.title]).toEqual(['ee', 'Yield']);
+    const only = read(group('barChart', 0, [1, 2]) + group('lineChart', 1, [1, 2]) + axis('catAx', 1, 2, 'b', false, 'autoZero') + axis('valAx', 2, 1, 'r', false, 'max', 'Yield')).chart;
+    expect([only.y.title, ...only.series.map((s, i) => s.secondary ?? i > 0)]).toEqual(['Yield', false, false]);
+  });
   it('says which trendlines are left out', () => {
     // (c:trendlineType movingAvg, and more than one c:trendline in a series: ECMA-376 Part 1, 21.2.3.51 and 21.2.2.211)
     const line = (type: string) => `<c:trendline><c:trendlineType val="${type}"/></c:trendline>`;
     const lost = (...types: string[]) => read(group('lineChart', 0, [1, 2], types.map(line).join('')) + axis('catAx', 1, 2, 'b', false, 'autoZero') + axis('valAx', 2, 1, 'l', false, 'autoZero')).lost ?? [];
     expect(lost('linear')).toEqual([]);
-    expect(lost('movingAvg')).toEqual(['moving average trendlines on charts']);
-    expect(lost('linear', 'exp')).toEqual(['trendlines after the first one of a series on charts']);
+    expect(lost('movingAvg')).toEqual(['moving average trendlines on charts you change']);
+    expect(lost('linear', 'exp')).toEqual(['trendlines after the first one of a series, on charts you change']);
   });
 });
 
@@ -78,8 +88,8 @@ describe('a dashboard chart\'s title', () => {
     });
     const res = resolveSource(wb, { range: 'Data!A1:C3' })!;
     expect(chartOfColumns(res, 'column', 'Run', ['H2O (mL)'], 1).title).toBe('H_{2}O (mL)');
-    expect(chartOfColumns(res, 'column', 'Run', ['k_obs'], 1).title).toBe('k_obs');
+    expect(chartOfColumns(res, 'column', 'Run', ['k_obs'], 1).title).toBe('k\\_obs');
     const xy = chartOfColumns(res, 'scatter', 'H2O (mL)', ['k_obs'], 1);
-    expect([xy.x.title, xy.y.title]).toEqual(['H_{2}O (mL)', 'k_obs']);
+    expect([xy.x.title, xy.y.title]).toEqual(['H_{2}O (mL)', 'k\\_obs']);
   });
 });

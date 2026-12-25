@@ -934,12 +934,12 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
   });
 }
 
-/** A title typed from a column's heading: as its cell shows it, k_{obs} for a lowered obs (titles are markup). */
+/** A title typed from a column's heading: as its cell shows it, k_{obs} for a lowered obs and k\_obs for a plain k_obs (titles are markup). */
 export function headingTitle(sheet: Sheet, row: number, col: number): string {
   const said = String(sheet.value(row, col) ?? ''), look = new Map<string, Piece[]>();
   labelLooks(sheet.wb, refText(sheet.name, { r1: row, c1: col, r2: row, c2: col }), sheet, look, 1);
   const drawn = look.get(said);
-  return drawn ? titleMarkup(drawn.map((p) => ({ text: p.text, ...(p.pos === 'sub' ? { sub: true } : p.pos === 'sup' ? { sup: true } : {}) }))) : said;
+  return drawn ? titleMarkup(drawn.map((p) => ({ text: p.text, ...(p.pos === 'sub' ? { sub: true } : p.pos === 'sup' ? { sup: true } : {}) }))) : titleMarkup([{ text: said }]);
 }
 
 /**

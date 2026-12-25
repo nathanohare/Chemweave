@@ -11,7 +11,7 @@ import type { Value } from './values';
 import { isError } from './values';
 import {
   Chart, CategoryPick, SeriesData, RowMask, RowsOut, rowsLeftOut, readRef, refText, mapChartRefs, levelChart, cellLabel, labelTexts, unionParts, isXY, hasLevels, isChartEx,
-  chartData, headingTitle, plainTitle,
+  chartData, headingTitle, plainTitle, titleMarkup,
 } from './chart';
 import { adjustFormula, renameSheetInFormula, SheetChange } from './formula';
 
@@ -488,10 +488,10 @@ export function chartOfColumns(res: Resolved, kind: Chart['kind'], x: string | u
     ...(xc !== null ? { x: ref(xc, first, last) } : {}),
     y: ref(c, first, last),
   }));
-  // (a heading with something lowered or raised reads as its cell shows it, as in a sheet's own charts)
+  // (as its cell shows the heading, as in a sheet's own charts; a name that isn't the heading's own text, one of two alike, as the name)
   const heading = (name: string): string => {
-    const c = res.header === null ? null : columnOf(res, name), said = c === null ? name : headingTitle(res.sheet, res.header!, c);
-    return plainTitle(said).toLowerCase() === name.trim().toLowerCase() ? said : name;
+    const c = res.header === null ? null : columnOf(res, name), said = c === null ? '' : headingTitle(res.sheet, res.header!, c).trim();
+    return c !== null && plainTitle(said) === res.names[c - res.range.c1].trim() ? said : titleMarkup([{ text: name }]);
   };
   return {
     id, kind, series,
