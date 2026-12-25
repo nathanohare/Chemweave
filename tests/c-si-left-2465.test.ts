@@ -89,18 +89,19 @@ describe('formulas in a text box', () => {
   it('are not made bold or italic where a style takes that off, and are where one puts it on', async () => {
     const mode = await shown();
     // (no source needed: how calcium sulfate is written)
-    for (const [html, bold, italic] of [
-      ['<b>in <span class="x" style="font-weight: normal">CaSO4</span></b>', false, false],
-      ['<i>in <span class="x" style="font-style: normal">CaSO4</span></i>', false, false],
-      ['<span class="x" style="font-weight: 700; font-style: italic">CaSO4</span>', true, true],
-      ['<b>in <i class="x">CaSO4</i></b>', true, true],
+    for (const [html, ...looks] of [
+      ['<b>in <span class="x" style="font-weight: normal">CaSO4</span></b>', false, false, false],
+      ['<i>in <span class="x" style="font-style: normal">CaSO4</span></i>', false, false, false],
+      ['<u>in <span class="x" style="text-decoration: none">CaSO4</span></u>', false, false, false],
+      ['<span class="x" style="font-weight: 700; font-style: italic">CaSO4</span>', true, true, false],
+      ['<b>in <u><i class="x">CaSO4</i></u></b>', true, true, true],
     ] as const) {
       const b = box(`<div>${html}</div>`);
       getSelection()!.selectAllChildren(b.querySelector('.x')!);
       ran = [];
       inside(mode).formulaStyle();
       expect(ran, html).toHaveLength(1);
-      expect([/<b>/.test(ran[0]), /<i>/.test(ran[0])], html).toEqual([bold, italic]);
+      expect([/<b>/, /<i>/, /<u>/].map((t) => t.test(ran[0])), html).toEqual(looks);
     }
   });
   it('are formatted while typing with the look the text has', async () => {
@@ -133,6 +134,16 @@ it('a locked box is refused a paste before the clipboard is read', async () => {
   document.body.append(field);
   m.plainTyped = () => field;
   m.clipboardText = read;
+  for (const paste of [() => m.pasteTextOnly(), () => m.clipboardCommand('paste')]) {
+    flashes.length = 0;
+    await paste();
+    expect(flashes).toEqual(['This box can’t be changed.']);
+  }
+  // (and a text box of a project that is only read)
+  const locked = new SiRichBox('', { label: (r) => r, changed: () => {} }, true).el;
+  locked.contentEditable = 'false';
+  document.body.append(locked);
+  Object.assign(m, { plainTyped: () => null, typing: locked, clipboardRich: read });
   for (const paste of [() => m.pasteTextOnly(), () => m.clipboardCommand('paste')]) {
     flashes.length = 0;
     await paste();
@@ -179,12 +190,18 @@ describe('a picture under another kind’s name', () => {
     const { p } = await openProject(), urls = URL as unknown as Any, blobs: Blob[] = [];
     urls.createObjectURL = (b: Blob) => { blobs.push(b); return 'blob:x'; };
     urls.revokeObjectURL = () => {};
-    const s = await p.addSection('file', 'scan');
-    await p.attachSectionFile(s, 'scan.tif', PNG);
-    const x = new SiAttachmentPage({ project: p, section: s, flash: () => {}, pickFiles: async () => [], pdfPages: async () => null, redraw: () => {} });
-    await tick(30);
-    expect(x.el.textContent).not.toContain('TIFF pictures');
-    expect(blobs.map((b) => b.type)).toEqual(['image/png']);
+    const page = async (name: string, bytes: Uint8Array): Promise<string> => {
+      const s = await p.addSection('file', name);
+      await p.attachSectionFile(s, name, bytes);
+      const x = new SiAttachmentPage({ project: p, section: s, flash: () => {}, pickFiles: async () => [], pdfPages: async () => null, redraw: () => {} });
+      await tick(30);
+      return x.el.textContent!;
+    };
+    expect(await page('scan.tif', PNG)).not.toContain('TIFF pictures');
+    await page('drawing.png', new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'));
+    expect(blobs.map((b) => b.type)).toEqual(['image/png', 'image/svg+xml']);
+    // (a BigTIFF: "II" 43, https://www.awaresystems.be/imaging/tiff/bigtiff.html)
+    expect(await page('large.png', new Uint8Array([0x49, 0x49, 43, 0, 8, 0, 0, 0]))).toContain('TIFF pictures');
   });
   it('left out as an HRMS report is not said to be a TIFF', async () => {
     const { p } = await openProject(), c = p.compounds[0];
@@ -200,19 +217,32 @@ describe('a picture under another kind’s name', () => {
 it('a change to a list of files that could not be saved is not saved with the next one, and its file stays', async () => {
   const { p, f } = await openProject(), c = p.compounds.find((k) => spectrumItems(k).length)!, [key, item] = spectrumItems(c)[0];
   await p.addPrivateFile(c, 'notes.txt', new Uint8Array([1]));
+  // (the spectrum's file, and the original of a pasted one beside it)
+  const def = fieldDef({ key })!, file = String(item.file), stored = p.attachmentPath(c, def, file), original = stored.replace(/\.[^.]+$/, '.cdxml');
+  await p.folder.writeBytes(stored, new Uint8Array([4]));
+  await p.folder.writeBytes(original, new Uint8Array([5]));
   const files = (): string[] => [...f.files.keys()].filter((k) => k.startsWith(c.folder)).sort(), was = structuredClone(valuesOf(c)), had = files();
   const works = failing(p, 'compound.json');
   for (const change of [
     () => p.addPrivateFile(c, 'third.txt', new Uint8Array([3])),
     () => p.setPrivateNote(c, 'notes.txt', 'Typed'),
     () => p.removePrivateItem(c, 'notes.txt'),
-    () => p.removeAttachment(c, fieldDef({ key })!, String(item.file)),
+    () => p.removeAttachment(c, def, file),
   ]) {
     await expect(change()).rejects.toThrow('The disk is full.');
     expect(valuesOf(c)).toEqual(was);
     expect(files()).toEqual(had);
   }
+  // (the file itself gone already: its original still comes back)
+  await p.folder.remove(stored);
+  await expect(p.removeAttachment(c, def, file)).rejects.toThrow('The disk is full.');
+  expect(f.files.has(original)).toBe(true);
   works();
+  // (a compound with no such list has none after)
+  const bare = p.compounds.find((k) => k !== c && !valuesOf(k).private_files)!, stop = failing(p, 'compound.json');
+  await expect(p.addPrivateFile(bare, 'notes.txt', new Uint8Array([1]))).rejects.toThrow('The disk is full.');
+  expect(valuesOf(bare)).not.toHaveProperty('private_files');
+  stop();
 });
 
 describe('Insert Structure on a scheme’s page', () => {
@@ -250,26 +280,52 @@ describe('Insert Structure on a scheme’s page', () => {
     });
     expect(steps(j)).toEqual(undo);
   });
-  it('leaves no file behind when another program changed the conditions meanwhile', async () => {
-    for (const keeps of [true, false]) {
-      const { scheme, f } = await insert((folder, k) => {
-        const path = `${k.folder}/scheme.json`, real = folder.writeText;
-        let once = false;
-        // (the other program saves just after the structure is stored; it can have read the scheme before or after that)
-        vi.spyOn(folder, 'writeText').mockImplementation(async (...a: unknown[]) => {
-          await real.apply(folder, a);
-          if (a[0] !== path || once) return;
-          once = true;
-          const d = JSON.parse(String(a[1])) as { editor: { inline: Json; steps: { top: string }[] } };
-          d.editor.steps[0].top = 'typed elsewhere';
-          if (!keeps) d.editor.inline = {};
-          await (folder as unknown as { inner: MemoryFolder }).inner.writeText(path, JSON.stringify(d));
-        });
+  /** Another program's own text for the conditions, saved as the scheme's file. */
+  const elsewhere = async (f: MemoryFolder, scheme: { folder: string }): Promise<void> => {
+    const path = `${scheme.folder}/scheme.json`, d = JSON.parse(decode(f, path)) as { editor: { steps: { top: string }[] } };
+    d.editor.steps[0].top = 'typed elsewhere';
+    await f.writeText(path, JSON.stringify(d));
+  };
+  it('leaves no file behind, and the other text as it is, when another program changed the conditions meanwhile', async () => {
+    // (before the structure is stored, or just after)
+    for (const early of [true, false]) {
+      let wait: Promise<void> | null = null;
+      const { scheme, f, j, undo, x } = await insert((folder, k) => {
+        const inner = (folder as unknown as { inner: MemoryFolder }).inner, real = folder.writeText;
+        if (early) wait = elsewhere(inner, k);
+        else vi.spyOn(folder, 'writeText').mockImplementation(async (...a: unknown[]) => { await real.apply(folder, a); if (String(a[0]).endsWith('.mol')) await elsewhere(inner, k); });
       });
-      const now = JSON.parse(decode(f, `${scheme.folder}/scheme.json`)).editor;
-      expect(now.steps[0].top).toBe('typed elsewhere');
-      expect(now.inline).toEqual({});
+      await wait;
+      const now = (): { steps: { top: string }[]; inline?: Json } => JSON.parse(decode(f, `${scheme.folder}/scheme.json`)).editor;
+      expect(now().steps[0].top).toBe('typed elsewhere');
+      expect(now().inline ?? {}).toEqual({});
+      expect(steps(j)).toEqual(undo);
+      // (the page shows it, and leaving the box saves nothing over it)
+      expect(x.el.querySelector('.si-cond-top')!.textContent).toBe('typed elsewhere');
+      x.commit();
+      await tick(40);
+      expect(now().steps[0].top).toBe('typed elsewhere');
       vi.restoreAllMocks();
     }
+  });
+  it('keeps the structure while the text typed after it is still to be saved', async () => {
+    let drawn = (_: Contents): void => {};
+    const { x, f, scheme, p, step } = await page({ editStructure: (_c: unknown, _t: string, done: (c: Contents) => void) => { drawn = done; } });
+    const folder = p.folder as unknown as Record<string, Fn>, real = folder.writeText, box = (inside(x).conds as unknown as Map<string, SiRichBox>).get(`${step.id}:top`)!;
+    let full = true;
+    vi.spyOn(folder, 'writeText').mockImplementation(async (...a: unknown[]) => {
+      if (!full || !String(a[1]).includes('@struct{')) return real.apply(folder, a);
+      full = false;
+      box.el.append(' then');
+      throw new Error('The disk is full.');
+    });
+    await x.command('insert-structure');
+    drawn({ atoms: [{}] } as never);
+    await tick(80);
+    box.commit();
+    await tick(40);
+    const now = JSON.parse(decode(f, `${scheme.folder}/scheme.json`)).editor, sid = /@struct\{(.*?)\}/.exec(now.steps[0].top)?.[1] ?? '';
+    expect(now.steps[0].top).toContain('then');
+    expect(f.files.has(`${scheme.folder}/${now.inline[sid].structure}`)).toBe(true);
   });
 });

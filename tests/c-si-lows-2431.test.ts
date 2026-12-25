@@ -278,7 +278,7 @@ describe('a scheme’s page', () => {
     const { p, scheme, step, f } = await page();
     await schemeEdit.addBox(p, scheme, schemeEdit.START);
     await schemeEdit.addStep(p, scheme);
-    const d = schemeEdit.editorData(scheme), empty = String(d.starting.at(-1)!.id), sid = await schemeEdit.addInlineStructure(p, scheme, 'first\n');
+    const d = schemeEdit.editorData(scheme), empty = String(d.starting.at(-1)!.id), sid = await schemeEdit.insertInlineStructure(p, scheme, step.id, 'top', 'first\n', (id) => `${step.top}@struct{${id}}`);
     // (a box with a picture of its own, and a compound that no box shows)
     const own = d.starting.at(-1)!, free = await p.addSchemeCompound(scheme, 0, 'Another');
     await p.folder.writeText(`${scheme.folder}/editor/x.svg`, '<svg/>');

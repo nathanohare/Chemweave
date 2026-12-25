@@ -37,16 +37,15 @@ const extOf = (name: string): string => name.slice(name.lastIndexOf('.') + 1).to
 /** What a picture method gives with `deferWrite` starts with this: the picture is chosen, and written by `writePending` (in the change's own step of Undo). */
 const PENDING_PICTURE = 'pending:';
 
-/** Whether a step holds nothing but new files (some of them taken away again), and files that are again as they were before it. */
-async function changesNothing(folder: SiFolder, s: UndoStep): Promise<boolean> {
+/** Whether a step holds nothing but new files, some of them taken away again. */
+function onlyNewFiles(s: UndoStep): boolean {
   const made = new Set<string>();
-  for (const c of s.changes) {
-    if (c.kind === 'move') { if (!made.has(c.from)) return false; made.add(c.to); continue; }
-    if (c.before === null) { made.add(c.path); continue; }
-    const now = await folder.readBytes(c.path).catch(() => null), was = c.before;
-    if (now?.length !== was.length || !now.every((b, i) => b === was[i])) return false;
-  }
-  return true;
+  return s.changes.every((c) => {
+    if (c.kind === 'write') { made.add(c.path); return c.before === null; }
+    const mine = made.has(c.from);
+    made.add(c.to);
+    return mine;
+  });
 }
 
 /**
@@ -64,9 +63,9 @@ export async function pictureStep<T>(folder: SiFolder, step: (f: () => Promise<T
       return f();
     });
   } catch (e) {
-    // (only while it is still the last step, and leaves nothing but new files: another box's save that landed in it
+    // (only while it is still the last step, and holds nothing but new files: another box's save that landed in it
     // stays, and so does what can't be taken back, for Undo)
-    if (mine && await changesNothing(folder, mine)) await j?.takeBack(mine).catch(() => false);
+    if (mine && onlyNewFiles(mine)) await j?.takeBack(mine).catch(() => false);
     throw e;
   }
 }

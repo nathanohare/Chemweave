@@ -20,7 +20,7 @@
 // views) its own spelling check is left on.
 
 import { putHtml } from './si-insert';
-import { lookAround } from './si-look';
+import { cssLook, lookAround } from './si-look';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, typingFormats, type CharLook, type FixEdit, type Issue } from '../text/chemtext';
@@ -117,18 +117,17 @@ const raisedBy = (n: HTMLElement): 'sub' | 'sup' | null =>
 function lookOf(at: At[], block: Block): (i: number) => CharLook {
   const top = block.top();
   return (i) => {
-    const look: CharLook = { pos: 'base', italic: false };
+    let italic: boolean | undefined;
     let n: Node | null = at[i]?.[0] ?? null;
     let pos: CharLook['pos'] | null = null;
     while (n && n !== top) {
       if (n instanceof HTMLElement) {
         pos ??= raisedBy(n);
-        if (n.tagName === 'I' || n.tagName === 'EM' || n.style.fontStyle === 'italic') look.italic = true;
+        italic ??= cssLook(n).italic ?? (n.tagName === 'I' || n.tagName === 'EM' ? true : undefined);
       }
       n = n.parentNode;
     }
-    look.pos = pos ?? 'base';
-    return look;
+    return { pos: pos ?? 'base', italic: !!italic };
   };
 }
 

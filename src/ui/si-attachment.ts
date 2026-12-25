@@ -57,6 +57,8 @@ export interface SiAttachmentHost {
 
 export const ATTACHMENT_EXTS = ['pdf', 'png', 'jpg', 'jpeg', 'svg', 'gif', 'bmp', 'tif', 'tiff'];
 const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', svg: 'image/svg+xml', gif: 'image/gif', bmp: 'image/bmp' };
+/** The kinds of picture a browser shows and the document takes. */
+const SHOWN = new Set([...Object.values(MIME), 'image/webp']);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -309,8 +311,8 @@ export class SiAttachmentPage {
       return;
     }
     let pages: { src: string }[] | null = null;
-    // (a TIFF by what is in it, whatever its name)
-    const own = sniffPicture(bytes), tiff = own === 'image/tiff', type = MIME[ext] ?? (Object.values(MIME).includes(own ?? '') ? own : null);
+    // (its kind by what is in it, whatever its name)
+    const own = sniffPicture(bytes), tiff = own === 'image/tiff', type = own && SHOWN.has(own) ? own : MIME[ext];
     if (type && !tiff) {
       const u = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
       this.urls.push(u);

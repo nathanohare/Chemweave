@@ -568,32 +568,38 @@ export class SiSchemePage {
           const m = this.host.molfileOf(got);
           if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
           void (async () => {
-            let stale = false;
+            let stale = false, later: unknown = null;
             // (the stored structure and the conditions that show it are one step of Undo)
             await pictureStep(p.folder, (f) => this.step('Insert Structure', f), async () => {
               // (the strip can have been drawn again, or the step removed, while the structure was drawn)
               const into = this.conds.get(`${where.step}:${where.which}`);
               const st = E.findStep(k, where.step);
               if (!into || !st) throw new Error('its arrow is no longer in the scheme.');
-              const sid = await E.addInlineStructure(p, k, m.molblock!), file = E.inlineFile(k, sid);
-              const svg = this.picture(m.molblock!);
-              if (svg) this.inlinePics.set(sid, sized(svg, this.layout.cond_structure_pct / 100 * 0.75));
-              const box = this.conds.get(`${where.step}:${where.which}`) ?? into;
+              const before = st[where.which];
               // (this page itself drawn anew meanwhile: its box is no longer the one shown, so the structure goes after the conditions saved)
-              // (conditions that can't be saved with it: it is taken out again, with its file)
-              const out = async (e: unknown): Promise<never> => { await E.dropInlineStructure(p, k, sid, file); throw e; };
-              if (!box.el.isConnected) { stale = true; await E.setConditions(p, k, where.step, where.which, `${st[where.which]}@struct{${sid}}`).catch(out); return; }
-              const was = box.text;
-              const text = box.insertRef(STRUCT + sid, false);
-              try { await E.setConditions(p, k, where.step, where.which, text); } catch (e) {
-                // (typed in meanwhile: what is in the box is saved with it later, so it stays)
-                if (box.text !== text) { if (!(e instanceof ChangedOutsideError)) box.unsaved(); throw e; }
-                box.set(was);
+              let box = into, was = '', text: string | null = null;
+              try {
+                await E.insertInlineStructure(p, k, where.step, where.which, m.molblock!, (sid) => {
+                  const svg = this.picture(m.molblock!);
+                  if (svg) this.inlinePics.set(sid, sized(svg, this.layout.cond_structure_pct / 100 * 0.75));
+                  box = this.conds.get(`${where.step}:${where.which}`) ?? into;
+                  if (!box.el.isConnected) { stale = true; return `${E.findStep(k, where.step)?.[where.which] ?? ''}@struct{${sid}}`; }
+                  was = box.text;
+                  return text = box.insertRef(STRUCT + sid, false);
+                }, () => text !== null && box.text !== text);
+              } catch (e) {
+                if (text === null) throw e;
+                // (typed in meanwhile: what is in the box, with the structure, is saved later, so its file and the step stay)
+                if (box.text !== text) { if (!(e instanceof ChangedOutsideError)) box.unsaved(); later = e; return; }
+                const now = E.findStep(k, where.step)?.[where.which];
+                // (nothing typed before: the conditions as they are now, another program's when it changed them)
+                box.set(was === before && now !== undefined ? now : was);
                 // (typed before and not saved yet: saved with what is typed next, or when the box is left)
-                if (was !== E.findStep(k, where.step)?.[where.which]) box.unsaved();
-                await out(e);
+                if (was !== before) box.unsaved();
+                throw e;
               }
             });
+            if (later) throw later;
             if (stale) this.host.redraw(); else await this.drawPreview();
             if (m.notes?.length) this.host.flash(m.notes.join(' '), 8000);
           })().catch((e) => this.host.flash(`The structure could not be added: ${e instanceof Error ? e.message : String(e)}`));

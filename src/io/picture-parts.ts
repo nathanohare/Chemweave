@@ -106,8 +106,8 @@ export function sniffPicture(b: Uint8Array): string | null {
   const known = pictureMime('', b);
   if (known) return known;
   const at = (i: number, ...xs: number[]) => xs.every((x, k) => b[i + k] === x);
-  // TIFF, little- or big-endian (TIFF 6.0, section 2: "II" 42 or "MM" 42)
-  if (at(0, 0x49, 0x49, 0x2a, 0x00) || at(0, 0x4d, 0x4d, 0x00, 0x2a)) return 'image/tiff';
+  // TIFF, little- or big-endian (TIFF 6.0, section 2: "II" 42 or "MM" 42; 43 in a BigTIFF, https://www.awaresystems.be/imaging/tiff/bigtiff.html)
+  if ([0x2a, 0x2b].some((n) => at(0, 0x49, 0x49, n, 0x00) || at(0, 0x4d, 0x4d, 0x00, n))) return 'image/tiff';
   // a placeable Windows metafile (its key, 9AC6CDD7, MS-WMF 2.3.2.3)
   if (at(0, 0xd7, 0xcd, 0xc6, 0x9a)) return 'image/x-wmf';
   // HEIF and HEIC: an ISO media file whose ftyp box names a HEIF brand (ISO/IEC 23008-12, annex B)

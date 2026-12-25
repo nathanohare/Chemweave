@@ -1214,11 +1214,12 @@ export class SiProject {
    * when that leaves it empty: for a change that could not finish after the file went. Whether it went back.
    */
   async untrash(entry: string, path: string, beside: readonly string[] = []): Promise<boolean> {
-    const back = await this.folder.move(join(entry, nameOf(path)), path).then(() => true, () => false);
-    let whole = back;
-    // (what went with it, a pasted picture's original; the entry stays while it still holds one)
-    for (const x of back ? beside : []) if (await this.folder.exists(join(entry, nameOf(x)))) whole = await this.folder.move(join(entry, nameOf(x)), x).then(() => whole, () => false);
-    if (whole) await this.dropEntry(entry);
+    const move = (x: string): Promise<boolean> => this.folder.move(join(entry, nameOf(x)), x).then(() => true, () => false);
+    const back = await move(path);
+    // (what went with it, a pasted picture's original, also when the file itself was missing; the entry stays while it still holds one)
+    let whole = back || beside.length > 0;
+    for (const x of beside) if (await this.folder.exists(join(entry, nameOf(x))) && !(await move(x))) whole = false;
+    if (whole && !(await this.folder.exists(join(entry, nameOf(path))))) await this.dropEntry(entry);
     return back;
   }
 
@@ -2632,7 +2633,7 @@ export class SiProject {
 
   /**
    * Save the compound after a change to its list of files `key`; when that fails the list is put back as it was (`had`),
-   * or it would go in with the next save of something else. (One another program changed too has its list from the file already.)
+   * or it would go in with the next save of something else. (After another program's change to it, the list is that program's already.)
    * `after`: what to do with the file `file` then, told whether the list names it.
    */
   private async saveFiles(c: SiCompound, key: string, had: unknown, file = '', after?: (listed: boolean) => Promise<unknown>): Promise<void> {

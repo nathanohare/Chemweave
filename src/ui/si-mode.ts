@@ -2204,11 +2204,18 @@ export class SiMode {
     return field.readOnly || field.disabled;
   }
 
+  /** The same of the text box typed in (a read-only project's). */
+  private boxLocked(): boolean {
+    const locked = this.typing?.contentEditable === 'false';
+    if (locked) this.host.flash('This box can’t be changed.');
+    return locked;
+  }
+
   /** Paste ▸ Keep Text Only (Ctrl+Shift+V): the copied words without their formatting. */
   private async pasteTextOnly(): Promise<void> {
     if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
     const field = this.plainTyped(), pv = this.previewTyped;
-    if (field && this.isLocked(field)) return;
+    if (field ? this.isLocked(field) : !pv && this.boxLocked()) return;
     const t = await this.clipboardText();
     if (t === null) return;
     if (field) { if (this.plain === field && this.plainTyped()) this.typeInPlain(field, t); return; }
@@ -2344,7 +2351,7 @@ export class SiMode {
   /** Formula style on the selected text: numbers lowered (CH₂Cl₂), charges raised (PF₆⁻), as the other modes do. */
   private formulaStyle(): void {
     // (a mention, citation or structure in the selection is left as it is: plain text only)
-    const r = this.plainSelection('Select the formula first (CH2Cl2, PF6-), then Formula style.', 'Formula style');
+    const r = this.plainSelection('Select the formula first (CH2Cl2, PF6-), then Formula Style.', 'Formula Style');
     if (!r) return;
     // only the numbers and charges are wrapped, where they are: bold, italic and underline round them stay (F5b-R04)
     const copy = this.copyInPlace(r);
@@ -8424,6 +8431,7 @@ export class SiMode {
     // (a cut from a button reaches the box with no beforeinput to refuse it)
     if (cmd === 'cut' && this.typing && selectionHasTag(this.typing)) { this.host.flash(KEEP_TAGS); return; }
     if (cmd !== 'paste') { if (!document.execCommand(cmd)) this.host.flash(`Press Ctrl+${cmd === 'cut' ? 'X' : 'C'} to ${cmd}: this window may not use the clipboard from a button.`); return; }
+    if (this.boxLocked()) return;
     // (as Ctrl+V: a box that keeps bold, italics, sub- and superscripts gets the copied formatting too)
     const got = await this.clipboardRich();
     if (!got || !this.restoreTyping()) return;
