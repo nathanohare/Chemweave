@@ -369,6 +369,7 @@ export function fillOf(e: Element): 'dark' | 'pale' | null {
 function mixedColor(word: string): [number, number, number, number] | null {
   const inside = word.slice(word.indexOf('(') + 1).replace(/\)$/, '').replace(/^\s*in\s+[^,]{1,40},?/i, '');
   const parts: { c: [number, number, number, number]; share: number }[] = [];
+  // bounded: one pass for each part of the value, which is cut to 500 characters
   for (const part of inside.split(/,(?![^()]*\))/)) {
     const share = /(\d{1,3}(?:\.\d+)?)%/.exec(part);
     const c = colorChannels(part.replace(/\s*\d{1,3}(?:\.\d+)?%\s*/, ' ').trim());
@@ -390,6 +391,7 @@ function fillIn(background: string): 'dark' | 'pale' | null {
   const blend: ('dark' | 'pale' | null)[] = [];
   let under: 'dark' | 'pale' | null | undefined, inBlend = 0;
   const words = /[a-z-]{0,40}\(|\)|[^\s,()/]+/gi;
+  // bounded: each pass takes at least one character of css, which is cut to 500
   for (let m = words.exec(css); m; m = words.exec(css)) {
     let word = m[0];
     if (word === ')') { if (inBlend) inBlend--; continue; }
@@ -397,6 +399,7 @@ function fillIn(background: string): 'dark' | 'pale' | null {
     if (word.endsWith('(')) {
       // (any other function is one word up to its own closing bracket: rgb(0 0 0 / 50%), color-mix(in srgb, white, rgb(0, 0, 0)))
       let deep = 1, end = words.lastIndex;
+      // bounded: to the end of css
       for (; end < css.length && deep; end++) deep += css[end] === '(' ? 1 : css[end] === ')' ? -1 : 0;
       word = css.slice(m.index, end);
       words.lastIndex = end;
