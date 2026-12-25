@@ -656,6 +656,9 @@ function movedFrom(s: State, e: Entry, main: string): string[] {
   const ord = s.entries.indexOf(e), valueOf = (v: Ver | undefined): string | null => { let x = v; while (x?.undo) x = x.undo.undo ?? x.undo.over[0]; return x?.value ?? null; };
   const at = (key: string, until: number): string | null => valueOf(s.versions(key).filter((v) => v.ord < until).reduce<Ver | undefined>((m, v) => (m && m.ord > v.ord ? m : v), undefined));
   const [was, then] = [ord, ord + 1].map((until) => (at(main, until) === null ? null : saidIn(at(`${main}@resolved`, until), true))), given = was === then ? [] : [was, then];
+  // (or that was open there until that save, which resolved it and wrote the new one)
+  const opened = saidIn(at(flagOf(main), ord), false);
+  if (opened) said.add(opened);
   return !said.size ? [] : e.changes.flatMap(({ key }) => {
     if (!key.startsWith(THREADS) || commentThread(key) !== key || mainThread(key) !== main) return [];
     const v = s.version(key, e.id)!, made = v.undo ?? v, done = s.version(`${key}@resolved`, e.id);

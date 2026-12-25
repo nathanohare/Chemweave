@@ -120,3 +120,34 @@ it('thousands of comments are listed fast', () => {
   expect(setOlderApart(f, () => ({ comment: 'New', by: 'A', at: '2026-01-01T10:00:00' }))).toBe(true);
   expect(performance.now() - t).toBeLessThan(1500);
 });
+
+/** Someone's cards of what others did since `was`, and what they decided. */
+const cardsOf = (p: Program, was: ReturnType<typeof seenAll>) => { const r = new Reviewer(p.live.session.state, p.live.session.who, { compound: () => null, isMine: (e) => e.who === p.live.session.who }); return { open: r.open(was).filter((c) => c.type === 'update'), done: r.done(was).filter((c) => !!c.reopen) }; };
+it('a comment resolved and a new one written in one save: the new one can be rejected by its card', async () => {
+  const { a, b, sync, open } = await pair();
+  await flag(a, 'OLD'); await sync(); const was = seenAll(a.live.session.state);
+  later(); await b.project.resolveFlag(at, true); await flag(b, 'NEW'); await sync();
+  expect(list(a)).toEqual(['open NEW', 'resolved OLD']);
+  const card = cardsOf(a, was).open.find((c) => JSON.stringify(c.parts).includes('NEW'))!;
+  expect(await a.live.review(card.reject)).toMatchObject({ isIn: true, stuck: [] }); await sync();
+  for (const p of [a, b]) expect([open(), list(p)]).toEqual([0, ['open OLD']]);
+});
+it('a new comment written and an older one deleted in one save: rejected and reopened again and again', async () => {
+  const { a, b, sync, open } = await pair();
+  await flag(a, 'OLD0'); later(); await a.project.resolveFlag(at, true); await flag(a, 'OLD1'); later(); await a.project.resolveFlag(at, true); await sync(); const was = seenAll(a.live.session.state);
+  later(); await b.project.deleteFlag(b.project.allFlags().find((f) => f.flag.comment === 'OLD0')!.anchor); await flag(b, 'NEW'); await sync(); const now = list(a);
+  for (let k = 0; k < 4; k++) {
+    later(); const card = cardsOf(a, was).open.find((c) => JSON.stringify(c.parts).includes('NEW'))!;
+    expect([k, await a.live.review(card.reject)]).toMatchObject([k, { isIn: true, stuck: [] }]); await sync(); expect([k, list(a), list(b)]).toEqual([k, ['resolved OLD1'], ['resolved OLD1']]);
+    later(); expect([k, await a.live.review(cardsOf(a, was).done.at(-1)!.reopen!)]).toMatchObject([k, { isIn: true, stuck: [] }]); await sync(); expect([k, open(), list(a), list(b)]).toEqual([k, 0, now, now]);
+  }
+});
+it('both reject a new comment at once, and one reopens it', async () => {
+  const { a, b, sync, open } = await pair();
+  await flag(a, 'OLD'); later(); await a.project.resolveFlag(at, true); await sync(); const was = seenAll(a.live.session.state);
+  await flag(a, 'NEW'); await sync(); const id = a.live.session.state.entries.at(-1)!.id, now = list(a);
+  later(); await a.live.review([{ undo: id }]); await b.live.review([{ undo: id }]); await sync();
+  for (const p of [a, b]) expect([open(), list(p)]).toEqual([0, ['resolved OLD']]);
+  later(); expect(await b.live.review(cardsOf(b, was).done.at(-1)!.reopen!)).toMatchObject({ isIn: true, stuck: [] }); await sync();
+  for (const p of [a, b]) expect([open(), list(p)]).toEqual([0, now]);
+});

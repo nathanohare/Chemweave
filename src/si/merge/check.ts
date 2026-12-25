@@ -15,7 +15,7 @@ import { pushAll } from '../../io/min-max';
 import { normaliseDoi } from '../../document/references';
 import { IDS_KEY } from '../ids';
 import { parsePyJson } from '../pyjson';
-import { differences, fieldsOf, flagIn, hasSeen, rename, type Conflict, type Entry, type State, type Ver } from './engine';
+import { differences, fieldsOf, fileOfPut, flagIn, hasSeen, rename, saidByPut, type Conflict, type Entry, type State, type Ver } from './engine';
 import { atKey, dec, fileKeyOf, filesOf, itemsOf, ownerOf, type Blobs, type Items } from './items';
 import { commentedOn, flagOf, HOLDERS, inTrash, isObj, kindAt, placeOf, type Reg } from './registers';
 
@@ -136,8 +136,12 @@ export function lostIn(s: State, who: string | null = null): string[] {
     wait(c, c.other);
     // (and what is in a row or column that is asked about)
     if (c.kind === 'part' && c.id.endsWith('|deleted')) wait(c, c.base);
-    for (const [key, entry, text] of c.accept) { const v = entry === null ? undefined : s.version(key, entry); if (v) for (const x of s.versions(key)) if (x.value === v.value) waiting.add(x); wait(c, text ?? v?.value); }
-    if (own) for (const [key, entry, text] of c.reject) wait(c, text ?? (entry === null ? null : s.version(key, entry)?.value), beside);
+    for (const [key, entry, text] of c.accept) { const v = entry === null ? undefined : s.version(key, entry); if (v) for (const x of s.versions(key)) if (x.value === v.value) waiting.add(x); for (const t of saidByPut(s, [key, entry, text])) wait(c, t);
+      // (a whole file: with everything in it)
+      const of = fileOfPut(s, [key, entry, text]);
+      if (of) for (const k of s.regs()) if (k.startsWith(`${of.file}#`)) { const x = of.view.shown(k); if (x) waiting.add(x); }
+    }
+    if (own) for (const p of c.reject) for (const t of saidByPut(s, p)) wait(c, t, beside);
   }
   const to = new Map([...s.aliases].flatMap(([one, l]) => l.map((k): [string, string] => [last(k), last(one)])));
   const isIn = (x: string, there: Set<string>, key: string, held = waits): boolean => {
