@@ -58,7 +58,7 @@ const pressureIn = (text: string): RegExpExecArray | null => text.matchAll(PRESS
 /** A pressure in mmHg written against "bp" as its subscript, "bp10 118 °C", "b.p.12: 98 °C", at the end of the text before the temperature. */
 const BP_SUBSCRIPT = /\bb\.?p\.?(\d{1,3}(?:\.\d{1,3})?)(?: ?[-–] ?\d{1,3}(?:\.\d{1,3})?)? ?[:=,]? ?$/i;
 /** What says after a pressure that it was read off a gauge: "psi (gauge)", "10 mm Hg, gauge", "10 mm Hg pressure gauge". */
-export const GAUGE_AFTER = /^ ?(?:\(?(?:g\b|gauge|gage)|(?:, ?|pressure,? ?\(?)(?:gauge|gage))/i;
+export const GAUGE_AFTER = /^ ?(?:\(?g\b|,? ?\(?(?:pressure,? ?\(?)?(?:gauge|gage))/i;
 /** The pressure a text starts with, in mmHg (NaN: a gauge pressure, or a power of ten that lost its raised digits), and how long it is; or null. Of a range its middle, or its first with a range of temperatures (`ranged`). */
 export function pressureAtStart(text: string, ranged = false): { mmHg: number; length: number } | null {
   const m = pressureIn(text.slice(0, 80));
@@ -71,8 +71,8 @@ export function pressureAtStart(text: string, ranged = false): { mmHg: number; l
 const OF_LENGTH = /\b(?:capillar(?:y|ies)|tubes?|tubing|columns?|cells?|cuvette|path|layers?|thick(?:ness)?|bore|film|diam(?:eter)?|i\.? ?d|o\.? ?d|long|wide|length|width)\b/i;
 /** Whether the bare "mm" found beside a temperature is a length, "capillary 3 mm: 100 °C", "100 °C (capillary 3 mm)". */
 const ofLength = (text: string, m: RegExpExecArray): boolean => /^mm$/i.test(m[3]) && (OF_LENGTH.test(text.slice(Math.max(0, m.index - 24), m.index)) || OF_LENGTH.test(text.slice(m.index + m[0].length, m.index + m[0].length + 16)));
-/** A length in mm with its word before it, "capillary 3 mm", which is no pressure. */
-const LENGTH_SAID = /\b(?:capillar(?:y|ies)|tubes?|tubing|columns?|cells?|cuvette|path|layers?|thick(?:ness)?|bore|film|diam(?:eter)?|length|width) ?(?:of |[:=] ?)?\d{1,4}(?:\.\d{1,3})? ?mm(?![a-z]| ?(?:hg|mercury|of|pressure))/gi;
+/** A length in mm with its word before it, "capillary 3 mm", which is no pressure; the pressure of a still can stand after "short path", "thin film" or "Vigreux column". */
+const LENGTH_SAID = /\b(?:capillar(?:y|ies)|tubes?|tubing|cells?|cuvette|bore|diam(?:eter)?|i\.? ?d\.?|o\.? ?d\.?) ?(?:of |[:=] ?)?\d{1,4}(?:\.\d{1,3})? ?mm(?![a-z]| ?(?:hg|mercury|of|pressure))/gi;
 /** The text without such lengths. */
 export const withoutLengths = (text: string): string => text.replace(LENGTH_SAID, ' ');
 /**
@@ -111,7 +111,7 @@ function raisedBefore(before: string): number | null {
   return Number(m[1] ?? 1) * 10 ** Number(power) * mmHgPer(m[5]);
 }
 /** Said to be under vacuum, or a pressure in a form not read here: the value beside it isn't an ordinary boiling point. */
-const REDUCED = /vacuum|vacuo|reduced pressure|\d ?(?:mm\b(?! (?!hg|mercury|of |pressure)[a-z])|m?torr|[mµμu]?bar\b|k?pa\b|psi)|10 ?[⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/i;
+const REDUCED = /vacuum|vacuo|reduced pressure|\d ?(?:mm\b(?! (?:capillar|tub(?:e|ing)|columns?\b|cells?\b|cuvette|path|layer|thick|bore|film|diam|plate|i\.? ?d\b|o\.? ?d\b|long\b|wide\b|length|width|mesh))|m?torr|[mµμu]?bar\b|k?pa\b|psi)|10 ?[⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/i;
 
 /** mmHg in one of a unit (NIST SP 811, appendix B.8: 1 atm = 101.325 kPa = 760 mmHg, 1 psi = 6.894757 kPa; an inch is 25.4 mm, a micron of mercury 0.001 mm). */
 function mmHgPer(unit: string): number {
@@ -139,11 +139,14 @@ function tidy(text: string): string {
 
 interface Reading { c: number; /** null: none given; NaN: under vacuum, or a pressure that couldn't be read. */ mmHg: number | null; pressure: string; /** The temperature it decomposes or explodes at, not one it is said to boil at; or the one it is said to sublime at. */ breaksAt: boolean; how?: Change }
 
+/** A pressure after a comma that is said to be a vapor pressure: ", 44 mm Hg (vapor pressure)". */
+const VAPOR_AFTER = /, ?\d{1,6}(?:\.\d{1,4})?(?: ?[-–] ?\d{1,6}(?:\.\d{1,4})?)? ?(?:mm(?: ?Hg)?|torr|mbar|[hkM]?Pa|atm|bar|psi) ?\(?(?=(?:sat(?:urated|\.)? )?vapou?r)/gi;
 /** The boiling points one text gives, each with the pressure written with it. */
 function readings(text: string): Reading[] {
   const out: Reading[] = [];
   // (a clause at a time, so one value's pressure is never another's; a vapor pressure is another property)
-  for (const clause of tidy(text).split(/;|\bvapou?r\b/i)) {
+  // ("245 °C, 10 mm Hg vapor pressure": that pressure is the vapor's)
+  for (const clause of tidy(text).replace(VAPOR_AFTER, '; ').split(/;|\bvapou?r\b/i)) {
     // (a decimal comma, "78,5 °C", is not read rather than read wrong; nor is a number inside a word or a longer number)
     const all = [...clause.matchAll(TEMPERATURE)].filter((m) => !/\d[.,−-]?$|[A-Za-z]$/.test(clause.slice(0, m.index)));
     // each temperature with the text before it, back to the last one, and after it, up to the next

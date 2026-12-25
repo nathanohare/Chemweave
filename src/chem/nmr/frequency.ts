@@ -832,15 +832,17 @@ export function isCited(text: string, at: number): boolean {
   // (a shift of the product's, "Product 171, 60, 21")
   if (!m[1] && /^\d{3}\s{0,3},\s{0,3}\d/.test(text.slice(at, at + 12)) && !CITED_LIST.test(before)) return false;
   // (nor the first of three falling ones after one compound's name, "Product 28, 21, 14", "Product 28, 28, 14.5"; not "See compound 28, 21, 14")
-  const falling = /^(\d{2})\s{0,3},\s{0,3}(\d{1,2}(?:\.\d{1,2})?)\s{0,3},\s{0,3}(\d{1,2}(?:\.\d{1,2})?)(?!\.?\d|[\w-])/.exec(text.slice(at, at + 24));
+  const falling = /^(\d{2})\s{0,3},\s{0,3}(\d{1,2})\s{0,3},\s{0,3}(\d{1,2}(?:\.\d{1,2})?)(?!\.?\d|[\w-])/.exec(text.slice(at, at + 24));
   if (!m[1] && falling && Number(falling[1]) >= Number(falling[2]) && Number(falling[2]) >= Number(falling[3]) && Number(falling[1]) > Number(falling[3]) && /(?:^|[^A-Za-z\s]\s{0,3})(?:compound|cmpd\.?|product)\s{1,3}$/i.test(before)) return false;
   return !/\d[a-z]?\s{0,3},\s{0,3}$/i.test(m[1]) || CITED_LIST.test(before);
 }
+/** A report without the times of its pulses, "d1 = 2.0 s", "relaxation delay 2.0 s", which are no shifts (as many characters). */
+export const withoutDelays = (text: string): string => text.replace(/\b(?:[Dd]1|(?:(?:relaxation|recycle|pulse)\s{1,3})?delay)\s{0,3}(?:[=:]|of)?\s{0,3}\d{1,3}(?:\.\d{1,3})?\s{0,3}m?s(?:ec)?(?![A-Za-z])/g, (m) => ' '.repeat(m.length));
 /** Whether a list of shifts goes on from here, within 400 characters and before another spectrum: a number that is no unit's, "101 MHz",
  *  "mp 101–103 °C", and no compound's, "See compound 1" (isCited, NAMES_COMPOUND). */
 export function shiftsAfter(text: string): boolean {
   // (nor a literature's shifts, "(lit. 25.4)", "; lit. δ 25.4")
-  const next = text.slice(0, 400).replace(/[([]\s{0,3}(?:cf\.?\s{0,3})?[Ll]it(?![a-z]{0,8}ium)[^()[\]]{0,80}[)\]]/g, ' ').split(/[;,.]\s{0,3}(?:cf\.?\s{0,3})?[Ll]it(?:\.|erature)/)[0], other = next.search(/\d{1,3}[A-Z][a-z]?(?:\s{0,3}\{[^{}]{0,20}\})?[\s-]{0,3}NMR/), own = other < 0 ? next : next.slice(0, other);
+  const next = text.slice(0, 400).replace(/[([]\s{0,3}(?:cf|[Ll]it|[Rr]ef)(?![A-Za-df-z])(?:[^()[\]]|\[\d{1,3}\]){0,80}[)\]]/g, ' ').split(/(?:^|[\s;,.])(?:cf\.?\s{0,3})?(?:[Ll]it|[Rr]ef)(?:\.|erature|erence|(?=\s))/)[0], other = next.search(/\d{1,3}[A-Z][a-z]?(?:\s{0,3}\{[^{}]{0,20}\})?[\s-]{0,3}NMR/), own = other < 0 ? next : next.slice(0, other);
   // (nor another kind of data, "HRMS (ESI) m/z 299.1")
   const data = own.search(/(?:^|[^A-Za-z])(?:HRMS|LRMS|MS|IR|Anal\.|m\/z|mp|pH)(?![A-Za-z])/), rest = data < 0 ? own : own.slice(0, data);
   for (const m of rest.matchAll(/(^|[^\w.])[-−]?\d{1,5}(?:[.,]\d{1,6})?/g)) {
@@ -848,15 +850,13 @@ export function shiftsAfter(text: string): boolean {
     const after = rest.slice(end, end + 40), range = /^\s{0,2}[-–−]\s{0,2}\d{1,4}(?:\.\d{1,2})?/.exec(after), unit = range ? after.slice(range[0].length) : after;
     // (a year, or seconds, "2 s"; "171.4 s" is a singlet)
     if (/^[-−]?(?:19|20)\d\d$/.test(m[0].slice(m[1].length)) || /^[-−]?\d{1,2}$/.test(m[0].slice(m[1].length)) && /^\s{1,3}m?s(?![A-Za-z])/.test(unit)) continue;
-    // (a delay, "d1 = 2.0 s")
-    if (/^\s{0,3}m?s(?![A-Za-z])/.test(unit) && /[A-Za-z]\d?\s{0,3}=\s{0,3}$/.test(rest.slice(Math.max(0, at - 12), at))) continue;
     if (!UNIT_AFTER.test(unit) && !MHZ_AFTER.test(unit) && !isCited(rest, at) && !NAMES_COMPOUND.test(rest.slice(Math.max(0, at - 12), at))) return true;
   }
   return false;
 }
 /** Whether a number after a comma is a second pH that ends the same bracket or names the buffers, "(D2O, pH 7.4, 9.0)", "pH 7.4, 9.0 buffers": after any other pH it can be a shift, "pH 7.4, 4.79 (s, 1H)". */
 const secondOf = (before: string, from: string): boolean => (/\([^()]{0,80}(?:^|[^A-Za-z])pH\s{0,3}[=:]?\s{0,3}\d{1,2}(?:\.\d{1,2})?\s{0,3},\s{1,3}$/.test(before) && /^\d{1,2}(?:\.\d{1,2})?\s{0,3}\)/.test(from))
-  || (/(?:^|[^A-Za-z])pH\s{0,3}[=:]?\s{0,3}\d{1,2}(?:\.\d{1,2})?\s{0,3},\s{1,3}$/.test(before) && /^\d{1,2}(?:\.\d{1,2})?\s{1,3}buffers?(?![A-Za-z])/.test(from));
+  || (/(?:^|[^A-Za-z])pH\s{0,3}[=:]?\s{0,3}\d{1,2}(?:\.\d{1,2})?\s{0,3},\s{1,3}$/.test(before) && /^\d{1,2}(?:\.\d{1,2})?\s{1,3}buffers?(?![A-Za-z])/i.test(from));
 /** Whether the number at `at` is a pH, a pD or a pKa and no shift, "δ 2.1, pH 7.4", "pH of ca. 7.4 (phosphate buffer)", also the second of two, "pH 7.4 ± 0.1",
  *  "pH 7.4 and 9.0"; not a proton's label with its peak, "pH 7.20 (t, J = 7.4 Hz, 1H)", or beside another's, "oH 7.45, mH 7.20, pH 7.05", "pH 7.05, mH 7.20". */
 export function isAcidity(text: string, at: number): boolean {

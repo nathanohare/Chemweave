@@ -1026,7 +1026,7 @@ function drSpans(text: string, dr: string): { value: [number, number][]; method:
 /** Brackets that say what a compound was made from: a dr or er in them is not its own, "94% ee (from 10:1 dr starting material)". */
 const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|using)\s[^()]{0,200}\)/gi;
 /** The same in a sentence, up to a comma, an arrow or its end: "prepared from 2a (10:1 dr)", "using 2a of 10:1 dr", "the starting material had 10:1 dr". Not what a ratio was measured from. */
-const OF_ANOTHER_CLAUSE = /\b(?:(?:made|prepared|obtained|derived|starting)\s(?:from|using)|from|using|starting\smaterial|precursor)\s(?!(?:the\s|a\s|its\s)?(?:crude|chiral|integrat|(?:[\d¹³¹⁹]{1,3}[A-Z]\s)?NMR|HPLC|SFC|GC))(?:[ed]\.\s?[er]\.|\d[.,]\d|\([^()]{0,120}\)|(?!-{1,2}>)[^.,;()→⟶]){1,120}/gi;
+const OF_ANOTHER_CLAUSE = /\b(?:(?:made|prepared|obtained|derived|starting)\s(?:from|using)|from|using|starting\smaterial|precursor)\s(?!(?:the\s|a\s|its\s)?(?:crude|chiral|integrat|(?:[\d¹³¹⁹]{1,3}[A-Z]\s)?NMR|HPLC|SFC|GC))(?:[ed]\.\s?[er]\.|\d[.,]\d|\([^()]{0,120}\)|(?![-=]{1,2}>)[^.,;()→⟶⇒]){1,120}/gi;
 /** A ratio or ee of another time, "10:1 dr before recrystallization", or of another material, "10:1 dr starting material". */
 const BEFORE_NOW = /\(?(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}\s?(?:[ed]r|[ed]\.\s?r\.)|(?:[ed]r|[ed]\.\s?r\.)\s{0,8}(?:\([^()]{1,40}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?\s?%\s?ee|ee\s?(?:\([^()]{1,40}\)\s?)?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?\s?%)(?:\s|(?=\())(?:(?:\([^()]{1,40}\)\s?)?(?:\((?![^()]{0,80}\d\s?[%:]))?(?:before(?!\sand\safter)|prior\sto)(?![A-Za-z])(?:(?!\s(?:and|to|but|then)\s(?:[A-Za-z]{1,12}\s){0,3}[<≤>≥]?\s?\d)[^(),;.]){0,80}\)?|\((?:of\s)?(?:the\s)?(?:starting\smaterial|precursor)\)|of\s(?:the\s)?(?:recovered\s)?(?:starting\smaterial|precursor)(?![A-Za-z])|(?:in\s)?(?:the\s)?(?:starting\smaterial|precursor)(?=\s?(?:[),;.]|$)))/gi;
 /** Whether a part of a text gives a ratio or an ee with its label. */
@@ -1127,13 +1127,13 @@ const afterEe = (piece: string): { purity: string[]; rest: string }[] => sentenc
   const parts = t.split('; ');
   return { purity: parts.filter(isPurity), rest: parts.filter((p) => !isPurity(p)).join('; ') };
 });
-/** An ee or er with how it was measured; a purity after it, "97:3 er. Purity 98% by GC.", is not how. */
 /** The er, ee or dr "after", with its label, where only the one before has it: "er = 90:10 before recrystallization, 97:3 after", "ee 90% before, 97% after". */
 function laterRatio({ text, parts }: { text: string; parts: string[] }): string | null {
-  const label = parts.map((p) => /^\(?([ed]r|ee|[ed]\.\s?r\.)(?![A-Za-z])/i.exec(p)?.[1]).find(Boolean);
-  const m = label ? /(?:^|[\s,(])([<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?|\s?%))\s(?:after|thereafter)(?![A-Za-z])/.exec(text) : null;
+  const label = parts.map((p) => /(?:^|[^A-Za-z.])([ed]r|ee|[ed]\.\s?r\.)(?![A-Za-z])/i.exec(p)?.[1]).find(Boolean);
+  const m = label ? /(?:^|[,;(]|\b(?:and|but|then|to))\s*([<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?|\s?%))\s(?:after|thereafter)(?![A-Za-z]|\srecovery)/.exec(text) : null;
   return m && /^ee/i.test(label!) === m[1].endsWith('%') ? `${label} ${m[1].trim()}` : null;
 }
+/** An ee or er with how it was measured; a purity after it, "97:3 er. Purity 98% by GC.", is not how. */
 function eeOf(piece: string): Values {
   const after = afterEe(piece);
   const text = after.some((t) => t.purity.length) ? [sentencesOf(piece)[0], ...after.map((t) => t.rest)].filter(Boolean).join('. ') : piece, value = parseEe(text);
@@ -1376,7 +1376,7 @@ const PARSERS: Record<string, (t: string) => Values> = { ir: parseIr, rf: parseR
 const rotationText = new WeakMap<object, string>();
 
 /** A ratio of another time that has no label: "97:3 before recrystallization". */
-const NO_LABEL_BEFORE = /\b\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?\s(?:before(?!\sand\safter)|prior\sto)(?![A-Za-z])[^.,;()]{0,80}/g;
+const NO_LABEL_BEFORE = /\b\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?|\sto\s)\d{1,3}(?:\.\d{1,3})?\s(?:before(?!\sand\safter)|prior\sto)(?![A-Za-z])[^.,;()]{0,80}/gi;
 /** An ee or er item's values. */
 function eeItem(piece: string, value: Values, into: ImportedCompound): boolean {
   const had = into.values.ee;

@@ -488,8 +488,10 @@ const RESULTS = ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'];
 
 /** A group over a table's columns whose results are not the product's own. */
 const EARLIER = /\b(?:crude|before|initial)\b/i;
-/** A cell that gives a result, or says there is none: "80%", "80 a" with a footnote's letter (not "24 h", "5 g" or "2 d"), "trace", "n.d.", "–". */
-const RESULT_CELL = /^\W*(?:\d+(?:[.,]\d+)?(?:\s?[%:/±([]|\s?(?:er|ee|dr)\b|(?:[a-h]|\s[abcef])?(?:,\s?[a-h])*$)|quant|trace|rac(?:\.|emic)?$|n\.? ?\/? ?[dradi]\.?$|none?\b|no (?:reaction|product|conversion)|s\.?m\.?$|failed|not |complex mix|decomp|mess)|^\W*$/i;
+/** A cell that gives a result, or says there is none: "80%", "trace", "n.d.", "–". */
+const RESULT_CELL = /^\W*(?:\d+(?:[.,]\d+)?(?:\s?[%:/±([]|\s?(?:er|ee|dr)\b|[a-h]?(?:,[a-h])*$)|quant|trace|rac(?:\.|emic)?$|n\.? ?\/? ?[dradi]\.?$|none?\b|no (?:reaction|product|conversion)|s\.?m\.?$|failed|not |complex mix|decomp|mess)|^\W*$/i;
+/** A number with a footnote's letter after a space, "80 a"; not "24 h", "25 C" or "5 A". */
+const SPACED_NOTE = /^\W*\d+(?:[.,]\d+)?\s[abc]$/;
 /** The row under a header that names the groups of its columns ("Isolated" and "NMR" under two Yields), with nothing for an entry or product; null when it is a row of results. */
 function groupsUnder(header: string[], row: string[] | undefined): string[] | null {
   if (!row) return null;
@@ -501,7 +503,7 @@ function groupsUnder(header: string[], row: string[] | undefined): string[] | nu
   const names = named.filter(twice);
   // (a title merged down is the one with no group beside one that has: "Yield" over nothing beside Yield over "NMR")
   const merged = names.length > 0 && header.some((t, k) => twice(k) && !!t.trim() && row[k]?.trim() === t.trim()) ? 1 : 0;
-  return row.length <= header.length && new Set(names.map((k) => own[k])).size + merged > 1 && named.every((k) => !['entry', 'product_id', 'substrate_id'].includes(P.headerField(header[k])) && !RESULT_CELL.test(own[k])) ? own : null;
+  return row.length <= header.length && new Set(names.map((k) => own[k])).size + merged > 1 && named.every((k) => !['entry', 'product_id', 'substrate_id'].includes(P.headerField(header[k])) && !RESULT_CELL.test(own[k]) && !SPACED_NOTE.test(own[k])) ? own : null;
 }
 
 /** A header with the title of a cell across several columns over each of them, where the row under it names them: Yield over "Isolated" and "NMR". */

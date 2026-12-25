@@ -8,7 +8,7 @@ Fixed: Analysis panel: The Lab Calculator reads a density labeled "Density (liqu
 Fixed: Knowledge Base: A gas's density against another gas, such as "(NO2 = 1): 1.5", is not shown as the compound's density in g/mL.
 Fixed: Check NMR Data: A pH in brackets, the second of two pH values and a numbered pKa ("pKa1 = 4.8") are not read as shifts.
 Fixed: Check NMR Data: The first shift after "Product" is read in lists such as "Product 28, 21, 14.5" and "Product 28, 28, 14". It was taken for a compound number.
-Fixed: Check NMR Data: A literature value, standard or solvent peak in a bracket before the frequency, such as "(CDCl3, δ 77.16)", is not read as a measured shift.
+Fixed: Check NMR Data: A literature value, standard or solvent peak in a bracket before the frequency, such as "(CDCl3, δ 77.16)", is not read as a measured shift. The SI Project does the same.
 Fixed: Check NMR Data: Shifts in a bracket before the frequency are read when a literature value or a delay ("d1 = 2.0 s") comes after it.
 Fixed: SI Project: Import SI does not give a compound's ee the column or solvent of an earlier or another material's ee.
 Fixed: SI Project: Import SI reads the final dr in "6:1 dr before recrystallization, 10:1 dr after" at the start of a paragraph.

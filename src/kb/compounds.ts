@@ -83,7 +83,7 @@ export interface ValueNote { value: Cell; note: string | null; estimate?: boolea
  * A number or range, then a temperature unit (°C, °F, deg C, K) or none. A number may have
  * thousands commas ("1,538") and a minus written apart from it ("- 2 °C").
  */
-const TEMP = /((?:[-−] ?)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|TO|–|—|-|−|and)\s*((?:[-−] ?)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?))?\s*(°\s*[CFK](?![A-Za-z])|deg(?:ree)?s?\s*[CFK](?![A-Za-z])|DEGdeg\s*C(?![A-Za-z])|K(?![A-Za-z])|[CF](?![A-Za-z]))?/g;
+const TEMP = /((?:[-−] ?)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:(?:\s*(?:to|TO|–|—|-|and)\s*|−|\s+−\s+)((?:[-−] ?)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?))?\s*(°\s*[CFK](?![A-Za-z])|deg(?:ree)?s?\s*[CFK](?![A-Za-z])|DEGdeg\s*C(?![A-Za-z])|K(?![A-Za-z])|[CF](?![A-Za-z]))?/g;
 /** A density: a number or range, then its unit or none. */
 const DENSITY = /((?:[-−] ?)?\d+(?:\.\d+)?)(?:\s*(?:to|TO|–|—|-)\s*((?:[-−] ?)?\d+(?:\.\d+)?))?\s*(g\s*\/\s*(?:cu\s*cm|cm3|cm³|cc|mL|ml)(?![A-Za-z0-9])|kg\s*\/\s*(?:L|l|dm3|dm³)(?![A-Za-z0-9])|kg\s*\/\s*(?:cu\s*m|m3|m³)(?![A-Za-z0-9])|g\s*\/\s*(?:L|l)(?![A-Za-z0-9])|mg\s*\/\s*(?:L|l|mL|ml)(?![A-Za-z0-9])|lbs?\s*\/|lb(?![A-Za-z]))?/gi;
 /** A pressure right after a number: "260 mm Hg" is not a temperature. */
@@ -101,7 +101,7 @@ const PRESSURE = /^\s*[)\]]?\s*(?:at|@|under|\/|\((?:\s*(?:at|under)\b)?)\s*(\d*
  * vacuo"): the boiling point beside it is then not given as a value, only behind the "i", since it
  * isn't known to be at normal pressure. "3 mm capillary" is a length, not a pressure.
  */
-const PRESSURE_UNREAD = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*(?:mm\s*hg|mmhg|mm\s*(?:of\s*)?mercury|millimet(?:er|re)s?\s+(?:of\s+)?(?:hg|mercury)|mm(?![a-z]|\s+(?!pressure)[a-z])|cm\s*hg|(?:[uµμ]m|micromet\w+(?:\s+of)?)\s*(?:hg|mercury)|microns?\b(?! ?-?(?:filt|pore|sieve|mesh|partic|powder|membrane|syringe|frit|film|column|silica|size|thick))|torr|mtorr|m?barg?\b|millibar|[µu]bar|[kmhµ]?pa\b|atm\b|psi[ag]?\b|psi\s*\(?\s*(?:gauge|gage)|in\.?\s*hg)|[x×]\s*10\s*[-−]\s*\d|10\s*[⁻−-]?\s*[⁰¹²³⁴⁵⁶⁷⁸⁹]|vacuum|vacuo|reduced pressure/i;
+const PRESSURE_UNREAD = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*(?:mm\s*hg|mmhg|mm\s*(?:of\s*)?mercury|millimet(?:er|re)s?\s+(?:of\s+)?(?:hg|mercury)|mm(?![a-z]|\s+(?:capillar|tub(?:e|ing)|columns?\b|cells?\b|cuvette|path|layer|thick|bore|film|diam|plate|i\.? ?d\b|o\.? ?d\b|long\b|wide\b|length|width|mesh))|cm\s*hg|(?:[uµμ]m|micromet\w+(?:\s+of)?)\s*(?:hg|mercury)|microns?\b(?! ?-?(?:filt|pore|sieve|mesh|partic|powder|membrane|syringe|frit|film|column|silica|size|thick))|torr|mtorr|m?barg?\b|millibar|[µu]bar|[kmhµ]?pa\b|atm\b|psi[ag]?\b|psi\s*\(?\s*(?:gauge|gage)|in\.?\s*hg)|[x×]\s*10\s*[-−]\s*\d|10\s*[⁻−-]?\s*[⁰¹²³⁴⁵⁶⁷⁸⁹]|vacuum|vacuo|reduced pressure/i;
 /** A vacuum said before a reading ("Sublimes in high vacuum between 140 and 170 °C"). */
 const VACUUM_BEFORE = /vacuum|vacuo|reduced pressure/i;
 /** Any temperature, for telling whether another one in the text is the same value in another unit. */
@@ -114,7 +114,7 @@ function pressureAfter(rest: string, ranged = false): { mmHg: number; length: nu
     // (the other units the Analysis panel reads: "at 10 cm Hg", "at 100 microns", "at 2 inHg"; one it can't take is left to PRESSURE_UNREAD)
     const at = /^\s{0,3}[)\]]?\s{0,3}(?:at|@|under|,|\/|\((?:\s{0,3}(?:at|under)\b)?)\s{0,3}/i.exec(rest), other = at && pressureAtStart(rest.slice(at[0].length), ranged);
     // (after a comma only, "100 °C, 5 mm pressure", where no other temperature comes that it could be of: "100 °C, 10 mm Hg: 120 °C")
-    if (at?.[0].trim() === ',' && other && /\d ?(?:°|deg|[CFK](?![A-Za-z]))/.test(rest.slice(at[0].length + other.length).split(';')[0])) return null;
+    if (at?.[0].trim() === ',' && other && (/^ ?\(?(?:sat(?:urated|\.)? )?vapou?r/i.test(rest.slice(at[0].length + other.length)) || /\d ?(?:°|deg|[CFK](?![A-Za-z]))/.test(rest.slice(at[0].length + other.length).split(';')[0]))) return null;
     return at && other && !Number.isNaN(other.mmHg) ? { mmHg: other.mmHg, length: at[0].length + other.length } : null;
   }
   // (a gauge pressure, "at 1 atm gauge", isn't the one it boiled at)
@@ -267,7 +267,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   let a = toCelsius(h.a, h.unit), b = h.b === undefined ? null : toCelsius(h.b, h.unit);
   // "120 to 110" or "170-2": the first number alone
   // ("−12.5−10.5 °C": whether the second is below zero too can't be told, so it is left to the note)
-  const unclear = b !== null && a < 0 && b > 0 && /\d\s*[-−]\s*\d/.test(p.slice(h.at, h.end));
+  const unclear = b !== null && a < 0 && b > 0 && /\d−\d/.test(p.slice(h.at, h.end));
   let range = b !== null && b > a && !unclear ? b : null;
   // a boiling point measured only at a lower pressure: estimated at 1 atm, the measurement in the note
   if (boiling && h.mmHg !== null && !nearNormal(h.mmHg) && h.mmHg > 0) {
@@ -290,6 +290,8 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   return { value, note };
 }
 
+/** What says that a density is against a gas, up to its number: "(NO2 = 1): ", "(H2, 0 °C = 1, 1 atm): "; not one of a gas against water, "liquid ammonia (water = 1): ". */
+const AGAINST_GAS = /(?:^|[^\w-])(?:(?:[cns]o|n|o|h|cl|f)[2₂]|n[2₂]o|co|no|ch[4₄]|nh[3₃]|he|ne|ar|kr|xe|air|hydrogen|nitrogen|oxygen|chlorine|helium|argon|methane|ammonia|(?:carbon|nitrogen|sulfur) (?:di|mon)oxide|nitrous oxide)(?:\s?\([a-z]{1,8}\))?(?:,? ?(?:at |@ ?)?[-−]?\d{1,3}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm))?\s?=\s?1(?:\.0+)?(?:,? ?(?:at |@ ?)?(?:[-−]?\d{1,4}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|bar|[hkm]?pa|torr|mm ?hg)|stp)){0,2}\s?\)?\s?:?\s?$/i;
 /** A density's label, or nothing, before what it was measured at: "Specific gravity (", "Density at ". */
 const LABEL_ALONE = /^[\s([]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relative density|liquid|solid)[^0-9]{0,24})?$/i;
 const QUALIFIER_ALONE = /^(?:[<>~≈≤≥]|about|approx\w*\.?|ca\.?|circa|greater than|less than)?$/i;
@@ -359,7 +361,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     // "(water = 1)", a degree ("deg 15 C"), a temperature ("at 20/4"), a refractive index ("n = 1.42"), a critical density, or a gas's or vapor's density: not this value
     if (/(?:(?:water|air|h[2₂]o|hydrogen|h[2₂]|steam|nitrogen|oxygen|\b[no][2₂])[ ,(]{1,3}(?:at |@ ?)?\d[^:;=]{0,20}|water|air|h[2₂]o?|hydrogen|steam|nitrogen|oxygen|\b[no][2₂]|\bn(?:\d\d(?:\.\d)?)? ?\/? ?d?(?:\d\d(?:\.\d)?)?)\s*=\s*$|deg\s*$|(?:\bat|@)\s*$|critical/.test(before)) continue;
     // (nor the 1 of another gas's, "(NO2 = 1)": a gas's density against it, passed over below)
-    if (/^1(?:\.0+)?$/.test(m[1]) && !m[3] && /\(\s?(?:(?:[cns]o|n)[2₂]|n[2₂]o|co|no|ch[4₄]|nh[3₃]|helium|argon|methane|ammonia|(?:carbon|nitrogen|sulfur) (?:di|mon)oxide)\s?(?:[ ,(][^:;=]{0,24})?=\s?$/.test(before)) continue;
+    if (/^1(?:\.0+)?$/.test(m[1]) && !m[3] && AGAINST_GAS.test(`${before}1`)) continue;
     // (nor the 1 of "(water (g) = 1)" or "(water, dry = 1)")
     if (/^1(?:\.0+)?$/.test(m[1]) && !m[3] && /(?:water|air|h[2₂]o) ?(?:\([^()]{1,20}\)|, ?[a-z]{1,8}\.?)\s?=\s?$/.test(before)) continue;
     // a number with no unit counts only at the start of a part, after a density's label, a colon or
@@ -367,7 +369,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     if (!m[3] && !/^[\s(]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relative density|liquid|solid)[^0-9]{0,24})?(?:[<>~≈≤≥]|approx\w*\.?|about|greater than|less than)?\s*$/i.test(t.slice(start, at)) && !/(?:^\s*\([^)]*\)|[:=])\s*$/.test(t.slice(start, at)) && !(measured && measured.at >= start && LABEL_ALONE.test(t.slice(start, measured.at)) && (m[1].includes('.') || /[a-z]/i.test(t.slice(start, measured.at))) && QUALIFIER_ALONE.test(t.slice(measured.end, at).trim()))) continue;
     // (nor one against air or hydrogen at a temperature, "(air, 0 °C = 1): 2.5": a gas's)
     // redos-ok: `before` is no longer than 60 letters
-    if (/\b(?:(?:air|hydrogen|steam|nitrogen|oxygen|[hno][2₂]|(?:[cns]o|n)[2₂]|n[2₂]o|co|no|ch[4₄]|nh[3₃]|helium|argon|methane|ammonia|(?:carbon|nitrogen|sulfur) (?:di|mon)oxide)[ ,(]{1,3}[^:;=]{1,24}|(?:hydrogen|steam|nitrogen|oxygen|[hno][2₂]|(?:[cns]o|n)[2₂]|n[2₂]o|co|no|ch[4₄]|nh[3₃]|helium|argon|methane|ammonia|(?:carbon|nitrogen|sulfur) (?:di|mon)oxide)\s?|(?:water|h[2₂]o) ?\((?:g|steam|gas|vap)[^()]{0,12}\)\s?)=\s*1(?:\.0+)?(?:,? ?(?:at |@ ?)?[-−]?\d{1,3}(?:\.\d{1,2})? ?(?:° ?[cf]|k|atm|bar|[km]?pa|torr|mm ?hg)){0,2}\s*\)?\s*:?\s*$/i.test(before)) continue;
+    if (/\b(?:(?:air|hydrogen|steam|nitrogen|oxygen|[hno][2₂])[ ,(]{1,3}[^:;=]{1,24}|(?:hydrogen|steam|nitrogen|oxygen|[hno][2₂])\s?|(?:water|h[2₂]o) ?\((?:g|steam|gas|vap)[^()]{0,12}\)\s?)=\s*1(?:\.0+)?(?:,? ?(?:at |@ ?)?[-−]?\d{1,3}(?:\.\d{1,2})? ?° ?[cf])?\s*\)?\s*:?\s*$/i.test(before) || AGAINST_GAS.test(before)) continue;
     if (isGasDensity(t.slice(Math.max(start, at - 200), at), about, !!m[3])) continue;
     if (isBulk(t.slice(start, at), about)) continue;
     // (the part before gives a gas's in another unit: "1.25 g dm-3; 1.5")

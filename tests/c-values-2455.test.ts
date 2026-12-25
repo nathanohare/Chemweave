@@ -33,6 +33,7 @@ import { readDensity } from '../src/chem/bench';
 import { addLookups, lookupOf } from '../src/chem/lookup-smiles';
 import { densityCell, tempCell } from '../src/kb/compounds';
 import { isAcidity, isCited } from '../src/chem/nmr/frequency';
+import { peaks } from '../src/si/nmr';
 import { parsePeakReport } from '../src/chem/nmr/check';
 import { newCompound, parseData } from '../src/si/si-import';
 import { wordTable } from '../src/si/ms-read';
@@ -50,10 +51,12 @@ describe('A boiling point', () => {
     expect(boils('100 °C at 10 mm Hg; does not decompose, melt or sublime')).toBeGreaterThan(200);
   });
   it('at a gauge pressure is not given, with a comma or "pressure" before "gauge" too', () => {
-    for (const s of ['10 mm Hg, gauge: 120 °C', '100 °C at 10 mm Hg pressure gauge', '100 °C at 10 mm Hg, gauge']) expect([s, boils(s), cell(s)]).toEqual([s, null, null]);
+    for (const s of ['10 mm Hg, gauge: 120 °C', '100 °C at 10 mm Hg pressure gauge', '100 °C at 10 mm Hg, gauge', '100 °C at 10 mm Hg (pressure gauge)']) expect([s, boils(s), cell(s)]).toEqual([s, null, null]);
   });
   it('with a length in mm beside it is read', () => {
-    for (const s of ['100 °C, 5 mm plate', '100 °C, 3 mm capillary', '100 °C (3 mm tube)', '100 °C (capillary 3 mm)']) expect([s, boils(s), cell(s)]).toEqual([s, 100, 100]);
+    for (const s of ['100 °C, 5 mm plate', '100 °C, 3 mm capillary', '100 °C (3 mm tube)', '100 °C (capillary 3 mm)', '100 °C (i.d. 3 mm)']) expect([s, boils(s), cell(s)]).toEqual([s, 100, 100]);
+    // (a bare "mm" with other words after it is a vacuum's)
+    for (const s of ['100 °C at 5 mm with decomposition', '100 °C/0.1 mm Kugelrohr', '100 °C, 10 mm vac.', '100 °C, 15 mm water aspirator', '100 °C (short path 0.1 mm)', 'bp 100 °C (Vigreux column 10 mm)']) expect([s, boils(s), cell(s)]).toEqual([s, null, null]);
   });
   it('with its pressure after a comma, or a range of them, is estimated in the Physical Constants table as in the Analysis panel', () => {
     for (const s of ['100 °C, 5 mm pressure', '100 °C, 10 mm pressure', '100 °C, 10 mm Hg']) {
@@ -62,6 +65,8 @@ describe('A boiling point', () => {
     }
     // (one that is the next temperature's is not this one's)
     expect(cell('100 °C, 10 mm Hg: 120 °C')).not.toBe(cell('100 °C, 10 mm Hg'));
+    // (nor a vapor pressure's)
+    for (const v of ['bp 78 °C, 44 mm Hg (vapor pressure)', 'bp 78 °C, 44 mm Hg vapor pressure']) expect([v, boils(v), cell(v)]).toEqual([v, 78, null]);
     // (a range of pressures is taken at its middle)
     for (const s of ['bp10-15.5 mm Hg 100 °C', '100 °C at 10-15.5 mm Hg']) expect([s, cell(s)]).toEqual([s, Math.round(boils(s)!)]);
     // (a range of temperatures goes with it end by end)
@@ -69,6 +74,8 @@ describe('A boiling point', () => {
   });
   it('of a range joined by a minus sign is read', () => {
     expect(cell('12.5−14.5 °C')).toBe('12.5–14.5');
+    // (nor is a minus that is the number's own, or a range joined by a hyphen)
+    for (const [s, v] of [['bp 760 −33.3 °C', -33.3], ['bp760 −33.3 °C', -33.3], ['-12.5-10.5 °C', '−12.5 to 10.5']] as const) expect([s, cell(s)]).toEqual([s, v]);
     // (whether the second is below zero too can't be told)
     expect(tempCell('−12.5−10.5 °C', 'bp')).toEqual({ value: -12.5, note: '−12.5−10.5 °C' });
   });
@@ -91,8 +98,8 @@ describe('A tolerance under a structure', () => {
       await addLookups(doc, [{ r, atoms: doc.atoms.keys(), species: undefined }], [], analyze);
       return lookupOf(r);
     };
-    for (const label of ['± 2 g', '± 2 eq.', '± 5 µg', '± 5 µL', '± 2 h', '± 1 K', '±2 kg']) expect([label, (await lookup(label)).includes('|')]).toEqual([label, false]);
-    for (const label of ['±-3', '± 3', '±3g', '(±)-3h']) expect([label, (await lookup(label)).includes('|')]).toEqual([label, true]);
+    for (const label of ['± 2 g', '± 2 eq.', '± 5 µg', '± 5 µL', '± 2 h', '± 1 K', '± 2 kg', '± 5 uL', '± 2 hr']) expect([label, (await lookup(label)).includes('|')]).toEqual([label, false]);
+    for (const label of ['±-3', '± 3', '±3g', '±3kg', '±3nm', '(±)-3h']) expect([label, (await lookup(label)).includes('|')]).toEqual([label, true]);
   }, 60_000);
 });
 
@@ -101,8 +108,8 @@ describe('A density', () => {
     for (const at of ['20 °C/4 °C', '20/4', '20 degree C', '20/4 °C', '20 °C']) expect([at, readDensity([`Density (liquid, ${at}) 0.98`])]).toEqual([at, 0.98]);
   });
   it('against another gas, or with a pressure beside the temperature, is not the compound\'s', () => {
-    for (const s of ['(H2, 0 °C = 1, 1 atm): 2.5', '(NO2 = 1): 1.5', '(CO2 = 1): 1.5']) expect([s, densityCell(s)?.value ?? null]).toEqual([s, null]);
-    expect(densityCell('(water = 1): 0.98')?.value).toBe(0.98);
+    for (const s of ['(H2, 0 °C = 1, 1 atm): 2.5', '(NO2 = 1): 1.5', '(CO2 = 1): 1.5', '(Cl2 = 1): 1.5', '(He = 1): 7', '(H2 = 1, STP): 2.5']) expect([s, densityCell(s)?.value ?? null]).toEqual([s, null]);
+    for (const [s, v] of [['(water = 1): 0.98', 0.98], ['Relative density of liquid ammonia (water = 1): 0.68', 0.68], ['ammonia (water = 1): 0.9', 0.9], ['Specific gravity (no unit, water = 1): 0.98', 0.98]] as const) expect([s, densityCell(s)?.value]).toEqual([s, v]);
   });
 });
 
@@ -114,21 +121,30 @@ describe('An NMR list', () => {
   });
   it('after "Product" starts with a shift where the next are equal to it or have decimals', () => {
     for (const s of ['Product 28, 21, 14.5', 'Product 28, 28, 14']) expect([s, isCited(s, 8)]).toEqual([s, false]);
-    for (const s of ['Product 28, 171.4, 60', 'Product 3, 4', 'See compound 28, 21, 14']) expect([s, isCited(s, s.search(/\d/))]).toEqual([s, true]);
+    for (const s of ['Product 28, 171.4, 60', 'Product 28, 7.26, 3.80', 'Product 3, 4', 'See compound 28, 21, 14']) expect([s, isCited(s, s.search(/\d/))]).toEqual([s, true]);
   });
-  const shifts = (s: string) => parsePeakReport(s).lists.flatMap((l) => l.peaks.map((p) => p.value));
+  // (Check NMR Data and the SI Project read a list alike)
+  const shifts = (s: string) => {
+    const check = parsePeakReport(s).lists.flatMap((l) => l.peaks.map((p) => p.value));
+    expect([s, peaks(s).map((p) => p.shift)]).toEqual([s, check]);
+    return check;
+  };
   it('in a bracket before the frequency is not a literature value or a reference', () => {
-    for (const s of ['δ 25.6, lit.', 'ext. std. δ 0.0', 'calibrated to CDCl3, δ 77.16', 'CDCl3, δ 77.16', 'internal standard: δ 0.0', 'DSS, δ 0.0']) expect([s, shifts(`13C NMR (${s}) (101 MHz, CDCl3)`)]).toEqual([s, []]);
+    for (const s of ['δ 25.6, lit.', 'ext. std. δ 0.0', 'calibrated to CDCl3, δ 77.16', 'CDCl3, δ 77.16', 'internal standard: δ 0.0', 'DSS, δ 0.0', 'δ 77.16, CDCl3', 'δ 0.0, internal standard']) expect([s, shifts(`13C NMR (${s}) (101 MHz, CDCl3)`)]).toEqual([s, []]);
     expect(shifts('13C NMR (CDCl3, δ 25.6) (101 MHz)')).toEqual([25.6]);
+    // (nor is a measured list with its standard named one)
+    for (const s of ['δ 25.6, 14.1, TMS', 'δ 25.6, 14.1 ppm, TMS']) expect([s, shifts(`13C NMR (${s}) (101 MHz, CDCl3)`)]).toEqual([s, [25.6, 14.1]]);
+    expect(shifts('13C NMR (D2O, DSS, δ 25.6, 14.1) (101 MHz)')).toEqual([25.6, 14.1]);
   });
   it('in a bracket before the frequency is read with a literature value or a delay after it', () => {
-    for (const s of ['(δ 25.6) (101 MHz, CDCl3) (lit. 25.4)', '(δ 25.6) (101 MHz, CDCl3); lit. δ 25.4', '(δ 25.6) (101 MHz, CDCl3), d1 = 2.0 s', '(δ 25.6, lit. 25.4) (101 MHz, CDCl3)']) expect([s, shifts(`13C NMR ${s}`)]).toEqual([s, [25.6]]);
+    for (const s of ['(δ 25.6) (101 MHz, CDCl3) (lit. 25.4)', '(δ 25.6) (101 MHz, CDCl3); lit. δ 25.4', '(δ 25.6) (101 MHz, CDCl3), d1 = 2.0 s', '(δ 25.6) (101 MHz, CDCl3), relaxation delay 2.0 s', '(δ 25.6) (101 MHz, CDCl3) (lit.[3] 25.4)', '(δ 25.6, lit. 25.4) (101 MHz, CDCl3)']) expect([s, shifts(`13C NMR ${s}`)]).toEqual([s, [25.6]]);
   });
 });
 
 describe('Import SI', () => {
   const read = (s: string) => { const c = newCompound('1'); parseData(s, c); return { ee: c.values.ee, dr: c.values.dr?.value, left: c.unrecognised }; };
   it('keeps no column or solvent of an earlier ee with the final one', () => {
+    expect(read('ee 90% before recrystallization, 97% ee after.')).toEqual({ ee: { value: '97% ee' }, dr: undefined, left: ['ee 90% before recrystallization'] });
     expect(read('94% ee in starting material, 99% ee product.')).toEqual({ ee: { value: '99% ee' }, dr: undefined, left: ['94% ee in starting material'] });
   });
   it('reads the final dr beside an earlier one at the start of a paragraph', () => {
@@ -138,6 +154,10 @@ describe('Import SI', () => {
     expect(read('er = 90:10 before recrystallization, 97:3 after.')).toEqual({ ee: { value: '97:3 er' }, dr: undefined, left: ['er = 90:10 before recrystallization'] });
     expect(read('ee 90% before recrystallization, 97% after.').ee?.value).toBe('97% ee');
     expect(read('dr = 6:1 before recrystallization, 10:1 after.')).toEqual({ ee: undefined, dr: '10:1', left: ['dr = 6:1 before recrystallization'] });
+    expect(read('90:10 er before recrystallization, 97:3 after.').ee?.value).toBe('97:3 er');
+    // (not another number before "after")
+    for (const s of ['ee 90% before recrystallization, yield 72% after.', 'ee 90% before recrystallization, purity 98% after.', 'ee = 90% before recrystallization, 72% after recovery']) expect([s, read(s).ee]).toEqual([s, undefined]);
+    expect(read('dr = 6:1 before chromatography, ratio of E/Z 3:1 after.').dr).toBeUndefined();
   });
   it('reads the product\'s ee after an arrow from the starting material', () => {
     for (const a of ['->', '→']) expect(read(`ee: starting material (95% ee) ${a} product (99% ee).`)).toEqual({ ee: { value: '99% ee' }, dr: undefined, left: ['starting material (95% ee)'] });
@@ -145,13 +165,15 @@ describe('Import SI', () => {
   it('lists an earlier er once, and not the ee that was read', () => {
     expect(read('99% ee, 97:3 er before recrystallization.').left).toEqual(['97:3 er before recrystallization']);
     expect(read('94% ee; 97:3 before recrystallization').left).toEqual(['97:3 before recrystallization']);
+    expect(read('94% ee; 97 to 3 before recrystallization').left).toEqual(['97 to 3 before recrystallization']);
   });
   it('reads a dr with an er written with "to" in brackets after it', () => {
     for (const s of ['10:1 dr (97 to 3 er).', '10:1 dr (er 97 to 3).']) expect([s, read(s).dr]).toEqual([s, '10:1']);
   });
   it('reads an er with its method before it in the brackets', () => {
     expect(read('er (HPLC: 97:3)').ee).toEqual({ value: '97:3 er', method: 'HPLC' });
-    expect(read('er (hexanes: 90:10)').ee).toBeUndefined();
+    for (const s of ['er (hexanes: 90:10)', 'er (SM: 90:10)', 'er (racemate: 50:50)', 'er (DCM: 95:5)']) expect([s, read(s).ee]).toEqual([s, undefined]);
+    for (const s of ['er (racemate: 50:50); 97:3 er.', 'er (SM: 90:10), 97:3 er.']) expect([s, read(s).ee?.value]).toEqual([s, '97:3 er']);
   });
 });
 
@@ -160,6 +182,7 @@ describe('A table of results', () => {
   it('starts with a row of "n/a", "no reaction", "SM" or a spaced footnote letter', () => {
     // ("24 h" and "48 h" name two groups)
     expect(rows([['Entry', 'Yield', 'Yield'], ['', '24 h', '48 h'], ['1', '80', '90']])).toEqual([{ entry: '1' }]);
+    expect(rows([['Entry', 'Yield', 'Yield'], ['', '0 C', '25 C'], ['1', '80', '90']])).toEqual([{ entry: '1' }]);
     for (const [a, b] of [['n/a', 'no reaction'], ['80 a', 'SM']]) expect([a, rows([['Entry', 'Yield', 'Yield'], ['', a, b], ['2', '80', '70']]).length]).toEqual([a, 2]);
   });
   it('tells a Yield merged down from the NMR yield beside it', () => {
@@ -208,6 +231,23 @@ describe('The lock file of an SI project', () => {
     (tab.si as { readOnly: boolean }).readOnly = true;
     await look();
     expect(disk.has(LOCK)).toBe(false);
+  });
+  it('stays when the file is opened again while the closed tab\'s is written', async () => {
+    const o = open();
+    let go = () => {};
+    gate.write = new Promise<void>((r) => { go = r; });
+    const first = o.keeper.lockFor(o.tab, PATH);
+    await vi.waitFor(() => expect(disk.has(LOCK)).toBe(true));
+    const again = { ...o.tab, id: 2 } as Tab;
+    o.tabs.splice(0, 1, again);
+    const second = o.keeper.lockFor(again, PATH);
+    go();
+    await Promise.all([first, second]);
+    gate.write = null;
+    await o.look();
+    expect(disk.has(LOCK)).toBe(true);
+    o.keeper.dropped(again);
+    await vi.waitFor(() => expect(disk.has(LOCK)).toBe(false));
   });
   it('of someone else is told of no longer once the project turns read-only, also while it is being read', async () => {
     const { tab, look } = open();

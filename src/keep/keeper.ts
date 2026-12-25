@@ -1108,6 +1108,8 @@ export class Keeper {
     return this.lockTurn(path, async () => {
       let owner: string | null | undefined;
       try { owner = lockSession(new TextDecoder().decode(await readPath(path))); } catch { owner = undefined; }
+      // (a tab that opened the file again meanwhile has the lock now)
+      if (own && this.hasLock(path)) { this.going.delete(path); return true; }
       const gone = (owner !== undefined && owner !== session) || (await invoke('remove_lock_file', { path, session }).then(() => true, () => false));
       if (gone && own) this.going.delete(path);
       return gone;
