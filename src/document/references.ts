@@ -711,12 +711,19 @@ function ceAsText(t: string): string {
   return out + t.slice(from);
 }
 
+/** Whether what stands between two dollar signs is the text between two prices, "$5 and $10": a space before the second and a digit after it. */
+const isTwoPrices = (between: string, after: string | undefined): boolean => /\s\$\$?$/.test(between) && /^\d/.test(after ?? '');
+
 /** \ensuremath{…} outside math between two private-use marks, however deep its braces go: delatex reads what is between them as math. */
 function ensuredMath(t: string): string {
   if (!t.includes('\\ensuremath')) return t;
   const close = closingBraces(t);
   let out = '', from = 0;
-  for (const m of t.matchAll(/\$\$?[^$]*\$\$?|\\ensuremath\s*\{/g)) {
+  const next = /\$\$?[^$]*\$\$?|\\ensuremath\s*\{/g;
+  // bounded: each turn starts after the sign or command the one before found
+  for (let m; (m = next.exec(t)); ) {
+    // (two prices, $5 and $10, are no math)
+    if (m[0].startsWith('$') && isTwoPrices(m[0], t[next.lastIndex])) { next.lastIndex = m.index + 1; continue; }
     const start = m.index + m[0].length, end = close.get(start - 1);
     if (m[0].startsWith('$') || m.index < from || end === undefined || t.slice(start, end).includes('$')) continue;
     out += `${t.slice(from, m.index)}\ue010${t.slice(start, end)}\ue011`;
@@ -732,9 +739,10 @@ function ensuredMath(t: string): string {
 export function delatex(text: string): string {
   // (~ is a space where a line doesn't break, 100~°C, but not in a web address, nor in \~n and \~{}, a letter's mark and the sign itself)
   let t = text.replace(/\\url\s*\{[^{}]*\}|(?:https?:\/\/|www\.|\b10\.\d{4,9}\/)[^\s{}]+|\\[^A-Za-z]|~/g, (m) => (m === '~' ? ' ' : m));
-  t = ensuredMath(ceAsText(t));
+  t = ceAsText(t);
   t = t.replace(/\\textendash\b\s?|--/g, '–').replace(/\\textemdash\b\s?/g, '—');
   t = t.replace(/\\~\{\}/g, '~').replace(/\\\\/g, ' ').replace(/\\([%_#$&{}])/g, (_m, c: string) => String.fromCharCode(0xe000 + LATEX_ESCAPED.indexOf(c))).replace(/\\[()]/g, '$');
+  t = ensuredMath(t);
   const accent = (_m: string, mark: string, a?: string, b?: string) => {
     const letter = (a ?? b ?? '') === '\\i' ? 'i' : (a ?? b ?? '');
     return (letter + (LATEX_ACCENTS[mark] ?? '')).normalize('NFC');
@@ -755,7 +763,7 @@ export function delatex(text: string): string {
   const raised = (_m: string, group?: string, one?: string) => raisedGroup(group ?? one ?? '');
   const plain = (m: string) => onePair(m).replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
     .replace(/\\([A-Za-z]+)\s*/g, (cmd, k: string) => latexChar(k) ?? cmd);
-  const math = (all: string, m: string, at: number, whole: string) => (/\s$/.test(m) && /^\d/.test(whole.slice(at + all.length, at + all.length + 1)) ? all : plain(m));
+  const math = (all: string, m: string, at: number, whole: string) => (isTwoPrices(all, whole[at + all.length]) ? all : plain(m));
   t = t.replace(/\ue010([^\ue010\ue011]*)\ue011/g, (_m, m: string) => plain(m)).replace(/\$\$?([^$]*)\$\$?/g, math).replace(/\\textsuperscript\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, raised);
   t = t.replace(/\\([A-Za-z]+)(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
   // small spaces, and marks that only say where a word may break

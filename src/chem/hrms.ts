@@ -62,15 +62,20 @@ export const partCharge = (formula: string): number => { const bare = formula.re
  */
 export const lostTfaIsAcid = (count: number, others: number, z: number | null): boolean => (z === null ? others !== 0 : others === z && others + count !== z);
 
+/** The isotopes of the light elements that are found in nature or used as labels (IUPAC, Isotopic compositions of the elements 2013; carbon-14, fluorine-18 and sodium-22 besides). */
+const LIGHT_ISOTOPES: Record<string, number[]> = { Li: [6, 7], B: [10, 11], C: [12, 13, 14], N: [14, 15], O: [16, 17, 18], F: [18, 19], Na: [22, 23] };
+
 /**
  * An adduct with a mass number typed below the line raised, [M+₇Li]+ → [M+⁷Li]+: only where the element has that isotope,
- * and not for a number that is as well how many: under 6 (₂H, ₃Li), before H (₆H₂O), or, for the lighter elements, more than one
- * below the usual mass (₁₀NH₄).
+ * and not for a number that is as well how many: under 6 (₂H, ₃Li), before H (₆H₂O) or a group's short name (₁₆OAc), or of an
+ * isotope nobody weighs (₁₀NH₄, ₁₆NH₄, ₁₈Na).
  */
-export const raisedMassNumbers = (text: string): string => text.replace(/([+\-−–‐‑‒]\s{0,20})([₀-₉]{1,3})(?=([A-Z][a-z]?))/g, (all, sign: string, d: string, sym: string) => {
+export const raisedMassNumbers = (text: string): string => text.replace(/([+\-−–‐‑‒]\s{0,20})([₀-₉]{1,3})(?=([A-Z][a-z]?)([A-Za-z0-9₀-₉]{0,20}))/g, (all, sign: string, d: string, sym: string, more: string) => {
   const digits = Array.from(d, (c) => c.charCodeAt(0) - 0x2080);
   const mass = Number(digits.join('')), usual = mostCommonIsotope(sym)?.[0] ?? 0;
-  return mass < 6 || usual < 2 || (usual <= 20 && mass < usual - 1) || isotopeMassOf(sym, mass) === null ? all : sign + digits.map((n) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[n]).join('');
+  const near = Object.hasOwn(LIGHT_ISOTOPES, sym) ? LIGHT_ISOTOPES[sym].includes(mass) : mass > 20 && mass >= usual - 12;
+  const group = Object.hasOwn(ALIASES, (sym + more).replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080)));
+  return mass < 6 || usual < 2 || !near || group || isotopeMassOf(sym, mass) === null ? all : sign + digits.map((n) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[n]).join('');
 });
 
 /** Mass of a formula such as H2O, NH4 or C2H3N. Null when it holds an element not in the table. */

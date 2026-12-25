@@ -28,7 +28,7 @@ describe('Adducts', () => {
     expect(() => parseAdduct('[M+₃Li-2H]+')).toThrow(/adduct/);
     expect(readSiAdduct('[M+₂H]2+').delta).toEqual(readSiAdduct('[M+2H]2+').delta);
     expect(readSiAdduct('[M+NH₄]+').delta).toEqual(readSiAdduct('[M+NH4]+').delta);
-    for (const [low, line] of [['[M+₆H]6+', '[M+6H]6+'], ['[M+₆H₂O+H]+', '[M+6H2O+H]+'], ['[M+₁₀NH₄]10+', '[M+10NH4]10+']]) expect(readSiAdduct(low).delta, low).toEqual(readSiAdduct(line).delta);
+    for (const [low, line] of [['[M+₆H]6+', '[M+6H]6+'], ['[M+₆H₂O+H]+', '[M+6H2O+H]+'], ['[M+₁₀NH₄]10+', '[M+10NH4]10+'], ['[M+₁₆NH₄]16+', '[M+16NH4]16+'], ['[M+₁₈Na]18+', '[M+18Na]18+'], ['[M+₁₆OAc]16-', '[M+16OAc]16-']]) expect(readSiAdduct(low).delta, low).toEqual(readSiAdduct(line).delta);
     // (with more than one space after the sign too)
     expect(readSiAdduct('[M+  ₇Li]+').delta).toEqual(readSiAdduct('[M+⁷Li]+').delta);
     expect(parseAdduct('[M+  ₇Li]+').label).toBe('[M+⁷Li]+');
@@ -55,7 +55,7 @@ describe('HRMS lines in Import SI', () => {
   });
   it('a natural peak named after the adduct is still the natural compound', () => {
     // (4-bromoaniline, C6H6BrN: NIST Chemistry WebBook)
-    for (const s of ['[M+H]+ C6H7[81Br]N', 'C6H7[81Br]N [M+H]+']) expect(stored(`HRMS (ESI) m/z: calcd for ${s} 173.9736; found 173.9739.`)?.formula, s).toBe('C6H6BrN');
+    for (const s of ['[M+H]+ C6H7[81Br]N', 'C6H7[81Br]N [M+H]+', '[M+H]+ C₆H₇[81Br]N⁺']) expect(stored(`HRMS (ESI) m/z: calcd for ${s} 173.9736; found 173.9739.`)?.formula, s).toBe('C6H6BrN');
   });
   it('groups with a prefix, a hapticity or braces are counted', () => {
     // (ferrocene is C10H10Fe, tolyl C7H7 of toluene C7H8, and 2,2'-bipyridine C10H8N2: NIST Chemistry WebBook)
@@ -65,11 +65,16 @@ describe('HRMS lines in Import SI', () => {
     expect([ion('for {Ru(bpy)3}2+ 285.0547')[0], ion('for [{Ru(bpy)3}]2+ 285.0547')[0]]).toEqual(['RuC30H24N6²+', 'RuC30H24N6²+']);
     // (and such a complex with no brackets round the whole is M itself, not a compound that took up H+)
     expect(stored('HRMS (ESI) m/z: calcd for Fe(η5-C5H5)2+ 186.0126; found 186.0129.')).toMatchObject({ adduct: '[M]+', formula: 'C10H10Fe+' });
+    expect(stored('HRMS (ESI) m/z: calcd for (η5-C5H5)2Fe+ 186.0126; found 186.0129.')).toMatchObject({ adduct: '[M]+', formula: 'C10H10Fe+' });
+    expect(stored('HRMS (ESI) m/z: calcd for [M]+ Fe(η5-C5H5)2+ 186.0126; found 186.0129.')?.formula).toMatch(/^C10H10Fe/);
+    // (with groups in groups: bis(trimethylphosphine)palladium, two C3H9P of NIST's trimethylphosphine)
+    expect(stored('HRMS (ESI) m/z: calcd for Pd(P(CH3)3)2+ 257.9918; found 257.9920.')).toMatchObject({ adduct: '[M]+', formula: 'C6H18P2Pd+' });
     expect(stored('HRMS (ESI) m/z: calcd for C16H33N(CH3)3+ 284.3312; found 284.3315.')?.adduct).toBe('[M+H]+');
     // (a dimer's lowered 2 is how many, not the charge)
     expect(ion('for {Rh(COD)Cl}₂⁺ 491.9')[0]).toBe(ion('for [{Rh(COD)Cl}₂]⁺ 491.9')[0]);
+    expect(ion('for {Rh(COD)Cl}₂2+ 245.9')[0]).toBe(ion('for [{Rh(COD)Cl}₂]2+ 245.9')[0]);
     // (with a group that isn't known no formula is read, not only the part before it)
-    expect([ion('for C10H12(Unknown)+ 200.1000')[0], ion('for C6H5(13CH3)+ 93.0654')[0]]).toEqual(['', '']);
+    expect([ion('for C10H12(Unknown)+ 200.1000')[0], ion('for C6H5(13CH3)+ 93.0654')[0], ion('for C10H12(unknown)+ 200.1')[0], ion('for C10H12(t-bu)+ 189.1638')[0], ion('for C10H12(Unknown)N2+ 200.1')[0]]).toEqual(['', '', '', '', '']);
     expect(ion('for C10H13NO2(M+H)+ 180.1019')[0]).toMatch(/^C10H13NO2/);
     expect(ion('for C10H12(79Br)N2+ 239.0178')[0]).toBe('');
     // (an oxidation state or a method is no group)
@@ -85,8 +90,10 @@ describe('HRMS lines in Import SI', () => {
   });
   it('the formula is read after "exact mass" and after the adduct', () => {
     // (no source needed: the formula of the line itself)
-    for (const s of ['exact mass for C10H12NO2+ 178.0863', 'for [M+H]+ C10H12NO2+ 178.0863', 'for [M+H]+ (C10H12NO2+) 178.0863', 'for M+H C10H12NO2+ 178.0863', 'for [M+H]⁺: C10H12NO2+ 178.0863', 'for (M+H)+ C10H12NO2+ 178.0863']) expect(ion(s)[0], s).toBe('C10H12NO2+');
+    for (const s of ['exact mass for C10H12NO2+ 178.0863', 'for [M+H]+ C10H12NO2+ 178.0863', 'for [M+H]+ (C10H12NO2+) 178.0863', 'for M+H C10H12NO2+ 178.0863', 'for [M+H]⁺: C10H12NO2+ 178.0863', 'for (M+H)+ C10H12NO2+ 178.0863', 'for M+Li C10H12NO2+ 178.0863', 'for exact mass C10H12NO2+ 178.0863', 'for the exact mass of C10H12NO2+ 178.0863']) expect(ion(s)[0], s).toBe('C10H12NO2+');
     expect(ion('for [M]+ FeC10H10+ 186.0126')[0]).toBe('FeC10H10+');
+    expect(ion('for [M+H]+ C[13C]H5O2+ 62.0317')[0]).toBe('C[13C]H5O2+');
+    expect(ion('for [M+H]+ found (ESI) 178.0863')[0]).toBe('');
     // (with no formula there, none)
     expect(ion('for [M+H]+ 178.0863')).toEqual(['', '[M+H]+']);
   });
@@ -114,7 +121,7 @@ describe('a bond of a higher order than quadruple', () => {
 describe('Manuscript Check', () => {
   it('reads a dr written "d. r."', () => {
     // (no source needed: made-up ratios)
-    for (const s of ['90:10 d. r.', 'd. r. 90:10', 'd. r. = 90:10', '85% yield, 90:10 d. r.', '90:10 d.r.', 'dr. = 90:10', '(85%, dr. 90:10)']) expect(parseValues(s).dr, s).toBe('90:10');
+    for (const s of ['90:10 d. r.', 'd. r. 90:10', 'd. r. = 90:10', '85% yield, 90:10 d. r.', '90:10 d.r.', 'dr. = 90:10', '(85%, dr. 90:10)', 'dr. 90:10, 97:3 er', '12:30 d. r. 90:10', '12:30 dr. 90:10']) expect(parseValues(s).dr, s).toBe('90:10');
     expect(headerField('d. r.')).toBe(headerField('d.r.'));
   });
 });
@@ -127,7 +134,7 @@ describe('Names in references', () => {
   it('a person with d’, das or van ’t in the name goes to EndNote as a person', () => {
     const { ref } = cites.fromEndNote('<EndNote><Cite><record><contributors><authors><author>Example Chemicals,</author></authors></contributors><titles><title>T</title></titles></record></Cite></EndNote>')!.items[0];
     for (const name of ['Jane d’Example', 'Jane das Example', 'Jane van ’t Example', 'Jane dei Example', 'Jane Van Der Example']) expect(cites.endNoteRecord({ ...ref, authors: [name] }), name).toContain(`<author>${name}</author>`);
-    for (const name of ['Institut de Example', 'Grupo do Example', 'Example Society']) expect(cites.endNoteRecord({ ...ref, authors: [name] }), name).toContain(`<author>${name},</author>`);
+    for (const name of ['Institut de Example', 'Équipe de Example', 'Grupo do Example', 'Example Society']) expect(cites.endNoteRecord({ ...ref, authors: [name] }), name).toContain(`<author>${name},</author>`);
     // (a particle the group's name had as well)
     const { ref: das } = cites.fromEndNote('<EndNote><Cite><record><contributors><authors><author>Rede das Amostras,</author></authors></contributors><titles><title>T</title></titles></record></Cite></EndNote>')!.items[0];
     expect(cites.endNoteRecord({ ...das, authors: ['Jane das Example'] })).toContain('<author>Jane das Example</author>');
@@ -140,6 +147,8 @@ describe('BibTeX', () => {
     expect([delatex('CO\\ensuremath{_2}'), delatex('\\ensuremath{\\alpha}-amino'), delatex('$x$ at \\$5, \\ensuremath{\\beta}')]).toEqual(['CO2', 'α-amino', 'x at $5, β']);
     // (several side by side, beside math, or beside a price)
     expect(['\\ensuremath{\\Delta}\\ensuremath{\\Delta}G', '\\ensuremath{\\Delta}$\\Delta$G', 'H\\ensuremath{_2}\\ensuremath{^{18}}O', '\\ensuremath{\\beta }2-Agonists', 'Price $5 and \\ensuremath{x}'].map(delatex)).toEqual(['ΔΔG', 'ΔΔG', 'H2¹⁸O', 'β2-Agonists', 'Price $5 and x']);
+    // (between two prices, and beside \(…\))
+    expect(['\\$5 Ca\\ensuremath{^{2+}} \\$10', '$5 Ca\\ensuremath{^{2+}} $10', 'Ca\\(^\\ensuremath{2+}\\)'].map(delatex)).toEqual(['$5 Ca²⁺ $10', '$5 Ca²⁺ $10', 'Ca²⁺']);
   });
 });
 

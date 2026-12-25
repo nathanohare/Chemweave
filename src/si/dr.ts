@@ -50,8 +50,8 @@ export const ratioNext = (text: string, end: number): boolean => RATIO_NEXT.test
  * and in "dr 10:1 er 97:3", but not in "10:1 dr 97:3 er", where 97:3 is the er's. With "=" between them it always is.
  */
 export function ratioAfterIsOwn(text: string, end: number): boolean {
-  // (a pattern can end before the last point of "d.r.")
-  const from = text[end] === '.' && text[end - 2] === '.' ? end + 1 : end;
+  // (a pattern can end before the last point of "d.r.", "d. r." and "dr.")
+  const from = text[end] === '.' && (text[end - 2] === '.' || /(?:^|[^A-Za-z])(?:d\.\s?r|dr)$/.test(text.slice(Math.max(0, end - 5), end))) ? end + 1 : end;
   let rest = oneSpace(text.slice(from, from + NEXT_REACH));
   for (let k = 0; k < 6; k++) {
     const ratio = RATIO_NEXT.exec(rest);
