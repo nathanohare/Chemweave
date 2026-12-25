@@ -5,7 +5,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import { fitParas, splitParagraphs } from '../text/paragraphs';
-import type { DocObject, DocText, HeaderFooter, HfBody } from './document';
+import { fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody } from './document';
 
 type Objects = Record<number, DocObject | undefined>;
 interface Split { runs: TextRun[]; paras: ParaStyle[]; /** Each paragraph's number before the split. */ from: number[] }
@@ -28,7 +28,8 @@ function breakPara(ps: ParaStyle): ParaStyle {
 }
 
 /** Text with each table in a paragraph of its own; null when each is already. `body`: the document's own text, which has page and column breaks. */
-function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Objects, body = false): Split | null {
+function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Objects, styles?: DocText['styles']): Split | null {
+  const body = !!styles;
   const isTable = (r: TextRun) => r.obj !== undefined && objects[r.obj]?.kind === 'table';
   if (!runs.some(isTable)) return null;
   const lines = splitParagraphs(runs);
@@ -37,7 +38,7 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
   // each paragraph's own break, as it was
   const breaks: TextRun[] = [];
   for (const r of runs) for (let i = r.text.indexOf('\n'); i >= 0; i = r.text.indexOf('\n', i + 1)) breaks.push({ ...r, text: '\n' });
-  const styles = fitParas(paras, lines.length);
+  const given = fitParas(paras, lines.length);
   const out: Split = { runs: [], paras: [], from: [] };
   lines.forEach((line, p) => {
     const parts: { runs: TextRun[]; table: boolean }[] = [];
@@ -47,8 +48,10 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
       else parts.push({ runs: [r], table: false });
     }
     if (!parts.length) parts.push({ runs: [], table: false });
-    const ps = styles[p];
+    const ps = given[p];
     const firstText = parts.findIndex((x) => !x.table);
+    // (a heading is its first text: the rest looks like it, but isn't another heading of its own, which the contents would list)
+    const head = styles && parts.length > 1 && firstText >= 0 ? styleOf({ styles }, ps) : undefined;
     const broken = body && p > 0 && parts.length > 1 && parts[0].table && !!(ps.pageBreak || ps.colBreak);
     if (broken) { out.runs.push({ text: '\n' }); out.paras.push(breakPara(ps)); out.from.push(p); }
     parts.forEach((part, i) => {
@@ -58,7 +61,8 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
         // (and in the content control both are in)
         out.runs.push({ text: '\n', ...(a.rev && a.rev === b.rev ? { rev: a.rev } : {}), ...(a.cc && a.cc === b.cc ? { cc: a.cc } : {}) });
       }
-      for (const r of part.runs) out.runs.push(r);
+      const rest = head?.outline && i > firstText ? head : undefined;
+      for (const r of part.runs) out.runs.push(rest && r.obj === undefined ? { ...r, font: r.font ?? rest.font, size: r.size ?? rest.size, color: r.color ?? rest.color, bold: r.bold ?? rest.bold, italic: r.italic ?? rest.italic } : r);
       let style = parts.length === 1 ? ps : i === 0 ? (broken ? without(ps, ['pageBreak', 'colBreak', 'section']) : { ...ps }) : without(ps, AT_START);
       if (parts.length > 1) {
         // (in a list the rest carries on the item, a table too, so the items after it count on)
@@ -66,6 +70,7 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
         if (i !== Math.max(0, firstText)) style = { ...without(style, AT_TEXT), ...(ps.list ? { cont: true } : {}) };
         if (i < parts.length - 1) delete style.spaceAfter;
       }
+      if (rest) style = without(style, ['style']);
       out.paras.push(style);
       out.from.push(p);
     });
@@ -77,9 +82,10 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
 /**
  * The document with every table in a paragraph of its own: in the text, headers and footers, and
  * (`inner`) table cells and text boxes, for a format whose writer puts tables in those. The document itself when there is nothing to split. `from` gives each
- * paragraph's number in the document given, for what is known by those (its page).
+ * paragraph's number in the document given, for what is known by those (its page); `refs`: what each Reference field to a bookmark on
+ * a paragraph split says, the whole paragraph's words, which are in several now.
  */
-export function tablesApart(t: DocText, inner: boolean): { t: DocText; from?: number[] } {
+export function tablesApart(t: DocText, inner: boolean): { t: DocText; from?: number[]; refs?: Map<number, string> } {
   let changed = false;
   const body = <B extends { runs: TextRun[]; paras?: ParaStyle[] }>(b: B): B => {
     const s = splitText(b.runs, b.paras, t.objects);
@@ -102,13 +108,25 @@ export function tablesApart(t: DocText, inner: boolean): { t: DocText; from?: nu
     } else objects[Number(k)] = o;
   }
   const hf = hfOf(t.hf);
-  const s = splitText(t.runs, t.paras, t.objects, true);
+  const s = splitText(t.runs, t.paras, t.objects, t.styles);
   const paras = (s?.paras ?? t.paras).map((p) => {
     const own = p.section?.hf && hfOf(p.section.hf);
     return own && own !== p.section!.hf ? { ...p, section: { ...p.section!, hf: own } } : p;
   });
   if (!s && !changed) return { t };
-  return { t: { ...t, runs: s?.runs ?? t.runs, paras, objects, hf }, ...(s ? { from: s.from } : {}) };
+  return { t: { ...t, runs: s?.runs ?? t.runs, paras, objects, hf }, ...(s ? { from: s.from, refs: refsToSplit(t, s.from) } : {}) };
+}
+
+/** What each Reference field to a bookmark on a paragraph now in several (`from`) says in the document given. */
+function refsToSplit(t: DocText, from: number[]): Map<number, string> {
+  const marks = new Set<string>(), out = new Map<number, string>();
+  from.forEach((p, i) => { if (i && p === from[i - 1]) for (const m of t.paras[p]?.marks ?? []) marks.add(m.toLowerCase()); });
+  if (!marks.size) return out;
+  const ids = Object.entries(t.objects).filter(([, o]) => o?.kind === 'field' && o.code === 'ref' && marks.has((o.target ?? '').toLowerCase())).map(([k]) => Number(k));
+  if (!ids.length) return out;
+  const shown = fieldTexts(t);
+  for (const id of ids) { const s = shown.get(id); if (s !== undefined) out.set(id, s); }
+  return out;
 }
 
 /** Each paragraph's page after tablesApart. */
