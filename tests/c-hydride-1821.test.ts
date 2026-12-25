@@ -61,9 +61,9 @@ describe('a hydride reagent typed as one label', () => {
   });
 
   it('is not sent to Expand Label where that draws another structure', () => {
-    for (const [label, z] of [['Na(AcO)3BH', 11], ['LiEt3BH', 3], ['Na(OAc)3BH', 11], ['Me4NBH(OAc)3', 7]] as const) expect(attack(label, z)).toEqual(said(label, 'a B–H', DRAW));
+    for (const [label, z] of [['LiEt3BH', 3], ['Me4NBH(OAc)3', 7]] as const) expect(attack(label, z)).toEqual(said(label, 'a B–H', DRAW));
     expect(attack('Li(OtBu)3AlH', 3)).toEqual(said('Li(OtBu)3AlH', 'an Al–H', DRAW));
-    for (const [label, z] of [['NaBH3CN', 11], ['NaCNBH3', 11], ['KCNBH3', 19], ['Na(CN)BH3', 11], ['Bu4NBH4', 7]] as const) expect(attack(label, z)).toEqual(said(label, 'a B–H', EXPAND));
+    for (const [label, z] of [['Na(AcO)3BH', 11], ['Na(OAc)3BH', 11], ['NaBH3CN', 11], ['NaCNBH3', 11], ['KCNBH3', 19], ['Na(CN)BH3', 11], ['Bu4NBH4', 7]] as const) expect(attack(label, z)).toEqual(said(label, 'a B–H', EXPAND));
   });
 });
 
