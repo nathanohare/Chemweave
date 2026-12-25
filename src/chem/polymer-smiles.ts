@@ -36,6 +36,14 @@ export function isPolymer(atoms: Iterable<number>, groups: readonly RepeatGroup[
   return groups.some((g) => g.count === null && !ionLabel(g.text) && g.inner.some((id) => ids.has(id)));
 }
 
+/** What is said of a reaction's polymers in a file that has one unit of each, with their names where they have one; '' with none. */
+export function polymersInOneUnit(names: readonly string[]): string {
+  if (!names.length) return '';
+  const named = names.filter(Boolean), rest = names.length - named.length, one = names.length === 1;
+  const who = named.length ? ` (${named.join(', ')}${rest ? ` and ${rest} without a name` : ''})` : '';
+  return ` ${one ? 'One species' : `${names.length} species`}${who} ${one ? 'is a polymer' : 'are polymers'}, with each repeat unit written once.`;
+}
+
 /** A molfile with these atom map numbers (0 for none), by atom, in place of any it has. */
 function withAtomMaps(molblock: string, maps: readonly number[]): string {
   const lines = molblock.split('\n');

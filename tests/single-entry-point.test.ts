@@ -214,7 +214,7 @@ export const RAW_FORMS: RawForm[] = [
     scope: ['src/main.ts'],
     isRaw: (n, sf) => (ts.isCallExpression(n) && /^(this\.)?doc\.atoms\.(keys|values|entries|forEach)$/.test(calleeText(n, sf)))
       || (ts.isForOfStatement(n) && /^(this\.)?doc\.atoms$/.test(n.expression.getText(sf).replace(/\s+/g, ''))),
-    known: { 'src/main.ts': 6 },
+    known: { 'src/main.ts': 5 },
     why: "a command with nothing picked works on what is drawn: every atom took in a hidden figure's and a hidden PowerPoint object's (#1154, #1165)",
   },
   {

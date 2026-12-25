@@ -755,8 +755,12 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         // instead, and one the label doesn't show (no sign, and no circled charge beside it) isn't shown,
         // nor is one written where it can't be taken out (N+H3, or a + for each of two charges): the text
         // keeps its signs, and a charge drawn beside them would be there twice
-        const bare = withoutCharge(txt, atom.charge);
+        let bare = withoutCharge(txt, atom.charge);
         if (atom.charge && bare === txt) atom.hideCharge = true;
+        // (its own mass typed raised before an ion's symbol, ²³Na⁺: drawn from the isotope instead, as its charge is)
+        const mass = bare !== txt && (!type || type === 'Element') ? /^[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?=[A-Z])/.exec(bare)?.[0] ?? '' : '';
+        const ownMass = mass && Number(mass.normalize('NFKC')) === atom.isotope ? mass.length : 0;
+        bare = bare.slice(ownMass);
         // (O₂⁻, NH₄⁺ or H₃O⁺ with its count lowered as a character of its own: O2, NH4 or H3O with its charge beside it, which is drawn the same and read as the ion)
         txt = bare !== txt && /^(?:[A-Z][a-z]?H?[₀-₉]{1,2}|H[₀-₉]{1,2}[A-Z][a-z]?)$/.test(bare) ? bare.normalize('NFKC') : bare;
         // a group's node gives no element: its mass number is that of the atom the label joins by
@@ -783,7 +787,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
           atom.cdxInner = { label: txt, type, xml: '' };
         }
         // (the characters bonds meet are counted in the text as written, its charge in front too)
-        const { from: lead } = chargelessSpan(shown, atom.charge);
+        const lead = chargelessSpan(shown, atom.charge).from + ownMass;
         if (lead) labelLeads.set(id, lead);
         const look = labelLookOf(runs, txt, lead);
         if (look.supDigits !== undefined) atom.supDigits = look.supDigits;
@@ -1500,9 +1504,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     if (g.getAttribute('SupersededBy') !== null) return;
     const type = g.getAttribute('GraphicType');
     const bb = pts(g.getAttribute('BoundingBox'));
-    // (a box with something in it that isn't a number is none; an oval is placed by its center and axes)
+    // (a box with something in it that isn't a number, or fewer than its four, is none; an oval is placed by its center and axes)
     const byCenter = (type === 'Oval' || type === 'Orbital') && g.hasAttribute('Center3D');
-    if (!bb.length && !byCenter && g.getAttribute('BoundingBox')?.trim()) { skip('graphic'); return; }
+    if (bb.length < 4 && !byCenter && g.getAttribute('BoundingBox')?.trim()) { skip('graphic'); return; }
     if ((type === 'Line' || type === 'Arc') && bb.length >= 4 && legacyArrow(g, bb)) return;
     const c = color(g);
     const z = num(g, 'Z', 0);
@@ -1554,13 +1558,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     };
     switch (type) {
       case 'Line': {
-        if (bb.length < 4) return;
+        if (bb.length < 4) { skip('graphic'); return; }
         const lt = g.getAttribute('LineType') ?? '';
         add({ ...base, kind: 'line', x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], dashed: lt.includes('Dashed'), bold: lt.includes('Bold'), ...(lt.includes('Dashed') && (g.getAttribute(DOTTED_ATTR) === 'yes' || taggedDotted(g)) ? { dotted: true } : {}) });
         return;
       }
       case 'Rectangle': {
-        if (bb.length < 4) return;
+        if (bb.length < 4) { skip('graphic'); return; }
         const rt = g.getAttribute('RectangleType') ?? '';
         // a turned box (a diamond, say) is kept by its middle and two half-axes; its BoundingBox doesn't show it
         let [x1, y1, x2, y2] = bb, rot = 0;
@@ -1592,7 +1596,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       case 'Oval':
       case 'Orbital': {
         const cen = pts(g.getAttribute('Center3D')), maj = pts(g.getAttribute('MajorAxisEnd3D')), min = pts(g.getAttribute('MinorAxisEnd3D'));
-        if (cen.length < 2 || maj.length < 2) { if (g.hasAttribute('Center3D')) skip('graphic'); return; }
+        if (cen.length < 2 || maj.length < 2) { skip('graphic'); return; }
         let rx = Math.hypot(maj[0] - cen[0], maj[1] - cen[1]);
         let ry = min.length >= 2 ? Math.hypot(min[0] - cen[0], min[1] - cen[1]) : rx;
         // an oval whose axes are turned: upright when they lie along the page, else turned
@@ -1615,7 +1619,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         return;
       }
       case 'Symbol': {
-        if (bb.length < 4) return;
+        if (bb.length < 4) { skip('graphic'); return; }
         // (with no SymbolType, ChemDraw takes it for a lone pair)
         const sym = g.getAttribute('SymbolType') ?? 'LonePair';
         if (CHIRAL_FLAGS[sym]) {
@@ -1645,7 +1649,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         return;
       }
       case 'Bracket': {
-        if (bb.length < 4) return;
+        if (bb.length < 4) { skip('graphic'); return; }
         const bt = g.getAttribute('BracketType') ?? 'Square';
         const kind = bt.startsWith('Round') ? 'round' : bt.startsWith('Curly') ? 'curly' : 'square';
         add({ ...base, kind: 'bracket', bracket: kind, pair: bt.endsWith('Pair'), x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3] });

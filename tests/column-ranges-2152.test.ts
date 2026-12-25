@@ -20,6 +20,7 @@ const ALL = 16_384;
 
 describe('Excel: ranges of columns over many sheets', () => {
   const open = (n: number, col: string) => readXlsx(zip({
+    '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>',
     '_rels/.rels': rels(`<Relationship Id="a" Type="${R}/officeDocument" Target="xl/workbook.xml"/>`),
     'xl/workbook.xml': `<workbook xmlns="${M}" xmlns:r="${R}"><sheets>${each(n, (i) => `<sheet name="S${i}" sheetId="${i + 1}" r:id="r${i}"/>`).join('')}</sheets></workbook>`,
     'xl/_rels/workbook.xml.rels': rels(each(n, (i) => `<Relationship Id="r${i}" Type="${R}/worksheet" Target="worksheets/s${i}.xml"/>`).join('')),

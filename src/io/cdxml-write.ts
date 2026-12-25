@@ -32,7 +32,7 @@ import { asHybrid, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../che
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { severalAtoms } from '../chem/typed-charge';
-import { captionSpecies, ionOfOne, loneIonAsFiled, readSpecies } from '../chem/species';
+import { captionSpecies, ionOfOneMass, loneIonAsFiled, readSpecies } from '../chem/species';
 import { mayHaveShapedRing } from '../chem/ring-views';
 import { onContactsOnly, atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel, wedgeEnd } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
@@ -1704,14 +1704,15 @@ class CdxmlWriter {
 
   /**
    * An ion of one element alone whose charge or count is typed in raised or lowered characters of their own (Cl⁻, Ca²⁺,
-   * NH₄⁺), which no label reading takes, written as that element with its hydrogens and charge.
+   * NH₄⁺, ¹⁸O²⁻, D⁺), which no label reading takes, written as that element with its hydrogens, charge and mass.
    */
   private raisedIon(n: Element, a: Atom, label: string): boolean {
     if (a.group || a.charge || !onContactsOnly(this.doc, a.id)) return false;
-    const only = ionOfOne(label, 0);
+    const only = ionOfOneMass(label, 0);
     if (!only) return false;
     n.setAttribute('Element', String(only.z));
     n.setAttribute('NumHydrogens', String(only.hCount ?? 0));
+    if (only.iso) n.setAttribute('Isotope', String(only.iso));
     if (!gainsHydrogens(only)) n.setAttribute('Charge', String(only.charge));
     return true;
   }
