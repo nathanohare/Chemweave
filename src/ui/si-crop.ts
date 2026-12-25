@@ -3,8 +3,8 @@
 // each side's cut; Crop to Proportions fits a frame of those proportions. Nothing changes until
 // Crop; the picture's file is never changed (the figure keeps the crop), so a crop can be undone or changed later.
 
+import { shownDpi } from '../render/images';
 import { cleanCrop, cropRect, editSvg, NO_CROP, orientation, svgSize, svgText, type Crop, type PictureEdit } from '../si/picture-edit';
-import { pictureDpi } from '../si/compile-doc';
 import { PICTURE_MIME } from './si-picture';
 import { ASPECTS, aspectCrop } from './picture-dialog';
 import { addInfo } from './info-tip';
@@ -252,11 +252,13 @@ export async function renderEdited(rel: string, bytes: Uint8Array, e: PictureEdi
   const blob = await new Promise<Blob | null>((ok) => out.toBlob(ok, jpeg ? 'image/jpeg' : 'image/png', jpeg ? 0.95 : undefined));
   if (!blob) return null;
   const made = new Uint8Array(await blob.arrayBuffer());
-  const dpi = maxSide ? null : pictureDpi(bytes, mime);
-  if (!dpi) return { bytes: made, svg: false, mime: jpeg ? 'image/jpeg' : 'image/png' };
-  if (jpeg) return { bytes: jfifWithDpi(made, dpi), svg: false, mime: 'image/jpeg' };
+  const own = maxSide ? null : shownDpi(bytes, mime);
+  if (!own) return { bytes: made, svg: false, mime: jpeg ? 'image/jpeg' : 'image/png' };
+  // (turned a quarter by hand, its two resolutions change places too)
+  const [across, down] = e.rotate % 180 ? [own.y, own.x] : [own.x, own.y];
+  if (jpeg) return { bytes: jfifWithDpi(made, across, down), svg: false, mime: 'image/jpeg' };
   const { pngWithDpi } = await import('../render/emf-read');
-  return { bytes: pngWithDpi(made, dpi), svg: false, mime: 'image/png' };
+  return { bytes: pngWithDpi(made, across, down), svg: false, mime: 'image/png' };
 }
 
 /** Pictures made by editedPicture lately, newest last: the Live Preview and the snapshots compile the same figures again and again. */
@@ -296,12 +298,12 @@ export function editedPicture(rel: string, bytes: Uint8Array, e: PictureEdit, ma
 }
 
 /** A JPEG marked with its resolution in its JFIF header (as the original was), when it has one. */
-export function jfifWithDpi(jpg: Uint8Array, dpi: number): Uint8Array {
+export function jfifWithDpi(jpg: Uint8Array, dpi: number, down = dpi): Uint8Array {
   if (jpg.length < 18 || jpg[0] !== 0xff || jpg[1] !== 0xd8 || jpg[2] !== 0xff || jpg[3] !== 0xe0 || String.fromCharCode(jpg[6], jpg[7], jpg[8], jpg[9]) !== 'JFIF') return jpg;
   const out = jpg.slice();
-  const v = Math.max(1, Math.min(65535, Math.round(dpi)));
+  const [v, d] = [dpi, down].map((n) => Math.max(1, Math.min(65535, Math.round(n))));
   out[13] = 1;
   out[14] = v >> 8; out[15] = v & 0xff;
-  out[16] = v >> 8; out[17] = v & 0xff;
+  out[16] = d >> 8; out[17] = d & 0xff;
   return out;
 }

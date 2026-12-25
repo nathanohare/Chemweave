@@ -10,6 +10,9 @@ import { placed } from '../src/render/emf';
 import { pngChunk, pngTurns } from '../src/render/image-header';
 import { imageSize } from '../src/render/images';
 import { srcTurn, uprightPicture } from '../src/render/upright';
+import { structurePicture } from '../src/si/compile-doc';
+import { NO_CROP } from '../src/si/picture-edit';
+import { renderEdited } from '../src/ui/si-crop';
 
 const word = (v: number) => [v >>> 24, (v >>> 16) & 255, (v >>> 8) & 255, v & 255];
 const chunk = (name: string, data: number[]) => {
@@ -82,5 +85,27 @@ describe('EMF ▸ a large picture made smaller', () => {
     // (made 375 pixels across and left 900 down, its own; then only a tenth of it shown, on a slant)
     expect(room({})).toBeLessThan(2.5);
     expect(room({ rot: 10, w: 22.5, crop: { l: 0, r: 0, t: 0.45, b: 0.45 } })).toBeLessThan(2.5);
+  });
+});
+
+describe('SI Project ▸ a picture with two resolutions', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  // (11811 pixels a meter are 300 an inch, 5906 are 150: 40 pixels across are 9.6 pt, 30 down are 14.4 pt)
+  it('is as wide and high as they say, turned or not', () => {
+    const size = (turn: number) => { const p = structurePicture('a.png', png(turn, phys(11811, 5906)))!; return [Math.round(p.w * 10) / 10, Math.round(p.h * 10) / 10]; };
+    expect(size(1)).toEqual([9.6, 14.4]);
+    expect(size(6)).toEqual([14.4, 9.6]);
+  });
+  it('keeps both when it is cropped or turned', async () => {
+    const plain = new Uint8Array([...START, ...pixels]);
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 40, height: 30, close: () => undefined }));
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ setTransform: () => undefined, drawImage: () => undefined } as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((ok) => { ok({ arrayBuffer: async () => plain.buffer } as never); });
+    const marked = async (rotate: 0 | 90) => {
+      const b = (await renderEdited('a.png', png(1, phys(11811, 5906)), { original: 'a.png', rotate, flip: false, crop: { ...NO_CROP, l: 0.1 } }))!.bytes, at = pngChunk(b, 'pHYs')!.at, dv = new DataView(b.buffer);
+      return [dv.getUint32(at + 8), dv.getUint32(at + 12)];
+    };
+    expect(await marked(0)).toEqual([11811, 5906]);
+    expect(await marked(90)).toEqual([5906, 11811]);
   });
 });

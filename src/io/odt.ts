@@ -14,9 +14,8 @@ import { xmlPart } from './xml';
 import * as rt from '../richtext';
 import { countChanges, decideEverywhere, parasAfterCuts } from '../document/revisions';
 import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
-import { fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
+import { fromDataUrl, imageSize, pictureMime as sniffPicture, shownDpi, turnedSize } from '../render/images';
 import { uprightPicture } from '../render/upright';
-import { pictureTurn } from '../render/image-header';
 import { cropKeeps } from '../render/crop';
 import { chartPictureAs } from '../render/chart-box-paint';
 import { stackOrder, turnOf } from '../document/arrange';
@@ -28,7 +27,6 @@ import { BOX_PAD, columnsOf, roomyPage, MIN_PAPER, MOST_PAPER, MOST_SIZE, COMPOU
 import { docCellAlign } from '../document/doc-layout';
 import { DEFAULT_MARGINS, cellMargins, resolveTable, type CellText, type ResolvedTable } from '../document/table-styles';
 import { linkFromTarget, linkKind, officeTarget } from '../links';
-import { believableDpi } from '../render/images';
 import { allowedLink } from '../text/own-copy';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
@@ -2118,37 +2116,12 @@ function pictureMime(name: string, b?: Uint8Array): string | null {
   return got && PICTURE_TYPES.has(got) ? got : null;
 }
 
-/**
- * A picture's own size in points: its pixels at the resolution its file gives (a PNG's pHYs chunk in
- * pixels a meter, PNG 1.2 section 4.2.4.2; a JPEG's JFIF density in pixels an inch or a centimeter),
- * else at 96 an inch; an SVG's own size (CSS pixels, 96 an inch).
- */
+/** A picture's own size in points: its pixels at the resolution its file gives, else at 96 an inch; an SVG's own size (CSS pixels, 96 an inch). */
 function pictureSizePt(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const px = imageSize(b, mime);
   if (!px || px.w <= 0 || px.h <= 0) return null;
-  let dx = 96, dy = 96;
-  const u32 = (at: number) => ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
-  if (mime === 'image/png') {
-    // chunks from byte 8: length, type, data, CRC; pHYs comes before the image data
-    for (let at = 8; at + 8 <= b.length && at < 1 << 20;) {
-      const len = u32(at), type = String.fromCharCode(b[at + 4], b[at + 5], b[at + 6], b[at + 7]);
-      if (type === 'IDAT' || type === 'IEND') break;
-      if (type === 'pHYs' && len === 9 && at + 17 <= b.length && b[at + 16] === 1) {
-        const x = u32(at + 8), y = u32(at + 12);
-        const [rx, ry] = [believableDpi(x * 0.0254), believableDpi(y * 0.0254)];
-        if (rx && ry) { dx = rx; dy = ry; }
-        break;
-      }
-      at += 12 + len;
-    }
-  } else if (mime === 'image/jpeg' && b.length > 18 && b[2] === 0xff && b[3] === 0xe0 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
-    const unit = b[13], x = (b[14] << 8) | b[15], y = (b[16] << 8) | b[17];
-    const [rx, ry] = unit === 1 || unit === 2 ? [x, y].map((v) => believableDpi(unit === 1 ? v : v * 2.54)) : [null, null];
-    if (rx && ry) { dx = rx; dy = ry; }
-  }
-  // (the file gives them for the pixels as stored: a picture shown turned a quarter has its rows across)
-  if (pictureTurn(b) >= 5) [dx, dy] = [dy, dx];
-  return { w: (px.w * 72) / dx, h: (px.h * 72) / dy };
+  const dpi = shownDpi(b, mime) ?? { x: 96, y: 96 };
+  return { w: (px.w * 72) / dpi.x, h: (px.h * 72) / dpi.y };
 }
 
 /** Open an OpenDocument text as a document. */
