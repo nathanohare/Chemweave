@@ -2373,6 +2373,9 @@ const USUAL_STATE: Record<string, number | undefined> = Object.assign(Object.cre
   Ti: 4, Zr: 4, Hf: 4, Sn: 4, Th: 4, V: 5, Nb: 5, Ta: 5, Mo: 6, W: 6, Re: 7, U: 6,
 });
 
+/** Metals whose thiolates beside other charged ligands are ordinary ones, Cp2Ti(SPh)2 (Greenwood and Earnshaw, 2nd ed., 1997, chapter 21). */
+const GROUP_4: ReadonlySet<string> = new Set(['Ti', 'Zr', 'Hf']);
+
 /** The charges a ligand written after a metal gives it: 1 for each halide, alkyl, cyanide, alkoxide or carboxylate, 2 for an oxo, and 0 for a phosphine, an ether or CO. */
 function ligandCharge(items: Item[], i: number): number {
   const it = items[i], before = items[i - 1], n = 'tok' in it ? Math.max(1, it.tok.count) : 'group' in it ? it.count : 0;
@@ -2410,8 +2413,8 @@ function nickCharge(name: string): number {
 /**
  * An O or S after a metal and a counted group or hydrogen, OiPr4, SPh2 or OH2, as the ligands it stands for: three or more are always
  * that many alkoxides or thiolates. Two are alkoxides where the metal's usual state has room for both, Pd(OMe)2, TiCl2(OiPr)2, and one
- * ether or water where it has not, PdCl2·OEt2. An S with two groups beside other charged ligands is a sulfide, AuCl·SMe2 and CuBr·SMe2. One SPh is
- * a thiolate, and an OTFA with one O too many a trifluoroacetate. Null for anything else.
+ * ether or water where it has not, PdCl2·OEt2. An S with two groups beside other charged ligands is a sulfide, AuCl·SMe2 and CuBr·SMe2, but not on a metal of
+ * group 4 with room for both, Cp2Ti(SPh)2. One SPh is a thiolate, and an OTFA with one O too many a trifluoroacetate. Null for anything else.
  */
 function countedLigand(items: Item[], i: number, metal: string, given: number): Item | null {
   const it = items[i], on = items[i + 1];
@@ -2421,8 +2424,32 @@ function countedLigand(items: Item[], i: number, metal: string, given: number): 
   if (!(carbonNick(one) || (n > 1 && oxygen && plainItem(one, 'H'))) || n > 6) return null;
   if (n === 1) return { group: [it, one], count: 1, charge };
   const others = items.reduce((t, _x, k) => t + (k === 0 || k === i || k === i + 1 ? 0 : ligandCharge(items, k)), given + (charge ? signedCharge(charge) : 0));
-  const neutral = n === 2 && (others + 2 > (USUAL_STATE[metal] ?? 3) || (!oxygen && others > 0));
+  const neutral = n === 2 && (others + 2 > (USUAL_STATE[metal] ?? 3) || (!oxygen && others > 0 && !GROUP_4.has(metal)));
   return neutral ? { group: [it, { tok: { ...on.tok, charge: '' } }], count: 1, charge } : { group: [it, one], count: n, charge };
+}
+
+/**
+ * A metal's label with the ligands countedLigand reads in it written in brackets, PdOMe2 as Pd(OMe)2 and PdCl2SMe2 as PdCl2(SMe2), for a
+ * reader that goes by the text; the label itself where it has none. `ext` is what its bonds in the drawing come to.
+ */
+export function countedInBrackets(label: string, ext = 0): string {
+  if (!/[OS][^()]*\d/.test(label)) return label;
+  const items = groupItems(formulaGroups(tokenize(label))), read = items && metalAnions(items, ext);
+  if (!items || !read) return label;
+  const given = new Set(items);
+  let out = '', from = 0;
+  for (const it of read) {
+    if (given.has(it) || isBond(it) || !('group' in it) || it.group.length !== 2) continue;
+    const [a, b] = it.group;
+    if (isBond(a) || isBond(b) || !('tok' in a) || !('tok' in b) || !(plainItem(a, 'O') || plainItem(a, 'S')) || a.tok.at === undefined || b.tok.countAt === undefined || a.tok.at < from) continue;
+    const digits = /^\d*/.exec(label.slice(b.tok.countAt))![0];
+    if (!(Number(digits) > 1)) continue;
+    // (one O or S with both groups, or as many of them as the count)
+    const whole = it.count <= 1;
+    out += `${label.slice(from, a.tok.at)}(${label.slice(a.tok.at, b.tok.countAt)}${whole ? digits : ''})${whole ? '' : it.count}`;
+    from = b.tok.countAt + (whole ? digits.length : String(it.count).length);
+  }
+  return out + label.slice(from);
 }
 
 /** Metals whose oxides RMO3 have the organic group on the metal: methyltrioxorhenium and its technetium and manganese kin. */
@@ -3885,6 +3912,9 @@ function metalInside(items: Item[], ext: number): Item[] | null {
   const before = bare ? null : formyl && c && h && o ? [c, h, { group: [o], count: 1, charge: '' }] : sulfonateFirst(lead, 1) ?? acylBefore(lead);
   if ((!before && !bare) || (!ext && n === 2 && el(written[0], 'C') && el(written[1], 'O'))) return null;
   const on: Item[] = [items[k], ...(before ? [{ group: before, count: 1, charge: '', hang: true }] : lead)];
+  // (alkoxides or thiolates counted without brackets, CpTiOiPr3 and Cp2TiOMe2: not an ether)
+  const m = items[k], counted = bare && !end && 'tok' in m && rest.length === 2 ? countedLigand([m, ...lead, ...rest], k + 1, m.tok.text, ext) : null;
+  if (counted && 'group' in counted && counted.count > 1) return [m, ...lead, counted];
   // (one ligand with no brackets around it too, ClAuPPh3 or ClAuP(OMe)3)
   const donor = ['P', 'As', 'Sb', 'S', 'Se', 'N'].some((sym) => el(rest[0], sym));
   let grouped = rest.some((it) => 'group' in it);

@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+//
+// Labels that were read as another structure with no warning: alkoxides, thiolates, hydroxides and cyanides counted without brackets
+// after a metal, phosphites and tert-butyl phosphines spelled P last, groups in brackets from their far end, and nitro aryls with an oxo.
+import { createRequire } from 'node:module';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { expandBetween } from '../src/chem/expand-bridge';
+import { labelTip, labelTipBonds } from '../src/chem/label-tip';
+import { labelBridge } from '../src/chem/diatomic-bridge';
+import { toMolfile } from '../src/chem/molfile';
+import { atomWarnings } from '../src/chem/warnings';
+import { countElectrons } from '../src/chem/electrons';
+import { Doc } from '../src/model';
+
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+
+const canonical = (text: string): string => { const m = RDKit.get_mol(text); if (!m) return 'refused'; try { return m.get_smiles(); } finally { m.delete(); } };
+/** A label with methyls on it. */
+function drawn(label: string, bonds = 0): { doc: Doc; id: number } {
+  const doc = new Doc();
+  const id = doc.edit('Draw', () => {
+    const l = doc.addAtom(0, 0, 6, { label }).id;
+    for (let k = 0; k < bonds; k++) doc.addBond(doc.addAtom(k ? 20 : -20, 0, 6).id, l);
+    return l;
+  });
+  return { doc, id };
+}
+const warned = ({ doc, id }: { doc: Doc; id: number }): string => atomWarnings(doc, doc.atoms.get(id)!).join(' ');
+const saved = ({ doc }: { doc: Doc }): string => canonical(toMolfile(doc, doc.atoms.keys()).molblock);
+/** The two labels are the same compound, whole and on a methyl, and neither has a warning. */
+function same(label: string, bracketed: string, ons = [0, 1]): void {
+  for (const on of ons) {
+    const [a, b] = [drawn(label, on), drawn(bracketed, on)];
+    expect(saved(b), bracketed).not.toMatch(/refused|^\*$/);
+    expect([saved(a), warned(a)], `${label} on ${on}`).toEqual([saved(b), warned(b)]);
+  }
+}
+
+describe('ligands counted after a metal without brackets', () => {
+  // no source needed: each is compared with the same formula with its brackets; the states are the metals' ordinary ones (Greenwood and
+  // Earnshaw, Chemistry of the Elements, 2nd ed., 1997: Ti(IV), V(V), Al(III), Pd(II), Cu(II), Zn(II))
+  it.each([
+    ['TiOiPr4', 'Ti(OiPr)4'], ['TiOMe4', 'Ti(OMe)4'], ['TiClOiPr3', 'TiCl(OiPr)3'], ['TiOiPr3Cl', 'Ti(OiPr)3Cl'], ['ZrOtBu4', 'Zr(OtBu)4'], ['VOOiPr3', 'VO(OiPr)3'], ['CpTiOiPr3', 'CpTi(OiPr)3'],
+    ['AuSPh', 'Au(SPh)'], ['PdSMe', 'Pd(SMe)'], ['AuPPh3SPh', 'Au(PPh3)(SPh)'], ['PdPPh3OtBu', 'Pd(PPh3)(OtBu)'], ['PdOTFA', 'Pd(OCOCF3)'], ['PdOTFA2', 'Pd(OCOCF3)2'], ['PdPPh3OTFA', 'Pd(PPh3)(OCOCF3)'],
+    ['FeOH3', 'Fe(OH)3'], ['PdCN2', 'Pd(CN)2'], ['NiCN2', 'Ni(CN)2'], ['PdPPh3CN2', 'Pd(PPh3)(CN)2'], ['CeCN3', 'Ce(CN)3'],
+  ])('%s is %s', (label, bracketed) => same(label, bracketed));
+  // no source needed: as above; with no bond, where the metal's state has room for both
+  it.each([
+    ['PdOMe2', 'Pd(OMe)2'], ['PdOEt2', 'Pd(OEt)2'], ['PdOiPr2', 'Pd(OiPr)2'], ['PdOPh2', 'Pd(OPh)2'], ['CuOMe2', 'Cu(OMe)2'], ['NiOEt2', 'Ni(OEt)2'], ['PdSPh2', 'Pd(SPh)2'], ['HgSPh2', 'Hg(SPh)2'],
+    ['PdOH2', 'Pd(OH)2'], ['CuOH2', 'Cu(OH)2'], ['AlOMe3', 'Al(OMe)3'], ['TiCl2OiPr2', 'TiCl2(OiPr)2'], ['Cp2TiOMe2', 'Cp2Ti(OMe)2'], ['Cp2ZrSPh2', 'Cp2Zr(SPh)2'], ['Me2SnOMe2', 'Me2Sn(OMe)2'],
+    ['PdPPh3OMe2', 'Pd(PPh3)(OMe)2'], ['PdPPh3OH2', 'Pd(PPh3)(OH)2'], ['PdOMe2PPh3', 'Pd(OMe)2(PPh3)'], ['NiCN42-', 'Ni(CN)42-'], ['FeCN64-', 'Fe(CN)64-'],
+  ])('%s on its own is %s', (label, bracketed) => same(label, bracketed, [0]));
+  // no source needed: as above; the metal has its charges already, so the last ligand is a whole ether, sulfide or water
+  it.each([
+    ['PdCl2OEt2', 'PdCl2(OEt2)'], ['ZnCl2OMe2', 'ZnCl2(OMe2)'], ['MgBr2OEt2', 'MgBr2(OEt2)'], ['AuClSMe2', 'AuCl(SMe2)'], ['CuBrSMe2', 'CuBr(SMe2)'], ['PdCl2SMe2', 'PdCl2(SMe2)'],
+    ['PdOH2Cl2', 'Pd(OH2)Cl2'], ['ZnMe2OEt2', 'ZnMe2(OEt2)'], ['AgSMe2', 'Ag(SMe2)'], ['AuCl2SMe2PPh3', 'AuCl2(SMe2)(PPh3)'],
+  ])('%s is %s, one neutral ligand', (label, bracketed) => same(label, bracketed));
+  it('leaves an oxo, a peroxide and a phthalocyanine\'s oxo as they were', () => {
+    for (const [label, count] of [['TiO2', 2], ['VOCl3', 1], ['MoO2Cl2', 2], ['VOPc', 1]] as const) expect(saved(drawn(label)).split('=[').length + saved(drawn(label)).split(']=[').length - 2, label).toBeGreaterThanOrEqual(count);
+  });
+  it('flags MCN2 of calcium, strontium, barium and lead, which is their cyanamide\'s formula', () => {
+    for (const label of ['CaCN2', 'SrCN2', 'BaCN2', 'PbCN2']) for (const on of [0, 1]) expect(warned(drawn(label, on)), label).not.toBe('');
+  });
+  it('counts the metal\'s oxidation state from them', () => {
+    // no source needed: two anionic ligands are palladium(II), four are titanium(IV)
+    for (const [label, state] of [['PdOMe2', 2], ['PdCN2', 2], ['PdCl2OEt2', 2], ['AuClSMe2', 1], ['TiOiPr4', 4], ['PdPPh3OMe2', 2], ['Me2SnOMe2', 4], ['VOOiPr3', 5], ['FeOH3', 3]] as const) { const { doc, id } = drawn(label); expect(countElectrons(doc, id)[0]?.oxidation, label).toBe(state); }
+  });
+});
+
+describe('the tooltip of a metal with counted ligands', () => {
+  // no source needed: the formula of the same label with its brackets, whole
+  it.each([['PdOMe2', 'C2H6O2Pd'], ['Cp2TiOMe2', 'C12H16O2Ti'], ['PdPPh3OMe2', 'C20H21O2PPd'], ['PdCl2OEt2', 'C4H10Cl2OPd']])('%s alone has the formula %s', (label, formula) => {
+    const { doc, id } = drawn(label);
+    expect(labelTip(label, labelTipBonds(doc, doc.atoms.get(id)!))?.formula).toBe(formula);
+  });
+});
+
+describe('phosphorus and sulfur ligands spelled another way', () => {
+  // no source needed: each is compared with the same ligand written P or S first
+  it.each([
+    ['PdCl2((t-BuO)3P)2', 'PdCl2(P(OtBu)3)2'], ['PdCl2(t-BuOPPh2)2', 'PdCl2(P(OtBu)Ph2)2'], ['PdCl2(BnOPPh2)2', 'PdCl2(P(OBn)Ph2)2'], ['PdCl2(3,5-XylP(tBu)2)2', 'PdCl2(P(tBu)2(3,5-Xyl))2'], ['PdCl2((t-Bu)2PPh)2', 'PdCl2(P(tBu)2Ph)2'],
+    ['MePd(Me2SO)2Cl', 'PdMe(DMSO)2Cl'], ['MePd(MeOPPh2)2Cl', 'PdMe(P(OMe)Ph2)2Cl'], ['MePd((MeO)3P)2Cl', 'PdMe(P(OMe)3)2Cl'], ['Cl2Pd(PhP(tBu)2)2', 'PdCl2(P(tBu)2Ph)2'],
+  ])('%s is %s', (label, other) => same(label, other));
+  it.each(['(o-Tol)PtBu2', 'tBu2Po-Tol', 'o-TolPtBu2'])('%s is the phosphine, not platinum or polonium', (label) => {
+    // no source needed: di-tert-butyl(2-methylphenyl)phosphine as its name says
+    expect(saved(drawn(label))).toBe(canonical('Cc1ccccc1P(C(C)(C)C)C(C)(C)C'));
+    expect(warned(drawn(label))).toBe('');
+  });
+});
+
+describe('a group in brackets from its far end', () => {
+  // Structures by name in PubChem: dinitromethane, trinitromethane, decafluorobenzophenone, diphenylmethane, acetylacetone, dimethyl malonate, 1,3-dimethylurea, dimesylamine, diethyl malonate
+  it.each([
+    ['(O2N)2CH2', 'C([N+](=O)[O-])[N+](=O)[O-]'], ['(O2N)3CH', 'C([N+](=O)[O-])([N+](=O)[O-])[N+](=O)[O-]'], ['(F5C6)2CO', 'O=C(c1c(F)c(F)c(F)c(F)c1F)c1c(F)c(F)c(F)c(F)c1F'], ['(H5C6)2CH2', 'c1ccc(cc1)Cc1ccccc1'],
+    ['(MeOC)2CH2', 'CC(=O)CC(C)=O'], ['(CH3O2C)2CH2', 'COC(=O)CC(=O)OC'], ['(CH3HN)2C=O', 'CNC(=O)NC'], ['(MeO2S)2NH', 'CS(=O)(=O)NS(C)(=O)=O'], ['(C2H5O2C)2CH2', 'CCOC(=O)CC(=O)OCC'],
+  ])('%s on its own is that compound', (label, smiles) => {
+    expect(saved(drawn(label))).toBe(canonical(smiles));
+    expect(warned(drawn(label))).toBe('');
+    expect(warned(drawn(label, 1))).not.toBe('');
+  });
+});
+
+describe('an aryl group with a nitro, nitrile or azide before it and an oxo after it', () => {
+  // no source needed: the same label with its aryl a phenylene is the pattern
+  it.each([['O2NArC(O)', 'O2NArCO'], ['NCArC(O)', 'NCArCO'], ['O2NAr(O)', 'O2NArO']])('%s is %s', (label, other) => same(label, other, [0, 1]));
+  it('O2NArS(O) is a sulfinyl on a bond', () => {
+    // no source needed: a methyl on the sulfur
+    expect(saved(drawn('O2NArS(O)', 1))).toMatch(/S\(=O\)/);
+    expect(saved(drawn('O2NArS(O)', 1))).toMatch(/\[N\+\]\(=O\)\[O-\]/);
+  });
+});
+
+describe('a group between two bonds with a hydrogen or ionic bond as well', () => {
+  /** A five-membered ring closed through a label, with a third bond to an acceptor or an ion. */
+  function ring(label: string, extra?: 'hydrogen' | 'ionic'): { doc: Doc; id: number } {
+    const doc = new Doc();
+    const id = doc.edit('Draw', () => {
+      const at = [90, 162, 234, 306, 18].map((d) => [20 * Math.cos((d * Math.PI) / 180), 20 * Math.sin((d * Math.PI) / 180)]);
+      const atoms = at.map(([x, y], k) => doc.addAtom(x, y, 6, k ? {} : { label }).id);
+      atoms.forEach((a, k) => { if (k < 4) doc.addBond(a, atoms[k + 1]); });
+      doc.addBond(atoms[4], atoms[0]);
+      if (extra) doc.addBond(atoms[0], doc.addAtom(0, 45, extra === 'ionic' ? 11 : 8).id, 1, extra);
+      return atoms[0];
+    });
+    return { doc, id };
+  }
+  it.each(['CH2CH(OH)', 'CONH', 'CH2CH2'])('%s keeps a bond at each end', (label) => {
+    const plain = saved(ring(label));
+    for (const extra of ['hydrogen', 'ionic'] as const) {
+      const r = ring(label, extra);
+      expect(labelBridge(r.doc, r.doc.atoms.get(r.id)), extra).toEqual(labelBridge(ring(label).doc, ring(label).doc.atoms.get(ring(label).id)));
+      expect(saved(r).split('.'), extra).toContain(plain);
+      // (which of its atoms the third bond is on isn't said, so it isn't drawn out)
+      expect(r.doc.edit('Expand Label', () => expandBetween(r.doc, r.id))).toEqual([]);
+    }
+  });
+});
