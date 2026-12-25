@@ -2431,8 +2431,8 @@ function metalAnions(items: Item[], ext: number, charge = 0): Item[] | null {
     const generic = starts(i) && plainItem(it, 'O', 1) && next && 'tok' in next && next.tok.kind === 'generic' ? /^(R|Ar)(\d{1,2})?$/.exec(next.tok.text) : null;
     const n = generic ? Number(generic[2] ?? (next as { tok: Token }).tok.count) : 0;
     // (as many as the metal holds: PdOR3 has one group with a number)
-    const typed = generic ? (next as { tok: Token }).tok.charge : '', most = generic ? (USUAL_STATE[metal.text] ?? 3) - Math.min(0, typed ? signedCharge(typed) : charge) : 0;
-    if (generic && (n !== 2 || typed ? n > 0 && n <= most : n <= (USUAL_STATE[metal.text] ?? 3) - items.reduce((t, _x, k) => t + (k === 0 || k === i || k === i + 1 ? 0 : ligandCharge(items, k)), ext + charge))) {
+    const typed = generic ? (next as { tok: Token }).tok.charge : '', most = generic ? (USUAL_STATE[metal.text] ?? HIGHEST_STATE[metal.text] ?? 3) - Math.min(0, typed ? signedCharge(typed) : charge) : 0;
+    if (generic && (n !== 2 || typed ? n > 0 && n <= most : n <= (USUAL_STATE[metal.text] ?? 3) - items.reduce((t, _x, k) => t + (k === 0 || k === i || k === i + 1 ? 0 : ligandCharge(items, k)), ext + Math.min(0, charge)))) {
       out.push({ group: [it, { tok: { ...(next as { tok: Token }).tok, text: generic[1], count: 1, charge: '' } }], count: n, charge: typed });
       i++;
       counted = i + 1;

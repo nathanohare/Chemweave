@@ -19,10 +19,10 @@ beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdk
 
 const canonical = (text: string): string => { const m = RDKit.get_mol(text); if (!m) return 'refused'; try { return m.get_smiles(); } finally { m.delete(); } };
 /** A label, with a methyl on it or none. */
-function drawn(label: string, bonds = 0): { doc: Doc; id: number } {
+function drawn(label: string, bonds = 0, charge = 0): { doc: Doc; id: number } {
   const doc = new Doc();
   const id = doc.edit('Draw', () => {
-    const l = doc.addAtom(0, 0, 6, { label }).id;
+    const l = doc.addAtom(0, 0, 6, { label, charge }).id;
     if (bonds) doc.addBond(doc.addAtom(-20, 0, 6).id, l);
     return l;
   });
@@ -148,6 +148,23 @@ describe('other ligands of a metal written in one label', () => {
     for (const [label, n, charge] of [['PdOR42-', 4, -2], ['PdOR22-', 2, -2], ['PdOR3', 1, 0], ['TiOR1', 1, 0], ['PdClOR2', 1, 0], ['AlOR4', 1, 0], ['PdOR12', 1, 0]] as const) {
       const smiles = saved(drawn(label));
       expect([(smiles.match(/\*/g) ?? []).length, /=\[?O/.test(smiles), Number(/\[Pd-(\d)/.exec(smiles)?.[1] ?? 0)], `${label} ${smiles}`).toEqual([n, false, Math.abs(charge)]);
+    }
+  });
+
+  it('are as many as the label says on a metal of a high oxidation state, whatever charge is set beside it', () => {
+    // no source needed: the alkoxides counted in the label
+    for (const [label, charge, n] of [['CeOR4', 0, 4], ['CrOR4', 0, 4], ['CrOR6', 0, 6], ['FeOAr4', 0, 4], ['IrOR4', 0, 4], ['PdOR2', 1, 2], ['PdOR2', -1, 2]] as const) {
+      const smiles = saved(drawn(label, 0, charge));
+      expect([(smiles.match(/\*/g) ?? []).length, /\[Pd[^\]]*\]/.exec(smiles)?.[0].includes('+') ?? false], `${label} ${smiles}`).toEqual([n, charge > 0]);
+    }
+  });
+
+  it('a nitrate after another ligand is on the metal, and the digit before the sign is the charge', () => {
+    // no source needed: the ligands as typed
+    for (const [label, smiles] of [['PdCONO3', '[Pd]O[N+](=O)[O-].[C-]#[O+]'], ['PdCF3NO3', 'FC(F)(F)[Pd]O[N+](=O)[O-]'], ['PdCH3NO3', 'C[Pd]O[N+](=O)[O-]'], ['PtNH3NO3', '[Pt]O[N+](=O)[O-].N'], ['VONO3', 'O=[V]O[N+](=O)[O-]'], ['Co(NH3)5NO32+', '[Co+2]O[N+](=O)[O-].N.N.N.N.N']]) expect([saved(drawn(label)), warned(drawn(label))], label).toEqual([canonical(smiles), '']);
+    for (const [label, electrons] of [['CpRuCl(PPh3)2', 18], ['Cp2ZrCl2', 16], ['Cp*RhCl2', 16]] as const) { // Green, J. Organomet. Chem. 1995, 500, 127: Cp gives five, a halide one, a phosphine two
+      const { doc, id } = drawn(label);
+      expect(countElectrons(doc, id)[0]?.electrons, label).toBe(electrons);
     }
   });
 
