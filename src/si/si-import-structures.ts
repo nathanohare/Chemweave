@@ -107,9 +107,9 @@ function hasElementList(frag: Element): boolean {
   return Array.from(frag.getElementsByTagName('n')).some((n) => ['ElementList', 'ElementListNickname'].includes(n.getAttribute('NodeType') ?? '') || n.hasAttribute('ElementList'));
 }
 
-/** Whether a fragment has a quadruple bond (metal to metal), which a compound's structure, a molfile, holds as a single one. */
-const hasQuadruple = (frag: Element): boolean => Array.from(frag.getElementsByTagName('b')).some((b) => b.getAttribute('Order') === '4');
-export const QUADRUPLE_AS_SINGLE = 'Quadruple bonds came in as single bonds: a compound’s structure can’t hold one.';
+/** Whether a fragment has a quadruple bond (metal to metal), or one of a higher order, which a compound's structure, a molfile, holds as a single one. */
+const hasQuadruple = (frag: Element): boolean => Array.from(frag.getElementsByTagName('b')).some((b) => Number(b.getAttribute('Order')) >= 4);
+export const QUADRUPLE_AS_SINGLE = 'Quadruple bonds (and any of a higher order) came in as single bonds: a compound’s structure can’t hold one.';
 
 /** The structures of a drawing with their places, each with the ID label nearest below or beside it. */
 export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'molfileOf'>): Structure[] {

@@ -9,6 +9,7 @@
 // off for a cation and added for an anion. An isotope written in an adduct ([M+⁷Li]+) is weighed
 // as that isotope (isotope-masses.ts, from the same evaluation).
 
+import { FIXED_CATIONS } from './metal-charges';
 import { isotopeMassOf } from '../si/isotope-masses';
 import { trimEndChars } from '../text/space-runs';
 
@@ -44,7 +45,7 @@ export const unalias = (formula: string): string => (Object.hasOwn(ALIASES, form
 
 /** The charge each ion brings when it is added (taking it away brings the opposite). Anything else is neutral. */
 const ION_CHARGE: Record<string, number> = {
-  H: 1, D: 1, Li: 1, Na: 1, K: 1, Rb: 1, Cs: 1, Ag: 1, NH4: 1, Cu: 1,
+  ...FIXED_CATIONS, H: 1, D: 1, NH4: 1, Cu: 1, H3O: 1,
   Cl: -1, Br: -1, I: -1, F: -1, HCOO: -1, CH3COO: -1, OAc: -1, AcO: -1, CF3COO: -1, CF3CO2: -1,
   OTf: -1, TfO: -1, OTs: -1, TsO: -1, OMs: -1, MsO: -1, NTf2: -1, Tf2N: -1, BArF: -1, BPh4: -1,
   OTF: -1, OTS: -1, OMS: -1, BARF: -1, CF3SO3: -1, C7H7SO3: -1, CH3SO3: -1, C2F6NO4S2: -1,
@@ -60,6 +61,15 @@ export const partCharge = (formula: string): number => { const bare = formula.re
  * charge the other parts bring; `z`: the charge written, null for none.
  */
 export const lostTfaIsAcid = (count: number, others: number, z: number | null): boolean => (z === null ? others !== 0 : others === z && others + count !== z);
+
+/**
+ * An adduct with a mass number typed below the line raised, [M+₇Li]+ → [M+⁷Li]+: only where the element has that isotope,
+ * and not for a number under 6, which is as well how many (₂H, ₃Li).
+ */
+export const raisedMassNumbers = (text: string): string => text.replace(/([+\-−–‐‑‒]\s?)([₀-₉]{1,3})(?=([A-Z][a-z]?))/g, (all, sign: string, d: string, sym: string) => {
+  const digits = Array.from(d, (c) => c.charCodeAt(0) - 0x2080);
+  return Number(digits.join('')) < 6 || isotopeMassOf(sym, Number(digits.join(''))) === null ? all : sign + digits.map((n) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[n]).join('');
+});
 
 /** Mass of a formula such as H2O, NH4 or C2H3N. Null when it holds an element not in the table. */
 export function formulaMass(formula: string): number | null {
@@ -104,7 +114,7 @@ export function parseAdduct(text: string): Adduct {
   // number, as in [M+⁷Li]+, written [7Li]; the rest is raised only after the closing bracket, or at
   // the end without one, where it is the charge, never a count)
   // (a radical's mark at the end, M+•, M+H+•, is left off first)
-  let t = trimEndChars(text.replace(/[A-Za-z)][₀-₉]+/g, (x) => x[0] + x.slice(1).replace(/./g, (c) => String(c.charCodeAt(0) - 0x2080))).replace(/\s+/g, ''), '·•.').replace(/^(\[?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=M)/, (_, b: string, d: string) => b + plain(d));
+  let t = trimEndChars(raisedMassNumbers(text).replace(/[A-Za-z)][₀-₉]+/g, (x) => x[0] + x.slice(1).replace(/./g, (c) => String(c.charCodeAt(0) - 0x2080))).replace(/\s+/g, ''), '·•.').replace(/^(\[?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=M)/, (_, b: string, d: string) => b + plain(d));
   // (a charge written half raised is read whole: M²+ and M2⁺ are M²⁺, and so is [M+2H]²+; a plain
   // number before a raised sign is the charge only straight after M or the closing bracket)
   t = t.replace(/^(\[?\d*M\]?|.*\])([⁰¹²³⁴⁵⁶⁷⁸⁹]+)([+\-−])$/, (_, a: string, d: string, sg: string) => a + plain(d) + sg).replace(/^(\[?\d*M\]?|.*\])(\d+)([⁺⁻])$/, (_, a: string, d: string, sg: string) => a + d + plain(sg));

@@ -290,7 +290,7 @@ function insideValues(inside: string): Values {
   if (p) {
     out.percent = strip(p.group('sign') ?? '') + p.group('v');
     const note = strip(sub(rx('^\\s*(?:yield\\b)?[\\s,;]*', 'i'), '', inside.slice(p.end)), ' ,;');
-    if (note && !search(rx('\\b(?:ee|er|dr|d\\.r\\.)\\b|\\d+\\s*:\\s*\\d+', 'i'), note)) out.note = note;       // "(57.4 mg, 94% over two steps)"
+    if (note && !search(rx('\\b(?:ee|er|dr|d\\.\\s?r\\.)\\b|\\d+\\s*:\\s*\\d+', 'i'), note)) out.note = note;       // "(57.4 mg, 94% over two steps)"
   } else if (search(rx('\\bquant(?:\\.|itative)', 'i'), inside)) out.percent = 'quant.';
   return out;
 }
@@ -428,8 +428,8 @@ function balanced(t: string): boolean {
   for (const c of t) if (c === '(') open++; else if (c === ')' && --open < 0) return false;
   return open === 0;
 }
-/** An ion printed in square brackets with groups in round ones, [Fe(CN)6]4−. */
-const COMPLEX_ION = /\bcalc[^[]{0,40}\[(?!\d?M(?![a-z]))(?:[A-Z][A-Za-z0-9]{0,30})?\([^\]]{1,80}\]\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹\d+\-−–⁺⁻]/i;
+/** An ion printed in square brackets or braces with groups in round ones, [Fe(CN)6]4−, {Ru(bpy)3}2+. */
+const COMPLEX_ION = /\bcalc[^[{]{0,40}(?:\[\{?|\{)(?!\d?M(?![a-z]))(?:[A-Z][A-Za-z0-9]{0,30})?\([^\]}]{1,80}(?:\}?\]|\})\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹\d+\-−–⁺⁻]/i;
 /** Whether a formula has an element that is no nonmetal, nor one an adduct adds (Na, K, Li). */
 const hasMetal = (f: string): boolean => (f.replace(/\[\d+/g, '').match(/[A-Z][a-z]?/g) ?? []).some((e) => !/^(?:H|D|C|N|O|F|P|S|Cl|Br|I|Si|B|Se|Te|As|Na|K|Li)$/.test(e));
 /**
@@ -443,6 +443,16 @@ function chargeNotCount(ion: string, q: string, after: string): boolean {
   return Math.min(charge, count) < 0.1 ? charge < count : !/[A-Za-z]1$/.test(ion);
 }
 
+/** "calcd for", with what may stand between it and the formula: "exact mass", and the adduct where the ion's formula comes after it, "calcd for [M+H]+ C10H12NO2+". */
+const CALCD_FOR = String.raw`\bcalc(?:ulate)?d\.?\s*(?:(?:exact|accurate|monoisotopic)\s+)?(?:mass\s*)?(?:for\s*)?(?:(?:[[(]\s?\d?M(?![a-z])[^\])]{0,40}[\])]|\d?M[+\-−](?:H|Na|K|NH4)(?![A-Za-z0-9]))\s?[•·]?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]?[•·]?[+⁺\-−–⁻]?[•·]?[\s,:]{0,3}(?:(?:of|for)\s)?(?=[[(]?(?:\[?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})?(?:[A-Z][a-z]?){1,4}[\d\]]))?`;
+const CALCD_GROUPS = rx(String.raw`(${CALCD_FOR})((?:\[\d{1,3}[A-Z][a-z]?\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?=[A-Z])|[A-Za-z0-9*()]){2,120})`, 'i');
+/** The same with the formula printed after it. */
+const CALCD_PRINTED = rx(String.raw`${CALCD_FOR}[^\s;,]*`, 'i');
+/** Groups in brackets that say how they are bound or which isomer they are, with only their atoms: (η5-C5H5) → (C5H5), (t-Bu) → (Bu), (p-Tol) → (Tol). */
+const plainGroups = (t: string): string => t.replace(/\((?:[ημκ][\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}|tert|sec|[ntisopm])-(?=[A-Z][A-Za-z0-9]{0,30}\))/g, '(');
+/** A counted or charged group whose atoms aren't known, (Unknown)+ or (13CH3)2, or with a mass number, (79Br): not an adduct's, (M+H)+ or (Na)+, an oxidation state or a method. */
+const UNKNOWN_GROUP = /\((?!M(?![a-z])|(?:H|Na|K|Li|NH4|[IVX]{1,5}|ESI|EI|CI|FAB|APCI|APPI|MALDI|DART|TOF)\))(?:\d{1,3}[A-Z][^()]*\)|[A-Z[][^()]*\)(?:\d|\s?[+⁺−⁻-](?![A-Za-z])))/;
+
 /**
  * The text after "calcd" with the charge of an ion's formula written one way, C10H16N2²+ (with a radical's dot after the
  * number), however it is printed: raised or on the line after brackets, with two signs or more, or an en dash for a minus.
@@ -451,13 +461,18 @@ function ionCharges(textIn: string, adduct: string): string {
   // (a charge on the line after an atom's count, C10H18N22+, is told from the count by the adduct's, [M]2+)
   const n = /([2-9])\s?[•·]?\s?[+\-−–]\s?[•·]?\)?$/.exec(superToPlain(adduct.trim()))?.[1];
   const text = !n ? textIn : textIn.replace(/(\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{0,60}[A-Za-z]\d{1,3})([2-9])([+⁺\-−⁻–])(?![A-Za-z0-9+\-−⁺⁻])/g, (all, ion: string, q: string, sign: string, at: number) => (q !== n || !chargeNotCount((/(?:\[\d{1,3}[A-Z][a-z]?\]\d{0,3}){1,4}$/.exec(textIn.slice(Math.max(0, at - 40), at))?.[0] ?? '') + ion, q, textIn.slice(at + all.length, at + all.length + 60)) ? all : `${ion}${plainToSuper(q)}${/[+⁺]/.test(sign) ? '+' : '−'}`));
-  return text
+  return plainGroups(text)
+    // (braces round an ion are its brackets, {Ru(bpy)3}2+ and [{Ru(bpy)3}]2+)
+    .replace(/(?:\[\{|\{)(?!\d?M(?![a-z]))([A-Z(][A-Za-z0-9*()-]{1,120})(?:\}\]|\})(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹]|\d{0,2}[+\-−–⁺⁻](?![A-Za-z0-9({[])|\d[•·]))/g, '[$1]')
+    // (a full stop for a radical's dot, C10H8.+, and an en dash for the minus after one, C10H8•–)
+    .replace(/([A-Z][a-z]?\d{0,3}[\])]?)\.(?=[+⁺−⁻](?![A-Za-z0-9+]))/g, '$1•')
+    .replace(/([A-Za-z0-9\])][•·])–(?![A-Za-z0-9])/g, '$1−')
     // (a raised range of citations, C10H16N2²–³, is no charge)
     .replace(/([A-Za-z0-9\])])[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[-–]\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?![+\-−–⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹])/g, '$1')
     // (the groups of an ion in square brackets, [Fe(CN)6]4−, [Ru(bpy)3]2+, when all can be counted: any other is left as it is)
     .replace(/\[(?!\d?M(?![a-z]))(?=[A-Za-z0-9]{0,60}\()([A-Z(][A-Za-z0-9*()-]{1,120})\](?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹]|\d{0,2}[+\-−–⁺⁻•·]))/g, (ion, all: string) => { const inside = all.replace(OXIDATION_STATE, '$1'), out = groupsOut(inside, true) || (inside !== all && !inside.includes('(') ? inside : ''); return out ? `[${out}]` : ion; })
     // (and those of a condensed formula without them, C16H33N(CH3)3+; none is read when a counted group isn't known, not only the part before it)
-    .replace(/(\bcalc(?:ulate)?d\.?\s*(?:mass\s*)?(?:for\s*)?)((?:\[\d{1,3}[A-Z][a-z]?\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?=[A-Z])|[A-Za-z0-9*()]){2,120})/i, (all, before: string, f: string) => (!f.includes('(') || !balanced(f) || !/^[A-Z([⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(f) || /^\([^()]*\)\d*$/.test(f) ? all : before + (groupsOut(f) || (/\((?!M(?![a-z]))[A-Z[][^()]*\)\d/.test(f) ? '' : f))))
+    .replace(CALCD_GROUPS, (all, before: string, f: string, at: number, whole: string) => (!f.includes('(') || !balanced(f) || !/^[A-Z([⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(f) || /^\([^()]*\)\d*$/.test(f) ? all : before + (groupsOut(f) || (UNKNOWN_GROUP.test(f + whole.slice(at + all.length, at + all.length + 3)) ? '' : f))))
     // (a charge set apart from the formula by a space, C10H16N2 2+ or C10H16N2 ²⁺)
     .replace(/(\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{1,60})\s([2-9])([+⁺\-−⁻])(?![A-Za-z0-9(]|\s(?!m\s?\/|found|obs|meas|calc)[a-z]{3})/g, (_m, f: string, n: string, sign: string) => f + plainToSuper(n) + sign)
     .replace(/([A-Za-z0-9\])])\s([²³⁴⁵⁶⁷⁸⁹][•·]?[+⁺\-−⁻])(?![A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])/g, '$1$2')
@@ -533,7 +548,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+", and with
   // isotope labels as in "calcd for C[13C]H5O2+" (the labels' brackets kept, the ion's taken off);
   // a dash that stands apart from the formula with a word after it is the sentence's own ("C10H12NO2 − found")
-  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*(?:[\\])](?:[²³⁴⁵⁶⁷⁸⁹](?=[•·]?[+⁺⁻\\-−]))?)?(?:\\s*[•·]?[+⁺⁻]|\\s*[•·][\\-−]|[\\-−]|\\s+[\\-−](?!\\s*[A-Za-z])|\\s*[•·])?[•·]?)?', 'i'), text);
+  const c = search(rx(CALCD_FOR + '(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*(?:[\\])](?:[²³⁴⁵⁶⁷⁸⁹](?=[•·]?[+⁺⁻\\-−]))?)?(?:\\s*[•·]?[+⁺⁻]|\\s*[•·][\\-−]|[\\-−]|\\s+[\\-−](?!\\s*[A-Za-z])|\\s*[•·])?[•·]?)?', 'i'), text);
   if (c) {
     // (a charge written as a superscript, C6F6⁻, is read as one written on the line; how many charges, C10H16N2²⁺, is put back at the end)
     let printed = c.group('f') ?? '';
@@ -659,7 +674,7 @@ function naturalPeak(cand: chem.Counts, labeled: (isotope: string) => boolean): 
  * has, so a locant such as 4-Br is not one), or labeled or enriched at all.
  */
 function saysLabeled(name: string, line: string): (isotope: string) => boolean {
-  const text = `${name} ${line.replace(/\bcalc(?:ulate)?d\.?\s*(?:mass\s*)?(?:for\s*)?[^\s;,]*/i, '')}`;
+  const text = `${name} ${line.replace(CALCD_PRINTED, '')}`;
   if (/\b(?:labell?ed|enriched)\b/i.test(text)) return () => true;
   const named = new Set<string>();
   const isotope = (mass: string, sym: string): boolean => { try { chem.labeledFormula(`[${mass}${sym}]`); return true; } catch { return false; } };
@@ -720,7 +735,7 @@ export function parseRf(textIn: string): Values {
 }
 
 const STEPS = rx('^\\s*(?:over|in|for)\\s+(?:\\w+|\\d+)\\s+steps?\\b', 'i');
-const QUALIFIED = rx('\\b(?:ee|er|dr|d\\.r\\.)\\b|\\d+\\s*:\\s*\\d+', 'i');
+const QUALIFIED = rx('\\b(?:ee|er|dr|d\\.\\s?r\\.)\\b|\\d+\\s*:\\s*\\d+', 'i');
 
 /** What qualifies a yield (the Yield field's note): [note, start, end] in `text`; ["", 0, 0] if none. */
 function yieldNote(text: string, percent: { index: number; end: number }): [string, number, number] {
