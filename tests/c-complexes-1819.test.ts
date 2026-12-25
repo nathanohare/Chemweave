@@ -10,7 +10,7 @@ import { labelBridge } from '../src/chem/diatomic-bridge';
 import { countElectrons } from '../src/chem/electrons';
 import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
 import { labelGraph, unreadIon } from '../src/chem/labels';
-import { readSpecies } from '../src/chem/species';
+import { readSpecies, splitCharge } from '../src/chem/species';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCml, writeCml } from '../src/io/cml';
@@ -122,6 +122,12 @@ describe('a ferrocene with its rings drawn as lines, in a Chem4Word structure', 
       sandwich(d, 0, z, label, false, [50]);
       expect(charges(d).reduce((n, q) => n + q, 0), label).toBe(-1);
     }
+    // (and a label with a ligand there are no atoms for, or its charge set apart)
+    for (const [label, z, q] of [['ZrCl 1+', 40, 1], ['Ru(NHC)+', 44, 1], ['Fe(EDTA)-', 26, -1], ['Fe(EDTA) 2-', 26, -2], ['FeCl 2⁺', 26, 2]] as const) for (const rings of [[50], [-50, 50]]) {
+      const d = new Doc();
+      sandwich(d, 0, z, label, false, rings);
+      expect(charges(d).reduce((n, one) => n + one, 0), `${label} ${rings.length}`).toBe(q); // no source needed: the charge typed
+    }
   });
 });
 
@@ -149,6 +155,10 @@ describe('what the first version of these changes got wrong', () => {
       const shape = (t: string) => { const g = readSpecies(t)!.graph; return [g.atoms.map((a) => a.charge), g.bonds.map((b) => b.order)]; };
       expect(shape(raised), raised).toEqual(shape(plain));
     }
+  });
+  it('reads a charge number set apart with only its sign raised', () => {
+    // no source needed: the charges typed
+    expect(['Fe(CN)6 3⁻', 'Fe(CN)₆ 3⁻', 'PtCl4 2⁻', 'SO4 2⁻', 'Fe 3⁺', 'NH4 ⁺'].map((t) => splitCharge(t))).toEqual([['Fe(CN)6', -3], ['Fe(CN)6', -3], ['PtCl4', -2], ['SO4', -2], ['Fe', 3], ['NH4', 1]].map(([body, charge]) => ({ body, charge })));
   });
   it('leaves a 1 before the sign after square brackets on the line as you type, as the charge it is', () => {
     const plain = () => ({ pos: 'base' as const, italic: false });

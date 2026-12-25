@@ -1064,6 +1064,8 @@ function ionicHapto(c: Contents): Contents {
   const charge = new Map<number, number>();
   // (the charge of every atom its label stands for together, the Fe and the Cl of FeCl-)
   const whole = new Map<number, number>();
+  // (atoms whose label isn't read, Fe(EDTA)-: the charge there is without the one typed)
+  const unread = new Set<number>();
   const order = new Map<string, number>();
   const key = (p: number, q: number) => (p < q ? `${p},${q}` : `${q},${p}`);
   let part = '';
@@ -1077,13 +1079,14 @@ function ionicHapto(c: Contents): Contents {
       const chg = f.slice(6).find((x) => x.startsWith('CHG=')), q = chg ? +chg.slice(4) : 0;
       if (id !== undefined && id >= 0) charge.set(id, q);
       const of = ex.owners[+f[0] - 1];
+      if (f[1] === '*' && id !== undefined) unread.add(id);
       if (of >= 0) whole.set(of, (whole.get(of) ?? 0) + q);
     } else if (part === 'BOND' && f.length >= 4) {
       const p = ex.map[+f[2] - 1], q = ex.map[+f[3] - 1];
       if (p !== undefined && q !== undefined && p >= 0 && q >= 0 && +f[1] >= 1 && +f[1] <= 3) order.set(key(p, q), +f[1]);
     }
   }
-  const atomQ = (a: Atom): number => (a.label && metals.has(a.id) ? whole : charge).get(a.id)!;
+  const atomQ = (a: Atom): number => (a.label && metals.has(a.id) ? whole : charge).get(a.id)! + (unread.has(a.id) && !a.charge ? typed(a) : 0);
   return {
     ...c,
     // (a ring atom labelled with its bare symbol, C, is written as the molfile writer took it: as unlabelled, with its hydrogens)
