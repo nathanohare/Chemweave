@@ -68,6 +68,33 @@ describe('Text to Columns, asked whether to write over cells', () => {
     await vi.waitFor(() => expect(sheet.cell(0, 1)?.input).toBe('b'));
     expect(asked.titles).toEqual(['Text to Columns']);
   });
+  it('splits no other text that took the place of the cell meanwhile', async () => {
+    const { sheet, said } = split((s) => s.wb.edit('Insert Rows', () => { s.sheet.setInput(0, 1, ''); s.sheet.setInput(0, 0, 'p,q'); }));
+    await vi.waitFor(() => expect(said).toHaveLength(1));
+    expect(said).toEqual(['Text to Columns was not done: the cells to split were changed meanwhile.']);
+    expect(sheet.cell(0, 0)?.input).toBe('p,q');
+  });
+  it('asks again when an array spilled into the cells meanwhile', async () => {
+    split((s) => s.wb.edit('typed meanwhile', () => { s.sheet.setInput(0, 4, ''); s.sheet.setInput(0, 3, '=SEQUENCE(1,2)'); }), '$E$1', 5);
+    await vi.waitFor(() => expect(asked.titles).toEqual(['Text to Columns', 'Text to Columns']));
+  });
+});
+
+describe('a window of the Data tab whose sheet is not the one showing any more', () => {
+  it('changes nothing on the sheet that is, and says why', () => {
+    for (const [name, title] of [['series', 'Series'], ['textToColumns', 'Text to Columns'], ['removeDuplicates', 'Remove Duplicates'], ['sortDialog', 'Sort'], ['advancedFilter', 'Advanced Filter'], ['pasteSpecial', 'Paste Special']]) {
+      const s = setup();
+      s.wb.edit('fill', () => { s.wb.addSheet('Second'); for (const sheet of s.wb.sheets) for (const r of [0, 1, 2]) sheet.setInput(r, 0, String(3 - r)); });
+      s.mode.view.select({ r1: 0, c1: 0, r2: 2, c2: 0 }, { r: 0, c: 0 });
+      s.part('data')[name]();
+      const d = last();
+      s.mode.view.goSheet(1);
+      d.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      expect(d.querySelector('.dv-problem')?.textContent, name).toBe(`${title} was not done: another sheet is showing now.`);
+      expect(s.wb.undoLabel, name).toBe('fill');
+      document.body.replaceChildren();
+    }
+  });
 });
 
 describe('Axes of a combination chart', () => {
@@ -81,6 +108,10 @@ describe('Axes of a combination chart', () => {
     await charts.axes();
     expect(s.sheet.charts[0].y.min).toBeUndefined();
     expect(s.said).toEqual([expect.stringMatching(/Axes was not done/)]);
+    // (a series added after them moves none)
+    asked.during = [() => s.wb.edit('Add Series', () => s.sheet.setCharts([{ ...s.sheet.charts[0], series: [...s.sheet.charts[0].series, ...on([false])] } as unknown as Chart]))];
+    await charts.axes();
+    expect(s.sheet.charts[0].y.min).toBe(1);
   });
 });
 

@@ -319,7 +319,8 @@ export class SheetCharts {
       { name: `${p}rev`, label: `${label}: values in reverse order`, value: String(!!c[p]?.reverse), type: 'checkbox' },
     ];
     const numeric = isXY(c.kind);
-    const onSecond = (x: Chart): boolean[] => (x.kind === 'combo' ? x.series.map((s, i) => onSecondAxis(s, i)) : []), second = onSecond(c).includes(true);
+    // (a series added after them moves none)
+    const onSecond = (x: Chart): boolean[] => (x.kind === 'combo' ? x.series.slice(0, c.series.length).map((s, i) => onSecondAxis(s, i)) : []), second = onSecond(c).includes(true);
     const got = await ask('Axes', [...(numeric || c.kind === 'bar' ? f('x', 'Horizontal') : []), ...(c.kind !== 'bar' ? f('y', 'Vertical') : []), ...(second ? f('y2', 'Second vertical (right)') : [])], { ok: 'Apply', note: 'Leave a box empty for the automatic value.' });
     if (!got || !this.still(c, on, 'Axes', (x) => [x.kind, x.x, x.y, x.y2, onSecond(x)])) return;
     const read = (p: 'x' | 'y' | 'y2', a: ChartAxis): ChartAxis => (got[`${p}min`] === undefined ? a : clean({

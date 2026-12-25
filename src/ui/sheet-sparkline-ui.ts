@@ -312,7 +312,7 @@ export class SheetSparklines {
     const d = readRef(wb, got.d, s);
     if (!d) { this.host.flash('That isn\'t a block of cells.'); return; }
     // (rows or columns put in before it, or an Undo, make it another one)
-    if (wb.sheets.includes(s) && !s.sparklines.some((g) => g.id === h.group.id && g.items.includes(it))) { this.host.flash('Edit Sparkline Data was not done: the sparkline was moved or changed meanwhile.', 6000); return; }
+    if ((this.host.isOpen?.(wb) ?? true) && wb.sheets.includes(s) && !s.sparklines.some((g) => g.id === h.group.id && g.items.includes(it))) { this.host.flash('Edit Sparkline Data was not done: the sparkline was moved or changed meanwhile.', 6000); return; }
     const text = (d.sheet !== s ? `${quoteSheet(d.sheet.name)}!` : '') + absText(d.range, null).replace(/\$/g, '');
     this.host.edit('Edit Sparkline Data', (sh) => sh.setSparklines(sh.sparklines.map((g) => (g.id === h.group.id ? { ...g, items: g.items.map((x) => (x === it ? { ...x, data: text } : x)) } : g))), on);
   }
