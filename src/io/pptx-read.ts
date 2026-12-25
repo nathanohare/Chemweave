@@ -51,7 +51,7 @@ import { placedSrc } from '../render/upright';
 import { PICTURE_EXT, EXT_PICTURE, canonicalPicture, cleanExt, sniffPicture } from './picture-parts';
 import { cropKeeps, wholeSize } from '../render/crop';
 import { tidyFx } from '../render/picture-fx';
-import { applyColorMods, dmlDegrees, dmlFraction, opacityOf, partsColorHex, systemColorHex, themeColorHex, themeSlotHex } from './dml-color';
+import { applyColorMods, customDash, dmlDegrees, dmlFraction, opacityOf, partsColorHex, systemColorHex, themeColorHex, themeSlotHex } from './dml-color';
 import { readAdjustGd, readPictureFx, withLayerFx } from './picture-xml';
 import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
 import { Master, SlideSize, LayoutId, firstSlideNumber, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, safeDateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
@@ -842,7 +842,7 @@ class Reader {
     }
     if (ours) {
       try {
-        const { artIds, print, notesMasterShapes: _notes, handoutMasterShapes: _handout, ...rest } = JSON.parse(ours) as Partial<Master> & { artIds?: ArtIds; print?: MasterPrint };
+        const { artIds, print, notesMasterShapes: _notes, handoutMasterShapes: _handout, notesTheme: _notesTheme, handoutTheme: _handoutTheme, ...rest } = JSON.parse(ours) as Partial<Master> & { artIds?: ArtIds; print?: MasterPrint };
         if (cleanMaster(rest)) this.warnings.add('Some drawings on the slide master or a layout saved in this file are damaged, so they were left out.');
         if (rest.handout !== undefined) rest.handout = handoutSetup(rest.handout);
         if (rest.notesPage !== undefined) rest.notesPage = notesPageSetup(rest.notesPage);
@@ -885,11 +885,18 @@ class Reader {
       if (hf && (hf.header || hf.footer || hf.date || !hf.pageNumbers)) this.masterOut.notesHF = hf;
     }
     // (and what else is drawn on them, a logo or a line, kept as it is)
-    for (const [type, key] of [[REL.notesMaster, 'notesMasterShapes'], [REL.handoutMaster, 'handoutMasterShapes']] as const) {
+    for (const [type, key, themeKey] of [[REL.notesMaster, 'notesMasterShapes', 'notesTheme'], [REL.handoutMaster, 'handoutMasterShapes', 'handoutTheme']] as const) {
       let shapes: KeptXmlPart[] = [];
       // (one that can't be read costs its artwork, not the whole file)
       try { const part = this.part(this.r.relOfType(main, type)); if (part) shapes = this.notesArtwork(part); } catch (e) { if (sideRefusal(e)) throw e; this.warnings.add('The Notes Master or Handout Master could not be read; it is written afresh when the file is saved.'); }
-      if (shapes.length) this.masterOut[key] = shapes;
+      if (shapes.length) {
+        this.masterOut[key] = shapes;
+        // (and its theme, which their colors are from)
+        const path = this.r.relOfType(this.r.relOfType(main, type) ?? '', REL.theme);
+        const own = path ? this.orElse(THEME_WARNING, () => this.keepPart(path), () => null) : null;
+        if (own) this.masterOut[themeKey] = own;
+        else if (path) this.warnings.add(THEME_WARNING);
+      }
     }
     this.slidePaths = slidePaths;
     let slides = slidePaths.map((p, i) => { this.slideAt = i; return this.withSlidesTheme(p, () => this.slideOrWhatWasRead(p)); });
@@ -1114,7 +1121,8 @@ class Reader {
         const now: MasterPrint = this.orElse(MASTER_WARNING, () => this.masterLook(), () => ({}));
         for (const k of Object.keys(now) as (keyof MasterPrint)[]) {
           if (print[k] === undefined || now[k] === undefined || now[k] === print[k]) continue;
-          (out as unknown as Record<string, unknown>)[k] = now[k];
+          if (k === 'bodyLevels') this.levelScales(out);
+          else (out as unknown as Record<string, unknown>)[k] = now[k];
         }
       }
       // gradients and pictures are PowerPoint's own backgrounds, on the master and the title slide's layout
@@ -1128,7 +1136,7 @@ class Reader {
     }
     // (settings that can't be read are the usual ones; the footer, numbers, date and logo still come in)
     const look = this.orElse(MASTER_WARNING, () => this.masterLook(), () => ({}));
-    for (const [k, v] of Object.entries(look)) if (v !== undefined) (m as unknown as Record<string, unknown>)[k] = v;
+    for (const [k, v] of Object.entries(look)) if (v !== undefined && k !== 'bodyLevels') (m as unknown as Record<string, unknown>)[k] = v;
     const bg = this.orElse(MASTER_WARNING, () => this.background(this.master), () => null);
     if (bg && !isPlain(bg)) m.fill = bg;
     // numbers, footer and date: as the slides show them
@@ -1164,6 +1172,19 @@ class Reader {
     return m;
   }
 
+  /** The size of each level of the master's text (points; 0: none given). */
+  private levelSizes(part: Part = this.master): number[] {
+    const body = kid(part.doc.documentElement, 'txStyles', 'bodyStyle');
+    return Array.from({ length: 9 }, (_, l) => { const sz = kid(lvlOf(body, l), 'defRPr')?.getAttribute('sz'); return sz ? runSizePt(sz) : 0; });
+  }
+
+  /** How large the levels under the first are beside it, put on `m` where any is another size. */
+  private levelScales(m: Master): void {
+    const sizes = this.levelSizes();
+    const scale = sizes.slice(1).map((v) => (v && sizes[0] ? Math.min(10, Math.round((v / sizes[0]) * 10000) / 10000) : 1));
+    if (scale.some((k) => k !== 1)) m.bodyScale = scale; else delete m.bodyScale;
+  }
+
   /** Where the master's own title and text are, and the rest of their look (their bullets, spacing, bold and italic), put on `m`. */
   private masterPlaces(m: Master): void {
     const tx = kid(this.master.doc.documentElement, 'txStyles');
@@ -1179,6 +1200,7 @@ class Reader {
     const phFmt = { ...(Object.keys(t).length ? { title: t } : {}), ...(Object.keys(b).length ? { body: b } : {}), ...(Object.keys(s).length ? { subtitle: s } : {}) };
     if (Object.keys(phFmt).length) m.phFmt = phFmt;
     if (body.size) m.subtitleSize = m.bodySize;
+    this.levelScales(m);
     const boxes = (['title', 'body'] as const).map((kind) => {
       const sp = kids(this.master.tree, 'sp').find((x) => { const p = phOf(x); return !!p && (kind === 'title' ? isTitle(p.type) : p.type === 'body'); });
       return (sp && this.phBox(sp, { type: kind, idx: null }, true)) ?? null;
@@ -1340,7 +1362,7 @@ class Reader {
     return {
       titleFont: this.font(kid(tR, 'latin')?.getAttribute('typeface') ?? null, true),
       bodyFont: this.font(kid(bR, 'latin')?.getAttribute('typeface') ?? null, false),
-      titleSize: size(tR), bodySize: size(bR),
+      titleSize: size(tR), bodySize: size(bR), bodyLevels: this.levelSizes(part).map((v) => Math.round(v * 100)).join(' '),
       titleBold: isOn(tR?.getAttribute('b') ?? null),
       titleColor: this.color(kid(tR, 'solidFill')) ?? undefined,
       textColor: this.color(kid(bR, 'solidFill')) ?? undefined,
@@ -1821,16 +1843,20 @@ class Reader {
     }
   }
 
-  /** What a slide shows behind its things: its background where it differs from its layout's in our master. */
-  private slideShows(s: Part, layout: Part | null, lay: LayoutId): { background?: Background } {
-    // the background PowerPoint shows (the slide's, else its layout's, else the master's): the slide's own when ours would differ
+  /** The background PowerPoint shows on a slide: its own, else its layout's, else the master's. */
+  private behind(s: Part, layout: Part | null, lay: LayoutId): Background {
     // (its theme colors through the slide's color map, as the rest of the slide: clrMapOvr; coordinators #234)
     // (a master's background shown through a slide's or layout's own map is the slide's own: a dark variant)
     // (and a second master's background is the slide's own: the deck's master is the first's)
     const ovr = !!(this.overrideOf(s) || (layout && this.overrideOf(layout)));
     const mp = layout ? this.r.relOfType(layout.path, REL.slideMaster) : null;
     const masterPart = (ovr || (mp && mp !== this.master.path)) ? this.part(mp) : null;
-    const shown = this.withMap(this.slideMap(s, layout), () => this.background(s) ?? (layout ? this.background(layout) : null) ?? (masterPart ? this.background(masterPart) : null)) ?? slideBackground(this.masterOut, lay);
+    return this.withMap(this.slideMap(s, layout), () => this.background(s) ?? (layout ? this.background(layout) : null) ?? (masterPart ? this.background(masterPart) : null)) ?? slideBackground(this.masterOut, lay);
+  }
+
+  /** What a slide shows behind its things: its background where it differs from its layout's in our master (the slide's own when ours would differ). */
+  private slideShows(s: Part, layout: Part | null, lay: LayoutId): { background?: Background } {
+    const shown = this.behind(s, layout, lay);
     const background = sameBackground(shown, slideBackground(this.masterOut, lay)) ? undefined : shown;
     return background ? { background } : {};
   }
@@ -1934,6 +1960,8 @@ class Reader {
     // files saved here say which layout each slide has; a title slide can have its own colours
     // (a PowerPoint file's, by its layout: its text is read over that layout's look)
     this.curLayout = (tags[TAG.layout] as LayoutId | undefined) ?? this.layoutBefore(layout);
+    const paper = backgroundColour(this.behind(s, layout, this.curLayout && hasLayout(this.masterOut, this.curLayout) ? this.curLayout : 'title-content')).toLowerCase();
+    this.paper = /^#[0-9a-f]{6}$/.test(paper) ? paper : '#ffffff';
     apartThings.set(doc, { ...noneApart(), on: Number(tags[TAG.slideId] ?? 0) });
     this.tables = [];
     this.tableParts.clear();
@@ -3341,11 +3369,16 @@ class Reader {
       if (got?.kind === 'crystal' && got.crystal && Array.isArray(got.crystal.atoms)) plate = { ...got, ...wholeSize({ ...at, crop: img.crop ?? undefined }) };
     } catch { plate = undefined; }
     if (plate) { img.src = crystalSrc(plate.crystal!, plate.w, plate.h); img.px = { w: Math.round(plate.w), h: Math.round(plate.h) }; }
+    // a cropped equation, saved as its picture (while PowerPoint still shows that one)
+    let math: ShapeMath | undefined;
+    try {
+      if (tags[TAG.math] && this.showsOurPicture(s.path, el, tags[TAG.picPrint])) math = storedFields<Partial<Shape>>('shapes', { math: JSON.parse(tags[TAG.math]) as ShapeMath }).math;
+    } catch { math = undefined; }
     // (a crystal structure, drawn again from its data, a video and a zoom come in the way up they were saved)
     const mirrored = !plate && !video && !(zoom && click);
     doc.addShape({
-      ...(plate ? { plate } : {}),
-      kind: 'picture', x1: at.x1, y1: at.y1, x2: at.x2, y2: at.y2, src: img.src, px: img.px, ...(img.crop ? { crop: img.crop } : {}), ...(look && Object.keys(look).length ? { look } : {}), ...(fx ? { fx } : {}), ...(video ? { video } : {}), ...(alt ? { alt } : {}),
+      ...(plate ? { plate } : {}), ...(math ? { math } : {}),
+      kind: 'picture', x1: at.x1, y1: at.y1, x2: at.x2, y2: at.y2, src: img.src, px: img.px, ...(img.crop ? { crop: img.crop } : {}), ...(look && Object.keys(look).length ? { look } : {}), ...(fx ? { fx } : {}), ...(video ? { video } : {}), ...(alt && !(math && alt === mathText(math.tex)) ? { alt } : {}),
       ...(phPic !== undefined && !video ? { phPic } : {}),
       ...(click ? { link: click } : {}), ...(zoom && click ? { zoom } : {}), ...turn(box), ...(mirrored ? flips(box) : {}),
     });
@@ -4358,10 +4391,11 @@ class Reader {
         const down = Number(tc.getAttribute('rowSpan') ?? 1);
         if (down > 1) cell.rowSpan = down;
         if (kids(tcPr).some((k) => FILL_KINDS.has(k.localName))) filled.add(`${rows.length},${c}`);
-        const fill = this.color(kid(tcPr, 'solidFill'));
+        // (a see-through one as it looks on the slide, as a table style's: a cell has no see-through fill here; one all see-through is No Fill)
+        const own = kid(tcPr, 'solidFill'), clear = !!own && opacityOf(clrOf(own)) === 0, fill = own && !clear && this.solidOnSlide(own);
         if (fill) cell.fill = fill;
         // (No Fill of its own, over the table style's: only where the style gives one, unstyle below)
-        else if (kid(tcPr, 'noFill')) cell.noFill = true;
+        else if (clear || kid(tcPr, 'noFill')) cell.noFill = true;
         // (a cell's fill of another kind, which a:tcPr can hold, is left out, and said)
         else if (kid(tcPr, 'blipFill')) this.warnings.add(CELL_PIC_FILL_WARNING);
         else if (kid(tcPr, 'gradFill') || kid(tcPr, 'pattFill') || kid(tcPr, 'grpFill')) this.warnings.add(CELL_FILL_WARNING);
@@ -4457,7 +4491,10 @@ class Reader {
     }
     // a styled table's own line color, while its cells' lines still have it (the lines of one without
     // are its style's, or, changed cell by cell in PowerPoint, no color of the whole table)
-    const lineOwn = typeof saved?.lc === 'string' && color?.toLowerCase() === saved.lc.toLowerCase() ? { own: color } : {};
+    // (its color a theme color, and all its lines that one: with other theme colors it is still the table's own)
+    const lineFills = trs.flatMap((tr) => kids(tr, 'tc').flatMap((tc) => kids(kid(tc, 'tcPr')).filter((k) => /^ln[LRTB]$/.test(k.localName)).map((k) => kid(k, 'solidFill')).filter((k) => k !== null)));
+    const lineTheme = new Set(lineFills.map((k) => kid(k, 'schemeClr')?.getAttribute('val') ?? ''));
+    const lineOwn = typeof saved?.lc === 'string' && color && (color.toLowerCase() === saved.lc.toLowerCase() || (lineTheme.size === 1 && !lineTheme.has(''))) ? { own: color } : {};
     // what was saved here, when the table still has its rows and columns (and its text, for its formatting):
     // prints of the table as written (files from before them have none): its cells' text and how
     // it looks, and its cells' lines and fills (native-print.ts)
@@ -4465,7 +4502,7 @@ class Reader {
     // a new style picked in PowerPoint, or a fill changed there: PowerPoint's table, with our key (title and footnotes)
     const lookNow = tableLookKey(style, ['firstRow', 'firstCol', 'lastCol', 'lastRow', 'bandRow', 'bandCol'].filter(flag), trs.map((tr) => {
       const tcs = kids(tr, 'tc');
-      return Array.from({ length: m }, (_, c) => this.color(kid(kid(tcs[c] ?? null, 'tcPr'), 'solidFill')) ?? undefined);
+      return Array.from({ length: m }, (_, c) => { const own = kid(kid(tcs[c] ?? null, 'tcPr'), 'solidFill'); return (own && opacityOf(clrOf(own)) !== 0 && this.solidOnSlide(own)) || undefined; });
     }));
     // its name and Show/Hide in the Selection Pane (the table is made once the slide is read, after
     // nameNew has looked for what the element made: coordinators #231)
@@ -4516,8 +4553,15 @@ class Reader {
       const { rowH: _, ...rest } = tb;
       return rowH ? { ...rest, rowH } : rest;
     };
+    // the words of a cell as saved (its citations and formulas), in the colors they have now
+    const cellTcs = trs.map((tr) => kids(tr, 'tc'));
+    const recolored = (r: number, c: number): TextRun[] | null => this.recoloredRuns(saved?.table.rows[r]?.[c]?.runs, read.rows[r]?.[c]?.runs);
+    const asKept = (tb: TableData): TableData => (saved?.pt !== printNow.text ? tb : { ...tb, rows: tb.rows.map((row, r) => row.map((cell, c) => {
+      const tc = cellTcs[r]?.[c], runs = tc && recolored(r, c);
+      return runs ? { ...cell, runs: this.relink(runs, tc, this.plain(tc)) } : cell;
+    })) });
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m && (lookNow !== savedTableLook(saved.table) || (typeof saved.pf === 'string' && saved.pf !== printNow.frame))) {
-      this.tables.push({ key: String(saved.key), table: withFigs(withRows({ ...alignSaved(read), ...(saved.table.rowH ? { rowH: saved.table.rowH } : {}) })), frame, color, ...lineOwn, ...shown });
+      this.tables.push({ key: String(saved.key), table: withFigs(withRows({ ...alignSaved(asKept(read)), ...(saved.table.rowH ? { rowH: saved.table.rowH } : {}) })), frame, color, ...lineOwn, ...shown });
       return;
     }
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m) {
@@ -4531,6 +4575,7 @@ class Reader {
       // print leaves links out, put on the cells below, unless it was saved with them, 'L', by
       // builds that read a table whose link was changed as PowerPoint's)
       // (their words as shown, or as written: letters in the Symbol font are saved here as typed)
+      // (its words in other theme colors since: in those, below)
       const words = JSON.stringify(saved.plain);
       const same = (JSON.stringify(rows.map((row) => row.map((c) => c.runs.map((r) => r.text).join('')))) === words ||
         JSON.stringify(kids(tbl, 'tr').map((tr) => kids(tr, 'tc').map((tc) => this.plain(tc, true)))) === words) &&
@@ -4539,11 +4584,11 @@ class Reader {
       const widths = saved.table.cols.map((w, k) => (Math.abs(w - cols[k]) > 0.5 ? cols[k] : w));
       // (cells whose words and look are unchanged still take links added, changed or taken away in
       // PowerPoint: a link alone isn't in the text's print)
-      const tcs = trs.map((tr) => kids(tr, 'tc'));
       const own = same ? saved.table.rows.map((row, r) => row.map((c, k) => {
-        const tc = tcs[r]?.[k];
+        const tc = cellTcs[r]?.[k];
         if (!tc || !Array.isArray(c?.runs)) return c;
-        const runs = this.relink(c.runs, tc, this.plain(tc));
+        const was = (this.recolored(kid(tc, 'txBody'), c.runs) && recolored(r, k)) || c.runs;
+        const runs = this.relink(was, tc, this.plain(tc));
         return runs === c.runs ? c : { ...c, runs };
       })) : rows.map((row) => row.map((c) => ({ ...c, runs: c.runs.map((r) => { if (r.size !== (saved!.table.size ?? undefined)) return r; const { size: _, ...rest } = r; return rest; }) })));
       const { title: _t, notes: _n, ...rest } = saved.table;
@@ -4648,9 +4693,9 @@ class Reader {
     if (f) {
       if (kid(f, 'noFill')) return null;
       const solid = kid(f, 'solidFill');
-      if (solid) return this.solidOnWhite(solid);
+      if (solid) return this.solidOnSlide(solid);
       const stops = [...(kid(f, 'gradFill', 'gsLst')?.children ?? [])];
-      if (stops.length) return this.solidOnWhite(stops[Math.floor(stops.length / 2)]);
+      if (stops.length) return this.solidOnSlide(stops[Math.floor(stops.length / 2)]);
     }
     const ref = kid(tcStyle, 'fillRef');
     if (!ref) return undefined;
@@ -4659,10 +4704,10 @@ class Reader {
     // the theme's fill style, with its placeholder colour (phClr) the one given here
     const style = this.themeFill(idx);
     if (style?.localName === 'noFill') return null;
-    if (style?.localName === 'solidFill') return this.solidOnWhite(style, ref);
+    if (style?.localName === 'solidFill') return this.solidOnSlide(style, ref);
     const stops = [...(kid(style ?? null, 'gsLst')?.children ?? [])];
-    if (stops.length) return this.solidOnWhite(stops[Math.floor(stops.length / 2)], ref);
-    return this.solidOnWhite(ref);
+    if (stops.length) return this.solidOnSlide(stops[Math.floor(stops.length / 2)], ref);
+    return this.solidOnSlide(ref);
   }
 
   /** The theme's fill style a fillRef names by its number (ECMA-376 Part 1, 20.1.4.2.10): 1 on for the fills, 1001 on for the backgrounds. */
@@ -4684,8 +4729,11 @@ class Reader {
     return this.color(ref);
   }
 
-  /** A colour with its see-through amount (alpha) mixed with the white of the slide under it. */
-  private solidOnWhite(el: Element, ph: Element | null = null): string | null {
+  /** The color of the slide being read, behind what is on it. */
+  private paper = '#ffffff';
+
+  /** A colour with its see-through amount (alpha) mixed with the slide's color under it. */
+  private solidOnSlide(el: Element, ph: Element | null = null): string | null {
     const hex = this.color(el, ph);
     if (!hex) return null;
     // (how opaque the color is: for a theme fill style's placeholder color (phClr), the color the fillRef
@@ -4693,8 +4741,8 @@ class Reader {
     const usesPh = !!ph && kids(el).some((k) => k.localName === 'schemeClr' && k.getAttribute('val') === 'phClr');
     const f = opacityOf(clrOf(el), usesPh ? opacityOf(clrOf(ph)) : 1);
     if (f >= 1) return hex;
-    const [r, g, b] = hexToRgb(hex.slice(1));
-    return rgbHex(r * f + 255 * (1 - f), g * f + 255 * (1 - f), b * f + 255 * (1 - f));
+    const [r, g, b] = hexToRgb(hex.slice(1)), [R, G, B] = hexToRgb(this.paper.slice(1));
+    return rgbHex(r * f + R * (1 - f), g * f + G * (1 - f), b * f + B * (1 - f));
   }
 
   /** Put the slide's tables on it, with the titles and footnotes saved beside them. */
@@ -4939,6 +4987,39 @@ class Reader {
    * formatted in PowerPoint (bold, a colour, a size) is read as PowerPoint has it, keeping what
    * PowerPoint has no place for. Null: read the text as PowerPoint's own.
    */
+  /**
+   * Whether text saved here has other colors now though its XML is as written: its theme colors are other ones, picked in
+   * PowerPoint since (Design ▸ Variants ▸ Colors). A color it was saved with is on none of its words, and one of its theme colors is new.
+   * (A text with no color of its own is black here, and is written so where the slide's own text color is another.)
+   */
+  private recolored(body: Element | null, runs: TextRun[]): boolean {
+    const now = new Set<string>(), theme = new Set<string>();
+    for (const rPr of Array.from(body?.getElementsByTagNameNS(NS.a, 'rPr') ?? [])) {
+      const fill = kid(rPr, 'solidFill'), hex = fill && this.color(fill)?.toLowerCase();
+      if (!hex) continue;
+      now.add(hex);
+      if (kid(fill, 'schemeClr')) theme.add(hex);
+    }
+    if (!theme.size) return false;
+    const had = new Set(runs.filter((r) => !r.link && !r.noFill && r.text.trim()).map((r) => (r.color ?? '#000000').toLowerCase()));
+    return [...had].some((c) => !now.has(c)) && [...theme].some((c) => !had.has(c));
+  }
+
+  /** Text saved here in the colors its words have now (`now`, the same words as read from PowerPoint's): what PowerPoint has no place for, as a citation or a formula, stays. Null where the words differ. */
+  private recoloredRuns(saved: TextRun[] | undefined, now: TextRun[] | undefined): TextRun[] | null {
+    if (!Array.isArray(saved) || !now || saved.map((r) => r.text).join('') !== now.map((r) => r.text).join('')) return null;
+    let pos = 0;
+    return saved.map((r) => {
+      const at = pos + r.text.search(/\S/);
+      pos += r.text.length;
+      if (r.link || r.noFill || !r.text.trim()) return r;
+      const c = sliceRuns(now, at, at + 1)[0]?.color?.toLowerCase() ?? '#000000';
+      if (c === (r.color ?? '#000000').toLowerCase()) return r;
+      const { color: _, ...rest } = r;
+      return finishRunKept(c === '#000000' ? rest : { ...rest, color: c });
+    });
+  }
+
   /** Captions read back as this program saved them (their text and look unchanged in PowerPoint). */
   private savedCaptions = new WeakSet<object>();
 
@@ -4972,7 +5053,10 @@ class Reader {
     // (its name and Hide as PowerPoint now has them: unhidden or renamed there stays so)
     paneNow(c, sp);
     this.savedCaptions.add(c);
-    if (Array.isArray(c.runs)) c.runs = this.relink(c.runs, sp, now);
+    if (Array.isArray(c.runs)) {
+      const moved = this.recolored(kid(sp, 'txBody'), c.runs) ? this.recoloredRuns(c.runs, this.text(sp, box, ph, from)?.runs) : null;
+      c.runs = this.relink(moved ?? c.runs, sp, now);
+    }
     if (saved.at?.length === 4 && saved.o?.length === 2) {
       // where the text starts in its box, turned with the box about the box's middle (as PowerPoint turns it)
       const [, , w, h] = saved.at;
@@ -5050,8 +5134,9 @@ class Reader {
       if (ref && ref.getAttribute('idx') !== '0') { line = this.color(ref); lineClear = clearOf(clrOf(ref)) || fillClear(themed); }
     }
     const w = ln?.getAttribute('w') ?? themed?.getAttribute('w');
-    const own = kid(ln, 'prstDash') ?? kid(ln, 'custDash');
-    const dash = (own ?? kid(themed, 'prstDash'))?.getAttribute('val');
+    // (an empty a:custDash is a solid line, over the theme's)
+    const dashOf = (l: Element | null | undefined) => kid(l, 'prstDash')?.getAttribute('val') ?? (kid(l, 'custDash') ? customDash(l) ?? 'solid' : undefined);
+    const dash = dashOf(ln) ?? dashOf(themed);
     return { fill, line, width: w ? fromEmuOr(w, 0.75) : 0.75, dashed: !!dash && dash !== 'solid', dotted: dash === 'sysDot' || dash === 'dot', shaded, lineClear };
   }
 
@@ -5647,6 +5732,7 @@ function cleanMaster(given: Record<string, unknown>): boolean {
   const boxes = (v: unknown) => Array.isArray(v) && v.every((b) => thing(b) && typeof b.ph === 'string' && ['x', 'y', 'w', 'h'].every((k) => typeof b[k] === 'number'));
   const strings = (v: Record<string, unknown>, keys: string[]) => keys.every((k) => typeof v[k] === 'string');
   const sound: Record<string, (v: unknown) => boolean> = {
+    bodyScale: (v) => Array.isArray(v) && v.length === 8 && v.every((k) => typeof k === 'number' && k > 0 && k <= 10),
     dateFixed: (v) => typeof v === 'string', template: (v) => typeof v === 'string',
     phBoxes: boxes,
     notesHF: (v) => thing(v) && strings(v, ['header', 'footer']) && (v.dateFixed === undefined || typeof v.dateFixed === 'string'),
@@ -5755,7 +5841,7 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
 export interface ArtIds { theme?: boolean; master?: number[]; layouts?: Record<string, number[]> }
 
 /** What a file saved here wrote as the master's fonts, sizes and colors (PowerPoint's changes to them win when it is read). */
-export interface MasterPrint { titleFont?: string; bodyFont?: string; titleSize?: number; bodySize?: number; titleBold?: boolean; titleColor?: string; textColor?: string; background?: string }
+export interface MasterPrint { titleFont?: string; bodyFont?: string; titleSize?: number; bodySize?: number; bodyLevels?: string; titleBold?: boolean; titleColor?: string; textColor?: string; background?: string }
 
 /** Office's standard theme colors, for one of a theme's that can't be read. */
 const USUAL_COLORS: Record<string, string> = { dk1: '000000', lt1: 'FFFFFF', dk2: '44546A', lt2: 'E7E6E6', accent1: '4472C4', accent2: 'ED7D31', accent3: 'A5A5A5', accent4: 'FFC000', accent5: '5B9BD5', accent6: '70AD47', hlink: '0563C1', folHlink: '954F72' };

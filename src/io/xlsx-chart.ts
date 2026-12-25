@@ -5,7 +5,7 @@
 
 import { parseNoDoctype } from './xml';
 import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
-import { dmlFraction } from './dml-color';
+import { customDash, dmlFraction } from './dml-color';
 import { drawingColour } from './xlsx-print';
 import { xml, xmlAttr, hex6, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
@@ -716,7 +716,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     if (line?.color) s.color = line.color;
     const w = emuOf(ln?.getAttribute('w'));
     if (w && !noLine && Math.abs(w / 9525 - 2) > 0.3) s.lineWidth = Math.round((w / 9525) * 10) / 10;
-    const dash = kid(ln, 'prstDash')?.getAttribute('val');
+    const dash = kid(ln, 'prstDash')?.getAttribute('val') ?? customDash(ln);
     if (dash && dash !== 'solid') s.dash = /dot/i.test(dash) && !/dash/i.test(dash) ? 'dot' : 'dash';
     const m = kid(ser, 'marker');
     const sym = val(m, 'symbol');

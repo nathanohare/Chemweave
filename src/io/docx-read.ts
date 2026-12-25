@@ -78,7 +78,7 @@ import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { chartLostWarning, ownChart, readChart, sameAsPart, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, dmlFraction, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
+import { applyColorMods, customDash, dmlFraction, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
 import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -4326,7 +4326,7 @@ class DocxReader {
     // (a fill it asks for, its own or the style's, that can't be read here: said where a shape is left unfilled or gone for it)
     const asksFill = this.asksFill(spPr, st);
     const width = ln?.getAttribute('w') ? fromEmuOr(ln.getAttribute('w'), 0.75) : 0.75;
-    const dash = kid(ln, 'prstDash')?.getAttribute('val');
+    const dash = kid(ln, 'prstDash')?.getAttribute('val') ?? customDash(ln);
     const dashed = !!dash && dash !== 'solid';
     const shadow = readLook(spPr)?.shadow;
     const outlines = wordOutlines(paths);
