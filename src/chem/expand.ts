@@ -108,6 +108,18 @@ export function placeFreeLigand(doc: Doc, t: Template, at: Vec, scale = 1, color
 /** N2 on one bond with a +, from the charge tool or typed: a diazonium (atomLabelGraph). */
 const isChargedN2 = (a: Atom, ext: number): boolean => ext === 1 && !a.group && (a.charge === 1 ? a.label?.trim() === 'N2' : !a.charge && a.label?.trim() === 'N2+');
 
+/** The bonds of an ammonium's N and an oxonium's O, one more than without its charge (IUPAC Blue Book 2013, P-73.1.1.1). */
+const ONIUM: Partial<Record<number, number>> = { 7: 4, 8: 3 };
+
+/** A label's atoms on one bond with the + beside it on its first one, an N or O that has no room for its groups without it; null for any other. */
+function oniumGraph(label: string, g: MiniGraph | null): MiniGraph | null {
+  const head = g?.atoms[0];
+  if (!g || !head || head.charge || g.atoms.some((x) => x.dummy)) return null;
+  const bonds = (head.hCount ?? 0) + valenceOfBonds([1, ...g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order)]);
+  const plus = bonds === ONIUM[head.z] ? withLabelCharge(g, label, 1, 1) : null;
+  return plus?.atoms[0].charge === 1 ? plus : null;
+}
+
 /** SMILES (the first atom where the label joins) for what a label stands for, or null. `bonds`: how many lines its valence `ext` is (labelGraph). */
 export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null {
   if (!a.label) return null;
@@ -115,7 +127,12 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null
   // (a nickname first, a group someone defined under a name that looks generic, Ar1 or PG, included;
   // Ar and Het are nicknames for a wildcard, any aryl or heteroaryl group, with nothing to draw out)
   const nick = NICKNAMES[a.label];
-  if (nick && nick !== '*') return nick;
+  if (nick !== '*') {
+    // (a + beside an N or O with one bond more than it has room for without it, NMe3 or OEt2 on one bond, written in: no engine reads N(C)(C)C there)
+    const onium = a.charge === 1 && ext === 1 ? oniumGraph(a.label, atomLabelGraph(a, ext, bonds)) : null;
+    if (onium) return miniSmiles(onium);
+    if (nick) return nick;
+  }
   if (isGenericLabel(a.label)) return null;
   // (an N2 or O2 label given a charge, on a dative bond or none: the N–N or O–O chain the charge goes
   // on, as the molfile writer reads it, not N≡N or O=O with a charged atom; outside review of PR #1318)
@@ -594,8 +611,8 @@ function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, ou
   return { at, dropH: at !== head && hOn[at] >= 0 && !(implicitH(zs[at].z, used[at])) ? hOn[at] : -1 };
 }
 
-/** Whether the molfile of a label has the − beside it on its atoms already, a carboxylate's [O-] or a borate's [B-] (labelSmiles). */
-const writtenIn = (a: Atom, raw: RawMol): boolean => a.charge === -1 && !a.group && !!a.label && !labelCharge(a.label) && raw.atoms.reduce((t, p) => t + p.chg, 0) === -1;
+/** Whether the molfile of a label has the charge beside it on its atoms already, a carboxylate's [O-], a borate's [B-] or an ammonium's [N+] (labelSmiles). */
+const writtenIn = (a: Atom, raw: RawMol): boolean => Math.abs(a.charge ?? 0) === 1 && !a.group && !!a.label && !labelCharge(a.label) && raw.atoms.reduce((t, p) => t + p.chg, 0) === a.charge;
 
 const implicitH = (z: number, used: number) => implicitHydrogens(z, Math.ceil(used - 1e-6), 0) > 0;
 

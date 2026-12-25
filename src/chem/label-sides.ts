@@ -1,19 +1,18 @@
 // A label with different groups on its atom, CMe(OH) or P(O)Ph between two bonds or CMeEt on one: its text doesn't say which group is on
 // which side, so a wedge from it shows no R or S. Files, the engine, Check Structure and Expand Label all ask here.
 
-import { outsideValence, type Atom, type Doc } from '../model';
+import { outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { aromaticBondInRing } from './aromatic';
 import { labelBridge } from './diatomic-bridge';
-import { isMetal, valenceOfBonds } from './elements';
+import { implicitHydrogens, isMetal, valenceOfBonds } from './elements';
+import { labelGivesPair } from './given-pairs';
 import { labelMarksGoTo, withLabelCharge } from './label-own-marks';
-import { atomLabelGraph, groupForm, labelGraph, labelJoinAt, readAsWritten, type MiniGraph, type StereoRef } from './labels';
+import { atomLabelGraph, groupForm, kekulize, labelGraph, labelJoinAt, readAsWritten, type MiniGraph, type StereoRef } from './labels';
 import { joinsLater } from './later-joins';
 import { wedgeEnd } from './stereo';
 
 /** Tin and lead are metals here, but have four groups round them and an R or S as silicon does, their hydrogens left unsaid. */
 const TETRAHEDRAL_METALS: ReadonlySet<number> = new Set([50, 82]);
-
-/** Numbers equal words alike. */
-const numbered = (words: string[]): number[] => { const ids = new Map<string, number>(); return words.map((w) => { if (!ids.has(w)) ids.set(w, ids.size); return ids.get(w)!; }); };
 
 /** Whether putting a list in ascending order takes an odd number of swaps; null where two are equal. */
 function oddOrder(list: number[]): boolean | null {
@@ -23,7 +22,26 @@ function oddOrder(list: number[]): boolean | null {
 }
 
 /** Groups of more atoms than this, or alike for more rounds, aren't compared: they are taken as different. A file can hold a group of any size. */
-const MOST_ATOMS = 500, MOST_ROUNDS = 64;
+const MOST_ATOMS = 500, MOST_ROUNDS = 64, MOST_PICKS = 200;
+
+/** A label's graph with the hydrogens written as atoms, C([H])([H])C, counted on the atom they are on, as CC has them; not those on atom `at`, nor a D. `now`: each atom's place in it. */
+function foldHydrogens(g: MiniGraph, at: number): { g: MiniGraph; now: (k: number) => number } {
+  const deg = g.atoms.map(() => 0), sum = g.atoms.map(() => 0), more = g.atoms.map(() => 0), to = new Map<number, number>();
+  for (const b of kekulize(g)) for (const k of [b.a, b.b]) { deg[k]++; sum[k] += b.order; }
+  for (const b of g.bonds) for (const [h, k] of [[b.a, b.b], [b.b, b.a]]) {
+    const x = g.atoms[h];
+    if (x.z === 1 && !x.iso && !x.charge && !x.rad && !x.dummy && deg[h] === 1 && b.order === 1 && k !== at && g.atoms[k].z !== 1) { to.set(h, k); more[k]++; }
+  }
+  if (!to.size) return { g, now: (k) => k };
+  const gone = new Set([...to.keys()].flatMap((h) => g.atoms[h].sid ?? [])), ref = (x: StereoRef): StereoRef => (typeof x === 'number' && gone.has(x) ? 'H' : x);
+  const kept = g.atoms.map((_, k) => k).filter((k) => !to.has(k)), now = new Map(kept.map((k, i) => [k, i]));
+  const atoms = kept.map((k) => {
+    const a = g.atoms[k], h = more[k] ? { hCount: (a.hCount ?? implicitHydrogens(a.z, sum[k], a.charge)) + more[k] } : {};
+    return { ...a, ...h, ...(a.chiral ? { chiral: { ...a.chiral, ref: a.chiral.ref.map(ref) } } : {}), ...(a.dbl ? { dbl: a.dbl.map((d) => ({ ...d, mine: ref(d.mine), theirs: ref(d.theirs) })) } : {}) };
+  });
+  const bonds = g.bonds.filter((b) => !to.has(b.a) && !to.has(b.b)).map((b) => ({ ...b, a: now.get(b.a)!, b: now.get(b.b)! }));
+  return { g: { atoms, bonds }, now: (k) => now.get(k) ?? -1 };
+}
 
 /** The atom next to `from` on the shortest way to `to`, or -1. */
 function towards(g: MiniGraph, from: number, to: number): number {
@@ -38,12 +56,15 @@ function towards(g: MiniGraph, from: number, to: number): number {
  * groups are on its first atom, CMe(OH); with one, where all on it differ and it can be a stereocenter, CMeEt with its hydrogen. Two alike,
  * CMe2 or SO2, make no stereocenter, and an atom whose own stereo the label gives has its sides said. `g` has the label's own charge in it.
  * `radical`: its first atom has an odd electron; `gives`: it gives its lone pair to a drawn dative bond. `end`: for a label with a bond at
- * each end, CMe(OH)CH2, the atom asked about and the one at its other end: the way to that one is a side the drawing shows.
+ * each end, CMe(OH)CH2, the atom asked about and the one at its other end: the way to that one is a side the drawing shows. `shared`: an =O and
+ * an O⁻ on it, which share the charge, are taken as alike, the two O of PO2⁻.
  */
-export function hasTwoSides(g: MiniGraph, drawn = 2, own: { radical?: boolean; gives?: boolean; end?: { at: number; other: number } } = {}): boolean {
-  const at = own.end?.at ?? 0, head = g.atoms[at];
-  if (g.atoms.length < 3 || head.dummy || head.chiral) return false;
-  const link = own.end ? towards(g, at, own.end.other) : -1;
+export function hasTwoSides(whole: MiniGraph, drawn = 2, own: { radical?: boolean; gives?: boolean; end?: { at: number; other: number }; shared?: boolean } = {}): boolean {
+  const from = own.end?.at ?? 0;
+  if (whole.atoms.length < 3 || whole.atoms[from].dummy || whole.atoms[from].chiral) return false;
+  const { g, now } = whole.atoms.length > MOST_ATOMS ? { g: whole, now: (k: number) => k } : foldHydrogens(whole, from);
+  const at = now(from), head = g.atoms[at];
+  const link = own.end ? towards(g, at, now(own.end.other)) : -1;
   // (a written hydrogen is none of the groups, as the file writer has it; a D is one)
   const isGroup = (k: number): boolean => k !== link && (g.atoms[k].z !== 1 || !!g.atoms[k].iso);
   // (a metal's hydrides are four or more round it with the rest, PdHMeCl)
@@ -64,62 +85,100 @@ export function hasTwoSides(g: MiniGraph, drawn = 2, own: { radical?: boolean; g
     if (head.z < 14 && head.z !== 6 && (flat || !((head.z === 7 && (head.charge > 0 || own.gives)) || (head.z === 5 && head.charge < 0)))) return false;
   }
   // (alike groups get the same number however each is written, Me and CH3 or CH(OH)Me and CHMe(OH): numbered by what is round each atom, round by
-  // round, until no more of them differ)
-  const order = (n: { order: number; ring: boolean }): string => (n.ring ? 'ring' : String(n.order));
+  // round, until no more of them differ. One number for each word, whichever part of the label it is asked for)
+  const ids = new Map<string, number>(), id = (word: string): number => { if (!ids.has(word)) ids.set(word, ids.size); return ids.get(word)!; };
+  const twin = (n: { to: number; order: number }): boolean => !!own.shared && next[n.to].length === 1 && !g.atoms[n.to].hCount && (n.order === 2 ? !g.atoms[n.to].charge : n.order === 1 && g.atoms[n.to].charge === -1);
+  const twins = new Set(groups.filter(twin).map((n) => n.to));
+  const order = (k: number, n: { to: number; order: number; ring: boolean }): string => (n.ring ? 'ring' : twins.has(n.to) || twins.has(k) ? 'shared' : String(n.order));
+  const all = g.atoms.map((_, k) => k).filter((k) => k !== at);
   let settled = true;
-  const settle = (from: number[]): number[] => {
-    let kind = from;
-    let kinds = new Set(kind).size;
+  const settle = (from: readonly number[], part: readonly number[]): number[] => {
+    let kind = [...from], kinds = new Set(part.map((k) => kind[k])).size;
     for (let round = 0; round < MOST_ROUNDS; round++) {
       const was = kind;
-      kind = numbered(g.atoms.map((_, k) => `${was[k]}|${next[k].map((n) => `${order(n)}:${was[n.to]}`).sort().join()}`));
-      const now = new Set(kind).size;
+      kind = [...was];
+      for (const k of part) kind[k] = id(`${was[k]}|${next[k].map((n) => `${order(k, n)}:${was[n.to]}`).sort().join()}`);
+      const now = new Set(part.map((k) => kind[k])).size;
       if (now === kinds) return kind;
       kinds = now;
     }
     settled = false;
     return kind;
   };
-  let kind = settle(numbered(g.atoms.map((a, k) => (k === at ? 'label' : `${form[k]}:${a.dummy ? a.generic ?? '*' : ''}:${a.rad ?? 0}`))));
-  if (g.atoms.some((a) => a.chiral || a.dbl?.length)) {
-    // (then by the stereo a contracted group keeps, an (R) and an (S) sec-butyl or an E and a Z alkene: told by the numbers of what is round it. Again
-    // while that tells more apart, for a center that only others' stereo makes one)
-    const bySid = new Map(g.atoms.flatMap((a, k) => (a.sid === undefined ? [] : [[a.sid, k] as const])));
-    for (let n = 0, count = -1; n < MOST_ROUNDS && settled && new Set(kind).size !== count; n++) {
-      count = new Set(kind).size;
-      const was = kind, rank = (r: StereoRef): number => (typeof r === 'number' ? was[bySid.get(r) ?? 0] : r === 'H' ? -1 : -2);
-      kind = settle(numbered(g.atoms.map((a, k) => {
+  const bySid = new Map(g.atoms.flatMap((a, k) => (a.sid === undefined ? [] : [[a.sid, k] as const])));
+  const others = (end: number, other: number): number[] => next[end].filter((x) => x.to !== other).map((x) => x.to);
+  // (then by the stereo a contracted group keeps, an (R) and an (S) sec-butyl or an E and a Z alkene: told by the numbers of what is round it. Again
+  // while that tells more apart, for a center that only others' stereo makes one)
+  const withStereo = (from: number[], part: readonly number[]): number[] => {
+    let kind = from;
+    const count = (): number => new Set(part.map((k) => kind[k])).size;
+    for (let n = 0, had = -1; n < MOST_ROUNDS && settled && count() !== had; n++) {
+      had = count();
+      const was = kind, rank = (r: StereoRef): number => (typeof r === 'number' ? was[bySid.get(r) ?? at] : r === 'H' ? -1 : -2);
+      const words = [...was];
+      for (const k of part) {
+        const a = g.atoms[k];
         let word = String(was[k]);
         if (a.chiral) { const odd = oddOrder(a.chiral.ref.map(rank)); if (odd !== null) word += odd === (a.chiral.at === '@') ? '@' : '@@'; }
         for (const d of a.dbl ?? []) {
           // (the side of the higher-numbered neighbor at each end, whichever the mark names)
           // (two alike at one end, =CMe2, make no E or Z, whatever marks are written)
-          const top = (end: number, other: number, ref: StereoRef): boolean => next[end].every((x) => x.to === other || was[x.to] <= rank(ref));
-          const alike = (end: number, other: number): boolean => { const two = next[end].filter((x) => x.to !== other); return two.length === 2 && was[two[0].to] === was[two[1].to]; };
+          const top = (end: number, other: number, ref: StereoRef): boolean => others(end, other).every((x) => was[x] <= rank(ref));
+          const alike = (end: number, other: number): boolean => { const two = others(end, other); return two.length === 2 && was[two[0]] === was[two[1]]; };
           const to = bySid.get(d.to);
           if (to !== undefined && !alike(k, to) && !alike(to, k)) word += d.same === (top(k, to, d.mine) === top(to, k, d.theirs)) ? 'Z' : 'E';
         }
-        return word;
-      })));
+        words[k] = id(word);
+      }
+      kind = settle(words, part);
     }
-  }
-  const different = settled ? new Set(groups.map((n) => `${order(n)}:${kind[n.to]}`)).size : groups.length;
+    return kind;
+  };
+  const kind = withStereo(settle(g.atoms.map((a, k) => id(k === at ? 'label' : `${twins.has(k) ? `shared${a.z}:${a.iso ?? 0}` : form[k]}:${a.dummy ? a.generic ?? '*' : ''}:${a.rad ?? 0}`)), all), all);
+  const keys = groups.map((n) => `${order(at, n)}:${kind[n.to]}`);
+  if (!settled) return true;
+  // (and by the stereo between two centers of a ring that is the same both ways round, cis and trans 4-methylcyclohexyl: each way round is numbered
+  // first in turn, and the ways compared. Not for two groups that are one ring)
+  let picks = 0;
+  const ways = (from: number[], part: readonly number[]): string => {
+    let tied: number | undefined;
+    const see = (two: readonly number[]): void => { for (const [i, k] of two.entries()) if (part.includes(k) && two.some((x, j) => j !== i && from[x] === from[k]) && (tied === undefined || from[k] < tied)) tied = from[k]; };
+    for (const k of part) {
+      const a = g.atoms[k];
+      if (a.chiral) see(a.chiral.ref.flatMap((x) => (typeof x === 'number' ? bySid.get(x) ?? [] : [])));
+      for (const d of a.dbl ?? []) { const to = bySid.get(d.to); if (to !== undefined) { see(others(k, to)); see(others(to, k)); } }
+    }
+    if (tied === undefined || picks > MOST_PICKS) return part.map((k) => from[k]).sort((x, y) => x - y).join();
+    const tries = part.filter((k) => from[k] === tied).map((k) => {
+      picks++;
+      return ways(withStereo(settle(from.map((x, i) => (i === k ? id(`${x} first`) : x)), part), part), part);
+    });
+    return tries.sort()[0];
+  };
+  const parts = groups.map((n) => { const seen = new Set([at, n.to]), queue = [n.to]; for (const k of queue) for (const x of next[k]) if (!seen.has(x.to)) { seen.add(x.to); queue.push(x.to); } return queue; });
+  const told = keys.map((key, i) => (keys.some((x, j) => j !== i && x === key) && parts[i].some((k) => g.atoms[k].chiral || g.atoms[k].dbl?.length) && !groups.some((n, j) => j !== i && parts[i].includes(n.to)) ? `${key}/${ways(kind, parts[i])}` : key));
+  if (picks > MOST_PICKS || !settled) return true;
+  const different = new Set(told).size;
   return drawn === 1 ? different === groups.length : different > 1;
 }
 
+/** A bond's order as a file has it: a 1½ bond in no ring can't be aromatic, and is written as single. */
+const orderOf = (doc: Doc, b: Bond): number => (b.order === 1.5 && !aromaticBondInRing(doc, b.id) ? 1 : b.order);
+
 /** The wedges and hashes from a label with different groups on its atom, on one bond or between two: the ones that show no R or S. */
-export function unsaidWedges(doc: Doc, a: Atom | undefined, given?: MiniGraph | null): number[] {
+export function unsaidWedges(doc: Doc, a: Atom | undefined, given?: MiniGraph | null, shared = false): number[] {
   if (!a?.label) return [];
   const { id, label } = a, near = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
   const wedges = near.filter((b) => !outsideValence(b) && wedgeEnd(doc, b)?.at === id);
   if (!wedges.length) return [];
-  // (a hydrogen bond or a metal's dative bond to it says nothing of its sides)
-  const all = near.filter((b) => !outsideValence(b)), own = valenceOfBonds(all.map((b) => b.order));
+  // (a hydrogen bond or a metal's dative bond to it says nothing of its sides, nor does a plain line it gives a metal its lone pair along take its valence)
+  const all = near.filter((b) => !outsideValence(b)), pair = new Set(all.filter((b) => labelGivesPair(doc, a, b, { files: true })));
+  const own = valenceOfBonds(all.filter((b) => !pair.has(b)).map((b) => orderOf(doc, b)));
   const bridge = labelBridge(doc, a);
   if (bridge) {
     // (a bond at each end, CMe(OH)CH2: each wedge is asked about at the end it is drawn to)
     const g = given ?? bridge.graph;
-    return wedges.filter((b) => hasTwoSides(g, 2, { end: b.id === bridge.second ? { at: bridge.at, other: 0 } : { at: 0, other: bridge.at } })).map((b) => b.id);
+    return wedges.filter((b) => hasTwoSides(g, 2, { shared, end: b.id === bridge.second ? { at: bridge.at, other: 0 } : { at: 0, other: bridge.at } })).map((b) => b.id);
   }
   // (nor does one drawn to a later atom of the label, the O of CMe(OH); a contracted group's too, where it is the label as written)
   const text = !a.group || ((g) => !!g && readAsWritten(labelGraph(label, own, near.length), g))(atomLabelGraph(a, own));
@@ -130,7 +189,7 @@ export function unsaidWedges(doc: Doc, a: Atom | undefined, given?: MiniGraph | 
   const taken = near.filter((b) => b.display === 'dative' && b.a2 === id && atFirst(b.endAttach)).length;
   const out = wedges.filter((b) => bonds.includes(b)).map((b) => b.id);
   if (!out.length || bonds.length > 2) return [];
-  const ext = valenceOfBonds(bonds.map((b) => b.order)), read = given ?? atomLabelGraph(a, ext);
+  const ext = valenceOfBonds(bonds.filter((b) => !pair.has(b)).map((b) => orderOf(doc, b))), read = given ?? atomLabelGraph(a, ext);
   if (!read) return [];
   const g = a.charge ? withLabelCharge(read, label, a.charge, ext) : read, z = g.atoms[0].z;
   // (tin and lead with one more than their four are drawn in space, as other metals with five are)
@@ -138,8 +197,17 @@ export function unsaidWedges(doc: Doc, a: Atom | undefined, given?: MiniGraph | 
   const drawn = bonds.length + (z === 5 || isMetal(z) ? taken : 0);
   if (drawn > 2) return [];
   const radical = !!a.radical && labelMarksGoTo(a.z, z, a.group ? null : label, 'radical');
-  return hasTwoSides(g, drawn, { radical, gives: near.some((b) => b.display === 'dative' && b.a1 === id && atFirst(b.beginAttach)) }) ? out : [];
+  return hasTwoSides(g, drawn, { shared, radical, gives: near.some((b) => b.display === 'dative' && b.a1 === id && atFirst(b.beginAttach)) }) ? out : [];
 }
 
-/** What Check Structure says of such a wedge. */
+/** What Check Structure says of the wedges from a label that show no R or S; null where it has none. */
+export function wedgeNote(doc: Doc, a: Atom): string | null {
+  if (!unsaidWedges(doc, a).length) return null;
+  return unsaidWedges(doc, a, null, true).length ? UNSAID_WEDGE : ALIKE_WEDGE;
+}
+
+/** Of one whose groups are the same but for the charge they share, PO2⁻. */
+export const ALIKE_WEDGE = "The groups on this label's atom are alike, since they share its charge, so its wedge or hash shows no R or S. Draw a plain bond instead.";
+
+/** Of any other. */
 export const UNSAID_WEDGE = 'This label has different groups on its atom and does not say which side each is on, so its wedge or hash shows no R or S. Draw the groups out to show one.';

@@ -20,7 +20,7 @@ import { acylHead, atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalance
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
 import { oneCharge } from '../label-charge';
-import { UNSAID_WEDGE, unsaidWedges } from './label-sides';
+import { wedgeNote } from './label-sides';
 import { ionCharge, isLoneCompound, loneIon, readSpecies } from './species';
 import { givenPairs } from './given-pairs';
 import { metalEnds } from './later-joins';
@@ -255,7 +255,8 @@ export function atomWarnings(doc: Doc, given: Atom, /** How many lone pairs are 
     const bondLabel = b.a1 === a.id ? stereoDisagrees('b', b, doc.stereo) : null;
     if (bondLabel) say("The double bond's stereo label", bondLabel);
   }
-  if (unsaidWedges(doc, a).length) out.push(UNSAID_WEDGE);
+  const wedge = wedgeNote(doc, a);
+  if (wedge) out.push(wedge);
   const orders: number[] = [];
   const realBonds: Bond[] = [];
   // a dative bond leaves both atoms' valences as they were (H3N→BF3); a bond to a metal may be
