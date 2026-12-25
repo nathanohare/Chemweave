@@ -6102,7 +6102,11 @@ export class SiMode {
   /** Change `o` and save it; a save that fails leaves it as it was, so the page shows what is saved and the next save doesn't write this. */
   private async savedOr(o: Json, change: () => void, save: () => Promise<void>): Promise<void> {
     const was = cloneJson(o);
-    try { change(); await save(); } catch (e) { putBack(o, was); throw e; }
+    try { change(); await save(); } catch (e) {
+      // (refused over another program's change: what is in memory is that program's now)
+      if (!(e instanceof ChangedOutsideError)) putBack(o, was);
+      throw e;
+    }
   }
 
   /** A change to the view of the dashboard shown (saved as one step of Undo); `redraw`: its grid is drawn again. */
@@ -8082,7 +8086,7 @@ export class SiMode {
         await this.act(async () => {
           const made = await p.addSection(got.type as 'data' | 'text' | 'file' | 'xray', got.name.trim(), at, inside ? s!.id : null);
           // (an X-ray structure made with a compound picked shows that compound)
-          if (made.type === 'xray' && c) { made.data.compound = c.id; await p.saveSection(made); }
+          if (made.type === 'xray' && c) await p.changeSection(made, ['compound'], () => { made.data.compound = c.id; });
           this.pick = { kind: 'section', id: made.id };
         });
         return;
@@ -8681,7 +8685,6 @@ export class SiMode {
       // any field brings back its value (addField), and they print again; they are said in the message, so none is a surprise)
       if (!fieldKeys(c).includes('spectra')) {
         back = (Array.isArray(valuesOf(c).spectra) ? (valuesOf(c).spectra as unknown[]) : []).filter((x) => x && typeof x === 'object' && !Array.isArray(x)).length;
-        await p.addField(c, { key: 'spectra' });
       }
       const subdir = def.subdir || 'spectra';
       const stem = pastedStem(type);
@@ -8694,12 +8697,7 @@ export class SiMode {
       let base = stem;
       for (let n = 2; await taken(base); n++) base = `${stem} (${n})`;
       const name = `${base}.${m.ext}`;
-      const file = await p.addAttachment(c, subdir, name, m.bytes);
-      const item: Json = { file, type, title: '', struct_caption: '' };
-      if (original) item.original = await p.addAttachment(c, subdir, file.replace(/\.[^.]+$/, '.emf'), original);
-      const list = (Array.isArray(valuesOf(c).spectra) ? valuesOf(c).spectra : (valuesOf(c).spectra = [])) as Json[];
-      list.push(item);
-      await p.saveCompound(c);
+      await p.attachListed(c, { key: 'spectra' }, subdir, [{ name, bytes: m.bytes, ...(original ? { original: { ext: 'emf', bytes: original } } : {}), item: (file) => ({ file, type, title: '', struct_caption: '' }) }]);
       this.forgetThumbs(p);
       saved = true;
     });
@@ -8787,14 +8785,10 @@ export class SiMode {
     const files = await this.host.pickFiles(def.key === 'spectra' ? 'Spectra (PDF or pictures)' : 'Files (PDF or pictures)', ['pdf', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'svg']);
     if (!files.length) return;
     await this.act(async () => {
-      if (!fieldKeys(c).includes(def.key)) await p.addField(c, { key: def.key });
-      const list = (Array.isArray(valuesOf(c)[def.key]) ? valuesOf(c)[def.key] : (valuesOf(c)[def.key] = [])) as Json[];
-      for (const f of files) {
-        const name = await p.addAttachment(c, def.subdir || 'files', f.name, f.bytes);
-        const item: Json = def.key === 'spectra' ? { file: name, type: guessSpectrum(name), title: '', struct_caption: '' } : { file: name, caption: '', placement: 'inline', label: '' };
-        list.push(item);
-      }
-      await p.saveCompound(c);
+      await p.attachListed(c, { key: def.key }, def.subdir || 'files', files.map((f) => ({
+        name: f.name, bytes: f.bytes,
+        item: (file: string): Json => (def.key === 'spectra' ? { file, type: guessSpectrum(file), title: '', struct_caption: '' } : { file, caption: '', placement: 'inline', label: '' }),
+      })));
       this.forgetThumbs(p);
     });
   }

@@ -261,19 +261,19 @@ async function setCover(project: SiProject, plan: ImportPlan, result: ApplyResul
   const s = project.settings;
   const folderName = trimEndChars(project.folder.where.replace(/\\/g, '/'), '/').split('/').pop() ?? '';
   const title = String(s.title ?? '').trim();
-  let changed = false;
-  if (cover.title && (!title || title === folderName)) { s.title = cover.title; result.cover.push('title'); changed = true; }
+  const next: Json = {}, said: string[] = [];
+  if (cover.title && (!title || title === folderName)) { next.title = cover.title; said.push('title'); }
   if (cover.authors.length && !(Array.isArray(s.authors) && s.authors.length)) {
-    s.authors = cover.authors.map((a) => ({ ...a, affiliations: [...a.affiliations] }));
-    result.cover.push('authors');
-    changed = true;
+    next.authors = cover.authors.map((a) => ({ ...a, affiliations: [...a.affiliations] }));
+    said.push('authors');
   }
   if (cover.affiliations.length && !(Array.isArray(s.affiliations) && s.affiliations.length)) {
-    s.affiliations = cover.affiliations.map((a) => ({ ...a }));
-    result.cover.push('author notes');
-    changed = true;
+    next.affiliations = cover.affiliations.map((a) => ({ ...a }));
+    said.push('author notes');
   }
-  if (changed) await project.saveSettings();
+  if (!said.length) return;
+  await project.changeSettings(Object.keys(next), () => Object.assign(s, next));
+  result.cover = [...result.cover, ...said];
 }
 
 /** The printed heading of the General Information page ("" prints none); the default is not stored. */
@@ -305,8 +305,8 @@ async function writeSections(project: SiProject, plan: ImportPlan, result: Apply
       const old = await project.readFrontText('general');
       if (old.trim()) text = trimEndNewlines(old) + '\n\n' + text;
       else if (s.name && s.name.trim().toLowerCase() !== 'general information') {
-        storeGeneralHeading(project.settings, s.name);
-        await project.saveSettings();
+        const heading = s.name;
+        await project.changeSettings(['general_information'], () => storeGeneralHeading(project.settings, heading));
       }
       await project.writeFrontText('general', text);
       result.general = true;
@@ -437,6 +437,7 @@ async function attachSpectra(project: SiProject, plan: ImportPlan, byCid: Map<st
     if (!fieldKeys(comp).includes('spectra')) await project.addFields(comp, [{ key: 'spectra' }]);
     const subdir = ALL_FIELDS.get('spectra')?.subdir || 'spectra';
     const item: Json = {};
+    let file: { name: string; bytes: Uint8Array; original?: { ext: string; bytes: Uint8Array } };
     if (s.kind === 'emf') {
       const picture = opts.spectrumFor ? await opts.spectrumFor(s.data) : null;
       if (!picture) { skipped++; continue; }
@@ -445,19 +446,12 @@ async function attachSpectra(project: SiProject, plan: ImportPlan, byCid: Map<st
       const e = ext.replace(/^\./, ''), oe = (originalExt || '.emf').replace(/^\./, '');
       let name = `${stem}.${e}`;
       for (let n = 2; (await project.folder.exists(`${comp.folder}/${subdir}/${name}`)) || (await project.folder.exists(`${comp.folder}/${subdir}/${name.replace(/\.[^.]+$/, `.${oe}`)}`)); n++) name = `${stem} (${n}).${e}`;
-      item.file = await project.addAttachment(comp, subdir, name, bytes);
-      item.type = s.type;
-      item.original = await project.addAttachment(comp, subdir, String(item.file).replace(/\.[^.]+$/, `.${oe}`), original ?? s.data);
+      file = { name, bytes, original: { ext: oe, bytes: original ?? s.data } };
     } else {
-      item.file = await project.addAttachment(comp, subdir, `${s.cid || 'spectrum'} ${s.type.replace(/\//g, '-')}${s.ext || '.pdf'}`, s.data);
-      item.type = s.type;
+      file = { name: `${s.cid || 'spectrum'} ${s.type.replace(/\//g, '-')}${s.ext || '.pdf'}`, bytes: s.data };
       if (s.shows_structure) item.layout = cleanLayout({ struct_box: false }, false, true);
     }
-    Object.assign(item, { title: item.title ?? '', struct_caption: item.struct_caption ?? '' });
-    const values = valuesOf(comp);
-    const list = (Array.isArray(values.spectra) ? values.spectra : (values.spectra = [])) as Json[];
-    list.push(item);
-    await project.saveCompound(comp);
+    await project.attachListed(comp, { key: 'spectra' }, subdir, [{ ...file, item: (name) => ({ ...item, file: name, type: s.type, title: item.title ?? '', struct_caption: item.struct_caption ?? '' }) }]);
     count++;
   }
   if (removed) result.notes.push(`${removed} spectrum file(s) were skipped: their compound's Spectra field was removed from its page.`);
@@ -594,10 +588,9 @@ async function setStructure(project: SiProject, comp: SiCompound, c: ImportedCom
       const facts = await opts.factsOf(c.structure);
       const drawn = hrmsSpecies(facts, { ...hrms, formula: '' });
       if (typed && drawn && sameFormula(typed, drawn.info.counts)) {
-        hrms.formula = '';
-        await project.saveCompound(comp);
+        await project.changeCompound(comp, ['hrms'], () => { hrms.formula = ''; });
       }
-    } catch { /* (a formula that can't be read: kept as typed) */ }
+    } catch { /* (a formula that can't be read, or not saved without it: kept as typed) */ }
   }
   return 'drawn';
 }
@@ -611,8 +604,7 @@ async function setStructureImage(project: SiProject, comp: SiCompound, bytes: Ui
   if (vector && ve && ve !== e) await project.folder.writeBytes(`${comp.folder}/structure_image${ve}`, vector);
   const values = valuesOf(comp);
   const old = isObj(values.structure) ? values.structure : {};
-  values.structure = { ...old, image_override: name, image_source: source };
-  await project.saveCompound(comp);
+  await project.changeCompound(comp, ['structure'], () => { values.structure = { ...old, image_override: name, image_source: source }; });
 }
 
 async function fillCompound(project: SiProject, comp: SiCompound, c: ImportedCompound, gpIds: Map<string, string>, mode: PrintMode, sourceName: string, opts: ApplyOptions, citer: Citer, result: ApplyResult): Promise<void> {
