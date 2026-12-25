@@ -50,9 +50,9 @@ describe('a dative bond from a label', () => {
   let RDKit: any;
   beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 60000);
   const canon = (text: string): string | null => { const m = RDKit.get_mol(text); if (!m) return null; const s = m.get_smiles(); m.delete(); return s; };
-  const draw = (label: string, at: number, z: number) => {
+  const draw = (label: string, at: number, z: number, display: 'dative' | 'solid' = 'dative') => {
     const doc = new Doc();
-    const a = doc.edit('b', () => { const l = doc.addAtom(0, 0, 6, { label }), m = doc.addAtom(L, 0, z); doc.addBond(l.id, m.id, 1, 'dative', at ? { beginAttach: at } : {}); return l; });
+    const a = doc.edit('b', () => { const l = doc.addAtom(0, 0, 6, { label }), m = doc.addAtom(L, 0, z); doc.addBond(l.id, m.id, 1, display, at ? { beginAttach: at } : {}); return l; });
     const joins = labelTipJoins(doc, a);
     return { joins, tip: canon(labelTip(label, labelTipBonds(doc, a), undefined, joins)!.smiles.replaceAll('*', z === 78 ? 'Pt' : z === 8 ? 'O' : 'B')),
       mol: canon(molfileToSave(doc, [...doc.atoms.keys()]).molblock), datives: (writeCdxml(doc).match(/Order="dative"/g) ?? []).length };
@@ -75,8 +75,29 @@ describe('a dative bond from a label', () => {
   });
 
   // (a nitro compound is a donor by its O, as nitromethane is, donor number 2.7: Gutmann, Coord. Chem. Rev. 1976, 18, 225)
-  it.each([['MeNO2', 0, 'B<-O=[N+](C)[O-]'], ['PhCH2NO2', 0, 'B<-O=[N+]([O-])Cc1ccccc1'], ['PhCH2NO2', 5, 'B<-O=[N+]([O-])Cc1ccccc1']])('goes from an O of a nitro compound: %s at %i', (label, at, want) => {
+  it.each([['MeNO2', 0, 'B<-O=[N+](C)[O-]'], ['PhCH2NO2', 0, 'B<-O=[N+]([O-])Cc1ccccc1'], ['PhCH2NO2', 5, 'B<-O=[N+]([O-])Cc1ccccc1'],
+    // (either of two)
+    ['O2NCH2CH2NO2', 0, 'B<-O=[N+]([O-])CC[N+](=O)[O-]']])('goes from an O of a nitro compound: %s at %i', (label, at, want) => {
     expect(draw(label, at, 5)).toMatchObject({ tip: canon(want), mol: canon(want) });
+  });
+
+  // (Se and Te, and a nitro group, whose donor number is 2.7 against 14 of acetonitrile and 33 of pyridine (Gutmann, as above),
+  // only where the label has no N, O, P or S that gives a pair, or where the bond is drawn from them)
+  it.each([['PhCH2SeCH2CH2NH2', 0, '*<-NCC[Se]Cc1ccccc1'], ['PhTeCH2CH2NMe2', 0, '*<-N(C)(C)CC[Te]c1ccccc1'], ['NCCH2SeMe', 0, '*<-N#CC[Se]C'], ['PhCH2SeCH2CH2NH2', 5, '*<-[Se](CCN)Cc1ccccc1'],
+    ['O2NC6H4NH2', 0, '*<-Nc1ccc([N+](=O)[O-])cc1'], ['O2NCH2CH2NH2', 0, '*<-NCC[N+](=O)[O-]'], ['PhSe(O)Me', 0, '*<-O=[Se](C)c1ccccc1']])('goes from the better donor of two: %s at %i', (label, at, want) => {
+    for (const z of [5, 78]) { const w = canon(want.replace('*', z === 5 ? 'B' : '[Pt]')); expect(canon(draw(label, at, z).mol!.replaceAll('H3]', ']')), String(z)).toBe(w); expect(draw(label, at, z).joins, String(z)).toHaveLength(1); }
+  });
+
+  it('or a plain line from its own S to a metal, starts there in the tooltip as in the file', () => {
+    // (a thioether is an L ligand: Crabtree, The Organometallic Chemistry of the Transition Metals, 6th ed., section 4.2)
+    for (const label of ['PhCH2SMe', 'PhCH2SeMe']) expect(draw(label, 5, 78, 'solid').joins, label).toEqual(draw(label, 5, 78).joins);
+  });
+
+  it('from a selenide’s arm on a chain gives the Se no hydrogen', () => {
+    // (as MeSCH2CH2 on platinum: the S or Se is an L ligand, with no hydrogen on it)
+    const doc = new Doc();
+    doc.edit('b', () => { const c = doc.addAtom(-L, 0), l = doc.addAtom(0, 0, 6, { label: 'CH2SeMe' }), m = doc.addAtom(L, 0, 78); doc.addBond(c.id, l.id); doc.addBond(l.id, m.id, 1, 'solid', { beginAttach: 3 }); });
+    expect(canon(molfileToSave(doc, [...doc.atoms.keys()]).molblock)).not.toMatch(/SeH/);
   });
 
   // (an N-oxide and a sulfoxide, drawn N→O and S→O: IUPAC Recommendations 2008, Graphical representation standards, GR-1.7)
@@ -131,6 +152,17 @@ describe('Draw Next Intermediate and a charge sign placed by hand', () => {
     }, 2, true);
     const s = mid(signs(next)[0]), e = mid([...next.shapes.values()].find((x) => x.symbol === 'LonePair')!);
     expect(Math.hypot(s.x - e.x, s.y - e.y)).toBeGreaterThan(2.5);
+  });
+
+  it('nor on the dots of one a little beside it', () => {
+    for (const off of [1, 2]) {
+      const { next } = azaCope('CirclePlus', 0, 0.7 * L, true, (doc, at, c) => {
+        const s = doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: c.x - 2, y1: c.y + off, x2: c.x + 2, y2: c.y + off });
+        doc.updateShape(s.id, { pin: makePin(doc, 'atom', [doc.neighbors(at[1]).find((q) => q.z === 8)!.id], c)! });
+      }, 2, true);
+      const s = mid(signs(next)[0]), e = mid([...next.shapes.values()].find((x) => x.symbol === 'LonePair')!);
+      expect(Math.hypot(s.x - e.x, s.y - e.y), String(off)).toBeGreaterThan(3);
+    }
   });
 
   it('does not take the plus of a scheme for it, nor any for an atom whose own is hidden', () => {

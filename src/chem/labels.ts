@@ -6374,9 +6374,9 @@ const SOFT_DONORS = new Set([15, 16]);
  * or S with its two (a thioether's) on a chelate's arm gives a metal its lone pair along a line drawn
  * to it, as an amine's N does (Crabtree, The Organometallic Chemistry of the Transition Metals, 6th
  * ed., section 4.2: phosphines; thioethers are L ligands too): the P of Ph2PCH2CH2 or the S of
- * MeSCH2CH2 joined to the metal by its CH2 too.
+ * MeSCH2CH2 joined to the metal by its CH2 too; and a selenide's Se or a telluride's Te, as the S.
  */
-const PAIR_DONORS = new Map([[15, 3], [16, 2]]);
+const PAIR_DONORS = new Map([[15, 3], [16, 2], [34, 2], [52, 2]]);
 /**
  * A Cl, Br or I with its one bond, to a carbon that has no double bond to anything else, gives a
  * metal its lone pair along a line drawn to it, one line or a chelate's arm: an alkyl or aryl
