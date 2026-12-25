@@ -13569,14 +13569,15 @@ function showSiShared(p: SiProjectT, st: SiFileState, live: LiveProjectT): void 
 async function tellSiShared(p: SiProjectT, st: SiFileState, got: SiGotT, sawCopies = false): Promise<string[]> {
   const { sharedWords } = await import('./ui/si-share');
   // (what is on the page stays there until a look that could have said it again doesn't: see sharedWords)
-  const { came, shown, news, gone } = sharedWords(got, p.file ? baseName(p.file) : p.title, st.told ?? [], sawCopies);
+  const { came, shown, news, gone, lasting } = sharedWords(got, p.file ? baseName(p.file) : p.title, st.told ?? [], sawCopies);
   st.told = shown;
   for (const x of news) p.addOpenWarning(x);
   for (const x of gone) p.dropOpenWarning(x);
   if (news.length) flash(news.join(' '), 12000); else if (came) flash(came, 5000);
-  if (gone.length) siMode?.warningsNow(p);
+  if (news.length || gone.length) siMode?.warningsNow(p);
   siMode?.reviewNow(p);
-  return shown.map((x) => x.text);
+  // (what this save or look itself has to say: what is on the project's page as well may be older than it)
+  return lasting;
 }
 
 /** Save a shared project: by hand into the project file, by itself into this person's change file beside it. Others' changes come in with it. */
@@ -13617,7 +13618,7 @@ async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: Live
     renderTabs();
     updateTitle();
     void noteSiSource(p, st, st.counter.dirty);
-    const lasting = await tellSiShared(p, st, got, true);
+    const lasting = await tellSiShared(p, st, got, got.sawCopies);
     if (how === 'saved' && got.saved && !lasting.length) flash(`Saved ${baseName(file)}`, 3500);
     if (isApart) {
       if (how === 'saved') await showError(`${lasting.join('\n')}\n\nYour changes are kept in the folder “${baseName(file).replace(/\.chemsi$/i, '')} Changes” beside it.`);
@@ -14014,6 +14015,10 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   const oldKey = p.key;
   // (the file it was shared as is not its own any more; nothing saves by itself until it is shared as the new one)
   if (st.live) { st.live.show(null); void siMode?.showShared(p, null); }
+  // (what was said about the file it was shared as is not about this one: it goes off the page with it)
+  for (const x of st.told ?? []) p.dropOpenWarning(x.text);
+  st.told = [];
+  siMode?.warningsNow(p);
   st.live = undefined;
   p.isShared = false;
   p.file = file;

@@ -62,11 +62,41 @@ describe('what the page says about sharing', () => {
     expect(p.warnings).toEqual([two]);
   });
 
-  it('main.ts keeps what is on the page between looks, and draws it again when something is taken off', () => {
+  it('says what this look or save itself found, apart from what the page keeps from before', () => {
+    const first = words([copy], [], true);
+    // (the page still says it; a look that says something else has only its own to say aloud)
+    const look = words([change], first.shown);
+    expect([look.lasting.length, look.shown.length]).toEqual([1, 2]);
+    expect(look.lasting[0]).toBe(wordsOf(got([change]), NAME).lasting[0].text);
+    expect(words([], look.shown, true).lasting).toEqual([]);
+  });
+
+  it('keeps a clash made while the copies were read until the copies are read again', () => {
+    const clash: Problem = { what: 'names', where: '', detail: 'A.pdf', ofCopy: true };
+    const first = words([clash], [], true);
+    expect(first.news).toHaveLength(1);
+    // (a look reads neither the copies nor the working copy for them, so what they said stays)
+    const look = words([], first.shown);
+    expect([look.gone, look.shown]).toEqual([[], first.shown]);
+    expect(words([], look.shown, true).gone).toEqual(first.news);
+  });
+
+  it('main.ts keeps what is on the page between looks, and draws it again when it changes', () => {
     const mainTs = readSrc('src/main.ts');
-    expect(mainTs).toContain('const { came, shown, news, gone } = sharedWords(got, p.file ? baseName(p.file) : p.title, st.told ?? [], sawCopies);');
+    expect(mainTs).toContain('const { came, shown, news, gone, lasting } = sharedWords(got, p.file ? baseName(p.file) : p.title, st.told ?? [], sawCopies);');
     expect(mainTs).toContain('for (const x of gone) p.dropOpenWarning(x);');
-    expect(mainTs).toContain('if (gone.length) siMode?.warningsNow(p);');
-    expect(mainTs).toContain('const lasting = await tellSiShared(p, st, got, true);');
+    expect(mainTs).toContain('if (news.length || gone.length) siMode?.warningsNow(p);');
+    // (only a save reads the copies beside the project file: the session itself says whether this one did)
+    expect(mainTs).toContain('const lasting = await tellSiShared(p, st, got, got.sawCopies);');
+    expect(readSrc('src/si/share/live.ts')).toContain('return { ...got, saved: this.isWhole, sawCopies: false };');
+    // (Save As: what was said about the file it was shared as goes off the page with it)
+    expect(mainTs).toContain('for (const x of st.told ?? []) p.dropOpenWarning(x.text);');
+  });
+
+  it('shows the project page’s warnings again without drawing the page, which may be being typed in', () => {
+    const src = readSrc('src/ui/si-mode.ts');
+    expect(src).toContain("const had = sheet.querySelector('.si-warnings');");
+    expect(src).toContain('w.replaceChildren(...p.warnings.map((m) => el(\'p\', \'\', m)));');
+    expect(src.slice(src.indexOf('warningsNow(p: SiProject)'), src.indexOf('warningsNow(p: SiProject)') + 600)).not.toContain('this.renderPage()');
   });
 });

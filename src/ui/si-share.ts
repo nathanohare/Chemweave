@@ -76,18 +76,19 @@ export function wordsOf(got: Got, name: string): { came: string; lasting: Said[]
  */
 export interface Said { text: string; kind: 'round' | 'copy' | 'once' }
 const kindOf = (p: Problem): Said['kind'] =>
-  p.what === 'older' ? 'once' : !p.where || p.where.endsWith(CHANGE_FILE_EXT) ? 'round' : 'copy';
+  p.what === 'older' ? 'once' : p.ofCopy ? 'copy' : !p.where || p.where.endsWith(CHANGE_FILE_EXT) ? 'round' : 'copy';
 
 /**
  * What the page says about sharing after this look or save: `was` is what it said before, `sawCopies` whether
  * the copies beside the project were read this time (only a save reads them). `news` is to be said aloud,
- * `gone` to be taken off the page.
+ * `gone` to be taken off the page, `lasting` what this look or save itself has to say (`shown` is the page,
+ * which keeps what an earlier one said).
  */
-export function sharedWords(got: Got, name: string, was: readonly Said[], sawCopies: boolean): { came: string; shown: Said[]; news: string[]; gone: string[] } {
+export function sharedWords(got: Got, name: string, was: readonly Said[], sawCopies: boolean): { came: string; shown: Said[]; news: string[]; gone: string[]; lasting: string[] } {
   const { came, lasting } = wordsOf(got, name), now = new Set(lasting.map((x) => x.text));
   const mayGo = (x: Said): boolean => (x.kind === 'copy' ? sawCopies : x.kind === 'round');
   const kept = was.filter((x) => !now.has(x.text) && !mayGo(x));
   const gone = was.filter((x) => !now.has(x.text) && mayGo(x)).map((x) => x.text);
   const news = lasting.filter((x) => !was.some((y) => y.text === x.text)).map((x) => x.text);
-  return { came, shown: [...kept, ...lasting], news, gone };
+  return { came, shown: [...kept, ...lasting], news, gone, lasting: lasting.map((x) => x.text) };
 }

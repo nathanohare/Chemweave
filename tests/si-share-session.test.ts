@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hashOf, itemsOf, HISTORY_FILE, type Files } from '../src/si/merge/items';
 import { addEntries, newHistory, openHistory, record, withoutHistory } from '../src/si/merge/history';
-import { lowered, isConflictCopy, KEEP_DAYS, newWho, Session, type Me } from '../src/si/share/session';
+import { lowered, isConflictCopy, KEEP_DAYS, newWho, notAProject, Session, type Me } from '../src/si/share/session';
 import { madeFrom, openFrom, readChangeFile, startOf, writeChangeFile } from '../src/si/share/change-file';
 import { fixture } from './si-merge-fixture';
 import { C, C2, dec, dice, enc, Person, read, sameItems } from './si-merge-helpers';
@@ -409,6 +409,37 @@ describe('a shared SI project', () => {
     a.days += 1;
     await a.yield(C, '73').save();
     expect(reads).toBe(2);
+  });
+
+  it('reads a file named like the project that is no project file at all once a minute at most too', async () => {
+    const { cloud, a } = await two();
+    a.pc.put('P-notes.chemsi', new Map([['notes.txt', new Uint8Array([1])]])); settle(cloud);
+    const was = a.pc.readCopy.bind(a.pc);
+    let reads = 0;
+    // (the folder's own reader says that the file is no project file: the desktop app's does the same, by notAProject)
+    a.pc.readCopy = async (n: string) => { reads++; if (n === '-notes') throw notAProject(new Error('not a .chemsi file')); return was(n); };
+    await a.yield(C, '71').save();
+    await a.yield(C, '72').save();
+    expect(reads).toBe(1);
+    a.days += 1;
+    await a.yield(C, '73').save();
+    expect(reads).toBe(2);
+  });
+
+  it('says that a save read the copies beside the project, and that AutoSave did not', async () => {
+    const { a } = await two();
+    expect(await a.yield(C, '71').save()).toMatchObject({ sawCopies: true });
+  });
+
+  it('keeps what it found about the others when the working copy can’t take the changes now', async () => {
+    const { cloud, a, b } = await two();
+    // (a second version of the project file, made by the synchronized folder, that is no project of this one)
+    a.pc.put('P-LAPTOP.chemsi', new Map([['project.json', new Uint8Array([1])]]));
+    await b.yield(C2, '82').save(); settle(cloud);
+    a.isBusy = () => true;
+    const got = await a.save();
+    expect(got.problems.some((p) => p.where === '-LAPTOP')).toBe(true);
+    expect(got.problems.some((p) => p.what === 'later' && p.where === '')).toBe(true);
   });
 
   it('an older copy saved by a program that knows no history takes back nothing', async () => {
