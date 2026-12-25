@@ -16,7 +16,7 @@ import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box'
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
   boundedChartFromRange, INSERT_CHART_CELLS, chartData, labelTexts, readRef, refText, unionParts, isXY, hasLevels, showsLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
-  doughnutHole, holeSize, DOUGHNUT_HOLE,
+  doughnutHole, holeSize, DOUGHNUT_HOLE, plainTitle,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, fromAbove, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -381,7 +381,7 @@ export class SheetCharts {
     if (!got) return;
     const svg = got.format === 'svg';
     const type = svg ? SVG : PICTURE;
-    const name = `${(c.title || 'Chart').replace(/[\\/:*?"<>|_^{}]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
+    const name = `${(plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|_^{}]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
     await saveCopy(name, type, async (where) => {
       const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)));
       const data = svg ? itemsToSvg(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer());
@@ -491,7 +491,7 @@ export class SheetCharts {
   async altText(): Promise<void> {
     const c = this.chart;
     if (!c) return;
-    const got = await askAltText(c.title?.trim() ? `"${c.title.trim()}"` : 'chart', c.alt);
+    const got = await askAltText(plainTitle(c.title) ? `"${plainTitle(c.title)}"` : 'chart', c.alt);
     const cur = this.chart;
     if (got === null || !cur || cur.id !== c.id) return;
     this.change({ ...cur, alt: got || undefined }, 'Alt Text');
@@ -735,6 +735,9 @@ export function withPalette(c: Chart, palette: string): Chart {
 /** Can a chart of this kind be stacked (columns, bars, areas and lines)? */
 export const canStack = (k: ChartKind): boolean => k === 'column' || k === 'bar' || k === 'area' || k === 'line';
 
+/** Does a number format show a share as percent (0%, 0.0%; not a percent sign typed as text, 0"%")? */
+const isPercent = (fmt: string | undefined): boolean => !!fmt && fmt.replace(/"[^"]*"|\\./g, '').includes('%');
+
 /**
  * A chart stacked or not, and to 100% or not (100% only when stacked). Turning 100% on or off
  * changes what the value axis counts (shares or the values): its minimum, maximum and unit are
@@ -745,7 +748,7 @@ export function withStacking(c: Chart, stacked: boolean, percent: boolean): Char
   if (!!out.percent === (!!c.stacked && !!c.percent)) return out;
   const k = c.kind === 'bar' ? 'x' : 'y';
   const { min: _min, max: _max, step: _step, ...axis } = out[k];
-  return { ...out, [k]: clean({ ...axis, numFmt: axis.numFmt === '0%' ? undefined : axis.numFmt }) };
+  return { ...out, [k]: clean({ ...axis, numFmt: axis.numFmt === '0%' || (!out.percent && isPercent(axis.numFmt)) ? undefined : axis.numFmt }) };
 }
 
 /**
@@ -761,9 +764,12 @@ export function withKind(was: Chart, k: ChartKind): Chart {
   const stacks = canStack(k) && (k !== 'line' || c.kind === 'line');
   if ((c.kind === 'bar') !== (k === 'bar') && !isXY(c.kind) && !isXY(k)) {
     // (a 100% chart's limits are set again: they go before the axes change places)
-    const pct = !!c.stacked && !!c.percent;
+    // (and its own percent format goes with them)
+    const pct = !!c.stacked && !!c.percent, k2 = k === 'bar' ? 'x' : 'y', numFmt = (c.kind === 'bar' ? c.x : c.y).numFmt;
     const turned = turnedAxes(pct ? withStacking(c, true, false) : c, k);
-    return stacks ? withStacking(turned, !!c.stacked, pct) : withStacking(turned, false, false);
+    if (!stacks) return withStacking(turned, false, false);
+    const out = withStacking(turned, !!c.stacked, pct);
+    return pct && numFmt && numFmt !== '0%' ? { ...out, [k2]: { ...out[k2], numFmt } } : out;
   }
   return stacks ? { ...c, kind: k } : { ...withStacking(c, false, false), kind: k };
 }

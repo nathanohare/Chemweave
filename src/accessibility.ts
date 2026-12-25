@@ -29,6 +29,7 @@ import { isCovered, NOTE_SCALE } from './table';
 import { drawnAtomIds } from './editor/frames';
 import { colorChannels } from './render/css-color';
 import { formulaRunParts } from './richtext';
+import { plainTitle } from './sheet/chart';
 
 /** What is read of a page as laid out (PageBox): which header and footer it shows. */
 type LaidPage = Parameters<typeof hfOnPage>[1];
@@ -504,7 +505,7 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages
       });
     }
   };
-  const shaded = (paras: ParaStyle[] | undefined) => (p: number) => { const s = paras?.[p]?.shade; return s ? hexOf(s) : bg; };
+  const shaded = (paras: ParaStyle[] | undefined, behind: string | null = bg) => (p: number) => { const s = paras?.[p]?.shade; return s ? hexOf(s) : behind; };
   readable(t.runs, (p) => styleOf(t, t.paras[p]), shaded(t.paras), (para) => ({ kind: 'doc-para', para }));
   // the headers and footers (each section's own)
   // (text in these takes only its size from its paragraph's style, and is black unless colored itself, as it is drawn)
@@ -519,7 +520,7 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages
     const isNumber = (r: TextRun) => { const o = r.obj !== undefined ? t.objects[r.obj] : undefined; return o?.kind === 'field' && o.code === 'page'; };
     const noNumber = !hf.firstPage && hf.numbers !== 'none' && !numbered(section, key);
     const runs = body?.runs.filter((r) => !(noNumber && isNumber(r))).map((r) => (isNumber(r) ? { ...r, obj: undefined, ...PAGE_NUMBER } : r));
-    readable(runs ?? plain, body ? sizeOf(body.paras) : () => ({ size: plainLook(t, hf).size }), () => bg, () => place, ` in the ${kindOf(key)}`, true);
+    readable(runs ?? plain, body ? sizeOf(body.paras) : () => ({ size: plainLook(t, hf).size }), shaded(body?.paras), () => place, ` in the ${kindOf(key)}`, true);
   }
   // table cells (on their own shading or their table style's), text boxes and notes
   for (const id of used) {
@@ -532,10 +533,10 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages
         const own = coveringCell(o.table, r, c);
         if (own.r !== r || own.c !== c) return;
         const fill = res.fill[r]?.[c], look = res.text[r]?.[c];
-        readable(cell.runs, (p) => ({ ...sizeOf(cell.paras)(p), color: look?.color, bold: look?.bold }), () => (fill ? hexOf(fill) : bg), () => place, ' in a table', true);
+        readable(cell.runs, (p) => ({ ...sizeOf(cell.paras)(p), color: look?.color, bold: look?.bold }), shaded(cell.paras, fill ? hexOf(fill) : bg), () => place, ' in a table', true);
       }));
-    } else if (o?.kind === 'textbox') readable(o.runs, sizeOf(o.paras), () => (o.fill ? hexOf(o.fill) : bg), () => place, ' in a text box', true);
-    else if (o?.kind === 'note') readable(o.runs, () => ({ size: noteStyle(t).size }), () => bg, () => place, o.end ? ' in an endnote' : ' in a footnote', true);
+    } else if (o?.kind === 'textbox') readable(o.runs, sizeOf(o.paras), shaded(o.paras, o.fill ? hexOf(o.fill) : bg), () => place, ' in a text box', true);
+    else if (o?.kind === 'note') readable(o.runs, () => ({ size: noteStyle(t).size }), shaded(o.paras), () => place, o.end ? ' in an endnote' : ' in a footnote', true);
   }
   return out;
 }
@@ -552,7 +553,7 @@ export function checkWorkbook(book: Workbook): Issue[] {
       if (!o.descr?.trim()) out.push(issue('alt-missing', `Picture ${pics}${on}`, { kind: 'sheet-object', sheet: si, id: o.id }));
     }
     s.charts.forEach((c, i) => {
-      if (!c.alt?.trim()) out.push(issue('alt-missing', `${c.title?.trim() ? `Chart "${c.title.trim()}"` : `Chart ${i + 1}`}${on}`, { kind: 'sheet-chart', sheet: si, id: c.id }));
+      if (!c.alt?.trim()) out.push(issue('alt-missing', `${plainTitle(c.title) ? `Chart "${plainTitle(c.title)}"` : `Chart ${i + 1}`}${on}`, { kind: 'sheet-chart', sheet: si, id: c.id }));
     });
     for (const m of s.merges) out.push(issue('merged-cells', `${cellName(m.r1, m.c1)}:${cellName(m.r2, m.c2)}${on}`, { kind: 'cell', sheet: si, row: m.r1, col: m.c1 }));
     for (const tb of s.tables) if (!tb.header) out.push(issue('table-header', `Table ${tb.name ?? ''}${on}`.replace('  ', ' '), { kind: 'cell', sheet: si, row: tb.range.r1, col: tb.range.c1 }));
