@@ -22,7 +22,7 @@ describe('a dative bond drawn at no letter of a label', () => {
     const a = doc.edit('b', () => { const l = doc.addAtom(0, 0, 6, { label }), m = doc.addAtom(L, 0, z); doc.addBond(l.id, m.id, 1, display, {}); return l; });
     return { tip: canon(labelTip(label, labelTipBonds(doc, a), undefined, labelTipJoins(doc, a))!.smiles.replaceAll('*', z === 78 ? 'Pt' : 'B')), mol: canon(molfileToSave(doc, [...doc.atoms.keys()]).molblock) };
   };
-  const both = (smiles: string) => ({ tip: canon(smiles), mol: canon(smiles) });
+  const both = (smiles: string) => { const s = canon(smiles); expect(s, smiles).not.toBeNull(); return { tip: s, mol: s }; };
 
   // (sulfoxides and sulfones, the latter by an O: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., ch. 15; the N
   // of a nitro group is N+ with no lone pair)
@@ -46,14 +46,33 @@ describe('a dative bond drawn at no letter of a label', () => {
     for (const d of ['dative', 'solid'] as const) expect(draw(label, 78, d).mol).toBe(canon(want.replace(/^B<-/, '[Pt]<-')));
   });
 
+  // (each other atom of them with a pair shares it with the N=O: Clayden, the same, ch. 7)
   it.each([['MeONO2', 'B<-O=[N+]([O-])OC'], ['Me2NNO2', 'B<-O=[N+]([O-])N(C)C']])('is from the N=O of a nitrate ester or a nitramine: %s', (label, want) => {
     expect(draw(label, 5)).toEqual(both(want));
   });
 
-  it('is as before from an amine, an ether with two oxygens and an amino alcohol', () => {
+  it('is as before from an amine and an amino alcohol', () => {
     expect(draw('H2NCH2CH2OH', 5)).toEqual(both('B<-NCCO'));
     expect(draw('MeNH2', 5)).toEqual(both('B<-NC'));
-    expect(draw('CH3OCH2CH2OCH3', 5).mol).toBe(canon('B<-COCCOC'));
+  });
+
+  // (an amine, a phosphine or a sulfide before an oxygen, whose pairs are held more tightly; hard acceptors take N before S:
+  // Miessler, Inorganic Chemistry, 5th ed., ch. 6; amino acids give metals their N: ch. 9. Phosphines keep their pair beside a C=O)
+  it.each([['HOCH2CH2NH2', 'B<-NCCO'], ['H2NCH2CO2H', 'B<-NCC(=O)O'], ['(MeO)3SiCH2CH2CH2NH2', 'B<-NCCC[Si](OC)(OC)OC'], ['O2NC6H4OCH2CH2NH2', 'B<-NCCOc1ccc([N+](=O)[O-])cc1'],
+    ['MeSO2CH2CH2NH2', 'B<-NCCS(C)(=O)=O'], ['Ph2PC(=O)Me', 'B<-P(C(C)=O)(c1ccccc1)c1ccccc1'], ['Ph2P(O)CH2PPh2', 'B<-P(CP(=O)(c1ccccc1)c1ccccc1)(c1ccccc1)c1ccccc1']])('is from the best donor of a label with several: %s', (label, want) => {
+    expect(draw(label, 5)).toEqual(both(want));
+    for (const d of ['dative', 'solid'] as const) expect(draw(label, 78, d).mol).toBe(canon(want.replace(/^B<-/, '[Pt]<-')));
+  });
+
+  it('is from the N before an S to boron, and from an O of a diether, never a carbon', () => {
+    expect(draw('PhCH2SCH2CH2NH2', 5)).toEqual(both('B<-NCCSCc1ccccc1'));
+    expect(draw('CH3OCH2CH2OCH3', 5)).toEqual(both('B<-O(C)CCOC'));
+  });
+
+  // (magnesium has no d electrons for the π bond of an alkene: the same book, ch. 13; CO2 on a metal is bound by its C or its C=O: ch. 14)
+  it('to magnesium is from the N of allylamine, and a plain line from CO2 to a metal stays at its C', () => {
+    expect(draw('CH2=CHCH2NH2', 12).mol).toContain('[NH2]->[Mg');
+    expect(draw('CO2', 78, 'solid').mol).toBe(canon('O=[C](=O)->[Pt]'));
   });
 });
 

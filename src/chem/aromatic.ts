@@ -23,8 +23,8 @@ export { ringsThroughBond };
 export function takesBonds(a: Atom, bonds: number, doc?: Doc, takesOf?: (b: Bond) => number): boolean {
   if (a.label) {
     if (a.group || isMetalAtom(a)) return true;
-    const at = new Map<number, number>(), later = doc ? laterJoinValence(doc, a.id, a.label, bonds, undefined, at, takesOf) : 0;
-    return labelOverValent(a.label, bonds - later, chargeBeside(a)).length === 0 && laterFits(a.label, bonds - later, at);
+    const at = new Map<number, number>(), now = new Map<number, number>(), later = doc ? laterJoinValence(doc, a.id, a.label, bonds, undefined, at, takesOf) : 0;
+    return labelOverValent(a.label, bonds - later, chargeBeside(a)).length === 0 && (!doc || !takesOf || (laterJoinValence(doc, a.id, a.label, bonds, undefined, now), laterFits(a.label, bonds - later, at, now)));
   }
   const max = maxValence(a.z, a.charge);
   return max === undefined || bonds <= max;
