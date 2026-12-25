@@ -592,6 +592,8 @@ describe('the chart pane', () => {
       expect(pane().style.getPropertyValue('--cpane-w')).toBe('352px');
       press('Home');
       expect([pane().style.getPropertyValue('--cpane-w'), localStorage.getItem('chart.paneWidth')]).toEqual(['', '']);
+      // (what the keys told the toolboxes is let out before the next test counts)
+      run();
     });
 
     it('during the drag (a frame at a time) and when it lets go', () => {
