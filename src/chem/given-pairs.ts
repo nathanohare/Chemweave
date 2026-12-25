@@ -263,7 +263,7 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     }
     // (nor has any alkene or arene on a main-group metal, the cod of AlCl3(cod), whatever its charge or bonds: one carbon has no bond of its own to it)
     if (opts.sideOn !== false) {
-      const beside = [...given].filter((i) => g.atoms[i].z === 6 && !d.atoms[i].charge && (d.atoms[i].hCount ?? 0) > 0 && bonds.some((b) => (b.a === i || b.b === i) && [4, 13, 31, 49, 50, 82].includes(g.atoms[other(b, i)].z)));
+      const beside = [...given].filter((i) => g.atoms[i].z === 6 && !d.atoms[i].charge && !isCarbene(g.atoms[i], bonds.reduce((t, b) => t + ((b.a === i || b.b === i) && !metal(other(b, i)) ? b.order : 0), 0)) && bonds.some((b) => (b.a === i || b.b === i) && [4, 13, 31, 49, 50, 82].includes(g.atoms[other(b, i)].z)));
       if (beside.length) d.bonds = d.bonds.filter((b) => b.order !== 9 || !beside.includes(b.a));
       for (const i of beside) given.delete(i);
     }
