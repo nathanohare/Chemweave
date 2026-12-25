@@ -6708,6 +6708,8 @@ async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
     const back = (await import('./io/pptx-read')).readPptx(data);
     // the deck's own slides, as the file was written from them (not Slide Master view's pages)
     return deck.asSaved(() => {
+      // (the zooms' pictures as the file has them)
+      refreshZooms(deck);
       const diffs: RtDifference[] = [];
       if (back.slides.length !== deck.slides.length) diffs.push({ what: 'Slides', kind: 'changed', field: 'count', before: String(deck.slides.length), after: String(back.slides.length) });
       // everything a slide holds but its drawing (compared above) and its numbers in this deck
@@ -10976,6 +10978,8 @@ function closeMasterView(): void {
   if (!d?.inMasterView) return;
   finishTyping();
   d.closeMasterView();
+  // (the zooms show their slides with the master as it is now)
+  refreshZooms(d);
   showMasterView();
 }
 
@@ -11700,12 +11704,17 @@ const PICTURE_NOT_READ = 'Not exported: the picture could not be read. Try again
 const drawnLabelsReady = (tab: Tab, slides?: number[], atMost?: number): Promise<boolean> =>
   (tab.deck ? masterLabelsReady(tab.deck, stereoReady((slides ?? tab.deck.slides.map((_s, i) => i)).flatMap((i) => slidePages(tab.deck!, i).map((p) => p.doc)), atMost), atMost) : ws.labelsReady(tab));
 
-/** Wait for what a deck's zooms show, the slides' pictures with effects and stereo labels first, so each zoom's picture is drawn with them. */
-async function zoomPicturesReady(tab: Tab): Promise<void> {
-  if (!tab.deck || !hasZooms(tab.deck)) return;
+/**
+ * Wait for what a deck's zooms show, the slides' pictures with effects and stereo labels first, so each zoom's picture is
+ * drawn with them; false when some labels could not be worked out in time.
+ */
+async function zoomPicturesReady(tab: Tab): Promise<boolean> {
+  if (!tab.deck || !hasZooms(tab.deck)) return true;
   await fxPicturesReady(tabPictures(tab));
-  await drawnLabelsReady(tab);
+  // (the slides themselves: a zoom shows a canvas slide whole, not the pages it is exported as)
+  const labels = await ws.labelsReady(tab);
   await zoomsReady(tab.deck);
+  return labels;
 }
 
 async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> {
@@ -11716,9 +11725,9 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (the name now: the Save As window below can be open while another tab comes to the front)
   const name = tab.name;
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
-  await zoomPicturesReady(tab);
+  const zooms = await zoomPicturesReady(tab);
   await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
-  const labels = await drawnLabelsReady(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined);
+  const drawn = await drawnLabelsReady(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined), labels = zooms && drawn;
   // (another tab chosen meanwhile: what is exported would no longer be this tab's)
   if (focusTab() !== tab) return;
   let pages: PdfPage[];
@@ -11805,11 +11814,12 @@ async function printNow(): Promise<void> {
   if (ws.active.mode === 'sheet') await loadSheetMode();
   // (a canvas live beside another tab in split screen, once clicked, is the one printed: focusTab)
   const tab = focusTab();
+  let zooms = true;
   if (!sheetActive()) {
     await fxPicturesReady(tabPictures(tab));
-    await zoomPicturesReady(tab);
+    zooms = await zoomPicturesReady(tab);
   }
-  const labels = await drawnLabelsReady(tab);
+  const drawn = await drawnLabelsReady(tab), labels = zooms && drawn;
   if (focusTab() !== tab) return;
   if (!labels) flash(STEREO_LEFT_OUT, 8000);
   const src = printSource(tab);
@@ -12075,9 +12085,9 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     ...(deck ? [] : [{ name: 'keep', label: 'Keep the drawing inside (PNG, SVG, EMF)', type: 'checkbox' as const, value: String(keepDrawingInPictures), help: PICTURE_DRAWING_HELP }]),
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
-  await zoomPicturesReady(tab);
+  const zooms = await zoomPicturesReady(tab);
   await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
-  const labels = await drawnLabelsReady(tab, deck ? [deck.index] : undefined);
+  const drawn = await drawnLabelsReady(tab, deck ? [deck.index] : undefined), labels = zooms && drawn;
   if (focusTab() !== tab) return;
   // (what the Save As window below may let change: another tab can come to the front while it is open, and the
   // window's drawing is one object that tabs swap their contents into. So the name, the drawing and the

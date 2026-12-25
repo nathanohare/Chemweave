@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Slides: a zoom inside a zoomed slide saved from Slide Master view, a zoom a trigger has moved, and what a save waits for
 // (coordinators #2523). What is expected is what each command says it does; no chemistry values.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /** What a slide is painted as here: its number and its zooms' pictures. */
 vi.mock('../src/deck/slide-view', async (orig) => ({
@@ -14,14 +14,13 @@ vi.mock('../src/deck/slide-view', async (orig) => ({
 vi.mock('../src/render/canvas-url', async (orig) => ({ ...(await orig<typeof import('../src/render/canvas-url')>()), canvasPngUrl: (c: { said?: string }) => `data:image/png;base64,${btoa(c.said ?? '')}` }));
 vi.mock('../src/render/images', async (orig) => ({ ...(await orig<typeof import('../src/render/images')>()), imageLoading: () => false, picturesDecoded: async () => undefined }));
 
-import { Doc, applyBase, type Caption } from '../src/model';
-
 import { Doc } from '../src/model';
 import { newAnim } from '../src/deck/animation';
 import { Deck } from '../src/deck/deck';
 import { Player } from '../src/deck/playback';
 import * as Z from '../src/deck/zoom';
 import { newDocument } from '../src/document/document';
+import { setStereoEngine } from '../src/chem/off-screen-stereo';
 import { pptxOptionsWith } from '../src/io/office-options';
 import { Workspace } from '../src/workspace';
 
@@ -94,24 +93,59 @@ describe('Zoom Out to a zoom that a trigger has moved', () => {
   });
 });
 
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
+/** A workspace with a presentation of three slides, slide 1 zooming to slide 2 and that to slide 3. */
+function saving() {
+  const ws = new Workspace(new Doc(), {
+    leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {}, measure: (t: string, s: number) => t.length * s * 0.5,
+    pptx: pptxOptionsWith({ png: async () => PNG, svgToPng: async () => PNG, chemdraw: () => false }),
+    sheets: { read: async () => { throw new Error('no'); }, write: async () => '' },
+    documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array() },
+  } as never);
+  const tab = ws.newSlides(), d = tab.deck!;
+  d.addSlide('blank');
+  d.addSlide('blank');
+  for (const [on, to] of [[0, 1], [1, 2]]) d.docOf(on).edit('Zoom', () => { d.docOf(on).addShape({ kind: 'picture', x1: 0, y1: 0, x2: 10, y2: 10, src: src('old'), link: `#slide=${d.slides[to].id}`, zoom: {} } as never); });
+  return { ws, tab, d };
+}
+
 describe('Saving a presentation with zooms', () => {
+  afterEach(() => { setStereoEngine(null); vi.restoreAllMocks(); });
   it('waits for the stereo labels before the zooms are drawn again', async () => {
-    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
-    const ws = new Workspace(new Doc(), {
-      leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {}, measure: (t: string, s: number) => t.length * s * 0.5,
-      pptx: pptxOptionsWith({ png: async () => PNG, svgToPng: async () => PNG, chemdraw: () => false }),
-      sheets: { read: async () => { throw new Error('no'); }, write: async () => '' },
-      documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array() },
-    } as never);
-    const tab = ws.newSlides(), d = tab.deck!;
-    d.addSlide('blank');
-    d.addSlide('blank');
-    for (const [on, to] of [[0, 1], [1, 2]]) d.docOf(on).edit('Zoom', () => { d.docOf(on).addShape({ kind: 'picture', x1: 0, y1: 0, x2: 10, y2: 10, src: src('old'), link: `#slide=${d.slides[to].id}`, zoom: {} } as never); });
+    const { ws, tab, d } = saving();
     // (the zoom inside a zoomed slide is still the old one when the labels are asked for)
     const seen: string[] = [];
     vi.spyOn(ws, 'labelsReady').mockImplementation(async () => { seen.push(text(d, 1)); return true; });
     await ws.encode(tab, 'Show.pptx');
-    expect(seen).toEqual(['old']);
+    expect(seen[0]).toBe('old');
     expect(text(d, 1)).toMatch(/^2/);
+  });
+  /** One stereocenter with its label shown, on slide 3; the engine is asked about each drawing once. */
+  const withCenter = (d: Deck) => {
+    const asked: string[] = [];
+    const engine: Parameters<typeof setStereoEngine>[0] = async (jobs) => jobs.map((j) => { asked.push(JSON.stringify(j)); return { ok: true, atoms: [[0, 'S']], bonds: [] }; });
+    d.docOf(2).edit('Draw', () => {
+      const c = d.docOf(2).addAtom(100, 100, 6, { showStereo: true }).id;
+      d.docOf(2).addBond(c, d.docOf(2).addAtom(114, 100, 17).id, 1, 'wedge');
+      d.docOf(2).addBond(c, d.docOf(2).addAtom(93, 112, 6).id);
+      d.docOf(2).addBond(c, d.docOf(2).addAtom(93, 88, 9).id);
+    });
+    setStereoEngine(engine);
+    return asked;
+  };
+  it('has the labels worked out as the drawing style picked in Slide Master view draws them', async () => {
+    const { ws, tab, d } = saving();
+    withCenter(d);
+    d.openMasterView();
+    d.setDrawingStyle({ ...d.master.drawing, bondLength: d.master.drawing.bondLength / 2 }, 'restyle');
+    await ws.labelsReady(tab);
+    // (as the save paints them, with nothing left to ask)
+    expect(d.asSaved(() => [...d.docOf(2).atoms.values()].map((a) => d.docOf(2).stereo?.atom(a.id) ?? '')[0])).toBe('S');
+  });
+  it('asks again for the labels of what was drawn while the pictures loaded', async () => {
+    const { ws, tab } = saving();
+    let n = 0;
+    vi.spyOn(ws, 'labelsReady').mockImplementation(async () => ++n === 1);
+    expect((await ws.encode(tab, 'Show.pptx')).note).toMatch(/labels could not be calculated/);
   });
 });
