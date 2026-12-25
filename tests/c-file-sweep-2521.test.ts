@@ -21,18 +21,25 @@ const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 
 
 describe('a chart\'s data in a ChemDraw file saved here, damaged since', () => {
   it('is left out, its picture kept', () => {
-    const saved = (chart: unknown) => {
+    const saved = (chart: unknown, math?: unknown) => {
       const doc = new Doc();
-      doc.edit('Insert', () => { doc.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 300, y2: 200, src: `data:image/png;base64,${btoa(String.fromCharCode(...PNG))}`, px: { w: 40, h: 30 }, chart } as never); });
-      return [...readCdxml(writeCdxml(doc)).doc.shapes.values()].find((x) => x.kind === 'picture');
+      doc.edit('Insert', () => { doc.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 300, y2: 200, src: `data:image/png;base64,${btoa(String.fromCharCode(...PNG))}`, px: { w: 40, h: 30 }, chart, math } as never); });
+      const { doc: got, stats } = readCdxml(writeCdxml(doc));
+      said = (stats.notes ?? []).some((n) => n.includes('damaged'));
+      return [...got.shapes.values()].find((x) => x.kind === 'picture');
     };
+    let said = false;
     const box = newChartBox('column', 300, 200);
     expect(saved(box)?.chart?.chart.kind).toBe('column');
+    expect(said).toBe(false);
     for (const bad of [{ ...box, chart: { ...box.chart, series: 7 } }, { ...box, cells: [7] }, { ...box, chart: { ...box.chart, x: null } }, { ...box, cells: [[{}]] }]) {
       const got = saved(bad);
       expect(got, JSON.stringify(bad).slice(0, 80)).toBeTruthy();
-      expect(got!.chart).toBeUndefined();
+      expect([got!.chart, said]).toEqual([undefined, true]);
     }
+    // (an equation's too)
+    expect([saved(undefined, { tex: 'E=mc^2', size: 12, color: '#ff0000' })?.math?.tex, said]).toEqual(['E=mc^2', false]);
+    for (const bad of [{ tex: 'x', size: 10, font: 7 }, { tex: 'x', size: 10, color: 7 }, { tex: 'x', size: '10' }, { tex: 'x' }]) expect([saved(undefined, bad)?.math, said], JSON.stringify(bad)).toEqual([undefined, true]);
   });
 });
 
@@ -51,6 +58,25 @@ describe('a table cell that an .odt file repeats', () => {
     expect(new Set(refs).size).toBe(6);
     for (const id of refs) expect(doc.objects[id]).toMatchObject({ kind: 'ref', target: expect.any(Number) });
   });
+
+  it('holds no more text than a table may, and opens quickly', () => {
+    const NS = 'office style text table'.split(' ').map((n) => `xmlns:${n}="urn:oasis:names:tc:opendocument:xmlns:${n}:1.0"`).join(' ');
+    const read = (rows: number, name: string, text: string) => {
+      const body = `<table:table><table:table-column table:number-columns-repeated="10"/><table:table-row table:number-rows-repeated="${rows}"><table:table-cell table:number-columns-repeated="10"><text:p>See <text:sequence-ref text:ref-name="${name}" text:reference-format="category-and-value">${text}</text:sequence-ref></text:p></table:table-cell></table:table-row></table:table>`
+        + '<text:p>Figure <text:sequence text:ref-name="ref1" text:name="Figure" text:formula="ooow:Figure+1" style:num-format="1">1</text:sequence></text:p>';
+      const { doc } = readOdt(zipFiles([['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false], ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS}><office:body><office:text>${body}</office:text></office:body></office:document-content>`), true]]));
+      const o = Object.values(doc.objects).find((x) => x.kind === 'table')!;
+      return { doc, text: o.kind === 'table' ? o.table.rows.reduce((n, r) => n + r.reduce((m, c) => m + c.runs.reduce((q, x) => q + x.text.length, 0), 0), 0) : -1 };
+    };
+    // (a reference that goes nowhere is its text, 100,000 characters in each of 10,000 cells)
+    const long = read(1000, 'none', 'x'.repeat(100_000)).text;
+    expect(long).toBeGreaterThan(100_000);
+    expect(long).toBeLessThan(65_000_000);
+    // (thousands of live ones cost no more each than a hundred do)
+    const time = (rows: number) => { const { doc } = read(rows, 'ref1', 'Figure 1'); const t = performance.now(); fieldTexts(doc); return performance.now() - t; };
+    time(10);
+    expect(time(900)).toBeLessThan(1000);
+  }, 60_000);
 });
 
 describe('a structure on a PowerPoint layout', () => {

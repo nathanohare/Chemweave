@@ -1972,7 +1972,7 @@ class OdtReader {
         seen.add(r.obj);
         const o = this.b.objects[r.obj];
         if (!o) continue;
-        w += o.kind === 'picture' ? o.src.length : JSON.stringify(o).length;
+        w += o.kind === 'picture' ? o.src.length : JSON.stringify(o).length + this.captions.weight(o);
         if ('runs' in o && Array.isArray(o.runs)) add(o.runs);
         else if (o.kind === 'table') {
           for (const row of o.table.rows) for (const c of row) add(c.runs);

@@ -67,6 +67,8 @@ import { wedgeEnd } from '../chem/stereo';
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
 /** Said on opening a chair saved here with a wedge drawn by hand that disagrees with its shape: neither is changed. */
 export const CHAIR_WEDGE_KEPT_NOTE = 'A wedge or hash on a ring drawn as a chair disagrees with the ring\'s shape. Both are kept as drawn: check it, as the configuration is not clear.';
+/** Said when a chart's or an equation's own data in the file is damaged. */
+const DAMAGED_DATA_NOTE = 'The data of a chart or equation in this file is damaged, so it came in as a picture.';
 /** Said of a file with a mass number on one of several like atoms inside a group label (an O of CO2H), which the label can't show. */
 export const INNER_ISOTOPE_NOTE = 'A label has a mass number on one of its inner atoms that can\'t be shown there, so formulas and exports leave it out. To keep it, use Expand Label and set the isotope on that atom.';
 /** What is said of a label whose mass number is on an atom of an abbreviation in it, ¹⁸O in OAc. */
@@ -1946,18 +1948,17 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
                 extra = pictureSettings(got);
               }
             } catch { extra = {}; }
-            let chart: ChartBox | undefined;
-            try {
-              const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === CHART_TAG)?.getAttribute('Value');
-              const got = tag ? JSON.parse(tag) as ChartBox : undefined;
-              if (got && soundChart(got)) chart = freshBox(withoutBook(got));
-            } catch { chart = undefined; }
-            let math: ShapeMath | undefined;
-            try {
-              const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === MATH_TAG)?.getAttribute('Value');
-              const got = tag ? JSON.parse(tag) as ShapeMath : undefined;
-              if (typeof got?.tex === 'string' && got.size > 0) math = got;
-            } catch { math = undefined; }
+            // (the data of a chart or equation saved here, each part of it sound; else it is the picture alone, and that is said)
+            const kept = <T>(name: string, sound: (got: T) => boolean): T | undefined => {
+              const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === name)?.getAttribute('Value');
+              if (!tag) return undefined;
+              try { const got = JSON.parse(tag) as T; if (sound(got)) return got; } catch { /* cut off */ }
+              if (!(stats.otherNotes ?? []).includes(DAMAGED_DATA_NOTE)) other(DAMAGED_DATA_NOTE);
+              return undefined;
+            };
+            const box = kept<ChartBox>(CHART_TAG, soundChart);
+            let chart = box && freshBox(withoutBook(box));
+            let math = kept<ShapeMath>(MATH_TAG, (got) => soundShapeField('math', got) && got.size > 0);
             let fx: PictureFx | undefined;
             try {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === PICTURE_FX_TAG)?.getAttribute('Value');
