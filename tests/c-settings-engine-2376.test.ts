@@ -211,6 +211,23 @@ describe('what the second outside review of this group found', () => {
     expect(newThemeId([theme('mine-1-ab12'), theme('mine-4-00ff')])).toMatch(/^mine-5-/);
   });
 
+  it('keeps a service with the model and address it is reached by, and the two whole-document flags, together', async () => {
+    await (await tab()).save({ ai: { provider: 'openai', model: 'gpt-x', base: '', localOnly: false, assistant: true, sendDocument: false, keepDocument: false } });
+    const [a, b] = await both();
+    // (one tab moves to a local service, the other picks a model for the service they both had)
+    await a.save({ ai: { ...a.s.ai, provider: 'ollama', model: 'llama-y', base: 'http://localhost:11434/v1' } });
+    await b.save({ ai: { ...b.s.ai, model: 'gpt-z' } });
+    // (the last tab to choose has its three, never the other tab's service with this tab's model)
+    expect(stored().ai).toMatchObject({ provider: 'openai', model: 'gpt-z', base: '' });
+    // (the same of the two flags that stand for one choice of three: "once", "from then on" or "always")
+    const [c, d] = await both();
+    await c.save({ ai: { ...c.s.ai, sendDocument: true, keepDocument: true } });
+    await d.save({ ai: { ...d.s.ai, sendDocument: true, keepDocument: false } });
+    // (the last tab's pair, "once", never the one tab's "from then on" with the other's flag)
+    expect(stored().ai.sendDocument).toBe(true);
+    expect(stored().ai.keepDocument ?? false).toBe(false);
+  });
+
   it('keeps colored ink whose solid patch is too small for a card, however much of that ink there is', () => {
     const width = 700, height = 300, n = width * height;
     const p: Pixels = { width, height, data: new Uint8ClampedArray(n * 4) };

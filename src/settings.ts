@@ -826,17 +826,31 @@ const BY_FIELD: ReadonlySet<string> = new Set(['hotkeys', 'nicknames', 'guides',
 const BY_NAME: ReadonlySet<string> = new Set(['templates', 'slideThemes', 'palettes', 'myStyles', 'darkPalettes', 'highlightLooks', 'formatFavorites', 'quickParts', 'dictionary', 'replacements']);
 /** Settings that say something only together: a style, and what is changed in it. */
 const TOGETHER: readonly (readonly string[])[] = [['citeStyle', 'citeOptions']];
+/**
+ * Fields of a group that say something only together, so that two tabs never make a pair that neither of them chose:
+ * a service with the model and address it is reached by, and the two flags that stand for one choice of three
+ * (whether the whole document is sent once, from then on, or always).
+ */
+const FIELDS_TOGETHER: Readonly<Record<string, readonly (readonly string[])[]>> = { ai: [['provider', 'model', 'base'], ['sendDocument', 'keepDocument']] };
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 /** `theirs` with what was changed from `was` to `now`, field by field. */
-function withFields(theirs: unknown, was: unknown, now: unknown): unknown {
+function withFields(theirs: unknown, was: unknown, now: unknown, together: readonly (readonly string[])[] = []): unknown {
   // (a group of choices this window or the other has none of yet, a shortcut context nobody has
   // changed here, stands for an empty one: what the other tab put in it is kept)
   if (!isMap(now) && !isMap(was)) return now;
   if (!isMap(theirs) && !isMap(now)) return now;
   const they = isMap(theirs) ? theirs : {}, had = isMap(was) ? was : {}, has = isMap(now) ? now : {};
   const out = new Map(Object.entries(they));
+  // (a set of fields that say something only together: changed here, they are all taken from here, so that the
+  // other tab's service is never left with this tab's model, or one choice of three with neither tab's answer)
+  for (const unit of together) {
+    if (!unit.some((f) => JSON.stringify(had[f]) !== JSON.stringify(has[f]))) continue;
+    for (const f of unit) { if (Object.hasOwn(has, f)) out.set(f, has[f]); else out.delete(f); }
+  }
+  const asOne = new Set(together.flat());
   for (const f of new Set([...Object.keys(had), ...Object.keys(has)])) {
+    if (asOne.has(f)) continue;
     const a = Object.hasOwn(had, f) ? had[f] : undefined, b = Object.hasOwn(has, f) ? has[f] : undefined;
     if (JSON.stringify(a) === JSON.stringify(b)) continue;
     // (emptied here: the fields this window had go, and what the other tab put there stays; the group goes only when nothing is left)
@@ -898,7 +912,7 @@ function saveBesideOtherTabs(text: string): void {
       if (!changed(k)) {
         if (TOGETHER.some((l) => l.includes(k) && l.some(changed))) continue;
         if (t === undefined) delete out[k]; else out[k] = read(t);
-      } else if (BY_FIELD.has(k)) out[k] = withForced(withFields(read(t), read(was.get(k)), read(now.get(k))), read(now.get(k)), fields);
+      } else if (BY_FIELD.has(k)) out[k] = withForced(withFields(read(t), read(was.get(k)), read(now.get(k)), FIELDS_TOGETHER[k] ?? []), read(now.get(k)), fields);
       else if (BY_NAME.has(k)) out[k] = withThings(read(t), read(was.get(k)), read(now.get(k)));
       else continue;
       theirs.add(k);
