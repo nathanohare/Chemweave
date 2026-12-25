@@ -1,4 +1,4 @@
-Fixed: Document: a line typed after Shift+Enter under a table is a paragraph of its own in the Navigation pane, the contents and Outline, so a heading there is listed, folds and moves by itself.
+Fixed: Document: a line typed after Shift+Enter under a table is a paragraph of its own in the Navigation pane, the contents and Outline, so a heading there is listed, folds and moves on its own.
 Fixed: Document: a line after Shift+Enter under a reference list or a contents list is a paragraph of its own in an .rtf file, as it is in the document.
 Fixed: Document: Outline's Show First Line Only leaves out the lines after Shift+Enter in body text.
 Fixed: Document: a change to a style is passed on to the styles based on it, as in Word. What those styles set themselves stays. A style you made that names no other is based on Normal.

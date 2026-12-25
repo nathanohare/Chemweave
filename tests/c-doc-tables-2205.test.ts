@@ -19,6 +19,7 @@ import * as rt from '../src/richtext';
 import type { ParaStyle, TextRun } from '../src/model';
 
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
 const H1: ParaStyle = { style: 'Heading1' };
 /** A document of these paragraphs: text or an object's id, each with its settings. */
 const text = (ps: [string | number, ParaStyle?][], objects: Record<number, DocObject> = {}): DocText => ({
