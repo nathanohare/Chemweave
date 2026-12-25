@@ -18,7 +18,7 @@ import {
   type PivotTable, type PivotFn, type ShowAs, type PivotValueField, type PivotSource,
   fieldItems, hiddenList, hidesItem, itemKey, newPivotId, valueCaption, valueNames,
 } from '../sheet/pivot';
-import { reportOf, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
+import { isTableOnSheet, reportOf, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
 import { sourceOf, hiddenItems } from '../sheet/pivot';
 
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -84,8 +84,9 @@ function sourceFor(wb: Workbook, s: Sheet, pt: PivotTable): { src: PivotSource; 
   // a table's or defined name's name stays a name; a block is its cells and sheet
   const isName = /^[\p{L}_\\][\p{L}\p{M}\p{Nd}_.?\\]*$/u.test(text) && !/^[A-Za-z]{1,3}\d+$/.test(text);
   const R: Range = { ...at.range, r2: at.range.r1 + src.records.length };
-  const scoped = sheetName(text);
-  const ws = scoped ? `<worksheetSource name="${xmlAttr(scoped.name)}" sheet="${xmlAttr(scoped.sheet)}"/>` : isName ? `<worksheetSource name="${xmlAttr(text)}"/>` : `<worksheetSource ref="${rangeName(R)}" sheet="${xmlAttr(at.sheet.name)}"/>`;
+  // (a table's name has no sheet in Excel's files)
+  const scoped = sheetName(text), own = !!scoped && !isTableOnSheet(wb, scoped);
+  const ws = scoped ? `<worksheetSource name="${xmlAttr(scoped.name)}"${own ? ` sheet="${xmlAttr(scoped.sheet)}"` : ''}/>` : isName ? `<worksheetSource name="${xmlAttr(text)}"/>` : `<worksheetSource ref="${rangeName(R)}" sheet="${xmlAttr(at.sheet.name)}"/>`;
   return { src, xml: `<cacheSource type="worksheet">${ws}</cacheSource>`, ...(isName || scoped ? {} : { end: R.r2 }) };
 }
 
@@ -345,9 +346,10 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
  * Excel's block may end above ours; a name stays a name. Hidden items count only on fields placed
  * on an axis, and only items the file's cache still lists (`items`: each field's shared items, by
  * key): the writer leaves the others out. Anything else Excel changed makes them differ.
- * `wroteEnd`: the last row of the block as written (the model keeps it), when known.
+ * `wroteEnd`: the last row of the block as written (the model keeps it), when known. `isTable`: whether a name
+ * with a sheet before it is a table's, which means the same without the sheet, as another program may write it.
  */
-export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, readonly string[]>, wroteEnd?: number): boolean {
+export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, readonly string[]>, wroteEnd?: number, isTable?: (own: { sheet: string; name: string }) => boolean): boolean {
   // (with what Excel can change and its file says: the layout, subtotals, grand totals, where the
   // values go, the sort, the text for empty cells and the value fields' names)
   const axisOf = (p: PivotTable) => new Set([...p.rows, ...p.cols, ...p.filters]);
@@ -370,7 +372,10 @@ export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Recor
     // (and, where the file says where ours was written to end, Excel's ending anywhere else was
     // Excel's change: a source shortened over rows that hold records is Excel's, coordinators #773)
     if (wroteEnd !== undefined && y.range.r2 !== Math.min(wroteEnd, x.range.r2)) return false;
-  } else if (x || y || a.source.trim().replace(/^=/, '').toLowerCase() !== b.source.trim().replace(/^=/, '').toLowerCase()) return false;
+  } else {
+    const named = (p: PivotTable) => { const text = p.source.trim().replace(/^=/, ''), own = sheetName(text); return (own && isTable?.(own) ? own.name : text).toLowerCase(); };
+    if (x || y || named(a) !== named(b)) return false;
+  }
   // the hidden items, in any order
   const axis = new Set([...a.rows, ...a.cols, ...a.filters]);
   const hidden = (p: PivotTable) => Object.keys(p.hidden).filter((f) => axis.has(f)).sort()

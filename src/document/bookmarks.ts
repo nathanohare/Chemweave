@@ -278,8 +278,13 @@ export function withoutTaken(t: DocText, taken: ParaStyle[]): DocText {
   const known = new Map<TextRun[], ReturnType<typeof ownHeads>>();
   const heads = (runs: TextRun[]) => { let h = known.get(runs); if (!h) known.set(runs, (h = ownHeads(runs))); return h; };
   const f = (p: ParaStyle, i: number, runs: TextRun[]): ParaStyle => { const left = p ? withoutMarks(p, held) : p; return left !== p && heads(runs)[i] === 'del' ? p : left; };
-  const paras = t.paras.map((p, i) => f(p, i, t.runs)), objects = innerParas(t.objects, f);
-  return paras.some((p, i) => p !== t.paras[i]) || objects !== t.objects ? { ...t, paras, objects } : t;
+  // (the headers and footers too: text moved from one into the other)
+  const { hf, paras: own } = innerMapped({ ...t, objects: {} }, (x) => {
+    const ps = x.paras?.map((p, i) => f(p, i, x.runs));
+    return ps?.some((p, i) => p !== x.paras![i]) ? { ...x, paras: ps } : x;
+  });
+  const paras = own.map((p, i) => f(p, i, t.runs)), objects = innerParas(t.objects, f);
+  return hf !== t.hf || paras.some((p, i) => p !== t.paras[i]) || objects !== t.objects ? { ...t, hf, paras, objects } : t;
 }
 
 /**

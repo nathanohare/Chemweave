@@ -13,7 +13,7 @@ import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
 import { newId } from '../si/ids';
 import { WORD_ENDS } from '../text/chemtext';
-import { MENTION, STRUCT, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
+import { MENTION, STRUCT, isWritableRef, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
 
 export interface SiRichHost {
   /** How a link shows: a mention as its compound's ID ("2b"), citations as numbers. */
@@ -220,7 +220,8 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
       return;
     }
     if (!(node instanceof HTMLElement)) return;
-    if (node.dataset.ref) { begin().runs.push({ text: '', ...f, ref: node.dataset.ref }); return; }
+    // (an id no SI text can hold, dropped in from another page: its words, not a link)
+    if (node.dataset.ref && isWritableRef(node.dataset.ref)) { begin().runs.push({ text: '', ...f, ref: node.dataset.ref }); return; }
     // (a break with nothing after it in its paragraph is the browser's own, to keep the line open)
     if (node.tagName === 'BR') { if (following(node)) breaks++; return; }
     const k = TAGS[node.tagName];
@@ -231,7 +232,9 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
     // a browser's own formatting (bold set with a style rather than a tag)
     const st = node.style;
     if (st.fontWeight === 'bold' || Number(st.fontWeight) >= 600) g.bold = true;
+    else if (st.fontWeight === 'normal' || (st.fontWeight && Number(st.fontWeight) < 600)) delete g.bold;
     if (st.fontStyle === 'italic') g.italic = true;
+    else if (st.fontStyle === 'normal') delete g.italic;
     if (/underline/.test(st.textDecoration)) g.underline = true;
     if (st.verticalAlign === 'super') g.valign = 'super';
     else if (st.verticalAlign === 'sub') g.valign = 'sub';
@@ -369,7 +372,7 @@ export class SiRichBox {
     el.addEventListener('input', (e) => {
       // (a word just finished: its chemistry formatted, H2SO4 → H₂SO₄)
       const ie = e as InputEvent;
-      if ((ie.inputType === 'insertText' && ie.data && WORD_ENDS.includes(ie.data))) formatTyped(el);
+      if ((ie.inputType === 'insertText' && ie.data && WORD_ENDS.includes(ie.data))) formatTyped(el, ie.data);
       if (ie.inputType === 'insertParagraph') splitObjectLine(el);
       this.empty(); this.later(); this.offerMentions(); this.spellLater();
     });
@@ -381,6 +384,8 @@ export class SiRichBox {
     el.addEventListener('paste', (e) => {
       // pasted text keeps its bold, italics, sub- and superscripts (from Word or MestReNova), nothing else
       e.preventDefault();
+      // (a box locked for now, still being read or that couldn't be read, or in a project open read-only: nothing goes in, as nothing can be typed)
+      if (el.contentEditable === 'false') return;
       // (a bare U+FFFC, copied from a document with a picture or equation in it, is left out)
       const raw = e.clipboardData?.getData('text/plain') ?? '';
       const plain = raw.replace(/\uFFFC/g, '');

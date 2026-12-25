@@ -9,7 +9,7 @@ import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { withStack, layoutText, type Glyphs, type LaidLine, type Measure } from '../text/layout';
 import { continuesLine, fitParas, lineGroups, listInfo, paraCount, splitParagraphs } from '../text/paragraphs';
-import { COMPOUND, fieldTexts, styleOf, type DocObject, type DocText, type NamedStyle, type TocLook } from './document';
+import { COMPOUND, fieldTexts, ownParagraph, styleOf, type DocObject, type DocText, type NamedStyle, type TocLook } from './document';
 import { SEQ_HIDDEN_TEXT } from './seq-hidden';
 import { outsideQuotes } from './index-toa';
 import { parseRev } from './revisions';
@@ -84,9 +84,9 @@ export function tocEntries(t: DocText, levels = 3, shown?: Map<number, string>):
   let lists: ReturnType<typeof listInfo> | null = null;
   // each paragraph's first line: a heading's line after a line break (Shift+Enter, `soft`) is one
   // paragraph with it, as Word has it, so it goes in that heading's entry, which links to its first line
-  const head: number[] = [];
+  const head: number[] = [], own = ownParagraph(t);
   paras.forEach((ps, p) => {
-    head[p] = p > 0 && continuesLine(paras[p - 1], ps) ? head[p - 1] : p;
+    head[p] = p > 0 && !own(p) && !own(p - 1) && continuesLine(paras[p - 1], ps) ? head[p - 1] : p;
     const level = styleOf(t, ps).outline;
     if (!level || level > levels) return;
     // fields in a heading (a compound's number) show what they show in the text; figures, note
@@ -270,8 +270,8 @@ export function tocIsPart(instr: string): boolean {
 
 /** A page number as a list's line ends with one (12, iv, S3, 4-2, passim). */
 const PAGE_LABEL = /^(?:(?:[a-z]{0,3}\d{1,6}|[ivxlcdm]{1,10})(?:[-\u2013][a-z]{0,3}\d{1,6})?|passim)$/i;
-/** One, or a range of small Roman ones (iv-vi). */
-export const isPageLabel = (s: string): boolean => PAGE_LABEL.test(s) || /^[ivxl]{1,10}[-\u2013][ivxl]{1,10}$/.test(s);
+/** One, or a range of Roman ones (iv-vi, IV-VI). */
+export const isPageLabel = (s: string): boolean => PAGE_LABEL.test(s) || /^(?:[ivxl]{1,10}[-\u2013][ivxl]{1,10}|[IVXL]{1,10}[-\u2013][IVXL]{1,10})$/.test(s);
 /** A heading's number typed before it (2, 2.1). */
 const HEAD_NUMBER = /^\d[\d.]{0,20}[.)]?(?=\s|$)/;
 /** A line's letters and digits, as lines are compared; a sign on its own in brackets, as (+)- and (−)-menthol have, tells two apart. */
@@ -325,7 +325,7 @@ export function tofEntries(t: DocText, name: string, shown?: Map<number, string>
     if (at && !text.some((r) => r.obj !== undefined)) return;
     const runs = splitParagraphs(text);
     // (a caption's line after a line break, Shift+Enter, is one paragraph with it, as in the contents: one entry, a space between)
-    for (const lines of lineGroups(fitParas(paras, runs.length))) {
+    for (const lines of lineGroups(fitParas(paras, runs.length), ownParagraph({ runs: text, objects: t.objects }))) {
       // (text marked deleted left out, as for the contents: the caption as it will read)
       const pr = lines.flatMap((k, i): TextRun[] => (i ? [{ text: ' ' }, ...runs[k]] : runs[k])).filter((r) => parseRev(r.rev)?.kind !== 'del');
       if (pr.some((r) => r.obj !== undefined && caption(t.objects[r.obj]))) {

@@ -164,6 +164,8 @@ export interface Glyphs {
   unkerned?: true;
   /** Extra width each space gets in a justified line. */
   spread?: number;
+  /** Extra width between two Chinese or Japanese characters in a justified line (stretchesAt). */
+  wide?: number;
   /** A figure, table or field (documents): its id. Its one character isn't drawn. */
   obj?: number;
   /** What a field shows (a figure number, a page number). */
@@ -212,6 +214,8 @@ export interface LaidLine {
   band?: [number, number];
   /** The last line of its paragraph. */
   last: boolean;
+  /** Its paragraph's shading, and where that starts and ends on this line, from the start indent to the end one. */
+  shade?: { color: string; x1: number; x2: number };
   /** A line of a block that a field shows (a bibliography): the field's id. */
   block?: number;
   /** A table's row (the table is `block`): which row it is. */
@@ -426,8 +430,30 @@ function segments(runs: TextRun[], defaultSize: number, n: number, sc = SCRIPTS,
 const WIDE = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Bopo}\u3000-\u303f\u30fb\u30fc\u3200-\u33ff\uff01-\uff9f\uffe0-\uffe6]/u;
 const NO_BREAK_BEFORE = /[\s\p{M}、。〉》」』】〕〗〙〛〞〟，．：；！？）］｝｠｡｣､･ﾞﾟ々〻゛゜ゝゞ・ー〜゠ヽヾぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶ\u31f0-\u31ff\uff67-\uff70,.:;!?)\]}\/|"'’”»›…‥‼⁇⁈⁉\-‐‑–—%‰°℃℉′″％￠¢\u00ad\u200b-\u200d\u2060\ufeff\ufffc]/u;
 const NO_BREAK_AFTER = /[〈《「『【〔〖〘〚〝（［｛｟｢([{"'‘“«‹$£¥€№±＄￡￥￦\u00a0\u00ad\u2007\u200d\u202f\u2011\u2060\ufeff]/u;
+/** Marks that go on the character before them: accents, and the kana's voicing marks. */
+const JOINED = /[\p{M}ﾞﾟ゛゜]/u;
 /** A quick look for such text, a code unit at a time, so other text is not gone through for it (Hangul, which has spaces between words, is caught too and left as it is). */
 const MAYBE_WIDE = /[\u2e80-\ufaff\uff00-\uffef\ud840-\ud8bf]/;
+
+/** Brackets that open, and what stays close to the character before it (closing brackets, commas, full stops, question marks and the like). */
+const OPENS = /[〈《「『【〔〖〘〚〝（［｛｟｢]/;
+const STAYS_CLOSE = /[、。〉》」』】〕〗〙〛〞〟，．！？：；）］｝｠｡｣､]/;
+
+/**
+ * Whether a justified line may be stretched before the character at `i`: between two Chinese or Japanese
+ * ones, but not just inside a bracket, nor before a comma or full stop
+ * (the W3C's Requirements for Japanese Text Layout, on where a line may be spaced out).
+ */
+export function stretchesAt(text: string, i: number): boolean {
+  if (i <= 0 || i >= text.length) return false;
+  const low = (k: number): boolean => { const c = text.charCodeAt(k); return c >= 0xdc00 && c <= 0xdfff; };
+  if (low(i)) return false;
+  // (a character with a mark on it counts as itself)
+  let b = i - 1;
+  while (b > 0 && JOINED.test(text[b])) b--;
+  const prev = low(b) ? text.slice(Math.max(0, b - 1), b + 1) : text[b], ch = low(i + 1) ? text.slice(i, i + 2) : text[i];
+  return WIDE.test(prev) && WIDE.test(ch) && !JOINED.test(ch) && !OPENS.test(prev) && !STAYS_CLOSE.test(ch);
+}
 
 /** Whether a line may break before the character at `i` for the Chinese or Japanese either side of it. */
 function wideBreak(text: string, i: number): boolean {
@@ -541,7 +567,8 @@ function shrunk(f: TextFrame, defaultSize: number, measure: Measure): TextLayout
  */
 function inColumns(f: TextFrame, defaultSize: number, measure: Measure): TextLayout {
   const n = Math.max(2, Math.min(16, Math.round(f.cols!)));
-  const gap = Math.max(0, f.colGap ?? 0);
+  // (a space the box has no room for leaves each column a character's width, and none past the box's side)
+  const asked = Math.max(0, f.colGap ?? 0), gap = asked * (n - 1) < f.wrap! - n ? asked : Math.max(0, (f.wrap! - n * defaultSize) / (n - 1));
   const w = Math.max(1, (f.wrap! - gap * (n - 1)) / n);
   const lay = layoutPlain({ ...f, cols: undefined, wrap: w }, defaultSize, measure);
   const ls = lay.lines;
@@ -559,6 +586,7 @@ function inColumns(f: TextFrame, defaultSize: number, measure: Measure): TextLay
     l.left += dx;
     for (const g of l.pieces) g.x += dx;
     if (l.marker) l.marker = { ...l.marker, x: l.marker.x + dx };
+    if (l.shade) l.shade = { ...l.shade, x1: l.shade.x1 + dx, x2: l.shade.x2 + dx };
     l.band = [dx, dx + w];
     inCol++;
     y2 = Math.max(y2, l.y + (l.below ?? l.descent));
@@ -1104,8 +1132,16 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       if (prev.para !== l.para) y += (paras[prev.para].spaceAfter ?? 0) + (paras[l.para].spaceBefore ?? 0);
     }
     l.y = y;
+    const prev0 = prev;
     prev = l;
     const room = Math.max(0, boxWidth - l.left - (paras[l.para].indentRight ?? 0) - (l.cutRight ?? 0));
+    const p = paras[l.para];
+    if (p.shade) {
+      // (a first line set in is shaded from where its paragraph's other lines start; a hanging one, or a list's bullet, further out)
+      const inset = prev0?.para === l.para || p.list ? 0 : Math.max(0, p.firstLine ?? 0);
+      const from = Math.min(l.left - (l.cutLeft ?? 0) - inset, l.marker?.x ?? Infinity), to = l.left + room + (l.cutRight ?? 0);
+      l.shade = p.rtl ? { color: p.shade, x1: boxWidth - to, x2: boxWidth - from } : { color: p.shade, x1: from, x2: to };
+    }
     const align = paras[l.para].align ?? f.justify;
     let shift = 0;
     if (align === 'center') shift = (room - l.width) / 2;
@@ -1226,6 +1262,9 @@ function spread(l: LaidLine, room: number, text: string): void {
   for (let i = from; i < end; i++) if (text[i] === ' ') inner++;
   // spaces in hidden text (a markup view's) don't widen
   for (const g of l.pieces) if (g.hidden) for (let i = 0; i < g.text.length; i++) if (g.text[i] === ' ' && g.start + i >= from && g.start + i < end) inner--;
+  // (Chinese and Japanese have no spaces to widen: the room goes between their characters too)
+  const wide = extra > 0 ? wideGaps(l, from, end) : null;
+  for (const n of wide?.values() ?? []) inner += n;
   if (!inner) return;
   const each = extra / inner;
   let added = 0;
@@ -1234,9 +1273,27 @@ function spread(l: LaidLine, room: number, text: string): void {
     if (g.hidden) continue;
     let k = 0;
     for (let i = 0; i < g.text.length; i++) if (g.text[i] === ' ' && g.start + i >= from && g.start + i < end) k++;
-    if (k) { g.spread = each; g.w += each * k; added += each * k; }
+    if (k) g.spread = each;
+    const n = wide?.get(g) ?? 0;
+    if (n) { g.wide = each; k += n; }
+    if (k) { g.w += each * k; added += each * k; }
   }
   l.width += added;
+}
+
+/** How many places between Chinese or Japanese characters each piece of a line has (stretchesAt), from `from` to `end`; one between two pieces is the first one's. Null for a line with none. */
+function wideGaps(l: LaidLine, from: number, end: number): Map<Glyphs, number> | null {
+  const mine = l.pieces.filter((g) => !g.hidden && !g.tab && g.obj === undefined && g.shown === undefined && !g.rtl && g.start >= from);
+  if (!mine.some((g) => MAYBE_WIDE.test(g.text))) return null;
+  const out = new Map<Glyphs, number>();
+  mine.forEach((g, i) => {
+    let n = 0;
+    for (let k = 1; k < g.text.length; k++) if (stretchesAt(g.text, k)) n++;
+    const next = mine[i + 1];
+    if (next && next.start < end && next.start === g.start + g.text.length && stretchesAt(g.text + next.text, g.text.length)) n++;
+    if (n) out.set(g, n);
+  });
+  return out.size ? out : null;
 }
 
 // ------------------------------------------------------------------ caret and selection
@@ -1250,6 +1307,7 @@ export function pieceX(lay: TextLayout, g: Glyphs, k: number): number {
   let w = lay.measure(unshy(t), g.size, g.family, g.unkerned ? g.style + NO_KERN : g.style);
   if (g.spacing) w += g.spacing * charsBefore(g.text, k);
   if (g.spread) for (const ch of t) if (ch === ' ') w += g.spread;
+  if (g.wide) for (let i = 1; i <= k; i++) if (stretchesAt(g.text, i)) w += g.wide;
   return w;
 }
 

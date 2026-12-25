@@ -179,8 +179,9 @@ describe('the spreadsheet', () => {
     box.dispatchEvent(new Event('change'));
     return { ...r, s };
   };
-  it('Header Row turned on takes the AutoFilter of the table up to the new row', () => {
-    for (const free of [true, false]) {
+  // (a test each: most of their time is the building of the spreadsheet's screen)
+  for (const free of [true, false]) {
+    it(`Header Row turned on takes the AutoFilter of the table up to the new row, ${free ? 'a free one above it' : 'one put in'}`, () => {
       const { wb, s } = headless(free);
       expect(s.shownText(0, 0)).toBe('Run');
       expect(s.tables[0].range).toEqual(R(0, 0, 3, 1));
@@ -190,8 +191,8 @@ describe('the spreadsheet', () => {
       wb.undo();
       expect(s.filter!.range).toEqual(free ? R(1, 0, 3, 1) : R(0, 0, 2, 1));
       document.body.replaceChildren();
-    }
-  });
+    });
+  }
   it('going to a name whose sheet is gone gives its formula as Name Manager shows it', () => {
     const { wb, priv, flashes } = rig(['Sheet1']);
     wb.edit('names', () => wb.setNames([{ name: 'Beside', formula: '=Gone!B1' }]));
@@ -277,13 +278,12 @@ describe('what is said on saving', () => {
 });
 
 describe('the diagram window\'s help', () => {
-  it('says what Tab does in a layout with levels and in one without', () => {
+  it('says what Tab and Shift+Tab do', () => {
     const D = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
     D.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
     D.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
     void askDiagram(null, { preview: () => '<svg xmlns="http://www.w3.org/2000/svg"/>', scale: 1 });
     const html = document.body.innerHTML;
-    expect(html).toContain('In a layout with levels, Tab moves an item a level down');
-    expect(html).toContain('in the others they go to the next and the previous card');
+    expect(html).toContain('Tab moves an item a level down (under the one above it) and Shift+Tab moves it up.');
   });
 });

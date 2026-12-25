@@ -69,7 +69,8 @@ describe('an acyl label with more bonds than it has', () => {
     ['COH', 2, 'CC(C)O'], ['C(OPh)', 3, 'CC(C)(C)Oc1ccccc1'], ['COPh', 3, 'CC(C)(C)Oc1ccccc1'],
   ] as const)('%s with %d still reads as it did', (label, bonds, smiles) => {
     expect(saved(drawn(label, bonds))).toBe(canonical(smiles));
-    expect(warned(drawn(label, bonds))).toBe('');
+    // (a C with a hydrogen the label doesn't show says so: CH(OMe) or CHOH)
+    expect(warned(drawn(label, bonds))).toMatch(label === 'C(OMe)' || label === 'COH' ? /given hydrogens that it doesn't show/ : /^$/);
   });
 });
 

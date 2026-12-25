@@ -3,6 +3,7 @@
 // measured only under vacuum. The Analysis panel's reading; the Physical Constants table
 // (src/kb/compounds.ts) uses the same estimate. No data files here, so the app loads it cheaply.
 
+import { trimEndWhere } from '../text/space-runs';
 import { WITH_DENIED, changeAt, deniedAt, joinedMinus, plainDegrees, saysItBreaksDown, type Change } from './source-values';
 
 /**
@@ -10,19 +11,19 @@ import { WITH_DENIED, changeAt, deniedAt, joinedMinus, plainDegrees, saysItBreak
  * entropy of vaporization at the normal boiling point, about 88 J/(mol·K) (ΔS/R ≈ 10.58; P. W. Atkins
  * and J. de Paula, Physical Chemistry), and the Clausius–Clapeyron equation with a constant ΔS
  * carries a boiling point from one pressure to another, as a boiling point nomograph does. Over a
- * long extrapolation Trouton's value alone overshoots (by a median 20 °C on the compounds below),
+ * long extrapolation Trouton's value alone overshoots (by a median 18 °C on the compounds below),
  * because the heat of vaporization is larger at the lower temperature: the effective ΔS/R of a pair
  * grows with the distance extrapolated, L = ln(760/P). So ΔS/R = 10.58 + k·L, with k fitted
- * (scripts/kb/calibrate-bp-estimate.mjs, which tests/kb-bp-calibration.test.ts reruns) on the 18
- * compounds whose HSDB records give the boiling point at both 760 mmHg and 1 to 300 mmHg (50 pairs;
- * values the source calls extrapolated or decomposing left out): the median over compounds of each
- * compound's median k is 0.627. Left out of the fit one compound at a time, it predicts their
- * boiling points with a median error of −1 °C and a mean absolute error of 8 °C (7.5 °C from 5 to
+ * (scripts/kb/calibrate-bp-estimate.mjs, which tests/kb-bp-calibration.test.ts reruns) on the 17
+ * compounds whose HSDB records give the boiling point at both 760 mmHg and 1 to 300 mmHg (44 pairs;
+ * values the source calls extrapolated or decomposing, "dec." too, left out): the median over compounds of each
+ * compound's median k is 0.610. Left out of the fit one compound at a time, it predicts their
+ * boiling points with a median error of −1 °C and a mean absolute error of 8 °C (8 °C from 5 to
  * 20 mmHg, where most of the table's estimates are, but 17 °C from 1 to 5 mmHg); Trouton's value
- * alone: +20 °C and 23 °C. A single fitted constant does as well overall but runs +6 °C high from 5
+ * alone: +18 °C and 22 °C. A single fitted constant does as well overall but runs +6 °C high from 5
  * to 20 mmHg and +11 °C from 1 to 5 mmHg.
  */
-export const BP_ENTROPY_SLOPE = 0.63;
+export const BP_ENTROPY_SLOPE = 0.61;
 const TROUTON = 88 / 8.314;
 /** What an estimated boiling point's note says about it (after the measurement, never cut). */
 export const ESTIMATE_NOTE = 'estimated at 1 atm (760 mmHg) with the Clausius–Clapeyron equation, as a boiling point nomograph does, using Trouton\'s rule with a correction fitted to compounds whose boiling points are known at both pressures. Usually within about 10 °C from 5 mmHg or more; from below 5 mmHg, or for compounds that hydrogen-bond, it can be off by 20 °C or more.';
@@ -51,11 +52,11 @@ export interface BoilingPoint { c: number; estimate: boolean; how?: Change; from
 /** A temperature or a range of them with its unit, on text tidied by `tidy`: "118 °C", "-42 to -41 °C", "388 K". */
 const TEMPERATURE = /([-−]?(?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?)(?: ?(?:to|[-–−]) ?[-−]?((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?))?(?: ?°| ?deg(?:rees?)?\.?)? ?([CFK])(?![A-Za-z])/g;
 /** A pressure or a range of them: "10 mm Hg", "10-12 Torr", "1.5e-3 mbar". */
-const PRESSURES = /((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?)(?: ?(?:to|[-–−]) ?((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?))? ?\[?(mm of mercury|mm mercury|mm(?: ?| of )Hg|cm ?Hg|in\.? ?Hg|(?:[uµμ]m|micromet(?:er|re)s?(?: of)?) ?(?:Hg|mercury)|microns?(?: ?Hg)?|m?torr|mbar|hPa|kPa|MPa|Pa|atmospheres?|atm|bar|psia?|mm(?! ?[a-z]))(?![A-Za-z])/gi;
+const PRESSURES = /((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?)(?: ?(?:to|[-–−]) ?((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?))? ?\[?(mm of mercury|mm mercury|mm(?: ?| of )Hg|cm ?Hg|in\.? ?Hg|(?:[uµμ]m|micromet(?:er|re)s?(?: of)?) ?(?:Hg|mercury)|microns?(?: ?Hg|(?! ?-?(?:filt|pore|sieve|mesh|partic|powder|membrane|syringe|frit|film|column|silica|size|thick)))|m?torr|mbar|hPa|kPa|MPa|Pa|atmospheres?|atm|barg?|psi[ag]?|mm(?! ?(?!pressure)[a-z]))(?![A-Za-z])/gi;
 /** The first pressure in a text, or null. */
 const pressureIn = (text: string): RegExpExecArray | null => text.matchAll(PRESSURES).next().value ?? null;
 /** A pressure in mmHg written against "bp" as its subscript, "bp10 118 °C", "b.p.12: 98 °C", at the end of the text before the temperature. */
-const BP_SUBSCRIPT = /\bb\.?p\.?(\d{1,3}(?:\.\d{1,3})?)(?: ?[-–] ?\d{1,3})? ?[:=,]? ?$/i;
+const BP_SUBSCRIPT = /\bb\.?p\.?(\d{1,3}(?:\.\d{1,3})?)(?: ?[-–] ?\d{1,3}(?:\.\d{1,3})?)? ?[:=,]? ?$/i;
 /** The pressure a text starts with, in mmHg (NaN: a gauge pressure, or a power of ten that lost its raised digits), and how long it is; or null. */
 export function pressureAtStart(text: string): { mmHg: number; length: number } | null {
   const m = pressureIn(text.slice(0, 80));
@@ -64,6 +65,15 @@ export function pressureAtStart(text: string): { mmHg: number; length: number } 
   const gauge = /^ ?\(?(?:g\b|gauge|gage)/i.test(text.slice(m[0].length));
   return { mmHg: hi < lo || gauge ? NaN : lo * mmHgPer(m[3]), length: m[0].length };
 }
+/** Words that a length in mm is of, before or after it: "capillary 3 mm", "3 mm tube". */
+const OF_LENGTH = /\b(?:capillar(?:y|ies)|tubes?|tubing|columns?|cells?|cuvette|path|layers?|thick(?:ness)?|bore|film|diam(?:eter)?|i\.? ?d|o\.? ?d|long|wide|length|width)\b/i;
+/** Whether the bare "mm" found beside a temperature is a length, "capillary 3 mm: 100 °C", "100 °C (capillary 3 mm)". */
+const ofLength = (text: string, m: RegExpExecArray): boolean => /^mm$/i.test(m[3]) && (OF_LENGTH.test(text.slice(Math.max(0, m.index - 24), m.index)) || OF_LENGTH.test(text.slice(m.index + m[0].length, m.index + m[0].length + 16)));
+/**
+ * The same before a temperature, where a bare "mm" is a pressure only when something says so: a colon or "pressure" after it, or
+ * "bp", "boiling point", "pressure", "at" or "under" straight before it ("bp (10 mm) 100 °C", "pressure 3 mm, 100 °C").
+ */
+const isLength = (text: string, m: RegExpExecArray): boolean => ofLength(text, m) || (/^mm$/i.test(m[3]) && !/:\s?$|pressure/i.test(text.slice(m.index)) && !/(?:\bb\.? ?p\.?|\bboil(?:s|ing(?: point)?)|\bpressure(?: of)?|\bat|@|\bunder) ?[:=,]? ?\(? ?$/i.test(text.slice(0, m.index)));
 /**
  * The pressure in mmHg written right before a temperature, at the end of the text before it: "bp10 ", "at 10 mm Hg: ". After
  * another temperature (`later`) only with a colon, as "100 °C at 10 mm Hg, 250 °C" has the first one's there. Null when none.
@@ -71,12 +81,28 @@ export function pressureAtStart(text: string): { mmHg: number; length: number } 
 export function pressureBefore(before: string, later: boolean): number | null {
   const t = before.slice(-80).replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)), sub = BP_SUBSCRIPT.exec(t);
   if (sub) return toNum(sub[1]);
+  const raised = !later || /: ?$/.test(t) ? raisedBefore(t) : null;
+  if (raised !== null) return raised;
   if (/vapou?r/i.test(t)) return null;
   const all = [...t.matchAll(PRESSURES)], m = all[all.length - 1];
-  if (!m || !(later ? /^ ?\]? ?\)? ?: ?$/ : /^ ?\]? ?\)? ?[:,=]? ?$/).test(t.slice(m.index + m[0].length)) || /[\d.,+^*×⁻−-]$/.test(t.slice(0, m.index))) return null;
-  // ("capillary 3 mm, 100 °C" is a length: a bare mm is a pressure here only with a colon after it)
-  if (/^mm$/i.test(m[3]) && !/:\s?$/.test(t)) return null;
+  if (!m) return null;
+  if (!(later ? /^ ?\]? ?\)?(?: ?\(?(?:gauge|gage|g)\)?)?(?: pressure)? ?: ?$/i : /^ ?\]? ?\)?(?: ?\(?(?:gauge|gage|g)\)?)?(?: pressure)? ?[:,=]? ?$/i).test(t.slice(m.index + m[0].length))) return null;
+  if (/[\d×^*⁻] ?$|\d ?[.,+−-]$/.test(t.slice(0, m.index))) return NaN;
+  // (".5 mm Hg" or "-10 mm Hg" is one that can't be read; "foo,10 mm Hg" and "b.p.10 mm Hg" are read)
+  if (/[+−-]$|(?:^|[^A-Za-z])\.$/.test(t.slice(0, m.index))) return NaN;
+  if (isLength(t, m)) return null;
   return pressureAtStart(t.slice(m.index))?.mmHg ?? null;
+}
+/** A pressure written with a power of ten at the end of the text before a temperature: "1.0×10⁻³ mm Hg: ", "10⁵ Pa, ", "1.013×10^5 Pa: ". */
+const RAISED_BEFORE = /(?:(\d{1,4}(?:\.\d{1,4})?) ?[x×*·] ?|^|[^\w.])10 ?(?:\^ ?([-−–+]?\d{1,2})|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})|([-−–+]\d{1,2})) ?\[?(mm(?: ?| of )(?:Hg|mercury)|mm|cm ?Hg|in\.? ?Hg|[uµμ]m ?(?:Hg|mercury)|m?torr|[mµμu]?bar|barg|psi[ag]?|[hkM]?Pa|atm|microns?(?: ?Hg)?)(?![A-Za-z])([^;\d°]{0,20}?)[:,=]? ?$/i;
+/** That pressure in mmHg (NaN: a gauge pressure, or a unit not read), or null. */
+function raisedBefore(before: string): number | null {
+  const m = RAISED_BEFORE.exec(before.slice(-80));
+  // ("10-12 Torr" alone is a range, "1.0×10-3 Torr" a power of ten)
+  if (!m || (m[4] && !m[1])) return null;
+  if (/gauge|gage|\bg\b/i.test(m[6]) || /^[µμu]bar$/i.test(m[5])) return NaN;
+  const power = (m[2] ?? m[4] ?? [...m[3]].map((c) => (c === '⁻' ? '-' : c === '⁺' ? '' : String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)))).join('')).replace(/[−–]/, '-');
+  return Number(m[1] ?? 1) * 10 ** Number(power) * mmHgPer(m[5]);
 }
 /** Said to be under vacuum, or a pressure in a form not read here: the value beside it isn't an ordinary boiling point. */
 const REDUCED = /vacuum|vacuo|reduced pressure|\d ?(?:mm\b|m?torr|[mµμu]?bar\b|k?pa\b|psi)|10 ?[⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/i;
@@ -85,8 +111,10 @@ const REDUCED = /vacuum|vacuo|reduced pressure|\d ?(?:mm\b|m?torr|[mµμu]?bar\b
 function mmHgPer(unit: string): number {
   // (millipascals told from megapascals by their case)
   if (unit === 'mPa') return 7.50062e-6;
+  // (a gauge pressure isn't the one it boiled at)
+  if (/^(?:psig|barg)$/i.test(unit)) return NaN;
   const u = unit.toLowerCase().replace(/[ .]/g, '').replace(/^atmospheres?$/, 'atm');
-  if (/^(?:[uµμ]mhg|micromet.*|microns?(?:hg)?|mtorr)$/.test(u)) return 0.001;
+  if (/^(?:[uµμ]m(?:hg|mercury)|micromet.*|microns?(?:hg)?|mtorr)$/.test(u)) return 0.001;
   const by: Record<string, number> = { mbar: 0.750062, hpa: 0.750062, kpa: 7.50062, mpa: 7500.62, pa: 0.00750062, atm: 760, bar: 750.062, psi: 51.7149, psia: 51.7149, cmhg: 10, inhg: 25.4 };
   return by[u] ?? 1;
 }
@@ -135,15 +163,20 @@ function readings(text: string): Reading[] {
     // Is each pressure written before its temperature ("760 mm Hg: 245 °C, 10 mm Hg: 118 °C") or after
     // it? Before, when every temperature has one before it and none follows the last: the text between two
     // temperatures reads the same either way.
-    const first = found.length > 0 && found.every((f) => pressureIn(f.before)) && !pressureIn(found[found.length - 1].own);
+    const pressuresAhead = (before: string): RegExpExecArray[] => [...before.matchAll(PRESSURES)].filter((p) => !isLength(before, p));
+    const first = found.length > 0 && found.every((f) => pressuresAhead(f.before).length) && !pressureIn(found[found.length - 1].own);
     let was: ReturnType<typeof changeAt> = null;
     found.forEach(({ m, c, before, own, rest }, k) => {
-      const ahead = [...before.matchAll(PRESSURES)], sub = BP_SUBSCRIPT.exec(before);
+      const ahead = pressuresAhead(before), sub = BP_SUBSCRIPT.exec(before);
       // (of two between one temperature and the next, "118 °C at 10 mm Hg, 760 mm Hg: 245 °C", the first is the earlier one's)
       const lead = first || k === 0 || ahead.length > 1 ? ahead[ahead.length - 1] : undefined;
-      const after = first ? null : pressureIn(own), p = after ?? lead;
+      const found1 = first ? null : pressureIn(own), after = found1 && !ofLength(own, found1) ? found1 : null, p = after ?? lead;
       let mmHg: number | null = null, pressure = '';
-      if (p) {
+      const raised = after || (k > 0 && !/: ?$/.test(before)) ? null : raisedBefore(before);
+      if (raised !== null) {
+        mmHg = raised;
+        pressure = trimEndWhere(RAISED_BEFORE.exec(before.slice(-80))![0], (c) => ':,='.includes(c) || !c.trim()).trim();
+      } else if (p) {
         const text = after ? own : before, lo = toNum(p[1]), hi = p[2] === undefined ? lo : toNum(p[2]);
         // (a range of temperatures goes with a range of pressures end by end, so its first with the first; one
         // temperature goes with the middle of the range. "10-3 mm Hg" is a power of ten, not a range)

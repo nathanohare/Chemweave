@@ -281,13 +281,21 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
   const dropCol = (c: Col) => change({ cols: [...shown().filter((x) => x.id !== c.id), { ...c, is: { ...cur(c).is, on: false } }, ...cols.filter((x) => !x.is.on)] }, [0, 'add']);
   const full = () => shown().filter((c) => c.is.kind === 'custom').length >= CUSTOM_MAX;
   const nameOf = (c: Col) => (c.is.kind === 'custom' ? c.is.name.trim() || 'New column' : CALCULATED_COLUMNS[c.is.kind]);
+  /** What is filled in first under a column. */
+  const firstIn = (c: Col) => rows.map((r) => r.own.get(c.id)?.trim()).find(Boolean) ?? '';
+  /** A column taken off the table as + names it: one without a heading by what is in it. */
+  const offered = (c: Col) => (c.is.kind === 'custom' && !c.is.name.trim() ? `Column with ${[...firstIn(c)].slice(0, 20).join('')}` : nameOf(c));
   /** The calculated columns not on the table (each one's own, or a new one). */
   const unused = (): Col[] => (Object.keys(CALCULATED_COLUMNS) as (keyof typeof CALCULATED_COLUMNS)[]).flatMap((kind) => { const c = cols.find((x) => x.is.kind === kind); return c?.is.on ? [] : [c ?? { id: nextId++, is: { kind, on: false } }]; });
-  const hidden = () => cols.filter((c) => !c.is.on && c.is.kind === 'custom' && c.is.name.trim()).slice(0, HIDDEN_MAX);
+  const hidden = () => {
+    const off = cols.filter((c) => !c.is.on && c.is.kind === 'custom'), named = (c: Col) => c.is.kind === 'custom' && !!c.is.name.trim();
+    // (those with a heading first: one without never takes the place of one)
+    return [...off.filter(named), ...off.filter((c) => !named(c) && firstIn(c))].slice(0, HIDDEN_MAX);
+  };
   const ifFull = () => (full() ? { disabled: true, title: `Up to ${CUSTOM_MAX} custom columns` } : {});
   const addMenu = (): MenuItem[] => [
     ...unused().map((c): MenuItem => ({ label: nameOf(c), run: () => putCol(c, shown().length, 'c') })), null,
-    ...hidden().map((c): MenuItem => ({ label: nameOf(c), run: () => putCol(c, shown().length, 'c'), ...ifFull() })), null,
+    ...hidden().map((c): MenuItem => ({ label: offered(c), run: () => putCol(c, shown().length, 'c'), ...ifFull() })), null,
     { label: 'Custom Column', run: () => newCol(shown().length), ...ifFull() },
   ];
   const heading = (c: Col, k: number): HTMLElement => {
@@ -375,6 +383,7 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     const g = grip(false, '', () => tr, () => [...body.rows], i, () => rows.length, moveRow, () => [
       { label: 'Insert Row Above', run: () => putRow(i()) }, { label: 'Insert Row Below', run: () => putRow(i() + 1) }, { label: 'Duplicate Row', run: () => putRow(i() + 1, { ...rowOf(r.id), id: nextId++, number: '' }) }, null,
       { label: 'Move Up', run: () => moveRow(i(), i() - 1), disabled: i() === 0, ...(i() === 0 ? { title: 'This is the first compound' } : {}) }, { label: 'Move Down', run: () => moveRow(i(), i() + 2), disabled: i() === rows.length - 1, ...(i() === rows.length - 1 ? { title: 'This is the last compound' } : {}) }, null,
+      ...(host.preview ? [{ label: 'Show Structure', run: () => { g.focus({ preventScroll: true }); showPreview(tr); }, ...(rowOf(r.id).values.some(groupGiven) ? {} : { disabled: true, title: 'This compound has no groups yet' }) }, null] : []),
       { label: 'Delete Row', run: () => dropRow(r.id) },
     ]);
     g.dataset.at = 'grip';
@@ -442,7 +451,14 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
 
   // the whole structure of the compound the pointer rests on, beside the window where there is room
   let timer = 0, tip: HTMLElement | null = null, over: HTMLTableRowElement | null = null;
-  function hidePreview(): void { clearTimeout(timer); tip?.remove(); tip = null; }
+  /** A key or a press anywhere puts the structure away; Escape does only that, and leaves the window. */
+  const putAway = (e: Event) => { if (e instanceof KeyboardEvent && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); } hidePreview(); };
+  function hidePreview(): void {
+    clearTimeout(timer);
+    tip?.remove();
+    tip = null;
+    for (const t of ['keydown', 'pointerdown'] as const) document.removeEventListener(t, putAway, true);
+  }
   const showPreview = (tr: HTMLTableRowElement) => {
     hidePreview();
     const r = tr.isConnected ? rows[tr.sectionRowIndex] : undefined;
@@ -454,6 +470,7 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     paper.append(pic);
     tip.append(paper, make('div', 'calc-mol-tip-cap', no.value.trim() || no.placeholder));
     popupHost(table).append(tip);
+    for (const t of ['keydown', 'pointerdown'] as const) document.addEventListener(t, putAway, true);
     const at = tr.getBoundingClientRect(), w = table.closest('dialog')?.getBoundingClientRect() ?? at, t = tip.getBoundingClientRect();
     // (beside the window, or under or over the row in a small one, never over the row)
     const beside = w.right + 8 + t.width <= innerWidth - 8 ? w.right + 8 : w.left - 8 - t.width >= 8 ? w.left - 8 - t.width : null;
@@ -472,7 +489,8 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
       clearTimeout(timer);
       if (tr) timer = window.setTimeout(() => showPreview(tr), PREVIEW_AFTER);
     });
-    for (const t of ['pointerdown', 'keydown', 'input'] as const) table.addEventListener(t, hidePreview, true);
+    for (const t of ['pointerdown', 'input'] as const) table.addEventListener(t, hidePreview, true);
+    table.addEventListener('keydown', hidePreview, true);
     // (touch has no pointer to rest: a press held on the row)
     table.addEventListener('pointerdown', (e) => {
       const tr = rowAt(e);

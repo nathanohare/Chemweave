@@ -24,9 +24,10 @@ import { drawMath } from './math';
 import { paintChartBox, chartPictureAs } from '../render/chart-box-paint';
 import { fxSrcToShare, hidesPart, showsFx, traceShape } from '../render/picture-fx';
 import { fillLeftOut } from '../render/fx-ready';
-import { drawParaBorders, drawParaShading } from './para-borders';
+import { drawBoxShading, drawParaBorders, drawParaShading } from './para-borders';
 import { bodyFromZones, hfKeyFor, numbersFor, plainSize, zonesFor } from './hf-bodies';
 import { turnOf } from './arrange';
+import { flippedAsDrawn } from './shown-figure';
 import type { PdfHeading, PdfLink } from '../io/pdf';
 import type { TextRun } from '../model';
 import { linkKind, linkSpans, type LinkSpan } from '../links';
@@ -110,6 +111,7 @@ export function drawHfBodies(ctx: CanvasRenderingContext2D, t: DocText, lay: Doc
   for (const h of lay.hfs) {
     if (h.page !== page) continue;
     for (const o of h.objects) if (o.wrap === 'behind') object(o);
+    drawBoxShading(ctx, h.whole, 0, 0);
     for (const l of h.texts) drawLayout(ctx, l, 0, 0);
     for (const { id, tb } of h.tables) {
       const o = t.objects[id];
@@ -428,6 +430,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
       if (obj?.kind === 'note') {
         const n = lay.notes.get(o.id);
         if (n) {
+          drawBoxShading(c, n.lay, 0, 0);
           drawLayout(c, n.lay, 0, 0);
           for (const q of mathsIn(n.lay, lay.maths)) drawMath(c, q.m, q.x, q.y, q.m.family, q.m.color);
           for (const q of boxObjects(t, lay, o)) drawObject(q);
@@ -472,6 +475,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         const bl = lay.boxes.get(o.id);
         if (bl) {
           const bx = o.x + BOX_PAD.x, by = boxTextTop(obj, o, bl);
+          drawBoxShading(c, bl, bx, by);
           drawLayout(c, bl, bx, by);
           for (const q of mathsIn(bl, lay.maths)) drawMath(c, q.m, bx + q.x, by + q.y, q.m.family, q.m.color);
           for (const q of boxObjects(t, lay, o)) drawObject(q);
@@ -491,14 +495,18 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         if (!src && obj.src) leftOut(o.id, 1);
         if (src) ctx.items.push({ kind: 'image', src, x: o.x, y: o.y, w: o.w, h: o.h, px, ...(crop ? { crop } : {}), ...(obj.rot ? { rot: obj.rot } : {}), ...(obj.flipH ? { flipH: true } : {}), ...(obj.flipV ? { flipV: true } : {}) });
       } else if (obj?.kind === 'drawing') {
-        const drawn = drawing(obj.contents, t.drawingStyle);
+        const kept = drawing(obj.contents, t.drawingStyle);
+        // (flipped one way: turned over with its labels the right way round, and then only turned)
+        const over = kept && flippedAsDrawn(obj, t.drawingStyle, () => ({ x: kept.box.x1, y: kept.box.y1, w: kept.box.x2 - kept.box.x1, h: kept.box.y2 - kept.box.y1 }));
+        const drawn = over ? drawing(over.contents, t.drawingStyle) : kept;
+        const by = !over ? turn : obj.rot ? { rot: obj.rot, flipH: false, flipV: false } : null;
         // a figure's area is what fills its place (its structures where they are in it; nothing of the area itself is printed)
-        const fr = obj.frame;
+        const fr = over?.frame ?? obj.frame;
         const pic = drawn && fr ? { ...drawn, box: { x1: fr.x, y1: fr.y, x2: fr.x + fr.w, y2: fr.y + fr.h } } : drawn;
         // (a figure of nothing but pictures left out has no picture at all: they are counted from the figure)
         const gone = drawn ? drawn.missed ?? 0 : obj.contents.shapes.filter((s) => (s.kind === 'picture' ? !s.hidden && !!s.src && showsFx(s) && hidesPart(s.fx) : fillLeftOut(s))).length;
         if (gone) leftOut(o.id, gone);
-        if (pic) pushAll(ctx.items, turn ? turnItems(placeItems(pic, o), o, turn) : placeItems(pic, o));
+        if (pic) pushAll(ctx.items, by ? turnItems(placeItems(pic, o), o, by) : placeItems(pic, o));
       }
       if (look?.frame) {
         c.strokeStyle = look.frameColor ?? '#000';
@@ -600,6 +608,7 @@ export function drawDocTable(ctx: CanvasRenderingContext2D, t: TableData, tb: Ta
         ctx.rect(x + tb.xs[c], y, tb.xs[c + spanOf(t, r, c)] - tb.xs[c], tb.hs.slice(r, r + down).reduce((a, b) => a + b, 0));
         ctx.clip();
       }
+      drawBoxShading(ctx, cl, x + tb.xs[c] + m.left, y + m.top + tb.drop[r][c] - cl.box.y1);
       drawLayout(ctx, cl, x + tb.xs[c] + m.left, y + m.top + tb.drop[r][c] - cl.box.y1);
       if (marks) drawMarks(ctx, cl, x + tb.xs[c] + m.left, y + m.top + tb.drop[r][c] - cl.box.y1, 0, cl.lines.length, true);
       if (cut) ctx.restore();

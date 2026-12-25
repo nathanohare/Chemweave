@@ -31,6 +31,7 @@ import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, joinHapto, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
 import { expandBetween, expandsBetween } from '../chem/expand-bridge';
+import { unsaidWedges } from '../chem/label-sides';
 import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlaceSmiles, labelSmiles, ligandTemplateFor, oneBondSmiles } from '../chem/expand';
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
@@ -126,7 +127,7 @@ import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, orig
 import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, PAIR_SIZE, DOT_SIZE, unpairedOn, pairsOn, isLonePair, pairBox, pairOwner, pairWay, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, signReach, symbolShown, smallHead, type PushArrow, type PushEnd } from '../chem/mechanism';
 import { electronsOf } from '../chem/atom-electrons';
 import { arrowFromPair, drawPairs, loosePairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairMoves, pairsClearOf, pairsMissing } from '../chem/lone-pairs';
-import { chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
+import { chargesBack, chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
 import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, signsOf, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
@@ -162,7 +163,7 @@ import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, NICKNAMES, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
-  arrowPoints, bracketHalves, type BracketForm, bracketLip, paintedBox, unionRect,
+  arrowPoints, bracketHalves, bracketPoints, type BracketForm, bracketLip, paintedBox, unionRect,
   shapeOrder, portNear, shapePorts, isCurved, headBend, swapHalf, bezPoints,
   isElbow, turnsIn,
   shapeCorners,
@@ -3631,6 +3632,9 @@ export class Editor {
     return out;
   }
 
+  /** How many wedges the last expandLabels made plain bonds, from labels that don't say which side their groups are on (unsaidWedges). */
+  wedgesMadePlain = 0;
+
   /**
    * Chemistry > Expand Label: draw out labels as their atoms, given the molfiles the chemistry
    * engine laid out for those without a template (by atom id). Returns how many were expanded.
@@ -3639,15 +3643,18 @@ export class Editor {
     const doc = this.doc;
     const added: number[] = [];
     let n = 0;
+    this.wedgesMadePlain = 0;
     // (full: ligands drawn in full; join: a further round of Expand Label Fully, taken back by the same undo)
     const step = (fn: () => void) => (join ? doc.amend('Expand Label', fn) : doc.edit('Expand Label', fn));
     step(() => {
       for (const { id, template } of list) {
         if (!doc.atoms.has(id)) continue;
-        const mb = molblocks.get(id);
-        const ids = template ? (expandsBetween(doc, doc.atoms.get(id)) ? expandBetween(doc, id) : expandLigand(doc, id, full)) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
+        const mb = molblocks.get(id), between = template && expandsBetween(doc, doc.atoms.get(id));
+        // (a ligand's drawing keeps its bond as it was)
+        const wedges = template && !between ? 0 : unsaidWedges(doc, doc.atoms.get(id)).length;
+        const ids = template ? (between ? expandBetween(doc, id) : expandLigand(doc, id, full)) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
         // (none added: not expanded, a molfile the reader couldn't read)
-        if (ids?.length) { added.push(...ids); n++; }
+        if (ids?.length) { added.push(...ids); n++; this.wedgesMadePlain += wedges; }
       }
     });
     if (!n) return 0;
@@ -4370,7 +4377,7 @@ export class Editor {
     if (!to || sameEnd(from, to)) return null;
     // keep the side it bends to, and its shape: an arc (a U too, unless shaped by hand) stays an arc, a drawn curve or S keeps its curve
     const keep = !!r.bez?.length && (!!r.bent || !arrowEllipse(r));
-    const push = pushArrow(doc, m, from, to, { side: bendSide(r), ...(keep ? { keep: r.bez } : { arcOnly: true }), self: r.id, lineWidth: r.lineWidth, fishhook, ...(which === 'tail' && arrowKind(r) === 'mechanism' ? { addPair: true } : {}) });
+    const push = pushArrow(doc, m, from, to, { side: bendSide(r), ...(keep ? { keep: r.bez } : { arcOnly: true }), self: r.id, lineWidth: r.lineWidth ?? doc.style.lineWidth, fishhook, ...(which === 'tail' && arrowKind(r) === 'mechanism' ? { addPair: true } : {}) });
     if (!push) return null;
     return { patch: { ...this.pushPatch(r, push), ...(keep ? { ellipse: r.ellipse } : {}), pin: pushPins(doc, push) }, push };
   }
@@ -4470,7 +4477,7 @@ export class Editor {
         const to = drawnEnd(doc, m, r, 'head');
         const side = bendSide(r);
         // snapped where it is drawn between things; between free points the same two ends
-        const push = !sameEnd(from, to) && (from.kind !== 'point' || to.kind !== 'point') ? pushArrow(doc, m, from, to, { side, s, arcOnly: !s, self: r.id, lineWidth: r.lineWidth, ...(halfHead(r) ? { fishhook: true } : {}) }) : null;
+        const push = !sameEnd(from, to) && (from.kind !== 'point' || to.kind !== 'point') ? pushArrow(doc, m, from, to, { side, s, arcOnly: !s, self: r.id, lineWidth: r.lineWidth ?? doc.style.lineWidth, ...(halfHead(r) ? { fishhook: true } : {}) }) : null;
         const patch: Partial<Arrow> = push
           ? { ...this.pushPatch(r, push), ...(r.pin ? { pin: pushPins(doc, push) } : {}) }
           : s ? { sweep: 0, bez: [{ x: 0.25, y: 0.8 * side }, { x: 0.75, y: -0.8 * side }] } : { bez: undefined, sweep: -side * 120 * DEG };
@@ -7126,7 +7133,9 @@ export class Editor {
       return Array.from({ length: 24 }, (_, k) => turnAbout({ x: m.x + a * Math.cos((k * Math.PI) / 12), y: m.y + b * Math.sin((k * Math.PI) / 12) }, m, t));
     };
     const edgeWithin = (s: Shape) => { const e = edgeOf(s); return e.length > 0 && e.every((q) => inside(q.x, q.y)); };
-    for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && (isInk(s) ? inkWithin(s) : s.kind === 'line' ? edgeWithin(s) : within(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s)) || edgeWithin(s))) this.sel.shapes.add(s.id);
+    // (a bracket, each half of a pair, by its spine or by its outline as drawn: a loop close round a round one's arc leaves its spine out)
+    const bracketWithin = (s: Shape) => { const all = (l: Vec[]) => l.every((q) => inside(q.x, q.y)), drawn = bracketPoints(s, true); return bracketPoints(s, false).every((spine, k) => all(spine) || all(drawn[k])); };
+    for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && (isInk(s) ? inkWithin(s) : s.kind === 'bracket' ? bracketWithin(s) : s.kind === 'line' ? edgeWithin(s) : within(shapeBox(s)) || edgeWithin(s))) this.sel.shapes.add(s.id);
   }
 
   /**
@@ -7334,12 +7343,13 @@ export class Editor {
   /**
    * Give the selected highlights a look (a saved one): its style, and its colour when it has
    * one. With a colour, atoms and bonds that aren't highlighted yet are highlighted too.
+   * `on`: what was selected when a window asked for the look, in place of what is selected now.
    */
-  highlightLook(colour: string | undefined, style: HighlightStyle | undefined): boolean {
+  highlightLook(colour: string | undefined, style: HighlightStyle | undefined, on: { atoms: Iterable<number>; bonds: Iterable<number> } = this.sel): boolean {
     const doc = this.doc;
     const lit = (x: { highlight?: string }) => !!colour || !!x.highlight;
-    const atoms = [...this.sel.atoms].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && lit(a));
-    const bonds = [...this.sel.bonds].map((id) => doc.bonds.get(id)).filter((b): b is Bond => !!b && lit(b));
+    const atoms = [...on.atoms].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && lit(a));
+    const bonds = [...on.bonds].map((id) => doc.bonds.get(id)).filter((b): b is Bond => !!b && lit(b));
     if (!atoms.length && !bonds.length) return false;
     const hl = style && tidyStyle(style);
     doc.edit('Highlight Style', () => {
@@ -9167,8 +9177,11 @@ export class Editor {
     if (!missing.length && !gone.length) return drawn.length ? 'Every lone pair here has an arrow starting from it, so none were hidden.' : picked ? 'These atoms have no lone pairs to draw.' : WHY.pairs;
     let added = 0;
     doc.edit('Show/Hide Lone Pairs', () => {
+      const bare = gone.map((s) => pairOwner(doc, s)!);
       for (const s of gone) doc.removeShape(s.id);
       const m = this.measure();
+      // (and the charges that made way for the pairs go back in their labels)
+      chargesBack(doc, m, bare);
       for (const id of missing) added += drawPairs(doc, m, id, pairsMissing(doc, id)).length;
       if (missing.length) chargesByAtoms(doc, m, missing);
     });

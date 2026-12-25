@@ -11,12 +11,13 @@ import { ask, Field } from './ask';
 import type { Sheet } from '../sheet/workbook';
 import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, keyOf, parseCellRef, rangeName, type Range } from '../sheet/refs';
 import { cellHoldsContent } from '../sheet/cell-holds';
+import { positivesShown } from '../sheet/numfmt';
 import { inTheWay, inTheWayText } from '../sheet/placement';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
   boundedChartFromRange, INSERT_CHART_CELLS, chartData, labelTexts, readRef, refText, unionParts, isXY, hasLevels, showsLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
-  doughnutHole, holeSize, DOUGHNUT_HOLE,
+  doughnutHole, holeSize, DOUGHNUT_HOLE, plainTitle,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, fromAbove, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -78,6 +79,13 @@ export class SheetCharts {
   private patch(fn: (c: Chart) => Chart, label?: string): void {
     const c = this.chart;
     if (c) this.change(fn(c), label);
+  }
+
+  /** Whether the chart a window was opened for is still the one selected; says so when not. */
+  private still(c: Chart | null, on: Sheet | null, label: string): boolean {
+    if (c && this.chart?.id === c.id && this.view.sheet === on) return true;
+    this.host.flash(`${label} was not done: the chart is no longer selected.`, 6000);
+    return false;
   }
 
   private patchSeries(i: number, p: Partial<Series>, label?: string): void {
@@ -231,20 +239,21 @@ export class SheetCharts {
   }
 
   private async fixedErrors(): Promise<void> {
-    const got = await ask('Error Bars', [{ name: 'v', label: 'Amount', value: String(this.chart?.series[0]?.errors?.value ?? 1), type: 'number' }], { ok: 'Apply' });
+    const c = this.chart, on = this.view.sheet;
+    const got = await ask('Error Bars', [{ name: 'v', label: 'Amount', value: String(c?.series[0]?.errors?.value ?? 1), type: 'number' }], { ok: 'Apply' });
     const v = got ? num(got.v) : undefined;
-    if (v !== undefined) this.patch((c) => ({ ...c, series: c.series.map((s) => ({ ...s, errors: withDir({ kind: 'fixed', value: v }, s.errors) })) }), 'Error Bars');
+    if (v !== undefined && this.still(c, on, 'Error Bars')) this.patch((x) => ({ ...x, series: x.series.map((s) => ({ ...s, errors: withDir({ kind: 'fixed', value: v }, s.errors) })) }), 'Error Bars');
   }
 
   private async cellErrors(): Promise<void> {
-    const c = this.chart;
+    const c = this.chart, on = this.view.sheet;
     if (!c) return;
     const fields: Field[] = c.series.flatMap((s, i) => [
       { name: `p${i}`, label: `${seriesLabel(c, i)}: plus`, value: s.errors?.kind === 'cells' ? s.errors.plus ?? '' : '', placeholder: '=Sheet1!$D$2:$D$9' },
       { name: `m${i}`, label: `${seriesLabel(c, i)}: minus (blank: same)`, value: s.errors?.kind === 'cells' ? s.errors.minus ?? '' : '' },
     ]);
     const got = await ask('Error Bars from Cells', fields, { ok: 'Apply', note: 'One amount per point, such as a column of standard deviations from repeat runs. Type a range like D2:D9.' });
-    if (!got) return;
+    if (!got || !this.still(c, on, 'Error Bars')) return;
     this.patch((x) => ({
       ...x,
       series: x.series.map((s, i) => {
@@ -271,7 +280,7 @@ export class SheetCharts {
   }
 
   async titles(): Promise<void> {
-    const c = this.chart;
+    const c = this.chart, on = this.view.sheet;
     if (!c) return;
     const got = await ask('Chart Titles', [
       { name: 'title', label: 'Chart title', value: c.title ?? '' },
@@ -282,7 +291,7 @@ export class SheetCharts {
       { name: 'y', label: c.kind === 'bar' ? 'Vertical (Category) Axis' : 'Vertical axis', value: c.y.title ?? '' },
       ...(c.kind === 'combo' ? [{ name: 'y2', label: 'Second vertical axis (right)', value: c.y2?.title ?? '' }] : []),
     ], { ok: 'Apply', note: 'k_{obs} writes a subscript and s^{-1} a superscript; one character needs no braces (H_2O). Leave a box empty for no title.' });
-    if (!got) return;
+    if (!got || !this.still(c, on, 'Chart Titles')) return;
     this.patch((x) => clean({
       ...x, ...titleWithLook(retitle(x, got.title), { bold: got.titleBold === 'true', italic: got.titleItalic === 'true' }, markupRuns), x: clean({ ...x.x, ...retitle(x.x, got.x) }), y: clean({ ...x.y, ...retitle(x.y, got.y) }),
       ...(got.y2 !== undefined ? { y2: clean({ ...x.y2, ...retitle(x.y2 ?? {}, got.y2) }) } : {}),
@@ -290,7 +299,7 @@ export class SheetCharts {
   }
 
   async axes(): Promise<void> {
-    const c = this.chart;
+    const c = this.chart, on = this.view.sheet;
     if (!c) return;
     if (!hasAxes(c.kind)) { this.host.flash('This type of chart has no axes.'); return; }
     const f = (p: 'x' | 'y' | 'y2', label: string): Field[] => [
@@ -305,7 +314,7 @@ export class SheetCharts {
     const numeric = isXY(c.kind);
     const second = c.kind === 'combo' && c.series.some((s, i) => onSecondAxis(s, i));
     const got = await ask('Axes', [...(numeric || c.kind === 'bar' ? f('x', 'Horizontal') : []), ...(c.kind !== 'bar' ? f('y', 'Vertical') : []), ...(second ? f('y2', 'Second vertical (right)') : [])], { ok: 'Apply', note: 'Leave a box empty for the automatic value.' });
-    if (!got) return;
+    if (!got || !this.still(c, on, 'Axes')) return;
     const read = (p: 'x' | 'y' | 'y2', a: ChartAxis): ChartAxis => (got[`${p}min`] === undefined ? a : clean({
       ...a, min: num(got[`${p}min`]), max: num(got[`${p}max`]), step: num(got[`${p}step`]), numFmt: got[`${p}fmt`].trim() || undefined,
       log: got[`${p}log`] === 'true' || undefined, grid: got[`${p}grid`] === 'true', reverse: got[`${p}rev`] === 'true' || undefined,
@@ -314,7 +323,7 @@ export class SheetCharts {
   }
 
   async addSeries(): Promise<void> {
-    const c = this.chart;
+    const c = this.chart, on = this.view.sheet;
     if (!c) return;
     const last = c.series[c.series.length - 1];
     const got = await ask('Add Series', [
@@ -323,7 +332,7 @@ export class SheetCharts {
       { name: 'x', label: isXY(c.kind) ? 'X values' : 'Category labels', value: last?.x ?? '', placeholder: 'A2:A10' },
       ...(c.kind === 'bubble' ? [{ name: 'size', label: 'Bubble sizes', value: '', placeholder: 'D2:D10' }] : []),
     ], { ok: 'Add', note: 'Type ranges such as C2:C10, or Sheet2!C2:C10 for another sheet.' });
-    if (!got || !got.y.trim()) return;
+    if (!got || !got.y.trim() || !this.still(c, on, 'Add Series')) return;
     const y = this.asRef(got.y)!;
     const s: Series = clean({ y, x: this.asRef(got.x), size: this.asRef(got.size), ...this.seriesName(got.name) });
     this.patch((x) => ({ ...x, series: [...x.series, s], legend: x.legend === 'none' ? 'right' : x.legend }), 'Add Series');
@@ -381,7 +390,7 @@ export class SheetCharts {
     if (!got) return;
     const svg = got.format === 'svg';
     const type = svg ? SVG : PICTURE;
-    const name = `${(c.title || 'Chart').replace(/[\\/:*?"<>|_^{}]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
+    const name = `${(plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
     await saveCopy(name, type, async (where) => {
       const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)));
       const data = svg ? itemsToSvg(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer());
@@ -491,7 +500,7 @@ export class SheetCharts {
   async altText(): Promise<void> {
     const c = this.chart;
     if (!c) return;
-    const got = await askAltText(c.title?.trim() ? `"${c.title.trim()}"` : 'chart', c.alt);
+    const got = await askAltText(plainTitle(c.title) ? `"${plainTitle(c.title)}"` : 'chart', c.alt);
     const cur = this.chart;
     if (got === null || !cur || cur.id !== c.id) return;
     this.change({ ...cur, alt: got || undefined }, 'Alt Text');
@@ -745,7 +754,7 @@ export function withStacking(c: Chart, stacked: boolean, percent: boolean): Char
   if (!!out.percent === (!!c.stacked && !!c.percent)) return out;
   const k = c.kind === 'bar' ? 'x' : 'y';
   const { min: _min, max: _max, step: _step, ...axis } = out[k];
-  return { ...out, [k]: clean({ ...axis, numFmt: axis.numFmt === '0%' ? undefined : axis.numFmt }) };
+  return { ...out, [k]: clean({ ...axis, numFmt: axis.numFmt === '0%' || (!out.percent && axis.numFmt && positivesShown(axis.numFmt).has('percent')) ? undefined : axis.numFmt }) };
 }
 
 /**
@@ -761,9 +770,12 @@ export function withKind(was: Chart, k: ChartKind): Chart {
   const stacks = canStack(k) && (k !== 'line' || c.kind === 'line');
   if ((c.kind === 'bar') !== (k === 'bar') && !isXY(c.kind) && !isXY(k)) {
     // (a 100% chart's limits are set again: they go before the axes change places)
-    const pct = !!c.stacked && !!c.percent;
+    // (and its own percent format goes with them)
+    const pct = !!c.stacked && !!c.percent, k2 = k === 'bar' ? 'x' : 'y', numFmt = (c.kind === 'bar' ? c.x : c.y).numFmt;
     const turned = turnedAxes(pct ? withStacking(c, true, false) : c, k);
-    return stacks ? withStacking(turned, !!c.stacked, pct) : withStacking(turned, false, false);
+    if (!stacks) return withStacking(turned, false, false);
+    const out = withStacking(turned, !!c.stacked, pct);
+    return pct && numFmt && numFmt !== '0%' ? { ...out, [k2]: { ...out[k2], numFmt } } : out;
   }
   return stacks ? { ...c, kind: k } : { ...withStacking(c, false, false), kind: k };
 }

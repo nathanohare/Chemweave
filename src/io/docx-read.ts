@@ -55,7 +55,7 @@ import {
 } from '../document/document';
 import { asLinked, linkedHf, linkedInFile, withKeptFirst } from '../document/sections';
 import { OneSize, onlyWithoutNumber, sizeKind } from '../document/hf-bodies';
-import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
+import { markedInside, parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
 import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, CellRoom, TableFit, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
@@ -2068,6 +2068,9 @@ class DocxReader {
     });
   }
 
+  /** The embedded parts kept last, one after another: their places in the text read (`out`). */
+  private keptRun: { out: object | null; from: number; to: number } = { out: null, from: 0, to: 0 };
+
   /** An embedded part that isn't shown: a line saying so in its place, and the part kept to write back there. */
   private keepChunk(el: Element, path: string): void {
     let key = this.chunkKeys.get(path);
@@ -2085,7 +2088,9 @@ class DocxReader {
     this.objects[id] = { kind: 'field', code: 'word', instr: ` ${CHUNK_FIELD} ${key} `, text: CHUNK_TEXT };
     const base = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
     const ps = cleanPara({ ...this.takePage(), section: this.takeBreak(), ...(this.ccBlock ? { cc: this.ccBlock } : {}) });
+    if (this.keptRun.out !== this.out || this.keptRun.to !== this.out.length) this.keptRun = { out: this.out, from: this.out.length, to: 0 };
     this.out.push({ ps, runs: [{ ...this.runStyle(base), obj: id, text: OBJECT_CHAR }], mark: this.runStyle(base), style: 'Normal', contextual: false });
+    this.keptRun.to = this.out.length;
   }
 
   /** Mendeley Cite's bibliography (a content control of paragraphs): ours, worked out here, in a paragraph of its own. */
@@ -2344,7 +2349,7 @@ class DocxReader {
     if (!cell) this.listNumbers(got, count);
     const runs: TextRun[] = [];
     got.forEach((p, i) => {
-      if (i > 0) runs.push({ ...got[i - 1].mark, text: '\n' });
+      if (i > 0) runs.push({ ...got[i - 1].mark, ...(got[i - 1].markRev ? { rev: got[i - 1].markRev } : {}), text: '\n' });
       for (const q of p.runs) runs.push(q);
     });
     if (!runs.length) runs.push({ ...(got[0]?.mark ?? {}), text: '' });
@@ -2562,9 +2567,9 @@ class DocxReader {
     // a paragraph that carries on the list item above (Shift+Enter), as written here: our hidden
     // bookmark (CONT_MARK) beside Word's "no numbering" (list 0, which is all it means for any
     // other paragraph: ECMA-376 Part 1, 17.9.18) and the indent it was written with, straight
-    // after a list item. Its indent or numbering changed in Word since: a paragraph as Word has it.
+    // after a list item (or after the embedded parts kept between the two). Its indent or numbering changed in Word since: a paragraph as Word has it.
     let cont = false;
-    const dn = kid(pPr, 'numPr'), prev = this.out[this.out.length - 1], ind = kid(pPr, 'ind');
+    const dn = kid(pPr, 'numPr'), prev = this.out[(this.keptRun.out === this.out && this.keptRun.to === this.out.length ? this.keptRun.from : this.out.length) - 1], ind = kid(pPr, 'ind');
     const contAt = ownMark(this.a.bind(this), kids(el, 'bookmarkStart'), 'Cont');
     if (!list && contAt !== null && dn && this.a(kid(dn, 'numId')) === '0' && kid(dn, 'ilvl') && (this.a(ind, 'left') ?? this.a(ind, 'start')) === contAt
       && (this.a(ind, 'firstLine') ?? '0') === '0' && !this.a(ind, 'hanging') && prev && !prev.table && prev.ps.list) {
@@ -3933,11 +3938,17 @@ class DocxReader {
     const plain = new Map<number, string>();
     // the text of the paragraph each bookmark is on (a REF field here shows a whole paragraph's)
     const markText = new Map<string, string>();
-    for (const p of this.out) for (const m of p.ps.marks ?? []) if (!markText.has(m.toLowerCase())) markText.set(m.toLowerCase(), p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim());
+    // (then those in cells, text boxes and notes, and in headers and footers, as a REF field here looks for them)
+    const held: { marks: string[]; runs: TextRun[] }[] = this.out.flatMap((p) => (p.ps.marks?.length ? [{ marks: p.ps.marks, runs: p.runs }] : []));
+    if (this.refs.length) {
+      const runs = this.out.flatMap((p, i): TextRun[] => (i ? [{ text: '\n' }, ...p.runs] : p.runs));
+      for (const m of markedInside({ runs, paras: this.out.map((p) => p.ps), objects: this.objects, hf: this.firstHf ?? undefined })) held.push({ marks: [m.mark], runs: m.runs });
+    }
+    for (const p of held) for (const m of p.marks) if (!markText.has(m.toLowerCase())) markText.set(m.toLowerCase(), p.runs.filter((r) => r.obj === undefined).map((r) => r.text).join('').trim());
     // (one with fields in it, which the reference shows too: the words between them, as what a date or a page number showed is not kept)
     const between = new Map<string, string[]>();
-    for (const p of this.out) {
-      const marks = (p.ps.marks ?? []).filter((m) => !between.has(m.toLowerCase()));
+    for (const p of held) {
+      const marks = p.marks.filter((m) => !between.has(m.toLowerCase()));
       if (!marks.length) continue;
       const pieces = [''];
       let whole = true;

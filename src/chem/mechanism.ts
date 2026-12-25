@@ -263,21 +263,28 @@ export function symbolShown(doc: Doc, s: Shape): boolean {
 }
 
 /** The drawing's lone pairs, radical dots and circled minus signs (picked out once for each version of the drawing). */
-const electronShapes = new WeakMap<Doc, { stamp: string; list: Shape[] }>();
-function electronsDrawn(doc: Doc): Shape[] {
-  const got = electronShapes.get(doc);
-  if (got && got.stamp === doc.stamp) return got.list;
-  const list = [...doc.shapes.values()].filter(isElectrons);
-  electronShapes.set(doc, { stamp: doc.stamp, list });
-  return list;
+const electronShapes = new WeakMap<Doc, { stamp: string; list: Shape[]; asked: number; byAtom?: Map<number, Shape[]> }>();
+function electronsDrawn(doc: Doc) {
+  let got = electronShapes.get(doc);
+  if (got?.stamp !== doc.stamp) electronShapes.set(doc, got = { stamp: doc.stamp, list: [...doc.shapes.values()].filter(isElectrons), asked: 0 });
+  return got;
 }
 
 /** The lone pairs (and radical dots and circled minus signs) drawn on an atom and shown (not hidden in the Layers panel or in PowerPoint). */
 export function pairsOn(doc: Doc, id: number): Shape[] {
   const a = doc.atoms.get(id);
   if (!a) return [];
-  const L = doc.style.bondLength;
-  return electronsDrawn(doc).filter((s) => !s.hidden && !s.ole?.hidden
+  const L = doc.style.bondLength, drawn = electronsDrawn(doc);
+  // (asked for atom after atom of a drawing that isn't changing: sorted out by atom once)
+  if (++drawn.asked > 8 && !drawn.byAtom) {
+    drawn.byAtom = new Map();
+    for (const s of drawn.list) {
+      const on = s.hidden || s.ole?.hidden ? null : pairOwner(doc, s);
+      if (on !== null) drawn.byAtom.set(on, [...(drawn.byAtom.get(on) ?? []), s]);
+    }
+  }
+  if (drawn.byAtom) return [...(drawn.byAtom.get(id) ?? [])];
+  return drawn.list.filter((s) => !s.hidden && !s.ole?.hidden
     // (stuck to it, it may be farther off, past the H of its label)
     && (dist(shapeCentre(s), a) < 0.7 * L || (s.pin?.on === 'atom' && s.pin.ref[0] === id)) && pairOwner(doc, s) === id);
 }
@@ -497,7 +504,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
   const usual = bend ?? 1;
   const sides = side !== undefined ? [side] : [usual, -usual];
   const skip = endAtoms(doc, from, to);
-  const lw = o.lineWidth ?? doc.style.lineWidth, hl = doc.style.arrowHeadLength ?? lw * 10;
+  const lw = o.lineWidth ?? doc.style.arrowWidth ?? doc.style.lineWidth, hl = doc.style.arrowHeadLength ?? lw * 10;
   const starts = toDraw.length ? toDraw : arrowStarts(doc, m, from, c1, tail, lean, facing);
   // (from one of the atom's own bonds onto it: there is little room between them)
   const target = to.kind === 'atom' ? to.id : -1, by = from.kind === 'bond' ? from.id : -1, close = by >= 0 && !!p0?.includes(target);
@@ -597,7 +604,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
     const room = Math.max(...tries.map((x) => dist(x.t.at, x.h)), 0);
     const scene = clashScene(doc, m, padRect(boxOf([...starts.map((x) => x.at), ...heads.map((x) => x.at)]), room), o.addPair, from.kind === 'bond');
     // (the charge beside an atom makes way for the arrow, but a side where it needn't is better)
-    const signs = close ? [...doc.shapes.values()].filter((q) => !q.hidden && (q.symbol === 'Plus' || q.symbol === 'Minus')).map((q) => ({ x: (q.x1 + q.x2) / 2, y: (q.y1 + q.y2) / 2 })).filter((q) => dist(q, c1) < 1.2 * L) : [];
+    const signs = close ? [...doc.shapes.values()].filter((q) => !q.hidden && (q.symbol === 'Plus' || q.symbol === 'Minus') && !symbolAtom(doc, q).unseen).map((q) => ({ x: (q.x1 + q.x2) / 2, y: (q.y1 + q.y2) / 2 })).filter((q) => dist(q, c1) < 1.2 * L) : [];
     // (two arrows from one bond look better one on each side)
     const others = from.kind === 'bond' ? otherArrows(doc).filter((r) => r.id !== o.self) : [];
     // (nor does one start under another's head)
@@ -1506,7 +1513,7 @@ export function cleanUpArrow(doc: Doc, m: Measure, r: Pick<Arrow, 'tail' | 'head
   let to = drawnEnd(doc, m, r, 'head');
   if (sameEnd(from, to)) to = { kind: 'point', p: r.head };
   if (from.kind === 'point' && to.kind === 'point') return freeArc(doc, m, r);
-  return pushArrow(doc, m, from, to, { s: isSBez(r.bez), self: r.id, ...(r.lineWidth ? { lineWidth: r.lineWidth } : {}), ...(addPair ? { addPair, fishhook: halfHead(r) } : halfHead(r) ? { fishhook: true } : {}) });
+  return pushArrow(doc, m, from, to, { s: isSBez(r.bez), self: r.id, lineWidth: r.lineWidth || doc.style.lineWidth, ...(addPair ? { addPair, fishhook: halfHead(r) } : halfHead(r) ? { fishhook: true } : {}) });
 }
 
 /**

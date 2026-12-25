@@ -452,7 +452,7 @@ export class Reviewer {
       const keysOf = (e: Entry): string[] => [...g.keys].flatMap(([k, l]) => (l.includes(e) ? [k] : []));
       out.push({
         ...this.card(g.place, { by: last.by || 'Another program', who: last.who, at: last.at }), remarks, type: 'update', did: g.whole ?? 'changed', parts, entries: from.map((e) => e.id),
-        reject: g.whole || parts.length ? [...from].reverse().flatMap((e): ReviewStep[] => { const keys = keysOf(e); if (!keys.length) return []; const again = g.whole ? this.again(e, keys) : null; return [again ? { undo: again.id } : { undo: e.id, keys }]; }) : [], ord: nth.get(last)!,
+        reject: g.whole || parts.length ? this.inEffect(from).reverse().flatMap((e): ReviewStep[] => { const keys = keysOf(e); if (!keys.length) return []; const again = g.whole ? this.again(e, keys) : null; return [again ? { undo: again.id } : { undo: e.id, keys }]; }) : [], ord: nth.get(last)!,
         about: [...new Set([...g.keys.keys(), ...g.notes.flatMap((e) => [...(e.note?.about ?? []), ...(e.decisions ?? []).map((d) => d.was.key)])])].filter((k) => regOf(k) && this.place(k)?.id === g.place.id).slice(0, 50),
       });
     }
@@ -474,9 +474,15 @@ export class Reviewer {
     for (let at = root ? this.entry(root) : undefined; at?.undid && n < 10_000; at = this.entry(root!)) { root = at.undid; n++; }
     return root ? { root, isBack: n % 2 === 0 } : null;
   }
-  /** One's own entry that shows what `e` made again (taking it back was taken back), where that wrote it anew. */
+  /** These entries without the ones that took another of them back and put it there again: rejecting that one is all there is to do. */
+  private inEffect(l: readonly Entry[]): Entry[] {
+    const roots = new Map(l.map((e) => [e, this.rootOf(e)] as const)), isBack = new Map<string, boolean>();
+    for (const e of l) { const of = roots.get(e); if (of && l.some((x) => x.id === of.root)) isBack.set(of.root, of.isBack); }
+    return l.filter((e) => !isBack.get(roots.get(e)?.root ?? ''));
+  }
+  /** The entry that shows what `e` made again (taking it back was taken back), where that wrote it anew. */
   private again(e: Entry, keys: readonly string[]): Entry | null {
-    for (const k of keys) { const on = this.view.shown(k)?.entry, of = on && this.names.isMine(on) ? this.rootOf(on) : null; if (on && of?.isBack && of.root === e.id) return on; }
+    for (const k of keys) { const on = this.view.shown(k)?.entry, of = on ? this.rootOf(on) : null; if (on && of?.isBack && of.root === e.id) return on; }
     return null;
   }
   /** Whether what is on the page is of these entries, and not something this person made of it since (or beside it). */

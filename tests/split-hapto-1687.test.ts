@@ -377,8 +377,8 @@ describe('a ligand with a line from the metal to each of its atoms', () => {
     for (const o of [{ n: 5, orders: CP }, { n: 5, orders: 1.5 }, { n: 6, orders: ARENE, metal: 24 }]) {
       const doc = onLines(o), cml = writeCml(doc.contents(), 'x');
       const stated = [...cml.matchAll(/<[^>]*elementType="C"[^>]*>/g)].map(([tag]) => /hydrogenCount="(\d)"/.exec(tag)?.[1]);
-      // (an aromatic atom's count is left to its ring, as for any aromatic ring there)
-      expect(stated).toEqual(Array(o.n).fill(o.orders === 1.5 ? undefined : '1'));
+      // (a Cp's circled ring too: it is written with its double bonds and its charge, as one on a hapto bond is; coordinators #2061)
+      expect(stated).toEqual(Array(o.n).fill('1'));
       for (const [format, text] of [['cml', writeCmlFile(doc).text], ['mol', writeMolFile(doc).text]] as const) {
         const back = sceneToDoc(readScene(format, text)!, doc.style).doc;
         expect([...back.atoms.values()].filter((a) => a.z === 6 && a.label)).toEqual([]);

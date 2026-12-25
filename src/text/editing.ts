@@ -399,8 +399,18 @@ export class TextEditing {
     }
     const style = this.typingStyle();
     const before = this.t;
+    // (Enter at the start of a paragraph's text, or after what is anchored there, moves the paragraph down whole: its bookmarks, index entries and marked citations go with it)
+    const down = !soft && this.collapsed && this.start <= this.pastAnchors(range.start, 1) && range.end > range.start && !!(ps.marks || ps.xe || ps.ta);
     this.replace(this.start, this.end, [{ ...style, text: '\n' }], undefined, 'line');
     if (this.t === before) return;
+    if (down) {
+      const paras = this.t.paras.slice(), { marks, xe, ta, ...rest } = paras[p] ?? {};
+      paras[p] = rest;
+      paras[p + 1] = cleanPara({ ...paras[p + 1], marks, xe, ta });
+      this.t = { ...this.t, paras };
+      this.lay = null;
+      this.onChange('text');
+    }
     // the new line carries on the paragraph (or list item) above after Shift+Enter, and not after Enter
     // (the paragraph the new line splits: under tracked changes the deleted selection stays, and the
     // line goes in after it, so that is the paragraph where the selection ends, not where it starts)

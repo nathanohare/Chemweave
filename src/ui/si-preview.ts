@@ -25,6 +25,7 @@ import { LINK_COLOUR, linkAt, linkAtPoint } from '../links';
 import { showContextMenu, type MenuItem } from './context-menu';
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
+import type { RichText } from '../text/editing';
 import type { CompiledSi, SiStructureRef, SiTableRef } from '../si/compile-doc';
 import { borderDragRange, borderInsideSpan, borderWidthChange } from '../si/table-format';
 import { paraStyleAt } from '../document/doc-layout';
@@ -35,7 +36,7 @@ import { siPreviewPrefs } from './mode-prefs';
 import { pastedLooks } from './si-paste-html';
 import { wordAt, type Place } from '../text/layout';
 import { rulerGeometryOf, type RulerGeometry } from './ruler';
-import { addFormat, blockSrc, clearFormats, clearRaised, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
+import { addFormat, blockSrc, clearFormats, clearRaised, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, paraLookOf, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
 import { dragPress } from './drag-press';
 import { inchesShown, lengthUnit } from './length-unit';
 
@@ -368,6 +369,7 @@ export class SiPreview {
     if (!force && !this.failed && s.gen !== undefined && s.gen < this.editGen && this.file) return;
     this.failed = false;
     this.shownGen = force || s.gen === undefined ? this.editGen : Math.max(this.shownGen, s.gen);
+    for (const [src, gen] of this.replaced) if (gen <= this.shownGen) this.replaced.delete(src);
     const same = s.key === this.key && !!this.file;
     if (!same || s.owner !== this.owner) { clearTimeout(this.settleTimer); this.fromFor = undefined; }
     const v = this.view;
@@ -379,7 +381,7 @@ export class SiPreview {
     const saw = same && !!this.focusNode && this.nodeInView(this.focusNode);
     const text = rt.plainText(s.compiled.doc.runs);
     this.file = new DocFile(s.compiled.doc as DocText);
-    this.file.ed.guard = (before, after) => this.guard(rt.plainText(before.runs), rt.plainText(after.runs), before.runs, after.runs);
+    this.file.ed.guard = (before, after) => this.guard(rt.plainText(before.runs), rt.plainText(after.runs), before.runs, after.runs) && this.guardParas(before, after);
     this.file.ed.refused = () => {};
     this.file.listener = (kind) => this.changed(kind);
     this.key = s.key;
@@ -738,6 +740,8 @@ export class SiPreview {
       return false;
     }
     if (k.kind === 'across') { this.api.flash('Change one field at a time: the selection runs into the next one.'); return false; }
+    // (its words were replaced and the text shown is still the one before: typed there, the replacement would be lost or misplaced)
+    if (k.kind === 'field' && this.replaced.has(k.src)) { this.allowed = null; this.api.flash('The Live Preview is still updating. Try again in a moment.'); return false; }
     this.allowed = k;
     this.pendingEdit = { start, end, typed };
     if (k.kind === 'field' && !isCustomSrc(k.src)) {
@@ -747,6 +751,30 @@ export class SiPreview {
       else { const { marked, at } = printedOf(before, this.spans, k.src); this.pendingFrom = { marked, took: { start: at(start), end: at(end) } }; }
     }
     return true;
+  }
+
+  /** The fields whose words Replace or Change Case just wrote, with the edit whose compile shows them (`show`). */
+  private replaced = new Map<string, number>();
+
+  /**
+   * A key that changes a paragraph's settings and none of its words (Backspace at the start of a
+   * list item, or of an indented paragraph, takes that off): kept as Home ▸ Paragraph keeps them,
+   * as the text shown is made from the stored text each time and would lose it. True for any other change.
+   */
+  private guardParas(before: RichText, after: RichText): boolean {
+    if (rt.plainText(before.runs) !== rt.plainText(after.runs)) return true;
+    const n = paraCount(rt.plainText(before.runs)), was = fitParas(before.paras, n), now = fitParas(after.paras, n);
+    const at = was.findIndex((x, i) => JSON.stringify(x) !== JSON.stringify(now[i]));
+    // (an empty line has no words to keep its look by)
+    if (at < 0 || !rt.plainText(before.runs).split('\n')[at]?.trim()) return true;
+    const patch: Record<string, unknown> = {};
+    for (const key of Object.keys({ ...was[at], ...now[at] }) as (keyof ParaStyle)[]) if (JSON.stringify(was[at][key]) !== JSON.stringify(now[at][key])) patch[key] = now[at][key];
+    // (a list taken off: its bullet and number format too, as the Bullets button does)
+    if ('list' in patch && !patch.list) { patch.bullet = undefined; patch.scheme = undefined; }
+    const look = paraLookOf(patch as Partial<ParaStyle>);
+    if (!Object.keys(look).length) { this.api.flash('Chemweave writes this (a heading, a number, the layout): it can’t be changed here.'); return false; }
+    void this.paraFormat(look, 'list' in patch ? 'Remove List' : 'pageBreak' in patch ? 'Page Break' : 'Indent', { range: [at, at] });
+    return false;
   }
 
   /** The edits made to each field since it was last written. */
@@ -950,6 +978,8 @@ export class SiPreview {
     // (after a failure: the stored text again, from the compile waiting or a new one)
     if (failed) {
       this.failed = true;
+      // (one started before the newest edit can't stand in for it: commands waiting for the stored text would wait on)
+      if (this.waiting?.gen !== undefined && this.waiting.gen < this.editGen) this.waiting = null;
       if (!this.waiting) this.api.refresh();
     }
     return wrote || failed;
@@ -1721,6 +1751,13 @@ export class SiPreview {
 
   /** Replace or Change Case: each place [a, b) of the preview's text becomes its own `with` in the field it prints from (one step of Undo). */
   private async replaceEach(items: readonly { a: number; b: number; with: string }[], what: 'Replace' | 'Change Case', also = ''): Promise<number> {
+    try { return await this.replaceEachNow(items, what, also); } finally {
+      // (a field that was not written after all can be typed in again)
+      for (const [src, gen] of this.replaced) if (gen === Infinity) this.replaced.delete(src);
+    }
+  }
+
+  private async replaceEachNow(items: readonly { a: number; b: number; with: string }[], what: 'Replace' | 'Change Case', also: string): Promise<number> {
     if (!this.file || !items.length) return 0;
     if (!this.editable) { this.api.flash(this.why); return 0; }
     // (the places were found in the text shown: it must still be the stored text)
@@ -1746,6 +1783,8 @@ export class SiPreview {
       const l = bySrc.get(sp.src);
       if (l) l.push([at, at + b - a, w]); else bySrc.set(sp.src, [[at, at + b - a, w]]);
     }
+    // (nothing is typed into them from here until the compile with the new words shows)
+    for (const src of bySrc.keys()) this.replaced.set(src, Infinity);
     const fields: { src: string; text: string; from: string }[] = [];
     // (each field's printed text before and after: Change Case keeps the formatting file's pieces on the same letters)
     const changedPrinted: [string, string, string][] = [];
@@ -1777,6 +1816,7 @@ export class SiPreview {
       // (the text shown was the stored text when this began, so the next write starts from the compile shown)
       for (const x of fields) this.written.delete(x.src);
       this.bumpWritten(gen0);
+      for (const x of fields) this.replaced.set(x.src, this.editGen);
     }
     if (what === 'Change Case') {
       const why = 'auto-generated text (IDs, headings, labels), general procedures, and text typed in the Live Preview cannot be changed here';

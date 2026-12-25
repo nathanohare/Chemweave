@@ -397,7 +397,7 @@ describe('Applies to of a rule with a formula', () => {
     fill(s, [['1'], ['5'], ['1']]);
     fill(s, [['1'], ['1'], ['5']], 0, 3);
     wb.edit('rule', () => s.setCondFormats([newCondFormat([R(0, 0, 2, 0)], { kind: 'formula', formula: '=A1>3', look: { bold: true } })]));
-    const view = { wb, sheet: s, sel: { active: { r: 0, c: 0 }, range: R(0, 0, 2, 0) }, areas: () => [R(0, 0, 2, 0)], draw() {}, refresh() {} };
+    const view = { wb, sheet: s, place: () => undefined, sel: { active: { r: 0, c: 0 }, range: R(0, 0, 2, 0) }, areas: () => [R(0, 0, 2, 0)], draw() {}, refresh() {} };
     const fmt = new SheetFormatting({ view: view as never, edit: (l, fn) => { wb.edit(l, () => fn(s)); return true; }, flash: () => {} } as never);
     asked.answers = [answers];
     await fmt.ruleDialog(s.condFormats[0].rule, s.condFormats[0]);

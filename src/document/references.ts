@@ -174,8 +174,8 @@ export function namedAuthors(authors: string[]): { named: string[]; more: boolea
   return { named: more ? authors.slice(0, -1) : authors, more };
 }
 
-/** Words only a group's name has, not a person's ("Example Chemical Society"). */
-const GROUP_WORD = /(?:^|\s)(?:Society|Collaboration|Consortium|Working Group|Committee|Commission|Council|Association|Institutes?|University|Agency|Department|Organi[sz]ation|Foundation|Administration|Ministry|Laborator(?:y|ies)|Company|Corporation|Academy|Federation|Union|Inc|Ltd|LLC|GmbH)\.?(?=\s|$)/;
+/** Words only a group's name has, not a person's ("Example Chemical Society", "Museum of Example Minerals"). */
+const GROUP_WORD = /\S (?:of|for) \S|(?:^|\s)(?:Society|Research|Group|Team|Network|Project|Institution|Authority|Collaboration|Consortium|Working Group|Committee|Commission|Council|Association|Institutes?|University|Agency|Department|Organi[sz]ation|Foundation|Administration|Ministry|Laborator(?:y|ies)|Company|Corporation|Academy|Federation|Union|Inc|Ltd|LLC|GmbH)\.?(?=\s|$)/;
 
 /**
  * A group's name in capitals: IUPAC, N.I.S.T., U.S. EPA, NIOSH-CDC. J.R. ROE and ROE-SMITH are people's: two initials
@@ -479,8 +479,8 @@ function namedChar(name: string): string | null {
   return m ? (m[1] + ENTITY_ACCENTS[m[2]]).normalize('NFC') : null;
 }
 
-/** The tags a title is marked up with (HTML's looks and links, MathML's, and any with a prefix, as MathML's mml:mi), and no other text between < and >. */
-const TITLE_TAG = /<\/?(?:i|b|u|a(?=\s)|p|em|strong|italic|bold|sub|sup|inf|sc|scp|span|small|big|font|tt|strike|del|ins|br|div|math|m(?:row|i|n|o|text|space|style|sub|sup|subsup|over|under|underover|frac|sqrt|root)|[a-z]+:[a-z]+)(?:\s+[\w:-]+\s*=[^<>]*|\s*)\/?>|<\/a>/gi;
+/** The tags a title is marked up with (HTML's looks and links, MathML's, and any with a prefix, as MathML's mml:mi), and no other text between < and >. A bare <a> only where it is closed: see looseAnchors. */
+const TITLE_TAG = /<\/?(?:i|b|u|a|p|em|strong|italic|bold|sub|sup|inf|sc|scp|span|small|big|font|tt|strike|del|ins|br|div|math|m(?:row|i|n|o|text|space|style|sub|sup|subsup|over|under|underover|frac|sqrt|root)|[a-z]+:[a-z]+)(?:\s+[\w:-]+\s*=[^<>]*|\s*)\/?>/gi;
 
 const SUPER: Record<string, string> = { ...Object.fromEntries([...'0123456789'].map((d, i) => [d, '⁰¹²³⁴⁵⁶⁷⁸⁹'[i]])), '+': '⁺', '-': '⁻', '−': '⁻', '–': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', n: 'ⁿ', i: 'ⁱ' };
 
@@ -510,6 +510,21 @@ function raiseTags(text: string): string {
     });
 }
 
+/** Where a text has <a> with no </a> to close it, as in the mean radius <a>: what someone typed, not a tag. */
+function looseAnchors(text: string): Set<number> {
+  const bare: number[] = [];
+  let links = 0;
+  for (const m of text.matchAll(/<(\/?)a(\s[^<>]*)?>/gi)) {
+    // (a link with an address is closed before a bare one)
+    // (</a + b> is text; one with a property is taken out as a tag, so it closes)
+    if (m[1]) { if (m[2]?.trim() && !/^\s+[\w:-]+\s*=/.test(m[2])) continue; if (links) links--; else bare.pop(); }
+    else if (!m[2]?.trim()) bare.push(m.index);
+    // (only one with a property is a link, <a + b> is text; and one that ends itself needs no </a>)
+    else if (/^\s+[\w:-]+\s*=/.test(m[2]) && !/["'\s]\/$/.test(m[2])) links++;
+  }
+  return new Set(bare);
+}
+
 /**
  * A title as Zotero, PubMed, EndNote or a RIS or BibTeX file has it, as plain text: "CO<sub>2</sub>" → "CO2", "10<sup>6</sup>" → "10⁶", also with its
  * tags written as entities (&lt;sub&gt;). What only looks like a tag stays: "rings with n<5 and m>3".
@@ -519,7 +534,11 @@ export function plainTitle(text: string): string {
   const decoded = text.replace(/&#?\w+;/g, (e) => namedChar(e.slice(1, -1)) ?? stripTags(`x${e}x`).slice(1, -1));
   // (again until none is left, so that one cut in two by another (<<i>i>) goes too; 20 times at most, so a damaged record can't hold the app up)
   let bare = raiseTags(decoded);
-  for (let was = '', n = 0; was !== bare && n < 20; n++) { was = bare; bare = bare.replace(TITLE_TAG, (t) => (/^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : '')); }
+  for (let was = '', n = 0; was !== bare && n < 20; n++) {
+    was = bare;
+    const typed = looseAnchors(bare);
+    bare = bare.replace(TITLE_TAG, (t, at: number) => (typed.has(at) ? t : /^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : ''));
+  }
   return bare.replace(/\s+/g, ' ').trim();
 }
 
@@ -555,7 +574,8 @@ function withoutTags(text: string, gone: (tag: string, ends: ReadonlySet<string>
   for (let was = '', n = 0; was !== bare && n < 20; n++) {
     was = bare;
     const starts = new Set<string>(), ends = new Set<string>();
-    for (const [t] of bare.matchAll(ANY_TAG)) (t.startsWith('</') ? ends : starts).add(tagName(t));
+    // (</a + b> ends nothing)
+    for (const [t] of bare.matchAll(ANY_TAG)) if (!t.startsWith('</')) starts.add(tagName(t)); else if (isTag(t)) ends.add(tagName(t));
     for (const e of [...ends]) if (!starts.has(e)) ends.delete(e);
     bare = bare.replace(ANY_TAG, (t) => (gone(t, ends) ? '' : t));
   }

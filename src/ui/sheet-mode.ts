@@ -9,7 +9,7 @@ import { buttonFor, under } from './command-button';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { paletteRows } from './palette-ui';
-import { SheetView, colShut, rowShut, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS, textPad } from './sheet-view';
+import { SheetView, type SheetPlace, colShut, rowShut, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS, textPad } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { soundContents } from '../io/clip-check';
@@ -17,7 +17,7 @@ import { isFromColumn, markFromColumn, Workbook, Sheet, Structure, CellStyle, Ce
 import { printedCells } from '../sheet/print-range';
 import { pivotAt } from '../sheet/pivot-sheet';
 import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, rangeName, typedRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
-import { showsChem } from '../sheet/cell-text';
+import { oneBreaks, showsChem, turnedLine } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
 import { canHoldRuns, looksOf, runsFrom, runsOf, typedText } from '../sheet/rich-text';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
@@ -74,7 +74,7 @@ import { CATEGORIES, type Category } from '../sheet/fn-help';
 import { askLink, followLink, linkMenuLines, type LinkPlace } from './links-ui';
 import { LINK_COLOUR, cellLink, cellOfLink, describeLink } from '../links';
 import { describeValidation, KIND_NAMES } from '../sheet/validation';
-import type { ChartKind } from '../sheet/chart';
+import { plainTitle, type ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
 import { chosenCells } from '../sheet/text-run';
 import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, onPrintedPage, type CutObjects, type SheetPrintDeps } from './sheet-print';
@@ -325,7 +325,7 @@ export class SheetMode {
     };
     this.formatting = new SheetFormatting({
       view: this.view,
-      edit: (label, fn) => this.edit(label, fn),
+      edit: (label, fn, on) => this.editOn(label, fn, on),
       flash: (m, ms) => this.host.flash(m, ms),
     });
     this.charts = new SheetCharts({
@@ -368,7 +368,7 @@ export class SheetMode {
     });
     this.page = new SheetPage({
       view: this.view,
-      edit: (label, fn) => this.edit(label, fn),
+      edit: (label, fn, on) => this.editOn(label, fn, on),
       flash: (m, ms) => this.host.flash(m, ms),
     });
     this.formulas = new SheetFormulas({
@@ -385,7 +385,7 @@ export class SheetMode {
     this.pivots = new SheetPivots({ view: this.view, flash: (m, ms) => this.host.flash(m, ms) });
     this.queries = new SheetQueries({ view: this.view, flash: (m, ms) => this.host.flash(m, ms) });
     this.compounds = new SheetCompounds({ view: this.view, flash: (m, ms) => this.host.flash(m, ms), edit: (label, fn) => this.edit(label, fn), editSheet: (s, label, fn) => this.editSheet(s, label, fn) });
-    const basic = { view: this.view, edit: (label: string, fn: (s: Sheet) => void): boolean => this.edit(label, fn), flash: (m: string, ms?: number) => this.host.flash(m, ms) };
+    const basic = { view: this.view, edit: (label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean => this.editOn(label, fn, on), flash: (m: string, ms?: number) => this.host.flash(m, ms) };
     this.look = new SheetLook(basic);
     this.outline = new SheetOutline({ ...basic, edit: (label, fn, after) => this.edit(label, fn, after), editSheet: (s, label, fn, sel) => this.editSheet(s, label, fn, sel), table: (at) => (this.view.sheet ? this.tableAt(at) : null) });
     this.sparks = new SheetSparklines(basic);
@@ -1201,7 +1201,7 @@ export class SheetMode {
     const v = this.view;
     const chart = v.selectedChart;
     if (chart) {
-      const got = await askAltText(chart.title?.trim() ? `"${chart.title.trim()}"` : 'chart', chart.alt);
+      const got = await askAltText(plainTitle(chart.title) ? `"${plainTitle(chart.title)}"` : 'chart', chart.alt);
       const cur = v.sheet?.charts.find((c) => c.id === chart.id);
       if (got === null || !cur) return false;
       v.replaceChart({ ...cur, alt: got || undefined }, 'Alt Text');
@@ -1396,6 +1396,14 @@ export class SheetMode {
     wb.edit(label, () => fn(s), sel ? { sheet: s, sel } : undefined, after ? () => ({ sheet: s, sel: after() }) : undefined);
     if (wb === this.book) { this.view.refresh(); this.schedulePanel(); } else this.host.changed(wb);
     return true;
+  }
+
+  /** A window's answer: one undoable change where it was opened (`on`), said when that is gone; with no `on`, to the sheet showing. */
+  private editOn(label: string, fn: (s: Sheet) => void, on?: SheetPlace): boolean {
+    if (!on) return this.edit(label, fn);
+    const wb = on.sheet.wb, gone = !this.host.isOpen(wb) ? 'its workbook was closed' : !wb.sheets.includes(on.sheet) ? 'its sheet was deleted' : '';
+    if (gone) this.host.flash(`${label} was not done: ${gone}.`, 6000);
+    return !gone && this.editSheet(on.sheet, label, fn, on.sel);
   }
 
   /** Format Painter: the formats of the cells selected (null with no sheet). */
@@ -1764,8 +1772,8 @@ export class SheetMode {
   }
 
   /** The last row (column) a command on whole rows (columns) reaches; says so when that stops short of the selection's end. */
-  private reachOf(R: Range, kind: 'row' | 'col'): number {
-    const used = kind === 'row' ? this.view.sheet!.lastRow : this.view.sheet!.lastCol;
+  private reachOf(R: Range, kind: 'row' | 'col', s: Sheet = this.view.sheet!): number {
+    const used = kind === 'row' ? s.lastRow : s.lastCol;
     const end = lastLine(R, kind, used);
     if (cutShort(R, kind, used)) {
       const n = end - (kind === 'row' ? R.r1 : R.c1) + 1;
@@ -3021,11 +3029,12 @@ export class SheetMode {
     // (the room inside the borders: where two cells meet, each has half of the wider line)
     const edge = fit && (num || st?.rotate) ? this.printedEdges(s, r, c) : { x: 0, y: 0 };
     const inW = fit ? Math.min(fit.w, fit.part ?? fit.w) - edge.x : 0, inH = fit ? fit.h - edge.y : 0;
-    const text = fit && num && full ? this.view.numberShown(v, full, st, inW, inH) : full;
+    const text = oneBreaks(fit && num && full ? this.view.numberShown(v, full, st, inW, inH) : full);
     // typed text: formatting on part of it, and formulas with their numbers lowered and charges
     // raised, as the grid shows them (for copying and printing alike)
     const typed = typeof v === 'string' && !s.cell(r, c)?.structure;
-    const runs = typed ? runsOf(s.cell(r, c)) : undefined;
+    // (a line break from Windows can have its two characters in two runs)
+    const runs = (typed ? runsOf(s.cell(r, c)) : undefined)?.map((x, i, all) => ({ ...x, text: oneBreaks(x.text.endsWith('\r') && all[i + 1]?.text.startsWith('\n') ? x.text.slice(0, -1) : x.text) }));
     const rich = typed ? cellTextHtml(text, st, runs && runs.map((x) => x.text).join('') === text ? runs : undefined, showsChem(st?.chem, v, s.wb.autoChem, runs)) : null;
     const css: string[] = [];
     if (st?.bold) css.push('font-weight:700');
@@ -3075,7 +3084,7 @@ export class SheetMode {
     if (fit && num && st?.indent && !st.rotate && st.align !== 'center') css.push(`padding-${st.align === 'left' ? 'left' : 'right'}:${textPad(st, st.align)}px`);
     if (fit && st?.rotate && drawn === null && text) {
       // turned text, where the grid has it: its middle placed in the cell, then turned about it
-      const line = text.replace(/\n/g, ' '), stacked = st.rotate === 255;
+      const line = turnedLine(text), stacked = st.rotate === 255;
       const at = this.view.turnedAt(line, st, st.align ?? formatValue(v ?? null, st.numFmt).align, inW, inH);
       css.push('position:relative');
       const own = [`position:absolute;left:${n2(at.x)}px;top:${n2(at.y)}px;transform:translate(-50%,-50%)${stacked ? '' : ` rotate(${-st.rotate}deg)`}`, `white-space:pre;text-align:center;line-height:${n2(at.line)}px`, ...(st.underline || st.strike || st.excel?.strike ? [`text-decoration:${[...(st.underline ? ['underline'] : []), ...(st.strike || st.excel?.strike ? ['line-through'] : [])].join(' ')}`] : [])];
@@ -3631,13 +3640,13 @@ export class SheetMode {
   }
 
   private async askSize(kind: 'row' | 'col'): Promise<void> {
-    const v = this.view;
-    const R = v.sel.range, areas = v.areas();
+    const v = this.view, s = v.sheet!;
+    const on = v.place(), R = v.sel.range, areas = v.areas();
     const size = (i: number) => (kind === 'row' ? v.rowHeight(i) : v.colWidth(i));
     const cur = size(kind === 'row' ? R.r1 : R.c1);
     // (empty where they differ, as Excel shows it: OK with nothing typed changes none)
     const differ = areas.some((a) => {
-      const end = lastLine(a, kind, kind === 'row' ? v.sheet!.lastRow : v.sheet!.lastCol);
+      const end = lastLine(a, kind, kind === 'row' ? s.lastRow : s.lastCol);
       for (let i = kind === 'row' ? a.r1 : a.c1; i <= end; i++) if (Math.round(size(i)) !== Math.round(cur)) return true;
       return false;
     });
@@ -3646,7 +3655,8 @@ export class SheetMode {
     const n = ans && ans.px.trim() !== '' ? Number(ans.px) : NaN;
     if (!ans || !Number.isFinite(n) || n < 0) return;
     const shut = Math.round(n) === 0 && (kind === 'row' ? 'Hide Rows' : 'Hide Columns');
-    this.edit(shut || (kind === 'row' ? 'Row Height' : 'Column Width'), (sh) => sizeLines(sh, kind, areas.map((a) => [kind === 'row' ? a.r1 : a.c1, this.reachOf(a, kind)]), Math.min(2000, n)));
+    // (on the sheet it was asked for, whichever is showing now)
+    this.editOn(shut || (kind === 'row' ? 'Row Height' : 'Column Width'), (sh) => sizeLines(sh, kind, areas.map((a) => [kind === 'row' ? a.r1 : a.c1, this.reachOf(a, kind, sh)]), Math.min(2000, n)), on);
     v.focus();
   }
 

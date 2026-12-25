@@ -16,7 +16,7 @@ class User {
   constructor(readonly pc: Computer, readonly by: string) { this.me = { by, computer: pc.name, device: `id${pc.name}` }; }
   now = () => new Date(Date.UTC(2026, 0, 1 + this.days));
   async open(): Promise<this> {
-    const got = await Session.open(this.pc, { read: async () => this.files, backUp: async (f) => { await this.full?.(); this.backups.push(f); }, apply: async (f) => { await this.slow?.(); if (this.isBusy()) return false; this.files = f; return true; } }, this.me, { who: newWho(this.pc.name, String(++opened)), now: this.now });
+    const got = await Session.open(this.pc, { read: async () => this.files, backUp: async (f) => { await this.full?.(); this.backups.push(f); }, apply: async (f) => { await this.slow?.(); if (this.isBusy()) return false; this.files = f; return true; } }, this.me, { who: newWho(this.pc.name, String(++opened).padEnd(40, 'x')), now: this.now });
     this.session = got!.session; this.files = got!.files;
     return this;
   }
@@ -346,6 +346,26 @@ describe('a shared SI project', () => {
     expect([a.percent(C), read(inFile(a.pc), C).values.yield.percent, a.open_.length]).toEqual(['71', '60', 1]);
   });
 
+  for (const computer of ['LAPTOP', 'The-Computer-With-A-Very-Long-Name-Upstairs']) it(`someone goes back to a history they were in before, and changed something else there: ${computer.slice(0, 12)}`, async () => {
+    const cloud = new Cloud(), pc = new Computer(cloud, computer); pc.put('P.chemsi', fixture());
+    const a = await new User(pc, 'A').open(), far = new Computer(new Cloud(), 'OFFICE');
+    far.put('P.chemsi', plain(fixture(), (p) => p.compound(C, (o) => { o.values.name = { text: 'New' }; })));
+    const c = await new User(far, 'C').open(); await c.edit((p) => p.compound(C2, (o) => { o.values.name = { text: 'Other' }; })).save();
+    await a.yield(C, '71').save();
+    const first = inFile(a.pc), name = a.session.ownFile;
+    a.pc.put('P.chemsi', inFile(far));
+    expect(await a.yield(C2, '82').save()).toMatchObject({ saved: true, problems: [] });
+    a.pc.put('P.chemsi', first);
+    // (and to one after that)
+    for (const files of [null, inFile(far), first]) {
+      if (files) a.pc.put('P.chemsi', files);
+      expect(await a.save()).toMatchObject({ saved: true, problems: [] });
+      const all = await new User(a.pc, 'D').open();
+      for (const u of [a, all]) expect([u.percent(C), u.percent(C2), read(u.files, C2).values.name.text]).toEqual(['71', '82', 'Other']);
+      expect([a.session.ownFile, a.session.who.length <= 64]).toEqual([name, true]);
+    }
+  });
+
   it('a conflict that is open when their histories meet still waits after it', async () => {
     const { cloud, a, b } = await two();
     await a.yield(C, '71').keep(); await b.yield(C, '60').keep(); settle(cloud); await a.keep();
@@ -390,8 +410,8 @@ describe('a shared SI project', () => {
     expect(c.open_[0].other).toContain('83');
   });
 
-  it('an older copy takes back nothing when a field was saved several times since, by one or by two', async () => {
-    for (const names of ['aaa', 'aba', 'abb']) for (const from of [0, 1, 2]) {
+  for (const names of ['aaa', 'aba', 'abb']) it(`an older copy takes back nothing when a field was saved several times since, by one or by two (${names})`, async () => {
+    for (const from of [0, 1, 2]) {
       const { cloud, a, b } = await two(), old: Files[] = [inFile(a.pc)];
       let v = 70;
       for (const n of names) { const u = n === 'a' ? a : b; await u.keep(); await u.yield(C, String(++v)).save(); settle(cloud); old.push(inFile(a.pc)); }

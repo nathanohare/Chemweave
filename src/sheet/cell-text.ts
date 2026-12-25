@@ -30,6 +30,12 @@ const REACH = 200;
  */
 const RING_SMILES = /^(?=.*[A-Za-z\]%]1(?!\d))[A-Za-z0-9@+\-[\]()=#$/\\%.:*]+$/;
 
+/** Text on one line, as turned text and text that doesn't wrap are: a space for each line break, Windows's two characters and a carriage return alone (_x000D_ in an Excel file) too. */
+export const turnedLine = (text: string): string => text.replace(/\r\n?|\n/g, ' ');
+
+/** Text with each line break as one \n: Windows's two characters and a carriage return alone too. */
+export const oneBreaks = (text: string): string => text.replace(/\r\n?/g, '\n');
+
 /** The text split into pieces that sit on the line, below it or above it. */
 export function chemPieces(text: string): Piece[] {
   if (RING_SMILES.test(text)) return text ? [{ text, pos: 'base' }] : [];

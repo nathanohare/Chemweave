@@ -169,13 +169,13 @@ export class WorkingCopy implements Copy {
     return true;
   }
 
-  /** The history that goes with the files as they are now. */
-  async remember(history: Files): Promise<void> {
+  /** The history that goes with the files as they are now, and who this copy is in it. */
+  async remember(history: Files, who = this.note.who): Promise<void> {
     const text = history.get(HISTORY_FILE)!, name = SLOTS[this.note.history?.name === SLOTS[0] ? 1 : 0], hash = hashOf(text);
-    if (this.note.history?.hash === hash && !this.note.applying) return;
+    if (this.note.history?.hash === hash && this.note.who === who && !this.note.applying) return;
     for (const [p, b] of history) if (p !== HISTORY_FILE && !this.kept.has(p)) { await this.beside.write(`history/${p.slice(HISTORY_DIR.length + 1)}`, b); this.kept.add(p); }
     await this.beside.write(name, text);
-    await this.write({ ...this.note, history: { name, hash }, applying: null });
+    await this.write({ ...this.note, who, history: { name, hash }, applying: null });
   }
   private kept = new Set<string>();
 
