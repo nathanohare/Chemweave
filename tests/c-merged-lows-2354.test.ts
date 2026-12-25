@@ -50,7 +50,7 @@ describe('text a page or Word hides', () => {
   const pasted = (html: string) => { const got = htmlToRich(html); return got ? rt.plainText(got.runs) : ''; };
   it('is not pasted where its style has a second display no browser takes, or Word\'s mso-hide beside one', () => {
     expect(pasted('<p>a<span style="display:none;display:bogus">b</span>c</p>')).toBe('ac');
-    expect(pasted('<html xmlns:w="urn:schemas-microsoft-com:office:word"><body><p>a<span style="display:inline;mso-hide:all">b</span>c</p></body></html>')).toBe('ac');
+    expect(pasted('<html xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta name=ProgId content=Word.Document></head><body><p>a<span style="display:inline;mso-hide:all">b</span>c</p></body></html>')).toBe('ac');
     // (an e-mail's button that only Outlook leaves out: every other program shows it)
     expect(pasted('<p>a<a href="https://example.com" style="display:inline-block;mso-hide:all">b</a>c</p>')).toBe('abc');
     for (const shown of ['inline-block', 'block', 'table-cell', '-webkit-box', 'inline flex', 'inline  flex', 'inline-grid', 'math', 'initial']) expect(pasted(`<p>a<span style="display:none;display:${shown}">b</span>c</p>`).replace(/\s/g, ''), shown).toBe('abc');

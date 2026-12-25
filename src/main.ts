@@ -128,7 +128,7 @@ import { moveStructure } from './chem/move-structure';
 import { BRACKETS_UNSETTLED, relaidWithBrackets, timesUnsettled, type Relaid } from './chem/bracket-refit';
 import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
-import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, copiedDrawing, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readMenuClipboard, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, copiedDrawing, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readMenuClipboard, readWebClipboard, readWebMenu, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, nativeText, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused, NO_TEXT_IN_DRAWING } from './io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxmlToCdx } from './io/cdx';
@@ -149,7 +149,7 @@ import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, 
 import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { isHidden, shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
-import { hasStereoGroups, joinSmiles, polymerForm, polymerNote, polymerSmiles, smilesOfPolymer, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
+import { hasStereoGroups, joinSmiles, polymerForm, polymerNote, polymersInOneUnit, polymerSmiles, smilesOfPolymer, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
 import { drawnAtomIds } from './editor/frames';
 import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
@@ -158,7 +158,7 @@ import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
-import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, pageFills, screenFills, firstSlideNumber } from './deck/deck';
+import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, firstSlideNumber } from './deck/deck';
 import { bulletEdits, enterOnBullet, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
 import { otherVersionOfDeck, otherVersionOfFile } from './deck/other-version';
 import { RichInput } from './ui/rich-input';
@@ -167,7 +167,8 @@ import { shapeMathPicture, changedMathBox, shapeMathSize } from './deck/equation
 import { solid } from './deck/background';
 import { applyPictureFormat, pictureFormat } from './ui/picture-dialog';
 import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
-import { captionBoxesOn, drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
+import { deckDrawings, deckIssues } from './deck/deck-checks';
+import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
 import { blockWindowInput } from './ui/window-guard';
 import { writePdf, jpegInfo, PdfPage, PdfImage, type PdfAttachment } from './io/pdf';
@@ -439,7 +440,7 @@ import { depthShadePrefs, type DepthShade } from './render/depth-shade';
 import { depthShadeFields } from './ui/depth-shade-fields';
 import { emptyTable, tableFromCells } from './table';
 import type { ArrowKind, OleMark, TableData } from './model';
-import { checkDrawing, checkDocument, checkWorkbook, repeatedTitles, structureAlt, setStructureAlt, type Issue, type IssuePlace } from './accessibility';
+import { checkDrawing, checkDocument, checkWorkbook, structureAlt, setStructureAlt, type Issue, type IssuePlace } from './accessibility';
 import { AccessibilityPane, askAltText } from './ui/accessibility-pane';
 import type { PreflightPane } from './ui/preflight-pane';
 import { shapeBox } from './objects';
@@ -1867,7 +1868,7 @@ async function cut(): Promise<void> {
 
 /** Paste the clipboard; `keep` (Keep Source Formatting): text keeps the fonts and sizes it was copied with. */
 function paste(keep = false): void {
-  void pasteFrom(nativeClipboard ? readNativeClipboard : readWebClipboard, null, keep);
+  void pasteFrom(nativeClipboard ? readNativeClipboard : readWebMenu, null, keep);
 }
 
 stopRefusedPaste(copyWasRefused, (text) => { if (topModalWindow()) sayInTopWindow(text); else flash(text); });
@@ -2424,7 +2425,7 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
   async paste() {
     const win = topModalWindow();
     let p: Pasted;
-    try { p = nativeClipboard ? await readNativeClipboard() : await readWebClipboard(); } catch (e) { return { error: 'Could not read the clipboard: ' + String(e) }; }
+    try { p = nativeClipboard ? await readNativeClipboard() : await readWebMenu(); } catch (e) { return { error: 'Could not read the clipboard: ' + String(e) }; }
     if (p.kind === 'drawing' && !isEmpty(p.doc)) { fitPasted(p.doc, style()); return p.doc.contents(); }
     if (p.kind === 'text') {
       let mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
@@ -5234,8 +5235,7 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   // (an RXN file has a polymer as one unit with its ends, which is said; a reaction SMILES says which atoms repeat)
   const polymers = as === 'rxn' ? rows.filter((r) => r.polymer) : [];
   // (by its name in the drawing, never by the formula of one unit with its ends)
-  const named = polymers.map((r) => r.name).filter((n, i) => n && n !== polymers[i].formula);
-  const units = polymers.length ? ` ${polymers.length === 1 ? 'One species' : `${polymers.length} species`}${named.length ? ` (${named.join(', ')})` : ''} ${polymers.length === 1 ? 'is a polymer' : 'are polymers'}, with each repeat unit written once.` : '';
+  const units = polymersInOneUnit(polymers.map((r) => (r.name === r.formula ? '' : r.name)));
   await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}`
     : why ? `Copied the reaction as an RXN V3000 file, since RXN V2000 can't hold ${why}.${units}${lost}${left}` : `Copied the reaction as an RXN file.${units}${lost}${left}`);
 }
@@ -10640,7 +10640,7 @@ async function importPastedPicture(): Promise<void> {
   const from = focusTab();
   let p: Pasted | null = null;
   try {
-    p = nativeClipboard ? await readNativeClipboard() : await readWebClipboard();
+    p = nativeClipboard ? await readNativeClipboard() : await readWebMenu();
   } catch { /* nothing readable */ }
   const got = pastedPictureToRead(p);
   if (typeof got === 'string') { flash(got); return; }
@@ -12401,13 +12401,14 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
   let html: string | null = null;
   if (text && (markNeeded || mayBeRaised(text))) {
     html = menu ? await menu.html() : e?.clipboardData?.getData('text/html') ?? '';
-    // (HTML the browser would not show can't vouch for the copy: the cut is not taken back)
-    if (markNeeded) mark = copyMarkIn(html);
+    // (HTML the browser would not show can't vouch for the copy: the cut is not taken back; and HTML that was
+    // read says whose copy it is also with no cut waiting: 10⁵ from a web page is not the 105 copied here)
+    if (markNeeded || html) mark = copyMarkIn(html);
   }
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawingOf(d); }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
-  // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it)
-  const p = e ? await readPasteEvent(e, true) : text && mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
+  // (the Paste menu looks through the clipboard's other formats only when the text may have a drawing beside it)
+  const p = e ? await readPasteEvent(e, true) : text && mayHoldOwnDrawing(text) ? await readWebClipboard(true, undefined, menu!) : null;
   if (p?.kind === 'drawing') return drawingOf(p.doc);
   if (text) return { text, ...(html ? { html } : {}), ...mark };
   if (!p) return {};
@@ -13058,7 +13059,7 @@ function loadSiMode(): Promise<SiMode> {
       },
       // (the desktop app on Windows reads the clipboard itself, even for a paste event: the event only
       // holds a bitmap of a drawing from here or ChemDraw, where the clipboard has the drawing)
-      readClipboard: (e) => (nativeClipboard ? readNativeClipboard() : e ? readPasteEvent(e) : readWebClipboard()),
+      readClipboard: (e) => (nativeClipboard ? readNativeClipboard() : e ? readPasteEvent(e) : readWebMenu()),
       pasteHoldsDrawing: (e) => pasteHoldsDrawing(e),
       copyRefused: copyWasRefused,
       library: async () => {
@@ -13459,7 +13460,7 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
   counter.saved = opts.unsaved || opts.create !== undefined ? -1 : counter.changes;
   siFileStates.set(project, st);
   if (file) setSnapshotFolder(project, new DiskFolder(dirOfPath(file), siCall));
-  if (opts.shared) st.live = opts.shared.live;
+  if (opts.shared) { st.live = opts.shared.live; project.isShared = true; }
   counter.onChange = () => {
     const t = siTabOf(project);
     if (t) ws.noteChange(t);
@@ -13677,6 +13678,7 @@ async function shareSiSaved(tab: Tab): Promise<void> {
   await siMode?.takeIn(p, async () => { live = await shareSaved(file, st.working, st.counter, siCall, siDevice()); return !!live && (live.first.isChanged || !!live.first.brought.length); }).catch((e: unknown) => { why = e instanceof Error ? e.message : String(e); });
   if (!live) { p.stopSaving(`${baseName(file)} was saved, but it could not be opened for working on with others${why ? ` (${why})` : ''}. Close it and open it again to go on editing.`); return; }
   st.live = live;
+  p.isShared = true;
   showSiShared(p, st, live);
   await keeper.unlockFor(tab, file).catch(() => {});
   void tellSiShared(p, st, (live as LiveProjectT).first);
@@ -13994,6 +13996,7 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   // (the file it was shared as is not its own any more; nothing saves by itself until it is shared as the new one)
   if (st.live) { st.live.show(null); void siMode?.showShared(p, null); }
   st.live = undefined;
+  p.isShared = false;
   p.file = file;
   tab.ref = { kind: 'path', path: file };
   tab.name = baseName(file);
@@ -14972,13 +14975,14 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
     if (p.kind === 'drawing') return drawn(p.doc);
     return { ...(html ? { html } : {}), ...(p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime, size: p.size } } : {}) };
   }
-  const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
+  const menu = e ? undefined : await readMenuClipboard();
+  const text = e ? e.clipboardData?.getData('text/plain') ?? '' : menu!.text;
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
-  // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it, or there is no text)
+  // (for the Paste menu all of it is read at once, as Firefox and Safari ask the person at each reading)
   // (with its HTML when that is asked for, where the browser gives it: this window's copy is known by the mark in it, DocMode.isClip)
   const seen: { html?: string } | undefined = !e && text && wantHtml ? {} : undefined;
-  const p = e ? await readPasteEvent(e, true) : seen ? await readWebClipboard(true, seen) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
+  const p = e ? await readPasteEvent(e, true) : seen ? await readWebClipboard(true, seen, menu) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true, undefined, menu) : null;
   // (a drawing beside text that only a look for the mark read is pasted as that text, as before)
   if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return drawn(p.doc);
   // (cells copied from a spreadsheet here: their own table, which the Paste command's text alone doesn't hold)
@@ -15147,19 +15151,7 @@ function accessibilityIssues(): Issue[] {
   if (sheetActive()) return ws.active.book ? checkWorkbook(ws.active.book) : [];
   if (docActive()) { const f = docMode.file; return f ? checkDocument(f.t, f.t.pageColor, f.printLayout().pages) : []; }
   const deck = deckNow();
-  if (deck && ws.active.mode === 'slides') {
-    // (in Slide Master view the deck's slides are the layout pages: its own slides are checked, with the master and layouts as the view has them now)
-    if (deck.inMasterView) return deck.asSaved(accessibilityIssues);
-    const out: Issue[] = [];
-    const titles: (string | null)[] = [];
-    deck.slides.forEach((_, i) => {
-      const d = deck.docOf(i);
-      out.push(...checkDrawing(d, { slide: i, slideNumber: i + firstSlideNumber(deck.settings), slideTitle: true, behind: pageFills(deck.page(i)), screens: (deck.slides[i].canvas?.keys ?? []).flatMap((_k, key) => screenFills(deck.page(i, key)) ?? []), ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : i === deck.index ? { captionBox: captionBoxesOn(d) } : {}) }));
-      const t = [...d.captions.values()].find((c) => c.ph === 'title');
-      titles.push(t ? t.runs.map((r) => r.text).join('') : null);
-    });
-    return [...out, ...repeatedTitles(titles, firstSlideNumber(deck.settings))];
-  }
+  if (deck && ws.active.mode === 'slides') return deckIssues(deck, { doc, captionBox: (c) => renderer.captionBox(c) });
   return checkDrawing(doc, { captionBox: (c) => renderer.captionBox(c) });
 }
 
@@ -20983,8 +20975,8 @@ function placedDrawings(tab: Tab): PlacedDrawing[] {
     if (!d) checkedDocs.set(c, (d = structureDoc(c, style)));
     return d;
   };
-  if (t.deck) t.deck.slides.forEach((_, i) => out.push({ where: t.mode === 'design' ? 'Design' : `Slide ${i + firstSlideNumber(t.deck!.settings)}`, doc: t.deck!.docOf(i) }));
-  else if (t.document) {
+  if (t.deck) return deckDrawings(t.deck, t.mode === 'design');
+  if (t.document) {
     let n = 0;
     for (const id of usedObjects(t.document.t)) {
       const o = t.document.t.objects[id];
@@ -23472,10 +23464,11 @@ function pagesInUse(p: PageSetup): Set<string> {
   if (usedCache && usedCache.doc === doc && usedCache.version === doc.stamp && usedCache.w === p.w && usedCache.h === p.h) return usedCache.set;
   const r = doc.style.labelSize * 0.5;
   const boxes: Rect[] = [];
-  for (const a of doc.atoms.values()) boxes.push({ x1: a.x - r, y1: a.y - r, x2: a.x + r, y2: a.y + r });
+  // (only what is shown: a page with nothing but hidden things on it prints blank)
+  for (const id of drawnAtomIds(doc)) { const a = doc.atoms.get(id)!; boxes.push({ x1: a.x - r, y1: a.y - r, x2: a.x + r, y2: a.y + r }); }
   // (a text box as tall as its lines, an arrow as far as it curves, a shape as painted, turned too: what
   // reaches onto a page is printed there; #797, from #753)
-  for (const o of paintedObjects(doc)) boxes.push(o.box);
+  for (const o of paintedObjects(doc, true)) boxes.push(o.box);
   const set = usedPages(p, boxes);
   // a new, empty drawing shows its first page white, ready to draw on, not greyed as unused
   if (!boxes.length) set.add(pageKey(0, 0));

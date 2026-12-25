@@ -5094,24 +5094,50 @@ function acylOver(g: MiniGraph, charge: number): OverValent[] {
   return used(0) + h > 3 ? [{ atom: 0, z: 6, used: used(0) + h, max: 3, h }] : [];
 }
 
-/** An alkyl, aryl, hydride or π-group beside a metal, in brackets, last or right before it: (Ph), (C6H4Me), (H), Ph at the end or the Ph of PhPd(I). */
-const ORGANYL = /\((?:[omp]-)?(?:Ph(?!\d?[PN])|Ar|Mes|Tol|[Aa]llyl|C3H5|Vinyl|Bn|Np|Cp\*?|H|R|(?:[tnsic]-?)?(?:Bu|Pr)|(?:Me|Et)(?![A-Z\d])|C6[HF][2-5]|C5H5|CH[23]|SiMe3)|(?:Ph|Ar|Mes|Tol|Bn|Np|Cp|Me|Et|Bu|Pr)(?:$|\)?\d?(?:Co|Ni|Fe|Mn|Ru|Os|Hg|Re|Mo|W|Tc|Pd|Pt)\(I\))/;
+/** A metal that is often +1 with (I) after it, the count of the metal then, Cu(I)2O, and the text on both sides. */
+const METAL_ONE = /(Cu|Ag|Au|Tl|Rh|Ir|In|Ga|Li|Na|K|Rb|Cs|Co|Ni|Fe|Mn|Ru|Os|Hg|Re|Mo|W|Tc|Pd|Pt|Cr|V)\(I\)(\d{0,2})/;
+/** An alkyl, aryl, hydride or π-group as a ligand's whole text, with its count: (Ph), (C6H4Me)2, (H) or Ph. Not PhCN or PPh3. */
+const ORGANYL = /^\(?(?:[omp]-)?(?:Ph|Ar|Mes|Tol|[Aa]llyl|C3H5|Vinyl|Bn|Np|Cp\*?|H|R|(?:[tnsic]-?)?(?:Bu|Pr)|Me|Et|Ac|CH3|CF3|CHO|CO(?:Me|Ph|R)|C\(=?O\)(?:Me|Ph|R)|C5(?:H5|Me5)|C6[HF][2-5][\w-]{0,12}|CH2[\w=()-]{0,30}|CH=CH[\w=()-]{0,30}|C≡C\w{0,12}|SiMe3|SnMe3)\)?\d?$/;
+/** An anion as a ligand, in brackets or not: (SO4), (OAc)2, (NO3)2 or Cl; not water, an ether, a sulfide or an amine. */
+const ANION_LIGAND = /^\(?(?:O(?!H2|Et2|Me2|PPh3|PMe3|=|SMe2)|S(?![a-z]|Me2|Et2|Ph2|\(Me\)2)|Se|Te|Cl|Br|F|I(?![A-Z])|N(?:O[23]|3|CO|CS)|CO3|C2O4|CN(?![A-Za-z])|SCN|BF4|BPh4|PF6|PO4|H2?[PS]O4|HCO3|ClO4|CrO4|WO4|MoO4|acac|TFA|CF3(?:SO3|CO2)|MeCO2|CH3CO2|CH3COO|PhCO2|Me3SiO)/;
+
+/** The ligands a label's text spells beside a metal: each one in brackets with its count, and what is between them. */
+function ligandTexts(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0, from = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '(' && !depth++) { if (i > from) out.push(text.slice(from, i)); from = i; }
+    else if (text[i] === ')' && depth && !--depth) {
+      while (/\d/.test(text[i + 1] ?? '')) i++;
+      out.push(text.slice(from, i + 1));
+      from = i + 1;
+    }
+  }
+  return from < text.length ? [...out, text.slice(from)] : out;
+}
 
 /**
  * Whether a metal in a label has its oxidation number written after it. (II) to (VIII) always are one. (I) is one too, for the
  * iodide is written CuI: after a metal that is often +1, or before the end, a charge, a halide or an oxide, with a count of the metal between
- * as in Cu(I)2O, but not where it is an iodide among other ligands, Pd(I)2 or Pd(I)(Ph). On its own (`ext` 0), a complex with
+ * as in Cu(I)2O or Ag(I)2(NO3)2, but not where it is an iodide among other ligands, Pd(I)2 or Pd(I)(Ph). On its own (`ext` 0), a complex with
  * neutral ligands only, Ni(I)(MeCN)4, could be either.
  */
 export function writesOxidation(label: string, ext: number): boolean {
-  if (/\((?:I{2,3}|IV|VI{0,3})\)|(?:Cu|Ag|Au|Tl|Rh|Ir|In|Ga|Li|Na|K|Rb|Cs)\(I\)(?!\d)|(?:Co|Ni|Fe|Mn|Ru|Os|Hg|Re|Mo|W|Tc)\(I\)(?=$|[\])+−-]|Cl|Br|F|O)|^\[?P[dt]\(I\)(?=$|[\])+−-]|Cl|Br|F|O)/.test(label)) return true;
-  if (/(?:Cu|Ag|Au|Tl|Rh|Ir|In|Ga|Co|Ni|Fe|Mn|Ru|Os|Hg|Re|Mo|W|Tc|Pd|Pt|Li|Na|K|Rb|Cs)\(I\)\d{1,2}(?:O(?!H2|Et2|PPh3)|S(?![a-z]|Me2)|Se|Te|Cl|Br|F|N(?!H3|Me3|Et3)|CO3|CN)/.test(label)) return true;
-  return !ext && /(?:Co|Ni|Fe|Mn|Ru|Os|Hg|Re|Mo|W|Tc|Pd|Pt)\(I\)(?=$|[(\])+−-]|Cl|Br|F|O)/.test(label) && !ORGANYL.test(label);
+  if (/\((?:I{2,3}|IV|VI{0,3})\)/.test(label)) return true;
+  const m = METAL_ONE.exec(label);
+  if (!m) return false;
+  const [metal, count] = [m[1], m[2]], rest = label.slice(m.index + m[0].length), before = label.slice(0, m.index).replace(/^\[/, '');
+  const after = ligandTexts(rest);
+  if (count) return after.some((x) => ANION_LIGAND.test(x));
+  if (/^(?:Cu|Ag|Au|Tl|Rh|Ir|In|Ga|Li|Na|K|Rb|Cs)$/.test(metal)) return true;
+  // (on a bond, an iodide with other ligands before it, LPd(I), has its place)
+  if (/^(?:$|[\])+−-]|Cl|Br|F|O)/.test(rest) && (!/^P[dt]$/.test(metal) || !before)) return true;
+  return !ext && ![...ligandTexts(before), ...after].some((x) => ORGANYL.test(x));
 }
 
 /**
  * An aldehyde written OHC as O=CH: one with a bond still to make at its far end, OHCCH2 or OHCCH2O, which is read from that end,
- * and a whole one, OHCPh, with a bond (`ext`), where it gives a metal the pair of its O. Null for any other label.
+ * and a whole one, OHCPh, with a bond (`ext`), where it gives a metal the pair of its O. Null for any other label, and empty for one with more bonds to make than it has.
  */
 function aldehydeGroup(label: string, ext: number): string | null {
   const rest = label.length <= 80 && !NICKNAMES[label] ? /^OHC(?=[A-Z(])(.+)$/.exec(label)?.[1] : undefined;
@@ -5119,7 +5145,12 @@ function aldehydeGroup(label: string, ext: number): string | null {
   if (!rest || rest === 'O' || /C6[HF]4/.test(rest)) return null;
   const typed = `O=CH${rest}`;
   const whole = wholeLabel(typed, 0) !== null;
-  return whole ? (ext ? typed : null) : wholeLabel(typed, 1) !== null ? typed : null;
+  if (whole) return ext ? typed : null;
+  // (OHCCH and OHCC have more than one bond to make: not read, nor a chain HO–C–C)
+  if (wholeLabel(typed, 1) !== null) return typed;
+  const { g, written } = buildLabel(typed, 0);
+  const short = g && written && g.atoms.some((a, k) => a.z === 6 && !a.aromatic && written.has(k) && valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), 6) + (a.hCount ?? 0) < 3);
+  return short ? '' : null;
 }
 
 function readLabel(label: string, ext: number, charge: number, mass = 0, link = false): LabelRead {
@@ -5130,6 +5161,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
   // (a formate, as O2CMe is an acetate; HO2C, with its hydrogen first, is a carboxyl)
   if (label === 'O2CH' && !NICKNAMES[label]) return { ...readLabel('OCHO', ext, charge, mass, link), pos: undefined };
   const aldehyde = !charge && ext <= 1 ? aldehydeGroup(label, ext) : null;
+  if (aldehyde === '') return r;
   if (aldehyde) {
     const own = readLabel(aldehyde, ext, charge, mass, link);
     // (O, H, C of the text are O, =, C, H of the text read)

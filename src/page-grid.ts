@@ -6,7 +6,6 @@
 // apart from the screen, so they can be tested; the painting is in ui/page-grid-view.ts.
 
 import type { Rect, Vec } from './geom';
-import { pushAll } from './io/min-max';
 import { type Doc, type PageSetup, type PageWalls, shiftDrawing } from './model';
 
 /** Top and left fixed at the first page, as ChemDraw's pages grow right and down. */
@@ -183,51 +182,90 @@ class UsedPages extends Set<string> {
 }
 
 const inExtent = (e: Extent, c: number, r: number): boolean => r >= e.r0 && r <= e.r1 && c >= e.c0 && c <= e.c1;
-/** The blocks of pages in use inside the page grid `e`. */
+/** The pages in use inside the page grid `e`, as blocks: a page on its own is one too. */
 function blocksIn(e: Extent, used: Set<string>): Extent[] {
   const out: Extent[] = [];
   for (const b of used instanceof UsedPages ? used.blocks : []) {
     const c0 = Math.max(b.c0, e.c0), c1 = Math.min(b.c1, e.c1), r0 = Math.max(b.r0, e.r0), r1 = Math.min(b.r1, e.r1);
     if (c0 <= c1 && r0 <= r1) out.push({ c0, c1, r0, r1 });
   }
+  // (pages side by side as one)
+  let row: Extent | null = null;
+  for (const k of used) {
+    const [c, r] = k.split(',').map(Number);
+    if (!inExtent(e, c, r)) continue;
+    if (row && row.r0 === r && row.c1 + 1 === c) row.c1 = c;
+    else out.push(row = { c0: c, c1: c, r0: r, r1: r });
+  }
   return out;
+}
+
+/**
+ * The columns of pages that blocks put in one at a time cover together, one covered twice counted once. Each block put in or
+ * taken out again takes a few steps, however many there are, so a file with very many large blocks prints as fast as any.
+ */
+class ColumnCover {
+  /** The columns where a block begins or ends: the parts between them are covered whole or not at all. */
+  private readonly at: number[];
+  private readonly parts: Map<number, number>;
+  /** Per node of a halving tree over the parts: the blocks that cover it whole, and how many of its columns are covered. */
+  private readonly over: Uint32Array;
+  private readonly wide: Float64Array;
+  constructor(blocks: readonly Extent[]) {
+    this.at = [...new Set(blocks.flatMap((b) => [b.c0, b.c1 + 1]))].sort((a, b) => a - b);
+    this.parts = new Map(this.at.map((c, i) => [c, i]));
+    this.over = new Uint32Array(4 * this.at.length);
+    this.wide = new Float64Array(4 * this.at.length);
+  }
+  /** How many columns are covered. */
+  get size(): number { return this.wide[1] ?? 0; }
+  /** Puts a block in (`by` 1) or takes it out (-1). */
+  put(b: Extent, by: 1 | -1): void { this.change(1, 0, this.at.length - 1, this.parts.get(b.c0)!, this.parts.get(b.c1 + 1)!, by); }
+  private change(node: number, from: number, to: number, a: number, b: number, by: 1 | -1): void {
+    if (b <= from || a >= to) return;
+    if (a <= from && b >= to) this.over[node] += by;
+    else {
+      const mid = (from + to) >> 1;
+      this.change(2 * node, from, mid, a, b, by);
+      this.change(2 * node + 1, mid, to, a, b, by);
+    }
+    this.wide[node] = this.over[node] ? this.at[to] - this.at[from] : to - from > 1 ? this.wide[2 * node] + this.wide[2 * node + 1] : 0;
+  }
+  /** Goes over the covered columns from the left until `each` says false. */
+  walk(each: (c: number) => boolean, node = 1, from = 0, to = this.at.length - 1): boolean {
+    if (!this.wide[node]) return true;
+    if (this.over[node]) { for (let c = this.at[from]; c < this.at[to]; c++) if (!each(c)) return false; return true; }
+    const mid = (from + to) >> 1;
+    return this.walk(each, 2 * node, from, mid) && this.walk(each, 2 * node + 1, mid, to);
+  }
+}
+
+/** Goes down the rows of some blocks: `band` for each run of rows with the same blocks in it, from `r0` up to `r1`, until it says false. */
+function downBlocks(blocks: readonly Extent[], band: (cover: ColumnCover, r0: number, r1: number) => boolean): void {
+  if (!blocks.length) return;
+  const cover = new ColumnCover(blocks);
+  const steps = blocks.flatMap((b) => [{ r: b.r0, b, by: 1 as 1 | -1 }, { r: b.r1 + 1, b, by: -1 as 1 | -1 }]).sort((x, y) => x.r - y.r || y.by - x.by);
+  for (let i = 0; i < steps.length; i++) {
+    cover.put(steps[i].b, steps[i].by);
+    const next = steps[i + 1]?.r;
+    if (next !== undefined && next > steps[i].r && cover.size && !band(cover, steps[i].r, next)) return;
+  }
 }
 
 /** How many pages some blocks cover together, one covered twice counted once: a band of rows at a time, never page by page. */
 function pagesOfBlocks(blocks: readonly Extent[]): number {
-  const rows = [...new Set(blocks.flatMap((b) => [b.r0, b.r1 + 1]))].sort((a, b) => a - b);
-  const across = [...blocks].sort((a, b) => a.c0 - b.c0);
   let n = 0;
-  for (let i = 0; i + 1 < rows.length; i++) {
-    let wide = 0, end = -Infinity;
-    for (const b of across) {
-      if (b.r0 > rows[i] || b.r1 < rows[i] || b.c1 < end) continue;
-      wide += b.c1 + 1 - Math.max(b.c0, end);
-      end = b.c1 + 1;
-    }
-    n += wide * (rows[i + 1] - rows[i]);
-  }
+  downBlocks(blocks, (cover, r0, r1) => { n += cover.size * (r1 - r0); return true; });
   return n;
 }
 
-/** The first pages of some blocks in reading order, at most as many as are printed at once, one covered twice listed once: a row at a time, so many
- *  large blocks over each other are quick. */
+/** The first pages of some blocks in reading order, at most as many as are printed at once, one covered twice listed once. */
 function firstPagesOf(blocks: readonly Extent[]): { c: number; r: number }[] {
-  const out: { c: number; r: number }[] = [], across = [...blocks].sort((a, b) => a.c0 - b.c0);
-  let r = -Infinity;
-  // bounded: each row with a page adds one at least, and a row with none goes on to the next block's first
-  while (out.length < MAX_PRINT_PAGES) {
-    const here = across.filter((b) => b.r0 <= r && b.r1 >= r);
-    if (!here.length) {
-      const next = Math.min(...across.map((b) => (b.r0 > r ? b.r0 : Infinity)));
-      if (next === Infinity) break;
-      r = next;
-      continue;
-    }
-    let from = -Infinity;
-    for (const b of here) for (let c = Math.max(b.c0, from); c <= b.c1 && out.length < MAX_PRINT_PAGES; c++) { out.push({ c, r }); from = c + 1; }
-    r++;
-  }
+  const out: { c: number; r: number }[] = [];
+  downBlocks(blocks, (cover, r0, r1) => {
+    for (let r = r0; r < r1; r++) if (!cover.walk((c) => out.push({ c, r }) < MAX_PRINT_PAGES)) return false;
+    return true;
+  });
   return out;
 }
 
@@ -256,13 +294,7 @@ export function pagesToPrint(e: Extent, used: Set<string>, skipEmpty: boolean): 
       for (let r = e.r0; r <= e.r1 && out.length < MAX_PRINT_PAGES; r++) for (let c = e.c0; c <= e.c1 && out.length < MAX_PRINT_PAGES; c++) out.push({ c, r });
       return out;
     }
-    const blocks = blocksIn(e, used);
-    for (const k of used) {
-      const [c, r] = k.split(',').map(Number);
-      if (inExtent(e, c, r) && !blocks.some((b) => inExtent(b, c, r))) out.push({ c, r });
-    }
-    pushAll(out, firstPagesOf(blocks));
-    return out.sort((a, b) => a.r - b.r || a.c - b.c).slice(0, MAX_PRINT_PAGES);
+    return firstPagesOf(blocksIn(e, used));
   }
   for (let r = e.r0; r <= e.r1; r++) for (let c = e.c0; c <= e.c1; c++) if (!skipEmpty || used.has(pageKey(c, r))) out.push({ c, r });
   return out;
@@ -277,12 +309,7 @@ export function printLimitNote(e: Extent, used: Set<string>, skipEmpty: boolean)
   if (grid <= MAX_PRINT_PAGES) return null;
   let n = grid;
   if (skipEmpty) {
-    const blocks = blocksIn(e, used);
-    n = pagesOfBlocks(blocks);
-    for (const k of used) {
-      const [c, r] = k.split(',').map(Number);
-      if (inExtent(e, c, r) && !blocks.some((b) => inExtent(b, c, r))) n++;
-    }
+    n = pagesOfBlocks(blocksIn(e, used));
   }
   const num = (v: number) => v.toLocaleString('en-US');
   return n > MAX_PRINT_PAGES ? `Only the first ${num(MAX_PRINT_PAGES)} of the drawing's ${num(n)} ${skipEmpty ? 'pages in use' : 'pages'} are printed` : null;
