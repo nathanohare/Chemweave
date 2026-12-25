@@ -35,6 +35,7 @@ import { ligandByAbbr } from './ligands';
 import { HIGHEST_STATE } from './metal-oxides';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
 import { after } from '../regex-behind';
+import { trimEndChars } from '../text/space-runs';
 
 export type LigandKind = 'L' | 'X' | 'Z' | 'M–M';
 
@@ -365,7 +366,7 @@ function metalLabelParts(label: string, charged = false, ext = 0, q = 0): LabelP
     const box = /^\[(\(.+)\]([2-8]?[+\-−])$/.exec(plainSigns(label.trim()));
     // (only where the metal ends the complex are the groups before it all its ligands: with something after it,
     // [(PPh3)2PdCl]+ or [(NH3)4PtCl2]2+, the label says which metal holds what, and the count reads it below)
-    const last = /([A-Z][a-z]?)\*?\d*$/.exec((box ? box[1] : plainSigns(label)).replace(/[)\]\d+\-−\s]*$/, ''));
+    const last = /([A-Z][a-z]?)\*?\d*$/.exec(trimEndChars(box ? box[1] : plainSigns(label), ')]0123456789+-\u2212 \t'));
     const metalLast = !!last && isMetal(elementNumber(last[1]) ?? 0);
     // (the charge may sit on the atom instead of in the text, so the ligands are weighed as tooManyForOne weighs them)
     const inner = box ? box[1] + box[2] : bracketedComplex(label)?.ion ?? plainSigns(label);
