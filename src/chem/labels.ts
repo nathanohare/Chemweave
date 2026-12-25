@@ -6246,13 +6246,10 @@ export function labelDoubt(label: string, ext = 1, charge = 0, alone = false): L
   const joined = alone && r.doubt === 'oxygens' ? buildLabel(label, 1, charge) : null;
   if (joined?.g && !joined.over.length && !joined.doubt && !joined.g.atoms.some((x) => isMetal(x.z))) return undefined;
   // (nor one read right with a bond, or a group with a bond at each end, CH2CO2)
-  if (!ext && r.doubt === 'hydrogens' && (isCarbonylLabel(label) || /^NC[-−]?$/.test(label) || buildLabel(label, 1, charge).doubt !== 'hydrogens' || linkRead(label))) return undefined;
-  // (two oxygens joined are said even where another atom has too many bonds, which a metal may take; and a metal's own count isn't checked)
-  return r.g && (r.doubt === 'oxygens' || r.over.every((o) => isMetal(o.z))) ? r.doubt : undefined;
   const joinedOnce = !ext && r.doubt === 'hydrogens' ? buildLabel(label, 1, charge) : r;
   if (!ext && r.doubt === 'hydrogens' && (isCarbonylLabel(label) || /^NC[-−]?$/.test(label) || (joinedOnce.g && joinedOnce.doubt !== 'hydrogens') || linkRead(label))) return undefined;
-  // (two oxygens joined are said even where another atom has too many bonds, which a metal may take)
-  return r.g && (!r.over.length || r.doubt === 'oxygens') ? r.doubt : undefined;
+  // (two oxygens joined are said even where another atom has too many bonds, which a metal may take; and a metal's own count isn't checked)
+  return r.g && (r.doubt === 'oxygens' || r.over.every((o) => isMetal(o.z))) ? r.doubt : undefined;
 }
 
 /**
