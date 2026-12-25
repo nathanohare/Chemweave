@@ -3753,13 +3753,12 @@ class RtfWriter {
       if (!part) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
       return this.pictureBytes(part, 'png', w, h, px && { w: Math.max(1, Math.round(px.w * (1 - crop.l - crop.r))), h: Math.max(1, Math.round(px.h * (1 - crop.t - crop.b))) });
     }
-    if (mime === 'image/jpeg' || mime === 'image/jpg') {
+    if (mime === 'image/jpeg' || mime === 'image/jpg' || mime === 'image/png') {
       const up = await uprightPicture({ ...got, mime }, this.deps.svgToPng);
       return this.pictureBytes(up.bytes, up.mime === 'image/png' ? 'png' : 'jpeg', w, h, up.bytes === got.bytes ? px : undefined);
     }
     // (a metafile a PNG can't be made of goes in as it is, a WMF without its file's placeable header, which RTF has no place for)
     if (mime === 'image/x-wmf') return this.pictureBytes(isPlaceable(got.bytes) ? got.bytes.subarray(PLACEABLE_SIZE) : got.bytes, 'wmf', w, h);
-    if (mime === 'image/png') return this.pictureBytes(got.bytes, 'png', w, h, px);
     let png: Uint8Array | null = null;
     try {
       if (mime === 'image/svg+xml') {

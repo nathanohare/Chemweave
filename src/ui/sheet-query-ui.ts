@@ -171,7 +171,7 @@ export function sheetsRead(book: Workbook, item: string): Sheet[] | null {
       let tokens;
       try { tokens = tokenize(text.slice(1)); } catch { return null; }
       for (const t of tokens) {
-        if (t.t === 'fn' && (t.v.toUpperCase() === 'INDIRECT' || named.has(t.v.toUpperCase()))) return null;
+        if (t.t === 'fn' && (t.v.toUpperCase() === 'INDIRECT' || named.has(nameParts(t.v).name.toUpperCase()))) return null;
         if (t.t === 'name' && named.has(nameParts(t.v).name.toUpperCase())) return null;
         if (t.t !== 'ref' || t.v.sheet === undefined) continue;
         const o = byName.get(t.v.sheet.toLowerCase());
