@@ -2368,7 +2368,7 @@ export class SiMode {
     for (const x of [...copy.children].filter((d) => d.tagName === 'DIV').slice(0, -1)) { const last = textIn(x as HTMLElement).pop(); if (last?.data.endsWith(' ')) last.replaceData(last.length - 1, 1, '\u00a0'); }
     // (in the bold, italic and underline round it, which the browser leaves out)
     const html = round.reduce((x, tag) => `<${tag}>${x}</${tag}>`, copy.innerHTML);
-    const box = getSelection()?.anchorNode?.parentElement?.closest<HTMLElement>('.si-rich');
+    const at = r.commonAncestorContainer, box = (at instanceof HTMLElement ? at : at.parentElement)?.closest<HTMLElement>('.si-rich');
     const put = (): boolean => document.execCommand('insertHTML', false, html);
     const done = box ? changeSelected(box, put) : put();
     // (a heading's text put back in it is given its size again by the browser, on top of the heading's)
