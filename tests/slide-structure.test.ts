@@ -387,7 +387,8 @@ describe('themes of your own', () => {
   it('makes a theme from a deck\'s look and applies it to another deck', () => {
     const m = applyTemplate(defaultMaster(), SLIDE_TEMPLATES.find((t) => t.id === 'midnight')!);
     const mine = themeFromMaster({ ...m, accent: '#123456' }, 'Group look', newThemeId([]));
-    expect(mine).toMatchObject({ id: 'mine-1', group: 'Mine', accent: '#123456', titleFont: 'Inter' });
+    expect(mine.id).toMatch(/^mine-1-[0-9a-f]{4}$/);
+    expect(mine).toMatchObject({ group: 'Mine', accent: '#123456', titleFont: 'Inter' });
     expect(mine.titleSlide?.background).toBe('#0f1b2d');
     const n = applyTemplate(defaultMaster(), mine);
     expect(n.template).toBe('Group look');

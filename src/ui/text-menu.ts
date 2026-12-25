@@ -7,12 +7,15 @@ import { keyForWindowOver } from './window-drop';
 
 /**
  * Show `menu` at (x, y) in its window; Escape calls `close`. Returns what to call when the menu
- * closes. The keys stay in `field`, the text being typed in, so that any key but the arrows, and Enter
- * on the item they are at, goes to the text as before.
+ * closes. The keys stay in `field`, the text being typed in: the arrows go through the items, Enter runs
+ * the one they are at, and any other key (Shift+Enter too) goes to the text as before.
  */
 export function placeTextMenu(menu: HTMLElement, x: number, y: number, field: HTMLElement, doc: Document = document, close?: () => void): () => void {
   const win = doc.defaultView ?? window;
   menu.classList.add('at-point');
+  // (the field names the menu, so that a screen reader says the item the arrow keys are at)
+  menu.id ||= 'text-menu';
+  field.setAttribute('aria-controls', menu.id);
   doc.body.append(menu);
   // kept inside the window, now and when the window changes size (Interface Size zooms it)
   const place = () => {
@@ -22,6 +25,24 @@ export function placeTextMenu(menu: HTMLElement, x: number, y: number, field: HT
   };
   place();
   let at: HTMLButtonElement | null = null;
+  /** The item the pointer was moved to last: the arrow keys go on from there. */
+  let over: HTMLButtonElement | null = null;
+  const unmark = () => {
+    at?.classList.remove('at');
+    at?.removeAttribute('id');
+    at = null;
+    menu.classList.remove('by-keys');
+    field.removeAttribute('aria-activedescendant');
+  };
+  // one item is marked: the one the pointer is moved to, or the one the arrow keys are at. (The browser also says that the
+  // pointer moved when the menu scrolls under it: then it is where it was)
+  let seen = { x, y };
+  menu.addEventListener('pointermove', (e) => {
+    if (e.clientX === seen.x && e.clientY === seen.y) return;
+    seen = { x: e.clientX, y: e.clientY };
+    unmark();
+    over = (e.target as Element).closest<HTMLButtonElement>('button:not(:disabled)');
+  });
   const keys = (e: KeyboardEvent) => {
     if (e.isComposing) return;
     if (keyForWindowOver(e, menu, doc)) return;
@@ -31,7 +52,7 @@ export function placeTextMenu(menu: HTMLElement, x: number, y: number, field: HT
       close();
       return;
     }
-    if (e.key === 'Enter' && at && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === 'Enter' && at && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       e.stopPropagation();
       at.click();
@@ -42,18 +63,18 @@ export function placeTextMenu(menu: HTMLElement, x: number, y: number, field: HT
     if (!list.length) return;
     e.preventDefault();
     e.stopPropagation();
-    const i = at ? list.indexOf(at) : -1;
+    const from = at ?? over, i = from ? list.indexOf(from) : -1;
     const down = e.key === 'ArrowDown';
     const next = i < 0 ? (down ? 0 : list.length - 1) : (i + (down ? 1 : -1) + list.length) % list.length;
-    at?.classList.remove('at');
-    at?.removeAttribute('id');
+    unmark();
     at = list[next];
     at.classList.add('at');
+    menu.classList.add('by-keys');
     at.id = 'text-menu-item';
     field.setAttribute('aria-activedescendant', at.id);
     at.scrollIntoView?.({ block: 'nearest' });
   };
   doc.addEventListener('keydown', keys, true);
   win.addEventListener('resize', place);
-  return () => { field.removeAttribute('aria-activedescendant'); doc.removeEventListener('keydown', keys, true); win.removeEventListener('resize', place); };
+  return () => { field.removeAttribute('aria-activedescendant'); field.removeAttribute('aria-controls'); doc.removeEventListener('keydown', keys, true); win.removeEventListener('resize', place); };
 }
