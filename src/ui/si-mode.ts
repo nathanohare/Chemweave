@@ -41,7 +41,7 @@ import type { FlagChange, SiPreview } from './si-preview';
 import { addFlagComments, fieldNameOn } from '../si/flag-comments';
 import { mentionPicker, threadCard } from './comment-cards';
 import { EDIT_KEY, NO_CROP, editRecord, isPlain, pictureEditOf, shownWidth, turned, type Crop, type PictureEdit, type Turn } from '../si/picture-edit';
-import { askCrop, editableKind, renderEdited, sourceSize } from './si-crop';
+import { askCrop, editableKind, printedSize, renderEdited, sourceSize } from './si-crop';
 import { popupHost } from './popup-host';
 import type { CommentThread } from '../document/comments';
 import { freshBarrier, neighbourPage, pushBarrier, wheelPixels } from '../si/page-barrier';
@@ -1432,7 +1432,7 @@ export class SiMode {
         const key = Number(entry.width) > 0 ? 'width' : Number(entry.width_cm) > 0 ? 'width_cm' : '';
         if (!key) return;
         const src = data ?? await p.folder.readBytes(pathOf(folder, rel));
-        const size = src ? await sourceSize(rel, src) : null;
+        const size = src ? await printedSize(rel, src) : null;
         if (!size) return;
         const a = shownWidth(size.w, size.h, from), b = shownWidth(size.w, size.h, to);
         if (a > 0 && b > 0 && Math.abs(a - b) > 1e-9) entry[key] = Math.max(0.01, Math.round(Number(entry[key]) * (b / a) * 100) / 100);

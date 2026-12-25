@@ -207,6 +207,14 @@ export async function sourceSize(rel: string, bytes: Uint8Array): Promise<{ w: n
   } catch { return null; }
 }
 
+/** The original picture's size as it is printed, in inches where the file has a resolution (its two can differ), else at 96 pixels an inch, or null. */
+export async function printedSize(rel: string, bytes: Uint8Array): Promise<{ w: number; h: number } | null> {
+  const size = await sourceSize(rel, bytes), ext = rel.slice(rel.lastIndexOf('.') + 1).toLowerCase();
+  if (!size || editableKind(rel) !== 'bitmap') return size;
+  const dpi = shownDpi(bytes, PICTURE_MIME[ext] ?? `image/${ext}`) ?? { x: 96, y: 96 };
+  return { w: size.w / dpi.x, h: size.h / dpi.y };
+}
+
 /** The part kept of a bitmap `ow` × `oh` pixels, in whole pixels, never starting at or past its last pixel, at least one pixel wide and tall. */
 export function pixelBox(ow: number, oh: number, r: { x: number; y: number; w: number; h: number }): { x: number; y: number; w: number; h: number } {
   const x = Math.max(0, Math.min(ow - 1, Math.round(r.x))), y = Math.max(0, Math.min(oh - 1, Math.round(r.y)));
@@ -255,7 +263,7 @@ export async function renderEdited(rel: string, bytes: Uint8Array, e: PictureEdi
   const own = maxSide ? null : shownDpi(bytes, mime);
   if (!own) return { bytes: made, svg: false, mime: jpeg ? 'image/jpeg' : 'image/png' };
   // (turned a quarter by hand, its two resolutions change places too)
-  const [across, down] = e.rotate % 180 ? [own.y, own.x] : [own.x, own.y];
+  const [across, down] = e.rotate % 2 ? [own.y, own.x] : [own.x, own.y];
   if (jpeg) return { bytes: jfifWithDpi(made, across, down), svg: false, mime: 'image/jpeg' };
   const { pngWithDpi } = await import('../render/emf-read');
   return { bytes: pngWithDpi(made, across, down), svg: false, mime: 'image/png' };

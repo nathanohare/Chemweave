@@ -12,7 +12,7 @@ import { imageSize } from '../src/render/images';
 import { srcTurn, uprightPicture } from '../src/render/upright';
 import { structurePicture } from '../src/si/compile-doc';
 import { NO_CROP } from '../src/si/picture-edit';
-import { renderEdited } from '../src/ui/si-crop';
+import { printedSize, renderEdited } from '../src/ui/si-crop';
 
 const word = (v: number) => [v >>> 24, (v >>> 16) & 255, (v >>> 8) & 255, v & 255];
 const chunk = (name: string, data: number[]) => {
@@ -101,11 +101,16 @@ describe('SI Project ▸ a picture with two resolutions', () => {
     vi.stubGlobal('createImageBitmap', async () => ({ width: 40, height: 30, close: () => undefined }));
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ setTransform: () => undefined, drawImage: () => undefined } as never);
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((ok) => { ok({ arrayBuffer: async () => plain.buffer } as never); });
-    const marked = async (rotate: 0 | 90) => {
+    const marked = async (rotate: 0 | 1 | 2) => {
       const b = (await renderEdited('a.png', png(1, phys(11811, 5906)), { original: 'a.png', rotate, flip: false, crop: { ...NO_CROP, l: 0.1 } }))!.bytes, at = pngChunk(b, 'pHYs')!.at, dv = new DataView(b.buffer);
       return [dv.getUint32(at + 8), dv.getUint32(at + 12)];
     };
     expect(await marked(0)).toEqual([11811, 5906]);
-    expect(await marked(90)).toEqual([5906, 11811]);
+    expect(await marked(1)).toEqual([5906, 11811]);
+    // (upside down, each stays where it is)
+    expect(await marked(2)).toEqual([11811, 5906]);
+    // (40 pixels at 300 an inch by 30 at 150: a width set by hand is scaled by the size on paper when it is turned)
+    const size = await printedSize('a.png', png(1, phys(11811, 5906)));
+    expect([size!.w, size!.h].map((x) => Math.round(x * 1000) / 1000)).toEqual([0.133, 0.2]);
   });
 });
