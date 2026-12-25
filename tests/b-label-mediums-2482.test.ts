@@ -25,7 +25,7 @@ const expectRead = (label: string, smiles: string, z = 0) => expect([label, read
 // no source needed: each SMILES in this file is what the label's text writes out
 describe('labels saved as another structure', () => {
   it('a ring with three groups is never a chain of six carbons', () => {
-    for (const label of ['NaOC6H3(Me)', 'NaOC6H3Me2', 'NaO2CC6H3(Me)', 'KO2CC6H3Cl2', 'C6H3Me2', 'C6H2Me3', 'NaOC6H(Me)4', 'NaOC6(Me)5', 'NaOC6HCl4', 'NaOC6Cl5']) for (const z of [0, 6, 46]) {
+    for (const label of ['NaOC6H3(Me)', 'NaOC6H3Me2', 'NaO2CC6H3(Me)', 'KO2CC6H3Cl2', 'C6H3Me2', 'C6H2Me3', 'NaOC6H(Me)4', 'NaOC6(Me)5', 'NaOC6HCl4', 'NaOC6Cl5', 'NaOC6I5', 'NaOC6Et5', 'NaOC6F4Me']) for (const z of [0, 6, 46]) {
       const { smiles, flags } = read(label, z);
       expect([label, z, smiles.includes('CCCC'), flags !== '']).toEqual([label, z, false, true]);
     }
@@ -58,6 +58,7 @@ describe('labels saved as another structure', () => {
     expect(read('PO(OH)2-', 6, 2).flags).not.toBe('');
     // (a hydrogen the text leaves out is still said)
     for (const z of [0, 6]) expect(read('CHPO(OH)2-', z).flags).not.toBe('');
+    expect(read('CHP(O)(OH)-', 6, 2).flags).not.toBe('');
     // (both methoxy groups on the S)
     expectRead('((MeO)2S(O)(OH))-', 'COS(C)(=O)([O-])OC', 6);
     expect(read('MeP(O)(OH)2-', 0).flags).toBe('');

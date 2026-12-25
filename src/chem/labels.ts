@@ -5356,7 +5356,7 @@ function acidMinus(r: LabelRead, label: string, ext: number): void {
   if (max !== undefined && used > max) r.over = [...r.over, { atom: at, z, used, max, h: 0 }];
   // (what is doubtful is what the acid itself leaves open on its one bond, CHPO(OH)2)
   // (alone too, but not a whole acid, MeP(O)(OH)2, which has no bond to give)
-  const acid = r.doubt !== 'oxygens' && ext <= 1 ? buildLabel(label.slice(0, -1), 1) : undefined;
+  const acid = r.doubt !== 'oxygens' ? buildLabel(label.slice(0, -1), ext || 1) : undefined;
   if (acid && (ext || !acid.over.length)) r.doubt = acid.doubt;
 }
 
@@ -5562,7 +5562,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0, link = 
     if (ext && (last || /^(?:Li|Na|K|Rb|Cs)HSO2$/.test(label))) return r;
     if (last) return { ...readLabel(last[2] + (last[1].length === 2 ? 'CN' : 'HSO2'), ext, charge, mass, link), pos: undefined };
     // (a ring with three groups or more and no positions for them, C6H3Me2, C6HMe4 or C6(Me)5: not read, never as a chain of six carbons)
-    if (/C6(?:H[23]?(?![\da-z])|\(|Me[45]|Cl[45]|Br[45])/.test(label) && !/C6(?:H[23]?)?\($/.test(label)) return r;
+    if (/C6(?:H[23]?(?![\da-z])|\(|(?:Me|Et|Cl|Br|I|OMe)[45]|F[2-4](?!\d))/.test(label) && !/C6(?:H[23]?)?\($/.test(label)) return r;
   }
   // (a formate, as O2CMe is an acetate; HO2C, with its hydrogen first, is a carboxyl)
   if (label === 'O2CH' && !NICKNAMES[label]) return { ...readLabel('OCHO', ext, charge, mass, link), pos: undefined };
