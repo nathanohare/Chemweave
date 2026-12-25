@@ -44,7 +44,7 @@ import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep,
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
-import { MIN_PAPER, MOST_PAPER, MOST_SIZE, columnsOf as pageColumns, defaultHeaderFooter, roomyPage, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
+import { COL_GAP, MIN_PAPER, MOST_PAPER, MOST_SIZE, columnsOf as pageColumns, defaultHeaderFooter, roomyPage, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { ACS_LINE, GRID_LINE, line as ruleLine, resolveTable, type CellText, type StyleEdge } from '../document/table-styles';
 import { keepDirectBorders, wordKind } from './docx-table-styles';
@@ -64,7 +64,12 @@ const hexByte = (s: string, at: number): number => (/^[0-9a-f]{2}$/i.test(s.slic
 /** A paper's width or height in points, 3 m at most (a poster is wider than 22 inches; a damaged file can give any): 0 when it is smaller than the least paper, on which nothing can be laid out (see onPaper). */
 const paperTwips = (n: number | null, dflt: number): number => { const v = Math.min(MOST_PAPER, Math.abs(n ?? dflt) / TWIP); return v < MIN_PAPER ? 0 : v; };
 /** A page with settings of its own put on it; but where one gives a side no paper can have, neither side of it: the page's paper as a whole. */
-const onPaper = (page: PageSetup, own: Partial<PageSetup>): PageSetup => ({ ...page, ...own, ...(own.w === 0 || own.h === 0 ? { w: page.w, h: page.h } : {}) });
+const onPaper = (page: PageSetup, own: Partial<PageSetup>): PageSetup => {
+  const { cols, colGap, ...rest } = own;
+  return { ...page, ...rest, ...(own.w === 0 || own.h === 0 ? { w: page.w, h: page.h } : {}), ...(cols ? { cols, colGap: colGap ?? COL_GAP } : {}) };
+};
+/** A section's columns of text (RTF 1.9.1, Section Formatting Properties: \\cols and \\colsx); none said for one. */
+const colsWords = (pg: PageSetup): string => { const { n, gap } = pageColumns(pg, Math.max(36, pg.w - pg.left - pg.right)); return n > 1 ? `\\cols${n}\\colsx${Math.round(gap * 20)}` : ''; };
 
 /** Page number formats, as RTF's section words give them (RTF 1.9.1, Section Formatting Properties: \\pgndec, \\pgnucrm...). */
 const PGN_FORMATS: Record<string, PageNumFormat> = { pgndec: 'decimal', pgnucrm: 'upperRoman', pgnlcrm: 'lowerRoman', pgnucltr: 'upperLetter', pgnlcltr: 'lowerLetter' };
@@ -454,7 +459,7 @@ export function hyperlinkOf(inst: string): string | undefined {
 /** A section as read (see RtfReader.first): where it starts (its first paragraph), how, and its own settings. */
 interface SectState { at: number; kind: BreakKind; hfs: Map<HfKey, HfBody>; titlePg: boolean; pgnStart?: number; restart?: boolean; pgnFormat?: PageNumFormat; pageSwitch?: PageNumFormat; page: Partial<PageSetup> }
 /** A section's properties (RTF 1.9.1, Section Formatting Properties) that are read here. */
-const SECT_WORDS = new Set(['sectd', 'sbknone', 'sbkcol', 'sbkpage', 'sbkeven', 'sbkodd', 'titlepg', 'pgnstarts', 'pgnrestart', 'pgncont', ...Object.values(PGN_WORDS), 'pgwsxn', 'pghsxn', 'marglsxn', 'margrsxn', 'margtsxn', 'margbsxn', 'headery', 'footery']);
+const SECT_WORDS = new Set(['sectd', 'sbknone', 'sbkcol', 'sbkpage', 'sbkeven', 'sbkodd', 'titlepg', 'pgnstarts', 'pgnrestart', 'pgncont', ...Object.values(PGN_WORDS), 'pgwsxn', 'pghsxn', 'marglsxn', 'margrsxn', 'margtsxn', 'margbsxn', 'headery', 'footery', 'cols', 'colsx']);
 /** What says that the properties of a section are over: a paragraph's end or a row's own. */
 const SECT_ENDS = new Set(['par', 'cell', 'row', 'trowd', 'sect']);
 const newSect = (at: number): SectState => ({ at, kind: 'nextPage', hfs: new Map(), titlePg: false, page: {} });
@@ -742,7 +747,7 @@ class RtfReader {
       // (its paper and margins: the document's with its own on them; kept on the section only where
       // they differ from the section before's, which a section without its own takes)
       const pg = roomyPage(onPaper(page, s.page));
-      const differs = (Object.keys(pg) as (keyof PageSetup)[]).some((k) => pg[k] !== was[k]);
+      const differs = (Object.keys({ ...was, ...pg }) as (keyof PageSetup)[]).some((k) => pg[k] !== was[k]);
       was = pg;
       const format = s.pgnFormat ?? s.pageSwitch;
       const brk: SectionBreak = {
@@ -1344,7 +1349,7 @@ class RtfReader {
     if (this.marks.length) { ps.marks = [...(ps.marks ?? []), ...this.marks]; this.marks = []; }
     if (this.xe.length) { ps.xe = [...(ps.xe ?? []), ...this.xe]; this.xe = []; }
     if (this.ta.length) { ps.ta = [...(ps.ta ?? []), ...this.ta]; this.ta = []; }
-    const gap = !soft && !this.b.hasText && !this.b.pendingBreak && this.tableEnd === this.b.paraCount && this.isGap(ps);
+    const gap = !soft && !this.b.hasText && !this.b.pendingBreak && !this.b.pendingColumn && this.tableEnd === this.b.paraCount && this.isGap(ps);
     // (the mark is deleted or inserted only when \par itself is, as in the cell and note paths above)
     this.b.endPara(ps, this.look().rev);
     if (gap) this.gapEnd = this.b.paraCount;
@@ -1726,6 +1731,9 @@ class RtfReader {
       case 'footery': (this.laterSect ? this.sec.page : this.page).footer = pageTwips(n, 720); return;
       // a section's own paper and margins (RTF 1.9.1, Section Formatting Properties); the first
       // section's are the document's page, a later one's its section break's
+      // its columns of text and the space between them, 720 when not given (\\colsN and \\colsxN); as many as a page has here
+      case 'cols': this.sec.page.cols = n !== null && n > 1 ? Math.min(4, n) : undefined; return;
+      case 'colsx': this.sec.page.colGap = pageTwips(n, 720); return;
       case 'pgwsxn': this.sec.page.w = paperTwips(n, 12240); return;
       case 'pghsxn': this.sec.page.h = paperTwips(n, 15840); return;
       case 'marglsxn': this.sec.page.left = pageTwips(n, 1440); return;
@@ -1819,9 +1827,13 @@ class RtfReader {
       // a page break after a table goes before the next paragraph, so the table is closed first
       // (in a note, a text box or a table cell it ends the paragraph but starts no page of the body: like \sect)
       case 'page': if (st.dest === 'text') { if (this.deferBreak('page')) return; this.settleStray(); if (this.paraHasText()) this.par(); if (!this.ps.intbl) { if (!this.note) this.flushTable(); else this.flushHfTable(); } if (!this.note && !this.ps.intbl) this.b.pendingBreak = true; } return;
-      // a column break ends its paragraph (no column break is kept: the text after it is a paragraph of its own, not joined to the text before)
+      // a column break ends its paragraph, and what comes after it starts a column (none in a table's cell, a note or a box)
       // (not settled: the row it may be in can still follow, as the cells before a \\trowd do)
-      case 'column': if (st.dest === 'text' && this.paraHasText()) this.par(); return;
+      case 'column':
+        if (st.dest !== 'text') return;
+        if (this.paraHasText()) this.par();
+        if (!this.note && !this.ps.intbl) { this.flushTable(); this.b.pendingColumn = true; }
+        return;
       // a section break ends its paragraph, and starts a new page unless the section says not (\sbknone)
       case 'sect':
         // (in a note or a table cell it ends the paragraph and starts no section, as \page starts no page there)
@@ -1835,6 +1847,8 @@ class RtfReader {
           // (a line break just before it ends nothing more: the section's first paragraph is not a continuation of the line)
           else this.soft = false;
           this.flushTable();
+          // (a section with nothing in it before the first break is an empty paragraph, as Word has it: the next one's settings are not the document's)
+          if (!this.b.paraCount) this.par();
           this.newSection();
         }
         return;
@@ -2537,7 +2551,8 @@ class RtfReader {
   }
 
   private endRow(rev?: string): void {
-    if (this.cell.runs.length) this.endCell();
+    // (a last cell with no \\cell: one with only a bookmark or index entry too, or that would go on to the paragraph after the table)
+    if (this.cell.runs.length || (!this.note && (this.marks.length || this.xe.length || this.ta.length) && this.row.length < (this.def?.cells?.length ?? 0))) this.endCell();
     this.rows.push({ cells: this.row, def: this.def, rev });
     this.row = [];
     // (the row is over in the groups round this one too: a \\row in a group of its own, {\\row}, ends it there)
@@ -3102,7 +3117,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   const body = await w.body();
   const hf = await w.headersFooters();
   const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n${w.listTable()}${w.revTable()}{\\*\\generator Chemweave;}\n` +
-    `${t.defaultTab !== undefined ? `\\deftab${defaultTabTwips(t.defaultTab)}` : ''}\\paperw${twip(t.page.w)}\\paperh${twip(t.page.h)}\\margl${twip(t.page.left)}\\margr${twip(t.page.right)}\\margt${twip(t.page.top)}\\margb${twip(t.page.bottom)}${hf}\n${body}}`;
+    `${t.defaultTab !== undefined ? `\\deftab${defaultTabTwips(t.defaultTab)}` : ''}\\paperw${twip(t.page.w)}\\paperh${twip(t.page.h)}\\margl${twip(t.page.left)}\\margr${twip(t.page.right)}\\margt${twip(t.page.top)}\\margb${twip(t.page.bottom)}${colsWords(t.page)}${hf}\n${body}}`;
   const out = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
   return out;
@@ -3570,7 +3585,8 @@ class RtfWriter {
    */
   private listObject(o: Extract<DocObject, { kind: 'toc' | 'tof' | 'index' | 'toa' }>, r: TextRun): string {
     const t = this.t;
-    const base: TextRun = { ...r, obj: undefined, link: undefined, text: '' };
+    // (raised, lowered or a formula where the list's own mark is: not its lines)
+    const base: TextRun = { ...r, obj: undefined, link: undefined, sup: undefined, sub: undefined, formula: undefined, text: '' };
     // (as wide as the text is where the list stands: its section's page, and one column of it)
     const { page } = this.at, textW = Math.max(36, pageColumns(page, Math.max(36, page.w - page.left - page.right)).w);
     // (each line a paragraph of the table cell the contents is in, if it is in one: \\intbl, as the cell's other paragraphs)
@@ -3857,7 +3873,9 @@ class RtfWriter {
     // a caption a cross-reference points at: its bookmark starts here, before the label, and ends after the number (as docx-write.ts does), so
     // the REF field shows the label and the number, as it does here; a compound's number alone is bookmarked where it is (object)
     const open = this.refStarts(rs);
-    return props + start + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps, goneWith(rs, end)) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+    // (a column break before it, as Word has it in the text: in the body only)
+    const column = ps.colBreak && !inTable && !this.nested ? '{\\column}' : '';
+    return props + column + start + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps, goneWith(rs, end)) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 
   /**
@@ -3953,7 +3971,9 @@ class RtfWriter {
     const res = resolveTable(tb, this.t.tableStyles);
     const rowMark = this.revWords(rev);
     const marked = (runs: TextRun[]): TextRun[] => (rowMark ? runs.map((r) => ({ ...r, rev: r.rev ?? rev })) : runs);
-    const styled = (cell: TableCell, look: CellText | undefined): TextRun[] => marked(look ? cell.runs.map((r) => ({ ...r, bold: r.bold ?? look.bold, italic: r.italic ?? look.italic, color: r.color ?? look.color })) : cell.runs);
+    // (in the document's font and size where they have none of their own, as they are shown: with no \\fs a reader takes 12 pt)
+    const N = styleOf(this.t, {}), sized = (runs: TextRun[]): TextRun[] => runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? N.font, size: r.size ?? N.size }));
+    const styled = (cell: TableCell, look: CellText | undefined): TextRun[] => sized(marked(look ? cell.runs.map((r) => ({ ...r, bold: r.bold ?? look.bold, italic: r.italic ?? look.italic, color: r.color ?? look.color })) : cell.runs));
     // its title above it and its footnotes below it, as Word's writer saves them (at NOTE_SCALE of the size)
     let out = tb.title?.some((r) => r.text) ? await this.tableText(tb.title, 1, 12, pageBreak, rev) : '';
     const cellBreak = pageBreak && !out;
@@ -4041,6 +4061,7 @@ class RtfWriter {
     // its own takes the section before's)
     out.push(`\\pgwsxn${twip(page.w)}\\pghsxn${twip(page.h)}\\marglsxn${twip(page.left)}\\margrsxn${twip(page.right)}\\margtsxn${twip(page.top)}\\margbsxn${twip(page.bottom)}`);
     if (page.w > page.h) out.push('\\lndscpsxn');
+    out.push(colsWords(page));
     out.push(`\\headery${twip(page.header ?? 36)}\\footery${twip(page.footer ?? 36)}`);
     out.push(s.restart !== undefined && Number.isFinite(s.restart) ? `\\pgnrestart\\pgnstarts${Math.max(0, Math.round(s.restart))}` : '\\pgncont');
     if (s.format && s.format !== 'decimal') out.push(`\\${PGN_WORDS[s.format]}`);

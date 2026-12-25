@@ -108,7 +108,21 @@ export function tablesApart(t: DocText, inner: boolean): { t: DocText; from?: nu
     return own && own !== p.section!.hf ? { ...p, section: { ...p.section!, hf: own } } : p;
   });
   if (!s && !changed) return { t };
-  return { t: { ...t, runs: s?.runs ?? t.runs, paras, objects, hf }, ...(s ? { from: s.from } : {}) };
+  // (a link to a heading by its place, #heading:N, goes to where that heading's text is now)
+  const at = s ? headingPlaces(s) : undefined;
+  const linked = <B extends { runs: TextRun[] }>(b: B): B => (at && b.runs.some((r) => r.link?.startsWith('#heading:')) ? { ...b, runs: b.runs.map((r) => { const m = /^#heading:(\d+)$/.exec(r.link ?? ''), to = m ? at.get(Number(m[1])) : undefined; return to === undefined ? r : { ...r, link: `#heading:${to}` }; }) } : b);
+  if (at) for (const [k, o] of Object.entries(objects)) {
+    if (o?.kind === 'textbox' || o?.kind === 'note') objects[Number(k)] = linked(o);
+    else if (o?.kind === 'table') objects[Number(k)] = { ...o, table: { ...o.table, rows: o.table.rows.map((row) => row.map(linked)) } };
+  }
+  return { t: { ...t, runs: s ? linked(s).runs : t.runs, paras, objects, hf }, ...(s ? { from: s.from } : {}) };
+}
+
+/** Where each paragraph of the document given is now, by its place there: the last of its parts that is still in its style (its text, where a table is before it), else its first. */
+function headingPlaces(s: Split): Map<number, number> {
+  const out = new Map<number, number>();
+  s.from.forEach((p, i) => { if (!out.has(p) || s.paras[i].style) out.set(p, i); });
+  return out;
 }
 
 /** Each paragraph's page after tablesApart. */

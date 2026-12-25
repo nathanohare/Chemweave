@@ -51,7 +51,7 @@ import { hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/
 import { bibliography, piecesText, type Reference } from '../document/references';
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
-import { TOC_INDENT, captionSwitch, entryRuns, tocEntries, tocMark, tofEntries, type TocEntry } from '../document/toc';
+import { TOC_INDENT, captionSwitch, entryRuns, tocEntries, tocMark, tocMarkPara, tofEntries, type TocEntry } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexSep, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
 import { allTexts, goneWith, parseFmt, parseRev, revText } from '../document/revisions';
@@ -2568,7 +2568,9 @@ class DocxWriter {
 
   /** A paragraph's style with the bookmark a line of the contents or of a table of figures goes to, where one lists it (a heading's, a caption's, or that of a table with a caption in a cell). */
   private withTocMark(ps: ParaStyle, index: number): ParaStyle {
-    const mark = tocMark(index);
+    // (one kept from a file can have the name another paragraph gets here: two bookmarks can't, and the lines go to that one)
+    const mark = tocMark(index), taken = (m: string) => { const p = tocMarkPara(m); return p >= 0 && p !== index && this.tocTargets.has(p); };
+    if (ps.marks?.some(taken)) ps = { ...ps, marks: ps.marks.filter((m) => !taken(m)) };
     return this.tocTargets.has(index) && !ps.marks?.includes(mark) ? { ...ps, marks: [...(ps.marks ?? []), mark] } : ps;
   }
 
