@@ -2531,6 +2531,18 @@ export class SiMode {
   private acting = 0;
   /** Something may have come that changed no file here (a conflict, someone's decision): the tree, the Review tab and the status bar. */
   reviewNow(p: SiProject): void { if (this.review && this.project === p) { this.renderTree(); this.paintReview(); this.status(); } }
+  /** A warning about sharing was taken off the project (what it told of is over): the page says it no more. */
+  /** What is said about sharing changed: shown on the Project page as it is, without drawing the page again (it may be being typed in). */
+  warningsNow(p: SiProject): void {
+    if (this.project !== p || this.pick.kind !== 'project') return;
+    const sheet = this.page.querySelector('.si-sheet');
+    if (!sheet) return;
+    const had = sheet.querySelector('.si-warnings');
+    if (!p.warnings.length) { had?.remove(); return; }
+    const w = had ?? el('div', 'si-warnings');
+    w.replaceChildren(...p.warnings.map((m) => el('p', '', m)));
+    if (!had) sheet.prepend(w);
+  }
   private paintReview(): void {
     const { pick } = this;
     this.review?.paint(this.project, this.page, pick.kind === 'project' || pick.kind === 'references' ? '' : 'id' in pick ? pick.id : '-');

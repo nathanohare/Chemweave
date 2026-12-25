@@ -414,7 +414,7 @@ import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSource
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { LiveProject as LiveProjectT } from './si/share/live';
 import type { Got as SiGotT, Saved as SiSavedT } from './si/share/session';
-import type { SharedFile as SharedFileT } from './ui/si-share';
+import type { SharedFile as SharedFileT, Said as SiSaidT } from './ui/si-share';
 import type { SiAccess } from './ui/doc-si';
 import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups, labelsWarned, pasteQuestions } from './ui/stereo-group-ask';
@@ -13342,7 +13342,7 @@ interface SiFileState {
   looking?: boolean;
   lookedAt?: number;
   /** What was told about others' changes that couldn't be put in (said once while it stays so). */
-  told?: Set<string>;
+  told?: SiSaidT[];
 }
 const siFileStates = new WeakMap<SiProjectT, SiFileState>();
 /** SI project files being opened now, by path (so one asked for twice opens once). */
@@ -13566,14 +13566,17 @@ function showSiShared(p: SiProjectT, st: SiFileState, live: LiveProjectT): void 
 }
 
 /** Say what others changed, and what couldn't be put in (once, while it stays so; it is on the project's page too). */
-async function tellSiShared(p: SiProjectT, st: SiFileState, got: SiGotT): Promise<string[]> {
-  const { wordsOf } = await import('./ui/si-share');
-  const { came, lasting } = wordsOf(got, p.file ? baseName(p.file) : p.title), told = st.told ?? new Set<string>();
-  st.told = new Set(lasting);
-  const news = lasting.filter((x) => !told.has(x));
+async function tellSiShared(p: SiProjectT, st: SiFileState, got: SiGotT, sawCopies = false): Promise<string[]> {
+  const { sharedWords } = await import('./ui/si-share');
+  // (what is on the page stays there until a look that could have said it again doesn't: see sharedWords)
+  const { came, shown, news, gone, lasting } = sharedWords(got, p.file ? baseName(p.file) : p.title, st.told ?? [], sawCopies);
+  st.told = shown;
   for (const x of news) p.addOpenWarning(x);
+  for (const x of gone) p.dropOpenWarning(x);
   if (news.length) flash(news.join(' '), 12000); else if (came) flash(came, 5000);
+  if (news.length || gone.length) siMode?.warningsNow(p);
   siMode?.reviewNow(p);
+  // (what this save or look itself has to say: what is on the project's page as well may be older than it)
   return lasting;
 }
 
@@ -13615,7 +13618,7 @@ async function saveSiShared(tab: Tab, p: SiProjectT, st: SiFileState, live: Live
     renderTabs();
     updateTitle();
     void noteSiSource(p, st, st.counter.dirty);
-    const lasting = await tellSiShared(p, st, got);
+    const lasting = await tellSiShared(p, st, got, got.sawCopies);
     if (how === 'saved' && got.saved && !lasting.length) flash(`Saved ${baseName(file)}`, 3500);
     if (isApart) {
       if (how === 'saved') await showError(`${lasting.join('\n')}\n\nYour changes are kept in the folder “${baseName(file).replace(/\.chemsi$/i, '')} Changes” beside it.`);
@@ -14012,6 +14015,10 @@ async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   const oldKey = p.key;
   // (the file it was shared as is not its own any more; nothing saves by itself until it is shared as the new one)
   if (st.live) { st.live.show(null); void siMode?.showShared(p, null); }
+  // (what was said about the file it was shared as is not about this one: it goes off the page with it)
+  for (const x of st.told ?? []) p.dropOpenWarning(x.text);
+  st.told = [];
+  siMode?.warningsNow(p);
   st.live = undefined;
   p.isShared = false;
   p.file = file;
