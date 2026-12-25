@@ -69,13 +69,24 @@ describe('a chart of a file made in Excel', () => {
     const only = read(group('barChart', 0, [1, 2]) + group('lineChart', 1, [1, 2]) + axis('catAx', 1, 2, 'b', false, 'autoZero') + axis('valAx', 2, 1, 'r', false, 'max', 'Yield')).chart;
     expect([only.y.title, ...only.series.map((s, i) => s.secondary ?? i > 0)]).toEqual(['Yield', false, false]);
   });
+  it('or saved by Chemweave before keeps its second axis, and one that crosses at a value is where the file says', () => {
+    // (as chartXml wrote them: the second axis, 104, at c:crosses max of its reversed categories)
+    const second = axis('catAx', 103, 104, 'b', true, 'autoZero') + axis('valAx', 104, 103, 'r', false, 'max', 'ee');
+    const one = read(group('barChart', 0, [103, 104]) + second).chart;
+    expect([one.kind, one.y2?.title, one.series[0].secondary]).toEqual(['combo', 'ee', true]);
+    const both = read(group('barChart', 0, [103, 104]) + group('lineChart', 1, [103, 104]) + second).chart;
+    expect([both.kind, both.y2?.title, ...both.series.map((s, i) => s.secondary ?? i > 0)]).toEqual(['combo', 'ee', true, true]);
+    const at0 = (x: string) => x.replace('<c:crosses val="autoZero"/></c:valAx>', '<c:crossesAt val="3"/></c:valAx>');
+    const { chart } = read(group('barChart', 0, [1, 2]) + group('lineChart', 1, [3, 4]) + axis('catAx', 1, 2, 'b', true, 'autoZero') + at0(axis('valAx', 2, 1, 'l', false, 'autoZero', 'Yield')) + axis('valAx', 4, 3, 'r', false, 'max', 'ee') + axis('catAx', 3, 4, 'b', false, 'autoZero'));
+    expect([chart.y.title, chart.y2?.title]).toEqual(['Yield', 'ee']);
+  });
   it('says which trendlines are left out', () => {
     // (c:trendlineType movingAvg, and more than one c:trendline in a series: ECMA-376 Part 1, 21.2.3.51 and 21.2.2.211)
     const line = (type: string) => `<c:trendline><c:trendlineType val="${type}"/></c:trendline>`;
     const lost = (...types: string[]) => read(group('lineChart', 0, [1, 2], types.map(line).join('')) + axis('catAx', 1, 2, 'b', false, 'autoZero') + axis('valAx', 2, 1, 'l', false, 'autoZero')).lost ?? [];
     expect(lost('linear')).toEqual([]);
-    expect(lost('movingAvg')).toEqual(['moving average trendlines on charts you change']);
-    expect(lost('linear', 'exp')).toEqual(['trendlines after the first one of a series, on charts you change']);
+    expect(lost('movingAvg')).toEqual(['moving average trendlines']);
+    expect(lost('linear', 'exp')).toEqual(['trendlines after the first one of a series']);
   });
 });
 

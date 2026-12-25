@@ -755,7 +755,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
   if (s.labels && !/^(1|true)$/.test(lf?.getAttribute('sourceLinked') ?? '') && lf?.getAttribute('formatCode')) s.labelFmt = lf.getAttribute('formatCode')!;
   if (s.labels && kind === 'pie' && bool(dl, 'showVal')) s.pieLabels = bool(dl, 'showPercent') ? 'both' : 'value';
   const tls = kids(ser, 'trendline'), tl = tls[0];
-  if (tls.length > 1 && kind !== 'pie') lost.add('trendlines after the first one of a series, on charts you change');
+  if (tls.length > 1 && kind !== 'pie') lost.add('trendlines after the first one of a series');
   if (tl && kind !== 'pie') {
     const t = val(tl, 'trendlineType') ?? 'linear';
     // (Excel's order is 2 to 6, ECMA-376 part 1, 21.2.2.119 order; anything else read as 2)
@@ -770,7 +770,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
       const tc = (paintIn(kid(tl, 'spPr', 'ln')) ?? paintIn(kid(tl, 'spPr')))?.color;
       if (tc && tc !== s.color) f.color = tc;
       s.fit = f;
-    } else lost.add(t === 'movingAvg' ? 'moving average trendlines on charts you change' : 'trendlines of an unknown kind on charts you change');
+    } else lost.add(t === 'movingAvg' ? 'moving average trendlines' : 'trendlines of an unknown kind');
   }
   const eb = kids(ser, 'errBars').find((e) => val(e, 'errDir') !== 'x');
   if (eb && kind !== 'pie') {
@@ -877,7 +877,14 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   // (an axis crosses the other one at that one's start, or its far end with c:crosses max: with reversed categories the start is at the right)
   const turned = (g: Element) => catAxes.some((a) => kids(g, 'axId').some((x) => x.getAttribute('val') === val(a, 'axId')) && val(kid(a, 'scaling'), 'orientation') === 'maxMin');
   const atRight = new Map<Element, boolean>();
-  for (const g of found) { const a = groupAxis(g); if (a && !atRight.has(a)) atRight.set(a, turned(g) ? val(a, 'crosses') !== 'max' : axPos(a) === 'r' || val(a, 'crosses') === 'max'); }
+  for (const g of found) {
+    const a = groupAxis(g);
+    if (!a || atRight.has(a)) continue;
+    // (files saved here before had the second axis, 104, cross at the far end of reversed categories too; one that crosses at a value has
+    // only its c:axPos to say where that is)
+    const placed = !turned(g) || (val(a, 'axId') === '104' && axPos(a) === 'r') || !!kid(a, 'crossesAt');
+    atRight.set(a, placed ? axPos(a) === 'r' || val(a, 'crosses') === 'max' : val(a, 'crosses') !== 'max');
+  }
   // (the second axis is the one at the right; of two there, not the one at the start of its categories. An only one is the first, wherever
   // it is, but for a combo chart saved here with all its series on the second)
   const used = [...atRight.keys()], firstAxis = used.length === 1 ? (val(used[0], 'axId') === '104' ? null : used[0])
