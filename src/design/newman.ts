@@ -10,11 +10,11 @@ import { crosses, type Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
 import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
-import { labelSpec, layoutLabel, massHead, tokenize, type Token } from '../chem/labels';
+import { labelGraph, labelSpec, layoutLabel, massHead, sameGroupGraph, tokenize, type MiniGraph, type Token } from '../chem/labels';
 import { repeatCount, repeatGroups } from '../chem/polymer';
 import { haworthFaces } from '../chem/haworth';
 import { idealGroups, sizeRanks, type NewmanGroup } from '../chem/newman';
-import { elementNumber, GROUP_LIKE, SYMBOLS } from '../chem/elements';
+import { elementNumber, GROUP_LIKE, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { writeMark } from '../chem/label-marks';
 import { possibleStereocentres, stereoSize, stereoText, stereoAnchor, stereoSense } from '../chem/stereo';
 import { stereoLook } from '../chem/stereo-look';
@@ -194,17 +194,60 @@ function storedForLeft(label: string): string {
 }
 
 /**
+ * A label turned round group by group, each atom with its hydrogens after it but the one now written first: CH=CH2 → H2C=CH,
+ * (CH2)3OH → HO(CH2)3, CH=CHCO2H → HO2CCH=CH. Null for one group, or where a piece can't be turned.
+ */
+function turnedByGroups(label: string): string | null {
+  const groups: Token[][] = [];
+  let depth = 0;
+  for (const t of tokenize(label)) {
+    const last = groups[groups.length - 1];
+    // (brackets after an atom hold what is on it, C(=O); at the start, or after a repeat such as (CH2)3, they are a group of their own)
+    const joins = depth > 0 || (last && !isBondSign(last[0]) && !isBondSign(t) && (t.text === 'H' || (t.text === '(' && last[0].text !== '(')));
+    if (joins) last.push(t); else groups.push([t]);
+    if (t.kind === 'other') depth += t.text === '(' ? 1 : t.text === ')' ? -1 : 0;
+    if (depth < 0) return null;
+  }
+  if (groups.length < 2 || depth) return null;
+  const written = (g: Token[]) => g.map((t) => t.text + (t.count > 1 || t.explicit ? String(t.count) : '') + t.charge).join('');
+  const first = reversedTokens(groups[groups.length - 1]);
+  return first === null ? null : first + groups.slice(0, -1).reverse().map(written).join('');
+}
+
+/** A label's group with the hydrogens written out on each neutral atom that says none, as CO2H and HO2C are read differently. `order`: of its bond to the structure. */
+function withHydrogens(g: MiniGraph, order: number): MiniGraph {
+  const used = g.atoms.map((_, i) => (i === 0 ? order : 0));
+  for (const b of g.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
+  return { ...g, atoms: g.atoms.map((a, i) => (a.hCount !== undefined || a.charge || a.aromatic || a.dummy ? a : { ...a, hCount: implicitHydrogens(a.z, used[i], 0) })) };
+}
+
+/**
+ * A label the layout draws as typed on the left, such as C≡CH, with its bond at the wrong end, written so that the bond meets the
+ * joining atom: HC≡C, H2C=CH, HO(CH2)3. Only a way of writing it that is read as the same group, joined by the same atom, and drawn as it is written.
+ */
+function typedForLeft(label: string, order: number): string {
+  if (drawnOnLeft(label) !== label) return label;
+  const group = labelGraph(label, order);
+  if (!group || group.atoms.length < 2) return label;
+  return [reversedLabel(label), turnedByGroups(label)].find((t) => {
+    const read = t !== null && t !== label && drawnOnLeft(t) === t ? labelGraph(t, order) : null;
+    return read !== null && sameGroupGraph(withHydrogens(group, order), withHydrogens(read, order), 0);
+  }) ?? label;
+}
+
+/**
  * A group's label as a sawhorse's atom keeps it: the joining atom's element, its mass number (the
  * atom's own, drawn raised before its symbol) and the rest as text. `left`: the group is left of its
- * atom, where a label with isotopes in it is written so that it is drawn turned round (storedForLeft).
+ * atom, where a label that isn't turned round when it is drawn is written so that its bond meets the joining atom (storedForLeft
+ * with isotopes in it, else typedForLeft). `order`: its bond's.
  */
-export function sawhorseLabel(label: string, left: boolean): { el: string; label: string; isotope?: number } {
+export function sawhorseLabel(label: string, left: boolean, order = 1): { el: string; label: string; isotope?: number } {
   const lead = /^[⁰¹²³⁴⁵⁶⁷⁸⁹]*(?=[A-Z])/.exec(label)?.[0] ?? '';
   const bare = label.slice(lead.length);
   const isotopes = saysIsotope(tokenize(label));
   // (the O of ¹⁸OiPr and the N of ¹⁵NiPr, not an Oi or nickel)
   const el = (isotopes ? /^[A-Z](?=iPr|tBu)/.exec(bare)?.[0] : undefined) ?? /^[A-Z][a-z]?/.exec(bare)?.[0] ?? 'C';
-  const turned = (t: string) => (left && isotopes ? storedForLeft(t) : t);
+  const turned = (t: string) => (!left ? t : isotopes ? storedForLeft(t) : typedForLeft(t, order));
   const dt = el === 'D' ? 2 : el === 'T' ? 3 : 0;
   if (dt && bare === el) return { el, label: bare, isotope: dt };
   if (!lead) return { el, label: turned(label) };
@@ -560,7 +603,7 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
       const rl = look.ranks[rk[i]];
       const ring = g.ring !== undefined && ringBoth;
       // (left as the label's layout reads the bond: its direction from the group back to its atom)
-      const { el, label, isotope } = sawhorseLabel(g.label, (page(own).x - p.x) / (Math.hypot(page(own).x - p.x, page(own).y - p.y) || 1) > 1e-3);
+      const { el, label, isotope } = sawhorseLabel(g.label, (page(own).x - p.x) / (Math.hypot(page(own).x - p.x, page(own).y - p.y) || 1) > 1e-3, g.order === 2 || g.order === 3 ? g.order : 1);
       // a label such as Ac (acetyl), Pr (propyl) or Ar (aryl) is a group on a carbon, not actinium, praseodymium or argon (review F063)
       const group = GROUP_LIKE.has(el) || el === 'Ar';
       const plain = ring || (label === el && elementNumber(el) !== undefined && !group);

@@ -162,6 +162,9 @@ const LOCK_IN_BRACKET = /([([])(?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,
 const LOCK_BRACKET = /^(.*?)\s{0,3}[([](?:\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C))\s{0,3},)?\s{0,3}[^\s,;()[\]]{1,20}?(?:\s{0,3},\s{0,3}(?:r\.?t\.?|[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C)))?(?:\s{0,3},\s{0,3}|\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?lock(?:ed)?(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]]((?:\s{0,3}[^\s()[\]][^()[\]]{0,60})?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?(?:\s{0,3}[/+:&][^()[\]]{0,60}|\s{1,3}(?:and|in)\s[^()[\]]{0,60})?)$/i;
 /** The temperature or bracket straight after a lock's, "(298 K)" of "(CDCl3 lock) (298 K) / CD3OD", "at 25 °C (298 K)". */
 const BRACKET_FIRST = /^(?:\s{0,3}at\s{1,3}[-−+]?\d{1,3}(?:[.,]\d{1,2})?\s{0,3}(?:[°º˚]\s{0,2}C|℃|K|C)(?![A-Za-z\d]))?(?:\s{0,3}[([][^()[\]]{1,40}[)\]])?/;
+/** A lock written before its solvent as one after it, the way the readers here know: "lock: C6D6", "locked on C6D6", "lock solvent = C6D6",
+ *  "locked to the CDCl3 signal" are "C6D6 lock"; not "lock: 25 °C". */
+export const lockLast = (text: string): string => text.replace(/(^|[^A-Za-z\d])lock(?:ed)?(?:\s{1,3}(?:solvent|signal))?(?:\s{0,3}[:=]\s{0,3}|\s{1,3}(?:on|to|with)\s{1,3}(?:the\s{1,3})?)(?=[^\s,;()[\]]{0,19}\d)(?=[^\s,;()[\]]{0,19}[A-Za-z])([^\s,;()[\]]{1,20})(?:\s{1,3}(?:signal|resonance))?(?![^\s,;()[\].])/gi, '$1$2 lock');
 /** The lock's solvent as a part of its own, "acetone, CDCl3 lock". */
 const LOCK_PART = /^\s{0,3}[^\s,;()[\]]{1,20}(?:\s{1,3}|-)(?:[a-z]{1,12}\.?\s{1,3})?(?:lock(?:ed)?|\(lock(?:ed)?\))\s{0,3}$/i;
 /** Whether text names a solvent, deuterated or not. */
@@ -276,6 +279,7 @@ function onlySolvents(part: string, protiated = false): boolean {
  *  ("1H NMR, 400 MHz, acetone, δ …", "1H NMR (methanol-d) (400 MHz) δ …"); else a header after the shifts. null
  *  when it names none. */
 export function reportSolvent(text: string): HeaderSolvent | null {
+  text = lockLast(text);
   // (the D2O a sample was shaken with, "(400 MHz, DMSO, D2O exchange)", is the solvent only where nothing else is named)
   const own = withoutExchange(text);
   return (own === text ? null : solventRead(own)) ?? solventRead(text);
