@@ -18,7 +18,7 @@ import {
   type PivotTable, type PivotFn, type ShowAs, type PivotValueField, type PivotSource,
   fieldItems, hiddenList, hidesItem, itemKey, newPivotId, valueCaption, valueNames,
 } from '../sheet/pivot';
-import { reportOf, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
+import { isTableOnSheet, reportOf, sheetName, sourceRange, blockValues } from '../sheet/pivot-sheet';
 import { sourceOf, hiddenItems } from '../sheet/pivot';
 
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -84,9 +84,8 @@ function sourceFor(wb: Workbook, s: Sheet, pt: PivotTable): { src: PivotSource; 
   // a table's or defined name's name stays a name; a block is its cells and sheet
   const isName = /^[\p{L}_\\][\p{L}\p{M}\p{Nd}_.?\\]*$/u.test(text) && !/^[A-Za-z]{1,3}\d+$/.test(text);
   const R: Range = { ...at.range, r2: at.range.r1 + src.records.length };
-  // (its sheet only with a name of that sheet's own: a table's name and the workbook's have none in Excel's files)
-  const scoped = sheetName(text), on = scoped && wb.sheetNamed(scoped.sheet);
-  const own = !!on && wb.names.some((n) => n.sheet === on && n.name.toLowerCase() === scoped.name.toLowerCase());
+  // (a table's name has no sheet in Excel's files)
+  const scoped = sheetName(text), own = !!scoped && !isTableOnSheet(wb, scoped);
   const ws = scoped ? `<worksheetSource name="${xmlAttr(scoped.name)}"${own ? ` sheet="${xmlAttr(scoped.sheet)}"` : ''}/>` : isName ? `<worksheetSource name="${xmlAttr(text)}"/>` : `<worksheetSource ref="${rangeName(R)}" sheet="${xmlAttr(at.sheet.name)}"/>`;
   return { src, xml: `<cacheSource type="worksheet">${ws}</cacheSource>`, ...(isName || scoped ? {} : { end: R.r2 }) };
 }

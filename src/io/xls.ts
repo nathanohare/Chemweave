@@ -10,7 +10,7 @@ import { colName, fixSheetNames, quoteSheets, keyOf, Range, MAX_COLS, MAX_ROWS }
 import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { normalizeFormula } from '../sheet/formula';
 import type { DefinedName } from '../sheet/names';
-import { BUILTIN_FORMATS, pxFromWidth, textInput } from './xlsx';
+import { BUILTIN_FORMATS, MONEY_FORMATS, pxFromWidth, textInput } from './xlsx';
 import { keepFileValues, type FileValue } from './xlsx-cached';
 import { BlankBlocks } from './xlsx-blocks';
 import { DAYS_1900_TO_1904, holdsDate } from '../sheet/numfmt';
@@ -549,7 +549,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   let date1904 = false;
   let ansi = WIN1252;
   const sst: string[] = [];
-  const formats = new Map<number, string>(Object.entries(BUILTIN_FORMATS).map(([k, v]) => [Number(k), v]));
+  const formats = new Map<number, string>(Object.entries({ ...BUILTIN_FORMATS, ...MONEY_FORMATS }).map(([k, v]) => [Number(k), v]));
   const fonts: { bold: boolean; italic: boolean; underline: boolean }[] = [];
   const xfs: (CellStyle | undefined)[] = [];
   const sheets: { name: string; at: number; hidden: boolean }[] = [];

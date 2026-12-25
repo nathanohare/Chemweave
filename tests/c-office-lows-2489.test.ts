@@ -67,6 +67,11 @@ describe('a character of Insert ▸ Symbol after a backslash in the quotes of an
 describe('a comma or bracket of Insert ▸ Symbol in an equation field', () => {
   it('is shown, and parts or ends nothing', () => {
     for (const c of [',', ';', '(', ')']) expect(field(' EQ \\o(a#,\\,)', '#', c.charCodeAt(0)), c).toBe(`xa${c},y`);
+    // (one that is all there is between two characters shows between them; and a bracket that one put in this way opened, one ends)
+    for (const c of [',', ';']) expect(field(' EQ \\o(a#b)', '#', c.charCodeAt(0)), c).toBe(`xa${c}βy`);
+    const inst = ' EQ \\o@a,b@', look = (c: string) => [0x55, 0x08, 1, 0x09, 0x6a, 1, 0, c.charCodeAt(0), 0], at = (n: number) => [n + 2, n + 3] as const;
+    const both = makeDoc([{ text: `x\x13${inst.replace(/@/g, '(')}\x15y\r`, runs: [[...at(inst.indexOf('@')), look('(')], [...at(inst.lastIndexOf('@')), look(')')]] }], [], undefined, {}, [], [], [], ['Times New Roman', 'Arial']);
+    expect(rt.plainText(readDoc(both).doc.runs)).toBe('xaby');
   });
 });
 
@@ -74,6 +79,7 @@ describe('a title with an unclosed <a> and </a + b> in its text', () => {
   it('keeps both', () => {
     expect(untagged('radius <a> and </a + b> in water')).toBe('radius <a> and </a + b> in water');
     expect(untagged('<a>radius</a >')).toBe('radius');
+    expect(untagged('<a>radius</a href="q">')).toBe('radius');
   });
 });
 
@@ -151,11 +157,44 @@ describe('a PivotTable source written with a sheet before a table\'s name', () =
     const own = book('=Sheet1!Block');
     own.edit('Name', () => { own.setNames([{ name: 'Block', formula: '=Sheet1!$A$1:$B$3', sheet: own.sheet }]); });
     expect(await wrote(own)).toBe('<worksheetSource name="Block" sheet="Sheet1"/>');
+    // (and a name of the whole workbook, which another sheet can have too, so the same records are read again)
+    const two = book('=Sheet1!Runs');
+    two.edit('Name', () => {
+      two.addSheet('Other');
+      two.sheets[1].setInput(0, 0, 'Run'); two.sheets[1].setInput(1, 0, 'z');
+      two.setNames([{ name: 'Block', formula: '=Sheet1!$A$1:$B$3' }, { name: 'Block', formula: '=Other!$A$1:$A$2', sheet: two.sheets[1] }]);
+      two.sheets[0].setPivots([{ ...two.sheets[0].pivots![0], source: '=Sheet1!Block' }]);
+    });
+    const again = (await readXlsx(await writeXlsx(two, pictures))).book.sheets[0].pivots![0];
+    expect([again.id, again.source]).toEqual([two.sheets[0].pivots![0].id, '=Sheet1!Block']);
+  });
+  it('also in a PivotTable that came from an Excel file', async () => {
+    const files = unzipSync(await writeXlsx(book('=$A$1:$B$3'), pictures));
+    for (const n of Object.keys(files)) if (/customXml|chemweave/i.test(n)) delete files[n];
+    files['xl/_rels/workbook.xml.rels'] = strToU8(strFromU8(files['xl/_rels/workbook.xml.rels']).replace(/<Relationship [^>]*customXml[^>]*>/g, ''));
+    // (with a calculated field, which only Excel makes, so its own parts are kept)
+    for (const n of Object.keys(files)) {
+      const add = /pivotCacheDefinition\d+\.xml$/.test(n) ? ['</cacheFields>', '<cacheField name="Double" numFmtId="0" formula="Yield*2" databaseField="0"/>'] : /pivotTable\d+\.xml$/.test(n) ? ['</pivotFields>', '<pivotField dragToRow="0" dragToCol="0" dragToPage="0"/>'] : null;
+      if (add) files[n] = strToU8(strFromU8(files[n]).replace(add[0], add[1] + add[0]).replace(/(<(?:cache|pivot)Fields count=")\d+/, '$13'));
+    }
+    const { book: wb } = await readXlsx(zipSync(files)), s = wb.sheets[0];
+    expect(s.pivots![0].file).toBeTruthy();
+    wb.edit('Source', () => s.setPivots([{ ...s.pivots![0], source: '=Sheet1!Runs' }]));
+    const f = unzipSync(await writeXlsx(wb, pictures));
+    expect(/<worksheetSource[^>]*>/.exec(strFromU8(f[Object.keys(f).find((n) => /pivotCacheDefinition\d+\.xml$/.test(n))!]))![0]).toBe('<worksheetSource name="Runs"/>');
   });
 });
 
-describe('a PivotTable value in one of Excel\'s built-in currency formats', () => {
-  it('keeps it', async () => {
+describe('a cell and a PivotTable value in one of Excel\'s built-in currency formats', () => {
+  it('keeps it in a cell', async () => {
+    const wb = new Workbook(['Sheet1']);
+    wb.edit('Cell', () => { wb.sheet.setInput(0, 0, '5'); wb.sheet.patchStyle(R('A1'), { numFmt: '0.0000' }); });
+    const files = unzipSync(await writeXlsx(wb, pictures)), styles = strFromU8(files['xl/styles.xml']), id = /numFmtId="(\d+)" formatCode="0.0000"/.exec(styles)![1];
+    // (as openpyxl writes it: the number alone)
+    files['xl/styles.xml'] = strToU8(styles.replace(/<numFmts.*?<\/numFmts>/, '').replaceAll(`numFmtId="${id}"`, 'numFmtId="44"'));
+    expect((await readXlsx(zipSync(files))).book.sheets[0].styleAt(0, 0)?.numFmt).toBe('_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)');
+  });
+  it('keeps it in a PivotTable', async () => {
     // (ECMA-376 part 1, 18.8.30 leaves 5 to 8 and 41 to 44 to the language of the program; these are U.S. English Excel's)
     const wb = book('=Runs');
     wb.edit('Format', () => { wb.sheet.pivots![0].values[0].numFmt = '0.00'; });

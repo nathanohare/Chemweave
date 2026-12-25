@@ -146,7 +146,8 @@ export function overlaidText(inst: string): Overlaid | null {
     else if (ch === ')') depth--;
     if (depth === 0 && (between ? ch === between : ch === ',' || ch === ';')) { between = ch; parts.push(''); } else parts[parts.length - 1] += ch;
   }
-  if (!closed || parts.length < 2 || pastSwitches(inst, i) < inst.length) return null;
+  // (one part alone is laid over nothing; but with a comma as text it is what shows)
+  if (!closed || (parts.length < 2 && !/\\[,;]/.test(parts[0])) || pastSwitches(inst, i) < inst.length) return null;
   const read = parts.map(overlaidPart);
   if (read.some((x) => !x)) {
     // (a guide that is more than text costs nothing: it is left out)

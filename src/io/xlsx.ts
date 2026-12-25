@@ -194,8 +194,8 @@ export const BUILTIN_FORMATS: Record<number, string> = {
   45: 'mm:ss', 46: '[h]:mm:ss', 47: 'mm:ss.0', 48: '##0.0E+0', 49: '@',
 };
 
-/** Excel's built-in currency and accounting formats, in U.S. English: read only where a file uses their number and doesn't say the format, for their currency is that of whoever made it. */
-const MONEY_FORMATS: Record<number, string> = {
+/** Excel's built-in currency and accounting formats, in U.S. English: only read, where a file uses their number and doesn't say the format, for their currency is that of whoever made it. */
+export const MONEY_FORMATS: Record<number, string> = {
   5: '"$"#,##0_);("$"#,##0)', 6: '"$"#,##0_);[Red]("$"#,##0)', 7: '"$"#,##0.00_);("$"#,##0.00)', 8: '"$"#,##0.00_);[Red]("$"#,##0.00)',
   41: '_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)', 42: '_("$"* #,##0_);_("$"* (#,##0);_("$"* "-"_);_(@_)',
   43: '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)', 44: '_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)',
@@ -2218,7 +2218,7 @@ const fontXml = (f: Element): string => partsXml(f, FONT_PARTS);
 function readStyles(doc: Document | null, theme: string[], faces: { minor: string; major: string } = { minor: 'Calibri', major: 'Calibri Light' }, kept: ExcelStyles = {}): (CellStyle | undefined)[] {
   if (!doc) return [];
   const root = doc.documentElement;
-  const formats = new Map<number, string>(Object.entries(BUILTIN_FORMATS).map(([k, v]) => [Number(k), v]));
+  const formats = new Map<number, string>(Object.entries({ ...BUILTIN_FORMATS, ...MONEY_FORMATS }).map(([k, v]) => [Number(k), v]));
   for (const f of kids(kid(root, 'numFmts'), 'numFmt')) {
     const id = Number(f.getAttribute('numFmtId')), code = f.getAttribute('formatCode') ?? 'General';
     // a code of the file's own that is also a built-in one's stays the file's own when saved

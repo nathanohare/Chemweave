@@ -163,7 +163,7 @@ export function nameParts(v: string): { sheet?: string; name: string } {
 export function mapNameSheets(text: string, to: (sheet: string) => string | null | undefined): string {
   if (!text.startsWith('=') || !text.includes('!')) return text;
   // (a PivotTable's source can be a name with ? or \ in it, which no formula here can hold: the text is that name alone)
-  const odd = /^=\s*(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{M}\p{Nd}_.]*))!((?=[^?\\]*[?\\])[\p{L}_\\][\p{L}\p{M}\p{Nd}_.?\\]*)$/u.exec(text);
+  const odd = /^=\s*(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{M}\p{Nd}_.]*))!((?=[^?\\]*[?\\])[\p{L}_\\][\p{L}\p{M}\p{Nd}_.?\\]*)\s*$/u.exec(text);
   if (odd) {
     const now = odd[1]?.startsWith('[') ? undefined : to(odd[1]?.replace(/''/g, "'") ?? odd[2]);
     return now === undefined ? text : now === null ? '=#REF!' : `=${quoteSheet(now)}!${odd[3]}`;

@@ -8,5 +8,5 @@ Fixed: Document: The buttons of an email sent on from Outlook are pasted with it
 Fixed: Spreadsheet: A PivotTable whose source is one sheet's defined name with a ? or \ in it follows the sheet when it is renamed or deleted.
 Fixed: Spreadsheet: A PivotTable of a table keeps what only Chemweave saves of it after another program wrote the table's sheet before its name.
 Fixed: Spreadsheet: A PivotTable source typed as a sheet and a table's name is written to Excel files as the table's name alone, as Excel writes it.
-Fixed: Spreadsheet: A PivotTable value from an Excel file keeps its number format when that is one of Excel's built-in currency or accounting formats.
+Fixed: Spreadsheet: A cell or PivotTable value from an Excel file keeps its number format when that is one of Excel's built-in currency or accounting formats, given by its number alone.
 Fixed: Document: A text effect that is not sound XML, or not one of Word's, is no longer written to a Word file.
