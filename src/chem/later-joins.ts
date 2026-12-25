@@ -1,7 +1,7 @@
 // The bonds a label's atom makes at a later atom of its label, as the molfile writer joins them.
 import { isMetalAtom, isOxideBond, isWedge, joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
 import { NICKNAMES, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
-import { isMetal, lowestValence, valenceOfBonds } from './elements';
+import { isMetal, lowestValence, maxValence, valenceOfBonds } from './elements';
 
 /** Does this bond, one of label `id`'s, join a later atom of the label? `own`: the label's valence from its bonds. A metal's line is left as it was. */
 export function joinsLater(doc: Doc, id: number, label: string, own: number, b: Bond): boolean {
@@ -48,6 +48,12 @@ const DONORS = new Set([7, 8, 15, 16, 34, 52]);
 const filled = (g: MiniGraph, k: number): number =>
   valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), g.atoms[k].z) + (g.atoms[k].hCount ?? 0);
 
+/** Do the bonds drawn to later atoms of a label (`at`, laterJoinValence; the label itself read with `own`) leave each of them within its valence, all together? */
+export function laterFits(label: string, own: number, at: Map<number, number>): boolean {
+  const g = at.size ? labelGraph(label, own) : null;
+  return !g || [...at].every(([k, takes]) => { const x = g.atoms[k], max = x && maxValence(x.z, x.charge); return max === undefined || filled(g, k) + takes <= max + 1e-6; });
+}
+
 /** A label's bonds as the elements and order of each, to tell two readings of it apart (HSO4 as a sulfate or as a chain of O). */
 const skeleton = (g: MiniGraph): string =>
   g.bonds.map((b) => [g.atoms[b.a].z, g.atoms[b.b].z].sort((x, y) => x - y).join('-') + ':' + b.order).sort().join();
@@ -93,14 +99,19 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
     const donors = g.atoms.map((_, k) => k).filter((k) => DONORS.has(g.atoms[k].z) && !g.atoms[k].aromatic && (filled(g, k) === lowestValence(g.atoms[k].z) || (g.atoms[k].z === 16 && filled(g, k) === 4)));
     const at = charAt(lines[0]);
     const drawn = at ? labelJoinAt(label, 0, at, 0, true).k ?? 0 : 0;
-    // (a line drawn at a C=C or C≡C may be its π-bond: left as it was)
-    if (g.atoms[drawn].z === 6 && bondsOf(drawn).some((x) => x.order >= 2 && g.atoms[x.to].z === 6)) return out;
+    // (a line drawn at a C=C or C≡C may be its π-bond: left as it was. A boron or another atom with no d electrons takes none:
+    // a dative bond to it from allylamine, drawn at no letter, is from the N)
+    if ((at || otherIsMetal(doc, lines[0], id)) && g.atoms[drawn].z === 6 && bondsOf(drawn).some((x) => x.order >= 2 && g.atoms[x.to].z === 6)) return out;
     // (an acid's OH, an ester's OR or an amide's N shares its pair with the C=O, whose O is the donor)
     const free = donors.filter((k) => bondsOf(k).some((x) => x.order >= 2) || !bondsOf(k).some((x) => bondsOf(x.to).some((y) => y.order === 2 && y.to !== k && DONORS.has(g.atoms[y.to].z))));
     // (Se or Te only in a label with no N, O, P or S to give a pair, and the O of a nitro group, a weak donor, only in one with nothing else)
     const rank = (k: number) => (bondsOf(k).some((x) => g.atoms[x.to].z === 7 && g.atoms[x.to].charge === 1) ? 2 : g.atoms[k].z > 16 ? 1 : 0);
     const first = Math.min(...free.map(rank)), best = free.filter((k) => rank(k) === first);
-    const k = donors.includes(drawn) && (at || rank(drawn) === first) ? drawn : best.includes(0) ? 0 : best.length === 1 || first === 2 ? best[0] : undefined;
+    // (two that are the same, as the oxygens of a sulfone, or a label that starts with an atom with no pair and no room, the N of a nitro
+    // group: the first of them; a label that starts with a carbon is left as it was, with its note)
+    const like = (k: number) => `${g.atoms[k].z} ${bondsOf(k).map((x) => `${x.order}:${x.to}`).join()}`;
+    const any = first === 2 || g.atoms[0].z !== 6 || best.every((k) => like(k) === like(best[0]));
+    const k = (at ? donors : free).includes(drawn) && (at || rank(drawn) === first) ? drawn : best.includes(0) ? 0 : best.length === 1 || any ? best[0] : undefined;
     // (a plain line from PhNO2 to a metal may stand for an aryl's own bond: read as before, with its note)
     if (k !== undefined && !given && rank(k) === 2) return out;
     // (nothing to say where the line, read by itself, gives that atom's pair already: MeNH2, NMe3;
