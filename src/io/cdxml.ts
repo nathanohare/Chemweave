@@ -17,7 +17,7 @@ import { hybridsOnPage, readHybridAtom, readHybridBond } from '../chem/hybrid';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
 import { soundEnergyZeros } from '../design/energy';
-import { soundCrystalLook, soundShapeField } from './clip-check';
+import { soundChart, soundCrystalLook, soundShapeField } from './clip-check';
 import { pinAxes, soundOrbitalTag } from './orbital-tag';
 import { sigmaBonds } from '../chem/orbital-follow';
 import { farPlacesRead, MAX_PLACE, placesOf } from './far-places';
@@ -1950,7 +1950,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
             try {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === CHART_TAG)?.getAttribute('Value');
               const got = tag ? JSON.parse(tag) as ChartBox : undefined;
-              if (got?.chart && Array.isArray(got.cells)) chart = freshBox(withoutBook(got));
+              if (got && soundChart(got)) chart = freshBox(withoutBook(got));
             } catch { chart = undefined; }
             let math: ShapeMath | undefined;
             try {

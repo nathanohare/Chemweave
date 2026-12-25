@@ -94,6 +94,12 @@ export class CaptionRefs {
     return { obj, shown };
   }
 
+  /** A copy of a reference, in a cell an .odt says to repeat, refers to the same name. */
+  copied(from: DocObject, to: DocObject): void {
+    const shown = this.refs.get(from);
+    if (shown) this.refs.set(to, shown);
+  }
+
   /** What a reference shows goes on past something that can't be in it: it stays the text it showed. */
   split(shown: { runs: TextRun[] }): void {
     (shown as RefText).split = true;

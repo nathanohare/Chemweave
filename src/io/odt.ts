@@ -1925,6 +1925,7 @@ class OdtReader {
         const orig = this.b.objects[r.obj];
         if (!orig) continue;
         const cloned = shareCopy(orig);
+        this.captions.copied(orig, cloned);
         if ('runs' in cloned && Array.isArray(cloned.runs)) rebind(cloned.runs);
         else if (cloned.kind === 'table') {
           for (const row of cloned.table.rows) for (const c of row) rebind(c.runs);
