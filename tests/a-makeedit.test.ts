@@ -8,7 +8,7 @@ import type { Pixels } from '../src/recognise/picture';
 let decoded: Pixels | null = null;
 vi.mock('../src/ui/import-structures', () => ({ decodePicture: vi.fn(async () => decoded) }));
 
-import { inkBox, whitePaper } from '../src/recognise/picture';
+import { cardPixels, inkBox, whitePaper } from '../src/recognise/picture';
 import { findDrawings } from '../src/recognise/find';
 import { schemeParts } from '../src/recognise/leftover';
 import { findFrames } from '../src/recognise/frames';
@@ -435,5 +435,46 @@ describe('changing between the original and the default style', () => {
     const got = (await restyle(old, 'match', ACS_1996))!;
     expect(got.fromPicture!.at.w).toBeCloseTo(d0.fromPicture!.at.w, 4);
     expect(got.fromPicture!.at.h).toBeCloseTo(d0.fromPicture!.at.h, 4);
+  });
+});
+
+describe('a card darker than light gray', () => {
+  const CARD: [number, number, number] = [190, 190, 190];
+  /** A white page with such a card on it. */
+  const carded = () => {
+    const p = blank(700, 300);
+    for (let y = 20; y < 280; y++) for (let x = 20; x < 400; x++) p.data.set([...CARD, 255], (y * 700 + x) * 4);
+    return p;
+  };
+  it('keeps colored ink as light as the card', () => {
+    const p = carded(), on = hexagon(120, 140, 60);
+    ring(p, on);
+    // (orange of the card's own luminance: 0.299 r + 0.587 g + 0.114 b)
+    const orange = [255, 178, 81];
+    expect(Math.round(0.299 * orange[0] + 0.587 * orange[1] + 0.114 * orange[2])).toBe(190);
+    for (let y = 100; y < 106; y++) for (let x = 250; x < 330; x++) p.data.set([...orange, 255], (y * 700 + x) * 4);
+    const card = cardPixels(p, 20);
+    expect(card[200 * 700 + 300]).toBe(1);
+    expect(card[103 * 700 + 290]).toBe(0);
+    expect(schemeParts(p, 10)).toHaveLength(1);
+    // (a tinted card is one all the same, and so is a noisy one)
+    const tint = blank(300, 300, [214, 226, 200]);
+    for (let i = 0; i < 300 * 300; i++) for (let c = 0; c < 3; c++) tint.data[i * 4 + c] += (i * 7 + c) % 5 - 2;
+    expect(cardPixels(tint, 20).reduce((n, x) => n + x, 0)).toBe(300 * 300);
+  });
+
+  it('keeps colored ink where a solid patch of it is too small for a card', () => {
+    const p = carded();
+    const orange = [255, 178, 81];
+    // (a solid block of that orange, under the 2% of the picture a card covers: 60 by 60 of 700 by 300)
+    for (let y = 60; y < 110; y++) for (let x = 500; x < 550; x++) p.data.set([...orange, 255], (y * 700 + x) * 4);
+    // (and a line of the same orange over the card, well away from the block)
+    for (let y = 200; y < 206; y++) for (let x = 60; x < 180; x++) p.data.set([...orange, 255], (y * 700 + x) * 4);
+    expect(50 * 50 + 6 * 120).toBeLessThan(0.02 * 700 * 300);
+    const card = cardPixels(p, 20);
+    expect(card[202 * 700 + 100]).toBe(0);
+    expect(card[80 * 700 + 520]).toBe(0);
+    expect(card[250 * 700 + 100]).toBe(1);
+    expect(card[250 * 700 + 200]).toBe(1);
   });
 });
