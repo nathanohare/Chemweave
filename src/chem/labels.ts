@@ -4708,7 +4708,16 @@ function bracketedNC(before: Token[], more: boolean): 'NC' | 'CN' | null {
       const first = before[from + 1];
       // (a C=O or C=N, written (O) or (=NMe))
       if (from < 0 || first.text === '=' || (from + 2 === k && first.kind === 'el' && ['O', 'S', 'Se'].includes(first.text))) open = true;
-      link = first?.kind === 'el' && (first.text === 'C' || first.text === 'Si');
+      // (its last atom too: not the O of (CH2O)(NC) or the CO2 of (CO2)(NC))
+      let end = k - 1;
+      for (let inside = 0; end > from && (inside || h(before[end]) || before[end].text === ')'); end--) {
+        const x = before[end];
+        if (x.kind === 'other' && (x.text === ')' || x.text === '(')) inside += x.text === ')' ? 1 : -1;
+        // (a C=O before it, (CH2C(=O))(NC))
+        else if (inside === 1 && before[end - 1].text === '(' && (x.text === '=' || (['O', 'S', 'N'].includes(x.text) && before[end + 1].text === ')'))) open = true;
+      }
+      const last = before[end];
+      link = first?.kind === 'el' && (first.text === 'C' || first.text === 'Si') && (last.kind !== 'el' || last.text === 'C' || last.text === 'Si');
       on += Math.max(1, t.count);
       k = from;
     } else if (h(t)) on += h(t);

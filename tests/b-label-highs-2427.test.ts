@@ -40,7 +40,7 @@ describe('labels saved as another structure', () => {
       ['H3C(NC)CH', 'CC(C)C#N'], ['F3C(NC)CH', 'CC(C#N)C(F)(F)F']]) expectRead(label, smiles, 6);
     for (const [label, smiles] of [['CF3(NC)', 'FC(F)(F)[N+]#[C-]'], ['(CH2=CH)(NC)', 'C=C[N+]#[C-]'], ['C2H5(NC)', 'CC[N+]#[C-]'], ['CMe3(NC)', 'CC(C)(C)[N+]#[C-]'], ['CPh3(NC)', '[C-]#[N+]C(c1ccccc1)(c1ccccc1)c1ccccc1']]) expectRead(label, smiles);
     // (not read where the text doesn't tell which of the two it is)
-    for (const label of ['Ts(NC)', 'Ac(NC)', 'Bpin(NC)', 'MeC(=O)(NC)', 'C(=NMe)(NC)', 'CO(NC)', 'O(NC)']) for (const z of [0, 6]) expect([label, z, read(label, z).flags]).not.toEqual([label, z, '']);
+    for (const label of ['Ts(NC)', 'Ac(NC)', 'Bpin(NC)', 'MeC(=O)(NC)', 'C(=NMe)(NC)', 'CO(NC)', 'O(NC)', '(CH2O)(NC)', '(CO2)(NC)', '(CH2NH)(NC)', '(CH2S)(NC)']) for (const z of [0, 6]) expect([label, z, read(label, z).flags]).not.toEqual([label, z, '']);
     for (const [label, smiles] of [['Ph(NC)', 'c1ccccc1[N+]#[C-]'], ['CNC(CH2C#N)(NC)NC', 'C(CC#N)([N+]#[C-])([N+]#[C-])[N+]#[C-]'], ['Pd(NC)2', 'N#C[Pd]C#N']]) expectRead(label, smiles);
     // (nor saved as a nitrile where the C before the NC is short of a bond)
     for (const label of ['CH2=CNC', 'PhCH=CNC']) expect([label, read(label, 6).smiles.includes('C#N'), read(label, 6).flags !== '']).toEqual([label, false, true]);
